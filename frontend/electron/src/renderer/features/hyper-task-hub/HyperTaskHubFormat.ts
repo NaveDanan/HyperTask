@@ -1,5 +1,6 @@
 // Display helpers for HyperTaskHub views. Dates follow the contract: civil dates end at the next local
 // midnight of their zone; instants are ISO with an offset.
+import { TZDate } from '@date-fns/tz';
 import type { HyperHubCivilDate, HyperHubDate, HyperHubPriority, HyperHubTaskView } from '@shared/HyperTaskHub';
 
 /** The civil date (YYYY-MM-DD) of an instant in a zone. */
@@ -80,19 +81,22 @@ export function hyperHubPriorityOf(task: HyperHubTaskView): { priority: HyperHub
   return null;
 }
 
-/** Next working day at 09:00 local time, as an ISO instant (snooze target). */
-export function hyperHubNextWorkdayMorning(nowMs: number, workdays: readonly number[]): string {
-  const date = new Date(nowMs);
+/** Next working day at 09:00 in the Task Hub time zone. */
+export function hyperHubNextWorkdayMorning(nowMs: number, workdays: readonly number[], zone: string): string {
+  const date = new TZDate(nowMs, zone);
   for (let step = 1; step <= 7; step++) {
-    const next = new Date(date.getFullYear(), date.getMonth(), date.getDate() + step, 9, 0, 0, 0);
-    if (!workdays.length || workdays.includes(next.getDay())) return next.toISOString();
+    const next = hyperHubMorning(date, step, zone);
+    if (!workdays.length || workdays.includes(next.getDay())) return new Date(+next).toISOString();
   }
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1, 9).toISOString();
+  return hyperHubInDays(nowMs, 1, zone);
 }
 
-export function hyperHubInDays(nowMs: number, days: number): string {
-  const date = new Date(nowMs);
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days, 9, 0, 0, 0).toISOString();
+function hyperHubMorning(date: TZDate, days: number, zone: string): TZDate {
+  return new TZDate(date.getFullYear(), date.getMonth(), date.getDate() + days, 9, zone);
+}
+
+export function hyperHubInDays(nowMs: number, days: number, zone: string): string {
+  return new Date(+hyperHubMorning(new TZDate(nowMs, zone), days, zone)).toISOString();
 }
 
 const hyperNewsletterStatusNames: Record<string, string> = { pending: 'Pending', 'in-progress': 'In progress', completed: 'Completed', delayed: 'Delayed' };

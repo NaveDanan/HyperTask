@@ -2,9 +2,16 @@ import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { HyperHubSnapshot } from '@shared/HyperTaskHub';
 import { HyperHubEmptyFixture, HyperHubM1Fixture, HyperHubNothingConnectedFixture } from '@shared/HyperTaskHub.fixtures';
+import { hyperHubInDays, hyperHubNextWorkdayMorning } from './HyperTaskHubFormat';
 import { hyperHubBoardColumns, HyperTaskHubView, type HyperTaskHubViewProps } from './HyperTaskHubView';
 
 const noop = () => {};
+
+it('snoozes to 09:00 on the local workday across a time zone and daylight saving boundary', () => {
+  const now = Date.parse('2026-03-27T00:30:00Z');
+  expect(hyperHubNextWorkdayMorning(now, [1, 2, 3, 4, 5], 'America/New_York')).toBe('2026-03-27T13:00:00.000Z');
+  expect(hyperHubInDays(Date.parse('2026-03-06T23:30:00Z'), 7, 'America/New_York')).toBe('2026-03-13T13:00:00.000Z');
+});
 function render(snapshot: HyperHubSnapshot | null, props: Partial<HyperTaskHubViewProps> = {}) {
   return renderToStaticMarkup(<HyperTaskHubView snapshot={snapshot} loading={false} error={null} refreshing={false}
     nowMs={Date.parse(HyperHubM1Fixture.asOf.iso)} view="board" onViewChange={noop}

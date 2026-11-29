@@ -266,9 +266,16 @@ export function registerHyperTaskHubIpc(options: { window: HyperWindowSource; di
     if (v.scope.jiraProjects.some(p => p.connectionId !== 'jira')) throw new HyperHubRejection('invalid');
     if (!jiraConnected && v.scope.jiraProjects.length) throw new HyperHubRejection('unavailable');
     if (v.scope.newsletterProjects.some(p => p.connectionId !== 'newsletter' || !/^[\w-]{1,128}$/.test(p.projectId))) throw new HyperHubRejection('invalid');
-    const needsStore = v.scope.outlookCalendar || hyperHubMailConsent(v.scope);
-    const keepCalendar = !hyperHubMailConsent(v.scope) && v.scope.outlookCalendar && s.setup.scope?.outlookCalendar && s.outlookStore;
-    const storeId = keepCalendar || (needsStore ? await options.outlook?.request('hub.store', undefined) : undefined);
+    const previous = s.setup.scope;
+    const mailEnabled = hyperHubMailConsent(v.scope);
+    const needsStore = v.scope.outlookCalendar || mailEnabled;
+    const keepsCalendar = !v.scope.outlookCalendar || previous?.outlookCalendar;
+    const keepsMail = !mailEnabled || (previous && hyperHubMailConsent(previous) &&
+      previous.mail?.confirmedAt?.iso === v.scope.mail?.confirmedAt?.iso);
+    const keepStore = keepsCalendar && keepsMail && (!mailEnabled || options.outlookAvailable?.() === false);
+    const storeId = needsStore
+      ? (keepStore && s.outlookStore) || await options.outlook?.request('hub.store', undefined)
+      : undefined;
     if (needsStore && !storeId) throw new HyperHubRejection('unavailable');
     if (await current() !== s) throw new HyperHubRejection('scope-changed');
     s.setSetupScope(v, v.scope, storeId);
@@ -288,6 +295,7 @@ export function registerHyperTaskHubIpc(options: { window: HyperWindowSource; di
     if (service?.setup.scope?.outlookCalendar) void refresh('outlook-calendar', cadence).catch(() => {});
   }
   const availabilityTimer = setInterval(() => {
+    if (!transitions && service?.setup.scope) broadcast(service.snapshot());
     void service?.writeback.reconcile().catch(() => {});
     if (options.active?.() !== false) wakeOutlook(focusVisible ? 60_000 : 5 * 60_000);
     if (service?.setup.scope && hyperHubMailConsent(service.setup.scope)) void refresh('outlook-mail').catch(() => {});

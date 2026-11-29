@@ -25,6 +25,15 @@ describe('Meeting brief sheet', () => {
     if (thread.messages.length > 1) expect(html).toContain(`+${thread.messages.length - 1} more in this thread`);
   });
 
+  it('shows every thread excerpt as its own row during summary selection', () => {
+    const thread = HyperMeetingBriefSample.threads[0];
+    expect(thread.messages.length).toBeGreaterThan(1);
+    const html = renderToStaticMarkup(<HyperMeetingBriefSections brief={HyperMeetingBriefSample} expandThreads
+      row={item => <span key={item.id}>{item.excerpt}</span>} />);
+    for (const message of thread.messages) expect(html).toContain(message.excerpt);
+    expect(html).not.toContain('more in this thread');
+  });
+
   it('isolates bidirectional text in subjects and excerpts', () => {
     expect(render()).toContain('dir="auto"');
   });

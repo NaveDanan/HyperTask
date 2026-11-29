@@ -51,7 +51,7 @@ export function HyperHubSourcesSection({ form }: { form: HyperHubSetupForm }) {
     <fieldset className="flex flex-col gap-2">
       <legend className="mb-2 flex items-center gap-2 text-sm font-medium"><CalendarDays className="size-4 text-muted-foreground" />Calendars for free time</legend>
       <label className="flex items-center gap-2.5 rounded-lg border px-3 py-2 text-sm">
-        <Switch checked={form.outlookCalendar && !!options?.outlook.available} disabled={!options?.outlook.available} onCheckedChange={form.setOutlookCalendar} aria-label="Use my Outlook calendar" />
+        <Switch checked={form.outlookCalendar} disabled={!options?.outlook.available} onCheckedChange={form.setOutlookCalendar} aria-label="Use my Outlook calendar" />
         <span className="min-w-0 flex-1">Outlook calendar<span className="block text-xs text-muted-foreground">{options === null ? 'Checking Outlook…' : options.outlook.available ? 'Private meetings count only as busy time.' : options.outlook.reason ?? 'Classic Outlook is not available.'}</span></span>
       </label>
       <HyperSetupViewList views={form.calendarViews} selected={form.selectedCalendars} onToggle={form.toggle(form.setSelectedCalendars)} empty="No HyperTask calendars in this workspace." badge={view => hyperIsGeneralCalendar(view) ? 'Hyper-Event' : null} />
@@ -83,7 +83,7 @@ export function HyperHubMailFields({ form }: { form: HyperHubSetupForm }) {
   return <fieldset className="flex flex-col gap-2">
     <legend className="mb-2 flex items-center gap-2 text-sm font-medium"><Mail className="size-4 text-muted-foreground" />Suggestions from mail</legend>
     <label className="flex items-center gap-2.5 rounded-lg border px-3 py-2 text-sm">
-      <Switch checked={form.mailEnabled && !!options?.mailbox?.available} disabled={!options?.mailbox?.available} onCheckedChange={form.setMailEnabled} aria-label="Suggest tasks from my mail" />
+      <Switch checked={form.mailEnabled} disabled={!options?.mailbox?.available} onCheckedChange={form.setMailEnabled} aria-label="Suggest tasks from my mail" />
       <span className="min-w-0 flex-1">Suggest tasks from my mail<span className="block text-xs text-muted-foreground">{options === null ? 'Checking Outlook…' : options.mailbox?.available ? 'Off until you turn it on. Every suggestion waits in Triage for you.' : 'Classic Outlook mail is not available.'}</span></span>
     </label>
     {form.mailEnabled && options?.mailbox?.available && <div className="flex flex-col gap-3 rounded-lg border p-3 text-sm">

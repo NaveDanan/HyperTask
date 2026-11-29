@@ -77,6 +77,17 @@ it('routes setup options, day feedback and Focus visibility through the live reg
   active = false;
   await vi.advanceTimersByTimeAsync(300_000);
   expect(calls()).toBe(3);
+
+  await invoke(C.SetSetupScope, { ...version(await snapshot()), scope: { ...setup, jiraProjects: [] } });
+  vi.setSystemTime(new Date('2026-11-29T21:59:30Z'));
+  const beforeMidnight = await snapshot();
+  expect(beforeMidnight.day?.date.date).toBe('2026-11-29');
+  sender.send.mockClear();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(sender.send).toHaveBeenLastCalledWith(C.Snapshot, expect.objectContaining({
+    revision: beforeMidnight.revision,
+    day: expect.objectContaining({ date: { kind: 'civil-date', date: '2026-11-30', zone: setup.zone } }),
+  }));
   hub.invalidate();
 });
 
@@ -158,6 +169,7 @@ it('keeps mail idle without confirmation and purges excerpts when the verified p
   const sender = { mainFrame: {}, send: vi.fn() }, event = { sender, senderFrame: sender.mainFrame };
   const iso = new Date().toISOString();
   let activeStore = 'AA';
+  let outlookAvailable = true;
   const outlook = vi.fn(async (op: string, args?: { headerOnly?: boolean }) => {
     if (op === 'hub.store') return activeStore;
     if (op === 'hub.mailHeaders') return { storeId: activeStore, complete: true, exhausted: true, next: null,
@@ -166,7 +178,7 @@ it('keeps mail idle without confirmation and purges excerpts when the verified p
       body: args?.headerOnly ? '' : 'Please review the budget.', to: ['Yael'], sender: 'Colleague', distributionList: false };
     throw Error(op);
   });
-  const options = { directory: d.directory, window: () => ({ webContents: sender }) as never, outlookAvailable: () => true,
+  const options = { directory: d.directory, window: () => ({ webContents: sender }) as never, outlookAvailable: () => outlookAvailable,
     outlook: { request: outlook as never }, request: async (name: string) => ({ status: 0, payload: name === 'GetUserProfile'
       ? toBinary(UserProfilePBSchema, create(UserProfilePBSchema, { id: 42n }))
       : toBinary(WorkspaceLatestPBSchema, create(WorkspaceLatestPBSchema, { workspaceId: 'workspace' })) }),
@@ -186,8 +198,17 @@ it('keeps mail idle without confirmation and purges excerpts when the verified p
   const confirmed = { enabled: true, folders: ['inbox'], confirmedAt: { kind: 'instant', iso: new Date().toISOString() } };
   expect(await invoke(C.SetSetupScope, { ...version(await snapshot()), scope: { ...choices, mail: confirmed } })).toMatchObject({ scope: { mail: confirmed } });
   expect(await invoke(C.Refresh, version(await snapshot()))).toMatchObject({ tasks: [{ title: 'Please review the budget.', state: 'review' }] });
+  outlookAvailable = false;
+  outlook.mockClear();
+  const offlineChoices = { ...choices, hours: { start: '10:00', end: '17:00' }, mail: confirmed };
+  expect(await invoke(C.SetSetupScope, { ...version(await snapshot()), scope: offlineChoices })).toMatchObject({ scope: offlineChoices });
+  expect(await invoke(C.SetSetupScope, { ...version(await snapshot()), scope: {
+    ...offlineChoices, mail: { ...confirmed, folders: ['inbox', 'sent'] },
+  } })).toMatchObject({ ok: false, code: 'invalid' });
+  expect(outlook).not.toHaveBeenCalled();
   first.invalidate();
   activeStore = 'BB';
+  outlookAvailable = true;
   registerHyperTaskHubIpc(options);
   expect((await snapshot()).tasks).toEqual([]);
   expect(await invoke(C.GetSetupScope)).toMatchObject({ scope: { mail: null } });

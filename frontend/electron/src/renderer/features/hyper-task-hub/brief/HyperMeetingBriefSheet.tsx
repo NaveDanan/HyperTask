@@ -76,7 +76,7 @@ function HyperBriefRow({ item, nowMs, onOpen, selecting, selected, onSelect, ext
         <p dir="auto" className="min-w-0 flex-1 text-sm font-medium">{item.subject}</p>
         <Button variant="ghost" size="icon-xs" className="shrink-0 text-muted-foreground" aria-label={`Open ${item.subject}`} onClick={() => onOpen(item.id)}><SquareArrowOutUpRight className="size-3.5" /></Button>
       </div>
-      {item.excerpt && <p dir="auto" className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{item.excerpt}</p>}
+      {item.excerpt && <p dir="auto" className={cn('mt-0.5 text-xs text-muted-foreground', !selecting && 'line-clamp-2')}>{item.excerpt}</p>}
       {extra}
       <div className="mt-1 flex flex-wrap items-center gap-1">
         {item.manual && <Badge variant="primary-light" size="sm">Linked by you</Badge>}
@@ -92,16 +92,19 @@ function HyperBriefRow({ item, nowMs, onOpen, selecting, selected, onSelect, ext
 type HyperEligibleBrief = Extract<HyperMeetingBrief, { eligible: true }>;
 
 /** The brief's cited sections in D8.3 order. Empty sections are hidden; documents say so explicitly. */
-export function HyperMeetingBriefSections({ brief, row }: { brief: HyperEligibleBrief; row: (item: HyperMeetingBriefItem, extra?: ReactNode) => ReactNode }) {
+export function HyperMeetingBriefSections({ brief, row, expandThreads = false }: {
+  brief: HyperEligibleBrief; row: (item: HyperMeetingBriefItem, extra?: ReactNode) => ReactNode; expandThreads?: boolean;
+}) {
   return <>
     <HyperBriefSection title="My open actions" count={brief.openActions.length}>{brief.openActions.map(item => row(item))}</HyperBriefSection>
     <HyperBriefSection title="Decisions due" count={brief.decisionsDue.length}>{brief.decisionsDue.map(item => row(item))}</HyperBriefSection>
     <HyperBriefSection title="Blockers" count={brief.blockers.length}>{brief.blockers.map(item => row(item))}</HyperBriefSection>
     <HyperBriefSection title="Related issues" count={brief.relatedIssues.length}>{brief.relatedIssues.map(item => row(item))}</HyperBriefSection>
     <HyperBriefSection title="Open with attendees" count={brief.openWithAttendees.length}>{brief.openWithAttendees.map(item => row(item))}</HyperBriefSection>
-    <HyperBriefSection title="Recent threads" count={brief.threads.length}>{brief.threads.map(thread => row(thread.messages[0],
-      <>{thread.messages.length > 1 && <p className="mt-0.5 text-2xs text-muted-foreground">+{thread.messages.length - 1} more in this thread</p>}
-        {thread.messages[0].attachmentNames?.length ? <p className="mt-0.5 truncate text-2xs text-muted-foreground">Attachments: {thread.messages[0].attachmentNames.join(', ')}</p> : null}</>))}</HyperBriefSection>
+    <HyperBriefSection title="Recent threads" count={brief.threads.length}>{brief.threads.flatMap(thread =>
+      (expandThreads ? thread.messages : thread.messages.slice(0, 1)).map(message => row(message,
+        <>{!expandThreads && thread.messages.length > 1 && <p className="mt-0.5 text-2xs text-muted-foreground">+{thread.messages.length - 1} more in this thread</p>}
+          {message.attachmentNames?.length ? <p className="mt-0.5 truncate text-2xs text-muted-foreground">Attachments: {message.attachmentNames.join(', ')}</p> : null}</>)))}</HyperBriefSection>
     <HyperBriefSection title="Last time" count={brief.priorDecisions.length}>{brief.priorDecisions.map(item => row(item))}</HyperBriefSection>
     <HyperBriefSection title="Linked documents" count={brief.linkedDocuments.length} empty="No linked documents.">{brief.linkedDocuments.map(item => row(item))}</HyperBriefSection>
   </>;
@@ -124,8 +127,9 @@ export function HyperMeetingBriefSheet({ open, onOpenChange, state, zone, nowMs,
     ...brief.openActions, ...brief.decisionsDue, ...brief.relatedIssues, ...brief.blockers, ...brief.openWithAttendees,
     ...brief.threads.flatMap(thread => thread.messages), ...brief.priorDecisions, ...brief.linkedDocuments,
   ].filter(item => item.excerpt).map(item => item.id) : [], [brief]);
+  const selectedIds = [...new Set(excerptIds.filter(id => selected.has(id)))];
   const select = (id: string, on: boolean) => setSelected(previous => { const next = new Set(previous); if (on) next.add(id); else next.delete(id); return next; });
-  const startSelecting = () => { setSelected(new Set(excerptIds)); setSelecting(true); };
+  const startSelecting = () => { setSelected(new Set()); setSelecting(true); };
   const row = (item: HyperMeetingBriefItem, extra?: ReactNode) => <HyperBriefRow key={item.id} item={item} nowMs={nowMs} onOpen={onOpenEvidence} selecting={selecting} selected={selected.has(item.id)} onSelect={select} extra={extra} />;
 
   const timeLabel = brief && (() => {
@@ -165,15 +169,17 @@ export function HyperMeetingBriefSheet({ open, onOpenChange, state, zone, nowMs,
                 : summary.status === 'failed' ? <p className="mt-2 text-sm text-muted-foreground">{summary.error ?? 'The summary failed. The brief below is unchanged.'}</p>
                 : <p dir="auto" className="mt-2 whitespace-pre-wrap text-sm">{summary.text}</p>}
             </section>}
-            <HyperMeetingBriefSections brief={brief} row={row} />
+            <HyperMeetingBriefSections brief={brief} row={row} expandThreads={selecting} />
           </>}
       </div>
       {brief && <SheetFooter className="flex-col gap-2 border-t sm:flex-col">
         {selecting
           ? <div className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 text-xs text-muted-foreground">{selected.size} excerpt{selected.size === 1 ? '' : 's'} will be sent to your AI endpoint, as data only.</span>
+            <span className="min-w-0 flex-1 text-xs text-muted-foreground">{selectedIds.length
+              ? `${selectedIds.length} excerpt${selectedIds.length === 1 ? '' : 's'} will be sent to your AI endpoint, as data only.`
+              : 'Select the excerpts to send to your AI endpoint.'}</span>
             <Button size="sm" variant="ghost" onClick={() => setSelecting(false)}>Cancel</Button>
-            <Button size="sm" disabled={!selected.size} onClick={() => { onSummarize?.([...selected]); setSelecting(false); }}><Sparkles className="size-4" />Summarize</Button>
+            <Button size="sm" disabled={!selectedIds.length} onClick={() => { onSummarize?.(selectedIds); setSelecting(false); }}><Sparkles className="size-4" />Summarize</Button>
           </div>
           : <div className="flex flex-wrap items-center gap-2">
             {onMarkPrepared && brief.readiness !== 'prepared' && <Button size="sm" variant="outline" onClick={onMarkPrepared}><CircleCheck className="size-4" />Mark prepared</Button>}

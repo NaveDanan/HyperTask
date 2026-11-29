@@ -102,7 +102,7 @@ export function HyperHubCardSourceItems({ task, actions, write }: { task: HyperH
   </>;
 }
 
-function HyperHubCardMenu({ task, actions, nowMs, workdays, write }: Pick<HyperHubCardProps, 'task' | 'actions' | 'nowMs' | 'workdays' | 'write'>) {
+function HyperHubCardMenu({ task, actions, nowMs, zone, workdays, write }: Pick<HyperHubCardProps, 'task' | 'actions' | 'nowMs' | 'zone' | 'workdays' | 'write'>) {
   const triage = task.state === 'review';
   const openable = task.sources.filter(source => source.openable);
   const move = (state: HyperHubState) => actions.feedback(task, { type: 'set-state', state });
@@ -120,8 +120,8 @@ function HyperHubCardMenu({ task, actions, nowMs, workdays, write }: Pick<HyperH
         {task.pinned
           ? <DropdownMenuItem onClick={() => actions.feedback(task, { type: 'unpin' })}><PinOff className="size-4" />Unpin</DropdownMenuItem>
           : <DropdownMenuItem onClick={() => actions.feedback(task, { type: 'pin' })}><Pin className="size-4" />Pin to top</DropdownMenuItem>}
-        <DropdownMenuItem onClick={() => actions.feedback(task, { type: 'snooze', until: { kind: 'instant', iso: hyperHubNextWorkdayMorning(nowMs, workdays) } })}><Clock className="size-4" />Snooze until next workday</DropdownMenuItem>
-        <DropdownMenuItem onClick={() => actions.feedback(task, { type: 'snooze', until: { kind: 'instant', iso: hyperHubInDays(nowMs, 7) } })}><Clock className="size-4" />Snooze for a week</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => actions.feedback(task, { type: 'snooze', until: { kind: 'instant', iso: hyperHubNextWorkdayMorning(nowMs, workdays, zone) } })}><Clock className="size-4" />Snooze until next workday</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => actions.feedback(task, { type: 'snooze', until: { kind: 'instant', iso: hyperHubInDays(nowMs, 7, zone) } })}><Clock className="size-4" />Snooze for a week</DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
           <DropdownMenuLabel>Move to</DropdownMenuLabel>
@@ -172,7 +172,7 @@ export function HyperHubCard({ task, ranked, rank, nowMs, zone, workdays, action
       {task.pinned && <Pin aria-label="Pinned" className="size-3 shrink-0 text-muted-foreground" />}
       <span className="ml-auto flex shrink-0 items-center gap-1">
         {why}
-        {!overlay && <HyperHubCardMenu task={task} actions={actions} nowMs={nowMs} workdays={workdays} write={write} />}
+        {!overlay && <HyperHubCardMenu task={task} actions={actions} nowMs={nowMs} zone={zone} workdays={workdays} write={write} />}
       </span>
     </div>
     {editing && !overlay
@@ -244,7 +244,7 @@ export function HyperHubCard({ task, ranked, rank, nowMs, zone, workdays, action
     else if (key === 'd' && triage) run(() => actions.feedback(task, { type: 'dismiss' }));
     else if (key === 'e' && triage) run(() => { setDraft(task.title); setEditing(true); });
     else if (key === 'l' && suggestion) run(() => actions.feedback(task, { type: 'merge', otherTaskId: suggestion.other.id }));
-    else if (key === 's' && !triage) run(() => actions.feedback(task, { type: 'snooze', until: { kind: 'instant', iso: hyperHubNextWorkdayMorning(nowMs, workdays) } }));
+    else if (key === 's' && !triage) run(() => actions.feedback(task, { type: 'snooze', until: { kind: 'instant', iso: hyperHubNextWorkdayMorning(nowMs, workdays, zone) } }));
     else if (key === 'p' && !triage) run(() => actions.feedback(task, { type: task.pinned ? 'unpin' : 'pin' }));
     else if (key === 'x' && !triage && task.state !== 'done') run(() => actions.feedback(task, { type: 'set-state', state: 'done' }));
   };

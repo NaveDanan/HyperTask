@@ -155,12 +155,13 @@ export function useHyperHubSetupForm({ active, initial, defaultJiraProject, load
       jiraProjects: projectKeys.map(projectId => ({ connectionId: hyperHubJiraConnection, projectId })),
       nativeViews,
       nativeCalendars,
-      outlookCalendar: outlookCalendar && !!options?.outlook.available,
+      outlookCalendar: outlookCalendar && (!!options?.outlook.available || !!saved?.outlookCalendar),
       newsletterProjects: newsletterChoices.map(([projectId, resourceId]) => ({ connectionId: hyperHubNewsletterConnection, projectId, resourceId })),
       // Consent (spec D4.5): no scan runs until the owner turns this on and confirms the scope and retention.
-      mail: mailEnabled && mailFolders.size && options?.mailbox?.available
-        ? { enabled: true, folders: [...mailFolders], retentionDays, confirmedAt: now, importFlags: importFlags && options.mailbox.flagsVerified }
-        : null,
+      mail: !options?.mailbox?.available ? saved?.mail ?? null
+        : mailEnabled && mailFolders.size
+          ? { enabled: true, folders: [...mailFolders], retentionDays, confirmedAt: now, importFlags: importFlags && options.mailbox.flagsVerified }
+          : null,
       // Consent (spec D8.6): summaries also need a configured AI endpoint and a per-brief excerpt selection.
       ai: aiSummaries ? { summaries: true, confirmedAt: saved?.ai?.summaries ? saved.ai.confirmedAt ?? now : now } : null,
       // M5 E1.2: off by default; main binds consent to the configured connection.

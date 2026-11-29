@@ -103,7 +103,7 @@ function HyperDoFirstCard({ today, snapshot, nowMs, actions, differs }: Pick<Hyp
     <div className="mt-2"><HyperTaskMeta task={task} nowMs={nowMs} zone={zone} /></div>
     <div className="mt-4 flex flex-wrap gap-2">
       {task.state !== 'doing' && <Button size="sm" onClick={() => actions.feedback(task, { type: 'set-state', state: 'doing' })}><Play className="size-4" />{startNow ? 'Start' : `Start now`}</Button>}
-      <Button size="sm" variant="outline" onClick={() => actions.feedback(task, { type: 'snooze', until: { kind: 'instant', iso: hyperHubNextWorkdayMorning(nowMs, snapshot.settings.workdays) } })}><Clock className="size-4" />Snooze</Button>
+      <Button size="sm" variant="outline" onClick={() => actions.feedback(task, { type: 'snooze', until: { kind: 'instant', iso: hyperHubNextWorkdayMorning(nowMs, snapshot.settings.workdays, snapshot.settings.zone) } })}><Clock className="size-4" />Snooze</Button>
       <Button size="sm" variant="ghost" onClick={() => actions.feedback(task, { type: 'not-today' })}><Sunset className="size-4" />Not today</Button>
       {primary?.openable && <Button size="sm" variant="ghost" onClick={() => actions.openSource(primary)}><SquareArrowOutUpRight className="size-4" />Open <bdi>{primary.label}</bdi></Button>}
       {(() => { const chip = differs?.(task); return chip && actions.changeStatus ? <Button size="sm" variant="ghost" className="text-warning-foreground dark:text-warning" title={`${hyperWriteSourceName[chip.write]} still shows ${chip.observedName}. Review a status change.`}
