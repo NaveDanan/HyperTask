@@ -7,7 +7,7 @@ import type {
 } from '@shared/HyperBots';
 import { hyperBotsMailDelivery } from '@shared/HyperBots';
 import { HyperBotA2uiInteractionSchema, HyperBotA2uiMessages } from '@shared/HyperBotA2ui';
-import { HyperBotAsset, HyperBotAssetKind } from '@shared/HyperBotSkills';
+import { HYPER_DISTRIBUTE_FROM_GENERAL, HYPER_BOT_ASSET_LIMIT, HyperBotAsset, HyperBotAssetKind } from '@shared/HyperBotSkills';
 import { HyperBotPersonalizationState, HyperBotPersonalizationTarget } from '@shared/HyperBotPersonalization';
 import { hyperBotEmptyProfile } from './HyperBotPersonalization';
 
@@ -84,6 +84,7 @@ const Shape = z.object({
   tombstones: z.record(z.string(), Tombstone).default({}),
   settings: z.record(z.string(), z.unknown()).nullable(),
   assets: z.array(HyperBotAsset).default([]),
+  hyperDistributionSkillVersion: z.literal(1).optional(),
   personalization: z.record(z.string(), z.unknown()).default({}).catch({}),
 });
 
@@ -93,6 +94,7 @@ type State = {
   version: 1; seq: number; messages: Stored[]; runs: HyperBotsRun[]; approvals: HyperBotsApprovalRecord[];
   tombstones: Record<string, Tomb>; settings: HyperBotsSettings | null; assets: HyperBotAsset[];
   personalization: Record<string, HyperBotPersonalizationState>;
+  hyperDistributionSkillVersion?: 1;
 };
 const empty = (): State => ({ version: 1, seq: 0, messages: [], runs: [], approvals: [], tombstones: {}, settings: null, assets: [], personalization: {} });
 const now = () => new Date().toISOString();
@@ -170,7 +172,7 @@ export function hyperBotsParseState(value: unknown): { state: State; repaired: b
     if (parsed.success && HyperBotPersonalizationTarget.shape.botId.safeParse(botId).success) personalization[botId] = parsed.data;
     else repaired = true;
   }
-  return { state: { version: 1, seq: shape.data.seq, messages, runs, approvals, tombstones, settings, assets: shape.data.assets, personalization }, repaired };
+  return { state: { version: 1, seq: shape.data.seq, messages, runs, approvals, tombstones, settings, assets: shape.data.assets, personalization, hyperDistributionSkillVersion: shape.data.hyperDistributionSkillVersion }, repaired };
 }
 
 export class HyperBotsStore {
@@ -256,6 +258,17 @@ export class HyperBotsStore {
 
   savePersonalization(botId: string, profile: HyperBotPersonalizationState): void {
     this.mutate(st => { st.personalization[botId] = copy(profile); });
+  }
+
+  seedHyperDistributionSkill(): void {
+    if (this.state.hyperDistributionSkillVersion === 1) return;
+    this.mutate(st => {
+      if (!st.assets.some(asset => asset.id === HYPER_DISTRIBUTE_FROM_GENERAL.id)) {
+        if (st.assets.length >= HYPER_BOT_ASSET_LIMIT) return;
+        st.assets.push(copy(HYPER_DISTRIBUTE_FROM_GENERAL));
+      }
+      st.hyperDistributionSkillVersion = 1;
+    });
   }
 
   assets(): HyperBotAsset[] { return copy(this.state.assets); }

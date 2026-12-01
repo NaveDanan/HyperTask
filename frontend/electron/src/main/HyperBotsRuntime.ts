@@ -189,6 +189,7 @@ const SettingsSchema = z.strictObject({
     .refine((rooms) => uniq(rooms.map((r) => r.id)), 'Room ids must be unique.'),
   permissionLevel: z.enum(HYPER_BOTS_PERMISSION_LEVELS).optional(),
   projectToolsVersion: z.literal(1).optional(),
+  projectDistributionVersion: z.literal(1).optional(),
   outlookRemovalVersion: z.literal(1).optional(),
   policy: z.strictObject(Object.fromEntries(readTools.map((n) => [n, z.enum(['ask', 'allow']).default('ask')])), 'Policy may only name read tools.'),
 }).superRefine((s, ctx) => {

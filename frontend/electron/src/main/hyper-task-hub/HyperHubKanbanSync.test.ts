@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { CellChangesetPBSchema, CellIdPBSchema, CellPBSchema, CreateSelectOptionPayloadPBSchema } from '@shared/protobuf/hyper-database2/cell_entities_pb';
 import { DatabasePBSchema } from '@shared/protobuf/hyper-database2/database_entities_pb';
 import { DateCellChangesetPBSchema, DateCellDataPBSchema } from '@shared/protobuf/hyper-database2/date_entities_pb';
-import { CreateFieldPayloadPBSchema, FieldPBSchema, FieldType, RepeatedFieldPBSchema, type FieldPB } from '@shared/protobuf/hyper-database2/field_entities_pb';
+import { CreateFieldPayloadPBSchema, FieldPBSchema, FieldType, RepeatedFieldPBSchema, TypeOptionChangesetPBSchema, type FieldPB } from '@shared/protobuf/hyper-database2/field_entities_pb';
 import { FieldSettingsChangesetPBSchema, FieldVisibility } from '@shared/protobuf/hyper-database2/field_settings_entities_pb';
 import { RepeatedGroupPBSchema } from '@shared/protobuf/hyper-database2/group_pb';
 import { CreateRowPayloadPBSchema, RepeatedRowIdPBSchema, RowMetaPBSchema } from '@shared/protobuf/hyper-database2/row_entities_pb';
@@ -110,6 +110,12 @@ function createMockKanbanCore(extraViews: ViewPB[] = []) {
       case 'CreateSelectOption': {
         const args = fromBinary(CreateSelectOptionPayloadPBSchema, payload);
         return ok(SelectOptionPBSchema, { id: `opt-new-${nextOption++}`, name: args.optionName, color: SelectOptionColorPB.Blue });
+      }
+      case 'UpdateFieldTypeOption': {
+        writes.push(op);
+        const args = fromBinary(TypeOptionChangesetPBSchema, payload);
+        getField(args.fieldId)!.typeOptionData = args.typeOptionData;
+        return { status: Status.Ok, payload: new Uint8Array() };
       }
       case 'InsertOrUpdateSelectOption': {
         writes.push(op);
@@ -261,6 +267,11 @@ function createMockKanbanCore(extraViews: ViewPB[] = []) {
 }
 
 describe('HyperHubKanbanSync helpers', () => {
+  it('never labels a renamed General descendant as a project', () => {
+    const general = create(ViewPBSchema, { id: 'general', parentViewId: 'space', name: 'Shared work', oneOfExtra: { case: 'extra', value: '{"hyper_general_project":true}' } });
+    const child = create(ViewPBSchema, { id: 'events', parentViewId: general.id, name: 'Team events' });
+    expect(hyperResolveTaskProjectName({ task: { projectId: '', sources: [] }, allViews: [general, child], boardViewId: 'home', boardDatabaseId: 'home-db', primary: { ...record(), key: { kind: 'hypertask', workspaceId: 'workspace', databaseId: 'events-db', rowId: 'r' }, openTarget: { kind: 'hypertask', workspaceId: 'workspace', databaseId: 'events-db', viewId: child.id, rowId: 'r' } } })).toBeUndefined();
+  });
   it('maps Kanban statuses to Task Hub states and ignores unknown columns', () => {
     expect(hyperKanbanStatusToHubState('To Do')).toBe('ready');
     expect(hyperKanbanStatusToHubState('In Progress')).toBe('doing');
@@ -272,9 +283,9 @@ describe('HyperHubKanbanSync helpers', () => {
   });
 
   it('resolves project names across Jira, Newsletter, nested HyperTask boards, Outlook mail, and preserves native Home Kanban cards', () => {
-    const parent = create(ViewPBSchema, { id: 'p-web', name: 'Website Redesign', layout: ViewLayoutPB.Document });
+    const parent = create(ViewPBSchema, { id: 'p-web', parentViewId: 'workspace', name: 'Website Redesign', layout: ViewLayoutPB.Document });
     const childBoard = create(ViewPBSchema, { id: 'v-web-board', parentViewId: 'p-web', name: 'Kanban', layout: ViewLayoutPB.Board });
-    const namedBoard = create(ViewPBSchema, { id: 'v-mobile', name: 'Mobile App', layout: ViewLayoutPB.Board });
+    const namedBoard = create(ViewPBSchema, { id: 'v-mobile', parentViewId: 'workspace', name: 'Mobile App', layout: ViewLayoutPB.Board });
     const allViews = [parent, childBoard, namedBoard];
     const base = { task: { projectId: '', sources: [] }, allViews, boardViewId: 'home-board', boardDatabaseId: 'home-db' };
 
@@ -335,7 +346,7 @@ describe('HyperHubKanbanSync integration with HyperTaskHubService', () => {
   it('syncs active Task Hub tasks with status, project, and due date idempotently without duplicating, keeps triage/dismissed off board, and syncs bidirectionally without loops', async ({ onTestFinished }) => {
     const d = disk();
     onTestFinished(d.cleanup);
-    const parentView = create(ViewPBSchema, { id: 'p-web', name: 'Website Redesign', layout: ViewLayoutPB.Document });
+    const parentView = create(ViewPBSchema, { id: 'p-web', parentViewId: 'workspace', name: 'Website Redesign', layout: ViewLayoutPB.Document });
     const webBoard = create(ViewPBSchema, { id: 'v-web', parentViewId: 'p-web', name: 'Board', layout: ViewLayoutPB.Board });
     const mock = createMockKanbanCore([parentView, webBoard]);
     const accountId = (await hyperBotsReadIdentity(mock.request))!.key;
@@ -463,6 +474,20 @@ describe('HyperHubKanbanSync integration with HyperTaskHubService', () => {
     expect(snap2.tasks).toHaveLength(5);
     expect(mock.rows).toHaveLength(4);
     expect(mock.writes).toEqual([]);
+
+    // A distribution assignment survives refresh and project renaming without duplicating aggregate cards.
+    const assignment = create(FieldPBSchema, { id: 'f-assigned-project', name: 'HyperTask project assignment', fieldType: FieldType.RichText });
+    mock.fields.push(assignment);
+    const assigned = mock.rows.find(row => mock.readCard(row).title === 'Fix login redirect')!;
+    assigned.text[assignment.id] = parentView.id;
+    await service.syncKanban('hub');
+    expect(mock.readCard(assigned).project).toBe('Website Redesign');
+    parentView.name = 'Web delivery';
+    await service.syncKanban('hub');
+    expect(mock.readCard(assigned).project).toBe('Web delivery');
+    expect(mock.rows).toHaveLength(4);
+    parentView.name = 'Website Redesign';
+    await service.syncKanban('hub');
 
     // 3. Accepting a triage item syncs it to Home Kanban under "To Do" / "Outlook mail".
     const triageTask = snap2.tasks.find(t => t.title === 'Approve Q1 budget')!;

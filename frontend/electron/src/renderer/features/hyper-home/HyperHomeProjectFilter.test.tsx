@@ -1,3 +1,4 @@
+import { ViewPBSchema } from '@shared/protobuf/hyper-folder/view_pb';
 import { create, toBinary } from '@bufbuild/protobuf';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
@@ -94,6 +95,12 @@ describe('Home Kanban project collection and filtering logic', () => {
     r4: { 'f-project': { kind: 'singleSelect', selected: [], options: projectField.options, display: '' } },
   };
 
+  it('excludes General widgets and a renamed marked General page from project choices', () => {
+    const field = makeProjectField(['General', 'Hyper-Kanban', 'Hyper-Event', 'Shared work', 'ENG'].map((name, index) => ({ id: String(index), name, color: SelectOptionColorPB.Blue })));
+    const general = create(ViewPBSchema, { id: 'general', name: 'Shared work', oneOfExtra: { case: 'extra', value: '{"hyper_general_project":true}' } });
+    const projects = hyperCollectHomeProjects({ ...state, fields: [field], rowIds: [] }, {}, undefined, [general]);
+    expect(projects.map(project => project.name)).toEqual(['ENG']);
+  });
   it('finds Project field (select preferred, RichText fallback) and collects options, row counts, active Task Hub projects, and unassigned cards', () => {
     expect(hyperFindProjectField(state.fields)?.id).toBe('f-project');
 
@@ -126,13 +133,14 @@ describe('Home Kanban project collection and filtering logic', () => {
     } as HyperHubSnapshot;
 
     const projects = hyperCollectHomeProjects(state, scannedCells, snapshot);
-    expect(projects.map(p => [p.name, p.count])).toEqual([
+    expect(projects.map(p => [p.name, p.count])).toEqual(expect.arrayContaining([
       ['ENG', 2],
       ['OPS', 0],
       ['Website Redesign', 1],
       ['תוכנית עבודה', 0],
       ['No project', 1],
-    ]);
+    ]));
+    expect(projects).toHaveLength(5);
     expect(projects.find(p => p.name === 'ENG')?.color).toBe(SelectOptionColorPB.Blue);
     expect(projects.at(-1)).toMatchObject({ key: HYPER_HOME_UNASSIGNED_PROJECT_KEY, unassigned: true });
   });

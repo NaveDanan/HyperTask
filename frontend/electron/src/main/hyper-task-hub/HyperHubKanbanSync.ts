@@ -1,3 +1,4 @@
+import { hyperProjectForView } from '@shared/HyperGeneralProject';
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { TZDate } from '@date-fns/tz';
 import type { HyperHubDate, HyperHubOpenTarget, HyperHubTaskView } from '@shared/HyperTaskHub';
@@ -5,13 +6,13 @@ import { hyperIsGeneralKanban } from '@shared/HyperTaskView';
 import { CellChangesetPBSchema, CellIdPBSchema, CellPBSchema, CreateSelectOptionPayloadPBSchema } from '@shared/protobuf/hyper-database2/cell_entities_pb';
 import { DatabasePBSchema, DatabaseViewIdPBSchema } from '@shared/protobuf/hyper-database2/database_entities_pb';
 import { DateCellChangesetPBSchema, DateCellDataPBSchema } from '@shared/protobuf/hyper-database2/date_entities_pb';
-import { CreateFieldPayloadPBSchema, FieldPBSchema, FieldType, GetFieldPayloadPBSchema, RepeatedFieldPBSchema, type FieldPB } from '@shared/protobuf/hyper-database2/field_entities_pb';
+import { CreateFieldPayloadPBSchema, FieldPBSchema, FieldType, GetFieldPayloadPBSchema, RepeatedFieldPBSchema, TypeOptionChangesetPBSchema, type FieldPB } from '@shared/protobuf/hyper-database2/field_entities_pb';
 import { FieldSettingsChangesetPBSchema, FieldVisibility } from '@shared/protobuf/hyper-database2/field_settings_entities_pb';
 import { GroupByFieldPayloadPBSchema, RepeatedGroupPBSchema } from '@shared/protobuf/hyper-database2/group_pb';
 import { OrderObjectPositionTypePB } from '@shared/protobuf/hyper-database2/position_entities_pb';
 import { CreateRowPayloadPBSchema, RepeatedRowIdPBSchema, RowMetaPBSchema } from '@shared/protobuf/hyper-database2/row_entities_pb';
 import {
-  MultiSelectTypeOptionPBSchema, RepeatedSelectOptionPayloadSchema, SelectOptionCellChangesetPBSchema,
+  MultiSelectTypeOptionPBSchema, SelectOptionCellChangesetPBSchema,
   SelectOptionCellDataPBSchema, SelectOptionColorPB, SelectOptionPBSchema, SingleSelectTypeOptionPBSchema,
   type SelectOptionPB,
 } from '@shared/protobuf/hyper-database2/select_option_entities_pb';
@@ -29,7 +30,6 @@ export const HYPER_HUB_DUE_FIELD_NAME = 'Due';
 
 const decoder = new TextDecoder();
 const ORIGIN_HEX_RE = /^[a-f0-9]{64}$/;
-const GENERIC_VIEW_NAME_RE = /^(board|kanban|gantt|grid|tasks?|table|view|untitled|hyper-kanban)$/i;
 
 const statusKey = (value: string) => value.trim().toLowerCase().replace(/[\s_-]+/g, '');
 
@@ -116,17 +116,7 @@ export function hyperResolveTaskProjectName(input: {
     const viewId = primary.openTarget?.kind === 'hypertask' ? primary.openTarget.viewId : undefined;
     const view = viewId ? byId.get(viewId) : undefined;
     if (view) {
-      const ownName = view.name.trim();
-      if (ownName && !GENERIC_VIEW_NAME_RE.test(ownName)) return clip(ownName);
-      const seen = new Set<string>([view.id]);
-      let parent = byId.get(view.parentViewId);
-      while (parent && !seen.has(parent.id)) {
-        seen.add(parent.id);
-        const name = parent.name.trim();
-        if (name && !GENERIC_VIEW_NAME_RE.test(name)) return clip(name);
-        parent = byId.get(parent.parentViewId);
-      }
-      if (ownName) return clip(ownName);
+      return clip(hyperProjectForView(view, allViews)?.name ?? '');
     }
     return clip(primary.label || 'HyperTask');
   }
@@ -224,6 +214,7 @@ interface BoardRowSnapshot {
   dueTimestamp: bigint | null;
   dueIncludeTime: boolean;
   originKey?: string;
+  assignedProjectId?: string;
   link?: string;
 }
 
@@ -301,6 +292,7 @@ export class HyperHubKanbanSync {
       let originField = fields.find(f => !f.isPrimary && f.fieldType === FieldType.RichText && f.name.toLowerCase() === HYPER_HUB_ORIGIN_FIELD_NAME.toLowerCase());
       let linkField = fields.find(f => !f.isPrimary && f.fieldType === FieldType.RichText && f.name.toLowerCase() === HYPER_HUB_SOURCE_LINK_FIELD_NAME.toLowerCase());
 
+      const assignmentField = fields.find(f => f.fieldType === FieldType.RichText && f.name === 'HyperTask project assignment');
       const statusOptions = statusField ? selectOptions(statusField) : [];
       const projectOptions = projectField ? selectOptions(projectField) : [];
 
@@ -313,13 +305,14 @@ export class HyperHubKanbanSync {
       for (let i = 0; i < rowIds.length; i += 16) {
         const chunk = rowIds.slice(i, i + 16);
         const snapshots = await Promise.all(chunk.map(async (rowId): Promise<BoardRowSnapshot> => {
-          const [titleCell, statusCell, projectCell, dueCell, originCell, linkCell] = await Promise.all([
+          const [titleCell, statusCell, projectCell, dueCell, originCell, linkCell, assignmentCell] = await Promise.all([
             readCell(rowId, titleField.id),
             statusField ? readCell(rowId, statusField.id) : undefined,
             projectField ? readCell(rowId, projectField.id) : undefined,
             dueField ? readCell(rowId, dueField.id) : undefined,
             originField ? readCell(rowId, originField.id) : undefined,
             linkField ? readCell(rowId, linkField.id) : undefined,
+            assignmentField ? readCell(rowId, assignmentField.id) : undefined,
           ]);
           const statusSelected = statusCell ? decodeSelectCell(statusCell.data) : [];
           const projectSelected = projectCell ? decodeSelectCell(projectCell.data) : [];
@@ -337,6 +330,7 @@ export class HyperHubKanbanSync {
             dueTimestamp: dueDecoded.timestamp,
             dueIncludeTime: dueDecoded.includeTime,
             originKey,
+            assignedProjectId: assignmentCell ? decoder.decode(assignmentCell.data).trim() : undefined,
             link,
           };
         }));
@@ -439,8 +433,8 @@ export class HyperHubKanbanSync {
             viewId, fieldId: field.id, optionName: spec.name,
           });
           option = create(SelectOptionPBSchema, { ...created, color: spec.color });
-          await core.writeVoid('InsertOrUpdateSelectOption', RepeatedSelectOptionPayloadSchema, {
-            viewId, fieldId: field.id, items: [option],
+          await core.writeVoid('UpdateFieldTypeOption', TypeOptionChangesetPBSchema, {
+            viewId, fieldId: field.id, typeOptionData: toBinary(SingleSelectTypeOptionPBSchema, create(SingleSelectTypeOptionPBSchema, { options: [...statusOptions, option] })),
           });
           statusOptions.push(option);
         }
@@ -467,8 +461,8 @@ export class HyperHubKanbanSync {
             viewId, fieldId: field.id, optionName: projectName.trim(),
           });
           option = create(SelectOptionPBSchema, { ...created, color: hyperProjectOptionColor(projectName) });
-          await core.writeVoid('InsertOrUpdateSelectOption', RepeatedSelectOptionPayloadSchema, {
-            viewId, fieldId: field.id, items: [option],
+          await core.writeVoid('UpdateFieldTypeOption', TypeOptionChangesetPBSchema, {
+            viewId, fieldId: field.id, typeOptionData: toBinary(SingleSelectTypeOptionPBSchema, create(SingleSelectTypeOptionPBSchema, { options: [...projectOptions, option] })),
           });
           projectOptions.push(option);
         }
@@ -517,7 +511,8 @@ export class HyperHubKanbanSync {
 
           let desiredState: HyperHubActiveState = item.task.state;
           let desiredTitle = item.task.title.slice(0, 500);
-          const desiredProject = item.isNativeGeneralKanban
+          const assignedProject = existingRow?.assignedProjectId ? views.find(view => view.id === existingRow.assignedProjectId && hyperProjectForView(view, views)?.id === view.id) : undefined;
+          const desiredProject = assignedProject ? assignedProject.name : item.isNativeGeneralKanban
             ? undefined
             : hyperResolveTaskProjectName({
                 task: item.task,

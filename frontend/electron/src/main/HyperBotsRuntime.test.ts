@@ -46,6 +46,7 @@ function testSettings(over: Partial<HyperBotsSettings> = {}): HyperBotsSettings 
   return {
     version: 1,
     projectToolsVersion: 1,
+    projectDistributionVersion: 1,
     outlookRemovalVersion: 1,
     bots: [
       { id: 'scout', name: 'Scout', instructions: 'You read mail.', model: 'm-scout', tools: ['outlook_list_events'] },

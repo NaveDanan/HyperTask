@@ -242,3 +242,28 @@ All paths below are in src/renderer/features/hyper-bots/.
 - npm run typecheck: passed.
 - npx --offline --no-install vitest run src/renderer/features/hyper-bots src/renderer/features/home src/renderer/features/tabs src/renderer/features/sidebar: 13 files, 131 tests passed. Includes temporary collapse/restore, manual override and responsive transitions, stale slot-owner cleanup, tool/provider mapping, unique SVG references, and the empty group-list action.
 - Electron and mock harnesses were not launched. Claude should review chrome/card title alignment, entering/switching/closing tabs, rail/header/hotkey overrides, the 899/900px boundary, the details overlay/scrim, dialogs opened from the chrome list (focus restoration and theme scope), and 14–16px logos in light/dark/custom themes with increased text scale.
+
+## Distribution from General
+
+Every workspace initializes a **General** document containing **Hyper-Kanban** and **Hyper-Event**. They aggregate work across projects. Existing marked widgets move under General with the same view/database IDs, names, extras, favorites and pins. The migration finds markers rather than names, respects a renamed General page, and seeds its editable description only when creating it. One main-process queue deduplicates all three views when Home, Task Hub, the calendar pin and bots initialize together.
+
+| Tool | Access | Behavior |
+| --- | --- | --- |
+| `hypertask_list_projects` | Read | Dedicated top-level projects, with Kanban, Gantt and native Calendar IDs and workspace paths. Excludes General and its aggregate widgets. |
+| `hypertask_create_project_view` | Write | Creates a missing `board`, `gantt` or `calendar` inside a listed project. Reuses an existing view of that kind. Gantt uses Grid with `hyper_layout: 'gantt'`. |
+| `hypertask_move_task` | Write | Copies title, description, status, verified assignees and dates into a project task view, then removes the source after saving. Custom source properties are retained in the description. |
+| `hypertask_list_calendars` | Read | Native calendars and project paths, explicitly identifying General Hyper-Event. |
+| `hypertask_search_events` | Read | Native calendar rows, descriptions, start/end timestamps and all-day state; supports title, row ID, time range and pagination. Defaults to General. |
+| `hypertask_create_event` | Write | Native calendar row using the calendar's configured date field and layout settings. Creates a date field if needed. |
+| `hypertask_update_event` | Write | Changes a native event's title, description or dates after looking it up. |
+| `hypertask_move_event` | Write | Saves the event in a project calendar before removing its source. |
+
+Task moves between linked views of the same database are refused because the row is already available there. Rows with document content or attachments are kept in place and the bot reports that those need transfer in the app. A failed destination write leaves the source intact. A failed or uncertain second step reports both source and destination row IDs; inspect them before retrying.
+
+Task Hub mirrors retain their General aggregate card. Distribution creates or reuses one destination mirror carrying the same Hub origin, then sets the General card's Project and its stable project assignment. Sync respects that assignment, including after a project rename, and continues reconciling the aggregate card. The bot reports `mode: 'project-assignment'` and `sourceRetained: true`. Repeated distribution to that destination reuses its mirror.
+
+Calendar timestamps use ISO 8601 with an explicit UTC offset. All-day ranges use an exclusive end; without an end, a new all-day event lasts one day and a timed event lasts one hour. Gantt task dates continue to use local `YYYY-MM-DD` dates. Native calendar tools do not send invitations or modify Outlook overlays; use the existing Outlook tools for those operations.
+
+`hypertask_create_task` and `hypertask_create_event` accept an optional `source: { subject, id?, link? }` (at least an ID or link is required). The reference is appended to the description, so an Outlook email read with `outlook_read_message` can become a project task or meeting without resending the email.
+
+**Hyper Distribute from General** is seeded once into the editable Global Skills library. It guides project discovery, owner clarification for ambiguous items, missing-view creation, task and native-event distribution, email references and result summaries. Its edits and deletion persist. The skill itself grants no connector permissions: the usual enabled-tool checklist, approval policies and account/workspace fingerprints apply. Existing Scout installations gain the distribution tools once when project tools were already enabled; subsequent opt-outs persist.

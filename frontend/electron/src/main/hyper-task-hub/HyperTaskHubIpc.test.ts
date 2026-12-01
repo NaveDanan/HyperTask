@@ -3,7 +3,7 @@ import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { net, safeStorage, dialog, BrowserWindow } from 'electron';
 import { CellChangesetPBSchema, CellIdPBSchema, CellPBSchema, CreateSelectOptionPayloadPBSchema } from '@shared/protobuf/hyper-database2/cell_entities_pb';
 import { DatabasePBSchema } from '@shared/protobuf/hyper-database2/database_entities_pb';
-import { CreateFieldPayloadPBSchema, FieldPBSchema, FieldType, RepeatedFieldPBSchema, type FieldPB } from '@shared/protobuf/hyper-database2/field_entities_pb';
+import { CreateFieldPayloadPBSchema, FieldPBSchema, FieldType, RepeatedFieldPBSchema, TypeOptionChangesetPBSchema, type FieldPB } from '@shared/protobuf/hyper-database2/field_entities_pb';
 import { DatabaseNotification } from '@shared/protobuf/hyper-database2/notification_pb';
 import { CreateRowPayloadPBSchema, RowMetaPBSchema } from '@shared/protobuf/hyper-database2/row_entities_pb';
 import { RepeatedSelectOptionPayloadSchema, SelectOptionCellChangesetPBSchema, SelectOptionCellDataPBSchema, SelectOptionColorPB, SelectOptionPBSchema, SingleSelectTypeOptionPBSchema, type SelectOptionPB } from '@shared/protobuf/hyper-database2/select_option_entities_pb';
@@ -315,6 +315,11 @@ it('syncs Task Hub tasks to Home Hyper-Kanban and reflects Kanban moves back via
       case 'CreateSelectOption': {
         const a = fromBinary(CreateSelectOptionPayloadPBSchema, payload);
         return ok(SelectOptionPBSchema, { id: `o${nextOption++}`, name: a.optionName, color: SelectOptionColorPB.Blue });
+      }
+      case 'UpdateFieldTypeOption': {
+        const a = fromBinary(TypeOptionChangesetPBSchema, payload);
+        fields.find(field => field.id === a.fieldId)!.typeOptionData = a.typeOptionData;
+        return { status: 0, payload: new Uint8Array() };
       }
       case 'InsertOrUpdateSelectOption': {
         const a = fromBinary(RepeatedSelectOptionPayloadSchema, payload);

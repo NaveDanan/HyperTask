@@ -1,3 +1,4 @@
+import { ensureHyperGeneralProject } from '@/features/hyper-home/HyperGeneralProject';
 import { ViewLayoutPB, type ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { ViewBackendService } from '@/features/view/view-service';
 import { mergeViewExtra, viewExtra } from '@/features/view/view-ext';
@@ -11,15 +12,15 @@ function hyperGeneralUnwrap<T>(result: HyperResult<T>): T { if (!result.ok) thro
 export function ensureHyperGeneralCalendar(workspaceId: string): Promise<ViewPB> {
   const pending = hyperGeneralPending.get(workspaceId); if (pending) return pending;
   const run = (async () => {
+    const general = await ensureHyperGeneralProject(workspaceId);
     const key = `hyperGeneralCalendarViewId:${workspaceId}`, cached = KeyValueStorage.get(key);
     // GetAllViews excludes trash (including descendants) in the core.
     const views = hyperGeneralUnwrap(await ViewBackendService.getAllViews()).items;
     const valid = (view: ViewPB) => view.layout === ViewLayoutPB.Calendar && hyperIsGeneralCalendar(view);
     let view = views.find(view => view.id === cached && valid(view)) ?? views.find(valid);
     if (!view) {
-      const space = sidebarSpace.store.getState().currentSpace;
       if (!sidebarSpace.store.getState().isInitialized || sidebarSpace.actions.workspaceId !== workspaceId) throw new Error('The calendar workspace is not ready.');
-      view = hyperGeneralUnwrap(await ViewBackendService.createView({ layoutType: ViewLayoutPB.Calendar, name: 'Hyper-Event', parentViewId: space?.id ?? workspaceId, openAfterCreate: false }));
+      view = hyperGeneralUnwrap(await ViewBackendService.createView({ layoutType: ViewLayoutPB.Calendar, name: 'Hyper-Event', parentViewId: general.id, openAfterCreate: false, extra: JSON.stringify({ hyper_general_calendar: true }) }));
       view = hyperGeneralUnwrap(await ViewBackendService.updateView({ viewId: view.id, extra: mergeViewExtra(view, { hyper_general_calendar: true }) }));
     }
     // The General calendar is now Hyper-Event; a user-chosen name is kept.

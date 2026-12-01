@@ -1,3 +1,12 @@
+import { FieldSettingsChangesetPBSchema, FieldVisibility } from '@shared/protobuf/hyper-database2/field_settings_entities_pb';
+import { hyperProjectForView, hyperProjectViews } from '@shared/HyperGeneralProject';
+import { hyperIsGeneralCalendar } from '@shared/HyperTaskView';
+import { CalendarLayoutSettingPBSchema } from '@shared/protobuf/hyper-database2/calendar_entities_pb';
+import { DateCellChangesetPBSchema, DateCellDataPBSchema } from '@shared/protobuf/hyper-database2/date_entities_pb';
+import { RepeatedRowIdPBSchema } from '@shared/protobuf/hyper-database2/row_entities_pb';
+import { DatabaseLayoutPB, LayoutSettingChangesetPBSchema } from '@shared/protobuf/hyper-database2/setting_entities_pb';
+import type { HyperBotsListProjects, HyperBotsCreateProjectView, HyperBotsMoveTask, HyperBotsEventSearch, HyperBotsEventCreate, HyperBotsEventUpdate, HyperBotsEventMove } from './HyperBotsProjectTools';
+import { ensureHyperGeneralProjectCore } from './HyperGeneralProjectCore';
 import { createHash } from 'node:crypto';
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import type { HyperBotsCardRow } from '@shared/HyperBots';
@@ -6,11 +15,11 @@ import { HyperPeopleFieldIcon, hyperIsPeopleField } from '@shared/HyperPeoplePro
 import { hyperTaskViewExtra, hyperTaskViewKind } from '@shared/HyperTaskView';
 import { DatabasePBSchema, DatabaseViewIdPBSchema } from '@shared/protobuf/hyper-database2/database_entities_pb';
 import { CellChangesetPBSchema, CellIdPBSchema, CellPBSchema, CreateSelectOptionPayloadPBSchema } from '@shared/protobuf/hyper-database2/cell_entities_pb';
-import { CreateFieldPayloadPBSchema, FieldChangesetPBSchema, FieldPBSchema, FieldType, GetFieldPayloadPBSchema, RepeatedFieldPBSchema, type FieldPB } from '@shared/protobuf/hyper-database2/field_entities_pb';
+import { CreateFieldPayloadPBSchema, FieldChangesetPBSchema, FieldPBSchema, FieldType, GetFieldPayloadPBSchema, RepeatedFieldPBSchema, TypeOptionChangesetPBSchema, type FieldPB } from '@shared/protobuf/hyper-database2/field_entities_pb';
 import { RepeatedGroupPBSchema } from '@shared/protobuf/hyper-database2/group_pb';
 import { OrderObjectPositionTypePB } from '@shared/protobuf/hyper-database2/position_entities_pb';
 import { CreateRowPayloadPBSchema, RowMetaPBSchema } from '@shared/protobuf/hyper-database2/row_entities_pb';
-import { RepeatedSelectOptionPayloadSchema, SelectOptionCellChangesetPBSchema, SelectOptionCellDataPBSchema, SelectOptionColorPB, SelectOptionPBSchema, SingleSelectTypeOptionPBSchema, MultiSelectTypeOptionPBSchema } from '@shared/protobuf/hyper-database2/select_option_entities_pb';
+import { SelectOptionCellChangesetPBSchema, SelectOptionCellDataPBSchema, SelectOptionColorPB, SelectOptionPBSchema, SingleSelectTypeOptionPBSchema, MultiSelectTypeOptionPBSchema } from '@shared/protobuf/hyper-database2/select_option_entities_pb';
 import { DatabaseViewSettingPBSchema } from '@shared/protobuf/hyper-database2/setting_entities_pb';
 import { CreateViewPayloadPBSchema, RepeatedViewPBSchema, UpdateViewPayloadPBSchema, ViewIdPBSchema, ViewLayoutPB, ViewPBSchema, type ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { QueryWorkspacePBSchema, RepeatedWorkspaceMemberPBSchema } from '@shared/protobuf/hyper-user/workspace_pb';
@@ -61,6 +70,7 @@ export class HyperBotsProjectTasks {
       cards.push({ label: 'Existing task', value: (await table.title(input.rowId)).slice(0, 300) || 'Untitled' });
     }
     if (input.title) cards.push({ label: 'Title', value: input.title });
+    if ('source' in input && input.source) cards.push({ label: 'Source email', value: JSON.stringify(input.source), long: true });
     if (input.description !== undefined) cards.push({ label: 'Description', value: input.description || 'Clear description', long: true });
     if (input.status) cards.push({ label: 'Status', value: input.status });
     if (input.assignees) cards.push({ label: 'Set assignees', value: input.assignees.map(person => `${person.name} (${person.email})`).join(', ') || 'Clear assignees' });
@@ -162,7 +172,7 @@ export class HyperBotsProjectTasks {
   }
 
   create(input: HyperBotsProjectCreate, signal: AbortSignal, approved?: string | null) {
-    return this.mutate(input, signal, approved);
+    return this.mutate({ ...input, description: this.sourceDescription(input.description, input.source) }, signal, approved);
   }
 
   update(input: HyperBotsProjectUpdate, signal: AbortSignal, approved?: string | null) {
@@ -178,7 +188,7 @@ export class HyperBotsProjectTasks {
       }
       if (!scope.view && rowId) throw new HyperBotsToolError('refused', 'The General Kanban does not have that task.');
       const view = scope.view ?? await scope.core.write('CreateView', ViewPBSchema, CreateViewPayloadPBSchema, {
-        parentViewId: scope.workspaceId, layout: ViewLayoutPB.Board, name: 'Hyper-Kanban',
+        parentViewId: (await ensureHyperGeneralProjectCore(scope.core, scope.workspaceId)).id, layout: ViewLayoutPB.Board, name: 'Hyper-Kanban',
         oneOfExtra: { case: 'extra', value: JSON.stringify({ hyper_general_kanban: true }) },
       });
       if (view.oneOfIsLocked.value) throw new HyperBotsToolError('refused', 'The selected view is locked.');
@@ -233,7 +243,7 @@ export class HyperBotsProjectTasks {
       const assignees = peopleIn(people);
       return { rowId, title: name, description, status: status[0]?.name ?? null, assignees: assignees.length ? assignees : mapped.map(option => ({ name: option.name })), ...dates };
     };
-    return { core, view, rowIds, primary, fields: fields.items, groupField, statusField, peopleField, mappedAssignee, descriptionField, gantt, config, readText, selected, title, summary };
+    return { core, view, database, rowIds, primary, fields: fields.items, groupField, statusField, peopleField, mappedAssignee, descriptionField, gantt, config, readText, selected, title, summary };
   }
 
   private async changeTask(table: Awaited<ReturnType<HyperBotsProjectTasks['table']>>, input: HyperBotsProjectCreate | HyperBotsProjectUpdate, rowId?: string) {
@@ -284,7 +294,7 @@ export class HyperBotsProjectTasks {
         let option = available.find(option => fold(option.name) === fold(person.name));
         if (!option) {
           option = await core.read('CreateSelectOption', SelectOptionPBSchema, CreateSelectOptionPayloadPBSchema, { viewId: view.id, fieldId: mapped.id, optionName: person.name });
-          await core.writeVoid('InsertOrUpdateSelectOption', RepeatedSelectOptionPayloadSchema, { viewId: view.id, fieldId: mapped.id, items: [option] });
+          await this.writeOptions(core, view.id, mapped, [...available, option]);
           available.push(option);
         }
         assigneeOptionIds.push(option.id);
@@ -343,5 +353,287 @@ export class HyperBotsProjectTasks {
       if (!targetRowId) throw error;
       throw new HyperBotsToolError('transport', `HyperTask could not confirm every change to task ${targetRowId}. Check the task in the selected view before retrying.`);
     }
+  }
+  private serialize<T>(run: () => Promise<T>): Promise<T> {
+    const work = this.mutations.then(run); this.mutations = work.catch(() => {}); return work;
+  }
+  private hash(value: unknown) { return createHash('sha256').update(JSON.stringify(value, (_, item) => typeof item === 'bigint' ? String(item) : item)).digest('hex'); }
+  private verify(approved: string | null | undefined, fingerprint: string) {
+    if (approved && approved !== fingerprint) throw new HyperBotsToolError('refused', 'The source or destination changed since approval. Search again and request a new approval.');
+  }
+  private sourceDescription(description?: string, source?: HyperBotsProjectCreate['source']) {
+    return source ? [description, `Source email: ${source.subject}`, source.id && `Message ID: ${source.id}`, source.link].filter(Boolean).join('\n\n') : description;
+  }
+  private async index(signal: AbortSignal, approved?: string | null) {
+    const { core, workspaceId } = await this.workspace(signal, approved);
+    const { items } = await core.read('GetAllViews', RepeatedViewPBSchema);
+    return { core, workspaceId, items };
+  }
+  private path(view: ViewPB, items: readonly ViewPB[]) {
+    const byId = new Map(items.map(item => [item.id, item])), names: string[] = [], seen = new Set<string>();
+    let next: ViewPB | undefined = view;
+    while (next && !seen.has(next.id)) { seen.add(next.id); names.unshift(next.name || 'Untitled'); next = byId.get(next.parentViewId); }
+    return names.join(' / ');
+  }
+  async listProjects(input: HyperBotsListProjects, signal: AbortSignal, approved?: string | null) {
+    const { core, items } = await this.index(signal, approved);
+    const projects = hyperProjectViews(items).filter(view => !input.query || fold(view.name).includes(fold(input.query)));
+    const output = [];
+    for (const project of projects) {
+      await core.read('GetView', ViewPBSchema, ViewIdPBSchema, { value: project.id });
+      const views = items.filter(view => hyperProjectForView(view, items)?.id === project.id && (hyperTaskViewKind(view) || view.layout === ViewLayoutPB.Calendar));
+      output.push({ projectId: project.id, name: project.name, path: this.path(project, items), views: await Promise.all(views.map(async item => {
+        const view = await core.read('GetView', ViewPBSchema, ViewIdPBSchema, { value: item.id });
+        return { viewId: view.id, kind: view.layout === ViewLayoutPB.Calendar ? 'calendar' : hyperTaskViewKind(view), path: this.path(view, items) };
+      })) });
+    }
+    await core.pin(); return { projects: output };
+  }
+  private async projectViewScope(input: HyperBotsCreateProjectView, signal: AbortSignal, approved?: string | null) {
+    const { core, workspaceId, items } = await this.index(signal);
+    const candidate = hyperProjectViews(items).find(view => view.id === input.projectId);
+    if (!candidate) throw new HyperBotsToolError('refused', 'Choose a dedicated top-level project returned by hypertask_list_projects. General is not a target project.');
+    const project = await core.read('GetView', ViewPBSchema, ViewIdPBSchema, { value: candidate.id });
+    if (project.oneOfIsLocked.value) throw new HyperBotsToolError('refused', 'The project is locked.');
+    const fingerprint = this.hash([this.userKey, workspaceId, project.id, project.parentViewId, project.name, input.kind]);
+    this.verify(approved, fingerprint); return { core, project, items, fingerprint };
+  }
+  async bindProjectView(input: HyperBotsCreateProjectView, signal: AbortSignal): Promise<HyperBotsBinding> {
+    const { project, items, fingerprint } = await this.projectViewScope(input, signal);
+    return { destination: this.path(project, items), fingerprint, card: [{ label: 'View', value: input.name || ({ board: 'Hyper-Kanban', gantt: 'Hyper-Gantt', calendar: 'Hyper-Event' }[input.kind]) }, { label: 'Layout', value: input.kind }] };
+  }
+  createProjectView(input: HyperBotsCreateProjectView, signal: AbortSignal, approved?: string | null) {
+    return this.serialize(async () => {
+      const { core, project, items } = await this.projectViewScope(input, signal, approved);
+      const existing = items.find(view => hyperProjectForView(view, items)?.id === project.id && (input.kind === 'calendar' ? view.layout === ViewLayoutPB.Calendar : hyperTaskViewKind(view) === input.kind));
+      const view = existing ?? await core.write('CreateView', ViewPBSchema, CreateViewPayloadPBSchema, {
+        parentViewId: project.id, name: input.name || ({ board: 'Hyper-Kanban', gantt: 'Hyper-Gantt', calendar: 'Hyper-Event' }[input.kind]),
+        layout: input.kind === 'board' ? ViewLayoutPB.Board : input.kind === 'calendar' ? ViewLayoutPB.Calendar : ViewLayoutPB.Grid,
+        ...(input.kind === 'gantt' ? { oneOfExtra: { case: 'extra' as const, value: JSON.stringify({ hyper_layout: 'gantt' }) } } : {}),
+      });
+      return { projectId: project.id, viewId: view.id, kind: input.kind, path: this.path(view, [...items, view]), created: !existing };
+    });
+  }
+  private async target(core: HyperBotsProjectCore, id: string, calendar: boolean) {
+    const { items } = await core.read('GetAllViews', RepeatedViewPBSchema);
+    const view = await core.read('GetView', ViewPBSchema, ViewIdPBSchema, { value: id });
+    const project = hyperProjectForView(view, items);
+    if (!items.some(item => item.id === id) || !project || !hyperProjectViews(items).some(item => item.id === project.id) ||
+      (calendar ? view.layout !== ViewLayoutPB.Calendar : !['board', 'gantt'].includes(hyperTaskViewKind(view) ?? ''))) throw new HyperBotsToolError('refused', 'Choose a Kanban, Gantt or calendar view inside a dedicated project. General is not a distribution target.');
+    if (view.oneOfIsLocked.value || project.oneOfIsLocked.value) throw new HyperBotsToolError('refused', 'The destination view or project is locked.');
+    return { view, project, path: this.path(view, items) };
+  }
+  private async moveTaskScope(input: HyperBotsMoveTask, signal: AbortSignal, approved?: string | null) {
+    const scope = await this.destination(input, signal);
+    if (!scope.view || scope.view.oneOfIsLocked.value) throw new HyperBotsToolError('refused', 'The source task view is unavailable or locked.');
+    const source = await this.table(scope.core, scope.view), target = await this.target(scope.core, input.targetViewId, false);
+    if (!source.rowIds.includes(input.rowId)) throw new HyperBotsToolError('refused', 'That task is no longer in the selected view.');
+    const destination = await this.table(scope.core, target.view);
+    if (source.database.id === destination.database.id) throw new HyperBotsToolError('refused', 'These views share a database; the task is already available in the destination.');
+    const task = await source.summary(input.rowId);
+    if (!source.gantt && source.fields.some(field => field.fieldType === FieldType.DateTime)) Object.assign(task, await new HyperBotsGanttTasks(scope.core, scope.view, source.fields, source.rowIds).dates(input.rowId));
+    const fingerprint = this.hash([scope.fingerprint, scope.view.parentViewId, scope.view.name, input.targetViewId, target.path, target.view.oneOfExtra, task]);
+    this.verify(approved, fingerprint);
+    return { ...scope, source, target, destination, task, fingerprint };
+  }
+  async bindMoveTask(input: HyperBotsMoveTask, signal: AbortSignal): Promise<HyperBotsBinding> {
+    const { source, target, task, fingerprint } = await this.moveTaskScope(input, signal);
+    return { destination: target.path, fingerprint, card: [{ label: 'Task', value: `\u200E\u2068${task.title}\u2069` }, { label: 'Move', value: `\u200E\u2068${source.view.name}\u2069 → \u2068${target.path}\u2069` }, { label: 'Description', value: task.description || '(empty)', long: true }, { label: 'Status', value: task.status || 'No status' }, { label: 'Assignees', value: task.assignees.map(person => person.name).join(', ') || '(none)' }, ...(task.startDate ? [{ label: 'Start date', value: task.startDate }] : []), ...(task.endDate ? [{ label: 'End date', value: task.endDate }] : [])] };
+  }
+  private async preserveSource(table: Awaited<ReturnType<HyperBotsProjectTasks['table']>>, rowId: string, description: string, keep: boolean, taskFields = true) {
+    const meta = table.database.rows.find(row => row.id === rowId);
+    if (!keep && (meta?.oneOfIsDocumentEmpty.value === false || (meta?.oneOfAttachmentCount.value ?? 0n) > 0n)) throw new HyperBotsToolError('refused', 'This row has document content or attachments. Keep it in place until those are transferred in the app. No task was moved.');
+    const handled = new Set([table.primary.id, table.descriptionField?.id, ...(taskFields ? [table.statusField?.id, table.peopleField?.id, table.mappedAssignee?.id, table.config?.start_field_id, table.config?.end_field_id] : [])]);
+    const extra: string[] = [];
+    for (const field of table.fields) {
+      if (handled.has(field.id) || /^HyperTask (Hub origin|project assignment)$/i.test(field.name)) continue;
+      const cell = await table.core.read('GetCell', CellPBSchema, CellIdPBSchema, { viewId: table.view.id, rowId, fieldId: field.id });
+      if (!cell.data.length) continue;
+      const value = [FieldType.SingleSelect, FieldType.MultiSelect].includes(field.fieldType) ? fromBinary(SelectOptionCellDataPBSchema, cell.data).selectOptions.map(item => item.name).join(', ') : field.fieldType === FieldType.DateTime ? JSON.stringify(fromBinary(DateCellDataPBSchema, cell.data), (_, value) => typeof value === 'bigint' ? String(value) : value) : decoder.decode(cell.data);
+      if (value) extra.push(`${field.name}: ${value}`);
+    }
+    return [description, extra.length ? 'Source properties:\n' + extra.join('\n') : ''].filter(Boolean).join('\n\n');
+  }
+  private async writeOptions(core: HyperBotsProjectCore, viewId: string, field: FieldPB, options: ReturnType<typeof selectOptions>) {
+    const data = field.fieldType === FieldType.SingleSelect ? toBinary(SingleSelectTypeOptionPBSchema, create(SingleSelectTypeOptionPBSchema, { options })) : toBinary(MultiSelectTypeOptionPBSchema, create(MultiSelectTypeOptionPBSchema, { options }));
+    // InsertOrUpdateSelectOption also edits a cell and requires an existing row; schema edits use the field event.
+    await core.writeVoid('UpdateFieldTypeOption', TypeOptionChangesetPBSchema, { viewId, fieldId: field.id, typeOptionData: data });
+    field.typeOptionData = data;
+  }
+  private async prepareMoveStatus(table: Awaited<ReturnType<HyperBotsProjectTasks['table']>>, status: string | null) {
+    if (!status || selectOptions(table.statusField ?? create(FieldPBSchema)).some(option => option.name === status)) return;
+    const field = table.statusField ?? await table.core.write('CreateField', FieldPBSchema, CreateFieldPayloadPBSchema, { viewId: table.view.id, fieldType: FieldType.SingleSelect, oneOfFieldName: { case: 'fieldName', value: 'Status' } });
+    const option = await table.core.read('CreateSelectOption', SelectOptionPBSchema, CreateSelectOptionPayloadPBSchema, { viewId: table.view.id, fieldId: field.id, optionName: status });
+    await this.writeOptions(table.core, table.view.id, field, [...selectOptions(field), option]);
+    table.statusField = field;
+  }
+  private async setRichText(table: Awaited<ReturnType<HyperBotsProjectTasks['table']>>, rowId: string, name: string, value: string) {
+    const matches = table.fields.filter(field => field.name === name);
+    if (matches.length > 1 || matches[0] && (matches[0].isPrimary || matches[0].fieldType !== FieldType.RichText)) throw new HyperBotsToolError('refused', `The ${name} field is ambiguous or has the wrong type.`);
+    const field = matches[0] ?? await table.core.write('CreateField', FieldPBSchema, CreateFieldPayloadPBSchema, { viewId: table.view.id, fieldType: FieldType.RichText, oneOfFieldName: { case: 'fieldName', value: name } });
+    if (!matches.length) {
+      table.fields.push(field);
+      await table.core.writeVoid('UpdateFieldSettings', FieldSettingsChangesetPBSchema, { viewId: table.view.id, fieldId: field.id, oneOfVisibility: { case: 'visibility', value: FieldVisibility.AlwaysHidden } });
+    }
+    await table.core.writeVoid('UpdateCell', CellChangesetPBSchema, { viewId: table.view.id, rowId, fieldId: field.id, cellChangeset: value });
+  }
+  moveTask(input: HyperBotsMoveTask, signal: AbortSignal, approved?: string | null) {
+    return this.serialize(async () => {
+      const { core, source, target, destination, task } = await this.moveTaskScope(input, signal, approved);
+      const originField = source.fields.find(field => field.fieldType === FieldType.RichText && field.name === 'HyperTask Hub origin');
+      const origin = originField && (await source.readText(input.rowId, originField.id)).trim();
+      const synced = !!origin && /^[a-f0-9]{64}$/.test(origin);
+      if (task.assignees.some(person => !('email' in person))) throw new HyperBotsToolError('refused', 'Resolve the source assignee names to verified email addresses before moving this task.');
+      const description = await this.preserveSource(source, input.rowId, [task.description, !destination.gantt && (task.startDate || task.endDate) ? `Schedule: ${task.startDate || ''} → ${task.endDate || ''}` : ''].filter(Boolean).join('\n\n'), synced);
+      let copied: Awaited<ReturnType<HyperBotsProjectTasks['changeTask']>> | undefined;
+      if (synced) {
+        const field = destination.fields.find(field => field.fieldType === FieldType.RichText && field.name === 'HyperTask Hub origin');
+        if (field) for (const rowId of destination.rowIds) if ((await destination.readText(rowId, field.id)).trim() === origin) {
+          copied = { viewId: target.view.id, view: hyperTaskViewKind(target.view), task: await destination.summary(rowId) }; break;
+        }
+      }
+      await this.prepareMoveStatus(destination, task.status);
+      copied = await this.changeTask(destination, { title: task.title, description, status: task.status ?? 'No status', assignees: task.assignees as HyperMention[],
+        ...(destination.gantt ? { startDate: task.startDate ?? undefined, endDate: task.endDate ?? undefined } : {}) }, copied?.task.rowId);
+      try {
+        if (synced) {
+          await this.setRichText(destination, copied.task.rowId, 'HyperTask Hub origin', origin!);
+          await this.setRichText(source, input.rowId, 'HyperTask project assignment', target.project.id);
+          const projectFields = source.fields.filter(field => /^projects?$/i.test(field.name));
+          if (projectFields.length > 1) throw new HyperBotsToolError('refused', 'The source Project property is ambiguous.');
+          const projectField = projectFields[0] ?? await core.write('CreateField', FieldPBSchema, CreateFieldPayloadPBSchema, { viewId: source.view.id, fieldType: FieldType.SingleSelect, oneOfFieldName: { case: 'fieldName', value: 'Project' } });
+          if (projectField.fieldType === FieldType.RichText) await core.writeVoid('UpdateCell', CellChangesetPBSchema, { viewId: source.view.id, rowId: input.rowId, fieldId: projectField.id, cellChangeset: target.project.name });
+          else if ([FieldType.SingleSelect, FieldType.MultiSelect].includes(projectField.fieldType)) {
+            let option = selectOptions(projectField).find(option => option.name === target.project.name);
+            if (!option) { option = await core.read('CreateSelectOption', SelectOptionPBSchema, CreateSelectOptionPayloadPBSchema, { viewId: source.view.id, fieldId: projectField.id, optionName: target.project.name }); await this.writeOptions(core, source.view.id, projectField, [...selectOptions(projectField), option]); }
+            await core.writeVoid('UpdateSelectOptionCell', SelectOptionCellChangesetPBSchema, { cellIdentifier: { viewId: source.view.id, rowId: input.rowId, fieldId: projectField.id }, insertOptionIds: [option.id], deleteOptionIds: (await source.selected(input.rowId, projectField.id)).filter(item => item.id !== option.id).map(item => item.id) });
+          } else throw new HyperBotsToolError('refused', 'The source Project property must be text or a select property.');
+        } else await core.writeVoid('DeleteRows', RepeatedRowIdPBSchema, { viewId: source.view.id, rowIds: [input.rowId] });
+      } catch (error) {
+        return { moved: false, partial: true, sourceViewId: source.view.id, sourceRowId: input.rowId, destinationViewId: copied.viewId, destinationRowId: copied.task.rowId,
+          message: `Destination task ${copied.task.rowId} is saved. Source removal or project assignment could not be confirmed; inspect both rows before retrying. ${error instanceof Error ? error.message : String(error)}` };
+      }
+      return { moved: true, mode: synced ? 'project-assignment' : 'move', sourceRetained: synced, sourceViewId: source.view.id, sourceRowId: input.rowId, ...copied };
+    });
+  }
+  async listCalendars(input: HyperBotsListProjects, signal: AbortSignal, approved?: string | null) {
+    const { core, items } = await this.index(signal, approved);
+    const views = [];
+    for (const item of items) {
+      if (item.layout !== ViewLayoutPB.Calendar || input.query && !fold(this.path(item, items)).includes(fold(input.query))) continue;
+      const view = await core.read('GetView', ViewPBSchema, ViewIdPBSchema, { value: item.id });
+      views.push({ viewId: view.id, name: view.name, path: this.path(view, items), general: hyperIsGeneralCalendar(view), projectId: hyperProjectForView(view, items)?.id ?? null });
+    }
+    await core.pin(); return { calendars: views };
+  }
+  private async eventScope(input: { viewId?: string; rowId?: string }, signal: AbortSignal) {
+    const { core, workspaceId, items } = await this.index(signal);
+    const id = input.viewId ?? items.find(hyperIsGeneralCalendar)?.id;
+    const view = id ? await core.read('GetView', ViewPBSchema, ViewIdPBSchema, { value: id }) : undefined;
+    if (view && (view.layout !== ViewLayoutPB.Calendar || !items.some(item => item.id === view.id))) throw new HyperBotsToolError('refused', 'That ID does not identify a native calendar in the current workspace.');
+    const table = view && await this.table(core, view);
+    const settings = view && await core.read('GetDatabaseSetting', DatabaseViewSettingPBSchema, DatabaseViewIdPBSchema, { value: view.id });
+    const configured = settings?.layoutSetting?.oneOfCalendar.value;
+    const dateField = table?.fields.find(field => field.id === configured?.fieldId && field.fieldType === FieldType.DateTime)
+      ?? table?.fields.find(field => field.fieldType === FieldType.DateTime);
+    if (input.rowId && !table?.rowIds.includes(input.rowId)) throw new HyperBotsToolError('refused', 'That event is no longer in the selected calendar.');
+    const event = input.rowId && table ? await this.eventSummary(table, dateField?.id, input.rowId) : undefined;
+    const fingerprint = this.hash([this.userKey, workspaceId, input.viewId ?? 'general-calendar', view?.parentViewId, view?.name, configured, dateField?.id, event]);
+    return { core, workspaceId, items, view, table, configured, dateField, event, fingerprint };
+  }
+  private async eventSummary(table: Awaited<ReturnType<HyperBotsProjectTasks['table']>>, dateFieldId: string | undefined, rowId: string) {
+    const task = await table.summary(rowId);
+    const cell = dateFieldId && await table.core.read('GetCell', CellPBSchema, CellIdPBSchema, { viewId: table.view.id, rowId, fieldId: dateFieldId });
+    const date = cell ? fromBinary(DateCellDataPBSchema, cell.data) : undefined;
+    const timestamp = date?.oneOfTimestamp.value, end = date?.isRange ? date.oneOfEndTimestamp.value : timestamp;
+    const iso = (value: bigint | undefined) => value === undefined ? null : new Date(Number(value) * 1000).toISOString();
+    return { rowId, title: task.title, description: task.description, start: iso(timestamp), end: iso(end), allDay: !date?.includeTime };
+  }
+  async bindEvent(input: Partial<HyperBotsEventCreate> & { rowId?: string }, signal: AbortSignal): Promise<HyperBotsBinding> {
+    const scope = await this.eventScope(input, signal);
+    const card: HyperBotsCardRow[] = [];
+    if (scope.event) card.push({ label: 'Existing event', value: `\u200E\u2068${scope.event.title}\u2069` });
+    if (input.title) card.push({ label: 'Title', value: `\u200E\u2068${input.title}\u2069` });
+    if (input.description !== undefined || input.source) card.push({ label: 'Description', value: this.sourceDescription(input.description, input.source) || 'Clear description', long: true });
+    if (input.start) card.push({ label: 'Start', value: input.start });
+    if (input.end) card.push({ label: 'End', value: input.end });
+    if (input.allDay !== undefined) card.push({ label: 'All day', value: input.allDay ? 'Yes' : 'No' });
+    await scope.core.pin();
+    return { destination: scope.view ? this.path(scope.view, scope.items) : 'General / Hyper-Event', fingerprint: scope.fingerprint, card };
+  }
+  async searchEvents(input: HyperBotsEventSearch, signal: AbortSignal, approved?: string | null) {
+    const scope = await this.eventScope(input, signal); this.verify(approved, scope.fingerprint);
+    if (!scope.table) return { viewId: null, events: [], nextOffset: null };
+    if (input.start && input.end && Date.parse(input.end) <= Date.parse(input.start)) throw new HyperBotsToolError('args', 'End must follow start.');
+    const offset = input.offset ?? 0, limit = input.limit ?? 15;
+    const ids = input.rowId ? [input.rowId] : scope.table.rowIds.slice(offset);
+    const events = []; let scanned = 0;
+    for (const id of ids) {
+      const event = await this.eventSummary(scope.table, scope.dateField?.id, id); scanned++;
+      if (input.query && !fold(event.title).includes(fold(input.query))) continue;
+      if (input.start && (!event.end || Date.parse(event.end) < Date.parse(input.start))) continue;
+      if (input.end && (!event.start || Date.parse(event.start) >= Date.parse(input.end))) continue;
+      events.push(event); if (events.length >= limit) break;
+    }
+    await scope.core.pin(); return { viewId: scope.view!.id, events, nextOffset: !input.rowId && scanned < ids.length ? offset + scanned : null };
+  }
+  createEvent(input: HyperBotsEventCreate, signal: AbortSignal, approved?: string | null) { return this.serialize(() => this.writeEvent(input, signal, approved)); }
+  updateEvent(input: HyperBotsEventUpdate, signal: AbortSignal, approved?: string | null) { return this.serialize(() => this.writeEvent(input, signal, approved)); }
+  private async writeEvent(input: HyperBotsEventCreate | HyperBotsEventUpdate, signal: AbortSignal, approved?: string | null) {
+    let scope = await this.eventScope(input, signal); this.verify(approved, scope.fingerprint);
+    if (!scope.view) {
+      const general = await ensureHyperGeneralProjectCore(scope.core, scope.workspaceId);
+      const view = await scope.core.write('CreateView', ViewPBSchema, CreateViewPayloadPBSchema, { parentViewId: general.id, layout: ViewLayoutPB.Calendar, name: 'Hyper-Event', oneOfExtra: { case: 'extra', value: JSON.stringify({ hyper_general_calendar: true }) } });
+      scope = await this.eventScope({ ...input, viewId: view.id }, signal);
+    }
+    if (scope.view!.oneOfIsLocked.value) throw new HyperBotsToolError('refused', 'The calendar is locked.');
+    const start = input.start ?? scope.event?.start;
+    if (!start) throw new HyperBotsToolError('args', 'Specify a start time.');
+    const allDay = input.allDay ?? scope.event?.allDay ?? false;
+    const end = input.end ?? (input.start === undefined ? scope.event?.end : undefined) ?? new Date(Date.parse(start) + (allDay ? 86_400_000 : 3_600_000)).toISOString();
+    if (!Number.isFinite(Date.parse(start)) || !Number.isFinite(Date.parse(end)) || Date.parse(end) < Date.parse(start)) throw new HyperBotsToolError('args', 'Event end must be at or after start.');
+    const table = scope.table!;
+    let dateField = scope.dateField;
+    if (!dateField) dateField = await scope.core.write('CreateField', FieldPBSchema, CreateFieldPayloadPBSchema, { viewId: scope.view!.id, fieldType: FieldType.DateTime, oneOfFieldName: { case: 'fieldName', value: 'Date' } });
+    if (scope.configured?.fieldId !== dateField.id) await scope.core.writeVoid('SetLayoutSetting', LayoutSettingChangesetPBSchema, {
+      viewId: scope.view!.id, layoutType: DatabaseLayoutPB.Calendar, oneOfCalendar: { case: 'calendar', value: create(CalendarLayoutSettingPBSchema, { ...create(CalendarLayoutSettingPBSchema), ...scope.configured, fieldId: dateField.id }) },
+    });
+    const rowId = 'rowId' in input ? input.rowId : undefined;
+    const saved = await this.changeTask(table, { title: input.title ?? scope.event!.title, description: this.sourceDescription(input.description ?? (input.source ? scope.event?.description : undefined), input.source) }, rowId);
+    try {
+      await scope.core.writeVoid('UpdateDateCell', DateCellChangesetPBSchema, { cellId: { viewId: scope.view!.id, rowId: saved.task.rowId, fieldId: dateField.id },
+        oneOfTimestamp: { case: 'timestamp', value: BigInt(Math.floor(Date.parse(start) / 1000)) }, oneOfEndTimestamp: { case: 'endTimestamp', value: BigInt(Math.floor(Date.parse(end) / 1000)) },
+        oneOfIncludeTime: { case: 'includeTime', value: !allDay }, oneOfIsRange: { case: 'isRange', value: Date.parse(end) !== Date.parse(start) },
+      });
+      const refreshed = await this.table(scope.core, scope.view!);
+      return { viewId: scope.view!.id, event: await this.eventSummary(refreshed, dateField.id, saved.task.rowId) };
+    } catch (error) {
+      throw new HyperBotsToolError('transport', `Event row ${saved.task.rowId} is saved in calendar ${scope.view!.id}, but its dates could not be confirmed. Inspect this row before retrying. ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  private async moveEventScope(input: HyperBotsEventMove, signal: AbortSignal, approved?: string | null) {
+    const scope = await this.eventScope(input, signal);
+    if (!scope.view || scope.view.oneOfIsLocked.value || !scope.event?.start) throw new HyperBotsToolError('refused', 'The source calendar is locked or the event has no date.');
+    const target = await this.target(scope.core, input.targetViewId, true);
+    const destination = await this.table(scope.core, target.view);
+    if (scope.table!.database.id === destination.database.id) throw new HyperBotsToolError('refused', 'These calendars share a database; the event is already available in the destination.');
+    const fingerprint = this.hash([scope.fingerprint, target.view.id, target.path, target.view.oneOfExtra]); this.verify(approved, fingerprint);
+    return { ...scope, target, fingerprint };
+  }
+  async bindMoveEvent(input: HyperBotsEventMove, signal: AbortSignal): Promise<HyperBotsBinding> {
+    const { view, target, event, fingerprint } = await this.moveEventScope(input, signal);
+    return { destination: target.path, fingerprint, card: [{ label: 'Event', value: `\u200E\u2068${event!.title}\u2069` }, { label: 'Move', value: `\u200E\u2068${view!.name}\u2069 → \u2068${target.path}\u2069` }, { label: 'Start', value: event!.start! }, { label: 'End', value: event!.end! }, { label: 'Description', value: event!.description || '(empty)', long: true }] };
+  }
+  moveEvent(input: HyperBotsEventMove, signal: AbortSignal, approved?: string | null) {
+    return this.serialize(async () => {
+      const scope = await this.moveEventScope(input, signal, approved);
+      const event = scope.event!;
+      const description = await this.preserveSource(scope.table!, input.rowId, event.description, false, false);
+      const saved = await this.writeEvent({ viewId: input.targetViewId, title: event.title, description, start: event.start!, end: event.end ?? event.start!, allDay: event.allDay }, signal);
+      try { await scope.core.writeVoid('DeleteRows', RepeatedRowIdPBSchema, { viewId: scope.view!.id, rowIds: [input.rowId] }); }
+      catch (error) { return { moved: false, partial: true, sourceViewId: scope.view!.id, sourceRowId: input.rowId, destinationViewId: saved.viewId, destinationRowId: saved.event.rowId,
+        message: `Destination event ${saved.event.rowId} is saved. Source removal could not be confirmed; inspect both calendars before retrying. ${error instanceof Error ? error.message : String(error)}` }; }
+      return { moved: true, sourceViewId: scope.view!.id, sourceRowId: input.rowId, ...saved };
+    });
   }
 }

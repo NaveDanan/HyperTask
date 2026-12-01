@@ -1,3 +1,6 @@
+import { hyperGeneralKind } from '@shared/HyperGeneralProject';
+import type { ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
+import { ViewBackendService } from '@/features/view/view-service';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FieldType } from '@shared/protobuf/hyper-database2/field_entities_pb';
 import type { SelectOptionColorPB } from '@shared/protobuf/hyper-database2/select_option_entities_pb';
@@ -73,7 +76,7 @@ function hubTaskProjectName(task: HyperHubTaskView, boardDatabaseId: string): st
   }
   if (primary.kind === 'hypertask') {
     if (boardDatabaseId && task.projectId === boardDatabaseId) return undefined;
-    return (primary.label.trim() || 'HyperTask').slice(0, 80);
+    return primary.label.trim() ? primary.label.trim().slice(0, 80) : undefined;
   }
   if (primary.kind === 'outlook-mail') return 'Outlook mail';
   return (task.projectId?.trim() || primary.label.trim() || undefined)?.slice(0, 80);
@@ -87,13 +90,15 @@ export function hyperCollectHomeProjects(
   state: Pick<HyperDatabaseState, 'databaseId' | 'fields' | 'rowIds' | 'cells'>,
   scannedCells: HyperDatabaseState['cells'],
   snapshot?: HyperHubSnapshot | null,
+  aggregateViews: readonly ViewPB[] = [],
 ): HyperHomeProjectOption[] {
   const projectField = hyperFindProjectField(state.fields);
+  const excluded = new Set(['General', 'General calendar', 'Hyper-Kanban', 'Hyper-Event', ...aggregateViews.filter(view => hyperGeneralKind(view)).map(view => view.name)].map(hyperNormalizeProjectKey));
   const entries = new Map<string, { name: string; count: number; color?: SelectOptionColorPB }>();
 
   for (const option of projectField?.options ?? []) {
     const name = option.name.trim();
-    if (!name) continue;
+    if (!name || excluded.has(hyperNormalizeProjectKey(name))) continue;
     const key = hyperNormalizeProjectKey(name);
     if (!entries.has(key)) entries.set(key, { name, count: 0, color: option.color });
   }
@@ -108,6 +113,7 @@ export function hyperCollectHomeProjects(
     }
     const seenOnRow = new Set<string>();
     for (const name of names) {
+      if (excluded.has(hyperNormalizeProjectKey(name))) continue;
       const key = hyperNormalizeProjectKey(name);
       if (seenOnRow.has(key)) continue;
       seenOnRow.add(key);
@@ -124,7 +130,7 @@ export function hyperCollectHomeProjects(
   for (const task of snapshot?.tasks ?? []) {
     if (!isActiveHubTask(task)) continue;
     const name = hubTaskProjectName(task, state.databaseId);
-    if (!name) continue;
+    if (!name || excluded.has(hyperNormalizeProjectKey(name))) continue;
     const key = hyperNormalizeProjectKey(name);
     if (!entries.has(key)) entries.set(key, { name, count: 0 });
   }
@@ -180,6 +186,12 @@ export function useHyperHomeKanbanSync(
 ): UseHyperHomeKanbanSyncResult {
   const snapshot = useHyperTaskHub(s => s.snapshot);
   const [selectedProjects, setSelectedProjects] = useState<ReadonlySet<string>>(() => new Set());
+  const [aggregateViews, setAggregateViews] = useState<ViewPB[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    void ViewBackendService.getAllViews().then(result => { if (!cancelled) setAggregateViews(result.ok ? result.value.items.filter(view => hyperGeneralKind(view)) : []); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [state.viewId, snapshot?.scopeGeneration]);
   const syncedScopeRef = useRef<string | null>(null);
 
   // Ensure Task Hub is loaded so Home Kanban syncs even if Focus bar is unmounted.
@@ -229,8 +241,8 @@ export function useHyperHomeKanbanSync(
   );
 
   const projects = useMemo(
-    () => hyperCollectHomeProjects(state, scan.cells, snapshot),
-    [state.databaseId, state.fields, state.rowIds, state.cells, scan.cells, snapshot],
+    () => hyperCollectHomeProjects(state, scan.cells, snapshot, aggregateViews),
+    [state.databaseId, state.fields, state.rowIds, state.cells, scan.cells, snapshot, aggregateViews],
   );
 
   const toggleProject = useCallback((projectKey: string) => {

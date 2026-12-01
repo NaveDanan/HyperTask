@@ -1,3 +1,5 @@
+import { ensureHyperGeneralKanban } from '@/features/hyper-home/HyperGeneralKanban';
+import { ensureHyperGeneralCalendar } from '@/features/hyper-outlook/HyperGeneralCalendar';
 // HomeSideBar (workspace/presentation/home/menu/sidebar/sidebar.dart): the bloc wiring, its
 // listeners, and the _Sidebar column.
 import { useEffect, useState } from 'react';
@@ -109,9 +111,22 @@ function SidebarScope({ user, workspaceId }: { user: UserProfilePB; workspaceId:
       void favoriteActions.fetchFavorites();
     });
 
+    let generalWorkspace = '';
+    const ensureGeneral = () => {
+      const workspaceId = sidebarSpace.actions.workspaceId;
+      if (!sidebarSpace.store.getState().isInitialized || !workspaceId || generalWorkspace === workspaceId) return;
+      generalWorkspace = workspaceId;
+      void Promise.all([ensureHyperGeneralKanban(workspaceId), ensureHyperGeneralCalendar(workspaceId)]).catch(error => {
+        if (generalWorkspace === workspaceId) generalWorkspace = '';
+        console.warn('General could not be initialized', error);
+      });
+    };
+    const stopGeneral = sidebarSpace.store.subscribe(ensureGeneral);
+    ensureGeneral();
     void sectionsActions.initial(user, initialWorkspaceId);
     void sidebarSpace.actions.initial(user, initialWorkspaceId, false);
     return () => {
+      stopGeneral();
       stopSections();
       stopSpace();
       stopWorkspace();

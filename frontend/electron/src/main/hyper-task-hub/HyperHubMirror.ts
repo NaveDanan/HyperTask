@@ -1,3 +1,4 @@
+import { ensureHyperGeneralProjectCore } from '../HyperGeneralProjectCore';
 import { AFRolePB, AuthTypePB, WorkspaceTypePB, UserWorkspaceIdPBSchema } from '@shared/protobuf/hyper-user/workspace_pb';
 import { UserProfilePBSchema, UserWorkspacePBSchema } from '@shared/protobuf/hyper-user/user_profile_pb';
 import { AFAccessLevelPB, SharedViewSectionPB, GetSharedViewSectionResponsePBSchema,
@@ -36,7 +37,7 @@ export class HyperHubMirror {
     const board = boards.items.find(v => v.layout === ViewLayoutPB.Board && hyperIsGeneralKanban(v));
     if (!board) await this.writable(core);
     const view = board ? await core.read('GetView', ViewPBSchema, ViewIdPBSchema, { value: board.id }) :
-      create ? await core.write('CreateView', ViewPBSchema, CreateViewPayloadPBSchema, { parentViewId: this.workspace, layout: ViewLayoutPB.Board,
+      create ? await core.write('CreateView', ViewPBSchema, CreateViewPayloadPBSchema, { parentViewId: (await ensureHyperGeneralProjectCore(core, this.workspace)).id, layout: ViewLayoutPB.Board,
         name: 'Hyper-Kanban', oneOfExtra: { case: 'extra', value: JSON.stringify({ hyper_general_kanban: true }) } }) : undefined;
     if (view && (!hyperIsGeneralKanban(view) || view.oneOfIsLocked.value)) throw new Error('Board is unavailable.');
     if (view) await this.writable(core, view);

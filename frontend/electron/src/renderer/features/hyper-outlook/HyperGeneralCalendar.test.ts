@@ -3,6 +3,7 @@ import { create } from '@bufbuild/protobuf';
 import { ViewLayoutPB, ViewPBSchema, type ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { eventsMock, kvMock, kvStore, notificationsMock } from '../sidebar/test/mocks';
 const state = vi.hoisted(() => ({ space: { id: 'space' } as { id: string } | null }));
+vi.mock('@/features/hyper-home/HyperGeneralProject', () => ({ ensureHyperGeneralProject: async () => ({ id: 'general-project' }) }));
 vi.mock('@/backend/events', () => eventsMock());
 vi.mock('@/backend/notifications', () => notificationsMock());
 vi.mock('@/startup/kv', () => kvMock());
@@ -17,7 +18,7 @@ beforeEach(() => {
   vi.clearAllMocks(); state.space = { id: 'space' }; for (const key of Object.keys(kvStore)) delete kvStore[key]; views = []; favorites = [];
   useFavoriteStore.setState({ views: [], pinnedViews: [], unpinnedViews: [], isLoading: false });
   vi.mocked(events.FolderEventGetAllViews).mockImplementation(async () => ({ ok: true, value: { items: views } }) as never);
-  vi.mocked(events.FolderEventCreateView).mockImplementation(async args => { const created = view('created'); views.push(created); expect(args).toMatchObject({ parentViewId: state.space?.id ?? 'workspace', layout: ViewLayoutPB.Calendar, setAsCurrent: false }); return { ok: true, value: created }; });
+  vi.mocked(events.FolderEventCreateView).mockImplementation(async args => { const created = view('created'); views.push(created); expect(args).toMatchObject({ parentViewId: 'general-project', layout: ViewLayoutPB.Calendar, setAsCurrent: false }); return { ok: true, value: created }; });
   vi.mocked(events.FolderEventUpdateView).mockImplementation(async args => { const item = views.find(view => view.id === args.viewId)!; if (args.oneOfExtra?.case === 'extra') item.oneOfExtra = args.oneOfExtra; return { ok: true, value: undefined }; });
   vi.mocked(events.FolderEventGetView).mockImplementation(async args => ({ ok: true, value: views.find(view => view.id === args.value)! }));
   vi.mocked(events.FolderEventToggleFavorite).mockImplementation(async args => { for (const id of args.items ?? []) favorites.push(views.find(view => view.id === id)!); return { ok: true, value: undefined }; });
@@ -46,9 +47,9 @@ it('surfaces backend errors and allows a later retry instead of caching failure'
   await expect(ensureHyperGeneralCalendar('workspace')).rejects.toThrow('Workspace unavailable'); expect((await ensureHyperGeneralCalendar('workspace')).id).toBe('created');
 });
 
-it('creates at the workspace root when a fresh local workspace has no spaces', async () => {
+it('creates inside General when a fresh local workspace has no spaces', async () => {
   state.space = null; expect((await ensureHyperGeneralCalendar('workspace')).id).toBe('created');
-  expect(events.FolderEventCreateView).toHaveBeenCalledWith(expect.objectContaining({ parentViewId: 'workspace', setAsCurrent: false }));
+  expect(events.FolderEventCreateView).toHaveBeenCalledWith(expect.objectContaining({ parentViewId: 'general-project', setAsCurrent: false }));
 });
 it('renames a default-named General calendar to Hyper-Event and keeps a custom name', async () => {
   vi.mocked(events.FolderEventUpdateView).mockImplementation(async args => { const item = views.find(view => view.id === args.viewId)!; if (args.oneOfName?.case === 'name') item.name = args.oneOfName.value; return { ok: true, value: undefined }; });

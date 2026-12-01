@@ -121,3 +121,14 @@ describeWithCore('native HyperTask task tools', () => {
     }
   });
 });
+
+it('upgrades distribution tools once for an existing project-enabled Scout and keeps later opt-outs', () => {
+  const settings = structuredClone(HYPER_BOTS_DEFAULT_SETTINGS); delete settings.projectDistributionVersion;
+  settings.bots[0]!.tools = ['hypertask_search_tasks'];
+  const upgraded = hyperBotsWithProjectTools(settings);
+  expect(upgraded.bots[0]!.tools).toContain('hypertask_move_task');
+  upgraded.bots[0]!.tools = ['hypertask_search_tasks'];
+  expect(hyperBotsWithProjectTools(upgraded).bots[0]!.tools).toEqual(['hypertask_search_tasks']);
+  settings.bots[0]!.tools = ['outlook_list_events'];
+  expect(hyperBotsWithProjectTools(settings).bots[0]!.tools).toEqual(['outlook_list_events']);
+});

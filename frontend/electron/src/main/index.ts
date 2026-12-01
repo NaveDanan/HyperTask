@@ -98,7 +98,7 @@ const appRoot = path.resolve(__dirname, '../..');
 const prefs = new SharedPreferences(path.join(supportDirectory(), 'shared_preferences.json'));
 const jiraCredentials = new HyperHubJiraCredentials(supportDirectory);
 const core = new CoreProcess(coreBinaryPath(appRoot, app.isPackaged));
-const requestCore = hyperCoreWithGeneralKanban(core.request.bind(core));
+const requestCore = hyperCoreWithGeneralKanban(core.request.bind(core), () => prefs.get('lastOpenedSpaceId'));
 const hyperOutlook = new HyperOutlookBridge();
 const hyperNodTunnel = new HyperNodTunnel();
 const hyperDevJwt = new HyperDevJwtBootstrap({ packaged: app.isPackaged, rendererUrl: process.env.ELECTRON_RENDERER_URL, enabled: process.env.HYPER_DEV_JWT_ENABLED, sessionFile: process.env.HYPER_DEV_JWT_SESSION_FILE });
@@ -318,7 +318,7 @@ function createHyperBots(newsletter: HyperNewsletterConnection) {
     identity: async () => { await startCore(); return hyperBotsReadIdentity((event, payload) => core.request(event, payload)); },
     // Jira and native task tools are bound to the account that owns the bot runtime.
     create: (user, stateFile) => new HyperBotsRuntime({
-      store: new HyperBotsStore(stateFile), engine, defaultModel,
+      store: (() => { const store = new HyperBotsStore(stateFile); store.seedHyperDistributionSkill(); return store; })(), engine, defaultModel,
       tools: new HyperBotsTools([
         ...hyperBotsOutlookTools(hyperOutlook),
         ...hyperBotsJiraTools({ access: () => jira(user), fetch: netFetch }),

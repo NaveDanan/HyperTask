@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { create } from '@bufbuild/protobuf';
 import { ViewLayoutPB, ViewPBSchema, type ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { eventsMock, kvMock, kvStore, notificationsMock } from '../sidebar/test/mocks';
+vi.mock('@/features/hyper-home/HyperGeneralProject', () => ({ ensureHyperGeneralProject: async () => ({ id: 'general-project' }) }));
 vi.mock('@/backend/events', () => eventsMock());
 vi.mock('@/backend/notifications', () => notificationsMock());
 vi.mock('@/startup/kv', () => kvMock());
@@ -15,7 +16,7 @@ beforeEach(() => {
   vi.clearAllMocks(); for (const key of Object.keys(kvStore)) delete kvStore[key]; views = [];
   vi.mocked(events.FolderEventGetAllViews).mockImplementation(async () => ({ ok: true, value: { items: views } }) as never);
   vi.mocked(events.FolderEventCreateView).mockImplementation(async args => {
-    expect(args).toMatchObject({ parentViewId: 'space', name: 'Hyper-Kanban', layout: ViewLayoutPB.Board, setAsCurrent: false, oneOfExtra: { case: 'extra', value: '{"hyper_general_kanban":true}' } });
+    expect(args).toMatchObject({ parentViewId: 'general-project', name: 'Hyper-Kanban', layout: ViewLayoutPB.Board, setAsCurrent: false, oneOfExtra: { case: 'extra', value: '{"hyper_general_kanban":true}' } });
     const created = view('created', true);
     views.push(created);
     return { ok: true, value: created };
