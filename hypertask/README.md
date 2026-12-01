@@ -140,7 +140,7 @@ Use normal certificate verification; install your company CA on the administrati
 
 The `server` role serves REST at `/hypercloud/api/v1/` and WebSocket connections at `/hypercloud/ws` through the `gateway` role. Its pod runs as a non-root user on a read-only filesystem, reads `JWT_SECRET` and `POSTGRES_PASSWORD` from the existing stack Secret, and uses the existing database and workspace service. The NetworkPolicy allows nginx ingress and PostgreSQL, AppFlowy Cloud and cluster DNS egress. The server applies its migrations at startup. Adjust replicas, lease time, offline expiry and scheduler polling in `hypercloud` values. The gateway generates nginx configuration from Service addresses and mounts an `emptyDir` for its PID, configuration and temporary files.
 
-HyperCloud supports shared rooms and schedules. Workers run on the bot owner's desktop. The desktop client integration is a separate task. See the [HyperCloud server README](../hypercloud/server/README.md) for the API, worker protocol, trust boundaries, local build and real-service tests.
+HyperCloud supports shared rooms and schedules. Workers run on the bot owner's desktop: HyperTask 0.12.0 and later claim the owner's runs, ask the owner to approve each shared-room request, and show Shared rooms and Schedules in the Bots tab. See the [HyperCloud server README](../hypercloud/server/README.md) for the API, worker protocol, trust boundaries, local build and real-service tests.
 
 For rendering checks without publishing images: `python3 tests/validate.py` (Helm and PyYAML required). Render-test image tags are for tests only and must never be deployed. See `VALIDATION.md` for what was actually checked.
 

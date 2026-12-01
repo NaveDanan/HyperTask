@@ -110,7 +110,7 @@ export class HyperCloudWorker {
     // The owner sees which room asked, who asked, and the name the room knows the bot by.
     const rooms = new Map<string, Promise<string>>();
     const members = new Map<string, Promise<Map<string, string>>>();
-    return Promise.all(pending.map(async approval => {
+    const enriched = await Promise.all(pending.map(async approval => {
       const run = this.activeRuns.get(approval.roomId.slice('hypercloud:'.length));
       if (!run?.roomId || approval.tool !== HYPER_CLOUD_RUN_APPROVAL) return approval;
       const roomKey = run.workspaceId + '/' + run.roomId;
@@ -121,6 +121,9 @@ export class HyperCloudWorker {
       const requester = run.requestedBy === run.ownerId ? 'you' : names.get(run.requestedBy) || 'a room member';
       return { ...approval, destination: `${room} · asked by ${requester} · shared as ${run.displayName}` };
     }));
+    // The lookups above are async; never return one account's requests after a switch.
+    const current = await this.hub.current();
+    return current.user.userId === identity.accountId && this.client.identity()?.userId === identity.userId ? enriched : [];
   }
 
   private async sharedHistory(grant: HyperCloudGrant, signal: AbortSignal) {
