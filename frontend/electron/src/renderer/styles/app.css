@@ -405,19 +405,18 @@ html[data-theme-id]:not([data-theme-id='']) {
   -webkit-app-region: no-drag;
 }
 
-/* Sidebar toolbar dimensions and normal-state ink sampled from the Projects reference. */
+/* Sidebar toolbar ink sampled from the Projects reference; sizes match the account row's icon buttons. */
 [data-slot='sidebar-action-bar'] button svg {
-  width: 20px;
-  height: 20px;
-  stroke-width: 1.65;
+  width: 16px;
+  height: 16px;
   color: #7e7984;
 }
-[data-slot='sidebar-action-bar'] > div { gap: 5px; }
-[data-slot='sidebar-action-bar'] > div button { width: 30px; height: 30px; }
+[data-slot='sidebar-action-bar'] > div { gap: 4px; }
+[data-slot='sidebar-action-bar'] > div button { width: 24px; height: 24px; }
 [data-slot='sidebar-action-bar'] button.group\/search {
-  padding-inline-start: 3px;
-  gap: 10px;
-  font-size: 17px;
+  padding-inline-start: 8px;
+  gap: 8px;
+  font-size: 14px;
   color: #6c6570;
 }
 [data-theme='dark'] [data-slot='sidebar-action-bar'] button.group\/search { color: var(--sidebar-foreground); }
