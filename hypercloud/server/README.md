@@ -16,7 +16,7 @@ Node.js 24+ and PostgreSQL are required. The server applies its versioned SQL mi
 | `HYPERCLOUD_MEMBERSHIP_CACHE_MS` | Workspace-list cache for reads, default `30000`. Set `0` to disable. |
 | `HYPERCLOUD_LEASE_MS` | Worker lease, default `30000`. |
 | `HYPERCLOUD_OFFLINE_EXPIRY_MS` | Time to pick up queued work or recover an expired lease, default `86400000`. |
-| `HYPERCLOUD_TICK_MS` | Scheduler and subscription poll interval, default `1000`. |
+| `HYPERCLOUD_MAINTENANCE_MS` | Schedule and run-expiry check interval, default `1000`. |
 | `HYPERCLOUD_MISFIRE_GRACE_MS` | Time after the due timestamp in which a `skip` schedule can still fire, default `15000`. |
 | `HYPERCLOUD_REQUESTS_PER_MINUTE` | Basic authenticated request limit per user per replica, default `240`. |
 | `NODE_EXTRA_CA_CERTS` | Optional PEM trust bundle. The chart sets both this variable and `SSL_CERT_FILE` when a CA ConfigMap is configured. |
@@ -29,6 +29,7 @@ All routes below are relative to `/hypercloud/api/v1/workspaces/{workspaceId}`. 
 
 | Method and route | Behavior |
 | --- | --- |
+| `GET /members` | List workspace members with the IDs used for room grants. |
 | `GET /rooms` | List rooms in which the caller participates. |
 | `POST /rooms` | Create a room with `{name}`. The creator is its owner and sole participant. |
 | `GET /rooms/{roomId}` | Return the room, current sequence, participants and active bot contributions. |
@@ -65,13 +66,17 @@ Connect to `/hypercloud/ws` using WSS. The optional protocol is `hypercloud.v1`.
 6. If a started run loses its connection or lease, only the original durable desktop can recover it. It calls `claim_run` with the saved `resumeLeaseToken`, checks `started` in the grant, and resumes from its journal. It must stop initiating work when it loses the lease. A missing or ambiguous execution record requires operator recovery or expiry, as replay could duplicate effects.
 7. For shared success, send `report_run` with `status: "succeeded"` and the public `result` text. The server commits one bot-authored transcript entry per run in the same transaction. Retrying the terminal report is safe. For a private schedule, send the status without result text and retain output locally.
 
-The run states are `queued`, `claimed`, `awaiting_owner_approval`, `running`, `succeeded`, `failed`, `cancelled`, and `expired`. After reconnect, recover the transcript by sequence and reconcile run state via REST or `list_runs`. WS run and schedule events are short-lived notifications.
+The run states are `queued`, `claimed`, `awaiting_owner_approval`, `running`, `succeeded`, `failed`, `cancelled`, and `expired`. Each replica uses a dedicated PostgreSQL LISTEN connection. Commits send ID-only wakeups, and every replica reads the ordered transcript and run events from PostgreSQL. Delivery catches up every 15 seconds and when its listener disconnects or reconnects. After a socket reconnect, recover the transcript by sequence and reconcile run state via REST or `list_runs`. The workspace feed also reports room grants and participant changes.
 
 ## Authorization and data boundaries
 
 The service verifies the GoTrue token signature, expiry, `authenticated` audience and UUID subject. Authenticated workspace checks use the caller's token on `GET /api/workspace` with the same bearer auth as AppFlowy's Rust `client-api`. HyperTask's `get_all_workspace` and `get_workspace_members` use that upstream client. HyperCloud checks workspace access directly against `af_workspace_member`, `af_user` and `af_workspace` as well. This supports checking a proposed participant, checking live subscriptions and running the offline scheduler without holding tokens for absent users. The SQL uses only membership and soft-delete state. Changes to the AppFlowy schema must be tested when upgrading its image. A room grant is required in addition to workspace membership, and both are checked before sending a transcript page.
 
 The service stores shared messages, contributions, scheduled prompts, run state and attribution. Model, Outlook and Jira credentials, approval records and private bot history stay on the desktop. Every participating bot and its model provider may receive the shared transcript. Anyone with an owner's valid access token can act as that user, so keep tokens and desktop run journals private. The server fences claims and result writes. The desktop must persist checkpoints and use provider idempotency for external side effects when supported. An already-issued external request may finish after lease or access revocation.
+
+## Desktop connection
+
+In HyperTask's self-hosted mode, the desktop uses its existing GoTrue session for the HyperCloud worker and room feed. Use an HTTPS server for packaged builds and Keycloak. An unpackaged desktop build can use email and password with an HTTP loopback origin such as `http://127.0.0.1:<port>`. Provide separate Electron `--user-data-dir` and `HYPERTASK_SUPPORT_DIR` directories when testing two accounts on the same machine. The desktop stores the worker ID and protects saved run leases with the OS credential store. Shared runs use a separate execution record and require approval on the owner's desktop before execution.
 
 ## Local build and verification
 
@@ -83,7 +88,7 @@ npm test
 npm run build
 cd ..
 docker build --pull=false --platform linux/amd64 \
-  -t hypercloud:1.0.0-20261201.1 -t hypercloud:dev .
+  -t hypercloud:1.1.0-20261201.1 -t hypercloud:dev .
 cd server
 npm run test:integration
 ```

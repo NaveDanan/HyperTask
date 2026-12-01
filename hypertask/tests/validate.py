@@ -146,6 +146,7 @@ def main():
             env = {item['name']: item for item in server['env']}
             for key in ('POSTGRES_PASSWORD', 'JWT_SECRET'):
                 assert env[key]['valueFrom']['secretKeyRef'] == {'name': 'hypertask-secrets', 'key': key}
+            assert env['HYPERCLOUD_MAINTENANCE_MS']['value'] == '1000'
             assert env['HYPERCLOUD_CLOUD_URL']['value'] == 'http://hypertask-cloud:8000'
             assert ('SSL_CERT_FILE' in env) == (name in custom_ca)
             assert ('NODE_EXTRA_CA_CERTS' in env) == (name in custom_ca)

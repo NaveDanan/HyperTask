@@ -26,6 +26,8 @@ interface SocketState {
   cursor: string;
   subscriptions: Map<string, Subscription>;
   pending: number;
+  deliveryRequested: boolean;
+  deliveryQueued: boolean;
   jobs: Promise<void>;
   pong: boolean;
   nextPing: number;
@@ -73,12 +75,16 @@ export class HyperCloudSockets {
     }).catch(error => {
       asHyperCloudFault(error, 'websocket_poll_error');
       state.ws.close(1011, 'temporarily_unavailable');
-    }).finally(() => { state.pending--; });
+    }).finally(() => {
+      state.pending--;
+      if (state.deliveryRequested) this.wake(state);
+    });
   }
 
   private connect(ws: WebSocket) {
     const state: SocketState = {
       ws, jobs: Promise.resolve(), pending: 0, subscriptions: new Map(), cursor: '0',
+      deliveryRequested: false, deliveryQueued: false,
       pong: true, nextPing: Date.now() + 5000,
       authTimer: setTimeout(() => ws.close(1008, 'authentication_required'), 5000),
     };
@@ -164,7 +170,9 @@ export class HyperCloudSockets {
         state.subscriptions.set(input.roomId, {
           workspaceId: input.workspaceId, roomId: input.roomId, afterSeq: input.afterSeq, lastPresence: '',
         });
-        return this.send(state, { type: 'subscribed', requestId, currentSeq });
+        this.send(state, { type: 'subscribed', requestId, currentSeq });
+        this.wake(state);
+        return;
       }
 
       if (!state.worker) throw HyperCloudConflict('worker_registration_required');
@@ -186,22 +194,44 @@ export class HyperCloudSockets {
     }
   }
 
-  poll() {
+  catchUp() {
+    for (const state of this.states) this.wake(state);
+  }
+
+  private wake(state: SocketState) {
+    if (!state.identity || state.ws.readyState !== WebSocket.OPEN) return;
+    state.deliveryRequested = true;
+    if (state.deliveryQueued || state.pending >= 16) return;
+    state.deliveryQueued = true;
+    this.enqueue(state, async () => {
+      state.deliveryRequested = false;
+      try {
+        await this.deliver(state);
+      } finally {
+        state.deliveryQueued = false;
+      }
+    });
+  }
+
+  keepAlive() {
     for (const state of this.states) {
-      if (state.identity && state.pending === 0) this.enqueue(state, () => this.deliver(state));
+      if (!state.identity || state.pending > 0) continue;
+      if (state.identity.expiresAt <= Date.now()) state.ws.close(1008, 'token_expired');
+      else if (Date.now() >= state.nextPing) this.enqueue(state, () => this.ping(state));
     }
+  }
+
+  private async ping(state: SocketState) {
+    if (!state.pong) return state.ws.terminate();
+    if (state.worker && !await this.services.workers.refresh(state.worker)) return state.ws.close(1008, 'worker_session_replaced');
+    state.pong = false;
+    state.ws.ping();
+    state.nextPing = Date.now() + 5000;
   }
 
   private async deliver(state: SocketState) {
     const identity = state.identity!;
     if (identity.expiresAt <= Date.now()) return state.ws.close(1008, 'token_expired');
-    if (Date.now() >= state.nextPing) {
-      if (!state.pong) return state.ws.terminate();
-      if (state.worker && !await this.services.workers.refresh(state.worker)) return state.ws.close(1008, 'worker_session_replaced');
-      state.pong = false;
-      state.ws.ping();
-      state.nextPing = Date.now() + 5000;
-    }
     const head = await this.head();
     for (const subscription of state.subscriptions.values()) {
       const data = await hyperCloudTransaction(this.services.pool, async ({ db }) => {
@@ -224,6 +254,7 @@ export class HyperCloudSockets {
         this.send(state, { type: 'presence', workspaceId, roomId, bots: data.bots });
         subscription.lastPresence = presence;
       }
+      if (data.history?.hasMore) state.deliveryRequested = true;
       for (const message of data.history?.messages ?? []) {
         this.send(state, { type: 'message', workspaceId, message });
         subscription.afterSeq = message.seq;
@@ -238,6 +269,7 @@ export class HyperCloudSockets {
       ORDER BY id LIMIT 200`, [state.cursor, head, identity.userId, [...state.subscriptions.keys()]]);
     for (const row of rows) this.send(state, row.payload);
     state.cursor = rows.length === 200 ? rows[199].id : head;
+    if (state.cursor !== head) state.deliveryRequested = true;
   }
 
   async close() {
