@@ -221,6 +221,7 @@ export class HyperCloudWorker {
           lastStatus = status;
         }
         if (terminal.has(lastStatus)) {
+          if (!run.roomId && lastStatus === 'succeeded') runtime.deliverCloudResult(run.id, grant.prompt);
           runtime.discardCloudApprovals(run.id);
           this.journal.remove(identity, run.id);
           return;

@@ -639,12 +639,29 @@ export class HyperBotsRuntime {
     const approvals = this.store.listApprovals({ runId: local.id });
     const status = approvals.some(a => a.status === 'unknown' && a.access === 'write') ? 'failed'
       : approvals.some(a => a.status === 'denied') ? 'cancelled'
+      // Recovery closes the gate of a finished run, so a completed checkpoint still reports its result.
+      : local.status === 'done' ? 'succeeded'
       // A discarded owner gate (revoked access) never counts as approval.
       : approvals.some(a => a.tool === HYPER_CLOUD_RUN_APPROVAL && a.status !== 'pending' && a.status !== 'approved') ? 'cancelled'
       : approvals.some(a => a.status === 'pending') ? 'awaiting_owner_approval'
-      : local.status === 'done' ? 'succeeded' : local.status === 'failed' ? 'failed' : 'running';
+      : local.status === 'failed' ? 'failed' : 'running';
     const result = status === 'succeeded' ? this.store.findMessage(roomId, 'run:' + local.id)?.text : undefined;
     return { status, result } as const;
+  }
+
+  /** A private scheduled reply goes to the owner's direct chat with the bot; the server never receives it. */
+  deliverCloudResult(id: string, prompt: string) {
+    const state = this.cloudRunState(id);
+    const local = this.store.listRuns({ roomId: cloudRoom(id) })[0];
+    if (state?.status !== 'succeeded' || !state.result || !local) return;
+    const room = this.settings().rooms.find(r => r.kind === 'direct' && r.botIds.length === 1 && r.botIds[0] === local.botId);
+    if (!room) return;
+    const label = prompt.split('\n', 1)[0]!.slice(0, 120);
+    const { message, created } = this.store.addMessage({
+      roomId: room.id, clientMessageId: 'hypercloud:' + id, author: { kind: 'bot', botId: local.botId },
+      text: `Scheduled: ${label}\n\n${state.result}`.slice(0, MAX_TEXT), model: local.model, runId: null, hop: 0,
+    });
+    if (created) this.emit({ type: 'message', roomId: room.id, messageId: message.id });
   }
 
   cloudApprovals() {

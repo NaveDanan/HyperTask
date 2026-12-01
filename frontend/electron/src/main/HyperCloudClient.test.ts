@@ -66,3 +66,27 @@ describe('HyperCloudClient reconnect', () => {
     await until(() => connections === before + 2);
   });
 });
+
+describe('HyperCloudClient subscribe', () => {
+  test('reports a room whose live feed could not start instead of looking current', async () => {
+    const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+    server.on('connection', socket => {
+      socket.on('message', raw => {
+        const frame = JSON.parse(raw.toString()) as { type: string; requestId?: string; workerId?: string };
+        const reply = (value: object) => socket.send(JSON.stringify(value));
+        if (frame.type === 'auth') reply({ type: 'authenticated', userId, expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
+        if (frame.type === 'register_worker') reply({ type: 'worker_registered', requestId: frame.requestId, workerId: frame.workerId });
+        if (frame.type === 'subscribe') reply({ type: 'error', requestId: frame.requestId, error: 'workspace_authority_unavailable' });
+      });
+    });
+    await new Promise(resolve => server.once('listening', resolve));
+    const client = new HyperCloudClient({
+      readSession: async () => ({ userId, accountId: '1', token: 'test-token', expiresAt: Date.now() + 3_600_000 }),
+      readWorkspaces: async () => [], fetch, workerId: randomUUID(),
+    });
+    cleanup.push(() => { client.stop(); server.close(); });
+    client.setServer(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+    await until(() => client.context().status === 'connected');
+    await expect(client.subscribe({ ...room, afterSeq: 0 })).rejects.toMatchObject({ code: 'live_updates_unavailable' });
+  });
+});

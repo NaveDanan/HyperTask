@@ -18,6 +18,7 @@ const errors: Record<string, string> = {
   invalid_schedule: 'Check the schedule trigger and time zone.',
   invalid_capabilities: 'Check the tools enabled for this bot.',
   rate_limited: 'Too many requests. Wait a moment and retry.',
+  live_updates_unavailable: 'Live updates for this room are unavailable. Retry to reconnect.',
 };
 
 export function hyperCloudError(error: unknown) {

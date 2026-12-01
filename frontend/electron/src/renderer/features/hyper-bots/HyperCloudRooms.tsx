@@ -212,7 +212,7 @@ function HyperCloudRoom({ workspaceId, roomId, userId, localBots, onRevoked }: {
     event.preventDefault();
     const text = body.trim();
     if (!text || !detail) return;
-    const matches = detail.bots.filter(bot => text.toLocaleLowerCase().includes('@' + bot.displayName.toLocaleLowerCase()));
+    const matches = hyperCloudMentions(text, detail.bots);
     const target = matches.find(bot => bot.id === mentionId) ?? (matches.length === 1 ? matches[0] : undefined);
     const pending = { clientRequestId: crypto.randomUUID(), text, mentionContributionId: target?.id, failed: false };
     setBody('');
@@ -259,7 +259,7 @@ function HyperCloudRoom({ workspaceId, roomId, userId, localBots, onRevoked }: {
       if (area.scrollTop < 80) void loadEarlier();
     }}>
       {earlier && <Button variant="ghost" type="button" size="sm" disabled={loadingEarlier} onClick={() => void loadEarlier()}>{loadingEarlier ? 'Loading…' : 'Load earlier messages'}</Button>}
-      <HyperCloudNotice error={error} />
+      <HyperCloudNotice error={error} retry={() => retryRoom(value => value + 1)} />
       {!messages.length && !outbox.length && <p className="text-sm text-muted-foreground">Start the conversation. Mention a contributed bot to request a run.</p>}
       <ol aria-label="Room messages" className="space-y-3">
         {messages.map(message => {
@@ -300,6 +300,20 @@ function HyperCloudRoom({ workspaceId, roomId, userId, localBots, onRevoked }: {
       <Button type="submit" size="sm" disabled={!body.trim()}><Send /> Send</Button>
     </form>
   </section>;
+}
+
+/** Bots mentioned by their complete name. A name inside a longer mentioned name ("Ann" in "@Anna") does not count. */
+export function hyperCloudMentions<T extends { displayName: string }>(text: string, bots: T[]): T[] {
+  const lower = text.toLocaleLowerCase();
+  const complete = bots.filter(bot => {
+    const token = '@' + bot.displayName.toLocaleLowerCase();
+    for (let at = lower.indexOf(token); at >= 0; at = lower.indexOf(token, at + 1)) {
+      if (!/[\p{L}\p{N}_]/u.test(lower[at + token.length] ?? '')) return true;
+    }
+    return false;
+  });
+  return complete.filter(bot => !complete.some(other => other.displayName.length > bot.displayName.length
+    && other.displayName.toLocaleLowerCase().startsWith(bot.displayName.toLocaleLowerCase())));
 }
 
 function HyperCloudRoomSettings({ detail, workspaceId, roomId, userId, owner, members, localBots, update, presenceVersion }: {

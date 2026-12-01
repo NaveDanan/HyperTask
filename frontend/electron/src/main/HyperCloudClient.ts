@@ -234,7 +234,10 @@ export class HyperCloudClient {
     const old = this.subscription;
     this.subscription = subscription;
     if (old && old.roomId !== subscription.roomId) await this.unfollow(old);
-    if (this.connected && this.subscription === subscription) await this.follow(subscription);
+    // A room that opens without its live feed must say so rather than look current.
+    if (this.connected && this.subscription === subscription && !await this.follow(subscription)) {
+      throw new HyperCloudError('live_updates_unavailable');
+    }
   }
 
   async unsubscribe(key: Omit<Subscription, 'afterSeq'>) {

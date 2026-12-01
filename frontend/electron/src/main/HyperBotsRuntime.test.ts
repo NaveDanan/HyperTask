@@ -1366,4 +1366,30 @@ describe('HyperCloud shared runs', () => {
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(engine.calls).toHaveLength(0);
   });
+
+  test('a completed shared run still reports its reply after recovery closes its approved gate', async () => {
+    const { runtime, store } = setup(() => say('Shared answer'));
+    const id = randomUUID();
+    await runtime.prepareCloudRun({ id, botId: 'scout', prompt: 'Summarize today', history: '', shared: true, started: false, capabilities: ['outlook_list_events'] });
+    runtime.decide(runtime.cloudApprovals()[0]!.id, true);
+    runtime.resumeCloudRun(id, { signal: new AbortController().signal, capabilities: ['outlook_list_events'], beforeEffect: async () => {} });
+    await vi.waitFor(() => expect(runtime.cloudRunState(id)?.status).toBe('succeeded'));
+    // The desktop restarts before the success report reached HyperCloud.
+    store.recover();
+    expect(runtime.cloudRunState(id)).toEqual({ status: 'succeeded', result: 'Shared answer' });
+  });
+
+  test('a private scheduled reply is delivered once to the owner direct chat with the bot', async () => {
+    const { runtime, store } = setup(() => say('Daily summary'));
+    const id = randomUUID();
+    await runtime.prepareCloudRun({ id, botId: 'scout', prompt: 'Summarize my day\nUse the calendar', history: '', shared: false, started: false, capabilities: null });
+    runtime.resumeCloudRun(id, { signal: new AbortController().signal, capabilities: null, beforeEffect: async () => {} });
+    await vi.waitFor(() => expect(runtime.cloudRunState(id)?.status).toBe('succeeded'));
+    const direct = runtime.settings().rooms.find(room => room.kind === 'direct' && room.botIds[0] === 'scout')!;
+    runtime.deliverCloudResult(id, 'Summarize my day\nUse the calendar');
+    runtime.deliverCloudResult(id, 'Summarize my day\nUse the calendar');
+    const delivered = store.findMessage(direct.id, 'hypercloud:' + id);
+    expect(delivered?.text).toBe('Scheduled: Summarize my day\n\nDaily summary');
+    expect(delivered?.author).toEqual({ kind: 'bot', botId: 'scout' });
+  });
 });
