@@ -89,6 +89,11 @@ function HyperCloudRoom({ workspaceId, roomId, userId, localBots, onRevoked }: {
 }) {
   const api = window.hypertask.hyperCloud;
   const [detail, setDetail] = useState<Detail>();
+  // The server resends presence only on change, so a snapshot requested before a presence event must not replace it.
+  const presence = useRef<{ version: number; bots: Detail['bots'] }>({ version: 0, bots: [] });
+  const applySnapshot = useCallback((room: Detail, presenceVersion: number) => {
+    setDetail(presence.current.version === presenceVersion ? room : { ...room, bots: presence.current.bots });
+  }, []);
   const [reloadVersion, retryRoom] = useState(0);
   const [members, setMembers] = useState<Member[]>([]);
   const [messages, setMessages] = useState<HyperCloudMessage[]>([]);
@@ -117,18 +122,16 @@ function HyperCloudRoom({ workspaceId, roomId, userId, localBots, onRevoked }: {
     let current = true;
     let initialized = false;
     let version = 0;
-    let presence: { version: number; bots: HyperCloudResponses['room']['bots'] } = { version: 0, bots: [] };
     const key = { workspaceId, roomId };
     async function refresh(initial = false) {
       const request = ++version;
-      const presenceVersion = presence.version;
+      const presenceVersion = presence.current.version;
       try {
         const [room, recent, workspaceMembers] = await Promise.all([
           api.act({ type: 'room', ...key }), api.act({ type: 'runs', ...key }), api.act({ type: 'members', workspaceId }),
         ]);
         if (!current || request !== version) return;
-        // A presence event newer than this snapshot wins; the server resends presence only on change.
-        setDetail(presence.version === presenceVersion ? room : { ...room, bots: presence.bots });
+        applySnapshot(room, presenceVersion);
         setRuns(prior => mergeRuns(prior, recent));
         setMembers(workspaceMembers);
         setError(null);
@@ -153,7 +156,7 @@ function HyperCloudRoom({ workspaceId, roomId, userId, localBots, onRevoked }: {
       }
       if ('roomId' in event && event.roomId === roomId && event.workspaceId === workspaceId) {
         if (event.type === 'presence') {
-          presence = { version: presence.version + 1, bots: event.bots };
+          presence.current = { version: presence.current.version + 1, bots: event.bots };
           setDetail(previous => previous && { ...previous, bots: event.bots });
         }
         if (event.type === 'participants_changed') void refresh();
@@ -165,7 +168,7 @@ function HyperCloudRoom({ workspaceId, roomId, userId, localBots, onRevoked }: {
     });
     void refresh(true);
     return () => { current = false; unsubscribe(); void api.act({ type: 'unsubscribe', ...key }).catch(() => {}); };
-  }, [accept, api, onRevoked, reloadVersion, roomId, workspaceId]);
+  }, [accept, api, applySnapshot, onRevoked, reloadVersion, roomId, workspaceId]);
 
   useLayoutEffect(() => {
     const area = transcript.current;
@@ -243,7 +246,7 @@ function HyperCloudRoom({ workspaceId, roomId, userId, localBots, onRevoked }: {
       <h2 className="text-base font-semibold" dir="auto">{detail.name}</h2>
       <p className="text-xs text-muted-foreground">{detail.participants.length} {detail.participants.length === 1 ? 'participant' : 'participants'}</p>
       <HyperCloudRoomSettings detail={detail} workspaceId={workspaceId} roomId={roomId} userId={userId} owner={owner}
-        members={members} localBots={localBots} update={setDetail} />
+        members={members} localBots={localBots} update={applySnapshot} presenceVersion={() => presence.current.version} />
       {!!detail.bots.length && <ul aria-label="Contributed bots" className="mt-2 flex flex-wrap gap-2">
         {detail.bots.map(bot => <li key={bot.id} className="flex items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-1 text-xs">
           <bdi className="font-medium">{bot.displayName}</bdi><span className="text-muted-foreground">{bot.available ? 'Online' : 'Offline'}</span>
@@ -299,9 +302,9 @@ function HyperCloudRoom({ workspaceId, roomId, userId, localBots, onRevoked }: {
   </section>;
 }
 
-function HyperCloudRoomSettings({ detail, workspaceId, roomId, userId, owner, members, localBots, update }: {
+function HyperCloudRoomSettings({ detail, workspaceId, roomId, userId, owner, members, localBots, update, presenceVersion }: {
   detail: Detail; workspaceId: string; roomId: string; userId: string; owner: boolean; members: Member[];
-  localBots: HyperBotConfig[]; update(detail: Detail): void;
+  localBots: HyperBotConfig[]; update(detail: Detail, presenceVersion: number): void; presenceVersion(): number;
 }) {
   const api = window.hypertask.hyperCloud;
   const [selected, setSelected] = useState('');
@@ -323,8 +326,9 @@ function HyperCloudRoomSettings({ detail, workspaceId, roomId, userId, owner, me
     setBusy(true);
     setError(null);
     try {
+      const before = presenceVersion();
       await action();
-      update(await api.act({ type: 'room', ...key }));
+      update(await api.act({ type: 'room', ...key }), before);
       return true;
     } catch (reason) { setError(hyperCloudError(reason)); return false; }
     finally { setBusy(false); }
