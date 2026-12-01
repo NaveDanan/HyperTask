@@ -8,6 +8,8 @@ import { RawEmojiIcon, viewIcon } from '../view-header/ViewIcon';
 import { useViewPluginNotifier, useViewScope } from '../view-header/view-scope';
 import { DocumentBanner, deletePermanently, restorePage } from './DocumentBanner';
 import type { PluginContext } from './registry';
+import { hyperIsGeneralProject } from '@shared/HyperTaskView';
+import { HyperGeneralPage } from '../hyper-home/HyperGeneralPage';
 
 export const PLACEHOLDER_LINE = 'This page type opens in a later milestone of the Electron port.';
 
@@ -75,11 +77,11 @@ export function ViewPlaceholderPage({ view, context }: { view: ViewPB; context: 
         />
       )}
       <div className="min-h-0 flex-1">
-        <PlaceholderMessage
+        {view.layout === ViewLayoutPB.Document && hyperIsGeneralProject(current) ? <HyperGeneralPage view={current} /> : <PlaceholderMessage
           icon={icon ? <span className="text-2xl"><RawEmojiIcon icon={icon} size={24} /></span> : <HyperLayoutIcon layout={current.layout} className="size-5" />}
           name={nameOrDefault(current)}
           description={view.layout === ViewLayoutPB.Chat ? 'OpenBot Chat has been retired. To start a new conversation, open Hyper-Bot.' : undefined}
-        />
+        />}
       </div>
     </div>
   );

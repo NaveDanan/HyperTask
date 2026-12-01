@@ -1,6 +1,6 @@
 import { FieldSettingsChangesetPBSchema, FieldVisibility } from '@shared/protobuf/hyper-database2/field_settings_entities_pb';
 import { hyperProjectForView, hyperProjectViews } from '@shared/HyperGeneralProject';
-import { hyperIsGeneralCalendar } from '@shared/HyperTaskView';
+import { hyperIsGeneralCalendar, hyperIsGeneralProject } from '@shared/HyperTaskView';
 import { CalendarLayoutSettingPBSchema } from '@shared/protobuf/hyper-database2/calendar_entities_pb';
 import { DateCellChangesetPBSchema, DateCellDataPBSchema } from '@shared/protobuf/hyper-database2/date_entities_pb';
 import { RepeatedRowIdPBSchema } from '@shared/protobuf/hyper-database2/row_entities_pb';
@@ -79,7 +79,7 @@ export class HyperBotsProjectTasks {
     if (input.endDate) cards.push({ label: 'End', value: input.endDate });
     if (input.clearSchedule) cards.push({ label: 'Schedule', value: 'Clear dates' });
     await scope.core.pin();
-    const label = scope.view && scope.kind !== 'general' ? (scope.view.name || 'Untitled') + (scope.kind === 'gantt' ? ' · Gantt' : ' · Kanban') : 'General Kanban on HyperHome';
+    const label = scope.view && scope.kind !== 'general' ? (scope.view.name || 'Untitled') + (scope.kind === 'gantt' ? ' · Gantt' : ' · Kanban') : 'General / Hyper-Kanban';
     return { destination: label, fingerprint: scope.fingerprint, ...(cards.length ? { card: cards } : {}) };
   }
 
@@ -375,6 +375,18 @@ export class HyperBotsProjectTasks {
     while (next && !seen.has(next.id)) { seen.add(next.id); names.unshift(next.name || 'Untitled'); next = byId.get(next.parentViewId); }
     return names.join(' / ');
   }
+  /** Approval-card path from the project or General down, each name isolated so Hebrew keeps its own direction. */
+  private label(view: ViewPB, items: readonly ViewPB[]) {
+    const byId = new Map(items.map(item => [item.id, item])), names: string[] = [], seen = new Set<string>();
+    let next: ViewPB | undefined = view;
+    const roots = new Set(hyperProjectViews(items).map(item => item.id));
+    while (next && !seen.has(next.id) && hyperTaskViewExtra(next)?.is_space !== true) {
+      seen.add(next.id); names.unshift(`\u2068${next.name || 'Untitled'}\u2069`);
+      if (roots.has(next.id) || hyperIsGeneralProject(next)) break;
+      next = byId.get(next.parentViewId);
+    }
+    return '\u200E' + names.join(' / ');
+  }
   async listProjects(input: HyperBotsListProjects, signal: AbortSignal, approved?: string | null) {
     const { core, items } = await this.index(signal, approved);
     const projects = hyperProjectViews(items).filter(view => !input.query || fold(view.name).includes(fold(input.query)));
@@ -400,7 +412,7 @@ export class HyperBotsProjectTasks {
   }
   async bindProjectView(input: HyperBotsCreateProjectView, signal: AbortSignal): Promise<HyperBotsBinding> {
     const { project, items, fingerprint } = await this.projectViewScope(input, signal);
-    return { destination: this.path(project, items), fingerprint, card: [{ label: 'View', value: input.name || ({ board: 'Hyper-Kanban', gantt: 'Hyper-Gantt', calendar: 'Hyper-Event' }[input.kind]) }, { label: 'Layout', value: input.kind }] };
+    return { destination: this.label(project, items), fingerprint, card: [{ label: 'View', value: input.name || ({ board: 'Hyper-Kanban', gantt: 'Hyper-Gantt', calendar: 'Hyper-Event' }[input.kind]) }, { label: 'Layout', value: ({ board: 'Kanban', gantt: 'Gantt', calendar: 'Calendar' } as const)[input.kind] }] };
   }
   createProjectView(input: HyperBotsCreateProjectView, signal: AbortSignal, approved?: string | null) {
     return this.serialize(async () => {
@@ -421,7 +433,7 @@ export class HyperBotsProjectTasks {
     if (!items.some(item => item.id === id) || !project || !hyperProjectViews(items).some(item => item.id === project.id) ||
       (calendar ? view.layout !== ViewLayoutPB.Calendar : !['board', 'gantt'].includes(hyperTaskViewKind(view) ?? ''))) throw new HyperBotsToolError('refused', 'Choose a Kanban, Gantt or calendar view inside a dedicated project. General is not a distribution target.');
     if (view.oneOfIsLocked.value || project.oneOfIsLocked.value) throw new HyperBotsToolError('refused', 'The destination view or project is locked.');
-    return { view, project, path: this.path(view, items) };
+    return { view, project, items, path: this.path(view, items), label: this.label(view, items) };
   }
   private async moveTaskScope(input: HyperBotsMoveTask, signal: AbortSignal, approved?: string | null) {
     const scope = await this.destination(input, signal);
@@ -438,7 +450,7 @@ export class HyperBotsProjectTasks {
   }
   async bindMoveTask(input: HyperBotsMoveTask, signal: AbortSignal): Promise<HyperBotsBinding> {
     const { source, target, task, fingerprint } = await this.moveTaskScope(input, signal);
-    return { destination: target.path, fingerprint, card: [{ label: 'Task', value: `\u200E\u2068${task.title}\u2069` }, { label: 'Move', value: `\u200E\u2068${source.view.name}\u2069 → \u2068${target.path}\u2069` }, { label: 'Description', value: task.description || '(empty)', long: true }, { label: 'Status', value: task.status || 'No status' }, { label: 'Assignees', value: task.assignees.map(person => person.name).join(', ') || '(none)' }, ...(task.startDate ? [{ label: 'Start date', value: task.startDate }] : []), ...(task.endDate ? [{ label: 'End date', value: task.endDate }] : [])] };
+    return { destination: target.label, fingerprint, card: [{ label: 'Task', value: `\u200E\u2068${task.title}\u2069` }, { label: 'From', value: this.label(source.view, target.items) }, { label: 'To', value: target.label }, { label: 'Description', value: task.description || 'No description', long: !!task.description }, { label: 'Status', value: task.status || 'No status' }, { label: 'Assignees', value: task.assignees.map(person => person.name).join(', ') || 'None' }, ...(task.startDate ? [{ label: 'Start date', value: task.startDate }] : []), ...(task.endDate ? [{ label: 'End date', value: task.endDate }] : [])] };
   }
   private async preserveSource(table: Awaited<ReturnType<HyperBotsProjectTasks['table']>>, rowId: string, description: string, keep: boolean, taskFields = true) {
     const meta = table.database.rows.find(row => row.id === rowId);
@@ -559,7 +571,7 @@ export class HyperBotsProjectTasks {
     if (input.end) card.push({ label: 'End', value: input.end });
     if (input.allDay !== undefined) card.push({ label: 'All day', value: input.allDay ? 'Yes' : 'No' });
     await scope.core.pin();
-    return { destination: scope.view ? this.path(scope.view, scope.items) : 'General / Hyper-Event', fingerprint: scope.fingerprint, card };
+    return { destination: scope.view ? this.label(scope.view, scope.items) : '\u200EGeneral / Hyper-Event', fingerprint: scope.fingerprint, card };
   }
   async searchEvents(input: HyperBotsEventSearch, signal: AbortSignal, approved?: string | null) {
     const scope = await this.eventScope(input, signal); this.verify(approved, scope.fingerprint);
@@ -621,8 +633,8 @@ export class HyperBotsProjectTasks {
     return { ...scope, target, fingerprint };
   }
   async bindMoveEvent(input: HyperBotsEventMove, signal: AbortSignal): Promise<HyperBotsBinding> {
-    const { view, target, event, fingerprint } = await this.moveEventScope(input, signal);
-    return { destination: target.path, fingerprint, card: [{ label: 'Event', value: `\u200E\u2068${event!.title}\u2069` }, { label: 'Move', value: `\u200E\u2068${view!.name}\u2069 → \u2068${target.path}\u2069` }, { label: 'Start', value: event!.start! }, { label: 'End', value: event!.end! }, { label: 'Description', value: event!.description || '(empty)', long: true }] };
+    const { view, items, target, event, fingerprint } = await this.moveEventScope(input, signal);
+    return { destination: target.label, fingerprint, card: [{ label: 'Event', value: `\u200E\u2068${event!.title}\u2069` }, { label: 'From', value: this.label(view!, items) }, { label: 'To', value: target.label }, { label: 'Start', value: event!.start! }, { label: 'End', value: event!.end! }, { label: 'Description', value: event!.description || 'No description', long: !!event!.description }] };
   }
   moveEvent(input: HyperBotsEventMove, signal: AbortSignal, approved?: string | null) {
     return this.serialize(async () => {

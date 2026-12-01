@@ -5,6 +5,8 @@ import type { HyperBotsProjectTasks } from './HyperBotsProjectTasks';
 import type { HyperBotsTool } from './HyperBotsRuntime';
 
 const kind = z.enum(['general', 'board', 'gantt']);
+/** Owner-facing names for hypertask_create_project_view kinds. */
+export const hyperBotsProjectViewKind = { board: 'Kanban', gantt: 'Gantt', calendar: 'calendar' } as const;
 const line = (max: number) => z.string().trim().min(1).max(max).refine(value => !/[\r\n]/.test(value), 'Use one line.');
 const destination = {
   view: kind.optional().describe('Use general for HyperHome, board for a project Kanban, or gantt for a Gantt view. Defaults to general when no view ID is given.'),
@@ -72,17 +74,17 @@ export function hyperBotsProjectTools(tasks: HyperBotsProjectTasks): HyperBotsTo
     tool('hypertask_list_projects', listProjectsArgs, 'List dedicated top-level projects with their Kanban, Gantt and native calendar view IDs and paths. General is an aggregate, never a project target.',
       () => 'List HyperTask projects', (args, signal, fingerprint) => tasks.listProjects(args, signal, fingerprint), (_, signal) => tasks.bindWorkspace(signal)),
     tool('hypertask_create_project_view', projectViewArgs, 'Create a missing Kanban, Gantt or native Calendar inside a project returned by hypertask_list_projects. Reuses an existing view of that kind.',
-      args => 'Add ' + args.kind + ' to project', (args, signal, fingerprint) => tasks.createProjectView(args, signal, fingerprint), (args, signal) => tasks.bindProjectView(args, signal)),
+      args => `Add a ${hyperBotsProjectViewKind[args.kind]} view to a project`, (args, signal, fingerprint) => tasks.createProjectView(args, signal, fingerprint), (args, signal) => tasks.bindProjectView(args, signal)),
     tool('hypertask_move_task', moveTaskArgs, 'Move a task into a dedicated project Kanban or Gantt, preserving its content. Task Hub mirrors retain their aggregate card and receive a project assignment; a repeated assignment reuses the destination mirror. Review partial results before retrying.',
       () => 'Move task to a project', (args, signal, fingerprint) => tasks.moveTask(args, signal, fingerprint), (args, signal) => tasks.bindMoveTask(args, signal)),
     tool('hypertask_list_calendars', listCalendarsArgs, 'List native HyperTask calendars, including General, with project paths. These tools do not send Outlook invitations.',
       () => 'List HyperTask calendars', (args, signal, fingerprint) => tasks.listCalendars(args, signal, fingerprint), (_, signal) => tasks.bindWorkspace(signal)),
     tool('hypertask_search_events', searchEventsArgs, 'Read native calendar events with descriptions and date ranges. Defaults to General Hyper-Event. Outlook overlays are read with outlook_list_events instead.',
-      () => 'Search native calendar events', (args, signal, fingerprint) => tasks.searchEvents(args, signal, fingerprint), (args, signal) => tasks.bindEvent(args, signal)),
+      () => 'Search HyperTask events', (args, signal, fingerprint) => tasks.searchEvents(args, signal, fingerprint), (args, signal) => tasks.bindEvent(args, signal)),
     tool('hypertask_create_event', createEventArgs, 'Create a native calendar event in General or a project. Use ISO timestamps with offsets. An optional Outlook source reference is appended to the description; mail is not sent.',
-      args => 'Create event “' + args.title + '”', (args, signal, fingerprint) => tasks.createEvent(args, signal, fingerprint), (args, signal) => tasks.bindEvent(args, signal)),
+      args => `Create event “\u2068${args.title}\u2069”`, (args, signal, fingerprint) => tasks.createEvent(args, signal, fingerprint), (args, signal) => tasks.bindEvent(args, signal)),
     tool('hypertask_update_event', updateEventArgs, 'Update a native calendar event after searching for its row ID.',
-      () => 'Update native calendar event', (args, signal, fingerprint) => tasks.updateEvent(args, signal, fingerprint), (args, signal) => tasks.bindEvent(args, signal)),
+      () => 'Edit a HyperTask event', (args, signal, fingerprint) => tasks.updateEvent(args, signal, fingerprint), (args, signal) => tasks.bindEvent(args, signal)),
     tool('hypertask_move_event', moveEventArgs, 'Move a native calendar event to a project calendar, retaining the source until the destination is fully saved.',
       () => 'Move event to a project', (args, signal, fingerprint) => tasks.moveEvent(args, signal, fingerprint), (args, signal) => tasks.bindMoveEvent(args, signal)),
     tool('hypertask_list_task_views', listViewsArgs,

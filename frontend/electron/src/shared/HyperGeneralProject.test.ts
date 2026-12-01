@@ -23,7 +23,7 @@ describe('General project boundaries', () => {
     const data = fromBinary(DocumentDataPBSchema, hyperGeneralInitialData());
     expect(data.blocks[data.pageId]?.ty).toBe('page');
     const ids = data.meta!.childrenMap[data.blocks[data.pageId]!.childrenId]!.children;
-    expect(ids.map(id => data.blocks[id]!.ty)).toEqual(['heading', 'paragraph', 'paragraph']);
+    expect(ids.map(id => data.blocks[id]!.ty)).toEqual(['heading', 'paragraph', 'paragraph', 'paragraph']);
     expect(Object.values(data.meta!.textMap).join(' ')).toContain('Hyper-Bot');
     expect(toBinary(DocumentDataPBSchema, data)).toEqual(hyperGeneralInitialData());
   });

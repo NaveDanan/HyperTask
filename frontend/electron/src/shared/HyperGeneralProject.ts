@@ -13,14 +13,20 @@ export function hyperGeneralKind(view: Pick<ViewPB, 'layout' | 'oneOfExtra'>): H
   if (view.layout === ViewLayoutPB.Calendar && hyperIsGeneralCalendar(view)) return 'calendar';
 }
 
+/** General's page text: seeded into the document and rendered by the General page. */
+export const HYPER_GENERAL_DESCRIPTION = {
+  heading: 'All projects in one place',
+  paragraphs: [
+    'General shows the tasks and meetings of every project together. Hyper-Kanban and Hyper-Event live here.',
+    'From here, assign and distribute tasks and meetings to dedicated projects. Each project keeps its own tasks, Gantt chart and calendar meetings.',
+    'Hyper-Bot can do the sorting for you with the Hyper Distribute from General skill.',
+  ],
+} as const;
+
 /** Document protobuf accepted by CreateView; seed only when creating the marked page. */
 export function hyperGeneralInitialData(): Uint8Array {
   const page = 'hyper-general-page', children = 'hyper-general-children';
-  const content = [
-    ['heading', 'All your projects, together'],
-    ['paragraph', 'General combines tasks and calendar events from all your projects. Hyper-Kanban and Hyper-Event live here.'],
-    ['paragraph', 'From General, assign and distribute tasks, Gantt work, meetings and emails to dedicated projects. Each project focuses on its own tasks, Gantt charts and calendar meetings. Ask Hyper-Bot to help with the distribution.'],
-  ];
+  const content = [['heading', HYPER_GENERAL_DESCRIPTION.heading], ...HYPER_GENERAL_DESCRIPTION.paragraphs.map(text => ['paragraph', text])];
   const blocks: Record<string, Omit<BlockPB, '$typeName'>> = { [page]: { id: page, ty: 'page', data: '{}', parentId: '', childrenId: children, oneOfExternalId: { case: undefined }, oneOfExternalType: { case: undefined } } };
   const textMap: Record<string, string> = {};
   content.forEach(([ty, text], index) => {

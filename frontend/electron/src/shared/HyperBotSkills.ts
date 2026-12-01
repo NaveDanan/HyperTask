@@ -39,7 +39,7 @@ export function hyperBotUsesAsset(asset: HyperBotAsset, id: string) {
 export const HYPER_DISTRIBUTE_FROM_GENERAL: HyperBotAsset = {
   id: '6d670db5-c291-49de-b386-0035ca5967a1', revision: 1, kind: 'skill', scope: { kind: 'global' },
   name: 'Hyper Distribute from General',
-  description: 'Distribute General tasks, Gantt work, native calendar events, or Outlook emails into dedicated HyperTask projects.',
+  description: 'Sort tasks, Gantt work, meetings and emails from General into dedicated projects.',
   instructions: `# Hyper Distribute from General
 
 1. Read the relevant General tasks with hypertask_search_tasks and native events with hypertask_list_calendars and hypertask_search_events. Outlook overlays need outlook_list_events; read a selected email with outlook_read_message.

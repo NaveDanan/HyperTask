@@ -62,7 +62,7 @@ describe.skipIf(!fs.existsSync(binary))('native General distribution', () => {
     const document = await core.read('OpenDocument', DocumentDataPBSchema, OpenDocumentPayloadPBSchema, { documentId: general });
     expect(Object.values(document.meta!.textMap).join(' ')).toContain('Hyper-Bot');
     const text = await core.read('GetDocumentText', DocumentTextPBSchema, OpenDocumentPayloadPBSchema, { documentId: general });
-    expect(text.text).toContain('General combines tasks');
+    expect(text.text).toContain('General shows the tasks');
     await core.writeVoid('UpdateView', UpdateViewPayloadPBSchema, { viewId: general, oneOfName: { case: 'name', value: 'Shared work' } });
     expect((await ensureHyperGeneralProjectCore(core, workspace)).name).toBe('Shared work');
     expect(await core.read('OpenDocument', DocumentDataPBSchema, OpenDocumentPayloadPBSchema, { documentId: general })).toEqual(document);
@@ -85,7 +85,8 @@ describe.skipIf(!fs.existsSync(binary))('native General distribution', () => {
     const created = await tasks.create({ title: 'פגישת שחרור', description: 'Release notes', assignees: [{ name: 'Maya', email: 'maya@hypertask.test' }], source: { subject: 'Release mail', id: 'outlook-message' } }, signal);
     const input = { viewId: created.viewId, rowId: created.task.rowId, targetViewId: gantt };
     const binding = await tasks.bindMoveTask(input, signal);
-    expect(binding.card?.find(row => row.label === 'Move')?.value).toContain('→');
+    expect(binding.card?.find(row => row.label === 'From')?.value).toBe('\u200E\u2068Shared work\u2069 / \u2068Hyper-Kanban\u2069');
+    expect(binding.card?.find(row => row.label === 'To')?.value).toContain('\u2068Release project\u2069');
     expect(binding.card?.find(row => row.label === 'Task')?.value).toBe('\u200E\u2068פגישת שחרור\u2069');
     expect(await run('hypertask_move_task', input)).toMatchObject({ moved: true, mode: 'move', viewId: gantt, task: { title: 'פגישת שחרור', description: expect.stringContaining('Message ID: outlook-message'), assignees: [{ name: 'Maya', email: 'maya@hypertask.test' }] } });
     expect((await tasks.search({ viewId: created.viewId, rowId: created.task.rowId }, signal)).tasks).toEqual([]);

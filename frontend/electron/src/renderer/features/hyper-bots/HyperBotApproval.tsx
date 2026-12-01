@@ -62,15 +62,20 @@ export function HyperBotTurnApproval({ approvals, settings, deciding, onDecide }
   if (!first) return null;
   const busy = approvals.some(row => deciding.includes(row.id));
   if (!first.turnId) return <HyperBotsApprovalCard approval={first} botName={botName(settings, first.botId)} busy={busy} onDecide={onDecide} />;
+  // Mail wording only when a bot in this turn can send mail; an unknown bot keeps it.
+  const mail = approvals.some(row => {
+    const bot = settings?.bots.find(item => item.id === row.botId);
+    return !bot || bot.tools.some(name => HYPER_BOTS_TOOLS[name]?.delivery);
+  });
   return <section aria-label="Approve Hyper-Bot turn" className="card approval-card space-y-2 rounded-lg border border-border bg-card p-3 text-sm">
     <div className="space-y-1">
       <h3 className="font-medium">Allow tools for this turn?</h3>
-      <p className="text-xs text-muted-foreground">Your choice covers these actions and any follow-up actions for this request. Approving can send mail.</p>
+      <p className="text-xs text-muted-foreground">Your choice covers these actions and any follow-up actions for this request.{mail && ' Approving can send mail.'}</p>
     </div>
     {approvals.map(row => <div key={row.id} id={'hyper-bot-request-' + row.id} tabIndex={-1} className="rounded-md border border-border p-2"><HyperBotApprovalDetails approval={row} name={botName(settings, row.botId)} /></div>)}
     <div className="flex flex-wrap justify-end gap-2">
       <Button variant="ghost" size="sm" disabled={busy} onClick={() => onDecide(first.id, false)}>Decline turn</Button>
-      <Button variant="secondary" size="sm" disabled={busy} onClick={() => onDecide(first.id, true, 'draft')}>Approve, draft mail</Button>
+      {mail && <Button variant="secondary" size="sm" disabled={busy} onClick={() => onDecide(first.id, true, 'draft')}>Approve, draft mail</Button>}
       <Button size="sm" disabled={busy} onClick={() => onDecide(first.id, true, 'send')}>{busy && <LoaderCircle className="animate-spin motion-reduce:animate-none" />}Approve turn</Button>
     </div>
   </section>;
