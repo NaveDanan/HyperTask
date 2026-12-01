@@ -238,7 +238,7 @@ function HyperCloudRoom({ workspaceId, roomId, userId, localBots, onRevoked }: {
         members={members} localBots={localBots} update={setDetail} />
       {!!detail.bots.length && <ul aria-label="Contributed bots" className="mt-2 flex flex-wrap gap-2">
         {detail.bots.map(bot => <li key={bot.id} className="flex items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-1 text-xs">
-          <bdi className="font-medium">{bot.displayName}</bdi><span className="text-muted-foreground">{bot.available ? 'Available' : 'Unavailable'}</span>
+          <bdi className="font-medium">{bot.displayName}</bdi><span className="text-muted-foreground">{bot.available ? 'Online' : 'Offline'}</span>
         </li>)}
       </ul>}
     </header>
@@ -274,7 +274,7 @@ function HyperCloudRoom({ workspaceId, roomId, userId, localBots, onRevoked }: {
     <form className="relative flex items-end gap-2 border-t p-3 pr-16" onSubmit={send}>
       {mentionOpen && !!suggestions.length && <ul aria-label="Bots to mention" className="absolute right-16 bottom-full left-3 z-10 max-h-44 overflow-auto rounded-md border bg-popover p-1 shadow-md">
         {suggestions.map(bot => <li key={bot.id}><Button type="button" variant="ghost" size="sm" className="w-full justify-start" onClick={() => pick(bot)}>
-          <bdi>{bot.displayName}</bdi><span className="text-muted-foreground">{bot.available ? 'Available' : 'Unavailable'}</span>
+          <bdi>{bot.displayName}</bdi><span className="text-muted-foreground">{bot.available ? 'Online' : 'Offline'}</span>
         </Button></li>)}
       </ul>}
       <Button type="button" variant="ghost" size="icon" aria-label="Mention a bot" aria-expanded={mentionOpen} disabled={!detail.bots.length}

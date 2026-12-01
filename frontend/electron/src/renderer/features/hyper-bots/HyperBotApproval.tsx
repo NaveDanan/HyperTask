@@ -13,6 +13,7 @@ function HyperBotApprovalDetails({ approval, name }: { approval: HyperBotsApprov
   const rows = approval.card ?? [];
   if (approval.tool === HYPER_CLOUD_RUN_APPROVAL) return <div className="space-y-1">
     <h3 className="font-medium"><bdi>{name}</bdi> · Shared room request</h3>
+    {approval.destination && <p dir="auto" className="text-xs text-muted-foreground">{approval.destination}</p>}
     <p dir="auto" className="break-words whitespace-pre-wrap">{approval.summary}</p>
     <p className="text-xs text-muted-foreground">The bot’s reply will be visible to the room.</p>
   </div>;

@@ -11,6 +11,7 @@ const revoked = new Set(['not_found', 'workspace_access_denied', 'run_unavailabl
 
 export class HyperCloudWorker {
   private readonly active = new Map<string, AbortController>();
+  private readonly activeRuns = new Map<string, HyperCloudWorkerRun>();
   private readonly queued = new Map<string, HyperCloudWorkerRun>();
   private readonly unsubscribe: () => void;
   private readonly safetyNet: NodeJS.Timeout;
@@ -75,8 +76,10 @@ export class HyperCloudWorker {
       this.queued.delete(id);
       const controller = new AbortController();
       this.active.set(id, controller);
+      this.activeRuns.set(id, run);
       void this.run(run, controller).catch(() => {}).finally(() => {
         this.active.delete(id);
+        this.activeRuns.delete(id);
         this.client.emit({ type: 'approvals_changed' });
         this.drain();
       });
@@ -88,10 +91,24 @@ export class HyperCloudWorker {
     if (!identity || this.active.size === 0) return [];
     const { user, runtime } = await this.hub.current();
     if (user.userId !== identity.accountId || this.client.identity()?.userId !== identity.userId) return [];
-    return runtime.cloudApprovals().filter(approval => {
+    const pending = runtime.cloudApprovals().filter(approval => {
       const active = this.active.get(approval.roomId.slice('hypercloud:'.length));
       return active && !active.signal.aborted;
     });
+    // The owner sees which room asked, who asked, and the name the room knows the bot by.
+    const rooms = new Map<string, Promise<string>>();
+    const members = new Map<string, Promise<Map<string, string>>>();
+    return Promise.all(pending.map(async approval => {
+      const run = this.activeRuns.get(approval.roomId.slice('hypercloud:'.length));
+      if (!run?.roomId) return approval;
+      const roomKey = run.workspaceId + '/' + run.roomId;
+      if (!rooms.has(roomKey)) rooms.set(roomKey, this.client.rest(run.workspaceId, '/rooms/' + run.roomId, 'room').then(room => room.name));
+      if (!members.has(run.workspaceId)) members.set(run.workspaceId, this.client.rest(run.workspaceId, '/members', 'members')
+        .then(list => new Map(list.map(member => [member.userId, member.name || member.email]))));
+      const [room, names] = await Promise.all([rooms.get(roomKey)!.catch(() => 'Shared room'), members.get(run.workspaceId)!.catch(() => new Map<string, string>())]);
+      const requester = run.requestedBy === run.ownerId ? 'you' : names.get(run.requestedBy) || 'a room member';
+      return { ...approval, destination: `${room} · asked by ${requester} · shared as ${run.displayName}` };
+    }));
   }
 
   private async sharedHistory(grant: HyperCloudGrant, signal: AbortSignal) {
