@@ -2,7 +2,7 @@
 
 Use **[prod-values.yaml](prod-values.yaml)** for deployment. It contains every chart setting, all seven published Artifactory image digests, TLS/ingress, persistence, resources and company Keycloak authentication. No extra values files are needed.
 
-Edit the marked cluster-specific settings first: hostname, StorageClass, ingress class/controller namespace, wildcard TLS Secret, and Keycloak realm/client. Examples are not the destination cluster's discovered configuration. Application credentials remain in Kubernetes Secrets. Electron's Keycloak browser-login integration is still pending.
+Edit the marked cluster-specific settings first: hostname, StorageClass, ingress class/controller namespace, wildcard TLS Secret, and Keycloak realm/client. Examples are not the destination cluster's discovered configuration. Application credentials remain in Kubernetes Secrets. Use an Electron build that includes Keycloak browser sign-in.
 
 After creating the namespace and required Secrets as described below, run from this folder:
 
@@ -63,7 +63,7 @@ python3 scripts/generate-secrets.py --keycloak
 kubectl create -f .private/hypertask-secret.json
 ```
 
-The production values enable Keycloak; the generator prompts privately for its client secret. If choosing a different authentication configuration, adjust these settings deliberately before deployment. Add `--smtp` if you need SMTP credentials. Secret values never belong in Helm values or Git. Back up the private JSON securely and retain these credentials across upgrades. The generator refuses to overwrite an existing file. Do not regenerate the database password or JWT key when upgrading.
+The production values enable Keycloak; the generator prompts privately for its client secret. If choosing a different authentication configuration, adjust these settings deliberately before deployment. For company email, set `smtp.enabled`, `smtp.host`, `smtp.port`, `smtp.from` and `smtp.tlsKind` from the relay configuration. Add `--smtp` if the relay requires credentials. Secret values never belong in Helm values or Git. Back up the private JSON securely and retain these credentials across upgrades. The generator refuses to overwrite an existing file. Do not regenerate the database password or JWT key when upgrading.
 
 The chart defaults (used without the production values) permit email/password signup and auto-confirms it without SMTP for initial testing. It does not send login emails. For company identity use the Keycloak profile below. Without SMTP, password resets and email invitations will not work.
 
@@ -94,7 +94,7 @@ kubectl -n hypertask create configmap hypertask-company-ca --from-file=ca-bundle
 # Set global.trustedCa.existingConfigMap: hypertask-company-ca in prod-values.yaml.
 ```
 
-**Desktop limitation:** the current Electron sign-in still needs its Keycloak browser-login integration. Configuring the backend provider alone does not add automatic company SSO to Electron. Employee Windows machines must also trust your company certificate authority. AD FS alone is not configured by this Keycloak profile.
+On an updated Electron build, set the HTTPS server in **Settings → Storage & server** and choose **Sign in with Keycloak**. The browser returns a one-time code to `hypertask-flutter://keycloak-callback?attempt=…`, covered by the default `auth.additionalRedirects`. For a custom list, add `hypertask-flutter://keycloak-callback?attempt=*`. Employee Windows machines must trust your company certificate authority.
 
 ## 5. Check and install
 

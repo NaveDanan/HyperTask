@@ -1,5 +1,7 @@
 # Self-hosting HyperTask
 
+See [collaboration server readiness](hyper-collaboration-readiness.md) for the current development endpoint, company Keycloak and SMTP setup, and shared Hyper-Bot status.
+
 HyperTask uses an Hypertask-compatible collaboration server. The example deployment in [deploy/self-hosted](../deploy/self-hosted/) provides Cloud, GoTrue, PostgreSQL, Redis, SeaweedFS and an NGINX proxy. It uses pinned upstream images compatible with the client API in this checkout.
 
 ## Start
