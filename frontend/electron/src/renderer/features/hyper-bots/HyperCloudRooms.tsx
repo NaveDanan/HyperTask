@@ -117,15 +117,18 @@ function HyperCloudRoom({ workspaceId, roomId, userId, localBots, onRevoked }: {
     let current = true;
     let initialized = false;
     let version = 0;
+    let presence: { version: number; bots: HyperCloudResponses['room']['bots'] } = { version: 0, bots: [] };
     const key = { workspaceId, roomId };
     async function refresh(initial = false) {
       const request = ++version;
+      const presenceVersion = presence.version;
       try {
         const [room, recent, workspaceMembers] = await Promise.all([
           api.act({ type: 'room', ...key }), api.act({ type: 'runs', ...key }), api.act({ type: 'members', workspaceId }),
         ]);
         if (!current || request !== version) return;
-        setDetail(room);
+        // A presence event newer than this snapshot wins; the server resends presence only on change.
+        setDetail(presence.version === presenceVersion ? room : { ...room, bots: presence.bots });
         setRuns(prior => mergeRuns(prior, recent));
         setMembers(workspaceMembers);
         setError(null);
@@ -149,7 +152,10 @@ function HyperCloudRoom({ workspaceId, roomId, userId, localBots, onRevoked }: {
         setRuns(prior => mergeRuns(prior, [event.run]));
       }
       if ('roomId' in event && event.roomId === roomId && event.workspaceId === workspaceId) {
-        if (event.type === 'presence') setDetail(previous => previous && { ...previous, bots: event.bots });
+        if (event.type === 'presence') {
+          presence = { version: presence.version + 1, bots: event.bots };
+          setDetail(previous => previous && { ...previous, bots: event.bots });
+        }
         if (event.type === 'participants_changed') void refresh();
         if (event.type === 'access_revoked') {
           setDetail(undefined); setMessages([]); setOutbox([]); setError('You no longer have access to this room.');

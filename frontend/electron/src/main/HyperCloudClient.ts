@@ -189,8 +189,9 @@ export class HyperCloudClient {
         if (this.socket !== socket) return;
         this.connected = true;
         this.nextRetry = 300;
-        if (this.subscription) void this.follow(this.subscription);
-        this.emit({ type: 'connection' });
+        // Announce the connection after the room feed is live again, so refreshes cannot miss updates.
+        const restored = this.subscription ? this.follow(this.subscription).catch(() => {}) : undefined;
+        void Promise.resolve(restored).then(() => { if (this.socket === socket) this.emit({ type: 'connection' }); });
       }).catch(() => socket.terminate());
       return;
     }
