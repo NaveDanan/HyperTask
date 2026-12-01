@@ -13,7 +13,7 @@ import {
   HyperCloudEvent, HyperCloudHistory, HyperCloudPostedMessage, HyperCloudRoomDetail, HyperCloudWsResponse,
 } from '../dist/HyperCloudProtocol.js';
 
-const image = process.env.HYPERCLOUD_IMAGE ?? 'hypercloud:1.1.0-20261201.1';
+const image = process.env.HYPERCLOUD_IMAGE ?? 'hypercloud:1.1.0-20261201.2';
 const lock = JSON.parse(await readFile(new URL('../../../hypertask/images.lock.json', import.meta.url), 'utf8'));
 const composeFile = fileURLToPath(new URL('./compose.yaml', import.meta.url));
 const secret = () => randomBytes(32).toString('hex');

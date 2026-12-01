@@ -639,6 +639,8 @@ export class HyperBotsRuntime {
     const approvals = this.store.listApprovals({ runId: local.id });
     const status = approvals.some(a => a.status === 'unknown' && a.access === 'write') ? 'failed'
       : approvals.some(a => a.status === 'denied') ? 'cancelled'
+      // A discarded owner gate (revoked access) never counts as approval.
+      : approvals.some(a => a.tool === HYPER_CLOUD_RUN_APPROVAL && a.status !== 'pending' && a.status !== 'approved') ? 'cancelled'
       : approvals.some(a => a.status === 'pending') ? 'awaiting_owner_approval'
       : local.status === 'done' ? 'succeeded' : local.status === 'failed' ? 'failed' : 'running';
     const result = status === 'succeeded' ? this.store.findMessage(roomId, 'run:' + local.id)?.text : undefined;

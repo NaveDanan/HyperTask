@@ -1348,3 +1348,22 @@ describe('bilingual bot mentions and verified person prompt formatting', () => {
     expect(t.store.listMessages('ops')[0]!.text).toBe(raw);
   });
 });
+
+describe('HyperCloud shared runs', () => {
+  test('a shared run whose owner approval was discarded never runs, even when it is claimed again', async () => {
+    const { runtime, engine } = setup(() => say('should not run'));
+    const id = randomUUID();
+    const input = { id, botId: 'scout', prompt: 'Summarize today', history: '', shared: true, started: false, capabilities: ['outlook_list_events'] };
+    await runtime.prepareCloudRun(input);
+    expect(runtime.cloudRunState(id)?.status).toBe('awaiting_owner_approval');
+    // Workspace access was revoked while the request waited for the owner.
+    runtime.discardCloudApprovals(id);
+    expect(runtime.cloudRunState(id)?.status).toBe('cancelled');
+    // Access returns and the run is claimed again: the discarded gate must not count as approval.
+    await runtime.prepareCloudRun({ ...input, started: true });
+    expect(runtime.cloudRunState(id)?.status).toBe('cancelled');
+    runtime.resumeCloudRun(id, { signal: new AbortController().signal, capabilities: input.capabilities, beforeEffect: async () => {} });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(engine.calls).toHaveLength(0);
+  });
+});

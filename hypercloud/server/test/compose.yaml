@@ -27,7 +27,7 @@ services:
     volumes:
       - ${HYPERCLOUD_S3_CONFIG:?Use the integration runner}:/etc/seaweedfs/s3.json:ro
   gotrue:
-    image: &hypercloud-image ${HYPERCLOUD_IMAGE:-hypercloud:1.1.0-20261201.1}
+    image: &hypercloud-image ${HYPERCLOUD_IMAGE:-hypercloud:1.1.0-20261201.2}
     command: [auth]
     read_only: true
     security_opt: ['no-new-privileges:true']

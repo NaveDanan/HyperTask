@@ -1,5 +1,5 @@
 import { HyperCloudText, type HyperCloudGrant, type HyperCloudWorkerRun } from '@shared/HyperCloud';
-import type { HyperBotsEvent } from '@shared/HyperBots';
+import { HYPER_CLOUD_RUN_APPROVAL, type HyperBotsEvent } from '@shared/HyperBots';
 import type { HyperBotsHub } from './HyperBotsHub';
 import type { HyperBotsCloudExecution } from './HyperBotsRuntime';
 import { HyperCloudClient, HyperCloudError } from './HyperCloudClient';
@@ -27,7 +27,10 @@ export class HyperCloudWorker {
       if (event.type === 'worker_run_status') {
         const run = event.run;
         if (runnable.has(run.status)) this.offer(run);
-        if (run.status === 'cancelled' || run.status === 'expired') this.active.get(run.id)?.abort();
+        if (run.status === 'cancelled' || run.status === 'expired') {
+          this.active.get(run.id)?.abort();
+          void this.retire(run).catch(() => {});
+        }
       }
     });
     this.safetyNet = setInterval(() => { void this.reconcile(); }, 30_000);
@@ -38,6 +41,15 @@ export class HyperCloudWorker {
     this.unsubscribe();
     clearInterval(this.safetyNet);
     this.pause();
+  }
+
+  private async retire(run: HyperCloudWorkerRun) {
+    const identity = this.client.identity();
+    if (!identity || run.ownerId !== identity.userId) return;
+    const { runtime } = await this.hub.current();
+    runtime.discardCloudApprovals(run.id);
+    this.journal.remove(identity, run.id);
+    this.client.emit({ type: 'approvals_changed' });
   }
 
   private pause() {
@@ -100,7 +112,7 @@ export class HyperCloudWorker {
     const members = new Map<string, Promise<Map<string, string>>>();
     return Promise.all(pending.map(async approval => {
       const run = this.activeRuns.get(approval.roomId.slice('hypercloud:'.length));
-      if (!run?.roomId) return approval;
+      if (!run?.roomId || approval.tool !== HYPER_CLOUD_RUN_APPROVAL) return approval;
       const roomKey = run.workspaceId + '/' + run.roomId;
       if (!rooms.has(roomKey)) rooms.set(roomKey, this.client.rest(run.workspaceId, '/rooms/' + run.roomId, 'room').then(room => room.name));
       if (!members.has(run.workspaceId)) members.set(run.workspaceId, this.client.rest(run.workspaceId, '/members', 'members')

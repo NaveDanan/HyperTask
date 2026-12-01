@@ -28,10 +28,10 @@ For MMEMS, workloads and init containers pull from `artifactory.rafael.co.il/mem
 
 ```bash
 jf rt ping
-bash scripts/mirror-images.sh --hypercloud-tag 1.1.0-20261201.1
+bash scripts/mirror-images.sh --hypercloud-tag 1.1.0-20261201.2
 ```
 
-Build `hypercloud:1.1.0-20261201.1` from the [HyperCloud build instructions](../hypercloud/server/README.md) before publishing. The script checks the bundled source labels against the lock file and mirrors the unified image and the three infrastructure pins. Omit `--hypercloud-tag` to mirror just the infrastructure. It checks each tag before pushing and writes the verified digests to `.private/values.images.json`. It reuses matching platform content and rejects a conflicting tag. Docker may wrap matching platform content in a different OCI manifest when publishing. Grant mirror publishers Artifactory deploy permission without delete or overwrite permission to enforce immutability even with concurrent publishers.
+Build `hypercloud:1.1.0-20261201.2` from the [HyperCloud build instructions](../hypercloud/server/README.md) before publishing. The script checks the bundled source labels against the lock file and mirrors the unified image and the three infrastructure pins. Omit `--hypercloud-tag` to mirror just the infrastructure. It checks each tag before pushing and writes the verified digests to `.private/values.images.json`. It reuses matching platform content and rejects a conflicting tag. Docker may wrap matching platform content in a different OCI manifest when publishing. Grant mirror publishers Artifactory deploy permission without delete or overwrite permission to enforce immutability even with concurrent publishers.
 
 Copy the entire folder **and that generated image-values file** to the offline administration machine. Ensure its registry has the mirrored images before disconnecting. For a different internal registry use `--prefix registry.company.internal/team/`; MMEMS must keep its mandated Artifactory prefix. Images are currently pinned for **linux/amd64**. Bring the CLI binaries into the offline environment ahead of time.
 

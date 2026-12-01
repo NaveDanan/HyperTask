@@ -28,6 +28,7 @@ interface SocketState {
   pending: number;
   deliveryRequested: boolean;
   deliveryQueued: boolean;
+  pingQueued: boolean;
   jobs: Promise<void>;
   pong: boolean;
   nextPing: number;
@@ -84,7 +85,7 @@ export class HyperCloudSockets {
   private connect(ws: WebSocket) {
     const state: SocketState = {
       ws, jobs: Promise.resolve(), pending: 0, subscriptions: new Map(), cursor: '0',
-      deliveryRequested: false, deliveryQueued: false,
+      deliveryRequested: false, deliveryQueued: false, pingQueued: false,
       pong: true, nextPing: Date.now() + 5000,
       authTimer: setTimeout(() => ws.close(1008, 'authentication_required'), 5000),
     };
@@ -215,9 +216,13 @@ export class HyperCloudSockets {
 
   keepAlive() {
     for (const state of this.states) {
-      if (!state.identity || state.pending > 0) continue;
+      if (!state.identity) continue;
       if (state.identity.expiresAt <= Date.now()) state.ws.close(1008, 'token_expired');
-      else if (Date.now() >= state.nextPing) this.enqueue(state, () => this.ping(state));
+      else if (Date.now() >= state.nextPing && !state.pingQueued && state.pending < 16) {
+        // Queued behind deliveries so a busy room cannot starve pings and worker renewal.
+        state.pingQueued = true;
+        this.enqueue(state, () => this.ping(state).finally(() => { state.pingQueued = false; }));
+      }
     }
   }
 

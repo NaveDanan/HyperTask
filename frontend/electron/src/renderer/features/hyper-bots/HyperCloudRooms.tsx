@@ -136,6 +136,8 @@ function HyperCloudRoom({ workspaceId, roomId, userId, localBots, onRevoked }: {
         setEarlier(page.hasMore);
         initialized = true;
         await api.act({ type: 'subscribe', ...key, afterSeq: room.currentSeq });
+        // Changes between the snapshot and the subscription are not replayed as events.
+        if (current) void refresh();
       } catch (reason) {
         if (current && request === version) setError(hyperCloudError(reason));
       }
