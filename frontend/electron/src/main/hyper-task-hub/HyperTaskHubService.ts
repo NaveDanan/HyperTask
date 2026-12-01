@@ -108,13 +108,19 @@ export class HyperTaskHubService {
   private readonly controller = new AbortController();
   private readonly sync: HyperTaskHubSync;
   private readonly kanbanSync?: HyperHubKanbanSync;
+  private kanbanWrite: Promise<unknown> = Promise.resolve();
   private kanbanSyncRunning?: Promise<void>;
   private kanbanSyncPending?: 'hub' | 'kanban';
+  private automatic: HyperHubSource[] = [];
+  private automaticReady = false;
+  private automaticRead?: Promise<HyperHubSource[]>;
   private readonly attempted = new Map<string, number>();
   private readonly now: () => number;
   constructor(private readonly store: HyperTaskHubStore, private readonly deps: {
     accountId: string; workspaceId: string; generation: number; now?: () => number;
     validate(): Promise<boolean>; queries(scope: HyperHubSetupScope): HyperHubSource[];
+    automaticSources?(signal: AbortSignal): Promise<HyperHubSource[]>;
+    updateNativeTask?(record: HyperHubRecord, update: { state?: import('./HyperHubKanbanSync').HyperHubActiveState; title?: string }, signal: AbortSignal): Promise<void>;
     mirror?: HyperHubMirror;
     checkMirrorRow?(row: NonNullable<import('./HyperTaskHubStore').HyperHubDiskState['ledger']['mirrorRows']>[string], originKey: string, signal: AbortSignal): Promise<void>;
     writers?: Partial<Record<HyperHubWriteSource, HyperHubStatusWriter>>;
@@ -134,10 +140,10 @@ export class HyperTaskHubService {
     const selected = new Set(this.queries().map(hyperHubQueryKey));
     const retained = (r: HyperHubRecord) => Date.parse(r.observedAt.iso) >= cutoff && (r.expiresAt ?? Infinity) > this.now();
     const expired = (i: HyperHubInventory) => i.status.lastSuccess && Date.parse(i.status.lastSuccess.iso) < cutoff;
-    if (Object.entries(store.current.cache).some(([id, i]) => !selected.has(id) || expired(i) || [...i.records, ...i.evidence ?? []].some(r => !retained(r)))) {
+    if (Object.entries(store.current.cache).some(([id, i]) => (!selected.has(id) && !(deps.automaticSources && i.status.kind === 'hypertask')) || expired(i) || [...i.records, ...i.evidence ?? []].some(r => !retained(r)))) {
       store.commit(() => true, d => {
         for (const [id, i] of Object.entries(d.cache)) {
-          if (!selected.has(id) || expired(i)) delete d.cache[id];
+          if ((!selected.has(id) && !(deps.automaticSources && i.status.kind === 'hypertask')) || expired(i)) delete d.cache[id];
           else {
             const records = i.records.filter(retained);
             i.evidence = i.evidence?.filter(retained);
@@ -163,7 +169,15 @@ export class HyperTaskHubService {
     if (!this.deps.setupOptions) throw new HyperHubRejection('unavailable');
     return this.deps.setupOptions(this.controller.signal);
   }
-  private queries() { return this.setup.scope ? this.deps.queries(this.setup.scope) : []; }
+  private queries() {
+    const selected = this.setup.scope ? this.deps.queries(this.setup.scope) : [];
+    const unique = new Map<string, HyperHubSource>();
+    for (const query of [...this.automatic, ...selected]) {
+      const key = query.kind === 'hypertask' && !query.availabilitySource && 'databaseId' in query ? 'native:' + query.databaseId : hyperHubQueryKey(query);
+      if (!unique.has(key)) unique.set(key, query);
+    }
+    return [...unique.values()];
+  }
   private inventories() {
     return this.queries().map(query => ({ query, batch: this.store.current.cache[hyperHubQueryKey(query)] }));
   }
@@ -439,6 +453,7 @@ export class HyperTaskHubService {
     destination: string; revision: string; link: string; title: string; expires: number; doc: HyperHubDocument }>();
   private mirrorLink(r: HyperHubRecord, ownerTitle?: string) {
     if (r.role !== 'origin' && r.role !== 'assignment') return;
+    if (r.key.kind === 'hypertask' && 'rowId' in r.key) return 'hypertask:' + r.key.databaseId + '/' + r.key.rowId;
     if (r.key.kind === 'jira') return r.jiraAlias;
     if (r.key.kind === 'newsletter-task' && r.key.taskId) return r.documentUrl;
     if (r.key.kind === 'outlook-mail' && (!r.reviewSpan || ownerTitle && !ownerTitle.includes(r.reviewSpan.excerpt))) return 'outlook:' + encodeURIComponent(r.key.entryId);
@@ -524,26 +539,41 @@ export class HyperTaskHubService {
     });
   }
 
-  async syncKanban(trigger: 'hub' | 'kanban' = 'hub', options?: { createBoard?: boolean }): Promise<HyperHubKanbanSyncResult> {
+  syncKanban(trigger: 'hub' | 'kanban' = 'hub', options?: { createBoard?: boolean }): Promise<HyperHubKanbanSyncResult> {
+    const work = this.kanbanWrite.then(() => this.reconcileKanban(trigger, options));
+    this.kanbanWrite = work.catch(() => {});
+    return work;
+  }
+  private async reconcileKanban(trigger: 'hub' | 'kanban', options?: { createBoard?: boolean }): Promise<HyperHubKanbanSyncResult> {
     const empty: HyperHubKanbanSyncResult = {
       synced: false, created: 0, updated: 0, deleted: 0, wroteToBoard: false,
       hubUpdates: [], createdMirrorRows: {}, removedMirrorKeys: [],
     };
     const scope = this.setup.scope;
-    if (!this.kanbanSync || this.controller.signal.aborted || !scope) return empty;
+    if (!this.kanbanSync || this.controller.signal.aborted) return empty;
     let result: HyperHubKanbanSyncResult;
     try {
       result = await this.kanbanSync.sync({
         trigger,
-        zone: scope.zone,
+        zone: scope?.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
         signal: this.controller.signal,
         createBoard: options?.createBoard,
+        reconcileNative: this.automaticReady,
         buildTasks: (dbId, viewId) => this.buildKanbanSyncTasks(dbId, viewId),
       });
     } catch {
       return empty;
     }
     if (this.controller.signal.aborted) return result;
+    const nativeUpdates = new Set<string>();
+    for (const update of result.hubUpdates) {
+      const task = this.snapshot().tasks.find(task => task.id === update.taskId);
+      const source = task?.sources.find(source => source.kind === 'hypertask' && source.role !== 'mirror' && source.role !== 'mentions');
+      const record = source && this.inventories().flatMap(item => item.batch?.records ?? []).find(record => record.id === source.evidenceId);
+      if (record && record.openTarget?.kind === 'hypertask' && record.openTarget.viewId !== result.boardViewId) {
+        if (this.deps.updateNativeTask) { await this.deps.updateNativeTask(record, update, this.controller.signal); nativeUpdates.add(update.taskId); }
+      }
+    }
     const hasStoreChanges = result.hubUpdates.length > 0 ||
       Object.keys(result.createdMirrorRows).length > 0 ||
       result.removedMirrorKeys.length > 0;
@@ -554,6 +584,7 @@ export class HyperTaskHubService {
       for (const update of result.hubUpdates) {
         const decision = draft.ledger.decisions[update.taskId];
         if (!decision) continue;
+        if (nativeUpdates.has(update.taskId)) { delete decision.state; delete decision.titleOverride; continue; }
         if (update.state !== undefined && decision.state !== update.state) {
           decision.state = update.state;
           decision.stateChangedAt = at;
@@ -574,7 +605,7 @@ export class HyperTaskHubService {
   }
 
   scheduleKanbanSync(trigger: 'hub' | 'kanban' = 'hub') {
-    if (!this.kanbanSync || this.controller.signal.aborted || !this.setup.scope) return;
+    if (!this.kanbanSync || this.controller.signal.aborted) return;
     if (this.kanbanSyncRunning) {
       if (this.kanbanSyncPending !== 'kanban') this.kanbanSyncPending = trigger;
       return;
@@ -646,6 +677,13 @@ export class HyperTaskHubService {
 
   async refresh(v: Version, kind?: HyperHubQuery['kind'], manual = true, outlookCadence = 60_000) {
     this.assert(v);
+    if (this.deps.automaticSources && (!kind || kind === 'hypertask')) {
+      const reading = this.automaticRead ??= this.deps.automaticSources(this.controller.signal);
+      try { this.automatic = await reading; this.automaticReady = true; }
+      catch { this.controller.signal.throwIfAborted(); /* A native discovery failure must not block configured external sources. */ }
+      finally { if (this.automaticRead === reading) this.automaticRead = undefined; }
+      if (this.controller.signal.aborted || !await this.deps.validate()) throw new HyperHubRejection('scope-changed');
+    }
     const queries = this.queries().filter(q => {
       if (kind && q.kind !== kind || q.kind === 'outlook-calendar' && this.deps.outlookOffline?.()) return false;
       const cadence = q.kind === 'outlook-calendar' ? outlookCadence : q.kind.startsWith('newsletter-') ? 15 * 60_000 : q.kind === 'outlook-mail' ? 5 * 60_000 : 0;

@@ -95,6 +95,12 @@ describe('Home Kanban project collection and filtering logic', () => {
     r4: { 'f-project': { kind: 'singleSelect', selected: [], options: projectField.options, display: '' } },
   };
 
+  it('lists projects with no rows or Task Hub setup and assigns the shared project colour', () => {
+    const project = create(ViewPBSchema, { id: 'release-project', parentViewId: 'space', name: 'Release project' });
+    const general = create(ViewPBSchema, { id: 'general', parentViewId: 'space', name: 'General', oneOfExtra: { case: 'extra', value: '{"hyper_general_project":true}' } });
+    const choices = hyperCollectHomeProjects({ databaseId: 'home', fields: [], rowIds: [], cells: {} }, {}, undefined, [project, general]);
+    expect(choices).toMatchObject([{ name: 'Release project', key: 'release project', count: 0, color: expect.any(Number) }]);
+  });
   it('excludes General widgets and a renamed marked General page from project choices', () => {
     const field = makeProjectField(['General', 'Hyper-Kanban', 'Hyper-Event', 'Shared work', 'ENG'].map((name, index) => ({ id: String(index), name, color: SelectOptionColorPB.Blue })));
     const general = create(ViewPBSchema, { id: 'general', name: 'Shared work', oneOfExtra: { case: 'extra', value: '{"hyper_general_project":true}' } });

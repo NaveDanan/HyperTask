@@ -1,3 +1,8 @@
+import { disk } from './hyper-task-hub/HyperTaskHub.test-support';
+import { HyperTaskHubService } from './hyper-task-hub/HyperTaskHubService';
+import { HyperHubMirror } from './hyper-task-hub/HyperHubMirror';
+import { hyperReadGeneralTaskSources } from './hyper-task-hub/HyperGeneralTaskSources';
+import { RepeatedViewIdPBSchema } from '@shared/protobuf/hyper-folder/view_pb';
 import { fromBinary } from '@bufbuild/protobuf';
 import { GetFieldPayloadPBSchema, RepeatedFieldPBSchema, TypeOptionChangesetPBSchema } from '@shared/protobuf/hyper-database2/field_entities_pb';
 import { SelectOptionPBSchema, SingleSelectTypeOptionPBSchema } from '@shared/protobuf/hyper-database2/select_option_entities_pb';
@@ -125,7 +130,8 @@ describe.skipIf(!fs.existsSync(binary))('native General distribution', () => {
     expect(await run('hypertask_list_calendars', {})).toMatchObject({ calendars: expect.arrayContaining([expect.objectContaining({ general: true }), expect.objectContaining({ viewId: calendar, projectId: project })]) });
     expect(await run('hypertask_update_event', { rowId, title: 'Launch meeting', start: '2026-12-04T08:00:00Z', end: '2026-12-04T09:00:00Z' })).toMatchObject({ event: { title: 'Launch meeting', start: '2026-12-04T08:00:00.000Z' } });
     expect(await run('hypertask_move_event', { rowId, targetViewId: calendar })).toMatchObject({ moved: true, viewId: calendar, event: { title: 'Launch meeting', description: expect.stringContaining('mail-event'), start: '2026-12-04T08:00:00.000Z' } });
-    await expect(tasks.searchEvents({ rowId }, signal)).rejects.toThrow('no longer');
+    expect((await tasks.searchEvents({ rowId }, signal)).events).toEqual([]);
+    expect((await tasks.searchEvents({ query: 'Launch meeting' }, signal)).events).toMatchObject([{ viewId: calendar, generalOwn: false }]);
   });
   it('keeps the task source and reports both receipts when source deletion fails', async () => {
     const created = await tasks.create({ title: 'Retain me' }, signal);
@@ -152,11 +158,11 @@ describe.skipIf(!fs.existsSync(binary))('native General distribution', () => {
     await core.writeVoid('UpdateCell', CellChangesetPBSchema, { viewId: created.viewId, rowId: created.task.rowId, fieldId: field.id, cellChangeset: 'a'.repeat(64) });
     const input = { viewId: created.viewId, rowId: created.task.rowId, targetViewId: board };
     const assignmentResult = await tasks.moveTask(input, signal);
-    if ('message' in assignmentResult) throw new Error(assignmentResult.message);
+    if (!assignmentResult.moved) throw new Error(assignmentResult.message);
     expect(assignmentResult).toMatchObject({ moved: true, mode: 'project-assignment', sourceRetained: true });
     expect(await run('hypertask_move_task', input)).toMatchObject({ moved: true, mode: 'project-assignment', sourceRetained: true });
     expect((await tasks.search({ viewId: board, query: 'Synced mail task' }, signal)).tasks).toHaveLength(1);
-    expect((await tasks.search({ viewId: created.viewId, rowId: created.task.rowId }, signal)).tasks).toHaveLength(1);
+    expect((await tasks.search({ query: 'Synced mail task' }, signal)).tasks).toMatchObject([{ viewId: board, generalOwn: false }]);
   });
   it('refuses General as a project target, same-database moves, stale approvals and invalid dates', async () => {
     await expect(run('hypertask_create_project_view', { projectId: general, kind: 'board' })).rejects.toThrow('dedicated top-level project');
@@ -172,6 +178,85 @@ describe.skipIf(!fs.existsSync(binary))('native General distribution', () => {
     await expect(run('hypertask_update_event', { viewId: calendar, rowId: 'missing', title: 'Cannot update' })).rejects.toThrow('no longer');
     const all = await core.read('GetAllViews', RepeatedViewPBSchema);
     expect(all.items.filter(view => hyperGeneralKind(view) === 'project')).toHaveLength(1);
+  });
+  it('General searches include unsynced project tasks and calendar events with their source project', async () => {
+    const task = await tasks.create({ viewId: board, title: 'Automatic aggregate task' }, signal);
+    await tasks.createEvent({ viewId: calendar, title: 'Automatic aggregate meeting', start: '2026-12-10T08:00:00Z' }, signal);
+    expect(await tasks.search({ query: 'Automatic aggregate' }, signal)).toMatchObject({ tasks: [{ rowId: task.task.rowId, viewId: board, project: { id: project, name: 'Release project' }, generalOwn: false }] });
+    expect(await tasks.searchEvents({ query: 'Automatic aggregate' }, signal)).toMatchObject({ events: [{ viewId: calendar, project: { id: project, name: 'Release project' }, generalOwn: false }] });
+  });
+  it('automatically syncs unsynced project tasks without Hub setup, deduplicates moves, and writes Home status changes back', async () => {
+    const request = hyperCoreWithGeneralKanban(nativeCore.request.bind(nativeCore));
+    const identity = await hyperBotsReadIdentity(request);
+    const storage = disk(), store = storage.open(identity!.key, workspace);
+    const hub = new HyperTaskHubService(store, { accountId: identity!.key, workspaceId: workspace, generation: 1,
+      validate: async () => true, queries: () => [], changed: () => {}, openExternal: async () => {},
+      mirror: new HyperHubMirror(request, identity!.key, workspace),
+      automaticSources: signal => hyperReadGeneralTaskSources(request, identity!.key, workspace, signal, 'Asia/Jerusalem'),
+      updateNativeTask: (record, update, signal) => {
+        if (record.openTarget?.kind !== 'hypertask' || !record.openTarget.viewId || !record.openTarget.rowId) throw new Error('Missing source');
+        return tasks.updateFromGeneral(record.openTarget.viewId, record.openTarget.rowId, update, signal).then(() => {});
+      },
+    });
+    try {
+      const created = await tasks.create({ title: 'Move then aggregate exactly once' }, signal);
+      const moved = await tasks.moveTask({ rowId: created.task.rowId, targetViewId: board }, signal);
+      expect(moved).toMatchObject({ moved: true, sourceRetained: false, visibleInGeneral: true });
+      const event = await tasks.createEvent({ title: 'Move calendar exactly once', start: '2026-12-10T08:00:00Z' }, signal);
+      expect(await tasks.moveEvent({ rowId: event.event.rowId, targetViewId: calendar }, signal)).toMatchObject({ moved: true, visibleInGeneral: true });
+      await hub.refresh({ scopeGeneration: 1, expectedRevision: store.current.revision });
+      expect(hub.snapshot().settings.setupComplete).toBe(false);
+      await hub.refresh({ scopeGeneration: 1, expectedRevision: store.current.revision });
+      const cards = await tasks.search({ viewId: created.viewId, query: 'Move then aggregate exactly once' }, signal, undefined, false);
+      expect(cards.tasks).toHaveLength(1);
+      expect(cards.tasks[0]!.rowId).not.toBe(created.task.rowId);
+      expect((await tasks.search({ query: 'Move then aggregate exactly once' }, signal)).tasks).toMatchObject([{ viewId: board, generalOwn: false }]);
+      expect((await tasks.searchEvents({ query: 'Move calendar exactly once' }, signal)).events).toMatchObject([{ viewId: calendar, generalOwn: false }]);
+      await tasks.update({ viewId: created.viewId, rowId: cards.tasks[0]!.rowId, status: 'Done' }, signal);
+      await hub.syncKanban('kanban');
+      expect((await tasks.search({ viewId: board, query: 'Move then aggregate exactly once' }, signal)).tasks).toMatchObject([{ status: 'Done' }]);
+      await hub.refresh({ scopeGeneration: 1, expectedRevision: store.current.revision });
+      const projectTask = (await tasks.search({ viewId: board, query: 'Move then aggregate exactly once' }, signal)).tasks[0]!;
+      await tasks.update({ viewId: board, rowId: projectTask.rowId, status: 'To Do' }, signal);
+      await hub.refresh({ scopeGeneration: 1, expectedRevision: store.current.revision });
+      expect((await tasks.search({ viewId: created.viewId, query: 'Move then aggregate exactly once' }, signal, undefined, false)).tasks).toMatchObject([{ status: 'To Do' }]);
+    } finally { hub.close(); storage.cleanup(); }
+  });
+  it('removes managed native cards and bot results after a project loses access', async () => {
+    const created = await tasks.createProject({ name: 'Restricted aggregate project', views: ['kanban'] }, signal);
+    if (!created.created || !created.views || !created.projectId) throw new Error('Project not created');
+    const viewId = created.views[0]!.viewId;
+    await tasks.create({ viewId, title: 'Access checked aggregate task' }, signal);
+    let denied = false;
+    const nativeRequest = hyperCoreWithGeneralKanban(nativeCore.request.bind(nativeCore));
+    const request = async (event: string, payload: Uint8Array) => {
+      if (denied && event === 'GetView' && fromBinary(ViewIdPBSchema, payload).value === created.projectId) throw new Error('Access denied');
+      return nativeRequest(event, payload);
+    };
+    const identity = await hyperBotsReadIdentity(request), storage = disk(), store = storage.open(identity!.key, workspace);
+    const hub = new HyperTaskHubService(store, { accountId: identity!.key, workspaceId: workspace, generation: 1,
+      validate: async () => true, queries: () => [], changed: () => {}, openExternal: async () => {},
+      mirror: new HyperHubMirror(request, identity!.key, workspace),
+      automaticSources: signal => hyperReadGeneralTaskSources(request, identity!.key, workspace, signal, 'Asia/Jerusalem'),
+    });
+    try {
+      await hub.refresh({ scopeGeneration: 1, expectedRevision: store.current.revision });
+      const generalId = (await core.read('GetAllViews', RepeatedViewPBSchema)).items.find(view => hyperGeneralKind(view) === 'kanban')!.id;
+      expect((await tasks.search({ viewId: generalId, query: 'Access checked aggregate task' }, signal, undefined, false)).tasks).toHaveLength(1);
+      denied = true;
+      await hub.refresh({ scopeGeneration: 1, expectedRevision: store.current.revision });
+      expect((await tasks.search({ viewId: generalId, query: 'Access checked aggregate task' }, signal, undefined, false)).tasks).toEqual([]);
+      expect((await new HyperBotsProjectTasks(request, identity!.key).search({ query: 'Access checked aggregate task' }, signal)).tasks).toEqual([]);
+    } finally { hub.close(); storage.cleanup(); }
+  });
+  it('excludes a real trashed project calendar and its events from General', async () => {
+    const temporary = await tasks.createProject({ name: 'Temporary aggregate project', views: ['calendar'] }, signal);
+    if (!temporary.created || !temporary.views || !temporary.projectId) throw new Error('Project not created');
+    const calendarId = temporary.views.find(view => view.kind === 'calendar')!.viewId;
+    await tasks.createEvent({ viewId: calendarId, title: 'Trashed calendar event', start: '2026-12-10T08:00:00Z' }, signal);
+    expect((await tasks.searchEvents({ query: 'Trashed calendar event' }, signal)).events).toHaveLength(1);
+    await core.writeVoid('DeleteView', RepeatedViewIdPBSchema, { items: [temporary.projectId] });
+    expect((await tasks.searchEvents({ query: 'Trashed calendar event' }, signal)).events).toEqual([]);
   });
   it('strictly parses every distribution tool and refuses stale workspace bindings for read discovery', async () => {
     const args: Record<string, unknown> = {

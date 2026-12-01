@@ -1,3 +1,4 @@
+import { hyperUnlockedViewLineage } from '@shared/HyperGeneralAggregation';
 import { hyperProjectForView } from '@shared/HyperGeneralProject';
 import { OpenDocumentPayloadPBSchema, DocumentTextPBSchema } from '@shared/protobuf/hyper-document/entities_pb';
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
@@ -42,7 +43,7 @@ export async function hyperHubReadView(request: HyperBotsProjectRequest, databas
   }
   if (reply.status !== Status.Ok) throw new Error('HyperTask could not verify the selected view.');
   const view = fromBinary(ViewPBSchema, reply.payload);
-  if (view.id !== viewId || (calendar ? view.layout !== ViewLayoutPB.Calendar : !hyperTaskViewKind(view))) throw new HyperHubAccessLost();
+  if (!hyperUnlockedViewLineage(view, items) || view.id !== viewId || (calendar ? view.layout !== ViewLayoutPB.Calendar : !hyperTaskViewKind(view))) throw new HyperHubAccessLost();
   const db = await core.read('GetDatabase', DatabasePBSchema, DatabaseViewIdPBSchema, { value: viewId });
   if (db.id !== databaseId) throw new HyperHubAccessLost();
   return { core, db, view };
@@ -89,7 +90,7 @@ export class HyperHubProjectSource implements HyperHubQuery {
     const expected = new Set(db.rows.map(r => r.id));
     let offset: number | null = 0;
     do {
-      const page = await tasks.search({ viewId: this.viewId, offset, limit: 30 }, signal);
+      const page = await tasks.search({ viewId: this.viewId, offset, limit: 30 }, signal, undefined, false);
       for (const row of page.tasks) {
         const [jiraKey, link] = keyField && linkField ? await Promise.all([text(row.rowId, keyField), text(row.rowId, linkField)]) : ['', ''];
         const schedule = await gantt?.sourceSchedule(row.rowId, this.zone);

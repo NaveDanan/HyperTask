@@ -134,9 +134,10 @@ export function HyperHomeProjectFilter({
               </label>
             ) : null}
           </div>
-        ) : (
+        ) : null}
+        {namedProjects.length === 0 && (
           <p className="border-t border-border pt-2 text-xs text-muted-foreground">
-            No projects yet. Tasks synced from Task Hub appear with their project.
+            No projects yet. Project tasks and events will appear here automatically.
           </p>
         )}
       </div>

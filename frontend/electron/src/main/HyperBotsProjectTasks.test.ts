@@ -99,7 +99,7 @@ describeWithCore('native HyperTask task tools', () => {
       expect(general.viewId).not.toBe(board.id);
       expect(secondGeneral.viewId).toBe(general.viewId);
       expect(general).toMatchObject({ view: 'general', task: { title: 'Follow up on feedback', status: 'To Do', assignees: [second] } });
-      expect(await run('hypertask_search_tasks', { view: 'general' })).toMatchObject({ viewId: general.viewId, tasks: [general.task, secondGeneral.task] });
+      expect(await run('hypertask_search_tasks', { view: 'general' })).toMatchObject({ viewId: general.viewId, tasks: [expect.objectContaining({ rowId, generalOwn: false }), expect.objectContaining({ ...general.task, generalOwn: true }), expect.objectContaining({ ...secondGeneral.task, generalOwn: true })] });
       expect(await run('hypertask_list_task_views', { view: 'general' })).toMatchObject({ views: [{ viewId: general.viewId }] });
       await expect(service.update({ viewId: general.viewId, rowId, status: 'Done' }, signal)).rejects.toThrow('no longer in the selected view');
       await expect(service.update({ viewId: board.id, rowId, status: 'Does not exist' }, signal)).rejects.toThrow('Use one of these statuses');

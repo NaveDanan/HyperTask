@@ -1,3 +1,4 @@
+import type { HyperProjectCalendarData } from '@/features/hyper-database/views/calendar/HyperGeneralCalendarOverlay';
 import { TZDate } from '@date-fns/tz';
 import { addDays, addHours, format } from 'date-fns';
 import type { HyperOutlookEvent, HyperOutlookFields } from '@shared/api';
@@ -5,7 +6,7 @@ import { hyperOutlookColorOf, type HyperOutlookColorId } from '@shared/HyperOutl
 import type { CalendarEvent } from '@/components/reui/event-calendar/event-calendar-types';
 import { hyperCalendarDraft, hyperCalendarDraftDates, type HyperCalendarDraft, type HyperCalendarEventData } from '@/features/hyper-database/views/calendar/HyperCalendarData';
 export interface HyperOutlookEventData { source: 'outlook'; item: HyperOutlookEvent }
-export type HyperOutlookCalendarData = HyperCalendarEventData | HyperOutlookEventData;
+export type HyperOutlookCalendarData = HyperCalendarEventData | HyperOutlookEventData | HyperProjectCalendarData;
 export const hyperIsOutlook = (data?: HyperOutlookCalendarData): data is HyperOutlookEventData => Boolean(data && 'source' in data && data.source === 'outlook');
 const HyperOutlookColorTokens: Record<HyperOutlookColorId, string> = {
   red: 'var(--color-red-500)', orange: 'var(--color-orange-500)', yellow: 'var(--color-yellow-500)', green: 'var(--color-green-500)',

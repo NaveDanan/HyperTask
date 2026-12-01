@@ -38,8 +38,7 @@ export function hyperGeneralInitialData(): Uint8Array {
 }
 
 /** The root page inside a space is a project; General and every descendant are aggregate views. */
-export function hyperProjectForView(view: ViewPB, views: readonly ViewPB[]): ViewPB | undefined {
-  const byId = new Map(views.map(item => [item.id, item]));
+export function hyperProjectForView(view: ViewPB, views: readonly ViewPB[], byId: ReadonlyMap<string, ViewPB> = new Map(views.map(item => [item.id, item]))): ViewPB | undefined {
   let current = view;
   const seen = new Set<string>();
   while (!seen.has(current.id)) {
@@ -51,5 +50,6 @@ export function hyperProjectForView(view: ViewPB, views: readonly ViewPB[]): Vie
   }
 }
 export function hyperProjectViews(views: readonly ViewPB[]): ViewPB[] {
-  return views.filter(view => !!view.parentViewId && hyperTaskViewExtra(view)?.is_space !== true && hyperProjectForView(view, views)?.id === view.id);
+  const byId = new Map(views.map(view => [view.id, view]));
+  return views.filter(view => !!view.parentViewId && hyperTaskViewExtra(view)?.is_space !== true && hyperProjectForView(view, views, byId)?.id === view.id);
 }

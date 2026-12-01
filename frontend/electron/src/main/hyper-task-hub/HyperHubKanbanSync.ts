@@ -1,3 +1,4 @@
+import { hyperProjectColor } from '@shared/HyperGeneralAggregation';
 import { hyperProjectForView } from '@shared/HyperGeneralProject';
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { TZDate } from '@date-fns/tz';
@@ -56,16 +57,6 @@ const STATUS_SPECS: Record<HyperHubActiveState, { name: string; color: SelectOpt
   },
 };
 
-const PROJECT_COLORS: readonly SelectOptionColorPB[] = [
-  SelectOptionColorPB.Blue,
-  SelectOptionColorPB.Aqua,
-  SelectOptionColorPB.Green,
-  SelectOptionColorPB.Purple,
-  SelectOptionColorPB.Orange,
-  SelectOptionColorPB.Pink,
-  SelectOptionColorPB.Lime,
-  SelectOptionColorPB.Yellow,
-];
 
 /** Map a Hyper-Kanban Status option name to a Task Hub active state (undefined if unrecognized/empty). */
 export function hyperKanbanStatusToHubState(status?: string | null): HyperHubActiveState | undefined {
@@ -87,11 +78,7 @@ export function hyperMatchStatusOption(state: HyperHubActiveState, options: read
   return options.find(option => aliases.includes(statusKey(option.name)));
 }
 
-export function hyperProjectOptionColor(name: string): SelectOptionColorPB {
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) hash = ((hash << 5) - hash + name.charCodeAt(i)) | 0;
-  return PROJECT_COLORS[Math.abs(hash) % PROJECT_COLORS.length]!;
-}
+export const hyperProjectOptionColor = hyperProjectColor;
 
 /** Resolve a clean, human-readable Project label for a Task Hub task synced onto Home's Hyper-Kanban. */
 export function hyperResolveTaskProjectName(input: {
@@ -261,6 +248,7 @@ export class HyperHubKanbanSync {
     zone: string;
     signal: AbortSignal;
     createBoard?: boolean;
+    reconcileNative?: boolean;
     buildTasks: (boardDatabaseId: string, boardViewId: string) => HyperHubKanbanTaskInput[];
   }): Promise<HyperHubKanbanSyncResult> {
     const empty: HyperHubKanbanSyncResult = {
@@ -725,6 +713,17 @@ export class HyperHubKanbanSync {
           });
         }
 
+        // Native project rows are live sources. Remove only their managed aggregate card
+        // when the source disappears, is locked, trashed, or loses access.
+        if (options.reconcileNative) {
+          const live = new Set(tasks.map(task => task.originKey));
+          for (const row of rowsById.values()) if (row.originKey && row.link?.startsWith('hypertask:') && !live.has(row.originKey)) {
+            await beginWrite();
+            await core.writeVoid('DeleteRows', RepeatedRowIdPBSchema, { viewId, rowIds: [row.rowId] });
+            result.deleted++; result.removedMirrorKeys.push(row.originKey);
+            this.lastSynced.delete(row.originKey);
+          }
+        }
         this.syncedOnce = true;
         return result;
       } finally {

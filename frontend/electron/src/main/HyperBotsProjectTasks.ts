@@ -1,3 +1,7 @@
+import { hyperMatchStatusOption, hyperHubStateStatusSpec, type HyperHubActiveState } from './hyper-task-hub/HyperHubKanbanSync';
+import { hyperReadProjectViews } from './HyperGeneralAggregation';
+import { hyperAggregateSources, hyperMapProjects } from '@shared/HyperGeneralAggregation';
+import { hyperHubHash } from './hyper-task-hub/HyperTaskHubStore';
 import { HyperBotsProjectManagement, type HyperBotsProjectOptions } from './HyperBotsProjectManagement';
 import type { HyperBotsCreateProject, HyperBotsProjectMembers, HyperBotsShareProject } from './HyperBotsProjectTools';
 import type { HyperBotsDelivery } from '@shared/HyperBots';
@@ -165,8 +169,58 @@ export class HyperBotsProjectTasks {
     return { people: uniquePeople((exact.length ? exact : matches).slice(0, 15).map(({ name, email }) => ({ name: name || email, email }))) };
   }
 
-  async search(input: HyperBotsProjectSearch, signal: AbortSignal, approved?: string | null) {
-    const { core, view } = await this.destination(input, signal, approved);
+  async bindSearch(input: HyperBotsProjectSearch, signal: AbortSignal): Promise<HyperBotsBinding> {
+    const scope = await this.destination(input, signal);
+    await scope.core.pin();
+    return { destination: scope.kind === 'general' ? 'General / All projects' : scope.view?.name ?? 'HyperTask', fingerprint: scope.fingerprint };
+  }
+
+  private async aggregateTables(core: HyperBotsProjectCore, kind: 'calendar' | 'tasks') {
+    const views = await hyperReadProjectViews(core);
+    const candidates = hyperAggregateSources(views, kind);
+    // Prefer project rows over their existing General aggregate mirrors.
+    const sources = [...candidates, ...views.filter(view => kind === 'calendar' ? hyperIsGeneralCalendar(view) : hyperTaskViewKind(view) === 'general').map(view => ({ view, project: undefined }))];
+    const loaded = await hyperMapProjects(sources, async source => {
+      try { return { ...source, table: await this.table(core, source.view) }; } catch { return undefined; }
+    });
+    const generalDatabases = new Set(loaded.flatMap(source => source && !source.project ? [source.table.database.id] : []));
+    const seen = new Set<string>();
+    return loaded.flatMap(source => {
+      if (!source || seen.has(source.table.database.id) || source.project && generalDatabases.has(source.table.database.id)) return [];
+      seen.add(source.table.database.id); return [source];
+    });
+  }
+  private async aggregateTasks(core: HyperBotsProjectCore, workspaceId: string, input: HyperBotsProjectSearch) {
+    const tables = await this.aggregateTables(core, 'tasks');
+    const seen = new Set<string>();
+    const rows = [];
+    for (const source of tables) {
+      const originField = source.table.fields.find(field => field.name === 'HyperTask Hub origin' && field.fieldType === FieldType.RichText);
+      const origins = new Map(await hyperMapProjects(source.table.rowIds, async rowId => [rowId, originField ? (await source.table.readText(rowId, originField.id)).trim() : ''] as const));
+      for (const rowId of source.table.rowIds) {
+        const origin = origins.get(rowId);
+        const key = origin && /^[a-f0-9]{64}$/.test(origin) ? origin : hyperHubHash('hub-origin', this.userKey, workspaceId, 'hypertask', hyperHubHash(workspaceId, source.table.database.id, rowId));
+        if (seen.has(key)) continue;
+        seen.add(key); rows.push({ ...source, rowId });
+      }
+    }
+    const offset = input.offset ?? 0, limit = input.limit ?? 15;
+    const candidates = input.rowId ? rows.filter(row => row.rowId === input.rowId) : rows.slice(offset);
+    const tasks = []; let scanned = 0;
+    for (const row of candidates) {
+      scanned++;
+      const title = await row.table.title(row.rowId);
+      if (input.query && !fold(title).includes(fold(input.query))) continue;
+      tasks.push({ ...await row.table.summary(row.rowId), viewId: row.view.id, project: row.project ? { id: row.project.id, name: row.project.name } : null, generalOwn: !row.project });
+      if (tasks.length >= limit) break;
+    }
+    await core.pin();
+    return { viewId: tables.find(source => !source.project)?.view.id ?? null, tasks, nextOffset: !input.rowId && scanned < candidates.length ? offset + scanned : null };
+  }
+
+  async search(input: HyperBotsProjectSearch, signal: AbortSignal, approved?: string | null, includeProjects = true) {
+    const { core, view, kind, workspaceId } = await this.destination(input, signal, approved);
+    if (includeProjects && kind === 'general') return this.aggregateTasks(core, workspaceId, input);
     if (!view) return { viewId: null, tasks: [], nextOffset: null };
     const table = await this.table(core, view);
     const offset = input.offset ?? 0, limit = input.limit ?? 15;
@@ -183,6 +237,16 @@ export class HyperBotsProjectTasks {
     const tasks = await Promise.all(matches.map(async match => ({ ...await table.summary(match.rowId), ...match })));
     await core.pin();
     return { viewId: view.id, tasks, nextOffset: !input.rowId && scanned < rows.length ? offset + scanned : null };
+  }
+
+  async updateFromGeneral(viewId: string, rowId: string, update: { state?: HyperHubActiveState; title?: string }, signal: AbortSignal) {
+    const { core, view } = await this.destination({ viewId }, signal);
+    if (!view || !(await hyperReadProjectViews(core)).some(item => item.id === view.id)) throw new HyperBotsToolError('refused', 'Project task is no longer accessible.');
+    const table = await this.table(core, view);
+    if (!table.rowIds.includes(rowId)) throw new HyperBotsToolError('refused', 'Project task is no longer available.');
+    const status = update.state === undefined ? undefined : hyperMatchStatusOption(update.state, table.statusField ? selectOptions(table.statusField) : [])?.name ?? hyperHubStateStatusSpec(update.state).name;
+    await this.prepareMoveStatus(table, status ?? null);
+    return this.changeTask(table, { rowId, ...(update.title !== undefined ? { title: update.title } : {}), ...(status ? { status } : {}) }, rowId);
   }
 
   create(input: HyperBotsProjectCreate, signal: AbortSignal, approved?: string | null) {
@@ -539,7 +603,7 @@ export class HyperBotsProjectTasks {
         return { moved: false, partial: true, sourceViewId: source.view.id, sourceRowId: input.rowId, destinationViewId: copied.viewId, destinationRowId: copied.task.rowId,
           message: `Destination task ${copied.task.rowId} is saved. Source removal or project assignment could not be confirmed; inspect both rows before retrying. ${error instanceof Error ? error.message : String(error)}` };
       }
-      return { moved: true, mode: synced ? 'project-assignment' : 'move', sourceRetained: synced, sourceViewId: source.view.id, sourceRowId: input.rowId, ...copied };
+      return { moved: true, visibleInGeneral: true, project: { id: target.project.id, name: target.project.name }, message: 'The task stays visible in General as a project item.', mode: synced ? 'project-assignment' : 'move', sourceRetained: synced, sourceViewId: source.view.id, sourceRowId: input.rowId, ...copied };
     });
   }
   async listCalendars(input: HyperBotsListProjects, signal: AbortSignal, approved?: string | null) {
@@ -588,7 +652,8 @@ export class HyperBotsProjectTasks {
     return { destination: scope.view ? this.label(scope.view, scope.items) : '\u200EGeneral / Hyper-Event', fingerprint: scope.fingerprint, card };
   }
   async searchEvents(input: HyperBotsEventSearch, signal: AbortSignal, approved?: string | null) {
-    const scope = await this.eventScope(input, signal); this.verify(approved, scope.fingerprint);
+    const scope = await this.eventScope({ ...input, rowId: undefined }, signal); this.verify(approved, scope.fingerprint);
+    if (!scope.view || hyperIsGeneralCalendar(scope.view)) return this.aggregateEvents(scope.core, input);
     if (!scope.table) return { viewId: null, events: [], nextOffset: null };
     if (input.start && input.end && Date.parse(input.end) <= Date.parse(input.start)) throw new HyperBotsToolError('args', 'End must follow start.');
     const offset = input.offset ?? 0, limit = input.limit ?? 15;
@@ -602,6 +667,30 @@ export class HyperBotsProjectTasks {
       events.push(event); if (events.length >= limit) break;
     }
     await scope.core.pin(); return { viewId: scope.view!.id, events, nextOffset: !input.rowId && scanned < ids.length ? offset + scanned : null };
+  }
+  private async aggregateEvents(core: HyperBotsProjectCore, input: HyperBotsEventSearch) {
+    if (input.start && input.end && Date.parse(input.end) <= Date.parse(input.start)) throw new HyperBotsToolError('args', 'End must follow start.');
+    const tables = await this.aggregateTables(core, 'calendar');
+    const rows = [];
+    for (const source of tables) {
+      const settings = await core.read('GetDatabaseSetting', DatabaseViewSettingPBSchema, DatabaseViewIdPBSchema, { value: source.view.id });
+      const field = source.table.fields.find(field => field.id === settings.layoutSetting?.oneOfCalendar.value?.fieldId && field.fieldType === FieldType.DateTime) ?? source.table.fields.find(field => field.fieldType === FieldType.DateTime);
+      for (const rowId of source.table.rowIds) rows.push({ ...source, rowId, field });
+    }
+    const offset = input.offset ?? 0, limit = input.limit ?? 15;
+    const candidates = input.rowId ? rows.filter(row => row.rowId === input.rowId) : rows.slice(offset);
+    const events = []; let scanned = 0;
+    for (const row of candidates) {
+      scanned++;
+      const event = await this.eventSummary(row.table, row.field?.id, row.rowId);
+      if (input.query && !fold(event.title).includes(fold(input.query))) continue;
+      if (input.start && (!event.end || Date.parse(event.end) < Date.parse(input.start))) continue;
+      if (input.end && (!event.start || Date.parse(event.start) >= Date.parse(input.end))) continue;
+      events.push({ ...event, viewId: row.view.id, project: row.project ? { id: row.project.id, name: row.project.name } : null, generalOwn: !row.project });
+      if (events.length >= limit) break;
+    }
+    await core.pin();
+    return { viewId: tables.find(source => !source.project)?.view.id ?? null, events, nextOffset: !input.rowId && scanned < candidates.length ? offset + scanned : null };
   }
   createEvent(input: HyperBotsEventCreate, signal: AbortSignal, approved?: string | null) { return this.serialize(() => this.writeEvent(input, signal, approved)); }
   updateEvent(input: HyperBotsEventUpdate, signal: AbortSignal, approved?: string | null) { return this.serialize(() => this.writeEvent(input, signal, approved)); }
@@ -659,7 +748,7 @@ export class HyperBotsProjectTasks {
       try { await scope.core.writeVoid('DeleteRows', RepeatedRowIdPBSchema, { viewId: scope.view!.id, rowIds: [input.rowId] }); }
       catch (error) { return { moved: false, partial: true, sourceViewId: scope.view!.id, sourceRowId: input.rowId, destinationViewId: saved.viewId, destinationRowId: saved.event.rowId,
         message: `Destination event ${saved.event.rowId} is saved. Source removal could not be confirmed; inspect both calendars before retrying. ${error instanceof Error ? error.message : String(error)}` }; }
-      return { moved: true, sourceViewId: scope.view!.id, sourceRowId: input.rowId, ...saved };
+      return { moved: true, visibleInGeneral: true, project: { id: scope.target.project.id, name: scope.target.project.name }, message: 'The event stays visible in General as a project item.', sourceViewId: scope.view!.id, sourceRowId: input.rowId, ...saved };
     });
   }
 }

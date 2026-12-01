@@ -131,7 +131,7 @@ On 2026-11-20 a local fixture with 2,000 messages, 1,000 completed runs and 1,00
 
 ## HyperTask project tools
 
-Scout can find workspace views, search task rows, create and edit tasks, set status, and tag coworkers. Choose **General Kanban** for Home tasks, or name the project board or Gantt view. Project views that share a database display the same task rows. The Home board has its own database.
+Scout can find workspace views, search task rows, create and edit tasks, set status, and tag coworkers. Choose **General Kanban** for Home tasks, or name the project board or Gantt view. Project views that share a database display the same task rows. General automatically includes every accessible project's Kanban and Gantt tasks through the existing Home sync; no Task Hub setup is required. The Home board keeps its own native rows and one managed aggregate card per source task.
 
 The bot uses the workspace member list to resolve names and the task's People property to store tags. In a Gantt view it can set or clear start and end dates. Calendar dates use the PC's time zone, and the end date is inclusive.
 
@@ -251,12 +251,20 @@ Every workspace initializes a **General** document containing **Hyper-Kanban** a
 | --- | --- | --- |
 | `hypertask_list_projects` | Read | Dedicated top-level projects, with Kanban, Gantt and native Calendar IDs and workspace paths. Excludes General and its aggregate widgets. |
 | `hypertask_create_project_view` | Write | Creates a missing `board`, `gantt` or `calendar` inside a listed project. Reuses an existing view of that kind. Gantt uses Grid with `hyper_layout: 'gantt'`. |
-| `hypertask_move_task` | Write | Copies title, description, status, verified assignees and dates into a project task view, then removes the source after saving. Custom source properties are retained in the description. |
+| `hypertask_move_task` | Write | Copies title, description, status, verified assignees and dates into a project task view, then removes the source after saving. Custom source properties are retained in the description. The task stays visible in General as a project item. |
 | `hypertask_list_calendars` | Read | Native calendars and project paths, explicitly identifying General Hyper-Event. |
-| `hypertask_search_events` | Read | Native calendar rows, descriptions, start/end timestamps and all-day state; supports title, row ID, time range and pagination. Defaults to General. |
+| `hypertask_search_events` | Read | Native calendar rows, descriptions, start/end timestamps and all-day state; supports title, row ID, time range and pagination. General searches include every accessible project calendar and General’s own rows, deduplicating linked views. |
 | `hypertask_create_event` | Write | Native calendar row using the calendar's configured date field and layout settings. Creates a date field if needed. |
 | `hypertask_update_event` | Write | Changes a native event's title, description or dates after looking it up. |
-| `hypertask_move_event` | Write | Saves the event in a project calendar before removing its source. |
+| `hypertask_move_event` | Write | Saves the event in a project calendar before removing its source. It remains visible in General through the live project overlay. |
+
+**General is live across projects.** Hyper-Event overlays every native Calendar-layout view under a dedicated top-level project, alongside General's own events and Outlook. Project events are read from their original database; moving an event out of General removes its old row and leaves one visible project event. Each chip shows its project in the same colour as Home's project filter. Click it to edit through the source calendar's normal event editor. Drag and resize project events in their project calendar; General explains that when a drag is attempted. Home's two project controls share one selection, including No project for General's own rows and Outlook events. Every project is listed even before it has tasks or events, while General and its aggregate widgets are excluded.
+
+Calendar reads retain the current chips while refreshing and debounce database/row notifications. Reads use bounded concurrency and retain only visible date overlaps. The existing core has no range-query endpoint, so it must read the source Date cells to resolve overlap and range ends; it does not scan every property or create copies. Linked views sharing the same database/date field produce one event. Locked, trashed and inaccessible sources or ancestors are excluded.
+
+**General searches.** Both **hypertask_search_tasks** (General destination) and **hypertask_search_events** (General/default calendar) include project items without requiring a sync first. Each aggregate result includes **viewId** for subsequent edits, **project: { id, name }** for project items or **null** for General's own items, and **generalOwn: false | true**. Use the result's source **viewId** and **rowId** when editing or moving it. Pagination is over the current deduplicated source inventory. Task searches prefer the project row over an existing General mirror with the same stable Hub origin; linked views of a database are read once. Outlook events continue to use Outlook tools.
+
+Kanban aggregation extends the existing Task Hub/Home origin-key sync instead of adding a second projection. Automatic native sources run even when optional external-service setup is incomplete. Status and title changes in Home write back to the accessible project row, preserving equivalent native status names, and later project edits refresh Home. Concurrent reconciliations serialize; source removal or lost access removes its managed native aggregate card. A move returns **visibleInGeneral: true**, the destination project, and a message that it stays visible as a project item. It does not create another independent General task or event.
 
 Task moves between linked views of the same database are refused because the row is already available there. Rows with document content or attachments are kept in place and the bot reports that those need transfer in the app. A failed destination write leaves the source intact. A failed or uncertain second step reports both source and destination row IDs; inspect them before retrying.
 
