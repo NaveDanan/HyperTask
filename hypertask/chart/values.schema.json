@@ -62,6 +62,42 @@
             "key": {
               "type": "string",
               "minLength": 1
+            },
+            "sources": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "key"
+                ],
+                "properties": {
+                  "configMap": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "secret": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "key": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "oneOf": [
+                  {
+                    "required": [
+                      "configMap"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "secret"
+                    ]
+                  }
+                ]
+              }
             }
           }
         }
@@ -352,6 +388,46 @@
           "type": "integer",
           "minimum": 30,
           "maximum": 10000
+        }
+      }
+    },
+    "pgadmin": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^/[a-z0-9][a-z0-9_-]*/?$"
+        },
+        "allowedClaims": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "passwordLogin": {
+          "type": "boolean"
+        },
+        "setupEmail": {
+          "type": "string"
+        },
+        "storage": {
+          "type": "string",
+          "pattern": "^[0-9]+(Mi|Gi|Ti)$"
+        },
+        "existingClaim": {
+          "type": "string"
+        },
+        "resources": {
+          "type": "object"
         }
       }
     }

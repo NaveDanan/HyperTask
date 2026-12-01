@@ -89,11 +89,11 @@ def main():
                 mock.patch.object(module, 'mirror', side_effect=mirror) as called, \
                 contextlib.redirect_stdout(io.StringIO()):
             module.main()
-        assert {call.args[0] for call in called.call_args_list} == {'postgres', 'redis', 'storage', 'hypercloud'}
+        assert {call.args[0] for call in called.call_args_list} == {'postgres', 'redis', 'storage', 'pgadmin', 'hypercloud'}
         assert called.call_args.args[1] == 'hypercloud:1.0.0-20261201.1'
         assert called.call_args.kwargs == {'local': True}
         assert json.loads(output.read_text())['images']['hypercloud']['repository'] == prefix + 'danan/hypercloud'
-    print('PASS mirror: one platform image and three infrastructure images')
+    print('PASS mirror: one platform image and four infrastructure images')
 
 
 if __name__ == '__main__':

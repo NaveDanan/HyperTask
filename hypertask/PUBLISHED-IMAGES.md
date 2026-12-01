@@ -2,7 +2,7 @@
 
 Release: **hypercloud-1.0.0-20261201.1**
 
-HyperCloud ships as one application image plus three infrastructure images. All four linux/amd64 images are in Artifactory. Each pushed manifest was read back, and its config digest matches the local build. No existing tag was overwritten.
+HyperCloud ships as one application image plus three infrastructure images. The optional database web UI (pgAdmin, `pgadmin.enabled`) adds a fifth. All five linux/amd64 images are in Artifactory. Each pushed manifest was read back, and its config digest matches the local build. No existing tag was overwritten.
 
 | Component | Image |
 | --- | --- |
@@ -10,6 +10,7 @@ HyperCloud ships as one application image plus three infrastructure images. All 
 | postgres | `artifactory.rafael.co.il/mems-docker-local-ww/docker.io/pgvector/pgvector:0.8.0-pg16` |
 | redis | `artifactory.rafael.co.il/mems-docker-local-ww/docker.io/library/redis:7.4.2-alpine` |
 | storage | `artifactory.rafael.co.il/mems-docker-local-ww/docker.io/chrislusf/seaweedfs:3.85` |
+| pgadmin (optional database web UI) | `artifactory.rafael.co.il/mems-docker-local-ww/docker.io/dpage/pgadmin4:9.19.0` |
 
 `prod-values.yaml` pins these digests. Deploy with Helm:
 

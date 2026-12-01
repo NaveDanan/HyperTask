@@ -12,9 +12,20 @@ Check HTTPS:
 Electron runs on employee computers. Set Storage & server to the backend origin above.
 {{- if .Values.keycloak.enabled }}
 
-Keycloak provider is enabled on the backend. Its realm/client must already exist.
-The current Electron implementation still needs the Keycloak browser SSO integration;
-enabling these Helm values alone does not provide automatic Keycloak desktop login.
+Keycloak sign-in is enabled. The realm client must already exist with redirect URI
+  {{ include "hypertask.origin" . }}/gotrue/callback
+{{- end }}
+{{- if .Values.admin.enabled }}
+
+HyperCloud admin console: {{ include "hypertask.origin" . }}/console
+{{- end }}
+{{- if .Values.pgadmin.enabled }}
+
+Database web UI (pgAdmin): {{ include "hypertask.origin" . }}{{ trimSuffix "/" .Values.pgadmin.path }}/
+{{- if .Values.keycloak.enabled }}
+  Also add {{ include "hypertask.origin" . }}{{ trimSuffix "/" .Values.pgadmin.path }}/oauth2/authorize to the Keycloak client's redirect URIs.
+{{- end }}
+  The HyperTask server is preregistered; its password is POSTGRES_PASSWORD in {{ .Values.global.existingSecret }}.
 {{- end }}
 
 Keep the existing application Secret and PVCs on upgrades. This chart does not migrate

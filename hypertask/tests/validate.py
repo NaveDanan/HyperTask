@@ -28,6 +28,10 @@ def main():
         'keycloak-context-path': ['-f', str(ROOT / 'values.keycloak.example.yaml'), '--set', 'keycloak.issuerUrl=https://sso.company.internal/auth/realms/company'],
         'smtp': ['--set', 'smtp.enabled=true,smtp.host=smtp.company.internal,smtp.tlsKind=required'],
         'private-ca-no-admin': ['-f', str(ROOT / 'values.keycloak.example.yaml'), '--set', 'global.trustedCa.existingConfigMap=company-ca,admin.enabled=false'],
+        'keycloak-ca-sources-pgadmin': ['-f', str(ROOT / 'values.keycloak.example.yaml'), '--set',
+                                        'global.trustedCa.sources[0].configMap=keycloak-ca,global.trustedCa.sources[0].key=ca.crt,'
+                                        'global.trustedCa.sources[1].secret=rf-ca-cert,global.trustedCa.sources[1].key=rf-ca.crt,'
+                                        'pgadmin.enabled=true,pgadmin.allowedClaims.email[0]=dba@company.internal'],
         'web': ['--set', 'web.enabled=true'],
         'no-hypercloud': ['--set', 'hypercloud.enabled=false'],
         'existing-claims': ['--set', 'postgres.existingClaim=pg-data,redis.existingClaim=redis-data,storage.existingClaim=file-data'],
@@ -82,6 +86,39 @@ def main():
         assert any('emptyDir' in volume for volume in gateway_pod['volumes'])
         assert {index[('Service', 'hypertask-' + service)]['spec']['selector']['app.kubernetes.io/component']
                 for service in ('gotrue', 'cloud', 'proxy')} == {'auth', 'sync', 'gateway'}
+        custom_ca = ('private-ca-no-admin', 'keycloak-ca-sources-pgadmin')
+        for role in ('auth', 'sync', 'server', 'admin'):
+            if ('Deployment', 'hypertask-' + role) not in index:
+                continue
+            pod = index[('Deployment', 'hypertask-' + role)]['spec']['template']['spec']
+            inits = [init['name'] for init in pod.get('initContainers', [])]
+            env = {item['name'] for item in pod['containers'][0]['env']}
+            assert ('trusted-ca' in inits) == (name in custom_ca) == ('SSL_CERT_FILE' in env)
+        assert 'initContainers' not in gateway_pod and 'SSL_CERT_FILE' not in gateway_env
+        assert (('Deployment', 'hypertask-pgadmin') in index) == (name == 'keycloak-ca-sources-pgadmin')
+        if name == 'keycloak-ca-sources-pgadmin':
+            pod = index[('Deployment', 'hypertask-auth')]['spec']['template']['spec']
+            sources = {volume['name']: volume for volume in pod['volumes']}
+            assert sources['trusted-ca-0']['configMap'] == {'name': 'keycloak-ca', 'items': [{'key': 'ca.crt', 'path': 'ca.crt'}]}
+            assert sources['trusted-ca-1']['secret'] == {'secretName': 'rf-ca-cert', 'items': [{'key': 'rf-ca.crt', 'path': 'ca.crt'}]}
+            pg = index[('Deployment', 'hypertask-pgadmin')]['spec']['template']['spec']
+            container = pg['containers'][0]
+            pg_env = {item['name']: item for item in container['env']}
+            assert pg['securityContext']['runAsNonRoot'] is True and container['securityContext']['capabilities'] == {'drop': ['ALL']}
+            assert container['securityContext']['allowPrivilegeEscalation'] is False
+            assert pg_env['SCRIPT_NAME']['value'] == '/pgadmin' and pg_env['PGADMIN_LISTEN_PORT']['value'] == '8080'
+            assert pg_env['REQUESTS_CA_BUNDLE']['value'] == '/etc/hyper-ca/ca-bundle.crt'
+            assert [init['name'] for init in pg['initContainers']] == ['trusted-ca']
+            for key in ('PGADMIN_PASSWORD', 'KEYCLOAK_CLIENT_SECRET'):
+                assert any(item.get('valueFrom', {}).get('secretKeyRef', {}).get('key') == key for item in container['env'])
+            config = index[('ConfigMap', 'hypertask-pgadmin')]['data']
+            assert 'AUTHENTICATION_SOURCES = ["oauth2"]' in config['config_local.py']
+            assert "'OAUTH2_ADDITIONAL_CLAIMS': {\"email\":[\"dba@company.internal\"]}" in config['config_local.py']
+            assert json.loads(config['servers.json'])['Servers']['1']['Host'] == 'hypertask-postgres'
+            paths = index[('Ingress', 'hypertask')]['spec']['rules'][0]['http']['paths']
+            assert [(p['path'], p['backend']['service']['name']) for p in paths] == [('/pgadmin', 'hypertask-pgadmin'), ('/', 'hypertask-proxy')]
+            policy = index[('NetworkPolicy', 'hypertask-pgadmin')]['spec']
+            assert policy['ingress'][0]['ports'] == [{'protocol': 'TCP', 'port': 8080}]
         expected_roles = {'auth', 'sync', 'gateway'}
         if name != 'private-ca-no-admin':
             expected_roles.add('admin')
@@ -110,8 +147,8 @@ def main():
             for key in ('POSTGRES_PASSWORD', 'JWT_SECRET'):
                 assert env[key]['valueFrom']['secretKeyRef'] == {'name': 'hypertask-secrets', 'key': key}
             assert env['HYPERCLOUD_CLOUD_URL']['value'] == 'http://hypertask-cloud:8000'
-            assert ('SSL_CERT_FILE' in env) == (name == 'private-ca-no-admin')
-            assert ('NODE_EXTRA_CA_CERTS' in env) == (name == 'private-ca-no-admin')
+            assert ('SSL_CERT_FILE' in env) == (name in custom_ca)
+            assert ('NODE_EXTRA_CA_CERTS' in env) == (name in custom_ca)
             assert gateway_env['HYPERCLOUD_SERVER_ADDRESS'] == 'hypertask-hypercloud:8081'
             if name != 'internal-only':
                 policy = index[('NetworkPolicy', 'hypertask-hypercloud')]['spec']
@@ -136,6 +173,9 @@ def main():
         'invalid Keycloak issuer': base + ['--set', 'keycloak.enabled=true,keycloak.issuerUrl=http://example.internal/realm'],
         'missing SMTP host': base + ['--set', 'smtp.enabled=true'],
         'unsafe database identifier': base + ['--set-string', 'postgres.username=bad;name'],
+        'pgadmin without allowed users': base + ['-f', str(ROOT / 'values.keycloak.example.yaml'), '--set', 'pgadmin.enabled=true'],
+        'pgadmin path on a gateway route': base + ['--set', 'pgadmin.enabled=true,pgadmin.path=/api'],
+        'CA source without kind': base + ['--set', 'global.trustedCa.sources[0].key=ca.crt'],
     }
     for name, command in failures.items():
         assert subprocess.run(command, capture_output=True).returncode != 0, 'Expected rejection: ' + name

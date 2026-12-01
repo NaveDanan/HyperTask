@@ -40,8 +40,13 @@ spec:
         fsGroup: 1000
         {{- end }}
       {{- end }}
-      {{- if has $component (list "gotrue" "cloud") }}
+      {{- $needsCa := and (include "hypertask.trustedCa.enabled" $root) (not (has $component (list "proxy" "web"))) }}
+      {{- if or $needsCa (has $component (list "gotrue" "cloud")) }}
       initContainers:
+        {{- if $needsCa }}
+        {{- include "hypertask.trustedCa.initContainer" (dict "root" $root "image" $image "securityContext" (include "hypertask.roleSecurity" $root)) | nindent 8 }}
+        {{- end }}
+        {{- if has $component (list "gotrue" "cloud") }}
         - name: wait-backend
           image: {{ $image | quote }}
           command: [node, /opt/hypercloud/HyperCloudWait.mjs]
@@ -57,6 +62,7 @@ spec:
           resources:
             requests: {cpu: 10m, memory: 32Mi}
             limits: {cpu: 250m, memory: 128Mi}
+        {{- end }}
       {{- end }}
       containers:
         - name: {{ $role }}
@@ -235,7 +241,7 @@ spec:
             - {name: HYPERCLOUD_WEB_ADDRESS, value: {{ printf "%s-web:80" $fullname | quote }}}
             {{- end }}
           {{- end }}
-            {{- if and (ne $role "gateway") $root.Values.global.trustedCa.existingConfigMap }}
+            {{- if $needsCa }}
             - {name: SSL_CERT_FILE, value: /etc/hyper-ca/ca-bundle.crt}
             - {name: CURL_CA_BUNDLE, value: /etc/hyper-ca/ca-bundle.crt}
             {{- end }}
@@ -269,14 +275,11 @@ spec:
       volumes:
         - name: nginx-tmp
           emptyDir: {}
-          {{- else if and (ne $component "web") $root.Values.global.trustedCa.existingConfigMap }}
+          {{- else if $needsCa }}
           volumeMounts:
-            - {name: trusted-ca, mountPath: /etc/hyper-ca, readOnly: true}
+            {{- include "hypertask.trustedCa.mount" $root | nindent 12 }}
       volumes:
-        - name: trusted-ca
-          configMap:
-            name: {{ $root.Values.global.trustedCa.existingConfigMap }}
-            items: [{key: {{ $root.Values.global.trustedCa.key }}, path: ca-bundle.crt}]
+        {{- include "hypertask.trustedCa.volumes" $root | nindent 8 }}
           {{- end }}
 {{- end }}
 {{- end }}

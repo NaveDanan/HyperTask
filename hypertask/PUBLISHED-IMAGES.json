@@ -22,6 +22,12 @@
       "reference": "artifactory.rafael.co.il/mems-docker-local-ww/docker.io/chrislusf/seaweedfs:3.85",
       "digest": "sha256:d67f9b5586f73b6623c143489849c958ae0ec36a698bf4243a19df07cfa28c22",
       "source": "chrislusf/seaweedfs:3.85@sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a"
+    },
+    "pgadmin": {
+      "reference": "artifactory.rafael.co.il/mems-docker-local-ww/docker.io/dpage/pgadmin4:9.19.0",
+      "digest": "sha256:9e31f8ca6d3d2695bd22f894cfd1f46b1e413f51d44bd516127362e1cd75e9f4",
+      "source": "dpage/pgadmin4:9.19.0@sha256:3591b3d02910dcd817dec6fcaa681c278ba6966945283dd0ea0042731c330c83",
+      "optional": true
     }
   }
 }

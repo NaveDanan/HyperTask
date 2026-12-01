@@ -27,6 +27,8 @@ def main():
         'JWT_SECRET': secrets.token_hex(48),
         'S3_ACCESS_KEY': 'hyper' + secrets.token_hex(10),
         'S3_SECRET_KEY': secrets.token_hex(32),
+        # Setup account of the optional pgAdmin database UI.
+        'PGADMIN_PASSWORD': secrets.token_hex(24),
     }
     data['S3_CONFIG_JSON'] = json.dumps({'identities': [{
         'name': 'hypertask',

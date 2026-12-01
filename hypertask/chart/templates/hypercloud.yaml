@@ -26,10 +26,16 @@ spec:
       terminationGracePeriodSeconds: 30
       securityContext:
         seccompProfile: {type: RuntimeDefault}
+      {{- $image := include "hypertask.image" (dict "root" . "component" "hypercloud") }}
+      {{- $ca := include "hypertask.trustedCa.enabled" . }}
+      {{- if $ca }}
+      initContainers:
+        {{- include "hypertask.trustedCa.initContainer" (dict "root" . "image" $image "securityContext" (include "hypertask.roleSecurity" .)) | nindent 8 }}
+      {{- end }}
       containers:
         - name: server
           args: [server]
-          image: {{ include "hypertask.image" (dict "root" . "component" "hypercloud") | quote }}
+          image: {{ $image | quote }}
           imagePullPolicy: IfNotPresent
           securityContext:
             {{- include "hypertask.roleSecurity" . | nindent 12 }}
@@ -56,11 +62,11 @@ spec:
             - {name: HYPERCLOUD_TICK_MS, value: {{ .Values.hypercloud.tickMs | quote }}}
             - {name: HYPERCLOUD_MISFIRE_GRACE_MS, value: {{ .Values.hypercloud.misfireGraceMs | quote }}}
             - {name: HYPERCLOUD_REQUESTS_PER_MINUTE, value: {{ .Values.hypercloud.requestsPerMinute | quote }}}
-            {{- if .Values.global.trustedCa.existingConfigMap }}
+            {{- if $ca }}
             - {name: SSL_CERT_FILE, value: /etc/hyper-ca/ca-bundle.crt}
             - {name: NODE_EXTRA_CA_CERTS, value: /etc/hyper-ca/ca-bundle.crt}
           volumeMounts:
-            - {name: trusted-ca, mountPath: /etc/hyper-ca, readOnly: true}
+            {{- include "hypertask.trustedCa.mount" . | nindent 12 }}
             {{- end }}
           startupProbe:
             httpGet: {path: /hypercloud/health, port: http}
@@ -73,11 +79,8 @@ spec:
             httpGet: {path: /hypercloud/ready, port: http}
             periodSeconds: 5
             timeoutSeconds: 5
-      {{- if .Values.global.trustedCa.existingConfigMap }}
+      {{- if $ca }}
       volumes:
-        - name: trusted-ca
-          configMap:
-            name: {{ .Values.global.trustedCa.existingConfigMap }}
-            items: [{key: {{ .Values.global.trustedCa.key }}, path: ca-bundle.crt}]
+        {{- include "hypertask.trustedCa.volumes" . | nindent 8 }}
       {{- end }}
 {{- end }}

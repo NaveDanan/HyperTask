@@ -1,0 +1,223 @@
+{{- if .Values.pgadmin.enabled }}
+{{- $fullname := include "hypertask.fullname" . }}
+{{- $config := .Values.pgadmin }}
+{{- $path := trimSuffix "/" $config.path }}
+{{- if not (regexMatch "^/[a-z0-9][a-z0-9_-]*$" $path) }}{{ fail "pgadmin.path must be one segment such as /pgadmin" }}{{ end }}
+{{- if has $path (list "/gotrue" "/api" "/ws" "/console" "/hypercloud" "/minio-api" "/app" "/health" "/healthz" "/verify") }}
+{{- fail "pgadmin.path collides with a HyperCloud gateway route" }}
+{{- end }}
+{{- if and .Values.keycloak.enabled (not $config.allowedClaims) }}
+{{- fail "pgadmin.allowedClaims must name the Keycloak users or groups allowed into the database UI" }}
+{{- end }}
+{{- $image := include "hypertask.image" (dict "root" . "component" "pgadmin") }}
+{{- $ca := include "hypertask.trustedCa.enabled" . }}
+{{- $authSources := list }}
+{{- if .Values.keycloak.enabled }}{{ $authSources = append $authSources "oauth2" }}{{ end }}
+{{- if or $config.passwordLogin (not .Values.keycloak.enabled) }}{{ $authSources = append $authSources "internal" }}{{ end }}
+{{- $issuer := trimSuffix "/" .Values.keycloak.issuerUrl }}
+{{- $security := "allowPrivilegeEscalation: false\ncapabilities: {drop: [ALL]}" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullname }}-pgadmin
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "hypertask.labels" . | nindent 4 }}
+    app.kubernetes.io/component: pgadmin
+data:
+  config_local.py: |
+    import os
+
+    SERVER_MODE = True
+    AUTHENTICATION_SOURCES = {{ toJson $authSources }}
+    # The ingress terminates HTTPS and forwards the original scheme and host.
+    PROXY_X_PROTO_COUNT = 1
+    PROXY_X_HOST_COUNT = 1
+    SESSION_COOKIE_SECURE = True
+    UPGRADE_CHECK_ENABLED = False
+    {{- if .Values.keycloak.enabled }}
+    OAUTH2_AUTO_CREATE_USER = True
+    OAUTH2_CONFIG = [{
+        'OAUTH2_NAME': 'keycloak',
+        'OAUTH2_DISPLAY_NAME': 'Keycloak',
+        'OAUTH2_CLIENT_ID': {{ toJson .Values.keycloak.clientId }},
+        'OAUTH2_CLIENT_SECRET': os.environ['KEYCLOAK_CLIENT_SECRET'],
+        'OAUTH2_SERVER_METADATA_URL': {{ printf "%s/.well-known/openid-configuration" $issuer | toJson }},
+        'OAUTH2_AUTHORIZATION_URL': {{ printf "%s/protocol/openid-connect/auth" $issuer | toJson }},
+        'OAUTH2_TOKEN_URL': {{ printf "%s/protocol/openid-connect/token" $issuer | toJson }},
+        'OAUTH2_API_BASE_URL': {{ printf "%s/protocol/openid-connect/" $issuer | toJson }},
+        'OAUTH2_USERINFO_ENDPOINT': 'userinfo',
+        'OAUTH2_SCOPE': 'openid email profile',
+        'OAUTH2_ICON': 'fa-key',
+        'OAUTH2_BUTTON_COLOR': '#2563eb',
+        # Access requires at least one matching claim value.
+        'OAUTH2_ADDITIONAL_CLAIMS': {{ toJson $config.allowedClaims }},
+    }]
+    {{- end }}
+  servers.json: |
+    {{- dict "Servers" (dict "1" (dict "Name" "HyperTask" "Group" "HyperCloud" "Host" (printf "%s-postgres" $fullname) "Port" 5432 "MaintenanceDB" .Values.postgres.database "Username" .Values.postgres.username "SSLMode" "prefer" "Shared" true)) | toPrettyJson | nindent 4 }}
+{{- if not $config.existingClaim }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $fullname }}-pgadmin-data
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  labels:
+    {{- include "hypertask.labels" . | nindent 4 }}
+    app.kubernetes.io/component: pgadmin
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.global.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $config.storage }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-pgadmin
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "hypertask.labels" . | nindent 4 }}
+    app.kubernetes.io/component: pgadmin
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "hypertask.selector" . | nindent 4 }}
+    app.kubernetes.io/component: pgadmin
+  ports:
+    - {name: http, port: 80, targetPort: 8080}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-pgadmin
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "hypertask.labels" . | nindent 4 }}
+    app.kubernetes.io/component: pgadmin
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  # One pod owns the ReadWriteOnce settings volume.
+  strategy: {type: Recreate}
+  selector:
+    matchLabels:
+      {{- include "hypertask.selector" . | nindent 6 }}
+      app.kubernetes.io/component: pgadmin
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ printf "%s%s" (toJson $config) (toJson .Values.keycloak) | sha256sum }}
+      labels:
+        {{- include "hypertask.selector" . | nindent 8 }}
+        app.kubernetes.io/component: pgadmin
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector: {kubernetes.io/arch: amd64, kubernetes.io/os: linux}
+      {{- include "hypertask.pullSecrets" . | nindent 6 }}
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 5050
+        runAsGroup: 5050
+        fsGroup: 5050
+        seccompProfile: {type: RuntimeDefault}
+      {{- if $ca }}
+      initContainers:
+        {{- include "hypertask.trustedCa.initContainer" (dict "root" . "image" $image "securityContext" (printf "%s\nreadOnlyRootFilesystem: true" $security)) | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: pgadmin
+          image: {{ $image | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            {{- $security | nindent 12 }}
+            # The image entrypoint writes its generated config into /pgadmin4.
+            readOnlyRootFilesystem: false
+          ports:
+            - {name: http, containerPort: 8080}
+          resources:
+            {{- toYaml $config.resources | nindent 12 }}
+          env:
+            - {name: PGADMIN_LISTEN_PORT, value: "8080"}
+            - {name: PGADMIN_DISABLE_POSTFIX, value: "true"}
+            - {name: SCRIPT_NAME, value: {{ $path | quote }}}
+            - {name: PGADMIN_SERVER_JSON_FILE, value: /pgadmin4/hyper/servers.json}
+            - name: PGADMIN_DEFAULT_EMAIL
+              value: {{ default (printf "pgadmin@%s" .Values.global.host) $config.setupEmail | quote }}
+            - name: PGADMIN_DEFAULT_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ .Values.global.existingSecret }}, key: PGADMIN_PASSWORD}
+            {{- if .Values.keycloak.enabled }}
+            - name: KEYCLOAK_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: {name: {{ .Values.global.existingSecret }}, key: KEYCLOAK_CLIENT_SECRET}
+            {{- end }}
+            {{- if $ca }}
+            - {name: SSL_CERT_FILE, value: /etc/hyper-ca/ca-bundle.crt}
+            - {name: REQUESTS_CA_BUNDLE, value: /etc/hyper-ca/ca-bundle.crt}
+            {{- end }}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/pgadmin}
+            - {name: config, mountPath: /pgadmin4/config_local.py, subPath: config_local.py, readOnly: true}
+            - {name: config, mountPath: /pgadmin4/hyper, readOnly: true}
+            {{- if $ca }}
+            {{- include "hypertask.trustedCa.mount" . | nindent 12 }}
+            {{- end }}
+          startupProbe:
+            httpGet: {path: {{ printf "%s/misc/ping" $path | quote }}, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: {{ printf "%s/misc/ping" $path | quote }}, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 20
+            failureThreshold: 6
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-pgadmin-data" $fullname) $config.existingClaim }}
+        - name: config
+          configMap:
+            name: {{ $fullname }}-pgadmin
+        {{- if $ca }}
+        {{- include "hypertask.trustedCa.volumes" . | nindent 8 }}
+        {{- end }}
+{{- if .Values.networkPolicy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-pgadmin
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "hypertask.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "hypertask.selector" . | nindent 6 }}
+      app.kubernetes.io/component: pgadmin
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  {{- toYaml .Values.networkPolicy.ingressControllerNamespaces | nindent 18 }}
+      ports:
+        - {protocol: TCP, port: 8080}
+{{- end }}
+{{- end }}

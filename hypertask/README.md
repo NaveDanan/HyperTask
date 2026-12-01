@@ -87,12 +87,17 @@ Use the exact hostname from `prod-values.yaml`. Copy the client's secret into th
 
 The Keycloak profile disables email authentication and allows accounts to be created on first successful provider login. Keycloak must return a user subject and email; configure the profile/email scopes and company account access there. GoTrue performs the provider exchange and issues its own signed session JWT for the backend. **This does not accept arbitrary JWTs.**
 
-If Keycloak uses a private CA, create a ConfigMap with a PEM CA bundle (include all trust roots needed by these services):
+If Keycloak or the SMTP relay uses a private CA, list the existing CA ConfigMap and Secret keys in `global.trustedCa.sources`. An init container appends them to the image's public roots, and auth, sync, admin, server and pgAdmin use the combined bundle:
 
-```bash
-kubectl -n hypertask create configmap hypertask-company-ca --from-file=ca-bundle.crt=/secure/company-ca-bundle.pem
-# Set global.trustedCa.existingConfigMap: hypertask-company-ca in prod-values.yaml.
+```yaml
+global:
+  trustedCa:
+    sources:
+      - {configMap: keycloak-ca, key: ca.crt}
+      - {secret: rf-ca-cert, key: rf-ca.crt}
 ```
+
+Copy those objects into the `hypertask` namespace first (`scripts/copy-secret.py` copies a Secret). A ready PEM bundle in one ConfigMap still works through `global.trustedCa.existingConfigMap`.
 
 On an updated Electron build, set the HTTPS server in **Settings → Storage & server** and choose **Sign in with Keycloak**. The browser returns a one-time code to `hypertask-flutter://keycloak-callback?attempt=…`, covered by the default `auth.additionalRedirects`. For a custom list, add `hypertask-flutter://keycloak-callback?attempt=*`. Employee Windows machines must trust your company certificate authority.
 
@@ -127,6 +132,7 @@ Use normal certificate verification; install your company CA on the administrati
 - NetworkPolicy permits communication within the backend release and controller ingress to nginx. HyperCloud has dedicated rules for nginx, PostgreSQL, AppFlowy Cloud and cluster DNS. Other components retain egress to services such as Keycloak and SMTP.
 - AI/indexing and public identity providers are disabled. The optional web frontend is off and has no prebuilt image in this bundle. To enable it, supply a separately published same-origin `/app`-compatible image in `images.web` and set `web.enabled=true`.
 - Admin console is at `/console` and may be disabled with `admin.enabled=false`. Restrict access according to your company's policy. The chart does not create an administrator user or SMTP server.
+- Database web UI: `pgadmin.enabled=true` serves pgAdmin 4 at `/pgadmin/` on the same host, with the HyperTask database preregistered as a shared server. With Keycloak enabled, sign-in is Keycloak only and requires a matching claim in `pgadmin.allowedClaims` (for example `{email: [dba@company.internal]}`). Add `https://<host>/pgadmin/oauth2/authorize` to the Keycloak client's redirect URIs. Connecting to the database still asks for `POSTGRES_PASSWORD` from the application Secret. pgAdmin keeps its settings on a 1Gi PVC.
 - Optional ArgoCD: adapt `argocd/application.example.yaml` to the repository/path holding this folder and your non-secret image/site values. Sync manually after committing the configuration. Secrets remain external to Git.
 
 ## HyperCloud server
