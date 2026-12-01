@@ -166,7 +166,14 @@ export interface HyperNodApi {
 
 export interface HypertaskApi {
   taskHub: import('./HyperTaskHub').HyperTaskHubM5Api;
-  auth: { devJwtSession(): Promise<string | null>; entraIdToken(config: import('./HyperEntra').HyperEntraConfig): Promise<IpcResult<import('./HyperEntra').HyperEntraToken>>; entraCancel(): Promise<void> };
+  auth: {
+    devJwtSession(): Promise<string | null>;
+    entraIdToken(config: import('./HyperEntra').HyperEntraConfig): Promise<IpcResult<import('./HyperEntra').HyperEntraToken>>;
+    entraCancel(): Promise<void>;
+    keycloakSettings(): Promise<import('./HyperKeycloak').HyperKeycloakSettings | null>;
+    keycloakStart(): Promise<import('./HyperKeycloak').HyperKeycloakSession | null>;
+    keycloakCancel(): Promise<void>;
+  };
   outlook: HyperOutlookApi;
   /** The Nod personal assistant on the VM. Main owns its token and transport. */
   hyperNod: HyperNodApi;
@@ -314,6 +321,9 @@ export interface HypertaskApi {
 
 export const IpcChannel = {
   AuthDevJwtSession: 'auth:hyper-dev-jwt-session',
+  AuthKeycloakSettings: 'auth:keycloak-settings',
+  AuthKeycloakStart: 'auth:keycloak-start',
+  AuthKeycloakCancel: 'auth:keycloak-cancel',
   AuthEntraIdToken: 'auth.entraIdToken',
   AuthEntraCancel: 'auth.entraCancel',
   OutlookPeopleSearch: 'outlook.people.search',

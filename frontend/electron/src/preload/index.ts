@@ -89,7 +89,14 @@ const api: HypertaskApi = {
     getSetupScope: () => hubRead(H.GetSetupScope),
     setSetupScope: request => hubRead(H.SetSetupScope, request),
   },
-  auth: { devJwtSession: () => ipcRenderer.invoke(C.AuthDevJwtSession), entraIdToken: config => ipcRenderer.invoke(C.AuthEntraIdToken, config), entraCancel: () => ipcRenderer.invoke(C.AuthEntraCancel) },
+  auth: {
+    devJwtSession: () => ipcRenderer.invoke(C.AuthDevJwtSession),
+    entraIdToken: config => ipcRenderer.invoke(C.AuthEntraIdToken, config),
+    entraCancel: () => ipcRenderer.invoke(C.AuthEntraCancel),
+    keycloakSettings: () => ipcRenderer.invoke(C.AuthKeycloakSettings),
+    keycloakStart: () => ipcRenderer.invoke(C.AuthKeycloakStart),
+    keycloakCancel: () => ipcRenderer.invoke(C.AuthKeycloakCancel),
+  },
   outlook: {
     people: { search: args => ipcRenderer.invoke(C.OutlookPeopleSearch, args), lookup: args => ipcRenderer.invoke(C.OutlookPeopleLookup, args) },
     status: () => ipcRenderer.invoke(C.OutlookStatus),

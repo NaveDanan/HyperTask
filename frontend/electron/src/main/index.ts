@@ -1,3 +1,4 @@
+import { HyperKeycloak } from './HyperKeycloak';
 import { registerHyperEntraIpc } from './HyperEntraIpc';
 import { HyperDevJwtBootstrap } from './HyperDevJwtBootstrap';
 import { HyperOutlookCalendarCache } from './HyperOutlookCalendarCache';
@@ -101,7 +102,10 @@ const requestCore = hyperCoreWithGeneralKanban(core.request.bind(core));
 const hyperOutlook = new HyperOutlookBridge();
 const hyperNodTunnel = new HyperNodTunnel();
 const hyperDevJwt = new HyperDevJwtBootstrap({ packaged: app.isPackaged, rendererUrl: process.env.ELECTRON_RENDERER_URL, enabled: process.env.HYPER_DEV_JWT_ENABLED, sessionFile: process.env.HYPER_DEV_JWT_SESSION_FILE });
+const hyperKeycloak = new HyperKeycloak(url => shell.openExternal(url), (url, init) => net.fetch(url, init));
 let coreStarted: Promise<void> | null = null;
+/** Only the latest CoreInit may publish its server to Keycloak sign-in. */
+let coreInitGeneration = 0;
 let hyperBots: HyperBotsHub | null = null;
 /** Voice input (local speech models, cloud transcription, transcript cleanup), ported from t3code. */
 let hyperVoice: HyperVoiceMain | null = null;
@@ -160,6 +164,7 @@ const hyperTray = new HyperTray({
 const hyperOutlookWindows = new HyperOutlookWindows();
 const hyperOutlookPresence = new HyperOutlookPresence(hyperOutlook, { detect: () => hyperOutlookWindows.detect(), launch: () => hyperOutlookWindows.launch(), hidden: () => !mainWindow || mainWindow.isMinimized() || !mainWindow.isVisible() });
 let launchDeepLink: string | null = findDeepLink(process.argv);
+if (launchDeepLink && hyperKeycloak.handleCallback(launchDeepLink)) launchDeepLink = null;
 const initialBrowserReturn = launchDeepLink !== null && hyperClassifyBrowserReturn(launchDeepLink) === 'return';
 if (launchDeepLink && hyperClassifyBrowserReturn(launchDeepLink) !== 'ordinary') launchDeepLink = null;
 let handleBrowserReturn: (() => Promise<void>) | undefined;
@@ -167,6 +172,7 @@ let browserReturnReady = () => false;
 const browserReturns = new HyperBrowserReturnQueue(() => browserReturnReady(), async () => { await handleBrowserReturn?.(); });
 if (initialBrowserReturn) browserReturns.request();
 function deliverDeepLink(url: string) {
+  if (hyperKeycloak.handleCallback(url)) return;
   const kind = hyperClassifyBrowserReturn(url);
   if (kind === 'reject') return;
   if (kind === 'return') {
@@ -191,6 +197,7 @@ function startCore(): Promise<void> {
 core.on('notification', (payload) => mainWindow?.webContents.send(C.CoreNotification, payload));
 core.on('portMessage', (port, value) => mainWindow?.webContents.send(C.CorePortMessage, port, value));
 core.on('exit', (code) => {
+  hyperKeycloak.setServer(null);
   console.error(`[core] exited unexpectedly with code ${code}`);
   coreStarted = null;
   mainWindow?.webContents.send(C.CoreExit, code);
@@ -404,6 +411,8 @@ function registerIpc() {
   openBotService.subscribe(() => { void browserReturns.flush(); });
   core.on('exit', () => { void openBotSessions.beginNativeTransition().cleared.catch(() => {}); nodSessions.beginNativeTransition(); });
   ipcMain.handle(C.CoreInit, async (_, config: CoreInitConfig) => {
+    const generation = ++coreInitGeneration;
+    hyperKeycloak.setServer(null);
     const transition = openBotSessions.beginNativeTransition(false);
     const nodTransition = nodSessions.beginNativeTransition();
     await startCore();
@@ -412,6 +421,7 @@ function registerIpc() {
     const result = await core.init(config).finally(finishHubTransition);
     openBotSessions.completeNativeTransition(transition.version, result === 0);
     nodSessions.completeNativeTransition(nodTransition, result === 0);
+    if (generation === coreInitGeneration && result === 0 && config.authenticator_type === 2) hyperKeycloak.setServer(config.hypertask_cloud_config?.base_url ?? null);
     if (hyperDevJwt.enabled) hyperDevJwt.coreReady(result === 0 && config.authenticator_type === 2 ? config.hypertask_cloud_config.base_url : null);
     reconcileBots();
     return result;
@@ -462,6 +472,17 @@ function registerIpc() {
     const link = launchDeepLink;
     launchDeepLink = null;
     return link;
+  });
+  ipcMain.handle(C.AuthKeycloakSettings, event => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) return null;
+    return hyperKeycloak.settings();
+  });
+  ipcMain.handle(C.AuthKeycloakStart, event => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) return null;
+    return hyperKeycloak.start();
+  });
+  ipcMain.handle(C.AuthKeycloakCancel, event => {
+    if (event.sender === mainWindow?.webContents && event.senderFrame === event.sender.mainFrame) hyperKeycloak.cancel();
   });
   ipcMain.handle(C.AuthDevJwtSession, async (event) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) return null;

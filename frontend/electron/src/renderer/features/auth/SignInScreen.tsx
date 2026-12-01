@@ -1,3 +1,7 @@
+import { create } from '@bufbuild/protobuf';
+import { GotrueTokenResponsePBSchema } from '@shared/protobuf/hyper-user/auth_pb';
+import type { HyperKeycloakSettings } from '@shared/HyperKeycloak';
+import { passGotrueTokenResponse, useDeepLinkStore } from '@/startup/deep-link';
 import { HyperEntraSignIn } from '@/features/hyper-entra/HyperEntraSignIn';
 import { useHyperEntraStore } from '@/features/hyper-entra/HyperEntraStore';
 import { forwardRef, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -108,6 +112,17 @@ function MainPage({ push }: { push: (page: Page) => void }) {
   const { tr } = useTr();
   const env = useAppStore((s) => s.env);
   const entraBusy = useHyperEntraStore(state => ['broker', 'exchange', 'handoff'].includes(state.phase));
+  const origin = env && isAuthEnabled(env) ? env.hypertaskCloudConfig.base_url : '';
+  const [providers, setProviders] = useState<{ origin: string; settings: HyperKeycloakSettings | null }>();
+  const [keycloakPhase, setKeycloakPhase] = useState<'idle' | 'browser' | 'handoff'>('idle');
+  const [keycloakError, setKeycloakError] = useState('');
+  const [discovery, setDiscovery] = useState(0);
+  const keycloakPending = useRef<symbol | null>(null);
+  const keycloakBusy = keycloakPhase !== 'idle';
+  const supportsKeycloak = /^https:/i.test(origin);
+  const providersReady = !supportsKeycloak || providers?.origin === origin;
+  const settings = providersReady ? providers?.settings : null;
+  const discoveryFailed = supportsKeycloak && providersReady && !settings;
   const emailRef = useRef<AFTextFieldHandle>(null);
   const emailError = useSignInStore((s) => s.emailError);
   const successOrFail = useSignInStore((s) => s.successOrFail);
@@ -118,6 +133,58 @@ function MainPage({ push }: { push: (page: Page) => void }) {
     else if (emailError) emailRef.current?.syncError(emailError);
     else if (!isSubmitting) emailRef.current?.clearError();
   }, [emailError, successOrFail, isSubmitting]);
+
+  useEffect(() => {
+    if (!supportsKeycloak) return;
+    let active = true;
+    const update = (settings: HyperKeycloakSettings | null) => {
+      if (active) setProviders({ origin, settings });
+    };
+    void window.hypertask.auth.keycloakSettings().then(update, () => update(null));
+    return () => {
+      active = false;
+      if (keycloakPending.current) {
+        keycloakPending.current = null;
+        void window.hypertask.auth.keycloakCancel().catch(() => {});
+      }
+    };
+  }, [origin, supportsKeycloak, discovery]);
+
+  const signInWithKeycloak = async () => {
+    if (keycloakPending.current) return;
+    const attempt = Symbol();
+    const launchId = useAppStore.getState().launchId;
+    keycloakPending.current = attempt;
+    setKeycloakError('');
+    setKeycloakPhase('browser');
+    try {
+      const session = await window.hypertask.auth.keycloakStart();
+      if (!session || keycloakPending.current !== attempt) return;
+      // A server switch restarts the app; the session belongs only to the server that issued it.
+      const current = useAppStore.getState();
+      if (current.launchId !== launchId || !current.env || !isAuthEnabled(current.env) ||
+          new URL(current.env.hypertaskCloudConfig.base_url).origin !== session.origin) {
+        setKeycloakError('The server changed during sign-in. Try again.');
+        return;
+      }
+      setKeycloakPhase('handoff');
+      await passGotrueTokenResponse(create(GotrueTokenResponsePBSchema, {
+        accessToken: session.accessToken,
+        refreshToken: session.refreshToken,
+        expiresIn: BigInt(session.expiresIn),
+        expiresAt: BigInt(session.expiresAt),
+        tokenType: 'bearer',
+      }));
+      if (useDeepLinkStore.getState().state === 'error') setKeycloakError('HyperTask could not open your workspace. Try signing in again.');
+    } catch {
+      if (keycloakPending.current === attempt) setKeycloakError('Keycloak sign-in could not finish. Check your connection and try again.');
+    } finally {
+      if (keycloakPending.current === attempt) {
+        keycloakPending.current = null;
+        setKeycloakPhase('idle');
+      }
+    }
+  };
 
   const withValidEmail = (next: (email: string) => void) => {
     const email = emailRef.current?.value().trim() ?? '';
@@ -137,28 +204,51 @@ function MainPage({ push }: { push: (page: Page) => void }) {
     <div className="flex min-h-0 flex-1 flex-col">
       <HyperFormColumn>
         <HyperTitleLogo title={tr('welcomeText')} description={env && isAuthEnabled(env) ? 'Sign in to your collaboration server' : undefined} />
-        <HyperEntraSignIn />
-        <div className="flex flex-col gap-3" inert={entraBusy}>
-          <HyperAuthField ref={emailRef} hintText={tr('signIn.pleaseInputYourEmail')} type="email" autoComplete="email" onSubmitted={continueWithEmail} />
-          <Button size="lg" className="h-10 w-full" onClick={continueWithEmail}>{tr('signIn.continueWithEmail')}</Button>
-          <Button variant="outline" size="lg" className="h-10 w-full" onClick={() => withValidEmail((email) => push({ name: 'password', email }))}>{tr('signIn.continueWithPassword')}</Button>
-        </div>
+        {!providersReady && <p className="text-center text-sm text-muted-foreground" role="status">Checking server sign-in options…</p>}
+        {discoveryFailed && (
+          <div className="flex items-center gap-2">
+            <p className="flex-1 text-sm text-muted-foreground" role="status">Could not check the server's sign-in options.</p>
+            <Button variant="ghost" size="sm" onClick={() => { setProviders(undefined); setDiscovery(n => n + 1); }}>Retry</Button>
+          </div>
+        )}
+        {providersReady && <div className="contents" inert={keycloakBusy}><HyperEntraSignIn /></div>}
+        {settings?.keycloak && (
+          <div className="flex flex-col gap-2">
+            {keycloakBusy ? (
+              <div className="flex items-center gap-2">
+                <Spinner className="size-4 shrink-0" />
+                <p className="flex-1 text-sm" role="status">{keycloakPhase === 'browser' ? 'Finish signing in in your browser.' : 'Opening your workspace…'}</p>
+                <Button variant="ghost" size="sm" disabled={keycloakPhase === 'handoff'} onClick={() => void window.hypertask.auth.keycloakCancel()}>Cancel</Button>
+              </div>
+            ) : (
+              <Button size="lg" className="h-10 w-full" disabled={entraBusy || isSubmitting} onClick={() => void signInWithKeycloak()}>Sign in with Keycloak</Button>
+            )}
+            {keycloakError && <p className="text-sm text-destructive" role="alert">{keycloakError}</p>}
+          </div>
+        )}
+        {providersReady && settings?.email !== false && (
+          <div className="flex flex-col gap-3" inert={entraBusy || keycloakBusy}>
+            <HyperAuthField ref={emailRef} hintText={tr('signIn.pleaseInputYourEmail')} type="email" autoComplete="email" onSubmitted={continueWithEmail} />
+            <Button size="lg" className="h-10 w-full" onClick={continueWithEmail}>{tr('signIn.continueWithEmail')}</Button>
+            <Button variant="outline" size="lg" className="h-10 w-full" onClick={() => withValidEmail((email) => push({ name: 'password', email }))}>{tr('signIn.continueWithPassword')}</Button>
+          </div>
+        )}
       </HyperFormColumn>
       <div className="flex h-14 shrink-0 items-center justify-center gap-2">
-        <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => showDialog((close) => <SimpleSettingsDialog close={close} />)}>
+        <Button variant="ghost" size="sm" className="text-muted-foreground" disabled={keycloakBusy} onClick={() => showDialog((close) => <SimpleSettingsDialog close={close} />)}>
           <Settings className="size-4" />{tr('signIn.settings')}
         </Button>
-        {env && !isLocalType(env.authenticatorType) && <AnonymousModeButton />}
+        {env && !isLocalType(env.authenticatorType) && <AnonymousModeButton disabled={keycloakBusy} />}
       </div>
     </div>
   );
 }
 
 /** SignInAnonymousButtonV2: opens the existing anonymous user or creates a guest. */
-function AnonymousModeButton() {
+function AnonymousModeButton({ disabled }: { disabled: boolean }) {
   const { tr } = useTr();
   return (
-    <Button variant="ghost" size="sm" className="text-muted-foreground"
+    <Button variant="ghost" size="sm" className="text-muted-foreground" disabled={disabled}
       onClick={async () => {
         const { UserEventGetAnonUser, UserEventOpenAnonUser } = await import('@/backend/events');
         const anon = await UserEventGetAnonUser();

@@ -36,6 +36,7 @@ const start = () => set({ isSubmitting: true, emailError: null, passwordError: n
 useDeepLinkStore.subscribe((state, prev) => {
   if (state.state === prev.state) return;
   if (state.state === 'loading') set({ isSubmitting: true, emailError: null, passwordError: null });
+  if (state.state === 'finish') set({ isSubmitting: false });
   if (state.state === 'error') set({ isSubmitting: false, successOrFail: { ok: false, message: tr('signIn.generalError') } });
 });
 
