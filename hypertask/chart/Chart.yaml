@@ -2,6 +2,6 @@ apiVersion: v2
 name: hypertask
 description: HyperTask backend with persistent PostgreSQL, Redis and S3-compatible storage
 type: application
-version: 0.2.0
+version: 0.3.0
 appVersion: "0.9.51"
 kubeVersion: ">=1.27.0-0"

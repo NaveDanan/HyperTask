@@ -7,14 +7,24 @@ import type {
   HyperCloudEvent, HyperCloudRunStatus, HyperCloudWorkerRun, HyperCloudMessage, HyperCloudScheduleInput,
 } from './HyperCloudProtocol.js';
 
-export function openHyperCloudPool(config: HyperCloudConfig) {
-  const pool = new pg.Pool({
+export function hyperCloudConnection(config: HyperCloudConfig) {
+  return {
     host: config.PGHOST, port: config.PGPORT, user: config.PGUSER, database: config.PGDATABASE,
-    password: config.POSTGRES_PASSWORD, max: 16, connectionTimeoutMillis: 3500,
+    password: config.POSTGRES_PASSWORD, connectionTimeoutMillis: 3500,
     statement_timeout: 6000, idle_in_transaction_session_timeout: 10_000,
-  });
+  };
+}
+
+export function openHyperCloudPool(config: HyperCloudConfig) {
+  const pool = new pg.Pool({ ...hyperCloudConnection(config), max: 16 });
   pool.on('error', () => logHyperCloud('error', 'database_connection_error'));
   return pool;
+}
+
+export const hyperCloudChannel = 'hypercloud_changed';
+
+export async function notifyHyperCloud(db: PoolClient, workspaceId?: string, roomId?: string | null, seq?: number) {
+  await db.query('SELECT pg_notify($1, $2)', [hyperCloudChannel, JSON.stringify({ workspaceId, roomId, seq })]);
 }
 
 export type HyperCloudQuery = Pool | PoolClient;
@@ -47,18 +57,27 @@ interface PendingEvent {
   payload: HyperCloudEvent;
 }
 
+interface Notice { workspaceId: string; roomId: string | null; seq?: number }
+
+function txNotification(notifications: Map<string, Notice>, workspaceId: string, roomId: string | null, seq?: number) {
+  const key = roomId ? 'room:' + roomId : 'workspace:' + workspaceId;
+  if (seq !== undefined || !notifications.has(key)) notifications.set(key, { workspaceId, roomId, seq });
+}
+
 export interface HyperCloudTransaction {
   db: PoolClient;
   events: PendingEvent[];
+  notify: (workspaceId: string, roomId: string | null, seq?: number) => void;
 }
 
 export async function hyperCloudTransaction<T>(pool: Pool, action: (tx: HyperCloudTransaction) => Promise<T>): Promise<T> {
   const db = await pool.connect();
   const events: PendingEvent[] = [];
+  const notifications = new Map<string, Notice>();
   let releaseError: Error | undefined;
   try {
     await db.query('BEGIN');
-    const result = await action({ db, events });
+    const result = await action({ db, events, notify: (workspaceId, roomId, seq) => txNotification(notifications, workspaceId, roomId, seq) });
     if (events.length) {
       // Assign IDs immediately before commit so another transaction cannot commit a higher ID first.
       await db.query('SELECT pg_advisory_xact_lock(1749260524, 2)');
@@ -69,6 +88,8 @@ export async function hyperCloudTransaction<T>(pool: Pool, action: (tx: HyperClo
         workspace_id: event.workspaceId, room_id: event.roomId, user_id: event.userId, payload: event.payload,
       })))]);
     }
+    for (const event of events) txNotification(notifications, event.workspaceId, event.roomId);
+    for (const notice of notifications.values()) await notifyHyperCloud(db, notice.workspaceId, notice.roomId, notice.seq);
     await db.query('COMMIT');
     return result;
   } catch (error) {
@@ -106,6 +127,7 @@ export interface HyperCloudMessageRow {
   text: string;
   created_at: Date;
   mention_id: string | null;
+  client_request_id: string | null;
 }
 export interface HyperCloudBotRow {
   id: string;
@@ -150,6 +172,7 @@ export interface HyperCloudScheduleRow {
   enabled: boolean;
   missed_run_policy: HyperCloudScheduleInput['missedRunPolicy'];
   next_run_at: Date | null;
+  last_run_status?: HyperCloudRunStatus | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -163,6 +186,7 @@ export function roomView(row: HyperCloudRoomRow) {
 export function messageView(row: HyperCloudMessageRow): HyperCloudMessage {
   return {
     roomId: row.room_id, seq: Number(row.seq), text: row.text, createdAt: row.created_at.toISOString(), runId: row.run_id,
+    clientRequestId: row.client_request_id,
     author: row.bot_id === null
       ? { kind: 'user', userId: row.author_id }
       : { kind: 'bot', botId: row.bot_id, ownerId: row.author_id, displayName: row.display_name! },
@@ -192,6 +216,7 @@ export function scheduleView(row: HyperCloudScheduleRow) {
   return {
     id: row.id, workspaceId: row.workspace_id, roomId: row.room_id, name: row.name, botId: row.bot_id, prompt: row.prompt,
     trigger: row.trigger, enabled: row.enabled, missedRunPolicy: row.missed_run_policy,
+    lastRunStatus: row.last_run_status ?? null,
     nextRunAt: row.next_run_at?.toISOString() ?? null, createdAt: row.created_at.toISOString(), updatedAt: row.updated_at.toISOString(),
   };
 }

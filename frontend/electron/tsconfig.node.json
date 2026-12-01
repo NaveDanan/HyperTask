@@ -3,7 +3,7 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "lib": ["ES2023"],
+    "lib": ["ES2023", "ES2024.String"],
     "types": ["node"],
     "strict": true,
     "noUnusedLocals": true,
@@ -13,8 +13,9 @@
     "esModuleInterop": true,
     "resolveJsonModule": true,
     "composite": true,
+    "rootDir": "../..",
     "noEmit": true,
-    "paths": { "@shared/*": ["./src/shared/*"] }
+    "paths": { "@shared/*": ["./src/shared/*"], "zod": ["./node_modules/zod"] }
   },
-  "include": ["electron.vite.config.ts", "src/main/**/*", "src/preload/**/*", "src/shared/**/*"]
+  "include": ["electron.vite.config.ts", "src/main/**/*", "src/preload/**/*", "src/shared/**/*", "../../hypercloud/server/src/HyperCloudProtocol.ts"]
 }

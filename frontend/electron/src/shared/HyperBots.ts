@@ -230,6 +230,8 @@ export interface HyperBotsRunSummary {
   status: HyperBotsRunStatus; steps: number; error: string | null; createdAt: string; updatedAt: string;
 }
 // 'skipped': the call was never made because the bot lost the tool or the request no longer applies.
+export const HYPER_CLOUD_RUN_APPROVAL = 'hypercloud_run';
+
 export type HyperBotsApprovalStatus = 'pending' | 'approved' | 'denied' | 'executing' | 'done' | 'failed' | 'unknown' | 'skipped';
 export interface HyperBotsApproval {
   id: string; runId: string; roomId: string; botId: string; toolCallId: string; tool: string; access: HyperBotsAccess;

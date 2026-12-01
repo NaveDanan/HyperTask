@@ -92,16 +92,20 @@ export async function enqueueHyperCloudRun(tx: HyperCloudTransaction, run: NewRu
   return row;
 }
 
-export async function appendHyperCloudMessage(db: HyperCloudQuery, message: {
+export async function appendHyperCloudMessage(tx: HyperCloudTransaction, message: {
+  workspaceId: string;
   roomId: string; authorId: string; text: string; clientRequestId?: string; mentionId?: string; run?: HyperCloudRunRow;
 }) {
+  const { db } = tx;
   const { seq } = (await one<{ seq: string }>(db,
     'UPDATE hypercloud.rooms SET seq = seq + 1 WHERE id = $1 RETURNING seq', [message.roomId]))!;
-  return (await one<HyperCloudMessageRow>(db, `INSERT INTO hypercloud.messages
+  const row = (await one<HyperCloudMessageRow>(db, `INSERT INTO hypercloud.messages
     (room_id, seq, author_id, text, client_request_id, mention_id, bot_id, display_name, run_id)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
   [message.roomId, seq, message.authorId, message.text, message.clientRequestId ?? null, message.mentionId ?? null,
     message.run?.bot_id ?? null, message.run?.display_name ?? null, message.run?.id ?? null]))!;
+  tx.notify(message.workspaceId, message.roomId, Number(seq));
+  return row;
 }
 
 export class HyperCloudRooms {
@@ -115,12 +119,21 @@ export class HyperCloudRooms {
     return rows.map(roomView);
   }
 
+  async members(workspaceId: string, userId: string) {
+    if (!await isHyperCloudMember(this.pool, workspaceId, userId)) throw HyperCloudDenied();
+    const { rows } = await this.pool.query<{ userId: string; name: string; email: string }>(`SELECT u.uuid AS "userId", COALESCE(u.name, '') AS name,
+      COALESCE(u.email, '') AS email FROM public.af_workspace_member m JOIN public.af_user u ON u.uid = m.uid
+      WHERE m.workspace_id = $1 AND u.deleted_at IS NULL ORDER BY name, email, u.uuid`, [workspaceId]);
+    return rows;
+  }
+
   async create(workspaceId: string, userId: string, name: string) {
-    return hyperCloudTransaction(this.pool, async ({ db }) => {
+    return hyperCloudTransaction(this.pool, async ({ db, notify }) => {
       if (!await isHyperCloudMember(db, workspaceId, userId)) throw HyperCloudDenied();
       const room = (await one<HyperCloudRoomRow>(db, `INSERT INTO hypercloud.rooms (id, workspace_id, name)
         VALUES ($1, $2, $3) RETURNING *`, [randomUUID(), workspaceId, name]))!;
       await db.query("INSERT INTO hypercloud.participants (room_id, user_id, role) VALUES ($1,$2,'owner')", [room.id, userId]);
+      notify(workspaceId, room.id);
       return roomView(room);
     });
   }
@@ -137,7 +150,7 @@ export class HyperCloudRooms {
   }
 
   async grant(key: RoomActor, userId: string) {
-    return hyperCloudTransaction(this.pool, async ({ db }) => {
+    return hyperCloudTransaction(this.pool, async ({ db, events }) => {
       const room = await requireHyperCloudRoom(db, key, 'write');
       if (room.role !== 'owner') throw HyperCloudDenied();
       if (!await isHyperCloudMember(db, key.workspaceId, userId)) throw HyperCloudMissing();
@@ -145,6 +158,8 @@ export class HyperCloudRooms {
         `SELECT role FROM hypercloud.participants WHERE room_id = $1 AND user_id = $2`, [key.roomId, userId]);
       if (row) return { userId, role: row.role };
       await db.query("INSERT INTO hypercloud.participants (room_id, user_id, role) VALUES ($1,$2,'member')", [key.roomId, userId]);
+      events.push({ workspaceId: key.workspaceId, roomId: null, userId, payload: { type: 'rooms_changed', workspaceId: key.workspaceId } });
+      events.push({ ...key, userId: null, payload: { type: 'participants_changed', workspaceId: key.workspaceId, roomId: key.roomId } });
       return { userId, role: 'member' as const };
     });
   }
@@ -157,6 +172,8 @@ export class HyperCloudRooms {
       await tx.db.query('DELETE FROM hypercloud.participants WHERE room_id = $1 AND user_id = $2', [key.roomId, userId]);
       await tx.db.query(`UPDATE hypercloud.contributions SET revoked_at = clock_timestamp()
         WHERE room_id = $1 AND owner_id = $2 AND revoked_at IS NULL`, [key.roomId, userId]);
+      tx.events.push({ ...key, userId: null, payload: { type: 'participants_changed', workspaceId: key.workspaceId, roomId: key.roomId } });
+      tx.events.push({ workspaceId: key.workspaceId, roomId: null, userId, payload: { type: 'rooms_changed', workspaceId: key.workspaceId } });
       const { rows } = await tx.db.query<HyperCloudRunRow>(`UPDATE hypercloud.runs
         SET status = 'cancelled', updated_at = clock_timestamp(), lease_until = NULL
         WHERE room_id = $1 AND (owner_id = $2 OR requested_by = $2) AND ${liveRunSql} RETURNING *`, [key.roomId, userId]);
@@ -165,15 +182,18 @@ export class HyperCloudRooms {
   }
 
   async contribute(key: RoomActor, input: z.output<typeof HyperCloudRest.contribute>) {
-    return hyperCloudTransaction(this.pool, async ({ db }) => {
+    return hyperCloudTransaction(this.pool, async ({ db, notify }) => {
       await requireHyperCloudRoom(db, key, 'write');
       const existing = await findHyperCloudBot(db, key, input.botId);
       if (existing && (existing.display_name !== input.displayName ||
           JSON.stringify(existing.capabilities) !== JSON.stringify(input.capabilities))) {
         throw HyperCloudConflict('revoke_contribution_before_changing_it');
       }
-      if (!existing) await db.query(`INSERT INTO hypercloud.contributions (id, room_id, owner_id, bot_id, display_name, capabilities)
-        VALUES ($1,$2,$3,$4,$5,$6)`, [randomUUID(), key.roomId, key.userId, input.botId, input.displayName, input.capabilities]);
+      if (!existing) {
+        await db.query(`INSERT INTO hypercloud.contributions (id, room_id, owner_id, bot_id, display_name, capabilities)
+          VALUES ($1,$2,$3,$4,$5,$6)`, [randomUUID(), key.roomId, key.userId, input.botId, input.displayName, input.capabilities]);
+        notify(key.workspaceId, key.roomId);
+      }
       return (await listHyperCloudBots(db, key)).find(bot => bot.ownerId === key.userId && bot.botId === input.botId)!;
     });
   }
@@ -184,6 +204,7 @@ export class HyperCloudRooms {
       const existing = await one(tx.db, `UPDATE hypercloud.contributions SET revoked_at = COALESCE(revoked_at, clock_timestamp())
         WHERE id = $1 AND room_id = $2 AND owner_id = $3 RETURNING id`, [contributionId, key.roomId, key.userId]);
       if (!existing) throw HyperCloudMissing();
+      tx.notify(key.workspaceId, key.roomId);
       const { rows } = await tx.db.query<HyperCloudRunRow>(`UPDATE hypercloud.runs
         SET status = 'cancelled', updated_at = clock_timestamp(), lease_until = NULL
         WHERE contribution_id = $1 AND ${liveRunSql} RETURNING *`, [contributionId]);
@@ -226,8 +247,8 @@ export class HyperCloudRooms {
         [input.mentionContributionId, key.roomId, key.workspaceId])
         : undefined;
       if (input.mentionContributionId && !bot) throw HyperCloudMissing();
-      const message = await appendHyperCloudMessage(tx.db, {
-        roomId: key.roomId, authorId: key.userId, text: input.text, clientRequestId: input.clientRequestId,
+      const message = await appendHyperCloudMessage(tx, {
+        ...key, authorId: key.userId, text: input.text, clientRequestId: input.clientRequestId,
         mentionId: input.mentionContributionId,
       });
       const run = bot ? await enqueueHyperCloudRun(tx, {

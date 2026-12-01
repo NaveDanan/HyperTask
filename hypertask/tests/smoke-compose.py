@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--helm', default='helm')
-    parser.add_argument('--hypercloud-image', default='hypercloud:1.0.0-20261201.1')
+    parser.add_argument('--hypercloud-image', default='hypercloud:1.1.0-20261201.2')
     args = parser.parse_args()
     project = 'hyper-chart-smoke-' + secrets.token_hex(4)
     lock = json.loads((ROOT / 'images.lock.json').read_text())

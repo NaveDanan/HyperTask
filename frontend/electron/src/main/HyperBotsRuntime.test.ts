@@ -1348,3 +1348,48 @@ describe('bilingual bot mentions and verified person prompt formatting', () => {
     expect(t.store.listMessages('ops')[0]!.text).toBe(raw);
   });
 });
+
+describe('HyperCloud shared runs', () => {
+  test('a shared run whose owner approval was discarded never runs, even when it is claimed again', async () => {
+    const { runtime, engine } = setup(() => say('should not run'));
+    const id = randomUUID();
+    const input = { id, botId: 'scout', prompt: 'Summarize today', history: '', shared: true, started: false, capabilities: ['outlook_list_events'] };
+    await runtime.prepareCloudRun(input);
+    expect(runtime.cloudRunState(id)?.status).toBe('awaiting_owner_approval');
+    // Workspace access was revoked while the request waited for the owner.
+    runtime.discardCloudApprovals(id);
+    expect(runtime.cloudRunState(id)?.status).toBe('cancelled');
+    // Access returns and the run is claimed again: the discarded gate must not count as approval.
+    await runtime.prepareCloudRun({ ...input, started: true });
+    expect(runtime.cloudRunState(id)?.status).toBe('cancelled');
+    runtime.resumeCloudRun(id, { signal: new AbortController().signal, capabilities: input.capabilities, beforeEffect: async () => {} });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(engine.calls).toHaveLength(0);
+  });
+
+  test('a completed shared run still reports its reply after recovery closes its approved gate', async () => {
+    const { runtime, store } = setup(() => say('Shared answer'));
+    const id = randomUUID();
+    await runtime.prepareCloudRun({ id, botId: 'scout', prompt: 'Summarize today', history: '', shared: true, started: false, capabilities: ['outlook_list_events'] });
+    runtime.decide(runtime.cloudApprovals()[0]!.id, true);
+    runtime.resumeCloudRun(id, { signal: new AbortController().signal, capabilities: ['outlook_list_events'], beforeEffect: async () => {} });
+    await vi.waitFor(() => expect(runtime.cloudRunState(id)?.status).toBe('succeeded'));
+    // The desktop restarts before the success report reached HyperCloud.
+    store.recover();
+    expect(runtime.cloudRunState(id)).toEqual({ status: 'succeeded', result: 'Shared answer' });
+  });
+
+  test('a private scheduled reply is delivered once to the owner direct chat with the bot', async () => {
+    const { runtime, store } = setup(() => say('Daily summary'));
+    const id = randomUUID();
+    await runtime.prepareCloudRun({ id, botId: 'scout', prompt: 'Summarize my day\nUse the calendar', history: '', shared: false, started: false, capabilities: null });
+    runtime.resumeCloudRun(id, { signal: new AbortController().signal, capabilities: null, beforeEffect: async () => {} });
+    await vi.waitFor(() => expect(runtime.cloudRunState(id)?.status).toBe('succeeded'));
+    const direct = runtime.settings().rooms.find(room => room.kind === 'direct' && room.botIds[0] === 'scout')!;
+    runtime.deliverCloudResult(id, 'Summarize my day\nUse the calendar');
+    runtime.deliverCloudResult(id, 'Summarize my day\nUse the calendar');
+    const delivered = store.findMessage(direct.id, 'hypercloud:' + id);
+    expect(delivered?.text).toBe('Scheduled: Summarize my day\n\nDaily summary');
+    expect(delivered?.author).toEqual({ kind: 'bot', botId: 'scout' });
+  });
+});

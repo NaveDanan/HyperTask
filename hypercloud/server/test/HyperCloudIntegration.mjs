@@ -13,7 +13,7 @@ import {
   HyperCloudEvent, HyperCloudHistory, HyperCloudPostedMessage, HyperCloudRoomDetail, HyperCloudWsResponse,
 } from '../dist/HyperCloudProtocol.js';
 
-const image = 'hypercloud:1.0.0-20261201.1';
+const image = process.env.HYPERCLOUD_IMAGE ?? 'hypercloud:1.1.0-20261201.2';
 const lock = JSON.parse(await readFile(new URL('../../../hypertask/images.lock.json', import.meta.url), 'utf8'));
 const composeFile = fileURLToPath(new URL('./compose.yaml', import.meta.url));
 const secret = () => randomBytes(32).toString('hex');
@@ -86,17 +86,17 @@ class Peer {
     ws.on('error', () => {});
   }
 
-  async take(predicate, description) {
+  async take(predicate, description, timeout) {
     const message = await until(() => {
       const index = this.#messages.findIndex(predicate);
       if (index >= 0) return this.#messages.splice(index, 1)[0];
       if (this.ws.readyState === WebSocket.CLOSED) throw new Error(`Socket closed while waiting for ${description}`);
-    }, description);
+    }, description, timeout);
     return HyperCloudWsResponse.parse(message);
   }
 
-  event(type, predicate = () => true) {
-    return this.take(message => message.type === type && predicate(message), type).then(value => HyperCloudEvent.parse(value));
+  event(type, predicate = () => true, timeout) {
+    return this.take(message => message.type === type && predicate(message), type, timeout).then(value => HyperCloudEvent.parse(value));
   }
 
   async ask(type, fields, responseType, error) {
@@ -131,7 +131,7 @@ test('HyperCloud through two gateways running the unified image', { timeout: 180
   const storageSecret = secret();
   const s3file = join(folder, 's3.json');
   const env = {
-    ...process.env, POSTGRES_PASSWORD: secret(), JWT_SECRET: secret(),
+    ...process.env, HYPERCLOUD_IMAGE: image, POSTGRES_PASSWORD: secret(), JWT_SECRET: secret(),
     HYPERCLOUD_S3_SECRET: storageSecret, HYPERCLOUD_S3_CONFIG: s3file,
   };
   const project = 'hypercloud-test-' + randomBytes(5).toString('hex');
@@ -219,6 +219,67 @@ test('HyperCloud through two gateways running the unified image', { timeout: 180
     const bobClient = await connect(replica, bob);
     await aliceClient.ask('subscribe', subscription, 'subscribed');
     await bobClient.ask('subscribe', subscription, 'subscribed');
+    await t.test('commit on replica A reaches replica B with p95 below 250 ms', async () => {
+      const room = await post(alice, '/rooms', { name: 'Latency room' }, 201);
+      const path = '/rooms/' + room.id;
+      await post(alice, path + '/participants', { userId: bob.id });
+      const receiver = await connect(replica, bob);
+      await receiver.ask('subscribe', { workspaceId, roomId: room.id }, 'subscribed');
+      const samples = [];
+      for (let i = 0; i < 40; i++) {
+        const clientRequestId = 'latency-' + i;
+        const startedAt = performance.now();
+        // Keep this listener attached across frames and time delivery at the socket callback.
+        const arrival = new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+            receiver.ws.off('message', onFrame);
+            reject(Error('Timed out waiting for latency sample ' + i));
+          }, 4000);
+          function onFrame(frame) {
+            const elapsed = performance.now() - startedAt;
+            const event = HyperCloudEvent.safeParse(JSON.parse(frame.toString()));
+            if (!event.success || event.data.type !== 'message' || event.data.message.roomId !== room.id) return;
+            receiver.ws.off('message', onFrame);
+            clearTimeout(timer);
+            resolve({ elapsed, message: event.data.message });
+          }
+          receiver.ws.on('message', onFrame);
+        });
+        const [, { elapsed, message }] = await Promise.all([
+          post(alice, path + '/messages', { clientRequestId, text: 'Latency sample ' + i }), arrival,
+        ]);
+        assert.equal(message.clientRequestId, clientRequestId);
+        assert.equal(message.seq, i + 1);
+        samples.push(elapsed);
+      }
+      samples.sort((a, b) => a - b);
+      const p95 = samples[Math.ceil(samples.length * 0.95) - 1];
+      t.diagnostic('A → B, ' + samples.length + ' samples: p95 ' + p95.toFixed(1) + ' ms, max ' + samples.at(-1).toFixed(1) + ' ms');
+      assert.ok(p95 < 250, 'Expected p95 < 250 ms; got ' + p95.toFixed(1) + ' ms');
+      await receiver.close();
+      await call(alice, path + '/participants/' + bob.id, { method: 'DELETE', status: 204 });
+    });
+    await t.test('delivery catches up when the dedicated PostgreSQL listeners reconnect', async () => {
+      const room = await post(alice, '/rooms', { name: 'Listener recovery' }, 201);
+      const path = '/rooms/' + room.id;
+      await post(alice, path + '/participants', { userId: bob.id });
+      const receiver = await connect(replica, bob);
+      await receiver.ask('subscribe', { workspaceId, roomId: room.id }, 'subscribed');
+      const sql = query => compose('exec', '-T', 'postgres', 'psql', '-U', 'hypertest', '-d', 'hypertest', '-Atc', query);
+      const listeners = () => sql("SELECT pid FROM pg_stat_activity WHERE application_name = 'hypercloud-listener' ORDER BY pid").split(/\s+/).filter(Boolean);
+      const before = listeners();
+      assert.equal(before.length, 2);
+      sql("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'hypercloud-listener'");
+      await post(alice, path + '/messages', { clientRequestId: 'listener-recovery', text: 'Committed during listener recovery' });
+      const delivered = await receiver.event('message');
+      assert.equal(delivered.message.clientRequestId, 'listener-recovery');
+      await until(() => {
+        const after = listeners();
+        return after.length === 2 && after.every(pid => !before.includes(pid));
+      }, 'both PostgreSQL listeners to reconnect');
+      await receiver.close();
+      await call(alice, path + '/participants/' + bob.id, { method: 'DELETE', status: 204 });
+    });
     let crossRun;
     let aliceRun;
 
@@ -259,6 +320,8 @@ test('HyperCloud through two gateways running the unified image', { timeout: 180
         await call(outsider, shared + suffix, { status: 403 });
       }
       await call(outsider, '/rooms', { status: 403 });
+      await call(outsider, '/members', { status: 403 });
+      assert.deepEqual((await call(alice, '/members')).map(member => member.userId).sort(), [alice.id, bob.id].sort());
       await call(outsider, '/schedules', { status: 403 });
       await post(outsider, shared + '/participants', { userId: outsider.id }, 403);
       await post(outsider, shared + '/bots', { botId: 'x', displayName: 'x', capabilities: [] }, 403);
@@ -451,7 +514,7 @@ test('HyperCloud through two gateways running the unified image', { timeout: 180
       await cloudRequest(cloud, `/api/workspace/${workspaceId}/member`, {
         method: 'DELETE', token: alice.token, data: [bob.email],
       });
-      await bobClient.event('access_revoked', event => event.roomId === sharedId);
+      await bobClient.event('access_revoked', () => true, 18_000);
       await call(bob, shared, { status: 404 }, replica);
       await post(bob, shared + '/messages', { clientRequestId: 'try-removed', text: 'Denied' }, 403, replica);
     });

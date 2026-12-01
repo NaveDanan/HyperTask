@@ -3,7 +3,7 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "lib": ["ES2023", "ES2024.String", "DOM", "DOM.Iterable"],
     "types": ["vite/client"],
     "jsx": "react-jsx",
     "strict": true,
@@ -14,13 +14,14 @@
     "esModuleInterop": true,
     "resolveJsonModule": true,
     "composite": true,
+    "rootDir": "../..",
     "noEmit": true,
     "paths": {
       "@/*": ["./src/renderer/*"],
-      "@shared/*": ["./src/shared/*"],
+      "@shared/*": ["./src/shared/*"], "zod": ["./node_modules/zod"],
       "@resources/*": ["../resources/*"],
       "@assets/*": ["./resources/assets/*"]
     }
   },
-  "include": ["src/renderer/**/*", "src/shared/**/*"]
+  "include": ["src/renderer/**/*", "src/shared/**/*", "../../hypercloud/server/src/HyperCloudProtocol.ts"]
 }
