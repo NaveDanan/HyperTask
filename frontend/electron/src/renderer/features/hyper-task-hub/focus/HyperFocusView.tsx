@@ -7,20 +7,22 @@ import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, us
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { restrictToVerticalAxis } from '@dnd-kit/modifiers';
-import { ArrowDownUp, ArrowRightLeft, CalendarClock, Clock, GripVertical, Lock, Pin, PinOff, Play, SquareArrowOutUpRight, Sunset } from 'lucide-react';
+import { ArrowDownUp, ArrowRightLeft, CalendarClock, Check, Clock, GripVertical, Inbox, Lock, Pin, PinOff, Play, SquareArrowOutUpRight, Sunset, X } from 'lucide-react';
 import type { HyperHubAgendaItem, HyperHubBlockerCode, HyperHubFacts, HyperHubInstant, HyperHubPlacementReason, HyperHubPlanBlock, HyperHubRanked, HyperHubSnapshot, HyperHubTaskView, HyperHubWriteView } from '@shared/HyperTaskHub';
 import { Badge } from '@/components/reui/badge';
 import { Button } from '@/components/ui/button';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
+import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
-import type { HyperHubCardActions, HyperHubStatusDiffers } from '../board/HyperHubCard';
+import { HyperHubCardMenu, type HyperHubCardActions, type HyperHubStatusDiffers } from '../board/HyperHubCard';
+import { HyperTriageOriginPopover } from '../HyperTriageOriginPopover';
 import { HyperWriteBadge } from '../writeback/HyperWriteBadge';
 import { hyperWriteSourceName } from '../writeback/HyperWriteBackDialog';
 import { HyperHubSourceBadge } from '../HyperHubSource';
 import { hyperHubDueLabel, hyperHubEffortLabel, hyperHubNextWorkdayMorning, hyperHubPriorityOf, hyperHubPriorityTier } from '../HyperTaskHubFormat';
 import { HyperWhyPopover, useHyperHubReasonLocale } from '../HyperWhyPopover';
 import { hyperFormatOverflow, type HyperHubReasonLocale } from '../state/HyperTaskHubReasons';
-import type { HyperHubFilters } from '../state/HyperTaskHubSelectors';
+import { hyperSelectTriage, type HyperHubFilters } from '../state/HyperTaskHubSelectors';
 import { HyperDayPlan } from './HyperDayPlan';
 import { useHyperHubBriefRequest } from '../brief/useHyperHubBriefRequest';
 import { HyperOwnerWindowPrompt } from './HyperOwnerWindowPrompt';
@@ -98,7 +100,11 @@ function HyperDoFirstCard({ today, snapshot, nowMs, actions, differs }: Pick<Hyp
         {ranked && <HyperWhyPopover ranked={ranked} title={task.title} zone={zone} placement={recommendation.reasons} movedByOwner={task.manualOrder !== undefined} />}
       </span>
     </div>
-    <h2 dir="auto" className="mt-2 text-lg font-semibold tracking-tight">{task.title}</h2>
+    {task.reviewSpan
+      ? <HyperTriageOriginPopover task={task} nowMs={nowMs} zone={zone} onOpenSource={actions.openSource} side="bottom" align="start">
+          <h2 dir="auto" tabIndex={0} className="mt-2 inline-block rounded-sm text-lg font-semibold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{task.title}</h2>
+        </HyperTriageOriginPopover>
+      : <h2 dir="auto" className="mt-2 text-lg font-semibold tracking-tight">{task.title}</h2>}
     <p className="mt-1 text-sm text-muted-foreground">{recommendation.text}</p>
     <div className="mt-2"><HyperTaskMeta task={task} nowMs={nowMs} zone={zone} /></div>
     <div className="mt-4 flex flex-wrap gap-2">
@@ -195,6 +201,150 @@ function HyperOverflow({ today, locale, zone }: { today: HyperFocusToday; locale
   </section>;
 }
 
+function HyperFocusTriageRow({ task, snapshot, nowMs, actions }: {
+  task: HyperHubTaskView;
+  snapshot: HyperHubSnapshot;
+  nowMs: number;
+  actions: HyperHubCardActions;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(task.title);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const zone = snapshot.settings.zone;
+  const primary = task.sources[0];
+  const due = (task.reviewSpan?.resolvedDate ?? task.due) && hyperHubDueLabel((task.reviewSpan?.resolvedDate ?? task.due)!, nowMs, zone);
+  const cohort = task.reviewSpan?.cohort;
+  const preview = !cohort || (snapshot.settings.cohortPrecision?.[cohort]?.preview ?? true);
+
+  return (
+    <li className="list-none">
+      <HyperTriageOriginPopover
+        task={task}
+        nowMs={nowMs}
+        zone={zone}
+        onOpenSource={actions.openSource}
+        disabled={editing || menuOpen}
+        side="right"
+        align="start"
+      >
+        <div
+          tabIndex={0}
+          data-hyper-focus-triage-item
+          className="group/hub-card flex items-start gap-2 rounded-lg border border-dashed border-border bg-card/60 px-3 py-2 text-start transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              {primary
+                ? <HyperHubSourceBadge source={primary} />
+                : <Badge variant="outline" size="sm" className="font-normal text-muted-foreground">Source unavailable</Badge>}
+              {task.reviewSpan && preview && (
+                <Badge variant="info-light" size="sm" title="Suggestions in this language are still being measured for accuracy">Suggestion (preview)</Badge>
+              )}
+              {due && <span title={due.title} className={cn('text-xs tabular-nums text-muted-foreground', due.overdue && 'font-medium text-destructive', due.soon && 'text-foreground')}>{due.text}</span>}
+            </div>
+            {editing ? (
+              <Input
+                autoFocus
+                dir="auto"
+                aria-label="Task title"
+                className="mt-1.5 h-8 text-sm"
+                value={draft}
+                onChange={event => setDraft(event.target.value)}
+                onPointerDown={event => event.stopPropagation()}
+                onKeyDown={event => {
+                  event.stopPropagation();
+                  if (event.key === 'Escape') { setEditing(false); setDraft(task.title); }
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    setEditing(false);
+                    if (draft.trim() && draft.trim() !== task.title) actions.feedback(task, { type: 'edit', title: draft.trim() });
+                  }
+                }}
+                onBlur={() => { setEditing(false); setDraft(task.title); }}
+              />
+            ) : (
+              <p dir="auto" className="mt-1 truncate text-sm font-medium">{task.title}</p>
+            )}
+            {task.reviewSpan && (
+              <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-2xs text-muted-foreground">
+                <span>{task.reviewSpan.rule}</span>
+                {task.reviewSpan.sender && <span>· <bdi dir="auto">{task.reviewSpan.sender}</bdi></span>}
+              </p>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-1 pt-0.5">
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              aria-label={`Accept ${task.title}`}
+              onPointerDown={event => event.stopPropagation()}
+              onClick={() => actions.feedback(task, { type: 'accept' })}
+            >
+              <Check className="size-3.5" />Accept
+            </Button>
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              className="text-muted-foreground"
+              aria-label={`Dismiss ${task.title}`}
+              onPointerDown={event => event.stopPropagation()}
+              onClick={() => actions.feedback(task, { type: 'dismiss' })}
+            >
+              <X className="size-3.5" />
+            </Button>
+            <HyperHubCardMenu
+              task={task}
+              actions={actions}
+              nowMs={nowMs}
+              zone={zone}
+              workdays={snapshot.settings.workdays}
+              onEdit={() => { setDraft(task.title); setEditing(true); }}
+              onOpenChange={setMenuOpen}
+            />
+          </div>
+        </div>
+      </HyperTriageOriginPopover>
+    </li>
+  );
+}
+
+function HyperFocusTriageSection({ snapshot, filters, query, nowMs, actions }: Pick<HyperFocusViewProps, 'snapshot' | 'filters' | 'query' | 'nowMs' | 'actions'>) {
+  const needle = query.trim().toLocaleLowerCase();
+  const items = useMemo(() => {
+    const triage = hyperSelectTriage(snapshot, filters);
+    if (!needle) return triage;
+    return triage.filter(task =>
+      task.title.toLocaleLowerCase().includes(needle) ||
+      task.sources.some(source => source.label.toLocaleLowerCase().includes(needle)) ||
+      (task.reviewSpan?.excerpt.toLocaleLowerCase().includes(needle) ?? false) ||
+      (task.reviewSpan?.originalText?.toLocaleLowerCase().includes(needle) ?? false) ||
+      (task.reviewSpan?.subject?.toLocaleLowerCase().includes(needle) ?? false),
+    );
+  }, [snapshot, filters, needle]);
+  if (!items.length) return null;
+  const visible = items.slice(0, 20);
+  return (
+    <section aria-label="Triage" data-hyper-focus-triage className="flex min-h-0 flex-col">
+      <div className="flex h-8 items-center gap-2 px-2">
+        <Inbox aria-hidden="true" className="size-4 text-muted-foreground" />
+        <h3 className="text-sm font-semibold">Triage</h3>
+        <Badge variant="outline" size="sm" className="rounded-full tabular-nums">{items.length}</Badge>
+        <span className="ms-auto text-2xs text-muted-foreground">Hover for original text</span>
+      </div>
+      <ul className="mt-1 flex flex-col gap-1.5">
+        {visible.map(task => (
+          <HyperFocusTriageRow key={task.id} task={task} snapshot={snapshot} nowMs={nowMs} actions={actions} />
+        ))}
+      </ul>
+      {items.length > visible.length && (
+        <p className="px-2 pt-2 text-xs text-muted-foreground">+{items.length - visible.length} more in Board · Triage</p>
+      )}
+    </section>
+  );
+}
+
 export function HyperFocusView({ snapshot, today, filters, query, nowMs, actions, onDeclareWindow, onReschedule, writes, differs }: HyperFocusViewProps) {
   const locale = useHyperHubReasonLocale();
   const [promptOpen, setPromptOpen] = useState(false);
@@ -202,6 +352,7 @@ export function HyperFocusView({ snapshot, today, filters, query, nowMs, actions
   const left: ReactNode = <div className="flex min-h-0 min-w-0 flex-col gap-4">
     <HyperDoFirstCard today={today} snapshot={snapshot} nowMs={nowMs} actions={actions} differs={differs} />
     <HyperRankedList snapshot={snapshot} filters={filters} query={query} nowMs={nowMs} actions={actions} recommendedId={today.recommendation?.task.id} writes={writes} />
+    <HyperFocusTriageSection snapshot={snapshot} filters={filters} query={query} nowMs={nowMs} actions={actions} />
   </div>;
   return <div data-hyper-focus className="min-h-0 flex-1 overflow-y-auto">
     <div className="mx-auto grid w-full max-w-7xl gap-6 p-4 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,26rem)]">

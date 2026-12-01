@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
-import { disk, setup } from './HyperTaskHub.test-support';
+import { disk, record, setup } from './HyperTaskHub.test-support';
 import { HyperTaskHubStore } from './HyperTaskHubStore';
 
 it('round-trips the ledger and setup in ciphertext under hashed partition names', ({ onTestFinished }) => {
@@ -69,4 +69,41 @@ it('clears only the replaced connection consent in each encrypted partition', ({
   for (const work of ['one','two']) expect(d.open('account',work).current.setup?.writeBack).toEqual({jira:false,newsletter:true});
   HyperTaskHubStore.reconcileNewsletter(d.directory,'account',d.encryption,'');
   for (const work of ['one','two']) expect(d.open('account',work).current.setup?.writeBack).toEqual({jira:false,newsletter:false});
+});
+
+it('upgrades legacy cached triage records on load while keeping original excerpts and user titleOverride intact', ({ onTestFinished }) => {
+  const d = disk(); onTestFinished(d.cleanup);
+  const store = d.open();
+  const rawHebrew = 'תוכל לתעדף אותם מבחינת החטיבה בבקשה?';
+  const legacyRecord = {
+    ...record(),
+    initialState: 'review' as const,
+    title: rawHebrew,
+    reviewSpan: {
+      evidenceId: record().id,
+      excerpt: rawHebrew,
+      rule: 'Request addressed to you',
+      confidence: 0.95,
+      cohort: 'he' as const,
+    },
+  };
+  store.commit(() => true, draft => {
+    draft.setup = setup;
+    draft.ledger.actionIds[legacyRecord.id] = 'action-1';
+    draft.ledger.decisions['action-1'] = {
+      firstSeenAt: legacyRecord.observedAt,
+      stateChangedAt: legacyRecord.observedAt,
+      titleOverride: 'Manual user title',
+    };
+    draft.cache.mail = {
+      records: [legacyRecord],
+      cursor: null,
+      status: { connectionId: 'outlook-mail', label: 'Outlook mail', kind: 'outlook-mail', status: 'fresh', lastSuccess: null, coverage: [] },
+    };
+  });
+  const reopened = d.open().current;
+  expect(reopened.cache.mail.records[0].title).toBe('לתעדף אותם מבחינת החטיבה');
+  expect(reopened.cache.mail.records[0].reviewSpan?.excerpt).toBe(rawHebrew);
+  expect(reopened.cache.mail.records[0].reviewSpan?.originalText).toBe(rawHebrew);
+  expect(reopened.ledger.decisions['action-1'].titleOverride).toBe('Manual user title');
 });

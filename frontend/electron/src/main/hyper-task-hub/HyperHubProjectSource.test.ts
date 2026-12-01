@@ -46,7 +46,7 @@ it('pins to the workspace, reads both Jira text cells and emits the typed row ta
   const accountId = (await hyperBotsReadIdentity(request))!.key;
   const bound = { ...scope, accountId, connectionId: source.connectionId };
   const batch = await source.read(bound, new AbortController().signal);
-  expect(batch.records).toMatchObject([{ role: 'mirror', jiraAlias: base + '/browse/ENG-5', openTarget: {
+  expect(batch.records).toMatchObject([{ role: 'mirror', initialState: 'doing', completion: 'open', jiraAlias: base + '/browse/ENG-5', openTarget: {
     workspaceId: 'workspace', databaseId: 'db', viewId: 'board', rowId: 'row' } }]);
   expect(batch.completeness).toBe('complete');
   await expect(source.read({ ...bound, workspaceId: 'another' }, new AbortController().signal)).rejects.toThrow('workspace changed');

@@ -38,3 +38,31 @@ it('coalesces reads and applies jittered backoff to automatic retries', async ({
   vi.advanceTimersByTime(30_000); await run();
   expect(fetch).toHaveBeenCalledTimes(2);
 });
+
+it('normalizes raw triage titles during sync while preserving original reviewSpan text and metadata', async ({ onTestFinished }) => {
+  const d = disk(); onTestFinished(d.cleanup);
+  const store = d.open();
+  const sync = new HyperTaskHubSync(store, async () => true, () => 1, vi.fn());
+  const rawExcerpt = 'Hi Yael, could you please review the launch plan? Thanks!';
+  const triageRecord = {
+    ...record(),
+    initialState: 'review' as const,
+    label: 'Re: Launch plan',
+    title: rawExcerpt,
+    briefExcerpt: 'Context line\n' + rawExcerpt,
+    people: [{ id: 'amir', name: 'Amir', role: 'requester' as const }],
+    reviewSpan: {
+      evidenceId: record().id,
+      excerpt: rawExcerpt,
+      rule: 'Request addressed to you',
+      confidence: 0.95,
+      cohort: 'en' as const,
+    },
+  };
+  await sync.run(scope, query(async () => result(true, [triageRecord])), new AbortController().signal);
+  const [inventory] = Object.values(d.open().current.cache);
+  expect(inventory.records[0].title).toBe('Review the launch plan');
+  expect(inventory.records[0].reviewSpan?.originalText).toBe('Context line\n' + rawExcerpt);
+  expect(inventory.records[0].reviewSpan?.subject).toBe('Re: Launch plan');
+  expect(inventory.records[0].reviewSpan?.sender).toBe('Amir');
+});

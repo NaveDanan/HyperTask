@@ -1,21 +1,53 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import type { HyperHubSourceKind, HyperHubTaskView } from '@shared/HyperTaskHub';
 import { HyperHubM3Fixture } from '@shared/HyperTaskHub.fixtures';
 import { HyperTaskHubView } from '../HyperTaskHubView';
+import { HyperHubCardMenuItems, type HyperHubCardActions } from './HyperHubCard';
 
 const noop = () => {};
 const html = () => renderToStaticMarkup(<HyperTaskHubView snapshot={HyperHubM3Fixture} loading={false} error={null} refreshing={false}
   nowMs={Date.parse(HyperHubM3Fixture.asOf.iso)} view="board" onViewChange={noop} onRefresh={noop} onRetry={noop} onFeedback={noop} onOpenSource={noop} onSetup={noop} />);
 
+function collectElements(node: ReactNode, predicate: (el: ReactElement<Record<string, unknown>>) => boolean): ReactElement<Record<string, unknown>>[] {
+  const result: ReactElement<Record<string, unknown>>[] = [];
+  const walk = (current: ReactNode) => {
+    if (Array.isArray(current)) {
+      current.forEach(walk);
+      return;
+    }
+    if (!isValidElement(current)) return;
+    const el = current as ReactElement<Record<string, unknown>>;
+    if (predicate(el)) {
+      result.push(el);
+      return;
+    }
+    if (el.props.children) walk(el.props.children as ReactNode);
+    if (typeof el.type === 'function') {
+      try {
+        walk((el.type as (props: Record<string, unknown>) => ReactNode)(el.props));
+      } catch {
+        // Ignore hook-based primitives when walking static subtrees.
+      }
+    }
+  };
+  walk(node);
+  return result;
+}
+
 describe('Triage', () => {
   const triage = HyperHubM3Fixture.tasks.filter(task => task.state === 'review');
 
-  it('shows every mail suggestion in Triage with its quoted sentence and rule', () => {
+  it('shows every mail suggestion in Triage with its concise summarized title, quoted sentence and rule', () => {
     expect(triage.length).toBeGreaterThan(1);
     const markup = html();
     for (const task of triage) {
       expect(markup).toContain(task.title);
-      if (task.reviewSpan) expect(markup).toContain(task.reviewSpan.rule);
+      if (task.reviewSpan) {
+        expect(markup).toContain(task.reviewSpan.rule);
+        expect(task.title).not.toBe(task.reviewSpan.excerpt);
+      }
     }
   });
 
@@ -38,8 +70,77 @@ describe('Triage', () => {
     expect(markup).toContain('Keep separate');
   });
 
-  it('keeps bidirectional isolation for Hebrew excerpts', () => {
+  it('keeps bidirectional isolation for Hebrew excerpts and attaches original-text hover triggers to Triage cards', () => {
     expect(triage.some(task => /[֐-׿]/.test(task.reviewSpan?.excerpt ?? ''))).toBe(true);
-    expect(html()).toContain('<blockquote dir="auto"');
+    const markup = html();
+    expect(markup).toContain('<blockquote dir="auto"');
+    expect(markup).toContain('data-hyper-triage-origin-trigger');
+  });
+
+  it.each([
+    ['outlook-mail', 'Mail', 'Re: Release tasks'],
+    ['jira', 'Jira', 'ENG-317'],
+    ['hypertask', 'HyperTask', 'Design handoff'],
+    ['newsletter-task', 'Newsletter Gantt', 'Sunday edition'],
+    ['outlook-calendar', 'Meeting', 'Weekly sync'],
+  ] as [HyperHubSourceKind, string, string][])(
+    'includes a Go to source item in the 3-dot dropdown for openable %s triage sources',
+    (kind, sourceName, label) => {
+      const openSource = vi.fn();
+      const actions: HyperHubCardActions = { feedback: vi.fn(), openSource };
+      const source = {
+        evidenceId: `ev-${kind}`,
+        connectionId: `conn-${kind}`,
+        kind,
+        role: 'origin' as const,
+        label,
+        handle: `handle-${kind}`,
+        openable: true,
+        stale: false,
+      };
+      const task: HyperHubTaskView = { ...triage[0], sources: [source] };
+      const tree = (
+        <HyperHubCardMenuItems
+          task={task}
+          actions={actions}
+          nowMs={Date.parse(HyperHubM3Fixture.asOf.iso)}
+          zone={HyperHubM3Fixture.settings.zone}
+          workdays={HyperHubM3Fixture.settings.workdays}
+        />
+      );
+      const goToSourceItems = collectElements(tree, el => 'data-hyper-go-to-source' in el.props);
+      expect(goToSourceItems).toHaveLength(1);
+      expect(goToSourceItems[0].props.disabled).toBeFalsy();
+      (goToSourceItems[0].props.onClick as () => void)();
+      expect(openSource).toHaveBeenCalledWith(source);
+      const text = renderToStaticMarkup(<>{goToSourceItems[0].props.children as ReactNode}</>);
+      expect(text).toContain('Go to source');
+      expect(text).toContain(sourceName);
+      expect(text).toContain(label);
+    },
+  );
+
+  it('gracefully disables Go to source when a triage item has no openable source link', () => {
+    const openSource = vi.fn();
+    const actions: HyperHubCardActions = { feedback: vi.fn(), openSource };
+    const task: HyperHubTaskView = {
+      ...triage[0],
+      sources: [{ ...triage[0].sources[0], openable: false, handle: '' }],
+    };
+    const tree = (
+      <HyperHubCardMenuItems
+        task={task}
+        actions={actions}
+        nowMs={Date.parse(HyperHubM3Fixture.asOf.iso)}
+        zone={HyperHubM3Fixture.settings.zone}
+        workdays={HyperHubM3Fixture.settings.workdays}
+      />
+    );
+    const goToSourceItems = collectElements(tree, el => 'data-hyper-go-to-source' in el.props);
+    expect(goToSourceItems).toHaveLength(1);
+    expect(goToSourceItems[0].props.disabled).toBe(true);
+    const text = renderToStaticMarkup(<>{goToSourceItems[0].props.children as ReactNode}</>);
+    expect(text).toContain('Go to source');
+    expect(text).toContain('Source link unavailable');
   });
 });

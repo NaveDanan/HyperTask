@@ -9,7 +9,9 @@ import { HyperOutlookValues } from '../HyperOutlookSchema';
 import type { HyperOutlookBridge } from '../HyperOutlookBridge';
 import { disk, record, setup } from './HyperTaskHub.test-support';
 import { HyperTaskHubService, type HyperHubSource } from './HyperTaskHubService';
-import { HyperHubOutlookSource, hyperHubCalendarInterval } from './HyperHubOutlookSource';
+import { HyperHubOutlookSource, HyperHubMailSource, hyperHubCalendarInterval } from './HyperHubOutlookSource';
+import { hyperHubSummaryTransport } from './HyperHubSummaryTransport';
+import { HyperHubSetupScopeSchema } from '@shared/HyperTaskHub';
 
 const now = Date.parse('2026-11-29T07:00:00Z');
 const interval = hyperHubCalendarInterval(now, setup.zone);
@@ -143,4 +145,82 @@ it('coalesces open, focus and recovery reads and observes active and Focus caden
   expect(request.mock.calls.filter(([op]) => op === 'hub.calendar')).toHaveLength(2);
   vi.advanceTimersByTime(1); await auto(300_000);
   expect(request.mock.calls.filter(([op]) => op === 'hub.calendar')).toHaveLength(3);
+});
+
+it('summarizes mail triage tasks into concise titles, preserves raw text/metadata, uses LLM when consented with fallback, and keeps manual title edits', async ({ onTestFinished }) => {
+  const iso = '2026-11-29T07:00:00Z';
+  const mailBody = 'היי נווה,\nתוכל לתעדף אותם מבחינת החטיבה בבקשה?\nתודה רבה!';
+  const mailBridge = {
+    request: vi.fn(async (op: string) => {
+      if (op === 'hub.store') return 'AA';
+      if (op === 'hub.mailHeaders') return {
+        storeId: 'AA', exhausted: true, complete: true, replyCoverage: true, next: null, excludedIds: [],
+        headers: [{ entryId: 'he-1', visibility: 'public', modified: iso, authoredAt: iso, flag: 'none',
+          flagStart: null, flagDue: null, flagCompleted: null, messageId: '<he-1>', conversationId: 'conv-1', inReplyTo: null }],
+      };
+      if (op === 'hub.mailDetail') return {
+        visibility: 'public', storeId: 'AA', entryId: 'he-1', modified: iso,
+        sender: 'dana@example.org', to: ['Nave'], subject: 'Re: חטיבה Q4',
+        body: mailBody, attachmentNames: [], distributionList: false,
+      };
+      throw new Error('Unexpected op ' + op);
+    }) as HyperOutlookBridge['request'],
+  };
+
+  const mailSetup = HyperHubSetupScopeSchema.parse({
+    ...setup,
+    aliases: ['Nave', 'נווה'],
+    mail: { enabled: true, folders: ['inbox'], confirmedAt: { kind: 'instant', iso } },
+  });
+
+  // 1. Offline / no AI consent -> deterministic Hebrew summarizer + full original text preserved.
+  const llmSpy = vi.fn(async () => 'LLM title should not run without consent');
+  const d = disk(); onTestFinished(d.cleanup);
+  const store = d.open();
+  store.commit(() => true, draft => { draft.setup = mailSetup; draft.outlookStore = 'AA'; });
+  const sourceNoAi = new HyperHubMailSource(mailBridge, 'AA', mailSetup, false, () => now, llmSpy);
+  const service = new HyperTaskHubService(store, {
+    accountId: 'user', workspaceId: 'workspace', generation: 1, now: () => now,
+    validate: async () => true, queries: () => [sourceNoAi], changed: vi.fn(), openExternal: vi.fn(),
+  });
+  const snap = await service.refresh(version(service));
+  expect(llmSpy).not.toHaveBeenCalled();
+  expect(snap.tasks).toHaveLength(1);
+  const task = snap.tasks[0];
+  expect(task.state).toBe('review');
+  expect(task.title).toBe('לתעדף אותם מבחינת החטיבה');
+  expect(task.reviewSpan).toMatchObject({
+    excerpt: 'תוכל לתעדף אותם מבחינת החטיבה בבקשה?',
+    originalText: mailBody,
+    subject: 'Re: חטיבה Q4',
+    sender: 'dana@example.org',
+    channel: 'inbox',
+    authoredAt: { kind: 'instant', iso: '2026-11-29T07:00:00.000Z' },
+  });
+
+  // 2. Manual user title edit (`titleOverride`) is preserved across subsequent refreshes.
+  const edited = await service.sendFeedback({ ...version(service), type: 'edit', targetId: task.id, title: 'לתעדף בקשות חטיבה Q4' });
+  expect(edited.ok).toBe(true);
+  expect(service.snapshot().tasks[0].title).toBe('לתעדף בקשות חטיבה Q4');
+  await service.refresh(version(service));
+  expect(service.snapshot().tasks[0].title).toBe('לתעדף בקשות חטיבה Q4');
+
+  // 3. With AI consent enabled, LLM triage title transport is invoked and falls back safely on error.
+  const aiSetup = { ...mailSetup, ai: { summaries: true, confirmedAt: { kind: 'instant' as const, iso } } };
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json({
+    choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: '```json\n{"title": "לתעדף משימות חטיבה Q4"}\n```' } }],
+  }));
+  const summaryTransport = hyperHubSummaryTransport(async () => ({ baseUrl: 'https://example.test', defaultModel: 'model', apiKey: '' }), fetcher);
+  const sourceWithAi = new HyperHubMailSource(mailBridge, 'AA', aiSetup, false, () => now, summaryTransport.summarizeTriageTitle);
+  const aiBatch = await sourceWithAi.read({ accountId: 'user', workspaceId: 'workspace', connectionId: 'outlook-mail', generation: 1 }, new AbortController().signal);
+  expect(aiBatch.records[0].title).toBe('לתעדף משימות חטיבה Q4');
+  expect(aiBatch.records[0].reviewSpan?.originalText).toBe(mailBody);
+  const llmBody = JSON.parse(String(fetcher.mock.calls[0][1]?.body));
+  expect(llmBody).not.toHaveProperty('tools');
+
+  const failingTransport = vi.fn(async () => { throw new Error('offline'); });
+  const sourceFallback = new HyperHubMailSource(mailBridge, 'AA', aiSetup, false, () => now, failingTransport);
+  const fallbackBatch = await sourceFallback.read({ accountId: 'user', workspaceId: 'workspace', connectionId: 'outlook-mail', generation: 1 }, new AbortController().signal);
+  expect(failingTransport).toHaveBeenCalledOnce();
+  expect(fallbackBatch.records[0].title).toBe('לתעדף אותם מבחינת החטיבה');
 });

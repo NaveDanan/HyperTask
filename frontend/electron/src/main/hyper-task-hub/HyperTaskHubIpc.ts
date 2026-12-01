@@ -7,6 +7,7 @@ import { HyperTaskHubArgs as args, HyperTaskHubChannel as C, type HyperHubSnapsh
 import { SubscribeObjectSchema } from '@shared/protobuf/hyper-notification/subject_pb';
 import { UserNotification } from '@shared/protobuf/hyper-user/notification_pb';
 import { DatabaseNotification } from '@shared/protobuf/hyper-database2/notification_pb';
+import { FolderNotification } from '@shared/protobuf/hyper-folder/notification_pb';
 import { JiraCredentialFiles } from '../jira-credentials';
 import type { JiraCredentials } from '@shared/api';
 import { hyperBotsReadIdentity } from '../HyperBotsHub';
@@ -74,6 +75,8 @@ export function registerHyperTaskHubIpc(options: { window: HyperWindowSource; di
       settings: { setupComplete: false, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, workdays: [], weights: { slack: 45, importance: 25, unblocking: 20, age: 10 } } };
   }
   function invalidate(keepAcquisition = false) {
+    if (nativeRefresh) { clearTimeout(nativeRefresh); nativeRefresh = undefined; }
+    pendingKanbanUserEdit = false;
     options.calendar?.reset();
     service?.close();
     service = null;
@@ -169,7 +172,7 @@ export function registerHyperTaskHubIpc(options: { window: HyperWindowSource; di
           if (!access || p.connectionId !== 'jira') throw new HyperHubAccessLost();
           return access;
         }, (input, init) => net.fetch(String(input), init))),
-        ...(hyperHubMailConsent(scope) ? [new HyperHubMailSource(options.outlook, store.current.outlookStore, scope)] : []),
+        ...(hyperHubMailConsent(scope) ? [new HyperHubMailSource(options.outlook, store.current.outlookStore, scope, undefined, undefined, options.summary?.summarizeTriageTitle)] : []),
         ...(scope.outlookCalendar ? [new HyperHubOutlookSource(options.outlook, store.current.outlookStore, scope.zone, Date.now, options.calendar)] : []),
         ...(scope.nativeCalendars ?? []).map(v => new HyperHubCalendarSource(options.request, v.databaseId, v.viewId, scope.zone)),
         ...[...new Set(scope.newsletterProjects?.map(p => p.projectId))].map(projectId => new HyperHubNewsletterSource(reader, projectId,
@@ -244,8 +247,13 @@ export function registerHyperTaskHubIpc(options: { window: HyperWindowSource; di
   handle(C.SaveWeights, args.saveWeights, (s, v) => s.saveWeights(v));
   handle(C.PreviewMirror, args.previewMirror, (s, v, _, doc) => s.previewMirror(v, doc));
   handle(C.ApplyMirror, args.applyMirror, (s, v, _, doc) => s.applyMirror(v.token, doc));
-  handle(C.GetSnapshot, args.getSnapshot, s => s.setup.scope?.outlookCalendar
-    ? s.refresh({ scopeGeneration: s.version.scopeGeneration, expectedRevision: s.version.revision }, 'outlook-calendar', false) : s.snapshot());
+  handle(C.GetSnapshot, args.getSnapshot, s => {
+    if (s.setup.scope?.outlookCalendar) {
+      return s.refresh({ scopeGeneration: s.version.scopeGeneration, expectedRevision: s.version.revision }, 'outlook-calendar', false);
+    }
+    if (s.setup.scope && !s.hasSyncedKanban) s.scheduleKanbanSync('hub');
+    return s.snapshot();
+  });
   handle(C.GetSetupOptions, args.getSetupOptions, async s => {
     const result = await s.getSetupOptions();
     if (await current() !== s) throw new HyperHubRejection('scope-changed');
@@ -312,6 +320,7 @@ export function registerHyperTaskHubIpc(options: { window: HyperWindowSource; di
   const timer = setInterval(tick, 5 * 60_000);
   timer.unref();
   let nativeRefresh: NodeJS.Timeout | undefined;
+  let pendingKanbanUserEdit = false;
   return {
     meetingIds(store: string) {
       return service?.meetingIds(store) ?? new Map<string, string>();
@@ -330,9 +339,25 @@ export function registerHyperTaskHubIpc(options: { window: HyperWindowSource; di
       if (subject.source === 'User' && [UserNotification.UserAuthStateChanged, UserNotification.DidOpenWorkspace].includes(subject.ty)) {
         invalidate();
         if (!transitions) void current().catch(() => {});
+      } else if (subject.source === 'Folder' && [FolderNotification.DidUpdateChildViews, FolderNotification.DidUpdateView].includes(subject.ty)) {
+        if (service?.setup.scope && !service.hasSyncedKanban) service.scheduleKanbanSync('hub');
       } else if ((subject.source === 'Database' && ![DatabaseNotification.DidFetchRow, DatabaseNotification.DidUpdateDatabaseSyncUpdate,
-        DatabaseNotification.DidUpdateDatabaseSnapshotState].includes(subject.ty) || subject.source === 'Workspace') && !nativeRefresh && (service?.setup.scope?.nativeViews.length || service?.setup.scope?.nativeCalendars?.length || service?.setup.scope?.nativePages?.length)) {
-        nativeRefresh = setTimeout(() => { nativeRefresh = undefined; void refresh('hypertask').catch(() => {}); }, 250);
+        DatabaseNotification.DidUpdateDatabaseSnapshotState].includes(subject.ty) || subject.source === 'Workspace') && service?.setup.scope) {
+        if (!service.isKanbanSyncWriting()) pendingKanbanUserEdit = true;
+        const hasNativeSources = Boolean(service.setup.scope.nativeViews.length || service.setup.scope.nativeCalendars?.length || service.setup.scope.nativePages?.length);
+        if (!nativeRefresh && (pendingKanbanUserEdit || hasNativeSources)) {
+          nativeRefresh = setTimeout(() => {
+            nativeRefresh = undefined;
+            const userEdit = pendingKanbanUserEdit;
+            pendingKanbanUserEdit = false;
+            void (async () => {
+              if (userEdit) await service?.syncKanban('kanban').catch(() => {});
+              if (service?.setup.scope && (service.setup.scope.nativeViews.length || service.setup.scope.nativeCalendars?.length || service.setup.scope.nativePages?.length)) {
+                await refresh('hypertask').catch(() => {});
+              }
+            })();
+          }, 250);
+        }
       }
     },
     invalidate: () => invalidate(),

@@ -2,7 +2,7 @@ import { create } from '@bufbuild/protobuf';
 import { ViewLayoutPB, ViewPBSchema } from '@shared/protobuf/hyper-folder/view_pb';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
-import { PluginType, viewPlugin } from '../tabs/plugin';
+import { blankPlugin, localToolPlugin, PluginType, trashPlugin, viewPlugin } from '../tabs/plugin';
 
 it('opens a saved Chat page as a retirement notice without accessing Electron IPC', async () => {
   const view = create(ViewPBSchema, { id: 'saved-chat', name: 'Saved Chat', layout: ViewLayoutPB.Chat });
@@ -19,6 +19,39 @@ it('opens a saved Chat page as a retirement notice without accessing Electron IP
     expect(html).toContain('OpenBot Chat has been retired.');
     expect(ipcAccess).not.toHaveBeenCalled();
     expect(pluginBuilders().map(builder => builder.layout)).not.toContain(ViewLayoutPB.Chat);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('hides the redundant HomeTopBar only on Home and Task Hub while preserving their tab labels', async () => {
+  vi.stubGlobal('window', { addEventListener: vi.fn() });
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn() }));
+  try {
+    const { pluginWidgets } = await import('./registry');
+    const home = pluginWidgets(localToolPlugin('home'));
+    const taskHub = pluginWidgets(localToolPlugin('taskhub'));
+    expect(home.hideTopBar).toBe(true);
+    expect(home.viewName).toBe('Home');
+    expect(renderToStaticMarkup(<>{home.tabBarItem(false)}</>)).toContain('Home');
+    expect(taskHub.hideTopBar).toBe(true);
+    expect(taskHub.viewName).toBe('Task Hub');
+    expect(renderToStaticMarkup(<>{taskHub.tabBarItem(false)}</>)).toContain('Task Hub');
+
+    const doc = create(ViewPBSchema, { id: 'doc-1', name: 'Notes', layout: ViewLayoutPB.Document });
+    const board = create(ViewPBSchema, { id: 'board-1', name: 'Kanban', layout: ViewLayoutPB.Board });
+    for (const plugin of [
+      blankPlugin(),
+      trashPlugin(),
+      viewPlugin(doc),
+      viewPlugin(board),
+      localToolPlugin('jira'),
+      localToolPlugin('templates'),
+      localToolPlugin('nod'),
+      localToolPlugin('bots'),
+    ]) {
+      expect(pluginWidgets(plugin).hideTopBar).toBeFalsy();
+    }
   } finally {
     vi.unstubAllGlobals();
   }

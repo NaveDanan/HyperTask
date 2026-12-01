@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { Plus, MoreHorizontal, Copy, PencilLine, Trash2, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -13,7 +13,8 @@ import { showAFTextFieldDialog, showConfirmDeletionDialog } from '@/ui/Dialog';
 import type { PluginContext } from '@/features/plugins/registry';
 import { useHyperDatabase } from './useHyperDatabase';
 import { hyperLayout, hyperCoreLayout } from './HyperDatabaseController';
-import type { HyperDatabaseViewProps, HyperLayout } from './HyperDatabaseTypes';
+import type { HyperCell, HyperDatabaseViewProps, HyperLayout } from './HyperDatabaseTypes';
+import type { HyperEmbeddedHeader } from './views/board/HyperToolbarControls';
 import { HyperGridView } from './views/HyperGridView';
 import { HyperBoardView } from './views/HyperBoardView';
 import { HyperCalendarView } from './views/HyperCalendarView';
@@ -21,13 +22,42 @@ import { HyperGanttView } from './views/HyperGanttView';
 
 const layouts: HyperLayout[] = ['grid', 'board', 'calendar', 'gantt'];
 const labels = { grid: 'Grid', board: 'Hyper-Kanban', calendar: 'Hyper-Event', gantt: 'Gantt' };
+
+export interface HyperDatabaseLayoutProps extends HyperDatabaseViewProps {
+  embeddedHeader?: HyperEmbeddedHeader;
+  extraToolbarSlot?: ReactNode;
+  rowFilter?: (rowId: string, cells: Record<string, HyperCell> | undefined) => boolean;
+  filterFieldIds?: readonly string[];
+  onClearExternalFilters?: () => void;
+}
+
 /** Each executor owns its file and any files in its own adjacent subfolder. */
-export function HyperDatabaseLayout(props: HyperDatabaseViewProps) {
+export function HyperDatabaseLayout({
+  embeddedHeader,
+  extraToolbarSlot,
+  rowFilter,
+  filterFieldIds,
+  onClearExternalFilters,
+  ...props
+}: HyperDatabaseLayoutProps) {
   switch (hyperLayout(props.view)) {
-    case 'board': return <HyperBoardView {...props} />;
-    case 'calendar': return <HyperCalendarView {...props} />;
-    case 'gantt': return <HyperGanttView {...props} />;
-    default: return <HyperGridView {...props} />;
+    case 'board':
+      return (
+        <HyperBoardView
+          {...props}
+          embeddedHeader={embeddedHeader}
+          extraToolbarSlot={extraToolbarSlot}
+          rowFilter={rowFilter}
+          filterFieldIds={filterFieldIds}
+          onClearExternalFilters={onClearExternalFilters}
+        />
+      );
+    case 'calendar':
+      return <HyperCalendarView {...props} embeddedHeader={embeddedHeader} />;
+    case 'gantt':
+      return <HyperGanttView {...props} />;
+    default:
+      return <HyperGridView {...props} />;
   }
 }
 export function HyperDatabasePage({ view, context }: { view: ViewPB; context: PluginContext }) {

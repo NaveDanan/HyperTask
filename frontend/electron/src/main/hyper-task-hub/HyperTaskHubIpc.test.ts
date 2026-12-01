@@ -1,6 +1,15 @@
 import { expect, it, vi } from 'vitest';
-import { create, toBinary } from '@bufbuild/protobuf';
+import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { net, safeStorage, dialog, BrowserWindow } from 'electron';
+import { CellChangesetPBSchema, CellIdPBSchema, CellPBSchema, CreateSelectOptionPayloadPBSchema } from '@shared/protobuf/hyper-database2/cell_entities_pb';
+import { DatabasePBSchema } from '@shared/protobuf/hyper-database2/database_entities_pb';
+import { CreateFieldPayloadPBSchema, FieldPBSchema, FieldType, RepeatedFieldPBSchema, type FieldPB } from '@shared/protobuf/hyper-database2/field_entities_pb';
+import { DatabaseNotification } from '@shared/protobuf/hyper-database2/notification_pb';
+import { CreateRowPayloadPBSchema, RowMetaPBSchema } from '@shared/protobuf/hyper-database2/row_entities_pb';
+import { RepeatedSelectOptionPayloadSchema, SelectOptionCellChangesetPBSchema, SelectOptionCellDataPBSchema, SelectOptionColorPB, SelectOptionPBSchema, SingleSelectTypeOptionPBSchema, type SelectOptionPB } from '@shared/protobuf/hyper-database2/select_option_entities_pb';
+import { DatabaseViewSettingPBSchema } from '@shared/protobuf/hyper-database2/setting_entities_pb';
+import { RepeatedViewPBSchema, ViewLayoutPB, ViewPBSchema } from '@shared/protobuf/hyper-folder/view_pb';
+import { SubscribeObjectSchema } from '@shared/protobuf/hyper-notification/subject_pb';
 import { UserProfilePBSchema } from '@shared/protobuf/hyper-user/user_profile_pb';
 import { WorkspaceLatestPBSchema } from '@shared/protobuf/hyper-folder/workspace_pb';
 import type { HyperHubSnapshot } from '@shared/HyperTaskHub';
@@ -197,7 +206,9 @@ it('keeps mail idle without confirmation and purges excerpts when the verified p
   expect(outlook).not.toHaveBeenCalled();
   const confirmed = { enabled: true, folders: ['inbox'], confirmedAt: { kind: 'instant', iso: new Date().toISOString() } };
   expect(await invoke(C.SetSetupScope, { ...version(await snapshot()), scope: { ...choices, mail: confirmed } })).toMatchObject({ scope: { mail: confirmed } });
-  expect(await invoke(C.Refresh, version(await snapshot()))).toMatchObject({ tasks: [{ title: 'Please review the budget.', state: 'review' }] });
+  expect(await invoke(C.Refresh, version(await snapshot()))).toMatchObject({
+    tasks: [{ title: 'Review the budget', state: 'review', reviewSpan: { excerpt: 'Please review the budget.' } }],
+  });
   outlookAvailable = false;
   outlook.mockClear();
   const offlineChoices = { ...choices, hours: { start: '10:00', end: '17:00' }, mail: confirmed };
@@ -257,4 +268,124 @@ it('binds the live status channels to the originating window and native response
   expect(await invoke(C.ApproveStatus,await preview())).toMatchObject({outcome:'succeeded',write:{state:'succeeded',held:false}});
   expect(dialog.showMessageBox).toHaveBeenCalledWith(window,expect.objectContaining({buttons:['Cancel','Change in Jira'],defaultId:0,cancelId:0,noLink:true}));
   expect(sends).toEqual([['https://jira.invalid/rest/api/2/issue/1/transitions','POST','{"transition":{"id":"finish"}}']]);
+});
+
+it('syncs Task Hub tasks to Home Hyper-Kanban and reflects Kanban moves back via Database notifications even without nativeViews', async ({ onTestFinished }) => {
+  vi.useFakeTimers({ now: new Date('2026-12-01T10:00:00Z') }); onTestFinished(() => { vi.useRealTimers(); });
+  const d = disk(); onTestFinished(d.cleanup); Object.assign(safeStorage, d.encryption);
+  const sender = { mainFrame: {}, send: vi.fn() }, event = { sender, senderFrame: sender.mainFrame };
+  const boardView = create(ViewPBSchema, {
+    id: 'home-board', name: 'Hyper-Kanban', layout: ViewLayoutPB.Board,
+    oneOfExtra: { case: 'extra', value: '{"hyper_general_kanban":true}' },
+  });
+  const statusOptions = [
+    create(SelectOptionPBSchema, { id: 'todo', name: 'To Do', color: SelectOptionColorPB.Purple }),
+    create(SelectOptionPBSchema, { id: 'doing', name: 'Doing', color: SelectOptionColorPB.Orange }),
+  ];
+  const fields: FieldPB[] = [
+    create(FieldPBSchema, { id: 'title', name: 'Name', isPrimary: true, fieldType: FieldType.RichText }),
+    create(FieldPBSchema, {
+      id: 'status', name: 'Status', fieldType: FieldType.SingleSelect,
+      typeOptionData: toBinary(SingleSelectTypeOptionPBSchema, create(SingleSelectTypeOptionPBSchema, { options: statusOptions })),
+    }),
+  ];
+  const rows: { id: string; text: Record<string, string>; select: Record<string, string[]> }[] = [];
+  let nextField = 1, nextOption = 1, nextRow = 1;
+  const getOpts = (f: FieldPB) => f.fieldType === FieldType.SingleSelect ? [...fromBinary(SingleSelectTypeOptionPBSchema, f.typeOptionData).options] : [];
+  const request = vi.fn(async (op: string, payload: Uint8Array) => {
+    const ok = <S extends Parameters<typeof create>[0]>(schema: S, value: Parameters<typeof create<S>>[1]) => ({
+      status: 0, payload: toBinary(schema, create(schema, value)),
+    });
+    switch (op) {
+      case 'GetUserProfile': return ok(UserProfilePBSchema, { id: 9n });
+      case 'GetCurrentWorkspaceSetting': return ok(WorkspaceLatestPBSchema, { workspaceId: 'workspace' });
+      case 'GetAllViews': return ok(RepeatedViewPBSchema, { items: [boardView] });
+      case 'GetView': return ok(ViewPBSchema, boardView);
+      case 'GetDatabase': return ok(DatabasePBSchema, { id: 'home-db', rows: rows.map(r => ({ id: r.id })) });
+      case 'GetFields': return ok(RepeatedFieldPBSchema, { items: fields });
+      case 'GetDatabaseSetting': return ok(DatabaseViewSettingPBSchema, { groupSettings: { items: [{ id: 'g', fieldId: 'status' }] } });
+      case 'GetGroups': return { status: 1, payload: new Uint8Array() };
+      case 'CreateField': {
+        const a = fromBinary(CreateFieldPayloadPBSchema, payload);
+        const f = create(FieldPBSchema, { id: `f${nextField++}`, name: a.oneOfFieldName.value ?? 'F', fieldType: a.fieldType, typeOptionData: a.oneOfTypeOptionData.value ?? new Uint8Array() });
+        fields.push(f);
+        return ok(FieldPBSchema, f);
+      }
+      case 'UpdateFieldSettings': return { status: 0, payload: new Uint8Array() };
+      case 'CreateSelectOption': {
+        const a = fromBinary(CreateSelectOptionPayloadPBSchema, payload);
+        return ok(SelectOptionPBSchema, { id: `o${nextOption++}`, name: a.optionName, color: SelectOptionColorPB.Blue });
+      }
+      case 'InsertOrUpdateSelectOption': {
+        const a = fromBinary(RepeatedSelectOptionPayloadSchema, payload);
+        const f = fields.find(item => item.id === a.fieldId)!;
+        const next = [...getOpts(f), ...a.items];
+        f.typeOptionData = toBinary(SingleSelectTypeOptionPBSchema, create(SingleSelectTypeOptionPBSchema, { options: next }));
+        return { status: 0, payload: new Uint8Array() };
+      }
+      case 'CreateRow': {
+        const a = fromBinary(CreateRowPayloadPBSchema, payload);
+        const row = { id: `r${nextRow++}`, text: {} as Record<string, string>, select: {} as Record<string, string[]> };
+        for (const [k, v] of Object.entries(a.data)) {
+          const f = fields.find(item => item.id === k);
+          if (f?.fieldType === FieldType.SingleSelect) row.select[k] = [v]; else row.text[k] = v;
+        }
+        rows.push(row);
+        return ok(RowMetaPBSchema, { id: row.id });
+      }
+      case 'UpdateCell': {
+        const a = fromBinary(CellChangesetPBSchema, payload);
+        rows.find(r => r.id === a.rowId)!.text[a.fieldId] = a.cellChangeset;
+        return { status: 0, payload: new Uint8Array() };
+      }
+      case 'UpdateSelectOptionCell': {
+        const a = fromBinary(SelectOptionCellChangesetPBSchema, payload);
+        rows.find(r => r.id === a.cellIdentifier!.rowId)!.select[a.cellIdentifier!.fieldId] = a.insertOptionIds;
+        return { status: 0, payload: new Uint8Array() };
+      }
+      case 'GetCell': {
+        const { rowId, fieldId } = fromBinary(CellIdPBSchema, payload);
+        const row = rows.find(r => r.id === rowId)!;
+        const f = fields.find(item => item.id === fieldId)!;
+        if (f.fieldType === FieldType.SingleSelect) {
+          const map = new Map(getOpts(f).map(o => [o.id, o]));
+          const selected = (row.select[fieldId] ?? []).map(id => map.get(id)).filter((o): o is SelectOptionPB => !!o);
+          return ok(CellPBSchema, { data: toBinary(SelectOptionCellDataPBSchema, create(SelectOptionCellDataPBSchema, { selectOptions: selected })) });
+        }
+        return ok(CellPBSchema, { data: new TextEncoder().encode(row.text[fieldId] ?? '') });
+      }
+      default: throw Error('Unexpected ' + op);
+    }
+  });
+  net.fetch = vi.fn(async (url: string) => Response.json(url.endsWith('/myself') ? { key: 'me' } : {
+    total: 1,
+    issues: [{ id: '99', key: 'ENG-99', fields: { summary: 'Ship Home Kanban sync', status: { name: 'Open', statusCategory: { key: 'new' } }, updated: '2026-12-01', assignee: { key: 'me' } } }],
+  }));
+  const hub = registerHyperTaskHubIpc({
+    window: () => ({ webContents: sender }) as never,
+    directory: d.directory,
+    request,
+    prefs: { get: async () => ({ baseUrl: 'https://jira.example', projectKey: 'ENG' }) },
+    credentials: { read: async () => ({ username: '', secret: 'token' }) },
+  });
+  onTestFinished(() => hub.invalidate());
+  const invoke = (c: string, v?: unknown) => handlers.get(c)!(event, v);
+  const snapshot = () => invoke(C.GetSnapshot) as Promise<HyperHubSnapshot>;
+  const version = (s: HyperHubSnapshot) => ({ scopeGeneration: s.scopeGeneration, expectedRevision: s.revision });
+
+  await invoke(C.SetSetupScope, { ...version(await snapshot()), scope: { ...setup, nativeViews: [] } });
+  const loaded = await invoke(C.Refresh, version(await snapshot())) as HyperHubSnapshot;
+  expect(loaded.tasks).toMatchObject([{ title: 'Ship Home Kanban sync', state: 'ready' }]);
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.text.title).toBe('Ship Home Kanban sync');
+  expect(rows[0]!.select.status).toEqual(['todo']);
+
+  // Advance past the 600ms echo-suppression window, move the card on Home Kanban to Doing, and emit DidUpdateCell.
+  await vi.advanceTimersByTimeAsync(1_000);
+  rows[0]!.select.status = ['doing'];
+  hub.notify(toBinary(SubscribeObjectSchema, create(SubscribeObjectSchema, {
+    source: 'Database', ty: DatabaseNotification.DidUpdateCell, id: `${rows[0]!.id}:status`,
+  })));
+  await vi.advanceTimersByTimeAsync(300);
+  expect((await snapshot()).tasks).toMatchObject([{ title: 'Ship Home Kanban sync', state: 'doing' }]);
 });

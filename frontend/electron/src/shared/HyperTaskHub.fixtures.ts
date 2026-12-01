@@ -1,5 +1,6 @@
 import { hyperPlanDay, type HyperHubAvailability } from './HyperDayPlanner';
 import { hyperRankTasks } from './HyperPriorityEngine';
+import { hyperSummarizeTriageTitle } from './HyperTriageSummary';
 import type {
   HyperHubAgendaItem, HyperHubCivilDate, HyperHubConnectionStatus, HyperHubDay, HyperHubDependency, HyperHubInstant, HyperHubPerson,
   HyperHubWriteView, HyperHubRanked, HyperHubRankReason, HyperHubSnapshot, HyperHubSourceRef, HyperHubState, HyperHubTaskView,
@@ -217,19 +218,50 @@ export const HyperHubM2NoAvailabilityFixture = m2Fixture(false);
 
 const mailbox = connection('outlook-mail', 'outlook-mail', 'Outlook mail', 'fresh', clock, 'complete', 'inbox');
 const assignments = [
-  { excerpt: 'Yael, please review ENG-317 tomorrow.', cohort: 'en', message: 'release', start: 0 },
-  { excerpt: 'יעל, נא לאשר את המועד.', cohort: 'he', message: 'release', start: 'Yael, please review ENG-317 tomorrow.\n'.length },
-  { excerpt: 'יעל, נא לשלוח את קובץ ה-QA מחר.', cohort: 'mixed', message: 'qa', start: 0 },
-  { excerpt: 'יעל, נא לאשר את תאריך ההשקה.', cohort: 'he', message: 'schedule', start: 0 },
+  {
+    excerpt: 'Yael, please review ENG-317 tomorrow.',
+    originalText: 'Yael, please review ENG-317 tomorrow.\nיעל, נא לאשר את המועד.',
+    subject: 'Re: Release tasks',
+    sender: 'Amir Levi <amir@example.org>',
+    cohort: 'en', message: 'release', start: 0,
+  },
+  {
+    excerpt: 'יעל, נא לאשר את המועד.',
+    originalText: 'Yael, please review ENG-317 tomorrow.\nיעל, נא לאשר את המועד.',
+    subject: 'Re: Release tasks',
+    sender: 'Amir Levi <amir@example.org>',
+    cohort: 'he', message: 'release', start: 'Yael, please review ENG-317 tomorrow.\n'.length,
+  },
+  {
+    excerpt: 'יעל, נא לשלוח את קובץ ה-QA מחר.',
+    originalText: 'יעל, נא לשלוח את קובץ ה-QA מחר.\nחשוב שנסיים לפני הבדיקה הסופית.',
+    subject: 'QA handoff',
+    sender: 'Noa Tal <noa@example.org>',
+    cohort: 'mixed', message: 'qa', start: 0,
+  },
+  {
+    excerpt: 'יעל, נא לאשר את תאריך ההשקה.',
+    originalText: 'יעל, נא לאשר את תאריך ההשקה.\nכך נוכל לעדכן את כל הצוותים.',
+    subject: 'Launch schedule',
+    sender: 'Dana Cohen <dana@example.org>',
+    cohort: 'he', message: 'schedule', start: 0,
+  },
 ] as const;
-const triage = assignments.map(({ excerpt, cohort, message, start }, i) => {
+const triage = assignments.map(({ excerpt, originalText, subject, sender, cohort, message, start }, i) => {
   const source = ref(20 + i, mailbox, message);
   const due = i === 0 || i === 2 ? civil('2026-11-30') : undefined;
-  return task(20 + i, excerpt, i === 1 ? 'dismissed' : 'review', source, 'Received', {
+  const title = hyperSummarizeTriageTitle({
+    excerpt, originalText, subject, cohort, aliases: ['Yael', 'יעל'], hasResolvedDate: !!due,
+    rule: 'Request addressed to you',
+  });
+  return task(20 + i, title, i === 1 ? 'dismissed' : 'review', source, 'Received', {
     due, createdAt: clock, sourceStatus: { [source.evidenceId]: { rawStatus: 'Received', completion: 'unknown' },
       ...(i === 0 && { [migration.evidenceId]: { rawStatus: 'In Progress', completion: 'open' } }) }, authoritativeCompletion: 'unknown', sources: i === 0 ? [source, { ...migration, role: 'mentions' }] : [source],
-    reviewSpan: { evidenceId: source.evidenceId, excerpt, start, end: start + excerpt.length, rule: 'Request addressed to you',
-      confidence: 0.95, inferredOwner: owner.name, resolvedDate: due, cohort, fingerprint: message + '-' + i },
+    reviewSpan: {
+      evidenceId: source.evidenceId, excerpt, start, end: start + excerpt.length, rule: 'Request addressed to you',
+      confidence: 0.95, inferredOwner: owner.name, resolvedDate: due, cohort, fingerprint: message + '-' + i,
+      originalText, subject, sender, authoredAt: clock, channel: 'inbox',
+    },
   });
 });
 const m3Tasks = [...m2Tasks.map(t => t.id === taskId(2) ? { ...t, createdAt: yesterday } : t), ...triage];

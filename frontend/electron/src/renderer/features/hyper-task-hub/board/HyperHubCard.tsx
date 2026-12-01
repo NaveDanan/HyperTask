@@ -10,7 +10,8 @@ import { Input } from '@/components/ui/input';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import { hyperHubDueLabel, hyperHubEffortLabel, hyperHubInDays, hyperHubNextWorkdayMorning, hyperHubPriorityOf, hyperHubPriorityTier, hyperHubStatusName } from '../HyperTaskHubFormat';
-import { HyperHubSourceBadge } from '../HyperHubSource';
+import { HyperHubSourceBadge, HyperHubSourceIcon, hyperHubSourceNames } from '../HyperHubSource';
+import { HyperTriageOriginPopover } from '../HyperTriageOriginPopover';
 import { HyperWriteBadge } from '../writeback/HyperWriteBadge';
 import { hyperWriteSourceName } from '../writeback/HyperWriteBackDialog';
 import { hyperWritableSources } from '../writeback/useHyperWriteBackFlow';
@@ -102,46 +103,100 @@ export function HyperHubCardSourceItems({ task, actions, write }: { task: HyperH
   </>;
 }
 
-function HyperHubCardMenu({ task, actions, nowMs, zone, workdays, write }: Pick<HyperHubCardProps, 'task' | 'actions' | 'nowMs' | 'zone' | 'workdays' | 'write'>) {
+export interface HyperHubCardMenuProps extends Pick<HyperHubCardProps, 'task' | 'actions' | 'nowMs' | 'zone' | 'workdays' | 'write'> {
+  onEdit?: () => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  triggerClassName?: string;
+}
+
+/** Menu items for a task card dropdown, exported so both Board and Focus triage menus share the same actions. */
+export function HyperHubCardMenuItems({ task, actions, nowMs, zone, workdays, write, onEdit }: Pick<HyperHubCardMenuProps, 'task' | 'actions' | 'nowMs' | 'zone' | 'workdays' | 'write' | 'onEdit'>) {
   const triage = task.state === 'review';
-  const openable = task.sources.filter(source => source.openable);
+  const openable = task.sources.filter(source => source.openable && Boolean(source.handle));
+  const primaryOpenable = openable[0];
+  const extraOpenable = openable.slice(1);
   const move = (state: HyperHubState) => actions.feedback(task, { type: 'set-state', state });
-  return <DropdownMenu>
-    <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon-xs" aria-label={`Actions for ${task.title}`}
-      className="opacity-0 group-hover/hub-card:opacity-100 focus-visible:opacity-100 data-[popup-open]:opacity-100"
-      onPointerDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()} />}>
-      <MoreHorizontal className="size-3.5" />
-    </DropdownMenuTrigger>
-    <DropdownMenuContent align="end" className="w-56">
-      {triage ? <>
-        <DropdownMenuItem onClick={() => actions.feedback(task, { type: 'accept' })}><Check className="size-4" />Accept into Next</DropdownMenuItem>
-        <DropdownMenuItem variant="destructive" onClick={() => actions.feedback(task, { type: 'dismiss' })}><X className="size-4" />Dismiss</DropdownMenuItem>
-      </> : <>
-        {task.pinned
-          ? <DropdownMenuItem onClick={() => actions.feedback(task, { type: 'unpin' })}><PinOff className="size-4" />Unpin</DropdownMenuItem>
-          : <DropdownMenuItem onClick={() => actions.feedback(task, { type: 'pin' })}><Pin className="size-4" />Pin to top</DropdownMenuItem>}
-        <DropdownMenuItem onClick={() => actions.feedback(task, { type: 'snooze', until: { kind: 'instant', iso: hyperHubNextWorkdayMorning(nowMs, workdays, zone) } })}><Clock className="size-4" />Snooze until next workday</DropdownMenuItem>
-        <DropdownMenuItem onClick={() => actions.feedback(task, { type: 'snooze', until: { kind: 'instant', iso: hyperHubInDays(nowMs, 7, zone) } })}><Clock className="size-4" />Snooze for a week</DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Move to</DropdownMenuLabel>
-          {(['ready', 'doing', 'waiting', 'done'] as const).filter(state => state !== task.state).map(state =>
-            <DropdownMenuItem key={state} onClick={() => move(state)}>{state === 'done' ? 'Done for me' : hyperHubStateLabels[state]}</DropdownMenuItem>)}
-        </DropdownMenuGroup>
-      </>}
+
+  return <>
+    {triage ? <>
+      <DropdownMenuItem onClick={() => actions.feedback(task, { type: 'accept' })}><Check className="size-4" />Accept into Next</DropdownMenuItem>
+      {onEdit && <DropdownMenuItem onClick={onEdit}><PencilLine className="size-4" />Edit title</DropdownMenuItem>}
+      <DropdownMenuItem variant="destructive" onClick={() => actions.feedback(task, { type: 'dismiss' })}><X className="size-4" />Dismiss</DropdownMenuItem>
+      <DropdownMenuSeparator />
+      {primaryOpenable ? (
+        <DropdownMenuItem data-hyper-go-to-source onClick={() => actions.openSource(primaryOpenable)}>
+          <HyperHubSourceIcon kind={primaryOpenable.kind} className="size-4" />
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate">Go to source</span>
+            <span className="truncate text-2xs text-muted-foreground">
+              {hyperHubSourceNames[primaryOpenable.kind]} · <bdi dir="auto">{primaryOpenable.label}</bdi>
+            </span>
+          </span>
+          <SquareArrowOutUpRight aria-hidden="true" className="ms-auto size-3.5 shrink-0 text-muted-foreground" />
+        </DropdownMenuItem>
+      ) : (
+        <DropdownMenuItem disabled data-hyper-go-to-source>
+          <SquareArrowOutUpRight className="size-4" />
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate">Go to source</span>
+            <span className="truncate text-2xs text-muted-foreground">Source link unavailable</span>
+          </span>
+        </DropdownMenuItem>
+      )}
+      {extraOpenable.map(source => (
+        <DropdownMenuItem key={source.evidenceId} onClick={() => actions.openSource(source)}>
+          <HyperHubSourceIcon kind={source.kind} className="size-4" />
+          <span className="truncate">Open {hyperHubSourceNames[source.kind]}: <bdi dir="auto">{source.label}</bdi></span>
+          <SquareArrowOutUpRight aria-hidden="true" className="ms-auto size-3.5 shrink-0 text-muted-foreground" />
+        </DropdownMenuItem>
+      ))}
+    </> : <>
+      {task.pinned
+        ? <DropdownMenuItem onClick={() => actions.feedback(task, { type: 'unpin' })}><PinOff className="size-4" />Unpin</DropdownMenuItem>
+        : <DropdownMenuItem onClick={() => actions.feedback(task, { type: 'pin' })}><Pin className="size-4" />Pin to top</DropdownMenuItem>}
+      <DropdownMenuItem onClick={() => actions.feedback(task, { type: 'snooze', until: { kind: 'instant', iso: hyperHubNextWorkdayMorning(nowMs, workdays, zone) } })}><Clock className="size-4" />Snooze until next workday</DropdownMenuItem>
+      <DropdownMenuItem onClick={() => actions.feedback(task, { type: 'snooze', until: { kind: 'instant', iso: hyperHubInDays(nowMs, 7, zone) } })}><Clock className="size-4" />Snooze for a week</DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuGroup>
+        <DropdownMenuLabel>Move to</DropdownMenuLabel>
+        {(['ready', 'doing', 'waiting', 'done'] as const).filter(state => state !== task.state).map(state =>
+          <DropdownMenuItem key={state} onClick={() => move(state)}>{state === 'done' ? 'Done for me' : hyperHubStateLabels[state]}</DropdownMenuItem>)}
+      </DropdownMenuGroup>
       {openable.length > 0 && <>
         <DropdownMenuSeparator />
         {openable.map(source => <DropdownMenuItem key={source.evidenceId} onClick={() => actions.openSource(source)}>
-          <SquareArrowOutUpRight className="size-4" /><span className="truncate">Open <bdi>{source.label}</bdi></span>
+          <HyperHubSourceIcon kind={source.kind} className="size-4" />
+          <span className="truncate">Open <bdi dir="auto">{source.label}</bdi></span>
+          <SquareArrowOutUpRight aria-hidden="true" className="ms-auto size-3.5 shrink-0 text-muted-foreground" />
         </DropdownMenuItem>)}
       </>}
-      {!triage && <HyperHubCardSourceItems task={task} actions={actions} write={write} />}
-      {!!task.mergeEntryIds?.length && <>
-        <DropdownMenuSeparator />
-        {task.mergeEntryIds.map((mergeEntryId, index) => <DropdownMenuItem key={mergeEntryId} onClick={() => actions.feedback(task, { type: 'split', mergeEntryId })}>
-          <Split className="size-4" />{task.mergeEntryIds!.length > 1 ? `Undo merge ${index + 1}` : 'Split merged task'}
-        </DropdownMenuItem>)}
-      </>}
+      <HyperHubCardSourceItems task={task} actions={actions} write={write} />
+    </>}
+    {!!task.mergeEntryIds?.length && <>
+      <DropdownMenuSeparator />
+      {task.mergeEntryIds.map((mergeEntryId, index) => <DropdownMenuItem key={mergeEntryId} onClick={() => actions.feedback(task, { type: 'split', mergeEntryId })}>
+        <Split className="size-4" />{task.mergeEntryIds!.length > 1 ? `Undo merge ${index + 1}` : 'Split merged task'}
+      </DropdownMenuItem>)}
+    </>}
+  </>;
+}
+
+export function HyperHubCardMenu({ task, actions, nowMs, zone, workdays, write, onEdit, open, onOpenChange, triggerClassName }: HyperHubCardMenuProps) {
+  const triage = task.state === 'review';
+  return <DropdownMenu open={open} onOpenChange={onOpenChange}>
+    <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon-xs" aria-label={`Actions for ${task.title}`}
+      className={cn(
+        triage
+          ? 'opacity-70 transition-opacity hover:opacity-100 group-hover/hub-card:opacity-100 focus-visible:opacity-100 data-[popup-open]:opacity-100'
+          : 'opacity-0 group-hover/hub-card:opacity-100 focus-visible:opacity-100 data-[popup-open]:opacity-100',
+        triggerClassName,
+      )}
+      onPointerDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()} />}>
+      <MoreHorizontal className="size-3.5" />
+    </DropdownMenuTrigger>
+    <DropdownMenuContent align="end" className="w-60">
+      <HyperHubCardMenuItems task={task} actions={actions} nowMs={nowMs} zone={zone} workdays={workdays} write={write} onEdit={onEdit} />
     </DropdownMenuContent>
   </DropdownMenu>;
 }
@@ -149,6 +204,7 @@ function HyperHubCardMenu({ task, actions, nowMs, zone, workdays, write }: Pick<
 export function HyperHubCard({ task, ranked, rank, nowMs, zone, workdays, actions, why, suggestion, preview, inCycle, write, differs, overlay = false, dragging = false, disabled }: HyperHubCardProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(task.title);
+  const [menuOpen, setMenuOpen] = useState(false);
   const primary = task.sources[0];
   const due = task.due && hyperHubDueLabel(task.due, nowMs, zone);
   const effort = hyperHubEffortLabel(task);
@@ -172,7 +228,9 @@ export function HyperHubCard({ task, ranked, rank, nowMs, zone, workdays, action
       {task.pinned && <Pin aria-label="Pinned" className="size-3 shrink-0 text-muted-foreground" />}
       <span className="ml-auto flex shrink-0 items-center gap-1">
         {why}
-        {!overlay && <HyperHubCardMenu task={task} actions={actions} nowMs={nowMs} zone={zone} workdays={workdays} write={write} />}
+        {!overlay && <HyperHubCardMenu task={task} actions={actions} nowMs={nowMs} zone={zone} workdays={workdays} write={write}
+          onEdit={triage ? () => { setDraft(task.title); setEditing(true); } : undefined}
+          onOpenChange={setMenuOpen} />}
       </span>
     </div>
     {editing && !overlay
@@ -248,10 +306,13 @@ export function HyperHubCard({ task, ranked, rank, nowMs, zone, workdays, action
     else if (key === 'p' && !triage) run(() => actions.feedback(task, { type: task.pinned ? 'unpin' : 'pin' }));
     else if (key === 'x' && !triage && task.state !== 'done') run(() => actions.feedback(task, { type: 'set-state', state: 'done' }));
   };
+  const handle = <KanbanItemHandle role="button" tabIndex={0} aria-roledescription="draggable card" aria-label={task.title}
+    aria-keyshortcuts={triage ? 'A D E O' : 'O P S X'} className={className} onKeyDownCapture={onKeyDown}>
+    {content}
+  </KanbanItemHandle>;
   return <KanbanItem value={task.id} disabled={disabled} role="presentation" tabIndex={-1} className={cn('shrink-0', dragging && 'opacity-100!')}>
-    <KanbanItemHandle role="button" tabIndex={0} aria-roledescription="draggable card" aria-label={task.title}
-      aria-keyshortcuts={triage ? 'A D E O' : 'O P S X'} className={className} onKeyDownCapture={onKeyDown}>
-      {content}
-    </KanbanItemHandle>
+    {triage
+      ? <HyperTriageOriginPopover task={task} nowMs={nowMs} zone={zone} onOpenSource={actions.openSource} disabled={dragging || editing || menuOpen}>{handle}</HyperTriageOriginPopover>
+      : handle}
   </KanbanItem>;
 }

@@ -42,25 +42,40 @@ function hyperHubStatusDetail(source: HyperHubConnectionStatus): string {
   }
 }
 
-export function HyperSourceStatusBar({ sources, nowMs, onSetup }: { sources: HyperHubConnectionStatus[]; nowMs: number; onSetup?: () => void }) {
+export function HyperSourceStatusBar({ sources, nowMs, onSetup, compact = false, className }: {
+  sources: HyperHubConnectionStatus[];
+  nowMs: number;
+  onSetup?: () => void;
+  compact?: boolean;
+  className?: string;
+}) {
   if (!sources.length) return null;
-  return <div role="list" aria-label="Sources" className="flex min-w-0 flex-wrap items-center gap-1">
+  return <div role="list" aria-label="Sources" className={cn('flex min-w-0 flex-wrap items-center gap-1', className)}>
     {sources.map(source => {
       const settingsPage = hyperHubSettingsPage(source.kind);
       const actionable = source.status === 'error' || source.status === 'unconfigured';
       const open = actionable ? () => settingsPage ? openSettings.emit(settingsPage) : onSetup?.() : undefined;
-      const label = `${source.label}: ${hyperHubStatusText(source, nowMs)}`;
-      return <div role="listitem" key={source.connectionId}>
+      const statusText = hyperHubStatusText(source, nowMs);
+      const label = `${source.label}: ${statusText}`;
+      const isFresh = source.status === 'fresh';
+      return <div role="listitem" key={source.connectionId} className="min-w-0">
         <Tooltip>
           <TooltipTrigger render={<Button type="button" variant="ghost" size="sm" aria-label={label} onClick={open}
-            className={cn('h-7 max-w-96 gap-1.5 bg-muted/60 px-2 text-xs font-normal text-muted-foreground', !open && 'cursor-default hover:bg-muted/60')} />}>
-            {source.status === 'syncing' ? <Spinner className="size-3" /> : <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', hyperHubStatusDot[source.status])} />}
-            <HyperHubSourceIcon kind={source.kind} />
-            <bdi className="truncate">{source.label}</bdi>
-            <span className="shrink-0 tabular-nums text-muted-foreground/80">{hyperHubStatusText(source, nowMs)}</span>
+            className={cn(
+              'h-7 bg-muted/60 font-normal text-muted-foreground',
+              compact ? cn(isFresh ? 'max-w-48' : 'max-w-56', 'gap-1 px-1.5 text-[11px]') : 'max-w-96 gap-1.5 px-2 text-xs',
+              !open && 'cursor-default hover:bg-muted/60',
+            )} />}>
+            {source.status === 'syncing' ? <Spinner className="size-3" /> : <span aria-hidden="true" className={cn(compact ? 'size-1.5' : 'size-2', 'shrink-0 rounded-full', hyperHubStatusDot[source.status])} />}
+            <HyperHubSourceIcon kind={source.kind} className={compact ? 'size-3' : undefined} />
+            <bdi className={cn('truncate', compact && 'max-w-28 @max-5xl:sr-only')}>{source.label}</bdi>
+            <span className={cn('shrink-0 tabular-nums text-muted-foreground/80', compact && (isFresh ? '@max-7xl:sr-only' : '@max-5xl:sr-only'))}>{statusText}</span>
             {actionable && <Settings aria-hidden="true" className="size-3 shrink-0" />}
           </TooltipTrigger>
-          <TooltipContent className="max-w-72">{hyperHubStatusDetail(source)}{actionable ? ' Click to open settings.' : ''}</TooltipContent>
+          <TooltipContent className="max-w-72 flex-col items-start gap-0.5">
+            <span className="font-medium"><bdi>{source.label}</bdi> · {statusText}</span>
+            <span className="opacity-85">{hyperHubStatusDetail(source)}{actionable ? ' Click to open settings.' : ''}</span>
+          </TooltipContent>
         </Tooltip>
       </div>;
     })}

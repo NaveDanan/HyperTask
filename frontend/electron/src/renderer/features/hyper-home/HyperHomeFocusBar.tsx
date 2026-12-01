@@ -4,13 +4,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight, ChevronDown, ChevronUp, Circle, CircleCheck, CircleDot, Crosshair, Inbox, Play } from 'lucide-react';
 import { toast } from 'sonner';
+import type { HyperHubSnapshot, HyperHubSourceRef } from '@shared/HyperTaskHub';
 import { Button } from '@/components/ui/button';
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { localToolPlugin } from '@/features/tabs/plugin';
 import { tabsActions } from '@/features/tabs/tabs-store';
 import { useHyperHubBriefRequest } from '@/features/hyper-task-hub/brief/useHyperHubBriefRequest';
+import { HyperHubSourceIcon } from '@/features/hyper-task-hub/HyperHubSource';
 import { hyperHubRelative } from '@/features/hyper-task-hub/HyperTaskHubFormat';
 import { hyperOpenTaskHub } from '@/features/hyper-task-hub/HyperTaskHubNavigation';
+import { HyperTriageOriginPopover } from '@/features/hyper-task-hub/HyperTriageOriginPopover';
 import { hyperSelectMeetings, hyperSelectToday } from '@/features/hyper-task-hub/state/HyperTaskHubSelectors';
 import { useHyperTaskHub } from '@/features/hyper-task-hub/state/useHyperTaskHub';
 import { cn } from '@/lib/utils';
@@ -19,10 +23,11 @@ import { KeyValueStorage } from '@/startup/kv';
 const hyperHomeFocusBarKey = 'hyperHomeFocusBar';
 const openTaskHub = () => tabsActions.openPlugin(localToolPlugin('taskhub'));
 
-export function HyperHomeFocusBar() {
-  const snapshot = useHyperTaskHub(s => s.snapshot);
+export function HyperHomeFocusBar({ snapshot: snapshotOverride }: { snapshot?: HyperHubSnapshot | null } = {}) {
+  const storeSnapshot = useHyperTaskHub(s => s.snapshot);
+  const snapshot = snapshotOverride !== undefined ? snapshotOverride : storeSnapshot;
   const [collapsed, setCollapsed] = useState(() => KeyValueStorage.get(hyperHomeFocusBarKey) === 'collapsed');
-  useEffect(() => { if (!useHyperTaskHub.getState().snapshot) void useHyperTaskHub.getState().load(); }, []);
+  useEffect(() => { if (snapshotOverride === undefined && !useHyperTaskHub.getState().snapshot) void useHyperTaskHub.getState().load(); }, [snapshotOverride]);
   const today = useMemo(() => snapshot ? hyperSelectToday(snapshot) : null, [snapshot]);
   const toggle = () => {
     const next = !collapsed;
@@ -30,10 +35,12 @@ export function HyperHomeFocusBar() {
     void KeyValueStorage.set(hyperHomeFocusBarKey, next ? 'collapsed' : 'open').catch(() => {});
   };
   const recommendation = today?.recommendation;
-  const zone = snapshot?.settings.zone;
-  const start = recommendation && zone ? new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', timeZone: zone }).format(Date.parse(recommendation.start.iso)) : null;
+  const zone = snapshot?.settings.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const nowMs = useMemo(() => snapshot ? Date.parse(snapshot.asOf.iso) || Date.now() : Date.now(), [snapshot]);
+  const start = recommendation ? new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', timeZone: zone }).format(Date.parse(recommendation.start.iso)) : null;
   const ready = !!snapshot?.settings.setupComplete;
-  const triageCount = snapshot?.tasks.filter(task => task.state === 'review').length ?? 0;
+  const triageTasks = useMemo(() => snapshot?.tasks.filter(task => task.state === 'review') ?? [], [snapshot]);
+  const triageCount = triageTasks.length;
   // The next verified meeting that has not started yet (spec D9.4, M4).
   const nextMeeting = useMemo(() => {
     if (!snapshot) return null;
@@ -42,11 +49,25 @@ export function HyperHomeFocusBar() {
       .find(item => Date.parse(item.agendaItem.interval.start.iso) > now) ?? null;
   }, [snapshot]);
   const openBrief = (meetingId: string) => { useHyperHubBriefRequest.getState().open(meetingId); openTaskHub(); };
+  const openSource = async (source: HyperHubSourceRef) => {
+    if (!source.openable || !source.handle) {
+      toast.error('No openable source link is available for this task.');
+      return;
+    }
+    const result = await useHyperTaskHub.getState().openSource(source.handle);
+    if (!result.ok) toast.error('That source is no longer available.');
+  };
   const startTask = async () => {
     if (!snapshot || !recommendation) return;
     const result = await useHyperTaskHub.getState().sendFeedback({ type: 'set-state', state: 'doing', targetId: recommendation.task.id, scopeGeneration: snapshot.scopeGeneration, expectedRevision: snapshot.revision });
     if (result.ok) toast('Started'); else toast.error('Could not start the task. Open Task Hub and try again.');
   };
+
+  const doFirstTitleButton = recommendation && (
+    <button type="button" dir="auto" className="min-w-0 truncate font-medium hover:underline underline-offset-2" onClick={() => hyperOpenTaskHub('focus')} title={recommendation.task.title}>
+      {recommendation.task.title}
+    </button>
+  );
 
   return <div data-hyper-home-focus-bar className={cn('flex shrink-0 items-center gap-2 border-b px-4 text-sm', collapsed ? 'h-8' : 'h-11')}>
     <Crosshair aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
@@ -54,7 +75,20 @@ export function HyperHomeFocusBar() {
       : !ready ? <span className="min-w-0 truncate text-muted-foreground">Set up <button type="button" className="font-medium text-foreground underline-offset-2 hover:underline" onClick={openTaskHub}>Task Hub</button> to see what to do first.</span>
       : recommendation ? <>
         <span className="shrink-0 text-xs font-medium text-muted-foreground">Do first</span>
-        <button type="button" dir="auto" className="min-w-0 truncate font-medium hover:underline underline-offset-2" onClick={() => hyperOpenTaskHub('focus')} title={recommendation.task.title}>{recommendation.task.title}</button>
+        {recommendation.task.reviewSpan ? (
+          <HyperTriageOriginPopover
+            task={recommendation.task}
+            nowMs={nowMs}
+            zone={zone}
+            side="bottom"
+            align="start"
+            inline
+            triggerClassName="flex min-w-0 items-center"
+            onOpenSource={source => void openSource(source)}
+          >
+            {doFirstTitleButton}
+          </HyperTriageOriginPopover>
+        ) : doFirstTitleButton}
         <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{recommendation.kind === 'start-now' ? 'now' : `from ${start}`}</span>
         {recommendation.task.state !== 'doing' && <Button size="xs" variant="outline" onClick={() => void startTask()}><Play className="size-3.5" />Start</Button>}
       </>
@@ -66,7 +100,38 @@ export function HyperHomeFocusBar() {
         <bdi dir="auto" className="min-w-0 truncate">{nextMeeting.agendaItem.title ?? 'Meeting'}</bdi>
         <span className="shrink-0 tabular-nums">{hyperHubRelative(nextMeeting.agendaItem.interval.start.iso, Date.now())}</span>
       </Button>}
-      {!collapsed && triageCount > 0 && <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => hyperOpenTaskHub('board')}><Inbox className="size-3.5" />{triageCount} to triage</Button>}
+      {!collapsed && triageCount > 0 && (
+        <HoverCard>
+          <HoverCardTrigger delay={250} closeDelay={250} render={<Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => hyperOpenTaskHub('board')} />}>
+            <Inbox className="size-3.5" />{triageCount} to triage
+          </HoverCardTrigger>
+          <HoverCardContent side="bottom" align="end" sideOffset={6} className="w-80 max-w-[calc(100vw-2rem)] p-0 shadow-lg">
+            <div className="border-b px-3 py-2">
+              <p className="text-xs font-semibold">Pending triage ({triageCount})</p>
+            </div>
+            <ul className="max-h-64 divide-y overflow-y-auto">
+              {triageTasks.slice(0, 5).map(item => {
+                const origin = item.reviewSpan?.originalText?.trim() || item.reviewSpan?.excerpt?.trim();
+                const primary = item.sources[0];
+                return (
+                  <li key={item.id} className="px-3 py-2 text-start">
+                    <div className="flex items-center gap-1.5">
+                      {primary && <HyperHubSourceIcon kind={primary.kind} className="size-3 text-muted-foreground" />}
+                      <p dir="auto" className="min-w-0 flex-1 truncate text-xs font-medium">{item.title}</p>
+                    </div>
+                    {origin && (
+                      <p dir="auto" className="mt-1 line-clamp-2 text-2xs text-muted-foreground">{origin}</p>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="border-t px-3 py-1.5 text-end">
+              <Button type="button" size="xs" variant="ghost" onClick={() => hyperOpenTaskHub('board')}>Open Triage</Button>
+            </div>
+          </HoverCardContent>
+        </HoverCard>
+      )}
       {!collapsed && <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={openTaskHub}>Task Hub<ArrowUpRight className="size-3.5" /></Button>}
       <Tooltip>
         <TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label={collapsed ? 'Expand the focus bar' : 'Collapse the focus bar'} aria-expanded={!collapsed} onClick={toggle} />}>

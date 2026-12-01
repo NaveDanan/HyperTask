@@ -53,7 +53,7 @@ interface HyperHubBoardProps {
 }
 
 const hyperHubColumnHints: Partial<Record<HyperHubBoardColumnId, string>> = {
-  review: 'Suggested tasks. Accept or dismiss them.',
+  review: 'Suggested tasks. Hover to preview original text, accept or dismiss.',
   done: 'Completed today.',
 };
 

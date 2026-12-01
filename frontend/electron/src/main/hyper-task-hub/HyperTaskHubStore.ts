@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { HyperHubAgendaItem, HyperHubInterval, HyperHubConnectionStatus, HyperHubInstant, HyperHubObservation, HyperHubPerson, HyperHubSetupScope, HyperHubState } from '@shared/HyperTaskHub';
+import { hyperSummarizeTriageTitle } from '@shared/HyperTriageSummary';
 
 export const hyperHubHash = (...parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 export const hyperHubEmailIdentity = (email: string) => /^[^@\s]+@[^@\s]+$/.test(email) ? hyperHubHash('smtp', email.toLowerCase()) : undefined;
@@ -132,6 +133,7 @@ class HyperHubEncryptedPartition {
       this.assertSecure();
       this.state = JSON.parse(encryption.decryptString(encrypted));
       if (this.state.format !== 1) throw new Error('Unsupported Task Hub storage version.');
+      hyperNormalizeCachedTriageRecords(this.state);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       this.state = hyperHubEmptyState();
@@ -247,9 +249,61 @@ export class HyperTaskHubStore extends HyperHubEncryptedPartition {
   }
 }
 
+/**
+ * Ensure any triage record preserves its original raw text/metadata on `reviewSpan`
+ * and carries a concise actionable title instead of raw email/chat prose.
+ * Never mutates user-edited `ledger.decisions[id].titleOverride`.
+ */
+export function hyperNormalizeTriageRecord(record: HyperHubRecord, aliases?: readonly string[]): HyperHubRecord {
+  const span = record.reviewSpan;
+  if (!span) return record;
+  const sender = span.sender ?? record.people?.find(person => person.role === 'requester' || person.role === 'reporter')?.name;
+  const subject = span.subject ?? (record.label && record.label !== 'Outlook mail' ? record.label : undefined);
+  const originalText = span.originalText ?? (record.briefExcerpt?.trim() || span.excerpt);
+  const authoredAt = span.authoredAt ?? record.createdAt;
+  const channel = span.channel ?? record.mailFolder;
+  const nextSpan = {
+    ...span,
+    ...(originalText && { originalText }),
+    ...(subject && { subject }),
+    ...(sender && { sender }),
+    ...(authoredAt && { authoredAt }),
+    ...(channel && { channel }),
+  };
+  const needsSummary = !record.title?.trim() || record.title.trim() === span.excerpt.trim();
+  const title = needsSummary
+    ? hyperSummarizeTriageTitle({
+        excerpt: span.excerpt,
+        originalText,
+        subject,
+        rule: span.rule,
+        aliases,
+        cohort: span.cohort,
+        hasResolvedDate: !!span.resolvedDate || !!record.due,
+      })
+    : record.title;
+  if (title === record.title &&
+      nextSpan.originalText === span.originalText &&
+      nextSpan.subject === span.subject &&
+      nextSpan.sender === span.sender &&
+      nextSpan.authoredAt === span.authoredAt &&
+      nextSpan.channel === span.channel) {
+    return record;
+  }
+  return { ...record, title, reviewSpan: nextSpan };
+}
+
+function hyperNormalizeCachedTriageRecords(state: HyperHubDiskState) {
+  const aliases = state.setup?.aliases;
+  for (const inventory of Object.values(state.cache)) {
+    inventory.records = inventory.records.map(record => hyperNormalizeTriageRecord(record, aliases));
+  }
+}
+
 /** Rebuild the view-to-action index from live origins before considering any mirror. */
 export const hyperHubOriginKey = (r: HyperHubRecord) => hyperHubHash('hub-origin', r.scope.accountId, r.scope.workspaceId, r.scope.connectionId, r.id);
 export function hyperHubIndex(draft: HyperHubDiskState) {
+  hyperNormalizeCachedTriageRecords(draft);
   const { decisions, actionIds } = draft.ledger;
   const aliases = new Map<string, string>();
   const records = Object.values(draft.cache).flatMap(batch => batch.records);

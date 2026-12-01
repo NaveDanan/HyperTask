@@ -38,6 +38,8 @@ export interface PluginWidgets {
   tabBarItem: (shortForm: boolean) => ReactNode;
   leftBarItem: ReactNode;
   rightBarItem: ReactNode | null;
+  /** Hide the default HomeTopBar when the page renders its own top chrome. */
+  hideTopBar?: boolean;
   contentPadding: CSSProperties['padding'];
   buildWidget: (context: PluginContext) => ReactNode;
 }
@@ -151,6 +153,7 @@ export function pluginWidgets(plugin: Plugin): PluginWidgets {
         tabBarItem: (shortForm) => <span className="flex min-w-0 items-center gap-1.5 text-xs">{plugin.toolId === 'home' ? <House className="size-4 text-muted-foreground" /> : plugin.toolId === 'jira' ? <SquareCheckBig className="size-4 text-muted-foreground" /> : plugin.toolId === 'nod' ? <Bot className="size-4 text-muted-foreground" /> : plugin.toolId === 'bots' ? <BotMessageSquare className="size-4 text-muted-foreground" /> : plugin.toolId === 'taskhub' ? <ListTodo className="size-4 text-muted-foreground" /> : <LayoutTemplate className="size-4 text-muted-foreground" />}{!shortForm && <span className="truncate">{plugin.title}</span>}</span>,
         leftBarItem: <MediumLabel text={plugin.title} />,
         rightBarItem: null,
+        hideTopBar: plugin.toolId === 'home' || plugin.toolId === 'taskhub',
         contentPadding: 0,
         buildWidget: (context) => plugin.toolId === 'home' ? <HyperHomePage /> : plugin.toolId === 'templates' ? <TemplateStorePage userProfile={context.userProfile} /> : plugin.toolId === 'jira' ? <JiraDashboardPage userProfile={context.userProfile} /> : plugin.toolId === 'nod' ? <HyperNodPage /> : plugin.toolId === 'bots' ? <HyperBotsPage userProfile={context.userProfile} /> : plugin.toolId === 'taskhub' ? <HyperTaskHubPage userProfile={context.userProfile} /> : <LocalToolPlaceholder title={plugin.title} />,
       };

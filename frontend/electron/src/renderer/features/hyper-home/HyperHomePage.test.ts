@@ -1,15 +1,21 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-// HyperHomePage imports DOM-only UI and feature modules; the split math needs none of them, so stub the imports for this Node test.
-vi.mock('@/components/ui/button', () => ({}));
-vi.mock('@/components/ui/empty', () => ({}));
-vi.mock('@/components/ui/skeleton', () => ({}));
-vi.mock('@/features/sidebar/stores/space-store', () => ({}));
-vi.mock('@/features/tabs/tabs-store', () => ({}));
-vi.mock('@/features/hyper-outlook/HyperGeneralCalendar', () => ({}));
-vi.mock('@/features/hyper-database/HyperDatabasePage', () => ({}));
-vi.mock('@/features/hyper-database/useHyperDatabase', () => ({}));
-vi.mock('./HyperGeneralKanban', () => ({}));
-import { clampHyperHomeSplit, hyperHomeSplitDefault, hyperHomeTopBasis, readHyperHomeSplit } from './HyperHomePage';
+// HyperHomePage imports DOM-only UI and feature modules; stub them for this Node test.
+vi.mock('@/components/ui/button', () => ({ Button: () => null }));
+vi.mock('@/components/ui/empty', () => ({ Empty: () => null, EmptyContent: () => null, EmptyDescription: () => null, EmptyHeader: () => null, EmptyMedia: () => null, EmptyTitle: () => null }));
+vi.mock('@/components/ui/skeleton', () => ({ Skeleton: () => null }));
+vi.mock('@/features/sidebar/stores/space-store', () => ({ sidebarSpace: { store: { getState: () => ({ isInitialized: false }), subscribe: () => () => {} }, actions: { workspaceId: '' } } }));
+vi.mock('@/features/tabs/tabs-store', () => ({ tabsActions: { openViewInNewTab: vi.fn() } }));
+vi.mock('@/features/hyper-outlook/HyperGeneralCalendar', () => ({ ensureHyperGeneralCalendar: vi.fn() }));
+vi.mock('@/features/hyper-database/HyperDatabasePage', () => ({ HyperDatabaseLayout: () => null }));
+vi.mock('@/features/hyper-database/useHyperDatabase', () => ({ useHyperDatabase: vi.fn() }));
+vi.mock('@/startup/kv', () => ({ KeyValueStorage: { get: () => null, set: () => Promise.resolve() } }));
+vi.mock('./HyperGeneralKanban', () => ({ ensureHyperGeneralKanban: vi.fn() }));
+vi.mock('./HyperHomeFocusBar', () => ({ HyperHomeFocusBar: () => createElement('div', { 'data-focus-bar': 'true' }) }));
+vi.mock('./HyperHomeProjectFilter', () => ({ HyperHomeProjectFilter: () => null }));
+vi.mock('./useHyperHomeKanbanSync', () => ({ useHyperHomeKanbanSync: vi.fn() }));
+import { clampHyperHomeSplit, HyperHomePage, hyperHomeSplitDefault, hyperHomeTopBasis, readHyperHomeSplit } from './HyperHomePage';
 
 // Each section keeps 120px; the handle centre sits at the split, so the edge is (120 + 4) / height.
 describe('clampHyperHomeSplit', () => {
@@ -39,5 +45,15 @@ describe('readHyperHomeSplit', () => {
 describe('hyperHomeTopBasis', () => {
   it('centres the 8px handle on the split and clamps both sections to 120px', () => {
     expect(hyperHomeTopBasis(0.5)).toBe('clamp(120px, calc(50% - 4px), calc(100% - 128px))');
+  });
+});
+
+describe('HyperHomePage layout', () => {
+  it('removes separate section <header> rows and titles sections Hyper-Kanban and Hyper-Calendar', () => {
+    const html = renderToStaticMarkup(createElement(HyperHomePage));
+    expect(html).not.toContain('<header');
+    expect(html).toContain('aria-label="Hyper-Kanban"');
+    expect(html).toContain('aria-label="Hyper-Calendar"');
+    expect(html).toContain('aria-label="Resize Hyper-Kanban and Hyper-Calendar"');
   });
 });

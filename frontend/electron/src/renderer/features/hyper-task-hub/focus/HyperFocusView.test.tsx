@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { HyperHubSnapshot } from '@shared/HyperTaskHub';
-import { HyperHubM2Fixture, HyperHubM2NoAvailabilityFixture } from '@shared/HyperTaskHub.fixtures';
+import { HyperHubM2Fixture, HyperHubM2NoAvailabilityFixture, HyperHubM3Fixture } from '@shared/HyperTaskHub.fixtures';
 import { HyperTaskHubView } from '../HyperTaskHubView';
 import { hyperFocusToday } from './hyperFocusToday';
 
@@ -40,5 +40,18 @@ describe('Focus', () => {
   it('formats the recommendation in Hebrew', () => {
     const today = hyperFocusToday(HyperHubM2Fixture, undefined, 'he');
     expect(today.recommendation?.text).toMatch(/[֐-׿]/);
+  });
+
+  it('renders a Triage section in Focus with summarized titles, hover original-text triggers, dir="auto", and 3-dot menu buttons', () => {
+    const html = render(HyperHubM3Fixture);
+    const triage = HyperHubM3Fixture.tasks.filter(task => task.state === 'review');
+    expect(triage.length).toBeGreaterThan(1);
+    expect(html).toContain('data-hyper-focus-triage');
+    expect(html).toContain('data-hyper-focus-triage-item');
+    expect(html).toContain('data-hyper-triage-origin-trigger');
+    for (const task of triage) {
+      expect(html).toContain(task.title);
+      expect(html).toContain(`Actions for ${task.title}`);
+    }
   });
 });

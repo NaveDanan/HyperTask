@@ -1,0 +1,660 @@
+import { create, fromBinary, toBinary, type DescMessage, type MessageInitShape } from '@bufbuild/protobuf';
+import { describe, expect, it, vi } from 'vitest';
+import { CellChangesetPBSchema, CellIdPBSchema, CellPBSchema, CreateSelectOptionPayloadPBSchema } from '@shared/protobuf/hyper-database2/cell_entities_pb';
+import { DatabasePBSchema } from '@shared/protobuf/hyper-database2/database_entities_pb';
+import { DateCellChangesetPBSchema, DateCellDataPBSchema } from '@shared/protobuf/hyper-database2/date_entities_pb';
+import { CreateFieldPayloadPBSchema, FieldPBSchema, FieldType, RepeatedFieldPBSchema, type FieldPB } from '@shared/protobuf/hyper-database2/field_entities_pb';
+import { FieldSettingsChangesetPBSchema, FieldVisibility } from '@shared/protobuf/hyper-database2/field_settings_entities_pb';
+import { RepeatedGroupPBSchema } from '@shared/protobuf/hyper-database2/group_pb';
+import { CreateRowPayloadPBSchema, RepeatedRowIdPBSchema, RowMetaPBSchema } from '@shared/protobuf/hyper-database2/row_entities_pb';
+import {
+  RepeatedSelectOptionPayloadSchema, SelectOptionCellChangesetPBSchema, SelectOptionCellDataPBSchema,
+  SelectOptionColorPB, SelectOptionPBSchema, SingleSelectTypeOptionPBSchema, type SelectOptionPB,
+} from '@shared/protobuf/hyper-database2/select_option_entities_pb';
+import { DatabaseViewSettingPBSchema } from '@shared/protobuf/hyper-database2/setting_entities_pb';
+import { RepeatedViewPBSchema, ViewIdPBSchema, ViewLayoutPB, ViewPBSchema, type ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
+import { WorkspaceLatestPBSchema } from '@shared/protobuf/hyper-folder/workspace_pb';
+import { UserProfilePBSchema } from '@shared/protobuf/hyper-user/user_profile_pb';
+import { hyperBotsReadIdentity } from '../HyperBotsHub';
+import { Status } from '../core/protocol';
+import { HyperHubMirror } from './HyperHubMirror';
+import {
+  HYPER_HUB_ORIGIN_FIELD_NAME, HYPER_HUB_PROJECT_FIELD_NAME, HYPER_HUB_SOURCE_LINK_FIELD_NAME,
+  hyperKanbanStatusToHubState, hyperResolveTaskProjectName,
+} from './HyperHubKanbanSync';
+import { HyperHubProjectSource } from './HyperHubProjectSource';
+import { HyperTaskHubService, type HyperHubSource } from './HyperTaskHubService';
+import { hyperHubHash, hyperHubInstant, type HyperHubRecord } from './HyperTaskHubStore';
+import { disk, record, scope, setup } from './HyperTaskHub.test-support';
+
+const ok = <D extends DescMessage>(schema: D, input: MessageInitShape<D>) => ({
+  status: Status.Ok,
+  payload: toBinary(schema, create(schema, input)),
+});
+
+interface MockDateValue { timestamp: bigint | null; includeTime: boolean }
+
+function createMockKanbanCore(extraViews: ViewPB[] = []) {
+  const boardView = create(ViewPBSchema, {
+    id: 'home-board',
+    name: 'Hyper-Kanban',
+    layout: ViewLayoutPB.Board,
+    oneOfExtra: { case: 'extra', value: JSON.stringify({ hyper_general_kanban: true }) },
+  });
+  const views: ViewPB[] = [boardView, ...extraViews];
+
+  const initialStatusOptions = [
+    create(SelectOptionPBSchema, { id: 'opt-todo', name: 'To Do', color: SelectOptionColorPB.Purple }),
+    create(SelectOptionPBSchema, { id: 'opt-doing', name: 'Doing', color: SelectOptionColorPB.Orange }),
+    create(SelectOptionPBSchema, { id: 'opt-done', name: 'Done', color: SelectOptionColorPB.Green }),
+  ];
+
+  const fields: FieldPB[] = [
+    create(FieldPBSchema, { id: 'f-title', name: 'Name', isPrimary: true, fieldType: FieldType.RichText }),
+    create(FieldPBSchema, {
+      id: 'f-status',
+      name: 'Status',
+      isPrimary: false,
+      fieldType: FieldType.SingleSelect,
+      typeOptionData: toBinary(SingleSelectTypeOptionPBSchema, create(SingleSelectTypeOptionPBSchema, { options: initialStatusOptions })),
+    }),
+  ];
+
+  const hiddenFieldIds = new Set<string>();
+  const rows: { id: string; text: Record<string, string>; select: Record<string, string[]>; date: Record<string, MockDateValue> }[] = [];
+  let nextField = 1, nextOption = 1, nextRow = 1;
+  const writes: string[] = [];
+
+  const getField = (id: string) => fields.find(f => f.id === id);
+  const getOptions = (field: FieldPB): SelectOptionPB[] =>
+    field.fieldType === FieldType.SingleSelect
+      ? [...fromBinary(SingleSelectTypeOptionPBSchema, field.typeOptionData).options]
+      : [];
+  const setOptions = (field: FieldPB, options: SelectOptionPB[]) => {
+    field.typeOptionData = toBinary(SingleSelectTypeOptionPBSchema, create(SingleSelectTypeOptionPBSchema, { options }));
+  };
+
+  const request = vi.fn(async (op: string, payload: Uint8Array) => {
+    switch (op) {
+      case 'GetUserProfile': return ok(UserProfilePBSchema, { id: 1n });
+      case 'GetCurrentWorkspaceSetting': return ok(WorkspaceLatestPBSchema, { workspaceId: 'workspace' });
+      case 'GetAllViews': return ok(RepeatedViewPBSchema, { items: views });
+      case 'GetView': {
+        const { value } = fromBinary(ViewIdPBSchema, payload);
+        const found = views.find(v => v.id === value);
+        if (!found) throw new Error('Missing view ' + value);
+        return ok(ViewPBSchema, found);
+      }
+      case 'GetDatabase': return ok(DatabasePBSchema, { id: 'home-db', rows: rows.map(r => ({ id: r.id })) });
+      case 'GetFields': return ok(RepeatedFieldPBSchema, { items: fields });
+      case 'GetDatabaseSetting': return ok(DatabaseViewSettingPBSchema, { groupSettings: { items: [{ id: 'g1', fieldId: 'f-status' }] } });
+      case 'GetGroups': return ok(RepeatedGroupPBSchema, { items: [{ groupId: 'opt-todo', fieldId: 'f-status', isVisible: true }] });
+      case 'CreateField': {
+        writes.push(op);
+        const args = fromBinary(CreateFieldPayloadPBSchema, payload);
+        const field = create(FieldPBSchema, {
+          id: `f-new-${nextField++}`,
+          name: args.oneOfFieldName.value ?? 'Field',
+          isPrimary: false,
+          fieldType: args.fieldType,
+          typeOptionData: args.oneOfTypeOptionData.value ?? new Uint8Array(),
+        });
+        fields.push(field);
+        return ok(FieldPBSchema, field);
+      }
+      case 'UpdateFieldSettings': {
+        const args = fromBinary(FieldSettingsChangesetPBSchema, payload);
+        if (args.oneOfVisibility.value === FieldVisibility.AlwaysHidden) hiddenFieldIds.add(args.fieldId);
+        return { status: Status.Ok, payload: new Uint8Array() };
+      }
+      case 'CreateSelectOption': {
+        const args = fromBinary(CreateSelectOptionPayloadPBSchema, payload);
+        return ok(SelectOptionPBSchema, { id: `opt-new-${nextOption++}`, name: args.optionName, color: SelectOptionColorPB.Blue });
+      }
+      case 'InsertOrUpdateSelectOption': {
+        writes.push(op);
+        const args = fromBinary(RepeatedSelectOptionPayloadSchema, payload);
+        const field = getField(args.fieldId)!;
+        const current = getOptions(field);
+        for (const item of args.items) {
+          const idx = current.findIndex(o => o.id === item.id);
+          if (idx >= 0) current[idx] = item; else current.push(item);
+        }
+        setOptions(field, current);
+        return { status: Status.Ok, payload: new Uint8Array() };
+      }
+      case 'CreateRow': {
+        writes.push(op);
+        const args = fromBinary(CreateRowPayloadPBSchema, payload);
+        const row = { id: `row-${nextRow++}`, text: {} as Record<string, string>, select: {} as Record<string, string[]>, date: {} as Record<string, MockDateValue> };
+        for (const [fieldId, raw] of Object.entries(args.data)) {
+          const field = getField(fieldId);
+          if (field?.fieldType === FieldType.SingleSelect || field?.fieldType === FieldType.MultiSelect) {
+            row.select[fieldId] = raw ? raw.split(',').filter(Boolean) : [];
+          } else {
+            row.text[fieldId] = raw;
+          }
+        }
+        rows.push(row);
+        return ok(RowMetaPBSchema, { id: row.id });
+      }
+      case 'UpdateCell': {
+        writes.push(op);
+        const args = fromBinary(CellChangesetPBSchema, payload);
+        const row = rows.find(r => r.id === args.rowId)!;
+        row.text[args.fieldId] = args.cellChangeset;
+        return { status: Status.Ok, payload: new Uint8Array() };
+      }
+      case 'UpdateSelectOptionCell': {
+        writes.push(op);
+        const args = fromBinary(SelectOptionCellChangesetPBSchema, payload);
+        const row = rows.find(r => r.id === args.cellIdentifier!.rowId)!;
+        const fieldId = args.cellIdentifier!.fieldId;
+        const next = new Set(row.select[fieldId] ?? []);
+        for (const id of args.deleteOptionIds) next.delete(id);
+        for (const id of args.insertOptionIds) next.add(id);
+        row.select[fieldId] = [...next];
+        return { status: Status.Ok, payload: new Uint8Array() };
+      }
+      case 'UpdateDateCell': {
+        writes.push(op);
+        const args = fromBinary(DateCellChangesetPBSchema, payload);
+        const row = rows.find(r => r.id === args.cellId!.rowId)!;
+        const fieldId = args.cellId!.fieldId;
+        if (args.oneOfClearFlag.value) {
+          row.date[fieldId] = { timestamp: null, includeTime: false };
+        } else {
+          row.date[fieldId] = {
+            timestamp: args.oneOfTimestamp.value ?? null,
+            includeTime: args.oneOfIncludeTime.value ?? false,
+          };
+        }
+        return { status: Status.Ok, payload: new Uint8Array() };
+      }
+      case 'DeleteRows': {
+        writes.push(op);
+        const args = fromBinary(RepeatedRowIdPBSchema, payload);
+        const del = new Set(args.rowIds);
+        for (let i = rows.length - 1; i >= 0; i--) if (del.has(rows[i]!.id)) rows.splice(i, 1);
+        return { status: Status.Ok, payload: new Uint8Array() };
+      }
+      case 'GetCell': {
+        const { rowId, fieldId } = fromBinary(CellIdPBSchema, payload);
+        const row = rows.find(r => r.id === rowId)!;
+        const field = getField(fieldId)!;
+        if (field.fieldType === FieldType.SingleSelect || field.fieldType === FieldType.MultiSelect) {
+          const optionMap = new Map(getOptions(field).map(o => [o.id, o]));
+          const selected = (row.select[fieldId] ?? []).map(id => optionMap.get(id)).filter((o): o is SelectOptionPB => !!o);
+          return ok(CellPBSchema, { data: toBinary(SelectOptionCellDataPBSchema, create(SelectOptionCellDataPBSchema, { selectOptions: selected })) });
+        }
+        if (field.fieldType === FieldType.DateTime) {
+          const d = row.date[fieldId];
+          return ok(CellPBSchema, {
+            data: d && d.timestamp !== null
+              ? toBinary(DateCellDataPBSchema, create(DateCellDataPBSchema, { oneOfTimestamp: { case: 'timestamp', value: d.timestamp }, includeTime: d.includeTime }))
+              : new Uint8Array(),
+          });
+        }
+        return ok(CellPBSchema, { data: new TextEncoder().encode(row.text[fieldId] ?? '') });
+      }
+      default: throw new Error('Unexpected core event: ' + op);
+    }
+  });
+
+  const fieldByName = (name: string) => fields.find(f => f.name.toLowerCase() === name.toLowerCase());
+  const readCard = (row: typeof rows[number]) => {
+    const statusField = fieldByName('Status')!;
+    const projectField = fieldByName(HYPER_HUB_PROJECT_FIELD_NAME);
+    const originField = fieldByName(HYPER_HUB_ORIGIN_FIELD_NAME);
+    const linkField = fieldByName(HYPER_HUB_SOURCE_LINK_FIELD_NAME);
+    const dueField = fields.find(f => f.fieldType === FieldType.DateTime);
+    const optionName = (f: FieldPB | undefined) => {
+      if (!f) return undefined;
+      const id = row.select[f.id]?.[0];
+      return getOptions(f).find(o => o.id === id)?.name;
+    };
+    return {
+      rowId: row.id,
+      title: row.text['f-title'],
+      status: optionName(statusField),
+      project: optionName(projectField),
+      origin: originField ? row.text[originField.id] : undefined,
+      link: linkField ? row.text[linkField.id] : undefined,
+      due: dueField ? row.date[dueField.id]?.timestamp ?? null : null,
+    };
+  };
+
+  return {
+    boardView, fields, hiddenFieldIds, rows, writes, request,
+    fieldByName, getOptions, readCard,
+    setRowStatus(rowId: string, optionName: string) {
+      const statusField = fieldByName('Status')!;
+      const opt = getOptions(statusField).find(o => o.name.toLowerCase() === optionName.toLowerCase())!;
+      rows.find(r => r.id === rowId)!.select[statusField.id] = [opt.id];
+    },
+    setRowTitle(rowId: string, title: string) {
+      rows.find(r => r.id === rowId)!.text['f-title'] = title;
+    },
+    addNativeRow(title: string, statusName: string, projectName?: string) {
+      const statusField = fieldByName('Status')!;
+      const opt = getOptions(statusField).find(o => o.name.toLowerCase() === statusName.toLowerCase())!;
+      const select: Record<string, string[]> = { [statusField.id]: [opt.id] };
+      if (projectName) {
+        let projField = fieldByName(HYPER_HUB_PROJECT_FIELD_NAME);
+        if (!projField) {
+          projField = create(FieldPBSchema, { id: `f-new-${nextField++}`, name: HYPER_HUB_PROJECT_FIELD_NAME, fieldType: FieldType.SingleSelect });
+          fields.push(projField);
+        }
+        const opts = getOptions(projField);
+        let projOpt = opts.find(o => o.name.toLowerCase() === projectName.toLowerCase());
+        if (!projOpt) {
+          projOpt = create(SelectOptionPBSchema, { id: `opt-new-${nextOption++}`, name: projectName, color: SelectOptionColorPB.Aqua });
+          setOptions(projField, [...opts, projOpt]);
+        }
+        select[projField.id] = [projOpt.id];
+      }
+      const row = { id: `row-${nextRow++}`, text: { 'f-title': title }, select, date: {} };
+      rows.push(row);
+      return row.id;
+    },
+  };
+}
+
+describe('HyperHubKanbanSync helpers', () => {
+  it('maps Kanban statuses to Task Hub states and ignores unknown columns', () => {
+    expect(hyperKanbanStatusToHubState('To Do')).toBe('ready');
+    expect(hyperKanbanStatusToHubState('In Progress')).toBe('doing');
+    expect(hyperKanbanStatusToHubState('Waiting')).toBe('waiting');
+    expect(hyperKanbanStatusToHubState('Blocked')).toBe('waiting');
+    expect(hyperKanbanStatusToHubState('Completed')).toBe('done');
+    expect(hyperKanbanStatusToHubState('QA Review')).toBeUndefined();
+    expect(hyperKanbanStatusToHubState('')).toBeUndefined();
+  });
+
+  it('resolves project names across Jira, Newsletter, nested HyperTask boards, Outlook mail, and preserves native Home Kanban cards', () => {
+    const parent = create(ViewPBSchema, { id: 'p-web', name: 'Website Redesign', layout: ViewLayoutPB.Document });
+    const childBoard = create(ViewPBSchema, { id: 'v-web-board', parentViewId: 'p-web', name: 'Kanban', layout: ViewLayoutPB.Board });
+    const namedBoard = create(ViewPBSchema, { id: 'v-mobile', name: 'Mobile App', layout: ViewLayoutPB.Board });
+    const allViews = [parent, childBoard, namedBoard];
+    const base = { task: { projectId: '', sources: [] }, allViews, boardViewId: 'home-board', boardDatabaseId: 'home-db' };
+
+    expect(hyperResolveTaskProjectName({
+      ...base,
+      primary: { ...record(), key: { kind: 'jira', instanceId: 'https://j', issueId: '1' }, projectId: 'ENG', label: 'ENG-1' },
+    })).toBe('ENG');
+
+    expect(hyperResolveTaskProjectName({
+      ...base,
+      primary: { ...record(), key: { kind: 'newsletter-task', connectionId: 'newsletter', projectId: 'p1', taskId: 't1' }, projectId: 'p1', label: 'Q4 Launch' },
+    })).toBe('Q4 Launch');
+
+    expect(hyperResolveTaskProjectName({
+      ...base,
+      primary: {
+        ...record(),
+        key: { kind: 'hypertask', workspaceId: 'workspace', databaseId: 'db-web', rowId: 'r1' },
+        openTarget: { kind: 'hypertask', workspaceId: 'workspace', databaseId: 'db-web', rowId: 'r1', viewId: 'v-web-board' },
+        role: 'origin',
+        label: 'Kanban',
+      },
+    })).toBe('Website Redesign');
+
+    expect(hyperResolveTaskProjectName({
+      ...base,
+      primary: {
+        ...record(),
+        key: { kind: 'hypertask', workspaceId: 'workspace', databaseId: 'db-mobile', rowId: 'r2' },
+        openTarget: { kind: 'hypertask', workspaceId: 'workspace', databaseId: 'db-mobile', rowId: 'r2', viewId: 'v-mobile' },
+        role: 'origin',
+        label: 'Mobile App',
+      },
+    })).toBe('Mobile App');
+
+    // Native Home Kanban card returns undefined so owner's manual Project tag is untouched.
+    expect(hyperResolveTaskProjectName({
+      ...base,
+      primary: {
+        ...record(),
+        key: { kind: 'hypertask', workspaceId: 'workspace', databaseId: 'home-db', rowId: 'r3' },
+        openTarget: { kind: 'hypertask', workspaceId: 'workspace', databaseId: 'home-db', rowId: 'r3', viewId: 'home-board' },
+        role: 'origin',
+        label: 'Hyper-Kanban',
+      },
+    })).toBeUndefined();
+
+    expect(hyperResolveTaskProjectName({
+      ...base,
+      primary: { ...record(), key: { kind: 'outlook-mail', storeId: 's', entryId: 'e' }, label: 'Budget' },
+    })).toBe('Outlook mail');
+
+    expect(hyperResolveTaskProjectName({ ...base, prepMeetingId: 'm1' })).toBe('Meeting prep');
+  });
+});
+
+describe('HyperHubKanbanSync integration with HyperTaskHubService', () => {
+  it('syncs active Task Hub tasks with status, project, and due date idempotently without duplicating, keeps triage/dismissed off board, and syncs bidirectionally without loops', async ({ onTestFinished }) => {
+    const d = disk();
+    onTestFinished(d.cleanup);
+    const parentView = create(ViewPBSchema, { id: 'p-web', name: 'Website Redesign', layout: ViewLayoutPB.Document });
+    const webBoard = create(ViewPBSchema, { id: 'v-web', parentViewId: 'p-web', name: 'Board', layout: ViewLayoutPB.Board });
+    const mock = createMockKanbanCore([parentView, webBoard]);
+    const accountId = (await hyperBotsReadIdentity(mock.request))!.key;
+
+    // Seed a native card already on Home's Hyper-Kanban with user-chosen Project "Personal".
+    const nativeRowId = mock.addNativeRow('Native home card', 'To Do', 'Personal');
+
+    const nowMs = Date.parse('2026-12-01T10:00:00Z');
+    const observedAt = hyperHubInstant(nowMs);
+    const jiraRec: HyperHubRecord = {
+      id: hyperHubHash('jira', 'ENG-10'),
+      key: { kind: 'jira', instanceId: 'https://jira.example', issueId: '10' },
+      scope: { ...scope, accountId, connectionId: 'jira' },
+      openTarget: { kind: 'jira', instanceId: 'https://jira.example', issueId: '10' },
+      label: 'ENG-10',
+      projectId: 'ENG',
+      title: 'Fix login redirect',
+      jiraAlias: 'https://jira.example/browse/ENG-10',
+      role: 'origin',
+      initialState: 'doing',
+      completion: 'open',
+      revision: 'v1',
+      observedAt,
+      due: { kind: 'civil-date', date: '2026-12-10', zone: setup.zone },
+    };
+    const newsletterRec: HyperHubRecord = {
+      id: hyperHubHash('newsletter', 'p-q4', 't-1'),
+      key: { kind: 'newsletter-task', connectionId: 'newsletter', projectId: 'p-q4', taskId: 't-1' },
+      scope: { ...scope, accountId, connectionId: 'newsletter' },
+      openTarget: { kind: 'newsletter-task', connectionId: 'newsletter', projectId: 'p-q4', taskId: 't-1' },
+      label: 'Q4 Launch',
+      projectId: 'p-q4',
+      title: 'Prepare release notes',
+      documentUrl: 'https://newsletter.example/gantt-editor/p-q4',
+      role: 'assignment',
+      initialState: 'waiting',
+      completion: 'open',
+      revision: 'v1',
+      observedAt,
+    };
+    const webBoardRec: HyperHubRecord = {
+      id: hyperHubHash('hypertask', 'db-web', 'r-web-1'),
+      key: { kind: 'hypertask', workspaceId: 'workspace', databaseId: 'db-web', rowId: 'r-web-1' },
+      scope: { ...scope, accountId, connectionId: 'hypertask' },
+      openTarget: { kind: 'hypertask', workspaceId: 'workspace', databaseId: 'db-web', rowId: 'r-web-1', viewId: 'v-web' },
+      label: 'Board',
+      projectId: 'db-web',
+      title: 'Update hero banner',
+      role: 'origin',
+      initialState: 'done',
+      completion: 'complete',
+      revision: 'v1',
+      observedAt,
+    };
+    const triageMailRec: HyperHubRecord = {
+      id: hyperHubHash('mail', 'm-1'),
+      key: { kind: 'outlook-mail', storeId: 's1', entryId: 'e1', actionSpan: 'span1' },
+      scope: { ...scope, accountId, connectionId: 'outlook-mail' },
+      openTarget: { kind: 'outlook-mail', storeId: 's1', entryId: 'e1' },
+      label: 'Budget Q1',
+      projectId: '',
+      title: 'Approve Q1 budget',
+      role: 'origin',
+      initialState: 'review',
+      completion: 'unknown',
+      revision: 'v1',
+      observedAt,
+    };
+
+    const queries: HyperHubSource[] = [
+      { kind: 'jira', connectionId: 'jira', queryId: 'ENG', label: 'Jira', check: async () => {},
+        read: async s => ({ records: [{ ...jiraRec, scope: s }], completeness: 'complete', cursor: null }) },
+      { kind: 'newsletter-task', connectionId: 'newsletter', queryId: 'p-q4', label: 'Newsletter', check: async () => {},
+        read: async s => ({ records: [{ ...newsletterRec, scope: s }], completeness: 'complete', cursor: null }) },
+      { kind: 'hypertask', connectionId: 'hypertask', queryId: 'db-web', label: 'Board', check: async () => {},
+        read: async s => ({ records: [{ ...webBoardRec, scope: s }], completeness: 'complete', cursor: null }) },
+      { kind: 'outlook-mail', connectionId: 'outlook-mail', queryId: 'mail', label: 'Outlook mail', check: async () => {},
+        read: async s => ({ records: [{ ...triageMailRec, scope: s }], completeness: 'complete', cursor: null }) },
+      // Home's own Hyper-Kanban is ALSO in Task Hub sources — must never create duplicate tasks!
+      new HyperHubProjectSource(mock.request, 'home-db', 'home-board', setup.zone, 'https://jira.example'),
+    ];
+
+    const store = d.open(accountId, 'workspace');
+    store.commit(() => true, draft => {
+      draft.setup = {
+        ...setup,
+        nativeViews: [{ databaseId: 'home-db', viewId: 'home-board' }, { databaseId: 'db-web', viewId: 'v-web' }],
+      };
+    });
+
+    const service = new HyperTaskHubService(store, {
+      accountId,
+      workspaceId: 'workspace',
+      generation: 1,
+      now: () => nowMs,
+      validate: async () => true,
+      queries: () => queries,
+      mirror: new HyperHubMirror(mock.request, accountId, 'workspace'),
+      changed: vi.fn(),
+      openExternal: vi.fn(),
+    });
+    const version = () => ({ expectedRevision: service.version.revision, scopeGeneration: service.version.scopeGeneration });
+
+    // 1. First refresh syncs active tasks (ready/doing/waiting/done) and keeps triage ('review') off Home Kanban.
+    const snap1 = await service.refresh(version());
+    expect(snap1.tasks).toHaveLength(5); // 1 native + 3 active external + 1 triage
+
+    const cards1 = mock.rows.map(mock.readCard);
+    expect(cards1).toHaveLength(4); // native + 3 active external (triage stayed off board!)
+    expect(cards1.find(c => c.rowId === nativeRowId)).toMatchObject({ title: 'Native home card', status: 'To Do', project: 'Personal' });
+    expect(cards1.find(c => c.rowId === nativeRowId)?.origin).toBeUndefined();
+    expect(cards1.find(c => c.title === 'Fix login redirect')).toMatchObject({ status: 'Doing', project: 'ENG', link: 'https://jira.example/browse/ENG-10' });
+    expect(cards1.find(c => c.title === 'Fix login redirect')?.due).not.toBeNull();
+    expect(cards1.find(c => c.title === 'Prepare release notes')).toMatchObject({ status: 'Waiting', project: 'Q4 Launch' });
+    expect(cards1.find(c => c.title === 'Update hero banner')).toMatchObject({ status: 'Done', project: 'Website Redesign' });
+    expect(cards1.some(c => c.title === 'Approve Q1 budget')).toBe(false);
+
+    // Internal sync fields should be hidden on Kanban cards.
+    expect(mock.hiddenFieldIds.has(mock.fieldByName(HYPER_HUB_ORIGIN_FIELD_NAME)!.id)).toBe(true);
+    expect(mock.hiddenFieldIds.has(mock.fieldByName(HYPER_HUB_SOURCE_LINK_FIELD_NAME)!.id)).toBe(true);
+
+    // 2. Repeated refresh reads the newly created mirror rows back via HyperHubProjectSource -> ZERO duplicates in Task Hub AND ZERO writes to board!
+    mock.writes.length = 0;
+    const snap2 = await service.refresh(version());
+    expect(snap2.tasks).toHaveLength(5);
+    expect(mock.rows).toHaveLength(4);
+    expect(mock.writes).toEqual([]);
+
+    // 3. Accepting a triage item syncs it to Home Kanban under "To Do" / "Outlook mail".
+    const triageTask = snap2.tasks.find(t => t.title === 'Approve Q1 budget')!;
+    const acceptAck = await service.sendFeedback({ ...version(), type: 'accept', targetId: triageTask.id });
+    expect(acceptAck.ok).toBe(true);
+    await service.syncKanban('hub');
+    expect(mock.rows.map(mock.readCard)).toContainEqual(expect.objectContaining({
+      title: 'Approve Q1 budget', status: 'To Do', project: 'Outlook mail',
+    }));
+
+    // 4. Bidirectional sync: drag a mirrored card on Home Kanban (Doing -> Done) and edit its title -> Task Hub reflects it with ZERO writes back!
+    const jiraCard = mock.rows.map(mock.readCard).find(c => c.title === 'Fix login redirect')!;
+    mock.setRowStatus(jiraCard.rowId, 'Done');
+    mock.setRowTitle(jiraCard.rowId, 'Fix OAuth redirect');
+    mock.writes.length = 0;
+    const kanbanSync = await service.syncKanban('kanban');
+    expect(kanbanSync.wroteToBoard).toBe(false);
+    expect(kanbanSync.hubUpdates).toEqual([{ taskId: snap2.tasks.find(t => t.title === 'Fix login redirect')!.id, state: 'done', title: 'Fix OAuth redirect' }]);
+    expect(mock.writes).toEqual([]);
+    const jiraInHub = service.snapshot().tasks.find(t => t.sources.some(s => s.label === 'ENG-10'))!;
+    expect(jiraInHub).toMatchObject({ state: 'done', title: 'Fix OAuth redirect' });
+
+    // Follow-up hub sync converges with 0 writes (no infinite loop).
+    const settle = await service.syncKanban('hub');
+    expect(settle.wroteToBoard).toBe(false);
+    expect(mock.writes).toEqual([]);
+
+    // 5. Dismissing a synced Task Hub task removes its mirrored card from Home Kanban without touching native rows.
+    const dismissAck = await service.sendFeedback({ ...version(), type: 'dismiss', targetId: triageTask.id });
+    expect(dismissAck.ok).toBe(true);
+    await service.syncKanban('hub');
+    expect(mock.rows.map(mock.readCard).some(c => c.title === 'Approve Q1 budget')).toBe(false);
+    expect(mock.rows.some(r => r.id === nativeRowId)).toBe(true);
+
+    // 6. Updating a native Home Kanban task's state & title in Task Hub updates that existing row in place (no duplicate).
+    const nativeTask = service.snapshot().tasks.find(t => t.title === 'Native home card')!;
+    expect(await service.sendFeedback({ ...version(), type: 'set-state', state: 'doing', targetId: nativeTask.id })).toMatchObject({ ok: true });
+    expect(await service.sendFeedback({ ...version(), type: 'edit', title: 'Native home card v2', targetId: nativeTask.id })).toMatchObject({ ok: true });
+    await service.syncKanban('hub');
+    const updatedNative = mock.rows.map(mock.readCard).find(c => c.rowId === nativeRowId)!;
+    expect(updatedNative).toMatchObject({ title: 'Native home card v2', status: 'Doing', project: 'Personal' });
+    expect(mock.rows.filter(r => mock.readCard(r).title.startsWith('Native home card'))).toHaveLength(1);
+
+    // 7. Clearing a due date in Task Hub source clears the DateTime cell on Home Kanban cleanly.
+    delete jiraRec.due;
+    jiraRec.revision = 'v2';
+    await service.refresh(version());
+    expect(mock.rows.map(mock.readCard).find(c => c.rowId === jiraCard.rowId)?.due).toBeNull();
+
+    service.close();
+  });
+
+  it('reuses a pre-existing legacy mirror row without duplicating and stamps HyperTask Hub origin', async ({ onTestFinished }) => {
+    const d = disk();
+    onTestFinished(d.cleanup);
+    const mock = createMockKanbanCore();
+    const accountId = (await hyperBotsReadIdentity(mock.request))!.key;
+
+    // Seed an existing row with Jira Key & Jira Link fields (no HyperTask Hub origin yet).
+    const jiraKeyField = create(FieldPBSchema, { id: 'f-jkey', name: 'Jira Key', fieldType: FieldType.RichText });
+    const jiraLinkField = create(FieldPBSchema, { id: 'f-jlink', name: 'Jira Link', fieldType: FieldType.RichText });
+    mock.fields.push(jiraKeyField, jiraLinkField);
+    const existingRowId = mock.addNativeRow('Legacy Jira Card', 'To Do');
+    const existingRow = mock.rows.find(r => r.id === existingRowId)!;
+    existingRow.text['f-jkey'] = 'ENG-42';
+    existingRow.text['f-jlink'] = 'https://jira.example/browse/ENG-42';
+
+    const nowMs = Date.parse('2026-12-01T10:00:00Z');
+    const jiraRec: HyperHubRecord = {
+      id: hyperHubHash('jira', 'ENG-42'),
+      key: { kind: 'jira', instanceId: 'https://jira.example', issueId: '42' },
+      scope: { ...scope, accountId, connectionId: 'jira' },
+      openTarget: { kind: 'jira', instanceId: 'https://jira.example', issueId: '42' },
+      label: 'ENG-42',
+      projectId: 'ENG',
+      title: 'Legacy Jira Card',
+      jiraAlias: 'https://jira.example/browse/ENG-42',
+      role: 'origin',
+      initialState: 'doing',
+      completion: 'open',
+      revision: 'v1',
+      observedAt: hyperHubInstant(nowMs),
+    };
+
+    const queries: HyperHubSource[] = [
+      { kind: 'jira', connectionId: 'jira', queryId: 'ENG', label: 'Jira', check: async () => {},
+        read: async s => ({ records: [{ ...jiraRec, scope: s }], completeness: 'complete', cursor: null }) },
+      new HyperHubProjectSource(mock.request, 'home-db', 'home-board', setup.zone, 'https://jira.example'),
+    ];
+    const store = d.open(accountId, 'workspace');
+    store.commit(() => true, draft => {
+      draft.setup = { ...setup, nativeViews: [{ databaseId: 'home-db', viewId: 'home-board' }] };
+    });
+
+    const service = new HyperTaskHubService(store, {
+      accountId, workspaceId: 'workspace', generation: 1, now: () => nowMs,
+      validate: async () => true, queries: () => queries,
+      mirror: new HyperHubMirror(mock.request, accountId, 'workspace'),
+      changed: vi.fn(), openExternal: vi.fn(),
+    });
+    const version = () => ({ expectedRevision: service.version.revision, scopeGeneration: service.version.scopeGeneration });
+
+    const snap = await service.refresh(version());
+    expect(snap.tasks).toHaveLength(1);
+    expect(mock.rows).toHaveLength(1);
+    const card = mock.readCard(mock.rows[0]!);
+    expect(card).toMatchObject({ rowId: existingRowId, title: 'Legacy Jira Card', status: 'Doing', project: 'ENG' });
+    expect(card.origin).toMatch(/^[a-f0-9]{64}$/);
+    service.close();
+  });
+
+  it('preserves empty ("No status") and custom unmapped Kanban columns unless Task Hub explicitly changes state', async ({ onTestFinished }) => {
+    const d = disk();
+    onTestFinished(d.cleanup);
+    const mock = createMockKanbanCore();
+    const accountId = (await hyperBotsReadIdentity(mock.request))!.key;
+
+    // Add a custom unmapped column "In Review" to the Status field.
+    const statusField = mock.fieldByName('Status')!;
+    const reviewOpt = create(SelectOptionPBSchema, { id: 'opt-review', name: 'In Review', color: SelectOptionColorPB.Pink });
+    statusField.typeOptionData = toBinary(
+      SingleSelectTypeOptionPBSchema,
+      create(SingleSelectTypeOptionPBSchema, { options: [...mock.getOptions(statusField), reviewOpt] }),
+    );
+
+    // Seed two native cards on cold start: one with no status ("No status") and one in "In Review".
+    const noStatusRowId = 'row-no-status';
+    mock.rows.push({ id: noStatusRowId, text: { 'f-title': 'Untriaged native card' }, select: {}, date: {} });
+    const customRowId = 'row-custom';
+    mock.rows.push({ id: customRowId, text: { 'f-title': 'In review native card' }, select: { [statusField.id]: [reviewOpt.id] }, date: {} });
+
+    // Plus a synced Jira task initially in "To Do".
+    const nowMs = Date.parse('2026-12-01T10:00:00Z');
+    const jiraRec: HyperHubRecord = {
+      id: hyperHubHash('jira', 'ENG-77'),
+      key: { kind: 'jira', instanceId: 'https://jira.example', issueId: '77' },
+      scope: { ...scope, accountId, connectionId: 'jira' },
+      openTarget: { kind: 'jira', instanceId: 'https://jira.example', issueId: '77' },
+      label: 'ENG-77',
+      projectId: 'ENG',
+      title: 'Custom column check',
+      jiraAlias: 'https://jira.example/browse/ENG-77',
+      role: 'origin',
+      initialState: 'ready',
+      completion: 'open',
+      revision: 'v1',
+      observedAt: hyperHubInstant(nowMs),
+    };
+
+    const queries: HyperHubSource[] = [
+      { kind: 'jira', connectionId: 'jira', queryId: 'ENG', label: 'Jira', check: async () => {},
+        read: async s => ({ records: [{ ...jiraRec, scope: s }], completeness: 'complete', cursor: null }) },
+      new HyperHubProjectSource(mock.request, 'home-db', 'home-board', setup.zone, 'https://jira.example'),
+    ];
+    const store = d.open(accountId, 'workspace');
+    store.commit(() => true, draft => {
+      draft.setup = { ...setup, nativeViews: [{ databaseId: 'home-db', viewId: 'home-board' }] };
+    });
+
+    const service = new HyperTaskHubService(store, {
+      accountId, workspaceId: 'workspace', generation: 1, now: () => nowMs,
+      validate: async () => true, queries: () => queries,
+      mirror: new HyperHubMirror(mock.request, accountId, 'workspace'),
+      changed: vi.fn(), openExternal: vi.fn(),
+    });
+    const version = () => ({ expectedRevision: service.version.revision, scopeGeneration: service.version.scopeGeneration });
+
+    // Cold-start sync: native cards in "No status" and "In Review" must NOT be force-moved to "To Do".
+    await service.refresh(version());
+    expect(mock.readCard(mock.rows.find(r => r.id === noStatusRowId)!).status).toBeUndefined();
+    expect(mock.readCard(mock.rows.find(r => r.id === customRowId)!).status).toBe('In Review');
+
+    // Warm sync: user drags synced Jira card into custom column "In Review" while Hub did not change state -> preserved!
+    const jiraRow = mock.rows.find(r => mock.readCard(r).title === 'Custom column check')!;
+    mock.setRowStatus(jiraRow.id, 'In Review');
+    mock.writes.length = 0;
+    const warmKanban = await service.syncKanban('kanban');
+    expect(warmKanban.wroteToBoard).toBe(false);
+    expect(mock.readCard(jiraRow).status).toBe('In Review');
+    const warmHub = await service.syncKanban('hub');
+    expect(warmHub.wroteToBoard).toBe(false);
+    expect(mock.readCard(jiraRow).status).toBe('In Review');
+
+    // When Task Hub explicitly changes state to 'done', the card moves to "Done".
+    const jiraTask = service.snapshot().tasks.find(t => t.title === 'Custom column check')!;
+    expect(await service.sendFeedback({ ...version(), type: 'set-state', state: 'done', targetId: jiraTask.id })).toMatchObject({ ok: true });
+    await service.syncKanban('hub');
+    expect(mock.readCard(jiraRow).status).toBe('Done');
+    // Native cards remain untouched in "No status" and "In Review".
+    expect(mock.readCard(mock.rows.find(r => r.id === noStatusRowId)!).status).toBeUndefined();
+    expect(mock.readCard(mock.rows.find(r => r.id === customRowId)!).status).toBe('In Review');
+
+    service.close();
+  });
+});

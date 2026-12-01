@@ -2,6 +2,7 @@ import { hyperBuildMeetingBrief, hyperBriefSummaryRequest, type HyperMeetingBrie
 import type { HyperHubSummaryTransport } from './HyperHubSummaryTransport';
 import { hyperHubCalendarInterval } from './HyperHubOutlookSource';
 import type { HyperHubMirror } from './HyperHubMirror';
+import { HyperHubKanbanSync, type HyperHubKanbanSyncResult, type HyperHubKanbanTaskInput } from './HyperHubKanbanSync';
 import { hyperHubOriginKey } from './HyperTaskHubStore';
 import { HyperTaskHubWriteback, type HyperHubDocument } from './HyperTaskHubWriteback';
 import { HyperHubStatusError, type HyperHubStatusWriter } from './HyperHubStatusWriter';
@@ -106,6 +107,9 @@ export class HyperTaskHubService {
   private readonly secret = randomUUID();
   private readonly controller = new AbortController();
   private readonly sync: HyperTaskHubSync;
+  private readonly kanbanSync?: HyperHubKanbanSync;
+  private kanbanSyncRunning?: Promise<void>;
+  private kanbanSyncPending?: 'hub' | 'kanban';
   private readonly attempted = new Map<string, number>();
   private readonly now: () => number;
   constructor(private readonly store: HyperTaskHubStore, private readonly deps: {
@@ -121,6 +125,7 @@ export class HyperTaskHubService {
     changed(snapshot: HyperHubSnapshot): void; rank?: Rank; openExternal(url: string): Promise<void>;
   }) {
     this.now = deps.now ?? Date.now;
+    this.kanbanSync = deps.mirror ? new HyperHubKanbanSync(deps.mirror, deps.workspaceId, this.now) : undefined;
     this.writeback = new HyperTaskHubWriteback(store, { now: this.now, validate: deps.validate, signal: this.controller.signal,
       member: t => this.inventories().some(i => i.batch?.records.some(r => r.id === t.id && (r.role === 'origin' || r.role === 'assignment'))),
       publish: () => this.publish(), writer: source => deps.writers?.[source], version: () => this.version });
@@ -144,7 +149,9 @@ export class HyperTaskHubService {
     }
   }
 
-  close() { this.controller.abort(); this.briefs.clear(); this.cacheKeys.clear(); }
+  close() { this.controller.abort(); this.kanbanSyncPending = undefined; this.briefs.clear(); this.cacheKeys.clear(); }
+  get hasSyncedKanban() { return this.kanbanSync?.hasSyncedOnce ?? false; }
+  isKanbanSyncWriting() { return this.kanbanSync?.wasRecentlyWritten() ?? false; }
   get outlookStore() { return this.store.current.outlookStore; }
   get version() { return { revision: this.store.current.revision, scopeGeneration: this.deps.generation }; }
   get setup() {
@@ -480,6 +487,113 @@ export class HyperTaskHubService {
     return { ...this.version, ok: true as const, handle: this.handle(b.originKey) };
   }
 
+  private buildKanbanSyncTasks(boardDatabaseId: string, boardViewId: string): HyperHubKanbanTaskInput[] {
+    const snap = this.snapshot();
+    const { ledger } = this.store.current;
+    const recordMap = new Map<string, HyperHubRecord>();
+    for (const { batch } of this.inventories()) {
+      for (const r of batch?.records ?? []) recordMap.set(r.id, r);
+    }
+    return snap.tasks.map(task => {
+      const primaryRef = task.sources.find(s => s.role !== 'mirror' && s.role !== 'mentions') ?? task.sources.find(s => s.role !== 'mirror');
+      const primary = primaryRef ? recordMap.get(primaryRef.evidenceId) : undefined;
+      const originKey = primary ? hyperHubOriginKey(primary) : hyperHubHash('hub-owner-task', this.deps.accountId, this.deps.workspaceId, task.id);
+      const isNativeGeneralKanban = Boolean(
+        primary && primary.key.kind === 'hypertask' && primary.role !== 'mirror' &&
+        (('databaseId' in primary.key && primary.key.databaseId === boardDatabaseId) ||
+          (primary.openTarget?.kind === 'hypertask' && primary.openTarget.viewId === boardViewId)),
+      );
+      const nativeRowId = isNativeGeneralKanban && primary?.key.kind === 'hypertask' && 'rowId' in primary.key ? primary.key.rowId : undefined;
+      const mirrorIds = new Set<string>();
+      for (const s of task.sources) {
+        const rec = recordMap.get(s.evidenceId);
+        if (rec?.role === 'mirror' && rec.key.kind === 'hypertask' && 'rowId' in rec.key && rec.key.databaseId === boardDatabaseId) {
+          mirrorIds.add(rec.key.rowId);
+        }
+      }
+      const recordedMirror = ledger.mirrorRows?.[originKey];
+      if (recordedMirror && recordedMirror.databaseId === boardDatabaseId) mirrorIds.add(recordedMirror.rowId);
+      const decision = ledger.decisions[task.id];
+      const sourceLink = primary ? this.mirrorLink(primary, decision?.titleOverride) : undefined;
+      return {
+        task, primary, originKey, isNativeGeneralKanban, nativeRowId,
+        knownMirrorRowIds: [...mirrorIds], sourceLink,
+        prepMeetingId: decision?.prepMeetingId,
+        hasExplicitDecisionState: decision?.state !== undefined,
+      };
+    });
+  }
+
+  async syncKanban(trigger: 'hub' | 'kanban' = 'hub', options?: { createBoard?: boolean }): Promise<HyperHubKanbanSyncResult> {
+    const empty: HyperHubKanbanSyncResult = {
+      synced: false, created: 0, updated: 0, deleted: 0, wroteToBoard: false,
+      hubUpdates: [], createdMirrorRows: {}, removedMirrorKeys: [],
+    };
+    const scope = this.setup.scope;
+    if (!this.kanbanSync || this.controller.signal.aborted || !scope) return empty;
+    let result: HyperHubKanbanSyncResult;
+    try {
+      result = await this.kanbanSync.sync({
+        trigger,
+        zone: scope.zone,
+        signal: this.controller.signal,
+        createBoard: options?.createBoard,
+        buildTasks: (dbId, viewId) => this.buildKanbanSyncTasks(dbId, viewId),
+      });
+    } catch {
+      return empty;
+    }
+    if (this.controller.signal.aborted) return result;
+    const hasStoreChanges = result.hubUpdates.length > 0 ||
+      Object.keys(result.createdMirrorRows).length > 0 ||
+      result.removedMirrorKeys.length > 0;
+    if (!hasStoreChanges) return result;
+    if (!await this.deps.validate() || this.controller.signal.aborted) return result;
+    const at = hyperHubInstant(this.now());
+    const committed = this.store.commit(() => !this.controller.signal.aborted, draft => {
+      for (const update of result.hubUpdates) {
+        const decision = draft.ledger.decisions[update.taskId];
+        if (!decision) continue;
+        if (update.state !== undefined && decision.state !== update.state) {
+          decision.state = update.state;
+          decision.stateChangedAt = at;
+        }
+        if (update.title !== undefined && decision.titleOverride !== update.title) {
+          decision.titleOverride = update.title;
+        }
+      }
+      for (const [originKey, target] of Object.entries(result.createdMirrorRows)) {
+        (draft.ledger.mirrorRows ??= {})[originKey] = target;
+      }
+      if (draft.ledger.mirrorRows) {
+        for (const originKey of result.removedMirrorKeys) delete draft.ledger.mirrorRows[originKey];
+      }
+    });
+    if (committed) this.publish();
+    return result;
+  }
+
+  scheduleKanbanSync(trigger: 'hub' | 'kanban' = 'hub') {
+    if (!this.kanbanSync || this.controller.signal.aborted || !this.setup.scope) return;
+    if (this.kanbanSyncRunning) {
+      if (this.kanbanSyncPending !== 'kanban') this.kanbanSyncPending = trigger;
+      return;
+    }
+    const run = (async () => {
+      let next: 'hub' | 'kanban' | undefined = trigger;
+      while (next && !this.controller.signal.aborted) {
+        const currentTrigger = next;
+        next = undefined;
+        await this.syncKanban(currentTrigger).catch(() => {});
+        if (this.kanbanSyncPending && !this.controller.signal.aborted) {
+          next = this.kanbanSyncPending;
+          this.kanbanSyncPending = undefined;
+        }
+      }
+    })().finally(() => { if (this.kanbanSyncRunning === run) this.kanbanSyncRunning = undefined; });
+    this.kanbanSyncRunning = run;
+  }
+
   private writeHint(source: HyperHubWriteSource, id: string) {
     const code = this.writeback.blocked(id) ? 'held' as const : !this.writeback.available(source) ? 'reconnect' as const :
       !this.store.current.setup?.writeBack?.[source] ? 'disabled' as const : this.writeback.lastFailure(id);
@@ -542,7 +656,10 @@ export class HyperTaskHubService {
       return true;
     });
     if (manual) await this.writeback.reconcile();
-    if (!queries.length) return this.snapshot();
+    if (!queries.length) {
+      if (this.kanbanSync && !this.hasSyncedKanban) await this.syncKanban('hub');
+      return this.snapshot();
+    }
     const remaining = queries.values();
     const worker = async () => {
       for (const q of remaining) {
@@ -553,6 +670,7 @@ export class HyperTaskHubService {
     };
     await Promise.all(Array.from({ length: Math.min(4, queries.length) }, worker));
     if (this.controller.signal.aborted || !await this.deps.validate()) throw new HyperHubRejection('scope-changed');
+    await this.syncKanban('hub');
     return this.snapshot();
   }
 
@@ -769,6 +887,7 @@ export class HyperTaskHubService {
       }
     });
     this.publish();
+    if (e.type !== 'mark-prepared') this.scheduleKanbanSync('hub');
     return { ...this.version, ok: true as const, ledgerEntryId: id };
   }
 
@@ -925,6 +1044,9 @@ export class HyperTaskHubService {
         if (e.type !== 'undo') history.push({ id: ledgerEntryId, targetId, before, changes });
       });
       this.publish();
+      if (['accept', 'dismiss', 'set-state', 'edit', 'undo', 'merge', 'split'].includes(e.type)) {
+        this.scheduleKanbanSync('hub');
+      }
       return { ...this.version, ok: true, ledgerEntryId };
     } catch (error) { return this.reject(error); }
   }

@@ -6,15 +6,25 @@ import { MenuStatus, useHomeSettingStore } from '../home/home-setting-store';
 import { HyperChromePanelScope, useHyperChromePanelStore } from '../home/HyperChromePanel';
 import { useHomeStore } from '../home/home-store';
 import { PageStack, usePluginScope } from '../plugins/PageStack';
-import { pluginWidgets } from '../plugins/registry';
+import { pluginWidgets, type PluginWidgets } from '../plugins/registry';
 import { HomeTopBar, useMenuSpacing } from '../view-header/HomeTopBar';
 import { ProvideViewScope } from '../view-header/view-scope';
 import { didDeleteStackWidget } from './did-delete';
+import type { Plugin } from './plugin';
 import { SecondaryView } from './SecondaryView';
 import { TabsManager } from './TabsManager';
 import { tabsActions, useTabsStore, type Tab } from './tabs-store';
 
 const onDeleted = (view: ViewPB, index?: number) => void didDeleteStackWidget(view, index);
+
+/** Whether TabPage renders HomeTopBar: skipped when the plugin hides it or owns an in-card sidebar title. */
+export function hyperShouldShowTabTopBar(
+  plugin: Plugin,
+  builder: Pick<PluginWidgets, 'hideTopBar'>,
+  inChrome: boolean,
+): boolean {
+  return !builder.hideTopBar && (!plugin.prefersCollapsedMenu || inChrome);
+}
 
 /** One tab: [HomeTopBar + PageStack] + SecondaryView, kept mounted while inactive. */
 function TabPage({ tab, active }: { tab: Tab; active: boolean }) {
@@ -23,7 +33,7 @@ function TabPage({ tab, active }: { tab: Tab; active: boolean }) {
   const builder = pluginWidgets(tab.plugin);
   // A page that prefers the collapsed menu titles its own panel; the top bar would repeat it while that panel sits in the card.
   const inChrome = useHyperChromePanelStore((s) => s.claim?.owner === tab.key);
-  const topBar = !tab.plugin.prefersCollapsedMenu || inChrome;
+  const topBar = hyperShouldShowTabTopBar(tab.plugin, builder, inChrome);
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
 

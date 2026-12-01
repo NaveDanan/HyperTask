@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HyperHubSetupScopeSchema, HyperTaskHubArgs, HyperTaskHubChannels, HyperTaskHubM2Args } from './HyperTaskHub';
-import { HyperHubM5Fixture, HyperHubM2Fixture, HyperHubM2NoAvailabilityFixture } from './HyperTaskHub.fixtures';
+import { HyperHubM5Fixture, HyperHubM3Fixture, HyperHubM2Fixture, HyperHubM2NoAvailabilityFixture } from './HyperTaskHub.fixtures';
 
 const { day, agenda, plan } = HyperHubM2Fixture;
 const version = { scopeGeneration: 3, expectedRevision: 8 };
@@ -107,5 +107,19 @@ describe('M5 contract', () => {
     expect(f.tasks.find(t => t.id.endsWith('42'))?.sources[0].statusWrite?.code).toBe('not-leaf');
     expect(f.cycleTaskIds).toHaveLength(2);
     expect(f.plan?.blocks.length).toBeGreaterThan(0);
+  });
+});
+
+describe('Triage summarization and origin preservation contract', () => {
+  it('stores summarized triage titles alongside preserved original text and source metadata on M3 fixture tasks', () => {
+    const mailTriage = HyperHubM3Fixture.tasks.filter(task => task.state === 'review' && task.reviewSpan);
+    expect(mailTriage.length).toBeGreaterThan(1);
+    for (const task of mailTriage) {
+      expect(task.title).not.toBe(task.reviewSpan!.excerpt);
+      expect(task.reviewSpan!.originalText).toContain(task.reviewSpan!.excerpt);
+      expect(task.reviewSpan!.subject).toBeTruthy();
+      expect(task.reviewSpan!.sender).toBeTruthy();
+      expect(task.reviewSpan!.authoredAt?.kind).toBe('instant');
+    }
   });
 });

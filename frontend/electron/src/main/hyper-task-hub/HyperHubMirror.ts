@@ -41,15 +41,29 @@ export class HyperHubMirror {
     if (view && (!hyperIsGeneralKanban(view) || view.oneOfIsLocked.value)) throw new Error('Board is unavailable.');
     if (view) await this.writable(core, view);
     await core.pin();
-    return { core, view };
+    return { core, view, views: boards.items };
+  }
+  enqueue<T>(run: () => Promise<T>): Promise<T> {
+    const key = JSON.stringify([this.account, this.workspace]);
+    const work = (queues.get(key) ?? Promise.resolve()).catch(() => {}).then(run);
+    queues.set(key, work);
+    return work.finally(() => { if (queues.get(key) === work) queues.delete(key); });
+  }
+  withBoard<T>(signal: AbortSignal, create: boolean, run: (ctx: {
+    core: HyperBotsProjectCore; view: ViewPB | undefined; views: ViewPB[];
+    verifyWritable: (view: ViewPB) => Promise<void>;
+  }) => Promise<T>): Promise<T> {
+    return this.enqueue(async () => {
+      const { core, view, views } = await this.board(signal, create);
+      return run({ core, view, views, verifyWritable: current => this.writable(core, current) });
+    });
   }
   async destination(signal: AbortSignal) {
     const { view } = await this.board(signal, false);
     return { boardId: view?.id, destination: view?.name || 'Hyper-Kanban', audience: this.workspace };
   }
   apply(input: { boardId?: string; destination: string; title: string; link: string; originKey: string }, signal: AbortSignal, check: () => Promise<void>) {
-    const key = JSON.stringify([this.account, this.workspace]);
-    const work = (queues.get(key) ?? Promise.resolve()).catch(() => {}).then(async () => {
+    return this.enqueue(async () => {
       await check();
       const { core, view } = await this.board(signal, true);
       if (!view || input.boardId && input.boardId !== view.id || (view.name || 'Hyper-Kanban') !== input.destination) throw new Error('Board changed.');
@@ -80,7 +94,5 @@ export class HyperHubMirror {
       if (!row.id) throw new Error('Missing row receipt.');
       return target(row.id);
     });
-    queues.set(key, work);
-    return work.finally(() => { if (queues.get(key) === work) queues.delete(key); });
   }
 }

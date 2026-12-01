@@ -14,6 +14,7 @@ import { HyperBotsGanttTasks } from '../HyperBotsGanttTasks';
 import { HyperBotsProjectTasks } from '../HyperBotsProjectTasks';
 import { hyperHubEmailIdentity, hyperHubHash, hyperHubInstant, type HyperHubRecord } from './HyperTaskHubStore';
 import { HyperHubAccessLost, type HyperHubBatch, type HyperHubQuery } from './HyperTaskHubSync';
+import { hyperKanbanStatusToHubState } from './HyperHubKanbanSync';
 
 export function hyperHubMirror(key: string, link: string, instance?: string) {
   return instance && /^[A-Z][A-Z0-9_]*-\d+$/i.test(key) && link === instance + '/browse/' + key ? link : undefined;
@@ -94,10 +95,11 @@ export class HyperHubProjectSource implements HyperHubQuery {
         const jiraAlias = hyperHubMirror(jiraKey.trim(), link, this.jiraInstance);
         const key = { kind: this.kind, workspaceId: scope.workspaceId, databaseId: this.databaseId, rowId: row.rowId } as const;
         const civil = (date?: string | null) => date ? { kind: 'civil-date' as const, date, zone: this.zone } : undefined;
+        const mappedState = hyperKanbanStatusToHubState(row.status) ?? 'ready';
         records.push({ id: hyperHubHash(scope.workspaceId, this.databaseId, row.rowId), key, scope, openTarget: { ...key, viewId: this.viewId },
           label: view.name || 'HyperTask', title: row.title, rawStatus: row.status ?? undefined,
-          completion: /^(done|complete|completed|closed|resolved|finished)$/i.test(row.status ?? '') ? 'complete' : 'open',
-          initialState: 'ready', observedAt, revision: hyperHubHash(row.title, row.status, row.startDate, row.endDate, jiraAlias, row.assignees, row.description),
+          completion: mappedState === 'done' ? 'complete' : 'open',
+          initialState: mappedState, observedAt, revision: hyperHubHash(row.title, row.status, row.startDate, row.endDate, jiraAlias, row.assignees, row.description),
           role: originKey || jiraAlias ? 'mirror' : 'origin', originKey, jiraAlias, mirrorFingerprint: jiraKey && link ? hyperHubHash(jiraKey.trim(), link) : undefined,
           verifiedIdentityIds: row.assignees.flatMap(p => hyperHubEmailIdentity('email' in p && typeof p.email === 'string' ? p.email : '') ?? []),
           briefExcerpt: (row.description || row.title).slice(0, 1024),

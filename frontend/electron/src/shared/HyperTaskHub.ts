@@ -227,6 +227,16 @@ export interface HyperHubReviewSpan {
   /** Half-open UTF-16 offsets into the original plain-text message. */
   start?: number; end?: number; inferredOwner?: string; resolvedDate?: HyperHubDate;
   fingerprint?: string; cohort?: HyperHubLanguageCohort;
+  /** Original raw message/chat text preserved when the task title is summarized. */
+  originalText?: string;
+  /** Original subject, thread title, or channel name when available. */
+  subject?: string;
+  /** Original sender/author display name or address when available. */
+  sender?: string;
+  /** Original message timestamp when available. */
+  authoredAt?: HyperHubInstant;
+  /** Original source folder or channel context (e.g. inbox, sent). */
+  channel?: string;
 }
 export interface HyperHubLinkSuggestion { targetId: string; otherTaskId: string; facts: string[] }
 export type HyperHubPriority = 0 | 1 | 2 | 3;

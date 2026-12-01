@@ -142,6 +142,10 @@ export function HyperTaskHubPage({ userProfile }: { userProfile?: UserProfilePB 
     } } } : offer ? { cancel: offer } : undefined);
   }, []);
   const onOpenSource = useCallback(async (source: HyperHubSourceRef) => {
+    if (!source.openable || !source.handle) {
+      toast.error('No openable source link is available for this task.');
+      return;
+    }
     const result = await useHyperTaskHub.getState().openSource(source.handle);
     if (!result.ok) toast.error(hyperHubRejections[result.code]);
   }, []);

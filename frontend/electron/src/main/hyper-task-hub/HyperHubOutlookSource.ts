@@ -1,12 +1,14 @@
 import type { z } from 'zod';
 import { hyperHubExtract } from '@shared/HyperHubExtraction';
 import type { HyperHubSetupScope } from '@shared/HyperTaskHub';
+import { hyperExtractOriginalMessageText, hyperSummarizeTriageTitle } from '@shared/HyperTriageSummary';
 import type { HyperOutlookValues } from '../HyperOutlookSchema';
 import type { HyperHubInventory, HyperHubRecord } from './HyperTaskHubStore';
 import { TZDate } from '@date-fns/tz';
 import type { HyperHubAgendaItem, HyperHubReadScope } from '@shared/HyperTaskHub';
 import type { HyperOutlookBridge } from '../HyperOutlookBridge';
-import { hyperHubEmailIdentity, hyperHubBusyInterval, hyperHubHash, hyperHubInstant } from './HyperTaskHubStore';
+import type { HyperTriageTitleRequest, HyperTriageTitleTransport } from './HyperHubSummaryTransport';
+import { hyperHubEmailIdentity, hyperHubBusyInterval, hyperHubHash, hyperHubInstant, hyperNormalizeTriageRecord } from './HyperTaskHubStore';
 import { HyperHubAccessLost, HyperHubStoreAccessLost, type HyperHubBatch } from './HyperTaskHubSync';
 
 /** Seven civil days, including today. Local midnights also bound all-day reservations on DST transitions. */
@@ -144,9 +146,47 @@ export class HyperHubMailSource {
   readonly queryId: string;
 
   constructor(private readonly bridge: Pick<HyperOutlookBridge, 'request'> | undefined, private readonly storeId: string | undefined,
-    private readonly setup: HyperHubSetupScope, private readonly flagsVerified = HyperHubPersonalFlagsVerified, private readonly now = Date.now) {
+    private readonly setup: HyperHubSetupScope, private readonly flagsVerified = HyperHubPersonalFlagsVerified, private readonly now = Date.now,
+    private readonly summarizeTitle?: HyperTriageTitleTransport) {
     this.queryId = hyperHubHash('mail', storeId, setup.mail?.folders.slice().sort(), setup.mail?.retentionDays ?? 30,
       !!setup.mail?.importFlags && flagsVerified, setup.aliases, setup.zone);
+  }
+
+  private aiSummaryEnabled() {
+    return !!(this.summarizeTitle && this.setup.ai?.summaries && this.setup.ai.confirmedAt && Number.isFinite(Date.parse(this.setup.ai.confirmedAt.iso)));
+  }
+
+  private async summarizeCandidateTitle(
+    request: HyperTriageTitleRequest & { hasResolvedDate: boolean },
+    signal: AbortSignal,
+  ): Promise<string> {
+    if (this.aiSummaryEnabled()) {
+      const controller = new AbortController();
+      const onAbort = () => controller.abort(signal.reason);
+      signal.addEventListener('abort', onAbort, { once: true });
+      const timer = setTimeout(() => controller.abort(new Error('Triage title summary timed out.')), 5000);
+      timer.unref?.();
+      try {
+        const aiTitle = await this.summarizeTitle!(request, controller.signal, async () => {
+          signal.throwIfAborted();
+        });
+        if (aiTitle) return aiTitle;
+      } catch {
+        if (signal.aborted) throw signal.reason;
+      } finally {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', onAbort);
+      }
+    }
+    return hyperSummarizeTriageTitle({
+      excerpt: request.excerpt,
+      originalText: request.originalText,
+      subject: request.subject,
+      rule: request.rule,
+      aliases: request.aliases,
+      cohort: request.cohort,
+      hasResolvedDate: request.hasResolvedDate,
+    });
   }
 
   private binding(signal: AbortSignal) {
@@ -227,13 +267,13 @@ export class HyperHubMailSource {
     }
     // A complete header inventory still checks privacy and folder membership every time.
     // Reuse extracted text only when every revision, reply header and flag is unchanged.
-    const checkpoint = hyperHubHash(sentCovered, [...headers.keys()].sort().map(id => {
+    const checkpoint = hyperHubHash('triage-summary-v1', this.aiSummaryEnabled(), sentCovered, [...headers.keys()].sort().map(id => {
       const item = headers.get(id)!;
       return [item.folder, item.header, Date.parse(item.header.authoredAt ?? '') >= now - retention];
     }));
     if (complete && previous?.evidence && previous.cursor === checkpoint && previous.status.coverage.every(c => c.completeness === 'complete')) {
       const records = previous.records.filter(r => r.rawStatus === 'Flagged' || (r.expiresAt ?? 0) > now)
-        .map(r => ({ ...r, scope, observedAt, expiresAt: r.rawStatus === 'Flagged' ? now + retention : r.expiresAt }));
+        .map(r => hyperNormalizeTriageRecord({ ...r, scope, observedAt, expiresAt: r.rawStatus === 'Flagged' ? now + retention : r.expiresAt }, this.setup.aliases));
       return { records, evidence: previous.evidence.filter(r => (r.expiresAt ?? 0) > now).map(r => ({ ...r, scope, observedAt })), cursor: checkpoint, completeness: 'complete' };
     }
     const sent = [...headers.values()].filter(h => h.folder === 'sent').map(h => h.header);
@@ -277,11 +317,36 @@ export class HyperHubMailSource {
         distributionList: detail.distributionList, authoredAt: header.authoredAt!,
         unanswered: complete && sentCovered && !!header.conversationId && !!header.messageId &&
           !replies.has(header.messageId) && !conversations.has(header.conversationId) });
+      const originalText = hyperExtractOriginalMessageText(detail.body, 2000);
+      const subject = detail.subject?.trim() || undefined;
+      const sender = detail.sender?.trim() || undefined;
       for (const candidate of candidates) {
+        signal.throwIfAborted();
         const id = hyperHubHash(storeId, entryId, candidate.fingerprint);
-        records.push({ ...base, people, id, key: { ...openTarget, actionSpan: id }, expiresAt: Math.min(authored, now) + retention,
-          initialState: 'review', title: candidate.excerpt, due: candidate.resolvedDate, rawStatus: folder === 'sent' ? 'Sent' : 'Received',
-          reviewSpan: { ...candidate, fingerprint: id, evidenceId: id } });
+        const title = await this.summarizeCandidateTitle({
+          excerpt: candidate.excerpt,
+          originalText,
+          subject,
+          sender,
+          rule: candidate.rule,
+          cohort: candidate.cohort,
+          aliases: this.setup.aliases,
+          hasResolvedDate: !!candidate.resolvedDate,
+        }, signal);
+        records.push({
+          ...base, people, id, key: { ...openTarget, actionSpan: id }, expiresAt: Math.min(authored, now) + retention,
+          initialState: 'review', title, due: candidate.resolvedDate, rawStatus: folder === 'sent' ? 'Sent' : 'Received',
+          reviewSpan: {
+            ...candidate,
+            fingerprint: id,
+            evidenceId: id,
+            originalText,
+            ...(subject && { subject }),
+            ...(sender && { sender }),
+            ...(base.createdAt && { authoredAt: base.createdAt }),
+            channel: folder,
+          },
+        });
       }
     }
     // Any inconsistent detail read invalidates negative reply evidence across this inventory.

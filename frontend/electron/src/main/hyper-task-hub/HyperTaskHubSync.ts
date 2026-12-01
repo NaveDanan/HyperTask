@@ -1,5 +1,5 @@
 import type { HyperHubAgendaItem, HyperHubInterval, HyperHubConnectionStatus, HyperHubReadScope } from '@shared/HyperTaskHub';
-import { hyperHubBusyInterval, hyperHubHash, hyperHubIndex, hyperHubInstant, type HyperHubInventory, type HyperHubRecord, type HyperTaskHubStore } from './HyperTaskHubStore';
+import { hyperHubBusyInterval, hyperHubHash, hyperHubIndex, hyperHubInstant, hyperNormalizeTriageRecord, type HyperHubInventory, type HyperHubRecord, type HyperTaskHubStore } from './HyperTaskHubStore';
 
 export class HyperHubAccessLost extends Error {}
 export class HyperHubConnectionAccessLost extends HyperHubAccessLost {}
@@ -86,7 +86,8 @@ export class HyperTaskHubSync {
         if ((batch?.completeness !== 'complete' && r.reviewSpan?.rule === 'Unanswered direct question') ||
             (r.expiresAt ?? Infinity) <= at || (r.key.kind === 'outlook-mail' && checkedMail.has(r.key.entryId))) records.delete(id);
       }
-      for (const record of batch?.records ?? []) {
+      for (const rawRecord of batch?.records ?? []) {
+        const record = hyperNormalizeTriageRecord(rawRecord, draft.setup?.aliases);
         records.set(record.id, record);
         for (const e of Object.values(draft.ledger.writes ?? {})) if (e.target.id === record.id && e.view.undoAvailable &&
           e.afterRevision !== record.revision) e.view.undoAvailable = false;
