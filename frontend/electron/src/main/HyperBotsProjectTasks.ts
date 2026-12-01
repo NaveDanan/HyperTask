@@ -1,3 +1,6 @@
+import { HyperBotsProjectManagement, type HyperBotsProjectOptions } from './HyperBotsProjectManagement';
+import type { HyperBotsCreateProject, HyperBotsProjectMembers, HyperBotsShareProject } from './HyperBotsProjectTools';
+import type { HyperBotsDelivery } from '@shared/HyperBots';
 import { FieldSettingsChangesetPBSchema, FieldVisibility } from '@shared/protobuf/hyper-database2/field_settings_entities_pb';
 import { hyperProjectForView, hyperProjectViews } from '@shared/HyperGeneralProject';
 import { hyperIsGeneralCalendar, hyperIsGeneralProject } from '@shared/HyperTaskView';
@@ -54,7 +57,16 @@ function selectOptions(field: FieldPB) {
 export class HyperBotsProjectTasks {
   private mutations: Promise<unknown> = Promise.resolve();
 
-  constructor(private readonly request: HyperBotsProjectRequest, private readonly userKey: string) {}
+  private readonly projects: HyperBotsProjectManagement;
+  constructor(private readonly request: HyperBotsProjectRequest, private readonly userKey: string, options: HyperBotsProjectOptions = {}) {
+    this.projects = new HyperBotsProjectManagement(request, userKey, options);
+  }
+  bindCreateProject(input: HyperBotsCreateProject, signal: AbortSignal) { return this.projects.bindCreateProject(input, signal); }
+  createProject(input: HyperBotsCreateProject, signal: AbortSignal, approved?: string | null) { return this.serialize(() => this.projects.createProject(input, signal, approved)); }
+  bindProjectMembers(input: HyperBotsProjectMembers, signal: AbortSignal) { return this.projects.bindProjectMembers(input, signal); }
+  listProjectMembers(input: HyperBotsProjectMembers, signal: AbortSignal, approved?: string | null) { return this.projects.listProjectMembers(input, signal, approved); }
+  bindShareProject(input: HyperBotsShareProject, signal: AbortSignal) { return this.projects.bindShareProject(input, signal); }
+  shareProject(input: HyperBotsShareProject, signal: AbortSignal, approved?: string | null, delivery?: HyperBotsDelivery | null) { return this.serialize(() => this.projects.shareProject(input, signal, approved, delivery)); }
 
   private core(signal: AbortSignal) { return new HyperBotsProjectCore(this.request, this.userKey, signal); }
 

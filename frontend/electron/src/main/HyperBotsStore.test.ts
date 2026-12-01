@@ -1,3 +1,4 @@
+import { HYPER_DISTRIBUTE_FROM_GENERAL, HYPER_DISTRIBUTE_FROM_GENERAL_V1, HYPER_NEW_SHARED_PROJECT } from '@shared/HyperBotSkills';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -367,4 +368,25 @@ describe('audit regressions', () => {
     expect([b.destination, b.fingerprint, b.decidedBy]).toEqual(['Jira DEV', 'fp2', null]);
     expect(s.transitionApproval(a.id, ['pending'], 'skipped')?.status).toBe('skipped');
   });
+});
+
+test('upgrades untouched distribution defaults, preserves owner edits/deletion, and seeds the shared-project skill once', () => {
+  const directory = tempDir(), file = join(directory, 'state.json');
+  try {
+    new HyperBotsStore(file).seedHyperDistributionSkill();
+    const base = JSON.parse(readFileSync(file, 'utf8'));
+    for (const variant of ['default', 'edited', 'deleted']) {
+      const state = structuredClone(base); state.hyperDistributionSkillVersion = 1; delete state.hyperNewSharedProjectSkillVersion;
+      state.assets = variant === 'deleted' ? [] : [{ ...HYPER_DISTRIBUTE_FROM_GENERAL_V1, ...(variant === 'edited' ? { instructions: 'Owner customization' } : {}) }];
+      writeFileSync(file, JSON.stringify(state));
+      const store = new HyperBotsStore(file); store.seedHyperDistributionSkill();
+      const distribution = store.assets().find(asset => asset.id === HYPER_DISTRIBUTE_FROM_GENERAL.id);
+      if (variant === 'default') expect(distribution).toMatchObject({ revision: 2, instructions: expect.stringContaining('hypertask_create_project') });
+      if (variant === 'edited') expect(distribution!.instructions).toBe('Owner customization');
+      if (variant === 'deleted') expect(distribution).toBeUndefined();
+      expect(store.assets().filter(asset => asset.id === HYPER_NEW_SHARED_PROJECT.id)).toHaveLength(1);
+      store.saveAssets([]); new HyperBotsStore(file).seedHyperDistributionSkill();
+      expect(new HyperBotsStore(file).assets()).toEqual([]);
+    }
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });

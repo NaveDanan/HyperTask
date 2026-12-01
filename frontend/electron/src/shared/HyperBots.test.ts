@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { HYPER_BOTS_DEFAULT_SETTINGS, hyperBotsWithDirectRooms } from './HyperBots';
+import { HYPER_BOTS_DEFAULT_SETTINGS, hyperBotsWithDirectRooms, hyperBotsWithProjectTools, HYPER_BOTS_TOOLS } from './HyperBots';
 it('migrates legacy rooms to groups and appends exactly one direct room per bot without mutation', () => {
   const settings = structuredClone(HYPER_BOTS_DEFAULT_SETTINGS);
   delete settings.rooms[0]!.kind;
@@ -30,4 +30,18 @@ it('offers directory search on Scout and asks for approval by default', () => {
   const scout = HYPER_BOTS_DEFAULT_SETTINGS.bots.find(b => b.id === 'scout')!;
   expect(scout.tools).toEqual(expect.arrayContaining(['outlook_search_people', 'outlook_create_event', 'outlook_send_message']));
   expect(HYPER_BOTS_DEFAULT_SETTINGS.policy.outlook_search_people).toBe('ask');
+});
+
+it('registers project creation/sharing with delivery and upgrades existing project-enabled Scout only once', () => {
+  expect(HYPER_BOTS_TOOLS.hypertask_create_project.access).toBe('write');
+  expect(HYPER_BOTS_TOOLS.hypertask_list_project_members.access).toBe('read');
+  expect(HYPER_BOTS_TOOLS.hypertask_share_project).toMatchObject({ access: 'write', delivery: true, group: 'hypertask-projects' });
+  const old = structuredClone(HYPER_BOTS_DEFAULT_SETTINGS); delete old.projectSharingVersion;
+  old.bots[0]!.tools = ['hypertask_search_tasks'];
+  const migrated = hyperBotsWithProjectTools(old);
+  expect(migrated.bots[0]!.tools).toEqual(['hypertask_search_tasks', 'hypertask_create_project', 'hypertask_list_project_members', 'hypertask_share_project']);
+  migrated.bots[0]!.tools = ['hypertask_search_tasks'];
+  expect(hyperBotsWithProjectTools(migrated)).toEqual(migrated);
+  old.bots[0]!.tools = ['outlook_list_events'];
+  expect(hyperBotsWithProjectTools(old).bots[0]!.tools).toEqual(['outlook_list_events']);
 });

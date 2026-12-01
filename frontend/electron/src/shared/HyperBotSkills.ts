@@ -36,7 +36,7 @@ export function hyperBotUsesAsset(asset: HyperBotAsset, id: string) {
 }
 
 /** Seeded once into the owner's editable Skills library, so edits and deletion persist. */
-export const HYPER_DISTRIBUTE_FROM_GENERAL: HyperBotAsset = {
+export const HYPER_DISTRIBUTE_FROM_GENERAL_V1: HyperBotAsset = {
   id: '6d670db5-c291-49de-b386-0035ca5967a1', revision: 1, kind: 'skill', scope: { kind: 'global' },
   name: 'Hyper Distribute from General',
   description: 'Sort tasks, Gantt work, meetings and emails from General into dedicated projects.',
@@ -50,4 +50,23 @@ export const HYPER_DISTRIBUTE_FROM_GENERAL: HyperBotAsset = {
 6. To turn an email into a task or meeting, use hypertask_create_task or hypertask_create_event with the source subject and message ID or link. Keep the relevant email context in the description. Creating native items does not send mail or invitations. Ask for the meeting time when the email is ambiguous.
 7. Read every result. For partial or uncertain moves, report both source and destination row IDs and ask the owner to inspect them before retrying. Never claim that a failed removal succeeded.
 8. Summarize which items went to each project, any views created, and anything awaiting the owner's decision.`,
+};
+
+/** Default upgrades only replace the untouched v1 asset; owner edits and deletions persist. */
+export const HYPER_DISTRIBUTE_FROM_GENERAL: HyperBotAsset = {
+  ...HYPER_DISTRIBUTE_FROM_GENERAL_V1, revision: 2,
+  instructions: HYPER_DISTRIBUTE_FROM_GENERAL_V1.instructions
+    .replace("3. Match each item to a project using the owner's request and the item's content. Ask the owner when several projects fit or none is clear; wait for their answer before moving ambiguous items.", "3. Match each item to a project using the owner's request and content. Ask when several projects fit. If none fits, propose a new project with its name, description and needed views; wait for the owner before hypertask_create_project. If a duplicate is returned, ask whether to reuse the existing ID or create another; never set allowDuplicate without that answer.")
+    .replace('5. Search the source immediately before moving.', '5. Before distributing, resolve involved people with hypertask_find_people or outlook_search_people; use only their verified email or the owner’s own words. Check hypertask_list_project_members, ask the owner before inviting anyone, then hypertask_share_project at the agreed access level. One Send approval covers workspace Member invitations and sharing. Sharing needs HyperCloud sign-in; local mode supports creation and distribution only. Report pending acceptance or delivery failures and never blindly resend. Search the source immediately before moving.')
+    .replace('any views created, and anything awaiting', 'any projects and views created, people shared with, pending invitations, and anything awaiting'),
+};
+export const HYPER_NEW_SHARED_PROJECT: HyperBotAsset = {
+  id: '98f4ccaa-95af-4711-b87f-452a9720731d', revision: 1, kind: 'skill', scope: { kind: 'global' },
+  name: 'Hyper New Shared Project', description: 'Create a project with native views, share it with verified people, then organize its tasks and meetings.',
+  instructions: `# Hyper New Shared Project
+
+1. Discover fitting projects with hypertask_list_projects. Agree the name and purpose with the owner before creating. Use hypertask_create_project with an initial description, optional emoji and kanban/gantt/calendar views. A duplicate result contains existing project IDs: ask whether to reuse one or create another. Only set allowDuplicate after the owner confirms the duplicate.
+2. Resolve people with hypertask_find_people or outlook_search_people, or use exact emails from the owner’s words. Never guess addresses. Inspect hypertask_list_project_members and agree the access level (readOnly, readAndComment, readAndWrite or fullAccess). Ask before inviting non-members.
+3. Use hypertask_share_project; one Send approval covers the listed workspace Member invitations and page access. Save to Drafts changes nothing. Sharing needs HyperCloud sign-in and a cloud workspace; explain the local-mode refusal accurately.
+4. Read each per-person result. Report invitation acceptance still pending, any failed sharing step and unknown outcomes. Never resend an uncertain invitation. Reuse the created project and view IDs, add missing views with hypertask_create_project_view, then distribute tasks and native meetings with the Hyper Distribute from General workflow. Summarize actual changes and remaining work.`,
 };

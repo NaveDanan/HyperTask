@@ -10,7 +10,7 @@ import path from 'node:path';
 import { create, toBinary } from '@bufbuild/protobuf';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DocumentDataPBSchema, DocumentTextPBSchema, OpenDocumentPayloadPBSchema } from '@shared/protobuf/hyper-document/entities_pb';
-import { CreateViewPayloadPBSchema, RepeatedViewPBSchema, UpdateViewPayloadPBSchema, ViewLayoutPB, ViewPBSchema } from '@shared/protobuf/hyper-folder/view_pb';
+import { CreateViewPayloadPBSchema, RepeatedViewPBSchema, UpdateViewPayloadPBSchema, ViewIdPBSchema, ViewLayoutPB, ViewPBSchema } from '@shared/protobuf/hyper-folder/view_pb';
 import { SignUpPayloadPBSchema } from '@shared/protobuf/hyper-user/auth_pb';
 import { AuthTypePB } from '@shared/protobuf/hyper-user/workspace_pb';
 import { hyperGeneralKind } from '@shared/HyperGeneralProject';
@@ -55,6 +55,19 @@ describe.skipIf(!fs.existsSync(binary))('native General distribution', () => {
     const tool = tools.find(tool => tool.name === name)!; const args = tool.parse(input); const binding = await tool.bind!(args, signal);
     return tool.run(args, signal, binding.fingerprint);
   };
+  it('creates a project with an initial document and all native child layouts through the real core', async () => {
+    const input = { name: 'Bot-created project', description: 'Owner-provided project description', icon: '🚀', views: ['kanban', 'gantt', 'calendar'] };
+    const result = await run('hypertask_create_project', input) as { projectId: string; created: boolean; views: { viewId: string; kind: string }[] };
+    expect(result.created).toBe(true); expect(result.views.map(item => item.kind)).toEqual(['kanban', 'gantt', 'calendar']);
+    const project = await core.read('GetView', ViewPBSchema, ViewIdPBSchema, { value: result.projectId });
+    expect(project.parentViewId).not.toBe(general);
+    expect(project.oneOfIcon.value?.value).toBe('🚀');
+    const description = await core.read('GetDocumentText', DocumentTextPBSchema, OpenDocumentPayloadPBSchema, { documentId: project.id });
+    expect(description.text).toContain(input.description);
+    for (const child of result.views) expect((await core.read('GetView', ViewPBSchema, ViewIdPBSchema, { value: child.viewId })).parentViewId).toBe(project.id);
+    expect(await run('hypertask_create_project', input)).toMatchObject({ created: false, duplicate: true, existingProjects: [{ projectId: project.id }] });
+    expect((await core.read('GetDocumentText', DocumentTextPBSchema, OpenDocumentPayloadPBSchema, { documentId: project.id })).text).toBe(description.text);
+  });
   it('seeds General as a real document and respects edited content and title on later ensures', async () => {
     const all = await core.read('GetAllViews', RepeatedViewPBSchema);
     expect(all.items.filter(view => legacyViewIds.includes(view.id)).map(view => view.parentViewId)).toEqual([general, general]);
@@ -174,7 +187,7 @@ describe.skipIf(!fs.existsSync(binary))('native General distribution', () => {
 
 it('seeds the editable distribution skill once and respects its deletion', () => {
   const store = new HyperBotsStore(null); store.seedHyperDistributionSkill();
-  expect(store.assets()).toMatchObject([{ name: 'Hyper Distribute from General', kind: 'skill', scope: { kind: 'global' } }]);
+  expect(store.assets()).toMatchObject([{ name: 'Hyper Distribute from General', kind: 'skill', scope: { kind: 'global' } }, { name: 'Hyper New Shared Project', kind: 'skill' }]);
   const asset = store.assets()[0]!;
   store.saveAssets([{ ...asset, instructions: 'Owner customization' }]); store.seedHyperDistributionSkill();
   expect(store.assets()[0]!.instructions).toBe('Owner customization');

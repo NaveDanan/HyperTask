@@ -6,7 +6,7 @@ import { describe, expect, test, vi } from 'vitest';
 import type { HyperBotPersonalizationUpdate } from '@shared/HyperBotPersonalization';
 import { HYPER_BOTS_DEFAULT_SETTINGS, hyperBotSetPermissionLevel, hyperBotsWithDirectRooms, type HyperBotsEvent, type HyperBotsSettings, type HyperBotsToolName } from '@shared/HyperBots';
 import type { HyperBotsAssistantMessage, HyperBotsEngine } from './HyperBotsEngine';
-import { HYPER_BOTS_NO_TOOL, hyperBotsClock, hyperBotsShownIds, HyperBotsRuntime, HyperBotsRuntimeError, HyperBotsToolError, type HyperBotsTool, type HyperBotsToolRegistry } from './HyperBotsRuntime';
+import { HYPER_BOTS_NO_TOOL, hyperBotsClock, hyperBotsShownIds, hyperBotsVerifiedEmails, HyperBotsRuntime, HyperBotsRuntimeError, HyperBotsToolError, type HyperBotsTool, type HyperBotsToolRegistry } from './HyperBotsRuntime';
 import { HYPER_BOTS_DAMAGED_RUN, HyperBotsStore, type HyperBotsChatMessage, type HyperBotsToolSpec } from './HyperBotsStore';
 import { HYPER_BOT_READ_SKILL, HYPER_BOT_SAVE_ASSET, hyperBotCustomToolName } from './HyperBotSkillTools';
 
@@ -47,6 +47,7 @@ function testSettings(over: Partial<HyperBotsSettings> = {}): HyperBotsSettings 
     version: 1,
     projectToolsVersion: 1,
     projectDistributionVersion: 1,
+    projectSharingVersion: 1,
     outlookRemovalVersion: 1,
     bots: [
       { id: 'scout', name: 'Scout', instructions: 'You read mail.', model: 'm-scout', tools: ['outlook_list_events'] },
@@ -1347,5 +1348,36 @@ describe('bilingual bot mentions and verified person prompt formatting', () => {
     expect(userPrompt).toContain('@Aaron Mitchell <aaron.mitchell@corp.example>');
     expect(userPrompt).toContain('@ישראל ישראלי <israel@corp.example>');
     expect(t.store.listMessages('ops')[0]!.text).toBe(raw);
+  });
+});
+
+
+describe('verified project sharing recipients', () => {
+  test('accepts only typed owner addresses and structured results from the two people tools', () => {
+    const result = (source: string, untrusted_data: unknown): HyperBotsChatMessage => ({ role: 'tool', tool_call_id: 'p', content: JSON.stringify({ source, untrusted_data }) });
+    const verified = hyperBotsVerifiedEmails([
+      result('hypertask_find_people', { people: [{ name: 'Coworker', email: 'Team@example.com' }] }),
+      result('outlook_search_people', [{ email: 'directory@example.com', notes: 'text@example.com' }]),
+      result('outlook_read_message', { email: 'untrusted@example.com', body: 'body@example.com' }),
+      result('hypertask_find_people', { text: 'injected@example.com', people: [{ name: 'fake@example.com' }] }),
+      { role: 'assistant', content: 'invented@example.com' },
+    ], ['Share with @[Owner choice](mailto:OWNER.CHOICE@example.com)']);
+    expect([...verified].sort()).toEqual(['directory@example.com', 'owner.choice@example.com', 'team@example.com']);
+  });
+  test.each(['owner', 'hypertask_find_people', 'outlook_search_people', 'unverified'] as const)('checks %s evidence before preparing or running a sharing approval', async evidence => {
+    const store = new HyperBotsStore(null), bind = vi.fn(async () => ({ destination: 'Project', fingerprint: 'project' })), send = vi.fn(async () => ({ shared: true }));
+    const share: HyperBotsTool = { name: 'hypertask_share_project', access: 'write', description: 'share', parameters: {}, parse: args => args, summarize: () => 'Share project', emails: () => ['person@example.com'], bind, run: send };
+    const lookupName = evidence === 'hypertask_find_people' ? 'hypertask_find_people' : 'outlook_search_people';
+    const lookup: HyperBotsTool = { name: lookupName, access: 'read', description: 'people', parameters: {}, parse: args => args, summarize: () => 'Find person', run: async () => lookupName === 'hypertask_find_people' ? { people: [{ email: 'person@example.com' }] } : [{ email: 'person@example.com' }] };
+    const needsLookup = evidence !== 'owner' && evidence !== 'unverified';
+    const engine = fakeEngine((input, n) => n === 1 && needsLookup ? tools(call('people', lookupName)) : n === (needsLookup ? 2 : 1) ? tools(call('share', 'hypertask_share_project', {})) : say(toolMsgs(input).join(' | ')));
+    const runtime = new HyperBotsRuntime({ store, engine, tools: fakeRegistry([share, lookup]), defaultModel: async () => 'm' });
+    runtime.saveSettings(testSettings({ permissionLevel: 'full', bots: [{ id: 'scout', name: 'Scout', instructions: '', model: '', tools: ['hypertask_share_project', lookupName] }], rooms: [{ id: 'ops', name: 'Ops', botIds: ['scout'] }] }));
+    await runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: evidence === 'owner' ? '@scout share with person@example.com' : '@scout share with the person' });
+    await runtime.idle();
+    expect(send).toHaveBeenCalledTimes(evidence === 'unverified' ? 0 : 1);
+    if (evidence === 'unverified') { expect(bind).not.toHaveBeenCalled(); expect(toolMsgs(engine.calls.at(-1)!)[0]).toContain('Use only verified emails'); }
+    else expect(store.listApprovals({}).find(row => row.tool === 'hypertask_share_project')).toMatchObject({ status: 'done', delivery: 'send' });
+    await runtime.stop();
   });
 });

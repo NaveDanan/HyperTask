@@ -38,6 +38,22 @@ const updateArgs = z.strictObject({
 
 const listProjectsArgs = z.strictObject({ query: line(100).optional() });
 const projectViewArgs = z.strictObject({ projectId: line(128), kind: z.enum(['board', 'gantt', 'calendar']), name: line(150).optional() });
+const newProjectArgs = z.strictObject({
+  name: line(150), description: z.string().max(10_000).optional(),
+  icon: line(32).refine(value => [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(value)].length === 1 && /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20E3]/u.test(value), 'Use one emoji.').optional(),
+  views: z.array(z.enum(['kanban', 'gantt', 'calendar'])).max(3).refine(values => new Set(values).size === values.length, 'List each view once.').optional(),
+  allowDuplicate: z.boolean().optional().describe('Only true after the owner explicitly confirms creating another project with the same name. Otherwise returns the existing project IDs without creating.'),
+});
+const projectMembersArgs = z.strictObject({ projectId: line(128) });
+const shareProjectArgs = z.strictObject({
+  projectId: line(128),
+  people: z.array(z.strictObject({ name: line(150), email: z.email().max(320).toLowerCase() })).min(1).max(20)
+    .refine(people => new Set(people.map(person => person.email)).size === people.length, 'List each email once.'),
+  accessLevel: z.enum(['readOnly', 'readAndComment', 'readAndWrite', 'fullAccess']),
+});
+export type HyperBotsCreateProject = z.output<typeof newProjectArgs>;
+export type HyperBotsProjectMembers = z.output<typeof projectMembersArgs>;
+export type HyperBotsShareProject = z.output<typeof shareProjectArgs>;
 const moveTaskArgs = z.strictObject({ ...destination, rowId, targetViewId: line(128) });
 const calendarDestination = { viewId: line(128).optional().describe('Native calendar view ID; defaults to General Hyper-Event.') };
 const eventChanges = { title: line(300), description: z.string().max(10_000).optional(), start: z.iso.datetime({ offset: true }), end: z.iso.datetime({ offset: true }).optional(), allDay: z.boolean().optional(), source: HyperBotsSourceReference.optional() };
@@ -71,6 +87,16 @@ export function hyperBotsProjectTools(tasks: HyperBotsProjectTasks): HyperBotsTo
     bind: (args, signal) => bind(args as z.output<S>, signal),
   });
   return [
+    tool('hypertask_create_project', newProjectArgs, 'Create a top-level document project in the current sidebar space, optionally with an emoji, initial description and kanban/gantt/calendar children. Ask the owner before creating a project when no fitting project exists. A duplicate name returns existing IDs; set allowDuplicate only after the owner explicitly asks for a second project.',
+      args => 'Create project “\u200E\u2068' + args.name + '\u2069”', (args, signal, fingerprint) => tasks.createProject(args, signal, fingerprint), (args, signal) => tasks.bindCreateProject(args, signal)),
+    tool('hypertask_list_project_members', projectMembersArgs, 'List the dedicated project’s explicitly shared people and their access levels, plus current workspace members. Sharing requires a HyperCloud sign-in.',
+      () => 'List project and workspace members', (args, signal, fingerprint) => tasks.listProjectMembers(args, signal, fingerprint), (args, signal) => tasks.bindProjectMembers(args, signal)),
+    {
+      ...tool('hypertask_share_project', shareProjectArgs, 'Share a dedicated project with verified people at readOnly, readAndComment, readAndWrite or fullAccess. Use emails only from hypertask_find_people, outlook_search_people or the owner’s own words. Ask the owner before inviting non-members. One approval covers workspace Member invitations and page sharing. Read per-person results: an invite can remain pending or have an unknown outcome; never resend it automatically. HyperCloud sign-in required. Save to Drafts performs no sharing.',
+        () => 'Share a HyperTask project', async () => { throw new Error('Delivery choice required.'); }, (args, signal) => tasks.bindShareProject(args, signal)),
+      emails: args => (args as HyperBotsShareProject).people.map(person => person.email),
+      run: (args, signal, fingerprint, options) => tasks.shareProject(args as HyperBotsShareProject, signal, fingerprint, options?.delivery),
+    },
     tool('hypertask_list_projects', listProjectsArgs, 'List dedicated top-level projects with their Kanban, Gantt and native calendar view IDs and paths. General is an aggregate, never a project target.',
       () => 'List HyperTask projects', (args, signal, fingerprint) => tasks.listProjects(args, signal, fingerprint), (_, signal) => tasks.bindWorkspace(signal)),
     tool('hypertask_create_project_view', projectViewArgs, 'Create a missing Kanban, Gantt or native Calendar inside a project returned by hypertask_list_projects. Reuses an existing view of that kind.',

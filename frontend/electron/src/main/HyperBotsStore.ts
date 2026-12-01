@@ -1,3 +1,4 @@
+import type { HyperBotsProjectDeliveryState } from './HyperBotsProjectManagement';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,7 +8,7 @@ import type {
 } from '@shared/HyperBots';
 import { hyperBotsMailDelivery } from '@shared/HyperBots';
 import { HyperBotA2uiInteractionSchema, HyperBotA2uiMessages } from '@shared/HyperBotA2ui';
-import { HYPER_DISTRIBUTE_FROM_GENERAL, HYPER_BOT_ASSET_LIMIT, HyperBotAsset, HyperBotAssetKind } from '@shared/HyperBotSkills';
+import { HYPER_DISTRIBUTE_FROM_GENERAL, HYPER_DISTRIBUTE_FROM_GENERAL_V1, HYPER_NEW_SHARED_PROJECT, HYPER_BOT_ASSET_LIMIT, HyperBotAsset, HyperBotAssetKind } from '@shared/HyperBotSkills';
 import { HyperBotPersonalizationState, HyperBotPersonalizationTarget } from '@shared/HyperBotPersonalization';
 import { hyperBotEmptyProfile } from './HyperBotPersonalization';
 
@@ -84,7 +85,9 @@ const Shape = z.object({
   tombstones: z.record(z.string(), Tombstone).default({}),
   settings: z.record(z.string(), z.unknown()).nullable(),
   assets: z.array(HyperBotAsset).default([]),
-  hyperDistributionSkillVersion: z.literal(1).optional(),
+  hyperDistributionSkillVersion: z.union([z.literal(1), z.literal(2)]).optional(),
+  hyperNewSharedProjectSkillVersion: z.literal(1).optional(),
+  projectDeliveries: z.record(z.string(), z.enum(['started', 'done'])).default({}),
   personalization: z.record(z.string(), z.unknown()).default({}).catch({}),
 });
 
@@ -94,9 +97,11 @@ type State = {
   version: 1; seq: number; messages: Stored[]; runs: HyperBotsRun[]; approvals: HyperBotsApprovalRecord[];
   tombstones: Record<string, Tomb>; settings: HyperBotsSettings | null; assets: HyperBotAsset[];
   personalization: Record<string, HyperBotPersonalizationState>;
-  hyperDistributionSkillVersion?: 1;
+  hyperDistributionSkillVersion?: 1 | 2;
+  hyperNewSharedProjectSkillVersion?: 1;
+  projectDeliveries: Record<string, HyperBotsProjectDeliveryState>;
 };
-const empty = (): State => ({ version: 1, seq: 0, messages: [], runs: [], approvals: [], tombstones: {}, settings: null, assets: [], personalization: {} });
+const empty = (): State => ({ version: 1, seq: 0, messages: [], runs: [], approvals: [], tombstones: {}, settings: null, assets: [], personalization: {}, projectDeliveries: {} });
 const now = () => new Date().toISOString();
 const copy = <T>(value: T): T => structuredClone(value);
 const finished = (s: HyperBotsRunStatus) => s === 'done' || s === 'failed';
@@ -172,7 +177,7 @@ export function hyperBotsParseState(value: unknown): { state: State; repaired: b
     if (parsed.success && HyperBotPersonalizationTarget.shape.botId.safeParse(botId).success) personalization[botId] = parsed.data;
     else repaired = true;
   }
-  return { state: { version: 1, seq: shape.data.seq, messages, runs, approvals, tombstones, settings, assets: shape.data.assets, personalization, hyperDistributionSkillVersion: shape.data.hyperDistributionSkillVersion }, repaired };
+  return { state: { version: 1, seq: shape.data.seq, messages, runs, approvals, tombstones, settings, assets: shape.data.assets, personalization, projectDeliveries: shape.data.projectDeliveries, hyperNewSharedProjectSkillVersion: shape.data.hyperNewSharedProjectSkillVersion, hyperDistributionSkillVersion: shape.data.hyperDistributionSkillVersion }, repaired };
 }
 
 export class HyperBotsStore {
@@ -261,14 +266,24 @@ export class HyperBotsStore {
   }
 
   seedHyperDistributionSkill(): void {
-    if (this.state.hyperDistributionSkillVersion === 1) return;
+    if (this.state.hyperDistributionSkillVersion === 2 && this.state.hyperNewSharedProjectSkillVersion === 1) return;
     this.mutate(st => {
-      if (!st.assets.some(asset => asset.id === HYPER_DISTRIBUTE_FROM_GENERAL.id)) {
-        if (st.assets.length >= HYPER_BOT_ASSET_LIMIT) return;
-        st.assets.push(copy(HYPER_DISTRIBUTE_FROM_GENERAL));
+      if (st.hyperDistributionSkillVersion !== 2) {
+        const existing = st.assets.find(asset => asset.id === HYPER_DISTRIBUTE_FROM_GENERAL.id);
+        if (existing && existing.revision === 1 && existing.instructions === HYPER_DISTRIBUTE_FROM_GENERAL_V1.instructions) Object.assign(existing, copy(HYPER_DISTRIBUTE_FROM_GENERAL), { scope: existing.scope });
+        else if (!existing && st.hyperDistributionSkillVersion === undefined && st.assets.length < HYPER_BOT_ASSET_LIMIT) st.assets.push(copy(HYPER_DISTRIBUTE_FROM_GENERAL));
+        st.hyperDistributionSkillVersion = 2;
       }
-      st.hyperDistributionSkillVersion = 1;
+      if (st.hyperNewSharedProjectSkillVersion !== 1 && st.assets.length < HYPER_BOT_ASSET_LIMIT) {
+        if (!st.assets.some(asset => asset.id === HYPER_NEW_SHARED_PROJECT.id)) st.assets.push(copy(HYPER_NEW_SHARED_PROJECT));
+        st.hyperNewSharedProjectSkillVersion = 1;
+      }
     });
+  }
+
+  projectDelivery(key: string): HyperBotsProjectDeliveryState | undefined { return this.state.projectDeliveries[key]; }
+  saveProjectDelivery(key: string, state: HyperBotsProjectDeliveryState | null): void {
+    this.mutate(st => { if (state) st.projectDeliveries[key] = state; else delete st.projectDeliveries[key]; });
   }
 
   assets(): HyperBotAsset[] { return copy(this.state.assets); }
