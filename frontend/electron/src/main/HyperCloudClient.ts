@@ -189,9 +189,7 @@ export class HyperCloudClient {
         if (this.socket !== socket) return;
         this.connected = true;
         this.nextRetry = 300;
-        // Announce the connection after the room feed is live again, so refreshes cannot miss updates.
-        const restored = this.subscription ? this.follow(this.subscription).catch(() => {}) : undefined;
-        void Promise.resolve(restored).then(() => { if (this.socket === socket) this.emit({ type: 'connection' }); });
+        void this.restore(socket);
       }).catch(() => socket.terminate());
       return;
     }
@@ -250,15 +248,33 @@ export class HyperCloudClient {
     await this.ask({ type: 'unsubscribe', workspaceId: key.workspaceId, roomId: key.roomId }, 'unsubscribed').catch(() => {});
   }
 
+  /**
+   * Restores the room feed after a reconnect and announces the connection once it is live, so room refreshes
+   * cannot miss updates. Transient failures are retried while this socket lives; each success announces again.
+   */
+  private async restore(socket: WebSocket) {
+    const subscription = this.subscription;
+    for (let delay = 1000, first = true; ; delay = Math.min(delay * 2, 15_000), first = false) {
+      const live = !subscription || await this.follow(subscription);
+      if (this.socket !== socket) return;
+      if (live || first) this.emit({ type: 'connection' });
+      if (live || this.subscription !== subscription) return;
+      await new Promise(resolve => setTimeout(resolve, delay));
+      if (this.socket !== socket || this.subscription !== subscription) return;
+    }
+  }
+
   private async follow(subscription: Subscription) {
     try {
       await this.ask({ type: 'subscribe', ...subscription }, 'subscribed');
+      return true;
     } catch (error) {
       if (error instanceof HyperCloudError && ['not_found', 'workspace_access_denied'].includes(error.code)
           && this.subscription === subscription) {
         this.subscription = undefined;
         this.emit({ type: 'access_revoked', workspaceId: subscription.workspaceId, roomId: subscription.roomId });
       }
+      return false;
     }
   }
 
