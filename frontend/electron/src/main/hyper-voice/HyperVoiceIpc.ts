@@ -192,9 +192,9 @@ export function registerHyperVoiceIpc(options: {
     try {
       return await run((await speech()).linkModels(folder));
     } catch (error) {
-      // linkModels reports "not found" when the path held no catalog model it could add.
+      // linkModels reports "not found" when the path held no matching catalog model.
       if (error instanceof SettingsError && error.message.startsWith('That speech model is not installed'))
-        throw new SettingsError('state', 'No new catalog speech models were found there. Choose a .gguf file from the model list, or a folder that holds one.');
+        throw new SettingsError('state', 'No matching catalog speech models were found there. Choose a .gguf file from the model list, or a folder that holds one.');
       throw error;
     }
   });

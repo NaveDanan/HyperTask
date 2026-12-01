@@ -70,8 +70,8 @@ export class SpeechModelStore extends Context.Service<
       SpeechModelDownloadError | PlatformError | HttpClientError.HttpClientError
     >;
     /**
-     * Installs catalog files already on this machine as symlinks, never copies.
-     * `source` is a file or a folder to search; returns the ids it installed.
+     * Installs verified catalog files by linking them or copying when links are unavailable.
+     * `source` is a file or a folder to search; returns the matching installed ids.
      */
     readonly link: (
       models: ReadonlyArray<ModelFile>,
@@ -288,35 +288,43 @@ const make = (directory: string, bundledDirectory?: string) => Effect.gen(functi
         for (const model of models) {
           if (model.size !== size || linked.includes(model.id)) continue;
           const finalPath = modelPath(model);
-          // Pointing at HyperTask's own model folder must not replace a file with a link to itself.
-          if ((yield* realPath(file)) === (yield* realPath(finalPath))) continue;
-          if (yield* installedPath(model)) continue;
-          const hashed = yield* expectedFile(model, file);
-          if (!hashed || !(yield* digestMatches(model, file))) continue;
-          // Staged then renamed, so a failed link never removes the file already installed.
-          const staged = `${finalPath}.${yield* random.uuidV4()}.part`;
-          // Windows grants symlinks only to privileged accounts; a hard link also shares the bytes.
-          const hardLinked = yield* fs.symlink(file, staged).pipe(
-            Effect.as(false),
-            Effect.catch(() => fs.link(file, staged).pipe(Effect.as(true))),
-          );
-          const current = yield* expectedFile(model, staged);
-          const marker = identity(model, hashed);
-          if (!current || identity(model, current) !== marker) {
-            yield* fs.remove(staged, { force: true });
+          const existing = yield* installedPath(model);
+          if (existing && (yield* realPath(file)) === (yield* realPath(existing))) {
+            linked.push(model.id);
             continue;
           }
-          yield* fs.rename(staged, finalPath);
-          // A hard link cannot be read back, so its origin is recorded beside it.
-          yield* (
-            hardLinked
+          const hashed = yield* expectedFile(model, file);
+          if (!hashed || !(yield* digestMatches(model, file))) continue;
+          if (existing) {
+            linked.push(model.id);
+            continue;
+          }
+          // Staged then renamed, so a failed link never removes the file already installed.
+          const staged = `${finalPath}.${yield* random.uuidV4()}.part`;
+          const installed = yield* Effect.gen(function* () {
+            // Windows can deny symlinks, and hard links cannot cross volumes.
+            // Uninterruptible: a native copy keeps writing after interruption, so cleanup must wait for it.
+            const method = yield* fs.symlink(file, staged).pipe(
+              Effect.as("symlink" as const),
+              Effect.catch(() => fs.link(file, staged).pipe(Effect.as("hardlink" as const))),
+              Effect.catch(() => fs.copyFile(file, staged).pipe(Effect.as("copy" as const))),
+              Effect.uninterruptible,
+            );
+            const current = yield* expectedFile(model, staged);
+            if (!current || (method === "copy"
+              ? !(yield* digestMatches(model, staged))
+              : identity(model, current) !== identity(model, hashed))) return false;
+            yield* fs.rename(staged, finalPath);
+            // Only links share the original file. A copied model can be used or removed independently.
+            yield* (method === "hardlink"
               ? fs.writeFileString(`${finalPath}.source`, file, { mode: 0o600 })
               : fs.remove(`${finalPath}.source`, { force: true })
-          ).pipe(Effect.ignore);
-          yield* fs
-            .writeFileString(`${finalPath}.verified`, marker, { mode: 0o600 })
-            .pipe(Effect.ignore);
-          linked.push(model.id);
+            ).pipe(Effect.ignore);
+            yield* fs.writeFileString(`${finalPath}.verified`, identity(model, current), { mode: 0o600 })
+              .pipe(Effect.ignore);
+            return true;
+          }).pipe(Effect.ensuring(fs.remove(staged, { force: true }).pipe(Effect.ignore)));
+          if (installed) linked.push(model.id);
         }
       }
       return linked;
@@ -332,7 +340,10 @@ const make = (directory: string, bundledDirectory?: string) => Effect.gen(functi
       yield* fs.makeDirectory(directory, { recursive: true });
       for (const copy of knownCopies(model)) {
         const linked = yield* link([model], copy).pipe(Effect.orElseSucceed(() => []));
-        if (linked.length > 0) return finalPath;
+        if (linked.length > 0) {
+          const installed = yield* installedPath(model);
+          if (installed) return installed;
+        }
       }
       const partialPath = `${finalPath}.${yield* random.uuidV4()}.part`;
       const url = `https://huggingface.co/${model.id}/resolve/${model.revision}/${model.filename}`;

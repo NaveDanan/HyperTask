@@ -6,7 +6,9 @@ import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem';
 import * as NodePathLayer from '@effect/platform-node/NodePath';
 import * as SecureRandom from 'effect/crypto/SecureRandom';
 import * as Effect from 'effect/Effect';
+import * as FileSystem from 'effect/FileSystem';
 import * as Layer from 'effect/Layer';
+import { systemError } from 'effect/PlatformError';
 import { FetchHttpClient } from 'effect/http';
 import { describe, expect, it, vi } from 'vitest';
 import { CloudSpeechError, DEFAULT_SPEECH_POST_PROCESSING_PROMPT } from '@shared/hyper-voice/speech';
@@ -141,6 +143,43 @@ it('verifies packaged models in place and uses them without fetching', async () 
     expect(await NodeFs.readdir(directory)).toEqual(['models']);
     expect(await NodeFs.readdir(bundled)).toEqual(['sample.gguf']);
     expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    await NodeFs.rm(directory, { recursive: true, force: true });
+  }
+});
+
+it.each(['file', 'folder'])('imports a model from a %s when the drives cannot be linked', async (kind) => {
+  const directory = await NodeFs.mkdtemp(NodePath.join(NodeOs.tmpdir(), 'hyper-voice-import-'));
+  const source = NodePath.join(directory, 'source');
+  const profile = NodePath.join(directory, 'profile');
+  const file = NodePath.join(source, 'sample.gguf');
+  const contents = 'verified model';
+  const model = {
+    id: 'test/model',
+    revision: 'test',
+    filename: 'sample.gguf',
+    size: contents.length,
+    sha256: createHash('sha256').update(contents).digest('hex'),
+  };
+  const fileSystem = Layer.effect(FileSystem.FileSystem, Effect.map(FileSystem.FileSystem, fs => ({
+    ...fs,
+    symlink: () => Effect.fail(systemError({ _tag: 'PermissionDenied', module: 'FileSystem', method: 'symlink' })),
+    link: () => Effect.fail(systemError({ _tag: 'Unknown', module: 'FileSystem', method: 'link', pathOrDescriptor: file })),
+  }))).pipe(Layer.provide(NodeFileSystem.layer));
+  const platform = Layer.mergeAll(fileSystem, NodePathLayer.layer, SecureRandom.layerWebCrypto, FetchHttpClient.layer);
+  try {
+    await NodeFs.mkdir(source);
+    await NodeFs.writeFile(file, contents);
+    await Effect.runPromise(Effect.gen(function* () {
+      const store = yield* SpeechModelStore.SpeechModelStore;
+      expect(yield* store.link([model], kind === 'file' ? file : source)).toEqual([model.id]);
+      expect(yield* store.installedPath(model)).toBe(NodePath.join(profile, model.filename));
+      expect(yield* store.linkedFrom(model)).toBeUndefined();
+      expect(yield* store.link([model], file)).toEqual([model.id]);
+      yield* store.remove(model);
+    }).pipe(Effect.provide(SpeechModelStore.layer(profile).pipe(Layer.provide(platform)))));
+    expect(await NodeFs.readFile(file, 'utf8')).toBe(contents);
+    expect(await NodeFs.readdir(profile)).toEqual([]);
   } finally {
     await NodeFs.rm(directory, { recursive: true, force: true });
   }
