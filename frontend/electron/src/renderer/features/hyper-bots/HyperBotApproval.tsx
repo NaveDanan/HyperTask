@@ -1,6 +1,6 @@
 // Ported from bot-hq (web/src/styles/cards.css), Copyright (c) 2026 Nick Vasilescu, MIT License. See features/hyper-bots/NOTICE.md.
 import { Check, CircleAlert, CircleSlash, LoaderCircle } from 'lucide-react';
-import { HYPER_BOTS_TOOLS, type HyperBotsApproval, type HyperBotsApprovalStatus, type HyperBotsCardRow, type HyperBotsDelivery, type HyperBotsSettings } from '@shared/HyperBots';
+import { HYPER_BOTS_TOOLS, HYPER_CLOUD_RUN_APPROVAL, type HyperBotsApproval, type HyperBotsApprovalStatus, type HyperBotsCardRow, type HyperBotsDelivery, type HyperBotsSettings } from '@shared/HyperBots';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { HyperBotToolLogo } from './HyperBotBrandLogos';
@@ -11,6 +11,11 @@ function HyperBotApprovalDetails({ approval, name }: { approval: HyperBotsApprov
   const tool = HYPER_BOTS_TOOLS[approval.tool as keyof typeof HYPER_BOTS_TOOLS];
   const write = approval.access === 'write';
   const rows = approval.card ?? [];
+  if (approval.tool === HYPER_CLOUD_RUN_APPROVAL) return <div className="space-y-1">
+    <h3 className="font-medium"><bdi>{name}</bdi> · Shared room request</h3>
+    <p dir="auto" className="break-words whitespace-pre-wrap">{approval.summary}</p>
+    <p className="text-xs text-muted-foreground">The bot’s reply will be visible to the room.</p>
+  </div>;
   return <div className="space-y-2">
     <div className="flex flex-wrap items-center gap-2">
       <span className="font-medium">{name}</span>
