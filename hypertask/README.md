@@ -28,10 +28,10 @@ For MMEMS, workloads and init containers pull from `artifactory.rafael.co.il/mem
 
 ```bash
 jf rt ping
-bash scripts/mirror-images.sh --hypercloud-tag 1.0.0-20261201.1
+bash scripts/mirror-images.sh --hypercloud-tag 1.1.0-20261201.1
 ```
 
-Build `hypercloud:1.0.0-20261201.1` from the [HyperCloud build instructions](../hypercloud/server/README.md) before publishing. The script checks the bundled source labels against the lock file and mirrors the unified image and the three infrastructure pins. Omit `--hypercloud-tag` to mirror just the infrastructure. It checks each tag before pushing and writes the verified digests to `.private/values.images.json`. It reuses matching platform content and rejects a conflicting tag. Docker may wrap matching platform content in a different OCI manifest when publishing. Grant mirror publishers Artifactory deploy permission without delete or overwrite permission to enforce immutability even with concurrent publishers.
+Build `hypercloud:1.1.0-20261201.1` from the [HyperCloud build instructions](../hypercloud/server/README.md) before publishing. The script checks the bundled source labels against the lock file and mirrors the unified image and the three infrastructure pins. Omit `--hypercloud-tag` to mirror just the infrastructure. It checks each tag before pushing and writes the verified digests to `.private/values.images.json`. It reuses matching platform content and rejects a conflicting tag. Docker may wrap matching platform content in a different OCI manifest when publishing. Grant mirror publishers Artifactory deploy permission without delete or overwrite permission to enforce immutability even with concurrent publishers.
 
 Copy the entire folder **and that generated image-values file** to the offline administration machine. Ensure its registry has the mirrored images before disconnecting. For a different internal registry use `--prefix registry.company.internal/team/`; MMEMS must keep its mandated Artifactory prefix. Images are currently pinned for **linux/amd64**. Bring the CLI binaries into the offline environment ahead of time.
 
@@ -128,6 +128,7 @@ Use normal certificate verification; install your company CA on the administrati
 
 - Save the exact values, image digests, application credentials and database/file backups for each release. Back up PostgreSQL and the SeaweedFS PVC consistently; test restores. Redis uses AOF persistence.
 - PVCs are retained by Helm uninstall and ArgoCD pruning. Uninstalling does not remove data. Reinstalling into retained claims requires deliberate PVC adoption or the `postgres.existingClaim`, `redis.existingClaim`, `storage.existingClaim` settings. Never delete PVCs to fix a rollout.
+- Upgrading from HyperCloud 1.0: rename `hypercloud.tickMs` to `hypercloud.maintenanceMs` in your values file. In 1.1, updates are pushed through PostgreSQL notifications, and this interval only drives schedules and lease expiry.
 - Upgrades: mirror the pinned infrastructure versions and a new immutable HyperCloud tag, retain the application Secret and PVCs, then use the same Helm command. The chart keeps Service names and URL paths while renaming Deployments by role. Changing Secret or CA ConfigMap contents requires a controlled restart of the affected workloads; do not casually rotate database/JWT/S3 keys.
 - NetworkPolicy permits communication within the backend release and controller ingress to nginx. HyperCloud has dedicated rules for nginx, PostgreSQL, AppFlowy Cloud and cluster DNS. Other components retain egress to services such as Keycloak and SMTP.
 - AI/indexing and public identity providers are disabled. The optional web frontend is off and has no prebuilt image in this bundle. To enable it, supply a separately published same-origin `/app`-compatible image in `images.web` and set `web.enabled=true`.
