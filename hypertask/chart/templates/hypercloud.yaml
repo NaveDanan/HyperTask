@@ -1,0 +1,83 @@
+{{- if .Values.hypercloud.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "hypertask.fullname" . }}-server
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "hypertask.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  replicas: {{ .Values.hypercloud.replicas }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "hypertask.selector" . | nindent 6 }}
+      app.kubernetes.io/component: server
+  template:
+    metadata:
+      labels:
+        {{- include "hypertask.selector" . | nindent 8 }}
+        app.kubernetes.io/component: server
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector: {kubernetes.io/arch: amd64, kubernetes.io/os: linux}
+      {{- include "hypertask.pullSecrets" . | nindent 6 }}
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: server
+          args: [server]
+          image: {{ include "hypertask.image" (dict "root" . "component" "hypercloud") | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            {{- include "hypertask.roleSecurity" . | nindent 12 }}
+          ports:
+            - {name: http, containerPort: 8081}
+          resources:
+            {{- toYaml .Values.hypercloud.resources | nindent 12 }}
+          env:
+            - name: PGHOST
+              value: {{ printf "%s-postgres" (include "hypertask.fullname" .) | quote }}
+            - {name: PGUSER, value: {{ .Values.postgres.username | quote }}}
+            - {name: PGDATABASE, value: {{ .Values.postgres.database | quote }}}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ .Values.global.existingSecret }}, key: POSTGRES_PASSWORD}
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef: {name: {{ .Values.global.existingSecret }}, key: JWT_SECRET}
+            - name: HYPERCLOUD_CLOUD_URL
+              value: {{ printf "http://%s-cloud:8000" (include "hypertask.fullname" .) | quote }}
+            - {name: HYPERCLOUD_MEMBERSHIP_CACHE_MS, value: {{ .Values.hypercloud.membershipCacheMs | quote }}}
+            - {name: HYPERCLOUD_LEASE_MS, value: {{ .Values.hypercloud.leaseMs | quote }}}
+            - {name: HYPERCLOUD_OFFLINE_EXPIRY_MS, value: {{ .Values.hypercloud.offlineExpiryMs | quote }}}
+            - {name: HYPERCLOUD_TICK_MS, value: {{ .Values.hypercloud.tickMs | quote }}}
+            - {name: HYPERCLOUD_MISFIRE_GRACE_MS, value: {{ .Values.hypercloud.misfireGraceMs | quote }}}
+            - {name: HYPERCLOUD_REQUESTS_PER_MINUTE, value: {{ .Values.hypercloud.requestsPerMinute | quote }}}
+            {{- if .Values.global.trustedCa.existingConfigMap }}
+            - {name: SSL_CERT_FILE, value: /etc/hyper-ca/ca-bundle.crt}
+            - {name: NODE_EXTRA_CA_CERTS, value: /etc/hyper-ca/ca-bundle.crt}
+          volumeMounts:
+            - {name: trusted-ca, mountPath: /etc/hyper-ca, readOnly: true}
+            {{- end }}
+          startupProbe:
+            httpGet: {path: /hypercloud/health, port: http}
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet: {path: /hypercloud/health, port: http}
+            periodSeconds: 15
+          readinessProbe:
+            httpGet: {path: /hypercloud/ready, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 5
+      {{- if .Values.global.trustedCa.existingConfigMap }}
+      volumes:
+        - name: trusted-ca
+          configMap:
+            name: {{ .Values.global.trustedCa.existingConfigMap }}
+            items: [{key: {{ .Values.global.trustedCa.key }}, path: ca-bundle.crt}]
+      {{- end }}
+{{- end }}

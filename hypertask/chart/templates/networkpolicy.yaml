@@ -10,6 +10,8 @@ spec:
   podSelector:
     matchLabels:
       {{- include "hypertask.selector" . | nindent 6 }}
+    matchExpressions:
+      - {key: app.kubernetes.io/component, operator: NotIn, values: [server]}
   policyTypes: [Ingress]
   ingress:
     - from:
@@ -28,7 +30,7 @@ spec:
   podSelector:
     matchLabels:
       {{- include "hypertask.selector" . | nindent 6 }}
-      app.kubernetes.io/component: proxy
+      app.kubernetes.io/component: gateway
   policyTypes: [Ingress]
   ingress:
     - from:
@@ -40,4 +42,42 @@ spec:
                   {{- toYaml .Values.networkPolicy.ingressControllerNamespaces | nindent 18 }}
       ports:
         - {protocol: TCP, port: 8080}
+{{- if .Values.hypercloud.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "hypertask.fullname" . }}-hypercloud
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "hypertask.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "hypertask.selector" . | nindent 6 }}
+      app.kubernetes.io/component: server
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "hypertask.selector" . | nindent 14 }}
+              app.kubernetes.io/component: gateway
+      ports: [{protocol: TCP, port: 8081}]
+  egress:
+    {{- range $component, $port := dict "postgres" 5432 "sync" 8000 }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "hypertask.selector" $ | nindent 14 }}
+              app.kubernetes.io/component: {{ $component }}
+      ports: [{protocol: TCP, port: {{ $port }}}]
+    {{- end }}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+{{- end }}
 {{- end }}

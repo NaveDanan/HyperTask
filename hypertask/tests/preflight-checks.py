@@ -46,7 +46,9 @@ def main():
         }
         values = folder / 'images.json'
         lock = json.loads((ROOT / 'images.lock.json').read_text())
-        values.write_text(json.dumps({'images': {key: {'digest': source.split('@')[1]} for key, source in lock['images'].items()}}))
+        images = {key: {'digest': source.split('@')[1]} for key, source in lock['infra'].items()}
+        images['hypercloud'] = {'digest': 'sha256:' + 'f' * 64}
+        values.write_text(json.dumps({'images': images}))
         state = copy.deepcopy(objects)
         def fake_run(command, content=None):
             if command[0] != 'kubectl':

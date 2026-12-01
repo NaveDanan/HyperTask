@@ -1,20 +1,20 @@
 # HyperTask on Kubernetes / K3s
 
-Use **[prod-values.yaml](prod-values.yaml)** for deployment. It contains every chart setting, all seven published Artifactory image digests, TLS/ingress, persistence, resources and company Keycloak authentication. No extra values files are needed.
+Use **[prod-values.yaml](prod-values.yaml)** for site and service settings. The new Artifactory layout is pending publication. Mirror the images first and apply the generated image digest overrides with the production values.
 
 Edit the marked cluster-specific settings first: hostname, StorageClass, ingress class/controller namespace, wildcard TLS Secret, and Keycloak realm/client. Examples are not the destination cluster's discovered configuration. Application credentials remain in Kubernetes Secrets. Use an Electron build that includes Keycloak browser sign-in.
 
 After creating the namespace and required Secrets as described below, run from this folder:
 
 ```bash
-python3 scripts/preflight.py -f prod-values.yaml
+python3 scripts/preflight.py -f prod-values.yaml -f .private/values.images.json
 helm upgrade --install hypertask ./chart --namespace hypertask \
-  -f prod-values.yaml --wait --timeout 15m
+  -f prod-values.yaml -f .private/values.images.json --wait --timeout 15m
 ```
 
-Published image release: **0.9.51-20261116T130531Z**. Mirroring is already complete for this release; see [published images](PUBLISHED-IMAGES.md). Split example values remain available for other configurations.
+The previous flat image layout is recorded in [published images](PUBLISHED-IMAGES.md). This chart uses one HyperCloud image and three infrastructure images.
 
-This folder installs the **backend** behind your cluster's existing HTTPS ingress. Electron stays on employee computers. The chart includes PostgreSQL/pgvector, Redis, SeaweedFS (S3), GoTrue, AppFlowy Cloud, nginx and an optional admin console. No external Helm dependencies or certificate downloads run at installation time.
+This folder installs the **backend** behind your cluster's existing HTTPS ingress. Electron stays on employee computers. The chart runs PostgreSQL/pgvector, Redis and SeaweedFS separately. HyperCloud provides the `auth` (GoTrue), `sync` (AppFlowy Cloud), `server` (shared rooms and schedules), `admin` (optional console), and `gateway` (nginx) roles. Each role runs in its own Deployment using the same image digest. No external Helm dependencies or certificate downloads run at installation time.
 
 Use a hostname already covered by your wildcard certificate, for example **hypertask.apps.company.internal** for **\*.apps.company.internal**. Add internal DNS pointing that name at the ingress address. Users connect on **443**. You do not need a new certificate if the existing certificate covers that name and employee computers trust its CA.
 
@@ -24,14 +24,14 @@ This is a fresh, single-replica data deployment, not an HA database setup. It do
 
 Required tools: Docker, Python 3.8+, JFrog CLI configured for Artifactory, Helm 3.17+, kubectl, openssl. Run commands below from this folder. The offline cluster needs access to its internal registry, DNS, storage and identity provider only.
 
-For MMEMS, every workload and init-container image must be mirrored under `artifactory.rafael.co.il/mems-docker-local-ww/danan/` and use `nave-pull-secret`. Never import images into nodes by hand. Keep each published tag immutable.
+For MMEMS, workloads and init containers pull from `artifactory.rafael.co.il/mems-docker-local-ww/` using `nave-pull-secret`. The unified image is published as `danan/hypercloud:<semver>-<yyyymmdd>.<n>`. The three infrastructure mirrors keep their source paths and tags. They are `docker.io/pgvector/pgvector:0.8.0-pg16`, `docker.io/library/redis:7.4.2-alpine`, and `docker.io/chrislusf/seaweedfs:3.85`. The lock file groups these under `infra` and the AppFlowy/GoTrue images copied into HyperCloud under `bundled`.
 
 ```bash
 jf rt ping
-bash scripts/mirror-images.sh --tag 0.9.51-20261116.1
+bash scripts/mirror-images.sh --hypercloud-tag 1.0.0-20261201.1
 ```
 
-Choose a new unique tag for each image release. The script pulls digest-pinned images from `images.lock.json`, checks existing tags, pushes missing images, verifies them and creates `.private/values.images.json`. It reuses an existing tag only when its image matches; it never replaces different content. Registry errors stop the script.
+Build `hypercloud:1.0.0-20261201.1` from the [HyperCloud build instructions](../hypercloud/server/README.md) before publishing. The script checks the bundled source labels against the lock file and mirrors the unified image and the three infrastructure pins. Omit `--hypercloud-tag` to mirror just the infrastructure. It checks each tag before pushing and writes the verified digests to `.private/values.images.json`. It reuses matching platform content and rejects a conflicting tag. Docker may wrap matching platform content in a different OCI manifest when publishing. Grant mirror publishers Artifactory deploy permission without delete or overwrite permission to enforce immutability even with concurrent publishers.
 
 Copy the entire folder **and that generated image-values file** to the offline administration machine. Ensure its registry has the mirrored images before disconnecting. For a different internal registry use `--prefix registry.company.internal/team/`; MMEMS must keep its mandated Artifactory prefix. Images are currently pinned for **linux/amd64**. Bring the CLI binaries into the offline environment ahead of time.
 
@@ -101,14 +101,14 @@ On an updated Electron build, set the HTTPS server in **Settings → Storage & s
 Select the intended kubeconfig/context first. The preflight reads the target cluster and does not apply resources.
 
 ```bash
-helm lint chart --strict -f prod-values.yaml
-python3 scripts/preflight.py -f prod-values.yaml
+helm lint chart --strict -f prod-values.yaml -f .private/values.images.json
+python3 scripts/preflight.py -f prod-values.yaml -f .private/values.images.json
 helm upgrade --install hypertask ./chart --namespace hypertask \
-  -f prod-values.yaml \
+  -f prod-values.yaml -f .private/values.images.json \
   --wait --timeout 15m
 ```
 
-Keep Keycloak, TLS, image and storage settings together in `prod-values.yaml` for all three commands. For another registry, also pass its prefix to preflight with `--registry-prefix`.
+Supply the same production values and generated digest overrides to lint, preflight and Helm. For another registry, also pass its repository prefix to preflight with `--registry-prefix`.
 
 ```bash
 kubectl -n hypertask get pods,svc,ingress,pvc
@@ -123,14 +123,20 @@ Use normal certificate verification; install your company CA on the administrati
 
 - Save the exact values, image digests, application credentials and database/file backups for each release. Back up PostgreSQL and the SeaweedFS PVC consistently; test restores. Redis uses AOF persistence.
 - PVCs are retained by Helm uninstall and ArgoCD pruning. Uninstalling does not remove data. Reinstalling into retained claims requires deliberate PVC adoption or the `postgres.existingClaim`, `redis.existingClaim`, `storage.existingClaim` settings. Never delete PVCs to fix a rollout.
-- Upgrades: mirror a new immutable tag, retain application Secret/PVCs, then use the same Helm command. Changing Secret or CA ConfigMap contents requires a controlled restart of the affected workloads; do not casually rotate database/JWT/S3 keys.
-- NetworkPolicy permits communication within this release and ingress to nginx from the configured controller namespace. Egress stays open for internal DNS, Keycloak, SMTP and registry-related infrastructure; internet isolation belongs to the on-prem network. Check CNI support and controller networking if ingress is blocked.
-- AI/indexing and public identity providers are disabled. The optional web frontend is off and has no prebuilt image in this bundle. To enable it, supply a same-origin `/app`-compatible image, add its pinned source as `web` in the image lock, mirror it, then set `web.enabled=true`.
+- Upgrades: mirror the pinned infrastructure versions and a new immutable HyperCloud tag, retain the application Secret and PVCs, then use the same Helm command. The chart keeps Service names and URL paths while renaming Deployments by role. Changing Secret or CA ConfigMap contents requires a controlled restart of the affected workloads; do not casually rotate database/JWT/S3 keys.
+- NetworkPolicy permits communication within the backend release and controller ingress to nginx. HyperCloud has dedicated rules for nginx, PostgreSQL, AppFlowy Cloud and cluster DNS. Other components retain egress to services such as Keycloak and SMTP.
+- AI/indexing and public identity providers are disabled. The optional web frontend is off and has no prebuilt image in this bundle. To enable it, supply a separately published same-origin `/app`-compatible image in `images.web` and set `web.enabled=true`.
 - Admin console is at `/console` and may be disabled with `admin.enabled=false`. Restrict access according to your company's policy. The chart does not create an administrator user or SMTP server.
 - Optional ArgoCD: adapt `argocd/application.example.yaml` to the repository/path holding this folder and your non-secret image/site values. Sync manually after committing the configuration. Secrets remain external to Git.
 
+## HyperCloud server
+
+The `server` role serves REST at `/hypercloud/api/v1/` and WebSocket connections at `/hypercloud/ws` through the `gateway` role. Its pod runs as a non-root user on a read-only filesystem, reads `JWT_SECRET` and `POSTGRES_PASSWORD` from the existing stack Secret, and uses the existing database and workspace service. The NetworkPolicy allows nginx ingress and PostgreSQL, AppFlowy Cloud and cluster DNS egress. The server applies its migrations at startup. Adjust replicas, lease time, offline expiry and scheduler polling in `hypercloud` values. The gateway generates nginx configuration from Service addresses and mounts an `emptyDir` for its PID, configuration and temporary files.
+
+HyperCloud supports shared rooms and schedules. Workers run on the bot owner's desktop. The desktop client integration is a separate task. See the [HyperCloud server README](../hypercloud/server/README.md) for the API, worker protocol, trust boundaries, local build and real-service tests.
+
 For rendering checks without publishing images: `python3 tests/validate.py` (Helm and PyYAML required). Render-test image tags are for tests only and must never be deployed. See `VALIDATION.md` for what was actually checked.
 
-Additional validation: `python3 tests/preflight-checks.py` exercises simulated cluster reads and real certificate matching. The opt-in `python3 tests/smoke-compose.py` runs an isolated Docker backend test on a Linux test host using pinned source images, then removes its own containers and volumes. It does not deploy to Kubernetes.
+Additional validation: `python3 tests/preflight-checks.py` exercises simulated cluster reads and real certificate matching. The opt-in `python3 tests/smoke-compose.py` runs an isolated Docker backend test on a Linux test host using the local unified image and pinned infrastructure, then removes its own containers and volumes. It does not deploy to Kubernetes.
 
 The portable copy includes `bundle.sha256`; run `sha256sum --check bundle.sha256` from this folder to verify its static files.

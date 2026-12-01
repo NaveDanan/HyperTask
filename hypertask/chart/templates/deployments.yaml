@@ -2,65 +2,74 @@
 {{- range $component := list "gotrue" "cloud" "admin" "proxy" "web" }}
 {{- $config := index $root.Values (ternary "auth" $component (eq $component "gotrue")) }}
 {{- if or (not (has $component (list "admin" "web"))) $config.enabled }}
+{{- $role := include "hypertask.role" $component }}
+{{- $fullname := include "hypertask.fullname" $root }}
+{{- $image := include "hypertask.image" (dict "root" $root "component" (ternary "web" "hypercloud" (eq $component "web"))) }}
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "hypertask.fullname" $root }}-{{ $component }}
+  name: {{ $fullname }}-{{ $role }}
   namespace: {{ $root.Release.Namespace }}
   labels:
     {{- include "hypertask.labels" $root | nindent 4 }}
-    app.kubernetes.io/component: {{ $component }}
+    app.kubernetes.io/component: {{ $role }}
 spec:
   replicas: {{ $config.replicas }}
   revisionHistoryLimit: 3
   selector:
     matchLabels:
       {{- include "hypertask.selector" $root | nindent 6 }}
-      app.kubernetes.io/component: {{ $component }}
+      app.kubernetes.io/component: {{ $role }}
   template:
     metadata:
       annotations:
         checksum/config: {{ include (print $root.Template.BasePath "/configmap.yaml") $root | sha256sum }}
       labels:
         {{- include "hypertask.selector" $root | nindent 8 }}
-        app.kubernetes.io/component: {{ $component }}
+        app.kubernetes.io/component: {{ $role }}
     spec:
       automountServiceAccountToken: false
       nodeSelector: {kubernetes.io/arch: amd64, kubernetes.io/os: linux}
       {{- include "hypertask.pullSecrets" $root | nindent 6 }}
       terminationGracePeriodSeconds: 60
+      {{- if ne $component "web" }}
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+        {{- if eq $role "gateway" }}
+        fsGroup: 1000
+        {{- end }}
+      {{- end }}
       {{- if has $component (list "gotrue" "cloud") }}
       initContainers:
-        - name: wait-postgres
-          image: {{ include "hypertask.image" (dict "root" $root "component" "postgres") | quote }}
-          command: [sh, -ec]
-          args: ['until pg_isready -h {{ include "hypertask.fullname" $root }}-postgres -U {{ $root.Values.postgres.username }} -d {{ $root.Values.postgres.database }}; do sleep 3; done']
+        - name: wait-backend
+          image: {{ $image | quote }}
+          command: [node, /opt/hypercloud/HyperCloudWait.mjs]
+          args:
+            - {{ printf "tcp://%s-postgres:5432" $fullname | quote }}
+            {{- if eq $component "cloud" }}
+            - {{ printf "http://%s-gotrue:9999/health" $fullname | quote }}
+            - {{ printf "tcp://%s-redis:6379" $fullname | quote }}
+            - {{ printf "tcp://%s-storage:9000" $fullname | quote }}
+            {{- end }}
+          securityContext:
+            {{- include "hypertask.roleSecurity" $root | nindent 12 }}
           resources:
             requests: {cpu: 10m, memory: 32Mi}
             limits: {cpu: 250m, memory: 128Mi}
-        {{- if eq $component "cloud" }}
-        - name: wait-backend
-          image: {{ include "hypertask.image" (dict "root" $root "component" "proxy") | quote }}
-          command: [sh, -ec]
-          args:
-            - >-
-              until wget -q -O /dev/null http://{{ include "hypertask.fullname" $root }}-gotrue:9999/health
-              && nc -z {{ include "hypertask.fullname" $root }}-redis 6379
-              && nc -z {{ include "hypertask.fullname" $root }}-storage 9000;
-              do sleep 3; done
-          resources:
-            requests: {cpu: 10m, memory: 16Mi}
-            limits: {cpu: 250m, memory: 64Mi}
-        {{- end }}
       {{- end }}
       containers:
-        - name: {{ $component }}
-          image: {{ include "hypertask.image" (dict "root" $root "component" $component) | quote }}
+        - name: {{ $role }}
+          image: {{ $image | quote }}
           imagePullPolicy: IfNotPresent
+          {{- if ne $component "web" }}
+          args: [{{ $role | quote }}]
+          securityContext:
+            {{- include "hypertask.roleSecurity" $root | nindent 12 }}
+          {{- end }}
           resources:
             {{- toYaml $config.resources | nindent 12 }}
-          {{- if has $component (list "gotrue" "cloud" "admin") }}
+          {{- if ne $component "web" }}
           env:
           {{- if eq $component "gotrue" }}
             - name: GOTRUE_DB_DRIVER
@@ -202,7 +211,7 @@ spec:
               value: "127.0.0.1"
             - name: AI_SERVER_PORT
               value: "5001"
-          {{- else }}
+          {{- else if eq $component "admin" }}
             - name: RUST_LOG
               value: "info"
             - name: ADMIN_FRONTEND_REDIS_URL
@@ -213,8 +222,20 @@ spec:
               value: {{ printf "http://%s-cloud:8000" (include "hypertask.fullname" $root) | quote }}
             - name: ADMIN_FRONTEND_PATH_PREFIX
               value: "/console"
+          {{- else if eq $component "proxy" }}
+            - {name: HYPERCLOUD_SYNC_ADDRESS, value: {{ printf "%s-cloud:8000" $fullname | quote }}}
+            - {name: HYPERCLOUD_AUTH_ADDRESS, value: {{ printf "%s-gotrue:9999" $fullname | quote }}}
+            - {name: HYPERCLOUD_STORAGE_ADDRESS, value: {{ printf "%s-storage:9000" $fullname | quote }}}
+            - {name: HYPERCLOUD_SERVER_ADDRESS, value: {{ ternary (printf "%s-hypercloud:8081" $fullname) "" $root.Values.hypercloud.enabled | quote }}}
+            - {name: HYPERCLOUD_PROXY_MAX_BODY_SIZE, value: {{ $config.maxBodySize | quote }}}
+            {{- if $root.Values.admin.enabled }}
+            - {name: HYPERCLOUD_ADMIN_ADDRESS, value: {{ printf "%s-admin:3000" $fullname | quote }}}
+            {{- end }}
+            {{- if $root.Values.web.enabled }}
+            - {name: HYPERCLOUD_WEB_ADDRESS, value: {{ printf "%s-web:80" $fullname | quote }}}
+            {{- end }}
           {{- end }}
-            {{- if $root.Values.global.trustedCa.existingConfigMap }}
+            {{- if and (ne $role "gateway") $root.Values.global.trustedCa.existingConfigMap }}
             - {name: SSL_CERT_FILE, value: /etc/hyper-ca/ca-bundle.crt}
             - {name: CURL_CA_BUNDLE, value: /etc/hyper-ca/ca-bundle.crt}
             {{- end }}
@@ -242,23 +263,20 @@ spec:
             tcpSocket: {port: http}
             periodSeconds: 20
             failureThreshold: 6
-          {{- if or (eq $component "proxy") (and (has $component (list "gotrue" "cloud" "admin")) $root.Values.global.trustedCa.existingConfigMap) }}
+          {{- if eq $role "gateway" }}
           volumeMounts:
-            {{- if eq $component "proxy" }}
-            - {name: nginx, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true}
-            {{- else }}
-            - {name: trusted-ca, mountPath: /etc/hyper-ca, readOnly: true}
-            {{- end }}
+            - {name: nginx-tmp, mountPath: /tmp}
       volumes:
-        {{- if eq $component "proxy" }}
-        - name: nginx
-          configMap: {name: {{ include "hypertask.fullname" $root }}-config}
-        {{- else }}
+        - name: nginx-tmp
+          emptyDir: {}
+          {{- else if and (ne $component "web") $root.Values.global.trustedCa.existingConfigMap }}
+          volumeMounts:
+            - {name: trusted-ca, mountPath: /etc/hyper-ca, readOnly: true}
+      volumes:
         - name: trusted-ca
           configMap:
             name: {{ $root.Values.global.trustedCa.existingConfigMap }}
             items: [{key: {{ $root.Values.global.trustedCa.key }}, path: ca-bundle.crt}]
-        {{- end }}
           {{- end }}
 {{- end }}
 {{- end }}

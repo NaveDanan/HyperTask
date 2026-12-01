@@ -73,10 +73,7 @@
         "postgres",
         "redis",
         "storage",
-        "gotrue",
-        "cloud",
-        "admin",
-        "proxy",
+        "hypercloud",
         "web"
       ],
       "additionalProperties": {
@@ -309,6 +306,52 @@
         "replicas": {
           "type": "integer",
           "minimum": 1
+        }
+      }
+    },
+    "hypercloud": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "replicas": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "resources": {
+          "type": "object"
+        },
+        "membershipCacheMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60000
+        },
+        "leaseMs": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 300000
+        },
+        "offlineExpiryMs": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 604800000
+        },
+        "tickMs": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 10000
+        },
+        "misfireGraceMs": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 120000
+        },
+        "requestsPerMinute": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 10000
         }
       }
     }

@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_PREFIX = 'artifactory.rafael.co.il/mems-docker-local-ww/danan/'
+DEFAULT_PREFIX = 'artifactory.rafael.co.il/mems-docker-local-ww/'
 
 
 def run(command, capture=False, check=True):
@@ -28,13 +28,30 @@ def image_fingerprint(reference):
     return hashlib.sha256(json.dumps(content, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
-def mirror(component, source, tag, prefix, platform):
-    if not re.fullmatch(r'.+@sha256:[a-f0-9]{64}', source):
-        raise ValueError('Every source image must have a pinned SHA-256 digest: ' + component)
-    repository = prefix + 'hypertask-' + component
+def upstream_target(source):
+    locator, separator, digest = source.partition('@')
+    if not separator or not re.fullmatch(r'sha256:[a-f0-9]{64}', digest):
+        raise ValueError('Every upstream image must have a pinned SHA-256 digest')
+    path, separator, tag = locator.rpartition(':')
+    if not separator or not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}', tag) or tag.lower() == 'latest':
+        raise ValueError('Every upstream image must have an explicit version tag')
+    first, slash, remaining = path.partition('/')
+    explicit = slash and ('.' in first or ':' in first or first == 'localhost')
+    registry, repository = (first, remaining) if explicit else ('docker.io', path)
+    if registry in ('index.docker.io', 'registry-1.docker.io'):
+        registry = 'docker.io'
+    if registry == 'docker.io' and '/' not in repository:
+        repository = 'library/' + repository
+    if not re.fullmatch(r'[a-z0-9.-]+', registry) or not re.fullmatch(r'[a-z0-9][a-z0-9._/-]*', repository):
+        raise ValueError('Unsupported upstream registry or image repository')
+    return registry + '/' + repository, tag
+
+
+def mirror(component, source, repository, tag, platform, *, local=False):
     target = repository + ':' + tag
     print('Mirroring', component, 'to', target, flush=True)
-    run(['docker', 'pull', '--platform', platform, source])
+    if not local:
+        run(['docker', 'pull', '--platform', platform, source])
     expected = image_fingerprint(source)
     # jf authenticates Docker with the configured JFrog token. Check target first.
     previous = run(['jf', 'docker', 'pull', target, '--platform', platform], True, False)
@@ -64,18 +81,29 @@ def mirror(component, source, tag, prefix, platform):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--tag', required=True, help='New unique tag, e.g. 0.9.51-20261116.1')
+    parser.add_argument('--hypercloud-tag', help='Also mirror a local hypercloud image with this immutable tag')
     parser.add_argument('--prefix', default=DEFAULT_PREFIX)
     parser.add_argument('--output', type=Path, default=ROOT / '.private/values.images.json')
     args = parser.parse_args()
-    if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}', args.tag) or args.tag.lower() == 'latest' or 'REPLACE' in args.tag:
-        parser.error('Use a unique, immutable Docker tag')
+    if args.hypercloud_tag and not re.fullmatch(r'\d+\.\d+\.\d+-\d{8}\.\d+', args.hypercloud_tag):
+        parser.error('--hypercloud-tag must look like 1.0.0-20261201.1')
     if not args.prefix.endswith('/') or '://' in args.prefix:
         parser.error('--prefix must be a registry/repository prefix ending in /')
     lock = json.loads((ROOT / 'images.lock.json').read_text())
+    targets = {key: upstream_target(source) for key, source in lock['infra'].items()}
+    hypercloud = 'hypercloud:' + args.hypercloud_tag if args.hypercloud_tag else None
+    if hypercloud:
+        image_fingerprint(hypercloud)
+        labels = json.loads(run(['docker', 'image', 'inspect', '--format', '{{json .Config.Labels}}', hypercloud], True).stdout)
+        if any((labels or {}).get('io.hypercloud.bundled.' + role) != source for role, source in lock['bundled'].items()):
+            raise ValueError('The local HyperCloud image does not match the bundled source pins')
     images = {}
-    for component, source in lock['images'].items():
-        images[component] = mirror(component, source, args.tag, args.prefix, lock['platform'])
+    for component, source in lock['infra'].items():
+        repository, tag = targets[component]
+        images[component] = mirror(component, source, args.prefix + repository, tag, lock['platform'])
+    if hypercloud:
+        images['hypercloud'] = mirror('hypercloud', hypercloud, args.prefix + 'danan/hypercloud',
+                                     args.hypercloud_tag, lock['platform'], local=True)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps({'global': {'imageRegistryPrefix': args.prefix}, 'images': images}, indent=2) + '\n')
     print('Verified image overrides written to', args.output)

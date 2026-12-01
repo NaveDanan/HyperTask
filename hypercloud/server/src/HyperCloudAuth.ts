@@ -1,0 +1,89 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { z } from 'zod';
+import { HyperCloudId } from './HyperCloudProtocol.js';
+
+export class HyperCloudFault extends Error {
+  constructor(readonly status: number, readonly code: string) {
+    super(code);
+  }
+}
+
+export const HyperCloudMissing = () => new HyperCloudFault(404, 'not_found');
+export const HyperCloudDenied = () => new HyperCloudFault(403, 'workspace_access_denied');
+export const HyperCloudConflict = (code: string) => new HyperCloudFault(409, code);
+export const HyperCloudUnauthorized = () => new HyperCloudFault(401, 'unauthorized');
+const clockSkewSeconds = 5;
+const jwtHeader = z.object({ alg: z.literal('HS256') });
+const jwtClaims = z.object({
+  sub: HyperCloudId, aud: z.literal('authenticated'), exp: z.number().int().positive().max(253402300799),
+  nbf: z.number().int().optional(),
+});
+const workspaceList = z.object({ code: z.literal(0), data: z.array(z.object({ workspace_id: HyperCloudId })) });
+
+export interface HyperCloudIdentity {
+  userId: string;
+  token: string;
+  expiresAt: number;
+}
+
+export function verifyHyperCloudToken(token: string, secret: string, now = Date.now()): HyperCloudIdentity {
+  if (token.length > 8192 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) {
+    throw HyperCloudUnauthorized();
+  }
+  const [header, payload, signature] = token.split('.');
+  const actual = Buffer.from(signature, 'base64url');
+  const expected = createHmac('sha256', secret).update(header + '.' + payload).digest();
+  if (actual.length !== expected.length || signature !== actual.toString('base64url') || !timingSafeEqual(actual, expected)) {
+    throw HyperCloudUnauthorized();
+  }
+  try {
+    jwtHeader.parse(JSON.parse(Buffer.from(header, 'base64url').toString('utf8')));
+    const claims = jwtClaims.parse(JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')));
+    if (claims.exp + clockSkewSeconds <= now / 1000 ||
+        (claims.nbf !== undefined && claims.nbf - clockSkewSeconds > now / 1000)) {
+      throw HyperCloudUnauthorized();
+    }
+    return { userId: claims.sub, token, expiresAt: claims.exp * 1000 };
+  } catch {
+    throw HyperCloudUnauthorized();
+  }
+}
+
+export class HyperCloudMembership {
+  private readonly cache = new Map<string, { expiresAt: number; workspaces: Set<string> }>();
+
+  constructor(private readonly cloudUrl: string, private readonly ttlMs: number) {}
+
+  async require(identity: HyperCloudIdentity, workspaceId: string, fresh: boolean): Promise<void> {
+    const cached = this.cache.get(identity.userId);
+    if (!fresh && cached && cached.expiresAt > Date.now()) {
+      if (!cached.workspaces.has(workspaceId)) throw HyperCloudDenied();
+      return;
+    }
+    let response: Response;
+    let payload: unknown;
+    try {
+      response = await fetch(new URL('/api/workspace', this.cloudUrl), {
+        headers: { authorization: `Bearer ${identity.token}` },
+        signal: AbortSignal.timeout(3500),
+        redirect: 'error',
+      });
+      if ([401, 403, 404].includes(response.status)) {
+        this.cache.delete(identity.userId);
+        throw HyperCloudDenied();
+      }
+      if (!response.ok) throw new Error('Cloud status');
+      payload = await response.json();
+    } catch (error) {
+      if (error instanceof HyperCloudFault) throw error;
+      throw new HyperCloudFault(503, 'workspace_authority_unavailable');
+    }
+    const result = workspaceList.safeParse(payload);
+    if (!result.success) throw new HyperCloudFault(503, 'workspace_authority_unavailable');
+    const workspaces = new Set(result.data.data.map(item => item.workspace_id));
+    this.cache.delete(identity.userId);
+    if (this.cache.size >= 2000) this.cache.delete(this.cache.keys().next().value!);
+    this.cache.set(identity.userId, { expiresAt: Date.now() + this.ttlMs, workspaces });
+    if (!workspaces.has(workspaceId)) throw HyperCloudDenied();
+  }
+}

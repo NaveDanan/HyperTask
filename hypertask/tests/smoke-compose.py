@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Opt-in Linux Docker smoke test of rendered chart settings. No Kubernetes writes.
-Uses pinned source images from images.lock.json on a Docker test host, NOT cluster
+Uses pinned infrastructure images and a local unified HyperCloud image, on a Docker test host, not cluster
 nodes. Creates a random Compose project and removes only its containers/volumes.
 """
 import argparse
@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--helm', default='helm')
+    parser.add_argument('--hypercloud-image', default='hypercloud:1.0.0-20261201.1')
     args = parser.parse_args()
     project = 'hyper-chart-smoke-' + secrets.token_hex(4)
     lock = json.loads((ROOT / 'images.lock.json').read_text())
@@ -38,13 +39,15 @@ def main():
         resources = [o for o in yaml.safe_load_all(render) if o]
         config = next(o['data'] for o in resources if o['kind'] == 'ConfigMap')
         services, volumes = {}, {}
+        service_names = {obj['spec']['selector']['app.kubernetes.io/component']: obj['metadata']['name']
+                         for obj in resources if obj['kind'] == 'Service' and obj['spec'].get('clusterIP') != 'None'}
         for obj in resources:
             if obj['kind'] not in ('StatefulSet', 'Deployment'):
                 continue
             pod = obj['spec']['template']['spec']
             container = pod['containers'][0]
             component = container['name']
-            service_name = obj['metadata']['name']
+            service_name = service_names[component]
             env = {}
             for item in container.get('env', []):
                 if 'value' in item:
@@ -54,31 +57,33 @@ def main():
                     env[item['name']] = credentials.get(ref['key'], '')
                 else:
                     env[item['name']] = service_name  # POD_IP: Docker DNS alias for SeaweedFS
-            service = {'image': lock['images'][component], 'platform': lock['platform'], 'environment': env, 'restart': 'on-failure:5'}
+            service = {'image': lock['infra'].get(component, args.hypercloud_image), 'platform': lock['platform'], 'environment': env, 'restart': 'on-failure:5'}
+            if container.get('securityContext', {}).get('readOnlyRootFilesystem'):
+                service['read_only'] = True
             if container.get('workingDir'):
                 service['working_dir'] = container['workingDir']
             if container.get('args'):
                 service['command'] = [re.sub(r'\$\(([^)]+)\)', lambda match: env[match[1]], a) for a in container['args']]
-            previous = None
             for number, init in enumerate(pod.get('initContainers', [])):
                 init_name = service_name + '-init-' + str(number)
-                init_component = 'postgres' if init['name'] == 'wait-postgres' else 'proxy'
-                dependencies = {project + '-postgres': {'condition': 'service_started'}}
-                if previous:
-                    dependencies[previous] = {'condition': 'service_completed_successfully'}
-                    dependencies.update({project + '-' + c: {'condition': 'service_started'} for c in ('gotrue', 'redis', 'storage')})
-                services[init_name] = {'image': lock['images'][init_component], 'entrypoint': init['command'],
+                needed = ('postgres',) if component == 'auth' else ('postgres', 'auth', 'redis', 'storage')
+                dependencies = {service_names[role]: {'condition': 'service_started'} for role in needed}
+                services[init_name] = {'image': args.hypercloud_image, 'entrypoint': init['command'],
                                        'command': init['args'], 'depends_on': dependencies}
-                previous = init_name
-            if previous:
-                service['depends_on'] = {previous: {'condition': 'service_completed_successfully'}}
-            if component == 'proxy':
-                service['depends_on'] = {project + '-' + c: {'condition': 'service_started'} for c in ('cloud', 'gotrue', 'storage', 'admin')}
+                service.setdefault('depends_on', {})[init_name] = {'condition': 'service_completed_successfully'}
+            if component == 'gateway':
+                service['depends_on'] = {service_names[role]: {'condition': 'service_started'}
+                                         for role in ('auth', 'sync', 'admin', 'server', 'storage') if role in service_names}
+            if component == 'storage':
+                service['command'] += ['-master.volumePreallocate=false', '-master.volumeSizeLimitMB=32']
             if component in ('postgres', 'redis'):
                 service['healthcheck'] = {'test': ['CMD', *[part.replace('$', '$$') for part in container['readinessProbe']['exec']['command']]], 'interval': '2s', 'timeout': '5s', 'retries': 60}
             mounts = {v['name']: v for v in pod.get('volumes', [])}
             for mount in container.get('volumeMounts', []):
                 volume = mounts[mount['name']]
+                if 'emptyDir' in volume:
+                    service.setdefault('tmpfs', []).append(mount['mountPath'] + ':mode=1777')
+                    continue
                 if 'persistentVolumeClaim' in volume:
                     source = component + '-data'
                     volumes[source] = {}
@@ -96,7 +101,7 @@ def main():
                         source = source / mount['subPath']
                     source = str(source)
                 service.setdefault('volumes', []).append(source + ':' + mount['mountPath'] + (':ro' if mount.get('readOnly') else ''))
-            if component == 'proxy':
+            if component == 'gateway':
                 service['ports'] = ['127.0.0.1::8080']
             services[service_name] = service
         compose_path = folder / 'compose.json'
@@ -106,8 +111,8 @@ def main():
         def command(*parts, check=True):
             return subprocess.run([*compose, *parts], check=check, capture_output=True, text=True)
         try:
-            command('up', '-d', '--quiet-pull')
-            endpoint = command('port', project + '-proxy', '8080').stdout.strip()
+            command('up', '-d', '--pull', 'never')
+            endpoint = command('port', service_names['gateway'], '8080').stdout.strip()
             origin = 'http://' + endpoint
             def request(path, data=None, headers=None, method=None):
                 req = urllib.request.Request(origin + path, data=data, headers=headers or {}, method=method)

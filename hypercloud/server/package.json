@@ -1,0 +1,31 @@
+{
+  "name": "hypercloud-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "HyperCloud service: shared Hyper-Bot rooms and scheduled tasks for HyperTask.",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "croner": "^11.0.1",
+    "pg": "^8.23.1",
+    "ws": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
+    "@types/ws": "^8.18.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "scripts": {
+    "test:integration": "node --test test/HyperCloudIntegration.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc && node --input-type=module -e \"import { cpSync } from 'node:fs'; cpSync('src/migrations', 'dist/migrations', { recursive: true })\"",
+    "start": "node dist/HyperCloudServer.js"
+  }
+}

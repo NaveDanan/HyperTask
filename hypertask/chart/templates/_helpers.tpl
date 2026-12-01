@@ -39,3 +39,16 @@ imagePullSecrets:
 {{- toYaml . | nindent 2 }}
 {{- end }}
 {{- end -}}
+
+{{- define "hypertask.role" -}}
+{{- default . (index (dict "gotrue" "auth" "cloud" "sync" "proxy" "gateway" "hypercloud" "server") .) -}}
+{{- end -}}
+
+{{- define "hypertask.roleSecurity" -}}
+runAsNonRoot: true
+runAsUser: 1000
+runAsGroup: 1000
+readOnlyRootFilesystem: true
+allowPrivilegeEscalation: false
+capabilities: {drop: [ALL]}
+{{- end -}}

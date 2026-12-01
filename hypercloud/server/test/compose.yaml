@@ -1,0 +1,146 @@
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.0-pg16@sha256:a132765ec351c65111b5b675928a3a0515a466a40f97277329db8b8209ad8bc9
+    environment:
+      POSTGRES_USER: hypertest
+      POSTGRES_DB: hypertest
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Use the integration runner}
+    volumes:
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: [CMD, pg_isready, -h, localhost, -U, hypertest]
+      interval: 1s
+      timeout: 3s
+      retries: 45
+  redis:
+    image: redis:7.4.2-alpine@sha256:02419de7eddf55aa5bcf49efb74e88fa8d931b4d77c07eff8a6b2144472b6952
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+  storage:
+    image: chrislusf/seaweedfs:3.85@sha256:49312939c00c01e5ee6afbd7d728b18027821d3764c35a797a72acd4fdf3296a
+    working_dir: /data
+    ports: ['127.0.0.1::9000']
+    command: [server, -dir=/data, -ip=127.0.0.1, -ip.bind=0.0.0.0, -s3, -s3.port=9000, -s3.config=/etc/seaweedfs/s3.json, -volume.max=5, -master.volumePreallocate=false, -master.volumeSizeLimitMB=32, -volume.fileSizeLimitMB=16]
+    volumes:
+      - ${HYPERCLOUD_S3_CONFIG:?Use the integration runner}:/etc/seaweedfs/s3.json:ro
+  gotrue:
+    image: &hypercloud-image hypercloud:1.0.0-20261201.1
+    command: [auth]
+    read_only: true
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, node, -e, 'fetch("http://127.0.0.1:9999/health").then(res => { if (!res.ok) process.exitCode = 1 })']
+      interval: 1s
+      timeout: 3s
+      retries: 45
+    environment:
+      PORT: '9999'
+      GOTRUE_API_HOST: 0.0.0.0
+      DATABASE_URL: postgres://hypertest:${POSTGRES_PASSWORD}@postgres:5432/hypertest?search_path=auth
+      GOTRUE_DB_DRIVER: postgres
+      API_EXTERNAL_URL: http://gotrue:9999
+      GOTRUE_SITE_URL: http://127.0.0.1
+      GOTRUE_JWT_SECRET: ${JWT_SECRET}
+      GOTRUE_JWT_EXP: '7200'
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_ADMIN_GROUP_NAME: supabase_admin
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: 'true'
+      GOTRUE_MAILER_AUTOCONFIRM: 'true'
+      GOTRUE_SMTP_HOST: smtp-disabled
+      GOTRUE_SMTP_ADMIN_EMAIL: test@example.invalid
+  cloud:
+    image: *hypercloud-image
+    command: [sync]
+    read_only: true
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      gotrue: {condition: service_healthy}
+      storage: {condition: service_started}
+    restart: 'on-failure:5'
+    environment:
+      APPFLOWY_ENVIRONMENT: local
+      APPFLOWY_DATABASE_URL: postgres://hypertest:${POSTGRES_PASSWORD}@postgres:5432/hypertest
+      APPFLOWY_REDIS_URI: redis://redis:6379
+      APPFLOWY_GOTRUE_BASE_URL: http://gotrue:9999
+      APPFLOWY_GOTRUE_JWT_SECRET: ${JWT_SECRET}
+      APPFLOWY_ACCESS_CONTROL: 'true'
+      APPFLOWY_S3_CREATE_BUCKET: 'true'
+      APPFLOWY_S3_USE_MINIO: 'true'
+      APPFLOWY_S3_MINIO_URL: http://storage:9000
+      APPFLOWY_S3_ACCESS_KEY: hypertest
+      APPFLOWY_S3_SECRET_KEY: ${HYPERCLOUD_S3_SECRET}
+      APPFLOWY_S3_BUCKET: hypertest
+      APPFLOWY_S3_REGION: us-east-1
+      APPFLOWY_WEB_URL: http://127.0.0.1
+      APPFLOWY_S3_PRESIGNED_URL_ENDPOINT: http://127.0.0.1/minio-api
+      AI_SERVER_HOST: 127.0.0.1
+      AI_SERVER_PORT: '5001'
+      APPFLOWY_INDEXER_ENABLED: 'false'
+      APPFLOWY_MAILER_SMTP_HOST: smtp-disabled
+      APPFLOWY_MAILER_SMTP_PORT: '25'
+      APPFLOWY_MAILER_SMTP_USERNAME: ''
+      APPFLOWY_MAILER_SMTP_EMAIL: test@example.invalid
+      APPFLOWY_MAILER_SMTP_PASSWORD: ''
+      APPFLOWY_MAILER_SMTP_TLS_KIND: none
+  server: &server-settings
+    image: *hypercloud-image
+    command: [server]
+    read_only: true
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+    depends_on:
+      postgres: {condition: service_healthy}
+      cloud: {condition: service_started}
+    environment:
+      PGHOST: postgres
+      PGUSER: hypertest
+      PGDATABASE: hypertest
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      HYPERCLOUD_CLOUD_URL: http://cloud:8000
+      HYPERCLOUD_LEASE_MS: '2200'
+      HYPERCLOUD_OFFLINE_EXPIRY_MS: '4500'
+      HYPERCLOUD_TICK_MS: '150'
+      HYPERCLOUD_MISFIRE_GRACE_MS: '1500'
+  server2:
+    <<: *server-settings
+  admin:
+    image: *hypercloud-image
+    command: [admin]
+    read_only: true
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+    depends_on:
+      gotrue: {condition: service_healthy}
+      cloud: {condition: service_started}
+    environment:
+      ADMIN_FRONTEND_REDIS_URL: redis://redis:6379
+      ADMIN_FRONTEND_GOTRUE_URL: http://gotrue:9999
+      ADMIN_FRONTEND_APPFLOWY_CLOUD_URL: http://cloud:8000
+      ADMIN_FRONTEND_PATH_PREFIX: /console
+  gateway: &gateway-settings
+    image: *hypercloud-image
+    command: [gateway]
+    read_only: true
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+    tmpfs: ['/tmp:mode=1777']
+    depends_on: [gotrue, cloud, server, admin, storage]
+    ports: ['127.0.0.1::8080']
+    environment:
+      HYPERCLOUD_ADMIN_ADDRESS: admin:3000
+  gateway2:
+    <<: *gateway-settings
+    depends_on: [gotrue, cloud, server2, admin, storage]
+    environment:
+      HYPERCLOUD_ADMIN_ADDRESS: admin:3000
+      HYPERCLOUD_SERVER_ADDRESS: server2:8081

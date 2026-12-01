@@ -31,7 +31,7 @@ def main():
     parser.add_argument('--release', default='hypertask')
     parser.add_argument('-f', '--values', action='append', required=True)
     parser.add_argument('--helm', default='helm')
-    parser.add_argument('--registry-prefix', default='artifactory.rafael.co.il/mems-docker-local-ww/danan/')
+    parser.add_argument('--registry-prefix', default='artifactory.rafael.co.il/mems-docker-local-ww/')
     args = parser.parse_args()
     def kube(*items):
         return json.loads(run(['kubectl', *items, '-o', 'json']))
@@ -44,6 +44,10 @@ def main():
     objects = json.loads(run(['kubectl', 'create', '--dry-run=client', '--validate=true', '-o', 'json', '-f', '-'], rendered))
     resources = objects.get('items', [objects])
     pods = [obj['spec']['template']['spec'] for obj in resources if obj['kind'] in ('Deployment', 'StatefulSet')]
+    roles = {'auth', 'sync', 'server', 'admin', 'gateway'}
+    family_images = {container['image'] for obj in resources if obj['kind'] == 'Deployment'
+                     for container in obj['spec']['template']['spec']['containers'] if container['name'] in roles}
+    check(len(family_images) == 1, 'All HyperCloud roles must use the same image')
     secrets = {}
     def secret(name):
         if name not in secrets:
