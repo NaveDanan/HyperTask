@@ -1,5 +1,5 @@
 # Complete production deployment values; no additional -f files are required.
-# The new registry layout has not been published yet. mirror-images.sh generates the digest overrides.
+# Images are published for hypercloud-1.0.0-20261201.1; digests below are pinned (see PUBLISHED-IMAGES.md).
 # EDIT for your cluster: global.host, global.storageClassName,
 # ingress.className / controller namespace, ingress.tls.secretName,
 # keycloak.issuerUrl and keycloak.clientId. Examples below are not discovered values.
@@ -28,19 +28,19 @@ images:
   postgres:
     repository: artifactory.rafael.co.il/mems-docker-local-ww/docker.io/pgvector/pgvector
     tag: 0.8.0-pg16
-    digest: ""
+    digest: sha256:c72df104202409108a1660ecccd2b7ffac6b17e44c31b2636d10e983f410f8eb
   redis:
     repository: artifactory.rafael.co.il/mems-docker-local-ww/docker.io/library/redis
     tag: 7.4.2-alpine
-    digest: ""
+    digest: sha256:519f0189dfdee3bc0bad61fb265fe73d864b5c64020e6579ad48a45c49965635
   storage:
     repository: artifactory.rafael.co.il/mems-docker-local-ww/docker.io/chrislusf/seaweedfs
     tag: "3.85"
-    digest: ""
+    digest: sha256:d67f9b5586f73b6623c143489849c958ae0ec36a698bf4243a19df07cfa28c22
   hypercloud:
     repository: artifactory.rafael.co.il/mems-docker-local-ww/danan/hypercloud
     tag: 1.0.0-20261201.1
-    digest: ""
+    digest: sha256:bca46409afdf67931234920f9afc8d8b894e8ece937d7bc559a933797a93c2e0
   # Optional web client is disabled and was not published. Mirror an image before enabling it.
   web:
     repository: artifactory.rafael.co.il/mems-docker-local-ww/docker.io/example/hypertask-web

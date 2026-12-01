@@ -1,26 +1,23 @@
 # Published backend images
 
-Release: **0.9.51-20261116T130531Z**
+Release: **hypercloud-1.0.0-20261201.1**
 
-All seven linux/amd64 images have been pushed to Artifactory, pulled back, and verified against the pinned source runtime configuration/layers. Each stored manifest SHA-256 also matches Artifactory's artifact checksum. Existing published tags were not overwritten.
+HyperCloud ships as one application image plus three infrastructure images. All four linux/amd64 images are in Artifactory. Each pushed manifest was read back, and its config digest matches the local build. No existing tag was overwritten.
 
 | Component | Image |
 | --- | --- |
-| postgres | `artifactory.rafael.co.il/mems-docker-local-ww/danan/hypertask-postgres:0.9.51-20261116T130531Z` |
-| redis | `artifactory.rafael.co.il/mems-docker-local-ww/danan/hypertask-redis:0.9.51-20261116T130531Z` |
-| storage | `artifactory.rafael.co.il/mems-docker-local-ww/danan/hypertask-storage:0.9.51-20261116T130531Z` |
-| gotrue | `artifactory.rafael.co.il/mems-docker-local-ww/danan/hypertask-gotrue:0.9.51-20261116T130531Z` |
-| cloud | `artifactory.rafael.co.il/mems-docker-local-ww/danan/hypertask-cloud:0.9.51-20261116T130531Z` |
-| admin | `artifactory.rafael.co.il/mems-docker-local-ww/danan/hypertask-admin:0.9.51-20261116T130531Z` |
-| proxy | `artifactory.rafael.co.il/mems-docker-local-ww/danan/hypertask-proxy:0.9.51-20261116T130531Z` |
+| hypercloud (auth, sync, server, admin, gateway roles) | `artifactory.rafael.co.il/mems-docker-local-ww/danan/hypercloud:1.0.0-20261201.1` |
+| postgres | `artifactory.rafael.co.il/mems-docker-local-ww/docker.io/pgvector/pgvector:0.8.0-pg16` |
+| redis | `artifactory.rafael.co.il/mems-docker-local-ww/docker.io/library/redis:7.4.2-alpine` |
+| storage | `artifactory.rafael.co.il/mems-docker-local-ww/docker.io/chrislusf/seaweedfs:3.85` |
 
-Use the complete `prod-values.yaml` (it already includes these image digests) with Helm:
+`prod-values.yaml` pins these digests. Deploy with Helm:
 
 ```bash
 helm upgrade --install hypertask ./chart --namespace hypertask \
   -f prod-values.yaml --wait --timeout 15m
 ```
 
-Set the site hostname, existing TLS secret, storage class and Keycloak realm/client first. Create the application Secret and namespace pull secret as described in README. Every workload uses `nave-pull-secret`; a new target namespace needs its own copy.
+Before you deploy, set the site hostname, the existing TLS secret, the storage class and the Keycloak realm/client. Create the application Secret and the namespace pull secret as described in the README. Every workload uses `nave-pull-secret`, and each new target namespace needs its own copy.
 
-Full registry/source digests and verification time are recorded in `PUBLISHED-IMAGES.json`. These values contain no registry credentials. This publication did not install Kubernetes resources.
+The registry and source digests are recorded in `PUBLISHED-IMAGES.json`. These values contain no registry credentials. Publishing the images did not install any Kubernetes resources.
