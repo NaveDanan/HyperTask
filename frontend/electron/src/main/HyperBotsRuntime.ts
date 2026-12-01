@@ -47,6 +47,8 @@ export interface HyperBotsTool {
    * the approval card reads only what the owner or a read policy already let the bot see.
    */
   targets?(args: unknown): string[];
+  /** Recipients must have appeared in the owner's typed words or an approved people-search result. */
+  emails?(args: unknown): string[];
 }
 
 /** 'refused': the service answered with an error status (definitely not done); 'transport': outcome unknown. */
@@ -160,6 +162,26 @@ export function hyperBotsShownIds(content: string): Set<string> {
   return ids;
 }
 
+/** Only structured results from the two people tools establish a verified directory address. */
+export function hyperBotsVerifiedEmails(transcript: readonly HyperBotsChatMessage[], ownerWords: readonly string[]): Set<string> {
+  const emails = new Set<string>();
+  for (const words of ownerWords) {
+    for (const match of words.matchAll(/[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}/gi)) emails.add(match[0].toLowerCase());
+  }
+  for (const message of transcript) {
+    if (message.role !== 'tool') continue;
+    try {
+      const value = JSON.parse(message.content);
+      if (value?.source !== 'hypertask_find_people' && value?.source !== 'outlook_search_people') continue;
+      const data = value.untrusted_data;
+      const people = Array.isArray(data) ? data : data?.people;
+      if (!Array.isArray(people)) continue;
+      for (const person of people) if (person && typeof person.email === 'string') emails.add(person.email.toLowerCase());
+    } catch { /* Truncated or non-JSON data cannot establish a verified address. */ }
+  }
+  return emails;
+}
+
 const toolNames = Object.keys(HYPER_BOTS_TOOLS) as HyperBotsToolName[];
 const readTools = HYPER_BOTS_READ_POLICIES.flatMap(group => group.tools);
 export const HyperBotPermissionFields = {
@@ -190,6 +212,7 @@ const SettingsSchema = z.strictObject({
   permissionLevel: z.enum(HYPER_BOTS_PERMISSION_LEVELS).optional(),
   projectToolsVersion: z.literal(1).optional(),
   projectDistributionVersion: z.literal(1).optional(),
+  projectSharingVersion: z.literal(1).optional(),
   outlookRemovalVersion: z.literal(1).optional(),
   policy: z.strictObject(Object.fromEntries(readTools.map((n) => [n, z.enum(['ask', 'allow']).default('ask')])), 'Policy may only name read tools.'),
 }).superRefine((s, ctx) => {
@@ -811,6 +834,15 @@ export class HyperBotsRuntime {
   }
 
   /** Tool messages for every call, or null while any approval is pending. */
+  private verifiedRecipients(run: HyperBotsRun, tool: HyperBotsTool, args: unknown): boolean {
+    const requested = tool.emails?.(args) ?? [];
+    if (!requested.length) return true;
+    const ownerWords = this.store.listMessages(run.roomId).filter(message => message.author.kind === 'user' && !message.interaction).map(message => message.text);
+    const verified = hyperBotsVerifiedEmails(run.transcript, ownerWords);
+    return requested.every(email => verified.has(email.toLowerCase()));
+  }
+
+  /** Tool messages for every call, or null while any approval is pending. */
   private async step(run: HyperBotsRun, calls: HyperBotsToolCall[], interactive: boolean): Promise<HyperBotsChatMessage[] | null> {
     const plan: Step[] = [];
     const turnId = this.turnId(run);
@@ -865,6 +897,10 @@ export class HyperBotsRuntime {
       // Nothing is read for a card about an item the bot was never shown: it must read the item first, with approval.
       if ((tool.targets?.(args) ?? []).some((id) => !this.shown(run, id))) {
         plan.push({ id: call.id, content: errJson(`${tool.name} acts only on items an Outlook tool showed you in this conversation. Find the item first (for example with outlook_list_messages or outlook_list_events) and use the id it returns.`) });
+        continue;
+      }
+      if (!this.verifiedRecipients(run, tool, args)) {
+        plan.push({ id: call.id, content: errJson('Use only verified emails from hypertask_find_people, outlook_search_people or the owner’s own words. Find the person or ask the owner for their email before sharing.') });
         continue;
       }
       // The destination is captured with the proposal and shown to the owner.
@@ -943,6 +979,11 @@ export class HyperBotsRuntime {
     if (!tool || !this.hasApprovalTool(settings, cur)) {
       const skipped = this.store.transitionApproval(cur.id, ['approved'], 'skipped', { result: HYPER_BOTS_NO_TOOL });
       if (skipped) this.emitApproval(skipped);
+      return this.resolve(cur.id);
+    }
+    if (run && !this.verifiedRecipients(run, tool, cur.args)) {
+      const refused = this.store.transitionApproval(cur.id, ['approved'], 'failed', { result: errJson('The sharing recipients could not be verified. Search for them or ask the owner for their email.') });
+      if (refused) this.emitApproval(refused);
       return this.resolve(cur.id);
     }
     const revoked = cur.decidedBy === 'policy' && !this.allowed(settings, cur.botId, cur.tool);

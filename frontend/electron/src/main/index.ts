@@ -317,15 +317,17 @@ function createHyperBots(newsletter: HyperNewsletterConnection) {
     directory: path.join(supportDirectory(), 'hyper_bots', 'users'),
     identity: async () => { await startCore(); return hyperBotsReadIdentity((event, payload) => core.request(event, payload)); },
     // Jira and native task tools are bound to the account that owns the bot runtime.
-    create: (user, stateFile) => new HyperBotsRuntime({
-      store: (() => { const store = new HyperBotsStore(stateFile); store.seedHyperDistributionSkill(); return store; })(), engine, defaultModel,
-      tools: new HyperBotsTools([
-        ...hyperBotsOutlookTools(hyperOutlook),
-        ...hyperBotsJiraTools({ access: () => jira(user), fetch: netFetch }),
-        ...hyperBotsNewsletterTools({ access: () => newsletter.access(user.key), fetch: netFetch }),
-        ...hyperBotsProjectTools(new HyperBotsProjectTasks(requestCore, user.key)),
-      ]),
-    }),
+    create: (user, stateFile) => {
+      const store = new HyperBotsStore(stateFile); store.seedHyperDistributionSkill();
+      return new HyperBotsRuntime({ store, engine, defaultModel,
+        tools: new HyperBotsTools([
+          ...hyperBotsOutlookTools(hyperOutlook),
+          ...hyperBotsJiraTools({ access: () => jira(user), fetch: netFetch }),
+          ...hyperBotsNewsletterTools({ access: () => newsletter.access(user.key), fetch: netFetch }),
+          ...hyperBotsProjectTools(new HyperBotsProjectTasks(requestCore, user.key, { currentSpace: () => prefs.get('lastOpenedSpaceId'), deliveries: store })),
+        ]),
+      });
+    },
   });
   return {
     hub: hyperBots,

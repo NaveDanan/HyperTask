@@ -12,7 +12,7 @@ export type HyperBotsPermissionLevel = typeof HYPER_BOTS_PERMISSION_LEVELS[numbe
 export interface HyperBotsPermissions { level: HyperBotsPermissionLevel; legacyReadOverrides: boolean }
 /** Read tools: each can be pre-allowed in Bot settings. */
 export type HyperBotsReadToolName = 'outlook_list_events' | 'outlook_get_event' | 'outlook_list_messages' | 'outlook_read_message' | 'outlook_search_people';
-export const HYPER_BOTS_PROJECT_TOOLS = ['hypertask_list_task_views', 'hypertask_search_tasks', 'hypertask_find_people', 'hypertask_create_task', 'hypertask_update_task', 'hypertask_list_projects', 'hypertask_create_project_view', 'hypertask_move_task', 'hypertask_list_calendars', 'hypertask_search_events', 'hypertask_create_event', 'hypertask_update_event', 'hypertask_move_event'] as const;
+export const HYPER_BOTS_PROJECT_TOOLS = ['hypertask_list_task_views', 'hypertask_search_tasks', 'hypertask_find_people', 'hypertask_create_task', 'hypertask_update_task', 'hypertask_list_projects', 'hypertask_create_project_view', 'hypertask_move_task', 'hypertask_list_calendars', 'hypertask_search_events', 'hypertask_create_event', 'hypertask_update_event', 'hypertask_move_event', 'hypertask_create_project', 'hypertask_list_project_members', 'hypertask_share_project'] as const;
 const HYPER_BOTS_JIRA_TOOLS = ['jira_search_issues', 'jira_get_issue', 'jira_get_create_fields', 'jira_create_issue', 'jira_get_edit_fields', 'jira_update_issue', 'jira_list_transitions', 'jira_transition_issue'] as const;
 type HyperBotsNewsletterToolName = 'newsletter_list_articles' | 'newsletter_get_article' | 'newsletter_create_article' | 'newsletter_update_article'
   | 'newsletter_list_gantts' | 'newsletter_get_gantt' | 'newsletter_create_gantt' | 'newsletter_update_gantt'
@@ -66,6 +66,9 @@ export const HYPER_BOTS_TOOLS: Record<HyperBotsToolName, { access: HyperBotsAcce
   jira_update_issue: { access: 'write', label: 'Edit Jira issues', group: 'jira' },
   jira_list_transitions: { access: 'read', label: 'Read Jira status transitions', group: 'jira' },
   jira_transition_issue: { access: 'write', label: 'Change Jira issue status', group: 'jira' },
+  hypertask_create_project: { access: 'write', label: 'Create HyperTask projects', group: 'hypertask-projects' },
+  hypertask_list_project_members: { access: 'read', label: 'List project and workspace members', group: 'hypertask-projects' },
+  hypertask_share_project: { access: 'write', label: 'Share projects and invite people', group: 'hypertask-projects', delivery: true },
   hypertask_list_projects: { access: 'read', label: 'List HyperTask projects', group: 'hypertask-projects' },
   hypertask_list_task_views: { access: 'read', label: 'Find Kanban and Gantt views', group: 'hypertask-projects' },
   hypertask_search_tasks: { access: 'read', label: 'Search HyperTask tasks', group: 'hypertask-projects' },
@@ -125,6 +128,7 @@ export interface HyperBotsSettings {
   version: 1;
   projectToolsVersion?: 1;
   projectDistributionVersion?: 1;
+  projectSharingVersion?: 1;
   outlookRemovalVersion?: 1;
   bots: HyperBotConfig[];      // 1..8
   rooms: HyperBotsRoom[];      // 1..24 (8 direct rooms plus up to 16 groups)
@@ -178,6 +182,7 @@ export const HYPER_BOTS_DEFAULT_SETTINGS: HyperBotsSettings = {
   version: 1,
   projectToolsVersion: 1,
   projectDistributionVersion: 1,
+  projectSharingVersion: 1,
   outlookRemovalVersion: 1,
   permissionLevel: 'supervised',
   bots: [
@@ -194,9 +199,12 @@ export const HYPER_BOTS_DEFAULT_SETTINGS: HyperBotsSettings = {
 
 /** Add the new capabilities once to the existing default assistant. Later tool choices are retained. */
 export function hyperBotsWithProjectTools(settings: HyperBotsSettings): HyperBotsSettings {
-  if (settings.projectToolsVersion === 1 && settings.projectDistributionVersion === 1) return settings;
-  const tools = settings.projectToolsVersion === 1 ? HYPER_BOTS_PROJECT_TOOLS.slice(5) : HYPER_BOTS_PROJECT_TOOLS;
-  return { ...settings, projectToolsVersion: 1, projectDistributionVersion: 1, bots: settings.bots.map(bot => bot.id === 'scout'
+  if (settings.projectToolsVersion === 1 && settings.projectDistributionVersion === 1 && settings.projectSharingVersion === 1) return settings;
+  const tools = [
+    ...(settings.projectToolsVersion !== 1 ? HYPER_BOTS_PROJECT_TOOLS : settings.projectDistributionVersion !== 1 ? HYPER_BOTS_PROJECT_TOOLS.slice(5, 13) : []),
+    ...(settings.projectSharingVersion !== 1 ? HYPER_BOTS_PROJECT_TOOLS.slice(13) : []),
+  ];
+  return { ...settings, projectToolsVersion: 1, projectDistributionVersion: 1, projectSharingVersion: 1, bots: settings.bots.map(bot => bot.id === 'scout'
     ? { ...bot, tools: [...new Set([...bot.tools, ...(settings.projectToolsVersion !== 1 || bot.tools.some(name => HYPER_BOTS_PROJECT_TOOLS.includes(name as HyperBotsProjectToolName)) ? tools : [])])] }
     : bot) };
 }
