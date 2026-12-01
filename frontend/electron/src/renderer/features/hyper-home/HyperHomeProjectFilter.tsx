@@ -112,7 +112,7 @@ export function HyperHomeProjectFilter({
                     project.color !== undefined ? hyperBoardOptionColor(project.color).dot : 'bg-muted-foreground/50',
                   )}
                 />
-                <bdi dir="auto" className="min-w-0 flex-1 truncate">
+                <bdi dir="auto" className="min-w-0 flex-1 truncate text-left">
                   {project.name}
                 </bdi>
                 <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{project.count}</span>

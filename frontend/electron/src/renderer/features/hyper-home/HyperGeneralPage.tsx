@@ -16,6 +16,8 @@ function HyperGeneralChildIcon({ view }: { view: ViewPB }) {
 }
 
 const hyperGeneralWidgetText = { kanban: 'Tasks from every project, by status.', calendar: 'Meetings and events from every project.' } as const;
+// Same order as Home: the board, then the calendar, then anything the owner added.
+const hyperGeneralRank = (view: ViewPB) => ({ kanban: 0, calendar: 1 } as Record<string, number>)[hyperGeneralKind(view) ?? ''] ?? 2;
 
 /** Pages inside General, refreshed when its children change. */
 function useHyperGeneralChildren(generalId: string): ViewPB[] {
@@ -23,7 +25,7 @@ function useHyperGeneralChildren(generalId: string): ViewPB[] {
   useEffect(() => {
     let cancelled = false;
     const load = () => void ViewBackendService.getAllViews().then(result => {
-      if (!cancelled && result.ok) setChildren(result.value.items.filter(view => view.parentViewId === generalId));
+      if (!cancelled && result.ok) setChildren(result.value.items.filter(view => view.parentViewId === generalId).sort((a, b) => hyperGeneralRank(a) - hyperGeneralRank(b)));
     }).catch(() => {});
     load();
     const stop = listenView(generalId, { onViewChildViewsUpdated: load });
