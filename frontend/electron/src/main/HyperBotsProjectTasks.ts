@@ -41,6 +41,8 @@ const text = (value: string) => hyperParseMentions(value).map(part => part.kind 
 const peopleIn = (value: string) => hyperParseMentions(value).flatMap(part => part.kind === 'mention' ? [part.person] : []);
 const uniquePeople = (people: HyperMention[]) => [...new Map(people.map(person => [fold(person.email), person])).values()];
 const fingerprintFor = (user: string, workspace: string, view: string, rowId?: string) => createHash('sha256').update(JSON.stringify([user, workspace, view, rowId])).digest('hex');
+// Event times on approval cards, in the owner's local time like the Outlook cards.
+const when = (iso: string, allDay = false) => new Date(iso).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', ...(allDay ? {} : { hour: '2-digit', minute: '2-digit' }) });
 
 function selectOptions(field: FieldPB) {
   if (field.fieldType === FieldType.SingleSelect) return fromBinary(SingleSelectTypeOptionPBSchema, field.typeOptionData).options;
@@ -61,7 +63,7 @@ export class HyperBotsProjectTasks {
     return { destination: 'Current HyperTask workspace', fingerprint: fingerprintFor(this.userKey, workspace, '') };
   }
 
-  async bind(input: HyperBotsProjectDestination & Partial<HyperBotsProjectUpdate>, signal: AbortSignal): Promise<HyperBotsBinding> {
+  async bind(input: HyperBotsProjectDestination & Partial<HyperBotsProjectUpdate> & Pick<Partial<HyperBotsProjectCreate>, 'source'>, signal: AbortSignal): Promise<HyperBotsBinding> {
     const scope = await this.destination(input, signal);
     const cards: HyperBotsCardRow[] = [];
     if (input.rowId && scope.view) {
@@ -70,7 +72,7 @@ export class HyperBotsProjectTasks {
       cards.push({ label: 'Existing task', value: (await table.title(input.rowId)).slice(0, 300) || 'Untitled' });
     }
     if (input.title) cards.push({ label: 'Title', value: input.title });
-    if ('source' in input && input.source) cards.push({ label: 'Source email', value: JSON.stringify(input.source), long: true });
+    if (input.source) cards.push({ label: 'Source email', value: [`\u200E\u2068${input.source.subject}\u2069`, input.source.id && `Message ID: ${input.source.id}`, input.source.link].filter(Boolean).join('\n'), long: true });
     if (input.description !== undefined) cards.push({ label: 'Description', value: input.description || 'Clear description', long: true });
     if (input.status) cards.push({ label: 'Status', value: input.status });
     if (input.assignees) cards.push({ label: 'Set assignees', value: input.assignees.map(person => `${person.name} (${person.email})`).join(', ') || 'Clear assignees' });
@@ -567,8 +569,8 @@ export class HyperBotsProjectTasks {
     if (scope.event) card.push({ label: 'Existing event', value: `\u200E\u2068${scope.event.title}\u2069` });
     if (input.title) card.push({ label: 'Title', value: `\u200E\u2068${input.title}\u2069` });
     if (input.description !== undefined || input.source) card.push({ label: 'Description', value: this.sourceDescription(input.description, input.source) || 'Clear description', long: true });
-    if (input.start) card.push({ label: 'Start', value: input.start });
-    if (input.end) card.push({ label: 'End', value: input.end });
+    if (input.start) card.push({ label: 'Start', value: when(input.start, input.allDay) });
+    if (input.end) card.push({ label: 'End', value: when(input.end, input.allDay) });
     if (input.allDay !== undefined) card.push({ label: 'All day', value: input.allDay ? 'Yes' : 'No' });
     await scope.core.pin();
     return { destination: scope.view ? this.label(scope.view, scope.items) : '\u200EGeneral / Hyper-Event', fingerprint: scope.fingerprint, card };
@@ -634,7 +636,7 @@ export class HyperBotsProjectTasks {
   }
   async bindMoveEvent(input: HyperBotsEventMove, signal: AbortSignal): Promise<HyperBotsBinding> {
     const { view, items, target, event, fingerprint } = await this.moveEventScope(input, signal);
-    return { destination: target.label, fingerprint, card: [{ label: 'Event', value: `\u200E\u2068${event!.title}\u2069` }, { label: 'From', value: this.label(view!, items) }, { label: 'To', value: target.label }, { label: 'Start', value: event!.start! }, { label: 'End', value: event!.end! }, { label: 'Description', value: event!.description || 'No description', long: !!event!.description }] };
+    return { destination: target.label, fingerprint, card: [{ label: 'Event', value: `\u200E\u2068${event!.title}\u2069` }, { label: 'From', value: this.label(view!, items) }, { label: 'To', value: target.label }, { label: 'Start', value: when(event!.start!, event!.allDay) }, { label: 'End', value: when(event!.end!, event!.allDay) }, { label: 'Description', value: event!.description || 'No description', long: !!event!.description }] };
   }
   moveEvent(input: HyperBotsEventMove, signal: AbortSignal, approved?: string | null) {
     return this.serialize(async () => {

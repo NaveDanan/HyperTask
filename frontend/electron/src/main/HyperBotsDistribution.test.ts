@@ -82,6 +82,8 @@ describe.skipIf(!fs.existsSync(binary))('native General distribution', () => {
     expect(await run('hypertask_list_projects', { query: 'Release' })).toMatchObject({ projects: [{ projectId: project, views: expect.arrayContaining([expect.objectContaining({ viewId: calendar, path: expect.stringContaining('Release project') })]) }] });
   });
   it('moves a General task to project Gantt and preserves source email context and verified assignees', async () => {
+    const sourceRow = (await tasks.bind({ title: 'פגישת שחרור', source: { subject: 'Release mail', id: 'outlook-message' } }, signal)).card?.find(row => row.label === 'Source email');
+    expect(sourceRow?.value).toBe('\u200E\u2068Release mail\u2069\nMessage ID: outlook-message');
     const created = await tasks.create({ title: 'פגישת שחרור', description: 'Release notes', assignees: [{ name: 'Maya', email: 'maya@hypertask.test' }], source: { subject: 'Release mail', id: 'outlook-message' } }, signal);
     const input = { viewId: created.viewId, rowId: created.task.rowId, targetViewId: gantt };
     const binding = await tasks.bindMoveTask(input, signal);
