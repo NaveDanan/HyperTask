@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('electron', () => ({ app: { isPackaged: false, setLoginItemSettings: vi.fn() } }));
 import { HYPER_DESKTOP_AUTOSTART_ARG } from '@shared/HyperDesktop';
+import { HYPER_UPDATES_DEFAULT_URI } from '@shared/HyperUpdates';
 import {
   HYPER_DESKTOP_PREF_AUTO_START,
   HYPER_DESKTOP_PREF_CLOSE_TO_TRAY,
+  HYPER_DESKTOP_PREF_UPDATE_RELEASE_URI,
   HyperDesktopSettings,
   isHyperAutoStartLaunch,
 } from './HyperDesktopSettings';
@@ -40,6 +42,7 @@ describe('HyperDesktopSettings', () => {
       autoStartApplied: true,
       hotkey: 'Ctrl+Alt+Space',
       hotkeyRegistered: true,
+      updateReleaseUri: HYPER_UPDATES_DEFAULT_URI,
     });
     expect(setLoginItemSettings).toHaveBeenCalledWith({
       openAtLogin: true,
@@ -121,6 +124,30 @@ describe('HyperDesktopSettings', () => {
 
     await settings.update({ autoStart: false });
     expect(fsOps.unlink).toHaveBeenCalledWith(expect.stringMatching(/autostart[\\/]hypertask\.desktop$/));
+  });
+
+  it('persists, validates, and resets updateReleaseUri', async () => {
+    const prefs = createMemoryPrefs();
+    const settings = new HyperDesktopSettings({
+      prefs,
+      isPackaged: false,
+      platform: 'win32',
+    });
+
+    const initial = await settings.init();
+    expect(initial.updateReleaseUri).toBe(HYPER_UPDATES_DEFAULT_URI);
+
+    const custom = await settings.update({ updateReleaseUri: 'https://updates.internal/hypertask/releases.json/' });
+    expect(custom.updateReleaseUri).toBe('https://updates.internal/hypertask/releases.json');
+    expect(prefs.store.get(HYPER_DESKTOP_PREF_UPDATE_RELEASE_URI)).toBe(
+      'https://updates.internal/hypertask/releases.json',
+    );
+
+    await expect(settings.update({ updateReleaseUri: 'https://hypertask.io/releases' })).rejects.toThrow(/disabled/);
+    await expect(settings.update({ updateReleaseUri: 'file:///C:/releases.json' })).rejects.toThrow(/valid http/);
+
+    const reset = await settings.update({ updateReleaseUri: '' });
+    expect(reset.updateReleaseUri).toBe(HYPER_UPDATES_DEFAULT_URI);
   });
 
   it('detects auto-start launches via CLI arg or macOS wasOpenedAtLogin', () => {

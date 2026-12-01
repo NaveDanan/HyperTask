@@ -12,6 +12,7 @@ import type { HyperTrustedWindowRegistry } from './HyperTrustedWindows';
 const settingsPatchSchema = z.strictObject({
   autoStart: z.boolean().optional(),
   closeToTray: z.boolean().optional(),
+  updateReleaseUri: z.string().max(2048).optional(),
 });
 
 const overlayResizeSchema = z.strictObject({

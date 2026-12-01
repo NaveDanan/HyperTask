@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HyperDesktopChannel, type HyperDesktopSettingsSnapshot } from '@shared/HyperDesktop';
+import { HYPER_UPDATES_DEFAULT_URI } from '@shared/HyperUpdates';
 
 const ipc = vi.hoisted(() => ({ handlers: new Map<string, (...args: unknown[]) => unknown>() }));
 vi.mock('electron', () => ({
@@ -30,6 +31,7 @@ const SNAPSHOT: HyperDesktopSettingsSnapshot = {
   autoStartApplied: true,
   hotkey: 'Ctrl+Alt+Space',
   hotkeyRegistered: true,
+  updateReleaseUri: HYPER_UPDATES_DEFAULT_URI,
 };
 
 describe('HyperDesktopIpc', () => {

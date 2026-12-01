@@ -37,6 +37,17 @@ import { HyperDesktopSettings, isHyperAutoStartLaunch } from './HyperDesktopSett
 import { HyperGlobalShortcuts } from './HyperGlobalShortcuts';
 import { HyperTray } from './HyperTray';
 import { HyperTrustedWindows } from './HyperTrustedWindows';
+import {
+  HYPER_UPDATE_CHECK_INTERVAL,
+  createHyperUpdateChecker,
+  type HyperUpdateChecker,
+} from './HyperUpdates';
+import {
+  cleanupHyperUpdateCache,
+  launchHyperUpdateInstaller,
+  takeHyperInstallError,
+} from './HyperUpdateInstaller';
+import { registerHyperUpdatesIpc } from './HyperUpdatesIpc';
 import { HyperVoiceOverlayWindow } from './HyperVoiceOverlayWindow';
 import { registerHyperVoiceIpc, type HyperVoiceMain } from './hyper-voice/HyperVoiceIpc';
 import { HYPER_BOTS_SIGN_IN, HyperBotsHub, hyperBotsReadIdentity, type HyperBotsUser } from './HyperBotsHub';
@@ -50,6 +61,7 @@ import path from 'node:path';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, net, session, shell } from 'electron';
 import { IpcChannel as C, type AppInfo, type CoreInitConfig, type FileFilter } from '@shared/api';
 import { HyperDesktopChannel, type HyperDesktopOpenMainTarget } from '@shared/HyperDesktop';
+import { HyperUpdateChannel } from '@shared/HyperUpdates';
 import { isVendorUrl } from '@shared/self-hosted-policy';
 import { scheduleCapture } from './capture';
 import { coreBinaryPath } from './core/binary';
@@ -93,6 +105,8 @@ let coreStarted: Promise<void> | null = null;
 let hyperBots: HyperBotsHub | null = null;
 /** Voice input (local speech models, cloud transcription, transcript cleanup), ported from t3code. */
 let hyperVoice: HyperVoiceMain | null = null;
+let hyperUpdates: HyperUpdateChecker | null = null;
+let hyperUpdateTimer: ReturnType<typeof setInterval> | null = null;
 let mainWindow: BrowserWindow | null = null;
 let isQuitting = false;
 const trustedWindows = new HyperTrustedWindows();
@@ -133,6 +147,10 @@ const hyperTray = new HyperTray({
   },
   onOpenSettings: () => {
     void openMainTarget({ route: 'settings' });
+  },
+  onCheckForUpdates: () => {
+    void openMainTarget();
+    void hyperUpdates?.check();
   },
   onQuit: () => {
     isQuitting = true;
@@ -558,6 +576,62 @@ if (!app.requestSingleInstanceLock()) {
       callback(TRUSTED_WEB_PERMISSIONS.has(permission) && trustedWindows.hasWebContents(webContents));
     });
     await desktopSettings.init();
+    const updateCacheDir = path.join(app.getPath('userData'), 'updates');
+    const canInstallUpdates = app.isPackaged && process.platform === 'win32';
+    let updateInstallError: string | null = null;
+    if (canInstallUpdates) {
+      try {
+        await cleanupHyperUpdateCache(updateCacheDir);
+        updateInstallError = await takeHyperInstallError(updateCacheDir);
+      } catch {
+        updateInstallError = 'Unable to prepare app updates. Check that the app data folder is writable and restart the app.';
+      }
+    }
+    const updateNetFetch = ((input: string, init?: RequestInit) => net.fetch(input, init)) as typeof fetch;
+    hyperUpdates = createHyperUpdateChecker({
+      currentVersion: app.getVersion(),
+      releaseUri: desktopSettings.updateReleaseUri,
+      fetchRelease: updateNetFetch,
+      fetchInstaller: updateNetFetch,
+      installationError: updateInstallError,
+      ...(canInstallUpdates
+        ? {
+            cacheDir: updateCacheDir,
+            installUpdate: async (update) => {
+              if (isQuitting) throw new Error('The app is shutting down.');
+              try {
+                await launchHyperUpdateInstaller({
+                  ...update,
+                  cacheDir: updateCacheDir,
+                  appPath: process.execPath,
+                });
+              } catch (error) {
+                console.error('[hyper-updates] update helper failed', error);
+                throw error;
+              }
+              // Let the checker finish handing off the installer before shutdown cleans its cache.
+              setImmediate(() => {
+                isQuitting = true;
+                app.quit();
+              });
+            },
+          }
+        : {}),
+      onChange: (state) => {
+        trustedWindows.broadcast(HyperUpdateChannel.StateChanged, state);
+      },
+    });
+    desktopSettings.onChange((snapshot) => {
+      void hyperUpdates?.setReleaseUri(snapshot.updateReleaseUri);
+    });
+    registerHyperUpdatesIpc({
+      trustedWindows,
+      updates: hyperUpdates,
+      openExternal,
+      isExiting: () => isQuitting,
+    });
+    hyperUpdateTimer = setInterval(() => void hyperUpdates?.check(), HYPER_UPDATE_CHECK_INTERVAL);
+    hyperUpdateTimer.unref();
     globalShortcuts.register();
     registerIpc();
     try {
@@ -571,6 +645,7 @@ if (!app.requestSingleInstanceLock()) {
     // Once the core is up, approved work resumes for the signed-in account only (none when signed out).
     void startCore().then(() => hyperBots?.current()).catch((error: unknown) => { if (!(error instanceof Error && error.message === HYPER_BOTS_SIGN_IN)) console.error('[hyper-bots] could not resume runs', error); });
     await createWindow({ showOnReady: !startedHidden });
+    void hyperUpdates.check();
     void voiceOverlay.prewarm();
   });
 
@@ -583,6 +658,10 @@ if (!app.requestSingleInstanceLock()) {
     globalShortcuts.dispose();
     hyperTray.dispose();
     voiceOverlay.dispose();
+    if (hyperUpdateTimer) {
+      clearInterval(hyperUpdateTimer);
+      hyperUpdateTimer = null;
+    }
     hyperOutlookPresence.stop();
     hyperNodTunnel.close();
     // Bots stop first, so no connector call starts against a stopped Outlook bridge. Bounded: an Outlook read can
@@ -590,7 +669,8 @@ if (!app.requestSingleInstanceLock()) {
     const botsStopped = Promise.race([Promise.resolve().then(() => hyperBots?.stop()), new Promise(resolve => setTimeout(resolve, 5000))]);
     // The speech runtime kills its native worker; bounded so a stuck worker cannot hold the app open.
     const voiceStopped = Promise.race([Promise.resolve().then(() => hyperVoice?.dispose()), new Promise(resolve => setTimeout(resolve, 3000))]);
-    void Promise.all([botsStopped.catch(() => {}), voiceStopped.catch(() => {})]).then(() => { hyperOutlook.stop(); return core.stop(); }).finally(() => app.quit());
+    const updatesStopped = Promise.race([Promise.resolve().then(() => hyperUpdates?.stop()), new Promise(resolve => setTimeout(resolve, 3000))]);
+    void Promise.all([botsStopped.catch(() => {}), voiceStopped.catch(() => {}), updatesStopped.catch(() => {})]).then(() => { hyperOutlook.stop(); return core.stop(); }).finally(() => app.quit());
   });
   app.on('window-all-closed', () => {
     if (isQuitting || !desktopSettings.shouldCloseToTray) app.quit();

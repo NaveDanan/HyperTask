@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
+import { HyperUpdateControl } from './HyperUpdateControl';
 
 type Caption = 'minimize' | 'maximize' | 'unmaximize' | 'close';
 
@@ -78,6 +79,7 @@ export function TitleBar({ children, className, controls = true }: { children?: 
     >
       <div className="no-drag flex min-w-0 items-center gap-1">{children}</div>
       <div className="h-full flex-1" onDoubleClick={() => window.hypertask.window.toggleMaximize()} />
+      {controls && <HyperUpdateControl />}
       {controls && <WindowControls />}
     </div>
   );

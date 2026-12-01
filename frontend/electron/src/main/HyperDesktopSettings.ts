@@ -8,10 +8,12 @@ import {
   type HyperDesktopSettingsPatch,
   type HyperDesktopSettingsSnapshot,
 } from '@shared/HyperDesktop';
+import { HYPER_UPDATES_DEFAULT_URI, validateHyperUpdateReleaseUri } from '@shared/HyperUpdates';
 import type { SharedPreferences } from './prefs';
 
 export const HYPER_DESKTOP_PREF_AUTO_START = 'hyperDesktop.autoStart';
 export const HYPER_DESKTOP_PREF_CLOSE_TO_TRAY = 'hyperDesktop.closeToTray';
+export const HYPER_DESKTOP_PREF_UPDATE_RELEASE_URI = 'hyperDesktop.updateReleaseUri';
 
 export interface HyperDesktopHotkeyStatus {
   hotkey: string;
@@ -58,6 +60,7 @@ export function isHyperAutoStartLaunch(
 export class HyperDesktopSettings {
   private autoStart = true;
   private closeToTray = true;
+  private updateReleaseUriValue = HYPER_UPDATES_DEFAULT_URI;
   private autoStartApplied = false;
   private loaded = false;
   private readonly listeners = new Set<(snapshot: HyperDesktopSettingsSnapshot) => void>();
@@ -98,6 +101,10 @@ export class HyperDesktopSettings {
     return this.autoStart;
   }
 
+  get updateReleaseUri(): string {
+    return this.updateReleaseUriValue;
+  }
+
   onChange(listener: (snapshot: HyperDesktopSettingsSnapshot) => void): () => void {
     this.listeners.add(listener);
     return () => {
@@ -118,12 +125,22 @@ export class HyperDesktopSettings {
 
   async init(): Promise<HyperDesktopSettingsSnapshot> {
     if (!this.loaded) {
-      const [rawAutoStart, rawCloseToTray] = await Promise.all([
+      const [rawAutoStart, rawCloseToTray, rawUpdateReleaseUri] = await Promise.all([
         this.deps.prefs.get(HYPER_DESKTOP_PREF_AUTO_START),
         this.deps.prefs.get(HYPER_DESKTOP_PREF_CLOSE_TO_TRAY),
+        this.deps.prefs.get(HYPER_DESKTOP_PREF_UPDATE_RELEASE_URI),
       ]);
       this.autoStart = parseBoolPref(rawAutoStart, true);
       this.closeToTray = parseBoolPref(rawCloseToTray, true);
+      if (typeof rawUpdateReleaseUri === 'string') {
+        try {
+          this.updateReleaseUriValue = validateHyperUpdateReleaseUri(rawUpdateReleaseUri);
+        } catch {
+          this.updateReleaseUriValue = HYPER_UPDATES_DEFAULT_URI;
+        }
+      } else {
+        this.updateReleaseUriValue = HYPER_UPDATES_DEFAULT_URI;
+      }
       this.loaded = true;
       await this.applyAutoStart(this.autoStart);
     }
@@ -140,6 +157,7 @@ export class HyperDesktopSettings {
       hotkey: hotkey.hotkey,
       hotkeyRegistered: hotkey.registered,
       ...(hotkey.error ? { hotkeyError: hotkey.error } : {}),
+      updateReleaseUri: this.updateReleaseUriValue,
     };
   }
 
@@ -156,6 +174,12 @@ export class HyperDesktopSettings {
       if (patch.closeToTray !== this.closeToTray) changed = true;
       this.closeToTray = patch.closeToTray;
       await this.deps.prefs.set(HYPER_DESKTOP_PREF_CLOSE_TO_TRAY, this.closeToTray);
+    }
+    if (typeof patch.updateReleaseUri === 'string') {
+      const normalized = validateHyperUpdateReleaseUri(patch.updateReleaseUri);
+      if (normalized !== this.updateReleaseUriValue) changed = true;
+      this.updateReleaseUriValue = normalized;
+      await this.deps.prefs.set(HYPER_DESKTOP_PREF_UPDATE_RELEASE_URI, this.updateReleaseUriValue);
     }
     if (changed) this.emit();
     return this.getSnapshot();

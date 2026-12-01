@@ -20,6 +20,7 @@ export interface HyperTrayDeps {
   onShowMain: () => void;
   onHideMain: () => void;
   onOpenSettings: () => void;
+  onCheckForUpdates?: () => void;
   onQuit: () => void;
   createTray?: (icon: NativeImage | string) => HyperTrayLike;
   buildMenu?: (template: MenuItemConstructorOptions[]) => Menu;
@@ -98,6 +99,14 @@ export class HyperTray {
         label: 'Settings',
         click: () => this.deps.onOpenSettings(),
       },
+      ...(this.deps.onCheckForUpdates
+        ? [
+            {
+              label: 'Check for updates',
+              click: () => this.deps.onCheckForUpdates?.(),
+            },
+          ]
+        : []),
       { type: 'separator' },
       {
         label: 'Quit HyperTask',

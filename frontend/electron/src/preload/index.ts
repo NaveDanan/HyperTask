@@ -3,6 +3,7 @@ import { IpcChannel as C, type HypertaskApi } from '@shared/api';
 import { HyperBotsChannel as B } from '@shared/HyperBots';
 import { HyperTaskHubChannel as H } from '@shared/HyperTaskHub';
 import { HyperDesktopChannel as D } from '@shared/HyperDesktop';
+import { HyperUpdateChannel as U } from '@shared/HyperUpdates';
 import { HyperAssistantChannel as A } from '@shared/HyperAssistant';
 import { HyperVoiceChannel as V } from '@shared/hyper-voice/api';
 
@@ -142,6 +143,15 @@ const api: HypertaskApi = {
     openMain: target => ipcRenderer.invoke(D.OverlayOpenMain, target),
     onOverlayEvent: listener => onOverlayEvent(listener),
     onMainEvent: listener => onMainEvent(listener),
+  },
+  updates: {
+    getState: () => ipcRenderer.invoke(U.GetState),
+    check: () => ipcRenderer.invoke(U.Check),
+    download: () => ipcRenderer.invoke(U.Download),
+    cancelDownload: () => ipcRenderer.invoke(U.CancelDownload),
+    install: () => ipcRenderer.invoke(U.Install),
+    openRelease: () => ipcRenderer.invoke(U.OpenRelease),
+    onState: listener => on(U.StateChanged, listener),
   },
   assistant: {
     parseCommand: input => ipcRenderer.invoke(A.ParseCommand, input),

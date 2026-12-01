@@ -6,6 +6,7 @@ import type { HyperOutlookColorId } from './HyperOutlookColor';
 import type { HyperNodEvent, HyperNodHistoryCursor, HyperNodHistoryPage, HyperNodSendInput, HyperNodSnapshot, HyperNodStatus, HyperNodSubmitted } from './HyperNod';
 import type { HyperBotsApi } from './HyperBots';
 import type { HyperDesktopApi } from './HyperDesktop';
+import type { HyperUpdatesApi } from './HyperUpdates';
 import type { HyperAssistantApi } from './HyperAssistant';
 // The API the preload script exposes to the renderer as `window.hypertask`.
 
@@ -173,6 +174,8 @@ export interface HypertaskApi {
   hyperBots: HyperBotsApi;
   /** Desktop shell controls: OS auto-start, tray, global voice hotkey, and floating overlay lifecycle. */
   desktop: HyperDesktopApi;
+  /** In-app update checks, download with SHA-256 verification, and silent Windows installation. */
+  updates: HyperUpdatesApi;
   /** Personal voice assistant pipeline: EN+HE bot/person resolution, dispatch, and inline approval. */
   assistant: HyperAssistantApi;
   /** Voice input: local speech models, cloud transcription and transcript cleanup, ported from t3code. */

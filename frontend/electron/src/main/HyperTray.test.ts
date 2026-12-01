@@ -86,4 +86,43 @@ describe('HyperTray', () => {
     tray.dispose();
     expect(fakeTray.destroy).toHaveBeenCalledTimes(1);
   });
+
+  it('includes Check for updates action in tray menu when wired', () => {
+    const fakeTray = createFakeTray();
+    let lastTemplate: MenuItemConstructorOptions[] = [];
+    const onCheckForUpdates = vi.fn();
+    const fakeImage = { isEmpty: () => false, resize: vi.fn(() => fakeImage) };
+    const tray = new HyperTray({
+      appRoot: '/app',
+      platform: 'win32',
+      isMainVisible: () => true,
+      onAskVoice: vi.fn(),
+      onShowMain: vi.fn(),
+      onHideMain: vi.fn(),
+      onOpenSettings: vi.fn(),
+      onCheckForUpdates,
+      onQuit: vi.fn(),
+      createTray: () => fakeTray,
+      buildMenu: (template) => {
+        lastTemplate = template;
+        return { template } as never;
+      },
+      createImageFromPath: () => fakeImage as never,
+      createEmptyImage: () => fakeImage as never,
+      exists: () => true,
+    });
+
+    tray.init();
+    expect(lastTemplate.map((item) => item.label ?? item.type)).toEqual([
+      'Ask Hyper-Bot (Ctrl+Alt+Space)',
+      'Hide HyperTask',
+      'Settings',
+      'Check for updates',
+      'separator',
+      'Quit HyperTask',
+    ]);
+    lastTemplate[3]?.click?.({} as never, undefined, {} as never);
+    expect(onCheckForUpdates).toHaveBeenCalledTimes(1);
+    tray.dispose();
+  });
 });

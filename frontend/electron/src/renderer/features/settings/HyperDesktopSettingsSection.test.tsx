@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { HYPER_UPDATES_DEFAULT_URI } from '@shared/HyperUpdates';
 import { HyperDesktopSettingsView } from './HyperDesktopSettingsSection';
 
 vi.mock('@/i18n', () => ({
@@ -20,6 +21,7 @@ describe('HyperDesktopSettingsView', () => {
           autoStartApplied: true,
           hotkey: 'Ctrl+Alt+Space',
           hotkeyRegistered: true,
+          updateReleaseUri: HYPER_UPDATES_DEFAULT_URI,
         }}
         onUpdate={vi.fn()}
       />,
@@ -28,6 +30,9 @@ describe('HyperDesktopSettingsView', () => {
     expect(markup).toContain('Startup &amp; Background');
     expect(markup).toContain('Start HyperTask with your OS');
     expect(markup).toContain('Keep running in system tray when closed');
+    expect(markup).toContain('App Updates');
+    expect(markup).toContain('Release updates URI');
+    expect(markup).toContain(HYPER_UPDATES_DEFAULT_URI);
     expect(markup).toContain('Global Hyper-Bot Voice Shortcut');
     expect(markup).toContain('Ctrl');
     expect(markup).toContain('Alt');
@@ -47,13 +52,44 @@ describe('HyperDesktopSettingsView', () => {
           hotkey: 'Ctrl+Alt+Space',
           hotkeyRegistered: false,
           hotkeyError: 'Shortcut conflict detected',
+          updateReleaseUri: 'https://updates.internal/hypertask/releases.json',
         }}
         onUpdate={vi.fn()}
+        updates={{
+          state: {
+            currentVersion: '0.11.6',
+            status: 'available',
+            release: {
+              version: '0.12.0',
+              url: 'https://updates.internal/hypertask/v0.12.0',
+              notes: 'New features',
+              installer: {
+                name: 'HyperTask-0.12.0-windows-x64-setup.exe',
+                size: 1024,
+                sha256: 'a'.repeat(64),
+                url: 'https://updates.internal/hypertask/setup.exe',
+              },
+            },
+            error: null,
+            canInstall: true,
+            progress: null,
+            releaseUri: 'https://updates.internal/hypertask/releases.json',
+          },
+          onCheck: vi.fn(),
+          onDownload: vi.fn(),
+          onCancelDownload: vi.fn(),
+          onInstall: vi.fn(),
+          onOpenRelease: vi.fn(),
+        }}
       />,
     );
 
     expect(markup).toContain('OS login registration applies in the packaged desktop app');
     expect(markup).toContain('Unavailable');
     expect(markup).toContain('Shortcut conflict detected');
+    expect(markup).toContain('https://updates.internal/hypertask/releases.json');
+    expect(markup).toContain('Reset');
+    expect(markup).toContain('Update 0.12.0 available');
+    expect(markup).toContain('Download update');
   });
 });

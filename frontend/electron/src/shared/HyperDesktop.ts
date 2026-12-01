@@ -15,6 +15,7 @@ export const HyperDesktopChannel = {
 export interface HyperDesktopSettingsPatch {
   autoStart?: boolean;
   closeToTray?: boolean;
+  updateReleaseUri?: string;
 }
 
 export interface HyperDesktopSettingsSnapshot {
@@ -25,6 +26,7 @@ export interface HyperDesktopSettingsSnapshot {
   hotkey: string;
   hotkeyRegistered: boolean;
   hotkeyError?: string;
+  updateReleaseUri: string;
 }
 
 export type HyperDesktopOverlayEvent =
