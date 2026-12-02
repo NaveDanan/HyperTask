@@ -92,6 +92,8 @@ export class HyperHubProjectSource implements HyperHubQuery {
     do {
       const page = await tasks.search({ viewId: this.viewId, offset, limit: 30 }, signal, undefined, false);
       for (const row of page.tasks) {
+        // A blank row (such as a new board's starter cards) is not a task yet; it joins Home once titled.
+        if (!row.title.trim()) { expected.delete(row.rowId); continue; }
         const [jiraKey, link] = keyField && linkField ? await Promise.all([text(row.rowId, keyField), text(row.rowId, linkField)]) : ['', ''];
         const schedule = await gantt?.sourceSchedule(row.rowId, this.zone);
         const origin = originField && await text(row.rowId, originField);

@@ -24,7 +24,7 @@ it('requires the configured origin, context path and exact key for automatic mir
     expect(hyperHubMirror('ENG-5', link, base)).toBeUndefined();
   }
 });
-it('pins to the workspace, reads both Jira text cells and emits the typed row target', async ({ onTestFinished }) => {
+it('pins to the workspace, reads both Jira text cells, emits the typed row target and skips blank starter rows', async ({ onTestFinished }) => {
   const base = 'https://jira.example/context';
   const done = <D extends DescMessage>(schema: D, input: MessageInitShape<D>) => ({ status: Status.Ok, payload: toBinary(schema, create(schema, input)) });
   const request = vi.fn(async (event: string, payload: Uint8Array) => {
@@ -33,14 +33,14 @@ it('pins to the workspace, reads both Jira text cells and emits the typed row ta
       case 'GetCurrentWorkspaceSetting': return done(WorkspaceLatestPBSchema, { workspaceId: 'workspace' });
       case 'GetAllViews': return done(RepeatedViewPBSchema, { items: [{ id: 'board', name: 'Kanban', layout: ViewLayoutPB.Board }] });
       case 'GetView': return done(ViewPBSchema, { id: 'board', name: 'Kanban', layout: ViewLayoutPB.Board });
-      case 'GetDatabase': return done(DatabasePBSchema, { id: 'db', rows: [{ id: 'row' }] });
+      case 'GetDatabase': return done(DatabasePBSchema, { id: 'db', rows: [{ id: 'row' }, { id: 'blank' }] });
       case 'GetFields': return done(RepeatedFieldPBSchema, { items: ['Jira Key', 'Jira Link'].map(name => ({ id: name, name, fieldType: FieldType.RichText })) });
       case 'GetCell': return done(CellPBSchema, { data: new TextEncoder().encode(fromBinary(CellIdPBSchema, payload).fieldId === 'Jira Key' ? 'ENG-5' : base + '/browse/ENG-5') });
       default: throw Error(event);
     }
   });
   const search = vi.spyOn(HyperBotsProjectTasks.prototype, 'search').mockResolvedValue({ viewId: 'board', nextOffset: null,
-    tasks: [{ rowId: 'row', title: 'Release', description: '', status: 'Doing', assignees: [] }] });
+    tasks: [{ rowId: 'row', title: 'Release', description: '', status: 'Doing', assignees: [] }, { rowId: 'blank', title: ' ', description: '', status: 'To Do', assignees: [] }] });
   onTestFinished(() => search.mockRestore());
   const source = new HyperHubProjectSource(request, 'db', 'board', 'Asia/Jerusalem', base);
   const accountId = (await hyperBotsReadIdentity(request))!.key;
