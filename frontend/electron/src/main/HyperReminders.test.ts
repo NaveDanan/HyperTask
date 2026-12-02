@@ -98,6 +98,17 @@ describe('desktop reminders', () => {
     expect(snapshot(restarted).reminders).toEqual([]);
   });
 
+  it('snoozes until a chosen future time', () => {
+    const reminders = open();
+    reminders.act(workspace, { type: 'save', input });
+    vi.advanceTimersByTime(60_000);
+    const { id } = snapshot(reminders).reminders[0];
+    expect(reminders.act(workspace, { type: 'snooze', id, until: new Date(Date.now()).toISOString() })).toEqual({ ok: false, code: 'invalid' });
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    expect(reminders.act(workspace, { type: 'snooze', id, until }).ok).toBe(true);
+    expect(snapshot(reminders).reminders[0]).toMatchObject({ state: 'snoozed', input: { dueAt: until } });
+  });
+
   it('syncs email scheduling independently of the desktop firing state', async () => {
     let remote: HyperCloudReminder | undefined;
     const write = vi.fn(async (_workspaceId: string, change: HyperCloudReminderChange) => {

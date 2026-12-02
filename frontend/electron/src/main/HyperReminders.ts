@@ -144,9 +144,11 @@ export class HyperReminders {
         next.cloud = old.cloud && { ...old.cloud, dirty: true };
         if (command.type === 'delete') next.deleted = true;
         else {
+          const until = command.type === 'snooze' && command.until ? Date.parse(command.until) : now + hyperReminderSnoozeMs;
+          if (until <= now) return failure('invalid');
           next.state = 'snoozed';
           next.missed = false;
-          next.input = { ...old.input, dueAt: iso(now + hyperReminderSnoozeMs) };
+          next.input = { ...old.input, dueAt: iso(until) };
         }
       }
     }
