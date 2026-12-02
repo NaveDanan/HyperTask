@@ -602,7 +602,7 @@ export class HyperBotsStore {
     id: string, from: HyperBotsApprovalStatus[], to: HyperBotsApprovalStatus,
     patch: {
       decidedBy?: 'policy' | 'owner' | null; result?: string | null; error?: string | null; destination?: string | null; fingerprint?: string | null;
-      card?: HyperBotsCardRow[] | null; delivery?: HyperBotsDelivery | null;
+      card?: HyperBotsCardRow[] | null; delivery?: HyperBotsDelivery | null; turnId?: null;
     } = {},
   ): HyperBotsApprovalRecord | null {
     const current = this.state.approvals.find((a) => a.id === id);
@@ -617,6 +617,7 @@ export class HyperBotsStore {
       if (patch.fingerprint !== undefined) a.fingerprint = patch.fingerprint;
       if (patch.card !== undefined) a.card = patch.card ? copy(patch.card) : null;
       if (patch.delivery !== undefined) a.delivery = patch.delivery;
+      if (patch.turnId === null) delete a.turnId;
       return copy(a);
     });
   }

@@ -41,8 +41,8 @@ export const HYPER_BOTS_TOOL_CONNECTIONS = {
 export type HyperBotsToolConnection = keyof typeof HYPER_BOTS_TOOL_CONNECTIONS;
 /** What an approved mail write does: send it now, or save it in Outlook Drafts for the owner to send. */
 export type HyperBotsDelivery = 'send' | 'draft';
-/** `delivery`: the owner picks Send or Save to Drafts when approving. Order is the order shown in Bot settings. */
-export const HYPER_BOTS_TOOLS: Record<HyperBotsToolName, { access: HyperBotsAccess; label: string; group: HyperBotsToolGroup; delivery?: true }> = {
+/** Order matches Bot settings. Delivery adds a choice to the approval card. Explicit allow requires a per-call decision by default. */
+export const HYPER_BOTS_TOOLS: Record<HyperBotsToolName, { access: HyperBotsAccess; label: string; group: HyperBotsToolGroup; delivery?: true; requiresExplicitAllow?: true }> = {
   outlook_list_events: { access: 'read', label: 'Read Outlook calendar', group: 'outlook-calendar' },
   outlook_get_event: { access: 'read', label: 'Read an event in full', group: 'outlook-calendar' },
   outlook_create_event: { access: 'write', label: 'Create events and meetings', group: 'outlook-calendar' },
@@ -66,7 +66,7 @@ export const HYPER_BOTS_TOOLS: Record<HyperBotsToolName, { access: HyperBotsAcce
   jira_update_issue: { access: 'write', label: 'Edit Jira issues', group: 'jira' },
   jira_list_transitions: { access: 'read', label: 'Read Jira status transitions', group: 'jira' },
   jira_transition_issue: { access: 'write', label: 'Change Jira issue status', group: 'jira' },
-  hypertask_create_project: { access: 'write', label: 'Create HyperTask projects', group: 'hypertask-projects' },
+  hypertask_create_project: { access: 'write', label: 'Create HyperTask projects', group: 'hypertask-projects', requiresExplicitAllow: true },
   hypertask_list_project_members: { access: 'read', label: 'List project and workspace members', group: 'hypertask-projects' },
   hypertask_share_project: { access: 'write', label: 'Share projects and invite people', group: 'hypertask-projects', delivery: true },
   hypertask_list_projects: { access: 'read', label: 'List HyperTask projects', group: 'hypertask-projects' },
@@ -75,13 +75,13 @@ export const HYPER_BOTS_TOOLS: Record<HyperBotsToolName, { access: HyperBotsAcce
   hypertask_find_people: { access: 'read', label: 'Find workspace coworkers', group: 'hypertask-projects' },
   hypertask_create_task: { access: 'write', label: 'Create HyperTask tasks', group: 'hypertask-projects' },
   hypertask_update_task: { access: 'write', label: 'Edit and assign HyperTask tasks', group: 'hypertask-projects' },
-  hypertask_move_task: { access: 'write', label: 'Move tasks to projects', group: 'hypertask-projects' },
-  hypertask_create_project_view: { access: 'write', label: 'Add views to projects', group: 'hypertask-projects' },
+  hypertask_move_task: { access: 'write', label: 'Move tasks to projects', group: 'hypertask-projects', requiresExplicitAllow: true },
+  hypertask_create_project_view: { access: 'write', label: 'Add views to projects', group: 'hypertask-projects', requiresExplicitAllow: true },
   hypertask_list_calendars: { access: 'read', label: 'List HyperTask calendars', group: 'hypertask-projects' },
   hypertask_search_events: { access: 'read', label: 'Search HyperTask events', group: 'hypertask-projects' },
-  hypertask_create_event: { access: 'write', label: 'Create HyperTask events', group: 'hypertask-projects' },
-  hypertask_update_event: { access: 'write', label: 'Edit HyperTask events', group: 'hypertask-projects' },
-  hypertask_move_event: { access: 'write', label: 'Move events to projects', group: 'hypertask-projects' },
+  hypertask_create_event: { access: 'write', label: 'Create HyperTask events', group: 'hypertask-projects', requiresExplicitAllow: true },
+  hypertask_update_event: { access: 'write', label: 'Edit HyperTask events', group: 'hypertask-projects', requiresExplicitAllow: true },
+  hypertask_move_event: { access: 'write', label: 'Move events to projects', group: 'hypertask-projects', requiresExplicitAllow: true },
   newsletter_list_articles: { access: 'read', label: 'Search newsletters', group: 'newsletter' },
   newsletter_get_article: { access: 'read', label: 'Read a newsletter', group: 'newsletter' },
   newsletter_create_article: { access: 'write', label: 'Create newsletters', group: 'newsletter' },
@@ -147,6 +147,7 @@ export function hyperBotsPermissions(settings: HyperBotsSettings, bot?: HyperBot
 export function hyperBotsToolPolicy(settings: HyperBotsSettings, bot: HyperBotConfig, tool: HyperBotsToolName): HyperBotsPolicy {
   const override = bot.toolPolicies?.[tool];
   if (override) return override;
+  if (HYPER_BOTS_TOOLS[tool].requiresExplicitAllow) return 'ask';
   const level = bot.permissionLevel ?? settings.permissionLevel;
   if (level === 'full' || (level === 'elevated' && elevatedTools.has(tool))) return 'allow';
   if (level === undefined && settings.policy[tool as HyperBotsReadToolName] === 'allow') return 'allow';
@@ -200,6 +201,7 @@ export const HYPER_BOTS_DEFAULT_SETTINGS: HyperBotsSettings = {
 /** Add the new capabilities once to the existing default assistant. Later tool choices are retained. */
 export function hyperBotsWithProjectTools(settings: HyperBotsSettings): HyperBotsSettings {
   if (settings.projectToolsVersion === 1 && settings.projectDistributionVersion === 1 && settings.projectSharingVersion === 1) return settings;
+  // Writes that require explicit allow keep their per-call approval default after migration.
   const tools = [
     ...(settings.projectToolsVersion !== 1 ? HYPER_BOTS_PROJECT_TOOLS : settings.projectDistributionVersion !== 1 ? HYPER_BOTS_PROJECT_TOOLS.slice(5, 13) : []),
     ...(settings.projectSharingVersion !== 1 ? HYPER_BOTS_PROJECT_TOOLS.slice(13) : []),

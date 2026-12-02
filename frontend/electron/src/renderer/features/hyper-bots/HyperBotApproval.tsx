@@ -75,7 +75,7 @@ export function HyperBotTurnApproval({ approvals, settings, deciding, onDecide }
   return <section aria-label="Approve Hyper-Bot turn" className="card approval-card space-y-2 rounded-lg border border-border bg-card p-3 text-sm">
     <div className="space-y-1">
       <h3 className="font-medium">Allow tools for this turn?</h3>
-      <p className="text-xs text-muted-foreground">Your choice covers these tools and follow-up actions. Project sharing requires its own approval. Approving can send mail.</p>
+      <p className="text-xs text-muted-foreground">Your choice covers these tools and follow-up actions. Some project writes, including sharing, require separate approval. Approving can send mail.</p>
     </div>
     {approvals.map(row => <div key={row.id} id={'hyper-bot-request-' + row.id} tabIndex={-1} className="rounded-md border border-border p-2"><HyperBotApprovalDetails approval={row} name={botName(settings, row.botId)} /></div>)}
     <div className="flex flex-wrap justify-end gap-2">

@@ -232,6 +232,39 @@ describe('Memory & Soul', () => {
 });
 
 describe('runtime', () => {
+  test.each([false, true])('a migrated move needs its own approval at Full access (turn approved: %s)', async turnApproved => {
+    const store = new HyperBotsStore(null);
+    const search = fakeTool('hypertask_search_tasks', 'read');
+    const move = fakeTool('hypertask_move_task', 'write');
+    const proposals = [call('move', move.name, { rowId: 'task', targetViewId: 'project' })];
+    if (turnApproved) proposals.unshift(call('search', search.name));
+    const engine = fakeEngine((_input, n) => n <= proposals.length ? tools(proposals[n - 1]!) : say('Done.'));
+    const runtime = new HyperBotsRuntime({ store, engine, tools: fakeRegistry([search, move]), defaultModel: async () => 'm' });
+    const settings = testSettings({ projectDistributionVersion: undefined });
+    settings.bots[0]!.tools = ['hypertask_search_tasks'];
+    settings.bots[0]!.permissionLevel = 'full';
+    if (turnApproved) settings.bots[0]!.toolPolicies = { hypertask_search_tasks: 'ask' };
+    store.saveSettings(settings);
+
+    const posted = await runtime.post({ roomId: 'dm-scout', clientMessageId: randomUUID(), text: 'Move a task to the project.' });
+    await runtime.idle();
+    if (turnApproved) {
+      const [lookup] = store.listApprovals({ status: ['pending'] });
+      expect(lookup).toMatchObject({ tool: search.name, turnId: posted.message.id });
+      runtime.decide(lookup.id, true);
+      await runtime.idle();
+    }
+
+    const [approval] = runtime.snapshot('dm-scout').approvals.filter(row => row.status === 'pending');
+    expect(approval).toMatchObject({ tool: move.name, decidedBy: null });
+    expect(approval.turnId).toBeUndefined();
+    expect(move.runs).toBe(0);
+    runtime.decide(approval.id, true);
+    await runtime.idle();
+    expect(move.runs).toBe(1);
+    expect(store.getApproval(approval.id)).toMatchObject({ status: 'done', decidedBy: 'owner' });
+  });
+
   test('a bot can require approval for a tool at Full access and switching level resets the override', async () => {
     const settings = testSettings({ permissionLevel: 'full' });
     settings.bots[0]!.permissionLevel = 'full';
@@ -990,6 +1023,31 @@ describe('audit regressions', () => {
     expect([store.getApproval(ap.id)!.status, store.getApproval(ap.id)!.decidedBy]).toEqual(['pending', null]);
     expect(store.getRun(run.id)!.status).toBe('waiting_approval');
     expect(t.events).toContainEqual({ type: 'approval', roomId: 'ops', approvalId: ap.id, status: 'pending' });
+  });
+
+  test.each(['policy', 'owner'] as const)('rechecks a stored %s approval for a project move after restart', async decidedBy => {
+    const store = new HyperBotsStore(null);
+    const move = fakeTool('hypertask_move_task', 'write');
+    const settings = testSettings({ permissionLevel: 'full' });
+    settings.bots[0]!.tools = ['hypertask_search_tasks', 'hypertask_move_task'];
+    store.saveSettings(settings);
+    const args = { rowId: 'task', targetViewId: 'project' };
+    const run = pendingRun(store, 'scout', [call('move', move.name, args)]);
+    const approval = store.createApproval({
+      runId: run.id, roomId: 'ops', botId: 'scout', toolCallId: 'move', tool: move.name, access: 'write', args,
+      turnId: run.triggerMessageId, summary: 'Move task', status: 'approved', decidedBy,
+    }).approval;
+    const runtime = new HyperBotsRuntime({ store, engine: fakeEngine(() => say('Done.')), tools: fakeRegistry([move]), defaultModel: async () => 'm' });
+    runtime.start();
+    await runtime.idle();
+
+    expect(move.runs).toBe(0);
+    const reopened = store.getApproval(approval.id);
+    expect(reopened).toMatchObject({ status: 'pending', decidedBy: null });
+    expect(reopened?.turnId).toBeUndefined();
+    runtime.decide(approval.id, true);
+    await runtime.idle();
+    expect(move.runs).toBe(1);
   });
 
   test('#7 removing a tool while its approval is pending skips it on save; the run finishes and Jira is never called', async () => {

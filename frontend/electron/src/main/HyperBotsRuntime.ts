@@ -113,6 +113,7 @@ const MAX_TEXT = HYPER_BOT_PROMPT_LIMIT;
 const MAX_ARGS = 64 * 1024;
 const A2UI_MESSAGE_PREFIX = 'a2ui:';
 const PROJECT_SHARE = 'hypertask_share_project';
+const requiresExplicitAllow = (tool: string) => HYPER_BOTS_TOOLS[tool as HyperBotsToolName]?.requiresExplicitAllow === true;
 const PROJECT_SHARE_APPROVAL = 'Project sharing needs its own approval. Start a new request to review the recipients and access.';
 const INTERACTIVE_READ_ONLY = 'An interactive reply can request information. Ask the owner to type a new request for workspace changes.';
 // Stored instead of oversized model arguments: valid JSON that no tool accepts, so the call fails the same way on resume.
@@ -427,7 +428,7 @@ export class HyperBotsRuntime {
         next = this.store.transitionApproval(a.id, [a.status], 'skipped', { result: HYPER_BOTS_NO_TOOL });
         if (next) resume.add(next.runId);
       } else if (a.status === 'approved' && a.decidedBy === 'policy' && !this.allowed(s, a.botId, a.tool)) {
-        next = this.revokePolicy(a);
+        next = this.reopenApproval(a);
       } else if (a.status === 'pending' && a.turnId && this.allowed(s, a.botId, a.tool)) {
         next = this.store.transitionApproval(a.id, ['pending'], 'approved', { decidedBy: 'policy', delivery: hyperBotsMailDelivery(a.tool, a.args, 'send') });
         if (next) resume.add(next.runId);
@@ -782,12 +783,15 @@ export class HyperBotsRuntime {
     return trigger && this.ownerRequest(trigger)?.id;
   }
 
-  private revokePolicy(approval: HyperBotsApprovalRecord) {
-    const turn = approval.turnId ? this.store.turnDecision(approval.turnId) : undefined;
+  private reopenApproval(approval: HyperBotsApprovalRecord) {
+    const turnId = requiresExplicitAllow(approval.tool) ? null : approval.turnId;
+    const turn = turnId ? this.store.turnDecision(turnId) : undefined;
     if (turn) return this.store.transitionApproval(approval.id, ['approved'], turn.approved ? 'approved' : 'denied', {
       decidedBy: 'owner', delivery: turn.approved ? hyperBotsMailDelivery(approval.tool, approval.args, turn.delivery) : null,
     });
-    return this.store.transitionApproval(approval.id, ['approved'], 'pending', { decidedBy: null, delivery: null });
+    return this.store.transitionApproval(approval.id, ['approved'], 'pending', {
+      decidedBy: null, delivery: null, ...(turnId === null && { turnId }),
+    });
   }
 
   /** The hand_off tool, offered only when the room has other bots. */
@@ -1039,11 +1043,13 @@ export class HyperBotsRuntime {
       }
       const turn = turnId ? this.store.turnDecision(turnId) : undefined;
       const projectShare = connector === PROJECT_SHARE;
-      const turnApproval = projectShare && turn?.approved ? undefined : turn;
-      const auto = !shared && !projectShare && !turn && this.allowed(settings, run.botId, tool.name);
+      const allowed = this.allowed(settings, run.botId, tool.name);
+      const standalone = projectShare || (!allowed && requiresExplicitAllow(tool.name));
+      const turnApproval = standalone && turn?.approved ? undefined : turn;
+      const auto = !shared && !projectShare && !turn && allowed;
       const { approval, created } = this.store.createApproval({
         runId: run.id, roomId: run.roomId, botId: run.botId, toolCallId: call.id, tool: tool.name, access: tool.access, args, summary: line,
-        turnId: projectShare ? undefined : turnId, status: turnApproval ? (turnApproval.approved ? 'approved' : 'denied') : auto ? 'approved' : 'pending',
+        turnId: standalone ? undefined : turnId, status: turnApproval ? (turnApproval.approved ? 'approved' : 'denied') : auto ? 'approved' : 'pending',
         decidedBy: turnApproval ? 'owner' : auto ? 'policy' : null, destination: bound?.destination ?? null, fingerprint: bound?.fingerprint ?? null,
         delivery: turnApproval?.approved || auto ? hyperBotsMailDelivery(connector, args, turnApproval?.delivery ?? 'send') : null,
         ...(alias && { customToolId: alias.id }),
@@ -1125,7 +1131,8 @@ export class HyperBotsRuntime {
       if (refused) this.emitApproval(refused);
       return this.resolve(cur.id);
     }
-    const revoked = cur.decidedBy === 'policy' && !this.allowed(settings, cur.botId, cur.tool);
+    const allowed = this.allowed(settings, cur.botId, cur.tool);
+    const revoked = cur.decidedBy === 'policy' && !allowed;
     const moved = (bound?.fingerprint ?? null) !== cur.fingerprint;
     // An approved mail write always carries the owner's Send or Save to Drafts; one without it is decided again.
     const undelivered = !!HYPER_BOTS_TOOLS[cur.tool as HyperBotsToolName]?.delivery && cur.delivery !== 'send' && cur.delivery !== 'draft';
@@ -1134,8 +1141,9 @@ export class HyperBotsRuntime {
       if (skipped) this.emitApproval(skipped);
       return this.resolve(cur.id);
     }
-    if (revoked && cur.turnId && !undelivered) {
-      const back = this.revokePolicy(cur);
+    // Older approvals may already be linked to a turn. Require an individual decision before execution.
+    if (cur.turnId && ((!allowed && requiresExplicitAllow(cur.tool)) || (revoked && !undelivered))) {
+      const back = this.reopenApproval(cur);
       if (back) this.emitApproval(back);
       return this.resolve(cur.id);
     }
