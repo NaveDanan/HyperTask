@@ -5,6 +5,8 @@ const mock = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock('node:child_process', () => ({ spawn: mock.spawn }));
 import { readFileSync } from 'node:fs';
 import { HyperOutlookBridge, HyperOutlookLost } from './HyperOutlookBridge';
+import { HyperPeopleResolver } from './HyperPeopleResolver';
+import { HyperVoiceCommandParser } from './HyperVoiceCommandParser';
 const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
 const status = { available: true, userName: 'Test', email: 'test@example.invalid' };
 let bridge: HyperOutlookBridge;
@@ -77,6 +79,48 @@ it('starts a request\'s timeout when it is sent: a short request queued behind a
   const [, asked] = requests(process); process.stdout.write(JSON.stringify({ id: asked.id, ok: true, value: status }) + '\n');
   expect(await probe).toEqual(status);
 });
+it('gives a second voice recipient a directory budget after the first spends 3.5 seconds', async () => {
+  const host = child(); mock.spawn.mockReturnValue(host);
+  const parser = new HyperVoiceCommandParser({ peopleResolver: new HyperPeopleResolver(bridge) });
+  const plan = parser.parse({ text: 'send an email to Aaron Mitchell and Dana Cohen', settings: null, signedIn: false });
+  const reply = (id: string, name: string, email: string) => {
+    const person = { name, email, title: '', department: '', phone: '', office: '', company: '', source: 'ad' };
+    host.stdout.write(JSON.stringify({ id, ok: true, value: { people: [person], cutShort: false } }) + '\n');
+  };
+
+  expect(requests(host)).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(3500);
+  reply(requests(host)[0].id, 'Aaron Mitchell', 'aaron@example.com');
+  expect(requests(host)).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(1000);
+  reply(requests(host)[1].id, 'Dana Cohen', 'dana@example.com');
+
+  expect((await plan).people.map(slot => slot.selected?.email)).toEqual([
+    'aaron@example.com',
+    'dana@example.com',
+  ]);
+});
+
+it('caps the directory phase of a voice command at 10 seconds', async () => {
+  const host = child(); mock.spawn.mockReturnValue(host);
+  const parser = new HyperVoiceCommandParser({ peopleResolver: new HyperPeopleResolver(bridge) });
+  const plan = parser.parse({
+    text: 'send an email to Aaron Mitchell and Dana Cohen cc Lee Levi',
+    settings: null,
+    signedIn: false,
+  });
+
+  for (let index = 0; index < 2; index++) {
+    await vi.advanceTimersByTimeAsync(3500);
+    const { id } = requests(host)[index];
+    host.stdout.write(JSON.stringify({ id, ok: true, value: { people: [], cutShort: false } }) + '\n');
+  }
+  expect(requests(host)[2].args.budgetMs).toBe(2850);
+  await vi.advanceTimersByTimeAsync(3000);
+  expect((await plan).people[2]).toMatchObject({ query: 'Lee Levi', cutShort: true, status: 'unresolved' });
+  expect(host.kill).toHaveBeenCalledOnce();
+});
+
 it('a write that failed after Outlook began it is an unknown outcome; queued requests that never left are definitely not done', async () => {
   const process = child(); mock.spawn.mockReturnValue(process);
   const send = bridge.request('mail.send', { to: ['a@corp.example'], cc: [], subject: 'x', body: 'y', delivery: 'send', account: 'nave@corp.example' });

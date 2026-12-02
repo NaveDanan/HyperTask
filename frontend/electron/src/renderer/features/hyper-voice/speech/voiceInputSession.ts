@@ -16,6 +16,7 @@ import type {
   SpeechTranscriptionOptions,
 } from "@shared/hyper-voice/speech";
 import { DEFAULT_HYPER_VOICE_CLIENT_SETTINGS as DEFAULT_CLIENT_SETTINGS } from "@shared/hyper-voice/settings";
+import { hyperApplyVoiceReplacements } from "@shared/HyperVoiceReplacements";
 import type { ClientSettings } from "../settings";
 import { resolveSpeechVocabulary } from "@shared/hyper-voice/speechShared";
 import { useEffect, useSyncExternalStore } from "react";
@@ -191,6 +192,11 @@ export class VoiceInputSession {
       releaseRecording: async () => platform.cancelRecording(),
       deleteRecording: platform.deleteRecording,
       postProcess,
+      transformTranscript: (transcript, draft) => {
+        const target = this.target;
+        if (target?.ownerKey !== draft.ownerKey || !draft.ownerKey.startsWith("bot:")) return transcript;
+        return hyperApplyVoiceReplacements(transcript, target.readContext().clientSettings.voiceReplacements);
+      },
       onPostProcessingError: () =>
         toastManager.add({
           type: "warning",

@@ -5,6 +5,7 @@
 // id; the project dictionary and per-provider cleanup model become the Settings → AI endpoint's model.
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { DEFAULT_HYPER_VOICE_REPLACEMENTS, HyperVoiceReplacementRules } from "../HyperVoiceReplacements";
 import {
   CloudSpeechModelId,
   SpeechAcceleration,
@@ -54,6 +55,9 @@ export const HyperVoiceClientSettings = Schema.Struct({
   speechLanguage: SpeechLanguage.pipe(Schema.withDecodingDefault(Effect.succeed("auto"))),
   speechTranslateToEnglish: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   speechCustomWords: SpeechCustomWords.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  voiceReplacements: HyperVoiceReplacementRules.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_HYPER_VOICE_REPLACEMENTS)),
+  ),
   speechSilenceFiltering: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   speechStreaming: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   speechRemoveFillerWords: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),

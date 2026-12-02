@@ -8,6 +8,7 @@ import type {
   HyperVoiceCommandPlan,
 } from '@shared/HyperAssistant';
 import { hyperRemoveAssistantPerson } from '@shared/HyperAssistantPeople';
+import { hyperApplyVoiceReplacements, type HyperVoiceReplacementRules } from '@shared/HyperVoiceReplacements';
 import type {
   HyperBotsApproval,
   HyperBotsDelivery,
@@ -332,12 +333,21 @@ export function useHyperVoiceAssistant() {
     }
   }, [grant, cloudProvider, probeLocalSpeech]);
 
-  const parseTranscript = useCallback(async (transcript: string, previous?: {
-    selectedBotId?: string;
-    groupBotIds?: string[];
-    enableTools: boolean;
+  const parseTranscript = useCallback(async (transcript: string, options?: {
+    previous?: { selectedBotId?: string; groupBotIds?: string[]; enableTools: boolean };
+    voiceReplacements?: HyperVoiceReplacementRules;
   }) => {
     const trimmed = transcript.trim();
+    const { previous, voiceReplacements } = options ?? {};
+    if (voiceReplacements) {
+      const committed = hyperApplyVoiceReplacements(trimmed, voiceReplacements).trim();
+      setPreview(committed ? { committed, tentative: '' } : null);
+      if (!committed) {
+        setPhase('idle');
+        setStatusNotice('No speech remained after voice replacements.');
+        return;
+      }
+    }
     if (!trimmed) {
       setPhase('idle');
       setStatusNotice('No speech detected. Click the sphere or press Ctrl+Alt+Space to try again.');
@@ -350,7 +360,10 @@ export function useHyperVoiceAssistant() {
     try {
       const api = window.hypertask?.assistant;
       if (!api) throw new Error('Hyper-Bot assistant service is not ready.');
-      const parsed = await api.parseCommand({ text: trimmed });
+      const parsed = await api.parseCommand({
+        text: trimmed,
+        ...(voiceReplacements ? { voiceReplacements } : {}),
+      });
       if (gen !== generationRef.current) return;
       const fallback = !parsed.resolvedBot || parsed.resolvedBot.confidence === 'default';
       const previousGroup = previous?.groupBotIds;
@@ -454,8 +467,7 @@ export function useHyperVoiceAssistant() {
         setStatusNotice('Didn’t catch that. Click the sphere or press Ctrl+Alt+Space to try again.');
         return;
       }
-      setPreview({ committed: finalTranscript, tentative: '' });
-      await parseTranscript(finalTranscript);
+      await parseTranscript(finalTranscript, { voiceReplacements: settingsRef.current.voiceReplacements });
     } catch (error) {
       if (gen !== generationRef.current) return;
       disposeCapture();
@@ -770,6 +782,13 @@ export function useHyperVoiceAssistant() {
   }, []);
 
   const selectCandidateForSlot = useCallback((slotId: string, person: HyperAssistantPerson) => {
+    const context = plan?.voiceAliasContext;
+    const slot = plan?.people.find(value => value.id === slotId);
+    if (context && slot && /[\u05d0-\u05ea]/u.test(slot.query)) {
+      const { name, email, source } = person;
+      void window.hypertask?.assistant?.learnVoiceName({ context, slotId, person: { name, email, source } })
+        .catch(error => setStatusNotice(normalizeError(error)));
+    }
     setPeopleSlots((prev) =>
       prev.map((slot) => {
         if (slot.id !== slotId) return slot;
@@ -785,7 +804,7 @@ export function useHyperVoiceAssistant() {
         };
       }),
     );
-  }, []);
+  }, [plan]);
 
   const removePersonSlot = useCallback((slotId: string) => {
     if (commandText.trim() !== reviewedCommandText) return;
@@ -897,9 +916,11 @@ export function useHyperVoiceAssistant() {
     if (phaseRef.current !== 'confirming' || !plan || !commandText.trim()) return;
     if (commandChanged) {
       await parseTranscript(commandText, {
-        selectedBotId: selectedBot?.id,
-        groupBotIds: plan.groupAction === 'send' && plan.groupBotIds?.length ? plan.groupBotIds : undefined,
-        enableTools: enableMissingTools,
+        previous: {
+          selectedBotId: selectedBot?.id,
+          groupBotIds: plan.groupAction === 'send' && plan.groupBotIds?.length ? plan.groupBotIds : undefined,
+          enableTools: enableMissingTools,
+        },
       });
       return;
     }
