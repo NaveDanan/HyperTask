@@ -103,7 +103,7 @@ export function HyperRemindersHost({ initialWorkspaceId }: { initialWorkspaceId:
   const dir = useHyperReminderDirection();
   const draft = useHyperReminderStore(state => state.draft);
   const link = useDeepLinkStore(state => state.reminder);
-  const toastIds = useRef(new Map<string, string>());
+  const toastIds = useRef(new Map<string, HyperReminder>());
   const hour12 = useAppearanceStore(state => state.dateTime.timeFormat === UserTimeFormatPB.TwelveHour);
 
   useEffect(() => { useHyperReminderStore.setState({ hour12 }); }, [hour12]);
@@ -130,11 +130,18 @@ export function HyperRemindersHost({ initialWorkspaceId }: { initialWorkspaceId:
           const { reminders, email, fired, open } = result.value;
           useHyperReminderStore.setState({ reminders, email, failed: false });
           for (const reminder of fired) {
-            const toastId = reminderToastId(reminder);
             const previous = toastIds.current.get(reminder.id);
-            if (previous && previous !== toastId) toast.dismiss(previous);
-            toastIds.current.set(reminder.id, toastId);
-            displayReminder(reminder, dir, toastId);
+            if (previous && reminderToastId(previous) !== reminderToastId(reminder)) toast.dismiss(reminderToastId(previous));
+            toastIds.current.set(reminder.id, reminder);
+            displayReminder(reminder, dir, reminderToastId(reminder));
+          }
+          // Another desktop can snooze, dismiss or edit a reminder whose toast is still shown here.
+          for (const [id, shown] of toastIds.current) {
+            if (shown.workspaceId !== workspaceId) continue;
+            const current = reminders.find(reminder => reminder.id === id);
+            if (current?.state === 'fired' && current.revision === shown.revision) continue;
+            toast.dismiss(reminderToastId(shown));
+            if (current?.state === 'fired') { toastIds.current.set(id, current); displayReminder(current, dir, reminderToastId(current)); } else toastIds.current.delete(id);
           }
           if (open) void openHyperReminder(open);
           api.acknowledge(result.value.receipt);
@@ -156,7 +163,7 @@ export function HyperRemindersHost({ initialWorkspaceId }: { initialWorkspaceId:
   useEffect(() => {
     const ids = toastIds.current;
     return () => {
-      for (const id of ids.values()) toast.dismiss(id);
+      for (const reminder of ids.values()) toast.dismiss(reminderToastId(reminder));
       ids.clear();
       useHyperReminderStore.setState({ workspaceId: null, draft: null, reminders: [], showPanel: false, failed: false });
     };

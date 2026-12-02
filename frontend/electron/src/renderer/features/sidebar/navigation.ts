@@ -17,11 +17,13 @@ async function ancestorsOf(viewId: string): Promise<ViewPB[] | null> {
 /** checkForSpace: switch the sidebar to the view's space first (then open the view again). */
 async function checkForSpace(view: ViewPB, afterOpen: () => void) {
   const ancestors = await ancestorsOf(view.id);
-  if (!ancestors || ancestors.length === 0) return;
+  if (!ancestors || ancestors.length === 0) return false;
   const first = ancestors[0];
-  if (first.id === sidebarSpace.store.getState().currentSpace?.id) return;
+  if (first.id === sidebarSpace.store.getState().currentSpace?.id) return false;
   const space = await ViewBackendService.getView(first.id);
-  if (space.ok) void sidebarSpace.actions.open(space.value, afterOpen);
+  if (!space.ok) return false;
+  void sidebarSpace.actions.open(space.value, afterOpen);
+  return true;
 }
 
 /**
@@ -55,7 +57,12 @@ export async function performOpenViewAction({
   if (blockId) args.blockId = blockId;
   if (rowId) args.rowId = rowId;
   const openView = () => requestAnimationFrame(() => tabsActions.openView(resolved, { ...args }));
-  void checkForSpace(resolved, rowId ? () => {} : openView);
+  // A row opens its dialog on every open, so it opens once: after the space switch, which opens the space's first page.
+  if (rowId) {
+    if (!await checkForSpace(resolved, openView)) openView();
+    return true;
+  }
+  void checkForSpace(resolved, openView);
   openView();
   return true;
 }
