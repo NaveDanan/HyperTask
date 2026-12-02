@@ -3,6 +3,7 @@ import type { HyperAssistantPerson } from '@shared/HyperAssistant';
 import {
   HyperPeopleResolver,
   hyperCleanPersonQuery,
+  hyperPersonNameOrders,
   hyperPersonQueryVariants,
   scorePersonAgainstQuery,
 } from './HyperPeopleResolver';
@@ -82,6 +83,16 @@ describe('HyperPeopleResolver helpers', () => {
     expect(hyperPersonQueryVariants('לישראל ישראלי')).toEqual(['לישראל ישראלי', 'ישראל ישראלי']);
   });
 
+  it('generates all distinct orders with a fixed maximum of six', () => {
+    expect(hyperPersonNameOrders('נווה דנן')).toEqual(['נווה דנן', 'דנן נווה']);
+    expect(hyperPersonNameOrders('Mary Ann Lee')).toEqual([
+      'Mary Ann Lee', 'Mary Lee Ann', 'Ann Mary Lee', 'Ann Lee Mary', 'Lee Mary Ann', 'Lee Ann Mary',
+    ]);
+    expect(hyperPersonNameOrders('Mary Ann Ann')).toEqual(['Mary Ann Ann', 'Ann Mary Ann', 'Ann Ann Mary']);
+    expect(hyperPersonNameOrders('Mary Ann Van Lee')).toEqual(['Mary Ann Van Lee']);
+    expect(hyperPersonNameOrders(AARON.email)).toEqual([AARON.email]);
+  });
+
   it('scores phonetic English & Hebrew typos accurately', () => {
     expect(scorePersonAgainstQuery('Aaron Mitchell', AARON)).toMatchObject({ exact: true, score: 1 });
     expect(scorePersonAgainstQuery('Aaron Mitchel', AARON).score).toBeGreaterThan(0.9);
@@ -134,6 +145,36 @@ describe('HyperPeopleResolver.resolveSlot', () => {
       'aaron.miller@corp.example',
       'aaron.mitchell@corp.example',
     ]);
+  });
+
+  it('queries both full-name orders and merges every relevant match by SMTP address', async () => {
+    const second = { ...AARON, name: 'Mitchell Aaron', email: 'mitchell@corp.example' };
+    const others = Array.from({ length: 8 }, (_, index) => ({
+      ...AARON,
+      email: `aaron.${index}@corp.example`,
+    }));
+    const first = { ...AARON, source: 'outlook' as const };
+    const request = vi.fn(async (_op: string, { query }: { query: string }) =>
+      query === 'Aaron Mitchell' ? [first, ...others] :
+      query === 'Mitchell Aaron' ? [second, { ...AARON, email: AARON.email.toUpperCase() }] : [],
+    );
+    const resolver = new HyperPeopleResolver({ request } as never);
+    const slot = await resolver.resolveSlot('p1', 'Aaron Mitchell');
+    expect(request.mock.calls.map(([, { query }]) => query)).toEqual(['Aaron Mitchell', 'Mitchell Aaron']);
+    expect(slot).toMatchObject({ status: 'ambiguous', selected: null });
+    expect(slot.candidates).toHaveLength(10);
+    expect(slot.candidates).toEqual(expect.arrayContaining([second, ...others]));
+    expect(slot.candidates.filter((p) => p.email.toLowerCase() === AARON.email)).toMatchObject([{ source: 'ad' }]);
+  });
+
+  it('uses the longest resolving prefix for a mention', async () => {
+    const { resolver } = makeResolver([ISRAEL, AARON]);
+    expect(await resolver.resolveMention('p1', 'ישראלי ישראל עכשיו', 'person')).toMatchObject({
+      rawName: 'ישראלי ישראל', selected: ISRAEL,
+    });
+    expect(await resolver.resolveMention('p2', 'Aaron', 'person')).toMatchObject({
+      rawName: 'Aaron', selected: AARON,
+    });
   });
 
   it('marks 0-match queries as unresolved and surfaces directory errors gracefully', async () => {

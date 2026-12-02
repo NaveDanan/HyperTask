@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { ipcMain, type IpcMainInvokeEvent } from 'electron';
+import { is } from 'effect/Schema';
 import { z } from 'zod';
 import {
   HyperAssistantChannel as A,
@@ -13,6 +14,7 @@ import {
 import { hyperBotCreateGroup, hyperBotFindGroup, HYPER_BOTS_TOOLS, type HyperBotConfig, type HyperBotsToolName } from '@shared/HyperBots';
 import { extractExplicitBotMentions, hyperBotDisplayHandle } from '@shared/HyperBotResolver';
 import { hyperApplyConfirmedPeople } from '@shared/HyperAssistantPeople';
+import { HyperVoiceReplacementRules, hyperApplyVoiceReplacements } from '@shared/HyperVoiceReplacements';
 import type { HyperBotsHub } from './HyperBotsHub';
 import type { HyperBotsRuntime } from './HyperBotsRuntime';
 import { HyperPeopleResolver, type HyperPeopleBridge } from './HyperPeopleResolver';
@@ -37,6 +39,7 @@ const uuid = z.uuid();
 
 const ParseArgs = z.strictObject({
   text: z.string().max(20000),
+  voiceReplacements: z.custom<HyperVoiceReplacementRules>(is(HyperVoiceReplacementRules)).optional(),
   activeRoomId: z.string().max(64).nullable().optional(),
 });
 
@@ -168,10 +171,13 @@ export function registerHyperAssistantIpc(deps: HyperAssistantIpcDeps): () => vo
     if (!parsed.success) {
       throw new SettingsError('format', parsed.error.issues[0]?.message ?? 'Invalid parse command request.');
     }
+    const { text, voiceReplacements } = parsed.data;
+    const command = voiceReplacements ? hyperApplyVoiceReplacements(text, voiceReplacements) : text;
+    if (command.length > 20000) throw new SettingsError('format', 'The voice command is too long after replacements.');
     const active = await tryCurrent();
     const settings = active ? active.runtime.settings() : null;
     return parser.parse({
-      text: parsed.data.text,
+      text: command,
       settings,
       activeRoomId: parsed.data.activeRoomId ?? null,
       signedIn: active !== null,

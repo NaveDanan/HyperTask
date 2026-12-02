@@ -237,6 +237,32 @@ describe('HyperVoiceCommandParser', () => {
     ]);
   });
 
+  it('limits a plain mention to the longest resolved name and preserves the rest of the command', async () => {
+    const parser = makeParser();
+    const plan = await parser.parse({
+      text: 'look @Mitchell Aaron quickly',
+      settings: SETTINGS,
+      signedIn: true,
+    });
+    expect(plan.people).toMatchObject([
+      { selected: AARON, sourceSpan: { text: '@Mitchell Aaron' } },
+    ]);
+    expect(plan.canonicalText).toContain('@[Aaron Mitchell](mailto:aaron.mitchell@corp.example) quickly');
+  });
+
+  it('keeps additional Hebrew recipients after replacing a meeting phrase', async () => {
+    const parser = makeParser();
+    const plan = await parser.parse({
+      text: 'קבע פגישה עם @ישראלי ישראל ודנה כהן מחר',
+      settings: SETTINGS,
+      signedIn: true,
+    });
+    expect(plan.people.map(({ selected }) => selected?.email)).toEqual([
+      'israel.israeli@corp.example',
+      'dana.he@corp.example',
+    ]);
+  });
+
   it('parses mixed English+Hebrew voice commands in both directions', async () => {
     const parser = makeParser();
 

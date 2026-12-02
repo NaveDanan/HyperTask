@@ -1,3 +1,4 @@
+import type { HyperVoiceReplacementRules } from './HyperVoiceReplacements';
 import type { HyperBotConfig, HyperBotMode, HyperBotsDelivery, HyperBotsToolName } from './HyperBots';
 
 // Shared IPC contracts for HyperTask's personal voice assistant pipeline (EN + HE bot resolution,
@@ -83,6 +84,8 @@ export interface HyperVoiceCommandPlan {
 
 export interface HyperAssistantParseInput {
   text: string;
+  /** Present for a final spoken transcript. Omitted for typed or edited commands. */
+  voiceReplacements?: HyperVoiceReplacementRules;
   activeRoomId?: string | null;
 }
 

@@ -2119,6 +2119,31 @@
       "conflictHint": "ייתכן שאפליקציה אחרת משתמשת ב-{hotkey}."
     }
   },
+  "hyperVoiceReplacements": {
+    "title": "החלפות קוליות",
+    "rules": "ביטויים שנאמרו",
+    "description": "החלפת מילים בתמלול הסופי של Hyper-Bot. הביטוי הארוך ביותר מקבל עדיפות. בהתאמות שוות, הכלל הראשון מקבל עדיפות.",
+    "reset": "שחזור ברירת מחדל",
+    "add": "הוספת כלל",
+    "edit": "עריכת כלל",
+    "delete": "מחיקת כלל",
+    "phrase": "ביטוי שנאמר",
+    "type": "סוג ההחלפה",
+    "text": "טקסט",
+    "mention": "אזכור אדם",
+    "replacement": "טקסט חלופי",
+    "mentionHint": "הסימן @ יתווסף צמוד לשם שייאמר בהמשך.",
+    "cancel": "ביטול",
+    "save": "שמירת כלל",
+    "up": "העברה למעלה",
+    "down": "העברה למטה",
+    "moveUp": "העברה למעלה של {phrase}",
+    "moveDown": "העברה למטה של {phrase}",
+    "editRule": "עריכת {phrase}",
+    "deleteRule": "מחיקת {phrase}",
+    "emptyReplacement": "הסרת הביטוי",
+    "emptyRules": "אין כללים. אפשר להוסיף כלל כדי להחליף ביטוי שנאמר."
+  },
   "hyperVoiceAssistant": {
     "status": {
       "idle": "לחץ על הכדור או הקש {hotkey}",

@@ -15,7 +15,7 @@ import {
 } from '@shared/HyperBotResolver';
 import { hyperFindPlainPersonSpan, hyperParseMentions, hyperSerializeMention } from '@shared/HyperPeopleMentions';
 import { SettingsError } from './settings-error';
-import { hyperCleanPersonQuery, type HyperPeopleResolver } from './HyperPeopleResolver';
+import { HYPER_PERSON_NAME_WORD_LIMIT, hyperCleanPersonQuery, type HyperPeopleResolver } from './HyperPeopleResolver';
 
 // Hybrid bilingual (English + Hebrew + mixed) voice command parser.
 // Deterministic-first extraction of bot triggers, intent, and co-worker spans,
@@ -37,6 +37,8 @@ interface ExtractedSpan {
   role: HyperAssistantPersonSlot['role'];
   /** Present when the user already supplied a verified @[Name](mailto:email) token. */
   presetEmail?: string;
+  /** True when a plain @ starts a person span that can be shortened against the directory. */
+  explicitMention?: boolean;
   /** True when a Hebrew proclitic like `ל` was glued to the start of rawName (e.g. `לישראל ישראלי`). */
   hadGluedPrefix?: string;
 }
@@ -116,12 +118,13 @@ function isStopToken(token: string): boolean {
   return false;
 }
 
-function isValidPersonCandidate(phrase: string): boolean {
+function isValidPersonCandidate(phrase: string, explicitMention = false): boolean {
   const q = hyperCleanPersonQuery(phrase);
   if (q.length < 2) return false;
   if (EMAIL_RE.test(q)) return true;
   const words = q.split(/\s+/u).filter(Boolean);
   if (!words.length || words.length > 4) return false;
+  if (explicitMention) return /\p{L}/u.test(q);
   if (words.length === 1 && NON_PERSON_SINGLE.has(words[0]!.toLowerCase())) return false;
   if (words.every((w) => isStopToken(w) || NON_PERSON_SINGLE.has(w.toLowerCase()))) return false;
   return true;
@@ -136,13 +139,14 @@ function extractPeopleFromPhrase(
   phraseStart: number,
   role: HyperAssistantPersonSlot['role'],
   gluedPrefixChar?: string,
+  explicitMention = false,
 ): ExtractedSpan[] {
   const tail = fullText.slice(phraseStart);
   // Match a complete email first so its dots and digits stay inside the recipient.
-  const tokenRe = /[A-Za-z0-9_+%'!-]+(?:\.[A-Za-z0-9_+%'!-]+)*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+|[.!?\n\r;:]|[^\s,.!?;:]+|,/gu;
+  const tokenRe = /[A-Za-z0-9_+%'!-]+(?:\.[A-Za-z0-9_+%'!-]+)*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+|[.!?\n\r;:()[\]{}<>]|[^\s,.!?;:()[\]{}<>]+|,/gu;
   const rawTokens: Array<{ text: string; start: number; end: number }> = [];
   for (const m of tail.matchAll(tokenRe)) {
-    if (/^[.!?\n\r;:]$/u.test(m[0])) break;
+    if (/^[.!?\n\r;:()[\]{}<>]$/u.test(m[0])) break;
     rawTokens.push({ text: m[0], start: m.index, end: m.index + m[0].length });
   }
 
@@ -163,6 +167,11 @@ function extractPeopleFromPhrase(
     const tok = rawTokens[i]!;
     const stripped = hyperStripDiacritics(tok.text);
     const lower = stripped.toLowerCase();
+    if (current.length && tok.text.startsWith('@')) break;
+    if (current.length && EMAIL_RE.test(current[0]!.text.replace(/^@/u, ''))) {
+      flush();
+      if (tok.text !== ',' && lower !== 'and' && tok.text !== '&' && stripped !== 'ו') break;
+    }
 
     // Comma / conjunction separators between multiple people
     if (tok.text === ',' || lower === 'and' || tok.text === '&' || stripped === 'ו') {
@@ -191,12 +200,11 @@ function extractPeopleFromPhrase(
     }
 
     // Check stop word (e.g. "tomorrow", "at", "about", "מחר", "בשש", "על", "לגבי")
-    if (!EMAIL_RE.test(tok.text) && isStopToken(tok.text)) {
+    if (!(explicitMention && current.length === 0) && !EMAIL_RE.test(tok.text) && isStopToken(tok.text)) {
       break;
     }
 
-    // Also stop if a single person segment already has 3 name words
-    if (current.length >= 3) {
+    if (current.length >= HYPER_PERSON_NAME_WORD_LIMIT) {
       break;
     }
 
@@ -218,7 +226,7 @@ function extractPeopleFromPhrase(
     const end = phraseStart + last.end;
     const rawName = fullText.slice(start, end);
     const query = hyperCleanPersonQuery(rawName);
-    if (!isValidPersonCandidate(rawName)) continue;
+    if (!isValidPersonCandidate(rawName, explicitMention)) continue;
     spans.push({
       rawName,
       query,
@@ -287,7 +295,7 @@ export function extractPersonSpans(
     if (commandText[i] !== '@') continue;
     if (i > 0 && !/[\s([{"'׳״,;:]/.test(commandText[i - 1]!)) continue;
     if (overlaps(i, i + 1)) continue;
-    const extracted = extractPeopleFromPhrase(commandText, i + 1, intent === 'email' ? 'to' : 'attendee');
+    const extracted = extractPeopleFromPhrase(commandText, i + 1, intent === 'email' ? 'to' : 'attendee', undefined, true);
     const first = extracted[0];
     if (!first) continue;
     const fullStart = i;
@@ -295,7 +303,7 @@ export function extractPersonSpans(
     const handleLower = ('@' + first.query).toLowerCase();
     if (excludeBotHandles.has(handleLower)) continue;
     if (!overlaps(fullStart, fullEnd)) {
-      spans.push({ ...first, start: fullStart, end: fullEnd });
+      spans.push({ ...first, start: fullStart, end: fullEnd, explicitMention: true });
       if (spans.length > HYPER_ASSISTANT_MAX_PEOPLE) return spans;
     }
   }
@@ -307,7 +315,7 @@ export function extractPersonSpans(
     let m: RegExpExecArray | null;
     while ((m = rule.pattern.exec(commandText)) !== null) {
       const phraseStart = m.index + m[0].length;
-      if (overlaps(phraseStart, phraseStart + 1)) continue;
+      if (overlaps(phraseStart, phraseStart + 1) && commandText[phraseStart] !== '@') continue;
       const glued = rule.gluedPrefixGroup ? m[rule.gluedPrefixGroup] : undefined;
       const found = extractPeopleFromPhrase(commandText, phraseStart, rule.role, glued);
       for (const span of found) {
@@ -536,7 +544,7 @@ export class HyperVoiceCommandParser {
     const people: HyperAssistantPersonSlot[] = await Promise.all(
       spans.map(async (span, idx): Promise<HyperAssistantPersonSlot> => {
         const slotId = `person-${idx + 1}`;
-        const sourceSpan = span.start < 0 ? undefined : {
+        const sourceSpan = () => span.start < 0 ? undefined : {
           start: span.start,
           end: span.end,
           text: cleanedCommand.slice(span.start, span.end),
@@ -555,7 +563,7 @@ export class HyperVoiceCommandParser {
           };
           return {
             id: slotId,
-            sourceSpan,
+            sourceSpan: sourceSpan(),
             rawName: span.rawName,
             query: span.query,
             role: span.role,
@@ -564,7 +572,11 @@ export class HyperVoiceCommandParser {
             candidates: [person],
           };
         }
-        return { ...await this.peopleResolver.resolveSlot(slotId, span.rawName, span.role), sourceSpan };
+        const slot = span.explicitMention
+          ? await this.peopleResolver.resolveMention(slotId, span.rawName, span.role)
+          : await this.peopleResolver.resolveSlot(slotId, span.rawName, span.role);
+        span.end -= span.rawName.length - slot.rawName.length;
+        return { ...slot, sourceSpan: sourceSpan() };
       }),
     );
 

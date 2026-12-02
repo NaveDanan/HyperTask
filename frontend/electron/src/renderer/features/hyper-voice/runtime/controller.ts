@@ -114,6 +114,7 @@ export type VoiceInputControllerDependencies = {
       ) => Promise<string> | null)
     | undefined;
   readonly onPostProcessingError?: (error: unknown) => void;
+  readonly transformTranscript?: (transcript: string, draft: VoiceDraftSnapshot) => string;
   readonly readDraft: () => VoiceDraftSnapshot | null;
   readonly commitDraft: (
     text: string,
@@ -679,7 +680,7 @@ export class VoiceInputController {
       const result = resolveTranscriptCommit(
         capturedDraft,
         this.dependencies.readDraft(),
-        transcript,
+        this.dependencies.transformTranscript?.(transcript, capturedDraft) ?? transcript,
         transcription.locale,
       );
       if (result.kind === "stale") {

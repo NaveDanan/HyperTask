@@ -324,7 +324,7 @@ function PersonConfirmationSlot({
             {t('hyperVoiceAssistant.possibleMatches', 'Possible matches:')}
           </p>
           <div className="flex flex-col gap-1">
-            {slot.candidates.slice(0, 5).map((candidate) => {
+            {slot.candidates.map((candidate) => {
               const isSelected =
                 slot.selected?.email.toLowerCase() === candidate.email.toLowerCase();
               return (
@@ -347,12 +347,14 @@ function PersonConfirmationSlot({
                   >
                     {isSelected && <Check className="size-2.5" />}
                   </span>
-                  <span dir="auto" className="truncate font-medium">
-                    {candidate.name}
-                  </span>
-                  <span dir="auto" className="truncate text-[11px] text-muted-foreground">
-                    {candidate.title ? `${candidate.title} · ` : ''}
-                    {candidate.email}
+                  <span className="min-w-0 flex-1">
+                    <bdi className="block truncate font-medium" title={candidate.name}>{candidate.name}</bdi>
+                    <span className="flex flex-wrap gap-x-2 text-[11px] text-muted-foreground">
+                      <bdi dir="ltr" className="max-w-full break-all">{candidate.email}</bdi>
+                      {candidate.title && (
+                        <bdi className="min-w-0 flex-1 truncate" title={candidate.title}>{candidate.title}</bdi>
+                      )}
+                    </span>
                   </span>
                 </button>
               );

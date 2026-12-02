@@ -3504,6 +3504,31 @@
       "conflictHint": "Another application may be using {hotkey}."
     }
   },
+  "hyperVoiceReplacements": {
+    "title": "Voice replacements",
+    "rules": "Spoken phrases",
+    "description": "Replace words in the final Hyper-Bot transcript. The longest phrase wins. For equal matches, the first rule wins.",
+    "reset": "Reset defaults",
+    "add": "Add rule",
+    "edit": "Edit rule",
+    "delete": "Delete rule",
+    "phrase": "Spoken phrase",
+    "type": "Replacement type",
+    "text": "Text",
+    "mention": "Person mention",
+    "replacement": "Replacement text",
+    "mentionHint": "Adds @ directly before the name you say next.",
+    "cancel": "Cancel",
+    "save": "Save rule",
+    "up": "Move up",
+    "down": "Move down",
+    "moveUp": "Move {phrase} up",
+    "moveDown": "Move {phrase} down",
+    "editRule": "Edit {phrase}",
+    "deleteRule": "Delete {phrase}",
+    "emptyReplacement": "Remove phrase",
+    "emptyRules": "No rules. Add a rule to replace a spoken phrase."
+  },
   "hyperVoiceAssistant": {
     "status": {
       "idle": "Click sphere or press {hotkey}",

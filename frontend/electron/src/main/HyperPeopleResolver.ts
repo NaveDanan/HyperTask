@@ -35,6 +35,21 @@ export interface HyperResolvedPersonSlot {
 const EMAIL_RE = /^[^\s@<>()[\]\\]+@[^\s@<>()[\]\\]+\.[^\s@<>()[\]\\]+$/u;
 const EXPLICIT_PREFIX_RE = /^(?:(?:את|אל|עם|עבור|בשביל|ל|מ|ב)\s+|[למבהושכ][-–—])/u;
 const HEBREW_CHAR = /[\u0590-\u05FF]/;
+export const HYPER_PERSON_NAME_WORD_LIMIT = 3;
+
+/** Original order first, then every distinct order for up to three words (six queries). */
+export function hyperPersonNameOrders(query: string): string[] {
+  const words = query.split(/\s+/u);
+  if (words.length < 2 || words.length > HYPER_PERSON_NAME_WORD_LIMIT) return [query];
+
+  const orders = new Set<string>();
+  for (const [index, first] of words.entries()) {
+    const rest = words.filter((_, position) => position !== index);
+    orders.add([first, ...rest].join(' '));
+    if (rest.length === 2) orders.add([first, ...rest.reverse()].join(' '));
+  }
+  return [...orders];
+}
 
 /** Cleans a raw extracted person name into a lookup query while stripping explicit prepositions. */
 export function hyperCleanPersonQuery(raw: string): string {
@@ -271,12 +286,22 @@ export class HyperPeopleResolver {
       }
     }
 
-    // 1. Primary query
-    if (!byEmail.size) {
-      const res = await this.safeSearch(primary, Math.max(limit, 15));
+    const searched = new Set<string>();
+    const searchQuery = async (query: string, searchLimit: number) => {
+      const key = query.toLowerCase();
+      if (searched.has(key)) return;
+      searched.add(key);
+      const res = await this.safeSearch(query, searchLimit);
       if (res.error) lastError = res.error;
       else hadSuccess = true;
       ingest(res.people);
+    };
+
+    // Outlook can return different records for each full-name order.
+    if (!byEmail.size) {
+      for (const order of hyperPersonNameOrders(primary)) {
+        await searchQuery(order, Math.max(limit, 15));
+      }
     }
 
     // 2. Hebrew proclitic-stripped fallback (e.g. "לישראל ישראלי" -> "ישראל ישראלי") if primary missed or had no strong match
@@ -286,10 +311,9 @@ export class HyperPeopleResolver {
     );
     if (variants.length > 1 && topPrimaryScore < 0.85) {
       for (const variant of variants.slice(1)) {
-        const res = await this.safeSearch(variant, Math.max(limit, 15));
-        if (res.error) lastError = res.error;
-        else hadSuccess = true;
-        ingest(res.people);
+        for (const order of hyperPersonNameOrders(variant)) {
+          await searchQuery(order, Math.max(limit, 15));
+        }
       }
     }
 
@@ -306,10 +330,7 @@ export class HyperPeopleResolver {
         // Search longest tokens first (surnames are usually most selective)
         const ordered = [...tokens].sort((a, b) => b.length - a.length).slice(0, 3);
         for (const token of ordered) {
-          const res = await this.safeSearch(token, 15);
-          if (res.error) lastError = res.error;
-          else hadSuccess = true;
-          ingest(res.people);
+          await searchQuery(token, 15);
         }
       }
     }
@@ -343,7 +364,10 @@ export class HyperPeopleResolver {
     role: HyperAssistantPersonSlot['role'] = 'person',
   ): Promise<HyperAssistantPersonSlot> {
     const query = hyperCleanPersonQuery(rawName);
-    const { ranked, error } = await this.search(rawName, 8);
+    const multiWord = /\s/u.test(query);
+    const result = await this.search(rawName, multiWord ? Infinity : 8);
+    const ranked = multiWord ? result.ranked.filter(({ score }) => score >= 0.65) : result.ranked;
+    const { error } = result;
     const candidates = ranked.map((r) => r.person);
 
     if (!ranked.length) {
@@ -370,6 +394,22 @@ export class HyperPeopleResolver {
     }
 
     return { id, rawName, query, role, status: 'unresolved', selected: null, candidates };
+  }
+
+  /** Resolve the longest viable prefix of a name after an explicit @. */
+  async resolveMention(
+    id: string,
+    rawName: string,
+    role: HyperAssistantPersonSlot['role'],
+  ): Promise<HyperAssistantPersonSlot> {
+    const words = [...rawName.matchAll(/\S+/gu)].slice(0, HYPER_PERSON_NAME_WORD_LIMIT);
+    let unresolved: HyperAssistantPersonSlot | undefined;
+    for (const word of words.reverse()) {
+      const slot = await this.resolveSlot(id, rawName.slice(0, word.index + word[0].length), role);
+      if (slot.status !== 'unresolved') return slot;
+      unresolved ??= slot;
+    }
+    return unresolved ?? this.resolveSlot(id, rawName, role);
   }
 
   /** Enriches an email address with cached AD/Outlook display details (best effort, never throws). */
