@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import { useStore } from 'zustand';
-import { hyperHubInternalFieldIds } from '@shared/HyperHubSyncFields';
+import { HYPER_HUB_SOURCE_LINK_FIELD_NAME, hyperHubInternalFieldIds, hyperMatchesHubSyncField } from '@shared/HyperHubSyncFields';
 import { HyperDatabaseController } from './HyperDatabaseController';
 import type { HyperDatabaseState } from './HyperDatabaseTypes';
 import type { HyperDatabaseBackend } from './HyperDatabaseBackend';
@@ -24,4 +24,14 @@ export function useHyperDatabaseDisplayState(state: HyperDatabaseState): HyperDa
     return internal.size ? state.fields.filter(field => !internal.has(field.id)) : state.fields;
   }, [state.fields]);
   return fields === state.fields ? state : { ...state, fields };
+}
+
+/** A Hub mirror's hidden Source link when people can use it, such as a Jira key or a document URL, never a hypertask: or outlook: reference. */
+export function hyperHubDisplaySourceLink(state: HyperDatabaseState, rowId: string | null): string | undefined {
+  if (!rowId) return undefined;
+  const internal = hyperHubInternalFieldIds(state.fields.map(field => field.proto));
+  const field = state.fields.find(field => internal.has(field.id) && hyperMatchesHubSyncField(field.proto, HYPER_HUB_SOURCE_LINK_FIELD_NAME));
+  const cell = field ? state.cells[rowId]?.[field.id] : undefined;
+  const link = cell?.kind === 'text' ? cell.text.trim() : '';
+  return link && !/^(hypertask|outlook):/i.test(link) ? link : undefined;
 }
