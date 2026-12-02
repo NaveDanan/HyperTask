@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import { useStore } from 'zustand';
+import { hyperHubInternalFieldIds } from '@shared/HyperHubSyncFields';
 import { HyperDatabaseController } from './HyperDatabaseController';
 import type { HyperDatabaseState } from './HyperDatabaseTypes';
 import type { HyperDatabaseBackend } from './HyperDatabaseBackend';
@@ -14,4 +15,13 @@ export function useHyperDatabase(viewId: string, backend?: HyperDatabaseBackend)
 /** Subscribe a cell/row child to only the slice it renders. Selector results must be stable. */
 export function useHyperDatabaseSelector<T>(controller: HyperDatabaseController, selector: (state: HyperDatabaseState) => T): T {
   return useStore(controller.store, selector);
+}
+
+/** Project the schema for UI consumers while leaving controller and sync state intact. */
+export function useHyperDatabaseDisplayState(state: HyperDatabaseState): HyperDatabaseState {
+  const fields = useMemo(() => {
+    const internal = hyperHubInternalFieldIds(state.fields.map(field => field.proto));
+    return internal.size ? state.fields.filter(field => !internal.has(field.id)) : state.fields;
+  }, [state.fields]);
+  return fields === state.fields ? state : { ...state, fields };
 }

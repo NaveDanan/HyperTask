@@ -14,6 +14,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import { useHyperDatabaseScan } from '../useHyperDatabaseScan';
+import { useHyperDatabaseDisplayState } from '../useHyperDatabase';
 import type { HyperCell, HyperDatabaseViewProps } from '../HyperDatabaseTypes';
 import { HyperBoardToolbar } from './board/HyperBoardToolbar';
 import type { HyperEmbeddedHeader } from './board/HyperToolbarControls';
@@ -34,7 +35,8 @@ export interface HyperBoardViewProps extends HyperDatabaseViewProps {
 
 const hyperBoardColumnModifiers = [restrictToHorizontalAxis];
 const hyperBoardItemId = (id: string) => id;
-export function HyperBoardView({ controller, state, embeddedHeader, extraToolbarSlot, rowFilter, filterFieldIds, onClearExternalFilters }: HyperBoardViewProps) {
+export function HyperBoardView({ controller, state: databaseState, embeddedHeader, extraToolbarSlot, rowFilter, filterFieldIds, onClearExternalFilters }: HyperBoardViewProps) {
+  const state = useHyperDatabaseDisplayState(databaseState);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [excluded, setExcluded] = useState(new Set<string>());

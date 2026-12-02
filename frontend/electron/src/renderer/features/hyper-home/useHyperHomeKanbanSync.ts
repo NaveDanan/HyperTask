@@ -1,3 +1,4 @@
+import { HYPER_HUB_ORIGIN_FIELD_NAME, hyperMatchesHubSyncField } from '@shared/HyperHubSyncFields';
 import { hyperGeneralKind } from '@shared/HyperGeneralProject';
 import type { ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { hyperAggregateProjects, hyperProjectColor, hyperProjectKey } from '@shared/HyperGeneralAggregation';
@@ -13,7 +14,6 @@ import { useHyperDatabaseScan } from '@/features/hyper-database/useHyperDatabase
 import { useHyperTaskHub } from '@/features/hyper-task-hub/state/useHyperTaskHub';
 
 export const HYPER_HOME_PROJECT_FIELD_NAME = 'Project';
-export const HYPER_HOME_ORIGIN_FIELD_NAME = 'HyperTask Hub origin';
 export const HYPER_HOME_UNASSIGNED_PROJECT_KEY = '__hyper_home_unassigned_project__';
 
 export interface HyperHomeProjectOption {
@@ -213,7 +213,7 @@ export function useHyperHomeKanbanSync(
     const scopeKey = `${state.viewId}:${snapshot.scopeGeneration}`;
     if (syncedScopeRef.current === scopeKey) return;
     const hasOriginField = state.fields.some(
-      f => !f.isPrimary && f.type === FieldType.RichText && f.name.toLowerCase() === HYPER_HOME_ORIGIN_FIELD_NAME.toLowerCase(),
+      f => hyperMatchesHubSyncField(f.proto, HYPER_HUB_ORIGIN_FIELD_NAME),
     );
     const hasUnsyncedExternalTask = activeHubTasks.some(task => {
       const isNativeBoardTask = Boolean(state.databaseId && task.projectId === state.databaseId && task.sources[0]?.kind === 'hypertask');

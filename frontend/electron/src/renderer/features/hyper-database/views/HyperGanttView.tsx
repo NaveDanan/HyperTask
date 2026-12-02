@@ -14,6 +14,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from '@/components/ui/alert-dialog';
 import { showToast } from '@/ui/toast';
 import { cn } from '@/lib/utils';
+import { useHyperDatabaseDisplayState } from '../useHyperDatabase';
 import type { HyperDatabaseViewProps } from '../HyperDatabaseTypes';
 import { hyperGanttWeekStartsOn } from './gantt/HyperGanttMapping';
 import { useHyperGanttData } from './gantt/useHyperGanttData';
@@ -24,8 +25,9 @@ import { HyperGanttMenu } from './gantt/HyperGanttMenu';
 
 /** Live rows and Rust-backed mutations; timeline rendering and gestures belong to MIT ReUI. */
 export function HyperGanttView(props: HyperDatabaseViewProps) {
-  const { controller, state } = props;
-  const data = useHyperGanttData(props);
+  const { controller } = props;
+  const state = useHyperDatabaseDisplayState(props.state);
+  const data = useHyperGanttData({ ...props, state });
   const apiRef = useRef<GanttApi | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [date, setDate] = useState(() => new Date());

@@ -30,6 +30,7 @@ import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, C
 import { viewExtra } from '@/features/view/view-ext';
 import { showToast } from '@/ui/toast';
 import { useHyperDatabaseScan } from '../useHyperDatabaseScan';
+import { useHyperDatabaseDisplayState } from '../useHyperDatabase';
 import type { HyperCell, HyperCellMutation, HyperDatabaseViewProps } from '../HyperDatabaseTypes';
 import { HyperGridColumns } from './grid/HyperGridColumns';
 import type { HyperGridRow } from './grid/HyperGridColumns';
@@ -42,10 +43,11 @@ import { HyperGridToolbar } from './grid/HyperGridToolbar';
 export function HyperGridView(
   {
     controller,
-    state,
+    state: databaseState,
     view,
   }: HyperDatabaseViewProps,
 ) {
+  const state = useHyperDatabaseDisplayState(databaseState);
   const root = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');

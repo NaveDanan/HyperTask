@@ -1,3 +1,4 @@
+import { HYPER_HUB_ORIGIN_FIELD_NAME, HYPER_HUB_PROJECT_ASSIGNMENT_FIELD_NAME } from '@shared/HyperHubSyncFields';
 import { hyperMatchStatusOption, hyperHubStateStatusSpec, type HyperHubActiveState } from './hyper-task-hub/HyperHubKanbanSync';
 import { hyperReadProjectViews } from './HyperGeneralAggregation';
 import { hyperAggregateSources, hyperMapProjects } from '@shared/HyperGeneralAggregation';
@@ -202,7 +203,7 @@ export class HyperBotsProjectTasks {
     const seen = new Set<string>();
     const rows = [];
     for (const source of tables) {
-      const originField = source.table.fields.find(field => field.name === 'HyperTask Hub origin' && field.fieldType === FieldType.RichText);
+      const originField = source.table.fields.find(field => field.name === HYPER_HUB_ORIGIN_FIELD_NAME && field.fieldType === FieldType.RichText);
       const origins = new Map(await hyperMapProjects(source.table.rowIds, async rowId => [rowId, originField ? (await source.table.readText(rowId, originField.id)).trim() : ''] as const));
       for (const rowId of source.table.rowIds) {
         const origin = origins.get(rowId);
@@ -577,14 +578,14 @@ export class HyperBotsProjectTasks {
   moveTask(input: HyperBotsMoveTask, signal: AbortSignal, approved?: string | null) {
     return this.serialize(async () => {
       const { core, source, target, destination, task } = await this.moveTaskScope(input, signal, approved);
-      const originField = source.fields.find(field => field.fieldType === FieldType.RichText && field.name === 'HyperTask Hub origin');
+      const originField = source.fields.find(field => field.fieldType === FieldType.RichText && field.name === HYPER_HUB_ORIGIN_FIELD_NAME);
       const origin = originField && (await source.readText(input.rowId, originField.id)).trim();
       const synced = !!origin && /^[a-f0-9]{64}$/.test(origin);
       if (task.assignees.some(person => !('email' in person))) throw new HyperBotsToolError('refused', 'Resolve the source assignee names to verified email addresses before moving this task.');
       const description = await this.preserveSource(source, input.rowId, [task.description, !destination.gantt && (task.startDate || task.endDate) ? `Schedule: ${task.startDate || ''} → ${task.endDate || ''}` : ''].filter(Boolean).join('\n\n'), synced);
       let copied: Awaited<ReturnType<HyperBotsProjectTasks['changeTask']>> | undefined;
       if (synced) {
-        const field = destination.fields.find(field => field.fieldType === FieldType.RichText && field.name === 'HyperTask Hub origin');
+        const field = destination.fields.find(field => field.fieldType === FieldType.RichText && field.name === HYPER_HUB_ORIGIN_FIELD_NAME);
         if (field) for (const rowId of destination.rowIds) if ((await destination.readText(rowId, field.id)).trim() === origin) {
           copied = { viewId: target.view.id, view: hyperTaskViewKind(target.view), task: await destination.summary(rowId) }; break;
         }
@@ -594,8 +595,8 @@ export class HyperBotsProjectTasks {
         ...(destination.gantt ? { startDate: task.startDate ?? undefined, endDate: task.endDate ?? undefined } : {}) }, copied?.task.rowId);
       try {
         if (synced) {
-          await this.setRichText(destination, copied.task.rowId, 'HyperTask Hub origin', origin!);
-          await this.setRichText(source, input.rowId, 'HyperTask project assignment', target.project.id);
+          await this.setRichText(destination, copied.task.rowId, HYPER_HUB_ORIGIN_FIELD_NAME, origin!);
+          await this.setRichText(source, input.rowId, HYPER_HUB_PROJECT_ASSIGNMENT_FIELD_NAME, target.project.id);
           const projectFields = source.fields.filter(field => /^projects?$/i.test(field.name));
           if (projectFields.length > 1) throw new HyperBotsToolError('refused', 'The source Project property is ambiguous.');
           const projectField = projectFields[0] ?? await core.write('CreateField', FieldPBSchema, CreateFieldPayloadPBSchema, { viewId: source.view.id, fieldType: FieldType.SingleSelect, oneOfFieldName: { case: 'fieldName', value: 'Project' } });

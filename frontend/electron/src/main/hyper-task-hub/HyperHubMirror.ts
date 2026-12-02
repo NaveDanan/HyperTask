@@ -1,3 +1,4 @@
+import { HYPER_HUB_ORIGIN_FIELD_NAME, HYPER_HUB_SOURCE_LINK_FIELD_NAME } from '@shared/HyperHubSyncFields';
 import { ensureHyperGeneralProjectCore } from '../HyperGeneralProjectCore';
 import { AFRolePB, AuthTypePB, WorkspaceTypePB, UserWorkspaceIdPBSchema } from '@shared/protobuf/hyper-user/workspace_pb';
 import { UserProfilePBSchema, UserWorkspacePBSchema } from '@shared/protobuf/hyper-user/user_profile_pb';
@@ -79,13 +80,13 @@ export class HyperHubMirror {
         return fields[0] ?? core.write('CreateField', FieldPBSchema, CreateFieldPayloadPBSchema, {
           viewId, fieldType: FieldType.RichText, oneOfFieldName: { case: 'fieldName', value: name } });
       };
-      const origin = await ensure('HyperTask Hub origin');
+      const origin = await ensure(HYPER_HUB_ORIGIN_FIELD_NAME);
       const target = (rowId: string) => ({ kind: 'hypertask' as const, rowId, viewId, databaseId: db.id, workspaceId: this.workspace });
       for (const row of db.rows) {
         const cell = await core.read('GetCell', CellPBSchema, CellIdPBSchema, { viewId, rowId: row.id, fieldId: origin.id });
         if (new TextDecoder().decode(cell.data) === input.originKey) { await check(); return target(row.id); }
       }
-      const link = await ensure('Source link');
+      const link = await ensure(HYPER_HUB_SOURCE_LINK_FIELD_NAME);
       await check();
       const current = await core.read('GetView', ViewPBSchema, ViewIdPBSchema, { value: viewId });
       if (current.id !== viewId || current.oneOfIsLocked.value || !hyperIsGeneralKanban(current)) throw new Error('Board changed.');

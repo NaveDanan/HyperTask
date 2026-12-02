@@ -1,3 +1,4 @@
+import { HYPER_HUB_ORIGIN_FIELD_NAME, HYPER_HUB_PROJECT_ASSIGNMENT_FIELD_NAME, HYPER_HUB_SOURCE_LINK_FIELD_NAME, hyperMatchesHubSyncField } from '@shared/HyperHubSyncFields';
 import { hyperProjectColor } from '@shared/HyperGeneralAggregation';
 import { hyperProjectForView } from '@shared/HyperGeneralProject';
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
@@ -24,8 +25,7 @@ import type { HyperHubRecord } from './HyperTaskHubStore';
 
 export type HyperHubActiveState = 'ready' | 'doing' | 'waiting' | 'done';
 
-export const HYPER_HUB_ORIGIN_FIELD_NAME = 'HyperTask Hub origin';
-export const HYPER_HUB_SOURCE_LINK_FIELD_NAME = 'Source link';
+export { HYPER_HUB_ORIGIN_FIELD_NAME, HYPER_HUB_SOURCE_LINK_FIELD_NAME } from '@shared/HyperHubSyncFields';
 export const HYPER_HUB_PROJECT_FIELD_NAME = 'Project';
 export const HYPER_HUB_DUE_FIELD_NAME = 'Due';
 
@@ -277,10 +277,10 @@ export class HyperHubKanbanSync {
       let projectField = fields.find(f => (f.fieldType === FieldType.SingleSelect || f.fieldType === FieldType.MultiSelect) && /^projects?$/i.test(f.name.trim()));
       let dueField = fields.find(f => f.fieldType === FieldType.DateTime && /^(due(\s*date)?|deadline|date)$/i.test(f.name.trim()))
         ?? fields.find(f => f.fieldType === FieldType.DateTime);
-      let originField = fields.find(f => !f.isPrimary && f.fieldType === FieldType.RichText && f.name.toLowerCase() === HYPER_HUB_ORIGIN_FIELD_NAME.toLowerCase());
-      let linkField = fields.find(f => !f.isPrimary && f.fieldType === FieldType.RichText && f.name.toLowerCase() === HYPER_HUB_SOURCE_LINK_FIELD_NAME.toLowerCase());
+      let originField = fields.find(f => hyperMatchesHubSyncField(f, HYPER_HUB_ORIGIN_FIELD_NAME));
+      let linkField = fields.find(f => hyperMatchesHubSyncField(f, HYPER_HUB_SOURCE_LINK_FIELD_NAME));
 
-      const assignmentField = fields.find(f => f.fieldType === FieldType.RichText && f.name === 'HyperTask project assignment');
+      const assignmentField = fields.find(f => f.fieldType === FieldType.RichText && f.name === HYPER_HUB_PROJECT_ASSIGNMENT_FIELD_NAME);
       const statusOptions = statusField ? selectOptions(statusField) : [];
       const projectOptions = projectField ? selectOptions(projectField) : [];
 
