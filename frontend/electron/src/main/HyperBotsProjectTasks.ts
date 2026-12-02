@@ -633,6 +633,41 @@ export class HyperBotsProjectTasks {
     if (view.oneOfIsLocked.value || project.oneOfIsLocked.value) throw new HyperBotsToolError('refused', 'The destination view or project is locked.');
     return { view, project, items, path: this.path(view, items), label: this.label(view, items) };
   }
+  private async findTaskByOrigin(table: Awaited<ReturnType<HyperBotsProjectTasks['table']>>, origin: string) {
+    const field = table.fields.find(isHubOriginField);
+    if (!field) return;
+    for (const rowId of table.rowIds) {
+      if ((await table.readText(rowId, field.id)).trim() === origin) return rowId;
+    }
+  }
+
+  private async previousTaskMirror(
+    source: Awaited<ReturnType<HyperBotsProjectTasks['table']>>,
+    destination: Awaited<ReturnType<HyperBotsProjectTasks['table']>>,
+    items: ViewPB[], projectId: string, origin: string,
+  ) {
+    const byId = new Map(items.map(view => [view.id, view]));
+    const isPreviousView = (view: ViewPB) => {
+      const kind = hyperTaskViewKind(view);
+      return (kind === 'board' || kind === 'gantt') && hyperProjectForView(view, items, byId)?.id === projectId;
+    };
+    const seen = new Set([source.database.id, destination.database.id]);
+    let mirror: { table: typeof source; rowId: string } | undefined;
+    for (const candidate of items.filter(isPreviousView)) {
+      const view = await source.core.read('GetView', ViewPBSchema, ViewIdPBSchema, { value: candidate.id });
+      if (view.id !== candidate.id || !isPreviousView(view)) continue;
+      const table = await this.table(source.core, view);
+      if (seen.has(table.database.id)) continue;
+      seen.add(table.database.id);
+      const rowId = await this.findTaskByOrigin(table, origin);
+      if (!rowId) continue;
+      if (!hyperUnlockedViewLineage(view, items, byId)) throw new HyperBotsToolError('refused', 'The previous project or task view is locked.');
+      if (mirror) throw new HyperBotsToolError('refused', 'Multiple rows match this task in the previous project. Open the intended row and move it directly.');
+      mirror = { table, rowId };
+    }
+    return mirror;
+  }
+
   private async moveTaskScope(input: HyperBotsMoveTask, signal: AbortSignal, approved?: string | null) {
     const scope = await this.destination(input, signal);
     if (!scope.view || scope.view.oneOfIsLocked.value) throw new HyperBotsToolError('refused', 'The source task view is unavailable or locked.');
@@ -640,15 +675,29 @@ export class HyperBotsProjectTasks {
     if (!source.rowIds.includes(input.rowId)) throw new HyperBotsToolError('refused', 'That task is no longer in the selected view.');
     const destination = await this.table(scope.core, target.view);
     if (source.database.id === destination.database.id) throw new HyperBotsToolError('refused', 'These views share a database; the task is already available in the destination.');
-    const task = await source.summary(input.rowId);
-    if (!source.gantt && source.fields.some(field => field.fieldType === FieldType.DateTime)) Object.assign(task, await new HyperBotsGanttTasks(scope.core, scope.view, source.fields, source.rowIds).dates(input.rowId));
-    const fingerprint = this.hash([scope.fingerprint, scope.view.parentViewId, scope.view.name, input.targetViewId, target.path, target.view.oneOfExtra, task]);
+    const originField = source.fields.find(isHubOriginField);
+    const originValue = originField ? await source.readText(input.rowId, originField.id) : '';
+    const origin = originValue.trim();
+    const synced = /^[a-f0-9]{64}$/.test(origin);
+    const assignmentField = synced && hyperIsGeneralKanban(source.view) ? source.fields.find(field =>
+      !field.isPrimary && field.fieldType === FieldType.RichText && field.name === HYPER_HUB_PROJECT_ASSIGNMENT_FIELD_NAME) : undefined;
+    const previousProjectId = assignmentField ? (await source.readText(input.rowId, assignmentField.id)).trim() : undefined;
+    const reassigning = !!previousProjectId && previousProjectId !== target.project.id;
+    const previous = reassigning ? await this.previousTaskMirror(source, destination, target.items, previousProjectId, origin) : undefined;
+    const moving = previous ?? { table: source, rowId: input.rowId };
+    const task = await moving.table.summary(moving.rowId);
+    if (!moving.table.gantt && moving.table.fields.some(field => field.fieldType === FieldType.DateTime)) {
+      const dates = new HyperBotsGanttTasks(scope.core, moving.table.view, moving.table.fields, moving.table.rowIds);
+      Object.assign(task, await dates.dates(moving.rowId));
+    }
+    const fingerprint = this.hash([scope.fingerprint, scope.view.parentViewId, scope.view.name, input.targetViewId, target.path, target.view.oneOfExtra,
+      originValue, previousProjectId, previous?.table.view.id, task]);
     this.verify(approved, fingerprint);
-    return { ...scope, source, target, destination, task, fingerprint };
+    return { ...scope, source, target, destination, task, origin, synced, reassigning, previous, moving, fingerprint };
   }
   async bindMoveTask(input: HyperBotsMoveTask, signal: AbortSignal): Promise<HyperBotsBinding> {
-    const { source, target, task, fingerprint } = await this.moveTaskScope(input, signal);
-    return { destination: target.label, fingerprint, card: [{ label: 'Task', value: `\u200E\u2068${task.title}\u2069` }, { label: 'From', value: this.label(source.view, target.items) }, { label: 'To', value: target.label }, { label: 'Description', value: task.description || 'No description', long: !!task.description }, { label: 'Status', value: task.status || 'No status' }, { label: 'Assignees', value: task.assignees.map(person => person.name).join(', ') || 'None' }, ...(task.startDate ? [{ label: 'Start date', value: task.startDate }] : []), ...(task.endDate ? [{ label: 'End date', value: task.endDate }] : [])] };
+    const { moving, target, task, fingerprint } = await this.moveTaskScope(input, signal);
+    return { destination: target.label, fingerprint, card: [{ label: 'Task', value: `\u200E\u2068${task.title}\u2069` }, { label: 'From', value: this.label(moving.table.view, target.items) }, { label: 'To', value: target.label }, { label: 'Description', value: task.description || 'No description', long: !!task.description }, { label: 'Status', value: task.status || 'No status' }, { label: 'Assignees', value: task.assignees.map(person => person.name).join(', ') || 'None' }, ...(task.startDate ? [{ label: 'Start date', value: task.startDate }] : []), ...(task.endDate ? [{ label: 'End date', value: task.endDate }] : [])] };
   }
   private async sourceProperties(table: Awaited<ReturnType<HyperBotsProjectTasks['table']>>, rowId: string, keep = false, fields = table.fields) {
     if (!keep) {
@@ -775,7 +824,6 @@ export class HyperBotsProjectTasks {
   }
   private async assignGeneralTask(table: Awaited<ReturnType<HyperBotsProjectTasks['table']>>, rowId: string, project: ViewPB) {
     const { core, view } = table;
-    await this.setRichText(table, rowId, HYPER_HUB_PROJECT_ASSIGNMENT_FIELD_NAME, project.id);
     const projectFields = table.fields.filter(field => /^projects?$/i.test(field.name));
     if (projectFields.length > 1) throw new HyperBotsToolError('refused', 'The source Project property is ambiguous.');
     const projectField = projectFields[0] ?? await core.write('CreateField', FieldPBSchema, CreateFieldPayloadPBSchema, { viewId: view.id, fieldType: FieldType.SingleSelect, oneOfFieldName: { case: 'fieldName', value: 'Project' } });
@@ -785,73 +833,60 @@ export class HyperBotsProjectTasks {
       if (!option) { option = await core.read('CreateSelectOption', SelectOptionPBSchema, CreateSelectOptionPayloadPBSchema, { viewId: view.id, fieldId: projectField.id, optionName: project.name }); await this.writeOptions(core, view.id, projectField, [...selectOptions(projectField), option]); }
       await core.writeVoid('UpdateSelectOptionCell', SelectOptionCellChangesetPBSchema, { cellIdentifier: { viewId: view.id, rowId, fieldId: projectField.id }, insertOptionIds: [option.id], deleteOptionIds: (await table.selected(rowId, projectField.id)).filter(item => item.id !== option.id).map(item => item.id) });
     } else throw new HyperBotsToolError('refused', 'The source Project property must be text or a select property.');
+    await this.setRichText(table, rowId, HYPER_HUB_PROJECT_ASSIGNMENT_FIELD_NAME, project.id);
   }
 
   moveTask(input: HyperBotsMoveTask, signal: AbortSignal, approved?: string | null) {
     return this.serialize(async () => {
-      const { core, workspaceId, source, target, destination, task } = await this.moveTaskScope(input, signal, approved);
-      const originField = source.fields.find(isHubOriginField);
-      const originValue = originField ? await source.readText(input.rowId, originField.id) : '';
-      const origin = originValue.trim();
-      const synced = /^[a-f0-9]{64}$/.test(origin);
+      const { core, source, target, destination, task, origin, synced, reassigning, previous, moving } = await this.moveTaskScope(input, signal, approved);
       const generalView = synced ? target.items.find(hyperIsGeneralKanban) : undefined;
       const general = synced && hyperIsGeneralKanban(source.view) ? source : generalView ? await this.table(core, generalView) : undefined;
       const sourceRetained = !!general && general.database.id === source.database.id;
-      const findOriginRow = async (table: typeof source) => {
-        const field = table.fields.find(isHubOriginField);
-        if (!field) return;
-        for (const rowId of table.rowIds) if ((await table.readText(rowId, field.id)).trim() === origin) return rowId;
-      };
-      const generalRowId = sourceRetained ? input.rowId : general ? await findOriginRow(general) : undefined;
+      const generalRowId = sourceRetained ? input.rowId : general ? await this.findTaskByOrigin(general, origin) : undefined;
       if (generalRowId && general?.view.oneOfIsLocked.value) throw new HyperBotsToolError('refused', 'The General Kanban is locked.');
-      const assignmentField = sourceRetained ? general.fields.find(field =>
-        !field.isPrimary && field.fieldType === FieldType.RichText && field.name === HYPER_HUB_PROJECT_ASSIGNMENT_FIELD_NAME) : undefined;
-      const previousProjectId = assignmentField && general ? await general.readText(input.rowId, assignmentField.id) : undefined;
-      if (task.assignees.some(person => !('email' in person))) throw new HyperBotsToolError('refused', 'Resolve the source assignee names to verified email addresses before moving this task.');
-      const properties = await this.sourceProperties(source, input.rowId, sourceRetained);
-      if (originField && synced && !sourceRetained && properties.find(property => property.field.id === originField.id)?.value !== originValue) throw unpreserved([originField]);
-      const schedule = !destination.gantt && (task.startDate || task.endDate) ? `Schedule: ${task.startDate || ''} → ${task.endDate || ''}` : '';
-      const description = sourceRetained ? [task.description, schedule,
-        properties.length && 'Source properties:\n' + properties.map(({ field, value }) => propertyName(field) + ': ' + value).join('\n'),
-      ].filter(Boolean).join('\n\n') : undefined;
-      const destinationRowId = synced ? await findOriginRow(destination) : undefined;
-      await this.prepareMoveStatus(destination, task.status);
-      const copy = (onCreate?: (rowId: string) => void) => this.changeTask(destination, { title: task.title, description, status: task.status ?? 'No status',
-        assignees: task.assignees as HyperMention[], ...(destination.gantt ? { startDate: task.startDate ?? undefined, endDate: task.endDate ?? undefined } : {}),
-      }, destinationRowId, onCreate);
-      const copied = sourceRetained ? await copy() : await this.copyForMove(destination, async onCreate => {
-        const saved = await copy(onCreate);
-        if (synced) await this.setRichText(destination, saved.task.rowId, HYPER_HUB_ORIGIN_FIELD_NAME, originValue);
-        const notes = await this.verifyMove(source, input.rowId, properties, destination, saved.task.rowId, schedule);
-        if (notes) saved.task.description = notes;
-        return saved;
-      });
-      let removingPreviousMirror = false;
+      const destinationRowId = synced ? await this.findTaskByOrigin(destination, origin) : undefined;
+      let copied;
+      // A retry can find the verified destination after deletion but before General was updated.
+      if (reassigning && !previous && destinationRowId) {
+        copied = { viewId: destination.view.id, view: hyperTaskViewKind(destination.view), task: await destination.summary(destinationRowId) };
+      } else {
+        const keepMovingRow = sourceRetained && !previous;
+        if (task.assignees.some(person => !('email' in person))) throw new HyperBotsToolError('refused', 'Resolve the source assignee names to verified email addresses before moving this task.');
+        const properties = await this.sourceProperties(moving.table, moving.rowId, keepMovingRow);
+        const movingOriginField = moving.table.fields.find(isHubOriginField);
+        const movingOrigin = properties.find(property => property.field.id === movingOriginField?.id)?.value;
+        if (synced && !keepMovingRow && movingOrigin?.trim() !== origin) {
+          throw new HyperBotsToolError('refused', 'The source task changed before it could be moved. Search again and request a new approval.');
+        }
+        const schedule = !destination.gantt && (task.startDate || task.endDate) ? `Schedule: ${task.startDate || ''} → ${task.endDate || ''}` : '';
+        const description = keepMovingRow ? [task.description, schedule,
+          properties.length && 'Source properties:\n' + properties.map(({ field, value }) => propertyName(field) + ': ' + value).join('\n'),
+        ].filter(Boolean).join('\n\n') : undefined;
+        await this.prepareMoveStatus(destination, task.status);
+        copied = await this.copyForMove(destination, async onCreate => {
+          const saved = await this.changeTask(destination, { title: task.title, description, status: task.status ?? 'No status',
+            assignees: task.assignees as HyperMention[], ...(destination.gantt ? { startDate: task.startDate ?? undefined, endDate: task.endDate ?? undefined } : {}),
+          }, destinationRowId, onCreate);
+          if (synced) await this.setRichText(destination, saved.task.rowId, HYPER_HUB_ORIGIN_FIELD_NAME, movingOrigin ?? origin);
+          if (!keepMovingRow) {
+            const notes = await this.verifyMove(moving.table, moving.rowId, properties, destination, saved.task.rowId, schedule);
+            if (notes) saved.task.description = notes;
+          }
+          return saved;
+        });
+      }
+      let problem = 'Source removal or project assignment';
       try {
-        if (sourceRetained) await this.setRichText(destination, copied.task.rowId, HYPER_HUB_ORIGIN_FIELD_NAME, origin);
+        if (previous) {
+          problem = 'Removal of the previous project mirror';
+          await core.writeVoid('DeleteRows', RepeatedRowIdPBSchema, { viewId: previous.table.view.id, rowIds: [previous.rowId] });
+          problem = 'Updating the General project assignment';
+        }
         if (general && generalRowId) await this.assignGeneralTask(general, generalRowId, target.project);
         if (!sourceRetained) {
           await core.writeVoid('DeleteRows', RepeatedRowIdPBSchema, { viewId: source.view.id, rowIds: [input.rowId] });
-        } else if (previousProjectId && previousProjectId !== target.project.id) {
-          removingPreviousMirror = true;
-          const { items, workspaceId: currentWorkspaceId } = await this.index(signal);
-          if (currentWorkspaceId !== workspaceId) throw new HyperBotsToolError('refused', 'The HyperTask workspace changed.');
-          const byId = new Map(items.map(view => [view.id, view]));
-          const isPreviousBoard = (view: ViewPB) => hyperTaskViewKind(view) === 'board' && hyperProjectForView(view, items, byId)?.id === previousProjectId;
-          for (const candidate of items.filter(isPreviousBoard)) {
-            const view = await core.read('GetView', ViewPBSchema, ViewIdPBSchema, { value: candidate.id });
-            if (view.id !== candidate.id || !isPreviousBoard(view)) continue;
-            const previous = await this.table(core, view);
-            if (previous.database.id === source.database.id || previous.database.id === destination.database.id) continue;
-            const rowId = await findOriginRow(previous);
-            if (!rowId) continue;
-            if (!hyperUnlockedViewLineage(view, items, byId)) throw new HyperBotsToolError('refused', 'The previous project or Kanban is locked.');
-            await core.writeVoid('DeleteRows', RepeatedRowIdPBSchema, { viewId: view.id, rowIds: [rowId] });
-            break;
-          }
         }
       } catch (error) {
-        const problem = removingPreviousMirror ? 'Removal of the previous project mirror' : 'Source removal or project assignment';
         return { moved: false, partial: true, sourceViewId: source.view.id, sourceRowId: input.rowId, destinationViewId: copied.viewId, destinationRowId: copied.task.rowId,
           message: `Destination task ${copied.task.rowId} is saved. ${problem} could not be confirmed. Inspect both rows before retrying. ${error instanceof Error ? error.message : String(error)}` };
       }

@@ -75,7 +75,7 @@ const hubOrigin = 'a'.repeat(64);
 
 async function moveFixture(layout: ViewLayoutPB, meta: MessageInitShape<typeof RowMetaPBSchema> | null,
   properties: { name: string; fieldType: FieldType; data: Uint8Array; typeOptionData?: Uint8Array }[] = [],
-  options: { ganttAssignee?: string; dropNotes?: boolean; date?: MessageInitShape<typeof DateCellDataPBSchema>; editSourceOnCopy?: boolean; sourceTitle?: string; projectMirror?: boolean; projectMirrorOrigin?: string; failMirrorDelete?: boolean } = {}) {
+  options: { mirrorNotes?: string; ganttAssignee?: string; dropNotes?: boolean; date?: MessageInitShape<typeof DateCellDataPBSchema>; editSourceOnCopy?: boolean; sourceTitle?: string; projectMirror?: boolean; projectMirrorOrigin?: string; failMirrorDelete?: boolean } = {}) {
   const project = create(ViewPBSchema, { id: 'project', parentViewId: 'workspace' });
   const secondProject = create(ViewPBSchema, { id: 'second-project', name: 'Project B', parentViewId: 'workspace' });
   const views = [project, ...['source', 'target'].map(id => create(ViewPBSchema, {
@@ -88,6 +88,7 @@ async function moveFixture(layout: ViewLayoutPB, meta: MessageInitShape<typeof R
   const date = { id: 'date', name: 'Date', fieldType: FieldType.DateTime };
   const encodeDate = (input: MessageInitShape<typeof DateCellDataPBSchema>) => toBinary(DateCellDataPBSchema, create(DateCellDataPBSchema, input));
   let sourceExists = true;
+  let failMirrorDelete = options.failMirrorDelete;
   let sourceTitle = options.sourceTitle ?? 'Source title';
   let copied: Record<string, string> | undefined;
   let copiedDate: Uint8Array = new Uint8Array();
@@ -131,7 +132,11 @@ async function moveFixture(layout: ViewLayoutPB, meta: MessageInitShape<typeof R
         if (fieldId === date.id) return ok(CellPBSchema, { data: rowId === 'row' ? encodeDate(options.date ?? { oneOfTimestamp: { case: 'timestamp', value: 1800000000n } }) : copiedDate });
         const property = properties.find(property => property.name === fieldId);
         let richText = '';
-        if (rowId === 'row') richText = fieldId === 'title' ? sourceTitle : fieldId === 'origin' && aggregate ? options.projectMirrorOrigin ?? hubOrigin : '';
+        if (rowId === 'row') {
+          if (fieldId === 'title') richText = sourceTitle;
+          if (fieldId === 'origin' && aggregate) richText = options.projectMirrorOrigin ?? hubOrigin;
+          if (fieldId === 'notes') richText = options.mirrorNotes ?? '';
+        }
         else if (rowId === 'aggregate' && aggregate) richText = aggregate[fieldId as keyof typeof aggregate] ?? '';
         else if (fieldId !== 'notes' || !options.dropNotes) richText = copied?.[fieldId] ?? '';
         return ok(CellPBSchema, { data: property?.data ?? new TextEncoder().encode(richText) });
@@ -143,7 +148,7 @@ async function moveFixture(layout: ViewLayoutPB, meta: MessageInitShape<typeof R
         return ok(RowMetaPBSchema, { id: 'copy' });
       case 'DeleteRows':
         if (fromBinary(RepeatedRowIdPBSchema, payload).viewId === 'source') {
-          if (options.failMirrorDelete) return { status: Status.Internal, payload: new Uint8Array() };
+          if (failMirrorDelete) return { status: Status.Internal, payload: new Uint8Array() };
           sourceExists = false;
         } else copied = undefined;
         break;
@@ -163,7 +168,7 @@ async function moveFixture(layout: ViewLayoutPB, meta: MessageInitShape<typeof R
     return { status: Status.Ok, payload: new Uint8Array() };
   });
   const tasks = new HyperBotsProjectTasks(request, (await hyperBotsReadIdentity(request))!.key);
-  return { tasks, request, input: { viewId: 'source', rowId: 'row', targetViewId: 'target' }, signal: new AbortController().signal, rows: () => ({ sourceExists, copied }), aggregate };
+  return { tasks, request, input: { viewId: 'source', rowId: 'row', targetViewId: 'target' }, signal: new AbortController().signal, rows: () => ({ sourceExists, copied }), aggregate, allowDelete: () => { failMirrorDelete = false; } };
 }
 
 const emptyRowMeta = create(RowMetaPBSchema, { id: 'row', oneOfIsDocumentEmpty: { case: 'isDocumentEmpty', value: true }, oneOfAttachmentCount: { case: 'attachmentCount', value: 0n } });
@@ -272,11 +277,13 @@ it('moves a task mirror to another project, retaining the General card with the 
   await expect(tasks.search({}, signal)).resolves.toMatchObject({ tasks: [{ rowId: 'copy', project: { id: 'second-project' } }] });
 });
 
-it('removes the previous project mirror after saving the new mirror and General assignment', async () => {
-  const { tasks, request, input, signal, rows, aggregate } = await moveFixture(ViewLayoutPB.Board, emptyRowMeta, [], { projectMirror: true });
+it.each([ViewLayoutPB.Board, ViewLayoutPB.Grid])('preserves the previous project task before deleting it (layout %s)', async layout => {
+  const { tasks, request, input, signal, rows, aggregate } = await moveFixture(layout, emptyRowMeta, [], {
+    projectMirror: true, sourceTitle: 'Title changed in the project', mirrorNotes: 'Edited project notes',
+  });
   await expect(tasks.moveTask({ ...input, viewId: 'general', rowId: 'aggregate' }, signal))
     .resolves.toMatchObject({ moved: true, mode: 'project-assignment', sourceRetained: true });
-  expect(rows()).toMatchObject({ sourceExists: false, copied: { origin: hubOrigin } });
+  expect(rows()).toMatchObject({ sourceExists: false, copied: { origin: hubOrigin, title: 'Title changed in the project', notes: 'Edited project notes' } });
   expect(aggregate).toMatchObject({ origin: hubOrigin, assignment: 'second-project', project: 'Project B' });
 
   const calls = request.mock.calls;
@@ -285,8 +292,9 @@ it('removes the previous project mirror after saving the new mirror and General 
   const earlierWrites = calls.slice(0, deletion).filter(([event]) => event === 'UpdateCell').map(([, payload]) => fromBinary(CellChangesetPBSchema, payload));
   expect(earlierWrites).toEqual(expect.arrayContaining([
     expect.objectContaining({ viewId: 'target', rowId: 'copy', fieldId: 'origin', cellChangeset: hubOrigin }),
-    expect.objectContaining({ viewId: 'general', rowId: 'aggregate', fieldId: 'assignment', cellChangeset: 'second-project' }),
   ]));
+  const assignment = calls.findIndex(([event, payload]) => event === 'UpdateCell' && fromBinary(CellChangesetPBSchema, payload).fieldId === 'assignment');
+  expect(assignment).toBeGreaterThan(deletion);
 });
 
 it.each([
@@ -301,14 +309,26 @@ it.each([
   expect(request.mock.calls.some(([event]) => event === 'DeleteRows')).toBe(false);
 });
 
-it('reports a partial reassignment when the previous project mirror cannot be removed', async () => {
-  const { tasks, input, signal, rows, aggregate } = await moveFixture(ViewLayoutPB.Board, emptyRowMeta, [], { projectMirror: true, failMirrorDelete: true });
+it('retains the previous assignment so a failed mirror deletion can be retried', async () => {
+  const { tasks, input, signal, rows, aggregate, allowDelete } = await moveFixture(ViewLayoutPB.Board, emptyRowMeta, [], { projectMirror: true, failMirrorDelete: true });
   await expect(tasks.moveTask({ ...input, viewId: 'general', rowId: 'aggregate' }, signal)).resolves.toMatchObject({
     moved: false, partial: true, sourceViewId: 'general', sourceRowId: 'aggregate', destinationViewId: 'target', destinationRowId: 'copy',
     message: expect.stringMatching(/previous project mirror/i),
   });
   expect(rows()).toMatchObject({ sourceExists: true, copied: { origin: hubOrigin } });
+  expect(aggregate).toMatchObject({ assignment: 'project', project: 'Project A' });
+  allowDelete();
+  await expect(tasks.moveTask({ ...input, viewId: 'general', rowId: 'aggregate' }, signal)).resolves.toMatchObject({ moved: true });
+  expect(rows()).toMatchObject({ sourceExists: false, copied: { origin: hubOrigin } });
   expect(aggregate).toMatchObject({ assignment: 'second-project', project: 'Project B' });
+});
+
+it('keeps a previous project row with attachments when reassigned from General', async () => {
+  const meta = create(RowMetaPBSchema, { ...emptyRowMeta, oneOfAttachmentCount: { case: 'attachmentCount', value: 1n } });
+  const { tasks, input, signal, rows, aggregate } = await moveFixture(ViewLayoutPB.Board, meta, [], { projectMirror: true });
+  await expect(tasks.moveTask({ ...input, viewId: 'general', rowId: 'aggregate' }, signal)).rejects.toThrow(/document content or attachments/);
+  expect(rows()).toEqual({ sourceExists: true, copied: undefined });
+  expect(aggregate).toMatchObject({ assignment: 'project', project: 'Project A' });
 });
 
 it('keeps the project mirror and its assignment when the verified copy fails', async () => {
