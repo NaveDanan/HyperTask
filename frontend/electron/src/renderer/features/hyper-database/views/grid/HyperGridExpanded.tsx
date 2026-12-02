@@ -1,3 +1,4 @@
+import { HyperReminderButton } from '@/features/hyper-reminders/HyperReminderButton';
 import { HyperMentionTextarea } from '@/features/hyper-people/HyperMentionInput';
 import { HyperMentionText } from '@/features/hyper-people/HyperMentionText';
 import { hyperIsPeopleField } from '@/features/hyper-people/HyperPeopleProperty';
@@ -227,8 +228,10 @@ function HyperGridNotes(
 export function HyperGridExpanded(
   {
     rowId,
+    inDialog = false,
   }: {
     rowId: string;
+    inDialog?: boolean;
   },
 ) {
   const grid = useHyperGrid();
@@ -253,8 +256,9 @@ export function HyperGridExpanded(
   return (
     <div
       data-hyper-grid-expanded={rowId}
-      className='w-[calc(100cqw-2px)] max-w-full border-b bg-muted/20 py-3 pr-4 pl-18'>
+      className={inDialog ? '@container/hyper-grid min-w-0' : 'w-[calc(100cqw-2px)] max-w-full border-b bg-muted/20 py-3 pr-4 pl-18'}>
       <div className='mb-3 flex items-center gap-2 text-sm font-medium'>{rows[rowId]?.icon ? <span>{rows[rowId].icon}</span> : null}<span className='truncate'><HyperMentionText value={title || 'Untitled row'} /></span>
+        <HyperReminderButton reminder={{ kind: 'task', title: title || 'Untitled row', target: { viewId: grid.view.id, itemId: rowId } }} />
       </div>
       <div className='grid grid-cols-1 gap-6 @min-[900px]/hyper-grid:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]'>
         <section className='min-w-0 space-y-3'>

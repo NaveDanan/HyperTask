@@ -28,6 +28,7 @@ import { HyperCalendarToolbar } from './calendar/HyperCalendarToolbar';
 import { HyperCalendarNoDatePopover } from './calendar/HyperCalendarNoDatePopover';
 import { HyperCalendarOutlookControl, HyperCalendarSettingsControl } from './calendar/HyperCalendarToolbarControls';
 import { HyperCalendarEventDialog } from './calendar/HyperCalendarEventDialog';
+import { useHyperReminderRow } from '@/features/hyper-reminders/useHyperReminderRow';
 import { hyperCalendarDate, hyperCalendarDraft, hyperCalendarError, type HyperCalendarDraft, type HyperCalendarEventData } from './calendar/HyperCalendarData';
 import { useHyperCalendarEvents } from './calendar/useHyperCalendarEvents';
 
@@ -160,6 +161,10 @@ function HyperCalendarViewContent(props: HyperCalendarViewProps) {
         optionId: color?.kind === 'singleSelect' ? color.selected[0]?.id ?? '' : '', readOnly: Boolean(!date || date.error || (calendar.primaryField && (!cells?.[calendar.primaryField.id] || cells[calendar.primaryField.id].error)) || (calendar.colorField && (!color || color.error))) });
     } catch (error) { showToast({ type: 'error', message: hyperCalendarError(error) }); }
   };
+  useHyperReminderRow(props.openRow, state.status === 'ready' && Boolean(calendar.dateField), state.rowIds, rowId => {
+    setOutlookItem(null);
+    void openRow(rowId);
+  });
   const retry = async () => {
     try { await controller.refresh(); calendar.refetch(); }
     catch (error) { showToast({ type: 'error', message: hyperCalendarError(error) }); }
@@ -192,7 +197,7 @@ function HyperCalendarViewContent(props: HyperCalendarViewProps) {
         settings={calendar.dateField && <HyperCalendarSettingsControl controller={controller} dateFieldId={calendar.dateField.id} dateFields={calendar.dateFields} colorFieldId={calendar.colorField?.id ?? ''} colorFields={calendar.colorFields} onColorByChange={calendar.changeColorBy} showWeekends={calendar.setting?.showWeekends ?? true} firstDayOfWeek={calendar.setting?.firstDayOfWeek === 1 ? 1 : 0} />} />
       <HyperCalendarDragBridge onEventUpdate={onEventUpdate} /><EventCalendarContent />
     </EventCalendar>
-    {draft && calendar.dateField && (!general || draft.rowId || saveTo === 'calendar') && !outlookItem && <HyperCalendarEventDialog saveTo={general && !draft.rowId ? draft => destination('calendar', draft) : undefined} initial={draft} controller={controller} dateField={calendar.dateField} primaryField={calendar.primaryField} colorField={calendar.colorField} timeZone={timeZone} onClose={close} onSaved={calendar.refetch} />}
+    {draft && calendar.dateField && (!general || draft.rowId || saveTo === 'calendar') && !outlookItem && <HyperCalendarEventDialog key={draft.rowId} saveTo={general && !draft.rowId ? draft => destination('calendar', draft) : undefined} initial={draft} controller={controller} dateField={calendar.dateField} primaryField={calendar.primaryField} colorField={calendar.colorField} timeZone={timeZone} onClose={close} onSaved={calendar.refetch} />}
     {general && draft && (outlookItem || (!draft.rowId && saveTo === 'outlook')) && <HyperOutlookEventDialog initial={draft} item={outlookItem ?? undefined} timeZone={timeZone} onClose={close} onSaved={outlook.refresh} onItemChange={outlook.replace} confirmSend={send.confirm} saveTo={draft => destination('outlook', draft)} />}
     {send.dialog}
   </div>;

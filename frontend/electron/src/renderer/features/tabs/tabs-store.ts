@@ -174,14 +174,15 @@ export const tabsActions = {
   /** openPlugin: select an existing tab, else replace the current tab's page (even when pinned). */
   openPlugin(plugin: Plugin, view?: ViewPB, setLatest = true) {
     const now = Date.now();
-    if (lastOpen && lastOpen.pluginId === plugin.id && lastOpen.viewId === view?.id && now - lastOpen.at < 500) return;
+    const opensRow = plugin.kind === 'view' && Boolean(plugin.args?.rowId);
+    if (!opensRow && lastOpen && lastOpen.pluginId === plugin.id && lastOpen.viewId === view?.id && now - lastOpen.at < 500) return;
     lastOpen = { pluginId: plugin.id, viewId: view?.id, at: now };
 
     resetCurrentSecondary();
     const { tabs, currentIndex } = get();
     const existing = tabs.findIndex((t) => t.plugin.id === plugin.id);
     if (existing >= 0) {
-      set({ currentIndex: existing });
+      set(opensRow ? { currentIndex: existing, tabs: tabs.map((tab, index) => index === existing ? { ...tab, plugin } : tab) } : { currentIndex: existing });
     } else {
       announceLatest(plugin, setLatest);
       set({ tabs: tabs.map((t, i) => (i === currentIndex ? { ...t, plugin } : t)) });

@@ -1,6 +1,6 @@
 # HyperCloud server
 
-HyperCloud adds shared Hyper-Bot rooms and scheduled bot runs to the HyperTask backend. The Helm chart routes the service through the same HTTPS origin as AppFlowy Cloud and GoTrue. Bot execution and approval take place on the owner's HyperTask desktop.
+HyperCloud adds shared Hyper-Bot rooms, scheduled bot runs, and reminder email to the HyperTask backend. The Helm chart routes the service through the same HTTPS origin as AppFlowy Cloud and GoTrue. Bot execution and approval take place on the owner's HyperTask desktop.
 
 ## Configuration
 
@@ -20,6 +20,10 @@ Node.js 24+ and PostgreSQL are required. The server applies its versioned SQL mi
 | `HYPERCLOUD_MISFIRE_GRACE_MS` | Time after the due timestamp in which a `skip` schedule can still fire, default `15000`. |
 | `HYPERCLOUD_REQUESTS_PER_MINUTE` | Basic authenticated request limit per user per replica, default `240`. |
 | `NODE_EXTRA_CA_CERTS` | Optional PEM trust bundle. The chart sets both this variable and `SSL_CERT_FILE` when a CA ConfigMap is configured. |
+
+Reminder email is disabled until both `HYPERCLOUD_SMTP_HOST` and `HYPERCLOUD_SMTP_FROM_ADDRESS` are configured. The sender display name defaults to HyperTask and can be set with `HYPERCLOUD_SMTP_FROM_NAME`. Set `HYPERCLOUD_SMTP_SECURE=true` for implicit TLS, which defaults to port 465. Otherwise the port defaults to 587 and STARTTLS is required by default. Override with `HYPERCLOUD_SMTP_PORT` and `HYPERCLOUD_SMTP_STARTTLS`. Authenticated relays require both `HYPERCLOUD_SMTP_USER` and `HYPERCLOUD_SMTP_PASSWORD`.
+
+For Helm, enable `hypercloud.smtp.enabled` and supply `host`, `fromAddress`, and any port or TLS overrides. When the relay requires credentials, set `user` and point `existingSecret` and `passwordKey` to an existing Secret in the release namespace. Use `egressCidrs` to restrict the SMTP egress rule to relay addresses when NetworkPolicy is enabled.
 
 `GET /hypercloud/health` checks liveness. `GET /hypercloud/ready` checks PostgreSQL and the migration table. Both are unauthenticated. Requests and WS frames have a 72 KiB cap. Use an HTTPS reverse proxy in front of the service.
 
@@ -45,6 +49,12 @@ All routes below are relative to `/hypercloud/api/v1/workspaces/{workspaceId}`. 
 | `PATCH /schedules/{scheduleId}` | Update supplied fields. Set `enabled: false` to pause or `true` to resume. |
 | `DELETE /schedules/{scheduleId}` | Delete a schedule. Runs already created retain their schedule ID. |
 | `POST /schedules/{scheduleId}/run-now` | Create a run with `{clientRequestId}` even while paused. Retrying the ID returns the same run. |
+
+## Reminder email
+
+`GET /reminders` lists the authenticated user's reminders for the workspace and reports `emailAvailable`. The desktop uses idempotent `PUT /reminders/{id}` to reconcile queued changes. [HyperCloudReminderProtocol.ts](src/HyperCloudReminderProtocol.ts)
+
+HyperCloud resolves the recipient from the account at delivery time. Each reminder has a durable email claim and sent timestamp. Explicit SMTP failures that establish non-acceptance are retried. When SMTP acceptance is unknown, the claim remains and the reminder shows an unknown delivery status. An operator can check relay logs using the deterministic Message-ID before deciding whether to retry. Desktop notifications have their own delivery state.
 
 ## Scheduled tasks
 

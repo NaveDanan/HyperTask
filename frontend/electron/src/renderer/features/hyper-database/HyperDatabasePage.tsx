@@ -9,6 +9,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { HyperLayoutIcon } from '@/features/plugins/PlaceholderPage';
 import { useViewPluginNotifier } from '@/features/view-header/view-scope';
 import { tabsActions } from '@/features/tabs/tabs-store';
+import type { PluginArguments } from '@/features/tabs/plugin';
 import { showAFTextFieldDialog, showConfirmDeletionDialog } from '@/ui/Dialog';
 import type { PluginContext } from '@/features/plugins/registry';
 import { useHyperDatabase } from './useHyperDatabase';
@@ -60,7 +61,7 @@ export function HyperDatabaseLayout({
       return <HyperGridView {...props} />;
   }
 }
-export function HyperDatabasePage({ view, context }: { view: ViewPB; context: PluginContext }) {
+export function HyperDatabasePage({ view, context, openRow }: { view: ViewPB; context: PluginContext; openRow?: PluginArguments }) {
   const { controller, state } = useHyperDatabase(view.id);
   const notifier = useViewPluginNotifier();
   const current = notifier?.view ?? view;
@@ -98,7 +99,7 @@ export function HyperDatabasePage({ view, context }: { view: ViewPB; context: Pl
       {(actionError || state.error) && <p role="alert" className="px-6 py-2 text-sm text-destructive">{actionError || state.error}</p>}
       <TabsContent value={view.id} className="min-h-0 flex-1 overflow-auto">
         {/* Each Hyper view owns its empty state (no rows, no date field, no groups). */}
-        <HyperDatabaseLayout controller={controller} state={state} view={state.view ?? current} />
+        <HyperDatabaseLayout controller={controller} state={state} view={state.view ?? current} openRow={openRow} />
       </TabsContent>
     </Tabs>
   </div>;
