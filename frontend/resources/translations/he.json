@@ -2,12 +2,14 @@
   "appName": "HyperTask",
   "reminders": {
     "title": "תזכורות",
-    "remind": "הזכר לי",
+    "remind": "הוספת תזכורת",
     "new": "תזכורת חדשה",
     "edit": "עריכת תזכורת",
     "delete": "מחיקת תזכורת",
     "dismiss": "סגירה",
-    "snooze": "דחייה ב־15 דקות",
+    "dismissAll": "סגירת הכול",
+    "snooze": "דחייה",
+    "snoozeOptions": "דחייה…",
     "snoozed": "נדחתה",
     "missed": "תזכורת שהוחמצה",
     "recent": "תזכורות אחרונות",
@@ -20,21 +22,20 @@
     "preset": {
       "short": "בעוד 15 דקות",
       "hour": "בעוד שעה",
-      "tomorrow": "מחר ב־9:00",
+      "tomorrow": "מחר, {time}",
       "event": "לפני האירוע",
       "custom": "מועד אחר"
     },
     "email": "שליחת תזכורת גם בדוא״ל",
     "emailOn": "שליחה בדוא״ל מתוזמנת",
-    "emailSyncPending": "ממתין לסנכרון שליחה בדוא״ל",
+    "emailSyncPending": "השליחה בדוא״ל ממתינה לסנכרון",
     "emailSent": "נשלח בדוא״ל",
     "emailUncertain": "מצב השליחה בדוא״ל לא ידוע",
-    "turnOffEmail": "ביטול שליחה בדוא״ל",
     "emailStatus": {
       "sign_in": "יש להתחבר ל־HyperCloud כדי לקבל תזכורות בדוא״ל.",
       "unavailable": "תזכורות בדוא״ל אינן זמינות לסביבת העבודה או לחשבון הזה ב־HyperCloud.",
       "offline": "יש להתחבר מחדש ל־HyperCloud כדי להפעיל תזכורות בדוא״ל.",
-      "checking": "בודק אם HyperCloud יכול לשלוח דוא״ל…"
+      "checking": "מתבצעת בדיקה אם HyperCloud יכול לשלוח דוא״ל…"
     },
     "emailChanged": "השליחה בדוא״ל אינה זמינה כרגע. אפשר לנסות שוב או לבטל את השליחה עבור תזכורת זו.",
     "cancel": "ביטול",
@@ -50,6 +51,18 @@
       "task": "משימה",
       "event": "אירוע",
       "message": "הודעה"
+    },
+    "toast": "תזכורת",
+    "missedBadge": "הוחמצה",
+    "at": "מועד התזכורת: {time}",
+    "timeZone": "אזור זמן: {zone}",
+    "emptyTitle": "אין עדיין תזכורות",
+    "emptyDescription": "אפשר להוסיף תזכורת ממשימה או מאירוע, או ליצור תזכורת משלך.",
+    "setFor": "נקבעה תזכורת ל־{time}",
+    "emailOffHint": "אפשר לבטל את הסימון כדי להפסיק את השליחה בדוא״ל.",
+    "snoozeFor": {
+      "short": "15 דקות",
+      "hour": "שעה"
     }
   },
   "defaultUsername": "אני",

@@ -1,15 +1,19 @@
-import { useEffect, useRef } from 'react';
-import { Bell } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { BellRing, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { HyperReminder, HyperReminderCommand, HyperReminderDestination } from '@shared/HyperReminders';
 import { Button } from '@/components/ui/button';
-import { tr, useI18nStore } from '@/i18n';
+import { tr, useI18nStore, useTr } from '@/i18n';
 import { useDeepLinkStore } from '@/startup/deep-link';
+import { useAppearanceStore } from '@/theme/appearance-store';
+import { UserTimeFormatPB } from '@shared/protobuf/hyper-user/date_time_pb';
 import { homeSettingActions, useHomeSettingStore } from '../home/home-setting-store';
 import { performOpenViewAction } from '../sidebar/navigation';
 import { useWorkspaceStore, workspaceActions } from '../sidebar/stores/workspace-store';
 import { HyperReminderEditor } from './HyperReminderEditor';
-import { useHyperReminderDirection } from './useHyperReminderDirection';
+import { hyperReminderSnoozeUntil, useHyperReminderSnoozeChoices } from './HyperReminderSnooze';
+import { hyperReminderDue, useHyperReminderClock } from './HyperReminderTime';
+import { hyperReminderAlign, useHyperReminderDirection } from './useHyperReminderDirection';
 import { useHyperReminderStore } from './HyperReminderStore';
 
 export async function openHyperReminder(destination: HyperReminderDestination) {
@@ -34,36 +38,54 @@ export async function openHyperReminder(destination: HyperReminderDestination) {
   if (!await performOpenViewAction({ objectId: target.viewId, rowId: target.itemId })) toast.error(tr('reminders.targetMissing'));
 }
 
-export async function actOnHyperReminder(reminder: HyperReminder, type: Exclude<HyperReminderCommand['type'], 'save'>) {
+export async function actOnHyperReminder(reminder: HyperReminder, type: Exclude<HyperReminderCommand['type'], 'save'>, until?: string) {
   try {
-    const result = await window.hypertask.reminders.act(reminder.workspaceId, { type, id: reminder.id });
+    const command = type === 'snooze' ? { type, id: reminder.id, until } : { type, id: reminder.id };
+    const result = await window.hypertask.reminders.act(reminder.workspaceId, command);
     if (result.ok) return true;
   } catch { /* The same message covers a workspace or storage failure. */ }
   toast.error(tr('reminders.saveFailed'));
   return false;
 }
 
-function displayReminder(reminder: HyperReminder, dir: 'rtl' | 'ltr') {
-  toast.custom(id => (
-    <div dir={dir} className="w-full rounded-lg border bg-popover p-3 text-popover-foreground shadow-md">
-      <button type="button" className="flex w-full items-start gap-2 rounded-sm text-start focus-visible:outline-2 focus-visible:outline-ring"
-        onClick={() => { toast.dismiss(id); void openHyperReminder({ workspaceId: reminder.workspaceId, target: reminder.input.target }); }}>
-        <Bell className="mt-0.5 size-4 shrink-0" />
-        <span className="min-w-0">
-          <span className="block text-xs font-medium text-muted-foreground">{tr(reminder.missed ? 'reminders.missed' : 'reminders.title')}</span>
-          <span className="block break-words text-sm font-medium" dir="auto">{reminder.input.title}</span>
+function HyperReminderToast({ reminder, toastId, dir }: { reminder: HyperReminder; toastId: string | number; dir: 'rtl' | 'ltr' }) {
+  const { tr } = useTr();
+  const clock = useHyperReminderClock();
+  const choices = useHyperReminderSnoozeChoices();
+  const [snoozing, setSnoozing] = useState(false);
+  const act = (type: 'dismiss' | 'snooze', until?: string) =>
+    void actOnHyperReminder(reminder, type, until).then(ok => { if (ok) toast.dismiss(toastId); });
+  // Sonner hides only its own styled toasts' content while the stack is collapsed, so the toast does it here.
+  return <div dir={dir} className="w-[var(--width)] max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-lg in-data-[front=false]:in-data-[expanded=false]:h-(--front-toast-height)">
+    <div className="p-3 transition-opacity in-data-[front=false]:in-data-[expanded=false]:opacity-0">
+      <button type="button" className="group/reminder flex w-full items-start gap-3 rounded-sm text-start outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        onClick={() => { toast.dismiss(toastId); void openHyperReminder({ workspaceId: reminder.workspaceId, target: reminder.input.target }); }}>
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary"><BellRing className="size-4" /></span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-xs text-muted-foreground">
+            {tr(reminder.missed ? 'reminders.missed' : 'reminders.toast')} · <bdi>{hyperReminderDue(reminder.input.dueAt, clock, reminder.input.timeZone)}</bdi>
+          </span>
+          <span dir="auto" className={'mt-0.5 line-clamp-3 break-words text-sm font-medium group-hover/reminder:underline ' + hyperReminderAlign(dir)}>
+            {reminder.input.title}
+          </span>
         </span>
       </button>
-      <div className="mt-2 flex flex-wrap justify-end gap-1">
-        <Button size="sm" variant="ghost" onClick={() => void actOnHyperReminder(reminder, 'dismiss').then(ok => { if (ok) toast.dismiss(id); })}>
-          {tr('reminders.dismiss')}
-        </Button>
-        <Button size="sm" variant="outline" onClick={() => void actOnHyperReminder(reminder, 'snooze').then(ok => { if (ok) toast.dismiss(id); })}>
-          {tr('reminders.snooze')}
-        </Button>
-      </div>
+      {/* The snooze lengths replace the actions in place: sonner measures a custom toast once, and a menu would open under the toaster. */}
+      {snoozing ? <div role="group" aria-label={tr('reminders.snooze')} className="mt-2 flex items-center justify-end gap-1">
+        <Button size="icon-sm" variant="ghost" className="me-auto" aria-label={tr('reminders.cancel')} onClick={() => setSnoozing(false)}><X /></Button>
+        {choices.map((choice, index) => <Button key={choice.label} size="sm" variant="outline" autoFocus={index === 0}
+          onClick={() => act('snooze', hyperReminderSnoozeUntil(choice))}>{choice.label}</Button>)}
+      </div> : <div className="mt-2 flex justify-end gap-1.5">
+        <Button size="sm" variant="ghost" onClick={() => act('dismiss')}>{tr('reminders.dismiss')}</Button>
+        <Button size="sm" variant="outline" onClick={() => setSnoozing(true)}>{tr('reminders.snoozeOptions')}</Button>
+      </div>}
     </div>
-  ), { id: 'reminder-' + reminder.id, duration: Infinity, closeButton: false });
+  </div>;
+}
+
+function displayReminder(reminder: HyperReminder, dir: 'rtl' | 'ltr') {
+  toast.custom(id => <HyperReminderToast reminder={reminder} toastId={id} dir={dir} />,
+    { id: 'reminder-' + reminder.id, duration: Infinity, closeButton: false });
 }
 
 export function HyperRemindersHost({ initialWorkspaceId }: { initialWorkspaceId: string }) {
@@ -74,6 +96,9 @@ export function HyperRemindersHost({ initialWorkspaceId }: { initialWorkspaceId:
   const draft = useHyperReminderStore(state => state.draft);
   const link = useDeepLinkStore(state => state.reminder);
   const toastIds = useRef(new Set<string>());
+  const hour12 = useAppearanceStore(state => state.dateTime.timeFormat === UserTimeFormatPB.TwelveHour);
+
+  useEffect(() => { useHyperReminderStore.setState({ hour12 }); }, [hour12]);
 
   useEffect(() => {
     useHyperReminderStore.setState({ workspaceId, reminders: [], email: 'checking', failed: false, draft: null });

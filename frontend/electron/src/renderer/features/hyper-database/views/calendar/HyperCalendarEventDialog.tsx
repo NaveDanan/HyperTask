@@ -99,7 +99,7 @@ export function HyperCalendarEventDialog({ initial, controller, dateField, prima
         {draft.readOnly && <p className="text-xs text-muted-foreground">This row has a property error and cannot be edited.</p>}
         </div>
         <DialogFooter className="mx-0 mb-0 shrink-0 flex-wrap rounded-none px-4 py-3">
-          {draft.rowId && <HyperReminderButton reminder={{ kind: 'event', title: draft.title,
+          {draft.rowId && <HyperReminderButton size="default" reminder={{ kind: 'event', title: draft.title,
             target: { viewId: controller.viewId, itemId: draft.rowId }, eventStart: savedDates.start, eventTimeZone: timeZone }} />}
           {draft.rowId && <Button type="button" variant="ghost" className="mr-auto text-destructive hover:text-destructive" disabled={busy || draft.readOnly} onClick={() => setDeleteOpen(true)}><Trash2 className="size-4" />Delete</Button>}
           <Button type="button" variant="outline" disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" disabled={busy || draft.readOnly || Boolean(dates.error)}>{busy ? 'Saving…' : 'Save'}</Button>

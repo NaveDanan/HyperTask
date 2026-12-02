@@ -7,7 +7,9 @@
     "edit": "Edit reminder",
     "delete": "Delete reminder",
     "dismiss": "Dismiss",
-    "snooze": "Snooze 15 min",
+    "dismissAll": "Dismiss all",
+    "snooze": "Snooze",
+    "snoozeOptions": "Snooze…",
     "snoozed": "Snoozed",
     "missed": "Missed reminder",
     "recent": "Recently due",
@@ -16,11 +18,11 @@
     "message": "Reminder message",
     "when": "When",
     "dateTime": "Date and time",
-    "minutesBefore": "Minutes before the event",
+    "minutesBefore": "minutes before the event",
     "preset": {
       "short": "In 15 min",
       "hour": "In 1 hour",
-      "tomorrow": "Tomorrow at 9:00",
+      "tomorrow": "Tomorrow, {time}",
       "event": "Before event",
       "custom": "Custom"
     },
@@ -29,7 +31,6 @@
     "emailSyncPending": "Waiting to sync email",
     "emailSent": "Email sent",
     "emailUncertain": "Email delivery unknown",
-    "turnOffEmail": "Turn off email",
     "emailStatus": {
       "sign_in": "Sign in to HyperCloud to get reminders by email.",
       "unavailable": "Email reminders are unavailable for this HyperCloud workspace or account.",
@@ -50,6 +51,18 @@
       "task": "Task",
       "event": "Event",
       "message": "Message"
+    },
+    "toast": "Reminder",
+    "missedBadge": "Missed",
+    "at": "Reminder time: {time}",
+    "timeZone": "Time zone: {zone}",
+    "emptyTitle": "No reminders yet",
+    "emptyDescription": "Use Remind me on a task or event, or add a reminder of your own.",
+    "setFor": "Reminder set for {time}",
+    "emailOffHint": "Clear the box to stop emailing this reminder.",
+    "snoozeFor": {
+      "short": "15 minutes",
+      "hour": "1 hour"
     }
   },
   "defaultUsername": "Me",

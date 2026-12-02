@@ -192,7 +192,7 @@ export function HyperGanttRowDetail({ rowId, state, controller, config, task, fr
 
       </div>
       <SheetFooter>
-        <HyperReminderButton reminder={{ kind: 'task', title: title || task.title, target: { viewId: controller.viewId, itemId: rowId } }} />
+        <HyperReminderButton size="default" reminder={{ kind: 'task', title: title || task.title, target: { viewId: controller.viewId, itemId: rowId } }} />
         <Button
           variant="destructive"
           disabled={busy}
