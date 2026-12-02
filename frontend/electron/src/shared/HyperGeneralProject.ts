@@ -3,11 +3,21 @@ import { DocumentDataPBSchema, type BlockPB } from './protobuf/hyper-document/en
 import { ViewLayoutPB, type ViewPB } from './protobuf/hyper-folder/view_pb';
 import { hyperIsGeneralCalendar, hyperIsGeneralKanban, hyperIsGeneralProject, hyperTaskViewExtra } from './HyperTaskView';
 
-type HyperGeneralKind = 'project' | 'kanban' | 'calendar';
+type HyperGeneralWidgetKind = 'kanban' | 'calendar';
+type HyperGeneralKind = 'project' | HyperGeneralWidgetKind;
 export function hyperGeneralKind(view: Pick<ViewPB, 'layout' | 'oneOfExtra'>): HyperGeneralKind | undefined {
   if (view.layout === ViewLayoutPB.Document && hyperIsGeneralProject(view)) return 'project';
   if (view.layout === ViewLayoutPB.Board && hyperIsGeneralKanban(view)) return 'kanban';
   if (view.layout === ViewLayoutPB.Calendar && hyperIsGeneralCalendar(view)) return 'calendar';
+}
+
+export function hyperGeneralWidgetKey(kind: HyperGeneralWidgetKind, workspaceId: string) {
+  return `${kind === 'kanban' ? 'hyperGeneralKanbanViewId' : 'hyperGeneralCalendarViewId'}:${workspaceId}`;
+}
+
+export function hyperFindGeneralWidget(views: readonly ViewPB[], kind: HyperGeneralWidgetKind, cachedId: string | null) {
+  const valid = (view: ViewPB) => hyperGeneralKind(view) === kind;
+  return views.find(view => view.id === cachedId && valid(view)) ?? views.find(valid);
 }
 
 /** General's page text: seeded into the document and rendered by the General page. */

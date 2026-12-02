@@ -70,10 +70,10 @@ export class HyperHubMirror {
     const { view } = await this.board(signal, false, nativeProject);
     return { boardId: view?.id, destination: view?.name || 'Hyper-Kanban', audience: this.workspace };
   }
-  apply(input: { boardId?: string; destination: string; title: string; link: string; originKey: string }, signal: AbortSignal, check: () => Promise<void>) {
+  apply(input: { boardId?: string; destination: string; title: string; link: string; originKey: string; nativeProject?: boolean }, signal: AbortSignal, check: () => Promise<void>) {
     return this.enqueue(async () => {
       await check();
-      const { core, view } = await this.board(signal, true, input.link.startsWith('hypertask:'));
+      const { core, view } = await this.board(signal, true, input.nativeProject || input.link.startsWith('hypertask:'));
       if (!view || input.boardId && input.boardId !== view.id || (view.name || 'Hyper-Kanban') !== input.destination) throw new Error('Board changed.');
       const viewId = view.id;
       const db = await core.read('GetDatabase', DatabasePBSchema, DatabaseViewIdPBSchema, { value: viewId });

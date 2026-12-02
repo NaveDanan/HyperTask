@@ -1,11 +1,24 @@
 import type { ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { ViewLayoutPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { hyperIsGeneralProject } from '@shared/HyperTaskView';
-import { hyperGeneralInitialData } from '@shared/HyperGeneralProject';
+import { hyperFindGeneralWidget, hyperGeneralInitialData, hyperGeneralKind, hyperGeneralWidgetKey } from '@shared/HyperGeneralProject';
 import { ViewBackendService } from '@/features/view/view-service';
 import { sidebarSpace } from '@/features/sidebar/stores/space-store';
 import { KeyValueStorage } from '@/startup/kv';
 import type { HyperResult } from '@/backend/dispatch';
+export function hyperGeneralPageLinks(views: ViewPB[], parentId: string, workspaceId: string) {
+  const widgets = (['kanban', 'calendar'] as const).flatMap(kind => {
+    const widget = hyperFindGeneralWidget(views, kind, KeyValueStorage.get(hyperGeneralWidgetKey(kind, workspaceId)));
+    return widget ? [widget] : [];
+  });
+  const children = views.filter(view => {
+    if (view.parentViewId !== parentId) return false;
+    const kind = hyperGeneralKind(view);
+    return kind !== 'kanban' && kind !== 'calendar';
+  });
+  return [...widgets, ...children];
+}
+
 const hyperGeneralProjectPending = new Map<string, Promise<ViewPB>>();
 function unwrap<T>(result: HyperResult<T>): T { if (!result.ok) throw new Error(result.error.msg); return result.value; }
 export function ensureHyperGeneralProject(workspaceId: string): Promise<ViewPB> {

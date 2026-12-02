@@ -450,7 +450,7 @@ export class HyperTaskHubService {
   }
 
   private readonly mirrorTokens = new Map<string, { v: Version; taskId: string; evidenceId: string; originKey: string; boardId?: string;
-    destination: string; revision: string; link: string; title: string; expires: number; doc: HyperHubDocument }>();
+    destination: string; revision: string; link: string; title: string; nativeProject: boolean; expires: number; doc: HyperHubDocument }>();
   private mirrorLink(r: HyperHubRecord, ownerTitle?: string) {
     if (r.role !== 'origin' && r.role !== 'assignment') return;
     if (r.key.kind === 'hypertask' && 'rowId' in r.key) return 'hypertask:' + r.key.databaseId + '/' + r.key.rowId;
@@ -475,13 +475,14 @@ export class HyperTaskHubService {
     const { record } = await this.mirrorAccess(task.sources[0].evidenceId, v);
     const link = this.mirrorLink(record, this.store.current.ledger.decisions[task.id]?.titleOverride);
     if (!link) throw new HyperHubRejection('invalid');
-    const { boardId, destination, audience } = await this.deps.mirror.destination(this.controller.signal, link.startsWith('hypertask:'));
+    const nativeProject = this.nativeProjectTaskIds().has(task.id) || link.startsWith('hypertask:');
+    const { boardId, destination, audience } = await this.deps.mirror.destination(this.controller.signal, nativeProject);
     await this.recheck(v);
     if (!doc.trusted()) throw new HyperHubRejection('access-denied');
     for (const [id, old] of this.mirrorTokens) if (old.expires <= this.now()) this.mirrorTokens.delete(id);
     const token = randomUUID(), title = task.title.slice(0, 500);
     this.mirrorTokens.set(token, { v, taskId: task.id, evidenceId: record.id, originKey: hyperHubOriginKey(record),
-      doc, boardId, destination, link, title, revision: record.revision, expires: this.now() + 60000 });
+      doc, boardId, destination, link, title, nativeProject, revision: record.revision, expires: this.now() + 60000 });
     return { ...this.version, ok: true as const, preview: { token, title, link, destination, audience } };
   }
   async applyMirror(token: string, doc: HyperHubDocument) {
@@ -493,7 +494,7 @@ export class HyperTaskHubService {
       const { record } = await this.mirrorAccess(b.evidenceId, current);
       const task = this.snapshot().tasks.find(t => t.id === b.taskId);
       if (!task || ['review', 'dismissed'].includes(task.state) || task.title.slice(0, 500) !== b.title || record.revision !== b.revision ||
-        task.sources[0]?.evidenceId !== b.evidenceId) throw new HyperHubRejection('revision-conflict');
+        task.sources[0]?.evidenceId !== b.evidenceId || (!b.nativeProject && this.nativeProjectTaskIds().has(task.id))) throw new HyperHubRejection('revision-conflict');
       if (!b.doc.trusted() || !doc.trusted() || b.expires <= this.now() || this.mirrorLink(record, this.store.current.ledger.decisions[task.id]?.titleOverride) !== b.link) throw new HyperHubRejection('access-denied');
     };
     const row = await this.deps.mirror.apply(b, this.controller.signal, check);
@@ -502,9 +503,24 @@ export class HyperTaskHubService {
     return { ...this.version, ok: true as const, handle: this.handle(b.originKey) };
   }
 
+  private nativeProjectTaskIds(boardDatabaseId?: string, boardViewId?: string) {
+    const { ledger } = this.store.current;
+    const mergedId = hyperHubMergedIds(ledger.relations?.merges ?? {});
+    const tasks = new Set<string>();
+    for (const id of Object.values(ledger.actionIds)) {
+      const origin = ledger.taskOrigins?.[id];
+      if (origin?.kind === 'external') continue;
+      if (origin && ((boardDatabaseId && origin.databaseId === boardDatabaseId) || (boardViewId && origin.viewId === boardViewId))) continue;
+      // Older partitions may already have lost the source record. Its provenance cannot be verified.
+      tasks.add(mergedId(id));
+    }
+    return tasks;
+  }
+
   private buildKanbanSyncTasks(boardDatabaseId: string, boardViewId: string): HyperHubKanbanTaskInput[] {
     const snap = this.snapshot();
     const { ledger } = this.store.current;
+    const nativeProjectTasks = this.nativeProjectTaskIds(boardDatabaseId, boardViewId);
     const recordMap = new Map<string, HyperHubRecord>();
     for (const { batch } of this.inventories()) {
       for (const r of batch?.records ?? []) recordMap.set(r.id, r);
@@ -532,6 +548,7 @@ export class HyperTaskHubService {
       const sourceLink = primary ? this.mirrorLink(primary, decision?.titleOverride) : undefined;
       return {
         task, primary, originKey, isNativeGeneralKanban, nativeRowId,
+        isNativeProjectDerived: nativeProjectTasks.has(task.id),
         knownMirrorRowIds: [...mirrorIds], sourceLink,
         prepMeetingId: decision?.prepMeetingId,
         hasExplicitDecisionState: decision?.state !== undefined,

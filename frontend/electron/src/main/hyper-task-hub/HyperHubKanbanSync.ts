@@ -152,6 +152,7 @@ export interface HyperHubKanbanTaskInput {
   primary?: HyperHubRecord;
   originKey: string;
   isNativeGeneralKanban: boolean;
+  isNativeProjectDerived: boolean;
   nativeRowId?: string;
   knownMirrorRowIds: readonly string[];
   sourceLink?: string;
@@ -474,7 +475,7 @@ export class HyperHubKanbanSync {
         });
 
         for (const item of tasks) {
-          if (sharedWorkspace && !item.isNativeGeneralKanban && item.primary?.key.kind === 'hypertask') continue;
+          if (sharedWorkspace && item.isNativeProjectDerived) continue;
           const syncKey = item.isNativeGeneralKanban && item.nativeRowId ? `native:${item.nativeRowId}` : item.originKey;
           if (seenSyncKeys.has(syncKey)) continue;
           seenSyncKeys.add(syncKey);

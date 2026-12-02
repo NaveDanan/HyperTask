@@ -348,9 +348,9 @@ describe('HyperHubKanbanSync helpers', () => {
 
 describe('HyperHubKanbanSync integration with HyperTaskHubService', () => {
   it.for([
-    { mode: 'local', auth: AuthTypePB.Local, boardTitles: ['Jira task', 'Project task'] },
-    { mode: 'shared', auth: AuthTypePB.Server, boardTitles: ['Jira task', 'Previously mirrored project task'] },
-  ])('syncs native project tasks according to $mode workspace mode', async ({ auth, boardTitles }, { onTestFinished }) => {
+    { mode: 'local', auth: AuthTypePB.Local, boardTitles: ['Jira task', 'Project task'], titlesAfterLock: ['Jira task', 'Renamed project task'] },
+    { mode: 'shared', auth: AuthTypePB.Server, boardTitles: ['Jira task', 'Previously mirrored project task'], titlesAfterLock: ['Jira task', 'Previously mirrored project task'] },
+  ])('respects native project provenance before and after a project lock in a $mode workspace', async ({ auth, boardTitles, titlesAfterLock }, { onTestFinished }) => {
     const d = disk();
     onTestFinished(d.cleanup);
     const mock = createMockKanbanCore([], auth);
@@ -371,22 +371,28 @@ describe('HyperHubKanbanSync integration with HyperTaskHubService', () => {
     const store = d.open(accountId, 'workspace');
     store.commit(() => true, draft => { draft.setup = setup; });
     const mirror = new HyperHubMirror(mock.request, accountId, 'workspace');
-    const service = new HyperTaskHubService(store, {
-      accountId, workspaceId: 'workspace', generation: 1, validate: async () => true,
-      automaticSources: async () => [{
-        kind: 'hypertask', connectionId: 'hypertask', queryId: 'project-db', label: 'Project board', check: async () => {},
-        read: async scope => ({ records: [{ ...native, scope }], completeness: 'complete', cursor: null }),
-      }],
-      queries: () => [{
-        kind: 'jira', connectionId: 'jira', queryId: 'ENG', label: 'Jira', check: async () => {},
-        read: async scope => ({ records: [{ ...jira, scope }], completeness: 'complete', cursor: null }),
-      }],
-      mirror, changed: vi.fn(), openExternal: vi.fn(),
-    });
-    onTestFinished(() => service.close());
+    let projectLocked = false;
+    const start = (taskStore = store) => {
+      const service = new HyperTaskHubService(taskStore, {
+        accountId, workspaceId: 'workspace', generation: 1, validate: async () => true,
+        automaticSources: async () => projectLocked ? [] : [{
+          kind: 'hypertask', connectionId: 'hypertask', queryId: 'project-db', label: 'Project board', check: async () => {},
+          read: async scope => ({ records: [{ ...native, scope }], completeness: 'complete', cursor: null }),
+        }],
+        queries: () => [{
+          kind: 'jira', connectionId: 'jira', queryId: 'ENG', label: 'Jira', check: async () => {},
+          read: async scope => ({ records: [{ ...jira, scope }], completeness: 'complete', cursor: null }),
+        }],
+        mirror, changed: vi.fn(), openExternal: vi.fn(),
+      });
+      onTestFinished(() => service.close());
+      return service;
+    };
+    const service = start();
 
     const snapshot = await service.refresh({ scopeGeneration: 1, expectedRevision: service.version.revision });
-    expect(snapshot.tasks.map(task => task.title)).toContain('Project task');
+    const projectTask = snapshot.tasks.find(task => task.title === 'Project task')!;
+    expect(projectTask).toBeDefined();
     expect(mock.rows.map(row => mock.readCard(row).title).sort()).toEqual(boardTitles);
 
     if (auth === AuthTypePB.Server) {
@@ -398,6 +404,21 @@ describe('HyperHubKanbanSync integration with HyperTaskHubService', () => {
       }, signal, async () => {})).rejects.toThrow('Project tasks can only be mirrored in a local workspace.');
       expect(mock.rows.map(row => mock.readCard(row).title).sort()).toEqual(boardTitles);
     }
+
+    const edit = await service.sendFeedback({ scopeGeneration: 1, expectedRevision: service.version.revision,
+      type: 'edit', targetId: projectTask.id, title: 'Renamed project task' });
+    expect(edit.ok).toBe(true);
+    await service.syncKanban();
+    projectLocked = true;
+    const locked = await service.refresh({ scopeGeneration: 1, expectedRevision: service.version.revision });
+    expect(locked.tasks.find(task => task.id === projectTask.id)).toMatchObject({ title: 'Renamed project task', sources: [] });
+    expect(mock.rows.map(row => mock.readCard(row).title).sort()).toEqual(titlesAfterLock);
+
+    service.close();
+    store.clearCache(() => true);
+    const reopened = start(d.open(accountId, 'workspace'));
+    await reopened.refresh({ scopeGeneration: 1, expectedRevision: reopened.version.revision });
+    expect(mock.rows.map(row => mock.readCard(row).title).sort()).toEqual(titlesAfterLock);
   });
 
   it('syncs active Task Hub tasks with status, project, and due date idempotently without duplicating, keeps triage/dismissed off board, and syncs bidirectionally without loops', async ({ onTestFinished }) => {

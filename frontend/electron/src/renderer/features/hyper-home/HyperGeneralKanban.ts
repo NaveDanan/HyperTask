@@ -2,6 +2,7 @@ import { ensureHyperGeneralProject } from '@/features/hyper-home/HyperGeneralPro
 import { ViewLayoutPB, type ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { ViewBackendService } from '@/features/view/view-service';
 import { hyperIsGeneralKanban } from '@shared/HyperTaskView';
+import { hyperFindGeneralWidget, hyperGeneralWidgetKey } from '@shared/HyperGeneralProject';
 import { sidebarSpace } from '@/features/sidebar/stores/space-store';
 import { KeyValueStorage } from '@/startup/kv';
 import type { HyperResult } from '@/backend/dispatch';
@@ -13,11 +14,10 @@ export function ensureHyperGeneralKanban(workspaceId: string): Promise<ViewPB> {
   const pending = hyperKanbanPending.get(workspaceId); if (pending) return pending;
   const run = (async () => {
     const general = await ensureHyperGeneralProject(workspaceId);
-    const key = `hyperGeneralKanbanViewId:${workspaceId}`, cached = KeyValueStorage.get(key);
+    const key = hyperGeneralWidgetKey('kanban', workspaceId), cached = KeyValueStorage.get(key);
     // GetAllViews excludes trash (including descendants) in the core.
     const views = hyperKanbanUnwrap(await ViewBackendService.getAllViews()).items;
-    const valid = (view: ViewPB) => view.layout === ViewLayoutPB.Board && hyperIsGeneralKanban(view);
-    let view = views.find(view => view.id === cached && valid(view)) ?? views.find(valid);
+    let view = hyperFindGeneralWidget(views, 'kanban', cached);
     if (!view) {
       if (!sidebarSpace.store.getState().isInitialized || sidebarSpace.actions.workspaceId !== workspaceId) throw new Error('The board workspace is not ready.');
       view = hyperKanbanUnwrap(await ViewBackendService.createView({
