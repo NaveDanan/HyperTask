@@ -111,12 +111,13 @@ function makeParser(opts: { directory?: HyperAssistantPerson[]; refineWithLlm?: 
       if (op === 'people.lookup') {
         return dir.find((p) => p.email.toLowerCase() === String(args.email).toLowerCase()) ?? null;
       }
-      if (op === 'people.search') {
-        const qTokens = String(args.query).toLowerCase().split(/\s+/).filter(Boolean);
-        return dir.filter((p) => {
-          const hayTokens = `${p.name} ${p.email}`.toLowerCase().split(/[\s.@_-]+/).filter(Boolean);
-          return qTokens.every((qt) => hayTokens.some((ht) => ht.startsWith(qt)));
+      if (op === 'people.searchBatch') {
+        const match = (queries: string[]) => dir.filter(person => {
+          const tokens = (person.name + ' ' + person.email).toLowerCase().split(/[\s.@_-]+/);
+          return queries.some(query => query.toLowerCase().split(/\s+/).every(word => tokens.some(token => token.startsWith(word))));
         });
+        const direct = match(args.queries);
+        return { people: direct.length ? direct : match(args.fallbackQueries), cutShort: false };
       }
       return [];
     }),

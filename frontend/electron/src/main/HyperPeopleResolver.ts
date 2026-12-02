@@ -1,7 +1,6 @@
 import type {
   HyperAssistantPerson,
   HyperAssistantPersonSlot,
-  HyperAssistantPersonStatus,
 } from '@shared/HyperAssistant';
 import {
   hyperLevenshtein,
@@ -11,6 +10,8 @@ import {
   hyperStripHebrewPrefixes,
 } from '@shared/HyperBotResolver';
 import type { HyperOutlookBridge } from './HyperOutlookBridge';
+import { HYPER_HEBREW_LETTER, hyperHebrewNameCombinations, hyperHebrewNameSpellings } from './HyperHebrewNames';
+import { hyperVoiceNameAliasKey, type HyperVoiceNameAlias } from '@shared/HyperVoiceNameAliases';
 
 // Bilingual (English + Hebrew) employee directory & Outlook people resolver.
 // Wraps HyperOutlookBridge's `people.search` / `people.lookup` with Hebrew preposition
@@ -22,20 +23,14 @@ export interface HyperRankedPerson {
   person: HyperAssistantPerson;
   score: number;
   exact: boolean;
-}
-
-export interface HyperResolvedPersonSlot {
-  query: string;
-  status: HyperAssistantPersonStatus;
-  selected: HyperAssistantPerson | null;
-  candidates: HyperAssistantPerson[];
-  error?: string;
+  transliterated: boolean;
 }
 
 const EMAIL_RE = /^[^\s@<>()[\]\\]+@[^\s@<>()[\]\\]+\.[^\s@<>()[\]\\]+$/u;
 const EXPLICIT_PREFIX_RE = /^(?:(?:את|אל|עם|עבור|בשביל|ל|מ|ב)\s+|[למבהושכ][-–—])/u;
 const HEBREW_CHAR = /[\u0590-\u05FF]/;
 export const HYPER_PERSON_NAME_WORD_LIMIT = 3;
+export const HYPER_PERSON_SEARCH_BUDGET_MS = 4000;
 
 /** Original order first, then every distinct order for up to three words (six queries). */
 export function hyperPersonNameOrders(query: string): string[] {
@@ -227,193 +222,257 @@ export function scorePersonAgainstQuery(rawQuery: string, person: HyperAssistant
   return { score: bestScore, exact: bestExact };
 }
 
+
+type NameSpellings = string[][];
+
+function transliteratedScore(names: readonly NameSpellings[], person: HyperAssistantPerson): number {
+  const tokenLists = [
+    hyperNormalizeBotToken(person.name).split(' ').slice(0, 16),
+    hyperNormalizeBotToken(person.email.split('@')[0] ?? '').split(' ').slice(0, 16),
+  ];
+  let best = 0;
+  for (const [variant, words] of names.entries()) {
+    for (const tokens of tokenLists) {
+      // Assign distinct name tokens so a matching surname alone cannot resolve a full name.
+      const match = (word: number, used: number[]): number => {
+        if (word === words.length) return 0;
+        let bestAssignment = -Infinity;
+        for (const [index, token] of tokens.entries()) {
+          if (used.includes(index)) continue;
+          const score = Math.max(...words[word]!.map((spelling, rank) =>
+            tokenSimilarity(spelling, token).score - rank * 0.012));
+          if (score >= 0.65) {
+            bestAssignment = Math.max(bestAssignment, score + match(word + 1, [...used, index]));
+          }
+        }
+        return bestAssignment;
+      };
+      const score = match(0, []) / words.length;
+      best = Math.max(best, score * 0.91 - variant * 0.012);
+    }
+  }
+  return best;
+}
+
+function preparePersonSearch(variants: string[]) {
+  const transliterations = variants.flatMap(variant => {
+    const words = variant.split(' ');
+    if (!HYPER_HEBREW_LETTER.test(variant) || words.length > HYPER_PERSON_NAME_WORD_LIMIT) return [];
+    const spellings = words.map(hyperHebrewNameSpellings);
+    return spellings.every(word => word.length) ? [spellings] : [];
+  });
+  const primaryOrders = hyperPersonNameOrders(variants[0]!);
+  const otherOrders = variants.slice(1).flatMap(hyperPersonNameOrders);
+  const latinOrders = transliterations.flatMap(spellings =>
+    hyperHebrewNameCombinations(spellings).flatMap(hyperPersonNameOrders));
+  const queries = [...new Set([...primaryOrders, ...latinOrders.slice(0, 6), ...otherOrders, ...latinOrders])]
+    .map(query => query.slice(0, 128)).filter(query => query.length >= 2).slice(0, 80);
+  const tokens = [...new Set(variants.at(-1)!.split(' ').filter(token => token.length >= 2))];
+  const fallbackQueries = tokens.length > 1
+    ? tokens.sort((a, b) => b.length - a.length).slice(0, 3).map(token => token.slice(0, 128))
+    : [];
+  const surnamePrefixes = new Map<string, Set<string>>();
+  for (const words of transliterations) {
+    if (words.length !== 2) continue;
+    for (const [index, surnameSpellings] of words.entries()) {
+      // Spoken names can be surname-first. An indexed surname prefix plus a short
+      // given-name prefix narrows common surnames before fuzzy ranking in JavaScript.
+      const given = words[1 - index]!.slice(0, 4).map(name => name.slice(0, 2));
+      for (const surname of surnameSpellings.slice(0, 3).filter(name => name.length >= 3)) {
+        const previous = surnamePrefixes.get(surname) ?? new Set<string>();
+        given.forEach(prefix => previous.add(prefix));
+        surnamePrefixes.set(surname, previous);
+      }
+    }
+  }
+  return {
+    transliterations,
+    queries,
+    fallbackQueries,
+    surnamePrefixes: [...surnamePrefixes].slice(0, 16).map(([surname, given]) => ({
+      surname, given: [...given].slice(0, 8),
+    })),
+  };
+}
+
+async function withinDirectoryBudget<T>(deadline: number, work: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
+  const remaining = Math.ceil(deadline - performance.now());
+  if (remaining <= 0) return undefined;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<undefined>(resolve => {
+    timer = setTimeout(() => {
+      resolve(undefined);
+      controller.abort();
+    }, remaining);
+  });
+  try {
+    return await Promise.race([timeout, work(controller.signal)]);
+  } finally {
+    clearTimeout(timer!);
+  }
+}
+
+interface HyperPeopleSearchResult {
+  ranked: HyperRankedPerson[];
+  error?: string;
+  cutShort?: boolean;
+}
+
 export class HyperPeopleResolver {
-  constructor(private readonly bridge: HyperPeopleBridge) {}
+  private readonly cache = new Map<string, HyperRankedPerson[]>();
 
-  private async safeSearch(query: string, limit: number): Promise<{ people: HyperAssistantPerson[]; error?: string }> {
-    const trimmed = query.trim();
-    if (trimmed.length < 2) return { people: [] };
-    try {
-      const result = await this.bridge.request('people.search', { query: trimmed.slice(0, 128), limit: Math.min(20, Math.max(1, limit)) });
-      return { people: result };
-    } catch (error) {
-      return { people: [], error: error instanceof Error ? error.message : String(error) };
-    }
-  }
+  constructor(
+    private readonly bridge: HyperPeopleBridge,
+    private readonly budgetMs = HYPER_PERSON_SEARCH_BUDGET_MS,
+  ) {}
 
-  private async safeLookup(email: string): Promise<HyperAssistantPerson | null> {
-    const trimmed = email.trim().toLowerCase();
-    if (!EMAIL_RE.test(trimmed)) return null;
-    try {
-      return await this.bridge.request('people.lookup', { email: trimmed });
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * Searches AD + Outlook directory with Hebrew proclitic fallback and multi-token STT typo fallback,
-   * returning deduplicated, relevance-ranked people.
-   */
-  async search(rawQuery: string, limit = 10): Promise<{ ranked: HyperRankedPerson[]; error?: string }> {
+  async search(rawQuery: string, limit = 10, deadline = performance.now() + this.budgetMs): Promise<HyperPeopleSearchResult> {
     const variants = hyperPersonQueryVariants(rawQuery);
     if (!variants.length) return { ranked: [] };
-
-    const byEmail = new Map<string, HyperAssistantPerson>();
-    let lastError: string | undefined;
-    let hadSuccess = false;
-
-    const ingest = (items: HyperAssistantPerson[]) => {
-      for (const p of items) {
-        const key = p.email.trim().toLowerCase();
-        if (!key) continue;
-        const prev = byEmail.get(key);
-        // Prefer richer AD record or record with title/department
-        if (!prev || (prev.source === 'outlook' && p.source === 'ad') || (!prev.title && p.title)) {
-          byEmail.set(key, p);
-        }
-      }
-    };
-
     const primary = variants[0]!;
-
-    // Direct email lookup fast path
-    if (EMAIL_RE.test(primary)) {
-      const hit = await this.safeLookup(primary);
-      if (hit) {
-        ingest([hit]);
-        hadSuccess = true;
-      }
+    const key = primary.toLowerCase();
+    const cached = this.cache.get(key);
+    if (cached) {
+      this.cache.delete(key);
+      this.cache.set(key, cached);
+      return { ranked: cached.slice(0, limit) };
     }
 
-    const searched = new Set<string>();
-    const searchQuery = async (query: string, searchLimit: number) => {
-      const key = query.toLowerCase();
-      if (searched.has(key)) return;
-      searched.add(key);
-      const res = await this.safeSearch(query, searchLimit);
-      if (res.error) lastError = res.error;
-      else hadSuccess = true;
-      ingest(res.people);
+    const { transliterations, queries, fallbackQueries, surnamePrefixes } = preparePersonSearch(variants);
+    if (!queries.length) return { ranked: [] };
+    const byEmail = new Map<string, HyperAssistantPerson>();
+    const ingest = (people: HyperAssistantPerson[]) => {
+      for (const person of people) {
+        const smtp = person.email.trim().toLowerCase();
+        if (!smtp) continue;
+        const previous = byEmail.get(smtp);
+        if (!previous || (previous.source === 'outlook' && person.source === 'ad') ||
+            (previous.source === person.source && !previous.title && person.title)) {
+          byEmail.set(smtp, person);
+        }
+      }
     };
 
-    // Outlook can return different records for each full-name order.
-    if (!byEmail.size) {
-      for (const order of hyperPersonNameOrders(primary)) {
-        await searchQuery(order, Math.max(limit, 15));
+    let error: string | undefined;
+    let cutShort = false;
+    try {
+      if (EMAIL_RE.test(primary)) {
+        const hit = await this.lookupEmail(primary, deadline);
+        if (hit) ingest([hit]);
+        else if (performance.now() >= deadline) cutShort = true;
       }
+      if (!byEmail.size && !cutShort) {
+        const result = await withinDirectoryBudget(deadline, signal => this.bridge.request(
+          'people.searchBatch',
+          {
+            queries, fallbackQueries, surnamePrefixes,
+            budgetMs: Math.max(1, Math.min(4000, Math.floor(deadline - performance.now() - 150))),
+          },
+          undefined,
+          { signal, onPeople: ingest },
+        ));
+        if (result) ingest(result.people);
+        cutShort = !result || result.cutShort;
+      }
+    } catch (failure) {
+      if (!byEmail.size) error = failure instanceof Error ? failure.message : String(failure);
     }
 
-    // 2. Hebrew proclitic-stripped fallback (e.g. "לישראל ישראלי" -> "ישראל ישראלי") if primary missed or had no strong match
-    const topPrimaryScore = [...byEmail.values()].reduce(
-      (max, p) => Math.max(max, scorePersonAgainstQuery(primary, p).score),
-      0,
-    );
-    if (variants.length > 1 && topPrimaryScore < 0.85) {
-      for (const variant of variants.slice(1)) {
-        for (const order of hyperPersonNameOrders(variant)) {
-          await searchQuery(order, Math.max(limit, 15));
-        }
-      }
+    const ranked = [...byEmail.values()].map(person => {
+      const direct = scorePersonAgainstQuery(primary, person);
+      const transliterated = transliteratedScore(transliterations, person);
+      return {
+        person,
+        score: Math.max(direct.score, transliterated),
+        exact: direct.exact && direct.score >= transliterated,
+        transliterated: transliterated > direct.score,
+      };
+    }).filter(entry => entry.score >= 0.55).sort((a, b) => {
+      if (Math.abs(b.score - a.score) > 0.005) return b.score - a.score;
+      if (a.person.source !== b.person.source) return a.person.source === 'ad' ? -1 : 1;
+      return a.person.name.localeCompare(b.person.name);
+    });
+
+    if (!error && !cutShort) {
+      this.cache.set(key, ranked);
+      if (this.cache.size > 200) this.cache.delete(this.cache.keys().next().value!);
     }
-
-    // 3. Multi-token fallback for STT typos when full-name query yielded no strong hit
-    //    e.g. "Aron Mitchell" -> search "Mitchell" and "Aron" individually, then fuzzy-rank combined pool
-    const bestSoFar = [...byEmail.values()].reduce(
-      (max, p) => Math.max(max, scorePersonAgainstQuery(rawQuery, p).score),
-      0,
-    );
-    if (bestSoFar < 0.82) {
-      const tokenSource = variants[variants.length - 1] ?? primary;
-      const tokens = [...new Set(tokenSource.split(/\s+/u).filter((t) => t.length >= 2))];
-      if (tokens.length >= 2) {
-        // Search longest tokens first (surnames are usually most selective)
-        const ordered = [...tokens].sort((a, b) => b.length - a.length).slice(0, 3);
-        for (const token of ordered) {
-          await searchQuery(token, 15);
-        }
-      }
-    }
-
-    const ranked: HyperRankedPerson[] = [...byEmail.values()]
-      .map((person) => {
-        const { score, exact } = scorePersonAgainstQuery(rawQuery, person);
-        return { person, score, exact };
-      })
-      .filter((entry) => entry.score >= 0.55)
-      .sort((a, b) => {
-        if (Math.abs(b.score - a.score) > 0.005) return b.score - a.score;
-        if (a.person.source !== b.person.source) return a.person.source === 'ad' ? -1 : 1;
-        return a.person.name.localeCompare(b.person.name);
-      })
-      .slice(0, limit);
-
-    return { ranked, ...(hadSuccess ? {} : lastError ? { error: lastError } : {}) };
+    return { ranked: ranked.slice(0, limit), ...(error ? { error } : {}), ...(cutShort ? { cutShort } : {}) };
   }
 
-  /** Convenience helper returning ranked `HyperAssistantPerson[]` (for IPC & tool search). */
   async searchPeople(rawQuery: string, limit = 10): Promise<HyperAssistantPerson[]> {
     const { ranked } = await this.search(rawQuery, limit);
-    return ranked.map((r) => r.person);
+    return ranked.map(entry => entry.person);
   }
 
-  /** Resolves a single extracted person name into a confirmation slot (`exact | fuzzy | ambiguous | unresolved`). */
   async resolveSlot(
     id: string,
     rawName: string,
     role: HyperAssistantPersonSlot['role'] = 'person',
+    aliases: readonly HyperVoiceNameAlias[] = [],
+    deadline = performance.now() + this.budgetMs,
   ): Promise<HyperAssistantPersonSlot> {
     const query = hyperCleanPersonQuery(rawName);
+    const base = { id, rawName, query, role };
+    const alias = aliases.find(value => hyperVoiceNameAliasKey(value.spokenName) === hyperVoiceNameAliasKey(query));
+    if (alias) {
+      const person: HyperAssistantPerson = {
+        name: alias.name, email: alias.email, source: alias.source,
+        title: '', department: '', phone: '', office: '', company: '',
+      };
+      return { ...base, status: 'exact', selected: person, candidates: [person] };
+    }
+
     const multiWord = /\s/u.test(query);
-    const result = await this.search(rawName, multiWord ? Infinity : 8);
+    const result = await this.search(rawName, multiWord ? Infinity : 8, deadline);
     const ranked = multiWord ? result.ranked.filter(({ score }) => score >= 0.65) : result.ranked;
-    const { error } = result;
-    const candidates = ranked.map((r) => r.person);
-
-    if (!ranked.length) {
-      return { id, rawName, query, role, status: 'unresolved', selected: null, candidates: [], ...(error ? { error } : {}) };
+    const candidates = ranked.map(entry => entry.person);
+    const info = {
+      ...base, candidates,
+      ...(result.error ? { error: result.error } : {}),
+      ...(result.cutShort ? { cutShort: true } : {}),
+    };
+    const [top, second] = ranked;
+    if (!top) return { ...info, status: 'unresolved', selected: null };
+    const closeRunnerUp = second && (top.score - second.score < 0.1 ||
+      (second.score >= 0.88 && top.score - second.score < 0.14));
+    if (closeRunnerUp && !(top.exact && second.transliterated)) {
+      return { ...info, status: 'ambiguous', selected: null };
     }
-
-    const top = ranked[0]!;
-    const second = ranked[1];
-    const closeRunnerUp =
-      second !== undefined &&
-      (top.score - second.score < 0.1 || (second.score >= 0.88 && top.score - second.score < 0.14));
-
-    if (closeRunnerUp) {
-      // Ambiguous: do NOT auto-select so the user explicitly picks the right co-worker in confirmation UI.
-      return { id, rawName, query, role, status: 'ambiguous', selected: null, candidates };
-    }
-
-    if (top.exact && top.score >= 0.96) {
-      return { id, rawName, query, role, status: 'exact', selected: top.person, candidates };
-    }
-
-    if (top.score >= 0.65) {
-      return { id, rawName, query, role, status: 'fuzzy', selected: top.person, candidates };
-    }
-
-    return { id, rawName, query, role, status: 'unresolved', selected: null, candidates };
+    if (top.exact && top.score >= 0.96) return { ...info, status: 'exact', selected: top.person };
+    if (top.score >= 0.65) return { ...info, status: 'fuzzy', selected: top.person };
+    return { ...info, status: 'unresolved', selected: null };
   }
 
-  /** Resolve the longest viable prefix of a name after an explicit @. */
+  /** Resolve the longest viable prefix of a name after an explicit @ within one budget. */
   async resolveMention(
     id: string,
     rawName: string,
     role: HyperAssistantPersonSlot['role'],
+    aliases: readonly HyperVoiceNameAlias[] = [],
   ): Promise<HyperAssistantPersonSlot> {
+    const deadline = performance.now() + this.budgetMs;
     const words = [...rawName.matchAll(/\S+/gu)].slice(0, HYPER_PERSON_NAME_WORD_LIMIT);
     let unresolved: HyperAssistantPersonSlot | undefined;
     for (const word of words.reverse()) {
-      const slot = await this.resolveSlot(id, rawName.slice(0, word.index + word[0].length), role);
+      const slot = await this.resolveSlot(id, rawName.slice(0, word.index + word[0].length), role, aliases, deadline);
       if (slot.status !== 'unresolved') return slot;
       unresolved ??= slot;
+      if (slot.cutShort) return { ...unresolved, cutShort: true };
     }
-    return unresolved ?? this.resolveSlot(id, rawName, role);
+    return unresolved ?? this.resolveSlot(id, rawName, role, aliases, deadline);
   }
 
-  /** Enriches an email address with cached AD/Outlook display details (best effort, never throws). */
-  async lookupEmail(email: string): Promise<HyperAssistantPerson | null> {
-    return this.safeLookup(email);
+  async lookupEmail(email: string, deadline = performance.now() + this.budgetMs): Promise<HyperAssistantPerson | null> {
+    const trimmed = email.trim().toLowerCase();
+    if (!EMAIL_RE.test(trimmed)) return null;
+    try {
+      return await withinDirectoryBudget(deadline, signal => this.bridge.request('people.lookup', { email: trimmed },
+        () => { if (signal.aborted) throw new Error('Directory search timed out.'); },
+      )) ?? null;
+    } catch {
+      return null;
+    }
   }
 }

@@ -404,6 +404,7 @@ export class HyperVoiceCommandParser {
     settings: HyperBotsSettings | null;
     activeRoomId?: string | null;
     signedIn: boolean;
+    aliases?: readonly import('@shared/HyperVoiceNameAliases').HyperVoiceNameAlias[];
   }): Promise<HyperVoiceCommandPlan> {
     const rawText = input.text.trim();
     const language = detectCommandLanguage(rawText);
@@ -573,8 +574,8 @@ export class HyperVoiceCommandParser {
           };
         }
         const slot = span.explicitMention
-          ? await this.peopleResolver.resolveMention(slotId, span.rawName, span.role)
-          : await this.peopleResolver.resolveSlot(slotId, span.rawName, span.role);
+          ? await this.peopleResolver.resolveMention(slotId, span.rawName, span.role, input.aliases)
+          : await this.peopleResolver.resolveSlot(slotId, span.rawName, span.role, input.aliases);
         span.end -= span.rawName.length - slot.rawName.length;
         return { ...slot, sourceSpan: sourceSpan() };
       }),

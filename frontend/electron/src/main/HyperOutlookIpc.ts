@@ -4,6 +4,7 @@ import { IpcChannel as C } from '@shared/api';
 import type { HyperOutlookBridge } from './HyperOutlookBridge';
 import { HyperOutlookArgs, type HyperOutlookOp } from './HyperOutlookSchema';
 import { HyperPeopleResolver } from './HyperPeopleResolver';
+import { HYPER_HEBREW_LETTER } from './HyperHebrewNames';
 import { SettingsError, toIpcResult } from './settings-error';
 import { hyperTrustedWindowAdapter, type HyperWindowSource } from './HyperTrustedWindows';
 export function registerHyperOutlookIpc(bridge: HyperOutlookBridge, window: HyperWindowSource, calendar?: import('./HyperOutlookCalendarCache').HyperOutlookCalendarCache) {
@@ -36,7 +37,7 @@ export function registerHyperOutlookIpc(bridge: HyperOutlookBridge, window: Hype
     const valid = HyperOutlookArgs['people.search'].safeParse(args);
     if (!valid.success) throw new SettingsError('format', valid.error.issues[0]?.message ?? 'Invalid Outlook request.');
     const { query, limit } = valid.data;
-    if (!/\s/u.test(query)) return bridge.request('people.search', valid.data);
+    if (!/\s/u.test(query) && !HYPER_HEBREW_LETTER.test(query)) return bridge.request('people.search', valid.data);
     const { ranked, error } = await peopleResolver.search(query, limit);
     if (error) throw new SettingsError('state', error);
     return ranked.map(({ person }) => person);

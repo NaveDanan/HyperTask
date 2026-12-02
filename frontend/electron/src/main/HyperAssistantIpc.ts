@@ -19,6 +19,8 @@ import type { HyperBotsHub } from './HyperBotsHub';
 import type { HyperBotsRuntime } from './HyperBotsRuntime';
 import { HyperPeopleResolver, type HyperPeopleBridge } from './HyperPeopleResolver';
 import type { HyperTrustedWindowRegistry } from './HyperTrustedWindows';
+import type { HyperVoiceMain } from './hyper-voice/HyperVoiceIpc';
+import { HYPER_HEBREW_LETTER } from './HyperHebrewNames';
 import {
   HyperVoiceCommandParser,
   buildBotCandidate,
@@ -29,6 +31,7 @@ export interface HyperAssistantIpcDeps {
   trustedWindows: HyperTrustedWindowRegistry;
   botsHub: Pick<HyperBotsHub, 'current'> | null | undefined;
   outlookBridge: HyperPeopleBridge;
+  voiceSettings: Pick<HyperVoiceMain, 'listNameAliases' | 'changeNameAlias'>;
   /** Optional fast LLM refinement callback for complex voice commands. */
   refineWithLlm?: (prompt: string, signal: AbortSignal) => Promise<string | null>;
 }
@@ -43,6 +46,11 @@ const ParseArgs = z.strictObject({
   activeRoomId: z.string().max(64).nullable().optional(),
 });
 
+const LearnVoiceNameArgs = z.strictObject({
+  context: uuid,
+  slotId: z.string().max(64),
+  person: z.strictObject({ name: z.string().trim().min(1).max(512), email: z.email().max(320), source: z.enum(['ad', 'outlook']) }),
+});
 const SearchPeopleArgs = z.strictObject({
   query: z.string().max(128),
   limit: z.number().int().min(1).max(20).optional(),
@@ -101,7 +109,7 @@ export function buildDispatchedAssistantText(
   return out;
 }
 
-const CHANNELS = [A.ParseCommand, A.SearchPeople, A.Dispatch, A.Execution, A.DecideApproval, A.ListBots, A.OpenGroup];
+const CHANNELS = [A.ParseCommand, A.SearchPeople, A.LearnVoiceName, A.ListVoiceNames, A.RemoveVoiceName, A.Dispatch, A.Execution, A.DecideApproval, A.ListBots, A.OpenGroup];
 
 function getOrCreateAssistantGroup(runtime: HyperBotsRuntime, botIds: readonly string[]) {
   const settings = runtime.settings();
@@ -124,6 +132,11 @@ function getOrCreateAssistantGroup(runtime: HyperBotsRuntime, botIds: readonly s
  */
 export function registerHyperAssistantIpc(deps: HyperAssistantIpcDeps): () => void {
   const peopleResolver = new HyperPeopleResolver(deps.outlookBridge);
+  const voiceAliasContexts = new WeakMap<IpcMainInvokeEvent['sender'], {
+    token: string;
+    account: string;
+    slots: Map<string, string>;
+  }>();
   const parser = new HyperVoiceCommandParser({
     peopleResolver,
     refineWithLlm: deps.refineWithLlm,
@@ -174,14 +187,49 @@ export function registerHyperAssistantIpc(deps: HyperAssistantIpcDeps): () => vo
     const { text, voiceReplacements } = parsed.data;
     const command = voiceReplacements ? hyperApplyVoiceReplacements(text, voiceReplacements) : text;
     if (command.length > 20000) throw new SettingsError('format', 'The voice command is too long after replacements.');
+    const token = randomUUID();
+    voiceAliasContexts.set(event.sender, { token, account: '', slots: new Map() });
     const active = await tryCurrent();
     const settings = active ? active.runtime.settings() : null;
-    return parser.parse({
+    const account = active?.user.key;
+    const aliases = account ? await deps.voiceSettings.listNameAliases(account).catch(() => []) : [];
+    const plan = await parser.parse({
       text: command,
       settings,
       activeRoomId: parsed.data.activeRoomId ?? null,
       signedIn: active !== null,
+      aliases,
     });
+    const slots = new Map(plan.people.filter(slot => slot.query.length <= 256 && HYPER_HEBREW_LETTER.test(slot.query))
+      .map(slot => [slot.id, slot.query]));
+    if (!account || !voiceReplacements || !slots.size || voiceAliasContexts.get(event.sender)?.token !== token) return plan;
+    voiceAliasContexts.set(event.sender, { token, account, slots });
+    return { ...plan, voiceAliasContext: token };
+  });
+
+  ipcMain.handle(A.LearnVoiceName, async (event, rawArgs: unknown) => {
+    assertTrusted(event);
+    const { context, slotId, person } = LearnVoiceNameArgs.parse(rawArgs);
+    const review = voiceAliasContexts.get(event.sender);
+    const active = await tryCurrent();
+    const spokenName = review?.slots.get(slotId);
+    if (!review || review.token !== context || !spokenName || active?.user.key !== review.account) {
+      throw new SettingsError('state', 'The account or voice command changed. Review the spoken name again.');
+    }
+    await deps.voiceSettings.changeNameAlias(review.account, spokenName, { ...person, spokenName });
+  });
+
+  ipcMain.handle(A.ListVoiceNames, async event => {
+    assertTrusted(event);
+    const active = await tryCurrent();
+    return active ? deps.voiceSettings.listNameAliases(active.user.key) : null;
+  });
+
+  ipcMain.handle(A.RemoveVoiceName, async (event, rawName: unknown) => {
+    assertTrusted(event);
+    const name = z.string().trim().min(1).max(256).parse(rawName);
+    const active = await tryCurrent();
+    return active ? deps.voiceSettings.changeNameAlias(active.user.key, name) : null;
   });
 
   ipcMain.handle(A.OpenGroup, async (event, rawArgs: unknown): Promise<{ roomId: string }> => {

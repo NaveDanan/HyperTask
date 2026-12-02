@@ -782,6 +782,13 @@ export function useHyperVoiceAssistant() {
   }, []);
 
   const selectCandidateForSlot = useCallback((slotId: string, person: HyperAssistantPerson) => {
+    const context = plan?.voiceAliasContext;
+    const slot = plan?.people.find(value => value.id === slotId);
+    if (context && slot && /[\u05d0-\u05ea]/u.test(slot.query)) {
+      const { name, email, source } = person;
+      void window.hypertask?.assistant?.learnVoiceName({ context, slotId, person: { name, email, source } })
+        .catch(error => setStatusNotice(normalizeError(error)));
+    }
     setPeopleSlots((prev) =>
       prev.map((slot) => {
         if (slot.id !== slotId) return slot;
@@ -797,7 +804,7 @@ export function useHyperVoiceAssistant() {
         };
       }),
     );
-  }, []);
+  }, [plan]);
 
   const removePersonSlot = useCallback((slotId: string) => {
     if (commandText.trim() !== reviewedCommandText) return;

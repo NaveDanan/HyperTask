@@ -299,11 +299,11 @@ it('outlook_search_people resolves English and Hebrew directory queries, strips 
   const aaron = { name: 'Aaron Mitchell', email: 'aaron.mitchell@corp.example', title: 'Staff Engineer', department: 'Platform', phone: '123', office: 'TLV', company: 'HyperTask', photo: 'data:image/png;base64,AAAA', source: 'ad' as const };
   const israel = { name: 'ישראל ישראלי', email: 'israel@corp.example', title: 'מנהל מוצר', department: 'מוצר', phone: '', office: '', company: '', source: 'outlook' as const };
   const { tool } = setup({
-    'people.search': a => {
-      if (a.query === 'Aaron Mitchel' || a.query === 'Mitchell') return [aaron];
-      if (a.query === 'ישראל ישראלי') return [israel];
-      return [];
-    },
+    'people.searchBatch': a => ({
+      people: a.queries.includes('Aaron Mitchel') ? [aaron] :
+        a.queries.includes('ישראל ישראלי') ? [israel] : [],
+      cutShort: false,
+    }),
   });
   const search = tool('outlook_search_people');
   expect(await search.bind!({ query: 'Aaron Mitchel' }, signal)).toEqual({ destination: 'Employee & Outlook directory on this PC', fingerprint: 'outlook:local-directory' });
@@ -314,7 +314,7 @@ it('outlook_search_people resolves English and Hebrew directory queries, strips 
   const he = await search.run(search.parse({ query: 'לישראל ישראלי' }), signal) as Array<Record<string, unknown>>;
   expect(he).toEqual([{ name: 'ישראל ישראלי', email: 'israel@corp.example', title: 'מנהל מוצר', department: 'מוצר', source: 'outlook' }]);
 
-  const unavailable = setup({ 'people.search': () => { throw new SettingsError('state', 'Employee directory is unavailable.'); } }).tool('outlook_search_people');
+  const unavailable = setup({ 'people.searchBatch': () => { throw new SettingsError('state', 'Employee directory is unavailable.'); } }).tool('outlook_search_people');
   await failsWith(unavailable.run(unavailable.parse({ query: 'Aaron' }), signal), 'refused', /unavailable/);
 });
 

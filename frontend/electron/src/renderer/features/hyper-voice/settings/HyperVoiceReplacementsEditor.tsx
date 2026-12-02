@@ -15,6 +15,7 @@ import { updateClientSettings, useClientSettings } from '../settings';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { toastManager } from '../ui/toast';
+import { HyperVoiceNameAliases } from './HyperVoiceNameAliases';
 
 type Kind = HyperVoiceReplacementRule['kind'];
 type Draft = { index: number | null; phrase: string; kind: Kind; text: string; submitted: boolean };
@@ -256,6 +257,7 @@ export function HyperVoiceReplacementsEditor() {
           <p className="sr-only" aria-live="polite">{announcement}</p>
         </div>
       </SettingsRow>
+      <HyperVoiceNameAliases />
     </SettingsSection>
   );
 }

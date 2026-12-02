@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HyperAssistantPerson } from '@shared/HyperAssistant';
+import type { HyperVoiceNameAlias } from '@shared/HyperVoiceNameAliases';
+import { DEFAULT_HYPER_VOICE_REPLACEMENTS } from '@shared/HyperVoiceReplacements';
 import { HyperAssistantChannel as A } from '@shared/HyperAssistant';
 import { hyperBotsWithDirectRooms, type HyperBotsSettings } from '@shared/HyperBots';
 
@@ -47,11 +49,12 @@ function setup(opts: { signedIn?: boolean; modelReply?: 'create-meeting' | 'hand
     cachedPerson: (email: string) => cached.get(email) ?? null,
     request: vi.fn(async (op: string, args: any) => {
       outlookRequests.push({ op, args });
-      if (op === 'people.search') {
-        const q = String(args.query).toLowerCase();
-        const found = [AARON, ISRAEL].filter((p) => `${p.name} ${p.email}`.toLowerCase().includes(q.split(' ')[0]!));
+      if (op === 'people.searchBatch') {
+        const queries = (args.queries as string[]).map(query => query.toLowerCase());
+        const found = [AARON, ISRAEL].filter(person => queries.some(query =>
+          (person.name + ' ' + person.email).toLowerCase().includes(query.split(' ')[0]!)));
         for (const person of found) cached.set(person.email, person);
-        return found;
+        return { people: found, cutShort: false };
       }
       if (op === 'people.lookup') {
         return [AARON, ISRAEL].find((p) => p.email.toLowerCase() === String(args.email).toLowerCase()) ?? null;
@@ -149,10 +152,20 @@ function setup(opts: { signedIn?: boolean; modelReply?: 'create-meeting' | 'hand
     webContents: () => [],
   };
 
+  const aliases = new Map<string, readonly HyperVoiceNameAlias[]>();
   const unregister = registerHyperAssistantIpc({
     trustedWindows,
     botsHub,
     outlookBridge: outlookBridge as never,
+    voiceSettings: {
+      listNameAliases: async account => aliases.get(account) ?? [],
+      changeNameAlias: async (account, spokenName, alias) => {
+        const current = (aliases.get(account) ?? []).filter(entry => entry.spokenName !== spokenName);
+        if (alias) current.unshift(alias);
+        aliases.set(account, current);
+        return current;
+      },
+    },
   });
 
   const invoke = (channel: string, args?: unknown, ev: unknown = trustedEvent) => ipc.handlers.get(channel)!(ev, args);
@@ -161,6 +174,33 @@ function setup(opts: { signedIn?: boolean; modelReply?: 'create-meeting' | 'hand
 
 beforeEach(() => {
   ipc.handlers.clear();
+});
+
+it('learns an explicitly chosen Hebrew voice match for the current account and reuses it without Outlook', async () => {
+  const h = setup();
+  const input = { text: 'קבע פגישה עם דוד כהן', voiceReplacements: DEFAULT_HYPER_VOICE_REPLACEMENTS };
+  try {
+    const plan = await h.invoke(A.ParseCommand, input);
+    expect(plan.people[0]).toMatchObject({ query: 'דוד כהן', status: 'unresolved' });
+    const selection = {
+      context: plan.voiceAliasContext, slotId: plan.people[0].id,
+      person: { name: AARON.name, email: AARON.email, source: AARON.source },
+    };
+    const active = await h.botsHub.current();
+    h.botsHub.current.mockResolvedValueOnce({ ...active, user: { key: 'other', userId: '2' } });
+    await expect(h.invoke(A.LearnVoiceName, selection)).rejects.toThrow(/account or voice command changed/);
+    await h.invoke(A.LearnVoiceName, selection);
+    expect(await h.invoke(A.ListVoiceNames)).toEqual([{ spokenName: 'דוד כהן', ...selection.person }]);
+    h.botsHub.current.mockResolvedValueOnce({ ...active, user: { key: 'other', userId: '2' } });
+    expect(await h.invoke(A.ListVoiceNames)).toEqual([]);
+    h.outlookRequests.length = 0;
+    expect((await h.invoke(A.ParseCommand, input)).people[0]).toMatchObject({
+      status: 'exact', selected: { email: AARON.email },
+    });
+    expect(h.outlookRequests).toEqual([]);
+    expect(await h.invoke(A.RemoveVoiceName, 'דוד כהן')).toEqual([]);
+    expect((await h.invoke(A.ParseCommand, input)).people[0]).toMatchObject({ status: 'unresolved' });
+  } finally { h.unregister(); }
 });
 
 describe('buildDispatchedAssistantText', () => {

@@ -2119,6 +2119,16 @@
       "conflictHint": "ייתכן שאפליקציה אחרת משתמשת ב-{hotkey}."
     }
   },
+  "hyperVoiceNameAliases": {
+    "title": "שמות שנלמדו",
+    "description": "כשבוחרים התאמה לשם שנאמר בעברית, HyperTask שומר אותה בחשבון שלך.",
+    "empty": "עדיין לא נלמדו שמות.",
+    "loading": "טוען שמות שנלמדו…",
+    "signIn": "יש להתחבר כדי לשמור שמות שנלמדו.",
+    "remove": "הסרה",
+    "removeName": "הסרת השם שנלמד {name}",
+    "error": "לא ניתן לעדכן את השמות שנלמדו. אפשר לנסות שוב."
+  },
   "hyperVoiceReplacements": {
     "title": "החלפות קוליות",
     "rules": "ביטויים שנאמרו",
@@ -2159,6 +2169,8 @@
     "emptyRules": "אין כללים. אפשר להוסיף כלל כדי להחליף ביטוי שנאמר."
   },
   "hyperVoiceAssistant": {
+    "chooseDirectoryMatch": "יש לבחור את האדם שאליו התכוונת.",
+    "directorySearchCutShort": "החיפוש במדריך הופסק לפני שהושלם. אפשר לציין שם מדויק יותר או לחפש שוב.",
     "status": {
       "idle": "לחץ על הכדור או הקש {hotkey}",
       "preparing": "מפעיל מיקרופון…",

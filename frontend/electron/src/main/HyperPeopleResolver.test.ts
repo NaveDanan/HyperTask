@@ -59,16 +59,14 @@ function makeResolver(directory: HyperAssistantPerson[], opts: { fail?: string }
     if (op === 'people.lookup') {
       return directory.find((p) => p.email.toLowerCase() === String(args.email).toLowerCase()) ?? null;
     }
-    if (op === 'people.search') {
-      const q = String(args.query).toLowerCase();
-      queries.push(String(args.query));
-      // Simulate AD ANR: matches if every token in query is a prefix of some token in displayName or email
-      const qTokens = q.split(/\s+/).filter(Boolean);
-      return directory.filter((p) => {
-        const hay = `${p.name} ${p.email}`.toLowerCase();
-        const hayTokens = hay.split(/[\s.@_-]+/).filter(Boolean);
-        return qTokens.every((qt) => hayTokens.some((ht) => ht.startsWith(qt)));
+    if (op === 'people.searchBatch') {
+      const match = (queries: string[]) => directory.filter(person => {
+        const tokens = (person.name + ' ' + person.email).toLowerCase().split(/[\s.@_-]+/);
+        return queries.some(query => query.toLowerCase().split(/\s+/).every(word => tokens.some(token => token.startsWith(word))));
       });
+      queries.push(...args.queries, ...args.fallbackQueries);
+      const direct = match(args.queries);
+      return { people: direct.length ? direct : match(args.fallbackQueries), cutShort: false };
     }
     return [];
   });
@@ -154,13 +152,14 @@ describe('HyperPeopleResolver.resolveSlot', () => {
       email: `aaron.${index}@corp.example`,
     }));
     const first = { ...AARON, source: 'outlook' as const };
-    const request = vi.fn(async (_op: string, { query }: { query: string }) =>
-      query === 'Aaron Mitchell' ? [first, ...others] :
-      query === 'Mitchell Aaron' ? [second, { ...AARON, email: AARON.email.toUpperCase() }] : [],
-    );
+    const request = vi.fn(async (_op: string, { queries }: { queries: string[] }) => ({
+      people: queries.flatMap(query => query === 'Aaron Mitchell' ? [first, ...others] :
+        query === 'Mitchell Aaron' ? [second, { ...AARON, email: AARON.email.toUpperCase() }] : []),
+      cutShort: false,
+    }));
     const resolver = new HyperPeopleResolver({ request } as never);
     const slot = await resolver.resolveSlot('p1', 'Aaron Mitchell');
-    expect(request.mock.calls.map(([, { query }]) => query)).toEqual(['Aaron Mitchell', 'Mitchell Aaron']);
+    expect(request.mock.calls.map(([, { queries }]) => queries)).toEqual([['Aaron Mitchell', 'Mitchell Aaron']]);
     expect(slot).toMatchObject({ status: 'ambiguous', selected: null });
     expect(slot.candidates).toHaveLength(10);
     expect(slot.candidates).toEqual(expect.arrayContaining([second, ...others]));
@@ -175,6 +174,70 @@ describe('HyperPeopleResolver.resolveSlot', () => {
     expect(await resolver.resolveMention('p2', 'Aaron', 'person')).toMatchObject({
       rawName: 'Aaron', selected: AARON,
     });
+  });
+
+  it('ranks direct Hebrew above transliterations, keeps alternate matches and filters surname-only hits', async () => {
+    const exact = { ...MOSHE, name: 'דוד כהן', email: 'exact@corp.example' };
+    const first = { ...MOSHE, name: 'Cohen David', email: 'david@corp.example' };
+    const second = { ...MOSHE, name: 'Dovid Kohen', email: 'dovid@corp.example' };
+    const spelling = { ...MOSHE, name: 'Cohen Davud', email: 'davud@corp.example' };
+    const irrelevant = { ...MOSHE, name: 'Rachel Cohen', email: 'rachel@corp.example' };
+    const request = vi.fn(async () => ({
+      people: [irrelevant, second, first, spelling, exact, { ...first, email: first.email.toUpperCase(), source: 'outlook' }],
+      cutShort: false,
+    }));
+    const resolver = new HyperPeopleResolver({ request } as never);
+    const firstSearch = await resolver.search('דוד כהן');
+    expect(firstSearch.ranked.map(({ person, exact }) => [person.email, exact])).toEqual([
+      [exact.email, true], [first.email, false], [second.email, false], [spelling.email, false],
+    ]);
+    const slot = await resolver.resolveSlot('p', 'דוד כהן');
+    expect(slot).toMatchObject({ status: 'exact', selected: exact, candidates: [exact, first, second, spelling] });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith('people.searchBatch', expect.objectContaining({
+      queries: expect.arrayContaining(['דוד כהן', 'כהן דוד', 'david cohen', 'cohen david']),
+      surnamePrefixes: expect.arrayContaining([{ surname: 'cohen', given: expect.arrayContaining(['da']) }]),
+    }), undefined, expect.anything());
+  });
+
+  it('returns streamed people at the deadline, aborts the directory read and retries a partial result', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    try {
+      const match = { ...AARON, name: 'Danan Nave', email: 'match@corp.example' };
+      let signal: AbortSignal | undefined;
+      const request = vi.fn((_op, _args, _before, options: { signal: AbortSignal; onPeople: (people: HyperAssistantPerson[]) => void }) => {
+        signal = options.signal;
+        options.onPeople([match]);
+        return new Promise(() => {});
+      });
+      const resolver = new HyperPeopleResolver({ request } as never, 50);
+      const pending = resolver.resolveSlot('p', 'נווה דנן');
+      await vi.advanceTimersByTimeAsync(50);
+      expect(await pending).toMatchObject({ cutShort: true, selected: match });
+      expect(signal?.aborted).toBe(true);
+      const retry = resolver.resolveSlot('p', 'נווה דנן');
+      await vi.advanceTimersByTimeAsync(50);
+      expect(await retry).toMatchObject({ cutShort: true });
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('uses the same deadline for all mention prefixes', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    try {
+      const request = vi.fn()
+        .mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve({ people: [], cutShort: false }), 30)))
+        .mockImplementation(() => new Promise(() => {}));
+      const resolver = new HyperPeopleResolver({ request } as never, 50);
+      const pending = resolver.resolveMention('p', 'נווה דנן עכשיו', 'person');
+      await vi.advanceTimersByTimeAsync(50);
+      expect(await pending).toMatchObject({ cutShort: true, status: 'unresolved' });
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('marks 0-match queries as unresolved and surfaces directory errors gracefully', async () => {

@@ -310,11 +310,18 @@ function PersonConfirmationSlot({
         </div>
       ) : (
         <p dir="auto" className="text-start text-xs text-destructive">
-          {slot.error ||
-            t(
-              'hyperVoiceAssistant.personUnresolvedHint',
-              'Could not match this person automatically. Search Outlook below or remove.',
-            )}
+          {slot.error || (slot.candidates.length > 1
+            ? t('hyperVoiceAssistant.chooseDirectoryMatch', 'Choose the person you meant.')
+            : t(
+                'hyperVoiceAssistant.personUnresolvedHint',
+                'Could not match this person automatically. Search Outlook below or remove.',
+              ))}
+        </p>
+      )}
+
+      {slot.cutShort && (
+        <p dir="auto" className="text-start text-xs text-muted-foreground">
+          {t('hyperVoiceAssistant.directorySearchCutShort', 'Directory search was cut short. Try a more specific name or search again.')}
         </p>
       )}
 

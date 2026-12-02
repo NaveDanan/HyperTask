@@ -1,3 +1,4 @@
+import type { HyperVoiceNameAlias } from './HyperVoiceNameAliases';
 import type { HyperVoiceReplacementRules } from './HyperVoiceReplacements';
 import type { HyperBotConfig, HyperBotMode, HyperBotsDelivery, HyperBotsToolName } from './HyperBots';
 
@@ -9,6 +10,9 @@ export const HYPER_ASSISTANT_MAX_PEOPLE = 20;
 export const HyperAssistantChannel = {
   ParseCommand: 'hyper-assistant:parse-command',
   SearchPeople: 'hyper-assistant:search-people',
+  LearnVoiceName: 'hyper-assistant:learn-voice-name',
+  ListVoiceNames: 'hyper-assistant:list-voice-names',
+  RemoveVoiceName: 'hyper-assistant:remove-voice-name',
   Dispatch: 'hyper-assistant:dispatch',
   DecideApproval: 'hyper-assistant:decide-approval',
   Execution: 'hyper-assistant:execution',
@@ -57,6 +61,7 @@ export interface HyperAssistantPersonSlot {
   selected: HyperAssistantPerson | null;
   candidates: HyperAssistantPerson[];
   error?: string;
+  cutShort?: boolean;
 }
 
 export interface HyperVoiceCommandPlan {
@@ -80,6 +85,7 @@ export interface HyperVoiceCommandPlan {
   requiresConfirmation: boolean;
   warnings: string[];
   signedIn: boolean;
+  voiceAliasContext?: string;
 }
 
 export interface HyperAssistantParseInput {
@@ -145,6 +151,9 @@ export interface HyperAssistantExecution {
 export interface HyperAssistantApi {
   parseCommand(input: HyperAssistantParseInput): Promise<HyperVoiceCommandPlan>;
   searchPeople(input: HyperAssistantSearchPeopleInput): Promise<HyperAssistantPerson[]>;
+  learnVoiceName(input: { context: string; slotId: string; person: Pick<HyperAssistantPerson, 'name' | 'email' | 'source'> }): Promise<void>;
+  listVoiceNames(): Promise<readonly HyperVoiceNameAlias[] | null>;
+  removeVoiceName(spokenName: string): Promise<readonly HyperVoiceNameAlias[] | null>;
   dispatch(input: HyperAssistantDispatchInput): Promise<HyperAssistantDispatchResult>;
   execution(input: { roomId: string; messageId: string; runId: string }): Promise<HyperAssistantExecution | null>;
   decideApproval(input: HyperAssistantDecideApprovalInput): Promise<{ ok: boolean; error?: string }>;

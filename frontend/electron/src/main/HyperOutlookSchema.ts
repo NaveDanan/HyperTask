@@ -28,6 +28,15 @@ const headerText = z.string().min(1).max(4096).nullish().catch(null);
 export const HyperOutlookArgs = {
   'people.search': z.strictObject({ query: z.string().trim().min(2, 'Type at least two characters.').max(128), limit: z.number().int().min(1).max(20).default(20) }),
   'people.lookup': z.strictObject({ email: z.email().max(320) }),
+  'people.searchBatch': z.strictObject({
+    queries: z.array(z.string().trim().min(2).max(128)).min(1).max(80),
+    fallbackQueries: z.array(z.string().trim().min(2).max(128)).max(12),
+    surnamePrefixes: z.array(z.strictObject({
+      surname: z.string().min(3).max(24),
+      given: z.array(z.string().min(2).max(24)).min(1).max(8),
+    })).max(16),
+    budgetMs: z.number().int().min(1).max(4000),
+  }),
   status: z.undefined(),
   'hub.mailHeaders': z.strictObject({ storeId: entry, folder: hubFolder, since: instant, activeFlags: z.boolean(),
     after: mailCursor.nullable(), limit: z.number().int().min(1).max(200) }),
@@ -102,6 +111,7 @@ const hubOccurrence = z.discriminatedUnion('private', [
 export const HyperOutlookValues = {
   'people.search': z.array(HyperPersonSchema).max(20),
   'people.lookup': HyperPersonSchema.nullable(),
+  'people.searchBatch': z.strictObject({ people: z.array(HyperPersonSchema).max(80), cutShort: z.boolean() }),
   status: z.strictObject({ available: z.boolean(), userName: z.string(), email: z.string(), reason: z.string().optional() }),
   'hub.mailHeaders': z.strictObject({ storeId: entry, exhausted: z.boolean(), complete: z.boolean(), replyCoverage: z.boolean(), excludedIds: z.array(entry), next: mailCursor.nullable(),
     headers: z.array(z.object({ visibility, entryId: entry, modified: instant, authoredAt: mailDate,
@@ -132,6 +142,7 @@ export const HyperOutlookValues = {
   'meeting.respond': z.strictObject({ delivery, response: z.enum(['accept', 'tentative', 'decline']), subject: z.string().max(4096) }),
 };
 export type HyperOutlookOp = keyof typeof HyperOutlookArgs;
+export const HyperOutlookPeopleProgress = z.strictObject({ id: z.string(), people: z.array(HyperPersonSchema).max(80) });
 export const HyperOutlookReply = z.discriminatedUnion('ok', [
   z.strictObject({ id: z.string(), ok: z.literal(true), value: z.unknown() }),
   z.strictObject({ id: z.string(), ok: z.literal(false), kind: z.enum(['format', 'state', 'unsupported', 'other', 'conflict', 'unknown']), message: z.string() }),

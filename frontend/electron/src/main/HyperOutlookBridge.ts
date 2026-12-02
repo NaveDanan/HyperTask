@@ -9,14 +9,25 @@ import { SettingsError } from './settings-error';
 import { HyperOutlookClosed } from '@shared/HyperOutlookPresence';
 import { hyperOutlookDisconnected } from './HyperOutlookConnection';
 import { HyperOutlookScript } from './HyperOutlookScript';
-import { HyperOutlookArgs, HyperOutlookReply, HyperOutlookValues, type HyperOutlookOp } from './HyperOutlookSchema';
+import { HyperOutlookArgs, HyperOutlookPeopleProgress, HyperOutlookReply, HyperOutlookValues, type HyperOutlookOp } from './HyperOutlookSchema';
+import type { HyperAssistantPerson } from '@shared/HyperAssistant';
 import { hyperOutlookColorWire, type HyperOutlookColorId } from '@shared/HyperOutlookColor';
 export const HyperOutlookUnavailable = 'Classic Outlook for Windows is required. Run HyperTask and Outlook as the same Windows user without elevation.';
 /** The request may already have reached Outlook (timeout, lost host, unreadable reply): its outcome is unknown, so a send is never treated as refused. */
 export class HyperOutlookLost extends SettingsError { constructor(message: string) { super('state', message); this.name = 'HyperOutlookLost'; } }
 // An online-meeting button opens the meeting window and waits for its add-in; mail lists scan up to 500 items.
 const HyperOutlookSlow: ReadonlySet<HyperOutlookOp> = new Set(['list', 'hub.calendar', 'hub.mailHeaders', 'create', 'mail.list', 'event.forward']);
-interface HyperOutlookPending { op: HyperOutlookOp; resolve: (value: any) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }
+interface HyperPeopleReadOptions {
+  signal: AbortSignal;
+  onPeople: (people: HyperAssistantPerson[]) => void;
+}
+interface HyperOutlookPending {
+  op: HyperOutlookOp;
+  resolve: (value: any) => void;
+  reject: (error: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+  onPeople?: HyperPeopleReadOptions['onPeople'];
+}
 // Colour ids become the Outlook category write here, so the renderer never handles Outlook colour numbers.
 function hyperOutlookWire(op: HyperOutlookOp, args: unknown): unknown {
   const wire = (fields: object) => {
@@ -27,9 +38,18 @@ function hyperOutlookWire(op: HyperOutlookOp, args: unknown): unknown {
   if (op === 'update') return { ...(args as object), patch: wire((args as { patch: object }).patch) };
   return args;
 }
-interface HyperOutlookQueued { beforeDispatch?: () => void; op: HyperOutlookOp; args: unknown; resolve: (value: any) => void; reject: (error: Error) => void }
+interface HyperOutlookQueued {
+  beforeDispatch?: () => void;
+  op: HyperOutlookOp;
+  args: unknown;
+  resolve: (value: any) => void;
+  reject: (error: Error) => void;
+  peopleRead?: HyperPeopleReadOptions;
+}
 export class HyperOutlookBridge {
   private child: ChildProcessWithoutNullStreams | null = null;
+  private directoryHost?: HyperOutlookBridge;
+  constructor(private readonly directoryOnly = false) {}
   private pending = new Map<string, HyperOutlookPending>();
   private queue: HyperOutlookQueued[] = [];
   private stopped = false;
@@ -39,6 +59,7 @@ export class HyperOutlookBridge {
   private reportAvailability(connected: boolean) { for (const listener of this.availability) listener(connected); }
   setRunning(running: boolean) {
     if (!running && this.running !== false) this.reset(HyperOutlookClosed);
+    this.directoryHost?.setRunning(running);
     this.running = running;
   }
   private reset(message: string) {
@@ -79,7 +100,13 @@ export class HyperOutlookBridge {
         const line = buffer.slice(0, newline).trim().replace(/^\uFEFF/, ''); buffer = buffer.slice(newline + 1);
         if (!line) continue;
         try {
-          const reply = HyperOutlookReply.parse(JSON.parse(line)), request = this.pending.get(reply.id);
+          const payload = JSON.parse(line);
+          if (this.directoryOnly && Array.isArray(payload?.people)) {
+            const progress = HyperOutlookPeopleProgress.parse(payload);
+            this.pending.get(progress.id)?.onPeople?.(progress.people);
+            continue;
+          }
+          const reply = HyperOutlookReply.parse(payload), request = this.pending.get(reply.id);
           if (!request) continue;
           if (!reply.ok) {
             this.pending.delete(reply.id); clearTimeout(request.timer);
@@ -109,14 +136,30 @@ export class HyperOutlookBridge {
     });
     return child;
   }
-  request<K extends HyperOutlookOp>(op: K, args: z.input<(typeof HyperOutlookArgs)[K]>, beforeDispatch?: () => void): Promise<z.output<(typeof HyperOutlookValues)[K]>> {
+  request<K extends HyperOutlookOp>(
+    op: K, args: z.input<(typeof HyperOutlookArgs)[K]>, beforeDispatch?: () => void, peopleRead?: HyperPeopleReadOptions,
+  ): Promise<z.output<(typeof HyperOutlookValues)[K]>> {
+    if (op === 'people.searchBatch' && !this.directoryOnly && !this.stopped) {
+      // A stalled directory read can be canceled without interrupting calendar or mail operations.
+      this.directoryHost ??= new HyperOutlookBridge(true);
+      const options = peopleRead && {
+        ...peopleRead,
+        onPeople: (people: HyperAssistantPerson[]) => {
+          for (const person of people) this.cachePeople('people.lookup:' + JSON.stringify({ email: person.email }).toLowerCase(), person);
+          peopleRead.onPeople(people);
+        },
+      };
+      return this.directoryHost.request(op, args, beforeDispatch, options);
+    }
     return new Promise((resolve, reject) => {
       const valid = HyperOutlookArgs[op].safeParse(args);
       if (!valid.success) { reject(new SettingsError('format', valid.error.issues[0]?.message ?? 'Invalid Outlook request.')); return; }
       if (this.stopped) { reject(new SettingsError('state', 'Outlook connection has stopped.')); return; }
       if (process.platform !== 'win32') { reject(new SettingsError('unsupported', HyperOutlookUnavailable)); return; }
       if (this.running === false && !op.startsWith('people.')) { reject(new SettingsError('state', HyperOutlookClosed)); return; }
-      const key = op.startsWith('people.') ? op + ':' + JSON.stringify(valid.data).toLowerCase() : '';
+      if (peopleRead?.signal.aborted) { reject(new SettingsError('state', 'Directory search timed out.')); return; }
+      // Batch results are cached by the resolver. A budget-expired reply must not become a cached miss.
+      const key = op.startsWith('people.') && op !== 'people.searchBatch' ? op + ':' + JSON.stringify(valid.data).toLowerCase() : '';
       const cached = this.peopleCache.get(key);
       if (cached && cached.expires > Date.now()) { this.peopleCache.delete(key); this.peopleCache.set(key, cached); resolve(cached.value as z.output<(typeof HyperOutlookValues)[K]>); return; }
       if (key) {
@@ -127,7 +170,21 @@ export class HyperOutlookBridge {
           done(value);
         };
       }
-      this.queue.push({ op, beforeDispatch, args: hyperOutlookWire(op, valid.data) ?? {}, resolve, reject });
+      const queued: HyperOutlookQueued = { op, beforeDispatch, args: hyperOutlookWire(op, valid.data) ?? {}, resolve, reject, peopleRead };
+      if (peopleRead) {
+        const { signal } = peopleRead;
+        const abort = () => {
+          const index = this.queue.indexOf(queued);
+          if (index >= 0) {
+            this.queue.splice(index, 1);
+            queued.reject(new SettingsError('state', 'Directory search timed out.'));
+          }
+        };
+        signal.addEventListener('abort', abort, { once: true });
+        queued.resolve = value => { signal.removeEventListener('abort', abort); resolve(value); };
+        queued.reject = error => { signal.removeEventListener('abort', abort); reject(error); };
+      }
+      this.queue.push(queued);
       this.pump();
     });
   }
@@ -150,7 +207,22 @@ export class HyperOutlookBridge {
       if (this.child === child) this.child = null;
       this.failPending(new HyperOutlookLost('Outlook timed out. Refresh to check whether the change completed before retrying.')); child.kill(); this.reportAvailability(false);
     }, HyperOutlookSlow.has(next.op) ? 60000 : 30000);
-    this.pending.set(id, { op: next.op, resolve: next.resolve, reject: next.reject, timer });
+    const { resolve, reject, peopleRead } = next;
+    const abort = () => {
+      this.pending.delete(id);
+      clearTimeout(timer);
+      if (this.child === child) this.child = null;
+      child.kill();
+      done(reject)(new SettingsError('state', 'Directory search timed out.'));
+      // Let expired callers return their partial results before starting a replacement PowerShell host.
+      setImmediate(() => this.pump());
+    };
+    const done = <T>(finish: (value: T) => void) => (value: T) => {
+      peopleRead?.signal.removeEventListener('abort', abort);
+      finish(value);
+    };
+    peopleRead?.signal.addEventListener('abort', abort, { once: true });
+    this.pending.set(id, { op: next.op, resolve: done(resolve), reject: done(reject), timer, onPeople: peopleRead?.onPeople });
     try { child.stdin.write(JSON.stringify({ id, op: next.op, args: next.args }) + '\n'); }
     catch { if (this.child === child) this.child = null; this.failPending(new HyperOutlookLost('Outlook connection closed. Refresh to reconnect.')); child.kill(); this.reportAvailability(false); }
   }
@@ -161,5 +233,5 @@ export class HyperOutlookBridge {
     const queued = this.queue.splice(0);
     for (const request of queued) request.reject(new SettingsError('state', `${error.message} This request was not sent to Outlook.`));
   }
-  stop() { this.peopleCache.clear(); for (const script of this.scripts) { try { unlinkSync(script); } catch {} } this.scripts.clear(); this.stopped = true; const child = this.child; this.child = null; this.failPending(new HyperOutlookLost('Outlook connection has stopped.')); child?.kill(); }
+  stop() { this.directoryHost?.stop(); this.peopleCache.clear(); for (const script of this.scripts) { try { unlinkSync(script); } catch {} } this.scripts.clear(); this.stopped = true; const child = this.child; this.child = null; this.failPending(new HyperOutlookLost('Outlook connection has stopped.')); child?.kill(); }
 }

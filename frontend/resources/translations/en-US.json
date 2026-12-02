@@ -3504,6 +3504,16 @@
       "conflictHint": "Another application may be using {hotkey}."
     }
   },
+  "hyperVoiceNameAliases": {
+    "title": "Learned names",
+    "description": "When you choose a match for a spoken Hebrew name, HyperTask remembers it for your account.",
+    "empty": "No learned names yet.",
+    "loading": "Loading learned names…",
+    "signIn": "Sign in to save learned names.",
+    "remove": "Remove",
+    "removeName": "Remove learned name {name}",
+    "error": "Could not update learned names. Try again."
+  },
   "hyperVoiceReplacements": {
     "title": "Voice replacements",
     "rules": "Spoken phrases",
@@ -3544,6 +3554,8 @@
     "emptyRules": "No rules. Add a rule to replace a spoken phrase."
   },
   "hyperVoiceAssistant": {
+    "chooseDirectoryMatch": "Choose the person you meant.",
+    "directorySearchCutShort": "Directory search was cut short. Try a more specific name or search again.",
     "status": {
       "idle": "Click sphere or press {hotkey}",
       "preparing": "Starting microphone…",

@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:HYPER_TEST_OUTLOOK_SCRIPT, [ref]$null, [ref]$errors)
 if ($errors) { throw ($errors | Out-String) }
-$required = @('Hyper-ValidEmail', 'Hyper-ClipField', 'Hyper-AddPerson', 'Hyper-QueryMatches', 'Hyper-OutlookPeople')
+$required = @('Hyper-ValidEmail', 'Hyper-ClipField', 'Hyper-AddPerson', 'Hyper-QueryMatches', 'Hyper-AnyQueryMatches', 'Hyper-OutlookPeople')
 $functions = $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $required }, $false)
 . ([scriptblock]::Create(($functions.Extent.Text -join [Environment]::NewLine)))
 

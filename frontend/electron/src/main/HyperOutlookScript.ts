@@ -4,6 +4,7 @@ $ProgressPreference = 'SilentlyContinue'
 [Console]::InputEncoding = New-Object Text.UTF8Encoding $false
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
 $outlook = $null; $ns = $null; $calendar = $null
+$HyperPeopleProgressId = ''
 function Reset-Hyper {
   $script:calendar = $null; $script:ns = $null; $script:outlook = $null
 }
@@ -525,6 +526,10 @@ function Hyper-AddPerson($list, $seen, $person, [int]$limit) {
   }
   if ($person.photo) { $out.photo = [string]$person.photo }
   [void]$list.Add($out)
+  if ($HyperPeopleProgressId) {
+    $packet = @{ id = $HyperPeopleProgressId; people = @($out) }
+    [Console]::Out.WriteLine((ConvertTo-Json -InputObject $packet -Depth 10 -Compress))
+  }
 }
 function Hyper-QueryMatches([string]$haystack, [string]$query, [bool]$lookup) {
   if (!$haystack -or !$query) { return $false }
@@ -534,6 +539,10 @@ function Hyper-QueryMatches([string]$haystack, [string]$query, [bool]$lookup) {
   if (!$tokens.Count) { return $false }
   foreach ($tok in $tokens) { if ($haystack.IndexOf($tok, [StringComparison]::OrdinalIgnoreCase) -lt 0) { return $false } }
   return $true
+}
+function Hyper-AnyQueryMatches([string]$haystack, [string[]]$queries, [bool]$lookup) {
+  foreach ($query in $queries) { if (Hyper-QueryMatches $haystack $query $lookup) { return $true } }
+  return $false
 }
 function Hyper-EntryPerson($entry) {
   if ($null -eq $entry) { return $null }
@@ -551,16 +560,21 @@ function Hyper-EntryPerson($entry) {
   finally { if ($null -ne $user -and [Runtime.InteropServices.Marshal]::IsComObject($user)) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($user) } }
   return $null
 }
-function Hyper-OutlookPeople([string]$query, [int]$limit, [bool]$lookup) {
+function Hyper-OutlookPeople([string[]]$queries, [int]$limit, [bool]$lookup, $watch, [int]$budgetMs = 5000) {
   Connect-Hyper
+  if ($null -eq $watch) { $watch = [Diagnostics.Stopwatch]::StartNew() }
   $list = New-Object Collections.ArrayList
   $seen = New-Object 'Collections.Generic.HashSet[string]'
-  $watch = [Diagnostics.Stopwatch]::StartNew()
+  $batch = [bool]$HyperPeopleProgressId
+  $contactsUntil = if ($batch) { $budgetMs } else { 2500 }
+  $resolveUntil = if ($batch) { $budgetMs } else { 3500 }
+  $galUntil = if ($batch) { $budgetMs } else { 4000 }
+  $indexedQueries = @($queries | Select-Object -First 8)
   # (a) Classic Outlook personal Contacts (olFolderContacts = 10)
   $contacts = $null; $items = $null
   try {
     $contacts = $ns.GetDefaultFolder(10); $items = $contacts.Items; $scanned = 0; $item = $items.GetFirst()
-    while ($null -ne $item -and $scanned -lt 500 -and $list.Count -lt $limit -and $watch.ElapsedMilliseconds -lt 2500) {
+    while ($null -ne $item -and $scanned -lt 500 -and $list.Count -lt $limit -and $watch.ElapsedMilliseconds -lt $contactsUntil) {
       $scanned++
       try {
         if ([int]$item.Class -eq 40) {
@@ -574,7 +588,7 @@ function Hyper-OutlookPeople([string]$query, [int]$limit, [bool]$lookup) {
             $email = $rawEmail.Trim()
             if (!(Hyper-ValidEmail $email)) { continue }
             $hay = if ($lookup) { $email } else { ($fullName + ' ' + $email + ' ' + $company) }
-            if (Hyper-QueryMatches $hay $query $lookup) {
+            if (Hyper-AnyQueryMatches $hay $queries $lookup) {
               Hyper-AddPerson $list $seen @{ name = $(if ($fullName) { $fullName } else { $email }); email = $email; title = $title; department = $dept; phone = $phone; office = $office; company = $company; source = 'outlook' } $limit
               break
             }
@@ -587,7 +601,8 @@ function Hyper-OutlookPeople([string]$query, [int]$limit, [bool]$lookup) {
   } catch {}
   finally { foreach ($com in @($items, $contacts)) { if ($null -ne $com -and [Runtime.InteropServices.Marshal]::IsComObject($com)) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($com) } } }
   # (b) Outlook GAL: fast CreateRecipient().Resolve() + bounded AddressLists lookup
-  if ($list.Count -lt $limit -and $watch.ElapsedMilliseconds -lt 3500) {
+  foreach ($query in $indexedQueries) {
+    if ($list.Count -ge $limit -or $watch.ElapsedMilliseconds -ge $resolveUntil) { break }
     $recipient = $null; $entry = $null
     try {
       $recipient = $ns.CreateRecipient($query)
@@ -602,14 +617,14 @@ function Hyper-OutlookPeople([string]$query, [int]$limit, [bool]$lookup) {
     } catch {}
     finally { foreach ($com in @($entry, $recipient)) { if ($null -ne $com -and [Runtime.InteropServices.Marshal]::IsComObject($com)) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($com) } } }
   }
-  if ($list.Count -lt $limit -and $watch.ElapsedMilliseconds -lt 4000) {
+  if ($list.Count -lt $limit -and $watch.ElapsedMilliseconds -lt $galUntil) {
     $partials = New-Object Collections.ArrayList
     $partialSeen = New-Object 'Collections.Generic.HashSet[string]'
     try {
       $lists = $ns.AddressLists
       # Indexed matches from large lists are cheap to try first. Partial matches cannot stop the scan for exact ones.
       foreach ($indexed in @($true, $false)) {
-        for ($li = 1; $li -le $lists.Count -and $list.Count -lt $limit -and $watch.ElapsedMilliseconds -lt 4000; $li++) {
+        for ($li = 1; $li -le $lists.Count -and $list.Count -lt $limit -and $watch.ElapsedMilliseconds -lt $galUntil; $li++) {
           $al = $null; $entries = $null
           try {
             $al = $lists.Item($li); $entries = $al.AddressEntries; $count = [int]$entries.Count
@@ -617,27 +632,27 @@ function Hyper-OutlookPeople([string]$query, [int]$limit, [bool]$lookup) {
             $large = $count -gt 400
             if (($indexed -and !$large) -or (!$indexed -and $large -and $lookup)) { continue }
             $first = if ($indexed) { 0 } else { 1 }
-            $last = if ($indexed) { 0 } else { [Math]::Min($count, 2000) }
-            for ($ei = $first; $ei -le $last -and $list.Count -lt $limit -and $watch.ElapsedMilliseconds -lt 4000; $ei++) {
+            $last = if ($indexed) { $indexedQueries.Count - 1 } else { [Math]::Min($count, 2000) }
+            for ($ei = $first; $ei -le $last -and $list.Count -lt $limit -and $watch.ElapsedMilliseconds -lt $galUntil; $ei++) {
               $ae = $null
               try {
-                $ae = if ($indexed) { $entries.Item($query) } else { $entries.Item($ei) }
+                $ae = if ($indexed) { $entries.Item($indexedQueries[$ei]) } else { $entries.Item($ei) }
                 if (!$ae) { continue }
                 $exact = $false
                 if (!$indexed) {
                   $name = [string]$ae.Name
                   $address = if (!$large) { [string]$ae.Address } else { '' }
-                  $exact = (Hyper-QueryMatches $name $query $true) -or (Hyper-QueryMatches $address $query $true)
-                  if (!$exact -and ($lookup -or $partials.Count -ge $limit -or !(Hyper-QueryMatches ($name + ' ' + $address) $query $false))) { continue }
+                  $exact = (Hyper-AnyQueryMatches $name $queries $true) -or (Hyper-AnyQueryMatches $address $queries $true)
+                  if (!$exact -and ($lookup -or $partials.Count -ge $limit -or !(Hyper-AnyQueryMatches ($name + ' ' + $address) $queries $false))) { continue }
                 }
                 $p = Hyper-EntryPerson $ae
                 if ($null -eq $p) { continue }
-                if (Hyper-QueryMatches ([string]$p.email) $query $true) {
+                if (Hyper-AnyQueryMatches ([string]$p.email) $queries $true) {
                   Hyper-AddPerson $list $seen $p $limit
                 } elseif (!$lookup) {
-                  if ($exact -or (Hyper-QueryMatches ([string]$p.name) $query $true)) {
+                  if ($exact -or (Hyper-AnyQueryMatches ([string]$p.name) $queries $true)) {
                     Hyper-AddPerson $list $seen $p $limit
-                  } elseif (!$indexed -or (Hyper-QueryMatches ([string]$p.name + ' ' + [string]$p.email) $query $false)) {
+                  } elseif (!$indexed -or (Hyper-AnyQueryMatches ([string]$p.name + ' ' + [string]$p.email) $queries $false)) {
                     Hyper-AddPerson $partials $partialSeen $p $limit
                   }
                 }
@@ -652,14 +667,14 @@ function Hyper-OutlookPeople([string]$query, [int]$limit, [bool]$lookup) {
     foreach ($partial in $partials) { Hyper-AddPerson $list $seen $partial $limit }
   }
   # (c) Recent Inbox/Sent correspondent headers (bounded, never reads Body or changes UnRead)
-  if ($list.Count -lt $limit -and $watch.ElapsedMilliseconds -lt 5000) {
+  if ($list.Count -lt $limit -and $watch.ElapsedMilliseconds -lt $budgetMs) {
     foreach ($folderId in @(6, 5)) {
-      if ($list.Count -ge $limit -or $watch.ElapsedMilliseconds -ge 5000) { break }
+      if ($list.Count -ge $limit -or $watch.ElapsedMilliseconds -ge $budgetMs) { break }
       $folder = $null; $items = $null
       try {
         $folder = $ns.GetDefaultFolder($folderId); $items = $folder.Items
         $items.Sort('[ReceivedTime]', $true); $scanned = 0; $item = $items.GetFirst()
-        while ($null -ne $item -and $scanned -lt 120 -and $list.Count -lt $limit -and $watch.ElapsedMilliseconds -lt 5000) {
+        while ($null -ne $item -and $scanned -lt 120 -and $list.Count -lt $limit -and $watch.ElapsedMilliseconds -lt $budgetMs) {
           $scanned++
           try {
             if ([int]$item.Class -in $HyperMailClasses) {
@@ -673,7 +688,7 @@ function Hyper-OutlookPeople([string]$query, [int]$limit, [bool]$lookup) {
                 $cName = [string]$c.name; $cEmail = [string]$c.email
                 if (!(Hyper-ValidEmail $cEmail)) { continue }
                 $hay = if ($lookup) { $cEmail } else { ($cName + ' ' + $cEmail) }
-                if (Hyper-QueryMatches $hay $query $lookup) {
+                if (Hyper-AnyQueryMatches $hay $queries $lookup) {
                   Hyper-AddPerson $list $seen @{ name = $cName; email = $cEmail; title = ''; department = ''; phone = ''; office = ''; company = ''; source = 'outlook' } $limit
                 }
               }
@@ -688,30 +703,76 @@ function Hyper-OutlookPeople([string]$query, [int]$limit, [bool]$lookup) {
   }
   return @($list)
 }
-function Hyper-People([string]$query, [int]$limit, [bool]$lookup) {
+function Hyper-DirectoryPeople([string]$filter, [int]$limit, [int]$timeoutMs) {
   $searcher = $null; $results = $null; $root = $null
   $adList = New-Object Collections.ArrayList
   $adSeen = New-Object 'Collections.Generic.HashSet[string]'
-  $adFailed = $false
   try {
     Add-Type -AssemblyName System.DirectoryServices
     $root = New-Object DirectoryServices.DirectoryEntry
     $searcher = New-Object DirectoryServices.DirectorySearcher($root)
-    $escaped = Hyper-LdapEscape $query
-    $match = if ($lookup) { '(mail=' + $escaped + ')' } else { '(anr=' + $escaped + ')' }
-    $searcher.Filter = '(&(objectCategory=person)(objectClass=user)(!(userAccountControl:1.2.840.113556.1.4.803:=2))(mail=*)' + $match + ')'
-    $searcher.SizeLimit = $limit; $searcher.ServerTimeLimit = [timespan]::FromSeconds(5); $searcher.ClientTimeout = [timespan]::FromSeconds(7)
+    $searcher.Filter = '(&(objectCategory=person)(objectClass=user)(!(userAccountControl:1.2.840.113556.1.4.803:=2))(mail=*)' + $filter + ')'
+    $searcher.SizeLimit = $limit
+    $searcher.ServerTimeLimit = [timespan]::FromSeconds([Math]::Max(1, [Math]::Floor($timeoutMs / 1000)))
+    $searcher.ClientTimeout = [timespan]::FromSeconds([Math]::Max(1, [Math]::Ceiling($timeoutMs / 1000)))
     foreach ($field in @('displayName','mail','title','department','telephoneNumber','physicalDeliveryOfficeName','company','thumbnailPhoto')) { [void]$searcher.PropertiesToLoad.Add($field) }
     $results = $searcher.FindAll()
     foreach ($result in $results) { Hyper-AddPerson $adList $adSeen (Hyper-AdPerson $result) $limit }
-  } catch { $adFailed = $true }
-  finally { if ($results) { $results.Dispose() }; if ($searcher) { $searcher.Dispose() }; if ($root) { $root.Dispose() } }
-  if ($adList.Count -gt 0) { return @($adList) }
-  try { return @(Hyper-OutlookPeople $query $limit $lookup) }
+  } finally { if ($null -ne $results) { $results.Dispose() }; if ($searcher) { $searcher.Dispose() }; if ($root) { $root.Dispose() } }
+  return @($adList)
+}
+function Hyper-People([string]$query, [int]$limit, [bool]$lookup) {
+  $escaped = Hyper-LdapEscape $query
+  $match = if ($lookup) { '(mail=' + $escaped + ')' } else { '(anr=' + $escaped + ')' }
+  $adFailed = $false
+  try { $adList = @(Hyper-DirectoryPeople $match $limit 7000) } catch { $adFailed = $true; $adList = @() }
+  if ($adList.Count -gt 0) { return $adList }
+  try { return @(Hyper-OutlookPeople @($query) $limit $lookup $null) }
   catch {
     if ($adFailed) { throw 'Employee directory is unavailable. Connect to the company network or VPN and try again.' }
     return @()
   }
+}
+
+function Hyper-LdapAnr([string[]]$queries) {
+  foreach ($query in $queries) { '(anr=' + (Hyper-LdapEscape $query) + ')' }
+}
+function Hyper-PeopleBatch($a, [string]$id) {
+  $watch = [Diagnostics.Stopwatch]::StartNew()
+  $budgetMs = [int]$a.budgetMs
+  $limit = 80
+  $adFailed = $false
+  $direct = @(Hyper-LdapAnr @($a.queries))
+  foreach ($prefix in $a.surnamePrefixes) {
+    $given = @($prefix.given | ForEach-Object { '(givenName=' + (Hyper-LdapEscape $_) + '*)' })
+    $direct += '(&(sn=' + (Hyper-LdapEscape $prefix.surname) + '*)(|' + ($given -join '') + '))'
+  }
+  $script:HyperPeopleProgressId = $id
+  try {
+    try {
+      $ad = @(Hyper-DirectoryPeople ('(|' + ($direct -join '') + ')') $limit ([Math]::Min(1500, $budgetMs)))
+    } catch { $adFailed = $true; $ad = @() }
+    if ($ad.Count -gt 0) { return @{ people = $ad; cutShort = ($watch.ElapsedMilliseconds -ge $budgetMs) } }
+
+    $fallback = @()
+    if (!$adFailed -and $a.fallbackQueries.Count -gt 0 -and $watch.ElapsedMilliseconds -lt $budgetMs) {
+      try {
+        $tokens = @(Hyper-LdapAnr @($a.fallbackQueries))
+        $fallback = @(Hyper-DirectoryPeople ('(|' + ($tokens -join '') + ')') $limit ([Math]::Min(1500, $budgetMs)))
+      } catch {}
+    }
+    $outlook = @()
+    if ($watch.ElapsedMilliseconds -lt $budgetMs) {
+      try {
+        $outlook = @(Hyper-OutlookPeople (@($a.queries) + @($a.fallbackQueries)) $limit $false $watch $budgetMs)
+      } catch {
+        if ($adFailed) { throw 'Employee directory is unavailable. Connect to the company network or VPN and try again.' }
+      }
+    }
+    # Progress includes both pools. Keep the final reply bounded even if both sources found many people.
+    $people = @(@($outlook) + @($fallback) | Select-Object -First $limit)
+    return @{ people = $people; cutShort = ($watch.ElapsedMilliseconds -ge $budgetMs) }
+  } finally { $script:HyperPeopleProgressId = '' }
 }
 
 while ($null -ne ($line = [Console]::In.ReadLine())) {
@@ -722,6 +783,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     if ($request.op -like 'hub.*' -or $request.op -eq 'mail.open') { Reset-Hyper }
     if ($request.op -notlike 'people.*') { Connect-Hyper }
     switch ($request.op) {
+      'people.searchBatch' { $value = Hyper-PeopleBatch $a ([string]$request.id) }
       'people.search' { $value = @(Hyper-People $a.query ([Math]::Min(20, [int]$a.limit)) $false) }
       'people.lookup' { $found = @(Hyper-People $a.email 1 $true); $value = if ($found.Count) { $found[0] } else { $null } }
       'status' {
