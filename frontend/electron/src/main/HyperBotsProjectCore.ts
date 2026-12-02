@@ -1,4 +1,5 @@
 import { create, fromBinary, toBinary, type DescMessage, type MessageInitShape, type MessageShape } from '@bufbuild/protobuf';
+import { ErrorCode } from '@shared/protobuf/hyper-error/code_pb';
 import { HyperErrorSchema } from '@shared/protobuf/hyper-error/errors_pb';
 import { WorkspaceLatestPBSchema } from '@shared/protobuf/hyper-folder/workspace_pb';
 import { hyperBotsReadIdentity } from './HyperBotsHub';
@@ -8,14 +9,37 @@ import type { CoreReply } from './core/process';
 
 export type HyperBotsProjectRequest = (event: string, payload: Uint8Array) => Promise<CoreReply>;
 
+// Only explicit client or authorization errors establish that a mutation was refused.
+const refusals: Partial<Record<ErrorCode, string>> = {
+  [ErrorCode.UserUnauthorized]: 'HyperCloud did not authorize this request. Sign in again.',
+  [ErrorCode.NotEnoughPermissions]: 'Your HyperTask account does not have permission for this action.',
+  [ErrorCode.RecordNotFound]: 'HyperTask could not find the requested item.',
+  [ErrorCode.RecordAlreadyExists]: 'The requested item already exists in HyperTask.',
+  [ErrorCode.InvalidParams]: 'HyperTask rejected the supplied parameters.',
+  [ErrorCode.InvalidRequest]: 'HyperTask rejected the request.',
+  [ErrorCode.ViewNameTooLong]: 'The view name is too long.',
+  [ErrorCode.ViewNameInvalid]: 'The view name is invalid.',
+  [ErrorCode.ViewIdIsInvalid]: 'The view ID is invalid.',
+  [ErrorCode.ViewDataInvalid]: 'The view data is invalid.',
+  [ErrorCode.EmailIsEmpty]: 'An email address is required.',
+  [ErrorCode.EmailFormatInvalid]: 'HyperCloud rejected the email address format.',
+  [ErrorCode.InvalidGuest]: 'HyperCloud rejected the recipient’s guest access.',
+  [ErrorCode.WorkspaceMemberLimitExceeded]: 'The HyperCloud workspace reached its member limit.',
+  [ErrorCode.FreePlanGuestLimitExceeded]: 'The HyperCloud workspace reached its guest limit.',
+  [ErrorCode.PaidPlanGuestLimitExceeded]: 'The HyperCloud workspace reached its guest limit.',
+};
+
 /** Uses the same events and protobufs as the database views, with the bot's account and workspace pinned. */
 export class HyperBotsProjectCore {
   constructor(private readonly request: HyperBotsProjectRequest, private readonly userKey: string, private readonly signal: AbortSignal) {}
 
   async scope(expected?: string): Promise<string> {
-    this.signal.throwIfAborted();
-    const identity = await hyperBotsReadIdentity(this.request);
-    if (identity?.key !== this.userKey) throw new HyperBotsToolError('refused', 'The HyperTask account changed. Start another request in the current account.');
+    this.checkActive();
+    const identity = await hyperBotsReadIdentity(this.request).catch(() => {
+      throw new HyperBotsToolError('refused', 'HyperTask could not check the signed-in account.');
+    });
+    if (!identity) throw new HyperBotsToolError('refused', 'HyperTask could not verify an active account. Sign in again.');
+    if (identity.key !== this.userKey) throw new HyperBotsToolError('refused', 'The HyperTask account changed. Start another request in the current account.');
     const { workspaceId } = await this.read('GetCurrentWorkspaceSetting', WorkspaceLatestPBSchema);
     if (!workspaceId || (expected !== undefined && expected !== workspaceId)) throw new HyperBotsToolError('refused', 'The HyperTask workspace changed. Start another request in the current workspace.');
     return workspaceId;
@@ -42,17 +66,36 @@ export class HyperBotsProjectCore {
     await this.call(event, toBinary(input, create(input, payload)), true);
   }
 
+  private checkActive(): void {
+    if (this.signal.aborted) throw new HyperBotsToolError('refused', 'The HyperTask request was cancelled before this step.');
+  }
+
   private async call(event: string, payload = new Uint8Array(), write = false): Promise<Uint8Array> {
-    this.signal.throwIfAborted();
+    this.checkActive();
     let reply: CoreReply;
     try { reply = await this.request(event, payload); }
     catch { throw new HyperBotsToolError(write ? 'transport' : 'refused', `HyperTask could not return a result for ${event}.`); }
     if (reply.status === Status.Ok) return reply.payload;
+    let code: ErrorCode | undefined;
     if (reply.status === Status.Err) {
-      let detail: string | undefined;
-      try { detail = fromBinary(HyperErrorSchema, reply.payload).msg; } catch { /* Some core dispatch errors contain plain text. */ }
-      throw new HyperBotsToolError('refused', detail || `HyperTask refused ${event}.`);
+      try { code = fromBinary(HyperErrorSchema, reply.payload).code; } catch { /* Dispatch failures can contain plain text. */ }
     }
-    throw new HyperBotsToolError(write ? 'transport' : 'refused', `HyperTask could not complete ${event}.`);
+    const refusal = code === undefined ? undefined : refusals[code];
+    if (refusal) throw new HyperBotsToolError('refused', refusal);
+    const kind = write ? 'transport' : 'refused';
+    // Cloud response text can contain request data. Only return messages defined here.
+    switch (code) {
+      case ErrorCode.NetworkError:
+      case ErrorCode.ConnectRefused:
+      case ErrorCode.ConnectClose:
+      case ErrorCode.ConnectCancel:
+        throw new HyperBotsToolError(kind, `HyperTask lost its connection while running ${event}.`);
+      case ErrorCode.ConnectTimeout:
+      case ErrorCode.RequestTimeout:
+      case ErrorCode.ResponseTimeout:
+        throw new HyperBotsToolError(kind, `HyperTask timed out waiting for ${event}.`);
+      default:
+        throw new HyperBotsToolError(kind, write ? `HyperTask could not confirm the result of ${event}.` : `HyperTask could not complete ${event}.`);
+    }
   }
 }

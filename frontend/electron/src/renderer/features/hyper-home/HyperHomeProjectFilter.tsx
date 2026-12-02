@@ -94,7 +94,8 @@ export function HyperHomeProjectFilter({
         </label>
 
         {namedProjects.length > 0 || unassignedProject ? (
-          <div className="flex max-h-60 flex-col gap-0.5 overflow-y-auto border-t border-border pt-2">
+          // Scroll only a long list: sub-pixel row heights otherwise show a scrollbar for two rows.
+          <div className={cn('flex max-h-60 flex-col gap-0.5 border-t border-border pt-2', namedProjects.length > 6 && 'overflow-y-auto')}>
             {namedProjects.map(project => (
               <label
                 key={project.key}
@@ -112,7 +113,7 @@ export function HyperHomeProjectFilter({
                     project.color !== undefined ? hyperBoardOptionColor(project.color).dot : 'bg-muted-foreground/50',
                   )}
                 />
-                <bdi dir="auto" className="min-w-0 flex-1 truncate">
+                <bdi dir="auto" className="min-w-0 flex-1 truncate text-left">
                   {project.name}
                 </bdi>
                 <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{project.count}</span>
@@ -134,9 +135,10 @@ export function HyperHomeProjectFilter({
               </label>
             ) : null}
           </div>
-        ) : (
+        ) : null}
+        {namedProjects.length === 0 && (
           <p className="border-t border-border pt-2 text-xs text-muted-foreground">
-            No projects yet. Tasks synced from Task Hub appear with their project.
+            No projects yet. Project tasks and events will appear here automatically.
           </p>
         )}
       </div>

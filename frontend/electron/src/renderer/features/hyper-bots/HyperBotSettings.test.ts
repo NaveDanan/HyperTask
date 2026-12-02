@@ -40,7 +40,8 @@ it('requires at least two distinct existing bots when creating groups and makes 
 it('renames the direct room with its bot and derives descriptions from configured tools', () => {
   const input = settings(), bot = { ...input.bots[0]!, name: 'Reader' };
   expect(hyperBotUpdate(input, bot).rooms.find(room => room.id === 'dm-scout')?.name).toBe('Reader');
-  expect(hyperBotDescription(bot)).toBe('Reads your Outlook calendar and mail · Searches your employee directory · Manages Outlook meetings · Drafts and sends Outlook mail · Works with HyperTask Kanban and Gantt');
+  expect(hyperBotDescription(bot)).toBe('Reads your Outlook calendar and mail · Searches your employee directory · Manages Outlook meetings · Drafts and sends Outlook mail · Works with HyperTask Kanban, Gantt and calendars');
+  expect(hyperBotDescription({ ...bot, tools: ['hypertask_search_tasks', 'hypertask_move_task'] })).toBe('Works with HyperTask Kanban and Gantt');
   expect(hyperBotDescription({ ...bot, tools: ['outlook_list_events', 'outlook_list_messages'] })).toBe('Reads your Outlook calendar and mail');
   expect(hyperBotDescription({ ...bot, tools: [] })).toBe('Enable a connection in Bot settings to add tools.');
 });

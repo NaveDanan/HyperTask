@@ -4,9 +4,9 @@ import { HYPER_BOTS_PERMISSION_LEVELS, type HyperBotsPermissionLevel, type Hyper
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
 const levels = {
-  supervised: { label: 'Supervised', icon: LockKeyhole, detail: 'Ask once per turn before using tools.' },
-  elevated: { label: 'Elevated', icon: ShieldCheck, detail: 'Read Outlook email and events automatically. Ask once for other actions.' },
-  full: { label: 'Full access', icon: ShieldOff, detail: 'Run enabled tools without asking, including deleting email and canceling meetings.' },
+  supervised: { label: 'Supervised', icon: LockKeyhole, detail: 'Ask before using tools.' },
+  elevated: { label: 'Elevated', icon: ShieldCheck, detail: 'Read Outlook email and events automatically. Ask before other actions.' },
+  full: { label: 'Full access', icon: ShieldOff, detail: 'Run enabled tools automatically, including deleting email and canceling meetings. Some project tools require separate approval.' },
 };
 
 export function HyperBotPermissions({ compact = false, disabled = false, botId, selection }: {

@@ -33,6 +33,7 @@ vi.hoisted(() => {
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ViewBackendService } from '@/features/view/view-service';
 import { tabsActions } from '@/features/tabs/tabs-store';
+import { ViewTitle } from '@/features/view-header/ViewTitleBar';
 import { HyperSidebarRail } from './HyperSidebarRail';
 import { SidebarBody } from './Sidebar';
 import { SidebarFolder } from './folder/SidebarFolder';
@@ -186,6 +187,14 @@ describe('SidebarBody navigation, Nod removal, and Projects filtering', () => {
 
     expect(html).not.toContain('Nod assistant');
     expect(html).not.toContain('New page');
+  });
+
+  it('isolates a mixed-direction project name in the sidebar and breadcrumb', () => {
+    const name = 'ביקורת שיתוף 7360aa0f';
+    const project = makeView('mixed-direction-project', name);
+    expect(renderHtml(<ViewTitle view={project} editable={false} onUpdated={() => {}} />)).toContain('<bdi>' + name + '</bdi>');
+    useSectionsStore.setState({ section: { publicViews: [project], privateViews: [] } });
+    expect(renderHtml(<SidebarFolder />)).toContain('<bdi>' + name + '</bdi>');
   });
 
   it('filters visible Projects in SidebarFolder and shows a clearable empty state when nothing matches', () => {

@@ -22,6 +22,7 @@ export interface HyperCalendarToolbarProps {
   noDate: ReactNode;
   settings: ReactNode;
   outlook?: ReactNode;
+  projects?: ReactNode;
   onCreate: () => void;
   disabled: boolean;
   embeddedHeader?: HyperEmbeddedHeader;
@@ -33,6 +34,7 @@ export function HyperCalendarToolbar({
   noDate,
   settings,
   outlook,
+  projects,
   onCreate,
   disabled,
   embeddedHeader,
@@ -76,6 +78,7 @@ export function HyperCalendarToolbar({
               tooltip="Search events"
             />
           ) : null}
+          {projects}
           {outlook}
           <HyperCalendarViewControl />
           {renderedNoDate}

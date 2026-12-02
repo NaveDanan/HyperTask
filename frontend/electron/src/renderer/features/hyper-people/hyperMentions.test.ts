@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hyperMentionDeletion, hyperMentionPeople, hyperMentionQuery, hyperMentionText, hyperParseMentions, hyperSerializeMention } from './hyperMentions';
+import { hyperMentionDeletion, hyperMentionPeople, hyperMentionQuery, hyperMentionText, hyperParseMentions, hyperSerializeMention, hyperTextDirection } from './hyperMentions';
 import { hyperIsPeopleField, HyperPeopleFieldIcon } from './HyperPeopleProperty';
 import { FieldType } from '@shared/protobuf/hyper-database2/field_entities_pb';
 describe('Hyper mention storage', () => {
@@ -29,4 +29,11 @@ describe('Hyper mention storage', () => {
     expect(hyperIsPeopleField({fieldType:FieldType.Number,icon:HyperPeopleFieldIcon})).toBe(false);
     expect(hyperIsPeopleField({fieldType:FieldType.RichText,icon:'hyper:people:v2'})).toBe(false);
   });
+});
+
+it('takes a truncating title direction from its first strong letter', () => {
+  expect(hyperTextDirection('פגישת סטטוס השקה')).toBe('rtl');
+  expect(hyperTextDirection('2.0 בדיקות QA')).toBe('rtl');
+  expect(hyperTextDirection('QA בדיקות')).toBe('ltr');
+  expect(hyperTextDirection('12:30 —')).toBe('ltr');
 });

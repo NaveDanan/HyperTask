@@ -1,3 +1,5 @@
+import { hyperUnlockedViewLineage } from '@shared/HyperGeneralAggregation';
+import { hyperProjectForView } from '@shared/HyperGeneralProject';
 import { OpenDocumentPayloadPBSchema, DocumentTextPBSchema } from '@shared/protobuf/hyper-document/entities_pb';
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import type { HyperHubReadScope } from '@shared/HyperTaskHub';
@@ -41,7 +43,7 @@ export async function hyperHubReadView(request: HyperBotsProjectRequest, databas
   }
   if (reply.status !== Status.Ok) throw new Error('HyperTask could not verify the selected view.');
   const view = fromBinary(ViewPBSchema, reply.payload);
-  if (view.id !== viewId || (calendar ? view.layout !== ViewLayoutPB.Calendar : !hyperTaskViewKind(view))) throw new HyperHubAccessLost();
+  if (!hyperUnlockedViewLineage(view, items) || view.id !== viewId || (calendar ? view.layout !== ViewLayoutPB.Calendar : !hyperTaskViewKind(view))) throw new HyperHubAccessLost();
   const db = await core.read('GetDatabase', DatabasePBSchema, DatabaseViewIdPBSchema, { value: viewId });
   if (db.id !== databaseId) throw new HyperHubAccessLost();
   return { core, db, view };
@@ -73,6 +75,8 @@ export class HyperHubProjectSource implements HyperHubQuery {
 
   async read(scope: HyperHubReadScope, signal: AbortSignal): Promise<HyperHubBatch> {
     const { core, view, db } = await hyperHubReadView(this.request, this.databaseId, this.viewId, false, scope, signal);
+    const allViews = await core.read('GetAllViews', RepeatedViewPBSchema);
+    const project = hyperProjectForView(view, allViews.items);
     const { items } = await core.read('GetFields', RepeatedFieldPBSchema, GetFieldPayloadPBSchema, { viewId: this.viewId });
     const field = (name: string) => items.find(f => f.fieldType === FieldType.RichText && f.name.toLowerCase() === name)?.id;
     const originField = field('hypertask hub origin');
@@ -86,8 +90,10 @@ export class HyperHubProjectSource implements HyperHubQuery {
     const expected = new Set(db.rows.map(r => r.id));
     let offset: number | null = 0;
     do {
-      const page = await tasks.search({ viewId: this.viewId, offset, limit: 30 }, signal);
+      const page = await tasks.search({ viewId: this.viewId, offset, limit: 30 }, signal, undefined, false);
       for (const row of page.tasks) {
+        // A blank row (such as a new board's starter cards) is not a task yet; it joins Home once titled.
+        if (!row.title.trim()) { expected.delete(row.rowId); continue; }
         const [jiraKey, link] = keyField && linkField ? await Promise.all([text(row.rowId, keyField), text(row.rowId, linkField)]) : ['', ''];
         const schedule = await gantt?.sourceSchedule(row.rowId, this.zone);
         const origin = originField && await text(row.rowId, originField);
@@ -97,7 +103,7 @@ export class HyperHubProjectSource implements HyperHubQuery {
         const civil = (date?: string | null) => date ? { kind: 'civil-date' as const, date, zone: this.zone } : undefined;
         const mappedState = hyperKanbanStatusToHubState(row.status) ?? 'ready';
         records.push({ id: hyperHubHash(scope.workspaceId, this.databaseId, row.rowId), key, scope, openTarget: { ...key, viewId: this.viewId },
-          label: view.name || 'HyperTask', title: row.title, rawStatus: row.status ?? undefined,
+          label: project?.name || '', title: row.title, rawStatus: row.status ?? undefined,
           completion: mappedState === 'done' ? 'complete' : 'open',
           initialState: mappedState, observedAt, revision: hyperHubHash(row.title, row.status, row.startDate, row.endDate, jiraAlias, row.assignees, row.description),
           role: originKey || jiraAlias ? 'mirror' : 'origin', originKey, jiraAlias, mirrorFingerprint: jiraKey && link ? hyperHubHash(jiraKey.trim(), link) : undefined,

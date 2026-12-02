@@ -1,5 +1,7 @@
+import { HYPER_HUB_ORIGIN_FIELD_NAME, HYPER_HUB_SOURCE_LINK_FIELD_NAME } from '@shared/HyperHubSyncFields';
+import { ensureHyperGeneralProjectCore } from '../HyperGeneralProjectCore';
 import { AFRolePB, AuthTypePB, WorkspaceTypePB, UserWorkspaceIdPBSchema } from '@shared/protobuf/hyper-user/workspace_pb';
-import { UserProfilePBSchema, UserWorkspacePBSchema } from '@shared/protobuf/hyper-user/user_profile_pb';
+import { UserProfilePBSchema, UserWorkspacePBSchema, type UserProfilePB } from '@shared/protobuf/hyper-user/user_profile_pb';
 import { AFAccessLevelPB, SharedViewSectionPB, GetSharedViewSectionResponsePBSchema,
   RepeatedSharedUserPBSchema, GetSharedUsersPayloadPBSchema, type ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { hyperIsGeneralKanban } from '@shared/HyperTaskView';
@@ -10,12 +12,12 @@ import { CellIdPBSchema, CellPBSchema } from '@shared/protobuf/hyper-database2/c
 import { CreateRowPayloadPBSchema, RowMetaPBSchema } from '@shared/protobuf/hyper-database2/row_entities_pb';
 import { OrderObjectPositionTypePB } from '@shared/protobuf/hyper-database2/position_entities_pb';
 import { HyperBotsProjectCore, type HyperBotsProjectRequest } from '../HyperBotsProjectCore';
+import { hyperIsSharedWorkspace } from '../HyperSharedWorkspace';
 
 const queues = new Map<string, Promise<unknown>>();
 export class HyperHubMirror {
   constructor(private readonly request: HyperBotsProjectRequest, private readonly account: string, private readonly workspace: string) {}
-  private async writable(core: HyperBotsProjectCore, view?: ViewPB) {
-    const user = await core.read('GetUserProfile', UserProfilePBSchema);
+  private async writable(core: HyperBotsProjectCore, user: UserProfilePB, view?: ViewPB) {
     if (user.userAuthType === AuthTypePB.Local || user.workspaceType === WorkspaceTypePB.LocalW) return;
     if (view?.oneOfCreatedBy.value === user.id) return;
     const workspace = await core.read('GetUserWorkspace', UserWorkspacePBSchema, UserWorkspaceIdPBSchema, { workspaceId: this.workspace });
@@ -29,19 +31,22 @@ export class HyperHubMirror {
     }
     throw new Error('Board write access denied.');
   }
-  private async board(signal: AbortSignal, create: boolean) {
+  private async board(signal: AbortSignal, create: boolean, nativeProject = false) {
     const core = new HyperBotsProjectCore(this.request, this.account, signal);
     if (await core.pin() !== this.workspace) throw new Error('Workspace changed.');
+    const user = await core.read('GetUserProfile', UserProfilePBSchema);
+    const sharedWorkspace = hyperIsSharedWorkspace(user);
+    if (sharedWorkspace && nativeProject) throw new Error('Project tasks can only be mirrored in a local workspace.');
     const boards = await core.read('GetAllViews', RepeatedViewPBSchema);
     const board = boards.items.find(v => v.layout === ViewLayoutPB.Board && hyperIsGeneralKanban(v));
-    if (!board) await this.writable(core);
+    if (!board) await this.writable(core, user);
     const view = board ? await core.read('GetView', ViewPBSchema, ViewIdPBSchema, { value: board.id }) :
-      create ? await core.write('CreateView', ViewPBSchema, CreateViewPayloadPBSchema, { parentViewId: this.workspace, layout: ViewLayoutPB.Board,
+      create ? await core.write('CreateView', ViewPBSchema, CreateViewPayloadPBSchema, { parentViewId: (await ensureHyperGeneralProjectCore(core, this.workspace)).id, layout: ViewLayoutPB.Board,
         name: 'Hyper-Kanban', oneOfExtra: { case: 'extra', value: JSON.stringify({ hyper_general_kanban: true }) } }) : undefined;
     if (view && (!hyperIsGeneralKanban(view) || view.oneOfIsLocked.value)) throw new Error('Board is unavailable.');
-    if (view) await this.writable(core, view);
+    if (view) await this.writable(core, user, view);
     await core.pin();
-    return { core, view, views: boards.items };
+    return { core, view, views: boards.items, sharedWorkspace };
   }
   enqueue<T>(run: () => Promise<T>): Promise<T> {
     const key = JSON.stringify([this.account, this.workspace]);
@@ -50,22 +55,25 @@ export class HyperHubMirror {
     return work.finally(() => { if (queues.get(key) === work) queues.delete(key); });
   }
   withBoard<T>(signal: AbortSignal, create: boolean, run: (ctx: {
-    core: HyperBotsProjectCore; view: ViewPB | undefined; views: ViewPB[];
+    core: HyperBotsProjectCore; view: ViewPB | undefined; views: ViewPB[]; sharedWorkspace: boolean;
     verifyWritable: (view: ViewPB) => Promise<void>;
   }) => Promise<T>): Promise<T> {
     return this.enqueue(async () => {
-      const { core, view, views } = await this.board(signal, create);
-      return run({ core, view, views, verifyWritable: current => this.writable(core, current) });
+      const { core, view, views, sharedWorkspace } = await this.board(signal, create);
+      return run({ core, view, views, sharedWorkspace, verifyWritable: async current => {
+        const user = await core.read('GetUserProfile', UserProfilePBSchema);
+        await this.writable(core, user, current);
+      } });
     });
   }
-  async destination(signal: AbortSignal) {
-    const { view } = await this.board(signal, false);
+  async destination(signal: AbortSignal, nativeProject = false) {
+    const { view } = await this.board(signal, false, nativeProject);
     return { boardId: view?.id, destination: view?.name || 'Hyper-Kanban', audience: this.workspace };
   }
-  apply(input: { boardId?: string; destination: string; title: string; link: string; originKey: string }, signal: AbortSignal, check: () => Promise<void>) {
+  apply(input: { boardId?: string; destination: string; title: string; link: string; originKey: string; nativeProject?: boolean }, signal: AbortSignal, check: () => Promise<void>) {
     return this.enqueue(async () => {
       await check();
-      const { core, view } = await this.board(signal, true);
+      const { core, view } = await this.board(signal, true, input.nativeProject || input.link.startsWith('hypertask:'));
       if (!view || input.boardId && input.boardId !== view.id || (view.name || 'Hyper-Kanban') !== input.destination) throw new Error('Board changed.');
       const viewId = view.id;
       const db = await core.read('GetDatabase', DatabasePBSchema, DatabaseViewIdPBSchema, { value: viewId });
@@ -78,17 +86,18 @@ export class HyperHubMirror {
         return fields[0] ?? core.write('CreateField', FieldPBSchema, CreateFieldPayloadPBSchema, {
           viewId, fieldType: FieldType.RichText, oneOfFieldName: { case: 'fieldName', value: name } });
       };
-      const origin = await ensure('HyperTask Hub origin');
+      const origin = await ensure(HYPER_HUB_ORIGIN_FIELD_NAME);
       const target = (rowId: string) => ({ kind: 'hypertask' as const, rowId, viewId, databaseId: db.id, workspaceId: this.workspace });
       for (const row of db.rows) {
         const cell = await core.read('GetCell', CellPBSchema, CellIdPBSchema, { viewId, rowId: row.id, fieldId: origin.id });
         if (new TextDecoder().decode(cell.data) === input.originKey) { await check(); return target(row.id); }
       }
-      const link = await ensure('Source link');
+      const link = await ensure(HYPER_HUB_SOURCE_LINK_FIELD_NAME);
       await check();
       const current = await core.read('GetView', ViewPBSchema, ViewIdPBSchema, { value: viewId });
       if (current.id !== viewId || current.oneOfIsLocked.value || !hyperIsGeneralKanban(current)) throw new Error('Board changed.');
-      await this.writable(core, current);
+      const user = await core.read('GetUserProfile', UserProfilePBSchema);
+      await this.writable(core, user, current);
       const row = await core.write('CreateRow', RowMetaPBSchema, CreateRowPayloadPBSchema, { viewId, rowPosition: { position: OrderObjectPositionTypePB.End },
         data: { [title.id]: input.title, [link.id]: input.link, [origin.id]: input.originKey } });
       if (!row.id) throw new Error('Missing row receipt.');

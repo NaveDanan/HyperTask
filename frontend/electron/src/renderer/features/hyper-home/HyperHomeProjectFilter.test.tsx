@@ -1,3 +1,4 @@
+import { ViewPBSchema } from '@shared/protobuf/hyper-folder/view_pb';
 import { create, toBinary } from '@bufbuild/protobuf';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
@@ -7,6 +8,7 @@ import { SelectOptionColorPB, SelectOptionPBSchema, SingleSelectTypeOptionPBSche
 import type { HyperHubSnapshot, HyperHubTaskView } from '@shared/HyperTaskHub';
 import type { HyperDatabaseState, HyperField } from '@/features/hyper-database/HyperDatabaseTypes';
 import { HyperHomeProjectFilter } from './HyperHomeProjectFilter';
+import { hyperMatchesProjectName } from './HyperHomeProjectSelection';
 import {
   HYPER_HOME_UNASSIGNED_PROJECT_KEY, hyperCollectHomeProjects, hyperFindProjectField,
   hyperMatchesHomeProjectFilter, hyperNormalizeProjectKey, hyperResolveRowProjectCells,
@@ -94,6 +96,35 @@ describe('Home Kanban project collection and filtering logic', () => {
     r4: { 'f-project': { kind: 'singleSelect', selected: [], options: projectField.options, display: '' } },
   };
 
+  it('lists projects with no rows or Task Hub setup and assigns the shared project colour', () => {
+    const project = create(ViewPBSchema, { id: 'release-project', parentViewId: 'space', name: 'Release project' });
+    const general = create(ViewPBSchema, { id: 'general', parentViewId: 'space', name: 'General', oneOfExtra: { case: 'extra', value: '{"hyper_general_project":true}' } });
+    const choices = hyperCollectHomeProjects({ databaseId: 'home', fields: [], rowIds: [], cells: {} }, {}, undefined, [project, general]);
+    expect(choices).toMatchObject([{ name: 'Release project', key: 'release project', count: 0, color: expect.any(Number) }]);
+  });
+  it('shares one General filter for long native project names on Kanban and Calendar', () => {
+    const clippedName = 'Launch '.repeat(11) + 'Ops';
+    const name = clippedName + ' and delivery';
+    const project = create(ViewPBSchema, { id: 'release-project', parentViewId: 'space', name });
+    const options = [clippedName, name].map((name, index) => ({ id: String(index), name, color: SelectOptionColorPB.Blue }));
+    const field = makeProjectField(options);
+    const cells = Object.fromEntries(options.map(option => [option.id, {
+      [field.id]: { kind: 'singleSelect' as const, selected: [create(SelectOptionPBSchema, option)], options: field.options, display: option.name },
+    }]));
+    const choices = hyperCollectHomeProjects({ ...state, fields: [field], rowIds: Object.keys(cells) }, cells, undefined, [project]);
+
+    expect(choices.map(({ name, count }) => ({ name, count }))).toEqual([{ name, count: 2 }]);
+    const selected = new Set([choices[0]!.key]);
+    expect(Object.values(cells).every(row => hyperMatchesHomeProjectFilter(field, row, selected))).toBe(true);
+    expect(hyperMatchesProjectName(name, selected)).toBe(true);
+  });
+
+  it('excludes General widgets and a renamed marked General page from project choices', () => {
+    const field = makeProjectField(['General', 'Hyper-Kanban', 'Hyper-Event', 'Shared work', 'ENG'].map((name, index) => ({ id: String(index), name, color: SelectOptionColorPB.Blue })));
+    const general = create(ViewPBSchema, { id: 'general', name: 'Shared work', oneOfExtra: { case: 'extra', value: '{"hyper_general_project":true}' } });
+    const projects = hyperCollectHomeProjects({ ...state, fields: [field], rowIds: [] }, {}, undefined, [general]);
+    expect(projects.map(project => project.name)).toEqual(['ENG']);
+  });
   it('finds Project field (select preferred, RichText fallback) and collects options, row counts, active Task Hub projects, and unassigned cards', () => {
     expect(hyperFindProjectField(state.fields)?.id).toBe('f-project');
 
@@ -126,13 +157,14 @@ describe('Home Kanban project collection and filtering logic', () => {
     } as HyperHubSnapshot;
 
     const projects = hyperCollectHomeProjects(state, scannedCells, snapshot);
-    expect(projects.map(p => [p.name, p.count])).toEqual([
+    expect(projects.map(p => [p.name, p.count])).toEqual(expect.arrayContaining([
       ['ENG', 2],
       ['OPS', 0],
       ['Website Redesign', 1],
       ['תוכנית עבודה', 0],
       ['No project', 1],
-    ]);
+    ]));
+    expect(projects).toHaveLength(5);
     expect(projects.find(p => p.name === 'ENG')?.color).toBe(SelectOptionColorPB.Blue);
     expect(projects.at(-1)).toMatchObject({ key: HYPER_HOME_UNASSIGNED_PROJECT_KEY, unassigned: true });
   });

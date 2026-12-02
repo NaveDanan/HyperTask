@@ -108,13 +108,19 @@ export class HyperTaskHubService {
   private readonly controller = new AbortController();
   private readonly sync: HyperTaskHubSync;
   private readonly kanbanSync?: HyperHubKanbanSync;
+  private kanbanWrite: Promise<unknown> = Promise.resolve();
   private kanbanSyncRunning?: Promise<void>;
   private kanbanSyncPending?: 'hub' | 'kanban';
+  private automatic: HyperHubSource[] = [];
+  private automaticReady = false;
+  private automaticRead?: Promise<HyperHubSource[]>;
   private readonly attempted = new Map<string, number>();
   private readonly now: () => number;
   constructor(private readonly store: HyperTaskHubStore, private readonly deps: {
     accountId: string; workspaceId: string; generation: number; now?: () => number;
     validate(): Promise<boolean>; queries(scope: HyperHubSetupScope): HyperHubSource[];
+    automaticSources?(signal: AbortSignal): Promise<HyperHubSource[]>;
+    updateNativeTask?(record: HyperHubRecord, update: { state?: import('./HyperHubKanbanSync').HyperHubActiveState; title?: string }, signal: AbortSignal): Promise<void>;
     mirror?: HyperHubMirror;
     checkMirrorRow?(row: NonNullable<import('./HyperTaskHubStore').HyperHubDiskState['ledger']['mirrorRows']>[string], originKey: string, signal: AbortSignal): Promise<void>;
     writers?: Partial<Record<HyperHubWriteSource, HyperHubStatusWriter>>;
@@ -134,10 +140,10 @@ export class HyperTaskHubService {
     const selected = new Set(this.queries().map(hyperHubQueryKey));
     const retained = (r: HyperHubRecord) => Date.parse(r.observedAt.iso) >= cutoff && (r.expiresAt ?? Infinity) > this.now();
     const expired = (i: HyperHubInventory) => i.status.lastSuccess && Date.parse(i.status.lastSuccess.iso) < cutoff;
-    if (Object.entries(store.current.cache).some(([id, i]) => !selected.has(id) || expired(i) || [...i.records, ...i.evidence ?? []].some(r => !retained(r)))) {
+    if (Object.entries(store.current.cache).some(([id, i]) => (!selected.has(id) && !(deps.automaticSources && i.status.kind === 'hypertask')) || expired(i) || [...i.records, ...i.evidence ?? []].some(r => !retained(r)))) {
       store.commit(() => true, d => {
         for (const [id, i] of Object.entries(d.cache)) {
-          if (!selected.has(id) || expired(i)) delete d.cache[id];
+          if ((!selected.has(id) && !(deps.automaticSources && i.status.kind === 'hypertask')) || expired(i)) delete d.cache[id];
           else {
             const records = i.records.filter(retained);
             i.evidence = i.evidence?.filter(retained);
@@ -163,7 +169,15 @@ export class HyperTaskHubService {
     if (!this.deps.setupOptions) throw new HyperHubRejection('unavailable');
     return this.deps.setupOptions(this.controller.signal);
   }
-  private queries() { return this.setup.scope ? this.deps.queries(this.setup.scope) : []; }
+  private queries() {
+    const selected = this.setup.scope ? this.deps.queries(this.setup.scope) : [];
+    const unique = new Map<string, HyperHubSource>();
+    for (const query of [...this.automatic, ...selected]) {
+      const key = query.kind === 'hypertask' && !query.availabilitySource && 'databaseId' in query ? 'native:' + query.databaseId : hyperHubQueryKey(query);
+      if (!unique.has(key)) unique.set(key, query);
+    }
+    return [...unique.values()];
+  }
   private inventories() {
     return this.queries().map(query => ({ query, batch: this.store.current.cache[hyperHubQueryKey(query)] }));
   }
@@ -436,9 +450,10 @@ export class HyperTaskHubService {
   }
 
   private readonly mirrorTokens = new Map<string, { v: Version; taskId: string; evidenceId: string; originKey: string; boardId?: string;
-    destination: string; revision: string; link: string; title: string; expires: number; doc: HyperHubDocument }>();
+    destination: string; revision: string; link: string; title: string; nativeProject: boolean; expires: number; doc: HyperHubDocument }>();
   private mirrorLink(r: HyperHubRecord, ownerTitle?: string) {
     if (r.role !== 'origin' && r.role !== 'assignment') return;
+    if (r.key.kind === 'hypertask' && 'rowId' in r.key) return 'hypertask:' + r.key.databaseId + '/' + r.key.rowId;
     if (r.key.kind === 'jira') return r.jiraAlias;
     if (r.key.kind === 'newsletter-task' && r.key.taskId) return r.documentUrl;
     if (r.key.kind === 'outlook-mail' && (!r.reviewSpan || ownerTitle && !ownerTitle.includes(r.reviewSpan.excerpt))) return 'outlook:' + encodeURIComponent(r.key.entryId);
@@ -460,13 +475,14 @@ export class HyperTaskHubService {
     const { record } = await this.mirrorAccess(task.sources[0].evidenceId, v);
     const link = this.mirrorLink(record, this.store.current.ledger.decisions[task.id]?.titleOverride);
     if (!link) throw new HyperHubRejection('invalid');
-    const { boardId, destination, audience } = await this.deps.mirror.destination(this.controller.signal);
+    const nativeProject = this.nativeProjectTaskIds().has(task.id) || link.startsWith('hypertask:');
+    const { boardId, destination, audience } = await this.deps.mirror.destination(this.controller.signal, nativeProject);
     await this.recheck(v);
     if (!doc.trusted()) throw new HyperHubRejection('access-denied');
     for (const [id, old] of this.mirrorTokens) if (old.expires <= this.now()) this.mirrorTokens.delete(id);
     const token = randomUUID(), title = task.title.slice(0, 500);
     this.mirrorTokens.set(token, { v, taskId: task.id, evidenceId: record.id, originKey: hyperHubOriginKey(record),
-      doc, boardId, destination, link, title, revision: record.revision, expires: this.now() + 60000 });
+      doc, boardId, destination, link, title, nativeProject, revision: record.revision, expires: this.now() + 60000 });
     return { ...this.version, ok: true as const, preview: { token, title, link, destination, audience } };
   }
   async applyMirror(token: string, doc: HyperHubDocument) {
@@ -478,7 +494,7 @@ export class HyperTaskHubService {
       const { record } = await this.mirrorAccess(b.evidenceId, current);
       const task = this.snapshot().tasks.find(t => t.id === b.taskId);
       if (!task || ['review', 'dismissed'].includes(task.state) || task.title.slice(0, 500) !== b.title || record.revision !== b.revision ||
-        task.sources[0]?.evidenceId !== b.evidenceId) throw new HyperHubRejection('revision-conflict');
+        task.sources[0]?.evidenceId !== b.evidenceId || (!b.nativeProject && this.nativeProjectTaskIds().has(task.id))) throw new HyperHubRejection('revision-conflict');
       if (!b.doc.trusted() || !doc.trusted() || b.expires <= this.now() || this.mirrorLink(record, this.store.current.ledger.decisions[task.id]?.titleOverride) !== b.link) throw new HyperHubRejection('access-denied');
     };
     const row = await this.deps.mirror.apply(b, this.controller.signal, check);
@@ -487,9 +503,24 @@ export class HyperTaskHubService {
     return { ...this.version, ok: true as const, handle: this.handle(b.originKey) };
   }
 
+  private nativeProjectTaskIds(boardDatabaseId?: string, boardViewId?: string) {
+    const { ledger } = this.store.current;
+    const mergedId = hyperHubMergedIds(ledger.relations?.merges ?? {});
+    const tasks = new Set<string>();
+    for (const id of Object.values(ledger.actionIds)) {
+      const origin = ledger.taskOrigins?.[id];
+      if (origin?.kind === 'external') continue;
+      if (origin && ((boardDatabaseId && origin.databaseId === boardDatabaseId) || (boardViewId && origin.viewId === boardViewId))) continue;
+      // Older partitions may already have lost the source record. Its provenance cannot be verified.
+      tasks.add(mergedId(id));
+    }
+    return tasks;
+  }
+
   private buildKanbanSyncTasks(boardDatabaseId: string, boardViewId: string): HyperHubKanbanTaskInput[] {
     const snap = this.snapshot();
     const { ledger } = this.store.current;
+    const nativeProjectTasks = this.nativeProjectTaskIds(boardDatabaseId, boardViewId);
     const recordMap = new Map<string, HyperHubRecord>();
     for (const { batch } of this.inventories()) {
       for (const r of batch?.records ?? []) recordMap.set(r.id, r);
@@ -517,6 +548,7 @@ export class HyperTaskHubService {
       const sourceLink = primary ? this.mirrorLink(primary, decision?.titleOverride) : undefined;
       return {
         task, primary, originKey, isNativeGeneralKanban, nativeRowId,
+        isNativeProjectDerived: nativeProjectTasks.has(task.id),
         knownMirrorRowIds: [...mirrorIds], sourceLink,
         prepMeetingId: decision?.prepMeetingId,
         hasExplicitDecisionState: decision?.state !== undefined,
@@ -524,36 +556,80 @@ export class HyperTaskHubService {
     });
   }
 
-  async syncKanban(trigger: 'hub' | 'kanban' = 'hub', options?: { createBoard?: boolean }): Promise<HyperHubKanbanSyncResult> {
+  syncKanban(trigger: 'hub' | 'kanban' = 'hub', options?: { createBoard?: boolean }): Promise<HyperHubKanbanSyncResult> {
+    const work = this.kanbanWrite.then(() => this.reconcileKanban(trigger, options));
+    this.kanbanWrite = work.catch(() => {});
+    return work;
+  }
+  private async reconcileKanban(trigger: 'hub' | 'kanban', options?: { createBoard?: boolean }): Promise<HyperHubKanbanSyncResult> {
     const empty: HyperHubKanbanSyncResult = {
       synced: false, created: 0, updated: 0, deleted: 0, wroteToBoard: false,
       hubUpdates: [], createdMirrorRows: {}, removedMirrorKeys: [],
     };
     const scope = this.setup.scope;
-    if (!this.kanbanSync || this.controller.signal.aborted || !scope) return empty;
+    if (!this.kanbanSync || this.controller.signal.aborted) return empty;
+    let decisionsAtSync = this.store.current.ledger.decisions;
     let result: HyperHubKanbanSyncResult;
     try {
       result = await this.kanbanSync.sync({
         trigger,
-        zone: scope.zone,
+        zone: scope?.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
         signal: this.controller.signal,
         createBoard: options?.createBoard,
-        buildTasks: (dbId, viewId) => this.buildKanbanSyncTasks(dbId, viewId),
+        reconcileNative: this.automaticReady,
+        buildTasks: (dbId, viewId) => {
+          decisionsAtSync = this.store.current.ledger.decisions;
+          return this.buildKanbanSyncTasks(dbId, viewId);
+        },
       });
     } catch {
       return empty;
     }
     if (this.controller.signal.aborted) return result;
-    const hasStoreChanges = result.hubUpdates.length > 0 ||
+    const nativeUpdates = new Map<string, HyperHubRecord>();
+    const appliedUpdates: typeof result.hubUpdates = [];
+    for (const update of result.hubUpdates) {
+      const task = this.snapshot().tasks.find(task => task.id === update.taskId);
+      const source = task?.sources.find(source => source.kind === 'hypertask' && source.role !== 'mirror' && source.role !== 'mentions');
+      const record = source && this.inventories().flatMap(item => item.batch?.records ?? []).find(record => record.id === source.evidenceId);
+      if (this.deps.updateNativeTask && record?.openTarget?.kind === 'hypertask' && record.openTarget.viewId !== result.boardViewId) {
+        try {
+          await this.deps.updateNativeTask(record, update, this.controller.signal);
+          nativeUpdates.set(update.taskId, record);
+        } catch {
+          continue;
+        }
+      }
+      appliedUpdates.push(update);
+    }
+    const hasStoreChanges = appliedUpdates.length > 0 ||
       Object.keys(result.createdMirrorRows).length > 0 ||
       result.removedMirrorKeys.length > 0;
     if (!hasStoreChanges) return result;
     if (!await this.deps.validate() || this.controller.signal.aborted) return result;
     const at = hyperHubInstant(this.now());
     const committed = this.store.commit(() => !this.controller.signal.aborted, draft => {
-      for (const update of result.hubUpdates) {
+      const cachedRecords = nativeUpdates.size ? Object.values(draft.cache).flatMap(batch => batch.records) : [];
+      for (const update of appliedUpdates) {
         const decision = draft.ledger.decisions[update.taskId];
         if (!decision) continue;
+        const native = nativeUpdates.get(update.taskId);
+        if (native) {
+          // The native row was written, but another Kanban sync can run before the next source read.
+          for (const record of cachedRecords) {
+            // A newer source read replaced this record during the write, so its observation wins.
+            if (record.id !== native.id || record.observedAt.iso !== native.observedAt.iso) continue;
+            if (update.state !== undefined && record.initialState === native.initialState) {
+              record.initialState = update.state;
+              record.completion = update.state === 'done' ? 'complete' : 'open';
+            }
+            if (update.title !== undefined && record.title === native.title) record.title = update.title;
+          }
+          const before = decisionsAtSync[update.taskId];
+          if (update.state !== undefined && decision.state === before?.state) delete decision.state;
+          if (update.title !== undefined && decision.titleOverride === before?.titleOverride) delete decision.titleOverride;
+          continue;
+        }
         if (update.state !== undefined && decision.state !== update.state) {
           decision.state = update.state;
           decision.stateChangedAt = at;
@@ -569,12 +645,15 @@ export class HyperTaskHubService {
         for (const originKey of result.removedMirrorKeys) delete draft.ledger.mirrorRows[originKey];
       }
     });
-    if (committed) this.publish();
+    if (committed) {
+      for (const update of appliedUpdates) this.kanbanSync.acknowledgeHubUpdate(update);
+      this.publish();
+    }
     return result;
   }
 
   scheduleKanbanSync(trigger: 'hub' | 'kanban' = 'hub') {
-    if (!this.kanbanSync || this.controller.signal.aborted || !this.setup.scope) return;
+    if (!this.kanbanSync || this.controller.signal.aborted) return;
     if (this.kanbanSyncRunning) {
       if (this.kanbanSyncPending !== 'kanban') this.kanbanSyncPending = trigger;
       return;
@@ -646,6 +725,13 @@ export class HyperTaskHubService {
 
   async refresh(v: Version, kind?: HyperHubQuery['kind'], manual = true, outlookCadence = 60_000) {
     this.assert(v);
+    if (this.deps.automaticSources && (!kind || kind === 'hypertask')) {
+      const reading = this.automaticRead ??= this.deps.automaticSources(this.controller.signal);
+      try { this.automatic = await reading; this.automaticReady = true; }
+      catch { this.controller.signal.throwIfAborted(); /* A native discovery failure must not block configured external sources. */ }
+      finally { if (this.automaticRead === reading) this.automaticRead = undefined; }
+      if (this.controller.signal.aborted || !await this.deps.validate()) throw new HyperHubRejection('scope-changed');
+    }
     const queries = this.queries().filter(q => {
       if (kind && q.kind !== kind || q.kind === 'outlook-calendar' && this.deps.outlookOffline?.()) return false;
       const cadence = q.kind === 'outlook-calendar' ? outlookCadence : q.kind.startsWith('newsletter-') ? 15 * 60_000 : q.kind === 'outlook-mail' ? 5 * 60_000 : 0;

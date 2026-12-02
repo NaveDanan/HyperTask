@@ -1,3 +1,5 @@
+import { hyperIsGeneralKanban } from '@shared/HyperTaskView';
+import { HyperGeneralBoardView } from './views/HyperGeneralBoardView';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { Plus, MoreHorizontal, Copy, PencilLine, Trash2, TriangleAlert } from 'lucide-react';
@@ -43,6 +45,7 @@ export function HyperDatabaseLayout({
 }: HyperDatabaseLayoutProps) {
   switch (hyperLayout(props.view)) {
     case 'board':
+      if (hyperIsGeneralKanban(props.view) && !extraToolbarSlot) return <HyperGeneralBoardView {...props} embeddedHeader={embeddedHeader} />;
       return (
         <HyperBoardView
           {...props}

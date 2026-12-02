@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { HYPER_HUB_ORIGIN_FIELD_NAME, hyperMatchesHubSyncField } from '@shared/HyperHubSyncFields';
+import { hyperGeneralKind } from '@shared/HyperGeneralProject';
+import type { ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
+import { hyperAggregateProjects, hyperClipProjectName, hyperProjectColor, hyperProjectKey } from '@shared/HyperGeneralAggregation';
+import { useHyperGeneralProjectViews } from './useHyperGeneralProjectViews';
+import { useHyperHomeProjectSelection } from './HyperHomeProjectSelection';
+import { useEffect, useMemo, useRef } from 'react';
 import { FieldType } from '@shared/protobuf/hyper-database2/field_entities_pb';
 import type { SelectOptionColorPB } from '@shared/protobuf/hyper-database2/select_option_entities_pb';
 import type { HyperHubSnapshot, HyperHubTaskView } from '@shared/HyperTaskHub';
@@ -8,7 +14,6 @@ import { useHyperDatabaseScan } from '@/features/hyper-database/useHyperDatabase
 import { useHyperTaskHub } from '@/features/hyper-task-hub/state/useHyperTaskHub';
 
 export const HYPER_HOME_PROJECT_FIELD_NAME = 'Project';
-export const HYPER_HOME_ORIGIN_FIELD_NAME = 'HyperTask Hub origin';
 export const HYPER_HOME_UNASSIGNED_PROJECT_KEY = '__hyper_home_unassigned_project__';
 
 export interface HyperHomeProjectOption {
@@ -32,7 +37,7 @@ export interface UseHyperHomeKanbanSyncResult {
 }
 
 export function hyperNormalizeProjectKey(name: string): string {
-  return name.trim().toLocaleLowerCase();
+  return hyperProjectKey(name);
 }
 
 /** Locate the Project field on Home's Hyper-Kanban (SingleSelect/MultiSelect preferred, RichText fallback). */
@@ -66,17 +71,17 @@ function hubTaskProjectName(task: HyperHubTaskView, boardDatabaseId: string): st
   const primary = task.sources.find(s => s.role !== 'mirror' && s.role !== 'mentions') ?? task.sources.find(s => s.role !== 'mirror');
   if (!primary) return 'Task Hub';
   if (primary.kind === 'jira') {
-    return (task.projectId?.trim() || primary.label.split('-')[0]?.trim() || 'Jira').slice(0, 80);
+    return hyperClipProjectName(task.projectId?.trim() || primary.label.split('-')[0]?.trim() || 'Jira');
   }
   if (primary.kind === 'newsletter-task') {
-    return (primary.label.trim() || task.projectId?.trim() || 'Newsletter').slice(0, 80);
+    return hyperClipProjectName(primary.label.trim() || task.projectId?.trim() || 'Newsletter');
   }
   if (primary.kind === 'hypertask') {
     if (boardDatabaseId && task.projectId === boardDatabaseId) return undefined;
-    return (primary.label.trim() || 'HyperTask').slice(0, 80);
+    return hyperClipProjectName(primary.label);
   }
   if (primary.kind === 'outlook-mail') return 'Outlook mail';
-  return (task.projectId?.trim() || primary.label.trim() || undefined)?.slice(0, 80);
+  return hyperClipProjectName(task.projectId?.trim() || primary.label);
 }
 
 /**
@@ -87,17 +92,23 @@ export function hyperCollectHomeProjects(
   state: Pick<HyperDatabaseState, 'databaseId' | 'fields' | 'rowIds' | 'cells'>,
   scannedCells: HyperDatabaseState['cells'],
   snapshot?: HyperHubSnapshot | null,
+  aggregateViews: readonly ViewPB[] = [],
 ): HyperHomeProjectOption[] {
   const projectField = hyperFindProjectField(state.fields);
+  const excluded = new Set(['General', 'General calendar', 'Hyper-Kanban', 'Hyper-Event', ...aggregateViews.filter(view => hyperGeneralKind(view)).map(view => view.name)].map(hyperNormalizeProjectKey));
   const entries = new Map<string, { name: string; count: number; color?: SelectOptionColorPB }>();
 
   for (const option of projectField?.options ?? []) {
     const name = option.name.trim();
-    if (!name) continue;
+    if (!name || excluded.has(hyperNormalizeProjectKey(name))) continue;
     const key = hyperNormalizeProjectKey(name);
     if (!entries.has(key)) entries.set(key, { name, count: 0, color: option.color });
   }
 
+  for (const project of hyperAggregateProjects(aggregateViews)) {
+    const key = hyperNormalizeProjectKey(project.name);
+    if (!excluded.has(key)) entries.set(key, { name: project.name, count: 0, color: hyperProjectColor(project.name) });
+  }
   let unassignedCount = 0;
   for (const rowId of state.rowIds) {
     const rowCells = scannedCells[rowId] ?? state.cells[rowId];
@@ -108,6 +119,7 @@ export function hyperCollectHomeProjects(
     }
     const seenOnRow = new Set<string>();
     for (const name of names) {
+      if (excluded.has(hyperNormalizeProjectKey(name))) continue;
       const key = hyperNormalizeProjectKey(name);
       if (seenOnRow.has(key)) continue;
       seenOnRow.add(key);
@@ -124,7 +136,7 @@ export function hyperCollectHomeProjects(
   for (const task of snapshot?.tasks ?? []) {
     if (!isActiveHubTask(task)) continue;
     const name = hubTaskProjectName(task, state.databaseId);
-    if (!name) continue;
+    if (!name || excluded.has(hyperNormalizeProjectKey(name))) continue;
     const key = hyperNormalizeProjectKey(name);
     if (!entries.has(key)) entries.set(key, { name, count: 0 });
   }
@@ -179,7 +191,8 @@ export function useHyperHomeKanbanSync(
   state: HyperDatabaseState,
 ): UseHyperHomeKanbanSyncResult {
   const snapshot = useHyperTaskHub(s => s.snapshot);
-  const [selectedProjects, setSelectedProjects] = useState<ReadonlySet<string>>(() => new Set());
+  const { selectedProjects, toggleProject, selectAllProjects } = useHyperHomeProjectSelection(state.view?.parentViewId || state.viewId);
+  const aggregateViews = useHyperGeneralProjectViews(true, state.viewId);
   const syncedScopeRef = useRef<string | null>(null);
 
   // Ensure Task Hub is loaded so Home Kanban syncs even if Focus bar is unmounted.
@@ -189,11 +202,6 @@ export function useHyperHomeKanbanSync(
     }
   }, []);
 
-  // Reset project filter to "All projects" when switching workspaces / Kanban views.
-  useEffect(() => {
-    setSelectedProjects(new Set());
-  }, [state.viewId]);
-
   const activeHubTasks = useMemo(
     () => (snapshot?.tasks ?? []).filter(isActiveHubTask),
     [snapshot?.tasks],
@@ -201,11 +209,11 @@ export function useHyperHomeKanbanSync(
 
   // Trigger a one-shot refresh if Home Kanban just became ready with unsynced Task Hub tasks.
   useEffect(() => {
-    if (state.status !== 'ready' || !snapshot?.settings.setupComplete) return;
+    if (state.status !== 'ready' || !snapshot) return;
     const scopeKey = `${state.viewId}:${snapshot.scopeGeneration}`;
     if (syncedScopeRef.current === scopeKey) return;
     const hasOriginField = state.fields.some(
-      f => !f.isPrimary && f.type === FieldType.RichText && f.name.toLowerCase() === HYPER_HOME_ORIGIN_FIELD_NAME.toLowerCase(),
+      f => hyperMatchesHubSyncField(f.proto, HYPER_HUB_ORIGIN_FIELD_NAME),
     );
     const hasUnsyncedExternalTask = activeHubTasks.some(task => {
       const isNativeBoardTask = Boolean(state.databaseId && task.projectId === state.databaseId && task.sources[0]?.kind === 'hypertask');
@@ -229,22 +237,9 @@ export function useHyperHomeKanbanSync(
   );
 
   const projects = useMemo(
-    () => hyperCollectHomeProjects(state, scan.cells, snapshot),
-    [state.databaseId, state.fields, state.rowIds, state.cells, scan.cells, snapshot],
+    () => hyperCollectHomeProjects(state, scan.cells, snapshot, aggregateViews),
+    [state.databaseId, state.fields, state.rowIds, state.cells, scan.cells, snapshot, aggregateViews],
   );
-
-  const toggleProject = useCallback((projectKey: string) => {
-    setSelectedProjects(previous => {
-      const next = new Set(previous);
-      if (next.has(projectKey)) next.delete(projectKey);
-      else next.add(projectKey);
-      return next;
-    });
-  }, []);
-
-  const selectAllProjects = useCallback(() => {
-    setSelectedProjects(new Set());
-  }, []);
 
   const isFiltered = selectedProjects.size > 0;
 

@@ -14,6 +14,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import { useHyperDatabaseScan } from '../useHyperDatabaseScan';
+import { hyperHubDisplaySourceLink, useHyperDatabaseDisplayState } from '../useHyperDatabase';
 import type { HyperCell, HyperDatabaseViewProps } from '../HyperDatabaseTypes';
 import { HyperBoardToolbar } from './board/HyperBoardToolbar';
 import type { HyperEmbeddedHeader } from './board/HyperToolbarControls';
@@ -35,7 +36,8 @@ export interface HyperBoardViewProps extends HyperDatabaseViewProps {
 
 const hyperBoardColumnModifiers = [restrictToHorizontalAxis];
 const hyperBoardItemId = (id: string) => id;
-export function HyperBoardView({ controller, state, embeddedHeader, extraToolbarSlot, rowFilter, filterFieldIds, onClearExternalFilters, openRow }: HyperBoardViewProps) {
+export function HyperBoardView({ controller, state: databaseState, embeddedHeader, extraToolbarSlot, rowFilter, filterFieldIds, onClearExternalFilters, openRow }: HyperBoardViewProps) {
+  const state = useHyperDatabaseDisplayState(databaseState);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [excluded, setExcluded] = useState(new Set<string>());
@@ -157,6 +159,6 @@ export function HyperBoardView({ controller, state, embeddedHeader, extraToolbar
         </KanbanBoard>
         <KanbanOverlay>{({ value: id, variant }) => { if (variant === 'item') return <HyperBoardCard state={state} rowId={String(id)} fields={fields} groupFieldId={groupField.id} overlay />; const group = groups.find(item => item.groupId === id); return group ? <HyperBoardColumn controller={controller} state={state} group={group} rowIds={value[group.groupId] ?? []} fields={fields} groupField={groupField} search={Boolean(query.trim() || rowFilter)} overlay onAdd={() => {}} onOpen={openDetail} /> : null; }}</KanbanOverlay>
       </Kanban><ScrollBar orientation="horizontal" className="h-2.5 flex-col border-t border-transparent" /></ScrollArea> : <div className="flex gap-3 p-4"><Skeleton className="h-64 w-72" /></div>}
-    <HyperBoardCardDetail controller={controller} state={state} rowId={detail} returnFocus={focusReturn.current} onClose={closeDetail} />
+    <HyperBoardCardDetail controller={controller} state={state} rowId={detail} sourceLink={hyperHubDisplaySourceLink(databaseState, detail)} returnFocus={focusReturn.current} onClose={closeDetail} />
   </div>;
 }

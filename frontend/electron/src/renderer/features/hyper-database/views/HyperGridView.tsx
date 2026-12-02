@@ -31,6 +31,7 @@ import { viewExtra } from '@/features/view/view-ext';
 import { showToast } from '@/ui/toast';
 import { tr } from '@/i18n';
 import { useHyperDatabaseScan } from '../useHyperDatabaseScan';
+import { useHyperDatabaseDisplayState } from '../useHyperDatabase';
 import type { HyperCell, HyperCellMutation, HyperDatabaseViewProps } from '../HyperDatabaseTypes';
 import { HyperGridColumns } from './grid/HyperGridColumns';
 import type { HyperGridRow } from './grid/HyperGridColumns';
@@ -46,11 +47,12 @@ import { useHyperReminderRow } from '@/features/hyper-reminders/useHyperReminder
 export function HyperGridView(
   {
     controller,
-    state,
+    state: databaseState,
     view,
     openRow,
   }: HyperDatabaseViewProps,
 ) {
+  const state = useHyperDatabaseDisplayState(databaseState);
   const root = useRef<HTMLDivElement>(null);
   const [detailRow, setDetailRow] = useState<string | null>(null);
   useHyperReminderRow(openRow, state.status === 'ready', state.rowIds, setDetailRow);

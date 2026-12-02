@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { HyperBotsConnections, HyperBotsConnectionState, HyperNewsletterConnectionState } from '@shared/HyperBots';
-import { hyperBotsRedactSecrets, hyperBotsSafeError, type HyperBotsEndpoint } from './HyperBotsEngine';
+import { HyperBotsEngineError, hyperBotsRedactSecrets, hyperBotsSafeError, type HyperBotsEndpoint } from './HyperBotsEngine';
 import { hyperBotsParseArgs as parseArgs, type HyperBotsBoundTool, type HyperBotsOutlook } from './HyperBotsOutlookTools';
 import { hyperBotsReadResponse } from './HyperBotsHttpTools';
 import { HyperBotsToolError, type HyperBotsBinding, type HyperBotsTool, type HyperBotsToolRegistry } from './HyperBotsRuntime';
@@ -180,7 +180,8 @@ export async function hyperBotsConnections(deps: { endpoint: () => Promise<Hyper
       (e): HyperBotsConnections['model'] => !e.baseUrl ? failed('Set up the AI endpoint in Settings → Connections → AI endpoint.')
         : !e.defaultModel ? failed(`Choose a default model in Settings → Connections → AI endpoint (endpoint ${e.baseUrl}).`)
         : { ready: true, detail: `${e.defaultModel} at ${e.baseUrl}`, defaultModel: e.defaultModel },
-      error => failed(`Set up the AI endpoint in Settings → Connections → AI endpoint. ${message(error)}`.trim())),
+      // Endpoint errors already say what to fix, such as a key Windows cannot unlock.
+      error => failed(error instanceof HyperBotsEngineError ? error.message : `Set up the AI endpoint in Settings → Connections → AI endpoint. ${message(error)}`.trim())),
     bounded(() => deps.outlook.request('status', undefined), timeoutMs).then(
       (s): HyperBotsConnectionState => s.available ? { ready: true, detail: 'Classic Outlook is available' } : failed(s.reason ? clip(s.reason, 300) : HyperOutlookUnavailable),
       error => failed(/timed out/.test(message(error)) ? `Classic Outlook did not respond. ${HyperOutlookUnavailable}` : message(error) || HyperOutlookUnavailable)),

@@ -1,3 +1,5 @@
+import { hyperReadGeneralTaskSources } from './HyperGeneralTaskSources';
+import { HyperBotsProjectTasks } from '../HyperBotsProjectTasks';
 import { fromBinary } from '@bufbuild/protobuf';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -7,7 +9,6 @@ import { HyperTaskHubArgs as args, HyperTaskHubChannel as C, type HyperHubSnapsh
 import { SubscribeObjectSchema } from '@shared/protobuf/hyper-notification/subject_pb';
 import { UserNotification } from '@shared/protobuf/hyper-user/notification_pb';
 import { DatabaseNotification } from '@shared/protobuf/hyper-database2/notification_pb';
-import { FolderNotification } from '@shared/protobuf/hyper-folder/notification_pb';
 import { JiraCredentialFiles } from '../jira-credentials';
 import type { JiraCredentials } from '@shared/api';
 import { hyperBotsReadIdentity } from '../HyperBotsHub';
@@ -144,6 +145,12 @@ export function registerHyperTaskHubIpc(options: { window: HyperWindowSource; di
     const bound = generation;
     service = new HyperTaskHubService(store, { generation, workspaceId, accountId: user.key, changed: broadcast,
       mirror: new HyperHubMirror(options.request, user.key, workspaceId),
+      automaticSources: signal => hyperReadGeneralTaskSources(options.request, user.key, workspaceId, signal,
+        store.current.setup?.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone, instance),
+      updateNativeTask: async (record, update, signal) => {
+        if (record.openTarget?.kind !== 'hypertask' || !record.openTarget.viewId || !('rowId' in record.openTarget) || !record.openTarget.rowId) return;
+        await new HyperBotsProjectTasks(options.request, user.key).updateFromGeneral(record.openTarget.viewId, record.openTarget.rowId, update, signal);
+      },
       checkMirrorRow: async (row, originKey, signal) => {
         const source = new HyperHubProjectSource(options.request, row.databaseId, row.viewId, store.current.setup!.zone);
         const scope = { generation: bound, accountId: user.key, workspaceId, connectionId: 'hypertask' };
@@ -247,7 +254,8 @@ export function registerHyperTaskHubIpc(options: { window: HyperWindowSource; di
   handle(C.SaveWeights, args.saveWeights, (s, v) => s.saveWeights(v));
   handle(C.PreviewMirror, args.previewMirror, (s, v, _, doc) => s.previewMirror(v, doc));
   handle(C.ApplyMirror, args.applyMirror, (s, v, _, doc) => s.applyMirror(v.token, doc));
-  handle(C.GetSnapshot, args.getSnapshot, s => {
+  handle(C.GetSnapshot, args.getSnapshot, async s => {
+    if (!s.hasSyncedKanban) await s.refresh({ scopeGeneration: s.version.scopeGeneration, expectedRevision: s.version.revision }, 'hypertask', false);
     if (s.setup.scope?.outlookCalendar) {
       return s.refresh({ scopeGeneration: s.version.scopeGeneration, expectedRevision: s.version.revision }, 'outlook-calendar', false);
     }
@@ -321,6 +329,19 @@ export function registerHyperTaskHubIpc(options: { window: HyperWindowSource; di
   timer.unref();
   let nativeRefresh: NodeJS.Timeout | undefined;
   let pendingKanbanUserEdit = false;
+  function scheduleNativeRefresh(userEdit = false) {
+    pendingKanbanUserEdit ||= userEdit;
+    if (nativeRefresh) return;
+    nativeRefresh = setTimeout(() => {
+      nativeRefresh = undefined;
+      const userEdit = pendingKanbanUserEdit;
+      pendingKanbanUserEdit = false;
+      void (async () => {
+        if (userEdit) await service?.syncKanban('kanban').catch(() => {});
+        if (service) await refresh('hypertask').catch(() => {});
+      })();
+    }, 250);
+  }
   return {
     meetingIds(store: string) {
       return service?.meetingIds(store) ?? new Map<string, string>();
@@ -339,25 +360,11 @@ export function registerHyperTaskHubIpc(options: { window: HyperWindowSource; di
       if (subject.source === 'User' && [UserNotification.UserAuthStateChanged, UserNotification.DidOpenWorkspace].includes(subject.ty)) {
         invalidate();
         if (!transitions) void current().catch(() => {});
-      } else if (subject.source === 'Folder' && [FolderNotification.DidUpdateChildViews, FolderNotification.DidUpdateView].includes(subject.ty)) {
-        if (service?.setup.scope && !service.hasSyncedKanban) service.scheduleKanbanSync('hub');
+      } else if (['Folder', 'Workspace'].includes(subject.source)) {
+        scheduleNativeRefresh();
       } else if ((subject.source === 'Database' && ![DatabaseNotification.DidFetchRow, DatabaseNotification.DidUpdateDatabaseSyncUpdate,
-        DatabaseNotification.DidUpdateDatabaseSnapshotState].includes(subject.ty) || subject.source === 'Workspace') && service?.setup.scope) {
-        if (!service.isKanbanSyncWriting()) pendingKanbanUserEdit = true;
-        const hasNativeSources = Boolean(service.setup.scope.nativeViews.length || service.setup.scope.nativeCalendars?.length || service.setup.scope.nativePages?.length);
-        if (!nativeRefresh && (pendingKanbanUserEdit || hasNativeSources)) {
-          nativeRefresh = setTimeout(() => {
-            nativeRefresh = undefined;
-            const userEdit = pendingKanbanUserEdit;
-            pendingKanbanUserEdit = false;
-            void (async () => {
-              if (userEdit) await service?.syncKanban('kanban').catch(() => {});
-              if (service?.setup.scope && (service.setup.scope.nativeViews.length || service.setup.scope.nativeCalendars?.length || service.setup.scope.nativePages?.length)) {
-                await refresh('hypertask').catch(() => {});
-              }
-            })();
-          }, 250);
-        }
+        DatabaseNotification.DidUpdateDatabaseSnapshotState].includes(subject.ty)) && service) {
+        scheduleNativeRefresh(!service.isKanbanSyncWriting());
       }
     },
     invalidate: () => invalidate(),

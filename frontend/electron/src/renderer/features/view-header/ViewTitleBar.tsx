@@ -11,6 +11,7 @@ import { Badge } from '@/components/reui/badge';
 import { HyperSvg } from '@/icons/HyperSvg';
 import { cn } from '@/lib/utils';
 import { HypertaskPopover, Tooltip, showToast } from '@/ui';
+import { hyperLayout } from '../hyper-database/HyperDatabaseController';
 import { HyperLayoutIcon } from '../plugins/PlaceholderPage';
 import { openSettings } from '../home/notifiers';
 import { SettingsPage } from '../settings/settings-dialog-store';
@@ -178,14 +179,14 @@ export function ViewTitle({ view, editable, onUpdated }: { view: ViewPB; editabl
   const name = current.name || view.name;
   const iconAndName = () => (
     <>
-      {icon ? <RawEmojiIcon icon={icon} size={16} /> : !isSpace(current) && <HyperLayoutIcon layout={current.layout} />}
+      {icon ? <RawEmojiIcon icon={icon} size={16} /> : !isSpace(current) && <HyperLayoutIcon layout={current.layout} hyperLayout={hyperLayout(current)} />}
       {isSpace(current) && <BreadcrumbSpaceIcon space={current} />}
-      <span className="truncate">{name || tr('menuAppHeader.defaultNewPageName')}</span>
+      <span className="truncate"><bdi>{name || tr('menuAppHeader.defaultNewPageName')}</bdi></span>
     </>
   );
   const buttonClass = 'h-7 max-w-48 gap-1.5 px-1.5 font-normal text-muted-foreground hover:text-foreground';
   if (view.parentViewId === '') {
-    return <span className="truncate text-sm">{current.name}</span>;
+    return <span className="truncate text-sm"><bdi>{current.name}</bdi></span>;
   }
   if (isSpace(view)) {
     return <Button variant="ghost" size="sm" className={buttonClass}>{iconAndName()}</Button>;

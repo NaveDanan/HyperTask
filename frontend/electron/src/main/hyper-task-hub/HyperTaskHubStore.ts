@@ -70,6 +70,8 @@ export const hyperHubRelations = (): HyperHubRelations => ({ merges: {}, referen
 export type HyperHubRelationChange =
   | { table: 'merges'; key: string; previous?: import('@shared/HyperHubLinks').HyperHubMerge }
   | { table: 'references' | 'negatives'; key: string; previous?: boolean };
+type HyperHubTaskOrigin = { kind: 'hypertask'; databaseId?: string; viewId?: string } | { kind: 'external' };
+
 export interface HyperHubDiskState {
   format: 1;
   revision: number;
@@ -86,6 +88,8 @@ export interface HyperHubDiskState {
     availability?: Record<string, HyperHubInterval[]>;
     dayHistory?: { id: string; key: string; before: HyperHubInterval[] }[];
     actionIds: Record<string, string>;
+    /** Source provenance outlives cached records and editable decisions. */
+    taskOrigins?: Record<string, HyperHubTaskOrigin>;
     mirrorActionIds: Record<string, string>;
     verifiedMirrors: Record<string, string>;
     decisions: Record<string, HyperHubDecision>;
@@ -134,6 +138,14 @@ class HyperHubEncryptedPartition {
       this.state = JSON.parse(encryption.decryptString(encrypted));
       if (this.state.format !== 1) throw new Error('Unsupported Task Hub storage version.');
       hyperNormalizeCachedTriageRecords(this.state);
+      // Backfill older partitions before a refresh or cache clear can discard their sources.
+      const { ledger } = this.state;
+      for (const inventory of Object.values(this.state.cache)) {
+        for (const record of inventory.records) {
+          const taskId = ledger.actionIds[record.id];
+          if (taskId && record.role !== 'mirror') rememberTaskOrigin(ledger, record, taskId);
+        }
+      }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       this.state = hyperHubEmptyState();
@@ -300,6 +312,12 @@ function hyperNormalizeCachedTriageRecords(state: HyperHubDiskState) {
   }
 }
 
+function rememberTaskOrigin(ledger: HyperHubDiskState['ledger'], record: HyperHubRecord, taskId: string) {
+  (ledger.taskOrigins ??= {})[taskId] ??= record.key.kind === 'hypertask'
+    ? { kind: 'hypertask', databaseId: record.key.databaseId, viewId: record.openTarget?.kind === 'hypertask' ? record.openTarget.viewId : undefined }
+    : { kind: 'external' };
+}
+
 /** Rebuild the view-to-action index from live origins before considering any mirror. */
 export const hyperHubOriginKey = (r: HyperHubRecord) => hyperHubHash('hub-origin', r.scope.accountId, r.scope.workspaceId, r.scope.connectionId, r.id);
 export function hyperHubIndex(draft: HyperHubDiskState) {
@@ -315,6 +333,7 @@ export function hyperHubIndex(draft: HyperHubDiskState) {
     }
     if (record.role === 'mirror') continue;
     const actionId = actionIds[record.id] ??= randomUUID();
+    rememberTaskOrigin(draft.ledger, record, actionId);
     decisions[actionId] ??= { firstSeenAt: record.observedAt, stateChangedAt: record.observedAt };
     aliases.set(hyperHubOriginKey(record), actionId);
     if (record.key.kind === 'jira' && record.jiraAlias) aliases.set(record.jiraAlias, actionId);

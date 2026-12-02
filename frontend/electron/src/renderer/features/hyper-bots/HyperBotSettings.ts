@@ -42,7 +42,7 @@ export function hyperBotDescription(bot: HyperBotConfig) {
   if (bot.tools.some(name => HYPER_BOTS_TOOLS[name].group === 'outlook-mail' && HYPER_BOTS_TOOLS[name].access === 'write')) parts.push('Drafts and sends Outlook mail');
   if (bot.tools.some(name => HYPER_BOTS_TOOLS[name].group === 'jira')) parts.push('Works with Jira issues');
   if (bot.tools.some(name => HYPER_BOTS_TOOLS[name].group === 'newsletter')) parts.push('Works with newsletters and Gantt projects');
-  if (bot.tools.some(name => HYPER_BOTS_TOOLS[name].group === 'hypertask-projects')) parts.push('Works with HyperTask Kanban and Gantt');
+  if (bot.tools.some(name => HYPER_BOTS_TOOLS[name].group === 'hypertask-projects')) parts.push(bot.tools.some(name => name.startsWith('hypertask_') && name.endsWith('_event')) ? 'Works with HyperTask Kanban, Gantt and calendars' : 'Works with HyperTask Kanban and Gantt');
   return parts.join(' · ');
 }
 export function hyperBotStoredRoom(userId: string): string | undefined { try { return localStorage.getItem('hypertask.hyper-bot.room.' + userId) || undefined; } catch { return undefined; } }

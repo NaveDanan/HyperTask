@@ -28,8 +28,8 @@ import { registerHyperNodIpc } from './HyperNodIpc';
 import { createHyperNodSession, hyperNodNativeCoreRequest } from './HyperNodSession';
 import { HyperNodTunnel } from './HyperNodTunnel';
 import { HyperBotsStore } from './HyperBotsStore';
-import { HyperBotsOpenAIEngine, hyperBotsReadEndpoint } from './HyperBotsEngine';
-import { HyperBotsRuntime } from './HyperBotsRuntime';
+import { HYPER_BOTS_KEY_UNREADABLE, HyperBotsOpenAIEngine, hyperBotsReadEndpoint } from './HyperBotsEngine';
+import { HyperBotsRuntime, HyperBotsRuntimeError } from './HyperBotsRuntime';
 import { HyperBotsTools, hyperBotsConnections, hyperBotsOutlookTools, hyperBotsReadJira } from './HyperBotsConnectors';
 import { hyperBotsJiraTools } from './HyperBotsJiraTools';
 import { hyperBotsNewsletterTools } from './HyperBotsNewsletterTools';
@@ -104,7 +104,7 @@ const appRoot = path.resolve(__dirname, '../..');
 const prefs = new SharedPreferences(path.join(supportDirectory(), 'shared_preferences.json'));
 const jiraCredentials = new HyperHubJiraCredentials(supportDirectory);
 const core = new CoreProcess(coreBinaryPath(appRoot, app.isPackaged));
-const requestCore = hyperCoreWithGeneralKanban(core.request.bind(core));
+const requestCore = hyperCoreWithGeneralKanban(core.request.bind(core), () => prefs.get('lastOpenedSpaceId'));
 const hyperOutlook = new HyperOutlookBridge();
 const hyperNodTunnel = new HyperNodTunnel();
 const hyperDevJwt = new HyperDevJwtBootstrap({ packaged: app.isPackaged, rendererUrl: process.env.ELECTRON_RENDERER_URL, enabled: process.env.HYPER_DEV_JWT_ENABLED, sessionFile: process.env.HYPER_DEV_JWT_SESSION_FILE });
@@ -318,20 +318,28 @@ function createHyperBots(newsletter: HyperNewsletterConnection) {
   const jira = (user: HyperBotsUser) => hyperBotsReadJira(prefs, jiraCredentials, user.userId);
   const netFetch = ((input, init) => net.fetch(input as string, init)) as typeof fetch;
   const engine = new HyperBotsOpenAIEngine({ endpoint, fetch: netFetch });
-  const defaultModel = async () => { try { return (await endpoint()).defaultModel || null; } catch { return null; } };
+  const defaultModel = async () => {
+    try { return (await endpoint()).defaultModel || null; } catch (error) {
+      // A key Windows cannot unlock is not a missing model, so report it as it is.
+      if (error instanceof Error && error.message === HYPER_BOTS_KEY_UNREADABLE) throw new HyperBotsRuntimeError('invalid', error.message);
+      return null;
+    }
+  };
   hyperBots = new HyperBotsHub({
     directory: path.join(supportDirectory(), 'hyper_bots', 'users'),
     identity: async () => { await startCore(); return hyperBotsReadIdentity((event, payload) => core.request(event, payload)); },
     // Jira and native task tools are bound to the account that owns the bot runtime.
-    create: (user, stateFile) => new HyperBotsRuntime({
-      store: new HyperBotsStore(stateFile), engine, defaultModel,
-      tools: new HyperBotsTools([
-        ...hyperBotsOutlookTools(hyperOutlook),
-        ...hyperBotsJiraTools({ access: () => jira(user), fetch: netFetch }),
-        ...hyperBotsNewsletterTools({ access: () => newsletter.access(user.key), fetch: netFetch }),
-        ...hyperBotsProjectTools(new HyperBotsProjectTasks(requestCore, user.key)),
-      ]),
-    }),
+    create: (user, stateFile) => {
+      const store = new HyperBotsStore(stateFile); store.seedHyperDistributionSkill();
+      return new HyperBotsRuntime({ store, engine, defaultModel,
+        tools: new HyperBotsTools([
+          ...hyperBotsOutlookTools(hyperOutlook),
+          ...hyperBotsJiraTools({ access: () => jira(user), fetch: netFetch }),
+          ...hyperBotsNewsletterTools({ access: () => newsletter.access(user.key), fetch: netFetch }),
+          ...hyperBotsProjectTools(new HyperBotsProjectTasks(requestCore, user.key, { currentSpace: () => prefs.get('lastOpenedSpaceId'), deliveries: store })),
+        ]),
+      });
+    },
   });
   return {
     hub: hyperBots,

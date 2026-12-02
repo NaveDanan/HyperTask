@@ -7,6 +7,8 @@ import { HyperBotToolLogo } from './HyperBotBrandLogos';
 const botName = (settings: HyperBotsSettings | null | undefined, id: string) => settings?.bots.find(bot => bot.id === id)?.name ?? id;
 const STATUS_LABEL: Record<HyperBotsApprovalStatus, string> = { pending: 'waiting', approved: 'approved', executing: 'running', done: 'done', denied: 'denied', failed: 'failed', unknown: 'unknown', skipped: 'skipped — the bot no longer has this tool' };
 type Decide = (id: string, approved: boolean, delivery?: HyperBotsDelivery) => void;
+// Only mail can be saved as a draft; project sharing is a delivery that sends workspace invitations.
+const hyperInviteDelivery = (name: string) => name === 'hypertask_share_project';
 function HyperBotApprovalDetails({ approval, name }: { approval: HyperBotsApproval; name: string }) {
   const tool = HYPER_BOTS_TOOLS[approval.tool as keyof typeof HYPER_BOTS_TOOLS];
   const write = approval.access === 'write';
@@ -40,7 +42,9 @@ export function HyperBotsApprovalCard({ approval, botName, busy, onDecide }: { a
     <HyperBotApprovalDetails approval={approval} name={botName} />
     <div className="flex flex-wrap justify-end gap-2">
       <Button variant="ghost" size="sm" disabled={busy} onClick={() => onDecide(approval.id, false)}>Deny</Button>
-      {tool?.delivery
+      {hyperInviteDelivery(approval.tool)
+        ? <Button size="sm" disabled={busy} onClick={() => onDecide(approval.id, true, 'send')}>{spinner}Share and invite</Button>
+        : tool?.delivery
         ? <>
           <Button variant="secondary" size="sm" disabled={busy} onClick={() => onDecide(approval.id, true, 'draft')}>Save to Drafts</Button>
           <Button size="sm" disabled={busy} onClick={() => onDecide(approval.id, true, 'send')}>{spinner}Send</Button>
@@ -71,7 +75,7 @@ export function HyperBotTurnApproval({ approvals, settings, deciding, onDecide }
   return <section aria-label="Approve Hyper-Bot turn" className="card approval-card space-y-2 rounded-lg border border-border bg-card p-3 text-sm">
     <div className="space-y-1">
       <h3 className="font-medium">Allow tools for this turn?</h3>
-      <p className="text-xs text-muted-foreground">Your choice covers these actions and any follow-up actions for this request. Approving can send mail.</p>
+      <p className="text-xs text-muted-foreground">Your choice covers these tools and follow-up actions. Some project writes, including sharing, require separate approval. Approving can send mail.</p>
     </div>
     {approvals.map(row => <div key={row.id} id={'hyper-bot-request-' + row.id} tabIndex={-1} className="rounded-md border border-border p-2"><HyperBotApprovalDetails approval={row} name={botName(settings, row.botId)} /></div>)}
     <div className="flex flex-wrap justify-end gap-2">
@@ -86,7 +90,7 @@ function HyperBotsCardRows({ rows }: { rows: HyperBotsCardRow[] }) {
   return <dl className="divide-y divide-border overflow-hidden rounded-md border border-border text-xs">
     {rows.map((row, index) => <div key={index} className={cn('px-2 py-1.5', row.long ? 'space-y-1' : 'grid grid-cols-[minmax(5rem,8rem)_1fr] gap-2', row.tone === 'warning' && 'bg-warning-surface text-warning-foreground')}>
       <dt className={cn('font-medium', row.tone === 'warning' ? '' : 'text-muted-foreground')}>{row.label}</dt>
-      <dd className={cn('min-w-0 break-words text-start [unicode-bidi:plaintext]', row.long && 'max-h-56 overflow-y-auto rounded bg-muted px-2 py-1.5 text-sm whitespace-pre-wrap')}>{row.value}</dd>
+      <dd className={cn('min-w-0 break-words whitespace-pre-wrap text-start [unicode-bidi:plaintext]', row.long && 'max-h-56 overflow-y-auto rounded bg-muted px-2 py-1.5 text-sm')}>{row.value}</dd>
     </div>)}
   </dl>;
 }

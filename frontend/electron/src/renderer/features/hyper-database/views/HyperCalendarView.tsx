@@ -1,3 +1,10 @@
+import { hyperAggregateProjects, hyperProjectColor, hyperProjectKey } from '@shared/HyperGeneralAggregation';
+import { useHyperGeneralProjectViews } from '@/features/hyper-home/useHyperGeneralProjectViews';
+import { HyperHomeProjectFilter } from '@/features/hyper-home/HyperHomeProjectFilter';
+import { hyperMatchesProjectName, useHyperHomeProjectSelection, HYPER_GENERAL_UNASSIGNED_PROJECT } from '@/features/hyper-home/HyperHomeProjectSelection';
+import { useHyperProjectCalendarEvents } from './calendar/useHyperProjectCalendarEvents';
+import { hyperIsProjectCalendar, type HyperProjectCalendarData } from './calendar/HyperGeneralCalendarOverlay';
+import { HyperProjectCalendarEventDialog } from './calendar/HyperProjectCalendarEventDialog';
 import { hyperMentionText } from '@/features/hyper-people/hyperMentions';
 import type { HyperOutlookEvent } from '@shared/api';
 import { hyperIsGeneralCalendar } from '@/features/hyper-outlook/HyperGeneralCalendar';
@@ -7,7 +14,7 @@ import { hyperOutlookClient } from '@/features/hyper-outlook/hyper-outlook-clien
 import { HyperOutlookEventDialog } from '@/features/hyper-outlook/HyperOutlookEventDialog';
 import { HyperOutlookSaveTo } from '@/features/hyper-outlook/HyperOutlookSaveTo';
 import { useHyperOutlookSendConfirm } from '@/features/hyper-outlook/HyperOutlookSendConfirm';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { addHours, format, setHours, startOfDay } from 'date-fns';
 import { CalendarDays, CalendarX2, TriangleAlert } from 'lucide-react';
 import { FieldType } from '@shared/protobuf/hyper-database2/field_entities_pb';
@@ -99,16 +106,37 @@ function HyperCalendarViewContent(props: HyperCalendarViewProps) {
   const element = useRef<HTMLDivElement>(null);
   const visible = useCallback(() => Boolean(element.current?.getClientRects().length), []);
   const outlook = useHyperOutlookEvents(props.view.id, general, timeZone, visible);
+  const projectViews = useHyperGeneralProjectViews(general, state.viewId);
+  const projectCalendar = useHyperProjectCalendarEvents(general, projectViews, timeZone, state.databaseId);
+  const projectSelection = useHyperHomeProjectSelection((state.view ?? props.view).parentViewId || state.viewId);
+  const [projectOccurrence, setProjectOccurrence] = useState<EventCalendarOccurrence<HyperProjectCalendarData> | null>(null);
+  useEffect(() => {
+    if (projectOccurrence && !projectViews.some(view => view.id === projectOccurrence.event.data?.viewId)) { setProjectOccurrence(null); setSelectedKey(null); }
+  }, [projectViews, projectOccurrence]);
+  const projectOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const event of projectCalendar.events) {
+      const key = hyperProjectKey(event.data!.projectName);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    const projects = new Map(hyperAggregateProjects(projectViews).map(project => {
+      const key = hyperProjectKey(project.name);
+      return [key, { key, name: project.name, count: counts.get(key) ?? 0, color: hyperProjectColor(project.name) }] as const;
+    }));
+    return [...projects.values(),
+      { key: HYPER_GENERAL_UNASSIGNED_PROJECT, name: 'No project', count: calendar.events.length + outlook.events.length, unassigned: true }];
+  }, [projectViews, projectCalendar.events, calendar.events.length, outlook.events.length]);
   const send = useHyperOutlookSendConfirm();
   const [outlookItem, setOutlookItem] = useState<HyperOutlookEvent | null>(null);
   const [saveTo, setSaveTo] = useState<'outlook' | 'calendar'>('outlook');
   const pendingOutlook = useRef(new Set<string>());
   const events = useMemo(() => {
-    const combined = [...calendar.events, ...outlook.events];
+    const combined = [...calendar.events, ...outlook.events, ...projectCalendar.events].filter(event => !general || hyperMatchesProjectName(hyperIsProjectCalendar(event.data) ? event.data.projectName : undefined, projectSelection.selectedProjects));
     return search.trim() ? combined.filter(event => hyperCalendarEventMatchesQuery(event, search)) : combined;
-  }, [calendar.events, outlook.events, search]);
-  const onRangeChange = useCallback((info: EventCalendarRangeInfo) => { calendar.onRangeChange(info); outlook.onRangeChange(info); }, [calendar.onRangeChange, outlook.onRangeChange]);
+  }, [calendar.events, outlook.events, projectCalendar.events, general, projectSelection.selectedProjects, search]);
+  const onRangeChange = useCallback((info: EventCalendarRangeInfo) => { calendar.onRangeChange(info); outlook.onRangeChange(info); projectCalendar.onRangeChange(info); }, [calendar.onRangeChange, outlook.onRangeChange, projectCalendar.onRangeChange]);
   const onEventUpdate = (update: EventCalendarProposedUpdate<HyperOutlookCalendarData>) => {
+    if (hyperIsProjectCalendar(update.event.data)) return false;
     if (!hyperIsOutlook(update.event.data)) return calendar.onEventUpdate(update as EventCalendarProposedUpdate<HyperCalendarEventData>);
     const item = update.event.data.item;
     if (update.event.readOnly || pendingOutlook.current.has(item.id)) return false;
@@ -127,7 +155,7 @@ function HyperCalendarViewContent(props: HyperCalendarViewProps) {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [addingField, setAddingField] = useState(false);
   const selection = useMemo(() => ({ eventKeys: selectedKey ? [selectedKey] : [], slot: null }), [selectedKey]);
-  const close = () => { setDraft(null); setOutlookItem(null); setSelectedKey(null); };
+  const close = () => { setProjectOccurrence(null); setDraft(null); setOutlookItem(null); setSelectedKey(null); };
   const create = (initial: HyperCalendarDraft) => { setSelectedKey(null); setOutlookItem(null); setSaveTo('outlook'); setDraft(initial); };
   // The shared cache lists Outlook items with an opaque handle; the editor needs the full item (M5 E6).
   // Protected items arrive as anonymous Busy spans without a handle and never open.
@@ -176,14 +204,14 @@ function HyperCalendarViewContent(props: HyperCalendarViewProps) {
     finally { setAddingField(false); }
   };
   if (state.status === 'error' || calendar.error) return <div className="flex h-full min-h-0 flex-col bg-background"><HyperCalendarEmbeddedBanner header={embeddedHeader} /><Empty className="min-h-0 flex-1"><EmptyHeader><EmptyMedia variant="icon"><TriangleAlert className="size-5" /></EmptyMedia><EmptyTitle>Calendar could not be loaded</EmptyTitle><EmptyDescription>{state.error || calendar.error}</EmptyDescription></EmptyHeader><EmptyContent><Button variant="outline" onClick={() => void retry()}>Retry</Button></EmptyContent></Empty></div>;
-  if (state.status === 'ready' && !calendar.dateField) return <div className="flex h-full min-h-0 flex-col bg-background"><HyperCalendarEmbeddedBanner header={embeddedHeader} /><Empty className="min-h-0 flex-1"><EmptyHeader><EmptyMedia variant="icon"><CalendarDays className="size-5" /></EmptyMedia><EmptyTitle>No date property</EmptyTitle><EmptyDescription>Add a Date property to place rows on the calendar.</EmptyDescription></EmptyHeader><EmptyContent><Button variant="outline" onClick={() => void addDateField()} disabled={addingField}>{addingField ? 'Adding…' : 'Add date property'}</Button></EmptyContent></Empty></div>;
+  if (state.status === 'ready' && !calendar.dateField && !general) return <div className="flex h-full min-h-0 flex-col bg-background"><HyperCalendarEmbeddedBanner header={embeddedHeader} /><Empty className="min-h-0 flex-1"><EmptyHeader><EmptyMedia variant="icon"><CalendarDays className="size-5" /></EmptyMedia><EmptyTitle>No date property</EmptyTitle><EmptyDescription>Add a Date property to place rows on the calendar.</EmptyDescription></EmptyHeader><EmptyContent><Button variant="outline" onClick={() => void addDateField()} disabled={addingField}>{addingField ? 'Adding…' : 'Add date property'}</Button></EmptyContent></Empty></div>;
   return <div ref={element} data-hyper-calendar className="flex h-full min-h-0 flex-col bg-background">
     <EventCalendar<HyperOutlookCalendarData> i18n={{ functions: { formatEventLabel: (title, time) => hyperMentionText(title) + (time ? ", " + time : ""), formatEventAriaLabel: (title, time, continues) => hyperMentionText(title) + ", " + time + (continues ? ", continues" : "") } }} className="min-h-0 flex-1" views={HyperCalendarViews} defaultView="month" events={events} onEventsChange={() => calendar.refetch()}
       timeZone={timeZone} weekStartsOn={calendar.setting?.firstDayOfWeek === 1 ? 1 : 0} viewSettings={{ weekends: calendar.setting?.showWeekends ?? true }}
       fixedWeeks snapDuration={15} slotDuration={60} scrollToHour={7} maxEventsPerCell={2} showDayAddButton nowIndicator enableShortcuts
       navButtonVariant="ghost" navButtonSize="sm" interactions={{ drag: true, resize: true, selectSlot: true }} eventTooltip={false}
-      loading={calendar.loading} classNames={HyperCalendarClasses} todayClassName="border-b-0!" renderEvent={renderEvent} renderAgendaEvent={renderEvent} selection={selection} onRangeChange={onRangeChange} onEventUpdate={onEventUpdate} onDragBlocked={occurrence => { if (hyperIsOutlook(occurrence.event.data)) showToast({ type: 'error', message: 'This Outlook event is read-only. Respond to the invitation or open it in Outlook.' }); }}
-      renderMoreContent={({ day, close }) => <HyperCalendarMoreContent day={day} close={close} />} renderNoEvents={HyperCalendarNoEvents} onEventClick={(occurrence, event) => { event.preventDefault(); if (hyperIsOutlook(occurrence.event.data)) { void openOutlook(occurrence.key, occurrence.event.data.item); } else void openRow(occurrence.eventId, occurrence as EventCalendarOccurrence<HyperCalendarEventData>); }}
+      loading={calendar.loading} classNames={HyperCalendarClasses} todayClassName="border-b-0!" renderEvent={renderEvent} renderAgendaEvent={renderEvent} selection={selection} onRangeChange={onRangeChange} onEventUpdate={onEventUpdate} onDragBlocked={occurrence => { if (hyperIsProjectCalendar(occurrence.event.data)) showToast({ message: 'Click to edit this event. Drag and resize in its project calendar.' }); else if (hyperIsOutlook(occurrence.event.data)) showToast({ type: 'error', message: 'This Outlook event is read-only. Respond to the invitation or open it in Outlook.' }); }}
+      renderMoreContent={({ day, close }) => <HyperCalendarMoreContent day={day} close={close} />} renderNoEvents={HyperCalendarNoEvents} onEventClick={(occurrence, event) => { event.preventDefault(); if (hyperIsProjectCalendar(occurrence.event.data)) { setSelectedKey(occurrence.key); setProjectOccurrence(occurrence as EventCalendarOccurrence<HyperProjectCalendarData>); } else if (hyperIsOutlook(occurrence.event.data)) { void openOutlook(occurrence.key, occurrence.event.data.item); } else void openRow(occurrence.eventId, occurrence as EventCalendarOccurrence<HyperCalendarEventData>); }}
       onSlotClick={slot => { create(hyperCalendarDraft(slot.date, slot.end, slot.allDay, timeZone)); }}
       onSelectSlot={slot => { create(hyperCalendarDraft(slot.start, slot.end, slot.allDay, timeZone)); }}>
       <HyperCalendarToolbar
@@ -193,12 +221,14 @@ function HyperCalendarViewContent(props: HyperCalendarViewProps) {
         disabled={calendar.loading || !calendar.dateField}
         onCreate={() => { create(hyperCalendarDraft(setHours(startOfDay(new Date()), 9), undefined, true, timeZone)); }}
         outlook={general && <HyperCalendarOutlookControl status={outlook.status} error={outlook.error} refreshing={outlook.refreshing} shown={outlook.shown} lastSyncedAt={outlook.lastSyncedAt} onToggle={outlook.toggle} onRefresh={outlook.refresh} />}
+        projects={general && <><HyperHomeProjectFilter projects={projectOptions} selectedProjects={projectSelection.selectedProjects} onToggleProject={projectSelection.toggleProject} onSelectAllProjects={projectSelection.selectAllProjects} />{projectCalendar.error && <Button variant="ghost" size="icon-sm" aria-label={projectCalendar.error} title={projectCalendar.error} onClick={projectCalendar.refresh}><TriangleAlert className="size-4 text-destructive" /></Button>}</>}
         noDate={<HyperCalendarNoDatePopover rows={calendar.noDateRows} onSchedule={rowId => void openRow(rowId)} />}
         settings={calendar.dateField && <HyperCalendarSettingsControl controller={controller} dateFieldId={calendar.dateField.id} dateFields={calendar.dateFields} colorFieldId={calendar.colorField?.id ?? ''} colorFields={calendar.colorFields} onColorByChange={calendar.changeColorBy} showWeekends={calendar.setting?.showWeekends ?? true} firstDayOfWeek={calendar.setting?.firstDayOfWeek === 1 ? 1 : 0} />} />
       <HyperCalendarDragBridge onEventUpdate={onEventUpdate} /><EventCalendarContent />
     </EventCalendar>
     {draft && calendar.dateField && (!general || draft.rowId || saveTo === 'calendar') && !outlookItem && <HyperCalendarEventDialog key={draft.rowId} saveTo={general && !draft.rowId ? draft => destination('calendar', draft) : undefined} initial={draft} controller={controller} dateField={calendar.dateField} primaryField={calendar.primaryField} colorField={calendar.colorField} timeZone={timeZone} onClose={close} onSaved={calendar.refetch} />}
     {general && draft && (outlookItem || (!draft.rowId && saveTo === 'outlook')) && <HyperOutlookEventDialog initial={draft} item={outlookItem ?? undefined} timeZone={timeZone} onClose={close} onSaved={outlook.refresh} onItemChange={outlook.replace} confirmSend={send.confirm} saveTo={draft => destination('outlook', draft)} />}
+    {projectOccurrence && <HyperProjectCalendarEventDialog occurrence={projectOccurrence} timeZone={timeZone} onClose={close} onSaved={projectCalendar.refresh} />}
     {send.dialog}
   </div>;
 }
