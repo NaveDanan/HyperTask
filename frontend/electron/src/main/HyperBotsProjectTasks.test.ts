@@ -325,6 +325,8 @@ it('normalizes an end-only update to an all-day event in the approval card and s
   expect(binding.card).toContainEqual({
     label: 'End', value: lastDay.toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }),
   });
+  // A date-only update leaves the stored title, and any mentions in it, untouched.
+  expect(request.mock.calls.some(([event, payload]) => event === 'UpdateCell' && fromBinary(CellChangesetPBSchema, payload).fieldId === 'title')).toBe(false);
 });
 
 it('searches both date fields on one calendar database and deduplicates linked views', async () => {

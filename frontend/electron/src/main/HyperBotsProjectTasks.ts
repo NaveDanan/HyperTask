@@ -705,7 +705,7 @@ export class HyperBotsProjectTasks {
       : [
         [source.statusField?.id, current.statusField],
         [source.peopleField?.id, current.peopleField],
-        [source.mappedAssignee?.id, current.mappedAssignee],
+        [source.mappedAssignee?.id, current.mappedAssignee ?? current.peopleField],
         [source.config?.start_field_id, current.fields.find(field => field.id === current.config?.start_field_id)],
         [source.config?.end_field_id, current.fields.find(field => field.id === current.config?.end_field_id)],
       ]);
@@ -943,7 +943,9 @@ export class HyperBotsProjectTasks {
       viewId: scope.view!.id, layoutType: DatabaseLayoutPB.Calendar, oneOfCalendar: { case: 'calendar', value: create(CalendarLayoutSettingPBSchema, { ...create(CalendarLayoutSettingPBSchema), ...scope.configured, fieldId: dateField.id }) },
     });
     const rowId = 'rowId' in input ? input.rowId : undefined;
-    const saved = await this.changeTask(table, { title: input.title ?? scope.event!.title, description: this.sourceDescription(input.description ?? (input.source ? scope.event?.description : undefined), input.source) }, rowId, onCreate);
+    const description = this.sourceDescription(input.description ?? (input.source ? scope.event?.description : undefined), input.source);
+    // An update writes the title only when the caller changes it, so mentions in the stored title survive.
+    const saved = await this.changeTask(table, rowId ? { rowId, title: input.title, description } : { title: input.title ?? scope.event!.title, description }, rowId, onCreate);
     try {
       await scope.core.writeVoid('UpdateDateCell', DateCellChangesetPBSchema, { cellId: { viewId: scope.view!.id, rowId: saved.task.rowId, fieldId: dateField.id },
         oneOfTimestamp: { case: 'timestamp', value: BigInt(Math.floor(Date.parse(start) / 1000)) }, oneOfEndTimestamp: { case: 'endTimestamp', value: BigInt(Math.floor(Date.parse(end) / 1000)) },

@@ -617,7 +617,8 @@ export class HyperTaskHubService {
         if (native) {
           // The native row was written, but another Kanban sync can run before the next source read.
           for (const record of cachedRecords) {
-            if (record.id !== native.id) continue;
+            // A newer source read replaced this record during the write, so its observation wins.
+            if (record.id !== native.id || record.observedAt.iso !== native.observedAt.iso) continue;
             if (update.state !== undefined && record.initialState === native.initialState) {
               record.initialState = update.state;
               record.completion = update.state === 'done' ? 'complete' : 'open';
