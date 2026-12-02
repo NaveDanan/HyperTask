@@ -104,6 +104,15 @@ function sourcePropertyValue(field: FieldPB, cell: CellPB) {
 
 type MoveProperty = { field: FieldPB; value: string };
 
+/** Select options get new ids on another board, so a moved select value matches by option names. */
+export function sameMovedValue(field: FieldPB, copied: string, source: string) {
+  if (copied === source) return true;
+  if (field.fieldType !== FieldType.SingleSelect && field.fieldType !== FieldType.MultiSelect) return false;
+  const names = (value: string) => { try { return JSON.stringify((JSON.parse(value) as { selectOptions?: { name: string }[] }).selectOptions?.map(option => option.name) ?? []); } catch { return null; } };
+  const copiedNames = names(copied);
+  return copiedNames !== null && copiedNames === names(source);
+}
+
 const propertyName = (field: FieldPB) => field.name || field.id;
 const unpreserved = (fields: FieldPB[]) => new HyperBotsToolError('refused',
   'HyperTask could not preserve the source properties ' + fields.map(field => '“' + propertyName(field) + '”').join(', ') + '. Transfer them in the app before moving this row.');
@@ -710,7 +719,7 @@ export class HyperBotsProjectTasks {
       const field = isHubOrigin ? current.fields.find(isHubOriginField) : mapped.get(property.field.id);
       if (field?.fieldType === property.field.fieldType && field.id !== current.descriptionField?.id) {
         try {
-          if (sourcePropertyValue(field, await current.cell(rowId, field.id)) === property.value) continue;
+          if (sameMovedValue(field, sourcePropertyValue(field, await current.cell(rowId, field.id)), property.value)) continue;
         } catch { /* The notes must carry any value the destination field could not confirm. */ }
       }
       if (isHubOrigin) throw unpreserved([property.field]);

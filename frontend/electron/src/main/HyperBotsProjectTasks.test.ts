@@ -23,7 +23,7 @@ import { AuthTypePB, RepeatedWorkspaceMemberPBSchema } from '@shared/protobuf/hy
 import { hyperBotsReadIdentity } from './HyperBotsHub';
 import { HyperBotsProjectCore } from './HyperBotsProjectCore';
 import { hyperCoreWithGeneralKanban } from './HyperGeneralKanbanCore';
-import { HyperBotsProjectTasks, hyperAllDayLastDay } from './HyperBotsProjectTasks';
+import { HyperBotsProjectTasks, hyperAllDayLastDay, sameMovedValue } from './HyperBotsProjectTasks';
 import { hyperBotsProjectTools } from './HyperBotsProjectTools';
 import { coreBinaryPath } from './core/binary';
 import { CoreProcess } from './core/process';
@@ -474,4 +474,12 @@ it('stores a model all-day end of next midnight as the last day, keeping its off
   expect(hyperAllDayLastDay(day).end).toBe('2026-12-09T00:00:00+02:00');
   expect(hyperAllDayLastDay({ ...day, end: '2027-01-01T00:00:00Z' }).end).toBe('2026-12-31T00:00:00Z');
   for (const input of [{ ...day, allDay: false }, { ...day, end: '2026-12-10T09:00:00+02:00' }, { ...day, end: day.start }, { allDay: true, end: day.end }]) expect(hyperAllDayLastDay(input)).toBe(input);
+});
+
+it('matches a moved status by option name, not by board-specific option ids', () => {
+  const status = create(FieldPBSchema, { id: 'status', name: 'Status', fieldType: FieldType.SingleSelect });
+  const cell = (id: string, name: string) => JSON.stringify({ selectOptions: [{ id, name, color: 0 }] });
+  expect(sameMovedValue(status, cell('Lkd2', 'To Do'), cell('gdqt', 'To Do'))).toBe(true);
+  expect(sameMovedValue(status, cell('Lkd2', 'Doing'), cell('gdqt', 'To Do'))).toBe(false);
+  expect(sameMovedValue(create(FieldPBSchema, { fieldType: FieldType.RichText }), 'a', 'b')).toBe(false);
 });
