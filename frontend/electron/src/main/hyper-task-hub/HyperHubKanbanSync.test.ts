@@ -15,6 +15,7 @@ import { DatabaseViewSettingPBSchema } from '@shared/protobuf/hyper-database2/se
 import { RepeatedViewPBSchema, ViewIdPBSchema, ViewLayoutPB, ViewPBSchema, type ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { WorkspaceLatestPBSchema } from '@shared/protobuf/hyper-folder/workspace_pb';
 import { UserProfilePBSchema } from '@shared/protobuf/hyper-user/user_profile_pb';
+import { AuthTypePB, WorkspaceTypePB } from '@shared/protobuf/hyper-user/workspace_pb';
 import { hyperBotsReadIdentity } from '../HyperBotsHub';
 import { Status } from '../core/protocol';
 import { HyperHubMirror } from './HyperHubMirror';
@@ -34,17 +35,15 @@ const ok = <D extends DescMessage>(schema: D, input: MessageInitShape<D>) => ({
 
 interface MockDateValue { timestamp: bigint | null; includeTime: boolean }
 
-function createMockKanbanCore(extraViews: ViewPB[] = []) {
+function createMockKanbanCore(extraViews: ViewPB[] = [], userAuthType = AuthTypePB.Local) {
   const boardView = create(ViewPBSchema, {
     id: 'home-board',
-    parentViewId: 'home-general',
     name: 'Hyper-Kanban',
     layout: ViewLayoutPB.Board,
+    oneOfCreatedBy: { case: 'createdBy', value: 1n },
     oneOfExtra: { case: 'extra', value: JSON.stringify({ hyper_general_kanban: true }) },
   });
-  const general = create(ViewPBSchema, { id: 'home-general', parentViewId: 'home-space', oneOfExtra: { case: 'extra', value: '{"hyper_general_project":true}' } });
-  const space = create(ViewPBSchema, { id: 'home-space', parentViewId: 'workspace', oneOfExtra: { case: 'extra', value: '{"is_space":true,"space_permission":1}' } });
-  const views: ViewPB[] = [boardView, general, space, ...extraViews];
+  const views: ViewPB[] = [boardView, ...extraViews];
 
   const initialStatusOptions = [
     create(SelectOptionPBSchema, { id: 'opt-todo', name: 'To Do', color: SelectOptionColorPB.Purple }),
@@ -79,10 +78,11 @@ function createMockKanbanCore(extraViews: ViewPB[] = []) {
 
   const request = vi.fn(async (op: string, payload: Uint8Array) => {
     switch (op) {
-      case 'GetUserProfile': return ok(UserProfilePBSchema, { id: 1n });
+      case 'GetUserProfile': return ok(UserProfilePBSchema, {
+        id: 1n, userAuthType, workspaceType: userAuthType === AuthTypePB.Server ? WorkspaceTypePB.ServerW : WorkspaceTypePB.LocalW,
+      });
       case 'GetCurrentWorkspaceSetting': return ok(WorkspaceLatestPBSchema, { workspaceId: 'workspace' });
       case 'GetAllViews': return ok(RepeatedViewPBSchema, { items: views });
-      case 'ReadPrivateViews': return ok(RepeatedViewPBSchema, { items: [space, general, boardView] });
       case 'GetView': {
         const { value } = fromBinary(ViewIdPBSchema, payload);
         const found = views.find(v => v.id === value);
@@ -347,6 +347,59 @@ describe('HyperHubKanbanSync helpers', () => {
 });
 
 describe('HyperHubKanbanSync integration with HyperTaskHubService', () => {
+  it.for([
+    { mode: 'local', auth: AuthTypePB.Local, boardTitles: ['Jira task', 'Project task'] },
+    { mode: 'shared', auth: AuthTypePB.Server, boardTitles: ['Jira task', 'Previously mirrored project task'] },
+  ])('syncs native project tasks according to $mode workspace mode', async ({ auth, boardTitles }, { onTestFinished }) => {
+    const d = disk();
+    onTestFinished(d.cleanup);
+    const mock = createMockKanbanCore([], auth);
+    const accountId = (await hyperBotsReadIdentity(mock.request))!.key;
+    const origin = create(FieldPBSchema, { id: 'origin', name: HYPER_HUB_ORIGIN_FIELD_NAME, fieldType: FieldType.RichText });
+    const link = create(FieldPBSchema, { id: 'link', name: HYPER_HUB_SOURCE_LINK_FIELD_NAME, fieldType: FieldType.RichText });
+    mock.fields.push(origin, link);
+    mock.addNativeRow('Previously mirrored project task', 'To Do');
+    mock.rows[0]!.text[origin.id] = hyperHubHash('old-origin');
+    mock.rows[0]!.text[link.id] = 'hypertask:project-db/old-row';
+
+    const jira = { ...record(), title: 'Jira task' };
+    const key = { kind: 'hypertask' as const, workspaceId: 'workspace', databaseId: 'project-db', rowId: 'project-row' };
+    const native: HyperHubRecord = {
+      ...record(), id: 'native-project-task', key, openTarget: { ...key, viewId: 'project-board' },
+      title: 'Project task', jiraAlias: undefined,
+    };
+    const store = d.open(accountId, 'workspace');
+    store.commit(() => true, draft => { draft.setup = setup; });
+    const mirror = new HyperHubMirror(mock.request, accountId, 'workspace');
+    const service = new HyperTaskHubService(store, {
+      accountId, workspaceId: 'workspace', generation: 1, validate: async () => true,
+      automaticSources: async () => [{
+        kind: 'hypertask', connectionId: 'hypertask', queryId: 'project-db', label: 'Project board', check: async () => {},
+        read: async scope => ({ records: [{ ...native, scope }], completeness: 'complete', cursor: null }),
+      }],
+      queries: () => [{
+        kind: 'jira', connectionId: 'jira', queryId: 'ENG', label: 'Jira', check: async () => {},
+        read: async scope => ({ records: [{ ...jira, scope }], completeness: 'complete', cursor: null }),
+      }],
+      mirror, changed: vi.fn(), openExternal: vi.fn(),
+    });
+    onTestFinished(() => service.close());
+
+    const snapshot = await service.refresh({ scopeGeneration: 1, expectedRevision: service.version.revision });
+    expect(snapshot.tasks.map(task => task.title)).toContain('Project task');
+    expect(mock.rows.map(row => mock.readCard(row).title).sort()).toEqual(boardTitles);
+
+    if (auth === AuthTypePB.Server) {
+      const signal = new AbortController().signal;
+      await expect(mirror.destination(signal, true)).rejects.toThrow('Project tasks can only be mirrored in a local workspace.');
+      await expect(mirror.apply({
+        boardId: mock.boardView.id, destination: mock.boardView.name, title: 'Project task',
+        link: 'hypertask:project-db/project-row', originKey: 'native-project-task',
+      }, signal, async () => {})).rejects.toThrow('Project tasks can only be mirrored in a local workspace.');
+      expect(mock.rows.map(row => mock.readCard(row).title).sort()).toEqual(boardTitles);
+    }
+  });
+
   it('syncs active Task Hub tasks with status, project, and due date idempotently without duplicating, keeps triage/dismissed off board, and syncs bidirectionally without loops', async ({ onTestFinished }) => {
     const d = disk();
     onTestFinished(d.cleanup);

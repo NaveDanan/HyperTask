@@ -255,7 +255,7 @@ export class HyperHubKanbanSync {
       synced: false, created: 0, updated: 0, deleted: 0, wroteToBoard: false,
       hubUpdates: [], createdMirrorRows: {}, removedMirrorKeys: [],
     };
-    return this.mirror.withBoard(options.signal, Boolean(options.createBoard), async ({ core, view, views, isPrivate, verifyPrivate, verifyWritable }) => {
+    return this.mirror.withBoard(options.signal, Boolean(options.createBoard), async ({ core, view, views, sharedWorkspace, verifyWritable }) => {
       if (!view) return empty;
       const viewId = view.id;
       const db = await core.read('GetDatabase', DatabasePBSchema, DatabaseViewIdPBSchema, { value: viewId });
@@ -474,8 +474,7 @@ export class HyperHubKanbanSync {
         });
 
         for (const item of tasks) {
-          const nativeProject = !item.isNativeGeneralKanban && item.primary?.key.kind === 'hypertask';
-          if (nativeProject && (!isPrivate || !await verifyPrivate())) continue;
+          if (sharedWorkspace && !item.isNativeGeneralKanban && item.primary?.key.kind === 'hypertask') continue;
           const syncKey = item.isNativeGeneralKanban && item.nativeRowId ? `native:${item.nativeRowId}` : item.originKey;
           if (seenSyncKeys.has(syncKey)) continue;
           seenSyncKeys.add(syncKey);
@@ -534,7 +533,6 @@ export class HyperHubKanbanSync {
             if (project) data[project.field.id] = project.option.id;
             if (link && item.sourceLink) data[link.id] = item.sourceLink;
 
-            if (nativeProject && !await verifyPrivate()) continue;
             const created = await core.write('CreateRow', RowMetaPBSchema, CreateRowPayloadPBSchema, {
               viewId,
               rowPosition: { position: OrderObjectPositionTypePB.End },
@@ -718,7 +716,7 @@ export class HyperHubKanbanSync {
 
         // Native project rows are live sources. Remove only their managed aggregate card
         // when the source disappears, is locked, trashed, or loses access.
-        if (options.reconcileNative && isPrivate && await verifyPrivate()) {
+        if (options.reconcileNative && !sharedWorkspace) {
           const live = new Set(tasks.map(task => task.originKey));
           for (const row of rowsById.values()) if (row.originKey && row.link?.startsWith('hypertask:') && !live.has(row.originKey)) {
             await beginWrite();

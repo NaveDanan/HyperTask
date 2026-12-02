@@ -1,9 +1,7 @@
 import { HYPER_HUB_ORIGIN_FIELD_NAME, HYPER_HUB_SOURCE_LINK_FIELD_NAME } from '@shared/HyperHubSyncFields';
-import { hyperGeneralKind } from '@shared/HyperGeneralProject';
-import { GetWorkspaceViewPBSchema } from '@shared/protobuf/hyper-folder/workspace_pb';
 import { ensureHyperGeneralProjectCore } from '../HyperGeneralProjectCore';
 import { AFRolePB, AuthTypePB, WorkspaceTypePB, UserWorkspaceIdPBSchema } from '@shared/protobuf/hyper-user/workspace_pb';
-import { UserProfilePBSchema, UserWorkspacePBSchema } from '@shared/protobuf/hyper-user/user_profile_pb';
+import { UserProfilePBSchema, UserWorkspacePBSchema, type UserProfilePB } from '@shared/protobuf/hyper-user/user_profile_pb';
 import { AFAccessLevelPB, SharedViewSectionPB, GetSharedViewSectionResponsePBSchema,
   RepeatedSharedUserPBSchema, GetSharedUsersPayloadPBSchema, type ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { hyperIsGeneralKanban } from '@shared/HyperTaskView';
@@ -14,12 +12,12 @@ import { CellIdPBSchema, CellPBSchema } from '@shared/protobuf/hyper-database2/c
 import { CreateRowPayloadPBSchema, RowMetaPBSchema } from '@shared/protobuf/hyper-database2/row_entities_pb';
 import { OrderObjectPositionTypePB } from '@shared/protobuf/hyper-database2/position_entities_pb';
 import { HyperBotsProjectCore, type HyperBotsProjectRequest } from '../HyperBotsProjectCore';
+import { hyperIsSharedWorkspace } from '../HyperSharedWorkspace';
 
 const queues = new Map<string, Promise<unknown>>();
 export class HyperHubMirror {
   constructor(private readonly request: HyperBotsProjectRequest, private readonly account: string, private readonly workspace: string) {}
-  private async writable(core: HyperBotsProjectCore, view?: ViewPB) {
-    const user = await core.read('GetUserProfile', UserProfilePBSchema);
+  private async writable(core: HyperBotsProjectCore, user: UserProfilePB, view?: ViewPB) {
     if (user.userAuthType === AuthTypePB.Local || user.workspaceType === WorkspaceTypePB.LocalW) return;
     if (view?.oneOfCreatedBy.value === user.id) return;
     const workspace = await core.read('GetUserWorkspace', UserWorkspacePBSchema, UserWorkspaceIdPBSchema, { workspaceId: this.workspace });
@@ -33,32 +31,22 @@ export class HyperHubMirror {
     }
     throw new Error('Board write access denied.');
   }
-  private async privateViewIds(core: HyperBotsProjectCore) {
-    const result = await core.read('ReadPrivateViews', RepeatedViewPBSchema, GetWorkspaceViewPBSchema, {
-      value: this.workspace, includeNested: true,
-    }).catch(() => undefined);
-    return new Set(result?.items.map(view => view.id));
-  }
-  private async board(signal: AbortSignal, create: boolean, requirePrivate = false) {
+  private async board(signal: AbortSignal, create: boolean, nativeProject = false) {
     const core = new HyperBotsProjectCore(this.request, this.account, signal);
     if (await core.pin() !== this.workspace) throw new Error('Workspace changed.');
+    const user = await core.read('GetUserProfile', UserProfilePBSchema);
+    const sharedWorkspace = hyperIsSharedWorkspace(user);
+    if (sharedWorkspace && nativeProject) throw new Error('Project tasks can only be mirrored in a local workspace.');
     const boards = await core.read('GetAllViews', RepeatedViewPBSchema);
-    const privateIds = await this.privateViewIds(core);
-    const marked = boards.items.filter(view => hyperGeneralKind(view) === 'kanban');
-    const projects = new Set(boards.items.filter(view => hyperGeneralKind(view) === 'project').map(view => view.id));
-    const privateBoard = marked.find(view => privateIds.has(view.id) && projects.has(view.parentViewId));
-    if (requirePrivate && !privateBoard && marked.length) throw new Error('The board is outside private General.');
-    const board = privateBoard ?? marked[0];
-    if (!board) await this.writable(core);
+    const board = boards.items.find(v => v.layout === ViewLayoutPB.Board && hyperIsGeneralKanban(v));
+    if (!board) await this.writable(core, user);
     const view = board ? await core.read('GetView', ViewPBSchema, ViewIdPBSchema, { value: board.id }) :
       create ? await core.write('CreateView', ViewPBSchema, CreateViewPayloadPBSchema, { parentViewId: (await ensureHyperGeneralProjectCore(core, this.workspace)).id, layout: ViewLayoutPB.Board,
         name: 'Hyper-Kanban', oneOfExtra: { case: 'extra', value: JSON.stringify({ hyper_general_kanban: true }) } }) : undefined;
     if (view && (!hyperIsGeneralKanban(view) || view.oneOfIsLocked.value)) throw new Error('Board is unavailable.');
-    const isPrivate = view !== undefined && (board ? privateBoard?.id === view.id : (await this.privateViewIds(core)).has(view.id));
-    if (requirePrivate && view && !isPrivate) throw new Error('The board is outside private General.');
-    if (view) await this.writable(core, view);
+    if (view) await this.writable(core, user, view);
     await core.pin();
-    return { core, view, views: boards.items, isPrivate };
+    return { core, view, views: boards.items, sharedWorkspace };
   }
   enqueue<T>(run: () => Promise<T>): Promise<T> {
     const key = JSON.stringify([this.account, this.workspace]);
@@ -67,41 +55,35 @@ export class HyperHubMirror {
     return work.finally(() => { if (queues.get(key) === work) queues.delete(key); });
   }
   withBoard<T>(signal: AbortSignal, create: boolean, run: (ctx: {
-    core: HyperBotsProjectCore; view: ViewPB | undefined; views: ViewPB[];
-    isPrivate: boolean;
-    verifyPrivate: () => Promise<boolean>;
+    core: HyperBotsProjectCore; view: ViewPB | undefined; views: ViewPB[]; sharedWorkspace: boolean;
     verifyWritable: (view: ViewPB) => Promise<void>;
   }) => Promise<T>): Promise<T> {
     return this.enqueue(async () => {
-      const { core, view, views, isPrivate } = await this.board(signal, create);
-      return run({ core, view, views, isPrivate, verifyPrivate: async () => !!view && (await this.privateViewIds(core)).has(view.id),
-        verifyWritable: current => this.writable(core, current) });
+      const { core, view, views, sharedWorkspace } = await this.board(signal, create);
+      return run({ core, view, views, sharedWorkspace, verifyWritable: async current => {
+        const user = await core.read('GetUserProfile', UserProfilePBSchema);
+        await this.writable(core, user, current);
+      } });
     });
   }
-  async destination(signal: AbortSignal, requirePrivate = false) {
-    const { view } = await this.board(signal, false, requirePrivate);
+  async destination(signal: AbortSignal, nativeProject = false) {
+    const { view } = await this.board(signal, false, nativeProject);
     return { boardId: view?.id, destination: view?.name || 'Hyper-Kanban', audience: this.workspace };
   }
   apply(input: { boardId?: string; destination: string; title: string; link: string; originKey: string }, signal: AbortSignal, check: () => Promise<void>) {
     return this.enqueue(async () => {
       await check();
-      const requirePrivate = input.link.startsWith('hypertask:');
-      const { core, view } = await this.board(signal, true, requirePrivate);
+      const { core, view } = await this.board(signal, true, input.link.startsWith('hypertask:'));
       if (!view || input.boardId && input.boardId !== view.id || (view.name || 'Hyper-Kanban') !== input.destination) throw new Error('Board changed.');
       const viewId = view.id;
       const db = await core.read('GetDatabase', DatabasePBSchema, DatabaseViewIdPBSchema, { value: viewId });
       const { items } = await core.read('GetFields', RepeatedFieldPBSchema, GetFieldPayloadPBSchema, { viewId });
       const title = items.find(f => f.isPrimary && f.fieldType === FieldType.RichText);
       if (!title) throw new Error('Board has no title field.');
-      const verifyPrivacy = async () => {
-        if (requirePrivate && !(await this.privateViewIds(core)).has(viewId)) throw new Error('The board is outside private General.');
-      };
       const ensure = async (name: string) => {
         const fields = items.filter(f => f.name === name);
         if (fields.length > 1 || fields[0] && (fields[0].isPrimary || fields[0].fieldType !== FieldType.RichText)) throw new Error('Ambiguous board fields.');
-        if (fields[0]) return fields[0];
-        await verifyPrivacy();
-        return core.write('CreateField', FieldPBSchema, CreateFieldPayloadPBSchema, {
+        return fields[0] ?? core.write('CreateField', FieldPBSchema, CreateFieldPayloadPBSchema, {
           viewId, fieldType: FieldType.RichText, oneOfFieldName: { case: 'fieldName', value: name } });
       };
       const origin = await ensure(HYPER_HUB_ORIGIN_FIELD_NAME);
@@ -114,8 +96,8 @@ export class HyperHubMirror {
       await check();
       const current = await core.read('GetView', ViewPBSchema, ViewIdPBSchema, { value: viewId });
       if (current.id !== viewId || current.oneOfIsLocked.value || !hyperIsGeneralKanban(current)) throw new Error('Board changed.');
-      await this.writable(core, current);
-      await verifyPrivacy();
+      const user = await core.read('GetUserProfile', UserProfilePBSchema);
+      await this.writable(core, user, current);
       const row = await core.write('CreateRow', RowMetaPBSchema, CreateRowPayloadPBSchema, { viewId, rowPosition: { position: OrderObjectPositionTypePB.End },
         data: { [title.id]: input.title, [link.id]: input.link, [origin.id]: input.originKey } });
       if (!row.id) throw new Error('Missing row receipt.');

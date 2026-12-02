@@ -10,28 +10,6 @@ export function hyperGeneralKind(view: Pick<ViewPB, 'layout' | 'oneOfExtra'>): H
   if (view.layout === ViewLayoutPB.Calendar && hyperIsGeneralCalendar(view)) return 'calendar';
 }
 
-export function hyperGeneralSpace(view: ViewPB, byId: ReadonlyMap<string, ViewPB>): ViewPB | undefined {
-  const seen = new Set<string>();
-  let parent = byId.get(view.parentViewId);
-  while (parent && !seen.has(parent.id)) {
-    if (hyperTaskViewExtra(parent)?.is_space === true) return parent;
-    seen.add(parent.id);
-    parent = byId.get(parent.parentViewId);
-  }
-}
-
-/** A marked legacy widget outside private General is not an aggregate destination. */
-export function hyperPrivateGeneralWidget(views: readonly ViewPB[], kind: 'kanban' | 'calendar'): ViewPB | undefined {
-  const byId = new Map(views.map(view => [view.id, view]));
-  return views.find(view => {
-    if (hyperGeneralKind(view) !== kind) return false;
-    const project = byId.get(view.parentViewId);
-    if (!project || hyperGeneralKind(project) !== 'project') return false;
-    const space = hyperGeneralSpace(project, byId);
-    return !!space && hyperTaskViewExtra(space)?.space_permission === 1;
-  });
-}
-
 /** General's page text: seeded into the document and rendered by the General page. */
 export const HYPER_GENERAL_DESCRIPTION = {
   heading: 'All projects in one place',

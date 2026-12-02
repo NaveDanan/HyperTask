@@ -16,7 +16,7 @@ export function ensureHyperGeneralKanban(workspaceId: string): Promise<ViewPB> {
     const key = `hyperGeneralKanbanViewId:${workspaceId}`, cached = KeyValueStorage.get(key);
     // GetAllViews excludes trash (including descendants) in the core.
     const views = hyperKanbanUnwrap(await ViewBackendService.getAllViews()).items;
-    const valid = (view: ViewPB) => view.parentViewId === general.id && view.layout === ViewLayoutPB.Board && hyperIsGeneralKanban(view);
+    const valid = (view: ViewPB) => view.layout === ViewLayoutPB.Board && hyperIsGeneralKanban(view);
     let view = views.find(view => view.id === cached && valid(view)) ?? views.find(valid);
     if (!view) {
       if (!sidebarSpace.store.getState().isInitialized || sidebarSpace.actions.workspaceId !== workspaceId) throw new Error('The board workspace is not ready.');

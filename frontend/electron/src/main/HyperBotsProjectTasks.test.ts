@@ -57,7 +57,9 @@ it('returns a blank-title task by exact row ID in General and in the project boa
   const tasks = new HyperBotsProjectTasks(request, (await hyperBotsReadIdentity(request))!.key);
   const signal = new AbortController().signal;
   for (const destination of [{ view: 'general' as const }, { viewId: board.id }]) {
-    expect(await tasks.search(destination, signal)).toMatchObject({ tasks: [{ rowId: 'named', title: 'Named task' }] });
+    const named = { tasks: [{ rowId: 'named', title: 'Named task' }] };
+    expect(await tasks.search(destination, signal)).toMatchObject(named);
+    expect(await tasks.search({ ...destination, query: 'named' }, signal)).toMatchObject(named);
     expect(await tasks.search({ ...destination, rowId: 'blank' }, signal)).toMatchObject({ tasks: [{ rowId: 'blank', title: '' }], nextOffset: null });
   }
 });

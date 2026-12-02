@@ -54,14 +54,8 @@ pub(crate) async fn read_private_views_handler(
   folder: AFPluginState<Weak<FolderManager>>,
 ) -> DataResult<RepeatedViewPB, HyperError> {
   let folder = upgrade_folder(folder)?;
-  let payload = data.into_inner();
-  let include_nested = payload.include_nested;
-  let params: GetWorkspaceViewParams = payload.try_into()?;
-  let child_views = if include_nested {
-    folder.get_workspace_private_entries(&params.value).await?
-  } else {
-    folder.get_workspace_private_views().await?
-  };
+  let _params: GetWorkspaceViewParams = data.into_inner().try_into()?;
+  let child_views = folder.get_workspace_private_views().await?;
   let repeated_view: RepeatedViewPB = child_views.into();
   data_result_ok(repeated_view)
 }

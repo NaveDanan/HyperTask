@@ -205,25 +205,6 @@ impl FolderManager {
     }
   }
 
-  pub async fn get_workspace_private_entries(&self, workspace_id: &str) -> HyperResult<Vec<ViewPB>> {
-    if self.user.workspace_id()?.to_string() != workspace_id {
-      return Err(HyperError::new(ErrorCode::InvalidParams, "Workspace changed"));
-    }
-    let lock = self.mutex_folder.load_full().ok_or_else(folder_not_init_error)?;
-    let folder = lock.read().await;
-    if folder.get_workspace_id().as_deref() != Some(workspace_id) {
-      return Err(HyperError::new(ErrorCode::InvalidParams, "Workspace changed"));
-    }
-    let trash_ids = Self::get_all_trash_ids(&folder);
-    Ok(folder
-      .get_my_private_sections()
-      .into_iter()
-      .filter(|item| !trash_ids.contains(&item.id))
-      .filter_map(|item| folder.get_view(&item.id))
-      .map(view_pb_without_child_views_from_arc)
-      .collect())
-  }
-
   #[instrument(level = "trace", skip_all, err)]
   pub(crate) async fn make_folder<T: Into<Option<FolderNotify>>>(
     &self,
@@ -928,9 +909,7 @@ impl FolderManager {
     let prev_view_id = params.prev_view_id;
     let from_section = params.from_section;
     let to_section = params.to_section;
-    let guarded = params.guard_private_move && to_section == Some(ViewSectionPB::Private);
-    let view_id = view_id.to_string();
-    let view = self.get_view_pb(&view_id).await?;
+    let view = self.get_view_pb(&view_id.to_string()).await?;
     // if the view is locked, the view can't be moved
     if view.is_locked.unwrap_or(false) {
       return Err(HyperError::view_is_locked());
@@ -939,32 +918,16 @@ impl FolderManager {
     let old_parent_id = Uuid::from_str(&view.parent_view_id)?;
     if let Some(lock) = self.mutex_folder.load_full() {
       let mut folder = lock.write().await;
-      if guarded && !folder.get_my_private_sections().iter().any(|entry| entry.id == view_id) {
-        // The flat view index omits other users’ private entries. Check the full subtree here.
-        let user_id = self.user.user_id()?;
-        let subtree = folder.get_view_recursively(&view_id);
-        if subtree.is_empty() || subtree.iter().any(|view| view.created_by != Some(user_id)) {
-          return Err(HyperError::new(
-            ErrorCode::NotEnoughPermissions,
-            "Private move requires ownership of the subtree",
-          ));
-        }
-      }
-      if !guarded || old_parent_id != new_parent_id {
-        let moved = folder.move_nested_view(
-          &view_id,
-          &new_parent_id.to_string(),
-          prev_view_id.map(|s| s.to_string()),
-        );
-        if guarded && moved.is_none() {
-          return Err(HyperError::record_not_found());
-        }
-      }
-      if guarded || from_section != to_section {
+      folder.move_nested_view(
+        &view_id.to_string(),
+        &new_parent_id.to_string(),
+        prev_view_id.map(|s| s.to_string()),
+      );
+      if from_section != to_section {
         if to_section == Some(ViewSectionPB::Private) {
-          folder.add_private_view_ids(vec![view_id]);
+          folder.add_private_view_ids(vec![view_id.to_string()]);
         } else {
-          folder.delete_private_view_ids(vec![view_id]);
+          folder.delete_private_view_ids(vec![view_id.to_string()]);
         }
       }
       notify_parent_view_did_change(workspace_id, &folder, vec![new_parent_id, old_parent_id]);
