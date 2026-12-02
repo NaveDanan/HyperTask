@@ -7,6 +7,9 @@ import { HyperBotToolLogo } from './HyperBotBrandLogos';
 const botName = (settings: HyperBotsSettings | null | undefined, id: string) => settings?.bots.find(bot => bot.id === id)?.name ?? id;
 const STATUS_LABEL: Record<HyperBotsApprovalStatus, string> = { pending: 'waiting', approved: 'approved', executing: 'running', done: 'done', denied: 'denied', failed: 'failed', unknown: 'unknown', skipped: 'skipped — the bot no longer has this tool' };
 type Decide = (id: string, approved: boolean, delivery?: HyperBotsDelivery) => void;
+// Only mail can be saved as a draft; project sharing is a delivery that sends workspace invitations.
+const hyperMailDelivery = (name: string) => { const tool = HYPER_BOTS_TOOLS[name as keyof typeof HYPER_BOTS_TOOLS]; return !!tool?.delivery && tool.group === 'outlook-mail'; };
+const hyperInviteDelivery = (name: string) => name === 'hypertask_share_project';
 function HyperBotApprovalDetails({ approval, name }: { approval: HyperBotsApproval; name: string }) {
   const tool = HYPER_BOTS_TOOLS[approval.tool as keyof typeof HYPER_BOTS_TOOLS];
   const write = approval.access === 'write';
@@ -34,7 +37,9 @@ export function HyperBotsApprovalCard({ approval, botName, busy, onDecide }: { a
     <HyperBotApprovalDetails approval={approval} name={botName} />
     <div className="flex flex-wrap justify-end gap-2">
       <Button variant="ghost" size="sm" disabled={busy} onClick={() => onDecide(approval.id, false)}>Deny</Button>
-      {tool?.delivery
+      {hyperInviteDelivery(approval.tool)
+        ? <Button size="sm" disabled={busy} onClick={() => onDecide(approval.id, true, 'send')}>{spinner}Share and invite</Button>
+        : tool?.delivery
         ? <>
           <Button variant="secondary" size="sm" disabled={busy} onClick={() => onDecide(approval.id, true, 'draft')}>Save to Drafts</Button>
           <Button size="sm" disabled={busy} onClick={() => onDecide(approval.id, true, 'send')}>{spinner}Send</Button>
@@ -62,15 +67,17 @@ export function HyperBotTurnApproval({ approvals, settings, deciding, onDecide }
   if (!first) return null;
   const busy = approvals.some(row => deciding.includes(row.id));
   if (!first.turnId) return <HyperBotsApprovalCard approval={first} botName={botName(settings, first.botId)} busy={busy} onDecide={onDecide} />;
-  // Mail wording only when a bot in this turn can send mail; an unknown bot keeps it.
-  const mail = approvals.some(row => {
+  // Mail or invitation wording only when a bot in this turn can deliver it; an unknown bot keeps both.
+  const can = (test: (name: string) => boolean) => approvals.some(row => {
     const bot = settings?.bots.find(item => item.id === row.botId);
-    return !bot || bot.tools.some(name => HYPER_BOTS_TOOLS[name]?.delivery);
+    return !bot || test(row.tool) || bot.tools.some(test);
   });
+  const mail = can(hyperMailDelivery), invites = can(hyperInviteDelivery);
+  const reach = mail && invites ? ' Approving can send mail and invite people to the workspace.' : mail ? ' Approving can send mail.' : invites ? ' Approving can invite people to the workspace.' : '';
   return <section aria-label="Approve Hyper-Bot turn" className="card approval-card space-y-2 rounded-lg border border-border bg-card p-3 text-sm">
     <div className="space-y-1">
       <h3 className="font-medium">Allow tools for this turn?</h3>
-      <p className="text-xs text-muted-foreground">Your choice covers these actions and any follow-up actions for this request.{mail && ' Approving can send mail.'}</p>
+      <p className="text-xs text-muted-foreground">Your choice covers these actions and any follow-up actions for this request.{reach}</p>
     </div>
     {approvals.map(row => <div key={row.id} id={'hyper-bot-request-' + row.id} tabIndex={-1} className="rounded-md border border-border p-2"><HyperBotApprovalDetails approval={row} name={botName(settings, row.botId)} /></div>)}
     <div className="flex flex-wrap justify-end gap-2">
