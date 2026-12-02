@@ -21,6 +21,8 @@ import { HyperCalendarDeleteDialog } from './HyperCalendarDeleteDialog';
 interface HyperCalendarDialogProps {
   initial: HyperCalendarDraft;
   saveTo?: (draft: HyperCalendarDraft) => ReactNode;
+  /** Where an aggregated event lives; shown under the title. */
+  source?: ReactNode;
   controller: HyperDatabaseController;
   dateField: HyperField;
   primaryField?: HyperField;
@@ -29,7 +31,7 @@ interface HyperCalendarDialogProps {
   onClose: () => void;
   onSaved: () => void;
 }
-export function HyperCalendarEventDialog({ initial, controller, dateField, primaryField, colorField, timeZone, onClose, onSaved, saveTo }: HyperCalendarDialogProps) {
+export function HyperCalendarEventDialog({ initial, controller, dateField, primaryField, colorField, timeZone, onClose, onSaved, saveTo, source }: HyperCalendarDialogProps) {
   const [state, setState] = useState(controller.state);
   useEffect(() => controller.store.subscribe(next => setState(next)), [controller]);
   const id = useId();
@@ -77,7 +79,7 @@ export function HyperCalendarEventDialog({ initial, controller, dateField, prima
   return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>
     <DialogContent className="flex max-h-[calc(100dvh_-_2rem)] flex-col gap-0 overflow-hidden rounded-xl p-0 shadow-xl sm:max-w-md" showCloseButton={!busy}>
       <DialogHeader className="shrink-0 border-b px-4 py-3 pr-12"><DialogTitle>{draft.rowId ? 'Edit event' : 'New event'}</DialogTitle>
-<DialogDescription className="sr-only">Set the title, dates and colour for this database row.</DialogDescription></DialogHeader>
+{source ? <DialogDescription className="text-xs">{source}</DialogDescription> : <DialogDescription className="sr-only">Set the title, dates and colour for this database row.</DialogDescription>}</DialogHeader>
       <form className="flex min-h-0 flex-1 flex-col" onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.target instanceof HTMLInputElement) { event.preventDefault(); void save(); } }} onSubmit={event => { event.preventDefault(); void save(); }}>
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4">
         {!draft.rowId && saveTo?.(draft)}

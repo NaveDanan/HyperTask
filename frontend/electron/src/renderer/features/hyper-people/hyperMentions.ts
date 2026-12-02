@@ -2,6 +2,11 @@ import type { HyperPerson } from '@shared/api';
 import { hyperParseMentions, type HyperMention } from '@shared/HyperPeopleMentions';
 export { hyperParseMentions, hyperSerializeMention, type HyperMention, type HyperMentionPart } from '@shared/HyperPeopleMentions';
 export function hyperMentionText(value: string): string { return hyperParseMentions(value).map(part => part.kind === 'text' ? part.text : '@' + part.person.name).join(''); }
+/** Direction of the first strong letter, for a truncating box whose `dir="auto"` child would hide it. */
+export function hyperTextDirection(value: string): 'rtl' | 'ltr' {
+  const strong = /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}]|\p{L}/u.exec(value)?.[0];
+  return strong && /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}]/u.test(strong) ? 'rtl' : 'ltr';
+}
 export function hyperMentionPeople(value: string): HyperMention[] {
   return [...new Map(hyperParseMentions(value).flatMap(part => part.kind === 'mention' ? [[part.person.email, part.person] as const] : [])).values()];
 }

@@ -34,5 +34,5 @@ export function HyperProjectCalendarEventDialog({ occurrence, timeZone, onClose,
     }).catch(error => { if (active) { showToast({ type: 'error', message: hyperCalendarError(error) }); onClose(); } });
     return () => { active = false; };
   }, [controller, state.status, state.view, state.rowIds, dateField, primaryField, data.rowId, occurrence, timeZone, onClose]);
-  return draft && dateField ? <HyperCalendarEventDialog initial={draft} controller={controller} dateField={dateField} primaryField={primaryField} timeZone={timeZone} onClose={onClose} onSaved={onSaved} /> : null;
+  return draft && dateField ? <HyperCalendarEventDialog source={<>In <bdi dir="auto" className="font-medium text-foreground">{data.projectName}</bdi>. Changes save to its calendar.</>} initial={draft} controller={controller} dateField={dateField} primaryField={primaryField} timeZone={timeZone} onClose={onClose} onSaved={onSaved} /> : null;
 }
