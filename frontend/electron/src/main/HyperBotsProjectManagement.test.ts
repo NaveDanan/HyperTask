@@ -9,7 +9,7 @@ import { ErrorCode } from '@shared/protobuf/hyper-error/code_pb';
 import { HyperErrorSchema } from '@shared/protobuf/hyper-error/errors_pb';
 import { AFAccessLevelPB, CreateViewPayloadPBSchema, RepeatedSharedUserPBSchema, RepeatedViewPBSchema, SharePageWithUserPayloadPBSchema, ViewIdPBSchema, ViewLayoutPB, ViewPBSchema, ViewSectionPB, type SharedUserPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { UpdateViewIconPayloadPBSchema } from '@shared/protobuf/hyper-folder/icon_pb';
-import { WorkspaceLatestPBSchema } from '@shared/protobuf/hyper-folder/workspace_pb';
+import { WorkspaceLatestPBSchema, WorkspacePBSchema } from '@shared/protobuf/hyper-folder/workspace_pb';
 import { UserProfilePBSchema } from '@shared/protobuf/hyper-user/user_profile_pb';
 import { AFRolePB, AuthTypePB, RepeatedWorkspaceMemberPBSchema, WorkspaceMemberInvitationPBSchema, WorkspaceMemberPBSchema, WorkspaceTypePB } from '@shared/protobuf/hyper-user/workspace_pb';
 import type { HyperBotsDelivery } from '@shared/HyperBots';
@@ -29,7 +29,7 @@ const shareInput = { projectId: 'project', people: [{ name: 'New person', email:
 async function fixture(journal = new HyperBotsStore(null), auth = AuthTypePB.Server) {
   const profile = create(UserProfilePBSchema, { id: 1n, email: 'owner@example.com', name: 'Owner', userAuthType: auth, workspaceType: WorkspaceTypePB.ServerW });
   const state = {
-    workspaceId: 'workspace', currentSpace: 'space', profile,
+    workspaceId: 'workspace', workspaceName: 'סביבת עבודה', currentSpace: 'space', profile,
     views: [view('space', 'Team space', 'workspace', { is_space: true }), view('space-two', 'Other space', 'workspace', { is_space: true }), view('general', 'כל הפרויקטים', 'space', { hyper_general_project: true }), view('general-child', 'General board', 'general'), view('project', 'פרויקט השקה')],
     shared: [] as SharedUserPB[],
     members: [create(WorkspaceMemberPBSchema, { name: 'Owner', email: 'owner@example.com', role: AFRolePB.Owner }), create(WorkspaceMemberPBSchema, { name: 'Verified member', email: 'member@example.com', role: AFRolePB.Member })],
@@ -45,6 +45,7 @@ async function fixture(journal = new HyperBotsStore(null), auth = AuthTypePB.Ser
     switch (event) {
       case 'GetUserProfile': return ok(UserProfilePBSchema, state.profile);
       case 'GetCurrentWorkspaceSetting': return ok(WorkspaceLatestPBSchema, { workspaceId: state.workspaceId });
+      case 'ReadCurrentWorkspace': return ok(WorkspacePBSchema, { id: state.workspaceId, name: state.workspaceName });
       case 'GetAllViews': return ok(RepeatedViewPBSchema, { items: state.views });
       case 'GetView': {
         const id = fromBinary(ViewIdPBSchema, payload).value, found = state.views.find(item => item.id === id);
@@ -94,6 +95,8 @@ describe('HyperBot project creation and sharing', () => {
       expect(() => tool(name).parse({ ...args, injected: true })).toThrow();
     }
     expect(() => tool('hypertask_create_project').parse({ name: '  ' })).toThrow();
+    expect(() => tool('hypertask_create_project').parse({ name: 'Project\u202e' })).toThrow('control characters');
+    expect(() => tool('hypertask_share_project').parse({ ...shareInput, people: [{ name: 'Name\u2069', email: 'person@example.com' }] })).toThrow('control characters');
     expect(() => tool('hypertask_create_project').parse({ name: 'Launch', views: ['kanban', 'kanban'] })).toThrow();
     expect(() => tool('hypertask_create_project').parse({ name: 'Launch', icon: 'hello' })).toThrow();
     expect(() => tool('hypertask_share_project').parse({ ...shareInput, people: [{ name: 'Unsafe', email: 'not an email' }] })).toThrow();
@@ -168,11 +171,35 @@ describe('HyperBot project creation and sharing', () => {
     const input = { ...shareInput, people: [{ name: 'Suggested name', email: 'member@example.com' }, { name: 'עמית חדש', email: 'new@example.com' }] };
     const binding = await tasks.bindShareProject(input, signal);
     expect(binding.destination).toBe('\u200E\u2068פרויקט השקה\u2069');
+    expect(binding.card).toContainEqual({ label: 'Workspace', value: '\u200E\u2068סביבת עבודה\u2069' });
     expect(binding.card).toContainEqual({ label: 'Access level', value: 'Read and write' });
     expect(binding.card!.find(row => row.value.includes('member@example.com'))!.value).toContain('Verified member');
+    expect(binding.card!.find(row => row.value.includes('member@example.com'))!.value).toContain('Workspace role: Member. No workspace invitation.');
     expect(binding.card!.find(row => row.value.includes('new@example.com'))!.value).toContain('Send workspace invitation as Member');
     expect(await run('hypertask_share_project', input)).toMatchObject({ completed: true, partial: false, results: [{ invitation: 'notNeeded', share: 'sent' }, { invitation: 'sent', share: 'sent', pending: expect.stringContaining('accept') }] });
     expect(state.invitations).toEqual(['new@example.com']); expect(state.shares).toEqual(['member@example.com', 'new@example.com']);
+  });
+  it('refuses new workspace invitations when the signed-in member is no longer an owner', async () => {
+    const { state, tasks, run } = await fixture();
+    const binding = await tasks.bindShareProject(shareInput, signal);
+    state.members[0]!.role = AFRolePB.Member;
+    await expect(tasks.shareProject(shareInput, signal, binding.fingerprint, 'send')).rejects.toThrow('Only a workspace owner');
+    expect(state.invitations).toEqual([]);
+    expect(state.shares).toEqual([]);
+    const existing = { ...shareInput, people: [{ name: 'Member', email: 'member@example.com' }] };
+    expect(await run('hypertask_share_project', existing)).toMatchObject({ results: [{ invitation: 'notNeeded', share: 'sent' }] });
+  });
+  it('refuses a project ID from outside the pinned workspace without a sharing lookup', async () => {
+    const { run, request } = await fixture();
+    await expect(run('hypertask_share_project', { ...shareInput, projectId: 'other-project' })).rejects.toThrow('outside the current workspace');
+    expect(vi.mocked(request).mock.calls.some(([name]) => ['GetSharedUsers', 'InviteWorkspaceMember', 'SharePageWithUser'].includes(name))).toBe(false);
+  });
+  it('binds the labeled workspace before executing a share', async () => {
+    const { state, tasks } = await fixture();
+    const binding = await tasks.bindShareProject(shareInput, signal);
+    state.workspaceName = 'New workspace name';
+    await expect(tasks.shareProject(shareInput, signal, binding.fingerprint, 'send')).rejects.toThrow('changed since approval');
+    expect(state.invitations).toEqual([]);
   });
   it('does not send anything when draft is selected or delivery is missing', async () => {
     const { tasks, state, run } = await fixture();
@@ -205,12 +232,14 @@ describe('HyperBot project creation and sharing', () => {
     expect(vi.mocked(request).mock.calls.filter(([name]) => name === event)).toHaveLength(afterFirst);
   });
   it.each([ErrorCode.RequestTimeout, ErrorCode.NetworkError, ErrorCode.Internal])('keeps an ambiguous core error (%s) in the delivery journal', async code => {
-    const { state, run, request } = await fixture();
+    const { state, run, request, tasks } = await fixture();
     state.fail = event => event === 'InviteWorkspaceMember' ? code : undefined;
     const result = await run('hypertask_share_project', shareInput);
     expect(result).toMatchObject({ completed: false, results: [{ invitation: 'unknown', share: 'notAttempted' }] });
     expect(JSON.stringify(result)).not.toContain('raw server diagnostic');
     state.fail = undefined;
+    const next = await tasks.bindShareProject(shareInput, signal);
+    expect(next.card!.find(row => row.label === 'Person')!.value).toContain('Page sharing is paused');
     await run('hypertask_share_project', shareInput);
     expect(vi.mocked(request).mock.calls.filter(([name]) => name === 'InviteWorkspaceMember')).toHaveLength(1);
     expect(state.shares).toEqual([]);

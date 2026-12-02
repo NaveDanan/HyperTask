@@ -38,8 +38,9 @@ const updateArgs = z.strictObject({
 
 const listProjectsArgs = z.strictObject({ query: line(100).optional() });
 const projectViewArgs = z.strictObject({ projectId: line(128), kind: z.enum(['board', 'gantt', 'calendar']), name: line(150).optional() });
+const projectName = line(150).refine(value => !/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(value), 'Use a name without control characters.');
 const newProjectArgs = z.strictObject({
-  name: line(150), description: z.string().max(10_000).optional(),
+  name: projectName, description: z.string().max(10_000).optional(),
   icon: line(32).refine(value => [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(value)].length === 1 && /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20E3]/u.test(value), 'Use one emoji.').optional(),
   views: z.array(z.enum(['kanban', 'gantt', 'calendar'])).max(3).refine(values => new Set(values).size === values.length, 'List each view once.').optional(),
   allowDuplicate: z.boolean().optional().describe('Only true after the owner explicitly confirms creating another project with the same name. Otherwise returns the existing project IDs without creating.'),
@@ -47,7 +48,7 @@ const newProjectArgs = z.strictObject({
 const projectMembersArgs = z.strictObject({ projectId: line(128) });
 const shareProjectArgs = z.strictObject({
   projectId: line(128),
-  people: z.array(z.strictObject({ name: line(150), email: z.email().max(320).toLowerCase() })).min(1).max(20)
+  people: z.array(z.strictObject({ name: projectName, email: z.email().max(320).toLowerCase() })).min(1).max(20)
     .refine(people => new Set(people.map(person => person.email)).size === people.length, 'List each email once.'),
   accessLevel: z.enum(['readOnly', 'readAndComment', 'readAndWrite', 'fullAccess']),
 });

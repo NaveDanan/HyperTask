@@ -90,7 +90,7 @@ function HyperBotsCardRows({ rows }: { rows: HyperBotsCardRow[] }) {
   return <dl className="divide-y divide-border overflow-hidden rounded-md border border-border text-xs">
     {rows.map((row, index) => <div key={index} className={cn('px-2 py-1.5', row.long ? 'space-y-1' : 'grid grid-cols-[minmax(5rem,8rem)_1fr] gap-2', row.tone === 'warning' && 'bg-warning-surface text-warning-foreground')}>
       <dt className={cn('font-medium', row.tone === 'warning' ? '' : 'text-muted-foreground')}>{row.label}</dt>
-      <dd className={cn('min-w-0 break-words text-start [unicode-bidi:plaintext]', row.long && 'max-h-56 overflow-y-auto rounded bg-muted px-2 py-1.5 text-sm whitespace-pre-wrap')}>{row.value}</dd>
+      <dd className={cn('min-w-0 break-words whitespace-pre-wrap text-start [unicode-bidi:plaintext]', row.long && 'max-h-56 overflow-y-auto rounded bg-muted px-2 py-1.5 text-sm')}>{row.value}</dd>
     </div>)}
   </dl>;
 }
