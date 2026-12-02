@@ -29,6 +29,7 @@ export const HyperCloudMessage = z.object({
     z.object({ kind: z.literal('bot'), botId: HyperCloudBotId, ownerId: HyperCloudId, displayName: HyperCloudDisplayName }),
   ]),
   runId: HyperCloudId.nullable(),
+  clientRequestId: HyperCloudRequestId.nullable().optional(),
 });
 export const HyperCloudRun = z.object({
   id: HyperCloudId, workspaceId: HyperCloudId, roomId: HyperCloudId.nullable(),
@@ -67,6 +68,7 @@ export const HyperCloudScheduleUpdate = z.strictObject(scheduleFields).partial()
 );
 export const HyperCloudSchedule = HyperCloudScheduleInput.extend({
   id: HyperCloudId, workspaceId: HyperCloudId, nextRunAt: HyperCloudTimestamp.nullable(),
+  lastRunStatus: HyperCloudRunStatus.nullable().optional(),
   createdAt: HyperCloudTimestamp, updatedAt: HyperCloudTimestamp,
 });
 export const HyperCloudRest = {
@@ -125,11 +127,14 @@ export const HyperCloudEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('worker_run_status'), run: HyperCloudWorkerRun }),
   z.object({ type: z.literal('presence'), workspaceId: HyperCloudId, roomId: HyperCloudId, bots: z.array(HyperCloudContribution) }),
   z.object({ type: z.literal('schedule_fired'), workspaceId: HyperCloudId, scheduleId: HyperCloudId, runId: HyperCloudId }),
+  z.object({ type: z.literal('rooms_changed'), workspaceId: HyperCloudId }),
+  z.object({ type: z.literal('participants_changed'), workspaceId: HyperCloudId, roomId: HyperCloudId }),
   z.object({ type: z.literal('access_revoked'), workspaceId: HyperCloudId, roomId: HyperCloudId }),
 ]);
 export const HyperCloudError = z.object({ error: z.string() });
 export const HyperCloudRestResponse = {
   listRooms: z.array(HyperCloudRoom),
+  members: z.array(z.object({ userId: HyperCloudId, name: z.string(), email: z.string() })),
   createRoom: HyperCloudRoom,
   room: HyperCloudRoomDetail,
   participant: HyperCloudParticipant,
@@ -155,6 +160,7 @@ export const HyperCloudWsResponse = z.union([
   z.object({ type: z.literal('error'), requestId: HyperCloudRequestId.optional(), ...HyperCloudError.shape }),
 ]);
 
+export type HyperCloudGrant = z.infer<typeof HyperCloudGrant>;
 export type HyperCloudWsRequest = z.infer<typeof HyperCloudWsRequest>;
 export type HyperCloudEvent = z.infer<typeof HyperCloudEvent>;
 export type HyperCloudWsResponse = z.infer<typeof HyperCloudWsResponse>;

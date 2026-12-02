@@ -1,0 +1,105 @@
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { CalendarClock, Globe2, LockKeyhole } from 'lucide-react';
+import type { HyperBotConfig, HyperBotsApproval, HyperBotsDelivery } from '@shared/HyperBots';
+import type { HyperCloudContext } from '@shared/HyperCloud';
+import { Button } from '@/components/ui/button';
+import { HyperBotsApprovalCard } from './HyperBotApproval';
+import { cloudInputClass, HyperCloudNotice } from './HyperCloudControls';
+import { HyperCloudRooms } from './HyperCloudRooms';
+import { HyperCloudSchedules } from './HyperCloudSchedules';
+
+const tabs = [
+  { id: 'private', label: 'Private chats', Icon: LockKeyhole },
+  { id: 'rooms', label: 'Shared rooms', Icon: Globe2 },
+  { id: 'schedules', label: 'Schedules', Icon: CalendarClock },
+] as const;
+
+export function HyperCloudBots({ children }: { children: ReactNode }) {
+  const [context, setContext] = useState<HyperCloudContext>();
+  const [tab, setTab] = useState<(typeof tabs)[number]['id']>('private');
+  const [workspaceId, setWorkspaceId] = useState('');
+  const [bots, setBots] = useState<HyperBotConfig[]>([]);
+  const [approvals, setApprovals] = useState<HyperBotsApproval[]>([]);
+  const [deciding, setDeciding] = useState('');
+  const [approvalError, setApprovalError] = useState<string | null>(null);
+  const refreshApprovals = useCallback(async () => {
+    try { setApprovals(await window.hypertask.hyperCloud.approvals()); }
+    catch { setApprovals([]); }
+  }, []);
+
+  useEffect(() => {
+    const client = window.hypertask.hyperCloud;
+    const local = window.hypertask.hyperBots;
+    if (!client) return;
+    let active = true;
+    const refresh = async () => {
+      try {
+        const value = await client.act({ type: 'context' });
+        if (!active) return;
+        setContext(value);
+        setWorkspaceId(previous => value.workspaces.some(workspace => workspace.id === previous) ? previous : value.workspaces[0]?.id ?? '');
+        if (!value.userId) { setTab('private'); setApprovals([]); }
+      } catch { if (active) setContext(undefined); }
+    };
+    const loadBots = async () => {
+      try {
+        const reply = await local.open({ limit: 1 });
+        if (active && reply.ok) setBots(reply.value.settings.bots);
+      } catch { /* The private tab reports runtime errors. */ }
+    };
+    void refresh();
+    void refreshApprovals();
+    void loadBots();
+    const unsubCloud = client.onEvent(event => {
+      if (event.type === 'connection' || event.type === 'workspaces_changed') void refresh();
+      if (event.type === 'connection' || event.type === 'approvals_changed') void refreshApprovals();
+    });
+    const unsubBots = local.onEvent(event => { if (event.type === 'settings') void loadBots(); });
+    return () => { active = false; unsubCloud(); unsubBots(); };
+  }, [refreshApprovals]);
+
+  async function decide(approvalId: string, approved: boolean, delivery?: HyperBotsDelivery) {
+    setDeciding(approvalId);
+    setApprovalError(null);
+    try {
+      const result = await window.hypertask.hyperBots.decide({ approvalId, approved, delivery });
+      if (!result.ok) throw new Error('Approval changed.');
+      await refreshApprovals();
+    } catch { setApprovalError('Could not save your decision. Review the request and retry.'); }
+    finally { setDeciding(''); }
+  }
+
+  if (!context?.userId) return children;
+  const { userId } = context;
+  return <section className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-background">
+    <header className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
+      <nav aria-label="Bots views" className="flex flex-wrap gap-1">
+        {tabs.map(({ id, label, Icon }) => <Button key={id} type="button" size="sm" variant={id === tab ? 'secondary' : 'ghost'}
+          aria-pressed={id === tab} onClick={() => setTab(id)}><Icon className="size-4" />{label}</Button>)}
+      </nav>
+      {tab !== 'private' && <div className="flex flex-wrap items-center gap-2">
+        {context.status !== 'connected' && <span role="status" className="text-xs text-muted-foreground">
+          {context.status === 'offline' ? 'Reconnecting…' : 'Connecting…'}
+        </span>}
+        <label className="flex items-center gap-2 text-xs">Workspace
+          <select className={cloudInputClass} value={workspaceId} onChange={event => setWorkspaceId(event.target.value)} disabled={!context.workspaces.length}>
+            {!context.workspaces.length && <option value="">No workspaces</option>}
+            {context.workspaces.map(workspace => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}
+          </select>
+        </label>
+      </div>}
+    </header>
+    {!!approvals.length && <div aria-label="Cloud bot approvals" className="max-h-[42%] shrink-0 space-y-2 overflow-auto border-b bg-muted/25 px-3 py-2">
+      <h2 className="text-sm font-semibold">Owner approval</h2>
+      <HyperCloudNotice error={approvalError} />
+      {approvals.map(approval => <HyperBotsApprovalCard key={approval.id}
+        approval={approval}
+        botName={bots.find(bot => bot.id === approval.botId)?.name ?? approval.botId}
+        busy={deciding === approval.id} onDecide={(id, approved, delivery) => void decide(id, approved, delivery)} />)}
+    </div>}
+    {tab === 'private' ? <div className="min-h-0 flex-1">{children}</div>
+      : !workspaceId ? <p className="p-4 text-sm text-muted-foreground">No workspaces are available for this account.</p>
+      : tab === 'rooms' ? <HyperCloudRooms key={workspaceId} workspaceId={workspaceId} userId={userId} bots={bots} />
+      : <HyperCloudSchedules key={workspaceId} workspaceId={workspaceId} bots={bots} />}
+  </section>;
+}

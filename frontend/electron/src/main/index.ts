@@ -1,3 +1,8 @@
+import { HyperCloudClient } from './HyperCloudClient';
+import { HyperCloudJournal } from './HyperCloudJournal';
+import { HyperCloudWorker } from './HyperCloudWorker';
+import { hyperCloudOrigin, readHyperCloudSession, readHyperCloudWorkspaces } from './HyperCloudSession';
+import { registerHyperCloudIpc } from './HyperCloudIpc';
 import { HyperKeycloak } from './HyperKeycloak';
 import { registerHyperEntraIpc } from './HyperEntraIpc';
 import { HyperDevJwtBootstrap } from './HyperDevJwtBootstrap';
@@ -383,7 +388,22 @@ function registerIpc() {
     console.error('[hyper-bots] unavailable', error);
     registerHyperBotsUnavailable(error instanceof Error ? error.message : String(error));
   }
+  let hyperCloud: HyperCloudClient | undefined;
   if (hyperBots) {
+    try {
+      const journal = new HyperCloudJournal(path.join(supportDirectory(), 'hyper_cloud'));
+      const nativeRequest = (event: string, payload: Uint8Array) => core.request(event, payload);
+      const client = new HyperCloudClient({
+        workerId: journal.workerId,
+        readSession: () => readHyperCloudSession(nativeRequest),
+        readWorkspaces: () => readHyperCloudWorkspaces(nativeRequest),
+        fetch: (input, init) => net.fetch(String(input), init),
+      });
+      const worker = new HyperCloudWorker(client, hyperBots, journal);
+      const unsubscribe = registerHyperCloudIpc(() => mainWindow, client, worker, hyperBots);
+      hyperCloud = client;
+      app.once('before-quit', () => { unsubscribe(); worker.stop(); client.stop(); });
+    } catch { console.error('[hypercloud] Could not initialize the desktop worker.'); }
     registerHyperAssistantIpc({ trustedWindows, botsHub: hyperBots, outlookBridge: hyperOutlook });
   }
   registerHyperDesktopIpc({
@@ -417,10 +437,11 @@ function registerIpc() {
   };
   browserReturnReady = () => !!mainWindow && !mainWindow.isDestroyed() && !!openBotService?.snapshot().ready && !!handleBrowserReturn;
   openBotService.subscribe(() => { void browserReturns.flush(); });
-  core.on('exit', () => { void openBotSessions.beginNativeTransition().cleared.catch(() => {}); nodSessions.beginNativeTransition(); });
+  core.on('exit', () => { hyperCloud?.invalidate(); void openBotSessions.beginNativeTransition().cleared.catch(() => {}); nodSessions.beginNativeTransition(); });
   ipcMain.handle(C.CoreInit, async (_, config: CoreInitConfig) => {
     const generation = ++coreInitGeneration;
     hyperKeycloak.setServer(null);
+    hyperCloud?.setServer(null);
     const transition = openBotSessions.beginNativeTransition(false);
     const nodTransition = nodSessions.beginNativeTransition();
     await startCore();
@@ -429,18 +450,27 @@ function registerIpc() {
     const result = await core.init(config).finally(finishHubTransition);
     openBotSessions.completeNativeTransition(transition.version, result === 0);
     nodSessions.completeNativeTransition(nodTransition, result === 0);
-    if (generation === coreInitGeneration && result === 0 && config.authenticator_type === 2) hyperKeycloak.setServer(config.hypertask_cloud_config?.base_url ?? null);
+    if (generation === coreInitGeneration && result === 0 && config.authenticator_type === 2) {
+      const base = config.hypertask_cloud_config?.base_url ?? null;
+      hyperKeycloak.setServer(base);
+      hyperCloud?.setServer(hyperCloudOrigin(base, !app.isPackaged));
+    }
     if (hyperDevJwt.enabled) hyperDevJwt.coreReady(result === 0 && config.authenticator_type === 2 ? config.hypertask_cloud_config.base_url : null);
     reconcileBots();
     return result;
   });
   ipcMain.handle(C.CoreRequest, async (_, event: string, payload: Uint8Array) => {
+    const accountChanging = ['SignOut', 'DeleteAccount', 'SignUp', 'OauthSignIn', 'SignInWithEmailPassword', 'PasscodeSignIn', 'MagicLinkSignIn', 'OpenAnonUser'].includes(event);
+    const finishCloudTransition = accountChanging ? hyperCloud?.beginSessionTransition() : undefined;
     const finishHubTransition = taskHub.begin(event);
     const reply = await hyperNodNativeCoreRequest(nodSessions, event, () => hyperNativeCoreRequest(openBotSessions, event, async () => {
       await startCore();
       return requestCore(event, payload);
-    })).finally(finishHubTransition);
-    if (['SignOut', 'DeleteAccount', 'SignUp', 'OauthSignIn', 'SignInWithEmailPassword', 'PasscodeSignIn', 'MagicLinkSignIn', 'InitUser', 'OpenAnonUser'].includes(event)) reconcileBots();
+    })).finally(() => { finishHubTransition(); finishCloudTransition?.(); });
+    if (accountChanging || event === 'InitUser') {
+      reconcileBots();
+      void hyperCloud?.refresh();
+    }
     return reply;
   });
   ipcMain.on(C.CoreLog, (_, level: number, message: string) => core.log(level, message));

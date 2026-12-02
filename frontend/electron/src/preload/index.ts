@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import { IpcChannel as C, type HypertaskApi } from '@shared/api';
+import { HyperCloudChannel as Cloud } from '@shared/HyperCloud';
 import { HyperBotsChannel as B } from '@shared/HyperBots';
 import { HyperTaskHubChannel as H } from '@shared/HyperTaskHub';
 import { HyperDesktopChannel as D } from '@shared/HyperDesktop';
@@ -67,6 +68,11 @@ async function hubRead<T>(channel: string, request?: unknown): Promise<T> {
 }
 
 const api: HypertaskApi = {
+  hyperCloud: {
+    act: action => hubRead(Cloud.Act, action),
+    approvals: () => hubRead(Cloud.Approvals),
+    onEvent: listener => on(Cloud.Event, listener),
+  },
   taskHub: {
     previewStatus: request => ipcRenderer.invoke(H.PreviewStatus, request),
     approveStatus: request => ipcRenderer.invoke(H.ApproveStatus, request),

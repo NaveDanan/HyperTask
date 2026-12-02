@@ -3,6 +3,7 @@ import { HyperCloudMembership } from './HyperCloudAuth.js';
 import { logHyperCloud, readHyperCloudConfig } from './HyperCloudConfig.js';
 import { migrateHyperCloud, openHyperCloudPool } from './HyperCloudDatabase.js';
 import { asHyperCloudFault, hyperCloudHttp, HyperCloudRateLimit } from './HyperCloudHttp.js';
+import { HyperCloudListener } from './HyperCloudListener.js';
 import { HyperCloudRooms } from './HyperCloudRooms.js';
 import { HyperCloudSchedules } from './HyperCloudSchedules.js';
 import { HyperCloudSockets } from './HyperCloudSockets.js';
@@ -27,10 +28,14 @@ async function main() {
   server.maxConnections = 1024;
   const sockets = new HyperCloudSockets(server, services);
 
+  const listener = new HyperCloudListener(config, () => sockets.catchUp());
+  listener.start();
+  const catchUp = setInterval(() => sockets.catchUp(), 15_000);
+  const keepAlive = setInterval(() => sockets.keepAlive(), 1000);
+
   let maintenance: Promise<void> | undefined;
   let nextCleanup = Date.now() + 60_000;
   const timer = setInterval(() => {
-    sockets.poll();
     maintenance ??= (async () => {
       await schedules.poll();
       await workers.expire();
@@ -40,7 +45,7 @@ async function main() {
         nextCleanup = Date.now() + 60_000;
       }
     })().catch(error => { asHyperCloudFault(error, 'scheduler_error'); }).finally(() => { maintenance = undefined; });
-  }, config.HYPERCLOUD_TICK_MS);
+  }, config.HYPERCLOUD_MAINTENANCE_MS);
 
   server.listen(config.PORT, '0.0.0.0', () => logHyperCloud('info', 'listening', { port: config.PORT }));
   server.on('error', error => {
@@ -53,6 +58,9 @@ async function main() {
     if (stopping) return;
     stopping = true;
     clearInterval(timer);
+    clearInterval(catchUp);
+    clearInterval(keepAlive);
+    await listener.close();
     const drained = new Promise<void>(resolve => server.close(() => resolve()));
     await sockets.close();
     await drained;

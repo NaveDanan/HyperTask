@@ -28,10 +28,10 @@ For MMEMS, workloads and init containers pull from `artifactory.rafael.co.il/mem
 
 ```bash
 jf rt ping
-bash scripts/mirror-images.sh --hypercloud-tag 1.0.0-20261201.1
+bash scripts/mirror-images.sh --hypercloud-tag 1.1.0-20261201.2
 ```
 
-Build `hypercloud:1.0.0-20261201.1` from the [HyperCloud build instructions](../hypercloud/server/README.md) before publishing. The script checks the bundled source labels against the lock file and mirrors the unified image and the three infrastructure pins. Omit `--hypercloud-tag` to mirror just the infrastructure. It checks each tag before pushing and writes the verified digests to `.private/values.images.json`. It reuses matching platform content and rejects a conflicting tag. Docker may wrap matching platform content in a different OCI manifest when publishing. Grant mirror publishers Artifactory deploy permission without delete or overwrite permission to enforce immutability even with concurrent publishers.
+Build `hypercloud:1.1.0-20261201.2` from the [HyperCloud build instructions](../hypercloud/server/README.md) before publishing. The script checks the bundled source labels against the lock file and mirrors the unified image and the three infrastructure pins. Omit `--hypercloud-tag` to mirror just the infrastructure. It checks each tag before pushing and writes the verified digests to `.private/values.images.json`. It reuses matching platform content and rejects a conflicting tag. Docker may wrap matching platform content in a different OCI manifest when publishing. Grant mirror publishers Artifactory deploy permission without delete or overwrite permission to enforce immutability even with concurrent publishers.
 
 Copy the entire folder **and that generated image-values file** to the offline administration machine. Ensure its registry has the mirrored images before disconnecting. For a different internal registry use `--prefix registry.company.internal/team/`; MMEMS must keep its mandated Artifactory prefix. Images are currently pinned for **linux/amd64**. Bring the CLI binaries into the offline environment ahead of time.
 
@@ -128,6 +128,7 @@ Use normal certificate verification; install your company CA on the administrati
 
 - Save the exact values, image digests, application credentials and database/file backups for each release. Back up PostgreSQL and the SeaweedFS PVC consistently; test restores. Redis uses AOF persistence.
 - PVCs are retained by Helm uninstall and ArgoCD pruning. Uninstalling does not remove data. Reinstalling into retained claims requires deliberate PVC adoption or the `postgres.existingClaim`, `redis.existingClaim`, `storage.existingClaim` settings. Never delete PVCs to fix a rollout.
+- Upgrading from HyperCloud 1.0: rename `hypercloud.tickMs` to `hypercloud.maintenanceMs` in your values file. In 1.1, updates are pushed through PostgreSQL notifications, and this interval only drives schedules and lease expiry.
 - Upgrades: mirror the pinned infrastructure versions and a new immutable HyperCloud tag, retain the application Secret and PVCs, then use the same Helm command. The chart keeps Service names and URL paths while renaming Deployments by role. Changing Secret or CA ConfigMap contents requires a controlled restart of the affected workloads; do not casually rotate database/JWT/S3 keys.
 - NetworkPolicy permits communication within the backend release and controller ingress to nginx. HyperCloud has dedicated rules for nginx, PostgreSQL, AppFlowy Cloud and cluster DNS. Other components retain egress to services such as Keycloak and SMTP.
 - AI/indexing and public identity providers are disabled. The optional web frontend is off and has no prebuilt image in this bundle. To enable it, supply a separately published same-origin `/app`-compatible image in `images.web` and set `web.enabled=true`.
@@ -139,7 +140,7 @@ Use normal certificate verification; install your company CA on the administrati
 
 The `server` role serves REST at `/hypercloud/api/v1/` and WebSocket connections at `/hypercloud/ws` through the `gateway` role. Its pod runs as a non-root user on a read-only filesystem, reads `JWT_SECRET` and `POSTGRES_PASSWORD` from the existing stack Secret, and uses the existing database and workspace service. The NetworkPolicy allows nginx ingress and PostgreSQL, AppFlowy Cloud and cluster DNS egress. The server applies its migrations at startup. Adjust replicas, lease time, offline expiry and scheduler polling in `hypercloud` values. The gateway generates nginx configuration from Service addresses and mounts an `emptyDir` for its PID, configuration and temporary files.
 
-HyperCloud supports shared rooms and schedules. Workers run on the bot owner's desktop. The desktop client integration is a separate task. See the [HyperCloud server README](../hypercloud/server/README.md) for the API, worker protocol, trust boundaries, local build and real-service tests.
+HyperCloud supports shared rooms and schedules. Workers run on the bot owner's desktop: HyperTask 0.12.0 and later claim the owner's runs, ask the owner to approve each shared-room request, and show Shared rooms and Schedules in the Bots tab. See the [HyperCloud server README](../hypercloud/server/README.md) for the API, worker protocol, trust boundaries, local build and real-service tests.
 
 For rendering checks without publishing images: `python3 tests/validate.py` (Helm and PyYAML required). Render-test image tags are for tests only and must never be deployed. See `VALIDATION.md` for what was actually checked.
 

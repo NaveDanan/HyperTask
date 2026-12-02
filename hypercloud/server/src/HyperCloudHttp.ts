@@ -107,10 +107,14 @@ export function hyperCloudHttp(services: HttpServices) {
       const root = hyperCloudApi + '/workspaces/';
       if (!url.pathname.startsWith(root)) throw HyperCloudMissing();
       const [workspaceId, resource, id, action, itemId, ...rest] = url.pathname.slice(root.length).split('/');
-      if (rest.length || (resource !== 'rooms' && resource !== 'schedules')) throw HyperCloudMissing();
+      if (rest.length || (resource !== 'rooms' && resource !== 'schedules' && resource !== 'members')) throw HyperCloudMissing();
       const actor = { ...parseHyperCloudInput(R.workspaceParams, { workspaceId }), userId: identity.userId };
       await services.membership.require(identity, actor.workspaceId, method !== 'GET');
 
+      if (resource === 'members') {
+        if (id === undefined && method === 'GET') return respond(res, 200, await services.rooms.members(actor.workspaceId, actor.userId));
+        throw HyperCloudMissing();
+      }
       if (resource === 'rooms') {
         if (id === undefined && method === 'GET') return respond(res, 200, await services.rooms.list(actor.workspaceId, actor.userId));
         if (id === undefined && method === 'POST') {

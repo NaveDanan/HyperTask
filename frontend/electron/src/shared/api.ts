@@ -4,6 +4,7 @@ export interface HyperNativeDestination { kind: 'connections'; confirmation: 'na
 import type { HyperOpenBotServiceAction, HyperOpenBotServiceState } from './HyperOpenBotService';
 import type { HyperOutlookColorId } from './HyperOutlookColor';
 import type { HyperNodEvent, HyperNodHistoryCursor, HyperNodHistoryPage, HyperNodSendInput, HyperNodSnapshot, HyperNodStatus, HyperNodSubmitted } from './HyperNod';
+import type { HyperCloudApi } from './HyperCloud';
 import type { HyperBotsApi } from './HyperBots';
 import type { HyperDesktopApi } from './HyperDesktop';
 import type { HyperUpdatesApi } from './HyperUpdates';
@@ -179,6 +180,7 @@ export interface HypertaskApi {
   hyperNod: HyperNodApi;
   /** HyperBots: bots in rooms. Main owns the runtime, storage, approvals and connectors. */
   hyperBots: HyperBotsApi;
+  hyperCloud: HyperCloudApi;
   /** Desktop shell controls: OS auto-start, tray, global voice hotkey, and floating overlay lifecycle. */
   desktop: HyperDesktopApi;
   /** In-app update checks, download with SHA-256 verification, and silent Windows installation. */

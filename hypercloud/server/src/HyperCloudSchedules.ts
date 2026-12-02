@@ -51,9 +51,10 @@ export class HyperCloudSchedules {
   }
 
   async list(actor: ScheduleActor) {
-    const { rows } = await this.pool.query<HyperCloudScheduleRow>(`SELECT * FROM hypercloud.schedules
-      WHERE workspace_id = $1 AND owner_id = $2 AND hypercloud.is_workspace_member(workspace_id, owner_id)
-      ORDER BY created_at, id`, [actor.workspaceId, actor.userId]);
+    const { rows } = await this.pool.query<HyperCloudScheduleRow>(`SELECT s.*, last_run.status AS last_run_status FROM hypercloud.schedules s
+      LEFT JOIN LATERAL (SELECT status FROM hypercloud.runs WHERE schedule_id = s.id ORDER BY created_at DESC, id DESC LIMIT 1) last_run ON true
+      WHERE s.workspace_id = $1 AND s.owner_id = $2 AND hypercloud.is_workspace_member(s.workspace_id, s.owner_id)
+      ORDER BY s.created_at, s.id`, [actor.workspaceId, actor.userId]);
     return rows.map(scheduleView);
   }
 

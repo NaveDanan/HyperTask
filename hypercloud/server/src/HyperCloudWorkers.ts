@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { HyperCloudConflict, HyperCloudMissing } from './HyperCloudAuth.js';
 import {
-  hyperCloudTransaction, liveRunSql, one, recordRunChange, workerRunView,
+  hyperCloudTransaction, liveRunSql, notifyHyperCloud, one, recordRunChange, workerRunView,
 } from './HyperCloudDatabase.js';
 import type { HyperCloudQuery, HyperCloudRunRow, HyperCloudTransaction } from './HyperCloudDatabase.js';
 import { appendHyperCloudMessage, requireHyperCloudRoom } from './HyperCloudRooms.js';
@@ -70,10 +70,13 @@ export class HyperCloudWorkers {
   }
 
   async register(worker: HyperCloudWorkerSession) {
-    await this.pool.query(`INSERT INTO hypercloud.workers (user_id, worker_id, session_id, alive_until)
+    await hyperCloudTransaction(this.pool, async ({ db }) => {
+      await db.query(`INSERT INTO hypercloud.workers (user_id, worker_id, session_id, alive_until)
       VALUES ($1,$2,$3,clock_timestamp() + $4 * interval '1 millisecond')
       ON CONFLICT (user_id, worker_id) DO UPDATE SET session_id = EXCLUDED.session_id, alive_until = EXCLUDED.alive_until`,
     [...workerParams(worker), workerTtlMs]);
+      await notifyHyperCloud(db);
+    });
   }
 
   async refresh(worker: HyperCloudWorkerSession) {
@@ -84,8 +87,11 @@ export class HyperCloudWorkers {
   }
 
   async disconnect(worker: HyperCloudWorkerSession) {
-    await this.pool.query('DELETE FROM hypercloud.workers WHERE user_id = $1 AND worker_id = $2 AND session_id = $3',
+    await hyperCloudTransaction(this.pool, async ({ db }) => {
+      const removed = await db.query('DELETE FROM hypercloud.workers WHERE user_id = $1 AND worker_id = $2 AND session_id = $3',
       workerParams(worker));
+      if (removed.rowCount) await notifyHyperCloud(db);
+    });
   }
 
   async list(worker: HyperCloudWorkerSession, workspaceId: string) {
@@ -157,8 +163,8 @@ export class HyperCloudWorkers {
           started_at = CASE WHEN $2 = 'running' THEN COALESCE(started_at, clock_timestamp()) ELSE started_at END,
           lease_until = CASE WHEN $4 THEN NULL ELSE lease_until END
         WHERE id = $1 RETURNING *`, [run.id, input.status, progress, terminal]))!;
-      if (run.room_id && input.result) await appendHyperCloudMessage(tx.db, {
-        roomId: run.room_id, authorId: run.owner_id, text: input.result, run,
+      if (run.room_id && input.result) await appendHyperCloudMessage(tx, {
+        workspaceId: run.workspace_id, roomId: run.room_id, authorId: run.owner_id, text: input.result, run,
       });
       recordRunChange(tx, updated);
       return workerRunView(updated);

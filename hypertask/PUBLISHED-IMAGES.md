@@ -1,12 +1,12 @@
 # Published backend images
 
-Release: **hypercloud-1.0.0-20261201.1**
+Release: **hypercloud-1.1.0-20261201.2**
 
 HyperCloud ships as one application image plus three infrastructure images. The optional database web UI (pgAdmin, `pgadmin.enabled`) adds a fifth. All five linux/amd64 images are in Artifactory. Each pushed manifest was read back, and its config digest matches the local build. No existing tag was overwritten.
 
 | Component | Image |
 | --- | --- |
-| hypercloud (auth, sync, server, admin, gateway roles) | `artifactory.rafael.co.il/mems-docker-local-ww/danan/hypercloud:1.0.0-20261201.1` |
+| hypercloud (auth, sync, server, admin, gateway roles) | `artifactory.rafael.co.il/mems-docker-local-ww/danan/hypercloud:1.1.0-20261201.2` |
 | postgres | `artifactory.rafael.co.il/mems-docker-local-ww/docker.io/pgvector/pgvector:0.8.0-pg16` |
 | redis | `artifactory.rafael.co.il/mems-docker-local-ww/docker.io/library/redis:7.4.2-alpine` |
 | storage | `artifactory.rafael.co.il/mems-docker-local-ww/docker.io/chrislusf/seaweedfs:3.85` |
