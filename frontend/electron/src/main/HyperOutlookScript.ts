@@ -691,7 +691,8 @@ function Hyper-OutlookPeople([string[]]$queries, [int]$limit, [bool]$lookup, $wa
     if (!$list.Count -and $supplementaryQueries.Count) {
       Hyper-OutlookRecentPeople $supplementaryQueries $limit $lookup $watch $budgetMs $list $seen
     }
-    if ($list.Count) { return @($list) }
+    # Matches from the broad fallback words alone must not skip resolving the spoken full name.
+    if (@($list | Where-Object { Hyper-AnyQueryMatches $(if ($lookup) { [string]$_.email } else { [string]$_.name + ' ' + [string]$_.email }) $queries $lookup }).Count) { return @($list) }
   }
   # Let Outlook resolve directory names for a batch without walking its address lists.
   foreach ($query in $indexedQueries) {

@@ -115,6 +115,11 @@ $expectedStages = @(
 if (($stages -join ',') -ne ($expectedStages -join ',')) {
   throw "Batch Outlook stages: $($stages -join ',')"
 }
+$stages.Clear()
+$null = Hyper-OutlookPeople 'Dana Miller' 10 $false $null 5000 @('Miller')
+if (!$stages.Contains('Resolve:Dana Miller')) {
+  throw "Fallback-only matches skipped full-name resolution: $($stages -join ',')"
+}
 `;
 
 it.skipIf(process.platform !== 'win32')('keeps legacy address-list ranking and checks local Outlook sources first in batches', () => {
