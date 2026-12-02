@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { z } from 'zod';
-import { HyperCloudDenied, HyperCloudMissing } from './HyperCloudAuth.js';
+import { HyperCloudDenied } from './HyperCloudAuth.js';
 import { logHyperCloud } from './HyperCloudConfig.js';
 import { one } from './HyperCloudDatabase.js';
 import type { HyperCloudReminder, HyperCloudReminderChange, HyperReminderInput } from './HyperCloudReminderProtocol.js';
@@ -41,31 +41,27 @@ export class HyperCloudReminders {
     return { emailAvailable: Boolean(recipient && emailAddress.safeParse(recipient.email).success), reminders: rows.map(view) };
   }
 
-  async write(actor: Actor, input: HyperCloudReminderChange, existing = false) {
+  async write(actor: Actor, input: HyperCloudReminderChange) {
     const key = { ...actor, id: input.id };
     const parameters = [...values(key), input.revision, input.input, input.input.dueAt, input.input.email, input.deleted];
-    const row = existing
-      ? await one<ReminderRow>(this.pool, `UPDATE hypercloud.reminders SET revision = $4, input = $5, due_at = $6,
-          email_enabled = $7, deleted = $8, updated_at = clock_timestamp() WHERE ${scoped} AND revision < $4 RETURNING *`, parameters)
-      : await one<ReminderRow>(this.pool, `INSERT INTO hypercloud.reminders AS r
-          (workspace_id, owner_id, id, revision, input, due_at, email_enabled, deleted)
-          SELECT $1, $2, $3, $4, $5, $6, $7, $8 WHERE hypercloud.is_workspace_member($1, $2)
-          ON CONFLICT (workspace_id, owner_id, id) DO UPDATE SET revision = excluded.revision,
-            input = excluded.input, due_at = excluded.due_at, email_enabled = excluded.email_enabled,
-            deleted = excluded.deleted, updated_at = clock_timestamp()
-          WHERE r.revision < excluded.revision RETURNING *`, parameters);
+    const resetEmail = 'r.due_at <> excluded.due_at OR (excluded.email_enabled AND NOT r.email_enabled)';
+    const row = await one<ReminderRow>(this.pool, `INSERT INTO hypercloud.reminders AS r
+      (workspace_id, owner_id, id, revision, input, due_at, email_enabled, deleted)
+      SELECT $1, $2, $3, $4, $5, $6, $7, $8 WHERE hypercloud.is_workspace_member($1, $2)
+      ON CONFLICT (workspace_id, owner_id, id) DO UPDATE SET revision = excluded.revision,
+        input = excluded.input, due_at = excluded.due_at, email_enabled = excluded.email_enabled,
+        deleted = excluded.deleted, updated_at = clock_timestamp(),
+        email_sent_at = CASE WHEN ${resetEmail} THEN NULL ELSE r.email_sent_at END,
+        email_claim_id = CASE WHEN ${resetEmail} THEN NULL ELSE r.email_claim_id END,
+        email_claimed_at = CASE WHEN ${resetEmail} THEN NULL ELSE r.email_claimed_at END,
+        email_uncertain = CASE WHEN ${resetEmail} THEN false ELSE r.email_uncertain END,
+        email_attempts = CASE WHEN ${resetEmail} THEN 0 ELSE r.email_attempts END,
+        email_retry_at = CASE WHEN ${resetEmail} THEN '-infinity' ELSE r.email_retry_at END
+      WHERE r.revision < excluded.revision RETURNING *`, parameters);
     if (row) return view(row);
     const latest = await one<ReminderRow>(this.pool, `SELECT * FROM hypercloud.reminders WHERE ${scoped}`, values(key));
     if (latest) return view(latest);
-    throw existing ? HyperCloudMissing() : HyperCloudDenied();
-  }
-
-  async remove(key: Key) {
-    const row = await one<{ id: string }>(this.pool, `UPDATE hypercloud.reminders SET deleted = true, updated_at = clock_timestamp(),
-      revision = GREATEST(revision + 1, (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint)
-      WHERE ${scoped} AND NOT deleted RETURNING id`, values(key));
-    if (row) return;
-    if (!await one(this.pool, `SELECT id FROM hypercloud.reminders WHERE ${scoped}`, values(key))) throw HyperCloudMissing();
+    throw HyperCloudDenied();
   }
 
   async poll() {

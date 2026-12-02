@@ -19,8 +19,10 @@ export type HyperReminderEmail = z.infer<typeof hyperReminderEmail>;
 
 export const hyperReminderCommand = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('save'), id: z.uuid().optional(), input: hyperReminderInput }),
-  z.strictObject({ type: z.enum(['delete', 'dismiss']), id: z.uuid() }),
-  z.strictObject({ type: z.literal('snooze'), id: z.uuid(), until: z.iso.datetime({ precision: 3 }).optional() }),
+  z.strictObject({ type: z.literal('delete'), id: z.uuid() }),
+  z.strictObject({ type: z.literal('dismiss'), id: z.uuid(), firedRevision: z.number().int().positive().optional() }),
+  z.strictObject({ type: z.literal('snooze'), id: z.uuid(), until: z.iso.datetime({ precision: 3 }).optional(),
+    firedRevision: z.number().int().positive().optional() }),
 ]);
 export type HyperReminderCommand = z.infer<typeof hyperReminderCommand>;
 export interface HyperReminderDestination {

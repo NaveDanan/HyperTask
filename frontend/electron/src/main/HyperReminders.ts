@@ -115,6 +115,8 @@ export class HyperReminders {
   act(workspaceId: string, command: HyperReminderCommand): HyperRemindersResult<null> {
     if (!this.account) return failure('unavailable');
     const old = command.id ? this.records.get(command.id) : undefined;
+    if ('firedRevision' in command && command.firedRevision !== undefined &&
+      (!old || old.deleted || old.workspaceId !== workspaceId || old.state !== 'fired' || old.revision !== command.firedRevision)) return success(null);
     if (command.id && (!old || old.deleted || old.workspaceId !== workspaceId)) return failure('missing');
 
     const now = this.now();

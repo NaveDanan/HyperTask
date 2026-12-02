@@ -52,7 +52,7 @@ All routes below are relative to `/hypercloud/api/v1/workspaces/{workspaceId}`. 
 
 ## Reminder email
 
-`GET /reminders` lists the authenticated user's reminders for the workspace and reports `emailAvailable`. `POST /reminders` creates a reminder. `PATCH /reminders/{id}` updates an existing reminder and `DELETE /reminders/{id}` removes it. The desktop uses idempotent `PUT /reminders/{id}` to reconcile queued changes. [HyperCloudReminderProtocol.ts](src/HyperCloudReminderProtocol.ts)
+`GET /reminders` lists the authenticated user's reminders for the workspace and reports `emailAvailable`. The desktop uses idempotent `PUT /reminders/{id}` to reconcile queued changes. [HyperCloudReminderProtocol.ts](src/HyperCloudReminderProtocol.ts)
 
 HyperCloud resolves the recipient from the account at delivery time. Each reminder has a durable email claim and sent timestamp. Explicit SMTP failures that establish non-acceptance are retried. When SMTP acceptance is unknown, the claim remains and the reminder shows an unknown delivery status. An operator can check relay logs using the deterministic Message-ID before deciding whether to retry. Desktop notifications have their own delivery state.
 

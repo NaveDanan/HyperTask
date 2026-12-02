@@ -84,8 +84,11 @@ describe('desktop reminders', () => {
     const original = open();
     original.act(workspace, { type: 'save', input });
     vi.advanceTimersByTime(60_000);
-    const { id } = snapshot(original).reminders[0];
+    const { id, revision } = snapshot(original).reminders[0];
     expect(original.act(workspace, { type: 'snooze', id }).ok).toBe(true);
+    const snoozed = snapshot(original).reminders[0];
+    expect(original.act(workspace, { type: 'snooze', id, firedRevision: revision }).ok).toBe(true);
+    expect(snapshot(original).reminders[0]).toEqual(snoozed);
     expect(snapshot(original).fired).toEqual([]);
     original.invalidate();
     const restarted = open();
@@ -94,7 +97,10 @@ describe('desktop reminders', () => {
     expect(notify).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(1);
     expect(notify).toHaveBeenCalledTimes(2);
+    expect(restarted.act(workspace, { type: 'dismiss', id, firedRevision: revision }).ok).toBe(true);
+    expect(snapshot(restarted).reminders[0].state).toBe('fired');
     expect(restarted.act(workspace, { type: 'dismiss', id }).ok).toBe(true);
+    expect(restarted.act(workspace, { type: 'snooze', id, firedRevision: snoozed.revision }).ok).toBe(true);
     expect(snapshot(restarted).reminders).toEqual([]);
   });
 

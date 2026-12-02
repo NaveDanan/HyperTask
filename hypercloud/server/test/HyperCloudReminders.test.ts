@@ -61,12 +61,31 @@ describe('HyperCloud reminders', () => {
     expect(query).not.toHaveBeenCalled();
     expect((await request('GET', userId)).body.reminders[0].id).toBe(id);
     expect((await request('GET', otherUser)).body.reminders).toEqual([]);
-    expect((await request('DELETE', otherUser, '/' + id)).status).toBe(404);
-    expect((await request('PATCH', otherUser, '/' + id, change)).status).toBe(404);
+    expect((await request('PUT', userId, '/' + id, change)).status).toBe(200);
     expect((await request('PUT', otherUser, '/' + id, { ...change, ownerId: userId })).status).toBe(400);
     expect(query.mock.calls.every(([, parameters]) => parameters[0] === workspaceId)).toBe(true);
-    expect(query.mock.calls.at(-1)?.[1]).toEqual([workspaceId, otherUser, id]);
+    expect(query.mock.calls.at(-1)?.[1]).toEqual([workspaceId, userId, id]);
     expect(requireMembership).toHaveBeenLastCalledWith(expect.objectContaining({ userId: otherUser }), workspaceId, true);
+  });
+
+  it('resets email delivery state only when rescheduling or re-enabling email', async () => {
+    const dueAt = '2099-01-01T00:00:00.000Z';
+    const input = { ...change.input, dueAt };
+    const query = vi.fn(async (_sql: string, _params: unknown[]) => ({ rows: [{ ...row, revision: '2', input }] }));
+    const reminders = new HyperCloudReminders({ query } as unknown as Pool);
+    await reminders.write(actor, { ...change, revision: 2, input });
+
+    expect(query).toHaveBeenCalledOnce();
+    const [[sql, params]] = query.mock.calls;
+    expect(params).toEqual([workspaceId, userId, id, 2, input, dueAt, true, false]);
+    const reset = 'r.due_at <> excluded.due_at OR (excluded.email_enabled AND NOT r.email_enabled)';
+    for (const [column, value] of Object.entries({
+      email_sent_at: 'NULL', email_claim_id: 'NULL', email_claimed_at: 'NULL',
+      email_uncertain: 'false', email_attempts: '0', email_retry_at: "'-infinity'",
+    })) {
+      expect(sql).toContain(`${column} = CASE WHEN ${reset} THEN ${value} ELSE r.${column} END`);
+    }
+    expect(sql).toContain('WHERE r.revision < excluded.revision');
   });
 
   it('advertises email only with a sender and a usable account email', async () => {

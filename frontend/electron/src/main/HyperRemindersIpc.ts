@@ -25,6 +25,8 @@ export function registerHyperRemindersIpc(options: {
     changed: () => options.window()?.webContents.send(Channel.Changed),
     focus: options.focus,
     notify: (reminder, locale, onClick) => {
+      const window = options.window();
+      if (window?.isVisible() && !window.isMinimized() && window.isFocused()) return;
       if (!Notification.isSupported()) return;
       const hebrew = /^he(?:-|$)/.test(locale);
       const title = reminder.missed ? (hebrew ? 'תזכורת שהוחמצה' : 'Missed reminder') : (hebrew ? 'תזכורת' : 'Reminder');

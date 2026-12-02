@@ -118,19 +118,11 @@ export function hyperCloudHttp(services: HttpServices) {
       if (resource === 'reminders') {
         if (action !== undefined) throw HyperCloudMissing();
         if (id === undefined && method === 'GET') return respond(res, 200, await services.reminders.list(actor));
-        if (id === undefined && method === 'POST') {
-          return respond(res, 201, await services.reminders.write(actor, await body(req, hyperCloudReminderChange)));
-        }
-        if (id === undefined) throw HyperCloudMissing();
-        const reminderId = parseHyperCloudInput(HyperCloudId, id);
-        if (method === 'PUT' || method === 'PATCH') {
+        if (id !== undefined && method === 'PUT') {
+          const reminderId = parseHyperCloudInput(HyperCloudId, id);
           const change = await body(req, hyperCloudReminderChange);
           if (change.id !== reminderId) throw new HyperCloudFault(400, 'invalid_input');
-          return respond(res, 200, await services.reminders.write(actor, change, method === 'PATCH'));
-        }
-        if (method === 'DELETE') {
-          await services.reminders.remove({ ...actor, id: reminderId });
-          return respond(res, 204);
+          return respond(res, 200, await services.reminders.write(actor, change));
         }
         throw HyperCloudMissing();
       }
