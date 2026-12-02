@@ -94,7 +94,8 @@ export function HyperHomeProjectFilter({
         </label>
 
         {namedProjects.length > 0 || unassignedProject ? (
-          <div className="flex max-h-60 flex-col gap-0.5 overflow-y-auto border-t border-border pt-2">
+          // Scroll only a long list: sub-pixel row heights otherwise show a scrollbar for two rows.
+          <div className={cn('flex max-h-60 flex-col gap-0.5 border-t border-border pt-2', namedProjects.length > 6 && 'overflow-y-auto')}>
             {namedProjects.map(project => (
               <label
                 key={project.key}
