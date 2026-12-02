@@ -18,8 +18,6 @@ export interface Tab {
 export interface TabsState {
   currentIndex: number;
   tabs: Tab[];
-  /** MenuSharedState.latestOpenView: drives the sidebar selection highlight. */
-  latestOpenView: ViewPB | null;
 }
 
 let nextKey = 1;
@@ -28,7 +26,6 @@ const newTab = (plugin: Plugin): Tab => ({ key: nextKey++, plugin, isPinned: fal
 export const useTabsStore = create<TabsState>(() => ({
   currentIndex: 0,
   tabs: [newTab(blankPlugin())],
-  latestOpenView: null,
 }));
 
 const get = useTabsStore.getState;
@@ -39,16 +36,6 @@ function announceLatest(plugin: Plugin, setLatest: boolean) {
   if (setLatest && plugin.id !== '' && plugin.type !== PluginType.blank) {
     void FolderEventSetLatestView({ value: plugin.id });
   }
-}
-
-function setLatestOpenView(view?: ViewPB) {
-  if (view) {
-    if (get().latestOpenView?.id !== view.id) set({ latestOpenView: view });
-    return;
-  }
-  const { tabs, currentIndex } = get();
-  const current = tabs[currentIndex] && pluginView(tabs[currentIndex].plugin);
-  if (current && get().latestOpenView?.id !== current.id) set({ latestOpenView: current });
 }
 
 /** closeView: the last tab never closes; the index number is kept unless it falls off the end. */
@@ -112,14 +99,12 @@ export const tabsActions = {
     const { currentIndex, tabs } = get();
     if (index === currentIndex || index < 0 || index >= tabs.length) return;
     set({ currentIndex: index });
-    setLatestOpenView();
   },
 
   closeTab(pluginId: string) {
     const tab = get().tabs.find((t) => t.plugin.id === pluginId);
     if (!tab || tab.isPinned) return;
     closeView(pluginId);
-    setLatestOpenView();
   },
 
   closeCurrentTab() {
@@ -135,7 +120,6 @@ export const tabsActions = {
     const next = tabs.filter((t) => t.plugin.id === pluginId || t.isPinned);
     const index = next.findIndex((t) => t.plugin.id === pluginId);
     set({ tabs: next, currentIndex: currentPinned ? Math.min(currentIndex, next.length - 1) : Math.max(0, index) });
-    setLatestOpenView();
   },
 
   togglePin(pluginId: string) {
@@ -158,7 +142,7 @@ export const tabsActions = {
   },
 
   /** openTab: select the tab showing this plugin, or append a new one. */
-  openTab(plugin: Plugin, view?: ViewPB) {
+  openTab(plugin: Plugin) {
     resetCurrentSecondary();
     const { tabs } = get();
     const existing = tabs.findIndex((t) => t.plugin.id === plugin.id);
@@ -168,13 +152,12 @@ export const tabsActions = {
       announceLatest(plugin, true);
       set({ tabs: [...tabs, newTab(plugin)], currentIndex: tabs.length });
     }
-    setLatestOpenView(view);
   },
 
   /** openPlugin: select an existing tab, else replace the current tab's page (even when pinned). */
   openPlugin(plugin: Plugin, view?: ViewPB, setLatest = true) {
     const now = Date.now();
-    if (lastOpen && lastOpen.pluginId === plugin.id && lastOpen.viewId === view?.id && now - lastOpen.at < 500) return;
+    if (plugin.kind !== 'localTool' && lastOpen && lastOpen.pluginId === plugin.id && lastOpen.viewId === view?.id && now - lastOpen.at < 500) return;
     lastOpen = { pluginId: plugin.id, viewId: view?.id, at: now };
 
     resetCurrentSecondary();
@@ -186,11 +169,7 @@ export const tabsActions = {
       announceLatest(plugin, setLatest);
       set({ tabs: tabs.map((t, i) => (i === currentIndex ? { ...t, plugin } : t)) });
     }
-    if (setLatest) {
-      if (view && isSpace(view)) return;
-      setLatestOpenView(view);
-      if (view) void expandAncestors(view);
-    }
+    if (setLatest && view && !isSpace(view)) void expandAncestors(view);
   },
 
   openSecondaryPlugin(plugin: Plugin) {
@@ -217,7 +196,6 @@ export const tabsActions = {
         i === currentIndex ? { ...t, plugin: t.secondary, secondary: blankPlugin(), showSecondary: false } : t,
       ),
     });
-    setLatestOpenView();
   },
 
   /** switchWorkspace: keep pinned tabs and the current one; select index 0 if anything closed. */
@@ -229,7 +207,7 @@ export const tabsActions = {
 
   /** Helpers mirroring TabsBloc.openTab(view) / openPlugin(view, arguments). */
   openViewInNewTab(view: ViewPB) {
-    tabsActions.openTab(viewPlugin(view), view);
+    tabsActions.openTab(viewPlugin(view));
   },
   openView(view: ViewPB, args?: PluginArguments) {
     tabsActions.openPlugin(viewPlugin(view, args), view);
@@ -237,7 +215,7 @@ export const tabsActions = {
 
   /** Keeps tab titles/icons fresh when a view changes (ViewPluginNotifier.onViewUpdated). */
   updateView(view: ViewPB) {
-    const { tabs, latestOpenView } = get();
+    const { tabs } = get();
     let changed = false;
     const next = tabs.map((t) => {
       if ((t.plugin.kind === 'view' || t.plugin.kind === 'databaseDocument') && t.plugin.view.id === view.id) {
@@ -247,14 +225,18 @@ export const tabsActions = {
       return t;
     });
     if (changed) set({ tabs: next });
-    if (latestOpenView?.id === view.id) set({ latestOpenView: view });
   },
 
   /** For tests and sign-out: back to one blank tab. */
   reset() {
     lastOpen = null;
-    set({ currentIndex: 0, tabs: [newTab(blankPlugin())], latestOpenView: null });
+    set({ currentIndex: 0, tabs: [newTab(blankPlugin())] });
   },
 };
+
+export function hyperActiveTabViewId({ tabs, currentIndex }: TabsState): string | undefined {
+  const plugin = tabs[currentIndex]?.plugin;
+  return plugin && pluginView(plugin)?.id;
+}
 
 export const useCurrentTab = () => useTabsStore((s) => s.tabs[s.currentIndex]);

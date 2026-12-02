@@ -5,7 +5,7 @@ import { useStore } from 'zustand';
 import { ViewLayoutPB, type ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { useTr } from '@/i18n';
 import { HypertaskPopover, Tooltip, type PopoverController } from '@/ui';
-import { useTabsStore } from '@/features/tabs/tabs-store';
+import { hyperActiveTabViewId, useTabsStore } from '@/features/tabs/tabs-store';
 import { useSwitchToSpace } from '@/features/home/notifiers';
 import {
   isReferencedDatabaseView,
@@ -149,7 +149,7 @@ function InnerViewItem(props: InnerProps) {
     void bloc.collapseAllPages();
   }, [bloc, collapseAllSignal]);
 
-  const isSelected = useTabsStore((s) => s.latestOpenView?.id === view.id) && !disableSelectedStatus;
+  const isSelected = useTabsStore((s) => hyperActiveTabViewId(s) === view.id) && !disableSelectedStatus;
 
   let child: ReactNode = <SingleInnerViewItem {...props} isSelected={isSelected} />;
 
@@ -242,7 +242,7 @@ function SingleInnerViewItem(props: InnerProps & { isSelected: boolean }) {
   if (isPlaceholder) return <div className="h-1 w-full" />;
 
   const hoverable = !isFeedback;
-  const selected = hoverable && (showActions || isSelected);
+  const selected = hoverable && isSelected;
 
   const rightIcons = props.rightIconsBuilder ? (
     props.rightIconsBuilder(view, bloc)

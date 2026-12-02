@@ -11,8 +11,8 @@ vi.mock('@/startup/kv', () => ({
   KeyValueStorage: { getJson: () => null, set: async () => {} },
 }));
 
-const { tabsActions, useTabsStore } = await import('./tabs-store');
-const { viewPlugin } = await import('./plugin');
+const { hyperActiveTabViewId, tabsActions, useTabsStore } = await import('./tabs-store');
+const { localToolPlugin, viewPlugin } = await import('./plugin');
 const events = await import('@/backend/events');
 
 const view = (id: string): ViewPB => create(ViewPBSchema, { id, name: id, parentViewId: 'root' });
@@ -42,6 +42,26 @@ describe('tabs store', () => {
     tabsActions.openViewInNewTab(view('a'));
     expect(ids()).toEqual(['a', 'b']);
     expect(current()).toBe(0);
+  });
+
+  it('follows the active view and clears selection whenever Home becomes active', () => {
+    const activeView = () => hyperActiveTabViewId(useTabsStore.getState());
+    const home = localToolPlugin('home');
+    tabsActions.openPlugin(home, undefined, false);
+    tabsActions.openViewInNewTab(view('board'));
+    expect(activeView()).toBe('board');
+
+    tabsActions.selectTab(0);
+    expect(activeView()).toBeUndefined();
+    tabsActions.selectTab(1);
+    expect(activeView()).toBe('board');
+
+    tabsActions.openPlugin(home);
+    expect(activeView()).toBeUndefined();
+    tabsActions.selectTab(1);
+    tabsActions.closeCurrentTab();
+    expect(activeView()).toBeUndefined();
+    expect(events.FolderEventSetLatestView).toHaveBeenCalledExactlyOnceWith({ value: 'board' });
   });
 
   it('never closes the last tab', () => {
