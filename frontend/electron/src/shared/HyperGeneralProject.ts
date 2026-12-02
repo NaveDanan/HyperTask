@@ -3,14 +3,33 @@ import { DocumentDataPBSchema, type BlockPB } from './protobuf/hyper-document/en
 import { ViewLayoutPB, type ViewPB } from './protobuf/hyper-folder/view_pb';
 import { hyperIsGeneralCalendar, hyperIsGeneralKanban, hyperIsGeneralProject, hyperTaskViewExtra } from './HyperTaskView';
 
-export type HyperGeneralKind = 'project' | 'kanban' | 'calendar';
-export const hyperGeneralMarker = { project: 'hyper_general_project', kanban: 'hyper_general_kanban', calendar: 'hyper_general_calendar' } as const;
-export const hyperGeneralLayout = { project: ViewLayoutPB.Document, kanban: ViewLayoutPB.Board, calendar: ViewLayoutPB.Calendar } as const;
-export const hyperGeneralName = { project: 'General', kanban: 'Hyper-Kanban', calendar: 'Hyper-Event' } as const;
+type HyperGeneralKind = 'project' | 'kanban' | 'calendar';
 export function hyperGeneralKind(view: Pick<ViewPB, 'layout' | 'oneOfExtra'>): HyperGeneralKind | undefined {
   if (view.layout === ViewLayoutPB.Document && hyperIsGeneralProject(view)) return 'project';
   if (view.layout === ViewLayoutPB.Board && hyperIsGeneralKanban(view)) return 'kanban';
   if (view.layout === ViewLayoutPB.Calendar && hyperIsGeneralCalendar(view)) return 'calendar';
+}
+
+export function hyperGeneralSpace(view: ViewPB, byId: ReadonlyMap<string, ViewPB>): ViewPB | undefined {
+  const seen = new Set<string>();
+  let parent = byId.get(view.parentViewId);
+  while (parent && !seen.has(parent.id)) {
+    if (hyperTaskViewExtra(parent)?.is_space === true) return parent;
+    seen.add(parent.id);
+    parent = byId.get(parent.parentViewId);
+  }
+}
+
+/** A marked legacy widget outside private General is not an aggregate destination. */
+export function hyperPrivateGeneralWidget(views: readonly ViewPB[], kind: 'kanban' | 'calendar', viewId?: string): ViewPB | undefined {
+  const byId = new Map(views.map(view => [view.id, view]));
+  return views.find(view => {
+    if ((viewId && view.id !== viewId) || hyperGeneralKind(view) !== kind) return false;
+    const project = byId.get(view.parentViewId);
+    if (!project || hyperGeneralKind(project) !== 'project') return false;
+    const space = hyperGeneralSpace(project, byId);
+    return !!space && hyperTaskViewExtra(space)?.space_permission === 1;
+  });
 }
 
 /** General's page text: seeded into the document and rendered by the General page. */

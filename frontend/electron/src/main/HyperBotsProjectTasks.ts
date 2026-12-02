@@ -7,7 +7,7 @@ import { HyperBotsProjectManagement, type HyperBotsProjectOptions } from './Hype
 import type { HyperBotsCreateProject, HyperBotsProjectMembers, HyperBotsShareProject } from './HyperBotsProjectTools';
 import type { HyperBotsDelivery } from '@shared/HyperBots';
 import { FieldSettingsChangesetPBSchema, FieldVisibility } from '@shared/protobuf/hyper-database2/field_settings_entities_pb';
-import { hyperProjectForView, hyperProjectViews } from '@shared/HyperGeneralProject';
+import { hyperPrivateGeneralWidget, hyperProjectForView, hyperProjectViews } from '@shared/HyperGeneralProject';
 import { hyperIsGeneralCalendar, hyperIsGeneralProject } from '@shared/HyperTaskView';
 import { CalendarLayoutSettingPBSchema } from '@shared/protobuf/hyper-database2/calendar_entities_pb';
 import { DateCellChangesetPBSchema, DateCellDataPBSchema } from '@shared/protobuf/hyper-database2/date_entities_pb';
@@ -78,7 +78,9 @@ export class HyperBotsProjectTasks {
   bindProjectMembers(input: HyperBotsProjectMembers, signal: AbortSignal) { return this.projects.bindProjectMembers(input, signal); }
   listProjectMembers(input: HyperBotsProjectMembers, signal: AbortSignal, approved?: string | null) { return this.projects.listProjectMembers(input, signal, approved); }
   bindShareProject(input: HyperBotsShareProject, signal: AbortSignal) { return this.projects.bindShareProject(input, signal); }
-  shareProject(input: HyperBotsShareProject, signal: AbortSignal, approved?: string | null, delivery?: HyperBotsDelivery | null) { return this.serialize(() => this.projects.shareProject(input, signal, approved, delivery)); }
+  shareProject(input: HyperBotsShareProject, signal: AbortSignal, approved?: string | null, delivery?: HyperBotsDelivery | null, approvalId?: string) {
+    return this.serialize(() => this.projects.shareProject(input, signal, approved, delivery, approvalId));
+  }
 
   private core(signal: AbortSignal) { return new HyperBotsProjectCore(this.request, this.userKey, signal); }
 
@@ -113,7 +115,7 @@ export class HyperBotsProjectTasks {
     const core = this.core(signal);
     const workspaceId = await core.pin();
     if (!input.viewId && input.view && input.view !== 'general') throw new HyperBotsToolError('args', 'Find the project view first and use its view ID.');
-    const picked = input.viewId ?? (await core.read('GetAllViews', RepeatedViewPBSchema)).items.find(view => hyperTaskViewKind(view) === 'general')?.id;
+    const picked = input.viewId ?? hyperPrivateGeneralWidget((await core.read('GetAllViews', RepeatedViewPBSchema)).items, 'kanban')?.id;
     const view = picked ? await core.read('GetView', ViewPBSchema, ViewIdPBSchema, { value: picked }) : undefined;
     const kind = view ? hyperTaskViewKind(view) : 'general';
     if (!kind || (input.view && kind !== input.view)) throw new HyperBotsToolError('refused', 'That ID does not identify the requested Kanban or Gantt view.');
@@ -187,7 +189,8 @@ export class HyperBotsProjectTasks {
     const views = await hyperReadProjectViews(core);
     const candidates = hyperAggregateSources(views, kind);
     // Prefer project rows over their existing General aggregate mirrors.
-    const sources = [...candidates, ...views.filter(view => kind === 'calendar' ? hyperIsGeneralCalendar(view) : hyperTaskViewKind(view) === 'general').map(view => ({ view, project: undefined }))];
+    const widget = hyperPrivateGeneralWidget(views, kind === 'calendar' ? 'calendar' : 'kanban');
+    const sources = widget ? [...candidates, { view: widget, project: undefined }] : candidates;
     const loaded = await hyperMapProjects(sources, async source => {
       try { return { ...source, table: await this.table(core, source.view) }; } catch { return undefined; }
     });
@@ -218,7 +221,7 @@ export class HyperBotsProjectTasks {
     for (const row of candidates) {
       scanned++;
       const title = await row.table.title(row.rowId);
-      if (input.query && !fold(title).includes(fold(input.query))) continue;
+      if (!title.trim() || input.query && !fold(title).includes(fold(input.query))) continue;
       tasks.push({ ...await row.table.summary(row.rowId), viewId: row.view.id, project: row.project ? { id: row.project.id, name: row.project.name } : null, generalOwn: !row.project });
       if (tasks.length >= limit) break;
     }
@@ -239,7 +242,7 @@ export class HyperBotsProjectTasks {
     while (matches.length < limit && scanned < rows.length) {
       const ids = rows.slice(scanned, scanned + Math.min(16, limit - matches.length));
       const titles = await Promise.all(ids.map(id => table.title(id)));
-      for (const [index, title] of titles.entries()) if (fold(title).includes(query)) matches.push({ rowId: ids[index]!, title });
+      for (const [index, title] of titles.entries()) if (title.trim() && fold(title).includes(query)) matches.push({ rowId: ids[index]!, title });
       scanned += ids.length;
     }
     const tasks = await Promise.all(matches.map(async match => ({ ...await table.summary(match.rowId), ...match })));
@@ -626,7 +629,7 @@ export class HyperBotsProjectTasks {
   }
   private async eventScope(input: { viewId?: string; rowId?: string }, signal: AbortSignal) {
     const { core, workspaceId, items } = await this.index(signal);
-    const id = input.viewId ?? items.find(hyperIsGeneralCalendar)?.id;
+    const id = input.viewId ?? hyperPrivateGeneralWidget(items, 'calendar')?.id;
     const view = id ? await core.read('GetView', ViewPBSchema, ViewIdPBSchema, { value: id }) : undefined;
     if (view && (view.layout !== ViewLayoutPB.Calendar || !items.some(item => item.id === view.id))) throw new HyperBotsToolError('refused', 'That ID does not identify a native calendar in the current workspace.');
     const table = view && await this.table(core, view);

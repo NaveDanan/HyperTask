@@ -12,7 +12,7 @@ import * as events from '@/backend/events';
 import { favoriteActions, useFavoriteStore } from '../sidebar/stores/favorite-store';
 import { ensureHyperGeneralCalendar } from './HyperGeneralCalendar';
 import { viewExtra } from '../view/view-ext';
-const view = (id: string, marked = false) => create(ViewPBSchema, { id, name: 'General calendar', layout: ViewLayoutPB.Calendar, oneOfExtra: { case: 'extra', value: JSON.stringify({ ...(marked ? { hyper_general_calendar: true } : {}), other: 'kept' }) } });
+const view = (id: string, marked = false, parentViewId = 'general-project') => create(ViewPBSchema, { id, parentViewId, name: 'General calendar', layout: ViewLayoutPB.Calendar, oneOfExtra: { case: 'extra', value: JSON.stringify({ ...(marked ? { hyper_general_calendar: true } : {}), other: 'kept' }) } });
 let views: ViewPB[], favorites: ViewPB[];
 beforeEach(() => {
   vi.clearAllMocks(); state.space = { id: 'space' }; for (const key of Object.keys(kvStore)) delete kvStore[key]; views = []; favorites = [];
@@ -30,7 +30,7 @@ it('creates once without opening a page, marks it, favorites and pins it, preser
   expect(viewExtra(a)).toMatchObject({ other: 'kept', hyper_general_calendar: true, is_pinned: true }); expect(kvStore['hyperGeneralCalendarViewId:workspace']).toBe('created'); expect(useFavoriteStore.getState().pinnedViews[0]?.item.id).toBe('created');
 });
 it('reuses the marked view despite a stale cache and ignores an unmarked cached Calendar', async () => {
-  views = [view('ordinary'), view('general', true)]; kvStore['hyperGeneralCalendarViewId:workspace'] = 'ordinary';
+  views = [view('ordinary'), view('legacy', true, 'space'), view('general', true)]; kvStore['hyperGeneralCalendarViewId:workspace'] = 'legacy';
   expect((await ensureHyperGeneralCalendar('workspace')).id).toBe('general'); expect(events.FolderEventCreateView).not.toHaveBeenCalled(); expect(kvStore['hyperGeneralCalendarViewId:workspace']).toBe('general');
 });
 it('creates when the cached view is gone (GetAllViews excludes trash)', async () => {

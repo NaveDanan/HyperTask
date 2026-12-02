@@ -282,8 +282,11 @@ export class HyperBotsStore {
   }
 
   projectDelivery(key: string): HyperBotsProjectDeliveryState | undefined { return this.state.projectDeliveries[key]; }
-  saveProjectDelivery(key: string, state: HyperBotsProjectDeliveryState | null): void {
-    this.mutate(st => { if (state) st.projectDeliveries[key] = state; else delete st.projectDeliveries[key]; });
+  saveProjectDelivery(key: string, state: HyperBotsProjectDeliveryState | null, clearKey?: string): void {
+    this.mutate(st => {
+      if (state) st.projectDeliveries[key] = state; else delete st.projectDeliveries[key];
+      if (clearKey) delete st.projectDeliveries[clearKey];
+    });
   }
 
   assets(): HyperBotAsset[] { return copy(this.state.assets); }

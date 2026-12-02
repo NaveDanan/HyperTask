@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test, vi } from 'vitest';
 import type { HyperBotPersonalizationUpdate } from '@shared/HyperBotPersonalization';
-import { HYPER_BOTS_DEFAULT_SETTINGS, hyperBotSetPermissionLevel, hyperBotsWithDirectRooms, type HyperBotsEvent, type HyperBotsSettings, type HyperBotsToolName } from '@shared/HyperBots';
+import { HYPER_BOTS_DEFAULT_SETTINGS, HYPER_CLOUD_RUN_APPROVAL, hyperBotSetPermissionLevel, hyperBotsWithDirectRooms, type HyperBotsEvent, type HyperBotsSettings, type HyperBotsToolName } from '@shared/HyperBots';
 import type { HyperBotsAssistantMessage, HyperBotsEngine } from './HyperBotsEngine';
 import { HYPER_BOTS_NO_TOOL, hyperBotsClock, hyperBotsShownIds, hyperBotsVerifiedEmails, HyperBotsRuntime, HyperBotsRuntimeError, HyperBotsToolError, type HyperBotsTool, type HyperBotsToolRegistry } from './HyperBotsRuntime';
 import { HYPER_BOTS_DAMAGED_RUN, HyperBotsStore, type HyperBotsChatMessage, type HyperBotsToolSpec } from './HyperBotsStore';
@@ -1422,6 +1422,38 @@ describe('verified project sharing recipients', () => {
 });
 
 describe('HyperCloud shared runs', () => {
+  test('only an owner-authored request verifies typed addresses and project sharing still needs a separate card', async () => {
+    const store = new HyperBotsStore(null);
+    const bind = vi.fn(async () => ({ destination: 'Project', fingerprint: 'project' }));
+    const share: HyperBotsTool = { ...fakeTool('hypertask_share_project', 'write'), emails: () => ['person@example.com'], bind };
+    const engine = fakeEngine(input => toolMsgs(input).length ? say(toolMsgs(input).join(' ')) : tools(call('share', share.name)));
+    const runtime = new HyperBotsRuntime({ store, engine, tools: fakeRegistry([share]), defaultModel: async () => 'm' });
+    const settings = testSettings({ permissionLevel: 'full' });
+    settings.bots[0]!.tools = [share.name];
+    runtime.saveSettings(settings);
+    const capabilities = [share.name];
+    for (const requestedByOwner of [false, true]) {
+      const id = randomUUID();
+      await runtime.prepareCloudRun({ id, botId: 'scout', prompt: 'Share with person@example.com', history: '', shared: true, started: false, capabilities });
+      const [gate] = runtime.cloudApprovals();
+      expect(gate?.tool).toBe(HYPER_CLOUD_RUN_APPROVAL);
+      runtime.decide(gate!.id, true);
+      runtime.resumeCloudRun(id, { signal: new AbortController().signal, capabilities, requestedByOwner, beforeEffect: async () => {} });
+      await runtime.idle();
+      if (requestedByOwner) {
+        expect(bind).toHaveBeenCalledOnce();
+        const [approval] = runtime.cloudApprovals();
+        expect(approval).toMatchObject({ tool: share.name, status: 'pending' });
+        expect(approval?.turnId).toBeUndefined();
+      } else {
+        expect(bind).not.toHaveBeenCalled();
+        expect(runtime.cloudApprovals()).toEqual([]);
+        expect(runtime.cloudRunState(id)?.result).toContain('Use only verified emails');
+      }
+    }
+    await runtime.stop();
+  });
+
   test('a shared run whose owner approval was discarded never runs, even when it is claimed again', async () => {
     const { runtime, engine } = setup(() => say('should not run'));
     const id = randomUUID();
@@ -1434,7 +1466,7 @@ describe('HyperCloud shared runs', () => {
     // Access returns and the run is claimed again: the discarded gate must not count as approval.
     await runtime.prepareCloudRun({ ...input, started: true });
     expect(runtime.cloudRunState(id)?.status).toBe('cancelled');
-    runtime.resumeCloudRun(id, { signal: new AbortController().signal, capabilities: input.capabilities, beforeEffect: async () => {} });
+    runtime.resumeCloudRun(id, { signal: new AbortController().signal, capabilities: input.capabilities, requestedByOwner: false, beforeEffect: async () => {} });
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(engine.calls).toHaveLength(0);
   });
@@ -1444,7 +1476,7 @@ describe('HyperCloud shared runs', () => {
     const id = randomUUID();
     await runtime.prepareCloudRun({ id, botId: 'scout', prompt: 'Summarize today', history: '', shared: true, started: false, capabilities: ['outlook_list_events'] });
     runtime.decide(runtime.cloudApprovals()[0]!.id, true);
-    runtime.resumeCloudRun(id, { signal: new AbortController().signal, capabilities: ['outlook_list_events'], beforeEffect: async () => {} });
+    runtime.resumeCloudRun(id, { signal: new AbortController().signal, capabilities: ['outlook_list_events'], requestedByOwner: false, beforeEffect: async () => {} });
     await vi.waitFor(() => expect(runtime.cloudRunState(id)?.status).toBe('succeeded'));
     // The desktop restarts before the success report reached HyperCloud.
     store.recover();
@@ -1455,7 +1487,7 @@ describe('HyperCloud shared runs', () => {
     const { runtime, store } = setup(() => say('Daily summary'));
     const id = randomUUID();
     await runtime.prepareCloudRun({ id, botId: 'scout', prompt: 'Summarize my day\nUse the calendar', history: '', shared: false, started: false, capabilities: null });
-    runtime.resumeCloudRun(id, { signal: new AbortController().signal, capabilities: null, beforeEffect: async () => {} });
+    runtime.resumeCloudRun(id, { signal: new AbortController().signal, capabilities: null, requestedByOwner: true, beforeEffect: async () => {} });
     await vi.waitFor(() => expect(runtime.cloudRunState(id)?.status).toBe('succeeded'));
     const direct = runtime.settings().rooms.find(room => room.kind === 'direct' && room.botIds[0] === 'scout')!;
     runtime.deliverCloudResult(id, 'Summarize my day\nUse the calendar');

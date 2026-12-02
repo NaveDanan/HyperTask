@@ -1,5 +1,5 @@
 import { hyperAggregateSources, hyperMapProjects } from '@shared/HyperGeneralAggregation';
-import { hyperIsGeneralKanban } from '@shared/HyperTaskView';
+import { hyperPrivateGeneralWidget } from '@shared/HyperGeneralProject';
 import { DatabasePBSchema, DatabaseViewIdPBSchema } from '@shared/protobuf/hyper-database2/database_entities_pb';
 import { HyperBotsProjectCore, type HyperBotsProjectRequest } from '../HyperBotsProjectCore';
 import { hyperReadProjectViews } from '../HyperGeneralAggregation';
@@ -11,7 +11,9 @@ export async function hyperReadGeneralTaskSources(request: HyperBotsProjectReque
   const core = new HyperBotsProjectCore(request, accountId, signal);
   await core.scope(workspaceId);
   const views = await hyperReadProjectViews(core);
-  const candidates = [...hyperAggregateSources(views, 'tasks').map(source => source.view), ...views.filter(hyperIsGeneralKanban)];
+  const candidates = hyperAggregateSources(views, 'tasks').map(source => source.view);
+  const board = hyperPrivateGeneralWidget(views, 'kanban');
+  if (board) candidates.push(board);
   const sources = await hyperMapProjects(candidates, async view => {
     try {
       const database = await core.read('GetDatabase', DatabasePBSchema, DatabaseViewIdPBSchema, { value: view.id });

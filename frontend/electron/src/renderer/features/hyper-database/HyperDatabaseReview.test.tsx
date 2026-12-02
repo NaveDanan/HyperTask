@@ -46,6 +46,7 @@ vi.mock('./views/grid/HyperGridContext', async importOriginal => ({ ...await imp
 vi.mock('@tanstack/react-table', async importOriginal => ({ ...await importOriginal<typeof import('@tanstack/react-table')>(), useTable: (options: any) => { hooks.tableOptions = options; return hooks.table; } }));
 vi.mock('@/features/hyper-outlook/useHyperOutlookEvents', () => ({ useHyperOutlookEvents: () => ({ events: [], onRangeChange: vi.fn(), refresh: vi.fn() }) }));
 vi.mock('./views/calendar/useHyperCalendarEvents', () => ({ useHyperCalendarEvents: () => hooks.calendar }));
+vi.mock('@/features/hyper-home/HyperHomeProjectSelection', async importOriginal => ({ ...await importOriginal<typeof import('@/features/hyper-home/HyperHomeProjectSelection')>(), useHyperHomeProjectSelection: () => ({ selectedProjects: new Set<string>(), toggleProject: vi.fn(), selectAllProjects: vi.fn() }) }));
 vi.mock('@/ui', () => ({ showToast: vi.fn() }));
 vi.mock('@/ui/toast', () => ({ showToast: vi.fn() }));
 

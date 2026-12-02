@@ -96,7 +96,7 @@ export function hyperBotsProjectTools(tasks: HyperBotsProjectTasks): HyperBotsTo
       ...tool('hypertask_share_project', shareProjectArgs, 'Share a dedicated project with verified people at readOnly, readAndComment, readAndWrite or fullAccess. Use emails only from hypertask_find_people, outlook_search_people or the owner’s own words. Ask the owner before inviting non-members. A separate Share and invite approval covers the listed workspace Member invitations and page access. An invite can remain pending or have an unknown outcome. Never resend it automatically. HyperCloud sign-in required.',
         () => 'Share a HyperTask project', async () => { throw new Error('Delivery choice required.'); }, (args, signal) => tasks.bindShareProject(args, signal)),
       emails: args => (args as HyperBotsShareProject).people.map(person => person.email),
-      run: (args, signal, fingerprint, options) => tasks.shareProject(args as HyperBotsShareProject, signal, fingerprint, options?.delivery),
+      run: (args, signal, fingerprint, options) => tasks.shareProject(args as HyperBotsShareProject, signal, fingerprint, options?.delivery, options?.approvalId),
     },
     tool('hypertask_list_projects', listProjectsArgs, 'List dedicated top-level projects with their Kanban, Gantt and native calendar view IDs and paths. General is an aggregate, never a project target.',
       () => 'List HyperTask projects', (args, signal, fingerprint) => tasks.listProjects(args, signal, fingerprint), (_, signal) => tasks.bindWorkspace(signal)),

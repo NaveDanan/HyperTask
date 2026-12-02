@@ -12,6 +12,7 @@ import { SignUpPayloadPBSchema } from '@shared/protobuf/hyper-user/auth_pb';
 import { AuthTypePB, RepeatedWorkspaceMemberPBSchema } from '@shared/protobuf/hyper-user/workspace_pb';
 import { hyperBotsReadIdentity } from './HyperBotsHub';
 import { HyperBotsProjectCore } from './HyperBotsProjectCore';
+import { hyperCoreWithGeneralKanban } from './HyperGeneralKanbanCore';
 import { HyperBotsProjectTasks, hyperAllDayLastDay } from './HyperBotsProjectTasks';
 import { hyperBotsProjectTools } from './HyperBotsProjectTools';
 import { coreBinaryPath } from './core/binary';
@@ -37,7 +38,7 @@ describeWithCore('native HyperTask task tools', () => {
   it('finds a project Kanban, creates and updates tasks, moves columns, and stores tagged coworkers', async () => {
     const support = fs.mkdtempSync(path.join(os.tmpdir(), 'hyper-bot-kanban-'));
     const core = new CoreProcess(binary);
-    const request = core.request.bind(core);
+    const request = hyperCoreWithGeneralKanban(core.request.bind(core));
     const deviceId = 'hyper-bot-kanban-test';
     const coworker = { name: 'Maya Jones', email: 'maya@hypertask.test' };
     const second = { name: 'Alex Smith', email: 'alex@hypertask.test' };
@@ -90,6 +91,7 @@ describeWithCore('native HyperTask task tools', () => {
       expect(await run('hypertask_search_tasks', { viewId: board.id, query: 'release published' })).toMatchObject({
         viewId: board.id, tasks: [{ rowId, title: 'Release published', status: 'Done' }],
       });
+      expect(await service.search({ viewId: board.id, limit: 1 }, signal)).toMatchObject({ tasks: [{ rowId, title: 'Release published' }] });
 
       const generalBinding = await service.bind({ view: 'general' }, signal);
       const [general, secondGeneral] = await Promise.all([

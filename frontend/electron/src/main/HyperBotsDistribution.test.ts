@@ -15,7 +15,7 @@ import path from 'node:path';
 import { create, toBinary } from '@bufbuild/protobuf';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DocumentDataPBSchema, DocumentTextPBSchema, OpenDocumentPayloadPBSchema } from '@shared/protobuf/hyper-document/entities_pb';
-import { CreateViewPayloadPBSchema, RepeatedViewPBSchema, UpdateViewPayloadPBSchema, ViewIdPBSchema, ViewLayoutPB, ViewPBSchema } from '@shared/protobuf/hyper-folder/view_pb';
+import { CreateViewPayloadPBSchema, RepeatedViewPBSchema, UpdateViewPayloadPBSchema, ViewIdPBSchema, ViewLayoutPB, ViewPBSchema, ViewSectionPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { SignUpPayloadPBSchema } from '@shared/protobuf/hyper-user/auth_pb';
 import { AuthTypePB } from '@shared/protobuf/hyper-user/workspace_pb';
 import { hyperGeneralKind } from '@shared/HyperGeneralProject';
@@ -49,8 +49,13 @@ describe.skipIf(!fs.existsSync(binary))('native General distribution', () => {
       ? Promise.resolve({ status: Status.Internal, payload: new Uint8Array() }) : request(event, payload), identity!.key);
     tools = hyperBotsProjectTools(tasks);
     const legacy = new HyperBotsProjectCore(nativeCore.request.bind(nativeCore), identity!.key, signal);
+    const privateSpace = await legacy.write('CreateView', ViewPBSchema, CreateViewPayloadPBSchema, {
+      parentViewId: workspace, name: 'Personal space', layout: ViewLayoutPB.Document,
+      oneOfSection: { case: 'section', value: ViewSectionPB.Private },
+      oneOfExtra: { case: 'extra', value: JSON.stringify({ is_space: true, space_permission: 1, space_created_at: Date.now() }) },
+    });
     for (const [layout, marker, name] of [[ViewLayoutPB.Board, 'hyper_general_kanban', 'Hyper-Kanban'], [ViewLayoutPB.Calendar, 'hyper_general_calendar', 'Hyper-Event']] as const) {
-      legacyViewIds.push((await legacy.write('CreateView', ViewPBSchema, CreateViewPayloadPBSchema, { parentViewId: workspace, layout, name, oneOfExtra: { case: 'extra', value: JSON.stringify({ [marker]: true, retained: 'legacy-extra' }) } })).id);
+      legacyViewIds.push((await legacy.write('CreateView', ViewPBSchema, CreateViewPayloadPBSchema, { parentViewId: privateSpace.id, layout, name, oneOfExtra: { case: 'extra', value: JSON.stringify({ [marker]: true, retained: 'legacy-extra' }) } })).id);
     }
     general = (await ensureHyperGeneralProjectCore(core, workspace)).id;
     project = (await core.write('CreateView', ViewPBSchema, CreateViewPayloadPBSchema, { parentViewId: workspace, name: 'Release project', layout: ViewLayoutPB.Document })).id;

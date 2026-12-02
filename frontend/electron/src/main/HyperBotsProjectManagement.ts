@@ -17,7 +17,7 @@ export type HyperBotsProjectDeliveryState = 'started' | 'done';
 /** Durable in production; an attempt is recorded before a notification-producing core event. */
 export interface HyperBotsProjectDeliveryJournal {
   projectDelivery(key: string): HyperBotsProjectDeliveryState | undefined;
-  saveProjectDelivery(key: string, state: HyperBotsProjectDeliveryState | null): void;
+  saveProjectDelivery(key: string, state: HyperBotsProjectDeliveryState | null, clearKey?: string): void;
 }
 export type HyperBotsProjectOptions = { currentSpace?: () => Promise<unknown>; deliveries?: HyperBotsProjectDeliveryJournal };
 const isolate = (value: string) => `\u200E\u2068${value.replace(/\p{Bidi_Control}/gu, '')}\u2069`;
@@ -45,7 +45,13 @@ export class HyperBotsProjectManagement {
   private readonly deliveries: HyperBotsProjectDeliveryJournal;
   constructor(private readonly request: HyperBotsProjectRequest, private readonly userKey: string, private readonly options: HyperBotsProjectOptions = {}) {
     const memory = new Map<string, HyperBotsProjectDeliveryState>();
-    this.deliveries = options.deliveries ?? { projectDelivery: key => memory.get(key), saveProjectDelivery: (key, state) => { if (state) memory.set(key, state); else memory.delete(key); } };
+    this.deliveries = options.deliveries ?? {
+      projectDelivery: key => memory.get(key),
+      saveProjectDelivery: (key, state, clearKey) => {
+        if (state) memory.set(key, state); else memory.delete(key);
+        if (clearKey) memory.delete(clearKey);
+      },
+    };
   }
   private async index(signal: AbortSignal) {
     const core = new HyperBotsProjectCore(this.request, this.userKey, signal), workspaceId = await core.pin();
@@ -145,7 +151,7 @@ export class HyperBotsProjectManagement {
         invite: !member, workspaceRole: member?.role,
         invitationDelivery: this.deliveries.projectDelivery(this.deliveryKey(scope.workspaceId, 'invite', email)),
         alreadyShared: shared?.accessLevel === levels[input.accessLevel], currentAccess: shared?.accessLevel ?? null,
-        shareDelivery: this.deliveries.projectDelivery(this.deliveryKey(scope.workspaceId, 'share', scope.project.id, email, input.accessLevel)),
+        sharePending: this.deliveries.projectDelivery(this.deliveryKey(scope.workspaceId, 'share', scope.project.id, email, input.accessLevel)) === 'started',
       };
     });
     if (actorRole !== AFRolePB.Owner && people.some(person => person.invite && !person.invitationDelivery)) {
@@ -184,26 +190,27 @@ export class HyperBotsProjectManagement {
     if (person.invitationDelivery === 'started') return 'Earlier workspace invitation outcome unknown. No repeat invitation.';
     return 'Send workspace invitation as Member.';
   }
-  private sharingLabel(person: { invite: boolean; invitationDelivery?: HyperBotsProjectDeliveryState; alreadyShared: boolean; shareDelivery?: HyperBotsProjectDeliveryState }) {
+  private sharingLabel(person: { invite: boolean; invitationDelivery?: HyperBotsProjectDeliveryState; alreadyShared: boolean; sharePending: boolean }) {
     if (person.invite && person.invitationDelivery === 'started') return 'Page sharing is paused until invitation status is confirmed.';
     if (person.alreadyShared) return 'Already has this access. No page notification needed.';
-    if (person.shareDelivery === 'done') return 'Previous page share was accepted. Verify current access in project sharing.';
-    if (person.shareDelivery === 'started') return 'Earlier page share outcome unknown. Check project sharing.';
+    if (person.sharePending) return 'Earlier page share outcome unknown. Check project sharing.';
     return 'Share project page.';
   }
   /** Returns unknown for an interrupted attempt; never automatically delivers it twice. */
-  private async deliver(key: string, send: () => Promise<void>): Promise<'sent' | 'alreadySent' | 'unknown'> {
+  private async deliver(key: string, send: () => Promise<void>, pendingKey = key): Promise<'sent' | 'alreadySent' | 'unknown'> {
     const previous = this.deliveries.projectDelivery(key);
     if (previous) return previous === 'done' ? 'alreadySent' : 'unknown';
-    this.deliveries.saveProjectDelivery(key, 'started');
+    if (this.deliveries.projectDelivery(pendingKey) === 'started') return 'unknown';
+    this.deliveries.saveProjectDelivery(pendingKey, 'started');
     try { await send(); }
     catch (error) {
-      if (error instanceof HyperBotsToolError && error.kind === 'refused') this.deliveries.saveProjectDelivery(key, null);
+      if (error instanceof HyperBotsToolError && error.kind === 'refused') this.deliveries.saveProjectDelivery(pendingKey, null);
       throw error;
     }
-    this.deliveries.saveProjectDelivery(key, 'done'); return 'sent';
+    this.deliveries.saveProjectDelivery(key, 'done', pendingKey === key ? undefined : pendingKey);
+    return 'sent';
   }
-  async shareProject(input: HyperBotsShareProject, signal: AbortSignal, approved?: string | null, delivery?: HyperBotsDelivery | null) {
+  async shareProject(input: HyperBotsShareProject, signal: AbortSignal, approved?: string | null, delivery?: HyperBotsDelivery | null, approvalId?: string) {
     if (delivery !== 'send') throw new HyperBotsToolError('refused', delivery === 'draft' ? 'Project sharing cannot be saved as an Outlook draft. No invitation or access change was made. Choose Send to share.' : 'Choose Send to approve project sharing. Nothing was sent.');
     const scope = await this.shareScope(input, signal, approved);
     const results: { name: string; email: string; invitation: string; share: string; pending?: string; error?: string }[] = [];
@@ -219,7 +226,12 @@ export class HyperBotsProjectManagement {
           if (result.invitation === 'unknown') { result.pending = 'The workspace invitation outcome is unknown. Check Members settings; it was not resent and the page was not shared.'; continue; }
         }
         step = 'share';
-        result.share = person.alreadyShared ? 'alreadyShared' : await this.deliver(this.deliveryKey(scope.workspaceId, 'share', scope.project.id, person.email, input.accessLevel), () => scope.core.writeVoid('SharePageWithUser', SharePageWithUserPayloadPBSchema, { viewId: scope.project.id, emails: [person.email], accessLevel: levels[input.accessLevel], autoConfirm: false }));
+        const pendingKey = this.deliveryKey(scope.workspaceId, 'share', scope.project.id, person.email, input.accessLevel);
+        const approvalKey = hash([pendingKey, approvalId ?? scope.fingerprint]);
+        result.share = person.alreadyShared ? 'alreadyShared' : await this.deliver(approvalKey, () =>
+          scope.core.writeVoid('SharePageWithUser', SharePageWithUserPayloadPBSchema, {
+            viewId: scope.project.id, emails: [person.email], accessLevel: levels[input.accessLevel], autoConfirm: false,
+          }), pendingKey);
         if (result.share === 'unknown') result.pending = 'The page sharing outcome is unknown. Inspect project sharing before any retry; no notification was resent.';
         else if (result.share === 'alreadySent') result.pending = 'A previous page share was accepted but current access is not confirmed by the sharing list. Check the project before any further changes; the notification was not resent.';
         else if (person.invite) result.pending = 'Workspace invitation was sent; the recipient may still need to accept it. The page share request was accepted.';

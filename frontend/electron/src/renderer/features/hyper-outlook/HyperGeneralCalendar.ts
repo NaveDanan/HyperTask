@@ -16,7 +16,7 @@ export function ensureHyperGeneralCalendar(workspaceId: string): Promise<ViewPB>
     const key = `hyperGeneralCalendarViewId:${workspaceId}`, cached = KeyValueStorage.get(key);
     // GetAllViews excludes trash (including descendants) in the core.
     const views = hyperGeneralUnwrap(await ViewBackendService.getAllViews()).items;
-    const valid = (view: ViewPB) => view.layout === ViewLayoutPB.Calendar && hyperIsGeneralCalendar(view);
+    const valid = (view: ViewPB) => view.parentViewId === general.id && view.layout === ViewLayoutPB.Calendar && hyperIsGeneralCalendar(view);
     let view = views.find(view => view.id === cached && valid(view)) ?? views.find(valid);
     if (!view) {
       if (!sidebarSpace.store.getState().isInitialized || sidebarSpace.actions.workspaceId !== workspaceId) throw new Error('The calendar workspace is not ready.');

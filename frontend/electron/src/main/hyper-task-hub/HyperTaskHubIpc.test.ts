@@ -275,9 +275,11 @@ it('syncs Task Hub tasks to Home Hyper-Kanban and reflects Kanban moves back via
   const d = disk(); onTestFinished(d.cleanup); Object.assign(safeStorage, d.encryption);
   const sender = { mainFrame: {}, send: vi.fn() }, event = { sender, senderFrame: sender.mainFrame };
   const boardView = create(ViewPBSchema, {
-    id: 'home-board', name: 'Hyper-Kanban', layout: ViewLayoutPB.Board,
+    id: 'home-board', parentViewId: 'home-general', name: 'Hyper-Kanban', layout: ViewLayoutPB.Board,
     oneOfExtra: { case: 'extra', value: '{"hyper_general_kanban":true}' },
   });
+  const general = create(ViewPBSchema, { id: 'home-general', parentViewId: 'home-space', oneOfExtra: { case: 'extra', value: '{"hyper_general_project":true}' } });
+  const space = create(ViewPBSchema, { id: 'home-space', parentViewId: 'workspace', oneOfExtra: { case: 'extra', value: '{"is_space":true,"space_permission":1}' } });
   const statusOptions = [
     create(SelectOptionPBSchema, { id: 'todo', name: 'To Do', color: SelectOptionColorPB.Purple }),
     create(SelectOptionPBSchema, { id: 'doing', name: 'Doing', color: SelectOptionColorPB.Orange }),
@@ -299,7 +301,7 @@ it('syncs Task Hub tasks to Home Hyper-Kanban and reflects Kanban moves back via
     switch (op) {
       case 'GetUserProfile': return ok(UserProfilePBSchema, { id: 9n });
       case 'GetCurrentWorkspaceSetting': return ok(WorkspaceLatestPBSchema, { workspaceId: 'workspace' });
-      case 'GetAllViews': return ok(RepeatedViewPBSchema, { items: [boardView] });
+      case 'GetAllViews': return ok(RepeatedViewPBSchema, { items: [boardView, general, space] });
       case 'GetView': return ok(ViewPBSchema, boardView);
       case 'GetDatabase': return ok(DatabasePBSchema, { id: 'home-db', rows: rows.map(r => ({ id: r.id })) });
       case 'GetFields': return ok(RepeatedFieldPBSchema, { items: fields });

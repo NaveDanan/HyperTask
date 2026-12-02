@@ -37,11 +37,14 @@ interface MockDateValue { timestamp: bigint | null; includeTime: boolean }
 function createMockKanbanCore(extraViews: ViewPB[] = []) {
   const boardView = create(ViewPBSchema, {
     id: 'home-board',
+    parentViewId: 'home-general',
     name: 'Hyper-Kanban',
     layout: ViewLayoutPB.Board,
     oneOfExtra: { case: 'extra', value: JSON.stringify({ hyper_general_kanban: true }) },
   });
-  const views: ViewPB[] = [boardView, ...extraViews];
+  const general = create(ViewPBSchema, { id: 'home-general', parentViewId: 'home-space', oneOfExtra: { case: 'extra', value: '{"hyper_general_project":true}' } });
+  const space = create(ViewPBSchema, { id: 'home-space', parentViewId: 'workspace', oneOfExtra: { case: 'extra', value: '{"is_space":true,"space_permission":1}' } });
+  const views: ViewPB[] = [boardView, general, space, ...extraViews];
 
   const initialStatusOptions = [
     create(SelectOptionPBSchema, { id: 'opt-todo', name: 'To Do', color: SelectOptionColorPB.Purple }),

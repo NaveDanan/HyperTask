@@ -71,7 +71,11 @@ async function fixture(journal = new HyperBotsStore(null), auth = AuthTypePB.Ser
         const args = fromBinary(SharePageWithUserPayloadPBSchema, payload);
         expect(args.autoConfirm).toBe(false); expect(args.viewId).toBe('project');
         state.shares.push(...args.emails);
-        if (state.updateShared) for (const email of args.emails) state.shared.push(create(RepeatedSharedUserPBSchema, { items: [{ email, name: 'Shared person', accessLevel: args.accessLevel }] }).items[0]!);
+        if (state.updateShared) for (const email of args.emails) {
+          const existing = state.shared.find(person => person.email === email);
+          if (existing) existing.accessLevel = args.accessLevel;
+          else state.shared.push(create(RepeatedSharedUserPBSchema, { items: [{ email, name: 'Shared person', accessLevel: args.accessLevel }] }).items[0]!);
+        }
         return empty();
       }
       default: throw Error(`Unexpected event ${event}`);
@@ -81,9 +85,9 @@ async function fixture(journal = new HyperBotsStore(null), auth = AuthTypePB.Ser
   const tasks = new HyperBotsProjectTasks(request, identity!.key, { currentSpace: async () => state.currentSpace, deliveries: journal });
   const tools = hyperBotsProjectTools(tasks);
   const tool = (name: string) => tools.find(item => item.name === name)!;
-  const run = async (name: string, input: unknown, delivery: HyperBotsDelivery = 'send') => {
+  const run = async (name: string, input: unknown, delivery: HyperBotsDelivery = 'send', approvalId = 'approval') => {
     const target = tool(name), args = target.parse(input), binding = await target.bind!(args, signal);
-    return target.run(args, signal, binding.fingerprint, { delivery });
+    return target.run(args, signal, binding.fingerprint, { delivery, approvalId });
   };
   return { state, request, tasks, tool, run, key: identity!.key };
 }
@@ -245,7 +249,7 @@ describe('HyperBot project creation and sharing', () => {
     const first = await run('hypertask_share_project', shareInput);
     expect(first).toMatchObject({ completed: false, results: [{ [event === 'InviteWorkspaceMember' ? 'invitation' : 'share']: 'unknown', pending: expect.stringContaining('unknown') }] });
     const afterFirst = vi.mocked(request).mock.calls.filter(([name]) => name === event).length;
-    expect(await run('hypertask_share_project', shareInput)).toMatchObject({ completed: false, results: [{ pending: expect.stringContaining('unknown') }] });
+    expect(await run('hypertask_share_project', shareInput, 'send', 'new-approval')).toMatchObject({ completed: false, results: [{ pending: expect.stringContaining('unknown') }] });
     expect(vi.mocked(request).mock.calls.filter(([name]) => name === event)).toHaveLength(afterFirst);
   });
   it.each([ErrorCode.RequestTimeout, ErrorCode.NetworkError, ErrorCode.Internal])('keeps an ambiguous core error (%s) in the delivery journal', async code => {
@@ -272,6 +276,19 @@ describe('HyperBot project creation and sharing', () => {
     expect(await run('hypertask_share_project', shareInput)).toMatchObject({ completed: true });
     expect(await run('hypertask_share_project', shareInput)).toMatchObject({ completed: false, results: [{ invitation: 'alreadySent', share: 'alreadySent', pending: expect.stringContaining('not confirmed') }] });
     expect(state.invitations).toHaveLength(1); expect(state.shares).toHaveLength(1);
+  });
+  it('lets a new approval restore read access without repeating a completed approval', async () => {
+    const { state, run } = await fixture();
+    const write = { ...shareInput, people: [{ name: 'Member', email: 'member@example.com' }] };
+    const read = { ...write, accessLevel: 'readOnly' as const };
+    expect(await run('hypertask_share_project', read, 'send', 'initial-read')).toMatchObject({ completed: true });
+    expect(await run('hypertask_share_project', write, 'send', 'write')).toMatchObject({ completed: true });
+    expect(state.shared[0]?.accessLevel).toBe(AFAccessLevelPB.ReadAndWrite);
+    expect(await run('hypertask_share_project', read, 'send', 'initial-read')).toMatchObject({ results: [{ share: 'alreadySent' }] });
+    expect(state.shared[0]?.accessLevel).toBe(AFAccessLevelPB.ReadAndWrite);
+    expect(await run('hypertask_share_project', read, 'send', 'restore-read')).toMatchObject({ completed: true });
+    expect(state.shared[0]?.accessLevel).toBe(AFAccessLevelPB.ReadOnly);
+    expect(state.shares).toHaveLength(3);
   });
   it('refuses a stale sharing plan if a workspace member disappeared after approval', async () => {
     const { state, tasks } = await fixture(); const input = { ...shareInput, people: [{ name: 'Member', email: 'member@example.com' }] };

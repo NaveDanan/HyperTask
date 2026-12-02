@@ -183,7 +183,9 @@ export class HyperCloudWorker {
         throw error;
       }
     };
-    const context: HyperBotsCloudExecution = { signal, capabilities: grant.capabilities, beforeEffect: renew };
+    const context: HyperBotsCloudExecution = {
+      signal, capabilities: grant.capabilities, requestedByOwner: grant.run.requestedBy === grant.run.ownerId, beforeEffect: renew,
+    };
     let wake: (() => void) | undefined;
     let dirty = true;
     const changed = () => { dirty = true; wake?.(); };

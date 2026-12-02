@@ -35,7 +35,7 @@ export interface HyperBotsTool {
    * Parsed args in, JSON-serializable out. `fingerprint` is the approved destination: a bound tool must write only there.
    * `delivery` is the owner's Send or Save to Drafts for a mail write (HYPER_BOTS_TOOLS[name].delivery).
    */
-  run(args: unknown, signal: AbortSignal, fingerprint?: string | null, options?: { delivery: HyperBotsDelivery | null }): Promise<unknown>;
+  run(args: unknown, signal: AbortSignal, fingerprint?: string | null, options?: { delivery: HyperBotsDelivery | null; approvalId?: string }): Promise<unknown>;
   /**
    * Where the call would go right now (account, server, project). Called when the call is proposed and again
    * immediately before it runs: `destination` is shown to the owner, a different `fingerprint` sends the call back
@@ -76,7 +76,7 @@ export type HyperBotsRuntimeDeps = {
 /** Internal routing between bots in a room: not a connector, so no approval and no external call. */
 export const HYPER_BOTS_HAND_OFF = 'hand_off';
 export const HYPER_BOTS_NO_TOOL = JSON.stringify({ error: 'This bot no longer has this tool; the call was not made.' });
-export type HyperBotsCloudExecution = { signal: AbortSignal; capabilities: readonly string[] | null; beforeEffect(): Promise<void> };
+export type HyperBotsCloudExecution = { signal: AbortSignal; capabilities: readonly string[] | null; requestedByOwner: boolean; beforeEffect(): Promise<void> };
 const cloudRoom = (id: string) => 'hypercloud:' + id;
 const isCloudRoom = (id: string) => id.startsWith('hypercloud:');
 
@@ -946,11 +946,12 @@ export class HyperBotsRuntime {
     } catch { return false; }
   }
 
-  /** Tool messages for every call, or null while any approval is pending. */
   private verifiedRecipients(run: HyperBotsRun, tool: HyperBotsTool, args: unknown): boolean {
     const requested = tool.emails?.(args) ?? [];
     if (!requested.length) return true;
-    const ownerWords = this.store.listMessages(run.roomId).filter(message => message.author.kind === 'user' && !message.interaction).map(message => message.text);
+    const ownerWords = !isCloudRoom(run.roomId) || this.cloudExecutions.get(run.id)?.requestedByOwner
+      ? this.store.listMessages(run.roomId).filter(message => message.author.kind === 'user' && !message.interaction).map(message => message.text)
+      : [];
     const verified = hyperBotsVerifiedEmails(run.transcript, ownerWords);
     return requested.every(email => verified.has(email.toLowerCase()));
   }
@@ -1151,7 +1152,9 @@ export class HyperBotsRuntime {
     this.emitApproval(claimed);
     let done: HyperBotsApprovalRecord | null;
     try {
-      const value = await tool.run(cur.args, signal, cur.fingerprint, { delivery: cur.delivery });
+      const value = await tool.run(cur.args, signal, cur.fingerprint, {
+        delivery: cur.delivery, ...(cur.tool === PROJECT_SHARE ? { approvalId: cur.id } : {}),
+      });
       const text = JSON.stringify(value ?? null) ?? 'null';
       done = this.store.transitionApproval(cur.id, ['executing'], 'done', { result: text.length > MAX_RESULT ? JSON.stringify(`${text.slice(0, MAX_RESULT)}...`) : text });
     } catch (e) {

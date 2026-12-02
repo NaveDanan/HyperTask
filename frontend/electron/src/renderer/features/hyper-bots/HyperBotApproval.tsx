@@ -8,7 +8,6 @@ const botName = (settings: HyperBotsSettings | null | undefined, id: string) => 
 const STATUS_LABEL: Record<HyperBotsApprovalStatus, string> = { pending: 'waiting', approved: 'approved', executing: 'running', done: 'done', denied: 'denied', failed: 'failed', unknown: 'unknown', skipped: 'skipped — the bot no longer has this tool' };
 type Decide = (id: string, approved: boolean, delivery?: HyperBotsDelivery) => void;
 // Only mail can be saved as a draft; project sharing is a delivery that sends workspace invitations.
-const hyperMailDelivery = (name: string) => { const tool = HYPER_BOTS_TOOLS[name as keyof typeof HYPER_BOTS_TOOLS]; return !!tool?.delivery && tool.group === 'outlook-mail'; };
 const hyperInviteDelivery = (name: string) => name === 'hypertask_share_project';
 function HyperBotApprovalDetails({ approval, name }: { approval: HyperBotsApproval; name: string }) {
   const tool = HYPER_BOTS_TOOLS[approval.tool as keyof typeof HYPER_BOTS_TOOLS];
@@ -73,20 +72,15 @@ export function HyperBotTurnApproval({ approvals, settings, deciding, onDecide }
   if (!first) return null;
   const busy = approvals.some(row => deciding.includes(row.id));
   if (!first.turnId) return <HyperBotsApprovalCard approval={first} botName={botName(settings, first.botId)} busy={busy} onDecide={onDecide} />;
-  const mail = approvals.some(row => {
-    const bot = settings?.bots.find(item => item.id === row.botId);
-    return !bot || hyperMailDelivery(row.tool) || bot.tools.some(hyperMailDelivery);
-  });
-  const reach = mail ? ' Approving can send mail.' : '';
   return <section aria-label="Approve Hyper-Bot turn" className="card approval-card space-y-2 rounded-lg border border-border bg-card p-3 text-sm">
     <div className="space-y-1">
       <h3 className="font-medium">Allow tools for this turn?</h3>
-      <p className="text-xs text-muted-foreground">Your choice covers these tools and follow-up actions. Project sharing requires its own approval.{reach}</p>
+      <p className="text-xs text-muted-foreground">Your choice covers these tools and follow-up actions. Project sharing requires its own approval. Approving can send mail.</p>
     </div>
     {approvals.map(row => <div key={row.id} id={'hyper-bot-request-' + row.id} tabIndex={-1} className="rounded-md border border-border p-2"><HyperBotApprovalDetails approval={row} name={botName(settings, row.botId)} /></div>)}
     <div className="flex flex-wrap justify-end gap-2">
       <Button variant="ghost" size="sm" disabled={busy} onClick={() => onDecide(first.id, false)}>Decline turn</Button>
-      {mail && <Button variant="secondary" size="sm" disabled={busy} onClick={() => onDecide(first.id, true, 'draft')}>Approve, draft mail</Button>}
+      <Button variant="secondary" size="sm" disabled={busy} onClick={() => onDecide(first.id, true, 'draft')}>Approve, draft mail</Button>
       <Button size="sm" disabled={busy} onClick={() => onDecide(first.id, true, 'send')}>{busy && <LoaderCircle className="animate-spin motion-reduce:animate-none" />}Approve turn</Button>
     </div>
   </section>;
