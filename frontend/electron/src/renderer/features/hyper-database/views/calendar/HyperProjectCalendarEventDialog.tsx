@@ -24,13 +24,15 @@ export function HyperProjectCalendarEventDialog({ occurrence, timeZone, onClose,
     let active = true;
     void controller.scanRows([data.rowId], [dateField.id, ...(primaryField ? [primaryField.id] : [])]).then(cells => {
       if (!active) return;
-      const date = cells[data.rowId]?.[dateField.id];
+      const row = cells[data.rowId];
+      const date = row?.[dateField.id];
+      const title = primaryField ? row?.[primaryField.id] : undefined;
       const start = date?.kind === 'date' && date.timestamp !== null ? hyperCalendarDate(date.timestamp, timeZone) : occurrence.start;
       const end = date?.kind === 'date' && date.endTimestamp !== null ? hyperCalendarDate(date.endTimestamp, timeZone) : occurrence.end;
       setDraft({ ...hyperCalendarDraft(start, undefined, date?.kind === 'date' ? !date.includeTime : occurrence.allDay, timeZone), rowId: data.rowId,
         isRange: date?.kind === 'date' && date.isRange, endDate: format(end, 'yyyy-MM-dd'), endTime: format(end, 'HH:mm'),
-        title: primaryField ? cells[data.rowId]?.[primaryField.id]?.display ?? occurrence.event.title : occurrence.event.title,
-        readOnly: date?.kind !== 'date' || !!date.error });
+        title: title?.error ? occurrence.event.title : title?.display ?? occurrence.event.title,
+        readOnly: date?.kind !== 'date' || !!date.error || !!(primaryField && (!title || title.error)) });
     }).catch(error => { if (active) { showToast({ type: 'error', message: hyperCalendarError(error) }); onClose(); } });
     return () => { active = false; };
   }, [controller, state.status, state.view, state.rowIds, dateField, primaryField, data.rowId, occurrence, timeZone, onClose]);

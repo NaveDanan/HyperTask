@@ -586,7 +586,7 @@ export class HyperTaskHubService {
       return empty;
     }
     if (this.controller.signal.aborted) return result;
-    const nativeUpdates = new Set<string>();
+    const nativeUpdates = new Map<string, HyperHubRecord>();
     const appliedUpdates: typeof result.hubUpdates = [];
     for (const update of result.hubUpdates) {
       const task = this.snapshot().tasks.find(task => task.id === update.taskId);
@@ -595,7 +595,7 @@ export class HyperTaskHubService {
       if (this.deps.updateNativeTask && record?.openTarget?.kind === 'hypertask' && record.openTarget.viewId !== result.boardViewId) {
         try {
           await this.deps.updateNativeTask(record, update, this.controller.signal);
-          nativeUpdates.add(update.taskId);
+          nativeUpdates.set(update.taskId, record);
         } catch {
           continue;
         }
@@ -609,10 +609,21 @@ export class HyperTaskHubService {
     if (!await this.deps.validate() || this.controller.signal.aborted) return result;
     const at = hyperHubInstant(this.now());
     const committed = this.store.commit(() => !this.controller.signal.aborted, draft => {
+      const cachedRecords = nativeUpdates.size ? Object.values(draft.cache).flatMap(batch => batch.records) : [];
       for (const update of appliedUpdates) {
         const decision = draft.ledger.decisions[update.taskId];
         if (!decision) continue;
-        if (nativeUpdates.has(update.taskId)) {
+        const native = nativeUpdates.get(update.taskId);
+        if (native) {
+          // The native row was written, but another Kanban sync can run before the next source read.
+          for (const record of cachedRecords) {
+            if (record.id !== native.id) continue;
+            if (update.state !== undefined && record.initialState === native.initialState) {
+              record.initialState = update.state;
+              record.completion = update.state === 'done' ? 'complete' : 'open';
+            }
+            if (update.title !== undefined && record.title === native.title) record.title = update.title;
+          }
           const before = decisionsAtSync[update.taskId];
           if (update.state !== undefined && decision.state === before?.state) delete decision.state;
           if (update.title !== undefined && decision.titleOverride === before?.titleOverride) delete decision.titleOverride;

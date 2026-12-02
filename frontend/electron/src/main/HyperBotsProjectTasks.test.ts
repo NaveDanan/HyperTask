@@ -4,13 +4,14 @@ import path from 'node:path';
 import { create, fromBinary, toBinary, type DescMessage, type MessageInitShape } from '@bufbuild/protobuf';
 import { describe, expect, it, vi } from 'vitest';
 import { HYPER_BOTS_DEFAULT_SETTINGS, HYPER_BOTS_PROJECT_TOOLS, hyperBotsWithProjectTools } from '@shared/HyperBots';
+import { HYPER_HUB_ORIGIN_FIELD_NAME, HYPER_HUB_PROJECT_ASSIGNMENT_FIELD_NAME } from '@shared/HyperHubSyncFields';
 import { RepeatedGroupPBSchema } from '@shared/protobuf/hyper-database2/group_pb';
 import { CellChangesetPBSchema, CellIdPBSchema, CellPBSchema } from '@shared/protobuf/hyper-database2/cell_entities_pb';
 import { CheckboxCellDataPBSchema } from '@shared/protobuf/hyper-database2/checkbox_entities_pb';
 import { ChecklistCellDataPBSchema } from '@shared/protobuf/hyper-database2/checklist_entities_pb';
 import { DatabasePBSchema, DatabaseViewIdPBSchema } from '@shared/protobuf/hyper-database2/database_entities_pb';
 import { DateCellChangesetPBSchema, DateCellDataPBSchema, DateTypeOptionPBSchema } from '@shared/protobuf/hyper-database2/date_entities_pb';
-import { FieldType, GetFieldPayloadPBSchema, RepeatedFieldPBSchema } from '@shared/protobuf/hyper-database2/field_entities_pb';
+import { CreateFieldPayloadPBSchema, FieldPBSchema, FieldType, GetFieldPayloadPBSchema, RepeatedFieldPBSchema } from '@shared/protobuf/hyper-database2/field_entities_pb';
 import { CreateRowPayloadPBSchema, DatabaseViewRowIdPBSchema, RepeatedRowIdPBSchema, RowMetaPBSchema } from '@shared/protobuf/hyper-database2/row_entities_pb';
 import { DatabaseLayoutPB, DatabaseViewSettingPBSchema } from '@shared/protobuf/hyper-database2/setting_entities_pb';
 import { TimeCellDataPBSchema } from '@shared/protobuf/hyper-database2/time_entities_pb';
@@ -70,20 +71,27 @@ it('returns a blank-title task by exact row ID in General and in the project boa
   }
 });
 
+const hubOrigin = 'a'.repeat(64);
+
 async function moveFixture(layout: ViewLayoutPB, meta: MessageInitShape<typeof RowMetaPBSchema> | null,
   properties: { name: string; fieldType: FieldType; data: Uint8Array; typeOptionData?: Uint8Array }[] = [],
-  options: { ganttAssignee?: string; dropNotes?: boolean; date?: MessageInitShape<typeof DateCellDataPBSchema>; editSourceOnCopy?: boolean } = {}) {
+  options: { ganttAssignee?: string; dropNotes?: boolean; date?: MessageInitShape<typeof DateCellDataPBSchema>; editSourceOnCopy?: boolean; sourceTitle?: string; projectMirror?: boolean } = {}) {
   const project = create(ViewPBSchema, { id: 'project', parentViewId: 'workspace' });
+  const secondProject = create(ViewPBSchema, { id: 'second-project', name: 'Project B', parentViewId: 'workspace' });
   const views = [project, ...['source', 'target'].map(id => create(ViewPBSchema, {
-    id, parentViewId: project.id, layout: layout === ViewLayoutPB.Grid && id === 'target' ? ViewLayoutPB.Board : layout,
+    id, parentViewId: options.projectMirror && id === 'target' ? secondProject.id : project.id, layout: layout === ViewLayoutPB.Grid && id === 'target' ? ViewLayoutPB.Board : layout,
     ...(layout === ViewLayoutPB.Grid && id === 'source' ? { oneOfExtra: { case: 'extra', value: JSON.stringify({ hyper_layout: 'gantt', hyper_gantt: { assignee_field_id: options.ganttAssignee } }) } } : {}),
   }))];
+  const aggregate = options.projectMirror ? { title: 'Source title', origin: hubOrigin, assignment: project.id, project: 'Project A' } : undefined;
+  if (aggregate) views.push(secondProject, create(ViewPBSchema, { id: 'general', parentViewId: 'workspace', layout: ViewLayoutPB.Board,
+    oneOfExtra: { case: 'extra', value: '{"hyper_general_kanban":true}' } }));
   const date = { id: 'date', name: 'Date', fieldType: FieldType.DateTime };
   const encodeDate = (input: MessageInitShape<typeof DateCellDataPBSchema>) => toBinary(DateCellDataPBSchema, create(DateCellDataPBSchema, input));
   let sourceExists = true;
-  let sourceTitle = 'Source title';
+  let sourceTitle = options.sourceTitle ?? 'Source title';
   let copied: Record<string, string> | undefined;
   let copiedDate: Uint8Array = new Uint8Array();
+  const addedFields = new Map<string, MessageInitShape<typeof FieldPBSchema>[]>();
   const request = vi.fn(async (event: string, payload: Uint8Array) => {
     switch (event) {
       case 'GetUserProfile': return ok(UserProfilePBSchema, { id: 1n });
@@ -92,13 +100,28 @@ async function moveFixture(layout: ViewLayoutPB, meta: MessageInitShape<typeof R
       case 'GetView': return ok(ViewPBSchema, views.find(view => view.id === fromBinary(ViewIdPBSchema, payload).value)!);
       case 'GetDatabase': {
         const { value: id } = fromBinary(DatabaseViewIdPBSchema, payload);
-        return ok(DatabasePBSchema, { id, rows: id === 'source' && sourceExists ? [{ id: 'row' }] : id === 'target' && copied ? [{ id: 'copy' }] : [] });
+        return ok(DatabasePBSchema, { id, rows: id === 'source' && sourceExists ? [{ id: 'row' }] : id === 'target' && copied ? [{ id: 'copy' }] : id === 'general' && aggregate ? [{ id: 'aggregate' }] : [] });
       }
-      case 'GetFields': return ok(RepeatedFieldPBSchema, { items: [
-        { id: 'title', name: 'Title', isPrimary: true, fieldType: FieldType.RichText }, { id: 'notes', name: 'Notes', fieldType: FieldType.RichText },
-        ...(layout === ViewLayoutPB.Calendar ? [date] : []),
-        ...(fromBinary(GetFieldPayloadPBSchema, payload).viewId === 'source' ? properties.map(({ name, fieldType, typeOptionData }) => ({ id: name, name, fieldType, typeOptionData })) : []),
-      ] });
+      case 'GetFields': {
+        const { viewId } = fromBinary(GetFieldPayloadPBSchema, payload);
+        return ok(RepeatedFieldPBSchema, { items: [
+          { id: 'title', name: 'Title', isPrimary: true, fieldType: FieldType.RichText }, { id: 'notes', name: 'Notes', fieldType: FieldType.RichText },
+          ...(layout === ViewLayoutPB.Calendar ? [date] : []),
+          ...(aggregate && viewId !== 'target' ? [{ id: 'origin', name: HYPER_HUB_ORIGIN_FIELD_NAME, fieldType: FieldType.RichText }] : []),
+          ...(aggregate && viewId !== 'target' ? [{ id: 'project', name: 'Project', fieldType: FieldType.RichText }] : []),
+          ...(aggregate && viewId === 'general' ? [{ id: 'assignment', name: HYPER_HUB_PROJECT_ASSIGNMENT_FIELD_NAME, fieldType: FieldType.RichText }] : []),
+          ...(viewId === 'source' ? properties.map(({ name, fieldType, typeOptionData }) => ({ id: name, name, fieldType, typeOptionData })) : []),
+          ...(addedFields.get(viewId) ?? []),
+        ] });
+      }
+      case 'CreateField': {
+        const { viewId, fieldType, oneOfFieldName } = fromBinary(CreateFieldPayloadPBSchema, payload);
+        const name = oneOfFieldName.value!;
+        const field = { id: name === HYPER_HUB_ORIGIN_FIELD_NAME ? 'origin' : name, name, fieldType };
+        addedFields.set(viewId, [...(addedFields.get(viewId) ?? []), field]);
+        return ok(FieldPBSchema, field);
+      }
+      case 'UpdateFieldSettings': break;
       case 'GetDatabaseSetting': return ok(DatabaseViewSettingPBSchema, layout === ViewLayoutPB.Calendar ? { layoutSetting: {
         layoutType: DatabaseLayoutPB.Calendar, oneOfCalendar: { case: 'calendar', value: { fieldId: date.id } },
       } } : {});
@@ -107,7 +130,10 @@ async function moveFixture(layout: ViewLayoutPB, meta: MessageInitShape<typeof R
         const { fieldId, rowId } = fromBinary(CellIdPBSchema, payload);
         if (fieldId === date.id) return ok(CellPBSchema, { data: rowId === 'row' ? encodeDate(options.date ?? { oneOfTimestamp: { case: 'timestamp', value: 1800000000n } }) : copiedDate });
         const property = properties.find(property => property.name === fieldId);
-        const richText = rowId === 'row' ? fieldId === 'title' ? sourceTitle : '' : fieldId === 'notes' && options.dropNotes ? '' : copied?.[fieldId] ?? '';
+        let richText = '';
+        if (rowId === 'row') richText = fieldId === 'title' ? sourceTitle : fieldId === 'origin' && aggregate ? hubOrigin : '';
+        else if (rowId === 'aggregate' && aggregate) richText = aggregate[fieldId as keyof typeof aggregate] ?? '';
+        else if (fieldId !== 'notes' || !options.dropNotes) richText = copied?.[fieldId] ?? '';
         return ok(CellPBSchema, { data: property?.data ?? new TextEncoder().encode(richText) });
       }
       case 'GetRowMeta': return meta ? ok(RowMetaPBSchema, meta) : { status: Status.Internal, payload: new Uint8Array() };
@@ -122,6 +148,7 @@ async function moveFixture(layout: ViewLayoutPB, meta: MessageInitShape<typeof R
       case 'UpdateCell': {
         const { fieldId, rowId, cellChangeset } = fromBinary(CellChangesetPBSchema, payload);
         if (rowId === 'copy') copied![fieldId] = cellChangeset;
+        if (rowId === 'aggregate' && aggregate && (fieldId === 'assignment' || fieldId === 'project')) aggregate[fieldId] = cellChangeset;
         break;
       }
       case 'UpdateDateCell': {
@@ -134,7 +161,7 @@ async function moveFixture(layout: ViewLayoutPB, meta: MessageInitShape<typeof R
     return { status: Status.Ok, payload: new Uint8Array() };
   });
   const tasks = new HyperBotsProjectTasks(request, (await hyperBotsReadIdentity(request))!.key);
-  return { tasks, request, input: { viewId: 'source', rowId: 'row', targetViewId: 'target' }, signal: new AbortController().signal, rows: () => ({ sourceExists, copied }) };
+  return { tasks, request, input: { viewId: 'source', rowId: 'row', targetViewId: 'target' }, signal: new AbortController().signal, rows: () => ({ sourceExists, copied }), aggregate };
 }
 
 const emptyRowMeta = create(RowMetaPBSchema, { id: 'row', oneOfIsDocumentEmpty: { case: 'isDocumentEmpty', value: true }, oneOfAttachmentCount: { case: 'attachmentCount', value: 0n } });
@@ -235,11 +262,34 @@ it('keeps the source and removes the copy when a source field changes during the
   expect(rows()).toEqual({ sourceExists: true, copied: undefined });
 });
 
+it('moves a task mirror to another project, retaining the General card with the new assignment', async () => {
+  const { tasks, input, signal, rows, aggregate } = await moveFixture(ViewLayoutPB.Board, emptyRowMeta, [], { projectMirror: true });
+  await expect(tasks.moveTask(input, signal)).resolves.toMatchObject({ moved: true, mode: 'move', sourceRetained: false });
+  expect(rows()).toMatchObject({ sourceExists: false, copied: { title: 'Source title', origin: hubOrigin } });
+  expect(aggregate).toMatchObject({ origin: hubOrigin, assignment: 'second-project', project: 'Project B' });
+  await expect(tasks.search({}, signal)).resolves.toMatchObject({ tasks: [{ rowId: 'copy', project: { id: 'second-project' } }] });
+});
+
+it('keeps the project mirror and its assignment when the verified copy fails', async () => {
+  const { tasks, input, signal, rows, aggregate } = await moveFixture(ViewLayoutPB.Board, emptyRowMeta, [], { projectMirror: true, editSourceOnCopy: true });
+  await expect(tasks.moveTask(input, signal)).rejects.toThrow(/could not preserve .*Title/i);
+  expect(rows()).toEqual({ sourceExists: true, copied: undefined });
+  expect(aggregate).toMatchObject({ assignment: 'project', project: 'Project A' });
+});
+
 it.each([FieldType.Time, 99 as FieldType])('refuses to delete rows with undecodable property data (type %s)', async fieldType => {
   const { tasks, request, input, signal, rows } = await moveFixture(ViewLayoutPB.Board, emptyRowMeta, [{ name: 'Special property', fieldType, data: Uint8Array.of(0x10) }]);
   await expect(tasks.moveTask(input, signal)).rejects.toThrow(/could not preserve .*Special property/i);
   expect(request.mock.calls.filter(([event]) => event === 'CreateRow' || event === 'DeleteRows')).toEqual([]);
   expect(rows()).toEqual({ sourceExists: true, copied: undefined });
+});
+
+it('omits blank starter rows from project event listings and finds them by row ID', async () => {
+  const { tasks, input, signal } = await moveFixture(ViewLayoutPB.Calendar, emptyRowMeta, [], { sourceTitle: '', date: {} });
+  await expect(tasks.searchEvents({ viewId: input.viewId }, signal)).resolves.toMatchObject({ events: [], nextOffset: null });
+  await expect(tasks.searchEvents({ viewId: input.viewId, rowId: input.rowId }, signal)).resolves.toMatchObject({
+    events: [{ rowId: input.rowId, title: '', start: null }], nextOffset: null,
+  });
 });
 
 it('finds an all-day event through the end of its final local day', async () => {

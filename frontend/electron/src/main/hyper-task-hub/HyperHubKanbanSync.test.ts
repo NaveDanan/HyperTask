@@ -437,6 +437,29 @@ describe('HyperHubKanbanSync integration with HyperTaskHubService', () => {
     expect(mock.rows.map(row => mock.readCard(row).status)).toEqual(['Doing', 'Doing', 'Doing']);
   });
 
+  it('keeps a board edit after a successful native write and before the inventory refreshes', async () => {
+    const mock = createMockKanbanCore();
+    const records = [projectTask('Original title')];
+    const updateNativeTask = vi.fn<NativeTaskWriter>(async (_source, update) => {
+      records[0] = { ...records[0]!, initialState: update.state!, title: update.title, revision: 'updated' };
+    });
+    const { service, tasks: [task], version } = await startProjectTaskSync(mock, records, updateNativeTask);
+    const [row] = mock.rows;
+    mock.setRowStatus(row!.id, 'Doing');
+    mock.setRowTitle(row!.id, 'Edited title');
+
+    await service.syncKanban('kanban');
+    expect(updateNativeTask).toHaveBeenCalledWith(expect.anything(), { taskId: task!.id, state: 'doing', title: 'Edited title' }, expect.any(AbortSignal));
+    const sync = await service.syncKanban('hub');
+    expect(sync.wroteToBoard).toBe(false);
+    expect(mock.readCard(row!)).toMatchObject({ status: 'Doing', title: 'Edited title' });
+    expect(service.snapshot().tasks).toMatchObject([{ state: 'doing', title: 'Edited title' }]);
+
+    records[0] = { ...records[0]!, initialState: 'ready', title: 'New source title', revision: 'source-edit' };
+    await service.refresh(version());
+    expect(mock.readCard(row!)).toMatchObject({ status: 'To Do', title: 'New source title' });
+  });
+
   it('preserves a Task Hub title edit saved while a native title write is in flight', async () => {
     let writing!: () => void;
     let release!: () => void;
