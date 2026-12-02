@@ -38,8 +38,9 @@ const updateArgs = z.strictObject({
 
 const listProjectsArgs = z.strictObject({ query: line(100).optional() });
 const projectViewArgs = z.strictObject({ projectId: line(128), kind: z.enum(['board', 'gantt', 'calendar']), name: line(150).optional() });
+const projectName = line(150).refine(value => !/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(value), 'Use a name without control characters.');
 const newProjectArgs = z.strictObject({
-  name: line(150), description: z.string().max(10_000).optional(),
+  name: projectName, description: z.string().max(10_000).optional(),
   icon: line(32).refine(value => [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(value)].length === 1 && /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20E3]/u.test(value), 'Use one emoji.').optional(),
   views: z.array(z.enum(['kanban', 'gantt', 'calendar'])).max(3).refine(values => new Set(values).size === values.length, 'List each view once.').optional(),
   allowDuplicate: z.boolean().optional().describe('Only true after the owner explicitly confirms creating another project with the same name. Otherwise returns the existing project IDs without creating.'),
@@ -47,7 +48,7 @@ const newProjectArgs = z.strictObject({
 const projectMembersArgs = z.strictObject({ projectId: line(128) });
 const shareProjectArgs = z.strictObject({
   projectId: line(128),
-  people: z.array(z.strictObject({ name: line(150), email: z.email().max(320).toLowerCase() })).min(1).max(20)
+  people: z.array(z.strictObject({ name: projectName, email: z.email().max(320).toLowerCase() })).min(1).max(20)
     .refine(people => new Set(people.map(person => person.email)).size === people.length, 'List each email once.'),
   accessLevel: z.enum(['readOnly', 'readAndComment', 'readAndWrite', 'fullAccess']),
 });
@@ -92,7 +93,7 @@ export function hyperBotsProjectTools(tasks: HyperBotsProjectTasks): HyperBotsTo
     tool('hypertask_list_project_members', projectMembersArgs, 'List the dedicated project’s explicitly shared people and their access levels, plus current workspace members. Sharing requires a HyperCloud sign-in.',
       () => 'List project and workspace members', (args, signal, fingerprint) => tasks.listProjectMembers(args, signal, fingerprint), (args, signal) => tasks.bindProjectMembers(args, signal)),
     {
-      ...tool('hypertask_share_project', shareProjectArgs, 'Share a dedicated project with verified people at readOnly, readAndComment, readAndWrite or fullAccess. Use emails only from hypertask_find_people, outlook_search_people or the owner’s own words. Ask the owner before inviting non-members. One approval covers workspace Member invitations and page sharing. Read per-person results: an invite can remain pending or have an unknown outcome; never resend it automatically. HyperCloud sign-in required. Save to Drafts performs no sharing.',
+      ...tool('hypertask_share_project', shareProjectArgs, 'Share a dedicated project with verified people at readOnly, readAndComment, readAndWrite or fullAccess. Use emails only from hypertask_find_people, outlook_search_people or the owner’s own words. Ask the owner before inviting non-members. A separate Share and invite approval covers the listed workspace Member invitations and page access. An invite can remain pending or have an unknown outcome. Never resend it automatically. HyperCloud sign-in required.',
         () => 'Share a HyperTask project', async () => { throw new Error('Delivery choice required.'); }, (args, signal) => tasks.bindShareProject(args, signal)),
       emails: args => (args as HyperBotsShareProject).people.map(person => person.email),
       run: (args, signal, fingerprint, options) => tasks.shareProject(args as HyperBotsShareProject, signal, fingerprint, options?.delivery),
