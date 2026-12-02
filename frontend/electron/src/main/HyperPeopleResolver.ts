@@ -226,16 +226,6 @@ export function scorePersonAgainstQuery(rawQuery: string, person: HyperAssistant
 
 type NameSpellings = string[][];
 
-function exactPersonNameMatcher(rawName: string): (person: HyperAssistantPerson) => boolean {
-  const name = hyperNormalizeBotToken(rawName);
-  const spellings = HYPER_HEBREW_LETTER.test(name) ? name.split(' ').map(hyperHebrewNameSpellings) : [];
-  return person => hyperPersonNameOrders(hyperNormalizeBotToken(person.name)).some(order => {
-    if (order === name) return true;
-    const words = order.split(' ');
-    return words.length === spellings.length && words.every((word, index) => spellings[index]!.includes(word));
-  });
-}
-
 function transliteratedScore(names: readonly NameSpellings[], person: HyperAssistantPerson): number {
   const tokenLists = [
     hyperNormalizeBotToken(person.name).split(' ').slice(0, 16),
@@ -435,12 +425,10 @@ export class HyperPeopleResolver {
     role: HyperAssistantPersonSlot['role'] = 'person',
     aliases: readonly HyperVoiceNameAlias[] = [],
     deadline = performance.now() + this.budgetMs,
-    exactNameOnly = false,
   ): Promise<HyperAssistantPersonSlot> {
     const query = hyperCleanPersonQuery(rawName);
     const base = { id, rawName, query, role };
-    const aliasKey = hyperVoiceNameAliasKey(exactNameOnly ? rawName : query);
-    const alias = aliases.find(value => hyperVoiceNameAliasKey(value.spokenName) === aliasKey);
+    const alias = aliases.find(value => hyperVoiceNameAliasKey(value.spokenName) === hyperVoiceNameAliasKey(query));
     if (alias) {
       const person: HyperAssistantPerson = {
         name: alias.name, email: alias.email, source: alias.source,
@@ -451,9 +439,7 @@ export class HyperPeopleResolver {
 
     const multiWord = /\s/u.test(query);
     const result = await this.search(rawName, multiWord ? Infinity : 8, deadline);
-    const matchesExactName = exactNameOnly ? exactPersonNameMatcher(rawName) : undefined;
-    const ranked = result.ranked.filter(({ person, score }) =>
-      (!multiWord || score >= 0.65) && (!matchesExactName || matchesExactName(person)));
+    const ranked = multiWord ? result.ranked.filter(({ score }) => score >= 0.65) : result.ranked;
     const candidates = ranked.map(entry => entry.person);
     const info = {
       ...base, candidates,
@@ -472,29 +458,23 @@ export class HyperPeopleResolver {
     return { ...info, status: 'unresolved', selected: null };
   }
 
-  /** Resolve the longest viable name within one budget. Crossing a stop word requires an exact name. */
+  /** Resolve the longest viable prefix of a name after an explicit @ within one budget. */
   async resolveMention(
     id: string,
     rawName: string,
     role: HyperAssistantPersonSlot['role'],
     aliases: readonly HyperVoiceNameAlias[] = [],
-    preferredName?: string,
-    exactNameOnly = false,
   ): Promise<HyperAssistantPersonSlot> {
     const deadline = performance.now() + this.budgetMs;
     const words = [...rawName.matchAll(/\S+/gu)].slice(0, HYPER_PERSON_NAME_WORD_LIMIT);
-    const names = (exactNameOnly ? words.slice(1) : words).reverse()
-      .map(word => rawName.slice(0, word.index + word[0].length));
-    if (preferredName) names.unshift(preferredName);
     let unresolved: HyperAssistantPersonSlot | undefined;
-    for (const name of names) {
-      const slot = await this.resolveSlot(id, name, role, aliases, deadline, exactNameOnly || name === preferredName);
+    for (const word of words.reverse()) {
+      const slot = await this.resolveSlot(id, rawName.slice(0, word.index + word[0].length), role, aliases, deadline);
       if (slot.status !== 'unresolved') return slot;
-      if (name === preferredName) continue;
       unresolved ??= slot;
       if (slot.cutShort) return { ...unresolved, cutShort: true };
     }
-    return unresolved ?? this.resolveSlot(id, rawName, role, aliases, deadline, exactNameOnly);
+    return unresolved ?? this.resolveSlot(id, rawName, role, aliases, deadline);
   }
 
   async lookupEmail(email: string, deadline = performance.now() + this.budgetMs): Promise<HyperAssistantPerson | null> {

@@ -40,9 +40,6 @@ interface ExtractedSpan {
   presetEmail?: string;
   /** True when a plain @ starts a person span that can be shortened against the directory. */
   explicitMention?: boolean;
-  /** Full name to try before treating the trailing word as a command cue. */
-  preferredName?: string;
-  startsWithStopWord?: boolean;
   /** True when a Hebrew proclitic like `ל` was glued to the start of rawName (e.g. `לישראל ישראלי`). */
   hadGluedPrefix?: string;
 }
@@ -155,17 +152,13 @@ function extractPeopleFromPhrase(
   }
 
   // Group into segments separated by commas, "and", "&", or Hebrew "ו"
-  const segments: Array<{
-    tokens: Array<{ text: string; start: number; end: number }>;
-    gluedPrefix?: string;
-    trailingStopEnd?: number;
-  }> = [];
+  const segments: Array<{ tokens: Array<{ text: string; start: number; end: number }>; gluedPrefix?: string }> = [];
   let current: Array<{ text: string; start: number; end: number }> = [];
   let currentGlued = gluedPrefixChar;
 
-  const flush = (trailingStopEnd?: number) => {
+  const flush = () => {
     if (current.length) {
-      segments.push({ tokens: current, gluedPrefix: currentGlued, trailingStopEnd });
+      segments.push({ tokens: current, gluedPrefix: currentGlued });
       current = [];
       currentGlued = undefined;
     }
@@ -209,14 +202,6 @@ function extractPeopleFromPhrase(
 
     // Check stop word (e.g. "tomorrow", "at", "about", "מחר", "בשש", "על", "לגבי")
     if (!(explicitMention && current.length === 0) && !EMAIL_RE.test(tok.text) && isStopToken(tok.text)) {
-      if (/^[\p{L}\p{M}]+$/u.test(tok.text)) {
-        const next = rawTokens[i + 1];
-        if (current.length === 0 && next && /^[\p{L}\p{M}]+$/u.test(next.text) && !isStopToken(next.text)) {
-          current.push(tok);
-          continue;
-        }
-        if (current.length === 1) flush(tok.end);
-      }
       break;
     }
 
@@ -249,9 +234,7 @@ function extractPeopleFromPhrase(
       start,
       end,
       role,
-      ...(seg.tokens.length > 1 && isStopToken(first.text) ? { startsWithStopWord: true } : {}),
       ...(seg.gluedPrefix ? { hadGluedPrefix: seg.gluedPrefix } : {}),
-      ...(seg.trailingStopEnd === undefined ? {} : { preferredName: fullText.slice(start, phraseStart + seg.trailingStopEnd) }),
     });
   }
   return spans;
@@ -586,8 +569,8 @@ export class HyperVoiceCommandParser {
     if (spans.length > HYPER_ASSISTANT_MAX_PEOPLE) {
       throw new SettingsError('format', 'A voice command can contain at most ' + HYPER_ASSISTANT_MAX_PEOPLE + ' recipients.');
     }
-    const resolved = await Promise.all(
-      spans.map(async (span, idx): Promise<HyperAssistantPersonSlot | null> => {
+    const people: HyperAssistantPersonSlot[] = await Promise.all(
+      spans.map(async (span, idx): Promise<HyperAssistantPersonSlot> => {
         const slotId = `person-${idx + 1}`;
         const sourceSpan = () => span.start < 0 ? undefined : {
           start: span.start,
@@ -617,21 +600,13 @@ export class HyperVoiceCommandParser {
             candidates: [person],
           };
         }
-        const slot = span.explicitMention || span.preferredName || span.startsWithStopWord
-          ? await this.peopleResolver.resolveMention(
-            slotId, span.rawName, span.role, input.aliases, span.preferredName, span.startsWithStopWord,
-          )
+        const slot = span.explicitMention
+          ? await this.peopleResolver.resolveMention(slotId, span.rawName, span.role, input.aliases)
           : await this.peopleResolver.resolveSlot(slotId, span.rawName, span.role, input.aliases);
-        if (span.startsWithStopWord && slot.status === 'unresolved') return null;
         span.end -= span.rawName.length - slot.rawName.length;
         return { ...slot, sourceSpan: sourceSpan() };
       }),
     );
-    const resolvedSpans = spans.flatMap((span, idx) => {
-      const slot = resolved[idx];
-      return slot ? [{ span, slot }] : [];
-    });
-    const people = resolvedSpans.map(({ slot }) => slot);
 
     const directoryErrors = [...new Set(people.map((p) => p.error).filter((e): e is string => Boolean(e)))];
     warnings.push(...directoryErrors);
@@ -639,7 +614,8 @@ export class HyperVoiceCommandParser {
     // 6. Construct normalizedText (human-readable @bot + @Person) and canonicalText (@[Name](mailto:email))
     let normalizedBody = cleanedCommand;
     let canonicalBody = cleanedCommand;
-    const positioned = resolvedSpans
+    const positioned = spans
+      .map((span, idx) => ({ span, slot: people[idx]! }))
       .filter(({ span }) => span.start >= 0 && span.end > span.start)
       .sort((a, b) => b.span.start - a.span.start);
 
@@ -656,7 +632,9 @@ export class HyperVoiceCommandParser {
     }
 
     // Append any LLM-extracted people whose span wasn't located verbatim in cleanedCommand
-    const unpositioned = resolvedSpans.filter(({ span }) => span.start < 0);
+    const unpositioned = spans
+      .map((span, idx) => ({ span, slot: people[idx]! }))
+      .filter(({ span }) => span.start < 0);
     if (unpositioned.length) {
       const normExtras = unpositioned.map(({ slot }) => `@${slot.selected?.name ?? slot.query}`).join(', ');
       const canonExtras = unpositioned

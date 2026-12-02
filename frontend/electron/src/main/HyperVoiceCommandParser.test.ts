@@ -261,82 +261,59 @@ describe('HyperVoiceCommandParser', () => {
     expect(people.people[0]).toMatchObject({ selected: abbyJones });
   });
 
-  it('tries both name orders when a Hebrew name includes a stop word', async () => {
+  it('falls back to the explicit first name when the words after it do not match', async () => {
     const shani = { ...DANA_HE, name: 'שני כהן', email: 'shani@corp.example' };
-    const parser = makeParser({ directory: [DANA_HE, shani] });
-    const input = {
+    const plan = await makeParser({ directory: [shani] }).parse({
+      text: 'חפש את שני אצלנו',
       settings: SETTINGS,
       signedIn: true,
       voiceReplacements: DEFAULT_HYPER_VOICE_REPLACEMENTS,
-    };
-    for (const name of ['כהן שני', 'שני כהן']) {
-      const plan = await parser.parse({ ...input, text: `חפש את ${name}` });
-      expect(plan.people).toMatchObject([{ selected: shani, sourceSpan: { text: `@${name}` } }]);
-    }
-    const plan = await parser.parse({ ...input, text: 'חפש את כהן מחר' });
-    expect(plan.people[0]).toMatchObject({ query: 'כהן', sourceSpan: { text: '@כהן' } });
-    expect(plan.cleanedCommand).toBe('חפש @כהן מחר');
+    });
+
+    expect(plan.people).toMatchObject([{ query: 'שני', selected: shani, sourceSpan: { text: '@שני' } }]);
+    expect(plan.canonicalText).toBe('@abby חפש @[שני כהן](mailto:shani@corp.example) אצלנו');
   });
 
-  it.each([
-    { path: 'a spoken cue', voiceReplacements: undefined },
-    { path: 'a replacement mention', voiceReplacements: DEFAULT_HYPER_VOICE_REPLACEMENTS },
-  ])(
-    'keeps the Hebrew meeting time outside a fuzzy attendee name after $path',
-    async ({ voiceReplacements }) => {
-      const batSheva = { ...DANA_HE, name: 'בת שבע כהן', email: 'batsheva@corp.example' };
-      const request = vi.fn(async () => ({ people: [batSheva], cutShort: false }));
-      const parser = new HyperVoiceCommandParser({
-        peopleResolver: new HyperPeopleResolver({ request } as never),
+  it('keeps the Hebrew meeting time outside the attendee name', async () => {
+    const batSheva = { ...DANA_HE, name: 'בת שבע כהן', email: 'batsheva@corp.example' };
+    const request = vi.fn(async () => ({ people: [batSheva], cutShort: false }));
+    const parser = new HyperVoiceCommandParser({
+      peopleResolver: new HyperPeopleResolver({ request } as never),
+    });
+    const plan = await parser.parse({
+      text: 'קבע פגישה עם כהן בשבע',
+      settings: SETTINGS,
+      signedIn: true,
+    });
+
+    expect(plan.people).toMatchObject([{ query: 'כהן', selected: batSheva, sourceSpan: { text: 'כהן' } }]);
+    expect(plan.canonicalText).toBe('@abby קבע פגישה עם @[בת שבע כהן](mailto:batsheva@corp.example) בשבע');
+  });
+
+  it('uses the directory deadline to look up דוד before the email time cue', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    try {
+      const david = { ...DANA_HE, name: 'דוד כהן', email: 'david@corp.example' };
+      const request = vi.fn(async (_op: string, { queries }: { queries: string[] }) => {
+        if (queries[0] === 'דוד') return { people: [david], cutShort: false };
+        return new Promise(() => {});
       });
-      const plan = await parser.parse({
-        text: 'קבע פגישה עם כהן בשבע',
+      const parser = new HyperVoiceCommandParser({
+        peopleResolver: new HyperPeopleResolver({ request } as never, 500),
+      });
+      const pending = parser.parse({
+        text: 'שלח מייל לדוד מחר',
         settings: SETTINGS,
         signedIn: true,
-        voiceReplacements,
       });
 
-      expect(plan.people).toMatchObject([{ query: 'כהן', selected: batSheva }]);
-      expect(plan.canonicalText).toBe('@abby קבע פגישה עם @[בת שבע כהן](mailto:batsheva@corp.example) בשבע');
-    },
-  );
-
-  it.each(['שני כהן', 'כהן שני'])('resolves %s after a spoken email cue', async (name) => {
-    const shani = { ...DANA_HE, name: 'שני כהן', email: 'shani@corp.example' };
-    const plan = await makeParser({ directory: [DANA_HE, shani] }).parse({
-      text: `שלח מייל ל${name}`,
-      settings: SETTINGS,
-      signedIn: true,
-    });
-
-    expect(plan.people).toMatchObject([
-      { role: 'to', status: 'exact', selected: shani, sourceSpan: { text: name } },
-    ]);
-  });
-
-  it('accepts an exact transliteration and preserves the command on a prefix-only match', async () => {
-    const shani = { ...DANA_HE, name: 'Cohen Shani', email: 'shani@corp.example' };
-    const input = { text: 'שלח מייל לשני כהן', settings: SETTINGS, signedIn: true };
-    const exact = await makeParser({ directory: [shani] }).parse(input);
-    expect(exact.people).toMatchObject([{ selected: shani, sourceSpan: { text: 'שני כהן' } }]);
-
-    const prefix = await makeParser({ directory: [{ ...shani, name: 'Cohen Shanice' }] }).parse(input);
-    expect(prefix.people).toEqual([]);
-    expect(prefix.canonicalText).toBe(`@abby ${input.text}`);
-  });
-
-  it('accepts a learned alias that includes a stop word after a spoken email cue', async () => {
-    const alias = { spokenName: 'כהן שני', name: 'Shani Cohen', email: 'shani@corp.example', source: 'ad' as const };
-    const plan = await makeParser({ directory: [] }).parse({
-      text: 'שלח מייל לכהן שני',
-      settings: SETTINGS,
-      signedIn: true,
-      aliases: [alias],
-    });
-
-    expect(plan.people).toMatchObject([
-      { status: 'exact', selected: { email: alias.email }, sourceSpan: { text: alias.spokenName } },
-    ]);
+      await vi.advanceTimersByTimeAsync(500);
+      const plan = await pending;
+      expect(plan.people).toMatchObject([{ role: 'to', query: 'דוד', selected: david }]);
+      expect(request.mock.calls.map(([, { queries }]) => queries[0])).toEqual(['דוד']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('limits a plain mention to the longest resolved name and preserves the rest of the command', async () => {
@@ -407,6 +384,19 @@ describe('HyperVoiceCommandParser', () => {
       signedIn: true,
     });
     expect(unresolved.people[0]).toMatchObject({ status: 'unresolved', selected: null, candidates: [] });
+  });
+
+  it('refines an email recipient after an approximate group size', async () => {
+    const dana = { ...DANA, name: 'Dana Levy', email: 'dana.levy@corp.example' };
+    const refineWithLlm = vi.fn(async () => JSON.stringify({ intent: 'email', people: ['Dana Levy'] }));
+    const plan = await makeParser({ directory: [dana], refineWithLlm }).parse({
+      text: 'Send an email to about ten people including Dana Levy',
+      settings: SETTINGS,
+      signedIn: true,
+    });
+
+    expect(refineWithLlm).toHaveBeenCalledOnce();
+    expect(plan.people).toMatchObject([{ role: 'to', selected: dana, sourceSpan: { text: 'Dana Levy' } }]);
   });
 
   it('uses optional LLM refinement for unusual phrasing and never fails when LLM throws', async () => {
