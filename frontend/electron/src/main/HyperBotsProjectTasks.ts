@@ -902,6 +902,7 @@ export class HyperBotsProjectTasks {
     for (const row of candidates) {
       scanned++;
       const event = await this.eventSummary(row.table, row.dateField?.id, row.rowId);
+      if (!input.rowId && !event.title.trim()) continue;
       if (input.query && !fold(event.title).includes(fold(input.query))) continue;
       if (!eventInRange(event, input)) continue;
       events.push({ ...event, viewId: row.view.id, project: row.project ? { id: row.project.id, name: row.project.name } : null, generalOwn: !row.project });
