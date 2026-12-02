@@ -568,6 +568,7 @@ export class HyperTaskHubService {
     };
     const scope = this.setup.scope;
     if (!this.kanbanSync || this.controller.signal.aborted) return empty;
+    let decisionsAtSync = this.store.current.ledger.decisions;
     let result: HyperHubKanbanSyncResult;
     try {
       result = await this.kanbanSync.sync({
@@ -576,32 +577,47 @@ export class HyperTaskHubService {
         signal: this.controller.signal,
         createBoard: options?.createBoard,
         reconcileNative: this.automaticReady,
-        buildTasks: (dbId, viewId) => this.buildKanbanSyncTasks(dbId, viewId),
+        buildTasks: (dbId, viewId) => {
+          decisionsAtSync = this.store.current.ledger.decisions;
+          return this.buildKanbanSyncTasks(dbId, viewId);
+        },
       });
     } catch {
       return empty;
     }
     if (this.controller.signal.aborted) return result;
     const nativeUpdates = new Set<string>();
+    const appliedUpdates: typeof result.hubUpdates = [];
     for (const update of result.hubUpdates) {
       const task = this.snapshot().tasks.find(task => task.id === update.taskId);
       const source = task?.sources.find(source => source.kind === 'hypertask' && source.role !== 'mirror' && source.role !== 'mentions');
       const record = source && this.inventories().flatMap(item => item.batch?.records ?? []).find(record => record.id === source.evidenceId);
-      if (record && record.openTarget?.kind === 'hypertask' && record.openTarget.viewId !== result.boardViewId) {
-        if (this.deps.updateNativeTask) { await this.deps.updateNativeTask(record, update, this.controller.signal); nativeUpdates.add(update.taskId); }
+      if (this.deps.updateNativeTask && record?.openTarget?.kind === 'hypertask' && record.openTarget.viewId !== result.boardViewId) {
+        try {
+          await this.deps.updateNativeTask(record, update, this.controller.signal);
+          nativeUpdates.add(update.taskId);
+        } catch {
+          continue;
+        }
       }
+      appliedUpdates.push(update);
     }
-    const hasStoreChanges = result.hubUpdates.length > 0 ||
+    const hasStoreChanges = appliedUpdates.length > 0 ||
       Object.keys(result.createdMirrorRows).length > 0 ||
       result.removedMirrorKeys.length > 0;
     if (!hasStoreChanges) return result;
     if (!await this.deps.validate() || this.controller.signal.aborted) return result;
     const at = hyperHubInstant(this.now());
     const committed = this.store.commit(() => !this.controller.signal.aborted, draft => {
-      for (const update of result.hubUpdates) {
+      for (const update of appliedUpdates) {
         const decision = draft.ledger.decisions[update.taskId];
         if (!decision) continue;
-        if (nativeUpdates.has(update.taskId)) { delete decision.state; delete decision.titleOverride; continue; }
+        if (nativeUpdates.has(update.taskId)) {
+          const before = decisionsAtSync[update.taskId];
+          if (update.state !== undefined && decision.state === before?.state) delete decision.state;
+          if (update.title !== undefined && decision.titleOverride === before?.titleOverride) delete decision.titleOverride;
+          continue;
+        }
         if (update.state !== undefined && decision.state !== update.state) {
           decision.state = update.state;
           decision.stateChangedAt = at;
@@ -617,7 +633,10 @@ export class HyperTaskHubService {
         for (const originKey of result.removedMirrorKeys) delete draft.ledger.mirrorRows[originKey];
       }
     });
-    if (committed) this.publish();
+    if (committed) {
+      for (const update of appliedUpdates) this.kanbanSync.acknowledgeHubUpdate(update);
+      this.publish();
+    }
     return result;
   }
 

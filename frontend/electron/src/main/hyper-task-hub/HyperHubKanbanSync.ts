@@ -234,6 +234,7 @@ function decodeDateCell(bytes: Uint8Array): { timestamp: bigint | null; includeT
  */
 export class HyperHubKanbanSync {
   private readonly lastSynced = new Map<string, SyncedCardSnapshot>();
+  private readonly hubUpdateSnapshots = new WeakMap<HyperHubKanbanHubUpdate, SyncedCardSnapshot>();
   private activeWrites = 0;
   private lastWriteFinishedAt = 0;
   private syncedOnce = false;
@@ -243,6 +244,13 @@ export class HyperHubKanbanSync {
   get hasSyncedOnce() { return this.syncedOnce; }
   get isWriting() { return this.activeWrites > 0; }
   wasRecentlyWritten(windowMs = 600) { return this.activeWrites > 0 || (this.now() - this.lastWriteFinishedAt) < windowMs; }
+
+  acknowledgeHubUpdate(update: HyperHubKanbanHubUpdate) {
+    const snapshot = this.hubUpdateSnapshots.get(update);
+    if (!snapshot) return;
+    if (update.state !== undefined) snapshot.state = update.state;
+    if (update.title !== undefined) snapshot.title = update.title;
+  }
 
   async sync(options: {
     trigger: 'hub' | 'kanban';
@@ -412,21 +420,37 @@ export class HyperHubKanbanSync {
         return statusField;
       };
 
+      const addSelectOption = async (field: FieldPB, cached: SelectOptionPB[], name: string, color: SelectOptionColorPB,
+        match: (options: SelectOptionPB[]) => SelectOptionPB | undefined) => {
+        await beginWrite();
+        const created = await core.read('CreateSelectOption', SelectOptionPBSchema, CreateSelectOptionPayloadPBSchema, {
+          viewId, fieldId: field.id, optionName: name,
+        });
+        // The select-option upsert also edits a row cell. Re-read the field for this schema-only change.
+        const { items } = await core.read('GetFields', RepeatedFieldPBSchema, GetFieldPayloadPBSchema, {
+          viewId, oneOfFieldIds: { case: 'fieldIds', value: { items: [{ fieldId: field.id }] } },
+        });
+        const current = items.find(candidate => candidate.id === field.id);
+        if (current?.fieldType !== field.fieldType) throw new Error('Select field changed.');
+        const schema = current.fieldType === FieldType.MultiSelect ? MultiSelectTypeOptionPBSchema : SingleSelectTypeOptionPBSchema;
+        const data = fromBinary(schema, current.typeOptionData);
+        const existing = match(data.options);
+        const option = existing ?? create(SelectOptionPBSchema, { ...created, color });
+        if (!existing) {
+          data.options.push(option);
+          await core.writeVoid('UpdateFieldTypeOption', TypeOptionChangesetPBSchema, {
+            viewId, fieldId: field.id, typeOptionData: toBinary(schema, data),
+          });
+        }
+        cached.splice(0, cached.length, ...data.options);
+        return option;
+      };
+
       const ensureStatusOption = async (state: HyperHubActiveState): Promise<{ field: FieldPB; option: SelectOptionPB }> => {
         const field = await ensureStatusField();
-        let option = hyperMatchStatusOption(state, statusOptions);
-        if (!option) {
-          await beginWrite();
-          const spec = STATUS_SPECS[state];
-          const created = await core.read('CreateSelectOption', SelectOptionPBSchema, CreateSelectOptionPayloadPBSchema, {
-            viewId, fieldId: field.id, optionName: spec.name,
-          });
-          option = create(SelectOptionPBSchema, { ...created, color: spec.color });
-          await core.writeVoid('UpdateFieldTypeOption', TypeOptionChangesetPBSchema, {
-            viewId, fieldId: field.id, typeOptionData: toBinary(SingleSelectTypeOptionPBSchema, create(SingleSelectTypeOptionPBSchema, { options: [...statusOptions, option] })),
-          });
-          statusOptions.push(option);
-        }
+        const spec = STATUS_SPECS[state];
+        const match = (options: SelectOptionPB[]) => hyperMatchStatusOption(state, options);
+        const option = match(statusOptions) ?? await addSelectOption(field, statusOptions, spec.name, spec.color, match);
         return { field, option };
       };
 
@@ -442,19 +466,10 @@ export class HyperHubKanbanSync {
 
       const ensureProjectOption = async (projectName: string): Promise<{ field: FieldPB; option: SelectOptionPB }> => {
         const field = await ensureProjectField();
-        const needle = projectName.trim().toLowerCase();
-        let option = projectOptions.find(o => o.name.trim().toLowerCase() === needle);
-        if (!option) {
-          await beginWrite();
-          const created = await core.read('CreateSelectOption', SelectOptionPBSchema, CreateSelectOptionPayloadPBSchema, {
-            viewId, fieldId: field.id, optionName: projectName.trim(),
-          });
-          option = create(SelectOptionPBSchema, { ...created, color: hyperProjectOptionColor(projectName) });
-          await core.writeVoid('UpdateFieldTypeOption', TypeOptionChangesetPBSchema, {
-            viewId, fieldId: field.id, typeOptionData: toBinary(SingleSelectTypeOptionPBSchema, create(SingleSelectTypeOptionPBSchema, { options: [...projectOptions, option] })),
-          });
-          projectOptions.push(option);
-        }
+        const name = projectName.trim();
+        const needle = name.toLowerCase();
+        const match = (options: SelectOptionPB[]) => options.find(o => o.name.trim().toLowerCase() === needle);
+        const option = match(projectOptions) ?? await addSelectOption(field, projectOptions, name, hyperProjectOptionColor(projectName), match);
         return { field, option };
       };
 
@@ -589,12 +604,12 @@ export class HyperHubKanbanSync {
           const kanbanTitleChanged = prev !== undefined && boardTitle.trim().length > 0 && boardTitle !== prev.title;
           const hubStateChanged = prev === undefined || desiredState !== prev.state;
           const hubTitleChanged = prev === undefined || desiredTitle !== prev.title;
+          const update: HyperHubKanbanHubUpdate = { taskId: item.task.id };
 
           // Native Home Kanban row on cold start with no explicit Hub state override: adopt the board column without overwriting it.
           if (prev === undefined && item.isNativeGeneralKanban && !item.hasExplicitDecisionState && boardState !== undefined) {
             desiredState = boardState;
           } else {
-            const update: HyperHubKanbanHubUpdate = { taskId: item.task.id };
             if (kanbanStateChanged && (options.trigger === 'kanban' || !hubStateChanged)) {
               update.state = boardState;
               desiredState = boardState;
@@ -602,9 +617,6 @@ export class HyperHubKanbanSync {
             if (kanbanTitleChanged && (options.trigger === 'kanban' || !hubTitleChanged)) {
               update.title = boardTitle;
               desiredTitle = boardTitle;
-            }
-            if (update.state !== undefined || update.title !== undefined) {
-              result.hubUpdates.push(update);
             }
           }
 
@@ -703,16 +715,22 @@ export class HyperHubKanbanSync {
           }
 
           if (rowChanged) result.updated++;
-          this.lastSynced.set(syncKey, {
+          // Keep the previous values until Task Hub commits the board edits.
+          const next: SyncedCardSnapshot = {
             rowId: existingRow.rowId,
             taskId: item.task.id,
-            title: desiredTitle,
-            state: desiredState,
+            title: update.title !== undefined && prev ? prev.title : desiredTitle,
+            state: update.state !== undefined && prev ? prev.state : desiredState,
             project: desiredProject ?? existingRow.projectName,
             dueTimestamp: existingRow.dueTimestamp,
             dueIncludeTime: existingRow.dueIncludeTime,
             link: existingRow.link,
-          });
+          };
+          this.lastSynced.set(syncKey, next);
+          if (update.state !== undefined || update.title !== undefined) {
+            this.hubUpdateSnapshots.set(update, next);
+            result.hubUpdates.push(update);
+          }
         }
 
         // Native project rows are live sources. Remove only their managed aggregate card

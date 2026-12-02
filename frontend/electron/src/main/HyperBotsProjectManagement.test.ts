@@ -38,6 +38,7 @@ async function fixture(journal = new HyperBotsStore(null), auth = AuthTypePB.Ser
     invitations: [] as string[], shares: [] as string[],
     fail: undefined as ((event: string, payload: Uint8Array) => ErrorCode | 'transport' | undefined) | undefined,
     updateShared: true,
+    loseShareResponse: false,
   };
   const request: HyperBotsProjectRequest = vi.fn(async (event, payload) => {
     const failure = state.fail?.(event, payload);
@@ -76,6 +77,7 @@ async function fixture(journal = new HyperBotsStore(null), auth = AuthTypePB.Ser
           if (existing) existing.accessLevel = args.accessLevel;
           else state.shared.push(create(RepeatedSharedUserPBSchema, { items: [{ email, name: 'Shared person', accessLevel: args.accessLevel }] }).items[0]!);
         }
+        if (state.loseShareResponse) throw Error('Connection lost after request');
         return empty();
       }
       default: throw Error(`Unexpected event ${event}`);
@@ -289,6 +291,22 @@ describe('HyperBot project creation and sharing', () => {
     expect(await run('hypertask_share_project', read, 'send', 'restore-read')).toMatchObject({ completed: true });
     expect(state.shared[0]?.accessLevel).toBe(AFAccessLevelPB.ReadOnly);
     expect(state.shares).toHaveLength(3);
+  });
+  it('resolves an interrupted read-only share when access is confirmed and lets a new approval restore it', async () => {
+    const { state, run } = await fixture();
+    const read = { ...shareInput, people: [{ name: 'Member', email: 'member@example.com' }], accessLevel: 'readOnly' as const };
+    state.loseShareResponse = true;
+    expect(await run('hypertask_share_project', read, 'send', 'initial')).toMatchObject({ completed: false, results: [{ share: 'unknown' }] });
+    expect(state.shared[0]?.accessLevel).toBe(AFAccessLevelPB.ReadOnly);
+
+    state.loseShareResponse = false;
+    expect(await run('hypertask_share_project', read, 'send', 'confirm')).toMatchObject({ completed: true, results: [{ share: 'alreadyShared' }] });
+    expect(state.shares).toHaveLength(1);
+    state.shared = [];
+
+    expect(await run('hypertask_share_project', read, 'send', 'restore')).toMatchObject({ completed: true, results: [{ share: 'sent' }] });
+    expect(state.shared[0]?.accessLevel).toBe(AFAccessLevelPB.ReadOnly);
+    expect(state.shares).toHaveLength(2);
   });
   it('refuses a stale sharing plan if a workspace member disappeared after approval', async () => {
     const { state, tasks } = await fixture(); const input = { ...shareInput, people: [{ name: 'Member', email: 'member@example.com' }] };

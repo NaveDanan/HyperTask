@@ -228,6 +228,7 @@ export class HyperBotsProjectManagement {
         step = 'share';
         const pendingKey = this.deliveryKey(scope.workspaceId, 'share', scope.project.id, person.email, input.accessLevel);
         const approvalKey = hash([pendingKey, approvalId ?? scope.fingerprint]);
+        if (person.alreadyShared && person.sharePending) this.deliveries.saveProjectDelivery(approvalKey, 'done', pendingKey);
         result.share = person.alreadyShared ? 'alreadyShared' : await this.deliver(approvalKey, () =>
           scope.core.writeVoid('SharePageWithUser', SharePageWithUserPayloadPBSchema, {
             viewId: scope.project.id, emails: [person.email], accessLevel: levels[input.accessLevel], autoConfirm: false,

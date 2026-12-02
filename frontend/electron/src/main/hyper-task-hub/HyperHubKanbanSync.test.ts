@@ -1,5 +1,5 @@
 import { create, fromBinary, toBinary, type DescMessage, type MessageInitShape } from '@bufbuild/protobuf';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { CellChangesetPBSchema, CellIdPBSchema, CellPBSchema, CreateSelectOptionPayloadPBSchema } from '@shared/protobuf/hyper-database2/cell_entities_pb';
 import { DatabasePBSchema } from '@shared/protobuf/hyper-database2/database_entities_pb';
 import { DateCellChangesetPBSchema, DateCellDataPBSchema } from '@shared/protobuf/hyper-database2/date_entities_pb';
@@ -236,7 +236,7 @@ function createMockKanbanCore(extraViews: ViewPB[] = [], userAuthType = AuthType
 
   return {
     boardView, fields, hiddenFieldIds, rows, writes, request,
-    fieldByName, getOptions, readCard,
+    fieldByName, getOptions, readCard, setOptions,
     setRowStatus(rowId: string, optionName: string) {
       const statusField = fieldByName('Status')!;
       const opt = getOptions(statusField).find(o => o.name.toLowerCase() === optionName.toLowerCase())!;
@@ -268,6 +268,37 @@ function createMockKanbanCore(extraViews: ViewPB[] = [], userAuthType = AuthType
       return row.id;
     },
   };
+}
+
+type NativeTaskWriter = NonNullable<ConstructorParameters<typeof HyperTaskHubService>[1]['updateNativeTask']>;
+
+function projectTask(title: string, initialState: HyperHubRecord['initialState'] = 'ready'): HyperHubRecord {
+  const key = { kind: 'hypertask' as const, workspaceId: 'workspace', databaseId: 'project-db', rowId: title };
+  return {
+    ...record(), id: hyperHubHash(key), key, openTarget: { ...key, viewId: 'project-board' },
+    label: 'Project A', title, initialState, jiraAlias: undefined,
+  };
+}
+
+async function startProjectTaskSync(mock: ReturnType<typeof createMockKanbanCore>, records: HyperHubRecord[], updateNativeTask?: NativeTaskWriter) {
+  const accountId = (await hyperBotsReadIdentity(mock.request))!.key;
+  const d = disk();
+  onTestFinished(d.cleanup);
+  const store = d.open(accountId, 'workspace');
+  store.commit(() => true, draft => { draft.setup = setup; });
+  const service = new HyperTaskHubService(store, {
+    accountId, workspaceId: 'workspace', generation: 1, validate: async () => true,
+    queries: () => [{
+      kind: 'hypertask', connectionId: 'hypertask', queryId: 'project-db', label: 'Project board', check: async () => {},
+      read: async scope => ({ records: records.map(record => ({ ...record, scope })), completeness: 'complete', cursor: null }),
+    }],
+    mirror: new HyperHubMirror(mock.request, accountId, 'workspace'), updateNativeTask,
+    changed: vi.fn(), openExternal: vi.fn(),
+  });
+  onTestFinished(() => service.close());
+  const version = () => ({ scopeGeneration: 1, expectedRevision: service.version.revision });
+  const { tasks } = await service.refresh(version());
+  return { service, store, version, tasks };
 }
 
 describe('HyperHubKanbanSync helpers', () => {
@@ -347,6 +378,88 @@ describe('HyperHubKanbanSync helpers', () => {
 });
 
 describe('HyperHubKanbanSync integration with HyperTaskHubService', () => {
+  it('preserves status and project options added by another writer during sync', async () => {
+    const mock = createMockKanbanCore();
+    mock.addNativeRow('Home card', 'To Do', 'Personal');
+    const request = mock.request.getMockImplementation()!;
+    mock.request.mockImplementation(async (op, payload) => {
+      if (op === 'CreateSelectOption') {
+        const { fieldId } = fromBinary(CreateSelectOptionPayloadPBSchema, payload);
+        const field = mock.fields.find(field => field.id === fieldId)!;
+        const concurrentOption = create(SelectOptionPBSchema, { id: 'concurrent', name: `Concurrent ${field.name}` });
+        mock.setOptions(field, [...mock.getOptions(field), concurrentOption]);
+        mock.rows[0]!.select[fieldId] = [concurrentOption.id];
+      }
+      return request(op, payload);
+    });
+
+    await startProjectTaskSync(mock, [projectTask('Project task', 'waiting')]);
+    expect(mock.rows.map(mock.readCard)).toMatchObject([
+      { title: 'Home card', status: 'Concurrent Status', project: 'Concurrent Project' },
+      { title: 'Project task', status: 'Waiting', project: 'Project A' },
+    ]);
+  });
+
+  it('retries a rejected native write on the next sync and commits the successful write', async () => {
+    const mock = createMockKanbanCore();
+    const records = [projectTask('First task'), projectTask('Second task'), projectTask('Third task')];
+    let rejectWrite = true;
+    const updateNativeTask = vi.fn<NativeTaskWriter>(async (source, update) => {
+      if (rejectWrite && source.id === records[1]!.id) {
+        rejectWrite = false;
+        throw new Error('Native write failed');
+      }
+      const record = records.find(record => record.id === source.id)!;
+      record.initialState = update.state!;
+      record.revision = 'updated';
+    });
+    const { service, store, tasks, version } = await startProjectTaskSync(mock, records, updateNativeTask);
+    store.commit(() => true, ({ ledger }) => {
+      for (const task of tasks) {
+        ledger.decisions[task.id]!.state = 'ready';
+        ledger.decisions[task.id]!.titleOverride = task.title;
+      }
+    });
+    for (const { id } of mock.rows) mock.setRowStatus(id, 'Doing');
+
+    await service.syncKanban('kanban');
+    expect(updateNativeTask.mock.calls.map(([source]) => source.id)).toEqual(records.map(record => record.id));
+    const [first, failed, third] = tasks;
+    expect(store.current.ledger.decisions[first!.id]?.state).toBeUndefined();
+    expect(store.current.ledger.decisions[first!.id]?.titleOverride).toBe(first!.title);
+    expect(store.current.ledger.decisions[failed!.id]?.state).toBe('ready');
+    expect(store.current.ledger.decisions[third!.id]?.state).toBeUndefined();
+
+    await service.refresh(version());
+    expect(updateNativeTask).toHaveBeenCalledTimes(4);
+    expect(updateNativeTask.mock.calls[3]![0].id).toBe(records[1]!.id);
+    expect(store.current.ledger.decisions[failed!.id]?.state).toBeUndefined();
+    expect(mock.rows.map(row => mock.readCard(row).status)).toEqual(['Doing', 'Doing', 'Doing']);
+  });
+
+  it('preserves a Task Hub title edit saved while a native title write is in flight', async () => {
+    let writing!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>(resolve => { writing = resolve; });
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const updateNativeTask = vi.fn<NativeTaskWriter>(async () => { writing(); await held; });
+    const mock = createMockKanbanCore();
+    const { service, store, tasks: [task], version } = await startProjectTaskSync(mock, [projectTask('Original title')], updateNativeTask);
+    mock.setRowTitle(mock.rows[0]!.id, 'Board title');
+
+    const sync = service.syncKanban('kanban');
+    await started;
+    try {
+      expect(await service.sendFeedback({ ...version(), type: 'edit', targetId: task!.id, title: 'New Hub title' })).toMatchObject({ ok: true });
+    } finally { release(); }
+    await sync;
+
+    expect(updateNativeTask).toHaveBeenCalledWith(expect.anything(), { taskId: task!.id, title: 'Board title' }, expect.any(AbortSignal));
+    expect(store.current.ledger.decisions[task!.id]).toMatchObject({ titleOverride: 'New Hub title', state: 'ready' });
+    await service.syncKanban('hub');
+    expect(mock.readCard(mock.rows[0]!).title).toBe('New Hub title');
+  });
+
   it.for([
     { mode: 'local', auth: AuthTypePB.Local, boardTitles: ['Jira task', 'Project task'], titlesAfterLock: ['Jira task', 'Renamed project task'] },
     { mode: 'shared', auth: AuthTypePB.Server, boardTitles: ['Jira task', 'Previously mirrored project task'], titlesAfterLock: ['Jira task', 'Previously mirrored project task'] },
