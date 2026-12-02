@@ -50,6 +50,13 @@ const uniquePeople = (people: HyperMention[]) => [...new Map(people.map(person =
 const fingerprintFor = (user: string, workspace: string, view: string, rowId?: string) => createHash('sha256').update(JSON.stringify([user, workspace, view, rowId])).digest('hex');
 // Event times on approval cards, in the owner's local time like the Outlook cards.
 const when = (iso: string, allDay = false) => new Date(iso).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', ...(allDay ? {} : { hour: '2-digit', minute: '2-digit' }) });
+/** Calendars store an all-day end as its last day. A model sends Outlook's exclusive next midnight; keep the offset. */
+export function hyperAllDayLastDay<T extends { start?: string; end?: string; allDay?: boolean }>(input: T): T {
+  const match = input.allDay && input.start && input.end ? /^(\d{4})-(\d{2})-(\d{2})T00:00(?::00(?:\.0+)?)?(.*)$/.exec(input.end) : null;
+  if (!match || Date.parse(input.end!) <= Date.parse(input.start!)) return input;
+  const day = new Date(Date.UTC(+match[1]!, +match[2]! - 1, +match[3]! - 1)).toISOString().slice(0, 10);
+  return { ...input, end: `${day}T00:00:00${match[4]}` };
+}
 
 function selectOptions(field: FieldPB) {
   if (field.fieldType === FieldType.SingleSelect) return fromBinary(SingleSelectTypeOptionPBSchema, field.typeOptionData).options;
@@ -639,7 +646,8 @@ export class HyperBotsProjectTasks {
     const iso = (value: bigint | undefined) => value === undefined ? null : new Date(Number(value) * 1000).toISOString();
     return { rowId, title: task.title, description: task.description, start: iso(timestamp), end: iso(end), allDay: !date?.includeTime };
   }
-  async bindEvent(input: Partial<HyperBotsEventCreate> & { rowId?: string }, signal: AbortSignal): Promise<HyperBotsBinding> {
+  async bindEvent(raw: Partial<HyperBotsEventCreate> & { rowId?: string }, signal: AbortSignal): Promise<HyperBotsBinding> {
+    const input = hyperAllDayLastDay(raw);
     const scope = await this.eventScope(input, signal);
     const card: HyperBotsCardRow[] = [];
     if (scope.event) card.push({ label: 'Existing event', value: `\u200E\u2068${scope.event.title}\u2069` });
@@ -692,8 +700,8 @@ export class HyperBotsProjectTasks {
     await core.pin();
     return { viewId: tables.find(source => !source.project)?.view.id ?? null, events, nextOffset: !input.rowId && scanned < candidates.length ? offset + scanned : null };
   }
-  createEvent(input: HyperBotsEventCreate, signal: AbortSignal, approved?: string | null) { return this.serialize(() => this.writeEvent(input, signal, approved)); }
-  updateEvent(input: HyperBotsEventUpdate, signal: AbortSignal, approved?: string | null) { return this.serialize(() => this.writeEvent(input, signal, approved)); }
+  createEvent(input: HyperBotsEventCreate, signal: AbortSignal, approved?: string | null) { return this.serialize(() => this.writeEvent(hyperAllDayLastDay(input), signal, approved)); }
+  updateEvent(input: HyperBotsEventUpdate, signal: AbortSignal, approved?: string | null) { return this.serialize(() => this.writeEvent(hyperAllDayLastDay(input), signal, approved)); }
   private async writeEvent(input: HyperBotsEventCreate | HyperBotsEventUpdate, signal: AbortSignal, approved?: string | null) {
     let scope = await this.eventScope(input, signal); this.verify(approved, scope.fingerprint);
     if (!scope.view) {
@@ -705,7 +713,7 @@ export class HyperBotsProjectTasks {
     const start = input.start ?? scope.event?.start;
     if (!start) throw new HyperBotsToolError('args', 'Specify a start time.');
     const allDay = input.allDay ?? scope.event?.allDay ?? false;
-    const end = input.end ?? (input.start === undefined ? scope.event?.end : undefined) ?? new Date(Date.parse(start) + (allDay ? 86_400_000 : 3_600_000)).toISOString();
+    const end = input.end ?? (input.start === undefined ? scope.event?.end : undefined) ?? new Date(Date.parse(start) + (allDay ? 0 : 3_600_000)).toISOString();
     if (!Number.isFinite(Date.parse(start)) || !Number.isFinite(Date.parse(end)) || Date.parse(end) < Date.parse(start)) throw new HyperBotsToolError('args', 'Event end must be at or after start.');
     const table = scope.table!;
     let dateField = scope.dateField;

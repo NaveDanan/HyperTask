@@ -12,7 +12,7 @@ import { SignUpPayloadPBSchema } from '@shared/protobuf/hyper-user/auth_pb';
 import { AuthTypePB, RepeatedWorkspaceMemberPBSchema } from '@shared/protobuf/hyper-user/workspace_pb';
 import { hyperBotsReadIdentity } from './HyperBotsHub';
 import { HyperBotsProjectCore } from './HyperBotsProjectCore';
-import { HyperBotsProjectTasks } from './HyperBotsProjectTasks';
+import { HyperBotsProjectTasks, hyperAllDayLastDay } from './HyperBotsProjectTasks';
 import { hyperBotsProjectTools } from './HyperBotsProjectTools';
 import { coreBinaryPath } from './core/binary';
 import { CoreProcess } from './core/process';
@@ -131,4 +131,11 @@ it('upgrades distribution tools once for an existing project-enabled Scout and k
   expect(hyperBotsWithProjectTools(upgraded).bots[0]!.tools).toEqual(['hypertask_search_tasks']);
   settings.bots[0]!.tools = ['outlook_list_events'];
   expect(hyperBotsWithProjectTools(settings).bots[0]!.tools).toEqual(['outlook_list_events']);
+});
+
+it('stores a model all-day end of next midnight as the last day, keeping its offset', () => {
+  const day = { start: '2026-12-09T00:00:00+02:00', end: '2026-12-10T00:00:00+02:00', allDay: true };
+  expect(hyperAllDayLastDay(day).end).toBe('2026-12-09T00:00:00+02:00');
+  expect(hyperAllDayLastDay({ ...day, end: '2027-01-01T00:00:00Z' }).end).toBe('2026-12-31T00:00:00Z');
+  for (const input of [{ ...day, allDay: false }, { ...day, end: '2026-12-10T09:00:00+02:00' }, { ...day, end: day.start }, { allDay: true, end: day.end }]) expect(hyperAllDayLastDay(input)).toBe(input);
 });
