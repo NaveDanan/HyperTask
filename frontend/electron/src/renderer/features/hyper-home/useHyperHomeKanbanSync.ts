@@ -1,7 +1,7 @@
 import { HYPER_HUB_ORIGIN_FIELD_NAME, hyperMatchesHubSyncField } from '@shared/HyperHubSyncFields';
 import { hyperGeneralKind } from '@shared/HyperGeneralProject';
 import type { ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
-import { hyperAggregateProjects, hyperProjectColor, hyperProjectKey } from '@shared/HyperGeneralAggregation';
+import { hyperAggregateProjects, hyperClipProjectName, hyperProjectColor, hyperProjectKey } from '@shared/HyperGeneralAggregation';
 import { useHyperGeneralProjectViews } from './useHyperGeneralProjectViews';
 import { useHyperHomeProjectSelection } from './HyperHomeProjectSelection';
 import { useEffect, useMemo, useRef } from 'react';
@@ -71,17 +71,17 @@ function hubTaskProjectName(task: HyperHubTaskView, boardDatabaseId: string): st
   const primary = task.sources.find(s => s.role !== 'mirror' && s.role !== 'mentions') ?? task.sources.find(s => s.role !== 'mirror');
   if (!primary) return 'Task Hub';
   if (primary.kind === 'jira') {
-    return (task.projectId?.trim() || primary.label.split('-')[0]?.trim() || 'Jira').slice(0, 80);
+    return hyperClipProjectName(task.projectId?.trim() || primary.label.split('-')[0]?.trim() || 'Jira');
   }
   if (primary.kind === 'newsletter-task') {
-    return (primary.label.trim() || task.projectId?.trim() || 'Newsletter').slice(0, 80);
+    return hyperClipProjectName(primary.label.trim() || task.projectId?.trim() || 'Newsletter');
   }
   if (primary.kind === 'hypertask') {
     if (boardDatabaseId && task.projectId === boardDatabaseId) return undefined;
-    return primary.label.trim() ? primary.label.trim().slice(0, 80) : undefined;
+    return hyperClipProjectName(primary.label);
   }
   if (primary.kind === 'outlook-mail') return 'Outlook mail';
-  return (task.projectId?.trim() || primary.label.trim() || undefined)?.slice(0, 80);
+  return hyperClipProjectName(task.projectId?.trim() || primary.label);
 }
 
 /**

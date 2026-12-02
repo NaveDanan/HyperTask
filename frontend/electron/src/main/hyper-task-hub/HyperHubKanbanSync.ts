@@ -1,5 +1,5 @@
 import { HYPER_HUB_ORIGIN_FIELD_NAME, HYPER_HUB_PROJECT_ASSIGNMENT_FIELD_NAME, HYPER_HUB_SOURCE_LINK_FIELD_NAME, hyperMatchesHubSyncField } from '@shared/HyperHubSyncFields';
-import { hyperProjectColor } from '@shared/HyperGeneralAggregation';
+import { hyperClipProjectName, hyperProjectColor } from '@shared/HyperGeneralAggregation';
 import { hyperProjectForView } from '@shared/HyperGeneralProject';
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { TZDate } from '@date-fns/tz';
@@ -90,8 +90,6 @@ export function hyperResolveTaskProjectName(input: {
   prepMeetingId?: string;
 }): string | undefined {
   const { task, primary, allViews, boardViewId, boardDatabaseId, prepMeetingId } = input;
-  const clip = (value: string) => value.trim().slice(0, 80) || undefined;
-
   if (primary?.key.kind === 'hypertask') {
     const isGeneralKanban = primary.role !== 'mirror' && (
       ('databaseId' in primary.key && primary.key.databaseId === boardDatabaseId) ||
@@ -103,18 +101,18 @@ export function hyperResolveTaskProjectName(input: {
     const viewId = primary.openTarget?.kind === 'hypertask' ? primary.openTarget.viewId : undefined;
     const view = viewId ? byId.get(viewId) : undefined;
     if (view) {
-      return clip(hyperProjectForView(view, allViews)?.name ?? '');
+      return hyperClipProjectName(hyperProjectForView(view, allViews)?.name ?? '');
     }
-    return clip(primary.label || 'HyperTask');
+    return hyperClipProjectName(primary.label || 'HyperTask');
   }
 
   if (primary?.key.kind === 'jira') {
     const projectKey = primary.projectId?.trim() || primary.label.split('-')[0]?.trim();
-    return clip(projectKey || 'Jira');
+    return hyperClipProjectName(projectKey || 'Jira');
   }
 
   if (primary?.key.kind === 'newsletter-task') {
-    return clip(primary.label || primary.projectId || 'Newsletter');
+    return hyperClipProjectName(primary.label || primary.projectId || 'Newsletter');
   }
 
   if (primary?.key.kind === 'outlook-mail') {
@@ -125,7 +123,7 @@ export function hyperResolveTaskProjectName(input: {
     return prepMeetingId ? 'Meeting prep' : 'Task Hub';
   }
 
-  return clip(task.projectId || primary.label || '');
+  return hyperClipProjectName(task.projectId || primary.label || '');
 }
 
 /** Convert a Task Hub deadline into Unix seconds for a HyperTask DateTime cell. */

@@ -3,7 +3,8 @@ import { hyperTaskViewKind } from './HyperTaskView';
 import { SelectOptionColorPB } from './protobuf/hyper-database2/select_option_entities_pb';
 import { ViewLayoutPB, type ViewPB } from './protobuf/hyper-folder/view_pb';
 
-export const hyperProjectKey = (name: string) => name.trim().normalize('NFC').toLocaleLowerCase();
+export const hyperClipProjectName = (name: string) => name.trim().slice(0, 80).trimEnd().toWellFormed() || undefined;
+export const hyperProjectKey = (name: string) => hyperClipProjectName(name)?.normalize('NFC').toLocaleLowerCase() ?? '';
 const colors = [SelectOptionColorPB.Blue, SelectOptionColorPB.Aqua, SelectOptionColorPB.Green, SelectOptionColorPB.Purple, SelectOptionColorPB.Orange, SelectOptionColorPB.Pink, SelectOptionColorPB.Lime, SelectOptionColorPB.Yellow];
 export function hyperProjectColor(name: string): SelectOptionColorPB {
   let hash = 0;

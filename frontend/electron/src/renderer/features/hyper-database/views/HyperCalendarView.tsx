@@ -115,8 +115,15 @@ function HyperCalendarViewContent(props: HyperCalendarViewProps) {
   }, [projectViews, projectOccurrence]);
   const projectOptions = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const event of projectCalendar.events) counts.set(event.data!.projectId, (counts.get(event.data!.projectId) ?? 0) + 1);
-    return [...hyperAggregateProjects(projectViews).map(project => ({ key: hyperProjectKey(project.name), name: project.name, count: counts.get(project.id) ?? 0, color: hyperProjectColor(project.name) })),
+    for (const event of projectCalendar.events) {
+      const key = hyperProjectKey(event.data!.projectName);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    const projects = new Map(hyperAggregateProjects(projectViews).map(project => {
+      const key = hyperProjectKey(project.name);
+      return [key, { key, name: project.name, count: counts.get(key) ?? 0, color: hyperProjectColor(project.name) }] as const;
+    }));
+    return [...projects.values(),
       { key: HYPER_GENERAL_UNASSIGNED_PROJECT, name: 'No project', count: calendar.events.length + outlook.events.length, unassigned: true }];
   }, [projectViews, projectCalendar.events, calendar.events.length, outlook.events.length]);
   const send = useHyperOutlookSendConfirm();
