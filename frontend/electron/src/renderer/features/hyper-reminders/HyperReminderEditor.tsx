@@ -42,7 +42,7 @@ export function HyperReminderEditor({ draft, workspaceId }: { draft: HyperRemind
   const [error, setError] = useState('');
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const presets: Preset[] = eventStart ? ['event', 'short', 'hour', 'tomorrow', 'custom'] : ['short', 'hour', 'tomorrow', 'custom'];
-  const close = () => useHyperReminderStore.setState({ draft: null });
+  const close = () => useHyperReminderStore.setState(state => state.draft === draft ? { draft: null } : {});
   const choose = (value: Preset) => { setPreset(value); setError(''); };
 
   // The editor unmounts with its draft instead of closing through a trigger, so it hands focus back itself.

@@ -63,6 +63,13 @@ describe('HyperCloud reminders', () => {
     expect((await request('GET', otherUser)).body.reminders).toEqual([]);
     expect((await request('PUT', userId, '/' + id, change)).status).toBe(200);
     expect((await request('PUT', otherUser, '/' + id, { ...change, ownerId: userId })).status).toBe(400);
+    for (const title of ['Planning\0meeting', 'Planning\uD800meeting']) {
+      for (const input of [{ ...change.input, title }, { ...change.input, title, kind: 'message', target: null }]) {
+        expect(await request('PUT', otherUser, '/' + id, { ...change, input })).toEqual({
+          status: 400, body: { error: 'invalid_input' },
+        });
+      }
+    }
     expect(query.mock.calls.every(([, parameters]) => parameters[0] === workspaceId)).toBe(true);
     expect(query.mock.calls.at(-1)?.[1]).toEqual([workspaceId, userId, id]);
     expect(requireMembership).toHaveBeenLastCalledWith(expect.objectContaining({ userId: otherUser }), workspaceId, true);
@@ -123,6 +130,28 @@ describe('HyperCloud reminders', () => {
     await poll();
     expect(send).toHaveBeenCalledExactlyOnceWith({ id, workspaceId, ownerId: userId, recipient: email, input: change.input });
     expect(query.mock.calls.filter(([sql]) => sql.includes('email_sent_at = clock_timestamp()'))).toHaveLength(1);
+  });
+
+  it('finishes an in-progress send without acquiring another claim during shutdown', async () => {
+    const sending = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const send = vi.fn(() => {
+      sending.resolve();
+      return finish.promise;
+    });
+    const query = vi.fn().mockResolvedValueOnce({ rows: [row] }).mockResolvedValue({ rows: [] });
+    const reminders = new HyperCloudReminders({ query } as unknown as Pool, send);
+
+    const poll = reminders.poll();
+    await sending.promise;
+    reminders.stop();
+    finish.resolve();
+    await poll;
+    await reminders.poll();
+
+    expect(send).toHaveBeenCalledOnce();
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(query.mock.calls[1][0]).toContain('email_sent_at = clock_timestamp()');
   });
 
   it('retries explicit SMTP rejection and retains an indeterminate claim after DATA', async () => {

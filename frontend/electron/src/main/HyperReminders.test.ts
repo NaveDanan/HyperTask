@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -113,6 +113,32 @@ describe('desktop reminders', () => {
     const until = new Date(Date.now() + 3_600_000).toISOString();
     expect(reminders.act(workspace, { type: 'snooze', id, until }).ok).toBe(true);
     expect(snapshot(reminders).reminders[0]).toMatchObject({ state: 'snoozed', input: { dueAt: until } });
+  });
+
+  it.each([
+    ['save', dueAt, false],
+    ['save', null, true],
+    ['snooze', dueAt, false],
+    ['snooze', null, true],
+  ] as const)('resets email delivery state only when %s changes the due time (%s, %s)', (type, emailedAt, emailUncertain) => {
+    const id = '1dc261bb-78f1-4156-9aa4-96b8e4d12050';
+    const stamp = new Date(start).toISOString();
+    const emailInput = { ...input, email: true };
+    writeFileSync(join(directory, 'account.json'), JSON.stringify({ version: 1, reminders: [{
+      id, workspaceId: workspace, input: emailInput, state: 'pending', missed: false, revision: start,
+      createdAt: stamp, updatedAt: stamp, emailedAt, emailUncertain, deleted: false,
+      cloud: { origin: 'https://example.test', userId: otherWorkspace, dirty: false },
+    }] }));
+    const service = open();
+    const reschedule = (time: string) => service.act(workspace, type === 'save'
+      ? { type, id, input: { ...emailInput, dueAt: time } }
+      : { type, id, until: time });
+
+    expect(reschedule(dueAt).ok).toBe(true);
+    expect(snapshot(service).reminders[0]).toMatchObject({ emailedAt, emailUncertain });
+    const later = new Date(start + 3_600_000).toISOString();
+    expect(reschedule(later).ok).toBe(true);
+    expect(snapshot(service).reminders[0]).toMatchObject({ input: { dueAt: later }, emailedAt: null, emailUncertain: false });
   });
 
   it('syncs email scheduling independently of the desktop firing state', async () => {

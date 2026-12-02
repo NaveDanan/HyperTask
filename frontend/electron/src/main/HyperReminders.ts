@@ -154,6 +154,10 @@ export class HyperReminders {
         }
       }
     }
+    if (old && next.input.dueAt !== old.input.dueAt) {
+      next.emailedAt = null;
+      next.emailUncertain = false;
+    }
     const records = new Map(this.records);
     if (next.deleted && !next.cloud) records.delete(next.id);
     else records.set(next.id, next);

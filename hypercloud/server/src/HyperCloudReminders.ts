@@ -30,6 +30,8 @@ function view(row: ReminderRow): HyperCloudReminder {
 }
 
 export class HyperCloudReminders {
+  private stopping = false;
+
   constructor(private readonly pool: Pool, private readonly send?: HyperCloudEmailSender) {}
 
   async list(actor: Actor) {
@@ -64,9 +66,13 @@ export class HyperCloudReminders {
     throw HyperCloudDenied();
   }
 
+  stop() {
+    this.stopping = true;
+  }
+
   async poll() {
     if (!this.send) return;
-    for (let count = 0; count < 10; count++) {
+    for (let count = 0; count < 10 && !this.stopping; count++) {
       if (!await this.sendNext(this.send)) break;
     }
   }

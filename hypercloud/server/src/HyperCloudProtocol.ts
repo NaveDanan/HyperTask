@@ -1,8 +1,7 @@
 import { z } from 'zod';
-import { hyperCloudReminder, hyperCloudReminderList } from './HyperCloudReminderProtocol.js';
+import { hyperCloudReminder, hyperCloudReminderList, postgresText } from './HyperCloudReminderProtocol.js';
 
 export const HyperCloudId = z.uuid().transform(value => value.toLowerCase());
-const postgresText = (value: string) => value.isWellFormed() && !value.includes('\0');
 export const HyperCloudRequestId = z.string().min(1).max(128).refine(postgresText);
 export const HyperCloudBotId = z.string().trim().min(1).max(128).refine(postgresText);
 export const HyperCloudText = z.string().trim().min(1).max(16_384).refine(postgresText);

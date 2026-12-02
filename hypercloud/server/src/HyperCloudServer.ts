@@ -66,6 +66,7 @@ async function main() {
   async function stop() {
     if (stopping) return;
     stopping = true;
+    reminders.stop();
     clearInterval(timer);
     clearInterval(catchUp);
     clearInterval(keepAlive);
