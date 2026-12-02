@@ -397,7 +397,7 @@ function registerIpc() {
       hyperCloud = client;
       app.once('before-quit', () => { unsubscribe(); worker.stop(); client.stop(); });
     } catch { console.error('[hypercloud] Could not initialize the desktop worker.'); }
-    registerHyperAssistantIpc({ trustedWindows, botsHub: hyperBots, outlookBridge: hyperOutlook });
+    registerHyperAssistantIpc({ trustedWindows, botsHub: hyperBots, outlookBridge: hyperOutlook, voiceSettings: hyperVoice });
   }
   const reminders = registerHyperRemindersIpc({
     directory: path.join(supportDirectory(), 'hyper_reminders', 'users'),

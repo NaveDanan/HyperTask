@@ -133,7 +133,7 @@ export function HyperComposerDictationPreview({
         "mb-2 flex max-h-32 flex-col-reverse overflow-y-auto rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap"
       }
     >
-      <div>
+      <div dir="auto" className="text-start [unicode-bidi:plaintext]">
         <span>{preview.committed}</span>
         <span className="text-muted-foreground">{preview.tentative}</span>
       </div>

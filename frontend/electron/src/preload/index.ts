@@ -176,6 +176,9 @@ const api: HypertaskApi = {
   assistant: {
     parseCommand: input => ipcRenderer.invoke(A.ParseCommand, input),
     searchPeople: input => ipcRenderer.invoke(A.SearchPeople, input),
+    learnVoiceName: input => ipcRenderer.invoke(A.LearnVoiceName, input),
+    listVoiceNames: () => ipcRenderer.invoke(A.ListVoiceNames),
+    removeVoiceName: spokenName => ipcRenderer.invoke(A.RemoveVoiceName, spokenName),
     dispatch: input => ipcRenderer.invoke(A.Dispatch, input),
     execution: input => ipcRenderer.invoke(A.Execution, input),
     decideApproval: input => ipcRenderer.invoke(A.DecideApproval, input),

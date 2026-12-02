@@ -31,6 +31,7 @@ import { hyperTrustedWindowAdapter, type HyperTrustedWindowRegistry } from '../H
 import * as CloudSpeech from './CloudSpeech';
 import bundledModels from './HyperBundledSpeechModels.json';
 import { createHyperVoiceRuntime } from './HyperVoiceRuntime';
+import type { HyperVoiceNameAlias } from '@shared/HyperVoiceNameAliases';
 import * as SpeechPostProcessing from './postProcessing';
 import * as SpeechService from './SpeechService';
 import * as VoiceSettings from './VoiceSettings';
@@ -120,6 +121,8 @@ interface LiveStream {
 }
 
 export interface HyperVoiceMain {
+  listNameAliases(account: string): Promise<readonly HyperVoiceNameAlias[]>;
+  changeNameAlias(account: string, spokenName: string, alias?: HyperVoiceNameAlias): Promise<readonly HyperVoiceNameAlias[]>;
   /** Closes live streams and the speech runtime, which kills the native worker. */
   dispose(): Promise<void>;
 }
@@ -320,6 +323,8 @@ export function registerHyperVoiceIpc(options: {
   });
 
   return {
+    listNameAliases: async account => run((await settingsService()).listNameAliases(account)),
+    changeNameAlias: async (account, spokenName, alias) => run((await settingsService()).changeNameAlias(account, spokenName, alias)),
     async dispose() {
       for (const id of [...streams.keys()]) closeStream(id);
       await runtime.dispose();

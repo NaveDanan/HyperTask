@@ -124,6 +124,7 @@ import { toastManager } from "../ui/toast";
 import { CloudSpeechLogo } from "./CloudSpeechLogo";
 import { CloudVoiceConfiguration } from "./CloudVoiceConfiguration";
 import { MicrophoneOrderList } from "./MicrophoneOrderList";
+import { HyperVoiceReplacementsEditor } from "./HyperVoiceReplacementsEditor";
 import { MicrophoneTest } from "./MicrophoneTest";
 import { ModelBenchmarks, orderSpeechLanguages } from "./SpeechModelComparison";
 import { languageLabel, SpeechLanguageSelect } from "./SpeechLanguageSelect";
@@ -1559,6 +1560,8 @@ export function VoiceSettingsPanel({ connectionsOnly = false }: { connectionsOnl
           </div>
         </SettingsRow>
       </SettingsSection>
+
+      <HyperVoiceReplacementsEditor />
 
       <SettingsSection id="speech-post-processing" title={gt("Cleanup")}>
         <SettingsRow

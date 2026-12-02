@@ -521,6 +521,7 @@ export function extractSpokenBotTrigger<T extends HyperBotLike>(
 export function extractVoiceBotMention<T extends HyperBotLike>(
   text: string,
   bots: readonly T[],
+  peopleMentionMarker?: string,
 ): HyperBotMentionMatch<T> | null {
   if (!text || !bots.length) return null;
   const explicit = extractExplicitBotMentions(text, bots, matchVoiceBotName)[0];
@@ -529,7 +530,7 @@ export function extractVoiceBotMention<T extends HyperBotLike>(
   const command = text.trimStart();
   const leadingWhitespace = text.length - command.length;
   const check = HE_VOICE_CHECK_WITH.exec(command);
-  if (check) {
+  if (check && !(peopleMentionMarker && check[2]!.includes(peopleMentionMarker))) {
     const hit = matchVoiceBotName(check[2]!, bots);
     if (hit && hit.score >= MIN_VOICE_REQUEST_SCORE) {
       const end = text.length - check[3]!.length;
@@ -625,17 +626,18 @@ function matchVoiceBotList(text: string, bots: readonly HyperBotLike[]) {
 }
 
 /** Recognizes a request to open a conversation with a named list of bots. */
-export function extractVoiceBotConversation(text: string, bots: readonly HyperBotLike[]) {
+export function extractVoiceBotConversation(text: string, bots: readonly HyperBotLike[], peopleMentionMarker?: string) {
   const match = EN_VOICE_GROUP_MEMBERS.exec(text) ?? EN_VOICE_OPEN_GROUP.exec(text) ??
     HE_VOICE_GROUP_MEMBERS.exec(text) ?? HE_VOICE_OPEN_GROUP.exec(text);
   if (!match) return null;
   const [, prefix, memberText, suffix] = match;
+  if (peopleMentionMarker && memberText!.includes(peopleMentionMarker)) return null;
   const members = matchVoiceBotList(memberText!, bots);
   return members && { ...members, normalizedText: (prefix!.endsWith('ש') ? prefix + ' ' : prefix) + members.taggedNames + suffix };
 }
 
 /** Separates the addressed bots from the action they should perform together. */
-export function extractVoiceBotGroupTask(text: string, bots: readonly HyperBotLike[]) {
+export function extractVoiceBotGroupTask(text: string, bots: readonly HyperBotLike[], peopleMentionMarker?: string) {
   const explicit = extractExplicitBotMentions(text, bots, matchVoiceBotName);
   if (explicit.length >= 2 && !text.slice(0, explicit[0]!.start).trim() &&
       explicit.every((match, index) => index === 0 || /^[\s,]*(?:(?:and|ו)\s+)?$/iu.test(text.slice(explicit[index - 1]!.end, match.start)))) {
@@ -650,6 +652,7 @@ export function extractVoiceBotGroupTask(text: string, bots: readonly HyperBotLi
     (hebrewPrefix ? HE_VOICE_DELEGATE_TASK.exec(text.slice(hebrewPrefix[0].length)) : null);
   if (!check && !request) return null;
   const names = check?.[2] ?? request![1]!;
+  if (peopleMentionMarker && names.includes(peopleMentionMarker)) return null;
   const members = matchVoiceBotList(names, bots);
   if (!members?.botIds.length) return null;
   const commandText = check ? check[1]!.toLowerCase() + ' ' + check[3] : request![2]!;
