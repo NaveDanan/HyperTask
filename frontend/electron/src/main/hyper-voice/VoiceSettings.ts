@@ -79,7 +79,7 @@ export const layer = (file: string, defaultModelId?: string) =>
       } catch (error) {
         // A missing file is a fresh install; a damaged one falls back to defaults instead of breaking voice.
         if ((error as NodeJS.ErrnoException)?.code !== "ENOENT")
-          console.warn("[hyper-voice] voice settings unreadable; using defaults", error);
+          console.warn("[hyper-voice] voice settings unreadable; using defaults");
         cached = decodeSettings({});
       }
       return cached;

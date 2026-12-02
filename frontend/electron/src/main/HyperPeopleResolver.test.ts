@@ -240,6 +240,26 @@ describe('HyperPeopleResolver.resolveSlot', () => {
     }
   });
 
+  it('retries a cached directory miss after expiry or reconnection', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const directory: HyperAssistantPerson[] = [];
+      const { resolver } = makeResolver(directory);
+      expect(await resolver.searchPeople('Aaron Mitchell')).toEqual([]);
+      directory.push(AARON);
+      expect(await resolver.searchPeople('Aaron Mitchell')).toEqual([]);
+      vi.setSystemTime(Date.now() + 5 * 60_000);
+      expect(await resolver.searchPeople('Aaron Mitchell')).toEqual([AARON]);
+
+      expect(await resolver.searchPeople('ישראל ישראלי')).toEqual([]);
+      directory.push(ISRAEL);
+      resolver.clearCache();
+      expect(await resolver.searchPeople('ישראל ישראלי')).toEqual([ISRAEL]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('marks 0-match queries as unresolved and surfaces directory errors gracefully', async () => {
     const { resolver } = makeResolver([AARON]);
     expect(await resolver.resolveSlot('p1', 'Nobody Here', 'to')).toMatchObject({

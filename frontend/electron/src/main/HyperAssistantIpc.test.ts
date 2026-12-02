@@ -203,6 +203,24 @@ it('learns an explicitly chosen Hebrew voice match for the current account and r
   } finally { h.unregister(); }
 });
 
+it('uses the exact directory name when a person is typed into a voice command edit', async () => {
+  const h = setup();
+  try {
+    const input = { text: 'קבע פגישה עם ישראל ישראלי', voiceReplacements: DEFAULT_HYPER_VOICE_REPLACEMENTS };
+    const plan = await h.invoke(A.ParseCommand, input);
+    await h.invoke(A.LearnVoiceName, {
+      context: plan.voiceAliasContext, slotId: plan.people[0].id,
+      person: { name: AARON.name, email: AARON.email, source: AARON.source },
+    });
+    const spoken = await h.invoke(A.ParseCommand, input);
+    expect(spoken.people[0]).toMatchObject({ selected: { email: AARON.email } });
+
+    const edited = await h.invoke(A.ParseCommand, { text: spoken.cleanedCommand });
+    expect(edited.people[0]).toMatchObject({ status: 'exact', selected: ISRAEL });
+    expect(edited.voiceAliasContext).toBeUndefined();
+  } finally { h.unregister(); }
+});
+
 describe('buildDispatchedAssistantText', () => {
   it('substitutes confirmed people with @[Name](mailto:email) and ensures Hebrew or English @bot handle', () => {
     expect(

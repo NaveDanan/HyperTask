@@ -14,6 +14,7 @@ import {
   hyperStripDiacritics,
 } from '@shared/HyperBotResolver';
 import { hyperFindPlainPersonSpan, hyperParseMentions, hyperSerializeMention } from '@shared/HyperPeopleMentions';
+import { hyperApplyVoiceReplacements, type HyperVoiceReplacementRules } from '@shared/HyperVoiceReplacements';
 import { SettingsError } from './settings-error';
 import { HYPER_PERSON_NAME_WORD_LIMIT, hyperCleanPersonQuery, type HyperPeopleResolver } from './HyperPeopleResolver';
 
@@ -39,6 +40,8 @@ interface ExtractedSpan {
   presetEmail?: string;
   /** True when a plain @ starts a person span that can be shortened against the directory. */
   explicitMention?: boolean;
+  /** Full name to try before treating the trailing word as a command cue. */
+  preferredName?: string;
   /** True when a Hebrew proclitic like `ל` was glued to the start of rawName (e.g. `לישראל ישראלי`). */
   hadGluedPrefix?: string;
 }
@@ -151,13 +154,17 @@ function extractPeopleFromPhrase(
   }
 
   // Group into segments separated by commas, "and", "&", or Hebrew "ו"
-  const segments: Array<{ tokens: Array<{ text: string; start: number; end: number }>; gluedPrefix?: string }> = [];
+  const segments: Array<{
+    tokens: Array<{ text: string; start: number; end: number }>;
+    gluedPrefix?: string;
+    trailingStopEnd?: number;
+  }> = [];
   let current: Array<{ text: string; start: number; end: number }> = [];
   let currentGlued = gluedPrefixChar;
 
-  const flush = () => {
+  const flush = (trailingStopEnd?: number) => {
     if (current.length) {
-      segments.push({ tokens: current, gluedPrefix: currentGlued });
+      segments.push({ tokens: current, gluedPrefix: currentGlued, trailingStopEnd });
       current = [];
       currentGlued = undefined;
     }
@@ -201,6 +208,7 @@ function extractPeopleFromPhrase(
 
     // Check stop word (e.g. "tomorrow", "at", "about", "מחר", "בשש", "על", "לגבי")
     if (!(explicitMention && current.length === 0) && !EMAIL_RE.test(tok.text) && isStopToken(tok.text)) {
+      if (explicitMention && current.length === 1 && /^[\p{L}\p{M}]+$/u.test(tok.text)) flush(tok.end);
       break;
     }
 
@@ -234,6 +242,7 @@ function extractPeopleFromPhrase(
       end,
       role,
       ...(seg.gluedPrefix ? { hadGluedPrefix: seg.gluedPrefix } : {}),
+      ...(seg.trailingStopEnd === undefined ? {} : { preferredName: fullText.slice(start, phraseStart + seg.trailingStopEnd) }),
     });
   }
   return spans;
@@ -278,6 +287,7 @@ export function extractPersonSpans(
   commandText: string,
   intent: HyperAssistantIntent,
   excludeBotHandles: ReadonlySet<string>,
+  peopleMentions?: ReadonlySet<number>,
 ): ExtractedSpan[] {
   const spans: ExtractedSpan[] = [];
   const overlaps = (start: number, end: number) => spans.some((s) => start < s.end && end > s.start);
@@ -301,7 +311,7 @@ export function extractPersonSpans(
     const fullStart = i;
     const fullEnd = first.end;
     const handleLower = ('@' + first.query).toLowerCase();
-    if (excludeBotHandles.has(handleLower)) continue;
+    if (excludeBotHandles.has(handleLower) && !peopleMentions?.has(i)) continue;
     if (!overlaps(fullStart, fullEnd)) {
       spans.push({ ...first, start: fullStart, end: fullEnd, explicitMention: true });
       if (spans.length > HYPER_ASSISTANT_MAX_PEOPLE) return spans;
@@ -401,12 +411,26 @@ export class HyperVoiceCommandParser {
 
   async parse(input: {
     text: string;
+    voiceReplacements?: HyperVoiceReplacementRules;
     settings: HyperBotsSettings | null;
     activeRoomId?: string | null;
     signedIn: boolean;
     aliases?: readonly import('@shared/HyperVoiceNameAliases').HyperVoiceNameAlias[];
   }): Promise<HyperVoiceCommandPlan> {
-    const rawText = input.text.trim();
+    // Keep replacement mentions marked while bot routing trims or rewrites the command.
+    const { text, voiceReplacements } = input;
+    let peopleMentionMarker: string | undefined;
+    if (voiceReplacements?.length) {
+      const literals = [text, ...voiceReplacements.flatMap(rule => rule.kind === 'text' ? [rule.text] : [])];
+      peopleMentionMarker = '\uE000';
+      while (literals.some(literal => literal.includes(peopleMentionMarker!))) peopleMentionMarker += '\uE001';
+    }
+    const restoreMentions = (value: string) => peopleMentionMarker ? value.replaceAll(peopleMentionMarker, '@') : value;
+    const command = voiceReplacements ? hyperApplyVoiceReplacements(text, voiceReplacements, peopleMentionMarker) : text;
+    const restoredCommand = restoreMentions(command);
+    if (restoredCommand.length > 20000) throw new SettingsError('format', 'The voice command is too long after replacements.');
+    const routingText = command.trim();
+    const rawText = restoredCommand.trim();
     const language = detectCommandLanguage(rawText);
     const warnings: string[] = [];
 
@@ -418,9 +442,10 @@ export class HyperVoiceCommandParser {
     const rooms = input.settings?.rooms ?? [];
     const availableBots = bots.map((b) => buildBotCandidate(b, rooms));
 
-    const conversation = extractVoiceBotConversation(rawText, bots);
+    const conversation = extractVoiceBotConversation(routingText, bots, peopleMentionMarker);
     if (conversation) {
-      const { botIds, normalizedText, unresolved } = conversation;
+      const { botIds, unresolved } = conversation;
+      const normalizedText = restoreMentions(conversation.normalizedText);
       if (input.signedIn && unresolved.length) {
         warnings.push('Could not find a configured bot for ' + unresolved.map(name => '"' + name + '"').join(', ') + '.');
       } else if (input.signedIn && botIds.length < 2) {
@@ -448,17 +473,17 @@ export class HyperVoiceCommandParser {
     }
 
     // 1. Resolve target bot (explicit @mention or spoken EN/HE trigger; fallback to active room bot or first personal bot)
-    const groupTask = extractVoiceBotGroupTask(rawText, bots);
+    const groupTask = extractVoiceBotGroupTask(routingText, bots, peopleMentionMarker);
     const groupBotIds = groupTask ? groupTask.unresolved.length || groupTask.botIds.length < 2 ? [] : groupTask.botIds : undefined;
     if (groupTask?.unresolved.length) {
       warnings.push('Could not find a configured bot for ' + groupTask.unresolved.map(name => '"' + name + '"').join(', ') + '.');
     } else if (groupBotIds?.length === 0) {
       warnings.push('Name at least two different bots for the group task.');
     }
-    const matched = groupTask ? null : extractVoiceBotMention(rawText, bots);
+    const matched = groupTask ? null : extractVoiceBotMention(routingText, bots, peopleMentionMarker);
 
     let resolvedBot: HyperAssistantBotCandidate | null = null;
-    let cleanedCommand = groupTask?.commandText ?? rawText;
+    let routedCommand = groupTask?.commandText ?? routingText;
 
     if (matched) {
       resolvedBot = buildBotCandidate(matched.bot, rooms, {
@@ -466,12 +491,12 @@ export class HyperVoiceCommandParser {
         matchedText: matched.matchedText,
       });
       if (matched.source === 'spoken-trigger' && matched.commandText !== undefined) {
-        cleanedCommand = matched.commandText;
+        routedCommand = matched.commandText;
       } else if (matched.source === 'at-mention') {
         // Remove the leading @bot mention from cleanedCommand so normalizedText prepends the canonical handle once
-        const before = rawText.slice(0, matched.start).trim();
-        const after = rawText.slice(matched.end).replace(/^[\s,:-]+/, '').trim();
-        cleanedCommand = [before, after].filter(Boolean).join(' ');
+        const before = routingText.slice(0, matched.start).trim();
+        const after = routingText.slice(matched.end).replace(/^[\s,:-]+/, '').trim();
+        routedCommand = [before, after].filter(Boolean).join(' ');
       }
     } else if (!groupTask && bots.length) {
       const activeRoom = input.activeRoomId ? rooms.find((r) => r.id === input.activeRoomId) : undefined;
@@ -484,6 +509,16 @@ export class HyperVoiceCommandParser {
       ? hyperBotFindGroup(rooms, groupBotIds)?.id ?? null
       : resolvedBot?.roomId ?? input.activeRoomId ?? rooms[0]?.id ?? null;
 
+    const peopleMentions = new Set<number>();
+    let removed = 0;
+    const cleanedCommand = peopleMentionMarker
+      ? routedCommand.replaceAll(peopleMentionMarker, (marker, offset: number) => {
+        peopleMentions.add(offset - removed);
+        removed += marker.length - 1;
+        return '@';
+      })
+      : routedCommand;
+
     // 2. Detect intent on the cleaned command (fallback to rawText if cleanedCommand is empty)
     let intent = detectCommandIntent(cleanedCommand || rawText);
 
@@ -495,7 +530,7 @@ export class HyperVoiceCommandParser {
       botHandleSet.add(hyperBotDisplayHandle(b).toLowerCase());
     }
 
-    let spans = extractPersonSpans(cleanedCommand, intent, botHandleSet);
+    let spans = extractPersonSpans(cleanedCommand, intent, botHandleSet, peopleMentions);
 
     // 4. Optional fast LLM refinement when deterministic extraction found no people on an action command
     //    or when the phrasing is complex and non-standard. Strictly bounded & failure-isolated.
@@ -574,7 +609,7 @@ export class HyperVoiceCommandParser {
           };
         }
         const slot = span.explicitMention
-          ? await this.peopleResolver.resolveMention(slotId, span.rawName, span.role, input.aliases)
+          ? await this.peopleResolver.resolveMention(slotId, span.rawName, span.role, input.aliases, span.preferredName)
           : await this.peopleResolver.resolveSlot(slotId, span.rawName, span.role, input.aliases);
         span.end -= span.rawName.length - slot.rawName.length;
         return { ...slot, sourceSpan: sourceSpan() };

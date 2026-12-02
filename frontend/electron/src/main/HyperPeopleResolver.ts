@@ -29,6 +29,7 @@ export interface HyperRankedPerson {
 const EMAIL_RE = /^[^\s@<>()[\]\\]+@[^\s@<>()[\]\\]+\.[^\s@<>()[\]\\]+$/u;
 const EXPLICIT_PREFIX_RE = /^(?:(?:את|אל|עם|עבור|בשביל|ל|מ|ב)\s+|[למבהושכ][-–—])/u;
 const HEBREW_CHAR = /[\u0590-\u05FF]/;
+const MISS_TTL_MS = 5 * 60_000;
 export const HYPER_PERSON_NAME_WORD_LIMIT = 3;
 export const HYPER_PERSON_SEARCH_BUDGET_MS = 4000;
 
@@ -320,23 +321,30 @@ interface HyperPeopleSearchResult {
 }
 
 export class HyperPeopleResolver {
-  private readonly cache = new Map<string, HyperRankedPerson[]>();
+  private cache = new Map<string, { ranked: HyperRankedPerson[]; expiresAt: number }>();
 
   constructor(
     private readonly bridge: HyperPeopleBridge,
     private readonly budgetMs = HYPER_PERSON_SEARCH_BUDGET_MS,
   ) {}
 
+  clearCache() {
+    this.cache = new Map();
+  }
+
   async search(rawQuery: string, limit = 10, deadline = performance.now() + this.budgetMs): Promise<HyperPeopleSearchResult> {
     const variants = hyperPersonQueryVariants(rawQuery);
     if (!variants.length) return { ranked: [] };
     const primary = variants[0]!;
     const key = primary.toLowerCase();
-    const cached = this.cache.get(key);
+    const cache = this.cache;
+    const cached = cache.get(key);
     if (cached) {
-      this.cache.delete(key);
-      this.cache.set(key, cached);
-      return { ranked: cached.slice(0, limit) };
+      cache.delete(key);
+      if (cached.expiresAt > Date.now()) {
+        cache.set(key, cached);
+        return { ranked: cached.ranked.slice(0, limit) };
+      }
     }
 
     const { transliterations, queries, fallbackQueries, surnamePrefixes } = preparePersonSearch(variants);
@@ -347,8 +355,12 @@ export class HyperPeopleResolver {
         const smtp = person.email.trim().toLowerCase();
         if (!smtp) continue;
         const previous = byEmail.get(smtp);
-        if (!previous || (previous.source === 'outlook' && person.source === 'ad') ||
-            (previous.source === person.source && !previous.title && person.title)) {
+        const exactPreference = previous && previous.name !== person.name
+          ? Number(scorePersonAgainstQuery(primary, person).exact) - Number(scorePersonAgainstQuery(primary, previous).exact)
+          : 0;
+        if (!previous || exactPreference > 0 || (exactPreference === 0 &&
+            ((previous.source === 'outlook' && person.source === 'ad') ||
+              (previous.source === person.source && !previous.title && person.title)))) {
           byEmail.set(smtp, person);
         }
       }
@@ -389,14 +401,15 @@ export class HyperPeopleResolver {
         transliterated: transliterated > direct.score,
       };
     }).filter(entry => entry.score >= 0.55).sort((a, b) => {
+      if (a.exact !== b.exact) return a.exact ? -1 : 1;
       if (Math.abs(b.score - a.score) > 0.005) return b.score - a.score;
       if (a.person.source !== b.person.source) return a.person.source === 'ad' ? -1 : 1;
       return a.person.name.localeCompare(b.person.name);
     });
 
     if (!error && !cutShort) {
-      this.cache.set(key, ranked);
-      if (this.cache.size > 200) this.cache.delete(this.cache.keys().next().value!);
+      cache.set(key, { ranked, expiresAt: ranked.length ? Infinity : Date.now() + MISS_TTL_MS });
+      if (cache.size > 200) cache.delete(cache.keys().next().value!);
     }
     return { ranked: ranked.slice(0, limit), ...(error ? { error } : {}), ...(cutShort ? { cutShort } : {}) };
   }
@@ -451,13 +464,17 @@ export class HyperPeopleResolver {
     rawName: string,
     role: HyperAssistantPersonSlot['role'],
     aliases: readonly HyperVoiceNameAlias[] = [],
+    preferredName?: string,
   ): Promise<HyperAssistantPersonSlot> {
     const deadline = performance.now() + this.budgetMs;
     const words = [...rawName.matchAll(/\S+/gu)].slice(0, HYPER_PERSON_NAME_WORD_LIMIT);
+    const names = words.reverse().map(word => rawName.slice(0, word.index + word[0].length));
+    if (preferredName) names.unshift(preferredName);
     let unresolved: HyperAssistantPersonSlot | undefined;
-    for (const word of words.reverse()) {
-      const slot = await this.resolveSlot(id, rawName.slice(0, word.index + word[0].length), role, aliases, deadline);
+    for (const name of names) {
+      const slot = await this.resolveSlot(id, name, role, aliases, deadline);
       if (slot.status !== 'unresolved') return slot;
+      if (name === preferredName) continue;
       unresolved ??= slot;
       if (slot.cutShort) return { ...unresolved, cutShort: true };
     }

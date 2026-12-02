@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { HyperAssistantPerson } from '@shared/HyperAssistant';
 import { hyperBotsWithDirectRooms, type HyperBotsSettings } from '@shared/HyperBots';
+import { DEFAULT_HYPER_VOICE_REPLACEMENTS } from '@shared/HyperVoiceReplacements';
 import { HyperPeopleResolver } from './HyperPeopleResolver';
 import { HyperVoiceCommandParser } from './HyperVoiceCommandParser';
 
@@ -236,6 +237,45 @@ describe('HyperVoiceCommandParser', () => {
       'israel.israeli@corp.example',
       'dana.he@corp.example',
     ]);
+  });
+
+  it('routes replacement mentions to the directory even when they start with a bot name', async () => {
+    const abbyJones = { ...AARON, name: 'Abby Jones', email: 'abby.jones@corp.example' };
+    const parser = makeParser({ directory: [abbyJones] });
+    const input = {
+      settings: SETTINGS,
+      signedIn: true,
+      voiceReplacements: DEFAULT_HYPER_VOICE_REPLACEMENTS,
+    };
+    const plan = await parser.parse({ ...input, text: 'look for Abby Jones' });
+    expect(plan.resolvedBot?.confidence).toBe('default');
+    expect(plan.people).toMatchObject([{ selected: abbyJones, sourceSpan: { text: '@Abby Jones' } }]);
+
+    const group = await parser.parse({ ...input, text: '@abby and @משה look for Abby Jones' });
+    expect(group.groupBotIds).toEqual(['abby', 'bot']);
+    expect(group.people).toMatchObject([{ selected: abbyJones, sourceSpan: { text: '@Abby Jones' } }]);
+
+    const people = await parser.parse({ ...input, text: 'open a chat with find person Abby and משה',
+      voiceReplacements: [{ phrase: 'find person', kind: 'mention' }] });
+    expect(people.groupBotIds).toBeUndefined();
+    expect(people.people[0]).toMatchObject({ selected: abbyJones });
+  });
+
+  it('tries both name orders when a Hebrew name includes a stop word', async () => {
+    const shani = { ...DANA_HE, name: 'שני כהן', email: 'shani@corp.example' };
+    const parser = makeParser({ directory: [DANA_HE, shani] });
+    const input = {
+      settings: SETTINGS,
+      signedIn: true,
+      voiceReplacements: DEFAULT_HYPER_VOICE_REPLACEMENTS,
+    };
+    for (const name of ['כהן שני', 'שני כהן']) {
+      const plan = await parser.parse({ ...input, text: `חפש את ${name}` });
+      expect(plan.people).toMatchObject([{ selected: shani, sourceSpan: { text: `@${name}` } }]);
+    }
+    const plan = await parser.parse({ ...input, text: 'חפש את כהן מחר' });
+    expect(plan.people[0]).toMatchObject({ query: 'כהן', sourceSpan: { text: '@כהן' } });
+    expect(plan.cleanedCommand).toBe('חפש @כהן מחר');
   });
 
   it('limits a plain mention to the longest resolved name and preserves the rest of the command', async () => {

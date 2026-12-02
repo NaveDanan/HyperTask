@@ -73,6 +73,37 @@ it.skipIf(process.platform !== 'win32')('keeps exact Outlook address-list matche
   }
 }, 10000);
 
+it.skipIf(process.platform !== 'win32')('keeps exact Outlook matches alongside AD directory hits in a batch', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'HyperTask-Outlook-batch-'));
+  try {
+    const script = join(folder, 'fixture.ps1');
+    const mocks = String.raw`
+function Hyper-DirectoryPeople {
+  return @{ name = 'Daphne Cohen'; email = 'daphne@example.com'; source = 'ad' }
+}
+function Hyper-OutlookPeople {
+  return @(
+    @{ name = 'Daphne Cohen'; email = 'DAPHNE@example.com'; source = 'outlook' }
+    @{ name = 'Dana Cohen'; email = 'dana@example.com'; source = 'outlook' }
+  )
+}
+`;
+    writeFileSync(script, '\uFEFF' + HyperOutlookScript.replace('\nwhile ($null -ne ($line', '\n' + mocks + '\nwhile ($null -ne ($line'), 'utf8');
+    const input = JSON.stringify({ id: 'batch', op: 'people.searchBatch', args: {
+      queries: ['Dana Cohen', 'Cohen Dana'], fallbackQueries: ['Cohen', 'Dana'], surnamePrefixes: [], budgetMs: 4000,
+    } }) + '\n';
+    const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script], {
+      encoding: 'utf8', input, timeout: 8000, windowsHide: true,
+    });
+    expect(result.status, result.stderr).toBe(0);
+    const reply = JSON.parse(result.stdout.trim().split(/\r?\n/).at(-1)!);
+    expect(reply).toMatchObject({ ok: true, value: { cutShort: false, people: [
+      { email: 'dana@example.com', source: 'outlook' },
+      { email: 'daphne@example.com', source: 'ad' },
+    ] } });
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+}, 10000);
+
 it.skipIf(process.platform !== 'win32')('PowerShell cancels a meeting, deletes a personal event, and refuses permanent or stale mail removal', () => {
   const folder = mkdtempSync(join(tmpdir(), 'HyperTask-Outlook-delete-'));
   try {

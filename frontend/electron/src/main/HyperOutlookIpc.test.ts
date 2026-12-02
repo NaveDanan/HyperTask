@@ -3,7 +3,7 @@ import { IpcChannel as C } from '@shared/api';
 const mock = vi.hoisted(() => ({ handlers: new Map<string, Function>() }));
 vi.mock('electron', () => ({ ipcMain: { handle: (name: string, handler: Function) => mock.handlers.set(name, handler) } }));
 import { registerHyperOutlookIpc } from './HyperOutlookIpc';
-const sender = { mainFrame: {} }, bridge = { request: vi.fn(async () => null) }, event = { sender, senderFrame: sender.mainFrame };
+const sender = { mainFrame: {} }, bridge = { request: vi.fn<(op: string, args: unknown) => Promise<unknown>>(async () => null) }, event = { sender, senderFrame: sender.mainFrame };
 beforeEach(() => { vi.clearAllMocks(); mock.handlers.clear(); registerHyperOutlookIpc(bridge as never, () => ({ webContents: sender }) as never); });
 it('refuses other windows and subframes for every Outlook operation', async () => {
   for (const handler of mock.handlers.values()) {
@@ -24,6 +24,17 @@ it('serializes status and bridge errors as IpcResult', async () => {
   bridge.request.mockRejectedValueOnce(new Error('Outlook unavailable') as never);
   expect(await mock.handlers.get(C.OutlookOpen)!(event, { id: 'ABCD|2026-11-16T12:00:00.0000000Z' })).toMatchObject({ ok: false, message: 'Outlook unavailable' });
 });
+it('keeps partial last-name matches in the shared people picker', async () => {
+  const jane = {
+    name: 'Jane Doe', email: 'jane.doe@example.com', source: 'ad',
+    title: '', department: '', phone: '', office: '', company: '',
+  };
+  bridge.request.mockImplementationOnce(async op =>
+    op === 'people.search' ? [jane] : { people: [jane], cutShort: false });
+  expect(await mock.handlers.get(C.OutlookPeopleSearch)!(event, { query: 'Jane D', limit: 10 }))
+    .toEqual({ ok: true, value: [jane] });
+});
+
 it('gives the renderer the calendar view operations only: no mail, invitation or HyperBots-only channel', () => {
   expect([...mock.handlers.keys()].sort()).toEqual([C.OutlookPeopleSearch, C.OutlookPeopleLookup, C.OutlookStatus, C.OutlookList, C.OutlookCreate, C.OutlookUpdate, C.OutlookDelete, C.OutlookRespond, C.OutlookOpen].sort());
 });

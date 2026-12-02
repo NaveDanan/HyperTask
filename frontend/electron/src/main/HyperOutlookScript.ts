@@ -752,25 +752,29 @@ function Hyper-PeopleBatch($a, [string]$id) {
     try {
       $ad = @(Hyper-DirectoryPeople ('(|' + ($direct -join '') + ')') $limit ([Math]::Min(1500, $budgetMs)))
     } catch { $adFailed = $true; $ad = @() }
-    if ($ad.Count -gt 0) { return @{ people = $ad; cutShort = ($watch.ElapsedMilliseconds -ge $budgetMs) } }
-
     $fallback = @()
-    if (!$adFailed -and $a.fallbackQueries.Count -gt 0 -and $watch.ElapsedMilliseconds -lt $budgetMs) {
+    if (!$adFailed -and $ad.Count -eq 0 -and $a.fallbackQueries.Count -gt 0 -and $watch.ElapsedMilliseconds -lt $budgetMs) {
       try {
         $tokens = @(Hyper-LdapAnr @($a.fallbackQueries))
-        $fallback = @(Hyper-DirectoryPeople ('(|' + ($tokens -join '') + ')') $limit ([Math]::Min(1500, $budgetMs)))
+        $fallback = @(Hyper-DirectoryPeople ('(|' + ($tokens -join '') + ')') $limit ([Math]::Min(1500, $budgetMs - $watch.ElapsedMilliseconds)))
       } catch {}
     }
     $outlook = @()
     if ($watch.ElapsedMilliseconds -lt $budgetMs) {
       try {
-        $outlook = @(Hyper-OutlookPeople (@($a.queries) + @($a.fallbackQueries)) $limit $false $watch $budgetMs)
+        $outlookQueries = @($a.queries)
+        if ($ad.Count -eq 0) { $outlookQueries += @($a.fallbackQueries) }
+        $outlook = @(Hyper-OutlookPeople $outlookQueries $limit $false $watch $budgetMs)
       } catch {
         if ($adFailed) { throw 'Employee directory is unavailable. Connect to the company network or VPN and try again.' }
       }
     }
-    # Progress includes both pools. Keep the final reply bounded even if both sources found many people.
-    $people = @(@($outlook) + @($fallback) | Select-Object -First $limit)
+    # Keep exact names in the bounded final reply even when both sources return many partials.
+    $names = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($query in $a.queries) { [void]$names.Add($query) }
+    $exact, $partial = ($ad + $outlook + $fallback).Where({ $names.Contains([string]$_.name) }, 'Split')
+    $seen = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $people = @((@($exact) + @($partial)) | Where-Object { $seen.Add([string]$_.email) } | Select-Object -First $limit)
     return @{ people = $people; cutShort = ($watch.ElapsedMilliseconds -ge $budgetMs) }
   } finally { $script:HyperPeopleProgressId = '' }
 }

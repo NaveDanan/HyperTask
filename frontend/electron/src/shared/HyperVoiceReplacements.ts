@@ -26,6 +26,7 @@ const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'
 export function hyperApplyVoiceReplacements(
   transcript: string,
   rules: HyperVoiceReplacementRules,
+  mentionMarker = '@',
 ): string {
   const matchers = rules.map((rule) => ({
     phrase: rule.phrase.trim().replace(/\s+/gu, ' '),
@@ -39,7 +40,7 @@ export function hyperApplyVoiceReplacements(
     const words = phrase.split(' ').map(escapeRegex).join('\\s+');
     // Join a trailing @ to the following name, including when the speech engine emitted an @ already.
     const joinMention = replacement.endsWith('@')
-      ? '(?:[^\\S\\r\\n]*(?:@[^\\S\\r\\n]*)?(?=[\\p{L}\\p{M}\\p{N}]|\\[))?'
+      ? '(?:[^\\S\\r\\n]*@)?(?:[^\\S\\r\\n]*(?=[\\p{L}\\p{M}\\p{N}]|\\[))?'
       : '';
     // Test without consuming text so a shorter rule can still match after an overlapping longer match.
     const before = '(?<!' + wordChar + ')(?<!' + wordChar + wordJoiner + ')';
@@ -57,7 +58,7 @@ export function hyperApplyVoiceReplacements(
   const output: string[] = [];
   let previousEnd = 0;
   for (const { start, end, replacement } of matches.sort((a, b) => a.start - b.start)) {
-    output.push(transcript.slice(previousEnd, start), replacement);
+    output.push(transcript.slice(previousEnd, start), replacement.replaceAll('@', mentionMarker));
     previousEnd = end;
   }
   output.push(transcript.slice(previousEnd));

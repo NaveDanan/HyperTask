@@ -14,8 +14,9 @@ import {
 import { hyperBotCreateGroup, hyperBotFindGroup, HYPER_BOTS_TOOLS, type HyperBotConfig, type HyperBotsToolName } from '@shared/HyperBots';
 import { extractExplicitBotMentions, hyperBotDisplayHandle } from '@shared/HyperBotResolver';
 import { hyperApplyConfirmedPeople } from '@shared/HyperAssistantPeople';
-import { HyperVoiceReplacementRules, hyperApplyVoiceReplacements } from '@shared/HyperVoiceReplacements';
+import { HyperVoiceReplacementRules } from '@shared/HyperVoiceReplacements';
 import type { HyperBotsHub } from './HyperBotsHub';
+import type { HyperOutlookBridge } from './HyperOutlookBridge';
 import type { HyperBotsRuntime } from './HyperBotsRuntime';
 import { HyperPeopleResolver, type HyperPeopleBridge } from './HyperPeopleResolver';
 import type { HyperTrustedWindowRegistry } from './HyperTrustedWindows';
@@ -30,7 +31,7 @@ import { SettingsError } from './settings-error';
 export interface HyperAssistantIpcDeps {
   trustedWindows: HyperTrustedWindowRegistry;
   botsHub: Pick<HyperBotsHub, 'current'> | null | undefined;
-  outlookBridge: HyperPeopleBridge;
+  outlookBridge: HyperPeopleBridge & Partial<Pick<HyperOutlookBridge, 'onAvailability'>>;
   voiceSettings: Pick<HyperVoiceMain, 'listNameAliases' | 'changeNameAlias'>;
   /** Optional fast LLM refinement callback for complex voice commands. */
   refineWithLlm?: (prompt: string, signal: AbortSignal) => Promise<string | null>;
@@ -132,6 +133,11 @@ function getOrCreateAssistantGroup(runtime: HyperBotsRuntime, botIds: readonly s
  */
 export function registerHyperAssistantIpc(deps: HyperAssistantIpcDeps): () => void {
   const peopleResolver = new HyperPeopleResolver(deps.outlookBridge);
+  let outlookConnected = false;
+  const offOutlookAvailability = deps.outlookBridge.onAvailability?.(connected => {
+    if (connected && !outlookConnected) peopleResolver.clearCache();
+    outlookConnected = connected;
+  });
   const voiceAliasContexts = new WeakMap<IpcMainInvokeEvent['sender'], {
     token: string;
     account: string;
@@ -185,16 +191,15 @@ export function registerHyperAssistantIpc(deps: HyperAssistantIpcDeps): () => vo
       throw new SettingsError('format', parsed.error.issues[0]?.message ?? 'Invalid parse command request.');
     }
     const { text, voiceReplacements } = parsed.data;
-    const command = voiceReplacements ? hyperApplyVoiceReplacements(text, voiceReplacements) : text;
-    if (command.length > 20000) throw new SettingsError('format', 'The voice command is too long after replacements.');
     const token = randomUUID();
     voiceAliasContexts.set(event.sender, { token, account: '', slots: new Map() });
     const active = await tryCurrent();
     const settings = active ? active.runtime.settings() : null;
     const account = active?.user.key;
-    const aliases = account ? await deps.voiceSettings.listNameAliases(account).catch(() => []) : [];
+    const aliases = account && voiceReplacements ? await deps.voiceSettings.listNameAliases(account).catch(() => []) : [];
     const plan = await parser.parse({
-      text: command,
+      text,
+      voiceReplacements,
       settings,
       activeRoomId: parsed.data.activeRoomId ?? null,
       signedIn: active !== null,
@@ -343,6 +348,7 @@ export function registerHyperAssistantIpc(deps: HyperAssistantIpcDeps): () => vo
   });
 
   return () => {
+    offOutlookAvailability?.();
     for (const channel of CHANNELS) ipcMain.removeHandler(channel);
   };
 }

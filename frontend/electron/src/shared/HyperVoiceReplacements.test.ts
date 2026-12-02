@@ -16,6 +16,12 @@ describe('voice replacements', () => {
     expect(apply('Look for @ Jane Doe')).toBe('look @Jane Doe');
   });
 
+  it('keeps an existing mention marker when there is no name to join', () => {
+    const apply = (text: string) => hyperApplyVoiceReplacements(text, DEFAULT_HYPER_VOICE_REPLACEMENTS);
+    expect(apply(apply('פגישה עם'))).toBe('פגישה עם @');
+    expect(apply('פגישה עם @.')).toBe('פגישה עם @.');
+  });
+
   it('uses Unicode boundaries for letters, digits, underscores, and Hebrew marks', () => {
     const input = 'outlook for Jane; look for2; look forest; look for_name; נחפש את נווה; חפש אתם; חפש את\u05B0';
     expect(hyperApplyVoiceReplacements(input, DEFAULT_HYPER_VOICE_REPLACEMENTS)).toBe(input);
