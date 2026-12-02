@@ -5,12 +5,16 @@ import { migrateHyperCloud, openHyperCloudPool } from './HyperCloudDatabase.js';
 import { asHyperCloudFault, hyperCloudHttp, HyperCloudRateLimit } from './HyperCloudHttp.js';
 import { HyperCloudListener } from './HyperCloudListener.js';
 import { HyperCloudRooms } from './HyperCloudRooms.js';
+import { HyperCloudReminders } from './HyperCloudReminders.js';
+import { openHyperCloudSmtp, readHyperCloudSmtp } from './HyperCloudSmtp.js';
 import { HyperCloudSchedules } from './HyperCloudSchedules.js';
 import { HyperCloudSockets } from './HyperCloudSockets.js';
 import { HyperCloudWorkers } from './HyperCloudWorkers.js';
 
 async function main() {
   const config = readHyperCloudConfig(process.env);
+  const smtp = readHyperCloudSmtp(process.env);
+  const sendReminder = smtp ? openHyperCloudSmtp(smtp) : undefined;
   const pool = openHyperCloudPool(config);
   try {
     await migrateHyperCloud(pool);
@@ -23,7 +27,8 @@ async function main() {
   const rooms = new HyperCloudRooms(pool, config.HYPERCLOUD_OFFLINE_EXPIRY_MS);
   const schedules = new HyperCloudSchedules(pool, config);
   const workers = new HyperCloudWorkers(pool, config);
-  const services = { pool, jwtSecret: config.JWT_SECRET, membership, rate, rooms, schedules, workers };
+  const reminders = new HyperCloudReminders(pool, sendReminder);
+  const services = { pool, jwtSecret: config.JWT_SECRET, membership, rate, rooms, schedules, workers, reminders };
   const server = createServer({ headersTimeout: 10_000, requestTimeout: 15_000, connectionsCheckingInterval: 1000 }, hyperCloudHttp(services));
   server.maxConnections = 1024;
   const sockets = new HyperCloudSockets(server, services);
@@ -34,8 +39,12 @@ async function main() {
   const keepAlive = setInterval(() => sockets.keepAlive(), 1000);
 
   let maintenance: Promise<void> | undefined;
+  let reminderMaintenance: Promise<void> | undefined;
   let nextCleanup = Date.now() + 60_000;
   const timer = setInterval(() => {
+    if (sendReminder) reminderMaintenance ??= reminders.poll()
+      .catch(error => { asHyperCloudFault(error, 'reminder_scheduler_error'); })
+      .finally(() => { reminderMaintenance = undefined; });
     maintenance ??= (async () => {
       await schedules.poll();
       await workers.expire();
@@ -57,6 +66,7 @@ async function main() {
   async function stop() {
     if (stopping) return;
     stopping = true;
+    reminders.stop();
     clearInterval(timer);
     clearInterval(catchUp);
     clearInterval(keepAlive);
@@ -64,7 +74,7 @@ async function main() {
     const drained = new Promise<void>(resolve => server.close(() => resolve()));
     await sockets.close();
     await drained;
-    await maintenance;
+    await Promise.all([maintenance, reminderMaintenance]);
     await pool.end();
   }
   process.once('SIGINT', () => void stop());

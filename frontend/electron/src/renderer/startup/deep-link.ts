@@ -5,6 +5,7 @@ import type { GotrueTokenResponsePB } from '@shared/protobuf/hyper-user/auth_pb'
 import { AuthTypePB } from '@shared/protobuf/hyper-user/workspace_pb';
 import { UserEventOauthSignIn } from '@/backend/events';
 import { showToast } from '@/ui/toast';
+import { parseHyperReminderLink, type HyperReminderDestination } from '@shared/HyperReminders';
 
 export type DeepLinkState = 'none' | 'loading' | 'finish' | 'error';
 
@@ -12,7 +13,8 @@ export const useDeepLinkStore = create<{
   state: DeepLinkState;
   /** InvitationDeepLinkHandler result (openWorkspaceNotifier). */
   invitation: { workspaceId: string; email: string } | null;
-}>(() => ({ state: 'none', invitation: null }));
+  reminder: HyperReminderDestination | null;
+}>(() => ({ state: 'none', invitation: null, reminder: null }));
 
 /** Builds `hypertask-flutter://login-callback#…` in the order Dart's passGotrueTokenResponse uses. */
 export function loginCallbackUrl(token: GotrueTokenResponsePB): string | null {
@@ -47,6 +49,12 @@ export async function handleDeepLink(url: string): Promise<void> {
     uri = new URL(url);
   } catch {
     showToast({ message: 'Unexpected empty DeepLink', type: 'error' });
+    return;
+  }
+
+  if (uri.host === 'reminder') {
+    const reminder = parseHyperReminderLink(uri);
+    if (reminder) useDeepLinkStore.setState({ reminder });
     return;
   }
 
@@ -86,10 +94,11 @@ export async function handleDeepLink(url: string): Promise<void> {
 }
 
 /** Listens for links forwarded by the main process and handles the launch link. */
-export function startDeepLinks(): () => void {
-  const stop = window.hypertask.app.onDeepLink((url) => void handleDeepLink(url));
-  void window.hypertask.app.takeLaunchDeepLink().then((url) => {
-    if (url) void handleDeepLink(url);
-  });
+export function startDeepLinks(cloudLinks: boolean): () => void {
+  const dispatch = (url: string | null) => {
+    if (url && (cloudLinks || /^hypertask-flutter:\/\/reminder(?:[/?#]|$)/.test(url))) void handleDeepLink(url);
+  };
+  const stop = window.hypertask.app.onDeepLink(dispatch);
+  void window.hypertask.app.takeLaunchDeepLink().then(dispatch);
   return stop;
 }

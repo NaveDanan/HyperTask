@@ -184,7 +184,7 @@ export function pluginWidgets(plugin: Plugin): PluginWidgets {
             <DocumentRightBar view={view} />
           ),
         contentPadding: 0,
-        buildWidget: (context) => isDatabase ? <HyperDatabasePage key={view.id} view={view} context={context} /> : <ViewPlaceholderPage view={view} context={context} />,
+        buildWidget: (context) => isDatabase ? <HyperDatabasePage key={view.id} view={view} context={context} openRow={plugin.args} /> : <ViewPlaceholderPage view={view} context={context} />,
       };
     }
   }

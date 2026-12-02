@@ -6,6 +6,7 @@ import type { MediaFilePB } from '@shared/protobuf/hyper-database2/media_entitie
 import type { GroupPB } from '@shared/protobuf/hyper-database2/group_pb';
 import type { DatabaseViewSettingPB } from '@shared/protobuf/hyper-database2/setting_entities_pb';
 import type { ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
+import type { PluginArguments } from '@/features/tabs/plugin';
 import type { HyperDatabaseController } from './HyperDatabaseController';
 
 export type HyperLayout = 'grid' | 'board' | 'calendar' | 'gantt';
@@ -60,4 +61,5 @@ export interface HyperDatabaseState {
 /** Stable seam owned by the foundation. View agents own only their view and subfolder. */
 export interface HyperDatabaseViewProps {
   controller: HyperDatabaseController; state: HyperDatabaseState; view: ViewPB;
+  openRow?: PluginArguments;
 }

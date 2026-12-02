@@ -23,5 +23,5 @@
       "@assets/*": ["./resources/assets/*"]
     }
   },
-  "include": ["src/renderer/**/*", "src/shared/**/*", "../../hypercloud/server/src/HyperCloudProtocol.ts"]
+  "include": ["src/renderer/**/*", "src/shared/**/*", "../../hypercloud/server/src/HyperCloudProtocol.ts", "../../hypercloud/server/src/HyperCloudReminderProtocol.ts"]
 }
