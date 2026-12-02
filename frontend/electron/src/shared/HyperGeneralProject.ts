@@ -21,10 +21,10 @@ export function hyperGeneralSpace(view: ViewPB, byId: ReadonlyMap<string, ViewPB
 }
 
 /** A marked legacy widget outside private General is not an aggregate destination. */
-export function hyperPrivateGeneralWidget(views: readonly ViewPB[], kind: 'kanban' | 'calendar', viewId?: string): ViewPB | undefined {
+export function hyperPrivateGeneralWidget(views: readonly ViewPB[], kind: 'kanban' | 'calendar'): ViewPB | undefined {
   const byId = new Map(views.map(view => [view.id, view]));
   return views.find(view => {
-    if ((viewId && view.id !== viewId) || hyperGeneralKind(view) !== kind) return false;
+    if (hyperGeneralKind(view) !== kind) return false;
     const project = byId.get(view.parentViewId);
     if (!project || hyperGeneralKind(project) !== 'project') return false;
     const space = hyperGeneralSpace(project, byId);

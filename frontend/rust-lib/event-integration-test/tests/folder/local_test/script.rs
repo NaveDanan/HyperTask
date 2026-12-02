@@ -302,6 +302,7 @@ pub async fn move_view(
     prev_view_id,
     from_section: None,
     to_section: None,
+    guard_private_move: false,
   };
   let error = EventBuilder::new(sdk.clone())
     .event(MoveNestedView)

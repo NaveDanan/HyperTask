@@ -82,6 +82,7 @@ function createMockKanbanCore(extraViews: ViewPB[] = []) {
       case 'GetUserProfile': return ok(UserProfilePBSchema, { id: 1n });
       case 'GetCurrentWorkspaceSetting': return ok(WorkspaceLatestPBSchema, { workspaceId: 'workspace' });
       case 'GetAllViews': return ok(RepeatedViewPBSchema, { items: views });
+      case 'ReadPrivateViews': return ok(RepeatedViewPBSchema, { items: [space, general, boardView] });
       case 'GetView': {
         const { value } = fromBinary(ViewIdPBSchema, payload);
         const found = views.find(v => v.id === value);

@@ -302,6 +302,7 @@ it('syncs Task Hub tasks to Home Hyper-Kanban and reflects Kanban moves back via
       case 'GetUserProfile': return ok(UserProfilePBSchema, { id: 9n });
       case 'GetCurrentWorkspaceSetting': return ok(WorkspaceLatestPBSchema, { workspaceId: 'workspace' });
       case 'GetAllViews': return ok(RepeatedViewPBSchema, { items: [boardView, general, space] });
+      case 'ReadPrivateViews': return ok(RepeatedViewPBSchema, { items: [boardView, general, space] });
       case 'GetView': return ok(ViewPBSchema, boardView);
       case 'GetDatabase': return ok(DatabasePBSchema, { id: 'home-db', rows: rows.map(r => ({ id: r.id })) });
       case 'GetFields': return ok(RepeatedFieldPBSchema, { items: fields });

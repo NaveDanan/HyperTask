@@ -1,14 +1,18 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
+import { create, fromBinary, toBinary, type DescMessage, type MessageInitShape } from '@bufbuild/protobuf';
 import { describe, expect, it } from 'vitest';
 import { HYPER_BOTS_DEFAULT_SETTINGS, HYPER_BOTS_PROJECT_TOOLS, hyperBotsWithProjectTools } from '@shared/HyperBots';
 import { RepeatedGroupPBSchema } from '@shared/protobuf/hyper-database2/group_pb';
-import { DatabaseViewIdPBSchema } from '@shared/protobuf/hyper-database2/database_entities_pb';
-import { CreateViewPayloadPBSchema, ViewLayoutPB, ViewPBSchema } from '@shared/protobuf/hyper-folder/view_pb';
+import { CellIdPBSchema, CellPBSchema } from '@shared/protobuf/hyper-database2/cell_entities_pb';
+import { DatabasePBSchema, DatabaseViewIdPBSchema } from '@shared/protobuf/hyper-database2/database_entities_pb';
+import { FieldType, RepeatedFieldPBSchema } from '@shared/protobuf/hyper-database2/field_entities_pb';
+import { DatabaseViewSettingPBSchema } from '@shared/protobuf/hyper-database2/setting_entities_pb';
+import { CreateViewPayloadPBSchema, RepeatedViewPBSchema, ViewIdPBSchema, ViewLayoutPB, ViewPBSchema } from '@shared/protobuf/hyper-folder/view_pb';
 import { WorkspaceLatestPBSchema } from '@shared/protobuf/hyper-folder/workspace_pb';
 import { SignUpPayloadPBSchema } from '@shared/protobuf/hyper-user/auth_pb';
+import { UserProfilePBSchema } from '@shared/protobuf/hyper-user/user_profile_pb';
 import { AuthTypePB, RepeatedWorkspaceMemberPBSchema } from '@shared/protobuf/hyper-user/workspace_pb';
 import { hyperBotsReadIdentity } from './HyperBotsHub';
 import { HyperBotsProjectCore } from './HyperBotsProjectCore';
@@ -29,6 +33,33 @@ it('adds project tools once to legacy Scout settings and retains future opt-outs
   expect(migrated.bots[1]).toEqual(legacy.bots[1]);
   migrated.bots[0]!.tools = ['outlook_list_events'];
   expect(hyperBotsWithProjectTools(migrated).bots[0]?.tools).toEqual(['outlook_list_events']);
+});
+
+it('returns a blank-title task by exact row ID in General and in the project board', async () => {
+  const ok = <D extends DescMessage>(schema: D, input: MessageInitShape<D>) => ({ status: Status.Ok, payload: toBinary(schema, create(schema, input)) });
+  const project = create(ViewPBSchema, { id: 'project', parentViewId: 'workspace' });
+  const board = create(ViewPBSchema, { id: 'board', parentViewId: project.id, layout: ViewLayoutPB.Board });
+  const views = [project, board];
+  const request = async (event: string, payload: Uint8Array) => {
+    switch (event) {
+      case 'GetUserProfile': return ok(UserProfilePBSchema, { id: 1n });
+      case 'GetCurrentWorkspaceSetting': return ok(WorkspaceLatestPBSchema, { workspaceId: 'workspace' });
+      case 'GetAllViews': return ok(RepeatedViewPBSchema, { items: views });
+      case 'GetView': return ok(ViewPBSchema, views.find(view => view.id === fromBinary(ViewIdPBSchema, payload).value)!);
+      case 'GetDatabase': return ok(DatabasePBSchema, { id: 'db', rows: [{ id: 'blank' }, { id: 'named' }] });
+      case 'GetFields': return ok(RepeatedFieldPBSchema, { items: [{ id: 'title', isPrimary: true, fieldType: FieldType.RichText }] });
+      case 'GetDatabaseSetting': return ok(DatabaseViewSettingPBSchema, {});
+      case 'GetGroups': return ok(RepeatedGroupPBSchema, {});
+      case 'GetCell': return ok(CellPBSchema, { data: new TextEncoder().encode(fromBinary(CellIdPBSchema, payload).rowId === 'named' ? 'Named task' : '') });
+      default: throw Error(event);
+    }
+  };
+  const tasks = new HyperBotsProjectTasks(request, (await hyperBotsReadIdentity(request))!.key);
+  const signal = new AbortController().signal;
+  for (const destination of [{ view: 'general' as const }, { viewId: board.id }]) {
+    expect(await tasks.search(destination, signal)).toMatchObject({ tasks: [{ rowId: 'named', title: 'Named task' }] });
+    expect(await tasks.search({ ...destination, rowId: 'blank' }, signal)).toMatchObject({ tasks: [{ rowId: 'blank', title: '' }], nextOffset: null });
+  }
 });
 
 const binary = coreBinaryPath(path.resolve(__dirname, '../..'), false);

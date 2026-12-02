@@ -475,7 +475,7 @@ export class HyperTaskHubService {
     const { record } = await this.mirrorAccess(task.sources[0].evidenceId, v);
     const link = this.mirrorLink(record, this.store.current.ledger.decisions[task.id]?.titleOverride);
     if (!link) throw new HyperHubRejection('invalid');
-    const { boardId, destination, audience } = await this.deps.mirror.destination(this.controller.signal);
+    const { boardId, destination, audience } = await this.deps.mirror.destination(this.controller.signal, link.startsWith('hypertask:'));
     await this.recheck(v);
     if (!doc.trusted()) throw new HyperHubRejection('access-denied');
     for (const [id, old] of this.mirrorTokens) if (old.expires <= this.now()) this.mirrorTokens.delete(id);

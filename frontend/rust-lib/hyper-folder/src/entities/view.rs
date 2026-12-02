@@ -589,6 +589,10 @@ pub struct MoveNestedViewPayloadPB {
 
   #[pb(index = 5, one_of)]
   pub to_section: Option<ViewSectionPB>,
+
+  /// Require ownership of a newly private subtree and keep its order if the parent is unchanged.
+  #[pb(index = 6)]
+  pub guard_private_move: bool,
 }
 
 pub struct MoveViewParams {
@@ -617,6 +621,7 @@ pub struct MoveNestedViewParams {
   pub prev_view_id: Option<Uuid>,
   pub from_section: Option<ViewSectionPB>,
   pub to_section: Option<ViewSectionPB>,
+  pub guard_private_move: bool,
 }
 
 impl TryInto<MoveNestedViewParams> for MoveNestedViewPayloadPB {
@@ -643,6 +648,7 @@ impl TryInto<MoveNestedViewParams> for MoveNestedViewPayloadPB {
       prev_view_id,
       from_section: self.from_section,
       to_section: self.to_section,
+      guard_private_move: self.guard_private_move,
     })
   }
 }

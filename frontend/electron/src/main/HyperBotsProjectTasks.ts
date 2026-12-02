@@ -220,8 +220,10 @@ export class HyperBotsProjectTasks {
     const tasks = []; let scanned = 0;
     for (const row of candidates) {
       scanned++;
-      const title = await row.table.title(row.rowId);
-      if (!title.trim() || input.query && !fold(title).includes(fold(input.query))) continue;
+      if (!input.rowId) {
+        const title = await row.table.title(row.rowId);
+        if (!title.trim() || input.query && !fold(title).includes(fold(input.query))) continue;
+      }
       tasks.push({ ...await row.table.summary(row.rowId), viewId: row.view.id, project: row.project ? { id: row.project.id, name: row.project.name } : null, generalOwn: !row.project });
       if (tasks.length >= limit) break;
     }
@@ -242,7 +244,7 @@ export class HyperBotsProjectTasks {
     while (matches.length < limit && scanned < rows.length) {
       const ids = rows.slice(scanned, scanned + Math.min(16, limit - matches.length));
       const titles = await Promise.all(ids.map(id => table.title(id)));
-      for (const [index, title] of titles.entries()) if (title.trim() && fold(title).includes(query)) matches.push({ rowId: ids[index]!, title });
+      for (const [index, title] of titles.entries()) if (input.rowId || title.trim() && fold(title).includes(query)) matches.push({ rowId: ids[index]!, title });
       scanned += ids.length;
     }
     const tasks = await Promise.all(matches.map(async match => ({ ...await table.summary(match.rowId), ...match })));

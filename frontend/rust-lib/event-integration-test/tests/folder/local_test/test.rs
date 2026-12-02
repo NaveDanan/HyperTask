@@ -505,6 +505,7 @@ async fn move_folder_nested_view(
     prev_view_id,
     from_section: None,
     to_section: None,
+    guard_private_move: false,
   };
   EventBuilder::new(sdk)
     .event(hyper_folder::event_map::FolderEvent::MoveNestedView)

@@ -116,6 +116,10 @@ impl TryInto<WorkspaceIdParams> for WorkspaceIdPB {
 pub struct GetWorkspaceViewPB {
   #[pb(index = 1)]
   pub value: String,
+
+  /// ReadPrivateViews can return all private section entries as a flat list.
+  #[pb(index = 2)]
+  pub include_nested: bool,
 }
 
 #[derive(Clone, Debug)]
