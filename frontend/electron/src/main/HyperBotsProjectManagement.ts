@@ -5,7 +5,7 @@ import { hyperTaskViewExtra } from '@shared/HyperTaskView';
 import type { HyperBotsCardRow, HyperBotsDelivery } from '@shared/HyperBots';
 import { DocumentDataPBSchema } from '@shared/protobuf/hyper-document/entities_pb';
 import { UpdateViewIconPayloadPBSchema, ViewIconTypePB } from '@shared/protobuf/hyper-folder/icon_pb';
-import { AFAccessLevelPB, CreateViewPayloadPBSchema, GetSharedUsersPayloadPBSchema, RepeatedSharedUserPBSchema, RepeatedViewPBSchema, SharePageWithUserPayloadPBSchema, ViewIdPBSchema, ViewLayoutPB, ViewPBSchema, ViewSectionPB } from '@shared/protobuf/hyper-folder/view_pb';
+import { AFAccessLevelPB, CreateViewPayloadPBSchema, GetSharedUsersPayloadPBSchema, GetSharedViewSectionResponsePBSchema, RepeatedSharedUserPBSchema, RepeatedViewPBSchema, SharedViewSectionPB, SharePageWithUserPayloadPBSchema, ViewIdPBSchema, ViewLayoutPB, ViewPBSchema, ViewSectionPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { WorkspacePBSchema } from '@shared/protobuf/hyper-folder/workspace_pb';
 import { UserProfilePBSchema } from '@shared/protobuf/hyper-user/user_profile_pb';
 import { AFRolePB, AuthTypePB, QueryWorkspacePBSchema, RepeatedWorkspaceMemberPBSchema, WorkspaceMemberInvitationPBSchema, WorkspaceTypePB } from '@shared/protobuf/hyper-user/workspace_pb';
@@ -118,7 +118,7 @@ export class HyperBotsProjectManagement {
     const members = await core.read('GetWorkspaceMembers', RepeatedWorkspaceMemberPBSchema, QueryWorkspacePBSchema, { workspaceId });
     const shared = await core.read('GetSharedUsers', RepeatedSharedUserPBSchema, GetSharedUsersPayloadPBSchema, { viewId: project.id });
     await core.pin();
-    return { core, workspaceId, workspaceName: workspace.name, project, shared: shared.items, members: members.items, actorEmail: profile.email.toLowerCase() };
+    return { core, workspaceId, workspaceName: workspace.name, project, shared: shared.items, members: members.items, actorEmail: profile.email.toLowerCase(), actorId: profile.id };
   }
   private projectFingerprint(scope: Awaited<ReturnType<HyperBotsProjectManagement['sharedScope']>>) {
     return hash([this.userKey, scope.workspaceId, scope.workspaceName, scope.project.id, scope.project.parentViewId, scope.project.name, scope.project.oneOfIsLocked]);
@@ -129,11 +129,12 @@ export class HyperBotsProjectManagement {
   }
   async listProjectMembers(input: HyperBotsProjectMembers, signal: AbortSignal, approved?: string | null) {
     const scope = await this.sharedScope(input, signal); verify(approved, this.projectFingerprint(scope));
-    return { projectId: scope.project.id, projectName: scope.project.name, workspaceName: scope.workspaceName, sharedUsers: scope.shared.map(({ name, email, accessLevel }) => ({ name, email, accessLevel: Object.entries(levels).find(([, value]) => value === accessLevel)?.[0] ?? 'unknown' })), workspaceMembers: scope.members.map(({ name, email, role }) => ({ name, email, role: AFRolePB[role] })) };
+    return { projectId: scope.project.id, projectName: scope.project.name, workspaceName: scope.workspaceName, sharedUsersNote: 'These page entries come from a cache HyperCloud refreshes in the background. Workspace and inherited permissions are separate.', sharedUsers: scope.shared.map(({ name, email, accessLevel }) => ({ name, email, accessLevel: Object.entries(levels).find(([, value]) => value === accessLevel)?.[0] ?? 'unknown' })), workspaceMembers: scope.members.map(({ name, email, role }) => ({ name, email, role: AFRolePB[role] })) };
   }
   private async shareScope(input: HyperBotsShareProject, signal: AbortSignal, approved?: string | null) {
     const scope = await this.sharedScope(input, signal);
     if (scope.project.oneOfIsLocked.value) throw new HyperBotsToolError('refused', 'The project is locked. Unlock it before changing sharing.');
+    const { section } = await scope.core.read('GetSharedViewSection', GetSharedViewSectionResponsePBSchema, ViewIdPBSchema, { value: scope.project.id });
     const actorRole = scope.members.find(member => member.email.toLowerCase() === scope.actorEmail)?.role;
     const people = input.people.map(person => {
       const email = person.email.toLowerCase();
@@ -150,7 +151,15 @@ export class HyperBotsProjectManagement {
     if (actorRole !== AFRolePB.Owner && people.some(person => person.invite && !person.invitationDelivery)) {
       throw new HyperBotsToolError('refused', 'Only a workspace owner can send workspace invitations. Ask an owner to invite the recipients before sharing this project.');
     }
-    const fingerprint = hash([this.projectFingerprint(scope), input.accessLevel, actorRole, people]);
+    if (input.accessLevel !== 'fullAccess') {
+      if (section === SharedViewSectionPB.PublicSection && people.some(person => person.workspaceRole !== AFRolePB.Guest)) {
+        throw new HyperBotsToolError('refused', 'Workspace Owners and Members inherit Full access to this public project. Choose Full access or use a private project to grant less access.');
+      }
+      if (scope.project.oneOfCreatedBy.value === scope.actorId && people.some(person => person.email === scope.actorEmail)) {
+        throw new HyperBotsToolError('refused', 'The project creator has Full access. Choose Full access when sharing with the creator.');
+      }
+    }
+    const fingerprint = hash([this.projectFingerprint(scope), section, input.accessLevel, actorRole, people]);
     verify(approved, fingerprint);
     return { ...scope, people, fingerprint };
   }
@@ -160,6 +169,7 @@ export class HyperBotsProjectManagement {
       { label: 'Workspace', value: isolate(scope.workspaceName || 'Unnamed workspace') },
       { label: 'Project', value: isolate(scope.project.name) }, { label: 'Access level', value: levelNames[input.accessLevel] },
       ...scope.people.map(person => ({ label: 'Person', value: `${isolate(person.name)} <${person.email}>\n${this.invitationLabel(person)}\n${this.sharingLabel(person)}` })),
+      ...(scope.people.some(person => person.invite && !person.invitationDelivery) ? [{ label: 'Workspace access', value: 'Workspace Members also gain access to public projects in this workspace.' }] : []),
       { label: 'Delivery', value: 'Share and invite runs the actions listed for each person.' },
     ];
     return { destination: isolate(scope.project.name), fingerprint: scope.fingerprint, card };

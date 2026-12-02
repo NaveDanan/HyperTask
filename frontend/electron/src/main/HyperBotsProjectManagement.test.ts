@@ -7,7 +7,7 @@ import { hyperProjectViews } from '@shared/HyperGeneralProject';
 import { DocumentDataPBSchema } from '@shared/protobuf/hyper-document/entities_pb';
 import { ErrorCode } from '@shared/protobuf/hyper-error/code_pb';
 import { HyperErrorSchema } from '@shared/protobuf/hyper-error/errors_pb';
-import { AFAccessLevelPB, CreateViewPayloadPBSchema, RepeatedSharedUserPBSchema, RepeatedViewPBSchema, SharePageWithUserPayloadPBSchema, ViewIdPBSchema, ViewLayoutPB, ViewPBSchema, ViewSectionPB, type SharedUserPB } from '@shared/protobuf/hyper-folder/view_pb';
+import { AFAccessLevelPB, CreateViewPayloadPBSchema, GetSharedViewSectionResponsePBSchema, RepeatedSharedUserPBSchema, RepeatedViewPBSchema, SharedViewSectionPB, SharePageWithUserPayloadPBSchema, ViewIdPBSchema, ViewLayoutPB, ViewPBSchema, ViewSectionPB, type SharedUserPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { UpdateViewIconPayloadPBSchema } from '@shared/protobuf/hyper-folder/icon_pb';
 import { WorkspaceLatestPBSchema, WorkspacePBSchema } from '@shared/protobuf/hyper-folder/workspace_pb';
 import { UserProfilePBSchema } from '@shared/protobuf/hyper-user/user_profile_pb';
@@ -32,6 +32,7 @@ async function fixture(journal = new HyperBotsStore(null), auth = AuthTypePB.Ser
     workspaceId: 'workspace', workspaceName: 'סביבת עבודה', currentSpace: 'space', profile,
     views: [view('space', 'Team space', 'workspace', { is_space: true }), view('space-two', 'Other space', 'workspace', { is_space: true }), view('general', 'כל הפרויקטים', 'space', { hyper_general_project: true }), view('general-child', 'General board', 'general'), view('project', 'פרויקט השקה')],
     shared: [] as SharedUserPB[],
+    section: SharedViewSectionPB.PrivateSection,
     members: [create(WorkspaceMemberPBSchema, { name: 'Owner', email: 'owner@example.com', role: AFRolePB.Owner }), create(WorkspaceMemberPBSchema, { name: 'Verified member', email: 'member@example.com', role: AFRolePB.Member })],
     creates: [] as ReturnType<typeof fromBinary<typeof CreateViewPayloadPBSchema>>[],
     invitations: [] as string[], shares: [] as string[],
@@ -59,6 +60,7 @@ async function fixture(journal = new HyperBotsStore(null), auth = AuthTypePB.Ser
       }
       case 'UpdateViewIcon': fromBinary(UpdateViewIconPayloadPBSchema, payload); return empty();
       case 'GetWorkspaceMembers': return ok(RepeatedWorkspaceMemberPBSchema, { items: state.members });
+      case 'GetSharedViewSection': return ok(GetSharedViewSectionResponsePBSchema, { section: state.section });
       case 'GetSharedUsers': return ok(RepeatedSharedUserPBSchema, { items: state.shared });
       case 'InviteWorkspaceMember': {
         const args = fromBinary(WorkspaceMemberInvitationPBSchema, payload);
@@ -188,6 +190,21 @@ describe('HyperBot project creation and sharing', () => {
     expect(state.shares).toEqual([]);
     const existing = { ...shareInput, people: [{ name: 'Member', email: 'member@example.com' }] };
     expect(await run('hypertask_share_project', existing)).toMatchObject({ results: [{ invitation: 'notNeeded', share: 'sent' }] });
+  });
+  it('does not offer restricted access that a public workspace membership would override', async () => {
+    const { state, run } = await fixture();
+    state.section = SharedViewSectionPB.PublicSection;
+    await expect(run('hypertask_share_project', shareInput)).rejects.toThrow('inherit Full access');
+    expect(state.invitations).toEqual([]);
+    expect(state.shares).toEqual([]);
+    expect(await run('hypertask_share_project', { ...shareInput, accessLevel: 'fullAccess' })).toMatchObject({ completed: true });
+  });
+  it('does not offer the signed-in project creator less than Full access', async () => {
+    const { state, run } = await fixture();
+    state.views.find(view => view.id === 'project')!.oneOfCreatedBy = { case: 'createdBy', value: state.profile.id };
+    const input = { ...shareInput, people: [{ name: 'Owner', email: 'owner@example.com' }] };
+    await expect(run('hypertask_share_project', input)).rejects.toThrow('project creator has Full access');
+    expect(state.shares).toEqual([]);
   });
   it('refuses a project ID from outside the pinned workspace without a sharing lookup', async () => {
     const { run, request } = await fixture();
