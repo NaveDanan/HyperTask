@@ -11,6 +11,8 @@ export type HyperBotsAssistantMessage = Extract<HyperBotsChatMessage, { role: 'a
 
 export const HYPER_BOTS_MAX_BODY = 2 * 1024 * 1024;
 const SETUP = 'Set up the model endpoint in Settings → Connections → AI endpoint.';
+/** Windows still could not decrypt the saved key after a retry. */
+export const HYPER_BOTS_KEY_UNREADABLE = 'HyperTask could not unlock the saved AI endpoint key. Try again in a moment. If it keeps failing, enter the key again in Settings → Connections → AI endpoint and save it.';
 
 export class HyperBotsEngineError extends Error {
   readonly status: number | null;
@@ -236,7 +238,7 @@ export async function hyperBotsReadEndpoint(supportDirectory: string, unprotect:
       try {
         apiKey = await unprotect(protectedKey);
       } catch {
-        throw new HyperBotsEngineError('Could not decrypt the saved model endpoint key. Try again after unlocking your Windows session. If the error persists, re-enter and save the key in Settings → Connections → AI endpoint.');
+        throw new HyperBotsEngineError(HYPER_BOTS_KEY_UNREADABLE);
       }
     }
   }

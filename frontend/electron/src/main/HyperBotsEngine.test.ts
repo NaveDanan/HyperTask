@@ -186,7 +186,7 @@ test('hyperBotsReadEndpoint parses Settings → Connections → AI endpoint and 
     expect(temporarilyUnavailable.mock.calls).toEqual([['BLOB'], ['BLOB']]);
 
     const unavailable = vi.fn(async () => { throw new Error('DPAPI detail'); });
-    await expect(hyperBotsReadEndpoint(dir, unavailable)).rejects.toThrow(/decrypt.*Settings → Connections → AI endpoint/);
+    await expect(hyperBotsReadEndpoint(dir, unavailable)).rejects.toThrow(/unlock the saved AI endpoint key.*Settings → Connections → AI endpoint/);
     expect(unavailable).toHaveBeenCalledTimes(2);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

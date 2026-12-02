@@ -22,8 +22,8 @@ import { registerHyperNodIpc } from './HyperNodIpc';
 import { createHyperNodSession, hyperNodNativeCoreRequest } from './HyperNodSession';
 import { HyperNodTunnel } from './HyperNodTunnel';
 import { HyperBotsStore } from './HyperBotsStore';
-import { HyperBotsOpenAIEngine, hyperBotsReadEndpoint } from './HyperBotsEngine';
-import { HyperBotsRuntime } from './HyperBotsRuntime';
+import { HYPER_BOTS_KEY_UNREADABLE, HyperBotsOpenAIEngine, hyperBotsReadEndpoint } from './HyperBotsEngine';
+import { HyperBotsRuntime, HyperBotsRuntimeError } from './HyperBotsRuntime';
 import { HyperBotsTools, hyperBotsConnections, hyperBotsOutlookTools, hyperBotsReadJira } from './HyperBotsConnectors';
 import { hyperBotsJiraTools } from './HyperBotsJiraTools';
 import { hyperBotsNewsletterTools } from './HyperBotsNewsletterTools';
@@ -312,7 +312,13 @@ function createHyperBots(newsletter: HyperNewsletterConnection) {
   const jira = (user: HyperBotsUser) => hyperBotsReadJira(prefs, jiraCredentials, user.userId);
   const netFetch = ((input, init) => net.fetch(input as string, init)) as typeof fetch;
   const engine = new HyperBotsOpenAIEngine({ endpoint, fetch: netFetch });
-  const defaultModel = async () => { try { return (await endpoint()).defaultModel || null; } catch { return null; } };
+  const defaultModel = async () => {
+    try { return (await endpoint()).defaultModel || null; } catch (error) {
+      // A key Windows cannot unlock is not a missing model, so report it as it is.
+      if (error instanceof Error && error.message === HYPER_BOTS_KEY_UNREADABLE) throw new HyperBotsRuntimeError('invalid', error.message);
+      return null;
+    }
+  };
   hyperBots = new HyperBotsHub({
     directory: path.join(supportDirectory(), 'hyper_bots', 'users'),
     identity: async () => { await startCore(); return hyperBotsReadIdentity((event, payload) => core.request(event, payload)); },
