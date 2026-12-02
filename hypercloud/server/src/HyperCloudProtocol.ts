@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { hyperCloudReminder, hyperCloudReminderList } from './HyperCloudReminderProtocol.js';
 
 export const HyperCloudId = z.uuid().transform(value => value.toLowerCase());
 const postgresText = (value: string) => value.isWellFormed() && !value.includes('\0');
@@ -133,6 +134,7 @@ export const HyperCloudEvent = z.discriminatedUnion('type', [
 ]);
 export const HyperCloudError = z.object({ error: z.string() });
 export const HyperCloudRestResponse = {
+  reminder: hyperCloudReminder, reminders: hyperCloudReminderList,
   listRooms: z.array(HyperCloudRoom),
   members: z.array(z.object({ userId: HyperCloudId, name: z.string(), email: z.string() })),
   createRoom: HyperCloudRoom,

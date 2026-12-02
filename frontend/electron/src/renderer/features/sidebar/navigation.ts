@@ -46,17 +46,16 @@ export async function performOpenViewAction({
   let target = view ?? null;
   if (!target) {
     const result = await ViewBackendService.getView(objectId);
-    if (!result.ok) return;
+    if (!result.ok) return false;
     target = result.value;
   }
   const resolved = target;
   const args: PluginArguments = {};
   if (nodePath != null) args.selection = [nodePath];
-  const openView = () => {
-    if (blockId) args.blockId = blockId;
-    if (rowId) args.rowId = rowId;
-    requestAnimationFrame(() => tabsActions.openView(resolved, { ...args }));
-  };
-  void checkForSpace(resolved, openView);
+  if (blockId) args.blockId = blockId;
+  if (rowId) args.rowId = rowId;
+  const openView = () => requestAnimationFrame(() => tabsActions.openView(resolved, { ...args }));
+  void checkForSpace(resolved, rowId ? () => {} : openView);
   openView();
+  return true;
 }

@@ -8,7 +8,7 @@ vi.mock('electron', async () => {
   const { EventEmitter } = await import('node:events');
   const emptyImg = { isEmpty: () => true, resize: () => emptyImg };
   return {
-    app: { isPackaged: false, commandLine: { appendSwitch: vi.fn() }, getLoginItemSettings: () => ({ wasOpenedAtLogin: false }), setLoginItemSettings: vi.fn(), getPath: () => '/tmp/opencode/unused-native-test', getVersion: () => 'test', requestSingleInstanceLock: () => true, on: vi.fn(), whenReady: () => ({ then: (callback: () => Promise<void>) => { f.readyCallback = callback; } }), quit: f.quit },
+    app: { isPackaged: false, commandLine: { appendSwitch: vi.fn() }, getLoginItemSettings: () => ({ wasOpenedAtLogin: false }), setLoginItemSettings: vi.fn(), setAppUserModelId: vi.fn(), once: vi.fn(), getPath: () => '/tmp/opencode/unused-native-test', getVersion: () => 'test', requestSingleInstanceLock: () => true, on: vi.fn(), whenReady: () => ({ then: (callback: () => Promise<void>) => { f.readyCallback = callback; } }), quit: f.quit },
     BrowserWindow: class extends EventEmitter {
       webContents = Object.assign(new EventEmitter(), { mainFrame: {}, isDestroyed: () => false, send: vi.fn(), setWindowOpenHandler: vi.fn(), setZoomFactor: vi.fn(), getURL: () => 'file:///test/index.html' });
       constructor() { super(); if (!f.window) f.window = this; }
@@ -19,6 +19,7 @@ vi.mock('electron', async () => {
     nativeImage: { createFromPath: () => emptyImg, createEmpty: () => emptyImg },
     globalShortcut: { register: vi.fn(() => true), unregister: vi.fn(), unregisterAll: vi.fn() },
     screen: { getCursorScreenPoint: () => ({ x: 0, y: 0 }), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }) },
+    powerMonitor: { on: vi.fn(), off: vi.fn() },
     systemPreferences: { getMediaAccessStatus: () => 'granted', askForMediaAccess: vi.fn(async () => true) },
     ipcMain: { handle: (name: string, callback: (...args: any[]) => any) => f.handlers.set(name, callback), removeHandler: (name: string) => f.handlers.delete(name), on: vi.fn() },
     session: { defaultSession: { webRequest: { onBeforeRequest: vi.fn() }, setPermissionCheckHandler: vi.fn(), setPermissionRequestHandler: vi.fn() } },

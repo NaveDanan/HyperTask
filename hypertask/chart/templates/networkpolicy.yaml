@@ -79,5 +79,17 @@ spec:
           podSelector:
             matchLabels: {k8s-app: kube-dns}
       ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    {{- with .Values.hypercloud.smtp }}
+    {{- if .enabled }}
+    - ports: [{protocol: TCP, port: {{ .port | default (ternary 465 587 .secure) }}}]
+      {{- if .egressCidrs }}
+      to:
+        {{- range .egressCidrs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+    {{- end }}
 {{- end }}
 {{- end }}

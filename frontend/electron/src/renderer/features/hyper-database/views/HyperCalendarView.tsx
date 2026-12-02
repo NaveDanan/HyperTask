@@ -28,6 +28,7 @@ import { HyperCalendarToolbar } from './calendar/HyperCalendarToolbar';
 import { HyperCalendarNoDatePopover } from './calendar/HyperCalendarNoDatePopover';
 import { HyperCalendarOutlookControl, HyperCalendarSettingsControl } from './calendar/HyperCalendarToolbarControls';
 import { HyperCalendarEventDialog } from './calendar/HyperCalendarEventDialog';
+import { useHyperReminderRow } from '@/features/hyper-reminders/useHyperReminderRow';
 import { hyperCalendarDate, hyperCalendarDraft, hyperCalendarError, type HyperCalendarDraft, type HyperCalendarEventData } from './calendar/HyperCalendarData';
 import { useHyperCalendarEvents } from './calendar/useHyperCalendarEvents';
 
@@ -160,6 +161,10 @@ function HyperCalendarViewContent(props: HyperCalendarViewProps) {
         optionId: color?.kind === 'singleSelect' ? color.selected[0]?.id ?? '' : '', readOnly: Boolean(!date || date.error || (calendar.primaryField && (!cells?.[calendar.primaryField.id] || cells[calendar.primaryField.id].error)) || (calendar.colorField && (!color || color.error))) });
     } catch (error) { showToast({ type: 'error', message: hyperCalendarError(error) }); }
   };
+  useHyperReminderRow(props.openRow, state.status === 'ready' && Boolean(calendar.dateField), state.rowIds, rowId => {
+    setOutlookItem(null);
+    void openRow(rowId);
+  });
   const retry = async () => {
     try { await controller.refresh(); calendar.refetch(); }
     catch (error) { showToast({ type: 'error', message: hyperCalendarError(error) }); }

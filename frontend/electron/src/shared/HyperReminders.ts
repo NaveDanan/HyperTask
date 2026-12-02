@@ -1,0 +1,65 @@
+import { z } from 'zod';
+import {
+  hyperReminderInput, hyperReminderTarget, type HyperReminderTarget,
+} from '../../../../hypercloud/server/src/HyperCloudReminderProtocol';
+
+export { hyperReminderInput, hyperReminderLink, type HyperReminderInput, type HyperReminderTarget } from '../../../../hypercloud/server/src/HyperCloudReminderProtocol';
+
+export const hyperReminderWorkspace = z.uuid();
+export const hyperReminderState = z.enum(['pending', 'fired', 'dismissed', 'snoozed']);
+export const hyperReminderEmail = z.enum(['available', 'sign_in', 'unavailable', 'offline', 'checking']);
+export const hyperReminderRecord = z.strictObject({
+  id: z.uuid(), workspaceId: hyperReminderWorkspace, input: hyperReminderInput, revision: z.number().int().positive(),
+  createdAt: z.iso.datetime({ precision: 3 }), updatedAt: z.iso.datetime({ precision: 3 }),
+  state: hyperReminderState, missed: z.boolean(),
+  emailedAt: z.iso.datetime({ precision: 3 }).nullable(), emailUncertain: z.boolean(),
+});
+export type HyperReminder = z.infer<typeof hyperReminderRecord> & { emailSyncPending: boolean };
+export type HyperReminderEmail = z.infer<typeof hyperReminderEmail>;
+
+export const hyperReminderCommand = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('save'), id: z.uuid().optional(), input: hyperReminderInput }),
+  z.strictObject({ type: z.enum(['delete', 'snooze', 'dismiss']), id: z.uuid() }),
+]);
+export type HyperReminderCommand = z.infer<typeof hyperReminderCommand>;
+export interface HyperReminderDestination {
+  workspaceId: string;
+  target: HyperReminderTarget | null;
+}
+
+export function parseHyperReminderLink(url: URL): HyperReminderDestination | null {
+  if (url.protocol !== 'hypertask-flutter:' || url.host !== 'reminder' || url.username || url.password ||
+    url.hash || (url.pathname !== '' && url.pathname !== '/')) return null;
+  const workspaceId = hyperReminderWorkspace.safeParse(url.searchParams.get('workspace'));
+  const target = hyperReminderTarget.safeParse({ viewId: url.searchParams.get('view'), itemId: url.searchParams.get('item') });
+  return workspaceId.success && target.success ? { workspaceId: workspaceId.data, target: target.data } : null;
+}
+
+export interface HyperRemindersSnapshot {
+  reminders: HyperReminder[];
+  email: HyperReminderEmail;
+  fired: HyperReminder[];
+  open: HyperReminderDestination | null;
+  receipt: number;
+}
+
+export type HyperRemindersResult<T> = { ok: true; value: T } | { ok: false; code: 'unavailable' | 'invalid' | 'email_unavailable' | 'missing' };
+export interface HyperRemindersApi {
+  snapshot(workspaceId: string, locale: string): Promise<HyperRemindersResult<HyperRemindersSnapshot>>;
+  act(workspaceId: string, command: HyperReminderCommand): Promise<HyperRemindersResult<null>>;
+  acknowledge(receipt: number): void;
+  onChanged(listener: () => void): () => void;
+}
+
+export const HyperRemindersChannel = {
+  Snapshot: 'hyper-reminders:snapshot',
+  Act: 'hyper-reminders:act',
+  Changed: 'hyper-reminders:changed',
+  Acknowledge: 'hyper-reminders:acknowledge',
+} as const;
+
+export const hyperReminderSnoozeMs = 15 * 60_000;
+
+export function hyperReminderIsUpcoming(reminder: Pick<HyperReminder, 'state'>) {
+  return reminder.state === 'pending' || reminder.state === 'snoozed';
+}

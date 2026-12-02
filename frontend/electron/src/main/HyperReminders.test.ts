@@ -1,0 +1,139 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { hyperReminderSnoozeMs, type HyperReminderInput } from '@shared/HyperReminders';
+import { HyperReminders } from './HyperReminders';
+import type { HyperCloudReminder, HyperCloudReminderChange } from '../../../../hypercloud/server/src/HyperCloudReminderProtocol';
+
+const workspace = '28c261bb-78f1-4156-9aa4-96b8e4d12050';
+const otherWorkspace = '44c261bb-78f1-4156-9aa4-96b8e4d12050';
+const start = Date.parse('2026-03-01T10:00:00Z');
+const dueAt = new Date(start + 60_000).toISOString();
+const input: HyperReminderInput = { kind: 'task', title: 'Review progress', target: { viewId: 'view', itemId: 'row' },
+  dueAt, timeZone: 'Asia/Jerusalem', email: false };
+
+describe('desktop reminders', () => {
+  let directory: string;
+  let services: HyperReminders[];
+  const notify = vi.fn();
+  const focus = vi.fn();
+
+  beforeEach(() => {
+    directory = mkdtempSync(join(tmpdir(), 'hypertask-reminders-test-'));
+    services = [];
+    vi.useFakeTimers();
+    vi.setSystemTime(start);
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    for (const service of services) service.invalidate();
+    vi.useRealTimers();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  function open(account = 'account') {
+    const service = new HyperReminders({ directory, notify, focus, changed: vi.fn() });
+    service.activate(account, '1');
+    services.push(service);
+    return service;
+  }
+
+  function snapshot(service: HyperReminders, workspaceId = workspace) {
+    const result = service.snapshot(workspaceId);
+    if (!result.ok) throw new Error(result.code);
+    return result.value;
+  }
+
+  it('fires at the due time, routes the native click and acknowledges delivery once', () => {
+    const service = open();
+    expect(service.act(workspace, { type: 'save', input }).ok).toBe(true);
+    vi.advanceTimersByTime(59_999);
+    expect(notify).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(notify).toHaveBeenCalledOnce();
+    const first = snapshot(service);
+    expect(first.fired).toEqual([expect.objectContaining({ state: 'fired', missed: false })]);
+    expect(snapshot(service).fired).toEqual(first.fired);
+    notify.mock.calls[0][2]();
+    service.acknowledge(first.receipt);
+    expect(focus).toHaveBeenCalledOnce();
+    const clicked = snapshot(service);
+    expect(clicked.open).toEqual({ workspaceId: workspace, target: input.target });
+    expect(clicked.fired).toEqual([]);
+    service.acknowledge(clicked.receipt);
+    expect(snapshot(service).open).toBeNull();
+    service.fireDue();
+    expect(notify).toHaveBeenCalledOnce();
+  });
+
+  it('fires overdue reminders once as missed after a restart', () => {
+    const original = open();
+    original.act(workspace, { type: 'save', input });
+    original.invalidate();
+    vi.setSystemTime(start + 61_000);
+    const restarted = open();
+    expect(snapshot(restarted).fired[0]).toMatchObject({ missed: true, state: 'fired' });
+    restarted.invalidate();
+    expect(snapshot(open()).fired).toEqual([]);
+    expect(notify).toHaveBeenCalledOnce();
+  });
+
+  it('persists snoozing and dismisses without rescheduling', () => {
+    const original = open();
+    original.act(workspace, { type: 'save', input });
+    vi.advanceTimersByTime(60_000);
+    const { id } = snapshot(original).reminders[0];
+    expect(original.act(workspace, { type: 'snooze', id }).ok).toBe(true);
+    expect(snapshot(original).fired).toEqual([]);
+    original.invalidate();
+    const restarted = open();
+    expect(snapshot(restarted).reminders[0]).toMatchObject({ state: 'snoozed', missed: false });
+    vi.advanceTimersByTime(hyperReminderSnoozeMs - 1);
+    expect(notify).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect(restarted.act(workspace, { type: 'dismiss', id }).ok).toBe(true);
+    expect(snapshot(restarted).reminders).toEqual([]);
+  });
+
+  it('syncs email scheduling independently of the desktop firing state', async () => {
+    let remote: HyperCloudReminder | undefined;
+    const write = vi.fn(async (_workspaceId: string, change: HyperCloudReminderChange) => {
+      remote = { ...change, createdAt: new Date(start).toISOString(), updatedAt: new Date().toISOString(),
+        emailedAt: remote?.emailedAt ?? null, emailUncertain: false };
+      return remote;
+    });
+    const service = new HyperReminders({ directory, notify, focus, changed: vi.fn(), cloud: {
+      identity: () => ({ origin: 'https://example.test', userId: '44c261bb-78f1-4156-9aa4-96b8e4d12050', accountId: '1' }),
+      list: async () => ({ emailAvailable: true, reminders: remote ? [remote] : [] }), write,
+    } });
+    service.activate('account', '1');
+    services.push(service);
+    snapshot(service);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(snapshot(service).email).toBe('available');
+    expect(service.act(workspace, { type: 'save', input: { ...input, email: true } }).ok).toBe(true);
+    expect(snapshot(service).reminders[0].emailSyncPending).toBe(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(snapshot(service).fired[0]).toMatchObject({ state: 'fired' });
+    expect(write).toHaveBeenCalledOnce();
+    remote = { ...remote!, emailedAt: dueAt };
+    service.requestSync();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(snapshot(service).reminders[0]).toMatchObject({ state: 'fired', emailedAt: dueAt, emailSyncPending: false });
+    expect(notify).toHaveBeenCalledOnce();
+  });
+
+  it('partitions reminders by account and workspace and validates email availability', () => {
+    const service = open();
+    expect(service.act(workspace, { type: 'save', input: { ...input, email: true } })).toEqual({ ok: false, code: 'email_unavailable' });
+    service.act(workspace, { type: 'save', input });
+    const { id } = snapshot(service).reminders[0];
+    expect(snapshot(service, otherWorkspace).reminders).toEqual([]);
+    expect(service.act(otherWorkspace, { type: 'delete', id })).toEqual({ ok: false, code: 'missing' });
+    service.invalidate();
+    expect(snapshot(open('other')).reminders).toEqual([]);
+  });
+});

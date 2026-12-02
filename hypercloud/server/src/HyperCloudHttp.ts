@@ -7,6 +7,9 @@ import { logHyperCloud } from './HyperCloudConfig.js';
 import { HyperCloudRest as R } from './HyperCloudProtocol.js';
 import type { HyperCloudRooms } from './HyperCloudRooms.js';
 import type { HyperCloudSchedules } from './HyperCloudSchedules.js';
+import type { HyperCloudReminders } from './HyperCloudReminders.js';
+import { hyperCloudReminderChange } from './HyperCloudReminderProtocol.js';
+import { HyperCloudId } from './HyperCloudProtocol.js';
 
 export const maxHyperCloudBody = 73_728;
 export const hyperCloudApi = '/hypercloud/api/v1';
@@ -82,6 +85,7 @@ interface HttpServices {
   rate: HyperCloudRateLimit;
   rooms: HyperCloudRooms;
   schedules: HyperCloudSchedules;
+  reminders: HyperCloudReminders;
 }
 
 export function hyperCloudHttp(services: HttpServices) {
@@ -107,10 +111,29 @@ export function hyperCloudHttp(services: HttpServices) {
       const root = hyperCloudApi + '/workspaces/';
       if (!url.pathname.startsWith(root)) throw HyperCloudMissing();
       const [workspaceId, resource, id, action, itemId, ...rest] = url.pathname.slice(root.length).split('/');
-      if (rest.length || (resource !== 'rooms' && resource !== 'schedules' && resource !== 'members')) throw HyperCloudMissing();
+      if (rest.length || (resource !== 'rooms' && resource !== 'schedules' && resource !== 'members' && resource !== 'reminders')) throw HyperCloudMissing();
       const actor = { ...parseHyperCloudInput(R.workspaceParams, { workspaceId }), userId: identity.userId };
       await services.membership.require(identity, actor.workspaceId, method !== 'GET');
 
+      if (resource === 'reminders') {
+        if (action !== undefined) throw HyperCloudMissing();
+        if (id === undefined && method === 'GET') return respond(res, 200, await services.reminders.list(actor));
+        if (id === undefined && method === 'POST') {
+          return respond(res, 201, await services.reminders.write(actor, await body(req, hyperCloudReminderChange)));
+        }
+        if (id === undefined) throw HyperCloudMissing();
+        const reminderId = parseHyperCloudInput(HyperCloudId, id);
+        if (method === 'PUT' || method === 'PATCH') {
+          const change = await body(req, hyperCloudReminderChange);
+          if (change.id !== reminderId) throw new HyperCloudFault(400, 'invalid_input');
+          return respond(res, 200, await services.reminders.write(actor, change, method === 'PATCH'));
+        }
+        if (method === 'DELETE') {
+          await services.reminders.remove({ ...actor, id: reminderId });
+          return respond(res, 204);
+        }
+        throw HyperCloudMissing();
+      }
       if (resource === 'members') {
         if (id === undefined && method === 'GET') return respond(res, 200, await services.rooms.members(actor.workspaceId, actor.userId));
         throw HyperCloudMissing();

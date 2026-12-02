@@ -5,6 +5,7 @@ import type { HyperOpenBotServiceAction, HyperOpenBotServiceState } from './Hype
 import type { HyperOutlookColorId } from './HyperOutlookColor';
 import type { HyperNodEvent, HyperNodHistoryCursor, HyperNodHistoryPage, HyperNodSendInput, HyperNodSnapshot, HyperNodStatus, HyperNodSubmitted } from './HyperNod';
 import type { HyperCloudApi } from './HyperCloud';
+import type { HyperRemindersApi } from './HyperReminders';
 import type { HyperBotsApi } from './HyperBots';
 import type { HyperDesktopApi } from './HyperDesktop';
 import type { HyperUpdatesApi } from './HyperUpdates';
@@ -181,6 +182,7 @@ export interface HypertaskApi {
   /** HyperBots: bots in rooms. Main owns the runtime, storage, approvals and connectors. */
   hyperBots: HyperBotsApi;
   hyperCloud: HyperCloudApi;
+  reminders: HyperRemindersApi;
   /** Desktop shell controls: OS auto-start, tray, global voice hotkey, and floating overlay lifecycle. */
   desktop: HyperDesktopApi;
   /** In-app update checks, download with SHA-256 verification, and silent Windows installation. */

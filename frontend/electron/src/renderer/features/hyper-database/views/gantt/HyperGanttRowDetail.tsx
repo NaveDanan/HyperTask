@@ -20,6 +20,7 @@ import type { HyperCellMutation, HyperDatabaseState } from '../../HyperDatabaseT
 import { HyperGanttNone, hyperGanttDateCell, type HyperGanttConfig, type HyperGanttTask } from './HyperGanttMapping';
 import { hyperGanttSetChecklistProgress } from './HyperGanttMutations';
 import { HyperGanttAvatars } from './HyperGanttAvatars';
+import { HyperReminderButton } from '@/features/hyper-reminders/HyperReminderButton';
 
 export function HyperGanttRowDetail({ rowId, state, controller, config, task, fraction, close, setDates, remove }: {
   rowId: string; state: HyperDatabaseState; controller: HyperDatabaseController; config: HyperGanttConfig; task: HyperGanttTask;
@@ -191,6 +192,7 @@ export function HyperGanttRowDetail({ rowId, state, controller, config, task, fr
 
       </div>
       <SheetFooter>
+        <HyperReminderButton reminder={{ kind: 'task', title: title || task.title, target: { viewId: controller.viewId, itemId: rowId } }} />
         <Button
           variant="destructive"
           disabled={busy}
