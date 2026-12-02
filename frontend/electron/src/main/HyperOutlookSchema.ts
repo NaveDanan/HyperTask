@@ -30,6 +30,7 @@ export const HyperOutlookArgs = {
   'people.lookup': z.strictObject({ email: z.email().max(320) }),
   'people.searchBatch': z.strictObject({
     queries: z.array(z.string().trim().min(2).max(128)).min(1).max(80),
+    supplementaryQueries: z.array(z.string().trim().min(2).max(128)).max(80).optional(),
     fallbackQueries: z.array(z.string().trim().min(2).max(128)).max(12),
     surnamePrefixes: z.array(z.strictObject({
       surname: z.string().min(3).max(24),

@@ -117,9 +117,11 @@ function tokenSimilarity(qToken: string, tToken: string): { score: number; exact
 
 /** Scores a candidate `HyperAssistantPerson` against a normalized query (or its Hebrew-prefix-stripped variant). */
 export function scorePersonAgainstQuery(rawQuery: string, person: HyperAssistantPerson): { score: number; exact: boolean } {
-  const variants = hyperPersonQueryVariants(rawQuery);
-  if (!variants.length) return { score: 0, exact: false };
+  const { score, exact } = scorePersonAgainstVariants(hyperPersonQueryVariants(rawQuery), person);
+  return { score, exact };
+}
 
+function scorePersonAgainstVariants(variants: readonly string[], person: HyperAssistantPerson) {
   const emailLower = person.email.trim().toLowerCase();
   const emailLocal = emailLower.split('@')[0] ?? '';
   const nameNorm = hyperNormalizeBotToken(person.name);
@@ -129,6 +131,7 @@ export function scorePersonAgainstQuery(rawQuery: string, person: HyperAssistant
 
   let bestScore = 0;
   let bestExact = false;
+  let unstrippedExact = false;
 
   for (let vi = 0; vi < variants.length; vi++) {
     const q = variants[vi]!;
@@ -137,7 +140,7 @@ export function scorePersonAgainstQuery(rawQuery: string, person: HyperAssistant
 
     // 1. Exact email match
     if (EMAIL_RE.test(qLower) && qLower === emailLower) {
-      return { score: 1, exact: true };
+      return { score: 1, exact: true, unstrippedExact: vi === 0 };
     }
 
     const qNorm = hyperNormalizeBotToken(q);
@@ -145,6 +148,7 @@ export function scorePersonAgainstQuery(rawQuery: string, person: HyperAssistant
 
     // 2. Exact full display name match
     if (nameNorm && qNorm === nameNorm) {
+      unstrippedExact ||= vi === 0;
       const score = 1 - prefixPenalty;
       if (score > bestScore) { bestScore = score; bestExact = true; }
       continue;
@@ -190,6 +194,7 @@ export function scorePersonAgainstQuery(rawQuery: string, person: HyperAssistant
     }
 
     if (matchedCount === 0) continue;
+    unstrippedExact ||= vi === 0 && allTokensExact && matchedCount === qTokens.length;
 
     // Coverage of query tokens is primary; coverage of full name breaks ties (prefer "Aaron Mitchell" over "Aaron Mitchell Jr." or single-name match)
     const queryCoverage = matchedCount / qTokens.length;
@@ -221,61 +226,70 @@ export function scorePersonAgainstQuery(rawQuery: string, person: HyperAssistant
     }
   }
 
-  return { score: bestScore, exact: bestExact };
+  return { score: bestScore, exact: bestExact, unstrippedExact };
 }
 
 
 type NameSpellings = string[][];
 
-function transliteratedScore(names: readonly NameSpellings[], person: HyperAssistantPerson): number {
+function transliteratedScore(names: readonly (NameSpellings | null)[], person: HyperAssistantPerson) {
   const tokenLists = [
     hyperNormalizeBotToken(person.name).split(' ').slice(0, 16),
     hyperNormalizeBotToken(person.email.split('@')[0] ?? '').split(' ').slice(0, 16),
   ];
   let best = 0;
+  let unstrippedExact = false;
   for (const [variant, words] of names.entries()) {
+    if (!words) continue;
     for (const tokens of tokenLists) {
       // Assign distinct name tokens so a matching surname alone cannot resolve a full name.
-      const match = (word: number, used: number[]): number => {
-        if (word === words.length) return 0;
+      const match = (word: number, used: number[]): { score: number; exact: boolean } => {
+        if (word === words.length) return { score: 0, exact: true };
         let bestAssignment = -Infinity;
+        let exact = false;
         for (const [index, token] of tokens.entries()) {
           if (used.includes(index)) continue;
           const score = Math.max(...words[word]!.map((spelling, rank) =>
             tokenSimilarity(spelling, token).score - rank * 0.012));
           if (score >= 0.65) {
-            bestAssignment = Math.max(bestAssignment, score + match(word + 1, [...used, index]));
+            const remaining = match(word + 1, [...used, index]);
+            bestAssignment = Math.max(bestAssignment, score + remaining.score);
+            exact ||= remaining.exact && words[word]!.includes(token);
           }
         }
-        return bestAssignment;
+        return { score: bestAssignment, exact };
       };
-      const score = match(0, []) / words.length;
-      best = Math.max(best, score * 0.91 - variant * 0.012);
+      const { score, exact } = match(0, []);
+      unstrippedExact ||= variant === 0 && exact;
+      best = Math.max(best, score / words.length * 0.91 - variant * 0.012);
     }
   }
-  return best;
+  return { score: best, unstrippedExact };
 }
 
 function preparePersonSearch(variants: string[]) {
-  const transliterations = variants.flatMap(variant => {
+  const transliterations = variants.map(variant => {
     const words = variant.split(' ');
-    if (!HYPER_HEBREW_LETTER.test(variant) || words.length > HYPER_PERSON_NAME_WORD_LIMIT) return [];
+    if (!HYPER_HEBREW_LETTER.test(variant) || words.length > HYPER_PERSON_NAME_WORD_LIMIT) return null;
     const spellings = words.map(hyperHebrewNameSpellings);
-    return spellings.every(word => word.length) ? [spellings] : [];
+    return spellings.every(word => word.length) ? spellings : null;
   });
-  const primaryOrders = hyperPersonNameOrders(variants[0]!);
-  const otherOrders = variants.slice(1).flatMap(hyperPersonNameOrders);
-  const latinOrders = transliterations.flatMap(spellings =>
-    hyperHebrewNameCombinations(spellings).flatMap(hyperPersonNameOrders));
-  const queries = [...new Set([...primaryOrders, ...latinOrders.slice(0, 6), ...otherOrders, ...latinOrders])]
-    .map(query => query.slice(0, 128)).filter(query => query.length >= 2).slice(0, 80);
-  const tokens = [...new Set(variants.at(-1)!.split(' ').filter(token => token.length >= 2))];
+  const variantQueries = (variant: string, spellings: NameSpellings | null) => [
+    ...hyperPersonNameOrders(variant),
+    ...(spellings ? hyperHebrewNameCombinations(spellings).flatMap(hyperPersonNameOrders) : []),
+  ].map(query => query.slice(0, 128)).filter(query => query.length >= 2);
+  const queries = [...new Set(variantQueries(variants[0]!, transliterations[0]!))].slice(0, 80);
+  const supplementaryQueries = [...new Set(variants.slice(1).flatMap((variant, index) =>
+    variantQueries(variant, transliterations[index + 1]!)))].filter(query => !queries.includes(query)).slice(0, 80 - queries.length);
+  const tokens = [...new Set(variants[0]!.split(' ').filter(token => token.length >= 2))];
+  const strippedTokens = variants.slice(1).map(variant => variant.split(' ')[0]!);
   const fallbackQueries = tokens.length > 1
-    ? tokens.sort((a, b) => b.length - a.length).slice(0, 3).map(token => token.slice(0, 128))
+    ? [...new Set([...tokens.sort((a, b) => b.length - a.length).slice(0, 3), ...strippedTokens])]
+      .map(token => token.slice(0, 128))
     : [];
   const surnamePrefixes = new Map<string, Set<string>>();
   for (const words of transliterations) {
-    if (words.length !== 2) continue;
+    if (words?.length !== 2) continue;
     for (const [index, surnameSpellings] of words.entries()) {
       // Spoken names can be surname-first. An indexed surname prefix plus a short
       // given-name prefix narrows common surnames before fuzzy ranking in JavaScript.
@@ -290,6 +304,7 @@ function preparePersonSearch(variants: string[]) {
   return {
     transliterations,
     queries,
+    supplementaryQueries,
     fallbackQueries,
     surnamePrefixes: [...surnamePrefixes].slice(0, 16).map(([surname, given]) => ({
       surname, given: [...given].slice(0, 8),
@@ -380,7 +395,7 @@ export class HyperPeopleResolver {
       }
     }
 
-    const { transliterations, queries, fallbackQueries, surnamePrefixes } = preparePersonSearch(variants);
+    const { transliterations, queries, supplementaryQueries, fallbackQueries, surnamePrefixes } = preparePersonSearch(variants);
     if (!queries.length) return { ranked: [] };
     const byEmail = new Map<string, HyperAssistantPerson>();
     const ingest = (people: HyperAssistantPerson[]) => {
@@ -412,7 +427,7 @@ export class HyperPeopleResolver {
         const result = await withinDirectoryBudget(budget, (signal, startBudget) => this.bridge.request(
           'people.searchBatch',
           {
-            queries, fallbackQueries, surnamePrefixes,
+            queries, supplementaryQueries, fallbackQueries, surnamePrefixes,
             budgetMs: scriptBudgetMs(Math.min(budget.lookupMs, budget.deadline - performance.now())),
           },
           undefined,
@@ -426,20 +441,22 @@ export class HyperPeopleResolver {
     }
 
     const ranked = [...byEmail.values()].map(person => {
-      const direct = scorePersonAgainstQuery(primary, person);
-      const transliterated = transliteratedScore(transliterations, person);
+      const direct = scorePersonAgainstVariants(variants, person);
+      const latin = transliteratedScore(transliterations, person);
       return {
         person,
-        score: Math.max(direct.score, transliterated),
-        exact: direct.exact && direct.score >= transliterated,
-        transliterated: transliterated > direct.score,
+        score: Math.max(direct.score, latin.score),
+        exact: direct.exact && direct.score >= latin.score,
+        transliterated: latin.score > direct.score,
+        unstrippedExact: direct.unstrippedExact || latin.unstrippedExact,
       };
     }).filter(entry => entry.score >= 0.55).sort((a, b) => {
+      if (a.unstrippedExact !== b.unstrippedExact) return a.unstrippedExact ? -1 : 1;
       if (a.exact !== b.exact) return a.exact ? -1 : 1;
       if (Math.abs(b.score - a.score) > 0.005) return b.score - a.score;
       if (a.person.source !== b.person.source) return a.person.source === 'ad' ? -1 : 1;
       return a.person.name.localeCompare(b.person.name);
-    });
+    }).map(({ unstrippedExact: _unstrippedExact, ...entry }) => entry);
 
     if (!error && !cutShort) {
       cache.set(key, { ranked, expiresAt: ranked.length ? Infinity : Date.now() + MISS_TTL_MS });

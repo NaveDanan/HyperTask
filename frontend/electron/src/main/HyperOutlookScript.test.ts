@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:HYPER_TEST_OUTLOOK_SCRIPT, [ref]$null, [ref]$errors)
 if ($errors) { throw ($errors | Out-String) }
-$required = @('Hyper-ValidEmail', 'Hyper-ClipField', 'Hyper-AddPerson', 'Hyper-QueryMatches', 'Hyper-AnyQueryMatches', 'Hyper-OutlookPeople')
+$required = @('Hyper-ValidEmail', 'Hyper-ClipField', 'Hyper-AddPerson', 'Hyper-QueryMatches', 'Hyper-AnyQueryMatches', 'Hyper-RecentMatchingMail', 'Hyper-AddRecentMailPeople', 'Hyper-OutlookRecentPeople', 'Hyper-OutlookPeople')
 $functions = $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $required }, $false)
 . ([scriptblock]::Create(($functions.Extent.Text -join [Environment]::NewLine)))
 
@@ -51,9 +51,73 @@ foreach ($case in @(@{ Rows = 400; Limit = 10 }, @{ Rows = 401; Limit = 10 }, @{
     throw "List with $($case.Rows) entries returned $($actual.email -join ',')"
   }
 }
+$HyperPeopleProgressId = 'batch'
+$stages = [Collections.Generic.List[string]]::new()
+$batchAddressLists = $ns.AddressLists
+$ns | Add-Member -Force ScriptProperty AddressLists {
+  $stages.Add('AddressLists')
+  return $batchAddressLists
+}
+$HyperMailClasses = @(43)
+function Hyper-Sender($item) {
+  $stages.Add("Sender:$($item.id)")
+  return @{ name = 'Inbox Miller'; email = 'inbox@example.com' }
+}
+function Hyper-MailRecipients($item, [int[]]$types) {
+  $stages.Add("Recipients:$($item.id)")
+  return @{ list = @(@{ name = 'Sent Miller'; email = 'sent@example.com' }) }
+}
+$ns | Add-Member -Force ScriptMethod GetDefaultFolder {
+  param($id)
+  $stages.Add("Folder:$id")
+  if ($id -eq 10) { throw 'No local contacts' }
+  $folder = [pscustomobject]@{ FolderId = $id; StoreID = 'AA' }
+  $folder | Add-Member ScriptMethod GetTable {
+    $columns = [pscustomobject]@{}
+    $columns | Add-Member ScriptMethod RemoveAll {}
+    $columns | Add-Member ScriptMethod Add { param($name) }
+    $table = [pscustomobject]@{ FolderId = $this.FolderId; Columns = $columns; EndOfTable = $false }
+    $table | Add-Member ScriptMethod Sort { param($property, $descending) }
+    $table | Add-Member ScriptMethod GetArray {
+      param($limit)
+      $stages.Add("Headers:$($this.FolderId):$limit")
+      $rows = [object[,]]::new(2, 5)
+      $rows[0,0] = 'unrelated'; $rows[0,1] = 'Other Person'
+      $rows[1,0] = [string]$this.FolderId
+      if ($this.FolderId -eq 6) { $rows[1,1] = 'Inbox Miller' }
+      else { $rows[1,3] = 'Sent Miller' }
+      Write-Output -NoEnumerate $rows
+    }
+    return $table
+  }
+  return $folder
+}
+$ns | Add-Member ScriptMethod GetItemFromID {
+  param($id, $store)
+  $stages.Add("Open:$id")
+  return @{ id = $id; Class = 43 }
+}
+$ns | Add-Member -Force ScriptMethod CreateRecipient {
+  param($name)
+  $stages.Add("Resolve:$name")
+  throw 'Ambiguous name'
+}
+$batchHits = @(Hyper-OutlookPeople 'Miller' 10 $false)
+if (($batchHits.email -join ',') -ne 'inbox@example.com,sent@example.com') {
+  throw "Batch Outlook hits: $($batchHits.email -join ',')"
+}
+$null = Hyper-OutlookPeople 'No Match' 10 $false
+$expectedStages = @(
+  'Folder:10', 'Folder:6', 'Headers:6:120', 'Open:6', 'Sender:6',
+  'Folder:5', 'Headers:5:120', 'Open:5', 'Recipients:5',
+  'Folder:10', 'Folder:6', 'Headers:6:120', 'Folder:5', 'Headers:5:120', 'Resolve:No Match'
+)
+if (($stages -join ',') -ne ($expectedStages -join ',')) {
+  throw "Batch Outlook stages: $($stages -join ',')"
+}
 `;
 
-it.skipIf(process.platform !== 'win32')('keeps exact Outlook address-list matches ahead of partials', () => {
+it.skipIf(process.platform !== 'win32')('keeps legacy address-list ranking and checks local Outlook sources first in batches', () => {
   const folder = mkdtempSync(join(tmpdir(), 'HyperTask-Outlook-'));
   try {
     const production = join(folder, 'production.ps1');
@@ -78,7 +142,15 @@ it.skipIf(process.platform !== 'win32')('keeps exact Outlook and AD matches in a
   try {
     const script = join(folder, 'fixture.ps1');
     const mocks = String.raw`
-function Hyper-DirectoryPeople([string]$filter, [int]$limit) {
+function Hyper-DirectoryPeople([string]$filter, [int]$limit, [int]$timeoutMs) {
+  if ($filter.Contains('(sn=timeout*')) {
+    Start-Sleep -Milliseconds ($timeoutMs + 50)
+    return
+  }
+  if ($filter.Contains('(anr=Budget Probe)')) {
+    return @{ name = 'Budget Probes'; email = 'probe@example.com'; source = 'ad' }
+  }
+  if ($filter.Contains('(anr=No Match)')) { return }
   if ($filter.Contains('(sn=')) {
     return @(
       @{ name = 'A. Mitchell'; email = 'AARON@example.com'; source = 'ad' }
@@ -98,6 +170,7 @@ function Connect-Hyper {
   $outlook.GetNamespace('MAPI')
 }
 function Hyper-OutlookPeople($queries) {
+  [Console]::Error.WriteLine($queries[0])
   Connect-Hyper
   if ($queries -notcontains 'Dana Cohen') { return @() }
   return @(
@@ -110,12 +183,14 @@ function Hyper-OutlookPeople($queries) {
     const input = [
       { queries: ['Dana Cohen', 'Cohen Dana'], fallbackQueries: ['Cohen', 'Dana'], surnamePrefixes: [] },
       { queries: ['Aaron Mitchell'], fallbackQueries: [], surnamePrefixes: [{ surname: 'mitchell', given: ['aa'] }] },
-    ].map((args, id) => JSON.stringify({ id: String(id), op: 'people.searchBatch', args: { ...args, budgetMs: 4000 } })).join('\n') + '\n';
+      { queries: ['Budget Probe'], fallbackQueries: [], surnamePrefixes: [{ surname: 'timeout', given: ['bp'] }], budgetMs: 300 },
+      { queries: ['No Match'], fallbackQueries: [], surnamePrefixes: [{ surname: 'timeout', given: ['nm'] }], budgetMs: 300 },
+    ].map((args, id) => JSON.stringify({ id: String(id), op: 'people.searchBatch', args: { budgetMs: 4000, ...args } })).join('\n') + '\n';
     const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script], {
       encoding: 'utf8', input, timeout: 8000, windowsHide: true,
     });
     expect(result.status, result.stderr).toBe(0);
-    const [outlook, ad] = result.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
+    const [outlook, ad, limited, timedOut] = result.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
     expect(outlook).toMatchObject({ ok: true, value: { cutShort: false, people: [
       { email: 'dana@example.com', source: 'outlook' },
       { email: 'daphne@example.com', source: 'ad' },
@@ -124,6 +199,9 @@ function Hyper-OutlookPeople($queries) {
     expect(ad.value.people).toHaveLength(80);
     expect(ad.value.people[0]).toMatchObject({ name: 'Aaron Mitchell', email: 'aaron@example.com' });
     expect(ad.value.people[79]).toMatchObject({ email: 'aaron79@example.com' });
+    expect(limited).toMatchObject({ ok: true, value: { cutShort: false, people: [{ email: 'probe@example.com' }] } });
+    expect(timedOut).toMatchObject({ ok: true, value: { cutShort: true, people: [] } });
+    expect(result.stderr.trim().split(/\r?\n/)).toEqual(['Dana Cohen', 'Budget Probe', 'No Match']);
   } finally { rmSync(folder, { recursive: true, force: true }); }
 }, 10000);
 

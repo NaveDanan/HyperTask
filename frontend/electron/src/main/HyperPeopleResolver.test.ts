@@ -64,8 +64,9 @@ function makeResolver(directory: HyperAssistantPerson[], opts: { fail?: string }
         const tokens = (person.name + ' ' + person.email).toLowerCase().split(/[\s.@_-]+/);
         return queries.some(query => query.toLowerCase().split(/\s+/).every(word => tokens.some(token => token.startsWith(word))));
       });
-      queries.push(...args.queries, ...args.fallbackQueries);
-      const direct = match(args.queries);
+      const supplements = args.supplementaryQueries ?? [];
+      queries.push(...args.queries, ...supplements, ...args.fallbackQueries);
+      const direct = match([...args.queries, ...supplements]);
       return { people: direct.length ? direct : match(args.fallbackQueries), cutShort: false };
     }
     return [];
@@ -198,6 +199,22 @@ describe('HyperPeopleResolver.resolveSlot', () => {
       queries: expect.arrayContaining(['דוד כהן', 'כהן דוד', 'david cohen', 'cohen david']),
       surnamePrefixes: expect.arrayContaining([{ surname: 'cohen', given: expect.arrayContaining(['da']) }]),
     }), undefined, expect.anything());
+  });
+
+  it('searches Cohen before stripped variants and ranks the original surname matches first', async () => {
+    const cohen = { ...MOSHE, name: 'Dana Cohen', email: 'dana@corp.example' };
+    const hen = { ...MOSHE, name: 'הן', email: 'hebrew-hen@corp.example' };
+    const latinHen = { ...MOSHE, name: 'Dan Hen', email: 'latin-hen@corp.example' };
+    const { resolver, request } = makeResolver([hen, latinHen, cohen]);
+
+    const ranked = await resolver.searchPeople('כהן');
+    expect(ranked[0]).toEqual(cohen);
+    expect(ranked).toEqual(expect.arrayContaining([hen, latinHen]));
+    const args = request.mock.calls[0]?.[1];
+    expect(args.queries[0]).toBe('כהן');
+    expect(args.queries).toContain('cohen');
+    expect(args.queries).not.toContain('הן');
+    expect(args.supplementaryQueries).toEqual(expect.arrayContaining(['הן', 'hen']));
   });
 
   it('returns streamed people at the deadline, aborts the directory read and retries a partial result', async () => {

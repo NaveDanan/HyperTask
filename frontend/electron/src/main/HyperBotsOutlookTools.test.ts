@@ -301,7 +301,7 @@ it('outlook_search_people resolves English and Hebrew directory queries, strips 
   const { tool } = setup({
     'people.searchBatch': a => ({
       people: a.queries.includes('Aaron Mitchel') ? [aaron] :
-        a.queries.includes('ישראל ישראלי') ? [israel] : [],
+        a.supplementaryQueries?.includes('ישראל ישראלי') ? [israel] : [],
       cutShort: false,
     }),
   });
