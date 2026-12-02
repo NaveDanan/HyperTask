@@ -143,7 +143,7 @@ export class HyperBotsProjectManagement {
     const card: HyperBotsCardRow[] = [
       { label: 'Project', value: isolate(scope.project.name) }, { label: 'Access level', value: levelNames[input.accessLevel] },
       ...scope.people.map(person => ({ label: 'Person', value: `${isolate(person.name)} <${person.email}>\n${this.invitationLabel(scope.workspaceId, person.email, person.invite)}\n${person.alreadyShared ? 'Already has this access; no page notification needed.' : 'Share project page.'}` })),
-      { label: 'Delivery', value: 'Send applies access and sends notifications. Save to Drafts makes no changes.' },
+      { label: 'Delivery', value: 'Share and invite applies the listed access and sends any listed invitations.' },
     ];
     return { destination: isolate(scope.project.name), fingerprint: scope.fingerprint, card };
   }

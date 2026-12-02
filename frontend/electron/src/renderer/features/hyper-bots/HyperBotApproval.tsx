@@ -67,17 +67,15 @@ export function HyperBotTurnApproval({ approvals, settings, deciding, onDecide }
   if (!first) return null;
   const busy = approvals.some(row => deciding.includes(row.id));
   if (!first.turnId) return <HyperBotsApprovalCard approval={first} botName={botName(settings, first.botId)} busy={busy} onDecide={onDecide} />;
-  // Mail or invitation wording only when a bot in this turn can deliver it; an unknown bot keeps both.
-  const can = (test: (name: string) => boolean) => approvals.some(row => {
+  const mail = approvals.some(row => {
     const bot = settings?.bots.find(item => item.id === row.botId);
-    return !bot || test(row.tool) || bot.tools.some(test);
+    return !bot || hyperMailDelivery(row.tool) || bot.tools.some(hyperMailDelivery);
   });
-  const mail = can(hyperMailDelivery), invites = can(hyperInviteDelivery);
-  const reach = mail && invites ? ' Approving can send mail and invite people to the workspace.' : mail ? ' Approving can send mail.' : invites ? ' Approving can invite people to the workspace.' : '';
+  const reach = mail ? ' Approving can send mail.' : '';
   return <section aria-label="Approve Hyper-Bot turn" className="card approval-card space-y-2 rounded-lg border border-border bg-card p-3 text-sm">
     <div className="space-y-1">
       <h3 className="font-medium">Allow tools for this turn?</h3>
-      <p className="text-xs text-muted-foreground">Your choice covers these actions and any follow-up actions for this request.{reach}</p>
+      <p className="text-xs text-muted-foreground">Your choice covers these tools and follow-up actions. Project sharing requires its own approval.{reach}</p>
     </div>
     {approvals.map(row => <div key={row.id} id={'hyper-bot-request-' + row.id} tabIndex={-1} className="rounded-md border border-border p-2"><HyperBotApprovalDetails approval={row} name={botName(settings, row.botId)} /></div>)}
     <div className="flex flex-wrap justify-end gap-2">
