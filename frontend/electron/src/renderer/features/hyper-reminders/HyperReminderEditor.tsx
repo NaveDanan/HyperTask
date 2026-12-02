@@ -65,7 +65,8 @@ export function HyperReminderEditor({ draft, workspaceId }: { draft: HyperRemind
       case 'hour': return at + 60 * 60_000;
       case 'tomorrow': return hyperReminderTomorrowMorning(at);
       case 'event': return eventStart && offset !== '' ? eventStart.getTime() - Number(offset) * 60_000 : NaN;
-      case 'custom': return new Date(custom).getTime();
+      // An untouched time keeps the stored instant, seconds included, instead of the minute shown.
+      case 'custom': return draft.existing && custom === localInput(Date.parse(draft.existing.input.dueAt)) ? Date.parse(draft.existing.input.dueAt) : new Date(custom).getTime();
     }
   }
 
