@@ -21,6 +21,7 @@ import type { HyperEmbeddedHeader } from './board/HyperToolbarControls';
 import { HyperBoardColumn } from './board/HyperBoardColumn';
 import { HyperBoardCard } from './board/HyperBoardCard';
 import { HyperBoardCardDetail } from './board/HyperBoardCardDetail';
+import { useHyperReminderRow } from '@/features/hyper-reminders/useHyperReminderRow';
 import { HyperBoardDragMonitor } from './board/HyperBoardDragMonitor';
 import { hyperBoardCreateOptions, hyperBoardDefaultFields, hyperBoardFieldsInitialized, hyperBoardGroupField, hyperBoardGroupFields, hyperBoardGroupName, hyperBoardOrderedGroups, hyperBoardPersistMove, hyperBoardValue, hyperBoardVisibleFields, type HyperBoardValue } from './board/hyperBoardModel';
 import { hyperBoardGroupDot } from './board/hyperBoardColors';
@@ -35,7 +36,7 @@ export interface HyperBoardViewProps extends HyperDatabaseViewProps {
 
 const hyperBoardColumnModifiers = [restrictToHorizontalAxis];
 const hyperBoardItemId = (id: string) => id;
-export function HyperBoardView({ controller, state: databaseState, embeddedHeader, extraToolbarSlot, rowFilter, filterFieldIds, onClearExternalFilters }: HyperBoardViewProps) {
+export function HyperBoardView({ controller, state: databaseState, embeddedHeader, extraToolbarSlot, rowFilter, filterFieldIds, onClearExternalFilters, openRow }: HyperBoardViewProps) {
   const state = useHyperDatabaseDisplayState(databaseState);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
@@ -80,6 +81,7 @@ export function HyperBoardView({ controller, state: databaseState, embeddedHeade
   }, [state.groups, state.rowIds, state.fields, state.cells, scan.cells, needsScan, rowFilter, query, excluded, hideEmpty]);
   const [value, setValue] = useState<HyperBoardValue>(authoritative);
   const closeDetail = useCallback(() => setDetail(null), []);
+  useHyperReminderRow(openRow, state.status === 'ready', state.rowIds, rowId => { focusReturn.current = null; setDetail(rowId); });
   const openDetail = useCallback((rowId: string, element: HTMLElement) => { focusReturn.current = element; setDetail(rowId); }, []);
 
   useEffect(() => { const timer = setTimeout(() => setQuery(search), 150); return () => clearTimeout(timer); }, [search]);

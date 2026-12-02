@@ -27,6 +27,7 @@ import { hyperBotRememberRoom } from '@/features/hyper-bots/HyperBotSettings';
 import { QuestionBubble } from './QuestionBubble';
 import { SidebarResizer } from './SidebarResizer';
 import { isSpace } from '../view/view-ext';
+import { HyperRemindersHost } from '@/features/hyper-reminders/HyperRemindersHost';
 
 /** DesktopHomeScreen: loads the workspace setting and user, then shows the home. */
 export function DesktopHomeScreen() {
@@ -142,6 +143,7 @@ function HomeBody({ user, setting }: { user: UserProfilePB; setting: WorkspaceLa
         <HomeStack />
       </div>
       <QuestionBubble />
+      <HyperRemindersHost initialWorkspaceId={setting.workspaceId} />
       <HyperOutlookPresenceNotice />
       {layout.showNotificationPanel && (
         <NotificationPanel left={layout.showMenu ? layout.menuWidth : layout.railWidth} top={layout.showMenu ? 0 : 52} />

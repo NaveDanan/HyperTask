@@ -107,10 +107,9 @@ export async function runHypertask({ isAnon = false }: { isAnon?: boolean } = {}
 
     const env = await loadCloudSharedEnv();
     useAppStore.setState({ env });
-    if (isCloudEnabledType(env.authenticatorType)) {
-      window.hypertask.app.registerDeepLinkScheme();
-      disposers.push(startDeepLinks());
-    }
+    const cloudLinks = isCloudEnabledType(env.authenticatorType);
+    if (cloudLinks) window.hypertask.app.registerDeepLinkScheme();
+    disposers.push(startDeepLinks(cloudLinks));
 
     const dataDirectory = await applicationDataPath();
     useAppStore.setState({ dataDirectory });

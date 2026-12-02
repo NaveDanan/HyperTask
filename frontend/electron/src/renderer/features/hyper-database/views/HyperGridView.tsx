@@ -29,6 +29,7 @@ import {
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu';
 import { viewExtra } from '@/features/view/view-ext';
 import { showToast } from '@/ui/toast';
+import { tr } from '@/i18n';
 import { useHyperDatabaseScan } from '../useHyperDatabaseScan';
 import { useHyperDatabaseDisplayState } from '../useHyperDatabase';
 import type { HyperCell, HyperCellMutation, HyperDatabaseViewProps } from '../HyperDatabaseTypes';
@@ -38,6 +39,9 @@ import { HyperGridContext } from './grid/HyperGridContext';
 import type { HyperGridAddress } from './grid/HyperGridContext';
 import { HyperGridClearMutation, HyperGridError, HyperGridFilterRows, HyperGridVisibleFields, HyperGridOrderFields, HyperGridMoveField } from './grid/HyperGridModel';
 import { HyperGridToolbar } from './grid/HyperGridToolbar';
+import { HyperGridExpanded } from './grid/HyperGridExpanded';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { useHyperReminderRow } from '@/features/hyper-reminders/useHyperReminderRow';
 
 /** Live Rust-backed database grid; all view-specific behavior stays in this folder. */
 export function HyperGridView(
@@ -45,10 +49,13 @@ export function HyperGridView(
     controller,
     state: databaseState,
     view,
+    openRow,
   }: HyperDatabaseViewProps,
 ) {
   const state = useHyperDatabaseDisplayState(databaseState);
   const root = useRef<HTMLDivElement>(null);
+  const [detailRow, setDetailRow] = useState<string | null>(null);
+  useHyperReminderRow(openRow, state.status === 'ready', state.rowIds, setDetailRow);
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
   const [option, setOption] = useState('');
@@ -628,6 +635,12 @@ export function HyperGridView(
                 sizes={[10, 25, 50, 100]}
                 info={rowIds.length ? '{from} - {to} of {count}' : `0 of ${state.rowIds.length}`} />
             </FrameFooter> : null}</DataGrid>}</Frame>
+        {detailRow && <Dialog open onOpenChange={open => { if (!open) setDetailRow(null); }}>
+          <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
+            <DialogTitle>{tr('reminders.rowDetails')}</DialogTitle>
+            <HyperGridExpanded rowId={detailRow} inDialog />
+          </DialogContent>
+        </Dialog>}
         <AlertDialog
           open={removing.length > 0}
           onOpenChange={open => {

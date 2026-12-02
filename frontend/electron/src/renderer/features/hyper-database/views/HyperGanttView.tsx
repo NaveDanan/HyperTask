@@ -21,6 +21,7 @@ import { useHyperGanttData } from './gantt/useHyperGanttData';
 import { HyperGanttToolbar } from './gantt/HyperGanttToolbar';
 import { HyperGanttAvatars } from './gantt/HyperGanttAvatars';
 import { HyperGanttRowDetail } from './gantt/HyperGanttRowDetail';
+import { useHyperReminderRow } from '@/features/hyper-reminders/useHyperReminderRow';
 import { HyperGanttMenu } from './gantt/HyperGanttMenu';
 
 /** Live rows and Rust-backed mutations; timeline rendering and gestures belong to MIT ReUI. */
@@ -86,6 +87,7 @@ export function HyperGanttView(props: HyperDatabaseViewProps) {
   const hasDateField = state.fields.some(field => field.id === data.config.start_field_id);
   const loading = state.status === 'loading' || state.status === 'idle' || !data.initialized;
   const detailTask = detailId ? data.tasks.get(detailId) : undefined;
+  useHyperReminderRow(props.openRow, !loading, state.rowIds, id => { setSelectedId(id); setDetailId(id); });
   useEffect(() => {
     if (loading || !rootRef.current) return;
     const observer = new IntersectionObserver(entries => {

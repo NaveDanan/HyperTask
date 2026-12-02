@@ -3,6 +3,7 @@ import { HyperCloudJournal } from './HyperCloudJournal';
 import { HyperCloudWorker } from './HyperCloudWorker';
 import { hyperCloudOrigin, readHyperCloudSession, readHyperCloudWorkspaces } from './HyperCloudSession';
 import { registerHyperCloudIpc } from './HyperCloudIpc';
+import { registerHyperRemindersIpc } from './HyperRemindersIpc';
 import { HyperKeycloak } from './HyperKeycloak';
 import { registerHyperEntraIpc } from './HyperEntraIpc';
 import { HyperDevJwtBootstrap } from './HyperDevJwtBootstrap';
@@ -83,7 +84,7 @@ const DEEP_LINK_SCHEME = 'hypertask-flutter';
 const TRUSTED_WEB_PERMISSIONS = new Set(['media', 'audioCapture', 'clipboard-read', 'clipboard-sanitized-write', 'fullscreen', 'notifications']);
 
 // Match electron-builder's appId so Windows associates the taskbar window with HyperTask.exe.
-if (process.platform === 'win32' && app.isPackaged) app.setAppUserModelId('io.hypertask.hypertask');
+if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? 'io.hypertask.hypertask' : process.execPath);
 
 // Allow WebAudio/AudioWorklet capture to resume immediately when triggered via global hotkey IPC.
 app.commandLine?.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -406,6 +407,14 @@ function registerIpc() {
     } catch { console.error('[hypercloud] Could not initialize the desktop worker.'); }
     registerHyperAssistantIpc({ trustedWindows, botsHub: hyperBots, outlookBridge: hyperOutlook });
   }
+  const reminders = registerHyperRemindersIpc({
+    directory: path.join(supportDirectory(), 'hyper_reminders', 'users'),
+    window: () => mainWindow,
+    focus: () => { void openMainTarget(); },
+    cloud: hyperCloud,
+    request: (event, payload) => core.request(event, payload),
+  });
+  app.once('before-quit', reminders.stop);
   registerHyperDesktopIpc({
     trustedWindows,
     getSettings: () => desktopSettings.getSnapshot(),
@@ -437,9 +446,10 @@ function registerIpc() {
   };
   browserReturnReady = () => !!mainWindow && !mainWindow.isDestroyed() && !!openBotService?.snapshot().ready && !!handleBrowserReturn;
   openBotService.subscribe(() => { void browserReturns.flush(); });
-  core.on('exit', () => { hyperCloud?.invalidate(); void openBotSessions.beginNativeTransition().cleared.catch(() => {}); nodSessions.beginNativeTransition(); });
+  core.on('exit', () => { reminders.invalidate(); hyperCloud?.invalidate(); void openBotSessions.beginNativeTransition().cleared.catch(() => {}); nodSessions.beginNativeTransition(); });
   ipcMain.handle(C.CoreInit, async (_, config: CoreInitConfig) => {
     const generation = ++coreInitGeneration;
+    reminders.invalidate();
     hyperKeycloak.setServer(null);
     hyperCloud?.setServer(null);
     const transition = openBotSessions.beginNativeTransition(false);
@@ -462,11 +472,12 @@ function registerIpc() {
   ipcMain.handle(C.CoreRequest, async (_, event: string, payload: Uint8Array) => {
     const accountChanging = ['SignOut', 'DeleteAccount', 'SignUp', 'OauthSignIn', 'SignInWithEmailPassword', 'PasscodeSignIn', 'MagicLinkSignIn', 'OpenAnonUser'].includes(event);
     const finishCloudTransition = accountChanging ? hyperCloud?.beginSessionTransition() : undefined;
+    const finishReminderTransition = accountChanging ? reminders.beginTransition() : undefined;
     const finishHubTransition = taskHub.begin(event);
     const reply = await hyperNodNativeCoreRequest(nodSessions, event, () => hyperNativeCoreRequest(openBotSessions, event, async () => {
       await startCore();
       return requestCore(event, payload);
-    })).finally(() => { finishHubTransition(); finishCloudTransition?.(); });
+    })).finally(() => { finishHubTransition(); finishCloudTransition?.(); finishReminderTransition?.(); });
     if (accountChanging || event === 'InitUser') {
       reconcileBots();
       void hyperCloud?.refresh();

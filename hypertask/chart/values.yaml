@@ -92,6 +92,18 @@ hypercloud:
   maintenanceMs: 1000
   misfireGraceMs: 15000
   requestsPerMinute: 240
+  smtp:
+    enabled: false
+    host: ""
+    port: null  # Defaults to 587 for STARTTLS or 465 for implicit TLS.
+    secure: false
+    startTLS: null  # Defaults to true unless secure is true.
+    user: ""
+    existingSecret: ""  # Required only when user is set.
+    passwordKey: HYPERCLOUD_SMTP_PASSWORD
+    fromAddress: ""
+    fromName: HyperTask
+    egressCidrs: []  # Optional relay address ranges when NetworkPolicy is enabled.
   resources:
     requests: {cpu: 100m, memory: 96Mi}
     limits: {cpu: "1", memory: 384Mi}

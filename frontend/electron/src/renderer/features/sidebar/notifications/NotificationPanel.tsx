@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlarmClock, Archive, ArchiveRestore, AtSign, Bell, CheckCheck, Lock, X } from 'lucide-react';
+import { AlarmClock, Archive, ArchiveRestore, AtSign, Bell, CheckCheck, Lock, Plus, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { Item, ItemContent, ItemMedia, ItemTitle } from '@/components/ui/item';
@@ -8,6 +8,9 @@ import type { ReminderPB } from '@shared/protobuf/hyper-user/reminder_pb';
 import type { ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { DocumentEventOpenDocument } from '@/backend/events';
 import { useTr } from '@/i18n';
+import { HyperRemindersPanel, newHyperReminderMessage } from '@/features/hyper-reminders/HyperRemindersPanel';
+import { useHyperReminderStore } from '@/features/hyper-reminders/HyperReminderStore';
+import { useHyperReminderDirection } from '@/features/hyper-reminders/useHyperReminderDirection';
 import { useAppearanceStore } from '@/theme/appearance-store';
 import { Tooltip, showToast } from '@/ui';
 import { homeSettingActions } from '@/features/home/home-setting-store';
@@ -34,15 +37,24 @@ const TAB_KEYS: Record<NotificationTabType, string> = {
 /** NotificationPanel (workspace/presentation/notifications/notification_panel.dart). */
 export function NotificationPanel({ left, top }: { left: number; top: number }) {
   const { tr } = useTr();
-  const [tab, setTab] = useState<NotificationTabType>('inbox');
+  const [tab, setTab] = useState<NotificationTabType | 'reminders'>(() => useHyperReminderStore.getState().showPanel ? 'reminders' : 'inbox');
+  const showReminders = useHyperReminderStore(state => state.showPanel);
+  useEffect(() => {
+    if (showReminders) { setTab('reminders'); useHyperReminderStore.setState({ showPanel: false }); }
+  }, [showReminders]);
+  const dir = useHyperReminderDirection();
+  const remindersFailed = useHyperReminderStore(state => state.failed);
   const close = () => homeSettingActions.collapseNotificationPanel();
   return (
     // The transparent backdrop covers the rest of the window: tapping it closes the panel.
-    <div className="absolute right-0 bottom-0 z-[1]" style={{ left, top }} onClick={close}>
+    <div className="absolute right-0 bottom-0 z-20" style={{ left, top }} onClick={close}>
       <div className="flex h-full w-[22rem] flex-col border-r bg-background shadow-lg"
         onClick={(event) => event.stopPropagation()}>
         <div className="flex h-12 shrink-0 items-center gap-2 px-4">
           <span className="min-w-0 flex-1 truncate text-sm font-semibold">{tr('notificationHub.title')}</span>
+          {tab === 'reminders' ? <Tooltip message={tr('reminders.new')}>
+            <Button variant="ghost" size="icon-sm" aria-label={tr('reminders.new')} disabled={remindersFailed} onClick={newHyperReminderMessage}><Plus /></Button>
+          </Tooltip> : <>
           <Tooltip message={tr('settings.notifications.settings.markAllAsRead')}>
             <Button variant="ghost" size="icon-sm" aria-label={tr('settings.notifications.settings.markAllAsRead')}
               onClick={() => {
@@ -57,17 +69,18 @@ export function NotificationPanel({ left, top }: { left: number; top: number }) 
                 void reminderActions.archiveAll();
               }}><Archive /></Button>
           </Tooltip>
+          </>}
           <Tooltip rich={hintTooltip(tr('notificationHub.closeNotification'), isMac ? '⌘+.' : 'Ctrl+\\')}>
             <Button variant="ghost" size="icon-sm" aria-label={tr('notificationHub.closeNotification')} onClick={close}><X /></Button>
           </Tooltip>
         </div>
-        <Tabs value={tab} onValueChange={(value) => setTab(value as NotificationTabType)} className="min-h-0 flex-1 gap-0">
+        <Tabs dir={dir} value={tab} onValueChange={(value) => setTab(value as NotificationTabType | 'reminders')} className="min-h-0 flex-1 gap-0">
           <TabsList variant="line" className="w-full shrink-0 justify-start rounded-none border-b px-2">
             {TABS.map((t) => <TabsTrigger key={t} value={t} className="flex-none">{tr(TAB_KEYS[t])}</TabsTrigger>)}
+            <TabsTrigger value="reminders" className="flex-none">{tr('reminders.title')}</TabsTrigger>
           </TabsList>
-          <TabsContent value={tab} className="flex min-h-0 flex-col">
-            <NotificationTab key={tab} tab={tab} />
-          </TabsContent>
+          {tab === 'reminders' ? <TabsContent value="reminders" className="flex min-h-0 flex-col"><HyperRemindersPanel /></TabsContent> :
+            <TabsContent value={tab} className="flex min-h-0 flex-col"><NotificationTab key={tab} tab={tab} /></TabsContent>}
         </Tabs>
       </div>
     </div>

@@ -17,6 +17,7 @@ import type { HyperDatabaseController } from '../../HyperDatabaseController';
 import type { HyperField } from '../../HyperDatabaseTypes';
 import { hyperCalendarColor, hyperCalendarDraftDates, hyperCalendarError, hyperCalendarSeconds, type HyperCalendarDraft } from './HyperCalendarData';
 import { HyperCalendarDeleteDialog } from './HyperCalendarDeleteDialog';
+import { HyperReminderButton } from '@/features/hyper-reminders/HyperReminderButton';
 
 interface HyperCalendarDialogProps {
   initial: HyperCalendarDraft;
@@ -43,6 +44,7 @@ export function HyperCalendarEventDialog({ initial, controller, dateField, prima
   const [busy, setBusy] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const dates = hyperCalendarDraftDates(draft, timeZone);
+  const savedDates = hyperCalendarDraftDates(initial, timeZone);
   const patch = (value: Partial<HyperCalendarDraft>) => setDraft(previous => ({ ...previous, ...value }));
   const save = async () => {
     if (busy || draft.readOnly || dates.error) return;
@@ -98,7 +100,9 @@ export function HyperCalendarEventDialog({ initial, controller, dateField, prima
         {dates.error && <FieldError>{dates.error}</FieldError>}
         {draft.readOnly && <p className="text-xs text-muted-foreground">This row has a property error and cannot be edited.</p>}
         </div>
-        <DialogFooter className="mx-0 mb-0 shrink-0 rounded-none px-4 py-3">
+        <DialogFooter className="mx-0 mb-0 shrink-0 flex-wrap rounded-none px-4 py-3">
+          {draft.rowId && <HyperReminderButton size="default" reminder={{ kind: 'event', title: draft.title,
+            target: { viewId: controller.viewId, itemId: draft.rowId }, eventStart: savedDates.start, eventTimeZone: timeZone }} />}
           {draft.rowId && <Button type="button" variant="ghost" className="mr-auto text-destructive hover:text-destructive" disabled={busy || draft.readOnly} onClick={() => setDeleteOpen(true)}><Trash2 className="size-4" />Delete</Button>}
           <Button type="button" variant="outline" disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" disabled={busy || draft.readOnly || Boolean(dates.error)}>{busy ? 'Saving…' : 'Save'}</Button>
         </DialogFooter>
