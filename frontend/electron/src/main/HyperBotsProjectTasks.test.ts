@@ -9,7 +9,7 @@ import { CellIdPBSchema, CellPBSchema } from '@shared/protobuf/hyper-database2/c
 import { CheckboxCellDataPBSchema } from '@shared/protobuf/hyper-database2/checkbox_entities_pb';
 import { ChecklistCellDataPBSchema } from '@shared/protobuf/hyper-database2/checklist_entities_pb';
 import { DatabasePBSchema, DatabaseViewIdPBSchema } from '@shared/protobuf/hyper-database2/database_entities_pb';
-import { DateCellDataPBSchema } from '@shared/protobuf/hyper-database2/date_entities_pb';
+import { DateCellChangesetPBSchema, DateCellDataPBSchema, DateTypeOptionPBSchema } from '@shared/protobuf/hyper-database2/date_entities_pb';
 import { FieldType, GetFieldPayloadPBSchema, RepeatedFieldPBSchema } from '@shared/protobuf/hyper-database2/field_entities_pb';
 import { CreateRowPayloadPBSchema, DatabaseViewRowIdPBSchema, RowMetaPBSchema } from '@shared/protobuf/hyper-database2/row_entities_pb';
 import { DatabaseLayoutPB, DatabaseViewSettingPBSchema } from '@shared/protobuf/hyper-database2/setting_entities_pb';
@@ -71,9 +71,12 @@ it('returns a blank-title task by exact row ID in General and in the project boa
 });
 
 async function moveFixture(layout: ViewLayoutPB, meta: MessageInitShape<typeof RowMetaPBSchema> | null,
-  properties: { name: string; fieldType: FieldType; data: Uint8Array }[] = []) {
+  properties: { name: string; fieldType: FieldType; data: Uint8Array; typeOptionData?: Uint8Array }[] = []) {
   const project = create(ViewPBSchema, { id: 'project', parentViewId: 'workspace' });
-  const views = [project, ...['source', 'target'].map(id => create(ViewPBSchema, { id, parentViewId: project.id, layout }))];
+  const views = [project, ...['source', 'target'].map(id => create(ViewPBSchema, {
+    id, parentViewId: project.id, layout: layout === ViewLayoutPB.Grid && id === 'target' ? ViewLayoutPB.Board : layout,
+    ...(layout === ViewLayoutPB.Grid && id === 'source' ? { oneOfExtra: { case: 'extra', value: JSON.stringify({ hyper_layout: 'gantt' }) } } : {}),
+  }))];
   const date = { id: 'date', fieldType: FieldType.DateTime };
   let copied: Record<string, string> | undefined;
   const request = vi.fn(async (event: string, payload: Uint8Array) => {
@@ -89,7 +92,7 @@ async function moveFixture(layout: ViewLayoutPB, meta: MessageInitShape<typeof R
       case 'GetFields': return ok(RepeatedFieldPBSchema, { items: [
         { id: 'title', isPrimary: true, fieldType: FieldType.RichText }, { id: 'notes', name: 'Notes', fieldType: FieldType.RichText },
         ...(layout === ViewLayoutPB.Calendar ? [date] : []),
-        ...(fromBinary(GetFieldPayloadPBSchema, payload).viewId === 'source' ? properties.map(({ name, fieldType }) => ({ id: name, name, fieldType })) : []),
+        ...(fromBinary(GetFieldPayloadPBSchema, payload).viewId === 'source' ? properties.map(({ name, fieldType, typeOptionData }) => ({ id: name, name, fieldType, typeOptionData })) : []),
       ] });
       case 'GetDatabaseSetting': return ok(DatabaseViewSettingPBSchema, layout === ViewLayoutPB.Calendar ? { layoutSetting: {
         layoutType: DatabaseLayoutPB.Calendar, oneOfCalendar: { case: 'calendar', value: { fieldId: date.id } },
@@ -106,7 +109,7 @@ async function moveFixture(layout: ViewLayoutPB, meta: MessageInitShape<typeof R
       case 'CreateRow':
         copied = fromBinary(CreateRowPayloadPBSchema, payload).data;
         return ok(RowMetaPBSchema, { id: 'copy' });
-      case 'DeleteRows': case 'UpdateDateCell': return { status: Status.Ok, payload: new Uint8Array() };
+      case 'DeleteRows': case 'UpdateCell': case 'UpdateDateCell': return { status: Status.Ok, payload: new Uint8Array() };
       default: throw Error(event);
     }
   });
@@ -151,10 +154,54 @@ it('preserves protobuf checkbox, checklist and time values when moving a row', a
   }, Time: { time: '33941' } });
 });
 
+it('preserves both timed Gantt date cells and their time zone when moving to a board', async () => {
+  const timezoneId = 'Asia/Jerusalem';
+  const typeOptionData = toBinary(DateTypeOptionPBSchema, create(DateTypeOptionPBSchema, { timezoneId }));
+  const dates = { 'Start date': '2026-12-03T09:15:00+02:00', 'End date': '2026-12-08T17:45:00+02:00' };
+  const properties = Object.entries(dates).map(([name, iso]) => ({
+    name, fieldType: FieldType.DateTime, typeOptionData,
+    data: toBinary(DateCellDataPBSchema, create(DateCellDataPBSchema, {
+      oneOfTimestamp: { case: 'timestamp', value: BigInt(Date.parse(iso) / 1000) }, includeTime: true,
+    })),
+  }));
+  const { tasks, request, input, signal } = await moveFixture(ViewLayoutPB.Grid, emptyRowMeta, properties);
+  const result = await tasks.moveTask(input, signal);
+  expect(result).toMatchObject({ moved: true });
+  if (!('task' in result)) throw Error(result.message);
+  for (const [name, iso] of Object.entries(dates)) {
+    const property = result.task.description.split('\n').find(line => line.startsWith(name + ': '));
+    expect(property).toBeDefined();
+    expect(JSON.parse(property!.slice(name.length + 2))).toMatchObject({
+      timestamp: String(Date.parse(iso) / 1000), includeTime: true, timezoneId,
+    });
+  }
+  expect(request.mock.calls.filter(([event]) => event === 'DeleteRows')).toHaveLength(1);
+});
+
 it.each([FieldType.Time, 99 as FieldType])('refuses to delete rows with undecodable property data (type %s)', async fieldType => {
   const { tasks, request, input, signal } = await moveFixture(ViewLayoutPB.Board, emptyRowMeta, [{ name: 'Special property', fieldType, data: Uint8Array.of(0x10) }]);
   await expect(tasks.moveTask(input, signal)).rejects.toThrow(/could not preserve .*Special property/i);
   expect(request.mock.calls.filter(([event]) => event === 'CreateRow' || event === 'DeleteRows')).toEqual([]);
+});
+
+it('normalizes an end-only update to an all-day event in the approval card and saved dates', async () => {
+  const { tasks, request, input, signal } = await moveFixture(ViewLayoutPB.Calendar, emptyRowMeta);
+  const update = hyperBotsProjectTools(tasks).find(tool => tool.name === 'hypertask_update_event')!;
+  const args = update.parse({ viewId: input.viewId, rowId: input.rowId, end: '2027-02-02T00:00:00+02:00' });
+  const lastDay = new Date('2027-02-01T00:00:00+02:00');
+
+  const binding = await update.bind!(args, signal);
+  await update.run(args, signal, binding.fingerprint);
+
+  const write = request.mock.calls.find(([event]) => event === 'UpdateDateCell');
+  expect(write && fromBinary(DateCellChangesetPBSchema, write[1])).toMatchObject({
+    oneOfTimestamp: { case: 'timestamp', value: 1800000000n },
+    oneOfEndTimestamp: { case: 'endTimestamp', value: BigInt(lastDay.getTime() / 1000) },
+    oneOfIncludeTime: { case: 'includeTime', value: false },
+  });
+  expect(binding.card).toContainEqual({
+    label: 'End', value: lastDay.toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }),
+  });
 });
 
 it('searches both date fields on one calendar database and deduplicates linked views', async () => {

@@ -10,13 +10,13 @@ import { FieldSettingsChangesetPBSchema, FieldVisibility } from '@shared/protobu
 import { hyperProjectForView, hyperProjectViews } from '@shared/HyperGeneralProject';
 import { hyperIsGeneralCalendar, hyperIsGeneralProject } from '@shared/HyperTaskView';
 import { CalendarLayoutSettingPBSchema } from '@shared/protobuf/hyper-database2/calendar_entities_pb';
-import { DateCellChangesetPBSchema, DateCellDataPBSchema } from '@shared/protobuf/hyper-database2/date_entities_pb';
+import { DateCellChangesetPBSchema, DateCellDataPBSchema, DateTypeOptionPBSchema } from '@shared/protobuf/hyper-database2/date_entities_pb';
 import { RepeatedRowIdPBSchema } from '@shared/protobuf/hyper-database2/row_entities_pb';
 import { DatabaseLayoutPB, LayoutSettingChangesetPBSchema } from '@shared/protobuf/hyper-database2/setting_entities_pb';
 import type { HyperBotsListProjects, HyperBotsCreateProjectView, HyperBotsMoveTask, HyperBotsEventSearch, HyperBotsEventCreate, HyperBotsEventUpdate, HyperBotsEventMove } from './HyperBotsProjectTools';
 import { ensureHyperGeneralProjectCore } from './HyperGeneralProjectCore';
 import { createHash } from 'node:crypto';
-import { create, fromBinary, toBinary, toJsonString, type DescMessage } from '@bufbuild/protobuf';
+import { create, fromBinary, toBinary, toJson, type DescMessage } from '@bufbuild/protobuf';
 import type { HyperBotsCardRow } from '@shared/HyperBots';
 import { hyperParseMentions, hyperSerializeMention, type HyperMention } from '@shared/HyperPeopleMentions';
 import { HyperPeopleFieldIcon, hyperIsPeopleField } from '@shared/HyperPeopleProperty';
@@ -70,9 +70,12 @@ const fingerprintFor = (user: string, workspace: string, view: string, rowId?: s
 // Event times on approval cards, in the owner's local time like the Outlook cards.
 const when = (iso: string, allDay = false) => new Date(iso).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', ...(allDay ? {} : { hour: '2-digit', minute: '2-digit' }) });
 /** Calendars store an all-day end as its last day. A model sends Outlook's exclusive next midnight; keep the offset. */
-export function hyperAllDayLastDay<T extends { start?: string; end?: string; allDay?: boolean }>(input: T): T {
-  const match = input.allDay && input.start && input.end ? /^(\d{4})-(\d{2})-(\d{2})T00:00(?::00(?:\.0+)?)?(.*)$/.exec(input.end) : null;
-  if (!match || Date.parse(input.end!) <= Date.parse(input.start!)) return input;
+export function hyperAllDayLastDay<T extends { start?: string; end?: string; allDay?: boolean }>(
+  input: T, existing?: { start: string | null; allDay: boolean },
+): T {
+  const start = input.start ?? existing?.start, allDay = input.allDay ?? existing?.allDay;
+  const match = allDay && start && input.end ? /^(\d{4})-(\d{2})-(\d{2})T00:00(?::00(?:\.0+)?)?(.*)$/.exec(input.end) : null;
+  if (!match || Date.parse(input.end!) <= Date.parse(start!)) return input;
   const day = new Date(Date.UTC(+match[1]!, +match[2]! - 1, +match[3]! - 1)).toISOString().slice(0, 10);
   return { ...input, end: `${day}T00:00:00${match[4]}` };
 }
@@ -92,7 +95,10 @@ function sourcePropertyValue(field: FieldPB, cell: CellPB) {
   const value = fromBinary(schema, cell.data);
   // JSON drops unknown fields, including those nested in checklist and select options.
   if (toBinary(schema, value).length !== toBinary(schema, value, { writeUnknownFields: false }).length) throw new Error('The property has unknown data.');
-  return toJsonString(schema, value, { alwaysEmitImplicit: true });
+  const json = toJson(schema, value, { alwaysEmitImplicit: true });
+  if (field.fieldType !== FieldType.DateTime) return JSON.stringify(json);
+  const { timezoneId } = fromBinary(DateTypeOptionPBSchema, field.typeOptionData);
+  return JSON.stringify(Object.assign({ timezoneId: timezoneId || Intl.DateTimeFormat().resolvedOptions().timeZone }, json));
 }
 
 function calendarDateField(fields: readonly FieldPB[], fieldId?: string) {
@@ -588,10 +594,14 @@ export class HyperBotsProjectTasks {
       if (isDocumentEmpty === false || (attachmentCount ?? 0n) > 0n) throw new HyperBotsToolError('refused', 'This row has document content or attachments. Keep it in place until those are transferred in the app.');
       if (isDocumentEmpty !== true || attachmentCount !== 0n) throw unverified();
     }
-    const handled = new Set([table.primary.id, table.descriptionField?.id, ...(taskFields ? [table.statusField?.id, table.peopleField?.id, table.mappedAssignee?.id, table.config?.start_field_id, table.config?.end_field_id] : [])]);
+    // The copied schedule has day precision. Preserve the original Date cells before deleting the source.
+    const handled = new Set([table.primary.id, table.descriptionField?.id,
+      ...(taskFields ? [table.statusField?.id, table.peopleField?.id, table.mappedAssignee?.id] : []),
+      ...(keep ? [table.config?.start_field_id, table.config?.end_field_id] : []),
+    ]);
     const extra: string[] = [];
     for (const field of table.fields) {
-      if (handled.has(field.id) || /^HyperTask (Hub origin|project assignment)$/i.test(field.name)) continue;
+      if (handled.has(field.id) || (field.fieldType === FieldType.RichText && /^HyperTask (Hub origin|project assignment)$/i.test(field.name))) continue;
       const cell = await table.core.read('GetCell', CellPBSchema, CellIdPBSchema, { viewId: table.view.id, rowId, fieldId: field.id });
       // An existing checkbox or time cell can encode false or zero as empty bytes.
       const hasDefault = cell.oneOfFieldType.value === field.fieldType && (field.fieldType === FieldType.Checkbox || field.fieldType === FieldType.Time);
@@ -659,7 +669,10 @@ export class HyperBotsProjectTasks {
             if (!option) { option = await core.read('CreateSelectOption', SelectOptionPBSchema, CreateSelectOptionPayloadPBSchema, { viewId: source.view.id, fieldId: projectField.id, optionName: target.project.name }); await this.writeOptions(core, source.view.id, projectField, [...selectOptions(projectField), option]); }
             await core.writeVoid('UpdateSelectOptionCell', SelectOptionCellChangesetPBSchema, { cellIdentifier: { viewId: source.view.id, rowId: input.rowId, fieldId: projectField.id }, insertOptionIds: [option.id], deleteOptionIds: (await source.selected(input.rowId, projectField.id)).filter(item => item.id !== option.id).map(item => item.id) });
           } else throw new HyperBotsToolError('refused', 'The source Project property must be text or a select property.');
-        } else await core.writeVoid('DeleteRows', RepeatedRowIdPBSchema, { viewId: source.view.id, rowIds: [input.rowId] });
+        } else {
+          if (source.gantt && copied.task.description !== description) throw new HyperBotsToolError('refused', 'HyperTask could not verify the copied description.');
+          await core.writeVoid('DeleteRows', RepeatedRowIdPBSchema, { viewId: source.view.id, rowIds: [input.rowId] });
+        }
       } catch (error) {
         return { moved: false, partial: true, sourceViewId: source.view.id, sourceRowId: input.rowId, destinationViewId: copied.viewId, destinationRowId: copied.task.rowId,
           message: `Destination task ${copied.task.rowId} is saved. Source removal or project assignment could not be confirmed; inspect both rows before retrying. ${error instanceof Error ? error.message : String(error)}` };
@@ -699,14 +712,15 @@ export class HyperBotsProjectTasks {
     return { rowId, title: task.title, description: task.description, start: iso(timestamp), end: iso(end), allDay: !date?.includeTime };
   }
   async bindEvent(raw: Partial<HyperBotsEventCreate> & { rowId?: string }, signal: AbortSignal): Promise<HyperBotsBinding> {
-    const input = hyperAllDayLastDay(raw);
-    const scope = await this.eventScope(input, signal);
+    const scope = await this.eventScope(raw, signal);
+    const input = hyperAllDayLastDay(raw, scope.event);
+    const allDay = input.allDay ?? scope.event?.allDay;
     const card: HyperBotsCardRow[] = [];
     if (scope.event) card.push({ label: 'Existing event', value: `\u200E\u2068${scope.event.title}\u2069` });
     if (input.title) card.push({ label: 'Title', value: `\u200E\u2068${input.title}\u2069` });
     if (input.description !== undefined || input.source) card.push({ label: 'Description', value: this.sourceDescription(input.description, input.source) || 'Clear description', long: true });
-    if (input.start) card.push({ label: 'Start', value: when(input.start, input.allDay) });
-    if (input.end) card.push({ label: 'End', value: when(input.end, input.allDay) });
+    if (input.start) card.push({ label: 'Start', value: when(input.start, allDay) });
+    if (input.end) card.push({ label: 'End', value: when(input.end, allDay) });
     if (input.allDay !== undefined) card.push({ label: 'All day', value: input.allDay ? 'Yes' : 'No' });
     await scope.core.pin();
     return { destination: scope.view ? this.label(scope.view, scope.items) : '\u200EGeneral / Hyper-Event', fingerprint: scope.fingerprint, card };
@@ -751,7 +765,7 @@ export class HyperBotsProjectTasks {
     return { viewId: tables.find(source => !source.project)?.view.id ?? null, events, nextOffset: !input.rowId && scanned < candidates.length ? offset + scanned : null };
   }
   createEvent(input: HyperBotsEventCreate, signal: AbortSignal, approved?: string | null) { return this.serialize(() => this.writeEvent(hyperAllDayLastDay(input), signal, approved)); }
-  updateEvent(input: HyperBotsEventUpdate, signal: AbortSignal, approved?: string | null) { return this.serialize(() => this.writeEvent(hyperAllDayLastDay(input), signal, approved)); }
+  updateEvent(input: HyperBotsEventUpdate, signal: AbortSignal, approved?: string | null) { return this.serialize(() => this.writeEvent(input, signal, approved)); }
   private async writeEvent(input: HyperBotsEventCreate | HyperBotsEventUpdate, signal: AbortSignal, approved?: string | null) {
     let scope = await this.eventScope(input, signal); this.verify(approved, scope.fingerprint);
     if (!scope.view) {
@@ -763,7 +777,8 @@ export class HyperBotsProjectTasks {
     const start = input.start ?? scope.event?.start;
     if (!start) throw new HyperBotsToolError('args', 'Specify a start time.');
     const allDay = input.allDay ?? scope.event?.allDay ?? false;
-    const end = input.end ?? (input.start === undefined ? scope.event?.end : undefined) ?? new Date(Date.parse(start) + (allDay ? 0 : 3_600_000)).toISOString();
+    const requestedEnd = scope.event ? hyperAllDayLastDay(input, scope.event).end : input.end;
+    const end = requestedEnd ?? (input.start === undefined ? scope.event?.end : undefined) ?? new Date(Date.parse(start) + (allDay ? 0 : 3_600_000)).toISOString();
     if (!Number.isFinite(Date.parse(start)) || !Number.isFinite(Date.parse(end)) || Date.parse(end) < Date.parse(start)) throw new HyperBotsToolError('args', 'Event end must be at or after start.');
     const table = scope.table!;
     let dateField = scope.dateField;
