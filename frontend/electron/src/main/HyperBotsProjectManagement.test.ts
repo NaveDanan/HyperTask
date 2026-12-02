@@ -5,6 +5,7 @@ import { create, fromBinary, toBinary, type DescMessage, type MessageInitShape }
 import { describe, expect, it, vi } from 'vitest';
 import { hyperProjectViews } from '@shared/HyperGeneralProject';
 import { DocumentDataPBSchema } from '@shared/protobuf/hyper-document/entities_pb';
+import { ErrorCode } from '@shared/protobuf/hyper-error/code_pb';
 import { HyperErrorSchema } from '@shared/protobuf/hyper-error/errors_pb';
 import { AFAccessLevelPB, CreateViewPayloadPBSchema, RepeatedSharedUserPBSchema, RepeatedViewPBSchema, SharePageWithUserPayloadPBSchema, ViewIdPBSchema, ViewLayoutPB, ViewPBSchema, ViewSectionPB, type SharedUserPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { UpdateViewIconPayloadPBSchema } from '@shared/protobuf/hyper-folder/icon_pb';
@@ -22,7 +23,7 @@ import { Status } from './core/protocol';
 const signal = new AbortController().signal;
 const ok = <D extends DescMessage>(schema: D, value: MessageInitShape<D>) => ({ status: Status.Ok, payload: toBinary(schema, create(schema, value)) });
 const empty = () => ({ status: Status.Ok, payload: new Uint8Array() });
-const refused = (msg: string) => ok(HyperErrorSchema, { msg });
+const failed = (code: ErrorCode, msg = 'raw server diagnostic') => ({ ...ok(HyperErrorSchema, { code, msg }), status: Status.Err });
 const view = (id: string, name: string, parentViewId = 'space', extra?: object) => create(ViewPBSchema, { id, name, parentViewId, layout: ViewLayoutPB.Document, ...(extra ? { oneOfExtra: { case: 'extra', value: JSON.stringify(extra) } } : {}) });
 const shareInput = { projectId: 'project', people: [{ name: 'New person', email: 'new@example.com' }], accessLevel: 'readAndWrite' as const };
 async function fixture(journal = new HyperBotsStore(null), auth = AuthTypePB.Server) {
@@ -34,20 +35,20 @@ async function fixture(journal = new HyperBotsStore(null), auth = AuthTypePB.Ser
     members: [create(WorkspaceMemberPBSchema, { name: 'Owner', email: 'owner@example.com', role: AFRolePB.Owner }), create(WorkspaceMemberPBSchema, { name: 'Verified member', email: 'member@example.com', role: AFRolePB.Member })],
     creates: [] as ReturnType<typeof fromBinary<typeof CreateViewPayloadPBSchema>>[],
     invitations: [] as string[], shares: [] as string[],
-    fail: undefined as ((event: string, payload: Uint8Array) => 'refused' | 'transport' | undefined) | undefined,
+    fail: undefined as ((event: string, payload: Uint8Array) => ErrorCode | 'transport' | undefined) | undefined,
     updateShared: true,
   };
   const request: HyperBotsProjectRequest = vi.fn(async (event, payload) => {
     const failure = state.fail?.(event, payload);
     if (failure === 'transport') throw Error('Connection lost after request');
-    if (failure === 'refused') return { ...refused('Server refused this delivery'), status: Status.Err };
+    if (failure !== undefined) return failed(failure);
     switch (event) {
       case 'GetUserProfile': return ok(UserProfilePBSchema, state.profile);
       case 'GetCurrentWorkspaceSetting': return ok(WorkspaceLatestPBSchema, { workspaceId: state.workspaceId });
       case 'GetAllViews': return ok(RepeatedViewPBSchema, { items: state.views });
       case 'GetView': {
         const id = fromBinary(ViewIdPBSchema, payload).value, found = state.views.find(item => item.id === id);
-        if (!found) return { ...refused('View unavailable'), status: Status.Err };
+        if (!found) return failed(ErrorCode.RecordNotFound);
         return ok(ViewPBSchema, found);
       }
       case 'CreateView': {
@@ -142,7 +143,7 @@ describe('HyperBot project creation and sharing', () => {
     }
   });
   it('reports the created project and saved child IDs when a later view fails', async () => {
-    const { state, run } = await fixture(); state.fail = event => event === 'CreateView' && state.creates.length === 2 ? 'refused' : undefined;
+    const { state, run } = await fixture(); state.fail = event => event === 'CreateView' && state.creates.length === 2 ? ErrorCode.InvalidRequest : undefined;
     expect(await run('hypertask_create_project', { name: 'Partial project', views: ['kanban', 'gantt', 'calendar'] })).toMatchObject({ created: true, partial: true, projectId: expect.any(String), pending: 'gantt', views: [{ kind: 'kanban' }] });
     expect(state.creates).toHaveLength(2);
   });
@@ -183,8 +184,8 @@ describe('HyperBot project creation and sharing', () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hyper-bots-project-deliveries-')), file = path.join(directory, 'state.json');
     try {
       const { state, request, key, run } = await fixture(new HyperBotsStore(file));
-      state.fail = event => event === 'SharePageWithUser' ? 'refused' : undefined;
-      expect(await run('hypertask_share_project', shareInput)).toMatchObject({ completed: false, partial: true, results: [{ invitation: 'sent', share: 'failed', error: 'Server refused this delivery' }] });
+      state.fail = event => event === 'SharePageWithUser' ? ErrorCode.NotEnoughPermissions : undefined;
+      expect(await run('hypertask_share_project', shareInput)).toMatchObject({ completed: false, partial: true, results: [{ invitation: 'sent', share: 'failed', error: 'Your HyperTask account does not have permission for this action.' }] });
       state.fail = undefined;
       const restarted = new HyperBotsProjectTasks(request, key, { deliveries: new HyperBotsStore(file) });
       const binding = await restarted.bindShareProject(shareInput, signal);
@@ -202,6 +203,23 @@ describe('HyperBot project creation and sharing', () => {
     const afterFirst = vi.mocked(request).mock.calls.filter(([name]) => name === event).length;
     expect(await run('hypertask_share_project', shareInput)).toMatchObject({ completed: false, results: [{ pending: expect.stringContaining('unknown') }] });
     expect(vi.mocked(request).mock.calls.filter(([name]) => name === event)).toHaveLength(afterFirst);
+  });
+  it.each([ErrorCode.RequestTimeout, ErrorCode.NetworkError, ErrorCode.Internal])('keeps an ambiguous core error (%s) in the delivery journal', async code => {
+    const { state, run, request } = await fixture();
+    state.fail = event => event === 'InviteWorkspaceMember' ? code : undefined;
+    const result = await run('hypertask_share_project', shareInput);
+    expect(result).toMatchObject({ completed: false, results: [{ invitation: 'unknown', share: 'notAttempted' }] });
+    expect(JSON.stringify(result)).not.toContain('raw server diagnostic');
+    state.fail = undefined;
+    await run('hypertask_share_project', shareInput);
+    expect(vi.mocked(request).mock.calls.filter(([name]) => name === 'InviteWorkspaceMember')).toHaveLength(1);
+    expect(state.shares).toEqual([]);
+  });
+  it('reports an expired session before sending a workspace invitation', async () => {
+    const { state, run, request } = await fixture();
+    state.fail = event => event === 'GetWorkspaceMembers' ? ErrorCode.UserUnauthorized : undefined;
+    await expect(run('hypertask_share_project', shareInput)).rejects.toThrow('Sign in again');
+    expect(vi.mocked(request).mock.calls.some(([name]) => ['InviteWorkspaceMember', 'SharePageWithUser'].includes(name))).toBe(false);
   });
   it('does not repeat accepted sharing when cache has not refreshed and reports unverified access accurately', async () => {
     const { state, run } = await fixture(); state.updateShared = false;
