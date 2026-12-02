@@ -309,7 +309,7 @@ function PersonConfirmationSlot({
           </div>
         </div>
       ) : (
-        <p className="text-xs text-destructive">
+        <p dir="auto" className="text-start text-xs text-destructive">
           {slot.error ||
             t(
               'hyperVoiceAssistant.personUnresolvedHint',
@@ -320,8 +320,9 @@ function PersonConfirmationSlot({
 
       {slot.candidates.length > 1 && (
         <div className="space-y-1">
-          <p className="text-[11px] font-medium text-muted-foreground">
-            {t('hyperVoiceAssistant.possibleMatches', 'Possible matches:')}
+          <p dir="auto" className="text-start text-[11px] font-medium text-muted-foreground">
+            {t('hyperVoiceAssistant.possibleMatches', 'Possible matches:')}{' '}
+            <span className="tabular-nums">{slot.candidates.length}</span>
           </p>
           <div className="flex flex-col gap-1">
             {slot.candidates.map((candidate) => {
@@ -333,7 +334,7 @@ function PersonConfirmationSlot({
                   type="button"
                   onClick={() => onSelectCandidate(slot.id, candidate)}
                   className={cn(
-                    'flex items-center gap-2 rounded-md border px-2 py-1 text-start text-xs transition-colors',
+                    'flex items-center gap-2 rounded-md border px-2 py-1 text-start text-xs transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
                     isSelected
                       ? 'border-primary bg-primary/10 text-foreground'
                       : 'border-border/70 bg-background/50 hover:bg-accent',
@@ -351,8 +352,10 @@ function PersonConfirmationSlot({
                     <bdi className="block truncate font-medium" title={candidate.name}>{candidate.name}</bdi>
                     <span className="flex flex-wrap gap-x-2 text-[11px] text-muted-foreground">
                       <bdi dir="ltr" className="max-w-full break-all">{candidate.email}</bdi>
-                      {candidate.title && (
-                        <bdi className="min-w-0 flex-1 truncate" title={candidate.title}>{candidate.title}</bdi>
+                      {(candidate.title || candidate.department) && (
+                        <bdi className="min-w-0 flex-1 truncate" title={[candidate.title, candidate.department].filter(Boolean).join(' · ')}>
+                          {[candidate.title, candidate.department].filter(Boolean).join(' · ')}
+                        </bdi>
                       )}
                     </span>
                   </span>
