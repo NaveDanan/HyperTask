@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { HyperBotsEngineError, HyperBotsOpenAIEngine, hyperBotsReadEndpoint, hyperBotsSafeError, type HyperBotsEndpoint } from './HyperBotsEngine';
 import type { HyperBotsToolSpec } from './HyperBotsStore';
 
@@ -179,7 +179,15 @@ test('hyperBotsReadEndpoint parses Settings → Connections → AI endpoint and 
     write({ ...base, base_url: 'https://user:pw@llm.example.test/v1' });
     await expect(hyperBotsReadEndpoint(dir, unprotect)).rejects.toThrow(/without credentials/);
     write(base);
-    await expect(hyperBotsReadEndpoint(dir, async () => { throw new Error('dpapi'); })).rejects.toThrow(/decrypt/);
+    const temporarilyUnavailable = vi.fn<(blob: string) => Promise<string>>()
+      .mockRejectedValueOnce(new Error('DPAPI temporarily unavailable'))
+      .mockResolvedValueOnce('plain:BLOB');
+    await expect(hyperBotsReadEndpoint(dir, temporarilyUnavailable)).resolves.toMatchObject({ apiKey: 'plain:BLOB' });
+    expect(temporarilyUnavailable.mock.calls).toEqual([['BLOB'], ['BLOB']]);
+
+    const unavailable = vi.fn(async () => { throw new Error('DPAPI detail'); });
+    await expect(hyperBotsReadEndpoint(dir, unavailable)).rejects.toThrow(/decrypt.*Settings → Connections → AI endpoint/);
+    expect(unavailable).toHaveBeenCalledTimes(2);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

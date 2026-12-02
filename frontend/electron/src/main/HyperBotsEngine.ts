@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { endpointApiUrl, shouldUseResponses, validateEndpointUrl } from '@shared/openai-endpoint';
 import type { HyperBotsChatMessage, HyperBotsToolCall, HyperBotsToolSpec } from './HyperBotsStore';
 
@@ -227,7 +228,17 @@ export async function hyperBotsReadEndpoint(supportDirectory: string, unprotect:
   const protectedKey = str('protected_key');
   let apiKey = '';
   if (protectedKey) {
-    try { apiKey = await unprotect(protectedKey); } catch { throw new HyperBotsEngineError('Could not decrypt the model endpoint key. Save it again in Settings → Connections → AI endpoint.'); }
+    try {
+      apiKey = await unprotect(protectedKey);
+    } catch {
+      // The Windows credential store can temporarily fail while the session becomes available.
+      await delay(250);
+      try {
+        apiKey = await unprotect(protectedKey);
+      } catch {
+        throw new HyperBotsEngineError('Could not decrypt the saved model endpoint key. Try again after unlocking your Windows session. If the error persists, re-enter and save the key in Settings → Connections → AI endpoint.');
+      }
+    }
   }
   return { baseUrl, apiKey, defaultModel: model };
 }
