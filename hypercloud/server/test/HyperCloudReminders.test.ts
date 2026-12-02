@@ -152,5 +152,8 @@ describe('HyperCloud reminders', () => {
     expect(message.html).toContain('&lt;Planning&gt;');
     expect(message.html).toContain('&amp;item=event');
     expect(message.messageId).toMatch(/^<[a-f0-9]{64}@example\.test>$/);
+    const messageId = (dueAt: string) => hyperCloudReminderMail(config.from, { id, workspaceId, ownerId: userId, recipient: email, input: { ...change.input, dueAt } }).messageId;
+    expect(messageId(change.input.dueAt)).toBe(message.messageId);
+    expect(messageId(new Date(Date.parse(change.input.dueAt) + 600_000).toISOString())).not.toBe(message.messageId);
   });
 });

@@ -64,7 +64,7 @@ export function hyperCloudReminderMail(from: HyperCloudSmtpConfig['from'], email
   const due = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short', timeZone: input.timeZone })
     .format(new Date(input.dueAt)) + ' (' + input.timeZone + ')';
   const link = input.target ? hyperReminderLink(email.workspaceId, input.target) : null;
-  const hash = createHash('sha256').update([email.workspaceId, email.ownerId, email.id].join('/')).digest('hex');
+  const hash = createHash('sha256').update([email.workspaceId, email.ownerId, email.id, input.dueAt].join('/')).digest('hex');
   return {
     from, to: email.recipient, messageId: '<' + hash + '@' + from.address.split('@')[1] + '>',
     subject: 'HyperTask reminder — ' + input.title.replace(/[\u0000-\u001f\u007f]+/g, ' '),
