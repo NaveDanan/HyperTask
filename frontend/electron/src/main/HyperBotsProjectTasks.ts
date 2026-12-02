@@ -16,19 +16,24 @@ import { DatabaseLayoutPB, LayoutSettingChangesetPBSchema } from '@shared/protob
 import type { HyperBotsListProjects, HyperBotsCreateProjectView, HyperBotsMoveTask, HyperBotsEventSearch, HyperBotsEventCreate, HyperBotsEventUpdate, HyperBotsEventMove } from './HyperBotsProjectTools';
 import { ensureHyperGeneralProjectCore } from './HyperGeneralProjectCore';
 import { createHash } from 'node:crypto';
-import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
+import { create, fromBinary, toBinary, toJsonString, type DescMessage } from '@bufbuild/protobuf';
 import type { HyperBotsCardRow } from '@shared/HyperBots';
 import { hyperParseMentions, hyperSerializeMention, type HyperMention } from '@shared/HyperPeopleMentions';
 import { HyperPeopleFieldIcon, hyperIsPeopleField } from '@shared/HyperPeopleProperty';
 import { hyperTaskViewExtra, hyperTaskViewKind } from '@shared/HyperTaskView';
 import { DatabasePBSchema, DatabaseViewIdPBSchema } from '@shared/protobuf/hyper-database2/database_entities_pb';
-import { CellChangesetPBSchema, CellIdPBSchema, CellPBSchema, CreateSelectOptionPayloadPBSchema } from '@shared/protobuf/hyper-database2/cell_entities_pb';
+import { CellChangesetPBSchema, CellIdPBSchema, CellPBSchema, CreateSelectOptionPayloadPBSchema, type CellPB } from '@shared/protobuf/hyper-database2/cell_entities_pb';
+import { CheckboxCellDataPBSchema } from '@shared/protobuf/hyper-database2/checkbox_entities_pb';
+import { ChecklistCellDataPBSchema } from '@shared/protobuf/hyper-database2/checklist_entities_pb';
 import { CreateFieldPayloadPBSchema, FieldChangesetPBSchema, FieldPBSchema, FieldType, GetFieldPayloadPBSchema, RepeatedFieldPBSchema, TypeOptionChangesetPBSchema, type FieldPB } from '@shared/protobuf/hyper-database2/field_entities_pb';
 import { RepeatedGroupPBSchema } from '@shared/protobuf/hyper-database2/group_pb';
 import { OrderObjectPositionTypePB } from '@shared/protobuf/hyper-database2/position_entities_pb';
-import { CreateRowPayloadPBSchema, RowMetaPBSchema } from '@shared/protobuf/hyper-database2/row_entities_pb';
+import { CreateRowPayloadPBSchema, DatabaseViewRowIdPBSchema, RowMetaPBSchema } from '@shared/protobuf/hyper-database2/row_entities_pb';
 import { SelectOptionCellChangesetPBSchema, SelectOptionCellDataPBSchema, SelectOptionColorPB, SelectOptionPBSchema, SingleSelectTypeOptionPBSchema, MultiSelectTypeOptionPBSchema } from '@shared/protobuf/hyper-database2/select_option_entities_pb';
 import { DatabaseViewSettingPBSchema } from '@shared/protobuf/hyper-database2/setting_entities_pb';
+import { TimeCellDataPBSchema } from '@shared/protobuf/hyper-database2/time_entities_pb';
+import { TimestampCellDataPBSchema } from '@shared/protobuf/hyper-database2/timestamp_entities_pb';
+import { URLCellDataPBSchema } from '@shared/protobuf/hyper-database2/url_entities_pb';
 import { CreateViewPayloadPBSchema, RepeatedViewPBSchema, UpdateViewPayloadPBSchema, ViewIdPBSchema, ViewLayoutPB, ViewPBSchema, type ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { QueryWorkspacePBSchema, RepeatedWorkspaceMemberPBSchema } from '@shared/protobuf/hyper-user/workspace_pb';
 import { HyperBotsGanttTasks } from './HyperBotsGanttTasks';
@@ -37,6 +42,19 @@ import type { HyperBotsProjectCreate, HyperBotsProjectDestination, HyperBotsProj
 import { HyperBotsToolError, type HyperBotsBinding } from './HyperBotsRuntime';
 
 const decoder = new TextDecoder();
+const strictDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const textPropertyTypes = new Set([FieldType.RichText, FieldType.Number, FieldType.Summary, FieldType.Translate]);
+const propertySchemas = new Map<FieldType, DescMessage>([
+  [FieldType.DateTime, DateCellDataPBSchema],
+  [FieldType.SingleSelect, SelectOptionCellDataPBSchema],
+  [FieldType.MultiSelect, SelectOptionCellDataPBSchema],
+  [FieldType.Checkbox, CheckboxCellDataPBSchema],
+  [FieldType.URL, URLCellDataPBSchema],
+  [FieldType.Checklist, ChecklistCellDataPBSchema],
+  [FieldType.LastEditedTime, TimestampCellDataPBSchema],
+  [FieldType.CreatedTime, TimestampCellDataPBSchema],
+  [FieldType.Time, TimeCellDataPBSchema],
+]);
 const fold = (value: string) => value.trim().toLowerCase();
 const statusKey = (value: string) => fold(value).replace(/[\s_-]+/g, '');
 const statuses = [
@@ -63,6 +81,23 @@ function selectOptions(field: FieldPB) {
   if (field.fieldType === FieldType.SingleSelect) return fromBinary(SingleSelectTypeOptionPBSchema, field.typeOptionData).options;
   if (field.fieldType === FieldType.MultiSelect) return fromBinary(MultiSelectTypeOptionPBSchema, field.typeOptionData).options;
   return [];
+}
+
+function sourcePropertyValue(field: FieldPB, cell: CellPB) {
+  const storedType = cell.oneOfFieldType.value;
+  if (storedType !== undefined && storedType !== field.fieldType) throw new Error('The property type changed.');
+  if (textPropertyTypes.has(field.fieldType)) return strictDecoder.decode(cell.data);
+  const schema = propertySchemas.get(field.fieldType);
+  if (!schema) throw new Error('This property type cannot be transferred into a description.');
+  const value = fromBinary(schema, cell.data);
+  // JSON drops unknown fields, including those nested in checklist and select options.
+  if (toBinary(schema, value).length !== toBinary(schema, value, { writeUnknownFields: false }).length) throw new Error('The property has unknown data.');
+  return toJsonString(schema, value, { alwaysEmitImplicit: true });
+}
+
+function calendarDateField(fields: readonly FieldPB[], fieldId?: string) {
+  return fields.find(field => field.id === fieldId && field.fieldType === FieldType.DateTime)
+    ?? fields.find(field => field.fieldType === FieldType.DateTime);
 }
 
 /** Native tasks in the owner's current workspace. All writes use the same view and row events as the renderer. */
@@ -191,13 +226,17 @@ export class HyperBotsProjectTasks {
     // Prefer project rows over their existing General aggregate mirrors.
     const sources = [...candidates, ...views.filter(view => kind === 'calendar' ? hyperIsGeneralCalendar(view) : hyperTaskViewKind(view) === 'general').map(view => ({ view, project: undefined }))];
     const loaded = await hyperMapProjects(sources, async source => {
-      try { return { ...source, table: await this.table(core, source.view) }; } catch { return undefined; }
+      try {
+        const table = await this.table(core, source.view);
+        const dateField = kind === 'calendar' ? calendarDateField(table.fields, table.settings?.layoutSetting?.oneOfCalendar.value?.fieldId) : undefined;
+        return { ...source, table, dateField, key: JSON.stringify([table.database.id, dateField?.id]) };
+      } catch { return undefined; }
     });
-    const generalDatabases = new Set(loaded.flatMap(source => source && !source.project ? [source.table.database.id] : []));
+    const generalKeys = new Set(loaded.flatMap(source => source && !source.project ? [source.key] : []));
     const seen = new Set<string>();
     return loaded.flatMap(source => {
-      if (!source || seen.has(source.table.database.id) || source.project && generalDatabases.has(source.table.database.id)) return [];
-      seen.add(source.table.database.id); return [source];
+      if (!source || seen.has(source.key) || source.project && generalKeys.has(source.key)) return [];
+      seen.add(source.key); return [source];
     });
   }
   private async aggregateTasks(core: HyperBotsProjectCore, workspaceId: string, input: HyperBotsProjectSearch) {
@@ -243,7 +282,7 @@ export class HyperBotsProjectTasks {
     while (matches.length < limit && scanned < rows.length) {
       const ids = rows.slice(scanned, scanned + Math.min(16, limit - matches.length));
       const titles = await Promise.all(ids.map(id => table.title(id)));
-      for (const [index, title] of titles.entries()) if (input.rowId || title.trim() && fold(title).includes(query)) matches.push({ rowId: ids[index]!, title });
+      for (const [index, title] of titles.entries()) if (input.rowId || (!includeProjects || title.trim()) && fold(title).includes(query)) matches.push({ rowId: ids[index]!, title });
       scanned += ids.length;
     }
     const tasks = await Promise.all(matches.map(async match => ({ ...await table.summary(match.rowId), ...match })));
@@ -300,14 +339,11 @@ export class HyperBotsProjectTasks {
     const getField = (id: string | null | undefined) => fields.items.find(field => field.id === id);
     const descriptionField = fields.items.find(field => field.fieldType === FieldType.RichText && !field.isPrimary && ['description', 'notes'].includes(fold(field.name)));
     const config = await gantt?.config();
-    let groupField: FieldPB | undefined;
-    if (!gantt) {
-      const [settings, groups] = await Promise.all([
-        core.read('GetDatabaseSetting', DatabaseViewSettingPBSchema, DatabaseViewIdPBSchema, args),
-        core.read('GetGroups', RepeatedGroupPBSchema, DatabaseViewIdPBSchema, args),
-      ]);
-      groupField = getField(settings.groupSettings?.items[0]?.fieldId ?? groups.items[0]?.fieldId);
-    }
+    const [settings, groups] = gantt ? [] : await Promise.all([
+      core.read('GetDatabaseSetting', DatabaseViewSettingPBSchema, DatabaseViewIdPBSchema, args),
+      core.read('GetGroups', RepeatedGroupPBSchema, DatabaseViewIdPBSchema, args),
+    ]);
+    const groupField = getField(settings?.groupSettings?.items[0]?.fieldId ?? groups?.items[0]?.fieldId);
     const ganttColorField = getField(config?.color_field_id);
     const requestedColorField = (hyperTaskViewExtra(view)?.hyper_gantt as { color_field_id?: unknown } | undefined)?.color_field_id;
     const statusFromColor = ganttColorField && (requestedColorField === ganttColorField.id || /status/i.test(ganttColorField.name)
@@ -333,7 +369,7 @@ export class HyperBotsProjectTasks {
       const assignees = peopleIn(people);
       return { rowId, title: name, description, status: status[0]?.name ?? null, assignees: assignees.length ? assignees : mapped.map(option => ({ name: option.name })), ...dates };
     };
-    return { core, view, database, rowIds, primary, fields: fields.items, groupField, statusField, peopleField, mappedAssignee, descriptionField, gantt, config, readText, selected, title, summary };
+    return { core, view, database, rowIds, primary, fields: fields.items, settings, groupField, statusField, peopleField, mappedAssignee, descriptionField, gantt, config, readText, selected, title, summary };
   }
 
   private async changeTask(table: Awaited<ReturnType<HyperBotsProjectTasks['table']>>, input: HyperBotsProjectCreate | HyperBotsProjectUpdate, rowId?: string) {
@@ -543,16 +579,29 @@ export class HyperBotsProjectTasks {
     return { destination: target.label, fingerprint, card: [{ label: 'Task', value: `\u200E\u2068${task.title}\u2069` }, { label: 'From', value: this.label(source.view, target.items) }, { label: 'To', value: target.label }, { label: 'Description', value: task.description || 'No description', long: !!task.description }, { label: 'Status', value: task.status || 'No status' }, { label: 'Assignees', value: task.assignees.map(person => person.name).join(', ') || 'None' }, ...(task.startDate ? [{ label: 'Start date', value: task.startDate }] : []), ...(task.endDate ? [{ label: 'End date', value: task.endDate }] : [])] };
   }
   private async preserveSource(table: Awaited<ReturnType<HyperBotsProjectTasks['table']>>, rowId: string, description: string, keep: boolean, taskFields = true) {
-    const meta = table.database.rows.find(row => row.id === rowId);
-    if (!keep && (meta?.oneOfIsDocumentEmpty.value === false || (meta?.oneOfAttachmentCount.value ?? 0n) > 0n)) throw new HyperBotsToolError('refused', 'This row has document content or attachments. Keep it in place until those are transferred in the app. No task was moved.');
+    if (!keep) {
+      const unverified = () => new HyperBotsToolError('refused', 'HyperTask could not verify the source row’s document and attachments. Inspect the row in the app before moving it.');
+      const meta = await table.core.read('GetRowMeta', RowMetaPBSchema, DatabaseViewRowIdPBSchema, { viewId: table.view.id, rowId })
+        .catch(() => { throw unverified(); });
+      if (meta.id !== rowId) throw unverified();
+      const isDocumentEmpty = meta.oneOfIsDocumentEmpty.value, attachmentCount = meta.oneOfAttachmentCount.value;
+      if (isDocumentEmpty === false || (attachmentCount ?? 0n) > 0n) throw new HyperBotsToolError('refused', 'This row has document content or attachments. Keep it in place until those are transferred in the app.');
+      if (isDocumentEmpty !== true || attachmentCount !== 0n) throw unverified();
+    }
     const handled = new Set([table.primary.id, table.descriptionField?.id, ...(taskFields ? [table.statusField?.id, table.peopleField?.id, table.mappedAssignee?.id, table.config?.start_field_id, table.config?.end_field_id] : [])]);
     const extra: string[] = [];
     for (const field of table.fields) {
       if (handled.has(field.id) || /^HyperTask (Hub origin|project assignment)$/i.test(field.name)) continue;
       const cell = await table.core.read('GetCell', CellPBSchema, CellIdPBSchema, { viewId: table.view.id, rowId, fieldId: field.id });
-      if (!cell.data.length) continue;
-      const value = [FieldType.SingleSelect, FieldType.MultiSelect].includes(field.fieldType) ? fromBinary(SelectOptionCellDataPBSchema, cell.data).selectOptions.map(item => item.name).join(', ') : field.fieldType === FieldType.DateTime ? JSON.stringify(fromBinary(DateCellDataPBSchema, cell.data), (_, value) => typeof value === 'bigint' ? String(value) : value) : decoder.decode(cell.data);
-      if (value) extra.push(`${field.name}: ${value}`);
+      // An existing checkbox or time cell can encode false or zero as empty bytes.
+      const hasDefault = cell.oneOfFieldType.value === field.fieldType && (field.fieldType === FieldType.Checkbox || field.fieldType === FieldType.Time);
+      if (!cell.data.length && !hasDefault) continue;
+      try {
+        const value = sourcePropertyValue(field, cell);
+        if (value) extra.push(field.name + ': ' + value);
+      } catch {
+        if (!keep) throw new HyperBotsToolError('refused', 'HyperTask could not preserve the source property “' + field.name + '”. Transfer it in the app before moving this row.');
+      }
     }
     return [description, extra.length ? 'Source properties:\n' + extra.join('\n') : ''].filter(Boolean).join('\n\n');
   }
@@ -634,10 +683,8 @@ export class HyperBotsProjectTasks {
     const view = id ? await core.read('GetView', ViewPBSchema, ViewIdPBSchema, { value: id }) : undefined;
     if (view && (view.layout !== ViewLayoutPB.Calendar || !items.some(item => item.id === view.id))) throw new HyperBotsToolError('refused', 'That ID does not identify a native calendar in the current workspace.');
     const table = view && await this.table(core, view);
-    const settings = view && await core.read('GetDatabaseSetting', DatabaseViewSettingPBSchema, DatabaseViewIdPBSchema, { value: view.id });
-    const configured = settings?.layoutSetting?.oneOfCalendar.value;
-    const dateField = table?.fields.find(field => field.id === configured?.fieldId && field.fieldType === FieldType.DateTime)
-      ?? table?.fields.find(field => field.fieldType === FieldType.DateTime);
+    const configured = table?.settings?.layoutSetting?.oneOfCalendar.value;
+    const dateField = table && calendarDateField(table.fields, configured?.fieldId);
     if (input.rowId && !table?.rowIds.includes(input.rowId)) throw new HyperBotsToolError('refused', 'That event is no longer in the selected calendar.');
     const event = input.rowId && table ? await this.eventSummary(table, dateField?.id, input.rowId) : undefined;
     const fingerprint = this.hash([this.userKey, workspaceId, input.viewId ?? 'general-calendar', view?.parentViewId, view?.name, configured, dateField?.id, event]);
@@ -686,16 +733,14 @@ export class HyperBotsProjectTasks {
     const tables = await this.aggregateTables(core, 'calendar');
     const rows = [];
     for (const source of tables) {
-      const settings = await core.read('GetDatabaseSetting', DatabaseViewSettingPBSchema, DatabaseViewIdPBSchema, { value: source.view.id });
-      const field = source.table.fields.find(field => field.id === settings.layoutSetting?.oneOfCalendar.value?.fieldId && field.fieldType === FieldType.DateTime) ?? source.table.fields.find(field => field.fieldType === FieldType.DateTime);
-      for (const rowId of source.table.rowIds) rows.push({ ...source, rowId, field });
+      for (const rowId of new Set(source.table.rowIds)) rows.push({ ...source, rowId });
     }
     const offset = input.offset ?? 0, limit = input.limit ?? 15;
     const candidates = input.rowId ? rows.filter(row => row.rowId === input.rowId) : rows.slice(offset);
     const events = []; let scanned = 0;
     for (const row of candidates) {
       scanned++;
-      const event = await this.eventSummary(row.table, row.field?.id, row.rowId);
+      const event = await this.eventSummary(row.table, row.dateField?.id, row.rowId);
       if (input.query && !fold(event.title).includes(fold(input.query))) continue;
       if (input.start && (!event.end || Date.parse(event.end) < Date.parse(input.start))) continue;
       if (input.end && (!event.start || Date.parse(event.start) >= Date.parse(input.end))) continue;

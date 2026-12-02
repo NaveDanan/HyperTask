@@ -3,6 +3,9 @@ import { expect, it, vi } from 'vitest';
 import { CellIdPBSchema, CellPBSchema } from '@shared/protobuf/hyper-database2/cell_entities_pb';
 import { DatabasePBSchema } from '@shared/protobuf/hyper-database2/database_entities_pb';
 import { FieldType, RepeatedFieldPBSchema } from '@shared/protobuf/hyper-database2/field_entities_pb';
+import { RepeatedGroupPBSchema } from '@shared/protobuf/hyper-database2/group_pb';
+import { DatabaseViewSettingPBSchema } from '@shared/protobuf/hyper-database2/setting_entities_pb';
+import { SelectOptionCellDataPBSchema } from '@shared/protobuf/hyper-database2/select_option_entities_pb';
 import { RepeatedViewPBSchema, ViewLayoutPB, ViewPBSchema } from '@shared/protobuf/hyper-folder/view_pb';
 import { WorkspaceLatestPBSchema } from '@shared/protobuf/hyper-folder/workspace_pb';
 import { UserProfilePBSchema } from '@shared/protobuf/hyper-user/user_profile_pb';
@@ -10,12 +13,11 @@ import { hyperBotsReadIdentity } from '../HyperBotsHub';
 import { DateCellDataPBSchema } from '@shared/protobuf/hyper-database2/date_entities_pb';
 import { FieldPBSchema } from '@shared/protobuf/hyper-database2/field_entities_pb';
 import { HyperBotsGanttTasks } from '../HyperBotsGanttTasks';
-import { HyperBotsProjectTasks } from '../HyperBotsProjectTasks';
 import { Status } from '../core/protocol';
 import { DocumentTextPBSchema } from '@shared/protobuf/hyper-document/entities_pb';
-import { HyperHubAccessLost } from './HyperTaskHubSync';
+import { HyperHubAccessLost, HyperTaskHubSync, hyperHubQueryKey } from './HyperTaskHubSync';
 import { HyperHubPageSource, HyperHubProjectSource, hyperHubMirror } from './HyperHubProjectSource';
-import { scope } from './HyperTaskHub.test-support';
+import { disk, scope } from './HyperTaskHub.test-support';
 
 it('requires the configured origin, context path and exact key for automatic mirror matching', () => {
   const base = 'https://jira.example/context';
@@ -24,8 +26,9 @@ it('requires the configured origin, context path and exact key for automatic mir
     expect(hyperHubMirror('ENG-5', link, base)).toBeUndefined();
   }
 });
-it('pins to the workspace, reads both Jira text cells, emits the typed row target and skips blank starter rows', async ({ onTestFinished }) => {
+it('drops deleted tasks on refresh even when the project still contains a blank starter row', async ({ onTestFinished }) => {
   const base = 'https://jira.example/context';
+  let deleted = false;
   const done = <D extends DescMessage>(schema: D, input: MessageInitShape<D>) => ({ status: Status.Ok, payload: toBinary(schema, create(schema, input)) });
   const request = vi.fn(async (event: string, payload: Uint8Array) => {
     switch (event) {
@@ -33,24 +36,42 @@ it('pins to the workspace, reads both Jira text cells, emits the typed row targe
       case 'GetCurrentWorkspaceSetting': return done(WorkspaceLatestPBSchema, { workspaceId: 'workspace' });
       case 'GetAllViews': return done(RepeatedViewPBSchema, { items: [{ id: 'board', name: 'Kanban', layout: ViewLayoutPB.Board }] });
       case 'GetView': return done(ViewPBSchema, { id: 'board', name: 'Kanban', layout: ViewLayoutPB.Board });
-      case 'GetDatabase': return done(DatabasePBSchema, { id: 'db', rows: [{ id: 'row' }, { id: 'blank' }] });
-      case 'GetFields': return done(RepeatedFieldPBSchema, { items: ['Jira Key', 'Jira Link'].map(name => ({ id: name, name, fieldType: FieldType.RichText })) });
-      case 'GetCell': return done(CellPBSchema, { data: new TextEncoder().encode(fromBinary(CellIdPBSchema, payload).fieldId === 'Jira Key' ? 'ENG-5' : base + '/browse/ENG-5') });
+      case 'GetDatabase': return done(DatabasePBSchema, { id: 'db', rows: deleted ? [{ id: 'blank' }] : [{ id: 'row' }, { id: 'blank' }] });
+      case 'GetFields': return done(RepeatedFieldPBSchema, { items: [
+        { id: 'title', isPrimary: true, fieldType: FieldType.RichText },
+        { id: 'status', name: 'Status', fieldType: FieldType.SingleSelect },
+        ...['Jira Key', 'Jira Link'].map(name => ({ id: name, name, fieldType: FieldType.RichText })),
+      ] });
+      case 'GetGroups': return done(RepeatedGroupPBSchema, {});
+      case 'GetDatabaseSetting': return done(DatabaseViewSettingPBSchema, {});
+      case 'GetCell': {
+        const { fieldId, rowId } = fromBinary(CellIdPBSchema, payload);
+        const values: Record<string, string> = { title: rowId === 'blank' ? ' ' : 'Release', 'Jira Key': 'ENG-5', 'Jira Link': base + '/browse/ENG-5' };
+        const data = fieldId === 'status' ? toBinary(SelectOptionCellDataPBSchema, create(SelectOptionCellDataPBSchema, {
+          selectOptions: [{ name: 'Doing' }],
+        })) : new TextEncoder().encode(values[fieldId]);
+        return done(CellPBSchema, { data });
+      }
       default: throw Error(event);
     }
   });
-  const search = vi.spyOn(HyperBotsProjectTasks.prototype, 'search').mockResolvedValue({ viewId: 'board', nextOffset: null,
-    tasks: [{ rowId: 'row', title: 'Release', description: '', status: 'Doing', assignees: [] }, { rowId: 'blank', title: ' ', description: '', status: 'To Do', assignees: [] }] });
-  onTestFinished(() => search.mockRestore());
   const source = new HyperHubProjectSource(request, 'db', 'board', 'Asia/Jerusalem', base);
   const accountId = (await hyperBotsReadIdentity(request))!.key;
   const bound = { ...scope, accountId, connectionId: source.connectionId };
-  const batch = await source.read(bound, new AbortController().signal);
-  expect(batch.records).toMatchObject([{ role: 'mirror', initialState: 'doing', completion: 'open', jiraAlias: base + '/browse/ENG-5', openTarget: {
+  const signal = new AbortController().signal;
+  const storage = disk();
+  onTestFinished(storage.cleanup);
+  const store = storage.open(accountId, bound.workspaceId);
+  const sync = new HyperTaskHubSync(store, async () => true, () => bound.generation, vi.fn());
+  const inventory = () => store.current.cache[hyperHubQueryKey(source)];
+  await sync.run(bound, source, signal);
+  expect(inventory()?.records).toMatchObject([{ role: 'mirror', initialState: 'doing', completion: 'open', jiraAlias: base + '/browse/ENG-5', openTarget: {
     workspaceId: 'workspace', databaseId: 'db', viewId: 'board', rowId: 'row' } }]);
-  expect(batch.completeness).toBe('complete');
-  await expect(source.read({ ...bound, workspaceId: 'another' }, new AbortController().signal)).rejects.toThrow('workspace changed');
-  expect(search).toHaveBeenCalledTimes(1);
+  deleted = true;
+  await sync.run(bound, source, signal);
+  expect(inventory()?.records).toEqual([]);
+  expect(inventory()?.status.coverage[0].completeness).toBe('complete');
+  await expect(source.read({ ...bound, workspaceId: 'another' }, signal)).rejects.toThrow('workspace changed');
 });
 
 it('reads selected page text only while the active workspace still contains its document view', async () => {

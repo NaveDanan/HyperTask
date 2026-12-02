@@ -2,13 +2,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { create, fromBinary, toBinary, type DescMessage, type MessageInitShape } from '@bufbuild/protobuf';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { HYPER_BOTS_DEFAULT_SETTINGS, HYPER_BOTS_PROJECT_TOOLS, hyperBotsWithProjectTools } from '@shared/HyperBots';
 import { RepeatedGroupPBSchema } from '@shared/protobuf/hyper-database2/group_pb';
 import { CellIdPBSchema, CellPBSchema } from '@shared/protobuf/hyper-database2/cell_entities_pb';
+import { CheckboxCellDataPBSchema } from '@shared/protobuf/hyper-database2/checkbox_entities_pb';
+import { ChecklistCellDataPBSchema } from '@shared/protobuf/hyper-database2/checklist_entities_pb';
 import { DatabasePBSchema, DatabaseViewIdPBSchema } from '@shared/protobuf/hyper-database2/database_entities_pb';
-import { FieldType, RepeatedFieldPBSchema } from '@shared/protobuf/hyper-database2/field_entities_pb';
-import { DatabaseViewSettingPBSchema } from '@shared/protobuf/hyper-database2/setting_entities_pb';
+import { DateCellDataPBSchema } from '@shared/protobuf/hyper-database2/date_entities_pb';
+import { FieldType, GetFieldPayloadPBSchema, RepeatedFieldPBSchema } from '@shared/protobuf/hyper-database2/field_entities_pb';
+import { CreateRowPayloadPBSchema, DatabaseViewRowIdPBSchema, RowMetaPBSchema } from '@shared/protobuf/hyper-database2/row_entities_pb';
+import { DatabaseLayoutPB, DatabaseViewSettingPBSchema } from '@shared/protobuf/hyper-database2/setting_entities_pb';
+import { TimeCellDataPBSchema } from '@shared/protobuf/hyper-database2/time_entities_pb';
 import { CreateViewPayloadPBSchema, RepeatedViewPBSchema, ViewIdPBSchema, ViewLayoutPB, ViewPBSchema } from '@shared/protobuf/hyper-folder/view_pb';
 import { WorkspaceLatestPBSchema } from '@shared/protobuf/hyper-folder/workspace_pb';
 import { SignUpPayloadPBSchema } from '@shared/protobuf/hyper-user/auth_pb';
@@ -23,6 +28,8 @@ import { coreBinaryPath } from './core/binary';
 import { CoreProcess } from './core/process';
 import { Status } from './core/protocol';
 
+const ok = <D extends DescMessage>(schema: D, input: MessageInitShape<D>) => ({ status: Status.Ok, payload: toBinary(schema, create(schema, input)) });
+
 it('adds project tools once to legacy Scout settings and retains future opt-outs', () => {
   const legacy = structuredClone(HYPER_BOTS_DEFAULT_SETTINGS);
   delete legacy.projectToolsVersion;
@@ -36,7 +43,6 @@ it('adds project tools once to legacy Scout settings and retains future opt-outs
 });
 
 it('returns a blank-title task by exact row ID in General and in the project board', async () => {
-  const ok = <D extends DescMessage>(schema: D, input: MessageInitShape<D>) => ({ status: Status.Ok, payload: toBinary(schema, create(schema, input)) });
   const project = create(ViewPBSchema, { id: 'project', parentViewId: 'workspace' });
   const board = create(ViewPBSchema, { id: 'board', parentViewId: project.id, layout: ViewLayoutPB.Board });
   const views = [project, board];
@@ -62,6 +68,131 @@ it('returns a blank-title task by exact row ID in General and in the project boa
     expect(await tasks.search({ ...destination, query: 'named' }, signal)).toMatchObject(named);
     expect(await tasks.search({ ...destination, rowId: 'blank' }, signal)).toMatchObject({ tasks: [{ rowId: 'blank', title: '' }], nextOffset: null });
   }
+});
+
+async function moveFixture(layout: ViewLayoutPB, meta: MessageInitShape<typeof RowMetaPBSchema> | null,
+  properties: { name: string; fieldType: FieldType; data: Uint8Array }[] = []) {
+  const project = create(ViewPBSchema, { id: 'project', parentViewId: 'workspace' });
+  const views = [project, ...['source', 'target'].map(id => create(ViewPBSchema, { id, parentViewId: project.id, layout }))];
+  const date = { id: 'date', fieldType: FieldType.DateTime };
+  let copied: Record<string, string> | undefined;
+  const request = vi.fn(async (event: string, payload: Uint8Array) => {
+    switch (event) {
+      case 'GetUserProfile': return ok(UserProfilePBSchema, { id: 1n });
+      case 'GetCurrentWorkspaceSetting': return ok(WorkspaceLatestPBSchema, { workspaceId: 'workspace' });
+      case 'GetAllViews': return ok(RepeatedViewPBSchema, { items: views });
+      case 'GetView': return ok(ViewPBSchema, views.find(view => view.id === fromBinary(ViewIdPBSchema, payload).value)!);
+      case 'GetDatabase': {
+        const { value: id } = fromBinary(DatabaseViewIdPBSchema, payload);
+        return ok(DatabasePBSchema, { id, rows: id === 'source' ? [{ id: 'row' }] : copied ? [{ id: 'copy' }] : [] });
+      }
+      case 'GetFields': return ok(RepeatedFieldPBSchema, { items: [
+        { id: 'title', isPrimary: true, fieldType: FieldType.RichText }, { id: 'notes', name: 'Notes', fieldType: FieldType.RichText },
+        ...(layout === ViewLayoutPB.Calendar ? [date] : []),
+        ...(fromBinary(GetFieldPayloadPBSchema, payload).viewId === 'source' ? properties.map(({ name, fieldType }) => ({ id: name, name, fieldType })) : []),
+      ] });
+      case 'GetDatabaseSetting': return ok(DatabaseViewSettingPBSchema, layout === ViewLayoutPB.Calendar ? { layoutSetting: {
+        layoutType: DatabaseLayoutPB.Calendar, oneOfCalendar: { case: 'calendar', value: { fieldId: date.id } },
+      } } : {});
+      case 'GetGroups': return ok(RepeatedGroupPBSchema, {});
+      case 'GetCell': {
+        const { fieldId, rowId } = fromBinary(CellIdPBSchema, payload);
+        if (fieldId === date.id) return ok(CellPBSchema, { data: toBinary(DateCellDataPBSchema, create(DateCellDataPBSchema, { oneOfTimestamp: { case: 'timestamp', value: 1800000000n } })) });
+        const property = properties.find(property => property.name === fieldId);
+        const richText = rowId === 'row' ? fieldId === 'title' ? 'Source title' : '' : copied?.[fieldId] ?? '';
+        return ok(CellPBSchema, { data: property?.data ?? new TextEncoder().encode(richText) });
+      }
+      case 'GetRowMeta': return meta ? ok(RowMetaPBSchema, meta) : { status: Status.Internal, payload: new Uint8Array() };
+      case 'CreateRow':
+        copied = fromBinary(CreateRowPayloadPBSchema, payload).data;
+        return ok(RowMetaPBSchema, { id: 'copy' });
+      case 'DeleteRows': case 'UpdateDateCell': return { status: Status.Ok, payload: new Uint8Array() };
+      default: throw Error(event);
+    }
+  });
+  const tasks = new HyperBotsProjectTasks(request, (await hyperBotsReadIdentity(request))!.key);
+  return { tasks, request, input: { viewId: 'source', rowId: 'row', targetViewId: 'target' }, signal: new AbortController().signal };
+}
+
+const emptyRowMeta = create(RowMetaPBSchema, { id: 'row', oneOfIsDocumentEmpty: { case: 'isDocumentEmpty', value: true }, oneOfAttachmentCount: { case: 'attachmentCount', value: 0n } });
+
+it.each([
+  { reason: 'document content', layout: ViewLayoutPB.Board, meta: create(RowMetaPBSchema, { ...emptyRowMeta, oneOfIsDocumentEmpty: { case: 'isDocumentEmpty', value: false } }), error: /document content or attachments/ },
+  { reason: 'attachments', layout: ViewLayoutPB.Calendar, meta: create(RowMetaPBSchema, { ...emptyRowMeta, oneOfAttachmentCount: { case: 'attachmentCount', value: 1n } }), error: /document content or attachments/ },
+  { reason: 'incomplete metadata', layout: ViewLayoutPB.Board, meta: create(RowMetaPBSchema, { id: 'row' }), error: /could not verify/ },
+  { reason: 'unavailable metadata', layout: ViewLayoutPB.Board, meta: null, error: /could not verify/ },
+])('refuses destructive moves before copying with $reason', async ({ layout, meta, error }) => {
+  const { tasks, request, input, signal } = await moveFixture(layout, meta);
+  const move = layout === ViewLayoutPB.Calendar ? tasks.moveEvent(input, signal) : tasks.moveTask(input, signal);
+  await expect(move).rejects.toThrow(error);
+  const check = request.mock.calls.find(([event]) => event === 'GetRowMeta');
+  expect(check && fromBinary(DatabaseViewRowIdPBSchema, check[1])).toMatchObject({ viewId: 'source', rowId: 'row' });
+  expect(request.mock.calls.filter(([event]) => event === 'CreateRow' || event === 'DeleteRows')).toEqual([]);
+});
+
+it('preserves protobuf checkbox, checklist and time values when moving a row', async () => {
+  const completed = { id: 'done', name: 'Send invitation' };
+  const { tasks, input, signal } = await moveFixture(ViewLayoutPB.Board, emptyRowMeta, [
+    { name: 'Confirmed', fieldType: FieldType.Checkbox, data: toBinary(CheckboxCellDataPBSchema, create(CheckboxCellDataPBSchema, { isChecked: true })) },
+    { name: 'Preparation', fieldType: FieldType.Checklist, data: toBinary(ChecklistCellDataPBSchema, create(ChecklistCellDataPBSchema, {
+      options: [completed, { id: 'todo', name: 'Book room' }], selectedOptions: [completed], percentage: 0.5,
+    })) },
+    { name: 'Time', fieldType: FieldType.Time, data: toBinary(TimeCellDataPBSchema, create(TimeCellDataPBSchema, { time: 33941n })) },
+  ]);
+  const result = await tasks.moveTask(input, signal);
+  expect(result).toMatchObject({ moved: true });
+  if (!('task' in result)) throw Error(result.message);
+  const properties = Object.fromEntries(result.task.description.split('\n').slice(1).map(line => {
+    const separator = line.indexOf(': ');
+    return [line.slice(0, separator), JSON.parse(line.slice(separator + 2))];
+  }));
+  expect(properties).toMatchObject({ Confirmed: { isChecked: true }, Preparation: {
+    options: [completed, { name: 'Book room' }], selectedOptions: [completed], percentage: 0.5,
+  }, Time: { time: '33941' } });
+});
+
+it.each([FieldType.Time, 99 as FieldType])('refuses to delete rows with undecodable property data (type %s)', async fieldType => {
+  const { tasks, request, input, signal } = await moveFixture(ViewLayoutPB.Board, emptyRowMeta, [{ name: 'Special property', fieldType, data: Uint8Array.of(0x10) }]);
+  await expect(tasks.moveTask(input, signal)).rejects.toThrow(/could not preserve .*Special property/i);
+  expect(request.mock.calls.filter(([event]) => event === 'CreateRow' || event === 'DeleteRows')).toEqual([]);
+});
+
+it('searches both date fields on one calendar database and deduplicates linked views', async () => {
+  const project = create(ViewPBSchema, { id: 'project', parentViewId: 'workspace' });
+  const calendars = ['start-calendar', 'linked-calendar', 'end-calendar'].map(id => create(ViewPBSchema, { id, parentViewId: project.id, layout: ViewLayoutPB.Calendar }));
+  const views = [project, ...calendars];
+  const request = async (event: string, payload: Uint8Array) => {
+    switch (event) {
+      case 'GetUserProfile': return ok(UserProfilePBSchema, { id: 1n });
+      case 'GetCurrentWorkspaceSetting': return ok(WorkspaceLatestPBSchema, { workspaceId: 'workspace' });
+      case 'GetAllViews': return ok(RepeatedViewPBSchema, { items: views });
+      case 'GetView': return ok(ViewPBSchema, views.find(view => view.id === fromBinary(ViewIdPBSchema, payload).value)!);
+      case 'GetDatabase': return ok(DatabasePBSchema, { id: 'db', rows: [{ id: 'row' }, { id: 'row' }] });
+      case 'GetFields': return ok(RepeatedFieldPBSchema, { items: [
+        { id: 'title', isPrimary: true, fieldType: FieldType.RichText }, ...['start', 'end'].map(id => ({ id, fieldType: FieldType.DateTime })),
+      ] });
+      case 'GetGroups': return ok(RepeatedGroupPBSchema, {});
+      case 'GetDatabaseSetting': return ok(DatabaseViewSettingPBSchema, { layoutSetting: {
+        layoutType: DatabaseLayoutPB.Calendar,
+        oneOfCalendar: { case: 'calendar', value: { fieldId: fromBinary(DatabaseViewIdPBSchema, payload).value === 'end-calendar' ? 'end' : 'start' } },
+      } });
+      case 'GetCell': {
+        const { fieldId } = fromBinary(CellIdPBSchema, payload);
+        const date = fieldId === 'start' ? '2026-12-03' : '2026-12-09';
+        return ok(CellPBSchema, { data: fieldId === 'title' ? new TextEncoder().encode('Delivery') : toBinary(DateCellDataPBSchema, create(DateCellDataPBSchema, {
+          oneOfTimestamp: { case: 'timestamp', value: BigInt(Date.parse(date) / 1000) },
+        })) });
+      }
+      default: throw Error(event);
+    }
+  };
+  const tasks = new HyperBotsProjectTasks(request, (await hyperBotsReadIdentity(request))!.key);
+  const search = hyperBotsProjectTools(tasks).find(tool => tool.name === 'hypertask_search_events')!;
+  const signal = new AbortController().signal;
+  expect(await search.run(search.parse({ query: 'Delivery' }), signal, null)).toMatchObject({ events: [
+    { rowId: 'row', viewId: 'start-calendar', start: '2026-12-03T00:00:00.000Z' },
+    { rowId: 'row', viewId: 'end-calendar', start: '2026-12-09T00:00:00.000Z' },
+  ] });
 });
 
 const binary = coreBinaryPath(path.resolve(__dirname, '../..'), false);
