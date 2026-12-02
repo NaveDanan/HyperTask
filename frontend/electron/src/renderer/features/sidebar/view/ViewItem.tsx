@@ -322,7 +322,7 @@ function SingleInnerViewItem(props: InnerProps & { isSelected: boolean }) {
         />
       )}
       <ViewIconButton view={view} />
-      <span className="min-w-0 flex-1 truncate">{nameOrDefault(view)}</span>
+      <span className="min-w-0 flex-1 truncate"><bdi>{nameOrDefault(view)}</bdi></span>
       {props.extendBuilder?.(view)}
       {isViewLocked(view) && <Lock className="size-3 shrink-0 text-sidebar-foreground/50" />}
       <div className="contents" onClick={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()}>

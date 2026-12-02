@@ -180,12 +180,12 @@ export function ViewTitle({ view, editable, onUpdated }: { view: ViewPB; editabl
     <>
       {icon ? <RawEmojiIcon icon={icon} size={16} /> : !isSpace(current) && <HyperLayoutIcon layout={current.layout} />}
       {isSpace(current) && <BreadcrumbSpaceIcon space={current} />}
-      <span className="truncate">{name || tr('menuAppHeader.defaultNewPageName')}</span>
+      <span className="truncate"><bdi>{name || tr('menuAppHeader.defaultNewPageName')}</bdi></span>
     </>
   );
   const buttonClass = 'h-7 max-w-48 gap-1.5 px-1.5 font-normal text-muted-foreground hover:text-foreground';
   if (view.parentViewId === '') {
-    return <span className="truncate text-sm">{current.name}</span>;
+    return <span className="truncate text-sm"><bdi>{current.name}</bdi></span>;
   }
   if (isSpace(view)) {
     return <Button variant="ghost" size="sm" className={buttonClass}>{iconAndName()}</Button>;
