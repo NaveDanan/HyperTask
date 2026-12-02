@@ -198,16 +198,13 @@ export const HYPER_BOTS_DEFAULT_SETTINGS: HyperBotsSettings = {
   policy: { outlook_list_events: 'ask', outlook_get_event: 'ask', outlook_list_messages: 'ask', outlook_read_message: 'ask', outlook_search_people: 'ask' },
 };
 
-/** Add the new capabilities once to the existing default assistant. Later tool choices are retained. */
+/** Add the original project tools once to the existing default assistant. Later tool choices are retained. */
 export function hyperBotsWithProjectTools(settings: HyperBotsSettings): HyperBotsSettings {
   if (settings.projectToolsVersion === 1 && settings.projectDistributionVersion === 1 && settings.projectSharingVersion === 1) return settings;
-  // Writes that require explicit allow keep their per-call approval default after migration.
-  const tools = [
-    ...(settings.projectToolsVersion !== 1 ? HYPER_BOTS_PROJECT_TOOLS : settings.projectDistributionVersion !== 1 ? HYPER_BOTS_PROJECT_TOOLS.slice(5, 13) : []),
-    ...(settings.projectSharingVersion !== 1 ? HYPER_BOTS_PROJECT_TOOLS.slice(13) : []),
-  ];
-  return { ...settings, projectToolsVersion: 1, projectDistributionVersion: 1, projectSharingVersion: 1, bots: settings.bots.map(bot => bot.id === 'scout'
-    ? { ...bot, tools: [...new Set([...bot.tools, ...(settings.projectToolsVersion !== 1 || bot.tools.some(name => HYPER_BOTS_PROJECT_TOOLS.includes(name as HyperBotsProjectToolName)) ? tools : [])])] }
+  // Distribution and sharing tools read members and events or write projects, so existing installs gain them only when the owner enables them.
+  const original = HYPER_BOTS_PROJECT_TOOLS.slice(0, 5);
+  return { ...settings, projectToolsVersion: 1, projectDistributionVersion: 1, projectSharingVersion: 1, bots: settings.bots.map(bot => bot.id === 'scout' && settings.projectToolsVersion !== 1
+    ? { ...bot, tools: [...new Set([...bot.tools, ...original])] }
     : bot) };
 }
 

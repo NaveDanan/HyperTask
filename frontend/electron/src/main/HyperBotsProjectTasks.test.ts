@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { create, fromBinary, toBinary, type DescMessage, type MessageInitShape } from '@bufbuild/protobuf';
 import { describe, expect, it, vi } from 'vitest';
-import { HYPER_BOTS_DEFAULT_SETTINGS, HYPER_BOTS_PROJECT_TOOLS, HYPER_BOTS_TOOLS, hyperBotsToolPolicy, hyperBotsWithProjectTools } from '@shared/HyperBots';
+import { HYPER_BOTS_DEFAULT_SETTINGS, HYPER_BOTS_PROJECT_TOOLS, hyperBotsWithProjectTools } from '@shared/HyperBots';
 import { RepeatedGroupPBSchema } from '@shared/protobuf/hyper-database2/group_pb';
 import { CellIdPBSchema, CellPBSchema } from '@shared/protobuf/hyper-database2/cell_entities_pb';
 import { CheckboxCellDataPBSchema } from '@shared/protobuf/hyper-database2/checkbox_entities_pb';
@@ -36,7 +36,7 @@ it('adds project tools once to legacy Scout settings and retains future opt-outs
   const scout = legacy.bots.find(bot => bot.id === 'scout')!;
   scout.tools = ['outlook_list_events'];
   const migrated = hyperBotsWithProjectTools(legacy);
-  expect(migrated.bots[0]?.tools).toEqual(['outlook_list_events', ...HYPER_BOTS_PROJECT_TOOLS]);
+  expect(migrated.bots[0]?.tools).toEqual(['outlook_list_events', ...HYPER_BOTS_PROJECT_TOOLS.slice(0, 5)]);
   expect(migrated.bots[1]).toEqual(legacy.bots[1]);
   migrated.bots[0]!.tools = ['outlook_list_events'];
   expect(hyperBotsWithProjectTools(migrated).bots[0]?.tools).toEqual(['outlook_list_events']);
@@ -335,17 +335,13 @@ describeWithCore('native HyperTask task tools', () => {
   });
 });
 
-it('upgrades distribution tools once for an existing project-enabled Scout and keeps later opt-outs', () => {
+it('keeps an existing Scout\'s tools when distribution tools arrive', () => {
   const settings = structuredClone(HYPER_BOTS_DEFAULT_SETTINGS); delete settings.projectDistributionVersion;
   settings.bots[0]!.tools = ['hypertask_search_tasks'];
   settings.bots[0]!.permissionLevel = 'full';
   const upgraded = hyperBotsWithProjectTools(settings);
-  const scout = upgraded.bots[0]!;
-  expect(scout.tools).toContain('hypertask_search_events');
-  expect(scout.tools.filter(tool => HYPER_BOTS_TOOLS[tool].access === 'write' &&
-    hyperBotsToolPolicy(upgraded, scout, tool) === 'allow')).toEqual([]);
-  upgraded.bots[0]!.tools = ['hypertask_search_tasks'];
-  expect(hyperBotsWithProjectTools(upgraded).bots[0]!.tools).toEqual(['hypertask_search_tasks']);
+  expect(upgraded.projectDistributionVersion).toBe(1);
+  expect(upgraded.bots[0]!.tools).toEqual(['hypertask_search_tasks']);
   settings.bots[0]!.tools = ['outlook_list_events'];
   expect(hyperBotsWithProjectTools(settings).bots[0]!.tools).toEqual(['outlook_list_events']);
 });

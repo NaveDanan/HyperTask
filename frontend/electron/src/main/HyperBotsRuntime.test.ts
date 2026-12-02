@@ -232,7 +232,7 @@ describe('Memory & Soul', () => {
 });
 
 describe('runtime', () => {
-  test.each([false, true])('a migrated move needs its own approval at Full access (turn approved: %s)', async turnApproved => {
+  test.each([false, true])('an owner-enabled move needs its own approval at Full access (turn approved: %s)', async turnApproved => {
     const store = new HyperBotsStore(null);
     const search = fakeTool('hypertask_search_tasks', 'read');
     const move = fakeTool('hypertask_move_task', 'write');
@@ -241,7 +241,7 @@ describe('runtime', () => {
     const engine = fakeEngine((_input, n) => n <= proposals.length ? tools(proposals[n - 1]!) : say('Done.'));
     const runtime = new HyperBotsRuntime({ store, engine, tools: fakeRegistry([search, move]), defaultModel: async () => 'm' });
     const settings = testSettings({ projectDistributionVersion: undefined });
-    settings.bots[0]!.tools = ['hypertask_search_tasks'];
+    settings.bots[0]!.tools = ['hypertask_search_tasks', 'hypertask_move_task'];
     settings.bots[0]!.permissionLevel = 'full';
     if (turnApproved) settings.bots[0]!.toolPolicies = { hypertask_search_tasks: 'ask' };
     store.saveSettings(settings);

@@ -41,7 +41,7 @@ it('registers project creation/sharing with delivery and upgrades existing proje
   old.permissionLevel = 'full';
   const migrated = hyperBotsWithProjectTools(old);
   expect(hyperBotsToolPolicy(migrated, migrated.bots[0]!, 'hypertask_create_project')).toBe('ask');
-  expect(migrated.bots[0]!.tools).toEqual(['hypertask_search_tasks', 'hypertask_create_project', 'hypertask_list_project_members', 'hypertask_share_project']);
+  expect(migrated.bots[0]!.tools).toEqual(['hypertask_search_tasks']);
   migrated.bots[0]!.tools = ['hypertask_search_tasks'];
   expect(hyperBotsWithProjectTools(migrated)).toEqual(migrated);
   old.bots[0]!.tools = ['outlook_list_events'];
