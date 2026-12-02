@@ -73,15 +73,33 @@ it.skipIf(process.platform !== 'win32')('keeps exact Outlook address-list matche
   }
 }, 10000);
 
-it.skipIf(process.platform !== 'win32')('keeps exact Outlook matches alongside AD directory hits in a batch', () => {
+it.skipIf(process.platform !== 'win32')('keeps exact Outlook and AD matches in a batch with broad directory hits', () => {
   const folder = mkdtempSync(join(tmpdir(), 'HyperTask-Outlook-batch-'));
   try {
     const script = join(folder, 'fixture.ps1');
     const mocks = String.raw`
-function Hyper-DirectoryPeople {
+function Hyper-DirectoryPeople([string]$filter, [int]$limit) {
+  if ($filter.Contains('(sn=')) {
+    return @(
+      @{ name = 'A. Mitchell'; email = 'AARON@example.com'; source = 'ad' }
+      foreach ($number in 1..80) {
+        @{ name = "Aaron Mitchell-$number"; email = "aaron$number@example.com"; source = 'ad' }
+      }
+    ) | Select-Object -First $limit
+  }
+  if ($filter.Contains('(anr=Aaron Mitchell)')) {
+    return @{ name = 'Aaron Mitchell'; email = 'aaron@example.com'; source = 'ad' }
+  }
   return @{ name = 'Daphne Cohen'; email = 'daphne@example.com'; source = 'ad' }
 }
-function Hyper-OutlookPeople {
+function Connect-Hyper {
+  $script:outlook = [pscustomobject]@{}
+  $script:outlook | Add-Member ScriptMethod GetNamespace { param($name) }
+  $outlook.GetNamespace('MAPI')
+}
+function Hyper-OutlookPeople($queries) {
+  Connect-Hyper
+  if ($queries -notcontains 'Dana Cohen') { return @() }
   return @(
     @{ name = 'Daphne Cohen'; email = 'DAPHNE@example.com'; source = 'outlook' }
     @{ name = 'Dana Cohen'; email = 'dana@example.com'; source = 'outlook' }
@@ -89,18 +107,23 @@ function Hyper-OutlookPeople {
 }
 `;
     writeFileSync(script, '\uFEFF' + HyperOutlookScript.replace('\nwhile ($null -ne ($line', '\n' + mocks + '\nwhile ($null -ne ($line'), 'utf8');
-    const input = JSON.stringify({ id: 'batch', op: 'people.searchBatch', args: {
-      queries: ['Dana Cohen', 'Cohen Dana'], fallbackQueries: ['Cohen', 'Dana'], surnamePrefixes: [], budgetMs: 4000,
-    } }) + '\n';
+    const input = [
+      { queries: ['Dana Cohen', 'Cohen Dana'], fallbackQueries: ['Cohen', 'Dana'], surnamePrefixes: [] },
+      { queries: ['Aaron Mitchell'], fallbackQueries: [], surnamePrefixes: [{ surname: 'mitchell', given: ['aa'] }] },
+    ].map((args, id) => JSON.stringify({ id: String(id), op: 'people.searchBatch', args: { ...args, budgetMs: 4000 } })).join('\n') + '\n';
     const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script], {
       encoding: 'utf8', input, timeout: 8000, windowsHide: true,
     });
     expect(result.status, result.stderr).toBe(0);
-    const reply = JSON.parse(result.stdout.trim().split(/\r?\n/).at(-1)!);
-    expect(reply).toMatchObject({ ok: true, value: { cutShort: false, people: [
+    const [outlook, ad] = result.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
+    expect(outlook).toMatchObject({ ok: true, value: { cutShort: false, people: [
       { email: 'dana@example.com', source: 'outlook' },
       { email: 'daphne@example.com', source: 'ad' },
     ] } });
+    expect(ad).toMatchObject({ ok: true, value: { cutShort: false } });
+    expect(ad.value.people).toHaveLength(80);
+    expect(ad.value.people[0]).toMatchObject({ name: 'Aaron Mitchell', email: 'aaron@example.com' });
+    expect(ad.value.people[79]).toMatchObject({ email: 'aaron79@example.com' });
   } finally { rmSync(folder, { recursive: true, force: true }); }
 }, 10000);
 

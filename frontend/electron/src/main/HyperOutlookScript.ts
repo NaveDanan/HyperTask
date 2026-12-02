@@ -743,15 +743,21 @@ function Hyper-PeopleBatch($a, [string]$id) {
   $limit = 80
   $adFailed = $false
   $direct = @(Hyper-LdapAnr @($a.queries))
-  foreach ($prefix in $a.surnamePrefixes) {
-    $given = @($prefix.given | ForEach-Object { '(givenName=' + (Hyper-LdapEscape $_) + '*)' })
-    $direct += '(&(sn=' + (Hyper-LdapEscape $prefix.surname) + '*)(|' + ($given -join '') + '))'
-  }
   $script:HyperPeopleProgressId = $id
   try {
     try {
       $ad = @(Hyper-DirectoryPeople ('(|' + ($direct -join '') + ')') $limit ([Math]::Min(1500, $budgetMs)))
     } catch { $adFailed = $true; $ad = @() }
+    # Keep full-name ANR results ahead of the potentially size-limited prefix search.
+    if (!$adFailed -and $ad.Count -lt $limit -and $a.surnamePrefixes.Count -gt 0 -and $watch.ElapsedMilliseconds -lt $budgetMs) {
+      try {
+        $prefixFilters = @(foreach ($prefix in $a.surnamePrefixes) {
+          $given = @($prefix.given | ForEach-Object { '(givenName=' + (Hyper-LdapEscape $_) + '*)' })
+          '(&(sn=' + (Hyper-LdapEscape $prefix.surname) + '*)(|' + ($given -join '') + '))'
+        })
+        $ad += @(Hyper-DirectoryPeople ('(|' + ($prefixFilters -join '') + ')') $limit ([Math]::Min(1500, $budgetMs - $watch.ElapsedMilliseconds)))
+      } catch {}
+    }
     $fallback = @()
     if (!$adFailed -and $ad.Count -eq 0 -and $a.fallbackQueries.Count -gt 0 -and $watch.ElapsedMilliseconds -lt $budgetMs) {
       try {
@@ -759,12 +765,12 @@ function Hyper-PeopleBatch($a, [string]$id) {
         $fallback = @(Hyper-DirectoryPeople ('(|' + ($tokens -join '') + ')') $limit ([Math]::Min(1500, $budgetMs - $watch.ElapsedMilliseconds)))
       } catch {}
     }
-    $outlook = @()
+    $outlookHits = @()
     if ($watch.ElapsedMilliseconds -lt $budgetMs) {
       try {
         $outlookQueries = @($a.queries)
         if ($ad.Count -eq 0) { $outlookQueries += @($a.fallbackQueries) }
-        $outlook = @(Hyper-OutlookPeople $outlookQueries $limit $false $watch $budgetMs)
+        $outlookHits = @(Hyper-OutlookPeople $outlookQueries $limit $false $watch $budgetMs)
       } catch {
         if ($adFailed) { throw 'Employee directory is unavailable. Connect to the company network or VPN and try again.' }
       }
@@ -772,7 +778,7 @@ function Hyper-PeopleBatch($a, [string]$id) {
     # Keep exact names in the bounded final reply even when both sources return many partials.
     $names = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
     foreach ($query in $a.queries) { [void]$names.Add($query) }
-    $exact, $partial = ($ad + $outlook + $fallback).Where({ $names.Contains([string]$_.name) }, 'Split')
+    $exact, $partial = ($ad + $outlookHits + $fallback).Where({ $names.Contains([string]$_.name) }, 'Split')
     $seen = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
     $people = @((@($exact) + @($partial)) | Where-Object { $seen.Add([string]$_.email) } | Select-Object -First $limit)
     return @{ people = $people; cutShort = ($watch.ElapsedMilliseconds -ge $budgetMs) }

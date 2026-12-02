@@ -20,6 +20,7 @@ const HyperOutlookSlow: ReadonlySet<HyperOutlookOp> = new Set(['list', 'hub.cale
 interface HyperPeopleReadOptions {
   signal: AbortSignal;
   onPeople: (people: HyperAssistantPerson[]) => void;
+  budgetAtDispatch?: () => number;
 }
 interface HyperOutlookPending {
   op: HyperOutlookOp;
@@ -196,8 +197,13 @@ export class HyperOutlookBridge {
     if (this.pending.size || !this.queue.length) return;
     let next: HyperOutlookQueued | undefined;
     while ((next = this.queue.shift())) {
-      try { next.beforeDispatch?.(); break; }
-      catch (error) { next.reject(error as Error); }
+      try {
+        next.beforeDispatch?.();
+        if (next.op === 'people.searchBatch' && next.peopleRead?.budgetAtDispatch) {
+          next.args = { ...(next.args as object), budgetMs: next.peopleRead.budgetAtDispatch() };
+        }
+        break;
+      } catch (error) { next.reject(error as Error); }
     }
     if (!next) return;
     let child: ChildProcessWithoutNullStreams;

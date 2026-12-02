@@ -32,6 +32,7 @@ const HEBREW_CHAR = /[\u0590-\u05FF]/;
 const MISS_TTL_MS = 5 * 60_000;
 export const HYPER_PERSON_NAME_WORD_LIMIT = 3;
 export const HYPER_PERSON_SEARCH_BUDGET_MS = 4000;
+const VOICE_DIRECTORY_BUDGET_CAP_MS = 10_000;
 
 /** Original order first, then every distinct order for up to three words (six queries). */
 export function hyperPersonNameOrders(query: string): string[] {
@@ -296,21 +297,45 @@ function preparePersonSearch(variants: string[]) {
   };
 }
 
-async function withinDirectoryBudget<T>(deadline: number, work: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
-  const remaining = Math.ceil(deadline - performance.now());
+interface HyperDirectoryBudget {
+  // Starts at the command deadline and can shrink at the first dispatch for this recipient.
+  deadline: number;
+  lookupMs: number;
+}
+
+async function withinDirectoryBudget<T>(
+  budget: HyperDirectoryBudget,
+  work: (signal: AbortSignal, startBudget: () => number) => Promise<T>,
+): Promise<T | undefined> {
+  const remaining = Math.ceil(budget.deadline - performance.now());
   if (remaining <= 0) return undefined;
   const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout>;
+  let expire!: () => void;
   const timeout = new Promise<undefined>(resolve => {
-    timer = setTimeout(() => {
+    expire = () => {
       resolve(undefined);
       controller.abort();
-    }, remaining);
+    };
   });
+  let timer = setTimeout(expire, remaining);
+  const startBudget = () => {
+    const now = performance.now();
+    if (now >= budget.deadline) {
+      expire();
+      throw new Error('Directory search timed out.');
+    }
+    const lookupDeadline = now + budget.lookupMs;
+    if (lookupDeadline < budget.deadline) {
+      budget.deadline = lookupDeadline;
+      clearTimeout(timer);
+      timer = setTimeout(expire, Math.ceil(budget.lookupMs));
+    }
+    return budget.deadline - now;
+  };
   try {
-    return await Promise.race([timeout, work(controller.signal)]);
+    return await Promise.race([timeout, work(controller.signal, startBudget)]);
   } finally {
-    clearTimeout(timer!);
+    clearTimeout(timer);
   }
 }
 
@@ -332,7 +357,15 @@ export class HyperPeopleResolver {
     this.cache = new Map();
   }
 
-  async search(rawQuery: string, limit = 10, deadline = performance.now() + this.budgetMs): Promise<HyperPeopleSearchResult> {
+  commandDirectoryDeadline(recipientCount: number): number {
+    return performance.now() + Math.min(this.budgetMs * recipientCount, VOICE_DIRECTORY_BUDGET_CAP_MS);
+  }
+
+  directoryBudget(deadline = performance.now() + this.budgetMs): HyperDirectoryBudget {
+    return { deadline, lookupMs: this.budgetMs };
+  }
+
+  async search(rawQuery: string, limit = 10, budget = this.directoryBudget()): Promise<HyperPeopleSearchResult> {
     const variants = hyperPersonQueryVariants(rawQuery);
     if (!variants.length) return { ranked: [] };
     const primary = variants[0]!;
@@ -370,19 +403,20 @@ export class HyperPeopleResolver {
     let cutShort = false;
     try {
       if (EMAIL_RE.test(primary)) {
-        const hit = await this.lookupEmail(primary, deadline);
+        const hit = await this.lookupEmail(primary, budget);
         if (hit) ingest([hit]);
-        else if (performance.now() >= deadline) cutShort = true;
+        else if (performance.now() >= budget.deadline) cutShort = true;
       }
       if (!byEmail.size && !cutShort) {
-        const result = await withinDirectoryBudget(deadline, signal => this.bridge.request(
+        const scriptBudgetMs = (remaining: number) => Math.max(1, Math.min(HYPER_PERSON_SEARCH_BUDGET_MS, Math.floor(remaining - 150)));
+        const result = await withinDirectoryBudget(budget, (signal, startBudget) => this.bridge.request(
           'people.searchBatch',
           {
             queries, fallbackQueries, surnamePrefixes,
-            budgetMs: Math.max(1, Math.min(4000, Math.floor(deadline - performance.now() - 150))),
+            budgetMs: scriptBudgetMs(Math.min(budget.lookupMs, budget.deadline - performance.now())),
           },
           undefined,
-          { signal, onPeople: ingest },
+          { signal, onPeople: ingest, budgetAtDispatch: () => scriptBudgetMs(startBudget()) },
         ));
         if (result) ingest(result.people);
         cutShort = !result || result.cutShort;
@@ -424,7 +458,7 @@ export class HyperPeopleResolver {
     rawName: string,
     role: HyperAssistantPersonSlot['role'] = 'person',
     aliases: readonly HyperVoiceNameAlias[] = [],
-    deadline = performance.now() + this.budgetMs,
+    budget = this.directoryBudget(),
   ): Promise<HyperAssistantPersonSlot> {
     const query = hyperCleanPersonQuery(rawName);
     const base = { id, rawName, query, role };
@@ -438,7 +472,7 @@ export class HyperPeopleResolver {
     }
 
     const multiWord = /\s/u.test(query);
-    const result = await this.search(rawName, multiWord ? Infinity : 8, deadline);
+    const result = await this.search(rawName, multiWord ? Infinity : 8, budget);
     const ranked = multiWord ? result.ranked.filter(({ score }) => score >= 0.65) : result.ranked;
     const candidates = ranked.map(entry => entry.person);
     const info = {
@@ -464,26 +498,26 @@ export class HyperPeopleResolver {
     rawName: string,
     role: HyperAssistantPersonSlot['role'],
     aliases: readonly HyperVoiceNameAlias[] = [],
+    budget = this.directoryBudget(),
   ): Promise<HyperAssistantPersonSlot> {
-    const deadline = performance.now() + this.budgetMs;
     const words = [...rawName.matchAll(/\S+/gu)].slice(0, HYPER_PERSON_NAME_WORD_LIMIT);
     let unresolved: HyperAssistantPersonSlot | undefined;
     for (const word of words.reverse()) {
-      const slot = await this.resolveSlot(id, rawName.slice(0, word.index + word[0].length), role, aliases, deadline);
+      const slot = await this.resolveSlot(id, rawName.slice(0, word.index + word[0].length), role, aliases, budget);
       if (slot.status !== 'unresolved') return slot;
       unresolved ??= slot;
       if (slot.cutShort) return { ...unresolved, cutShort: true };
     }
-    return unresolved ?? this.resolveSlot(id, rawName, role, aliases, deadline);
+    return unresolved ?? this.resolveSlot(id, rawName, role, aliases, budget);
   }
 
-  async lookupEmail(email: string, deadline = performance.now() + this.budgetMs): Promise<HyperAssistantPerson | null> {
+  async lookupEmail(email: string, budget = this.directoryBudget()): Promise<HyperAssistantPerson | null> {
     const trimmed = email.trim().toLowerCase();
     if (!EMAIL_RE.test(trimmed)) return null;
     try {
-      return await withinDirectoryBudget(deadline, signal => this.bridge.request('people.lookup', { email: trimmed },
-        () => { if (signal.aborted) throw new Error('Directory search timed out.'); },
-      )) ?? null;
+      return await withinDirectoryBudget(budget, (_signal, startBudget) =>
+        this.bridge.request('people.lookup', { email: trimmed }, startBudget),
+      ) ?? null;
     } catch {
       return null;
     }

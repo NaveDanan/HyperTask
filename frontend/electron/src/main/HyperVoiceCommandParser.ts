@@ -569,16 +569,18 @@ export class HyperVoiceCommandParser {
     if (spans.length > HYPER_ASSISTANT_MAX_PEOPLE) {
       throw new SettingsError('format', 'A voice command can contain at most ' + HYPER_ASSISTANT_MAX_PEOPLE + ' recipients.');
     }
+    const directoryDeadline = this.peopleResolver.commandDirectoryDeadline(spans.length);
     const people: HyperAssistantPersonSlot[] = await Promise.all(
       spans.map(async (span, idx): Promise<HyperAssistantPersonSlot> => {
         const slotId = `person-${idx + 1}`;
+        const budget = this.peopleResolver.directoryBudget(directoryDeadline);
         const sourceSpan = () => span.start < 0 ? undefined : {
           start: span.start,
           end: span.end,
           text: cleanedCommand.slice(span.start, span.end),
         };
         if (span.presetEmail) {
-          const lookedUp = await this.peopleResolver.lookupEmail(span.presetEmail);
+          const lookedUp = await this.peopleResolver.lookupEmail(span.presetEmail, budget);
           const person = lookedUp ?? {
             name: span.rawName,
             email: span.presetEmail,
@@ -601,8 +603,8 @@ export class HyperVoiceCommandParser {
           };
         }
         const slot = span.explicitMention
-          ? await this.peopleResolver.resolveMention(slotId, span.rawName, span.role, input.aliases)
-          : await this.peopleResolver.resolveSlot(slotId, span.rawName, span.role, input.aliases);
+          ? await this.peopleResolver.resolveMention(slotId, span.rawName, span.role, input.aliases, budget)
+          : await this.peopleResolver.resolveSlot(slotId, span.rawName, span.role, input.aliases, budget);
         span.end -= span.rawName.length - slot.rawName.length;
         return { ...slot, sourceSpan: sourceSpan() };
       }),
