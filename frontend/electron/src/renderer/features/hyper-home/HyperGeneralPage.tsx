@@ -10,7 +10,7 @@ import { ViewBackendService } from '@/features/view/view-service';
 import { RawEmojiIcon, viewIcon } from '@/features/view-header/ViewIcon';
 import { listenView } from '@/features/view-header/view-listener';
 
-function HyperGeneralChildIcon({ view }: { view: ViewPB }) {
+export function HyperGeneralChildIcon({ view }: { view: ViewPB }) {
   const Icon = viewExtra(view)?.hyper_layout === 'gantt' ? ChartGantt : view.layout === ViewLayoutPB.Board ? SquareKanban : view.layout === ViewLayoutPB.Calendar ? CalendarDays : view.layout === ViewLayoutPB.Grid ? Table2 : FileText;
   return <Icon className="text-muted-foreground" />;
 }
@@ -19,25 +19,25 @@ const hyperGeneralWidgetText = { kanban: 'Tasks from every project, by status.',
 // Same order as Home: the board, then the calendar, then anything the owner added.
 const hyperGeneralRank = (view: ViewPB) => ({ kanban: 0, calendar: 1 } as Record<string, number>)[hyperGeneralKind(view) ?? ''] ?? 2;
 
-/** Pages inside General, refreshed when its children change. */
-function useHyperGeneralChildren(generalId: string): ViewPB[] {
-  const [children, setChildren] = useState<ViewPB[]>([]);
+/** Child pages of General or a project, refreshed when they change; null while loading. */
+export function useHyperChildViews(parentId: string): ViewPB[] | null {
+  const [children, setChildren] = useState<ViewPB[] | null>(null);
   useEffect(() => {
     let cancelled = false;
     const load = () => void ViewBackendService.getAllViews().then(result => {
-      if (!cancelled && result.ok) setChildren(result.value.items.filter(view => view.parentViewId === generalId).sort((a, b) => hyperGeneralRank(a) - hyperGeneralRank(b)));
-    }).catch(() => {});
+      if (!cancelled) setChildren(previous => result.ok ? result.value.items.filter(view => view.parentViewId === parentId).sort((a, b) => hyperGeneralRank(a) - hyperGeneralRank(b)) : previous ?? []);
+    }).catch(() => { if (!cancelled) setChildren(previous => previous ?? []); });
     load();
-    const stop = listenView(generalId, { onViewChildViewsUpdated: load });
+    const stop = listenView(parentId, { onViewChildViewsUpdated: load });
     return () => { cancelled = true; stop(); };
-  }, [generalId]);
+  }, [parentId]);
   return children;
 }
 
 /** General is a document page, which the Electron port cannot edit yet; show its description and widgets natively. */
 export function HyperGeneralPage({ view }: { view: ViewPB }) {
   const icon = viewIcon(view);
-  const children = useHyperGeneralChildren(view.id);
+  const children = useHyperChildViews(view.id) ?? [];
   return (
     <div className="h-full overflow-y-auto">
       <article className="mx-auto flex max-w-2xl flex-col gap-8 px-10 py-12">
