@@ -55,8 +55,9 @@ export function HyperBotSettingsDialog({ settings, bot, room, connections, onSav
     </HyperBotModal>;
   }
   if (section === 'files' && bot) {
-    return <HyperBotModal onClose={onClose} className="create-modal settings-modal" label="Bot files">
-      <HyperBotModalHeader label="Bot files" onClose={onClose} />
+    const title = `Files for ${bot.name}`;
+    return <HyperBotModal onClose={onClose} className="create-modal settings-modal hb-files-modal" label={title}>
+      <HyperBotModalHeader label={title} onClose={onClose} />
       <div className="create-modal__body !items-stretch">
         <Button type="button" variant="ghost" size="sm" className="self-start" onClick={() => setSection('settings')} autoFocus>
           <ArrowLeft aria-hidden="true" className="rtl:rotate-180" />Bot settings
