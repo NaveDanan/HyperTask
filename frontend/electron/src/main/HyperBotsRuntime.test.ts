@@ -106,8 +106,7 @@ describe('Memory & Soul', () => {
       const description = prompt.includes(taskMemory.value) ? 'Acceptance checklist' : 'Unpersonalized';
       return tools(call('task', 'hypertask_create_task', { title: 'Review report', description }));
     }, { settings });
-    expect(t.runtime.personalization('scout')).toEqual({ revision: 0, mode: 'off', entries: [], suggestions: [] });
-    change(t.runtime, { type: 'mode', mode: 'learn' }, 'scout');
+    expect(t.runtime.personalization('scout')).toEqual({ revision: 0, mode: 'learn', entries: [], suggestions: [] });
     const id = randomUUID();
     const input = { roomId: 'dm-scout', clientMessageId: id, text: owner, model: 'fixture-model' };
     const posted = await t.runtime.post(input);
@@ -187,7 +186,7 @@ describe('Memory & Soul', () => {
     // An approval clicked before the renderer sees the update still cannot execute.
     t.runtime.decide(approval.id, true);
     await t.runtime.idle();
-    expect(t.runtime.personalization('scribe')).toMatchObject({ mode: 'off', entries: [], suggestions: [] });
+    expect(t.runtime.personalization('scribe')).toMatchObject({ mode: 'learn', entries: [], suggestions: [] });
     expect(t.store.getApproval(approval.id)?.status).toBe('skipped');
     expect(t.store.getRun(id)).toMatchObject({ status: 'failed', error: expect.stringContaining('Memory & Soul changed') });
     expect(t.jira.runs).toBe(0);
@@ -232,6 +231,9 @@ describe('Memory & Soul', () => {
 });
 
 describe('runtime', () => {
+  const disableLearning = (runtime: HyperBotsRuntime, botId = 'scout') => {
+    runtime.savePersonalization({ botId, revision: runtime.personalization(botId).revision, change: { type: 'mode', mode: 'off' } });
+  };
   test.each([false, true])('an owner-enabled move needs its own approval at Full access (turn approved: %s)', async turnApproved => {
     const store = new HyperBotsStore(null);
     const search = fakeTool('hypertask_search_tasks', 'read');
@@ -245,6 +247,7 @@ describe('runtime', () => {
     settings.bots[0]!.permissionLevel = 'full';
     if (turnApproved) settings.bots[0]!.toolPolicies = { hypertask_search_tasks: 'ask' };
     store.saveSettings(settings);
+    disableLearning(runtime);
 
     const posted = await runtime.post({ roomId: 'dm-scout', clientMessageId: randomUUID(), text: 'Move a task to the project.' });
     await runtime.idle();
@@ -307,6 +310,7 @@ describe('runtime', () => {
         if (toolMsgs(input).length) return say('Agenda summarized.');
         return tools(call('read', HYPER_BOT_READ_SKILL, { id: saved.id }));
       }, { store: new HyperBotsStore(file) });
+      disableLearning(reopened.runtime, 'scribe');
       expect(reopened.runtime.skills().assets).toEqual([saved]);
       await reopened.runtime.post({ roomId: 'dm-scribe', clientMessageId: randomUUID(), text: 'Prepare my meeting brief' });
       await reopened.runtime.idle();
@@ -438,6 +442,7 @@ describe('runtime', () => {
     const settings = testSettings({ permissionLevel });
     settings.bots[0]!.tools = toolset.map(tool => tool.name);
     runtime.saveSettings(settings);
+    disableLearning(runtime);
     const posted = await runtime.post({ roomId: 'dm-scout', clientMessageId: randomUUID(), text: 'Read mail and calendar, then take the requested actions' });
     await runtime.idle();
     const first = runtime.assistantExecution('dm-scout', posted.message.id, posted.runs[0]!.id)!;
@@ -685,6 +690,7 @@ describe('runtime', () => {
       ? say('Done')
       : tools(call('directory-search', directory.name, { query: 'Dana' })));
     const runtime = new HyperBotsRuntime({ store, engine, tools: fakeRegistry([directory]), defaultModel: async () => 'm' });
+    disableLearning(runtime);
     const post = () => runtime.post({ roomId: 'dm-scout', clientMessageId: randomUUID(), text: 'Find Dana in the directory' });
 
     const first = await post();

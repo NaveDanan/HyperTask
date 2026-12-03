@@ -7,6 +7,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { HyperBotNotesEditor } from './HyperBotNotesEditor';
 
 const categories = { general: 'General', tasks: 'Tasks', calendar: 'Calendar', email: 'Email' };
 const fields = { tone: 'Tone', detail: 'Level of detail', format: 'Response format', language: 'Language' };
@@ -132,20 +133,27 @@ export function HyperBotPersonalization({ botId }: { botId: string }) {
       {!profile && <Button type="button" size="sm" variant="outline" onClick={() => { setError(''); setRetry(value => value + 1); }}>Retry</Button>}
     </div>}
     {!profile && !error && <p role="status" className="text-sm text-muted-foreground">Loading personalization…</p>}
-    {profile && <>
+    {profile && (
       <div className="grid gap-2 rounded-lg border border-border bg-muted/35 p-3">
-        <label className="grid gap-1.5 text-sm font-medium">Structured preferences
+        <label className="grid gap-1.5 text-sm font-medium">Learning from chats
           <select className={selectClass} value={profile.mode} disabled={busy || !!editing} aria-describedby="hyper-bot-personalization-scope"
             onChange={event => void save({ type: 'mode', mode: event.target.value as HyperBotPersonalizationView['mode'] })}>
             <option value="off">Off</option>
             <option value="manual">Use saved preferences</option>
-            <option value="learn">Use and suggest updates</option>
+            <option value="learn">Learn automatically (default)</option>
           </select>
         </label>
         <p id="hyper-bot-personalization-scope" className="text-xs leading-relaxed text-muted-foreground">
-          Structured preferences apply in direct chats. Suggestions use an extra model request and can be reviewed below. Memory & Soul files also update after eligible desktop chats.
+          {profile.mode === 'learn' ? 'Learns automatically from eligible chats. Updates are listed in Activity, and you can undo the latest update below.'
+            : profile.mode === 'manual' ? 'Uses saved preferences and updates Memory & Soul when you ask it to remember something.'
+            : 'Learning from chats is off. You can still edit Memory & Soul below.'}
         </p>
       </div>
+    )}
+    <HyperBotNotesEditor botId={botId} />
+    {profile && <details className="details__fold">
+      <summary className="details__summary">Structured preferences and suggestions</summary>
+      <div className="details__fold-body grid gap-4">
       <div role="group" aria-label="Personalization section" className="grid grid-cols-3 gap-1 rounded-lg bg-muted/60 p-1">
         {sections.map(({ id, label, icon: Icon }) => <Button key={id} type="button" size="sm" aria-pressed={section === id}
           variant={section === id ? 'secondary' : 'ghost'} className="min-w-0 px-1.5" disabled={busy}
@@ -197,16 +205,17 @@ export function HyperBotPersonalization({ botId }: { botId: string }) {
             </div>
           </article>)}
         </section>}
-      {(profile.entries.length > 0 || profile.suggestions.length > 0 || profile.mode !== 'off') && !editing &&
+      {!editing &&
         <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2">
           {confirmClear ? <>
-            <p className="w-full text-xs text-muted-foreground">This clears saved preferences and suggestions for this bot and switches personalization off. Past chats remain in your history.</p>
+            <p className="w-full text-xs text-muted-foreground">This clears Memory &amp; Soul, saved preferences, and suggestions. Your learning setting and chat history stay as they are.</p>
             <Button type="button" size="sm" variant="destructive" disabled={busy} onClick={async () => {
               if (await save({ type: 'clear' })) setConfirmClear(false);
             }}>Confirm clear</Button>
             <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmClear(false)}>Cancel</Button>
           </> : <Button type="button" size="sm" variant="ghost" className="text-destructive" disabled={busy} onClick={() => setConfirmClear(true)}>Clear personalization</Button>}
         </div>}
-    </>}
+      </div>
+    </details>}
   </div>;
 }

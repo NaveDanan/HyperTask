@@ -546,18 +546,66 @@ it('reflects after the reply, records activity, and loads files into the next mo
     .mockResolvedValueOnce(reply('Understood.')).mockReturnValueOnce(reflected).mockResolvedValue(reply('Done.'));
   const runtime = new HyperBotsRuntime({ store, workspace, engine: { complete }, tools: new HyperBotsTools(hyperBotFileTools(workspace)), defaultModel: async () => 'model' });
   const roomId = 'dm-scout';
-  const text = 'Remember that I prefer concise weekly summaries.';
+  const text = 'I prefer concise weekly summaries and a warm tone.';
   await runtime.post({ roomId, text, clientMessageId: randomUUID() });
   await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(2));
   expect(runtime.snapshot(roomId).messages.at(-1)?.text).toBe('Understood.');
   expect(runtime.snapshot(roomId).runs.at(-1)?.status).toBe('done');
   expect(runtime.snapshot(roomId).memoryActivity).toBeUndefined();
-  settle(reply(JSON.stringify({ changes: [{ file: 'memory', find: '', replace: '- Prefer concise weekly summaries.', quote: text }] })));
+  settle(reply(JSON.stringify({
+    changes: [
+      { file: 'memory', find: '', replace: '- Prefer concise weekly summaries.', quote: 'I prefer concise weekly summaries' },
+      { file: 'soul', find: '', replace: '- Use a warm tone.', quote: 'a warm tone' },
+    ],
+    suggestions: [{ draft: { kind: 'soul', field: 'detail', value: 'Prefer concise weekly summaries.' }, quote: text, signal: 'stated' }],
+  })));
   await runtime.idle();
+  expect(complete.mock.calls.slice(1).map(([input]) => input.messages[0]?.content?.split('\n')[0])).toEqual([
+    expect.stringMatching(/^Review the completed Hyper-Bot turn/),
+  ]);
   expect(runtime.notes('scout').memory).toContain('Prefer concise weekly summaries');
+  expect(runtime.notes('scout').soul).toContain('Use a warm tone');
   expect(runtime.snapshot(roomId).memoryActivity?.[0]?.summary).toContain('Updated MEMORY.md');
+  expect(runtime.personalization('scout').suggestions).toMatchObject([{ draft: { field: 'detail', value: 'Prefer concise weekly summaries.' } }]);
   await runtime.post({ roomId, text: 'Okay', clientMessageId: randomUUID() });
   await runtime.idle();
   expect(complete.mock.calls[2]?.[0].messages[0]?.content).toContain('MEMORY.md:\n# Memory\n- Prefer concise weekly summaries.');
+  await runtime.stop();
+});
+
+it('preserves an explicit Off across clear and restart, even if the owner asks to remember something', async () => {
+  const dir = fixtureRoot();
+  const stateFile = path.join(dir, 'state.json');
+  const workspace = new HyperBotWorkspace(dir);
+  const complete = vi.fn<HyperBotsEngine['complete']>().mockResolvedValue(reply('Done.'));
+  const create = () => new HyperBotsRuntime({ store: new HyperBotsStore(stateFile), workspace, engine: { complete },
+    tools: new HyperBotsTools(hyperBotFileTools(workspace)), defaultModel: async () => 'model' });
+  const first = create();
+  const optedOut = first.savePersonalization({ botId: 'scout', revision: 0, change: { type: 'mode', mode: 'off' } });
+  expect(first.savePersonalization({ botId: 'scout', revision: optedOut.revision, change: { type: 'clear' } }).mode).toBe('off');
+  await first.stop();
+  const reopened = create();
+  expect(reopened.personalization('scout').mode).toBe('off');
+  expect(reopened.personalization('scribe').mode).toBe('learn');
+  await reopened.post({ roomId: 'dm-scout', text: 'Remember that I prefer concise weekly summaries.', clientMessageId: randomUUID() });
+  await reopened.idle();
+  expect(complete).toHaveBeenCalledTimes(1);
+  expect(reopened.notes('scout').memory).toBe('# Memory\n');
+  await reopened.stop();
+});
+
+it('keeps credential-bearing chat out of both automatic learning paths', async () => {
+  const dir = fixtureRoot();
+  const workspace = new HyperBotWorkspace(dir);
+  const complete = vi.fn<HyperBotsEngine['complete']>().mockResolvedValue(reply('Done.'));
+  const runtime = new HyperBotsRuntime({ store: new HyperBotsStore(null), workspace, engine: { complete },
+    tools: new HyperBotsTools(hyperBotFileTools(workspace)), defaultModel: async () => 'model' });
+  for (const text of ['My card PIN is 4921 and I prefer short updates.', 'My API key is fixture-secret and I prefer short updates.']) {
+    await runtime.post({ roomId: 'dm-scout', text, clientMessageId: randomUUID() });
+    await runtime.idle();
+  }
+  expect(complete).toHaveBeenCalledTimes(2);
+  expect(runtime.notes('scout').memory).toBe('# Memory\n');
+  expect(runtime.personalization('scout').suggestions).toEqual([]);
   await runtime.stop();
 });

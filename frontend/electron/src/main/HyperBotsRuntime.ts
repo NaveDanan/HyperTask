@@ -462,25 +462,38 @@ export class HyperBotsRuntime {
 
   private enqueueReflection(run: HyperBotsRun, owner: HyperBotsMessage | undefined) {
     if (!this.deps.workspace || isCloudRoom(run.roomId) || !owner || owner.author.kind !== 'user' ||
-        owner.interaction || run.authoring || !hyperBotCanLearn(owner.text) || this.reflectionCount >= 32 ||
-        (this.store.personalization(run.botId).mode !== 'learn' && !hyperBotMemoryOptIn(owner.text))) return;
+        owner.interaction || run.authoring || !hyperBotCanLearn(owner.text) || this.reflectionCount >= 32) return;
+    const { mode, revision } = this.store.personalization(run.botId);
+    if (mode === 'off' || (mode === 'manual' && !hyperBotMemoryOptIn(owner.text))) return;
     const lifetime = this.abort.signal;
-    const botIsCurrent = () => this.currentRun(run);
+    const currentProfile = () => {
+      if (lifetime.aborted || !this.currentRun(run)) return;
+      const profile = this.store.personalization(run.botId);
+      if (profile.mode === mode && profile.revision === revision) return profile;
+    };
     this.reflectionCount++;
     this.reflectionTail = this.reflectionTail.then(async () => {
       await new Promise(resolve => setImmediate(resolve));
-      if (lifetime.aborted || !botIsCurrent()) return;
-      const files = this.notesFiles(run.botId);
+      const profile = currentProfile();
+      if (!profile) return;
+      const files = this.notesFiles(run.botId, profile);
       const current = files.view();
+      const collectSuggestions = mode === 'learn' && this.isDirectRoom(run.roomId, run.botId);
       const signal = AbortSignal.any([lifetime, AbortSignal.timeout(15_000)]);
       const { message, finishReason } = await this.deps.engine.complete({
-        model: run.model, messages: hyperBotReflectionPrompt(owner.text, files.forPrompt(current, this.useStructuredPreferences(run.botId, run.roomId))), tools: [],
+        model: run.model, messages: hyperBotReflectionPrompt(owner.text, files.forPrompt(current, this.useStructuredPreferences(run.botId, run.roomId)),
+          collectSuggestions ? profile : undefined), tools: [],
       }, signal);
-      if (signal.aborted || !botIsCurrent() || finishReason === 'length' || !message.content || message.tool_calls?.length) return;
+      const latest = currentProfile();
+      if (signal.aborted || !latest || finishReason === 'length' || !message.content || message.tool_calls?.length) return;
       const update = hyperBotApplyReflection(owner.text, current, message.content);
       if (update && files.reflect(HyperBotNotesContent.parse(update.content), current.revision)) {
         this.recordMemoryActivity(run.botId, update.summary);
         for (const waiting of this.store.listRuns({ status: ['waiting_approval'] })) if (waiting.botId === run.botId) this.schedule(waiting.id);
+      }
+      if (collectSuggestions && hyperBotLearnSuggestions(latest, owner, message.content)) {
+        this.store.savePersonalization(run.botId, latest);
+        this.emit({ type: 'personalization', botId: run.botId });
       }
     }).catch(() => { /* Reflection failures never affect the completed turn. */ })
       .finally(() => { this.reflectionCount--; });
@@ -544,7 +557,7 @@ export class HyperBotsRuntime {
     return true;
   }
 
-  /** Only newly accepted owner messages can start learning, independently of their reply and tool approvals. */
+  /** Runtimes without Markdown storage can still collect structured suggestions from new owner messages. */
   private enqueueLearning(owner: HyperBotsMessage, run: HyperBotsRun) {
     const { botId, roomId } = run;
     const { mode, revision } = this.store.personalization(botId);
@@ -741,7 +754,7 @@ export class HyperBotsRuntime {
     if (!r.sameText) throw conflict();
     if (r.created) this.emit({ type: 'message', roomId: room.id, messageId: r.message.id });
     this.started(r.added);
-    if (r.created && !interaction) for (const run of r.added) this.enqueueLearning(r.message, run);
+    if (!workspace && r.created && !interaction) for (const run of r.added) this.enqueueLearning(r.message, run);
     return { message: r.message, created: r.created, runs: r.runs.map(summary) };
   }
 
@@ -1112,7 +1125,10 @@ export class HyperBotsRuntime {
         const messages = run.transcript.map((entry, index) => {
           if (index === 0 && entry.role === 'system') return { ...entry, content: [
             entry.content, authoring || cloudRun ? '' : hyperBotA2uiPrompt, extra, (personalization || notes) && HYPER_BOT_PERSONALIZATION_TRUST, notes,
-            !cloudRun && this.deps.workspace && 'MEMORY.md and SOUL.md persist in your bot folder and are loaded across chats. The app updates them automatically after eligible chats when learning is enabled or the owner asks you to remember something. The owner can inspect, edit and undo updates in Memory & Soul.',
+            !cloudRun && this.deps.workspace && ['MEMORY.md and SOUL.md persist in your bot folder and are loaded across chats.',
+              profile.mode === 'learn' ? 'The app updates them automatically after eligible chats.' : profile.mode === 'manual' ?
+                'The app updates them when the owner asks you to remember something.' : 'Automatic updates are off for this bot.',
+              'The owner can inspect, edit and undo the latest update in Memory & Soul.'].join(' '),
             !cloudRun && this.deps.vault && 'Use vault_request_secret to request credentials in a secure card. If the owner typed a credential in chat, never repeat it, store it, or put it in a tool argument. Offer the secure card and use vault_http_request with a saved entry after the owner approves the call.',
             !cloudRun && !authoring && !interactive && this.deps.workspace &&
               'To share an existing file from your bot folder, include :artifact{path="exact file name" label="optional label"} in your reply. For spreadsheets you may add sheet and range. Files made by bot_create_file are attached automatically. Never use this syntax for a file outside your own files folder.',

@@ -12,7 +12,6 @@ import { hyperBotDelete, hyperBotUpdate } from './HyperBotSettings';
 import { HyperBotConnectionPicker } from './HyperBotConnectionPicker';
 import { HyperBotPermissions } from './HyperBotPermissions';
 import { HyperBotSkills } from './HyperBotSkills';
-import { HyperBotNotesEditor } from './HyperBotNotesEditor';
 import { HyperBotFilesView } from './HyperBotFilesView';
 import { HyperBotPersonalization } from './HyperBotPersonalization';
 export function HyperBotInstructions({ bot, onChange }: { bot: HyperBotConfig; onChange: (bot: HyperBotConfig) => void }) {
@@ -74,11 +73,7 @@ export function HyperBotSettingsDialog({ settings, bot, room, connections, onSav
         <Button type="button" variant="ghost" size="sm" className="self-start" onClick={() => setSection('settings')} autoFocus>
           <ArrowLeft aria-hidden="true" className="rtl:rotate-180" />Bot settings
         </Button>
-        <HyperBotNotesEditor key={bot.id} botId={bot.id} />
-        <details className="details__fold">
-          <summary className="details__summary">Structured preferences and suggestions</summary>
-          <div className="details__fold-body"><HyperBotPersonalization key={bot.id} botId={bot.id} /></div>
-        </details>
+        <HyperBotPersonalization key={bot.id} botId={bot.id} />
       </div>
     </HyperBotModal>;
   }
