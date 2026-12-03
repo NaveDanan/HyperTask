@@ -25,8 +25,12 @@ export function HyperBotToolsForm({ settings, bot, disabled, onChange }: { setti
           return <div key={name} className="panel-row tool-row">
             <span className="panel-row__text"><span className="tool-label hb-tool-name"><HyperBotToolLogo tool={name} />{tool.label}</span></span>
             <span className={cn('tool-tag', tool.access === 'write' && 'is-write')}>{tool.access === 'read' ? 'Read' : 'Write'}</span>
-            {hyperBotIsFileTool(name) ? <HyperBotToggle label={'Enable ' + tool.label.toLowerCase()} on={bot.tools.includes(name)} disabled={disabled}
-              onChange={enabled => update({ ...bot, tools: enabled ? [...new Set([...bot.tools, name])] : bot.tools.filter(tool => tool !== name) })} />
+            {hyperBotIsFileTool(name) ? <>
+              {name === 'bot_apply_patch' && <HyperBotToggle label="Ask before changing existing files" on={hyperBotsToolPolicy(settings, bot, name) === 'ask'}
+                disabled={disabled || !bot.tools.includes(name)} onChange={ask => toggle(name, ask)} />}
+              <HyperBotToggle label={'Enable ' + tool.label.toLowerCase()} on={bot.tools.includes(name)} disabled={disabled}
+                onChange={enabled => update({ ...bot, tools: enabled ? [...new Set([...bot.tools, name])] : bot.tools.filter(tool => tool !== name) })} />
+              </>
               : <HyperBotToggle label={'Ask before: ' + tool.label} on={hyperBotsToolPolicy(settings, bot, name) === 'ask'} onChange={ask => toggle(name, ask)} disabled={disabled} />}
           </div>;
         })}</div>

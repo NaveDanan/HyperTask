@@ -25,11 +25,11 @@ export type HyperBotsChatMessage =
   | { role: 'assistant'; content: string | null; tool_calls?: HyperBotsToolCall[] }
   | { role: 'tool'; tool_call_id: string; content: string };
 export type HyperBotsToolSpec = { type: 'function'; function: { name: string; description: string; parameters: Record<string, unknown> } };
-export type HyperBotsRun = HyperBotsRunSummary & { transcript: HyperBotsChatMessage[]; authoring?: HyperBotAssetKind; assetSaved?: boolean; personalizationRevision?: number };
+export type HyperBotsRun = HyperBotsRunSummary & { transcript: HyperBotsChatMessage[]; authoring?: HyperBotAssetKind; assetSaved?: boolean; personalizationRevision?: number; botInstance?: string; notesRevision?: string };
 /** The approval as stored: `fingerprint` binds the call to its destination and never leaves main. */
 export type HyperBotsApprovalRecord = HyperBotsApproval & { fingerprint: string | null; customToolId?: string };
 /** One planned run of a message: the bot and the model captured when the message was stored. */
-export type HyperBotsPlanEntry = { botId: string; model: string; authoring?: HyperBotAssetKind };
+export type HyperBotsPlanEntry = { botId: string; model: string; authoring?: HyperBotAssetKind; botInstance?: string };
 export type HyperBotsRecall = { message: HyperBotsMessage; sameText: boolean; live: boolean; plan: HyperBotsPlanEntry[] | null };
 export type HyperBotsStored = HyperBotsRecall & { created: boolean; runs: HyperBotsRun[]; added: HyperBotsRun[] };
 
@@ -53,7 +53,7 @@ const ChatMessage = z.discriminatedUnion('role', [
   z.object({ role: z.literal('assistant'), content: z.string().nullable(), tool_calls: z.array(ToolCall).optional() }),
   z.object({ role: z.literal('tool'), tool_call_id: z.string(), content: z.string() }),
 ]);
-const PlanEntry = z.object({ botId: z.string(), model: z.string(), authoring: HyperBotAssetKind.optional() });
+const PlanEntry = z.object({ botId: z.string(), model: z.string(), authoring: HyperBotAssetKind.optional(), botInstance: z.uuid().optional() });
 const TurnDecision = z.strictObject({ approved: z.boolean(), delivery: z.enum(['send', 'draft']) });
 type TurnDecision = z.infer<typeof TurnDecision>;
 const MessageRow = z.object({
@@ -73,6 +73,7 @@ const RunRow = z.object({
   status: z.enum(['queued', 'running', 'waiting_approval', 'done', 'failed']), steps: Count, error: z.string().nullable(),
   createdAt: Iso, updatedAt: Iso, transcript: z.array(ChatMessage),
   authoring: HyperBotAssetKind.optional(), assetSaved: z.boolean().optional(), personalizationRevision: Count.optional(),
+  botInstance: z.uuid().optional(), notesRevision: z.string().optional(),
 });
 const CardRow = z.strictObject({ label: z.string().max(80), value: z.string().max(20000), tone: z.literal('warning').optional(), long: z.boolean().optional() });
 const ApprovalRow = z.object({
@@ -97,6 +98,7 @@ const Shape = z.object({
   projectDeliveries: z.record(z.string(), z.enum(['started', 'done'])).default({}),
   personalization: z.record(z.string(), z.unknown()).default({}).catch({}),
   memoryActivity: z.array(HyperBotMemoryActivity).max(320).default([]).catch([]),
+  botInstances: z.record(z.string(), z.uuid()).optional(),
 });
 
 type Stored = HyperBotsMessage & { uploadKey?: string; seq: number; plan: HyperBotsPlanEntry[] | null; turnDecision?: TurnDecision };
@@ -106,11 +108,12 @@ type State = {
   tombstones: Record<string, Tomb>; settings: HyperBotsSettings | null; assets: HyperBotAsset[];
   personalization: Record<string, HyperBotPersonalizationState>;
   memoryActivity: HyperBotMemoryActivity[];
+  botInstances: Record<string, string>;
   hyperDistributionSkillVersion?: 1 | 2;
   hyperNewSharedProjectSkillVersion?: 1;
   projectDeliveries: Record<string, HyperBotsProjectDeliveryState>;
 };
-const empty = (): State => ({ version: 1, seq: 0, messages: [], runs: [], approvals: [], tombstones: {}, settings: null, assets: [], personalization: {}, memoryActivity: [], projectDeliveries: {} });
+const empty = (): State => ({ version: 1, seq: 0, messages: [], runs: [], approvals: [], tombstones: {}, settings: null, assets: [], personalization: {}, memoryActivity: [], projectDeliveries: {}, botInstances: {} });
 const now = () => new Date().toISOString();
 const copy = <T>(value: T): T => structuredClone(value);
 const finished = (s: HyperBotsRunStatus) => s === 'done' || s === 'failed';
@@ -186,7 +189,18 @@ export function hyperBotsParseState(value: unknown): { state: State; repaired: b
     if (parsed.success && HyperBotPersonalizationTarget.shape.botId.safeParse(botId).success) personalization[botId] = parsed.data;
     else repaired = true;
   }
-  return { state: { version: 1, seq: shape.data.seq, messages, runs, approvals, tombstones, settings, assets: shape.data.assets, personalization, memoryActivity: shape.data.memoryActivity, projectDeliveries: shape.data.projectDeliveries, hyperNewSharedProjectSkillVersion: shape.data.hyperNewSharedProjectSkillVersion, hyperDistributionSkillVersion: shape.data.hyperDistributionSkillVersion }, repaired };
+  const botInstances = shape.data.botInstances ?? {};
+  if (!shape.data.botInstances) {
+    for (const run of runs) if (!finished(run.status)) run.botInstance = instanceFor(botInstances, run.botId);
+    for (const message of messages) for (const entry of message.plan ?? []) entry.botInstance = instanceFor(botInstances, entry.botId);
+    repaired = true;
+  }
+  return { state: { version: 1, seq: shape.data.seq, messages, runs, approvals, tombstones, settings, assets: shape.data.assets, personalization, memoryActivity: shape.data.memoryActivity, botInstances, projectDeliveries: shape.data.projectDeliveries, hyperNewSharedProjectSkillVersion: shape.data.hyperNewSharedProjectSkillVersion, hyperDistributionSkillVersion: shape.data.hyperDistributionSkillVersion }, repaired };
+}
+
+function instanceFor(instances: Record<string, string>, botId: string) {
+  if (!own(instances, botId)) Object.defineProperty(instances, botId, { value: randomUUID(), enumerable: true, writable: true, configurable: true });
+  return instances[botId]!;
 }
 
 export class HyperBotsStore {
@@ -249,10 +263,13 @@ export class HyperBotsStore {
   }
 
   settings(): HyperBotsSettings | null { return this.state.settings ? copy(this.state.settings) : null; }
+  currentBotInstance(botId: string) { return own(this.state.botInstances, botId) ? this.state.botInstances[botId] : undefined; }
+  botInstance(botId: string) { return this.currentBotInstance(botId) ?? this.mutate(st => instanceFor(st.botInstances, botId)); }
   saveSettings(s: HyperBotsSettings): void {
     this.mutate(st => {
       st.settings = copy(s);
       const botIds = new Set(s.bots.map(bot => bot.id));
+      for (const id of Object.keys(st.botInstances)) if (!botIds.has(id)) delete st.botInstances[id];
       for (const id of Object.keys(st.personalization)) {
         if (!botIds.has(id)) delete st.personalization[id];
       }
@@ -341,7 +358,8 @@ export class HyperBotsStore {
       if (!prior.sameText || !prior.live) return unchanged;
       // A message stored before plans existed adopts the given plan only if it never got any run.
       const adopt = !prior.plan && !runs.length && !!plan?.length;
-      const missing = (prior.plan ?? (adopt ? plan! : [])).filter((p) => !runs.some((r) => r.botId === p.botId));
+      const missing = (prior.plan ?? (adopt ? plan! : [])).filter((p) =>
+        (!p.botInstance || p.botInstance === this.currentBotInstance(p.botId)) && !runs.some((r) => r.botId === p.botId));
       if (!missing.length) return unchanged;
       return this.mutate((st) => {
         const m = st.messages.find((x) => x.id === prior.message.id)!;
@@ -372,6 +390,7 @@ export class HyperBotsStore {
     const run: HyperBotsRun = {
       id: randomUUID(), roomId: trigger.roomId, botId: p.botId, triggerMessageId: trigger.id, model: p.model,
       status: 'queued', steps: 0, error: null, createdAt: t, updatedAt: t, transcript: copy(seed(trigger, p.botId)),
+      botInstance: p.botInstance ?? instanceFor(st.botInstances, p.botId),
       ...(p.authoring && { authoring: p.authoring }),
     };
     st.runs.push(run);
@@ -517,6 +536,7 @@ export class HyperBotsStore {
       const run: HyperBotsRun = {
         id: randomUUID(), roomId: input.roomId, botId: input.botId, triggerMessageId: input.triggerMessageId, model: input.model,
         status: 'queued', steps: 0, error: null, createdAt: t, updatedAt: t, transcript: copy(input.transcript),
+        botInstance: instanceFor(st.botInstances, input.botId),
       };
       st.runs.push(run);
       return copy(run);
@@ -535,7 +555,7 @@ export class HyperBotsStore {
   runsForMessage(messageId: string): HyperBotsRun[] { return this.state.runs.filter((r) => r.triggerMessageId === messageId).map(copy); }
 
   /** The model is fixed at creation and cannot be patched. */
-  updateRun(id: string, patch: Partial<Pick<HyperBotsRun, 'status' | 'transcript' | 'steps' | 'error' | 'personalizationRevision'>>): HyperBotsRun {
+  updateRun(id: string, patch: Partial<Pick<HyperBotsRun, 'status' | 'transcript' | 'steps' | 'error' | 'personalizationRevision' | 'notesRevision'>>): HyperBotsRun {
     if (!this.state.runs.some((r) => r.id === id)) throw new Error(`Run not found: ${id}`);
     if (patch.steps !== undefined && !isCount(patch.steps)) throw new Error(`Invalid step count: ${patch.steps}`);
     return this.mutate((st) => {
@@ -545,6 +565,7 @@ export class HyperBotsStore {
       if (patch.steps !== undefined) run.steps = patch.steps;
       if (patch.error !== undefined) run.error = patch.error;
       if ('personalizationRevision' in patch) run.personalizationRevision = patch.personalizationRevision;
+      if ('notesRevision' in patch) run.notesRevision = patch.notesRevision;
       run.updatedAt = now();
       const out = copy(run);
       if (patch.status !== undefined && finished(patch.status)) {

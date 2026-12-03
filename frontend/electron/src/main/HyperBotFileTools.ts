@@ -1,9 +1,11 @@
 import { z } from 'zod';
+import { createHash } from 'node:crypto';
 import { HYPER_BOT_FILE_READ_LENGTH, HyperBotFileName, hyperBotFileExtension, hyperBotIsTextFile } from '@shared/HyperBotFiles';
 import { HYPER_BOTS_TOOLS, type HyperBotsToolName } from '@shared/HyperBots';
 import { HyperBotCreateFile, HyperBotCreateFileParameters, hyperBotGenerateFile } from './HyperBotGenerateFiles';
 import { HyperBotsToolError, type HyperBotsTool } from './HyperBotsRuntime';
 import { HyperBotPatchOutcomeError, type HyperBotWorkspace } from './HyperBotWorkspace';
+import { hyperBotParsePatch } from './HyperBotPatch';
 
 const Offset = z.int().min(0).optional();
 const List = z.strictObject({ offset: Offset, limit: z.int().min(1).max(40).optional() });
@@ -32,6 +34,28 @@ function fileTool<S extends z.ZodType>(
         throw new HyperBotsToolError('refused', error instanceof Error ? error.message : 'The bot folder operation failed.');
       }
     },
+  };
+}
+
+function bindPatch(workspace: HyperBotWorkspace): NonNullable<HyperBotsTool['bind']> {
+  return async (args, signal, botId) => {
+    signal.throwIfAborted();
+    if (!botId) throw new Error('The bot folder is unavailable.');
+    const operations = hyperBotParsePatch(Patch.parse(args).patch);
+    const known = new Set(workspace.list(botId).map(file => file.name));
+    const hashes: string[] = [];
+    const card = operations.flatMap(operation => {
+      const { name, kind } = operation;
+      if (kind !== 'add') {
+        if (!known.has(name)) throw new Error('File not found: ' + name);
+        hashes.push(workspace.reference(botId, name).digest);
+      }
+      const moveTo = kind === 'update' ? operation.moveTo : undefined;
+      if (moveTo) return [{ label: 'Move from', value: 'files/' + name }, { label: 'Move to', value: 'files/' + moveTo }];
+      return [{ label: kind === 'add' ? 'Add' : kind === 'delete' ? 'Delete' : 'Update', value: 'files/' + name }];
+    });
+    const fingerprint = createHash('sha256').update(JSON.stringify([botId, card, hashes])).digest('hex');
+    return { destination: 'Bot folder', fingerprint, card, ...(operations.every(operation => operation.kind === 'add') && { newFilesOnly: true as const }) };
   };
 }
 
@@ -93,8 +117,8 @@ export function hyperBotFileTools(workspace: HyperBotWorkspace): HyperBotsTool[]
         const file = workspace.create(botId, args.name, bytes, type);
         return { file, verification: await verifyFile(workspace, file, signal) };
       }, HyperBotCreateFileParameters),
-    fileTool('bot_apply_patch',
+    { ...fileTool('bot_apply_patch',
       'Edit .md, .txt, .csv, .json, or .html in your own bot folder. Use Codex apply_patch syntax: *** Begin Patch, then *** Add File: name (+ lines), *** Delete File: name, or *** Update File: name (optional *** Move to: name, then @@ or @@ context and lines prefixed with space, - or +). End with *** End Patch. Names are relative to the files folder. Read a changed file to verify it and use :artifact{path="file name"} in your reply to share it.',
-      Patch, (botId, { patch }, _signal, beforeFileWrite) => workspace.applyPatch(botId, patch, beforeFileWrite)),
+      Patch, (botId, { patch }, _signal, beforeFileWrite) => workspace.applyPatch(botId, patch, beforeFileWrite)), bind: bindPatch(workspace) },
   ];
 }

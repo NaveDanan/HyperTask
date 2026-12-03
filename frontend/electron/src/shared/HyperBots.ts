@@ -157,7 +157,7 @@ export function hyperBotsPermissions(settings: HyperBotsSettings, bot?: HyperBot
 }
 
 export function hyperBotsToolPolicy(settings: HyperBotsSettings, bot: HyperBotConfig, tool: HyperBotsToolName): HyperBotsPolicy {
-  if (hyperBotIsFileTool(tool)) return 'allow';
+  if (hyperBotIsFileTool(tool) && tool !== 'bot_apply_patch') return 'allow';
   const override = bot.toolPolicies?.[tool];
   if (override) return override;
   if (HYPER_BOTS_TOOLS[tool].requiresExplicitAllow) return 'ask';

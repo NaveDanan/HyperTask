@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Download, ExternalLink, FileText, Trash2 } from 'lucide-react';
 import type { HyperBotArtifact, HyperBotFileInfo, HyperBotFileTarget } from '@shared/HyperBotFiles';
 import type { IpcResult } from '@shared/api';
@@ -21,7 +21,12 @@ export function HyperBotFileCard({ file, onDelete }: { file: HyperBotFileTarget 
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
   const api = typeof window === 'undefined' ? undefined : window.hypertask?.hyperBots;
-  const target = { botId: file.botId, name: file.name, ...(file.digest && { digest: file.digest }) };
+  const target = { botId: file.botId, name: file.name, ...(file.digest && { digest: file.digest }), ...(file.botInstance && { botInstance: file.botInstance }) };
+  useEffect(() => {
+    if (!saved) return;
+    const timer = setTimeout(() => setSaved(false), 4000);
+    return () => clearTimeout(timer);
+  }, [saved]);
   const act = async <T,>(run: () => Promise<IpcResult<T>>, take?: (value: T) => void) => {
     if (working) return;
     setWorking(true); setError(''); setSaved(false);

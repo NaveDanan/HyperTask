@@ -433,6 +433,12 @@ it('pages document reads and scopes upload input, list, search and creation to t
   };
   const posted = await runtime.post(input);
   await runtime.idle();
+  const patchApproval = runtime.snapshot(input.roomId).approvals.find(row => row.tool === 'bot_apply_patch');
+  expect(patchApproval).toMatchObject({ status: 'pending', card: [{ label: 'Update', value: 'files/notes.md' }] });
+  expect(patchApproval?.turnId).toBeUndefined();
+  expect(workspace.readFile({ botId: 'scout', name: 'notes.md' }).toString()).toBe('Old note.\n');
+  runtime.decide(patchApproval!.id, true);
+  await runtime.idle();
   expect(posted.message.attachments?.map(file => file.name)).toEqual(['דוח.txt', 'photo.png']);
   expect(complete.mock.calls[0]?.[0].messages[1]).toMatchObject({
     content: expect.stringContaining('Continue with bot_read_file'), images: [expect.stringMatching(/^data:image\/png;base64,/)],

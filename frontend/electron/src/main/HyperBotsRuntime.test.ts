@@ -444,17 +444,24 @@ describe('runtime', () => {
     expect(first.approvals.filter(a => a.status === 'pending').map(a => a.tool)).toEqual(
       permissionLevel === 'supervised' ? [readEvent.name, readMail.name] : permissionLevel === 'elevated' ? [directory.name, cancel.name, remove.name] : [],
     );
-    expect(runtime.snapshot('dm-scout', 20).roomSummaries?.['dm-scout'].pendingApprovals).toBe(permissionLevel === 'full' ? 0 : 1);
+    expect(runtime.snapshot('dm-scout', 20).roomSummaries?.['dm-scout'].pendingApprovals).toBe(permissionLevel === 'full' ? 0 : permissionLevel === 'elevated' ? 3 : 1);
     const waiting = first.approvals.find(a => a.status === 'pending');
     if (waiting) runtime.decide(waiting.id, permissionLevel === 'supervised');
     await runtime.idle();
+    const writes = runtime.assistantExecution('dm-scout', posted.message.id, posted.runs[0]!.id)!.approvals.filter(a => a.status === 'pending');
+    if (permissionLevel !== 'full') {
+      expect(writes.map(a => a.tool)).toEqual([cancel.name, remove.name]);
+      expect(writes.every(a => !a.turnId)).toBe(true);
+      for (const approval of writes) runtime.decide(approval.id, permissionLevel === 'supervised');
+      await runtime.idle();
+    }
     expect(toolset.map(tool => tool.runs)).toEqual(permissionLevel === 'elevated' ? [1, 1, 0, 0, 0] : [1, 1, 1, 1, 1]);
     const end = runtime.assistantExecution('dm-scout', posted.message.id, posted.runs[0]!.id)!;
     expect(end.runs[0]?.status).toBe('done');
     expect(end.approvals.filter(a => a.status === 'pending')).toHaveLength(0);
   });
 
-  test('a voice group sees all initial runs and declining once closes the whole turn', async () => {
+  test('a voice group sees all initial runs and a connector write has an independent decision', async () => {
     const t = setup(c => {
       const name = c.model === 'm-scout' ? 'outlook_list_events' : 'jira_create_issue';
       return toolMsgs(c).length ? say('No tools ran') : tools(call(name, name));
@@ -463,8 +470,14 @@ describe('runtime', () => {
     await t.runtime.idle();
     const get = () => t.runtime.assistantExecution('ops', posted.message.id, posted.runs[0]!.id)!;
     expect(get().approvals).toHaveLength(2);
-    expect(get().approvals.every(a => a.turnId === posted.message.id)).toBe(true);
-    t.runtime.decide(get().approvals[0]!.id, false);
+    const read = get().approvals.find(a => a.access === 'read')!;
+    const write = get().approvals.find(a => a.access === 'write')!;
+    expect(read.turnId).toBe(posted.message.id);
+    expect(write.turnId).toBeUndefined();
+    t.runtime.decide(read.id, false);
+    await t.runtime.idle();
+    expect(t.store.getApproval(write.id)?.status).toBe('pending');
+    t.runtime.decide(write.id, false);
     await t.runtime.idle();
     expect(get().approvals.map(a => a.status)).toEqual(['denied', 'denied']);
     expect(get().runs.map(r => r.status)).toEqual(['done', 'done']);
@@ -913,7 +926,7 @@ describe('review regressions', () => {
     await t.runtime.idle();
     const [a, b] = t.store.listApprovals({});
     t.runtime.decide(a.id, true);
-    expect(() => t.runtime.decide(b.id, true)).toThrow(expect.objectContaining({ code: 'not_pending' }));
+    expect(t.runtime.decide(b.id, true).status).toBe('approved');
     const schedule = (t.runtime as unknown as { schedule(id: string): void }).schedule.bind(t.runtime);
     schedule(a.runId); schedule(a.runId);
     await new Promise((r) => setTimeout(r, 5));
@@ -1005,6 +1018,9 @@ describe('audit regressions', () => {
     expect([t.ev.runs, t.jira.runs], 'nothing runs while the read waits for the owner').toEqual([0, 0]);
     expect(t.store.getRun(r.runs[0].id)!.status).toBe('waiting_approval');
     t.runtime.decide(write.id, true);
+    await t.runtime.idle();
+    expect([t.ev.runs, t.jira.runs]).toEqual([0, 0]);
+    t.runtime.decide(read.id, true);
     await t.runtime.idle();
     expect([t.ev.runs, t.jira.runs]).toEqual([1, 1]);
     expect(t.store.getApproval(read.id)!.decidedBy).toBe('owner');
@@ -1319,13 +1335,14 @@ describe('mail writes', () => {
     expect(store.getApproval(next.id)).toMatchObject({ status: 'done', delivery: 'draft' });
   });
 
-  test('accepts a turn mail delivery choice when the first action is a Jira write', async () => {
+  test('a standalone Jira write rejects a mail delivery choice', async () => {
     let n = 0;
     const t = setup(() => (++n === 1 ? tools(call('c1', 'jira_create_issue', { summary: 'x' })) : say('ok')));
     await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scribe file it' });
     await t.runtime.idle();
     const [a] = t.store.listApprovals({ status: ['pending'] });
-    expect(t.runtime.decide(a.id, true, 'draft')).toMatchObject({ status: 'approved', delivery: null, card: null });
+    expect(() => t.runtime.decide(a.id, true, 'draft')).toThrow('Only an approved mail write');
+    expect(t.runtime.decide(a.id, true)).toMatchObject({ status: 'approved', delivery: null, card: null });
   });
 
   test('an older calendar-read policy also covers reading one event in full and defaults directory search to ask', () => {

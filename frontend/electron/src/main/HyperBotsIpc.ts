@@ -173,7 +173,7 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
   handle(B.CopyVault, entry, ({ id }, { runtime }) => runtime.vault().copy(id));
   handle(B.ListFiles, HyperBotPersonalizationTarget, ({ botId }, { runtime }) => runtime.workspace(botId).list(botId));
   handle(B.DeleteFile, HyperBotFileTarget, (input, { runtime }) => {
-    const workspace = runtime.workspace(input.botId);
+    const workspace = runtime.workspace(input.botId, input.botInstance);
     if (input.digest) workspace.readFile(input);
     workspace.delete(input.botId, input.name);
     return workspace.list(input.botId);
@@ -184,7 +184,7 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
   };
   handle(B.OpenFolder, HyperBotPersonalizationTarget, ({ botId }, { runtime }) => open(runtime.workspace(botId).ensureFolder(botId)));
   handle(B.OpenFile, HyperBotFileTarget, async (input, { runtime }) => {
-    const workspace = runtime.workspace(input.botId);
+    const workspace = runtime.workspace(input.botId, input.botInstance);
     const data = workspace.readFile(input);
     if (!hyperBotSupportsUpload(input.name)) {
       shell.showItemInFolder(workspace.filePath(input.botId, input.name));
@@ -198,13 +198,13 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
     return null;
   });
   handle(B.SaveFile, HyperBotFileTarget, async (input, { runtime }, event) => {
-    runtime.workspace(input.botId).readFile(input);
+    runtime.workspace(input.botId, input.botInstance).readFile(input);
     const parent = BrowserWindow.fromWebContents(event.sender);
     const options = { title: 'Save bot file', defaultPath: input.name };
     const result = await (parent ? dialog.showSaveDialog(parent, options) : dialog.showSaveDialog(options));
     if (result.canceled || !result.filePath) return false;
     if ((await deps.hub.current()).runtime !== runtime) throw new SettingsError('state', 'The signed-in account changed.');
-    const workspace = runtime.workspace(input.botId);
+    const workspace = runtime.workspace(input.botId, input.botInstance);
     if (workspace.contains(result.filePath)) throw new SettingsError('state', 'Choose a destination outside the managed bot folders.');
     hyperBotDiskWrite(result.filePath, workspace.readFile(input), true);
     return true;

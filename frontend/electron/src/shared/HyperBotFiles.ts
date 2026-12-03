@@ -33,14 +33,14 @@ export const HyperBotFileInfo = z.strictObject({
 export type HyperBotFileInfo = z.infer<typeof HyperBotFileInfo>;
 export const HyperBotAttachment = HyperBotFileInfo.extend({
   size: HyperBotFileInfo.shape.size.max(HYPER_BOT_FILE_BYTES),
-  botId: HyperBotFileBotId, type: HyperBotFileType, digest: HyperBotFileDigest,
+  botId: HyperBotFileBotId, type: HyperBotFileType, digest: HyperBotFileDigest, botInstance: z.uuid().optional(),
 });
 export type HyperBotAttachment = z.infer<typeof HyperBotAttachment>;
 export const HyperBotArtifact = HyperBotAttachment.omit({ type: true }).extend({
   label: z.string().min(1).max(160).optional(), sheet: z.string().min(1).max(31).optional(), range: z.string().min(1).max(32).optional(),
 });
 export type HyperBotArtifact = z.infer<typeof HyperBotArtifact>;
-export const HyperBotFileTarget = z.strictObject({ botId: HyperBotFileBotId, name: HyperBotFileName, digest: HyperBotFileDigest.optional() });
+export const HyperBotFileTarget = z.strictObject({ botId: HyperBotFileBotId, name: HyperBotFileName, digest: HyperBotFileDigest.optional(), botInstance: z.uuid().optional() });
 export type HyperBotFileTarget = z.infer<typeof HyperBotFileTarget>;
 
 export const HyperBotUploads = z.array(z.strictObject({

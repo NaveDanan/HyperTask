@@ -188,7 +188,7 @@ it('renders one decision for multiple requests within the same turn', () => {
   ] }) });
   expect(html).toContain('Create project task');
   expect(html).toContain('Assign project task');
-  expect(html.match(/Approve turn<\/button>/g)).toHaveLength(1);
+  expect(html.match(/Approve reads<\/button>/g)).toHaveLength(1);
   expect(html.match(/Decline turn<\/button>/g)).toHaveLength(1);
 });
 it('mail write card shows the approved lines and offers Send or Save to Drafts', () => {
