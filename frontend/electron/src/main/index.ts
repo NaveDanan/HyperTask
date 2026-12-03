@@ -27,6 +27,9 @@ import { HyperNodClient } from './HyperNodClient';
 import { registerHyperNodIpc } from './HyperNodIpc';
 import { createHyperNodSession, hyperNodNativeCoreRequest } from './HyperNodSession';
 import { HyperNodTunnel } from './HyperNodTunnel';
+import { HyperBotWorkspace } from './HyperBotWorkspace';
+import { HyperBotVault } from './HyperBotVault';
+import { hyperBotFileTools } from './HyperBotFileTools';
 import { HyperBotsStore } from './HyperBotsStore';
 import { HYPER_BOTS_KEY_UNREADABLE, HyperBotsOpenAIEngine, hyperBotsReadEndpoint } from './HyperBotsEngine';
 import { HyperBotsRuntime, HyperBotsRuntimeError } from './HyperBotsRuntime';
@@ -65,7 +68,7 @@ import os from 'node:os';
 import { existsSync } from 'node:fs';
 import { supportPath } from './support-path';
 import path from 'node:path';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, net, session, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, net, safeStorage, session, shell } from 'electron';
 import { IpcChannel as C, type AppInfo, type CoreInitConfig, type FileFilter } from '@shared/api';
 import { HyperDesktopChannel, type HyperDesktopOpenMainTarget } from '@shared/HyperDesktop';
 import { HyperUpdateChannel } from '@shared/HyperUpdates';
@@ -331,8 +334,11 @@ function createHyperBots(newsletter: HyperNewsletterConnection) {
     // Jira and native task tools are bound to the account that owns the bot runtime.
     create: (user, stateFile) => {
       const store = new HyperBotsStore(stateFile); store.seedHyperDistributionSkill();
-      return new HyperBotsRuntime({ store, engine, defaultModel,
+      const directory = path.dirname(stateFile);
+      const workspace = new HyperBotWorkspace(directory);
+      return new HyperBotsRuntime({ store, engine, defaultModel, workspace, vault: new HyperBotVault(directory, safeStorage, clipboard),
         tools: new HyperBotsTools([
+          ...hyperBotFileTools(workspace),
           ...hyperBotsOutlookTools(hyperOutlook),
           ...hyperBotsJiraTools({ access: () => jira(user), fetch: netFetch }),
           ...hyperBotsNewsletterTools({ access: () => newsletter.access(user.key), fetch: netFetch }),

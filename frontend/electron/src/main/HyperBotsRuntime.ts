@@ -1,15 +1,21 @@
 import type { HyperAssistantExecution } from '@shared/HyperAssistant';
 import type { HyperBotA2uiInteraction } from '@shared/HyperBotA2ui';
 import { EventEmitter } from 'node:events';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   HYPER_CLOUD_RUN_APPROVAL, HYPER_BOTS_DEFAULT_SETTINGS, HYPER_BOTS_TOOLS, HYPER_BOTS_PERMISSION_LEVELS, HYPER_BOTS_READ_POLICIES, HYPER_BOT_AVATAR_SHAPES, HYPER_BOT_AVATAR_COLORS, hyperBotsMailDelivery, hyperBotsWithDirectRooms, hyperBotsWithProjectTools, hyperBotsWithOutlookRemoval, hyperBotsToolPolicy,
+  HYPER_BOT_FILE_TOOLS, hyperBotIsFileTool,
   type HyperBotConfig, type HyperBotsAccess, type HyperBotsApproval, type HyperBotsCardRow, type HyperBotsDelivery, type HyperBotsEvent, type HyperBotsMessage, type HyperBotsPostInput,
   type HyperBotsPosted, type HyperBotsRoom, type HyperBotsRunSummary, type HyperBotsSettings, type HyperBotsSnapshot, type HyperBotsToolName,
 } from '@shared/HyperBots';
 import { extractBotMentions, hyperBotDisplayHandle, type HyperBotLike } from '@shared/HyperBotResolver';
 import { HYPER_BOT_PROMPT_LIMIT, hyperBotMapPromptProse, hyperBotPromptRoutingText } from '@shared/HyperBotPromptContext';
+import { HyperBotAttachment } from '@shared/HyperBotFiles';
+import { HyperBotNotesContent } from '@shared/HyperBotNotes';
+import type { HyperBotVault } from './HyperBotVault';
+import type { HyperBotWorkspace } from './HyperBotWorkspace';
+import { HyperBotNotes } from './HyperBotNotes';
 import type { HyperBotsAssistantMessage, HyperBotsEngine } from './HyperBotsEngine';
 import type { HyperBotsApprovalRecord, HyperBotsChatMessage, HyperBotsRun, HyperBotsStore, HyperBotsToolCall, HyperBotsToolSpec } from './HyperBotsStore';
 import { hyperBotA2uiActionLabel, hyperBotA2uiPrompt, hyperBotA2uiReply } from './HyperBotA2ui';
@@ -18,7 +24,7 @@ import { HYPER_BOT_READ_SKILL, HYPER_BOT_SAVE_ASSET, HyperBotReadSkillArgs, hype
 import { HyperBotPersonalizationUpdate, type HyperBotPersonalizationView } from '@shared/HyperBotPersonalization';
 import {
   HYPER_BOT_PERSONALIZATION_TRUST, hyperBotApplyProfileChange, hyperBotCanLearn, hyperBotLearningPrompt,
-  hyperBotLearnSuggestions, hyperBotPersonalizationContext,
+  hyperBotLearnSuggestions, hyperBotPersonalizationContext, hyperBotApplyReflection, hyperBotNotesContext, hyperBotReflectionPrompt,
 } from './HyperBotPersonalization';
 
 /** `card`: the lines the owner approves (sender, recipients, the text); refreshed with the destination. */
@@ -35,7 +41,7 @@ export interface HyperBotsTool {
    * Parsed args in, JSON-serializable out. `fingerprint` is the approved destination: a bound tool must write only there.
    * `delivery` is the owner's Send or Save to Drafts for a mail write (HYPER_BOTS_TOOLS[name].delivery).
    */
-  run(args: unknown, signal: AbortSignal, fingerprint?: string | null, options?: { delivery: HyperBotsDelivery | null; approvalId?: string }): Promise<unknown>;
+  run(args: unknown, signal: AbortSignal, fingerprint?: string | null, options?: { delivery: HyperBotsDelivery | null; approvalId?: string; botId?: string; beforeFileWrite?: () => void }): Promise<unknown>;
   /**
    * Where the call would go right now (account, server, project). Called when the call is proposed and again
    * immediately before it runs: `destination` is shown to the owner, a different `fingerprint` sends the call back
@@ -70,6 +76,7 @@ export class HyperBotsRuntimeError extends Error {
 
 export type HyperBotsRuntimeDeps = {
   store: HyperBotsStore; engine: HyperBotsEngine; tools: HyperBotsToolRegistry; defaultModel: () => Promise<string | null>;
+  workspace?: HyperBotWorkspace; vault?: HyperBotVault;
   now?: () => Date; maxSteps?: number; maxHops?: number;
 };
 
@@ -221,6 +228,7 @@ const SettingsSchema = z.strictObject({
   projectDistributionVersion: z.literal(1).optional(),
   projectSharingVersion: z.literal(1).optional(),
   outlookRemovalVersion: z.literal(1).optional(),
+  fileToolsVersion: z.literal(1).optional(),
   policy: z.strictObject(Object.fromEntries(readTools.map((n) => [n, z.enum(['ask', 'allow']).default('ask')])), 'Policy may only name read tools.'),
 }).superRefine((s, ctx) => {
   const direct = new Set<string>();
@@ -249,7 +257,10 @@ export class HyperBotsRuntime {
   private readonly maxHops: number;
   private readonly active = new Map<string, Promise<void>>();
   private readonly rerun = new Set<string>();
+  private readonly botEpochs = new Map<string, number>();
   private learningTail: Promise<void> = Promise.resolve();
+  private reflectionTail: Promise<void> = Promise.resolve();
+  private reflectionCount = 0;
   private learningCount = 0;
   private abort = new AbortController();
   private stopped = false;
@@ -285,16 +296,21 @@ export class HyperBotsRuntime {
       asset.connectorTool === approval.tool && hyperBotUsesAsset(asset, approval.botId));
   }
 
+  private withFileTools(settings: HyperBotsSettings): HyperBotsSettings {
+    if (!this.deps.workspace || settings.fileToolsVersion) return settings;
+    return { ...settings, fileToolsVersion: 1, bots: settings.bots.map(bot => ({ ...bot, tools: [...new Set([...bot.tools, ...HYPER_BOT_FILE_TOOLS])] })) };
+  }
+
   /** Stored settings are validated again: a hand-edited or older file falls back to the defaults instead of breaking runs. */
   settings(): HyperBotsSettings {
     const raw = this.store.settings();
     const stored = SettingsSchema.safeParse(raw);
-    if (!stored.success) return hyperBotsWithDirectRooms(structuredClone(HYPER_BOTS_DEFAULT_SETTINGS));
+    if (!stored.success) return this.withFileTools(hyperBotsWithDirectRooms(structuredClone(HYPER_BOTS_DEFAULT_SETTINGS)));
     const settings = stored.data as HyperBotsSettings;
     // Older files had one calendar-read policy; reading one event in full is the same kind of read.
     const policy = (raw as { policy?: Record<string, unknown> } | null)?.policy;
     if (policy && !('outlook_get_event' in policy)) settings.policy.outlook_get_event = settings.policy.outlook_list_events;
-    return hyperBotsWithOutlookRemoval(hyperBotsWithProjectTools(hyperBotsWithDirectRooms(settings)));
+    return this.withFileTools(hyperBotsWithOutlookRemoval(hyperBotsWithProjectTools(hyperBotsWithDirectRooms(settings))));
   }
 
   saveSettings(s: unknown): HyperBotsSettings {
@@ -303,15 +319,97 @@ export class HyperBotsRuntime {
       const issue = parsed.error.issues[0];
       throw new HyperBotsRuntimeError('invalid', issue?.message ?? 'Invalid HyperBots settings.');
     }
-    const next = hyperBotsWithOutlookRemoval(hyperBotsWithProjectTools(hyperBotsWithDirectRooms(parsed.data as HyperBotsSettings)));
+    const next = this.withFileTools(hyperBotsWithOutlookRemoval(hyperBotsWithProjectTools(hyperBotsWithDirectRooms(parsed.data as HyperBotsSettings))));
+    const prior = this.settings();
+    if (this.deps.workspace) {
+      for (const bot of next.bots) if (!prior.bots.some(row => row.id === bot.id)) this.deps.workspace.archiveFolder(bot.id);
+    }
     this.store.saveSettings(next);
+    for (const bot of prior.bots) if (!next.bots.some(row => row.id === bot.id)) {
+      this.botEpochs.set(bot.id, (this.botEpochs.get(bot.id) ?? 0) + 1);
+    }
     this.emit({ type: 'settings' });
     this.reconcile(next);
+    this.initializeFolders(next.bots);
     return structuredClone(next);
   }
 
   skills(): HyperBotSkillLibrary {
     return { assets: this.store.assets(), bots: this.settings().bots.map(({ id, name }) => ({ id, name })) };
+  }
+
+  vault(): HyperBotVault {
+    if (this.stopped || !this.deps.vault) throw new HyperBotsRuntimeError('not_found', 'The password vault is unavailable.');
+    return this.deps.vault;
+  }
+
+  workspace(botId: string): HyperBotWorkspace {
+    if (this.stopped || !this.bot(botId) || !this.deps.workspace) throw new HyperBotsRuntimeError('not_found', 'This bot folder is unavailable.');
+    return this.deps.workspace;
+  }
+
+  private notesFiles(botId: string, profile = this.store.personalization(botId)) {
+    const workspace = this.workspace(botId);
+    return new HyperBotNotes(workspace.ensureFolder(botId), profile);
+  }
+
+  private initializeFolders(bots: readonly HyperBotConfig[]) {
+    if (!this.deps.workspace) return;
+    for (const bot of bots) {
+      try { this.notesFiles(bot.id).view(); } catch { /* the folder view will report disk errors */ }
+    }
+  }
+
+  notes(botId: string) { return this.notesFiles(botId).view(); }
+
+  saveNotes(botId: string, content: HyperBotNotesContent, revision: string) {
+    const result = this.notesFiles(botId).save(content, revision);
+    if (result.revision !== revision) this.notesEdited(botId, 'Edited Memory & Soul.');
+    return result;
+  }
+
+  undoNotes(botId: string, revision: string) {
+    const result = this.notesFiles(botId).undo(revision);
+    this.notesEdited(botId, 'Undid the last Memory & Soul update.');
+    return result;
+  }
+
+  private notesEdited(botId: string, message: string) {
+    const profile = this.store.personalization(botId);
+    profile.contextRevision++;
+    this.store.savePersonalization(botId, profile);
+    this.recordMemoryActivity(botId, message);
+    for (const run of this.store.listRuns({ status: ['waiting_approval'] })) {
+      if (run.botId === botId && run.personalizationRevision !== undefined) this.schedule(run.id);
+    }
+  }
+
+  private recordMemoryActivity(botId: string, message: string) {
+    this.store.recordMemoryActivity(botId, message);
+    for (const room of this.settings().rooms) if (room.botIds.includes(botId)) this.emit({ type: 'memory', roomId: room.id, botId });
+  }
+
+  private enqueueReflection(run: HyperBotsRun, owner: HyperBotsMessage | undefined) {
+    if (!this.deps.workspace || isCloudRoom(run.roomId) || !owner || owner.author.kind !== 'user' ||
+        owner.interaction || run.authoring || !hyperBotCanLearn(owner.text) || this.reflectionCount >= 32) return;
+    const lifetime = this.abort.signal;
+    const epoch = this.botEpochs.get(run.botId);
+    const botIsCurrent = () => this.botEpochs.get(run.botId) === epoch && !!this.bot(run.botId);
+    this.reflectionCount++;
+    this.reflectionTail = this.reflectionTail.then(async () => {
+      await new Promise(resolve => setImmediate(resolve));
+      if (lifetime.aborted || !botIsCurrent()) return;
+      const files = this.notesFiles(run.botId);
+      const current = files.view();
+      const signal = AbortSignal.any([lifetime, AbortSignal.timeout(15_000)]);
+      const { message, finishReason } = await this.deps.engine.complete({
+        model: run.model, messages: hyperBotReflectionPrompt(owner.text, files.forPrompt(current, this.useStructuredPreferences(run.botId, run.roomId))), tools: [],
+      }, signal);
+      if (signal.aborted || !botIsCurrent() || finishReason === 'length' || !message.content || message.tool_calls?.length) return;
+      const update = hyperBotApplyReflection(owner.text, current, message.content);
+      if (update && files.reflect(HyperBotNotesContent.parse(update.content), current.revision)) this.recordMemoryActivity(run.botId, update.summary);
+    }).catch(() => { /* Reflection failures never affect the completed turn. */ })
+      .finally(() => { this.reflectionCount--; });
   }
 
   personalization(botId: string): HyperBotPersonalizationView {
@@ -327,6 +425,7 @@ export class HyperBotsRuntime {
     if (this.stopped || !this.bot(botId)) throw new HyperBotsRuntimeError('not_found', 'That bot session is no longer available.');
     const profile = this.store.personalization(botId);
     if (profile.revision !== revision) throw new HyperBotsRuntimeError('conflict', 'Personalization changed. Review the latest settings and try again.');
+    const before = this.deps.workspace ? structuredClone(profile) : undefined;
     const wasOff = profile.mode === 'off';
     const error = hyperBotApplyProfileChange(profile, change, this.now().toISOString());
     if (error) throw new HyperBotsRuntimeError('invalid', error);
@@ -334,6 +433,7 @@ export class HyperBotsRuntime {
     const contextChanged = change.type === 'mode' ? wasOff !== (profile.mode === 'off') : change.type !== 'dismiss';
     profile.revision++;
     if (contextChanged) profile.contextRevision++;
+    if (before && change.type !== 'mode' && change.type !== 'dismiss') this.notesFiles(botId, before).syncLegacy(before, profile, change.type === 'clear');
     this.store.savePersonalization(botId, profile);
     this.emit({ type: 'personalization', botId });
     if (contextChanged) {
@@ -345,13 +445,17 @@ export class HyperBotsRuntime {
     return view;
   }
 
+  private useStructuredPreferences(botId: string, roomId: string) {
+    return this.store.personalization(botId).mode !== 'off' && this.isDirectRoom(roomId, botId);
+  }
+
   private isDirectRoom(roomId: string, botId: string): boolean {
     const room = this.room(roomId);
     return room?.kind === 'direct' && room.botIds[0] === botId;
   }
 
   private stopIfPersonalizationChanged(run: HyperBotsRun, revision = run.personalizationRevision): boolean {
-    if (revision === undefined || (this.store.personalization(run.botId).contextRevision === revision && this.isDirectRoom(run.roomId, run.botId))) return false;
+    if (revision === undefined || (this.store.personalization(run.botId).contextRevision === revision && (this.deps.workspace || this.isDirectRoom(run.roomId, run.botId)))) return false;
     for (const approval of this.store.listApprovals({ runId: run.id, status: ['pending', 'approved'] })) {
       const skipped = this.store.transitionApproval(approval.id, ['pending', 'approved'], 'skipped',
         { error: PERSONALIZATION_CHANGED, result: errJson(PERSONALIZATION_CHANGED) });
@@ -483,17 +587,21 @@ export class HyperBotsRuntime {
     const room = this.room(input?.roomId);
     if (!room) throw new HyperBotsRuntimeError('not_found', `Unknown room: ${input?.roomId}`);
     if (typeof input.clientMessageId !== 'string' || !UUID.test(input.clientMessageId)) throw new HyperBotsRuntimeError('invalid', 'clientMessageId must be a UUID.');
-    if (typeof input.text !== 'string' || input.text.trim().length < 1 || input.text.length > MAX_TEXT) throw new HyperBotsRuntimeError('invalid', `Messages must be 1..${MAX_TEXT} characters.`);
+    if (typeof input.text !== 'string' || (!input.text.trim() && !input.uploads?.length) || input.text.length > MAX_TEXT) throw new HyperBotsRuntimeError('invalid', `Messages must be 1..${MAX_TEXT} characters.`);
     if (input.model !== undefined && input.model !== null && typeof input.model !== 'string') throw new HyperBotsRuntimeError('invalid', 'model must be a string.');
     const model = input.model?.trim() || null;
     if (model !== null && model.length > 200) throw new HyperBotsRuntimeError('invalid', 'Model ids are limited to 200 characters.');
-    const conflict = () => new HyperBotsRuntimeError('conflict', 'clientMessageId was already used with different text.');
+    const conflict = () => new HyperBotsRuntimeError('conflict', 'This message ID was already used with different text or files.');
+    const workspace = this.deps.workspace;
+    if (input.uploads?.length && !workspace) throw new HyperBotsRuntimeError('invalid', 'File attachments are unavailable.');
+    const prepared = workspace?.prepare(input.uploads ?? []) ?? [];
+    const uploadKey = prepared.length ? createHash('sha256').update(JSON.stringify(prepared.map(({ name, digest }) => [name, digest]))).digest('hex') : undefined;
     const interaction = confirmed && 'interaction' in confirmed ? confirmed.interaction : undefined;
     const clientMessageId = interaction ? `${A2UI_MESSAGE_PREFIX}${input.clientMessageId}` : input.clientMessageId;
     const matches = (recall: NonNullable<ReturnType<HyperBotsStore['recall']>>) => recall.sameText &&
       (!interaction || !recall.live || JSON.stringify(recall.message.interaction) === JSON.stringify(interaction));
     // The recall survives history pruning (tombstones), so a known clientMessageId is never new again.
-    const existing = this.store.recall(room.id, clientMessageId, input.text);
+    const existing = this.store.recall(room.id, clientMessageId, input.text, uploadKey);
     if (existing && !matches(existing)) throw conflict();
     // Models are resolved before anything is written; the message and its whole run plan are then stored in one write.
     // A stored plan is reused as is (its runs keep their models); a message from an older file without a plan or runs
@@ -509,7 +617,7 @@ export class HyperBotsRuntime {
     if (lifetime.aborted) throw new HyperBotsRuntimeError('conflict', 'The bot session changed. Try again.');
     if (confirmed) {
       // Model discovery may yield to another post or settings edit.
-      const prior = this.store.recall(room.id, clientMessageId, input.text);
+      const prior = this.store.recall(room.id, clientMessageId, input.text, uploadKey);
       if (prior) {
         if (!matches(prior)) throw conflict();
         const botIds = prior.plan?.map((entry) => entry.botId) ??
@@ -536,9 +644,18 @@ export class HyperBotsRuntime {
         confirmed.onToolsEnabled(enabled);
       }
     }
-    const r = this.store.addMessageWithRuns(
-      { roomId: room.id, clientMessageId, author: { kind: 'user' }, text: input.text, model, runId: null, hop: 0, ...(interaction && { interaction }) },
-      needsPlan ? plans.map((p) => ({ botId: p.bot.id, model: p.model, ...(authoring && { authoring: authoring.kind }) })) : null, (m, botId) => this.seed(botId, m));
+    const latest = prepared.length ? this.store.recall(room.id, clientMessageId, input.text, uploadKey) : undefined;
+    if (latest && !matches(latest)) throw conflict();
+    if (prepared.length && !latest && (!plans.length || plans.some(({ bot }) => !this.room(room.id)?.botIds.includes(bot.id) || !this.bot(bot.id)))) {
+      throw new HyperBotsRuntimeError('not_found', 'Choose a room with an available bot before attaching files.');
+    }
+    const attachments = prepared.length && !latest ? workspace!.save(plans.map(({ bot }) => bot.id), prepared) : [];
+    let r: ReturnType<HyperBotsStore['addMessageWithRuns']>;
+    try {
+      r = this.store.addMessageWithRuns(
+        { roomId: room.id, clientMessageId, author: { kind: 'user' }, text: input.text, model, runId: null, hop: 0, uploadKey, attachments, ...(interaction && { interaction }) },
+        needsPlan ? plans.map((p) => ({ botId: p.bot.id, model: p.model, ...(authoring && { authoring: authoring.kind }) })) : null, (m, botId) => this.seed(botId, m));
+    } catch (error) { workspace?.rollback(attachments); throw error; }
     if (!r.sameText) throw conflict();
     if (r.created) this.emit({ type: 'message', roomId: room.id, messageId: r.message.id });
     this.started(r.added);
@@ -589,13 +706,16 @@ export class HyperBotsRuntime {
 
   snapshot(roomId: string, limit?: number, fromMessageId?: string): Omit<HyperBotsSnapshot, 'connections'> {
     const settings = this.settings();
-    if (!settings.rooms.some((r) => r.id === roomId)) throw new HyperBotsRuntimeError('not_found', `Unknown room: ${roomId}`);
-    if (limit !== undefined) return { settings, ...this.store.roomWindow(roomId, limit, fromMessageId), roomSummaries: this.store.roomSummaries(settings.rooms) };
+    const room = settings.rooms.find(r => r.id === roomId);
+    if (!room) throw new HyperBotsRuntimeError('not_found', `Unknown room: ${roomId}`);
+    const memoryActivity = this.store.memoryActivity(room.botIds);
+    const memory = memoryActivity.length ? { memoryActivity } : {};
+    if (limit !== undefined) return { settings, ...memory, ...this.store.roomWindow(roomId, limit, fromMessageId), roomSummaries: this.store.roomSummaries(settings.rooms) };
     const runs = this.store.listRuns({ roomId });
     const done = runs.filter((r) => finished(r.status)).slice(-20).map((r) => r.id);
     const approvals = this.store.listApprovals({ roomId });
     return {
-      settings, roomId,
+      settings, roomId, ...memory,
       messages: this.store.listMessages(roomId, { limit: 200 }),
       runs: runs.filter((r) => !finished(r.status) || done.includes(r.id)).map(summary),
       approvals: [...approvals.filter((a) => a.status === 'pending'), ...approvals.filter((a) => a.status !== 'pending').slice(-20)].map(pub),
@@ -633,7 +753,7 @@ export class HyperBotsRuntime {
     const roomId = cloudRoom(input.id);
     const bot = this.bot(input.botId);
     if (!bot) throw new HyperBotsRuntimeError('not_found', 'The scheduled or contributed bot is no longer configured.');
-    if (input.capabilities?.some(name => !this.hasTool(this.settings(), bot.id, name))) {
+    if (input.capabilities?.some(name => hyperBotIsFileTool(name) || !this.hasTool(this.settings(), bot.id, name))) {
       throw new HyperBotsRuntimeError('invalid', 'The contributed bot no longer has all of its shared capabilities.');
     }
     const existing = this.store.listRuns({ roomId })[0];
@@ -722,6 +842,7 @@ export class HyperBotsRuntime {
   }
 
   private cloudHasTool(run: HyperBotsRun, tool: string) {
+    if (isCloudRoom(run.roomId) && hyperBotIsFileTool(tool)) return false;
     const capabilities = this.cloudExecutions.get(run.id)?.capabilities;
     return !capabilities || capabilities.includes(tool);
   }
@@ -729,6 +850,7 @@ export class HyperBotsRuntime {
   start(): void {
     this.stopped = false;
     if (this.abort.signal.aborted) this.abort = new AbortController();
+    this.initializeFolders(this.settings().bots);
     this.store.recover();
     for (const r of this.store.listRuns({ status: ['queued', 'running', 'waiting_approval'] })) {
       if (isCloudRoom(r.roomId) || this.stopIfPersonalizationChanged(r)) continue;
@@ -737,10 +859,10 @@ export class HyperBotsRuntime {
     }
   }
 
-  async stop(): Promise<void> { this.stopped = true; this.abort.abort(); await this.idle(); }
+  async stop(): Promise<void> { this.stopped = true; this.abort.abort(); await Promise.all([this.idle(), this.deps.vault?.stop()]); }
 
   async idle(): Promise<void> {
-    while (this.active.size || this.learningCount) await Promise.allSettled([...this.active.values(), this.learningTail]);
+    while (this.active.size || this.learningCount || this.reflectionCount) await Promise.allSettled([...this.active.values(), this.learningTail, this.reflectionTail]);
   }
 
   /** The first prompt of a run. Room history and other bots' text are labelled by author kind; only the owner asks. */
@@ -840,12 +962,14 @@ export class HyperBotsRuntime {
     if (run.status !== 'running') run = this.setRun(run, { status: 'running' });
     const trigger = this.store.getMessage(run.triggerMessageId);
     const interactive = trigger?.clientMessageId.startsWith(A2UI_MESSAGE_PREFIX) ?? false;
+    const epoch = this.botEpochs.get(run.botId);
+    let attachments: Awaited<ReturnType<HyperBotWorkspace['modelInput']>> | undefined;
     for (;;) {
       if (signal.aborted) return;
       if (this.stopIfPersonalizationChanged(run)) return;
       // The bot is read on every pass: a tool removed in settings is never offered again.
       const bot = this.bot(run.botId);
-      if (!bot) return this.fail(runId, `Bot ${run.botId} is no longer configured.`);
+      if (!bot || this.botEpochs.get(run.botId) !== epoch) return this.fail(runId, `Bot ${run.botId} is no longer configured.`);
       const last = run.transcript.at(-1);
       if (last?.role === 'assistant' && last.tool_calls?.length) {
         const results = await this.step(run, last.tool_calls, interactive, signal);
@@ -879,16 +1003,25 @@ export class HyperBotsRuntime {
         ];
         const extra = authoring?.prompt ?? hyperBotSkillCatalog(assets);
         const profile = this.store.personalization(bot.id);
-        const personalization = profile.mode !== 'off' && !interactive && !authoring && trigger?.author.kind === 'user' &&
+        const personalization = !this.deps.workspace && profile.mode !== 'off' && !interactive && !authoring && trigger?.author.kind === 'user' &&
           this.isDirectRoom(run.roomId, bot.id) ? hyperBotPersonalizationContext(profile, trigger.text) : '';
-        if (personalization) personalizationRevision = profile.contextRevision;
+        let notes = '';
+        if (!cloudRun && this.deps.workspace) {
+          try {
+            const files = this.notesFiles(bot.id, profile);
+            notes = hyperBotNotesContext(files.forPrompt(files.view(), this.useStructuredPreferences(bot.id, run.roomId)));
+          } catch { /* an unavailable file does not stop chat */ }
+          if (trigger?.attachments?.length) attachments ??= await this.deps.workspace.modelInput(bot.id, trigger.attachments, signal);
+        }
+        if (personalization || notes) personalizationRevision = profile.contextRevision;
         // Never persist the retrieved profile in a run. Resumes re-read the owner's current choices.
         const messages = run.transcript.map((entry, index) => {
           if (index === 0 && entry.role === 'system') return { ...entry, content: [
-            entry.content, authoring || cloudRun ? '' : hyperBotA2uiPrompt, extra, personalization && HYPER_BOT_PERSONALIZATION_TRUST,
+            entry.content, authoring || cloudRun ? '' : hyperBotA2uiPrompt, extra, (personalization || notes) && HYPER_BOT_PERSONALIZATION_TRUST, notes,
           ].filter(Boolean).join('\n\n') };
-          if (index === 1 && entry.role === 'user' && personalization) {
-            return { ...entry, content: `Saved personalization (context only):\n${personalization}\n\n${entry.content}` };
+          if (index === 1 && entry.role === 'user') {
+            const saved = personalization ? `Saved personalization (context only):\n${personalization}\n\n` : '';
+            return { ...entry, content: saved + entry.content + (attachments?.text ?? ''), ...(attachments?.images.length && { images: attachments.images }) };
           }
           return entry;
         });
@@ -1044,13 +1177,14 @@ export class HyperBotsRuntime {
       const turn = turnId ? this.store.turnDecision(turnId) : undefined;
       const projectShare = connector === PROJECT_SHARE;
       const allowed = this.allowed(settings, run.botId, tool.name);
-      const standalone = projectShare || (!allowed && requiresExplicitAllow(tool.name));
-      const turnApproval = standalone && turn?.approved ? undefined : turn;
-      const auto = !shared && !projectShare && !turn && allowed;
+      const localFile = hyperBotIsFileTool(connector);
+      const standalone = localFile || projectShare || (!allowed && requiresExplicitAllow(tool.name));
+      const turnApproval = localFile || (standalone && turn?.approved) ? undefined : turn;
+      const auto = localFile || (!shared && !projectShare && !turn && allowed);
       const { approval, created } = this.store.createApproval({
         runId: run.id, roomId: run.roomId, botId: run.botId, toolCallId: call.id, tool: tool.name, access: tool.access, args, summary: line,
         turnId: standalone ? undefined : turnId, status: turnApproval ? (turnApproval.approved ? 'approved' : 'denied') : auto ? 'approved' : 'pending',
-        decidedBy: turnApproval ? 'owner' : auto ? 'policy' : null, destination: bound?.destination ?? null, fingerprint: bound?.fingerprint ?? null,
+        decidedBy: turnApproval ? 'owner' : auto ? 'policy' : null, destination: localFile ? 'Bot folder' : bound?.destination ?? null, fingerprint: bound?.fingerprint ?? null,
         delivery: turnApproval?.approved || auto ? hyperBotsMailDelivery(connector, args, turnApproval?.delivery ?? 'send') : null,
         ...(alias && { customToolId: alias.id }),
         card: bound?.card ?? null,
@@ -1158,10 +1292,15 @@ export class HyperBotsRuntime {
     const claimed = this.store.transitionApproval(cur.id, ['approved'], 'executing');
     if (!claimed) return this.resolve(cur.id);
     this.emitApproval(claimed);
+    const epoch = this.botEpochs.get(cur.botId);
     let done: HyperBotsApprovalRecord | null;
     try {
       const value = await tool.run(cur.args, signal, cur.fingerprint, {
-        delivery: cur.delivery, ...(cur.tool === PROJECT_SHARE ? { approvalId: cur.id } : {}),
+        delivery: cur.delivery, ...(hyperBotIsFileTool(cur.tool) && { botId: cur.botId, beforeFileWrite: () => {
+          if (this.botEpochs.get(cur.botId) !== epoch || !this.hasApprovalTool(this.settings(), cur)) {
+            throw new HyperBotsToolError('refused', 'This bot or file tool is no longer available.');
+          }
+        } }), ...(cur.tool === PROJECT_SHARE ? { approvalId: cur.id } : {}),
       });
       const text = JSON.stringify(value ?? null) ?? 'null';
       done = this.store.transitionApproval(cur.id, ['executing'], 'done', { result: text.length > MAX_RESULT ? JSON.stringify(`${text.slice(0, MAX_RESULT)}...`) : text });
@@ -1208,11 +1347,19 @@ export class HyperBotsRuntime {
     const trigger = this.store.getMessage(run.triggerMessageId);
     const reply = isCloudRoom(run.roomId) ? { text: content, a2ui: undefined } : hyperBotA2uiReply(content);
     const text = (reply.text.trim() || (reply.a2ui ? 'Interactive reply' : '(no reply)')).slice(0, MAX_TEXT);
+    const attachments = this.store.listApprovals({ runId: run.id, status: ['done'] }).flatMap(approval => {
+      if (approval.tool !== 'bot_create_file' || !approval.result) return [];
+      try {
+        const file = HyperBotAttachment.safeParse(JSON.parse(approval.result).file);
+        return file.success && file.data.botId === run.botId ? [file.data] : [];
+      } catch { return []; }
+    }).slice(-128);
     const { message, created } = this.store.addMessage({
       roomId: run.roomId, clientMessageId: `run:${run.id}`, author: { kind: 'bot', botId: run.botId }, text, model: run.model, runId: run.id, hop: (trigger?.hop ?? 0) + 1,
-      ...(reply.a2ui && { a2ui: reply.a2ui }),
+      ...(reply.a2ui && { a2ui: reply.a2ui }), ...(attachments.length && { attachments }),
     });
     if (created) this.emit({ type: 'message', roomId: run.roomId, messageId: message.id });
     this.setRun(run, { status: 'done', error: null });
+    this.enqueueReflection(run, trigger);
   }
 }

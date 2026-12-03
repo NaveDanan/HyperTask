@@ -24,6 +24,19 @@ Bots reuse the app's connections and the active HyperTask workspace.
 3. **Outlook.** Nothing to do if classic Outlook for Windows runs as the same user. The bots use the same bridge as the Outlook views; see [Outlook tools](#outlook-tools).
 4. **Newsletter.** In Newsletter, create a **Newsletter & Gantt authoring** token under **Profile → API access tokens**. Choose **Read and write** for bot edits. Enter the site URL and token in **Settings → Connections → Newsletter**. Gantt access requires a Newsletter manager, general manager, or administrator. The connection is stored locally under the signed-in HyperTask account.
 
+## Vault, files and attachments
+
+Open **Vault** from the Hyper-Bot sidebar. Add up to 100 entries with a label, username and password. **Copy** puts the password on the clipboard for about 30 seconds if it stays there. The vault is encrypted by operating-system storage and belongs to the signed-in account. The vault and its passwords are outside the bot's available tools and model context.
+
+Open a direct chat and choose **Bot settings → Files** to see uploads and files created by the bot. **Open bot folder** opens the folder in the operating system. **Download** opens Save As. **Open** previews UTF-8 text and code in HyperTask and opens supported images and documents with their operating-system apps. Deleting a file also removes access from its transcript card.
+
+In the composer, choose **More actions → Add files…**, drop files, or paste an image. You can send attachments with or without a message. The receiving bots get a copy in their own folders. Supported formats are PNG, JPEG, WebP, GIF, PDF, DOCX, XLSX, PPTX and UTF-8 text or supported code extensions. Convert legacy DOC, XLS and PPT files to their modern formats before attaching.
+
+- Attach up to four files totaling 24 MB. A single file can be up to 16 MB. Images can be up to 5 MB each, with up to three images totaling 12 MB.
+- Each bot folder can hold up to 200 files and 128 MB. Existing files are kept and duplicate names receive a numbered suffix.
+- The model receives images and the first portion of locally extracted document text, up to 12,000 characters across the attachments. It can page through extracted text with **Read bot files**. PDF extraction covers up to 60 pages with selectable text. Spreadsheets are limited to 16 sheets, 500 rows and 48 columns per sheet. Presentations are limited to 100 slides. Extraction stops at 200,000 characters per document.
+- **Details → Tools → Bot files** controls **List bot files**, **Read bot files**, **Search bot files** and **Create bot files**. These tools run in the receiving bot's local folder and appear under **Activity → Recent decisions**. Create a Word document, Excel workbook, PowerPoint deck, or plain Markdown, text, CSV, JSON or HTML file by asking for it in chat. The reply contains file cards with **Download** and **Open**.
+
 The Hyper-Bot sidebar footer shows connection status for the model, Outlook, Jira, and Newsletter. A bot’s Activity panel shows the connection details. Enable a service under **Bot settings → Connections** to give the bot all of that service’s tools. Existing bots retain their saved tool selections.
 
 The Outlook chip checks whether classic Outlook answers the bridge and shows the connection status.
@@ -53,15 +66,19 @@ Use **Settings → Skills** to edit Global skills or assign Dedicated skills to 
 
 ## Memory & Soul
 
-Open a bot's direct chat and choose **Bot settings → Memory & Soul**. Memory stores recurring goals, likes, dislikes and working preferences. Soul adapts the bot's tone, level of detail, response format and language. The bot takes these as defaults. A current request can override a default for that turn.
+Open a bot's direct chat and choose **Bot settings → Memory & Soul**. Edit `MEMORY.md` for durable facts, preferences and ongoing work. Edit `SOUL.md` for identity, tone and working style. **Save changes** writes these files into the bot's folder. The bot reads them as context at the start of each model request, up to 6,000 characters from each file. The current request takes precedence.
 
-- **Off** pauses personalization and preserves the saved profile. This is the starting setting for every bot.
+After an eligible completed desktop chat turn, the bot makes a short background reflection request. It can add, revise or remove items based on the owner's message. The chat reply is available while reflection runs. Credential-like, private and opt-out messages are skipped. A change appears under **Details → Activity → Memory & Soul updates**. Use **Undo last update** in Memory & Soul to restore the prior files if they have not been edited since the reflection.
+
+Existing entries migrate into the Markdown files on first use. Open **Structured preferences and suggestions** to manage prior entries and choose how the bot uses them.
+
+- **Off** pauses use of structured preferences and preserves them in the files. This is the starting setting for structured preferences.
 - **Use saved preferences** applies Soul and relevant memories in direct conversations, including confirmed voice requests in those conversations. For example, save a Tasks memory under `Task descriptions` with `Include acceptance criteria` to guide new task descriptions. The owner reviews or authorizes connector actions through the bot's existing permission settings.
 - **Use and suggest updates** also sends eligible new owner messages to the selected model in a short background request. **Review** shows each proposal and the supporting quote. Review and save a proposal to add or replace the matching topic or Soul setting. You can edit it before saving or dismiss it.
 
-Each account and bot has its own profile. It contains personal preferences that apply across workspaces. Group conversations, hand-offs, interactive card selections and skill authoring do not supply learning input or receive the profile. Learning runs without tools and skips oversized, credential-like and clearly private messages. The configured model endpoint receives selected context during personalized turns, and receives only the eligible owner message and saved topic labels during extraction.
+Each account and bot has its own files. Structured preference suggestions are limited to direct owner messages. Group chats can use the Markdown files and reflect independently for each responding bot. Interactive selections, skill authoring and hand-offs are skipped for reflection. Both background requests run without tools. The configured endpoint receives eligible owner text and limited context.
 
-Edit or forget individual entries, or choose **Clear personalization** to remove the profile and suggestions and switch it off. Past messages remain in room history and can still inform that conversation. Previous requests to the model provider follow its retention policy. A preference change cancels pending tool proposals that used the previous profile. HyperTask stores active preferences in the existing account file and assembles context at call time, including after a restart. See the [research note](HYPER_BOT_PERSONALIZATION_RESEARCH.md) for the design and benchmarks.
+Edit or forget individual entries, or choose **Clear personalization** to remove the profile and suggestions and switch it off. Past messages remain in room history and can still inform that conversation. Previous requests to the model provider follow its retention policy. A preference change cancels pending tool proposals that used the previous profile. HyperTask stores structured preference metadata in the account file and reads the Markdown files at call time, including after a restart. See the [research note](HYPER_BOT_PERSONALIZATION_RESEARCH.md) for the design and benchmarks.
 
 ## Conversation history and tool activity
 
@@ -76,6 +93,7 @@ On 2026-11-20 a local fixture with 2,000 messages, 1,000 completed runs and 1,00
 - **State:**
   - Each HyperTask account has its own messages, runs, approvals, tombstones and bot settings in `<support>/hyper_bots/users/<account>/state.json`. `<account>` is the first 32 hex digits of a SHA-256 of the core profile's auth type, numeric id and email.
   - The file is written atomically, and every record is validated when it is loaded.
+  - The same account directory contains `vault.enc` and `bots/<botId>/`. The latter contains `files/`, `MEMORY.md` and `SOUL.md`. A bot recreated under a previously used ID gets a fresh folder. Its prior folder is kept under `bots/.archive/`.
   - A run that fails validation, such as a step counter that is missing or not a whole number, is kept but stopped as *failed* ("Stored run was damaged and was stopped."). It is never run, and its open requests are *skipped*.
   - A request that fails validation becomes *unknown* and never runs.
   - A file that cannot be read at all is set aside as `state.json.corrupt-<time>`. The app still starts, and that account's Bots calls report the problem.

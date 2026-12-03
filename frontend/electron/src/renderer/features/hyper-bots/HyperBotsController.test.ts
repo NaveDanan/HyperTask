@@ -26,11 +26,30 @@ beforeEach(() => {
     permissions: vi.fn(async () => ok({ level: 'supervised', legacyReadOverrides: false })),
     skills: vi.fn(async () => ok({ assets: [], bots: [] })), saveSkill: vi.fn(async () => ok({ assets: [], bots: [] })),
     personalization: vi.fn(), savePersonalization: vi.fn(),
+    listVault: vi.fn(), addVault: vi.fn(), removeVault: vi.fn(), copyVault: vi.fn(),
+    listFiles: vi.fn(), openFolder: vi.fn(), deleteFile: vi.fn(), saveFile: vi.fn(), openFile: vi.fn(),
+    notes: vi.fn(), saveNotes: vi.fn(), undoNotes: vi.fn(),
     newsletterConnection: vi.fn(async () => ok(null)), saveNewsletterConnection: vi.fn(async () => ok(null)),
     onEvent: vi.fn(next => { listener = next; return off; }),
   };
 });
 async function opened(bots = controller()) { await bots.start(); return bots; }
+it('retries an attachment-only post with its original ID and keeps another room’s draft files', async () => {
+  const file = { name: 'דוח.txt', data: new Uint8Array([0x61]) };
+  outbox.setUploads('ops', [file]);
+  outbox.setUploads('dm-scout', [{ name: 'other.txt', data: new Uint8Array([0x62]) }]);
+  api.post.mockResolvedValueOnce(fail('Lost the response'));
+  const bots = await opened();
+  expect(await bots.send('', null, outbox.uploads('ops'))).toBe(false);
+  expect(outbox.uploads('ops')).toEqual([file]);
+  bots.dispose();
+  const reopened = await opened();
+  expect(await reopened.send('', null, outbox.uploads('ops'))).toBe(true);
+  expect(api.post.mock.calls[0]?.[0]).toEqual(api.post.mock.calls[1]?.[0]);
+  expect(outbox.uploads('ops')).toEqual([]);
+  expect(outbox.uploads('dm-scout')).toHaveLength(1);
+  reopened.dispose();
+});
 it('listens before opening the room, loads models once, and refreshes for events that arrived while opening', async () => {
   let release: (value: IpcResult<HyperBotsSnapshot>) => void = () => {};
   api.open.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));

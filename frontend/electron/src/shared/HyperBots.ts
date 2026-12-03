@@ -5,6 +5,12 @@ import type { HyperBotAssetUpdate, HyperBotSkillLibrary } from './HyperBotSkills
 // Connections are the app's own: the OpenAI-compatible endpoint from Settings → AI, classic
 // Outlook through HyperOutlookBridge, Jira settings, and the Newsletter connection.
 
+import type { HyperBotAttachment, HyperBotFileInfo, HyperBotFileTarget, HyperBotUpload, HyperBotVaultEntry, HyperBotVaultInput } from './HyperBotFiles';
+import type { HyperBotMemoryActivity, HyperBotNotesContent, HyperBotNotesView } from './HyperBotNotes';
+
+export const HYPER_BOT_FILE_TOOLS = ['bot_list_files', 'bot_read_file', 'bot_search_files', 'bot_create_file'] as const;
+export const hyperBotIsFileTool = (name: string) => (HYPER_BOT_FILE_TOOLS as readonly string[]).includes(name);
+
 export type HyperBotsAccess = 'read' | 'write';
 export type HyperBotsPolicy = 'ask' | 'allow';
 export const HYPER_BOTS_PERMISSION_LEVELS = ['supervised', 'elevated', 'full'] as const;
@@ -20,7 +26,7 @@ type HyperBotsNewsletterToolName = 'newsletter_list_articles' | 'newsletter_get_
 const OUTLOOK_CALENDAR_REMOVAL = ['outlook_delete_event', 'outlook_cancel_event'] as const;
 export type HyperBotsProjectToolName = typeof HYPER_BOTS_PROJECT_TOOLS[number];
 export type HyperBotsToolName = HyperBotsReadToolName
-  | HyperBotsProjectToolName
+  | HyperBotsProjectToolName | typeof HYPER_BOT_FILE_TOOLS[number]
   | typeof HYPER_BOTS_JIRA_TOOLS[number] | HyperBotsNewsletterToolName
   | 'outlook_create_event' | 'outlook_update_event' | 'outlook_forward_event' | 'outlook_respond_meeting'
   | 'outlook_delete_event' | 'outlook_cancel_event' | 'outlook_delete_message'
@@ -30,8 +36,8 @@ export const HYPER_BOTS_PERSONAL_TOOLS = [
   'outlook_list_messages', 'outlook_read_message', 'outlook_search_people', 'outlook_send_message', 'outlook_delete_message',
   ...HYPER_BOTS_PROJECT_TOOLS,
 ] as const satisfies readonly HyperBotsToolName[];
-export type HyperBotsToolGroup = 'outlook-calendar' | 'outlook-mail' | 'jira' | 'hypertask-projects' | 'newsletter';
-export const HYPER_BOTS_TOOL_GROUPS: Record<HyperBotsToolGroup, string> = { 'outlook-calendar': 'Outlook calendar', 'outlook-mail': 'Outlook mail', jira: 'Jira', 'hypertask-projects': 'HyperTask projects', newsletter: 'Newsletter' };
+export type HyperBotsToolGroup = 'outlook-calendar' | 'outlook-mail' | 'jira' | 'hypertask-projects' | 'newsletter' | 'bot-files';
+export const HYPER_BOTS_TOOL_GROUPS: Record<HyperBotsToolGroup, string> = { 'outlook-calendar': 'Outlook calendar', 'outlook-mail': 'Outlook mail', jira: 'Jira', 'hypertask-projects': 'HyperTask projects', newsletter: 'Newsletter', 'bot-files': 'Bot files' };
 export const HYPER_BOTS_TOOL_CONNECTIONS = {
   outlook: { label: 'Outlook', groups: ['outlook-calendar', 'outlook-mail'] },
   jira: { label: 'Jira', groups: ['jira'] },
@@ -92,6 +98,10 @@ export const HYPER_BOTS_TOOLS: Record<HyperBotsToolName, { access: HyperBotsAcce
   newsletter_update_gantt: { access: 'write', label: 'Edit Newsletter Gantt projects', group: 'newsletter' },
   newsletter_create_gantt_task: { access: 'write', label: 'Add Newsletter Gantt tasks', group: 'newsletter' },
   newsletter_update_gantt_task: { access: 'write', label: 'Edit Newsletter Gantt tasks', group: 'newsletter' },
+  bot_list_files: { access: 'read', label: 'List bot files', group: 'bot-files' },
+  bot_read_file: { access: 'read', label: 'Read bot files', group: 'bot-files' },
+  bot_search_files: { access: 'read', label: 'Search bot files', group: 'bot-files' },
+  bot_create_file: { access: 'write', label: 'Create bot files', group: 'bot-files' },
 };
 export function hyperBotsMailDelivery(tool: string, args: unknown, choice: HyperBotsDelivery): HyperBotsDelivery | null {
   if (!HYPER_BOTS_TOOLS[tool as HyperBotsToolName]?.delivery) return null;
@@ -130,6 +140,7 @@ export interface HyperBotsSettings {
   projectDistributionVersion?: 1;
   projectSharingVersion?: 1;
   outlookRemovalVersion?: 1;
+  fileToolsVersion?: 1;
   bots: HyperBotConfig[];      // 1..8
   rooms: HyperBotsRoom[];      // 1..24 (8 direct rooms plus up to 16 groups)
   permissionLevel?: HyperBotsPermissionLevel;
@@ -145,6 +156,7 @@ export function hyperBotsPermissions(settings: HyperBotsSettings, bot?: HyperBot
 }
 
 export function hyperBotsToolPolicy(settings: HyperBotsSettings, bot: HyperBotConfig, tool: HyperBotsToolName): HyperBotsPolicy {
+  if (hyperBotIsFileTool(tool)) return 'allow';
   const override = bot.toolPolicies?.[tool];
   if (override) return override;
   if (HYPER_BOTS_TOOLS[tool].requiresExplicitAllow) return 'ask';
@@ -241,6 +253,7 @@ export interface HyperBotsMessage {
   model: string | null; runId: string | null; hop: number; createdAt: string;
   a2ui?: import('./HyperBotA2ui').HyperBotA2uiMessage[];
   interaction?: import('./HyperBotA2ui').HyperBotA2uiInteraction;
+  attachments?: HyperBotAttachment[];
 }
 export type HyperBotsRunStatus = 'queued' | 'running' | 'waiting_approval' | 'done' | 'failed';
 export interface HyperBotsRunSummary {
@@ -287,9 +300,10 @@ export interface HyperBotsSnapshot {
   roomSummaries?: Record<string, { preview: string; activeRun: boolean; pendingApprovals: number }>;
   runs: HyperBotsRunSummary[];       // active runs and completed runs in the requested window
   approvals: HyperBotsApproval[];    // pending requests and decisions associated with the window
+  memoryActivity?: HyperBotMemoryActivity[];
 }
 
-export interface HyperBotsPostInput { roomId: string; clientMessageId: string; text: string; model?: string | null }
+export interface HyperBotsPostInput { roomId: string; clientMessageId: string; text: string; model?: string | null; uploads?: HyperBotUpload[] }
 export interface HyperBotsPosted { message: HyperBotsMessage; created: boolean; runs: HyperBotsRunSummary[] }
 
 export type HyperBotsEvent =
@@ -299,6 +313,7 @@ export type HyperBotsEvent =
   | { type: 'settings' }
   | { type: 'skills' }
   | { type: 'personalization'; botId: string }
+  | { type: 'memory'; roomId: string; botId: string }
   | { type: 'connections' };
 
 /** Renderer API. Every call is refused unless it comes from the main window's top frame. */
@@ -316,6 +331,18 @@ export interface HyperBotsApi {
   saveSkill(input: HyperBotAssetUpdate): Promise<import('./api').IpcResult<HyperBotSkillLibrary>>;
   personalization(input: { botId: string }): Promise<import('./api').IpcResult<import('./HyperBotPersonalization').HyperBotPersonalizationView>>;
   savePersonalization(input: import('./HyperBotPersonalization').HyperBotPersonalizationUpdate): Promise<import('./api').IpcResult<import('./HyperBotPersonalization').HyperBotPersonalizationView>>;
+  listVault(): Promise<import('./api').IpcResult<HyperBotVaultEntry[]>>;
+  addVault(input: HyperBotVaultInput): Promise<import('./api').IpcResult<HyperBotVaultEntry[]>>;
+  removeVault(input: { id: string }): Promise<import('./api').IpcResult<HyperBotVaultEntry[]>>;
+  copyVault(input: { id: string }): Promise<import('./api').IpcResult<void>>;
+  listFiles(input: { botId: string }): Promise<import('./api').IpcResult<HyperBotFileInfo[]>>;
+  openFolder(input: { botId: string }): Promise<import('./api').IpcResult<void>>;
+  deleteFile(input: HyperBotFileTarget): Promise<import('./api').IpcResult<HyperBotFileInfo[]>>;
+  saveFile(input: HyperBotFileTarget): Promise<import('./api').IpcResult<boolean>>;
+  openFile(input: HyperBotFileTarget): Promise<import('./api').IpcResult<string | null>>;
+  notes(input: { botId: string }): Promise<import('./api').IpcResult<HyperBotNotesView>>;
+  saveNotes(input: { botId: string; revision: string; content: HyperBotNotesContent }): Promise<import('./api').IpcResult<HyperBotNotesView>>;
+  undoNotes(input: { botId: string; revision: string }): Promise<import('./api').IpcResult<HyperBotNotesView>>;
   /** Model IDs offered by the configured endpoint (/models); [] when discovery is unavailable. */
   models(): Promise<import('./api').IpcResult<string[]>>;
   newsletterConnection(): Promise<import('./api').IpcResult<HyperNewsletterConnectionState | null>>;
@@ -335,6 +362,18 @@ export const HyperBotsChannel = {
   SaveSkill: 'hyper-bots:save-skill',
   Personalization: 'hyper-bots:personalization',
   SavePersonalization: 'hyper-bots:save-personalization',
+  ListVault: 'hyper-bots:list-vault',
+  AddVault: 'hyper-bots:add-vault',
+  RemoveVault: 'hyper-bots:remove-vault',
+  CopyVault: 'hyper-bots:copy-vault',
+  ListFiles: 'hyper-bots:list-files',
+  OpenFolder: 'hyper-bots:open-folder',
+  DeleteFile: 'hyper-bots:delete-file',
+  SaveFile: 'hyper-bots:save-file',
+  OpenFile: 'hyper-bots:open-file',
+  Notes: 'hyper-bots:notes',
+  SaveNotes: 'hyper-bots:save-notes',
+  UndoNotes: 'hyper-bots:undo-notes',
   Models: 'hyper-bots:models',
   NewsletterConnection: 'hyper-bots:newsletter-connection',
   SaveNewsletterConnection: 'hyper-bots:save-newsletter-connection',

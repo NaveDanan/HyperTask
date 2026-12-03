@@ -1,8 +1,9 @@
 // Ported from bot-hq (web/src/components/Composer.tsx), Copyright (c) 2026 Nick Vasilescu, MIT License. See features/hyper-bots/NOTICE.md.
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type RefObject } from 'react';
-import { ArrowUp, Bot, Cpu, LoaderCircle, Plus } from 'lucide-react';
+import { ArrowUp, Bot, Cpu, LoaderCircle, Paperclip, Plus, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { HYPER_BOT_FILE_ACCEPT, type HyperBotUpload } from '@shared/HyperBotFiles';
 import { HYPER_BOT_PROMPT_LIMIT, hyperBotSkillInvocation } from '@shared/HyperBotPromptContext';
 import { hyperBotUsesAsset, type HyperBotAsset } from '@shared/HyperBotSkills';
 import { useHyperPeople } from '@/features/hyper-people/useHyperPeople';
@@ -24,7 +25,7 @@ import { HyperBotPermissions } from './HyperBotPermissions';
 import { HyperPromptEditor, type HyperPromptEditorHandle, type HyperPromptSelection } from './prompt/HyperPromptEditor';
 import { detectComposerTrigger, replaceTextRange, type ComposerTriggerKind } from './prompt/HyperPromptTrigger';
 import { HYPER_PROMPT_COMMANDS } from './prompt/HyperPromptTokens';
-import { hyperPromptFileSource, readHyperPromptFile } from './prompt/HyperPromptFiles';
+import { readHyperPromptUploads } from './prompt/HyperPromptFiles';
 
 type PromptKey = Parameters<NonNullable<ComponentProps<typeof HyperPromptEditor>['onKeyDown']>>[0];
 type PromptQuery = HyperBotMentionQueryRange & { kind: ComposerTriggerKind };
@@ -56,6 +57,9 @@ export interface HyperBotComposerProps {
   skills?: ComponentProps<typeof HyperPromptEditor>['skills'];
   onFiles?: (files: File[]) => void;
   fileNotice?: string;
+  uploads?: HyperBotUpload[];
+  preparingFiles?: boolean;
+  onRemoveFile?: (file: HyperBotUpload) => void;
 }
 type HyperBotsDictation = HyperComposerDictation & { formRef: RefObject<HTMLFormElement | null> };
 function HyperBotComposerActions({ onGroup, onSettings, group, pickerRef }: Pick<HyperBotComposerProps, 'onGroup' | 'onSettings' | 'group' | 'pickerRef'>) {
@@ -100,19 +104,32 @@ function HyperBotComposerModelSelect({ model, models, onModel, modelRef }: Pick<
 }
 
 /** Controlled hook-free composer; the outbox owns the draft and the per-message model, including unlisted model IDs. */
-export function HyperBotsComposer({ text, model, models, sending, hint, name = 'the bots', onText, onModel, onSend, onGroup, onSettings, group, mention, dictation, permissionsDisabled, permissionBotId, editorRef, pickerRef, modelRef, skills, onFiles, fileNotice }: HyperBotComposerProps) {
+export function HyperBotsComposer({ text, model, models, sending, hint, name = 'the bots', onText, onModel, onSend, onGroup, onSettings, group, mention, dictation, permissionsDisabled, permissionBotId, editorRef, pickerRef, modelRef, skills, onFiles, fileNotice, uploads, preparingFiles, onRemoveFile }: HyperBotComposerProps) {
   // Send while recording finishes dictation, then sends the transcript (t3code's submitAfterDictation).
   const dictating = dictation?.speech.blocksSubmission ?? false;
-  const blocked = sending || (dictation?.speech.preparing ?? false) || (!text.trim() && !dictating);
+  const blocked = sending || preparingFiles || (dictation?.speech.preparing ?? false) || (!text.trim() && !uploads?.length && !dictating);
   const submit = () => { if (blocked) return; if (dictation) dictation.submit(text); else onSend(text, model || null); };
   const mentionOpen = Boolean(mention?.open && mention.query && !dictation?.speech.freezesEditor);
 
-  return <form ref={dictation?.formRef} className="composer-area" onSubmit={event => { event.preventDefault(); submit(); }}>
-    {pickerRef && <input ref={pickerRef} type="file" multiple hidden onChange={event => {
+  return <form ref={dictation?.formRef} className="composer-area" onSubmit={event => { event.preventDefault(); submit(); }}
+    onDragOver={event => { if (onFiles && event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
+    onDrop={event => {
+      if (!onFiles || !event.dataTransfer.files.length) return;
+      event.preventDefault();
+      onFiles(Array.from(event.dataTransfer.files));
+    }}>
+    {pickerRef && <input ref={pickerRef} type="file" accept={HYPER_BOT_FILE_ACCEPT} multiple hidden onChange={event => {
       const files = Array.from(event.currentTarget.files ?? []);
       event.currentTarget.value = '';
       if (files.length) onFiles?.(files);
     }} />}
+    {!!uploads?.length && <ul className="hb-composer-files" aria-label="Attached files">
+      {uploads.map((file, index) => <li className="hb-file-chip" key={file.name + '-' + index}>
+        <Paperclip size={14} aria-hidden="true" /><bdi dir="auto" title={file.name}>{file.name}</bdi>
+        <button type="button" className="icon-btn" aria-label={'Remove attachment ' + file.name} disabled={sending || preparingFiles} onClick={() => onRemoveFile?.(file)}><X size={14} /></button>
+      </li>)}
+    </ul>}
+    {preparingFiles && <p className="composer__hint" role="status">Reading attachments…</p>}
     {fileNotice && <p className="notice is-warn composer__error" role="status">{fileNotice}</p>}
     {dictation && <HyperComposerDictationPreview dictation={dictation} className="mx-auto mb-2 flex max-h-32 max-w-[800px] flex-col-reverse overflow-y-auto rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap" />}
     <div className="composer__shell">
@@ -156,11 +173,13 @@ export function HyperBotsComposer({ text, model, models, sending, hint, name = '
 }
 export function HyperBotsComposerBox({ outbox, roomId, models, sending, hint, onSend, bots, ...props }: {
   outbox: HyperBotsOutbox; roomId: string; models: string[]; sending: boolean; hint: string;
-  onSend: (text: string, model: string | null) => Promise<boolean>;
+  onSend: (text: string, model: string | null, uploads?: HyperBotUpload[]) => Promise<boolean>;
   bots?: readonly HyperBotMentionBot[];
 } & Pick<HyperBotComposerProps, 'name' | 'onGroup' | 'onSettings' | 'group' | 'permissionsDisabled' | 'permissionBotId'>) {
   const draft = () => outbox.draft(roomId);
   const text = useSyncExternalStore(outbox.subscribe, draft, draft);
+  const staged = () => outbox.uploads(roomId);
+  const uploads = useSyncExternalStore(outbox.subscribe, staged, staged);
   const model = useSyncExternalStore(outbox.subscribe, outbox.getModel, outbox.getModel);
   const editorRef = useRef<HyperPromptEditorHandle>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -169,6 +188,8 @@ export function HyperBotsComposerBox({ outbox, roomId, models, sending, hint, on
   const [loadedBots, setLoadedBots] = useState<HyperBotMentionBot[]>([]);
   const [assets, setAssets] = useState<HyperBotAsset[]>([]);
   const [fileNotice, setFileNotice] = useState('');
+  const [preparingFiles, setPreparingFiles] = useState(false);
+  const reading = useRef(false);
   const mentionListId = useId();
   const [mentionQuery, setMentionQuery] = useState<PromptQuery | null>(null);
   const [activeMentionIndex, setActiveMentionIndex] = useState(0);
@@ -297,35 +318,34 @@ export function HyperBotsComposerBox({ outbox, roomId, models, sending, hint, on
   };
 
   const addFiles = async (files: File[]) => {
+    if (sending || reading.current) return;
+    reading.current = true;
+    setPreparingFiles(true);
     const owner = formRef.current;
-    const results = await Promise.allSettled(files.slice(0, 20).map(readHyperPromptFile));
-    if (owner !== formRef.current || !owner?.isConnected) return;
-    const original = draft();
-    let next = original;
-    let skipped = files.length - results.length;
-    for (const result of results) {
-      if (result.status === 'rejected') { skipped += 1; continue; }
-      const source = hyperPromptFileSource(result.value);
-      if (next.includes(source)) continue;
-      const withFile = (next.trim() ? next + '\n\n' : '') + source;
-      if (withFile.length <= HYPER_BOT_PROMPT_LIMIT) next = withFile;
-      else skipped += 1;
+    try {
+      const result = await readHyperPromptUploads(staged(), files);
+      if (owner !== formRef.current || !owner?.isConnected) return;
+      outbox.setUploads(roomId, result.files);
+      setFileNotice(result.notice);
+    } finally {
+      reading.current = false;
+      setPreparingFiles(false);
     }
-    if (next !== original) {
-      // Leave a paragraph after the last fence so further typing stays in the prompt.
-      applyDraft(next + (next.length < HYPER_BOT_PROMPT_LIMIT ? '\n' : ''), next.length + 1);
-    }
-    setFileNotice(skipped ? 'Some files could not be added. Choose UTF-8 text files that fit within the 20,000-character message limit.' : '');
+  };
+  const submit = (value: string, model: string | null) => {
+    const files = staged();
+    if (value.trim() || files.length) void onSend(value, model, files);
   };
 
   const dictation = useHyperComposerDictation({
     ownerKey: 'bot:' + roomId, label: props.name ?? 'Hyper-Bot', text, editorRef, formRef,
     onTextChange: value => outbox.setDraft(roomId, value),
-    onSubmit: value => { if (value.trim()) void onSend(value, outbox.getModel() || null); },
+    onSubmit: value => submit(value, outbox.getModel() || null),
     persistentDraft: { readStoredText: draft, commitStoredText: value => outbox.setDraft(roomId, value), open: () => tabsActions.openPlugin(localToolPlugin('bots')) },
   });
   return <HyperBotsComposer {...props} mention={mention} text={text} model={model} models={models} sending={sending} hint={hint}
-    onText={value => outbox.setDraft(roomId, value)} onModel={outbox.setModel} onSend={(sent, selected) => void onSend(sent, selected)}
+    onText={value => outbox.setDraft(roomId, value)} onModel={outbox.setModel} onSend={submit}
     dictation={{ ...dictation, formRef }} editorRef={editorRef} pickerRef={pickerRef} modelRef={modelRef}
-    skills={skills} onFiles={files => void addFiles(files)} fileNotice={fileNotice} />;
+    skills={skills} onFiles={files => void addFiles(files)} fileNotice={fileNotice} uploads={uploads} preparingFiles={preparingFiles}
+    onRemoveFile={file => { outbox.setUploads(roomId, staged().filter(entry => entry !== file)); setFileNotice(''); }} />;
 }

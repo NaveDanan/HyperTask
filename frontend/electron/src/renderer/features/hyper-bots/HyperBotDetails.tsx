@@ -65,6 +65,14 @@ export function HyperBotDetails({ state, actions, bot, name, members, onClose, o
         </> : <HyperBotActivitySection title="Members">
           <HyperBotMembers room={room} settings={snapshot.settings} saving={state.saving} error={state.settingsError} onSave={actions.saveSettings} />
         </HyperBotActivitySection>}
+        {!!snapshot.memoryActivity?.length && <HyperBotActivitySection title="Memory & Soul updates">
+          <ul className="panel-card hb-memory-activity">
+            {[...snapshot.memoryActivity].reverse().map(update => <li key={update.id} className="panel-row">
+              <span className="panel-row__text">{update.summary}</span>
+              <time dateTime={update.at} className="hb-memory-time">{new Date(update.at).toLocaleString()}</time>
+            </li>)}
+          </ul>
+        </HyperBotActivitySection>}
         <HyperBotActivitySection title="Recent decisions">
           <div className="panel-card decisions">
             {decided.length ? <HyperBotsDecided approvals={decided} settings={snapshot.settings} flat /> : <p className="panel-empty">No decisions in this conversation yet.</p>}

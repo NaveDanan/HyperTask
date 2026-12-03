@@ -134,7 +134,7 @@ export function HyperBotPersonalization({ botId }: { botId: string }) {
     {!profile && !error && <p role="status" className="text-sm text-muted-foreground">Loading personalization…</p>}
     {profile && <>
       <div className="grid gap-2 rounded-lg border border-border bg-muted/35 p-3">
-        <label className="grid gap-1.5 text-sm font-medium">Personalization
+        <label className="grid gap-1.5 text-sm font-medium">Structured preferences
           <select className={selectClass} value={profile.mode} disabled={busy || !!editing} aria-describedby="hyper-bot-personalization-scope"
             onChange={event => void save({ type: 'mode', mode: event.target.value as HyperBotPersonalizationView['mode'] })}>
             <option value="off">Off</option>
@@ -143,7 +143,7 @@ export function HyperBotPersonalization({ botId }: { botId: string }) {
           </select>
         </label>
         <p id="hyper-bot-personalization-scope" className="text-xs leading-relaxed text-muted-foreground">
-          This bot uses these preferences in direct conversations across your workspaces. With suggestions on, eligible messages can trigger an extra request to your model endpoint.
+          Structured preferences apply in direct chats. Suggestions use an extra model request and can be reviewed below. Memory & Soul files also update after eligible desktop chats.
         </p>
       </div>
       <div role="group" aria-label="Personalization section" className="grid grid-cols-3 gap-1 rounded-lg bg-muted/60 p-1">

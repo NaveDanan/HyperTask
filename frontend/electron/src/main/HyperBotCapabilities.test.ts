@@ -1,0 +1,436 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
+import { afterEach, expect, it, vi } from 'vitest';
+import { Document, HeadingLevel, Packer, Paragraph } from 'docx';
+import ExcelJS from 'exceljs';
+import JSZip from 'jszip';
+import PptxGenJS from 'pptxgenjs';
+import { HYPER_BOT_FILE_BYTES, HyperBotFileName } from '@shared/HyperBotFiles';
+import { HYPER_BOT_FILE_TOOLS } from '@shared/HyperBots';
+import { hyperBotExtractDocument, hyperBotValidateDocument } from './HyperBotDocuments';
+import { HyperBotCreateFile, hyperBotGenerateFile } from './HyperBotGenerateFiles';
+import { hyperBotFileTools } from './HyperBotFileTools';
+import { HyperBotNotes } from './HyperBotNotes';
+import { hyperBotApplyReflection, hyperBotEmptyProfile } from './HyperBotPersonalization';
+import { HyperBotVault } from './HyperBotVault';
+import { HyperBotWorkspace } from './HyperBotWorkspace';
+import { HyperBotsTools } from './HyperBotsConnectors';
+import { HyperBotsOpenAIEngine, type HyperBotsEngine } from './HyperBotsEngine';
+import { HyperBotsRuntime } from './HyperBotsRuntime';
+import { HyperBotsStore } from './HyperBotsStore';
+
+const dirs: string[] = [];
+const signal = new AbortController().signal;
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAIAAAUAAen63NgAAAAASUVORK5CYII=', 'base64');
+const reply = (content: string) => ({ message: { role: 'assistant' as const, content }, finishReason: 'stop' });
+const bytes = (text: string) => new TextEncoder().encode(text);
+const fixtureRoot = () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hypertask-bot-files-test-'));
+  dirs.push(dir);
+  return dir;
+};
+afterEach(() => {
+  vi.useRealTimers();
+  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+function pdfFile() {
+  const stream = 'BT /F1 14 Tf 50 700 Td (HyperTask sample PDF) Tj ET';
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Length ' + Buffer.byteLength(stream) + ' >>\nstream\n' + stream + '\nendstream',
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets = objects.map((object, index) => {
+    const start = Buffer.byteLength(pdf);
+    pdf += (index + 1) + ' 0 obj\n' + object + '\nendobj\n';
+    return start;
+  });
+  const xref = Buffer.byteLength(pdf);
+  pdf += 'xref\n0 6\n0000000000 65535 f \n' + offsets.map(offset => String(offset).padStart(10, '0') + ' 00000 n \n').join('') +
+    'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n';
+  return Buffer.from(pdf);
+}
+
+it('encrypts the per-account vault, returns metadata only, and keeps newer clipboard content', async () => {
+  vi.useFakeTimers();
+  const root = fixtureRoot();
+  const key = randomBytes(32);
+  const cipher = {
+    isEncryptionAvailable: () => true,
+    encryptString(value: string) {
+      const iv = randomBytes(16);
+      const encrypt = createCipheriv('aes-256-ctr', key, iv);
+      return Buffer.concat([iv, encrypt.update(value), encrypt.final()]);
+    },
+    decryptString(value: Buffer) {
+      const decrypt = createDecipheriv('aes-256-ctr', key, value.subarray(0, 16));
+      return Buffer.concat([decrypt.update(value.subarray(16)), decrypt.final()]).toString('utf8');
+    },
+  };
+  let text = '';
+  const clipboard = { writeText: async (value: string) => { text = value; }, readText: async () => text, clear: async () => { text = ''; } };
+  const secret = 'fixture-password-only';
+  const vault = new HyperBotVault(root, cipher, clipboard);
+  vault.add({ label: 'Work account', username: 'owner', password: secret });
+  expect(fs.readFileSync(path.join(root, 'vault.enc')).includes(Buffer.from(secret))).toBe(false);
+  const reloaded = new HyperBotVault(root, cipher, clipboard);
+  const rows = reloaded.list();
+  expect(rows).toEqual([{ id: expect.any(String), label: 'Work account', username: 'owner' }]);
+  await reloaded.copy(rows[0]!.id);
+  expect(text).toBe(secret);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(text).toBe('');
+  await reloaded.copy(rows[0]!.id);
+  await clipboard.writeText('new clipboard text');
+  await vi.advanceTimersByTimeAsync(31_000);
+  expect(text).toBe('new clipboard text');
+  reloaded.remove(rows[0]!.id);
+  expect(reloaded.list()).toEqual([]);
+  expect(new HyperBotVault(fixtureRoot(), cipher, clipboard).list()).toEqual([]);
+});
+
+it('refuses to open a vault when OS encryption is unavailable', () => {
+  const root = fixtureRoot();
+  const encryptString = vi.fn();
+  const cipher = { isEncryptionAvailable: () => false, encryptString, decryptString: vi.fn() };
+  const vault = new HyperBotVault(root, cipher, { readText: () => '', writeText: vi.fn(), clear: vi.fn() });
+  expect(() => vault.list()).toThrow('OS encryption is unavailable');
+  expect(() => vault.add({ label: 'Test', username: '', password: 'fixture' })).toThrow('OS encryption is unavailable');
+  expect(encryptString).not.toHaveBeenCalled();
+  expect(fs.existsSync(path.join(root, 'vault.enc'))).toBe(false);
+});
+
+it('keeps Hebrew names and duplicate suffixes inside one bot and rejects paths, links and oversized writes', () => {
+  const workspace = new HyperBotWorkspace(fixtureRoot());
+  const first = workspace.create('scout', 'דוח.txt', Buffer.from('one'), 'text');
+  const second = workspace.create('scout', 'דוח.txt', Buffer.from('two'), 'text');
+  expect(second.name).toBe('דוח (2).txt');
+  expect(workspace.readFile(first).toString()).toBe('one');
+  expect(workspace.readFile(second).toString()).toBe('two');
+  expect(workspace.list('scribe')).toEqual([]);
+  for (const name of ['../state.json', 'x\\file.txt', 'x.txt:payload', 'CON.txt', 'COM¹.txt', 'a.', 'a\u202eb.txt']) {
+    expect(HyperBotFileName.safeParse(name).success).toBe(false);
+    expect(() => workspace.readFile({ botId: 'scout', name })).toThrow();
+  }
+  expect(() => workspace.list('../scout')).toThrow();
+  const outside = fixtureRoot();
+  fs.writeFileSync(path.join(outside, 'outside.txt'), 'outside');
+  const botFolder = workspace.ensureFolder('scribe');
+  fs.rmdirSync(path.join(botFolder, 'files'));
+  fs.symlinkSync(outside, path.join(botFolder, 'files'), process.platform === 'win32' ? 'junction' : 'dir');
+  expect(() => workspace.list('scribe')).toThrow(/unsafe path/);
+  expect(() => workspace.readFile({ botId: 'scribe', name: 'outside.txt' })).toThrow(/unsafe path/);
+  expect(() => workspace.delete('scribe', 'outside.txt')).toThrow(/unsafe path/);
+  expect(fs.readFileSync(path.join(outside, 'outside.txt'), 'utf8')).toBe('outside');
+
+  const hardlink = workspace.filePath('scout', 'link.txt');
+  fs.linkSync(path.join(outside, 'outside.txt'), hardlink);
+  expect(workspace.list('scout').map(file => file.name)).not.toContain('link.txt');
+  expect(() => workspace.readFile({ botId: 'scout', name: 'link.txt' })).toThrow(/unsafe path/);
+  expect(() => workspace.prepare([{ name: 'huge.txt', data: new Uint8Array(HYPER_BOT_FILE_BYTES + 1) }])).toThrow('16 MB');
+  workspace.delete('scout', first.name);
+  workspace.create('scout', first.name, Buffer.from('replacement'), 'text');
+  expect(() => workspace.readFile(first)).toThrow('removed or changed');
+});
+
+it('enforces total bot folder bytes and rolls back a partially completed multi-bot save', () => {
+  const workspace = new HyperBotWorkspace(fixtureRoot());
+  workspace.ensureFolder('scribe');
+  const file = fs.openSync(workspace.filePath('scribe', 'external.txt'), 'wx');
+  try { fs.ftruncateSync(file, 128 * 1024 * 1024); } finally { fs.closeSync(file); }
+  const prepared = workspace.prepare([{ name: 'short.txt', data: bytes('one') }]);
+  expect(() => workspace.save(['scout', 'scribe'], prepared)).toThrow('128 MB');
+  expect(workspace.list('scout')).toEqual([]);
+  expect(workspace.list('scribe')).toHaveLength(1);
+});
+
+it('keeps a recreated bot separate from the previous bot with the same ID', () => {
+  const root = fixtureRoot();
+  const workspace = new HyperBotWorkspace(root);
+  const store = new HyperBotsStore(path.join(root, 'state.json'));
+  const runtime = new HyperBotsRuntime({
+    store, workspace, engine: { complete: vi.fn() }, tools: new HyperBotsTools(hyperBotFileTools(workspace)), defaultModel: async () => 'model',
+  });
+  const settings = runtime.settings();
+  const original = workspace.create('scout', 'old.txt', Buffer.from('previous files'), 'text');
+  runtime.saveSettings({
+    ...settings,
+    bots: settings.bots.filter(bot => bot.id !== 'scout'),
+    rooms: settings.rooms.filter(room => room.kind !== 'direct' || !room.botIds.includes('scout'))
+      .map(room => ({ ...room, botIds: room.botIds.filter(id => id !== 'scout') })),
+  });
+  runtime.saveSettings(settings);
+  expect(workspace.list('scout')).toEqual([]);
+  expect(() => workspace.readFile(original)).toThrow('removed or changed');
+  const archive = path.join(root, 'bots', '.archive');
+  const archived = fs.readdirSync(archive);
+  expect(archived).toHaveLength(1);
+  expect(fs.readFileSync(path.join(archive, archived[0]!, 'files', 'old.txt'), 'utf8')).toBe('previous files');
+});
+
+it('checks image and document signatures, valid UTF-8, and rejects legacy and disguised files', () => {
+  expect(hyperBotValidateDocument('image.png', png)).toBe('image/png');
+  expect(hyperBotValidateDocument('image.jpeg', Buffer.from([255, 216, 255, 224, 0]))).toBe('image/jpeg');
+  expect(hyperBotValidateDocument('image.webp', Buffer.from('RIFF0000WEBPVP8 '))).toBe('image/webp');
+  expect(hyperBotValidateDocument('image.gif', Buffer.from('GIF89a0000000'))).toBe('image/gif');
+  expect(hyperBotValidateDocument('דוח.pdf', pdfFile())).toBe('pdf');
+  expect(hyperBotValidateDocument('קוד.ts', Buffer.from('const value = "שלום";'))).toBe('text');
+  expect(() => hyperBotValidateDocument('x.txt', Buffer.from([0, 1, 255]))).toThrow('contents');
+  expect(() => hyperBotValidateDocument('x.pdf', Buffer.from('plain text'))).toThrow('contents');
+  expect(() => hyperBotValidateDocument('x.txt', png)).toThrow('contents');
+  expect(() => hyperBotValidateDocument('x.xls', Buffer.from('legacy'))).toThrow('Legacy');
+  expect(() => hyperBotValidateDocument('x.xlsm', Buffer.from('macro'))).toThrow('supported');
+});
+
+it('rejects oversized Office entries and false unpacked-size declarations before parsing', async () => {
+  const zip = new JSZip();
+  zip.file('[Content_Types].xml', '<Types/>');
+  zip.file('word/document.xml', 'A'.repeat(16 * 1024 * 1024 + 1));
+  const oversized = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+  expect(oversized.length).toBeLessThan(30_000);
+  expect(() => hyperBotValidateDocument('zip-bomb.docx', oversized)).toThrow('unpacked size');
+
+  const lying = new JSZip();
+  lying.file('entry.xml', 'A'.repeat(100_000));
+  const archive = await lying.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+  const end = archive.length - 22;
+  const central = archive.readUInt32LE(end + 16);
+  archive.writeUInt32LE(12, central + 24);
+  archive.writeUInt32LE(12, 22);
+  expect(() => hyperBotValidateDocument('bad.docx', archive)).toThrow('unpacked size');
+});
+
+it('extracts text from a Node PDF without starting a browser worker', async () => {
+  await expect(hyperBotExtractDocument(pdfFile(), 'pdf', signal)).resolves.toMatchObject({ text: expect.stringContaining('HyperTask sample PDF'), truncated: false });
+});
+
+it('extracts DOCX headings and body text from a library fixture', async () => {
+  const data = await Packer.toBuffer(new Document({ sections: [{ children: [
+    new Paragraph({ text: 'Decisions', heading: HeadingLevel.HEADING_1 }),
+    new Paragraph({ text: 'Check the schedule', bullet: { level: 0 } }),
+  ] }] }));
+  expect(hyperBotValidateDocument('meeting.docx', data)).toBe('docx');
+  const result = await hyperBotExtractDocument(data, 'docx', signal);
+  expect(result.text).toContain('Decisions');
+  expect(result.text).toContain('Check the schedule');
+});
+
+it('extracts XLSX sheets, CSV-like rows, and cached formula values', async () => {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('January');
+  sheet.addRow(['Item', 'Value']);
+  sheet.addRow(['North, east', { formula: '1+1', result: 2 }]);
+  workbook.addWorksheet('February').addRow(['המשך']);
+  const data = Buffer.from(await workbook.xlsx.writeBuffer());
+  expect(hyperBotValidateDocument('report.xlsx', data)).toBe('xlsx');
+  const result = await hyperBotExtractDocument(data, 'xlsx', signal);
+  expect(result.text).toContain('Sheet: January\n"Item","Value"\n"North, east","2"');
+  expect(result.text).toContain('Sheet: February\n"המשך"');
+});
+
+it('extracts PPTX slides and notes in presentation order, including entities', async () => {
+  const deck = new PptxGenJS();
+  const first = deck.addSlide();
+  first.addText('First < & >');
+  first.addNotes('Opening notes');
+  deck.addSlide().addText('Last slide');
+  const data = await deck.write({ outputType: 'nodebuffer' });
+  expect(Buffer.isBuffer(data)).toBe(true);
+  if (!(data instanceof Uint8Array)) throw new Error('Expected binary slide fixture.');
+  const file = Buffer.from(data);
+  expect(hyperBotValidateDocument('deck.pptx', file)).toBe('pptx');
+  const result = await hyperBotExtractDocument(file, 'pptx', signal);
+  expect(result.text).toContain('First < & >');
+  expect(result.text).toContain('Opening notes');
+  expect(result.text.indexOf('First')).toBeLessThan(result.text.indexOf('Last slide'));
+});
+
+it.each([
+  { name: 'file.txt', format: 'txt', text: 'Plain text' },
+  { name: 'file.md', format: 'md', text: '# Heading' },
+  { name: 'file.csv', format: 'csv', text: 'A,B\n1,2' },
+  { name: 'file.json', format: 'json', text: '{"title":"Report"}' },
+  { name: 'file.html', format: 'html', text: '<h1>Heading</h1>' },
+])('generates and reads back $format', async input => {
+  const { bytes: data, type } = await hyperBotGenerateFile(HyperBotCreateFile.parse(input));
+  expect(hyperBotValidateDocument(input.name, data)).toBe(type);
+  await expect(hyperBotExtractDocument(data, type, signal)).resolves.toEqual({ text: input.text, truncated: false });
+});
+
+it('generates and reads back structured Word headings, bullets and tables', async () => {
+  const { bytes: data, type } = await hyperBotGenerateFile(HyperBotCreateFile.parse({
+    name: 'סיכום.docx', format: 'docx', blocks: [
+      { type: 'heading', text: 'Meeting notes', level: 2 }, { type: 'paragraph', text: 'Paragraph' },
+      { type: 'bullets', items: ['Follow up'] }, { type: 'table', rows: [['Milestone', 'Owner'], ['Release', 'Team']] },
+    ],
+  }));
+  expect(hyperBotValidateDocument('סיכום.docx', data)).toBe('docx');
+  const { text } = await hyperBotExtractDocument(data, type, signal);
+  for (const value of ['Meeting notes', 'Paragraph', 'Follow up', 'Milestone', 'Release']) expect(text).toContain(value);
+});
+
+it('generates and reads back Excel formats, widths, headers and explicitly marked formulas', async () => {
+  const { bytes: data, type } = await hyperBotGenerateFile(HyperBotCreateFile.parse({
+    name: 'plan.xlsx', format: 'xlsx', sheets: [{ name: 'Budget', header: true, widths: [23, 18, 14],
+      rows: [['Literal', 'Formula', 'Amount'], ['=1+1', { value: '=1+1', formula: true }, { value: 4, numberFormat: '0.00' }]] }],
+  }));
+  expect(hyperBotValidateDocument('plan.xlsx', data)).toBe(type);
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(new Uint8Array(data).buffer);
+  const sheet = workbook.worksheets[0]!;
+  expect(sheet.getCell('A2').value).toBe('=1+1');
+  expect(sheet.getCell('B2').formula).toBe('1+1');
+  expect(sheet.getCell('C2').numFmt).toBe('0.00');
+  expect(sheet.getCell('A1').font.bold).toBe(true);
+  expect(sheet.getColumn(1).width).toBe(23);
+  await expect(hyperBotExtractDocument(data, type, signal)).resolves.toMatchObject({ text: expect.stringContaining('Sheet: Budget') });
+});
+
+it('generates and reads back PowerPoint titles, bullets, table cells and notes', async () => {
+  const { bytes: data, type } = await hyperBotGenerateFile(HyperBotCreateFile.parse({
+    name: 'brief.pptx', format: 'pptx', slides: [{ title: 'Status', bullets: ['On track'], table: [['Item', 'Update'], ['Release', 'Ready']], notes: 'Review timeline' }],
+  }));
+  expect(hyperBotValidateDocument('brief.pptx', data)).toBe(type);
+  const { text } = await hyperBotExtractDocument(data, type, signal);
+  for (const value of ['Status', 'On track', 'Item', 'Ready', 'Review timeline']) expect(text).toContain(value);
+});
+
+it('serializes the same image as Chat Completions image_url and Responses input_image', async () => {
+  const image = 'data:image/png;base64,' + png.toString('base64');
+  const requests: { url: string; body: Record<string, unknown> }[] = [];
+  const engine = new HyperBotsOpenAIEngine({
+    endpoint: async () => ({ apiKey: '', baseUrl: 'https://example.test/v1', defaultModel: 'vision' }),
+    fetch: async (url, init) => {
+      requests.push({ url: String(url), body: JSON.parse(String(init?.body)) });
+      return requests.length === 1
+        ? Response.json({ error: { message: "Invalid type for 'input': expected a string, but got an object instead.", code: 'invalid_request_body' } }, { status: 400 })
+        : Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: 'Image received' }] }] });
+    },
+  });
+  await expect(engine.complete({ model: 'vision', tools: [], messages: [{ role: 'user', content: 'Look', images: [image] }] }, signal))
+    .resolves.toMatchObject({ message: { content: 'Image received' } });
+  expect(requests[0]).toMatchObject({ url: expect.stringMatching(/chat\/completions$/), body: {
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'Look' }, { type: 'image_url', image_url: { url: image } }] }],
+  } });
+  expect(requests[1]).toMatchObject({ url: expect.stringMatching(/responses$/), body: {
+    input: [{ role: 'user', content: [{ type: 'input_text', text: 'Look' }, { type: 'input_image', image_url: image }] }],
+  } });
+});
+
+it('pages document reads and scopes upload input, list, search and creation to the posting bot', async () => {
+  const root = fixtureRoot();
+  const stateFile = path.join(root, 'state.json');
+  const workspace = new HyperBotWorkspace(root);
+  workspace.create('scribe', 'private.txt', Buffer.from('Other bot text'), 'text');
+  const store = new HyperBotsStore(stateFile);
+  const fileTools = hyperBotFileTools(workspace);
+  const calls = [
+    ['bot_list_files', {}],
+    ['bot_read_file', { name: 'דוח.txt', offset: 12_500, limit: 500 }],
+    ['bot_search_files', { query: 'paging sentinel' }],
+    ['bot_create_file', { format: 'md', name: 'reply.md', text: '# Done' }],
+  ];
+  const complete = vi.fn<HyperBotsEngine['complete']>()
+    .mockResolvedValueOnce({ message: { role: 'assistant', content: null, tool_calls: calls.map(([name, args], index) => ({
+      id: 'tool_' + index, type: 'function', function: { name: String(name), arguments: JSON.stringify(args) },
+    })) }, finishReason: 'tool_calls' })
+    .mockResolvedValue(reply('Done'));
+  const runtime = new HyperBotsRuntime({ store, workspace, engine: { complete }, tools: new HyperBotsTools(fileTools), defaultModel: async () => 'vision' });
+  const input = {
+    roomId: 'dm-scout', text: '', clientMessageId: randomUUID(),
+    uploads: [{ name: 'דוח.txt', data: bytes('a'.repeat(12_500) + 'paging sentinel ' + 'b'.repeat(1000)) }, { name: 'photo.png', data: png }],
+  };
+  const posted = await runtime.post(input);
+  await runtime.idle();
+  expect(posted.message.attachments?.map(file => file.name)).toEqual(['דוח.txt', 'photo.png']);
+  expect(complete.mock.calls[0]?.[0].messages[1]).toMatchObject({
+    content: expect.stringContaining('Continue with bot_read_file'), images: [expect.stringMatching(/^data:image\/png;base64,/)],
+  });
+  const results = complete.mock.calls[1]?.[0].messages.filter(message => message.role === 'tool').map(message => message.content) ?? [];
+  expect(results[0]).toContain('דוח.txt');
+  expect(results[0]).not.toContain('private.txt');
+  expect(results[1]).toContain('paging sentinel');
+  expect(results[1]).toContain('nextOffset');
+  expect(results[2]).toContain('paging sentinel');
+  const snapshot = runtime.snapshot(input.roomId);
+  expect(snapshot.approvals.map(row => [row.tool, row.status])).toEqual(HYPER_BOT_FILE_TOOLS.map(tool => [tool, 'done']));
+  expect(snapshot.messages.at(-1)?.attachments).toEqual([expect.objectContaining({ name: 'reply.md', botId: 'scout' })]);
+  expect(await runtime.post(input)).toMatchObject({ created: false, message: { id: posted.message.id } });
+  await expect(runtime.post({ ...input, uploads: [{ name: 'other.txt', data: bytes('changed') }] })).rejects.toMatchObject({ code: 'conflict' });
+  expect(workspace.list('scout')).toHaveLength(3);
+  const restarted = new HyperBotsStore(stateFile);
+  expect(restarted.getMessage(posted.message.id)?.attachments).toEqual(posted.message.attachments);
+  expect(fs.readFileSync(stateFile, 'utf8')).not.toContain('data:image/');
+  await runtime.stop();
+});
+
+it('migrates structured personalization to files once and reads later owner edits', () => {
+  const folder = fixtureRoot();
+  const at = new Date().toISOString();
+  const profile = { ...hyperBotEmptyProfile(), entries: [
+    { id: randomUUID(), draft: { kind: 'memory' as const, category: 'tasks' as const, topic: 'Acceptance criteria', value: 'Include checks' }, updatedAt: at },
+    { id: randomUUID(), draft: { kind: 'soul' as const, field: 'language' as const, value: 'Hebrew' }, updatedAt: at },
+  ] };
+  const notes = new HyperBotNotes(folder, profile);
+  expect(notes.view()).toMatchObject({ memory: expect.stringContaining('Acceptance criteria (tasks): Include checks'), soul: expect.stringContaining('language: Hebrew') });
+  fs.writeFileSync(path.join(folder, 'MEMORY.md'), '# Memory\n- Owner edit.\n');
+  expect(new HyperBotNotes(folder, profile).view().memory).toBe('# Memory\n- Owner edit.\n');
+  expect(fs.readFileSync(path.join(folder, 'SOUL.md'), 'utf8')).toContain('language: Hebrew');
+});
+
+it('supports reflection add, revise, removal, undo and secret filtering', () => {
+  const notes = new HyperBotNotes(fixtureRoot(), hyperBotEmptyProfile());
+  const baseline = notes.view();
+  const before = notes.save({ memory: '# Memory\n- Use long summaries.\n- Include slide links.\n', soul: baseline.soul }, baseline.revision);
+  const owner = 'Use short summaries and a warm tone. Leave slide links out.';
+  const changes = [
+    { file: 'memory', find: '- Use long summaries.', replace: '- Use short summaries.', quote: 'Use short summaries' },
+    { file: 'memory', find: '- Include slide links.', replace: '', quote: 'Leave slide links out' },
+    { file: 'soul', find: '', replace: '- Use a warm tone.', quote: 'a warm tone' },
+    { file: 'soul', find: '', replace: '- Password: fixture-secret', quote: 'a warm tone' },
+    { file: 'memory', find: '', replace: '- Invented preference.', quote: 'missing from owner text' },
+  ];
+  const updated = hyperBotApplyReflection(owner, before, JSON.stringify({ changes }))!;
+  expect(updated.content.memory).toBe('# Memory\n- Use short summaries.\n');
+  expect(updated.content.soul).toBe('# Soul\n- Use a warm tone.\n');
+  expect(updated.summary).toContain('1 added, 1 revised, 1 removed');
+  expect(hyperBotApplyReflection('My password is fixture-secret', before, JSON.stringify({ changes }))).toBeUndefined();
+  expect(notes.reflect(updated.content, before.revision)).toBe(true);
+  const current = notes.view();
+  expect(current.canUndo).toBe(true);
+  expect(() => notes.save({ memory: '', soul: 'API key: fixture' }, current.revision)).toThrow('credentials');
+  expect(notes.undo(current.revision)).toMatchObject({ memory: before.memory, soul: before.soul, canUndo: false });
+  expect(notes.reflect(updated.content, 'stale-revision')).toBe(false);
+});
+
+it('reflects after the reply, records activity, and loads files into the next model prompt', async () => {
+  const dir = fixtureRoot();
+  const store = new HyperBotsStore(path.join(dir, 'state.json'));
+  const workspace = new HyperBotWorkspace(dir);
+  let settle: (output: ReturnType<typeof reply>) => void = () => {};
+  const reflected = new Promise<ReturnType<typeof reply>>(resolve => { settle = resolve; });
+  const complete = vi.fn<HyperBotsEngine['complete']>()
+    .mockResolvedValueOnce(reply('Understood.')).mockReturnValueOnce(reflected).mockResolvedValue(reply('Done.'));
+  const runtime = new HyperBotsRuntime({ store, workspace, engine: { complete }, tools: new HyperBotsTools(hyperBotFileTools(workspace)), defaultModel: async () => 'model' });
+  const roomId = 'dm-scout';
+  const text = 'I prefer concise weekly summaries.';
+  await runtime.post({ roomId, text, clientMessageId: randomUUID() });
+  await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(2));
+  expect(runtime.snapshot(roomId).messages.at(-1)?.text).toBe('Understood.');
+  expect(runtime.snapshot(roomId).runs.at(-1)?.status).toBe('done');
+  expect(runtime.snapshot(roomId).memoryActivity).toBeUndefined();
+  settle(reply(JSON.stringify({ changes: [{ file: 'memory', find: '', replace: '- Prefer concise weekly summaries.', quote: text }] })));
+  await runtime.idle();
+  expect(runtime.notes('scout').memory).toContain('Prefer concise weekly summaries');
+  expect(runtime.snapshot(roomId).memoryActivity?.[0]?.summary).toContain('Updated MEMORY.md');
+  await runtime.post({ roomId, text: 'Okay', clientMessageId: randomUUID() });
+  await runtime.idle();
+  expect(complete.mock.calls[2]?.[0].messages[0]?.content).toContain('MEMORY.md:\n# Memory\n- Prefer concise weekly summaries.');
+  await runtime.stop();
+});

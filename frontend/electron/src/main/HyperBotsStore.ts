@@ -10,6 +10,8 @@ import { hyperBotsMailDelivery } from '@shared/HyperBots';
 import { HyperBotA2uiInteractionSchema, HyperBotA2uiMessages } from '@shared/HyperBotA2ui';
 import { HYPER_DISTRIBUTE_FROM_GENERAL, HYPER_DISTRIBUTE_FROM_GENERAL_V1, HYPER_NEW_SHARED_PROJECT, HYPER_BOT_ASSET_LIMIT, HyperBotAsset, HyperBotAssetKind } from '@shared/HyperBotSkills';
 import { HyperBotPersonalizationState, HyperBotPersonalizationTarget } from '@shared/HyperBotPersonalization';
+import { HyperBotAttachment } from '@shared/HyperBotFiles';
+import { HyperBotMemoryActivity } from '@shared/HyperBotNotes';
 import { hyperBotEmptyProfile } from './HyperBotPersonalization';
 
 // Durable HyperBots state in one JSON file. Every mutation rewrites it atomically (tmp, fsync, rename);
@@ -18,7 +20,8 @@ import { hyperBotEmptyProfile } from './HyperBotPersonalization';
 // OpenAI chat-completions wire shapes (subset).
 export type HyperBotsToolCall = { id: string; type: 'function'; function: { name: string; arguments: string } };
 export type HyperBotsChatMessage =
-  | { role: 'system' | 'user'; content: string }
+  | { role: 'system'; content: string }
+  | { role: 'user'; content: string; images?: string[] }
   | { role: 'assistant'; content: string | null; tool_calls?: HyperBotsToolCall[] }
   | { role: 'tool'; tool_call_id: string; content: string };
 export type HyperBotsToolSpec = { type: 'function'; function: { name: string; description: string; parameters: Record<string, unknown> } };
@@ -45,7 +48,8 @@ const Count = z.int().min(0);
 const Iso = z.iso.datetime();
 const ToolCall = z.object({ id: z.string(), type: z.literal('function'), function: z.object({ name: z.string(), arguments: z.string() }) });
 const ChatMessage = z.discriminatedUnion('role', [
-  z.object({ role: z.enum(['system', 'user']), content: z.string() }),
+  z.object({ role: z.literal('system'), content: z.string() }),
+  z.object({ role: z.literal('user'), content: z.string() }),
   z.object({ role: z.literal('assistant'), content: z.string().nullable(), tool_calls: z.array(ToolCall).optional() }),
   z.object({ role: z.literal('tool'), tool_call_id: z.string(), content: z.string() }),
 ]);
@@ -60,6 +64,8 @@ const MessageRow = z.object({
   turnDecision: TurnDecision.optional(),
   a2ui: HyperBotA2uiMessages.optional().catch(undefined),
   interaction: HyperBotA2uiInteractionSchema.optional().catch(undefined),
+  attachments: z.array(HyperBotAttachment).max(128).optional().catch(undefined),
+  uploadKey: z.string().optional(),
 });
 const RunRow = z.object({
   id: z.string().min(1), roomId: z.string(), botId: z.string(), triggerMessageId: z.string(), model: z.string(),
@@ -79,7 +85,7 @@ const ApprovalRow = z.object({
   status: z.enum(['pending', 'approved', 'denied', 'executing', 'done', 'failed', 'unknown', 'skipped']),
   decidedBy: z.enum(['policy', 'owner']).nullable(), result: z.string().nullable(), error: z.string().nullable(), createdAt: Iso, updatedAt: Iso,
 });
-const Tombstone = z.object({ id: z.string().min(1), hash: z.string(), model: z.string().nullable(), createdAt: Iso });
+const Tombstone = z.object({ id: z.string().min(1), hash: z.string(), uploadKey: z.string().optional(), model: z.string().nullable(), createdAt: Iso });
 const Shape = z.object({
   version: z.literal(1), seq: Count, messages: z.array(MessageRow), runs: z.array(z.unknown()), approvals: z.array(z.unknown()),
   tombstones: z.record(z.string(), Tombstone).default({}),
@@ -89,23 +95,25 @@ const Shape = z.object({
   hyperNewSharedProjectSkillVersion: z.literal(1).optional(),
   projectDeliveries: z.record(z.string(), z.enum(['started', 'done'])).default({}),
   personalization: z.record(z.string(), z.unknown()).default({}).catch({}),
+  memoryActivity: z.array(HyperBotMemoryActivity).max(320).default([]).catch([]),
 });
 
-type Stored = HyperBotsMessage & { seq: number; plan: HyperBotsPlanEntry[] | null; turnDecision?: TurnDecision };
+type Stored = HyperBotsMessage & { uploadKey?: string; seq: number; plan: HyperBotsPlanEntry[] | null; turnDecision?: TurnDecision };
 type Tomb = z.infer<typeof Tombstone>;
 type State = {
   version: 1; seq: number; messages: Stored[]; runs: HyperBotsRun[]; approvals: HyperBotsApprovalRecord[];
   tombstones: Record<string, Tomb>; settings: HyperBotsSettings | null; assets: HyperBotAsset[];
   personalization: Record<string, HyperBotPersonalizationState>;
+  memoryActivity: HyperBotMemoryActivity[];
   hyperDistributionSkillVersion?: 1 | 2;
   hyperNewSharedProjectSkillVersion?: 1;
   projectDeliveries: Record<string, HyperBotsProjectDeliveryState>;
 };
-const empty = (): State => ({ version: 1, seq: 0, messages: [], runs: [], approvals: [], tombstones: {}, settings: null, assets: [], personalization: {}, projectDeliveries: {} });
+const empty = (): State => ({ version: 1, seq: 0, messages: [], runs: [], approvals: [], tombstones: {}, settings: null, assets: [], personalization: {}, memoryActivity: [], projectDeliveries: {} });
 const now = () => new Date().toISOString();
 const copy = <T>(value: T): T => structuredClone(value);
 const finished = (s: HyperBotsRunStatus) => s === 'done' || s === 'failed';
-const strip = ({ seq: _seq, plan: _plan, turnDecision: _decision, ...m }: Stored): HyperBotsMessage => copy(m);
+const strip = ({ seq: _seq, plan: _plan, turnDecision: _decision, uploadKey: _uploadKey, ...m }: Stored): HyperBotsMessage => copy(m);
 const hash = (text: string) => createHash('sha256').update(text, 'utf8').digest('base64url').slice(0, 22); // 132 bits: plenty to tell two texts apart
 const key = (roomId: string, clientMessageId: string) => `${roomId}/${clientMessageId}`;
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
@@ -168,7 +176,7 @@ export function hyperBotsParseState(value: unknown): { state: State; repaired: b
   // Older files have no tombstones: owner messages still on file get theirs now.
   for (const m of messages) {
     const k = key(m.roomId, m.clientMessageId);
-    if (m.author.kind === 'user' && !own(tombstones, k)) tombstones[k] = { id: m.id, hash: hash(m.text), model: m.model, createdAt: m.createdAt };
+    if (m.author.kind === 'user' && !own(tombstones, k)) tombstones[k] = { id: m.id, hash: hash(m.text), uploadKey: m.uploadKey, model: m.model, createdAt: m.createdAt };
   }
   const settings = shape.data.settings as HyperBotsSettings | null;
   const personalization: State['personalization'] = {};
@@ -177,7 +185,7 @@ export function hyperBotsParseState(value: unknown): { state: State; repaired: b
     if (parsed.success && HyperBotPersonalizationTarget.shape.botId.safeParse(botId).success) personalization[botId] = parsed.data;
     else repaired = true;
   }
-  return { state: { version: 1, seq: shape.data.seq, messages, runs, approvals, tombstones, settings, assets: shape.data.assets, personalization, projectDeliveries: shape.data.projectDeliveries, hyperNewSharedProjectSkillVersion: shape.data.hyperNewSharedProjectSkillVersion, hyperDistributionSkillVersion: shape.data.hyperDistributionSkillVersion }, repaired };
+  return { state: { version: 1, seq: shape.data.seq, messages, runs, approvals, tombstones, settings, assets: shape.data.assets, personalization, memoryActivity: shape.data.memoryActivity, projectDeliveries: shape.data.projectDeliveries, hyperNewSharedProjectSkillVersion: shape.data.hyperNewSharedProjectSkillVersion, hyperDistributionSkillVersion: shape.data.hyperDistributionSkillVersion }, repaired };
 }
 
 export class HyperBotsStore {
@@ -265,6 +273,14 @@ export class HyperBotsStore {
     this.mutate(st => { st.personalization[botId] = copy(profile); });
   }
 
+  memoryActivity(botIds: readonly string[]): HyperBotMemoryActivity[] {
+    return this.state.memoryActivity.filter(row => botIds.includes(row.botId)).slice(-20).map(copy);
+  }
+
+  recordMemoryActivity(botId: string, summary: string): void {
+    this.mutate(st => { st.memoryActivity = [...st.memoryActivity, { id: randomUUID(), botId, at: now(), summary }].slice(-320); });
+  }
+
   seedHyperDistributionSkill(): void {
     if (this.state.hyperDistributionSkillVersion === 2 && this.state.hyperNewSharedProjectSkillVersion === 1) return;
     this.mutate(st => {
@@ -314,10 +330,10 @@ export class HyperBotsStore {
    * record was pruned is recalled from its tombstone and never gets runs again.
    */
   addMessageWithRuns(
-    input: Omit<HyperBotsMessage, 'id' | 'createdAt'>, plan: HyperBotsPlanEntry[] | null,
+    input: Omit<HyperBotsMessage, 'id' | 'createdAt'> & { uploadKey?: string }, plan: HyperBotsPlanEntry[] | null,
     seed: (trigger: HyperBotsMessage, botId: string) => HyperBotsChatMessage[] = () => [],
   ): HyperBotsStored {
-    const prior = this.recall(input.roomId, input.clientMessageId, input.text);
+    const prior = this.recall(input.roomId, input.clientMessageId, input.text, input.uploadKey);
     if (prior) {
       const runs = this.state.runs.filter((r) => r.triggerMessageId === prior.message.id);
       const unchanged = { ...prior, created: false, runs: runs.map(copy), added: [] };
@@ -337,6 +353,7 @@ export class HyperBotsStore {
       const m: Stored = {
         id: randomUUID(), roomId: input.roomId, clientMessageId: input.clientMessageId, author: copy(input.author), text: input.text,
         model: input.model ?? null, runId: input.runId ?? null, hop: input.hop, createdAt: now(), seq: ++st.seq, plan: plan ? copy(plan) : null,
+        ...(input.uploadKey && { uploadKey: input.uploadKey }), ...(input.attachments?.length && { attachments: copy(input.attachments) }),
         ...(input.a2ui && { a2ui: copy(input.a2ui) }), ...(input.interaction && { interaction: copy(input.interaction) }),
       };
       st.messages.push(m);
@@ -360,7 +377,7 @@ export class HyperBotsStore {
   }
 
   private tombstone(st: State, m: Stored): void {
-    st.tombstones[key(m.roomId, m.clientMessageId)] = { id: m.id, hash: hash(m.text), model: m.model, createdAt: m.createdAt };
+    st.tombstones[key(m.roomId, m.clientMessageId)] = { id: m.id, hash: hash(m.text), uploadKey: m.uploadKey, model: m.model, createdAt: m.createdAt };
     const keys = Object.keys(st.tombstones);
     // Trim to 90% so the scan runs once per ~10k messages, not on every write at the cap.
     if (keys.length > HYPER_BOTS_TOMBSTONES) for (const k of keys.slice(0, keys.length - Math.floor(HYPER_BOTS_TOMBSTONES * 0.9))) delete st.tombstones[k];
@@ -400,13 +417,13 @@ export class HyperBotsStore {
   }
 
   /** Idempotency lookup that survives pruning: the live message, or one rebuilt from its tombstone. */
-  recall(roomId: string, clientMessageId: string, messageText: string): HyperBotsRecall | undefined {
+  recall(roomId: string, clientMessageId: string, messageText: string, uploadKey?: string): HyperBotsRecall | undefined {
     const live = this.state.messages.find((x) => x.roomId === roomId && x.clientMessageId === clientMessageId);
-    if (live) return { message: strip(live), sameText: live.text === messageText, live: true, plan: copy(live.plan) };
+    if (live) return { message: strip(live), sameText: live.text === messageText && live.uploadKey === uploadKey, live: true, plan: copy(live.plan) };
     const k = key(roomId, clientMessageId);
     if (!own(this.state.tombstones, k)) return undefined;
     const t = this.state.tombstones[k];
-    const sameText = t.hash === hash(messageText);
+    const sameText = t.hash === hash(messageText) && t.uploadKey === uploadKey;
     // Only the hash is kept, so the text is known only when it matches.
     return {
       message: { id: t.id, roomId, clientMessageId, author: { kind: 'user' }, text: sameText ? messageText : '', model: t.model, runId: null, hop: 0, createdAt: t.createdAt },
@@ -462,7 +479,8 @@ export class HyperBotsStore {
       const message = messages[index]!;
       if (message.roomId !== trigger.roomId) continue;
       const author = message.author.kind === 'user' ? (message.interaction ? 'Owner interaction' : 'Owner') : `Bot @${message.author.botId}`;
-      const line = `[${author}]: ${message.text}`;
+      const names = message.attachments?.length ? [...new Set(message.attachments.map(file => file.name))].slice(0, 8) : [];
+      const line = `[${author}]: ${message.text}${names.length ? '\nAttached files (names only): ' + JSON.stringify(names) : ''}`;
       if (line.length + 1 > remaining) break;
       history.push(line);
       remaining -= line.length + 1;

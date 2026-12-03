@@ -1,4 +1,5 @@
 // Ported from bot-hq (web/src/components/Transcript.tsx), Copyright (c) 2026 Nick Vasilescu, MIT License. See features/hyper-bots/NOTICE.md.
+import { HyperBotFileCard } from './HyperBotFileCard';
 import { Fragment, memo, useEffect, useLayoutEffect, useRef } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import type { HyperBotConfig, HyperBotsApi, HyperBotsDelivery, HyperBotsMessage, HyperBotsRunSummary, HyperBotsSnapshot } from '@shared/HyperBots';
@@ -94,7 +95,14 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
         {group.messages.map((message, index) => <Fragment key={message.id}><article data-message-id={message.id} className={cn('bubble-wrap', user ? 'is-right' : 'is-left', !user && message.a2ui && 'has-a2ui')} aria-label={user ? 'You' : botName(message.author.kind === 'bot' ? message.author.botId : '')} tabIndex={0}>
           <div className={cn('bubble', user ? 'is-user' : 'is-agent', group.messages.length > 1 && (index === 0 ? 'is-first' : index === group.messages.length - 1 ? 'is-last' : 'is-mid'))}>
             {message.model && !message.interaction && <span className="bubble__model">{message.model}</span>}
-            {user ? <p className="bubble__plain [unicode-bidi:plaintext] text-start">{message.interaction ? message.text : <HyperBotRichText text={message.text} bots={snapshot.settings.bots} />}</p> : <MessageMarkdown content={message.text} className="md [&_li]:[unicode-bidi:plaintext] [&_p]:[unicode-bidi:plaintext] [&_li]:text-start [&_p]:text-start" />}
+            {user ? message.text && <p className="bubble__plain [unicode-bidi:plaintext] text-start">{message.interaction ? message.text : <HyperBotRichText text={message.text} bots={snapshot.settings.bots} />}</p> : <MessageMarkdown content={message.text} className="md [&_li]:[unicode-bidi:plaintext] [&_p]:[unicode-bidi:plaintext] [&_li]:text-start [&_p]:text-start" />}
+            {!!message.attachments?.length && (() => {
+              const files = message.attachments;
+              const botId = files.find(file => snapshot.settings.bots.some(row => row.id === file.botId))?.botId ?? files[0]?.botId;
+              return <ul className="hb-files-list hb-transcript-files" aria-label="Message attachments">
+                {files.filter(file => file.botId === botId).map(file => <li key={file.name}><HyperBotFileCard file={file} /></li>)}
+              </ul>;
+            })()}
           </div><time dateTime={message.createdAt} className="bubble__time">{clock(message.createdAt)}</time>
           {!user && message.a2ui && <HyperBotA2ui roomId={message.roomId} messageId={message.id} messages={message.a2ui} onAction={onAction} />}
         </article>{toolsAt(message.id)}</Fragment>)}
