@@ -11,6 +11,7 @@ asarUnpack:
   - node_modules/transcribe-cpp/**
   - node_modules/@transcribe-cpp/**
   - node_modules/koffi/**
+  - node_modules/@koromix/koffi-*/**
 files:
   - out/**
   - resources/assets/**

@@ -130,7 +130,7 @@ export function hyperBotUpdateText(content: string, chunks: Chunk[], name: strin
     let changes = chunk.lines;
     if (match < 0 && pattern.at(-1) === '') {
       const lastOld = changes.findLastIndex(line => line.kind !== '+');
-      if (lastOld > 0 && pattern.length > 1) {
+      if (lastOld >= 0) {
         const lastNew = changes.findLastIndex(line => line.kind !== '-');
         const dropNew = lastNew >= 0 && changes[lastNew]!.text === '';
         changes = changes.flatMap((line, index) => {

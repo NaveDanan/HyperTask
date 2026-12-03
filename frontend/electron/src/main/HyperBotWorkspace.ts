@@ -5,7 +5,7 @@ import {
   HYPER_BOT_FILE_BYTES, HYPER_BOT_IMAGE_BYTES, HYPER_BOT_IMAGE_COUNT, HYPER_BOT_UPLOAD_COUNT, HyperBotFileBotId, HyperBotFileName, HyperBotUploads, hyperBotFileExtension,
   type HyperBotArtifact, type HyperBotAttachment, type HyperBotFileInfo, type HyperBotFileTarget, type HyperBotFileType, type HyperBotUpload,
 } from '@shared/HyperBotFiles';
-import { hyperBotDiskDirectory, hyperBotDiskRead, hyperBotDiskRemove, hyperBotDiskWrite } from './HyperBotDisk';
+import { hyperBotDiskDirectory, hyperBotDiskMoveFolder, hyperBotDiskRead, hyperBotDiskRemove, hyperBotDiskWrite } from './HyperBotDisk';
 import { hyperBotExtractDocument, hyperBotValidateDocument } from './HyperBotDocuments';
 import { hyperBotParsePatch, hyperBotUpdateText } from './HyperBotPatch';
 import { hyperBotSafeCsv } from './HyperBotSpreadsheetSafety';
@@ -42,7 +42,7 @@ export class HyperBotWorkspace {
     if (!hyperBotDiskDirectory(folder, false)) return;
     const archive = path.join(this.root, '.archive');
     hyperBotDiskDirectory(archive, true);
-    fs.renameSync(folder, path.join(archive, botId + '-' + randomUUID()));
+    hyperBotDiskMoveFolder(folder, path.join(archive, botId + '-' + randomUUID()));
   }
 
   ensureFolder(botId: string) { hyperBotDiskDirectory(this.files(botId), true); return this.folder(botId); }

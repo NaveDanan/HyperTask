@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { SettingsError } from './settings-error';
+import { hyperBotHoldWindowsDirectory, hyperBotWindowsCheckFile } from './HyperBotWindowsFiles';
 
 const absent = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 const unsafe = () => new SettingsError('state', 'The bot folder contains an unsafe path or link.');
@@ -22,7 +23,10 @@ function withDirectory<T>(directory: string, action: (directory: string, verify:
     const current = fs.lstatSync(directory);
     if (!current.isDirectory() || current.dev !== original.dev || current.ino !== original.ino) throw unsafe();
   };
-  if (process.platform !== 'linux') return action(directory, verify);
+  if (process.platform !== 'linux') {
+    const release = hyperBotHoldWindowsDirectory(directory);
+    try { verify(); return action(directory, verify); } finally { release(); }
+  }
   const fd = fs.openSync(directory, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
   try {
     const opened = fs.fstatSync(fd);
@@ -39,7 +43,9 @@ export function hyperBotDiskDirectory(directory: string, create: boolean): boole
   } catch (error) {
     if (!absent(error)) throw error;
     if (!create) return false;
-    try { fs.mkdirSync(directory, { mode: 0o700 }); }
+    try { withDirectory(parent, (safeParent, verify) => {
+      verify(); fs.mkdirSync(path.join(safeParent, path.basename(directory)), { mode: 0o700 });
+    }); }
     catch (mkdirError) {
       if ((mkdirError as NodeJS.ErrnoException).code !== 'EEXIST') throw mkdirError;
     }
@@ -52,6 +58,7 @@ export function hyperBotDiskFile(file: string): fs.Stats | undefined {
   try {
     const stat = fs.lstatSync(file);
     if (!stat.isFile() || stat.nlink !== 1) throw unsafe();
+    hyperBotWindowsCheckFile(file);
     return stat;
   } catch (error) {
     if (!absent(error)) throw error;
@@ -59,24 +66,37 @@ export function hyperBotDiskFile(file: string): fs.Stats | undefined {
 }
 
 export function hyperBotDiskRead(file: string, limit: number): Buffer | undefined {
-  if (!hyperBotDiskDirectory(path.dirname(file), false)) return;
-  const before = hyperBotDiskFile(file);
-  if (!before) return;
-  const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
-  try {
-    const opened = fs.fstatSync(fd);
-    if (!opened.isFile() || opened.nlink !== 1 || opened.ino !== before.ino || opened.dev !== before.dev) throw unsafe();
-    if (opened.size > limit) throw new SettingsError('state', 'This file exceeds the size limit.');
-    const data = Buffer.alloc(opened.size + 1);
-    let read = 0;
-    while (read < data.length) {
-      const count = fs.readSync(fd, data, read, data.length - read, null);
-      if (!count) break;
-      read += count;
-    }
-    if (read !== opened.size) throw new SettingsError('state', 'The file changed while it was being read.');
-    return data.subarray(0, read);
-  } finally { fs.closeSync(fd); }
+  const parent = path.dirname(file);
+  if (!hyperBotDiskDirectory(parent, false)) return;
+  return withDirectory(parent, (directory, verify) => {
+    const safe = path.join(directory, path.basename(file));
+    const before = hyperBotDiskFile(safe);
+    if (!before) return;
+    verify();
+    const fd = fs.openSync(safe, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    try {
+      const opened = fs.fstatSync(fd);
+      if (!opened.isFile() || opened.nlink !== 1 || opened.ino !== before.ino || opened.dev !== before.dev) throw unsafe();
+      if (opened.size > limit) throw new SettingsError('state', 'This file exceeds the size limit.');
+      const data = Buffer.alloc(opened.size + 1);
+      let read = 0;
+      while (read < data.length) {
+        const count = fs.readSync(fd, data, read, data.length - read, null);
+        if (!count) break;
+        read += count;
+      }
+      if (read !== opened.size) throw new SettingsError('state', 'The file changed while it was being read.');
+      return data.subarray(0, read);
+    } finally { fs.closeSync(fd); }
+  });
+}
+
+export function hyperBotDiskMoveFolder(from: string, to: string) {
+  withDirectory(path.dirname(from), (source, verifySource) => withDirectory(path.dirname(to), (destination, verifyDestination) => {
+    verifySource(); verifyDestination();
+    if (!fs.lstatSync(path.join(source, path.basename(from))).isDirectory()) throw unsafe();
+    fs.renameSync(path.join(source, path.basename(from)), path.join(destination, path.basename(to)));
+  }));
 }
 
 export function hyperBotDiskWrite(file: string, data: string | Buffer, replace: boolean) {
