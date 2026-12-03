@@ -7,6 +7,13 @@ import { Button } from '@/components/ui/button';
 const sizeLabel = (size: number) => size < 1024 ? size + ' B' : size < 1024 * 1024
   ? Math.round(size / 1024) + ' KB' : (size / (1024 * 1024)).toFixed(1) + ' MB';
 
+/** Isolates a right-to-left base name so the extension stays at the end, as file managers show it. */
+export function HyperBotFileNameText({ name }: { name: string }) {
+  const dot = name.lastIndexOf('.');
+  if (dot <= 0) return <bdi dir="auto" title={name}>{name}</bdi>;
+  return <bdi dir="ltr" title={name}><bdi dir="auto">{name.slice(0, dot)}</bdi>{name.slice(dot)}</bdi>;
+}
+
 export function HyperBotFileCard({ file, onDelete }: { file: HyperBotFileTarget & Pick<HyperBotArtifact, 'size' | 'label' | 'sheet' | 'range'>; onDelete?: (files: HyperBotFileInfo[]) => void }) {
   const [working, setWorking] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -29,8 +36,8 @@ export function HyperBotFileCard({ file, onDelete }: { file: HyperBotFileTarget 
     <div className="hb-file-row">
       <FileText size={17} aria-hidden="true" className="hb-file-icon" />
       <div className="hb-file-label">
-        <bdi dir="auto" title={file.name}>{file.label ?? file.name}</bdi>
-        <span>{file.label && <><bdi dir="auto">{file.name}</bdi> · </>}{sizeLabel(file.size)}
+        {file.label ? <bdi dir="auto" title={file.name}>{file.label}</bdi> : <HyperBotFileNameText name={file.name} />}
+        <span>{file.label && <><HyperBotFileNameText name={file.name} /> · </>}{sizeLabel(file.size)}
           {file.sheet && <> · <bdi dir="auto">{file.sheet}</bdi></>}{file.range && <> · <bdi dir="ltr">{file.range}</bdi></>}
         </span>
       </div>

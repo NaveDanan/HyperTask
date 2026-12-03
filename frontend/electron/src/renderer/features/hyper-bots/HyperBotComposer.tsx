@@ -22,6 +22,7 @@ import {
 } from './HyperBotMentionPopover';
 import { HyperBotMenu } from './HyperBotMenu';
 import { HyperBotPermissions } from './HyperBotPermissions';
+import { HyperBotFileNameText } from './HyperBotFileCard';
 import { HyperPromptEditor, type HyperPromptEditorHandle, type HyperPromptSelection } from './prompt/HyperPromptEditor';
 import { detectComposerTrigger, replaceTextRange, type ComposerTriggerKind } from './prompt/HyperPromptTrigger';
 import { HYPER_PROMPT_COMMANDS } from './prompt/HyperPromptTokens';
@@ -125,7 +126,7 @@ export function HyperBotsComposer({ text, model, models, sending, hint, name = '
     }} />}
     {!!uploads?.length && <ul className="hb-composer-files" aria-label="Attached files">
       {uploads.map((file, index) => <li className="hb-file-chip" key={file.name + '-' + index}>
-        <Paperclip size={14} aria-hidden="true" /><bdi dir="auto" title={file.name}>{file.name}</bdi>
+        <Paperclip size={14} aria-hidden="true" /><HyperBotFileNameText name={file.name} />
         <button type="button" className="icon-btn" aria-label={'Remove attachment ' + file.name} disabled={sending || preparingFiles} onClick={() => onRemoveFile?.(file)}><X size={14} /></button>
       </li>)}
     </ul>}
@@ -334,7 +335,7 @@ export function HyperBotsComposerBox({ outbox, roomId, models, sending, hint, on
   };
   const submit = (value: string, model: string | null) => {
     const files = staged();
-    if (value.trim() || files.length) void onSend(value, model, files);
+    if (value.trim() || files.length) { setFileNotice(''); void onSend(value, model, files); }
   };
 
   const dictation = useHyperComposerDictation({
