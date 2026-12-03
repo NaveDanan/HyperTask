@@ -8,6 +8,7 @@ import {
 import { hyperBotDiskDirectory, hyperBotDiskRead, hyperBotDiskRemove, hyperBotDiskWrite } from './HyperBotDisk';
 import { hyperBotExtractDocument, hyperBotValidateDocument } from './HyperBotDocuments';
 import { hyperBotParsePatch, hyperBotUpdateText } from './HyperBotPatch';
+import { hyperBotSafeCsv } from './HyperBotSpreadsheetSafety';
 import { SettingsError } from './settings-error';
 
 const STORAGE_BYTES = 128 * 1024 * 1024;
@@ -155,6 +156,7 @@ export class HyperBotWorkspace {
       touched.add(key);
     };
     const content = (name: string, value: string) => {
+      if (hyperBotFileExtension(name) === 'csv') value = hyperBotSafeCsv(value);
       const bytes = Buffer.from(value);
       if (bytes.length > HYPER_BOT_FILE_BYTES) throw new Error('Files can be up to 16 MB.');
       hyperBotValidateDocument(name, bytes);

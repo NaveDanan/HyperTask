@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { HyperBotFileName, hyperBotFileExtension, type HyperBotFileType } from '@shared/HyperBotFiles';
+import { hyperBotSafeCsv, hyperBotSafeFormula } from './HyperBotSpreadsheetSafety';
 
 const short = z.string().max(800);
 const body = z.string().max(12_000);
@@ -65,7 +66,7 @@ async function generateExcel(sheets: Extract<CreateFile, { format: 'xlsx' }>['sh
         const cell = row.getCell(index + 1);
         const input: { value: z.infer<typeof cellValue>; formula?: boolean; numberFormat?: string } = typeof value === 'object' && value !== null ? value : { value };
         cell.value = input.formula && typeof input.value === 'string' && input.value.startsWith('=')
-          ? { formula: input.value.slice(1) } : input.value;
+          ? { formula: hyperBotSafeFormula(input.value) } : input.value;
         if (input.numberFormat) cell.numFmt = input.numberFormat;
       });
       if (row.number === 1 && spec.header !== false) {
@@ -110,7 +111,7 @@ export async function hyperBotGenerateFile(input: CreateFile): Promise<{ bytes: 
       if (input.format === 'json') {
         try { JSON.parse(input.text); } catch { throw new Error('Provide valid JSON file contents.'); }
       }
-      return { bytes: Buffer.from(input.text), type: 'text' };
+      return { bytes: Buffer.from(input.format === 'csv' ? hyperBotSafeCsv(input.text) : input.text), type: 'text' };
     }
   }
 }

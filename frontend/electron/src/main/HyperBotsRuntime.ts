@@ -25,7 +25,7 @@ import { HYPER_BOT_READ_SKILL, HYPER_BOT_SAVE_ASSET, HyperBotReadSkillArgs, hype
 import { HyperBotPersonalizationUpdate, type HyperBotPersonalizationView } from '@shared/HyperBotPersonalization';
 import {
   HYPER_BOT_PERSONALIZATION_TRUST, hyperBotApplyProfileChange, hyperBotCanLearn, hyperBotLearningPrompt,
-  hyperBotLearnSuggestions, hyperBotPersonalizationContext, hyperBotApplyReflection, hyperBotNotesContext, hyperBotReflectionPrompt,
+  hyperBotLearnSuggestions, hyperBotPersonalizationContext, hyperBotApplyReflection, hyperBotMemoryOptIn, hyperBotNotesContext, hyperBotReflectionPrompt,
 } from './HyperBotPersonalization';
 
 /** `card`: the lines the owner approves (sender, recipients, the text); refreshed with the destination. */
@@ -390,7 +390,8 @@ export class HyperBotsRuntime {
 
   private enqueueReflection(run: HyperBotsRun, owner: HyperBotsMessage | undefined) {
     if (!this.deps.workspace || isCloudRoom(run.roomId) || !owner || owner.author.kind !== 'user' ||
-        owner.interaction || run.authoring || !hyperBotCanLearn(owner.text) || this.reflectionCount >= 32) return;
+        owner.interaction || run.authoring || !hyperBotCanLearn(owner.text) || this.reflectionCount >= 32 ||
+        (this.store.personalization(run.botId).mode !== 'learn' && !hyperBotMemoryOptIn(owner.text))) return;
     const lifetime = this.abort.signal;
     const botIsCurrent = () => this.currentRun(run);
     this.reflectionCount++;
@@ -405,7 +406,10 @@ export class HyperBotsRuntime {
       }, signal);
       if (signal.aborted || !botIsCurrent() || finishReason === 'length' || !message.content || message.tool_calls?.length) return;
       const update = hyperBotApplyReflection(owner.text, current, message.content);
-      if (update && files.reflect(HyperBotNotesContent.parse(update.content), current.revision)) this.recordMemoryActivity(run.botId, update.summary);
+      if (update && files.reflect(HyperBotNotesContent.parse(update.content), current.revision)) {
+        this.recordMemoryActivity(run.botId, update.summary);
+        for (const waiting of this.store.listRuns({ status: ['waiting_approval'] })) if (waiting.botId === run.botId) this.schedule(waiting.id);
+      }
     }).catch(() => { /* Reflection failures never affect the completed turn. */ })
       .finally(() => { this.reflectionCount--; });
   }
@@ -452,8 +456,13 @@ export class HyperBotsRuntime {
     return room?.kind === 'direct' && room.botIds[0] === botId;
   }
 
-  private stopIfPersonalizationChanged(run: HyperBotsRun, revision = run.personalizationRevision): boolean {
-    if (revision === undefined || (this.store.personalization(run.botId).contextRevision === revision && (this.deps.workspace || this.isDirectRoom(run.roomId, run.botId)))) return false;
+  private stopIfPersonalizationChanged(run: HyperBotsRun, revision = run.personalizationRevision, notesRevision = run.notesRevision): boolean {
+    let notesChanged = false;
+    if (notesRevision !== undefined) {
+      try { notesChanged = this.notesFiles(run.botId).view().revision !== notesRevision; }
+      catch { notesChanged = true; }
+    }
+    if (!notesChanged && (revision === undefined || (this.store.personalization(run.botId).contextRevision === revision && (this.deps.workspace || this.isDirectRoom(run.roomId, run.botId))))) return false;
     for (const approval of this.store.listApprovals({ runId: run.id, status: ['pending', 'approved'] })) {
       const skipped = this.store.transitionApproval(approval.id, ['pending', 'approved'], 'skipped',
         { error: PERSONALIZATION_CHANGED, result: errJson(PERSONALIZATION_CHANGED) });
@@ -985,6 +994,7 @@ export class HyperBotsRuntime {
       if (run.steps >= this.maxSteps) return this.fail(run.id, `Reached the step limit (${this.maxSteps}).`);
       let message: HyperBotsAssistantMessage;
       let personalizationRevision: number | undefined;
+      let notesRevision: string | undefined;
       try {
         const available = this.deps.tools.specs(bot.tools.filter(name => this.cloudHasTool(run!, name) &&
           (!interactive || this.deps.tools.get(name)?.access === 'read')));
@@ -1002,13 +1012,16 @@ export class HyperBotsRuntime {
         ];
         const extra = authoring?.prompt ?? hyperBotSkillCatalog(assets);
         const profile = this.store.personalization(bot.id);
-        const personalization = !this.deps.workspace && profile.mode !== 'off' && !interactive && !authoring && trigger?.author.kind === 'user' &&
+        let personalization = !this.deps.workspace && profile.mode !== 'off' && !interactive && !authoring && trigger?.author.kind === 'user' &&
           this.isDirectRoom(run.roomId, bot.id) ? hyperBotPersonalizationContext(profile, trigger.text) : '';
         let notes = '';
         if (!cloudRun && this.deps.workspace) {
           try {
             const files = this.notesFiles(bot.id, profile);
-            notes = hyperBotNotesContext(files.forPrompt(files.view(), this.useStructuredPreferences(bot.id, run.roomId)));
+            const view = files.view();
+            notesRevision = view.revision;
+            notes = hyperBotNotesContext(files.forPrompt(view, false));
+            if (this.useStructuredPreferences(bot.id, run.roomId)) personalization = files.structuredContext(view, trigger?.text ?? '');
           } catch { /* an unavailable file does not stop chat */ }
           if (trigger?.attachments?.length) attachments ??= await this.deps.workspace.modelInput(bot.id,
             trigger.attachments.filter(file => !file.botInstance || file.botInstance === run!.botInstance), signal);
@@ -1019,6 +1032,7 @@ export class HyperBotsRuntime {
         const messages = run.transcript.map((entry, index) => {
           if (index === 0 && entry.role === 'system') return { ...entry, content: [
             entry.content, authoring || cloudRun ? '' : hyperBotA2uiPrompt, extra, (personalization || notes) && HYPER_BOT_PERSONALIZATION_TRUST, notes,
+            !cloudRun && this.deps.workspace && 'MEMORY.md and SOUL.md persist in your bot folder and are loaded across chats. The app updates them automatically after eligible chats when learning is enabled or the owner asks you to remember something. The owner can inspect, edit and undo updates in Memory & Soul.',
             !cloudRun && !authoring && !interactive && this.deps.workspace &&
               'To share an existing file from your bot folder, include :artifact{path="exact file name" label="optional label"} in your reply. For spreadsheets you may add sheet and range. Files made by bot_create_file are attached automatically. Never use this syntax for a file outside your own files folder.',
           ].filter(Boolean).join('\n\n') };
@@ -1034,12 +1048,12 @@ export class HyperBotsRuntime {
         if (signal.aborted) return;
         return this.fail(run.id, errText(e));
       }
-      if (signal.aborted || !this.currentRun(run) || this.stopIfPersonalizationChanged(run, personalizationRevision)) return;
+      if (signal.aborted || !this.currentRun(run) || this.stopIfPersonalizationChanged(run, personalizationRevision, notesRevision)) return;
       // Bounded before storing: the whole state file is rewritten on every change.
       const calls = message.tool_calls?.map((c) => ({ ...c, id: typeof c.id === 'string' && c.id ? c.id.slice(0, 200) : `call_${randomUUID()}`,
         function: { ...c.function, arguments: (c.function?.arguments?.length ?? 0) > MAX_ARGS ? TOO_LARGE : c.function?.arguments } }));
       const clean: HyperBotsAssistantMessage = { role: 'assistant', content: message.content?.slice(0, MAX_RESULT) ?? null, ...(calls?.length ? { tool_calls: calls } : {}) };
-      run = this.setRun(run, { transcript: [...run.transcript, clean], steps: run.steps + 1, personalizationRevision });
+      run = this.setRun(run, { transcript: [...run.transcript, clean], steps: run.steps + 1, personalizationRevision, notesRevision });
       if (!clean.tool_calls) return this.reply(run, clean.content ?? '');
     }
   }

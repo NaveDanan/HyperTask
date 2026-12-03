@@ -20,7 +20,9 @@ const fingerprint = (draft: HyperBotPreferenceDraft) =>
   createHash('sha256').update(JSON.stringify([topicOf(draft), normalize(draft.value)])).digest('hex').slice(0, 32);
 
 const privateText = /\b(?:password|passcode|secret key|client[ _-]?secret|private key|api[ _-]?(?:key|token|secret)|(?:access|refresh|auth)[ _-]?token|bearer|ssn|passport number)\b|סיסמ[הא]|מפתח\s+(?:פרטי|גישה)|https?:\/\/|[^\s@]+@[^\s@]+\.[^\s@]+|\b(?:\d[ -]?){9,}\b|\b[A-Za-z0-9_=-]{32,}\b/iu;
-export const hyperBotPrivateText = (text: string) => privateText.test(text);
+const privateCode = /\b(?:passphrase|otp|totp|cvv|cvc|recovery code|backup code|verification code|security code|one[ -]time code)\b|\bpin\b[^\r\n\d]{0,24}\d{3,8}\b|קוד\s+(?:אימות|סודי|חד[־ -]?פעמי)|\b(?:sk[-_]|gh[pousr]_|xox[baprs]-)[A-Za-z0-9_-]{8,}\b|^\s*(?:[-*]\s*)?\d{4,8}\s*$/imu;
+export const hyperBotPrivateText = (text: string) => privateText.test(text) || privateCode.test(text);
+export const hyperBotMemoryOptIn = (text: string) => /\b(?:remember(?: this| that| my)|save (?:this|that|it) (?:to|in) (?:your )?memory|store (?:this|that|it) in memory)\b|(?:תזכור|זכור|שמור בזיכרון)/iu.test(text);
 const isPrivate = (draft: HyperBotPreferenceDraft) => privateText.test(draft.kind === 'memory' ? `${draft.topic} ${draft.value}` : draft.value);
 
 export function hyperBotApplyProfileChange(
@@ -153,9 +155,9 @@ export function hyperBotPersonalizationContext(profile: HyperBotPersonalizationS
   if (profile.mode === 'off' || !profile.entries.length) return '';
   const query = terms(request);
   const isRecall = recall.test(request);
-  const soul = profile.entries.flatMap(({ draft }) => draft.kind === 'soul' ? [{ field: draft.field, preference: draft.value }] : []);
+  const soul = profile.entries.flatMap(({ draft }) => draft.kind === 'soul' && !hyperBotPrivateText(draft.value) ? [{ field: draft.field, preference: draft.value }] : []);
   const memory = profile.entries.flatMap(({ draft, updatedAt }) => {
-    if (draft.kind !== 'memory') return [];
+    if (draft.kind !== 'memory' || [draft.topic, draft.value].some(hyperBotPrivateText)) return [];
     const matches = (text: string) => [...terms(text)].filter(token => query.has(token)).length;
     const score = matches(draft.topic) * 3 + matches(draft.value) + (draft.category !== 'general' && domain[draft.category].test(request) ? 4 : 0);
     return score || isRecall ? [{ category: draft.category, topic: draft.topic, preference: draft.value, score, updatedAt }] : [];

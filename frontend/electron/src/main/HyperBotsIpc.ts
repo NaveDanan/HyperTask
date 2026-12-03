@@ -1,8 +1,11 @@
 import { BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { z } from 'zod';
 import { HyperBotFileTarget, HyperBotUploads, HyperBotVaultInput, hyperBotSupportsUpload } from '@shared/HyperBotFiles';
 import { HyperBotNotesEdit, HyperBotNotesUndo } from '@shared/HyperBotNotes';
-import { hyperBotDiskWrite } from './HyperBotDisk';
+import { hyperBotDiskRealPath, hyperBotDiskWrite } from './HyperBotDisk';
 import { hyperBotValidateDocument } from './HyperBotDocuments';
 import { HyperBotA2uiInteractionSchema } from '@shared/HyperBotA2ui';
 import { HyperBotAssetUpdate } from '@shared/HyperBotSkills';
@@ -182,19 +185,24 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
     const error = await shell.openPath(target);
     if (error) throw new SettingsError('state', 'The operating system could not open this item.');
   };
-  handle(B.OpenFolder, HyperBotPersonalizationTarget, ({ botId }, { runtime }) => open(runtime.workspace(botId).ensureFolder(botId)));
+  handle(B.OpenFolder, HyperBotPersonalizationTarget, ({ botId }, { runtime }) => open(hyperBotDiskRealPath(runtime.workspace(botId).ensureFolder(botId))));
   handle(B.OpenFile, HyperBotFileTarget, async (input, { runtime }) => {
     const workspace = runtime.workspace(input.botId, input.botInstance);
     const data = workspace.readFile(input);
     if (!hyperBotSupportsUpload(input.name)) {
-      shell.showItemInFolder(workspace.filePath(input.botId, input.name));
+      shell.showItemInFolder(hyperBotDiskRealPath(workspace.filePath(input.botId, input.name)));
       return null;
     }
     if (hyperBotValidateDocument(input.name, data) === 'text') {
       const text = data.toString('utf8');
       return text.length > 64_000 ? text.slice(0, 64_000) + '\n\n[Preview limited to 64,000 characters]' : text;
     }
-    await open(workspace.filePath(input.botId, input.name));
+    const folder = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'hypertask-bot-open-'));
+    const copy = path.join(folder, input.name);
+    const cleanup = () => { try { fs.unlinkSync(copy); fs.rmdirSync(folder); } catch { /* the associated app may still hold the file */ } };
+    try { hyperBotDiskWrite(copy, data, false); await open(hyperBotDiskRealPath(copy)); }
+    catch (error) { cleanup(); throw error; }
+    setTimeout(cleanup, 30 * 60_000).unref();
     return null;
   });
   handle(B.SaveFile, HyperBotFileTarget, async (input, { runtime }, event) => {

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { HYPER_BOT_NOTE_LENGTH, HyperBotNotesContent, type HyperBotNotesView } from '@shared/HyperBotNotes';
 import type { HyperBotPersonalizationState, HyperBotPreferenceDraft } from '@shared/HyperBotPersonalization';
 import { hyperBotDiskRead, hyperBotDiskRemove, hyperBotDiskWrite } from './HyperBotDisk';
-import { hyperBotPrivateText } from './HyperBotPersonalization';
+import { hyperBotPersonalizationContext, hyperBotPrivateText } from './HyperBotPersonalization';
 import { SettingsError } from './settings-error';
 
 const names = { memory: 'MEMORY.md', soul: 'SOUL.md' } as const;
@@ -72,6 +72,11 @@ export class HyperBotNotes {
       visible[file] = ('\n' + visible[file] + '\n').replace('\n' + legacyLine(draft) + '\n', '\n').slice(1, -1);
     }
     return visible;
+  }
+
+  structuredContext(view: Content, request: string) {
+    const entries = this.profile.entries.filter(({ draft }) => view[draft.kind].split(/\r?\n/).includes(legacyLine(draft)));
+    return hyperBotPersonalizationContext({ ...this.profile, entries }, request);
   }
 
   private previous() {

@@ -8,7 +8,10 @@ const shared = resolve(__dirname, 'src/shared');
 export default defineConfig({
   main: {
     resolve: { alias: { '@shared': shared } },
-    build: { externalizeDeps: true },
+    build: { externalizeDeps: true, rollupOptions: { input: {
+      index: resolve(__dirname, 'src/main/index.ts'),
+      HyperBotDocumentWorker: resolve(__dirname, 'src/main/HyperBotDocumentWorker.ts'),
+    } } },
   },
   preload: {
     resolve: { alias: { '@shared': shared } },

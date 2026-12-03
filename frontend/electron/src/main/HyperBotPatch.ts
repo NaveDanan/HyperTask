@@ -131,7 +131,13 @@ export function hyperBotUpdateText(content: string, chunks: Chunk[], name: strin
     if (match < 0 && pattern.at(-1) === '') {
       const lastOld = changes.findLastIndex(line => line.kind !== '+');
       if (lastOld > 0 && pattern.length > 1) {
-        changes = changes.filter((_, index) => index !== lastOld);
+        const lastNew = changes.findLastIndex(line => line.kind !== '-');
+        const dropNew = lastNew >= 0 && changes[lastNew]!.text === '';
+        changes = changes.flatMap((line, index) => {
+          if (index === lastOld) return line.kind === ' ' && (!dropNew || index !== lastNew) ? [{ ...line, kind: '+' as const }] : [];
+          if (dropNew && index === lastNew) return line.kind === ' ' ? [{ ...line, kind: '-' as const }] : [];
+          return [line];
+        });
         match = seek(pattern.slice(0, -1), cursor, chunk.eof);
       }
     }

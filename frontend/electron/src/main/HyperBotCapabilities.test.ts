@@ -24,7 +24,7 @@ import { HyperBotsStore } from './HyperBotsStore';
 
 const dirs: string[] = [];
 const signal = new AbortController().signal;
-const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAIAAAUAAen63NgAAAAASUVORK5CYII=', 'base64');
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l2sAAAAASUVORK5CYII=', 'base64');
 const reply = (content: string) => ({ message: { role: 'assistant' as const, content }, finishReason: 'stop' });
 const bytes = (text: string) => new TextEncoder().encode(text);
 const fixtureRoot = () => {
@@ -232,9 +232,12 @@ it('keeps a recreated bot separate from the previous bot with the same ID', () =
 
 it('checks image and document signatures, valid UTF-8, and rejects legacy and disguised files', () => {
   expect(hyperBotValidateDocument('image.png', png)).toBe('image/png');
-  expect(hyperBotValidateDocument('image.jpeg', Buffer.from([255, 216, 255, 224, 0]))).toBe('image/jpeg');
-  expect(hyperBotValidateDocument('image.webp', Buffer.from('RIFF0000WEBPVP8 '))).toBe('image/webp');
-  expect(hyperBotValidateDocument('image.gif', Buffer.from('GIF89a0000000'))).toBe('image/gif');
+  expect(hyperBotValidateDocument('image.jpeg', Buffer.from('ffd8ffc0000b080001000101011100ffda000201ffd9', 'hex'))).toBe('image/jpeg');
+  expect(hyperBotValidateDocument('image.webp', Buffer.from('5249464612000000574542505650384c050000002f0000000000', 'hex'))).toBe('image/webp');
+  expect(hyperBotValidateDocument('image.gif', Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64'))).toBe('image/gif');
+  const oversizedImage = Buffer.from(png);
+  oversizedImage.writeUInt32BE(9000, 16);
+  expect(() => hyperBotValidateDocument('image.png', oversizedImage)).toThrow('image limits');
   expect(hyperBotValidateDocument('דוח.pdf', pdfFile())).toBe('pdf');
   expect(hyperBotValidateDocument('קוד.ts', Buffer.from('const value = "שלום";'))).toBe('text');
   expect(() => hyperBotValidateDocument('x.txt', Buffer.from([0, 1, 255]))).toThrow('contents');
@@ -275,6 +278,15 @@ it('extracts DOCX headings and body text from a library fixture', async () => {
   const result = await hyperBotExtractDocument(data, 'docx', signal);
   expect(result.text).toContain('Decisions');
   expect(result.text).toContain('Check the schedule');
+});
+
+it('rebuilds the Office directory before the parser sees an alternate end-record signature', async () => {
+  const doc = await Packer.toBuffer(new Document({ sections: [{ children: [new Paragraph('Canonical document')] }] }));
+  const comment = Buffer.concat([Buffer.from('PK\x05\x06'), Buffer.alloc(18), Buffer.from('x')]);
+  doc.writeUInt16LE(comment.length, doc.length - 2);
+  const archive = Buffer.concat([doc, comment]);
+  expect(hyperBotValidateDocument('comment.docx', archive)).toBe('docx');
+  await expect(hyperBotExtractDocument(archive, 'docx', signal)).resolves.toMatchObject({ text: 'Canonical document' });
 });
 
 it('extracts XLSX sheets, CSV-like rows, and cached formula values', async () => {
@@ -496,6 +508,7 @@ it('supports reflection add, revise, removal, undo and secret filtering', () => 
   expect(updated.content.soul).toBe('# Soul\n- Use a warm tone.\n');
   expect(updated.summary).toContain('1 added, 1 revised, 1 removed');
   expect(hyperBotApplyReflection('My password is fixture-secret', before, JSON.stringify({ changes }))).toBeUndefined();
+  expect(hyperBotApplyReflection('Remember that my card PIN is 4921.', before, JSON.stringify({ changes }))).toBeUndefined();
   expect(notes.reflect(updated.content, before.revision)).toBe(true);
   const current = notes.view();
   expect(current.canUndo).toBe(true);
@@ -514,7 +527,7 @@ it('reflects after the reply, records activity, and loads files into the next mo
     .mockResolvedValueOnce(reply('Understood.')).mockReturnValueOnce(reflected).mockResolvedValue(reply('Done.'));
   const runtime = new HyperBotsRuntime({ store, workspace, engine: { complete }, tools: new HyperBotsTools(hyperBotFileTools(workspace)), defaultModel: async () => 'model' });
   const roomId = 'dm-scout';
-  const text = 'I prefer concise weekly summaries.';
+  const text = 'Remember that I prefer concise weekly summaries.';
   await runtime.post({ roomId, text, clientMessageId: randomUUID() });
   await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(2));
   expect(runtime.snapshot(roomId).messages.at(-1)?.text).toBe('Understood.');
