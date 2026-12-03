@@ -13,7 +13,8 @@ const wordBlock = z.discriminatedUnion('type', [
 const cellValue = z.union([short, z.number(), z.boolean(), z.null()]);
 const cell = z.union([cellValue, z.strictObject({ value: cellValue, formula: z.boolean().optional(), numberFormat: z.string().max(60).optional() })]);
 const sheet = z.strictObject({
-  name: z.string().trim().min(1).max(31).regex(/^[^\\/*?:[\]]+$/),
+  // Escape `[` in the class: model endpoints reject nested-class syntax in tool schema patterns.
+  name: z.string().trim().min(1).max(31).regex(/^[^\\/*?:\[\]]+$/),
   rows: z.array(z.array(cell).max(48)).max(500),
   header: z.boolean().optional(),
   widths: z.array(z.number().min(4).max(100)).max(48).optional(),

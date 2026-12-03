@@ -369,6 +369,21 @@ it.each([
   expect(workspace.list('scout')).toEqual([{ name: input.name, size: expect.any(Number) }]);
 });
 
+it('sends file tool schema patterns without nested character-class syntax', () => {
+  const patterns: string[] = [];
+  const collect = (value: unknown) => {
+    if (!value || typeof value !== 'object') return;
+    for (const [key, entry] of Object.entries(value)) {
+      if (key === 'pattern' && typeof entry === 'string') patterns.push(entry);
+      else collect(entry);
+    }
+  };
+  for (const tool of hyperBotFileTools(new HyperBotWorkspace(fixtureRoot()))) collect(tool.parameters);
+  expect(patterns).toContain('^[^\\\\/*?:\\[\\]]+$');
+  // An unescaped `[` inside a class opens a nested class in Rust and Python 3.7+ style engines, which endpoints reject.
+  for (const pattern of patterns) expect(pattern).not.toMatch(/\[\^?(?:\\.|[^\]\\])*(?<!\\)\[/);
+});
+
 it('serializes the same image as Chat Completions image_url and Responses input_image', async () => {
   const image = 'data:image/png;base64,' + png.toString('base64');
   const requests: { url: string; body: Record<string, unknown> }[] = [];
