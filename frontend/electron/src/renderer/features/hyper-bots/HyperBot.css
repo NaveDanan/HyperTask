@@ -820,6 +820,16 @@
 [data-hyper-bot] .hb-file-label { display: grid; flex: 1 1 120px; min-width: 0; font-size: calc(.8125rem * var(--text-scale, 1)); }
 [data-hyper-bot] .hb-file-label bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 [data-hyper-bot] .hb-file-label span { color: var(--hb-text-secondary); font-size: calc(.6875rem * var(--text-scale, 1)); }
+[data-hyper-bot] .hb-secret-card { display: grid; gap: .625rem; padding: .625rem; max-inline-size: 100%; min-inline-size: 0; overflow-wrap: anywhere; }
+[data-hyper-bot] .hb-secret-card > button { justify-self: start; max-inline-size: 100%; }
+[data-hyper-bot] .hb-secret-title, [data-hyper-bot] .hb-secret-summary { display: flex; align-items: center; gap: .45rem; font-weight: 600; overflow-wrap: anywhere; }
+[data-hyper-bot] .hb-secret-title svg, [data-hyper-bot] .hb-secret-summary svg { flex: none; }
+[data-hyper-bot] .hb-secret-field { display: grid; gap: .25rem; min-inline-size: 0; }
+[data-hyper-bot] .hb-secret-input { display: flex; gap: .25rem; align-items: center; }
+[data-hyper-bot] .hb-secret-input input { min-inline-size: 0; }
+[data-hyper-bot] .hb-secret-privacy, [data-hyper-bot] .hb-vault-share { color: var(--hb-text-secondary); font-size: .75rem; }
+[data-hyper-bot] .hb-vault-share { display: inline-flex; align-items: center; gap: .25rem; white-space: nowrap; }
+[data-hyper-bot] .hb-vault-select { border: 1px solid var(--hb-border-primary); border-radius: .375rem; background: var(--hb-bg-pane); color: inherit; padding: .35rem; }
 [data-hyper-bot] .hb-file-preview {
   max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext;
   margin-block-start: 5px; padding: 6px; border-radius: 5px; background: var(--hb-bg-tertiary);

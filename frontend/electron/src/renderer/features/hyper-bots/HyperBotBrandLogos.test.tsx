@@ -7,7 +7,7 @@ import { HyperBotToolsForm } from './HyperBotTools';
 import { HYPER_BOTS_DEFAULT_SETTINGS as settings } from '@shared/HyperBots';
 
 it('maps every catalog tool by its group, including Outlook calendar and mail', () => {
-  const expected = { 'outlook-calendar': 'outlook', 'outlook-mail': 'outlook', jira: 'jira', 'hypertask-projects': 'hypertask', newsletter: 'newsletter', 'bot-files': 'files' };
+  const expected = { 'outlook-calendar': 'outlook', 'outlook-mail': 'outlook', jira: 'jira', 'hypertask-projects': 'hypertask', newsletter: 'newsletter', 'bot-files': 'files', vault: 'vault' };
   for (const [name, tool] of Object.entries(HYPER_BOTS_TOOLS)) expect(hyperBotToolProvider(name)).toBe(expected[tool.group]);
 });
 it('does not guess a logo for unknown or prototype tool names', () => {

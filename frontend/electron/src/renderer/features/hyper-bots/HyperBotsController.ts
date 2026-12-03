@@ -1,4 +1,5 @@
 import type { HyperBotUpload } from '@shared/HyperBotFiles';
+import { hyperBotSafeChatCredential } from '@shared/HyperBotSecrets';
 import type { IpcResult } from '@shared/api';
 import type { HyperBotsApi, HyperBotsDelivery, HyperBotsEvent, HyperBotsSettings, HyperBotsSnapshot } from '@shared/HyperBots';
 /** A rejected invoke (no handler, window closing) reads as a failure, so no busy flag or 'opening' phase sticks. */
@@ -267,6 +268,7 @@ export class HyperBotsController {
   async send(text: string, model: string | null = null, uploads?: HyperBotUpload[]): Promise<boolean> {
     const snapshot = this.state.snapshot;
     if (!snapshot || this.state.phase !== 'ready' || this.state.sending || (!text.trim() && !uploads?.length)) return false;
+    text = hyperBotSafeChatCredential(text);
     const entry = this.outbox.begin(snapshot.roomId, text, model || null, this.uuid, uploads);
     const generation = this.generation;
     this.set({ sending: true, error: undefined });

@@ -83,7 +83,7 @@ function world(opts: { hangJira?: boolean } = {}) {
 
 const who = (m: { author: { kind: string; botId?: string } }) => m.author.kind === 'user' ? 'owner' : m.author.botId;
 
-test('one turn approval covers an Outlook read and Jira hand-off, with no re-run after restart', async () => {
+test('an Outlook read and a handed-off Jira write each need approval, with no re-run after restart', async () => {
   const w = world();
   const hub = w.hub();
   const { runtime: rt } = await hub.current();
@@ -118,10 +118,14 @@ test('one turn approval covers an Outlook read and Jira hand-off, with no re-run
   expect(scoutReply.text).toContain('Design review');
   expect(scoutReply.model).toBe('model-A');
 
-  // Scribe sees a bot request and uses the same owner turn approval.
+  // Scribe sees the hand-off and needs a distinct decision for the write.
   expect(w.modelCalls.find((c) => c.bot === 'scribe')!.last.content).toContain('Request from @scout (a bot, not the owner):');
   const write = snap.approvals.find(a => a.tool === 'jira_create_issue')!;
-  expect(write).toMatchObject({ botId: 'scribe', access: 'write', destination: JIRA_DESTINATION, turnId: read.turnId, status: 'done', decidedBy: 'owner' });
+  expect(write).toMatchObject({ botId: 'scribe', access: 'write', destination: JIRA_DESTINATION, status: 'pending', decidedBy: null });
+  expect(write.turnId).toBeUndefined();
+  expect(w.jiraPosts).toHaveLength(0);
+  rt.decide(write.id, true);
+  await rt.idle();
   expect(w.jiraPosts).toHaveLength(1);
   expect(w.jiraPosts[0]).toMatchObject({ url: 'https://jira.example.test/rest/api/2/issue', authorization: 'Bearer pat-secret' });
   expect(w.jiraPosts[0]!.body.fields).toMatchObject({ project: { key: 'OPS' }, summary: 'Prepare design review notes', issuetype: { name: 'Task' } });

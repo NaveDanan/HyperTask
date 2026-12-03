@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { HyperBotSecretKind, HyperBotSecretSite } from './HyperBotSecrets';
 
 export const HYPER_BOT_FILE_BYTES = 16 * 1024 * 1024;
 export const HYPER_BOT_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -53,6 +54,10 @@ export const HyperBotVaultInput = z.strictObject({
   label: z.string().trim().min(1).max(100),
   username: z.string().trim().max(200),
   password: z.string().min(1).max(4096),
+  kind: HyperBotSecretKind.optional(), site: HyperBotSecretSite.optional(),
+  notes: z.string().max(1000).optional(), botsMayUse: z.boolean().optional(),
 });
 export type HyperBotVaultInput = z.infer<typeof HyperBotVaultInput>;
-export type HyperBotVaultEntry = Omit<HyperBotVaultInput, 'password'> & { id: string };
+export type HyperBotVaultEntry = Omit<HyperBotVaultInput, 'password' | 'kind' | 'botsMayUse'> & {
+  id: string; kind: 'login' | 'token'; botsMayUse: boolean; createdBy: string; createdAt: string;
+};

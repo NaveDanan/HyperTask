@@ -4,8 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { HyperBotFileTarget, HyperBotUploads, HyperBotVaultInput, hyperBotSupportsUpload } from '@shared/HyperBotFiles';
+import { HyperBotSecretAnswer } from '@shared/HyperBotSecrets';
 import { HyperBotNotesEdit, HyperBotNotesUndo } from '@shared/HyperBotNotes';
 import { hyperBotDiskRealPath, hyperBotDiskWrite } from './HyperBotDisk';
+import { hyperBotHoldWindowsDirectory } from './HyperBotWindowsFiles';
 import { hyperBotValidateDocument } from './HyperBotDocuments';
 import { HyperBotA2uiInteractionSchema } from '@shared/HyperBotA2ui';
 import { HyperBotAssetUpdate } from '@shared/HyperBotSkills';
@@ -72,7 +74,7 @@ export function hyperBotsFailure(error: unknown): SettingsError {
 
 const CONNECTIONS_TTL_MS = 15_000;
 const CHANNELS = [B.Open, B.Snapshot, B.Post, B.Act, B.Decide, B.SaveSettings, B.Permissions, B.Skills, B.SaveSkill,
-  B.Personalization, B.SavePersonalization, B.ListVault, B.AddVault, B.RemoveVault, B.CopyVault,
+  B.Personalization, B.SavePersonalization, B.ListVault, B.AddVault, B.RemoveVault, B.CopyVault, B.SetVaultBotAccess, B.AnswerSecretRequest, B.OpenSecretSite,
   B.ListFiles, B.OpenFolder, B.DeleteFile, B.SaveFile, B.OpenFile, B.Notes, B.SaveNotes, B.UndoNotes, B.Models, B.NewsletterConnection, B.SaveNewsletterConnection];
 
 /** When HyperBots could not start (e.g. its state file is unreadable), every call answers with why; the app keeps running. */
@@ -87,6 +89,7 @@ export function registerHyperBotsUnavailable(problem: string): () => void {
  */
 export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pick<HyperBotsHub, 'current' | 'onSwitch'>; connections: (user: HyperBotsUser) => Promise<HyperBotsConnections>; models: () => Promise<string[]>; newsletter: Pick<HyperNewsletterConnection, 'status' | 'save'>; onOutlookPresenceChange?: (listener: () => void) => () => void }): () => void {
   const registry = hyperTrustedWindowAdapter(window);
+  let copyPending = false;
   const trusted = (event: IpcMainInvokeEvent) => registry.isTrustedSender(event);
   const handle = <T extends z.ZodType | null, R>(channel: string, schema: T, run: (args: T extends z.ZodType ? z.output<T> : undefined, active: HyperBotsActive, event: IpcMainInvokeEvent) => Promise<R> | R) =>
     ipcMain.handle(channel, (event, args: unknown) => toIpcResult(async () => {
@@ -94,7 +97,7 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
       let value: unknown;
       if (schema) {
         const valid = schema.safeParse(args);
-        if (!valid.success) throw new SettingsError('format', valid.error.issues[0]?.message ?? 'Invalid HyperBots request.');
+        if (!valid.success) throw new SettingsError('format', channel === B.AnswerSecretRequest ? 'Invalid secret request answer.' : valid.error.issues[0]?.message ?? 'Invalid HyperBots request.');
         value = valid.data;
       }
       try {
@@ -173,7 +176,35 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
     vault.remove(id);
     return vault.list();
   });
-  handle(B.CopyVault, entry, ({ id }, { runtime }) => runtime.vault().copy(id));
+  handle(B.CopyVault, entry, async ({ id }, { runtime }, event) => {
+    const parent = BrowserWindow.fromWebContents(event.sender);
+    const frame = event.senderFrame;
+    const vault = runtime.vault();
+    const label = vault.list().find(row => row.id === id)?.label;
+    if (copyPending || !parent?.isFocused() || !label) throw new SettingsError('state', 'Open the vault in the active window to copy this entry.');
+    copyPending = true;
+    try {
+      const { response } = await dialog.showMessageBox(parent, { type: 'question', title: 'Copy vault credential',
+        message: 'Copy this credential to the system clipboard?', detail: label, buttons: ['Cancel', 'Copy'], cancelId: 0, defaultId: 0 });
+      if (response !== 1) return false;
+      if ((await deps.hub.current()).runtime !== runtime || frame?.detached || frame !== event.sender.mainFrame || !trusted(event)) {
+        throw new SettingsError('state', 'This vault session changed.');
+      }
+      await vault.copy(id);
+      return true;
+    } finally { copyPending = false; }
+  });
+  handle(B.SetVaultBotAccess, entry.extend({ botsMayUse: z.boolean() }), ({ id, botsMayUse }, { runtime }) => {
+    const vault = runtime.vault();
+    vault.setBotAccess(id, botsMayUse);
+    return vault.list();
+  });
+  handle(B.AnswerSecretRequest, HyperBotSecretAnswer, (input, { runtime }) => runtime.answerSecretRequest(input));
+  handle(B.OpenSecretSite, z.strictObject({ requestId: uuid }), ({ requestId }, { runtime }) => {
+    const site = runtime.secretSite(requestId);
+    if (!site) throw new SettingsError('state', 'This credential site is unavailable.');
+    return shell.openExternal(site);
+  });
   handle(B.ListFiles, HyperBotPersonalizationTarget, ({ botId }, { runtime }) => runtime.workspace(botId).list(botId));
   handle(B.DeleteFile, HyperBotFileTarget, (input, { runtime }) => {
     const workspace = runtime.workspace(input.botId, input.botInstance);
@@ -185,12 +216,18 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
     const error = await shell.openPath(target);
     if (error) throw new SettingsError('state', 'The operating system could not open this item.');
   };
-  handle(B.OpenFolder, HyperBotPersonalizationTarget, ({ botId }, { runtime }) => open(hyperBotDiskRealPath(runtime.workspace(botId).ensureFolder(botId))));
+  handle(B.OpenFolder, HyperBotPersonalizationTarget, async ({ botId }, { runtime }) => {
+    const folder = runtime.workspace(botId).ensureFolder(botId);
+    const release = hyperBotHoldWindowsDirectory(folder);
+    try { await open(hyperBotDiskRealPath(folder)); } finally { release(); }
+  });
   handle(B.OpenFile, HyperBotFileTarget, async (input, { runtime }) => {
     const workspace = runtime.workspace(input.botId, input.botInstance);
     const data = workspace.readFile(input);
     if (!hyperBotSupportsUpload(input.name)) {
-      shell.showItemInFolder(hyperBotDiskRealPath(workspace.filePath(input.botId, input.name)));
+      const file = workspace.filePath(input.botId, input.name);
+      const release = hyperBotHoldWindowsDirectory(path.dirname(file));
+      try { shell.showItemInFolder(hyperBotDiskRealPath(file)); } finally { release(); }
       return null;
     }
     if (hyperBotValidateDocument(input.name, data) === 'text') {

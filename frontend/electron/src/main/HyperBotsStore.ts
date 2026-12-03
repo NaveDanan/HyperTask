@@ -11,6 +11,7 @@ import { HyperBotA2uiInteractionSchema, HyperBotA2uiMessages } from '@shared/Hyp
 import { HYPER_DISTRIBUTE_FROM_GENERAL, HYPER_DISTRIBUTE_FROM_GENERAL_V1, HYPER_NEW_SHARED_PROJECT, HYPER_BOT_ASSET_LIMIT, HyperBotAsset, HyperBotAssetKind } from '@shared/HyperBotSkills';
 import { HyperBotPersonalizationState, HyperBotPersonalizationTarget } from '@shared/HyperBotPersonalization';
 import { HyperBotArtifact, HyperBotAttachment } from '@shared/HyperBotFiles';
+import { HyperBotSecretRequest, type HyperBotSecretStatus } from '@shared/HyperBotSecrets';
 import { HyperBotMemoryActivity } from '@shared/HyperBotNotes';
 import { hyperBotEmptyProfile } from './HyperBotPersonalization';
 
@@ -66,6 +67,7 @@ const MessageRow = z.object({
   interaction: HyperBotA2uiInteractionSchema.optional().catch(undefined),
   attachments: z.array(HyperBotAttachment).max(128).optional().catch(undefined),
   artifacts: z.array(HyperBotArtifact).max(12).optional().catch(undefined),
+  secretRequest: HyperBotSecretRequest.optional().catch(undefined),
   uploadKey: z.string().optional(),
 });
 const RunRow = z.object({
@@ -374,6 +376,7 @@ export class HyperBotsStore {
         model: input.model ?? null, runId: input.runId ?? null, hop: input.hop, createdAt: now(), seq: ++st.seq, plan: plan ? copy(plan) : null,
         ...(input.uploadKey && { uploadKey: input.uploadKey }), ...(input.attachments?.length && { attachments: copy(input.attachments) }),
         ...(input.artifacts?.length && { artifacts: copy(input.artifacts) }),
+        ...(input.secretRequest && { secretRequest: copy(input.secretRequest) }),
         ...(input.a2ui && { a2ui: copy(input.a2ui) }), ...(input.interaction && { interaction: copy(input.interaction) }),
       };
       st.messages.push(m);
@@ -382,6 +385,22 @@ export class HyperBotsStore {
       const added = (plan ?? []).map((p) => this.newRun(st, message, p, seed));
       this.prune(st, m.roomId);
       return { message, sameText: true, live: true, plan: copy(m.plan), created: true, runs: added.map(copy), added: added.map(copy) };
+    });
+  }
+
+  setSecretRequestStatus(id: string, status: HyperBotSecretStatus) {
+    if (!this.state.messages.some(message => message.id === id && message.secretRequest?.status === 'pending')) return;
+    return this.mutate(st => {
+      const message = st.messages.find(row => row.id === id)!;
+      message.secretRequest!.status = status;
+      return strip(message);
+    });
+  }
+
+  recoverSecretRequests() {
+    if (!this.state.messages.some(message => message.secretRequest?.status === 'pending')) return;
+    this.mutate(st => {
+      for (const message of st.messages) if (message.secretRequest?.status === 'pending') message.secretRequest.status = 'cancelled';
     });
   }
 
@@ -482,7 +501,7 @@ export class HyperBotsStore {
     const replies = new Set(messages.map(message => message.runId));
     const runs = this.state.runs.filter(run => run.roomId === roomId &&
       (!finished(run.status) || visible.has(run.triggerMessageId) || replies.has(run.id)))
-      .map(({ transcript: _transcript, authoring: _authoring, assetSaved: _assetSaved, ...run }) => run);
+      .map(({ transcript: _transcript, authoring: _authoring, assetSaved: _assetSaved, botInstance: _b, notesRevision: _n, ...run }) => run);
     const runIds = new Set(runs.map(run => run.id));
     const approvals = this.state.approvals.filter(row => row.roomId === roomId && (row.status === 'pending' || runIds.has(row.runId)))
       .map(({ fingerprint: _fingerprint, customToolId: _customToolId, ...approval }) => copy({ ...approval, result: null,
@@ -498,7 +517,7 @@ export class HyperBotsStore {
     let remaining = maxCharacters;
     for (let index = before - 1; index >= 0; index--) {
       const message = messages[index]!;
-      if (message.roomId !== trigger.roomId) continue;
+      if (message.roomId !== trigger.roomId || message.secretRequest) continue;
       const author = message.author.kind === 'user' ? (message.interaction ? 'Owner interaction' : 'Owner') : `Bot @${message.author.botId}`;
       const names = [...new Set([...(message.attachments ?? []), ...(message.artifacts ?? [])].map(file => file.name))].slice(0, 8);
       const line = `[${author}]: ${message.text}${names.length ? '\nAttached files (names only): ' + JSON.stringify(names) : ''}`;

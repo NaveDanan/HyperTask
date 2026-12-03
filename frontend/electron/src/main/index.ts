@@ -28,7 +28,9 @@ import { registerHyperNodIpc } from './HyperNodIpc';
 import { createHyperNodSession, hyperNodNativeCoreRequest } from './HyperNodSession';
 import { HyperNodTunnel } from './HyperNodTunnel';
 import { HyperBotWorkspace } from './HyperBotWorkspace';
-import { HyperBotVault } from './HyperBotVault';
+import { HyperBotVault, hyperBotClipboardOwned } from './HyperBotVault';
+import { hyperBotVaultTools } from './HyperBotVaultTools';
+import { hyperBotWindowsClipboardSequence } from './HyperBotWindowsFiles';
 import { hyperBotFileTools } from './HyperBotFileTools';
 import { HyperBotsStore } from './HyperBotsStore';
 import { HYPER_BOTS_KEY_UNREADABLE, HyperBotsOpenAIEngine, hyperBotsReadEndpoint } from './HyperBotsEngine';
@@ -336,9 +338,11 @@ function createHyperBots(newsletter: HyperNewsletterConnection) {
       const store = new HyperBotsStore(stateFile); store.seedHyperDistributionSkill();
       const directory = path.dirname(stateFile);
       const workspace = new HyperBotWorkspace(directory);
-      return new HyperBotsRuntime({ store, engine, defaultModel, workspace, vault: new HyperBotVault(directory, safeStorage, clipboard),
+      const vault = new HyperBotVault(directory, safeStorage, clipboard, hyperBotWindowsClipboardSequence);
+      return new HyperBotsRuntime({ store, engine, defaultModel, workspace, vault,
         tools: new HyperBotsTools([
           ...hyperBotFileTools(workspace),
+          ...hyperBotVaultTools(vault, netFetch),
           ...hyperBotsOutlookTools(hyperOutlook),
           ...hyperBotsJiraTools({ access: () => jira(user), fetch: netFetch }),
           ...hyperBotsNewsletterTools({ access: () => newsletter.access(user.key), fetch: netFetch }),
@@ -567,7 +571,8 @@ function registerIpc() {
     },
   );
   ipcMain.on(C.ClipboardWriteText, (_, text: string) => clipboard.writeText(text));
-  ipcMain.handle(C.ClipboardReadText, () => clipboard.readText());
+  ipcMain.handle(C.ClipboardReadText, () => hyperBotClipboardOwned(clipboard) ? '' : clipboard.readText());
+  ipcMain.on(C.ClipboardVaultOwned, event => { event.returnValue = hyperBotClipboardOwned(clipboard); });
 
   ipcMain.handle(C.PrefsGetAll, () => prefs.getAll());
   ipcMain.handle(C.PrefsSet, async (_, key: string, value: unknown) => { await prefs.set(key, value); taskHub.preferenceChanged(key); });
@@ -646,10 +651,10 @@ if (!app.requestSingleInstanceLock()) {
       callback({ cancel: isVendorUrl(details.url) });
     });
     session.defaultSession.setPermissionCheckHandler?.((webContents, permission) => {
-      return TRUSTED_WEB_PERMISSIONS.has(permission) && trustedWindows.hasWebContents(webContents);
+      return TRUSTED_WEB_PERMISSIONS.has(permission) && trustedWindows.hasWebContents(webContents) && (permission !== 'clipboard-read' || !hyperBotClipboardOwned(clipboard));
     });
     session.defaultSession.setPermissionRequestHandler?.((webContents, permission, callback) => {
-      callback(TRUSTED_WEB_PERMISSIONS.has(permission) && trustedWindows.hasWebContents(webContents));
+      callback(TRUSTED_WEB_PERMISSIONS.has(permission) && trustedWindows.hasWebContents(webContents) && (permission !== 'clipboard-read' || !hyperBotClipboardOwned(clipboard)));
     });
     await desktopSettings.init();
     const updateCacheDir = path.join(app.getPath('userData'), 'updates');

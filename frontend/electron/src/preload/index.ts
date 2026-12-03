@@ -1,3 +1,4 @@
+/// <reference lib="dom" />
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import { IpcChannel as C, type HypertaskApi } from '@shared/api';
 import { HyperCloudChannel as Cloud } from '@shared/HyperCloud';
@@ -154,6 +155,9 @@ const api: HypertaskApi = {
     addVault: input => ipcRenderer.invoke(B.AddVault, input),
     removeVault: input => ipcRenderer.invoke(B.RemoveVault, input),
     copyVault: input => ipcRenderer.invoke(B.CopyVault, input),
+    setVaultBotAccess: input => ipcRenderer.invoke(B.SetVaultBotAccess, input),
+    answerSecretRequest: input => ipcRenderer.invoke(B.AnswerSecretRequest, input),
+    openSecretSite: input => ipcRenderer.invoke(B.OpenSecretSite, input),
     listFiles: input => ipcRenderer.invoke(B.ListFiles, input),
     openFolder: input => ipcRenderer.invoke(B.OpenFolder, input),
     deleteFile: input => ipcRenderer.invoke(B.DeleteFile, input),
@@ -331,4 +335,13 @@ const api: HypertaskApi = {
   },
 };
 
-if (process.isMainFrame) contextBridge.exposeInMainWorld('hypertask', api);
+if (process.isMainFrame) {
+  // Runs in the isolated preload world, before the page can read a native paste event.
+  window.addEventListener('paste', event => {
+    if (!event.isTrusted) return;
+    let owned = true;
+    try { owned = ipcRenderer.sendSync(C.ClipboardVaultOwned) !== false; } catch { /* fail closed */ }
+    if (owned) { event.preventDefault(); event.stopImmediatePropagation(); }
+  }, true);
+  contextBridge.exposeInMainWorld('hypertask', api);
+}

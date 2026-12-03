@@ -5,13 +5,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   HYPER_CLOUD_RUN_APPROVAL, HYPER_BOTS_DEFAULT_SETTINGS, HYPER_BOTS_TOOLS, HYPER_BOTS_PERMISSION_LEVELS, HYPER_BOTS_READ_POLICIES, HYPER_BOT_AVATAR_SHAPES, HYPER_BOT_AVATAR_COLORS, hyperBotsMailDelivery, hyperBotsWithDirectRooms, hyperBotsWithProjectTools, hyperBotsWithOutlookRemoval, hyperBotsToolPolicy,
-  HYPER_BOT_FILE_TOOLS, hyperBotIsFileTool,
+  HYPER_BOT_FILE_TOOLS, HYPER_BOT_VAULT_TOOLS, hyperBotIsFileTool, hyperBotIsVaultTool,
   type HyperBotConfig, type HyperBotsAccess, type HyperBotsApproval, type HyperBotsCardRow, type HyperBotsDelivery, type HyperBotsEvent, type HyperBotsMessage, type HyperBotsPostInput,
   type HyperBotsPosted, type HyperBotsRoom, type HyperBotsRunSummary, type HyperBotsSettings, type HyperBotsSnapshot, type HyperBotsToolName,
 } from '@shared/HyperBots';
 import { extractBotMentions, hyperBotDisplayHandle, type HyperBotLike } from '@shared/HyperBotResolver';
 import { HYPER_BOT_PROMPT_LIMIT, hyperBotMapPromptProse, hyperBotPromptRoutingText } from '@shared/HyperBotPromptContext';
 import { HyperBotArtifact, HyperBotAttachment } from '@shared/HyperBotFiles';
+import { hyperBotSafeChatCredential, hyperBotSecretRequestArgs, type HyperBotSecretAnswer, type HyperBotSecretStatus } from '@shared/HyperBotSecrets';
 import { HyperBotNotesContent } from '@shared/HyperBotNotes';
 import type { HyperBotVault } from './HyperBotVault';
 import type { HyperBotWorkspace } from './HyperBotWorkspace';
@@ -257,6 +258,7 @@ export class HyperBotsRuntime {
   private readonly maxSteps: number;
   private readonly maxHops: number;
   private readonly active = new Map<string, Promise<void>>();
+  private readonly secretRequests = new Map<string, { runId: string; botId: string; instance: string; timer: NodeJS.Timeout }>();
   private readonly rerun = new Set<string>();
   private learningTail: Promise<void> = Promise.resolve();
   private reflectionTail: Promise<void> = Promise.resolve();
@@ -298,8 +300,10 @@ export class HyperBotsRuntime {
   }
 
   private withFileTools(settings: HyperBotsSettings): HyperBotsSettings {
-    if (!this.deps.workspace || settings.fileToolsVersion) return settings;
-    return { ...settings, fileToolsVersion: 1, bots: settings.bots.map(bot => ({ ...bot, tools: [...new Set([...bot.tools, ...HYPER_BOT_FILE_TOOLS])] })) };
+    const files = this.deps.workspace && !settings.fileToolsVersion;
+    if (!files && !this.deps.vault) return settings;
+    return { ...settings, ...(files && { fileToolsVersion: 1 as const }), bots: settings.bots.map(bot => ({ ...bot,
+      tools: [...new Set([...bot.tools, ...(files ? HYPER_BOT_FILE_TOOLS : []), ...(this.deps.vault ? HYPER_BOT_VAULT_TOOLS : [])])] })) };
   }
 
   /** Stored settings are validated again: a hand-edited or older file falls back to the defaults instead of breaking runs. */
@@ -326,6 +330,7 @@ export class HyperBotsRuntime {
       for (const bot of next.bots) if (!prior.bots.some(row => row.id === bot.id)) this.deps.workspace.archiveFolder(bot.id);
     }
     this.store.saveSettings(next);
+    for (const [id, pending] of this.secretRequests) if (this.store.currentBotInstance(pending.botId) !== pending.instance) this.closeSecretRequest(id, 'cancelled');
     this.emit({ type: 'settings' });
     this.reconcile(next);
     this.initializeFolders(next.bots);
@@ -339,6 +344,73 @@ export class HyperBotsRuntime {
   vault(): HyperBotVault {
     if (this.stopped || !this.deps.vault) throw new HyperBotsRuntimeError('not_found', 'The password vault is unavailable.');
     return this.deps.vault;
+  }
+
+  private closeSecretRequest(id: string, status: HyperBotSecretStatus) {
+    const message = this.store.setSecretRequestStatus(id, status);
+    const pending = this.secretRequests.get(id);
+    if (pending) clearTimeout(pending.timer);
+    this.secretRequests.delete(id);
+    if (message) this.emit({ type: 'message', roomId: message.roomId, messageId: id });
+    if (pending && status !== 'cancelled') this.schedule(pending.runId);
+  }
+
+  private pendingSecret(id: string) {
+    const pending = this.secretRequests.get(id);
+    const message = this.store.getMessage(id);
+    const run = pending && this.store.getRun(pending.runId);
+    if (this.stopped || !pending || !run || finished(run.status) || !this.currentRun(run) || run.botInstance !== pending.instance ||
+        message?.runId !== run.id || message.secretRequest?.status !== 'pending') return;
+    if (Date.parse(message.secretRequest.expiresAt) <= this.now().getTime()) { this.closeSecretRequest(id, 'timed_out'); return; }
+    return { run, request: message.secretRequest };
+  }
+
+  secretSite(id: string) { return this.pendingSecret(id)?.request.site; }
+
+  answerSecretRequest(input: HyperBotSecretAnswer) {
+    const pending = this.pendingSecret(input.requestId);
+    if (!pending || pending.run.id !== input.runId || pending.run.botId !== input.botId) {
+      throw new HyperBotsRuntimeError('not_pending', 'This secret request has ended.');
+    }
+    const { request } = pending;
+    const names = Object.keys(input.values);
+    if (input.decision === 'decline' ? names.length !== 0 : names.length !== request.fields.length ||
+        request.fields.some(field => !Object.hasOwn(input.values, field.name) || !input.values[field.name]?.trim())) {
+      throw new HyperBotsRuntimeError('invalid', 'Complete the fields shown in this request.');
+    }
+    if (input.decision === 'save') {
+      const primary = request.kind === 'login' ? 'password' : 'token';
+      const username = request.kind === 'login' ? input.values.username ?? '' : '';
+      if (username.length > 200 || username.includes(':')) throw new HyperBotsRuntimeError('invalid', 'Enter a valid username up to 200 characters.');
+      const extras = Object.fromEntries(names.filter(name => name !== primary && name !== 'username').map(name => [name, input.values[name]!]));
+      this.vault().add({ label: request.label, kind: request.kind, site: request.site, username, password: input.values[primary]!, botsMayUse: true },
+        input.botId, input.requestId, extras);
+    }
+    this.closeSecretRequest(input.requestId, input.decision === 'save' ? 'saved' : 'declined');
+  }
+
+  private requestSecret(run: HyperBotsRun, toolCallId: string, raw: string): string | null {
+    let args: ReturnType<typeof hyperBotSecretRequestArgs>;
+    try { args = hyperBotSecretRequestArgs(JSON.parse(raw)); }
+    catch { return errJson('Use a valid label, reason, origin and credential field configuration.'); }
+    const { timeoutSeconds, ...request } = args;
+    const clientMessageId = `secret:${run.id}:${toolCallId}`;
+    const prior = this.store.recall(run.roomId, clientMessageId, '');
+    if (prior?.message.secretRequest) {
+      const status = prior.message.secretRequest.status;
+      if (status === 'pending') return null;
+      const metadata = prior.message.secretRequest;
+      return JSON.stringify(status === 'saved' ? { status, entryId: prior.message.id, label: metadata.label, kind: metadata.kind, site: metadata.site } : { status });
+    }
+    if (this.secretRequests.size >= 16 || !run.botInstance) return errJson('Close an open credential request before asking again.');
+    const { message, created } = this.store.addMessage({ roomId: run.roomId, clientMessageId, text: '', model: null, runId: run.id, hop: 0,
+      author: { kind: 'bot', botId: run.botId }, secretRequest: { ...request, status: 'pending', expiresAt: new Date(this.now().getTime() + timeoutSeconds * 1000).toISOString() } });
+    if (!created) return errJson('This credential request has ended.');
+    const timer = setTimeout(() => this.closeSecretRequest(message.id, 'timed_out'), timeoutSeconds * 1000);
+    timer.unref();
+    this.secretRequests.set(message.id, { runId: run.id, botId: run.botId, instance: run.botInstance, timer });
+    this.emit({ type: 'message', roomId: run.roomId, messageId: message.id });
+    return null;
   }
 
   workspace(botId: string, instance?: string): HyperBotWorkspace {
@@ -538,9 +610,9 @@ export class HyperBotsRuntime {
       if (!this.hasApprovalTool(s, a)) {
         next = this.store.transitionApproval(a.id, [a.status], 'skipped', { result: HYPER_BOTS_NO_TOOL });
         if (next) resume.add(next.runId);
-      } else if (a.status === 'approved' && a.decidedBy === 'policy' && !this.allowed(s, a.botId, a.tool)) {
+      } else if (a.status === 'approved' && a.decidedBy === 'policy' && a.tool !== 'bot_apply_patch' && !this.allowed(s, a.botId, a.tool)) {
         next = this.reopenApproval(a);
-      } else if (a.status === 'pending' && a.turnId && this.allowed(s, a.botId, a.tool)) {
+      } else if (a.status === 'pending' && (a.turnId || a.tool === 'bot_apply_patch') && this.allowed(s, a.botId, a.tool)) {
         next = this.store.transitionApproval(a.id, ['pending'], 'approved', { decidedBy: 'policy', delivery: hyperBotsMailDelivery(a.tool, a.args, 'send') });
         if (next) resume.add(next.runId);
       }
@@ -595,6 +667,7 @@ export class HyperBotsRuntime {
     if (!room) throw new HyperBotsRuntimeError('not_found', `Unknown room: ${input?.roomId}`);
     if (typeof input.clientMessageId !== 'string' || !UUID.test(input.clientMessageId)) throw new HyperBotsRuntimeError('invalid', 'clientMessageId must be a UUID.');
     if (typeof input.text !== 'string' || (!input.text.trim() && !input.uploads?.length) || input.text.length > MAX_TEXT) throw new HyperBotsRuntimeError('invalid', `Messages must be 1..${MAX_TEXT} characters.`);
+    if (this.deps.vault) input = { ...input, text: hyperBotSafeChatCredential(input.text) };
     if (input.model !== undefined && input.model !== null && typeof input.model !== 'string') throw new HyperBotsRuntimeError('invalid', 'model must be a string.');
     const model = input.model?.trim() || null;
     if (model !== null && model.length > 200) throw new HyperBotsRuntimeError('invalid', 'Model ids are limited to 200 characters.');
@@ -851,7 +924,7 @@ export class HyperBotsRuntime {
   }
 
   private cloudHasTool(run: HyperBotsRun, tool: string) {
-    if (isCloudRoom(run.roomId) && hyperBotIsFileTool(tool)) return false;
+    if (isCloudRoom(run.roomId) && (hyperBotIsFileTool(tool) || hyperBotIsVaultTool(tool))) return false;
     const capabilities = this.cloudExecutions.get(run.id)?.capabilities;
     return !capabilities || capabilities.includes(tool);
   }
@@ -861,6 +934,7 @@ export class HyperBotsRuntime {
     if (this.abort.signal.aborted) this.abort = new AbortController();
     this.initializeFolders(this.settings().bots);
     this.store.recover();
+    this.store.recoverSecretRequests();
     for (const r of this.store.listRuns({ status: ['queued', 'running', 'waiting_approval'] })) {
       if (isCloudRoom(r.roomId) || this.stopIfPersonalizationChanged(r)) continue;
       if (r.status === 'waiting_approval' && this.store.listApprovals({ runId: r.id, status: ['pending'] }).length) continue;
@@ -868,7 +942,12 @@ export class HyperBotsRuntime {
     }
   }
 
-  async stop(): Promise<void> { this.stopped = true; this.abort.abort(); await Promise.all([this.idle(), this.deps.vault?.stop()]); }
+  async stop(): Promise<void> {
+    this.stopped = true;
+    this.abort.abort();
+    for (const id of this.secretRequests.keys()) this.closeSecretRequest(id, 'cancelled');
+    await Promise.all([this.idle(), this.deps.vault?.stop()]);
+  }
 
   async idle(): Promise<void> {
     while (this.active.size || this.learningCount || this.reflectionCount) await Promise.allSettled([...this.active.values(), this.learningTail, this.reflectionTail]);
@@ -951,6 +1030,7 @@ export class HyperBotsRuntime {
 
   private setRun(run: HyperBotsRun, patch: Parameters<HyperBotsStore['updateRun']>[1]): HyperBotsRun {
     const next = this.store.updateRun(run.id, patch);
+    if (finished(next.status)) for (const [id, pending] of this.secretRequests) if (pending.runId === run.id) this.closeSecretRequest(id, 'cancelled');
     if (patch.status && patch.status !== run.status) this.emit({ type: 'run', roomId: next.roomId, runId: next.id, status: next.status });
     return next;
   }
@@ -1033,6 +1113,7 @@ export class HyperBotsRuntime {
           if (index === 0 && entry.role === 'system') return { ...entry, content: [
             entry.content, authoring || cloudRun ? '' : hyperBotA2uiPrompt, extra, (personalization || notes) && HYPER_BOT_PERSONALIZATION_TRUST, notes,
             !cloudRun && this.deps.workspace && 'MEMORY.md and SOUL.md persist in your bot folder and are loaded across chats. The app updates them automatically after eligible chats when learning is enabled or the owner asks you to remember something. The owner can inspect, edit and undo updates in Memory & Soul.',
+            !cloudRun && this.deps.vault && 'Use vault_request_secret to request credentials in a secure card. If the owner typed a credential in chat, never repeat it, store it, or put it in a tool argument. Offer the secure card and use vault_http_request with a saved entry after the owner approves the call.',
             !cloudRun && !authoring && !interactive && this.deps.workspace &&
               'To share an existing file from your bot folder, include :artifact{path="exact file name" label="optional label"} in your reply. For spreadsheets you may add sheet and range. Files made by bot_create_file are attached automatically. Never use this syntax for a file outside your own files folder.',
           ].filter(Boolean).join('\n\n') };
@@ -1068,7 +1149,7 @@ export class HyperBotsRuntime {
 
   private visibleAssets(bot: HyperBotConfig, interactive: boolean) {
     return this.store.assets().filter(asset => hyperBotUsesAsset(asset, bot.id) && (asset.kind === 'skill' ||
-      (bot.tools.includes(asset.connectorTool) && !!this.deps.tools.get(asset.connectorTool) &&
+      (!hyperBotIsVaultTool(asset.connectorTool) && bot.tools.includes(asset.connectorTool) && !!this.deps.tools.get(asset.connectorTool) &&
         (!interactive || HYPER_BOTS_TOOLS[asset.connectorTool].access === 'read'))));
   }
 
@@ -1147,6 +1228,12 @@ export class HyperBotsRuntime {
         continue;
       }
       if (name === HYPER_BOTS_HAND_OFF) { plan.push({ id: call.id, handOff: raw }); continue; }
+      if (name === 'vault_request_secret' && bot && this.deps.vault && !cloudRun && !interactive) {
+        const result = this.requestSecret(run, call.id, raw);
+        if (result === null) return null;
+        plan.push({ id: call.id, content: result });
+        continue;
+      }
       // Calls already proposed keep their approval whatever the settings now say; execution re-checks authorization.
       const prior = this.store.findApproval(run.id, call.id);
       if (prior) {
@@ -1195,7 +1282,7 @@ export class HyperBotsRuntime {
       const projectShare = connector === PROJECT_SHARE;
       const allowed = this.allowed(settings, run.botId, tool.name) || !!bound?.newFilesOnly;
       const localFile = hyperBotIsFileTool(connector);
-      const standalone = localFile || tool.access === 'write' || (!allowed && requiresExplicitAllow(tool.name));
+      const standalone = localFile || hyperBotIsVaultTool(tool.name) || tool.access === 'write' || (!allowed && requiresExplicitAllow(tool.name));
       const turnApproval = standalone ? undefined : turn;
       const auto = !shared && !projectShare && allowed && !turnApproval;
       const { approval, created } = this.store.createApproval({
@@ -1238,6 +1325,11 @@ export class HyperBotsRuntime {
 
   /** The ONLY path to tool.run(): bind again, re-check authorization in the same tick, then win approved -> executing. */
   private async runApproved(a: HyperBotsApprovalRecord): Promise<string | null> {
+    if (a.tool === 'vault_http_request' && (a.turnId || a.decidedBy !== 'owner' || !a.fingerprint)) {
+      const denied = this.store.transitionApproval(a.id, ['approved'], 'skipped', { result: errJson('This credential request needs its own owner approval.') });
+      if (denied) this.emitApproval(denied);
+      return this.resolve(a.id);
+    }
     if (a.tool === PROJECT_SHARE && (a.turnId || a.decidedBy !== 'owner' || a.delivery !== 'send' || !a.fingerprint)) {
       const skipped = this.store.transitionApproval(a.id, ['approved'], 'skipped', { error: PROJECT_SHARE_APPROVAL, result: errJson(PROJECT_SHARE_APPROVAL) });
       if (skipped) this.emitApproval(skipped);

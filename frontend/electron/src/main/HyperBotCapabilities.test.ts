@@ -17,6 +17,7 @@ import { HyperBotNotes } from './HyperBotNotes';
 import { hyperBotApplyReflection, hyperBotEmptyProfile } from './HyperBotPersonalization';
 import { HyperBotVault } from './HyperBotVault';
 import { HyperBotWorkspace } from './HyperBotWorkspace';
+import { hyperBotHoldWindowsDirectory } from './HyperBotWindowsFiles';
 import { HyperBotsTools } from './HyperBotsConnectors';
 import { HyperBotsOpenAIEngine, type HyperBotsEngine } from './HyperBotsEngine';
 import { HyperBotsRuntime } from './HyperBotsRuntime';
@@ -82,7 +83,7 @@ it('encrypts the per-account vault, returns metadata only, and keeps newer clipb
   expect(fs.readFileSync(path.join(root, 'vault.enc')).includes(Buffer.from(secret))).toBe(false);
   const reloaded = new HyperBotVault(root, cipher, clipboard);
   const rows = reloaded.list();
-  expect(rows).toEqual([{ id: expect.any(String), label: 'Work account', username: 'owner' }]);
+  expect(rows).toEqual([{ id: expect.any(String), label: 'Work account', username: 'owner', kind: 'login', botsMayUse: false, createdBy: 'user', createdAt: expect.any(String) }]);
   await reloaded.copy(rows[0]!.id);
   expect(text).toBe(secret);
   await vi.advanceTimersByTimeAsync(30_000);
@@ -151,6 +152,17 @@ it('enforces total bot folder bytes and rolls back a partially completed multi-b
   expect(workspace.list('scribe')).toHaveLength(1);
 });
 
+it.skipIf(process.platform !== 'win32')('holds bot folder ancestors against replacement while a Windows operation runs', () => {
+  const root = fixtureRoot();
+  const parent = fs.mkdirSync(path.join(root, 'parent')) ?? path.join(root, 'parent');
+  const child = path.join(parent, 'child');
+  fs.mkdirSync(child);
+  const release = hyperBotHoldWindowsDirectory(child);
+  try { expect(() => fs.renameSync(parent, parent + '-replaced')).toThrow(); }
+  finally { release(); }
+  fs.renameSync(parent, parent + '-replaced');
+});
+
 const patch = (...lines: string[]) => ['*** Begin Patch', ...lines, '*** End Patch'].join('\n');
 
 it('adds, edits, moves and deletes text files with lenient anchors, original context and end-of-file matching', () => {
@@ -185,6 +197,13 @@ it('preflights every patch and rolls back earlier writes on a destination collis
   }
   expect(workspace.readFile(original).toString()).toBe('original');
   expect(fs.readFileSync(outside, 'utf8')).toBe('outside');
+});
+
+it('trims distinct old and new trailing blank rows when patch context has no blank line', () => {
+  const workspace = new HyperBotWorkspace(fixtureRoot());
+  workspace.create('scout', 'draft.md', Buffer.from('before\n'), 'text');
+  workspace.applyPatch('scout', patch('*** Update File: draft.md', '@@', '-before', '-', '+after', '+', '*** End of File'));
+  expect(workspace.readFile({ botId: 'scout', name: 'draft.md' }).toString()).toBe('after\n');
 });
 
 it('parses quoted and unquoted artifact directives and keeps Markdown examples and unsafe paths literal', () => {
