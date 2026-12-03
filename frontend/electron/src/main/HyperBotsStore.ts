@@ -10,7 +10,7 @@ import { hyperBotsMailDelivery } from '@shared/HyperBots';
 import { HyperBotA2uiInteractionSchema, HyperBotA2uiMessages } from '@shared/HyperBotA2ui';
 import { HYPER_DISTRIBUTE_FROM_GENERAL, HYPER_DISTRIBUTE_FROM_GENERAL_V1, HYPER_NEW_SHARED_PROJECT, HYPER_BOT_ASSET_LIMIT, HyperBotAsset, HyperBotAssetKind } from '@shared/HyperBotSkills';
 import { HyperBotPersonalizationState, HyperBotPersonalizationTarget } from '@shared/HyperBotPersonalization';
-import { HyperBotAttachment } from '@shared/HyperBotFiles';
+import { HyperBotArtifact, HyperBotAttachment } from '@shared/HyperBotFiles';
 import { HyperBotMemoryActivity } from '@shared/HyperBotNotes';
 import { hyperBotEmptyProfile } from './HyperBotPersonalization';
 
@@ -65,6 +65,7 @@ const MessageRow = z.object({
   a2ui: HyperBotA2uiMessages.optional().catch(undefined),
   interaction: HyperBotA2uiInteractionSchema.optional().catch(undefined),
   attachments: z.array(HyperBotAttachment).max(128).optional().catch(undefined),
+  artifacts: z.array(HyperBotArtifact).max(12).optional().catch(undefined),
   uploadKey: z.string().optional(),
 });
 const RunRow = z.object({
@@ -354,6 +355,7 @@ export class HyperBotsStore {
         id: randomUUID(), roomId: input.roomId, clientMessageId: input.clientMessageId, author: copy(input.author), text: input.text,
         model: input.model ?? null, runId: input.runId ?? null, hop: input.hop, createdAt: now(), seq: ++st.seq, plan: plan ? copy(plan) : null,
         ...(input.uploadKey && { uploadKey: input.uploadKey }), ...(input.attachments?.length && { attachments: copy(input.attachments) }),
+        ...(input.artifacts?.length && { artifacts: copy(input.artifacts) }),
         ...(input.a2ui && { a2ui: copy(input.a2ui) }), ...(input.interaction && { interaction: copy(input.interaction) }),
       };
       st.messages.push(m);
@@ -479,7 +481,7 @@ export class HyperBotsStore {
       const message = messages[index]!;
       if (message.roomId !== trigger.roomId) continue;
       const author = message.author.kind === 'user' ? (message.interaction ? 'Owner interaction' : 'Owner') : `Bot @${message.author.botId}`;
-      const names = message.attachments?.length ? [...new Set(message.attachments.map(file => file.name))].slice(0, 8) : [];
+      const names = [...new Set([...(message.attachments ?? []), ...(message.artifacts ?? [])].map(file => file.name))].slice(0, 8);
       const line = `[${author}]: ${message.text}${names.length ? '\nAttached files (names only): ' + JSON.stringify(names) : ''}`;
       if (line.length + 1 > remaining) break;
       history.push(line);

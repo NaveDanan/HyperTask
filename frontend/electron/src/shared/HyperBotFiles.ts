@@ -20,6 +20,9 @@ export const HyperBotFileName = z.string().min(1).max(160).refine(name =>
   !/[\x00-\x1f\x7f<>:"/\\|?*\u202a-\u202e\u2066-\u2069]/u.test(name) &&
   !/^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9¹²³])(?:\s*\.|$)/iu.test(name),
 'Use a safe file name without folders or reserved characters.');
+export function hyperBotWorkspaceFileName(path: string) {
+  return HyperBotFileName.safeParse(path.replace(/^\.\//, '').replace(/^files\//, '')).data;
+}
 export const HyperBotFileBotId = z.string().regex(/^[a-z0-9-]{1,32}$/);
 export const HyperBotFileDigest = z.string().regex(/^[a-f0-9]{64}$/);
 export const HyperBotFileType = z.enum(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'pdf', 'docx', 'xlsx', 'pptx', 'text']);
@@ -33,6 +36,10 @@ export const HyperBotAttachment = HyperBotFileInfo.extend({
   botId: HyperBotFileBotId, type: HyperBotFileType, digest: HyperBotFileDigest,
 });
 export type HyperBotAttachment = z.infer<typeof HyperBotAttachment>;
+export const HyperBotArtifact = HyperBotAttachment.omit({ type: true }).extend({
+  label: z.string().min(1).max(160).optional(), sheet: z.string().min(1).max(31).optional(), range: z.string().min(1).max(32).optional(),
+});
+export type HyperBotArtifact = z.infer<typeof HyperBotArtifact>;
 export const HyperBotFileTarget = z.strictObject({ botId: HyperBotFileBotId, name: HyperBotFileName, digest: HyperBotFileDigest.optional() });
 export type HyperBotFileTarget = z.infer<typeof HyperBotFileTarget>;
 

@@ -59,8 +59,10 @@ export function hyperBotDiskWrite(file: string, data: string | Buffer, replace: 
   hyperBotDiskDirectory(directory, true);
   if (replace) hyperBotDiskFile(file);
   const temporary = path.join(directory, '.hyper-' + randomUUID() + '.tmp');
-  fs.writeFileSync(temporary, data, { flag: 'wx', mode: 0o600, flush: true });
+  const fd = fs.openSync(temporary, 'wx', 0o600);
   try {
+    try { fs.writeFileSync(fd, data); fs.fsyncSync(fd); }
+    finally { fs.closeSync(fd); }
     if (replace) fs.renameSync(temporary, file);
     else fs.linkSync(temporary, file);
   } finally {

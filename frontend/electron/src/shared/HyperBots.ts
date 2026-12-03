@@ -5,10 +5,10 @@ import type { HyperBotAssetUpdate, HyperBotSkillLibrary } from './HyperBotSkills
 // Connections are the app's own: the OpenAI-compatible endpoint from Settings → AI, classic
 // Outlook through HyperOutlookBridge, Jira settings, and the Newsletter connection.
 
-import type { HyperBotAttachment, HyperBotFileInfo, HyperBotFileTarget, HyperBotUpload, HyperBotVaultEntry, HyperBotVaultInput } from './HyperBotFiles';
+import type { HyperBotArtifact, HyperBotAttachment, HyperBotFileInfo, HyperBotFileTarget, HyperBotUpload, HyperBotVaultEntry, HyperBotVaultInput } from './HyperBotFiles';
 import type { HyperBotMemoryActivity, HyperBotNotesContent, HyperBotNotesView } from './HyperBotNotes';
 
-export const HYPER_BOT_FILE_TOOLS = ['bot_list_files', 'bot_read_file', 'bot_search_files', 'bot_create_file'] as const;
+export const HYPER_BOT_FILE_TOOLS = ['bot_list_files', 'bot_read_file', 'bot_search_files', 'bot_create_file', 'bot_apply_patch'] as const;
 export const hyperBotIsFileTool = (name: string) => (HYPER_BOT_FILE_TOOLS as readonly string[]).includes(name);
 
 export type HyperBotsAccess = 'read' | 'write';
@@ -102,6 +102,7 @@ export const HYPER_BOTS_TOOLS: Record<HyperBotsToolName, { access: HyperBotsAcce
   bot_read_file: { access: 'read', label: 'Read bot files', group: 'bot-files' },
   bot_search_files: { access: 'read', label: 'Search bot files', group: 'bot-files' },
   bot_create_file: { access: 'write', label: 'Create bot files', group: 'bot-files' },
+  bot_apply_patch: { access: 'write', label: 'Edit bot files', group: 'bot-files' },
 };
 export function hyperBotsMailDelivery(tool: string, args: unknown, choice: HyperBotsDelivery): HyperBotsDelivery | null {
   if (!HYPER_BOTS_TOOLS[tool as HyperBotsToolName]?.delivery) return null;
@@ -254,6 +255,7 @@ export interface HyperBotsMessage {
   a2ui?: import('./HyperBotA2ui').HyperBotA2uiMessage[];
   interaction?: import('./HyperBotA2ui').HyperBotA2uiInteraction;
   attachments?: HyperBotAttachment[];
+  artifacts?: HyperBotArtifact[];
 }
 export type HyperBotsRunStatus = 'queued' | 'running' | 'waiting_approval' | 'done' | 'failed';
 export interface HyperBotsRunSummary {

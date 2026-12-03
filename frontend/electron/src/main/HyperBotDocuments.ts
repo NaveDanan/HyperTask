@@ -43,7 +43,9 @@ const SHEETS = 16;
 const ROWS = 500;
 const COLUMNS = 48;
 const SLIDES = 100;
-export type HyperBotExtracted = { text: string; truncated: boolean };
+export type HyperBotExtracted = {
+  text: string; truncated: boolean; paragraphs?: number; sheets?: number; slides?: number; extractionWarnings?: number;
+};
 
 function collected() {
   let text = '';
@@ -101,10 +103,11 @@ async function extractPdf(data: Buffer, signal: AbortSignal): Promise<HyperBotEx
 
 async function extractWord(data: Buffer) {
   const { extractRawText } = await import('mammoth');
-  const { value } = await extractRawText({ buffer: data });
+  const { value, messages } = await extractRawText({ buffer: data });
   const result = collected();
   result.add(value);
-  return result.finish();
+  const paragraphs = value.split(/\n{2,}/).filter(paragraph => paragraph.trim()).length;
+  return { ...result.finish(), paragraphs, extractionWarnings: messages.length };
 }
 
 async function extractExcel(data: Buffer, signal: AbortSignal) {
@@ -112,9 +115,11 @@ async function extractExcel(data: Buffer, signal: AbortSignal) {
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(new Uint8Array(data).buffer);
   const result = collected();
-  let cut = workbook.worksheets.length > SHEETS;
+  const sheets = workbook.worksheets.length;
+  const finish = (cut: boolean) => ({ ...result.finish(cut), sheets });
+  let cut = sheets > SHEETS;
   for (const sheet of workbook.worksheets.slice(0, SHEETS)) {
-    if (!result.add('Sheet: ' + sheet.name + '\n')) return result.finish(true);
+    if (!result.add('Sheet: ' + sheet.name + '\n')) return finish(true);
     const rows = sheet.rowCount, columns = sheet.columnCount;
     cut ||= rows > ROWS || columns > COLUMNS;
     for (let rowNumber = 1; rowNumber <= Math.min(rows, ROWS); rowNumber++) {
@@ -126,11 +131,11 @@ async function extractExcel(data: Buffer, signal: AbortSignal) {
         cut ||= value.length > 1000;
         return '"' + value.slice(0, 1000).replace(/"/g, '""') + '"';
       });
-      if (!result.add(cells.join(',') + '\n')) return result.finish(true);
+      if (!result.add(cells.join(',') + '\n')) return finish(true);
     }
     result.add('\n');
   }
-  return result.finish(cut);
+  return finish(cut);
 }
 
 const entities: Record<string, string> = { amp: '&', lt: '<', gt: '>', apos: "'", quot: '"' };
@@ -174,20 +179,21 @@ async function extractPowerPoint(data: Buffer, signal: AbortSignal) {
     return target && /^ppt\/slides\/[^/]+\.xml$/i.test(target) ? [target] : [];
   });
   const result = collected();
+  const finish = (cut: boolean) => ({ ...result.finish(cut), slides: slides.length });
   for (const [i, slide] of slides.slice(0, SLIDES).entries()) {
     signal.throwIfAborted();
-    if (!result.add('Slide ' + (i + 1) + '\n')) return result.finish(true);
-    for (const line of slideText(await xml(slide))) if (!result.add(line + '\n')) return result.finish(true);
+    if (!result.add('Slide ' + (i + 1) + '\n')) return finish(true);
+    for (const line of slideText(await xml(slide))) if (!result.add(line + '\n')) return finish(true);
     const base = path.posix.dirname(slide);
     const notes = relationshipTargets(await xml(base + '/_rels/' + path.posix.basename(slide) + '.rels'), 'notesSlide', base);
     for (const note of notes.values()) {
       if (!/^ppt\/notesSlides\/[^/]+\.xml$/i.test(note)) continue;
-      if (!result.add('Speaker notes\n')) return result.finish(true);
-      for (const line of slideText(await xml(note))) if (!result.add(line + '\n')) return result.finish(true);
+      if (!result.add('Speaker notes\n')) return finish(true);
+      for (const line of slideText(await xml(note))) if (!result.add(line + '\n')) return finish(true);
     }
     result.add('\n');
   }
-  return result.finish(slides.length > SLIDES);
+  return finish(slides.length > SLIDES);
 }
 
 export async function hyperBotExtractDocument(data: Buffer, type: HyperBotFileType, signal: AbortSignal): Promise<HyperBotExtracted> {

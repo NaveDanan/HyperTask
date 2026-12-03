@@ -1,6 +1,6 @@
 import { BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 import { z } from 'zod';
-import { HyperBotFileTarget, HyperBotUploads, HyperBotVaultInput } from '@shared/HyperBotFiles';
+import { HyperBotFileTarget, HyperBotUploads, HyperBotVaultInput, hyperBotSupportsUpload } from '@shared/HyperBotFiles';
 import { HyperBotNotesEdit, HyperBotNotesUndo } from '@shared/HyperBotNotes';
 import { hyperBotDiskWrite } from './HyperBotDisk';
 import { hyperBotValidateDocument } from './HyperBotDocuments';
@@ -186,6 +186,10 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
   handle(B.OpenFile, HyperBotFileTarget, async (input, { runtime }) => {
     const workspace = runtime.workspace(input.botId);
     const data = workspace.readFile(input);
+    if (!hyperBotSupportsUpload(input.name)) {
+      shell.showItemInFolder(workspace.filePath(input.botId, input.name));
+      return null;
+    }
     if (hyperBotValidateDocument(input.name, data) === 'text') {
       const text = data.toString('utf8');
       return text.length > 64_000 ? text.slice(0, 64_000) + '\n\n[Preview limited to 64,000 characters]' : text;

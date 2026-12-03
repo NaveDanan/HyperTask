@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { Download, ExternalLink, FileText, Trash2 } from 'lucide-react';
-import type { HyperBotFileInfo, HyperBotFileTarget } from '@shared/HyperBotFiles';
+import type { HyperBotArtifact, HyperBotFileInfo, HyperBotFileTarget } from '@shared/HyperBotFiles';
 import type { IpcResult } from '@shared/api';
 import { Button } from '@/components/ui/button';
 
 const sizeLabel = (size: number) => size < 1024 ? size + ' B' : size < 1024 * 1024
   ? Math.round(size / 1024) + ' KB' : (size / (1024 * 1024)).toFixed(1) + ' MB';
 
-export function HyperBotFileCard({ file, onDelete }: { file: HyperBotFileTarget & Pick<HyperBotFileInfo, 'size'>; onDelete?: (files: HyperBotFileInfo[]) => void }) {
+export function HyperBotFileCard({ file, onDelete }: { file: HyperBotFileTarget & Pick<HyperBotArtifact, 'size' | 'label' | 'sheet' | 'range'>; onDelete?: (files: HyperBotFileInfo[]) => void }) {
   const [working, setWorking] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
@@ -29,7 +29,10 @@ export function HyperBotFileCard({ file, onDelete }: { file: HyperBotFileTarget 
     <div className="hb-file-row">
       <FileText size={17} aria-hidden="true" className="hb-file-icon" />
       <div className="hb-file-label">
-        <bdi dir="auto" title={file.name}>{file.name}</bdi><span>{sizeLabel(file.size)}</span>
+        <bdi dir="auto" title={file.name}>{file.label ?? file.name}</bdi>
+        <span>{file.label && <><bdi dir="auto">{file.name}</bdi> · </>}{sizeLabel(file.size)}
+          {file.sheet && <> · <bdi dir="auto">{file.sheet}</bdi></>}{file.range && <> · <bdi dir="ltr">{file.range}</bdi></>}
+        </span>
       </div>
       {api && <div className="hb-file-actions">
         {confirm && onDelete ? <>

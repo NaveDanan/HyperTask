@@ -12,6 +12,7 @@ import { HYPER_BOT_FILE_TOOLS } from '@shared/HyperBots';
 import { hyperBotExtractDocument, hyperBotValidateDocument } from './HyperBotDocuments';
 import { HyperBotCreateFile, hyperBotGenerateFile } from './HyperBotGenerateFiles';
 import { hyperBotFileTools } from './HyperBotFileTools';
+import { hyperBotReplyArtifacts } from './HyperBotArtifacts';
 import { HyperBotNotes } from './HyperBotNotes';
 import { hyperBotApplyReflection, hyperBotEmptyProfile } from './HyperBotPersonalization';
 import { HyperBotVault } from './HyperBotVault';
@@ -148,6 +149,61 @@ it('enforces total bot folder bytes and rolls back a partially completed multi-b
   expect(() => workspace.save(['scout', 'scribe'], prepared)).toThrow('128 MB');
   expect(workspace.list('scout')).toEqual([]);
   expect(workspace.list('scribe')).toHaveLength(1);
+});
+
+const patch = (...lines: string[]) => ['*** Begin Patch', ...lines, '*** End Patch'].join('\n');
+
+it('adds, edits, moves and deletes text files with lenient anchors, original context and end-of-file matching', () => {
+  const workspace = new HyperBotWorkspace(fixtureRoot());
+  workspace.create('scout', 'דוח.md', Buffer.from('\ufeff  ## Heading — draft\r\n  keep this \nrepeat\r\nother\r\nrepeat'), 'text');
+  workspace.create('scout', 'discard.txt', Buffer.from('discard me'), 'text');
+  const result = workspace.applyPatch('scout', patch(
+    '*** Update File: ./files/דוח.md', '*** Move to: סיכום.md', '@@ ## Heading - draft', ' keep this', '-repeat', '+first',
+    '@@', '-repeat', '+last', '*** End of File', '*** Delete File: discard.txt', '*** Add File: file.json', '+{"done":true}',
+  ));
+  expect(result.changes).toEqual([
+    { action: 'moved', name: 'סיכום.md', from: 'דוח.md' }, { action: 'deleted', name: 'discard.txt' }, { action: 'added', name: 'file.json' },
+  ]);
+  expect(workspace.readFile({ botId: 'scout', name: 'סיכום.md' }).toString()).toBe('\ufeff  ## Heading — draft\r\n  keep this \nfirst\r\nother\r\nlast\r\n');
+  expect(workspace.readFile({ botId: 'scout', name: 'file.json' }).toString()).toBe('{"done":true}\n');
+  expect(workspace.list('scout').map(file => file.name)).toHaveLength(2);
+});
+
+it('preflights every patch and rolls back earlier writes on a destination collision', () => {
+  const workspace = new HyperBotWorkspace(fixtureRoot());
+  const original = workspace.create('scout', 'draft.md', Buffer.from('original'), 'text');
+  const outside = path.join(fixtureRoot(), 'outside.txt');
+  fs.writeFileSync(outside, 'outside');
+  fs.linkSync(outside, workspace.filePath('scout', 'linked.txt'));
+  for (const later of [
+    ['*** Delete File: ../MEMORY.md'], ['*** Delete File: linked.txt'], ['*** Add File: DRAFT.md', '+collision'],
+    ['*** Add File: bad.json', '+invalid json'], ['*** Update File: draft.md', '@@', '-missing', '+x'],
+    ['*** Add File: linked.txt', '+attempted replacement'],
+  ]) {
+    expect(() => workspace.applyPatch('scout', patch('*** Add File: early.txt', '+should roll back', ...later))).toThrow();
+    expect(workspace.list('scout')).toEqual([{ name: original.name, size: original.size }]);
+  }
+  expect(workspace.readFile(original).toString()).toBe('original');
+  expect(fs.readFileSync(outside, 'utf8')).toBe('outside');
+});
+
+it('parses quoted and unquoted artifact directives and keeps Markdown examples and unsafe paths literal', () => {
+  const workspace = new HyperBotWorkspace(fixtureRoot());
+  workspace.create('scout', 'דוח Q3.txt', Buffer.from('scout'), 'text');
+  workspace.create('scout', 'readme.md', Buffer.from('readme'), 'text');
+  workspace.create('scribe', 'private.txt', Buffer.from('scribe'), 'text');
+  const unchanged = [
+    "`:artifact{path='readme.md'}`", "\\:artifact{path='readme.md'}", '```md', ":artifact{path='readme.md'}", '```',
+    ":artifact{path='../scribe/files/private.txt'}", ':artifact{path=private.txt}', ':artifact{path=readme.md path=readme.md}',
+  ].join('\n');
+  const parsed = hyperBotReplyArtifacts(
+    "See :artifact{path='files/דוח Q3.txt' label='team\\'s report' sheet='Revenue' range=A1:D8} and :artifact{path=readme.md}.\n" + unchanged,
+    name => workspace.reference('scout', name),
+  );
+  expect(parsed.text).toBe('See  and .\n' + unchanged);
+  expect(parsed.artifacts).toMatchObject([
+    { botId: 'scout', name: 'דוח Q3.txt', label: "team's report", sheet: 'Revenue', range: 'A1:D8' }, { name: 'readme.md' },
+  ]);
 });
 
 it('keeps a recreated bot separate from the previous bot with the same ID', () => {
@@ -301,6 +357,18 @@ it('generates and reads back PowerPoint titles, bullets, table cells and notes',
   for (const value of ['Status', 'On track', 'Item', 'Ready', 'Review timeline']) expect(text).toContain(value);
 });
 
+it.each([
+  [{ name: 'verify.docx', format: 'docx', blocks: [{ type: 'paragraph', text: 'Read back Word' }] }, { paragraphs: 1, preview: 'Read back Word' }],
+  [{ name: 'verify.xlsx', format: 'xlsx', sheets: [{ name: 'Results', rows: [['Read back Excel']] }] }, { sheets: 1, preview: expect.stringContaining('Read back Excel') }],
+  [{ name: 'verify.pptx', format: 'pptx', slides: [{ title: 'Read back PowerPoint' }] }, { slides: 1, preview: expect.stringContaining('Read back PowerPoint') }],
+])('returns verification of the saved Office file', async (input, expected) => {
+  const workspace = new HyperBotWorkspace(fixtureRoot());
+  const create = hyperBotFileTools(workspace).find(tool => tool.name === 'bot_create_file')!;
+  const result = await create.run(input, signal, null, { botId: 'scout', delivery: null });
+  expect(result).toMatchObject({ file: { name: input.name }, verification: { readable: true, warnings: [], ...expected } });
+  expect(workspace.list('scout')).toEqual([{ name: input.name, size: expect.any(Number) }]);
+});
+
 it('serializes the same image as Chat Completions image_url and Responses input_image', async () => {
   const image = 'data:image/png;base64,' + png.toString('base64');
   const requests: { url: string; body: Record<string, unknown> }[] = [];
@@ -327,6 +395,7 @@ it('pages document reads and scopes upload input, list, search and creation to t
   const root = fixtureRoot();
   const stateFile = path.join(root, 'state.json');
   const workspace = new HyperBotWorkspace(root);
+  workspace.create('scout', 'notes.md', Buffer.from('Old note.\n'), 'text');
   workspace.create('scribe', 'private.txt', Buffer.from('Other bot text'), 'text');
   const store = new HyperBotsStore(stateFile);
   const fileTools = hyperBotFileTools(workspace);
@@ -335,12 +404,13 @@ it('pages document reads and scopes upload input, list, search and creation to t
     ['bot_read_file', { name: 'דוח.txt', offset: 12_500, limit: 500 }],
     ['bot_search_files', { query: 'paging sentinel' }],
     ['bot_create_file', { format: 'md', name: 'reply.md', text: '# Done' }],
+    ['bot_apply_patch', { patch: patch('*** Update File: notes.md', '@@', '-Old note.', '+Updated note.') }],
   ];
   const complete = vi.fn<HyperBotsEngine['complete']>()
     .mockResolvedValueOnce({ message: { role: 'assistant', content: null, tool_calls: calls.map(([name, args], index) => ({
       id: 'tool_' + index, type: 'function', function: { name: String(name), arguments: JSON.stringify(args) },
     })) }, finishReason: 'tool_calls' })
-    .mockResolvedValue(reply('Done'));
+    .mockResolvedValue(reply("Done.\n\n:artifact{path=notes.md label='Updated note'}"));
   const runtime = new HyperBotsRuntime({ store, workspace, engine: { complete }, tools: new HyperBotsTools(fileTools), defaultModel: async () => 'vision' });
   const input = {
     roomId: 'dm-scout', text: '', clientMessageId: randomUUID(),
@@ -358,14 +428,18 @@ it('pages document reads and scopes upload input, list, search and creation to t
   expect(results[1]).toContain('paging sentinel');
   expect(results[1]).toContain('nextOffset');
   expect(results[2]).toContain('paging sentinel');
+  expect(results[2]).toContain('12500');
   const snapshot = runtime.snapshot(input.roomId);
   expect(snapshot.approvals.map(row => [row.tool, row.status])).toEqual(HYPER_BOT_FILE_TOOLS.map(tool => [tool, 'done']));
   expect(snapshot.messages.at(-1)?.attachments).toEqual([expect.objectContaining({ name: 'reply.md', botId: 'scout' })]);
+  expect(snapshot.messages.at(-1)).toMatchObject({ text: 'Done.', artifacts: [expect.objectContaining({ name: 'notes.md', label: 'Updated note', botId: 'scout' })] });
+  expect(workspace.readFile({ botId: 'scout', name: 'notes.md' }).toString()).toBe('Updated note.\n');
   expect(await runtime.post(input)).toMatchObject({ created: false, message: { id: posted.message.id } });
   await expect(runtime.post({ ...input, uploads: [{ name: 'other.txt', data: bytes('changed') }] })).rejects.toMatchObject({ code: 'conflict' });
-  expect(workspace.list('scout')).toHaveLength(3);
+  expect(workspace.list('scout')).toHaveLength(4);
   const restarted = new HyperBotsStore(stateFile);
   expect(restarted.getMessage(posted.message.id)?.attachments).toEqual(posted.message.attachments);
+  expect(restarted.getMessage(snapshot.messages.at(-1)!.id)?.artifacts).toEqual(snapshot.messages.at(-1)?.artifacts);
   expect(fs.readFileSync(stateFile, 'utf8')).not.toContain('data:image/');
   await runtime.stop();
 });

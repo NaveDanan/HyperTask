@@ -1,14 +1,16 @@
 import { z } from 'zod';
-import { HYPER_BOT_FILE_READ_LENGTH, HyperBotFileName, hyperBotSupportsUpload } from '@shared/HyperBotFiles';
+import { HYPER_BOT_FILE_READ_LENGTH, HyperBotFileName, hyperBotFileExtension, hyperBotIsTextFile } from '@shared/HyperBotFiles';
 import { HYPER_BOTS_TOOLS, type HyperBotsToolName } from '@shared/HyperBots';
 import { HyperBotCreateFile, HyperBotCreateFileParameters, hyperBotGenerateFile } from './HyperBotGenerateFiles';
 import { HyperBotsToolError, type HyperBotsTool } from './HyperBotsRuntime';
-import type { HyperBotWorkspace } from './HyperBotWorkspace';
+import { HyperBotPatchOutcomeError, type HyperBotWorkspace } from './HyperBotWorkspace';
 
 const Offset = z.int().min(0).optional();
-const List = z.strictObject({ offset: Offset });
+const List = z.strictObject({ offset: Offset, limit: z.int().min(1).max(40).optional() });
 const Read = z.strictObject({ name: HyperBotFileName, offset: Offset, limit: z.int().min(1).max(HYPER_BOT_FILE_READ_LENGTH).optional() });
-const Search = z.strictObject({ query: z.string().trim().min(1).max(120), name: HyperBotFileName.optional(), offset: Offset });
+const Search = z.strictObject({ query: z.string().trim().min(1).max(120), name: HyperBotFileName.optional(), offset: Offset,
+  limit: z.int().min(1).max(8).optional() });
+const Patch = z.strictObject({ patch: z.string().min(1).max(32_000) });
 
 function fileTool<S extends z.ZodType>(
   name: HyperBotsToolName, description: string, schema: S,
@@ -26,47 +28,73 @@ function fileTool<S extends z.ZodType>(
       try { return await perform(options.botId, schema.parse(args), signal, options.beforeFileWrite); }
       catch (error) {
         signal.throwIfAborted();
+        if (error instanceof HyperBotPatchOutcomeError) throw error;
         throw new HyperBotsToolError('refused', error instanceof Error ? error.message : 'The bot folder operation failed.');
       }
     },
   };
 }
 
+async function verifyFile(workspace: HyperBotWorkspace, file: ReturnType<HyperBotWorkspace['create']>, signal: AbortSignal) {
+  try {
+    const { text, truncated, extractionWarnings, ...structure } = await workspace.extract(file, signal);
+    const warnings = [
+      ...(truncated ? ['Text extraction reached its limit.'] : []),
+      ...(!text ? ['No readable text was found.'] : []),
+      ...(extractionWarnings ? [extractionWarnings + ' warning(s) from the Word extractor.'] : []),
+    ];
+    return { readable: true, ...structure, preview: text.slice(0, 800).split('\n').slice(0, 8).join('\n'), warnings };
+  } catch {
+    return { readable: false, warnings: [signal.aborted ? 'Read-back was interrupted.' : 'The saved file could not be read back.'] };
+  }
+}
+
 export function hyperBotFileTools(workspace: HyperBotWorkspace): HyperBotsTool[] {
   return [
-    fileTool('bot_list_files', 'List files in your own bot folder. Pass nextOffset to continue.', List, (botId, { offset = 0 }) => {
+    fileTool('bot_list_files', 'List files in your own bot folder with their names and byte sizes. Use offset and limit to page, passing nextOffset to continue.', List, (botId, { offset = 0, limit = 40 }) => {
       const files = workspace.list(botId);
-      return { files: files.slice(offset, offset + 40), nextOffset: offset + 40 < files.length ? offset + 40 : null };
+      return { files: files.slice(offset, offset + limit), nextOffset: offset + limit < files.length ? offset + limit : null };
     }),
     fileTool('bot_read_file', 'Read extracted text from a text, PDF, Word, Excel or PowerPoint file in your bot folder. Offsets and limits are in UTF-16 characters. Pass nextOffset to continue.', Read,
       async (botId, { name, offset = 0, limit = HYPER_BOT_FILE_READ_LENGTH }, signal) => {
         const { text, truncated } = await workspace.extract({ botId, name }, signal);
         return { name, offset, text: text.slice(offset, offset + limit), nextOffset: offset + limit < text.length ? offset + limit : null, truncated };
       }),
-    fileTool('bot_search_files', 'Search extracted text in your bot folder for a literal phrase, optionally in one named file. Offsets page through matching candidate files. Return excerpts only.', Search,
-      async (botId, { name, query, offset = 0 }, signal) => {
-        const files = name ? [{ name }] : workspace.list(botId).filter(file => hyperBotSupportsUpload(file.name));
-        const hits: { name: string; offset: number; excerpt: string }[] = [];
+    fileTool('bot_search_files', 'Grep extracted text for a literal phrase (case-insensitive), optionally in one file. Returns up to three matching lines per file, each with its line and character offset. Use nextOffset to page candidate files.', Search,
+      async (botId, { name, query, offset = 0, limit = 8 }, signal) => {
+        const files = name ? [{ name }] : workspace.list(botId).filter(file => hyperBotIsTextFile(file.name) || ['pdf', 'docx', 'xlsx', 'pptx'].includes(hyperBotFileExtension(file.name)));
+        const hits: { name: string; line: number; offset: number; excerpt: string }[] = [];
         const unreadable: string[] = [];
-        const needle = query.toLowerCase();
-        const end = Math.min(offset + 8, files.length);
+        const needle = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu');
+        const end = Math.min(offset + limit, files.length);
         for (const file of files.slice(offset, end)) {
           signal.throwIfAborted();
           try {
             const { text } = await workspace.extract({ botId, name: file.name }, signal);
-            const match = text.toLowerCase().indexOf(needle);
-            if (match >= 0) hits.push({ name: file.name, offset: Math.max(0, match - 100), excerpt: text.slice(Math.max(0, match - 100), match + query.length + 100) });
+            let start = 0, matches = 0;
+            for (const [index, value] of text.split('\n').entries()) {
+              const match = value.search(needle);
+              if (match >= 0) {
+                hits.push({ name: file.name, line: index + 1, offset: start + match, excerpt: value.slice(Math.max(0, match - 100), match + query.length + 100) });
+                if (++matches === 3) break;
+              }
+              start += value.length + 1;
+            }
           } catch { signal.throwIfAborted(); unreadable.push(file.name); }
         }
         return { hits, unreadable, nextOffset: end < files.length ? end : null };
       }),
     fileTool('bot_create_file',
-      'Create and attach a new file to your reply. Supply a matching name and format. Word takes blocks, Excel takes sheets, PowerPoint takes slides, and md/txt/csv/json/html take text. For an Excel formula use {"value":"=SUM(A1:A5)","formula":true}; ordinary strings stay text. A numbered suffix is added to duplicate names.',
+      'Create and attach a new file to your reply. Supply a matching name and format. Word takes blocks, Excel takes sheets, PowerPoint takes slides, and md/txt/csv/json/html take text. For an Excel formula use {"value":"=SUM(A1:A5)","formula":true}; ordinary strings stay text. A numbered suffix is added to duplicate names. Check the read-back verification and correct any issues before replying.',
       HyperBotCreateFile, async (botId, args, signal, beforeFileWrite) => {
         const { bytes, type } = await hyperBotGenerateFile(args);
         signal.throwIfAborted();
         beforeFileWrite?.();
-        return { file: workspace.create(botId, args.name, bytes, type) };
+        const file = workspace.create(botId, args.name, bytes, type);
+        return { file, verification: await verifyFile(workspace, file, signal) };
       }, HyperBotCreateFileParameters),
+    fileTool('bot_apply_patch',
+      'Edit .md, .txt, .csv, .json, or .html in your own bot folder. Use Codex apply_patch syntax: *** Begin Patch, then *** Add File: name (+ lines), *** Delete File: name, or *** Update File: name (optional *** Move to: name, then @@ or @@ context and lines prefixed with space, - or +). End with *** End Patch. Names are relative to the files folder. Read a changed file to verify it and use :artifact{path="file name"} in your reply to share it.',
+      Patch, (botId, { patch }, _signal, beforeFileWrite) => workspace.applyPatch(botId, patch, beforeFileWrite)),
   ];
 }

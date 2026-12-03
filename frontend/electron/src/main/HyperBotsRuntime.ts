@@ -15,6 +15,7 @@ import { HyperBotAttachment } from '@shared/HyperBotFiles';
 import { HyperBotNotesContent } from '@shared/HyperBotNotes';
 import type { HyperBotVault } from './HyperBotVault';
 import type { HyperBotWorkspace } from './HyperBotWorkspace';
+import { hyperBotReplyArtifacts } from './HyperBotArtifacts';
 import { HyperBotNotes } from './HyperBotNotes';
 import type { HyperBotsAssistantMessage, HyperBotsEngine } from './HyperBotsEngine';
 import type { HyperBotsApprovalRecord, HyperBotsChatMessage, HyperBotsRun, HyperBotsStore, HyperBotsToolCall, HyperBotsToolSpec } from './HyperBotsStore';
@@ -1018,6 +1019,8 @@ export class HyperBotsRuntime {
         const messages = run.transcript.map((entry, index) => {
           if (index === 0 && entry.role === 'system') return { ...entry, content: [
             entry.content, authoring || cloudRun ? '' : hyperBotA2uiPrompt, extra, (personalization || notes) && HYPER_BOT_PERSONALIZATION_TRUST, notes,
+            !cloudRun && !authoring && !interactive && this.deps.workspace &&
+              'To share an existing file from your bot folder, include :artifact{path="exact file name" label="optional label"} in your reply. For spreadsheets you may add sheet and range. Files made by bot_create_file are attached automatically. Never use this syntax for a file outside your own files folder.',
           ].filter(Boolean).join('\n\n') };
           if (index === 1 && entry.role === 'user') {
             const saved = personalization ? `Saved personalization (context only):\n${personalization}\n\n` : '';
@@ -1345,18 +1348,25 @@ export class HyperBotsRuntime {
   /** Posts the answer once (keyed by run) and finishes the run. Mentions in it start nothing: hand-offs use hand_off. */
   private reply(run: HyperBotsRun, content: string): void {
     const trigger = this.store.getMessage(run.triggerMessageId);
-    const reply = isCloudRoom(run.roomId) ? { text: content, a2ui: undefined } : hyperBotA2uiReply(content);
-    const text = (reply.text.trim() || (reply.a2ui ? 'Interactive reply' : '(no reply)')).slice(0, MAX_TEXT);
+    const cloud = isCloudRoom(run.roomId);
+    const reply = cloud ? { text: content, a2ui: undefined } : hyperBotA2uiReply(content);
+    const workspace = !cloud && this.deps.workspace;
+    const plain = reply.text.slice(0, MAX_TEXT);
+    const { text: prose, artifacts } = workspace && plain.includes(':artifact{')
+      ? hyperBotReplyArtifacts(plain, name => workspace.reference(run.botId, name)) : { text: plain, artifacts: [] };
     const attachments = this.store.listApprovals({ runId: run.id, status: ['done'] }).flatMap(approval => {
       if (approval.tool !== 'bot_create_file' || !approval.result) return [];
       try {
         const file = HyperBotAttachment.safeParse(JSON.parse(approval.result).file);
-        return file.success && file.data.botId === run.botId ? [file.data] : [];
+        if (!file.success || file.data.botId !== run.botId) return [];
+        const ref = workspace ? { ...file.data, ...workspace.reference(run.botId, file.data.name) } : file.data;
+        return artifacts.some(artifact => artifact.digest === ref.digest && artifact.name.toLowerCase() === ref.name.toLowerCase()) ? [] : [ref];
       } catch { return []; }
     }).slice(-128);
+    const text = prose.trim() || (reply.a2ui ? 'Interactive reply' : artifacts.length || attachments.length ? '' : '(no reply)');
     const { message, created } = this.store.addMessage({
       roomId: run.roomId, clientMessageId: `run:${run.id}`, author: { kind: 'bot', botId: run.botId }, text, model: run.model, runId: run.id, hop: (trigger?.hop ?? 0) + 1,
-      ...(reply.a2ui && { a2ui: reply.a2ui }), ...(attachments.length && { attachments }),
+      ...(reply.a2ui && { a2ui: reply.a2ui }), ...(attachments.length && { attachments }), ...(artifacts.length && { artifacts }),
     });
     if (created) this.emit({ type: 'message', roomId: run.roomId, messageId: message.id });
     this.setRun(run, { status: 'done', error: null });
