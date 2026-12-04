@@ -36,7 +36,7 @@ const engine: HyperBotsEngine = {
   },
 };
 
-function setup(onOutlookPresenceChange?: (listener: () => void) => () => void, prepareLiveExcel?: () => Promise<unknown>) {
+function setup(onOutlookPresenceChange?: (listener: () => void) => () => void, liveExcel: { prepare?: () => Promise<unknown>; onChange?: (listener: () => void) => () => void } = {}) {
   let who: HyperBotsUser | null = A;
   const jiraFetch = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify({ key: 'X-1' }), { status: 201 }));
   const runtimes: HyperBotsRuntime[] = [];
@@ -54,7 +54,7 @@ function setup(onOutlookPresenceChange?: (listener: () => void) => () => void, p
   const trustedWindows = new HyperTrustedWindows();
   trustedWindows.add(owner as never);
   const newsletter = { status: vi.fn(async (_key: string) => null), save: vi.fn(async (_key: string, _input: unknown) => null) };
-  const deps = { hub, newsletter, onOutlookPresenceChange, prepareLiveExcel, connections: vi.fn(async (_user: HyperBotsUser) => CONNECTIONS), models: vi.fn(async () => ['m', 'n']) };
+  const deps = { hub, newsletter, onOutlookPresenceChange, prepareLiveExcel: liveExcel.prepare, onLiveExcelChange: liveExcel.onChange, connections: vi.fn(async (_user: HyperBotsUser) => CONNECTIONS), models: vi.fn(async () => ['m', 'n']) };
   const unregister = registerHyperBotsIpc(trustedWindows, deps);
   const event = { sender: contents, senderFrame: contents.mainFrame };
   const call = (channel: string, args?: unknown, from: object = event) => ipc.handlers.get(channel)!(from, args);
@@ -191,22 +191,35 @@ it('gives bots of an older settings file project setup, and the upgraded setting
   } finally { await h.hub.stop(); }
 });
 
-it('installs the Excel runtime when a bot is saved with the live Excel switch on, and checks the switch status again', async () => {
-  let done!: () => void;
-  const prepare = vi.fn(() => new Promise<void>(resolve => { done = resolve; }));
-  const h = setup(undefined, prepare);
+it('installs the Excel runtime when a bot is saved with the live Excel switch on, and shows the switch status afresh', async () => {
+  const prepare = vi.fn(async () => undefined);
+  let changed: (() => void) | undefined;
+  const unsubscribe = vi.fn();
+  const h = setup(undefined, { prepare, onChange: listener => { changed = listener; return unsubscribe; } });
+  const excel = (ready: boolean) => ({ ...CONNECTIONS, excel: ready ? { ready: true as const, detail: 'Excel' } : { ready: false as const, problem: 'Installing the Artifact Runtime' } });
+  h.deps.connections.mockResolvedValue(excel(false));
   try {
     const settings = (await h.call(B.Open, {})).value.settings as HyperBotsSettings;
     expect(await h.call(B.SaveSettings, settings)).toMatchObject({ ok: true });
     expect(prepare).not.toHaveBeenCalled();
-    h.contents.send.mockClear();
-    const on = await h.call(B.SaveSettings, { ...settings, bots: settings.bots.map((bot, i) => i === 0 ? hyperBotSetLiveExcel(bot, true) : bot) });
+    const withExcel = { ...settings, bots: settings.bots.map((bot, i) => i === 0 ? hyperBotSetLiveExcel(bot, true) : bot) };
+    const on = await h.call(B.SaveSettings, withExcel);
     expect(on).toMatchObject({ ok: true, value: { bots: [{ id: 'scout', liveExcel: true }, { id: 'scribe' }] } });
     expect(prepare).toHaveBeenCalledTimes(1);
-    expect(h.contents.send).toHaveBeenCalledWith(B.Event, { type: 'connections' });
+    // An install ending tells the window, and the next read checks again instead of serving the cached status.
+    const checks = h.deps.connections.mock.calls.length;
+    h.deps.connections.mockResolvedValue(excel(true));
     h.contents.send.mockClear();
-    done();
-    await vi.waitFor(() => expect(h.contents.send).toHaveBeenCalledWith(B.Event, { type: 'connections' }));
+    changed!();
+    expect(h.contents.send).toHaveBeenCalledWith(B.Event, { type: 'connections' });
+    expect((await h.call(B.Snapshot, { roomId: 'ops' })).value.connections.excel).toEqual({ ready: true, detail: 'Excel' });
+    expect(h.deps.connections.mock.calls.length).toBe(checks + 1);
+    // Once Excel is ready, saving again (for example a rename) starts nothing and checks no connection again.
+    await h.call(B.SaveSettings, { ...on.value, bots: on.value.bots.map((bot: HyperBotsSettings['bots'][number], i: number) => i === 0 ? { ...bot, name: 'Scout 2' } : bot) });
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(h.deps.connections.mock.calls.length).toBe(checks + 1);
+    h.unregister();
+    expect(unsubscribe).toHaveBeenCalled();
   } finally { await h.hub.stop(); }
 });
 
