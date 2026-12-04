@@ -98,9 +98,11 @@ export const HYPER_BOTS_TOOLS: Record<HyperBotsToolName, { access: HyperBotsAcce
   outlook_delete_message: { access: 'write', label: 'Delete mail', group: 'outlook-mail' },
   outlook_list_mail_folders: { access: 'read', label: 'List mail folders', group: 'outlook-mail' },
   outlook_list_categories: { access: 'read', label: 'List mail categories', group: 'outlook-mail' },
-  outlook_move_messages: { access: 'write', label: 'Move mail to folders', group: 'outlook-mail' },
-  outlook_create_mail_folder: { access: 'write', label: 'Create mail folders', group: 'outlook-mail' },
-  outlook_update_messages: { access: 'write', label: 'Mark, flag and categorize mail', group: 'outlook-mail' },
+  // Organizing writes change many messages (or the folder tree) at once, so each shows its card at every permission
+  // level, Full included, unless the owner allows that tool explicitly.
+  outlook_move_messages: { access: 'write', label: 'Move mail to folders', group: 'outlook-mail', requiresExplicitAllow: true },
+  outlook_create_mail_folder: { access: 'write', label: 'Create mail folders', group: 'outlook-mail', requiresExplicitAllow: true },
+  outlook_update_messages: { access: 'write', label: 'Mark, flag and categorize mail', group: 'outlook-mail', requiresExplicitAllow: true },
   outlook_respond_meeting: { access: 'write', label: 'Answer meeting invitations', group: 'outlook-mail', delivery: true },
   jira_search_issues: { access: 'read', label: 'Search Jira issues', group: 'jira' },
   jira_get_issue: { access: 'read', label: 'Read Jira issues', group: 'jira' },
@@ -410,14 +412,18 @@ export function hyperBotsWithProjectCreation(settings: HyperBotsSettings): Hyper
  * Every bot can organize the owner's Outlook mail, as the owner can: an older settings file gains the mail organizing
  * tools once for every bot. Each tool the upgrade adds asks before it runs, reads included (at Elevated, mail reads would
  * otherwise run without asking for a bot that never had them), until the owner changes that tool's choice. A choice the
- * owner already made for a tool stays, and a tool the bot already had keeps its choice.
+ * owner already made for a tool stays, and a tool the bot already had keeps its choice. A read the owner already allowed
+ * through the legacy read policy (settings.policy, honored until a permission level is chosen) gets no per-bot Ask,
+ * which would otherwise override that choice.
  */
 export function hyperBotsWithMailOrganizing(settings: HyperBotsSettings): HyperBotsSettings {
   if (settings.mailOrganizeVersion === 1) return settings;
   return { ...settings, mailOrganizeVersion: 1, bots: settings.bots.map(bot => {
     const added = HYPER_BOTS_MAIL_ORGANIZE_TOOLS.filter(tool => !bot.tools.includes(tool));
     if (!added.length) return bot;
-    const asks = added.filter(tool => !bot.toolPolicies?.[tool]);
+    const legacyAllowed = (tool: HyperBotsToolName) => HYPER_BOTS_TOOLS[tool].access === 'read' && (bot.permissionLevel ?? settings.permissionLevel) === undefined
+      && settings.policy[tool as HyperBotsReadToolName] === 'allow';
+    const asks = added.filter(tool => !bot.toolPolicies?.[tool] && !legacyAllowed(tool));
     return { ...bot, tools: [...bot.tools, ...added],
       ...(asks.length > 0 && { toolPolicies: { ...bot.toolPolicies, ...Object.fromEntries(asks.map(tool => [tool, 'ask' as const])) } }) };
   }) };
@@ -461,6 +467,14 @@ export function hyperBotsWithOutlookRemoval(settings: HyperBotsSettings): HyperB
     if (tools.has('outlook_list_messages') && tools.has('outlook_send_message')) tools.add('outlook_delete_message');
     return { ...bot, tools: [...tools] };
   }) };
+}
+
+/**
+ * Every one-time settings upgrade, in order. Each reacts only to tools a bot had before it: the mail organizing upgrade
+ * runs after the Outlook removal upgrade, so mail reading it adds never earns a bot "Delete mail".
+ */
+export function hyperBotsUpgraded(settings: HyperBotsSettings): HyperBotsSettings {
+  return hyperBotsWithLiveExcel(hyperBotsWithMailOrganizing(hyperBotsWithOutlookRemoval(hyperBotsWithProjectCreation(hyperBotsWithProjectDocuments(hyperBotsWithProjectTools(hyperBotsWithDirectRooms(settings)))))));
 }
 
 /** Add direct rooms without mutating settings. Legacy rooms remain group conversations. */

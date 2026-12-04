@@ -282,11 +282,33 @@ function Hyper-MailSummary($item, [bool]$preview = $true) {
 }
 # Follow-up flag as the inbox shows it (FlagStatus: 0 none, 1 complete, 2 flagged); an item without one reads as none.
 function Hyper-MailFlag($item) { $flag = 0; try { $flag = [int]$item.FlagStatus } catch {}; switch ($flag) { 1 { 'complete' } 2 { 'flagged' } default { 'none' } } }
-# Outlook keeps an item's categories as one string joined with the Windows list separator.
-function Hyper-ListSeparator { $separator = ([string][Globalization.CultureInfo]::CurrentCulture.TextInfo.ListSeparator).Trim(); if (!$separator) { $separator = ',' }; return $separator }
-function Hyper-MailCategories($item) {
-  $text = ''; try { $text = [string]$item.Categories } catch {}
-  return @($text.Split([char[]]@([char]',', [char]';')) | ForEach-Object { $_.Trim() } | Where-Object { $_ } | ForEach-Object { if ($_.Length -gt 255) { $_.Substring(0, 255) } else { $_ } } | Select-Object -First 100)
+# Outlook joins an item's categories with the Windows list separator (Control Panel\International sList) and splits
+# what is written to Categories on it.
+function Hyper-ListSeparator {
+  $separator = ''
+  try { $separator = [string](Get-ItemProperty -Path 'HKCU:\Control Panel\International' -Name sList -ErrorAction Stop).sList } catch {}
+  if (!$separator.Trim()) { $separator = [string][Globalization.CultureInfo]::CurrentCulture.TextInfo.ListSeparator }
+  $separator = $separator.Trim(); if (!$separator) { $separator = ',' }
+  return $separator
+}
+# An item's category labels, each exactly as stored: the item's Keywords list when Outlook gives it, so a label is never
+# split; otherwise the Categories text split only on the list separator Outlook joined it with. Every label, uncapped.
+$HyperKeywords = 'http://schemas.microsoft.com/mapi/string/{00020329-0000-0000-C000-000000000046}/Keywords'
+function Hyper-MailLabels($item) {
+  $labels = $null
+  try { $stored = $item.PropertyAccessor.GetProperty($HyperKeywords); if ($null -ne $stored) { $labels = @($stored | ForEach-Object { [string]$_ }) } } catch {}
+  if ($null -eq $labels) {
+    $text = ''; try { $text = [string]$item.Categories } catch {}
+    $labels = @($text.Split([string[]]@(Hyper-ListSeparator), [StringSplitOptions]::None) | ForEach-Object { $_.Trim() })
+  }
+  return @($labels | Where-Object { $_ -and $_.Trim() })
+}
+# What a bot is shown: at most 100 labels.
+function Hyper-MailCategories($item) { return @(Hyper-MailLabels $item | Select-Object -First 100 | ForEach-Object { if ($_.Length -gt 255) { $_.Substring(0, 255) } else { $_ } }) }
+# A mail page cursor's key for a message: the first 16 hex digits of the SHA-256 of its upper-case EntryID.
+function Hyper-MailKey([string]$id) {
+  if ($null -eq $script:HyperSha) { $script:HyperSha = [Security.Cryptography.SHA256]::Create() }
+  return [BitConverter]::ToString($script:HyperSha.ComputeHash([Text.Encoding]::ASCII.GetBytes($id.ToUpperInvariant())), 0, 8).Replace('-', '')
 }
 # A COM property read that fails loudly: PowerShell's own property access turns a failed read into $null. Collections
 # and $null come back as they are.
@@ -1148,29 +1170,53 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         if ($a.since) { $filters += $field + " >= '" + (Hyper-Date $a.since).ToString('dd MMM yyyy HH:mm', $culture) + "'" }
         if ($a.before) { $filters += $field + " < '" + (Hyper-Date $a.before).ToString('dd MMM yyyy HH:mm', $culture) + "'" }
         if ($a.unreadOnly) { $filters += '[UnRead] = True' }
+        # A cursor (after) continues a page: messages newer than its time, and those it names at that same time, were
+        # handled already. Outlook filters to the minute, so the rest of that minute is compared here.
+        $afterAt = ''; $afterKeys = @()
+        if ($null -ne $a.after) {
+          $afterAt = [string]$a.after.at; $afterKeys = @($a.after.keys | ForEach-Object { [string]$_ })
+          $bound = Hyper-Date $afterAt; $bound = $bound.AddTicks(-($bound.Ticks % [TimeSpan]::TicksPerMinute)).AddMinutes(1)
+          $filters += $field + " < '" + $bound.ToString('dd MMM yyyy HH:mm', $culture) + "'"
+        }
         $items = $folder.Items
         if ($filters.Count) { $items = $items.Restrict($filters -join ' AND ') }
         $items.Sort($field, $true)
-        # offset counts matching messages, newest first; one more match than the page means there are more.
-        $list = New-Object Collections.ArrayList; $seen = 0; $matched = 0; $more = $false; $capped = $false; $item = $items.GetFirst()
+        # Newest first; one more match than the page means there are more. Each returned message carries its sort time (at),
+        # from which the next page's cursor is made. A scan that stops at 3000 messages stops between two times, and scan
+        # names where it stopped (every message looked at in its last time) so the next call goes on from there.
+        $list = New-Object Collections.ArrayList; $seen = 0; $more = $false; $capped = $false; $lastAt = $null; $lastKeys = New-Object Collections.ArrayList; $item = $items.GetFirst()
         while ($null -ne $item) {
-          if ($seen -ge 3000) { $capped = $true; if ([Runtime.InteropServices.Marshal]::IsComObject($item)) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($item) }; break }
-          $seen++
           try {
-            if ([int]$item.Class -in $HyperMailClasses) {
-              $match = !$a.subject -or ([string]$item.Subject).IndexOf([string]$a.subject, [StringComparison]::OrdinalIgnoreCase) -ge 0
-              if ($match -and $a.from) { $sender = Hyper-Sender $item; $match = ($sender.name + ' ' + $sender.email).IndexOf([string]$a.from, [StringComparison]::OrdinalIgnoreCase) -ge 0 }
-              if ($match) {
-                if ($list.Count -ge [int]$a.max) { $more = $true }
-                elseif ($matched -ge [int]$a.offset) { [void]$list.Add((Hyper-MailSummary $item ([bool]$a.preview))) }
-                $matched++
+            $time = if ($field -eq '[ReceivedTime]') { $item.ReceivedTime } else { $item.LastModificationTime }
+            $at = Hyper-Utc $time; $key = Hyper-MailKey ([string]$item.EntryID)
+            $handled = $afterAt -and (([string]::CompareOrdinal($at, $afterAt) -gt 0) -or (($at -eq $afterAt) -and ($afterKeys -contains $key)))
+            if (!$handled) {
+              if ($seen -ge 3000 -and $at -ne $lastAt) { $capped = $true }
+              elseif ($seen -ge 6000) { $capped = $true; $lastAt = $null }
+              else {
+                $seen++
+                if ($at -ne $lastAt) { $lastAt = $at; $lastKeys.Clear() }
+                [void]$lastKeys.Add($key)
+                if ([int]$item.Class -in $HyperMailClasses) {
+                  $match = !$a.subject -or ([string]$item.Subject).IndexOf([string]$a.subject, [StringComparison]::OrdinalIgnoreCase) -ge 0
+                  if ($match -and $a.from) { $sender = Hyper-Sender $item; $match = ($sender.name + ' ' + $sender.email).IndexOf([string]$a.from, [StringComparison]::OrdinalIgnoreCase) -ge 0 }
+                  if ($match) {
+                    if ($list.Count -ge [int]$a.max) { $more = $true }
+                    else { $summary = Hyper-MailSummary $item ([bool]$a.preview); $summary.at = $at; [void]$list.Add($summary) }
+                  }
+                }
               }
             }
           } finally { if ([Runtime.InteropServices.Marshal]::IsComObject($item)) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($item) } }
-          if ($more) { break }
+          if ($more -or $capped) { break }
           $item = $items.GetNext()
         }
-        $value = @{ items = @($list); more = $more; capped = $capped }
+        $scan = $null
+        if ($capped -and $null -ne $lastAt) {
+          $keys = @($lastKeys); if ($lastAt -eq $afterAt) { $keys = @($keys + $afterKeys | Select-Object -Unique) }
+          if ($keys.Count -le 100) { $scan = @{ at = $lastAt; keys = @($keys) } }
+        }
+        $value = @{ items = @($list); more = $more; capped = $capped; scan = $scan }
       }
       'mail.folders' {
         $script:HyperMailFoldersCut = $false; $list = New-Object Collections.ArrayList
@@ -1181,6 +1227,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'mail.createFolder' {
         if ([string](Hyper-Account).SmtpAddress -ne [string]$a.account) { throw 'The Outlook account changed after approval; nothing was created.' }
         $parent = Hyper-MailFolder ([string]$a.parent); Hyper-MailInto $parent
+        if ((Hyper-MailFolderPath $parent) -cne [string]$a.parentPath) { throw 'That folder was renamed or moved after approval; nothing was created.' }
         $name = ([string]$a.name).Trim()
         foreach ($child in $parent.Folders) { if ([string]$child.Name -eq $name) { throw ('A folder named "' + $name + '" already exists in ' + (Hyper-MailFolderPath $parent) + '; nothing was created.') } }
         Hyper-Commit; $folder = $parent.Folders.Add($name)
@@ -1195,13 +1242,14 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
           $item = Hyper-MailResolve ([string]$id); $parent = $item.Parent
           [void](Hyper-MailFolder ([string]$parent.EntryID))
           $summary = Hyper-MailSummary $item $false
-          @{ id = $summary.id; subject = $summary.subject; from = $summary.from; received = $summary.received; folder = [string]$parent.EntryID; folderPath = (Hyper-MailFolderPath $parent)
+          @{ id = $summary.id; kind = $summary.kind; subject = $summary.subject; from = $summary.from; received = $summary.received; folder = [string]$parent.EntryID; folderPath = (Hyper-MailFolderPath $parent)
             unread = $summary.unread; importance = $summary.importance; flag = $summary.flag; categories = $summary.categories }
         })
       }
       'mail.move' {
         $items = Hyper-MailBatch $a
         $target = Hyper-MailFolder ([string]$a.folder); Hyper-MailInto $target
+        if ((Hyper-MailFolderPath $target) -cne [string]$a.folderPath) { throw 'That folder was renamed or moved after approval; nothing was moved.' }
         foreach ($item in $items) { if ([string]$item.Parent.EntryID -eq [string]$target.EntryID) { throw 'A message is already in that folder; nothing was moved.' } }
         Hyper-Commit
         $moved = New-Object Collections.ArrayList; $failed = New-Object Collections.ArrayList; $ids = @($a.ids)
@@ -1215,29 +1263,53 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'mail.update' {
         $items = Hyper-MailBatch $a
         $add = @($a.addCategories | ForEach-Object { ([string]$_).Trim() }); $remove = @($a.removeCategories | ForEach-Object { ([string]$_).Trim() })
-        Hyper-Commit
-        if ($add.Count) {
-          # A new category name joins the owner's category list (no colour), as typing it in Outlook does.
-          $master = $ns.Categories; $known = @(for ($i = 1; $i -le [int]$master.Count; $i++) { [string]$master.Item($i).Name })
-          foreach ($name in $add) { if ($known -notcontains $name) { [void]$master.Add($name) } }
+        $create = @($a.createCategories | ForEach-Object { ([string]$_).Trim() })
+        $separator = Hyper-ListSeparator; $flag = [string]$a.flag
+        foreach ($name in @($add + $remove)) { if ($name.Contains($separator)) { throw ('A category name cannot hold the list separator "' + $separator + '"; nothing was changed.') } }
+        # Every message is checked for every requested change before anything changes, so a call that cannot be done in
+        # full changes nothing (no category is created for it either). A flag already as asked is left alone: flagging
+        # again would clear its due date. Category changes keep every other label exactly as it is.
+        $plans = New-Object Collections.ArrayList; $refused = New-Object Collections.ArrayList
+        foreach ($item in $items) {
+          $plan = @{ flag = $false; labels = $null }
+          $what = '"' + (Hyper-ClipField ([string]$item.Subject) 60) + '"'
+          if ($flag) {
+            $state = Hyper-MailFlag $item
+            $plan.flag = (($flag -eq 'flag') -and ($state -ne 'flagged')) -or (($flag -eq 'complete') -and ($state -ne 'complete')) -or (($flag -eq 'clear') -and ($state -ne 'none'))
+            if ($plan.flag -and [int]$item.Class -ne 43) { [void]$refused.Add($what + ' cannot take a follow-up flag (only mail messages can)') }
+          }
+          if ($add.Count -or $remove.Count) {
+            $labels = @(Hyper-MailLabels $item)
+            $next = New-Object Collections.ArrayList
+            foreach ($label in $labels) { if ($remove -notcontains $label.Trim()) { [void]$next.Add($label) } }
+            foreach ($name in $add) { if (@($next | ForEach-Object { $_.Trim() }) -notcontains $name) { [void]$next.Add($name) } }
+            if ((@($next) -join [string][char]10) -cne ($labels -join [string][char]10)) { $plan.labels = @($next) }
+            if ($null -ne $plan.labels -and @($labels | Where-Object { $_.Contains($separator) -or $_ -cne $_.Trim() }).Count) { [void]$refused.Add($what + ' has a category whose name Outlook would change if its categories were rewritten') }
+          }
+          [void]$plans.Add($plan)
         }
-        $separator = (Hyper-ListSeparator) + ' '
-        $updated = New-Object Collections.ArrayList; $failed = New-Object Collections.ArrayList; $ids = @($a.ids)
+        if ($refused.Count) { throw ('Nothing was changed: ' + ($refused -join '; ') + '. Leave these messages out of this change.') }
+        # A new category name joins the owner's category list (no colour), as typing it in Outlook does: only names a
+        # message gets, and only names the card said are new.
+        $master = $ns.Categories; $known = @(for ($i = 1; $i -le [int]$master.Count; $i++) { [string]$master.Item($i).Name })
+        $used = @($plans | Where-Object { $null -ne $_.labels } | ForEach-Object { $_.labels })
+        $missing = @($add | Where-Object { $known -notcontains $_ -and $used -contains $_ })
+        foreach ($name in $missing) { if ($create -notcontains $name) { throw ('The category "' + $name + '" is no longer in your category list; nothing was changed.') } }
+        Hyper-Commit
+        foreach ($name in $missing) { [void]$master.Add($name) }
+        $updated = New-Object Collections.ArrayList; $failed = New-Object Collections.ArrayList; $kept = New-Object Collections.ArrayList; $ids = @($a.ids)
         for ($i = 0; $i -lt $items.Count; $i++) {
-          $item = $items[$i]
+          $item = $items[$i]; $plan = $plans[$i]
           try {
             if ($null -ne $a.read) { $item.UnRead = ![bool]$a.read }
             if ($null -ne $a.importance) { $item.Importance = [int]$a.importance }
-            switch ([string]$a.flag) { 'flag' { $item.MarkAsTask(4) } 'complete' { $item.MarkAsTask(5) } 'clear' { $item.ClearTaskFlag() } }
-            if ($add.Count -or $remove.Count) {
-              $names = @(Hyper-MailCategories $item | Where-Object { $remove -notcontains $_ })
-              foreach ($name in $add) { if ($names -notcontains $name) { $names += $name } }
-              $item.Categories = $names -join $separator
-            }
+            if ($plan.flag) { switch ($flag) { 'flag' { $item.MarkAsTask(4) } 'complete' { $item.MarkAsTask(5) } 'clear' { $item.ClearTaskFlag() } } }
+            elseif ($flag) { [void]$kept.Add([string]$ids[$i]) }
+            if ($null -ne $plan.labels) { $item.Categories = @($plan.labels) -join ($separator + ' ') }
             $item.Save(); [void]$updated.Add([string]$ids[$i])
           } catch { [void]$failed.Add((Hyper-MailFailure ([string]$ids[$i]) $_)) }
         }
-        $value = @{ updated = @($updated); failed = @($failed) }
+        $value = @{ updated = @($updated); failed = @($failed); flagKept = @($kept) }
       }
       'mail.read' {
         # A header read (maxChars 0, for an approval card) takes no text from the message.
