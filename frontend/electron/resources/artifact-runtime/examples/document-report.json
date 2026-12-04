@@ -1,0 +1,162 @@
+{
+  "title": "Northline pickup pilot",
+  "subtitle": "Four-week operating report and expansion decision",
+  "author": "Fulfillment Operations",
+  "date": "30 November 2026",
+  "subject": "Pilot closeout",
+  "keywords": [
+    "store pickup",
+    "pilot",
+    "operations"
+  ],
+  "theme": {
+    "page_size": "letter",
+    "font": "Calibri",
+    "heading_font": "Calibri",
+    "accent": "#1D4ED8",
+    "accent2": "#0F766E",
+    "text": "#172554",
+    "muted": "#475569",
+    "margins_in": [
+      0.85,
+      0.9,
+      0.8,
+      0.9
+    ]
+  },
+  "cover": true,
+  "toc": true,
+  "header": {
+    "text": "NORTHLINE  /  PICKUP OPERATIONS"
+  },
+  "footer": {
+    "text": "Pilot closeout",
+    "page_number": true,
+    "align": "right"
+  },
+  "blocks": [
+    {
+      "type": "heading",
+      "text": "Decision and results"
+    },
+    {
+      "type": "paragraph",
+      "lead": true,
+      "text": "Approve a **two-week Riverside trial**. Northline reached the 95% on-time target in each of the final two weeks. Keep the 18:00 pickup promise and roster a named evening lead at both stores."
+    },
+    {
+      "type": "keyvalue",
+      "columns": 2,
+      "items": [
+        {
+          "label": "Pilot site",
+          "value": "Northline Market"
+        },
+        {
+          "label": "Review period",
+          "value": "2–29 November 2026"
+        },
+        {
+          "label": "Volume",
+          "value": "2,800 orders"
+        },
+        {
+          "label": "On-time target",
+          "value": "95% per week"
+        }
+      ]
+    },
+    {
+      "type": "spacer",
+      "height_pt": 6
+    },
+    {
+      "type": "table",
+      "header": [
+        "Week of",
+        "Orders",
+        "Ready by 18:00",
+        "On time"
+      ],
+      "rows": [
+        [
+          "2 November",
+          640,
+          576,
+          "90.0%"
+        ],
+        [
+          "9 November",
+          690,
+          635,
+          "92.0%"
+        ],
+        [
+          "16 November",
+          715,
+          680,
+          "95.1%"
+        ],
+        [
+          "23 November",
+          755,
+          725,
+          "96.0%"
+        ]
+      ],
+      "widths_in": [
+        2,
+        1.2,
+        1.8,
+        1.7
+      ],
+      "header_fill": "#1D4ED8",
+      "align": [
+        "left",
+        "right",
+        "right",
+        "right"
+      ],
+      "caption": "Rates use ready orders divided by all orders. Display values are rounded to one decimal."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "What changed on the evening shift"
+    },
+    {
+      "type": "bullets",
+      "items": [
+        "The shift lead checks the open queue at 16:30 and assigns each exception to one person.",
+        "Fulfillment stages cold orders separately, then scans both bags before marking the order ready."
+      ]
+    },
+    {
+      "type": "quote",
+      "text": "The 16:30 check gives us time to fix a missing bag before customers arrive.",
+      "attribution": "Northline evening shift lead"
+    },
+    {
+      "type": "heading",
+      "text": "Riverside trial plan"
+    },
+    {
+      "type": "numbered",
+      "items": [
+        "Assign a lead and backup for every evening shift before the trial opens.",
+        "Record the ready count and total orders at close each day.",
+        "Review both weeks against the 95% target before adding another site."
+      ]
+    },
+    {
+      "type": "code",
+      "language": "excel",
+      "caption": "On-time rate in the weekly worksheet",
+      "text": "=D3/C3"
+    },
+    {
+      "type": "paragraph",
+      "text": "The closeout uses illustrative pilot data. The workbook contains the weekly order counts and the formulas behind this report."
+    }
+  ]
+}

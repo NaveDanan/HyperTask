@@ -59,6 +59,7 @@ pub fn init(folder: Weak<FolderManager>) -> AFPlugin {
     .event(FolderEvent::GetSharedUsers, get_shared_users_handler)
     .event(FolderEvent::GetSharedViews, get_shared_views_handler)
     .event(FolderEvent::GetSharedViewSection, get_shared_view_section_handler)
+    .event(FolderEvent::GetCloudSharedUsers, get_cloud_shared_users_handler)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Display, Hash, ProtoBuf_Enum, Hyper_Event)]
@@ -247,4 +248,8 @@ pub enum FolderEvent {
 
   #[event(input = "ViewIdPB", output = "GetSharedViewSectionResponsePB")]
   GetSharedViewSection = 60,
+
+  /// [HyperTask] GetSharedUsers answered by HyperCloud (no local cache); fails when the cloud cannot be reached.
+  #[event(input = "GetSharedUsersPayloadPB", output = "RepeatedSharedUserPB")]
+  GetCloudSharedUsers = 61,
 }

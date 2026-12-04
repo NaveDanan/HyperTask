@@ -3402,5 +3402,118 @@
     "tryAgain": "Essayer à nouveau",
     "rewrite": "Récrire",
     "insertBelow": "Insérer ci-dessous"
+  },
+  "hyperDesktop": {
+    "developerSectionTitle": "Développeur",
+    "developerMode": {
+      "title": "Mode développeur",
+      "description": "Afficher les détails pour les développeurs, comme les outils principaux de Hyper-Bot dans les paramètres du bot. Les bots peuvent utiliser les outils principaux que cette option soit activée ou non ; elle se contente de les afficher avec leurs paramètres d'approbation."
+    }
+  },
+  "hyperFolderBrowser": {
+    "sort": {
+      "name": "Nom",
+      "modified": "Date de modification",
+      "type": "Type",
+      "size": "Taille"
+    },
+    "view": {
+      "grid": "Grandes icônes",
+      "tiles": "Mosaïques",
+      "list": "Liste",
+      "details": "Détails"
+    },
+    "viewToggle": "Affichage {view}",
+    "viewMenu": "Affichage : {view}",
+    "viewButton": "Affichage",
+    "layout": "Disposition",
+    "sortButton": "Trier",
+    "sortBy": "Trier par",
+    "sortMenu": "Trier par {key}, {direction}",
+    "ascending": "Croissant",
+    "descending": "Décroissant",
+    "ascendingState": "croissant",
+    "descendingState": "décroissant",
+    "items": {
+      "one": "{} élément",
+      "other": "{} éléments"
+    },
+    "results": {
+      "one": "{} résultat",
+      "other": "{} résultats"
+    },
+    "folderAria": "Dossier {name}, {items}",
+    "fileFolder": "Dossier de fichiers",
+    "fileFolderItems": "Dossier de fichiers · {items}",
+    "actions": "Actions",
+    "upOneLevel": "Remonter d'un niveau",
+    "upOneLevelHint": "Remonter d'un niveau (Retour arrière)",
+    "folderPath": "Chemin du dossier",
+    "openFolder": "Ouvrir le dossier",
+    "openFolderNamed": "Ouvrir le dossier {name}",
+    "open": "Ouvrir",
+    "close": "Fermer",
+    "openFile": "Ouvrir {name}",
+    "closePreviewOf": "Fermer l'aperçu de {name}",
+    "previewOf": "Aperçu de {name}",
+    "download": "Télécharger",
+    "downloadFile": "Télécharger {name}",
+    "deleteFile": "Supprimer {name}",
+    "confirmDelete": "Confirmer la suppression de {name}",
+    "keep": "Conserver",
+    "delete": "Supprimer",
+    "emptyFile": "(Fichier vide)",
+    "emptyTitle": "Ce dossier est vide",
+    "emptyDescription": "Les fichiers créés ou importés ici apparaîtront dans ce dossier.",
+    "loading": "Chargement des fichiers…",
+    "noMatch": "Aucun fichier ne correspond à « {query} »",
+    "clearFilter": "Effacer le filtre",
+    "filterFiles": "Filtrer les fichiers",
+    "search": "Rechercher dans {folder}",
+    "upload": "Importer",
+    "uploading": "Importation…",
+    "refresh": "Actualiser",
+    "saved": "{name} enregistré.",
+    "viewModeGroup": "Mode d'affichage du dossier",
+    "errors": {
+      "openFolder": "Impossible d'ouvrir le dossier.",
+      "refresh": "Impossible d'actualiser le dossier.",
+      "openFile": "Impossible d'ouvrir {name}.",
+      "saveFile": "Impossible d'enregistrer {name}.",
+      "deleteFile": "Impossible de supprimer {name}."
+    }
+  },
+  "hyperProjectFiles": {
+    "title": "Fichiers du projet",
+    "fileCount": {
+      "one": "{} fichier",
+      "other": "{} fichiers"
+    },
+    "folderTitle": "Fichiers de {project}",
+    "folderPath": "{project} / Fichiers",
+    "folderPathFallback": "Projet / Fichiers",
+    "openFolder": "Ouvrir le dossier du projet",
+    "emptyTitle": "Aucun fichier de projet",
+    "emptyDescription": "Les fichiers que Hyper-Bot crée pour ce projet sont enregistrés ici.",
+    "loadFailed": "Impossible de charger les fichiers du projet.",
+    "unavailable": "Les fichiers du projet ne sont pas disponibles."
+  },
+  "hyperBotTools": {
+    "coreTitle": "Outils de base",
+    "coreRegion": "Outils de base de @{botId}",
+    "coreIntro": "Chaque bot dispose d'outils de base pour travailler dans l'application HyperTask. Les lectures demandent une approbation au niveau Supervised, les écritures en demandent une sauf si le bot a l'accès Full, et les outils destructifs en demandent une à chaque fois sauf si vous désactivez Ask pour cet outil."
+  },
+  "hyperBotLiveExcel": {
+    "title": "Autoriser ce bot à contrôler les classeurs Excel ouverts",
+    "description": "Le bot peut lister, lire et modifier les classeurs ouverts dans Microsoft Excel pour ordinateur sous Windows. Les modifications et les enregistrements vous demandent d'abord votre approbation et indiquent le classeur, la feuille et la plage, sauf si vous désactivez Ask pour cet outil. N'activez cette option que pour les bots auxquels vous confiez vos fichiers ouverts.",
+    "unavailable": "Indisponible sur ce PC : {problem}",
+    "ready": "Microsoft Excel pour ordinateur est disponible.",
+    "group": "Classeurs Excel ouverts",
+    "tools": {
+      "list": "Lister les classeurs Excel ouverts",
+      "read": "Lire des plages dans les classeurs Excel ouverts",
+      "write": "Modifier des cellules dans les classeurs Excel ouverts",
+      "save": "Enregistrer les classeurs Excel ouverts"
+    }
   }
 }

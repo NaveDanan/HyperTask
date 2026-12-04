@@ -1,0 +1,4 @@
+interface:
+  display_name: "Excel Live Control"
+  short_description: "Read and edit an open Excel workbook on Windows"
+  default_prompt: "Use $excel-live-control to read the requested range in my open Excel workbook."

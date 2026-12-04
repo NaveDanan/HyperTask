@@ -66,6 +66,21 @@ export class HyperBotsProjectCore {
     await this.call(event, toBinary(input, create(input, payload)), true);
   }
 
+  /**
+   * A write sent right after a check the caller just made (e.g. that an item is still in the trash): the account and
+   * workspace must already be pinned in this call, and nothing is awaited between this call and the event being sent.
+   */
+  async writeVoidNow<I extends DescMessage>(event: string, input: I, payload: MessageInitShape<I>): Promise<void> {
+    if (this.workspaceId === undefined) throw new HyperBotsToolError('refused', 'Check the HyperTask account and workspace before this change.');
+    await this.call(event, toBinary(input, create(input, payload)), true);
+  }
+
+  /** writeVoidNow for a write that returns a result (e.g. the row or field it created). */
+  async writeNow<D extends DescMessage, I extends DescMessage>(event: string, output: D, input: I, payload: MessageInitShape<I>): Promise<MessageShape<D>> {
+    if (this.workspaceId === undefined) throw new HyperBotsToolError('refused', 'Check the HyperTask account and workspace before this change.');
+    return fromBinary(output, await this.call(event, toBinary(input, create(input, payload)), true));
+  }
+
   private checkActive(): void {
     if (this.signal.aborted) throw new HyperBotsToolError('refused', 'The HyperTask request was cancelled before this step.');
   }

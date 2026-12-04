@@ -1,0 +1,4 @@
+interface:
+  display_name: "Presentations"
+  short_description: "Build and verify PowerPoint decks from JSON"
+  default_prompt: "Use $presentations to build, render, and check a PowerPoint deck from my outline."

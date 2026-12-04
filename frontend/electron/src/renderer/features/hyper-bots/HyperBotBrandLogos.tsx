@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import { FolderOpen, KeyRound, ListTodo, Newspaper } from 'lucide-react';
+import { FileSpreadsheet, FolderOpen, KeyRound, ListTodo, Newspaper } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { hyperBotToolProvider, type HyperBotToolProvider } from './HyperBotToolProvider';
 type HyperBrandLogoProps = { size?: number; className?: string };
@@ -36,7 +36,7 @@ export function HyperJiraLogo({ size = 14, className }: HyperBrandLogoProps) {
 export function HyperBotProviderLogo({ provider, ...props }: HyperBrandLogoProps & { provider: HyperBotToolProvider | null }) {
   if (provider === 'outlook') return <HyperOutlookLogo {...props} />;
   if (provider === 'jira') return <HyperJiraLogo {...props} />;
-  const Icon = provider === 'newsletter' ? Newspaper : provider === 'hypertask' ? ListTodo : provider === 'files' ? FolderOpen : provider === 'vault' ? KeyRound : null;
+  const Icon = provider === 'newsletter' ? Newspaper : provider === 'hypertask' ? ListTodo : provider === 'files' ? FolderOpen : provider === 'vault' ? KeyRound : provider === 'excel' ? FileSpreadsheet : null;
   return Icon ? <Icon size={props.size ?? 14} className={cn('hb-brand-logo', props.className)} aria-hidden="true" focusable="false" /> : null;
 }
 export function HyperBotToolLogo({ tool, ...props }: HyperBrandLogoProps & { tool: string }) {

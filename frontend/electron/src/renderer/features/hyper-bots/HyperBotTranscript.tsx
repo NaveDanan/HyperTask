@@ -10,7 +10,7 @@ import { HyperBotAvatarFor, HyperBotMembersAvatar } from './HyperBotAvatar';
 import { HyperBotTurnTools } from './HyperBotApproval';
 import { HyperBotRichText } from './HyperBotMentionPopover';
 import { hyperBotDescription } from './HyperBotSettings';
-import { HyperBotA2ui } from './HyperBotA2ui';
+import { HyperBotOpenUi } from './HyperBotOpenUi';
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
 const dateFormat = new Intl.DateTimeFormat();
 const clock = (iso: string) => { const date = new Date(iso); return isNaN(date.getTime()) ? '' : timeFormat.format(date); };
@@ -102,7 +102,7 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
     {groups.map(group => { const first = group.messages[0]!, user = first.author.kind === 'user', sender = first.author.kind === 'bot' ? snapshot.settings.bots.find(row => row.id === author(first)) : undefined;
       return <div className="transcript-group" key={group.key}>{group.divider && <div className="divider">{group.date}</div>}<div className={cn('group', user ? 'is-right' : 'is-left')}>
         {!bot && !user && sender && <div className="sender-label"><HyperBotAvatarFor bot={sender} size={16} /><span>{sender.name}</span></div>}
-        {group.messages.map((message, index) => <Fragment key={message.id}><article data-message-id={message.id} className={cn('bubble-wrap', user ? 'is-right' : 'is-left', !user && message.a2ui && 'has-a2ui')} aria-label={user ? 'You' : botName(message.author.kind === 'bot' ? message.author.botId : '')} tabIndex={0}>
+        {group.messages.map((message, index) => <Fragment key={message.id}><article data-message-id={message.id} className={cn('bubble-wrap', user ? 'is-right' : 'is-left', !user && message.openui && 'has-openui')} aria-label={user ? 'You' : botName(message.author.kind === 'bot' ? message.author.botId : '')} tabIndex={0}>
           <div className={cn('bubble', user ? 'is-user' : 'is-agent', group.messages.length > 1 && (index === 0 ? 'is-first' : index === group.messages.length - 1 ? 'is-last' : 'is-mid'))}>
             {message.model && !message.interaction && <span className="bubble__model">{message.model}</span>}
             {message.secretRequest && message.runId && message.author.kind === 'bot' && <HyperBotSecretRequestCard
@@ -110,7 +110,7 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
             {!!message.text && (user ? <p className="bubble__plain [unicode-bidi:plaintext] text-start">{message.interaction ? message.text : <HyperBotRichText text={message.text} bots={snapshot.settings.bots} />}</p> : <MessageMarkdown content={message.text} className="md [&_li]:[unicode-bidi:plaintext] [&_p]:[unicode-bidi:plaintext] [&_li]:text-start [&_p]:text-start" />)}
             {(!!message.attachments?.length || !!message.artifacts?.length) && <HyperBotMessageFiles message={message} bots={snapshot.settings.bots} />}
           </div><time dateTime={message.createdAt} className="bubble__time">{clock(message.createdAt)}</time>
-          {!user && message.a2ui && <HyperBotA2ui roomId={message.roomId} messageId={message.id} messages={message.a2ui} onAction={onAction} />}
+          {!user && message.openui && <HyperBotOpenUi roomId={message.roomId} messageId={message.id} code={message.openui} onAction={onAction} />}
         </article>{toolsAt(message.id)}</Fragment>)}
       </div>{failures.get(group.key)?.map(run => failure(run, false))}</div>;
     })}

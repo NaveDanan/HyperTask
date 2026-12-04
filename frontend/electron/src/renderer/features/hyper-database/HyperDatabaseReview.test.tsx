@@ -49,6 +49,8 @@ vi.mock('./views/calendar/useHyperCalendarEvents', () => ({ useHyperCalendarEven
 vi.mock('@/features/hyper-home/HyperHomeProjectSelection', async importOriginal => ({ ...await importOriginal<typeof import('@/features/hyper-home/HyperHomeProjectSelection')>(), useHyperHomeProjectSelection: () => ({ selectedProjects: new Set<string>(), toggleProject: vi.fn(), selectAllProjects: vi.fn() }) }));
 vi.mock('@/ui', () => ({ showToast: vi.fn() }));
 vi.mock('@/ui/toast', () => ({ showToast: vi.fn() }));
+// These tests call components as functions with positional hook mocks: the tab draft guard (a context read) is a no-op.
+vi.mock('@/features/tabs/HyperTabGuards', async importOriginal => ({ ...await importOriginal<typeof import('@/features/tabs/HyperTabGuards')>(), useHyperUnsavedGuard: () => {} }));
 
 let controller: HyperDatabaseController;
 const field = (id: string, type: FieldType, isPrimary = false): HyperField => ({ id, name: id, type, isPrimary, options: [], settings: create(FieldSettingsPBSchema), proto: create(FieldPBSchema, { id, name: id, fieldType: type, isPrimary }) });

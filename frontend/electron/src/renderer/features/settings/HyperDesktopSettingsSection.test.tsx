@@ -22,6 +22,7 @@ describe('HyperDesktopSettingsView', () => {
           hotkey: 'Ctrl+Alt+Space',
           hotkeyRegistered: true,
           updateReleaseUri: HYPER_UPDATES_DEFAULT_URI,
+          developerMode: false,
         }}
         onUpdate={vi.fn()}
       />,
@@ -53,6 +54,7 @@ describe('HyperDesktopSettingsView', () => {
           hotkeyRegistered: false,
           hotkeyError: 'Shortcut conflict detected',
           updateReleaseUri: 'https://updates.internal/hypertask/releases.json',
+          developerMode: false,
         }}
         onUpdate={vi.fn()}
         updates={{

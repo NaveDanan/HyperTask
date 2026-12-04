@@ -1,0 +1,4 @@
+interface:
+  display_name: "Spreadsheets"
+  short_description: "Build and verify Excel workbooks from JSON"
+  default_prompt: "Use $spreadsheets to build and verify an Excel workbook with formulas and a chart."

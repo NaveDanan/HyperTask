@@ -1,0 +1,23 @@
+{
+  "author": {
+    "name": "Artifact Runtime Contributors"
+  },
+  "description": "Build and inspect spreadsheets, including work in a connected Excel session.",
+  "homepage": "https://github.com/OWNER/artifact-runtime",
+  "interface": {
+    "default_prompt": "Build a budget workbook with monthly totals.",
+    "display_name": "Spreadsheets",
+    "short_description": "Build and inspect spreadsheets, including work in a connected Excel session."
+  },
+  "keywords": [
+    "artifact-runtime",
+    "excel",
+    "formulas",
+    "xlsx"
+  ],
+  "license": "MIT",
+  "name": "spreadsheets",
+  "repository": "https://github.com/OWNER/artifact-runtime",
+  "skills": "./skills/",
+  "version": "0.1.0"
+}

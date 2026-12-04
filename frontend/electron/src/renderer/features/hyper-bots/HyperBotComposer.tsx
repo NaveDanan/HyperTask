@@ -1,7 +1,8 @@
 // Ported from bot-hq (web/src/components/Composer.tsx), Copyright (c) 2026 Nick Vasilescu, MIT License. See features/hyper-bots/NOTICE.md.
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type RefObject } from 'react';
-import { ArrowUp, Bot, Cpu, LoaderCircle, Paperclip, Plus, X } from 'lucide-react';
+import { ArrowUp, Bot, Cpu, LoaderCircle, Plus, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { HyperFileTypeIcon } from '@/components/HyperFileTypeIcon';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { HYPER_BOT_FILE_ACCEPT, type HyperBotUpload } from '@shared/HyperBotFiles';
 import { HYPER_BOT_PROMPT_LIMIT, hyperBotSkillInvocation } from '@shared/HyperBotPromptContext';
@@ -126,7 +127,7 @@ export function HyperBotsComposer({ text, model, models, sending, hint, name = '
     }} />}
     {!!uploads?.length && <ul className="hb-composer-files" aria-label="Attached files">
       {uploads.map((file, index) => <li className="hb-file-chip" key={file.name + '-' + index}>
-        <Paperclip size={14} aria-hidden="true" /><HyperBotFileNameText name={file.name} />
+        <HyperFileTypeIcon name={file.name} size={14} variant="inline" /><HyperBotFileNameText name={file.name} />
         <button type="button" className="icon-btn" aria-label={'Remove attachment ' + file.name} disabled={sending || preparingFiles} onClick={() => onRemoveFile?.(file)}><X size={14} /></button>
       </li>)}
     </ul>}

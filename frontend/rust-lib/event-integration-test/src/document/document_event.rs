@@ -327,6 +327,7 @@ impl DocumentEventTest {
     let payload = ApplyActionPayloadPB {
       document_id: document_id.to_string(),
       actions: vec![action],
+      expected_revision: None,
     };
     self.apply_actions(payload).await;
     new_block_id
@@ -353,6 +354,7 @@ impl DocumentEventTest {
     let payload = ApplyActionPayloadPB {
       document_id: document_id.to_string(),
       actions: vec![action],
+      expected_revision: None,
     };
     self.apply_actions(payload).await;
   }
@@ -373,6 +375,7 @@ impl DocumentEventTest {
     let payload = ApplyActionPayloadPB {
       document_id: document_id.to_string(),
       actions: vec![action],
+      expected_revision: None,
     };
     self.apply_actions(payload).await;
   }

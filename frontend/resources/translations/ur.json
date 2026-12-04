@@ -727,5 +727,118 @@
             "nature": "فطرت",
             "frequentlyUsed": "کثرت سے استعمال ہونے والے"
         }
+    },
+    "hyperDesktop": {
+        "developerSectionTitle": "ڈویلپر",
+        "developerMode": {
+            "title": "ڈویلپر موڈ",
+            "description": "ڈویلپر کی تفصیلات دکھائیں، جیسے بوٹ کی ترتیبات میں Hyper-Bot کے بنیادی ٹولز۔ یہ آن ہو یا نہ ہو، بوٹس بنیادی ٹولز استعمال کر سکتے ہیں؛ یہ صرف انہیں اور ان کی منظوری کی ترتیبات کو دکھاتا ہے۔"
+        }
+    },
+    "hyperFolderBrowser": {
+        "sort": {
+            "name": "نام",
+            "modified": "ترمیم کی تاریخ",
+            "type": "قسم",
+            "size": "سائز"
+        },
+        "view": {
+            "grid": "بڑے آئیکن",
+            "tiles": "ٹائلز",
+            "list": "فہرست",
+            "details": "تفصیلات"
+        },
+        "viewToggle": "{view} منظر",
+        "viewMenu": "منظر: {view}",
+        "viewButton": "منظر",
+        "layout": "لے آؤٹ",
+        "sortButton": "مرتب کریں",
+        "sortBy": "اس کے مطابق مرتب کریں",
+        "sortMenu": "{key} کے مطابق مرتب، {direction}",
+        "ascending": "صعودی",
+        "descending": "نزولی",
+        "ascendingState": "صعودی",
+        "descendingState": "نزولی",
+        "items": {
+            "one": "{} آئٹم",
+            "other": "{} آئٹمز"
+        },
+        "results": {
+            "one": "{} نتیجہ",
+            "other": "{} نتائج"
+        },
+        "folderAria": "فولڈر {name}، {items}",
+        "fileFolder": "فائل فولڈر",
+        "fileFolderItems": "فائل فولڈر · {items}",
+        "actions": "کارروائیاں",
+        "upOneLevel": "ایک سطح اوپر",
+        "upOneLevelHint": "ایک سطح اوپر (Backspace)",
+        "folderPath": "فولڈر کا راستہ",
+        "openFolder": "فولڈر کھولیں",
+        "openFolderNamed": "فولڈر {name} کھولیں",
+        "open": "کھولیں",
+        "close": "بند کریں",
+        "openFile": "{name} کھولیں",
+        "closePreviewOf": "{name} کا پیش منظر بند کریں",
+        "previewOf": "{name} کا پیش منظر",
+        "download": "ڈاؤن لوڈ کریں",
+        "downloadFile": "{name} ڈاؤن لوڈ کریں",
+        "deleteFile": "{name} حذف کریں",
+        "confirmDelete": "{name} کو حذف کرنے کی تصدیق کریں",
+        "keep": "رکھیں",
+        "delete": "حذف کریں",
+        "emptyFile": "(خالی فائل)",
+        "emptyTitle": "یہ فولڈر خالی ہے",
+        "emptyDescription": "یہاں بنائی یا اپ لوڈ کی گئی فائلیں اس فولڈر میں نظر آئیں گی۔",
+        "loading": "فائلیں لوڈ ہو رہی ہیں…",
+        "noMatch": "کوئی فائل «{query}» سے مماثل نہیں",
+        "clearFilter": "فلٹر صاف کریں",
+        "filterFiles": "فائلیں فلٹر کریں",
+        "search": "{folder} میں تلاش کریں",
+        "upload": "اپ لوڈ کریں",
+        "uploading": "اپ لوڈ ہو رہا ہے…",
+        "refresh": "ریفریش کریں",
+        "saved": "{name} محفوظ ہو گئی۔",
+        "viewModeGroup": "فولڈر منظر موڈ",
+        "errors": {
+            "openFolder": "فولڈر نہیں کھولا جا سکا۔",
+            "refresh": "فولڈر ریفریش نہیں ہو سکا۔",
+            "openFile": "{name} نہیں کھولی جا سکی۔",
+            "saveFile": "{name} محفوظ نہیں کی جا سکی۔",
+            "deleteFile": "{name} حذف نہیں کی جا سکی۔"
+        }
+    },
+    "hyperProjectFiles": {
+        "title": "پروجیکٹ فائلیں",
+        "fileCount": {
+            "one": "{} فائل",
+            "other": "{} فائلیں"
+        },
+        "folderTitle": "{project} کی فائلیں",
+        "folderPath": "{project} / فائلیں",
+        "folderPathFallback": "پروجیکٹ / فائلیں",
+        "openFolder": "پروجیکٹ فولڈر کھولیں",
+        "emptyTitle": "کوئی پروجیکٹ فائل نہیں",
+        "emptyDescription": "Hyper-Bot اس پروجیکٹ کے لیے جو فائلیں بناتا ہے وہ یہاں محفوظ کی جاتی ہیں۔",
+        "loadFailed": "پروجیکٹ فائلیں لوڈ نہیں ہو سکیں۔",
+        "unavailable": "پروجیکٹ فائلیں دستیاب نہیں ہیں۔"
+    },
+    "hyperBotTools": {
+        "coreTitle": "بنیادی ٹولز",
+        "coreRegion": "@{botId} کے بنیادی ٹولز",
+        "coreIntro": "ہر بوٹ کے پاس HyperTask ایپ میں کام کرنے کے لیے بنیادی ٹولز ہوتے ہیں۔ پڑھنے کے لیے Supervised سطح پر پوچھا جاتا ہے، لکھنے کے لیے پوچھا جاتا ہے جب تک کہ بوٹ کو Full رسائی حاصل نہ ہو، اور تباہ کن ٹولز ہر بار پوچھتے ہیں جب تک کہ آپ اس ٹول کے لیے Ask بند نہ کر دیں۔"
+    },
+    "hyperBotLiveExcel": {
+        "title": "اس بوٹ کو کھلی Excel ورک بکس کنٹرول کرنے کی اجازت دیں",
+        "description": "بوٹ Windows پر ڈیسک ٹاپ Microsoft Excel میں کھلی ورک بکس کی فہرست بنا سکتا ہے، انہیں پڑھ سکتا ہے اور تبدیل کر سکتا ہے۔ تبدیلیوں اور محفوظ کرنے سے پہلے آپ کی منظوری مانگی جاتی ہے اور ورک بک، شیٹ اور رینج دکھائی جاتی ہے، جب تک کہ آپ اس ٹول کے لیے Ask بند نہ کر دیں۔ اسے صرف ان بوٹس کے لیے آن کریں جن پر آپ اپنی کھلی فائلوں کے معاملے میں بھروسہ کرتے ہیں۔",
+        "unavailable": "اس پی سی پر دستیاب نہیں: {problem}",
+        "ready": "ڈیسک ٹاپ Microsoft Excel دستیاب ہے۔",
+        "group": "کھلی Excel ورک بکس",
+        "tools": {
+            "list": "کھلی Excel ورک بکس کی فہرست بنائیں",
+            "read": "کھلی Excel ورک بکس میں رینجز پڑھیں",
+            "write": "کھلی Excel ورک بکس میں سیلز تبدیل کریں",
+            "save": "کھلی Excel ورک بکس محفوظ کریں"
+        }
     }
 }

@@ -3464,5 +3464,118 @@
   },
   "shareSection": {
     "shared": "與我分享"
+  },
+  "hyperDesktop": {
+    "developerSectionTitle": "開發人員",
+    "developerMode": {
+      "title": "開發人員模式",
+      "description": "顯示開發人員詳細資訊，例如機器人設定中的 Hyper-Bot 核心工具。無論此選項是否開啟，機器人都能使用核心工具；此選項只會顯示這些工具及其核准設定。"
+    }
+  },
+  "hyperFolderBrowser": {
+    "sort": {
+      "name": "名稱",
+      "modified": "修改日期",
+      "type": "類型",
+      "size": "大小"
+    },
+    "view": {
+      "grid": "大圖示",
+      "tiles": "並排顯示",
+      "list": "清單",
+      "details": "詳細資料"
+    },
+    "viewToggle": "{view}檢視",
+    "viewMenu": "檢視：{view}",
+    "viewButton": "檢視",
+    "layout": "版面配置",
+    "sortButton": "排序",
+    "sortBy": "排序方式",
+    "sortMenu": "依{key}排序，{direction}",
+    "ascending": "升冪",
+    "descending": "降冪",
+    "ascendingState": "升冪",
+    "descendingState": "降冪",
+    "items": {
+      "one": "{} 個項目",
+      "other": "{} 個項目"
+    },
+    "results": {
+      "one": "{} 個結果",
+      "other": "{} 個結果"
+    },
+    "folderAria": "資料夾 {name}，{items}",
+    "fileFolder": "檔案資料夾",
+    "fileFolderItems": "檔案資料夾 · {items}",
+    "actions": "動作",
+    "upOneLevel": "向上一層",
+    "upOneLevelHint": "向上一層 (Backspace)",
+    "folderPath": "資料夾路徑",
+    "openFolder": "開啟資料夾",
+    "openFolderNamed": "開啟資料夾 {name}",
+    "open": "開啟",
+    "close": "關閉",
+    "openFile": "開啟 {name}",
+    "closePreviewOf": "關閉 {name} 的預覽",
+    "previewOf": "{name} 的預覽",
+    "download": "下載",
+    "downloadFile": "下載 {name}",
+    "deleteFile": "刪除 {name}",
+    "confirmDelete": "確認刪除 {name}",
+    "keep": "保留",
+    "delete": "刪除",
+    "emptyFile": "(空白檔案)",
+    "emptyTitle": "此資料夾是空的",
+    "emptyDescription": "在此建立或上傳的檔案會顯示在這個資料夾中。",
+    "loading": "正在載入檔案…",
+    "noMatch": "沒有符合「{query}」的檔案",
+    "clearFilter": "清除篩選",
+    "filterFiles": "篩選檔案",
+    "search": "搜尋 {folder}",
+    "upload": "上傳",
+    "uploading": "正在上傳…",
+    "refresh": "重新整理",
+    "saved": "已儲存 {name}。",
+    "viewModeGroup": "資料夾檢視模式",
+    "errors": {
+      "openFolder": "無法開啟資料夾。",
+      "refresh": "無法重新整理資料夾。",
+      "openFile": "無法開啟 {name}。",
+      "saveFile": "無法儲存 {name}。",
+      "deleteFile": "無法刪除 {name}。"
+    }
+  },
+  "hyperProjectFiles": {
+    "title": "專案檔案",
+    "fileCount": {
+      "one": "{} 個檔案",
+      "other": "{} 個檔案"
+    },
+    "folderTitle": "{project} 的檔案",
+    "folderPath": "{project} / 檔案",
+    "folderPathFallback": "專案 / 檔案",
+    "openFolder": "開啟專案資料夾",
+    "emptyTitle": "沒有專案檔案",
+    "emptyDescription": "Hyper-Bot 為此專案建立的檔案會儲存在這裡。",
+    "loadFailed": "無法載入專案檔案。",
+    "unavailable": "無法使用專案檔案。"
+  },
+  "hyperBotTools": {
+    "coreTitle": "核心工具",
+    "coreRegion": "@{botId} 的核心工具",
+    "coreIntro": "每個機器人都有用於在 HyperTask 應用程式中工作的核心工具。讀取在 Supervised 層級會詢問，寫入會詢問（除非機器人具有 Full 存取權），破壞性工具每次都會詢問，除非你為該工具關閉 Ask。"
+  },
+  "hyperBotLiveExcel": {
+    "title": "允許此機器人控制已開啟的 Excel 活頁簿",
+    "description": "機器人可以列出、讀取及變更在 Windows 版桌面 Microsoft Excel 中開啟的活頁簿。除非你為該工具關閉 Ask，否則每次變更和儲存前都會先徵詢你的核准，並顯示活頁簿、工作表和範圍。請只對你信任、可處理你已開啟檔案的機器人開啟此功能。",
+    "unavailable": "在這部電腦上無法使用：{problem}",
+    "ready": "桌面版 Microsoft Excel 可供使用。",
+    "group": "已開啟的 Excel 活頁簿",
+    "tools": {
+      "list": "列出已開啟的 Excel 活頁簿",
+      "read": "讀取已開啟 Excel 活頁簿中的範圍",
+      "write": "變更已開啟 Excel 活頁簿中的儲存格",
+      "save": "儲存已開啟的 Excel 活頁簿"
+    }
   }
 }

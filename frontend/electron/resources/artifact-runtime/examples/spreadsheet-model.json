@@ -1,0 +1,302 @@
+{
+  "title": "Northline pickup pilot model",
+  "author": "Fulfillment Operations",
+  "subject": "Weekly volume and readiness against target",
+  "theme": {
+    "font": "Calibri",
+    "heading_font": "Calibri",
+    "accent": "#1D4ED8",
+    "accent2": "#0F766E",
+    "text": "#172554",
+    "muted": "#475569",
+    "body_size_pt": 10,
+    "page_size": "letter",
+    "margins_in": [
+      0.55,
+      0.45,
+      0.55,
+      0.45
+    ]
+  },
+  "sheets": [
+    {
+      "name": "Weekly",
+      "title": "Northline weekly pickup",
+      "header_fill": "#1D4ED8",
+      "tab_color": "#1D4ED8",
+      "freeze": "B3",
+      "merged": [
+        "A1:F1"
+      ],
+      "row_heights": {
+        "1": 28
+      },
+      "show_gridlines": false,
+      "columns": [
+        {
+          "header": "Week of",
+          "width": 14
+        },
+        {
+          "header": "Plan",
+          "width": 10,
+          "number_format": "#,##0",
+          "align": "right"
+        },
+        {
+          "header": "Orders",
+          "width": 10,
+          "number_format": "#,##0",
+          "align": "right"
+        },
+        {
+          "header": "Ready by 18:00",
+          "width": 17,
+          "number_format": "#,##0",
+          "align": "right"
+        },
+        {
+          "header": "On time",
+          "width": 11,
+          "number_format": "0.0%",
+          "align": "right"
+        },
+        {
+          "header": "Review",
+          "width": 14
+        }
+      ],
+      "rows": [
+        [
+          "2 Nov",
+          680,
+          640,
+          576,
+          {
+            "formula": "D3/C3"
+          },
+          "Reviewed"
+        ],
+        [
+          "9 Nov",
+          700,
+          690,
+          635,
+          {
+            "formula": "D4/C4"
+          },
+          "Reviewed"
+        ],
+        [
+          "16 Nov",
+          720,
+          715,
+          680,
+          {
+            "formula": "D5/C5"
+          },
+          "Reviewed"
+        ],
+        [
+          "23 Nov",
+          740,
+          755,
+          725,
+          {
+            "formula": "D6/C6"
+          },
+          "Reviewed"
+        ],
+        [
+          {
+            "value": "Pilot total",
+            "style": {
+              "bold": true,
+              "color": "#172554",
+              "fill": "#DBEAFE"
+            }
+          },
+          {
+            "formula": "SUM(B3:B6)",
+            "style": {
+              "bold": true,
+              "color": "#172554",
+              "fill": "#DBEAFE"
+            }
+          },
+          {
+            "formula": "SUM(C3:C6)",
+            "style": {
+              "bold": true,
+              "color": "#172554",
+              "fill": "#DBEAFE"
+            }
+          },
+          {
+            "formula": "SUM(D3:D6)",
+            "style": {
+              "bold": true,
+              "color": "#172554",
+              "fill": "#DBEAFE"
+            }
+          },
+          {
+            "formula": "D7/C7",
+            "style": {
+              "bold": true,
+              "color": "#172554",
+              "fill": "#DBEAFE"
+            }
+          }
+        ]
+      ],
+      "conditional_formats": [
+        {
+          "range": "E3:E6",
+          "type": "formula",
+          "formula": "E3<95%",
+          "fill": "#FEE2E2",
+          "font_color": "#991B1B"
+        }
+      ],
+      "data_validations": [
+        {
+          "range": "F3:F6",
+          "type": "list",
+          "values": [
+            "Open",
+            "Reviewed"
+          ],
+          "allow_blank": false,
+          "prompt": "Choose a weekly review status."
+        }
+      ]
+    },
+    {
+      "name": "Summary",
+      "title": "Riverside decision metrics",
+      "header_fill": "#0F766E",
+      "tab_color": "#0F766E",
+      "freeze": "A3",
+      "merged": [
+        "A1:D1",
+        "A7:D7"
+      ],
+      "row_heights": {
+        "1": 28,
+        "6": 12,
+        "7": 23
+      },
+      "show_gridlines": false,
+      "columns": [
+        {
+          "header": "Metric",
+          "width": 19
+        },
+        {
+          "header": "Value",
+          "width": 12,
+          "align": "right"
+        },
+        {
+          "header": "Comparison",
+          "width": 14,
+          "align": "right"
+        },
+        {
+          "header": "Basis",
+          "width": 29
+        }
+      ],
+      "rows": [
+        [
+          "Order volume",
+          {
+            "formula": "Weekly!C7",
+            "style": {
+              "number_format": "#,##0"
+            }
+          },
+          {
+            "formula": "Weekly!B7",
+            "style": {
+              "number_format": "#,##0"
+            }
+          },
+          "Actual versus plan"
+        ],
+        [
+          "Pilot on time",
+          {
+            "formula": "Weekly!E7",
+            "style": {
+              "number_format": "0.0%"
+            }
+          },
+          {
+            "value": 0.95,
+            "style": {
+              "number_format": "0.0%"
+            }
+          },
+          "Ready orders / total orders"
+        ],
+        [
+          "Last two weeks",
+          {
+            "formula": "SUM(Weekly!D5:D6)/SUM(Weekly!C5:C6)",
+            "style": {
+              "number_format": "0.0%"
+            }
+          },
+          {
+            "formula": "C4",
+            "style": {
+              "number_format": "0.0%"
+            }
+          },
+          "Volume-weighted rate"
+        ],
+        [],
+        [
+          {
+            "value": "Readiness across the pilot",
+            "style": {
+              "bold": true,
+              "size_pt": 12,
+              "color": "#172554"
+            }
+          }
+        ],
+        [
+          "Ready by 18:00",
+          {
+            "formula": "Weekly!D7",
+            "style": {
+              "number_format": "#,##0"
+            }
+          }
+        ],
+        [
+          "Missed 18:00",
+          {
+            "formula": "Weekly!C7-Weekly!D7",
+            "style": {
+              "number_format": "#,##0"
+            }
+          }
+        ]
+      ],
+      "charts": [
+        {
+          "type": "pie",
+          "data_range": "A8:B9",
+          "anchor": "A11",
+          "width_cm": 11.5,
+          "height_cm": 13.5
+        }
+      ],
+      "zebra": false
+    }
+  ]
+}

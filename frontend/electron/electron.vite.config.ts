@@ -29,6 +29,9 @@ export default defineConfig({
         '@resources': resolve(__dirname, '../resources'),
         '@assets': resolve(__dirname, 'resources/assets'),
       },
+      // Shared protocol files under hypercloud/server import zod, which is installed only here (tsconfig
+      // `paths` maps it the same way). Main and preload keep zod external, so Node resolves it from this app.
+      dedupe: ['zod'],
     },
     server: { fs: { allow: [resolve(__dirname, '..')] } },
     plugins: [react(), tailwindcss()],

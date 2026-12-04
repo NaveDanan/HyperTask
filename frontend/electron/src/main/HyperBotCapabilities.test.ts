@@ -9,11 +9,13 @@ import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import PptxGenJS from 'pptxgenjs';
 import { HYPER_BOT_FILE_BYTES, HyperBotFileName } from '@shared/HyperBotFiles';
-import { HYPER_BOT_FILE_TOOLS } from '@shared/HyperBots';
+import { HYPER_BOT_ARTIFACT_TOOLS, HYPER_BOT_FILE_TOOLS, HYPER_BOTS_DEFAULT_SETTINGS, HYPER_BOTS_PERSONAL_TOOLS, HYPER_BOTS_PROJECT_DOCUMENT_TOOLS, hyperBotsToolPolicy, type HyperBotsSettings, type HyperBotsToolName } from '@shared/HyperBots';
 import { HYPER_BOT_NOTE_LENGTH } from '@shared/HyperBotNotes';
 import { hyperBotExtractDocument, hyperBotIdentifyDocument, hyperBotValidateDocument } from './HyperBotDocuments';
 import { HyperBotCreateFile, hyperBotGenerateFile } from './HyperBotGenerateFiles';
 import { hyperBotFileTools } from './HyperBotFileTools';
+import { hyperBotArtifactTools } from './HyperBotArtifactTools';
+import type { HyperArtifactBridge } from './HyperArtifactBridge';
 import { hyperBotReplyArtifacts } from './HyperBotArtifacts';
 import { HyperBotNotes } from './HyperBotNotes';
 import { hyperBotApplyReflection, hyperBotEmptyProfile } from './HyperBotPersonalization';
@@ -22,7 +24,7 @@ import { HyperBotWorkspace } from './HyperBotWorkspace';
 import { hyperBotHoldWindowsDirectory } from './HyperBotWindowsFiles';
 import { HyperBotsTools } from './HyperBotsConnectors';
 import { HyperBotsOpenAIEngine, type HyperBotsEngine } from './HyperBotsEngine';
-import { HyperBotsRuntime } from './HyperBotsRuntime';
+import { HYPER_BOT_REPLY_ATTACHMENTS, HyperBotsRuntime, hyperBotsStoredResult } from './HyperBotsRuntime';
 import { HyperBotsStore } from './HyperBotsStore';
 
 const dirs: string[] = [];
@@ -195,7 +197,7 @@ it('preflights every patch and rolls back earlier writes on a destination collis
     ['*** Add File: linked.txt', '+attempted replacement'],
   ]) {
     expect(() => workspace.applyPatch('scout', patch('*** Add File: early.txt', '+should roll back', ...later))).toThrow();
-    expect(workspace.list('scout')).toEqual([{ name: original.name, size: original.size }]);
+    expect(workspace.list('scout')).toEqual([{ name: original.name, size: original.size, modifiedAt: expect.any(String) }]);
   }
   expect(workspace.readFile(original).toString()).toBe('original');
   expect(fs.readFileSync(outside, 'utf8')).toBe('outside');
@@ -457,7 +459,7 @@ it.each([
   const create = hyperBotFileTools(workspace).find(tool => tool.name === 'bot_create_file')!;
   const result = await create.run(input, signal, null, { botId: 'scout', delivery: null });
   expect(result).toMatchObject({ file: { name: input.name }, verification: { readable: true, warnings: [], ...expected } });
-  expect(workspace.list('scout')).toEqual([{ name: input.name, size: expect.any(Number) }]);
+  expect(workspace.list('scout')).toEqual([{ name: input.name, size: expect.any(Number), modifiedAt: expect.any(String) }]);
 });
 
 it('sends file tool schema patterns without nested character-class syntax', () => {
@@ -509,8 +511,8 @@ it('pages document reads and scopes upload input, list, search and creation to t
     ['bot_list_files', {}],
     ['bot_read_file', { name: 'דוח.txt', offset: 12_500, limit: 500 }],
     ['bot_search_files', { query: 'paging sentinel' }],
-    ['bot_create_file', { format: 'md', name: 'reply.md', text: '# Done' }],
-    ['bot_apply_patch', { patch: patch('*** Update File: notes.md', '@@', '-Old note.', '+Updated note.') }],
+    ['bot_create_file', { format: 'md', name: 'reply.md', text: '# Done', destination: 'bot' }],
+    ['bot_apply_patch', { patch: patch('*** Update File: notes.md', '@@', '-Old note.', '+Updated note.'), destination: 'bot' }],
   ];
   const complete = vi.fn<HyperBotsEngine['complete']>()
     .mockResolvedValueOnce({ message: { role: 'assistant', content: null, tool_calls: calls.map(([name, args], index) => ({
@@ -690,4 +692,579 @@ it('keeps credential-bearing chat out of both automatic learning paths', async (
   expect(runtime.notes('scout').memory).toBe('# Memory\n');
   expect(runtime.personalization('scout').suggestions).toEqual([]);
   await runtime.stop();
+});
+
+it('isolates project-scoped files under projects/<projectId>/files with modifiedAt, symlink checks, and projectId artifact directives', async () => {
+  const root = fixtureRoot();
+  const workspace = new HyperBotWorkspace(root);
+  const projectId = randomUUID();
+  const otherProjectId = randomUUID();
+  const resolveProject = async (id: string) =>
+    id === projectId ? { id: projectId, name: 'Website Redesign' } : null;
+
+  // Project files are stored under <account>/projects/<projectId>/files and never leak into bot folder.
+  const tools = hyperBotFileTools(workspace, resolveProject);
+  const createTool = tools.find(tool => tool.name === 'bot_create_file')!;
+  const listTool = tools.find(tool => tool.name === 'bot_list_files')!;
+  const readTool = tools.find(tool => tool.name === 'bot_read_file')!;
+  const searchTool = tools.find(tool => tool.name === 'bot_search_files')!;
+  const patchTool = tools.find(tool => tool.name === 'bot_apply_patch')!;
+
+  const created = await createTool.run(
+    { name: 'roadmap.md', format: 'md', text: '# Roadmap\nLaunch Q3', projectId },
+    signal,
+    null,
+    { botId: 'scout', delivery: null },
+  ) as { file: { name: string; projectId?: string; projectName?: string; modifiedAt?: string } };
+
+  expect(created.file).toMatchObject({
+    name: 'roadmap.md',
+    projectId,
+    projectName: 'Website Redesign',
+    modifiedAt: expect.any(String),
+  });
+  expect(workspace.list('scout')).toEqual([]);
+  expect(workspace.listScope({ kind: 'project', projectId })).toEqual([
+    { name: 'roadmap.md', size: expect.any(Number), modifiedAt: expect.any(String) },
+  ]);
+  expect(workspace.contains(path.join(root, 'projects', projectId, 'files', 'roadmap.md'))).toBe(true);
+
+  // A write goes only to the folder it names: a run's project context never redirects it.
+  const explicitProject = await createTool.run(
+    { name: 'notes.txt', format: 'txt', text: 'Project note', destination: 'project', projectId },
+    signal,
+    null,
+    { botId: 'scout', delivery: null },
+  ) as { file: { name: string; projectId?: string; projectName?: string } };
+  expect(explicitProject.file).toMatchObject({ name: 'notes.txt', projectId, projectName: 'Website Redesign' });
+
+  const botOverride = await createTool.run(
+    { name: 'private.txt', format: 'txt', text: 'Bot scoped note', destination: 'bot' },
+    signal,
+    null,
+    { botId: 'scout', delivery: null, projectId } as Parameters<typeof createTool.run>[3],
+  ) as { file: { name: string; projectId?: string } };
+  expect(botOverride.file.projectId).toBeUndefined();
+  expect(() => createTool.parse({ name: 'x.txt', format: 'txt', text: 'x', destination: 'project' })).toThrow(/projectId/);
+  expect(() => createTool.parse({ name: 'x.txt', format: 'txt', text: 'x', destination: 'bot', projectId })).toThrow(/destination/);
+  expect(workspace.list('scout').map(f => f.name)).toEqual(['private.txt']);
+
+  // List, read, search, and patch work inside project scope.
+  expect(await listTool.run({ projectId }, signal, null, { botId: 'scout', delivery: null })).toMatchObject({
+    projectId,
+    projectName: 'Website Redesign',
+    files: [
+      { name: 'notes.txt', modifiedAt: expect.any(String) },
+      { name: 'roadmap.md', modifiedAt: expect.any(String) },
+    ],
+  });
+  expect(await readTool.run({ name: 'roadmap.md', projectId }, signal, null, { botId: 'scout', delivery: null }))
+    .toMatchObject({ text: '# Roadmap\nLaunch Q3', projectId });
+  expect(await searchTool.run({ query: 'Launch Q3', projectId }, signal, null, { botId: 'scout', delivery: null }))
+    .toMatchObject({ hits: [{ name: 'roadmap.md', line: 2 }], projectId });
+
+  const patchBinding = await patchTool.bind!(
+    { patch: patch('*** Update File: roadmap.md', '@@', '-Launch Q3', '+Launch Q4'), projectId },
+    signal,
+    'scout',
+  );
+  expect(patchBinding.destination).toBe('Project folder · Website Redesign');
+  await patchTool.run(
+    { patch: patch('*** Update File: roadmap.md', '@@', '-Launch Q3', '+Launch Q4'), projectId },
+    signal,
+    patchBinding.fingerprint,
+    { botId: 'scout', delivery: null },
+  );
+  expect(workspace.readInScope({ kind: 'project', projectId }, 'roadmap.md').toString('utf8')).toBe('# Roadmap\nLaunch Q4\n');
+
+  // Unknown projectId fails explicitly — never silently falls back to bot folder.
+  await expect(createTool.run(
+    { name: 'bad.txt', format: 'txt', text: 'nope', projectId: otherProjectId },
+    signal,
+    null,
+    { botId: 'scout', delivery: null },
+  )).rejects.toThrow(/not found|inaccessible/i);
+  expect(workspace.list('scout').map(f => f.name)).toEqual(['private.txt']);
+
+  // :artifact{path="..." projectId="..."} parses projectId cleanly and rejects invalid non-UUID projectIds.
+  const directive = hyperBotReplyArtifacts(
+    `See :artifact{path="roadmap.md" projectId="${projectId}" label="Project roadmap"} and :artifact{path="roadmap.md" projectId="not-a-uuid"}.`,
+    (name, opts) => opts?.projectId
+      ? workspace.referenceInScope({ kind: 'project', projectId: opts.projectId }, name, { botId: 'scout', projectName: 'Website Redesign' })
+      : workspace.reference('scout', name),
+  );
+  expect(directive.artifacts).toMatchObject([
+    { name: 'roadmap.md', label: 'Project roadmap', projectId, projectName: 'Website Redesign' },
+  ]);
+  expect(directive.text).toContain('Project roadmap');
+  expect(directive.text).toContain('projectId="not-a-uuid"');
+
+  // Symlink escape on project folder is blocked by HyperBotDisk.
+  const outside = fixtureRoot();
+  fs.writeFileSync(path.join(outside, 'secret.txt'), 'secret');
+  const projectDir = workspace.ensureScopeFolder({ kind: 'project', projectId: otherProjectId });
+  fs.rmdirSync(path.join(projectDir, 'files'));
+  fs.symlinkSync(outside, path.join(projectDir, 'files'), process.platform === 'win32' ? 'junction' : 'dir');
+  expect(() => workspace.listScope({ kind: 'project', projectId: otherProjectId })).toThrow(/unsafe path/);
+  expect(() => workspace.readInScope({ kind: 'project', projectId: otherProjectId }, 'secret.txt')).toThrow(/unsafe path/);
+});
+
+it('saves a project file in the project folder through a bot run and refuses an unknown project before writing', async () => {
+  const root = fixtureRoot();
+  const workspace = new HyperBotWorkspace(root);
+  const projectId = randomUUID();
+  const unknownProjectId = randomUUID();
+  const resolveProject = vi.fn(async (id: string) => id === projectId ? { id, name: 'Website Redesign' } : null);
+  const calls = [
+    ['bot_create_file', { format: 'md', name: 'plan.md', text: '# Plan', destination: 'project', projectId }],
+    ['bot_create_file', { format: 'md', name: 'stray.md', text: '# Stray', destination: 'project', projectId: unknownProjectId }],
+  ] as const;
+  const complete = vi.fn<HyperBotsEngine['complete']>()
+    .mockResolvedValueOnce({ message: { role: 'assistant', content: null, tool_calls: calls.map(([name, args], index) => ({
+      id: 'tool_' + index, type: 'function', function: { name, arguments: JSON.stringify(args) },
+    })) }, finishReason: 'tool_calls' })
+    .mockResolvedValue(reply(`Saved. :artifact{path="plan.md" projectId="${projectId}" label="Project plan"}`));
+  const runtime = new HyperBotsRuntime({
+    store: new HyperBotsStore(path.join(root, 'state.json')), workspace, engine: { complete },
+    tools: new HyperBotsTools(hyperBotFileTools(workspace, resolveProject)), defaultModel: async () => 'model', resolveProject,
+  });
+  await runtime.post({ roomId: 'dm-scout', text: 'Write a plan for the Website Redesign project.', clientMessageId: randomUUID() });
+  await runtime.idle();
+  // A project folder write waits for the owner.
+  const pending = runtime.snapshot('dm-scout').approvals.find(row => row.tool === 'bot_create_file' && row.status === 'pending');
+  expect(pending).toMatchObject({ destination: 'Project folder · Website Redesign' });
+  expect(workspace.listScope({ kind: 'project', projectId })).toEqual([]);
+  runtime.decide(pending!.id, true);
+  await runtime.idle();
+
+  expect(workspace.list('scout')).toEqual([]);
+  expect(workspace.listScope({ kind: 'project', projectId }).map(file => file.name)).toEqual(['plan.md']);
+  expect(workspace.listProjectFolders()).toEqual([{ projectId, files: 1, size: 6, modifiedAt: expect.any(String) }]);
+  const results = complete.mock.calls[1]?.[0].messages.filter(message => message.role === 'tool').map(message => String(message.content)) ?? [];
+  expect(results[1]).toMatch(/not found or is inaccessible/);
+  const snapshot = runtime.snapshot('dm-scout');
+  const created = snapshot.approvals.find(row => row.tool === 'bot_create_file' && row.status === 'done');
+  expect(created?.destination).toBe('Project folder · Website Redesign');
+  // The project file is shared once (directive and creation are the same file), labelled with its project, not tied to the bot instance.
+  const last = snapshot.messages.at(-1)!;
+  expect([...(last.artifacts ?? []), ...(last.attachments ?? [])]).toEqual([
+    expect.objectContaining({ name: 'plan.md', projectId, projectName: 'Website Redesign', label: 'Project plan', botId: 'scout' }),
+  ]);
+  expect(last.artifacts?.[0]?.botInstance).toBeUndefined();
+  await runtime.stop();
+});
+
+it('adds the Artifact Runtime tools to every bot once, only when this build registered them', () => {
+  const root = fixtureRoot();
+  const workspace = new HyperBotWorkspace(root);
+  const stub = (name: string) => ({ name, access: 'read', description: name, parameters: { type: 'object' }, parse: (args: unknown) => args, summarize: () => name, run: async () => null }) as unknown as ConstructorParameters<typeof HyperBotsTools>[0][number];
+  const withArtifacts = new HyperBotsRuntime({
+    store: new HyperBotsStore(path.join(root, 'a.json')), workspace, engine: { complete: vi.fn() }, defaultModel: async () => 'model',
+    tools: new HyperBotsTools([...hyperBotFileTools(workspace), ...['bot_artifact_schema', 'bot_artifact_create', 'bot_artifact_edit', 'bot_artifact_inspect'].map(stub)]),
+  });
+  expect(withArtifacts.settings()).toMatchObject({ artifactToolsVersion: 1 });
+  expect(withArtifacts.settings().bots.every(bot => bot.tools.includes('bot_artifact_create'))).toBe(true);
+  const without = new HyperBotsRuntime({
+    store: new HyperBotsStore(path.join(root, 'b.json')), workspace, engine: { complete: vi.fn() }, defaultModel: async () => 'model', tools: new HyperBotsTools(hyperBotFileTools(workspace)),
+  });
+  expect(without.settings().artifactToolsVersion).toBeUndefined();
+  expect(without.settings().bots.some(bot => bot.tools.includes('bot_artifact_create'))).toBe(false);
+});
+
+// ---- Project-scoped file writes: explicit destination, approval, access and write-time checks ----
+
+const artifactOk = (data: Record<string, unknown>) => ({ ok: true as const, data, stdout: '', stderr: '', exitCode: 0 });
+/** Stands in for the Python Artifact Runtime: writes valid PDFs where the CLI would. */
+function fakeArtifactBridge(splitParts = 0) {
+  const calls: string[][] = [];
+  const bridge = {
+    calls,
+    async runArtifactCli(args: readonly string[]) {
+      calls.push([...args]);
+      const flag = (name: string) => args[args.indexOf(name) + 1]!;
+      const [, action] = args;
+      if (action === 'create') { fs.writeFileSync(flag('--out'), pdfFile()); return artifactOk({}); }
+      if (action === 'rotate') { fs.copyFileSync(flag('--input'), flag('--out')); return artifactOk({ rotated: 1 }); }
+      if (action === 'split') {
+        const dir = flag('--outdir');
+        fs.mkdirSync(dir, { recursive: true });
+        return artifactOk({ files: Array.from({ length: splitParts }, (_, index) => {
+          const file = path.join(dir, `part-${String(index + 1).padStart(3, '0')}.pdf`);
+          fs.writeFileSync(file, pdfFile());
+          return { path: file, pages: [index + 1], note: 'n'.repeat(200) };
+        }) });
+      }
+      return artifactOk({ ok: true });
+    },
+    async getSchema() { return { ok: false as const, code: 'unavailable', error: 'unavailable' }; },
+  };
+  return bridge as typeof bridge & HyperArtifactBridge;
+}
+const toolCalls = (calls: readonly (readonly [string, unknown])[]) => ({
+  message: { role: 'assistant' as const, content: null, tool_calls: calls.map(([name, args], index) => ({
+    id: `call_${index}_${name}`, type: 'function' as const, function: { name, arguments: JSON.stringify(args) },
+  })) },
+  finishReason: 'tool_calls',
+});
+/** The model proposes the calls planned for the current request once, then answers with `answer`. */
+function scriptedModel(plans: Record<string, readonly (readonly [string, unknown])[]>, answer = 'Done.') {
+  return vi.fn<HyperBotsEngine['complete']>(async ({ messages, tools }) => {
+    if (!tools.length) return reply('');
+    const request = String(messages[1]?.content ?? '').split('Current request').at(-1) ?? '';
+    const plan = Object.entries(plans).find(([key]) => request.includes(key));
+    return plan && !messages.some(message => message.role === 'tool') ? toolCalls(plan[1]) : reply(answer);
+  });
+}
+function projectFixture() {
+  const root = fixtureRoot();
+  const workspace = new HyperBotWorkspace(root);
+  const projectId = randomUUID();
+  const resolveProject = vi.fn(async (id: string) => id === projectId ? { id, name: 'Website Redesign' } : null);
+  return { root, workspace, projectId, resolveProject };
+}
+const toolMessages = (complete: ReturnType<typeof scriptedModel>) =>
+  complete.mock.calls.flatMap(([input]) => input.messages.filter(message => message.role === 'tool').map(message => String(message.content)));
+const pdfSpec = { title: 'Plan', blocks: [{ type: 'paragraph', text: 'Plan' }] };
+
+it('makes the save folder an explicit decision for every file write, so a project request without one never lands in the bot folder', async () => {
+  const { root, workspace, projectId, resolveProject } = projectFixture();
+  const tools = [...hyperBotFileTools(workspace, resolveProject), ...hyperBotArtifactTools(workspace, fakeArtifactBridge(), resolveProject)];
+  for (const name of ['bot_create_file', 'bot_apply_patch', 'bot_artifact_create', 'bot_artifact_edit']) {
+    expect(tools.find(tool => tool.name === name)!.parameters, name).toMatchObject({ required: expect.arrayContaining(['destination']) });
+  }
+  const complete = scriptedModel({ 'Website Redesign': [
+    ['bot_create_file', { format: 'md', name: 'plan.md', text: '# Plan' }],
+    ['bot_artifact_create', { name: 'plan.pdf', format: 'pdf', spec: pdfSpec }],
+    ['bot_create_file', { format: 'md', name: 'plan.md', text: '# Plan', destination: 'project' }],
+  ] });
+  const runtime = new HyperBotsRuntime({ store: new HyperBotsStore(path.join(root, 'state.json')), workspace, engine: { complete },
+    tools: new HyperBotsTools(tools), defaultModel: async () => 'model', resolveProject });
+  await runtime.post({ roomId: 'dm-scout', text: 'Write a plan for the Website Redesign project.', clientMessageId: randomUUID() });
+  await runtime.idle();
+  expect(workspace.list('scout')).toEqual([]);
+  expect(workspace.listScope({ kind: 'project', projectId })).toEqual([]);
+  const results = toolMessages(complete);
+  expect(results).toHaveLength(3);
+  for (const result of results) expect(result).toMatch(/destination|projectId/);
+
+  // Calls stored before the destination field keep the folder the owner was shown.
+  const create = tools.find(tool => tool.name === 'bot_create_file')!;
+  expect((await create.bind!({ format: 'md', name: 'old.md', text: 'x', projectId }, signal, 'scout')).destination).toBe('Project folder · Website Redesign');
+  expect((await create.bind!({ format: 'md', name: 'old.md', text: 'x', storageScope: 'bot' }, signal, 'scout')).destination).toBe('Bot folder');
+  expect((await create.bind!({ format: 'md', name: 'old.md', text: 'x' }, signal, 'scout')).destination).toBe('Bot folder');
+  await runtime.stop();
+});
+
+it('asks before writing to a project folder, records the real folder, and applies per-tool choices first', async () => {
+  const { root, workspace, projectId, resolveProject } = projectFixture();
+  const complete = scriptedModel({
+    'Website Redesign plan': [
+      ['bot_create_file', { format: 'md', name: 'plan.md', text: '# Plan', destination: 'project', projectId }],
+      ['bot_artifact_create', { name: 'plan.pdf', format: 'pdf', spec: pdfSpec, destination: 'project', projectId }],
+      ['bot_create_file', { format: 'md', name: 'scratch.md', text: 'scratch', destination: 'bot' }],
+    ],
+    'follow-up notes': [
+      ['bot_create_file', { format: 'md', name: 'notes.md', text: '# Notes', destination: 'project', projectId }],
+      ['bot_artifact_create', { name: 'memo.pdf', format: 'pdf', spec: pdfSpec, destination: 'bot' }],
+    ],
+  });
+  const runtime = new HyperBotsRuntime({ store: new HyperBotsStore(path.join(root, 'state.json')), workspace, engine: { complete },
+    tools: new HyperBotsTools([...hyperBotFileTools(workspace, resolveProject), ...hyperBotArtifactTools(workspace, fakeArtifactBridge(), resolveProject)]),
+    defaultModel: async () => 'model', resolveProject });
+  await runtime.post({ roomId: 'dm-scout', text: 'Create the Website Redesign plan.', clientMessageId: randomUUID() });
+  await runtime.idle();
+  const approvals = () => runtime.snapshot('dm-scout').approvals;
+  const byName = (name: string) => approvals().find(row => (row.args as { name?: string }).name === name)!;
+  expect(byName('plan.md')).toMatchObject({ status: 'pending', destination: 'Project folder · Website Redesign' });
+  expect(byName('plan.pdf')).toMatchObject({ status: 'pending', destination: 'Project folder · Website Redesign' });
+  expect(byName('scratch.md')).toMatchObject({ status: 'approved', decidedBy: 'policy', destination: 'Bot folder' });
+  expect(workspace.listScope({ kind: 'project', projectId })).toEqual([]);
+
+  runtime.decide(byName('plan.md').id, true);
+  runtime.decide(byName('plan.pdf').id, true);
+  await runtime.idle();
+  expect(workspace.listScope({ kind: 'project', projectId }).map(file => file.name)).toEqual(['plan.md', 'plan.pdf']);
+  expect(workspace.list('scout').map(file => file.name)).toEqual(['scratch.md']);
+  expect(byName('plan.pdf')).toMatchObject({ status: 'done', destination: 'Project folder · Website Redesign' });
+
+  // The owner's per-tool choice wins over the defaults in both directions.
+  const settings = runtime.settings();
+  runtime.saveSettings({ ...settings, bots: settings.bots.map(bot => bot.id === 'scout'
+    ? { ...bot, toolPolicies: { ...bot.toolPolicies, bot_create_file: 'allow', bot_artifact_create: 'ask' } } : bot) });
+  await runtime.post({ roomId: 'dm-scout', text: 'Add follow-up notes.', clientMessageId: randomUUID() });
+  await runtime.idle();
+  expect(byName('notes.md')).toMatchObject({ status: 'approved', decidedBy: 'policy', destination: 'Project folder · Website Redesign' });
+  expect(byName('memo.pdf')).toMatchObject({ status: 'pending', destination: 'Bot folder' });
+  await runtime.stop();
+});
+
+it('lets a project artifact use a template uploaded to the chat without copying the template into the project', async () => {
+  const { root, workspace, projectId, resolveProject } = projectFixture();
+  const bridge = fakeArtifactBridge();
+  const complete = scriptedModel({ 'branded report': [
+    ['bot_artifact_create', { name: 'report.pdf', format: 'pdf', spec: pdfSpec, templateName: 'brand.pdf', destination: 'project', projectId }],
+  ] });
+  const runtime = new HyperBotsRuntime({ store: new HyperBotsStore(path.join(root, 'state.json')), workspace, engine: { complete },
+    tools: new HyperBotsTools(hyperBotArtifactTools(workspace, bridge, resolveProject)), defaultModel: async () => 'model', resolveProject });
+  await runtime.post({ roomId: 'dm-scout', text: 'Make a branded report for Website Redesign.', clientMessageId: randomUUID(),
+    uploads: [{ name: 'brand.pdf', data: new Uint8Array(pdfFile()) }] });
+  await runtime.idle();
+  const approval = runtime.snapshot('dm-scout').approvals.find(row => row.tool === 'bot_artifact_create')!;
+  expect(approval).toMatchObject({ status: 'pending', destination: 'Project folder · Website Redesign' });
+  expect(approval.card).toEqual(expect.arrayContaining([{ label: 'Template', value: 'brand.pdf (attached to this chat)' }]));
+  runtime.decide(approval.id, true);
+  await runtime.idle();
+  expect(workspace.listScope({ kind: 'project', projectId }).map(file => file.name)).toEqual(['report.pdf']);
+  expect(workspace.list('scout').map(file => file.name)).toEqual(['brand.pdf']);
+  expect(bridge.calls.find(call => call[1] === 'create')).toContain('--template');
+  await runtime.stop();
+});
+
+it('attaches, lists and opens project files only for projects the owner can still access', async () => {
+  const { root, workspace, projectId, resolveProject } = projectFixture();
+  const otherProject = randomUUID();
+  workspace.createInScope({ kind: 'project', projectId }, 'a.md', Buffer.from('# A'), 'text');
+  workspace.createInScope({ kind: 'project', projectId: otherProject }, 'b.md', Buffer.from('# B'), 'text');
+  const complete = scriptedModel({}, `See :artifact{path="a.md" projectId="${projectId}"} and :artifact{path="b.md" projectId="${otherProject}"}.`);
+  const runtime = new HyperBotsRuntime({ store: new HyperBotsStore(path.join(root, 'state.json')), workspace, engine: { complete },
+    tools: new HyperBotsTools(hyperBotFileTools(workspace, resolveProject)), defaultModel: async () => 'model', resolveProject });
+  await runtime.post({ roomId: 'dm-scout', text: 'Share the project files.', clientMessageId: randomUUID() });
+  await runtime.idle();
+  const last = runtime.snapshot('dm-scout').messages.at(-1)!;
+  expect(last.artifacts?.map(file => [file.name, file.projectId])).toEqual([['a.md', projectId]]);
+  await expect(runtime.fileScope('scout', projectId)).resolves.toEqual({ kind: 'project', projectId });
+  await expect(runtime.fileScope('scout', otherProject)).rejects.toMatchObject({ code: 'not_found' });
+  await expect(runtime.fileScope('scout')).resolves.toEqual({ kind: 'bot', botId: 'scout' });
+  expect((await runtime.projectFolders()).map(folder => folder.projectId)).toEqual([projectId]);
+  await runtime.stop();
+});
+
+it('checks project access and the approved file contents again when a file tool writes', async () => {
+  const { workspace, projectId, resolveProject } = projectFixture();
+  const bridge = fakeArtifactBridge();
+  const files = hyperBotFileTools(workspace, resolveProject);
+  const artifacts = hyperBotArtifactTools(workspace, bridge, resolveProject);
+  const options = { botId: 'scout', delivery: null };
+
+  // Access removed while the file was being generated: nothing is written.
+  const create = files.find(tool => tool.name === 'bot_create_file')!;
+  const createArgs = create.parse({ format: 'md', name: 'plan.md', text: '# Plan', destination: 'project', projectId });
+  const binding = await create.bind!(createArgs, signal, 'scout');
+  resolveProject.mockResolvedValueOnce({ id: projectId, name: 'Website Redesign' }).mockResolvedValue(null);
+  await expect(create.run(createArgs, signal, binding.fingerprint, options)).rejects.toThrow(/no longer|not found|inaccessible/i);
+  expect(workspace.listScope({ kind: 'project', projectId })).toEqual([]);
+
+  // A patch applies only to the file contents the owner approved.
+  workspace.create('scout', 'notes.md', Buffer.from('a\n'), 'text');
+  const patchTool = files.find(tool => tool.name === 'bot_apply_patch')!;
+  const patchArgs = patchTool.parse({ patch: patch('*** Update File: notes.md', '@@', '-a', '+b'), destination: 'bot' });
+  const patchBinding = await patchTool.bind!(patchArgs, signal, 'scout');
+  fs.writeFileSync(workspace.filePath('scout', 'notes.md'), 'a\nadded later\n');
+  await expect(patchTool.run(patchArgs, signal, patchBinding.fingerprint, options)).rejects.toThrow(/changed/i);
+  expect(fs.readFileSync(workspace.filePath('scout', 'notes.md'), 'utf8')).toBe('a\nadded later\n');
+
+  // An artifact edit stages exactly the approved input bytes.
+  workspace.create('scout', 'in.pdf', pdfFile(), 'pdf');
+  const edit = artifacts.find(tool => tool.name === 'bot_artifact_edit')!;
+  const editArgs = edit.parse({ format: 'pdf', action: 'rotate', inputName: 'in.pdf', degrees: 90, destination: 'bot' });
+  const editBinding = await edit.bind!(editArgs, signal, 'scout');
+  fs.writeFileSync(workspace.filePath('scout', 'in.pdf'), Buffer.concat([pdfFile(), Buffer.from('% replaced\n')]));
+  await expect(edit.run(editArgs, signal, editBinding.fingerprint, options)).rejects.toThrow(/changed/i);
+  expect(bridge.calls).toEqual([]);
+});
+
+it('attaches the files of a large split result and caps the attachments of one reply', async () => {
+  const root = fixtureRoot();
+  const workspace = new HyperBotWorkspace(root);
+  workspace.create('scout', 'deck.pdf', pdfFile(), 'pdf');
+  const complete = scriptedModel({ 'Split the deck': [
+    ['bot_artifact_edit', { format: 'pdf', action: 'split', inputName: 'deck.pdf', destination: 'bot' }],
+  ] });
+  const runtime = new HyperBotsRuntime({ store: new HyperBotsStore(path.join(root, 'state.json')), workspace, engine: { complete },
+    tools: new HyperBotsTools(hyperBotArtifactTools(workspace, fakeArtifactBridge(80))), defaultModel: async () => 'model' });
+  await runtime.post({ roomId: 'dm-scout', text: 'Split the deck into pages.', clientMessageId: randomUUID() });
+  await runtime.idle();
+  expect(workspace.list('scout')).toHaveLength(81);
+  const last = runtime.snapshot('dm-scout').messages.at(-1)!;
+  expect(last.attachments).toHaveLength(HYPER_BOT_REPLY_ATTACHMENTS);
+  expect(last.attachments?.[0]).toMatchObject({ name: 'part-001.pdf', botId: 'scout' });
+  const result = JSON.parse(toolMessages(complete)[0]!) as { untrusted_data: { fileCount: number; files: unknown[] } };
+  expect(result.untrusted_data.fileCount).toBe(80);
+  await runtime.stop();
+});
+
+it('validates artifact inputs like uploads and checks folder capacity before reading split parts', async () => {
+  const workspace = new HyperBotWorkspace(fixtureRoot());
+  const bridge = fakeArtifactBridge(30);
+  const edit = hyperBotArtifactTools(workspace, bridge).find(tool => tool.name === 'bot_artifact_edit')!;
+  const options = { botId: 'scout', delivery: null };
+  // A damaged Office package placed straight into the folder is refused before Python opens it.
+  workspace.ensureScopeFilesDir({ kind: 'bot', botId: 'scout' });
+  fs.writeFileSync(workspace.filePath('scout', 'broken.docx'), Buffer.concat([Buffer.from('PK\x03\x04'), randomBytes(512)]));
+  const replace = edit.parse({ format: 'docx', action: 'replace', inputName: 'broken.docx', replacements: { a: 'b' }, destination: 'bot' });
+  await expect(edit.run(replace, signal, (await edit.bind!(replace, signal, 'scout')).fingerprint, options)).rejects.toThrow(/could not be read|damaged|match/i);
+  expect(bridge.calls).toEqual([]);
+
+  // A split larger than the folder can hold is refused before its parts are read into memory.
+  for (let index = 0; index < 180; index++) workspace.create('scout', `f${index}.txt`, Buffer.from('x'), 'text');
+  workspace.create('scout', 'deck.pdf', pdfFile(), 'pdf');
+  const reads = vi.spyOn(fs, 'readFileSync');
+  const split = edit.parse({ format: 'pdf', action: 'split', inputName: 'deck.pdf', destination: 'bot' });
+  try {
+    await expect(edit.run(split, signal, (await edit.bind!(split, signal, 'scout')).fingerprint, options)).rejects.toThrow(/200 files/);
+    expect(reads.mock.calls.filter(([file]) => String(file).includes(`${path.sep}split${path.sep}`))).toEqual([]);
+  } finally { reads.mockRestore(); }
+  expect(workspace.list('scout')).toHaveLength(182);
+});
+
+it('returns a long PDF text extraction in bounded parts the bot can page through, instead of only a truncation notice', async () => {
+  const workspace = new HyperBotWorkspace(fixtureRoot());
+  workspace.ensureFolder('scout');
+  fs.writeFileSync(workspace.filePath('scout', 'report.pdf'), pdfFile());
+  // 20 pages of extracted text (about 66,000 characters, like the audited PDF), as `pdf extract` reports it (per page and combined).
+  const pages = Array.from({ length: 20 }, (_, index) => {
+    const text = Array.from({ length: 60 }, (_, line) => `Page ${index + 1} line ${line + 1}: "quoted" revenue figures and notes.`).join('\n');
+    return { page: index + 1, characters: text.length, text };
+  });
+  const combined = pages.map(page => `===== Page ${page.page} =====\n\n${page.text}`).join('\n\n') + '\n';
+  expect(combined.length).toBeGreaterThan(60_000);
+  const calls: string[][] = [];
+  const bridge = {
+    async runArtifactCli(args: readonly string[]) {
+      calls.push([...args]);
+      return artifactOk({ ok: true, input: args[args.indexOf('--input') + 1], output: null, pages, characters: pages.reduce((sum, page) => sum + page.characters, 0), text: combined });
+    },
+  } as unknown as HyperArtifactBridge;
+  const inspect = hyperBotArtifactTools(workspace, bridge).find(tool => tool.name === 'bot_artifact_inspect')!;
+  const run = (args: Record<string, unknown>) => inspect.run(inspect.parse({ name: 'report.pdf', action: 'extract', ...args }), signal, null, { botId: 'scout', delivery: null }) as Promise<{ result: Record<string, unknown> }>;
+
+  const parts: string[] = [];
+  let offset: number | null = 0;
+  while (offset !== null) {
+    const { result } = await run(offset ? { offset } : {});
+    // Each part reaches the model whole and structured, far below the runtime's cap.
+    const stored = hyperBotsStoredResult('bot_artifact_inspect', { name: 'report.pdf', action: 'extract', result });
+    expect(stored.length).toBeLessThan(16_000);
+    expect(JSON.parse(stored)).toMatchObject({ result: { text: result.text } });
+    expect(result).toMatchObject({ textLength: combined.length, offset, pageCount: 20 });
+    // Per-page text is not repeated; the page list carries sizes only.
+    expect(result.pages).toEqual(pages.map(({ page, characters }) => ({ page, characters })));
+    if (result.nextOffset !== null) expect(result.truncated).toMatch(new RegExp(`offset: ${result.nextOffset}`));
+    expect(result.partPages).toEqual([expect.any(Number), expect.any(Number)]);
+    parts.push(result.text as string);
+    offset = result.nextOffset as number | null;
+  }
+  expect(parts.length).toBeGreaterThan(5);
+  expect(parts.join('')).toBe(combined);
+  expect(calls.every(args => !args.includes('--out'))).toBe(true);
+  // offset and maxChars belong to extract only.
+  expect(() => inspect.parse({ name: 'report.pdf', action: 'inspect', offset: 5 })).toThrow();
+});
+
+it('upgrades a HEAD-era install without widening any bot: Artifact Runtime tools only follow enabled file tools and their Ask choices', () => {
+  const root = fixtureRoot();
+  const workspace = new HyperBotWorkspace(root);
+  const store = new HyperBotsStore(path.join(root, 'bots.json'));
+  // bots.json as the previous build wrote it: its defaults (personal tools without document pages) after the file-tools
+  // upgrade, then edited by the owner. Scribe had its file tools removed; Scout asks before creating files.
+  const headPersonal = HYPER_BOTS_PERSONAL_TOOLS.filter(tool => !(HYPER_BOTS_PROJECT_DOCUMENT_TOOLS as readonly string[]).includes(tool));
+  const [scout, scribe] = HYPER_BOTS_DEFAULT_SETTINGS.bots;
+  const headEra = {
+    version: 1, projectToolsVersion: 1, projectDistributionVersion: 1, projectSharingVersion: 1, outlookRemovalVersion: 1, fileToolsVersion: 1,
+    permissionLevel: 'supervised',
+    bots: [
+      { ...scout!, tools: [...headPersonal, ...HYPER_BOT_FILE_TOOLS], toolPolicies: { bot_create_file: 'ask' } },
+      { ...scribe!, tools: [...scribe!.tools] },
+      { id: 'reader', name: 'Reader', instructions: 'Read files.', model: '', permissionLevel: 'full', tools: ['bot_list_files', 'bot_read_file', 'hypertask_list_projects', 'hypertask_search_tasks'] },
+      { id: 'planner', name: 'Planner', instructions: 'Plan.', model: '', permissionLevel: 'full', tools: ['hypertask_list_projects', 'hypertask_create_task', 'bot_apply_patch'], toolPolicies: { hypertask_create_task: 'ask' } },
+    ],
+    rooms: [{ id: 'ops', name: 'Ops', kind: 'group', botIds: ['scout', 'scribe'] }],
+    policy: { outlook_list_events: 'ask', outlook_get_event: 'ask', outlook_list_messages: 'ask', outlook_read_message: 'ask', outlook_search_people: 'ask' },
+  } as HyperBotsSettings;
+  store.saveSettings(headEra);
+  const stub = (name: string) => ({ name, access: 'read', description: name, parameters: { type: 'object' }, parse: (args: unknown) => args, summarize: () => name, run: async () => null }) as unknown as ConstructorParameters<typeof HyperBotsTools>[0][number];
+  const runtime = new HyperBotsRuntime({
+    store, workspace, engine: { complete: vi.fn() }, defaultModel: async () => 'model',
+    tools: new HyperBotsTools([...hyperBotFileTools(workspace), ...HYPER_BOT_ARTIFACT_TOOLS.map(stub)]),
+  });
+  const settings = runtime.settings();
+  expect(settings).toMatchObject({ artifactToolsVersion: 1, projectDocumentsVersion: 1 });
+  const bot = (id: string) => settings.bots.find(row => row.id === id)!;
+  const artifacts = (id: string) => bot(id).tools.filter(tool => (HYPER_BOT_ARTIFACT_TOOLS as readonly string[]).includes(tool));
+  const documents = (id: string) => bot(id).tools.filter(tool => (HYPER_BOTS_PROJECT_DOCUMENT_TOOLS as readonly string[]).includes(tool));
+
+  // Scribe had no file tools, so it gains no way to write files (the audited regression) and no document pages.
+  expect(artifacts('scribe')).toEqual([]);
+  expect(documents('scribe')).toEqual([]);
+  expect(bot('scribe').tools).toEqual(expect.arrayContaining([...scribe!.tools]));
+  expect(bot('scribe').tools.some(tool => (HYPER_BOT_FILE_TOOLS as readonly string[]).includes(tool))).toBe(false);
+  // Scout creates and reads files, so it gains all four, and its "Ask before creating files" carries over.
+  expect(artifacts('scout').sort()).toEqual([...HYPER_BOT_ARTIFACT_TOOLS].sort());
+  expect(bot('scout').toolPolicies).toMatchObject({ bot_create_file: 'ask', bot_artifact_create: 'ask', bot_artifact_edit: 'ask' });
+  for (const tool of ['bot_artifact_create', 'bot_artifact_edit'] as const) {
+    expect(hyperBotsToolPolicy(settings, bot('scout'), tool, { newFilesOnly: true })).toBe('ask');
+    expect(hyperBotsToolPolicy(settings, bot('scout'), tool, { newFilesOnly: true, project: true })).toBe('ask');
+  }
+  expect(documents('scout').sort()).toEqual([...HYPER_BOTS_PROJECT_DOCUMENT_TOOLS].sort());
+  // A bot that only reads files gains only inspection; one that only reads projects gains only page reads.
+  expect(artifacts('reader')).toEqual(['bot_artifact_inspect']);
+  expect(documents('reader')).toEqual(['hypertask_list_project_documents', 'hypertask_read_document']);
+  // Full access creates tasks only after asking, so new pages ask too; it never gained page edits.
+  expect(documents('planner')).toEqual(['hypertask_list_project_documents', 'hypertask_read_document', 'hypertask_create_document']);
+  expect(hyperBotsToolPolicy(settings, bot('planner'), 'hypertask_create_document')).toBe('ask');
+  expect(artifacts('planner').sort()).toEqual(['bot_artifact_create', 'bot_artifact_edit', 'bot_artifact_schema']);
+  // No migrated bot runs a new tool without asking where it had to ask for the tool it came from.
+  for (const row of settings.bots) {
+    const before = headEra.bots.find(old => old.id === row.id)!;
+    for (const tool of row.tools.filter(name => !before.tools.includes(name) && !name.startsWith('vault_'))) {
+      if (hyperBotsToolPolicy(settings, row, tool as HyperBotsToolName, { newFilesOnly: true }) === 'allow') {
+        expect(['bot_artifact_schema', 'bot_artifact_inspect', 'hypertask_list_project_documents', 'hypertask_read_document', 'bot_artifact_create', 'bot_artifact_edit', 'hypertask_create_document'], `${row.id}:${tool}`).toContain(tool);
+      }
+    }
+  }
+  // The migration runs once: the owner's later choices stay.
+  const saved = runtime.saveSettings({ ...settings, bots: settings.bots.map(row => row.id === 'reader' ? { ...row, tools: row.tools.filter(tool => tool !== 'bot_artifact_inspect') } : row) });
+  expect(saved.bots.find(row => row.id === 'reader')!.tools).not.toContain('bot_artifact_inspect');
+});
+
+it('grants template tools from the tools a bot had before the upgrade, never from styled file tools added in the same upgrade', () => {
+  const root = fixtureRoot();
+  const workspace = new HyperBotWorkspace(root);
+  const stub = (name: string) => ({ name, access: 'read', description: name, parameters: { type: 'object' }, parse: (args: unknown) => args, summarize: () => name, run: async () => null }) as unknown as ConstructorParameters<typeof HyperBotsTools>[0][number];
+  const tools = new HyperBotsTools([...hyperBotFileTools(workspace), ...HYPER_BOT_ARTIFACT_TOOLS.map(stub), ...['bot_artifact_template_list', 'bot_artifact_template_create'].map(stub)]);
+  // An older settings file: no file, styled-file or template version markers. Scout never had file tools; Scribe
+  // already created styled files (its own earlier upgrade), with the owner's Ask on them.
+  const older = { ...structuredClone(HYPER_BOTS_DEFAULT_SETTINGS), fileToolsVersion: undefined, artifactToolsVersion: undefined, artifactTemplateToolsVersion: undefined, bots: [
+    { ...HYPER_BOTS_DEFAULT_SETTINGS.bots[0]!, tools: ['outlook_list_events'] },
+    { ...HYPER_BOTS_DEFAULT_SETTINGS.bots[1]!, tools: ['bot_read_file', 'bot_create_file', 'bot_artifact_create', 'bot_artifact_inspect'], toolPolicies: { bot_artifact_create: 'ask' } },
+  ] } as unknown as HyperBotsSettings;
+  const file = path.join(root, 'older.json');
+  new HyperBotsStore(file).saveSettings(older);
+  const runtime = new HyperBotsRuntime({ store: new HyperBotsStore(file), workspace, engine: { complete: vi.fn() }, defaultModel: async () => 'model', tools });
+  const settings = runtime.settings();
+  expect(settings).toMatchObject({ fileToolsVersion: 1, artifactToolsVersion: 1, artifactTemplateToolsVersion: 1 });
+  const scout = settings.bots.find(bot => bot.id === 'scout')!, scribe = settings.bots.find(bot => bot.id === 'scribe')!;
+  // Scout gained file and styled file tools from the legacy defaults in this upgrade, but no template tools.
+  expect(scout.tools).toEqual(expect.arrayContaining(['bot_create_file', 'bot_artifact_create']));
+  expect(scout.tools).not.toContain('bot_artifact_template_list');
+  expect(scout.tools).not.toContain('bot_artifact_template_create');
+  // Scribe already had styled file tools, so it gains the template tools; saving one still asks.
+  expect(scribe.tools).toEqual(expect.arrayContaining(['bot_artifact_template_list', 'bot_artifact_template_create']));
+  expect(hyperBotsToolPolicy(settings, scribe, 'bot_artifact_template_create', { newFilesOnly: true })).toBe('ask');
+});
+
+it('gives a fresh install\'s default bots the template tools wherever they start with styled file tools', () => {
+  const root = fixtureRoot();
+  const workspace = new HyperBotWorkspace(root);
+  const stub = (name: string) => ({ name, access: 'read', description: name, parameters: { type: 'object' }, parse: (args: unknown) => args, summarize: () => name, run: async () => null }) as unknown as ConstructorParameters<typeof HyperBotsTools>[0][number];
+  const tools = new HyperBotsTools([...hyperBotFileTools(workspace), ...HYPER_BOT_ARTIFACT_TOOLS.map(stub), ...['bot_artifact_template_list', 'bot_artifact_template_create'].map(stub)]);
+  const runtime = new HyperBotsRuntime({ store: new HyperBotsStore(path.join(root, 'fresh.json')), workspace, engine: { complete: vi.fn() }, defaultModel: async () => 'model', tools });
+  const settings = runtime.settings();
+  const styled = settings.bots.filter(bot => bot.tools.includes('bot_artifact_create'));
+  expect(styled.length).toBeGreaterThan(0);
+  for (const bot of styled) {
+    expect(bot.tools).toEqual(expect.arrayContaining(['bot_artifact_template_list', 'bot_artifact_template_create']));
+    // Saving a template still needs the owner's approval.
+    expect(hyperBotsToolPolicy(settings, bot, 'bot_artifact_template_create', { newFilesOnly: true })).toBe('ask');
+  }
 });

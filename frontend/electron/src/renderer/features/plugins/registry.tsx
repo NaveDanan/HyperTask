@@ -4,7 +4,7 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { ViewLayoutPB, type ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import type { UserProfilePB } from '@shared/protobuf/hyper-user/user_profile_pb';
 import { tr, useTr } from '@/i18n';
-import { Bot, BotMessageSquare, FileText, House, LayoutTemplate, ListTodo, SquareCheckBig, Trash2 } from 'lucide-react';
+import { Bot, BotMessageSquare, FileText, House, ListTodo, SquareCheckBig, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { PluginType, type Plugin } from '../tabs/plugin';
 import { nameOrDefault } from '../view/view-ext';
@@ -17,7 +17,6 @@ import { ViewTitleBarWithRow } from '../view-header/ViewTitleBarWithRow';
 import { listenView } from '../view-header/view-listener';
 import { BlankPage, HyperLayoutIcon, LocalToolPlaceholder, PlaceholderMessage, ViewPlaceholderPage } from './PlaceholderPage';
 import { TrashPage } from './trash/TrashPage';
-import { TemplateStorePage } from '../templates/TemplateStorePage';
 import { HyperDatabasePage } from '../hyper-database/HyperDatabasePage';
 import { hyperLayout } from '../hyper-database/HyperDatabaseController';
 import { JiraDashboardPage } from '../jira/ui/JiraDashboardPage';
@@ -150,12 +149,12 @@ export function pluginWidgets(plugin: Plugin): PluginWidgets {
     case 'localTool':
       return {
         viewName: plugin.title,
-        tabBarItem: (shortForm) => <span className="flex min-w-0 items-center gap-1.5 text-xs">{plugin.toolId === 'home' ? <House className="size-4 text-muted-foreground" /> : plugin.toolId === 'jira' ? <SquareCheckBig className="size-4 text-muted-foreground" /> : plugin.toolId === 'nod' ? <Bot className="size-4 text-muted-foreground" /> : plugin.toolId === 'bots' ? <BotMessageSquare className="size-4 text-muted-foreground" /> : plugin.toolId === 'taskhub' ? <ListTodo className="size-4 text-muted-foreground" /> : <LayoutTemplate className="size-4 text-muted-foreground" />}{!shortForm && <span className="truncate">{plugin.title}</span>}</span>,
+        tabBarItem: (shortForm) => <span className="flex min-w-0 items-center gap-1.5 text-xs">{plugin.toolId === 'home' ? <House className="size-4 text-muted-foreground" /> : plugin.toolId === 'jira' ? <SquareCheckBig className="size-4 text-muted-foreground" /> : plugin.toolId === 'nod' ? <Bot className="size-4 text-muted-foreground" /> : plugin.toolId === 'bots' ? <BotMessageSquare className="size-4 text-muted-foreground" /> : <ListTodo className="size-4 text-muted-foreground" />}{!shortForm && <span className="truncate">{plugin.title}</span>}</span>,
         leftBarItem: <MediumLabel text={plugin.title} />,
         rightBarItem: null,
         hideTopBar: plugin.toolId === 'home' || plugin.toolId === 'taskhub',
         contentPadding: 0,
-        buildWidget: (context) => plugin.toolId === 'home' ? <HyperHomePage /> : plugin.toolId === 'templates' ? <TemplateStorePage userProfile={context.userProfile} /> : plugin.toolId === 'jira' ? <JiraDashboardPage userProfile={context.userProfile} /> : plugin.toolId === 'nod' ? <HyperNodPage /> : plugin.toolId === 'bots' ? <HyperBotsPage userProfile={context.userProfile} /> : plugin.toolId === 'taskhub' ? <HyperTaskHubPage userProfile={context.userProfile} /> : <LocalToolPlaceholder title={plugin.title} />,
+        buildWidget: (context) => plugin.toolId === 'home' ? <HyperHomePage /> : plugin.toolId === 'jira' ? <JiraDashboardPage userProfile={context.userProfile} /> : plugin.toolId === 'nod' ? <HyperNodPage /> : plugin.toolId === 'bots' ? <HyperBotsPage userProfile={context.userProfile} /> : plugin.toolId === 'taskhub' ? <HyperTaskHubPage userProfile={context.userProfile} /> : <LocalToolPlaceholder title={plugin.title} />,
       };
     case 'databaseDocument':
       return {

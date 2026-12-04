@@ -4,6 +4,9 @@ import { HyperCloudWorker } from './HyperCloudWorker';
 import { hyperCloudOrigin, readHyperCloudSession, readHyperCloudWorkspaces } from './HyperCloudSession';
 import { registerHyperCloudIpc } from './HyperCloudIpc';
 import { registerHyperRemindersIpc } from './HyperRemindersIpc';
+import type { HyperRemindersBots } from './HyperReminders';
+import type { HyperBotsCoreHost } from './HyperBotsCoreHost';
+import { HyperWindowBridge } from './HyperWindowBridge';
 import { HyperKeycloak } from './HyperKeycloak';
 import { registerHyperEntraIpc } from './HyperEntraIpc';
 import { HyperDevJwtBootstrap } from './HyperDevJwtBootstrap';
@@ -32,6 +35,13 @@ import { HyperBotVault, hyperBotClipboardOwned } from './HyperBotVault';
 import { hyperBotVaultTools } from './HyperBotVaultTools';
 import { hyperBotWindowsClipboardSequence } from './HyperBotWindowsFiles';
 import { hyperBotFileTools } from './HyperBotFileTools';
+import { hyperBotArtifactTools } from './HyperBotArtifactTools';
+import { HyperBotArtifactTemplates } from './HyperBotArtifactTemplates';
+import { hyperBotArtifactTemplateTools } from './HyperBotArtifactTemplateTools';
+import { hyperBotExcelLiveAvailability, hyperBotExcelLiveTools } from './HyperBotExcelLiveTools';
+import { HyperArtifactBridge } from './HyperArtifactBridge';
+import { HYPER_BOT_ARTIFACT_SKILLS, HYPER_BOT_ARTIFACT_SKILLS_ADDED, HYPER_LIVE_EXCEL_SKILL } from '@shared/HyperBotArtifactSkills';
+import type { HyperBotProjectResolver } from '@shared/HyperBotFiles';
 import { HyperBotsStore } from './HyperBotsStore';
 import { HYPER_BOTS_KEY_UNREADABLE, HyperBotsOpenAIEngine, hyperBotsReadEndpoint } from './HyperBotsEngine';
 import { HyperBotsRuntime, HyperBotsRuntimeError } from './HyperBotsRuntime';
@@ -42,6 +52,10 @@ import type { HyperNewsletterConnection } from './HyperNewsletterConnection';
 import { HyperBotsProjectTasks } from './HyperBotsProjectTasks';
 import { hyperCoreWithGeneralKanban } from './HyperGeneralKanbanCore';
 import { hyperBotsProjectTools } from './HyperBotsProjectTools';
+import { hyperBotsCoreTools } from './HyperBotsCoreTools';
+import { HYPER_BOTS_PROJECT_DOCUMENT_OPENUI, HyperBotsProjectDocuments, hyperBotsProjectDocumentTools } from './HyperBotsProjectDocuments';
+import { hyperFlushRendererDocuments } from './HyperDocumentFlush';
+import { hyperCoreWithDocumentWrites } from './HyperDocumentWriter';
 import { registerHyperBotsIpc, registerHyperBotsUnavailable } from './HyperBotsIpc';
 import { registerHyperAssistantIpc } from './HyperAssistantIpc';
 import { registerHyperDesktopIpc } from './HyperDesktopIpc';
@@ -81,7 +95,7 @@ import { CoreProcess } from './core/process';
 import { createCoreOutputWriter } from './core/output';
 import { readDeviceId } from './device-id';
 import { exportLogs } from './logs';
-import { SharedPreferences } from './prefs';
+import { SharedPreferences, hyperPrefsChanges } from './prefs';
 import { restoreWindowBounds, trackWindowBounds } from './window-state';
 import { registerSettingsIpc } from './settings-ipc';
 
@@ -109,7 +123,8 @@ const appRoot = path.resolve(__dirname, '../..');
 const prefs = new SharedPreferences(path.join(supportDirectory(), 'shared_preferences.json'));
 const jiraCredentials = new HyperHubJiraCredentials(supportDirectory);
 const core = new CoreProcess(coreBinaryPath(appRoot, app.isPackaged));
-const requestCore = hyperCoreWithGeneralKanban(core.request.bind(core), () => prefs.get('lastOpenedSpaceId'));
+// Document pages and Hyper-Bot save HyperDocuments through one serialized, version-checked writer in this process.
+const requestCore = hyperCoreWithDocumentWrites(hyperCoreWithGeneralKanban(core.request.bind(core), () => prefs.get('lastOpenedSpaceId')));
 const hyperOutlook = new HyperOutlookBridge();
 const hyperNodTunnel = new HyperNodTunnel();
 const hyperDevJwt = new HyperDevJwtBootstrap({ packaged: app.isPackaged, rendererUrl: process.env.ELECTRON_RENDERER_URL, enabled: process.env.HYPER_DEV_JWT_ENABLED, sessionFile: process.env.HYPER_DEV_JWT_SESSION_FILE });
@@ -118,6 +133,10 @@ let coreStarted: Promise<void> | null = null;
 /** Only the latest CoreInit may publish its server to Keycloak sign-in. */
 let coreInitGeneration = 0;
 let hyperBots: HyperBotsHub | null = null;
+/** Reminders for Hyper-Bot core tools; set once the Reminders IPC is registered (after the bots hub). */
+let hyperReminderBots: HyperRemindersBots | undefined;
+/** App services for Hyper-Bot core tools (Task Hub, window tabs and theme, Outlook, Hyper Voice); filled in by registerIpc. */
+const hyperCoreHost: HyperBotsCoreHost = {};
 /** Voice input (local speech models, cloud transcription, transcript cleanup), ported from t3code. */
 let hyperVoice: HyperVoiceMain | null = null;
 let hyperUpdates: HyperUpdateChecker | null = null;
@@ -310,8 +329,20 @@ async function openMainTarget(target?: HyperDesktopOpenMainTarget): Promise<void
       route: target.route,
       ...(target.roomId ? { roomId: target.roomId } : {}),
       ...(target.settingsPage ? { settingsPage: target.settingsPage } : {}),
+      ...(target.viewId ? { viewId: target.viewId } : {}),
     });
   }
+}
+
+let artifactBridge: HyperArtifactBridge | undefined;
+/** Artifact Runtime (Python) for styled Office/PDF files; its virtual environment lives in userData when packaged. */
+function hyperArtifactBridge() {
+  artifactBridge ??= new HyperArtifactBridge({
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    environmentDir: path.join(app.getPath('userData'), 'artifact-runtime', '.venv'),
+  });
+  return artifactBridge;
 }
 
 /**
@@ -336,17 +367,34 @@ function createHyperBots(newsletter: HyperNewsletterConnection) {
     // Jira and native task tools are bound to the account that owns the bot runtime.
     create: (user, stateFile) => {
       const store = new HyperBotsStore(stateFile); store.seedHyperDistributionSkill();
+      // Live Excel is opt-in per bot: its guidance goes only into the prompt of a bot with the switch on, so the shared
+      // skill library never shows it to other bots.
+      store.seedHyperArtifactSkills(HYPER_BOT_ARTIFACT_SKILLS.filter(skill => skill.id !== HYPER_LIVE_EXCEL_SKILL.id), HYPER_BOT_ARTIFACT_SKILLS_ADDED);
       const directory = path.dirname(stateFile);
       const workspace = new HyperBotWorkspace(directory);
       const vault = new HyperBotVault(directory, safeStorage, clipboard, hyperBotWindowsClipboardSequence);
-      return new HyperBotsRuntime({ store, engine, defaultModel, workspace, vault,
+      const projectTasks = new HyperBotsProjectTasks(requestCore, user.key, { currentSpace: () => prefs.get('lastOpenedSpaceId'), deliveries: store });
+      // Project files go to <account>/projects/<projectId>/files, and only for a dedicated project of this account.
+      const resolveProject: HyperBotProjectResolver = projectId => projectTasks.projectRef(projectId, AbortSignal.timeout(20_000));
+      // Saved artifact templates live in <account>/artifact-templates (new folder; existing data paths are unchanged).
+      const artifactTemplates = new HyperBotArtifactTemplates(directory);
+      const projectDocuments = new HyperBotsProjectDocuments(requestCore, user.key, HYPER_BOTS_PROJECT_DOCUMENT_OPENUI);
+      return new HyperBotsRuntime({ store, engine, defaultModel, workspace, vault, resolveProject,
+        liveExcel: signal => hyperBotExcelLiveAvailability(hyperArtifactBridge(), { signal }),
         tools: new HyperBotsTools([
-          ...hyperBotFileTools(workspace),
+          ...hyperBotFileTools(workspace, resolveProject),
+          ...hyperBotArtifactTools(workspace, hyperArtifactBridge(), resolveProject, artifactTemplates),
+          ...hyperBotArtifactTemplateTools(workspace, hyperArtifactBridge(), artifactTemplates, resolveProject),
+          ...hyperBotExcelLiveTools(hyperArtifactBridge()),
           ...hyperBotVaultTools(vault, netFetch),
           ...hyperBotsOutlookTools(hyperOutlook),
           ...hyperBotsJiraTools({ access: () => jira(user), fetch: netFetch }),
           ...hyperBotsNewsletterTools({ access: () => newsletter.access(user.key), fetch: netFetch }),
-          ...hyperBotsProjectTools(new HyperBotsProjectTasks(requestCore, user.key, { currentSpace: () => prefs.get('lastOpenedSpaceId'), deliveries: store })),
+          ...hyperBotsProjectTools(projectTasks, { documents: projectDocuments, workspace }),
+          ...hyperBotsProjectDocumentTools(projectDocuments),
+          // Core tools: every bot has them; Bot settings lists them only in Developer mode (HyperBotsCoreTools).
+          ...hyperBotsCoreTools({ request: requestCore, userKey: user.key, openMain: openMainTarget, reminders: () => hyperReminderBots, files: { workspace, resolveProject }, host: hyperCoreHost, deliveries: store,
+            settingsChanged: scope => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(HyperDesktopChannel.MainEvent, { type: 'reload-settings', scope }); } }),
         ]),
       });
     },
@@ -355,7 +403,8 @@ function createHyperBots(newsletter: HyperNewsletterConnection) {
     hub: hyperBots,
     newsletter,
     onOutlookPresenceChange: hyperOutlookPresence.onChange,
-    connections: (user: HyperBotsUser) => hyperBotsConnections({ endpoint, outlook: hyperOutlook, jira: () => jira(user), newsletter: () => newsletter.status(user.key) }),
+    connections: (user: HyperBotsUser) => hyperBotsConnections({ endpoint, outlook: hyperOutlook, jira: () => jira(user), newsletter: () => newsletter.status(user.key),
+      excel: () => hyperBotExcelLiveAvailability(hyperArtifactBridge(), { install: false }) }),
     models: async () => {
       try {
         const saved = JSON.parse(await fs.readFile(path.join(supportDirectory(), 'local_ai', 'openai-endpoint.json'), 'utf8'));
@@ -389,6 +438,13 @@ function registerIpc() {
   nodSessions.onInvalidate(() => hyperNodTunnel.close());
   registerHyperNodIpc(() => mainWindow, nodSessions, new HyperNodClient({ socketPath: () => hyperNodTunnel.socketPath(), readAccess: signal => hyperNodReadAccess(signal) }));
   hyperVoice = registerHyperVoiceIpc({ window: () => mainWindow, trustedWindows, userData: app.getPath('userData'), supportDirectory });
+  hyperCoreHost.taskHub = taskHub.bots;
+  hyperCoreHost.window = new HyperWindowBridge(() => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null), ipcMain);
+  hyperCoreHost.outlook = { request: (op, args) => hyperOutlook.request(op, args), presence: () => hyperOutlookPresence.current() };
+  hyperCoreHost.voice = {
+    status: () => hyperVoice ? hyperVoice.speechStatus() : Promise.reject(new Error('Hyper Voice is not available.')),
+    models: () => hyperVoice ? hyperVoice.speechModels() : Promise.reject(new Error('Hyper Voice is not available.')),
+  };
   let openBotService: HyperOpenBotService | undefined;
   const openBotBridge = registerHyperOpenBotIpc(() => mainWindow, openBotSessions, () => openBotService?.snapshot().ready === true);
   openBotService = createHyperOpenBotService(app.getPath('userData'), openBotSessions, openBotBridge.disconnect);
@@ -425,6 +481,7 @@ function registerIpc() {
     request: (event, payload) => core.request(event, payload),
   });
   app.once('before-quit', reminders.stop);
+  hyperReminderBots = reminders.bots;
   registerHyperDesktopIpc({
     trustedWindows,
     getSettings: () => desktopSettings.getSnapshot(),
@@ -578,6 +635,12 @@ function registerIpc() {
   ipcMain.handle(C.PrefsSet, async (_, key: string, value: unknown) => { await prefs.set(key, value); taskHub.preferenceChanged(key); });
   ipcMain.handle(C.PrefsSetDouble, (_, key: string, value: number) => prefs.setDouble(key, value));
   ipcMain.handle(C.PrefsRemove, async (_, key: string) => { await prefs.remove(key); taskHub.preferenceChanged(key); });
+  ipcMain.handle(C.PrefsUpdate, async (_, raw: unknown) => {
+    const changes = hyperPrefsChanges(raw);
+    if (!changes) return;
+    await prefs.update(changes);
+    for (const key of Object.keys(changes)) taskHub.preferenceChanged(key);
+  });
 
   registerHyperOpenBotFileIpc(app.getPath('userData'));
 
@@ -704,6 +767,8 @@ if (!app.requestSingleInstanceLock()) {
     });
     desktopSettings.onChange((snapshot) => {
       void hyperUpdates?.setReleaseUri(snapshot.updateReleaseUri);
+      // Open windows update at once (e.g. Developer mode shows or hides Hyper-Bot core tools in Bot settings).
+      trustedWindows.broadcast(HyperDesktopChannel.SettingsChanged, snapshot);
     });
     registerHyperUpdatesIpc({
       trustedWindows,
@@ -751,7 +816,9 @@ if (!app.requestSingleInstanceLock()) {
     // The speech runtime kills its native worker; bounded so a stuck worker cannot hold the app open.
     const voiceStopped = Promise.race([Promise.resolve().then(() => hyperVoice?.dispose()), new Promise(resolve => setTimeout(resolve, 3000))]);
     const updatesStopped = Promise.race([Promise.resolve().then(() => hyperUpdates?.stop()), new Promise(resolve => setTimeout(resolve, 3000))]);
-    void Promise.all([botsStopped.catch(() => {}), voiceStopped.catch(() => {}), updatesStopped.catch(() => {})]).then(() => { hyperOutlook.stop(); return core.stop(); }).finally(() => app.quit());
+    // Open document pages save their last edit before the core stops (bounded handshake with every window).
+    const documentsFlushed = hyperFlushRendererDocuments(BrowserWindow.getAllWindows().map(window => window.webContents), ipcMain);
+    void Promise.all([documentsFlushed, botsStopped.catch(() => {}), voiceStopped.catch(() => {}), updatesStopped.catch(() => {})]).then(() => { hyperOutlook.stop(); return core.stop(); }).finally(() => app.quit());
   });
   app.on('window-all-closed', () => {
     if (isQuitting || !desktopSettings.shouldCloseToTray) app.quit();

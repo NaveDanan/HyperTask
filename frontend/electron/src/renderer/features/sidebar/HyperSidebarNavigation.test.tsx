@@ -187,6 +187,8 @@ describe('SidebarBody navigation, Nod removal, and Projects filtering', () => {
 
     expect(html).not.toContain('Nod assistant');
     expect(html).not.toContain('New page');
+    expect(html).not.toContain('Templates');
+    expect(html).not.toContain('lucide-layout-template');
   });
 
   it('isolates a mixed-direction project name in the sidebar and breadcrumb', () => {
@@ -248,6 +250,8 @@ describe('HyperSidebarRail collapsed navigation', () => {
     expect(html).toContain('aria-label="Jira"');
     expect(html).not.toContain('Nod assistant');
     expect(html).not.toContain('New page');
+    expect(html).not.toContain('aria-label="Templates"');
+    expect(html).not.toContain('lucide-layout-template');
   });
 
   it('hides New project on the collapsed rail for Guests', () => {

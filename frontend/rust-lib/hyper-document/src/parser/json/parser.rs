@@ -35,6 +35,7 @@ impl JsonToDocumentParser {
         children_map,
         text_map,
       },
+      revision: String::new(),
     })
   }
 

@@ -21,7 +21,6 @@ import {
   HyperTaskHubButton,
   HyperProjectsFilterBar,
   HyperSidebarActionBar,
-  HyperTemplatesButton,
   JiraButton,
 } from './SidebarButtons';
 import { SidebarSpace } from './space/SidebarSpace';
@@ -155,7 +154,6 @@ export function SidebarBody({ user }: { user: UserProfilePB }) {
         <HyperTaskHubButton />
         <HyperBotsButton />
         <JiraButton />
-        <HyperTemplatesButton />
       </div>
       <FolderOrSpace onScrolled={setScrolled} scrolled={scrolled} />
       {/* SpaceMigration and the app-update banner are unreachable in this checkout. */}

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { ViewLayoutPB, type ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
-import { CalendarDays, ChartGantt, FileText, LayoutTemplate, MessageSquareText, SquareCheckBig, SquareKanban, Table2 } from 'lucide-react';
+import { CalendarDays, ChartGantt, FileText, MessageSquareText, SquareCheckBig, SquareKanban, Table2 } from 'lucide-react';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { cn } from '@/lib/utils';
 import { nameOrDefault } from '../view/view-ext';
@@ -84,7 +84,7 @@ export function ViewPlaceholderPage({ view, context }: { view: ViewPB; context: 
       )}
       <div className="min-h-0 flex-1">
         {view.layout === ViewLayoutPB.Document && hyperIsGeneralProject(current) ? <HyperGeneralPage view={current} />
-          : view.layout === ViewLayoutPB.Document ? <HyperProjectPage key={current.id} view={current} fallback={placeholder} /> : placeholder}
+          : view.layout === ViewLayoutPB.Document ? <HyperProjectPage key={current.id} view={current} /> : placeholder}
       </div>
     </div>
   );
@@ -95,7 +95,7 @@ export function BlankPage() {
   return <div className="h-full bg-background" />;
 }
 
-/** The Jira / Templates local tools until their pages land. */
+/** Fallback placeholder for local tools without a dedicated page. */
 export function LocalToolPlaceholder({ title }: { title: string }) {
-  return <PlaceholderMessage icon={title === 'Jira' ? <SquareCheckBig className="size-5 text-muted-foreground" /> : <LayoutTemplate className="size-5 text-muted-foreground" />} name={title} />;
+  return <PlaceholderMessage icon={title === 'Jira' ? <SquareCheckBig className="size-5 text-muted-foreground" /> : <FileText className="size-5 text-muted-foreground" />} name={title} />;
 }

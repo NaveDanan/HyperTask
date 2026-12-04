@@ -10,12 +10,15 @@ export const HyperDesktopChannel = {
   OverlayOpenMain: 'hyper-desktop:overlay-open-main',
   OverlayEvent: 'hyper-desktop:overlay-event',
   MainEvent: 'hyper-desktop:main-event',
+  /** Main → every trusted window: the desktop settings changed (e.g. Developer mode), so open UI can update. */
+  SettingsChanged: 'hyper-desktop:settings-changed',
 } as const;
 
 export interface HyperDesktopSettingsPatch {
   autoStart?: boolean;
   closeToTray?: boolean;
   updateReleaseUri?: string;
+  developerMode?: boolean;
 }
 
 export interface HyperDesktopSettingsSnapshot {
@@ -27,23 +30,33 @@ export interface HyperDesktopSettingsSnapshot {
   hotkeyRegistered: boolean;
   hotkeyError?: string;
   updateReleaseUri: string;
+  /** Shows developer details, such as Hyper-Bot core tools in Bot settings. Default off; it never changes what bots may do. */
+  developerMode: boolean;
 }
 
 export type HyperDesktopOverlayEvent =
   | { type: 'trigger'; source: 'hotkey' | 'tray' | 'ipc' }
   | { type: 'hidden' };
 
+/** `view`: open a workspace page (viewId) in the main window, e.g. when a bot opens a page for the owner. */
+export type HyperDesktopMainRoute = 'hyper-bots' | 'settings' | 'view';
+
+/** Owner settings a bot changed in the core: the main window re-reads them (it caches them). The event carries no values. */
+export type HyperDesktopSettingsScope = 'appearance' | 'notifications';
+
 export type HyperDesktopMainEvent = {
   type: 'navigate';
-  route: 'hyper-bots' | 'settings';
+  route: HyperDesktopMainRoute;
   roomId?: string;
   settingsPage?: string;
-};
+  viewId?: string;
+} | { type: 'reload-settings'; scope: HyperDesktopSettingsScope };
 
 export interface HyperDesktopOpenMainTarget {
-  route?: 'hyper-bots' | 'settings';
+  route?: HyperDesktopMainRoute;
   roomId?: string;
   settingsPage?: string;
+  viewId?: string;
 }
 
 export interface HyperDesktopOverlayBounds {
@@ -59,4 +72,9 @@ export interface HyperDesktopApi {
   openMain(target?: HyperDesktopOpenMainTarget): Promise<void>;
   onOverlayEvent(listener: (event: HyperDesktopOverlayEvent) => void): () => void;
   onMainEvent(listener: (event: HyperDesktopMainEvent) => void): () => void;
+  /** Settings changed in main (from any window). Optional: older preloads do not have it. */
+  onSettingsChanged?(listener: (snapshot: HyperDesktopSettingsSnapshot) => void): () => void;
+  /** Main asks the main window about its tabs and theme (src/shared/HyperWindowBridge.ts). Optional: older preloads do not have it. */
+  onWindowRequest?(listener: (message: import('./HyperWindowBridge').HyperWindowMessage) => void): () => void;
+  replyWindowRequest?(envelope: import('./HyperWindowBridge').HyperWindowReplyEnvelope): Promise<void>;
 }

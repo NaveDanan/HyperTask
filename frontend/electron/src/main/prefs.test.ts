@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { SharedPreferences } from './prefs';
+import { SharedPreferences, hyperPrefsChanges } from './prefs';
 
 describe('SharedPreferences', () => {
   const dirs: string[] = [];
@@ -17,6 +17,20 @@ describe('SharedPreferences', () => {
     const file = tempFile();
     fs.writeFileSync(file, JSON.stringify({ 'flutter.kCloudType': '3', other: 1 }));
     expect(await new SharedPreferences(file).getAll()).toEqual({ kCloudType: '3' });
+  });
+
+  it('sets and removes several keys in one file write', async () => {
+    const file = tempFile();
+    fs.writeFileSync(file, JSON.stringify({ other: 1, 'flutter.halves': '{"dark":"x"}' }));
+    const prefs = new SharedPreferences(file);
+    const writes: string[] = [];
+    const rename = fs.promises.rename;
+    fs.promises.rename = (async (from: fs.PathLike, to: fs.PathLike) => { writes.push(String(to)); return rename(from, to); }) as typeof rename;
+    try { await prefs.update({ theme: 'grove', halves: null }); } finally { fs.promises.rename = rename; }
+    expect(writes).toEqual([file]);
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ other: 1, 'flutter.theme': 'grove' });
+    expect(hyperPrefsChanges({ a: 'x', b: null })).toEqual({ a: 'x', b: null });
+    for (const bad of [null, [], {}, { a: 1 }, { '': 'x' }, Object.fromEntries(Array.from({ length: 33 }, (_, i) => [String(i), 'x']))]) expect(hyperPrefsChanges(bad)).toBeNull();
   });
 
   it('writes keys with the prefix and keeps unrelated entries', async () => {

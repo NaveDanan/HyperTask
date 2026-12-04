@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { useHyperUnsavedGuard } from '@/features/tabs/HyperTabGuards';
 import { FieldType } from '@shared/protobuf/hyper-database2/field_entities_pb';
 import { HyperMentionInput, HyperMentionTextarea } from '@/features/hyper-people/HyperMentionInput';
 import { HyperPeoplePicker } from '@/features/hyper-people/HyperPeoplePicker';
@@ -43,6 +44,8 @@ export function HyperCalendarEventDialog({ initial, controller, dateField, prima
   useEffect(() => { if (!initial.rowId) return; let alive = true; void controller.loadRows([initial.rowId]).then(() => { const cell = descriptionField ? controller.state.cells[initial.rowId!]?.[descriptionField.id] : undefined; if (alive && !descriptionDirty.current) setDescription(cell?.kind === 'text' ? cell.text : ''); }).catch(() => {}); return () => { alive = false; }; }, [controller, initial.rowId, descriptionField?.id]);
   const [busy, setBusy] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  // A new event, a changed draft or a save in flight is unsaved: a bot never closes or replaces this tab over it.
+  useHyperUnsavedGuard(busy || !draft.rowId || JSON.stringify(draft) !== JSON.stringify(initial) || descriptionDirty.current || Object.keys(peopleValues).length > 0, controller.viewId);
   const dates = hyperCalendarDraftDates(draft, timeZone);
   const savedDates = hyperCalendarDraftDates(initial, timeZone);
   const patch = (value: Partial<HyperCalendarDraft>) => setDraft(previous => ({ ...previous, ...value }));

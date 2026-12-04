@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, BookOpen, ChevronRight, Wrench } from 'lucide-react';
-import { HYPER_BOTS_TOOLS, type HyperBotsToolName } from '@shared/HyperBots';
+import { HYPER_BOTS_TOOLS, hyperBotIsCoreTool, type HyperBotsToolName } from '@shared/HyperBots';
+import { useHyperDeveloperMode } from '../settings/HyperDeveloperMode';
 import { HyperBotAssetUpdate, hyperBotUsesAsset, type HyperBotAsset, type HyperBotSkillLibrary } from '@shared/HyperBotSkills';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -18,6 +19,8 @@ function HyperBotSkillEditor({ asset, bots, onSave, onBack }: {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState('');
   const label = asset.kind === 'skill' ? 'skill' : 'tool';
+  // Core tools are offered as connectors only in Developer mode (a saved choice stays visible).
+  const developerMode = useHyperDeveloperMode();
   const save = async (remove = false) => {
     if (busy) return;
     const { id, revision, scope: _scope, ...values } = draft;
@@ -46,7 +49,8 @@ function HyperBotSkillEditor({ asset, bots, onSave, onBack }: {
       <label className="grid gap-1.5">Instructions<Textarea required rows={8} maxLength={8000} className="font-mono leading-relaxed" value={draft.instructions} onChange={event => setDraft({ ...draft, instructions: event.target.value })} /></label>
       {draft.kind === 'tool' && <label className="grid gap-1.5">Connector tool
         <select className="min-w-0 rounded-md border border-input bg-background p-2" value={draft.connectorTool} onChange={event => setDraft({ ...draft, connectorTool: event.target.value as HyperBotsToolName })}>
-          {Object.entries(HYPER_BOTS_TOOLS).map(([name, tool]) => <option key={name} value={name}>{tool.label}</option>)}
+          {Object.entries(HYPER_BOTS_TOOLS).filter(([name]) => developerMode || !hyperBotIsCoreTool(name) || name === draft.connectorTool)
+            .map(([name, tool]) => <option key={name} value={name}>{tool.label}</option>)}
         </select>
       </label>}
       <label className="grid gap-1.5">Availability

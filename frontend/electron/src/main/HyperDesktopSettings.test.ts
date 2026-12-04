@@ -5,6 +5,7 @@ import { HYPER_UPDATES_DEFAULT_URI } from '@shared/HyperUpdates';
 import {
   HYPER_DESKTOP_PREF_AUTO_START,
   HYPER_DESKTOP_PREF_CLOSE_TO_TRAY,
+  HYPER_DESKTOP_PREF_DEVELOPER_MODE,
   HYPER_DESKTOP_PREF_UPDATE_RELEASE_URI,
   HyperDesktopSettings,
   isHyperAutoStartLaunch,
@@ -43,6 +44,7 @@ describe('HyperDesktopSettings', () => {
       hotkey: 'Ctrl+Alt+Space',
       hotkeyRegistered: true,
       updateReleaseUri: HYPER_UPDATES_DEFAULT_URI,
+      developerMode: false,
     });
     expect(setLoginItemSettings).toHaveBeenCalledWith({
       openAtLogin: true,
@@ -148,6 +150,23 @@ describe('HyperDesktopSettings', () => {
 
     const reset = await settings.update({ updateReleaseUri: '' });
     expect(reset.updateReleaseUri).toBe(HYPER_UPDATES_DEFAULT_URI);
+  });
+
+  it('keeps Developer mode off by default, persists it, and notifies listeners only on a change', async () => {
+    const prefs = createMemoryPrefs();
+    const settings = new HyperDesktopSettings({ prefs, isPackaged: false, platform: 'win32' });
+    expect((await settings.init()).developerMode).toBe(false);
+    const listener = vi.fn();
+    settings.onChange(listener);
+    expect((await settings.update({ developerMode: true })).developerMode).toBe(true);
+    expect(prefs.store.get(HYPER_DESKTOP_PREF_DEVELOPER_MODE)).toBe(true);
+    await settings.update({ developerMode: true });
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveBeenCalledWith(expect.objectContaining({ developerMode: true }));
+    const reopened = new HyperDesktopSettings({ prefs, isPackaged: false, platform: 'win32' });
+    expect((await reopened.init()).developerMode).toBe(true);
+    const legacy = new HyperDesktopSettings({ prefs: createMemoryPrefs({ [HYPER_DESKTOP_PREF_DEVELOPER_MODE]: 'false' }), isPackaged: false, platform: 'win32' });
+    expect((await legacy.init()).developerMode).toBe(false);
   });
 
   it('detects auto-start launches via CLI arg or macOS wasOpenedAtLogin', () => {

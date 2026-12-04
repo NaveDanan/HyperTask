@@ -69,6 +69,24 @@ describe('FavoriteBloc', () => {
     });
   });
 
+  it('pin/unpin report a failed backend update instead of swallowing it', async () => {
+    vi.mocked(events.FolderEventUpdateView).mockResolvedValueOnce({ ok: false, error: { msg: 'offline' } } as never);
+    const result = await favorites.favoriteActions.unpin(view('a', { is_pinned: true }));
+    expect(result.ok).toBe(false);
+  });
+
+  it('removeFavorite sets favorite=false and is_pinned=false in one update and never toggles', async () => {
+    vi.mocked(events.FolderEventGetView).mockResolvedValueOnce(ok(view('a', { font: 'x', is_pinned: false })) as never);
+    const result = await favorites.favoriteActions.removeFavorite(view('a', { font: 'x', is_pinned: true }));
+    expect(result.ok).toBe(true);
+    expect(events.FolderEventUpdateView).toHaveBeenCalledWith({
+      viewId: 'a',
+      oneOfIsFavorite: { case: 'isFavorite', value: false },
+      oneOfExtra: { case: 'extra', value: JSON.stringify({ font: 'x', is_pinned: false }) },
+    });
+    expect(events.FolderEventToggleFavorite).not.toHaveBeenCalled();
+  });
+
   it('reorders with the ReorderableListView index fix and re-favorites every pinned view', async () => {
     expect(favorites.reorderPinned(['a', 'b', 'c'], 0, 3)).toEqual(['b', 'c', 'a']);
     expect(favorites.reorderPinned(['a', 'b', 'c'], 2, 0)).toEqual(['c', 'a', 'b']);

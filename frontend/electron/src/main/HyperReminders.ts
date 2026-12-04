@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import {
-  hyperReminderIsUpcoming, hyperReminderRecord, hyperReminderSnoozeMs, type HyperReminder,
+  hyperReminderCommand, hyperReminderIsUpcoming, hyperReminderRecord, hyperReminderSnoozeMs, hyperReminderWorkspace, type HyperReminder,
   type HyperReminderCommand, type HyperReminderDestination, type HyperReminderEmail,
   type HyperRemindersResult, type HyperRemindersSnapshot,
 } from '@shared/HyperReminders';
@@ -39,6 +39,72 @@ const bindingMatches = (binding: StoredReminder['cloud'], identity: CloudIdentit
 function view({ deleted: _deleted, cloud, ...record }: StoredReminder): HyperReminder {
   return { ...record, emailSyncPending: Boolean(cloud?.dirty) };
 }
+
+/**
+ * The reminders as Hyper-Bot core tools use them (src/main/HyperBotsCorePersonal.ts): the same store and rules as the
+ * Reminders panel, for the account `userKey` and the workspace that is current in the window. Anything else is
+ * 'unavailable'. Registered by registerHyperRemindersIpc.
+ */
+export interface HyperRemindersBots {
+  list(userKey: string, workspaceId: string): Promise<HyperRemindersResult<{ reminders: HyperReminder[]; email: HyperReminderEmail }>>;
+  /**
+   * For a new reminder (save without id), `id` is the reminder that was created. `revision`: the revision the change
+   * was approved against; a reminder changed since (e.g. in the panel) is not overwritten ('changed'). `settleMs`: how
+   * long to wait for HyperCloud to acknowledge the change. `cloud`: whether HyperCloud has it ('none': not synced there).
+   */
+  act(userKey: string, workspaceId: string, command: HyperReminderCommand, options?: { revision?: number; settleMs?: number }):
+    Promise<HyperRemindersResult<{ id: string | null; cloud: HyperReminderCloudState }>>;
+}
+
+/**
+ * Runs `operation` for the account `userKey` and the workspace current in the window, or resolves null: the account and
+ * workspace are checked in one step, and `operation` (synchronous) runs right after that check, with nothing awaited
+ * in between, so it never reaches another account's store (registerHyperRemindersIpc).
+ */
+export type HyperRemindersBotsScope = <T>(userKey: string, workspaceId: string, operation: () => T) => Promise<{ value: T } | null>;
+
+export function hyperRemindersBots(reminders: HyperReminders, scope: HyperRemindersBotsScope): HyperRemindersBots {
+  const unavailable = failure<never>('unavailable');
+  const run = async <T>(userKey: string, workspaceId: string, operation: () => T) =>
+    hyperReminderWorkspace.safeParse(workspaceId).success ? scope(userKey, workspaceId, operation) : null;
+  return {
+    async list(userKey, workspaceId) {
+      try {
+        const scoped = await run(userKey, workspaceId, () => reminders.snapshot(workspaceId));
+        if (!scoped) return unavailable;
+        const snapshot = scoped.value;
+        return snapshot.ok ? success({ reminders: snapshot.value.reminders, email: snapshot.value.email }) : failure(snapshot.code);
+      } catch { return unavailable; }
+    },
+    async act(userKey, workspaceId, raw, options = {}) {
+      const command = hyperReminderCommand.safeParse(raw);
+      if (!command.success) return failure('invalid');
+      try {
+        // snapshot and act are synchronous: nothing else can add or change a reminder in between.
+        const scoped = await run(userKey, workspaceId, () => {
+          const before = reminders.snapshot(workspaceId);
+          const result = reminders.act(workspaceId, command.data, { revision: options.revision });
+          if (!result.ok) return failure<{ id: string | null; account: object | null }>(result.code);
+          let id = command.data.id ?? null;
+          if (!id && command.data.type === 'save' && before.ok) {
+            const known = new Set(before.value.reminders.map(reminder => reminder.id));
+            const after = reminders.snapshot(workspaceId);
+            id = after.ok ? after.value.reminders.find(reminder => !known.has(reminder.id))?.id ?? null : null;
+          }
+          return success({ id, account: reminders.activeAccount() });
+        });
+        if (!scoped) return unavailable;
+        if (!scoped.value.ok) return failure(scoped.value.code);
+        const { id, account } = scoped.value.value;
+        const cloud = !id ? 'none' : options.settleMs ? await reminders.settle(id, options.settleMs, account) : reminders.cloudState(id, account);
+        return success({ id, cloud });
+      } catch { return unavailable; }
+    },
+  };
+}
+
+/** Whether HyperCloud has a reminder change: 'none' (not synced there), 'pending' (not acknowledged yet), 'confirmed'. */
+export type HyperReminderCloudState = 'none' | 'pending' | 'confirmed';
 
 export class HyperReminders {
   private account: ActiveAccount | null = null;
@@ -112,12 +178,43 @@ export class HyperReminders {
     if (this.destination && this.destination.receipt <= receipt) this.destination = null;
   }
 
-  act(workspaceId: string, command: HyperReminderCommand): HyperRemindersResult<null> {
+  /** The active account (an opaque token: a new account, or the same one activated again, is a different object). */
+  activeAccount(): object | null { return this.account; }
+
+  /** Whether HyperCloud acknowledged the last change of reminder `id` (a removed reminder keeps its tombstone until then). */
+  cloudState(id: string, account: object | null = this.account): HyperReminderCloudState {
+    if (!account || this.account !== account) return 'pending';
+    const cloud = this.records.get(id)?.cloud;
+    return !cloud ? 'none' : cloud.dirty ? 'pending' : 'confirmed';
+  }
+
+  /**
+   * Waits up to `ms` for HyperCloud to acknowledge the last change of reminder `id` (the running sync and, if that one
+   * started before the change, the next). Never retries beyond that, and reports 'pending' when the account changes.
+   */
+  async settle(id: string, ms: number, account: object | null = this.account): Promise<HyperReminderCloudState> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<'expired'>(resolve => { timer = setTimeout(() => resolve('expired'), ms); timer.unref?.(); });
+    try {
+      for (let round = 0; round < 2; round++) {
+        const state = this.cloudState(id, account);
+        if (state !== 'pending' || this.account !== account) return state;
+        if (!this.syncing) this.requestSync();
+        const running = this.syncing;
+        if (!running || await Promise.race([running.then(() => 'synced' as const), expired]) === 'expired') return this.cloudState(id, account);
+      }
+      return this.cloudState(id, account);
+    } finally { clearTimeout(timer); }
+  }
+
+  act(workspaceId: string, command: HyperReminderCommand, expected: { revision?: number } = {}): HyperRemindersResult<null> {
     if (!this.account) return failure('unavailable');
     const old = command.id ? this.records.get(command.id) : undefined;
     if ('firedRevision' in command && command.firedRevision !== undefined &&
       (!old || old.deleted || old.workspaceId !== workspaceId || old.state !== 'fired' || old.revision !== command.firedRevision)) return success(null);
     if (command.id && (!old || old.deleted || old.workspaceId !== workspaceId)) return failure('missing');
+    // A change approved against an earlier revision never overwrites a newer edit (checked with the write, synchronously).
+    if (expected.revision !== undefined && old?.revision !== expected.revision) return failure('changed');
 
     const now = this.now();
     const stamp = iso(now);

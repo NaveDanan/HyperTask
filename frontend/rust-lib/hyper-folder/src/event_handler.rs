@@ -555,6 +555,19 @@ pub(crate) async fn get_shared_users_handler(
   data_result_ok(shared_users.into())
 }
 
+/// [HyperTask] GetSharedUsers from HyperCloud itself, never the local cache: an error when the cloud cannot answer.
+#[tracing::instrument(level = "debug", skip(data, folder))]
+pub(crate) async fn get_cloud_shared_users_handler(
+  data: AFPluginData<GetSharedUsersPayloadPB>,
+  folder: AFPluginState<Weak<FolderManager>>,
+) -> DataResult<RepeatedSharedUserPB, HyperError> {
+  let folder = upgrade_folder(folder)?;
+  let params = data.into_inner();
+  let view_id = Uuid::from_str(&params.view_id)?;
+  let shared_users = folder.get_shared_page_details_from_cloud(&view_id).await?;
+  data_result_ok(shared_users.into())
+}
+
 #[tracing::instrument(level = "debug", skip(data, folder))]
 pub(crate) async fn share_page_with_user_handler(
   data: AFPluginData<SharePageWithUserPayloadPB>,

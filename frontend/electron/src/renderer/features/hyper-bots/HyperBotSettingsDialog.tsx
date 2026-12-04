@@ -1,6 +1,6 @@
 // Ported from bot-hq (web/src/components/config/BotSettingsModal.tsx), Copyright (c) 2026 Nick Vasilescu, MIT License. See features/hyper-bots/NOTICE.md.
 import { useState } from 'react';
-import { hyperBotsPermissions, hyperBotSetPermissionLevel, type HyperBotConfig, type HyperBotsConnections, type HyperBotsRoom, type HyperBotsSettings } from '@shared/HyperBots';
+import { hyperBotsPermissions, hyperBotSetLiveExcel, hyperBotSetPermissionLevel, type HyperBotConfig, type HyperBotsConnections, type HyperBotsRoom, type HyperBotsSettings } from '@shared/HyperBots';
 import { ArrowLeft, BookOpen, ChevronRight, FolderOpen, Heart } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,6 +10,7 @@ import { HyperBotPickers, HyperBotModePicker } from './HyperBotPickers';
 import { HyperBotModal, HyperBotModalHeader } from './HyperBotModal';
 import { hyperBotDelete, hyperBotUpdate } from './HyperBotSettings';
 import { HyperBotConnectionPicker } from './HyperBotConnectionPicker';
+import { HyperBotLiveExcelSwitch } from './HyperBotLiveExcel';
 import { HyperBotPermissions } from './HyperBotPermissions';
 import { HyperBotSkills } from './HyperBotSkills';
 import { HyperBotFilesView } from './HyperBotFilesView';
@@ -19,10 +20,12 @@ export function HyperBotInstructions({ bot, onChange }: { bot: HyperBotConfig; o
 }
 type HyperBotSettingsSection = 'settings' | 'skills' | 'personalization' | 'files';
 
-export function HyperBotSettingsDialog({ settings, bot, room, connections, onSave, onClose, error, initialSection = 'settings' }: {
+export function HyperBotSettingsDialog({ settings, bot, room, connections, onSave, onClose, error, initialSection = 'settings', userId }: {
   settings: HyperBotsSettings; bot?: HyperBotConfig; room: HyperBotsRoom; connections?: HyperBotsConnections;
   onSave: (settings: HyperBotsSettings) => Promise<boolean>; onClose: () => void; error?: string;
   initialSection?: HyperBotSettingsSection;
+  /** Signed-in user, so the Files view layout is remembered per user. */
+  userId?: string;
 }) {
   const [draft, setDraft] = useState<HyperBotConfig | undefined>(bot && { ...bot, avatar: hyperBotAvatarOf(bot) }), [name, setName] = useState(bot?.name ?? room.name), [confirm, setConfirm] = useState(false), [busy, setBusy] = useState(false);
   const [section, setSection] = useState(initialSection);
@@ -33,7 +36,8 @@ export function HyperBotSettingsDialog({ settings, bot, room, connections, onSav
     ...draft,
     tools: editedConnections ? draft.tools : bot.tools,
     permissionLevel: editedPermissions ? draft.permissionLevel : bot.permissionLevel,
-    toolPolicies: editedPermissions ? undefined : bot.toolPolicies,
+    // A new level keeps the owner's explicit Ask choices (hyperBotSetPermissionLevel), never widening a tool they chose to approve.
+    toolPolicies: editedPermissions ? draft.toolPolicies : bot.toolPolicies,
   } : draft;
   const save = async (deleting = false) => {
     if (busy || !deleting && !name.trim()) return;
@@ -61,7 +65,7 @@ export function HyperBotSettingsDialog({ settings, bot, room, connections, onSav
         <Button type="button" variant="ghost" size="sm" className="self-start" onClick={() => setSection('settings')} autoFocus>
           <ArrowLeft aria-hidden="true" className="rtl:rotate-180" />Bot settings
         </Button>
-        <HyperBotFilesView key={bot.id} botId={bot.id} />
+        <HyperBotFilesView key={bot.id} botId={bot.id} botName={bot.name} userId={userId} />
       </div>
     </HyperBotModal>;
   }
@@ -90,6 +94,10 @@ export function HyperBotSettingsDialog({ settings, bot, room, connections, onSav
         <HyperBotConnectionPicker connections={connections} tools={currentDraft.tools} disabled={busy} onChange={tools => {
           setEditedConnections(true);
           setDraft({ ...currentDraft, tools });
+        }} />
+        <HyperBotLiveExcelSwitch bot={currentDraft} connection={connections?.excel} disabled={busy} onChange={on => {
+          setEditedConnections(true);
+          setDraft(hyperBotSetLiveExcel(currentDraft, on));
         }} />
         <Button type="button" variant="outline" className="justify-start" disabled={busy} onClick={() => setSection('files')}>
           <FolderOpen aria-hidden="true" />Files<ChevronRight className="ms-auto rtl:rotate-180" aria-hidden="true" />

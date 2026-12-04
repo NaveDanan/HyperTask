@@ -37,6 +37,15 @@ function serialize(data: Record<string, unknown>): string {
 
 const plain = (value: unknown) => (value instanceof DoubleValue ? value.value : value);
 
+/** A renderer's prefs.update argument: up to 32 string keys set to a string or removed (null); null when malformed. */
+export function hyperPrefsChanges(raw: unknown): Record<string, string | null> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const entries = Object.entries(raw as Record<string, unknown>);
+  if (!entries.length || entries.length > 32) return null;
+  if (!entries.every(([key, value]) => key.length > 0 && key.length <= 256 && (value === null || typeof value === 'string'))) return null;
+  return Object.fromEntries(entries) as Record<string, string | null>;
+}
+
 /**
  * Reads and writes the same shared_preferences.json the Flutter app uses
  * (shared_preferences_windows: `<support dir>/shared_preferences.json`, keys prefixed
@@ -80,6 +89,16 @@ export class SharedPreferences {
   async remove(key: string): Promise<void> {
     const data = await this.load();
     delete data[this.prefix + key];
+    return this.persist();
+  }
+
+  /** Sets (string) and removes (null) several keys in one file write (a temp file renamed over it), so they change together. */
+  async update(changes: Record<string, string | null>): Promise<void> {
+    const data = await this.load();
+    for (const [key, value] of Object.entries(changes)) {
+      if (value === null) delete data[this.prefix + key];
+      else data[this.prefix + key] = value;
+    }
     return this.persist();
   }
 

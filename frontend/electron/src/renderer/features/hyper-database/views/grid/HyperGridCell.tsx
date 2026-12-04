@@ -16,6 +16,8 @@ import { Progress } from '@/components/ui/progress';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { HyperFileTypeIcon } from '@/components/HyperFileTypeIcon';
+import { hyperMediaFileMime } from '../HyperMediaFileMime';
 import type { HyperCell, HyperField } from '../../HyperDatabaseTypes';
 import { useHyperGrid } from './HyperGridContext';
 import { HyperGridDateInput, HyperGridDateSeconds, HyperGridFormatDate, HyperGridTextMutation } from './HyperGridModel';
@@ -78,6 +80,21 @@ export function HyperGridCellDisplay(
     return <span className={cn(textClass, 'text-info underline-offset-2 hover:underline')}>{cell.url}</span>;
   case 'text':
     return field && hyperIsPeopleField(field.proto) ? <HyperPeopleDisplay value={cell.text} /> : <HyperMentionText className={textClass} value={cell.text} />;
+  case 'media':
+    return cell.files.length ? (
+      <span className={cn('flex min-w-0 items-center gap-1', wrap ? 'flex-wrap' : 'overflow-hidden')}>
+        {cell.files.slice(0, wrap ? cell.files.length : 2).map(file => (
+          <span
+            key={file.id || file.name}
+            title={file.name}
+            className='inline-flex max-w-36 min-w-0 items-center gap-1 rounded border border-border/70 bg-muted/40 px-1.5 py-0.5 text-xs text-foreground'>
+            <HyperFileTypeIcon name={file.name} mimeType={hyperMediaFileMime(file.fileType)} size={13} />
+            <span dir='auto' className='truncate'>{file.name}</span>
+          </span>
+        ))}
+        {!wrap && cell.files.length > 2 ? <Badge variant='secondary' size='sm'>+{cell.files.length - 2}</Badge> : null}
+      </span>
+    ) : null;
   default:
     return <span className={cn(textClass, 'text-muted-foreground')}>{cell.display}</span>;
   }
