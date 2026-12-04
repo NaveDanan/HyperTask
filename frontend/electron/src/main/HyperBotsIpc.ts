@@ -230,7 +230,10 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
       try { shell.showItemInFolder(hyperBotDiskRealPath(file)); } finally { release(); }
       return null;
     }
-    if (hyperBotValidateDocument(input.name, data) === 'text') {
+    const type = await hyperBotValidateDocument(input.name, data);
+    if ((await deps.hub.current()).runtime !== runtime) throw new SettingsError('state', 'The signed-in account changed.');
+    runtime.workspace(input.botId, input.botInstance);
+    if (type === 'text') {
       const text = data.toString('utf8');
       return text.length > 64_000 ? text.slice(0, 64_000) + '\n\n[Preview limited to 64,000 characters]' : text;
     }

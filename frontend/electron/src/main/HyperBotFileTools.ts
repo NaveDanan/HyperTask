@@ -6,6 +6,7 @@ import { HyperBotCreateFile, HyperBotCreateFileParameters, hyperBotGenerateFile 
 import { HyperBotsToolError, type HyperBotsTool } from './HyperBotsRuntime';
 import { HyperBotPatchOutcomeError, type HyperBotWorkspace } from './HyperBotWorkspace';
 import { hyperBotParsePatch } from './HyperBotPatch';
+import { hyperBotValidateDocument } from './HyperBotDocuments';
 
 const Offset = z.int().min(0).optional();
 const List = z.strictObject({ offset: Offset, limit: z.int().min(1).max(40).optional() });
@@ -112,6 +113,7 @@ export function hyperBotFileTools(workspace: HyperBotWorkspace): HyperBotsTool[]
       'Create and attach a new file to your reply. Supply a matching name and format. Word takes blocks, Excel takes sheets, PowerPoint takes slides, and md/txt/csv/json/html take text. For an Excel formula use {"value":"=SUM(A1:A5)","formula":true}; ordinary strings stay text. A numbered suffix is added to duplicate names. Check the read-back verification and correct any issues before replying.',
       HyperBotCreateFile, async (botId, args, signal, beforeFileWrite) => {
         const { bytes, type } = await hyperBotGenerateFile(args);
+        await hyperBotValidateDocument(args.name, bytes, signal);
         signal.throwIfAborted();
         beforeFileWrite?.();
         const file = workspace.create(botId, args.name, bytes, type);

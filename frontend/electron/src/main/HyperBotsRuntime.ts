@@ -11,7 +11,7 @@ import {
 } from '@shared/HyperBots';
 import { extractBotMentions, hyperBotDisplayHandle, type HyperBotLike } from '@shared/HyperBotResolver';
 import { HYPER_BOT_PROMPT_LIMIT, hyperBotMapPromptProse, hyperBotPromptRoutingText } from '@shared/HyperBotPromptContext';
-import { HyperBotArtifact, HyperBotAttachment } from '@shared/HyperBotFiles';
+import { HyperBotArtifact, HyperBotAttachment, HyperBotVaultUsername } from '@shared/HyperBotFiles';
 import { hyperBotSafeChatCredential, hyperBotSecretRequestArgs, type HyperBotSecretAnswer, type HyperBotSecretStatus } from '@shared/HyperBotSecrets';
 import { HyperBotNotesContent } from '@shared/HyperBotNotes';
 import type { HyperBotVault } from './HyperBotVault';
@@ -330,7 +330,9 @@ export class HyperBotsRuntime {
       for (const bot of next.bots) if (!prior.bots.some(row => row.id === bot.id)) this.deps.workspace.archiveFolder(bot.id);
     }
     this.store.saveSettings(next);
-    for (const [id, pending] of this.secretRequests) if (this.store.currentBotInstance(pending.botId) !== pending.instance) this.closeSecretRequest(id, 'cancelled');
+    for (const pending of this.secretRequests.values()) if (this.store.currentBotInstance(pending.botId) !== pending.instance) {
+      this.fail(pending.runId, `Bot ${pending.botId} is no longer configured.`);
+    }
     this.emit({ type: 'settings' });
     this.reconcile(next);
     this.initializeFolders(next.bots);
@@ -381,7 +383,7 @@ export class HyperBotsRuntime {
     if (input.decision === 'save') {
       const primary = request.kind === 'login' ? 'password' : 'token';
       const username = request.kind === 'login' ? input.values.username ?? '' : '';
-      if (username.length > 200 || username.includes(':')) throw new HyperBotsRuntimeError('invalid', 'Enter a valid username up to 200 characters.');
+      if (!HyperBotVaultUsername.safeParse(username).success) throw new HyperBotsRuntimeError('invalid', 'Enter a username up to 200 characters without a colon.');
       const extras = Object.fromEntries(names.filter(name => name !== primary && name !== 'username').map(name => [name, input.values[name]!]));
       this.vault().add({ label: request.label, kind: request.kind, site: request.site, username, password: input.values[primary]!, botsMayUse: true },
         input.botId, input.requestId, extras);
@@ -706,8 +708,14 @@ export class HyperBotsRuntime {
     }
     const candidates = needsPlan ? targets ?? this.targets(room, input.text) : [];
     const authoring = !confirmed && needsPlan ? this.authoring(room, input.text, candidates) : undefined;
-    const plans = needsPlan ? await this.plan(authoring ? [authoring.bot] : candidates, existing ? existing.message.model : model) : [];
+    const selected = authoring ? [authoring.bot] : candidates;
+    const instances = new Map(selected.map(bot => [bot.id, this.store.botInstance(bot.id)]));
+    const plans = needsPlan ? await this.plan(selected, existing ? existing.message.model : model) : [];
+    if (prepared.length && !existing) await workspace!.validate(prepared, lifetime);
     if (lifetime.aborted) throw new HyperBotsRuntimeError('conflict', 'The bot session changed. Try again.');
+    if ([...instances].some(([botId, instance]) => this.store.currentBotInstance(botId) !== instance)) {
+      throw new HyperBotsRuntimeError('conflict', 'A selected bot changed. Choose it again before sending.');
+    }
     if (confirmed) {
       // Model discovery may yield to another post or settings edit.
       const prior = this.store.recall(room.id, clientMessageId, input.text, uploadKey);
@@ -742,7 +750,6 @@ export class HyperBotsRuntime {
     if (prepared.length && !latest && (!plans.length || plans.some(({ bot }) => !this.room(room.id)?.botIds.includes(bot.id) || !this.bot(bot.id)))) {
       throw new HyperBotsRuntimeError('not_found', 'Choose a room with an available bot before attaching files.');
     }
-    const instances = new Map(plans.map(({ bot }) => [bot.id, this.store.botInstance(bot.id)]));
     const attachments = prepared.length && !latest ? workspace!.save(plans.map(({ bot }) => bot.id), prepared)
       .map(file => ({ ...file, botInstance: instances.get(file.botId) })) : [];
     let r: ReturnType<HyperBotsStore['addMessageWithRuns']>;
@@ -750,7 +757,11 @@ export class HyperBotsRuntime {
       r = this.store.addMessageWithRuns(
         { roomId: room.id, clientMessageId, author: { kind: 'user' }, text: input.text, model, runId: null, hop: 0, uploadKey, attachments, ...(interaction && { interaction }) },
         needsPlan ? plans.map((p) => ({ botId: p.bot.id, model: p.model, botInstance: instances.get(p.bot.id), ...(authoring && { authoring: authoring.kind }) })) : null, (m, botId) => this.seed(botId, m));
-    } catch (error) { workspace?.rollback(attachments); throw error; }
+    } catch (error) {
+      const unresolved = workspace?.rollback(attachments) ?? [];
+      if (unresolved.length) throw new HyperBotsRuntimeError('conflict', 'Could not fully roll back the upload. Check: ' + unresolved.map(file => file.name).join(', '));
+      throw error;
+    }
     if (!r.sameText) throw conflict();
     if (r.created) this.emit({ type: 'message', roomId: room.id, messageId: r.message.id });
     this.started(r.added);

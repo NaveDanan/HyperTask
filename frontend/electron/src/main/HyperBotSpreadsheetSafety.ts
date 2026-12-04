@@ -19,7 +19,7 @@ export function hyperBotSafeCsv(source: string) {
     const match = cells.exec(source);
     if (!match || !match[0].length) throw new Error('Provide valid comma-separated CSV with double-quoted fields.');
     let value = match[1]?.replaceAll('""', '"') ?? match[2]!;
-    if (/^[\s\uFEFF]*[=+@-]|^[\t\r\n]|^sep\s*=/i.test(value) && !/^-\d+(?:\.\d+)?$/.test(value)) value = "'" + value;
+    if (/^[\s\uFEFF]*[=+@-]|^[\t\r\n]|^sep\s*=/i.test(value) && !/^-(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value)) value = "'" + value;
     const delimiter = match[3]!;
     output.push(/[",;\r\n]|^\s|\s$/.test(value) ? '"' + value.replaceAll('"', '""') + '"' : value, delimiter);
     at = cells.lastIndex;

@@ -16,7 +16,8 @@ export function hyperBotCheckImage(data: Buffer, type: string) {
   if (type === 'image/png') {
     if (data.length < 45 || tag(12) !== 'IHDR' || data.readUInt32BE(8) !== 13) throw invalid();
     dimensions(data.readUInt32BE(16), data.readUInt32BE(20));
-    let declared = 0, pixels = false;
+    let declared = 0, pixels = false, framePixels = false;
+    let frameSource: 'IDAT' | 'fdAT' | undefined;
     for (let at = 8; at + 12 <= data.length;) {
       const size = data.readUInt32BE(at), name = tag(at + 4);
       const end = at + size + 12;
@@ -26,10 +27,18 @@ export function hyperBotCheckImage(data: Buffer, type: string) {
         declared = data.readUInt32BE(at + 8);
         if (!declared || declared > MAX_FRAMES || declared * width * height > MAX_FRAME_PIXELS) throw invalid();
       } else if (name === 'fcTL') {
-        if (size !== 26 || !declared) throw invalid();
+        if (size !== 26 || !declared || (frameSource && !framePixels)) throw invalid();
         frame(data.readUInt32BE(at + 20), data.readUInt32BE(at + 24), data.readUInt32BE(at + 12), data.readUInt32BE(at + 16));
-      } else if (name === 'IDAT') pixels = true;
-      else if (name === 'IEND' && size === 0 && end === data.length && pixels && frames === declared) return;
+        frameSource = pixels ? 'fdAT' : 'IDAT';
+        framePixels = false;
+      } else if (name === 'IDAT') {
+        if (frameSource === 'fdAT') throw invalid();
+        pixels ||= size > 0;
+        if (frameSource === 'IDAT') framePixels ||= size > 0;
+      } else if (name === 'fdAT') {
+        if (frameSource !== 'fdAT' || size < 4) throw invalid();
+        framePixels ||= size > 4;
+      } else if (name === 'IEND' && size === 0 && end === data.length && pixels && frames === declared && (!frameSource || framePixels)) return;
       at = end;
     }
   } else if (type === 'image/jpeg') {
@@ -37,10 +46,14 @@ export function hyperBotCheckImage(data: Buffer, type: string) {
       if (data[at++] !== 0xff) throw invalid();
       while (data[at] === 0xff) at++;
       const marker = data[at++]!;
-      if (marker === 0xda && width && data.readUInt16BE(data.length - 2) === 0xffd9) return;
       if (at + 2 > data.length) throw invalid();
       const size = data.readUInt16BE(at);
       if (size < 2 || at + size > data.length) throw invalid();
+      if (marker === 0xda) {
+        if (width && size >= 8 && size === 6 + 2 * data[at + 2]! && at + size < data.length - 2 &&
+            data.readUInt16BE(data.length - 2) === 0xffd9) return;
+        throw invalid();
+      }
       if ([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(marker)) {
         if (size < 8 || width) throw invalid();
         dimensions(data.readUInt16BE(at + 5), data.readUInt16BE(at + 3));
@@ -71,8 +84,9 @@ export function hyperBotCheckImage(data: Buffer, type: string) {
       if (name === 'VP8 ' && size >= 10 && data.readUIntLE(at + 3, 3) === 0x2a019d) {
         return [data.readUInt16LE(at + 6) & 0x3fff, data.readUInt16LE(at + 8) & 0x3fff] as const;
       }
-      if (name === 'VP8L' && size >= 5 && data[at] === 0x2f) {
+      if (name === 'VP8L' && size > 5 && data[at] === 0x2f) {
         const bits = data.readUInt32LE(at + 1);
+        if (bits >>> 29) throw invalid();
         return [(bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1] as const;
       }
       throw invalid();

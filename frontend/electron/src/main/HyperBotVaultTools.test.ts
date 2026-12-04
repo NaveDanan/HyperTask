@@ -84,6 +84,21 @@ it('expires, declines and cancels cards with no credential written', async () =>
   expect(t.vault.list()).toEqual([]);
 });
 
+it('ends a waiting run when its bot is deleted from a surviving group', async () => {
+  const t = setup();
+  t.complete.mockResolvedValueOnce(toolCall('vault_request_secret', { label: 'Service', reason: 'Sign in' }));
+  const posted = await t.runtime.post({ roomId: 'ops', text: '@scout Connect to the service', clientMessageId: randomUUID() });
+  await t.runtime.idle();
+  const run = posted.runs[0]!;
+  expect(t.store.getRun(run.id)?.status).toBe('waiting_approval');
+  const settings = t.runtime.settings();
+  t.runtime.saveSettings({ ...settings, bots: settings.bots.filter(bot => bot.id !== 'scout'), rooms: settings.rooms
+    .filter(room => room.id !== 'dm-scout').map(room => ({ ...room, botIds: room.botIds.filter(id => id !== 'scout') })) });
+  expect(t.store.getRun(run.id)?.status).toBe('failed');
+  expect(t.runtime.snapshot('ops').messages.find(message => message.secretRequest)?.secretRequest?.status).toBe('cancelled');
+  await t.runtime.stop();
+});
+
 it('binds HTTP to the approved origin, strips credential echoes and requires owner approval even with Full access', async () => {
   const t = setup();
   t.runtime.saveSettings({ ...t.runtime.settings(), permissionLevel: 'full' });

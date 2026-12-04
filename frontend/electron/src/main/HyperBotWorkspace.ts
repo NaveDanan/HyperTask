@@ -5,8 +5,8 @@ import {
   HYPER_BOT_FILE_BYTES, HYPER_BOT_IMAGE_BYTES, HYPER_BOT_IMAGE_COUNT, HYPER_BOT_UPLOAD_COUNT, HyperBotFileBotId, HyperBotFileName, HyperBotUploads, hyperBotFileExtension,
   type HyperBotArtifact, type HyperBotAttachment, type HyperBotFileInfo, type HyperBotFileTarget, type HyperBotFileType, type HyperBotUpload,
 } from '@shared/HyperBotFiles';
-import { hyperBotDiskDirectory, hyperBotDiskMoveFolder, hyperBotDiskRead, hyperBotDiskRemove, hyperBotDiskWrite } from './HyperBotDisk';
-import { hyperBotExtractDocument, hyperBotValidateDocument } from './HyperBotDocuments';
+import { HyperBotDiskPublicationError, hyperBotDiskDirectory, hyperBotDiskMoveFolder, hyperBotDiskRead, hyperBotDiskRemove, hyperBotDiskWrite } from './HyperBotDisk';
+import { hyperBotExtractDocument, hyperBotIdentifyDocument, hyperBotValidateContent } from './HyperBotDocuments';
 import { hyperBotParsePatch, hyperBotUpdateText } from './HyperBotPatch';
 import { hyperBotSafeCsv } from './HyperBotSpreadsheetSafety';
 import { SettingsError } from './settings-error';
@@ -77,7 +77,7 @@ export class HyperBotWorkspace {
     return HyperBotUploads.parse(uploads).map(({ name, data }) => {
       const bytes = Buffer.from(data);
       try {
-        const type = hyperBotValidateDocument(name, bytes);
+        const type = hyperBotIdentifyDocument(name, bytes);
         if (type.startsWith('image/')) {
           if (bytes.length > HYPER_BOT_IMAGE_BYTES) throw new Error('Each image can be up to 5 MB.');
           imageBytes += bytes.length;
@@ -90,8 +90,19 @@ export class HyperBotWorkspace {
     });
   }
 
+  async validate(files: readonly PreparedFile[], signal: AbortSignal) {
+    for (const file of files) {
+      try { await hyperBotValidateContent(file.bytes, file.type, signal); }
+      catch (error) {
+        signal.throwIfAborted();
+        throw new SettingsError('format', file.name + ' — ' + (error instanceof Error ? error.message : 'Invalid file contents.'));
+      }
+    }
+  }
+
   save(botIds: readonly string[], files: PreparedFile[]): HyperBotAttachment[] {
     const created: HyperBotAttachment[] = [];
+    let uncertain: string | undefined;
     try {
       for (const botId of botIds) {
         const existing = this.list(botId);
@@ -110,6 +121,7 @@ export class HyperBotWorkspace {
             if (names.has(nameKey(name))) continue;
             try { hyperBotDiskWrite(this.filePath(botId, name), file.bytes, false); } catch (error) {
               if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;
+              if (error instanceof HyperBotDiskPublicationError) uncertain = name;
               throw error;
             }
             const entry = { botId, name, size: file.bytes.length, type: file.type, digest: file.digest };
@@ -123,19 +135,29 @@ export class HyperBotWorkspace {
       }
       return created;
     } catch (error) {
-      this.rollback(created);
+      const unresolved = this.rollback(created).map(file => file.name);
+      if (uncertain) unresolved.push(uncertain);
+      if (unresolved.length) throw new HyperBotPatchOutcomeError('Could not fully roll back the file write. Check: ' + unresolved.join(', '));
       throw error;
     }
   }
 
   rollback(files: HyperBotAttachment[]) {
+    const unresolved: HyperBotAttachment[] = [];
     for (const file of files) {
-      try { this.readFile(file); this.delete(file.botId, file.name); } catch { /* the file was removed, changed or locked */ }
+      try {
+        const target = this.filePath(file.botId, file.name);
+        const data = hyperBotDiskRead(target, HYPER_BOT_FILE_BYTES);
+        if (!data) continue;
+        if (digest(data) !== file.digest) { unresolved.push(file); continue; }
+        hyperBotDiskRemove(target);
+      } catch { unresolved.push(file); }
     }
+    return unresolved;
   }
 
   create(botId: string, name: string, bytes: Buffer, type: HyperBotFileType): HyperBotAttachment {
-    hyperBotValidateDocument(name, bytes);
+    if (hyperBotIdentifyDocument(name, bytes) !== type) throw new Error('The file contents do not match its format.');
     return this.save([botId], [{ name, bytes, type, digest: digest(bytes) }])[0]!;
   }
 
@@ -146,7 +168,7 @@ export class HyperBotWorkspace {
     const names = new Set(files.map(file => nameKey(file.name)));
     const touched = new Set<string>();
     const writes: PatchWrite[] = [];
-    let readBytes = 0;
+    let remaining = 24 * 1024 * 1024;
     const reserve = (name: string, mustExist: boolean) => {
       const key = nameKey(name);
       if (touched.has(key)) throw new Error('A file can appear only once in a patch: ' + name);
@@ -159,7 +181,7 @@ export class HyperBotWorkspace {
       if (hyperBotFileExtension(name) === 'csv') value = hyperBotSafeCsv(value);
       const bytes = Buffer.from(value);
       if (bytes.length > HYPER_BOT_FILE_BYTES) throw new Error('Files can be up to 16 MB.');
-      hyperBotValidateDocument(name, bytes);
+      hyperBotIdentifyDocument(name, bytes);
       if (hyperBotFileExtension(name) === 'json') {
         try { JSON.parse(value.replace(/^\uFEFF/, '')); } catch { throw new Error('The patch must leave valid JSON in ' + name + '.'); }
       }
@@ -172,10 +194,10 @@ export class HyperBotWorkspace {
         writes.push({ name, after: content(name, operation.text) });
         return { action: 'added', name };
       }
-      readBytes += existing.get(name)!;
-      if (readBytes > 24 * 1024 * 1024) throw new Error('A patch can read up to 24 MB. Split the patch into smaller calls.');
-      const before = this.readFile({ botId, name });
-      hyperBotValidateDocument(name, before);
+      const before = hyperBotDiskRead(this.filePath(botId, name), Math.min(HYPER_BOT_FILE_BYTES, remaining));
+      if (!before) throw new Error('File not found: ' + name);
+      remaining -= before.length;
+      hyperBotIdentifyDocument(name, before);
       if (kind === 'delete') {
         writes.push({ name, before });
         return { action: 'deleted', name };
@@ -190,8 +212,9 @@ export class HyperBotWorkspace {
       writes.push({ name, before, after });
       return { action: 'updated', name };
     });
-    const size = files.reduce((total, file) => total + file.size, 0) +
-      writes.reduce((delta, { before, after }) => delta + (after?.length ?? 0) - (before?.length ?? 0), 0);
+    const replaced = new Set(writes.filter(write => write.before).map(write => write.name));
+    const size = files.reduce((total, file) => total + (replaced.has(file.name) ? 0 : file.size), 0) +
+      writes.reduce((total, { after }) => total + (after?.length ?? 0), 0);
     const count = files.length + writes.reduce((delta, { before, after }) => delta + Number(!!after) - Number(!!before), 0);
     if (count > MAX_FILES || size > STORAGE_BYTES) throw new Error('The bot folder holds up to 200 files and 128 MB.');
     beforeFileWrite?.();
@@ -202,17 +225,19 @@ export class HyperBotWorkspace {
       if (next) hyperBotDiskWrite(target, next, !!previous);
       else if (!hyperBotDiskRemove(target)) throw new Error('File was removed during the patch.');
     };
+    let current: PatchWrite | undefined;
     try {
       for (const change of writes) {
+        current = change;
         write(change.name, change.before, change.after);
         applied.push(change);
       }
-    } catch {
-      let restored = true;
+    } catch (error) {
+      const unresolved = error instanceof HyperBotDiskPublicationError && current ? [current.name] : [];
       for (const { name, before, after } of applied.reverse()) {
-        try { write(name, after, before); } catch { restored = false; }
+        try { write(name, after, before); } catch { unresolved.push(name); }
       }
-      if (!restored) throw new HyperBotPatchOutcomeError('The patch was interrupted and could not fully roll back. List and read the affected files before retrying.');
+      if (unresolved.length) throw new HyperBotPatchOutcomeError('The patch was interrupted and could not fully roll back. Check: ' + unresolved.join(', '));
       throw new Error('Could not apply the patch. A file may have changed or be locked.');
     }
     return { changes };
@@ -220,7 +245,7 @@ export class HyperBotWorkspace {
 
   async extract(input: HyperBotFileTarget, signal: AbortSignal) {
     const bytes = this.readFile(input);
-    return hyperBotExtractDocument(bytes, hyperBotValidateDocument(input.name, bytes), signal);
+    return hyperBotExtractDocument(bytes, hyperBotIdentifyDocument(input.name, bytes), signal);
   }
 
   // Inline images and on-demand references follow OpenAI Codex attachment-store, Apache-2.0. See resources/assets/licenses/OpenAI-Codex.txt.

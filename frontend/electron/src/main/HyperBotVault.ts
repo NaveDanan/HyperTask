@@ -21,7 +21,7 @@ type Cipher = {
 type Clipboard = { writeText(text: string): void | Promise<void>; readText(): string | Promise<string>; clear(): void | Promise<void> };
 const clipboardHash = (text: string) => createHash('sha256').update(text).digest('hex');
 const VAULT_BYTES = 4 * 1024 * 1024;
-type ClipboardOwner = { hash: string; sequence?: number; currentSequence?: () => number | undefined; release: () => void };
+type ClipboardOwner = { hash: string; ready: boolean; sequence?: number; currentSequence?: () => number | undefined; release: () => void };
 const clipboardOwners = new WeakMap<Clipboard, ClipboardOwner>();
 function sequenceChanged(owner: ClipboardOwner) {
   const current = owner.currentSequence?.();
@@ -30,7 +30,16 @@ function sequenceChanged(owner: ClipboardOwner) {
 export function hyperBotClipboardOwned(clipboard: Clipboard) {
   const owner = clipboardOwners.get(clipboard);
   if (!owner) return false;
-  if (!sequenceChanged(owner)) return true;
+  if (!owner.ready) return true;
+  if (!sequenceChanged(owner)) {
+    if (owner.sequence !== undefined) return true;
+    try {
+      const text = clipboard.readText();
+      if (typeof text !== 'string') { void text.catch(() => {}); return true; }
+      // An empty read can also mean a transient clipboard lock. The expiry path retries.
+      if (!text || clipboardHash(text) === owner.hash) return true;
+    } catch { return true; }
+  }
   owner.release();
   return false;
 }
@@ -123,7 +132,7 @@ export class HyperBotVault {
     const row = this.read().find(entry => entry.id === id);
     if (!row) throw new SettingsError('state', 'This password entry is unavailable.');
     const previous = clipboardOwners.get(this.clipboard);
-    const copied: ClipboardOwner = { hash: clipboardHash(row.password), currentSequence: this.sequence, release: () => this.releaseClipboard(copied) };
+    const copied: ClipboardOwner = { hash: clipboardHash(row.password), ready: false, currentSequence: this.sequence, release: () => this.releaseClipboard(copied) };
     clipboardOwners.set(this.clipboard, copied);
     try { await this.clipboard.writeText(row.password); }
     catch {
@@ -134,6 +143,7 @@ export class HyperBotVault {
       throw new SettingsError('state', 'The password could not be copied.');
     }
     copied.sequence = this.sequence?.();
+    copied.ready = true;
     clearTimeout(this.clearTimer);
     this.copied = copied;
     this.scheduleClear(copied, 30_000);

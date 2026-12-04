@@ -1,6 +1,8 @@
 import path from 'node:path';
+import { createRequire, findPackageJSON } from 'node:module';
 import { parentPort, workerData } from 'node:worker_threads';
 import type { HyperBotFileType } from '@shared/HyperBotFiles';
+import { hyperBotCanonicalOfficeZip, hyperBotOfficeZip } from './HyperBotOfficeZip.ts';
 
 const TEXT_LIMIT = 200_000;
 const PDF_PAGES = 60;
@@ -126,8 +128,8 @@ function relationshipTargets(xml: string, kind: string, base: string): Map<strin
 
 function* slideText(xml: string) {
   for (const paragraph of xml.matchAll(/<(?:[\w.-]+:)?p(?:\s[^>]*)?>([\s\S]*?)<\/(?:[\w.-]+:)?p\s*>/g)) {
-    const text = [...paragraph[1]!.matchAll(/<(?:[\w.-]+:)?t(?:\s[^>]*)?>([\s\S]*?)<\/(?:[\w.-]+:)?t\s*>/g)]
-      .map(match => xmlText(match[1]!)).join('');
+    const text = [...paragraph[1]!.matchAll(/<(?:[\w.-]+:)?t(?:\s[^>]*)?>([\s\S]*?)<\/(?:[\w.-]+:)?t\s*>|<(?:[\w.-]+:)?br(?=\s|\/?>)[^>]*>/g)]
+      .map(match => match[1] === undefined ? '\n' : xmlText(match[1])).join('');
     if (text.trim()) yield text;
   }
 }
@@ -135,7 +137,12 @@ function* slideText(xml: string) {
 async function extractPowerPoint(data: Buffer, signal: AbortSignal) {
   const { default: JSZip } = await import('jszip');
   const zip = await JSZip.loadAsync(data);
-  const xml = (name: string) => zip.file(name)?.async('string') ?? Promise.resolve('');
+  const foldAscii = (name: string) => name.replace(/[A-Z]/g, letter => letter.toLowerCase());
+  const parts = new Map(Object.keys(zip.files).map(name => [foldAscii(name), name]));
+  const xml = (name: string) => {
+    const exact = parts.get(foldAscii(name));
+    return (exact && zip.file(exact)?.async('string')) || Promise.resolve('');
+  };
   const rels = relationshipTargets(await xml('ppt/_rels/presentation.xml.rels'), 'slide', 'ppt');
   const presentation = await xml('ppt/presentation.xml');
   const slides = [...presentation.matchAll(/<(?:[\w.-]+:)?sldId\s+([^>]*?)\/?>/g)].flatMap(([, value]) => {
@@ -183,9 +190,38 @@ const parsers: Partial<Record<HyperBotFileType, () => Promise<unknown>>> = {
   pdf: () => import('pdfjs-dist/legacy/build/pdf.mjs'), docx: () => import('mammoth'),
   xlsx: () => import('exceljs'), pptx: () => import('jszip'),
 };
-const { data, type } = workerData as { data: Uint8Array; type: HyperBotFileType };
+const { data, type, action, resolver } = workerData as { data: Uint8Array; type: HyperBotFileType; action: 'validate' | 'extract'; resolver: string };
+const office = type === 'docx' || type === 'xlsx' || type === 'pptx' ? type : undefined;
+
+async function validate(bytes: Buffer) {
+  if (office) {
+    parentPort!.postMessage('loaded');
+    let actual: string;
+    try { actual = hyperBotOfficeZip(bytes); } catch {
+      return { error: 'This Office archive is damaged, uses an unsupported format, or exceeds the unpacked size limit.' };
+    }
+    return actual === office ? true : { error: 'The file contents do not match its format.' };
+  }
+  try {
+    // Use the native decoder already installed with PDF.js. Buffers keep this a local decode.
+    const manifest = findPackageJSON('pdfjs-dist', resolver);
+    if (!manifest) throw new Error('Missing PDF.js');
+    const { loadImage } = createRequire(manifest)('@napi-rs/canvas') as {
+      loadImage: (data: Buffer) => Promise<{ width: number; height: number }>;
+    };
+    parentPort!.postMessage('loaded');
+    const image = await loadImage(bytes);
+    if (image.width > 0 && image.height > 0) return true;
+  } catch { /* report a format error without exposing decoder details */ }
+  return { error: 'This image could not be decoded.' };
+}
+
 // Loading a parser inside Electron can take seconds, so the parent starts the parse deadline only after 'loaded'.
-void Promise.resolve(parsers[type]?.()).then(() => {
+async function extract(bytes: Buffer) {
+  await parsers[type]?.();
   parentPort!.postMessage('loaded');
-  return extractDocument(Buffer.from(data), type, new AbortController().signal);
-}).then(result => parentPort!.postMessage(result), () => parentPort!.postMessage(null));
+  return extractDocument(office ? hyperBotCanonicalOfficeZip(bytes, office) : bytes, type, new AbortController().signal);
+}
+
+void (action === 'validate' ? validate(Buffer.from(data)) : extract(Buffer.from(data)))
+  .then(result => parentPort!.postMessage(result), () => parentPort!.postMessage(null));

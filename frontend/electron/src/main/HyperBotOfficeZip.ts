@@ -12,6 +12,21 @@ const officeTypes = {
 type Office = keyof typeof officeRoots;
 type Entry = { name: Buffer; raw: Buffer; size: number; method: number; crc: number };
 
+function safeXmlMarkup(xml: string, invalid: () => Error) {
+  if (xml.includes('\0')) throw invalid();
+  const marker = /<!--|<!\[CDATA\[|<!\s*(?:DOCTYPE|ENTITY)\b/gi;
+  const markup: string[] = [];
+  let start = 0;
+  for (let match = marker.exec(xml); match; match = marker.exec(xml)) {
+    const terminator = match[0] === '<!--' ? '-->' : match[0] === '<![CDATA[' ? ']]>' : undefined;
+    const end = terminator ? xml.indexOf(terminator, marker.lastIndex) : -1;
+    if (end < 0) throw invalid();
+    markup.push(xml.slice(start, match.index));
+    start = marker.lastIndex = end + 3;
+  }
+  return start ? markup.join('') + xml.slice(start) : xml;
+}
+
 function validated(data: Buffer) {
   const invalid = () => new Error('This Office archive is damaged, uses an unsupported format, or exceeds the unpacked size limit.');
   let end = data.length - 22;
@@ -67,12 +82,12 @@ function validated(data: Buffer) {
       // The Office formats use XML. Reject DTDs/entities before handing the package to any parser.
       let xml: string;
       try { xml = utf8.decode(unpacked); } catch { throw invalid(); }
-      if (xml.includes('\0') || /<!\s*(?:DOCTYPE|ENTITY)\b/i.test(xml)) throw invalid();
-      for (const match of xml.matchAll(/<([_a-zA-Z][\w.:-]*)(?=\s|\/?>)/g)) {
+      const markup = safeXmlMarkup(xml, invalid);
+      for (const match of markup.matchAll(/<([_a-zA-Z][\w.:-]*)(?=\s|\/?>)/g)) {
         if (++xmlTags > 600_000) throw invalid();
         if (name.startsWith('xl/worksheets/') && match[1]!.split(':').at(-1) === 'c' && ++cells > 100_000) throw invalid();
       }
-      if (name === '[content_types].xml') contentTypes = xml;
+      if (name === '[content_types].xml') contentTypes = markup;
     }
     packageEntries.push({ name: Buffer.from(originalName), raw, size, method, crc });
   }
@@ -87,8 +102,9 @@ function validated(data: Buffer) {
 export function hyperBotOfficeZip(data: Buffer): Office { return validated(data).type; }
 
 /** Emit one fresh directory using only verified records, with no original extra fields, comments or offsets. */
-export function hyperBotCanonicalOfficeZip(data: Buffer): Buffer {
-  const { entries } = validated(data);
+export function hyperBotCanonicalOfficeZip(data: Buffer, expected: Office): Buffer {
+  const { entries, type } = validated(data);
+  if (type !== expected) throw new Error('The file contents do not match its format.');
   const local: Buffer[] = [], central: Buffer[] = [];
   let offset = 0, centralSize = 0;
   for (const entry of entries) {

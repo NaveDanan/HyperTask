@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
+import { createRequire, findPackageJSON } from 'node:module';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Document, HeadingLevel, Packer, Paragraph } from 'docx';
 import ExcelJS from 'exceljs';
@@ -9,7 +10,8 @@ import JSZip from 'jszip';
 import PptxGenJS from 'pptxgenjs';
 import { HYPER_BOT_FILE_BYTES, HyperBotFileName } from '@shared/HyperBotFiles';
 import { HYPER_BOT_FILE_TOOLS } from '@shared/HyperBots';
-import { hyperBotExtractDocument, hyperBotValidateDocument } from './HyperBotDocuments';
+import { HYPER_BOT_NOTE_LENGTH } from '@shared/HyperBotNotes';
+import { hyperBotExtractDocument, hyperBotIdentifyDocument, hyperBotValidateDocument } from './HyperBotDocuments';
 import { HyperBotCreateFile, hyperBotGenerateFile } from './HyperBotGenerateFiles';
 import { hyperBotFileTools } from './HyperBotFileTools';
 import { hyperBotReplyArtifacts } from './HyperBotArtifacts';
@@ -29,7 +31,7 @@ const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 const reply = (content: string) => ({ message: { role: 'assistant' as const, content }, finishReason: 'stop' });
 const bytes = (text: string) => new TextEncoder().encode(text);
 const fixtureRoot = () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hypertask-bot-files-test-'));
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'hypertask-bot-files-test-'));
   dirs.push(dir);
   return dir;
 };
@@ -250,21 +252,54 @@ it('keeps a recreated bot separate from the previous bot with the same ID', () =
   expect(fs.readFileSync(path.join(archive, archived[0]!, 'files', 'old.txt'), 'utf8')).toBe('previous files');
 });
 
+it('refuses to attach files to a bot recreated during model discovery', async () => {
+  const root = fixtureRoot();
+  const workspace = new HyperBotWorkspace(root);
+  const store = new HyperBotsStore(null);
+  let resolveModel!: (model: string) => void;
+  const pendingModel = new Promise<string>(resolve => { resolveModel = resolve; });
+  const defaultModel = vi.fn(() => pendingModel);
+  const runtime = new HyperBotsRuntime({ store, workspace, engine: { complete: vi.fn() },
+    tools: new HyperBotsTools(hyperBotFileTools(workspace)), defaultModel });
+  const settings = runtime.settings();
+  const post = runtime.post({ roomId: 'dm-scout', text: 'Read the attached file', clientMessageId: randomUUID(),
+    uploads: [{ name: 'note.txt', data: bytes('sample') }] });
+  expect(defaultModel).toHaveBeenCalledOnce();
+  runtime.saveSettings({ ...settings, bots: settings.bots.filter(bot => bot.id !== 'scout'), rooms: settings.rooms
+    .filter(room => room.id !== 'dm-scout').map(room => ({ ...room, botIds: room.botIds.filter(id => id !== 'scout') })) });
+  runtime.saveSettings(settings);
+  resolveModel('fixture');
+  await expect(post).rejects.toMatchObject({ code: 'conflict' });
+  expect(workspace.list('scout')).toEqual([]);
+  expect(store.listRuns()).toEqual([]);
+});
+
 it('checks image and document signatures, valid UTF-8, and rejects legacy and disguised files', () => {
-  expect(hyperBotValidateDocument('image.png', png)).toBe('image/png');
-  expect(hyperBotValidateDocument('image.jpeg', Buffer.from('ffd8ffc0000b080001000101011100ffda000201ffd9', 'hex'))).toBe('image/jpeg');
-  expect(hyperBotValidateDocument('image.webp', Buffer.from('5249464612000000574542505650384c050000002f0000000000', 'hex'))).toBe('image/webp');
-  expect(hyperBotValidateDocument('image.gif', Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64'))).toBe('image/gif');
+  expect(hyperBotIdentifyDocument('image.png', png)).toBe('image/png');
+  expect(hyperBotIdentifyDocument('image.gif', Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64'))).toBe('image/gif');
   const oversizedImage = Buffer.from(png);
   oversizedImage.writeUInt32BE(9000, 16);
-  expect(() => hyperBotValidateDocument('image.png', oversizedImage)).toThrow('image limits');
-  expect(hyperBotValidateDocument('דוח.pdf', pdfFile())).toBe('pdf');
-  expect(hyperBotValidateDocument('קוד.ts', Buffer.from('const value = "שלום";'))).toBe('text');
-  expect(() => hyperBotValidateDocument('x.txt', Buffer.from([0, 1, 255]))).toThrow('contents');
-  expect(() => hyperBotValidateDocument('x.pdf', Buffer.from('plain text'))).toThrow('contents');
-  expect(() => hyperBotValidateDocument('x.txt', png)).toThrow('contents');
-  expect(() => hyperBotValidateDocument('x.xls', Buffer.from('legacy'))).toThrow('Legacy');
-  expect(() => hyperBotValidateDocument('x.xlsm', Buffer.from('macro'))).toThrow('supported');
+  expect(() => hyperBotIdentifyDocument('image.png', oversizedImage)).toThrow('image limits');
+  expect(hyperBotIdentifyDocument('דוח.pdf', pdfFile())).toBe('pdf');
+  expect(hyperBotIdentifyDocument('notes.txt', Buffer.from('%PDF- documentation'))).toBe('text');
+  expect(hyperBotIdentifyDocument('קוד.ts', Buffer.from('const value = "שלום";'))).toBe('text');
+  expect(() => hyperBotIdentifyDocument('x.txt', Buffer.from([0, 1, 255]))).toThrow('contents');
+  expect(() => hyperBotIdentifyDocument('x.pdf', Buffer.from('plain text'))).toThrow('contents');
+  expect(() => hyperBotIdentifyDocument('x.txt', png)).toThrow('contents');
+  expect(() => hyperBotIdentifyDocument('x.xls', Buffer.from('legacy'))).toThrow('Legacy');
+  expect(() => hyperBotIdentifyDocument('x.xlsm', Buffer.from('macro'))).toThrow('supported');
+});
+
+it('decodes JPEG and WebP images and rejects header-only fixtures', async () => {
+  const manifest = findPackageJSON('pdfjs-dist', __filename)!;
+  const { createCanvas } = createRequire(manifest)('@napi-rs/canvas') as {
+    createCanvas: (width: number, height: number) => { toBuffer: (type: string) => Buffer };
+  };
+  const canvas = createCanvas(4, 4);
+  await expect(hyperBotValidateDocument('image.jpeg', canvas.toBuffer('image/jpeg'))).resolves.toBe('image/jpeg');
+  await expect(hyperBotValidateDocument('image.webp', canvas.toBuffer('image/webp'))).resolves.toBe('image/webp');
+  await expect(hyperBotValidateDocument('image.jpeg', Buffer.from('ffd8ffc0000b080001000101011100ffda000201ffd9', 'hex'))).rejects.toThrow('image');
+  await expect(hyperBotValidateDocument('image.webp', Buffer.from('5249464612000000574542505650384c050000002f0000000000', 'hex'))).rejects.toThrow('image');
 });
 
 it('rejects oversized Office entries and false unpacked-size declarations before parsing', async () => {
@@ -273,7 +308,7 @@ it('rejects oversized Office entries and false unpacked-size declarations before
   zip.file('word/document.xml', 'A'.repeat(16 * 1024 * 1024 + 1));
   const oversized = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
   expect(oversized.length).toBeLessThan(30_000);
-  expect(() => hyperBotValidateDocument('zip-bomb.docx', oversized)).toThrow('unpacked size');
+  await expect(hyperBotValidateDocument('zip-bomb.docx', oversized)).rejects.toThrow('unpacked size');
 
   const lying = new JSZip();
   lying.file('entry.xml', 'A'.repeat(100_000));
@@ -282,7 +317,7 @@ it('rejects oversized Office entries and false unpacked-size declarations before
   const central = archive.readUInt32LE(end + 16);
   archive.writeUInt32LE(12, central + 24);
   archive.writeUInt32LE(12, 22);
-  expect(() => hyperBotValidateDocument('bad.docx', archive)).toThrow('unpacked size');
+  await expect(hyperBotValidateDocument('bad.docx', archive)).rejects.toThrow('unpacked size');
 });
 
 it('extracts text from a Node PDF without starting a browser worker', async () => {
@@ -294,7 +329,7 @@ it('extracts DOCX headings and body text from a library fixture', async () => {
     new Paragraph({ text: 'Decisions', heading: HeadingLevel.HEADING_1 }),
     new Paragraph({ text: 'Check the schedule', bullet: { level: 0 } }),
   ] }] }));
-  expect(hyperBotValidateDocument('meeting.docx', data)).toBe('docx');
+  await expect(hyperBotValidateDocument('meeting.docx', data)).resolves.toBe('docx');
   const result = await hyperBotExtractDocument(data, 'docx', signal);
   expect(result.text).toContain('Decisions');
   expect(result.text).toContain('Check the schedule');
@@ -305,7 +340,7 @@ it('rebuilds the Office directory before the parser sees an alternate end-record
   const comment = Buffer.concat([Buffer.from('PK\x05\x06'), Buffer.alloc(18), Buffer.from('x')]);
   doc.writeUInt16LE(comment.length, doc.length - 2);
   const archive = Buffer.concat([doc, comment]);
-  expect(hyperBotValidateDocument('comment.docx', archive)).toBe('docx');
+  await expect(hyperBotValidateDocument('comment.docx', archive)).resolves.toBe('docx');
   await expect(hyperBotExtractDocument(archive, 'docx', signal)).resolves.toMatchObject({ text: 'Canonical document' });
 });
 
@@ -316,10 +351,22 @@ it('extracts XLSX sheets, CSV-like rows, and cached formula values', async () =>
   sheet.addRow(['North, east', { formula: '1+1', result: 2 }]);
   workbook.addWorksheet('February').addRow(['המשך']);
   const data = Buffer.from(await workbook.xlsx.writeBuffer());
-  expect(hyperBotValidateDocument('report.xlsx', data)).toBe('xlsx');
+  await expect(hyperBotValidateDocument('report.xlsx', data)).resolves.toBe('xlsx');
   const result = await hyperBotExtractDocument(data, 'xlsx', signal);
   expect(result.text).toContain('Sheet: January\n"Item","Value"\n"North, east","2"');
   expect(result.text).toContain('Sheet: February\n"המשך"');
+});
+
+it('accepts XML comments containing declaration-like text and rejects actual DTDs', async () => {
+  const doc = await Packer.toBuffer(new Document({ sections: [{ children: [new Paragraph('Comment fixture')] }] }));
+  const zip = await JSZip.loadAsync(doc);
+  const word = await zip.file('word/document.xml')!.async('string');
+  const prefix = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  const content = word.replace(/^<\?xml[^?]*\?>/, '');
+  zip.file('word/document.xml', prefix + '<!-- <!DOCTYPE sample> <!ENTITY sample "text"> -->' + content);
+  await expect(hyperBotValidateDocument('comment.docx', await zip.generateAsync({ type: 'nodebuffer' }))).resolves.toBe('docx');
+  zip.file('word/document.xml', prefix + '<!DOCTYPE sample>' + content);
+  await expect(hyperBotValidateDocument('doctype.docx', await zip.generateAsync({ type: 'nodebuffer' }))).rejects.toThrow('Office archive');
 });
 
 it('extracts PPTX slides and notes in presentation order, including entities', async () => {
@@ -332,11 +379,23 @@ it('extracts PPTX slides and notes in presentation order, including entities', a
   expect(Buffer.isBuffer(data)).toBe(true);
   if (!(data instanceof Uint8Array)) throw new Error('Expected binary slide fixture.');
   const file = Buffer.from(data);
-  expect(hyperBotValidateDocument('deck.pptx', file)).toBe('pptx');
+  await expect(hyperBotValidateDocument('deck.pptx', file)).resolves.toBe('pptx');
   const result = await hyperBotExtractDocument(file, 'pptx', signal);
   expect(result.text).toContain('First < & >');
   expect(result.text).toContain('Opening notes');
   expect(result.text.indexOf('First')).toBeLessThan(result.text.indexOf('Last slide'));
+});
+
+it('extracts DrawingML line breaks and resolves differently cased Office part names', async () => {
+  const deck = new PptxGenJS();
+  deck.addSlide().addText('First');
+  const zip = await JSZip.loadAsync(await deck.write({ outputType: 'nodebuffer' }) as Buffer);
+  const slidePath = 'ppt/slides/slide1.xml';
+  const slide = await zip.file(slidePath)!.async('string');
+  zip.remove(slidePath);
+  zip.file('PPT/SLIDES/SLIDE1.XML', slide.replace('First</a:t>', 'First</a:t></a:r><a:br/><a:r><a:t>Second</a:t>'), { createFolders: false });
+  const data = await zip.generateAsync({ type: 'nodebuffer' });
+  await expect(hyperBotExtractDocument(data, 'pptx', signal)).resolves.toMatchObject({ text: expect.stringContaining('Slide 1\nFirst\nSecond') });
 });
 
 it.each([
@@ -347,7 +406,7 @@ it.each([
   { name: 'file.html', format: 'html', text: '<h1>Heading</h1>' },
 ])('generates and reads back $format', async input => {
   const { bytes: data, type } = await hyperBotGenerateFile(HyperBotCreateFile.parse(input));
-  expect(hyperBotValidateDocument(input.name, data)).toBe(type);
+  expect(hyperBotIdentifyDocument(input.name, data)).toBe(type);
   await expect(hyperBotExtractDocument(data, type, signal)).resolves.toEqual({ text: input.text, truncated: false });
 });
 
@@ -358,7 +417,7 @@ it('generates and reads back structured Word headings, bullets and tables', asyn
       { type: 'bullets', items: ['Follow up'] }, { type: 'table', rows: [['Milestone', 'Owner'], ['Release', 'Team']] },
     ],
   }));
-  expect(hyperBotValidateDocument('סיכום.docx', data)).toBe('docx');
+  await expect(hyperBotValidateDocument('סיכום.docx', data)).resolves.toBe('docx');
   const { text } = await hyperBotExtractDocument(data, type, signal);
   for (const value of ['Meeting notes', 'Paragraph', 'Follow up', 'Milestone', 'Release']) expect(text).toContain(value);
 });
@@ -368,7 +427,7 @@ it('generates and reads back Excel formats, widths, headers and explicitly marke
     name: 'plan.xlsx', format: 'xlsx', sheets: [{ name: 'Budget', header: true, widths: [23, 18, 14],
       rows: [['Literal', 'Formula', 'Amount'], ['=1+1', { value: '=1+1', formula: true }, { value: 4, numberFormat: '0.00' }]] }],
   }));
-  expect(hyperBotValidateDocument('plan.xlsx', data)).toBe(type);
+  await expect(hyperBotValidateDocument('plan.xlsx', data)).resolves.toBe(type);
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(new Uint8Array(data).buffer);
   const sheet = workbook.worksheets[0]!;
@@ -384,7 +443,7 @@ it('generates and reads back PowerPoint titles, bullets, table cells and notes',
   const { bytes: data, type } = await hyperBotGenerateFile(HyperBotCreateFile.parse({
     name: 'brief.pptx', format: 'pptx', slides: [{ title: 'Status', bullets: ['On track'], table: [['Item', 'Update'], ['Release', 'Ready']], notes: 'Review timeline' }],
   }));
-  expect(hyperBotValidateDocument('brief.pptx', data)).toBe(type);
+  await expect(hyperBotValidateDocument('brief.pptx', data)).resolves.toBe(type);
   const { text } = await hyperBotExtractDocument(data, type, signal);
   for (const value of ['Status', 'On track', 'Item', 'Ready', 'Review timeline']) expect(text).toContain(value);
 });
@@ -509,6 +568,28 @@ it('migrates structured personalization to files once and reads later owner edit
   fs.writeFileSync(path.join(folder, 'MEMORY.md'), '# Memory\n- Owner edit.\n');
   expect(new HyperBotNotes(folder, profile).view().memory).toBe('# Memory\n- Owner edit.\n');
   expect(fs.readFileSync(path.join(folder, 'SOUL.md'), 'utf8')).toContain('language: Hebrew');
+});
+
+it('includes a migrated multiline preference in structured context once and matches CRLF boundaries', () => {
+  const folder = fixtureRoot();
+  const value = 'Use a short intro.\nEnd with next steps.';
+  const profile = { ...hyperBotEmptyProfile(), entries: [{ id: randomUUID(),
+    draft: { kind: 'soul' as const, field: 'format' as const, value }, updatedAt: new Date().toISOString() }] };
+  const notes = new HyperBotNotes(folder, profile);
+  const initial = notes.view();
+  const view = { ...initial, soul: initial.soul.replaceAll('\n', '\r\n') };
+  expect(JSON.parse(notes.structuredContext(view, 'Write a recap.'))).toMatchObject({ soul: [{ field: 'format', preference: value }] });
+  expect(notes.forPrompt(view, false).soul).not.toContain('Use a short intro.');
+});
+
+it('rejects an oversized reflection before changing the notes or the previous undo', () => {
+  const notes = new HyperBotNotes(fixtureRoot(), hyperBotEmptyProfile());
+  const initial = notes.view();
+  expect(notes.reflect({ memory: initial.memory + '\n- Use short summaries.\n', soul: initial.soul }, initial.revision)).toBe(true);
+  const current = notes.view();
+  expect(notes.reflect({ memory: 'tag '.repeat(HYPER_BOT_NOTE_LENGTH), soul: '# New soul' }, current.revision)).toBe(false);
+  expect(notes.view()).toEqual(current);
+  expect(notes.undo(current.revision)).toMatchObject({ memory: initial.memory, soul: initial.soul });
 });
 
 it('supports reflection add, revise, removal, undo and secret filtering', () => {
