@@ -43,13 +43,15 @@ export interface HyperBotsViewState {
   deciding: string[];
   /** The last send or decision failure; it stays until the next action. */
   error?: string;
+  /** Why the last sent message differs from the draft; it stays until the next send. */
+  notice?: string;
   /** The last settings save failure. */
   settingsError?: string;
   /** Why the room could not be opened or reloaded; a successful read clears it. */
   syncError?: string;
 }
 export type HyperBotsOutboxState = 'sending' | 'uncertain' | 'accepted';
-export interface HyperBotsOutboxEntry { readonly roomId: string; readonly text: string; readonly model: string | null; readonly clientMessageId: string; readonly fileKey?: string; state: HyperBotsOutboxState; attempts: number }
+export interface HyperBotsOutboxEntry { readonly roomId: string; readonly text: string; readonly model: string | null; readonly clientMessageId: string; readonly fileKey?: string; state: HyperBotsOutboxState; attempts: number; /** The draft this post was made from, when the sent text differs. */ typed?: string }
 /**
  * The composer's draft and every unconfirmed post, outside any page or controller, so a remount never holds a stale
  * copy. An identical retry (same room, text and model) of an unaccepted post reuses its ID; other uncertain posts keep
@@ -79,7 +81,7 @@ export class HyperBotsOutbox {
   readonly setModel = (model: string) => { if (this.model !== model) { this.model = model; this.changed(); } };
   readonly list = (roomId: string) => this.entries.filter(entry => entry.roomId === roomId).map(entry => ({ ...entry }));
   /** Starts an attempt and returns the entry whose ID it must carry. */
-  begin(roomId: string, text: string, model: string | null, uuid: () => string, uploads?: HyperBotUpload[]): HyperBotsOutboxEntry {
+  begin(roomId: string, text: string, model: string | null, uuid: () => string, uploads?: HyperBotUpload[], typed = text): HyperBotsOutboxEntry {
     const fileKey = uploads?.length ? uploads.map(upload => {
       const id = this.fileIds.get(upload) ?? ++this.fileSequence;
       this.fileIds.set(upload, id);
@@ -89,6 +91,8 @@ export class HyperBotsOutbox {
     if (!entry) this.entries.push(entry = { roomId, text, model, clientMessageId: uuid(), ...(fileKey && { fileKey }), state: 'sending', attempts: 0 });
     entry.attempts++;
     entry.state = 'sending';
+    if (typed !== text) entry.typed = typed;
+    else delete entry.typed;
     this.changed();
     return entry;
   }
@@ -97,7 +101,7 @@ export class HyperBotsOutbox {
     entry.attempts--;
     if (ok && entry.state !== 'accepted') {
       entry.state = 'accepted';
-      this.drafts.set(entry.roomId, hyperBotsDraftAfterSend(this.draft(entry.roomId), entry.text));
+      this.drafts.set(entry.roomId, hyperBotsDraftAfterSend(this.draft(entry.roomId), entry.typed ?? entry.text));
       if (uploads?.length) this.setUploads(entry.roomId, this.uploads(entry.roomId).filter(file => !uploads.includes(file)));
     } else if (entry.state === 'sending' && !entry.attempts) entry.state = 'uncertain';
     if (entry.state === 'accepted' && !entry.attempts) this.entries = this.entries.filter(row => row !== entry);
@@ -268,10 +272,13 @@ export class HyperBotsController {
   async send(text: string, model: string | null = null, uploads?: HyperBotUpload[]): Promise<boolean> {
     const snapshot = this.state.snapshot;
     if (!snapshot || this.state.phase !== 'ready' || this.state.sending || (!text.trim() && !uploads?.length)) return false;
+    const typed = text;
     text = hyperBotSafeChatCredential(text);
-    const entry = this.outbox.begin(snapshot.roomId, text, model || null, this.uuid, uploads);
+    // The draft still holds the typed secret, so it is cleared against what was typed, not what was sent.
+    const entry = this.outbox.begin(snapshot.roomId, text, model || null, this.uuid, uploads, typed);
     const generation = this.generation;
-    this.set({ sending: true, error: undefined });
+    this.set({ sending: true, error: undefined, notice: text === typed ? undefined
+      : 'That message looked like it included a password or code, so it was not sent. Use the secure card to save it.' });
     const result = await this.api.post({ roomId: snapshot.roomId, clientMessageId: entry.clientMessageId, text, model: entry.model, ...(uploads?.length && { uploads }) });
     // Recorded even when this controller is gone, so whichever page is open now sees the message as sent.
     // The room deduplicates by ID, so an attempt that failed after an identical one was accepted was accepted too.

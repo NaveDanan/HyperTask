@@ -220,6 +220,17 @@ it('audit #2: a draft typed while the send was in flight survives its acceptance
   expect(await sending).toBe(true);
   expect(outbox.draft('ops')).toBe('Book it and more');
 });
+it('clears a draft whose credential was replaced before sending and explains the replacement', async () => {
+  const typed = 'My door PIN is 4821 and I like summaries first';
+  outbox.setDraft('ops', typed);
+  const bots = await opened();
+  expect(await bots.send(typed)).toBe(true);
+  expect(api.post.mock.calls[0]?.[0].text).not.toContain('4821');
+  expect(outbox.draft('ops')).toBe('');
+  expect(bots.getState().notice).toMatch(/password or code/);
+  expect(await bots.send('Thanks')).toBe(true);
+  expect(bots.getState().notice).toBeUndefined();
+});
 it('audit #2: two different uncertain texts each keep their own ID for their own retry', async () => {
   const bots = await opened();
   api.post.mockResolvedValueOnce(fail('interrupted')).mockResolvedValueOnce(fail('interrupted'));
