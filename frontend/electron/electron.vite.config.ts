@@ -8,7 +8,9 @@ const shared = resolve(__dirname, 'src/shared');
 export default defineConfig({
   main: {
     resolve: { alias: { '@shared': shared } },
-    build: { externalizeDeps: true, rollupOptions: { input: {
+    // Bundle the document parsers: loading them from hundreds of node_modules files can take 25 s when
+    // on-access scanning slows each file open, and every document worker loads its parser again.
+    build: { externalizeDeps: { exclude: ['exceljs', 'mammoth', 'jszip'] }, rollupOptions: { input: {
       index: resolve(__dirname, 'src/main/index.ts'),
       HyperBotDocumentWorker: resolve(__dirname, 'src/main/HyperBotDocumentWorker.ts'),
     } } },
