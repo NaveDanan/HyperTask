@@ -156,6 +156,28 @@ describe('HyperDocumentSession', () => {
     expect(stored().markdown).toBe('# Other editor, then mine');
   });
 
+  it('opens a standard page longer than the editor holds read-only, so a save never cuts off its end', async () => {
+    const long = 'x'.repeat(250_000);
+    mocks.core.docs.set(DOC, create(DocumentDataPBSchema, {
+      pageId: 'p1',
+      blocks: {
+        p1: { id: 'p1', ty: 'page', data: '{}', parentId: '', childrenId: 'c_root' },
+        para: { id: 'para', ty: 'paragraph', data: '{}', parentId: 'p1', childrenId: 'para_c',
+          oneOfExternalId: { case: 'externalId', value: 'para_t' }, oneOfExternalType: { case: 'externalType', value: 'text' } },
+      },
+      meta: { childrenMap: { c_root: { children: ['para'] }, para_c: { children: [] } }, textMap: { para_t: JSON.stringify([{ insert: long }]) } },
+    }));
+    const session = track(new HyperDocumentSession(makeView(), { debounceMs: 60_000 }));
+    await session.start();
+    expect(session.getSnapshot()).toMatchObject({ status: 'ready', unsupported: true });
+    expect(session.getSnapshot().notice).toContain('too long to edit here');
+    const writes = applyCount();
+    session.update(md('# Short edit'));
+    await session.flush();
+    expect(applyCount()).toBe(writes);
+    expect(JSON.parse(mocks.core.get(DOC).meta!.textMap.para_t!)[0].insert).toHaveLength(250_000);
+  });
+
   it('keeps typing done while a reload reads and shows a conflict instead of replacing it', async () => {
     const session = track(new HyperDocumentSession(makeView(), { debounceMs: 60_000 }));
     await session.start();
