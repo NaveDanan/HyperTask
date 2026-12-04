@@ -279,14 +279,15 @@ export async function hyperBotExcelLiveAvailability(
  * install is shown there until the next try.
  */
 export function hyperBotExcelLivePrepare(
-  bridge: Pick<HyperArtifactBridge, 'doctor' | 'runner'>,
+  bridge: Pick<HyperArtifactBridge, 'doctor' | 'runner'> & Partial<Pick<HyperArtifactBridge, 'doctorCached'>>,
   options: { platform?: NodeJS.Platform; retry?: boolean; signal?: AbortSignal } = {},
 ): Promise<HyperBotsConnectionState> {
   let run = preparing.get(bridge);
   if (!run) {
     // Only an install changes what the status probe shows (installing, then ready or the failure), so only an install
     // tells listeners; a plain check of a ready runtime, as in every chat step, never makes them check connections again.
-    const installs = !!bridge.runner()?.setupArgs;
+    // A check the runtime answers from its cached result (a failed install a moment ago) starts no install either.
+    const installs = !!bridge.runner()?.setupArgs && (!!options.retry || !bridge.doctorCached?.());
     const started = hyperBotExcelLiveAvailability(bridge, { platform: options.platform, force: options.retry }).then(state => {
       if (state.ready) prepareFailures.delete(bridge);
       else prepareFailures.set(bridge, state.problem);
