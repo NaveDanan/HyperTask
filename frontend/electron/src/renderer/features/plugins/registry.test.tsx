@@ -46,7 +46,6 @@ it('hides the redundant HomeTopBar only on Home and Task Hub while preserving th
       viewPlugin(doc),
       viewPlugin(board),
       localToolPlugin('jira'),
-      localToolPlugin('templates'),
       localToolPlugin('nod'),
       localToolPlugin('bots'),
     ]) {

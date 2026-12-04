@@ -597,5 +597,118 @@
   "views": {
     "deleteContentTitle": "Biztosan törli a következőt: {pageType}?",
     "deleteContentCaption": "ha törli ezt a {pageType} oldalt, visszaállíthatja a kukából."
+  },
+  "hyperDesktop": {
+    "developerSectionTitle": "Fejlesztő",
+    "developerMode": {
+      "title": "Fejlesztői mód",
+      "description": "Fejlesztői részletek megjelenítése, például a Hyper-Bot alapeszközei a bot beállításaiban. A botok ettől a beállítástól függetlenül használhatják az alapeszközöket; ez csak megjeleníti őket a jóváhagyási beállításaikkal együtt."
+    }
+  },
+  "hyperFolderBrowser": {
+    "sort": {
+      "name": "Név",
+      "modified": "Módosítás dátuma",
+      "type": "Típus",
+      "size": "Méret"
+    },
+    "view": {
+      "grid": "Nagy ikonok",
+      "tiles": "Csempék",
+      "list": "Lista",
+      "details": "Részletek"
+    },
+    "viewToggle": "{view} nézet",
+    "viewMenu": "Nézet: {view}",
+    "viewButton": "Nézet",
+    "layout": "Elrendezés",
+    "sortButton": "Rendezés",
+    "sortBy": "Rendezés szempontja",
+    "sortMenu": "Rendezés: {key}, {direction}",
+    "ascending": "Növekvő",
+    "descending": "Csökkenő",
+    "ascendingState": "növekvő",
+    "descendingState": "csökkenő",
+    "items": {
+      "one": "{} elem",
+      "other": "{} elem"
+    },
+    "results": {
+      "one": "{} találat",
+      "other": "{} találat"
+    },
+    "folderAria": "{name} mappa, {items}",
+    "fileFolder": "Fájlmappa",
+    "fileFolderItems": "Fájlmappa · {items}",
+    "actions": "Műveletek",
+    "upOneLevel": "Egy szinttel feljebb",
+    "upOneLevelHint": "Egy szinttel feljebb (Backspace)",
+    "folderPath": "Mappa elérési útja",
+    "openFolder": "Mappa megnyitása",
+    "openFolderNamed": "{name} mappa megnyitása",
+    "open": "Megnyitás",
+    "close": "Bezárás",
+    "openFile": "{name} megnyitása",
+    "closePreviewOf": "{name} előnézetének bezárása",
+    "previewOf": "{name} előnézete",
+    "download": "Letöltés",
+    "downloadFile": "{name} letöltése",
+    "deleteFile": "{name} törlése",
+    "confirmDelete": "{name} törlésének megerősítése",
+    "keep": "Megtartás",
+    "delete": "Törlés",
+    "emptyFile": "(Üres fájl)",
+    "emptyTitle": "Ez a mappa üres",
+    "emptyDescription": "Az itt létrehozott vagy feltöltött fájlok ebben a mappában jelennek meg.",
+    "loading": "Fájlok betöltése…",
+    "noMatch": "Egy fájl sem felel meg a következőnek: „{query}”",
+    "clearFilter": "Szűrő törlése",
+    "filterFiles": "Fájlok szűrése",
+    "search": "Keresés itt: {folder}",
+    "upload": "Feltöltés",
+    "uploading": "Feltöltés folyamatban…",
+    "refresh": "Frissítés",
+    "saved": "{name} mentve.",
+    "viewModeGroup": "Mappanézet módja",
+    "errors": {
+      "openFolder": "A mappát nem sikerült megnyitni.",
+      "refresh": "A mappát nem sikerült frissíteni.",
+      "openFile": "Nem sikerült megnyitni: {name}.",
+      "saveFile": "Nem sikerült menteni: {name}.",
+      "deleteFile": "Nem sikerült törölni: {name}."
+    }
+  },
+  "hyperProjectFiles": {
+    "title": "Projektfájlok",
+    "fileCount": {
+      "one": "{} fájl",
+      "other": "{} fájl"
+    },
+    "folderTitle": "{project} fájljai",
+    "folderPath": "{project} / Fájlok",
+    "folderPathFallback": "Projekt / Fájlok",
+    "openFolder": "Projektmappa megnyitása",
+    "emptyTitle": "Nincsenek projektfájlok",
+    "emptyDescription": "A Hyper-Bot által ehhez a projekthez létrehozott fájlok ide kerülnek.",
+    "loadFailed": "A projektfájlokat nem sikerült betölteni.",
+    "unavailable": "A projektfájlok nem érhetők el."
+  },
+  "hyperBotTools": {
+    "coreTitle": "Alapeszközök",
+    "coreRegion": "@{botId} alapeszközei",
+    "coreIntro": "Minden bot rendelkezik alapeszközökkel a HyperTask alkalmazásban végzett munkához. Az olvasások Supervised szinten jóváhagyást kérnek, az írások jóváhagyást kérnek, hacsak a bot nem rendelkezik Full hozzáféréssel, a romboló eszközök pedig minden alkalommal jóváhagyást kérnek, hacsak ki nem kapcsolja az Ask beállítást az adott eszköznél."
+  },
+  "hyperBotLiveExcel": {
+    "title": "Engedélyezze, hogy ez a bot vezérelje a megnyitott Excel-munkafüzeteket",
+    "description": "A bot listázhatja, olvashatja és módosíthatja a Windows asztali Microsoft Excel alkalmazásában megnyitott munkafüzeteket. A módosítások és mentések előtt először jóváhagyást kér, és megmutatja a munkafüzetet, a munkalapot és a tartományt, hacsak ki nem kapcsolja az Ask beállítást az adott eszköznél. Csak olyan botoknál kapcsolja be, amelyekre rábízná a megnyitott fájljait.",
+    "unavailable": "Nem érhető el ezen a számítógépen: {problem}",
+    "ready": "Az asztali Microsoft Excel elérhető.",
+    "group": "Megnyitott Excel-munkafüzetek",
+    "tools": {
+      "list": "Megnyitott Excel-munkafüzetek listázása",
+      "read": "Tartományok olvasása megnyitott Excel-munkafüzetekben",
+      "write": "Cellák módosítása megnyitott Excel-munkafüzetekben",
+      "save": "Megnyitott Excel-munkafüzetek mentése"
+    }
   }
 }

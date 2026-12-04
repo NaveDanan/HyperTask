@@ -1,6 +1,6 @@
 // Ported from bot-hq (web/src/components/DetailsPanel.tsx), Copyright (c) 2026 Nick Vasilescu, MIT License. See features/hyper-bots/NOTICE.md.
 import { useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronRight, Settings, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, FolderOpen, Settings, X } from 'lucide-react';
 import type { HyperBotConfig, HyperBotsSnapshot } from '@shared/HyperBots';
 import type { HyperBotsViewState } from './HyperBotsController';
 import type { HyperBotActions } from './HyperBotScreen';
@@ -28,7 +28,7 @@ function HyperBotActivitySection({ title, children, lazy = false }: { title: str
   </details>;
 }
 
-export function HyperBotDetails({ state, actions, bot, name, members, onClose, onSettings, onPersonalization }: {
+export function HyperBotDetails({ state, actions, bot, name, members, onClose, onSettings, onPersonalization, onFiles }: {
   state: HyperBotsViewState & { snapshot: HyperBotsSnapshot };
   actions: HyperBotActions;
   bot?: HyperBotConfig;
@@ -37,12 +37,15 @@ export function HyperBotDetails({ state, actions, bot, name, members, onClose, o
   onClose: () => void;
   onSettings: () => void;
   onPersonalization: () => void;
+  onFiles?: () => void;
 }) {
   const [tab, setTab] = useState<'activity' | 'tools'>('activity'), snapshot = state.snapshot;
   const room = snapshot.settings.rooms.find(row => row.id === snapshot.roomId)!;
   const decided = snapshot.approvals.filter(row => row.status !== 'pending').slice(-20);
   return <aside className="details" style={botVars(bot && hyperBotAvatarOf(bot).color)} aria-label="Conversation details"><div className="details__top"><button type="button" className="icon-btn icon-btn--bordered details__gear" onClick={onSettings} aria-label={bot ? 'Bot settings' : 'Group settings'}><Settings size={16} /></button><button type="button" className="icon-btn icon-btn--bordered" onClick={onClose} aria-label="Close details"><X size={16} /></button></div>
-  <div className="details__scroll"><div className="details__hero"><div className="details__who">{bot ? <HyperBotAvatarFor bot={bot} size={36} /> : <HyperBotMembersAvatar bots={members} size={36} />}<div className="details__who-text"><div className="details__who-head"><span className="details__who-name" title={name}>{name}</span>{bot && <span className="details__model" title={bot.model || snapshot.connections.model.defaultModel || 'Endpoint default'}>{bot.model || snapshot.connections.model.defaultModel || 'Default'}</span>}</div><div className="details__who-sub">{bot ? hyperBotType(bot) : members.length + ' members'}</div></div></div></div>
+  <div className="details__scroll"><div className="details__hero"><div className="details__who">{bot ? <HyperBotAvatarFor bot={bot} size={36} /> : <HyperBotMembersAvatar bots={members} size={36} />}<div className="details__who-text"><div className="details__who-head"><span className="details__who-name" title={name}>{name}</span>{bot && <span className="details__model" title={bot.model || snapshot.connections.model.defaultModel || 'Endpoint default'}>{bot.model || snapshot.connections.model.defaultModel || 'Default'}</span>}</div><div className="details__who-sub">{bot ? hyperBotType(bot) : members.length + ' members'}</div></div></div>
+    {bot && onFiles && <Button type="button" variant="outline" size="sm" className="w-full justify-start" onClick={onFiles}><FolderOpen aria-hidden="true" />Files<ChevronRight className="ms-auto rtl:rotate-180" aria-hidden="true" /></Button>}
+  </div>
     {bot && <div className="details__tabs"><div className="segmented" role="tablist" aria-label="Conversation details sections"><button type="button" role="tab" aria-selected={tab === 'activity'} className={cn(tab === 'activity' && 'is-active')} onClick={() => setTab('activity')}>Activity</button>{bot && <button type="button" role="tab" aria-selected={tab === 'tools'} className={cn(tab === 'tools' && 'is-active')} onClick={() => setTab('tools')}>Tools</button>}</div></div>}
     {tab === 'tools' && bot
       ? <HyperBotTools settings={snapshot.settings} bot={bot} saving={state.saving} error={state.settingsError} onSave={actions.saveSettings} />

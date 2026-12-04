@@ -1,18 +1,33 @@
 import type { HyperBotAssetUpdate, HyperBotSkillLibrary } from './HyperBotSkills';
+import { HYPER_BOTS_CORE_GROUPS, HYPER_BOTS_CORE_TOOLS, hyperBotIsCoreTool, type HyperBotsCoreToolGroup, type HyperBotsCoreToolName } from './HyperBotsCoreTools';
+export { HYPER_BOTS_CORE_GROUPS, HYPER_BOTS_CORE_TOOLS, hyperBotIsCoreTool, type HyperBotsCoreToolGroup, type HyperBotsCoreToolName } from './HyperBotsCoreTools';
 
 // HyperBots: bots in rooms, inside HyperTask. Main owns the runtime, storage and connectors;
 // the renderer shows rooms, approvals and bot settings over IPC (window.hypertask.hyperBots).
 // Connections are the app's own: the OpenAI-compatible endpoint from Settings → AI, classic
 // Outlook through HyperOutlookBridge, Jira settings, and the Newsletter connection.
 
-import type { HyperBotArtifact, HyperBotAttachment, HyperBotFileInfo, HyperBotFileTarget, HyperBotUpload, HyperBotVaultEntry, HyperBotVaultInput } from './HyperBotFiles';
+import type { HyperBotArtifact, HyperBotAttachment, HyperBotFileInfo, HyperBotFileTarget, HyperBotProjectFileTarget, HyperBotProjectFolder, HyperBotUpload, HyperBotVaultEntry, HyperBotVaultInput } from './HyperBotFiles';
 import type { HyperBotSecretAnswer, HyperBotSecretRequest } from './HyperBotSecrets';
 import type { HyperBotMemoryActivity, HyperBotNotesContent, HyperBotNotesView } from './HyperBotNotes';
 
 export const HYPER_BOT_FILE_TOOLS = ['bot_list_files', 'bot_read_file', 'bot_search_files', 'bot_create_file', 'bot_apply_patch'] as const;
-export const hyperBotIsFileTool = (name: string) => (HYPER_BOT_FILE_TOOLS as readonly string[]).includes(name);
+/** Styled Office/PDF files through the bundled Artifact Runtime. They only add new files to the bot or project folder. */
+export const HYPER_BOT_ARTIFACT_TOOLS = ['bot_artifact_schema', 'bot_artifact_create', 'bot_artifact_edit', 'bot_artifact_inspect'] as const;
+/** Reusable artifact templates (Artifact Runtime template-creator), stored per account under <account>/artifact-templates. */
+export const HYPER_BOT_ARTIFACT_TEMPLATE_TOOLS = ['bot_artifact_template_list', 'bot_artifact_template_create'] as const;
+/** Tools that run inside the bot's own folder or a project's files folder (local rooms only). */
+export const hyperBotIsFileTool = (name: string) =>
+  (HYPER_BOT_FILE_TOOLS as readonly string[]).includes(name) || (HYPER_BOT_ARTIFACT_TOOLS as readonly string[]).includes(name)
+  || (HYPER_BOT_ARTIFACT_TEMPLATE_TOOLS as readonly string[]).includes(name);
 export const HYPER_BOT_VAULT_TOOLS = ['vault_request_secret', 'vault_list', 'vault_http_request'] as const;
 export const hyperBotIsVaultTool = (name: string) => (HYPER_BOT_VAULT_TOOLS as readonly string[]).includes(name);
+/**
+ * Live control of workbooks open in desktop Excel (Windows). Offered only to a bot whose owner turned on
+ * HyperBotConfig.liveExcel; every write asks at every permission level unless the owner allows that tool explicitly.
+ */
+export const HYPER_BOT_EXCEL_LIVE_TOOLS = ['excel_live_list', 'excel_live_read', 'excel_live_write', 'excel_live_save'] as const;
+export const hyperBotIsExcelLiveTool = (name: string) => (HYPER_BOT_EXCEL_LIVE_TOOLS as readonly string[]).includes(name);
 
 export type HyperBotsAccess = 'read' | 'write';
 export type HyperBotsPolicy = 'ask' | 'allow';
@@ -22,25 +37,28 @@ export interface HyperBotsPermissions { level: HyperBotsPermissionLevel; legacyR
 /** Read tools: each can be pre-allowed in Bot settings. */
 export type HyperBotsReadToolName = 'outlook_list_events' | 'outlook_get_event' | 'outlook_list_messages' | 'outlook_read_message' | 'outlook_search_people';
 export const HYPER_BOTS_PROJECT_TOOLS = ['hypertask_list_task_views', 'hypertask_search_tasks', 'hypertask_find_people', 'hypertask_create_task', 'hypertask_update_task', 'hypertask_list_projects', 'hypertask_create_project_view', 'hypertask_move_task', 'hypertask_list_calendars', 'hypertask_search_events', 'hypertask_create_event', 'hypertask_update_event', 'hypertask_move_event', 'hypertask_create_project', 'hypertask_list_project_members', 'hypertask_share_project'] as const;
+/** Project document pages (HyperDocument): Markdown, Rich Text, HTML and interactive OpenUI pages. */
+export const HYPER_BOTS_PROJECT_DOCUMENT_TOOLS = ['hypertask_list_project_documents', 'hypertask_read_document', 'hypertask_create_document', 'hypertask_update_document'] as const;
 const HYPER_BOTS_JIRA_TOOLS = ['jira_search_issues', 'jira_get_issue', 'jira_get_create_fields', 'jira_create_issue', 'jira_get_edit_fields', 'jira_update_issue', 'jira_list_transitions', 'jira_transition_issue'] as const;
 type HyperBotsNewsletterToolName = 'newsletter_list_articles' | 'newsletter_get_article' | 'newsletter_create_article' | 'newsletter_update_article'
   | 'newsletter_list_gantts' | 'newsletter_get_gantt' | 'newsletter_create_gantt' | 'newsletter_update_gantt'
   | 'newsletter_create_gantt_task' | 'newsletter_update_gantt_task';
 const OUTLOOK_CALENDAR_REMOVAL = ['outlook_delete_event', 'outlook_cancel_event'] as const;
 export type HyperBotsProjectToolName = typeof HYPER_BOTS_PROJECT_TOOLS[number];
-export type HyperBotsToolName = HyperBotsReadToolName
-  | HyperBotsProjectToolName | typeof HYPER_BOT_FILE_TOOLS[number] | typeof HYPER_BOT_VAULT_TOOLS[number]
-  | typeof HYPER_BOTS_JIRA_TOOLS[number] | HyperBotsNewsletterToolName
+/** Every tool name: tools the owner enables per bot, plus core tools (HyperBotsCoreTools.ts) every bot has. */
+export type HyperBotsToolName = HyperBotsReadToolName | HyperBotsCoreToolName
+  | HyperBotsProjectToolName | typeof HYPER_BOTS_PROJECT_DOCUMENT_TOOLS[number] | typeof HYPER_BOT_FILE_TOOLS[number] | typeof HYPER_BOT_ARTIFACT_TOOLS[number] | typeof HYPER_BOT_ARTIFACT_TEMPLATE_TOOLS[number] | typeof HYPER_BOT_VAULT_TOOLS[number]
+  | typeof HYPER_BOTS_JIRA_TOOLS[number] | HyperBotsNewsletterToolName | typeof HYPER_BOT_EXCEL_LIVE_TOOLS[number]
   | 'outlook_create_event' | 'outlook_update_event' | 'outlook_forward_event' | 'outlook_respond_meeting'
   | 'outlook_delete_event' | 'outlook_cancel_event' | 'outlook_delete_message'
   | 'outlook_send_message' | 'outlook_reply_message' | 'outlook_forward_message';
 export const HYPER_BOTS_PERSONAL_TOOLS = [
   'outlook_list_events', 'outlook_get_event', 'outlook_create_event', ...OUTLOOK_CALENDAR_REMOVAL,
   'outlook_list_messages', 'outlook_read_message', 'outlook_search_people', 'outlook_send_message', 'outlook_delete_message',
-  ...HYPER_BOTS_PROJECT_TOOLS,
+  ...HYPER_BOTS_PROJECT_TOOLS, ...HYPER_BOTS_PROJECT_DOCUMENT_TOOLS,
 ] as const satisfies readonly HyperBotsToolName[];
-export type HyperBotsToolGroup = 'outlook-calendar' | 'outlook-mail' | 'jira' | 'hypertask-projects' | 'newsletter' | 'bot-files' | 'vault';
-export const HYPER_BOTS_TOOL_GROUPS: Record<HyperBotsToolGroup, string> = { 'outlook-calendar': 'Outlook calendar', 'outlook-mail': 'Outlook mail', jira: 'Jira', 'hypertask-projects': 'HyperTask projects', newsletter: 'Newsletter', 'bot-files': 'Bot files', vault: 'Vault' };
+export type HyperBotsToolGroup = 'outlook-calendar' | 'outlook-mail' | 'jira' | 'hypertask-projects' | 'newsletter' | 'bot-files' | 'vault' | 'live-excel' | HyperBotsCoreToolGroup;
+export const HYPER_BOTS_TOOL_GROUPS: Record<HyperBotsToolGroup, string> = { 'outlook-calendar': 'Outlook calendar', 'outlook-mail': 'Outlook mail', jira: 'Jira', 'hypertask-projects': 'HyperTask projects', newsletter: 'Newsletter', 'bot-files': 'Bot files', vault: 'Vault', 'live-excel': 'Open Excel workbooks', ...HYPER_BOTS_CORE_GROUPS };
 export const HYPER_BOTS_TOOL_CONNECTIONS = {
   outlook: { label: 'Outlook', groups: ['outlook-calendar', 'outlook-mail'] },
   jira: { label: 'Jira', groups: ['jira'] },
@@ -51,7 +69,8 @@ export type HyperBotsToolConnection = keyof typeof HYPER_BOTS_TOOL_CONNECTIONS;
 /** What an approved mail write does: send it now, or save it in Outlook Drafts for the owner to send. */
 export type HyperBotsDelivery = 'send' | 'draft';
 /** Order matches Bot settings. Delivery adds a choice to the approval card. Explicit allow requires a per-call decision by default. */
-export const HYPER_BOTS_TOOLS: Record<HyperBotsToolName, { access: HyperBotsAccess; label: string; group: HyperBotsToolGroup; delivery?: true; requiresExplicitAllow?: true }> = {
+/** `core`: a core tool (always available, listed in Bot settings only in Developer mode). `destructive`: hard to undo, always asks unless explicitly allowed. */
+export const HYPER_BOTS_TOOLS: Record<HyperBotsToolName, { access: HyperBotsAccess; label: string; group: HyperBotsToolGroup; delivery?: true; requiresExplicitAllow?: true; core?: true; destructive?: true }> = {
   outlook_list_events: { access: 'read', label: 'Read Outlook calendar', group: 'outlook-calendar' },
   outlook_get_event: { access: 'read', label: 'Read an event in full', group: 'outlook-calendar' },
   outlook_create_event: { access: 'write', label: 'Create events and meetings', group: 'outlook-calendar' },
@@ -86,6 +105,13 @@ export const HYPER_BOTS_TOOLS: Record<HyperBotsToolName, { access: HyperBotsAcce
   hypertask_update_task: { access: 'write', label: 'Edit and assign HyperTask tasks', group: 'hypertask-projects' },
   hypertask_move_task: { access: 'write', label: 'Move tasks to projects', group: 'hypertask-projects', requiresExplicitAllow: true },
   hypertask_create_project_view: { access: 'write', label: 'Add views to projects', group: 'hypertask-projects', requiresExplicitAllow: true },
+  hypertask_list_project_documents: { access: 'read', label: 'List project document pages', group: 'hypertask-projects' },
+  hypertask_read_document: { access: 'read', label: 'Read project document pages', group: 'hypertask-projects' },
+  // A new page cannot overwrite anything, so creating follows the bot's write policy (Full access runs it).
+  hypertask_create_document: { access: 'write', label: 'Create project document pages', group: 'hypertask-projects' },
+  // An edit can overwrite the owner's writing, so it asks at every permission level and is never covered by a
+  // turn approval; only the owner's explicit per-tool Allow for it runs it without asking.
+  hypertask_update_document: { access: 'write', label: 'Edit project document pages', group: 'hypertask-projects', requiresExplicitAllow: true },
   hypertask_list_calendars: { access: 'read', label: 'List HyperTask calendars', group: 'hypertask-projects' },
   hypertask_search_events: { access: 'read', label: 'Search HyperTask events', group: 'hypertask-projects' },
   hypertask_create_event: { access: 'write', label: 'Create HyperTask events', group: 'hypertask-projects', requiresExplicitAllow: true },
@@ -106,10 +132,30 @@ export const HYPER_BOTS_TOOLS: Record<HyperBotsToolName, { access: HyperBotsAcce
   bot_search_files: { access: 'read', label: 'Search bot files', group: 'bot-files' },
   bot_create_file: { access: 'write', label: 'Create bot files', group: 'bot-files' },
   bot_apply_patch: { access: 'write', label: 'Edit bot files', group: 'bot-files' },
+  bot_artifact_schema: { access: 'read', label: 'Read styled file specs', group: 'bot-files' },
+  bot_artifact_create: { access: 'write', label: 'Create styled Word, PDF, PowerPoint and Excel files', group: 'bot-files' },
+  bot_artifact_edit: { access: 'write', label: 'Convert, merge and edit Office and PDF files into new files', group: 'bot-files' },
+  bot_artifact_inspect: { access: 'read', label: 'Inspect Office and PDF files', group: 'bot-files' },
+  bot_artifact_template_list: { access: 'read', label: 'List saved file templates', group: 'bot-files' },
+  // A saved template keeps a full copy of the reference file for every bot of the account, so each save asks unless explicitly allowed.
+  bot_artifact_template_create: { access: 'write', label: 'Save Office and PDF files as reusable templates', group: 'bot-files', requiresExplicitAllow: true },
   vault_request_secret: { access: 'write', label: 'Request a credential', group: 'vault' },
   vault_list: { access: 'read', label: 'List shared vault entries', group: 'vault' },
   vault_http_request: { access: 'write', label: 'Use a vault credential', group: 'vault', requiresExplicitAllow: true },
+  excel_live_list: { access: 'read', label: 'List open Excel workbooks', group: 'live-excel' },
+  excel_live_read: { access: 'read', label: 'Read ranges in open Excel workbooks', group: 'live-excel' },
+  // Writes change the owner's open workbook (and saving overwrites the file), so each asks unless explicitly allowed.
+  excel_live_write: { access: 'write', label: 'Change cells in open Excel workbooks', group: 'live-excel', requiresExplicitAllow: true },
+  excel_live_save: { access: 'write', label: 'Save open Excel workbooks', group: 'live-excel', requiresExplicitAllow: true },
+  // Core tools come last so Bot settings lists them after the owner's connections.
+  ...HYPER_BOTS_CORE_TOOLS,
 };
+// A core tool name must never shadow a tool above (the spread would silently replace it): HyperBotsCoreTools.test.ts checks this.
+/** Whether the bot can use a tool: enabled in its settings, or a core tool (every bot has those). */
+export const hyperBotHasTool = (bot: Pick<HyperBotConfig, 'tools'>, name: string) => hyperBotIsCoreTool(name) || (bot.tools as readonly string[]).includes(name);
+/** Core tools are implicit; a stored list never keeps them, so removing a domain never leaves an unknown tool behind. */
+export const hyperBotWithoutCoreTools = <T extends Pick<HyperBotConfig, 'tools'>>(bot: T): T =>
+  bot.tools.some(hyperBotIsCoreTool) ? { ...bot, tools: bot.tools.filter(name => !hyperBotIsCoreTool(name)) } : bot;
 export function hyperBotsMailDelivery(tool: string, args: unknown, choice: HyperBotsDelivery): HyperBotsDelivery | null {
   if (!HYPER_BOTS_TOOLS[tool as HyperBotsToolName]?.delivery) return null;
   return (args as { draftOnly?: unknown } | null)?.draftOnly === true ? 'draft' : choice;
@@ -139,6 +185,8 @@ export interface HyperBotConfig {
   tools: HyperBotsToolName[];
   permissionLevel?: HyperBotsPermissionLevel;
   toolPolicies?: Partial<Record<HyperBotsToolName, HyperBotsPolicy>>;
+  /** "Allow this bot to control open Excel workbooks": off unless the owner turns it on (see hyperBotsWithLiveExcel). */
+  liveExcel?: boolean;
 }
 export interface HyperBotsRoom { id: string; name: string; botIds: string[]; kind?: 'direct' | 'group' }
 export interface HyperBotsSettings {
@@ -148,6 +196,13 @@ export interface HyperBotsSettings {
   projectSharingVersion?: 1;
   outlookRemovalVersion?: 1;
   fileToolsVersion?: 1;
+  /** Set once Artifact Runtime tools were added to every bot; the owner's later choices then stay. */
+  artifactToolsVersion?: 1;
+  /** Set once the artifact template tools were added to bots that already had styled file tools. */
+  artifactTemplateToolsVersion?: 1;
+  projectDocumentsVersion?: 1;
+  /** Set once live Excel control was reset to off for every bot; later only the owner turns it on. */
+  liveExcelVersion?: 1;
   bots: HyperBotConfig[];      // 1..8
   rooms: HyperBotsRoom[];      // 1..24 (8 direct rooms plus up to 16 groups)
   permissionLevel?: HyperBotsPermissionLevel;
@@ -162,20 +217,46 @@ export function hyperBotsPermissions(settings: HyperBotsSettings, bot?: HyperBot
   return { level: level ?? 'supervised', legacyReadOverrides: level === undefined && Object.values(settings.policy).includes('allow') };
 }
 
-export function hyperBotsToolPolicy(settings: HyperBotsSettings, bot: HyperBotConfig, tool: HyperBotsToolName): HyperBotsPolicy {
+/** What a bound file call writes: only new files, and/or into a project files folder. */
+export type HyperBotsFileWrite = { newFilesOnly?: boolean; project?: boolean };
+
+export function hyperBotsToolPolicy(settings: HyperBotsSettings, bot: HyperBotConfig, tool: HyperBotsToolName, write?: HyperBotsFileWrite): HyperBotsPolicy {
   if (hyperBotIsVaultTool(tool)) return tool === 'vault_http_request' ? 'ask' : 'allow';
-  if (hyperBotIsFileTool(tool) && tool !== 'bot_apply_patch') return 'allow';
   const override = bot.toolPolicies?.[tool];
+  if (hyperBotIsFileTool(tool)) {
+    // A file tool that requires an explicit allow asks at every permission level and for every folder.
+    if (HYPER_BOTS_TOOLS[tool].requiresExplicitAllow) return override === 'allow' ? 'allow' : 'ask';
+    // A project files folder is shared with the project: a write there runs without asking only when the owner chose so
+    // for this tool, or chose the Full permission level. The bot-folder defaults below never cover it.
+    if (write?.project && HYPER_BOTS_TOOLS[tool].access === 'write') {
+      return override === 'allow' || (!override && (bot.permissionLevel ?? settings.permissionLevel) === 'full') ? 'allow' : 'ask';
+    }
+    // The owner's choice for a tool comes first; reads and new files in the bot folder are allowed by default.
+    if (tool !== 'bot_apply_patch') return override ?? 'allow';
+    // "Ask before changing existing files" covers existing files only.
+    if (write?.newFilesOnly) return 'allow';
+  }
   if (override) return override;
   if (HYPER_BOTS_TOOLS[tool].requiresExplicitAllow) return 'ask';
   const level = bot.permissionLevel ?? settings.permissionLevel;
-  if (level === 'full' || (level === 'elevated' && elevatedTools.has(tool))) return 'allow';
+  // Core reads (app data such as the page tree) follow Elevated like Outlook reads; core writes run only at Full.
+  const elevatedRead = elevatedTools.has(tool) || (hyperBotIsCoreTool(tool) && HYPER_BOTS_TOOLS[tool].access === 'read');
+  if (level === 'full' || (level === 'elevated' && elevatedRead)) return 'allow';
   if (level === undefined && settings.policy[tool as HyperBotsReadToolName] === 'allow') return 'allow';
   return 'ask';
 }
 
+/**
+ * A new permission level clears the owner's per-tool Allow choices (an old Allow never carries into another level) but
+ * keeps every explicit per-tool Ask: a level change never loosens a tool the owner chose to be asked about.
+ */
 export function hyperBotSetPermissionLevel(bot: HyperBotConfig, level: HyperBotsPermissionLevel): HyperBotConfig {
-  return { ...bot, permissionLevel: level, toolPolicies: undefined };
+  return { ...bot, permissionLevel: level, toolPolicies: hyperBotsAskPolicies(bot.toolPolicies) };
+}
+/** The explicit per-tool Ask choices of a bot, or undefined when it has none. */
+export function hyperBotsAskPolicies(policies: HyperBotConfig['toolPolicies']): HyperBotConfig['toolPolicies'] {
+  const asks = Object.entries(policies ?? {}).filter(([, policy]) => policy === 'ask');
+  return asks.length ? Object.fromEntries(asks) as HyperBotConfig['toolPolicies'] : undefined;
 }
 
 export function hyperBotFindGroup(rooms: readonly HyperBotsRoom[], botIds: readonly string[]) {
@@ -205,6 +286,8 @@ export const HYPER_BOTS_DEFAULT_SETTINGS: HyperBotsSettings = {
   projectDistributionVersion: 1,
   projectSharingVersion: 1,
   outlookRemovalVersion: 1,
+  projectDocumentsVersion: 1,
+  liveExcelVersion: 1,
   permissionLevel: 'supervised',
   bots: [
     // The personal assistant defaults include Outlook and HyperTask project tools.
@@ -226,6 +309,91 @@ export function hyperBotsWithProjectTools(settings: HyperBotsSettings): HyperBot
   return { ...settings, projectToolsVersion: 1, projectDistributionVersion: 1, projectSharingVersion: 1, bots: settings.bots.map(bot => bot.id === 'scout' && settings.projectToolsVersion !== 1
     ? { ...bot, tools: [...new Set([...bot.tools, ...original])] }
     : bot) };
+}
+
+/**
+ * Adds tools to an existing bot during an upgrade without widening it: a tool is added only when the bot already has
+ * one of the tools it follows from, and it asks wherever any of those would ask (an owner's "Ask" carries over), so an
+ * upgrade never grants a write or an auto-approval the bot did not already have. `origin` is the bot as it was before
+ * this upgrade (default: `bot`): only its tools and choices count, never a tool another step of the same upgrade added.
+ */
+function hyperBotsGrant(settings: HyperBotsSettings, bot: HyperBotConfig, grants: ReadonlyArray<{ tool: HyperBotsToolName; from: readonly HyperBotsToolName[] }>, origin: HyperBotConfig = bot): HyperBotConfig {
+  let next = bot;
+  for (const { tool, from } of grants) {
+    const sources = from.filter(source => origin.tools.includes(source));
+    if (!sources.length || next.tools.includes(tool)) continue;
+    next = { ...next, tools: [...next.tools, tool] };
+    // Granted file tools only add new files (in the bot folder or a project folder); other tools ignore the context.
+    const contexts: HyperBotsFileWrite[] = [{ newFilesOnly: true }, { newFilesOnly: true, project: true }];
+    const widened = contexts.some(write => hyperBotsToolPolicy(settings, next, tool, write) === 'allow' &&
+      sources.some(source => hyperBotsToolPolicy(settings, origin, source, write) !== 'allow'));
+    if (widened) next = { ...next, toolPolicies: { ...next.toolPolicies, [tool]: 'ask' } };
+  }
+  return next;
+}
+
+/** Artifact Runtime tools follow the bot's file tools: creating or editing files → styled files; reading → inspection. */
+export function hyperBotsWithArtifactTools(settings: HyperBotsSettings, bot: HyperBotConfig): HyperBotConfig {
+  const writes = ['bot_create_file', 'bot_apply_patch'] as const;
+  return hyperBotsGrant(settings, bot, [
+    { tool: 'bot_artifact_schema', from: writes },
+    { tool: 'bot_artifact_create', from: writes },
+    { tool: 'bot_artifact_edit', from: writes },
+    { tool: 'bot_artifact_inspect', from: ['bot_read_file'] },
+  ]);
+}
+
+/**
+ * Template tools follow the styled file tools: saving a template from creating styled files; listing from either.
+ * `origin` is the bot before this upgrade: a bot that gains styled file tools in the same upgrade gets no template tools.
+ */
+export function hyperBotsWithArtifactTemplateTools(settings: HyperBotsSettings, bot: HyperBotConfig, origin: HyperBotConfig = bot): HyperBotConfig {
+  return hyperBotsGrant(settings, bot, [
+    { tool: 'bot_artifact_template_list', from: ['bot_artifact_create', 'bot_artifact_inspect'] },
+    { tool: 'bot_artifact_template_create', from: ['bot_artifact_create'] },
+  ], origin);
+}
+
+/**
+ * Bots that already work with HyperTask projects gain the project document page tools once: reading pages with project
+ * access, creating pages only with a project create tool, and editing pages only when the bot edits tasks.
+ */
+export function hyperBotsWithProjectDocuments(settings: HyperBotsSettings): HyperBotsSettings {
+  if (settings.projectDocumentsVersion === 1) return settings;
+  return { ...settings, projectDocumentsVersion: 1, bots: settings.bots.map(bot => !bot.tools.includes('hypertask_list_projects') ? bot : hyperBotsGrant(settings, bot, [
+    { tool: 'hypertask_list_project_documents', from: ['hypertask_list_projects'] },
+    { tool: 'hypertask_read_document', from: ['hypertask_list_projects'] },
+    { tool: 'hypertask_create_document', from: ['hypertask_create_task', 'hypertask_create_project', 'hypertask_create_project_view'] },
+    { tool: 'hypertask_update_document', from: ['hypertask_update_task'] },
+  ])) };
+}
+
+/**
+ * Live Excel control is opt-in per bot. A settings file from before the switch (no liveExcelVersion) starts with it off
+ * for every bot. Afterwards, a bot without the switch never has a live Excel tool, and none of those tools keeps an
+ * owner's per-tool choice, so turning the switch off removes them and turning it on again asks before every write.
+ */
+export function hyperBotsWithLiveExcel(settings: HyperBotsSettings): HyperBotsSettings {
+  const reset = settings.liveExcelVersion !== 1;
+  const bots = settings.bots.map(bot => {
+    if (!reset && bot.liveExcel === true) return bot;
+    const tools = bot.tools.filter(tool => !hyperBotIsExcelLiveTool(tool));
+    const policies = Object.entries(bot.toolPolicies ?? {}).filter(([tool]) => !hyperBotIsExcelLiveTool(tool));
+    if (bot.liveExcel === undefined && tools.length === bot.tools.length && policies.length === Object.keys(bot.toolPolicies ?? {}).length) return bot;
+    const { liveExcel: _off, toolPolicies: _policies, ...rest } = bot;
+    return { ...rest, tools, ...(bot.toolPolicies && { toolPolicies: Object.fromEntries(policies) as HyperBotConfig['toolPolicies'] }) };
+  });
+  return { ...settings, liveExcelVersion: 1, bots };
+}
+
+/** The Bot settings switch: on adds every live Excel tool (each write still asks); off removes them all. */
+export function hyperBotSetLiveExcel(bot: HyperBotConfig, on: boolean): HyperBotConfig {
+  const { liveExcel: _was, ...rest } = bot;
+  const tools = bot.tools.filter(tool => !hyperBotIsExcelLiveTool(tool));
+  const toolPolicies = bot.toolPolicies && Object.fromEntries(Object.entries(bot.toolPolicies).filter(([tool]) => !hyperBotIsExcelLiveTool(tool))) as HyperBotConfig['toolPolicies'];
+  return { ...rest, ...(toolPolicies && { toolPolicies }), ...(on
+    ? { liveExcel: true, tools: [...tools, ...HYPER_BOT_EXCEL_LIVE_TOOLS] }
+    : { tools }) };
 }
 
 /** Upgrade Scout when the matching Outlook integration was already enabled. */
@@ -259,8 +427,9 @@ export type HyperBotsAuthor = { kind: 'user' } | { kind: 'bot'; botId: string };
 export interface HyperBotsMessage {
   id: string; roomId: string; clientMessageId: string; author: HyperBotsAuthor; text: string;
   model: string | null; runId: string | null; hop: number; createdAt: string;
-  a2ui?: import('./HyperBotA2ui').HyperBotA2uiMessage[];
-  interaction?: import('./HyperBotA2ui').HyperBotA2uiInteraction;
+  openui?: string;
+  /** A click on an interactive reply; files written before OpenUI hold A2UI-era clicks. */
+  interaction?: import('./HyperOpenUiSpec').HyperBotOpenUiInteraction | import('./HyperOpenUiSpec').HyperBotLegacyA2uiInteraction;
   attachments?: HyperBotAttachment[];
   artifacts?: HyperBotArtifact[];
   secretRequest?: HyperBotSecretRequest;
@@ -295,6 +464,8 @@ export interface HyperBotsConnections {
   outlook: HyperBotsConnectionState;
   jira: HyperBotsConnectionState & { projectKey?: string };
   newsletter?: HyperBotsConnectionState;
+  /** Desktop Excel on Windows for live workbook control; absent where the build does not offer it. */
+  excel?: HyperBotsConnectionState;
 }
 
 export interface HyperNewsletterConnectionState { baseUrl: string; gantt: boolean }
@@ -332,7 +503,7 @@ export interface HyperBotsApi {
   open(args: { roomId?: string; limit?: number }): Promise<import('./api').IpcResult<HyperBotsSnapshot>>;
   snapshot(args: { roomId: string; limit?: number; fromMessageId?: string }): Promise<import('./api').IpcResult<HyperBotsSnapshot>>;
   post(input: HyperBotsPostInput): Promise<import('./api').IpcResult<HyperBotsPosted>>;
-  act(input: import('./HyperBotA2ui').HyperBotA2uiInteraction & { roomId: string; clientMessageId: string }): Promise<import('./api').IpcResult<HyperBotsPosted>>;
+  act(input: import('./HyperOpenUiSpec').HyperBotOpenUiInteraction & { roomId: string; clientMessageId: string }): Promise<import('./api').IpcResult<HyperBotsPosted>>;
   /** Decides once for the whole turn. Delivery applies to mail writes in the turn. */
   decide(args: { approvalId: string; approved: boolean; delivery?: HyperBotsDelivery }): Promise<import('./api').IpcResult<HyperBotsApproval>>;
   saveSettings(settings: HyperBotsSettings): Promise<import('./api').IpcResult<HyperBotsSettings>>;
@@ -348,11 +519,20 @@ export interface HyperBotsApi {
   setVaultBotAccess(input: { id: string; botsMayUse: boolean }): Promise<import('./api').IpcResult<HyperBotVaultEntry[]>>;
   answerSecretRequest(input: HyperBotSecretAnswer): Promise<import('./api').IpcResult<void>>;
   openSecretSite(input: { requestId: string }): Promise<import('./api').IpcResult<void>>;
-  listFiles(input: { botId: string }): Promise<import('./api').IpcResult<HyperBotFileInfo[]>>;
-  openFolder(input: { botId: string }): Promise<import('./api').IpcResult<void>>;
+  /** With projectId: that project's files folder (shared by all bots), never the bot folder. */
+  listFiles(input: { botId: string; projectId?: string }): Promise<import('./api').IpcResult<HyperBotFileInfo[]>>;
+  openFolder(input: { botId: string; projectId?: string }): Promise<import('./api').IpcResult<void>>;
+  /** Projects that have a files folder, newest change first. Names come from the renderer's project list. */
+  listProjectFolders(): Promise<import('./api').IpcResult<HyperBotProjectFolder[]>>;
   deleteFile(input: HyperBotFileTarget): Promise<import('./api').IpcResult<HyperBotFileInfo[]>>;
   saveFile(input: HyperBotFileTarget): Promise<import('./api').IpcResult<boolean>>;
   openFile(input: HyperBotFileTarget): Promise<import('./api').IpcResult<string | null>>;
+  /** A project's files folder without any bot (the project page), only while the owner can access the project. */
+  listProjectFiles(input: { projectId: string }): Promise<import('./api').IpcResult<HyperBotFileInfo[]>>;
+  openProjectFolder(input: { projectId: string }): Promise<import('./api').IpcResult<void>>;
+  openProjectFile(input: HyperBotProjectFileTarget): Promise<import('./api').IpcResult<string | null>>;
+  saveProjectFile(input: HyperBotProjectFileTarget): Promise<import('./api').IpcResult<boolean>>;
+  deleteProjectFile(input: HyperBotProjectFileTarget): Promise<import('./api').IpcResult<HyperBotFileInfo[]>>;
   notes(input: { botId: string }): Promise<import('./api').IpcResult<HyperBotNotesView>>;
   saveNotes(input: { botId: string; revision: string; content: HyperBotNotesContent }): Promise<import('./api').IpcResult<HyperBotNotesView>>;
   undoNotes(input: { botId: string; revision: string }): Promise<import('./api').IpcResult<HyperBotNotesView>>;
@@ -384,9 +564,15 @@ export const HyperBotsChannel = {
   OpenSecretSite: 'hyper-bots:open-secret-site',
   ListFiles: 'hyper-bots:list-files',
   OpenFolder: 'hyper-bots:open-folder',
+  ListProjectFolders: 'hyper-bots:list-project-folders',
   DeleteFile: 'hyper-bots:delete-file',
   SaveFile: 'hyper-bots:save-file',
   OpenFile: 'hyper-bots:open-file',
+  ListProjectFiles: 'hyper-bots:list-project-files',
+  OpenProjectFolder: 'hyper-bots:open-project-folder',
+  OpenProjectFile: 'hyper-bots:open-project-file',
+  SaveProjectFile: 'hyper-bots:save-project-file',
+  DeleteProjectFile: 'hyper-bots:delete-project-file',
   Notes: 'hyper-bots:notes',
   SaveNotes: 'hyper-bots:save-notes',
   UndoNotes: 'hyper-bots:undo-notes',

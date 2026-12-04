@@ -810,5 +810,118 @@
   "views": {
     "deleteContentTitle": "Esteu segur que voleu suprimir {pageType}?",
     "deleteContentCaption": "si suprimiu aquest {pageType}, podeu restaurar-lo des de la paperera."
+  },
+  "hyperDesktop": {
+    "developerSectionTitle": "Desenvolupador",
+    "developerMode": {
+      "title": "Mode de desenvolupador",
+      "description": "Mostra detalls per a desenvolupadors, com ara les eines principals de Hyper-Bot a la configuració del bot. Els bots poden utilitzar les eines principals tant si aquesta opció està activada com si no; només fa que es mostrin juntament amb la seva configuració d'aprovació."
+    }
+  },
+  "hyperFolderBrowser": {
+    "sort": {
+      "name": "Nom",
+      "modified": "Data de modificació",
+      "type": "Tipus",
+      "size": "Mida"
+    },
+    "view": {
+      "grid": "Icones grans",
+      "tiles": "Mosaics",
+      "list": "Llista",
+      "details": "Detalls"
+    },
+    "viewToggle": "Visualització {view}",
+    "viewMenu": "Visualització: {view}",
+    "viewButton": "Visualització",
+    "layout": "Disposició",
+    "sortButton": "Ordena",
+    "sortBy": "Ordena per",
+    "sortMenu": "Ordena per {key}, {direction}",
+    "ascending": "Ascendent",
+    "descending": "Descendent",
+    "ascendingState": "ascendent",
+    "descendingState": "descendent",
+    "items": {
+      "one": "{} element",
+      "other": "{} elements"
+    },
+    "results": {
+      "one": "{} resultat",
+      "other": "{} resultats"
+    },
+    "folderAria": "Carpeta {name}, {items}",
+    "fileFolder": "Carpeta de fitxers",
+    "fileFolderItems": "Carpeta de fitxers · {items}",
+    "actions": "Accions",
+    "upOneLevel": "Puja un nivell",
+    "upOneLevelHint": "Puja un nivell (Retrocés)",
+    "folderPath": "Camí de la carpeta",
+    "openFolder": "Obre la carpeta",
+    "openFolderNamed": "Obre la carpeta {name}",
+    "open": "Obre",
+    "close": "Tanca",
+    "openFile": "Obre {name}",
+    "closePreviewOf": "Tanca la previsualització de {name}",
+    "previewOf": "Previsualització de {name}",
+    "download": "Baixa",
+    "downloadFile": "Baixa {name}",
+    "deleteFile": "Suprimeix {name}",
+    "confirmDelete": "Confirma la supressió de {name}",
+    "keep": "Conserva",
+    "delete": "Suprimeix",
+    "emptyFile": "(Fitxer buit)",
+    "emptyTitle": "Aquesta carpeta és buida",
+    "emptyDescription": "Els fitxers creats o pujats aquí apareixeran en aquesta carpeta.",
+    "loading": "S'estan carregant els fitxers…",
+    "noMatch": "Cap fitxer coincideix amb «{query}»",
+    "clearFilter": "Esborra el filtre",
+    "filterFiles": "Filtra els fitxers",
+    "search": "Cerca a {folder}",
+    "upload": "Puja",
+    "uploading": "S'està pujant…",
+    "refresh": "Actualitza",
+    "saved": "S'ha desat {name}.",
+    "viewModeGroup": "Mode de visualització de la carpeta",
+    "errors": {
+      "openFolder": "No s'ha pogut obrir la carpeta.",
+      "refresh": "No s'ha pogut actualitzar la carpeta.",
+      "openFile": "No s'ha pogut obrir {name}.",
+      "saveFile": "No s'ha pogut desar {name}.",
+      "deleteFile": "No s'ha pogut suprimir {name}."
+    }
+  },
+  "hyperProjectFiles": {
+    "title": "Fitxers del projecte",
+    "fileCount": {
+      "one": "{} fitxer",
+      "other": "{} fitxers"
+    },
+    "folderTitle": "Fitxers de {project}",
+    "folderPath": "{project} / Fitxers",
+    "folderPathFallback": "Projecte / Fitxers",
+    "openFolder": "Obre la carpeta del projecte",
+    "emptyTitle": "No hi ha fitxers del projecte",
+    "emptyDescription": "Els fitxers que Hyper-Bot crea per a aquest projecte es desen aquí.",
+    "loadFailed": "No s'han pogut carregar els fitxers del projecte.",
+    "unavailable": "Els fitxers del projecte no estan disponibles."
+  },
+  "hyperBotTools": {
+    "coreTitle": "Eines bàsiques",
+    "coreRegion": "Eines bàsiques de @{botId}",
+    "coreIntro": "Cada bot té eines bàsiques per treballar a l'aplicació HyperTask. Les lectures demanen aprovació a Supervised, les escriptures la demanen tret que el bot tingui accés Full, i les eines destructives la demanen cada vegada tret que desactivis Ask per a aquesta eina."
+  },
+  "hyperBotLiveExcel": {
+    "title": "Permet que aquest bot controli els llibres d'Excel oberts",
+    "description": "El bot pot llistar, llegir i modificar els llibres oberts a Microsoft Excel d'escriptori a Windows. Els canvis i els desaments et demanen aprovació primer i mostren el llibre, el full i l'interval, tret que desactivis Ask per a aquesta eina. Activa-ho només per als bots als quals confiïs els teus fitxers oberts.",
+    "unavailable": "No disponible en aquest PC: {problem}",
+    "ready": "Microsoft Excel d'escriptori està disponible.",
+    "group": "Llibres d'Excel oberts",
+    "tools": {
+      "list": "Llista els llibres d'Excel oberts",
+      "read": "Llegeix intervals dels llibres d'Excel oberts",
+      "write": "Canvia cel·les dels llibres d'Excel oberts",
+      "save": "Desa els llibres d'Excel oberts"
+    }
   }
 }

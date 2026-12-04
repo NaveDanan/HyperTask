@@ -141,6 +141,45 @@ test('JSON file: data survives reopen, writes are atomic (no tmp left)', () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('JSON file: A2UI-era replies and clicks keep their payload across a rewrite and show readable text', () => {
+  const dir = tempDir();
+  const file = join(dir, 'hyper-bots.json');
+  const replyId = '00000000-0000-4000-8000-0000000000a1';
+  const a2ui = [
+    { version: '1.0', createSurface: { surfaceId: 'planner', catalogId: 'https://a2ui.hypertask.local/catalogs/hyper-bot/v1.json' } },
+    { version: '1.0', updateComponents: { surfaceId: 'planner', components: [
+      { id: 'root', component: 'Card', child: 'col' },
+      { id: 'col', component: 'Column', children: ['title', 'submit'] },
+      { id: 'title', component: 'Text', text: 'Plan the release', variant: 'h3' },
+      { id: 'label', component: 'Text', text: 'Build my plan' },
+      { id: 'focus', component: 'TextField', label: 'Focus', value: { path: '/focus' } },
+      { id: 'submit', component: 'Button', child: 'label', action: { event: { name: 'build_plan', context: { focus: { path: '/focus' } } } } },
+    ] } },
+  ];
+  const click = { messageId: replyId, action: { surfaceId: 'planner', sourceComponentId: 'submit', name: 'build_plan', context: { focus: 'QA' } } };
+  const at = '2026-01-01T00:00:00.000Z';
+  const legacy = {
+    version: 1, seq: 2, runs: [], approvals: [], settings: null,
+    messages: [
+      { id: replyId, roomId: 'r1', clientMessageId: 'run:1', author: { kind: 'bot', botId: 'b1' }, text: 'Interactive reply', model: 'gpt-x', runId: 'run-1', hop: 1, createdAt: at, seq: 1, a2ui },
+      { id: '00000000-0000-4000-8000-0000000000a2', roomId: 'r1', clientMessageId: 'a2ui:c1', author: { kind: 'user' }, text: 'Build my plan', model: null, runId: null, hop: 0, createdAt: at, seq: 2, interaction: click },
+    ],
+  };
+  try {
+    writeFileSync(file, JSON.stringify(legacy));
+    const s = new HyperBotsStore(file);
+    const reply = s.getMessage(replyId)!;
+    expect(reply.text).toContain('Plan the release');
+    expect(reply.text).toContain('Build my plan');
+    expect(s.listMessages('r1')[1]!.interaction).toEqual(click);
+    s.addMessage(msg('r1', 'k-new', 'next')); // rewrites the file
+    const saved = JSON.parse(readFileSync(file, 'utf8')) as { messages: Array<Record<string, unknown>> };
+    expect(saved.messages[0]!.a2ui).toEqual(a2ui);
+    expect(saved.messages[1]!.interaction).toEqual(click);
+    expect(new HyperBotsStore(file).getMessage(replyId)?.text).toBe(reply.text);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('JSON file: a corrupt file is set aside and the store starts empty', () => {
   const dir = tempDir();
   const file = join(dir, 'hyper-bots.json');

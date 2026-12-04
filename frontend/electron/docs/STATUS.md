@@ -20,7 +20,6 @@ The planned OpenBot integration is tracked in [epic #2](https://github.com/NaveD
 **Local tools**
 - Task Hub ([HyperTaskHub](hyper-task-hub/README.md)): Jira, HyperTask boards/Gantt, Newsletter Gantt, Outlook calendar and opt-in mail in one ranked list; Focus (do-this-first, ranked Next, today's plan around meetings), Board with Triage, Meetings, Matrix and Timeline, explainable scores with adjustable weights, meeting briefs; opt-in, confirmed status changes in Jira and Newsletter (Outlook stays read-only); encrypted local store. HyperHome shows the next action above Hyper-Kanban.
 - Jira dashboard (Server / Data Center): connection settings, sync with offline cache, stats, filters and search, create/edit with conflict handling, status transitions, database mirror. Settings, cache and DPAPI credential files are shared with the Flutter build.
-- Local template store: the 50 bundled templates, offline, imported as documents and databases with their media.
 
 **Interface**
 - Redesigned on Tailwind v4, shadcn/ui (base-nova, Base UI primitives) and ReUI: inset content panel, zinc tokens with colour-scheme accents, Geist fonts, lucide icons. The rules and per-screen specs are in [design/HYPERTASK_UI.md](design/HYPERTASK_UI.md).
@@ -36,13 +35,13 @@ The planned OpenBot integration is tracked in [epic #2](https://github.com/NaveD
 
 **Home shell**
 - Layout with sidebar resize/collapse, notification panel, help bubble, home shortcuts (Ctrl+\\, Ctrl+Shift+L, Ctrl+W, Ctrl+PageUp/Down, F2, zoom, Ctrl+O, Ctrl+N, Ctrl+,, Ctrl+P).
-- Sidebar: workspace switcher and actions, Search, New page, Jira and Templates entries, Favorites, spaces and the Personal section, the page tree with `+` and `···` menus, rename, move to, drag and drop, Trash, import of Markdown/text and CSV.
+- Sidebar: workspace switcher and actions, Search, New page, Jira entry, Favorites, spaces and the Personal section, the page tree with `+` and `···` menus, rename, move to, drag and drop, Trash, import of Markdown/text and CSV.
 - Tabs (pin, close, close others), page header with breadcrumbs, favorite, share/publish/export menu, more menu, lock, the Trash page, the side view, and the command palette with live search.
 - Settings dialog: Account, Appearance (ported from t3code: its color tokens and themes T3 Code, T3 Chat, Grove, Ocean, Ember and Iris with separate light and dark picks, the theme editor, theme import from JSON, VS Code files and Open VSX, interface and typography settings; plus text, document and date settings), Workspace (name, icon, Delete or Leave), Members, Manage data, Notifications, Storage & server, Certificates, Shortcuts, AI settings (endpoint file and DPAPI key compatible with the Flutter build), Sites, Feature flags.
 
 ## Placeholders and simplified parts
 
-- Document editor and row pages: placeholder bodies. Database view bodies (Grid/Board/Calendar/Gantt) are small dispatcher placeholders on the live foundation. Pages imported from templates or mirrored from Jira are created correctly but open with these placeholders.
+- Document editor and row pages: placeholder bodies. Database view bodies (Grid/Board/Calendar/Gantt) are small dispatcher placeholders on the live foundation. Pages mirrored from Jira are created correctly but open with these placeholders.
 - Document export to HTML/Markdown/clipboard needs the editor's converters ("Unimplemented" for now); CSV export works.
 - Icon and emoji pickers have no upload tab, skin tones or recent icons. The colour picker uses the native colour input.
 - Notification items show plain text instead of the mini editor.

@@ -14,6 +14,7 @@ import type { SharedPreferences } from './prefs';
 export const HYPER_DESKTOP_PREF_AUTO_START = 'hyperDesktop.autoStart';
 export const HYPER_DESKTOP_PREF_CLOSE_TO_TRAY = 'hyperDesktop.closeToTray';
 export const HYPER_DESKTOP_PREF_UPDATE_RELEASE_URI = 'hyperDesktop.updateReleaseUri';
+export const HYPER_DESKTOP_PREF_DEVELOPER_MODE = 'hyperDesktop.developerMode';
 
 export interface HyperDesktopHotkeyStatus {
   hotkey: string;
@@ -61,6 +62,7 @@ export class HyperDesktopSettings {
   private autoStart = true;
   private closeToTray = true;
   private updateReleaseUriValue = HYPER_UPDATES_DEFAULT_URI;
+  private developerMode = false;
   private autoStartApplied = false;
   private loaded = false;
   private readonly listeners = new Set<(snapshot: HyperDesktopSettingsSnapshot) => void>();
@@ -125,13 +127,15 @@ export class HyperDesktopSettings {
 
   async init(): Promise<HyperDesktopSettingsSnapshot> {
     if (!this.loaded) {
-      const [rawAutoStart, rawCloseToTray, rawUpdateReleaseUri] = await Promise.all([
+      const [rawAutoStart, rawCloseToTray, rawUpdateReleaseUri, rawDeveloperMode] = await Promise.all([
         this.deps.prefs.get(HYPER_DESKTOP_PREF_AUTO_START),
         this.deps.prefs.get(HYPER_DESKTOP_PREF_CLOSE_TO_TRAY),
         this.deps.prefs.get(HYPER_DESKTOP_PREF_UPDATE_RELEASE_URI),
+        this.deps.prefs.get(HYPER_DESKTOP_PREF_DEVELOPER_MODE),
       ]);
       this.autoStart = parseBoolPref(rawAutoStart, true);
       this.closeToTray = parseBoolPref(rawCloseToTray, true);
+      this.developerMode = parseBoolPref(rawDeveloperMode, false);
       if (typeof rawUpdateReleaseUri === 'string') {
         try {
           this.updateReleaseUriValue = validateHyperUpdateReleaseUri(rawUpdateReleaseUri);
@@ -158,6 +162,7 @@ export class HyperDesktopSettings {
       hotkeyRegistered: hotkey.registered,
       ...(hotkey.error ? { hotkeyError: hotkey.error } : {}),
       updateReleaseUri: this.updateReleaseUriValue,
+      developerMode: this.developerMode,
     };
   }
 
@@ -180,6 +185,11 @@ export class HyperDesktopSettings {
       if (normalized !== this.updateReleaseUriValue) changed = true;
       this.updateReleaseUriValue = normalized;
       await this.deps.prefs.set(HYPER_DESKTOP_PREF_UPDATE_RELEASE_URI, this.updateReleaseUriValue);
+    }
+    if (typeof patch.developerMode === 'boolean') {
+      if (patch.developerMode !== this.developerMode) changed = true;
+      this.developerMode = patch.developerMode;
+      await this.deps.prefs.set(HYPER_DESKTOP_PREF_DEVELOPER_MODE, this.developerMode);
     }
     if (changed) this.emit();
     return this.getSnapshot();

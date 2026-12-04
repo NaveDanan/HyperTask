@@ -13,6 +13,7 @@ const settingsPatchSchema = z.strictObject({
   autoStart: z.boolean().optional(),
   closeToTray: z.boolean().optional(),
   updateReleaseUri: z.string().max(2048).optional(),
+  developerMode: z.boolean().optional(),
 });
 
 const overlayResizeSchema = z.strictObject({

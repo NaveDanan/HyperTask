@@ -3206,5 +3206,118 @@
   "tryAgain": "पुन्हा प्रयत्न करा",
   "rewrite": "पुन्हा लिहा",
   "insertBelow": "खाली टाका"
-}
+},
+  "hyperDesktop": {
+    "developerSectionTitle": "डेव्हलपर",
+    "developerMode": {
+      "title": "डेव्हलपर मोड",
+      "description": "डेव्हलपर तपशील दाखवा, जसे की बॉट सेटिंग्जमधील Hyper-Bot ची मुख्य साधने. हे चालू असो वा नसो, बॉट मुख्य साधने वापरू शकतात; हे फक्त ती साधने आणि त्यांच्या मंजुरी सेटिंग्ज दाखवते."
+    }
+  },
+  "hyperFolderBrowser": {
+    "sort": {
+      "name": "नाव",
+      "modified": "सुधारणा दिनांक",
+      "type": "प्रकार",
+      "size": "आकार"
+    },
+    "view": {
+      "grid": "मोठे आयकॉन",
+      "tiles": "टाइल्स",
+      "list": "यादी",
+      "details": "तपशील"
+    },
+    "viewToggle": "{view} दृश्य",
+    "viewMenu": "दृश्य: {view}",
+    "viewButton": "दृश्य",
+    "layout": "लेआउट",
+    "sortButton": "क्रमवारी",
+    "sortBy": "यानुसार क्रमवारी",
+    "sortMenu": "{key} नुसार क्रमवारी, {direction}",
+    "ascending": "चढत्या क्रमाने",
+    "descending": "उतरत्या क्रमाने",
+    "ascendingState": "चढत्या क्रमाने",
+    "descendingState": "उतरत्या क्रमाने",
+    "items": {
+      "one": "{} आयटम",
+      "other": "{} आयटम"
+    },
+    "results": {
+      "one": "{} निकाल",
+      "other": "{} निकाल"
+    },
+    "folderAria": "फोल्डर {name}, {items}",
+    "fileFolder": "फाइल फोल्डर",
+    "fileFolderItems": "फाइल फोल्डर · {items}",
+    "actions": "कृती",
+    "upOneLevel": "एक स्तर वर",
+    "upOneLevelHint": "एक स्तर वर (Backspace)",
+    "folderPath": "फोल्डर पथ",
+    "openFolder": "फोल्डर उघडा",
+    "openFolderNamed": "फोल्डर {name} उघडा",
+    "open": "उघडा",
+    "close": "बंद करा",
+    "openFile": "{name} उघडा",
+    "closePreviewOf": "{name} चे पूर्वावलोकन बंद करा",
+    "previewOf": "{name} चे पूर्वावलोकन",
+    "download": "डाउनलोड करा",
+    "downloadFile": "{name} डाउनलोड करा",
+    "deleteFile": "{name} हटवा",
+    "confirmDelete": "{name} हटवण्याची पुष्टी करा",
+    "keep": "ठेवा",
+    "delete": "हटवा",
+    "emptyFile": "(रिकामी फाइल)",
+    "emptyTitle": "हे फोल्डर रिकामे आहे",
+    "emptyDescription": "येथे तयार केलेल्या किंवा अपलोड केलेल्या फाइल्स या फोल्डरमध्ये दिसतील.",
+    "loading": "फाइल्स लोड होत आहेत…",
+    "noMatch": "“{query}” शी जुळणारी कोणतीही फाइल नाही",
+    "clearFilter": "फिल्टर साफ करा",
+    "filterFiles": "फाइल्स फिल्टर करा",
+    "search": "{folder} मध्ये शोधा",
+    "upload": "अपलोड करा",
+    "uploading": "अपलोड होत आहे…",
+    "refresh": "रीफ्रेश करा",
+    "saved": "{name} जतन केली.",
+    "viewModeGroup": "फोल्डर दृश्य मोड",
+    "errors": {
+      "openFolder": "फोल्डर उघडता आले नाही.",
+      "refresh": "फोल्डर रीफ्रेश करता आले नाही.",
+      "openFile": "{name} उघडता आली नाही.",
+      "saveFile": "{name} जतन करता आली नाही.",
+      "deleteFile": "{name} हटवता आली नाही."
+    }
+  },
+  "hyperProjectFiles": {
+    "title": "प्रोजेक्ट फाइल्स",
+    "fileCount": {
+      "one": "{} फाइल",
+      "other": "{} फाइल्स"
+    },
+    "folderTitle": "{project} साठी फाइल्स",
+    "folderPath": "{project} / फाइल्स",
+    "folderPathFallback": "प्रोजेक्ट / फाइल्स",
+    "openFolder": "प्रोजेक्ट फोल्डर उघडा",
+    "emptyTitle": "प्रोजेक्ट फाइल्स नाहीत",
+    "emptyDescription": "Hyper-Bot या प्रोजेक्टसाठी तयार करत असलेल्या फाइल्स येथे जतन केल्या जातात.",
+    "loadFailed": "प्रोजेक्ट फाइल्स लोड करता आल्या नाहीत.",
+    "unavailable": "प्रोजेक्ट फाइल्स उपलब्ध नाहीत."
+  },
+  "hyperBotTools": {
+    "coreTitle": "मुख्य टूल्स",
+    "coreRegion": "@{botId} ची मुख्य टूल्स",
+    "coreIntro": "प्रत्येक बॉटकडे HyperTask ॲपमध्ये काम करण्यासाठी मुख्य टूल्स असतात. वाचनासाठी Supervised स्तरावर विचारले जाते, बॉटला Full प्रवेश नसल्यास लेखनासाठी विचारले जाते, आणि विनाशकारी टूल्स प्रत्येक वेळी विचारतात, जोपर्यंत तुम्ही त्या टूलसाठी Ask बंद करत नाही."
+  },
+  "hyperBotLiveExcel": {
+    "title": "या बॉटला उघडी Excel वर्कबुक नियंत्रित करू द्या",
+    "description": "बॉट Windows वरील डेस्कटॉप Microsoft Excel मध्ये उघड्या असलेल्या वर्कबुकची यादी करू शकतो, ती वाचू शकतो आणि बदलू शकतो. बदल आणि जतन करण्यापूर्वी आधी तुमची मंजुरी मागितली जाते आणि वर्कबुक, शीट आणि रेंज दाखवली जाते, जोपर्यंत तुम्ही त्या टूलसाठी Ask बंद करत नाही. तुमच्या उघड्या फाइल्सबाबत ज्या बॉटवर तुमचा विश्वास आहे त्यांच्यासाठीच हे चालू करा.",
+    "unavailable": "या पीसीवर उपलब्ध नाही: {problem}",
+    "ready": "डेस्कटॉप Microsoft Excel उपलब्ध आहे.",
+    "group": "उघडी Excel वर्कबुक",
+    "tools": {
+      "list": "उघड्या Excel वर्कबुकची यादी करा",
+      "read": "उघड्या Excel वर्कबुकमधील रेंज वाचा",
+      "write": "उघड्या Excel वर्कबुकमधील सेल बदला",
+      "save": "उघडी Excel वर्कबुक जतन करा"
+    }
+  }
 }

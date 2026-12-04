@@ -10,7 +10,9 @@ import { WorkspacePBSchema } from '@shared/protobuf/hyper-folder/workspace_pb';
 import { UserProfilePBSchema } from '@shared/protobuf/hyper-user/user_profile_pb';
 import { AFRolePB, AuthTypePB, QueryWorkspacePBSchema, RepeatedWorkspaceMemberPBSchema, WorkspaceMemberInvitationPBSchema, WorkspaceTypePB } from '@shared/protobuf/hyper-user/workspace_pb';
 import { HyperBotsProjectCore, type HyperBotsProjectRequest } from './HyperBotsProjectCore';
+import { hyperBotsDocumentInitial } from './HyperBotsProjectDocuments';
 import type { HyperBotsCreateProject, HyperBotsProjectMembers, HyperBotsShareProject } from './HyperBotsProjectTools';
+import { HYPER_BOTS_PROJECT_VIEW_LABELS, hyperBotsScaffoldCard } from './HyperBotsProjectScaffold';
 import { HyperBotsToolError, type HyperBotsBinding } from './HyperBotsRuntime';
 
 export type HyperBotsProjectDeliveryState = 'started' | 'done';
@@ -25,7 +27,7 @@ const fold = (value: string) => value.trim().normalize('NFKC').toLowerCase();
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const levels = { readOnly: AFAccessLevelPB.ReadOnly, readAndComment: AFAccessLevelPB.ReadAndComment, readAndWrite: AFAccessLevelPB.ReadAndWrite, fullAccess: AFAccessLevelPB.FullAccess };
 const levelNames = { readOnly: 'Read only', readAndComment: 'Read and comment', readAndWrite: 'Read and write', fullAccess: 'Full access' };
-const kind = { kanban: { name: 'Hyper-Kanban', layout: ViewLayoutPB.Board }, gantt: { name: 'Hyper-Gantt', layout: ViewLayoutPB.Grid }, calendar: { name: 'Hyper-Event', layout: ViewLayoutPB.Calendar } };
+const kind = { kanban: { name: 'Hyper-Kanban', layout: ViewLayoutPB.Board }, gantt: { name: 'Hyper-Gantt', layout: ViewLayoutPB.Grid }, calendar: { name: 'Hyper-Event', layout: ViewLayoutPB.Calendar }, grid: { name: 'Hyper-Table', layout: ViewLayoutPB.Grid } };
 const detail = (error: unknown) => error instanceof Error ? error.message : String(error);
 function verify(approved: string | null | undefined, fingerprint: string) {
   if (approved && approved !== fingerprint) throw new HyperBotsToolError('refused', 'The project, space or sharing plan changed since approval. Start a new request.');
@@ -76,9 +78,10 @@ export class HyperBotsProjectManagement {
     const scope = await this.createScope(input, signal);
     return { destination: scope.destination, fingerprint: scope.fingerprint, card: [
       { label: 'Project', value: isolate(input.name) },
-      { label: 'Description', value: isolate(input.description || 'No description'), long: true },
-      { label: 'Views', value: (input.views ?? []).map(view => ({ kanban: 'Kanban', gantt: 'Gantt', calendar: 'Calendar' })[view]).join(', ') || 'Document only' },
+      { label: 'Description', value: isolate(input.description || (input.homepage ? 'See homepage' : 'No description')), long: true },
+      { label: 'Views', value: (input.views ?? []).map(view => HYPER_BOTS_PROJECT_VIEW_LABELS[view]).join(', ') || 'Document only' },
       ...(input.icon ? [{ label: 'Icon', value: input.icon }] : []),
+      ...hyperBotsScaffoldCard(input),
       ...(scope.duplicates.length ? [{ label: 'Duplicate name', value: scope.duplicates.map(project => `${isolate(project.name)} (${project.projectId})`).join('\n') + (input.allowDuplicate ? '\nCreate another project (owner confirmation required).' : '\nNo project will be created. Ask the owner whether to reuse or create another.'), tone: 'warning' as const }] : []),
     ] };
   }
@@ -86,11 +89,15 @@ export class HyperBotsProjectManagement {
     const scope = await this.createScope(input, signal, approved);
     if (scope.duplicates.length && !input.allowDuplicate) return { created: false, duplicate: true, existingProjects: scope.duplicates, requiresOwnerConfirmation: true, message: 'A top-level project already has this name. Ask the owner whether to reuse it or create another; nothing was created.' };
     const requestedId = randomUUID();
+    // The homepage is the root page's first content, so it is never written over the page after the project appears.
+    const home = input.homepage ? hyperBotsDocumentInitial(input.homepage.mode, input.homepage.content, input.homepage.markdownView) : undefined;
     const project = await scope.core.write('CreateView', ViewPBSchema, CreateViewPayloadPBSchema, {
       parentViewId: scope.parentId, name: input.name, layout: ViewLayoutPB.Document, oneOfViewId: { case: 'viewId', value: requestedId },
       oneOfIndex: { case: 'index', value: 0 }, ...(scope.section !== undefined ? { oneOfSection: { case: 'section', value: scope.section } } : {}),
-      ...(input.description !== undefined ? { initialData: initialData(input.description) } : {}),
+      ...(home ? { initialData: home.initialData, oneOfExtra: { case: 'extra', value: home.extra } }
+        : input.description !== undefined ? { initialData: initialData(input.description) } : {}),
     }).catch(error => { throw new HyperBotsToolError(error instanceof HyperBotsToolError ? error.kind : 'transport', `${detail(error)} Project ID: ${requestedId}. Inspect this ID before retrying creation.`); });
+    const homepage = home && { documentId: project.id, mode: home.payload.mode };
     const views: { viewId: string; kind: string }[] = [];
     let pending = input.icon ? 'project icon' : 'initial views';
     try {
@@ -104,9 +111,9 @@ export class HyperBotsProjectManagement {
         views.push({ viewId: view.id, kind: viewKind });
       }
       await scope.core.pin();
-      return { created: true, projectId: project.id, name: project.name, parentId: project.parentViewId, views };
+      return { created: true, projectId: project.id, name: project.name, parentId: project.parentViewId, views, ...(homepage && { homepage }) };
     } catch (error) {
-      return { created: true, partial: true, projectId: project.id, name: project.name, views, pending, error: detail(error), message: 'The project exists. Inspect it and add missing views with hypertask_create_project_view; do not create the project again or overwrite its document.' };
+      return { created: true, partial: true, projectId: project.id, name: project.name, views, ...(homepage && { homepage }), pending, error: detail(error), message: 'The project exists. Inspect it and add missing views with hypertask_create_project_view; do not create the project again or overwrite its document.' };
     }
   }
   private async sharedScope(input: HyperBotsProjectMembers, signal: AbortSignal) {

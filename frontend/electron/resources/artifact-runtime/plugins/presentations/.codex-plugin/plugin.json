@@ -1,0 +1,23 @@
+{
+  "author": {
+    "name": "Artifact Runtime Contributors"
+  },
+  "description": "Create, edit, and verify slide decks.",
+  "homepage": "https://github.com/OWNER/artifact-runtime",
+  "interface": {
+    "default_prompt": "Make a five-slide PowerPoint deck from this brief.",
+    "display_name": "Presentations",
+    "short_description": "Create, edit, and verify slide decks."
+  },
+  "keywords": [
+    "artifact-runtime",
+    "powerpoint",
+    "pptx",
+    "slides"
+  ],
+  "license": "MIT",
+  "name": "presentations",
+  "repository": "https://github.com/OWNER/artifact-runtime",
+  "skills": "./skills/",
+  "version": "0.1.0"
+}

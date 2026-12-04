@@ -30,6 +30,7 @@ import { HyperHubPageSource, HyperHubProjectSource } from './HyperHubProjectSour
 import { HyperHubRejection, HyperTaskHubService } from './HyperTaskHubService';
 import { hyperHubHash, hyperHubInstant, HyperTaskHubStore } from './HyperTaskHubStore';
 import { HyperHubAccessLost } from './HyperTaskHubSync';
+import type { HyperBotsCoreTaskHubAccess } from '../HyperBotsCoreHost';
 
 /** Keep the existing credential file format and immediately recheck the Hub on disconnect. */
 export class HyperHubJiraCredentials extends JiraCredentialFiles {
@@ -69,7 +70,11 @@ export function registerHyperTaskHubIpc(options: { window: HyperWindowSource; di
   let jiraPrefsPrefix = '';
   let jiraConnected = false;
   let focusVisible = false;
+  /** The account and workspace of the current service (for Hyper-Bot core tools); empty while there is none. */
+  let boundAccount = '', boundWorkspace = '';
   let acquiring: Promise<HyperTaskHubService | null> | undefined;
+  /** Services whose sources a bot session already read once (bots.open). */
+  const botRead = new WeakSet<HyperTaskHubService>();
   let reconcileCredentials = false;
   function empty(): HyperHubSnapshot {
     return { revision: 0, scopeGeneration: generation, asOf: hyperHubInstant(Date.now()), tasks: [], ranking: [], sources: [],
@@ -84,6 +89,7 @@ export function registerHyperTaskHubIpc(options: { window: HyperWindowSource; di
     partition = '';
     jiraPrefsPrefix = '';
     jiraConnected = false;
+    boundAccount = boundWorkspace = '';
     if (!keepAcquisition) acquiring = undefined;
     generation++;
     if (used) broadcast(empty());
@@ -191,6 +197,8 @@ export function registerHyperTaskHubIpc(options: { window: HyperWindowSource; di
       ],
     });
     partition = signature;
+    boundAccount = user.key;
+    boundWorkspace = workspaceId;
     jiraPrefsPrefix = 'hypertask.jira.' + user.userId + '.';
     jiraConnected = !!access;
     broadcast(service.snapshot());
@@ -343,6 +351,35 @@ export function registerHyperTaskHubIpc(options: { window: HyperWindowSource; di
     }, 250);
   }
   return {
+    /**
+     * Task Hub for Hyper-Bot core tools (src/main/HyperBotsCoreTaskHub.ts): the window's own service and its checks, for
+     * one account. Null while signing in or out, when the Hub has no service, or when it belongs to another account.
+     */
+    bots: {
+      async open(accountId: string) {
+        if (transitions) return null;
+        used = true;
+        const s = await current();
+        if (!s || s !== service || !boundAccount || boundAccount !== accountId) return null;
+        const workspaceId = boundWorkspace;
+        const live = () => !transitions && service === s && boundAccount === accountId && boundWorkspace === workspaceId;
+        // As the window's first snapshot read: read the HyperTask sources once so a bot does not read an empty Hub. Only
+        // read: opening a session (e.g. to prepare an approval) never writes to the shared Hyper-Kanban board; the board
+        // is reconciled when the owner opens Task Hub or a change is made.
+        if (!s.hasSyncedKanban && !botRead.has(s)) {
+          botRead.add(s);
+          await s.refresh({ scopeGeneration: s.version.scopeGeneration, expectedRevision: s.version.revision }, 'hypertask', false, undefined, { syncKanban: false }).catch(() => {});
+        }
+        // Sign-out, an account or workspace switch or a setup change while it read retires this service: never hand it out.
+        if (!live() || (await current().catch(() => null)) !== s || !live()) return null;
+        return {
+          service: s, accountId, workspaceId,
+          current: async () => live() && (await current().catch(() => null)) === s,
+          // The mirror flow binds a preview to a document; a bot's call gets its own, valid while the service is.
+          document: () => { const token = {}; return { window: token, frame: token, trusted: live, confirm: async () => false }; },
+        };
+      },
+    } satisfies HyperBotsCoreTaskHubAccess,
     meetingIds(store: string) {
       return service?.meetingIds(store) ?? new Map<string, string>();
     },

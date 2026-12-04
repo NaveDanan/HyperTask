@@ -176,11 +176,18 @@ pub struct ApplyActionPayloadPB {
 
   #[pb(index = 2)]
   pub actions: Vec<BlockActionPB>,
+
+  /// Compare-and-apply: the `revision` of the DocumentDataPB these actions were computed from. When the document
+  /// holds anything else nothing is applied and the call fails with ErrorCode::Conflict. The check and the actions
+  /// run under the document's write lock, so no other edit can land between them.
+  #[pb(index = 3, one_of)]
+  pub expected_revision: Option<String>,
 }
 
 pub struct ApplyActionParams {
   pub document_id: Uuid,
   pub actions: Vec<BlockAction>,
+  pub expected_revision: Option<String>,
 }
 
 impl TryInto<ApplyActionParams> for ApplyActionPayloadPB {
@@ -194,6 +201,7 @@ impl TryInto<ApplyActionParams> for ApplyActionPayloadPB {
     Ok(ApplyActionParams {
       document_id,
       actions,
+      expected_revision: self.expected_revision,
     })
   }
 }
@@ -208,6 +216,11 @@ pub struct DocumentDataPB {
 
   #[pb(index = 3)]
   pub meta: MetaPB,
+
+  /// A content hash of the document as read (blocks, children and texts; see `document_revision`). Pass it as
+  /// ApplyActionPayloadPB.expected_revision to apply changes only to this exact content. Ignored as input.
+  #[pb(index = 4)]
+  pub revision: String,
 }
 
 #[derive(Default, Debug, ProtoBuf)]

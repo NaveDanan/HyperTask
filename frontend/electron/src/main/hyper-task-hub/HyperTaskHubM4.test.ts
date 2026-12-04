@@ -80,6 +80,14 @@ it('opens a verified cited brief offline after restart, keeping Viewed independe
   expect(f.bridge).not.toHaveBeenCalled();
 });
 
+it('a bot’s read of a brief leaves it unviewed', async ({ onTestFinished }) => {
+  const f = fixture(onTestFinished);
+  const id = (await f.refresh()).agenda![0].id;
+  expect(await f.service.getBrief({ ...f.version(), meetingId: id }, { markViewed: false })).toMatchObject({ ok: true, brief: { viewed: false } });
+  expect(f.service.snapshot().agenda![0].meeting).toMatchObject({ viewed: false });
+  expect(await f.service.getBrief({ ...f.version(), meetingId: id })).toMatchObject({ ok: true, brief: { viewed: true } });
+});
+
 it('drops previous versions after a move, changed evidence, sensitivity change, or cancellation', async ({ onTestFinished }) => {
   const f = fixture(onTestFinished);
   const id = (await f.refresh()).agenda![0].id;

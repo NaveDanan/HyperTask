@@ -1543,5 +1543,118 @@
     "date": "Data",
     "addField": "Adicionar campo",
     "userIcon": "Ícone do usuário"
+  },
+  "hyperDesktop": {
+    "developerSectionTitle": "Desenvolvedor",
+    "developerMode": {
+      "title": "Modo de desenvolvedor",
+      "description": "Mostra detalhes para desenvolvedores, como as ferramentas principais do Hyper-Bot nas configurações do bot. Os bots podem usar as ferramentas principais com esta opção ativada ou não; ela apenas as exibe junto com as configurações de aprovação."
+    }
+  },
+  "hyperFolderBrowser": {
+    "sort": {
+      "name": "Nome",
+      "modified": "Data de modificação",
+      "type": "Tipo",
+      "size": "Tamanho"
+    },
+    "view": {
+      "grid": "Ícones grandes",
+      "tiles": "Blocos",
+      "list": "Lista",
+      "details": "Detalhes"
+    },
+    "viewToggle": "Exibição {view}",
+    "viewMenu": "Exibição: {view}",
+    "viewButton": "Exibir",
+    "layout": "Layout",
+    "sortButton": "Classificar",
+    "sortBy": "Classificar por",
+    "sortMenu": "Classificar por {key}, {direction}",
+    "ascending": "Crescente",
+    "descending": "Decrescente",
+    "ascendingState": "crescente",
+    "descendingState": "decrescente",
+    "items": {
+      "one": "{} item",
+      "other": "{} itens"
+    },
+    "results": {
+      "one": "{} resultado",
+      "other": "{} resultados"
+    },
+    "folderAria": "Pasta {name}, {items}",
+    "fileFolder": "Pasta de arquivos",
+    "fileFolderItems": "Pasta de arquivos · {items}",
+    "actions": "Ações",
+    "upOneLevel": "Subir um nível",
+    "upOneLevelHint": "Subir um nível (Backspace)",
+    "folderPath": "Caminho da pasta",
+    "openFolder": "Abrir pasta",
+    "openFolderNamed": "Abrir a pasta {name}",
+    "open": "Abrir",
+    "close": "Fechar",
+    "openFile": "Abrir {name}",
+    "closePreviewOf": "Fechar a visualização de {name}",
+    "previewOf": "Visualização de {name}",
+    "download": "Baixar",
+    "downloadFile": "Baixar {name}",
+    "deleteFile": "Excluir {name}",
+    "confirmDelete": "Confirmar exclusão de {name}",
+    "keep": "Manter",
+    "delete": "Excluir",
+    "emptyFile": "(Arquivo vazio)",
+    "emptyTitle": "Esta pasta está vazia",
+    "emptyDescription": "Os arquivos criados ou enviados aqui aparecerão nesta pasta.",
+    "loading": "Carregando arquivos…",
+    "noMatch": "Nenhum arquivo corresponde a “{query}”",
+    "clearFilter": "Limpar filtro",
+    "filterFiles": "Filtrar arquivos",
+    "search": "Pesquisar em {folder}",
+    "upload": "Enviar",
+    "uploading": "Enviando…",
+    "refresh": "Atualizar",
+    "saved": "{name} salvo.",
+    "viewModeGroup": "Modo de exibição da pasta",
+    "errors": {
+      "openFolder": "Não foi possível abrir a pasta.",
+      "refresh": "Não foi possível atualizar a pasta.",
+      "openFile": "Não foi possível abrir {name}.",
+      "saveFile": "Não foi possível salvar {name}.",
+      "deleteFile": "Não foi possível excluir {name}."
+    }
+  },
+  "hyperProjectFiles": {
+    "title": "Arquivos do projeto",
+    "fileCount": {
+      "one": "{} arquivo",
+      "other": "{} arquivos"
+    },
+    "folderTitle": "Arquivos de {project}",
+    "folderPath": "{project} / Arquivos",
+    "folderPathFallback": "Projeto / Arquivos",
+    "openFolder": "Abrir pasta do projeto",
+    "emptyTitle": "Nenhum arquivo do projeto",
+    "emptyDescription": "Os arquivos que o Hyper-Bot cria para este projeto são salvos aqui.",
+    "loadFailed": "Não foi possível carregar os arquivos do projeto.",
+    "unavailable": "Os arquivos do projeto não estão disponíveis."
+  },
+  "hyperBotTools": {
+    "coreTitle": "Ferramentas principais",
+    "coreRegion": "Ferramentas principais de @{botId}",
+    "coreIntro": "Todo bot tem ferramentas principais para trabalhar no aplicativo HyperTask. As leituras pedem aprovação no nível Supervised, as gravações pedem aprovação a menos que o bot tenha acesso Full, e as ferramentas destrutivas pedem aprovação toda vez, a menos que você desative Ask para essa ferramenta."
+  },
+  "hyperBotLiveExcel": {
+    "title": "Permitir que este bot controle pastas de trabalho abertas do Excel",
+    "description": "O bot pode listar, ler e alterar pastas de trabalho abertas no Microsoft Excel para desktop no Windows. As alterações e os salvamentos pedem sua aprovação primeiro e mostram a pasta de trabalho, a planilha e o intervalo, a menos que você desative Ask para essa ferramenta. Ative isso apenas para bots aos quais você confia seus arquivos abertos.",
+    "unavailable": "Indisponível neste PC: {problem}",
+    "ready": "O Microsoft Excel para desktop está disponível.",
+    "group": "Pastas de trabalho abertas do Excel",
+    "tools": {
+      "list": "Listar pastas de trabalho abertas do Excel",
+      "read": "Ler intervalos em pastas de trabalho abertas do Excel",
+      "write": "Alterar células em pastas de trabalho abertas do Excel",
+      "save": "Salvar pastas de trabalho abertas do Excel"
+    }
   }
 }

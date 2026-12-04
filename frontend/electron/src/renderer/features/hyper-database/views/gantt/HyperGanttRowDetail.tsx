@@ -2,6 +2,7 @@ import { hyperIsPeopleField } from '@/features/hyper-people/HyperPeopleProperty'
 import { HyperMentionInput } from '@/features/hyper-people/HyperMentionInput';
 import { HyperPeopleTextProperty } from '@/features/hyper-people/HyperPeopleTextProperty';
 import { useEffect, useRef, useState } from 'react';
+import { useHyperUnsavedGuard } from '@/features/tabs/HyperTabGuards';
 import { addDays, format } from 'date-fns';
 import type { DateRange } from 'react-day-picker';
 import { CalendarDays, Trash2 } from 'lucide-react';
@@ -42,6 +43,7 @@ export function HyperGanttRowDetail({ rowId, state, controller, config, task, fr
   const [progress, setProgress] = useState(task.progress ?? 0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useHyperUnsavedGuard(busy || titleDirty || assigneeDirty, controller.viewId);
   const inFlight = useRef<Promise<boolean> | null>(null);
   const run = (work: () => Promise<unknown>) => {
     if (inFlight.current) return inFlight.current;

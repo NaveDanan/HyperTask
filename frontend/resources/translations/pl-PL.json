@@ -1144,5 +1144,118 @@
     "pageIcon": "Ikona strony",
     "language": "Język",
     "font": "Czcionka"
+  },
+  "hyperDesktop": {
+    "developerSectionTitle": "Programista",
+    "developerMode": {
+      "title": "Tryb programisty",
+      "description": "Pokazuje szczegóły dla programistów, takie jak podstawowe narzędzia Hyper-Bot w ustawieniach bota. Boty mogą korzystać z podstawowych narzędzi niezależnie od tego, czy ta opcja jest włączona; opcja ta jedynie pokazuje je wraz z ich ustawieniami zatwierdzania."
+    }
+  },
+  "hyperFolderBrowser": {
+    "sort": {
+      "name": "Nazwa",
+      "modified": "Data modyfikacji",
+      "type": "Typ",
+      "size": "Rozmiar"
+    },
+    "view": {
+      "grid": "Duże ikony",
+      "tiles": "Kafelki",
+      "list": "Lista",
+      "details": "Szczegóły"
+    },
+    "viewToggle": "Widok: {view}",
+    "viewMenu": "Widok: {view}",
+    "viewButton": "Widok",
+    "layout": "Układ",
+    "sortButton": "Sortuj",
+    "sortBy": "Sortuj według",
+    "sortMenu": "Sortuj według: {key}, {direction}",
+    "ascending": "Rosnąco",
+    "descending": "Malejąco",
+    "ascendingState": "rosnąco",
+    "descendingState": "malejąco",
+    "items": {
+      "one": "{} element",
+      "other": "Elementy: {}"
+    },
+    "results": {
+      "one": "{} wynik",
+      "other": "Wyniki: {}"
+    },
+    "folderAria": "Folder {name}, {items}",
+    "fileFolder": "Folder plików",
+    "fileFolderItems": "Folder plików · {items}",
+    "actions": "Akcje",
+    "upOneLevel": "W górę o jeden poziom",
+    "upOneLevelHint": "W górę o jeden poziom (Backspace)",
+    "folderPath": "Ścieżka folderu",
+    "openFolder": "Otwórz folder",
+    "openFolderNamed": "Otwórz folder {name}",
+    "open": "Otwórz",
+    "close": "Zamknij",
+    "openFile": "Otwórz {name}",
+    "closePreviewOf": "Zamknij podgląd {name}",
+    "previewOf": "Podgląd {name}",
+    "download": "Pobierz",
+    "downloadFile": "Pobierz {name}",
+    "deleteFile": "Usuń {name}",
+    "confirmDelete": "Potwierdź usunięcie {name}",
+    "keep": "Zachowaj",
+    "delete": "Usuń",
+    "emptyFile": "(Pusty plik)",
+    "emptyTitle": "Ten folder jest pusty",
+    "emptyDescription": "Pliki utworzone lub przesłane tutaj pojawią się w tym folderze.",
+    "loading": "Wczytywanie plików…",
+    "noMatch": "Brak plików pasujących do „{query}”",
+    "clearFilter": "Wyczyść filtr",
+    "filterFiles": "Filtruj pliki",
+    "search": "Szukaj w {folder}",
+    "upload": "Prześlij",
+    "uploading": "Przesyłanie…",
+    "refresh": "Odśwież",
+    "saved": "Zapisano {name}.",
+    "viewModeGroup": "Tryb widoku folderu",
+    "errors": {
+      "openFolder": "Nie można otworzyć folderu.",
+      "refresh": "Nie można odświeżyć folderu.",
+      "openFile": "Nie można otworzyć {name}.",
+      "saveFile": "Nie można zapisać {name}.",
+      "deleteFile": "Nie można usunąć {name}."
+    }
+  },
+  "hyperProjectFiles": {
+    "title": "Pliki projektu",
+    "fileCount": {
+      "one": "{} plik",
+      "other": "Pliki: {}"
+    },
+    "folderTitle": "Pliki dla {project}",
+    "folderPath": "{project} / Pliki",
+    "folderPathFallback": "Projekt / Pliki",
+    "openFolder": "Otwórz folder projektu",
+    "emptyTitle": "Brak plików projektu",
+    "emptyDescription": "Pliki tworzone przez Hyper-Bot dla tego projektu są zapisywane tutaj.",
+    "loadFailed": "Nie można wczytać plików projektu.",
+    "unavailable": "Pliki projektu są niedostępne."
+  },
+  "hyperBotTools": {
+    "coreTitle": "Narzędzia podstawowe",
+    "coreRegion": "Narzędzia podstawowe bota @{botId}",
+    "coreIntro": "Każdy bot ma narzędzia podstawowe do pracy w aplikacji HyperTask. Odczyty wymagają zgody na poziomie Supervised, zapisy wymagają zgody, chyba że bot ma dostęp Full, a narzędzia destrukcyjne pytają za każdym razem, chyba że wyłączysz Ask dla tego narzędzia."
+  },
+  "hyperBotLiveExcel": {
+    "title": "Zezwól temu botowi na sterowanie otwartymi skoroszytami programu Excel",
+    "description": "Bot może wyświetlać listę skoroszytów otwartych w klasycznej aplikacji Microsoft Excel w systemie Windows, a także je odczytywać i zmieniać. Przed zmianami i zapisem najpierw prosi Cię o zgodę i pokazuje skoroszyt, arkusz oraz zakres, chyba że wyłączysz Ask dla tego narzędzia. Włącz tę opcję tylko dla botów, którym powierzasz swoje otwarte pliki.",
+    "unavailable": "Niedostępne na tym komputerze: {problem}",
+    "ready": "Klasyczna aplikacja Microsoft Excel jest dostępna.",
+    "group": "Otwarte skoroszyty programu Excel",
+    "tools": {
+      "list": "Wyświetlanie listy otwartych skoroszytów programu Excel",
+      "read": "Odczytywanie zakresów w otwartych skoroszytach programu Excel",
+      "write": "Zmienianie komórek w otwartych skoroszytach programu Excel",
+      "save": "Zapisywanie otwartych skoroszytów programu Excel"
+    }
   }
 }

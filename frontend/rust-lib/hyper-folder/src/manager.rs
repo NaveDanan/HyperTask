@@ -1606,6 +1606,47 @@ impl FolderManager {
     }
   }
 
+  /// [HyperTask] The shared page details as HyperCloud has them now (no local cache): fails when the cloud cannot be
+  /// reached. The local cache is refreshed with the result. Used to confirm access right before a sharing change.
+  pub async fn get_shared_page_details_from_cloud(
+    &self,
+    page_id: &Uuid,
+  ) -> Result<SharedViewDetails, HyperError> {
+    let workspace_id = self.user.workspace_id()?;
+    let details = self
+      .cloud_service()?
+      .get_shared_page_details(&workspace_id, page_id)
+      .await?;
+    if let Ok(uid) = self.user.user_id() {
+      if let Ok(mut conn) = self.user.sqlite_connection(uid) {
+        let shared_users = details
+          .shared_with
+          .iter()
+          .enumerate()
+          .map(|(order, user)| {
+            WorkspaceSharedUserTable::new(
+              workspace_id.to_string(),
+              page_id.to_string(),
+              user.email.clone(),
+              user.name.clone(),
+              user.avatar_url.clone().unwrap_or_default(),
+              user.role.clone() as i32,
+              user.access_level as i32,
+              order as i32,
+            )
+          })
+          .collect::<Vec<_>>();
+        let _ = replace_all_workspace_shared_users(
+          &mut conn,
+          &workspace_id.to_string(),
+          &page_id.to_string(),
+          &shared_users,
+        );
+      }
+    }
+    Ok(details)
+  }
+
   /// Publishes a view identified by the given `view_id`.
   ///
   /// If `publish_name` is `None`, a default name will be generated using the view name and view id.

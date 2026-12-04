@@ -1,5 +1,6 @@
 import { HyperMentionInput, type HyperMentionHandle } from '@/features/hyper-people/HyperMentionInput';
 import { useRef, useState } from 'react';
+import { useHyperUnsavedGuard } from '@/features/tabs/HyperTabGuards';
 import { EyeOff, GripVertical, MoreHorizontal, PencilLine, Plus, Trash2 } from 'lucide-react';
 import { KanbanColumn, KanbanColumnContent, KanbanColumnHandle } from '@/components/reui/kanban';
 import { Badge } from '@/components/reui/badge';
@@ -25,6 +26,7 @@ interface HyperBoardColumnProps {
 function HyperBoardInlineCard({ controller, groupId, top, onCancel }: { controller: HyperDatabaseController; groupId: string; top: boolean; onCancel: () => void }) {
   const [title, setTitle] = useState('');
   const [saving, setSaving] = useState(false);
+  useHyperUnsavedGuard(saving || title.trim() !== '', controller.viewId);
   const input = useRef<HyperMentionHandle>(null);
   const submit = async () => {
     if (!title.trim() || saving) return;
@@ -43,6 +45,7 @@ export function HyperBoardColumn({ controller, state, group, rowIds, fields, gro
   const [deleting, setDeleting] = useState(false);
   const [mutating, setMutating] = useState(false);
   const cancelledRename = useRef(false);
+  useHyperUnsavedGuard(mutating || (renaming && draft.trim() !== name), controller.viewId);
   const canRename = !checkbox && !group.isDefault;
   const allowed = new Set(state.rowIds);
   const total = group.rows.filter(row => allowed.has(row.id)).length;

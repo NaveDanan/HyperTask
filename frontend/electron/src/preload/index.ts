@@ -6,9 +6,17 @@ import { HyperRemindersChannel as Reminders } from '@shared/HyperReminders';
 import { HyperBotsChannel as B } from '@shared/HyperBots';
 import { HyperTaskHubChannel as H } from '@shared/HyperTaskHub';
 import { HyperDesktopChannel as D } from '@shared/HyperDesktop';
+import { HyperWindowChannel } from '@shared/HyperWindowBridge';
 import { HyperUpdateChannel as U } from '@shared/HyperUpdates';
 import { HyperAssistantChannel as A } from '@shared/HyperAssistant';
 import { HyperVoiceChannel as V } from '@shared/hyper-voice/api';
+
+/** Quit flush handshake: every window answers, right away when nothing is registered. */
+const flushHandlers = new Set<() => Promise<void> | void>();
+ipcRenderer.on(C.CoreFlushRequest, (_: IpcRendererEvent, requestId: string) => {
+  void Promise.allSettled([...flushHandlers].map((handler) => Promise.resolve().then(handler)))
+    .then(() => ipcRenderer.send(C.CoreFlushDone, requestId));
+});
 
 function on<T>(channel: string, listener: (value: T) => void): () => void {
   const handler = (_: IpcRendererEvent, value: T) => listener(value);
@@ -160,9 +168,15 @@ const api: HypertaskApi = {
     openSecretSite: input => ipcRenderer.invoke(B.OpenSecretSite, input),
     listFiles: input => ipcRenderer.invoke(B.ListFiles, input),
     openFolder: input => ipcRenderer.invoke(B.OpenFolder, input),
+    listProjectFolders: () => ipcRenderer.invoke(B.ListProjectFolders),
     deleteFile: input => ipcRenderer.invoke(B.DeleteFile, input),
     saveFile: input => ipcRenderer.invoke(B.SaveFile, input),
     openFile: input => ipcRenderer.invoke(B.OpenFile, input),
+    listProjectFiles: input => ipcRenderer.invoke(B.ListProjectFiles, input),
+    openProjectFolder: input => ipcRenderer.invoke(B.OpenProjectFolder, input),
+    openProjectFile: input => ipcRenderer.invoke(B.OpenProjectFile, input),
+    saveProjectFile: input => ipcRenderer.invoke(B.SaveProjectFile, input),
+    deleteProjectFile: input => ipcRenderer.invoke(B.DeleteProjectFile, input),
     notes: input => ipcRenderer.invoke(B.Notes, input),
     saveNotes: input => ipcRenderer.invoke(B.SaveNotes, input),
     undoNotes: input => ipcRenderer.invoke(B.UndoNotes, input),
@@ -179,6 +193,9 @@ const api: HypertaskApi = {
     openMain: target => ipcRenderer.invoke(D.OverlayOpenMain, target),
     onOverlayEvent: listener => onOverlayEvent(listener),
     onMainEvent: listener => onMainEvent(listener),
+    onSettingsChanged: listener => on(D.SettingsChanged, listener),
+    onWindowRequest: listener => on(HyperWindowChannel.Request, listener),
+    replyWindowRequest: envelope => ipcRenderer.invoke(HyperWindowChannel.Reply, envelope),
   },
   updates: {
     getState: () => ipcRenderer.invoke(U.GetState),
@@ -254,6 +271,10 @@ const api: HypertaskApi = {
       return () => ipcRenderer.off(C.CorePortMessage, handler);
     },
     onExit: (listener) => on(C.CoreExit, listener),
+    onFlushRequest: (handler) => {
+      flushHandlers.add(handler);
+      return () => flushHandlers.delete(handler);
+    },
   },
   app: {
     info: () => ipcRenderer.invoke(C.AppInfo),
@@ -278,6 +299,7 @@ const api: HypertaskApi = {
     set: (key, value) => ipcRenderer.invoke(C.PrefsSet, key, value),
     setDouble: (key, value) => ipcRenderer.invoke(C.PrefsSetDouble, key, value),
     remove: (key) => ipcRenderer.invoke(C.PrefsRemove, key),
+    update: (changes) => ipcRenderer.invoke(C.PrefsUpdate, changes),
   },
   fs: {
     exists: (path) => ipcRenderer.invoke(C.FsExists, path),

@@ -1,4 +1,6 @@
+import { create as createMessage } from '@bufbuild/protobuf';
 import { create } from 'zustand';
+import { HyperErrorSchema } from '@shared/protobuf/hyper-error/errors_pb';
 import { FolderNotification } from '@shared/protobuf/hyper-folder/notification_pb';
 import type { SectionViewPB, ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { FolderEventReadFavorites } from '@/backend/events';
@@ -29,13 +31,20 @@ export async function readFavorites(): Promise<HyperResult<FavoriteView[]>> {
   return { ok: true, value: result.value.items.filter((e): e is FavoriteView => !!e.item && !isSpace(e.item)) };
 }
 
-/** pinOrUnpinFavorite: merge {"is_pinned": bool} into the view's extra. */
-async function pinOrUnpin(view: ViewPB, isPinned: boolean) {
+/** Merge {"is_pinned": bool} into the view's extra; invalid extra JSON is a failed result, not a throw. */
+function pinnedExtra(view: ViewPB, isPinned: boolean): HyperResult<string> {
   try {
-    await ViewBackendService.updateView({ viewId: view.id, extra: mergeViewExtra(view, { [ViewExtKeys.isPinned]: isPinned }) });
+    return { ok: true, value: mergeViewExtra(view, { [ViewExtKeys.isPinned]: isPinned }) };
   } catch {
-    // invalid extra JSON: Failed to pin favorite
+    return { ok: false, error: createMessage(HyperErrorSchema, { msg: 'Failed to pin favorite' }) };
   }
+}
+
+/** pinOrUnpinFavorite: returns the backend result so callers can tell a failed update from success. */
+async function pinOrUnpin(view: ViewPB, isPinned: boolean): Promise<HyperResult<ViewPB>> {
+  const extra = pinnedExtra(view, isPinned);
+  if (!extra.ok) return extra;
+  return ViewBackendService.updateView({ viewId: view.id, extra: extra.value });
 }
 
 /** Flutter's ReorderableListView index fix, then the optimistic reorder of the pinned list. */
@@ -93,14 +102,29 @@ export const favoriteActions = {
     await ViewBackendService.favorite(view.id);
   },
 
-  async pin(view: ViewPB) {
-    await pinOrUnpin(view, true);
+  async pin(view: ViewPB): Promise<HyperResult<ViewPB>> {
+    const result = await pinOrUnpin(view, true);
     await favoriteActions.fetchFavorites();
+    return result;
   },
 
-  async unpin(view: ViewPB) {
-    await pinOrUnpin(view, false);
+  async unpin(view: ViewPB): Promise<HyperResult<ViewPB>> {
+    const result = await pinOrUnpin(view, false);
     await favoriteActions.fetchFavorites();
+    return result;
+  },
+
+  /**
+   * Set (never toggle) the view to unfavorited and unpinned in one UpdateView. It is idempotent, so a
+   * favorite the user removed concurrently is never re-added. Pass a freshly read view so the merged
+   * extra does not overwrite newer keys with a stale snapshot.
+   */
+  async removeFavorite(view: ViewPB): Promise<HyperResult<ViewPB>> {
+    const extra = pinnedExtra(view, false);
+    if (!extra.ok) return extra;
+    const result = await ViewBackendService.updateView({ viewId: view.id, isFavorite: false, extra: extra.value });
+    await favoriteActions.fetchFavorites();
+    return result;
   },
 
   /** reorder: unfavorite + refavorite every pinned view in the new order (bumps the timestamps). */

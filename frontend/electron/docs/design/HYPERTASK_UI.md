@@ -727,6 +727,9 @@ overflow-y-auto px-8 py-6`:
 
 ### 6.9 Template store — task TEMPLATES
 
+> Removed: the legacy Template store, its sidebar entries and the bundled `local_templates` assets
+> were deleted. This section is kept only as a historical record.
+
 Port of `frontend/hypertask_flutter/lib/features/local_templates/**` and the assets
 `frontend/hypertask_flutter/assets/local_templates/**` (manifest.json, payloads/, media/), deleted in
 8e3f9dce7 (`git show 5a5db3717:<path>`; reference `doc/local-templates.md`). Same converter,

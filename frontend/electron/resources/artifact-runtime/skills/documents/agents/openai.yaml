@@ -1,0 +1,4 @@
+interface:
+  display_name: "Word Documents"
+  short_description: "Create, edit, and verify Word documents"
+  default_prompt: "Use $documents to create a Word memo and review every rendered page."

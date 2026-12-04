@@ -6,6 +6,8 @@ import { hyperOutlookDraft } from './HyperOutlookData';
 const harness = vi.hoisted(() => ({ active: false, index: 0, values: [] as any[], client: { create: vi.fn(), update: vi.fn(), delete: vi.fn(), respond: vi.fn(), open: vi.fn() }, toast: vi.fn() }));
 vi.mock('./hyper-outlook-client', () => ({ hyperOutlookClient: harness.client }));
 vi.mock('@/ui', () => ({ showToast: harness.toast }));
+// These tests call components as functions with positional hook mocks: the tab draft guard (a context read) is a no-op.
+vi.mock('@/features/tabs/HyperTabGuards', async importOriginal => ({ ...await importOriginal<typeof import('@/features/tabs/HyperTabGuards')>(), useHyperUnsavedGuard: () => {} }));
 vi.mock('react', async original => {
   const react = await original<typeof import('react')>();
   return { ...react, useId: () => harness.active ? 'test' : react.useId(), useState: (initial: any) => {

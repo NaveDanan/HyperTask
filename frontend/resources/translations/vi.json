@@ -5,5 +5,118 @@
       "showGroupContent": "Bạn có chắc chắn muốn hiển thị nhóm này trên bảng không?",
       "failedToLoad": "Không tải được chế độ xem bảng"
     }
+  },
+  "hyperDesktop": {
+    "developerSectionTitle": "Nhà phát triển",
+    "developerMode": {
+      "title": "Chế độ nhà phát triển",
+      "description": "Hiển thị thông tin chi tiết dành cho nhà phát triển, chẳng hạn như các công cụ cốt lõi của Hyper-Bot trong cài đặt Bot. Bot có thể sử dụng công cụ cốt lõi dù tùy chọn này bật hay tắt; tùy chọn này chỉ hiển thị các công cụ đó cùng cài đặt phê duyệt của chúng."
+    }
+  },
+  "hyperFolderBrowser": {
+    "sort": {
+      "name": "Tên",
+      "modified": "Ngày sửa đổi",
+      "type": "Loại",
+      "size": "Kích thước"
+    },
+    "view": {
+      "grid": "Biểu tượng lớn",
+      "tiles": "Ô xếp",
+      "list": "Danh sách",
+      "details": "Chi tiết"
+    },
+    "viewToggle": "Chế độ xem {view}",
+    "viewMenu": "Xem: {view}",
+    "viewButton": "Xem",
+    "layout": "Bố cục",
+    "sortButton": "Sắp xếp",
+    "sortBy": "Sắp xếp theo",
+    "sortMenu": "Sắp xếp theo {key}, {direction}",
+    "ascending": "Tăng dần",
+    "descending": "Giảm dần",
+    "ascendingState": "tăng dần",
+    "descendingState": "giảm dần",
+    "items": {
+      "one": "{} mục",
+      "other": "{} mục"
+    },
+    "results": {
+      "one": "{} kết quả",
+      "other": "{} kết quả"
+    },
+    "folderAria": "Thư mục {name}, {items}",
+    "fileFolder": "Thư mục tệp",
+    "fileFolderItems": "Thư mục tệp · {items}",
+    "actions": "Hành động",
+    "upOneLevel": "Lên một cấp",
+    "upOneLevelHint": "Lên một cấp (Backspace)",
+    "folderPath": "Đường dẫn thư mục",
+    "openFolder": "Mở thư mục",
+    "openFolderNamed": "Mở thư mục {name}",
+    "open": "Mở",
+    "close": "Đóng",
+    "openFile": "Mở {name}",
+    "closePreviewOf": "Đóng bản xem trước của {name}",
+    "previewOf": "Bản xem trước của {name}",
+    "download": "Tải xuống",
+    "downloadFile": "Tải xuống {name}",
+    "deleteFile": "Xóa {name}",
+    "confirmDelete": "Xác nhận xóa {name}",
+    "keep": "Giữ",
+    "delete": "Xóa",
+    "emptyFile": "(Tệp trống)",
+    "emptyTitle": "Thư mục này trống",
+    "emptyDescription": "Các tệp được tạo hoặc tải lên tại đây sẽ xuất hiện trong thư mục này.",
+    "loading": "Đang tải tệp…",
+    "noMatch": "Không có tệp nào khớp với “{query}”",
+    "clearFilter": "Xóa bộ lọc",
+    "filterFiles": "Lọc tệp",
+    "search": "Tìm trong {folder}",
+    "upload": "Tải lên",
+    "uploading": "Đang tải lên…",
+    "refresh": "Làm mới",
+    "saved": "Đã lưu {name}.",
+    "viewModeGroup": "Chế độ xem thư mục",
+    "errors": {
+      "openFolder": "Không thể mở thư mục.",
+      "refresh": "Không thể làm mới thư mục.",
+      "openFile": "Không thể mở {name}.",
+      "saveFile": "Không thể lưu {name}.",
+      "deleteFile": "Không thể xóa {name}."
+    }
+  },
+  "hyperProjectFiles": {
+    "title": "Tệp dự án",
+    "fileCount": {
+      "one": "{} tệp",
+      "other": "{} tệp"
+    },
+    "folderTitle": "Tệp của {project}",
+    "folderPath": "{project} / Tệp",
+    "folderPathFallback": "Dự án / Tệp",
+    "openFolder": "Mở thư mục dự án",
+    "emptyTitle": "Không có tệp dự án",
+    "emptyDescription": "Các tệp mà Hyper-Bot tạo cho dự án này được lưu tại đây.",
+    "loadFailed": "Không thể tải tệp dự án.",
+    "unavailable": "Tệp dự án không khả dụng."
+  },
+  "hyperBotTools": {
+    "coreTitle": "Công cụ cốt lõi",
+    "coreRegion": "Công cụ cốt lõi của @{botId}",
+    "coreIntro": "Mỗi bot đều có các công cụ cốt lõi để làm việc trong ứng dụng HyperTask. Thao tác đọc sẽ hỏi ở mức Supervised, thao tác ghi sẽ hỏi trừ khi bot có quyền truy cập Full, và các công cụ mang tính phá hủy sẽ hỏi mỗi lần trừ khi bạn tắt Ask cho công cụ đó."
+  },
+  "hyperBotLiveExcel": {
+    "title": "Cho phép bot này điều khiển các sổ làm việc Excel đang mở",
+    "description": "Bot có thể liệt kê, đọc và thay đổi các sổ làm việc đang mở trong Microsoft Excel dành cho máy tính trên Windows. Các thay đổi và lần lưu đều xin phê duyệt của bạn trước và hiển thị sổ làm việc, trang tính và phạm vi, trừ khi bạn tắt Ask cho công cụ đó. Chỉ bật tùy chọn này cho những bot mà bạn tin tưởng giao các tệp đang mở của mình.",
+    "unavailable": "Không khả dụng trên PC này: {problem}",
+    "ready": "Microsoft Excel dành cho máy tính đã sẵn sàng.",
+    "group": "Sổ làm việc Excel đang mở",
+    "tools": {
+      "list": "Liệt kê sổ làm việc Excel đang mở",
+      "read": "Đọc phạm vi trong sổ làm việc Excel đang mở",
+      "write": "Thay đổi ô trong sổ làm việc Excel đang mở",
+      "save": "Lưu sổ làm việc Excel đang mở"
+    }
   }
 }

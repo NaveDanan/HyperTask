@@ -17,6 +17,8 @@ import {
   CloudSpeechModelId,
   CloudSpeechProvider,
   EnvironmentSpeechPostProcessingRequest,
+  type EnvironmentSpeechModels,
+  type EnvironmentSpeechStatus,
   SPEECH_MAX_OPTIONS_BYTES,
   SPEECH_STREAM_MAX_CHUNK_BYTES,
   SpeechAcceleration,
@@ -123,6 +125,9 @@ interface LiveStream {
 export interface HyperVoiceMain {
   listNameAliases(account: string): Promise<readonly HyperVoiceNameAlias[]>;
   changeNameAlias(account: string, spokenName: string, alias?: HyperVoiceNameAlias): Promise<readonly HyperVoiceNameAlias[]>;
+  /** Local speech status and models, read only (Hyper-Bot core tool hypertask_voice_status). */
+  speechStatus(): Promise<EnvironmentSpeechStatus>;
+  speechModels(): Promise<EnvironmentSpeechModels>;
   /** Closes live streams and the speech runtime, which kills the native worker. */
   dispose(): Promise<void>;
 }
@@ -325,6 +330,8 @@ export function registerHyperVoiceIpc(options: {
   return {
     listNameAliases: async account => run((await settingsService()).listNameAliases(account)),
     changeNameAlias: async (account, spokenName, alias) => run((await settingsService()).changeNameAlias(account, spokenName, alias)),
+    speechStatus: async () => run((await speech()).status),
+    speechModels: async () => run((await speech()).models(false)),
     async dispose() {
       for (const id of [...streams.keys()]) closeStream(id);
       await runtime.dispose();

@@ -18,6 +18,7 @@ import {
 import { useHyperUpdates } from '@/components/app/useHyperUpdates';
 import { useTr } from '@/i18n';
 import { showToast } from '@/ui/toast';
+import { hyperDeveloperMode } from './HyperDeveloperMode';
 import {
   SettingResetButton,
   SettingsPageContainer,
@@ -34,6 +35,7 @@ export const DEFAULT_DESKTOP_SETTINGS_SNAPSHOT: HyperDesktopSettingsSnapshot = {
   hotkey: HYPER_DESKTOP_HOTKEY_LABEL,
   hotkeyRegistered: false,
   updateReleaseUri: HYPER_UPDATES_DEFAULT_URI,
+  developerMode: false,
 };
 
 function formatFallback(template: string, namedArgs?: Record<string, string | number>): string {
@@ -84,6 +86,7 @@ export function HyperDesktopSettingsView({
   const autoStartTitle = t('hyperDesktop.autoStart.title', 'Start HyperTask with your OS');
   const closeToTrayTitle = t('hyperDesktop.closeToTray.title', 'Keep running in system tray when closed');
   const releaseUriTitle = t('hyperDesktop.updates.releaseUriTitle', 'Release updates URI');
+  const developerModeTitle = t('hyperDesktop.developerMode.title', 'Developer mode');
 
   const savedReleaseUri = settings.updateReleaseUri || HYPER_UPDATES_DEFAULT_URI;
   const [draftReleaseUri, setDraftReleaseUri] = useState(savedReleaseUri);
@@ -363,6 +366,28 @@ export function HyperDesktopSettingsView({
           }
         />
       </SettingsSection>
+
+      <SettingsSection
+        id="desktop-developer"
+        title={t('hyperDesktop.developerSectionTitle', 'Developer')}
+      >
+        <SettingsRow
+          id="desktop-developer-mode"
+          title={developerModeTitle}
+          description={t(
+            'hyperDesktop.developerMode.description',
+            'Show developer details, such as Hyper-Bot core tools in Bot settings. Bots can use core tools whether or not this is on; it only shows them and their approval settings.',
+          )}
+          control={
+            <Switch
+              aria-label={developerModeTitle}
+              checked={settings.developerMode === true}
+              disabled={busy}
+              onCheckedChange={(checked) => onUpdate({ developerMode: Boolean(checked) })}
+            />
+          }
+        />
+      </SettingsSection>
     </SettingsPageContainer>
   );
 }
@@ -391,8 +416,12 @@ export function HyperDesktopSettingsSection() {
       .finally(() => {
         if (alive) setBusy(false);
       });
+    const stop = desktop.onSettingsChanged?.((snapshot) => {
+      if (alive && snapshot) setSettings(snapshot);
+    });
     return () => {
       alive = false;
+      stop?.();
     };
   }, []);
 
@@ -404,7 +433,10 @@ export function HyperDesktopSettingsSection() {
     void desktop
       .setSettings(patch)
       .then((next) => {
-        if (next) setSettings(next);
+        if (next) {
+          setSettings(next);
+          hyperDeveloperMode.set(next.developerMode === true);
+        }
         if (typeof patch.updateReleaseUri === 'string') {
           showToast({ type: 'success', message: 'Release updates URI saved.' });
         }

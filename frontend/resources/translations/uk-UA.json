@@ -2585,5 +2585,118 @@
     "uploadSuccessDescription": "Файл успішно завантажено",
     "uploadFailedDescription": "Не вдалося завантажити файл",
     "uploadingDescription": "Файл завантажується"
+  },
+  "hyperDesktop": {
+    "developerSectionTitle": "Розробник",
+    "developerMode": {
+      "title": "Режим розробника",
+      "description": "Показувати відомості для розробників, наприклад основні інструменти Hyper-Bot у налаштуваннях бота. Боти можуть використовувати основні інструменти незалежно від цього параметра; він лише показує їх разом із налаштуваннями схвалення."
+    }
+  },
+  "hyperFolderBrowser": {
+    "sort": {
+      "name": "Ім'я",
+      "modified": "Дата змінення",
+      "type": "Тип",
+      "size": "Розмір"
+    },
+    "view": {
+      "grid": "Великі значки",
+      "tiles": "Плитка",
+      "list": "Список",
+      "details": "Таблиця"
+    },
+    "viewToggle": "Вигляд: {view}",
+    "viewMenu": "Вигляд: {view}",
+    "viewButton": "Вигляд",
+    "layout": "Макет",
+    "sortButton": "Сортування",
+    "sortBy": "Сортувати за",
+    "sortMenu": "Сортування за: {key}, {direction}",
+    "ascending": "За зростанням",
+    "descending": "За спаданням",
+    "ascendingState": "за зростанням",
+    "descendingState": "за спаданням",
+    "items": {
+      "one": "{} елемент",
+      "other": "Елементів: {}"
+    },
+    "results": {
+      "one": "{} результат",
+      "other": "Результатів: {}"
+    },
+    "folderAria": "Папка {name}, {items}",
+    "fileFolder": "Папка з файлами",
+    "fileFolderItems": "Папка з файлами · {items}",
+    "actions": "Дії",
+    "upOneLevel": "На рівень вище",
+    "upOneLevelHint": "На рівень вище (Backspace)",
+    "folderPath": "Шлях до папки",
+    "openFolder": "Відкрити папку",
+    "openFolderNamed": "Відкрити папку {name}",
+    "open": "Відкрити",
+    "close": "Закрити",
+    "openFile": "Відкрити {name}",
+    "closePreviewOf": "Закрити попередній перегляд {name}",
+    "previewOf": "Попередній перегляд {name}",
+    "download": "Завантажити",
+    "downloadFile": "Завантажити {name}",
+    "deleteFile": "Видалити {name}",
+    "confirmDelete": "Підтвердити видалення {name}",
+    "keep": "Залишити",
+    "delete": "Видалити",
+    "emptyFile": "(Порожній файл)",
+    "emptyTitle": "Ця папка порожня",
+    "emptyDescription": "Файли, створені або вивантажені сюди, з'являться в цій папці.",
+    "loading": "Завантаження файлів…",
+    "noMatch": "Немає файлів, що відповідають «{query}»",
+    "clearFilter": "Очистити фільтр",
+    "filterFiles": "Фільтрувати файли",
+    "search": "Пошук у {folder}",
+    "upload": "Вивантажити",
+    "uploading": "Вивантаження…",
+    "refresh": "Оновити",
+    "saved": "Файл {name} збережено.",
+    "viewModeGroup": "Режим перегляду папки",
+    "errors": {
+      "openFolder": "Не вдалося відкрити папку.",
+      "refresh": "Не вдалося оновити папку.",
+      "openFile": "Не вдалося відкрити {name}.",
+      "saveFile": "Не вдалося зберегти {name}.",
+      "deleteFile": "Не вдалося видалити {name}."
+    }
+  },
+  "hyperProjectFiles": {
+    "title": "Файли проєкту",
+    "fileCount": {
+      "one": "{} файл",
+      "other": "Файлів: {}"
+    },
+    "folderTitle": "Файли проєкту {project}",
+    "folderPath": "{project} / Файли",
+    "folderPathFallback": "Проєкт / Файли",
+    "openFolder": "Відкрити папку проєкту",
+    "emptyTitle": "Немає файлів проєкту",
+    "emptyDescription": "Тут зберігаються файли, які Hyper-Bot створює для цього проєкту.",
+    "loadFailed": "Не вдалося завантажити файли проєкту.",
+    "unavailable": "Файли проєкту недоступні."
+  },
+  "hyperBotTools": {
+    "coreTitle": "Основні інструменти",
+    "coreRegion": "Основні інструменти @{botId}",
+    "coreIntro": "Кожен бот має основні інструменти для роботи в застосунку HyperTask. Читання потребує підтвердження на рівні Supervised, запис потребує підтвердження, якщо бот не має доступу Full, а деструктивні інструменти запитують щоразу, якщо ви не вимкнули Ask для цього інструмента."
+  },
+  "hyperBotLiveExcel": {
+    "title": "Дозволити цьому боту керувати відкритими книгами Excel",
+    "description": "Бот може отримувати список книг, відкритих у настільному Microsoft Excel у Windows, читати та змінювати їх. Перед змінами та збереженням він спершу запитує ваше схвалення й показує книгу, аркуш і діапазон, якщо ви не вимкнули Ask для цього інструмента. Вмикайте це лише для ботів, яким довіряєте свої відкриті файли.",
+    "unavailable": "Недоступно на цьому ПК: {problem}",
+    "ready": "Настільний Microsoft Excel доступний.",
+    "group": "Відкриті книги Excel",
+    "tools": {
+      "list": "Перегляд списку відкритих книг Excel",
+      "read": "Читання діапазонів у відкритих книгах Excel",
+      "write": "Змінення клітинок у відкритих книгах Excel",
+      "save": "Збереження відкритих книг Excel"
+    }
   }
 }

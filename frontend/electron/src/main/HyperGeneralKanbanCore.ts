@@ -9,7 +9,7 @@ import { hyperIsSharedWorkspace } from './HyperSharedWorkspace';
 import type { CoreProcess, CoreReply } from './core/process';
 import { Status } from './core/protocol';
 
-/** A single main-process queue covers Home, the calendar pin, Task Hub and every bot. */
+/** A single main-process queue covers Home, General calendar initialization, Task Hub and every bot. */
 export function hyperCoreWithGeneralKanban(request: CoreProcess['request'], currentSpace?: () => Promise<unknown>): CoreProcess['request'] {
   const empty = new Uint8Array();
   let queue: Promise<unknown> = Promise.resolve();

@@ -4,8 +4,7 @@ import { ReminderPBSchema, type ReminderPB } from '@shared/protobuf/hyper-user/r
 import type { ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { DocumentEventOpenDocument, UserEventGetAllReminders, UserEventRemoveReminder, UserEventUpdateReminder } from '@/backend/events';
 import { ViewBackendService } from '@/features/view/view-service';
-import { isDatabaseLayout } from '@/features/view/view-ext';
-import { blockDelta, deltaMentionsReminder, findBlock } from '../notifications/reminder-document';
+import { hyperReminderInInbox } from '@shared/HyperReminderInbox';
 
 /** ReminderMetaKeys (user/application/reminder/reminder_extension.dart). */
 export const ReminderMetaKeys = {
@@ -98,21 +97,16 @@ let allViews: ViewPB[] = [];
 let timer: number | undefined;
 let onFocus: (() => void) | null = null;
 
-/** checkReminderAvailable: due (or read), its view exists, and for documents the mention still exists. */
-async function checkReminderAvailable(reminder: ReminderPB, reminderIds: Set<string>): Promise<boolean> {
-  if (!(Date.now() > scheduledAtMs(reminder)) && !reminder.isRead) return false;
-  const view = allViews.find((v) => v.id === reminder.objectId);
-  if (!view) return false;
-  if (isDatabaseLayout(view.layout)) return true;
-  const blockId = reminder.meta[ReminderMetaKeys.blockId];
-  if (blockId === undefined) return false;
-  const doc = await DocumentEventOpenDocument({ documentId: view.id });
-  if (!doc.ok) return false;
-  const block = findBlock(doc.value, blockId);
-  if (!block) return false;
-  const delta = blockDelta(doc.value, block);
-  if (!delta) return false;
-  return deltaMentionsReminder(delta, reminderIds);
+/** checkReminderAvailable: due (or read), its view exists, and for documents the mention still exists (shared rule). */
+function checkReminderAvailable(reminder: ReminderPB, reminderIds: Set<string>): Promise<boolean> {
+  return hyperReminderInInbox(reminder, reminderIds, {
+    now: Date.now(),
+    view: (viewId) => allViews.find((v) => v.id === viewId),
+    openDocument: async (documentId) => {
+      const doc = await DocumentEventOpenDocument({ documentId });
+      return doc.ok ? doc.value : null;
+    },
+  });
 }
 
 function periodicCheck() {

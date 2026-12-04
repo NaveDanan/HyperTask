@@ -146,40 +146,60 @@ function readThemeState(): Pick<AppearanceState, 'themePreference' | 'themeHalve
   const libraryThemes = parseStoredThemes(KeyValueStorage.get(CUSTOM_THEMES_KEY));
   setCustomThemeLibrary(libraryThemes);
   return {
-    themePreference: KeyValueStorage.get(THEME_PREFERENCE_KEY) || 'system',
-    themeHalves: parseThemeHalves(KeyValueStorage.get(THEME_HALVES_KEY)),
+    themePreference: themeSelection?.preference ?? (KeyValueStorage.get(THEME_PREFERENCE_KEY) || 'system'),
+    themeHalves: parseThemeHalves(storedThemeHalves()),
     libraryThemes,
   };
 }
 
+/**
+ * The theme selection (preference and raw halves) as the owner last chose it. Every change goes through
+ * saveThemeSelection: it applies in memory at once, in call order, and the saves run one at a time, each writing the
+ * whole selection as it is when that save runs, both keys in one write. A slow earlier save (e.g. a bot's) therefore
+ * never lands after a newer choice: the last action wins on disk too.
+ */
+let themeSelection: { preference: ThemePreference; halves: string | null } | null = null;
+let themeSaves: Promise<void> = Promise.resolve();
+
+function saveThemeSelection(preference: ThemePreference, halves: string | null): Promise<void> {
+  themeSelection = { preference, halves };
+  useAppearanceStore.setState({ themePreference: preference, themeHalves: parseThemeHalves(halves) });
+  const save = themeSaves.then(() => {
+    const latest = themeSelection!;
+    return KeyValueStorage.update({ [THEME_PREFERENCE_KEY]: latest.preference, [THEME_HALVES_KEY]: latest.halves });
+  });
+  themeSaves = save.catch(() => {});
+  return save;
+}
+
+function storedThemeHalves(): string | null {
+  return themeSelection ? themeSelection.halves : KeyValueStorage.get(THEME_HALVES_KEY);
+}
+
 /** The stored halves, including ids of themes that are not loaded (t3code's readThemeHalvesRaw). */
 export function readThemeHalvesRaw(): { light?: string; dark?: string } {
-  return parseThemeHalvesRaw(KeyValueStorage.get(THEME_HALVES_KEY));
+  return parseThemeHalvesRaw(storedThemeHalves());
 }
 
 export const themeActions = {
   /** t3code's setTheme: a whole theme replaces the light/dark mix. */
-  async setTheme(next: ThemePreference): Promise<void> {
-    useAppearanceStore.setState({ themePreference: next, themeHalves: null });
-    await KeyValueStorage.remove(THEME_HALVES_KEY);
-    await KeyValueStorage.set(THEME_PREFERENCE_KEY, next);
+  setTheme(next: ThemePreference): Promise<void> {
+    return saveThemeSelection(next, null);
   },
   /** t3code's setThemeHalf: picks a theme for one appearance; null drops that half. */
-  async setThemeHalf(appearance: ThemeAppearance, themeId: string | null): Promise<void> {
+  setThemeHalf(appearance: ThemeAppearance, themeId: string | null): Promise<void> {
     const next: { light?: string; dark?: string } = { ...readThemeHalvesRaw() };
     if (themeId === null) delete next[appearance];
     else next[appearance] = themeId;
     const raw = next.light === undefined && next.dark === undefined ? null : JSON.stringify(next);
-    useAppearanceStore.setState({ themeHalves: parseThemeHalves(raw) });
-    if (raw === null) await KeyValueStorage.remove(THEME_HALVES_KEY);
-    else await KeyValueStorage.set(THEME_HALVES_KEY, raw);
+    return saveThemeSelection(useAppearanceStore.getState().themePreference, raw);
   },
   /** Saves the custom library and re-resolves the theme, whose definition may have changed. */
   async saveLibrary(themes: ReadonlyArray<ThemeDefinition>): Promise<void> {
     setCustomThemeLibrary(themes);
     useAppearanceStore.setState({
       libraryThemes: themes,
-      themeHalves: parseThemeHalves(KeyValueStorage.get(THEME_HALVES_KEY)),
+      themeHalves: parseThemeHalves(storedThemeHalves()),
     });
     await KeyValueStorage.set(CUSTOM_THEMES_KEY, JSON.stringify(themes));
   },
@@ -254,6 +274,24 @@ export async function loadAppearance(): Promise<void> {
   }
   render();
   loadAppearancePrefs();
+}
+
+/**
+ * Re-reads the appearance and date/time settings after a bot changed them in the core (HyperDesktop 'reload-settings'),
+ * so the window shows them and the next local change does not write the old values back.
+ */
+export async function reloadAppearance(): Promise<void> {
+  const [appearance, dateTime] = await Promise.all([UserEventGetAppearanceSetting(), UserEventGetDateTimeSettings()]);
+  // Each one is refreshed on its own: a failed date/time read must not leave the old appearance (e.g. its theme mode)
+  // cached, which the next local change (a font) would write back over the bot's change.
+  if (dateTime.ok) useAppearanceStore.setState({ dateTime: dateTime.value });
+  if (!appearance.ok) return;
+  const before = useAppearanceStore.getState().appearance.locale;
+  useAppearanceStore.setState({ appearance: appearance.value });
+  const locale = appearance.value.locale;
+  if (locale?.languageCode && (locale.languageCode !== before?.languageCode || locale.countryCode !== before?.countryCode)) {
+    await applyLocale(resolveLocale(locale.languageCode, locale.countryCode));
+  }
 }
 
 /** Read-modify-write of the whole AppearanceSettingsPB, as the Flutter cubit re-sends it. */

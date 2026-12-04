@@ -11,6 +11,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
+import { HyperFileTypeIcon } from '@/components/HyperFileTypeIcon';
 import { cn } from '@/lib/utils';
 import { hyperHubRelative } from '../HyperTaskHubFormat';
 import { useHyperHubReasonLocale } from '../HyperWhyPopover';
@@ -104,7 +105,7 @@ export function HyperMeetingBriefSections({ brief, row, expandThreads = false }:
     <HyperBriefSection title="Recent threads" count={brief.threads.length}>{brief.threads.flatMap(thread =>
       (expandThreads ? thread.messages : thread.messages.slice(0, 1)).map(message => row(message,
         <>{!expandThreads && thread.messages.length > 1 && <p className="mt-0.5 text-2xs text-muted-foreground">+{thread.messages.length - 1} more in this thread</p>}
-          {message.attachmentNames?.length ? <p className="mt-0.5 truncate text-2xs text-muted-foreground">Attachments: {message.attachmentNames.join(', ')}</p> : null}</>)))}</HyperBriefSection>
+          {message.attachmentNames?.length ? <div className="mt-1 flex flex-wrap items-center gap-1 text-2xs text-muted-foreground" aria-label="Attachments">{message.attachmentNames.map((name, index) => <span key={`${name}-${index}`} title={name} className="inline-flex max-w-44 min-w-0 items-center gap-1 rounded border border-border/70 bg-muted/40 px-1.5 py-0.5 text-foreground/85"><HyperFileTypeIcon name={name} size={12} /><span dir="auto" className="truncate">{name}</span></span>)}</div> : null}</>)))}</HyperBriefSection>
     <HyperBriefSection title="Last time" count={brief.priorDecisions.length}>{brief.priorDecisions.map(item => row(item))}</HyperBriefSection>
     <HyperBriefSection title="Linked documents" count={brief.linkedDocuments.length} empty="No linked documents.">{brief.linkedDocuments.map(item => row(item))}</HyperBriefSection>
   </>;

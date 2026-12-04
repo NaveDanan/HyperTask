@@ -661,5 +661,118 @@
   "views": {
     "deleteContentTitle": "Är du säker på att du vill ta bort {pageType}?",
     "deleteContentCaption": "om du tar bort denna {pageType} kan du återställa den från papperskorgen."
+  },
+  "hyperDesktop": {
+    "developerSectionTitle": "Utvecklare",
+    "developerMode": {
+      "title": "Utvecklarläge",
+      "description": "Visa utvecklarinformation, till exempel kärnverktygen för Hyper-Bot i botinställningarna. Botar kan använda kärnverktyg oavsett om detta är på eller inte; det visar bara verktygen och deras godkännandeinställningar."
+    }
+  },
+  "hyperFolderBrowser": {
+    "sort": {
+      "name": "Namn",
+      "modified": "Ändringsdatum",
+      "type": "Typ",
+      "size": "Storlek"
+    },
+    "view": {
+      "grid": "Stora ikoner",
+      "tiles": "Paneler",
+      "list": "Lista",
+      "details": "Detaljer"
+    },
+    "viewToggle": "Vyn {view}",
+    "viewMenu": "Vy: {view}",
+    "viewButton": "Visa",
+    "layout": "Layout",
+    "sortButton": "Sortera",
+    "sortBy": "Sortera efter",
+    "sortMenu": "Sortera efter {key}, {direction}",
+    "ascending": "Stigande",
+    "descending": "Fallande",
+    "ascendingState": "stigande",
+    "descendingState": "fallande",
+    "items": {
+      "one": "{} objekt",
+      "other": "{} objekt"
+    },
+    "results": {
+      "one": "{} resultat",
+      "other": "{} resultat"
+    },
+    "folderAria": "Mappen {name}, {items}",
+    "fileFolder": "Filmapp",
+    "fileFolderItems": "Filmapp · {items}",
+    "actions": "Åtgärder",
+    "upOneLevel": "Upp en nivå",
+    "upOneLevelHint": "Upp en nivå (Backsteg)",
+    "folderPath": "Mappsökväg",
+    "openFolder": "Öppna mapp",
+    "openFolderNamed": "Öppna mappen {name}",
+    "open": "Öppna",
+    "close": "Stäng",
+    "openFile": "Öppna {name}",
+    "closePreviewOf": "Stäng förhandsvisningen av {name}",
+    "previewOf": "Förhandsvisning av {name}",
+    "download": "Ladda ned",
+    "downloadFile": "Ladda ned {name}",
+    "deleteFile": "Ta bort {name}",
+    "confirmDelete": "Bekräfta borttagning av {name}",
+    "keep": "Behåll",
+    "delete": "Ta bort",
+    "emptyFile": "(Tom fil)",
+    "emptyTitle": "Den här mappen är tom",
+    "emptyDescription": "Filer som skapas eller laddas upp här visas i den här mappen.",
+    "loading": "Läser in filer…",
+    "noMatch": "Inga filer matchar ”{query}”",
+    "clearFilter": "Rensa filter",
+    "filterFiles": "Filtrera filer",
+    "search": "Sök i {folder}",
+    "upload": "Ladda upp",
+    "uploading": "Laddar upp…",
+    "refresh": "Uppdatera",
+    "saved": "{name} har sparats.",
+    "viewModeGroup": "Visningsläge för mapp",
+    "errors": {
+      "openFolder": "Mappen kunde inte öppnas.",
+      "refresh": "Mappen kunde inte uppdateras.",
+      "openFile": "Det gick inte att öppna {name}.",
+      "saveFile": "Det gick inte att spara {name}.",
+      "deleteFile": "Det gick inte att ta bort {name}."
+    }
+  },
+  "hyperProjectFiles": {
+    "title": "Projektfiler",
+    "fileCount": {
+      "one": "{} fil",
+      "other": "{} filer"
+    },
+    "folderTitle": "Filer för {project}",
+    "folderPath": "{project} / Filer",
+    "folderPathFallback": "Projekt / Filer",
+    "openFolder": "Öppna projektmappen",
+    "emptyTitle": "Inga projektfiler",
+    "emptyDescription": "Filer som Hyper-Bot skapar för det här projektet sparas här.",
+    "loadFailed": "Projektfilerna kunde inte läsas in.",
+    "unavailable": "Projektfilerna är inte tillgängliga."
+  },
+  "hyperBotTools": {
+    "coreTitle": "Kärnverktyg",
+    "coreRegion": "Kärnverktyg för @{botId}",
+    "coreIntro": "Varje bot har kärnverktyg för att arbeta i HyperTask-appen. Läsningar frågar på nivån Supervised, skrivningar frågar om inte boten har Full åtkomst, och destruktiva verktyg frågar varje gång om du inte stänger av Ask för det verktyget."
+  },
+  "hyperBotLiveExcel": {
+    "title": "Tillåt den här boten att styra öppna Excel-arbetsböcker",
+    "description": "Boten kan lista, läsa och ändra arbetsböcker som är öppna i Microsoft Excel för skrivbordet i Windows. Ändringar och sparningar ber dig först om godkännande och visar arbetsboken, bladet och området, om du inte stänger av Ask för det verktyget. Aktivera detta bara för botar som du anförtror dina öppna filer.",
+    "unavailable": "Inte tillgängligt på den här datorn: {problem}",
+    "ready": "Microsoft Excel för skrivbordet är tillgängligt.",
+    "group": "Öppna Excel-arbetsböcker",
+    "tools": {
+      "list": "Lista öppna Excel-arbetsböcker",
+      "read": "Läsa områden i öppna Excel-arbetsböcker",
+      "write": "Ändra celler i öppna Excel-arbetsböcker",
+      "save": "Spara öppna Excel-arbetsböcker"
+    }
   }
 }

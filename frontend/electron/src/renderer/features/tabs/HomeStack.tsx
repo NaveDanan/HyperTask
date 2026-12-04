@@ -14,6 +14,7 @@ import type { Plugin } from './plugin';
 import { SecondaryView } from './SecondaryView';
 import { TabsManager } from './TabsManager';
 import { tabsActions, useTabsStore, type Tab } from './tabs-store';
+import { HyperTabKeyContext } from './HyperTabGuards';
 
 const onDeleted = (view: ViewPB, index?: number) => void didDeleteStackWidget(view, index);
 
@@ -45,7 +46,9 @@ function TabPage({ tab, active }: { tab: Tab; active: boolean }) {
     return () => observer.disconnect();
   }, []);
 
+  // Editors below report unsaved drafts for this tab (HyperTabGuards), so a bot never closes or replaces it over them.
   return (
+    <HyperTabKeyContext.Provider value={tab.key}>
     <div ref={ref} className={cn("absolute inset-0", active ? "flex" : "hidden")}>
       <div className="flex min-w-0 flex-1 flex-col">
         {topBar && <ProvideViewScope scope={scope}>
@@ -59,6 +62,7 @@ function TabPage({ tab, active }: { tab: Tab; active: boolean }) {
       </div>
       <SecondaryView tab={tab} adaptedPercentageWidth={(width * 3) / 7} />
     </div>
+    </HyperTabKeyContext.Provider>
   );
 }
 

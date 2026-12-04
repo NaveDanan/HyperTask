@@ -117,8 +117,8 @@ export function DatabaseEventDeleteRows(payload: MessageInitShape<typeof Repeate
   return request('DeleteRows', toBinary(RepeatedRowIdPBSchema, create(RepeatedRowIdPBSchema, payload)));
 }
 
-export function DatabaseEventDuplicateRow(payload: MessageInitShape<typeof DatabaseViewRowIdPBSchema>): Promise<HyperResult<void>> {
-  return request('DuplicateRow', toBinary(DatabaseViewRowIdPBSchema, create(DatabaseViewRowIdPBSchema, payload)));
+export function DatabaseEventDuplicateRow(payload: MessageInitShape<typeof DatabaseViewRowIdPBSchema>): Promise<HyperResult<RowMetaPB>> {
+  return request('DuplicateRow', toBinary(DatabaseViewRowIdPBSchema, create(DatabaseViewRowIdPBSchema, payload)), RowMetaPBSchema);
 }
 
 export function DatabaseEventMoveRow(payload: MessageInitShape<typeof MoveRowPayloadPBSchema>): Promise<HyperResult<void>> {

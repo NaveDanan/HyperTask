@@ -11,8 +11,10 @@ export function HyperBotStatusDot({ summary }: { summary?: HyperBotsRoomSummary 
   if (!summary || !summary.pendingApprovals && !summary.activeRun && !summary.unread) return null;
   return <span className={cn('status-dot', summary.pendingApprovals ? 'is-attention' : summary.activeRun ? 'is-working' : 'is-unread')} role="img" aria-label={summary.pendingApprovals ? summary.pendingApprovals + ' waiting for you' : summary.activeRun ? 'Working' : 'Unread activity'} />;
 }
-const connectionLabels = { model: 'Model', outlook: 'Outlook', jira: 'Jira', newsletter: 'Newsletter' } satisfies Record<keyof HyperBotsConnections, string>;
-const connectionKeys = Object.keys(connectionLabels) as (keyof HyperBotsConnections)[];
+// Desktop Excel is an opt-in per bot, so its status shows under that switch in Bot settings, not in this list.
+type HyperBotListedConnection = Exclude<keyof HyperBotsConnections, 'excel'>;
+const connectionLabels = { model: 'Model', outlook: 'Outlook', jira: 'Jira', newsletter: 'Newsletter' } satisfies Record<HyperBotListedConnection, string>;
+const connectionKeys = Object.keys(connectionLabels) as HyperBotListedConnection[];
 const connectionStatuses = { ready: 'Connected', checking: 'Checking', problem: 'Needs setup' };
 
 function HyperBotConnectionList({ connections, compact, connectedOnly = false }: { connections: HyperBotsConnections; compact: boolean; connectedOnly?: boolean }) {

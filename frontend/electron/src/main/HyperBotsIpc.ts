@@ -3,16 +3,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
-import { HyperBotFileTarget, HyperBotUploads, HyperBotVaultInput, hyperBotSupportsUpload } from '@shared/HyperBotFiles';
+import { HyperBotFileTarget, HyperBotProjectFileTarget, HyperBotProjectId, HyperBotUploads, type HyperBotFileScope, HyperBotVaultInput, hyperBotSupportsUpload } from '@shared/HyperBotFiles';
 import { HyperBotSecretAnswer } from '@shared/HyperBotSecrets';
 import { HyperBotNotesEdit, HyperBotNotesUndo } from '@shared/HyperBotNotes';
 import { hyperBotDiskRealPath, hyperBotDiskWrite } from './HyperBotDisk';
 import { hyperBotHoldWindowsDirectory } from './HyperBotWindowsFiles';
+import type { HyperBotWorkspace } from './HyperBotWorkspace';
 import { hyperBotValidateDocument } from './HyperBotDocuments';
-import { HyperBotA2uiInteractionSchema } from '@shared/HyperBotA2ui';
+import { HyperBotOpenUiInteractionSchema } from '@shared/HyperOpenUiSpec';
 import { HyperBotAssetUpdate } from '@shared/HyperBotSkills';
 import { HyperBotPersonalizationTarget, HyperBotPersonalizationUpdate } from '@shared/HyperBotPersonalization';
-import { HYPER_BOT_AVATAR_SHAPES, HYPER_BOT_AVATAR_COLORS, HYPER_BOTS_TOOLS, HYPER_BOTS_PERMISSION_LEVELS, HYPER_BOTS_READ_POLICIES, HyperBotsChannel as B, hyperBotsPermissions, hyperBotSetPermissionLevel, type HyperBotsConnections, type HyperBotsEvent, type HyperBotsSnapshot, type HyperBotsToolName } from '@shared/HyperBots';
+import { HYPER_BOT_AVATAR_SHAPES, HYPER_BOT_AVATAR_COLORS, HYPER_BOTS_TOOLS, HYPER_BOTS_PERMISSION_LEVELS, HYPER_BOTS_READ_POLICIES, HyperBotsChannel as B, hyperBotsAskPolicies, hyperBotsPermissions, hyperBotSetPermissionLevel, type HyperBotsConnections, type HyperBotsEvent, type HyperBotsSnapshot, type HyperBotsToolName } from '@shared/HyperBots';
 import { HyperBotPermissionFields, HyperBotsRuntimeError, type HyperBotsRuntime } from './HyperBotsRuntime';
 import type { HyperBotsActive, HyperBotsHub, HyperBotsUser } from './HyperBotsHub';
 import { SettingsError, toIpcResult } from './settings-error';
@@ -31,7 +32,7 @@ export const HyperBotsArgs = {
   snapshot: z.strictObject({ roomId, limit, fromMessageId: uuid.optional() }),
   post: z.strictObject({ roomId, clientMessageId: uuid, text: z.string().max(20000), model: z.string().min(1).max(200).nullable().optional(), uploads: HyperBotUploads.optional() })
     .refine(({ text, uploads }) => Boolean(text.trim() || uploads?.length), 'Write a message or attach a file.'),
-  act: HyperBotA2uiInteractionSchema.extend({ roomId, clientMessageId: uuid }),
+  act: HyperBotOpenUiInteractionSchema.extend({ roomId, clientMessageId: uuid }),
   decide: z.strictObject({ approvalId: uuid, approved: z.boolean(), delivery: z.enum(['send', 'draft']).optional() }),
   settings: z.strictObject({
     version: z.literal(1),
@@ -41,7 +42,11 @@ export const HyperBotsArgs = {
     projectSharingVersion: z.literal(1).optional(),
     outlookRemovalVersion: z.literal(1).optional(),
     fileToolsVersion: z.literal(1).optional(),
-    bots: z.array(z.strictObject({ id: slug, name: z.string().trim().min(1).max(40), instructions: z.string().max(4000), model: z.string().max(200), tools: z.array(z.enum(toolNames)).max(toolNames.length), avatar: z.strictObject({ shape: z.enum(HYPER_BOT_AVATAR_SHAPES), color: z.enum(HYPER_BOT_AVATAR_COLORS) }).optional(), mode: z.enum(['personal', 'teammate']).optional(), ...HyperBotPermissionFields })).min(1).max(8),
+    artifactToolsVersion: z.literal(1).optional(),
+    artifactTemplateToolsVersion: z.literal(1).optional(),
+    projectDocumentsVersion: z.literal(1).optional(),
+    liveExcelVersion: z.literal(1).optional(),
+    bots: z.array(z.strictObject({ id: slug, name: z.string().trim().min(1).max(40), instructions: z.string().max(4000), model: z.string().max(200), tools: z.array(z.enum(toolNames)).max(toolNames.length), avatar: z.strictObject({ shape: z.enum(HYPER_BOT_AVATAR_SHAPES), color: z.enum(HYPER_BOT_AVATAR_COLORS) }).optional(), mode: z.enum(['personal', 'teammate']).optional(), liveExcel: z.boolean().optional(), ...HyperBotPermissionFields })).min(1).max(8),
     rooms: z.array(z.strictObject({ id: slug, name: z.string().trim().min(1).max(40), botIds: z.array(slug).max(8), kind: z.enum(['direct', 'group']).optional() })).min(1).max(24),
     // Only read tools take a policy; one left out is 'ask'.
     policy: z.strictObject(Object.fromEntries(readTools.map(name => [name, z.enum(['ask', 'allow']).optional()]))),
@@ -75,7 +80,8 @@ export function hyperBotsFailure(error: unknown): SettingsError {
 const CONNECTIONS_TTL_MS = 15_000;
 const CHANNELS = [B.Open, B.Snapshot, B.Post, B.Act, B.Decide, B.SaveSettings, B.Permissions, B.Skills, B.SaveSkill,
   B.Personalization, B.SavePersonalization, B.ListVault, B.AddVault, B.RemoveVault, B.CopyVault, B.SetVaultBotAccess, B.AnswerSecretRequest, B.OpenSecretSite,
-  B.ListFiles, B.OpenFolder, B.DeleteFile, B.SaveFile, B.OpenFile, B.Notes, B.SaveNotes, B.UndoNotes, B.Models, B.NewsletterConnection, B.SaveNewsletterConnection];
+  B.ListFiles, B.OpenFolder, B.ListProjectFolders, B.DeleteFile, B.SaveFile, B.OpenFile,
+  B.ListProjectFiles, B.OpenProjectFolder, B.OpenProjectFile, B.SaveProjectFile, B.DeleteProjectFile, B.Notes, B.SaveNotes, B.UndoNotes, B.Models, B.NewsletterConnection, B.SaveNewsletterConnection];
 
 /** When HyperBots could not start (e.g. its state file is unreadable), every call answers with why; the app keeps running. */
 export function registerHyperBotsUnavailable(problem: string): () => void {
@@ -156,7 +162,8 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
     return hyperBotsPermissions(runtime.saveSettings({
       ...current,
       permissionLevel: input,
-      bots: current.bots.map(bot => bot.permissionLevel === undefined ? { ...bot, toolPolicies: undefined } : bot),
+      // As for one bot (hyperBotSetPermissionLevel): Allow choices are cleared, explicit Ask choices stay.
+      bots: current.bots.map(bot => bot.permissionLevel === undefined ? { ...bot, toolPolicies: hyperBotsAskPolicies(bot.toolPolicies) } : bot),
     }));
   });
   handle(B.Models, null, () => deps.models());
@@ -205,57 +212,117 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
     if (!site) throw new SettingsError('state', 'This credential site is unavailable.');
     return shell.openExternal(site);
   });
-  handle(B.ListFiles, HyperBotPersonalizationTarget, ({ botId }, { runtime }) => runtime.workspace(botId).list(botId));
-  handle(B.DeleteFile, HyperBotFileTarget, (input, { runtime }) => {
+  // A projectId addresses that project's files folder (shared by the account's bots), never the bot folder, and only
+  // while the signed-in owner can access the project in the current workspace (the check the bots' file tools use).
+  const FolderTarget = HyperBotPersonalizationTarget.extend({ projectId: HyperBotProjectId.optional() });
+  const folderScope = ({ botId, projectId }: { botId: string; projectId?: string }, runtime: HyperBotsRuntime): Promise<HyperBotFileScope> =>
+    runtime.fileScope(botId, projectId);
+  handle(B.ListFiles, FolderTarget, async (input, { runtime }) => {
+    const scope = await folderScope(input, runtime);
+    return runtime.workspace(input.botId).listScope(scope);
+  });
+  handle(B.ListProjectFolders, null, (_, { runtime }) => runtime.projectFolders());
+  handle(B.DeleteFile, HyperBotFileTarget, async (input, { runtime }) => {
+    const scope = await folderScope(input, runtime);
     const workspace = runtime.workspace(input.botId, input.botInstance);
     if (input.digest) workspace.readFile(input);
-    workspace.delete(input.botId, input.name);
-    return workspace.list(input.botId);
+    workspace.deleteFile(input);
+    return workspace.listScope(scope);
   });
   const open = async (target: string) => {
     const error = await shell.openPath(target);
     if (error) throw new SettingsError('state', 'The operating system could not open this item.');
   };
-  handle(B.OpenFolder, HyperBotPersonalizationTarget, async ({ botId }, { runtime }) => {
-    const folder = runtime.workspace(botId).ensureFolder(botId);
+  handle(B.OpenFolder, FolderTarget, async (input, { runtime }) => {
+    const scope = await folderScope(input, runtime);
+    const workspace = runtime.workspace(input.botId);
+    // A project opens straight at its files; a bot opens at its folder (files, MEMORY.md, SOUL.md).
+    const folder = scope.kind === 'project' ? workspace.ensureScopeFilesDir(scope) : workspace.ensureFolder(input.botId);
     const release = hyperBotHoldWindowsDirectory(folder);
     try { await open(hyperBotDiskRealPath(folder)); } finally { release(); }
   });
-  handle(B.OpenFile, HyperBotFileTarget, async (input, { runtime }) => {
-    const workspace = runtime.workspace(input.botId, input.botInstance);
-    const data = workspace.readFile(input);
-    if (!hyperBotSupportsUpload(input.name)) {
-      const file = workspace.filePath(input.botId, input.name);
-      const release = hyperBotHoldWindowsDirectory(path.dirname(file));
-      try { shell.showItemInFolder(hyperBotDiskRealPath(file)); } finally { release(); }
+  /**
+   * Opens a stored file: text comes back for the in-app preview, a supported document opens from a temporary copy in its
+   * app, anything else is shown in its folder. `recheck` confirms the target is still addressable after validation.
+   */
+  const openStored = async (runtime: HyperBotsRuntime, name: string, data: Buffer, file: () => string, recheck: () => unknown) => {
+    if (!hyperBotSupportsUpload(name)) {
+      const target = file();
+      const release = hyperBotHoldWindowsDirectory(path.dirname(target));
+      try { shell.showItemInFolder(hyperBotDiskRealPath(target)); } finally { release(); }
       return null;
     }
-    const type = await hyperBotValidateDocument(input.name, data);
+    const type = await hyperBotValidateDocument(name, data);
     if ((await deps.hub.current()).runtime !== runtime) throw new SettingsError('state', 'The signed-in account changed.');
-    runtime.workspace(input.botId, input.botInstance);
+    await recheck();
     if (type === 'text') {
       const text = data.toString('utf8');
       return text.length > 64_000 ? text.slice(0, 64_000) + '\n\n[Preview limited to 64,000 characters]' : text;
     }
     const folder = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'hypertask-bot-open-'));
-    const copy = path.join(folder, input.name);
+    const copy = path.join(folder, name);
     const cleanup = () => { try { fs.unlinkSync(copy); fs.rmdirSync(folder); } catch { /* the associated app may still hold the file */ } };
     try { hyperBotDiskWrite(copy, data, false); await open(hyperBotDiskRealPath(copy)); }
     catch (error) { cleanup(); throw error; }
     setTimeout(cleanup, 30 * 60_000).unref();
     return null;
-  });
-  handle(B.SaveFile, HyperBotFileTarget, async (input, { runtime }, event) => {
-    runtime.workspace(input.botId, input.botInstance).readFile(input);
+  };
+  /** Saves a copy of a stored file where the owner chooses, outside the managed folders. `reread` addresses it again after the dialog. */
+  const saveStored = async (runtime: HyperBotsRuntime, event: IpcMainInvokeEvent, name: string, reread: () => Promise<{ workspace: HyperBotWorkspace; data: Buffer }>) => {
     const parent = BrowserWindow.fromWebContents(event.sender);
-    const options = { title: 'Save bot file', defaultPath: input.name };
+    const options = { title: 'Save bot file', defaultPath: name };
     const result = await (parent ? dialog.showSaveDialog(parent, options) : dialog.showSaveDialog(options));
     if (result.canceled || !result.filePath) return false;
     if ((await deps.hub.current()).runtime !== runtime) throw new SettingsError('state', 'The signed-in account changed.');
-    const workspace = runtime.workspace(input.botId, input.botInstance);
+    const { workspace, data } = await reread();
     if (workspace.contains(result.filePath)) throw new SettingsError('state', 'Choose a destination outside the managed bot folders.');
-    hyperBotDiskWrite(result.filePath, workspace.readFile(input), true);
+    hyperBotDiskWrite(result.filePath, data, true);
     return true;
+  };
+  handle(B.OpenFile, HyperBotFileTarget, async (input, { runtime }) => {
+    await folderScope(input, runtime);
+    const workspace = runtime.workspace(input.botId, input.botInstance);
+    const data = workspace.readFile(input);
+    return openStored(runtime, input.name, data, () => workspace.targetFilePath(input), () => runtime.workspace(input.botId, input.botInstance));
+  });
+  handle(B.SaveFile, HyperBotFileTarget, async (input, { runtime }, event) => {
+    await folderScope(input, runtime);
+    runtime.workspace(input.botId, input.botInstance).readFile(input);
+    return saveStored(runtime, event, input.name, async () => {
+      const workspace = runtime.workspace(input.botId, input.botInstance);
+      return { workspace, data: workspace.readFile(input) };
+    });
+  });
+  // The project page's Files section: a project's files folder addressed by the project alone, never through a bot.
+  const ProjectTarget = z.strictObject({ projectId: HyperBotProjectId });
+  handle(B.ListProjectFiles, ProjectTarget, async ({ projectId }, { runtime }) => {
+    const { workspace, scope } = await runtime.projectFileScope(projectId);
+    return workspace.listScope(scope);
+  });
+  handle(B.OpenProjectFolder, ProjectTarget, async ({ projectId }, { runtime }) => {
+    const { workspace, scope } = await runtime.projectFileScope(projectId);
+    const folder = workspace.ensureScopeFilesDir(scope);
+    const release = hyperBotHoldWindowsDirectory(folder);
+    try { await open(hyperBotDiskRealPath(folder)); } finally { release(); }
+  });
+  handle(B.OpenProjectFile, HyperBotProjectFileTarget, async (input, { runtime }) => {
+    const { workspace, scope } = await runtime.projectFileScope(input.projectId);
+    const data = workspace.readInScope(scope, input.name, input.digest);
+    return openStored(runtime, input.name, data, () => workspace.scopeFilePath(scope, input.name), () => runtime.projectFileScope(input.projectId));
+  });
+  handle(B.SaveProjectFile, HyperBotProjectFileTarget, async (input, { runtime }, event) => {
+    const first = await runtime.projectFileScope(input.projectId);
+    first.workspace.readInScope(first.scope, input.name, input.digest);
+    return saveStored(runtime, event, input.name, async () => {
+      const { workspace, scope } = await runtime.projectFileScope(input.projectId);
+      return { workspace, data: workspace.readInScope(scope, input.name, input.digest) };
+    });
+  });
+  handle(B.DeleteProjectFile, HyperBotProjectFileTarget, async (input, { runtime }) => {
+    const { workspace, scope } = await runtime.projectFileScope(input.projectId);
+    if (input.digest) workspace.readInScope(scope, input.name, input.digest);
+    workspace.deleteInScope(scope, input.name);
+    return workspace.listScope(scope);
   });
   handle(B.Notes, HyperBotPersonalizationTarget, ({ botId }, { runtime }) => runtime.notes(botId));
   handle(B.SaveNotes, HyperBotNotesEdit, ({ botId, content, revision }, { runtime }) => runtime.saveNotes(botId, content, revision));
