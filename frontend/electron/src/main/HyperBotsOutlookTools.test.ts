@@ -1,7 +1,13 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { HyperBotsToolError } from './HyperBotsRuntime';
 import { HyperOutlookLost } from './HyperOutlookBridge';
-import { hyperBotsOutlookTools, hyperBotsOutside } from './HyperBotsOutlookTools';
+import { HYPER_BOTS_MAX_RESULT } from './HyperBotsRuntime';
+import { HYPER_BOTS_MAIL_BATCH, hyperBotsMailCursorText, hyperBotsMailKey, hyperBotsOutlookTools, hyperBotsOutside } from './HyperBotsOutlookTools';
+import { HyperBotsStore } from './HyperBotsStore';
+import { HYPER_OUTLOOK_MAIL_CURSOR_KEYS } from './HyperOutlookSchema';
 import { SettingsError } from './settings-error';
 
 // Regression tests with a fake bridge. Real behaviour is checked in the HyperTask app against real Outlook.
@@ -21,7 +27,7 @@ const event = (extra: object = {}) => ({
 function setup(over: Record<string, (args: any) => unknown> = {}, cachedPerson?: (email: string) => unknown) {
   const ops: Record<string, (args: any) => unknown> = {
     'mail.account': () => account, 'mail.read': () => mail(), 'event.get': () => event(), list: () => [event()],
-    'mail.list': () => ({ items: [mail(), mail({ id: 'EF56', protected: true, preview: '' })], more: false, capped: false }),
+    'mail.list': () => ({ items: [mail({ at: '2026-11-17T07:00:00.0000000Z' }), mail({ id: 'EF56', protected: true, preview: '', at: '2026-11-17T07:00:00.0000000Z' })], more: false, capped: false, scan: null }),
     'mail.send': a => ({ delivery: a.delivery, subject: a.subject, to: a.to, cc: a.cc }), 'mail.reply': a => ({ delivery: a.delivery, subject: 'RE: Budget', to: ['dana@corp.example'], cc: [] }),
     'mail.forward': a => ({ delivery: a.delivery, subject: 'FW: Budget', to: a.to, cc: a.cc }), 'meeting.respond': a => ({ delivery: a.delivery, response: a.response, subject: 'Sync' }),
     create: a => event({ subject: a.subject }), update: () => event({ subject: 'Moved' }), 'event.forward': a => ({ mode: 'organizer', to: a.to }), ...over,
@@ -88,11 +94,11 @@ it('mail reads: list hides the text of protected mail, read never asks for more 
   const list = tool('outlook_list_messages');
   expect(await list.bind!({}, signal)).toEqual({ destination: 'Outlook mail on this PC', fingerprint: 'outlook:local-mail' });
   const rows = (await list.run(list.parse({ unreadOnly: true, from: 'dana' }), signal) as { messages: any[] }).messages;
-  expect(request).toHaveBeenCalledWith('mail.list', { folder: 'inbox', unreadOnly: true, since: null, before: null, from: 'dana', subject: '', offset: 0, max: 10, preview: true });
+  expect(request).toHaveBeenCalledWith('mail.list', { folder: 'inbox', unreadOnly: true, since: null, before: null, from: 'dana', subject: '', after: null, max: 10, preview: true });
   expect(rows[0]).toMatchObject({ id: ID, from: 'Dana <dana@corp.example>', importance: 'normal', preview: 'Hello' });
   expect(rows[1]).not.toHaveProperty('preview');
   expect(rows[1].protected).toMatch(/not shared/);
-  for (const bad of [{ folder: 'archive' }, { max: 51 }, { offset: 2001 }, { offset: -1 }, { since: '2026-11-17T00:00:00Z', before: '2026-11-01T00:00:00Z' }, { extra: 1 }]) expect(() => list.parse(bad)).toThrow(HyperBotsToolError);
+  for (const bad of [{ folder: 'archive' }, { max: 51 }, { offset: 2 }, { cursor: 'not a cursor' }, { cursor: 5 }, { since: '2026-11-17T00:00:00Z', before: '2026-11-01T00:00:00Z' }, { extra: 1 }]) expect(() => list.parse(bad)).toThrow(HyperBotsToolError);
   const read = tool('outlook_read_message');
   expect(() => read.parse({ id: 'not-hex' })).toThrow(HyperBotsToolError);
   expect(() => read.parse({ id: ID, maxChars: 30000 })).toThrow(HyperBotsToolError);
@@ -354,7 +360,7 @@ const ARCHIVE = { id: 'F2', name: 'Archive', path: 'Archive', kind: 'archive', i
 const SENT = { id: 'F3', name: 'Sent Items', path: 'Sent Items', kind: 'sent', items: 40, unread: 0, moveInto: false };
 const FOLDERS = [INBOX, PROJECTS, ARCHIVE, SENT];
 const target = (id: string, extra: object = {}) => ({ id, subject: `Mail ${id}`, from: { name: 'Dana', email: 'dana@corp.example' }, received: '2026-11-17T07:00:00.000Z',
-  folder: 'F0', folderPath: 'Inbox', unread: true, importance: 1, flag: 'none', categories: [], ...extra });
+  kind: 'mail', folder: 'F0', folderPath: 'Inbox', unread: true, importance: 1, flag: 'none', categories: [], ...extra });
 function organizing(over: Record<string, (args: any) => unknown> = {}) {
   return setup({
     'mail.folders': () => ({ folders: FOLDERS, truncated: false }),
@@ -362,14 +368,16 @@ function organizing(over: Record<string, (args: any) => unknown> = {}) {
     'mail.targets': a => a.ids.map((id: string) => target(id)),
     'mail.categories': () => [{ name: 'Finance', color: 7 }],
     'mail.move': a => ({ moved: a.ids.map((id: string) => ({ id, newId: id + '99' })), failed: [] }),
-    'mail.update': a => ({ updated: a.ids, failed: [] }),
+    'mail.update': a => ({ updated: a.ids, failed: [], flagKept: [] }),
     'mail.createFolder': a => ({ id: 'F9', name: a.name, path: 'Inbox/' + a.name, kind: 'folder', items: 0, unread: 0, moveInto: true }),
     ...over,
   });
 }
 
 it('lists mail folders and categories, and pages a folder by date range without reading message text when asked', async () => {
-  const pages = [{ items: [mail(), mail({ id: 'EF56', preview: '', flag: 'flagged', categories: ['Finance'] })], more: true, capped: false }, { items: [mail({ id: 'AA01' })], more: false, capped: true }];
+  const T1 = '2026-11-17T07:00:00.0000000Z', T2 = '2026-11-16T07:00:00.0000000Z';
+  const pages = [{ items: [mail({ at: T1 }), mail({ id: 'EF56', preview: '', flag: 'flagged', categories: ['Finance'], at: T2 })], more: true, capped: false, scan: null },
+    { items: [mail({ id: 'AA01', at: T2 })], more: false, capped: true, scan: { at: '2026-10-20T07:00:00.0000000Z', keys: [hyperBotsMailKey('AA02')] } }];
   const h = organizing({ 'mail.list': () => pages.shift() });
   const folders = await h.tool('outlook_list_mail_folders').run({}, signal) as { folders: any[] };
   expect(folders.folders).toEqual([
@@ -379,16 +387,57 @@ it('lists mail folders and categories, and pages a folder by date range without 
   expect(() => h.tool('outlook_list_mail_folders').parse({ extra: 1 })).toThrow(HyperBotsToolError);
   expect(await h.tool('outlook_list_categories').run({}, signal)).toEqual({ categories: ['Finance'] });
   const list = h.tool('outlook_list_messages');
-  const args = list.parse({ folder: 'F1', since: '2026-10-17T00:00:00Z', before: '2026-11-17T00:00:00Z', max: 2, preview: false });
-  const first = await list.run(args, signal) as { messages: any[]; nextOffset?: number };
-  expect(h.request).toHaveBeenLastCalledWith('mail.list', { folder: 'F1', unreadOnly: false, since: '2026-10-17T00:00:00.000Z', before: '2026-11-17T00:00:00.000Z', from: '', subject: '', offset: 0, max: 2, preview: false });
-  expect(first.nextOffset).toBe(2);
+  const args = { folder: 'F1', since: '2026-10-17T00:00:00Z', before: '2026-11-17T00:00:00Z', max: 2, preview: false };
+  const first = await list.run(list.parse(args), signal) as { messages: any[]; nextCursor?: string };
+  expect(h.request).toHaveBeenLastCalledWith('mail.list', { folder: 'F1', unreadOnly: false, since: '2026-10-17T00:00:00.000Z', before: '2026-11-17T00:00:00.000Z', from: '', subject: '', after: null, max: 2, preview: false });
   expect(first.messages[1]).toMatchObject({ id: 'EF56', flag: 'flagged', categories: ['Finance'] });
   expect(first.messages[1]).not.toHaveProperty('preview');
-  const second = await list.run(list.parse({ ...args as object, offset: first.nextOffset }), signal) as { messages: any[]; nextOffset?: number; note?: string };
-  expect(h.request).toHaveBeenLastCalledWith('mail.list', expect.objectContaining({ offset: 2 }));
-  expect(second).not.toHaveProperty('nextOffset');
-  expect(second.note).toMatch(/3000/);
+  expect(first.messages[1]).not.toHaveProperty('at');
+  // The next page starts right after the last message returned: its time, and the messages already handled at that time.
+  const second = await list.run(list.parse({ ...args, cursor: first.nextCursor }), signal) as { messages: any[]; nextCursor?: string; note?: string };
+  expect(h.request).toHaveBeenLastCalledWith('mail.list', expect.objectContaining({ after: { at: T2, keys: [hyperBotsMailKey('EF56')] } }));
+  // A scan Outlook capped continues from where it stopped.
+  expect(second.note).toMatch(/3000 messages; call again with nextCursor/);
+  expect(list.parse({ ...args, cursor: second.nextCursor })).toMatchObject({ cursor: { at: '2026-10-20T07:00:00.0000000Z', keys: [hyperBotsMailKey('AA02')] } });
+});
+
+it('pages continue after the messages already handled at the same time, and never hand back a cursor they would refuse', async () => {
+  const T = '2026-11-17T07:00:00.0000000Z';
+  const h = organizing({ 'mail.list': () => ({ items: [mail({ id: 'AB12', at: T }), mail({ id: 'CD34', at: T })], more: true, capped: false, scan: null }) });
+  const list = h.tool('outlook_list_messages');
+  // Keys of messages handled at that time on earlier pages carry over, so a run of messages sharing one time neither repeats nor skips.
+  const earlier = hyperBotsMailCursorText({ at: T, keys: [hyperBotsMailKey('EF56')] });
+  const page = await list.run(list.parse({ cursor: earlier, max: 2 }), signal) as { nextCursor: string };
+  expect(list.parse({ cursor: page.nextCursor })).toMatchObject({ cursor: { at: T, keys: [hyperBotsMailKey('EF56'), hyperBotsMailKey('AB12'), hyperBotsMailKey('CD34')] } });
+  // A key names a message whatever the case of its id, without carrying the id.
+  expect(hyperBotsMailKey('ab12')).toBe(hyperBotsMailKey('AB12'));
+  expect(hyperBotsMailKey('AB12')).toMatch(/^[0-9A-F]{16}$/);
+  // The largest cursor a page can give is one the tool takes back.
+  const keys = Array.from({ length: HYPER_OUTLOOK_MAIL_CURSOR_KEYS }, (_, i) => hyperBotsMailKey('A' + i.toString(16).padStart(4, '0')));
+  const largest = hyperBotsMailCursorText({ at: '9999-12-31T23:59:59.9999999Z', keys });
+  expect(list.parse({ cursor: largest })).toMatchObject({ cursor: { keys } });
+  // More messages share one time than a cursor can name: no continuation, and the note says so.
+  const full = organizing({ 'mail.list': () => ({ items: [mail({ id: 'AB12', at: T })], more: true, capped: false, scan: null }) }).tool('outlook_list_messages');
+  const crowded = await full.run(full.parse({ cursor: hyperBotsMailCursorText({ at: T, keys }), max: 1 }), signal) as { nextCursor?: string; note?: string };
+  expect(crowded).not.toHaveProperty('nextCursor');
+  expect(crowded.note).toMatch(/share one received time/);
+  for (const bad of [Buffer.from(JSON.stringify([T, ['nothex']])).toString('base64url'), Buffer.from('{}').toString('base64url'), 'x'.repeat(4097)]) {
+    expect(() => list.parse({ cursor: bad })).toThrow(/nextCursor of the previous page/);
+  }
+});
+
+it('shortens a page too long to store and continues right after the last message it kept', async () => {
+  const items = Array.from({ length: 50 }, (_, i) => ({ ...mail({ id: 'A' + i.toString(16).padStart(3, '0'), subject: 'S'.repeat(4000), preview: 'P'.repeat(300) }),
+    at: `2026-11-${String(28 - Math.floor(i / 2)).padStart(2, '0')}T07:00:00.0000000Z` }));
+  const list = organizing({ 'mail.list': () => ({ items, more: false, capped: false, scan: null }) }).tool('outlook_list_messages');
+  const page = await list.run(list.parse({ max: 50 }), signal) as { messages: { id: string }[]; nextCursor: string; note: string };
+  expect(JSON.stringify(page).length).toBeLessThanOrEqual(HYPER_BOTS_MAX_RESULT);
+  expect(page.messages.length).toBeGreaterThan(0);
+  expect(page.messages.length).toBeLessThan(50);
+  expect(page.note).toMatch(/Fewer messages/);
+  const last = items[page.messages.length - 1]!;
+  const sameTime = items.slice(0, page.messages.length).filter(m => m.at === last.at).map(m => hyperBotsMailKey(m.id));
+  expect(list.parse({ cursor: page.nextCursor })).toMatchObject({ cursor: { at: last.at, keys: sameTime } });
 });
 
 it('moves a capped batch into one folder: the card lists every message and the folder, and the approval binds both', async () => {
@@ -414,7 +463,7 @@ it('moves a capped batch into one folder: the card lists every message and the f
   await failsWith(move.run(move.parse({ ids: ['AB12', 'CD34'], folder: 'F1' }), signal, bound.fingerprint), 'refused', /changed after it was approved/);
   expect(h.request.mock.calls.some(([op]) => op === 'mail.move')).toBe(false);
   const done = await move.run(a, signal, bound.fingerprint) as any;
-  expect(h.request).toHaveBeenLastCalledWith('mail.move', { ids: ['AB12', 'CD34'], folder: 'F2', expect: ['F0', 'F0'], account: account.address });
+  expect(h.request).toHaveBeenLastCalledWith('mail.move', { ids: ['AB12', 'CD34'], folder: 'F2', folderPath: 'Archive', expect: ['F0', 'F0'], account: account.address });
   expect(done).toMatchObject({ movedTo: 'Archive', moved: [{ id: 'AB1299', previousId: 'AB12' }, { id: 'CD3499', previousId: 'CD34' }] });
 });
 
@@ -451,7 +500,7 @@ it('marks a batch: the card shows each change and new categories, and the approv
   expect(update.targets!(a)).toEqual(['AB12', 'CD34']);
   const bound = await update.bind!(a, signal);
   expect(bound.card!.slice(0, 5)).toEqual([
-    { label: 'Mark as', value: 'Read' }, { label: 'Flag', value: 'Flag for follow-up' }, { label: 'Add categories', value: 'Finance, Travel (new category)' },
+    { label: 'Mark as', value: 'Read' }, { label: 'Flag', value: 'Flag for follow-up' }, { label: 'Add categories', value: 'Finance, Travel (new: added to your Outlook categories)' },
     { label: 'Remove categories', value: 'Old' }, { label: 'Importance', value: 'High' },
   ]);
   expect(bound.card![5]).toMatchObject({ label: 'Messages (2)', long: true });
@@ -460,7 +509,7 @@ it('marks a batch: the card shows each change and new categories, and the approv
   expect(h.request.mock.calls.some(([op]) => op === 'mail.update')).toBe(false);
   expect(await update.run(a, signal, bound.fingerprint)).toEqual({ updated: 2 });
   expect(h.request).toHaveBeenLastCalledWith('mail.update', { ids: ['AB12', 'CD34'], expect: ['F0', 'F0'], account: account.address, read: true, flag: 'flag',
-    addCategories: ['Finance', 'Travel'], removeCategories: ['Old'], importance: 2 });
+    addCategories: ['Finance', 'Travel'], removeCategories: ['Old'], createCategories: ['Travel'], importance: 2 });
   // Nothing to change: every message is already read.
   const same = organizing({ 'mail.targets': a2 => a2.ids.map((id: string) => target(id, { unread: false })) }).tool('outlook_update_messages');
   await failsWith(same.bind!(same.parse({ ids: ['AB12'], read: true }), signal), 'args', /Nothing would change/);
@@ -475,10 +524,93 @@ it('creates a mail folder under Inbox or a listed folder, and refuses one that a
   const bound = await create.bind!(a, signal);
   expect(bound.card).toEqual([{ label: 'In folder', value: expect.stringContaining('Inbox') }, { label: 'New folder', value: 'Receipts' }]);
   expect(await create.run(a, signal, bound.fingerprint)).toEqual({ id: 'F9', path: 'Inbox/Receipts', created: true });
-  expect(h.request).toHaveBeenLastCalledWith('mail.createFolder', { parent: 'F0', name: 'Receipts', account: account.address });
+  expect(h.request).toHaveBeenLastCalledWith('mail.createFolder', { parent: 'F0', parentPath: 'Inbox', name: 'Receipts', account: account.address });
   const under = create.parse({ name: 'Q4', parent: 'F2' });
   expect(create.targets!(under)).toEqual(['F2']);
   await failsWith(create.run(under, signal, bound.fingerprint), 'refused', /changed after it was approved/);
   await failsWith(create.bind!(create.parse({ name: 'projects' }), signal), 'args', /already exists in Inbox/);
   await failsWith(create.bind!(create.parse({ name: 'New', parent: 'F3' }), signal), 'refused', /Sent Items or Drafts/);
+});
+
+it('an approval goes stale when a folder its card named is renamed, for a move and for a new folder', async () => {
+  let archive = { ...ARCHIVE }, inbox = { ...INBOX }, source = 'Inbox';
+  const h = organizing({
+    'mail.folder': a => a.id === 'F2' ? archive : a.id === 'inbox' || a.id === 'F0' ? inbox : FOLDERS.find(f => f.id === a.id),
+    'mail.folders': () => ({ folders: [inbox, PROJECTS, archive, SENT], truncated: false }),
+    'mail.targets': a => a.ids.map((id: string) => target(id, { folderPath: source })),
+  });
+  const move = h.tool('outlook_move_messages');
+  const a = move.parse({ ids: ['AB12'], folder: 'F2' });
+  const bound = await move.bind!(a, signal);
+  // Same folder id, new name: the card the owner approved said "Archive".
+  archive = { ...ARCHIVE, name: 'Legal Hold', path: 'Legal Hold' };
+  await failsWith(move.run(a, signal, bound.fingerprint), 'refused', /changed after it was approved/);
+  archive = { ...ARCHIVE };
+  // A renamed source folder changes what the card showed for each message too.
+  source = 'Inbox (old)';
+  await failsWith(move.run(a, signal, bound.fingerprint), 'refused', /changed after it was approved/);
+  source = 'Inbox';
+  await move.run(a, signal, bound.fingerprint);
+  expect(h.request).toHaveBeenLastCalledWith('mail.move', expect.objectContaining({ folder: 'F2', folderPath: 'Archive' }));
+  const create = h.tool('outlook_create_mail_folder');
+  const c = create.parse({ name: 'Receipts' });
+  const made = await create.bind!(c, signal);
+  inbox = { ...INBOX, name: 'Old mail', path: 'Old mail' };
+  await failsWith(create.run(c, signal, made.fingerprint), 'refused', /changed after it was approved/);
+  expect(h.request.mock.calls.some(([op]) => op === 'mail.createFolder')).toBe(false);
+});
+
+it('binds which added categories are new, and the card says a new one will be created', async () => {
+  let known = [{ name: 'Finance', color: 7 }, { name: 'Travel', color: 3 }];
+  const h = organizing({ 'mail.categories': () => known });
+  const update = h.tool('outlook_update_messages');
+  const a = update.parse({ ids: ['AB12'], addCategories: ['Travel'] });
+  const bound = await update.bind!(a, signal);
+  expect(bound.card![0]).toEqual({ label: 'Add categories', value: 'Travel' });
+  // The owner deletes Travel while the card waits: the call would now create it, which the card never said.
+  known = [{ name: 'Finance', color: 7 }];
+  await failsWith(update.run(a, signal, bound.fingerprint), 'refused', /changed after it was approved/);
+  expect(h.request.mock.calls.some(([op]) => op === 'mail.update')).toBe(false);
+  const again = await update.bind!(a, signal);
+  expect(again.card![0]).toEqual({ label: 'Add categories', value: 'Travel (new: added to your Outlook categories)' });
+  await update.run(a, signal, again.fingerprint);
+  expect(h.request).toHaveBeenLastCalledWith('mail.update', expect.objectContaining({ addCategories: ['Travel'], createCategories: ['Travel'] }));
+});
+
+it('flags only mail messages, keeps the flag and due date of mail already flagged, and says so', async () => {
+  const h = organizing({
+    'mail.targets': a => a.ids.map((id: string) => id === 'EF56' ? target(id, { kind: 'meeting_request', subject: 'Planning' }) : target(id, { flag: id === 'CD34' ? 'flagged' : 'none' })),
+    'mail.update': a => ({ updated: a.ids, failed: [], flagKept: ['CD34'] }),
+  });
+  const update = h.tool('outlook_update_messages');
+  // An invitation cannot take a flag: refused at the card, before anything (a new category included) is changed.
+  await failsWith(update.bind!(update.parse({ ids: ['AB12', 'EF56'], flag: 'flag', addCategories: ['Brand New'] }), signal), 'args', /leave out "Planning" \(meeting request\)/);
+  // Other changes to an invitation are fine.
+  expect((await update.bind!(update.parse({ ids: ['EF56'], read: true }), signal)).card![0]).toEqual({ label: 'Mark as', value: 'Read' });
+  const a = update.parse({ ids: ['AB12', 'CD34'], flag: 'flag' });
+  const bound = await update.bind!(a, signal);
+  expect(bound.card![0]).toEqual({ label: 'Flag', value: 'Flag for follow-up (1 already flagged keep their flag and due date)' });
+  expect(await update.run(a, signal, bound.fingerprint)).toEqual({ updated: 2, flagLeftAsIs: { ids: ['CD34'], note: expect.stringMatching(/due dates were left as they were/) } });
+});
+
+it('keeps the largest organizing card within what the approval store keeps, so it survives a restart', async () => {
+  const ids = Array.from({ length: HYPER_BOTS_MAIL_BATCH }, (_, i) => 'A' + i.toString(16).padStart(3, '0'));
+  const long = (n: number, text: string) => text.repeat(Math.ceil(n / text.length)).slice(0, n);
+  const h = organizing({ 'mail.targets': a => a.ids.map((id: string) => target(id, {
+    subject: long(4096, 'Quarterly report דוח 𝔸 "quoted" '), from: { name: long(1024, 'Dana Levi-Cohen '), email: long(1000, 'd') + '@corp.example' },
+    folderPath: long(4096, 'Clients/Acme/'),
+  })) });
+  const move = h.tool('outlook_move_messages');
+  const bound = await move.bind!(move.parse({ ids, folder: 'F2' }), signal);
+  for (const cardRow of bound.card!) expect(cardRow.value.length).toBeLessThanOrEqual(20000);
+  const dir = mkdtempSync(join(tmpdir(), 'hyper-bots-mail-card-'));
+  try {
+    const file = join(dir, 'hyper-bots.json');
+    let store = new HyperBotsStore(file);
+    const run = store.createRun({ roomId: 'r1', botId: 'scout', triggerMessageId: 'm1', model: 'gpt-x', transcript: [{ role: 'user' as const, content: 'file these' }] });
+    const { approval } = store.createApproval({ runId: run.id, roomId: 'r1', botId: 'scout', toolCallId: 'c1', tool: 'outlook_move_messages', access: 'write', args: { ids, folder: 'F2' },
+      summary: 'Move 50 Outlook messages to another mail folder', status: 'pending', decidedBy: null, destination: bound.destination, fingerprint: bound.fingerprint, card: bound.card });
+    store = new HyperBotsStore(file);
+    expect(store.getApproval(approval.id)).toMatchObject({ status: 'pending', card: bound.card, error: null });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
