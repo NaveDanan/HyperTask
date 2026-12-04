@@ -94,7 +94,7 @@ export function registerHyperBotsUnavailable(problem: string): () => void {
  * Every call first asks the hub who is signed in (verified with the core in main) and acts only on that account's
  * runtime; events are forwarded only from the active runtime.
  */
-export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pick<HyperBotsHub, 'current' | 'onSwitch'>; connections: (user: HyperBotsUser) => Promise<HyperBotsConnections>; models: () => Promise<string[]>; newsletter: Pick<HyperNewsletterConnection, 'status' | 'save'>; onOutlookPresenceChange?: (listener: () => void) => () => void; prepareLiveExcel?: () => Promise<unknown> }): () => void {
+export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pick<HyperBotsHub, 'current' | 'onSwitch'>; connections: (user: HyperBotsUser) => Promise<HyperBotsConnections>; models: () => Promise<string[]>; newsletter: Pick<HyperNewsletterConnection, 'status' | 'save'>; onOutlookPresenceChange?: (listener: () => void) => () => void; prepareLiveExcel?: () => Promise<unknown>; onLiveExcelChange?: (listener: () => void) => () => void }): () => void {
   const registry = hyperTrustedWindowAdapter(window);
   let copyPending = false;
   const trusted = (event: IpcMainInvokeEvent) => registry.isTrustedSender(event);
@@ -150,12 +150,11 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
   handle(B.Decide, HyperBotsArgs.decide, (args, { runtime }) => runtime.decide(args.approvalId, args.approved, args.delivery));
   handle(B.SaveSettings, HyperBotsArgs.settings, (args, { runtime }) => {
     const saved = runtime.saveSettings(args);
-    // A bot saved with the live Excel switch on gets the Artifact Runtime installed now, not at its first Excel request;
-    // the switch's status is checked again when the install starts (it shows the install) and when it ends.
-    if (deps.prepareLiveExcel && saved.bots.some(bot => bot.liveExcel === true)) {
-      const refresh = () => { if (followed === runtime) { probe = null; forward({ type: 'connections' }); } };
-      void deps.prepareLiveExcel().catch(() => undefined).then(refresh);
-      refresh();
+    // A bot saved with the live Excel switch on gets the Artifact Runtime installed now, not at its first Excel request,
+    // and an install that failed is tried again at once. Nothing runs while the switch already shows Excel as ready; the
+    // switch's status is checked again when an install starts and ends (onLiveExcelChange).
+    if (deps.prepareLiveExcel && saved.bots.some(bot => bot.liveExcel === true) && probe?.result?.excel?.ready !== true) {
+      void deps.prepareLiveExcel().catch(() => undefined);
     }
     return saved;
   });
@@ -360,9 +359,11 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
   };
   const unsubscribe = deps.hub.onSwitch(follow);
   const unsubscribePresence = deps.onOutlookPresenceChange?.(() => { probe = null; forward({ type: 'settings' }); });
+  const unsubscribeLiveExcel = deps.onLiveExcelChange?.(() => { probe = null; forward({ type: 'connections' }); });
   return () => {
     unsubscribe();
     unsubscribePresence?.();
+    unsubscribeLiveExcel?.();
     follow(null);
     for (const channel of CHANNELS) ipcMain.removeHandler(channel);
   };

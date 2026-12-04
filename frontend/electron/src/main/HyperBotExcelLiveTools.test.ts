@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { HYPER_BOTS_TOOLS } from '@shared/HyperBots';
 import type { HyperArtifactBridge, HyperArtifactCliResult, HyperArtifactDoctorResult } from './HyperArtifactBridge';
-import { HYPER_BOT_EXCEL_LIVE_TOOL_NAMES, hyperBotExcelLiveAvailability, hyperBotExcelLivePrepare, hyperBotExcelLiveTools, hyperBotExcelRangeShape } from './HyperBotExcelLiveTools';
+import { HYPER_BOT_EXCEL_LIVE_TOOL_NAMES, hyperBotExcelLiveAvailability, hyperBotExcelLivePrepare, hyperBotExcelLiveTools, hyperBotExcelRangeShape, onHyperBotExcelLiveChange } from './HyperBotExcelLiveTools';
 
 const signal = new AbortController().signal;
 
@@ -68,20 +68,39 @@ describe('hyperBotExcelLiveTools', () => {
       doctor: vi.fn(() => new Promise<HyperArtifactDoctorResult>(resolve => { finish = resolve; })),
       runner: vi.fn(() => ({ label: 'uv run', command: 'uv', argsPrefix: [], ...(!synced && { setupArgs: ['sync'] }) })),
     };
+    const changes = vi.fn();
+    const stop = onHyperBotExcelLiveChange(changes);
     const first = hyperBotExcelLivePrepare(bridge, { platform: 'win32' });
     expect(hyperBotExcelLivePrepare(bridge, { platform: 'win32' })).toBe(first);
+    expect(changes).toHaveBeenCalledTimes(1);
     expect(await hyperBotExcelLiveAvailability(bridge, { platform: 'win32', install: false })).toEqual({ ready: false, problem: expect.stringMatching(/^Installing the Artifact Runtime/) });
     await vi.waitFor(() => expect(bridge.doctor).toHaveBeenCalledTimes(1));
     finish({ ok: false, available: false, runtimeDir: 'r', reason: 'uv sync failed: no network.' });
     expect(await first).toEqual({ ready: false, problem: expect.stringMatching(/no network/) });
+    expect(changes).toHaveBeenCalledTimes(2);
     // The failure stays visible until a later install works.
     expect(await hyperBotExcelLiveAvailability(bridge, { platform: 'win32', install: false })).toEqual({ ready: false, problem: expect.stringMatching(/no network/) });
-    const again = hyperBotExcelLivePrepare(bridge, { platform: 'win32' });
+    // Saving again retries at once: the runtime's cached check of the failure is bypassed.
+    const again = hyperBotExcelLivePrepare(bridge, { platform: 'win32', retry: true });
     expect(again).not.toBe(first);
     await vi.waitFor(() => expect(bridge.doctor).toHaveBeenCalledTimes(2));
+    expect(bridge.doctor).toHaveBeenLastCalledWith(expect.objectContaining({ force: true }));
     synced = true;
     finish({ ok: true, available: true, runtimeDir: 'r', capabilities: { docx: [], pdf: [], pptx: [], xlsx: [], office: { excel: { executable: 'EXCEL.EXE', pywin32: true, usable: true } } } } as HyperArtifactDoctorResult);
     expect(await again).toMatchObject({ ready: true });
+    expect(changes).toHaveBeenCalledTimes(4);
+    // A check of a ready runtime (every chat step) tells nobody; a cancelled chat stops waiting.
+    const check = hyperBotExcelLivePrepare(bridge, { platform: 'win32' });
+    finish({ ok: true, available: true, runtimeDir: 'r', capabilities: { docx: [], pdf: [], pptx: [], xlsx: [], office: { excel: { executable: 'EXCEL.EXE', pywin32: true, usable: true } } } } as HyperArtifactDoctorResult);
+    expect(await check).toMatchObject({ ready: true });
+    expect(changes).toHaveBeenCalledTimes(4);
+    const abort = new AbortController();
+    const waiting = hyperBotExcelLivePrepare(bridge, { platform: 'win32', signal: abort.signal });
+    abort.abort();
+    expect(await waiting).toEqual({ ready: false, problem: expect.stringMatching(/cancelled/) });
+    finish({ ok: true, available: true, runtimeDir: 'r', capabilities: { docx: [], pdf: [], pptx: [], xlsx: [], office: { excel: { executable: 'EXCEL.EXE', pywin32: true, usable: true } } } } as HyperArtifactDoctorResult);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    stop();
     synced = false;
     expect(await hyperBotExcelLiveAvailability(bridge, { platform: 'win32', install: false })).toEqual({ ready: false, problem: expect.stringMatching(/not set up yet\. It installs when you save a bot with this switch on/) });
   });
