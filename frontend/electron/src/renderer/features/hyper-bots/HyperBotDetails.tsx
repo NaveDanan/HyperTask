@@ -71,6 +71,9 @@ export function HyperBotDetails({ state, actions, bot, name, members, onClose, o
               <span className="panel-row__text">{update.summary}</span>
               <time dateTime={update.at} className="hb-memory-time">{new Date(update.at).toLocaleString()}</time>
             </li>)}
+            {bot && <li><Button type="button" variant="ghost" className="panel-row panel-row--action" onClick={onPersonalization}>
+              Review or undo in Memory &amp; Soul<ChevronRight className="ms-auto rtl:rotate-180" aria-hidden="true" />
+            </Button></li>}
           </ul>
         </HyperBotActivitySection>}
         <HyperBotActivitySection title="Recent decisions">

@@ -38,6 +38,11 @@ export function HyperBotNotesEditor({ botId }: { botId: string }) {
     });
     return () => { request.current++; off?.(); };
   }, [api, botId, load]);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(''), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const change = async (undo: boolean) => {
     if (!api || !view || !draft || busy) return;
