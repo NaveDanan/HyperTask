@@ -19,6 +19,21 @@ export function HyperBotModal({ onClose, children, className, label }: { onClose
     (ref.current?.querySelector<HTMLElement>('input, textarea') ?? ref.current?.querySelector<HTMLElement>('button'))?.focus();
     return () => { if (previous?.isConnected) previous.focus(); };
   }, [previous]);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    // A control disabled while busy drops focus to the page body, outside the dialog's own key handler.
+    const lost = (event: KeyboardEvent) => {
+      const dialog = ref.current;
+      if (!dialog || event.defaultPrevented || document.activeElement !== document.body) return;
+      const roots = document.querySelectorAll('.modal-root');
+      if (roots[roots.length - 1] !== dialog.parentElement) return;
+      if (event.key === 'Escape') { event.preventDefault(); close.current(); }
+      else if (event.key === 'Tab') { event.preventDefault(); dialog.focus(); }
+    };
+    document.addEventListener('keydown', lost);
+    return () => document.removeEventListener('keydown', lost);
+  }, []);
   const content = <div data-hyper-bot className="modal-root">
     <div className="modal-scrim" onMouseDown={onClose} />
     <div ref={ref} className={cn('modal', className)} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}
