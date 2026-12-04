@@ -21,7 +21,7 @@ const event = (extra: object = {}) => ({
 function setup(over: Record<string, (args: any) => unknown> = {}, cachedPerson?: (email: string) => unknown) {
   const ops: Record<string, (args: any) => unknown> = {
     'mail.account': () => account, 'mail.read': () => mail(), 'event.get': () => event(), list: () => [event()],
-    'mail.list': () => [mail(), mail({ id: 'EF56', protected: true, preview: '' })],
+    'mail.list': () => ({ items: [mail(), mail({ id: 'EF56', protected: true, preview: '' })], more: false, capped: false }),
     'mail.send': a => ({ delivery: a.delivery, subject: a.subject, to: a.to, cc: a.cc }), 'mail.reply': a => ({ delivery: a.delivery, subject: 'RE: Budget', to: ['dana@corp.example'], cc: [] }),
     'mail.forward': a => ({ delivery: a.delivery, subject: 'FW: Budget', to: a.to, cc: a.cc }), 'meeting.respond': a => ({ delivery: a.delivery, response: a.response, subject: 'Sync' }),
     create: a => event({ subject: a.subject }), update: () => event({ subject: 'Moved' }), 'event.forward': a => ({ mode: 'organizer', to: a.to }), ...over,
@@ -39,10 +39,11 @@ const failsWith = async (run: Promise<unknown>, kind: string, pattern?: RegExp) 
 
 it('offers every Outlook tool once, reads as reads and writes as writes', () => {
   const { tools } = setup();
-  expect(Object.keys(tools).sort()).toEqual(['outlook_cancel_event', 'outlook_create_event', 'outlook_delete_event', 'outlook_delete_message', 'outlook_forward_event', 'outlook_forward_message', 'outlook_get_event', 'outlook_list_events',
-    'outlook_list_messages', 'outlook_read_message', 'outlook_reply_message', 'outlook_respond_meeting', 'outlook_search_people', 'outlook_send_message', 'outlook_update_event']);
-  for (const name of ['outlook_list_events', 'outlook_get_event', 'outlook_list_messages', 'outlook_read_message', 'outlook_search_people']) expect(tools[name]!.access).toBe('read');
-  expect(Object.values(tools).filter(tool => tool.access === 'write')).toHaveLength(10);
+  expect(Object.keys(tools).sort()).toEqual(['outlook_cancel_event', 'outlook_create_event', 'outlook_create_mail_folder', 'outlook_delete_event', 'outlook_delete_message', 'outlook_forward_event', 'outlook_forward_message', 'outlook_get_event',
+    'outlook_list_categories', 'outlook_list_events', 'outlook_list_mail_folders', 'outlook_list_messages', 'outlook_move_messages', 'outlook_read_message', 'outlook_reply_message', 'outlook_respond_meeting', 'outlook_search_people',
+    'outlook_send_message', 'outlook_update_event', 'outlook_update_messages']);
+  for (const name of ['outlook_list_events', 'outlook_get_event', 'outlook_list_messages', 'outlook_read_message', 'outlook_search_people', 'outlook_list_mail_folders', 'outlook_list_categories']) expect(tools[name]!.access).toBe('read');
+  expect(Object.values(tools).filter(tool => tool.access === 'write')).toHaveLength(13);
 });
 
 it('cancels an organized meeting or deletes a personal appointment with the approved item version', async () => {
@@ -86,12 +87,12 @@ it('mail reads: list hides the text of protected mail, read never asks for more 
   const { request, tool } = setup();
   const list = tool('outlook_list_messages');
   expect(await list.bind!({}, signal)).toEqual({ destination: 'Outlook mail on this PC', fingerprint: 'outlook:local-mail' });
-  const rows = await list.run(list.parse({ unreadOnly: true, from: 'dana' }), signal) as any[];
-  expect(request).toHaveBeenCalledWith('mail.list', { folder: 'inbox', unreadOnly: true, since: null, from: 'dana', subject: '', max: 10 });
+  const rows = (await list.run(list.parse({ unreadOnly: true, from: 'dana' }), signal) as { messages: any[] }).messages;
+  expect(request).toHaveBeenCalledWith('mail.list', { folder: 'inbox', unreadOnly: true, since: null, before: null, from: 'dana', subject: '', offset: 0, max: 10, preview: true });
   expect(rows[0]).toMatchObject({ id: ID, from: 'Dana <dana@corp.example>', importance: 'normal', preview: 'Hello' });
   expect(rows[1]).not.toHaveProperty('preview');
   expect(rows[1].protected).toMatch(/not shared/);
-  for (const bad of [{ folder: 'archive' }, { max: 51 }, { extra: 1 }]) expect(() => list.parse(bad)).toThrow(HyperBotsToolError);
+  for (const bad of [{ folder: 'archive' }, { max: 51 }, { offset: 2001 }, { offset: -1 }, { since: '2026-11-17T00:00:00Z', before: '2026-11-01T00:00:00Z' }, { extra: 1 }]) expect(() => list.parse(bad)).toThrow(HyperBotsToolError);
   const read = tool('outlook_read_message');
   expect(() => read.parse({ id: 'not-hex' })).toThrow(HyperBotsToolError);
   expect(() => read.parse({ id: ID, maxChars: 30000 })).toThrow(HyperBotsToolError);
@@ -344,4 +345,140 @@ it('enriches create_event and send_message approval cards with Display Name, ema
   expect(sendBound.card?.find(r => r.label === 'Cc')?.value).toBe('unknown@vendor.example');
   expect(sendBound.card?.find(r => r.label === 'Outside corp.example')?.value).toBe('unknown@vendor.example');
   expect(request.mock.calls.map(([op]) => op)).toEqual(['mail.account', 'mail.account']);
+});
+
+// Mail organizing: folders, paging, moves, marks and new folders, each write bound to its exact messages and folder.
+const INBOX = { id: 'F0', name: 'Inbox', path: 'Inbox', kind: 'inbox', items: 120, unread: 4, moveInto: true };
+const PROJECTS = { id: 'F1', name: 'Projects', path: 'Inbox/Projects', kind: 'folder', items: 8, unread: 0, moveInto: true };
+const ARCHIVE = { id: 'F2', name: 'Archive', path: 'Archive', kind: 'archive', items: 900, unread: 0, moveInto: true };
+const SENT = { id: 'F3', name: 'Sent Items', path: 'Sent Items', kind: 'sent', items: 40, unread: 0, moveInto: false };
+const FOLDERS = [INBOX, PROJECTS, ARCHIVE, SENT];
+const target = (id: string, extra: object = {}) => ({ id, subject: `Mail ${id}`, from: { name: 'Dana', email: 'dana@corp.example' }, received: '2026-11-17T07:00:00.000Z',
+  folder: 'F0', folderPath: 'Inbox', unread: true, importance: 1, flag: 'none', categories: [], ...extra });
+function organizing(over: Record<string, (args: any) => unknown> = {}) {
+  return setup({
+    'mail.folders': () => ({ folders: FOLDERS, truncated: false }),
+    'mail.folder': a => FOLDERS.find(f => f.id === a.id || (a.id === 'inbox' && f.kind === 'inbox')) ?? (() => { throw new SettingsError('state', 'That mail folder is no longer in your mailbox.'); })(),
+    'mail.targets': a => a.ids.map((id: string) => target(id)),
+    'mail.categories': () => [{ name: 'Finance', color: 7 }],
+    'mail.move': a => ({ moved: a.ids.map((id: string) => ({ id, newId: id + '99' })), failed: [] }),
+    'mail.update': a => ({ updated: a.ids, failed: [] }),
+    'mail.createFolder': a => ({ id: 'F9', name: a.name, path: 'Inbox/' + a.name, kind: 'folder', items: 0, unread: 0, moveInto: true }),
+    ...over,
+  });
+}
+
+it('lists mail folders and categories, and pages a folder by date range without reading message text when asked', async () => {
+  const pages = [{ items: [mail(), mail({ id: 'EF56', preview: '', flag: 'flagged', categories: ['Finance'] })], more: true, capped: false }, { items: [mail({ id: 'AA01' })], more: false, capped: true }];
+  const h = organizing({ 'mail.list': () => pages.shift() });
+  const folders = await h.tool('outlook_list_mail_folders').run({}, signal) as { folders: any[] };
+  expect(folders.folders).toEqual([
+    { id: 'F0', path: 'Inbox', kind: 'inbox', messages: 120, unread: 4 }, { id: 'F1', path: 'Inbox/Projects', messages: 8, unread: 0 },
+    { id: 'F2', path: 'Archive', kind: 'archive', messages: 900, unread: 0 }, { id: 'F3', path: 'Sent Items', kind: 'sent', messages: 40, unread: 0, moveInto: false },
+  ]);
+  expect(() => h.tool('outlook_list_mail_folders').parse({ extra: 1 })).toThrow(HyperBotsToolError);
+  expect(await h.tool('outlook_list_categories').run({}, signal)).toEqual({ categories: ['Finance'] });
+  const list = h.tool('outlook_list_messages');
+  const args = list.parse({ folder: 'F1', since: '2026-10-17T00:00:00Z', before: '2026-11-17T00:00:00Z', max: 2, preview: false });
+  const first = await list.run(args, signal) as { messages: any[]; nextOffset?: number };
+  expect(h.request).toHaveBeenLastCalledWith('mail.list', { folder: 'F1', unreadOnly: false, since: '2026-10-17T00:00:00.000Z', before: '2026-11-17T00:00:00.000Z', from: '', subject: '', offset: 0, max: 2, preview: false });
+  expect(first.nextOffset).toBe(2);
+  expect(first.messages[1]).toMatchObject({ id: 'EF56', flag: 'flagged', categories: ['Finance'] });
+  expect(first.messages[1]).not.toHaveProperty('preview');
+  const second = await list.run(list.parse({ ...args as object, offset: first.nextOffset }), signal) as { messages: any[]; nextOffset?: number; note?: string };
+  expect(h.request).toHaveBeenLastCalledWith('mail.list', expect.objectContaining({ offset: 2 }));
+  expect(second).not.toHaveProperty('nextOffset');
+  expect(second.note).toMatch(/3000/);
+});
+
+it('moves a capped batch into one folder: the card lists every message and the folder, and the approval binds both', async () => {
+  const h = organizing();
+  const move = h.tool('outlook_move_messages');
+  expect(move.access).toBe('write');
+  for (const bad of [{ ids: [], folder: 'F2' }, { ids: Array.from({ length: 51 }, (_, i) => 'A' + i.toString(16).padStart(2, '0')), folder: 'F2' },
+    { ids: ['AB12', 'ab12'], folder: 'F2' }, { ids: ['AB12'], folder: 'archive' }, { ids: ['AB12'] }, { ids: ['nothex'], folder: 'F2' }]) expect(() => move.parse(bad)).toThrow(HyperBotsToolError);
+  expect(move.parse({ ids: Array.from({ length: 50 }, (_, i) => 'A' + i.toString(16).padStart(2, '0')), folder: 'F2' })).toBeTruthy();
+  const a = move.parse({ ids: ['AB12', 'CD34'], folder: 'F2' });
+  // The destination folder is a target too: it must have come from an Outlook result the bot was shown.
+  expect(move.targets!(a)).toEqual(['AB12', 'CD34', 'F2']);
+  const bound = await move.bind!(a, signal);
+  expect(bound.destination).toBe('Archive in Outlook as nave@corp.example on this PC');
+  expect(bound.card![0]).toMatchObject({ label: 'Move to', value: expect.stringContaining('Archive') });
+  expect(bound.card![1]).toMatchObject({ label: 'Messages (2)', long: true });
+  expect(bound.card![1]!.value).toContain('Mail AB12');
+  expect(bound.card![1]!.value).toContain('Mail CD34');
+  expect(bound.card![1]!.value).toContain('Dana <dana@corp.example>');
+  // An approval for these messages and this folder never applies to other messages or another folder.
+  const other = move.parse({ ids: ['AB12', 'EF56'], folder: 'F2' });
+  await failsWith(move.run(other, signal, bound.fingerprint), 'refused', /changed after it was approved/);
+  await failsWith(move.run(move.parse({ ids: ['AB12', 'CD34'], folder: 'F1' }), signal, bound.fingerprint), 'refused', /changed after it was approved/);
+  expect(h.request.mock.calls.some(([op]) => op === 'mail.move')).toBe(false);
+  const done = await move.run(a, signal, bound.fingerprint) as any;
+  expect(h.request).toHaveBeenLastCalledWith('mail.move', { ids: ['AB12', 'CD34'], folder: 'F2', expect: ['F0', 'F0'], account: account.address });
+  expect(done).toMatchObject({ movedTo: 'Archive', moved: [{ id: 'AB1299', previousId: 'AB12' }, { id: 'CD3499', previousId: 'CD34' }] });
+});
+
+it('a move is refused when a message left its approved folder, is already there, or the folder takes no mail', async () => {
+  let folder = 'F0';
+  const h = organizing({ 'mail.targets': a => a.ids.map((id: string) => target(id, { folder, folderPath: folder === 'F0' ? 'Inbox' : 'Archive' })) });
+  const move = h.tool('outlook_move_messages');
+  const a = move.parse({ ids: ['AB12'], folder: 'F1' });
+  const bound = await move.bind!(a, signal);
+  folder = 'F2';
+  await failsWith(move.run(a, signal, bound.fingerprint), 'refused', /changed after it was approved/);
+  await failsWith(move.bind!(move.parse({ ids: ['AB12'], folder: 'F2' }), signal), 'args', /already in Archive/);
+  await failsWith(move.bind!(move.parse({ ids: ['AB12'], folder: 'F3' }), signal), 'refused', /Sent Items or Drafts/);
+  // A message Outlook no longer finds stops the card: nothing is changed.
+  const gone = organizing({ 'mail.targets': () => [target('AB12')] }).tool('outlook_move_messages');
+  await failsWith(gone.bind!(gone.parse({ ids: ['AB12', 'CD34'], folder: 'F2' }), signal), 'refused', /did not find/);
+  expect(h.request.mock.calls.some(([op]) => op === 'mail.move')).toBe(false);
+});
+
+it('reports messages Outlook could not move, and returns the new ids of those it did', async () => {
+  const h = organizing({ 'mail.move': () => ({ moved: [{ id: 'AB12', newId: 'AB1299' }], failed: [{ id: 'CD34', error: 'Locked' }] }) });
+  const move = h.tool('outlook_move_messages');
+  const a = move.parse({ ids: ['AB12', 'CD34'], folder: 'F2' });
+  expect(await move.run(a, signal, (await move.bind!(a, signal)).fingerprint)).toMatchObject({ moved: [{ id: 'AB1299' }], notMoved: [{ id: 'CD34', error: 'Locked' }] });
+});
+
+it('marks a batch: the card shows each change and new categories, and the approval binds the messages and the changes', async () => {
+  const h = organizing();
+  const update = h.tool('outlook_update_messages');
+  for (const bad of [{ ids: ['AB12'] }, { ids: ['AB12'], flag: 'later' }, { ids: ['AB12'], importance: 'urgent' }, { ids: ['AB12'], addCategories: ['A, B'] },
+    { ids: ['AB12'], addCategories: ['Finance'], removeCategories: ['finance'] }, { ids: ['AB12'], addCategories: Array.from({ length: 11 }, (_, i) => 'C' + i) },
+    { ids: Array.from({ length: 51 }, (_, i) => 'A' + i.toString(16).padStart(2, '0')), read: true }]) expect(() => update.parse(bad)).toThrow(HyperBotsToolError);
+  const a = update.parse({ ids: ['AB12', 'CD34'], read: true, flag: 'flag', addCategories: ['Finance', 'Travel'], removeCategories: ['Old'], importance: 'high' });
+  expect(update.targets!(a)).toEqual(['AB12', 'CD34']);
+  const bound = await update.bind!(a, signal);
+  expect(bound.card!.slice(0, 5)).toEqual([
+    { label: 'Mark as', value: 'Read' }, { label: 'Flag', value: 'Flag for follow-up' }, { label: 'Add categories', value: 'Finance, Travel (new category)' },
+    { label: 'Remove categories', value: 'Old' }, { label: 'Importance', value: 'High' },
+  ]);
+  expect(bound.card![5]).toMatchObject({ label: 'Messages (2)', long: true });
+  await failsWith(update.run(update.parse({ ...a as object, ids: ['AB12', 'EF56'] }), signal, bound.fingerprint), 'refused', /changed after it was approved/);
+  await failsWith(update.run(update.parse({ ...a as object, flag: 'clear' }), signal, bound.fingerprint), 'refused', /changed after it was approved/);
+  expect(h.request.mock.calls.some(([op]) => op === 'mail.update')).toBe(false);
+  expect(await update.run(a, signal, bound.fingerprint)).toEqual({ updated: 2 });
+  expect(h.request).toHaveBeenLastCalledWith('mail.update', { ids: ['AB12', 'CD34'], expect: ['F0', 'F0'], account: account.address, read: true, flag: 'flag',
+    addCategories: ['Finance', 'Travel'], removeCategories: ['Old'], importance: 2 });
+  // Nothing to change: every message is already read.
+  const same = organizing({ 'mail.targets': a2 => a2.ids.map((id: string) => target(id, { unread: false })) }).tool('outlook_update_messages');
+  await failsWith(same.bind!(same.parse({ ids: ['AB12'], read: true }), signal), 'args', /Nothing would change/);
+});
+
+it('creates a mail folder under Inbox or a listed folder, and refuses one that already exists', async () => {
+  const h = organizing();
+  const create = h.tool('outlook_create_mail_folder');
+  for (const bad of [{}, { name: '' }, { name: 'a/b' }, { name: 'a\\b' }, { name: 'x'.repeat(121) }, { name: 'Ok', parent: 'inbox' }]) expect(() => create.parse(bad)).toThrow(HyperBotsToolError);
+  const a = create.parse({ name: 'Receipts' });
+  expect(create.targets!(a)).toEqual([]);
+  const bound = await create.bind!(a, signal);
+  expect(bound.card).toEqual([{ label: 'In folder', value: expect.stringContaining('Inbox') }, { label: 'New folder', value: 'Receipts' }]);
+  expect(await create.run(a, signal, bound.fingerprint)).toEqual({ id: 'F9', path: 'Inbox/Receipts', created: true });
+  expect(h.request).toHaveBeenLastCalledWith('mail.createFolder', { parent: 'F0', name: 'Receipts', account: account.address });
+  const under = create.parse({ name: 'Q4', parent: 'F2' });
+  expect(create.targets!(under)).toEqual(['F2']);
+  await failsWith(create.run(under, signal, bound.fingerprint), 'refused', /changed after it was approved/);
+  await failsWith(create.bind!(create.parse({ name: 'projects' }), signal), 'args', /already exists in Inbox/);
+  await failsWith(create.bind!(create.parse({ name: 'New', parent: 'F3' }), signal), 'refused', /Sent Items or Drafts/);
 });

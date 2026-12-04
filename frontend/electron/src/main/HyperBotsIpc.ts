@@ -47,6 +47,7 @@ export const HyperBotsArgs = {
     projectDocumentsVersion: z.literal(1).optional(),
     liveExcelVersion: z.literal(1).optional(),
     projectCreationVersion: z.literal(1).optional(),
+    mailOrganizeVersion: z.literal(1).optional(),
     bots: z.array(z.strictObject({ id: slug, name: z.string().trim().min(1).max(40), instructions: z.string().max(4000), model: z.string().max(200), tools: z.array(z.enum(toolNames)).max(toolNames.length), avatar: z.strictObject({ shape: z.enum(HYPER_BOT_AVATAR_SHAPES), color: z.enum(HYPER_BOT_AVATAR_COLORS) }).optional(), mode: z.enum(['personal', 'teammate']).optional(), liveExcel: z.boolean().optional(), ...HyperBotPermissionFields })).min(1).max(8),
     rooms: z.array(z.strictObject({ id: slug, name: z.string().trim().min(1).max(40), botIds: z.array(slug).max(8), kind: z.enum(['direct', 'group']).optional() })).min(1).max(24),
     // Only read tools take a policy; one left out is 'ask'.

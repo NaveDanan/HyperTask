@@ -42,6 +42,7 @@ const instant = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/, 'Use an ISO d
 const day = z.iso.date('Use a date such as 2026-11-17.');
 const eventId = z.string().regex(/^[A-Fa-f0-9]+(?:\|\d{4}-\d{2}-\d{2}T[\d:.]+Z)?$/, 'Use an id returned by outlook_list_events or outlook_list_messages.').max(2048);
 const messageId = z.string().regex(/^[A-Fa-f0-9]{2,2048}$/, 'Use an id returned by outlook_list_messages.');
+const folderId = z.string().regex(/^[A-Fa-f0-9]{2,2048}$/, 'Use a folder id returned by outlook_list_mail_folders.');
 const email = z.email('Use email addresses only, such as name@example.com.').max(320);
 const recipients = z.array(email).max(20);
 const line = (max: number) => z.string().trim().min(1).max(max).refine(value => !/[\r\n]/.test(value), 'Use one line.');
@@ -209,8 +210,26 @@ const PeopleSearchArgs = z.strictObject({
   limit: z.number().int().min(1).max(20).default(10),
 });
 const MailListArgs = z.strictObject({
-  folder: z.enum(['inbox', 'sent', 'drafts']).default('inbox'), unreadOnly: z.boolean().default(false), since: instant.optional(),
-  from: z.string().trim().max(100).default(''), subject: z.string().trim().max(100).default(''), max: z.number().int().min(1).max(50).default(10),
+  folder: z.union([z.enum(['inbox', 'sent', 'drafts']), folderId]).default('inbox'), unreadOnly: z.boolean().default(false), since: instant.optional(), before: instant.optional(),
+  from: z.string().trim().max(100).default(''), subject: z.string().trim().max(100).default(''), offset: z.number().int().min(0).max(2000).default(0),
+  max: z.number().int().min(1).max(50).default(10), preview: z.boolean().default(true),
+}).refine(a => !a.since || !a.before || Date.parse(a.before) > Date.parse(a.since), '"before" must be after "since".');
+/** Organizing acts on at most this many messages per call. */
+export const HYPER_BOTS_MAIL_BATCH = 50;
+const messageIds = z.array(messageId).min(1).max(HYPER_BOTS_MAIL_BATCH, `At most ${HYPER_BOTS_MAIL_BATCH} messages per call; split the rest into more calls.`)
+  .refine(ids => new Set(ids.map(id => id.toUpperCase())).size === ids.length, 'A message is listed twice.');
+const categoryName = z.string().trim().min(1).max(100).refine(value => !/[,;\r\n]/.test(value), 'A category name cannot hold a comma, semicolon or line break.');
+const categoryNames = z.array(categoryName).max(10).default([]).refine(names => new Set(names.map(n => n.toLowerCase())).size === names.length, 'A category is listed twice.');
+const MoveArgs = z.strictObject({ ids: messageIds, folder: folderId });
+const UpdateMailArgs = z.strictObject({
+  ids: messageIds, read: z.boolean().optional(), flag: z.enum(['flag', 'complete', 'clear']).optional(),
+  addCategories: categoryNames, removeCategories: categoryNames, importance: z.enum(['low', 'normal', 'high']).optional(),
+}).refine(a => a.read !== undefined || a.flag !== undefined || a.importance !== undefined || a.addCategories.length > 0 || a.removeCategories.length > 0,
+  'Change at least one thing: read, flag, addCategories, removeCategories or importance.')
+  .refine(a => !a.addCategories.some(name => a.removeCategories.some(other => other.toLowerCase() === name.toLowerCase())), 'A category cannot be both added and removed.');
+const CreateFolderArgs = z.strictObject({
+  name: z.string().trim().min(1).max(120).refine(value => !/[\\/\r\n\t]/.test(value), 'A folder name cannot hold a slash, backslash or line break.'),
+  parent: folderId.optional(),
 });
 const ReadArgs = z.strictObject({ id: messageId, maxChars: z.number().int().min(500).max(20000).default(8000) });
 const draftOnly = z.boolean().optional();
@@ -234,20 +253,33 @@ const UpdateArgs = z.strictObject({ id: eventId, subject: line(255).optional(), 
   .refine(a => !a.start || !a.end || Date.parse(a.end) > Date.parse(a.start), '"end" must be after "start".');
 const ForwardEventArgs = z.strictObject({ id: eventId, to: recipients.min(1), comment: z.string().max(8192).default('') });
 
-type MailSummary = z.output<(typeof HyperOutlookValues)['mail.list']>[number];
+type MailSummary = z.output<(typeof HyperOutlookValues)['mail.list']>['items'][number];
 const mailOut = (m: MailSummary) => ({
   id: m.id, kind: m.kind, subject: m.subject, from: person(m.from), received: m.received, unread: m.unread, importance: IMPORTANCE[m.importance] ?? 'normal',
-  hasAttachments: m.hasAttachments, ...(m.protected ? { protected: 'Private, confidential or encrypted: its text is not shared with bots.' } : { preview: m.preview }),
+  hasAttachments: m.hasAttachments, ...(m.flag && m.flag !== 'none' ? { flag: m.flag } : {}), ...(m.categories?.length ? { categories: m.categories } : {}),
+  ...(m.protected ? { protected: 'Private, confidential or encrypted: its text is not shared with bots.' } : m.preview ? { preview: m.preview } : {}),
 });
 const target = (m: MailSummary) => `\u200E"${isolate(m.subject || '(no subject)')}" from ${isolate(person(m.from))}, ${local(m.received)}`;
 const identity = (a: Account) => a.address.toLowerCase();
 type Mail = z.output<(typeof HyperOutlookValues)['mail.read']>;
+type MailTarget = z.output<(typeof HyperOutlookValues)['mail.targets']>[number];
+/** Every message an organizing call acts on, one line each, so the owner sees exactly which mail changes. */
+const messagesRow = (targets: MailTarget[]) => row(targets.length === 1 ? 'Message' : `Messages (${targets.length})`,
+  targets.map(t => `‎"${isolate(t.subject || '(no subject)')}" from ${isolate(person(t.from))}, ${local(t.received)}, in ${isolate(t.folderPath)}`).join('\n'), { long: true });
 
 /** Every Outlook tool HyperBots offers. Bots get only the ones ticked for them in Bot settings. */
 export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundTool[] {
   const peopleResolver = new HyperPeopleResolver(bridge);
   const header = (id: string) => outlook(bridge, 'mail.read', { id, maxChars: 0 });
   const event = (id: string) => outlook(bridge, 'event.get', { id });
+  /** The messages of an organizing call as Outlook has them now, in the order asked; any one missing stops the call. */
+  async function mailTargets(ids: string[]): Promise<MailTarget[]> {
+    const found = await outlook(bridge, 'mail.targets', { ids });
+    if (found.length !== ids.length || found.some((t, i) => t.id.toUpperCase() !== ids[i]!.toUpperCase())) {
+      throw new HyperBotsToolError('refused', 'Outlook did not find every one of these messages; nothing was changed. List the messages again.');
+    }
+    return found;
+  }
   const removeEvent = (cancel: boolean) => writeTool({
     name: cancel ? 'outlook_cancel_event' : 'outlook_delete_event', schema: GetArgs,
     targets: a => [a.id],
@@ -416,22 +448,148 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
     }),
     readTool({
       name: 'outlook_list_messages', binding: MAIL, schema: MailListArgs,
-      description: 'List messages in the owner\'s Outlook Inbox, Sent Items or Drafts, newest first: sender, subject, time, a short preview and an id for the other tools. Reading never marks mail as read.',
+      description: 'List messages in one of the owner\'s Outlook mail folders, newest first: sender, subject, time, flag, categories, a short preview and an id for the other tools. '
+        + 'folder is inbox, sent, drafts or a folder id from outlook_list_mail_folders. since/before limit the received time (e.g. the past month); '
+        + 'when there are more, the result has nextOffset: call again with offset set to it for the next page. To sort through many messages, set preview false. Reading never marks mail as read.',
       parameters: {
         type: 'object', additionalProperties: false,
         properties: {
-          folder: { type: 'string', enum: ['inbox', 'sent', 'drafts'], description: 'Default inbox' },
+          folder: { type: 'string', description: 'inbox (default), sent, drafts, or a folder id from outlook_list_mail_folders' },
           unreadOnly: { type: 'boolean', description: 'Only unread messages (default false)' },
-          since: { type: 'string', description: 'Only messages received after this ISO datetime' },
+          since: { type: 'string', description: 'Only messages received at or after this ISO datetime' },
+          before: { type: 'string', description: 'Only messages received before this ISO datetime' },
           from: { type: 'string', maxLength: 100, description: 'Sender name or address contains this text' },
           subject: { type: 'string', maxLength: 100, description: 'Subject contains this text' },
+          offset: { type: 'integer', minimum: 0, maximum: 2000, description: 'Skip this many matching messages (the nextOffset of the previous page; default 0)' },
           max: { type: 'integer', minimum: 1, maximum: 50, description: 'Maximum messages (default 10)' },
+          preview: { type: 'boolean', description: 'Include a short preview of each message\'s text (default true)' },
         },
       },
-      summarize: a => `List Outlook ${a.folder}${a.unreadOnly ? ' (unread)' : ''}${a.from ? ` from "${a.from}"` : ''}${a.subject ? ` about "${a.subject}"` : ''}${a.since ? ` since ${a.since.slice(0, 16)} UTC` : ''} (up to ${a.max})`,
+      summarize: a => `List Outlook ${['inbox', 'sent', 'drafts'].includes(a.folder) ? a.folder : 'mail folder'}${a.unreadOnly ? ' (unread)' : ''}${a.from ? ` from "${a.from}"` : ''}${a.subject ? ` about "${a.subject}"` : ''}${a.since ? ` since ${a.since.slice(0, 16)} UTC` : ''}${a.before ? ` before ${a.before.slice(0, 16)} UTC` : ''} (up to ${a.max}${a.offset ? `, after the first ${a.offset}` : ''})`,
       async read(a) {
-        const list = await outlook(bridge, 'mail.list', { folder: a.folder, unreadOnly: a.unreadOnly, since: a.since ?? null, from: a.from, subject: a.subject, max: a.max });
-        return list.map(mailOut);
+        const page = await outlook(bridge, 'mail.list', { folder: a.folder, unreadOnly: a.unreadOnly, since: a.since ?? null, before: a.before ?? null, from: a.from, subject: a.subject, offset: a.offset, max: a.max, preview: a.preview });
+        return {
+          messages: page.items.map(mailOut),
+          ...(page.more ? { nextOffset: a.offset + page.items.length } : {}),
+          ...(page.capped ? { note: 'Outlook stopped after looking through 3000 messages; narrow since/before to see the rest.' } : {}),
+        };
+      },
+    }),
+    readTool({
+      name: 'outlook_list_mail_folders', binding: MAIL, schema: z.strictObject({}),
+      description: 'List the owner\'s Outlook mail folders (Inbox and its subfolders, Archive and other folders of the mailbox) with each folder\'s id, path, message count and unread count. '
+        + 'Use the ids with outlook_list_messages, outlook_move_messages and outlook_create_mail_folder. Mail cannot be moved into folders marked moveInto false. Organizing mail: list folders, read a page of messages, tell the owner your plan, then move, flag or categorize in batches.',
+      parameters: { type: 'object', additionalProperties: false, properties: {} },
+      summarize: () => 'List Outlook mail folders',
+      async read() {
+        const found = await outlook(bridge, 'mail.folders', undefined);
+        return {
+          folders: found.folders.map(f => ({ id: f.id, path: f.path, ...(f.kind !== 'folder' ? { kind: f.kind } : {}), messages: f.items, unread: f.unread, ...(f.moveInto ? {} : { moveInto: false }) })),
+          ...(found.truncated ? { note: 'Only the first 300 folders are listed.' } : {}),
+        };
+      },
+    }),
+    readTool({
+      name: 'outlook_list_categories', binding: MAIL, schema: z.strictObject({}),
+      description: 'List the owner\'s Outlook category names, to reuse them with outlook_update_messages instead of creating near-duplicates.',
+      parameters: { type: 'object', additionalProperties: false, properties: {} },
+      summarize: () => 'List Outlook categories',
+      async read() { return { categories: (await outlook(bridge, 'mail.categories', undefined)).map(c => c.name) }; },
+    }),
+    writeTool({
+      name: 'outlook_move_messages', schema: MoveArgs, targets: a => [...a.ids, a.folder],
+      description: `Move up to ${HYPER_BOTS_MAIL_BATCH} Outlook messages into one mail folder (a folder id from outlook_list_mail_folders or outlook_create_mail_folder, Archive included). `
+        + 'Use one call per destination folder. Moved messages get new ids: use the ids this returns for any later change. Never deletes mail.',
+      parameters: {
+        type: 'object', additionalProperties: false, required: ['ids', 'folder'],
+        properties: {
+          ids: { type: 'array', minItems: 1, maxItems: HYPER_BOTS_MAIL_BATCH, items: { type: 'string' }, description: 'Message ids from outlook_list_messages' },
+          folder: { type: 'string', description: 'Destination folder id from outlook_list_mail_folders' },
+        },
+      },
+      summarize: a => `Move ${plural(a.ids.length, 'Outlook message')} to another mail folder`,
+      async prepare(a) {
+        const [from, folder, targets] = await Promise.all([account(bridge), outlook(bridge, 'mail.folder', { id: a.folder }), mailTargets(a.ids)]);
+        if (!folder.moveInto) throw new HyperBotsToolError('refused', 'Mail cannot be moved into Sent Items or Drafts.');
+        const already = targets.filter(t => t.folder === folder.id);
+        if (already.length) throw new HyperBotsToolError('args', `${plural(already.length, 'message')} ${already.length === 1 ? 'is' : 'are'} already in ${folder.path}; leave ${already.length === 1 ? 'it' : 'them'} out.`);
+        return { destination: `${folder.path} in Outlook as ${from.address} on this PC`,
+          fingerprint: fingerprint(['mail-move', identity(from), folder.id, targets.map(t => [t.id, t.folder])]),
+          card: [row('Move to', `‎${isolate(folder.path)}`), messagesRow(targets)], account: from, extra: { folder, expect: targets.map(t => t.folder) } };
+      },
+      async perform(a, p) {
+        const done = await outlook(bridge, 'mail.move', { ids: a.ids, folder: p.extra.folder.id, expect: p.extra.expect, account: p.account.address });
+        return { movedTo: p.extra.folder.path, moved: done.moved.map(m => ({ id: m.newId, previousId: m.id })),
+          ...(done.failed.length ? { notMoved: done.failed.map(f => ({ id: f.id, error: f.error })) } : {}), note: 'Moved messages have new ids; use these ids for further changes.' };
+      },
+    }),
+    writeTool({
+      name: 'outlook_create_mail_folder', schema: CreateFolderArgs, targets: a => a.parent ? [a.parent] : [],
+      description: 'Create a mail folder under Inbox (default) or under another folder id from outlook_list_mail_folders. Refused when that folder already has a subfolder with the name; then use the existing folder.',
+      parameters: {
+        type: 'object', additionalProperties: false, required: ['name'],
+        properties: {
+          name: { type: 'string', maxLength: 120, description: 'Folder name (one line, no slashes)' },
+          parent: { type: 'string', description: 'Folder id from outlook_list_mail_folders to create it in (default Inbox)' },
+        },
+      },
+      summarize: a => `Create Outlook mail folder "${a.name}"`,
+      async prepare(a) {
+        const [from, parent, all] = await Promise.all([account(bridge), outlook(bridge, 'mail.folder', { id: a.parent ?? 'inbox' }), outlook(bridge, 'mail.folders', undefined)]);
+        if (!parent.moveInto) throw new HyperBotsToolError('refused', 'Folders cannot be created in Sent Items or Drafts.');
+        const path = `${parent.path}/${a.name}`;
+        if (all.folders.some(f => f.path.toLowerCase() === path.toLowerCase())) {
+          throw new HyperBotsToolError('args', `A folder named "${a.name}" already exists in ${parent.path}; use that folder (its id is in outlook_list_mail_folders) instead of creating another.`);
+        }
+        return { destination: `Outlook mail as ${from.address} on this PC`, fingerprint: fingerprint(['mail-folder-create', identity(from), parent.id, a.name.toLowerCase()]),
+          card: [row('In folder', `‎${isolate(parent.path)}`), row('New folder', a.name)], account: from, extra: parent };
+      },
+      async perform(a, p) {
+        const created = await outlook(bridge, 'mail.createFolder', { parent: p.extra.id, name: a.name, account: p.account.address });
+        return { id: created.id, path: created.path, created: true };
+      },
+    }),
+    writeTool({
+      name: 'outlook_update_messages', schema: UpdateMailArgs, targets: a => a.ids,
+      description: `Mark up to ${HYPER_BOTS_MAIL_BATCH} Outlook messages: read or unread, follow-up flag (flag, complete, clear), categories (add or remove the owner's category names; `
+        + 'a new name is added to the owner\'s categories) and importance. Give only what changes; one call applies the same change to every message. Never deletes or moves mail.',
+      parameters: {
+        type: 'object', additionalProperties: false, required: ['ids'],
+        properties: {
+          ids: { type: 'array', minItems: 1, maxItems: HYPER_BOTS_MAIL_BATCH, items: { type: 'string' }, description: 'Message ids from outlook_list_messages' },
+          read: { type: 'boolean', description: 'true marks as read, false as unread' },
+          flag: { type: 'string', enum: ['flag', 'complete', 'clear'], description: 'Flag for follow-up, mark the flag complete, or clear it' },
+          addCategories: { type: 'array', maxItems: 10, items: { type: 'string', maxLength: 100 }, description: 'Category names to add (see outlook_list_categories)' },
+          removeCategories: { type: 'array', maxItems: 10, items: { type: 'string', maxLength: 100 }, description: 'Category names to remove' },
+          importance: { type: 'string', enum: ['low', 'normal', 'high'] },
+        },
+      },
+      summarize: a => `Mark ${plural(a.ids.length, 'Outlook message')}: ${[a.read !== undefined ? (a.read ? 'read' : 'unread') : '', a.flag ? `flag ${a.flag}` : '',
+        a.addCategories.length ? `add ${a.addCategories.join(', ')}` : '', a.removeCategories.length ? `remove ${a.removeCategories.join(', ')}` : '', a.importance ? `${a.importance} importance` : ''].filter(Boolean).join('; ')}`,
+      async prepare(a) {
+        const [from, targets, known] = await Promise.all([account(bridge), mailTargets(a.ids), a.addCategories.length ? outlook(bridge, 'mail.categories', undefined) : Promise.resolve([])]);
+        const has = (names: readonly string[], name: string) => names.some(other => other.toLowerCase() === name.toLowerCase());
+        const flagged = { flag: 'flagged', complete: 'complete', clear: 'none' } as const;
+        const changes = (t: MailTarget) => (a.read !== undefined && t.unread === a.read) || (a.importance !== undefined && t.importance !== IMPORTANCE.indexOf(a.importance))
+          || (a.flag !== undefined && t.flag !== flagged[a.flag]) || a.addCategories.some(name => !has(t.categories, name)) || a.removeCategories.some(name => has(t.categories, name));
+        if (!targets.some(changes)) throw new HyperBotsToolError('args', 'Nothing would change: these messages already look like that.');
+        const card: HyperBotsCardRow[] = [];
+        if (a.read !== undefined) card.push(row('Mark as', a.read ? 'Read' : 'Unread'));
+        if (a.flag) card.push(row('Flag', { flag: 'Flag for follow-up', complete: 'Mark the flag complete', clear: 'Clear the flag' }[a.flag]));
+        const names = known.map(c => c.name);
+        if (a.addCategories.length) card.push(row('Add categories', a.addCategories.map(name => has(names, name) ? name : `${name} (new category)`).join(', ')));
+        if (a.removeCategories.length) card.push(row('Remove categories', a.removeCategories.join(', ')));
+        if (a.importance) card.push(row('Importance', a.importance[0]!.toUpperCase() + a.importance.slice(1)));
+        card.push(messagesRow(targets));
+        const sorted = (list: string[]) => list.map(name => name.toLowerCase()).sort();
+        return { destination: `Outlook mail as ${from.address} on this PC`,
+          fingerprint: fingerprint(['mail-update', identity(from), targets.map(t => [t.id, t.folder]), a.read ?? null, a.flag ?? null, sorted(a.addCategories), sorted(a.removeCategories), a.importance ?? null]),
+          card, account: from, extra: targets.map(t => t.folder) };
+      },
+      async perform(a, p) {
+        const done = await outlook(bridge, 'mail.update', { ids: a.ids, expect: p.extra, account: p.account.address, read: a.read ?? null, flag: a.flag ?? null,
+          addCategories: a.addCategories, removeCategories: a.removeCategories, importance: a.importance ? IMPORTANCE.indexOf(a.importance) : null });
+        return { updated: done.updated.length, ...(done.failed.length ? { notUpdated: done.failed.map(f => ({ id: f.id, error: f.error })) } : {}) };
       },
     }),
     readTool({

@@ -774,5 +774,14 @@
       "write": "Ändra celler i öppna Excel-arbetsböcker",
       "save": "Spara öppna Excel-arbetsböcker"
     }
+  },
+  "hyperBotMailOrganize": {
+    "tools": {
+      "listFolders": "Lista e-postmappar",
+      "listCategories": "Lista e-postkategorier",
+      "move": "Flytta e-post till mappar",
+      "createFolder": "Skapa e-postmappar",
+      "update": "Markera, flagga och kategorisera e-post"
+    }
   }
 }

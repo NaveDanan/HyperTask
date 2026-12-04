@@ -17,6 +17,9 @@ const TRANSLATED_GROUPS: Partial<Record<HyperBotsToolGroup, string>> = { 'live-e
 const TRANSLATED_TOOLS: Partial<Record<HyperBotsToolName, string>> = {
   excel_live_list: 'hyperBotLiveExcel.tools.list', excel_live_read: 'hyperBotLiveExcel.tools.read',
   excel_live_write: 'hyperBotLiveExcel.tools.write', excel_live_save: 'hyperBotLiveExcel.tools.save',
+  outlook_list_mail_folders: 'hyperBotMailOrganize.tools.listFolders', outlook_list_categories: 'hyperBotMailOrganize.tools.listCategories',
+  outlook_move_messages: 'hyperBotMailOrganize.tools.move', outlook_create_mail_folder: 'hyperBotMailOrganize.tools.createFolder',
+  outlook_update_messages: 'hyperBotMailOrganize.tools.update',
 };
 /** `tr` comes from the caller's useTr() so the form follows locale changes; it is a plain function, not a hook. */
 export function HyperBotToolsForm({ settings, bot, disabled, onChange, developerMode = false, tr = trNow }: { settings: HyperBotsSettings; bot: HyperBotConfig; disabled?: boolean; onChange: (settings: HyperBotsSettings) => void; developerMode?: boolean; tr?: typeof trNow }) {

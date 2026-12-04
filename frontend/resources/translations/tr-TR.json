@@ -3192,5 +3192,14 @@
       "write": "Açık Excel çalışma kitaplarındaki hücreleri değiştir",
       "save": "Açık Excel çalışma kitaplarını kaydet"
     }
+  },
+  "hyperBotMailOrganize": {
+    "tools": {
+      "listFolders": "Posta klasörlerini listele",
+      "listCategories": "Posta kategorilerini listele",
+      "move": "Postaları klasörlere taşı",
+      "createFolder": "Posta klasörleri oluştur",
+      "update": "Postaları işaretle, bayrakla ve kategorilere ayır"
+    }
   }
 }

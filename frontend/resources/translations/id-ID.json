@@ -1156,5 +1156,14 @@
       "write": "Ubah sel di buku kerja Excel yang terbuka",
       "save": "Simpan buku kerja Excel yang terbuka"
     }
+  },
+  "hyperBotMailOrganize": {
+    "tools": {
+      "listFolders": "Daftar folder email",
+      "listCategories": "Daftar kategori email",
+      "move": "Pindahkan email ke folder",
+      "createFolder": "Buat folder email",
+      "update": "Tandai, beri bendera, dan kategorikan email"
+    }
   }
 }

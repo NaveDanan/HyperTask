@@ -3159,5 +3159,14 @@
       "write": "開いている Excel ブックのセルを変更",
       "save": "開いている Excel ブックを保存"
     }
+  },
+  "hyperBotMailOrganize": {
+    "tools": {
+      "listFolders": "メール フォルダーを一覧表示",
+      "listCategories": "メールの分類項目を一覧表示",
+      "move": "メールをフォルダーに移動",
+      "createFolder": "メール フォルダーを作成",
+      "update": "メールの既読設定、フラグ設定、分類"
+    }
   }
 }
