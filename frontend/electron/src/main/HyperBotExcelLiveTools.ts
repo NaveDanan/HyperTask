@@ -240,10 +240,15 @@ function worksheetIn(book: LiveWorkbookInfo, sheet: string): string {
   return found;
 }
 
+/** Runtime installs started by hyperBotExcelLivePrepare, and the last one's failure, per bridge (one bridge per app). */
+const preparing = new WeakMap<object, Promise<HyperBotsConnectionState>>();
+const prepareFailures = new WeakMap<object, string>();
+
 /**
  * Whether bots can drive Excel on this PC: Windows, the Artifact Runtime, desktop Excel and pywin32. Shown under the
  * Bot settings switch and checked before the tools are offered; the result is cached with the runtime's doctor check.
- * `install: false` (the status probe) never starts the one-time Python environment install; a chat with the switch on does.
+ * `install: false` (the status probe) never starts the one-time Python environment install; saving a bot with the switch
+ * on (hyperBotExcelLivePrepare) or a chat with the switch on does.
  */
 export async function hyperBotExcelLiveAvailability(
   bridge: Pick<HyperArtifactBridge, 'doctor' | 'runner'>,
@@ -252,7 +257,9 @@ export async function hyperBotExcelLiveAvailability(
   if ((options.platform ?? process.platform) !== 'win32') return { ready: false, problem: HYPER_BOT_EXCEL_LIVE_WINDOWS_ONLY };
   try {
     if (options.install === false && bridge.runner()?.setupArgs) {
-      return { ready: false, problem: 'The Artifact Runtime is not set up yet. It installs the first time a bot with this switch on is asked to work in Excel.' };
+      if (preparing.has(bridge)) return { ready: false, problem: 'Installing the Artifact Runtime for Excel. The first install can take a few minutes.' };
+      const failure = prepareFailures.get(bridge);
+      return { ready: false, problem: failure ?? 'The Artifact Runtime is not set up yet. It installs when you save a bot with this switch on.' };
     }
     const doctor = await bridge.doctor({ signal: options.signal });
     if (!doctor.available) return { ready: false, problem: `Live Excel control needs the Artifact Runtime. ${doctor.reason ?? ''}`.trim() };
@@ -263,6 +270,26 @@ export async function hyperBotExcelLiveAvailability(
   } catch (error) {
     return { ready: false, problem: `Could not check for Microsoft Excel: ${error instanceof Error ? error.message : String(error)}` };
   }
+}
+
+/**
+ * Installs the Artifact Runtime now (when it is not set up yet) and checks for Excel, for a bot saved with the live
+ * Excel switch on, so the switch works before the bot's first Excel request. Calls during an install share it; while it
+ * runs the status probe says it is installing, and a failed install is shown there until the next try.
+ */
+export function hyperBotExcelLivePrepare(
+  bridge: Pick<HyperArtifactBridge, 'doctor' | 'runner'>,
+  options: { platform?: NodeJS.Platform } = {},
+): Promise<HyperBotsConnectionState> {
+  const running = preparing.get(bridge);
+  if (running) return running;
+  const run = hyperBotExcelLiveAvailability(bridge, options).then(state => {
+    if (state.ready) prepareFailures.delete(bridge);
+    else prepareFailures.set(bridge, state.problem);
+    return state;
+  }).finally(() => preparing.delete(bridge));
+  preparing.set(bridge, run);
+  return run;
 }
 
 type RunOptions = Parameters<HyperBotsTool['run']>[3];

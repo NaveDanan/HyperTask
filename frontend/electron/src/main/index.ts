@@ -38,7 +38,7 @@ import { hyperBotFileTools } from './HyperBotFileTools';
 import { hyperBotArtifactTools } from './HyperBotArtifactTools';
 import { HyperBotArtifactTemplates } from './HyperBotArtifactTemplates';
 import { hyperBotArtifactTemplateTools } from './HyperBotArtifactTemplateTools';
-import { hyperBotExcelLiveAvailability, hyperBotExcelLiveTools } from './HyperBotExcelLiveTools';
+import { hyperBotExcelLiveAvailability, hyperBotExcelLivePrepare, hyperBotExcelLiveTools } from './HyperBotExcelLiveTools';
 import { HyperArtifactBridge } from './HyperArtifactBridge';
 import { HYPER_BOT_ARTIFACT_SKILLS, HYPER_BOT_ARTIFACT_SKILLS_ADDED, HYPER_LIVE_EXCEL_SKILL } from '@shared/HyperBotArtifactSkills';
 import type { HyperBotProjectResolver } from '@shared/HyperBotFiles';
@@ -405,6 +405,7 @@ function createHyperBots(newsletter: HyperNewsletterConnection) {
     onOutlookPresenceChange: hyperOutlookPresence.onChange,
     connections: (user: HyperBotsUser) => hyperBotsConnections({ endpoint, outlook: hyperOutlook, jira: () => jira(user), newsletter: () => newsletter.status(user.key),
       excel: () => hyperBotExcelLiveAvailability(hyperArtifactBridge(), { install: false }) }),
+    prepareLiveExcel: () => hyperBotExcelLivePrepare(hyperArtifactBridge()),
     models: async () => {
       try {
         const saved = JSON.parse(await fs.readFile(path.join(supportDirectory(), 'local_ai', 'openai-endpoint.json'), 'utf8'));

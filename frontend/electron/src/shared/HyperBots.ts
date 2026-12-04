@@ -203,6 +203,8 @@ export interface HyperBotsSettings {
   projectDocumentsVersion?: 1;
   /** Set once live Excel control was reset to off for every bot; later only the owner turns it on. */
   liveExcelVersion?: 1;
+  /** Set once every bot was given project setup (hyperBotsWithProjectCreation); the owner's later choices then stay. */
+  projectCreationVersion?: 1;
   bots: HyperBotConfig[];      // 1..8
   rooms: HyperBotsRoom[];      // 1..24 (8 direct rooms plus up to 16 groups)
   permissionLevel?: HyperBotsPermissionLevel;
@@ -288,6 +290,7 @@ export const HYPER_BOTS_DEFAULT_SETTINGS: HyperBotsSettings = {
   outlookRemovalVersion: 1,
   projectDocumentsVersion: 1,
   liveExcelVersion: 1,
+  projectCreationVersion: 1,
   permissionLevel: 'supervised',
   bots: [
     // The personal assistant defaults include Outlook and HyperTask project tools.
@@ -366,6 +369,26 @@ export function hyperBotsWithProjectDocuments(settings: HyperBotsSettings): Hype
     { tool: 'hypertask_create_document', from: ['hypertask_create_task', 'hypertask_create_project', 'hypertask_create_project_view'] },
     { tool: 'hypertask_update_document', from: ['hypertask_update_task'] },
   ])) };
+}
+
+/** The tools a bot needs to set up a HyperTask project: find projects, create one with its views, pages and tasks, and add its pages. */
+export const HYPER_BOTS_PROJECT_SETUP_TOOLS = ['hypertask_list_projects', 'hypertask_create_project', 'hypertask_create_project_view',
+  'hypertask_list_project_documents', 'hypertask_read_document', 'hypertask_create_document'] as const satisfies readonly HyperBotsToolName[];
+
+/**
+ * Every bot can set up a HyperTask project, as the owner can: an older settings file gains the project setup tools once
+ * for every bot. Each added tool that changes something asks before it runs, at every permission level, until the owner
+ * changes that tool's choice, so the upgrade never lets a bot create anything without the owner's approval.
+ */
+export function hyperBotsWithProjectCreation(settings: HyperBotsSettings): HyperBotsSettings {
+  if (settings.projectCreationVersion === 1) return settings;
+  return { ...settings, projectCreationVersion: 1, bots: settings.bots.map(bot => {
+    const added = HYPER_BOTS_PROJECT_SETUP_TOOLS.filter(tool => !bot.tools.includes(tool));
+    if (!added.length) return bot;
+    const asks = added.filter(tool => HYPER_BOTS_TOOLS[tool].access === 'write' && !bot.toolPolicies?.[tool]);
+    return { ...bot, tools: [...bot.tools, ...added],
+      ...(asks.length > 0 && { toolPolicies: { ...bot.toolPolicies, ...Object.fromEntries(asks.map(tool => [tool, 'ask' as const])) } }) };
+  }) };
 }
 
 /**

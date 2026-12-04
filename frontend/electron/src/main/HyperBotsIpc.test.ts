@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { HYPER_BOTS_DEFAULT_SETTINGS, hyperBotsWithDirectRooms, HyperBotsChannel as B, type HyperBotsConnections } from '@shared/HyperBots';
+import { HYPER_BOTS_DEFAULT_SETTINGS, HYPER_BOTS_PROJECT_SETUP_TOOLS, hyperBotSetLiveExcel, hyperBotsWithDirectRooms, HyperBotsChannel as B, type HyperBotsConnections, type HyperBotsSettings } from '@shared/HyperBots';
 const ipc = vi.hoisted(() => ({ handlers: new Map<string, (...args: any[]) => any>() }));
 vi.mock('electron', () => ({ ipcMain: { handle: (name: string, fn: (...args: any[]) => any) => ipc.handlers.set(name, fn), removeHandler: (name: string) => ipc.handlers.delete(name) } }));
 import { HyperBotsRuntime, HyperBotsRuntimeError } from './HyperBotsRuntime';
@@ -36,7 +36,7 @@ const engine: HyperBotsEngine = {
   },
 };
 
-function setup(onOutlookPresenceChange?: (listener: () => void) => () => void) {
+function setup(onOutlookPresenceChange?: (listener: () => void) => () => void, prepareLiveExcel?: () => Promise<unknown>) {
   let who: HyperBotsUser | null = A;
   const jiraFetch = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify({ key: 'X-1' }), { status: 201 }));
   const runtimes: HyperBotsRuntime[] = [];
@@ -54,7 +54,7 @@ function setup(onOutlookPresenceChange?: (listener: () => void) => () => void) {
   const trustedWindows = new HyperTrustedWindows();
   trustedWindows.add(owner as never);
   const newsletter = { status: vi.fn(async (_key: string) => null), save: vi.fn(async (_key: string, _input: unknown) => null) };
-  const deps = { hub, newsletter, onOutlookPresenceChange, connections: vi.fn(async (_user: HyperBotsUser) => CONNECTIONS), models: vi.fn(async () => ['m', 'n']) };
+  const deps = { hub, newsletter, onOutlookPresenceChange, prepareLiveExcel, connections: vi.fn(async (_user: HyperBotsUser) => CONNECTIONS), models: vi.fn(async () => ['m', 'n']) };
   const unregister = registerHyperBotsIpc(trustedWindows, deps);
   const event = { sender: contents, senderFrame: contents.mainFrame };
   const call = (channel: string, args?: unknown, from: object = event) => ipc.handlers.get(channel)!(from, args);
@@ -176,6 +176,38 @@ it('validates every argument strictly and passes only parsed input', async () =>
   expect(await h.call(B.Skills)).toMatchObject({ ok: true, value: { assets: [], bots: [{ id: 'scout' }, { id: 'scribe' }] } });
   expect(await h.call(B.SaveSettings, HYPER_BOTS_DEFAULT_SETTINGS)).toEqual({ ok: true, value: hyperBotsWithDirectRooms(HYPER_BOTS_DEFAULT_SETTINGS) });
   await h.hub.stop();
+});
+
+it('gives bots of an older settings file project setup, and the upgraded settings save again unchanged', async () => {
+  const h = setup();
+  try {
+    const old: HyperBotsSettings = structuredClone(HYPER_BOTS_DEFAULT_SETTINGS);
+    delete old.projectCreationVersion;
+    old.bots = old.bots.map(bot => ({ ...bot, tools: bot.tools.filter(tool => !(HYPER_BOTS_PROJECT_SETUP_TOOLS as readonly string[]).includes(tool)) }));
+    const saved = await h.call(B.SaveSettings, old);
+    expect(saved).toMatchObject({ ok: true, value: { projectCreationVersion: 1 } });
+    for (const bot of saved.value.bots) expect(bot.tools).toEqual(expect.arrayContaining([...HYPER_BOTS_PROJECT_SETUP_TOOLS]));
+    expect(await h.call(B.SaveSettings, saved.value)).toEqual(saved);
+  } finally { await h.hub.stop(); }
+});
+
+it('installs the Excel runtime when a bot is saved with the live Excel switch on, and checks the switch status again', async () => {
+  let done!: () => void;
+  const prepare = vi.fn(() => new Promise<void>(resolve => { done = resolve; }));
+  const h = setup(undefined, prepare);
+  try {
+    const settings = (await h.call(B.Open, {})).value.settings as HyperBotsSettings;
+    expect(await h.call(B.SaveSettings, settings)).toMatchObject({ ok: true });
+    expect(prepare).not.toHaveBeenCalled();
+    h.contents.send.mockClear();
+    const on = await h.call(B.SaveSettings, { ...settings, bots: settings.bots.map((bot, i) => i === 0 ? hyperBotSetLiveExcel(bot, true) : bot) });
+    expect(on).toMatchObject({ ok: true, value: { bots: [{ id: 'scout', liveExcel: true }, { id: 'scribe' }] } });
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(h.contents.send).toHaveBeenCalledWith(B.Event, { type: 'connections' });
+    h.contents.send.mockClear();
+    done();
+    await vi.waitFor(() => expect(h.contents.send).toHaveBeenCalledWith(B.Event, { type: 'connections' }));
+  } finally { await h.hub.stop(); }
 });
 
 it('open returns the verified account\'s room with its connections; runtime refusals read clearly', async () => {

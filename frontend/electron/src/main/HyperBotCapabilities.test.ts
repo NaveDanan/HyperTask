@@ -1193,9 +1193,16 @@ it('upgrades a HEAD-era install without widening any bot: Artifact Runtime tools
   const artifacts = (id: string) => bot(id).tools.filter(tool => (HYPER_BOT_ARTIFACT_TOOLS as readonly string[]).includes(tool));
   const documents = (id: string) => bot(id).tools.filter(tool => (HYPER_BOTS_PROJECT_DOCUMENT_TOOLS as readonly string[]).includes(tool));
 
-  // Scribe had no file tools, so it gains no way to write files (the audited regression) and no document pages.
+  // Scribe had no file tools, so it gains no way to write files (the audited regression). Like every bot it can now set up
+  // projects (hyperBotsWithProjectCreation), so it reads project pages and creates them only after asking.
   expect(artifacts('scribe')).toEqual([]);
-  expect(documents('scribe')).toEqual([]);
+  expect(documents('scribe')).toEqual(['hypertask_list_project_documents', 'hypertask_read_document', 'hypertask_create_document']);
+  for (const id of ['scribe', 'reader', 'planner']) {
+    for (const tool of ['hypertask_create_project', 'hypertask_create_project_view', 'hypertask_create_document'] as const) {
+      expect(bot(id).tools, `${id}:${tool}`).toContain(tool);
+      expect(hyperBotsToolPolicy(settings, bot(id), tool), `${id}:${tool}`).toBe('ask');
+    }
+  }
   expect(bot('scribe').tools).toEqual(expect.arrayContaining([...scribe!.tools]));
   expect(bot('scribe').tools.some(tool => (HYPER_BOT_FILE_TOOLS as readonly string[]).includes(tool))).toBe(false);
   // Scout creates and reads files, so it gains all four, and its "Ask before creating files" carries over.
@@ -1206,9 +1213,10 @@ it('upgrades a HEAD-era install without widening any bot: Artifact Runtime tools
     expect(hyperBotsToolPolicy(settings, bot('scout'), tool, { newFilesOnly: true, project: true })).toBe('ask');
   }
   expect(documents('scout').sort()).toEqual([...HYPER_BOTS_PROJECT_DOCUMENT_TOOLS].sort());
-  // A bot that only reads files gains only inspection; one that only reads projects gains only page reads.
+  // A bot that only reads files gains only inspection; one that only reads projects gains page reads, and page creation
+  // only with project setup (asking first, checked above).
   expect(artifacts('reader')).toEqual(['bot_artifact_inspect']);
-  expect(documents('reader')).toEqual(['hypertask_list_project_documents', 'hypertask_read_document']);
+  expect(documents('reader')).toEqual(['hypertask_list_project_documents', 'hypertask_read_document', 'hypertask_create_document']);
   // Full access creates tasks only after asking, so new pages ask too; it never gained page edits.
   expect(documents('planner')).toEqual(['hypertask_list_project_documents', 'hypertask_read_document', 'hypertask_create_document']);
   expect(hyperBotsToolPolicy(settings, bot('planner'), 'hypertask_create_document')).toBe('ask');

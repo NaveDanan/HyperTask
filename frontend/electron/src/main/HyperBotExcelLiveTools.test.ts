@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { HYPER_BOTS_TOOLS } from '@shared/HyperBots';
 import type { HyperArtifactBridge, HyperArtifactCliResult, HyperArtifactDoctorResult } from './HyperArtifactBridge';
-import { HYPER_BOT_EXCEL_LIVE_TOOL_NAMES, hyperBotExcelLiveAvailability, hyperBotExcelLiveTools, hyperBotExcelRangeShape } from './HyperBotExcelLiveTools';
+import { HYPER_BOT_EXCEL_LIVE_TOOL_NAMES, hyperBotExcelLiveAvailability, hyperBotExcelLivePrepare, hyperBotExcelLiveTools, hyperBotExcelRangeShape } from './HyperBotExcelLiveTools';
 
 const signal = new AbortController().signal;
 
@@ -59,6 +59,31 @@ describe('hyperBotExcelLiveTools', () => {
     const unsynced = { ...doctor({}), runner: vi.fn(() => ({ label: 'uv run', command: 'uv', argsPrefix: [], setupArgs: ['sync'] })) };
     expect(await hyperBotExcelLiveAvailability(unsynced, { platform: 'win32', install: false })).toMatchObject({ ready: false, problem: expect.stringMatching(/not set up yet/) });
     expect(unsynced.doctor).not.toHaveBeenCalled();
+  });
+
+  it('installs the runtime when asked to prepare, shows the install and its failure in the status, and shares one install', async () => {
+    let finish!: (value: HyperArtifactDoctorResult) => void;
+    let synced = false;
+    const bridge = {
+      doctor: vi.fn(() => new Promise<HyperArtifactDoctorResult>(resolve => { finish = resolve; })),
+      runner: vi.fn(() => ({ label: 'uv run', command: 'uv', argsPrefix: [], ...(!synced && { setupArgs: ['sync'] }) })),
+    };
+    const first = hyperBotExcelLivePrepare(bridge, { platform: 'win32' });
+    expect(hyperBotExcelLivePrepare(bridge, { platform: 'win32' })).toBe(first);
+    expect(await hyperBotExcelLiveAvailability(bridge, { platform: 'win32', install: false })).toEqual({ ready: false, problem: expect.stringMatching(/^Installing the Artifact Runtime/) });
+    await vi.waitFor(() => expect(bridge.doctor).toHaveBeenCalledTimes(1));
+    finish({ ok: false, available: false, runtimeDir: 'r', reason: 'uv sync failed: no network.' });
+    expect(await first).toEqual({ ready: false, problem: expect.stringMatching(/no network/) });
+    // The failure stays visible until a later install works.
+    expect(await hyperBotExcelLiveAvailability(bridge, { platform: 'win32', install: false })).toEqual({ ready: false, problem: expect.stringMatching(/no network/) });
+    const again = hyperBotExcelLivePrepare(bridge, { platform: 'win32' });
+    expect(again).not.toBe(first);
+    await vi.waitFor(() => expect(bridge.doctor).toHaveBeenCalledTimes(2));
+    synced = true;
+    finish({ ok: true, available: true, runtimeDir: 'r', capabilities: { docx: [], pdf: [], pptx: [], xlsx: [], office: { excel: { executable: 'EXCEL.EXE', pywin32: true, usable: true } } } } as HyperArtifactDoctorResult);
+    expect(await again).toMatchObject({ ready: true });
+    synced = false;
+    expect(await hyperBotExcelLiveAvailability(bridge, { platform: 'win32', install: false })).toEqual({ ready: false, problem: expect.stringMatching(/not set up yet\. It installs when you save a bot with this switch on/) });
   });
 
   it('rejects unsafe formulas, mismatched or oversized ranges, and unsafe selectors; text is always literal', () => {

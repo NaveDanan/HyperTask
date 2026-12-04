@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
-  HYPER_CLOUD_RUN_APPROVAL, HYPER_BOTS_DEFAULT_SETTINGS, HYPER_BOTS_TOOLS, HYPER_BOTS_PERMISSION_LEVELS, HYPER_BOTS_READ_POLICIES, HYPER_BOT_AVATAR_SHAPES, HYPER_BOT_AVATAR_COLORS, hyperBotsMailDelivery, hyperBotsWithDirectRooms, hyperBotsWithProjectTools, hyperBotsWithProjectDocuments, hyperBotsWithArtifactTools, hyperBotsWithOutlookRemoval, hyperBotsToolPolicy,
+  HYPER_CLOUD_RUN_APPROVAL, HYPER_BOTS_DEFAULT_SETTINGS, HYPER_BOTS_TOOLS, HYPER_BOTS_PERMISSION_LEVELS, HYPER_BOTS_READ_POLICIES, HYPER_BOT_AVATAR_SHAPES, HYPER_BOT_AVATAR_COLORS, hyperBotsMailDelivery, hyperBotsWithDirectRooms, hyperBotsWithProjectTools, hyperBotsWithProjectCreation, hyperBotsWithProjectDocuments, hyperBotsWithArtifactTools, hyperBotsWithOutlookRemoval, hyperBotsToolPolicy,
   HYPER_BOT_ARTIFACT_TOOLS, HYPER_BOT_ARTIFACT_TEMPLATE_TOOLS, hyperBotsWithArtifactTemplateTools, HYPER_BOT_FILE_TOOLS, HYPER_BOT_VAULT_TOOLS, hyperBotIsFileTool, hyperBotIsVaultTool,
   hyperBotIsExcelLiveTool, hyperBotsWithLiveExcel, type HyperBotsConnectionState,
   type HyperBotConfig, type HyperBotsAccess, type HyperBotsApproval, type HyperBotsCardRow, type HyperBotsDelivery, type HyperBotsEvent, type HyperBotsMessage, type HyperBotsPostInput,
@@ -384,6 +384,7 @@ const SettingsSchema = z.strictObject({
   artifactTemplateToolsVersion: z.literal(1).optional(),
   projectDocumentsVersion: z.literal(1).optional(),
   liveExcelVersion: z.literal(1).optional(),
+  projectCreationVersion: z.literal(1).optional(),
   policy: z.strictObject(Object.fromEntries(readTools.map((n) => [n, z.enum(['ask', 'allow']).default('ask')])), 'Policy may only name read tools.'),
 }).superRefine((s, ctx) => {
   const direct = new Set<string>();
@@ -502,7 +503,7 @@ export class HyperBotsRuntime {
     // Older files had one calendar-read policy; reading one event in full is the same kind of read.
     const policy = (raw as { policy?: Record<string, unknown> } | null)?.policy;
     if (policy && !('outlook_get_event' in policy)) settings.policy.outlook_get_event = settings.policy.outlook_list_events;
-    return this.withFileTools(hyperBotsWithLiveExcel(hyperBotsWithOutlookRemoval(hyperBotsWithProjectDocuments(hyperBotsWithProjectTools(hyperBotsWithDirectRooms(settings))))));
+    return this.withFileTools(hyperBotsWithLiveExcel(hyperBotsWithOutlookRemoval(hyperBotsWithProjectDocuments(hyperBotsWithProjectCreation(hyperBotsWithProjectTools(hyperBotsWithDirectRooms(settings)))))));
   }
 
   saveSettings(s: unknown): HyperBotsSettings {
@@ -511,7 +512,7 @@ export class HyperBotsRuntime {
       const issue = parsed.error.issues[0];
       throw new HyperBotsRuntimeError('invalid', issue?.message ?? 'Invalid HyperBots settings.');
     }
-    const next = this.withFileTools(hyperBotsWithLiveExcel(hyperBotsWithOutlookRemoval(hyperBotsWithProjectDocuments(hyperBotsWithProjectTools(hyperBotsWithDirectRooms(parsed.data as HyperBotsSettings))))));
+    const next = this.withFileTools(hyperBotsWithLiveExcel(hyperBotsWithOutlookRemoval(hyperBotsWithProjectDocuments(hyperBotsWithProjectCreation(hyperBotsWithProjectTools(hyperBotsWithDirectRooms(parsed.data as HyperBotsSettings)))))));
     const prior = this.settings();
     if (this.deps.workspace) {
       for (const bot of next.bots) if (!prior.bots.some(row => row.id === bot.id)) this.deps.workspace.archiveFolder(bot.id);
