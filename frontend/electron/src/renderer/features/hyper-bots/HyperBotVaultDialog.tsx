@@ -64,7 +64,7 @@ export function HyperBotVaultDialog({ onClose }: { onClose: () => void }) {
         {rows.map(entry => <li key={entry.id} className="panel-row hb-vault-row">
           <span className="hb-vault-entry"><KeyRound size={15} aria-hidden="true" />
             <span className="panel-row__text">
-              <bdi dir="auto">{entry.label}</bdi>
+              <bdi dir="auto" className="hb-vault-label" title={entry.label}>{entry.label}</bdi>
               {entry.username && <bdi dir="auto" className="hb-vault-username">{entry.username}</bdi>}
               {entry.site && <bdi dir="ltr" className="hb-vault-username">{entry.site}</bdi>}
               {entry.notes && <bdi dir="auto" className="hb-vault-username">{entry.notes}</bdi>}
@@ -82,7 +82,8 @@ export function HyperBotVaultDialog({ onClose }: { onClose: () => void }) {
           </span>)}
         </li>)}
       </ul>}
-      {rows && <form className="hb-vault-form" onSubmit={add} autoComplete="off">
+      {rows && <h3 id="hb-vault-add" className="hb-vault-heading">Add a credential</h3>}
+      {rows && <form className="hb-vault-form" onSubmit={add} autoComplete="off" aria-labelledby="hb-vault-add">
         <label>Label<Input dir="auto" value={draft.label} maxLength={100} required onChange={event => setDraft({ ...draft, label: event.target.value })} /></label>
         <label>Type<select className="hb-vault-select" value={draft.kind} onChange={event => setDraft({ ...draft, kind: event.target.value === 'token' ? 'token' : 'login', username: '' })}><option value="login">Login</option><option value="token">Token</option></select></label>
         {draft.kind === 'login' && <label>Username<Input dir="auto" value={draft.username} maxLength={200} onChange={event => setDraft({ ...draft, username: event.target.value })} /></label>}

@@ -117,7 +117,8 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
     {failures.get('')?.map(run => failure(run, true))}
     {snapshot.runs.filter(run => ['queued', 'running', 'waiting_approval'].includes(run.status)).map(run => {
       const request = pending.find(row => row.runId === run.id);
-      return <div key={run.id} className="run-status"><span role="status">{run.status !== 'waiting_approval' && <LoaderCircle size={14} className="inline animate-spin motion-reduce:animate-none" />}{botName(run.botId)}{run.status === 'waiting_approval' ? ' is waiting for your approval' : ' is working…'}</span>
+      const asking = !request && snapshot.messages.some(row => row.runId === run.id && row.secretRequest?.status === 'pending');
+      return <div key={run.id} className="run-status"><span role="status">{run.status !== 'waiting_approval' && !asking && <LoaderCircle size={14} className="inline animate-spin motion-reduce:animate-none" />}{botName(run.botId)}{asking ? ' is waiting for your answer' : run.status === 'waiting_approval' ? ' is waiting for your approval' : ' is working…'}</span>
         {request && <button type="button" className="link-btn underline" onClick={() => {
           const card = scroll.current?.querySelector<HTMLElement>(`#hyper-bot-request-${CSS.escape(request.id)}`);
           card?.focus({ preventScroll: true }); card?.scrollIntoView({ block: 'center' });

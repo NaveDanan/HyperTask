@@ -47,13 +47,13 @@ export function HyperBotSecretRequestCard({ request, requestId, runId, botId }: 
   };
 
   return <form ref={form} className="hb-secret-card" autoComplete="off" onSubmit={submit} aria-label={request.label}>
-    <h3 className="hb-secret-title"><KeyRound size={16} aria-hidden="true" /><bdi dir="auto">{request.label}</bdi></h3>
+    <h3 className="hb-secret-title" dir="auto"><KeyRound size={16} aria-hidden="true" /><span>{request.label}</span></h3>
     <p dir="auto">{request.reason}</p>
     {request.site && <Button type="button" variant="outline" size="sm" onClick={() => void openSite()} disabled={!api}>Open <bdi>{new URL(request.site).host}</bdi></Button>}
     {request.fields.map(field => {
       const visible = shown.includes(field.name);
       const id = requestId + '-' + field.name;
-      return <div className="hb-secret-field" key={field.name}><label htmlFor={id}><bdi dir="auto">{field.label}</bdi></label><span className="hb-secret-input">
+      return <div className="hb-secret-field" key={field.name}><label htmlFor={id}><bdi dir="auto">{field.label}</bdi></label><span className={'hb-secret-input' + (field.masked ? ' hb-secret-input--masked' : '')}>
         <Input id={id} name={field.name} type={field.masked && !visible ? 'password' : 'text'} dir="auto" autoComplete="off" data-1p-ignore="true"
           data-lpignore="true" data-bwignore="true" maxLength={field.name === 'username' ? 200 : 4096} required disabled={busy} />
         {field.masked && <Button type="button" size="icon-sm" variant="ghost" aria-label={(visible ? 'Hide ' : 'Show ') + field.label}
