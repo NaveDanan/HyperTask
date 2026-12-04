@@ -7,6 +7,8 @@ const fields = new Set(['path', 'label', 'sheet', 'range']);
 const attribute = /[ \t]*([a-z]+)[ \t]*=[ \t]*(?:"((?:\\"|[^"\r\n])*)"|'((?:\\'|[^'\r\n])*)'|([^{}"'\s]+))/y;
 const close = /[ \t]*}/y;
 const metadata = HyperBotArtifact.pick({ label: true, sheet: true, range: true });
+// A directive inside a sentence leaves the file's label or name behind, so the sentence still reads.
+const literal = (text: string) => text.replace(/[\\`*_[\]<>#|~]/g, '\\$&');
 
 function readDirective(suffix: string) {
   const args: Record<string, string> = Object.create(null);
@@ -55,7 +57,8 @@ export function hyperBotReplyArtifacts(content: string, resolve: (name: string) 
       try {
         const file = resolve(directive.name);
         artifacts.set(file.name, { ...file, ...directive.metadata });
-        result += line.slice(copied, token.index);
+        const before = line.slice(copied, token.index);
+        result += before + (/\S/.test(result + before) ? literal(directive.metadata.label ?? file.name) : '');
         copied = skip;
       } catch { /* unavailable file: retain the original reply text */ }
     }

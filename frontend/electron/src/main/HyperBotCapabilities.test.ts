@@ -219,7 +219,8 @@ it('parses quoted and unquoted artifact directives and keeps Markdown examples a
     "See :artifact{path='files/דוח Q3.txt' label='team\\'s report' sheet='Revenue' range=A1:D8} and :artifact{path=readme.md}.\n" + unchanged,
     name => workspace.reference('scout', name),
   );
-  expect(parsed.text).toBe('See  and .\n' + unchanged);
+  expect(parsed.text).toBe("See team's report and readme.md.\n" + unchanged);
+  expect(hyperBotReplyArtifacts(':artifact{path=readme.md}\nDone', name => workspace.reference('scout', name)).text).toBe('\nDone');
   expect(parsed.artifacts).toMatchObject([
     { botId: 'scout', name: 'דוח Q3.txt', label: "team's report", sheet: 'Revenue', range: 'A1:D8' }, { name: 'readme.md' },
   ]);
