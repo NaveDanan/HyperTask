@@ -84,13 +84,17 @@ export function HyperBotTurnApproval({ approvals, settings, deciding, onDecide }
     </div>
   </section>;
 }
-/** What the owner approves, line by line. Each value takes its own direction, so Hebrew reads right to left. */
+/** What the owner approves, line by line. Each value takes its own direction, so Hebrew reads right to left; paths stay left to right. */
 function HyperBotsCardRows({ rows }: { rows: HyperBotsCardRow[] }) {
   return <dl className="divide-y divide-border overflow-hidden rounded-md border border-border text-xs">
-    {rows.map((row, index) => <div key={index} className={cn('px-2 py-1.5', row.long ? 'space-y-1' : 'grid grid-cols-[minmax(5rem,8rem)_1fr] gap-2', row.tone === 'warning' && 'bg-warning-surface text-warning-foreground')}>
-      <dt className={cn('font-medium', row.tone === 'warning' ? '' : 'text-muted-foreground')}>{row.label}</dt>
-      <dd className={cn('min-w-0 break-words whitespace-pre-wrap text-start [unicode-bidi:plaintext]', row.long && 'max-h-56 overflow-y-auto rounded bg-muted px-2 py-1.5 text-sm')}>{row.value}</dd>
-    </div>)}
+    {rows.map((row, index) => {
+      const path = /^(?:\/|files\/)/.test(row.value);
+      return <div key={index} className={cn('px-2 py-1.5', row.long ? 'space-y-1' : 'grid grid-cols-[minmax(5rem,8rem)_1fr] gap-2', row.tone === 'warning' && 'bg-warning-surface text-warning-foreground')}>
+        <dt className={cn('font-medium', row.tone === 'warning' ? '' : 'text-muted-foreground')}>{row.label}</dt>
+        <dd dir={path ? 'ltr' : undefined} className={cn('min-w-0 break-words whitespace-pre-wrap text-start', path ? '[unicode-bidi:isolate]' : '[unicode-bidi:plaintext]', row.long && 'max-h-56 overflow-y-auto rounded bg-muted px-2 py-1.5 text-sm')}>
+          {path ? row.value.split(/([/?&=#])/).map((part, at) => at % 2 ? part : <bdi key={at}>{part}</bdi>) : row.value}</dd>
+      </div>;
+    })}
   </dl>;
 }
 const outcome = (approval: HyperBotsApproval) => approval.status === 'done' && approval.delivery ? approval.delivery === 'draft' ? 'saved to Drafts' : 'sent' : approval.status === 'skipped' && approval.error ? 'skipped' : STATUS_LABEL[approval.status];
