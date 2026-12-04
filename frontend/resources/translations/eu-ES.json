@@ -599,5 +599,118 @@
   "views": {
     "deleteContentTitle": "Ziur {pageType} ezabatu nahi duzula?",
     "deleteContentCaption": "{pageType} hau ezabatzen baduzu, zaborrontzitik leheneratu dezakezu."
+  },
+  "hyperDesktop": {
+    "developerSectionTitle": "Garatzailea",
+    "developerMode": {
+      "title": "Garatzaile modua",
+      "description": "Erakutsi garatzaileentzako xehetasunak, hala nola Hyper-Bot-en oinarrizko tresnak botaren ezarpenetan. Botek oinarrizko tresnak erabil ditzakete aukera hau aktibatuta egon ala ez; tresnak eta haien onarpen-ezarpenak erakusten ditu soilik."
+    }
+  },
+  "hyperFolderBrowser": {
+    "sort": {
+      "name": "Izena",
+      "modified": "Aldaketa-data",
+      "type": "Mota",
+      "size": "Tamaina"
+    },
+    "view": {
+      "grid": "Ikono handiak",
+      "tiles": "Lauzak",
+      "list": "Zerrenda",
+      "details": "Xehetasunak"
+    },
+    "viewToggle": "{view} ikuspegia",
+    "viewMenu": "Ikuspegia: {view}",
+    "viewButton": "Ikuspegia",
+    "layout": "Diseinua",
+    "sortButton": "Ordenatu",
+    "sortBy": "Ordenatu honen arabera",
+    "sortMenu": "Ordenatu {key} arabera, {direction}",
+    "ascending": "Goranzkoa",
+    "descending": "Beheranzkoa",
+    "ascendingState": "goranzkoa",
+    "descendingState": "beheranzkoa",
+    "items": {
+      "one": "{} elementu",
+      "other": "{} elementu"
+    },
+    "results": {
+      "one": "{} emaitza",
+      "other": "{} emaitza"
+    },
+    "folderAria": "{name} karpeta, {items}",
+    "fileFolder": "Fitxategi-karpeta",
+    "fileFolderItems": "Fitxategi-karpeta · {items}",
+    "actions": "Ekintzak",
+    "upOneLevel": "Igo maila bat",
+    "upOneLevelHint": "Igo maila bat (Atzera tekla)",
+    "folderPath": "Karpetaren bide-izena",
+    "openFolder": "Ireki karpeta",
+    "openFolderNamed": "Ireki {name} karpeta",
+    "open": "Ireki",
+    "close": "Itxi",
+    "openFile": "Ireki {name}",
+    "closePreviewOf": "Itxi {name} fitxategiaren aurrebista",
+    "previewOf": "{name} fitxategiaren aurrebista",
+    "download": "Deskargatu",
+    "downloadFile": "Deskargatu {name}",
+    "deleteFile": "Ezabatu {name}",
+    "confirmDelete": "Berretsi {name} ezabatzea",
+    "keep": "Mantendu",
+    "delete": "Ezabatu",
+    "emptyFile": "(Fitxategi hutsa)",
+    "emptyTitle": "Karpeta hau hutsik dago",
+    "emptyDescription": "Hemen sortutako edo igotako fitxategiak karpeta honetan agertuko dira.",
+    "loading": "Fitxategiak kargatzen…",
+    "noMatch": "Ez dago «{query}» bilaketarekin bat datorren fitxategirik",
+    "clearFilter": "Garbitu iragazkia",
+    "filterFiles": "Iragazi fitxategiak",
+    "search": "Bilatu {folder} karpetan",
+    "upload": "Igo",
+    "uploading": "Igotzen…",
+    "refresh": "Freskatu",
+    "saved": "{name} gorde da.",
+    "viewModeGroup": "Karpetaren ikuspegi modua",
+    "errors": {
+      "openFolder": "Ezin izan da karpeta ireki.",
+      "refresh": "Ezin izan da karpeta freskatu.",
+      "openFile": "Ezin izan da {name} ireki.",
+      "saveFile": "Ezin izan da {name} gorde.",
+      "deleteFile": "Ezin izan da {name} ezabatu."
+    }
+  },
+  "hyperProjectFiles": {
+    "title": "Proiektuaren fitxategiak",
+    "fileCount": {
+      "one": "{} fitxategi",
+      "other": "{} fitxategi"
+    },
+    "folderTitle": "{project} proiektuaren fitxategiak",
+    "folderPath": "{project} / Fitxategiak",
+    "folderPathFallback": "Proiektua / Fitxategiak",
+    "openFolder": "Ireki proiektuaren karpeta",
+    "emptyTitle": "Ez dago proiektuaren fitxategirik",
+    "emptyDescription": "Hyper-Bot-ek proiektu honetarako sortzen dituen fitxategiak hemen gordetzen dira.",
+    "loadFailed": "Ezin izan dira proiektuaren fitxategiak kargatu.",
+    "unavailable": "Proiektuaren fitxategiak ez daude erabilgarri."
+  },
+  "hyperBotTools": {
+    "coreTitle": "Oinarrizko tresnak",
+    "coreRegion": "@{botId} botaren oinarrizko tresnak",
+    "coreIntro": "Bot bakoitzak oinarrizko tresnak ditu HyperTask aplikazioan lan egiteko. Irakurketek onespena eskatzen dute Supervised mailan, idazketek onespena eskatzen dute botak Full sarbiderik ez badu, eta tresna suntsitzaileek aldi bakoitzean eskatzen dute, tresna horretarako Ask desaktibatzen ez baduzu."
+  },
+  "hyperBotLiveExcel": {
+    "title": "Baimendu bot honi irekitako Excel liburuak kontrolatzea",
+    "description": "Botak Windows-eko mahaigaineko Microsoft Excel-en irekita dauden liburuak zerrendatu, irakurri eta aldatu ditzake. Aldaketek eta gordetzeek zure onespena eskatzen dute lehenik, eta liburua, orria eta barrutia erakusten dituzte, tresna horretarako Ask desaktibatzen ez baduzu. Aktibatu hau zure fitxategi irekiak konfiantzaz utziko zenizkiekeen botentzat soilik.",
+    "unavailable": "Ez dago erabilgarri PC honetan: {problem}",
+    "ready": "Mahaigaineko Microsoft Excel erabilgarri dago.",
+    "group": "Irekitako Excel liburuak",
+    "tools": {
+      "list": "Zerrendatu irekitako Excel liburuak",
+      "read": "Irakurri barrutiak irekitako Excel liburuetan",
+      "write": "Aldatu gelaxkak irekitako Excel liburuetan",
+      "save": "Gorde irekitako Excel liburuak"
+    }
   }
 }

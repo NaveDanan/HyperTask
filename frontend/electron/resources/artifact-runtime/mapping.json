@@ -1,0 +1,41 @@
+{
+  "bundles": {
+    "documents": {
+      "description": "Create, edit, and verify Word documents.",
+      "plugin": "plugins/documents",
+      "skills": [
+        "documents"
+      ]
+    },
+    "pdf": {
+      "description": "Build, inspect, and check PDF files.",
+      "plugin": "plugins/pdf",
+      "skills": [
+        "pdf"
+      ]
+    },
+    "presentations": {
+      "description": "Create, edit, and verify slide decks.",
+      "plugin": "plugins/presentations",
+      "skills": [
+        "presentations"
+      ]
+    },
+    "spreadsheets": {
+      "description": "Build and inspect spreadsheets, including work in a connected Excel session.",
+      "plugin": "plugins/spreadsheets",
+      "skills": [
+        "spreadsheets",
+        "excel-live-control"
+      ]
+    },
+    "template-creator": {
+      "description": "Turn a reference artifact into a reusable template skill.",
+      "plugin": "plugins/template-creator",
+      "skills": [
+        "template-creator"
+      ]
+    }
+  },
+  "version": "0.1.0"
+}

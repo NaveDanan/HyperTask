@@ -1,0 +1,4 @@
+interface:
+  display_name: "Template Creator"
+  short_description: "Package a reference file as a reusable skill"
+  default_prompt: "Use $template-creator to create a reusable skill from this reference file and show its preview."

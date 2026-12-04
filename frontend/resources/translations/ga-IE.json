@@ -115,5 +115,118 @@
     "import": "Iompórtáil",
     "createdAt": "Cruthaithe: {}",
     "deleteView": "Scrios"
+  },
+  "hyperDesktop": {
+    "developerSectionTitle": "Forbróir",
+    "developerMode": {
+      "title": "Mód forbróra",
+      "description": "Taispeáin sonraí forbróra, mar shampla uirlisí croí Hyper-Bot i socruithe an bhota. Is féidir le botaí uirlisí croí a úsáid cibé an bhfuil sé seo ar siúl nó nach bhfuil; ní dhéanann sé ach iad agus a socruithe ceadaithe a thaispeáint."
+    }
+  },
+  "hyperFolderBrowser": {
+    "sort": {
+      "name": "Ainm",
+      "modified": "Dáta athraithe",
+      "type": "Cineál",
+      "size": "Méid"
+    },
+    "view": {
+      "grid": "Deilbhíní móra",
+      "tiles": "Tíleanna",
+      "list": "Liosta",
+      "details": "Sonraí"
+    },
+    "viewToggle": "Amharc {view}",
+    "viewMenu": "Amharc: {view}",
+    "viewButton": "Amharc",
+    "layout": "Leagan amach",
+    "sortButton": "Sórtáil",
+    "sortBy": "Sórtáil de réir",
+    "sortMenu": "Sórtáil de réir {key}, {direction}",
+    "ascending": "Ag dul suas",
+    "descending": "Ag dul síos",
+    "ascendingState": "ag dul suas",
+    "descendingState": "ag dul síos",
+    "items": {
+      "one": "{} mhír",
+      "other": "Míreanna: {}"
+    },
+    "results": {
+      "one": "{} toradh",
+      "other": "Torthaí: {}"
+    },
+    "folderAria": "Fillteán {name}, {items}",
+    "fileFolder": "Fillteán comhad",
+    "fileFolderItems": "Fillteán comhad · {items}",
+    "actions": "Gníomhartha",
+    "upOneLevel": "Suas leibhéal amháin",
+    "upOneLevelHint": "Suas leibhéal amháin (Backspace)",
+    "folderPath": "Conair an fhillteáin",
+    "openFolder": "Oscail fillteán",
+    "openFolderNamed": "Oscail fillteán {name}",
+    "open": "Oscail",
+    "close": "Dún",
+    "openFile": "Oscail {name}",
+    "closePreviewOf": "Dún réamhamharc {name}",
+    "previewOf": "Réamhamharc ar {name}",
+    "download": "Íoslódáil",
+    "downloadFile": "Íoslódáil {name}",
+    "deleteFile": "Scrios {name}",
+    "confirmDelete": "Deimhnigh scriosadh {name}",
+    "keep": "Coinnigh",
+    "delete": "Scrios",
+    "emptyFile": "(Comhad folamh)",
+    "emptyTitle": "Tá an fillteán seo folamh",
+    "emptyDescription": "Taispeánfar san fhillteán seo comhaid a chruthaítear nó a uaslódáiltear anseo.",
+    "loading": "Comhaid á lódáil…",
+    "noMatch": "Níl aon chomhad ag teacht le “{query}”",
+    "clearFilter": "Glan an scagaire",
+    "filterFiles": "Scag comhaid",
+    "search": "Cuardaigh {folder}",
+    "upload": "Uaslódáil",
+    "uploading": "Á uaslódáil…",
+    "refresh": "Athnuaigh",
+    "saved": "Sábháladh {name}.",
+    "viewModeGroup": "Mód amhairc fillteáin",
+    "errors": {
+      "openFolder": "Níorbh fhéidir an fillteán a oscailt.",
+      "refresh": "Níorbh fhéidir an fillteán a athnuachan.",
+      "openFile": "Níorbh fhéidir {name} a oscailt.",
+      "saveFile": "Níorbh fhéidir {name} a shábháil.",
+      "deleteFile": "Níorbh fhéidir {name} a scriosadh."
+    }
+  },
+  "hyperProjectFiles": {
+    "title": "Comhaid an tionscadail",
+    "fileCount": {
+      "one": "{} chomhad",
+      "other": "Comhaid: {}"
+    },
+    "folderTitle": "Comhaid do {project}",
+    "folderPath": "{project} / Comhaid",
+    "folderPathFallback": "Tionscadal / Comhaid",
+    "openFolder": "Oscail fillteán an tionscadail",
+    "emptyTitle": "Níl aon chomhaid tionscadail ann",
+    "emptyDescription": "Sábháiltear anseo na comhaid a chruthaíonn Hyper-Bot don tionscadal seo.",
+    "loadFailed": "Níorbh fhéidir comhaid an tionscadail a lódáil.",
+    "unavailable": "Níl comhaid an tionscadail ar fáil."
+  },
+  "hyperBotTools": {
+    "coreTitle": "Uirlisí bunúsacha",
+    "coreRegion": "Uirlisí bunúsacha @{botId}",
+    "coreIntro": "Tá uirlisí bunúsacha ag gach bota chun oibriú in aip HyperTask. Iarrann léamha cead ag an leibhéal Supervised, iarrann scríbhinní cead mura bhfuil rochtain Full ag an mbota, agus iarrann uirlisí scriosacha cead gach uair mura múchann tú Ask don uirlis sin."
+  },
+  "hyperBotLiveExcel": {
+    "title": "Lig don bhota seo leabhair oibre oscailte Excel a rialú",
+    "description": "Is féidir leis an mbota leabhair oibre atá oscailte in Microsoft Excel deisce ar Windows a liostú, a léamh agus a athrú. Iarrtar do cheadú ar dtús roimh athruithe agus sábhálacha, agus taispeántar an leabhar oibre, an bhileog agus an raon, mura múchann tú Ask don uirlis sin. Ná cuir é seo ar siúl ach do bhotaí a bhfuil muinín agat astu le do chomhaid oscailte.",
+    "unavailable": "Níl sé ar fáil ar an ríomhaire seo: {problem}",
+    "ready": "Tá Microsoft Excel deisce ar fáil.",
+    "group": "Leabhair oibre oscailte Excel",
+    "tools": {
+      "list": "Liostaigh leabhair oibre oscailte Excel",
+      "read": "Léigh raonta i leabhair oibre oscailte Excel",
+      "write": "Athraigh cealla i leabhair oibre oscailte Excel",
+      "save": "Sábháil leabhair oibre oscailte Excel"
+    }
   }
 }

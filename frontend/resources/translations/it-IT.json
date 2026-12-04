@@ -2159,5 +2159,118 @@
     "addField": "Aggiungi campo",
     "userIcon": "Icona utente"
   },
-  "noLogFiles": "Non ci sono file di log"
+  "noLogFiles": "Non ci sono file di log",
+  "hyperDesktop": {
+    "developerSectionTitle": "Sviluppatore",
+    "developerMode": {
+      "title": "Modalità sviluppatore",
+      "description": "Mostra i dettagli per sviluppatori, come gli strumenti principali di Hyper-Bot nelle impostazioni del bot. I bot possono usare gli strumenti principali indipendentemente da questa opzione, che serve solo a mostrarli insieme alle relative impostazioni di approvazione."
+    }
+  },
+  "hyperFolderBrowser": {
+    "sort": {
+      "name": "Nome",
+      "modified": "Data modifica",
+      "type": "Tipo",
+      "size": "Dimensione"
+    },
+    "view": {
+      "grid": "Icone grandi",
+      "tiles": "Riquadri",
+      "list": "Elenco",
+      "details": "Dettagli"
+    },
+    "viewToggle": "Visualizzazione {view}",
+    "viewMenu": "Visualizzazione: {view}",
+    "viewButton": "Visualizza",
+    "layout": "Layout",
+    "sortButton": "Ordina",
+    "sortBy": "Ordina per",
+    "sortMenu": "Ordina per {key}, {direction}",
+    "ascending": "Crescente",
+    "descending": "Decrescente",
+    "ascendingState": "crescente",
+    "descendingState": "decrescente",
+    "items": {
+      "one": "{} elemento",
+      "other": "{} elementi"
+    },
+    "results": {
+      "one": "{} risultato",
+      "other": "{} risultati"
+    },
+    "folderAria": "Cartella {name}, {items}",
+    "fileFolder": "Cartella di file",
+    "fileFolderItems": "Cartella di file · {items}",
+    "actions": "Azioni",
+    "upOneLevel": "Livello superiore",
+    "upOneLevelHint": "Livello superiore (Backspace)",
+    "folderPath": "Percorso della cartella",
+    "openFolder": "Apri cartella",
+    "openFolderNamed": "Apri la cartella {name}",
+    "open": "Apri",
+    "close": "Chiudi",
+    "openFile": "Apri {name}",
+    "closePreviewOf": "Chiudi l'anteprima di {name}",
+    "previewOf": "Anteprima di {name}",
+    "download": "Scarica",
+    "downloadFile": "Scarica {name}",
+    "deleteFile": "Elimina {name}",
+    "confirmDelete": "Conferma l'eliminazione di {name}",
+    "keep": "Mantieni",
+    "delete": "Elimina",
+    "emptyFile": "(File vuoto)",
+    "emptyTitle": "Questa cartella è vuota",
+    "emptyDescription": "I file creati o caricati qui verranno visualizzati in questa cartella.",
+    "loading": "Caricamento dei file in corso…",
+    "noMatch": "Nessun file corrisponde a “{query}”",
+    "clearFilter": "Cancella filtro",
+    "filterFiles": "Filtra file",
+    "search": "Cerca in {folder}",
+    "upload": "Carica",
+    "uploading": "Upload in corso…",
+    "refresh": "Aggiorna",
+    "saved": "{name} salvato.",
+    "viewModeGroup": "Modalità di visualizzazione della cartella",
+    "errors": {
+      "openFolder": "Impossibile aprire la cartella.",
+      "refresh": "Impossibile aggiornare la cartella.",
+      "openFile": "Impossibile aprire {name}.",
+      "saveFile": "Impossibile salvare {name}.",
+      "deleteFile": "Impossibile eliminare {name}."
+    }
+  },
+  "hyperProjectFiles": {
+    "title": "File del progetto",
+    "fileCount": {
+      "one": "{} file",
+      "other": "{} file"
+    },
+    "folderTitle": "File di {project}",
+    "folderPath": "{project} / File",
+    "folderPathFallback": "Progetto / File",
+    "openFolder": "Apri cartella del progetto",
+    "emptyTitle": "Nessun file del progetto",
+    "emptyDescription": "I file che Hyper-Bot crea per questo progetto vengono salvati qui.",
+    "loadFailed": "Impossibile caricare i file del progetto.",
+    "unavailable": "I file del progetto non sono disponibili."
+  },
+  "hyperBotTools": {
+    "coreTitle": "Strumenti di base",
+    "coreRegion": "Strumenti di base di @{botId}",
+    "coreIntro": "Ogni bot dispone di strumenti di base per lavorare nell'app HyperTask. Le letture chiedono l'approvazione al livello Supervised, le scritture la chiedono a meno che il bot non abbia accesso Full, e gli strumenti distruttivi la chiedono ogni volta a meno che tu non disattivi Ask per quello strumento."
+  },
+  "hyperBotLiveExcel": {
+    "title": "Consenti a questo bot di controllare le cartelle di lavoro di Excel aperte",
+    "description": "Il bot può elencare, leggere e modificare le cartelle di lavoro aperte in Microsoft Excel desktop su Windows. Le modifiche e i salvataggi richiedono prima la tua approvazione e mostrano la cartella di lavoro, il foglio e l'intervallo, a meno che tu non disattivi Ask per quello strumento. Attiva questa opzione solo per i bot a cui affideresti i tuoi file aperti.",
+    "unavailable": "Non disponibile su questo PC: {problem}",
+    "ready": "Microsoft Excel desktop è disponibile.",
+    "group": "Cartelle di lavoro di Excel aperte",
+    "tools": {
+      "list": "Elenca le cartelle di lavoro di Excel aperte",
+      "read": "Leggi intervalli nelle cartelle di lavoro di Excel aperte",
+      "write": "Modifica celle nelle cartelle di lavoro di Excel aperte",
+      "save": "Salva le cartelle di lavoro di Excel aperte"
+    }
+  }
 }

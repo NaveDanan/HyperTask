@@ -3,3 +3,6 @@ node_modules/
 out/
 dist/
 *.tsbuildinfo
+resources/artifact-runtime/.venv/
+resources/artifact-runtime/.pytest_cache/
+resources/artifact-runtime/**/__pycache__/

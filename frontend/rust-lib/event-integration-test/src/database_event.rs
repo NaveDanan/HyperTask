@@ -343,6 +343,20 @@ impl EventIntegrationTest {
       .error()
   }
 
+  /// DuplicateRow's answer: the new row (the copy).
+  pub async fn duplicate_row_meta(&self, view_id: &str, row_id: &str) -> RowMetaPB {
+    EventBuilder::new(self.clone())
+      .event(DatabaseEvent::DuplicateRow)
+      .payload(DatabaseViewRowIdPB {
+        view_id: view_id.to_string(),
+        row_id: row_id.to_string(),
+        group_id: None,
+      })
+      .async_send()
+      .await
+      .parse_or_panic::<RowMetaPB>()
+  }
+
   pub async fn move_row(&self, view_id: &str, row_id: &str, to_row_id: &str) -> Option<HyperError> {
     EventBuilder::new(self.clone())
       .event(DatabaseEvent::MoveRow)

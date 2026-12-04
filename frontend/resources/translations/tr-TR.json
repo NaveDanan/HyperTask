@@ -3079,5 +3079,118 @@
   },
   "ai": {
     "contentPolicyViolation": "Hassas içerik nedeniyle görsel oluşturma başarısız oldu. Lütfen girdinizi yeniden düzenleyip tekrar deneyin"
+  },
+  "hyperDesktop": {
+    "developerSectionTitle": "Geliştirici",
+    "developerMode": {
+      "title": "Geliştirici modu",
+      "description": "Bot ayarlarındaki Hyper-Bot temel araçları gibi geliştirici ayrıntılarını gösterir. Botlar bu seçenek açık olsun ya da olmasın temel araçları kullanabilir; bu seçenek yalnızca araçları ve onay ayarlarını gösterir."
+    }
+  },
+  "hyperFolderBrowser": {
+    "sort": {
+      "name": "Ad",
+      "modified": "Değiştirme tarihi",
+      "type": "Tür",
+      "size": "Boyut"
+    },
+    "view": {
+      "grid": "Büyük simgeler",
+      "tiles": "Döşemeler",
+      "list": "Liste",
+      "details": "Ayrıntılar"
+    },
+    "viewToggle": "{view} görünümü",
+    "viewMenu": "Görünüm: {view}",
+    "viewButton": "Görünüm",
+    "layout": "Düzen",
+    "sortButton": "Sırala",
+    "sortBy": "Sıralama ölçütü",
+    "sortMenu": "Sıralama: {key}, {direction}",
+    "ascending": "Artan",
+    "descending": "Azalan",
+    "ascendingState": "artan",
+    "descendingState": "azalan",
+    "items": {
+      "one": "{} öğe",
+      "other": "{} öğe"
+    },
+    "results": {
+      "one": "{} sonuç",
+      "other": "{} sonuç"
+    },
+    "folderAria": "{name} klasörü, {items}",
+    "fileFolder": "Dosya klasörü",
+    "fileFolderItems": "Dosya klasörü · {items}",
+    "actions": "İşlemler",
+    "upOneLevel": "Bir düzey yukarı",
+    "upOneLevelHint": "Bir düzey yukarı (Backspace)",
+    "folderPath": "Klasör yolu",
+    "openFolder": "Klasörü aç",
+    "openFolderNamed": "{name} klasörünü aç",
+    "open": "Aç",
+    "close": "Kapat",
+    "openFile": "{name} öğesini aç",
+    "closePreviewOf": "{name} önizlemesini kapat",
+    "previewOf": "{name} önizlemesi",
+    "download": "İndir",
+    "downloadFile": "{name} öğesini indir",
+    "deleteFile": "{name} öğesini sil",
+    "confirmDelete": "{name} öğesinin silinmesini onayla",
+    "keep": "Sakla",
+    "delete": "Sil",
+    "emptyFile": "(Boş dosya)",
+    "emptyTitle": "Bu klasör boş",
+    "emptyDescription": "Burada oluşturulan veya karşıya yüklenen dosyalar bu klasörde görünür.",
+    "loading": "Dosyalar yükleniyor…",
+    "noMatch": "“{query}” ile eşleşen dosya yok",
+    "clearFilter": "Filtreyi temizle",
+    "filterFiles": "Dosyaları filtrele",
+    "search": "{folder} içinde ara",
+    "upload": "Karşıya yükle",
+    "uploading": "Karşıya yükleniyor…",
+    "refresh": "Yenile",
+    "saved": "{name} kaydedildi.",
+    "viewModeGroup": "Klasör görünüm modu",
+    "errors": {
+      "openFolder": "Klasör açılamadı.",
+      "refresh": "Klasör yenilenemedi.",
+      "openFile": "{name} açılamadı.",
+      "saveFile": "{name} kaydedilemedi.",
+      "deleteFile": "{name} silinemedi."
+    }
+  },
+  "hyperProjectFiles": {
+    "title": "Proje dosyaları",
+    "fileCount": {
+      "one": "{} dosya",
+      "other": "{} dosya"
+    },
+    "folderTitle": "{project} dosyaları",
+    "folderPath": "{project} / Dosyalar",
+    "folderPathFallback": "Proje / Dosyalar",
+    "openFolder": "Proje klasörünü aç",
+    "emptyTitle": "Proje dosyası yok",
+    "emptyDescription": "Hyper-Bot'un bu proje için oluşturduğu dosyalar buraya kaydedilir.",
+    "loadFailed": "Proje dosyaları yüklenemedi.",
+    "unavailable": "Proje dosyaları kullanılamıyor."
+  },
+  "hyperBotTools": {
+    "coreTitle": "Temel araçlar",
+    "coreRegion": "@{botId} temel araçları",
+    "coreIntro": "Her botun HyperTask uygulamasında çalışmak için temel araçları vardır. Okumalar Supervised düzeyinde onay ister, yazmalar bot Full erişime sahip değilse onay ister ve yıkıcı araçlar, o araç için Ask seçeneğini kapatmadığınız sürece her seferinde onay ister."
+  },
+  "hyperBotLiveExcel": {
+    "title": "Bu botun açık Excel çalışma kitaplarını denetlemesine izin ver",
+    "description": "Bot, Windows'taki masaüstü Microsoft Excel'de açık olan çalışma kitaplarını listeleyebilir, okuyabilir ve değiştirebilir. O araç için Ask seçeneğini kapatmadığınız sürece değişiklikler ve kaydetme işlemleri için önce onayınız istenir; çalışma kitabı, sayfa ve aralık gösterilir. Bunu yalnızca açık dosyalarınız konusunda güvendiğiniz botlar için açın.",
+    "unavailable": "Bu bilgisayarda kullanılamıyor: {problem}",
+    "ready": "Masaüstü Microsoft Excel kullanılabilir.",
+    "group": "Açık Excel çalışma kitapları",
+    "tools": {
+      "list": "Açık Excel çalışma kitaplarını listele",
+      "read": "Açık Excel çalışma kitaplarındaki aralıkları oku",
+      "write": "Açık Excel çalışma kitaplarındaki hücreleri değiştir",
+      "save": "Açık Excel çalışma kitaplarını kaydet"
+    }
   }
 }

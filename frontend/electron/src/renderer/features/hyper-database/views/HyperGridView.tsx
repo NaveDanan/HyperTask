@@ -1,6 +1,7 @@
 "use no memo";
 import { hyperMentionPeople } from '@/features/hyper-people/hyperMentions';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useHyperUnsavedGuard } from '@/features/tabs/HyperTabGuards';
 import { useTable } from '@tanstack/react-table';
 import type { ColumnPinningState, ColumnSizingState, ExpandedState, RowSelectionState, Row } from '@tanstack/react-table';
 import { Plus, Table2, ChevronRight, Copy, Trash2 } from 'lucide-react';
@@ -78,6 +79,8 @@ export function HyperGridView(
   const [deleting, setDeleting] = useState(false);
   const [contextRow, setContextRow] = useState<string | null>(null);
   const [pendingRow, setPendingRow] = useState<string | null>(null);
+  // An open cell editor or a write not confirmed yet is unsaved: a bot never closes or replaces this tab over it.
+  useHyperUnsavedGuard(editing !== null || pendingRow !== null || Object.keys(optimistic).length > 0, controller.viewId);
   const [creating, setCreating] = useState(false);
   const selectAnchor = useRef<string | null>(null);
 

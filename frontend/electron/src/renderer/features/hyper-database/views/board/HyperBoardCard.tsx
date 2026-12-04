@@ -5,6 +5,8 @@ import { hyperMentionText } from '@/features/hyper-people/hyperMentions';
 import { useEffect, useRef } from 'react';
 import type { HyperDatabaseController } from '../../HyperDatabaseController';
 import { CalendarDays, Link, Link2, ListChecks, Paperclip } from 'lucide-react';
+import { HyperFileTypeIcon } from '@/components/HyperFileTypeIcon';
+import { hyperMediaFileMime } from '../HyperMediaFileMime';
 import { KanbanItem, KanbanItemHandle } from '@/components/reui/kanban';
 import { Badge } from '@/components/reui/badge';
 import { Progress } from '@/components/ui/progress';
@@ -41,7 +43,16 @@ function HyperBoardMeta({ cell }: { cell: HyperCell }) {
     const url = hyperBoardUrl(cell.url);
     return url ? <a href={url.href} tabIndex={-1} className="flex max-w-32 items-center gap-1 hover:text-foreground" onPointerDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()} onClick={event => { event.preventDefault(); event.stopPropagation(); window.open(url.href, '_blank', 'noopener,noreferrer'); }}><Link2 className={iconClass} /><span className="truncate">{url.hostname}</span></a> : <span className="truncate">{cell.display}</span>;
   }
-  if (cell.kind === 'media') return cell.files.length ? <span className="flex items-center gap-1"><Paperclip className={iconClass} />{cell.files.length}</span> : null;
+  if (cell.kind === 'media') {
+    if (!cell.files.length) return null;
+    const first = cell.files[0];
+    return (
+      <span className="flex items-center gap-1" title={cell.files.map(file => file.name).join(', ')}>
+        {first ? <HyperFileTypeIcon name={first.name} mimeType={hyperMediaFileMime(first.fileType)} size={14} className={iconClass} /> : <Paperclip className={iconClass} />}
+        {cell.files.length}
+      </span>
+    );
+  }
   if (cell.kind === 'relation') return cell.rowIds.length ? <span className="flex items-center gap-1"><Link className={iconClass} />{cell.rowIds.length}</span> : null;
   return <HyperMentionText className="max-w-32 truncate" value={cell.display} />;
 }

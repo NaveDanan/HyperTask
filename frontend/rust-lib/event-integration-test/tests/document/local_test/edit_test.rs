@@ -42,6 +42,7 @@ async fn apply_document_event_test() {
   let payload = ApplyActionPayloadPB {
     document_id: doc_id.clone(),
     actions: vec![insert_action],
+    expected_revision: None,
   };
   test.apply_actions(payload).await;
   let document = test.open_document(doc_id).await;
@@ -61,6 +62,7 @@ async fn undo_redo_event_test() {
   let payload = ApplyActionPayloadPB {
     document_id: doc_id.clone(),
     actions: vec![insert_action],
+    expected_revision: None,
   };
   test.apply_actions(payload).await;
   let block_count_after_insert = test.open_document(doc_id.clone()).await.data.blocks.len();

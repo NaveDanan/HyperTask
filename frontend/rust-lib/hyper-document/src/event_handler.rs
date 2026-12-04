@@ -11,6 +11,7 @@ use collab_document::blocks::{
   DocumentData,
 };
 
+use crate::document_data::apply_actions_at_revision;
 use crate::entities::*;
 use crate::parser::document_data_parser::DocumentDataParser;
 use crate::parser::external::parser::ExternalDataToNestedJSONParser;
@@ -126,8 +127,8 @@ pub(crate) async fn apply_action_handler(
   let document = manager.editable_document(&doc_id).await?;
   let actions = params.actions;
   sync_trace!("{} applying action: {:?}", doc_id, actions);
-  document.write().await.apply_action(actions)?;
-  Ok(())
+  let mut document = document.write().await;
+  apply_actions_at_revision(&mut document, params.expected_revision.as_deref(), actions)
 }
 
 /// Handler for creating a text

@@ -2,11 +2,12 @@ import { z } from 'zod';
 import { HYPER_BOTS_TOOLS, type HyperBotsProjectToolName } from '@shared/HyperBots';
 import { hyperBotsParseArgs } from './HyperBotsOutlookTools';
 import type { HyperBotsProjectTasks } from './HyperBotsProjectTasks';
+import { HYPER_BOTS_PROJECT_VIEW_KINDS, HYPER_BOTS_SCAFFOLD_LIMITS, hyperBotsCheckScaffold, hyperBotsHasScaffold, hyperBotsScaffoldFields, type HyperBotsScaffoldDeps, type HyperBotsScaffoldRunOptions } from './HyperBotsProjectScaffold';
 import type { HyperBotsTool } from './HyperBotsRuntime';
 
 const kind = z.enum(['general', 'board', 'gantt']);
 /** Owner-facing names for hypertask_create_project_view kinds. */
-export const hyperBotsProjectViewKind = { board: 'Kanban', gantt: 'Gantt', calendar: 'calendar' } as const;
+export const hyperBotsProjectViewKind = { board: 'Kanban', gantt: 'Gantt', calendar: 'calendar', grid: 'table' } as const;
 const line = (max: number) => z.string().trim().min(1).max(max).refine(value => !/[\r\n]/.test(value), 'Use one line.');
 const destination = {
   view: kind.optional().describe('Use general for HyperHome, board for a project Kanban, or gantt for a Gantt view. Defaults to general when no view ID is given.'),
@@ -37,14 +38,16 @@ const updateArgs = z.strictObject({
 }).refine(input => [input.title, input.description, input.status, input.assignees, input.addAssignees, input.startDate, input.endDate, input.clearSchedule || undefined].some(value => value !== undefined), 'Specify at least one task change.');
 
 const listProjectsArgs = z.strictObject({ query: line(100).optional() });
-const projectViewArgs = z.strictObject({ projectId: line(128), kind: z.enum(['board', 'gantt', 'calendar']), name: line(150).optional() });
+const projectViewArgs = z.strictObject({ projectId: line(128), kind: z.enum(['board', 'gantt', 'calendar', 'grid']).describe('board (Kanban), gantt, calendar or grid (table).'), name: line(150).optional() });
 const projectName = line(150).refine(value => !/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(value), 'Use a name without control characters.');
 const newProjectArgs = z.strictObject({
   name: projectName, description: z.string().max(10_000).optional(),
   icon: line(32).refine(value => [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(value)].length === 1 && /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20E3]/u.test(value), 'Use one emoji.').optional(),
-  views: z.array(z.enum(['kanban', 'gantt', 'calendar'])).max(3).refine(values => new Set(values).size === values.length, 'List each view once.').optional(),
+  views: z.array(z.enum(HYPER_BOTS_PROJECT_VIEW_KINDS)).max(HYPER_BOTS_SCAFFOLD_LIMITS.views).refine(values => new Set(values).size === values.length, 'List each view once.').optional()
+    .describe('Views created inside the project: kanban (board by status), gantt (timeline), calendar (events) and grid (table).'),
   allowDuplicate: z.boolean().optional().describe('Only true after the owner explicitly confirms creating another project with the same name. Otherwise returns the existing project IDs without creating.'),
-});
+  ...hyperBotsScaffoldFields,
+}).superRefine(hyperBotsCheckScaffold);
 const projectMembersArgs = z.strictObject({ projectId: line(128) });
 const shareProjectArgs = z.strictObject({
   projectId: line(128),
@@ -78,7 +81,7 @@ export type HyperBotsProjectListViews = z.output<typeof listViewsArgs>;
 export type HyperBotsProjectFindPeople = z.output<typeof peopleArgs>;
 export type HyperBotsProjectDestination = Pick<HyperBotsProjectCreate, 'view' | 'viewId'>;
 
-export function hyperBotsProjectTools(tasks: HyperBotsProjectTasks): HyperBotsTool[] {
+export function hyperBotsProjectTools(tasks: HyperBotsProjectTasks, scaffold: HyperBotsScaffoldDeps = {}): HyperBotsTool[] {
   const tool = <S extends z.ZodType>(name: HyperBotsProjectToolName, schema: S, description: string,
     summarize: (args: z.output<S>) => string, run: (args: z.output<S>, signal: AbortSignal, fingerprint?: string | null) => Promise<unknown>,
     bind: (args: z.output<S>, signal: AbortSignal) => ReturnType<NonNullable<HyperBotsTool['bind']>>): HyperBotsTool => ({
@@ -88,8 +91,14 @@ export function hyperBotsProjectTools(tasks: HyperBotsProjectTasks): HyperBotsTo
     bind: (args, signal) => bind(args as z.output<S>, signal),
   });
   return [
-    tool('hypertask_create_project', newProjectArgs, 'Create a top-level document project in the current sidebar space, optionally with an emoji, initial description and kanban/gantt/calendar children. Ask the owner before creating a project when no fitting project exists. A duplicate name returns existing IDs; set allowDuplicate only after the owner explicitly asks for a second project.',
-      args => 'Create project “\u200E\u2068' + args.name + '\u2069”', (args, signal, fingerprint) => tasks.createProject(args, signal, fingerprint), (args, signal) => tasks.bindCreateProject(args, signal)),
+    {
+      ...tool('hypertask_create_project', newProjectArgs, 'Create and set up a complete top-level project in the current sidebar space in one approved call: optional emoji and description, views (kanban, gantt, calendar, grid), a homepage (the root page in markdown, richtext, html or interactive OpenUI mode), extra document pages, starter tasks (status, Gantt dates, verified assignees) and starter text/Word/Excel/PowerPoint files in the project files folder. Use it for any "create/set up a project" request instead of separate create calls; read the page authoring guide (hypertask_read_document with guideSection) before writing interactive pages. Ask the owner before creating a project when no fitting project exists. A duplicate name returns existing IDs and creates nothing; set allowDuplicate only after the owner explicitly asks for a second project. A partial result lists what was created; never repeat the call.',
+        args => (hyperBotsHasScaffold(args) ? 'Set up project “\u200E\u2068' : 'Create project “\u200E\u2068') + args.name + '\u2069”',
+        async () => { throw new Error('Run options required.'); }, (args, signal) => tasks.bindCreateProject(args, signal)),
+      // Starter-task assignees are tagged by email, so they must be verified like any other recipient.
+      emails: args => ((args as HyperBotsCreateProject).tasks ?? []).flatMap(task => (task.assignees ?? []).map(person => person.email)),
+      run: (args, signal, fingerprint, options) => tasks.createProject(args as HyperBotsCreateProject, signal, fingerprint, scaffold, options as HyperBotsScaffoldRunOptions | undefined),
+    },
     tool('hypertask_list_project_members', projectMembersArgs, 'List the dedicated project’s explicitly shared people and their access levels, plus current workspace members. Sharing requires a HyperCloud sign-in.',
       () => 'List project and workspace members', (args, signal, fingerprint) => tasks.listProjectMembers(args, signal, fingerprint), (args, signal) => tasks.bindProjectMembers(args, signal)),
     {
@@ -100,7 +109,7 @@ export function hyperBotsProjectTools(tasks: HyperBotsProjectTasks): HyperBotsTo
     },
     tool('hypertask_list_projects', listProjectsArgs, 'List dedicated top-level projects with their Kanban, Gantt and native calendar view IDs and paths. General is an aggregate, never a project target.',
       () => 'List HyperTask projects', (args, signal, fingerprint) => tasks.listProjects(args, signal, fingerprint), (_, signal) => tasks.bindWorkspace(signal)),
-    tool('hypertask_create_project_view', projectViewArgs, 'Create a missing Kanban, Gantt or native Calendar inside a project returned by hypertask_list_projects. Reuses an existing view of that kind.',
+    tool('hypertask_create_project_view', projectViewArgs, 'Create a missing Kanban, Gantt, native Calendar or table (grid) inside a project returned by hypertask_list_projects. Reuses an existing view of that kind.',
       args => `Add a ${hyperBotsProjectViewKind[args.kind]} view to a project`, (args, signal, fingerprint) => tasks.createProjectView(args, signal, fingerprint), (args, signal) => tasks.bindProjectView(args, signal)),
     tool('hypertask_move_task', moveTaskArgs, 'Move a task into a dedicated project Kanban or Gantt, preserving its content. Task Hub mirrors retain their aggregate card and receive a project assignment; a repeated assignment reuses the destination mirror. The task remains visible in General as a project item. Review partial results before retrying.',
       () => 'Move task to a project', (args, signal, fingerprint) => tasks.moveTask(args, signal, fingerprint), (args, signal) => tasks.bindMoveTask(args, signal)),

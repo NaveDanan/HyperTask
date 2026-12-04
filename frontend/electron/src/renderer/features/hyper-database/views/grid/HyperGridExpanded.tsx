@@ -3,6 +3,7 @@ import { HyperMentionTextarea } from '@/features/hyper-people/HyperMentionInput'
 import { HyperMentionText } from '@/features/hyper-people/HyperMentionText';
 import { hyperIsPeopleField } from '@/features/hyper-people/HyperPeopleProperty';
 import { useEffect, useRef, useState } from 'react';
+import { useHyperUnsavedGuard } from '@/features/tabs/HyperTabGuards';
 import { ListChecks, Plus, X } from 'lucide-react';
 import { FieldType } from '@shared/protobuf/hyper-database2/field_entities_pb';
 import { FieldVisibility } from '@shared/protobuf/hyper-database2/field_settings_entities_pb';
@@ -29,6 +30,7 @@ function HyperGridChecklistName(
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(name);
   const done = useRef(false);
+  useHyperUnsavedGuard(editing && draft.trim() !== name);
 
   if (!editing) return (
     <button
@@ -85,6 +87,7 @@ function HyperGridChecklist(
   const cell = grid.cell(rowId, field.id);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
+  useHyperUnsavedGuard(busy || name.trim() !== '');
 
   if (!cell)
     return <Skeleton className='h-16 w-full' />;
@@ -192,6 +195,7 @@ function HyperGridNotes(
   const grid = useHyperGrid();
   const [draft, setDraft] = useState(cell.text);
   const cancelled = useRef(false);
+  useHyperUnsavedGuard(draft !== cell.text);
 
   useEffect(() => {
     setDraft(cell.text);

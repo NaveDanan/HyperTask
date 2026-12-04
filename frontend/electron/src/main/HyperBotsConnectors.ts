@@ -173,9 +173,9 @@ const bounded = <T>(run: () => Promise<T>, ms: number) => new Promise<T>((resolv
  * Independent, bounded checks of the app's own connections; never throws.
  * Outlook checks that the desktop app answers without reading calendar or mail. Jira and Newsletter read local setup.
  */
-export async function hyperBotsConnections(deps: { endpoint: () => Promise<HyperBotsEndpoint>; outlook: HyperBotsOutlook; jira: () => Promise<HyperBotsJiraAccess>; newsletter?: () => Promise<HyperNewsletterConnectionState | null> }, timeoutMs = 10_000): Promise<HyperBotsConnections> {
+export async function hyperBotsConnections(deps: { endpoint: () => Promise<HyperBotsEndpoint>; outlook: HyperBotsOutlook; jira: () => Promise<HyperBotsJiraAccess>; newsletter?: () => Promise<HyperNewsletterConnectionState | null>; excel?: () => Promise<HyperBotsConnectionState> }, timeoutMs = 10_000): Promise<HyperBotsConnections> {
   const failed = (problem: string): HyperBotsConnectionState => ({ ready: false, problem });
-  const [model, outlook, jira, newsletter] = await Promise.all([
+  const [model, outlook, jira, newsletter, excel] = await Promise.all([
     bounded(deps.endpoint, timeoutMs).then(
       (e): HyperBotsConnections['model'] => !e.baseUrl ? failed('Set up the AI endpoint in Settings → Connections → AI endpoint.')
         : !e.defaultModel ? failed(`Choose a default model in Settings → Connections → AI endpoint (endpoint ${e.baseUrl}).`)
@@ -191,6 +191,9 @@ export async function hyperBotsConnections(deps: { endpoint: () => Promise<Hyper
     deps.newsletter && bounded(deps.newsletter, timeoutMs).then(
       (a): HyperBotsConnectionState => a ? { ready: true, detail: a.baseUrl } : failed('Set up Newsletter in Settings → Connections → Newsletter.'),
       () => failed('Open Settings → Connections → Newsletter and re-enter the URL and token.')),
+    // Desktop Excel for live workbook control (Windows); the first check can wait for the Artifact Runtime setup.
+    deps.excel && bounded(deps.excel, timeoutMs).then(state => state,
+      error => failed(/timed out/.test(message(error)) ? 'Still checking for desktop Microsoft Excel. Try again in a minute.' : message(error))),
   ]);
-  return { model, outlook, jira, ...(newsletter ? { newsletter } : {}) };
+  return { model, outlook, jira, ...(newsletter ? { newsletter } : {}), ...(excel ? { excel } : {}) };
 }

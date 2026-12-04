@@ -5,7 +5,7 @@ import { HYPER_BOTS_DEFAULT_SETTINGS, type HyperBotsApproval, type HyperBotsMess
 import { HyperBotsOutbox, type HyperBotsViewState } from './HyperBotsController';
 import { HyperBotsPage } from './HyperBotsPage';
 import { HyperBotsView, type HyperBotActions as HyperBotsActions } from './HyperBotScreen';
-import { HyperBotsApprovalCard } from './HyperBotApproval';
+import { HyperBotsApprovalCard, HyperBotTurnApproval } from './HyperBotApproval';
 import { HyperBotsComposer, HyperBotsComposerBox } from './HyperBotComposer';
 import { hyperBotsMentionHint } from './HyperBotChat';
 import { hyperBotFailuresByGroup, hyperBotMessageGroups } from './HyperBotTranscript';
@@ -233,4 +233,12 @@ it('composer preserves text and avoids submitting during IME composition', () =>
   const preventDefault = vi.fn(); area.props.onKeyDown({ key: 'Enter', shiftKey: false, nativeEvent: { isComposing: true }, preventDefault });
   expect(preventDefault).not.toHaveBeenCalled(); expect(onSend).not.toHaveBeenCalled();
   form.props.onSubmit({ preventDefault() {} }); expect(onSend).toHaveBeenCalledWith(' שלום ', null);
+});
+it('a turn approval with HyperTask reads says they are covered only in the workspace shown on each card', () => {
+  const core = (n: number) => approval(n, { tool: 'hypertask_list_pages', access: 'read', turnId: 'turn-1', destination: 'HyperTask workspace ⁨Product team⁩ · ID ws-1', summary: 'List pages' });
+  const html = renderToStaticMarkup(<HyperBotTurnApproval approvals={[core(8), core(9)]} settings={HYPER_BOTS_DEFAULT_SETTINGS} deciding={[]} onDecide={vi.fn()} />);
+  expect(html).toContain('HyperTask reads are covered only in the workspace shown; reads in another workspace or account ask again.');
+  expect(html).toContain('Product team');
+  const other = renderToStaticMarkup(<HyperBotTurnApproval approvals={[approval(10, { tool: 'outlook_list_events', access: 'read', turnId: 'turn-2' }), approval(11, { tool: 'outlook_list_events', access: 'read', turnId: 'turn-2' })]} settings={HYPER_BOTS_DEFAULT_SETTINGS} deciding={[]} onDecide={vi.fn()} />);
+  expect(other).not.toContain('HyperTask reads are covered');
 });

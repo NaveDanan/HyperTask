@@ -67,6 +67,33 @@ export const KeyValueStorage = {
     for (const entry of keys) delete store()[entry];
     await Promise.all(keys.map((entry) => window.hypertask.prefs.remove(entry)));
   },
+  /**
+   * Sets (string) and removes (null) several keys: the cache changes now, and the file in one write when the preload
+   * offers prefs.update (else one key after another, in this order).
+   */
+  async update(changes: Record<string, string | null>): Promise<void> {
+    const data = store();
+    const write: Record<string, string | null> = {};
+    for (const [key, value] of Object.entries(changes)) {
+      if (value === null) {
+        for (const entry of [key, legacyKeys[key]]) {
+          if (!entry || (entry !== key && !(entry in data))) continue;
+          delete data[entry];
+          write[entry] = null;
+        }
+      } else {
+        const actualKey = storedKey(key);
+        data[actualKey] = value;
+        write[actualKey] = value;
+      }
+    }
+    const prefs = window.hypertask.prefs;
+    if (prefs.update) return prefs.update(write);
+    for (const [key, value] of Object.entries(write)) {
+      if (value === null) await prefs.remove(key);
+      else await prefs.set(key, value);
+    }
+  },
   async clear(): Promise<void> {
     await Promise.all(Object.keys(store()).map((key) => this.remove(key)));
   },

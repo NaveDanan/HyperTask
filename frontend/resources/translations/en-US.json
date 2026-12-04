@@ -3567,6 +3567,11 @@
       "registered": "Active",
       "unavailable": "Unavailable",
       "conflictHint": "Another application may be using {hotkey}."
+    },
+    "developerSectionTitle": "Developer",
+    "developerMode": {
+      "title": "Developer mode",
+      "description": "Show developer details, such as Hyper-Bot core tools in Bot settings. Bots can use core tools whether or not this is on; it only shows them and their approval settings."
     }
   },
   "hyperVoiceNameAliases": {
@@ -3696,5 +3701,111 @@
     "errorTitle": "Something went wrong",
     "genericError": "Could not complete the voice command.",
     "tryAgain": "Try again"
+  },
+  "hyperFolderBrowser": {
+    "sort": {
+      "name": "Name",
+      "modified": "Date modified",
+      "type": "Type",
+      "size": "Size"
+    },
+    "view": {
+      "grid": "Large icons",
+      "tiles": "Tiles",
+      "list": "List",
+      "details": "Details"
+    },
+    "viewToggle": "{view} view",
+    "viewMenu": "View: {view}",
+    "viewButton": "View",
+    "layout": "Layout",
+    "sortButton": "Sort",
+    "sortBy": "Sort by",
+    "sortMenu": "Sort by {key}, {direction}",
+    "ascending": "Ascending",
+    "descending": "Descending",
+    "ascendingState": "ascending",
+    "descendingState": "descending",
+    "items": {
+      "one": "{} item",
+      "other": "{} items"
+    },
+    "results": {
+      "one": "{} result",
+      "other": "{} results"
+    },
+    "folderAria": "Folder {name}, {items}",
+    "fileFolder": "File folder",
+    "fileFolderItems": "File folder · {items}",
+    "actions": "Actions",
+    "upOneLevel": "Up one level",
+    "upOneLevelHint": "Up one level (Backspace)",
+    "folderPath": "Folder path",
+    "openFolder": "Open folder",
+    "openFolderNamed": "Open folder {name}",
+    "open": "Open",
+    "close": "Close",
+    "openFile": "Open {name}",
+    "closePreviewOf": "Close preview of {name}",
+    "previewOf": "Preview of {name}",
+    "download": "Download",
+    "downloadFile": "Download {name}",
+    "deleteFile": "Delete {name}",
+    "confirmDelete": "Confirm delete {name}",
+    "keep": "Keep",
+    "delete": "Delete",
+    "emptyFile": "(Empty file)",
+    "emptyTitle": "This folder is empty",
+    "emptyDescription": "Files created or uploaded here will appear in this folder.",
+    "loading": "Loading files…",
+    "noMatch": "No files match “{query}”",
+    "clearFilter": "Clear filter",
+    "filterFiles": "Filter files",
+    "search": "Search {folder}",
+    "upload": "Upload",
+    "uploading": "Uploading…",
+    "refresh": "Refresh",
+    "saved": "Saved {name}.",
+    "viewModeGroup": "Folder view mode",
+    "errors": {
+      "openFolder": "The folder could not be opened.",
+      "refresh": "The folder could not be refreshed.",
+      "openFile": "Could not open {name}.",
+      "saveFile": "Could not save {name}.",
+      "deleteFile": "Could not delete {name}."
+    }
+  },
+  "hyperProjectFiles": {
+    "title": "Project files",
+    "fileCount": {
+      "one": "{} file",
+      "other": "{} files"
+    },
+    "folderTitle": "Files for {project}",
+    "folderPath": "{project} / Files",
+    "folderPathFallback": "Project / Files",
+    "openFolder": "Open project folder",
+    "emptyTitle": "No project files",
+    "emptyDescription": "Files Hyper-Bot creates for this project are saved here.",
+    "loadFailed": "The project files could not be loaded.",
+    "unavailable": "Project files are unavailable."
+  },
+  "hyperBotTools": {
+    "coreTitle": "Core tools",
+    "coreRegion": "Core tools of @{botId}",
+    "coreIntro": "Every bot has core tools for working in the HyperTask app. Reads ask at Supervised, writes ask unless the bot has Full access, and destructive tools ask every time unless you turn off Ask for that tool."
+  },
+  "hyperBotLiveExcel": {
+    "title": "Allow this bot to control open Excel workbooks",
+    "description": "The bot can list, read and change workbooks open in desktop Microsoft Excel on Windows. Changes and saves ask for your approval first and show the workbook, sheet and range, unless you turn off Ask for that tool. Turn this on only for bots you trust with your open files.",
+    "unavailable": "Unavailable on this PC: {problem}",
+    "ready": "Desktop Microsoft Excel is available.",
+    "group": "Open Excel workbooks",
+    "tools": {
+      "list": "List open Excel workbooks",
+      "read": "Read ranges in open Excel workbooks",
+      "write": "Change cells in open Excel workbooks",
+      "save": "Save open Excel workbooks"
+    }
   }
 }

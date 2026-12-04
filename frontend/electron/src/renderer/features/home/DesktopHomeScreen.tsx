@@ -5,7 +5,7 @@ import { showToast } from '@/ui';
 import { useEffect, useState } from 'react';
 import type { WorkspaceLatestPB } from '@shared/protobuf/hyper-folder/workspace_pb';
 import type { UserProfilePB } from '@shared/protobuf/hyper-user/user_profile_pb';
-import { FolderEventGetCurrentWorkspaceSetting, FolderEventGetViewAncestors, UserEventGetUserProfile } from '@/backend/events';
+import { FolderEventGetCurrentWorkspaceSetting, FolderEventGetView, FolderEventGetViewAncestors, UserEventGetUserProfile } from '@/backend/events';
 import { WorkspaceFailedScreen } from '@/features/auth/screens';
 import { NotificationPanel } from '@/features/sidebar/notifications/NotificationPanel';
 import { HomeSideBar } from '@/features/sidebar/Sidebar';
@@ -28,6 +28,9 @@ import { QuestionBubble } from './QuestionBubble';
 import { SidebarResizer } from './SidebarResizer';
 import { isSpace } from '../view/view-ext';
 import { HyperRemindersHost } from '@/features/hyper-reminders/HyperRemindersHost';
+import { reloadAppearance } from '@/theme/appearance-store';
+import { useHyperWindowBridge } from '@/features/hyper-window/HyperWindowBridge';
+import { initNotificationSettings } from '@/features/settings/notifications/notification-settings-store';
 
 /** DesktopHomeScreen: loads the workspace setting and user, then shows the home. */
 export function DesktopHomeScreen() {
@@ -77,11 +80,30 @@ function HomeBody({ user, setting }: { user: UserProfilePB; setting: WorkspaceLa
     return startHome(user, setting);
   }, [user, setting]);
 
+  // Hyper-Bot core tools ask this window about its tabs and colour theme (core-window); it answers for this workspace.
+  useHyperWindowBridge(setting.workspaceId, user);
+
   useEffect(() => {
     return window.hypertask.desktop?.onMainEvent?.((event) => {
+      if (event.type === 'reload-settings') {
+        // A bot changed owner settings in the core (core-personal tools): re-read them; the event carries no values.
+        if (event.scope === 'appearance') void reloadAppearance();
+        else if (event.scope === 'notifications') void initNotificationSettings(true);
+        return;
+      }
       if (event.type !== 'navigate') return;
       if (event.route === 'settings') {
         openSettings.emit(event.settingsPage);
+        return;
+      }
+      if (event.route === 'view') {
+        // A bot opened a page for the owner (hypertask_open_page): open it like the sidebar does.
+        const viewId = event.viewId;
+        if (!viewId) return;
+        void FolderEventGetView({ value: viewId }).then((result) => {
+          if (result.ok) tabsActions.openPlugin(viewPlugin(result.value), result.value);
+          else showToast({ type: 'error', message: 'That page could not be opened. It may have been moved to the trash.' });
+        });
         return;
       }
       if (event.route === 'hyper-bots') {

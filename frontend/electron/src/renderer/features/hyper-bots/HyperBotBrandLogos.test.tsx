@@ -1,14 +1,15 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
-import { HYPER_BOT_FILE_TOOLS, HYPER_BOTS_TOOLS } from '@shared/HyperBots';
+import { HYPER_BOT_ARTIFACT_TEMPLATE_TOOLS, HYPER_BOT_ARTIFACT_TOOLS, HYPER_BOT_FILE_TOOLS, HYPER_BOTS_TOOLS } from '@shared/HyperBots';
 import { HyperOutlookLogo, HyperJiraLogo, HyperBotToolLogo } from './HyperBotBrandLogos';
 import { hyperBotToolProvider } from './HyperBotToolProvider';
 import { HyperBotToolsForm } from './HyperBotTools';
 import { HYPER_BOTS_DEFAULT_SETTINGS as settings } from '@shared/HyperBots';
 
 it('maps every catalog tool by its group, including Outlook calendar and mail', () => {
-  const expected = { 'outlook-calendar': 'outlook', 'outlook-mail': 'outlook', jira: 'jira', 'hypertask-projects': 'hypertask', newsletter: 'newsletter', 'bot-files': 'files', vault: 'vault' };
-  for (const [name, tool] of Object.entries(HYPER_BOTS_TOOLS)) expect(hyperBotToolProvider(name)).toBe(expected[tool.group]);
+  const expected = { 'outlook-calendar': 'outlook', 'outlook-mail': 'outlook', jira: 'jira', 'hypertask-projects': 'hypertask', newsletter: 'newsletter', 'bot-files': 'files', vault: 'vault', 'core-workspace': 'hypertask', 'live-excel': 'excel' };
+  // Every core-tool domain (core-workspace, core-documents, …) is HyperTask's own.
+  for (const [name, tool] of Object.entries(HYPER_BOTS_TOOLS)) expect(hyperBotToolProvider(name)).toBe(tool.group.startsWith('core-') ? 'hypertask' : expected[tool.group as keyof typeof expected]);
 });
 it('does not guess a logo for unknown or prototype tool names', () => {
   for (const name of ['', 'outlook_unknown', 'jira_unknown', '__proto__', 'constructor', 'toString']) {
@@ -33,7 +34,7 @@ it('keeps repeated SVG instances decorative and all gradient references unique',
 it('decorates each available tool row and labels its approval switch', () => {
   const bot = settings.bots[0]!;
   const html = renderToStaticMarkup(<HyperBotToolsForm settings={settings} bot={bot} onChange={() => {}} />);
-  expect(html.match(/\bhb-brand-logo\b/g)).toHaveLength(bot.tools.length + HYPER_BOT_FILE_TOOLS.length);
+  expect(html.match(/\bhb-brand-logo\b/g)).toHaveLength(bot.tools.length + HYPER_BOT_FILE_TOOLS.length + HYPER_BOT_ARTIFACT_TOOLS.length + HYPER_BOT_ARTIFACT_TEMPLATE_TOOLS.length);
   for (const name of bot.tools) expect(html).toContain('aria-label="Ask before: ' + HYPER_BOTS_TOOLS[name].label + '"');
-  for (const name of HYPER_BOT_FILE_TOOLS) expect(html).toContain('aria-label="Enable ' + HYPER_BOTS_TOOLS[name].label.toLowerCase() + '"');
+  for (const name of [...HYPER_BOT_FILE_TOOLS, ...HYPER_BOT_ARTIFACT_TOOLS, ...HYPER_BOT_ARTIFACT_TEMPLATE_TOOLS]) expect(html).toContain('aria-label="Enable ' + HYPER_BOTS_TOOLS[name].label.toLowerCase() + '"');
 });

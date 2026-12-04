@@ -578,7 +578,8 @@ impl DatabaseEditor {
     Ok(())
   }
 
-  pub async fn duplicate_row(&self, view_id: &str, row_id: &RowId) -> HyperResult<()> {
+  /// Duplicates a row below it in the view; returns the new row.
+  pub async fn duplicate_row(&self, view_id: &str, row_id: &RowId) -> HyperResult<RowOrder> {
     let mut database = self.database.write().await;
     let params = database
       .duplicate_row(row_id)
@@ -606,7 +607,7 @@ impl DatabaseEditor {
       row_id, index, row_order
     );
 
-    Ok(())
+    Ok(row_order)
   }
 
   #[tracing::instrument(level = "trace", skip_all, err)]

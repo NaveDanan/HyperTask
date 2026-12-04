@@ -1,11 +1,10 @@
 // Sidebar entries: top action bar (Search, Filter projects, New project, Create project view),
-// inline Projects filter bar, Home, Hyper-Bot, Jira, and Templates.
+// inline Projects filter bar, Home, Task Hub, Hyper-Bot, and Jira.
 import { useEffect, useRef } from 'react';
 import {
   BotMessageSquare,
   FolderPlus,
   House,
-  LayoutTemplate,
   ListFilter,
   ListTodo,
   Search,
@@ -263,11 +262,4 @@ export function HyperBotsButton() {
   const active = useTabsStore((s) => s.tabs[s.currentIndex]?.plugin.id === 'local-tool:bots');
   return <NavItem icon={<BotMessageSquare />} label="Hyper-Bot" active={active}
     onClick={() => tabsActions.openPlugin(localToolPlugin('bots'))} />;
-}
-
-export function HyperTemplatesButton() {
-  const { tr } = useTr();
-  const active = useTabsStore((s) => s.tabs[s.currentIndex]?.plugin.id === 'local-tool:templates');
-  return <NavItem icon={<LayoutTemplate />} label={tr('template.label')} active={active}
-    onClick={() => tabsActions.openPlugin(localToolPlugin('templates'))} />;
 }

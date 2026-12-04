@@ -6,7 +6,7 @@ import { describe, expect, test, vi } from 'vitest';
 import type { HyperBotPersonalizationUpdate } from '@shared/HyperBotPersonalization';
 import { HYPER_BOTS_DEFAULT_SETTINGS, HYPER_CLOUD_RUN_APPROVAL, hyperBotSetPermissionLevel, hyperBotsWithDirectRooms, type HyperBotsEvent, type HyperBotsSettings, type HyperBotsToolName } from '@shared/HyperBots';
 import type { HyperBotsAssistantMessage, HyperBotsEngine } from './HyperBotsEngine';
-import { HYPER_BOTS_NO_TOOL, hyperBotsClock, hyperBotsShownIds, hyperBotsVerifiedEmails, HyperBotsRuntime, HyperBotsRuntimeError, HyperBotsToolError, type HyperBotsTool, type HyperBotsToolRegistry } from './HyperBotsRuntime';
+import { HYPER_BOTS_NO_TOOL, hyperBotsClock, hyperBotsShownIds, hyperBotsStoredResult, hyperBotsVerifiedEmails, HyperBotsRuntime, HyperBotsRuntimeError, HyperBotsToolError, type HyperBotsTool, type HyperBotsToolRegistry } from './HyperBotsRuntime';
 import { HYPER_BOTS_DAMAGED_RUN, HyperBotsStore, type HyperBotsChatMessage, type HyperBotsToolSpec } from './HyperBotsStore';
 import { HYPER_BOT_READ_SKILL, HYPER_BOT_SAVE_ASSET, hyperBotCustomToolName } from './HyperBotSkillTools';
 
@@ -49,6 +49,8 @@ function testSettings(over: Partial<HyperBotsSettings> = {}): HyperBotsSettings 
     projectDistributionVersion: 1,
     projectSharingVersion: 1,
     outlookRemovalVersion: 1,
+    projectDocumentsVersion: 1,
+    liveExcelVersion: 1,
     bots: [
       { id: 'scout', name: 'Scout', instructions: 'You read mail.', model: 'm-scout', tools: ['outlook_list_events'] },
       { id: 'scribe', name: 'Scribe', instructions: 'You file issues.', model: 'm-scribe', tools: ['jira_create_issue'] },
@@ -268,7 +270,7 @@ describe('runtime', () => {
     expect(store.getApproval(approval.id)).toMatchObject({ status: 'done', decidedBy: 'owner' });
   });
 
-  test('a bot can require approval for a tool at Full access and switching level resets the override', async () => {
+  test('a bot can require approval for a tool at Full access; switching level keeps that Ask and never approves the waiting card', async () => {
     const settings = testSettings({ permissionLevel: 'full' });
     settings.bots[0]!.permissionLevel = 'full';
     settings.bots[0]!.toolPolicies = { outlook_list_events: 'ask' };
@@ -282,8 +284,10 @@ describe('runtime', () => {
     const current = t.runtime.settings();
     t.runtime.saveSettings({ ...current, bots: [hyperBotSetPermissionLevel(current.bots[0]!, 'elevated'), current.bots[1]!] });
     await t.runtime.idle();
-    expect(t.store.listApprovals({ runId: posted.runs[0]!.id })).toMatchObject([{ status: 'done', decidedBy: 'policy' }]);
-    expect(t.ev.runs).toBe(1);
+    // The owner's explicit Ask survives the level change, and a level change never approves a card that is waiting.
+    expect(t.runtime.settings().bots[0]!.toolPolicies).toEqual({ outlook_list_events: 'ask' });
+    expect(t.store.listApprovals({ runId: posted.runs[0]!.id })).toMatchObject([{ status: 'pending', decidedBy: null }]);
+    expect(t.ev.runs).toBe(0);
     expect(t.runtime.settings().permissionLevel).toBe('full');
   });
 
@@ -359,29 +363,48 @@ describe('runtime', () => {
     expect(t.jira.runs).toBe(1);
   });
 
-  test('keeps a generated form in chat history and routes its submitted values to the source bot', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'hyper-bot-a2ui-'));
+  test('keeps a generated OpenUI Lang form in chat history and routes its submitted values to the source bot', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'hyper-bot-openui-'));
     const file = join(directory, 'bots.json');
     const form = [
-      'Pick a focus.', '<a2ui>', 'surface("planner")', '$/focus = "Release"',
-      'root = Card(form)', 'form = Column([focus, submit])', 'focus = TextField(label="Focus area", value=$/focus)',
-      'label = Text("Build my plan")', 'submit = Button(child=label, action=Event("build_plan", {focus: $/focus}))', '</a2ui>',
+      'Pick a focus.',
+      '```openui-lang',
+      '$focus = "Release"',
+      'root = Root([card])',
+      'card = Card([form], "Planner")',
+      'form = Form("planner", [focusField, submit])',
+      'focusField = TextField("focus", "Focus area", "Area", "shortText", $focus)',
+      'submit = Button("Build my plan", @ToAssistant("Build my plan", {focus: $focus}), "primary")',
+      '```',
     ].join('\n');
     try {
       const first = setup(() => say(form), { store: new HyperBotsStore(file), settings: { permissionLevel: 'full' } });
       await first.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scribe Show a planning form' });
       await first.runtime.idle();
-      expect(first.engine.calls[0]?.messages[0]?.content).toContain('A2UI Express DSL Output Contract');
+      expect(first.engine.calls[0]?.messages[0]?.content).toContain('```openui-lang');
+      expect(first.engine.calls[0]?.messages[0]?.content).toContain('Root(children:');
       await first.runtime.stop();
 
       const reopened = setup((_call, n) => n === 1 ? tools(call('write', 'jira_create_issue')) : say('Planning for QA.'), { store: new HyperBotsStore(file) });
       const panel = reopened.runtime.snapshot('ops').messages.at(-1)!;
       expect(panel.text).toBe('Pick a focus.');
-      expect(panel.a2ui?.[0]).toMatchObject({ version: '1.0', createSurface: { surfaceId: 'planner' } });
-      const request = { roomId: 'ops', messageId: panel.id, clientMessageId: randomUUID(),
-        action: { name: 'build_plan', surfaceId: 'planner', sourceComponentId: 'submit', context: { focus: 'QA' } } };
+      expect(panel.openui).toContain('root = Root([card])');
+      const request = {
+        roomId: 'ops',
+        messageId: panel.id,
+        clientMessageId: randomUUID(),
+        action: {
+          type: 'continue_conversation' as const,
+          label: 'Build my plan',
+          sourceStatementId: 'submit',
+          formName: 'planner',
+          context: { focus: 'QA' },
+          formState: { focus: 'QA' },
+        },
+      };
       await rejectsWith(reopened.runtime.act({ ...request, roomId: 'dm-scribe' }), 'not_found');
-      await rejectsWith(reopened.runtime.act({ ...request, action: { ...request.action, sourceComponentId: 'focus' } }), 'invalid');
+      await rejectsWith(reopened.runtime.act({ ...request, action: { ...request.action, sourceStatementId: 'focusField' } }), 'invalid');
+      await rejectsWith(reopened.runtime.act({ ...request, action: { ...request.action, context: { unauthorized: 'x' } } }), 'invalid');
       const posted = await reopened.runtime.act(request);
       expect(posted.runs.map(run => run.botId)).toEqual(['scribe']);
       expect(posted.message.text).toBe('Selected “Build my plan”');
@@ -397,13 +420,73 @@ describe('runtime', () => {
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 
-  test('keeps Markdown when the model returns an invalid A2UI block', async () => {
-    const { runtime } = setup(() => say('Plain **answer**.\n<a2ui>\nsurface("bad")\nroot = Image("https://example.invalid/image")\n</a2ui>'));
+  test('keeps Markdown when the model returns an invalid OpenUI Lang block', async () => {
+    const { runtime } = setup(() => say('Plain **answer**.\n```openui-lang\nroot = UnknownWidget("https://example.invalid/image")\n```'));
     await runtime.post({ roomId: 'dm-scout', clientMessageId: randomUUID(), text: 'Show a panel' });
     await runtime.idle();
     const reply = runtime.snapshot('dm-scout').messages.at(-1);
     expect(reply?.text).toBe('Plain **answer**.');
-    expect(reply?.a2ui).toBeUndefined();
+    expect(reply?.openui).toBeUndefined();
+  });
+
+  test('loads legacy bots.json messages containing old A2UI fields without corrupting state', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'hyper-bot-legacy-a2ui-'));
+    const file = join(directory, 'bots.json');
+    try {
+      const legacyId = randomUUID();
+      const legacyUserMsgId = randomUUID();
+      const legacyState = {
+        version: 1,
+        seq: 2,
+        messages: [
+          {
+            id: legacyId,
+            roomId: 'dm-scout',
+            clientMessageId: `run:${randomUUID()}`,
+            author: { kind: 'bot', botId: 'scout' },
+            text: 'Legacy summary',
+            model: 'm',
+            runId: null,
+            hop: 1,
+            createdAt: '2026-11-01T10:00:00.000Z',
+            seq: 1,
+            plan: null,
+            a2ui: [{ version: '1.0', createSurface: { surfaceId: 'legacy' } }],
+          },
+          {
+            id: legacyUserMsgId,
+            roomId: 'dm-scout',
+            clientMessageId: `a2ui:${randomUUID()}`,
+            author: { kind: 'user' },
+            text: 'Selected “Old button”',
+            model: 'm',
+            runId: null,
+            hop: 0,
+            createdAt: '2026-11-01T10:01:00.000Z',
+            seq: 2,
+            plan: null,
+            interaction: { messageId: legacyId, action: { surfaceId: 'legacy', sourceComponentId: 'btn', name: 'old', context: {} } },
+          },
+        ],
+        runs: [],
+        approvals: [],
+        tombstones: {},
+        settings: null,
+        assets: [],
+        projectDeliveries: {},
+        personalization: {},
+        memoryActivity: [],
+      };
+      writeFileSync(file, JSON.stringify(legacyState), 'utf8');
+      const store = new HyperBotsStore(file);
+      const loaded = store.listMessages('dm-scout');
+      expect(loaded).toHaveLength(2);
+      expect(loaded[0]?.text).toBe('Legacy summary');
+      expect(loaded[0]?.openui).toBeUndefined();
+      expect(loaded[1]?.text).toBe('Selected “Old button”');
+      // The A2UI-era click is kept as is, so rewriting the file does not lose it.
+      expect(loaded[1]?.interaction).toEqual({ messageId: legacyId, action: { surfaceId: 'legacy', sourceComponentId: 'btn', name: 'old', context: {} } });
+    } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 
   test('one approval covers later model steps in this turn and asks again on the next turn', async () => {
@@ -891,6 +974,22 @@ describe('review regressions', () => {
     u.runtime.decide(u.store.listApprovals({})[0].id, true);
     await u.runtime.idle();
     expect(u.store.listApprovals({})[0].status).toBe('failed');
+  });
+
+  test('an unknown outcome reaches the model with the tool’s detail and the steps it confirmed', async () => {
+    const t = setup((c, n) => n === 1 ? tools(call('a', 'jira_create_issue', { summary: 'A' })) : say(toolMsgs(c).at(-1)!), { settings: one });
+    t.jira.run = async () => {
+      throw new HyperBotsToolError('transport', 'Could not confirm row 2.', { createdRows: [{ rowId: 'r1', title: 'A' }], uncertainStep: { step: 'create row', row: 2 } });
+    };
+    await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: 'go' });
+    await t.runtime.idle();
+    t.runtime.decide(t.store.listApprovals({})[0].id, true);
+    await t.runtime.idle();
+    expect(t.store.listApprovals({})[0].status).toBe('unknown');
+    expect(JSON.parse(t.store.listMessages('ops').at(-1)!.text)).toEqual({
+      error: 'Outcome unknown; the call was not retried.', detail: 'Could not confirm row 2.',
+      progress: { createdRows: [{ rowId: 'r1', title: 'A' }], uncertainStep: { step: 'create row', row: 2 } },
+    });
   });
 
   test('resume after the final answer was stored finishes without another engine call; a mention in it starts nothing', async () => {
@@ -1576,5 +1675,75 @@ describe('HyperCloud shared runs', () => {
     const delivered = store.findMessage(direct.id, 'hypercloud:' + id);
     expect(delivered?.text).toBe('Scheduled: Summarize my day\n\nDaily summary');
     expect(delivered?.author).toEqual({ kind: 'bot', botId: 'scout' });
+  });
+});
+
+describe('oversized tool results', () => {
+  const parse = (stored: string) => JSON.parse(stored) as Record<string, unknown>;
+
+  test('an oversized result object keeps its structure: the longest fields are shortened, the small ones stay', () => {
+    const issue = { key: 'OPS-1', id: '10001', summary: 'Release checklist', description: `start ${'d'.repeat(60_000)} end`, comments: [{ id: 'c1', body: 'b'.repeat(9_000) }, { id: 'c2', body: 'short' }] };
+    const stored = hyperBotsStoredResult('jira_get_issue', issue);
+    expect(stored.length).toBeLessThanOrEqual(20_000);
+    const value = parse(stored);
+    expect(value).toMatchObject({ key: 'OPS-1', id: '10001', summary: 'Release checklist', comments: [{ id: 'c1' }, { id: 'c2', body: 'short' }] });
+    expect(value.description).toMatch(/^start d+… \[\d+ more characters cut\]$/);
+    expect(value.resultTruncated).toMatch(/longest fields were shortened/);
+  });
+
+  test('text that grows when escaped is cut again until the result fits, and the cut count adds up', () => {
+    // Control characters are 6 characters each in JSON, so a single proportional cut cannot be exact.
+    const log = 'ok\u0001'.repeat(4_000) + '\u0002'.repeat(8_000);
+    const stored = hyperBotsStoredResult('jira_get_issue', { key: 'OPS-2', log });
+    expect(stored.length).toBeLessThanOrEqual(20_000);
+    const value = parse(stored);
+    expect(value.key).toBe('OPS-2');
+    const [, kept, cut] = /^([\s\S]*)… \[(\d+) more characters cut\]$/.exec(value.log as string)!;
+    expect(kept!.length + Number(cut)).toBe(log.length);
+    expect(log.startsWith(kept!)).toBe(true);
+  });
+
+  test('long lists are shortened when no long text is left to cut', () => {
+    const rows = Array.from({ length: 3_000 }, (_, index) => ({ id: `row-${index}`, name: `Row ${index}` }));
+    const value = parse(hyperBotsStoredResult('hypertask_search_tasks', { rows, total: rows.length }));
+    expect(value.total).toBe(3_000);
+    const kept = value.rows as unknown[];
+    expect(kept.length).toBeLessThan(3_000);
+    expect(kept.at(-1)).toMatch(/^\[… \d+ more items cut\]$/);
+    expect(kept[0]).toEqual({ id: 'row-0', name: 'Row 0' });
+  });
+
+  test('a shortened page of items points nextOffset right after the last item kept, so paging never skips any', () => {
+    const items = Array.from({ length: 200 }, (_, index) => ({ id: `page-${100 + index}`, name: 'n'.repeat(400) }));
+    const value = parse(hyperBotsStoredResult('hypertask_list_pages', { total: 1_000, offset: 100, items, nextOffset: 300 }));
+    const kept = value.items as unknown[];
+    expect(kept.at(-1)).toMatch(/^\[… \d+ more items cut\]$/);
+    const count = kept.length - 1;
+    expect(count).toBeGreaterThan(0);
+    expect(count).toBeLessThan(200);
+    expect(kept[count - 1]).toEqual(items[count - 1]);
+    expect(value.nextOffset).toBe(100 + count);
+  });
+
+  test('the last-resort cut fits the cap after JSON escaping too', () => {
+    // Thousands of short escape-heavy fields: nothing is long enough to shorten, so the text itself is cut.
+    const fields = Object.fromEntries(Array.from({ length: 3_000 }, (_, index) => [`k${index}`, '\u0001\u0002"\\'.repeat(5)]));
+    const stored = hyperBotsStoredResult('jira_get_issue', fields);
+    expect(stored.length).toBeLessThanOrEqual(20_000);
+    expect(typeof JSON.parse(stored)).toBe('string');
+    // A cut never splits a surrogate pair.
+    const emoji = hyperBotsStoredResult('jira_get_issue', Object.fromEntries(Array.from({ length: 3_000 }, (_, index) => [`k${index}`, '😀'.repeat(3)])));
+    expect(emoji.length).toBeLessThanOrEqual(20_000);
+    expect(JSON.parse(emoji)).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+  });
+
+  test('a file tool result still keeps its saved files, and a file tool result without files keeps its text', () => {
+    const files = Array.from({ length: 30 }, (_, index) => ({ name: `part-${index}.pdf`, note: 'n'.repeat(900) }));
+    const saved = parse(hyperBotsStoredResult('bot_artifact_edit', { files, fileCount: 30, log: 'l'.repeat(30_000) }));
+    expect((saved.files as unknown[]).length).toBe(20);
+    expect(saved).toMatchObject({ fileCount: 30, truncated: expect.stringContaining('every file listed in fileCount was saved') });
+
+    const inspected = parse(hyperBotsStoredResult('bot_artifact_inspect', { name: 'report.pdf', action: 'inspect', result: { pages: 40, text: 'x'.repeat(66_437) } }));
+    expect(inspected).toMatchObject({ name: 'report.pdf', action: 'inspect', result: { pages: 40, text: expect.stringMatching(/^x{1000,}… \[\d+ more characters cut\]$/) } });
   });
 });

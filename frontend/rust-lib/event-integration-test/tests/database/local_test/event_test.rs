@@ -343,6 +343,25 @@ async fn duplicate_row_event_test() {
 }
 
 #[tokio::test]
+async fn duplicate_row_event_returns_the_copy_test() {
+  let test = EventIntegrationTest::new_anon().await;
+  let current_workspace = test.get_current_workspace().await;
+  let grid_view = test
+    .create_grid(&current_workspace.id, "my grid view".to_owned(), vec![])
+    .await;
+  let original = test.get_database(&grid_view.id).await.rows[0].id.clone();
+  let copy = test.duplicate_row_meta(&grid_view.id, &original).await;
+  assert!(!copy.id.is_empty());
+  assert_ne!(copy.id, original);
+
+  // The copy is the new row, right below the original.
+  let rows = test.get_database(&grid_view.id).await.rows;
+  assert_eq!(rows.len(), 4);
+  assert_eq!(rows[0].id, original);
+  assert_eq!(rows[1].id, copy.id);
+}
+
+#[tokio::test]
 async fn duplicate_row_event_with_invalid_row_id_test() {
   let test = EventIntegrationTest::new_anon().await;
   let current_workspace = test.get_current_workspace().await;

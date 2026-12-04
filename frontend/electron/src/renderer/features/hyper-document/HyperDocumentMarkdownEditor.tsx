@@ -1,0 +1,296 @@
+// Copyright (c) HyperTask by NaveDanan. All rights reserved.
+import { useRef, type KeyboardEvent } from 'react';
+import {
+  Bold,
+  Code,
+  Code2,
+  Columns2,
+  Eye,
+  FileCode2,
+  Heading1,
+  Heading2,
+  Heading3,
+  Italic,
+  Link2,
+  List,
+  ListChecks,
+  ListOrdered,
+  Minus,
+  Quote,
+  Strikethrough,
+  Table2,
+} from 'lucide-react';
+import type { HyperDocumentMarkdownView } from '@shared/HyperDocumentModel';
+import { Button } from '@/components/ui/button';
+import { Separator } from '@/components/ui/separator';
+import { cn } from '@/lib/utils';
+import { HyperMarkdown } from '@/features/hyper-openbot/transcript/HyperMarkdown';
+
+export interface HyperDocumentMarkdownEditorProps {
+  value: string;
+  viewMode: HyperDocumentMarkdownView;
+  onChange: (value: string) => void;
+  onViewModeChange: (mode: HyperDocumentMarkdownView) => void;
+  readOnly?: boolean;
+  placeholder?: string;
+  className?: string;
+}
+
+interface SelectionEdit {
+  next: string;
+  start: number;
+  end: number;
+}
+
+function wrapSelection(
+  value: string,
+  selStart: number,
+  selEnd: number,
+  before: string,
+  after: string,
+  fallback: string,
+): SelectionEdit {
+  const selected = value.slice(selStart, selEnd) || fallback;
+  const next = value.slice(0, selStart) + before + selected + after + value.slice(selEnd);
+  return {
+    next,
+    start: selStart + before.length,
+    end: selStart + before.length + selected.length,
+  };
+}
+
+function prefixLine(value: string, selStart: number, selEnd: number, prefix: string): SelectionEdit {
+  const lineStart = value.lastIndexOf('\n', Math.max(0, selStart - 1)) + 1;
+  const block = value.slice(lineStart, selEnd);
+  const lines = block.split('\n');
+  const prefixed = lines.map((line) => `${prefix}${line}`).join('\n');
+  const next = value.slice(0, lineStart) + prefixed + value.slice(selEnd);
+  return {
+    next,
+    start: selStart + prefix.length,
+    end: lineStart + prefixed.length,
+  };
+}
+
+function insertBlock(value: string, selStart: number, selEnd: number, snippet: string): SelectionEdit {
+  const needsLeadingNewline = selStart > 0 && value[selStart - 1] !== '\n';
+  const lead = needsLeadingNewline ? '\n\n' : '';
+  const tail = selEnd < value.length && value[selEnd] !== '\n' ? '\n\n' : '';
+  const inserted = lead + snippet + tail;
+  const next = value.slice(0, selStart) + inserted + value.slice(selEnd);
+  const caret = selStart + lead.length + snippet.length;
+  return { next, start: caret, end: caret };
+}
+
+export function HyperDocumentMarkdownEditor({
+  value,
+  viewMode,
+  onChange,
+  onViewModeChange,
+  readOnly = false,
+  placeholder = 'Write in Markdown… Use # for headings, - [ ] for tasks, ``` for code blocks.',
+  className,
+}: HyperDocumentMarkdownEditorProps) {
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const effectiveView: HyperDocumentMarkdownView = readOnly ? 'rendered' : viewMode;
+
+  const applyEdit = (compute: (start: number, end: number) => SelectionEdit) => {
+    if (readOnly) return;
+    const el = textareaRef.current;
+    const start = el?.selectionStart ?? value.length;
+    const end = el?.selectionEnd ?? value.length;
+    const edit = compute(start, end);
+    onChange(edit.next);
+    requestAnimationFrame(() => {
+      const node = textareaRef.current;
+      if (!node) return;
+      node.focus();
+      node.setSelectionRange(edit.start, edit.end);
+    });
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (readOnly) return;
+    if (event.key === 'Tab') {
+      event.preventDefault();
+      applyEdit((start, end) => {
+        const next = value.slice(0, start) + '  ' + value.slice(end);
+        return { next, start: start + 2, end: start + 2 };
+      });
+      return;
+    }
+    const mod = event.ctrlKey || event.metaKey;
+    if (!mod) return;
+    const key = event.key.toLowerCase();
+    if (key === 'b') {
+      event.preventDefault();
+      applyEdit((s, e) => wrapSelection(value, s, e, '**', '**', 'bold text'));
+    } else if (key === 'i') {
+      event.preventDefault();
+      applyEdit((s, e) => wrapSelection(value, s, e, '*', '*', 'italic text'));
+    } else if (key === 'k') {
+      event.preventDefault();
+      applyEdit((s, e) => wrapSelection(value, s, e, '[', '](https://)', 'link text'));
+    }
+  };
+
+  const handleOpenLink = (href: string) => {
+    if (/^https?:/i.test(href)) {
+      void window.hypertask?.shell?.openExternal?.(href).catch(() => undefined);
+    }
+  };
+
+  const showFormatting = !readOnly && effectiveView !== 'rendered';
+
+  return (
+    <div className={cn('flex h-full min-h-0 flex-col', className)}>
+      <div
+        role="toolbar"
+        aria-label="Markdown editor controls"
+        className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/20 px-3 py-1.5"
+      >
+        <div className="flex flex-wrap items-center gap-0.5">
+          {showFormatting ? (
+            <>
+              <Button type="button" variant="ghost" size="icon-xs" title="Heading 1" aria-label="Heading 1" onClick={() => applyEdit((s, e) => prefixLine(value, s, e, '# '))}>
+                <Heading1 className="size-3.5" />
+              </Button>
+              <Button type="button" variant="ghost" size="icon-xs" title="Heading 2" aria-label="Heading 2" onClick={() => applyEdit((s, e) => prefixLine(value, s, e, '## '))}>
+                <Heading2 className="size-3.5" />
+              </Button>
+              <Button type="button" variant="ghost" size="icon-xs" title="Heading 3" aria-label="Heading 3" onClick={() => applyEdit((s, e) => prefixLine(value, s, e, '### '))}>
+                <Heading3 className="size-3.5" />
+              </Button>
+              <Separator orientation="vertical" className="mx-1 h-4" />
+              <Button type="button" variant="ghost" size="icon-xs" title="Bold (Ctrl+B)" aria-label="Bold" onClick={() => applyEdit((s, e) => wrapSelection(value, s, e, '**', '**', 'bold'))}>
+                <Bold className="size-3.5" />
+              </Button>
+              <Button type="button" variant="ghost" size="icon-xs" title="Italic (Ctrl+I)" aria-label="Italic" onClick={() => applyEdit((s, e) => wrapSelection(value, s, e, '*', '*', 'italic'))}>
+                <Italic className="size-3.5" />
+              </Button>
+              <Button type="button" variant="ghost" size="icon-xs" title="Strikethrough" aria-label="Strikethrough" onClick={() => applyEdit((s, e) => wrapSelection(value, s, e, '~~', '~~', 'text'))}>
+                <Strikethrough className="size-3.5" />
+              </Button>
+              <Button type="button" variant="ghost" size="icon-xs" title="Inline code" aria-label="Inline code" onClick={() => applyEdit((s, e) => wrapSelection(value, s, e, '`', '`', 'code'))}>
+                <Code className="size-3.5" />
+              </Button>
+              <Separator orientation="vertical" className="mx-1 h-4" />
+              <Button type="button" variant="ghost" size="icon-xs" title="Bullet list" aria-label="Bullet list" onClick={() => applyEdit((s, e) => prefixLine(value, s, e, '- '))}>
+                <List className="size-3.5" />
+              </Button>
+              <Button type="button" variant="ghost" size="icon-xs" title="Numbered list" aria-label="Numbered list" onClick={() => applyEdit((s, e) => prefixLine(value, s, e, '1. '))}>
+                <ListOrdered className="size-3.5" />
+              </Button>
+              <Button type="button" variant="ghost" size="icon-xs" title="Checklist" aria-label="Checklist" onClick={() => applyEdit((s, e) => prefixLine(value, s, e, '- [ ] '))}>
+                <ListChecks className="size-3.5" />
+              </Button>
+              <Button type="button" variant="ghost" size="icon-xs" title="Quote" aria-label="Quote" onClick={() => applyEdit((s, e) => prefixLine(value, s, e, '> '))}>
+                <Quote className="size-3.5" />
+              </Button>
+              <Separator orientation="vertical" className="mx-1 h-4" />
+              <Button type="button" variant="ghost" size="icon-xs" title="Link (Ctrl+K)" aria-label="Insert link" onClick={() => applyEdit((s, e) => wrapSelection(value, s, e, '[', '](https://)', 'link text'))}>
+                <Link2 className="size-3.5" />
+              </Button>
+              <Button type="button" variant="ghost" size="icon-xs" title="Code block" aria-label="Code block" onClick={() => applyEdit((s, e) => insertBlock(value, s, e, '```ts\n// code\n```'))}>
+                <FileCode2 className="size-3.5" />
+              </Button>
+              <Button type="button" variant="ghost" size="icon-xs" title="Table" aria-label="Insert table" onClick={() => applyEdit((s, e) => insertBlock(value, s, e, '| Column 1 | Column 2 |\n| --- | --- |\n| Value 1 | Value 2 |'))}>
+                <Table2 className="size-3.5" />
+              </Button>
+              <Button type="button" variant="ghost" size="icon-xs" title="Divider" aria-label="Horizontal rule" onClick={() => applyEdit((s, e) => insertBlock(value, s, e, '---'))}>
+                <Minus className="size-3.5" />
+              </Button>
+            </>
+          ) : (
+            <span className="px-1 text-xs text-muted-foreground">
+              {readOnly ? 'Read-only Markdown view' : 'Rendered Markdown view'}
+            </span>
+          )}
+        </div>
+
+        {!readOnly && (
+          <div className="inline-flex items-center gap-0.5 rounded-md border border-border bg-background p-0.5" role="group" aria-label="Markdown view mode">
+            <Button
+              type="button"
+              size="xs"
+              variant={effectiveView === 'plain' ? 'secondary' : 'ghost'}
+              aria-pressed={effectiveView === 'plain'}
+              onClick={() => onViewModeChange('plain')}
+              className="h-6 gap-1 px-2 text-xs"
+            >
+              <Code2 className="size-3" />
+              Plain view
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant={effectiveView === 'rendered' ? 'secondary' : 'ghost'}
+              aria-pressed={effectiveView === 'rendered'}
+              onClick={() => onViewModeChange('rendered')}
+              className="h-6 gap-1 px-2 text-xs"
+            >
+              <Eye className="size-3" />
+              Markdown view
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant={effectiveView === 'split' ? 'secondary' : 'ghost'}
+              aria-pressed={effectiveView === 'split'}
+              onClick={() => onViewModeChange('split')}
+              className="h-6 gap-1 px-2 text-xs"
+            >
+              <Columns2 className="size-3" />
+              Split
+            </Button>
+          </div>
+        )}
+      </div>
+
+      <div
+        className={cn(
+          'min-h-0 flex-1 overflow-hidden',
+          effectiveView === 'split' ? 'grid grid-cols-1 divide-y divide-border lg:grid-cols-2 lg:divide-x lg:divide-y-0' : 'flex flex-col',
+        )}
+      >
+        {(effectiveView === 'plain' || effectiveView === 'split') && (
+          <div className="flex min-h-0 flex-1 flex-col">
+            <textarea
+              ref={textareaRef}
+              value={value}
+              dir="auto"
+              readOnly={readOnly}
+              placeholder={placeholder}
+              aria-label="Markdown source editor"
+              spellCheck
+              onChange={(event) => onChange(event.target.value)}
+              onKeyDown={handleKeyDown}
+              className="h-full min-h-[280px] w-full flex-1 resize-none bg-transparent p-6 font-mono text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/60"
+            />
+          </div>
+        )}
+
+        {(effectiveView === 'rendered' || effectiveView === 'split') && (
+          <div
+            data-testid="hyper-doc-markdown-preview"
+            className="h-full min-h-[280px] flex-1 overflow-y-auto p-6"
+          >
+            {value.trim() ? (
+              <div className="mx-auto max-w-3xl">
+                <HyperMarkdown
+                  content={value}
+                  onOpenLink={handleOpenLink}
+                  className="text-[length:inherit] leading-relaxed [&_h1]:mb-4 [&_h1]:text-2xl [&_h1]:font-semibold [&_h2]:mt-6 [&_h2]:mb-3 [&_h2]:text-xl [&_h2]:font-semibold [&_h3]:mt-4 [&_h3]:mb-2 [&_h3]:text-base [&_h3]:font-semibold [&_li]:my-1 [&_ol]:my-3 [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:my-3 [&_ul]:my-3 [&_ul]:list-disc [&_ul]:pl-6"
+                />
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                Nothing written yet. Switch to Plain view or Split to start writing in Markdown.
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

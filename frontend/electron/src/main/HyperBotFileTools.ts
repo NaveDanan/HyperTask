@@ -1,66 +1,258 @@
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
-import { HYPER_BOT_FILE_READ_LENGTH, HyperBotFileName, hyperBotFileExtension, hyperBotIsTextFile } from '@shared/HyperBotFiles';
+import {
+  HYPER_BOT_FILE_READ_LENGTH,
+  HyperBotFileName,
+  HyperBotProjectId,
+  type HyperBotAttachment,
+  type HyperBotFileScope,
+  type HyperBotProjectRef,
+  type HyperBotProjectResolver,
+} from '@shared/HyperBotFiles';
 import { HYPER_BOTS_TOOLS, type HyperBotsToolName } from '@shared/HyperBots';
 import { HyperBotCreateFile, HyperBotCreateFileParameters, hyperBotGenerateFile } from './HyperBotGenerateFiles';
-import { HyperBotsToolError, type HyperBotsTool } from './HyperBotsRuntime';
+import { HyperBotsToolError, type HyperBotsBinding, type HyperBotsTool } from './HyperBotsRuntime';
 import { HyperBotPatchOutcomeError, type HyperBotWorkspace } from './HyperBotWorkspace';
 import { hyperBotParsePatch } from './HyperBotPatch';
 import { hyperBotValidateDocument } from './HyperBotDocuments';
 
+export type HyperBotScopedRunOptions = NonNullable<Parameters<HyperBotsTool['run']>[3]> & {
+  projectId?: string;
+};
+
+export type HyperBotResolvedScope = {
+  scope: HyperBotFileScope;
+  botId: string;
+  project?: HyperBotProjectRef;
+  destination: string;
+};
+
+/** What the runtime knows about the request a call belongs to: the files the owner attached to it (bot folder). */
+export type HyperBotToolContext = { uploads?: readonly HyperBotAttachment[] };
+
+/** Reads: the bot folder unless a projectId names a project's files folder. */
+export const HyperBotScopeFields = {
+  projectId: HyperBotProjectId.optional().describe('Optional dedicated HyperTask project ID (from hypertask_list_projects) to use that project\'s files folder instead of the bot folder.'),
+  storageScope: z.enum(['project', 'bot']).optional().describe('Optional override: "project" requires a project context or projectId; "bot" explicitly targets the bot folder.'),
+};
+
+/** Writes: the folder a file is saved in is an explicit part of every call, never a default. */
+export const HyperBotDestinationFields = {
+  destination: z.enum(['bot', 'project']).describe('Required: where the file is saved. Use "project" with projectId for any file that belongs to or was requested for a HyperTask project (it goes to that project\'s files folder); use "bot" only for your own working files in your bot folder.'),
+  projectId: HyperBotProjectId.optional().describe('Required when destination is "project": the dedicated project ID from hypertask_list_projects. Look it up first; never guess one.'),
+};
+export type HyperBotDestinationArgs = { destination: 'bot' | 'project'; projectId?: string };
+
+export function hyperBotCheckDestination(args: Partial<HyperBotDestinationArgs>, ctx: z.RefinementCtx) {
+  if (args.destination === 'project' && !args.projectId) {
+    ctx.addIssue({ code: 'custom', path: ['projectId'], message: 'destination "project" needs the projectId from hypertask_list_projects.' });
+  }
+  if (args.destination === 'bot' && args.projectId) {
+    ctx.addIssue({ code: 'custom', path: ['projectId'], message: 'Set destination to "project" to save in a project folder, or remove projectId.' });
+  }
+}
+
+/**
+ * Write calls stored before `destination` existed (approvals and transcripts) keep the folder they were bound to and
+ * shown with: a projectId or storageScope "project" meant the project folder, anything else the bot folder.
+ */
+export function hyperBotLegacyDestination(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || 'destination' in value) return value;
+  const { storageScope, ...rest } = value as Record<string, unknown>;
+  return { ...rest, destination: storageScope !== 'bot' && (rest.projectId !== undefined || storageScope === 'project') ? 'project' : 'bot' };
+}
+
+async function resolveProjectScope(botId: string, projectId: string, resolveProject?: HyperBotProjectResolver): Promise<HyperBotResolvedScope> {
+  const parsedId = HyperBotProjectId.safeParse(projectId);
+  if (!parsedId.success) {
+    throw new Error(`Invalid projectId "${projectId}". Call hypertask_list_projects to find a valid dedicated project ID.`);
+  }
+  if (!resolveProject) {
+    throw new Error('Project file folders are unavailable in this session.');
+  }
+  const project = await resolveProject(parsedId.data);
+  if (!project || project.id !== parsedId.data) {
+    throw new Error(`Project "${parsedId.data}" was not found or is inaccessible. Call hypertask_list_projects to find a valid dedicated project ID.`);
+  }
+  return {
+    scope: { kind: 'project', projectId: project.id },
+    botId,
+    project,
+    destination: 'Project folder · ' + project.name,
+  };
+}
+
+export async function hyperBotResolveFileScope(
+  botId: string,
+  args: { projectId?: string; storageScope?: 'project' | 'bot'; destination?: 'bot' | 'project' },
+  contextProjectId: string | undefined,
+  resolveProject?: HyperBotProjectResolver,
+): Promise<HyperBotResolvedScope> {
+  // A write names its folder; only that folder is used.
+  if (args.destination === 'bot') {
+    if (args.projectId) throw new Error('Set destination to "project" to save in a project folder, or remove projectId.');
+    return { scope: { kind: 'bot', botId }, botId, destination: 'Bot folder' };
+  }
+  if (args.destination === 'project') {
+    if (!args.projectId) throw new Error('destination "project" needs the projectId from hypertask_list_projects.');
+    return resolveProjectScope(botId, args.projectId, resolveProject);
+  }
+  if (args.storageScope === 'bot') {
+    if (args.projectId) {
+      throw new Error('Cannot specify both storageScope "bot" and a projectId.');
+    }
+    return { scope: { kind: 'bot', botId }, botId, destination: 'Bot folder' };
+  }
+
+  const effectiveProjectId = args.projectId ?? contextProjectId;
+  if (!effectiveProjectId) {
+    if (args.storageScope === 'project') {
+      throw new Error('Specify a projectId from hypertask_list_projects when storageScope is "project".');
+    }
+    return { scope: { kind: 'bot', botId }, botId, destination: 'Bot folder' };
+  }
+  return resolveProjectScope(botId, effectiveProjectId, resolveProject);
+}
+
+/**
+ * Immediately before a write: the project must still be one the owner can access (it may have changed during generation).
+ * `sameName`: also refuse when the project now shows another name than the one the owner approved.
+ */
+export async function hyperBotConfirmScope(resolved: HyperBotResolvedScope, resolveProject?: HyperBotProjectResolver, options?: { sameName?: boolean }): Promise<void> {
+  if (resolved.scope.kind !== 'project') return;
+  const projectId = resolved.scope.projectId;
+  const project = await resolveProject?.(projectId).catch(() => null);
+  if (!project || project.id !== projectId) {
+    throw new HyperBotsToolError('refused', `The project "${resolved.project?.name ?? projectId}" is no longer accessible, so nothing was saved.`);
+  }
+  if (options?.sameName && project.name !== resolved.project?.name) {
+    throw new HyperBotsToolError('refused', `The project "${resolved.project?.name ?? projectId}" was renamed after this call was approved, so nothing was saved. Propose the call again.`);
+  }
+}
+
+/** The binding of a call that reads or writes `resolved`: its folder is the approval's destination. */
+export function hyperBotScopeBinding(resolved: HyperBotResolvedScope, kind: string, extra: unknown[] = []): HyperBotsBinding {
+  return {
+    destination: resolved.destination,
+    fingerprint: createHash('sha256').update(JSON.stringify([kind, resolved.scope, ...extra])).digest('hex'),
+  };
+}
+
 const Offset = z.int().min(0).optional();
-const List = z.strictObject({ offset: Offset, limit: z.int().min(1).max(40).optional() });
-const Read = z.strictObject({ name: HyperBotFileName, offset: Offset, limit: z.int().min(1).max(HYPER_BOT_FILE_READ_LENGTH).optional() });
-const Search = z.strictObject({ query: z.string().trim().min(1).max(120), name: HyperBotFileName.optional(), offset: Offset,
-  limit: z.int().min(1).max(8).optional() });
-const Patch = z.strictObject({ patch: z.string().min(1).max(32_000) });
+const List = z.strictObject({ offset: Offset, limit: z.int().min(1).max(40).optional(), ...HyperBotScopeFields });
+const Read = z.strictObject({ name: HyperBotFileName, offset: Offset, limit: z.int().min(1).max(HYPER_BOT_FILE_READ_LENGTH).optional(), ...HyperBotScopeFields });
+const Search = z.strictObject({
+  query: z.string().trim().min(1).max(120),
+  name: HyperBotFileName.optional(),
+  offset: Offset,
+  limit: z.int().min(1).max(8).optional(),
+  ...HyperBotScopeFields,
+});
+const PatchParameters = z.strictObject({ patch: z.string().min(1).max(32_000), ...HyperBotDestinationFields });
+const Patch = PatchParameters.superRefine(hyperBotCheckDestination);
+
+const CreateFileParametersWithScope = HyperBotCreateFileParameters.extend(HyperBotDestinationFields);
+const CreateFileWithScope = CreateFileParametersWithScope.superRefine((value, ctx) => {
+  hyperBotCheckDestination(value, ctx);
+  const { projectId: _p, destination: _d, ...fileFields } = value;
+  const parsed = HyperBotCreateFile.safeParse(fileFields);
+  if (!parsed.success) {
+    for (const issue of parsed.error.issues) {
+      ctx.addIssue({ code: 'custom', path: issue.path, message: issue.message });
+    }
+  }
+});
+
+/** Parses calls the runtime stored, including write calls stored before `destination` existed. */
+export function hyperBotStoredArgs<S extends z.ZodType>(schema: S, legacy: boolean): z.ZodType<z.output<S>> {
+  return (legacy ? z.preprocess(hyperBotLegacyDestination, schema) : schema) as unknown as z.ZodType<z.output<S>>;
+}
 
 function fileTool<S extends z.ZodType>(
-  name: HyperBotsToolName, description: string, schema: S,
-  perform: (botId: string, args: z.output<S>, signal: AbortSignal, beforeFileWrite?: () => void) => unknown | Promise<unknown>,
+  name: HyperBotsToolName,
+  description: string,
+  schema: S,
+  perform: (
+    botId: string,
+    args: z.output<S>,
+    signal: AbortSignal,
+    options: HyperBotScopedRunOptions,
+    fingerprint: string | null | undefined,
+  ) => unknown | Promise<unknown>,
   parameters: z.ZodType = schema,
+  resolveProject?: HyperBotProjectResolver,
 ): HyperBotsTool {
+  const stored = hyperBotStoredArgs(schema, HYPER_BOTS_TOOLS[name].access === 'write');
   return {
-    name, access: HYPER_BOTS_TOOLS[name].access, description,
+    name,
+    access: HYPER_BOTS_TOOLS[name].access,
+    description,
     parameters: z.toJSONSchema(parameters, { target: 'draft-7', io: 'input' }),
     parse: args => schema.parse(args),
+    parseStored: args => stored.parse(args),
     summarize: args => HYPER_BOTS_TOOLS[name].label + (args && typeof args === 'object' && 'name' in args ? ' · ' + args.name : ''),
-    async run(args, signal, _fingerprint, options) {
+    async run(args, signal, fingerprint, options) {
       signal.throwIfAborted();
-      if (!options?.botId) throw new HyperBotsToolError('refused', 'The bot folder is unavailable.');
-      try { return await perform(options.botId, schema.parse(args), signal, options.beforeFileWrite); }
+      const scoped = options as HyperBotScopedRunOptions | undefined;
+      if (!scoped?.botId) throw new HyperBotsToolError('refused', 'The bot folder is unavailable.');
+      try { return await perform(scoped.botId, stored.parse(args), signal, scoped, fingerprint); }
       catch (error) {
         signal.throwIfAborted();
         if (error instanceof HyperBotPatchOutcomeError) throw error;
-        throw new HyperBotsToolError('refused', error instanceof Error ? error.message : 'The bot folder operation failed.');
+        if (error instanceof HyperBotsToolError) throw error;
+        throw new HyperBotsToolError('refused', error instanceof Error ? error.message : 'The folder operation failed.');
       }
+    },
+    // Every file call names its folder on the approval and activity record, resolved when it is proposed and again
+    // right before it runs.
+    bind: async (args, signal, botId) => {
+      signal.throwIfAborted();
+      if (!botId) throw new Error('The bot folder is unavailable.');
+      const parsed = stored.parse(args) as { projectId?: string; storageScope?: 'project' | 'bot'; destination?: 'bot' | 'project' };
+      return hyperBotScopeBinding(await hyperBotResolveFileScope(botId, parsed, undefined, resolveProject), 'read');
     },
   };
 }
 
-function bindPatch(workspace: HyperBotWorkspace): NonNullable<HyperBotsTool['bind']> {
+const changedAfterApproval = () => new HyperBotsToolError('refused', 'A file changed after this call was approved, so nothing was changed. Read it again and propose a new edit.');
+
+function patchPlan(workspace: HyperBotWorkspace, resolved: HyperBotResolvedScope, patch: string) {
+  const operations = hyperBotParsePatch(patch);
+  const known = new Set(workspace.listScope(resolved.scope).map(file => file.name));
+  const digests = new Map<string, string>();
+  const card = operations.flatMap(operation => {
+    const { name, kind } = operation;
+    if (kind !== 'add') {
+      if (!known.has(name)) throw new Error('File not found: ' + name);
+      digests.set(name, workspace.referenceInScope(resolved.scope, name, { botId: resolved.botId, projectName: resolved.project?.name }).digest);
+    }
+    const moveTo = kind === 'update' ? operation.moveTo : undefined;
+    if (moveTo) return [{ label: 'Move from', value: 'files/' + name }, { label: 'Move to', value: 'files/' + moveTo }];
+    return [{ label: kind === 'add' ? 'Add' : kind === 'delete' ? 'Delete' : 'Update', value: 'files/' + name }];
+  });
+  const fingerprint = createHash('sha256').update(JSON.stringify([resolved.scope, card, [...digests.values()]])).digest('hex');
+  return { operations, card, digests, fingerprint };
+}
+
+function bindPatch(workspace: HyperBotWorkspace, resolveProject?: HyperBotProjectResolver): NonNullable<HyperBotsTool['bind']> {
+  const stored = hyperBotStoredArgs(Patch, true);
   return async (args, signal, botId) => {
     signal.throwIfAborted();
     if (!botId) throw new Error('The bot folder is unavailable.');
-    const operations = hyperBotParsePatch(Patch.parse(args).patch);
-    const known = new Set(workspace.list(botId).map(file => file.name));
-    const hashes: string[] = [];
-    const card = operations.flatMap(operation => {
-      const { name, kind } = operation;
-      if (kind !== 'add') {
-        if (!known.has(name)) throw new Error('File not found: ' + name);
-        hashes.push(workspace.reference(botId, name).digest);
-      }
-      const moveTo = kind === 'update' ? operation.moveTo : undefined;
-      if (moveTo) return [{ label: 'Move from', value: 'files/' + name }, { label: 'Move to', value: 'files/' + moveTo }];
-      return [{ label: kind === 'add' ? 'Add' : kind === 'delete' ? 'Delete' : 'Update', value: 'files/' + name }];
-    });
-    const fingerprint = createHash('sha256').update(JSON.stringify([botId, card, hashes])).digest('hex');
-    return { destination: 'Bot folder', fingerprint, card, ...(operations.every(operation => operation.kind === 'add') && { newFilesOnly: true as const }) };
+    const parsed = stored.parse(args);
+    const resolved = await hyperBotResolveFileScope(botId, parsed, undefined, resolveProject);
+    const { operations, card, fingerprint } = patchPlan(workspace, resolved, parsed.patch);
+    return {
+      destination: resolved.destination,
+      fingerprint,
+      card,
+      ...(operations.every(operation => operation.kind === 'add') && { newFilesOnly: true as const }),
+      ...(resolved.scope.kind === 'project' && { projectWrite: true as const }),
+    };
   };
 }
 
-async function verifyFile(workspace: HyperBotWorkspace, file: ReturnType<HyperBotWorkspace['create']>, signal: AbortSignal) {
+async function verifyFile(workspace: HyperBotWorkspace, file: ReturnType<HyperBotWorkspace['createInScope']>, signal: AbortSignal) {
   try {
     const { text, truncated, extractionWarnings, ...structure } = await workspace.extract(file, signal);
     const warnings = [
@@ -74,53 +266,112 @@ async function verifyFile(workspace: HyperBotWorkspace, file: ReturnType<HyperBo
   }
 }
 
-export function hyperBotFileTools(workspace: HyperBotWorkspace): HyperBotsTool[] {
+export function hyperBotFileTools(workspace: HyperBotWorkspace, resolveProject?: HyperBotProjectResolver): HyperBotsTool[] {
+  const storedCreate = hyperBotStoredArgs(CreateFileWithScope, true);
+  const tool: typeof fileTool = (name, description, schema, perform, parameters = schema) =>
+    fileTool(name, description, schema, perform, parameters, resolveProject);
   return [
-    fileTool('bot_list_files', 'List files in your own bot folder with their names and byte sizes. Use offset and limit to page, passing nextOffset to continue.', List, (botId, { offset = 0, limit = 40 }) => {
-      const files = workspace.list(botId);
-      return { files: files.slice(offset, offset + limit), nextOffset: offset + limit < files.length ? offset + limit : null };
-    }),
-    fileTool('bot_read_file', 'Read extracted text from a text, PDF, Word, Excel or PowerPoint file in your bot folder. Offsets and limits are in UTF-16 characters. Pass nextOffset to continue.', Read,
-      async (botId, { name, offset = 0, limit = HYPER_BOT_FILE_READ_LENGTH }, signal) => {
-        const { text, truncated } = await workspace.extract({ botId, name }, signal);
-        return { name, offset, text: text.slice(offset, offset + limit), nextOffset: offset + limit < text.length ? offset + limit : null, truncated };
-      }),
-    fileTool('bot_search_files', 'Grep extracted text for a literal phrase (case-insensitive), optionally in one file. Returns up to three matching lines per file, each with its line and character offset. Use nextOffset to page candidate files.', Search,
-      async (botId, { name, query, offset = 0, limit = 8 }, signal) => {
-        const files = name ? [{ name }] : workspace.list(botId).filter(file => hyperBotIsTextFile(file.name) || ['pdf', 'docx', 'xlsx', 'pptx'].includes(hyperBotFileExtension(file.name)));
-        const hits: { name: string; line: number; offset: number; excerpt: string }[] = [];
-        const unreadable: string[] = [];
-        const needle = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu');
-        const end = Math.min(offset + limit, files.length);
-        for (const file of files.slice(offset, end)) {
-          signal.throwIfAborted();
-          try {
-            const { text } = await workspace.extract({ botId, name: file.name }, signal);
-            let start = 0, matches = 0;
-            for (const [index, value] of text.split('\n').entries()) {
-              const match = value.search(needle);
-              if (match >= 0) {
-                hits.push({ name: file.name, line: index + 1, offset: start + match, excerpt: value.slice(Math.max(0, match - 100), match + query.length + 100) });
-                if (++matches === 3) break;
-              }
-              start += value.length + 1;
-            }
-          } catch { signal.throwIfAborted(); unreadable.push(file.name); }
-        }
-        return { hits, unreadable, nextOffset: end < files.length ? end : null };
-      }),
-    fileTool('bot_create_file',
-      'Create and attach a new file to your reply. Supply a matching name and format. Word takes blocks, Excel takes sheets, PowerPoint takes slides, and md/txt/csv/json/html take text. For an Excel formula use {"value":"=SUM(A1:A5)","formula":true}; ordinary strings stay text. A numbered suffix is added to duplicate names. Check the read-back verification and correct any issues before replying.',
-      HyperBotCreateFile, async (botId, args, signal, beforeFileWrite) => {
-        const { bytes, type } = await hyperBotGenerateFile(args);
-        await hyperBotValidateDocument(args.name, bytes, signal);
+    tool(
+      'bot_list_files',
+      'List files in your bot folder or a specific project\'s files folder (pass projectId from hypertask_list_projects) with names, byte sizes, and modified timestamps. Use offset and limit to page, passing nextOffset to continue.',
+      List,
+      async (botId, { offset = 0, limit = 40, projectId, storageScope }, _signal, options) => {
+        const resolved = await hyperBotResolveFileScope(botId, { projectId, storageScope }, options.projectId, resolveProject);
+        const files = workspace.listScope(resolved.scope);
+        return {
+          files: files.slice(offset, offset + limit),
+          nextOffset: offset + limit < files.length ? offset + limit : null,
+          ...(resolved.project && { projectId: resolved.project.id, projectName: resolved.project.name }),
+        };
+      },
+    ),
+    tool(
+      'bot_read_file',
+      'Read extracted text from a text, PDF, Word, Excel or PowerPoint file in your bot folder or a project\'s files folder (pass projectId). Offsets and limits are in UTF-16 characters. Pass nextOffset to continue.',
+      Read,
+      async (botId, { name, offset = 0, limit = HYPER_BOT_FILE_READ_LENGTH, projectId, storageScope }, signal, options) => {
+        const resolved = await hyperBotResolveFileScope(botId, { projectId, storageScope }, options.projectId, resolveProject);
+        const { text, truncated } = await workspace.extractInScope(resolved.scope, name, signal);
+        return {
+          name,
+          offset,
+          text: text.slice(offset, offset + limit),
+          nextOffset: offset + limit < text.length ? offset + limit : null,
+          truncated,
+          ...(resolved.project && { projectId: resolved.project.id, projectName: resolved.project.name }),
+        };
+      },
+    ),
+    tool(
+      'bot_search_files',
+      'Grep extracted text for a literal phrase (case-insensitive), optionally in one file, inside your bot folder or a project\'s files folder (pass projectId). Returns up to three matching lines per file with line and character offsets.',
+      Search,
+      async (botId, { name, query, offset = 0, limit = 8, projectId, storageScope }, signal, options) => {
+        const resolved = await hyperBotResolveFileScope(botId, { projectId, storageScope }, options.projectId, resolveProject);
+        const result = await workspace.searchInScope(resolved.scope, query, { name, offset, limit }, signal);
+        return {
+          ...result,
+          ...(resolved.project && { projectId: resolved.project.id, projectName: resolved.project.name }),
+        };
+      },
+    ),
+    {
+      ...tool(
+      'bot_create_file',
+      'Create and attach a new file to your reply. Always set destination: "project" with the projectId (from hypertask_list_projects) for a file that belongs to a HyperTask project, so it is saved in that project\'s files folder; "bot" saves it in your bot folder. Supply a matching name and format. Word takes blocks, Excel takes sheets, PowerPoint takes slides, and md/txt/csv/json/html take text. For an Excel formula use {"value":"=SUM(A1:A5)","formula":true}; ordinary strings stay text. A numbered suffix is added to duplicate names.',
+      CreateFileWithScope,
+      async (botId, rawArgs, signal, options) => {
+        const { projectId, destination, ...fileFields } = rawArgs;
+        const createArgs = HyperBotCreateFile.parse(fileFields);
+        const resolved = await hyperBotResolveFileScope(botId, { projectId, destination }, undefined, resolveProject);
+        const { bytes, type } = await hyperBotGenerateFile(createArgs);
+        await hyperBotValidateDocument(createArgs.name, bytes, signal);
+        await hyperBotConfirmScope(resolved, resolveProject);
         signal.throwIfAborted();
-        beforeFileWrite?.();
-        const file = workspace.create(botId, args.name, bytes, type);
+        options.beforeFileWrite?.();
+        const file = workspace.createInScope(resolved.scope, createArgs.name, bytes, type, {
+          botId,
+          projectName: resolved.project?.name,
+        });
         return { file, verification: await verifyFile(workspace, file, signal) };
-      }, HyperBotCreateFileParameters),
-    { ...fileTool('bot_apply_patch',
-      'Edit .md, .txt, .csv, .json, or .html in your own bot folder. Use Codex apply_patch syntax: *** Begin Patch, then *** Add File: name (+ lines), *** Delete File: name, or *** Update File: name (optional *** Move to: name, then @@ or @@ context and lines prefixed with space, - or +). End with *** End Patch. Names are relative to the files folder. Read a changed file to verify it and use :artifact{path="file name"} in your reply to share it.',
-      Patch, (botId, { patch }, _signal, beforeFileWrite) => workspace.applyPatch(botId, patch, beforeFileWrite)), bind: bindPatch(workspace) },
+      },
+      CreateFileParametersWithScope,
+      ),
+      // Resolving the folder when the call is proposed shows it on the approval row and refuses an unknown project
+      // before anything is generated.
+      bind: async (args, signal, botId) => {
+        signal.throwIfAborted();
+        if (!botId) throw new Error('The bot folder is unavailable.');
+        const { projectId, destination, name } = storedCreate.parse(args);
+        const resolved = await hyperBotResolveFileScope(botId, { projectId, destination }, undefined, resolveProject);
+        return {
+          ...hyperBotScopeBinding(resolved, 'create'),
+          card: [{ label: 'Create', value: 'files/' + name }],
+          newFilesOnly: true as const,
+          ...(resolved.scope.kind === 'project' && { projectWrite: true as const }),
+        };
+      },
+    },
+    {
+      ...tool(
+        'bot_apply_patch',
+        'Edit .md, .txt, .csv, .json, or .html in your bot folder (destination "bot") or a project\'s files folder (destination "project" with projectId). Use Codex apply_patch syntax: *** Begin Patch, then *** Add File: name (+ lines), *** Delete File: name, or *** Update File: name (optional *** Move to: name, then @@ or @@ context and lines prefixed with space, - or +). End with *** End Patch. Names are relative to the files folder. Read a changed file to verify it and use :artifact{path="file name"} (with projectId="..." for project files) in your reply to share it.',
+        Patch,
+        async (botId, { patch, projectId, destination }, _signal, options, fingerprint) => {
+          const resolved = await hyperBotResolveFileScope(botId, { projectId, destination }, undefined, resolveProject);
+          await hyperBotConfirmScope(resolved, resolveProject);
+          // The patch applies only to the contents the owner approved: the same plan, read again now, must match.
+          const plan = patchPlan(workspace, resolved, patch);
+          if (fingerprint && plan.fingerprint !== fingerprint) throw changedAfterApproval();
+          const result = workspace.applyPatchInScope(resolved.scope, patch, options.beforeFileWrite, plan.digests);
+          return {
+            ...result,
+            ...(resolved.project && { projectId: resolved.project.id, projectName: resolved.project.name }),
+          };
+        },
+        PatchParameters,
+      ),
+      bind: bindPatch(workspace, resolveProject),
+    },
   ];
 }
