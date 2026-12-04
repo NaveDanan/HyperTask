@@ -32,6 +32,15 @@ function maskedBody(raw: string, secrets: string[]) {
   return JSON.stringify(redact(parsed)).slice(0, 8000);
 }
 
+// Readable for the approval card. Reserved escapes stay encoded; control, bidi and separator characters keep the raw path.
+function readablePath(url: URL) {
+  const raw = url.pathname + url.search;
+  try {
+    const text = decodeURI(raw);
+    return /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text) ? raw : text;
+  } catch { return raw; }
+}
+
 export function hyperBotVaultTools(vault: HyperBotVault, fetcher: typeof fetch = globalThis.fetch): HyperBotsTool[] {
   const base = (name: HyperBotsToolName, access: HyperBotsTool['access'], description: string, schema: z.ZodType) => ({
     name, access, description, parameters: z.toJSONSchema(schema, { target: 'draft-7', io: 'input' }),
@@ -60,7 +69,7 @@ export function hyperBotVaultTools(vault: HyperBotVault, fetcher: typeof fetch =
       async bind(value, signal) {
         signal.throwIfAborted();
         return withRequest(value, (input, url, _auth, _secret, fingerprint, label) => ({ destination: url.origin, fingerprint, card: [
-          { label: 'Vault entry', value: label }, { label: 'Method', value: input.method }, { label: 'Path', value: url.pathname + url.search },
+          { label: 'Vault entry', value: label }, { label: 'Method', value: input.method }, { label: 'Path', value: readablePath(url) },
         ] }));
       },
       async run(value, signal, approved) {
@@ -70,7 +79,7 @@ export function hyperBotVaultTools(vault: HyperBotVault, fetcher: typeof fetch =
           const secrets = [authorization, secret, encoded.toString('base64'), encoded.toString('base64url'), encoded.toString('hex')];
           try {
             const response = await fetcher(url.href, { method: input.method, headers: { ...input.headers, authorization }, body: input.body,
-              redirect: 'manual', credentials: 'omit', signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
+              redirect: 'manual', credentials: 'omit', cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
             if (response.type === 'opaqueredirect' || response.status >= 300 && response.status < 400) {
               await response.body?.cancel().catch(() => {});
               throw new HyperBotsToolError('refused', 'The credential request redirected. Use the exact approved origin and path.');

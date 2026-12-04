@@ -91,6 +91,9 @@ it('binds HTTP to the approved origin, strips credential echoes and requires own
   const args = { entryId: entry.id, url: 'https://example.test/service?q=1', method: 'GET' };
   const tool = t.tools.find(row => row.name === 'vault_http_request')!;
   await expect(tool.bind!({ ...args, url: 'https://example.test.evil.test/' }, new AbortController().signal)).rejects.toThrow('outside');
+  const pathOf = async (url: string) => (await tool.bind!({ ...args, url }, new AbortController().signal)).card?.find(row => row.label === 'Path')?.value;
+  expect(await pathOf('https://example.test/%D7%93%D7%95%D7%97?%D7%A9%D7%A0%D7%94=2026')).toBe('/דוח?שנה=2026');
+  expect(await pathOf('https://example.test/a%2Fb%E2%80%AE')).toBe('/a%2Fb%E2%80%AE');
   expect(hyperBotCredentialUrl('http://127.evil.test')).toBeUndefined();
   expect(hyperBotCredentialUrl('http://127.2.1.1')?.origin).toBe('http://127.2.1.1');
   expect(() => tool.parse({ ...args, headers: { authorization: 'forbidden' } })).toThrow();
@@ -104,7 +107,7 @@ it('binds HTTP to the approved origin, strips credential echoes and requires own
   expect(approval.turnId).toBeUndefined();
   expect(t.fetcher).not.toHaveBeenCalled();
   t.runtime.decide(approval.id, true); await t.runtime.idle();
-  expect(t.fetcher.mock.calls[0]?.[1]).toMatchObject({ redirect: 'manual', credentials: 'omit', headers: { authorization: 'Bearer ' + sample } });
+  expect(t.fetcher.mock.calls[0]?.[1]).toMatchObject({ redirect: 'manual', credentials: 'omit', cache: 'no-store', headers: { authorization: 'Bearer ' + sample } });
   expect(JSON.stringify(t.complete.mock.calls)).toContain('[redacted]');
   expect(JSON.stringify(t.complete.mock.calls)).not.toContain(sample);
   expect(fs.readFileSync(t.store.file!, 'utf8')).not.toContain(sample);
