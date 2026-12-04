@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { HYPER_BOTS_DEFAULT_SETTINGS, HYPER_BOTS_PROJECT_SETUP_TOOLS, hyperBotsToolPolicy, hyperBotsWithDirectRooms, hyperBotsWithProjectCreation, hyperBotsWithProjectTools, HYPER_BOTS_TOOLS } from './HyperBots';
+import { HYPER_BOTS_DEFAULT_SETTINGS, HYPER_BOTS_MAIL_ORGANIZE_TOOLS, HYPER_BOTS_PERSONAL_TOOLS, HYPER_BOTS_PROJECT_SETUP_TOOLS, hyperBotsToolPolicy, hyperBotsWithDirectRooms, hyperBotsWithMailOrganizing, hyperBotsWithProjectCreation, hyperBotsWithProjectTools, HYPER_BOTS_TOOLS } from './HyperBots';
 it('migrates legacy rooms to groups and appends exactly one direct room per bot without mutation', () => {
   const settings = structuredClone(HYPER_BOTS_DEFAULT_SETTINGS);
   delete settings.rooms[0]!.kind;
@@ -86,4 +86,32 @@ it('gives every bot of an older settings file project setup once, asking before 
   expect(hyperBotsWithProjectCreation(HYPER_BOTS_DEFAULT_SETTINGS)).toBe(HYPER_BOTS_DEFAULT_SETTINGS);
   // A new install's bots can all set up projects too.
   for (const bot of HYPER_BOTS_DEFAULT_SETTINGS.bots) expect(bot.tools).toEqual(expect.arrayContaining([...HYPER_BOTS_PROJECT_SETUP_TOOLS]));
+});
+
+it('gives every bot of an older settings file the mail organizing tools once, each asking, reads included, and keeps the owner choices', () => {
+  const old = structuredClone(HYPER_BOTS_DEFAULT_SETTINGS); delete old.mailOrganizeVersion;
+  old.permissionLevel = 'elevated';
+  old.bots = [{ ...old.bots[0]!, tools: ['outlook_list_messages', 'outlook_send_message'], toolPolicies: { outlook_list_messages: 'allow' } },
+    { ...old.bots[1]!, tools: ['jira_create_issue'], toolPolicies: { outlook_move_messages: 'allow' } }];
+  const before = structuredClone(old);
+  const migrated = hyperBotsWithMailOrganizing(old);
+  expect(migrated.mailOrganizeVersion).toBe(1);
+  expect(old).toEqual(before);
+  expect(migrated.bots[0]!.tools).toEqual(['outlook_list_messages', 'outlook_send_message', ...HYPER_BOTS_MAIL_ORGANIZE_TOOLS.filter(tool => tool !== 'outlook_list_messages')]);
+  expect(migrated.bots[1]!.tools).toEqual(['jira_create_issue', ...HYPER_BOTS_MAIL_ORGANIZE_TOOLS]);
+  // Every added tool asks, the mail reads too: at Elevated they would otherwise run without asking.
+  expect(hyperBotsToolPolicy(old, { ...old.bots[1]!, tools: [...HYPER_BOTS_MAIL_ORGANIZE_TOOLS] }, 'outlook_list_mail_folders')).toBe('allow');
+  for (const tool of HYPER_BOTS_MAIL_ORGANIZE_TOOLS.filter(tool => tool !== 'outlook_list_messages')) expect(migrated.bots[0]!.toolPolicies?.[tool]).toBe('ask');
+  for (const tool of HYPER_BOTS_MAIL_ORGANIZE_TOOLS.filter(tool => tool !== 'outlook_move_messages')) expect(hyperBotsToolPolicy(migrated, migrated.bots[1]!, tool)).toBe('ask');
+  // The owner's own choices stay: a tool the bot had keeps its Allow, and a choice made for a tool before it was added stays.
+  expect(hyperBotsToolPolicy(migrated, migrated.bots[0]!, 'outlook_list_messages')).toBe('allow');
+  expect(migrated.bots[1]!.toolPolicies?.outlook_move_messages).toBe('allow');
+  // Only once: tools the owner turns off afterwards stay off, and choices made later stay.
+  const trimmed = { ...migrated, bots: migrated.bots.map(bot => ({ ...bot, tools: ['jira_create_issue' as const], toolPolicies: { outlook_list_mail_folders: 'allow' as const } })) };
+  expect(hyperBotsWithMailOrganizing(trimmed)).toBe(trimmed);
+  // New installs already have it: their settings stay as they are, and the personal tool set holds every organizing tool.
+  expect(hyperBotsWithMailOrganizing(HYPER_BOTS_DEFAULT_SETTINGS)).toBe(HYPER_BOTS_DEFAULT_SETTINGS);
+  expect(HYPER_BOTS_PERSONAL_TOOLS).toEqual(expect.arrayContaining([...HYPER_BOTS_MAIL_ORGANIZE_TOOLS]));
+  for (const bot of HYPER_BOTS_DEFAULT_SETTINGS.bots) expect(bot.tools).toEqual(expect.arrayContaining([...HYPER_BOTS_MAIL_ORGANIZE_TOOLS]));
+  for (const tool of HYPER_BOTS_MAIL_ORGANIZE_TOOLS) expect(HYPER_BOTS_TOOLS[tool].group).toBe('outlook-mail');
 });

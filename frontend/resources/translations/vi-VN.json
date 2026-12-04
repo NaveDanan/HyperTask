@@ -2676,5 +2676,14 @@
       "write": "Thay đổi ô trong sổ làm việc Excel đang mở",
       "save": "Lưu sổ làm việc Excel đang mở"
     }
+  },
+  "hyperBotMailOrganize": {
+    "tools": {
+      "listFolders": "Liệt kê thư mục thư",
+      "listCategories": "Liệt kê danh mục thư",
+      "move": "Di chuyển thư vào thư mục",
+      "createFolder": "Tạo thư mục thư",
+      "update": "Đánh dấu, gắn cờ và phân loại thư"
+    }
   }
 }

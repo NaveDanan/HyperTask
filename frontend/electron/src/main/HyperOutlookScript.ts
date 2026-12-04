@@ -277,7 +277,16 @@ function Hyper-MailSummary($item, [bool]$preview = $true) {
   return @{
     id = [string]$item.EntryID; kind = (Hyper-MailKind $item); subject = [string]$item.Subject; from = (Hyper-Sender $item); received = (Hyper-Received $item)
     unread = [bool]$item.UnRead; importance = [int]$item.Importance; hasAttachments = $attached; protected = $protected; preview = $text
+    flag = (Hyper-MailFlag $item); categories = @(Hyper-MailCategories $item)
   }
+}
+# Follow-up flag as the inbox shows it (FlagStatus: 0 none, 1 complete, 2 flagged); an item without one reads as none.
+function Hyper-MailFlag($item) { $flag = 0; try { $flag = [int]$item.FlagStatus } catch {}; switch ($flag) { 1 { 'complete' } 2 { 'flagged' } default { 'none' } } }
+# Outlook keeps an item's categories as one string joined with the Windows list separator.
+function Hyper-ListSeparator { $separator = ([string][Globalization.CultureInfo]::CurrentCulture.TextInfo.ListSeparator).Trim(); if (!$separator) { $separator = ',' }; return $separator }
+function Hyper-MailCategories($item) {
+  $text = ''; try { $text = [string]$item.Categories } catch {}
+  return @($text.Split([char[]]@([char]',', [char]';')) | ForEach-Object { $_.Trim() } | Where-Object { $_ } | ForEach-Object { if ($_.Length -gt 255) { $_.Substring(0, 255) } else { $_ } } | Select-Object -First 100)
 }
 # A COM property read that fails loudly: PowerShell's own property access turns a failed read into $null. Collections
 # and $null come back as they are.
@@ -409,6 +418,79 @@ function Hyper-MailDeleteFolder($item) {
   if ($folder -notin $allowed) { throw 'Only mail directly in Inbox, Sent Items, or Drafts can be deleted.' }
   return $folder
 }
+# Mail folders for HyperBots organizing: mail folders of the default store only. Deleted Items, Outbox, Junk Email, Sync
+# Issues (and its conflict folders), RSS Feeds, hidden folders and anything below them are never listed or used; Sent
+# Items and Drafts can be read, but nothing is moved or created in them.
+function Hyper-MailSpecial {
+  $skipped = New-Object Collections.ArrayList
+  foreach ($kind in @(3, 4, 19, 20, 21, 22, 23, 25)) { try { [void]$skipped.Add([string]$ns.GetDefaultFolder($kind).EntryID) } catch {} }
+  return @{ root = [string]$ns.DefaultStore.GetRootFolder().EntryID; inbox = [string]$ns.GetDefaultFolder(6).EntryID; sent = [string]$ns.GetDefaultFolder(5).EntryID
+    drafts = [string]$ns.GetDefaultFolder(16).EntryID; skipped = @($skipped) }
+}
+function Hyper-MailFolderUsable($folder, $special) {
+  if ([int]$folder.DefaultItemType -ne 0) { return $false }
+  $id = [string]$folder.EntryID
+  if ($id -eq $special.root -or $id -in $special.skipped) { return $false }
+  $hidden = $false; try { $hidden = [bool]$folder.PropertyAccessor.GetProperty('http://schemas.microsoft.com/mapi/proptag/0x10F4000B') } catch {}
+  return !$hidden
+}
+# The folder's path below the mailbox root, with / between folder names.
+function Hyper-MailFolderPath($folder) {
+  $root = [string]$ns.DefaultStore.GetRootFolder().FolderPath; $path = [string]$folder.FolderPath
+  if ($path.StartsWith($root + '\')) { $path = $path.Substring($root.Length + 1) }
+  return $path.Replace('\', '/')
+}
+function Hyper-MailFolderInfo($folder, [string]$path, $special, [bool]$top) {
+  $id = [string]$folder.EntryID; $name = [string]$folder.Name
+  # Outlook's one-click Archive folder is a top-level mail folder named Archive.
+  $kind = if ($id -eq $special.inbox) { 'inbox' } elseif ($id -eq $special.sent) { 'sent' } elseif ($id -eq $special.drafts) { 'drafts' } elseif ($top -and $name -eq 'Archive') { 'archive' } else { 'folder' }
+  $count = 0; try { $count = [int]$folder.Items.Count } catch {}
+  $unread = 0; try { $unread = [int]$folder.UnReadItemCount } catch {}
+  return @{ id = $id; name = $name; path = $path; kind = $kind; items = [Math]::Max(0, $count); unread = [Math]::Max(0, $unread); moveInto = ($kind -notin @('sent', 'drafts')) }
+}
+function Hyper-MailFolderWalk($parent, [string]$prefix, [int]$depth, $special, $list) {
+  foreach ($folder in $parent.Folders) {
+    if ($list.Count -ge 300) { $script:HyperMailFoldersCut = $true; return }
+    if (!(Hyper-MailFolderUsable $folder $special)) { continue }
+    $path = if ($prefix) { $prefix + '/' + [string]$folder.Name } else { [string]$folder.Name }
+    [void]$list.Add((Hyper-MailFolderInfo $folder $path $special (!$prefix)))
+    if ($depth -lt 8) { Hyper-MailFolderWalk $folder $path ($depth + 1) $special $list }
+  }
+}
+# A folder named by the bot: inbox, sent or drafts, or an EntryID; it and every folder above it must be usable.
+function Hyper-MailFolder([string]$id) {
+  $special = Hyper-MailSpecial
+  if ($id -in @('inbox', 'sent', 'drafts')) { $folder = Hyper-Folder $id }
+  else { $folder = $null; try { $folder = $ns.GetFolderFromID($id, $ns.DefaultStore.StoreID) } catch { throw 'That mail folder is no longer in your mailbox.' } }
+  $refused = 'Only mail folders in your mailbox can be used (not Deleted Items, Junk Email, Outbox or folders inside them).'
+  if ($null -eq $folder -or [string]$folder.StoreID -ne [string]$ns.DefaultStore.StoreID -or !(Hyper-MailFolderUsable $folder $special)) { throw $refused }
+  $up = $folder
+  for ($i = 0; $i -lt 16; $i++) {
+    $up = $up.Parent
+    if ($null -eq $up -or [string]$up.EntryID -eq $special.root) { break }
+    if (!(Hyper-MailFolderUsable $up $special)) { throw $refused }
+  }
+  return $folder
+}
+function Hyper-MailFolderOut($folder) { $special = Hyper-MailSpecial; return Hyper-MailFolderInfo $folder (Hyper-MailFolderPath $folder) $special ([string]$folder.Parent.EntryID -eq $special.root) }
+function Hyper-MailInto($folder) {
+  $special = Hyper-MailSpecial
+  if ([string]$folder.EntryID -in @($special.sent, $special.drafts)) { throw 'Mail cannot be moved into, or folders created in, Sent Items or Drafts.' }
+}
+# Every message of an organizing call, checked before anything changes: in the default store, in a usable folder, and
+# still in the folder the owner approved (expect, same order). Returns the items.
+function Hyper-MailBatch($a) {
+  if ([string](Hyper-Account).SmtpAddress -ne [string]$a.account) { throw 'The Outlook account changed after approval; nothing was changed.' }
+  $ids = @($a.ids); $expect = @($a.expect); $items = New-Object Collections.ArrayList
+  for ($i = 0; $i -lt $ids.Count; $i++) {
+    $item = Hyper-MailResolve ([string]$ids[$i]); $parent = $item.Parent
+    [void](Hyper-MailFolder ([string]$parent.EntryID))
+    if ([string]$parent.EntryID -ne [string]$expect[$i]) { throw 'A message moved to another folder after approval; nothing was changed.' }
+    [void]$items.Add($item)
+  }
+  return ,$items
+}
+function Hyper-MailFailure([string]$id, $failure) { $text = [string]$failure.Exception.Message; if ($text.Length -gt 1000) { $text = $text.Substring(0, 1000) }; return @{ id = $id; error = $text } }
 # The account whose store is the default one sends by default; its address is what the owner approves.
 function Hyper-Account {
   $store = [string]$ns.DefaultStore.StoreID; $first = $null
@@ -1059,27 +1141,103 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         Hyper-Commit; $item.Delete()
       }
       'mail.list' {
-        $folder = Hyper-Folder ([string]$a.folder)
-        $field = if ($a.folder -eq 'drafts') { '[LastModificationTime]' } else { '[ReceivedTime]' }
+        $folder = Hyper-MailFolder ([string]$a.folder)
+        $field = if ([string]$folder.EntryID -eq [string](Hyper-Folder 'drafts').EntryID) { '[LastModificationTime]' } else { '[ReceivedTime]' }
+        $culture = [Globalization.CultureInfo]::InvariantCulture
         $filters = @()
-        if ($a.since) { $filters += $field + " >= '" + (Hyper-Date $a.since).ToString('dd MMM yyyy HH:mm', [Globalization.CultureInfo]::InvariantCulture) + "'" }
+        if ($a.since) { $filters += $field + " >= '" + (Hyper-Date $a.since).ToString('dd MMM yyyy HH:mm', $culture) + "'" }
+        if ($a.before) { $filters += $field + " < '" + (Hyper-Date $a.before).ToString('dd MMM yyyy HH:mm', $culture) + "'" }
         if ($a.unreadOnly) { $filters += '[UnRead] = True' }
         $items = $folder.Items
         if ($filters.Count) { $items = $items.Restrict($filters -join ' AND ') }
         $items.Sort($field, $true)
-        $list = New-Object Collections.ArrayList; $seen = 0; $item = $items.GetFirst()
-        while ($null -ne $item -and $seen -lt 500 -and $list.Count -lt [int]$a.max) {
+        # offset counts matching messages, newest first; one more match than the page means there are more.
+        $list = New-Object Collections.ArrayList; $seen = 0; $matched = 0; $more = $false; $capped = $false; $item = $items.GetFirst()
+        while ($null -ne $item) {
+          if ($seen -ge 3000) { $capped = $true; if ([Runtime.InteropServices.Marshal]::IsComObject($item)) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($item) }; break }
           $seen++
           try {
             if ([int]$item.Class -in $HyperMailClasses) {
               $match = !$a.subject -or ([string]$item.Subject).IndexOf([string]$a.subject, [StringComparison]::OrdinalIgnoreCase) -ge 0
               if ($match -and $a.from) { $sender = Hyper-Sender $item; $match = ($sender.name + ' ' + $sender.email).IndexOf([string]$a.from, [StringComparison]::OrdinalIgnoreCase) -ge 0 }
-              if ($match) { [void]$list.Add((Hyper-MailSummary $item)) }
+              if ($match) {
+                if ($list.Count -ge [int]$a.max) { $more = $true }
+                elseif ($matched -ge [int]$a.offset) { [void]$list.Add((Hyper-MailSummary $item ([bool]$a.preview))) }
+                $matched++
+              }
             }
-          } finally { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($item) }
+          } finally { if ([Runtime.InteropServices.Marshal]::IsComObject($item)) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($item) } }
+          if ($more) { break }
           $item = $items.GetNext()
         }
-        $value = @($list)
+        $value = @{ items = @($list); more = $more; capped = $capped }
+      }
+      'mail.folders' {
+        $script:HyperMailFoldersCut = $false; $list = New-Object Collections.ArrayList
+        Hyper-MailFolderWalk $ns.DefaultStore.GetRootFolder() '' 1 (Hyper-MailSpecial) $list
+        $value = @{ folders = @($list); truncated = [bool]$script:HyperMailFoldersCut }
+      }
+      'mail.folder' { $value = Hyper-MailFolderOut (Hyper-MailFolder ([string]$a.id)) }
+      'mail.createFolder' {
+        if ([string](Hyper-Account).SmtpAddress -ne [string]$a.account) { throw 'The Outlook account changed after approval; nothing was created.' }
+        $parent = Hyper-MailFolder ([string]$a.parent); Hyper-MailInto $parent
+        $name = ([string]$a.name).Trim()
+        foreach ($child in $parent.Folders) { if ([string]$child.Name -eq $name) { throw ('A folder named "' + $name + '" already exists in ' + (Hyper-MailFolderPath $parent) + '; nothing was created.') } }
+        Hyper-Commit; $folder = $parent.Folders.Add($name)
+        $value = Hyper-MailFolderOut $folder
+      }
+      'mail.categories' {
+        $master = $ns.Categories
+        $value = @(for ($i = 1; $i -le [Math]::Min(500, [int]$master.Count); $i++) { $category = $master.Item($i); @{ name = [string]$category.Name; color = [int]$category.Color } })
+      }
+      'mail.targets' {
+        $value = @(foreach ($id in @($a.ids)) {
+          $item = Hyper-MailResolve ([string]$id); $parent = $item.Parent
+          [void](Hyper-MailFolder ([string]$parent.EntryID))
+          $summary = Hyper-MailSummary $item $false
+          @{ id = $summary.id; subject = $summary.subject; from = $summary.from; received = $summary.received; folder = [string]$parent.EntryID; folderPath = (Hyper-MailFolderPath $parent)
+            unread = $summary.unread; importance = $summary.importance; flag = $summary.flag; categories = $summary.categories }
+        })
+      }
+      'mail.move' {
+        $items = Hyper-MailBatch $a
+        $target = Hyper-MailFolder ([string]$a.folder); Hyper-MailInto $target
+        foreach ($item in $items) { if ([string]$item.Parent.EntryID -eq [string]$target.EntryID) { throw 'A message is already in that folder; nothing was moved.' } }
+        Hyper-Commit
+        $moved = New-Object Collections.ArrayList; $failed = New-Object Collections.ArrayList; $ids = @($a.ids)
+        for ($i = 0; $i -lt $items.Count; $i++) {
+          # A moved message gets a new EntryID in its new folder.
+          try { $copy = $items[$i].Move($target); [void]$moved.Add(@{ id = [string]$ids[$i]; newId = [string]$copy.EntryID }) }
+          catch { [void]$failed.Add((Hyper-MailFailure ([string]$ids[$i]) $_)) }
+        }
+        $value = @{ moved = @($moved); failed = @($failed) }
+      }
+      'mail.update' {
+        $items = Hyper-MailBatch $a
+        $add = @($a.addCategories | ForEach-Object { ([string]$_).Trim() }); $remove = @($a.removeCategories | ForEach-Object { ([string]$_).Trim() })
+        Hyper-Commit
+        if ($add.Count) {
+          # A new category name joins the owner's category list (no colour), as typing it in Outlook does.
+          $master = $ns.Categories; $known = @(for ($i = 1; $i -le [int]$master.Count; $i++) { [string]$master.Item($i).Name })
+          foreach ($name in $add) { if ($known -notcontains $name) { [void]$master.Add($name) } }
+        }
+        $separator = (Hyper-ListSeparator) + ' '
+        $updated = New-Object Collections.ArrayList; $failed = New-Object Collections.ArrayList; $ids = @($a.ids)
+        for ($i = 0; $i -lt $items.Count; $i++) {
+          $item = $items[$i]
+          try {
+            if ($null -ne $a.read) { $item.UnRead = ![bool]$a.read }
+            if ($null -ne $a.importance) { $item.Importance = [int]$a.importance }
+            switch ([string]$a.flag) { 'flag' { $item.MarkAsTask(4) } 'complete' { $item.MarkAsTask(5) } 'clear' { $item.ClearTaskFlag() } }
+            if ($add.Count -or $remove.Count) {
+              $names = @(Hyper-MailCategories $item | Where-Object { $remove -notcontains $_ })
+              foreach ($name in $add) { if ($names -notcontains $name) { $names += $name } }
+              $item.Categories = $names -join $separator
+            }
+            $item.Save(); [void]$updated.Add([string]$ids[$i])
+          } catch { [void]$failed.Add((Hyper-MailFailure ([string]$ids[$i]) $_)) }
+        }
+        $value = @{ updated = @($updated); failed = @($failed) }
       }
       'mail.read' {
         # A header read (maxChars 0, for an approval card) takes no text from the message.

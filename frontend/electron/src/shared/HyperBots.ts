@@ -48,17 +48,24 @@ type HyperBotsNewsletterToolName = 'newsletter_list_articles' | 'newsletter_get_
   | 'newsletter_list_gantts' | 'newsletter_get_gantt' | 'newsletter_create_gantt' | 'newsletter_update_gantt'
   | 'newsletter_create_gantt_task' | 'newsletter_update_gantt_task';
 const OUTLOOK_CALENDAR_REMOVAL = ['outlook_delete_event', 'outlook_cancel_event'] as const;
+/**
+ * What a bot needs to organize the owner's Outlook mail: see folders, categories and messages, then move, file and mark
+ * them. Nothing here deletes mail for good, sends anything, or changes rules, accounts or stores.
+ */
+export const HYPER_BOTS_MAIL_ORGANIZE_TOOLS = ['outlook_list_mail_folders', 'outlook_list_messages', 'outlook_read_message', 'outlook_list_categories',
+  'outlook_move_messages', 'outlook_create_mail_folder', 'outlook_update_messages'] as const;
 export type HyperBotsProjectToolName = typeof HYPER_BOTS_PROJECT_TOOLS[number];
 /** Every tool name: tools the owner enables per bot, plus core tools (HyperBotsCoreTools.ts) every bot has. */
 export type HyperBotsToolName = HyperBotsReadToolName | HyperBotsCoreToolName
   | HyperBotsProjectToolName | typeof HYPER_BOTS_PROJECT_DOCUMENT_TOOLS[number] | typeof HYPER_BOT_FILE_TOOLS[number] | typeof HYPER_BOT_ARTIFACT_TOOLS[number] | typeof HYPER_BOT_ARTIFACT_TEMPLATE_TOOLS[number] | typeof HYPER_BOT_VAULT_TOOLS[number]
-  | typeof HYPER_BOTS_JIRA_TOOLS[number] | HyperBotsNewsletterToolName | typeof HYPER_BOT_EXCEL_LIVE_TOOLS[number]
+  | typeof HYPER_BOTS_JIRA_TOOLS[number] | HyperBotsNewsletterToolName | typeof HYPER_BOT_EXCEL_LIVE_TOOLS[number] | typeof HYPER_BOTS_MAIL_ORGANIZE_TOOLS[number]
   | 'outlook_create_event' | 'outlook_update_event' | 'outlook_forward_event' | 'outlook_respond_meeting'
   | 'outlook_delete_event' | 'outlook_cancel_event' | 'outlook_delete_message'
   | 'outlook_send_message' | 'outlook_reply_message' | 'outlook_forward_message';
 export const HYPER_BOTS_PERSONAL_TOOLS = [
   'outlook_list_events', 'outlook_get_event', 'outlook_create_event', ...OUTLOOK_CALENDAR_REMOVAL,
   'outlook_list_messages', 'outlook_read_message', 'outlook_search_people', 'outlook_send_message', 'outlook_delete_message',
+  'outlook_list_mail_folders', 'outlook_list_categories', 'outlook_move_messages', 'outlook_create_mail_folder', 'outlook_update_messages',
   ...HYPER_BOTS_PROJECT_TOOLS, ...HYPER_BOTS_PROJECT_DOCUMENT_TOOLS,
 ] as const satisfies readonly HyperBotsToolName[];
 export type HyperBotsToolGroup = 'outlook-calendar' | 'outlook-mail' | 'jira' | 'hypertask-projects' | 'newsletter' | 'bot-files' | 'vault' | 'live-excel' | HyperBotsCoreToolGroup;
@@ -89,6 +96,11 @@ export const HYPER_BOTS_TOOLS: Record<HyperBotsToolName, { access: HyperBotsAcce
   outlook_reply_message: { access: 'write', label: 'Reply to mail', group: 'outlook-mail', delivery: true },
   outlook_forward_message: { access: 'write', label: 'Forward mail', group: 'outlook-mail', delivery: true },
   outlook_delete_message: { access: 'write', label: 'Delete mail', group: 'outlook-mail' },
+  outlook_list_mail_folders: { access: 'read', label: 'List mail folders', group: 'outlook-mail' },
+  outlook_list_categories: { access: 'read', label: 'List mail categories', group: 'outlook-mail' },
+  outlook_move_messages: { access: 'write', label: 'Move mail to folders', group: 'outlook-mail' },
+  outlook_create_mail_folder: { access: 'write', label: 'Create mail folders', group: 'outlook-mail' },
+  outlook_update_messages: { access: 'write', label: 'Mark, flag and categorize mail', group: 'outlook-mail' },
   outlook_respond_meeting: { access: 'write', label: 'Answer meeting invitations', group: 'outlook-mail', delivery: true },
   jira_search_issues: { access: 'read', label: 'Search Jira issues', group: 'jira' },
   jira_get_issue: { access: 'read', label: 'Read Jira issues', group: 'jira' },
@@ -209,6 +221,8 @@ export interface HyperBotsSettings {
   liveExcelVersion?: 1;
   /** Set once every bot was given project setup (hyperBotsWithProjectCreation); the owner's later choices then stay. */
   projectCreationVersion?: 1;
+  /** Set once every bot was given the mail organizing tools (hyperBotsWithMailOrganizing); the owner's later choices then stay. */
+  mailOrganizeVersion?: 1;
   bots: HyperBotConfig[];      // 1..8
   rooms: HyperBotsRoom[];      // 1..24 (8 direct rooms plus up to 16 groups)
   permissionLevel?: HyperBotsPermissionLevel;
@@ -216,7 +230,7 @@ export interface HyperBotsSettings {
   policy: Partial<Record<HyperBotsReadToolName, HyperBotsPolicy>>;
 }
 
-const elevatedTools = new Set<HyperBotsToolName>(['outlook_list_events', 'outlook_get_event', 'outlook_list_messages', 'outlook_read_message']);
+const elevatedTools = new Set<HyperBotsToolName>(['outlook_list_events', 'outlook_get_event', 'outlook_list_messages', 'outlook_read_message', 'outlook_list_mail_folders', 'outlook_list_categories']);
 
 export function hyperBotsPermissions(settings: HyperBotsSettings, bot?: HyperBotConfig): HyperBotsPermissions {
   const level = bot?.permissionLevel ?? settings.permissionLevel;
@@ -295,13 +309,14 @@ export const HYPER_BOTS_DEFAULT_SETTINGS: HyperBotsSettings = {
   projectDocumentsVersion: 1,
   liveExcelVersion: 1,
   projectCreationVersion: 1,
+  mailOrganizeVersion: 1,
   permissionLevel: 'supervised',
   bots: [
     // The personal assistant defaults include Outlook and HyperTask project tools.
     { id: 'scout', name: 'Scout', avatar: { shape: 'sparkle', color: 'blue' }, mode: 'personal', model: '',
       tools: [...HYPER_BOTS_PERSONAL_TOOLS],
       instructions: 'You are Scout. Manage the owner\'s HyperTask tasks and assignments, Outlook calendar and mail, and employee directory. Summarize your work clearly. When something needs a Jira ticket, hand it to @scribe with the exact details.' },
-    { id: 'scribe', name: 'Scribe', avatar: { shape: 'tablet', color: 'green' }, mode: 'personal', model: '', tools: [...HYPER_BOTS_JIRA_TOOLS, ...HYPER_BOTS_PROJECT_SETUP_TOOLS],
+    { id: 'scribe', name: 'Scribe', avatar: { shape: 'tablet', color: 'green' }, mode: 'personal', model: '', tools: [...HYPER_BOTS_JIRA_TOOLS, ...HYPER_BOTS_PROJECT_SETUP_TOOLS, ...HYPER_BOTS_MAIL_ORGANIZE_TOOLS],
       instructions: 'You are Scribe. Find, create, and edit Jira issues when asked. Include the relevant issue keys in your reply.' },
   ],
   rooms: [{ id: 'ops', name: 'Ops', kind: 'group', botIds: ['scout', 'scribe'] }],
@@ -386,6 +401,23 @@ export function hyperBotsWithProjectCreation(settings: HyperBotsSettings): Hyper
     const added = HYPER_BOTS_PROJECT_SETUP_TOOLS.filter(tool => !bot.tools.includes(tool));
     if (!added.length) return bot;
     const asks = added.filter(tool => HYPER_BOTS_TOOLS[tool].access === 'write' && !bot.toolPolicies?.[tool]);
+    return { ...bot, tools: [...bot.tools, ...added],
+      ...(asks.length > 0 && { toolPolicies: { ...bot.toolPolicies, ...Object.fromEntries(asks.map(tool => [tool, 'ask' as const])) } }) };
+  }) };
+}
+
+/**
+ * Every bot can organize the owner's Outlook mail, as the owner can: an older settings file gains the mail organizing
+ * tools once for every bot. Each tool the upgrade adds asks before it runs, reads included (at Elevated, mail reads would
+ * otherwise run without asking for a bot that never had them), until the owner changes that tool's choice. A choice the
+ * owner already made for a tool stays, and a tool the bot already had keeps its choice.
+ */
+export function hyperBotsWithMailOrganizing(settings: HyperBotsSettings): HyperBotsSettings {
+  if (settings.mailOrganizeVersion === 1) return settings;
+  return { ...settings, mailOrganizeVersion: 1, bots: settings.bots.map(bot => {
+    const added = HYPER_BOTS_MAIL_ORGANIZE_TOOLS.filter(tool => !bot.tools.includes(tool));
+    if (!added.length) return bot;
+    const asks = added.filter(tool => !bot.toolPolicies?.[tool]);
     return { ...bot, tools: [...bot.tools, ...added],
       ...(asks.length > 0 && { toolPolicies: { ...bot.toolPolicies, ...Object.fromEntries(asks.map(tool => [tool, 'ask' as const])) } }) };
   }) };

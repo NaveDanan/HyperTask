@@ -15,8 +15,9 @@ import { hyperOutlookColorWire, type HyperOutlookColorId } from '@shared/HyperOu
 export const HyperOutlookUnavailable = 'Classic Outlook for Windows is required. Run HyperTask and Outlook as the same Windows user without elevation.';
 /** The request may already have reached Outlook (timeout, lost host, unreadable reply): its outcome is unknown, so a send is never treated as refused. */
 export class HyperOutlookLost extends SettingsError { constructor(message: string) { super('state', message); this.name = 'HyperOutlookLost'; } }
-// An online-meeting button opens the meeting window and waits for its add-in; mail lists scan up to 500 items.
-const HyperOutlookSlow: ReadonlySet<HyperOutlookOp> = new Set(['list', 'hub.calendar', 'hub.mailHeaders', 'create', 'mail.list', 'event.forward']);
+// An online-meeting button opens the meeting window and waits for its add-in; mail lists scan up to 3000 items, and
+// organizing reads or changes up to 50 messages (or walks every mail folder) in one request.
+const HyperOutlookSlow: ReadonlySet<HyperOutlookOp> = new Set(['list', 'hub.calendar', 'hub.mailHeaders', 'create', 'mail.list', 'event.forward', 'mail.folders', 'mail.targets', 'mail.move', 'mail.update']);
 interface HyperPeopleReadOptions {
   signal: AbortSignal;
   onPeople: (people: HyperAssistantPerson[]) => void;

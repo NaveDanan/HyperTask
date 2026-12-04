@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { HYPER_BOTS_DEFAULT_SETTINGS, HYPER_BOTS_PROJECT_SETUP_TOOLS, hyperBotSetLiveExcel, hyperBotsWithDirectRooms, HyperBotsChannel as B, type HyperBotsConnections, type HyperBotsSettings } from '@shared/HyperBots';
+import { HYPER_BOTS_DEFAULT_SETTINGS, HYPER_BOTS_MAIL_ORGANIZE_TOOLS, HYPER_BOTS_PROJECT_SETUP_TOOLS, hyperBotSetLiveExcel, hyperBotsWithDirectRooms, HyperBotsChannel as B, type HyperBotsConnections, type HyperBotsSettings } from '@shared/HyperBots';
 const ipc = vi.hoisted(() => ({ handlers: new Map<string, (...args: any[]) => any>() }));
 vi.mock('electron', () => ({ ipcMain: { handle: (name: string, fn: (...args: any[]) => any) => ipc.handlers.set(name, fn), removeHandler: (name: string) => ipc.handlers.delete(name) } }));
 import { HyperBotsRuntime, HyperBotsRuntimeError } from './HyperBotsRuntime';
@@ -194,6 +194,29 @@ it('gives bots of an older settings file project setup, and the upgraded setting
     const upgraded = await h.call(B.SaveSettings, older);
     expect(upgraded.value.bots[0].tools).toEqual(expect.arrayContaining([...HYPER_BOTS_PROJECT_SETUP_TOOLS]));
     expect(upgraded.value.bots[0].tools).not.toContain('hypertask_update_document');
+  } finally { await h.hub.stop(); }
+});
+
+it('gives bots of an older settings file the mail organizing tools, each asking, and the upgraded settings save again unchanged', async () => {
+  const h = setup();
+  try {
+    const old: HyperBotsSettings = structuredClone(HYPER_BOTS_DEFAULT_SETTINGS);
+    delete old.mailOrganizeVersion;
+    old.permissionLevel = 'elevated';
+    old.bots = old.bots.map(bot => ({ ...bot, tools: bot.tools.filter(tool => !(HYPER_BOTS_MAIL_ORGANIZE_TOOLS as readonly string[]).includes(tool)) }));
+    const saved = await h.call(B.SaveSettings, old);
+    expect(saved).toMatchObject({ ok: true, value: { mailOrganizeVersion: 1 } });
+    for (const bot of saved.value.bots as HyperBotsSettings['bots']) {
+      expect(bot.tools).toEqual(expect.arrayContaining([...HYPER_BOTS_MAIL_ORGANIZE_TOOLS]));
+      for (const tool of HYPER_BOTS_MAIL_ORGANIZE_TOOLS) expect(bot.toolPolicies?.[tool]).toBe('ask');
+    }
+    // Twice through HyperBotsArgs.settings: the marker and the asks pass its strict schema, and nothing is added again.
+    expect(await h.call(B.SaveSettings, saved.value)).toEqual(saved);
+    // An owner who then allows a mail read keeps that choice on every later save.
+    const allowed: HyperBotsSettings = { ...saved.value, bots: saved.value.bots.map((bot: HyperBotsSettings['bots'][number]) => ({ ...bot, toolPolicies: { ...bot.toolPolicies, outlook_list_mail_folders: 'allow' } })) };
+    const kept = await h.call(B.SaveSettings, allowed);
+    for (const bot of kept.value.bots as HyperBotsSettings['bots']) expect(bot.toolPolicies?.outlook_list_mail_folders).toBe('allow');
+    expect(await h.call(B.SaveSettings, kept.value)).toEqual(kept);
   } finally { await h.hub.stop(); }
 });
 

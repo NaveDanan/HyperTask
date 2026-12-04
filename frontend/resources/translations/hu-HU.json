@@ -710,5 +710,14 @@
       "write": "Cellák módosítása megnyitott Excel-munkafüzetekben",
       "save": "Megnyitott Excel-munkafüzetek mentése"
     }
+  },
+  "hyperBotMailOrganize": {
+    "tools": {
+      "listFolders": "Levélmappák listázása",
+      "listCategories": "Levélkategóriák listázása",
+      "move": "Levelek áthelyezése mappákba",
+      "createFolder": "Levélmappák létrehozása",
+      "update": "Levelek megjelölése, jelzése és kategorizálása"
+    }
   }
 }

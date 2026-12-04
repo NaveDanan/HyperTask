@@ -1656,5 +1656,14 @@
       "write": "Alterar células em pastas de trabalho abertas do Excel",
       "save": "Salvar pastas de trabalho abertas do Excel"
     }
+  },
+  "hyperBotMailOrganize": {
+    "tools": {
+      "listFolders": "Listar pastas de email",
+      "listCategories": "Listar categorias de email",
+      "move": "Mover emails para pastas",
+      "createFolder": "Criar pastas de email",
+      "update": "Marcar, sinalizar e categorizar emails"
+    }
   }
 }
