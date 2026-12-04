@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { HYPER_BOTS_DEFAULT_SETTINGS, hyperBotsToolPolicy, hyperBotsWithDirectRooms, hyperBotsWithProjectTools, HYPER_BOTS_TOOLS } from './HyperBots';
+import { HYPER_BOTS_DEFAULT_SETTINGS, HYPER_BOTS_PROJECT_SETUP_TOOLS, hyperBotsToolPolicy, hyperBotsWithDirectRooms, hyperBotsWithProjectCreation, hyperBotsWithProjectTools, HYPER_BOTS_TOOLS } from './HyperBots';
 it('migrates legacy rooms to groups and appends exactly one direct room per bot without mutation', () => {
   const settings = structuredClone(HYPER_BOTS_DEFAULT_SETTINGS);
   delete settings.rooms[0]!.kind;
@@ -64,4 +64,24 @@ it('requires per-tool opt-in for new project writes even at Full access', () => 
   scout.toolPolicies = { hypertask_move_task: 'allow' };
   expect(hyperBotsToolPolicy(settings, scout, 'hypertask_move_task')).toBe('allow');
   expect(hyperBotsToolPolicy(settings, scout, 'hypertask_create_task')).toBe('allow');
+});
+
+it('gives every bot of an older settings file project setup once, asking before each change even at Full', () => {
+  const old = structuredClone(HYPER_BOTS_DEFAULT_SETTINGS); delete old.projectCreationVersion;
+  old.permissionLevel = 'full';
+  old.bots = [{ ...old.bots[0]!, tools: ['hypertask_search_tasks', 'hypertask_list_projects'] }, { ...old.bots[1]!, tools: ['jira_create_issue'], toolPolicies: { hypertask_create_project_view: 'allow' } }];
+  const migrated = hyperBotsWithProjectCreation(old);
+  expect(migrated.projectCreationVersion).toBe(1);
+  expect(migrated.bots[0]!.tools).toEqual(['hypertask_search_tasks', 'hypertask_list_projects', ...HYPER_BOTS_PROJECT_SETUP_TOOLS.filter(tool => tool !== 'hypertask_list_projects')]);
+  expect(migrated.bots[1]!.tools).toEqual(['jira_create_issue', ...HYPER_BOTS_PROJECT_SETUP_TOOLS]);
+  for (const bot of migrated.bots) for (const tool of HYPER_BOTS_PROJECT_SETUP_TOOLS) {
+    if (HYPER_BOTS_TOOLS[tool].access === 'write' && bot.toolPolicies?.[tool] !== 'allow') expect(hyperBotsToolPolicy(migrated, bot, tool)).toBe('ask');
+  }
+  // An owner's own choice for a tool stays.
+  expect(migrated.bots[1]!.toolPolicies?.hypertask_create_project_view).toBe('allow');
+  expect(old.bots[0]!.tools).toEqual(['hypertask_search_tasks', 'hypertask_list_projects']);
+  // Only once: tools the owner turns off afterwards stay off, and new installs already have it.
+  const trimmed = { ...migrated, bots: migrated.bots.map(bot => ({ ...bot, tools: ['jira_create_issue' as const] })) };
+  expect(hyperBotsWithProjectCreation(trimmed)).toBe(trimmed);
+  expect(hyperBotsWithProjectCreation(HYPER_BOTS_DEFAULT_SETTINGS)).toBe(HYPER_BOTS_DEFAULT_SETTINGS);
 });

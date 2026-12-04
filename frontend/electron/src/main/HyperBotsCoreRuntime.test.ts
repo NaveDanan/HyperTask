@@ -44,7 +44,7 @@ function setup(script: (input: Call, n: number) => Reply, level: HyperBotsPermis
   const store = new HyperBotsStore(null);
   const runtime = new HyperBotsRuntime({ store, engine, tools: registry, defaultModel: async () => 'model', maxSteps: 8 });
   runtime.saveSettings({
-    version: 1, projectToolsVersion: 1, projectDistributionVersion: 1, projectSharingVersion: 1, outlookRemovalVersion: 1, projectDocumentsVersion: 1,
+    version: 1, projectToolsVersion: 1, projectDistributionVersion: 1, projectSharingVersion: 1, outlookRemovalVersion: 1, projectDocumentsVersion: 1, projectCreationVersion: 1,
     permissionLevel: level, policy: { ...HYPER_BOTS_DEFAULT_SETTINGS.policy },
     bots: [{ id: 'scout', name: 'Scout', instructions: '', model: 'model', tools: ['outlook_list_events'], permissionLevel: level, toolPolicies: policies }],
     rooms: [{ id: 'dm-scout', name: 'Scout', kind: 'direct', botIds: ['scout'] }],
