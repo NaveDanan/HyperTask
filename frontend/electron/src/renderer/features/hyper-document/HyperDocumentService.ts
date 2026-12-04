@@ -79,12 +79,14 @@ function readPage(doc: DocumentDataPB, view: ViewPB): { shown: HyperDocumentRead
   const stored = readHyperDocument(doc);
   // A standard document has no state yet; the page's own mode choice decides how it opens.
   const shown = stored.legacy ? readHyperDocument(doc, hyperDocumentViewExtra(view)) : stored;
-  return { shown, fingerprint: stored.fingerprint };
+  // A page longer than the editor holds shows only its start; saving that would delete the rest, so it opens read-only.
+  return { shown: shown.clipped ? { ...shown, unsupported: true } : shown, fingerprint: stored.fingerprint };
 }
 
 function noticeFor(read: HyperDocumentRead): string | null {
   const parts: string[] = [];
-  if (read.unsupported) parts.push('This page was saved by a newer version of HyperTask, so it opens read-only here.');
+  if (read.clipped) parts.push('This page is too long to edit here, so it opens read-only and shows only its beginning.');
+  else if (read.unsupported) parts.push('This page was saved by a newer version of HyperTask, so it opens read-only here.');
   if (read.importedMirrorEdit || (!read.legacy && read.importedBlockIds.length > 0)) {
     parts.push('Changes made to this page in another editor were added to it.');
   }
