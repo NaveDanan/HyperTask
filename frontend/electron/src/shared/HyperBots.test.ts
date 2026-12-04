@@ -84,4 +84,6 @@ it('gives every bot of an older settings file project setup once, asking before 
   const trimmed = { ...migrated, bots: migrated.bots.map(bot => ({ ...bot, tools: ['jira_create_issue' as const] })) };
   expect(hyperBotsWithProjectCreation(trimmed)).toBe(trimmed);
   expect(hyperBotsWithProjectCreation(HYPER_BOTS_DEFAULT_SETTINGS)).toBe(HYPER_BOTS_DEFAULT_SETTINGS);
+  // A new install's bots can all set up projects too.
+  for (const bot of HYPER_BOTS_DEFAULT_SETTINGS.bots) expect(bot.tools).toEqual(expect.arrayContaining([...HYPER_BOTS_PROJECT_SETUP_TOOLS]));
 });
