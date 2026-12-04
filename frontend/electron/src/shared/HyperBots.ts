@@ -39,6 +39,10 @@ export type HyperBotsReadToolName = 'outlook_list_events' | 'outlook_get_event' 
 export const HYPER_BOTS_PROJECT_TOOLS = ['hypertask_list_task_views', 'hypertask_search_tasks', 'hypertask_find_people', 'hypertask_create_task', 'hypertask_update_task', 'hypertask_list_projects', 'hypertask_create_project_view', 'hypertask_move_task', 'hypertask_list_calendars', 'hypertask_search_events', 'hypertask_create_event', 'hypertask_update_event', 'hypertask_move_event', 'hypertask_create_project', 'hypertask_list_project_members', 'hypertask_share_project'] as const;
 /** Project document pages (HyperDocument): Markdown, Rich Text, HTML and interactive OpenUI pages. */
 export const HYPER_BOTS_PROJECT_DOCUMENT_TOOLS = ['hypertask_list_project_documents', 'hypertask_read_document', 'hypertask_create_document', 'hypertask_update_document'] as const;
+/** The tools a bot needs to set up a HyperTask project: find projects, create one with its views, pages and tasks, and add its pages. */
+export const HYPER_BOTS_PROJECT_SETUP_TOOLS = ['hypertask_list_projects', 'hypertask_create_project', 'hypertask_create_project_view',
+  'hypertask_list_project_documents', 'hypertask_read_document', 'hypertask_create_document'] as const satisfies readonly HyperBotsToolName[];
+
 const HYPER_BOTS_JIRA_TOOLS = ['jira_search_issues', 'jira_get_issue', 'jira_get_create_fields', 'jira_create_issue', 'jira_get_edit_fields', 'jira_update_issue', 'jira_list_transitions', 'jira_transition_issue'] as const;
 type HyperBotsNewsletterToolName = 'newsletter_list_articles' | 'newsletter_get_article' | 'newsletter_create_article' | 'newsletter_update_article'
   | 'newsletter_list_gantts' | 'newsletter_get_gantt' | 'newsletter_create_gantt' | 'newsletter_update_gantt'
@@ -297,7 +301,7 @@ export const HYPER_BOTS_DEFAULT_SETTINGS: HyperBotsSettings = {
     { id: 'scout', name: 'Scout', avatar: { shape: 'sparkle', color: 'blue' }, mode: 'personal', model: '',
       tools: [...HYPER_BOTS_PERSONAL_TOOLS],
       instructions: 'You are Scout. Manage the owner\'s HyperTask tasks and assignments, Outlook calendar and mail, and employee directory. Summarize your work clearly. When something needs a Jira ticket, hand it to @scribe with the exact details.' },
-    { id: 'scribe', name: 'Scribe', avatar: { shape: 'tablet', color: 'green' }, mode: 'personal', model: '', tools: [...HYPER_BOTS_JIRA_TOOLS],
+    { id: 'scribe', name: 'Scribe', avatar: { shape: 'tablet', color: 'green' }, mode: 'personal', model: '', tools: [...HYPER_BOTS_JIRA_TOOLS, ...HYPER_BOTS_PROJECT_SETUP_TOOLS],
       instructions: 'You are Scribe. Find, create, and edit Jira issues when asked. Include the relevant issue keys in your reply.' },
   ],
   rooms: [{ id: 'ops', name: 'Ops', kind: 'group', botIds: ['scout', 'scribe'] }],
@@ -370,10 +374,6 @@ export function hyperBotsWithProjectDocuments(settings: HyperBotsSettings): Hype
     { tool: 'hypertask_update_document', from: ['hypertask_update_task'] },
   ])) };
 }
-
-/** The tools a bot needs to set up a HyperTask project: find projects, create one with its views, pages and tasks, and add its pages. */
-export const HYPER_BOTS_PROJECT_SETUP_TOOLS = ['hypertask_list_projects', 'hypertask_create_project', 'hypertask_create_project_view',
-  'hypertask_list_project_documents', 'hypertask_read_document', 'hypertask_create_document'] as const satisfies readonly HyperBotsToolName[];
 
 /**
  * Every bot can set up a HyperTask project, as the owner can: an older settings file gains the project setup tools once

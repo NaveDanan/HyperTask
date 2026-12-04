@@ -503,7 +503,7 @@ export class HyperBotsRuntime {
     // Older files had one calendar-read policy; reading one event in full is the same kind of read.
     const policy = (raw as { policy?: Record<string, unknown> } | null)?.policy;
     if (policy && !('outlook_get_event' in policy)) settings.policy.outlook_get_event = settings.policy.outlook_list_events;
-    return this.withFileTools(hyperBotsWithLiveExcel(hyperBotsWithOutlookRemoval(hyperBotsWithProjectDocuments(hyperBotsWithProjectCreation(hyperBotsWithProjectTools(hyperBotsWithDirectRooms(settings)))))));
+    return this.withFileTools(hyperBotsWithLiveExcel(hyperBotsWithOutlookRemoval(hyperBotsWithProjectCreation(hyperBotsWithProjectDocuments(hyperBotsWithProjectTools(hyperBotsWithDirectRooms(settings)))))));
   }
 
   saveSettings(s: unknown): HyperBotsSettings {
@@ -512,7 +512,7 @@ export class HyperBotsRuntime {
       const issue = parsed.error.issues[0];
       throw new HyperBotsRuntimeError('invalid', issue?.message ?? 'Invalid HyperBots settings.');
     }
-    const next = this.withFileTools(hyperBotsWithLiveExcel(hyperBotsWithOutlookRemoval(hyperBotsWithProjectDocuments(hyperBotsWithProjectCreation(hyperBotsWithProjectTools(hyperBotsWithDirectRooms(parsed.data as HyperBotsSettings)))))));
+    const next = this.withFileTools(hyperBotsWithLiveExcel(hyperBotsWithOutlookRemoval(hyperBotsWithProjectCreation(hyperBotsWithProjectDocuments(hyperBotsWithProjectTools(hyperBotsWithDirectRooms(parsed.data as HyperBotsSettings)))))));
     const prior = this.settings();
     if (this.deps.workspace) {
       for (const bot of next.bots) if (!prior.bots.some(row => row.id === bot.id)) this.deps.workspace.archiveFolder(bot.id);

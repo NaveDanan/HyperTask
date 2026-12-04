@@ -188,6 +188,12 @@ it('gives bots of an older settings file project setup, and the upgraded setting
     expect(saved).toMatchObject({ ok: true, value: { projectCreationVersion: 1 } });
     for (const bot of saved.value.bots) expect(bot.tools).toEqual(expect.arrayContaining([...HYPER_BOTS_PROJECT_SETUP_TOOLS]));
     expect(await h.call(B.SaveSettings, saved.value)).toEqual(saved);
+    // Project setup comes after the project page upgrade: a bot that edits tasks but never listed projects gains no page edits.
+    const older: HyperBotsSettings = { ...structuredClone(old), bots: [{ ...old.bots[0]!, tools: ['hypertask_update_task'] }, old.bots[1]!] };
+    delete older.projectDocumentsVersion;
+    const upgraded = await h.call(B.SaveSettings, older);
+    expect(upgraded.value.bots[0].tools).toEqual(expect.arrayContaining([...HYPER_BOTS_PROJECT_SETUP_TOOLS]));
+    expect(upgraded.value.bots[0].tools).not.toContain('hypertask_update_document');
   } finally { await h.hub.stop(); }
 });
 
