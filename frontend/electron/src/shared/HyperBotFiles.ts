@@ -50,9 +50,10 @@ export const HyperBotUploads = z.array(z.strictObject({
 })).max(HYPER_BOT_UPLOAD_COUNT).refine(files => files.reduce((total, file) => total + file.data.byteLength, 0) <= HYPER_BOT_UPLOAD_BYTES, 'Attachments can total up to 24 MB.');
 export type HyperBotUpload = z.infer<typeof HyperBotUploads>[number];
 
+export const HyperBotVaultUsername = z.string().trim().max(200).refine(name => !name.includes(':'), 'Enter a username without a colon.');
 export const HyperBotVaultInput = z.strictObject({
   label: z.string().trim().min(1).max(100),
-  username: z.string().trim().max(200),
+  username: HyperBotVaultUsername,
   password: z.string().min(1).max(4096),
   kind: HyperBotSecretKind.optional(), site: HyperBotSecretSite.optional(),
   notes: z.string().max(1000).optional(), botsMayUse: z.boolean().optional(),

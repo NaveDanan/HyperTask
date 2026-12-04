@@ -133,6 +133,30 @@ it('migrates vault rows, restricts bot metadata, and retries clipboard locks wit
   await t.runtime.stop();
 });
 
+it('unblocks clipboard access immediately when Windows reports a replacement', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  let sequence = 1;
+  const vault = new HyperBotVault(t.root, cipher, t.clipboard, () => sequence);
+  const entry = vault.add({ label: 'Clipboard entry', username: '', password: sample });
+  await vault.copy(entry.id);
+  expect(hyperBotClipboardOwned(t.clipboard)).toBe(true);
+  t.clipboard.writeText('new text');
+  sequence++;
+  expect(hyperBotClipboardOwned(t.clipboard)).toBe(false);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(t.clipboard.readText()).toBe('new text');
+  await vault.stop();
+});
+
+it('refuses an oversized encrypted vault without replacing the readable file', () => {
+  const t = setup();
+  const original = t.vault.add({ label: 'First entry', username: '', password: sample });
+  const oversized = new HyperBotVault(t.root, { ...cipher, encryptString: () => Buffer.alloc(4 * 1024 * 1024 + 1) }, t.clipboard);
+  expect(() => oversized.add({ label: 'New entry', username: '', password: sample })).toThrow('out of space');
+  expect(t.vault.list()).toEqual([original]);
+});
+
 it('emits endpoint-safe Unicode regular expressions in vault and file tool schemas', () => {
   const t = setup();
   function check(value: unknown) {

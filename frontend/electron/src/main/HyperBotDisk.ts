@@ -6,6 +6,7 @@ import { hyperBotHoldWindowsDirectory, hyperBotWindowsCheckFile } from './HyperB
 
 const absent = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 const unsafe = () => new SettingsError('state', 'The bot folder contains an unsafe path or link.');
+export class HyperBotDiskPublicationError extends Error {}
 
 export function hyperBotDiskRealPath(target: string) {
   const actual = fs.realpathSync.native(target);
@@ -73,7 +74,7 @@ export function hyperBotDiskRead(file: string, limit: number): Buffer | undefine
     const before = hyperBotDiskFile(safe);
     if (!before) return;
     verify();
-    const fd = fs.openSync(safe, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    const fd = fs.openSync(safe, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
     try {
       const opened = fs.fstatSync(fd);
       if (!opened.isFile() || opened.nlink !== 1 || opened.ino !== before.ino || opened.dev !== before.dev) throw unsafe();
@@ -108,15 +109,30 @@ export function hyperBotDiskWrite(file: string, data: string | Buffer, replace: 
     if (replace) hyperBotDiskFile(target);
     const temporary = path.join(directory, '.hyper-' + randomUUID() + '.tmp');
     const fd = fs.openSync(temporary, 'wx', 0o600);
+    let identity: fs.Stats;
+    const remove = (candidate: string) => {
+      if (process.platform !== 'linux') verify();
+      const current = fs.lstatSync(candidate, { throwIfNoEntry: false });
+      if (!current) return;
+      if (!identity || !current.isFile() || current.dev !== identity.dev || current.ino !== identity.ino) throw unsafe();
+      fs.unlinkSync(candidate);
+    };
     try {
-      try { fs.writeFileSync(fd, data); fs.fsyncSync(fd); }
+      try { identity = fs.fstatSync(fd); fs.writeFileSync(fd, data); fs.fsyncSync(fd); }
       finally { fs.closeSync(fd); }
       verify();
-      if (replace) { hyperBotDiskFile(target); fs.renameSync(temporary, target); }
-      else fs.linkSync(temporary, target);
-    } finally {
-      if (process.platform !== 'linux') verify();
-      try { fs.unlinkSync(temporary); } catch (error) { if (!absent(error)) throw error; }
+      if (replace) { hyperBotDiskFile(target); fs.renameSync(temporary, target); return; }
+      fs.linkSync(temporary, target);
+    } catch (error) {
+      try { remove(temporary); } catch { /* preserve the original pre-publication error, including EEXIST */ }
+      throw error;
+    }
+    try { remove(temporary); }
+    catch (error) {
+      try { remove(target); }
+      catch { throw new HyperBotDiskPublicationError('A file may remain after the write could not be finalized.'); }
+      // The target was removed. The hidden temporary file can still be locked.
+      throw error;
     }
   });
 }

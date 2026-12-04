@@ -37,7 +37,7 @@ export function hyperBotWindowsCheckFile(file: string) {
   if (attributes === 0xffffffff || attributes & 0x410) throw new SettingsError('state', 'The bot folder contains an unsafe path or link.');
 }
 
-/** Lock each ancestor against rename and metadata writes while a pathname is used. */
+/** Lock each ancestor against rename while a pathname is used. */
 export function hyperBotHoldWindowsDirectory(directory: string) {
   if (process.platform !== 'win32') return () => {};
   const api = windowsApi();
@@ -47,8 +47,8 @@ export function hyperBotHoldWindowsDirectory(directory: string) {
   const release = () => { for (const handle of handles.splice(0).reverse()) api.close(handle); };
   try {
     for (const part of parts.reverse()) {
-      // FILE_READ_ATTRIBUTES, FILE_SHARE_READ, OPEN_EXISTING, BACKUP_SEMANTICS | OPEN_REPARSE_POINT.
-      const handle = api.open(path.toNamespacedPath(part), 0x80, 1, null, 3, 0x02200000, 0);
+      // Participate in sharing checks and deny FILE_SHARE_DELETE. Share writes so child links and renames still work.
+      const handle = api.open(path.toNamespacedPath(part), 0x81, 3, null, 3, 0x02200000, 0);
       if (handle === -1 || handle === -1n) throw new SettingsError('state', 'A bot folder directory is unavailable or in use.');
       handles.push(handle);
       const attributes = Buffer.alloc(8);

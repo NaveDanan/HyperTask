@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { HyperBotSecretRequestArgs, hyperBotCredentialUrl, hyperBotSecretRequestArgs } from '@shared/HyperBotSecrets';
+import { HyperBotVaultUsername } from '@shared/HyperBotFiles';
 import type { HyperBotsToolName } from '@shared/HyperBots';
 import { hyperBotsRedactSecrets } from './HyperBotsEngine';
 import { hyperBotsReadResponse } from './HyperBotsHttpTools';
@@ -41,6 +42,12 @@ function readablePath(url: URL) {
   } catch { return raw; }
 }
 
+function approvalPreview(text: string, length: number) {
+  const preview = JSON.stringify(text.slice(0, length)).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, character =>
+    '\\u{' + character.codePointAt(0)!.toString(16) + '}');
+  return preview + (text.length > length ? '…' : '');
+}
+
 export function hyperBotVaultTools(vault: HyperBotVault, fetcher: typeof fetch = globalThis.fetch): HyperBotsTool[] {
   const base = (name: HyperBotsToolName, access: HyperBotsTool['access'], description: string, schema: z.ZodType) => ({
     name, access, description, parameters: z.toJSONSchema(schema, { target: 'draft-7', io: 'input' }),
@@ -55,6 +62,9 @@ export function hyperBotVaultTools(vault: HyperBotVault, fetcher: typeof fetch =
     }
     return vault.withCredential(input.entryId, (entry, secret) => {
       if (!entry.site || url.origin !== entry.site) throw new HyperBotsToolError('refused', 'This URL is outside the saved credential’s origin.');
+      if (entry.kind === 'login' && !HyperBotVaultUsername.safeParse(entry.username).success) {
+        throw new HyperBotsToolError('refused', 'This login has a username that Basic authentication cannot use.');
+      }
       const authorization = entry.kind === 'login' ? 'Basic ' + Buffer.from(entry.username + ':' + secret).toString('base64') : 'Bearer ' + secret;
       const fingerprint = createHash('sha256').update(JSON.stringify([entry.id, entry.label, url.href, input.method, input.body, input.headers])).digest('hex');
       return action(input, url, authorization, secret, fingerprint, entry.label);
@@ -70,6 +80,9 @@ export function hyperBotVaultTools(vault: HyperBotVault, fetcher: typeof fetch =
         signal.throwIfAborted();
         return withRequest(value, (input, url, _auth, _secret, fingerprint, label) => ({ destination: url.origin, fingerprint, card: [
           { label: 'Vault entry', value: label }, { label: 'Method', value: input.method }, { label: 'Path', value: readablePath(url) },
+          ...(input.body !== undefined ? [{ label: `Body (${input.body.length} characters)`, value: approvalPreview(input.body, 500), long: true }] : []),
+          ...(input.headers && Object.keys(input.headers).length ? [{ label: 'Headers', value: Object.entries(input.headers)
+            .map(([key, value]) => `${key}: ${approvalPreview(value!, 150)}`).join('\n'), long: true }] : []),
         ] }));
       },
       async run(value, signal, approved) {

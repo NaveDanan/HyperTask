@@ -226,6 +226,7 @@ it('clears a draft whose credential was replaced before sending and explains the
   const bots = await opened();
   expect(await bots.send(typed)).toBe(true);
   expect(api.post.mock.calls[0]?.[0].text).not.toContain('4821');
+  expect(api.post.mock.calls[0]?.[0].text).toContain('and I like summaries first');
   expect(outbox.draft('ops')).toBe('');
   expect(bots.getState().notice).toMatch(/password or code/);
   expect(await bots.send('Thanks')).toBe(true);

@@ -278,7 +278,7 @@ export class HyperBotsController {
     const entry = this.outbox.begin(snapshot.roomId, text, model || null, this.uuid, uploads, typed);
     const generation = this.generation;
     this.set({ sending: true, error: undefined, notice: text === typed ? undefined
-      : 'That message looked like it included a password or code, so it was not sent. Use the secure card to save it.' });
+      : 'A password or code was removed before sending. Use the secure card to save it.' });
     const result = await this.api.post({ roomId: snapshot.roomId, clientMessageId: entry.clientMessageId, text, model: entry.model, ...(uploads?.length && { uploads }) });
     // Recorded even when this controller is gone, so whichever page is open now sees the message as sent.
     // The room deduplicates by ID, so an attempt that failed after an identical one was accepted was accepted too.

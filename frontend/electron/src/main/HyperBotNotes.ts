@@ -25,6 +25,8 @@ function legacyLine(draft: HyperBotPreferenceDraft) {
   return '- ' + (title + ': ' + draft.value).replace(/\r?\n/g, '\n  ');
 }
 
+const wrappedBlock = (text: string) => '\n' + text.replace(/\r\n/g, '\n') + '\n';
+
 export class HyperBotNotes {
   constructor(private readonly folder: string, private readonly profile: HyperBotPersonalizationState) {}
 
@@ -69,13 +71,14 @@ export class HyperBotNotes {
     const visible = { memory: view.memory, soul: view.soul };
     for (const { draft } of this.profile.entries) {
       const file = draft.kind;
-      visible[file] = ('\n' + visible[file] + '\n').replace('\n' + legacyLine(draft) + '\n', '\n').slice(1, -1);
+      visible[file] = wrappedBlock(visible[file]).replace(wrappedBlock(legacyLine(draft)), '\n').slice(1, -1);
     }
     return visible;
   }
 
   structuredContext(view: Content, request: string) {
-    const entries = this.profile.entries.filter(({ draft }) => view[draft.kind].split(/\r?\n/).includes(legacyLine(draft)));
+    const files = { memory: wrappedBlock(view.memory), soul: wrappedBlock(view.soul) };
+    const entries = this.profile.entries.filter(({ draft }) => files[draft.kind].includes(wrappedBlock(legacyLine(draft))));
     return hyperBotPersonalizationContext({ ...this.profile, entries }, request);
   }
 
@@ -100,6 +103,7 @@ export class HyperBotNotes {
   }
 
   reflect(content: Content, revision: string) {
+    if (!HyperBotNotesContent.safeParse(content).success) return false;
     const current = this.view();
     if (current.revision !== revision || revisionOf(content) === revision || kinds.some(kind => hyperBotPrivateText(content[kind]))) return false;
     this.commit(content, { before: { memory: current.memory, soul: current.soul }, after: revisionOf(content) });

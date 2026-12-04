@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { HYPER_BOT_PROMPT_LIMIT } from './HyperBotPromptContext';
 
 export const HyperBotSecretKind = z.enum(['login', 'token']);
 const fieldName = z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,31}$/);
@@ -52,7 +53,11 @@ export const HyperBotSecretAnswer = z.strictObject({
 export type HyperBotSecretAnswer = z.infer<typeof HyperBotSecretAnswer>;
 
 // Obvious pasted credentials are removed before a chat message goes to the outbox or model.
-const pastedCredential = /(?:\b(?:password|passphrase|access token|api[ _-]?(?:key|token)|pin|otp)\b|סיסמ[הא]|קוד אימות)\s*(?:is\s+|[=:]\s*|היא\s+|הוא\s+)[^\s,.;?!]+|\b(?:sk[-_]|gh[pousr]_|xox[baprs]-)[A-Za-z0-9_-]{8,}\b/iu;
+const pastedCredential = /(?:\b(?:password|passphrase|access token|api[ _-]?(?:key|token)|pin|otp)\b|סיסמ[הא]|קוד אימות)\s*(?:is\s+|[=:]\s*|היא\s+|הוא\s+)[^\s]+|\b(?:sk[-_]|gh[pousr]_|xox[baprs]-)[A-Za-z0-9_-]{8,}\b/giu;
 export function hyperBotSafeChatCredential(text: string) {
-  return pastedCredential.test(text) ? 'I entered a credential in chat. Please ask me for it using a secure vault card.' : text;
+  const clean = text.replace(pastedCredential, '[credential removed]');
+  if (clean === text) return text;
+  const hint = '\n\n(Please use a secure vault card if you need the removed credential.)';
+  if (clean.length + hint.length <= HYPER_BOT_PROMPT_LIMIT) return clean + hint;
+  return clean.length <= HYPER_BOT_PROMPT_LIMIT ? clean : text.replace(pastedCredential, '…');
 }
