@@ -159,7 +159,7 @@ it('settings edit instructions and model, and update approval switches when perm
   const form = HyperBotToolsForm({ settings: HYPER_BOTS_DEFAULT_SETTINGS, bot, onChange });
   const html = renderToStaticMarkup(form);
   expect(html).toContain('Supervised'); expect(html).toContain('Elevated'); expect(html).toContain('Full access');
-  expect(html).toContain('Turn on a switch to ask for approval');
+  expect(html).toContain('Enable switches control tool availability. Ask switches control approval.');
   const instructions = HyperBotInstructions({ bot: HYPER_BOTS_DEFAULT_SETTINGS.bots[1]!, onChange });
   all(instructions, element => element.props['aria-label'] === 'Instructions of @scribe')[0].props.onChange({ target: { value: 'Be brief.' } });
   expect(onChange.mock.calls[0][0]).toMatchObject({ id: 'scribe', instructions: 'Be brief.' });

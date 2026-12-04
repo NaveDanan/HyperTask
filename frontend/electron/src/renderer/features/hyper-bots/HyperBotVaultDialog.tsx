@@ -84,14 +84,16 @@ export function HyperBotVaultDialog({ onClose }: { onClose: () => void }) {
       </ul>}
       {rows && <h3 id="hb-vault-add" className="hb-vault-heading">Add a credential</h3>}
       {rows && <form className="hb-vault-form" onSubmit={add} autoComplete="off" aria-labelledby="hb-vault-add">
-        <label>Label<Input dir="auto" value={draft.label} maxLength={100} required onChange={event => setDraft({ ...draft, label: event.target.value })} /></label>
-        <label>Type<select className="hb-vault-select" value={draft.kind} onChange={event => setDraft({ ...draft, kind: event.target.value === 'token' ? 'token' : 'login', username: '' })}><option value="login">Login</option><option value="token">Token</option></select></label>
-        {draft.kind === 'login' && <label>Username<Input dir="auto" value={draft.username} maxLength={200} onChange={event => setDraft({ ...draft, username: event.target.value })} /></label>}
-        <label>{draft.kind === 'token' ? 'Token' : 'Password'}<Input type="password" autoComplete="off" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" value={draft.password} maxLength={4096} required onChange={event => setDraft({ ...draft, password: event.target.value })} /></label>
-        <label>Site origin<Input dir="ltr" value={draft.site} maxLength={512} onChange={event => setDraft({ ...draft, site: event.target.value })} /></label>
-        <label>Notes<Input dir="auto" value={draft.notes} maxLength={1000} onChange={event => setDraft({ ...draft, notes: event.target.value })} /></label>
-        <Button type="submit" size="sm" disabled={busy || !draft.label.trim() || !draft.password || rows.length >= 100}>Add credential</Button>
-        {rows.length >= 100 && <p className="panel-empty">The vault holds up to 100 entries.</p>}
+        <fieldset disabled={busy} className="contents">
+          <label>Label<Input dir="auto" value={draft.label} maxLength={100} required onChange={event => setDraft({ ...draft, label: event.target.value })} /></label>
+          <label>Type<select className="hb-vault-select" value={draft.kind} onChange={event => setDraft({ ...draft, kind: event.target.value === 'token' ? 'token' : 'login', username: '' })}><option value="login">Login</option><option value="token">Token</option></select></label>
+          {draft.kind === 'login' && <label>Username<Input dir="auto" value={draft.username} maxLength={200} onChange={event => setDraft({ ...draft, username: event.target.value })} /></label>}
+          <label>{draft.kind === 'token' ? 'Token' : 'Password'}<Input type="password" autoComplete="off" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" value={draft.password} maxLength={4096} required onChange={event => setDraft({ ...draft, password: event.target.value })} /></label>
+          <label>Site origin<Input dir="ltr" value={draft.site} maxLength={512} onChange={event => setDraft({ ...draft, site: event.target.value })} /></label>
+          <label>Notes<Input dir="auto" value={draft.notes} maxLength={1000} onChange={event => setDraft({ ...draft, notes: event.target.value })} /></label>
+          <Button type="submit" size="sm" disabled={!draft.label.trim() || !draft.password || rows.length >= 100}>Add credential</Button>
+          {rows.length >= 100 && <p className="panel-empty">The vault holds up to 100 entries.</p>}
+        </fieldset>
       </form>}
     </div>
   </HyperBotModal>;

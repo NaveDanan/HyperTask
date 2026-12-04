@@ -13,7 +13,7 @@ export function HyperBotToolsForm({ settings, bot, disabled, onChange }: { setti
   const toggle = (name: HyperBotsToolName, ask: boolean) => update({ ...bot, toolPolicies: { ...bot.toolPolicies, [name]: ask ? 'ask' : 'allow' } });
   return <div className="details__sections tools">
     <HyperBotPermissions disabled={disabled} selection={{ permissions: hyperBotsPermissions(settings, bot), onChange: level => update(hyperBotSetPermissionLevel(bot, level)) }} />
-    <p className="tools__intro">{bot.tools.length ? 'Turn on a switch to ask for approval before using that tool.' : 'Enable a connection in Bot settings to add tools.'}</p>
+    <p className="tools__intro">Enable switches control tool availability. Ask switches control approval.</p>
     {(Object.keys(HYPER_BOTS_TOOL_GROUPS) as HyperBotsToolGroup[]).map(group => {
       const names = HYPER_BOT_TOOL_ORDER.filter(name => HYPER_BOTS_TOOLS[name].group === group && (bot.tools.includes(name) || hyperBotIsFileTool(name)));
       if (!names.length) return null;

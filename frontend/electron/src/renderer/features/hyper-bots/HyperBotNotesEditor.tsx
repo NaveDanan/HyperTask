@@ -14,8 +14,8 @@ export function HyperBotNotesEditor({ botId }: { botId: string }) {
   const [stale, setStale] = useState(false);
   const [notice, setNotice] = useState('');
   const dirty = Boolean(draft && view && (draft.soul !== view.soul || draft.memory !== view.memory));
-  const latest = useRef({ dirty, busy });
-  latest.current = { dirty, busy };
+  const latest = useRef({ dirty, busy, revision: view?.revision });
+  latest.current = { dirty, busy, revision: view?.revision };
   const request = useRef(0);
   const api = typeof window === 'undefined' ? undefined : window.hypertask?.hyperBots;
   const accept = (value: HyperBotNotesView) => {
@@ -27,14 +27,14 @@ export function HyperBotNotesEditor({ botId }: { botId: string }) {
       const result = await api?.notes({ botId });
       if (id !== request.current) return;
       if (!result?.ok) { setError(result?.message ?? 'Memory & Soul is unavailable.'); return; }
-      if (!force && latest.current.dirty) setStale(true);
+      if (!force && latest.current.dirty) setStale(result.value.revision !== latest.current.revision);
       else accept(result.value);
     } catch { if (id === request.current) setError('Memory & Soul could not be loaded.'); }
   }, [api, botId]);
   useEffect(() => {
     void load();
     const off = api?.onEvent?.(event => {
-      if (event.type === 'memory' && event.botId === botId && !latest.current.busy) void load();
+      if ((event.type === 'memory' || event.type === 'personalization') && event.botId === botId && !latest.current.busy) void load();
     });
     return () => { request.current++; off?.(); };
   }, [api, botId, load]);
