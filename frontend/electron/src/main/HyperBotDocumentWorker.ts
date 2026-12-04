@@ -179,7 +179,13 @@ async function extractDocument(data: Buffer, type: HyperBotFileType, signal: Abo
   }
 }
 
+const parsers: Partial<Record<HyperBotFileType, () => Promise<unknown>>> = {
+  pdf: () => import('pdfjs-dist/legacy/build/pdf.mjs'), docx: () => import('mammoth'),
+  xlsx: () => import('exceljs'), pptx: () => import('jszip'),
+};
 const { data, type } = workerData as { data: Uint8Array; type: HyperBotFileType };
-void extractDocument(Buffer.from(data), type, new AbortController().signal).then(
-  result => parentPort!.postMessage(result), () => parentPort!.postMessage(null),
-);
+// Loading a parser inside Electron can take seconds, so the parent starts the parse deadline only after 'loaded'.
+void Promise.resolve(parsers[type]?.()).then(() => {
+  parentPort!.postMessage('loaded');
+  return extractDocument(Buffer.from(data), type, new AbortController().signal);
+}).then(result => parentPort!.postMessage(result), () => parentPort!.postMessage(null));

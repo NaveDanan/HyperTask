@@ -74,10 +74,15 @@ export async function hyperBotExtractDocument(data: Buffer, type: HyperBotFileTy
     try {
       return await new Promise<HyperBotExtracted>((resolve, reject) => {
         const abort = () => settle(() => reject(signal.reason));
-        const timer = setTimeout(() => settle(() => reject(new Error('Reading the document timed out.'))), 10_000);
+        const timedOut = () => settle(() => reject(new Error('Reading the document timed out.')));
+        let timer = setTimeout(timedOut, 30_000);
         const settle = (finish: () => void) => { clearTimeout(timer); signal.removeEventListener('abort', abort); finish(); };
         signal.addEventListener('abort', abort, { once: true });
-        worker.once('message', (result: HyperBotExtracted | null) => settle(() => result ? resolve(result) : reject(failed())));
+        worker.on('message', (result: HyperBotExtracted | 'loaded' | null) => {
+          // The parser module has loaded; parsing itself still gets 10 s.
+          if (result === 'loaded') { clearTimeout(timer); timer = setTimeout(timedOut, 10_000); return; }
+          settle(() => result ? resolve(result) : reject(failed()));
+        });
         worker.once('error', () => settle(() => reject(failed())));
         worker.once('exit', () => settle(() => reject(failed())));
       });
