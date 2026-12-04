@@ -1043,5 +1043,118 @@
   "favorite": {
     "noFavorite": "Tidak ada halaman favorit",
     "noFavoriteHintText": "Geser halaman ke kiri untuk menambahkannya ke favorit Anda"
+  },
+  "hyperDesktop": {
+    "developerSectionTitle": "Pengembang",
+    "developerMode": {
+      "title": "Mode pengembang",
+      "description": "Tampilkan detail pengembang, seperti alat inti Hyper-Bot di pengaturan Bot. Bot dapat menggunakan alat inti baik opsi ini aktif maupun tidak; opsi ini hanya menampilkan alat tersebut beserta pengaturan persetujuannya."
+    }
+  },
+  "hyperFolderBrowser": {
+    "sort": {
+      "name": "Nama",
+      "modified": "Tanggal diubah",
+      "type": "Jenis",
+      "size": "Ukuran"
+    },
+    "view": {
+      "grid": "Ikon besar",
+      "tiles": "Ubin",
+      "list": "Daftar",
+      "details": "Detail"
+    },
+    "viewToggle": "Tampilan {view}",
+    "viewMenu": "Tampilan: {view}",
+    "viewButton": "Tampilan",
+    "layout": "Tata letak",
+    "sortButton": "Urutkan",
+    "sortBy": "Urutkan menurut",
+    "sortMenu": "Urutkan menurut {key}, {direction}",
+    "ascending": "Naik",
+    "descending": "Turun",
+    "ascendingState": "naik",
+    "descendingState": "turun",
+    "items": {
+      "one": "{} item",
+      "other": "{} item"
+    },
+    "results": {
+      "one": "{} hasil",
+      "other": "{} hasil"
+    },
+    "folderAria": "Folder {name}, {items}",
+    "fileFolder": "Folder file",
+    "fileFolderItems": "Folder file · {items}",
+    "actions": "Tindakan",
+    "upOneLevel": "Naik satu tingkat",
+    "upOneLevelHint": "Naik satu tingkat (Backspace)",
+    "folderPath": "Jalur folder",
+    "openFolder": "Buka folder",
+    "openFolderNamed": "Buka folder {name}",
+    "open": "Buka",
+    "close": "Tutup",
+    "openFile": "Buka {name}",
+    "closePreviewOf": "Tutup pratinjau {name}",
+    "previewOf": "Pratinjau {name}",
+    "download": "Unduh",
+    "downloadFile": "Unduh {name}",
+    "deleteFile": "Hapus {name}",
+    "confirmDelete": "Konfirmasi hapus {name}",
+    "keep": "Pertahankan",
+    "delete": "Hapus",
+    "emptyFile": "(File kosong)",
+    "emptyTitle": "Folder ini kosong",
+    "emptyDescription": "File yang dibuat atau diunggah di sini akan muncul di folder ini.",
+    "loading": "Memuat file…",
+    "noMatch": "Tidak ada file yang cocok dengan “{query}”",
+    "clearFilter": "Hapus filter",
+    "filterFiles": "Filter file",
+    "search": "Cari di {folder}",
+    "upload": "Unggah",
+    "uploading": "Mengunggah…",
+    "refresh": "Segarkan",
+    "saved": "{name} disimpan.",
+    "viewModeGroup": "Mode tampilan folder",
+    "errors": {
+      "openFolder": "Folder tidak dapat dibuka.",
+      "refresh": "Folder tidak dapat disegarkan.",
+      "openFile": "Tidak dapat membuka {name}.",
+      "saveFile": "Tidak dapat menyimpan {name}.",
+      "deleteFile": "Tidak dapat menghapus {name}."
+    }
+  },
+  "hyperProjectFiles": {
+    "title": "File proyek",
+    "fileCount": {
+      "one": "{} file",
+      "other": "{} file"
+    },
+    "folderTitle": "File untuk {project}",
+    "folderPath": "{project} / File",
+    "folderPathFallback": "Proyek / File",
+    "openFolder": "Buka folder proyek",
+    "emptyTitle": "Tidak ada file proyek",
+    "emptyDescription": "File yang dibuat Hyper-Bot untuk proyek ini disimpan di sini.",
+    "loadFailed": "File proyek tidak dapat dimuat.",
+    "unavailable": "File proyek tidak tersedia."
+  },
+  "hyperBotTools": {
+    "coreTitle": "Alat inti",
+    "coreRegion": "Alat inti @{botId}",
+    "coreIntro": "Setiap bot memiliki alat inti untuk bekerja di aplikasi HyperTask. Pembacaan meminta persetujuan pada tingkat Supervised, penulisan meminta persetujuan kecuali bot memiliki akses Full, dan alat yang bersifat merusak meminta persetujuan setiap kali kecuali Anda menonaktifkan Ask untuk alat tersebut."
+  },
+  "hyperBotLiveExcel": {
+    "title": "Izinkan bot ini mengontrol buku kerja Excel yang terbuka",
+    "description": "Bot dapat mencantumkan, membaca, dan mengubah buku kerja yang terbuka di Microsoft Excel desktop pada Windows. Perubahan dan penyimpanan akan meminta persetujuan Anda terlebih dahulu serta menampilkan buku kerja, lembar, dan rentangnya, kecuali Anda menonaktifkan Ask untuk alat tersebut. Aktifkan ini hanya untuk bot yang Anda percayai untuk menangani file Anda yang terbuka.",
+    "unavailable": "Tidak tersedia di PC ini: {problem}",
+    "ready": "Microsoft Excel desktop tersedia.",
+    "group": "Buku kerja Excel yang terbuka",
+    "tools": {
+      "list": "Cantumkan buku kerja Excel yang terbuka",
+      "read": "Baca rentang di buku kerja Excel yang terbuka",
+      "write": "Ubah sel di buku kerja Excel yang terbuka",
+      "save": "Simpan buku kerja Excel yang terbuka"
+    }
   }
 }

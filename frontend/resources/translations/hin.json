@@ -735,5 +735,118 @@
       "nature": "प्रकृति",
       "frequentlyUsed": "अक्सर उपयोग किया जाता है"
     }
+  },
+  "hyperDesktop": {
+    "developerSectionTitle": "डेवलपर",
+    "developerMode": {
+      "title": "डेवलपर मोड",
+      "description": "डेवलपर विवरण दिखाएँ, जैसे बॉट सेटिंग्स में Hyper-Bot के मुख्य टूल। यह चालू हो या न हो, बॉट मुख्य टूल का उपयोग कर सकते हैं; यह केवल उन्हें और उनकी स्वीकृति सेटिंग्स को दिखाता है।"
+    }
+  },
+  "hyperFolderBrowser": {
+    "sort": {
+      "name": "नाम",
+      "modified": "संशोधन की तारीख",
+      "type": "प्रकार",
+      "size": "आकार"
+    },
+    "view": {
+      "grid": "बड़े आइकन",
+      "tiles": "टाइल्स",
+      "list": "सूची",
+      "details": "विवरण"
+    },
+    "viewToggle": "{view} दृश्य",
+    "viewMenu": "दृश्य: {view}",
+    "viewButton": "दृश्य",
+    "layout": "लेआउट",
+    "sortButton": "क्रमबद्ध करें",
+    "sortBy": "इसके अनुसार क्रमबद्ध करें",
+    "sortMenu": "{key} के अनुसार क्रमबद्ध, {direction}",
+    "ascending": "आरोही",
+    "descending": "अवरोही",
+    "ascendingState": "आरोही",
+    "descendingState": "अवरोही",
+    "items": {
+      "one": "{} आइटम",
+      "other": "{} आइटम"
+    },
+    "results": {
+      "one": "{} परिणाम",
+      "other": "{} परिणाम"
+    },
+    "folderAria": "फ़ोल्डर {name}, {items}",
+    "fileFolder": "फ़ाइल फ़ोल्डर",
+    "fileFolderItems": "फ़ाइल फ़ोल्डर · {items}",
+    "actions": "कार्रवाइयाँ",
+    "upOneLevel": "एक स्तर ऊपर",
+    "upOneLevelHint": "एक स्तर ऊपर (Backspace)",
+    "folderPath": "फ़ोल्डर पथ",
+    "openFolder": "फ़ोल्डर खोलें",
+    "openFolderNamed": "फ़ोल्डर {name} खोलें",
+    "open": "खोलें",
+    "close": "बंद करें",
+    "openFile": "{name} खोलें",
+    "closePreviewOf": "{name} का पूर्वावलोकन बंद करें",
+    "previewOf": "{name} का पूर्वावलोकन",
+    "download": "डाउनलोड करें",
+    "downloadFile": "{name} डाउनलोड करें",
+    "deleteFile": "{name} हटाएँ",
+    "confirmDelete": "{name} हटाने की पुष्टि करें",
+    "keep": "रखें",
+    "delete": "हटाएँ",
+    "emptyFile": "(खाली फ़ाइल)",
+    "emptyTitle": "यह फ़ोल्डर खाली है",
+    "emptyDescription": "यहाँ बनाई या अपलोड की गई फ़ाइलें इस फ़ोल्डर में दिखाई देंगी।",
+    "loading": "फ़ाइलें लोड हो रही हैं…",
+    "noMatch": "“{query}” से कोई फ़ाइल मेल नहीं खाती",
+    "clearFilter": "फ़िल्टर साफ़ करें",
+    "filterFiles": "फ़ाइलें फ़िल्टर करें",
+    "search": "{folder} में खोजें",
+    "upload": "अपलोड करें",
+    "uploading": "अपलोड हो रहा है…",
+    "refresh": "रीफ़्रेश करें",
+    "saved": "{name} सहेजी गई।",
+    "viewModeGroup": "फ़ोल्डर दृश्य मोड",
+    "errors": {
+      "openFolder": "फ़ोल्डर नहीं खोला जा सका।",
+      "refresh": "फ़ोल्डर रीफ़्रेश नहीं किया जा सका।",
+      "openFile": "{name} नहीं खोली जा सकी।",
+      "saveFile": "{name} सहेजी नहीं जा सकी।",
+      "deleteFile": "{name} हटाई नहीं जा सकी।"
+    }
+  },
+  "hyperProjectFiles": {
+    "title": "प्रोजेक्ट फ़ाइलें",
+    "fileCount": {
+      "one": "{} फ़ाइल",
+      "other": "{} फ़ाइलें"
+    },
+    "folderTitle": "{project} की फ़ाइलें",
+    "folderPath": "{project} / फ़ाइलें",
+    "folderPathFallback": "प्रोजेक्ट / फ़ाइलें",
+    "openFolder": "प्रोजेक्ट फ़ोल्डर खोलें",
+    "emptyTitle": "कोई प्रोजेक्ट फ़ाइल नहीं",
+    "emptyDescription": "Hyper-Bot इस प्रोजेक्ट के लिए जो फ़ाइलें बनाता है, वे यहाँ सहेजी जाती हैं।",
+    "loadFailed": "प्रोजेक्ट फ़ाइलें लोड नहीं की जा सकीं।",
+    "unavailable": "प्रोजेक्ट फ़ाइलें उपलब्ध नहीं हैं।"
+  },
+  "hyperBotTools": {
+    "coreTitle": "मुख्य टूल",
+    "coreRegion": "@{botId} के मुख्य टूल",
+    "coreIntro": "हर बॉट के पास HyperTask ऐप में काम करने के लिए मुख्य टूल होते हैं। पढ़ने के लिए Supervised स्तर पर पूछा जाता है, लिखने के लिए तब तक पूछा जाता है जब तक बॉट के पास Full पहुँच न हो, और विनाशकारी टूल हर बार पूछते हैं जब तक कि आप उस टूल के लिए Ask बंद न कर दें।"
+  },
+  "hyperBotLiveExcel": {
+    "title": "इस बॉट को खुली Excel वर्कबुक नियंत्रित करने दें",
+    "description": "बॉट Windows पर डेस्कटॉप Microsoft Excel में खुली वर्कबुक की सूची बना सकता है, उन्हें पढ़ सकता है और बदल सकता है। बदलाव और सहेजने से पहले आपकी मंज़ूरी माँगी जाती है और वर्कबुक, शीट और रेंज दिखाई जाती है, जब तक कि आप उस टूल के लिए Ask बंद न कर दें। इसे केवल उन बॉट के लिए चालू करें जिन पर आप अपनी खुली फ़ाइलों के लिए भरोसा करते हैं।",
+    "unavailable": "इस पीसी पर उपलब्ध नहीं: {problem}",
+    "ready": "डेस्कटॉप Microsoft Excel उपलब्ध है।",
+    "group": "खुली Excel वर्कबुक",
+    "tools": {
+      "list": "खुली Excel वर्कबुक की सूची बनाएँ",
+      "read": "खुली Excel वर्कबुक में रेंज पढ़ें",
+      "write": "खुली Excel वर्कबुक में सेल बदलें",
+      "save": "खुली Excel वर्कबुक सहेजें"
+    }
   }
 }

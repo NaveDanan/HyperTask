@@ -1,0 +1,22 @@
+{
+  "author": {
+    "name": "Artifact Runtime Contributors"
+  },
+  "description": "Build, inspect, and check PDF files.",
+  "homepage": "https://github.com/OWNER/artifact-runtime",
+  "interface": {
+    "default_prompt": "Build a two-page PDF from this outline.",
+    "display_name": "PDF",
+    "short_description": "Build, inspect, and check PDF files."
+  },
+  "keywords": [
+    "artifact-runtime",
+    "pdf",
+    "rendering"
+  ],
+  "license": "MIT",
+  "name": "pdf",
+  "repository": "https://github.com/OWNER/artifact-runtime",
+  "skills": "./skills/",
+  "version": "0.1.0"
+}

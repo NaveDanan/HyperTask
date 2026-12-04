@@ -1,0 +1,22 @@
+{
+  "author": {
+    "name": "Artifact Runtime Contributors"
+  },
+  "description": "Create, edit, and verify Word documents.",
+  "homepage": "https://github.com/OWNER/artifact-runtime",
+  "interface": {
+    "default_prompt": "Turn these notes into a Word report.",
+    "display_name": "Documents",
+    "short_description": "Create, edit, and verify Word documents."
+  },
+  "keywords": [
+    "artifact-runtime",
+    "docx",
+    "word"
+  ],
+  "license": "MIT",
+  "name": "documents",
+  "repository": "https://github.com/OWNER/artifact-runtime",
+  "skills": "./skills/",
+  "version": "0.1.0"
+}

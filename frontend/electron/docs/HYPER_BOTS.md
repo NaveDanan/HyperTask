@@ -276,7 +276,7 @@ Every workspace initializes a **General** document containing **Hyper-Kanban** a
 | Tool | Access | Behavior |
 | --- | --- | --- |
 | `hypertask_list_projects` | Read | Dedicated top-level projects, with Kanban, Gantt and native Calendar IDs and workspace paths. Excludes General and its aggregate widgets. |
-| `hypertask_create_project_view` | Write | Creates a missing `board`, `gantt` or `calendar` inside a listed project. Reuses an existing view of that kind. Gantt uses Grid with `hyper_layout: 'gantt'`. |
+| `hypertask_create_project_view` | Write | Creates a missing `board`, `gantt`, `calendar` or `grid` (table) inside a listed project. Reuses an existing view of that kind. Gantt uses Grid with `hyper_layout: 'gantt'`; a table is a plain Grid. |
 | `hypertask_move_task` | Write | Copies title, description, status, verified assignees and dates into a project task view, then removes the source after saving. Custom source properties are retained in the description. The task stays visible in General as a project item. |
 | `hypertask_list_calendars` | Read | Native calendars and project paths, explicitly identifying General Hyper-Event. |
 | `hypertask_search_events` | Read | Native calendar rows, descriptions, start/end timestamps and all-day state; supports title, row ID, time range and pagination. General searches include every accessible project calendar and General’s own rows, deduplicating linked views. |

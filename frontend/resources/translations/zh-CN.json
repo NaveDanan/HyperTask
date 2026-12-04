@@ -2091,5 +2091,118 @@
     "ago": "前",
     "yesterday": "昨天",
     "today": "今天"
+  },
+  "hyperDesktop": {
+    "developerSectionTitle": "开发者",
+    "developerMode": {
+      "title": "开发者模式",
+      "description": "显示开发者详细信息，例如机器人设置中的 Hyper-Bot 核心工具。无论此选项是否开启，机器人都可以使用核心工具；此选项仅用于显示这些工具及其审批设置。"
+    }
+  },
+  "hyperFolderBrowser": {
+    "sort": {
+      "name": "名称",
+      "modified": "修改日期",
+      "type": "类型",
+      "size": "大小"
+    },
+    "view": {
+      "grid": "大图标",
+      "tiles": "平铺",
+      "list": "列表",
+      "details": "详细信息"
+    },
+    "viewToggle": "{view}视图",
+    "viewMenu": "视图：{view}",
+    "viewButton": "视图",
+    "layout": "布局",
+    "sortButton": "排序",
+    "sortBy": "排序依据",
+    "sortMenu": "按{key}排序，{direction}",
+    "ascending": "升序",
+    "descending": "降序",
+    "ascendingState": "升序",
+    "descendingState": "降序",
+    "items": {
+      "one": "{} 个项目",
+      "other": "{} 个项目"
+    },
+    "results": {
+      "one": "{} 个结果",
+      "other": "{} 个结果"
+    },
+    "folderAria": "文件夹 {name}，{items}",
+    "fileFolder": "文件夹",
+    "fileFolderItems": "文件夹 · {items}",
+    "actions": "操作",
+    "upOneLevel": "向上一级",
+    "upOneLevelHint": "向上一级 (Backspace)",
+    "folderPath": "文件夹路径",
+    "openFolder": "打开文件夹",
+    "openFolderNamed": "打开文件夹 {name}",
+    "open": "打开",
+    "close": "关闭",
+    "openFile": "打开 {name}",
+    "closePreviewOf": "关闭 {name} 的预览",
+    "previewOf": "{name} 的预览",
+    "download": "下载",
+    "downloadFile": "下载 {name}",
+    "deleteFile": "删除 {name}",
+    "confirmDelete": "确认删除 {name}",
+    "keep": "保留",
+    "delete": "删除",
+    "emptyFile": "(空文件)",
+    "emptyTitle": "此文件夹为空",
+    "emptyDescription": "在此处创建或上传的文件将显示在此文件夹中。",
+    "loading": "正在加载文件…",
+    "noMatch": "没有与“{query}”匹配的文件",
+    "clearFilter": "清除筛选",
+    "filterFiles": "筛选文件",
+    "search": "搜索 {folder}",
+    "upload": "上传",
+    "uploading": "正在上传…",
+    "refresh": "刷新",
+    "saved": "已保存 {name}。",
+    "viewModeGroup": "文件夹视图模式",
+    "errors": {
+      "openFolder": "无法打开该文件夹。",
+      "refresh": "无法刷新该文件夹。",
+      "openFile": "无法打开 {name}。",
+      "saveFile": "无法保存 {name}。",
+      "deleteFile": "无法删除 {name}。"
+    }
+  },
+  "hyperProjectFiles": {
+    "title": "项目文件",
+    "fileCount": {
+      "one": "{} 个文件",
+      "other": "{} 个文件"
+    },
+    "folderTitle": "{project} 的文件",
+    "folderPath": "{project} / 文件",
+    "folderPathFallback": "项目 / 文件",
+    "openFolder": "打开项目文件夹",
+    "emptyTitle": "没有项目文件",
+    "emptyDescription": "Hyper-Bot 为此项目创建的文件会保存在这里。",
+    "loadFailed": "无法加载项目文件。",
+    "unavailable": "项目文件不可用。"
+  },
+  "hyperBotTools": {
+    "coreTitle": "核心工具",
+    "coreRegion": "@{botId} 的核心工具",
+    "coreIntro": "每个机器人都有用于在 HyperTask 应用中工作的核心工具。读取在 Supervised 级别会询问，写入会询问（除非机器人具有 Full 权限），破坏性工具每次都会询问，除非你为该工具关闭 Ask。"
+  },
+  "hyperBotLiveExcel": {
+    "title": "允许此机器人控制已打开的 Excel 工作簿",
+    "description": "机器人可以列出、读取和更改在 Windows 版桌面 Microsoft Excel 中打开的工作簿。除非你为该工具关闭 Ask，否则每次更改和保存都会先征求你的批准，并显示工作簿、工作表和区域。请仅对你信任、可以处理你已打开文件的机器人开启此功能。",
+    "unavailable": "在此电脑上不可用：{problem}",
+    "ready": "桌面版 Microsoft Excel 可用。",
+    "group": "已打开的 Excel 工作簿",
+    "tools": {
+      "list": "列出已打开的 Excel 工作簿",
+      "read": "读取已打开的 Excel 工作簿中的区域",
+      "write": "更改已打开的 Excel 工作簿中的单元格",
+      "save": "保存已打开的 Excel 工作簿"
+    }
   }
 }

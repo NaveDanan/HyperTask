@@ -3427,5 +3427,118 @@
     "tryAgain": "حاول ثانية",
     "rewrite": "إعادة كتابة",
     "insertBelow": "أدخل أدناه"
+  },
+  "hyperDesktop": {
+    "developerSectionTitle": "المطوّر",
+    "developerMode": {
+      "title": "وضع المطوّر",
+      "description": "عرض تفاصيل المطوّر، مثل الأدوات الأساسية لـ Hyper-Bot في إعدادات البوت. يمكن للبوتات استخدام الأدوات الأساسية سواء كان هذا الخيار مفعّلًا أم لا؛ فهو يعرضها فقط مع إعدادات الموافقة الخاصة بها."
+    }
+  },
+  "hyperFolderBrowser": {
+    "sort": {
+      "name": "الاسم",
+      "modified": "تاريخ التعديل",
+      "type": "النوع",
+      "size": "الحجم"
+    },
+    "view": {
+      "grid": "أيقونات كبيرة",
+      "tiles": "تجانب",
+      "list": "قائمة",
+      "details": "تفاصيل"
+    },
+    "viewToggle": "عرض {view}",
+    "viewMenu": "العرض: {view}",
+    "viewButton": "عرض",
+    "layout": "التخطيط",
+    "sortButton": "فرز",
+    "sortBy": "فرز حسب",
+    "sortMenu": "فرز حسب {key}، {direction}",
+    "ascending": "تصاعدي",
+    "descending": "تنازلي",
+    "ascendingState": "تصاعديًا",
+    "descendingState": "تنازليًا",
+    "items": {
+      "one": "{} عنصر",
+      "other": "عدد العناصر: {}"
+    },
+    "results": {
+      "one": "{} نتيجة",
+      "other": "عدد النتائج: {}"
+    },
+    "folderAria": "المجلد {name}، {items}",
+    "fileFolder": "مجلد ملفات",
+    "fileFolderItems": "مجلد ملفات · {items}",
+    "actions": "إجراءات",
+    "upOneLevel": "مستوى واحد لأعلى",
+    "upOneLevelHint": "مستوى واحد لأعلى (Backspace)",
+    "folderPath": "مسار المجلد",
+    "openFolder": "فتح المجلد",
+    "openFolderNamed": "فتح المجلد {name}",
+    "open": "فتح",
+    "close": "إغلاق",
+    "openFile": "فتح {name}",
+    "closePreviewOf": "إغلاق معاينة {name}",
+    "previewOf": "معاينة {name}",
+    "download": "تنزيل",
+    "downloadFile": "تنزيل {name}",
+    "deleteFile": "حذف {name}",
+    "confirmDelete": "تأكيد حذف {name}",
+    "keep": "الإبقاء",
+    "delete": "حذف",
+    "emptyFile": "(ملف فارغ)",
+    "emptyTitle": "هذا المجلد فارغ",
+    "emptyDescription": "ستظهر في هذا المجلد الملفات التي يتم إنشاؤها أو رفعها هنا.",
+    "loading": "جارٍ تحميل الملفات…",
+    "noMatch": "لا توجد ملفات تطابق «{query}»",
+    "clearFilter": "مسح عامل التصفية",
+    "filterFiles": "تصفية الملفات",
+    "search": "البحث في {folder}",
+    "upload": "رفع",
+    "uploading": "جارٍ الرفع…",
+    "refresh": "تحديث",
+    "saved": "تم حفظ {name}.",
+    "viewModeGroup": "وضع عرض المجلد",
+    "errors": {
+      "openFolder": "تعذّر فتح المجلد.",
+      "refresh": "تعذّر تحديث المجلد.",
+      "openFile": "تعذّر فتح {name}.",
+      "saveFile": "تعذّر حفظ {name}.",
+      "deleteFile": "تعذّر حذف {name}."
+    }
+  },
+  "hyperProjectFiles": {
+    "title": "ملفات المشروع",
+    "fileCount": {
+      "one": "{} ملف",
+      "other": "عدد الملفات: {}"
+    },
+    "folderTitle": "ملفات {project}",
+    "folderPath": "{project} / الملفات",
+    "folderPathFallback": "المشروع / الملفات",
+    "openFolder": "فتح مجلد المشروع",
+    "emptyTitle": "لا توجد ملفات للمشروع",
+    "emptyDescription": "تُحفظ هنا الملفات التي ينشئها Hyper-Bot لهذا المشروع.",
+    "loadFailed": "تعذّر تحميل ملفات المشروع.",
+    "unavailable": "ملفات المشروع غير متاحة."
+  },
+  "hyperBotTools": {
+    "coreTitle": "الأدوات الأساسية",
+    "coreRegion": "الأدوات الأساسية لـ @{botId}",
+    "coreIntro": "لكل بوت أدوات أساسية للعمل في تطبيق HyperTask. تطلب عمليات القراءة الموافقة في مستوى Supervised، وتطلبها عمليات الكتابة ما لم يكن للبوت وصول Full، وتطلبها الأدوات المدمّرة في كل مرة ما لم توقف Ask لتلك الأداة."
+  },
+  "hyperBotLiveExcel": {
+    "title": "السماح لهذا البوت بالتحكم في مصنفات Excel المفتوحة",
+    "description": "يمكن للبوت سرد المصنفات المفتوحة في تطبيق Microsoft Excel لسطح المكتب على Windows وقراءتها وتغييرها. يُطلب منك الموافقة أولًا قبل التغييرات وعمليات الحفظ، مع عرض المصنف والورقة والنطاق، ما لم توقف Ask لتلك الأداة. لا تفعّل هذا الخيار إلا للبوتات التي تثق بها في التعامل مع ملفاتك المفتوحة.",
+    "unavailable": "غير متاح على هذا الكمبيوتر: {problem}",
+    "ready": "تطبيق Microsoft Excel لسطح المكتب متاح.",
+    "group": "مصنفات Excel المفتوحة",
+    "tools": {
+      "list": "سرد مصنفات Excel المفتوحة",
+      "read": "قراءة النطاقات في مصنفات Excel المفتوحة",
+      "write": "تغيير الخلايا في مصنفات Excel المفتوحة",
+      "save": "حفظ مصنفات Excel المفتوحة"
+    }
   }
 }

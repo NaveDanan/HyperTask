@@ -703,5 +703,118 @@
       "nature": "طبیعت",
       "frequentlyUsed": "استفاده‌شده"
     }
+  },
+  "hyperDesktop": {
+    "developerSectionTitle": "توسعه‌دهنده",
+    "developerMode": {
+      "title": "حالت توسعه‌دهنده",
+      "description": "جزئیات توسعه‌دهنده، مانند ابزارهای اصلی Hyper-Bot در تنظیمات بات، نمایش داده شود. بات‌ها چه این گزینه روشن باشد چه نباشد می‌توانند از ابزارهای اصلی استفاده کنند؛ این گزینه فقط آن‌ها و تنظیمات تأییدشان را نمایش می‌دهد."
+    }
+  },
+  "hyperFolderBrowser": {
+    "sort": {
+      "name": "نام",
+      "modified": "تاریخ تغییر",
+      "type": "نوع",
+      "size": "اندازه"
+    },
+    "view": {
+      "grid": "نمادهای بزرگ",
+      "tiles": "کاشی‌ها",
+      "list": "فهرست",
+      "details": "جزئیات"
+    },
+    "viewToggle": "نمای {view}",
+    "viewMenu": "نما: {view}",
+    "viewButton": "نما",
+    "layout": "طرح‌بندی",
+    "sortButton": "مرتب کردن",
+    "sortBy": "مرتب‌سازی بر اساس",
+    "sortMenu": "مرتب‌سازی بر اساس {key}، {direction}",
+    "ascending": "صعودی",
+    "descending": "نزولی",
+    "ascendingState": "صعودی",
+    "descendingState": "نزولی",
+    "items": {
+      "one": "{} مورد",
+      "other": "{} مورد"
+    },
+    "results": {
+      "one": "{} نتیجه",
+      "other": "{} نتیجه"
+    },
+    "folderAria": "پوشه {name}، {items}",
+    "fileFolder": "پوشه فایل",
+    "fileFolderItems": "پوشه فایل · {items}",
+    "actions": "اقدامات",
+    "upOneLevel": "یک سطح بالاتر",
+    "upOneLevelHint": "یک سطح بالاتر (Backspace)",
+    "folderPath": "مسیر پوشه",
+    "openFolder": "باز کردن پوشه",
+    "openFolderNamed": "باز کردن پوشه {name}",
+    "open": "باز کردن",
+    "close": "بستن",
+    "openFile": "باز کردن {name}",
+    "closePreviewOf": "بستن پیش‌نمایش {name}",
+    "previewOf": "پیش‌نمایش {name}",
+    "download": "دانلود",
+    "downloadFile": "دانلود {name}",
+    "deleteFile": "حذف {name}",
+    "confirmDelete": "تأیید حذف {name}",
+    "keep": "نگه داشتن",
+    "delete": "حذف",
+    "emptyFile": "(فایل خالی)",
+    "emptyTitle": "این پوشه خالی است",
+    "emptyDescription": "فایل‌هایی که اینجا ایجاد یا بارگذاری شوند در این پوشه نمایش داده می‌شوند.",
+    "loading": "در حال بارگیری فایل‌ها…",
+    "noMatch": "هیچ فایلی با «{query}» مطابقت ندارد",
+    "clearFilter": "پاک کردن فیلتر",
+    "filterFiles": "فیلتر کردن فایل‌ها",
+    "search": "جستجو در {folder}",
+    "upload": "بارگذاری",
+    "uploading": "در حال بارگذاری…",
+    "refresh": "تازه‌سازی",
+    "saved": "{name} ذخیره شد.",
+    "viewModeGroup": "حالت نمایش پوشه",
+    "errors": {
+      "openFolder": "پوشه باز نشد.",
+      "refresh": "پوشه تازه‌سازی نشد.",
+      "openFile": "{name} باز نشد.",
+      "saveFile": "{name} ذخیره نشد.",
+      "deleteFile": "{name} حذف نشد."
+    }
+  },
+  "hyperProjectFiles": {
+    "title": "فایل‌های پروژه",
+    "fileCount": {
+      "one": "{} فایل",
+      "other": "{} فایل"
+    },
+    "folderTitle": "فایل‌های {project}",
+    "folderPath": "{project} / فایل‌ها",
+    "folderPathFallback": "پروژه / فایل‌ها",
+    "openFolder": "باز کردن پوشه پروژه",
+    "emptyTitle": "فایل پروژه‌ای وجود ندارد",
+    "emptyDescription": "فایل‌هایی که Hyper-Bot برای این پروژه ایجاد می‌کند اینجا ذخیره می‌شوند.",
+    "loadFailed": "فایل‌های پروژه بارگیری نشدند.",
+    "unavailable": "فایل‌های پروژه در دسترس نیستند."
+  },
+  "hyperBotTools": {
+    "coreTitle": "ابزارهای اصلی",
+    "coreRegion": "ابزارهای اصلی @{botId}",
+    "coreIntro": "هر بات ابزارهای اصلی برای کار در برنامه HyperTask دارد. خواندن‌ها در سطح Supervised تأیید می‌خواهند، نوشتن‌ها تأیید می‌خواهند مگر اینکه بات دسترسی Full داشته باشد، و ابزارهای مخرب هر بار تأیید می‌خواهند مگر اینکه Ask را برای آن ابزار خاموش کنید."
+  },
+  "hyperBotLiveExcel": {
+    "title": "اجازه دهید این بات کتاب‌های کار باز Excel را کنترل کند",
+    "description": "بات می‌تواند کتاب‌های کاری را که در نسخه دسکتاپ Microsoft Excel در Windows باز هستند فهرست کند، بخواند و تغییر دهد. پیش از تغییرات و ذخیره‌ها ابتدا تأیید شما خواسته می‌شود و کتاب کار، برگه و محدوده نمایش داده می‌شود، مگر اینکه Ask را برای آن ابزار خاموش کنید. این گزینه را فقط برای بات‌هایی روشن کنید که فایل‌های بازتان را به آن‌ها می‌سپارید.",
+    "unavailable": "در این رایانه در دسترس نیست: {problem}",
+    "ready": "نسخه دسکتاپ Microsoft Excel در دسترس است.",
+    "group": "کتاب‌های کار باز Excel",
+    "tools": {
+      "list": "فهرست کتاب‌های کار باز Excel",
+      "read": "خواندن محدوده‌ها در کتاب‌های کار باز Excel",
+      "write": "تغییر سلول‌ها در کتاب‌های کار باز Excel",
+      "save": "ذخیره کتاب‌های کار باز Excel"
+    }
   }
 }

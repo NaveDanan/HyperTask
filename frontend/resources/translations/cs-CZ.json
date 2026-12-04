@@ -1503,5 +1503,118 @@
     "language": "Jazyk",
     "font": "Písmo",
     "actions": "Příkazy"
+  },
+  "hyperDesktop": {
+    "developerSectionTitle": "Vývojář",
+    "developerMode": {
+      "title": "Vývojářský režim",
+      "description": "Zobrazí podrobnosti pro vývojáře, například základní nástroje Hyper-Bot v nastavení bota. Boti mohou základní nástroje používat bez ohledu na to, zda je tato volba zapnutá; pouze je zobrazí spolu s jejich nastavením schvalování."
+    }
+  },
+  "hyperFolderBrowser": {
+    "sort": {
+      "name": "Název",
+      "modified": "Datum změny",
+      "type": "Typ",
+      "size": "Velikost"
+    },
+    "view": {
+      "grid": "Velké ikony",
+      "tiles": "Dlaždice",
+      "list": "Seznam",
+      "details": "Podrobnosti"
+    },
+    "viewToggle": "Zobrazení {view}",
+    "viewMenu": "Zobrazení: {view}",
+    "viewButton": "Zobrazení",
+    "layout": "Rozložení",
+    "sortButton": "Seřadit",
+    "sortBy": "Seřadit podle",
+    "sortMenu": "Seřadit podle {key}, {direction}",
+    "ascending": "Vzestupně",
+    "descending": "Sestupně",
+    "ascendingState": "vzestupně",
+    "descendingState": "sestupně",
+    "items": {
+      "one": "{} položka",
+      "other": "Položky: {}"
+    },
+    "results": {
+      "one": "{} výsledek",
+      "other": "Výsledky: {}"
+    },
+    "folderAria": "Složka {name}, {items}",
+    "fileFolder": "Složka souborů",
+    "fileFolderItems": "Složka souborů · {items}",
+    "actions": "Akce",
+    "upOneLevel": "O úroveň výš",
+    "upOneLevelHint": "O úroveň výš (Backspace)",
+    "folderPath": "Cesta ke složce",
+    "openFolder": "Otevřít složku",
+    "openFolderNamed": "Otevřít složku {name}",
+    "open": "Otevřít",
+    "close": "Zavřít",
+    "openFile": "Otevřít {name}",
+    "closePreviewOf": "Zavřít náhled {name}",
+    "previewOf": "Náhled {name}",
+    "download": "Stáhnout",
+    "downloadFile": "Stáhnout {name}",
+    "deleteFile": "Smazat {name}",
+    "confirmDelete": "Potvrdit smazání {name}",
+    "keep": "Ponechat",
+    "delete": "Smazat",
+    "emptyFile": "(Prázdný soubor)",
+    "emptyTitle": "Tato složka je prázdná",
+    "emptyDescription": "Soubory vytvořené nebo nahrané sem se zobrazí v této složce.",
+    "loading": "Načítání souborů…",
+    "noMatch": "Výrazu „{query}“ neodpovídají žádné soubory",
+    "clearFilter": "Zrušit filtr",
+    "filterFiles": "Filtrovat soubory",
+    "search": "Hledat v {folder}",
+    "upload": "Nahrát",
+    "uploading": "Nahrávání…",
+    "refresh": "Obnovit",
+    "saved": "Soubor {name} byl uložen.",
+    "viewModeGroup": "Režim zobrazení složky",
+    "errors": {
+      "openFolder": "Složku se nepodařilo otevřít.",
+      "refresh": "Složku se nepodařilo obnovit.",
+      "openFile": "Soubor {name} se nepodařilo otevřít.",
+      "saveFile": "Soubor {name} se nepodařilo uložit.",
+      "deleteFile": "Soubor {name} se nepodařilo smazat."
+    }
+  },
+  "hyperProjectFiles": {
+    "title": "Soubory projektu",
+    "fileCount": {
+      "one": "{} soubor",
+      "other": "Soubory: {}"
+    },
+    "folderTitle": "Soubory pro {project}",
+    "folderPath": "{project} / Soubory",
+    "folderPathFallback": "Projekt / Soubory",
+    "openFolder": "Otevřít složku projektu",
+    "emptyTitle": "Žádné soubory projektu",
+    "emptyDescription": "Soubory, které Hyper-Bot vytvoří pro tento projekt, se ukládají sem.",
+    "loadFailed": "Soubory projektu se nepodařilo načíst.",
+    "unavailable": "Soubory projektu nejsou k dispozici."
+  },
+  "hyperBotTools": {
+    "coreTitle": "Základní nástroje",
+    "coreRegion": "Základní nástroje bota @{botId}",
+    "coreIntro": "Každý bot má základní nástroje pro práci v aplikaci HyperTask. Čtení vyžaduje schválení na úrovni Supervised, zápisy vyžadují schválení, pokud bot nemá přístup Full, a destruktivní nástroje se ptají pokaždé, pokud pro daný nástroj nevypnete Ask."
+  },
+  "hyperBotLiveExcel": {
+    "title": "Povolit tomuto botovi ovládat otevřené sešity Excelu",
+    "description": "Bot může vypisovat, číst a měnit sešity otevřené v desktopové aplikaci Microsoft Excel ve Windows. Před změnami a uložením se vás nejprve zeptá na schválení a zobrazí sešit, list a oblast, pokud pro daný nástroj nevypnete Ask. Zapněte to jen u botů, kterým svěřujete své otevřené soubory.",
+    "unavailable": "Na tomto počítači není k dispozici: {problem}",
+    "ready": "Desktopová aplikace Microsoft Excel je k dispozici.",
+    "group": "Otevřené sešity Excelu",
+    "tools": {
+      "list": "Vypsat otevřené sešity Excelu",
+      "read": "Číst oblasti v otevřených sešitech Excelu",
+      "write": "Měnit buňky v otevřených sešitech Excelu",
+      "save": "Ukládat otevřené sešity Excelu"
+    }
   }
 }

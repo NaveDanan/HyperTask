@@ -7,7 +7,8 @@ import type {
   HyperBotsAccess, HyperBotsApproval, HyperBotsApprovalStatus, HyperBotsCardRow, HyperBotsDelivery, HyperBotsMessage, HyperBotsRunStatus, HyperBotsRunSummary, HyperBotsSettings,
 } from '@shared/HyperBots';
 import { hyperBotsMailDelivery } from '@shared/HyperBots';
-import { HyperBotA2uiInteractionSchema, HyperBotA2uiMessages } from '@shared/HyperBotA2ui';
+import { HyperBotLegacyA2uiInteractionSchema, HyperBotLegacyA2uiPayloadSchema, HyperBotOpenUiInteractionSchema, HyperBotOpenUiSourceSchema } from '@shared/HyperOpenUiSpec';
+import { HYPER_BOT_LEGACY_INTERACTIVE_TEXT, hyperBotLegacyA2uiText } from './HyperBotLegacyA2ui';
 import { HYPER_DISTRIBUTE_FROM_GENERAL, HYPER_DISTRIBUTE_FROM_GENERAL_V1, HYPER_NEW_SHARED_PROJECT, HYPER_BOT_ASSET_LIMIT, HyperBotAsset, HyperBotAssetKind } from '@shared/HyperBotSkills';
 import { HyperBotPersonalizationState, HyperBotPersonalizationTarget } from '@shared/HyperBotPersonalization';
 import { HyperBotArtifact, HyperBotAttachment } from '@shared/HyperBotFiles';
@@ -63,8 +64,10 @@ const MessageRow = z.object({
   text: z.string(), model: z.string().nullable(), runId: z.string().nullable(), hop: Count, createdAt: Iso, seq: Count,
   plan: z.array(PlanEntry).nullable().default(null),
   turnDecision: TurnDecision.optional(),
-  a2ui: HyperBotA2uiMessages.optional().catch(undefined),
-  interaction: HyperBotA2uiInteractionSchema.optional().catch(undefined),
+  openui: HyperBotOpenUiSourceSchema.optional().catch(undefined),
+  interaction: z.union([HyperBotOpenUiInteractionSchema, HyperBotLegacyA2uiInteractionSchema]).optional().catch(undefined),
+  // A2UI-era reply content: no longer rendered, but kept so rewriting the file does not lose it.
+  a2ui: HyperBotLegacyA2uiPayloadSchema.optional().catch(undefined),
   attachments: z.array(HyperBotAttachment).max(128).optional().catch(undefined),
   artifacts: z.array(HyperBotArtifact).max(12).optional().catch(undefined),
   secretRequest: HyperBotSecretRequest.optional().catch(undefined),
@@ -97,13 +100,14 @@ const Shape = z.object({
   assets: z.array(HyperBotAsset).default([]),
   hyperDistributionSkillVersion: z.union([z.literal(1), z.literal(2)]).optional(),
   hyperNewSharedProjectSkillVersion: z.literal(1).optional(),
+  hyperArtifactSkillsVersion: z.union([z.literal(1), z.literal(2)]).optional(),
   projectDeliveries: z.record(z.string(), z.enum(['started', 'done'])).default({}),
   personalization: z.record(z.string(), z.unknown()).default({}).catch({}),
   memoryActivity: z.array(HyperBotMemoryActivity).max(320).default([]).catch([]),
   botInstances: z.record(z.string(), z.uuid()).optional(),
 });
 
-type Stored = HyperBotsMessage & { uploadKey?: string; seq: number; plan: HyperBotsPlanEntry[] | null; turnDecision?: TurnDecision };
+type Stored = HyperBotsMessage & { uploadKey?: string; seq: number; plan: HyperBotsPlanEntry[] | null; turnDecision?: TurnDecision; a2ui?: unknown[] };
 type Tomb = z.infer<typeof Tombstone>;
 type State = {
   version: 1; seq: number; messages: Stored[]; runs: HyperBotsRun[]; approvals: HyperBotsApprovalRecord[];
@@ -113,13 +117,15 @@ type State = {
   botInstances: Record<string, string>;
   hyperDistributionSkillVersion?: 1 | 2;
   hyperNewSharedProjectSkillVersion?: 1;
+  /** 2: the skills added after the first release (see seedHyperArtifactSkills) were seeded too. */
+  hyperArtifactSkillsVersion?: 1 | 2;
   projectDeliveries: Record<string, HyperBotsProjectDeliveryState>;
 };
 const empty = (): State => ({ version: 1, seq: 0, messages: [], runs: [], approvals: [], tombstones: {}, settings: null, assets: [], personalization: {}, memoryActivity: [], projectDeliveries: {}, botInstances: {} });
 const now = () => new Date().toISOString();
 const copy = <T>(value: T): T => structuredClone(value);
 const finished = (s: HyperBotsRunStatus) => s === 'done' || s === 'failed';
-const strip = ({ seq: _seq, plan: _plan, turnDecision: _decision, uploadKey: _uploadKey, ...m }: Stored): HyperBotsMessage => copy(m);
+const strip = ({ seq: _seq, plan: _plan, turnDecision: _decision, uploadKey: _uploadKey, a2ui: _a2ui, ...m }: Stored): HyperBotsMessage => copy(m);
 const hash = (text: string) => createHash('sha256').update(text, 'utf8').digest('base64url').slice(0, 22); // 132 bits: plenty to tell two texts apart
 const key = (roomId: string, clientMessageId: string) => `${roomId}/${clientMessageId}`;
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
@@ -178,6 +184,11 @@ export function hyperBotsParseState(value: unknown): { state: State; repaired: b
     approvals.push(a);
   }
   const messages = shape.data.messages as Stored[];
+  // A2UI-era replies whose content lived only in their A2UI messages read as their literal texts.
+  for (const m of messages) {
+    if (!m.a2ui || m.author.kind !== 'bot' || (m.text.trim() && m.text !== HYPER_BOT_LEGACY_INTERACTIVE_TEXT)) continue;
+    m.text = hyperBotLegacyA2uiText(m.a2ui) || m.text;
+  }
   const tombstones = shape.data.tombstones as Record<string, Tomb>;
   // Older files have no tombstones: owner messages still on file get theirs now.
   for (const m of messages) {
@@ -197,7 +208,7 @@ export function hyperBotsParseState(value: unknown): { state: State; repaired: b
     for (const message of messages) for (const entry of message.plan ?? []) entry.botInstance = instanceFor(botInstances, entry.botId);
     repaired = true;
   }
-  return { state: { version: 1, seq: shape.data.seq, messages, runs, approvals, tombstones, settings, assets: shape.data.assets, personalization, memoryActivity: shape.data.memoryActivity, botInstances, projectDeliveries: shape.data.projectDeliveries, hyperNewSharedProjectSkillVersion: shape.data.hyperNewSharedProjectSkillVersion, hyperDistributionSkillVersion: shape.data.hyperDistributionSkillVersion }, repaired };
+  return { state: { version: 1, seq: shape.data.seq, messages, runs, approvals, tombstones, settings, assets: shape.data.assets, personalization, memoryActivity: shape.data.memoryActivity, botInstances, projectDeliveries: shape.data.projectDeliveries, hyperNewSharedProjectSkillVersion: shape.data.hyperNewSharedProjectSkillVersion, hyperArtifactSkillsVersion: shape.data.hyperArtifactSkillsVersion, hyperDistributionSkillVersion: shape.data.hyperDistributionSkillVersion }, repaired };
 }
 
 function instanceFor(instances: Record<string, string>, botId: string) {
@@ -317,6 +328,24 @@ export class HyperBotsStore {
     });
   }
 
+  /** Adds the given built-in skills once; a skill the owner later edits or deletes is left as they chose. */
+  /**
+   * Seeds the built-in artifact skills once. A store seeded before `added` existed receives only those skills, so a
+   * skill the owner deleted is never restored.
+   */
+  seedHyperArtifactSkills(skills: readonly HyperBotAsset[], added: readonly string[] = []): void {
+    if (this.state.hyperArtifactSkillsVersion === 2) return;
+    this.mutate(st => {
+      const earlier = st.hyperArtifactSkillsVersion === 1;
+      for (const skill of skills) {
+        if (st.assets.length >= HYPER_BOT_ASSET_LIMIT) break;
+        if (earlier && !added.includes(skill.id)) continue;
+        if (!st.assets.some(asset => asset.id === skill.id)) st.assets.push(copy(skill));
+      }
+      st.hyperArtifactSkillsVersion = 2;
+    });
+  }
+
   projectDelivery(key: string): HyperBotsProjectDeliveryState | undefined { return this.state.projectDeliveries[key]; }
   saveProjectDelivery(key: string, state: HyperBotsProjectDeliveryState | null, clearKey?: string): void {
     this.mutate(st => {
@@ -377,7 +406,7 @@ export class HyperBotsStore {
         ...(input.uploadKey && { uploadKey: input.uploadKey }), ...(input.attachments?.length && { attachments: copy(input.attachments) }),
         ...(input.artifacts?.length && { artifacts: copy(input.artifacts) }),
         ...(input.secretRequest && { secretRequest: copy(input.secretRequest) }),
-        ...(input.a2ui && { a2ui: copy(input.a2ui) }), ...(input.interaction && { interaction: copy(input.interaction) }),
+        ...(input.openui && { openui: input.openui }), ...(input.interaction && { interaction: copy(input.interaction) }),
       };
       st.messages.push(m);
       if (m.author.kind === 'user') this.tombstone(st, m);

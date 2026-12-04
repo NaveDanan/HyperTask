@@ -1,4 +1,5 @@
 import { useId, useState, type ReactNode } from 'react';
+import { useHyperUnsavedGuard } from '@/features/tabs/HyperTabGuards';
 import { ClipboardList, ExternalLink, Trash2, Video } from 'lucide-react';
 import type { HyperOutlookEvent, HyperOutlookEditFields, HyperOutlookFields } from '@shared/api';
 import { HyperOutlookColors, hyperOutlookCategoriesWith, hyperOutlookColorOf, type HyperOutlookColorId } from '@shared/HyperOutlookColor';
@@ -30,6 +31,8 @@ export function HyperOutlookEventDialog({ initial, item, timeZone, onClose, onSa
   const [live, setLive] = useState(item), [newColor, setNewColor] = useState<HyperOutlookColorId | null>(null);
   const [sendResponse, setSendResponse] = useState(true), [busy, setBusy] = useState(false), [deleteOpen, setDeleteOpen] = useState(false);
   const readOnly = Boolean(live && (!live.isOrganizer || live.recurrenceState === 1 || live.isPrivate));
+  // A new event, a changed draft or a save in flight is unsaved: a bot never closes or replaces this tab over it.
+  useHyperUnsavedGuard(busy || !item || JSON.stringify(draft) !== JSON.stringify({ ...initial, isRange: true }) || location !== (item.location ?? '') || body !== (item.body ?? '') || emails !== '');
   // Colour is the user's own Outlook category, so invitations can be coloured; only series masters are refused.
   const colorable = !live || (live.recurrenceState !== 1 && !live.isPrivate);
   const invite = Boolean(live && !live.isOrganizer && live.recurrenceState !== 1 && !live.isPrivate);

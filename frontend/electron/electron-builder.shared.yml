@@ -22,6 +22,16 @@ files:
 extraResources:
   - from: ../../LICENSE
     to: LICENSE
+  - from: resources/artifact-runtime
+    to: artifact-runtime
+    # Only what `uv sync` and `python -m artifact_runtime.cli` need; skills are built into HyperBotArtifactSkills.ts.
+    filter:
+      - LICENSE
+      - README.md
+      - pyproject.toml
+      - uv.lock
+      - "src/**/*"
+      - "!**/__pycache__/**"
 npmRebuild: false
 win:
   icon: resources/hypertask.ico

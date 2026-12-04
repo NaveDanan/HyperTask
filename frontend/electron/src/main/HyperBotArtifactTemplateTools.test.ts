@@ -1,0 +1,364 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { HyperArtifactBridge, hyperArtifactTemplateCreateArgs, type HyperArtifactTemplateCreateInput } from './HyperArtifactBridge';
+import { HyperBotArtifactTemplates, HYPER_BOT_ARTIFACT_TEMPLATE_LIMITS, hyperBotArtifactTemplateIdFor } from './HyperBotArtifactTemplates';
+import { hyperBotArtifactTemplateTools } from './HyperBotArtifactTemplateTools';
+import { hyperBotArtifactTools } from './HyperBotArtifactTools';
+import { hyperBotGenerateFile } from './HyperBotGenerateFiles';
+import { HyperBotWorkspace } from './HyperBotWorkspace';
+import { hyperBotFileTools } from './HyperBotFileTools';
+import { HyperBotsTools } from './HyperBotsConnectors';
+import type { HyperBotsEngine } from './HyperBotsEngine';
+import { HYPER_BOTS_MAX_RESULT, HyperBotsRuntime, hyperBotsStoredResult } from './HyperBotsRuntime';
+import { HyperBotsStore } from './HyperBotsStore';
+
+const dirs: string[] = [];
+const signal = new AbortController().signal;
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+
+function tempDir(): string {
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'hypertask-artifact-templates-test-'));
+  dirs.push(dir);
+  return dir;
+}
+afterEach(() => {
+  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  vi.restoreAllMocks();
+});
+
+const docx = async (text = 'Brand') => (await hyperBotGenerateFile({ name: 'brand.docx', format: 'docx', blocks: [{ type: 'heading', text }] })).bytes;
+
+/** Writes what the template-creator writes for a reference: one artifact-template-<slug> folder with five files. */
+function writePackage(input: HyperArtifactTemplateCreateInput, tamper?: (folder: string) => void) {
+  const ext = path.extname(input.reference).slice(1);
+  const kinds: Record<string, string> = { docx: 'document', pptx: 'presentation', xlsx: 'spreadsheet', pdf: 'pdf' };
+  const folder = path.join(input.outDir, hyperBotArtifactTemplateIdFor(input.name));
+  fs.mkdirSync(path.join(folder, 'assets'), { recursive: true });
+  fs.mkdirSync(path.join(folder, 'agents'));
+  fs.writeFileSync(path.join(folder, 'SKILL.md'), `---\nname: ${path.basename(folder)}\n---\n`);
+  fs.writeFileSync(path.join(folder, 'agents', 'openai.yaml'), 'interface: {}\n');
+  fs.copyFileSync(input.reference, path.join(folder, 'assets', `reference.${ext}`));
+  fs.writeFileSync(path.join(folder, 'assets', 'preview.png'), PNG);
+  fs.writeFileSync(path.join(folder, 'artifact-template.json'), JSON.stringify({
+    schema_version: 1, name: input.name, description: input.description, kind: kinds[ext], extension: `.${ext}`,
+    reference: `assets/reference.${ext}`, preview: 'assets/preview.png', theme: { fonts: ['Aptos'] }, warnings: [],
+  }));
+  tamper?.(folder);
+  return folder;
+}
+
+function fakeBridge(tamper?: (folder: string) => void) {
+  const seen: { input: HyperArtifactTemplateCreateInput; cwd: string; referenceExisted: boolean }[] = [];
+  const createTemplate = vi.fn(async (input: HyperArtifactTemplateCreateInput, opts: { cwd: string }) => {
+    seen.push({ input, cwd: opts.cwd, referenceExisted: fs.existsSync(input.reference) });
+    writePackage(input, tamper);
+    return { ok: true as const, data: {} };
+  });
+  const runArtifactCli = vi.fn(async (args: string[]) => {
+    // bot_artifact_create: copy the --template file to --out so the produced file is a valid document.
+    const template = args[args.indexOf('--template') + 1]!;
+    fs.copyFileSync(template, args[args.indexOf('--out') + 1]!);
+    return { ok: true as const, data: {} };
+  });
+  return { bridge: { createTemplate, runArtifactCli } as unknown as HyperArtifactBridge, createTemplate, runArtifactCli, seen };
+}
+
+async function fixture(tamper?: (folder: string) => void) {
+  const root = tempDir();
+  const workspace = new HyperBotWorkspace(path.join(root, 'account'));
+  const templates = new HyperBotArtifactTemplates(path.join(root, 'account'));
+  const projectId = randomUUID();
+  const project = { name: 'Alpha' };
+  const resolveProject = async (id: string) => id === projectId ? { id, name: project.name } : null;
+  const fake = fakeBridge(tamper);
+  const [list, createTool] = hyperBotArtifactTemplateTools(workspace, fake.bridge, templates, resolveProject);
+  const bytes = await docx();
+  workspace.createInScope({ kind: 'bot', botId: 'scout' }, 'brand.docx', bytes, 'docx');
+  const create = async (input: Record<string, unknown>, botId = 'scout') => {
+    const args = createTool!.parse(input);
+    const binding = await createTool!.bind!(args, signal, botId, { uploads: [] });
+    return { binding, run: () => createTool!.run(args, signal, binding.fingerprint, { botId, delivery: null }) };
+  };
+  return { root, workspace, templates, projectId, project, resolveProject, list: list!, createTool: createTool!, create, bytes, ...fake };
+}
+
+const input = { name: 'brand.docx', templateName: 'Brand Report', description: 'Formal reports in the company style.' };
+
+describe('Artifact Runtime template-creator arguments', () => {
+  it('builds one argv entry per option, never --force, and strips control characters from names', () => {
+    const args = hyperArtifactTemplateCreateArgs({ reference: '/stage/reference.docx', outDir: '/stage/out', name: 'Brand\nReport\u0007', description: '--force\r\nInjected' });
+    expect(args).toEqual(['template', 'create', '--reference=/stage/reference.docx', '--out=/stage/out', '--name=Brand Report', '--description=--force Injected', '--json']);
+    expect(args).not.toContain('--force');
+  });
+
+  it('runs the CLI in the staging folder with the template timeout', async () => {
+    const bridge = new HyperArtifactBridge({ runtimeDir: path.join(os.tmpdir(), 'never-called'), existsSync: () => false });
+    const run = vi.spyOn(bridge, 'runArtifactCli').mockResolvedValue({ ok: true, data: {}, stdout: '', stderr: '', exitCode: 0 });
+    const controller = new AbortController();
+    await bridge.createTemplate({ reference: 'r.pptx', outDir: 'out', name: 'Deck', description: 'Decks' }, { cwd: '/stage', signal: controller.signal });
+    expect(run).toHaveBeenCalledWith(['template', 'create', '--reference=r.pptx', '--out=out', '--name=Deck', '--description=Decks', '--json'],
+      { cwd: '/stage', signal: controller.signal, timeoutMs: 180_000 });
+  });
+});
+
+describe('bot_artifact_template_create', () => {
+  it('lists the template, reference and destination on the approval card', async () => {
+    const { create } = await fixture();
+    const { binding } = await create(input);
+    expect(binding).toMatchObject({ destination: 'Saved file templates (this account)', newFilesOnly: true });
+    expect(binding.card).toContainEqual({ label: 'Template', value: 'Brand Report (artifact-template-brand-report)' });
+    expect(binding.card!.find(row => row.label === 'Reference')!.value).toContain('brand.docx');
+  });
+
+  it('packages a staged copy of the reference and publishes it under <account>/artifact-templates', async () => {
+    const { create, templates, seen, root, bytes } = await fixture();
+    const result = await (await create(input)).run() as { template: { templateId: string; formats: string[] }; next: string };
+    expect(result.template).toMatchObject({ templateId: 'artifact-template-brand-report', formats: ['docx', 'pdf'] });
+    expect(result.next).toContain('templateId "artifact-template-brand-report"');
+    // The CLI saw only staged copies inside its own temporary folder, which is removed afterwards.
+    const [call] = seen;
+    expect(call!.referenceExisted).toBe(true);
+    expect(path.dirname(call!.input.reference)).toBe(call!.cwd);
+    expect(path.dirname(call!.input.outDir)).toBe(call!.cwd);
+    expect(call!.cwd.startsWith(path.join(root, 'account'))).toBe(false);
+    expect(fs.existsSync(call!.cwd)).toBe(false);
+    const folder = path.join(root, 'account', 'artifact-templates', 'artifact-template-brand-report');
+    expect(fs.readFileSync(path.join(folder, 'assets', 'reference.docx')).equals(bytes)).toBe(true);
+    expect(templates.list().map(item => item.templateId)).toEqual(['artifact-template-brand-report']);
+    expect(fs.readdirSync(path.dirname(folder))).toEqual(['artifact-template-brand-report']);
+  });
+
+  it('reads only the bot folder, the named project folder or this chat\'s attachments', async () => {
+    const { create, workspace, projectId, createTemplate, bytes } = await fixture();
+    for (const name of ['../brand.docx', 'C:/Windows/win.ini.docx', '/etc/brand.docx', 'sub/brand.docx']) {
+      await expect(create({ ...input, name })).rejects.toThrow();
+    }
+    // Another bot's file is not visible.
+    workspace.createInScope({ kind: 'bot', botId: 'other' }, 'secret.docx', bytes, 'docx');
+    await expect(create({ ...input, name: 'secret.docx' })).rejects.toThrow(/was not found/);
+    // A project file needs that project's ID, and an unknown project is refused.
+    workspace.createInScope({ kind: 'project', projectId }, 'deck.docx', bytes, 'docx');
+    await expect(create({ ...input, name: 'deck.docx' })).rejects.toThrow(/was not found/);
+    await expect(create({ ...input, name: 'deck.docx', projectId: randomUUID() })).rejects.toThrow();
+    const fromProject = await (await create({ ...input, name: 'deck.docx', projectId, templateName: 'Project Deck' })).run();
+    expect(fromProject).toMatchObject({ projectId, projectName: 'Alpha', template: { templateId: 'artifact-template-project-deck' } });
+    expect(createTemplate).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses unsupported types, duplicate names and files changed after approval before running Python', async () => {
+    const { create, workspace, createTemplate } = await fixture();
+    workspace.createInScope({ kind: 'bot', botId: 'scout' }, 'notes.txt', Buffer.from('text'), 'text');
+    await expect(create({ ...input, name: 'notes.txt' })).rejects.toThrow(/\.pptx, \.docx, \.xlsx or \.pdf/);
+    await expect(create({ ...input, templateName: '???' })).rejects.toThrow(/Latin letter/);
+    await expect(create({ ...input, templateName: 'Two\nLines' })).rejects.toThrow();
+
+    const approved = await create(input);
+    fs.writeFileSync(workspace.scopeFilePath({ kind: 'bot', botId: 'scout' }, 'brand.docx'), await docx('Changed'));
+    await expect(approved.run()).rejects.toThrow(/changed after this call was approved/);
+    expect(createTemplate).not.toHaveBeenCalled();
+
+    await (await create(input)).run();
+    await expect(create({ ...input, templateName: 'brand report!' })).rejects.toThrow(/already exists/);
+  });
+
+  it('refuses a document whose contents do not match its type', async () => {
+    const { create, workspace, createTemplate } = await fixture();
+    const fake = Buffer.from('not a word file');
+    // Placed directly in the folder, as a user could.
+    fs.writeFileSync(workspace.scopeFilePath({ kind: 'bot', botId: 'scout' }, 'fake.docx'), fake);
+    await expect((await create({ ...input, name: 'fake.docx' })).run()).rejects.toThrow(/fake\.docx/);
+    expect(createTemplate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['an extra file', (folder: string) => fs.writeFileSync(path.join(folder, 'assets', 'extra.js'), 'x'), /unexpected files/],
+    ['a modified reference', (folder: string) => fs.appendFileSync(path.join(folder, 'assets', 'reference.docx'), 'x'), /differs from the source/],
+    ['a non-PNG preview', (folder: string) => fs.writeFileSync(path.join(folder, 'assets', 'preview.png'), 'GIF89a'), /not a PNG/],
+    ['a manifest pointing elsewhere', (folder: string) => {
+      const file = path.join(folder, 'artifact-template.json');
+      fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), reference: '../../secret.docx' }));
+    }, /unexpected reference/],
+    ['a second template folder', (folder: string) => fs.mkdirSync(path.join(path.dirname(folder), 'artifact-template-other')), /one template folder/],
+  ])('does not publish a package with %s', async (_label, tamper, message) => {
+    const { create, root, templates } = await fixture(tamper);
+    await expect((await create(input)).run()).rejects.toThrow(message);
+    expect(templates.list()).toEqual([]);
+    const store = path.join(root, 'account', 'artifact-templates');
+    expect(fs.existsSync(store) ? fs.readdirSync(store) : []).toEqual([]);
+  });
+
+  it('refuses a new template when the account holds the maximum', async () => {
+    const { create, templates, createTemplate } = await fixture();
+    vi.spyOn(templates, 'list').mockReturnValue(Array.from({ length: HYPER_BOT_ARTIFACT_TEMPLATE_LIMITS.templates }, (_, index) => ({ templateId: `artifact-template-t${index}`, referenceBytes: 1, previewBytes: 1 }) as unknown as ReturnType<typeof templates.list>[number]));
+    await expect((await create(input)).run()).rejects.toThrow(/up to 40 saved templates/);
+    expect(createTemplate).not.toHaveBeenCalled();
+  });
+});
+
+describe('bot_artifact_template_list', () => {
+  it('lists, filters and reads saved templates and skips damaged folders', async () => {
+    const { create, list, root } = await fixture();
+    expect(await list.run({}, signal, null)).toMatchObject({ templates: [], count: 0, note: expect.stringContaining('No saved templates') });
+    await (await create(input)).run();
+    fs.mkdirSync(path.join(root, 'account', 'artifact-templates', 'artifact-template-broken'));
+    const listed = await list.run({}, signal, null) as { templates: Record<string, unknown>[] };
+    expect(listed).toMatchObject({ count: 1, offset: 0, templates: [{ templateId: 'artifact-template-brand-report', kind: 'document', formats: ['docx', 'pdf'] }] });
+    expect(listed).not.toHaveProperty('nextOffset');
+    expect(listed.templates[0]).not.toHaveProperty('theme');
+    expect(await list.run({ templateId: 'artifact-template-brand-report' }, signal, null)).toMatchObject({ templates: [{ theme: { fonts: ['Aptos'] } }] });
+    expect(await list.run({ query: 'company STYLE' }, signal, null)).toMatchObject({ count: 1 });
+    expect(await list.run({ query: 'invoice' }, signal, null)).toMatchObject({ count: 0, note: 'No saved template matches.' });
+    expect(await list.run({ templateId: 'artifact-template-brand-report' }, signal, null)).toMatchObject({ count: 1, templates: [{ name: 'Brand Report' }] });
+    await expect(list.run({ templateId: 'artifact-template-missing' }, signal, null)).rejects.toThrow(/No saved template/);
+    expect(() => list.parse({ templateId: '../../etc' })).toThrow();
+  });
+
+  it('pages 40 templates with 500-character descriptions so every templateId reaches the bot uncut', async () => {
+    const { list, templates } = await fixture();
+    const saved = Array.from({ length: HYPER_BOT_ARTIFACT_TEMPLATE_LIMITS.templates }, (_, index) => ({
+      templateId: `artifact-template-${'t'.repeat(40)}-${index}`, name: `Template ${index} ${'N'.repeat(180)}`, description: `${index}: ${'d'.repeat(500)}`,
+      kind: 'presentation', extension: 'pptx', formats: ['pptx', 'pdf'], theme: { notes: 'x'.repeat(3_900) },
+      warnings: Array.from({ length: 5 }, () => 'w'.repeat(600)), referenceBytes: 1, previewBytes: 1,
+    })) as ReturnType<typeof templates.list>;
+    vi.spyOn(templates, 'list').mockReturnValue(saved);
+    const seen: string[] = [];
+    let offset: number | undefined = 0;
+    for (let page = 0; offset !== undefined && page < 10; page++) {
+      const result = await list.run(list.parse({ offset }), signal, null) as { templates: { templateId: string; description: string }[]; count: number; nextOffset?: number };
+      const stored = hyperBotsStoredResult('bot_artifact_template_list', result);
+      expect(stored.length).toBeLessThanOrEqual(HYPER_BOTS_MAX_RESULT);
+      expect(stored).not.toContain('resultTruncated');
+      expect(result.count).toBe(saved.length);
+      for (const item of result.templates) expect(item.description.length).toBeLessThanOrEqual(160);
+      seen.push(...result.templates.map(item => item.templateId));
+      offset = result.nextOffset;
+    }
+    expect(seen).toEqual(saved.map(item => item.templateId));
+    // The full description, theme and warnings of one template are read by its templateId.
+    vi.spyOn(templates, 'get').mockReturnValue(saved[7]!);
+    expect(await list.run({ templateId: saved[7]!.templateId }, signal, null)).toMatchObject({ templates: [{ description: saved[7]!.description }] });
+  });
+});
+
+describe('bot_artifact_create with templateId', () => {
+  it('stages the saved reference as --template and binds it into the approval', async () => {
+    const { create, workspace, templates, bridge, runArtifactCli } = await fixture();
+    await (await create(input)).run();
+    const tool = hyperBotArtifactTools(workspace, bridge, undefined, templates).find(item => item.name === 'bot_artifact_create')!;
+    const args = tool.parse({ name: 'report.docx', format: 'docx', spec: { title: 'Report' }, templateId: 'artifact-template-brand-report', verify: false, destination: 'bot' });
+    const binding = await tool.bind!(args, signal, 'scout', { uploads: [] });
+    expect(binding.card).toContainEqual({ label: 'Template', value: 'Saved template · Brand Report (artifact-template-brand-report)' });
+    await tool.run(args, signal, binding.fingerprint, { botId: 'scout', delivery: null });
+    const cli = runArtifactCli.mock.calls[0]![0];
+    const templatePath = cli[cli.indexOf('--template') + 1]!;
+    expect(path.basename(templatePath)).toBe('saved-template.docx');
+    expect(workspace.readInScope({ kind: 'bot', botId: 'scout' }, 'report.docx').equals(templates.reference('artifact-template-brand-report').bytes)).toBe(true);
+  });
+
+  it('refuses unknown templates, a wrong format and templateName together with templateId', async () => {
+    const { create, workspace, templates, bridge, runArtifactCli } = await fixture();
+    await (await create(input)).run();
+    const tool = hyperBotArtifactTools(workspace, bridge, undefined, templates).find(item => item.name === 'bot_artifact_create')!;
+    const base = { spec: { title: 'Report' }, destination: 'bot' };
+    await expect(tool.bind!(tool.parse({ ...base, name: 'a.docx', format: 'docx', templateId: 'artifact-template-nope' }), signal, 'scout', { uploads: [] })).rejects.toThrow(/No saved template/);
+    await expect(tool.bind!(tool.parse({ ...base, name: 'a.pptx', format: 'pptx', templateId: 'artifact-template-brand-report' }), signal, 'scout', { uploads: [] })).rejects.toThrow(/\.docx template/);
+    expect(() => tool.parse({ ...base, name: 'a.docx', format: 'docx', templateId: 'artifact-template-brand-report', templateName: 'brand.docx' })).toThrow(/not both/);
+    const without = hyperBotArtifactTools(workspace, bridge).find(item => item.name === 'bot_artifact_create')!;
+    await expect(without.bind!(without.parse({ ...base, name: 'a.docx', format: 'docx', templateId: 'artifact-template-brand-report' }), signal, 'scout', { uploads: [] })).rejects.toThrow(/unavailable/);
+    expect(runArtifactCli).not.toHaveBeenCalled();
+  });
+});
+
+describe('bot_artifact_template_create approval', () => {
+  /** A runtime whose bot proposes one template save in the first turn. */
+  async function propose(policy: { level?: 'supervised' | 'full'; allow?: boolean } = {}) {
+    const { root, workspace, templates, bridge, createTemplate } = await fixture();
+    const tools = [...hyperBotArtifactTemplateTools(workspace, bridge, templates), ...hyperBotFileTools(workspace)];
+    const complete = vi.fn<HyperBotsEngine['complete']>()
+      .mockResolvedValueOnce({ message: { role: 'assistant', content: null, tool_calls: [{ id: 'save', type: 'function', function: { name: 'bot_artifact_template_create', arguments: JSON.stringify(input) } }] }, finishReason: 'tool_calls' })
+      .mockResolvedValue({ message: { role: 'assistant', content: 'Done.' }, finishReason: 'stop' });
+    const runtime = new HyperBotsRuntime({ store: new HyperBotsStore(path.join(root, 'state.json')), workspace, engine: { complete }, tools: new HyperBotsTools(tools), defaultModel: async () => 'model' });
+    const settings = runtime.settings();
+    runtime.saveSettings({ ...settings, ...(policy.level && { permissionLevel: policy.level }), bots: settings.bots.map(bot => bot.id !== 'scout' ? bot : {
+      ...bot, tools: [...new Set([...bot.tools, 'bot_artifact_template_list', 'bot_artifact_template_create'] as const)],
+      ...(policy.allow && { toolPolicies: { bot_artifact_template_create: 'allow' as const } }),
+    }) });
+    expect(runtime.settings().bots.find(bot => bot.id === 'scout')!.tools).toContain('bot_artifact_template_create');
+    await runtime.post({ roomId: 'dm-scout', text: 'Save brand.docx as a template.', clientMessageId: randomUUID() });
+    await runtime.idle();
+    const approval = runtime.snapshot('dm-scout').approvals.find(row => row.tool === 'bot_artifact_template_create')!;
+    return { runtime, approval, createTemplate, templates };
+  }
+
+  it('waits for the owner under the default file-tool policy and at the Full permission level', async () => {
+    for (const level of [undefined, 'full'] as const) {
+      const { runtime, approval, createTemplate, templates } = await propose({ level });
+      expect(approval).toMatchObject({ status: 'pending', decidedBy: null });
+      expect(createTemplate).not.toHaveBeenCalled();
+      expect(templates.list()).toEqual([]);
+      await runtime.stop();
+    }
+  });
+
+  it('runs without a card only when the owner explicitly allowed the tool', async () => {
+    const { runtime, approval, createTemplate } = await propose({ allow: true });
+    expect(approval).toMatchObject({ status: 'done', decidedBy: 'policy' });
+    expect(createTemplate).toHaveBeenCalledTimes(1);
+    await runtime.stop();
+  });
+});
+
+describe('template approvals bind the names the owner saw', () => {
+  it('refuses a template save from a project renamed after approval, before or during the run', async () => {
+    const { create, workspace, projectId, project, bytes, templates, createTemplate } = await fixture();
+    workspace.createInScope({ kind: 'project', projectId }, 'deck.docx', bytes, 'docx');
+    const args = { ...input, name: 'deck.docx', projectId };
+    const approved = await create(args);
+    expect(approved.binding.card!.find(row => row.label === 'Reference')!.value).toContain('Alpha');
+    project.name = 'Renamed';
+    await expect(approved.run()).rejects.toThrow(/changed after this call was approved/);
+    expect(createTemplate).not.toHaveBeenCalled();
+
+    // Renamed while the template was being packaged: refused just before publishing.
+    project.name = 'Alpha';
+    const second = await create(args);
+    createTemplate.mockImplementationOnce(async (request: HyperArtifactTemplateCreateInput) => { writePackage(request); project.name = 'Renamed again'; return { ok: true as const, data: {} }; });
+    await expect(second.run()).rejects.toThrow(/renamed after this call was approved/);
+    expect(templates.list()).toEqual([]);
+  });
+
+  it('refuses bot_artifact_create when the destination project or saved template was renamed after approval', async () => {
+    const { create, workspace, templates, bridge, projectId, project, resolveProject, root, runArtifactCli } = await fixture();
+    await (await create(input)).run();
+    const tool = hyperBotArtifactTools(workspace, bridge, resolveProject, templates).find(item => item.name === 'bot_artifact_create')!;
+    const args = tool.parse({ name: 'report.docx', format: 'docx', spec: { title: 'Report' }, templateId: 'artifact-template-brand-report', verify: false, destination: 'project', projectId });
+    const approve = () => tool.bind!(args, signal, 'scout', { uploads: [] });
+    const run = (fingerprint: string) => tool.run(args, signal, fingerprint, { botId: 'scout', delivery: null });
+
+    const first = await approve();
+    project.name = 'Renamed';
+    await expect(run(first.fingerprint)).rejects.toThrow(/changed after this call was approved/);
+    project.name = 'Alpha';
+
+    // The saved template's display name changes after approval.
+    const second = await approve();
+    const manifest = path.join(root, 'account', 'artifact-templates', 'artifact-template-brand-report', 'artifact-template.json');
+    fs.writeFileSync(manifest, JSON.stringify({ ...JSON.parse(fs.readFileSync(manifest, 'utf8')), name: 'Other Brand' }));
+    await expect(run(second.fingerprint)).rejects.toThrow(/changed after this call was approved/);
+    expect(workspace.listScope({ kind: 'project', projectId })).toEqual([]);
+
+    // Renamed during generation: refused just before the file is saved.
+    fs.writeFileSync(manifest, JSON.stringify({ ...JSON.parse(fs.readFileSync(manifest, 'utf8')), name: 'Brand Report' }));
+    const third = await approve();
+    runArtifactCli.mockImplementationOnce(async (cli: string[]) => {
+      fs.copyFileSync(cli[cli.indexOf('--template') + 1]!, cli[cli.indexOf('--out') + 1]!);
+      project.name = 'Renamed during generation';
+      return { ok: true as const, data: {} };
+    });
+    await expect(run(third.fingerprint)).rejects.toThrow(/renamed after this call was approved/);
+    expect(workspace.listScope({ kind: 'project', projectId })).toEqual([]);
+  });
+});

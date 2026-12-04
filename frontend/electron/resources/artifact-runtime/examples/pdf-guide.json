@@ -1,0 +1,101 @@
+{
+  "title": "Evening pickup handoff",
+  "subtitle": "A shift-lead guide for the Riverside trial",
+  "author": "Fulfillment Operations",
+  "date": "30 November 2026",
+  "subject": "Riverside field guide",
+  "theme": {
+    "page_size": "letter",
+    "font": "Calibri",
+    "heading_font": "Calibri",
+    "mono_font": "Consolas",
+    "body_size_pt": 11,
+    "accent": "#1D4ED8",
+    "accent2": "#0F766E",
+    "text": "#172554",
+    "muted": "#475569",
+    "margins_in": [
+      0.85,
+      0.85,
+      0.8,
+      0.85
+    ]
+  },
+  "cover": true,
+  "header": {
+    "text": "RIVERSIDE  /  PICKUP OPERATIONS",
+    "page_number": true
+  },
+  "footer": {
+    "text": "Evening pickup handoff  |  Trial edition"
+  },
+  "blocks": [
+    {
+      "type": "heading",
+      "text": "Review the queue at 16:30"
+    },
+    {
+      "type": "paragraph",
+      "lead": true,
+      "text": "Sort the queue by promise time. Assign an owner to each order at risk of missing **18:00**."
+    },
+    {
+      "type": "image",
+      "path": "assets/hero.png",
+      "width_in": 5.5,
+      "alt": "Overlapping blue and teal circles with a white line linking three points.",
+      "caption": "A handoff tracks the same order through assignment, staging, and ready confirmation."
+    },
+    {
+      "type": "table",
+      "header": [
+        "Checkpoint",
+        "Owner",
+        "Record"
+      ],
+      "rows": [
+        [
+          "16:30 queue review",
+          "Shift lead",
+          "Exception owner and next action"
+        ],
+        [
+          "Before staging",
+          "Picker",
+          "Scan both bags for split orders"
+        ],
+        [
+          "18:00 close",
+          "Shift lead",
+          "Ready count and total orders"
+        ]
+      ],
+      "widths_in": [
+        1.8,
+        1.45,
+        3.55
+      ],
+      "header_fill": "#1D4ED8",
+      "caption": "Use the pickup queue as the record for each checkpoint."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Record an exception"
+    },
+    {
+      "type": "paragraph",
+      "text": "Use the order ID in the shift log. Include the next check time so the incoming lead knows when to follow up."
+    },
+    {
+      "type": "code",
+      "language": "text",
+      "text": "17:10 | R-042 | cold bag pending | LM | check 17:25"
+    },
+    {
+      "type": "quote",
+      "text": "Close the handoff when the final bag is scanned and the order shows Ready.",
+      "attribution": "Pickup operations playbook"
+    }
+  ]
+}

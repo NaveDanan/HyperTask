@@ -3,10 +3,10 @@
 import { HyperBotArtifact, hyperBotWorkspaceFileName, type HyperBotArtifact as Artifact } from '@shared/HyperBotFiles';
 import { hyperBotMapPromptProse } from '@shared/HyperBotPromptContext';
 
-const fields = new Set(['path', 'label', 'sheet', 'range']);
-const attribute = /[ \t]*([a-z]+)[ \t]*=[ \t]*(?:"((?:\\"|[^"\r\n])*)"|'((?:\\'|[^'\r\n])*)'|([^{}"'\s]+))/y;
+const fields = new Set(['path', 'label', 'sheet', 'range', 'projectId']);
+const attribute = /[ \t]*([a-zA-Z]+)[ \t]*=[ \t]*(?:"((?:\\"|[^"\r\n])*)"|'((?:\\'|[^'\r\n])*)'|([^{}"'\s]+))/y;
 const close = /[ \t]*}/y;
-const metadata = HyperBotArtifact.pick({ label: true, sheet: true, range: true });
+const metadata = HyperBotArtifact.pick({ label: true, sheet: true, range: true, projectId: true });
 // A directive inside a sentence leaves the file's label or name behind, so the sentence still reads.
 const literal = (text: string) => text.replace(/[\\`*_[\]<>#|~]/g, '\\$&');
 
@@ -17,7 +17,12 @@ function readDirective(suffix: string) {
     close.lastIndex = index;
     if (close.test(suffix)) {
       const name = args.path && hyperBotWorkspaceFileName(args.path);
-      const parsed = metadata.safeParse({ label: args.label, sheet: args.sheet, range: args.range });
+      const parsed = metadata.safeParse({
+        label: args.label,
+        sheet: args.sheet,
+        range: args.range,
+        projectId: args.projectId,
+      });
       return name && parsed.success ? { end: close.lastIndex, name, metadata: parsed.data } : undefined;
     }
     attribute.lastIndex = index;
@@ -31,7 +36,10 @@ function readDirective(suffix: string) {
   }
 }
 
-export function hyperBotReplyArtifacts(content: string, resolve: (name: string) => Artifact) {
+export function hyperBotReplyArtifacts(
+  content: string,
+  resolve: (name: string, options?: { projectId?: string }) => Artifact,
+) {
   const artifacts = new Map<string, Artifact>();
   const text = hyperBotMapPromptProse(content, line => {
     if (!line.includes(':artifact{') || /^[ \t]{4}|^\t/.test(line)) return line;
@@ -55,8 +63,9 @@ export function hyperBotReplyArtifacts(content: string, resolve: (name: string) 
       if (!directive) continue;
       skip = start + directive.end;
       try {
-        const file = resolve(directive.name);
-        artifacts.set(file.name, { ...file, ...directive.metadata });
+        const file = resolve(directive.name, directive.metadata.projectId ? { projectId: directive.metadata.projectId } : undefined);
+        const key = (file.projectId ?? '') + '\0' + file.name;
+        artifacts.set(key, { ...file, ...directive.metadata });
         const before = line.slice(copied, token.index);
         result += before + (/\S/.test(result + before) ? literal(directive.metadata.label ?? file.name) : '');
         copied = skip;

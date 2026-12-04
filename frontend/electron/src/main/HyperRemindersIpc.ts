@@ -2,7 +2,7 @@ import { fromBinary } from '@bufbuild/protobuf';
 import { app, BrowserWindow, ipcMain, Notification, powerMonitor, type IpcMainInvokeEvent } from 'electron';
 import { WorkspaceLatestPBSchema } from '@shared/protobuf/hyper-folder/workspace_pb';
 import { HyperRemindersChannel as Channel, hyperReminderCommand, hyperReminderWorkspace } from '@shared/HyperReminders';
-import { HyperReminders } from './HyperReminders';
+import { HyperReminders, hyperRemindersBots } from './HyperReminders';
 import type { HyperCloudClient } from './HyperCloudClient';
 import { hyperBotsReadIdentity } from './HyperBotsHub';
 
@@ -60,17 +60,25 @@ export function registerHyperRemindersIpc(options: {
   const allowed = (event: IpcMainInvokeEvent) =>
     event.sender === options.window()?.webContents && event.senderFrame === event.sender.mainFrame;
 
-  async function scope(workspaceId: string, requireCurrent = true) {
-    if (transitions) return false;
+  /**
+   * Runs `operation` (synchronous) for the signed-in account and, with `requireCurrent`, the window's current workspace,
+   * or resolves null. The account (`userKey` when given) and workspace are read in one step and must still be valid
+   * when it ends: no transition began and none ran meanwhile. `operation` runs right after that check with nothing
+   * awaited in between, so the store it uses is the one for the account that was checked.
+   */
+  async function scope<T>(workspaceId: string, operation: () => T, checks: { requireCurrent?: boolean; userKey?: string } = {}): Promise<{ value: T } | null> {
+    const { requireCurrent = true, userKey } = checks;
+    if (transitions) return null;
     const current = generation;
     const [identity, reply] = await Promise.all([
       hyperBotsReadIdentity(options.request),
       requireCurrent ? options.request('GetCurrentWorkspaceSetting', new Uint8Array()) : null,
     ]);
-    if (current !== generation || !identity) return false;
-    if (reply && (reply.status !== 0 || fromBinary(WorkspaceLatestPBSchema, reply.payload).workspaceId !== workspaceId)) return false;
+    if (transitions || current !== generation || !identity) return null;
+    if (userKey !== undefined && identity.key !== userKey) return null;
+    if (reply && (reply.status !== 0 || fromBinary(WorkspaceLatestPBSchema, reply.payload).workspaceId !== workspaceId)) return null;
     reminders.activate(identity.key, identity.userId);
-    return true;
+    return { value: operation() };
   }
 
   const unavailable = { ok: false, code: 'unavailable' } as const;
@@ -81,7 +89,7 @@ export function registerHyperRemindersIpc(options: {
     if (!workspace.success || typeof locale !== 'string' || locale.length > 40) return invalid;
     try {
       reminders.setLocale(locale);
-      return await scope(workspace.data) ? reminders.snapshot(workspace.data) : unavailable;
+      return (await scope(workspace.data, () => reminders.snapshot(workspace.data)))?.value ?? unavailable;
     } catch { return unavailable; }
   });
   ipcMain.on(Channel.Acknowledge, (event, receipt: unknown) => {
@@ -93,10 +101,13 @@ export function registerHyperRemindersIpc(options: {
     const command = hyperReminderCommand.safeParse(raw);
     if (!workspace.success || !command.success) return invalid;
     try {
-      return await scope(workspace.data, !command.data.id) ? reminders.act(workspace.data, command.data) : unavailable;
+      return (await scope(workspace.data, () => reminders.act(workspace.data, command.data), { requireCurrent: !command.data.id }))?.value ?? unavailable;
     } catch { return unavailable; }
   });
+  /** Hyper-Bot core tools: only for the bot runtime's account and the window's current workspace. */
+  const bots = hyperRemindersBots(reminders, (userKey, workspaceId, operation) => scope(workspaceId, operation, { userKey }));
   return {
+    bots,
     invalidate,
     beginTransition() {
       transitions++;

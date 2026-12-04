@@ -3046,5 +3046,118 @@
         "answerFive": "不可"
       }
     }
+  },
+  "hyperDesktop": {
+    "developerSectionTitle": "開発者",
+    "developerMode": {
+      "title": "開発者モード",
+      "description": "ボット設定の Hyper-Bot コアツールなど、開発者向けの詳細を表示します。この設定のオン・オフにかかわらず、ボットはコアツールを使用できます。この設定は、コアツールとその承認設定を表示するだけです。"
+    }
+  },
+  "hyperFolderBrowser": {
+    "sort": {
+      "name": "名前",
+      "modified": "更新日時",
+      "type": "種類",
+      "size": "サイズ"
+    },
+    "view": {
+      "grid": "大アイコン",
+      "tiles": "並べて表示",
+      "list": "一覧",
+      "details": "詳細"
+    },
+    "viewToggle": "{view}表示",
+    "viewMenu": "表示: {view}",
+    "viewButton": "表示",
+    "layout": "レイアウト",
+    "sortButton": "並べ替え",
+    "sortBy": "並べ替えの基準",
+    "sortMenu": "{key}で並べ替え ({direction})",
+    "ascending": "昇順",
+    "descending": "降順",
+    "ascendingState": "昇順",
+    "descendingState": "降順",
+    "items": {
+      "one": "{} 個の項目",
+      "other": "{} 個の項目"
+    },
+    "results": {
+      "one": "{} 件の結果",
+      "other": "{} 件の結果"
+    },
+    "folderAria": "フォルダー {name}、{items}",
+    "fileFolder": "ファイル フォルダー",
+    "fileFolderItems": "ファイル フォルダー · {items}",
+    "actions": "操作",
+    "upOneLevel": "1 つ上の階層へ",
+    "upOneLevelHint": "1 つ上の階層へ (Backspace)",
+    "folderPath": "フォルダーのパス",
+    "openFolder": "フォルダーを開く",
+    "openFolderNamed": "フォルダー {name} を開く",
+    "open": "開く",
+    "close": "閉じる",
+    "openFile": "{name} を開く",
+    "closePreviewOf": "{name} のプレビューを閉じる",
+    "previewOf": "{name} のプレビュー",
+    "download": "ダウンロード",
+    "downloadFile": "{name} をダウンロード",
+    "deleteFile": "{name} を削除",
+    "confirmDelete": "{name} の削除を確認",
+    "keep": "保持",
+    "delete": "削除",
+    "emptyFile": "(空のファイル)",
+    "emptyTitle": "このフォルダーは空です",
+    "emptyDescription": "ここで作成またはアップロードしたファイルは、このフォルダーに表示されます。",
+    "loading": "ファイルを読み込んでいます…",
+    "noMatch": "「{query}」に一致するファイルはありません",
+    "clearFilter": "フィルターをクリア",
+    "filterFiles": "ファイルを絞り込む",
+    "search": "{folder} を検索",
+    "upload": "アップロード",
+    "uploading": "アップロード中…",
+    "refresh": "更新",
+    "saved": "{name} を保存しました。",
+    "viewModeGroup": "フォルダーの表示モード",
+    "errors": {
+      "openFolder": "フォルダーを開けませんでした。",
+      "refresh": "フォルダーを更新できませんでした。",
+      "openFile": "{name} を開けませんでした。",
+      "saveFile": "{name} を保存できませんでした。",
+      "deleteFile": "{name} を削除できませんでした。"
+    }
+  },
+  "hyperProjectFiles": {
+    "title": "プロジェクト ファイル",
+    "fileCount": {
+      "one": "{} 個のファイル",
+      "other": "{} 個のファイル"
+    },
+    "folderTitle": "{project} のファイル",
+    "folderPath": "{project} / ファイル",
+    "folderPathFallback": "プロジェクト / ファイル",
+    "openFolder": "プロジェクト フォルダーを開く",
+    "emptyTitle": "プロジェクト ファイルはありません",
+    "emptyDescription": "Hyper-Bot がこのプロジェクト用に作成したファイルはここに保存されます。",
+    "loadFailed": "プロジェクト ファイルを読み込めませんでした。",
+    "unavailable": "プロジェクト ファイルは利用できません。"
+  },
+  "hyperBotTools": {
+    "coreTitle": "コアツール",
+    "coreRegion": "@{botId} のコアツール",
+    "coreIntro": "すべてのボットには、HyperTask アプリで作業するためのコアツールがあります。読み取りは Supervised で確認を求め、書き込みはボットに Full アクセスがない限り確認を求めます。破壊的なツールは、そのツールの Ask をオフにしない限り毎回確認を求めます。"
+  },
+  "hyperBotLiveExcel": {
+    "title": "開いている Excel ブックの操作をこのボットに許可する",
+    "description": "ボットは、Windows のデスクトップ版 Microsoft Excel で開いているブックの一覧表示、読み取り、変更ができます。変更や保存の前には、そのツールの Ask をオフにしていない限り、まず承認を求め、対象のブック、シート、範囲を表示します。開いているファイルを任せられる信頼できるボットに対してのみオンにしてください。",
+    "unavailable": "この PC では利用できません: {problem}",
+    "ready": "デスクトップ版 Microsoft Excel を利用できます。",
+    "group": "開いている Excel ブック",
+    "tools": {
+      "list": "開いている Excel ブックを一覧表示",
+      "read": "開いている Excel ブックの範囲を読み取る",
+      "write": "開いている Excel ブックのセルを変更",
+      "save": "開いている Excel ブックを保存"
+    }
   }
 }

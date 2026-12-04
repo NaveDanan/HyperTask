@@ -485,6 +485,14 @@ export class HyperTaskHubService {
       doc, boardId, destination, link, title, nativeProject, revision: record.revision, expires: this.now() + 60000 });
     return { ...this.version, ok: true as const, preview: { token, title, link, destination, audience } };
   }
+  /**
+   * The board a live mirror preview token adds to, by its stable ID (null: there is no board yet, applying creates it),
+   * for an approval that must name the exact board. Undefined for an unknown or expired token.
+   */
+  mirrorBoard(token: string): string | null | undefined {
+    const b = this.mirrorTokens.get(token);
+    return b && b.expires > this.now() ? b.boardId ?? null : undefined;
+  }
   async applyMirror(token: string, doc: HyperHubDocument) {
     const b = this.mirrorTokens.get(token);
     if (!b || !this.deps.mirror || b.doc.frame !== doc.frame || b.doc.window !== doc.window) throw new HyperHubRejection('invalid');
@@ -723,8 +731,13 @@ export class HyperTaskHubService {
     return [scopeGeneration, revision, hyperHubHash(this.secret, scopeGeneration, revision, id)].join('.');
   }
 
-  async refresh(v: Version, kind?: HyperHubQuery['kind'], manual = true, outlookCadence = 60_000) {
+  /**
+   * Reads the selected sources (all, or one kind). `options.syncKanban: false` only reads: it does not reconcile the
+   * Hyper-Kanban board afterwards (a bot opening the Hub must not write to a shared board).
+   */
+  async refresh(v: Version, kind?: HyperHubQuery['kind'], manual = true, outlookCadence = 60_000, options: { syncKanban?: boolean } = {}) {
     this.assert(v);
+    const kanban = options.syncKanban !== false;
     if (this.deps.automaticSources && (!kind || kind === 'hypertask')) {
       const reading = this.automaticRead ??= this.deps.automaticSources(this.controller.signal);
       try { this.automatic = await reading; this.automaticReady = true; }
@@ -743,7 +756,7 @@ export class HyperTaskHubService {
     });
     if (manual) await this.writeback.reconcile();
     if (!queries.length) {
-      if (this.kanbanSync && !this.hasSyncedKanban) await this.syncKanban('hub');
+      if (kanban && this.kanbanSync && !this.hasSyncedKanban) await this.syncKanban('hub');
       return this.snapshot();
     }
     const remaining = queries.values();
@@ -756,7 +769,7 @@ export class HyperTaskHubService {
     };
     await Promise.all(Array.from({ length: Math.min(4, queries.length) }, worker));
     if (this.controller.signal.aborted || !await this.deps.validate()) throw new HyperHubRejection('scope-changed');
-    await this.syncKanban('hub');
+    if (kanban) await this.syncKanban('hub');
     return this.snapshot();
   }
 
@@ -870,7 +883,8 @@ export class HyperTaskHubService {
     return brief;
   }
 
-  async getBrief(v: Version & { meetingId: string }) {
+  /** `options.markViewed: false` reads the brief without recording that the owner viewed it (a bot's read). */
+  async getBrief(v: Version & { meetingId: string }, options: { markViewed?: boolean } = {}) {
     try {
       await this.recheck(v);
       const brief = this.brief(v.meetingId);
@@ -884,7 +898,7 @@ export class HyperTaskHubService {
       const ai = this.setup.scope?.ai;
       const summariesAvailable = !!(ai?.summaries && ai.confirmedAt && this.deps.summary && await this.deps.summaryConfigured?.());
       await this.recheck(v);
-      if (brief.viewed) return { ...this.version, ok: true as const, brief, summariesAvailable };
+      if (brief.viewed || options.markViewed === false) return { ...this.version, ok: true as const, brief, summariesAvailable };
       this.store.commit(() => !this.controller.signal.aborted, ({ ledger }) => {
         ((ledger.meetings ??= {})[v.meetingId] ??= {}).viewed = true;
       });

@@ -2863,5 +2863,118 @@
     "fileNotFound": "Datei nicht gefunden",
     "permissionDenied": "Keine Berechtigung zum Öffnen dieser Datei",
     "unknownError": "Öffnen der Datei fehlgeschlagen"
+  },
+  "hyperDesktop": {
+    "developerSectionTitle": "Entwickler",
+    "developerMode": {
+      "title": "Entwicklermodus",
+      "description": "Entwicklerdetails anzeigen, z. B. die Hyper-Bot-Kernwerkzeuge in den Bot-Einstellungen. Bots können Kernwerkzeuge unabhängig von dieser Einstellung verwenden; sie werden dadurch nur samt ihren Genehmigungseinstellungen angezeigt."
+    }
+  },
+  "hyperFolderBrowser": {
+    "sort": {
+      "name": "Name",
+      "modified": "Änderungsdatum",
+      "type": "Typ",
+      "size": "Größe"
+    },
+    "view": {
+      "grid": "Große Symbole",
+      "tiles": "Kacheln",
+      "list": "Liste",
+      "details": "Details"
+    },
+    "viewToggle": "Ansicht {view}",
+    "viewMenu": "Ansicht: {view}",
+    "viewButton": "Ansicht",
+    "layout": "Layout",
+    "sortButton": "Sortieren",
+    "sortBy": "Sortieren nach",
+    "sortMenu": "Sortieren nach {key}, {direction}",
+    "ascending": "Aufsteigend",
+    "descending": "Absteigend",
+    "ascendingState": "aufsteigend",
+    "descendingState": "absteigend",
+    "items": {
+      "one": "{} Element",
+      "other": "{} Elemente"
+    },
+    "results": {
+      "one": "{} Ergebnis",
+      "other": "{} Ergebnisse"
+    },
+    "folderAria": "Ordner {name}, {items}",
+    "fileFolder": "Dateiordner",
+    "fileFolderItems": "Dateiordner · {items}",
+    "actions": "Aktionen",
+    "upOneLevel": "Eine Ebene nach oben",
+    "upOneLevelHint": "Eine Ebene nach oben (Rücktaste)",
+    "folderPath": "Ordnerpfad",
+    "openFolder": "Ordner öffnen",
+    "openFolderNamed": "Ordner {name} öffnen",
+    "open": "Öffnen",
+    "close": "Schließen",
+    "openFile": "{name} öffnen",
+    "closePreviewOf": "Vorschau von {name} schließen",
+    "previewOf": "Vorschau von {name}",
+    "download": "Herunterladen",
+    "downloadFile": "{name} herunterladen",
+    "deleteFile": "{name} löschen",
+    "confirmDelete": "Löschen von {name} bestätigen",
+    "keep": "Behalten",
+    "delete": "Löschen",
+    "emptyFile": "(Leere Datei)",
+    "emptyTitle": "Dieser Ordner ist leer",
+    "emptyDescription": "Hier erstellte oder hochgeladene Dateien werden in diesem Ordner angezeigt.",
+    "loading": "Dateien werden geladen…",
+    "noMatch": "Keine Dateien entsprechen „{query}“",
+    "clearFilter": "Filter löschen",
+    "filterFiles": "Dateien filtern",
+    "search": "{folder} durchsuchen",
+    "upload": "Hochladen",
+    "uploading": "Wird hochgeladen…",
+    "refresh": "Aktualisieren",
+    "saved": "{name} gespeichert.",
+    "viewModeGroup": "Ordneransichtsmodus",
+    "errors": {
+      "openFolder": "Der Ordner konnte nicht geöffnet werden.",
+      "refresh": "Der Ordner konnte nicht aktualisiert werden.",
+      "openFile": "{name} konnte nicht geöffnet werden.",
+      "saveFile": "{name} konnte nicht gespeichert werden.",
+      "deleteFile": "{name} konnte nicht gelöscht werden."
+    }
+  },
+  "hyperProjectFiles": {
+    "title": "Projektdateien",
+    "fileCount": {
+      "one": "{} Datei",
+      "other": "{} Dateien"
+    },
+    "folderTitle": "Dateien für {project}",
+    "folderPath": "{project} / Dateien",
+    "folderPathFallback": "Projekt / Dateien",
+    "openFolder": "Projektordner öffnen",
+    "emptyTitle": "Keine Projektdateien",
+    "emptyDescription": "Dateien, die Hyper-Bot für dieses Projekt erstellt, werden hier gespeichert.",
+    "loadFailed": "Die Projektdateien konnten nicht geladen werden.",
+    "unavailable": "Projektdateien sind nicht verfügbar."
+  },
+  "hyperBotTools": {
+    "coreTitle": "Kern-Tools",
+    "coreRegion": "Kern-Tools von @{botId}",
+    "coreIntro": "Jeder Bot hat Kern-Tools für die Arbeit in der HyperTask-App. Lesezugriffe fragen bei Supervised nach, Schreibzugriffe fragen nach, sofern der Bot keinen Full-Zugriff hat, und destruktive Tools fragen jedes Mal nach, es sei denn, Sie schalten Ask für dieses Tool aus."
+  },
+  "hyperBotLiveExcel": {
+    "title": "Diesem Bot die Steuerung geöffneter Excel-Arbeitsmappen erlauben",
+    "description": "Der Bot kann Arbeitsmappen, die in Microsoft Excel für den Desktop unter Windows geöffnet sind, auflisten, lesen und ändern. Vor Änderungen und dem Speichern werden Sie zuerst um Zustimmung gebeten; dabei werden Arbeitsmappe, Blatt und Bereich angezeigt – es sei denn, Sie schalten Ask für dieses Tool aus. Aktivieren Sie dies nur für Bots, denen Sie Ihre geöffneten Dateien anvertrauen.",
+    "unavailable": "Auf diesem PC nicht verfügbar: {problem}",
+    "ready": "Microsoft Excel für den Desktop ist verfügbar.",
+    "group": "Geöffnete Excel-Arbeitsmappen",
+    "tools": {
+      "list": "Geöffnete Excel-Arbeitsmappen auflisten",
+      "read": "Bereiche in geöffneten Excel-Arbeitsmappen lesen",
+      "write": "Zellen in geöffneten Excel-Arbeitsmappen ändern",
+      "save": "Geöffnete Excel-Arbeitsmappen speichern"
+    }
   }
 }

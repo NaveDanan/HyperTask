@@ -73,7 +73,7 @@ describe('hyperShouldShowTabTopBar', () => {
     expect(hyperShouldShowTabTopBar(localToolPlugin('bots'), { hideTopBar: false }, true)).toBe(true);
 
     const doc = viewPlugin(create(ViewPBSchema, { id: 'doc-1', name: 'Doc', layout: ViewLayoutPB.Document }));
-    for (const plugin of [doc, blankPlugin(), trashPlugin(), localToolPlugin('jira'), localToolPlugin('templates'), localToolPlugin('nod')]) {
+    for (const plugin of [doc, blankPlugin(), trashPlugin(), localToolPlugin('jira'), localToolPlugin('nod')]) {
       expect(hyperShouldShowTabTopBar(plugin, { hideTopBar: false }, false)).toBe(true);
       expect(hyperShouldShowTabTopBar(plugin, {}, false)).toBe(true);
     }

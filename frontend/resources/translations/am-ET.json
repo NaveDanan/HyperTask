@@ -855,5 +855,118 @@
     "replaceAll": "የገቢ መልእክት ሳጥን",
     "noResult": "ምንም ውጤቶች የሉም",
     "caseSensitive": "መጪ"
+  },
+  "hyperDesktop": {
+    "developerSectionTitle": "ገንቢ",
+    "developerMode": {
+      "title": "የገንቢ ሁነታ",
+      "description": "እንደ Hyper-Bot ዋና መሣሪያዎች ያሉ የገንቢ ዝርዝሮችን በቦት ቅንብሮች ውስጥ አሳይ። ይህ ቢበራም ባይበራም ቦቶች ዋና መሣሪያዎችን መጠቀም ይችላሉ፤ ይህ መሣሪያዎቹን እና የፈቃድ ቅንብሮቻቸውን ብቻ ያሳያል።"
+    }
+  },
+  "hyperFolderBrowser": {
+    "sort": {
+      "name": "ስም",
+      "modified": "የተሻሻለበት ቀን",
+      "type": "ዓይነት",
+      "size": "መጠን"
+    },
+    "view": {
+      "grid": "ትላልቅ አዶዎች",
+      "tiles": "ሰቆች",
+      "list": "ዝርዝር",
+      "details": "ዝርዝር መረጃ"
+    },
+    "viewToggle": "{view} እይታ",
+    "viewMenu": "እይታ፦ {view}",
+    "viewButton": "እይታ",
+    "layout": "አቀማመጥ",
+    "sortButton": "ደርድር",
+    "sortBy": "ደርድር በ",
+    "sortMenu": "በ{key} ደርድር፣ {direction}",
+    "ascending": "ከትንሽ ወደ ትልቅ",
+    "descending": "ከትልቅ ወደ ትንሽ",
+    "ascendingState": "ከትንሽ ወደ ትልቅ",
+    "descendingState": "ከትልቅ ወደ ትንሽ",
+    "items": {
+      "one": "{} ንጥል",
+      "other": "{} ንጥሎች"
+    },
+    "results": {
+      "one": "{} ውጤት",
+      "other": "{} ውጤቶች"
+    },
+    "folderAria": "አቃፊ {name}፣ {items}",
+    "fileFolder": "የፋይል አቃፊ",
+    "fileFolderItems": "የፋይል አቃፊ · {items}",
+    "actions": "እርምጃዎች",
+    "upOneLevel": "አንድ ደረጃ ወደ ላይ",
+    "upOneLevelHint": "አንድ ደረጃ ወደ ላይ (Backspace)",
+    "folderPath": "የአቃፊ ዱካ",
+    "openFolder": "አቃፊ ክፈት",
+    "openFolderNamed": "አቃፊ {name} ክፈት",
+    "open": "ክፈት",
+    "close": "ዝጋ",
+    "openFile": "{name} ክፈት",
+    "closePreviewOf": "የ{name} ቅድመ እይታ ዝጋ",
+    "previewOf": "የ{name} ቅድመ እይታ",
+    "download": "አውርድ",
+    "downloadFile": "{name} አውርድ",
+    "deleteFile": "{name} ሰርዝ",
+    "confirmDelete": "{name} መሰረዙን አረጋግጥ",
+    "keep": "አቆይ",
+    "delete": "ሰርዝ",
+    "emptyFile": "(ባዶ ፋይል)",
+    "emptyTitle": "ይህ አቃፊ ባዶ ነው",
+    "emptyDescription": "እዚህ የተፈጠሩ ወይም የተሰቀሉ ፋይሎች በዚህ አቃፊ ውስጥ ይታያሉ።",
+    "loading": "ፋይሎች በመጫን ላይ…",
+    "noMatch": "ከ«{query}» ጋር የሚዛመድ ፋይል የለም",
+    "clearFilter": "ማጣሪያ አጽዳ",
+    "filterFiles": "ፋይሎችን አጣራ",
+    "search": "{folder} ውስጥ ፈልግ",
+    "upload": "ስቀል",
+    "uploading": "በመስቀል ላይ…",
+    "refresh": "አድስ",
+    "saved": "{name} ተቀምጧል።",
+    "viewModeGroup": "የአቃፊ እይታ ሁነታ",
+    "errors": {
+      "openFolder": "አቃፊው ሊከፈት አልቻለም።",
+      "refresh": "አቃፊው ሊታደስ አልቻለም።",
+      "openFile": "{name}ን መክፈት አልተቻለም።",
+      "saveFile": "{name}ን ማስቀመጥ አልተቻለም።",
+      "deleteFile": "{name}ን መሰረዝ አልተቻለም።"
+    }
+  },
+  "hyperProjectFiles": {
+    "title": "የፕሮጀክት ፋይሎች",
+    "fileCount": {
+      "one": "{} ፋይል",
+      "other": "{} ፋይሎች"
+    },
+    "folderTitle": "የ{project} ፋይሎች",
+    "folderPath": "{project} / ፋይሎች",
+    "folderPathFallback": "ፕሮጀክት / ፋይሎች",
+    "openFolder": "የፕሮጀክት አቃፊ ክፈት",
+    "emptyTitle": "ምንም የፕሮጀክት ፋይሎች የሉም",
+    "emptyDescription": "Hyper-Bot ለዚህ ፕሮጀክት የሚፈጥራቸው ፋይሎች እዚህ ይቀመጣሉ።",
+    "loadFailed": "የፕሮጀክቱ ፋይሎች ሊጫኑ አልቻሉም።",
+    "unavailable": "የፕሮጀክት ፋይሎች አይገኙም።"
+  },
+  "hyperBotTools": {
+    "coreTitle": "ዋና መሣሪያዎች",
+    "coreRegion": "የ@{botId} ዋና መሣሪያዎች",
+    "coreIntro": "እያንዳንዱ ቦት በHyperTask መተግበሪያ ውስጥ ለመሥራት ዋና መሣሪያዎች አሉት። ንባቦች በSupervised ደረጃ ይጠይቃሉ፤ ቦቱ Full መዳረሻ ከሌለው በስተቀር ለውጦች ይጠይቃሉ፤ አጥፊ መሣሪያዎች ደግሞ ለዚያ መሣሪያ Askን ካላጠፉት በስተቀር ሁልጊዜ ይጠይቃሉ።"
+  },
+  "hyperBotLiveExcel": {
+    "title": "ይህ ቦት የተከፈቱ የExcel የሥራ መጽሐፍትን እንዲቆጣጠር ፍቀድ",
+    "description": "ቦቱ በWindows ላይ በዴስክቶፕ Microsoft Excel ውስጥ የተከፈቱ የሥራ መጽሐፍትን መዘርዘር፣ ማንበብ እና መቀየር ይችላል። ለውጦች እና ማስቀመጦች ለዚያ መሣሪያ Askን ካላጠፉት በስተቀር መጀመሪያ ፈቃድዎን ይጠይቃሉ፤ የሥራ መጽሐፉን፣ ሉሁን እና ክልሉን ያሳያሉ። ይህን የሚያበሩት የተከፈቱ ፋይሎችዎን ለሚያምኗቸው ቦቶች ብቻ ይሁን።",
+    "unavailable": "በዚህ ኮምፒውተር ላይ አይገኝም፦ {problem}",
+    "ready": "ዴስክቶፕ Microsoft Excel ይገኛል።",
+    "group": "የተከፈቱ የExcel የሥራ መጽሐፍት",
+    "tools": {
+      "list": "የተከፈቱ የExcel የሥራ መጽሐፍትን ዘርዝር",
+      "read": "በተከፈቱ የExcel የሥራ መጽሐፍት ውስጥ ክልሎችን አንብብ",
+      "write": "በተከፈቱ የExcel የሥራ መጽሐፍት ውስጥ ሕዋሶችን ቀይር",
+      "save": "የተከፈቱ የExcel የሥራ መጽሐፍትን አስቀምጥ"
+    }
   }
 }

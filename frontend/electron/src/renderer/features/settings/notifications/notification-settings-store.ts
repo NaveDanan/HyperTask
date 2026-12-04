@@ -39,10 +39,16 @@ export function initNotificationSettings(reload = false): Promise<void> {
   return initializing;
 }
 
-async function save() {
-  const state = useNotificationSettingsStore.getState();
-  await KeyValueStorage.set(SHOW_NOTIFICATION_ICON_KEY, String(state.isShowNotificationsIconEnabled));
-  const result = await UserEventSetNotificationSettings({ notificationsEnabled: state.isNotificationsEnabled });
+/**
+ * Each toggle saves only its own setting: the icon toggle is a window preference and never writes the notifications
+ * switch back to the core, so a value a bot changed meanwhile (core-personal tools) is not overwritten with the
+ * window's older copy.
+ */
+async function saveShowNotificationIcon(enabled: boolean) {
+  await KeyValueStorage.set(SHOW_NOTIFICATION_ICON_KEY, String(enabled));
+}
+async function saveNotificationsEnabled(enabled: boolean) {
+  const result = await UserEventSetNotificationSettings({ notificationsEnabled: enabled });
   if (!result.ok) console.error(result.error.msg);
 }
 
@@ -50,12 +56,12 @@ export const notificationSettingsActions = {
   async toggleNotificationsEnabled() {
     await initNotificationSettings();
     useNotificationSettingsStore.setState((s) => ({ isNotificationsEnabled: !s.isNotificationsEnabled }));
-    await save();
+    await saveNotificationsEnabled(useNotificationSettingsStore.getState().isNotificationsEnabled);
   },
   async toggleShowNotificationIconEnabled() {
     await initNotificationSettings();
     useNotificationSettingsStore.setState((s) => ({ isShowNotificationsIconEnabled: !s.isShowNotificationsIconEnabled }));
-    await save();
+    await saveShowNotificationIcon(useNotificationSettingsStore.getState().isShowNotificationsIconEnabled);
   },
 };
 

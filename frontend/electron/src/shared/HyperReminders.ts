@@ -46,7 +46,8 @@ export interface HyperRemindersSnapshot {
   receipt: number;
 }
 
-export type HyperRemindersResult<T> = { ok: true; value: T } | { ok: false; code: 'unavailable' | 'invalid' | 'email_unavailable' | 'missing' };
+/** 'changed': the reminder changed since the caller read it (a Hyper-Bot change approved against an older revision). */
+export type HyperRemindersResult<T> = { ok: true; value: T } | { ok: false; code: 'unavailable' | 'invalid' | 'email_unavailable' | 'missing' | 'changed' };
 export interface HyperRemindersApi {
   snapshot(workspaceId: string, locale: string): Promise<HyperRemindersResult<HyperRemindersSnapshot>>;
   act(workspaceId: string, command: HyperReminderCommand): Promise<HyperRemindersResult<null>>;

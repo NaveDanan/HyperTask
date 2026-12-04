@@ -482,16 +482,23 @@ pub(crate) async fn delete_rows_handler(
 pub(crate) async fn duplicate_row_handler(
   data: AFPluginData<DatabaseViewRowIdPB>,
   manager: AFPluginState<Weak<DatabaseManager>>,
-) -> Result<(), HyperError> {
+) -> DataResult<RowMetaPB, HyperError> {
   let manager = upgrade_manager(manager)?;
   let params: RowIdParams = data.into_inner().try_into()?;
   let database_editor = manager
     .get_database_editor_with_view_id(&params.view_id)
     .await?;
-  database_editor
+  // The new row (the copy), so a caller can address it without diffing the rows before and after.
+  let row_order = database_editor
     .duplicate_row(&params.view_id, &params.row_id)
     .await?;
-  Ok(())
+  match database_editor
+    .get_row_meta(&params.view_id, &row_order.id)
+    .await
+  {
+    Some(row_meta) => data_result_ok(row_meta),
+    None => data_result_ok(RowMetaPB::from(row_order)),
+  }
 }
 
 #[tracing::instrument(level = "debug", skip(data, manager), err)]

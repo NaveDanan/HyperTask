@@ -216,6 +216,11 @@ export interface HypertaskApi {
     /** Messages the core posts to stream ports (search, AI streaming, upload progress). */
     onPortMessage(listener: (port: bigint, value: unknown) => void): () => void;
     onExit(listener: (code: number | null) => void): () => void;
+    /**
+     * Registers work that must finish before the app stops the core on quit (e.g. saving open document pages).
+     * Main asks every window to flush and waits, bounded, for the handlers to settle.
+     */
+    onFlushRequest(handler: () => Promise<void> | void): () => void;
   };
   app: {
     info(): Promise<AppInfo>;
@@ -248,6 +253,11 @@ export interface HypertaskApi {
     /** SharedPreferences.setDouble: written as a Dart double (1920.0). */
     setDouble(key: string, value: number): Promise<void>;
     remove(key: string): Promise<void>;
+    /**
+     * Sets (string) and removes (null) several keys in one write of the preferences file, so they change together.
+     * Optional: an older preload lacks it and the caller falls back to set and remove.
+     */
+    update?(changes: Record<string, string | null>): Promise<void>;
   };
   fs: {
     exists(path: string): Promise<boolean>;
@@ -358,6 +368,8 @@ export const IpcChannel = {
   CoreNotification: 'core:notification',
   CorePortMessage: 'core:port-message',
   CoreExit: 'core:exit',
+  CoreFlushRequest: 'core:flush-request',
+  CoreFlushDone: 'core:flush-done',
   AppInfo: 'app:info',
   AppDeviceId: 'app:device-id',
   AppRelaunch: 'app:relaunch',
@@ -375,6 +387,7 @@ export const IpcChannel = {
   PrefsSet: 'prefs:set',
   PrefsSetDouble: 'prefs:set-double',
   PrefsRemove: 'prefs:remove',
+  PrefsUpdate: 'prefs:update',
   FsExists: 'fs:exists',
   FsEnsureDir: 'fs:ensure-dir',
   FsReadText: 'fs:read-text',

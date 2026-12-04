@@ -285,3 +285,45 @@ it('invalidates cached Outlook connections on presence change and prompts an imm
     h.unregister(); expect(off).toHaveBeenCalledOnce();
   } finally { await h.hub.stop(); }
 });
+
+it('serves a project files folder without any bot, so removing the first bot keeps the project Files panel working', async () => {
+  const { HyperBotWorkspace } = await import('./HyperBotWorkspace');
+  const project = '44444444-4444-4444-8444-444444444444';
+  const hidden = '55555555-5555-4555-8555-555555555555';
+  let workspace: InstanceType<typeof HyperBotWorkspace> | null = null;
+  const hub = new HyperBotsHub({
+    directory: dir, identity: async () => A,
+    create: (_user, file) => {
+      workspace = new HyperBotWorkspace(path.join(path.dirname(file), 'bot-files'));
+      return new HyperBotsRuntime({ store: new HyperBotsStore(file), engine, defaultModel: async () => 'm', tools: new HyperBotsTools([]), workspace,
+        resolveProject: async id => id === project ? { id, name: 'Website' } : null });
+    },
+  });
+  const contents = { mainFrame: {}, isDestroyed: vi.fn(() => false), send: vi.fn() };
+  const trustedWindows = new HyperTrustedWindows();
+  trustedWindows.add({ webContents: contents, isDestroyed: () => false } as never);
+  const unregister = registerHyperBotsIpc(trustedWindows, { hub, newsletter: { status: vi.fn(async () => null), save: vi.fn(async () => null) }, connections: vi.fn(async () => CONNECTIONS), models: vi.fn(async () => []) });
+  const call = (channel: string, args?: unknown) => ipc.handlers.get(channel)!({ sender: contents, senderFrame: contents.mainFrame }, args);
+  try {
+    expect(await call(B.Open, {})).toMatchObject({ ok: true });
+    for (const id of [project, hidden]) {
+      workspace!.ensureScopeFilesDir({ kind: 'project', projectId: id });
+      fs.writeFileSync(path.join(workspace!.scopeFilesDir({ kind: 'project', projectId: id }), 'plan.md'), '# Plan');
+    }
+    // The owner removes the first bot (the one the project page used to borrow).
+    const settings = (await call(B.Open, {})).value.settings;
+    expect(settings.bots[0].id).toBe('scout');
+    expect(await call(B.SaveSettings, { ...settings, bots: settings.bots.slice(1), rooms: [{ id: 'solo', name: 'Solo', botIds: [settings.bots[1].id] }] })).toMatchObject({ ok: true });
+    expect(await call(B.ListFiles, { botId: 'scout', projectId: project })).toMatchObject({ ok: false, message: expect.stringMatching(/bot folder is unavailable/) });
+
+    expect(await call(B.ListProjectFiles, { projectId: project })).toEqual({ ok: true, value: [expect.objectContaining({ name: 'plan.md', size: 6 })] });
+    // A project the owner cannot access stays closed, and the target is validated.
+    expect(await call(B.ListProjectFiles, { projectId: hidden })).toMatchObject({ ok: false, message: expect.stringMatching(/no longer have access/) });
+    expect(await call(B.DeleteProjectFile, { projectId: hidden, name: 'plan.md' })).toMatchObject({ ok: false });
+    expect(await call(B.ListProjectFiles, { projectId: 'not-a-project' })).toMatchObject({ ok: false, kind: 'format' });
+    expect(await call(B.DeleteProjectFile, { projectId: project, name: '../escape.md' })).toMatchObject({ ok: false, kind: 'format' });
+    expect(await call(B.DeleteProjectFile, { projectId: project, name: 'plan.md', digest: 'f'.repeat(64) })).toMatchObject({ ok: false, message: expect.stringMatching(/removed or changed/) });
+    expect(await call(B.DeleteProjectFile, { projectId: project, name: 'plan.md' })).toEqual({ ok: true, value: [] });
+    expect(fs.existsSync(path.join(workspace!.scopeFilesDir({ kind: 'project', projectId: hidden }), 'plan.md'))).toBe(true);
+  } finally { unregister(); await hub.stop(); }
+});

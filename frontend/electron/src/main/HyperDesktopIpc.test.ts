@@ -32,6 +32,7 @@ const SNAPSHOT: HyperDesktopSettingsSnapshot = {
   hotkey: 'Ctrl+Alt+Space',
   hotkeyRegistered: true,
   updateReleaseUri: HYPER_UPDATES_DEFAULT_URI,
+  developerMode: false,
 };
 
 describe('HyperDesktopIpc', () => {

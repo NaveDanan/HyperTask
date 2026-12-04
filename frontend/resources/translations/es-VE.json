@@ -1586,5 +1586,118 @@
     "betaLabel": "BETA",
     "betaTooltip": "Actualmente solo admitimos la búsqueda de páginas.",
     "fromTrashHint": "De la papelera"
+  },
+  "hyperDesktop": {
+    "developerSectionTitle": "Desarrollador",
+    "developerMode": {
+      "title": "Modo de desarrollador",
+      "description": "Muestra detalles para desarrolladores, como las herramientas principales de Hyper-Bot en la configuración del bot. Los bots pueden usar las herramientas principales tanto si esta opción está activada como si no; solo hace que se muestren junto con su configuración de aprobación."
+    }
+  },
+  "hyperFolderBrowser": {
+    "sort": {
+      "name": "Nombre",
+      "modified": "Fecha de modificación",
+      "type": "Tipo",
+      "size": "Tamaño"
+    },
+    "view": {
+      "grid": "Iconos grandes",
+      "tiles": "Mosaicos",
+      "list": "Lista",
+      "details": "Detalles"
+    },
+    "viewToggle": "Vista {view}",
+    "viewMenu": "Vista: {view}",
+    "viewButton": "Vista",
+    "layout": "Diseño",
+    "sortButton": "Ordenar",
+    "sortBy": "Ordenar por",
+    "sortMenu": "Ordenar por {key}, {direction}",
+    "ascending": "Ascendente",
+    "descending": "Descendente",
+    "ascendingState": "ascendente",
+    "descendingState": "descendente",
+    "items": {
+      "one": "{} elemento",
+      "other": "{} elementos"
+    },
+    "results": {
+      "one": "{} resultado",
+      "other": "{} resultados"
+    },
+    "folderAria": "Carpeta {name}, {items}",
+    "fileFolder": "Carpeta de archivos",
+    "fileFolderItems": "Carpeta de archivos · {items}",
+    "actions": "Acciones",
+    "upOneLevel": "Subir un nivel",
+    "upOneLevelHint": "Subir un nivel (Retroceso)",
+    "folderPath": "Ruta de la carpeta",
+    "openFolder": "Abrir carpeta",
+    "openFolderNamed": "Abrir la carpeta {name}",
+    "open": "Abrir",
+    "close": "Cerrar",
+    "openFile": "Abrir {name}",
+    "closePreviewOf": "Cerrar la vista previa de {name}",
+    "previewOf": "Vista previa de {name}",
+    "download": "Descargar",
+    "downloadFile": "Descargar {name}",
+    "deleteFile": "Eliminar {name}",
+    "confirmDelete": "Confirmar la eliminación de {name}",
+    "keep": "Conservar",
+    "delete": "Eliminar",
+    "emptyFile": "(Archivo vacío)",
+    "emptyTitle": "Esta carpeta está vacía",
+    "emptyDescription": "Los archivos creados o subidos aquí aparecerán en esta carpeta.",
+    "loading": "Cargando archivos…",
+    "noMatch": "Ningún archivo coincide con “{query}”",
+    "clearFilter": "Borrar filtro",
+    "filterFiles": "Filtrar archivos",
+    "search": "Buscar en {folder}",
+    "upload": "Subir",
+    "uploading": "Subiendo…",
+    "refresh": "Actualizar",
+    "saved": "Se guardó {name}.",
+    "viewModeGroup": "Modo de vista de carpeta",
+    "errors": {
+      "openFolder": "No se pudo abrir la carpeta.",
+      "refresh": "No se pudo actualizar la carpeta.",
+      "openFile": "No se pudo abrir {name}.",
+      "saveFile": "No se pudo guardar {name}.",
+      "deleteFile": "No se pudo eliminar {name}."
+    }
+  },
+  "hyperProjectFiles": {
+    "title": "Archivos del proyecto",
+    "fileCount": {
+      "one": "{} archivo",
+      "other": "{} archivos"
+    },
+    "folderTitle": "Archivos de {project}",
+    "folderPath": "{project} / Archivos",
+    "folderPathFallback": "Proyecto / Archivos",
+    "openFolder": "Abrir carpeta del proyecto",
+    "emptyTitle": "No hay archivos del proyecto",
+    "emptyDescription": "Aquí se guardan los archivos que Hyper-Bot crea para este proyecto.",
+    "loadFailed": "No se pudieron cargar los archivos del proyecto.",
+    "unavailable": "Los archivos del proyecto no están disponibles."
+  },
+  "hyperBotTools": {
+    "coreTitle": "Herramientas básicas",
+    "coreRegion": "Herramientas básicas de @{botId}",
+    "coreIntro": "Cada bot tiene herramientas básicas para trabajar en la aplicación HyperTask. Las lecturas piden aprobación en Supervised, las escrituras la piden a menos que el bot tenga acceso Full, y las herramientas destructivas la piden cada vez a menos que desactives Ask para esa herramienta."
+  },
+  "hyperBotLiveExcel": {
+    "title": "Permitir que este bot controle los libros de Excel abiertos",
+    "description": "El bot puede enumerar, leer y modificar los libros abiertos en Microsoft Excel para escritorio en Windows. Los cambios y los guardados te piden aprobación primero y muestran el libro, la hoja y el rango, a menos que desactives Ask para esa herramienta. Activa esta opción solo para bots a los que les confíes tus archivos abiertos.",
+    "unavailable": "No disponible en este PC: {problem}",
+    "ready": "Microsoft Excel para escritorio está disponible.",
+    "group": "Libros de Excel abiertos",
+    "tools": {
+      "list": "Enumerar los libros de Excel abiertos",
+      "read": "Leer rangos en los libros de Excel abiertos",
+      "write": "Cambiar celdas en los libros de Excel abiertos",
+      "save": "Guardar los libros de Excel abiertos"
+    }
   }
 }

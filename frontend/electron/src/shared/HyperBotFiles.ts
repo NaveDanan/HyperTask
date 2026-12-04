@@ -25,24 +25,54 @@ export function hyperBotWorkspaceFileName(path: string) {
   return HyperBotFileName.safeParse(path.replace(/^\.\//, '').replace(/^files\//, '')).data;
 }
 export const HyperBotFileBotId = z.string().regex(/^[a-z0-9-]{1,32}$/);
+export const HyperBotProjectId = z.uuid();
+export const HyperBotProjectName = z.string().trim().min(1).max(200);
 export const HyperBotFileDigest = z.string().regex(/^[a-f0-9]{64}$/);
 export const HyperBotFileType = z.enum(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'pdf', 'docx', 'xlsx', 'pptx', 'text']);
 export type HyperBotFileType = z.infer<typeof HyperBotFileType>;
+export type HyperBotFileScope =
+  | { kind: 'bot'; botId: string }
+  | { kind: 'project'; projectId: string };
+export type HyperBotProjectRef = { id: string; name: string };
+export type HyperBotProjectResolver = (projectId: string) => Promise<HyperBotProjectRef | null>;
+/** A project's files folder (<account>/projects/<projectId>/files), shared by every bot of the account. */
+export type HyperBotProjectFolder = { projectId: string; files: number; size: number; modifiedAt?: string };
 export const HyperBotFileInfo = z.strictObject({
-  name: HyperBotFileName, size: z.int().min(0),
+  name: HyperBotFileName,
+  size: z.int().min(0),
+  modifiedAt: z.string().optional(),
 });
 export type HyperBotFileInfo = z.infer<typeof HyperBotFileInfo>;
 export const HyperBotAttachment = HyperBotFileInfo.extend({
   size: HyperBotFileInfo.shape.size.max(HYPER_BOT_FILE_BYTES),
-  botId: HyperBotFileBotId, type: HyperBotFileType, digest: HyperBotFileDigest, botInstance: z.uuid().optional(),
+  botId: HyperBotFileBotId,
+  type: HyperBotFileType,
+  digest: HyperBotFileDigest,
+  botInstance: z.uuid().optional(),
+  projectId: HyperBotProjectId.optional(),
+  projectName: HyperBotProjectName.optional(),
 });
 export type HyperBotAttachment = z.infer<typeof HyperBotAttachment>;
 export const HyperBotArtifact = HyperBotAttachment.omit({ type: true }).extend({
   label: z.string().min(1).max(160).optional(), sheet: z.string().min(1).max(31).optional(), range: z.string().min(1).max(32).optional(),
 });
 export type HyperBotArtifact = z.infer<typeof HyperBotArtifact>;
-export const HyperBotFileTarget = z.strictObject({ botId: HyperBotFileBotId, name: HyperBotFileName, digest: HyperBotFileDigest.optional(), botInstance: z.uuid().optional() });
+export const HyperBotFileTarget = z.strictObject({
+  botId: HyperBotFileBotId,
+  name: HyperBotFileName,
+  digest: HyperBotFileDigest.optional(),
+  botInstance: z.uuid().optional(),
+  projectId: HyperBotProjectId.optional(),
+  projectName: HyperBotProjectName.optional(),
+});
 export type HyperBotFileTarget = z.infer<typeof HyperBotFileTarget>;
+/** A file in a project's files folder, addressed without any bot (the project page's Files section). */
+export const HyperBotProjectFileTarget = z.strictObject({
+  projectId: HyperBotProjectId,
+  name: HyperBotFileName,
+  digest: HyperBotFileDigest.optional(),
+});
+export type HyperBotProjectFileTarget = z.infer<typeof HyperBotProjectFileTarget>;
 
 export const HyperBotUploads = z.array(z.strictObject({
   name: HyperBotFileName,

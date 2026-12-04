@@ -4,6 +4,7 @@ import { hyperReadProjectViews } from './HyperGeneralAggregation';
 import { hyperAggregateSources, hyperMapProjects, hyperUnlockedViewLineage } from '@shared/HyperGeneralAggregation';
 import { hyperHubHash } from './hyper-task-hub/HyperTaskHubStore';
 import { HyperBotsProjectManagement, type HyperBotsProjectOptions } from './HyperBotsProjectManagement';
+import { hyperBotsScaffoldProject, type HyperBotsScaffoldDeps, type HyperBotsScaffoldRunOptions } from './HyperBotsProjectScaffold';
 import type { HyperBotsCreateProject, HyperBotsProjectMembers, HyperBotsShareProject } from './HyperBotsProjectTools';
 import type { HyperBotsDelivery } from '@shared/HyperBots';
 import { FieldSettingsChangesetPBSchema, FieldVisibility } from '@shared/protobuf/hyper-database2/field_settings_entities_pb';
@@ -42,6 +43,9 @@ import { HyperBotsProjectCore, type HyperBotsProjectRequest } from './HyperBotsP
 import type { HyperBotsProjectCreate, HyperBotsProjectDestination, HyperBotsProjectFindPeople, HyperBotsProjectListViews, HyperBotsProjectSearch, HyperBotsProjectUpdate } from './HyperBotsProjectTools';
 import { HyperBotsToolError, type HyperBotsBinding } from './HyperBotsRuntime';
 
+/** Default names of the views hypertask_create_project_view adds, and their card labels. */
+const PROJECT_VIEW_NAMES = { board: 'Hyper-Kanban', gantt: 'Hyper-Gantt', calendar: 'Hyper-Event', grid: 'Hyper-Table' } as const;
+const PROJECT_VIEW_LAYOUTS = { board: 'Kanban', gantt: 'Gantt', calendar: 'Calendar', grid: 'Table' } as const;
 const decoder = new TextDecoder();
 const strictDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const textPropertyTypes = new Set([FieldType.RichText, FieldType.Number, FieldType.Summary, FieldType.Translate]);
@@ -180,7 +184,28 @@ export class HyperBotsProjectTasks {
     this.projects = new HyperBotsProjectManagement(request, userKey, options);
   }
   bindCreateProject(input: HyperBotsCreateProject, signal: AbortSignal) { return this.projects.bindCreateProject(input, signal); }
-  createProject(input: HyperBotsCreateProject, signal: AbortSignal, approved?: string | null) { return this.serialize(() => this.projects.createProject(input, signal, approved)); }
+  /** A project with its views and, when requested, a homepage, pages, starter tasks and files (see HyperBotsProjectScaffold). */
+  createProject(input: HyperBotsCreateProject, signal: AbortSignal, approved?: string | null, scaffold: HyperBotsScaffoldDeps = {}, options?: HyperBotsScaffoldRunOptions) {
+    return this.serialize(async () => {
+      // Starter files are checked against the account and workspace this setup started in, right before each write.
+      const pinned = input.files?.length ? new HyperBotsProjectCore(this.request, this.userKey, signal) : undefined;
+      await pinned?.pin();
+      return hyperBotsScaffoldProject(input, signal, scaffold, options, {
+        createProject: () => this.projects.createProject(input, signal, approved),
+        // Already inside the mutation queue: tasks are written directly, once each.
+        createTask: task => this.writeTask(task, signal),
+        confirmProject: async projectId => {
+          if (!pinned) throw new HyperBotsToolError('refused', 'The project could not be checked.');
+          await pinned.pin();
+          const { items } = await pinned.read('GetAllViews', RepeatedViewPBSchema);
+          if (!await this.readProject(pinned, items, projectId)) {
+            throw new HyperBotsToolError('refused', 'The project was moved to the trash, removed or is no longer a top-level project, so the file was not saved.');
+          }
+          await pinned.pin();
+        },
+      });
+    });
+  }
   bindProjectMembers(input: HyperBotsProjectMembers, signal: AbortSignal) { return this.projects.bindProjectMembers(input, signal); }
   listProjectMembers(input: HyperBotsProjectMembers, signal: AbortSignal, approved?: string | null) { return this.projects.listProjectMembers(input, signal, approved); }
   bindShareProject(input: HyperBotsShareProject, signal: AbortSignal) { return this.projects.bindShareProject(input, signal); }
@@ -380,22 +405,23 @@ export class HyperBotsProjectTasks {
   }
 
   private mutate(input: HyperBotsProjectCreate | HyperBotsProjectUpdate, signal: AbortSignal, approved?: string | null) {
-    const work = this.mutations.then(async () => {
-      const scope = await this.destination(input, signal, approved);
-      const rowId = 'rowId' in input ? input.rowId : undefined;
-      if (scope.kind !== 'gantt' && (input.startDate || input.endDate || ('clearSchedule' in input && input.clearSchedule))) {
-        throw new HyperBotsToolError('args', 'Select a Gantt view to change a task schedule.');
-      }
-      if (!scope.view && rowId) throw new HyperBotsToolError('refused', 'The General Kanban does not have that task.');
-      const view = scope.view ?? await scope.core.write('CreateView', ViewPBSchema, CreateViewPayloadPBSchema, {
-        parentViewId: (await ensureHyperGeneralProjectCore(scope.core, scope.workspaceId)).id, layout: ViewLayoutPB.Board, name: 'Hyper-Kanban',
-        oneOfExtra: { case: 'extra', value: JSON.stringify({ hyper_general_kanban: true }) },
-      });
-      if (view.oneOfIsLocked.value) throw new HyperBotsToolError('refused', 'The selected view is locked.');
-      return this.changeTask(await this.table(scope.core, view), input, rowId);
+    return this.serialize(() => this.writeTask(input, signal, approved));
+  }
+
+  /** Creates or edits one task. Callers hold the mutation queue (mutate, or a project setup). */
+  private async writeTask(input: HyperBotsProjectCreate | HyperBotsProjectUpdate, signal: AbortSignal, approved?: string | null) {
+    const scope = await this.destination(input, signal, approved);
+    const rowId = 'rowId' in input ? input.rowId : undefined;
+    if (scope.kind !== 'gantt' && (input.startDate || input.endDate || ('clearSchedule' in input && input.clearSchedule))) {
+      throw new HyperBotsToolError('args', 'Select a Gantt view to change a task schedule.');
+    }
+    if (!scope.view && rowId) throw new HyperBotsToolError('refused', 'The General Kanban does not have that task.');
+    const view = scope.view ?? await scope.core.write('CreateView', ViewPBSchema, CreateViewPayloadPBSchema, {
+      parentViewId: (await ensureHyperGeneralProjectCore(scope.core, scope.workspaceId)).id, layout: ViewLayoutPB.Board, name: 'Hyper-Kanban',
+      oneOfExtra: { case: 'extra', value: JSON.stringify({ hyper_general_kanban: true }) },
     });
-    this.mutations = work.catch(() => {});
-    return work;
+    if (view.oneOfIsLocked.value) throw new HyperBotsToolError('refused', 'The selected view is locked.');
+    return this.changeTask(await this.table(scope.core, view), input, rowId);
   }
 
   private async table(core: HyperBotsProjectCore, view: ViewPB) {
@@ -585,6 +611,26 @@ export class HyperBotsProjectTasks {
     }
     return '\u200E' + names.join(' / ');
   }
+  /**
+   * A dedicated top-level project in the signed-in account's current workspace, or null (General and child views are
+   * not projects). The project itself is read with GetView, which checks access, and its name is the one it shows now.
+   */
+  async projectRef(projectId: string, signal: AbortSignal): Promise<{ id: string; name: string } | null> {
+    const { core, items } = await this.index(signal);
+    const project = await this.readProject(core, items, projectId);
+    if (!project) return null;
+    await core.pin();
+    return { id: project.id, name: project.name.trim().slice(0, 200) || 'Untitled project' };
+  }
+  /** The project as GetView returns it (with its access check), when it is still a dedicated top-level project. */
+  private async readProject(core: HyperBotsProjectCore, items: readonly ViewPB[], projectId: string): Promise<ViewPB | null> {
+    if (!hyperProjectViews(items).some(view => view.id === projectId)) return null;
+    let project: ViewPB;
+    try { project = await core.read('GetView', ViewPBSchema, ViewIdPBSchema, { value: projectId }); } catch { return null; }
+    // Still a dedicated top-level project as GetView sees it (not moved under another page or into a space).
+    if (project.id !== projectId || !hyperProjectViews(items.map(view => view.id === project.id ? project : view)).some(view => view.id === projectId)) return null;
+    return project;
+  }
   async listProjects(input: HyperBotsListProjects, signal: AbortSignal, approved?: string | null) {
     const { core, items } = await this.index(signal, approved);
     const projects = hyperProjectViews(items).filter(view => !input.query || fold(view.name).includes(fold(input.query)));
@@ -610,14 +656,15 @@ export class HyperBotsProjectTasks {
   }
   async bindProjectView(input: HyperBotsCreateProjectView, signal: AbortSignal): Promise<HyperBotsBinding> {
     const { project, items, fingerprint } = await this.projectViewScope(input, signal);
-    return { destination: this.label(project, items), fingerprint, card: [{ label: 'View', value: input.name || ({ board: 'Hyper-Kanban', gantt: 'Hyper-Gantt', calendar: 'Hyper-Event' }[input.kind]) }, { label: 'Layout', value: ({ board: 'Kanban', gantt: 'Gantt', calendar: 'Calendar' } as const)[input.kind] }] };
+    return { destination: this.label(project, items), fingerprint, card: [{ label: 'View', value: input.name || PROJECT_VIEW_NAMES[input.kind] }, { label: 'Layout', value: PROJECT_VIEW_LAYOUTS[input.kind] }] };
   }
   createProjectView(input: HyperBotsCreateProjectView, signal: AbortSignal, approved?: string | null) {
     return this.serialize(async () => {
       const { core, project, items } = await this.projectViewScope(input, signal, approved);
-      const existing = items.find(view => hyperProjectForView(view, items)?.id === project.id && (input.kind === 'calendar' ? view.layout === ViewLayoutPB.Calendar : hyperTaskViewKind(view) === input.kind));
+      const kindOf = (view: ViewPB) => view.layout === ViewLayoutPB.Calendar ? 'calendar' : hyperTaskViewKind(view) ?? (view.layout === ViewLayoutPB.Grid ? 'grid' : undefined);
+      const existing = items.find(view => hyperProjectForView(view, items)?.id === project.id && view.id !== project.id && kindOf(view) === input.kind);
       const view = existing ?? await core.write('CreateView', ViewPBSchema, CreateViewPayloadPBSchema, {
-        parentViewId: project.id, name: input.name || ({ board: 'Hyper-Kanban', gantt: 'Hyper-Gantt', calendar: 'Hyper-Event' }[input.kind]),
+        parentViewId: project.id, name: input.name || PROJECT_VIEW_NAMES[input.kind],
         layout: input.kind === 'board' ? ViewLayoutPB.Board : input.kind === 'calendar' ? ViewLayoutPB.Calendar : ViewLayoutPB.Grid,
         ...(input.kind === 'gantt' ? { oneOfExtra: { case: 'extra' as const, value: JSON.stringify({ hyper_layout: 'gantt' }) } } : {}),
       });

@@ -2182,6 +2182,11 @@
       "registered": "פעיל",
       "unavailable": "לא זמין",
       "conflictHint": "ייתכן שאפליקציה אחרת משתמשת ב-{hotkey}."
+    },
+    "developerSectionTitle": "מפתחים",
+    "developerMode": {
+      "title": "מצב מפתח",
+      "description": "הצג פרטים למפתחים, כמו כלי הליבה של Hyper-Bot בהגדרות הבוט. בוטים יכולים להשתמש בכלי הליבה בין אם האפשרות פעילה ובין אם לא; היא רק מציגה אותם ואת הגדרות האישור שלהם."
     }
   },
   "hyperVoiceNameAliases": {
@@ -2311,5 +2316,111 @@
     "errorTitle": "אירעה שגיאה",
     "genericError": "לא ניתן להשלים את הפקודה הקולית.",
     "tryAgain": "נסה שוב"
+  },
+  "hyperFolderBrowser": {
+    "sort": {
+      "name": "שם",
+      "modified": "תאריך שינוי",
+      "type": "סוג",
+      "size": "גודל"
+    },
+    "view": {
+      "grid": "סמלים גדולים",
+      "tiles": "אריחים",
+      "list": "רשימה",
+      "details": "פרטים"
+    },
+    "viewToggle": "תצוגת {view}",
+    "viewMenu": "תצוגה: {view}",
+    "viewButton": "תצוגה",
+    "layout": "פריסה",
+    "sortButton": "מיון",
+    "sortBy": "מיון לפי",
+    "sortMenu": "מיון לפי {key}, {direction}",
+    "ascending": "סדר עולה",
+    "descending": "סדר יורד",
+    "ascendingState": "בסדר עולה",
+    "descendingState": "בסדר יורד",
+    "items": {
+      "one": "{} פריט",
+      "other": "{} פריטים"
+    },
+    "results": {
+      "one": "{} תוצאה",
+      "other": "{} תוצאות"
+    },
+    "folderAria": "תיקייה {name}, {items}",
+    "fileFolder": "תיקיית קבצים",
+    "fileFolderItems": "תיקיית קבצים · {items}",
+    "actions": "פעולות",
+    "upOneLevel": "רמה אחת למעלה",
+    "upOneLevelHint": "רמה אחת למעלה (Backspace)",
+    "folderPath": "נתיב התיקייה",
+    "openFolder": "פתיחת תיקייה",
+    "openFolderNamed": "פתיחת התיקייה {name}",
+    "open": "פתיחה",
+    "close": "סגירה",
+    "openFile": "פתיחת {name}",
+    "closePreviewOf": "סגירת התצוגה המקדימה של {name}",
+    "previewOf": "תצוגה מקדימה של {name}",
+    "download": "הורדה",
+    "downloadFile": "הורדת {name}",
+    "deleteFile": "מחיקת {name}",
+    "confirmDelete": "אישור מחיקת {name}",
+    "keep": "להשאיר",
+    "delete": "מחיקה",
+    "emptyFile": "(קובץ ריק)",
+    "emptyTitle": "התיקייה הזו ריקה",
+    "emptyDescription": "קבצים שייווצרו או יועלו כאן יופיעו בתיקייה הזו.",
+    "loading": "טוען קבצים…",
+    "noMatch": "אין קבצים התואמים ל-“{query}”",
+    "clearFilter": "ניקוי המסנן",
+    "filterFiles": "סינון קבצים",
+    "search": "חיפוש ב-{folder}",
+    "upload": "העלאה",
+    "uploading": "מעלה…",
+    "refresh": "רענון",
+    "saved": "{name} נשמר.",
+    "viewModeGroup": "מצב התצוגה של התיקייה",
+    "errors": {
+      "openFolder": "לא ניתן היה לפתוח את התיקייה.",
+      "refresh": "לא ניתן היה לרענן את התיקייה.",
+      "openFile": "לא ניתן היה לפתוח את {name}.",
+      "saveFile": "לא ניתן היה לשמור את {name}.",
+      "deleteFile": "לא ניתן היה למחוק את {name}."
+    }
+  },
+  "hyperProjectFiles": {
+    "title": "קבצי הפרויקט",
+    "fileCount": {
+      "one": "{} קובץ",
+      "other": "{} קבצים"
+    },
+    "folderTitle": "הקבצים של {project}",
+    "folderPath": "{project} / קבצים",
+    "folderPathFallback": "פרויקט / קבצים",
+    "openFolder": "פתיחת תיקיית הפרויקט",
+    "emptyTitle": "אין קבצי פרויקט",
+    "emptyDescription": "קבצים ש-Hyper-Bot יוצר עבור הפרויקט הזה נשמרים כאן.",
+    "loadFailed": "לא ניתן היה לטעון את קבצי הפרויקט.",
+    "unavailable": "קבצי הפרויקט אינם זמינים."
+  },
+  "hyperBotTools": {
+    "coreTitle": "כלי ליבה",
+    "coreRegion": "כלי הליבה של @{botId}",
+    "coreIntro": "לכל בוט יש כלי ליבה לעבודה באפליקציית HyperTask. קריאות מבקשות אישור ברמת Supervised, כתיבות מבקשות אישור אלא אם לבוט יש גישת Full, וכלים הרסניים מבקשים אישור בכל פעם אלא אם תכבה את Ask עבור הכלי הזה."
+  },
+  "hyperBotLiveExcel": {
+    "title": "אפשר לבוט הזה לשלוט בחוברות עבודה פתוחות של Excel",
+    "description": "הבוט יכול להציג, לקרוא ולשנות חוברות עבודה הפתוחות ב-Microsoft Excel לשולחן העבודה ב-Windows. לפני שינויים ושמירות תתבקש קודם לאשר, ויוצגו חוברת העבודה, הגיליון והטווח, אלא אם תכבה את Ask עבור הכלי הזה. הפעל זאת רק עבור בוטים שאתה סומך עליהם עם הקבצים הפתוחים שלך.",
+    "unavailable": "לא זמין במחשב הזה: {problem}",
+    "ready": "Microsoft Excel לשולחן העבודה זמין.",
+    "group": "חוברות עבודה פתוחות של Excel",
+    "tools": {
+      "list": "הצגת חוברות עבודה פתוחות של Excel",
+      "read": "קריאת טווחים בחוברות עבודה פתוחות של Excel",
+      "write": "שינוי תאים בחוברות עבודה פתוחות של Excel",
+      "save": "שמירת חוברות עבודה פתוחות של Excel"
+    }
   }
 }

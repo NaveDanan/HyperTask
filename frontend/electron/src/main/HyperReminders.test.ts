@@ -169,6 +169,54 @@ describe('desktop reminders', () => {
     expect(notify).toHaveBeenCalledOnce();
   });
 
+  it('refuses a change approved against an older revision, checked with the write', () => {
+    const service = open();
+    service.act(workspace, { type: 'save', input });
+    const { id, revision } = snapshot(service).reminders[0];
+    vi.advanceTimersByTime(1);
+    // The panel edits the reminder; a bot change approved against the earlier revision must not overwrite it.
+    expect(service.act(workspace, { type: 'save', id, input: { ...input, title: 'Panel edit' } }).ok).toBe(true);
+    expect(service.act(workspace, { type: 'save', id, input: { ...input, title: 'Bot edit' } }, { revision })).toEqual({ ok: false, code: 'changed' });
+    expect(service.act(workspace, { type: 'delete', id }, { revision })).toEqual({ ok: false, code: 'changed' });
+    expect(snapshot(service).reminders[0]).toMatchObject({ id, input: { title: 'Panel edit' } });
+    const current = snapshot(service).reminders[0].revision;
+    expect(service.act(workspace, { type: 'delete', id }, { revision: current }).ok).toBe(true);
+    expect(snapshot(service).reminders).toEqual([]);
+  });
+
+  it('reports whether HyperCloud acknowledged a removal, and never for another account', async () => {
+    let acknowledge = false;
+    const write = vi.fn(async (_workspaceId: string, change: HyperCloudReminderChange): Promise<HyperCloudReminder> => {
+      if (!acknowledge) throw new Error('offline');
+      return { ...change, createdAt: new Date(start).toISOString(), updatedAt: new Date().toISOString(), emailedAt: null, emailUncertain: false };
+    });
+    const service = new HyperReminders({ directory, notify, focus, changed: vi.fn(), cloud: {
+      identity: () => ({ origin: 'https://example.test', userId: '44c261bb-78f1-4156-9aa4-96b8e4d12050', accountId: '1' }),
+      list: async () => ({ emailAvailable: true, reminders: [] }), write,
+    } });
+    service.activate('account', '1');
+    services.push(service);
+    snapshot(service);
+    await vi.advanceTimersByTimeAsync(0);
+    service.act(workspace, { type: 'save', input: { ...input, email: true } });
+    const { id } = snapshot(service).reminders[0];
+    service.act(workspace, { type: 'delete', id });
+    const account = service.activeAccount();
+    expect(service.cloudState(id, account)).toBe('pending');
+    const offline = service.settle(id, 1_000, account);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(offline).resolves.toBe('pending');
+    acknowledge = true;
+    const online = service.settle(id, 1_000, account);
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(online).resolves.toBe('confirmed');
+    // Another account (or the same one activated again) never reports this account's acknowledgement.
+    service.invalidate();
+    service.activate('account', '1');
+    expect(service.cloudState(id, account)).toBe('pending');
+    expect(service.cloudState('ffffffff-ffff-4fff-bfff-ffffffffffff')).toBe('none');
+  });
+
   it('partitions reminders by account and workspace and validates email availability', () => {
     const service = open();
     expect(service.act(workspace, { type: 'save', input: { ...input, email: true } })).toEqual({ ok: false, code: 'email_unavailable' });

@@ -1,0 +1,23 @@
+{
+  "author": {
+    "name": "Artifact Runtime Contributors"
+  },
+  "description": "Turn a reference artifact into a reusable template skill.",
+  "homepage": "https://github.com/OWNER/artifact-runtime",
+  "interface": {
+    "default_prompt": "Make a reusable template skill from this report.",
+    "display_name": "Template Creator",
+    "short_description": "Turn a reference artifact into a reusable template skill."
+  },
+  "keywords": [
+    "artifact-runtime",
+    "artifacts",
+    "skills",
+    "templates"
+  ],
+  "license": "MIT",
+  "name": "template-creator",
+  "repository": "https://github.com/OWNER/artifact-runtime",
+  "skills": "./skills/",
+  "version": "0.1.0"
+}

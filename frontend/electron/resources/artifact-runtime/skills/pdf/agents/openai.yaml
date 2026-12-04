@@ -1,0 +1,4 @@
+interface:
+  display_name: "PDF"
+  short_description: "Create, fill, and verify PDF files"
+  default_prompt: "Use $pdf to fill this PDF form and check the saved values on the rendered pages."

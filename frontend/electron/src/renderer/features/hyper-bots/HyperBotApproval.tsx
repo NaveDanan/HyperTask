@@ -1,6 +1,6 @@
 // Ported from bot-hq (web/src/styles/cards.css), Copyright (c) 2026 Nick Vasilescu, MIT License. See features/hyper-bots/NOTICE.md.
 import { Check, CircleAlert, CircleSlash, LoaderCircle } from 'lucide-react';
-import { HYPER_BOTS_TOOLS, HYPER_CLOUD_RUN_APPROVAL, type HyperBotsApproval, type HyperBotsApprovalStatus, type HyperBotsCardRow, type HyperBotsDelivery, type HyperBotsSettings } from '@shared/HyperBots';
+import { HYPER_BOTS_TOOLS, HYPER_CLOUD_RUN_APPROVAL, hyperBotIsCoreTool, type HyperBotsApproval, type HyperBotsApprovalStatus, type HyperBotsCardRow, type HyperBotsDelivery, type HyperBotsSettings } from '@shared/HyperBots';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { HyperBotToolLogo } from './HyperBotBrandLogos';
@@ -23,6 +23,7 @@ function HyperBotApprovalDetails({ approval, name }: { approval: HyperBotsApprov
     <div className="flex flex-wrap items-center gap-2">
       <span className="font-medium">{name}</span>
       <span className="hb-tool-name text-muted-foreground"><HyperBotToolLogo tool={approval.tool} />{tool?.label ?? approval.tool}</span>
+      {tool?.destructive && <span className="rounded border border-destructive/50 px-1.5 py-0.5 text-xs font-medium text-destructive">Destructive</span>}
       <span className={cn('ml-auto rounded px-1.5 py-0.5 text-xs font-medium', write ? 'border border-warning/50 bg-warning-surface text-warning-foreground' : 'bg-secondary text-secondary-foreground')}>{write ? 'Write' : 'Read'}</span>
     </div>
     {approval.destination && <p className="rounded-md bg-muted px-2 py-1 text-xs"><span className="text-muted-foreground">{rows.length ? 'Via: ' : 'To: '}</span><span className="font-medium break-words">{approval.destination}</span></p>}
@@ -76,6 +77,7 @@ export function HyperBotTurnApproval({ approvals, settings, deciding, onDecide }
     <div className="space-y-1">
       <h3 className="font-medium">Allow tools for this turn?</h3>
       <p className="text-xs text-muted-foreground">Your choice covers reads for this turn. Write requests have their own permissions.</p>
+      {approvals.some(row => hyperBotIsCoreTool(row.tool)) && <p className="text-xs text-muted-foreground">HyperTask reads are covered only in the workspace shown; reads in another workspace or account ask again.</p>}
     </div>
     {approvals.map(row => <div key={row.id} id={'hyper-bot-request-' + row.id} tabIndex={-1} className="rounded-md border border-border p-2"><HyperBotApprovalDetails approval={row} name={botName(settings, row.botId)} /></div>)}
     <div className="flex flex-wrap justify-end gap-2">

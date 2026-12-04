@@ -1,0 +1,164 @@
+{
+  "title": "Northline pickup pilot",
+  "subtitle": "Riverside expansion decision",
+  "author": "Fulfillment Operations",
+  "date": "30 November 2026",
+  "subject": "Pilot closeout",
+  "theme": {
+    "font": "Calibri",
+    "heading_font": "Calibri",
+    "accent": "#1D4ED8",
+    "accent2": "#0F766E",
+    "text": "#172554",
+    "muted": "#475569",
+    "body_size_pt": 18,
+    "title_size_pt": 32
+  },
+  "slides": [
+    {
+      "layout": "title",
+      "title": "Northline pickup pilot",
+      "subtitle": "Decision on a two-week Riverside trial",
+      "kicker": "PILOT CLOSEOUT",
+      "notes": "Ask for approval to start the Riverside trial with one lead and one backup per shift."
+    },
+    {
+      "layout": "section",
+      "title": "Four weeks at Northline",
+      "subtitle": "2–29 November 2026",
+      "kicker": "PILOT RESULTS",
+      "notes": "Rates measure orders marked ready by the 18:00 promise."
+    },
+    {
+      "layout": "bullets",
+      "title": "We reached 95% in the final two weeks",
+      "bullets": [
+        {
+          "text": "2,800 orders across four weeks"
+        },
+        {
+          "text": "1,405 of 1,470 orders ready on time in the last two weeks"
+        },
+        {
+          "text": "The shift lead started reviewing exceptions at 16:30"
+        }
+      ],
+      "notes": "The weekly target was 95%. The final two weeks combined were 95.6%."
+    },
+    {
+      "layout": "chart",
+      "title": "The on-time rate rose by six percentage points",
+      "chart": {
+        "type": "line",
+        "categories": [
+          "2 Nov",
+          "9 Nov",
+          "16 Nov",
+          "23 Nov"
+        ],
+        "series": [
+          {
+            "name": "On-time rate",
+            "values": [
+              0.9,
+              0.9202898551,
+              0.951048951,
+              0.9602649007
+            ]
+          }
+        ],
+        "number_format": "0.0%",
+        "legend": false
+      },
+      "notes": "The 16 November result first cleared the 95% target. The last week reached 96.0%.",
+      "subtitle": "Weekly target was 95%."
+    },
+    {
+      "layout": "table",
+      "title": "Weekly order counts",
+      "table": {
+        "header": [
+          "Week of",
+          "Orders",
+          "Ready by 18:00",
+          "On time"
+        ],
+        "rows": [
+          [
+            "2 Nov",
+            640,
+            576,
+            "90.0%"
+          ],
+          [
+            "9 Nov",
+            690,
+            635,
+            "92.0%"
+          ],
+          [
+            "16 Nov",
+            715,
+            680,
+            "95.1%"
+          ],
+          [
+            "23 Nov",
+            755,
+            725,
+            "96.0%"
+          ]
+        ],
+        "widths_in": [
+          2.4,
+          2.1,
+          3.6,
+          2.1
+        ],
+        "font_size_pt": 16,
+        "caption": "Rates are rounded to one decimal."
+      },
+      "notes": "The workbook includes the counts, plan volumes, and rate formulas."
+    },
+    {
+      "layout": "image",
+      "title": "One owner through the handoff",
+      "image": {
+        "path": "assets/hero.png",
+        "alt": "Overlapping blue and teal circles with a white line linking three points.",
+        "caption": "Assign the exception, stage both bags, and confirm the order is ready."
+      },
+      "notes": "Walk through one split order and show where the picker records both scans."
+    },
+    {
+      "layout": "two_column",
+      "title": "What Riverside needs to start",
+      "left_title": "Before opening",
+      "right_title": "During the trial",
+      "left": [
+        {
+          "text": "Name a lead and backup per shift"
+        },
+        {
+          "text": "Brief the team on the 16:30 review"
+        }
+      ],
+      "right": [
+        {
+          "text": "Track orders ready by 18:00"
+        },
+        {
+          "text": "Review the 95% target each week"
+        }
+      ],
+      "notes": "Keep this trial to one site. Review both weeks before deciding whether to expand again."
+    },
+    {
+      "layout": "quote",
+      "title": "From the evening shift",
+      "quote": "The 16:30 check gives us time to fix a missing bag before customers arrive.",
+      "attribution": "Northline evening shift lead",
+      "notes": "Confirm the Riverside lead, backup, and launch date."
+    }
+  ]
+}
