@@ -105,6 +105,34 @@ describe('hyperBotExcelLiveTools', () => {
     expect(await hyperBotExcelLiveAvailability(bridge, { platform: 'win32', install: false })).toEqual({ ready: false, problem: expect.stringMatching(/not set up yet\. It installs when you save a bot with this switch on/) });
   });
 
+  it('tells listeners only about an install that really runs, not about chat checks answered from the cached failure', async () => {
+    let cached = false;
+    const failed = { ok: false, available: false, runtimeDir: 'r', reason: 'uv sync failed: no network.' } as HyperArtifactDoctorResult;
+    const bridge = {
+      doctor: vi.fn(async () => { cached = true; return failed; }),
+      runner: vi.fn(() => ({ label: 'uv run', command: 'uv', argsPrefix: [], setupArgs: ['sync'] })),
+      doctorCached: vi.fn(() => cached),
+    };
+    const changes = vi.fn();
+    const stop = onHyperBotExcelLiveChange(changes);
+    try {
+      // One install attempt: it starts and ends.
+      expect(await hyperBotExcelLivePrepare(bridge, { platform: 'win32' })).toMatchObject({ ready: false, problem: expect.stringMatching(/no network/) });
+      expect(changes).toHaveBeenCalledTimes(2);
+      // Two chat checks inside the runtime's cache window reuse that failure: nothing installs, so nobody is told.
+      await hyperBotExcelLivePrepare(bridge, { platform: 'win32' });
+      await hyperBotExcelLivePrepare(bridge, { platform: 'win32' });
+      expect(changes).toHaveBeenCalledTimes(2);
+      // Saving the bot again retries past the cache: that install starts and ends.
+      await hyperBotExcelLivePrepare(bridge, { platform: 'win32', retry: true });
+      expect(changes).toHaveBeenCalledTimes(4);
+      // Once the cached result is stale, a chat check installs again and says so.
+      cached = false;
+      await hyperBotExcelLivePrepare(bridge, { platform: 'win32' });
+      expect(changes).toHaveBeenCalledTimes(6);
+    } finally { stop(); }
+  });
+
   it('rejects unsafe formulas, mismatched or oversized ranges, and unsafe selectors; text is always literal', () => {
     const tools = hyperBotExcelLiveTools(createMockBridge(() => okResult()), { platform: 'win32' });
     const writeTool = tools.find(t => t.name === 'excel_live_write')!;
