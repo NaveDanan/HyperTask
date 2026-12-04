@@ -1,7 +1,7 @@
 // Ported from bot-hq (web/src/components/config/BotSettingsModal.tsx), Copyright (c) 2026 Nick Vasilescu, MIT License. See features/hyper-bots/NOTICE.md.
 import { useState } from 'react';
 import { hyperBotsPermissions, hyperBotSetPermissionLevel, type HyperBotConfig, type HyperBotsConnections, type HyperBotsRoom, type HyperBotsSettings } from '@shared/HyperBots';
-import { ArrowLeft, BookOpen, ChevronRight, Heart } from 'lucide-react';
+import { ArrowLeft, BookOpen, ChevronRight, FolderOpen, Heart } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -12,11 +12,12 @@ import { hyperBotDelete, hyperBotUpdate } from './HyperBotSettings';
 import { HyperBotConnectionPicker } from './HyperBotConnectionPicker';
 import { HyperBotPermissions } from './HyperBotPermissions';
 import { HyperBotSkills } from './HyperBotSkills';
+import { HyperBotFilesView } from './HyperBotFilesView';
 import { HyperBotPersonalization } from './HyperBotPersonalization';
 export function HyperBotInstructions({ bot, onChange }: { bot: HyperBotConfig; onChange: (bot: HyperBotConfig) => void }) {
   return <label className="settings-instructions">Instructions<Textarea aria-label={'Instructions of @' + bot.id} value={bot.instructions} rows={4} maxLength={4000} onChange={event => onChange({ ...bot, instructions: event.target.value })} /></label>;
 }
-type HyperBotSettingsSection = 'settings' | 'skills' | 'personalization';
+type HyperBotSettingsSection = 'settings' | 'skills' | 'personalization' | 'files';
 
 export function HyperBotSettingsDialog({ settings, bot, room, connections, onSave, onClose, error, initialSection = 'settings' }: {
   settings: HyperBotsSettings; bot?: HyperBotConfig; room: HyperBotsRoom; connections?: HyperBotsConnections;
@@ -52,6 +53,18 @@ export function HyperBotSettingsDialog({ settings, bot, room, connections, onSav
       </div>
     </HyperBotModal>;
   }
+  if (section === 'files' && bot) {
+    const title = `Files for ${bot.name}`;
+    return <HyperBotModal onClose={onClose} className="create-modal settings-modal hb-files-modal" label={title}>
+      <HyperBotModalHeader label={title} onClose={onClose} />
+      <div className="create-modal__body !items-stretch">
+        <Button type="button" variant="ghost" size="sm" className="self-start" onClick={() => setSection('settings')} autoFocus>
+          <ArrowLeft aria-hidden="true" className="rtl:rotate-180" />Bot settings
+        </Button>
+        <HyperBotFilesView key={bot.id} botId={bot.id} />
+      </div>
+    </HyperBotModal>;
+  }
   if (section === 'personalization' && bot) {
     const title = `Memory & Soul for ${bot.name}`;
     return <HyperBotModal onClose={onClose} className="create-modal settings-modal" label={title}>
@@ -78,6 +91,9 @@ export function HyperBotSettingsDialog({ settings, bot, room, connections, onSav
           setEditedConnections(true);
           setDraft({ ...currentDraft, tools });
         }} />
+        <Button type="button" variant="outline" className="justify-start" disabled={busy} onClick={() => setSection('files')}>
+          <FolderOpen aria-hidden="true" />Files<ChevronRight className="ms-auto rtl:rotate-180" aria-hidden="true" />
+        </Button>
         <Button type="button" variant="outline" className="justify-start" disabled={busy} onClick={() => setSection('personalization')}>
           <Heart aria-hidden="true" />Memory &amp; Soul<ChevronRight className="ms-auto rtl:rotate-180" aria-hidden="true" />
         </Button>

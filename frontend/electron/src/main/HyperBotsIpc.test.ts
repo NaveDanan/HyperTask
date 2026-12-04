@@ -152,7 +152,7 @@ it('keeps personalization within the main-verified account and rejects caller-su
       .toMatchObject({ ok: true, value: { entries: [{ draft: preference }] } });
     expect(h.contents.send).toHaveBeenCalledWith(B.Event, { type: 'personalization', botId: 'scout' });
     h.as(B2);
-    expect(await h.call(B.Personalization, args)).toEqual({ ok: true, value: { revision: 0, mode: 'off', entries: [], suggestions: [] } });
+    expect(await h.call(B.Personalization, args)).toEqual({ ok: true, value: { revision: 0, mode: 'learn', entries: [], suggestions: [] } });
     h.as(A);
     expect(await h.call(B.Personalization, args)).toMatchObject({ ok: true, value: { entries: [{ draft: preference }] } });
   } finally { h.unregister(); await h.hub.stop(); }

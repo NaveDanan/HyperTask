@@ -1,5 +1,14 @@
-import { ipcMain, type IpcMainInvokeEvent } from 'electron';
+import { BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { z } from 'zod';
+import { HyperBotFileTarget, HyperBotUploads, HyperBotVaultInput, hyperBotSupportsUpload } from '@shared/HyperBotFiles';
+import { HyperBotSecretAnswer } from '@shared/HyperBotSecrets';
+import { HyperBotNotesEdit, HyperBotNotesUndo } from '@shared/HyperBotNotes';
+import { hyperBotDiskRealPath, hyperBotDiskWrite } from './HyperBotDisk';
+import { hyperBotHoldWindowsDirectory } from './HyperBotWindowsFiles';
+import { hyperBotValidateDocument } from './HyperBotDocuments';
 import { HyperBotA2uiInteractionSchema } from '@shared/HyperBotA2ui';
 import { HyperBotAssetUpdate } from '@shared/HyperBotSkills';
 import { HyperBotPersonalizationTarget, HyperBotPersonalizationUpdate } from '@shared/HyperBotPersonalization';
@@ -20,7 +29,8 @@ export const HyperBotsArgs = {
   // Who the caller is comes from the core in main (hub.current()), never from the renderer.
   open: z.strictObject({ roomId: roomId.optional(), limit }),
   snapshot: z.strictObject({ roomId, limit, fromMessageId: uuid.optional() }),
-  post: z.strictObject({ roomId, clientMessageId: uuid, text: z.string().min(1).max(20000).refine(text => text.trim().length > 0, 'Write a message first.'), model: z.string().min(1).max(200).nullable().optional() }),
+  post: z.strictObject({ roomId, clientMessageId: uuid, text: z.string().max(20000), model: z.string().min(1).max(200).nullable().optional(), uploads: HyperBotUploads.optional() })
+    .refine(({ text, uploads }) => Boolean(text.trim() || uploads?.length), 'Write a message or attach a file.'),
   act: HyperBotA2uiInteractionSchema.extend({ roomId, clientMessageId: uuid }),
   decide: z.strictObject({ approvalId: uuid, approved: z.boolean(), delivery: z.enum(['send', 'draft']).optional() }),
   settings: z.strictObject({
@@ -30,6 +40,7 @@ export const HyperBotsArgs = {
     projectDistributionVersion: z.literal(1).optional(),
     projectSharingVersion: z.literal(1).optional(),
     outlookRemovalVersion: z.literal(1).optional(),
+    fileToolsVersion: z.literal(1).optional(),
     bots: z.array(z.strictObject({ id: slug, name: z.string().trim().min(1).max(40), instructions: z.string().max(4000), model: z.string().max(200), tools: z.array(z.enum(toolNames)).max(toolNames.length), avatar: z.strictObject({ shape: z.enum(HYPER_BOT_AVATAR_SHAPES), color: z.enum(HYPER_BOT_AVATAR_COLORS) }).optional(), mode: z.enum(['personal', 'teammate']).optional(), ...HyperBotPermissionFields })).min(1).max(8),
     rooms: z.array(z.strictObject({ id: slug, name: z.string().trim().min(1).max(40), botIds: z.array(slug).max(8), kind: z.enum(['direct', 'group']).optional() })).min(1).max(24),
     // Only read tools take a policy; one left out is 'ask'.
@@ -63,7 +74,8 @@ export function hyperBotsFailure(error: unknown): SettingsError {
 
 const CONNECTIONS_TTL_MS = 15_000;
 const CHANNELS = [B.Open, B.Snapshot, B.Post, B.Act, B.Decide, B.SaveSettings, B.Permissions, B.Skills, B.SaveSkill,
-  B.Personalization, B.SavePersonalization, B.Models, B.NewsletterConnection, B.SaveNewsletterConnection];
+  B.Personalization, B.SavePersonalization, B.ListVault, B.AddVault, B.RemoveVault, B.CopyVault, B.SetVaultBotAccess, B.AnswerSecretRequest, B.OpenSecretSite,
+  B.ListFiles, B.OpenFolder, B.DeleteFile, B.SaveFile, B.OpenFile, B.Notes, B.SaveNotes, B.UndoNotes, B.Models, B.NewsletterConnection, B.SaveNewsletterConnection];
 
 /** When HyperBots could not start (e.g. its state file is unreadable), every call answers with why; the app keeps running. */
 export function registerHyperBotsUnavailable(problem: string): () => void {
@@ -77,20 +89,21 @@ export function registerHyperBotsUnavailable(problem: string): () => void {
  */
 export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pick<HyperBotsHub, 'current' | 'onSwitch'>; connections: (user: HyperBotsUser) => Promise<HyperBotsConnections>; models: () => Promise<string[]>; newsletter: Pick<HyperNewsletterConnection, 'status' | 'save'>; onOutlookPresenceChange?: (listener: () => void) => () => void }): () => void {
   const registry = hyperTrustedWindowAdapter(window);
+  let copyPending = false;
   const trusted = (event: IpcMainInvokeEvent) => registry.isTrustedSender(event);
-  const handle = <T extends z.ZodType | null, R>(channel: string, schema: T, run: (args: T extends z.ZodType ? z.output<T> : undefined, active: HyperBotsActive) => Promise<R> | R) =>
+  const handle = <T extends z.ZodType | null, R>(channel: string, schema: T, run: (args: T extends z.ZodType ? z.output<T> : undefined, active: HyperBotsActive, event: IpcMainInvokeEvent) => Promise<R> | R) =>
     ipcMain.handle(channel, (event, args: unknown) => toIpcResult(async () => {
       if (!trusted(event)) throw new SettingsError('state', 'Untrusted HyperBots caller refused.');
       let value: unknown;
       if (schema) {
         const valid = schema.safeParse(args);
-        if (!valid.success) throw new SettingsError('format', valid.error.issues[0]?.message ?? 'Invalid HyperBots request.');
+        if (!valid.success) throw new SettingsError('format', channel === B.AnswerSecretRequest ? 'Invalid secret request answer.' : valid.error.issues[0]?.message ?? 'Invalid HyperBots request.');
         value = valid.data;
       }
       try {
         const active = await deps.hub.current();
         follow(active.runtime);
-        return await run(value as never, active);
+        return await run(value as never, active, event);
       } catch (error) { throw hyperBotsFailure(error); }
     }));
   // A windowed read can paint the conversation before Outlook or Jira answers. The event contains no account data.
@@ -151,6 +164,102 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
   handle(B.SaveSkill, HyperBotAssetUpdate, (input, { runtime }) => runtime.saveSkill(input));
   handle(B.Personalization, HyperBotPersonalizationTarget, ({ botId }, { runtime }) => runtime.personalization(botId));
   handle(B.SavePersonalization, HyperBotPersonalizationUpdate, (input, { runtime }) => runtime.savePersonalization(input));
+  const entry = z.strictObject({ id: uuid });
+  handle(B.ListVault, null, (_, { runtime }) => runtime.vault().list());
+  handle(B.AddVault, HyperBotVaultInput, (input, { runtime }) => {
+    const vault = runtime.vault();
+    vault.add(input);
+    return vault.list();
+  });
+  handle(B.RemoveVault, entry, ({ id }, { runtime }) => {
+    const vault = runtime.vault();
+    vault.remove(id);
+    return vault.list();
+  });
+  handle(B.CopyVault, entry, async ({ id }, { runtime }, event) => {
+    const parent = BrowserWindow.fromWebContents(event.sender);
+    const frame = event.senderFrame;
+    const vault = runtime.vault();
+    const label = vault.list().find(row => row.id === id)?.label;
+    if (copyPending || !parent?.isFocused() || !label) throw new SettingsError('state', 'Open the vault in the active window to copy this entry.');
+    copyPending = true;
+    try {
+      const { response } = await dialog.showMessageBox(parent, { type: 'question', title: 'Copy vault credential',
+        message: 'Copy this credential to the system clipboard?', detail: label, buttons: ['Cancel', 'Copy'], cancelId: 0, defaultId: 0 });
+      if (response !== 1) return false;
+      if ((await deps.hub.current()).runtime !== runtime || frame?.detached || frame !== event.sender.mainFrame || !trusted(event)) {
+        throw new SettingsError('state', 'This vault session changed.');
+      }
+      await vault.copy(id);
+      return true;
+    } finally { copyPending = false; }
+  });
+  handle(B.SetVaultBotAccess, entry.extend({ botsMayUse: z.boolean() }), ({ id, botsMayUse }, { runtime }) => {
+    const vault = runtime.vault();
+    vault.setBotAccess(id, botsMayUse);
+    return vault.list();
+  });
+  handle(B.AnswerSecretRequest, HyperBotSecretAnswer, (input, { runtime }) => runtime.answerSecretRequest(input));
+  handle(B.OpenSecretSite, z.strictObject({ requestId: uuid }), ({ requestId }, { runtime }) => {
+    const site = runtime.secretSite(requestId);
+    if (!site) throw new SettingsError('state', 'This credential site is unavailable.');
+    return shell.openExternal(site);
+  });
+  handle(B.ListFiles, HyperBotPersonalizationTarget, ({ botId }, { runtime }) => runtime.workspace(botId).list(botId));
+  handle(B.DeleteFile, HyperBotFileTarget, (input, { runtime }) => {
+    const workspace = runtime.workspace(input.botId, input.botInstance);
+    if (input.digest) workspace.readFile(input);
+    workspace.delete(input.botId, input.name);
+    return workspace.list(input.botId);
+  });
+  const open = async (target: string) => {
+    const error = await shell.openPath(target);
+    if (error) throw new SettingsError('state', 'The operating system could not open this item.');
+  };
+  handle(B.OpenFolder, HyperBotPersonalizationTarget, async ({ botId }, { runtime }) => {
+    const folder = runtime.workspace(botId).ensureFolder(botId);
+    const release = hyperBotHoldWindowsDirectory(folder);
+    try { await open(hyperBotDiskRealPath(folder)); } finally { release(); }
+  });
+  handle(B.OpenFile, HyperBotFileTarget, async (input, { runtime }) => {
+    const workspace = runtime.workspace(input.botId, input.botInstance);
+    const data = workspace.readFile(input);
+    if (!hyperBotSupportsUpload(input.name)) {
+      const file = workspace.filePath(input.botId, input.name);
+      const release = hyperBotHoldWindowsDirectory(path.dirname(file));
+      try { shell.showItemInFolder(hyperBotDiskRealPath(file)); } finally { release(); }
+      return null;
+    }
+    const type = await hyperBotValidateDocument(input.name, data);
+    if ((await deps.hub.current()).runtime !== runtime) throw new SettingsError('state', 'The signed-in account changed.');
+    runtime.workspace(input.botId, input.botInstance);
+    if (type === 'text') {
+      const text = data.toString('utf8');
+      return text.length > 64_000 ? text.slice(0, 64_000) + '\n\n[Preview limited to 64,000 characters]' : text;
+    }
+    const folder = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'hypertask-bot-open-'));
+    const copy = path.join(folder, input.name);
+    const cleanup = () => { try { fs.unlinkSync(copy); fs.rmdirSync(folder); } catch { /* the associated app may still hold the file */ } };
+    try { hyperBotDiskWrite(copy, data, false); await open(hyperBotDiskRealPath(copy)); }
+    catch (error) { cleanup(); throw error; }
+    setTimeout(cleanup, 30 * 60_000).unref();
+    return null;
+  });
+  handle(B.SaveFile, HyperBotFileTarget, async (input, { runtime }, event) => {
+    runtime.workspace(input.botId, input.botInstance).readFile(input);
+    const parent = BrowserWindow.fromWebContents(event.sender);
+    const options = { title: 'Save bot file', defaultPath: input.name };
+    const result = await (parent ? dialog.showSaveDialog(parent, options) : dialog.showSaveDialog(options));
+    if (result.canceled || !result.filePath) return false;
+    if ((await deps.hub.current()).runtime !== runtime) throw new SettingsError('state', 'The signed-in account changed.');
+    const workspace = runtime.workspace(input.botId, input.botInstance);
+    if (workspace.contains(result.filePath)) throw new SettingsError('state', 'Choose a destination outside the managed bot folders.');
+    hyperBotDiskWrite(result.filePath, workspace.readFile(input), true);
+    return true;
+  });
+  handle(B.Notes, HyperBotPersonalizationTarget, ({ botId }, { runtime }) => runtime.notes(botId));
+  handle(B.SaveNotes, HyperBotNotesEdit, ({ botId, content, revision }, { runtime }) => runtime.saveNotes(botId, content, revision));
+  handle(B.UndoNotes, HyperBotNotesUndo, ({ botId, revision }, { runtime }) => runtime.undoNotes(botId, revision));
   handle(B.NewsletterConnection, null, (_, { user }) => deps.newsletter.status(user.key));
   handle(B.SaveNewsletterConnection, HyperNewsletterConnectionInputSchema, async (input, { user, runtime }) => {
     const state = await deps.newsletter.save(user.key, input);

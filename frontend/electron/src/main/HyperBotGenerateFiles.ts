@@ -1,0 +1,117 @@
+import { z } from 'zod';
+import { HyperBotFileName, hyperBotFileExtension, type HyperBotFileType } from '@shared/HyperBotFiles';
+import { hyperBotSafeCsv, hyperBotSafeFormula } from './HyperBotSpreadsheetSafety';
+
+const short = z.string().max(800);
+const body = z.string().max(12_000);
+const table = z.array(z.array(short).min(1).max(16)).min(1).max(80);
+const wordBlock = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('heading'), text: short, level: z.int().min(1).max(3).optional() }),
+  z.strictObject({ type: z.literal('paragraph'), text: body }),
+  z.strictObject({ type: z.literal('bullets'), items: z.array(short).min(1).max(40) }),
+  z.strictObject({ type: z.literal('table'), rows: table }),
+]);
+const cellValue = z.union([short, z.number(), z.boolean(), z.null()]);
+const cell = z.union([cellValue, z.strictObject({ value: cellValue, formula: z.boolean().optional(), numberFormat: z.string().max(60).optional() })]);
+const sheet = z.strictObject({
+  // Escape `[` in the class: model endpoints reject nested-class syntax in tool schema patterns.
+  name: z.string().trim().min(1).max(31).regex(/^[^\\/*?:\[\]]+$/),
+  rows: z.array(z.array(cell).max(48)).max(500),
+  header: z.boolean().optional(),
+  widths: z.array(z.number().min(4).max(100)).max(48).optional(),
+});
+const slide = z.strictObject({
+  title: z.string().max(160), bullets: z.array(z.string().max(300)).max(10).optional(),
+  table: z.array(z.array(z.string().max(120)).min(1).max(8)).min(1).max(12).optional(), notes: body.optional(),
+});
+export const HyperBotCreateFileParameters = z.strictObject({
+  name: HyperBotFileName, format: z.enum(['docx', 'xlsx', 'pptx', 'md', 'txt', 'csv', 'json', 'html']),
+  blocks: z.array(wordBlock).min(1).max(120).optional(), sheets: z.array(sheet).min(1).max(16).optional(),
+  slides: z.array(slide).min(1).max(60).optional(), text: z.string().max(50_000).optional(),
+});
+const variants = z.discriminatedUnion('format', [
+  z.strictObject({ name: HyperBotFileName, format: z.literal('docx'), blocks: z.array(wordBlock).min(1).max(120) }),
+  z.strictObject({ name: HyperBotFileName, format: z.literal('xlsx'), sheets: z.array(sheet).min(1).max(16) }),
+  z.strictObject({ name: HyperBotFileName, format: z.literal('pptx'), slides: z.array(slide).min(1).max(60) }),
+  z.strictObject({ name: HyperBotFileName, format: z.enum(['md', 'txt', 'csv', 'json', 'html']), text: z.string().max(50_000) }),
+]);
+export const HyperBotCreateFile = variants.refine(file => hyperBotFileExtension(file.name) === file.format,
+  'The file name must end with the selected format.');
+type CreateFile = z.infer<typeof HyperBotCreateFile>;
+
+async function generateWord(blocks: Extract<CreateFile, { format: 'docx' }>['blocks']) {
+  const { Document, HeadingLevel, Packer, Paragraph, Table, TableCell, TableRow } = await import('docx');
+  const levels = [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3];
+  const children = blocks.flatMap((block): (InstanceType<typeof Paragraph> | InstanceType<typeof Table>)[] => {
+    switch (block.type) {
+      case 'heading': return [new Paragraph({ text: block.text, heading: levels[(block.level ?? 1) - 1] })];
+      case 'paragraph': return block.text.split(/\r?\n/).map(text => new Paragraph(text));
+      case 'bullets': return block.items.map(text => new Paragraph({ text, bullet: { level: 0 } }));
+      case 'table': return [new Table({ rows: block.rows.map(row => new TableRow({
+        children: row.map(text => new TableCell({ children: [new Paragraph(text)] })),
+      })) })];
+    }
+  });
+  return Packer.toBuffer(new Document({ sections: [{ children }] }));
+}
+
+async function generateExcel(sheets: Extract<CreateFile, { format: 'xlsx' }>['sheets']) {
+  const { default: ExcelJS } = await import('exceljs');
+  const workbook = new ExcelJS.Workbook();
+  for (const spec of sheets) {
+    const sheet = workbook.addWorksheet(spec.name, { views: spec.header === false ? [] : [{ state: 'frozen', ySplit: 1 }] });
+    for (const values of spec.rows) {
+      const row = sheet.addRow([]);
+      values.forEach((value, index) => {
+        const cell = row.getCell(index + 1);
+        const input: { value: z.infer<typeof cellValue>; formula?: boolean; numberFormat?: string } = typeof value === 'object' && value !== null ? value : { value };
+        cell.value = input.formula && typeof input.value === 'string' && input.value.startsWith('=')
+          ? { formula: hyperBotSafeFormula(input.value) } : input.value;
+        if (input.numberFormat) cell.numFmt = input.numberFormat;
+      });
+      if (row.number === 1 && spec.header !== false) {
+        row.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+        row.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF26466A' } };
+      }
+    }
+    for (let index = 0; index < Math.max(sheet.columnCount, spec.widths?.length ?? 0); index++) {
+      sheet.getColumn(index + 1).width = spec.widths?.[index] ?? 19;
+    }
+  }
+  return Buffer.from(await workbook.xlsx.writeBuffer());
+}
+
+async function generatePowerPoint(slides: Extract<CreateFile, { format: 'pptx' }>['slides']) {
+  const { default: PptxGenJS } = await import('pptxgenjs');
+  const deck = new PptxGenJS();
+  deck.layout = 'LAYOUT_WIDE';
+  for (const spec of slides) {
+    const slide = deck.addSlide();
+    slide.addText(spec.title, { x: 0.65, y: 0.45, w: 12, h: 0.9, fontSize: 27, bold: true, color: '203852', fit: 'shrink' });
+    if (spec.bullets?.length) {
+      slide.addText(spec.bullets.map(text => ({ text, options: { bullet: true, breakLine: true } })), {
+        x: 0.8, y: 1.55, w: 11.6, h: spec.table ? 2 : 5.3, margin: 0.1, valign: 'top', fontSize: spec.table ? 15 : 19, fit: 'shrink',
+      });
+    }
+    if (spec.table) slide.addTable(spec.table.map(row => row.map(text => ({ text }))), { x: 0.65, y: spec.bullets?.length ? 3.65 : 1.55, w: 12,
+      fontSize: spec.bullets?.length ? 10 : 13, margin: 0.07, border: { type: 'solid', color: 'C2CCD6' }, autoPage: false });
+    if (spec.notes) slide.addNotes(spec.notes);
+  }
+  const bytes = await deck.write({ outputType: 'nodebuffer' });
+  if (!(bytes instanceof Uint8Array)) throw new Error('PowerPoint generation returned an invalid file.');
+  return Buffer.from(bytes);
+}
+
+export async function hyperBotGenerateFile(input: CreateFile): Promise<{ bytes: Buffer; type: HyperBotFileType }> {
+  switch (input.format) {
+    case 'docx': return { bytes: await generateWord(input.blocks), type: input.format };
+    case 'xlsx': return { bytes: await generateExcel(input.sheets), type: input.format };
+    case 'pptx': return { bytes: await generatePowerPoint(input.slides), type: input.format };
+    default: {
+      if (input.format === 'json') {
+        try { JSON.parse(input.text); } catch { throw new Error('Provide valid JSON file contents.'); }
+      }
+      return { bytes: Buffer.from(input.format === 'csv' ? hyperBotSafeCsv(input.text) : input.text), type: 'text' };
+    }
+  }
+}

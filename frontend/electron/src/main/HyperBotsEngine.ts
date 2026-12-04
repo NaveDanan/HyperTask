@@ -100,7 +100,12 @@ export class HyperBotsOpenAIEngine implements HyperBotsEngine {
     const secrets = [ep.apiKey, headers.authorization];
     const route = `${ep.baseUrl}\n${input.model}`;
     if (!this.responsesOnly.has(route)) {
-      const body: Record<string, unknown> = { model: input.model, messages: input.messages, stream: false };
+      const messages = input.messages.map(message => message.role === 'user' && message.images?.length
+        ? { role: 'user', content: [
+          { type: 'text', text: message.content },
+          ...message.images.map(url => ({ type: 'image_url', image_url: { url } })),
+        ] } : message);
+      const body: Record<string, unknown> = { model: input.model, messages, stream: false };
       if (input.tools.length) { body.tools = input.tools; body.tool_choice = 'auto'; }
       const { res, text } = await this.post(ep.baseUrl, 'chat/completions', headers, body, secrets, signal);
       if (res.ok) return parseCompletion(text, res.status);
@@ -144,7 +149,10 @@ export function hyperBotsResponsesBody(input: { model: string; messages: HyperBo
   const items: unknown[] = [];
   for (const m of input.messages) {
     if (m.role === 'system') instructions.push(m.content);
-    else if (m.role === 'user') items.push({ role: 'user', content: m.content });
+    else if (m.role === 'user') items.push({ role: 'user', content: m.images?.length ? [
+      { type: 'input_text', text: m.content },
+      ...m.images.map(image_url => ({ type: 'input_image', image_url, detail: 'auto' })),
+    ] : m.content });
     else if (m.role === 'tool') items.push({ type: 'function_call_output', call_id: m.tool_call_id, output: m.content });
     else if (m.role === 'assistant') {
       if (m.content) items.push({ role: 'assistant', content: m.content });

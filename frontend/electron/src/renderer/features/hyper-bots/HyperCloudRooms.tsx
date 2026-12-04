@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { AtSign, MessageSquare, Send } from 'lucide-react';
 import type { HyperBotConfig } from '@shared/HyperBots';
-import { HYPER_BOTS_TOOLS } from '@shared/HyperBots';
+import { hyperBotIsFileTool, HYPER_BOTS_TOOLS } from '@shared/HyperBots';
 import type { HyperCloudMessage, HyperCloudResponses, HyperCloudRun } from '@shared/HyperCloud';
 import { Button } from '@/components/ui/button';
 import { cloudInputClass, cloudStatusLabel, HyperCloudBotSelect, HyperCloudNotice, hyperCloudError } from './HyperCloudControls';
@@ -329,6 +329,7 @@ function HyperCloudRoomSettings({ detail, workspaceId, roomId, userId, owner, me
   const [error, setError] = useState<string | null>(null);
   const key = { workspaceId, roomId };
   const bot = localBots.find(row => row.id === botId);
+  const sharedTools = bot?.tools.filter(tool => !hyperBotIsFileTool(tool)) ?? [];
   const availableMembers = members.filter(member => !detail.participants.some(person => person.userId === member.userId));
   const availableBots = localBots.filter(row => !detail.bots.some(shared => shared.ownerId === userId && shared.botId === row.id));
   const memberName = (id: string) => {
@@ -397,9 +398,9 @@ function HyperCloudRoomSettings({ detail, workspaceId, roomId, userId, owner, me
             <label className="grid gap-1 text-xs">Display name
               <input className={cloudInputClass} value={name} onChange={event => setName(event.target.value)} required maxLength={120} dir="auto" />
             </label>
-            {!!bot.tools.length && <fieldset className="space-y-1 text-xs">
+            {!!sharedTools.length && <fieldset className="space-y-1 text-xs">
               <legend className="font-medium">Allowed capabilities</legend>
-              {bot.tools.map(tool => <label key={tool} className="flex items-center gap-2">
+              {sharedTools.map(tool => <label key={tool} className="flex items-center gap-2">
                 <input type="checkbox" checked={tools.includes(tool)} onChange={event => setTools(current => event.target.checked ? [...current, tool] : current.filter(name => name !== tool))} />
                 {HYPER_BOTS_TOOLS[tool].label}
               </label>)}

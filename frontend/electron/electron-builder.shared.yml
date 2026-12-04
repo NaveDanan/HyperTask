@@ -11,6 +11,9 @@ asarUnpack:
   - node_modules/transcribe-cpp/**
   - node_modules/@transcribe-cpp/**
   - node_modules/koffi/**
+  - node_modules/@koromix/koffi-*/**
+  # PDF.js ships the native decoder used to validate JPEG and WebP attachments.
+  - node_modules/@napi-rs/canvas*/**
 files:
   - out/**
   - resources/assets/**

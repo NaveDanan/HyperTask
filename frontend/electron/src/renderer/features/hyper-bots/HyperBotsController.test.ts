@@ -26,11 +26,31 @@ beforeEach(() => {
     permissions: vi.fn(async () => ok({ level: 'supervised', legacyReadOverrides: false })),
     skills: vi.fn(async () => ok({ assets: [], bots: [] })), saveSkill: vi.fn(async () => ok({ assets: [], bots: [] })),
     personalization: vi.fn(), savePersonalization: vi.fn(),
+    listVault: vi.fn(), addVault: vi.fn(), removeVault: vi.fn(), copyVault: vi.fn(),
+    setVaultBotAccess: vi.fn(), answerSecretRequest: vi.fn(), openSecretSite: vi.fn(),
+    listFiles: vi.fn(), openFolder: vi.fn(), deleteFile: vi.fn(), saveFile: vi.fn(), openFile: vi.fn(),
+    notes: vi.fn(), saveNotes: vi.fn(), undoNotes: vi.fn(),
     newsletterConnection: vi.fn(async () => ok(null)), saveNewsletterConnection: vi.fn(async () => ok(null)),
     onEvent: vi.fn(next => { listener = next; return off; }),
   };
 });
 async function opened(bots = controller()) { await bots.start(); return bots; }
+it('retries an attachment-only post with its original ID and keeps another room’s draft files', async () => {
+  const file = { name: 'דוח.txt', data: new Uint8Array([0x61]) };
+  outbox.setUploads('ops', [file]);
+  outbox.setUploads('dm-scout', [{ name: 'other.txt', data: new Uint8Array([0x62]) }]);
+  api.post.mockResolvedValueOnce(fail('Lost the response'));
+  const bots = await opened();
+  expect(await bots.send('', null, outbox.uploads('ops'))).toBe(false);
+  expect(outbox.uploads('ops')).toEqual([file]);
+  bots.dispose();
+  const reopened = await opened();
+  expect(await reopened.send('', null, outbox.uploads('ops'))).toBe(true);
+  expect(api.post.mock.calls[0]?.[0]).toEqual(api.post.mock.calls[1]?.[0]);
+  expect(outbox.uploads('ops')).toEqual([]);
+  expect(outbox.uploads('dm-scout')).toHaveLength(1);
+  reopened.dispose();
+});
 it('listens before opening the room, loads models once, and refreshes for events that arrived while opening', async () => {
   let release: (value: IpcResult<HyperBotsSnapshot>) => void = () => {};
   api.open.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
@@ -199,6 +219,18 @@ it('audit #2: a draft typed while the send was in flight survives its acceptance
   late.settle(posted);
   expect(await sending).toBe(true);
   expect(outbox.draft('ops')).toBe('Book it and more');
+});
+it('clears a draft whose credential was replaced before sending and explains the replacement', async () => {
+  const typed = 'My door PIN is 4821 and I like summaries first';
+  outbox.setDraft('ops', typed);
+  const bots = await opened();
+  expect(await bots.send(typed)).toBe(true);
+  expect(api.post.mock.calls[0]?.[0].text).not.toContain('4821');
+  expect(api.post.mock.calls[0]?.[0].text).toContain('and I like summaries first');
+  expect(outbox.draft('ops')).toBe('');
+  expect(bots.getState().notice).toMatch(/password or code/);
+  expect(await bots.send('Thanks')).toBe(true);
+  expect(bots.getState().notice).toBeUndefined();
 });
 it('audit #2: two different uncertain texts each keep their own ID for their own retry', async () => {
   const bots = await opened();

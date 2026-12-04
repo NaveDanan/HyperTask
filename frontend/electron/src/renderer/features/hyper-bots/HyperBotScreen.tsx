@@ -1,3 +1,4 @@
+import type { HyperBotUpload } from '@shared/HyperBotFiles';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { LoaderCircle, RefreshCw } from 'lucide-react';
 import { createPortal } from 'react-dom';
@@ -10,6 +11,7 @@ import { HyperBotChat } from './HyperBotChat';
 import { HyperBotDetails } from './HyperBotDetails';
 import { HyperBotCreateDialog } from './HyperBotCreateDialog';
 import { HyperBotGroupDialog } from './HyperBotGroupDialog';
+import { HyperBotVaultDialog } from './HyperBotVaultDialog';
 import { HyperBotSettingsDialog } from './HyperBotSettingsDialog';
 import { hyperBotStoredRoom, hyperBotRememberRoom } from './HyperBotSettings';
 import './HyperBot.css';
@@ -17,7 +19,7 @@ export interface HyperBotActions {
   reload(): void;
   loadEarlier?(): void;
   select(roomId: string): void;
-  send(text: string, model: string | null): Promise<boolean>;
+  send(text: string, model: string | null, uploads?: HyperBotUpload[]): Promise<boolean>;
   act?: HyperBotsApi['act'];
   decide(approvalId: string, approved: boolean, delivery?: HyperBotsDelivery): void;
   saveSettings(settings: HyperBotsSettings): Promise<boolean>;
@@ -50,13 +52,13 @@ export function HyperBotScreen({ userId }: { userId: string }) {
     window.addEventListener('hyper-bots:select-room', onSelectRoom);
     return () => window.removeEventListener('hyper-bots:select-room', onSelectRoom);
   }, [controller, userId]);
-  return <HyperBotsView state={state} outbox={controller.outbox} actions={{ reload: () => void controller.reload(), loadEarlier: () => void controller.loadEarlier(), select: id => void controller.select(id), send: (text, model) => controller.send(text, model), act: controller.act, decide: (id, approved, delivery) => void controller.decide(id, approved, delivery), saveSettings: settings => controller.saveSettings(settings) }} />;
+  return <HyperBotsView state={state} outbox={controller.outbox} actions={{ reload: () => void controller.reload(), loadEarlier: () => void controller.loadEarlier(), select: id => void controller.select(id), send: (text, model, uploads) => controller.send(text, model, uploads), act: controller.act, decide: (id, approved, delivery) => void controller.decide(id, approved, delivery), saveSettings: settings => controller.saveSettings(settings) }} />;
 }
 export function HyperBotsView({ state, outbox, actions }: { state: HyperBotsViewState; outbox: HyperBotsOutbox; actions: HyperBotActions }) {
   const root = useRef<HTMLDivElement>(null);
   const [detailsOpen, setDetailsOpen] = useState(() => sessionDetailsOpen ?? (typeof window === 'undefined' || window.innerWidth >= 1100));
   const chromePanel = useHyperChromePanel(330, !!state.snapshot);
-  const [modal, setModal] = useState<'create' | 'group' | 'settings' | 'personalization' | null>(null);
+  const [modal, setModal] = useState<'create' | 'group' | 'settings' | 'personalization' | 'vault' | null>(null);
   useEffect(() => {
     if (!root.current || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(entries => { if (sessionDetailsOpen === undefined) setDetailsOpen((entries[0]?.contentRect.width ?? 0) >= 1100); });
@@ -69,7 +71,7 @@ export function HyperBotsView({ state, outbox, actions }: { state: HyperBotsView
   const members = settings.bots.filter(bot => room?.botIds.includes(bot.id));
   const bot = room?.kind === 'direct' ? members[0] : undefined, name = bot?.name ?? room?.name ?? 'Hyper-Bot';
   const readyState = { ...state, snapshot };
-  const sidebar = <HyperBotSidebar settings={settings} roomId={snapshot.roomId} summaries={state.summaries} connections={snapshot.connections} busy={state.saving} onSelect={id => { setModal(null); actions.select(id); }} onCreate={() => setModal('create')} onGroup={() => setModal('group')} />;
+  const sidebar = <HyperBotSidebar settings={settings} roomId={snapshot.roomId} summaries={state.summaries} connections={snapshot.connections} busy={state.saving} onSelect={id => { setModal(null); actions.select(id); }} onCreate={() => setModal('create')} onGroup={() => setModal('group')} onVault={() => setModal('vault')} />;
   return <div data-hyper-bot className="hyper-bot-screen app" ref={root}>
     {chromePanel ? createPortal(<div data-hyper-bot className="hb-chrome-panel">{sidebar}</div>, chromePanel) : sidebar}
     <HyperBotChat key={snapshot.roomId} state={readyState} outbox={outbox} actions={actions} bot={bot} name={name} members={members} detailsOpen={detailsOpen} onDetails={() => toggleDetails(!detailsOpen)} onSettings={() => setModal('settings')} onGroup={() => setModal('group')} />
@@ -78,6 +80,7 @@ export function HyperBotsView({ state, outbox, actions }: { state: HyperBotsView
       <HyperBotDetails key={snapshot.roomId} state={readyState} actions={actions} bot={bot} name={name} members={members}
         onClose={() => toggleDetails(false)} onSettings={() => setModal('settings')} onPersonalization={() => setModal('personalization')} />
     </>}
+    {modal === 'vault' && <HyperBotVaultDialog onClose={() => setModal(null)} />}
     {modal === 'create' && <HyperBotCreateDialog settings={settings} connections={snapshot.connections} models={state.models} onSave={actions.saveSettings} onSelect={actions.select} onClose={() => setModal(null)} onGroup={() => setModal('group')} error={state.settingsError} />}
     {modal === 'group' && <HyperBotGroupDialog settings={settings} onSave={actions.saveSettings} onSelect={actions.select} onClose={() => setModal(null)} error={state.settingsError} />}
     {(modal === 'settings' || modal === 'personalization') && room && <HyperBotSettingsDialog

@@ -27,6 +27,11 @@ import { HyperNodClient } from './HyperNodClient';
 import { registerHyperNodIpc } from './HyperNodIpc';
 import { createHyperNodSession, hyperNodNativeCoreRequest } from './HyperNodSession';
 import { HyperNodTunnel } from './HyperNodTunnel';
+import { HyperBotWorkspace } from './HyperBotWorkspace';
+import { HyperBotVault, hyperBotClipboardOwned } from './HyperBotVault';
+import { hyperBotVaultTools } from './HyperBotVaultTools';
+import { hyperBotWindowsClipboardSequence } from './HyperBotWindowsFiles';
+import { hyperBotFileTools } from './HyperBotFileTools';
 import { HyperBotsStore } from './HyperBotsStore';
 import { HYPER_BOTS_KEY_UNREADABLE, HyperBotsOpenAIEngine, hyperBotsReadEndpoint } from './HyperBotsEngine';
 import { HyperBotsRuntime, HyperBotsRuntimeError } from './HyperBotsRuntime';
@@ -65,7 +70,7 @@ import os from 'node:os';
 import { existsSync } from 'node:fs';
 import { supportPath } from './support-path';
 import path from 'node:path';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, net, session, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, net, safeStorage, session, shell } from 'electron';
 import { IpcChannel as C, type AppInfo, type CoreInitConfig, type FileFilter } from '@shared/api';
 import { HyperDesktopChannel, type HyperDesktopOpenMainTarget } from '@shared/HyperDesktop';
 import { HyperUpdateChannel } from '@shared/HyperUpdates';
@@ -331,8 +336,13 @@ function createHyperBots(newsletter: HyperNewsletterConnection) {
     // Jira and native task tools are bound to the account that owns the bot runtime.
     create: (user, stateFile) => {
       const store = new HyperBotsStore(stateFile); store.seedHyperDistributionSkill();
-      return new HyperBotsRuntime({ store, engine, defaultModel,
+      const directory = path.dirname(stateFile);
+      const workspace = new HyperBotWorkspace(directory);
+      const vault = new HyperBotVault(directory, safeStorage, clipboard, hyperBotWindowsClipboardSequence);
+      return new HyperBotsRuntime({ store, engine, defaultModel, workspace, vault,
         tools: new HyperBotsTools([
+          ...hyperBotFileTools(workspace),
+          ...hyperBotVaultTools(vault, netFetch),
           ...hyperBotsOutlookTools(hyperOutlook),
           ...hyperBotsJiraTools({ access: () => jira(user), fetch: netFetch }),
           ...hyperBotsNewsletterTools({ access: () => newsletter.access(user.key), fetch: netFetch }),
@@ -561,7 +571,8 @@ function registerIpc() {
     },
   );
   ipcMain.on(C.ClipboardWriteText, (_, text: string) => clipboard.writeText(text));
-  ipcMain.handle(C.ClipboardReadText, () => clipboard.readText());
+  ipcMain.handle(C.ClipboardReadText, () => hyperBotClipboardOwned(clipboard) ? '' : clipboard.readText());
+  ipcMain.on(C.ClipboardVaultOwned, event => { event.returnValue = hyperBotClipboardOwned(clipboard); });
 
   ipcMain.handle(C.PrefsGetAll, () => prefs.getAll());
   ipcMain.handle(C.PrefsSet, async (_, key: string, value: unknown) => { await prefs.set(key, value); taskHub.preferenceChanged(key); });
@@ -640,10 +651,10 @@ if (!app.requestSingleInstanceLock()) {
       callback({ cancel: isVendorUrl(details.url) });
     });
     session.defaultSession.setPermissionCheckHandler?.((webContents, permission) => {
-      return TRUSTED_WEB_PERMISSIONS.has(permission) && trustedWindows.hasWebContents(webContents);
+      return TRUSTED_WEB_PERMISSIONS.has(permission) && trustedWindows.hasWebContents(webContents) && (permission !== 'clipboard-read' || !hyperBotClipboardOwned(clipboard));
     });
     session.defaultSession.setPermissionRequestHandler?.((webContents, permission, callback) => {
-      callback(TRUSTED_WEB_PERMISSIONS.has(permission) && trustedWindows.hasWebContents(webContents));
+      callback(TRUSTED_WEB_PERMISSIONS.has(permission) && trustedWindows.hasWebContents(webContents) && (permission !== 'clipboard-read' || !hyperBotClipboardOwned(clipboard)));
     });
     await desktopSettings.init();
     const updateCacheDir = path.join(app.getPath('userData'), 'updates');

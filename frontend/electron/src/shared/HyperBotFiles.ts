@@ -1,0 +1,64 @@
+import { z } from 'zod';
+import { HyperBotSecretKind, HyperBotSecretSite } from './HyperBotSecrets';
+
+export const HYPER_BOT_FILE_BYTES = 16 * 1024 * 1024;
+export const HYPER_BOT_IMAGE_BYTES = 5 * 1024 * 1024;
+export const HYPER_BOT_UPLOAD_BYTES = 24 * 1024 * 1024;
+export const HYPER_BOT_UPLOAD_COUNT = 4;
+export const HYPER_BOT_IMAGE_COUNT = 3;
+export const HYPER_BOT_FILE_READ_LENGTH = 6000;
+
+const textExtensions = ['txt', 'md', 'csv', 'json', 'log', 'c', 'cpp', 'cs', 'css', 'html', 'js', 'jsx', 'ps1', 'py', 'rb', 'rs', 'sh', 'sql', 'toml', 'ts', 'tsx', 'xml', 'yaml', 'yml'];
+const documentExtensions = ['pdf', 'docx', 'xlsx', 'pptx'];
+const imageExtensions = ['png', 'jpg', 'jpeg', 'webp', 'gif'];
+export const HYPER_BOT_FILE_ACCEPT = [...imageExtensions, ...documentExtensions, ...textExtensions].map(ext => '.' + ext).join(',');
+export const hyperBotFileExtension = (name: string) => /\.([^.]+)$/.exec(name)?.[1]?.toLowerCase() ?? '';
+export const hyperBotIsTextFile = (name: string) => textExtensions.includes(hyperBotFileExtension(name));
+export const hyperBotSupportsUpload = (name: string) => hyperBotIsTextFile(name) || [...imageExtensions, ...documentExtensions].includes(hyperBotFileExtension(name));
+
+export const HyperBotFileName = z.string().min(1).max(160).refine(name =>
+  name === name.trim() && !name.startsWith('.') && !name.endsWith('.') &&
+  !/[\x00-\x1f\x7f<>:"/\\|?*\u202a-\u202e\u2066-\u2069]/u.test(name) &&
+  !/^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9¹²³])(?:\s*\.|$)/iu.test(name),
+'Use a safe file name without folders or reserved characters.');
+export function hyperBotWorkspaceFileName(path: string) {
+  return HyperBotFileName.safeParse(path.replace(/^\.\//, '').replace(/^files\//, '')).data;
+}
+export const HyperBotFileBotId = z.string().regex(/^[a-z0-9-]{1,32}$/);
+export const HyperBotFileDigest = z.string().regex(/^[a-f0-9]{64}$/);
+export const HyperBotFileType = z.enum(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'pdf', 'docx', 'xlsx', 'pptx', 'text']);
+export type HyperBotFileType = z.infer<typeof HyperBotFileType>;
+export const HyperBotFileInfo = z.strictObject({
+  name: HyperBotFileName, size: z.int().min(0),
+});
+export type HyperBotFileInfo = z.infer<typeof HyperBotFileInfo>;
+export const HyperBotAttachment = HyperBotFileInfo.extend({
+  size: HyperBotFileInfo.shape.size.max(HYPER_BOT_FILE_BYTES),
+  botId: HyperBotFileBotId, type: HyperBotFileType, digest: HyperBotFileDigest, botInstance: z.uuid().optional(),
+});
+export type HyperBotAttachment = z.infer<typeof HyperBotAttachment>;
+export const HyperBotArtifact = HyperBotAttachment.omit({ type: true }).extend({
+  label: z.string().min(1).max(160).optional(), sheet: z.string().min(1).max(31).optional(), range: z.string().min(1).max(32).optional(),
+});
+export type HyperBotArtifact = z.infer<typeof HyperBotArtifact>;
+export const HyperBotFileTarget = z.strictObject({ botId: HyperBotFileBotId, name: HyperBotFileName, digest: HyperBotFileDigest.optional(), botInstance: z.uuid().optional() });
+export type HyperBotFileTarget = z.infer<typeof HyperBotFileTarget>;
+
+export const HyperBotUploads = z.array(z.strictObject({
+  name: HyperBotFileName,
+  data: z.instanceof(Uint8Array).refine(data => data.byteLength > 0 && data.byteLength <= HYPER_BOT_FILE_BYTES, 'A file is empty or exceeds 16 MB.'),
+})).max(HYPER_BOT_UPLOAD_COUNT).refine(files => files.reduce((total, file) => total + file.data.byteLength, 0) <= HYPER_BOT_UPLOAD_BYTES, 'Attachments can total up to 24 MB.');
+export type HyperBotUpload = z.infer<typeof HyperBotUploads>[number];
+
+export const HyperBotVaultUsername = z.string().trim().max(200).refine(name => !name.includes(':'), 'Enter a username without a colon.');
+export const HyperBotVaultInput = z.strictObject({
+  label: z.string().trim().min(1).max(100),
+  username: HyperBotVaultUsername,
+  password: z.string().min(1).max(4096),
+  kind: HyperBotSecretKind.optional(), site: HyperBotSecretSite.optional(),
+  notes: z.string().max(1000).optional(), botsMayUse: z.boolean().optional(),
+});
+export type HyperBotVaultInput = z.infer<typeof HyperBotVaultInput>;
+export type HyperBotVaultEntry = Omit<HyperBotVaultInput, 'password' | 'kind' | 'botsMayUse'> & {
+  id: string; kind: 'login' | 'token'; botsMayUse: boolean; createdBy: string; createdAt: string;
+};

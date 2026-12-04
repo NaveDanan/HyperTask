@@ -1,7 +1,9 @@
+import type { HyperBotUpload } from '@shared/HyperBotFiles';
+import { hyperBotSafeChatCredential } from '@shared/HyperBotSecrets';
 import type { IpcResult } from '@shared/api';
 import type { HyperBotsApi, HyperBotsDelivery, HyperBotsEvent, HyperBotsSettings, HyperBotsSnapshot } from '@shared/HyperBots';
 /** A rejected invoke (no handler, window closing) reads as a failure, so no busy flag or 'opening' phase sticks. */
-function hyperBotsSettled(api: HyperBotsApi): HyperBotsApi {
+function hyperBotsSettled(api: HyperBotsApi): Pick<HyperBotsApi, 'open' | 'snapshot' | 'post' | 'act' | 'decide' | 'saveSettings' | 'models' | 'onEvent'> {
   const failure = (error: unknown): IpcResult<never> => ({ ok: false, kind: 'other', message: error instanceof Error ? error.message : String(error) });
   const wrap = <A extends unknown[], T>(call: (...args: A) => Promise<IpcResult<T>>) => (...args: A): Promise<IpcResult<T>> => {
     try { return Promise.resolve(call(...args)).catch(failure); } catch (error) { return Promise.resolve(failure(error)); }
@@ -10,11 +12,6 @@ function hyperBotsSettled(api: HyperBotsApi): HyperBotsApi {
     open: wrap(args => api.open(args)), snapshot: wrap(args => api.snapshot(args)), post: wrap(input => api.post(input)),
     act: wrap(input => api.act(input)),
     decide: wrap(args => api.decide(args)), saveSettings: wrap(settings => api.saveSettings(settings)), models: wrap(() => api.models()),
-    permissions: wrap(level => api.permissions(level)),
-    skills: wrap(() => api.skills()), saveSkill: wrap(input => api.saveSkill(input)),
-    personalization: wrap(input => api.personalization(input)), savePersonalization: wrap(input => api.savePersonalization(input)),
-    newsletterConnection: wrap(() => api.newsletterConnection()),
-    saveNewsletterConnection: wrap(input => api.saveNewsletterConnection(input)),
     onEvent: listener => api.onEvent(listener),
   };
 }
@@ -46,13 +43,15 @@ export interface HyperBotsViewState {
   deciding: string[];
   /** The last send or decision failure; it stays until the next action. */
   error?: string;
+  /** Why the last sent message differs from the draft; it stays until the next send. */
+  notice?: string;
   /** The last settings save failure. */
   settingsError?: string;
   /** Why the room could not be opened or reloaded; a successful read clears it. */
   syncError?: string;
 }
 export type HyperBotsOutboxState = 'sending' | 'uncertain' | 'accepted';
-export interface HyperBotsOutboxEntry { readonly roomId: string; readonly text: string; readonly model: string | null; readonly clientMessageId: string; state: HyperBotsOutboxState; attempts: number }
+export interface HyperBotsOutboxEntry { readonly roomId: string; readonly text: string; readonly model: string | null; readonly clientMessageId: string; readonly fileKey?: string; state: HyperBotsOutboxState; attempts: number; /** The draft this post was made from, when the sent text differs. */ typed?: string }
 /**
  * The composer's draft and every unconfirmed post, outside any page or controller, so a remount never holds a stale
  * copy. An identical retry (same room, text and model) of an unaccepted post reuses its ID; other uncertain posts keep
@@ -61,31 +60,49 @@ export interface HyperBotsOutboxEntry { readonly roomId: string; readonly text: 
 export class HyperBotsOutbox {
   private entries: HyperBotsOutboxEntry[] = [];
   private readonly drafts = new Map<string, string>();
+  private readonly files = new Map<string, HyperBotUpload[]>();
+  private readonly fileIds = new WeakMap<HyperBotUpload, number>();
+  private fileSequence = 0;
+  private readonly emptyUploads: HyperBotUpload[] = [];
   private model = '';
   private readonly listeners = new Set<() => void>();
   readonly subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   private changed() { for (const listener of this.listeners) listener(); }
   readonly draft = (roomId: string) => this.drafts.get(roomId) ?? '';
   readonly setDraft = (roomId: string, text: string) => { if (this.draft(roomId) !== text) { this.drafts.set(roomId, text); this.changed(); } };
+  readonly uploads = (roomId: string) => this.files.get(roomId) ?? this.emptyUploads;
+  readonly setUploads = (roomId: string, uploads: HyperBotUpload[]) => {
+    if (uploads.length) this.files.set(roomId, uploads);
+    else this.files.delete(roomId);
+    this.changed();
+  };
   /** The composer's model choice; '' means each bot's own model. */
   readonly getModel = () => this.model;
   readonly setModel = (model: string) => { if (this.model !== model) { this.model = model; this.changed(); } };
   readonly list = (roomId: string) => this.entries.filter(entry => entry.roomId === roomId).map(entry => ({ ...entry }));
   /** Starts an attempt and returns the entry whose ID it must carry. */
-  begin(roomId: string, text: string, model: string | null, uuid: () => string): HyperBotsOutboxEntry {
-    let entry = this.entries.find(row => row.roomId === roomId && row.text === text && row.model === model && row.state !== 'accepted');
-    if (!entry) this.entries.push(entry = { roomId, text, model, clientMessageId: uuid(), state: 'sending', attempts: 0 });
+  begin(roomId: string, text: string, model: string | null, uuid: () => string, uploads?: HyperBotUpload[], typed = text): HyperBotsOutboxEntry {
+    const fileKey = uploads?.length ? uploads.map(upload => {
+      const id = this.fileIds.get(upload) ?? ++this.fileSequence;
+      this.fileIds.set(upload, id);
+      return id;
+    }).join(',') : undefined;
+    let entry = this.entries.find(row => row.roomId === roomId && row.text === text && row.model === model && row.fileKey === fileKey && row.state !== 'accepted');
+    if (!entry) this.entries.push(entry = { roomId, text, model, clientMessageId: uuid(), ...(fileKey && { fileKey }), state: 'sending', attempts: 0 });
     entry.attempts++;
     entry.state = 'sending';
+    if (typed !== text) entry.typed = typed;
+    else delete entry.typed;
     this.changed();
     return entry;
   }
   /** Ends an attempt; true when the room holds the message, whichever attempt delivered it. */
-  end(entry: HyperBotsOutboxEntry, ok: boolean): boolean {
+  end(entry: HyperBotsOutboxEntry, ok: boolean, uploads?: HyperBotUpload[]): boolean {
     entry.attempts--;
     if (ok && entry.state !== 'accepted') {
       entry.state = 'accepted';
-      this.drafts.set(entry.roomId, hyperBotsDraftAfterSend(this.draft(entry.roomId), entry.text));
+      this.drafts.set(entry.roomId, hyperBotsDraftAfterSend(this.draft(entry.roomId), entry.typed ?? entry.text));
+      if (uploads?.length) this.setUploads(entry.roomId, this.uploads(entry.roomId).filter(file => !uploads.includes(file)));
     } else if (entry.state === 'sending' && !entry.attempts) entry.state = 'uncertain';
     if (entry.state === 'accepted' && !entry.attempts) this.entries = this.entries.filter(row => row !== entry);
     this.changed();
@@ -119,7 +136,7 @@ export class HyperBotsController {
   private missed = false;
   private modelsLoaded = false;
   private readonly summaryReads = new Map<string, { generation: number; again: boolean; done: Promise<void> }>();
-  private readonly api: HyperBotsApi;
+  private readonly api: ReturnType<typeof hyperBotsSettled>;
   constructor(api: HyperBotsApi, readonly outbox: HyperBotsOutbox, private readonly uuid: () => string = () => crypto.randomUUID()) { this.api = hyperBotsSettled(api); }
   readonly getState = () => this.state;
   readonly subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
@@ -252,16 +269,20 @@ export class HyperBotsController {
     finally { if (this.current(generation)) this.set({ loadingEarlier: false }); }
   }
   /** Resolves true once the room accepted the message. A failed post keeps its ID in the outbox for an identical retry. */
-  async send(text: string, model: string | null = null): Promise<boolean> {
+  async send(text: string, model: string | null = null, uploads?: HyperBotUpload[]): Promise<boolean> {
     const snapshot = this.state.snapshot;
-    if (!snapshot || this.state.phase !== 'ready' || this.state.sending || !text.trim()) return false;
-    const entry = this.outbox.begin(snapshot.roomId, text, model || null, this.uuid);
+    if (!snapshot || this.state.phase !== 'ready' || this.state.sending || (!text.trim() && !uploads?.length)) return false;
+    const typed = text;
+    text = hyperBotSafeChatCredential(text);
+    // The draft still holds the typed secret, so it is cleared against what was typed, not what was sent.
+    const entry = this.outbox.begin(snapshot.roomId, text, model || null, this.uuid, uploads, typed);
     const generation = this.generation;
-    this.set({ sending: true, error: undefined });
-    const result = await this.api.post({ roomId: snapshot.roomId, clientMessageId: entry.clientMessageId, text, model: entry.model });
+    this.set({ sending: true, error: undefined, notice: text === typed ? undefined
+      : 'A password or code was removed before sending. Use the secure card to save it.' });
+    const result = await this.api.post({ roomId: snapshot.roomId, clientMessageId: entry.clientMessageId, text, model: entry.model, ...(uploads?.length && { uploads }) });
     // Recorded even when this controller is gone, so whichever page is open now sees the message as sent.
     // The room deduplicates by ID, so an attempt that failed after an identical one was accepted was accepted too.
-    const accepted = this.outbox.end(entry, result.ok);
+    const accepted = this.outbox.end(entry, result.ok, uploads);
     if (!this.current(generation)) return accepted;
     this.set({ sending: false, ...(accepted || result.ok ? {} : { error: result.message }) });
     void this.refresh();

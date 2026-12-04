@@ -15,6 +15,7 @@
     "composite": true,
     "rootDir": "../..",
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "paths": { "@shared/*": ["./src/shared/*"], "zod": ["./node_modules/zod"] }
   },
   "include": ["electron.vite.config.ts", "src/main/**/*", "src/preload/**/*", "src/shared/**/*", "../../hypercloud/server/src/HyperCloudProtocol.ts", "../../hypercloud/server/src/HyperCloudReminderProtocol.ts"]

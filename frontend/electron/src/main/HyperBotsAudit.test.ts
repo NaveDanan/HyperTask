@@ -67,6 +67,9 @@ describe('audit re-check', () => {
     expect(w.store.getApproval(read!.id)).toMatchObject({ status: 'pending', decidedBy: null });
     w.runtime.decide(write!.id, true);
     await w.runtime.idle();
+    expect([w.outlookCalls.length, w.jira.posts.length]).toEqual([0, 0]);
+    w.runtime.decide(read!.id, true);
+    await w.runtime.idle();
     expect([w.outlookCalls, w.jira.posts.length]).toEqual([['list'], 1]);
   });
 

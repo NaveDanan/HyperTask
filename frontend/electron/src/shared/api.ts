@@ -370,6 +370,7 @@ export const IpcChannel = {
   NetRequest: 'net:request',
   ClipboardWriteText: 'clipboard:write-text',
   ClipboardReadText: 'clipboard:read-text',
+  ClipboardVaultOwned: 'clipboard:vault-owned',
   PrefsGetAll: 'prefs:get-all',
   PrefsSet: 'prefs:set',
   PrefsSetDouble: 'prefs:set-double',

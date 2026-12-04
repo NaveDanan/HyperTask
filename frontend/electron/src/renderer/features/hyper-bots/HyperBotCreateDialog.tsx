@@ -1,4 +1,5 @@
 // Ported from bot-hq (web/src/components/modals/CreateBotModal.tsx), Copyright (c) 2026 Nick Vasilescu, MIT License. See features/hyper-bots/NOTICE.md.
+import { HYPER_BOT_FILE_TOOLS } from '@shared/HyperBots';
 import { useState } from 'react';
 import type { HyperBotAvatarShape, HyperBotAvatarColor, HyperBotMode, HyperBotsConnections, HyperBotsPermissionLevel, HyperBotsSettings, HyperBotsToolName } from '@shared/HyperBots';
 import { Button } from '@/components/ui/button';
@@ -15,7 +16,7 @@ export function HyperBotCreateDialog({ settings, connections, models = [], onSav
   const [name, setName] = useState(''), [shape, setShape] = useState<HyperBotAvatarShape>('heart'), [color, setColor] = useState<HyperBotAvatarColor>('orange');
   const [mode, setMode] = useState<HyperBotMode>('personal'), [busy, setBusy] = useState(false), [localError, setError] = useState('');
   const [permissionLevel, setPermissionLevel] = useState<HyperBotsPermissionLevel>('supervised');
-  const [tools, setTools] = useState<HyperBotsToolName[]>([]);
+  const [tools, setTools] = useState<HyperBotsToolName[]>(() => settings.fileToolsVersion ? [...HYPER_BOT_FILE_TOOLS] : []);
   const [model, setModel] = useState('');
   const [instructions, setInstructions] = useState('');
   const create = async () => {

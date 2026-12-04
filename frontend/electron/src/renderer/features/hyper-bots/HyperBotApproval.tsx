@@ -75,23 +75,26 @@ export function HyperBotTurnApproval({ approvals, settings, deciding, onDecide }
   return <section aria-label="Approve Hyper-Bot turn" className="card approval-card space-y-2 rounded-lg border border-border bg-card p-3 text-sm">
     <div className="space-y-1">
       <h3 className="font-medium">Allow tools for this turn?</h3>
-      <p className="text-xs text-muted-foreground">Your choice covers these tools and follow-up actions. Some project writes, including sharing, require separate approval. Approving can send mail.</p>
+      <p className="text-xs text-muted-foreground">Your choice covers reads for this turn. Write requests have their own permissions.</p>
     </div>
     {approvals.map(row => <div key={row.id} id={'hyper-bot-request-' + row.id} tabIndex={-1} className="rounded-md border border-border p-2"><HyperBotApprovalDetails approval={row} name={botName(settings, row.botId)} /></div>)}
     <div className="flex flex-wrap justify-end gap-2">
       <Button variant="ghost" size="sm" disabled={busy} onClick={() => onDecide(first.id, false)}>Decline turn</Button>
-      <Button variant="secondary" size="sm" disabled={busy} onClick={() => onDecide(first.id, true, 'draft')}>Approve, draft mail</Button>
-      <Button size="sm" disabled={busy} onClick={() => onDecide(first.id, true, 'send')}>{busy && <LoaderCircle className="animate-spin motion-reduce:animate-none" />}Approve turn</Button>
+      <Button size="sm" disabled={busy} onClick={() => onDecide(first.id, true)}>{busy && <LoaderCircle className="animate-spin motion-reduce:animate-none" />}Approve reads</Button>
     </div>
   </section>;
 }
-/** What the owner approves, line by line. Each value takes its own direction, so Hebrew reads right to left. */
+/** What the owner approves, line by line. Each value takes its own direction, so Hebrew reads right to left; paths stay left to right. */
 function HyperBotsCardRows({ rows }: { rows: HyperBotsCardRow[] }) {
   return <dl className="divide-y divide-border overflow-hidden rounded-md border border-border text-xs">
-    {rows.map((row, index) => <div key={index} className={cn('px-2 py-1.5', row.long ? 'space-y-1' : 'grid grid-cols-[minmax(5rem,8rem)_1fr] gap-2', row.tone === 'warning' && 'bg-warning-surface text-warning-foreground')}>
-      <dt className={cn('font-medium', row.tone === 'warning' ? '' : 'text-muted-foreground')}>{row.label}</dt>
-      <dd className={cn('min-w-0 break-words whitespace-pre-wrap text-start [unicode-bidi:plaintext]', row.long && 'max-h-56 overflow-y-auto rounded bg-muted px-2 py-1.5 text-sm')}>{row.value}</dd>
-    </div>)}
+    {rows.map((row, index) => {
+      const path = /^(?:\/|files\/)/.test(row.value);
+      return <div key={index} className={cn('px-2 py-1.5', row.long ? 'space-y-1' : 'grid grid-cols-[minmax(5rem,8rem)_1fr] gap-2', row.tone === 'warning' && 'bg-warning-surface text-warning-foreground')}>
+        <dt className={cn('font-medium', row.tone === 'warning' ? '' : 'text-muted-foreground')}>{row.label}</dt>
+        <dd dir={path ? 'ltr' : undefined} className={cn('min-w-0 break-words whitespace-pre-wrap text-start', path ? '[unicode-bidi:isolate]' : '[unicode-bidi:plaintext]', row.long && 'max-h-56 overflow-y-auto rounded bg-muted px-2 py-1.5 text-sm')}>
+          {path ? row.value.split(/([/?&=#])/).map((part, at) => at % 2 ? part : <bdi key={at}>{part}</bdi>) : row.value}</dd>
+      </div>;
+    })}
   </dl>;
 }
 const outcome = (approval: HyperBotsApproval) => approval.status === 'done' && approval.delivery ? approval.delivery === 'draft' ? 'saved to Drafts' : 'sent' : approval.status === 'skipped' && approval.error ? 'skipped' : STATUS_LABEL[approval.status];
