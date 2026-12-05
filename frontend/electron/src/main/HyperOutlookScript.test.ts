@@ -792,6 +792,10 @@ $master | Add-Member -Force ScriptMethod Remove { param($at) $script:listFailure
 # A list whose count Outlook failed to read (Windows PowerShell gives $null, which [int] would turn into 0) is unreadable.
 $fake = [pscustomobject]@{ Count = $null }
 try { [void](Hyper-CategoryAt $fake 'Sticky'); [Console]::Error.WriteLine('at:read') } catch { [Console]::Error.WriteLine('at:unreadable') }
+# Nor is a list holding a category whose name Outlook failed to read (also $null, which [string] would turn into '').
+$fake = [pscustomobject]@{ Count = 1; Rows = @([pscustomobject]@{ Name = $null }) }
+$fake | Add-Member ScriptMethod Item { param($i) $this.Rows[$i - 1] }
+try { [void](Hyper-CategoryAt $fake 'Sticky'); [Console]::Error.WriteLine('at:read') } catch { [Console]::Error.WriteLine('at:unreadable') }
 # A folder whose name is written with a precomposed é.
 $cafe = New-HyperTestFolder 'A2' ([string][char]0x43 + 'af' + [char]0xE9) $inbox
 [void](New-HyperTestMail 'C9' $cafe (& $utc '2026-11-20T09:00:00') $null 43 'Keep')
@@ -819,5 +823,5 @@ $cafe = New-HyperTestFolder 'A2' ([string][char]0x43 + 'af' + [char]0xE9) $inbox
   expect(Math.abs(Date.parse(value(5).received) - Date.parse('2026-10-24T22:50:00Z'))).toBeLessThanOrEqual(3_600_000);
   // The same-looking path written with a combining accent is a different path.
   expect(replies[3].message).toMatch(/folder of a message was renamed or moved after approval/);
-  expect(log).toEqual(['at:unreadable', 'category:Alpha', 'category:Sticky', 'uncategory:Sticky', 'save:C9:False:Keep']);
+  expect(log).toEqual(['at:unreadable', 'at:unreadable', 'category:Alpha', 'category:Sticky', 'uncategory:Sticky', 'save:C9:False:Keep']);
 }, 20000);

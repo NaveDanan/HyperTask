@@ -253,14 +253,18 @@ function Hyper-MailAt($item, [bool]$created, [bool]$shown = $false) {
   return [datetime]::SpecifyKind($time.AddTicks(-($time.Ticks % [TimeSpan]::TicksPerSecond)), [DateTimeKind]::Utc).ToString('o')
 }
 # The 1-based place of the category named exactly $name in the owner's category list, 0 when it is not there. Throws when
-# the list cannot be read (Windows PowerShell gives $null for a COM property it failed to read, never a count of 0).
+# the list cannot be read (Windows PowerShell gives $null for a COM property it failed to read, never a count of 0 or a
+# name of '').
 function Hyper-CategoryAt($master, [string]$name) {
   $count = $master.Count
   if ($count -isnot [int]) { throw 'Outlook could not read the category list.' }
   for ($i = 1; $i -le $count; $i++) {
     $row = $master.Item($i)
     if ($null -eq $row) { throw 'Outlook could not read the category list.' }
-    if ([string]::Equals([string]$row.Name, $name, [StringComparison]::Ordinal)) { return $i }
+    # A name Outlook failed to read is $null too (never cast it to ''): the category could be the one asked for.
+    $rowName = $row.Name
+    if ($rowName -isnot [string]) { throw 'Outlook could not read the category list.' }
+    if ([string]::Equals($rowName, $name, [StringComparison]::Ordinal)) { return $i }
   }
   return 0
 }
