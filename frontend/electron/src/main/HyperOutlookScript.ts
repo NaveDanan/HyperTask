@@ -326,6 +326,8 @@ function Hyper-MailSummary($item, [bool]$preview = $true) {
 }
 # Follow-up flag as the inbox shows it (FlagStatus: 0 none, 1 complete, 2 flagged); an item without one reads as none.
 function Hyper-MailFlag($item) { $flag = 0; try { $flag = [int]$item.FlagStatus } catch {}; switch ($flag) { 1 { 'complete' } 2 { 'flagged' } default { 'none' } } }
+# The flag as Outlook holds it, or $null when it cannot be read (a failed read must never pass for "no flag" before a write).
+function Hyper-MailFlagExact($item) { $raw = $null; try { $raw = $item.FlagStatus } catch { return $null }; if ($null -eq $raw) { return $null }; switch ([int]$raw) { 0 { 'none' } 1 { 'complete' } 2 { 'flagged' } default { $null } } }
 # Outlook joins an item's categories with the Windows list separator (Control Panel\International sList) and splits
 # what is written to Categories on it.
 function Hyper-ListSeparator {
@@ -1349,9 +1351,12 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
           $plan = @{ flag = $false; labels = $null }
           $what = '"' + (Hyper-ClipField ([string]$item.Subject) 60) + '"'
           if ($flag) {
-            $state = Hyper-MailFlag $item
+            # Only mail messages have a follow-up flag; for them a flag Outlook cannot read refuses the call, never passing for none.
+            $mailItem = [int]$item.Class -eq 43
+            $state = if ($mailItem) { Hyper-MailFlagExact $item } else { 'none' }
+            if ($null -eq $state) { [void]$refused.Add($what + ' has a follow-up flag Outlook could not read, so it cannot be changed safely') }
             $plan.flag = (($flag -eq 'flag') -and ($state -ne 'flagged')) -or (($flag -eq 'complete') -and ($state -ne 'complete')) -or (($flag -eq 'clear') -and ($state -ne 'none'))
-            if ($plan.flag -and [int]$item.Class -ne 43) { [void]$refused.Add($what + ' cannot take a follow-up flag (only mail messages can)') }
+            if ($plan.flag -and !$mailItem) { [void]$refused.Add($what + ' cannot take a follow-up flag (only mail messages can)') }
           }
           if ($add.Count -or $remove.Count) {
             # Categories are rewritten only from labels read exactly; otherwise a write could merge, split or drop them.

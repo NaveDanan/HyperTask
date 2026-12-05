@@ -242,6 +242,7 @@ const MailListArgs = z.strictObject({
   from: z.string().trim().max(100).default(''), subject: z.string().trim().max(100).default(''), cursor: cursorArg.optional(),
   max: z.number().int().min(1).max(50).default(10), preview: z.boolean().default(true),
 }).refine(a => !a.since || !a.before || Date.parse(a.before) > Date.parse(a.since), '"before" must be after "since".');
+const FolderListArgs = z.strictObject({ offset: z.number().int().min(0).max(300).default(0) });
 /** A page of mail stays this short, so storing the result never cuts messages a continuation would then skip. */
 const MAIL_PAGE_BUDGET = HYPER_BOTS_MAX_RESULT - 1_000;
 /** Organizing acts on at most this many messages per call. */
@@ -528,7 +529,9 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
         // offset would otherwise quietly come back as the first page.
         const offset = (a as { offset?: unknown }).offset;
         if (offset !== undefined && offset !== 0) throw new HyperBotsToolError('refused', STALE_OFFSET);
-        const page = await outlook(bridge, 'mail.list', { folder: a.folder, unreadOnly: a.unreadOnly, since: a.since ?? null, before: a.before ?? null, from: a.from, subject: a.subject, after: a.cursor ?? null, max: a.max, preview: a.preview });
+        // Stored arguments of an approval from an earlier version can lack fields added since: they get the defaults here.
+        const page = await outlook(bridge, 'mail.list', { folder: a.folder ?? 'inbox', unreadOnly: a.unreadOnly ?? false, since: a.since ?? null, before: a.before ?? null,
+          from: a.from ?? '', subject: a.subject ?? '', after: a.cursor ?? null, max: a.max ?? 10, preview: a.preview ?? true });
         // A page continues right after the last message it returns: newer mail and every message already handled at that
         // message's time are skipped next time. A page too long to store is shortened here, never by dropping mail the
         // cursor would then pass over.
@@ -558,17 +561,25 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
       },
     }),
     readTool({
-      name: 'outlook_list_mail_folders', binding: MAIL, schema: z.strictObject({}),
+      name: 'outlook_list_mail_folders', binding: MAIL, schema: FolderListArgs,
       description: 'List the owner\'s Outlook mail folders (Inbox and its subfolders, Archive and other folders of the mailbox) with each folder\'s id, path, message count and unread count. '
-        + 'Use the ids with outlook_list_messages, outlook_move_messages and outlook_create_mail_folder. Mail cannot be moved into folders marked moveInto false. Organizing mail: list folders, read a page of messages, tell the owner your plan, then move, flag or categorize in batches.',
-      parameters: { type: 'object', additionalProperties: false, properties: {} },
-      summarize: () => 'List Outlook mail folders',
-      async read() {
+        + 'Use the ids with outlook_list_messages, outlook_move_messages and outlook_create_mail_folder. Mail cannot be moved into folders marked moveInto false. '
+        + 'When the result has nextOffset, call again with offset set to it for the rest. Organizing mail: list folders, read a page of messages, tell the owner your plan, then move, flag or categorize in batches.',
+      parameters: { type: 'object', additionalProperties: false, properties: { offset: { type: 'integer', minimum: 0, maximum: 300, description: 'The nextOffset of the previous call; leave out for the first folders' } } },
+      summarize: a => (a.offset ?? 0) ? 'List more Outlook mail folders' : 'List Outlook mail folders',
+      async read(a) {
         const found = await outlook(bridge, 'mail.folders', undefined);
-        return {
-          folders: found.folders.map(f => ({ id: f.id, path: f.path, ...(f.kind !== 'folder' ? { kind: f.kind } : {}), messages: f.items, unread: f.unread, ...(f.moveInto ? {} : { moveInto: false }) })),
-          ...(found.truncated ? { note: 'Only the first 300 folders are listed.' } : {}),
+        const all = found.folders.map(f => ({ id: f.id, path: f.path, ...(f.kind !== 'folder' ? { kind: f.kind } : {}), messages: f.items, unread: f.unread, ...(f.moveInto ? {} : { moveInto: false }) }));
+        // A list too long to store is cut here into pages, never shortened by dropping folders the bot could not reach again.
+        const offset = Math.min(a.offset ?? 0, all.length);
+        const build = (kept: number) => {
+          const more = offset + kept < all.length;
+          const note = [more ? 'More folders follow: call again with offset set to nextOffset.' : '', found.truncated && !more ? 'Only the first 300 folders are listed.' : ''].filter(Boolean).join(' ');
+          return { folders: all.slice(offset, offset + kept), ...(more ? { nextOffset: offset + kept } : {}), ...(note ? { note } : {}) };
         };
+        let kept = all.length - offset, result = build(kept);
+        while (kept > 1 && JSON.stringify(result).length > MAIL_PAGE_BUDGET) result = build(--kept);
+        return result;
       },
     }),
     readTool({

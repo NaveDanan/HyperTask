@@ -668,3 +668,27 @@ it('says when mail Outlook gave no time for was left out of a page', async () =>
   const list = h.tool('outlook_list_messages');
   expect(await list.run(list.parse({}), signal, 'outlook:local-mail')).toMatchObject({ note: expect.stringMatching(/no received time for 2 messages/) });
 });
+
+it('pages mail folders that do not fit one stored result, so every folder id stays reachable', async () => {
+  const many = Array.from({ length: 100 }, (_, i) => ({ id: 'F' + i.toString(16).padStart(299, '0'), name: 'Box ' + i, path: 'Inbox/Box ' + i, kind: 'folder', items: 1, unread: 0, moveInto: true }));
+  const list = organizing({ 'mail.folders': () => ({ folders: many, truncated: false }) }).tool('outlook_list_mail_folders');
+  const seen: string[] = [];
+  let offset: number | undefined = 0, calls = 0;
+  while (offset !== undefined && calls++ < 20) {
+    const page = await list.run(list.parse({ offset }), signal) as { folders: { id: string }[]; nextOffset?: number; note?: string };
+    expect(JSON.stringify(page).length).toBeLessThanOrEqual(HYPER_BOTS_MAX_RESULT);
+    seen.push(...page.folders.map(f => f.id));
+    if (page.nextOffset !== undefined) expect(page.note).toMatch(/offset set to nextOffset/);
+    offset = page.nextOffset;
+  }
+  expect(calls).toBeGreaterThan(1);
+  expect(seen).toEqual(many.map(f => f.id));
+  // An approval stored before folders were paged runs from the first folder.
+  expect((await list.run({} as never, signal) as { folders: unknown[] }).folders[0]).toMatchObject({ id: many[0]!.id });
+});
+
+it('lists mail for an approval stored before preview existed, with the default preview', async () => {
+  const h = organizing({ 'mail.list': () => ({ items: [], more: false, capped: false, scan: null }) });
+  await h.tool('outlook_list_messages').run({ folder: 'inbox', unreadOnly: false, max: 10 } as never, signal);
+  expect(h.request).toHaveBeenLastCalledWith('mail.list', expect.objectContaining({ preview: true, from: '', subject: '', after: null }));
+});
