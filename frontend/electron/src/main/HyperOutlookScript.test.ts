@@ -7,6 +7,27 @@ import { expect, it } from 'vitest';
 import { HyperOutlookValues } from './HyperOutlookSchema';
 import { HyperOutlookScript } from './HyperOutlookScript';
 
+/**
+ * A mail item's PropertyAccessor: other MAPI properties from Props (by schema name), and its Keywords (its exact
+ * category labels) as Outlook keeps them, here the Categories text split on the list separator Outlook joins with
+ * ($fixtureSeparator). An item without categories has no Keywords (MAPI_E_NOT_FOUND). Mode 'broken' fails every read.
+ */
+const keywordsMock = String.raw`
+function Add-HyperTestKeywords($mail, [string]$mode = 'keywords', $props = @{}) {
+  $accessor = [pscustomobject]@{ Mail = $mail; Mode = $mode; Props = $props }
+  $accessor | Add-Member ScriptMethod GetProperty {
+    param($name)
+    if ($this.Mode -eq 'broken') { throw 'Outlook could not read the property.' }
+    if ($this.Props.ContainsKey($name)) { return $this.Props[$name] }
+    if ($name -notlike '*/Keywords') { throw (New-Object Runtime.InteropServices.COMException('The property is unknown or cannot be found.', -2147221233)) }
+    $labels = @(([string]$this.Mail.Categories).Split([string[]]@($script:fixtureSeparator + ' '), [StringSplitOptions]::RemoveEmptyEntries))
+    if (!$labels.Count) { throw (New-Object Runtime.InteropServices.COMException('The property is unknown or cannot be found.', -2147221233)) }
+    Write-Output -NoEnumerate ([string[]]$labels)
+  }
+  $mail | Add-Member -Force NoteProperty PropertyAccessor $accessor
+}
+`;
+
 const addressListFixture = String.raw`
 $ErrorActionPreference = 'Stop'
 $errors = $null
@@ -328,6 +349,9 @@ class HyperTestFolders : System.Collections.IEnumerable {
 }
 function Connect-Hyper {}
 function Hyper-Account { return @{ SmtpAddress = 'owner@example.com' } }
+function Hyper-ComGet($item, $field) { return $item.$field }
+$fixtureSeparator = ','
+${keywordsMock}
 $fixtureFolders = @{}; $fixtureMail = @{}; $fixtureMade = 0
 function New-HyperTestItems($rows) {
   $items = [pscustomobject]@{ Rows = @($rows); Index = 0; Count = @($rows).Count }
@@ -350,6 +374,7 @@ function New-HyperTestMail([string]$id, $parent, [int]$day) {
   $mail = [pscustomobject]@{ EntryID = $id; Class = 43; Subject = 'Mail ' + $id; SenderName = 'Dana'; SenderEmailAddress = 'dana@example.com'
     ReceivedTime = [datetime]::SpecifyKind((New-Object datetime 2026, 11, $day, 9, 0, 0), 'Utc'); UnRead = $true; Importance = 1; Sensitivity = 0; MessageClass = 'IPM.Note'
     Attachments = [pscustomobject]@{ Count = 0 }; Body = 'Text of ' + $id; FlagStatus = 0; Categories = 'Old, Keep'; Parent = $parent }
+  Add-HyperTestKeywords $mail
   $mail | Add-Member ScriptMethod Move { param($to) [Console]::Error.WriteLine('move:' + $this.EntryID + ':' + $to.EntryID); $this.Parent = $to; return [pscustomobject]@{ EntryID = $this.EntryID + '99' } }
   $mail | Add-Member ScriptMethod MarkAsTask { param($kind) [Console]::Error.WriteLine('flag:' + $this.EntryID + ':' + $kind) }
   $mail | Add-Member ScriptMethod ClearTaskFlag { [Console]::Error.WriteLine('clear:' + $this.EntryID) }
@@ -384,14 +409,14 @@ $ns | Add-Member ScriptMethod GetItemFromID { param($id, $storeId) if (!$fixture
       ['mail.folder', { id: 'A1' }], ['mail.folder', { id: 'D1' }], ['mail.folder', { id: 'CA' }],
       ['mail.list', { folder: 'A1', unreadOnly: false, since: '2026-11-01T00:00:00Z', before: '2026-11-30T00:00:00Z', from: '', subject: '', after: null, max: 1, preview: false }],
       ['mail.targets', { ids: ['0A', '1A'] }],
-      ['mail.move', { ids: ['0A', '1A'], folder: 'AE', folderPath: 'Archive', expect: ['A1', 'A1'], account }],
-      ['mail.move', { ids: ['0A'], folder: 'A1', folderPath: 'Inbox/Projects', expect: ['A1'], account }],
-      ['mail.move', { ids: ['0A', '1A'], folder: 'BB', folderPath: 'Sent Items', expect: ['A1', 'AA'], account }],
-      ['mail.move', { ids: ['0A', '1A'], folder: 'AE', folderPath: 'Archive', expect: ['A1', 'AA'], account: 'other@example.com' }],
-      ['mail.move', { ids: ['0A', '1A'], folder: 'AE', folderPath: 'Archive', expect: ['A1', 'AA'], account }],
-      ['mail.update', { ids: ['0B'], expect: ['AA'], account, read: true, flag: 'flag', addCategories: ['Travel'], removeCategories: [], createCategories: ['Travel'], importance: 2 }],
-      ['mail.update', { ids: ['0B'], expect: ['A1'], account, read: true, flag: 'flag', addCategories: ['Finance', 'Travel'], removeCategories: ['old'], createCategories: ['Travel'], importance: 2 }],
-      ['mail.update', { ids: ['0C'], expect: ['A1'], account, read: null, flag: 'clear', addCategories: [], removeCategories: [], createCategories: [], importance: null }],
+      ['mail.move', { ids: ['0A', '1A'], folder: 'AE', folderPath: 'Archive', expect: ['A1', 'A1'], expectPaths: ['Inbox/Projects', 'Inbox/Projects'], account }],
+      ['mail.move', { ids: ['0A'], folder: 'A1', folderPath: 'Inbox/Projects', expect: ['A1'], expectPaths: ['Inbox/Projects'], account }],
+      ['mail.move', { ids: ['0A', '1A'], folder: 'BB', folderPath: 'Sent Items', expect: ['A1', 'AA'], expectPaths: ['Inbox/Projects', 'Inbox'], account }],
+      ['mail.move', { ids: ['0A', '1A'], folder: 'AE', folderPath: 'Archive', expect: ['A1', 'AA'], expectPaths: ['Inbox/Projects', 'Inbox'], account: 'other@example.com' }],
+      ['mail.move', { ids: ['0A', '1A'], folder: 'AE', folderPath: 'Archive', expect: ['A1', 'AA'], expectPaths: ['Inbox/Projects', 'Inbox'], account }],
+      ['mail.update', { ids: ['0B'], expect: ['AA'], expectPaths: ['Inbox'], account, read: true, flag: 'flag', addCategories: ['Travel'], removeCategories: [], createCategories: ['Travel'], importance: 2 }],
+      ['mail.update', { ids: ['0B'], expect: ['A1'], expectPaths: ['Inbox/Projects'], account, read: true, flag: 'flag', addCategories: ['Finance', 'Travel'], removeCategories: ['old'], createCategories: ['Travel'], importance: 2 }],
+      ['mail.update', { ids: ['0C'], expect: ['A1'], expectPaths: ['Inbox/Projects'], account, read: null, flag: 'clear', addCategories: [], removeCategories: [], createCategories: [], importance: null }],
       ['mail.createFolder', { parent: 'AA', parentPath: 'Inbox', name: 'projects', account }],
       ['mail.createFolder', { parent: 'BB', parentPath: 'Sent Items', name: 'Receipts', account }],
       ['mail.createFolder', { parent: 'AA', parentPath: 'Inbox', name: 'Receipts', account }],
@@ -447,6 +472,9 @@ function Connect-Hyper {}
 function Hyper-Account { return @{ SmtpAddress = 'owner@example.com' } }
 # Outlook joins categories with the Windows list separator; here it is a semicolon.
 function Hyper-ListSeparator { return ';' }
+function Hyper-ComGet($item, $field) { return $item.$field }
+$fixtureSeparator = ';'
+${keywordsMock}
 $fixtureFolders = @{}; $fixtureMail = @{}; $fixtureAll = New-Object System.Collections.ArrayList
 # A folder's items are the messages whose parent it is now, newest first, so moved mail leaves and new mail arrives.
 function New-HyperTestItems($owner) {
@@ -468,6 +496,7 @@ function New-HyperTestMail([string]$id, $parent, [int]$day, [string]$categories 
   $mail = [pscustomobject]@{ EntryID = $id; Class = $class; Subject = 'Mail ' + $id; SenderName = 'Dana'; SenderEmailAddress = 'dana@example.com'
     ReceivedTime = [datetime]::SpecifyKind((New-Object datetime 2026, 11, $day, 9, 0, 0), 'Utc'); UnRead = $true; Importance = 1; Sensitivity = 0; MessageClass = 'IPM.Note'
     Attachments = [pscustomobject]@{ Count = 0 }; Body = 'Text of ' + $id; Categories = $categories; Parent = $parent }
+  Add-HyperTestKeywords $mail
   # Meeting messages have no follow-up flag in Outlook.
   if ($class -eq 43) {
     $mail | Add-Member NoteProperty FlagStatus $flag
@@ -506,19 +535,19 @@ $ns | Add-Member ScriptMethod GetItemFromID { param($id, $storeId) if (!$fixture
     const account = 'owner@example.com';
     const key = (id: string) => createHash('sha256').update(id.toUpperCase(), 'ascii').digest('hex').slice(0, 16).toUpperCase();
     const page = { folder: 'A1', unreadOnly: false, since: null, before: null, from: '', subject: '', max: 2, preview: false };
-    const update = { expect: ['A1'], account, read: null, flag: null, addCategories: [], removeCategories: [], createCategories: [], importance: null };
+    const update = { expect: ['A1'], expectPaths: ['Inbox/Projects'], account, read: null, flag: null, addCategories: [], removeCategories: [], createCategories: [], importance: null };
     const steps: [string, unknown][] = [
       ['mail.list', { ...page, after: null }],
       // The bot files the first message of page 1 before asking for page 2, and new mail arrives.
-      ['mail.move', { ids: ['B1'], folder: 'AE', folderPath: 'Archive', expect: ['A1'], account }],
+      ['mail.move', { ids: ['B1'], folder: 'AE', folderPath: 'Archive', expect: ['A1'], expectPaths: ['Inbox/Projects'], account }],
       ['mail.list', { ...page, after: { at: '2026-11-18T09:00:00.0000000Z', keys: [key('B2')] } }],
       ['mail.update', { ...update, ids: ['C1'], addCategories: ['Travel'], createCategories: ['Travel'] }],
       ['mail.update', { ...update, ids: ['C2'], removeCategories: ['L5'] }],
       ['mail.update', { ...update, ids: ['C1'], addCategories: ['A;B'], createCategories: ['A;B'] }],
-      ['mail.update', { ...update, ids: ['F1', 'F2'], expect: ['A1', 'A1'], flag: 'flag' }],
-      ['mail.update', { ...update, ids: ['F3', 'D1'], expect: ['A1', 'A1'], flag: 'flag', addCategories: ['Brand New'], createCategories: ['Brand New'] }],
+      ['mail.update', { ...update, ids: ['F1', 'F2'], expect: ['A1', 'A1'], expectPaths: ['Inbox/Projects', 'Inbox/Projects'], flag: 'flag' }],
+      ['mail.update', { ...update, ids: ['F3', 'D1'], expect: ['A1', 'A1'], expectPaths: ['Inbox/Projects', 'Inbox/Projects'], flag: 'flag', addCategories: ['Brand New'], createCategories: ['Brand New'] }],
       ['mail.update', { ...update, ids: ['F3'], addCategories: ['Gone'] }],
-      ['mail.move', { ids: ['B4'], folder: 'AE', folderPath: 'Old Archive', expect: ['A1'], account }],
+      ['mail.move', { ids: ['B4'], folder: 'AE', folderPath: 'Old Archive', expect: ['A1'], expectPaths: ['Inbox/Projects'], account }],
       ['mail.createFolder', { parent: 'AA', parentPath: 'Old Inbox', name: 'Receipts', account }],
       ['mail.targets', { ids: ['C2', 'D1'] }],
     ];
@@ -555,4 +584,190 @@ $ns | Add-Member ScriptMethod GetItemFromID { param($id, $storeId) if (!$fixture
     const all = Array.from({ length: 120 }, (_, i) => 'L' + (i + 1));
     expect(log).toEqual(['move:B1:AE', 'category:Travel', 'save:C1:Ops, Finance; Keep; Travel', 'save:C2:' + all.filter(l => l !== 'L5').join('; '), 'flag:F1:4', 'save:F1:', 'save:F2:']);
   } finally { rmSync(folder, { recursive: true, force: true }); }
+}, 20000);
+
+/**
+ * A mailbox for mail paging and organizing: folders whose items are the messages whose parent they are now, filtered as
+ * Outlook's Restrict does (each local-time bound turned into UTC by the PC's time zone) and sorted by the UTC time behind
+ * the sort field (Received, Created or Modified on each item).
+ */
+const mailboxMock = String.raw`
+class HyperTestFolders : System.Collections.IEnumerable {
+  [System.Collections.ArrayList]$Rows = (New-Object System.Collections.ArrayList)
+  [System.Collections.IEnumerator] GetEnumerator() { return $this.Rows.GetEnumerator() }
+}
+function Connect-Hyper {}
+function Hyper-Account { return @{ SmtpAddress = 'owner@example.com' } }
+function Hyper-ListSeparator { return $script:fixtureSeparator }
+function Hyper-ComGet($item, $field) { return $item.$field }
+$fixtureSeparator = ';'
+${keywordsMock}
+$fixtureFolders = @{}; $fixtureMail = @{}; $fixtureAll = New-Object System.Collections.ArrayList
+$fixtureSortKeys = @{ '[ReceivedTime]' = 'Received'; '[CreationTime]' = 'Created'; '[LastModificationTime]' = 'Modified' }
+function New-HyperTestItems($owner, $rows = $null) {
+  $items = [pscustomobject]@{ Owner = $owner; Rows = $rows; Index = 0 }
+  $items | Add-Member ScriptMethod All { if ($null -ne $this.Rows) { return ,@($this.Rows) }; return ,@($script:fixtureAll | Where-Object { $_.Parent.EntryID -eq $this.Owner.EntryID }) }
+  $items | Add-Member ScriptMethod Restrict {
+    param($filter)
+    [Console]::Error.WriteLine('filter:' + $filter)
+    if ($null -ne $script:fixtureBeforeRestrict) { & $script:fixtureBeforeRestrict $this.Owner }
+    $kept = @($this.All())
+    foreach ($clause in [regex]::Matches($filter, "\[(\w+)\] (>=|<) '([^']+)'")) {
+      $key = $script:fixtureSortKeys['[' + $clause.Groups[1].Value + ']']
+      $bound = [datetime]::ParseExact($clause.Groups[3].Value, 'dd MMM yyyy HH:mm', [Globalization.CultureInfo]::InvariantCulture).ToUniversalTime()
+      $kept = @($kept | Where-Object { $null -ne $_.$key -and $(if ($clause.Groups[2].Value -eq '<') { $_.$key -lt $bound } else { $_.$key -ge $bound }) })
+    }
+    if ($filter -match '\[UnRead\] = True') { $kept = @($kept | Where-Object { $_.UnRead }) }
+    return (New-HyperTestItems $this.Owner $kept)
+  }
+  $items | Add-Member ScriptMethod Sort { param($field, $descending) $key = $script:fixtureSortKeys[$field]; $this.Rows = @($this.All() | Sort-Object -Property $key -Descending:$descending) }
+  $items | Add-Member ScriptMethod GetFirst { if ($null -eq $this.Rows) { $this.Rows = $this.All() }; $this.Index = 0; if ($this.Rows.Count) { $this.Rows[0] } else { $null } }
+  $items | Add-Member ScriptMethod GetNext { $this.Index++; if ($this.Index -lt $this.Rows.Count) { $this.Rows[$this.Index] } else { $null } }
+  return $items
+}
+function New-HyperTestFolder([string]$id, [string]$name, $parent) {
+  $path = if ($null -eq $parent) { '\\owner@example.com' } else { $parent.FolderPath + '\' + $name }
+  $made = [pscustomobject]@{ EntryID = $id; Name = $name; StoreID = 'ST'; DefaultItemType = 0; FolderPath = $path; Parent = $parent; UnReadItemCount = 0; Items = $null; Folders = [HyperTestFolders]::new() }
+  $made | Add-Member ScriptProperty Items { New-HyperTestItems $this } -Force
+  $fixtureFolders[$id] = $made
+  if ($null -ne $parent) { [void]$parent.Folders.Rows.Add($made) }
+  return $made
+}
+# Outlook gives local times as COM dates: no kind, so nothing tells which run of a repeated hour they are in.
+$fixtureLocal = { param([datetime]$utc) [datetime]::SpecifyKind([TimeZoneInfo]::ConvertTimeFromUtc([datetime]::SpecifyKind($utc, 'Utc'), [TimeZoneInfo]::Local), 'Unspecified') }
+# A mail item (class 43 unless given): Received, Created and Modified are UTC; Outlook's ReceivedTime, CreationTime and
+# LastModificationTime give them in local time. The PropertyAccessor gives the received and created times in UTC.
+function New-HyperTestMail([string]$id, $parent, $received, $created = $null, [int]$class = 43, [string]$categories = '', [string]$mode = 'keywords') {
+  if ($null -eq $created) { $created = $received }
+  $mail = [pscustomobject]@{ EntryID = $id; Class = $class; Subject = 'Mail ' + $id; SenderName = 'Dana'; SenderEmailAddress = 'dana@example.com'
+    Received = $received; Created = $created; Modified = $created; UnRead = $true; Importance = 1; Sensitivity = 0; MessageClass = 'IPM.Note'
+    Attachments = [pscustomobject]@{ Count = 0 }; Body = 'Text of ' + $id; FlagStatus = 0; Categories = $categories; Parent = $parent }
+  $mail | Add-Member ScriptProperty LastModificationTime { & $script:fixtureLocal $this.Modified }
+  $mail | Add-Member ScriptProperty CreationTime { & $script:fixtureLocal $this.Created }
+  # A report (class 46) has no ReceivedTime property at all; an unsent draft's is 1 Jan 4501.
+  if ($class -ne 46) { $mail | Add-Member ScriptProperty ReceivedTime { if ($null -eq $this.Received) { New-Object datetime 4501, 1, 1 } else { & $script:fixtureLocal $this.Received } } }
+  $props = @{}
+  if ($null -ne $received) { $props['http://schemas.microsoft.com/mapi/proptag/0x0E060040'] = [datetime]::SpecifyKind($received, 'Unspecified') }
+  $props['http://schemas.microsoft.com/mapi/proptag/0x30070040'] = [datetime]::SpecifyKind($created, 'Unspecified')
+  Add-HyperTestKeywords $mail $mode $props
+  $mail | Add-Member ScriptMethod Move { param($to) [Console]::Error.WriteLine('move:' + $this.EntryID + ':' + $to.EntryID); $this.Parent = $to; return [pscustomobject]@{ EntryID = $this.EntryID + '99' } }
+  $mail | Add-Member ScriptMethod Save { [Console]::Error.WriteLine('save:' + $this.EntryID + ':' + $this.UnRead + ':' + $this.Categories) }
+  $fixtureMail[$id] = $mail; [void]$fixtureAll.Add($mail)
+  return $mail
+}
+$root = New-HyperTestFolder 'F0' '' $null
+$inbox = New-HyperTestFolder 'AA' 'Inbox' $root; $projects = New-HyperTestFolder 'A1' 'Projects' $inbox
+$drafts = New-HyperTestFolder 'CC' 'Drafts' $root
+[void](New-HyperTestFolder 'BB' 'Sent Items' $root); [void](New-HyperTestFolder 'DD' 'Deleted Items' $root); [void](New-HyperTestFolder 'AE' 'Archive' $root)
+$master = [pscustomobject]@{ Rows = (New-Object System.Collections.ArrayList) }
+[void]$master.Rows.Add([pscustomobject]@{ Name = 'Finance'; Color = 7 })
+$master | Add-Member ScriptProperty Count { $this.Rows.Count }
+$master | Add-Member ScriptMethod Item { param($i) $this.Rows[$i - 1] }
+$master | Add-Member ScriptMethod Add { param($name) if ($name -eq 'Boom') { throw 'Outlook cannot add more categories.' }; [Console]::Error.WriteLine('category:' + $name); [void]$this.Rows.Add([pscustomobject]@{ Name = $name; Color = 0 }) }
+$master | Add-Member ScriptMethod Remove { param($name) [Console]::Error.WriteLine('uncategory:' + $name); $this.Rows.Remove(@($this.Rows | Where-Object { $_.Name -eq $name })[0]) }
+$store = [pscustomobject]@{ StoreID = 'ST' }
+$store | Add-Member ScriptMethod GetRootFolder { $root }
+$ns = [pscustomobject]@{ DefaultStore = $store; Categories = $master }
+$ns | Add-Member ScriptMethod GetDefaultFolder { param($kind) switch ($kind) { 6 { $inbox } 5 { $fixtureFolders['BB'] } 16 { $drafts } 3 { $fixtureFolders['DD'] } default { throw 'No such folder' } } }
+$ns | Add-Member ScriptMethod GetFolderFromID { param($id, $storeId) if (!$fixtureFolders.ContainsKey($id)) { throw 'Not found' }; $fixtureFolders[$id] }
+$ns | Add-Member ScriptMethod GetItemFromID { param($id, $storeId) if (!$fixtureMail.ContainsKey($id)) { throw 'Not found' }; $fixtureMail[$id] }
+`;
+const mailKey = (id: string) => createHash('sha256').update(id.toUpperCase(), 'ascii').digest('hex').slice(0, 16).toUpperCase();
+function runMailbox(name: string, fixture: string, steps: [string, unknown][]) {
+  const folder = mkdtempSync(join(tmpdir(), name));
+  try {
+    const script = join(folder, 'fixture.ps1');
+    const input = steps.map(([op, args], i) => JSON.stringify({ id: String(i), op, args })).join('\n') + '\n';
+    writeFileSync(script, '﻿' + HyperOutlookScript.replace('\nwhile ($null -ne ($line', '\n' + mailboxMock + fixture + '\nwhile ($null -ne ($line'), 'utf8');
+    const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script], { encoding: 'utf8', input, timeout: 15000, windowsHide: true });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr || result.stdout).toBe(0);
+    const replies = result.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
+    const value = (i: number) => HyperOutlookValues[steps[i]![0] as keyof typeof HyperOutlookValues].parse(replies[i].value) as any;
+    return { replies, value, log: result.stderr.trim().split(/\r?\n/).filter(line => line && !line.startsWith('filter:')), stderr: result.stderr };
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+}
+
+it.skipIf(process.platform !== 'win32')('PowerShell pages Inbox mail across the clocks going back and past reports, and drafts by the time they were created', () => {
+  const fixture = String.raw`
+# Israel time on any PC: clocks go back from 02:00 to 01:00 on 25 Oct 2026 (23:00 UTC), so 01:00-02:00 comes twice.
+$fixtureZone = [TimeZoneInfo].GetField('s_cachedData', [Reflection.BindingFlags]'NonPublic,Static').GetValue($null)
+$fixtureZone.GetType().GetField('m_localTimeZone', [Reflection.BindingFlags]'NonPublic,Instance').SetValue($fixtureZone, [TimeZoneInfo]::FindSystemTimeZoneById('Israel Standard Time'))
+$utc = { param($text) [datetime]::SpecifyKind([datetime]::Parse($text, [Globalization.CultureInfo]::InvariantCulture), 'Utc') }
+[void](New-HyperTestMail 'E1' $inbox (& $utc '2026-10-24T21:30:00'))  # 00:30 summer time
+[void](New-HyperTestMail 'E2' $inbox (& $utc '2026-10-24T22:50:00'))  # 01:50 summer time, the first 01:00-02:00
+[void](New-HyperTestMail 'E3' $inbox (& $utc '2026-10-24T23:10:00'))  # 01:10 standard time, the second 01:00-02:00
+[void](New-HyperTestMail 'E4' $inbox (& $utc '2026-10-25T01:00:00'))  # 03:00 standard time
+# A non-delivery report (no ReceivedTime property) and one Outlook gives no time for at all.
+[void](New-HyperTestMail 'F1' $inbox (& $utc '2026-10-24T23:30:00') $null 46)
+[void](New-HyperTestMail 'F2' $inbox (& $utc '2026-10-24T23:20:00') $null 46 '' 'broken')
+# Drafts have no received time; the owner saves D3 (created last of the three) before the bot asks for the next page.
+foreach ($row in @(@('D1', '2026-11-10T10:00:00'), @('D2', '2026-11-10T09:00:00'), @('D3', '2026-11-10T08:00:00'))) { [void](New-HyperTestMail $row[0] $drafts $null (& $utc $row[1])) }
+$fixtureBeforeRestrict = { param($owner) if ($owner.EntryID -eq 'CC' -and !$script:draftSaved) { $script:draftSaved = $true; $fixtureMail['D3'].Modified = & $utc '2026-11-10T11:00:00' } }
+`;
+  const page = { unreadOnly: false, since: null, before: null, from: '', subject: '', max: 2, preview: false };
+  const { replies, value, stderr } = runMailbox('HyperTask-Outlook-dst-', fixture, [
+    ['mail.list', { ...page, folder: 'inbox', after: null }],
+    ['mail.list', { ...page, folder: 'inbox', after: { at: '2026-10-24T23:10:00.0000000Z', keys: [mailKey('E3')] } }],
+    ['mail.list', { ...page, folder: 'inbox', after: null, since: '2026-10-24T22:00:00.000Z', before: '2026-10-24T23:00:00.000Z' }],
+    ['mail.list', { ...page, folder: 'drafts', max: 1, after: null }],
+    ['mail.list', { ...page, folder: 'drafts', max: 1, after: { at: '2026-11-10T10:00:00.0000000Z', keys: [mailKey('D1')] } }],
+    ['mail.list', { ...page, folder: 'drafts', max: 1, after: { at: '2026-11-10T09:00:00.0000000Z', keys: [mailKey('D2')] } }],
+  ]);
+  expect(replies.map(reply => reply.ok), JSON.stringify(replies)).toEqual([true, true, true, true, true, true]);
+  const ids = (i: number) => value(i).items.map((m: { id: string; at: string }) => [m.id, m.at]);
+  // The reports are passed over without stopping the page; only mail and meeting messages are listed.
+  expect(ids(0)).toEqual([['E4', '2026-10-25T01:00:00.0000000Z'], ['E3', '2026-10-24T23:10:00.0000000Z']]);
+  expect(value(0)).toMatchObject({ more: true, unreadable: 0 });
+  // 01:50 summer time came before 01:10 standard time: the next page has it, and the one before.
+  expect(ids(1)).toEqual([['E2', '2026-10-24T22:50:00.0000000Z'], ['E1', '2026-10-24T21:30:00.0000000Z']]);
+  expect(value(1).more).toBe(false);
+  expect(value(1).items[0].received).toBe('2026-10-24T22:50:00.0000000Z');
+  // since/before are compared exactly in UTC, whatever the widened Outlook filter let through.
+  expect(ids(2).map(([id]: [string]) => id)).toEqual(['E2']);
+  expect(stderr).toMatch(/filter:\[ReceivedTime\] >= '24 Oct 2026 22:00' AND \[ReceivedTime\] < '25 Oct 2026 0[45]:01'/);
+  // Drafts go by creation: saving D3 between pages neither hides nor repeats it.
+  expect([3, 4, 5].flatMap(i => value(i).items.map((m: { id: string }) => m.id))).toEqual(['D1', 'D2', 'D3']);
+  expect([3, 4, 5].map(i => value(i).more)).toEqual([true, true, false]);
+  expect(stderr).toMatch(/filter:\[CreationTime\] < '/);
+}, 20000);
+
+it.skipIf(process.platform !== 'win32')('PowerShell changes categories only when read exactly, adds new categories all or none, and re-checks each source folder path', () => {
+  const fixture = String.raw`
+$at = [datetime]::SpecifyKind((New-Object datetime 2026, 11, 20, 9, 0, 0), 'Utc')
+# M1: neither its Keywords nor its Categories text can be read (it holds Keep). M2: its Keywords cannot be read and its
+# text is one label holding the list separator. M3: no categories at all. M4: Keep, read exactly.
+$m1 = New-HyperTestMail 'C1' $projects $at $null 43 'Keep' 'broken'
+$m1 | Add-Member -Force ScriptProperty Categories { throw 'Outlook could not read the categories.' } { param($value) [Console]::Error.WriteLine('overwrite:C1:' + $value) }
+[void](New-HyperTestMail 'C2' $projects $at $null 43 'Ops; Finance' 'broken')
+[void](New-HyperTestMail 'C3' $projects $at)
+[void](New-HyperTestMail 'C4' $projects $at $null 43 'Keep')
+`;
+  const account = 'owner@example.com';
+  const update = { expect: ['A1'], expectPaths: ['Inbox/Projects'], account, read: null, flag: null, addCategories: [], removeCategories: [], createCategories: [], importance: null };
+  const { replies, value, log } = runMailbox('HyperTask-Outlook-labels-', fixture, [
+    ['mail.update', { ...update, ids: ['C1'], addCategories: ['Travel'], createCategories: ['Travel'] }],
+    ['mail.update', { ...update, ids: ['C2'], addCategories: ['Travel'], createCategories: ['Travel'] }],
+    ['mail.update', { ...update, ids: ['C4', 'C1'], expect: ['A1', 'A1'], expectPaths: ['Inbox/Projects', 'Inbox/Projects'], read: true, addCategories: ['Finance'] }],
+    ['mail.update', { ...update, ids: ['C3'], addCategories: ['Travel'], createCategories: ['Travel'] }],
+    ['mail.update', { ...update, ids: ['C4'], addCategories: ['Alpha', 'Boom'], createCategories: ['Alpha', 'Boom'] }],
+    ['mail.categories', undefined],
+    ['mail.move', { ids: ['C4'], folder: 'AE', folderPath: 'Archive', expect: ['A1'], expectPaths: ['Inbox/Old Projects'], account }],
+    ['mail.update', { ...update, ids: ['C4'], expectPaths: ['Inbox/Old Projects'], read: true }],
+    ['mail.update', { ...update, ids: ['C4'], read: true }],
+  ]);
+  expect(replies.map(reply => reply.ok), JSON.stringify(replies)).toEqual([false, false, false, true, false, true, false, false, true]);
+  // Labels that cannot be read exactly are never rewritten: the whole call stops and says which message.
+  expect(replies[0].message).toMatch(/Nothing was changed: "Mail C1" has categories Outlook could not read exactly/);
+  expect(replies[1].message).toMatch(/Nothing was changed: "Mail C2" has categories Outlook could not read exactly/);
+  expect(replies[2].message).toMatch(/Nothing was changed: "Mail C1"/);
+  // A message without categories reads exactly as none.
+  expect(value(3)).toEqual({ updated: ['C3'], failed: [], flagKept: [] });
+  // Outlook refuses the second new category: the first, added just before, is removed again and no message changes.
+  expect(replies[4]).toMatchObject({ kind: 'state', message: expect.stringMatching(/could not add the category "Boom".*nothing was changed/) });
+  expect(value(5).map((c: { name: string }) => c.name)).toEqual(['Finance', 'Travel']);
+  // A source folder renamed after approval stops the call.
+  expect(replies[6].message).toMatch(/folder of a message was renamed or moved after approval/);
+  expect(replies[7].message).toMatch(/folder of a message was renamed or moved after approval/);
+  expect(log).toEqual(['category:Travel', 'save:C3:True:Travel', 'category:Alpha', 'uncategory:Alpha', 'save:C4:False:Keep']);
 }, 20000);

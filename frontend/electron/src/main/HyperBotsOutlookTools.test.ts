@@ -456,14 +456,14 @@ it('moves a capped batch into one folder: the card lists every message and the f
   expect(bound.card![1]).toMatchObject({ label: 'Messages (2)', long: true });
   expect(bound.card![1]!.value).toContain('Mail AB12');
   expect(bound.card![1]!.value).toContain('Mail CD34');
-  expect(bound.card![1]!.value).toContain('Dana <dana@corp.example>');
+  expect(bound.card![1]!.value).toContain('\u2068Dana\u2069 <dana@corp.example>');
   // An approval for these messages and this folder never applies to other messages or another folder.
   const other = move.parse({ ids: ['AB12', 'EF56'], folder: 'F2' });
   await failsWith(move.run(other, signal, bound.fingerprint), 'refused', /changed after it was approved/);
   await failsWith(move.run(move.parse({ ids: ['AB12', 'CD34'], folder: 'F1' }), signal, bound.fingerprint), 'refused', /changed after it was approved/);
   expect(h.request.mock.calls.some(([op]) => op === 'mail.move')).toBe(false);
   const done = await move.run(a, signal, bound.fingerprint) as any;
-  expect(h.request).toHaveBeenLastCalledWith('mail.move', { ids: ['AB12', 'CD34'], folder: 'F2', folderPath: 'Archive', expect: ['F0', 'F0'], account: account.address });
+  expect(h.request).toHaveBeenLastCalledWith('mail.move', { ids: ['AB12', 'CD34'], folder: 'F2', folderPath: 'Archive', expect: ['F0', 'F0'], expectPaths: ['Inbox', 'Inbox'], account: account.address });
   expect(done).toMatchObject({ movedTo: 'Archive', moved: [{ id: 'AB1299', previousId: 'AB12' }, { id: 'CD3499', previousId: 'CD34' }] });
 });
 
@@ -508,7 +508,7 @@ it('marks a batch: the card shows each change and new categories, and the approv
   await failsWith(update.run(update.parse({ ...a as object, flag: 'clear' }), signal, bound.fingerprint), 'refused', /changed after it was approved/);
   expect(h.request.mock.calls.some(([op]) => op === 'mail.update')).toBe(false);
   expect(await update.run(a, signal, bound.fingerprint)).toEqual({ updated: 2 });
-  expect(h.request).toHaveBeenLastCalledWith('mail.update', { ids: ['AB12', 'CD34'], expect: ['F0', 'F0'], account: account.address, read: true, flag: 'flag',
+  expect(h.request).toHaveBeenLastCalledWith('mail.update', { ids: ['AB12', 'CD34'], expect: ['F0', 'F0'], expectPaths: ['Inbox', 'Inbox'], account: account.address, read: true, flag: 'flag',
     addCategories: ['Finance', 'Travel'], removeCategories: ['Old'], createCategories: ['Travel'], importance: 2 });
   // Nothing to change: every message is already read.
   const same = organizing({ 'mail.targets': a2 => a2.ids.map((id: string) => target(id, { unread: false })) }).tool('outlook_update_messages');
@@ -613,4 +613,39 @@ it('keeps the largest organizing card within what the approval store keeps, so i
     store = new HyperBotsStore(file);
     expect(store.getApproval(approval.id)).toMatchObject({ status: 'pending', card: bound.card, error: null });
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it('always shows the sender address on an organizing card, shortening a long display name instead', async () => {
+  const name = 'Dana Levi-Cohen, Head of Regional Partnerships and Strategic Vendor Relations for Europe, Middle East and Africa (EMEA) Region';
+  expect(name.length).toBeGreaterThan(100);
+  const h = organizing({ 'mail.targets': a => a.ids.map((id: string) => target(id, { from: { name, email: 'dana.levi-cohen@partners.corp.example' } })) });
+  const move = h.tool('outlook_move_messages');
+  const bound = await move.bind!(move.parse({ ids: ['AB12'], folder: 'F2' }), signal);
+  const line = bound.card![1]!.value;
+  expect(line).toContain('<dana.levi-cohen@partners.corp.example>');
+  expect(line).toContain('\u2068Dana Levi-Cohen, Head of');
+  expect(line).not.toContain('(EMEA) Region');
+  // An address longer than any valid one keeps its start and its domain.
+  const huge = organizing({ 'mail.targets': a => a.ids.map((id: string) => target(id, { from: { name: '', email: 'x'.repeat(900) + '@far.example' } })) }).tool('outlook_move_messages');
+  const hugeLine = (await huge.bind!(huge.parse({ ids: ['AB12'], folder: 'F2' }), signal)).card![1]!.value;
+  expect(hugeLine).toMatch(/from x+…x+@far\.example, /);
+  expect(hugeLine.length).toBeLessThanOrEqual(390);
+});
+
+it('refuses a stored list call that asked for a later page by offset instead of quietly returning the first page', async () => {
+  const h = organizing({ 'mail.list': () => ({ items: [mail({ at: '2026-11-17T07:00:00.0000000Z' })], more: true, capped: false, scan: null }) });
+  const list = h.tool('outlook_list_messages');
+  // What an approval stored before mail was paged by cursor holds: the old parsed arguments, with offset.
+  const stored = { folder: 'inbox', unreadOnly: false, from: '', subject: '', offset: 10, max: 10, preview: true };
+  await failsWith(list.run(stored, signal, 'outlook:local-mail'), 'refused', /no longer takes.*without offset.*nextCursor/s);
+  expect(h.request.mock.calls.some(([op]) => op === 'mail.list')).toBe(false);
+  // Offset 0 was the first page, which is what the call returns now.
+  expect(await list.run({ ...stored, offset: 0 }, signal, 'outlook:local-mail')).toMatchObject({ messages: [{ id: ID }], nextCursor: expect.any(String) });
+  expect(h.request).toHaveBeenLastCalledWith('mail.list', expect.objectContaining({ after: null }));
+});
+
+it('says when mail Outlook gave no time for was left out of a page', async () => {
+  const h = organizing({ 'mail.list': () => ({ items: [mail({ at: '2026-11-17T07:00:00.0000000Z' })], more: false, capped: false, scan: null, unreadable: 2 }) });
+  const list = h.tool('outlook_list_messages');
+  expect(await list.run(list.parse({}), signal, 'outlook:local-mail')).toMatchObject({ note: expect.stringMatching(/no received time for 2 messages/) });
 });

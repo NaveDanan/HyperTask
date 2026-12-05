@@ -215,6 +215,8 @@ export const hyperBotsMailKey = (id: string) => createHash('sha256').update(id.t
 /** The cursor as the model sees it: one opaque string, given back unchanged for the next page. */
 export const hyperBotsMailCursorText = (cursor: MailCursor) => Buffer.from(JSON.stringify([cursor.at, cursor.keys]), 'utf8').toString('base64url');
 const BAD_CURSOR = 'Use the nextCursor of the previous page exactly as it was given.';
+const STALE_OFFSET = 'This call asked for a later page by offset, which outlook_list_messages no longer takes, so it was not run (it would have returned the first page again). '
+  + 'Call outlook_list_messages again without offset, then pass each page\'s nextCursor as cursor to go on.';
 const cursorArg = z.string().max(4096, BAD_CURSOR).transform((text, ctx): MailCursor => {
   try {
     const [at, keys] = JSON.parse(Buffer.from(text, 'base64url').toString('utf8')) as [unknown, unknown];
@@ -282,13 +284,29 @@ const identity = (a: Account) => a.address.toLowerCase();
 type Mail = z.output<(typeof HyperOutlookValues)['mail.read']>;
 type MailTarget = z.output<(typeof HyperOutlookValues)['mail.targets']>[number];
 /**
- * Every message an organizing call acts on, one line each, so the owner sees exactly which mail changes. Each line's
- * subject, sender and folder are shortened so a full batch stays one card row the approval store keeps (20,000 characters).
+ * Every message an organizing call acts on, one line each, so the owner sees exactly which mail changes. The sender's
+ * address is always shown (in full up to 254 characters, the longest a valid address can be; a longer one keeps its
+ * start and its domain); the sender's name, the subject and the folder are shortened, and shortened further when the
+ * address is long, so each line stays within `line` characters and a full batch stays one card row the approval store
+ * keeps (20,000 characters).
  */
-export const HYPER_BOTS_MAIL_CARD_TEXT = { subject: 120, sender: 100, folder: 80 } as const;
-const messagesRow = (targets: MailTarget[]) => row(targets.length === 1 ? 'Message' : `Messages (${targets.length})`,
-  targets.map(t => `‎"${isolate(clip(t.subject || '(no subject)', HYPER_BOTS_MAIL_CARD_TEXT.subject))}" from ${isolate(clip(person(t.from), HYPER_BOTS_MAIL_CARD_TEXT.sender))}, ${local(t.received)}, `
-    + `in ${isolate(clip(t.folderPath, HYPER_BOTS_MAIL_CARD_TEXT.folder))}`).join('\n'), { long: true });
+export const HYPER_BOTS_MAIL_CARD_TEXT = { subject: 120, name: 60, folder: 80, address: 254, line: 390 } as const;
+/** Text longer than max keeps its start and end around an ellipsis (an address keeps its domain). */
+const clipMiddle = (text: string, max: number) => text.length > max ? `${text.slice(0, max - 61)}…${text.slice(-60)}` : text;
+function messageLine(t: MailTarget): string {
+  const caps = HYPER_BOTS_MAIL_CARD_TEXT;
+  const address = clipMiddle(t.from.email, caps.address);
+  const when = local(t.received);
+  // What is left for the name, subject and folder once the address, the time and the fixed text (marks, quotes,
+  // isolates, " from ", " <>", ", in ", up to three ellipses: under 40 characters) are counted.
+  const room = caps.line - 40 - address.length - when.length;
+  const share = Math.min(1, room / (caps.subject + caps.name + caps.folder));
+  const fit = (cap: number) => Math.max(8, Math.floor(cap * share));
+  const name = t.from.name.trim() && t.from.name !== t.from.email ? clip(t.from.name.trim(), fit(caps.name)) : '';
+  const sender = address ? (name ? `${isolate(name)} <${address}>` : address) : isolate(name || clip(t.from.name, fit(caps.name)));
+  return `‎"${isolate(clip(t.subject || '(no subject)', fit(caps.subject)))}" from ${sender}, ${when}, in ${isolate(clip(t.folderPath, fit(caps.folder)))}`;
+}
+const messagesRow = (targets: MailTarget[]) => row(targets.length === 1 ? 'Message' : `Messages (${targets.length})`, targets.map(messageLine).join('\n'), { long: true });
 /** What binds an organizing call to the messages its card listed: each one's id, folder and folder path as shown. */
 const shownTargets = (targets: MailTarget[]) => targets.map(t => [t.id, t.folder, t.folderPath]);
 /** What binds a call to a folder its card named: the folder and the name and path the owner saw. */
@@ -476,7 +494,7 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
     readTool({
       name: 'outlook_list_messages', binding: MAIL, schema: MailListArgs,
       description: 'List messages in one of the owner\'s Outlook mail folders, newest first: sender, subject, time, flag, categories, a short preview and an id for the other tools. '
-        + 'folder is inbox, sent, drafts or a folder id from outlook_list_mail_folders. since/before limit the received time (e.g. the past month); '
+        + 'folder is inbox, sent, drafts or a folder id from outlook_list_mail_folders. since/before limit the received time (e.g. the past month; for drafts, the time created); '
         + 'when there are more, the result has nextCursor: call again with cursor set to it (same folder and filters) for the next page. Moving, flagging or new mail '
         + 'between pages never makes a page skip or repeat a message. To sort through many messages, set preview false. Reading never marks mail as read.',
       parameters: {
@@ -495,6 +513,10 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
       },
       summarize: a => `List Outlook ${['inbox', 'sent', 'drafts'].includes(a.folder) ? a.folder : 'mail folder'}${a.unreadOnly ? ' (unread)' : ''}${a.from ? ` from "${a.from}"` : ''}${a.subject ? ` about "${a.subject}"` : ''}${a.since ? ` since ${a.since.slice(0, 16)} UTC` : ''}${a.before ? ` before ${a.before.slice(0, 16)} UTC` : ''} (up to ${a.max}${a.cursor ? ', next page' : ''})`,
       async read(a) {
+        // An approval stored before mail was paged by cursor runs with its stored arguments: a later page asked for by
+        // offset would otherwise quietly come back as the first page.
+        const offset = (a as { offset?: unknown }).offset;
+        if (offset !== undefined && offset !== 0) throw new HyperBotsToolError('refused', STALE_OFFSET);
         const page = await outlook(bridge, 'mail.list', { folder: a.folder, unreadOnly: a.unreadOnly, since: a.since ?? null, before: a.before ?? null, from: a.from, subject: a.subject, after: a.cursor ?? null, max: a.max, preview: a.preview });
         // A page continues right after the last message it returns: newer mail and every message already handled at that
         // message's time are skipped next time. A page too long to store is shortened here, never by dropping mail the
@@ -512,6 +534,10 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
             next = page.scan;
             note = next ? 'Outlook stopped after looking through 3000 messages; call again with nextCursor to continue, or narrow since/before.'
               : 'Outlook stopped after looking through 3000 messages; narrow since/before to see the rest.';
+          }
+          if (page.unreadable) {
+            const skipped = `Outlook gave no ${a.folder === 'drafts' ? 'creation' : 'received'} time for ${plural(page.unreadable, 'message')} in this stretch of the folder, so ${page.unreadable === 1 ? 'it was' : 'they were'} left out; the owner can find ${page.unreadable === 1 ? 'it' : 'them'} in Outlook.`;
+            note = note ? `${note} ${skipped}` : skipped;
           }
           return { messages: items.map(mailOut), ...(next ? { nextCursor: hyperBotsMailCursorText(next) } : {}), ...(note ? { note } : {}) };
         };
@@ -560,10 +586,10 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
         if (already.length) throw new HyperBotsToolError('args', `${plural(already.length, 'message')} ${already.length === 1 ? 'is' : 'are'} already in ${folder.path}; leave ${already.length === 1 ? 'it' : 'them'} out.`);
         return { destination: `${folder.path} in Outlook as ${from.address} on this PC`,
           fingerprint: fingerprint(['mail-move', identity(from), shownFolder(folder), shownTargets(targets)]),
-          card: [row('Move to', `‎${isolate(folder.path)}`), messagesRow(targets)], account: from, extra: { folder, expect: targets.map(t => t.folder) } };
+          card: [row('Move to', `‎${isolate(folder.path)}`), messagesRow(targets)], account: from, extra: { folder, expect: targets.map(t => t.folder), expectPaths: targets.map(t => t.folderPath) } };
       },
       async perform(a, p) {
-        const done = await outlook(bridge, 'mail.move', { ids: a.ids, folder: p.extra.folder.id, folderPath: p.extra.folder.path, expect: p.extra.expect, account: p.account.address });
+        const done = await outlook(bridge, 'mail.move', { ids: a.ids, folder: p.extra.folder.id, folderPath: p.extra.folder.path, expect: p.extra.expect, expectPaths: p.extra.expectPaths, account: p.account.address });
         return { movedTo: p.extra.folder.path, moved: done.moved.map(m => ({ id: m.newId, previousId: m.id })),
           ...(done.failed.length ? { notMoved: done.failed.map(f => ({ id: f.id, error: f.error })) } : {}), note: 'Moved messages have new ids; use these ids for further changes.' };
       },
@@ -644,10 +670,10 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
         return { destination: `Outlook mail as ${from.address} on this PC`,
           fingerprint: fingerprint(['mail-update', identity(from), shownTargets(targets), a.flag ? targets.map(t => t.flag) : null, a.read ?? null, a.flag ?? null,
             sorted(a.addCategories), sorted(created), sorted(a.removeCategories), a.importance ?? null]),
-          card, account: from, extra: { expect: targets.map(t => t.folder), create: created } };
+          card, account: from, extra: { expect: targets.map(t => t.folder), expectPaths: targets.map(t => t.folderPath), create: created } };
       },
       async perform(a, p) {
-        const done = await outlook(bridge, 'mail.update', { ids: a.ids, expect: p.extra.expect, account: p.account.address, read: a.read ?? null, flag: a.flag ?? null,
+        const done = await outlook(bridge, 'mail.update', { ids: a.ids, expect: p.extra.expect, expectPaths: p.extra.expectPaths, account: p.account.address, read: a.read ?? null, flag: a.flag ?? null,
           addCategories: a.addCategories, removeCategories: a.removeCategories, createCategories: p.extra.create, importance: a.importance ? IMPORTANCE.indexOf(a.importance) : null });
         const kept = { flag: 'Already flagged: their flags and due dates were left as they were.', complete: 'Their flags were already complete.', clear: 'They had no flag.' };
         return { updated: done.updated.length, ...(done.failed.length ? { notUpdated: done.failed.map(f => ({ id: f.id, error: f.error })) } : {}),
