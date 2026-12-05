@@ -244,12 +244,25 @@ function Hyper-MailAt($item, [bool]$created, [bool]$shown = $false) {
     if ($local -isnot [datetime] -or $local.Year -lt 1602 -or $local.Year -ge 4000) { return $null }
     # A local time in the hour repeated when clocks go back could be either of two UTC times; a guess would skip or
     # repeat mail across pages, so such an item counts as having no readable time (listed as unreadable, never paged).
-    # A time only shown to the owner ($shown) may be an hour off there, which is still closer than any other time.
+    # A time only shown to the owner ($shown) may be off there by the size of the clock change (an hour in most places),
+    # which is still closer than any other time Outlook gives.
     if (!$shown -and $local.Kind -ne [DateTimeKind]::Utc -and [TimeZoneInfo]::Local.IsAmbiguousTime($local)) { return $null }
     $time = $local.ToUniversalTime()
   }
   if ($time.Year -lt 1602 -or $time.Year -ge 4000) { return $null }
   return [datetime]::SpecifyKind($time.AddTicks(-($time.Ticks % [TimeSpan]::TicksPerSecond)), [DateTimeKind]::Utc).ToString('o')
+}
+# The 1-based place of the category named exactly $name in the owner's category list, 0 when it is not there. Throws when
+# the list cannot be read (Windows PowerShell gives $null for a COM property it failed to read, never a count of 0).
+function Hyper-CategoryAt($master, [string]$name) {
+  $count = $master.Count
+  if ($count -isnot [int]) { throw 'Outlook could not read the category list.' }
+  for ($i = 1; $i -le $count; $i++) {
+    $row = $master.Item($i)
+    if ($null -eq $row) { throw 'Outlook could not read the category list.' }
+    if ([string]::Equals([string]$row.Name, $name, [StringComparison]::Ordinal)) { return $i }
+  }
+  return 0
 }
 # An ISO time (with Z or an offset) as UTC text in the format Hyper-MailAt gives, so the two compare as text.
 function Hyper-UtcText([string]$text) { return [datetime]::Parse($text, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime().ToString('o') }
@@ -1359,7 +1372,8 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         foreach ($name in $missing) { if ($create -notcontains $name) { throw ('The category "' + $name + '" is no longer in your category list; nothing was changed.') } }
         # All new categories or none: when Outlook refuses one, every name this call asked Outlook to add (up to and
         # including the refused one, which Outlook can keep while reporting a failure) is removed again. A name it never
-        # reached is never touched. A name that cannot be removed counts as left behind unless the list shows it absent.
+        # reached is never touched. Each is removed by its place in the list, found by exact name (Remove would also take
+        # another category's id), and counts as left behind unless the list read back shows it gone.
         $tried = New-Object Collections.ArrayList
         foreach ($name in $missing) {
           [void]$tried.Add($name)
@@ -1367,12 +1381,13 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
           catch {
             $why = [string]$_.Exception.Message; $left = New-Object Collections.ArrayList
             foreach ($done in $tried) {
-              try { $master.Remove($done) }
-              catch {
-                $present = $true
-                try { $present = @(for ($i = 1; $i -le [int]$master.Count; $i++) { [string]$master.Item($i).Name }) -ccontains $done } catch {}
-                if ($present) { [void]$left.Add($done) }
-              }
+              $gone = $false
+              try {
+                $at = Hyper-CategoryAt $master $done
+                if ($at -gt 0) { $master.Remove([int]$at); $at = Hyper-CategoryAt $master $done }
+                $gone = $at -eq 0
+              } catch {}
+              if (!$gone) { [void]$left.Add($done) }
             }
             if ($left.Count) { Hyper-Commit; throw ('Outlook could not add the category "' + $name + '" (' + $why + ') and could not remove "' + ($left -join '", "') + '" it added; no message was changed. Remove it in Outlook if it is not wanted.') }
             throw ('Outlook could not add the category "' + $name + '" (' + $why + '); nothing was changed.')
