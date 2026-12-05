@@ -259,13 +259,17 @@ const MAIL_LOOKED = 'Outlook stopped after looking through 8,000 items (messages
  * What a listing that used up its look limit before it got past the cursor says, as an error: it has no cursor to give and
  * must never read as an empty page. The script starts a page above the stretch it needs when a second holds more mail
  * than one call can look through, when Outlook gives no time for the items around where the binary search looks, and in
- * the hour repeated when clocks go back (up to that clock change above).
+ * the hour repeated when clocks go back (up to that clock change above). Finding its place again each time the folder
+ * changes while a page is read counts toward that limit too.
  */
 const MAIL_STUCK = 'This listing could not make progress, so no messages and no nextCursor were returned. Outlook looked through 8,000 items without reaching a message it could list or continue after. '
   + 'That happens when one second holds more mail than one call can look through (mail earlier pages covered or outside since/before counts too), '
   + 'when Outlook gave no time for a stretch of items where the page looked for its start (it then starts further up), '
-  + 'or in the hour repeated when clocks go back (a page there starts up to the size of that clock change further up). '
-  + 'This does not mean there is no more mail. Narrow since/before to a shorter period and list again from the first page (without cursor).';
+  + 'or in the hour repeated when clocks go back (a page there starts up to the size of that clock change further up), '
+  + 'or when the folder kept changing during the call (mail arriving, leaving or moving), so the page had to find its place again and again. '
+  + 'This does not mean there is no more mail. If mail was arriving or moving, try the same call again once the folder settles; '
+  + 'otherwise narrow since/before to a shorter period and list again from the first page (without cursor). '
+  + 'If one second holds more than 8,000 messages, narrowing cannot help: read that second in Outlook (with unreadOnly, only unread mail counts toward the limit).';
 const MAIL_BUSY = 'Outlook was busy and could not open the next message, so this page stopped right before it; call again with nextCursor to go on from there (nothing was skipped).';
 /** What a listed message too long for a page on its own carries: its id stays whole, its other text is shortened. */
 const MAIL_TRIMMED = 'Subject, sender, categories or preview shortened to keep this result short; outlook_read_message shows the message in full.';

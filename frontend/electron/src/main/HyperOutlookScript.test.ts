@@ -817,7 +817,7 @@ $m1 | Add-Member -Force ScriptProperty Categories { throw 'Outlook could not rea
   expect(log).toEqual(['category:Travel', 'save:C3:True:Travel', 'category:Alpha', 'uncategory:Alpha', 'save:C4:False:Keep']);
 }, 20000);
 
-it.skipIf(process.platform !== 'win32')('PowerShell never guesses a time in the repeated hour, removes every category a failed call added, and compares folder paths exactly', () => {
+it.skipIf(process.platform !== 'win32')('PowerShell never guesses a time in the repeated hour, removes only categories a failed call added, and compares folder paths exactly', () => {
   const fixture = String.raw`
 $fixtureZone = [TimeZoneInfo].GetField('s_cachedData', [Reflection.BindingFlags]'NonPublic,Static').GetValue($null)
 $fixtureZone.GetType().GetField('m_localTimeZone', [Reflection.BindingFlags]'NonPublic,Instance').SetValue($fixtureZone, [TimeZoneInfo]::FindSystemTimeZoneById('Israel Standard Time'))
@@ -863,16 +863,17 @@ $cafe = New-HyperTestFolder 'A2' ([string][char]0x43 + 'af' + [char]0xE9) $inbox
   // The ambiguous message is counted as unreadable rather than paged under a guessed time; the other converts exactly.
   expect(value(0).items.map((m: { id: string; at: string }) => [m.id, m.at])).toEqual([['C8', '2026-10-24T21:30:00.0000000Z']]);
   expect(value(0).unreadable).toBe(1);
-  // Rollback reaches every name this call asked Outlook to add, including the one Outlook kept while reporting a failure,
-  // and removes each by its place. "Alpha" could not be found because the list could not be read at that moment, so it is
-  // reported as left behind rather than claimed gone; "Later", which the call never reached, stays untouched.
-  expect(replies[1].message).toMatch(/could not add the category "Sticky".*could not remove "Alpha"/);
-  expect(value(2).map((c: { name: string }) => c.name)).toEqual(['Finance', 'Alpha', 'Later']);
+  // Rollback reaches only the names this call added, removing each by its place. "Alpha" could not be found because the
+  // list could not be read at that moment, so it is reported as possibly left behind rather than claimed gone. "Sticky",
+  // whose Add failed, is never removed (another Outlook client may have just created it) but, being in the list, is named
+  // too; "Later", which the call never reached, stays untouched.
+  expect(replies[1].message).toMatch(/could not add the category "Sticky".*may still be in your category list: "Alpha", "Sticky"/);
+  expect(value(2).map((c: { name: string }) => c.name)).toEqual(['Finance', 'Alpha', 'Sticky', 'Later']);
   // Read on its own, a message in the repeated hour shows a time off by at most the clock change, never its last-edit time.
   expect(Math.abs(Date.parse(value(5).received) - Date.parse('2026-10-24T22:50:00Z'))).toBeLessThanOrEqual(3_600_000);
   // The same-looking path written with a combining accent is a different path.
   expect(replies[3].message).toMatch(/folder of a message was renamed or moved after approval/);
-  expect(log).toEqual(['at:unreadable', 'at:unreadable', 'category:Alpha', 'category:Sticky', 'uncategory:Sticky', 'save:C9:False:Keep']);
+  expect(log).toEqual(['at:unreadable', 'at:unreadable', 'category:Alpha', 'category:Sticky', 'save:C9:False:Keep']);
 }, 20000);
 
 it.skipIf(process.platform !== 'win32')('PowerShell compares since/before on full-precision times and keeps pages whole across a shared second', () => {
@@ -1573,4 +1574,145 @@ $fixtureItemHook = { param($i) if ($i -eq 4 -and !$script:hooked) { $script:hook
   expect(replies.map(reply => reply.ok), JSON.stringify(replies)).toEqual([true]);
   expect(value(0).items.map((m: { id: string }) => m.id)).toEqual(['E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E7', 'E8', 'E9']);
   expect(value(0)).toMatchObject({ more: false, capped: false, busy: false });
+}, 30000);
+
+it.skipIf(process.platform !== 'win32')('PowerShell checks the listed folder’s way up to the mailbox root for each message it opens, so a folder moved into Deleted Items between two messages of one second stops the page', () => {
+  const fixture = String.raw`
+$utc = { param($text) [datetime]::SpecifyKind([datetime]::Parse($text, [Globalization.CultureInfo]::InvariantCulture), 'Utc') }
+foreach ($id in @('C1', 'C2', 'C3')) { [void](New-HyperTestMail $id $projects (& $utc '2026-11-20T10:00:00')) }
+# Right as the second message of that second is opened for the page, the owner drags Projects, keeping its id, into
+# Deleted Items.
+$fixtureOpened = 0
+$ns | Add-Member -Force ScriptMethod GetItemFromID {
+  param($id, $storeId)
+  if (!$script:fixtureMail.ContainsKey($id)) { throw (New-Object Runtime.InteropServices.COMException('The message could not be found.', -2147221233)) }
+  $script:fixtureOpened++
+  if ($script:fixtureOpened -eq 2) {
+    $deleted = $script:fixtureFolders['DD']; [void]$script:projects.Parent.Folders.Rows.Remove($script:projects)
+    $script:projects.Parent = $deleted; $script:projects.FolderPath = $deleted.FolderPath + '\Projects'; [void]$deleted.Folders.Rows.Add($script:projects)
+    [Console]::Error.WriteLine('moved:' + $id)
+  }
+  $script:fixtureMail[$id]
+}
+`;
+  const list = { folder: 'A1', unreadOnly: false, since: null, before: null, from: '', subject: '', max: 10, preview: true, after: null };
+  const order = ['C1', 'C2', 'C3'].sort((x, y) => (mailKey(x) < mailKey(y) ? -1 : 1));
+  const { replies, value, log } = runMailbox('HyperTask-Outlook-folder-deleted-second-', fixture, [['mail.list', list], ['mail.list', list]]);
+  expect(replies.map(reply => reply.ok), JSON.stringify(replies)).toEqual([true, false]);
+  // The first message is kept; the page stops right before the second, none of whose text is read or shown.
+  expect(value(0).items.map((m: { id: string }) => m.id)).toEqual([order[0]]);
+  expect(value(0)).toMatchObject({ more: true, busy: true });
+  expect(log).toEqual([`moved:${order[1]}`]);
+  expect(replies[1].message).toMatch(/Only mail folders in your mailbox can be used \(not Deleted Items/);
+}, 30000);
+
+it.skipIf(process.platform !== 'win32')('PowerShell checks the place before a page’s first item still holds what the search left out, so mail moving as the walk begins is never skipped', () => {
+  const fixture = String.raw`
+$utc = { param($text) [datetime]::SpecifyKind([datetime]::Parse($text, [Globalization.CultureInfo]::InvariantCulture), 'Utc') }
+foreach ($row in @(@('E1', '12'), @('E2', '11'), @('E3', '09'), @('E4', '08'))) { [void](New-HyperTestMail $row[0] $inbox (& $utc ('2026-11-20T' + $row[1] + ':00:00'))) }
+# The search reads the third place once; the walk then reads it as its first item. Right then E2 (11:00, before the
+# page) is moved to Archive and a message from 07:00 arrives: the count is unchanged, and E3, the first message of the
+# page, moves up to the place the search left out (read on by place, it would be passed over).
+$fixtureThird = 0
+$fixtureItemHook = { param($i) if ($i -eq 3) { $script:fixtureThird++; if ($script:fixtureThird -eq 2) {
+  $script:fixtureMail['E2'].Parent = $script:fixtureFolders['AE']; [void](New-HyperTestMail 'E0' $script:inbox (& $script:utc '2026-11-20T07:00:00')); [Console]::Error.WriteLine('moved') } } }
+`;
+  const list = { folder: 'inbox', unreadOnly: false, since: null, before: '2026-11-20T10:00:00Z', from: '', subject: '', max: 10, preview: false, after: null };
+  const { replies, value, log } = runMailbox('HyperTask-Outlook-shift-at-start-', fixture, [['mail.list', list]]);
+  expect(replies.map(reply => reply.ok), JSON.stringify(replies)).toEqual([true]);
+  expect(log).toEqual(['moved']);
+  expect(value(0).items.map((m: { id: string }) => m.id)).toEqual(['E3', 'E4', 'E0']);
+  expect(value(0)).toMatchObject({ more: false, capped: false, busy: false });
+}, 30000);
+
+it.skipIf(process.platform !== 'win32')('PowerShell never takes two items without an id for the same one, so a shift they would hide is still found', () => {
+  const fixture = String.raw`
+$utc = { param($text) [datetime]::SpecifyKind([datetime]::Parse($text, [Globalization.CultureInfo]::InvariantCulture), 'Utc') }
+foreach ($row in @(@('E1', '15'), @('E2', '14'), @('B1', '13'), @('C4', '12'), @('B2', '11'), @('E6', '10'), @('E7', '09'), @('E8', '08'))) {
+  $mail = New-HyperTestMail $row[0] $inbox (& $utc ('2026-11-20T' + $row[1] + ':00:00'))
+  if ($row[0] -like 'B*') { $mail | Add-Member -Force ScriptProperty EntryID { throw 'Outlook could not read the id.' } }
+}
+# The first read of the fourth place, right after B1 (no id): E1 and E2, already listed, are moved to Archive and two
+# older messages arrive. The count is unchanged and every message moves up two places: the place before the one read
+# now holds B2, which has no id either, so comparing ids alone would take it for B1 and pass C4 over.
+$fixtureItemHook = { param($i) if ($i -eq 4 -and !$script:hooked) { $script:hooked = $true
+  foreach ($id in @('E1', 'E2')) { $script:fixtureMail[$id].Parent = $script:fixtureFolders['AE'] }
+  foreach ($row in @(@('EA', '07'), @('EB', '06'))) { [void](New-HyperTestMail $row[0] $script:inbox (& $script:utc ('2026-11-20T' + $row[1] + ':00:00'))) } } }
+`;
+  const list = { folder: 'inbox', unreadOnly: false, since: null, before: null, from: '', subject: '', max: 10, preview: false, after: null };
+  const { replies, value } = runMailbox('HyperTask-Outlook-blank-shift-', fixture, [['mail.list', list]]);
+  expect(replies.map(reply => reply.ok), JSON.stringify(replies)).toEqual([true]);
+  expect(value(0).items.map((m: { id: string }) => m.id)).toEqual(['E1', 'E2', 'C4', 'E6', 'E7', 'E8', 'EA', 'EB']);
+  expect(value(0)).toMatchObject({ unusable: 2, more: false, capped: false, busy: false });
+}, 30000);
+
+it.skipIf(process.platform !== 'win32')('PowerShell stops a page right before a message whose sender Outlook cannot look up for a from filter, never taking it for one that does not match', () => {
+  const fixture = String.raw`
+$utc = { param($text) [datetime]::SpecifyKind([datetime]::Parse($text, [Globalization.CultureInfo]::InvariantCulture), 'Utc') }
+foreach ($row in @(@('C1', '10'), @('C2', '09'), @('C3', '08'))) { $mail = New-HyperTestMail $row[0] $inbox (& $utc ('2026-11-20T' + $row[1] + ':00:00')); $mail.SenderName = 'Kim'; $mail.SenderEmailAddress = 'kim@example.com' }
+# C2 came over Exchange: its SMTP address is only in PR_SENDER_SMTP_ADDRESS. The first time it is opened again for a page,
+# Outlook fails to read that (and every other property); after that it reads them all again.
+$c2 = $fixtureMail['C2']; $c2.SenderEmailAddress = '/o=Example/ou=Exchange/cn=Recipients/cn=kim'
+$c2.PropertyAccessor.Props['http://schemas.microsoft.com/mapi/proptag/0x5D01001F'] = 'kim@example.com'
+$fixtureC2Opens = 0
+$ns | Add-Member -Force ScriptMethod GetItemFromID {
+  param($id, $storeId)
+  if (!$script:fixtureMail.ContainsKey($id)) { throw (New-Object Runtime.InteropServices.COMException('The message could not be found.', -2147221233)) }
+  $mail = $script:fixtureMail[$id]
+  if ($id -eq 'C2') { $script:fixtureC2Opens++; $mail.PropertyAccessor.Mode = $(if ($script:fixtureC2Opens -eq 1) { 'broken' } else { 'keywords' }); [Console]::Error.WriteLine('open:C2:' + $mail.PropertyAccessor.Mode) }
+  $mail
+}
+`;
+  const list = { folder: 'inbox', unreadOnly: false, since: null, before: null, from: 'kim@example', subject: '', max: 10, preview: false };
+  const { replies, value, log } = runMailbox('HyperTask-Outlook-sender-lookup-', fixture, [
+    ['mail.list', { ...list, after: null }],
+    // C2's properties still cannot be read when the next page looks at it, only once it is opened again.
+    ['mail.list', { ...list, after: { at: '2026-11-20T10:00:00.0000000Z', key: mailKey('C1') } }],
+  ]);
+  expect(replies.map(reply => reply.ok), JSON.stringify(replies)).toEqual([true, true]);
+  // C2 is not passed over as a sender that does not match: the page stops right before it.
+  expect(value(0).items.map((m: { id: string }) => m.id)).toEqual(['C1']);
+  expect(value(0)).toMatchObject({ more: true, busy: true });
+  // A failed lookup while looking keeps it to be checked when it is opened again, where the lookup works.
+  expect(value(1).items.map((m: { id: string }) => m.id)).toEqual(['C2', 'C3']);
+  expect(value(1).items[0].from).toEqual({ name: 'Kim', email: 'kim@example.com' });
+  expect(value(1)).toMatchObject({ more: false, busy: false });
+  expect(log).toEqual(['open:C2:broken', 'open:C2:keywords']);
+}, 30000);
+
+it.skipIf(process.platform !== 'win32')('PowerShell shows a message opened again for a page as it checked it, reading each field once', () => {
+  const fixture = String.raw`
+$utc = { param($text) [datetime]::SpecifyKind([datetime]::Parse($text, [Globalization.CultureInfo]::InvariantCulture), 'Utc') }
+foreach ($row in @(@('C1', '10'), @('C2', '09'), @('C3', '08'))) { [void](New-HyperTestMail $row[0] $inbox (& $utc ('2026-11-20T' + $row[1] + ':00:00'))) }
+# Once C2 is opened again for the page, the owner reads it in the reading pane right after its unread state is first read.
+$fixtureC2Open = $false; $fixtureC2Reads = 0
+$fixtureMail['C2'] | Add-Member -Force ScriptProperty UnRead { if ($script:fixtureC2Open) { $script:fixtureC2Reads++; if ($script:fixtureC2Reads -ge 2) { [Console]::Error.WriteLine('read:C2'); return $false } }; return $true }
+$ns | Add-Member -Force ScriptMethod GetItemFromID {
+  param($id, $storeId)
+  if (!$script:fixtureMail.ContainsKey($id)) { throw (New-Object Runtime.InteropServices.COMException('The message could not be found.', -2147221233)) }
+  if ($id -eq 'C2') { $script:fixtureC2Open = $true; $script:fixtureC2Reads = 0 }
+  $script:fixtureMail[$id]
+}
+`;
+  const list = { folder: 'inbox', unreadOnly: true, since: null, before: null, from: '', subject: '', max: 10, preview: false, after: null };
+  const { replies, value, log } = runMailbox('HyperTask-Outlook-snapshot-', fixture, [['mail.list', list]]);
+  expect(replies.map(reply => reply.ok), JSON.stringify(replies)).toEqual([true]);
+  // C2 was checked as unread and is shown as unread: never a read message on an unread-only page.
+  expect(value(0).items.map((m: { id: string; unread: boolean }) => [m.id, m.unread])).toEqual([['C1', true], ['C2', true], ['C3', true]]);
+  expect(log).toEqual([]);
+}, 30000);
+
+it.skipIf(process.platform !== 'win32')('PowerShell counts an id ending in a line break as one the tools cannot use', () => {
+  const fixture = String.raw`
+$utc = { param($text) [datetime]::SpecifyKind([datetime]::Parse($text, [Globalization.CultureInfo]::InvariantCulture), 'Utc') }
+[void](New-HyperTestMail 'B1' $inbox (& $utc '2026-11-20T10:00:00'))
+[void](New-HyperTestMail ('C1' + [char]10) $inbox (& $utc '2026-11-20T09:00:00'))
+[void](New-HyperTestMail 'B3' $inbox (& $utc '2026-11-20T08:00:00'))
+`;
+  const list = { folder: 'inbox', unreadOnly: false, since: null, before: null, from: '', subject: '', max: 10, preview: false, after: null };
+  const { replies, value } = runMailbox('HyperTask-Outlook-id-newline-', fixture, [['mail.list', list]]);
+  expect(replies.map(reply => reply.ok), JSON.stringify(replies)).toEqual([true]);
+  expect(value(0).items.map((m: { id: string }) => m.id)).toEqual(['B1', 'B3']);
+  expect(value(0)).toMatchObject({ unusable: 1, more: false });
+  expect(JSON.stringify(replies)).not.toContain('C1\\n');
 }, 30000);
