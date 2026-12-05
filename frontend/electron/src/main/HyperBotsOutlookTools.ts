@@ -236,7 +236,7 @@ const cursorArg = z.string().max(4096, BAD_CURSOR).transform((text, ctx): MailCu
   return z.NEVER;
 });
 // Message times are compared to the second, so a bound with a fraction of a second would put a message on the wrong side.
-const wholeSecond = instant.refine(value => Date.parse(value) % 1000 === 0, 'Give since/before in whole seconds, such as 2026-11-17T09:00:00Z.');
+const wholeSecond = z.string().refine(value => !/\.\d*[1-9]/.test(value), 'Give since/before in whole seconds, such as 2026-11-17T09:00:00Z.').pipe(instant);
 const MailListArgs = z.strictObject({
   folder: z.union([z.enum(['inbox', 'sent', 'drafts']), folderId]).default('inbox'), unreadOnly: z.boolean().default(false), since: wholeSecond.optional(), before: wholeSecond.optional(),
   from: z.string().trim().max(100).default(''), subject: z.string().trim().max(100).default(''), cursor: cursorArg.optional(),

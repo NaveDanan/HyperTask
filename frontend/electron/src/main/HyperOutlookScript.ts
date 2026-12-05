@@ -235,7 +235,7 @@ function Hyper-Protected($item) { return ([int]$item.Sensitivity -ge 2) -or ([st
 # (PR_CREATION_TIME), read through the PropertyAccessor, which gives UTC, so a time in the hour repeated when clocks go
 # back stays unambiguous. Only when that cannot be read is Outlook's local-time property converted. $null when the item
 # has no such time (an unsent message has no received time; a report has no ReceivedTime property at all).
-function Hyper-MailAt($item, [bool]$created) {
+function Hyper-MailAt($item, [bool]$created, [bool]$shown = $false) {
   $tag = if ($created) { '0x30070040' } else { '0x0E060040' }
   $time = $null
   try { $raw = $item.PropertyAccessor.GetProperty('http://schemas.microsoft.com/mapi/proptag/' + $tag); if ($raw -is [datetime]) { $time = [datetime]::SpecifyKind($raw, [DateTimeKind]::Utc) } } catch {}
@@ -244,7 +244,8 @@ function Hyper-MailAt($item, [bool]$created) {
     if ($local -isnot [datetime] -or $local.Year -lt 1602 -or $local.Year -ge 4000) { return $null }
     # A local time in the hour repeated when clocks go back could be either of two UTC times; a guess would skip or
     # repeat mail across pages, so such an item counts as having no readable time (listed as unreadable, never paged).
-    if ($local.Kind -ne [DateTimeKind]::Utc -and [TimeZoneInfo]::Local.IsAmbiguousTime($local)) { return $null }
+    # A time only shown to the owner ($shown) may be an hour off there, which is still closer than any other time.
+    if (!$shown -and $local.Kind -ne [DateTimeKind]::Utc -and [TimeZoneInfo]::Local.IsAmbiguousTime($local)) { return $null }
     $time = $local.ToUniversalTime()
   }
   if ($time.Year -lt 1602 -or $time.Year -ge 4000) { return $null }
@@ -252,7 +253,7 @@ function Hyper-MailAt($item, [bool]$created) {
 }
 # An ISO time (with Z or an offset) as UTC text in the format Hyper-MailAt gives, so the two compare as text.
 function Hyper-UtcText([string]$text) { return [datetime]::Parse($text, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime().ToString('o') }
-function Hyper-Received($item) { $at = Hyper-MailAt $item $false; if ($at) { return $at }; return Hyper-Utc $item.LastModificationTime }
+function Hyper-Received($item) { $at = Hyper-MailAt $item $false $true; if ($at) { return $at }; return Hyper-Utc $item.LastModificationTime }
 # Whether an exception, or one inside it, carries this HRESULT (eight upper-case hex digits).
 function Hyper-HasHResult($exception, [string]$code) {
   while ($null -ne $exception) { if ($exception.HResult.ToString('X8') -eq $code) { return $true }; $exception = $exception.InnerException }
@@ -1356,14 +1357,23 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $used = @($plans | Where-Object { $null -ne $_.labels } | ForEach-Object { $_.labels })
         $missing = @($add | Where-Object { $known -notcontains $_ -and $used -contains $_ })
         foreach ($name in $missing) { if ($create -notcontains $name) { throw ('The category "' + $name + '" is no longer in your category list; nothing was changed.') } }
-        # All new categories or none: when Outlook refuses one, every name this call tried to add that is now in the list is
-        # removed again, read back from the list (Outlook can keep a name and still report a failure for it).
+        # All new categories or none: when Outlook refuses one, every name this call asked Outlook to add (up to and
+        # including the refused one, which Outlook can keep while reporting a failure) is removed again. A name it never
+        # reached is never touched. A name that cannot be removed counts as left behind unless the list shows it absent.
+        $tried = New-Object Collections.ArrayList
         foreach ($name in $missing) {
+          [void]$tried.Add($name)
           try { [void]$master.Add($name) }
           catch {
             $why = [string]$_.Exception.Message; $left = New-Object Collections.ArrayList
-            $now = @(for ($i = 1; $i -le [int]$master.Count; $i++) { [string]$master.Item($i).Name })
-            foreach ($done in @($missing | Where-Object { $now -ccontains $_ })) { try { $master.Remove($done) } catch { [void]$left.Add($done) } }
+            foreach ($done in $tried) {
+              try { $master.Remove($done) }
+              catch {
+                $present = $true
+                try { $present = @(for ($i = 1; $i -le [int]$master.Count; $i++) { [string]$master.Item($i).Name }) -ccontains $done } catch {}
+                if ($present) { [void]$left.Add($done) }
+              }
+            }
             if ($left.Count) { Hyper-Commit; throw ('Outlook could not add the category "' + $name + '" (' + $why + ') and could not remove "' + ($left -join '", "') + '" it added; no message was changed. Remove it in Outlook if it is not wanted.') }
             throw ('Outlook could not add the category "' + $name + '" (' + $why + '); nothing was changed.')
           }
