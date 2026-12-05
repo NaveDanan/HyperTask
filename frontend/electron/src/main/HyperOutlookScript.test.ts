@@ -664,7 +664,8 @@ $master = [pscustomobject]@{ Rows = (New-Object System.Collections.ArrayList) }
 $master | Add-Member ScriptProperty Count { $this.Rows.Count }
 $master | Add-Member ScriptMethod Item { param($i) $this.Rows[$i - 1] }
 $master | Add-Member ScriptMethod Add { param($name) if ($name -eq 'Boom') { throw 'Outlook cannot add more categories.' }; [Console]::Error.WriteLine('category:' + $name); [void]$this.Rows.Add([pscustomobject]@{ Name = $name; Color = 0 }) }
-$master | Add-Member ScriptMethod Remove { param($name) [Console]::Error.WriteLine('uncategory:' + $name); $this.Rows.Remove(@($this.Rows | Where-Object { $_.Name -eq $name })[0]) }
+# Outlook's Remove takes a place, a name or another category's id; the script must only ever give a place.
+$master | Add-Member ScriptMethod Remove { param($at) if ($at -isnot [int]) { throw ('Removed by name or id: ' + $at) }; $row = $this.Rows[$at - 1]; [Console]::Error.WriteLine('uncategory:' + $row.Name); $this.Rows.Remove($row) }
 $store = [pscustomobject]@{ StoreID = 'ST' }
 $store | Add-Member ScriptMethod GetRootFolder { $root }
 $ns = [pscustomobject]@{ DefaultStore = $store; Categories = $master }
@@ -769,7 +770,7 @@ $m1 | Add-Member -Force ScriptProperty Categories { throw 'Outlook could not rea
   // A source folder renamed after approval stops the call.
   expect(replies[6].message).toMatch(/folder of a message was renamed or moved after approval/);
   expect(replies[7].message).toMatch(/folder of a message was renamed or moved after approval/);
-  expect(log).toEqual(['category:Travel', 'save:C3:True:Travel', 'category:Alpha', 'uncategory:Alpha', 'uncategory:Boom', 'save:C4:False:Keep']);
+  expect(log).toEqual(['category:Travel', 'save:C3:True:Travel', 'category:Alpha', 'uncategory:Alpha', 'save:C4:False:Keep']);
 }, 20000);
 
 it.skipIf(process.platform !== 'win32')('PowerShell never guesses a time in the repeated hour, removes every category a failed call added, and compares folder paths exactly', () => {
@@ -784,10 +785,13 @@ $utc = { param($text) [datetime]::SpecifyKind([datetime]::Parse($text, [Globaliz
 # C7 was last edited on 20 Nov; that is not when it arrived.
 $fixtureMail['C7'].Modified = & $utc '2026-11-20T10:00:00'
 # Outlook keeps "Sticky" in the category list and still reports a failure for it; meanwhile "Later" appears in the list
-# (added in Outlook), and reading the list back fails until something is removed.
+# (added in Outlook), and reading the list back fails once.
 $master | Add-Member -Force ScriptMethod Add { param($name) [Console]::Error.WriteLine('category:' + $name); [void]$this.Rows.Add([pscustomobject]@{ Name = $name; Color = 0 }); if ($name -eq 'Sticky') { [void]$this.Rows.Add([pscustomobject]@{ Name = 'Later'; Color = 0 }); $script:listFailures = 1; throw 'Outlook could not finish adding the category.' } }
 $master | Add-Member -Force ScriptMethod Item { param($i) if ($script:listFailures -gt 0) { $script:listFailures--; throw 'Outlook could not read the category list.' }; $this.Rows[$i - 1] }
-$master | Add-Member -Force ScriptMethod Remove { param($name) $script:listFailures = 0; [Console]::Error.WriteLine('uncategory:' + $name); $this.Rows.Remove(@($this.Rows | Where-Object { $_.Name -eq $name })[0]) }
+$master | Add-Member -Force ScriptMethod Remove { param($at) $script:listFailures = 0; if ($at -isnot [int]) { throw ('Removed by name or id: ' + $at) }; $row = $this.Rows[$at - 1]; [Console]::Error.WriteLine('uncategory:' + $row.Name); $this.Rows.Remove($row) }
+# A list whose count Outlook failed to read (Windows PowerShell gives $null, which [int] would turn into 0) is unreadable.
+$fake = [pscustomobject]@{ Count = $null }
+try { [void](Hyper-CategoryAt $fake 'Sticky'); [Console]::Error.WriteLine('at:read') } catch { [Console]::Error.WriteLine('at:unreadable') }
 # A folder whose name is written with a precomposed é.
 $cafe = New-HyperTestFolder 'A2' ([string][char]0x43 + 'af' + [char]0xE9) $inbox
 [void](New-HyperTestMail 'C9' $cafe (& $utc '2026-11-20T09:00:00') $null 43 'Keep')
@@ -806,13 +810,14 @@ $cafe = New-HyperTestFolder 'A2' ([string][char]0x43 + 'af' + [char]0xE9) $inbox
   // The ambiguous message is counted as unreadable rather than paged under a guessed time; the other converts exactly.
   expect(value(0).items.map((m: { id: string; at: string }) => [m.id, m.at])).toEqual([['C8', '2026-10-24T21:30:00.0000000Z']]);
   expect(value(0).unreadable).toBe(1);
-  // Both names this call asked Outlook to add are removed again, including the one Outlook kept while reporting a failure,
-  // even when the list cannot be read back; "Later", which the call never reached, stays.
-  expect(replies[1].message).toMatch(/could not add the category "Sticky".*nothing was changed/);
-  expect(value(2).map((c: { name: string }) => c.name)).toEqual(['Finance', 'Later']);
-  // Read on its own, a message in the repeated hour shows a time at most an hour off, never the time it was last edited.
+  // Rollback reaches every name this call asked Outlook to add, including the one Outlook kept while reporting a failure,
+  // and removes each by its place. "Alpha" could not be found because the list could not be read at that moment, so it is
+  // reported as left behind rather than claimed gone; "Later", which the call never reached, stays untouched.
+  expect(replies[1].message).toMatch(/could not add the category "Sticky".*could not remove "Alpha"/);
+  expect(value(2).map((c: { name: string }) => c.name)).toEqual(['Finance', 'Alpha', 'Later']);
+  // Read on its own, a message in the repeated hour shows a time off by at most the clock change, never its last-edit time.
   expect(Math.abs(Date.parse(value(5).received) - Date.parse('2026-10-24T22:50:00Z'))).toBeLessThanOrEqual(3_600_000);
   // The same-looking path written with a combining accent is a different path.
   expect(replies[3].message).toMatch(/folder of a message was renamed or moved after approval/);
-  expect(log).toEqual(['category:Alpha', 'category:Sticky', 'uncategory:Alpha', 'uncategory:Sticky', 'save:C9:False:Keep']);
+  expect(log).toEqual(['at:unreadable', 'category:Alpha', 'category:Sticky', 'uncategory:Sticky', 'save:C9:False:Keep']);
 }, 20000);
