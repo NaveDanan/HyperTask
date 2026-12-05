@@ -299,7 +299,7 @@ $HyperMailBlankRun = 16
 # what the walk checks are still where they were.
 function Hyper-MailAnchor($items, [int]$start) {
   for ($k = $start - 1; $k -ge 1; $k--) {
-    if ($start - 1 - $k -ge $HyperMailBlankRun) { return $null }
+    if ($start - 1 - $k -gt $HyperMailBlankRun) { return $null }
     $id = Hyper-MailIdAt $items $k
     if ($null -eq $id) { return $null }
     if ($id) { return @{ at = $k; id = $id } }
@@ -419,12 +419,13 @@ function Hyper-MailSnapshot($item, [bool]$created, $a) {
   $subject = ''; try { $subject = [string](Hyper-ComGet $item 'Subject') } catch { if ($a.subject) { throw } }
   $name = ''; try { $name = [string](Hyper-ComGet $item 'SenderName') } catch { if ($a.from) { throw } }
   $email = $null; try { $email = Hyper-SenderEmail $item } catch {}
-  if ($a.from -and $null -eq $email -and $name.IndexOf([string]$a.from, [StringComparison]::OrdinalIgnoreCase) -lt 0) { throw 'Outlook could not read who sent this message.' }
+  $kept = !($a.unreadOnly -and !$unread) -and !($a.subject -and $subject.IndexOf([string]$a.subject, [StringComparison]::OrdinalIgnoreCase) -lt 0)
+  if ($kept -and $a.from -and $null -eq $email -and $name.IndexOf([string]$a.from, [StringComparison]::OrdinalIgnoreCase) -lt 0) { throw 'Outlook could not read who sent this message.' }
   $protected = Hyper-Protected $item; $text = ''
   if ($a.preview -and !$protected) { try { $text = ([string]$item.Body -replace '\s+', ' ').Trim() } catch {}; if ($text.Length -gt 300) { $text = $text.Substring(0, 300) } }
   $attached = $false; try { $attached = [int]$item.Attachments.Count -gt 0 } catch {}
   $summary = @{
-    id = $id; kind = (Hyper-MailKindOf ([int]$class)); subject = $subject; from = @{ name = $name; email = [string]$email }; received = (Hyper-Received $item)
+    id = $id; kind = (Hyper-MailKindOf ([int]$class)); subject = $subject; from = @{ name = $name; email = [string]$email }; received = $(if ($created) { Hyper-Received $item } else { Hyper-MailSecond $time })
     unread = [bool]$unread; importance = [int]$item.Importance; hasAttachments = $attached; protected = $protected; preview = $text
     flag = (Hyper-MailFlag $item); categories = @(Hyper-MailCategories $item)
   }

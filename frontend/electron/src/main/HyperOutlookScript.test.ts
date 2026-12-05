@@ -1646,6 +1646,46 @@ $fixtureItemHook = { param($i) if ($i -eq 4 -and !$script:hooked) { $script:hook
   expect(value(0)).toMatchObject({ unusable: 2, more: false, capped: false, busy: false });
 }, 30000);
 
+it.skipIf(process.platform !== 'win32')('PowerShell anchors a page past as many items without an id as its shift check vouches for, in a folder that does not change', () => {
+  const fixture = String.raw`
+$utc = { param($text) [datetime]::SpecifyKind([datetime]::Parse($text, [Globalization.CultureInfo]::InvariantCulture), 'Utc') }
+[void](New-HyperTestMail 'E1' $inbox (& $utc '2026-11-20T12:00:00'))
+# Exactly HyperMailBlankRun (16) messages without a readable id sit between E1 and the page's first message.
+$n = 0
+foreach ($id in @('B0', 'B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B9', 'BA', 'BB', 'BC', 'BD', 'BE', 'BF')) {
+  $mail = New-HyperTestMail $id $inbox ((& $utc '2026-11-20T11:00:00').AddMinutes($n)); $n++
+  $mail | Add-Member -Force ScriptProperty EntryID { throw 'Outlook could not read the id.' }
+}
+foreach ($row in @(@('C1', '09'), @('C2', '08'))) { [void](New-HyperTestMail $row[0] $inbox (& $utc ('2026-11-20T' + $row[1] + ':00:00'))) }
+`;
+  const list = { folder: 'inbox', unreadOnly: false, since: null, before: '2026-11-20T10:00:00Z', from: '', subject: '', max: 10, preview: false, after: null };
+  const { replies, value } = runMailbox('HyperTask-Outlook-blank-anchor-', fixture, [['mail.list', list]]);
+  expect(replies.map(reply => reply.ok), JSON.stringify(replies)).toEqual([true]);
+  expect(value(0).items.map((m: { id: string }) => m.id)).toEqual(['C1', 'C2']);
+  expect(value(0)).toMatchObject({ more: false, capped: false, busy: false });
+}, 30000);
+
+it.skipIf(process.platform !== 'win32')('PowerShell passes over a message the subject filter no longer keeps before it needs that message’s sender', () => {
+  const fixture = String.raw`
+$utc = { param($text) [datetime]::SpecifyKind([datetime]::Parse($text, [Globalization.CultureInfo]::InvariantCulture), 'Utc') }
+foreach ($row in @(@('C1', '10'), @('C2', '09'), @('C3', '08'))) { $mail = New-HyperTestMail $row[0] $inbox (& $utc ('2026-11-20T' + $row[1] + ':00:00')); $mail.Subject = 'Budget ' + $row[0]; $mail.SenderName = 'Kim'; $mail.SenderEmailAddress = 'kim@example.com' }
+# C2 matches while the folder is looked through; once it is opened again for the page it has been renamed, and its
+# sender address can no longer be read.
+$ns | Add-Member -Force ScriptMethod GetItemFromID {
+  param($id, $storeId)
+  if (!$script:fixtureMail.ContainsKey($id)) { throw (New-Object Runtime.InteropServices.COMException('The message could not be found.', -2147221233)) }
+  $mail = $script:fixtureMail[$id]
+  if ($id -eq 'C2') { $mail.Subject = 'Lunch'; $mail.SenderEmailAddress = '/o=Example/ou=Exchange/cn=Recipients/cn=kim'; $mail.PropertyAccessor.Mode = 'broken' }
+  $mail
+}
+`;
+  const list = { folder: 'inbox', unreadOnly: false, since: null, before: null, from: 'kim@example', subject: 'budget', max: 10, preview: false, after: null };
+  const { replies, value } = runMailbox('HyperTask-Outlook-subject-before-sender-', fixture, [['mail.list', list]]);
+  expect(replies.map(reply => reply.ok), JSON.stringify(replies)).toEqual([true]);
+  expect(value(0).items.map((m: { id: string }) => m.id)).toEqual(['C1', 'C3']);
+  expect(value(0)).toMatchObject({ more: false, busy: false });
+}, 30000);
+
 it.skipIf(process.platform !== 'win32')('PowerShell stops a page right before a message whose sender Outlook cannot look up for a from filter, never taking it for one that does not match', () => {
   const fixture = String.raw`
 $utc = { param($text) [datetime]::SpecifyKind([datetime]::Parse($text, [Globalization.CultureInfo]::InvariantCulture), 'Utc') }
