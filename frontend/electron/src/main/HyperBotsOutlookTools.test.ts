@@ -431,7 +431,8 @@ it('pages continue after the messages already handled at the same time, and neve
 it('takes since/before only in whole seconds, the precision message times are compared at', () => {
   const list = organizing({}).tool('outlook_list_messages');
   expect(list.parse({ since: '2026-11-17T09:00:00Z', before: '2026-11-18T09:00:00.000+02:00' })).toMatchObject({ since: '2026-11-17T09:00:00.000Z', before: '2026-11-18T07:00:00.000Z' });
-  for (const args of [{ since: '2026-11-17T09:00:00.500Z' }, { before: '2026-11-17T09:00:00.5Z' }]) expect(() => list.parse(args)).toThrow(/whole seconds/);
+  for (const args of [{ since: '2026-11-17T09:00:00.500Z' }, { before: '2026-11-17T09:00:00.5Z' }, { since: '2026-11-17T09:00:00.0000001Z' }]) expect(() => list.parse(args)).toThrow(/whole seconds/);
+  expect(list.parse({ since: '2026-11-17T09:00:00.0000000Z' })).toMatchObject({ since: '2026-11-17T09:00:00.000Z' });
 });
 
 it('shows a draft’s creation time, the time drafts are filtered and paged by', async () => {
