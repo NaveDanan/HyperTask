@@ -782,6 +782,8 @@ $utc = { param($text) [datetime]::SpecifyKind([datetime]::Parse($text, [Globaliz
 # back, so it cannot be told apart from 01:50 standard time; 00:30 summer time can.
 [void](New-HyperTestMail 'C7' $inbox (& $utc '2026-10-24T22:50:00') $null 43 '' 'broken')
 [void](New-HyperTestMail 'C8' $inbox (& $utc '2026-10-24T21:30:00') $null 43 '' 'broken')
+# C8's follow-up flag cannot be read.
+$fixtureMail['C8'] | Add-Member -Force ScriptProperty FlagStatus { throw 'Outlook could not read the flag.' }
 # C7 was last edited on 20 Nov; that is not when it arrived.
 $fixtureMail['C7'].Modified = & $utc '2026-11-20T10:00:00'
 # Outlook keeps "Sticky" in the category list and still reports a failure for it; meanwhile "Later" appears in the list
@@ -809,8 +811,11 @@ $cafe = New-HyperTestFolder 'A2' ([string][char]0x43 + 'af' + [char]0xE9) $inbox
     ['mail.update', { ...update, ids: ['C9'], expectPaths: ['Inbox/Café'] }],
     ['mail.update', { ...update, ids: ['C9'], expectPaths: ['Inbox/Café'] }],
     ['mail.read', { id: 'C7', maxChars: 0 }],
+    ['mail.update', { ...update, ids: ['C8'], expect: ['AA'], expectPaths: ['Inbox'], read: null, flag: 'clear' }],
   ]);
-  expect(replies.map(reply => reply.ok), JSON.stringify(replies)).toEqual([true, false, true, false, true, true]);
+  expect(replies.map(reply => reply.ok), JSON.stringify(replies)).toEqual([true, false, true, false, true, true, false]);
+  // A flag Outlook cannot read is never taken for "no flag": clearing it is refused before any change.
+  expect(replies[6].message).toMatch(/Nothing was changed: "Mail C8" has a follow-up flag Outlook could not read/);
   // The ambiguous message is counted as unreadable rather than paged under a guessed time; the other converts exactly.
   expect(value(0).items.map((m: { id: string; at: string }) => [m.id, m.at])).toEqual([['C8', '2026-10-24T21:30:00.0000000Z']]);
   expect(value(0).unreadable).toBe(1);
