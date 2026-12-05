@@ -771,3 +771,39 @@ $m1 | Add-Member -Force ScriptProperty Categories { throw 'Outlook could not rea
   expect(replies[7].message).toMatch(/folder of a message was renamed or moved after approval/);
   expect(log).toEqual(['category:Travel', 'save:C3:True:Travel', 'category:Alpha', 'uncategory:Alpha', 'save:C4:False:Keep']);
 }, 20000);
+
+it.skipIf(process.platform !== 'win32')('PowerShell never guesses a time in the repeated hour, removes every category a failed call added, and compares folder paths exactly', () => {
+  const fixture = String.raw`
+$fixtureZone = [TimeZoneInfo].GetField('s_cachedData', [Reflection.BindingFlags]'NonPublic,Static').GetValue($null)
+$fixtureZone.GetType().GetField('m_localTimeZone', [Reflection.BindingFlags]'NonPublic,Instance').SetValue($fixtureZone, [TimeZoneInfo]::FindSystemTimeZoneById('Israel Standard Time'))
+$utc = { param($text) [datetime]::SpecifyKind([datetime]::Parse($text, [Globalization.CultureInfo]::InvariantCulture), 'Utc') }
+# Outlook gives no UTC time for either message, only local ones: 01:50 summer time is in the hour repeated when clocks go
+# back, so it cannot be told apart from 01:50 standard time; 00:30 summer time can.
+[void](New-HyperTestMail 'C7' $inbox (& $utc '2026-10-24T22:50:00') $null 43 '' 'broken')
+[void](New-HyperTestMail 'C8' $inbox (& $utc '2026-10-24T21:30:00') $null 43 '' 'broken')
+# Outlook keeps "Sticky" in the category list and still reports a failure for it.
+$master | Add-Member -Force ScriptMethod Add { param($name) [Console]::Error.WriteLine('category:' + $name); [void]$this.Rows.Add([pscustomobject]@{ Name = $name; Color = 0 }); if ($name -eq 'Sticky') { throw 'Outlook could not finish adding the category.' } }
+# A folder whose name is written with a precomposed é.
+$cafe = New-HyperTestFolder 'A2' ([string][char]0x43 + 'af' + [char]0xE9) $inbox
+[void](New-HyperTestMail 'C9' $cafe (& $utc '2026-11-20T09:00:00') $null 43 'Keep')
+`;
+  const account = 'owner@example.com';
+  const update = { expect: ['A2'], account, read: true, flag: null, addCategories: [], removeCategories: [], createCategories: [], importance: null };
+  const { replies, value, log } = runMailbox('HyperTask-Outlook-exact-', fixture, [
+    ['mail.list', { folder: 'inbox', unreadOnly: false, since: null, before: null, from: '', subject: '', max: 10, preview: false, after: null }],
+    ['mail.update', { ...update, ids: ['C9'], expectPaths: ['Inbox/Café'], read: null, addCategories: ['Alpha', 'Sticky'], createCategories: ['Alpha', 'Sticky'] }],
+    ['mail.categories', undefined],
+    ['mail.update', { ...update, ids: ['C9'], expectPaths: ['Inbox/Café'] }],
+    ['mail.update', { ...update, ids: ['C9'], expectPaths: ['Inbox/Café'] }],
+  ]);
+  expect(replies.map(reply => reply.ok), JSON.stringify(replies)).toEqual([true, false, true, false, true]);
+  // The ambiguous message is counted as unreadable rather than paged under a guessed time; the other converts exactly.
+  expect(value(0).items.map((m: { id: string; at: string }) => [m.id, m.at])).toEqual([['C8', '2026-10-24T21:30:00.0000000Z']]);
+  expect(value(0).unreadable).toBe(1);
+  // Both names this call tried to add are removed again, including the one Outlook kept while reporting a failure.
+  expect(replies[1].message).toMatch(/could not add the category "Sticky".*nothing was changed/);
+  expect(value(2).map((c: { name: string }) => c.name)).toEqual(['Finance']);
+  // The same-looking path written with a combining accent is a different path.
+  expect(replies[3].message).toMatch(/folder of a message was renamed or moved after approval/);
+  expect(log).toEqual(['category:Alpha', 'category:Sticky', 'uncategory:Alpha', 'uncategory:Sticky', 'save:C9:False:Keep']);
+}, 20000);

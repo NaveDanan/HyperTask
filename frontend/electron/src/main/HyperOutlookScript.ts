@@ -242,6 +242,9 @@ function Hyper-MailAt($item, [bool]$created) {
   if ($null -eq $time) {
     $local = $null; try { $local = if ($created) { $item.CreationTime } else { $item.ReceivedTime } } catch {}
     if ($local -isnot [datetime] -or $local.Year -lt 1602 -or $local.Year -ge 4000) { return $null }
+    # A local time in the hour repeated when clocks go back could be either of two UTC times; a guess would skip or
+    # repeat mail across pages, so such an item counts as having no readable time (listed as unreadable, never paged).
+    if ($local.Kind -ne [DateTimeKind]::Utc -and [TimeZoneInfo]::Local.IsAmbiguousTime($local)) { return $null }
     $time = $local.ToUniversalTime()
   }
   if ($time.Year -lt 1602 -or $time.Year -ge 4000) { return $null }
@@ -547,7 +550,7 @@ function Hyper-MailBatch($a) {
     $item = Hyper-MailResolve ([string]$ids[$i]); $parent = $item.Parent
     [void](Hyper-MailFolder ([string]$parent.EntryID))
     if ([string]$parent.EntryID -ne [string]$expect[$i]) { throw 'A message moved to another folder after approval; nothing was changed.' }
-    if ((Hyper-MailFolderPath $parent) -cne [string]$paths[$i]) { throw 'The folder of a message was renamed or moved after approval; nothing was changed.' }
+    if (![string]::Equals((Hyper-MailFolderPath $parent), [string]$paths[$i], [StringComparison]::Ordinal)) { throw 'The folder of a message was renamed or moved after approval; nothing was changed.' }
     [void]$items.Add($item)
   }
   return ,$items
@@ -1270,7 +1273,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
           $keys = @($lastKeys); if ($lastAt -eq $afterAt) { $keys = @($keys + $afterKeys | Select-Object -Unique) }
           if ($keys.Count -le 100) { $scan = @{ at = $lastAt; keys = @($keys) } }
         }
-        $value = @{ items = @($list); more = $more; capped = $capped; scan = $scan; unreadable = $unreadable }
+        $value = @{ items = @($list); more = $more; capped = $capped; scan = $scan; unreadable = $unreadable; byCreation = $created }
       }
       'mail.folders' {
         $script:HyperMailFoldersCut = $false; $list = New-Object Collections.ArrayList
@@ -1281,7 +1284,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'mail.createFolder' {
         if ([string](Hyper-Account).SmtpAddress -ne [string]$a.account) { throw 'The Outlook account changed after approval; nothing was created.' }
         $parent = Hyper-MailFolder ([string]$a.parent); Hyper-MailInto $parent
-        if ((Hyper-MailFolderPath $parent) -cne [string]$a.parentPath) { throw 'That folder was renamed or moved after approval; nothing was created.' }
+        if (![string]::Equals((Hyper-MailFolderPath $parent), [string]$a.parentPath, [StringComparison]::Ordinal)) { throw 'That folder was renamed or moved after approval; nothing was created.' }
         $name = ([string]$a.name).Trim()
         foreach ($child in $parent.Folders) { if ([string]$child.Name -eq $name) { throw ('A folder named "' + $name + '" already exists in ' + (Hyper-MailFolderPath $parent) + '; nothing was created.') } }
         Hyper-Commit; $folder = $parent.Folders.Add($name)
@@ -1303,7 +1306,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       'mail.move' {
         $items = Hyper-MailBatch $a
         $target = Hyper-MailFolder ([string]$a.folder); Hyper-MailInto $target
-        if ((Hyper-MailFolderPath $target) -cne [string]$a.folderPath) { throw 'That folder was renamed or moved after approval; nothing was moved.' }
+        if (![string]::Equals((Hyper-MailFolderPath $target), [string]$a.folderPath, [StringComparison]::Ordinal)) { throw 'That folder was renamed or moved after approval; nothing was moved.' }
         foreach ($item in $items) { if ([string]$item.Parent.EntryID -eq [string]$target.EntryID) { throw 'A message is already in that folder; nothing was moved.' } }
         Hyper-Commit
         $moved = New-Object Collections.ArrayList; $failed = New-Object Collections.ArrayList; $ids = @($a.ids)
@@ -1353,14 +1356,15 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $used = @($plans | Where-Object { $null -ne $_.labels } | ForEach-Object { $_.labels })
         $missing = @($add | Where-Object { $known -notcontains $_ -and $used -contains $_ })
         foreach ($name in $missing) { if ($create -notcontains $name) { throw ('The category "' + $name + '" is no longer in your category list; nothing was changed.') } }
-        # All new categories or none: when Outlook refuses one, those this call already added are removed again.
-        $made = New-Object Collections.ArrayList
+        # All new categories or none: when Outlook refuses one, every name this call tried to add that is now in the list is
+        # removed again, read back from the list (Outlook can keep a name and still report a failure for it).
         foreach ($name in $missing) {
-          try { [void]$master.Add($name); [void]$made.Add($name) }
+          try { [void]$master.Add($name) }
           catch {
             $why = [string]$_.Exception.Message; $left = New-Object Collections.ArrayList
-            foreach ($done in $made) { try { $master.Remove($done) } catch { [void]$left.Add($done) } }
-            if ($left.Count) { Hyper-Commit; throw ('Outlook could not add the category "' + $name + '" (' + $why + ') and could not remove "' + ($left -join '", "') + '" it added just before; no message was changed. Remove it in Outlook if it is not wanted.') }
+            $now = @(for ($i = 1; $i -le [int]$master.Count; $i++) { [string]$master.Item($i).Name })
+            foreach ($done in @($missing | Where-Object { $now -ccontains $_ })) { try { $master.Remove($done) } catch { [void]$left.Add($done) } }
+            if ($left.Count) { Hyper-Commit; throw ('Outlook could not add the category "' + $name + '" (' + $why + ') and could not remove "' + ($left -join '", "') + '" it added; no message was changed. Remove it in Outlook if it is not wanted.') }
             throw ('Outlook could not add the category "' + $name + '" (' + $why + '); nothing was changed.')
           }
         }
