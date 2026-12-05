@@ -4,7 +4,7 @@ import type { HyperBotsCardRow, HyperBotsDelivery, HyperBotsToolName } from '@sh
 import { HyperPeopleResolver } from './HyperPeopleResolver';
 import { HyperBotsToolError, HYPER_BOTS_MAX_RESULT, type HyperBotsBinding, type HyperBotsTool } from './HyperBotsRuntime';
 import { HyperOutlookLost, type HyperOutlookBridge } from './HyperOutlookBridge';
-import { HYPER_OUTLOOK_MAIL_CURSOR_KEYS, HyperOutlookMailCursor, type HyperOutlookArgs, type HyperOutlookOp, type HyperOutlookValues } from './HyperOutlookSchema';
+import { HyperOutlookMailCursor, type HyperOutlookArgs, type HyperOutlookOp, type HyperOutlookValues } from './HyperOutlookSchema';
 
 // HyperBots' Outlook tools: the owner's classic Outlook through HyperOutlookBridge (calendar, mail, invitations).
 // The runtime applies the selected permission level. A write's card shows the sending
@@ -20,6 +20,11 @@ const MAIL: HyperBotsBinding = { destination: 'Outlook mail on this PC', fingerp
 const DIRECTORY: HyperBotsBinding = { destination: 'Employee & Outlook directory on this PC', fingerprint: 'outlook:local-directory' };
 // The content hash binds a reply or forward to what was approved; without it the message cannot be checked.
 const UNREADABLE = 'Outlook could not read all of this message (its text or attachment details), so a bot cannot reply to or forward it; do it in Outlook.';
+// Outlook can finish a move or save and still report an error for it: such messages are reported apart from the failures.
+const LIST_DESTINATION = 'List the destination folder (outlook_list_messages with folder set to the folder id here) to get their new ids before changing them again. '
+  + 'A message whose new id is longer than these tools accept (2,048 characters) cannot be changed by them: the listing leaves it out and says how many it left out.';
+const UNCERTAIN_MOVE = 'Outlook reported an error while moving these, but they may have moved anyway. List the source and destination folders again (outlook_list_messages) before retrying any of them; a moved message has a new id.';
+const UNCERTAIN_UPDATE = 'Outlook reported an error while saving these, but the change may have been saved anyway. List their folder again (outlook_list_messages) to see how they are now before retrying any of them.';
 const clip = (text: string, max: number) => text.length > max ? text.slice(0, max) + '…' : text;
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -210,25 +215,28 @@ const PeopleSearchArgs = z.strictObject({
   limit: z.number().int().min(1).max(20).default(10),
 });
 type MailCursor = z.output<typeof HyperOutlookMailCursor>;
-/** A mail page cursor's message key (HyperOutlookScript Hyper-MailKey): it names a message without carrying its id. */
-export const hyperBotsMailKey = (id: string) => createHash('sha256').update(id.toUpperCase(), 'ascii').digest('hex').slice(0, 16).toUpperCase();
 /** The cursor as the model sees it: one opaque string, given back unchanged for the next page. */
-export const hyperBotsMailCursorText = (cursor: MailCursor) => Buffer.from(JSON.stringify([MAIL_CURSOR_VERSION, cursor.at, cursor.keys]), 'utf8').toString('base64url');
-/** Bumped when the order pages follow changes (2: drafts by creation time), so an older cursor never resumes in the wrong place. */
-const MAIL_CURSOR_VERSION = 2;
+export const hyperBotsMailCursorText = (cursor: MailCursor) => Buffer.from(JSON.stringify([MAIL_CURSOR_VERSION, cursor.at, cursor.key]), 'utf8').toString('base64url');
+/**
+ * Bumped when the order pages follow changes, so an older cursor never resumes in the wrong place (2: drafts by creation
+ * time; 3: within a second by message key, the cursor naming the last message's place instead of every message handled
+ * in its second).
+ */
+const MAIL_CURSOR_VERSION = 3;
 const BAD_CURSOR = 'Use the nextCursor of the previous page exactly as it was given.';
-const OLD_CURSOR = 'This cursor is from an earlier version of this tool and cannot continue safely. Call outlook_list_messages again without cursor to start over.';
+const OLD_CURSOR = 'This cursor is from an earlier version of this tool and cannot continue safely. List again from the first page: call outlook_list_messages without cursor.';
 const STALE_OFFSET = 'This call asked for a later page by offset, which outlook_list_messages no longer takes, so it was not run (it would have returned the first page again). '
   + 'Call outlook_list_messages again without offset, then pass each page\'s nextCursor as cursor to go on.';
 const cursorArg = z.string().max(4096, BAD_CURSOR).transform((text, ctx): MailCursor => {
   try {
     const parts = JSON.parse(Buffer.from(text, 'base64url').toString('utf8')) as unknown;
-    if (Array.isArray(parts) && parts.length === 2 && typeof parts[0] === 'string') {
+    // Version 1 had no version number ([at, keys]); version 2 was [2, at, keys].
+    if (Array.isArray(parts) && ((parts.length === 2 && typeof parts[0] === 'string') || (parts.length === 3 && typeof parts[0] === 'number' && parts[0] < MAIL_CURSOR_VERSION))) {
       ctx.addIssue({ code: 'custom', message: OLD_CURSOR });
       return z.NEVER;
     }
     if (Array.isArray(parts) && parts.length === 3 && parts[0] === MAIL_CURSOR_VERSION) {
-      const cursor = HyperOutlookMailCursor.safeParse({ at: parts[1], keys: parts[2] });
+      const cursor = HyperOutlookMailCursor.safeParse({ at: parts[1], key: parts[2] });
       if (cursor.success) return cursor.data;
     }
   } catch { /* reported below */ }
@@ -243,12 +251,70 @@ const MailListArgs = z.strictObject({
   max: z.number().int().min(1).max(50).default(10), preview: z.boolean().default(true),
 }).refine(a => !a.since || !a.before || Date.parse(a.before) > Date.parse(a.since), '"before" must be after "since".');
 const FolderListArgs = z.strictObject({ offset: z.number().int().min(0).max(300).default(0) });
+// What a page that stopped at one of the script's limits says (HyperOutlookScript HyperMailCheckLimit, HyperMailLookLimit).
+const MAIL_CHECKED = 'Outlook stopped after checking 3,000 messages in this listing (it stops at the end of a second once it has checked that many); call again with nextCursor to continue, or narrow since/before.';
+const MAIL_LOOKED = 'Outlook stopped after looking through 8,000 items (messages earlier pages already covered and ones outside since/before count too); '
+  + 'call again with nextCursor to continue, or narrow since/before.';
+/**
+ * What a listing that used up its look limit before it got past the cursor says, as an error: it has no cursor to give and
+ * must never read as an empty page. The script starts a page above the stretch it needs when a second holds more mail
+ * than one call can look through, when Outlook gives no time for the items around where the binary search looks, and in
+ * the hour repeated when clocks go back (up to that clock change above).
+ */
+const MAIL_STUCK = 'This listing could not make progress, so no messages and no nextCursor were returned. Outlook looked through 8,000 items without reaching a message it could list or continue after. '
+  + 'That happens when one second holds more mail than one call can look through (mail earlier pages covered or outside since/before counts too), '
+  + 'when Outlook gave no time for a stretch of items where the page looked for its start (it then starts further up), '
+  + 'or in the hour repeated when clocks go back (a page there starts up to the size of that clock change further up). '
+  + 'This does not mean there is no more mail. Narrow since/before to a shorter period and list again from the first page (without cursor).';
+const MAIL_BUSY = 'Outlook was busy and could not open the next message, so this page stopped right before it; call again with nextCursor to go on from there (nothing was skipped).';
+/** What a listed message too long for a page on its own carries: its id stays whole, its other text is shortened. */
+const MAIL_TRIMMED = 'Subject, sender, categories or preview shortened to keep this result short; outlook_read_message shows the message in full.';
 /** A page of mail stays this short, so storing the result never cuts messages a continuation would then skip. */
 const MAIL_PAGE_BUDGET = HYPER_BOTS_MAX_RESULT - 1_000;
 /** Organizing acts on at most this many messages per call. */
 export const HYPER_BOTS_MAIL_BATCH = 50;
+/**
+ * Most characters the message ids of one organizing call hold together (Outlook's are usually 140 each, so a full batch
+ * fits), so the ids a result reports back always fit what the runtime stores whole. Checked when the call is made and
+ * again right before Outlook is asked to change anything, since a stored approval runs with its saved arguments.
+ */
+export const HYPER_BOTS_MAIL_BATCH_ID_CHARS = 8_000;
 const messageIds = z.array(messageId).min(1).max(HYPER_BOTS_MAIL_BATCH, `At most ${HYPER_BOTS_MAIL_BATCH} messages per call; split the rest into more calls.`)
-  .refine(ids => new Set(ids.map(id => id.toUpperCase())).size === ids.length, 'A message is listed twice.');
+  .refine(ids => new Set(ids.map(id => id.toUpperCase())).size === ids.length, 'A message is listed twice.')
+  .refine(ids => ids.reduce((total, id) => total + id.length, 0) <= HYPER_BOTS_MAIL_BATCH_ID_CHARS, 'These message ids are too long to report back in one call; send fewer messages per call and split the rest into more calls.');
+/** The ids of an organizing call checked again right before the change: an approval stored by an earlier version may hold more. */
+function batchIds(ids: unknown): string[] {
+  const valid = messageIds.safeParse(ids);
+  if (!valid.success) throw new HyperBotsToolError('refused', `Nothing was changed: ${valid.error.issues[0]?.message ?? 'these message ids cannot be used.'}`);
+  return valid.data;
+}
+type MailFailure = { id: string; error: string };
+const ERRORS_LEFT_OUT = 'Outlook reported an error (its text was left out to keep this result short).';
+/** Outlook's errors for a batch: each text once, with the ids it applies to, shortened to max characters (0 leaves the texts out). */
+function byError(failures: MailFailure[], max: number): { error: string; ids: string[] }[] {
+  const groups = new Map<string, string[]>();
+  for (const f of failures) {
+    const text = max ? clip(f.error.trim() || 'Unknown error.', max) : ERRORS_LEFT_OUT;
+    const ids = groups.get(text);
+    if (ids) ids.push(f.id); else groups.set(text, [f.id]);
+  }
+  return [...groups].map(([error, ids]) => ({ error, ids }));
+}
+/**
+ * An organizing result that fits what the runtime stores whole (HYPER_BOTS_MAX_RESULT), so no id the call was given is
+ * ever cut from it. `build` gets how long Outlook's error texts may be (0 leaves them out) and whether to add what Outlook
+ * gave back beyond those ids (a move's new ids, which can be longer than the old ones): error texts are shortened first,
+ * then that is left out. With HYPER_BOTS_MAIL_BATCH_ID_CHARS the call's own ids always fit.
+ */
+function fitErrors<T>(build: (max: number, full: boolean) => T): T {
+  for (const full of [true, false]) {
+    for (const max of [200, 80, 0]) {
+      const result = build(max, full);
+      if (JSON.stringify(result).length <= MAIL_PAGE_BUDGET) return result;
+    }
+  }
+  return build(0, false);
+}
 // Outlook keeps an item's categories as one list-separated string; the script also refuses the Windows list separator.
 const categoryName = z.string().trim().min(1).max(100).refine(value => !/[,;\u060C\u061B\r\n]/.test(value), 'A category name cannot hold a comma, semicolon or line break.');
 const categoryNames = z.array(categoryName).max(10).default([]).refine(names => new Set(names.map(n => n.toLowerCase())).size === names.length, 'A category is listed twice.');
@@ -285,7 +351,15 @@ const UpdateArgs = z.strictObject({ id: eventId, subject: line(255).optional(), 
   .refine(a => !a.start || !a.end || Date.parse(a.end) > Date.parse(a.start), '"end" must be after "start".');
 const ForwardEventArgs = z.strictObject({ id: eventId, to: recipients.min(1), comment: z.string().max(8192).default('') });
 
-type MailSummary = Omit<z.output<(typeof HyperOutlookValues)['mail.list']>['items'][number], 'at'>;
+type MailSummary = Omit<z.output<(typeof HyperOutlookValues)['mail.list']>['items'][number], 'at' | 'key'>;
+/**
+ * A listed message shortened so that one always fits a page on its own: subject, sender, categories and preview are cut
+ * (their longest forms, escaped, stay well under the page budget); the id and everything else stay whole.
+ */
+function trimSummary<M extends MailSummary>(m: M): M {
+  return { ...m, subject: clip(m.subject, 200), from: { name: clip(m.from.name, 100), email: clipMiddle(m.from.email, 254) }, preview: '',
+    categories: (m.categories ?? []).slice(0, 10).map(name => clip(name, 40)) };
+}
 const mailOut = (m: MailSummary) => ({
   id: m.id, kind: m.kind, subject: m.subject, from: person(m.from), received: m.received, unread: m.unread, importance: IMPORTANCE[m.importance] ?? 'normal',
   hasAttachments: m.hasAttachments, ...(m.flag && m.flag !== 'none' ? { flag: m.flag } : {}), ...(m.categories?.length ? { categories: m.categories } : {}),
@@ -507,8 +581,13 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
       name: 'outlook_list_messages', binding: MAIL, schema: MailListArgs,
       description: 'List messages in one of the owner\'s Outlook mail folders, newest first: sender, subject, time, flag, categories, a short preview and an id for the other tools. '
         + 'folder is inbox, sent, drafts or a folder id from outlook_list_mail_folders. since/before limit the received time (e.g. the past month; for drafts, the time created, shown as created); '
-        + 'when there are more, the result has nextCursor: call again with cursor set to it (same folder and filters) for the next page. Moving, flagging or new mail '
-        + 'between pages never makes a page skip or repeat a message. To sort through many messages, set preview false. Reading never marks mail as read.',
+        + 'when there are more, the result has nextCursor: call again with cursor set to it (same folder and filters) for the next page of the same listing. Each call reads the folder as it is then: '
+        + 'while the mail does not change, a continuation goes on without skipping or repeating a message; mail that arrives, moves or changes between calls (including mail just marked read when unreadOnly is set) may or may not appear, '
+        + 'so list again from the first page (without cursor) for an up-to-date view. A page can stop early with a note saying why; its nextCursor goes on from there. '
+        + 'A listing that cannot make progress fails with an error (one second holding more mail than one call can look through, a stretch Outlook gives no time for where a page looks for its start, '
+        + 'or the hour repeated when clocks go back can cause it); that does not mean there is no more mail: narrow since/before and list again from the first page. '
+        + 'Outlook sorts the folder by time and each page finds where to start in that order, so since/before and the cursor never depend on how Outlook reads dates; they are compared exactly in UTC. '
+        + 'Moving a message gives it a new id. To sort through many messages, set preview false. Reading never marks mail as read.',
       parameters: {
         type: 'object', additionalProperties: false,
         properties: {
@@ -529,34 +608,47 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
         // offset would otherwise quietly come back as the first page.
         const offset = (a as { offset?: unknown }).offset;
         if (offset !== undefined && offset !== 0) throw new HyperBotsToolError('refused', STALE_OFFSET);
+        // Its cursor was parsed when it was stored: one from an earlier version (version 2 held { at, keys }) never went
+        // through today's parser, so it is refused the way that parser refuses an old cursor.
+        if (a.cursor != null && !HyperOutlookMailCursor.safeParse(a.cursor).success) throw new HyperBotsToolError('refused', OLD_CURSOR);
         // Stored arguments of an approval from an earlier version can lack fields added since: they get the defaults here.
         const page = await outlook(bridge, 'mail.list', { folder: a.folder ?? 'inbox', unreadOnly: a.unreadOnly ?? false, since: a.since ?? null, before: a.before ?? null,
           from: a.from ?? '', subject: a.subject ?? '', after: a.cursor ?? null, max: a.max ?? 10, preview: a.preview ?? true });
-        // A page continues right after the last message it returns: newer mail and every message already handled at that
-        // message's time are skipped next time. A page too long to store is shortened here, never by dropping mail the
-        // cursor would then pass over.
-        const build = (kept: number) => {
+        // A page capped before it got past the cursor has nothing to continue from: an error, never an empty result.
+        if (page.capped && !page.scan) throw new HyperBotsToolError('refused', MAIL_STUCK);
+        // A page continues right after the last message it returns: pages follow newest second first and, within a
+        // second, the message key, so the cursor is that message's second and the key the script sorted it by. A page too
+        // long to store is shortened here, never by dropping mail the cursor would then pass over; a single message too
+        // long on its own keeps its id and the cursor whole and has its other text shortened.
+        const build = (kept: number, trim = false) => {
           const items = page.items.slice(0, kept), cut = kept < page.items.length;
-          let next: MailCursor | null = null, note: string | undefined;
+          let next: MailCursor | null = null;
+          const notes: string[] = [];
           if ((page.more || cut) && items.length) {
-            const at = items.at(-1)!.at;
-            const keys = [...new Set([...(a.cursor?.at === at ? a.cursor.keys : []), ...items.filter(m => m.at === at).map(m => hyperBotsMailKey(m.id))])];
-            if (keys.length <= HYPER_OUTLOOK_MAIL_CURSOR_KEYS) next = { at, keys };
-            else note = 'Too many messages share one received time to continue from here; narrow since/before to see the rest.';
-            if (cut && next) note = 'Fewer messages than asked were returned to keep the result short; nextCursor continues right after the last one.';
+            const last = items.at(-1)!;
+            next = { at: last.at, key: last.key };
+            if (cut) notes.push('Fewer messages than asked were returned to keep the result short; nextCursor continues right after the last one.');
+            else if (page.busy) notes.push(MAIL_BUSY);
           } else if (page.capped) {
             next = page.scan;
-            note = next ? 'Outlook stopped after looking through 3000 messages; call again with nextCursor to continue, or narrow since/before.'
-              : 'Outlook stopped after looking through 3000 messages; narrow since/before to see the rest.';
+            notes.push(page.cappedBy === 'check' ? MAIL_CHECKED : MAIL_LOOKED);
           }
           if (page.unreadable) {
-            const skipped = `Outlook gave no ${page.byCreation ? 'creation' : 'received'} time for ${plural(page.unreadable, 'message')} in this stretch of the folder, so ${page.unreadable === 1 ? 'it was' : 'they were'} left out; the owner can find ${page.unreadable === 1 ? 'it' : 'them'} in Outlook.`;
-            note = note ? `${note} ${skipped}` : skipped;
+            notes.push(`Outlook gave no ${page.byCreation ? 'creation' : 'received'} time for ${plural(page.unreadable, 'message')} in this stretch of the folder, so ${page.unreadable === 1 ? 'it was' : 'they were'} left out; the owner can find ${page.unreadable === 1 ? 'it' : 'them'} in Outlook.`);
           }
-          return { messages: items.map(m => page.byCreation ? { ...mailOut(m), created: m.at } : mailOut(m)), ...(next ? { nextCursor: hyperBotsMailCursorText(next) } : {}), ...(note ? { note } : {}) };
+          if (page.unusable) {
+            notes.push(`${plural(page.unusable, 'matching message')} in this stretch of the folder ${page.unusable === 1 ? 'has' : 'have'} an id these tools cannot use (Outlook gave none, or one that is not hex or is longer than 2,048 characters), so ${page.unusable === 1 ? 'it was' : 'they were'} left out; the owner can find ${page.unusable === 1 ? 'it' : 'them'} in Outlook.`);
+          }
+          const shown = (m: (typeof items)[number]) => {
+            const out = mailOut(trim ? trimSummary(m) : m);
+            return { ...(page.byCreation ? { ...out, created: m.at } : out), ...(trim ? { trimmed: MAIL_TRIMMED } : {}) };
+          };
+          return { messages: items.map(shown), ...(next ? { nextCursor: hyperBotsMailCursorText(next) } : {}), ...(notes.length ? { note: notes.join(' ') } : {}) };
         };
+        const fits = (value: unknown) => JSON.stringify(value).length <= MAIL_PAGE_BUDGET;
         let kept = page.items.length, result = build(kept);
-        while (kept > 1 && JSON.stringify(result).length > MAIL_PAGE_BUDGET) result = build(--kept);
+        while (kept > 1 && !fits(result)) result = build(--kept);
+        if (!fits(result)) result = build(kept, true);
         return result;
       },
     }),
@@ -574,7 +666,7 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
         const offset = Math.min(a.offset ?? 0, all.length);
         const build = (kept: number) => {
           const more = offset + kept < all.length;
-          const note = [more ? 'More folders follow: call again with offset set to nextOffset.' : '', found.truncated && !more ? 'Only the first 300 folders are listed.' : ''].filter(Boolean).join(' ');
+          const note = [more ? 'More folders follow: call again with offset set to nextOffset.' : '', found.truncated && !more ? 'Not every folder is listed: the list stops at 300 folders and at 8 levels deep.' : ''].filter(Boolean).join(' ');
           return { folders: all.slice(offset, offset + kept), ...(more ? { nextOffset: offset + kept } : {}), ...(note ? { note } : {}) };
         };
         let kept = all.length - offset, result = build(kept);
@@ -592,7 +684,9 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
     writeTool({
       name: 'outlook_move_messages', schema: MoveArgs, targets: a => [...a.ids, a.folder],
       description: `Move up to ${HYPER_BOTS_MAIL_BATCH} Outlook messages into one mail folder (a folder id from outlook_list_mail_folders or outlook_create_mail_folder, Archive included). `
-        + 'Use one call per destination folder. Moved messages get new ids: use the ids this returns for any later change. Never deletes mail.',
+        + `Group the messages by destination folder and send each group in calls of up to ${HYPER_BOTS_MAIL_BATCH} messages. Moved messages get new ids: use the ids this returns for any later change. `
+        + 'When the new ids do not fit in the result, or Outlook cannot return one, those messages are given by previousId alone: list the destination folder (outlook_list_messages) to get their new ids. '
+        + 'A new id longer than 2,048 characters cannot be used by these tools at all, so such a message is left out of that listing too (its note says how many). Never deletes mail.',
       parameters: {
         type: 'object', additionalProperties: false, required: ['ids', 'folder'],
         properties: {
@@ -611,9 +705,19 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
           card: [row('Move to', `‎${isolate(folder.path)}`), messagesRow(targets)], account: from, extra: { folder, expect: targets.map(t => t.folder), expectPaths: targets.map(t => t.folderPath) } };
       },
       async perform(a, p) {
-        const done = await outlook(bridge, 'mail.move', { ids: a.ids, folder: p.extra.folder.id, folderPath: p.extra.folder.path, expect: p.extra.expect, expectPaths: p.extra.expectPaths, account: p.account.address });
-        return { movedTo: p.extra.folder.path, moved: done.moved.map(m => ({ id: m.newId, previousId: m.id })),
-          ...(done.failed.length ? { notMoved: done.failed.map(f => ({ id: f.id, error: f.error })) } : {}), note: 'Moved messages have new ids; use these ids for further changes.' };
+        const ids = batchIds(a.ids);
+        const done = await outlook(bridge, 'mail.move', { ids, folder: p.extra.folder.id, folderPath: p.extra.folder.path, expect: p.extra.expect, expectPaths: p.extra.expectPaths, account: p.account.address });
+        // Each error text appears once, with the ids it applies to, so a full batch of the longest ids always fits. Every
+        // confirmed move is always reported: with its new id when Outlook gave one and the result has room, otherwise by its
+        // old id alone, with a note to list the destination folder for the new ids.
+        const missing = done.moved.some(m => m.newId === null);
+        return fitErrors((max, full) => ({ movedTo: clipMiddle(p.extra.folder.path, 300),
+          moved: done.moved.map(m => full && m.newId !== null ? { id: m.newId, previousId: m.id } : { previousId: m.id }),
+          ...(done.failed.length ? { notMoved: byError(done.failed, max) } : {}),
+          ...(done.uncertain.length ? { mayHaveMoved: { byError: byError(done.uncertain, max), note: UNCERTAIN_MOVE } } : {}),
+          ...(!done.moved.length || (full && !missing) ? { note: 'Moved messages have new ids; use these ids for further changes.' }
+            : { folder: p.extra.folder.id, note: (full ? 'Moved messages have new ids; use the ids given here for further changes. Outlook could not return the new id of those given by previousId alone. '
+              : 'These messages were moved and have new ids, left out to keep this result short. ') + LIST_DESTINATION }) }));
       },
     }),
     writeTool({
@@ -645,8 +749,8 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
     writeTool({
       name: 'outlook_update_messages', schema: UpdateMailArgs, targets: a => a.ids,
       description: `Mark up to ${HYPER_BOTS_MAIL_BATCH} Outlook messages: read or unread, follow-up flag (flag, complete, clear), categories (add or remove the owner's category names; `
-        + 'a new name is added to the owner\'s categories) and importance. Give only what changes; one call applies the same change to every message. Only mail messages take a flag, '
-        + 'not meeting invitations or responses; a message whose flag already is as asked keeps its flag and due date. Never deletes or moves mail.',
+        + 'a new name is added to the owner\'s categories) and importance. Give only what changes; one call applies the same change to every message, so group the messages by change and send each group in calls of up to ' + HYPER_BOTS_MAIL_BATCH + ' messages. Only mail messages take a flag, '
+        + 'not meeting invitations or responses; complete marks an existing flag complete and is refused for a message without a flag (flag it first); a message whose flag already is as asked keeps its flag and due date. Never deletes or moves mail.',
       parameters: {
         type: 'object', additionalProperties: false, required: ['ids'],
         properties: {
@@ -672,6 +776,11 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
         if (unflaggable.length) {
           throw new HyperBotsToolError('args', `Only mail messages take a follow-up flag; leave out ${unflaggable.map(t => `"${clip(t.subject || '(no subject)', 60)}" (${t.kind.replace('_', ' ')})`).join(', ')}, or flag the rest without them.`);
         }
+        // Outlook completes only a flag that is set; the script refuses the rest before anything changes.
+        const unflagged = a.flag === 'complete' ? targets.filter(t => t.kind === 'mail' && t.flag === 'none') : [];
+        if (unflagged.length) {
+          throw new HyperBotsToolError('args', `Only a flagged message can be marked complete; ${unflagged.map(t => `"${clip(t.subject || '(no subject)', 60)}"`).join(', ')} ${unflagged.length === 1 ? 'has' : 'have'} no flag. Flag ${unflagged.length === 1 ? 'it' : 'them'} first, or leave ${unflagged.length === 1 ? 'it' : 'them'} out.`);
+        }
         const card: HyperBotsCardRow[] = [];
         if (a.read !== undefined) card.push(row('Mark as', a.read ? 'Read' : 'Unread'));
         if (a.flag) {
@@ -695,11 +804,14 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
           card, account: from, extra: { expect: targets.map(t => t.folder), expectPaths: targets.map(t => t.folderPath), create: created } };
       },
       async perform(a, p) {
-        const done = await outlook(bridge, 'mail.update', { ids: a.ids, expect: p.extra.expect, expectPaths: p.extra.expectPaths, account: p.account.address, read: a.read ?? null, flag: a.flag ?? null,
+        const ids = batchIds(a.ids);
+        const done = await outlook(bridge, 'mail.update', { ids, expect: p.extra.expect, expectPaths: p.extra.expectPaths, account: p.account.address, read: a.read ?? null, flag: a.flag ?? null,
           addCategories: a.addCategories, removeCategories: a.removeCategories, createCategories: p.extra.create, importance: a.importance ? IMPORTANCE.indexOf(a.importance) : null });
         const kept = { flag: 'Already flagged: their flags and due dates were left as they were.', complete: 'Their flags were already complete.', clear: 'They had no flag.' };
-        return { updated: done.updated.length, ...(done.failed.length ? { notUpdated: done.failed.map(f => ({ id: f.id, error: f.error })) } : {}),
-          ...(done.flagKept.length && a.flag ? { flagLeftAsIs: { ids: done.flagKept, note: kept[a.flag] } } : {}) };
+        // Every id here is one the call was given, so with errors shortened or left out the result always fits whole.
+        return fitErrors(max => ({ updated: done.updated.length, ...(done.failed.length ? { notUpdated: byError(done.failed, max) } : {}),
+          ...(done.uncertain.length ? { mayHaveUpdated: { byError: byError(done.uncertain, max), note: UNCERTAIN_UPDATE } } : {}),
+          ...(done.flagKept.length && a.flag ? { flagLeftAsIs: { ids: done.flagKept, note: kept[a.flag] } } : {}) }));
       },
     }),
     readTool({

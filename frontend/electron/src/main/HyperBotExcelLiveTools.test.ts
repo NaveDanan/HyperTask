@@ -94,6 +94,14 @@ describe('hyperBotExcelLiveTools', () => {
     finish({ ok: true, available: true, runtimeDir: 'r', capabilities: { docx: [], pdf: [], pptx: [], xlsx: [], office: { excel: { executable: 'EXCEL.EXE', pywin32: true, usable: true } } } } as HyperArtifactDoctorResult);
     expect(await check).toMatchObject({ ready: true });
     expect(changes).toHaveBeenCalledTimes(4);
+    // A check that ends on its own takes its abort listener off the chat's signal, which lives on for later checks.
+    const lasting = new AbortController();
+    const added = vi.spyOn(lasting.signal, 'addEventListener'), removed = vi.spyOn(lasting.signal, 'removeEventListener');
+    const settled = hyperBotExcelLivePrepare(bridge, { platform: 'win32', signal: lasting.signal });
+    finish({ ok: true, available: true, runtimeDir: 'r', capabilities: { docx: [], pdf: [], pptx: [], xlsx: [], office: { excel: { executable: 'EXCEL.EXE', pywin32: true, usable: true } } } } as HyperArtifactDoctorResult);
+    expect(await settled).toMatchObject({ ready: true });
+    expect(added).toHaveBeenCalledTimes(1);
+    expect(removed).toHaveBeenCalledWith('abort', added.mock.calls[0]![1]);
     const abort = new AbortController();
     const waiting = hyperBotExcelLivePrepare(bridge, { platform: 'win32', signal: abort.signal });
     abort.abort();

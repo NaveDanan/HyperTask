@@ -302,12 +302,15 @@ export function hyperBotExcelLivePrepare(
   }
   const signal = options.signal;
   if (!signal) return run;
-  // A cancelled chat stops waiting; the install itself goes on, shared with whoever asks next.
-  return Promise.race([run, new Promise<HyperBotsConnectionState>(resolve => {
-    const cancelled = () => resolve({ ready: false, problem: 'Live Excel check was cancelled.' });
+  // A cancelled chat stops waiting; the install itself goes on, shared with whoever asks next. The abort listener goes
+  // once the wait ends either way, so a long-lived signal never collects one per check.
+  let cancelled = (): void => {};
+  const cancelledWait = new Promise<HyperBotsConnectionState>(resolve => {
+    cancelled = () => resolve({ ready: false, problem: 'Live Excel check was cancelled.' });
     if (signal.aborted) cancelled();
     else signal.addEventListener('abort', cancelled, { once: true });
-  })]);
+  });
+  return Promise.race([run, cancelledWait]).finally(() => signal.removeEventListener('abort', cancelled));
 }
 
 const excelLiveListeners = new Set<() => void>();
