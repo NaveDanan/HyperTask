@@ -180,7 +180,7 @@ export const HyperOutlookValues = {
   // Each item's at is its sort time in UTC (the cursor's unit); scan is where a capped scan stopped (null when it cannot
   // continue); unreadable counts mail and meeting messages passed over because Outlook gave no time for them.
   'mail.list': z.strictObject({ items: z.array(HyperOutlookMailSummarySchema.extend({ at: instant })).max(50), more: z.boolean(), capped: z.boolean(), scan: HyperOutlookMailCursor.nullable(),
-    unreadable: z.number().int().nonnegative().default(0) }),
+    unreadable: z.number().int().nonnegative().default(0), byCreation: z.boolean().default(false) }),
   'mail.folders': z.strictObject({ folders: z.array(HyperOutlookMailFolderSchema).max(300), truncated: z.boolean() }),
   'mail.folder': HyperOutlookMailFolderSchema,
   'mail.createFolder': HyperOutlookMailFolderSchema,

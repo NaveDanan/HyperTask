@@ -421,9 +421,27 @@ it('pages continue after the messages already handled at the same time, and neve
   const crowded = await full.run(full.parse({ cursor: hyperBotsMailCursorText({ at: T, keys }), max: 1 }), signal) as { nextCursor?: string; note?: string };
   expect(crowded).not.toHaveProperty('nextCursor');
   expect(crowded.note).toMatch(/share one received time/);
-  for (const bad of [Buffer.from(JSON.stringify([T, ['nothex']])).toString('base64url'), Buffer.from('{}').toString('base64url'), 'x'.repeat(4097)]) {
+  for (const bad of [Buffer.from(JSON.stringify([2, T, ['nothex']])).toString('base64url'), Buffer.from(JSON.stringify([3, T, []])).toString('base64url'), Buffer.from('{}').toString('base64url'), 'x'.repeat(4097)]) {
     expect(() => list.parse({ cursor: bad })).toThrow(/nextCursor of the previous page/);
   }
+  // A cursor from before drafts paged by creation time could resume in the wrong place, so it is refused with a way on.
+  expect(() => list.parse({ cursor: Buffer.from(JSON.stringify([T, [hyperBotsMailKey('EF56')]])).toString('base64url') })).toThrow(/earlier version of this tool.*without cursor/);
+});
+
+it('takes since/before only in whole seconds, the precision message times are compared at', () => {
+  const list = organizing({}).tool('outlook_list_messages');
+  expect(list.parse({ since: '2026-11-17T09:00:00Z', before: '2026-11-18T09:00:00.000+02:00' })).toMatchObject({ since: '2026-11-17T09:00:00.000Z', before: '2026-11-18T07:00:00.000Z' });
+  for (const args of [{ since: '2026-11-17T09:00:00.500Z' }, { before: '2026-11-17T09:00:00.5Z' }]) expect(() => list.parse(args)).toThrow(/whole seconds/);
+});
+
+it('shows a draft’s creation time, the time drafts are filtered and paged by', async () => {
+  const created = '2026-11-17T08:00:00.0000000Z';
+  const h = organizing({ 'mail.list': () => ({ items: [mail({ id: 'AB12', at: created, received: '2026-11-17T11:00:00.0000000Z' })], more: false, capped: false, scan: null, byCreation: true }) });
+  const list = h.tool('outlook_list_messages');
+  const page = await list.run(list.parse({ folder: 'drafts' }), signal) as { messages: any[] };
+  expect(page.messages[0]).toMatchObject({ id: 'AB12', created });
+  const inbox = organizing({ 'mail.list': () => ({ items: [mail({ id: 'AB12', at: created })], more: false, capped: false, scan: null }) }).tool('outlook_list_messages');
+  expect(((await inbox.run(inbox.parse({}), signal)) as { messages: any[] }).messages[0]).not.toHaveProperty('created');
 });
 
 it('shortens a page too long to store and continues right after the last message it kept', async () => {

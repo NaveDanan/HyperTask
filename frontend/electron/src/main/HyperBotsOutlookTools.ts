@@ -213,21 +213,32 @@ type MailCursor = z.output<typeof HyperOutlookMailCursor>;
 /** A mail page cursor's message key (HyperOutlookScript Hyper-MailKey): it names a message without carrying its id. */
 export const hyperBotsMailKey = (id: string) => createHash('sha256').update(id.toUpperCase(), 'ascii').digest('hex').slice(0, 16).toUpperCase();
 /** The cursor as the model sees it: one opaque string, given back unchanged for the next page. */
-export const hyperBotsMailCursorText = (cursor: MailCursor) => Buffer.from(JSON.stringify([cursor.at, cursor.keys]), 'utf8').toString('base64url');
+export const hyperBotsMailCursorText = (cursor: MailCursor) => Buffer.from(JSON.stringify([MAIL_CURSOR_VERSION, cursor.at, cursor.keys]), 'utf8').toString('base64url');
+/** Bumped when the order pages follow changes (2: drafts by creation time), so an older cursor never resumes in the wrong place. */
+const MAIL_CURSOR_VERSION = 2;
 const BAD_CURSOR = 'Use the nextCursor of the previous page exactly as it was given.';
+const OLD_CURSOR = 'This cursor is from an earlier version of this tool and cannot continue safely. Call outlook_list_messages again without cursor to start over.';
 const STALE_OFFSET = 'This call asked for a later page by offset, which outlook_list_messages no longer takes, so it was not run (it would have returned the first page again). '
   + 'Call outlook_list_messages again without offset, then pass each page\'s nextCursor as cursor to go on.';
 const cursorArg = z.string().max(4096, BAD_CURSOR).transform((text, ctx): MailCursor => {
   try {
-    const [at, keys] = JSON.parse(Buffer.from(text, 'base64url').toString('utf8')) as [unknown, unknown];
-    const cursor = HyperOutlookMailCursor.safeParse({ at, keys });
-    if (cursor.success) return cursor.data;
+    const parts = JSON.parse(Buffer.from(text, 'base64url').toString('utf8')) as unknown;
+    if (Array.isArray(parts) && parts.length === 2 && typeof parts[0] === 'string') {
+      ctx.addIssue({ code: 'custom', message: OLD_CURSOR });
+      return z.NEVER;
+    }
+    if (Array.isArray(parts) && parts.length === 3 && parts[0] === MAIL_CURSOR_VERSION) {
+      const cursor = HyperOutlookMailCursor.safeParse({ at: parts[1], keys: parts[2] });
+      if (cursor.success) return cursor.data;
+    }
   } catch { /* reported below */ }
   ctx.addIssue({ code: 'custom', message: BAD_CURSOR });
   return z.NEVER;
 });
+// Message times are compared to the second, so a bound with a fraction of a second would put a message on the wrong side.
+const wholeSecond = instant.refine(value => Date.parse(value) % 1000 === 0, 'Give since/before in whole seconds, such as 2026-11-17T09:00:00Z.');
 const MailListArgs = z.strictObject({
-  folder: z.union([z.enum(['inbox', 'sent', 'drafts']), folderId]).default('inbox'), unreadOnly: z.boolean().default(false), since: instant.optional(), before: instant.optional(),
+  folder: z.union([z.enum(['inbox', 'sent', 'drafts']), folderId]).default('inbox'), unreadOnly: z.boolean().default(false), since: wholeSecond.optional(), before: wholeSecond.optional(),
   from: z.string().trim().max(100).default(''), subject: z.string().trim().max(100).default(''), cursor: cursorArg.optional(),
   max: z.number().int().min(1).max(50).default(10), preview: z.boolean().default(true),
 }).refine(a => !a.since || !a.before || Date.parse(a.before) > Date.parse(a.since), '"before" must be after "since".');
@@ -494,7 +505,7 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
     readTool({
       name: 'outlook_list_messages', binding: MAIL, schema: MailListArgs,
       description: 'List messages in one of the owner\'s Outlook mail folders, newest first: sender, subject, time, flag, categories, a short preview and an id for the other tools. '
-        + 'folder is inbox, sent, drafts or a folder id from outlook_list_mail_folders. since/before limit the received time (e.g. the past month; for drafts, the time created); '
+        + 'folder is inbox, sent, drafts or a folder id from outlook_list_mail_folders. since/before limit the received time (e.g. the past month; for drafts, the time created, shown as created); '
         + 'when there are more, the result has nextCursor: call again with cursor set to it (same folder and filters) for the next page. Moving, flagging or new mail '
         + 'between pages never makes a page skip or repeat a message. To sort through many messages, set preview false. Reading never marks mail as read.',
       parameters: {
@@ -502,8 +513,8 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
         properties: {
           folder: { type: 'string', description: 'inbox (default), sent, drafts, or a folder id from outlook_list_mail_folders' },
           unreadOnly: { type: 'boolean', description: 'Only unread messages (default false)' },
-          since: { type: 'string', description: 'Only messages received at or after this ISO datetime' },
-          before: { type: 'string', description: 'Only messages received before this ISO datetime' },
+          since: { type: 'string', description: 'Only messages received (drafts: created) at or after this ISO datetime, in whole seconds' },
+          before: { type: 'string', description: 'Only messages received (drafts: created) before this ISO datetime, in whole seconds' },
           from: { type: 'string', maxLength: 100, description: 'Sender name or address contains this text' },
           subject: { type: 'string', maxLength: 100, description: 'Subject contains this text' },
           cursor: { type: 'string', maxLength: 4096, description: 'The nextCursor of the previous page, unchanged; leave out for the newest messages' },
@@ -536,10 +547,10 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
               : 'Outlook stopped after looking through 3000 messages; narrow since/before to see the rest.';
           }
           if (page.unreadable) {
-            const skipped = `Outlook gave no ${a.folder === 'drafts' ? 'creation' : 'received'} time for ${plural(page.unreadable, 'message')} in this stretch of the folder, so ${page.unreadable === 1 ? 'it was' : 'they were'} left out; the owner can find ${page.unreadable === 1 ? 'it' : 'them'} in Outlook.`;
+            const skipped = `Outlook gave no ${page.byCreation ? 'creation' : 'received'} time for ${plural(page.unreadable, 'message')} in this stretch of the folder, so ${page.unreadable === 1 ? 'it was' : 'they were'} left out; the owner can find ${page.unreadable === 1 ? 'it' : 'them'} in Outlook.`;
             note = note ? `${note} ${skipped}` : skipped;
           }
-          return { messages: items.map(mailOut), ...(next ? { nextCursor: hyperBotsMailCursorText(next) } : {}), ...(note ? { note } : {}) };
+          return { messages: items.map(m => page.byCreation ? { ...mailOut(m), created: m.at } : mailOut(m)), ...(next ? { nextCursor: hyperBotsMailCursorText(next) } : {}), ...(note ? { note } : {}) };
         };
         let kept = page.items.length, result = build(kept);
         while (kept > 1 && JSON.stringify(result).length > MAIL_PAGE_BUDGET) result = build(--kept);
