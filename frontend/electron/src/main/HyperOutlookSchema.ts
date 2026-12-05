@@ -90,13 +90,15 @@ export const HyperOutlookArgs = {
   'mail.categories': z.undefined(),
   // What an organizing card shows for each message: subject, sender, its folder and its marks; never its text.
   'mail.targets': z.strictObject({ ids: mailBatch }),
-  // expect: each message's folder when approved (same order as ids); a message elsewhere stops the whole call.
+  // expect, expectPaths: each message's folder and that folder's path when approved (same order as ids); a message
+  // elsewhere, or under a renamed or moved folder, stops the whole call.
   // folderPath: the destination's path the owner approved; a renamed or moved folder stops the call.
-  'mail.move': z.strictObject({ ids: mailBatch, folder: entry, folderPath: z.string().max(4096), expect: z.array(entry).max(50), account: email }).refine(value => value.expect.length === value.ids.length),
+  'mail.move': z.strictObject({ ids: mailBatch, folder: entry, folderPath: z.string().max(4096), expect: z.array(entry).max(50), expectPaths: z.array(z.string().max(4096)).max(50), account: email })
+    .refine(value => value.expect.length === value.ids.length && value.expectPaths.length === value.ids.length),
   // createCategories: the added names the card said are new; any other added name missing from the owner's list stops the call.
-  'mail.update': z.strictObject({ ids: mailBatch, expect: z.array(entry).max(50), account: email, read: z.boolean().nullable(), flag: z.enum(['flag', 'complete', 'clear']).nullable(),
+  'mail.update': z.strictObject({ ids: mailBatch, expect: z.array(entry).max(50), expectPaths: z.array(z.string().max(4096)).max(50), account: email, read: z.boolean().nullable(), flag: z.enum(['flag', 'complete', 'clear']).nullable(),
     addCategories: z.array(categoryName).max(10), removeCategories: z.array(categoryName).max(10), createCategories: z.array(categoryName).max(10), importance: z.number().int().min(0).max(2).nullable() })
-    .refine(value => value.expect.length === value.ids.length),
+    .refine(value => value.expect.length === value.ids.length && value.expectPaths.length === value.ids.length),
   // maxChars 0 reads the header only (sender, recipients, reply-to): what an approval card shows.
   'mail.read': z.strictObject({ id: entry, maxChars: z.number().int().min(0).max(20000) }),
   'mail.deleteTarget': z.strictObject({ id: entry }),
@@ -175,8 +177,10 @@ export const HyperOutlookValues = {
   'event.delete': z.null(),
   'event.forward': z.strictObject({ mode: z.enum(['organizer', 'invitation']), to: z.array(z.string().max(1024)).max(200) }),
   'mail.account': z.strictObject({ address: z.string().max(320), name: z.string().max(1024) }),
-  // Each item's at is its sort time (the cursor's unit); scan is where a capped scan stopped (null when it cannot continue).
-  'mail.list': z.strictObject({ items: z.array(HyperOutlookMailSummarySchema.extend({ at: instant })).max(50), more: z.boolean(), capped: z.boolean(), scan: HyperOutlookMailCursor.nullable() }),
+  // Each item's at is its sort time in UTC (the cursor's unit); scan is where a capped scan stopped (null when it cannot
+  // continue); unreadable counts mail and meeting messages passed over because Outlook gave no time for them.
+  'mail.list': z.strictObject({ items: z.array(HyperOutlookMailSummarySchema.extend({ at: instant })).max(50), more: z.boolean(), capped: z.boolean(), scan: HyperOutlookMailCursor.nullable(),
+    unreadable: z.number().int().nonnegative().default(0) }),
   'mail.folders': z.strictObject({ folders: z.array(HyperOutlookMailFolderSchema).max(300), truncated: z.boolean() }),
   'mail.folder': HyperOutlookMailFolderSchema,
   'mail.createFolder': HyperOutlookMailFolderSchema,
