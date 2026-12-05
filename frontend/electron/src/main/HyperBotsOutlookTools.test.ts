@@ -1,14 +1,18 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { HyperBotsToolError } from './HyperBotsRuntime';
+import { HyperBotsToolError, hyperBotsShownIds, hyperBotsStoredResult } from './HyperBotsRuntime';
 import { HyperOutlookLost } from './HyperOutlookBridge';
 import { HYPER_BOTS_MAX_RESULT } from './HyperBotsRuntime';
-import { HYPER_BOTS_MAIL_BATCH, hyperBotsMailCursorText, hyperBotsMailKey, hyperBotsOutlookTools, hyperBotsOutside } from './HyperBotsOutlookTools';
+import { HYPER_BOTS_MAIL_BATCH, HYPER_BOTS_MAIL_BATCH_ID_CHARS, hyperBotsMailCursorText, hyperBotsOutlookTools, hyperBotsOutside } from './HyperBotsOutlookTools';
 import { HyperBotsStore } from './HyperBotsStore';
-import { HYPER_OUTLOOK_MAIL_CURSOR_KEYS } from './HyperOutlookSchema';
+import { HyperOutlookValues } from './HyperOutlookSchema';
 import { SettingsError } from './settings-error';
+
+/** A message's page key as the script makes it (HyperOutlookScript Hyper-MailKey); the tools only carry it. */
+const mailKey = (id: string) => createHash('sha256').update(id.toUpperCase(), 'ascii').digest('hex').slice(0, 16).toUpperCase();
 
 // Regression tests with a fake bridge. Real behaviour is checked in the HyperTask app against real Outlook.
 const signal = new AbortController().signal;
@@ -24,10 +28,17 @@ const event = (extra: object = {}) => ({
   organizer: 'Nave', isOrganizer: true, responseStatus: 1, attendees: [{ name: 'Lee', email: 'lee@corp.example', type: 1, response: 3 }], attendeeCount: 1,
   busyStatus: 2, isRecurring: false, recurrenceState: 0, isCancelled: false, isPrivate: false, joinUrl: null, lastModified: '2026-11-17T06:00:00.000Z', ...extra,
 });
+/** One message of a mail.list page: the summary only (no recipients or text), with its sort time and the key it was sorted by. */
+const listed = (extra: Record<string, unknown> & { id?: string } = {}) => ({
+  id: ID, kind: 'mail', subject: 'Budget', from: { name: 'Dana', email: 'dana@corp.example' }, received: '2026-11-17T07:00:00.000Z', unread: true, importance: 1,
+  hasAttachments: true, protected: false, preview: 'Hello', flag: 'none', categories: [], at: '2026-11-17T07:00:00.0000000Z', key: mailKey(extra.id ?? ID), ...extra,
+});
+/** A mail.list page checked against the script's result schema, so the fixtures cannot drift from what the bridge accepts. */
+const listPage = (page: object) => HyperOutlookValues['mail.list'].parse(page);
 function setup(over: Record<string, (args: any) => unknown> = {}, cachedPerson?: (email: string) => unknown) {
   const ops: Record<string, (args: any) => unknown> = {
     'mail.account': () => account, 'mail.read': () => mail(), 'event.get': () => event(), list: () => [event()],
-    'mail.list': () => ({ items: [mail({ at: '2026-11-17T07:00:00.0000000Z' }), mail({ id: 'EF56', protected: true, preview: '', at: '2026-11-17T07:00:00.0000000Z' })], more: false, capped: false, scan: null }),
+    'mail.list': () => listPage({ items: [listed(), listed({ id: 'EF56', protected: true, preview: '' })], more: false, capped: false, scan: null }),
     'mail.send': a => ({ delivery: a.delivery, subject: a.subject, to: a.to, cc: a.cc }), 'mail.reply': a => ({ delivery: a.delivery, subject: 'RE: Budget', to: ['dana@corp.example'], cc: [] }),
     'mail.forward': a => ({ delivery: a.delivery, subject: 'FW: Budget', to: a.to, cc: a.cc }), 'meeting.respond': a => ({ delivery: a.delivery, response: a.response, subject: 'Sync' }),
     create: a => event({ subject: a.subject }), update: () => event({ subject: 'Moved' }), 'event.forward': a => ({ mode: 'organizer', to: a.to }), ...over,
@@ -367,18 +378,19 @@ function organizing(over: Record<string, (args: any) => unknown> = {}) {
     'mail.folder': a => FOLDERS.find(f => f.id === a.id || (a.id === 'inbox' && f.kind === 'inbox')) ?? (() => { throw new SettingsError('state', 'That mail folder is no longer in your mailbox.'); })(),
     'mail.targets': a => a.ids.map((id: string) => target(id)),
     'mail.categories': () => [{ name: 'Finance', color: 7 }],
-    'mail.move': a => ({ moved: a.ids.map((id: string) => ({ id, newId: id + '99' })), failed: [] }),
-    'mail.update': a => ({ updated: a.ids, failed: [], flagKept: [] }),
+    'mail.move': a => ({ moved: a.ids.map((id: string) => ({ id, newId: id + '99' })), failed: [], uncertain: [] }),
+    'mail.update': a => ({ updated: a.ids, failed: [], uncertain: [], flagKept: [] }),
     'mail.createFolder': a => ({ id: 'F9', name: a.name, path: 'Inbox/' + a.name, kind: 'folder', items: 0, unread: 0, moveInto: true }),
     ...over,
   });
 }
 
 it('lists mail folders and categories, and pages a folder by date range without reading message text when asked', async () => {
-  const T1 = '2026-11-17T07:00:00.0000000Z', T2 = '2026-11-16T07:00:00.0000000Z';
-  const pages = [{ items: [mail({ at: T1 }), mail({ id: 'EF56', preview: '', flag: 'flagged', categories: ['Finance'], at: T2 })], more: true, capped: false, scan: null },
-    { items: [mail({ id: 'AA01', at: T2 })], more: false, capped: true, scan: { at: '2026-10-20T07:00:00.0000000Z', keys: [hyperBotsMailKey('AA02')] } }];
-  const h = organizing({ 'mail.list': () => pages.shift() });
+  // Both messages of the first page fall inside since/before, the range the call asks for.
+  const T1 = '2026-11-16T09:00:00.0000000Z', T2 = '2026-11-16T07:00:00.0000000Z';
+  const pages = [{ items: [listed({ at: T1 }), listed({ id: 'EF56', preview: '', flag: 'flagged', categories: ['Finance'], at: T2 })], more: true, capped: false, scan: null },
+    { items: [listed({ id: 'AA01', at: T2 })], more: false, capped: true, cappedBy: 'check', scan: { at: '2026-10-20T07:00:00.0000000Z', key: mailKey('AA02') } }];
+  const h = organizing({ 'mail.list': () => listPage(pages.shift()!) });
   const folders = await h.tool('outlook_list_mail_folders').run({}, signal) as { folders: any[] };
   expect(folders.folders).toEqual([
     { id: 'F0', path: 'Inbox', kind: 'inbox', messages: 120, unread: 4 }, { id: 'F1', path: 'Inbox/Projects', messages: 8, unread: 0 },
@@ -386,6 +398,9 @@ it('lists mail folders and categories, and pages a folder by date range without 
   ]);
   expect(() => h.tool('outlook_list_mail_folders').parse({ extra: 1 })).toThrow(HyperBotsToolError);
   expect(await h.tool('outlook_list_categories').run({}, signal)).toEqual({ categories: ['Finance'] });
+  // A walk Outlook cut short (300 folders, or 8 levels deep) says so.
+  const cut = organizing({ 'mail.folders': () => ({ folders: FOLDERS, truncated: true }) }).tool('outlook_list_mail_folders');
+  expect(await cut.run({}, signal)).toMatchObject({ note: expect.stringMatching(/Not every folder is listed: the list stops at 300 folders and at 8 levels deep/) });
   const list = h.tool('outlook_list_messages');
   const args = { folder: 'F1', since: '2026-10-17T00:00:00Z', before: '2026-11-17T00:00:00Z', max: 2, preview: false };
   const first = await list.run(list.parse(args), signal) as { messages: any[]; nextCursor?: string };
@@ -393,39 +408,55 @@ it('lists mail folders and categories, and pages a folder by date range without 
   expect(first.messages[1]).toMatchObject({ id: 'EF56', flag: 'flagged', categories: ['Finance'] });
   expect(first.messages[1]).not.toHaveProperty('preview');
   expect(first.messages[1]).not.toHaveProperty('at');
-  // The next page starts right after the last message returned: its time, and the messages already handled at that time.
+  // The next page starts right after the last message returned: its second and its key.
   const second = await list.run(list.parse({ ...args, cursor: first.nextCursor }), signal) as { messages: any[]; nextCursor?: string; note?: string };
-  expect(h.request).toHaveBeenLastCalledWith('mail.list', expect.objectContaining({ after: { at: T2, keys: [hyperBotsMailKey('EF56')] } }));
-  // A scan Outlook capped continues from where it stopped.
-  expect(second.note).toMatch(/3000 messages; call again with nextCursor/);
-  expect(list.parse({ ...args, cursor: second.nextCursor })).toMatchObject({ cursor: { at: '2026-10-20T07:00:00.0000000Z', keys: [hyperBotsMailKey('AA02')] } });
+  expect(h.request).toHaveBeenLastCalledWith('mail.list', expect.objectContaining({ after: { at: T2, key: mailKey('EF56') } }));
+  // A scan Outlook capped continues from where it stopped, and says which limit stopped it.
+  expect(second.note).toMatch(/stopped after checking 3,000 messages.*call again with nextCursor/);
+  expect(list.parse({ ...args, cursor: second.nextCursor })).toMatchObject({ cursor: { at: '2026-10-20T07:00:00.0000000Z', key: mailKey('AA02') } });
 });
 
-it('pages continue after the messages already handled at the same time, and never hand back a cursor they would refuse', async () => {
+it('pages continue right after the last message returned, however many messages share its second', async () => {
   const T = '2026-11-17T07:00:00.0000000Z';
-  const h = organizing({ 'mail.list': () => ({ items: [mail({ id: 'AB12', at: T }), mail({ id: 'CD34', at: T })], more: true, capped: false, scan: null }) });
+  const h = organizing({ 'mail.list': () => listPage({ items: [listed({ id: 'AB12', at: T }), listed({ id: 'CD34', at: T })], more: true, capped: false, scan: null }) });
   const list = h.tool('outlook_list_messages');
-  // Keys of messages handled at that time on earlier pages carry over, so a run of messages sharing one time neither repeats nor skips.
-  const earlier = hyperBotsMailCursorText({ at: T, keys: [hyperBotsMailKey('EF56')] });
+  // The cursor is the last message’s second and key, whatever came before it in that second.
+  const earlier = hyperBotsMailCursorText({ at: T, key: mailKey('EF56') });
   const page = await list.run(list.parse({ cursor: earlier, max: 2 }), signal) as { nextCursor: string };
-  expect(list.parse({ cursor: page.nextCursor })).toMatchObject({ cursor: { at: T, keys: [hyperBotsMailKey('EF56'), hyperBotsMailKey('AB12'), hyperBotsMailKey('CD34')] } });
-  // A key names a message whatever the case of its id, without carrying the id.
-  expect(hyperBotsMailKey('ab12')).toBe(hyperBotsMailKey('AB12'));
-  expect(hyperBotsMailKey('AB12')).toMatch(/^[0-9A-F]{16}$/);
-  // The largest cursor a page can give is one the tool takes back.
-  const keys = Array.from({ length: HYPER_OUTLOOK_MAIL_CURSOR_KEYS }, (_, i) => hyperBotsMailKey('A' + i.toString(16).padStart(4, '0')));
-  const largest = hyperBotsMailCursorText({ at: '9999-12-31T23:59:59.9999999Z', keys });
-  expect(list.parse({ cursor: largest })).toMatchObject({ cursor: { keys } });
-  // More messages share one time than a cursor can name: no continuation, and the note says so.
-  const full = organizing({ 'mail.list': () => ({ items: [mail({ id: 'AB12', at: T })], more: true, capped: false, scan: null }) }).tool('outlook_list_messages');
-  const crowded = await full.run(full.parse({ cursor: hyperBotsMailCursorText({ at: T, keys }), max: 1 }), signal) as { nextCursor?: string; note?: string };
-  expect(crowded).not.toHaveProperty('nextCursor');
-  expect(crowded.note).toMatch(/share one received time/);
-  for (const bad of [Buffer.from(JSON.stringify([2, T, ['nothex']])).toString('base64url'), Buffer.from(JSON.stringify([3, T, []])).toString('base64url'), Buffer.from('{}').toString('base64url'), 'x'.repeat(4097)]) {
+  expect(h.request).toHaveBeenLastCalledWith('mail.list', expect.objectContaining({ after: { at: T, key: mailKey('EF56') } }));
+  expect(list.parse({ cursor: page.nextCursor })).toMatchObject({ cursor: { at: T, key: mailKey('CD34') } });
+  // Every cursor a page can give is one the tool takes back.
+  const largest = hyperBotsMailCursorText({ at: '9999-12-31T23:59:59.9999999Z', key: 'FFFFFFFFFFFFFFFF' });
+  expect(list.parse({ cursor: largest })).toMatchObject({ cursor: { at: '9999-12-31T23:59:59.9999999Z', key: 'FFFFFFFFFFFFFFFF' } });
+  for (const bad of [Buffer.from(JSON.stringify([3, T, 'nothex'])).toString('base64url'), Buffer.from(JSON.stringify([3, T, []])).toString('base64url'), Buffer.from(JSON.stringify([4, T, mailKey('EF56')])).toString('base64url'),
+    Buffer.from('{}').toString('base64url'), 'x'.repeat(4097)]) {
     expect(() => list.parse({ cursor: bad })).toThrow(/nextCursor of the previous page/);
   }
-  // A cursor from before drafts paged by creation time could resume in the wrong place, so it is refused with a way on.
-  expect(() => list.parse({ cursor: Buffer.from(JSON.stringify([T, [hyperBotsMailKey('EF56')]])).toString('base64url') })).toThrow(/earlier version of this tool.*without cursor/);
+  // A cursor from an earlier version (no version number, or version 2, which named every message handled in its second)
+  // could resume in the wrong place, so it is refused with a way on.
+  for (const old of [[T, [mailKey('EF56')]], [2, T, [mailKey('EF56')]]]) {
+    expect(() => list.parse({ cursor: Buffer.from(JSON.stringify(old)).toString('base64url') })).toThrow(/earlier version of this tool.*List again from the first page.*without cursor/);
+  }
+});
+
+it('says which limit stopped a page, and says plainly when a listing could not make progress', async () => {
+  const run = async (page: Record<string, unknown>) => {
+    const list = organizing({ 'mail.list': () => listPage({ items: [], more: false, capped: true, scan: null, ...page }) }).tool('outlook_list_messages');
+    return await list.run(list.parse({ cursor: hyperBotsMailCursorText({ at: '2026-11-17T07:00:00.0000000Z', key: mailKey('EF56') }) }), signal) as { messages: unknown[]; nextCursor?: string; note?: string };
+  };
+  const scan = { at: '2026-11-16T07:00:00.0000000Z', key: mailKey('AB12') };
+  const looked = await run({ cappedBy: 'look', scan });
+  expect(looked.note).toMatch(/stopped after looking through 8,000 items.*call again with nextCursor/);
+  expect(looked.note).not.toMatch(/3,000/);
+  expect(looked.nextCursor).toBeDefined();
+  const checked = await run({ cappedBy: 'check', scan });
+  expect(checked.note).toMatch(/stopped after checking 3,000 messages/);
+  expect(checked.note).not.toMatch(/8,000/);
+  // The look limit reached before getting past the cursor: a tool error, never a result that reads as an empty page. It
+  // names each cause: a crowded second, a stretch without times around the search, and the hour repeated when clocks go back.
+  const stuck = await run({ cappedBy: 'look' }).then(() => null, (error: unknown) => error);
+  expect(stuck).toBeInstanceOf(HyperBotsToolError);
+  expect(stuck).toMatchObject({ kind: 'refused', message: expect.stringMatching(/could not make progress.*8,000 items.*one second holds more mail.*gave no time for a stretch.*clocks go back.*does not mean there is no more mail/) });
 });
 
 it('takes since/before only in whole seconds, the precision message times are compared at', () => {
@@ -437,26 +468,25 @@ it('takes since/before only in whole seconds, the precision message times are co
 
 it('shows a draft’s creation time, the time drafts are filtered and paged by', async () => {
   const created = '2026-11-17T08:00:00.0000000Z';
-  const h = organizing({ 'mail.list': () => ({ items: [mail({ id: 'AB12', at: created, received: '2026-11-17T11:00:00.0000000Z' })], more: false, capped: false, scan: null, byCreation: true }) });
+  const h = organizing({ 'mail.list': () => listPage({ items: [listed({ id: 'AB12', at: created, received: '2026-11-17T11:00:00.0000000Z' })], more: false, capped: false, scan: null, byCreation: true }) });
   const list = h.tool('outlook_list_messages');
   const page = await list.run(list.parse({ folder: 'drafts' }), signal) as { messages: any[] };
   expect(page.messages[0]).toMatchObject({ id: 'AB12', created });
-  const inbox = organizing({ 'mail.list': () => ({ items: [mail({ id: 'AB12', at: created })], more: false, capped: false, scan: null }) }).tool('outlook_list_messages');
+  const inbox = organizing({ 'mail.list': () => listPage({ items: [listed({ id: 'AB12', at: created })], more: false, capped: false, scan: null }) }).tool('outlook_list_messages');
   expect(((await inbox.run(inbox.parse({}), signal)) as { messages: any[] }).messages[0]).not.toHaveProperty('created');
 });
 
 it('shortens a page too long to store and continues right after the last message it kept', async () => {
-  const items = Array.from({ length: 50 }, (_, i) => ({ ...mail({ id: 'A' + i.toString(16).padStart(3, '0'), subject: 'S'.repeat(4000), preview: 'P'.repeat(300) }),
+  const items = Array.from({ length: 50 }, (_, i) => listed({ id: 'A' + i.toString(16).padStart(3, '0'), subject: 'S'.repeat(4000), preview: 'P'.repeat(300),
     at: `2026-11-${String(28 - Math.floor(i / 2)).padStart(2, '0')}T07:00:00.0000000Z` }));
-  const list = organizing({ 'mail.list': () => ({ items, more: false, capped: false, scan: null }) }).tool('outlook_list_messages');
+  const list = organizing({ 'mail.list': () => listPage({ items, more: false, capped: false, scan: null }) }).tool('outlook_list_messages');
   const page = await list.run(list.parse({ max: 50 }), signal) as { messages: { id: string }[]; nextCursor: string; note: string };
   expect(JSON.stringify(page).length).toBeLessThanOrEqual(HYPER_BOTS_MAX_RESULT);
   expect(page.messages.length).toBeGreaterThan(0);
   expect(page.messages.length).toBeLessThan(50);
   expect(page.note).toMatch(/Fewer messages/);
   const last = items[page.messages.length - 1]!;
-  const sameTime = items.slice(0, page.messages.length).filter(m => m.at === last.at).map(m => hyperBotsMailKey(m.id));
-  expect(list.parse({ cursor: page.nextCursor })).toMatchObject({ cursor: { at: last.at, keys: sameTime } });
+  expect(list.parse({ cursor: page.nextCursor })).toMatchObject({ cursor: { at: last.at, key: mailKey(last.id) } });
 });
 
 it('moves a capped batch into one folder: the card lists every message and the folder, and the approval binds both', async () => {
@@ -503,10 +533,101 @@ it('a move is refused when a message left its approved folder, is already there,
 });
 
 it('reports messages Outlook could not move, and returns the new ids of those it did', async () => {
-  const h = organizing({ 'mail.move': () => ({ moved: [{ id: 'AB12', newId: 'AB1299' }], failed: [{ id: 'CD34', error: 'Locked' }] }) });
+  const h = organizing({ 'mail.move': () => ({ moved: [{ id: 'AB12', newId: 'AB1299' }], failed: [{ id: 'CD34', error: 'Locked' }], uncertain: [] }) });
   const move = h.tool('outlook_move_messages');
   const a = move.parse({ ids: ['AB12', 'CD34'], folder: 'F2' });
-  expect(await move.run(a, signal, (await move.bind!(a, signal)).fingerprint)).toMatchObject({ moved: [{ id: 'AB1299' }], notMoved: [{ id: 'CD34', error: 'Locked' }] });
+  const done = await move.run(a, signal, (await move.bind!(a, signal)).fingerprint);
+  expect(done).toMatchObject({ moved: [{ id: 'AB1299' }], notMoved: [{ error: 'Locked', ids: ['CD34'] }] });
+  expect(done).not.toHaveProperty('mayHaveMoved');
+});
+
+it('reports a confirmed move whose new id Outlook could not return by its previous id, with a note to list the destination folder', async () => {
+  // One replacement id longer than any the reply may carry: the script returns that move with newId null, and the bridge
+  // still takes the whole result, so neither confirmed move is lost.
+  const long = 'AB'.repeat(1_025);
+  expect(long).toHaveLength(2_050);
+  expect(HyperOutlookValues['mail.move'].safeParse({ moved: [{ id: 'AB12', newId: long }], failed: [] }).success).toBe(false);
+  const h = organizing({ 'mail.move': () => HyperOutlookValues['mail.move'].parse({ moved: [{ id: 'AB12', newId: null, newIdMissing: true }, { id: 'CD34', newId: 'CD3499' }], failed: [], uncertain: [] }) });
+  const move = h.tool('outlook_move_messages');
+  const a = move.parse({ ids: ['AB12', 'CD34'], folder: 'F2' });
+  const done = await move.run(a, signal, (await move.bind!(a, signal)).fingerprint);
+  expect(done).toEqual({ movedTo: 'Archive', moved: [{ previousId: 'AB12' }, { id: 'CD3499', previousId: 'CD34' }], folder: 'F2',
+    note: expect.stringMatching(/could not return the new id of those given by previousId alone.*List the destination folder \(outlook_list_messages with folder set to the folder id here\)/) });
+  expect(move.description).toMatch(/Outlook cannot return one, those messages are given by previousId alone: list the destination folder/);
+  // Listing does not recover a new id too long for the tools: the description and the note say that listing leaves it out.
+  expect(move.description).toMatch(/A new id longer than 2,048 characters cannot be used by these tools at all, so such a message is left out of that listing too/);
+  expect((done as { note: string }).note).toMatch(/longer than these tools accept \(2,048 characters\) cannot be changed by them: the listing leaves it out/);
+});
+
+it('reports a message whose move or save Outlook answered with an error apart, and says to list its folder again before retrying', async () => {
+  const h = organizing({
+    'mail.move': a => HyperOutlookValues['mail.move'].parse({ moved: [{ id: 'AB12', newId: 'AB1299' }], failed: [], uncertain: [{ id: a.ids[1], error: 'The operation failed.' }] }),
+    'mail.update': a => HyperOutlookValues['mail.update'].parse({ updated: [a.ids[0]], failed: [], uncertain: [{ id: a.ids[1], error: 'The operation failed.' }], flagKept: [] }),
+  });
+  const move = h.tool('outlook_move_messages');
+  const m = move.parse({ ids: ['AB12', 'CD34'], folder: 'F2' });
+  const moved = await move.run(m, signal, (await move.bind!(m, signal)).fingerprint) as any;
+  expect(moved).toMatchObject({ moved: [{ id: 'AB1299', previousId: 'AB12' }], mayHaveMoved: { byError: [{ error: 'The operation failed.', ids: ['CD34'] }], note: expect.stringMatching(/may have moved anyway.*List the source and destination folders again.*before retrying/) } });
+  expect(moved).not.toHaveProperty('notMoved');
+  const update = h.tool('outlook_update_messages');
+  const u = update.parse({ ids: ['AB12', 'CD34'], read: true });
+  const updated = await update.run(u, signal, (await update.bind!(u, signal)).fingerprint);
+  expect(updated).toEqual({ updated: 1, mayHaveUpdated: { byError: [{ error: 'The operation failed.', ids: ['CD34'] }], note: expect.stringMatching(/may have been saved anyway.*List their folder again.*before retrying/) } });
+  // A result from before uncertain was reported reads as none.
+  expect(HyperOutlookValues['mail.move'].parse({ moved: [], failed: [] })).toEqual({ moved: [], failed: [], uncertain: [] });
+});
+
+it('stores a full batch of the longest ids whole: no moved or uncertain id is ever cut, only Outlook’s error texts are shortened', async () => {
+  // Ids as long as a call may give (HYPER_BOTS_MAIL_BATCH_ID_CHARS in all); a moved message’s new id is as long.
+  const size = HYPER_BOTS_MAIL_BATCH_ID_CHARS / HYPER_BOTS_MAIL_BATCH;
+  const ids = Array.from({ length: HYPER_BOTS_MAIL_BATCH }, (_, i) => i.toString(16).toUpperCase().padStart(4, '0').padEnd(size, 'A'));
+  const newId = (id: string) => id.slice(0, size - 4) + 'BBBB';
+  // Every uncertain message has its own 1,000-character error, the longest Outlook’s reply can carry.
+  const error = (i: number) => `${i} `.padEnd(1_000, 'E');
+  const h = organizing({
+    'mail.move': a => HyperOutlookValues['mail.move'].parse({ moved: a.ids.slice(0, 40).map((id: string) => ({ id, newId: newId(id) })), failed: [],
+      uncertain: a.ids.slice(40).map((id: string, i: number) => ({ id, error: error(i) })) }),
+    'mail.update': a => HyperOutlookValues['mail.update'].parse({ updated: a.ids.slice(0, 25), failed: a.ids.slice(40).map((id: string, i: number) => ({ id, error: error(i) })),
+      uncertain: a.ids.slice(25, 40).map((id: string, i: number) => ({ id, error: error(100 + i) })), flagKept: a.ids.slice(0, 25) }),
+    'mail.folder': a => ({ ...ARCHIVE, id: a.id, path: 'Archive/' + 'Long folder name/'.repeat(200) + 'End' }),
+  });
+  // Stored as the runtime stores a finished call, and read back as the runtime reads the transcript.
+  const stored = (tool: string, value: unknown) => {
+    const text = hyperBotsStoredResult(tool, value);
+    expect(text.length).toBeLessThanOrEqual(HYPER_BOTS_MAX_RESULT);
+    expect(JSON.parse(text)).toEqual(value);
+    return { value: JSON.parse(text) as any, shown: hyperBotsShownIds(JSON.stringify({ source: tool, untrusted_data: JSON.parse(text) })) };
+  };
+  const move = h.tool('outlook_move_messages');
+  const m = move.parse({ ids, folder: 'F2' });
+  const moved = stored('outlook_move_messages', await move.run(m, signal, (await move.bind!(m, signal)).fingerprint));
+  expect(moved.value.moved).toEqual(ids.slice(0, 40).map(id => ({ id: newId(id), previousId: id })));
+  for (const id of ids.slice(0, 40)) expect(moved.shown.has(newId(id))).toBe(true);
+  expect(moved.value.mayHaveMoved.byError.flatMap((g: { ids: string[] }) => g.ids)).toEqual(ids.slice(40));
+  expect(moved.value.mayHaveMoved.byError.every((g: { error: string }) => g.error.length <= 201)).toBe(true);
+  expect(moved.value.movedTo.length).toBeLessThanOrEqual(300);
+  const update = h.tool('outlook_update_messages');
+  const u = update.parse({ ids, flag: 'flag' });
+  const updated = stored('outlook_update_messages', await update.run(u, signal, (await update.bind!(u, signal)).fingerprint));
+  expect(updated.value).toMatchObject({ updated: 25, flagLeftAsIs: { ids: ids.slice(0, 25) } });
+  expect(updated.value.notUpdated.flatMap((g: { ids: string[] }) => g.ids)).toEqual(ids.slice(40));
+  expect(updated.value.mayHaveUpdated.byError.flatMap((g: { ids: string[] }) => g.ids)).toEqual(ids.slice(25, 40));
+  // The same error for many messages appears once, with all their ids.
+  const same = organizing({ 'mail.move': a => ({ moved: [], failed: [], uncertain: a.ids.map((id: string) => ({ id, error: 'The operation failed.' })) }) }).tool('outlook_move_messages');
+  const s2 = same.parse({ ids: ids.slice(0, 3), folder: 'F2' });
+  expect(await same.run(s2, signal, (await same.bind!(s2, signal)).fingerprint)).toMatchObject({ mayHaveMoved: { byError: [{ error: 'The operation failed.', ids: ids.slice(0, 3) }] } });
+  // Ids longer than that in all are refused before anything is asked of Outlook: the bot sends fewer per call.
+  expect(() => move.parse({ ids: [...ids.slice(0, 49), ids[49] + 'A'], folder: 'F2' })).toThrow(/too long to report back in one call; send fewer messages per call/);
+});
+
+it('marks a flag complete only on flagged mail, and refuses an unflagged message before anything changes', async () => {
+  const h = organizing({ 'mail.targets': a => a.ids.map((id: string) => target(id, { flag: id === 'AB12' ? 'flagged' : 'none' })) });
+  const update = h.tool('outlook_update_messages');
+  expect(update.description).toMatch(/complete marks an existing flag complete and is refused for a message without a flag/);
+  await failsWith(update.bind!(update.parse({ ids: ['AB12', 'CD34'], flag: 'complete' }), signal), 'args', /Only a flagged message can be marked complete; "Mail CD34" has no flag/);
+  const a = update.parse({ ids: ['AB12'], flag: 'complete' });
+  expect(await update.run(a, signal, (await update.bind!(a, signal)).fingerprint)).toEqual({ updated: 1 });
+  expect(h.request.mock.calls.filter(([op]) => op === 'mail.update')).toHaveLength(1);
 });
 
 it('marks a batch: the card shows each change and new categories, and the approval binds the messages and the changes', async () => {
@@ -599,7 +720,7 @@ it('binds which added categories are new, and the card says a new one will be cr
 it('flags only mail messages, keeps the flag and due date of mail already flagged, and says so', async () => {
   const h = organizing({
     'mail.targets': a => a.ids.map((id: string) => id === 'EF56' ? target(id, { kind: 'meeting_request', subject: 'Planning' }) : target(id, { flag: id === 'CD34' ? 'flagged' : 'none' })),
-    'mail.update': a => ({ updated: a.ids, failed: [], flagKept: ['CD34'] }),
+    'mail.update': a => ({ updated: a.ids, failed: [], uncertain: [], flagKept: ['CD34'] }),
   });
   const update = h.tool('outlook_update_messages');
   // An invitation cannot take a flag: refused at the card, before anything (a new category included) is changed.
@@ -652,7 +773,7 @@ it('always shows the sender address on an organizing card, shortening a long dis
 });
 
 it('refuses a stored list call that asked for a later page by offset instead of quietly returning the first page', async () => {
-  const h = organizing({ 'mail.list': () => ({ items: [mail({ at: '2026-11-17T07:00:00.0000000Z' })], more: true, capped: false, scan: null }) });
+  const h = organizing({ 'mail.list': () => listPage({ items: [listed({ at: '2026-11-17T07:00:00.0000000Z' })], more: true, capped: false, scan: null }) });
   const list = h.tool('outlook_list_messages');
   // What an approval stored before mail was paged by cursor holds: the old parsed arguments, with offset.
   const stored = { folder: 'inbox', unreadOnly: false, from: '', subject: '', offset: 10, max: 10, preview: true };
@@ -663,10 +784,32 @@ it('refuses a stored list call that asked for a later page by offset instead of 
   expect(h.request).toHaveBeenLastCalledWith('mail.list', expect.objectContaining({ after: null }));
 });
 
+it('refuses a stored list call whose cursor an earlier version parsed, with a way on from the first page', async () => {
+  const h = organizing();
+  const list = h.tool('outlook_list_messages');
+  // What an approval stored with a version 2 cursor holds: that cursor as it was parsed then, never through today’s parser.
+  const stored = { folder: 'inbox', unreadOnly: false, from: '', subject: '', max: 10, preview: true, cursor: { at: '2026-11-17T07:00:00.0000000Z', keys: [mailKey('EF56')] } };
+  await failsWith(list.run(stored, signal, 'outlook:local-mail'), 'refused', /earlier version of this tool.*List again from the first page.*without cursor/);
+  expect(h.request.mock.calls.some(([op]) => op === 'mail.list')).toBe(false);
+  // A cursor of today’s shape still continues.
+  const current = { at: '2026-11-17T07:00:00.0000000Z', key: mailKey('EF56') };
+  expect(await list.run({ ...stored, cursor: current }, signal, 'outlook:local-mail')).toMatchObject({ messages: [{ id: ID }, { id: 'EF56' }] });
+  expect(h.request).toHaveBeenLastCalledWith('mail.list', expect.objectContaining({ after: current }));
+});
+
 it('says when mail Outlook gave no time for was left out of a page', async () => {
-  const h = organizing({ 'mail.list': () => ({ items: [mail({ at: '2026-11-17T07:00:00.0000000Z' })], more: false, capped: false, scan: null, unreadable: 2 }) });
+  const h = organizing({ 'mail.list': () => listPage({ items: [listed({ at: '2026-11-17T07:00:00.0000000Z' })], more: false, capped: false, scan: null, unreadable: 2 }) });
   const list = h.tool('outlook_list_messages');
   expect(await list.run(list.parse({}), signal, 'outlook:local-mail')).toMatchObject({ note: expect.stringMatching(/no received time for 2 messages/) });
+});
+
+it('says how many matching messages with an id the tools cannot use were left out of a page', async () => {
+  const h = organizing({ 'mail.list': () => listPage({ items: [listed({ at: '2026-11-17T07:00:00.0000000Z' })], more: false, capped: false, scan: null, unusable: 1 }) });
+  const list = h.tool('outlook_list_messages');
+  expect(await list.run(list.parse({}), signal, 'outlook:local-mail')).toMatchObject({ note: expect.stringMatching(/1 matching message in this stretch of the folder has an id these tools cannot use \(Outlook gave none, or one that is not hex or is longer than 2,048 characters\), so it was left out/) });
+  // A page without such messages says nothing about them.
+  const plain = organizing({ 'mail.list': () => listPage({ items: [listed()], more: false, capped: false, scan: null }) }).tool('outlook_list_messages');
+  expect(await plain.run(plain.parse({}), signal, 'outlook:local-mail')).not.toHaveProperty('note');
 });
 
 it('pages mail folders that do not fit one stored result, so every folder id stays reachable', async () => {
@@ -688,7 +831,75 @@ it('pages mail folders that do not fit one stored result, so every folder id sta
 });
 
 it('lists mail for an approval stored before preview existed, with the default preview', async () => {
-  const h = organizing({ 'mail.list': () => ({ items: [], more: false, capped: false, scan: null }) });
+  const h = organizing({ 'mail.list': () => listPage({ items: [], more: false, capped: false, scan: null }) });
   await h.tool('outlook_list_messages').run({ folder: 'inbox', unreadOnly: false, max: 10 } as never, signal);
   expect(h.request).toHaveBeenLastCalledWith('mail.list', expect.objectContaining({ preview: true, from: '', subject: '', after: null }));
+});
+
+it('continues a page Outlook stopped while busy from right before the message it could not open, by the key the script sorted by', async () => {
+  const T = '2026-11-17T07:00:00.0000000Z';
+  // The key the script sorted the message by (made from the id its scan read), never one made again from the reopened item.
+  const sortedBy = mailKey('AB12AB');
+  const list = organizing({ 'mail.list': () => listPage({ items: [listed({ id: 'AB12', at: T, key: sortedBy })], more: true, busy: true, capped: false, scan: null }) }).tool('outlook_list_messages');
+  const page = await list.run(list.parse({}), signal) as { messages: unknown[]; nextCursor: string; note: string };
+  expect(page.note).toMatch(/Outlook was busy.*call again with nextCursor.*nothing was skipped/);
+  expect(list.parse({ cursor: page.nextCursor })).toMatchObject({ cursor: { at: T, key: sortedBy } });
+  // A busy page holds the messages before the one Outlook could not open; with none, the script fails the call instead.
+  expect(HyperOutlookValues['mail.list'].safeParse({ items: [], more: true, busy: true, capped: false, scan: null }).success).toBe(false);
+});
+
+it('keeps the id and the cursor of a single message too long for a page on its own whole, and shortens its other text', async () => {
+  const id = 'A'.repeat(2048);
+  const huge = listed({ id, subject: 'S"'.repeat(2048), from: { name: 'N'.repeat(1024), email: 'e'.repeat(1000) + '@corp.example' }, preview: 'P'.repeat(400),
+    categories: Array.from({ length: 100 }, (_, i) => String(i).padEnd(255, 'C')) });
+  const list = organizing({ 'mail.list': () => listPage({ items: [huge], more: true, capped: false, scan: null }) }).tool('outlook_list_messages');
+  const page = await list.run(list.parse({}), signal) as { messages: any[]; nextCursor: string };
+  // Stored whole, as the runtime stores a finished call.
+  expect(hyperBotsStoredResult('outlook_list_messages', page)).toBe(JSON.stringify(page));
+  expect(page.messages).toHaveLength(1);
+  expect(page.messages[0].id).toBe(id);
+  expect(page.messages[0].trimmed).toMatch(/shortened.*outlook_read_message/);
+  expect(page.messages[0].subject.length).toBeLessThanOrEqual(201);
+  expect(page.messages[0].categories.length).toBeLessThan(100);
+  expect(list.parse({ cursor: page.nextCursor })).toMatchObject({ cursor: { at: huge.at, key: mailKey(id) } });
+  expect(hyperBotsShownIds(JSON.stringify({ source: 'outlook_list_messages', untrusted_data: page })).has(id)).toBe(true);
+  // A message that fits is never shortened.
+  const plain = organizing().tool('outlook_list_messages');
+  expect(((await plain.run(plain.parse({}), signal)) as { messages: object[] }).messages[0]).not.toHaveProperty('trimmed');
+});
+
+it('reports every confirmed move when new ids longer than the old ones leave no room for them, and says where to find them', async () => {
+  // A full batch of ids as long as a call may give; each moved message gets a 240-character id.
+  const size = HYPER_BOTS_MAIL_BATCH_ID_CHARS / HYPER_BOTS_MAIL_BATCH;
+  const ids = Array.from({ length: HYPER_BOTS_MAIL_BATCH }, (_, i) => i.toString(16).toUpperCase().padStart(4, '0').padEnd(size, 'A'));
+  const newId = (id: string) => id.padEnd(240, 'B');
+  const h = organizing({ 'mail.move': a => HyperOutlookValues['mail.move'].parse({ moved: a.ids.map((id: string) => ({ id, newId: newId(id) })), failed: [], uncertain: [] }) });
+  const move = h.tool('outlook_move_messages');
+  const m = move.parse({ ids, folder: 'F2' });
+  const result = await move.run(m, signal, (await move.bind!(m, signal)).fingerprint);
+  // Stored as the runtime stores a finished call: nothing is cut, and every one of the 50 moves is there.
+  const text = hyperBotsStoredResult('outlook_move_messages', result);
+  expect(JSON.parse(text)).toEqual(result);
+  const stored = JSON.parse(text);
+  expect(stored.moved).toEqual(ids.map(id => ({ previousId: id })));
+  expect(stored).toMatchObject({ movedTo: 'Archive', folder: 'F2', note: expect.stringMatching(/left out to keep this result short.*List the destination folder.*new ids/) });
+  // With room for them, the new ids come back with the old ones.
+  const fits = organizing({ 'mail.move': a => ({ moved: a.ids.map((id: string) => ({ id, newId: id.slice(0, -4) + 'BBBB' })), failed: [], uncertain: [] }) }).tool('outlook_move_messages');
+  const f2 = fits.parse({ ids, folder: 'F2' });
+  const room = JSON.parse(hyperBotsStoredResult('outlook_move_messages', await fits.run(f2, signal, (await fits.bind!(f2, signal)).fingerprint)));
+  expect(room.moved).toEqual(ids.map(id => ({ id: id.slice(0, -4) + 'BBBB', previousId: id })));
+  expect(room).not.toHaveProperty('folder');
+});
+
+it('refuses a stored organizing approval whose ids are too long to report back, before Outlook is asked to change anything', async () => {
+  const ids = Array.from({ length: HYPER_BOTS_MAIL_BATCH }, (_, i) => i.toString(16).toUpperCase().padStart(4, '0').padEnd(HYPER_BOTS_MAIL_BATCH_ID_CHARS / HYPER_BOTS_MAIL_BATCH + 1, 'A'));
+  const h = organizing();
+  const move = h.tool('outlook_move_messages'), update = h.tool('outlook_update_messages');
+  expect(() => move.parse({ ids, folder: 'F2' })).toThrow(/too long to report back/);
+  // What an approval stored by an earlier version holds: its saved arguments, which never went through that check.
+  const moveArgs = { ids, folder: 'F2' };
+  await failsWith(move.run(moveArgs, signal, (await move.bind!(moveArgs, signal)).fingerprint), 'refused', /Nothing was changed: These message ids are too long to report back/);
+  const markArgs = { ids, read: true, addCategories: [], removeCategories: [] };
+  await failsWith(update.run(markArgs, signal, (await update.bind!(markArgs, signal)).fingerprint), 'refused', /Nothing was changed: These message ids are too long to report back/);
+  expect(h.request.mock.calls.some(([op]) => op === 'mail.move' || op === 'mail.update')).toBe(false);
 });

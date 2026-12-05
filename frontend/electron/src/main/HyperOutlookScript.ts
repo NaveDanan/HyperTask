@@ -229,13 +229,156 @@ public static class HyperOle { public static long Hwnd(object o) { IntPtr h; ((I
 # Reading never opens an item, so its unread state is unchanged; private, confidential, encrypted and rights-protected
 # messages return no text.
 $HyperMailClasses = @(43, 53, 54, 55, 56, 57, 181)
+# Most items one mail page looks at, every kind counted (those a cursor already handled and those outside since/before
+# included), so a continuation always ends well within the bridge's time limit. The few items read to find where a page
+# starts (Hyper-MailStart) are not counted: there are at most a few dozen of them.
+$HyperMailLookLimit = 8000
+# Most messages one page checks (those within since/before that no earlier page handled); a page stops at the end of a
+# second once it has checked this many.
+$HyperMailCheckLimit = 3000
+# Most times a page finds its place again after the folder changed while it was read (see mail.list).
+$HyperMailRefindLimit = 20
+# How far a later item of a folder Outlook sorted by time, newest first, can be newer than an item at this UTC time.
+# Outlook sorts by local clock time: in the hour repeated when clocks go back, a message from the second run of that hour
+# can sort after one from the first run though it is newer. That is zero outside such an hour, and inside it the size of
+# the clock change, from the time zone's own rules (an hour in most places).
+function Hyper-MailFold([datetime]$utc) {
+  $zone = [TimeZoneInfo]::Local
+  $clock = [datetime]::SpecifyKind([TimeZoneInfo]::ConvertTimeFromUtc([datetime]::SpecifyKind($utc, [DateTimeKind]::Utc), $zone), [DateTimeKind]::Unspecified)
+  if (!$zone.IsAmbiguousTime($clock)) { return [TimeSpan]::Zero }
+  $ticks = @($zone.GetAmbiguousTimeOffsets($clock) | ForEach-Object { $_.Ticks } | Sort-Object)
+  return [TimeSpan]::FromTicks($ticks[-1] - $ticks[0])
+}
+# The sort time (UTC, Hyper-MailTime) of the item at a 1-based place in a sorted folder; $null when Outlook gives no item
+# there or no time for it.
+function Hyper-MailTimeAt($items, [int]$index, [bool]$created) {
+  $item = $null
+  try { $item = $items.Item($index) } catch { return $null }
+  if ($null -eq $item) { return $null }
+  try { return Hyper-MailTime $item $created }
+  finally { if ([Runtime.InteropServices.Marshal]::IsComObject($item)) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($item) } }
+}
+# Where a page starts in $items, sorted by Outlook newest first ($count items): the 1-based place after every item known
+# to be at or after $upper (UTC), found by binary search on items read by their place. No date is ever written for
+# Outlook to read. An item at time t can be followed in that order by items up to Hyper-MailFold(t) newer, so an item
+# counts as past $upper only when t minus that is at or after it; then every item before it is too. An item Outlook gives
+# no time for is passed over for one near it (up to 16 places tried); when none near it has a time, the search stops
+# where it got to (the top of the folder when it learnt nothing), so a page reads further but never skips mail.
+function Hyper-MailStart($items, [int]$count, [datetime]$upper, [bool]$created) {
+  $lo = 0; $hi = $count + 1
+  while ($hi - $lo -gt 1) {
+    $mid = ($lo + $hi) -shr 1; $at = 0; $time = $null
+    for ($d = 0; $d -lt 16 -and $null -eq $time; $d++) {
+      $k = if ($d % 2) { $mid - (($d + 1) -shr 1) } else { $mid + ($d -shr 1) }
+      if ($k -le $lo -or $k -ge $hi) { continue }
+      $time = Hyper-MailTimeAt $items $k $created; $at = $k
+    }
+    if ($null -eq $time) { break }
+    if (($time - (Hyper-MailFold $time)) -ge $upper) { $lo = $at } else { $hi = $at }
+  }
+  return $lo + 1
+}
+# Whether an id is one the tools can carry: hex, 2 to 2,048 digits (the bridge's limit).
+function Hyper-MailUsableId([string]$id) { return $id -match '^[0-9A-Fa-f]{2,2048}$' }
+# Puts one second's messages on the page in key order (Hyper-MailKey, ascending), the order pages follow within a second,
+# and records the last one handled as where a capped page stops. Returns $true when the page is full and a further match
+# waits, or when Outlook could not open a message ($state.busy): the page then stops right before it. A message Outlook
+# no longer finds (MAPI_E_NOT_FOUND, after one retry), or finds in another folder than the one listed ($state.folder), left
+# that folder since it was looked at and is passed over; any other failure to open it, or to say which folder it is in or
+# whether that is the folder listed, is never taken for that, so a busy Outlook never makes a page skip mail or end the
+# listing. A match whose id the tools cannot use (unusable) is never listed and is counted instead: in $state.unusable,
+# or in $state.later once the page is full (the next page counts it, if there is one); so is a message whose id, opened
+# again, is one the tools cannot use. A message opened again that no longer matches the listing is passed over as gone.
+# Each listed message carries the place (at, key) it was sorted by, which is what a cursor after it holds.
+function Hyper-MailFlush($group, $state, $a) {
+  $sorted = New-Object 'Collections.Generic.List[object]'
+  $rooted = $false
+  foreach ($record in $group) { $sorted.Add($record) }
+  $sorted.Sort([Comparison[object]]{ param($x, $y) $order = [string]::CompareOrdinal($x.key, $y.key); if ($order -ne 0) { return $order }; return [string]::CompareOrdinal($x.id, $y.id) })
+  foreach ($record in $sorted) {
+    if ($record.match -and $record.unusable) {
+      if ($state.list.Count -ge [int]$a.max) { $state.later++ } else { $state.unusable++ }
+    }
+    elseif ($record.match) {
+      if ($state.list.Count -ge [int]$a.max) { return $true }
+      $item = $null; $gone = $false
+      for ($try = 0; $try -lt 2 -and $null -eq $item -and !$gone; $try++) {
+        try { $item = $ns.GetItemFromID($record.id, [string]$ns.DefaultStore.StoreID) }
+        catch { $item = $null; if ($try -gt 0 -and (Hyper-HasHResult $_.Exception '8004010F')) { $gone = $true } }
+      }
+      if ($null -eq $item -and !$gone) { $state.busy = $true; return $true }
+      if ($null -ne $item) {
+        try {
+          # Some stores keep a message's id when it moves, so the message opened must still be in the folder listed: one
+          # moved out after it was looked at (into Junk Email, say) is passed over as gone, unread. One whose folder
+          # Outlook cannot give, or cannot compare with the folder listed, is treated as one it could not open.
+          $parent = $null; $parentId = ''
+          try { $parent = Hyper-ComGet $item 'Parent'; $parentId = [string](Hyper-ComGet $parent 'EntryID') } catch {}
+          if (!$parentId) { $state.busy = $true; return $true }
+          $same = $false; try { $same = Hyper-SameFolder $parentId $state.folder } catch { $state.busy = $true; return $true }
+          if ($same) {
+            # The folder listed keeps its id when it is moved, so it may since be inside Deleted Items or Junk Email: with
+            # the message open and before anything of it is read, its folder's way up to the mailbox root is checked again
+            # (once per second put on the page). When that cannot be confirmed, the page stops right before the message,
+            # as when Outlook is busy; the next call checks the folder from the start and refuses it if it is left out.
+            if (!$rooted) {
+              try { $rooted = Hyper-MailFolderRooted $parent $state.special } catch {}
+              if (!$rooted) { $state.busy = $true; return $true }
+            }
+            # The message may have changed since it was looked at (marked read, renamed): one that no longer matches the
+            # listing is passed over as gone. One Outlook cannot read enough of to tell is treated as one it could not open.
+            $still = $false; try { $still = Hyper-MailStillMatches $item $record $state $a } catch { $state.busy = $true; return $true }
+            if ($still) {
+              # The id put on the page is the one of the message opened, checked as the tools take it.
+              $openedId = $null; try { $openedId = Hyper-ComGet $item 'EntryID' } catch { $state.busy = $true; return $true }
+              if (!(Hyper-MailUsableId ([string]$openedId))) { $state.unusable++ }
+              else { $summary = Hyper-MailSummary $item ([bool]$a.preview); $summary.id = [string]$openedId; $summary.at = $record.at; $summary.key = $record.key; [void]$state.list.Add($summary) }
+            }
+          }
+        }
+        finally { if ([Runtime.InteropServices.Marshal]::IsComObject($item)) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($item) } }
+      }
+    }
+    $state.scan = @{ at = $record.at; key = $record.key }
+  }
+  return $false
+}
+# Whether a mail or meeting message matches a listing's filters on it: unread with unreadOnly, and subject and sender text.
+# Throws when Outlook cannot read what a filter needs, so a failed read never passes for a message that does not match.
+function Hyper-MailMatches($item, $a) {
+  if ($a.unreadOnly) {
+    $unread = Hyper-ComGet $item 'UnRead'
+    if ($unread -isnot [bool]) { throw 'Outlook could not read whether this message is unread.' }
+    if (!$unread) { return $false }
+  }
+  if ($a.subject -and ([string](Hyper-ComGet $item 'Subject')).IndexOf([string]$a.subject, [StringComparison]::OrdinalIgnoreCase) -lt 0) { return $false }
+  if ($a.from) {
+    $name = [string](Hyper-ComGet $item 'SenderName'); $sender = Hyper-Sender $item
+    if (($name + ' ' + $sender.email).IndexOf([string]$a.from, [StringComparison]::OrdinalIgnoreCase) -lt 0) { return $false }
+  }
+  return $true
+}
+# Whether a message opened again to be put on a page still matches the listing as it did when it was looked at
+# ($record): a mail or meeting message, with its sort time in the same second and within since/before, that matches the
+# filters (Hyper-MailMatches). Throws when Outlook cannot read one of those.
+function Hyper-MailStillMatches($item, $record, $state, $a) {
+  $class = Hyper-ComGet $item 'Class'
+  if ($null -eq $class) { throw 'Outlook could not read what kind of item this is.' }
+  if ([int]$class -notin $HyperMailClasses) { return $false }
+  $time = Hyper-MailTime $item ([bool]$state.created)
+  if ($null -eq $time) { throw 'Outlook gave no time for this message.' }
+  $exact = $time.ToString('o')
+  if ((Hyper-MailSecond $time) -ne $record.at) { return $false }
+  if (($state.beforeAt -and [string]::CompareOrdinal($exact, $state.beforeAt) -ge 0) -or ($state.sinceAt -and [string]::CompareOrdinal($exact, $state.sinceAt) -lt 0)) { return $false }
+  return Hyper-MailMatches $item $a
+}
 function Hyper-MailKind($item) { switch ([int]$item.Class) { 43 { 'mail' } 53 { 'meeting_request' } 54 { 'meeting_cancellation' } 181 { 'meeting_forward' } default { 'meeting_response' } } }
 function Hyper-Protected($item) { return ([int]$item.Sensitivity -ge 2) -or ([string]$item.MessageClass -match 'SMIME|rpmsg') }
-# A message's sort time as UTC text, to the second: received (PR_MESSAGE_DELIVERY_TIME) or, with $created, created
+# A message's sort time in UTC, at full precision: received (PR_MESSAGE_DELIVERY_TIME) or, with $created, created
 # (PR_CREATION_TIME), read through the PropertyAccessor, which gives UTC, so a time in the hour repeated when clocks go
 # back stays unambiguous. Only when that cannot be read is Outlook's local-time property converted. $null when the item
 # has no such time (an unsent message has no received time; a report has no ReceivedTime property at all).
-function Hyper-MailAt($item, [bool]$created, [bool]$shown = $false) {
+function Hyper-MailTime($item, [bool]$created, [bool]$shown = $false) {
   $tag = if ($created) { '0x30070040' } else { '0x0E060040' }
   $time = $null
   try { $raw = $item.PropertyAccessor.GetProperty('http://schemas.microsoft.com/mapi/proptag/' + $tag); if ($raw -is [datetime]) { $time = [datetime]::SpecifyKind($raw, [DateTimeKind]::Utc) } } catch {}
@@ -250,7 +393,14 @@ function Hyper-MailAt($item, [bool]$created, [bool]$shown = $false) {
     $time = $local.ToUniversalTime()
   }
   if ($time.Year -lt 1602 -or $time.Year -ge 4000) { return $null }
-  return [datetime]::SpecifyKind($time.AddTicks(-($time.Ticks % [TimeSpan]::TicksPerSecond)), [DateTimeKind]::Utc).ToString('o')
+  return [datetime]::SpecifyKind($time, [DateTimeKind]::Utc)
+}
+# The same time as UTC text, to the second: what a page cursor and a listed message carry.
+function Hyper-MailSecond([datetime]$time) { return [datetime]::SpecifyKind($time.AddTicks(-($time.Ticks % [TimeSpan]::TicksPerSecond)), [DateTimeKind]::Utc).ToString('o') }
+function Hyper-MailAt($item, [bool]$created, [bool]$shown = $false) {
+  $time = Hyper-MailTime $item $created $shown
+  if ($null -eq $time) { return $null }
+  return Hyper-MailSecond $time
 }
 # The 1-based place of the category named exactly $name in the owner's category list, 0 when it is not there. Throws when
 # the list cannot be read (Windows PowerShell gives $null for a COM property it failed to read, never a count of 0 or a
@@ -270,6 +420,8 @@ function Hyper-CategoryAt($master, [string]$name) {
 }
 # An ISO time (with Z or an offset) as UTC text in the format Hyper-MailAt gives, so the two compare as text.
 function Hyper-UtcText([string]$text) { return [datetime]::Parse($text, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime().ToString('o') }
+# The same as a UTC date.
+function Hyper-UtcTime([string]$text) { return [datetime]::SpecifyKind([datetime]::Parse($text, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime(), [DateTimeKind]::Utc) }
 function Hyper-Received($item) { $at = Hyper-MailAt $item $false $true; if ($at) { return $at }; return Hyper-Utc $item.LastModificationTime }
 # Whether an exception, or one inside it, carries this HRESULT (eight upper-case hex digits).
 function Hyper-HasHResult($exception, [string]$code) {
@@ -493,27 +645,60 @@ function Hyper-HubMailItem($a) {
 function Hyper-MailDeleteFolder($item) {
   $parent = $item.Parent
   $folder = [string]$parent.EntryID
-  if ([string]$parent.StoreID -ne [string]$ns.DefaultStore.StoreID -or $folder -eq [string]($ns.GetDefaultFolder(3).EntryID)) {
+  # Folders are compared by Outlook itself (Hyper-SameFolder): one folder can have more than one EntryID.
+  if ([string]$parent.StoreID -ne [string]$ns.DefaultStore.StoreID -or (Hyper-SameFolder $folder ([string]($ns.GetDefaultFolder(3).EntryID)))) {
     throw 'Only mail in the default mailbox outside Deleted Items can be moved to Deleted Items.'
   }
   $allowed = @('inbox', 'sent', 'drafts' | ForEach-Object { [string](Hyper-Folder $_).EntryID })
-  if ($folder -notin $allowed) { throw 'Only mail directly in Inbox, Sent Items, or Drafts can be deleted.' }
+  if (!(Hyper-SameAnyFolder $folder $allowed)) { throw 'Only mail directly in Inbox, Sent Items, or Drafts can be deleted.' }
   return $folder
 }
 # Mail folders for HyperBots organizing: mail folders of the default store only. Deleted Items, Outbox, Junk Email, Sync
 # Issues (and its conflict folders), RSS Feeds, hidden folders and anything below them are never listed or used; Sent
 # Items and Drafts can be read, but nothing is moved or created in them.
+# The default folders never used, each with the name a refusal gives when Outlook cannot say which folder it is.
+$HyperMailSkipped = @(@(3, 'Deleted Items'), @(4, 'Outbox'), @(19, 'Conflicts'), @(20, 'Local Failures'), @(21, 'Server Failures'), @(22, 'Sync Issues'), @(23, 'Junk Email'), @(25, 'RSS Feeds'))
+# Whether two folder EntryIDs name the same folder. Outlook can give one folder more than one EntryID, so ids that differ
+# as text are compared by Outlook itself (Namespace.CompareEntryIDs). Throws when Outlook cannot compare them: a folder
+# that cannot be told apart from Deleted Items or Junk Email is never taken for an ordinary one.
+function Hyper-SameFolder([string]$left, [string]$right) {
+  if (!$left -or !$right) { return $false }
+  if ([string]::Equals($left, $right, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+  try { return [bool]$ns.CompareEntryIDs($left, $right) } catch { throw 'Outlook could not compare two folder ids, so HyperTask can''t check folders.' }
+}
+function Hyper-SameAnyFolder([string]$id, $list) { foreach ($other in @($list)) { if (Hyper-SameFolder $id ([string]$other)) { return $true } }; return $false }
 function Hyper-MailSpecial {
   $skipped = New-Object Collections.ArrayList
-  foreach ($kind in @(3, 4, 19, 20, 21, 22, 23, 25)) { try { [void]$skipped.Add([string]$ns.GetDefaultFolder($kind).EntryID) } catch {} }
-  return @{ root = [string]$ns.DefaultStore.GetRootFolder().EntryID; inbox = [string]$ns.GetDefaultFolder(6).EntryID; sent = [string]$ns.GetDefaultFolder(5).EntryID
+  $store = $ns.DefaultStore
+  foreach ($pair in $HyperMailSkipped) {
+    $unknown = 'Outlook did not say which folder is ' + $pair[1] + ', so HyperTask can''t check folders.'
+    # The default store's own lookup answers $null for a folder it does not have. Any failure leaves the folder unknown,
+    # "not found" (MAPI_E_NOT_FOUND) included: that can also mean a property of an existing folder was missing.
+    $found = $null
+    try { $found = $store.GetDefaultFolder([int]$pair[0]) } catch { throw $unknown }
+    if ($null -eq $found) { continue }
+    $id = ''; try { $id = [string]$found.EntryID } catch {}
+    if (!$id) { throw $unknown }
+    [void]$skipped.Add($id)
+  }
+  # The mailbox root is where every way up from a folder must end (Hyper-MailFolder): without its id, no folder can be
+  # checked, so the folder tools are refused rather than listing folders a later lookup would refuse.
+  $topId = ''; try { $topId = [string](Hyper-ComGet $store.GetRootFolder() 'EntryID') } catch {}
+  if (!$topId) { throw 'Outlook did not give the mailbox''s top folder id, so HyperTask can''t check folders.' }
+  return @{ root = $topId; inbox = [string]$ns.GetDefaultFolder(6).EntryID; sent = [string]$ns.GetDefaultFolder(5).EntryID
     drafts = [string]$ns.GetDefaultFolder(16).EntryID; skipped = @($skipped) }
 }
 function Hyper-MailFolderUsable($folder, $special) {
   if ([int]$folder.DefaultItemType -ne 0) { return $false }
-  $id = [string]$folder.EntryID
-  if ($id -eq $special.root -or $id -in $special.skipped) { return $false }
-  $hidden = $false; try { $hidden = [bool]$folder.PropertyAccessor.GetProperty('http://schemas.microsoft.com/mapi/proptag/0x10F4000B') } catch {}
+  # A folder whose id Outlook cannot give cannot be told apart from Deleted Items or Junk Email.
+  $id = ''; try { $id = [string](Hyper-ComGet $folder 'EntryID') } catch {}
+  if (!$id) { return $false }
+  if ((Hyper-SameFolder $id $special.root) -or (Hyper-SameAnyFolder $id $special.skipped)) { return $false }
+  # PR_ATTR_HIDDEN: a folder without it (MAPI_E_NOT_FOUND) is visible. One whose flag cannot be read otherwise is unusable:
+  # it could be hidden, and a hidden folder and everything in it is never listed or used.
+  $hidden = $false
+  try { $hidden = [bool]$folder.PropertyAccessor.GetProperty('http://schemas.microsoft.com/mapi/proptag/0x10F4000B') }
+  catch { if (!(Hyper-HasHResult $_.Exception '8004010F')) { return $false } }
   return !$hidden
 }
 # The folder's path below the mailbox root, with / between folder names.
@@ -525,7 +710,7 @@ function Hyper-MailFolderPath($folder) {
 function Hyper-MailFolderInfo($folder, [string]$path, $special, [bool]$top) {
   $id = [string]$folder.EntryID; $name = [string]$folder.Name
   # Outlook's one-click Archive folder is a top-level mail folder named Archive.
-  $kind = if ($id -eq $special.inbox) { 'inbox' } elseif ($id -eq $special.sent) { 'sent' } elseif ($id -eq $special.drafts) { 'drafts' } elseif ($top -and $name -eq 'Archive') { 'archive' } else { 'folder' }
+  $kind = if (Hyper-SameFolder $id $special.inbox) { 'inbox' } elseif (Hyper-SameFolder $id $special.sent) { 'sent' } elseif (Hyper-SameFolder $id $special.drafts) { 'drafts' } elseif ($top -and $name -eq 'Archive') { 'archive' } else { 'folder' }
   $count = 0; try { $count = [int]$folder.Items.Count } catch {}
   $unread = 0; try { $unread = [int]$folder.UnReadItemCount } catch {}
   return @{ id = $id; name = $name; path = $path; kind = $kind; items = [Math]::Max(0, $count); unread = [Math]::Max(0, $unread); moveInto = ($kind -notin @('sent', 'drafts')) }
@@ -537,27 +722,41 @@ function Hyper-MailFolderWalk($parent, [string]$prefix, [int]$depth, $special, $
     $path = if ($prefix) { $prefix + '/' + [string]$folder.Name } else { [string]$folder.Name }
     [void]$list.Add((Hyper-MailFolderInfo $folder $path $special (!$prefix)))
     if ($depth -lt 8) { Hyper-MailFolderWalk $folder $path ($depth + 1) $special $list }
+    # Folders deeper than eight levels are not listed: the list then says it is incomplete.
+    elseif (!$script:HyperMailFoldersCut) { foreach ($child in $folder.Folders) { if (Hyper-MailFolderUsable $child $special) { $script:HyperMailFoldersCut = $true; break } } }
   }
 }
-# A folder named by the bot: inbox, sent or drafts, or an EntryID; it and every folder above it must be usable.
+# A folder named by the bot: inbox, sent or drafts, or an EntryID; it and every folder above it, up to the mailbox root,
+# must be usable. A folder whose way up does not reach the root (within 100 levels), or passes a folder whose id Outlook
+# cannot give (so it cannot be checked), is refused, so one deep inside Deleted Items or Junk Email is never taken for an
+# ordinary folder.
 function Hyper-MailFolder([string]$id) {
   $special = Hyper-MailSpecial
   if ($id -in @('inbox', 'sent', 'drafts')) { $folder = Hyper-Folder $id }
   else { $folder = $null; try { $folder = $ns.GetFolderFromID($id, $ns.DefaultStore.StoreID) } catch { throw 'That mail folder is no longer in your mailbox.' } }
-  $refused = 'Only mail folders in your mailbox can be used (not Deleted Items, Junk Email, Outbox or folders inside them).'
-  if ($null -eq $folder -or [string]$folder.StoreID -ne [string]$ns.DefaultStore.StoreID -or !(Hyper-MailFolderUsable $folder $special)) { throw $refused }
-  $up = $folder
-  for ($i = 0; $i -lt 16; $i++) {
-    $up = $up.Parent
-    if ($null -eq $up -or [string]$up.EntryID -eq $special.root) { break }
-    if (!(Hyper-MailFolderUsable $up $special)) { throw $refused }
-  }
+  if (!(Hyper-MailFolderRooted $folder $special)) { throw 'Only mail folders in your mailbox can be used (not Deleted Items, Junk Email, Outbox or folders inside them).' }
   return $folder
 }
-function Hyper-MailFolderOut($folder) { $special = Hyper-MailSpecial; return Hyper-MailFolderInfo $folder (Hyper-MailFolderPath $folder) $special ([string]$folder.Parent.EntryID -eq $special.root) }
+# Whether a folder of the default store and every folder above it, up to the mailbox root, are usable: $false when the
+# way up does not reach the root within 100 levels or passes a folder whose id Outlook cannot give. Throws when Outlook
+# cannot compare two folder ids (Hyper-SameFolder).
+function Hyper-MailFolderRooted($folder, $special) {
+  if ($null -eq $folder -or [string]$folder.StoreID -ne [string]$ns.DefaultStore.StoreID -or !(Hyper-MailFolderUsable $folder $special)) { return $false }
+  $up = $folder
+  for ($i = 0; $i -lt 100; $i++) {
+    $up = $up.Parent
+    if ($null -eq $up) { return $false }
+    $upId = ''; try { $upId = [string](Hyper-ComGet $up 'EntryID') } catch {}
+    if (!$upId) { return $false }
+    if (Hyper-SameFolder $upId $special.root) { return $true }
+    if (!(Hyper-MailFolderUsable $up $special)) { return $false }
+  }
+  return $false
+}
+function Hyper-MailFolderOut($folder) { $special = Hyper-MailSpecial; return Hyper-MailFolderInfo $folder (Hyper-MailFolderPath $folder) $special (Hyper-SameFolder ([string]$folder.Parent.EntryID) $special.root) }
 function Hyper-MailInto($folder) {
   $special = Hyper-MailSpecial
-  if ([string]$folder.EntryID -in @($special.sent, $special.drafts)) { throw 'Mail cannot be moved into, or folders created in, Sent Items or Drafts.' }
+  if (Hyper-SameAnyFolder ([string]$folder.EntryID) @($special.sent, $special.drafts)) { throw 'Mail cannot be moved into, or folders created in, Sent Items or Drafts.' }
 }
 # Every message of an organizing call, checked before anything changes: in the default store, in a usable folder, and
 # still in the folder the owner approved, under the path the card showed (expect and expectPaths, same order). Returns
@@ -569,7 +768,7 @@ function Hyper-MailBatch($a) {
   for ($i = 0; $i -lt $ids.Count; $i++) {
     $item = Hyper-MailResolve ([string]$ids[$i]); $parent = $item.Parent
     [void](Hyper-MailFolder ([string]$parent.EntryID))
-    if ([string]$parent.EntryID -ne [string]$expect[$i]) { throw 'A message moved to another folder after approval; nothing was changed.' }
+    if (!(Hyper-SameFolder ([string]$parent.EntryID) ([string]$expect[$i]))) { throw 'A message moved to another folder after approval; nothing was changed.' }
     if (![string]::Equals((Hyper-MailFolderPath $parent), [string]$paths[$i], [StringComparison]::Ordinal)) { throw 'The folder of a message was renamed or moved after approval; nothing was changed.' }
     [void]$items.Add($item)
   }
@@ -1220,80 +1419,157 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       }
       'mail.delete' {
         $item = Hyper-MailResolve $a.id
-        if ([string](Hyper-Account).SmtpAddress -ne [string]$a.account -or (Hyper-MailDeleteFolder $item) -ne [string]$a.folder -or (Hyper-Utc $item.LastModificationTime) -ne [string]$a.expect) {
+        if ([string](Hyper-Account).SmtpAddress -ne [string]$a.account -or !(Hyper-SameFolder (Hyper-MailDeleteFolder $item) ([string]$a.folder)) -or (Hyper-Utc $item.LastModificationTime) -ne [string]$a.expect) {
           throw 'The mailbox or message changed after approval.'
         }
         Hyper-Commit; $item.Delete()
       }
       'mail.list' {
         $folder = Hyper-MailFolder ([string]$a.folder)
+        $folderId = [string](Hyper-ComGet $folder 'EntryID')
+        if (!$folderId) { throw 'Outlook did not give this folder''s id; nothing was listed.' }
         # Drafts go by the time they were created, which saving a draft never changes; other folders by received time.
-        $created = [string]$folder.EntryID -eq [string](Hyper-Folder 'drafts').EntryID
+        # Which one is decided once, by comparing the id checked above with Drafts' own (Hyper-SameFolder). When Outlook
+        # gives no id for Drafts, or cannot compare the two, nothing is listed: a folder read by the wrong time would look
+        # like one with no mail in it.
+        $draftsId = ''; try { $draftsId = [string](Hyper-ComGet (Hyper-Folder 'drafts') 'EntryID') } catch {}
+        if (!$draftsId) { throw 'Outlook did not give the Drafts folder''s id, so HyperTask cannot tell which time to list this folder by; nothing was listed.' }
+        $created = Hyper-SameFolder $folderId $draftsId
         $field = if ($created) { '[CreationTime]' } else { '[ReceivedTime]' }
-        # Outlook filters on local time to the minute, which cannot tell the two runs of the hour repeated when clocks go
-        # back apart. So its bounds are widened by three hours (more than any daylight-saving shift) and every bound is
-        # compared here exactly, on each message's UTC time.
-        $culture = [Globalization.CultureInfo]::InvariantCulture; $format = 'dd MMM yyyy HH:mm'
-        $filters = @(); $sinceAt = ''; $beforeAt = ''; $afterAt = ''; $afterKeys = @()
-        if ($a.since) { $sinceAt = Hyper-UtcText ([string]$a.since); $filters += $field + " >= '" + (Hyper-Date $sinceAt).AddHours(-3).ToString($format, $culture) + "'" }
-        if ($a.before) { $beforeAt = Hyper-UtcText ([string]$a.before); $filters += $field + " < '" + (Hyper-Date $beforeAt).AddHours(3).AddMinutes(1).ToString($format, $culture) + "'" }
-        if ($a.unreadOnly) { $filters += '[UnRead] = True' }
-        # A cursor (after) continues a page: messages newer than its time, and those it names at that same time, were
-        # handled already.
+        $sinceAt = ''; $beforeAt = ''; $afterAt = ''; $afterKey = ''; $lower = $null; $upper = $null
+        if ($a.since) { $sinceAt = Hyper-UtcText ([string]$a.since); $lower = Hyper-UtcTime $sinceAt }
+        if ($a.before) { $beforeAt = Hyper-UtcText ([string]$a.before); $upper = Hyper-UtcTime $beforeAt }
+        # A cursor (after) continues a listing: messages in a later second than its time, and those in that same second
+        # whose key is not after its key, were handled already.
         if ($null -ne $a.after) {
-          $afterAt = Hyper-UtcText ([string]$a.after.at); $afterKeys = @($a.after.keys | ForEach-Object { [string]$_ })
-          $filters += $field + " < '" + (Hyper-Date $afterAt).AddHours(3).AddMinutes(1).ToString($format, $culture) + "'"
+          $afterAt = Hyper-UtcText ([string]$a.after.at); $afterKey = ([string]$a.after.key).ToUpperInvariant()
+          $end = (Hyper-UtcTime $afterAt).AddSeconds(1)
+          if ($null -eq $upper -or $end -lt $upper) { $upper = $end }
         }
-        $items = $folder.Items
-        if ($filters.Count) { $items = $items.Restrict($filters -join ' AND ') }
-        $items.Sort($field, $true)
-        # Newest first; one more match than the page means there are more. Each returned message carries its sort time (at),
-        # from which the next page's cursor is made. A scan that stops at 3000 messages stops between two times, and scan
-        # names where it stopped (every message looked at in its last time) so the next call goes on from there.
-        # The item's class is read before anything else: reports (non-delivery and read receipts), posts and other
+        # Outlook is never given a date to read: the folder's items (only unread ones with unreadOnly) are sorted by the
+        # time field, newest first, and read by their place. The page starts at the place a binary search finds
+        # (Hyper-MailStart), past items known to be at or after the upper bound (the cursor's second or before), and walks
+        # on from there; it stops once no later item can be at or after since. Outlook's order is by local clock time,
+        # which in the hour repeated when clocks go back can differ from the order of the UTC times by the clock change
+        # (Hyper-MailFold), so the walk keeps every second it reads until no later item can belong to it.
+        # Pages go newest second first and, within a second, by key (Hyper-MailKey) ascending: the place of a message in
+        # that order is its second (at) and key, which is what a cursor holds. Every message of a second is gathered before
+        # any is put on the page. One more match than the page means there are more. since/before and the cursor are
+        # compared exactly on each message's full-precision UTC time (Hyper-MailTime).
+        # The item's id and class are read before anything else: reports (non-delivery and read receipts), posts and other
         # non-mail items are never listed and never stop a page; one without a readable time is passed over (unreadable
-        # counts the mail and meeting messages among them).
-        $list = New-Object Collections.ArrayList; $seen = 0; $more = $false; $capped = $false; $lastAt = $null; $lastKeys = New-Object Collections.ArrayList
-        $blind = 0; $unreadable = 0; $item = $items.GetFirst()
-        while ($null -ne $item) {
-          try {
-            $class = 0; try { $class = [int]$item.Class } catch {}
-            $mail = $class -in $HyperMailClasses
-            $at = Hyper-MailAt $item $created
-            if (!$at) {
-              if ($mail) { $unreadable++ }
-              if (++$blind -ge 3000) { $capped = $true; $lastAt = $null }
-            } elseif (!(($beforeAt -and [string]::CompareOrdinal($at, $beforeAt) -ge 0) -or ($sinceAt -and [string]::CompareOrdinal($at, $sinceAt) -lt 0))) {
-              $key = Hyper-MailKey ([string]$item.EntryID)
-              $handled = $afterAt -and (([string]::CompareOrdinal($at, $afterAt) -gt 0) -or (($at -eq $afterAt) -and ($afterKeys -contains $key)))
-              if (!$handled) {
-                if ($seen -ge 3000 -and $at -ne $lastAt) { $capped = $true }
-                elseif ($seen -ge 6000) { $capped = $true; $lastAt = $null }
+        # counts the mail and meeting messages among them), and so is a message whose id the tools cannot use (unusable).
+        # A page stops as capped after looking at HyperMailLookLimit items (a second it had not finished is left for the
+        # next call) or, at the end of a second, once it has checked HyperMailCheckLimit messages. Its scan is where it
+        # stopped: the place of the last message it handled, or $null when it handled none past the cursor. A page that
+        # met a message Outlook could not open, or an item it could not read, stops right before it (busy).
+        # Items are read by place, so one leaving the folder while it is read would move every later one up a place and
+        # one could be missed. Before any second read is put on the page, the folder must still hold as many items as when
+        # it was sorted, and after each item read the place before it must still hold the item read there (one leaving and
+        # another arriving keep the count but move items); when either fails, what was read since the last second put on
+        # the page is dropped and the page finds its place again from there, with a new search.
+        $items = $folder.Items
+        if ($a.unreadOnly) { $items = $items.Restrict('[UnRead] = True') }
+        $items.Sort($field, $true)
+        $count = $null; try { $count = $items.Count } catch {}
+        if ($count -isnot [int]) { throw 'Outlook did not say how many items this folder holds; nothing was listed.' }
+        $list = New-Object Collections.ArrayList
+        $state = @{ list = $list; scan = $null; busy = $false; folder = $folderId; unusable = 0; later = 0; special = (Hyper-MailSpecial); created = $created; sinceAt = $sinceAt; beforeAt = $beforeAt }
+        $groups = @{}; $horizon = $null; $more = $false; $capped = $false; $cappedBy = $null
+        $looked = 0; $checked = 0; $unreadable = 0; $unreadableKept = 0; $refound = 0
+        $handAt = $afterAt; $handKey = $afterKey; $top = $upper
+        $index = if ($null -eq $top) { 1 } else { Hyper-MailStart $items $count $top $created }
+        # The id of the item read at the place before this one, in this walk; $null at the start of a walk.
+        $prevId = $null
+        :walk while ($true) {
+          $ended = $index -gt $count; $broken = $false; $shifted = $false
+          if (!$ended) {
+            if (++$looked -gt $HyperMailLookLimit) { $capped = $true; $cappedBy = 'look'; break walk }
+            $item = $null; try { $item = $items.Item($index) } catch {}
+            if ($null -eq $item) { $broken = $true }
+            else {
+              $time = $null; $id = ''
+              try {
+                try { $id = [string](Hyper-ComGet $item 'EntryID') } catch {}
+                $class = 0; try { $class = [int]$item.Class } catch {}
+                $mail = $class -in $HyperMailClasses
+                $time = Hyper-MailTime $item $created
+                if ($null -eq $time) { if ($mail) { $unreadable++ } }
                 else {
-                  $seen++
-                  if ($at -ne $lastAt) { $lastAt = $at; $lastKeys.Clear() }
-                  [void]$lastKeys.Add($key)
-                  if ($mail) {
-                    $match = !$a.subject -or ([string]$item.Subject).IndexOf([string]$a.subject, [StringComparison]::OrdinalIgnoreCase) -ge 0
-                    if ($match -and $a.from) { $sender = Hyper-Sender $item; $match = ($sender.name + ' ' + $sender.email).IndexOf([string]$a.from, [StringComparison]::OrdinalIgnoreCase) -ge 0 }
-                    if ($match) {
-                      if ($list.Count -ge [int]$a.max) { $more = $true }
-                      else { $summary = Hyper-MailSummary $item ([bool]$a.preview); $summary.at = $at; [void]$list.Add($summary) }
+                  $at = Hyper-MailSecond $time; $exact = $time.ToString('o')
+                  if (!(($beforeAt -and [string]::CompareOrdinal($exact, $beforeAt) -ge 0) -or ($sinceAt -and [string]::CompareOrdinal($exact, $sinceAt) -lt 0))) {
+                    $key = Hyper-MailKey $id
+                    $handled = $handAt -and (([string]::CompareOrdinal($at, $handAt) -gt 0) -or (($at -eq $handAt) -and [string]::CompareOrdinal($key, $handKey) -le 0))
+                    if (!$handled) {
+                      $match = $false
+                      # One whose filters Outlook cannot read now is kept, and checked again when it is opened for the page.
+                      if ($mail) { try { $match = Hyper-MailMatches $item $a } catch { $match = $true } }
+                      if (!$groups.ContainsKey($at)) { $groups[$at] = New-Object Collections.ArrayList }
+                      # The same item read twice (mail arriving above it moves it down a place) is gathered once. Only an id the
+                      # tools can use tells two items apart: items without one are each kept (and counted as unusable).
+                      $usable = Hyper-MailUsableId $id; $seen = $false
+                      if ($usable) { foreach ($other in $groups[$at]) { if ([string]::Equals($other.id, $id, [StringComparison]::OrdinalIgnoreCase)) { $seen = $true; break } } }
+                      if (!$seen) { [void]$groups[$at].Add(@{ at = $at; key = $key; id = $id; match = $match; unusable = !$usable }) }
                     }
                   }
                 }
+              } finally { if ([Runtime.InteropServices.Marshal]::IsComObject($item)) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($item) } }
+              # No later item can be newer than this one's time plus the clock change around it (Hyper-MailFold).
+              if ($null -ne $time) { $reach = $time + (Hyper-MailFold $time); if ($null -eq $horizon -or $reach -lt $horizon) { $horizon = $reach } }
+              # One item leaving above and another arriving leave the count as it was but move items a place: the place
+              # before this one must still hold the item read there. When it does not, the folder changed (as below).
+              if ($null -ne $prevId) {
+                $back = $null; try { $back = $items.Item($index - 1) } catch {}
+                if ($null -eq $back) { $broken = $true }
+                else {
+                  $backId = ''
+                  try { try { $backId = [string](Hyper-ComGet $back 'EntryID') } catch {} }
+                  finally { if ([Runtime.InteropServices.Marshal]::IsComObject($back)) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($back) } }
+                  if (![string]::Equals($backId, $prevId, [StringComparison]::OrdinalIgnoreCase)) { $shifted = $true }
+                }
               }
+              $prevId = $id
+              $index++
             }
-          } finally { if ([Runtime.InteropServices.Marshal]::IsComObject($item)) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($item) } }
-          if ($more -or $capped) { break }
-          $item = $items.GetNext()
+          }
+          $stop = $ended -or ($null -ne $lower -and $null -ne $horizon -and $horizon -lt $lower)
+          # Seconds no later item can reach are complete. At the end (or past since) every second is.
+          $ready = @()
+          if ($stop) { $ready = @($groups.Keys) }
+          elseif ($null -ne $horizon) { $edge = Hyper-MailSecond $horizon; $ready = @($groups.Keys | Where-Object { [string]::CompareOrdinal($_, $edge) -gt 0 }) }
+          if ($stop -or $broken -or $shifted -or $ready.Count) {
+            $now = $null; try { $now = $items.Count } catch {}
+            if ($now -isnot [int]) { $broken = $true }
+            elseif ($shifted -or $now -ne $count) {
+              # The folder changed: find the place again after the last second put on the page.
+              if (++$refound -gt $HyperMailRefindLimit) { throw 'This folder kept changing while it was being listed, so nothing was listed. This does not mean there is no more mail; try the same call again in a moment.' }
+              $count = $now; $groups.Clear(); $horizon = $null; $unreadable = $unreadableKept; $prevId = $null
+              if ($null -ne $state.scan) {
+                $handAt = $state.scan.at; $handKey = $state.scan.key; $end = (Hyper-UtcTime $handAt).AddSeconds(1)
+                if ($null -eq $top -or $end -lt $top) { $top = $end }
+              }
+              $index = if ($null -eq $top) { 1 } else { Hyper-MailStart $items $count $top $created }
+              continue walk
+            }
+          }
+          # An item Outlook could not give (the folder holding as many items as before): the page stops right before it
+          # with what it put on the page, as when Outlook is too busy to open a message.
+          if ($broken) { $state.busy = $true; $more = $true; break walk }
+          $ready = [string[]]$ready; [Array]::Sort($ready, [StringComparer]::Ordinal); [Array]::Reverse($ready)
+          for ($r = 0; $r -lt $ready.Count; $r++) {
+            $group = $groups[$ready[$r]]; $groups.Remove($ready[$r])
+            $more = Hyper-MailFlush $group $state $a
+            if ($more) { break walk }
+            $checked += $group.Count; $unreadableKept = $unreadable
+            if ($checked -ge $HyperMailCheckLimit -and !($stop -and $r -eq $ready.Count - 1)) { $capped = $true; $cappedBy = 'check'; break walk }
+          }
+          if ($stop) { break walk }
         }
-        $scan = $null
-        if ($capped -and $null -ne $lastAt) {
-          $keys = @($lastKeys); if ($lastAt -eq $afterAt) { $keys = @($keys + $afterKeys | Select-Object -Unique) }
-          if ($keys.Count -le 100) { $scan = @{ at = $lastAt; keys = @($keys) } }
-        }
-        $value = @{ items = @($list); more = $more; capped = $capped; scan = $scan; unreadable = $unreadable; byCreation = $created }
+        if ($state.busy -and !$list.Count) { throw 'Outlook was busy and could not open a message of this listing, so nothing was listed. This does not mean there is no more mail; try the same call again in a moment.' }
+        # A match the tools cannot use found after the page was full is counted here unless a next page will count it.
+        $unusable = $state.unusable; if (!$more) { $unusable += $state.later }
+        $scan = $null; if ($capped) { $scan = $state.scan }
+        $value = @{ items = @($list); more = $more; capped = $capped; cappedBy = $cappedBy; scan = $scan; unreadable = $unreadable; unusable = $unusable; byCreation = $created; busy = [bool]$state.busy }
       }
       'mail.folders' {
         $script:HyperMailFoldersCut = $false; $list = New-Object Collections.ArrayList
@@ -1327,15 +1603,23 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $items = Hyper-MailBatch $a
         $target = Hyper-MailFolder ([string]$a.folder); Hyper-MailInto $target
         if (![string]::Equals((Hyper-MailFolderPath $target), [string]$a.folderPath, [StringComparison]::Ordinal)) { throw 'That folder was renamed or moved after approval; nothing was moved.' }
-        foreach ($item in $items) { if ([string]$item.Parent.EntryID -eq [string]$target.EntryID) { throw 'A message is already in that folder; nothing was moved.' } }
+        # Compared by Outlook itself: a message whose folder id the card gave in another form is still caught here.
+        foreach ($item in $items) { if (Hyper-SameFolder ([string]$item.Parent.EntryID) ([string]$target.EntryID)) { throw ('"' + (Hyper-ClipField ([string]$item.Subject) 60) + '" is already in that folder (' + (Hyper-MailFolderPath $target) + '); nothing was moved. Leave it out and move the rest.') } }
         Hyper-Commit
-        $moved = New-Object Collections.ArrayList; $failed = New-Object Collections.ArrayList; $ids = @($a.ids)
+        # Outlook can finish a move and still report an error for it, so a message whose Move failed is reported as
+        # uncertain, never as not moved: the bot must look again before trying it again.
+        $moved = New-Object Collections.ArrayList; $failed = New-Object Collections.ArrayList; $uncertain = New-Object Collections.ArrayList; $ids = @($a.ids)
         for ($i = 0; $i -lt $items.Count; $i++) {
           # A moved message gets a new EntryID in its new folder.
-          try { $copy = $items[$i].Move($target); [void]$moved.Add(@{ id = [string]$ids[$i]; newId = [string]$copy.EntryID }) }
-          catch { [void]$failed.Add((Hyper-MailFailure ([string]$ids[$i]) $_)) }
+          $copy = $null
+          try { $copy = $items[$i].Move($target) } catch { [void]$uncertain.Add((Hyper-MailFailure ([string]$ids[$i]) $_)); continue }
+          # Move returned, so the message moved. Its new id is given only when Outlook gives one the reply can carry (an
+          # EntryID of at most 2,048 hex digits); otherwise newId is null and newIdMissing says the move is still confirmed.
+          $newId = ''; try { $newId = [string](Hyper-ComGet $copy 'EntryID') } catch {}
+          if ($newId -match '^[0-9A-Fa-f]{2,2048}$') { [void]$moved.Add(@{ id = [string]$ids[$i]; newId = $newId }) }
+          else { [void]$moved.Add(@{ id = [string]$ids[$i]; newId = $null; newIdMissing = $true }) }
         }
-        $value = @{ moved = @($moved); failed = @($failed) }
+        $value = @{ moved = @($moved); failed = @($failed); uncertain = @($uncertain) }
       }
       'mail.update' {
         $items = Hyper-MailBatch $a
@@ -1355,6 +1639,8 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
             $mailItem = [int]$item.Class -eq 43
             $state = if ($mailItem) { Hyper-MailFlagExact $item } else { 'none' }
             if ($null -eq $state) { [void]$refused.Add($what + ' has a follow-up flag Outlook could not read, so it cannot be changed safely') }
+            # Outlook completes only a flag that is set: marking an unflagged message complete would leave it unflagged.
+            elseif ($mailItem -and $flag -eq 'complete' -and $state -eq 'none') { [void]$refused.Add($what + ' has no follow-up flag to mark complete (flag it first)') }
             $plan.flag = (($flag -eq 'flag') -and ($state -ne 'flagged')) -or (($flag -eq 'complete') -and ($state -ne 'complete')) -or (($flag -eq 'clear') -and ($state -ne 'none'))
             if ($plan.flag -and !$mailItem) { [void]$refused.Add($what + ' cannot take a follow-up flag (only mail messages can)') }
           }
@@ -1403,19 +1689,22 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
           }
         }
         Hyper-Commit
-        $updated = New-Object Collections.ArrayList; $failed = New-Object Collections.ArrayList; $kept = New-Object Collections.ArrayList; $ids = @($a.ids)
+        # A change that fails before Save is not written (failed). Outlook can write a change and still report an error from
+        # Save, so such a message is reported as uncertain: the bot must look at it again before trying it again.
+        $updated = New-Object Collections.ArrayList; $failed = New-Object Collections.ArrayList; $uncertain = New-Object Collections.ArrayList; $kept = New-Object Collections.ArrayList; $ids = @($a.ids)
         for ($i = 0; $i -lt $items.Count; $i++) {
-          $item = $items[$i]; $plan = $plans[$i]
+          $item = $items[$i]; $plan = $plans[$i]; $saving = $false; $keep = $false
           try {
             if ($null -ne $a.read) { $item.UnRead = ![bool]$a.read }
             if ($null -ne $a.importance) { $item.Importance = [int]$a.importance }
             if ($plan.flag) { switch ($flag) { 'flag' { $item.MarkAsTask(4) } 'complete' { $item.MarkAsTask(5) } 'clear' { $item.ClearTaskFlag() } } }
-            elseif ($flag) { [void]$kept.Add([string]$ids[$i]) }
+            elseif ($flag) { $keep = $true }
             if ($null -ne $plan.labels) { $item.Categories = @($plan.labels) -join ($separator + ' ') }
-            $item.Save(); [void]$updated.Add([string]$ids[$i])
-          } catch { [void]$failed.Add((Hyper-MailFailure ([string]$ids[$i]) $_)) }
+            $saving = $true; $item.Save(); [void]$updated.Add([string]$ids[$i])
+            if ($keep) { [void]$kept.Add([string]$ids[$i]) }
+          } catch { if ($saving) { [void]$uncertain.Add((Hyper-MailFailure ([string]$ids[$i]) $_)) } else { [void]$failed.Add((Hyper-MailFailure ([string]$ids[$i]) $_)) } }
         }
-        $value = @{ updated = @($updated); failed = @($failed); flagKept = @($kept) }
+        $value = @{ updated = @($updated); failed = @($failed); uncertain = @($uncertain); flagKept = @($kept) }
       }
       'mail.read' {
         # A header read (maxChars 0, for an approval card) takes no text from the message.
