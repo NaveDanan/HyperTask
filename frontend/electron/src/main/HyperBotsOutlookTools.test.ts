@@ -453,10 +453,11 @@ it('says which limit stopped a page, and says plainly when a listing could not m
   expect(checked.note).toMatch(/stopped after checking 3,000 messages/);
   expect(checked.note).not.toMatch(/8,000/);
   // The look limit reached before getting past the cursor: a tool error, never a result that reads as an empty page. It
-  // names each cause: a crowded second, a stretch without times around the search, and the hour repeated when clocks go back.
+  // names each cause: a crowded second, a stretch without times around the search, the hour repeated when clocks go back,
+  // and a folder that kept changing during the call (try again once it settles).
   const stuck = await run({ cappedBy: 'look' }).then(() => null, (error: unknown) => error);
   expect(stuck).toBeInstanceOf(HyperBotsToolError);
-  expect(stuck).toMatchObject({ kind: 'refused', message: expect.stringMatching(/could not make progress.*8,000 items.*one second holds more mail.*gave no time for a stretch.*clocks go back.*does not mean there is no more mail/) });
+  expect(stuck).toMatchObject({ kind: 'refused', message: expect.stringMatching(/could not make progress.*8,000 items.*one second holds more mail.*gave no time for a stretch.*clocks go back.*folder kept changing during the call.*find its place again.*does not mean there is no more mail.*try the same call again once the folder settles/) });
 });
 
 it('takes since/before only in whole seconds, the precision message times are compared at', () => {
