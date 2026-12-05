@@ -51,6 +51,8 @@ function testSettings(over: Partial<HyperBotsSettings> = {}): HyperBotsSettings 
     outlookRemovalVersion: 1,
     projectDocumentsVersion: 1,
     liveExcelVersion: 1,
+    projectCreationVersion: 1,
+    mailOrganizeVersion: 1,
     bots: [
       { id: 'scout', name: 'Scout', instructions: 'You read mail.', model: 'm-scout', tools: ['outlook_list_events'] },
       { id: 'scribe', name: 'Scribe', instructions: 'You file issues.', model: 'm-scribe', tools: ['jira_create_issue'] },

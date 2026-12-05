@@ -46,6 +46,8 @@ export const HyperBotsArgs = {
     artifactTemplateToolsVersion: z.literal(1).optional(),
     projectDocumentsVersion: z.literal(1).optional(),
     liveExcelVersion: z.literal(1).optional(),
+    projectCreationVersion: z.literal(1).optional(),
+    mailOrganizeVersion: z.literal(1).optional(),
     bots: z.array(z.strictObject({ id: slug, name: z.string().trim().min(1).max(40), instructions: z.string().max(4000), model: z.string().max(200), tools: z.array(z.enum(toolNames)).max(toolNames.length), avatar: z.strictObject({ shape: z.enum(HYPER_BOT_AVATAR_SHAPES), color: z.enum(HYPER_BOT_AVATAR_COLORS) }).optional(), mode: z.enum(['personal', 'teammate']).optional(), liveExcel: z.boolean().optional(), ...HyperBotPermissionFields })).min(1).max(8),
     rooms: z.array(z.strictObject({ id: slug, name: z.string().trim().min(1).max(40), botIds: z.array(slug).max(8), kind: z.enum(['direct', 'group']).optional() })).min(1).max(24),
     // Only read tools take a policy; one left out is 'ask'.
@@ -93,7 +95,7 @@ export function registerHyperBotsUnavailable(problem: string): () => void {
  * Every call first asks the hub who is signed in (verified with the core in main) and acts only on that account's
  * runtime; events are forwarded only from the active runtime.
  */
-export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pick<HyperBotsHub, 'current' | 'onSwitch'>; connections: (user: HyperBotsUser) => Promise<HyperBotsConnections>; models: () => Promise<string[]>; newsletter: Pick<HyperNewsletterConnection, 'status' | 'save'>; onOutlookPresenceChange?: (listener: () => void) => () => void }): () => void {
+export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pick<HyperBotsHub, 'current' | 'onSwitch'>; connections: (user: HyperBotsUser) => Promise<HyperBotsConnections>; models: () => Promise<string[]>; newsletter: Pick<HyperNewsletterConnection, 'status' | 'save'>; onOutlookPresenceChange?: (listener: () => void) => () => void; prepareLiveExcel?: () => Promise<unknown>; onLiveExcelChange?: (listener: () => void) => () => void }): () => void {
   const registry = hyperTrustedWindowAdapter(window);
   let copyPending = false;
   const trusted = (event: IpcMainInvokeEvent) => registry.isTrustedSender(event);
@@ -147,7 +149,16 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
   handle(B.Post, HyperBotsArgs.post, (args, { runtime }) => runtime.post(args));
   handle(B.Act, HyperBotsArgs.act, (args, { runtime }) => runtime.act(args));
   handle(B.Decide, HyperBotsArgs.decide, (args, { runtime }) => runtime.decide(args.approvalId, args.approved, args.delivery));
-  handle(B.SaveSettings, HyperBotsArgs.settings, (args, { runtime }) => runtime.saveSettings(args));
+  handle(B.SaveSettings, HyperBotsArgs.settings, (args, { runtime }) => {
+    const saved = runtime.saveSettings(args);
+    // A bot saved with the live Excel switch on gets the Artifact Runtime installed now, not at its first Excel request,
+    // and an install that failed is tried again at once. Nothing runs while the switch already shows Excel as ready; the
+    // switch's status is checked again when an install starts and ends (onLiveExcelChange).
+    if (deps.prepareLiveExcel && saved.bots.some(bot => bot.liveExcel === true) && probe?.result?.excel?.ready !== true) {
+      void deps.prepareLiveExcel().catch(() => undefined);
+    }
+    return saved;
+  });
   const levelSchema = z.enum(HYPER_BOTS_PERMISSION_LEVELS);
   handle(B.Permissions, z.union([levelSchema, z.strictObject({ botId: slug, level: levelSchema.optional() })]).optional(), (input, { runtime }) => {
     const current = runtime.settings();
@@ -349,9 +360,11 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
   };
   const unsubscribe = deps.hub.onSwitch(follow);
   const unsubscribePresence = deps.onOutlookPresenceChange?.(() => { probe = null; forward({ type: 'settings' }); });
+  const unsubscribeLiveExcel = deps.onLiveExcelChange?.(() => { probe = null; forward({ type: 'connections' }); });
   return () => {
     unsubscribe();
     unsubscribePresence?.();
+    unsubscribeLiveExcel?.();
     follow(null);
     for (const channel of CHANNELS) ipcMain.removeHandler(channel);
   };

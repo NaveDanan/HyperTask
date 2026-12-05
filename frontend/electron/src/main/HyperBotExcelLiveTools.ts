@@ -240,21 +240,28 @@ function worksheetIn(book: LiveWorkbookInfo, sheet: string): string {
   return found;
 }
 
+/** Runtime installs started by hyperBotExcelLivePrepare, and the last one's failure, per bridge (one bridge per app). */
+const preparing = new WeakMap<object, Promise<HyperBotsConnectionState>>();
+const prepareFailures = new WeakMap<object, string>();
+
 /**
  * Whether bots can drive Excel on this PC: Windows, the Artifact Runtime, desktop Excel and pywin32. Shown under the
  * Bot settings switch and checked before the tools are offered; the result is cached with the runtime's doctor check.
- * `install: false` (the status probe) never starts the one-time Python environment install; a chat with the switch on does.
+ * `install: false` (the status probe) never starts the one-time Python environment install; saving a bot with the switch
+ * on (hyperBotExcelLivePrepare) or a chat with the switch on does.
  */
 export async function hyperBotExcelLiveAvailability(
   bridge: Pick<HyperArtifactBridge, 'doctor' | 'runner'>,
-  options: { platform?: NodeJS.Platform; signal?: AbortSignal; install?: boolean } = {},
+  options: { platform?: NodeJS.Platform; signal?: AbortSignal; install?: boolean; force?: boolean } = {},
 ): Promise<HyperBotsConnectionState> {
   if ((options.platform ?? process.platform) !== 'win32') return { ready: false, problem: HYPER_BOT_EXCEL_LIVE_WINDOWS_ONLY };
   try {
     if (options.install === false && bridge.runner()?.setupArgs) {
-      return { ready: false, problem: 'The Artifact Runtime is not set up yet. It installs the first time a bot with this switch on is asked to work in Excel.' };
+      if (preparing.has(bridge)) return { ready: false, problem: 'Installing the Artifact Runtime for Excel. The first install can take a few minutes.' };
+      const failure = prepareFailures.get(bridge);
+      return { ready: false, problem: failure ?? 'The Artifact Runtime is not set up yet. It installs when you save a bot with this switch on.' };
     }
-    const doctor = await bridge.doctor({ signal: options.signal });
+    const doctor = await bridge.doctor({ signal: options.signal, ...(options.force && { force: true }) });
     if (!doctor.available) return { ready: false, problem: `Live Excel control needs the Artifact Runtime. ${doctor.reason ?? ''}`.trim() };
     const excel = doctor.capabilities?.office?.excel;
     if (!excel?.executable) return { ready: false, problem: 'Desktop Microsoft Excel was not found on this PC.' };
@@ -263,6 +270,59 @@ export async function hyperBotExcelLiveAvailability(
   } catch (error) {
     return { ready: false, problem: `Could not check for Microsoft Excel: ${error instanceof Error ? error.message : String(error)}` };
   }
+}
+
+/**
+ * Installs the Artifact Runtime when it is not set up yet and checks for Excel: for a bot saved with the live Excel
+ * switch on (`retry`: a fresh check, so a failure a moment ago is tried again at once) and for each chat with the
+ * switch on. Calls during an install share it; while it runs the status probe says it is installing, and a failed
+ * install is shown there until the next try.
+ */
+export function hyperBotExcelLivePrepare(
+  bridge: Pick<HyperArtifactBridge, 'doctor' | 'runner'> & Partial<Pick<HyperArtifactBridge, 'doctorCached'>>,
+  options: { platform?: NodeJS.Platform; retry?: boolean; signal?: AbortSignal } = {},
+): Promise<HyperBotsConnectionState> {
+  let run = preparing.get(bridge);
+  if (!run) {
+    // Only an install changes what the status probe shows (installing, then ready or the failure), so only an install
+    // tells listeners; a plain check of a ready runtime, as in every chat step, never makes them check connections again.
+    // A check the runtime answers from its cached result (a failed install a moment ago) starts no install either.
+    const installs = !!bridge.runner()?.setupArgs && (!!options.retry || !bridge.doctorCached?.());
+    const started = hyperBotExcelLiveAvailability(bridge, { platform: options.platform, force: options.retry }).then(state => {
+      if (state.ready) prepareFailures.delete(bridge);
+      else prepareFailures.set(bridge, state.problem);
+      return state;
+    }).finally(() => {
+      preparing.delete(bridge);
+      if (installs) notifyExcelLiveChange();
+    });
+    preparing.set(bridge, started);
+    if (installs) notifyExcelLiveChange();
+    run = started;
+  }
+  const signal = options.signal;
+  if (!signal) return run;
+  // A cancelled chat stops waiting; the install itself goes on, shared with whoever asks next. The abort listener goes
+  // once the wait ends either way, so a long-lived signal never collects one per check.
+  let cancelled = (): void => {};
+  const cancelledWait = new Promise<HyperBotsConnectionState>(resolve => {
+    cancelled = () => resolve({ ready: false, problem: 'Live Excel check was cancelled.' });
+    if (signal.aborted) cancelled();
+    else signal.addEventListener('abort', cancelled, { once: true });
+  });
+  return Promise.race([run, cancelledWait]).finally(() => signal.removeEventListener('abort', cancelled));
+}
+
+const excelLiveListeners = new Set<() => void>();
+function notifyExcelLiveChange() {
+  for (const listener of excelLiveListeners) {
+    try { listener(); } catch { /* one listener never stops the others */ }
+  }
+}
+/** Called when an Artifact Runtime install for live Excel starts or ends, so the switch's status is checked again. */
+export function onHyperBotExcelLiveChange(listener: () => void): () => void {
+  excelLiveListeners.add(listener);
+  return () => { excelLiveListeners.delete(listener); };
 }
 
 type RunOptions = Parameters<HyperBotsTool['run']>[3];

@@ -127,6 +127,8 @@ function setup(opts: { signedIn?: boolean; modelReply?: 'create-meeting' | 'hand
   });
   const initialSettings: HyperBotsSettings = hyperBotsWithDirectRooms({
     version: 1,
+    projectCreationVersion: 1,
+    mailOrganizeVersion: 1,
     bots: [
       { id: 'abby', name: 'Abby', mode: 'personal', instructions: 'You are Abby.', model: '', tools: ['outlook_list_events'] },
       { id: 'bot', name: 'משה', mode: 'personal', instructions: 'אתה משה.', model: 'gpt-delegate', tools: ['outlook_list_events', 'outlook_create_event', 'outlook_search_people'] },

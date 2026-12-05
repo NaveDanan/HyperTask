@@ -2976,5 +2976,14 @@
       "write": "Zellen in geöffneten Excel-Arbeitsmappen ändern",
       "save": "Geöffnete Excel-Arbeitsmappen speichern"
     }
+  },
+  "hyperBotMailOrganize": {
+    "tools": {
+      "listFolders": "E-Mail-Ordner auflisten",
+      "listCategories": "E-Mail-Kategorien auflisten",
+      "move": "E-Mails in Ordner verschieben",
+      "createFolder": "E-Mail-Ordner erstellen",
+      "update": "E-Mails markieren, kennzeichnen und kategorisieren"
+    }
   }
 }

@@ -923,5 +923,14 @@
       "write": "Canvia cel·les dels llibres d'Excel oberts",
       "save": "Desa els llibres d'Excel oberts"
     }
+  },
+  "hyperBotMailOrganize": {
+    "tools": {
+      "listFolders": "Llista les carpetes de correu",
+      "listCategories": "Llista les categories de correu",
+      "move": "Mou el correu a carpetes",
+      "createFolder": "Crea carpetes de correu",
+      "update": "Marca, senyala i categoritza el correu"
+    }
   }
 }

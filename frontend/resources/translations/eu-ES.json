@@ -712,5 +712,14 @@
       "write": "Aldatu gelaxkak irekitako Excel liburuetan",
       "save": "Gorde irekitako Excel liburuak"
     }
+  },
+  "hyperBotMailOrganize": {
+    "tools": {
+      "listFolders": "Zerrendatu posta-karpetak",
+      "listCategories": "Zerrendatu posta-kategoriak",
+      "move": "Eraman posta karpetetara",
+      "createFolder": "Sortu posta-karpetak",
+      "update": "Markatu, bandera jarri eta sailkatu posta"
+    }
   }
 }
