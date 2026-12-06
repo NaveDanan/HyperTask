@@ -152,6 +152,7 @@ const api: HypertaskApi = {
     snapshot: args => ipcRenderer.invoke(B.Snapshot, args),
     post: input => ipcRenderer.invoke(B.Post, input),
     act: input => ipcRenderer.invoke(B.Act, input),
+    edit: input => ipcRenderer.invoke(B.Edit, input),
     decide: args => ipcRenderer.invoke(B.Decide, args),
     saveSettings: settings => ipcRenderer.invoke(B.SaveSettings, settings),
     permissions: level => ipcRenderer.invoke(B.Permissions, level),

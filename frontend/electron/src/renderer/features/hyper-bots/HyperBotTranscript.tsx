@@ -1,9 +1,10 @@
 // Ported from bot-hq (web/src/components/Transcript.tsx), Copyright (c) 2026 Nick Vasilescu, MIT License. See features/hyper-bots/NOTICE.md.
 import { HyperBotFileCard } from './HyperBotFileCard';
 import { HyperBotSecretRequestCard } from './HyperBotSecretRequestCard';
-import { Fragment, memo, useEffect, useLayoutEffect, useRef } from 'react';
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import type { HyperBotConfig, HyperBotsApi, HyperBotsDelivery, HyperBotsMessage, HyperBotsRunSummary, HyperBotsSnapshot } from '@shared/HyperBots';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { HyperMarkdown } from '@/features/hyper-openbot/transcript/HyperMarkdown';
 import { HyperBotAvatarFor, HyperBotMembersAvatar } from './HyperBotAvatar';
@@ -11,6 +12,8 @@ import { HyperBotTurnTools } from './HyperBotApproval';
 import { HyperBotRichText } from './HyperBotMentionPopover';
 import { hyperBotDescription } from './HyperBotSettings';
 import { HyperBotOpenUi } from './HyperBotOpenUi';
+import { HyperBotMessageActions, HyperBotMessageEditor, hyperBotWriteClipboard } from './HyperBotMessageActions';
+import { HyperBotsOutbox, hyperBotsEditable, type HyperBotsEditOutcome, type HyperBotsEditSession } from './HyperBotsController';
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
 const dateFormat = new Intl.DateTimeFormat();
 const clock = (iso: string) => { const date = new Date(iso); return isNaN(date.getTime()) ? '' : timeFormat.format(date); };
@@ -25,6 +28,8 @@ const HyperBotMessageFiles = memo(function HyperBotMessageFiles({ message, bots 
   </ul>;
 });
 const author = (message: HyperBotsMessage) => message.author.kind === 'user' ? 'user' : message.author.botId;
+/** One edit at a time per room: while a draft is open (or left over), Edit on another message never replaces it. */
+const OTHER_EDIT_OPEN = 'Save or discard your other edit first.';
 type HyperBotMessageGroup = { key: string; date: string; divider: boolean; messages: HyperBotsMessage[] };
 export function hyperBotMessageGroups(messages: HyperBotsMessage[]): HyperBotMessageGroup[] {
   const groups: HyperBotMessageGroup[] = [];
@@ -50,7 +55,24 @@ export function hyperBotFailuresByGroup(groups: HyperBotMessageGroup[], runs: Hy
   }
   return placed;
 }
-export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onDecide, onAction, loadEarlier, loadingEarlier }: { snapshot: HyperBotsSnapshot; bot?: HyperBotConfig; name: string; members: HyperBotConfig[]; deciding: string[]; onDecide: (id: string, approved: boolean, delivery?: HyperBotsDelivery) => void; onAction?: HyperBotsApi['act']; loadEarlier?: () => void; loadingEarlier?: boolean }) {
+export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onDecide, onAction, loadEarlier, loadingEarlier, onEdit, editBlocked, editStore }: { snapshot: HyperBotsSnapshot; bot?: HyperBotConfig; name: string; members: HyperBotConfig[]; deciding: string[]; onDecide: (id: string, approved: boolean, delivery?: HyperBotsDelivery) => void; onAction?: HyperBotsApi['act']; loadEarlier?: () => void; loadingEarlier?: boolean;
+  /** Replaces a sent owner message and re-runs the bots from it; resolves ok once main accepted it. `seenMessageId` is
+   * the newest message shown when the editor opened (or when a save was refused because the chat changed), so main
+   * refuses the edit if anything was posted since. */
+  onEdit?: (messageId: string, text: string, seenMessageId: string) => Promise<HyperBotsEditOutcome>;
+  /** Why an owner message cannot be edited now (a bot is still answering). */
+  editBlocked?: string;
+  /** Where the open editor and its draft are kept (the user's outbox), so remounting a message never loses the draft. */
+  editStore?: Pick<HyperBotsOutbox, 'subscribe' | 'editing' | 'setEditing'> }) {
+  // The open editor (the message, the newest message it saves against, the draft and why its last save was refused),
+  // kept outside this component; without a store given, the transcript keeps its own.
+  const [ownStore] = useState(() => new HyperBotsOutbox());
+  const store = editStore ?? ownStore, roomId = snapshot.roomId;
+  const editing = useSyncExternalStore(store.subscribe, () => store.editing(roomId), () => store.editing(roomId));
+  const updateEditing = (change: (current: HyperBotsEditSession | undefined) => HyperBotsEditSession | undefined) => store.setEditing(roomId, change(store.editing(roomId)));
+  /** Changes the session only while it is still the one for this message. */
+  const updateEditingOf = (messageId: string, change: (current: HyperBotsEditSession) => HyperBotsEditSession | undefined) =>
+    updateEditing(current => current?.messageId === messageId ? change(current) : current);
   const end = useRef<HTMLDivElement>(null), scroll = useRef<HTMLDivElement>(null), nearBottom = useRef(true);
   const column = useRef<HTMLDivElement>(null);
   const pending = snapshot.approvals.filter(row => row.status === 'pending');
@@ -102,16 +124,29 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
     {groups.map(group => { const first = group.messages[0]!, user = first.author.kind === 'user', sender = first.author.kind === 'bot' ? snapshot.settings.bots.find(row => row.id === author(first)) : undefined;
       return <div className="transcript-group" key={group.key}>{group.divider && <div className="divider">{group.date}</div>}<div className={cn('group', user ? 'is-right' : 'is-left')}>
         {!bot && !user && sender && <div className="sender-label"><HyperBotAvatarFor bot={sender} size={16} /><span>{sender.name}</span></div>}
-        {group.messages.map((message, index) => <Fragment key={message.id}><article data-message-id={message.id} className={cn('bubble-wrap', user ? 'is-right' : 'is-left', !user && message.openui && 'has-openui')} aria-label={user ? 'You' : botName(message.author.kind === 'bot' ? message.author.botId : '')} tabIndex={0}>
+        {group.messages.map((message, index) => { const edit = hyperBotsEditable(message) ? onEdit : undefined;
+          if (edit && editing?.messageId === message.id) { const seen = editing.seen; return <Fragment key={message.id}><article data-message-id={message.id} className="bubble-wrap is-right is-editing" aria-label="Edit your message">
+            <HyperBotMessageEditor initial={message.text} draft={editing.draft} onDraft={draft => updateEditingOf(message.id, current => ({ ...current, draft }))}
+              blocked={editBlocked} notice={editing.notice} onCancel={() => updateEditingOf(message.id, () => undefined)} onSave={async text => {
+              const outcome = await edit(message.id, text, seen);
+              if (outcome.ok) { updateEditingOf(message.id, () => undefined); return true; }
+              // The chat changed: the draft stays, the reason shows, and the newest message now shown becomes the one
+              // the next Save is checked against. Nothing is retried on its own.
+              const next = outcome.seenMessageId;
+              if (next) updateEditingOf(message.id, current => ({ ...current, seen: next, notice: outcome.message }));
+              return false;
+            }} />
+          </article>{toolsAt(message.id)}</Fragment>; }
+          return <Fragment key={message.id}><article data-message-id={message.id} className={cn('bubble-wrap', user ? 'is-right' : 'is-left', !user && message.openui && 'has-openui')} aria-label={user ? 'You' : botName(message.author.kind === 'bot' ? message.author.botId : '')} tabIndex={0}>
           <div className={cn('bubble', user ? 'is-user' : 'is-agent', group.messages.length > 1 && (index === 0 ? 'is-first' : index === group.messages.length - 1 ? 'is-last' : 'is-mid'))}>
             {message.model && !message.interaction && <span className="bubble__model">{message.model}</span>}
             {message.secretRequest && message.runId && message.author.kind === 'bot' && <HyperBotSecretRequestCard
               request={message.secretRequest} requestId={message.id} runId={message.runId} botId={message.author.botId} />}
             {!!message.text && (user ? <p className="bubble__plain [unicode-bidi:plaintext] text-start">{message.interaction ? message.text : <HyperBotRichText text={message.text} bots={snapshot.settings.bots} />}</p> : <MessageMarkdown content={message.text} className="md [&_li]:[unicode-bidi:plaintext] [&_p]:[unicode-bidi:plaintext] [&_li]:text-start [&_p]:text-start" />)}
             {(!!message.attachments?.length || !!message.artifacts?.length) && <HyperBotMessageFiles message={message} bots={snapshot.settings.bots} />}
-          </div><time dateTime={message.createdAt} className="bubble__time">{clock(message.createdAt)}</time>
+          </div>{!!message.text && <HyperBotMessageActions message={message} editBlocked={editing ? OTHER_EDIT_OPEN : editBlocked} onEdit={edit ? () => updateEditing(current => current ?? { messageId: message.id, seen: snapshot.messages.at(-1)?.id ?? message.id, draft: message.text }) : undefined} />}<time dateTime={message.createdAt} className="bubble__time">{clock(message.createdAt)}</time>
           {!user && message.openui && <HyperBotOpenUi roomId={message.roomId} messageId={message.id} code={message.openui} onAction={onAction} />}
-        </article>{toolsAt(message.id)}</Fragment>)}
+        </article>{toolsAt(message.id)}</Fragment>; })}
       </div>{failures.get(group.key)?.map(run => failure(run, false))}</div>;
     })}
     {failures.get('')?.map(run => failure(run, true))}
@@ -125,6 +160,14 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
         }}>Review request</button>}
       </div>;
     })}
+    {onEdit && editing && !visible.has(editing.messageId) && <div className="notice hb-edit-orphan" role="alert" aria-label="Unsaved edit">
+      <p>The message you were editing is no longer shown in this chat, so your edit was not saved. Your draft is kept below: copy it to send it as a new message, or discard it.</p>
+      <textarea readOnly dir="auto" className="hb-msg-editor__input" aria-label="Your unsaved edit" value={editing.draft} rows={3} />
+      <div className="hb-msg-editor__actions">
+        <Button variant="ghost" size="sm" onClick={() => updateEditingOf(editing.messageId, () => undefined)}>Discard draft</Button>
+        <Button size="sm" onClick={() => void hyperBotWriteClipboard(editing.draft)}>Copy draft</Button>
+      </div>
+    </div>}
     {toolsAt()}<div ref={end} />
   </div></div></div>;
 }

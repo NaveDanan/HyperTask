@@ -531,7 +531,7 @@ it('rejects stale recipient offsets instead of dispatching a previously selected
   expect(h.store.listRuns({})).toEqual([]);
 });
 
-it('validates the model before enabling tools and reports any tool persisted before a later post failure', async () => {
+it('validates the model before enabling tools and enables none when the post is refused', async () => {
   const input = { botId: 'abby', text: 'Email Aaron', enableMissingTools: ['outlook_send_message'] };
   const noModel = setup({ defaultModel: null });
   expect(await noModel.invoke(A.Dispatch, input)).toMatchObject({ ok: false, error: expect.stringMatching(/model/i) });
@@ -539,10 +539,35 @@ it('validates the model before enabling tools and reports any tool persisted bef
   noModel.unregister();
   const h = setup();
   vi.spyOn(h.store, 'addMessageWithRuns').mockImplementationOnce(() => { throw new Error('Could not save message.'); });
-  expect(await h.invoke(A.Dispatch, input)).toMatchObject({
-    ok: false, error: 'Could not save message. Enabled tools: outlook_send_message.',
-  });
+  expect(await h.invoke(A.Dispatch, input)).toMatchObject({ ok: false, error: 'Could not save message.' });
+  expect(h.runtime.settings().bots.find((bot) => bot.id === 'abby')?.tools).not.toContain('outlook_send_message');
+  // Sent again, the stored message enables the tools.
+  expect(await h.invoke(A.Dispatch, input)).toMatchObject({ ok: true });
   expect(h.runtime.settings().bots.find((bot) => bot.id === 'abby')?.tools).toContain('outlook_send_message');
+});
+
+it('leaves no new empty group behind when a group dispatch is refused, and keeps a group that already existed', async () => {
+  const h = setup({ defaultModel: null });
+  try {
+    const settings = h.runtime.settings();
+    h.runtime.saveSettings(hyperBotsWithDirectRooms({
+      ...settings,
+      bots: [...settings.bots,
+        { id: 'scout', name: 'Scout', instructions: '', model: '', tools: [] },
+        { id: 'dana', name: 'Dana', instructions: '', model: '', tools: [] },
+      ],
+    }));
+    const rooms = h.runtime.settings().rooms;
+    expect(await h.invoke(A.Dispatch, { botIds: ['scout', 'dana'], text: 'Check the mail' }))
+      .toMatchObject({ ok: false, error: expect.stringMatching(/model/i) });
+    expect(h.runtime.settings().rooms).toEqual(rooms);
+    // The Ops group (Abby and משה) existed before the refused dispatch, so it stays.
+    expect(await h.invoke(A.Dispatch, { botIds: ['abby', 'bot'], text: 'Check the mail' })).toMatchObject({ ok: false });
+    expect(h.runtime.settings().rooms).toEqual(rooms);
+    expect(h.store.listRuns({})).toEqual([]);
+  } finally {
+    h.unregister();
+  }
 });
 
 it('launches only the confirmed bot, then tracks its hand-off approval as part of that request', async () => {
