@@ -647,6 +647,13 @@ function Hyper-MailResolve([string]$id) {
   if ([int]$item.Class -notin $HyperMailClasses) { throw 'Only mail and meeting messages in your mailbox are supported.' }
   return $item
 }
+# A message to read, answer or forward: like Hyper-MailResolve, but one now in a left-out folder (Deleted Items, Junk
+# Email, Outbox, Conflicts, ...), a hidden folder, or anywhere inside them is refused, even when its id was listed before.
+function Hyper-MailUsableItem([string]$id) {
+  $item = Hyper-MailResolve $id; $parent = $null; try { $parent = $item.Parent } catch {}
+  if (!(Hyper-MailFolderRooted $parent (Hyper-MailSpecial))) { throw 'That message is not in a mail folder HyperTask can use (not Deleted Items, Junk Email, Outbox or folders inside them).' }
+  return $item
+}
 function Hyper-Folder([string]$name) { switch ($name) { 'inbox' { return $ns.GetDefaultFolder(6) } 'sent' { return $ns.GetDefaultFolder(5) } 'drafts' { return $ns.GetDefaultFolder(16) } default { throw 'Unknown mail folder.' } } }
 function Hyper-HubMailFolder($a) {
   $folder = Hyper-Folder $a.folder
@@ -1811,7 +1818,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       }
       'mail.read' {
         # A header read (maxChars 0, for an approval card) takes no text from the message.
-        $item = Hyper-MailResolve $a.id; $value = Hyper-MailSummary $item ([int]$a.maxChars -gt 0); $value.version = ''; try { $value.version = Hyper-MailVersion $item } catch {}
+        $item = Hyper-MailUsableItem $a.id; $value = Hyper-MailSummary $item ([int]$a.maxChars -gt 0); $value.version = ''; try { $value.version = Hyper-MailVersion $item } catch {}
         $to = Hyper-MailRecipients $item 1; $cc = Hyper-MailRecipients $item 2; $replyTo = New-Object Collections.ArrayList
         try { $all = $item.ReplyRecipients; for ($i = 1; $i -le [Math]::Min($all.Count, 50); $i++) { $r = $all.Item($i); $entry = $null; try { $entry = $r.AddressEntry } catch {}; [void]$replyTo.Add((Hyper-Address $entry ([string]$r.Name) ([string]$r.Address) $r.PropertyAccessor)) } } catch {}
         $body = ''; $truncated = $false; $files = New-Object Collections.ArrayList
@@ -1842,12 +1849,12 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $value = @{ delivery = [string]$a.delivery; subject = [string]$a.subject; to = @($sentTo); cc = @($sentCc) }
       }
       'mail.recipients' {
-        $source = Hyper-MailResolve $a.id
+        $source = Hyper-MailUsableItem $a.id
         $mail = if ($a.replyAll) { $source.ReplyAll() } else { $source.Reply() }
         try { $value = Hyper-ReplyRecipients $mail } finally { Hyper-Discard $mail }
       }
       'mail.reply' {
-        $account = Hyper-SendAccount ([string]$a.account); $source = Hyper-MailResolve $a.id
+        $account = Hyper-SendAccount ([string]$a.account); $source = Hyper-MailUsableItem $a.id
         Hyper-CheckVersion $source ([string]$a.version)
         $mail = if ($a.replyAll) { $source.ReplyAll() } else { $source.Reply() }; $done = $false
         try {
@@ -1862,7 +1869,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $value = @{ delivery = [string]$a.delivery; subject = $subject; to = @($sentTo); cc = @($sentCc) }
       }
       'mail.forward' {
-        $account = Hyper-SendAccount ([string]$a.account); $source = Hyper-MailResolve $a.id
+        $account = Hyper-SendAccount ([string]$a.account); $source = Hyper-MailUsableItem $a.id
         Hyper-CheckVersion $source ([string]$a.version)
         $mail = $source.Forward(); $done = $false
         try {

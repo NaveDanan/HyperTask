@@ -1192,13 +1192,17 @@ $store | Add-Member -Force ScriptMethod GetDefaultFolder { param($kind)
     ['mail.folder', { id: 'E2' }],
     ['mail.list', { ...list, folder: 'E1' }],
     ['mail.folder', { id: 'A1' }],
+    ['mail.read', { id: 'E11', maxChars: 100 }],
+    ['mail.read', { id: 'E11', maxChars: 0 }],
   ]);
-  expect(replies.map(reply => reply.ok), JSON.stringify(replies)).toEqual([false, true, false, false, false, false, true]);
+  expect(replies.map(reply => reply.ok), JSON.stringify(replies)).toEqual([false, true, false, false, false, false, true, false, false]);
   // "Not found" for Outbox still refuses: every mailbox has one.
   expect(replies[0].message).toMatch(/Outlook did not say which folder is Outbox, so HyperTask can.t check folders/);
   expect(value(1).folders.map((f: { path: string }) => f.path)).toEqual(['Inbox', 'Inbox/Projects', 'Drafts', 'Sent Items', 'Archive']);
   for (const i of [2, 3, 4, 5]) expect(replies[i].message).toMatch(/Only mail folders in your mailbox can be used/);
   expect(value(6)).toMatchObject({ id: 'A1', path: 'Inbox/Projects' });
+  // A message inside a left-out folder cannot be read by its id either, not even its header.
+  for (const i of [7, 8]) expect(replies[i].message).toMatch(/That message is not in a mail folder HyperTask can use/);
 }, 30000);
 
 it.skipIf(process.platform !== 'win32')('PowerShell refuses a folder when a folder above it gives no id, so one inside Deleted Items is never taken for an ordinary one', () => {
