@@ -1,3 +1,4 @@
+import { tr as trNow, useTr } from '@/i18n';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { HyperBotFileInfo } from '@shared/HyperBotFiles';
 import { HyperFolderBrowser, type HyperFolderFileItem, type HyperFolderOpenResult } from '@/components/HyperFolderBrowser';
@@ -11,6 +12,7 @@ export const hyperBotFilesViewKey = (userId?: string) => userId ? `hyperBotFiles
  * (stored in that project's folder, not the bot folder). Actions on a project file use its project scope.
  */
 export function HyperBotFilesView({ botId, botName, userId }: { botId: string; botName?: string; userId?: string }) {
+  const { tr } = useTr();
   const [files, setFiles] = useState<HyperBotFileInfo[] | null>(null);
   const [projects, setProjects] = useState<HyperBotProjectFolderListing[]>([]);
   const [loadError, setLoadError] = useState('');
@@ -27,13 +29,13 @@ export function HyperBotFilesView({ botId, botName, userId }: { botId: string; b
       setFiles(result.value);
       setLoadError('');
     } else {
-      setLoadError(own.status === 'rejected' ? 'The bot files could not be loaded.' : result?.message ?? 'The bot folder is unavailable.');
+      setLoadError(own.status === 'rejected' ? 'hyperBots.files.listError' : result?.message ?? 'hyperBots.files.folderUnavailable');
     }
     if (shared.status === 'fulfilled') {
       setProjects(shared.value);
       setProjectError('');
     } else {
-      setProjectError('Project folders could not be loaded.');
+      setProjectError('hyperBots.files.projectsError');
     }
   }, [api, botId]);
 
@@ -56,7 +58,7 @@ export function HyperBotFilesView({ botId, botName, userId }: { botId: string; b
   }, [api, botId, projectOf]);
 
   const openFile = useCallback(async (file: HyperFolderFileItem): Promise<HyperFolderOpenResult> => {
-    if (!api) return { ok: false, error: 'Bot files are unavailable.' };
+    if (!api) return { ok: false, error: trNow('hyperBots.files.unavailable') };
     const result = await api.openFile(hyperBotFileTarget(botId, file));
     if (!result.ok) return { ok: false, error: result.message };
     if (result.value !== null) return { ok: true, kind: 'text', text: result.value };
@@ -64,14 +66,14 @@ export function HyperBotFilesView({ botId, botName, userId }: { botId: string; b
   }, [api, botId]);
 
   const saveFile = useCallback(async (file: HyperFolderFileItem) => {
-    if (!api) throw new Error('Bot files are unavailable.');
+    if (!api) throw new Error(trNow('hyperBots.files.unavailable'));
     const result = await api.saveFile(hyperBotFileTarget(botId, file));
     if (!result.ok) throw new Error(result.message);
     return result.value; // false: the save dialog was cancelled
   }, [api, botId]);
 
   const deleteFile = useCallback(async (file: HyperFolderFileItem) => {
-    if (!api) throw new Error('Bot files are unavailable.');
+    if (!api) throw new Error(trNow('hyperBots.files.unavailable'));
     const result = await api.deleteFile(hyperBotFileTarget(botId, file));
     if (!result.ok) throw new Error(result.message);
     const { projectId } = file;
@@ -95,24 +97,24 @@ export function HyperBotFilesView({ botId, botName, userId }: { botId: string; b
     }))),
   ], [files, projects, folderNames]);
 
-  const error = [loadError, projectError].filter(Boolean).join(' ');
+  const error = [loadError, projectError].filter(Boolean).map(message => tr(message)).join(' ');
   return (
     <div className="hb-files-view">
       <HyperFolderBrowser
-        folderTitle={botName ? `Files for ${botName}` : 'Bot files'}
-        folderPathLabel={botName ? `Hyper-Bot / ${botName} / Files` : 'Hyper-Bot / Files'}
+        folderTitle={botName ? tr('hyperBots.settings.filesFor', { namedArgs: { name: botName } }) : tr('hyperBots.files.title')}
+        folderPathLabel={botName ? tr('hyperBots.files.breadcrumbNamed', { namedArgs: { name: botName } }) : tr('hyperBots.files.breadcrumb')}
         files={items}
         loading={files === null && !loadError}
         error={error || null}
         storageKey={hyperBotFilesViewKey(userId)}
-        openFolderLabel={path => projectOf(path) ? 'Open project folder' : 'Open bot folder'}
+        openFolderLabel={path => projectOf(path) ? tr('hyperBots.files.openProjectFolder') : tr('hyperBots.files.openBotFolder')}
         onOpenFolder={api ? openFolder : undefined}
         onRefresh={refresh}
         onOpenFile={openFile}
         onSaveFile={saveFile}
         onDeleteFile={api ? deleteFile : undefined}
-        emptyTitle="No bot files yet"
-        emptyDescription="Uploads and files created by this bot will appear here. Files a bot creates for a project appear in that project's folder."
+        emptyTitle={tr('hyperBots.files.empty')}
+        emptyDescription={tr('hyperBots.files.emptyHelp')}
       />
     </div>
   );

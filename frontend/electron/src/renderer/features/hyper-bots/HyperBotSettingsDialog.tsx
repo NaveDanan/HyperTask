@@ -1,4 +1,5 @@
 // Ported from bot-hq (web/src/components/config/BotSettingsModal.tsx), Copyright (c) 2026 Nick Vasilescu, MIT License. See features/hyper-bots/NOTICE.md.
+import { useI18nStore, useTr } from '@/i18n';
 import { useId, useState } from 'react';
 import { hyperBotsPermissions, hyperBotSetLiveExcel, hyperBotSetPermissionLevel, hyperBotsStepLimit, HYPER_BOTS_STEP_LIMIT, type HyperBotConfig, type HyperBotsConnections, type HyperBotsRoom, type HyperBotsSettings } from '@shared/HyperBots';
 import { ArrowLeft, BookOpen, ChevronRight, FolderOpen, Heart } from 'lucide-react';
@@ -16,7 +17,8 @@ import { HyperBotSkills } from './HyperBotSkills';
 import { HyperBotFilesView } from './HyperBotFilesView';
 import { HyperBotPersonalization } from './HyperBotPersonalization';
 export function HyperBotInstructions({ bot, onChange }: { bot: HyperBotConfig; onChange: (bot: HyperBotConfig) => void }) {
-  return <label className="settings-instructions">Instructions<Textarea aria-label={'Instructions of @' + bot.id} value={bot.instructions} rows={4} maxLength={4000} onChange={event => onChange({ ...bot, instructions: event.target.value })} /></label>;
+  const { tr } = useTr();
+  return <label className="settings-instructions">{tr('hyperBots.common.instructions')}<Textarea dir="auto" aria-label={tr('hyperBots.settings.instructionsFor', { namedArgs: { id: bot.id } })} value={bot.instructions} rows={4} maxLength={4000} onChange={event => onChange({ ...bot, instructions: event.target.value })} /></label>;
 }
 /** The typed step limit, or undefined when it is not a whole number within HYPER_BOTS_STEP_LIMIT. */
 export function hyperBotParseStepLimit(text: string): number | undefined {
@@ -25,12 +27,15 @@ export function hyperBotParseStepLimit(text: string): number | undefined {
 }
 /** Owner-only: the most steps one run may take, for every bot. Bots have no tool that reads or changes it. */
 export function HyperBotStepLimitSetting({ value, onChange, disabled }: { value: string; onChange: (value: string) => void; disabled?: boolean }) {
+  const { tr } = useTr();
+  const locale = useI18nStore(state => state.locale);
+  const number = new Intl.NumberFormat(locale);
   const invalid = hyperBotParseStepLimit(value) === undefined, helpId = useId();
-  return <label className="settings-instructions">Step limit per run
-    <Input type="number" inputMode="numeric" min={HYPER_BOTS_STEP_LIMIT.min} max={HYPER_BOTS_STEP_LIMIT.max} step={1} className="hb-text-input" aria-describedby={helpId}
+  return <label className="settings-instructions">{tr('hyperBots.settings.stepLimit')}
+    <Input type="number" dir="ltr" inputMode="numeric" min={HYPER_BOTS_STEP_LIMIT.min} max={HYPER_BOTS_STEP_LIMIT.max} step={1} className="hb-text-input" aria-describedby={helpId}
       aria-invalid={invalid || undefined} disabled={disabled} value={value} onChange={event => onChange(event.target.value)} />
-    <span id={helpId}>{invalid ? `Enter a whole number from ${HYPER_BOTS_STEP_LIMIT.min} to ${HYPER_BOTS_STEP_LIMIT.max}.`
-      : `Applies to all bots. Each tool round counts as a step; a run that reaches the limit stops. Default ${HYPER_BOTS_STEP_LIMIT.default}.`}</span>
+    <span id={helpId}>{invalid ? tr('hyperBots.settings.stepRange', { namedArgs: { min: number.format(HYPER_BOTS_STEP_LIMIT.min), max: number.format(HYPER_BOTS_STEP_LIMIT.max) } })
+      : tr('hyperBots.settings.stepHelp', { namedArgs: { limit: number.format(HYPER_BOTS_STEP_LIMIT.default) } })}</span>
   </label>;
 }
 type HyperBotSettingsSection = 'settings' | 'skills' | 'personalization' | 'files';
@@ -42,13 +47,14 @@ export function HyperBotSettingsDialog({ settings, bot, room, connections, onSav
   /** Signed-in user, so the Files view layout is remembered per user. */
   userId?: string;
 }) {
+  const { tr } = useTr();
   const [draft, setDraft] = useState<HyperBotConfig | undefined>(bot && { ...bot, avatar: hyperBotAvatarOf(bot) }), [name, setName] = useState(bot?.name ?? room.name), [confirm, setConfirm] = useState(false), [busy, setBusy] = useState(false);
   const [section, setSection] = useState(initialSection);
   const [editedPermissions, setEditedPermissions] = useState(false);
   const [editedConnections, setEditedConnections] = useState(false);
   const [stepLimit, setStepLimit] = useState(() => String(hyperBotsStepLimit(settings.stepLimit)));
   const stepLimitValue = hyperBotParseStepLimit(stepLimit);
-  const label = bot ? 'Bot settings' : 'Group settings';
+  const label = bot ? tr('hyperBots.common.botSettings') : tr('hyperBots.common.groupSettings');
   const currentDraft = bot && draft ? {
     ...draft,
     tools: editedConnections ? draft.tools : bot.tools,
@@ -65,35 +71,35 @@ export function HyperBotSettingsDialog({ settings, bot, room, connections, onSav
     try { if (await onSave(next)) onClose(); } finally { setBusy(false); }
   };
   if (section === 'skills' && bot) {
-    return <HyperBotModal onClose={onClose} className="create-modal settings-modal" label={`Skills for ${bot.name}`}>
-      <HyperBotModalHeader label={`Skills for ${bot.name}`} onClose={onClose} />
+    return <HyperBotModal onClose={onClose} className="create-modal settings-modal" label={tr('hyperBots.settings.skillsFor', { namedArgs: { name: bot.name } })}>
+      <HyperBotModalHeader label={tr('hyperBots.settings.skillsFor', { namedArgs: { name: bot.name } })} onClose={onClose} />
       <div className="create-modal__body !items-stretch">
         <Button type="button" variant="ghost" size="sm" className="self-start" onClick={() => setSection('settings')} autoFocus>
-          <ArrowLeft aria-hidden="true" className="rtl:rotate-180" />Bot settings
+          <ArrowLeft aria-hidden="true" className="hyper-mirror-icon" />{tr('hyperBots.common.botSettings')}
         </Button>
         <HyperBotSkills botId={bot.id} />
       </div>
     </HyperBotModal>;
   }
   if (section === 'files' && bot) {
-    const title = `Files for ${bot.name}`;
+    const title = tr('hyperBots.settings.filesFor', { namedArgs: { name: bot.name } });
     return <HyperBotModal onClose={onClose} className="create-modal settings-modal hb-files-modal" label={title}>
       <HyperBotModalHeader label={title} onClose={onClose} />
       <div className="create-modal__body !items-stretch">
         <Button type="button" variant="ghost" size="sm" className="self-start" onClick={() => setSection('settings')} autoFocus>
-          <ArrowLeft aria-hidden="true" className="rtl:rotate-180" />Bot settings
+          <ArrowLeft aria-hidden="true" className="hyper-mirror-icon" />{tr('hyperBots.common.botSettings')}
         </Button>
         <HyperBotFilesView key={bot.id} botId={bot.id} botName={bot.name} userId={userId} />
       </div>
     </HyperBotModal>;
   }
   if (section === 'personalization' && bot) {
-    const title = `Memory & Soul for ${bot.name}`;
+    const title = tr('hyperBots.settings.memorySoulFor', { namedArgs: { name: bot.name } });
     return <HyperBotModal onClose={onClose} className="create-modal settings-modal" label={title}>
       <HyperBotModalHeader label={title} onClose={onClose} />
       <div className="create-modal__body !items-stretch">
         <Button type="button" variant="ghost" size="sm" className="self-start" onClick={() => setSection('settings')} autoFocus>
-          <ArrowLeft aria-hidden="true" className="rtl:rotate-180" />Bot settings
+          <ArrowLeft aria-hidden="true" className="hyper-mirror-icon" />{tr('hyperBots.common.botSettings')}
         </Button>
         <HyperBotPersonalization key={bot.id} botId={bot.id} />
       </div>
@@ -101,7 +107,7 @@ export function HyperBotSettingsDialog({ settings, bot, room, connections, onSav
   }
   return <HyperBotModal onClose={onClose} className="create-modal settings-modal" label={label}><form onSubmit={event => { event.preventDefault(); void save(); }}><HyperBotModalHeader label={label} onClose={onClose} />
     <div className="create-modal__body">{draft && <HyperBotAvatar shape={draft.avatar?.shape} color={draft.avatar?.color} size={64} />}
-      <Input aria-label={bot ? 'Bot name' : 'Group name'} className="hb-text-input create-modal__name" value={name} maxLength={40} onChange={event => setName(event.target.value)} />
+      <Input dir="auto" aria-label={bot ? tr('hyperBots.common.botName') : tr('hyperBots.common.groupName')} className="hb-text-input create-modal__name" value={name} maxLength={40} onChange={event => setName(event.target.value)} />
       {draft && <><HyperBotPickers shape={draft.avatar?.shape ?? 'blob'} color={draft.avatar?.color ?? 'black'} onShape={shape => setDraft({ ...draft, avatar: { shape, color: draft.avatar?.color ?? 'black' } })} onColor={color => setDraft({ ...draft, avatar: { shape: draft.avatar?.shape ?? 'blob', color } })} /><HyperBotModePicker mode={draft.mode ?? 'personal'} onChange={mode => setDraft({ ...draft, mode })} />
       <HyperBotInstructions bot={draft} onChange={setDraft} /></>}
       {currentDraft && <div className="grid w-full gap-3">
@@ -118,19 +124,19 @@ export function HyperBotSettingsDialog({ settings, bot, room, connections, onSav
           setDraft(hyperBotSetLiveExcel(currentDraft, on));
         }} />
         <Button type="button" variant="outline" className="justify-start" disabled={busy} onClick={() => setSection('files')}>
-          <FolderOpen aria-hidden="true" />Files<ChevronRight className="ms-auto rtl:rotate-180" aria-hidden="true" />
+          <FolderOpen aria-hidden="true" />{tr('hyperBots.common.files')}<ChevronRight className="ms-auto hyper-mirror-icon" aria-hidden="true" />
         </Button>
         <Button type="button" variant="outline" className="justify-start" disabled={busy} onClick={() => setSection('personalization')}>
-          <Heart aria-hidden="true" />Memory &amp; Soul<ChevronRight className="ms-auto rtl:rotate-180" aria-hidden="true" />
+          <Heart aria-hidden="true" />{tr('hyperBots.common.memorySoul')}<ChevronRight className="ms-auto hyper-mirror-icon" aria-hidden="true" />
         </Button>
         <Button type="button" variant="outline" className="justify-start" disabled={busy} onClick={() => setSection('skills')}>
-          <BookOpen aria-hidden="true" />Skills<ChevronRight className="ms-auto rtl:rotate-180" aria-hidden="true" />
+          <BookOpen aria-hidden="true" />{tr('hyperBots.common.skills')}<ChevronRight className="ms-auto hyper-mirror-icon" aria-hidden="true" />
         </Button>
       </div>}
       <HyperBotStepLimitSetting value={stepLimit} onChange={setStepLimit} disabled={busy} />
-      <div className="delete-bot">{confirm ? <><p>Delete {bot?.name ?? room.name}? {bot ? 'Its direct room is removed and it leaves every group.' : 'This group is removed from the sidebar.'}</p><div><Button variant="ghost" size="sm" onClick={() => setConfirm(false)}>Keep {bot ? 'bot' : 'group'}</Button><Button variant="destructive" size="sm" disabled={busy} onClick={() => void save(true)}>Confirm delete</Button></div></>
-        : <Button type="button" variant="destructive" size="sm" disabled={!!bot && settings.bots.length <= 1} title={bot && settings.bots.length <= 1 ? 'Keep at least one bot.' : undefined} onClick={() => setConfirm(true)}>Delete {bot ? 'bot' : 'group'}</Button>}{bot && settings.bots.length <= 1 && <p>Keep at least one bot.</p>}</div>
+      <div className="delete-bot">{confirm ? <><p>{tr('hyperBots.settings.deleteNamed', { namedArgs: { name: bot?.name ?? room.name } })} {bot ? tr('hyperBots.settings.botDeleteEffect') : tr('hyperBots.settings.groupDeleteEffect')}</p><div><Button variant="ghost" size="sm" onClick={() => setConfirm(false)}>{bot ? tr('hyperBots.settings.keepBot') : tr('hyperBots.settings.keepGroup')}</Button><Button variant="destructive" size="sm" disabled={busy} onClick={() => void save(true)}>{tr('hyperBots.settings.confirmDelete')}</Button></div></>
+        : <Button type="button" variant="destructive" size="sm" disabled={!!bot && settings.bots.length <= 1} title={bot && settings.bots.length <= 1 ? tr('hyperBots.settings.keepOne') : undefined} onClick={() => setConfirm(true)}>{bot ? tr('hyperBots.settings.deleteBot') : tr('hyperBots.settings.deleteGroup')}</Button>}{bot && settings.bots.length <= 1 && <p>{tr('hyperBots.settings.keepOne')}</p>}</div>
       {error && <p role="alert" className="card__error">{error}</p>}
-    </div><div className="modal__footer"><Button type="button" variant="secondary" size="sm" onClick={onClose}>Cancel</Button><Button type="submit" size="sm" disabled={!name.trim() || stepLimitValue === undefined || busy}>{busy ? 'Saving…' : 'Save'}</Button></div>
+    </div><div className="modal__footer"><Button type="button" variant="secondary" size="sm" onClick={onClose}>{tr('button.cancel')}</Button><Button type="submit" size="sm" disabled={!name.trim() || stepLimitValue === undefined || busy}>{busy ? tr('hyperBots.common.saving') : tr('button.save')}</Button></div>
   </form></HyperBotModal>;
 }

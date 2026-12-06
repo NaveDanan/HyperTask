@@ -1,4 +1,5 @@
 // Copyright (c) HyperTask by NaveDanan. All rights reserved.
+import { plural as translatePlural, tr as translate } from '@/i18n';
 import { fromBinary } from '@bufbuild/protobuf';
 import {
   HyperDocumentPayloadSchema,
@@ -59,7 +60,7 @@ export interface HyperDocumentSessionSnapshot {
 export async function commitHyperDocument(input: HyperDocumentWriteInput): Promise<HyperDocumentWriteResult> {
   const reply = await window.hypertask.core.request(HYPER_DOCUMENT_WRITE_EVENT, hyperDocumentWriteRequest(input));
   if (reply.status === 0) return hyperDocumentWriteReply(reply.payload);
-  let message = 'Could not save the page.';
+  let message = translate('hyperDocument.couldNotSavePage');
   if (reply.status === 1) {
     try {
       message = fromBinary(HyperErrorSchema, reply.payload).msg || message;
@@ -85,15 +86,14 @@ function readPage(doc: DocumentDataPB, view: ViewPB): { shown: HyperDocumentRead
 
 function noticeFor(read: HyperDocumentRead): string | null {
   const parts: string[] = [];
-  if (read.clipped) parts.push('This page is too long to edit here, so it opens read-only and shows only its beginning.');
-  else if (read.unsupported) parts.push('This page was saved by a newer version of HyperTask, so it opens read-only here.');
+  if (read.clipped) parts.push(translate('hyperDocument.pageTooLong'));
+  else if (read.unsupported) parts.push(translate('hyperDocument.newerVersion'));
   if (read.importedMirrorEdit || (!read.legacy && read.importedBlockIds.length > 0)) {
-    parts.push('Changes made to this page in another editor were added to it.');
+    parts.push(translate('hyperDocument.changesMerged'));
   }
   if (read.preservedBlocks.length) {
     const kinds = [...new Set(read.preservedBlocks.map((block) => block.type.replace(/_/g, ' ')))].join(', ');
-    const count = read.preservedBlocks.length;
-    parts.push(`${count} ${count === 1 ? 'block' : 'blocks'} from another editor (${kinds}) can't be shown here and ${count === 1 ? 'is' : 'are'} kept as ${count === 1 ? 'it is' : 'they are'}.`);
+    parts.push(translatePlural('hyperDocument.preservedBlocks', read.preservedBlocks.length, { namedArgs: { kinds } }));
   }
   return parts.length ? parts.join(' ') : null;
 }
@@ -231,7 +231,7 @@ export class HyperDocumentSession {
     this.emit({ status: 'loading', error: null });
     try {
       const result = await DocumentEventOpenDocument({ documentId: this.view.id });
-      if (!result.ok) throw new Error(result.error.msg || 'Could not open document.');
+      if (!result.ok) throw new Error(result.error.msg || translate('hyperDocument.couldNotOpenDocument'));
       if (this.disposed) {
         void closeHyperDocument(this.view.id);
         return;
@@ -282,7 +282,7 @@ export class HyperDocumentSession {
       if (this.disposed) return;
       this.emit({
         status: 'error',
-        error: error instanceof Error ? error.message : 'Could not load document.',
+        error: error instanceof Error ? error.message : translate('hyperDocument.couldNotLoadDocument'),
       });
     }
   }
@@ -383,7 +383,7 @@ export class HyperDocumentSession {
         this.emit({
           status: 'error',
           dirty: true,
-          error: error instanceof Error ? error.message : 'Could not save document.',
+          error: error instanceof Error ? error.message : translate('hyperDocument.couldNotSaveDocument'),
         });
         this.scheduleRetry();
       }

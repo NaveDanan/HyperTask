@@ -1,0 +1,27 @@
+{
+  "hyperView": {
+    "unavailablePageType": "This page type opens in a later milestone of the Electron port.",
+    "actions": "Actions",
+    "smileysPeople": "Smileys & People",
+    "animalsNature": "Animals & Nature",
+    "foodDrink": "Food & Drink",
+    "activities": "Activities",
+    "travelPlaces": "Travel & Places",
+    "objects": "Objects",
+    "symbols": "Symbols",
+    "flags": "Flags",
+    "emojis": "Emojis",
+    "icons": "Icons",
+    "search": "Search",
+    "decreaseFontSize": "Decrease font size",
+    "increaseFontSize": "Increase font size",
+    "unimplemented": "Unimplemented",
+    "cannotPublishReadonly": "You are a readonly user, you can't publish a page.",
+    "teamSpace": "Team space",
+    "private": "Private",
+    "shared": "Shared",
+    "accessOnlyYou": "Only you have access",
+    "archived": "Archived",
+    "retiredChat": "OpenBot Chat has been retired. To start a new conversation, open Hyper-Bot."
+  }
+}

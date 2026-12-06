@@ -1,3 +1,5 @@
+import { tr, useTr } from '@/i18n';
+import type { TrOptions } from '@/i18n/translator';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   HyperAssistantBotCandidate,
@@ -173,13 +175,39 @@ interface ActiveCapture {
   readonly cleanup: () => void;
 }
 
-function normalizeError(error: unknown): string {
-  if (error instanceof Error && error.message.trim()) return error.message;
-  if (typeof error === 'string' && error.trim()) return error;
-  return 'Voice assistant encountered an unexpected error.';
+/**
+ * A notice or error shown in the overlay. App-owned ones keep their key and arguments and are translated when the
+ * overlay renders, so a language switch while it is open updates them; text from a service or the system stays as is.
+ */
+export type HyperVoiceNotice = { readonly key: string; readonly options?: TrOptions } | { readonly text: string };
+
+const voiceNotice = (key: string, options?: TrOptions): HyperVoiceNotice => (options ? { key, options } : { key });
+
+/** An app-owned failure: its message is the English fallback, its notice is translated on render. */
+export class HyperVoiceNoticeError extends Error {
+  constructor(readonly notice: { readonly key: string; readonly options?: TrOptions }) {
+    super(tr(notice.key, notice.options));
+  }
+}
+
+export function renderHyperVoiceNotice(
+  notice: HyperVoiceNotice | null,
+  translate: (key: string, options?: TrOptions) => string,
+): string | null {
+  if (!notice) return null;
+  return 'key' in notice ? translate(notice.key, notice.options) : notice.text;
+}
+
+export function normalizeError(error: unknown): HyperVoiceNotice {
+  if (error instanceof HyperVoiceNoticeError) return error.notice;
+  if (error instanceof Error && error.message.trim()) return { text: error.message };
+  if (typeof error === 'string' && error.trim()) return { text: error };
+  return voiceNotice('hyperVoice.assistant.unexpectedError');
 }
 
 export function useHyperVoiceAssistant() {
+  // Notices are kept as keys and translated here, so an open overlay follows a language switch.
+  const { tr: translate } = useTr();
   const audioChoice = useAudioChoice();
   const clientSettings = useClientSettings();
   const grant = audioChoice === 'off' ? null : audioChoice;
@@ -189,8 +217,8 @@ export function useHyperVoiceAssistant() {
     cloudDest?.provider === 'openrouter' ? cloudDest.model : undefined;
 
   const [phase, setPhase] = useState<HyperVoiceAssistantPhase>('idle');
-  const [statusNotice, setStatusNotice] = useState<string | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<HyperVoiceNotice | null>(null);
+  const [errorMessage, setErrorMessage] = useState<HyperVoiceNotice | null>(null);
   const [preview, setPreview] = useState<SpeechStreamText | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [englishOnlyLocalModel, setEnglishOnlyLocalModel] = useState(false);
@@ -344,13 +372,13 @@ export function useHyperVoiceAssistant() {
       setPreview(committed ? { committed, tentative: '' } : null);
       if (!committed) {
         setPhase('idle');
-        setStatusNotice('No speech remained after voice replacements.');
+        setStatusNotice(voiceNotice('hyperVoice.assistant.emptyAfterReplacements'));
         return;
       }
     }
     if (!trimmed) {
       setPhase('idle');
-      setStatusNotice('No speech detected. Click the sphere or press Ctrl+Alt+Space to try again.');
+      setStatusNotice(voiceNotice('hyperVoice.assistant.noSpeechRetry'));
       return;
     }
     const gen = ++generationRef.current;
@@ -359,7 +387,7 @@ export function useHyperVoiceAssistant() {
     setStatusNotice(null);
     try {
       const api = window.hypertask?.assistant;
-      if (!api) throw new Error('Hyper-Bot assistant service is not ready.');
+      if (!api) throw new HyperVoiceNoticeError({ key: 'hyperVoice.useHyperVoiceAssistant.hyperBotAssistantServiceIsNot' });
       const parsed = await api.parseCommand({
         text: trimmed,
         ...(voiceReplacements ? { voiceReplacements } : {}),
@@ -464,7 +492,7 @@ export function useHyperVoiceAssistant() {
       if (!finalTranscript) {
         setPreview(null);
         setPhase('idle');
-        setStatusNotice('Didn’t catch that. Click the sphere or press Ctrl+Alt+Space to try again.');
+        setStatusNotice(voiceNotice('hyperVoice.assistant.didNotCatch'));
         return;
       }
       await parseTranscript(finalTranscript, { voiceReplacements: settingsRef.current.voiceReplacements });
@@ -497,7 +525,7 @@ export function useHyperVoiceAssistant() {
       !navigator.mediaDevices?.getUserMedia ||
       typeof AudioWorkletNode === 'undefined'
     ) {
-      setErrorMessage('Microphone capture is unavailable in this window.');
+      setErrorMessage(voiceNotice('hyperVoice.assistant.micUnavailable'));
       setPhase('error');
       return;
     }
@@ -550,7 +578,7 @@ export function useHyperVoiceAssistant() {
           } else if (action === 'grace-timeout') {
             disposeCapture();
             setPhase('idle');
-            setStatusNotice('No speech detected. Click the sphere or press Ctrl+Alt+Space to speak.');
+            setStatusNotice(voiceNotice('hyperVoice.assistant.noSpeech'));
           }
         },
         onAnalyser: (analyser) => {
@@ -562,7 +590,7 @@ export function useHyperVoiceAssistant() {
         onError: (message) => {
           if (gen !== generationRef.current) return;
           disposeCapture();
-          setErrorMessage(message);
+          setErrorMessage({ text: message });
           setPhase('error');
         },
       },
@@ -585,7 +613,7 @@ export function useHyperVoiceAssistant() {
 
         if (provider) {
           if (provider === 'openrouter' && !model) {
-            throw new Error('Choose an OpenRouter model in Settings → Voice.');
+            throw new HyperVoiceNoticeError({ key: 'hyperVoice.useHyperVoiceAssistant.chooseAnOpenrouterModelInSettings' });
           }
           await runEnvironmentSpeech(requireCloudSpeechKey(provider), options);
           throwIfVoiceTranscriptionAborted(options.signal);
@@ -598,7 +626,7 @@ export function useHyperVoiceAssistant() {
         const status = await probeLocalSpeech();
         throwIfVoiceTranscriptionAborted(options.signal);
         if (!status || !status.supported) {
-          throw new Error(status?.supported === false ? status.reason : 'Local speech transcription is unavailable.');
+          throw status?.supported === false ? new Error(status.reason) : new HyperVoiceNoticeError({ key: 'hyperVoice.useHyperVoiceAssistant.localSpeechTranscriptionIsUnavailable' });
         }
         if (status.state === 'missing-model') {
           setMissingLocalModel(true);
@@ -634,7 +662,7 @@ export function useHyperVoiceAssistant() {
           onError: (err) => {
             if (gen === generationRef.current) {
               disposeCapture();
-              setErrorMessage(err.message);
+              setErrorMessage(normalizeError(err));
               setPhase('error');
             }
           },
@@ -742,7 +770,7 @@ export function useHyperVoiceAssistant() {
         catalog.models.find((m) => m.languages.includes('he') && m.languages.includes('en')) ??
         catalog.models[0];
       if (!target) {
-        throw new Error('No local speech model was found in the catalog.');
+        throw new HyperVoiceNoticeError({ key: 'hyperVoice.useHyperVoiceAssistant.noLocalSpeechModelWasFound' });
       }
       if (target.state !== 'installed') {
         const poll = setInterval(() => {
@@ -767,7 +795,7 @@ export function useHyperVoiceAssistant() {
       setEnglishOnlyLocalModel(false);
       setDownloadingModel(false);
       setPhase('idle');
-      setStatusNotice('Multilingual voice model ready (English + Hebrew).');
+      setStatusNotice(voiceNotice('hyperVoice.assistant.multilingualModelReady'));
     } catch (error) {
       setDownloadingModel(false);
       setDownloadProgress(null);
@@ -874,7 +902,7 @@ export function useHyperVoiceAssistant() {
       if (gen !== generationRef.current) return;
       if (!snapshot) {
         setExecution(null);
-        setErrorMessage('This bot request is no longer available.');
+        setErrorMessage(voiceNotice('hyperVoice.assistant.requestUnavailable'));
         setPhase('error');
         return;
       }
@@ -904,7 +932,7 @@ export function useHyperVoiceAssistant() {
       if (status === 'done') {
         setPhase('done');
       } else if (status === 'failed') {
-        setErrorMessage(failed?.error ?? 'The bot could not finish this request.');
+        setErrorMessage(failed?.error ? { text: failed.error } : voiceNotice('hyperVoice.assistant.requestFailed'));
         setPhase('error');
       }
     },
@@ -928,7 +956,7 @@ export function useHyperVoiceAssistant() {
     if (!plan.signedIn || unresolvedCount > 0 || (groupBotIds ? groupBotIds.length < 2 : !selectedBot)) return;
     const api = window.hypertask?.assistant;
     if (!api) {
-      setErrorMessage('Hyper-Bot assistant service is unavailable.');
+      setErrorMessage(voiceNotice('hyperVoice.assistant.serviceUnavailable'));
       setPhase('error');
       return;
     }
@@ -939,7 +967,7 @@ export function useHyperVoiceAssistant() {
 
     const openRoom = async (roomId: string) => {
       const desktop = window.hypertask?.desktop;
-      if (!desktop) throw new Error('Hyper-Bot window is unavailable.');
+      if (!desktop) throw new HyperVoiceNoticeError({ key: 'hyperVoice.useHyperVoiceAssistant.hyperBotWindowIsUnavailable' });
       await desktop.openMain({ route: 'hyper-bots', roomId });
       if (gen === generationRef.current) cancelAndHide();
     };
@@ -987,7 +1015,7 @@ export function useHyperVoiceAssistant() {
       });
       if (gen !== generationRef.current) return;
       if (!result.ok || !result.roomId) {
-        setErrorMessage(result.error ?? 'Could not send command to Hyper-Bot.');
+        setErrorMessage(result.error ? { text: result.error } : voiceNotice('hyperVoice.assistant.dispatchFailed'));
         setPhase('error');
         return;
       }
@@ -1064,7 +1092,7 @@ export function useHyperVoiceAssistant() {
         });
         if (gen !== generationRef.current) return;
         if (res && !res.ok && res.error) {
-          setErrorMessage(res.error);
+          setErrorMessage({ text: res.error });
         }
         if (execution) {
           await syncExecutionSnapshot(execution.roomId, execution.runId, execution.messageId, gen);
@@ -1163,8 +1191,8 @@ export function useHyperVoiceAssistant() {
   return {
     phase,
     pinned: isVoiceAssistantPinned(phase),
-    statusNotice,
-    errorMessage,
+    statusNotice: renderHyperVoiceNotice(statusNotice, translate),
+    errorMessage: renderHyperVoiceNotice(errorMessage, translate),
     preview,
     elapsedSeconds,
     englishOnlyLocalModel,

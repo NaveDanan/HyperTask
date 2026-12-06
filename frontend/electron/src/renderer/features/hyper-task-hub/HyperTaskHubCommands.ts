@@ -5,6 +5,7 @@ import { useHyperHubBriefRequest } from './brief/useHyperHubBriefRequest';
 import { hyperOpenTaskHub } from './HyperTaskHubNavigation';
 import { hyperSelectMeetings, hyperSelectToday } from './state/HyperTaskHubSelectors';
 import { useHyperTaskHub } from './state/useHyperTaskHub';
+import { useTr } from '@/i18n';
 
 export interface HyperTaskHubCommand {
   id: 'do-first' | 'triage' | 'prep';
@@ -17,24 +18,25 @@ const hyperCommandWords = ['task hub', 'do this first', 'triage', 'prep', 'meeti
 
 /** The Task Hub commands to show for a palette query; all of them when the query is empty. */
 export function useHyperTaskHubCommands(query: string | null | undefined): HyperTaskHubCommand[] {
+  const { tr } = useTr();
   const snapshot = useHyperTaskHub(s => s.snapshot);
   useEffect(() => { if (!useHyperTaskHub.getState().snapshot) void useHyperTaskHub.getState().load(); }, []);
-  const commands = useMemo<HyperTaskHubCommand[]>(() => {
+  const { ready, today, triage, meeting } = useMemo(() => {
     const ready = !!snapshot?.settings.setupComplete;
     const today = snapshot && ready ? hyperSelectToday(snapshot) : null;
     const triage = snapshot?.tasks.filter(task => task.state === 'review').length ?? 0;
     const now = Date.now();
     const meeting = snapshot && ready ? hyperSelectMeetings(snapshot, { now: { kind: 'instant', iso: new Date(now).toISOString() } })
       .find(item => Date.parse(item.agendaItem.interval.start.iso) > now) ?? null : null;
-    const list: HyperTaskHubCommand[] = [
-      { id: 'do-first', label: 'Task Hub: Do this first', detail: today?.recommendation?.task.title ?? (ready ? undefined : 'Set up Task Hub'), run: () => hyperOpenTaskHub('focus') },
-      { id: 'triage', label: 'Task Hub: Triage', detail: triage ? `${triage} to triage` : undefined, run: () => hyperOpenTaskHub('board') },
+    return { ready, today, triage, meeting };
+  }, [snapshot]);
+  const commands: HyperTaskHubCommand[] = [
+      { id: 'do-first', label: tr('hyperTaskHub.page.focusCommand'), detail: today?.recommendation?.task.title ?? (ready ? undefined : tr('hyperTaskHub.page.setUpTaskHub')), run: () => hyperOpenTaskHub('focus') },
+      { id: 'triage', label: tr('hyperTaskHub.page.triageCommand'), detail: triage ? tr('hyperTaskHub.board.triageCount', { namedArgs: { count: triage } }) : undefined, run: () => hyperOpenTaskHub('board') },
     ];
     if (meeting && !meeting.agendaItem.private) {
-      list.push({ id: 'prep', label: `Prep: ${meeting.agendaItem.title ?? 'next meeting'}`, run: () => { useHyperHubBriefRequest.getState().open(meeting.agendaItem.id); hyperOpenTaskHub(); } });
+      commands.push({ id: 'prep', label: tr('hyperTaskHub.page.prepareCommand', { namedArgs: { meeting: meeting.agendaItem.title ?? tr('hyperTaskHub.page.nextMeeting') } }), run: () => { useHyperHubBriefRequest.getState().open(meeting.agendaItem.id); hyperOpenTaskHub(); } });
     }
-    return list;
-  }, [snapshot]);
   const needle = query?.trim().toLocaleLowerCase() ?? '';
   if (!needle) return commands;
   // Show the commands for Task Hub words, and Prep when the meeting's name matches.

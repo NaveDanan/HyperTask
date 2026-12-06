@@ -66,7 +66,7 @@ function AccountUserProfile({ user }: { user: UserProfilePB }) {
       <button type="button" className="inline-flex rounded-full focus-visible:ring-2 focus-visible:ring-ring" onClick={pickIcon} aria-label={tr('settings.accountPage.general.changeProfilePicture')}><AFAvatar url={user.iconUrl} name={name} size="l" /></button>
     </Tooltip>
     <div className="min-w-0 flex-1">{editing ? <SettingsInputField value={name} text={text} setText={setText} autoFocus onSave={() => save(text)} onBlur={(value) => save(value)} onCancel={() => setEditing(false)} onEscape={() => setEditing(false)} /> :
-      <div className="flex items-center gap-1"><span className="truncate text-sm font-medium">{name}</span><Button variant="ghost" size="icon-sm" aria-label="Rename" onClick={() => { setText(name); setEditing(true); }}><PencilLine className="size-4" /></Button></div>}
+      <div className="flex items-center gap-1"><span className="truncate text-sm font-medium">{name}</span><Button variant="ghost" size="icon-sm" aria-label={tr('hyperSettings.accountPage.rename')} onClick={() => { setText(name); setEditing(true); }}><PencilLine className="size-4" /></Button></div>}
     </div>
   </div>} />;
 }
@@ -81,7 +81,7 @@ function EmailSection({ user }: { user: UserProfilePB }) {
 function PasswordSection() {
   const { tr } = useTr();
   const hasPassword = usePasswordStore((s) => s.hasPassword);
-  return <SettingsRow label={tr('newSettings.myAccount.password.title')} control={<Button variant="outline" size="sm" onClick={hasPassword ? showChangePasswordDialog : showSetupPasswordDialog}>{hasPassword ? tr('newSettings.myAccount.password.changePassword') : tr('newSettings.myAccount.password.setupPassword')}</Button>} />;
+  return <SettingsRow label={tr('hyperSettings.account.password.title')} control={<Button variant="outline" size="sm" onClick={hasPassword ? showChangePasswordDialog : showSetupPasswordDialog}>{hasPassword ? tr('hyperSettings.account.password.changePassword') : tr('hyperSettings.account.password.setupPassword')}</Button>} />;
 }
 
 /** The "Log in" dialog: HyperDialog(375×485) with a back/close header and email + password sign-in. */
@@ -104,11 +104,11 @@ function LoginDialog({ close, didLogin }: { close: () => void; didLogin: () => v
   }, [emailError, passwordError]);
   const submit = () => void signInActions.signInWithEmailAndPassword(email.current?.value() ?? '', password.current?.value() ?? '');
   return <div className="flex max-h-[30rem] w-[min(24rem,calc(100vw-5rem))] flex-col gap-4 overflow-y-auto rounded-xl bg-popover p-4 text-popover-foreground shadow-xl ring-1 ring-foreground/10">
-    <div className="flex items-center"><Button variant="ghost" size="sm" onClick={close}><ArrowLeft className="size-4" />{tr('button.back')}</Button><Button variant="ghost" size="icon-sm" className="ml-auto" aria-label="Close" onClick={close}><X className="size-4" /></Button></div>
+    <div className="flex items-center"><Button variant="ghost" size="sm" onClick={close}><ArrowLeft className="hyper-mirror-icon size-4" />{tr('button.back')}</Button><Button variant="ghost" size="icon-sm" className="ms-auto" aria-label={tr('hyperSettings.navigation.close')} onClick={close}><X className="size-4" /></Button></div>
     <h2 className="text-base font-medium">{tr('settings.accountPage.login.loginLabel')}</h2>
     <AFTextField ref={email} size="m" hintText={tr('signIn.pleaseInputYourEmail')} type="email" autoFocus onSubmitted={() => password.current?.focus()} />
-    <AFTextField ref={password} size="m" hintText={tr('signIn.enterPassword')} obscureText onSubmitted={submit} />
-    <Button size="lg" className="w-full" disabled={isSubmitting} onClick={submit}>{tr('signIn.continueWithPassword')}</Button>
+    <AFTextField ref={password} size="m" hintText={tr('hyperSettings.account.signIn.enterPassword')} obscureText onSubmitted={submit} />
+    <Button size="lg" className="w-full" disabled={isSubmitting} onClick={submit}>{tr('hyperSettings.account.signIn.continueWithPassword')}</Button>
     {successOrFail && !successOrFail.ok && <div className="text-sm text-destructive">{successOrFail.message}</div>}
   </div>;
 }
@@ -142,7 +142,7 @@ function SignInOutSection({ signIn, didLogout, didLogin }: { signIn: boolean; di
 function AppVersion() {
   const { tr } = useTr();
   const version = useAppStore((s) => s.info?.version ?? '');
-  return <SettingsRow label={<div className="flex items-center gap-3"><HyperLogo size={32} /><div className="flex flex-col gap-1"><span className="text-sm font-semibold">HyperTask</span><span className="font-mono text-xs text-muted-foreground">{tr('settings.accountPage.officialVersion', { namedArgs: { version } })}</span></div></div>} control={<Badge variant="success-light" size="sm">{tr('settings.accountPage.isUpToDate')}</Badge>} />;
+  return <SettingsRow label={<div className="flex items-center gap-3"><HyperLogo size={32} /><div className="flex flex-col gap-1"><span className="text-sm font-semibold">HyperTask</span><span className="font-mono text-xs text-muted-foreground">{tr('hyperSettings.account.officialVersion', { namedArgs: { version } })}</span></div></div>} control={<Badge variant="success-light" size="sm">{tr('hyperSettings.account.isUpToDate')}</Badge>} />;
 }
 
 const DELETE_CONFIRM_TEXTS = ['delete my account', 'deletemyaccount', 'DELETE MY ACCOUNT', 'DELETEMYACCOUNT'];
@@ -150,7 +150,7 @@ const DELETE_CONFIRM_TEXTS = ['delete my account', 'deletemyaccount', 'DELETE MY
 /** deleteMyAccount: checkbox, then the confirmation text, then UserEventDeleteAccount. */
 export function deleteAccountCheck(text: string, checked: boolean): 'unchecked' | 'mismatch' | null {
   if (!checked) return 'unchecked';
-  if (!DELETE_CONFIRM_TEXTS.includes(text) && text !== tr('newSettings.myAccount.deleteAccount.confirmHint3')) return 'mismatch';
+  if (!DELETE_CONFIRM_TEXTS.includes(text) && text !== tr('hyperSettings.account.deleteAccount.confirmHint3')) return 'mismatch';
   return null;
 }
 
@@ -158,9 +158,9 @@ function AccountDeletionBody({ textRef, checkedRef }: { textRef: { current: stri
   const { tr } = useTr();
   const [checked, setChecked] = useState(false);
   return <div className="flex flex-col gap-3 text-sm">
-    <div>{tr('newSettings.myAccount.deleteAccount.confirmHint1')}</div>
-    <Input placeholder={tr('newSettings.myAccount.deleteAccount.confirmHint3')} onChange={(event) => (textRef.current = event.target.value)} />
-    <label className="flex items-start gap-2"><Checkbox checked={checked} onCheckedChange={() => { checkedRef.current = !checked; setChecked(!checked); }} /><span>{tr('newSettings.myAccount.deleteAccount.confirmHint2')}</span></label>
+    <div>{tr('hyperSettings.account.deleteAccount.confirmHint1')}</div>
+    <Input placeholder={tr('hyperSettings.account.deleteAccount.confirmHint3')} onChange={(event) => (textRef.current = event.target.value)} />
+    <label className="flex items-start gap-2"><Checkbox checked={checked} onCheckedChange={() => { checkedRef.current = !checked; setChecked(!checked); }} /><span>{tr('hyperSettings.account.deleteAccount.confirmHint2')}</span></label>
   </div>;
 }
 
@@ -180,11 +180,11 @@ function AccountDeletion({ closeDialog }: { closeDialog: () => void }) {
       onConfirm: async (close) => {
         const problem = deleteAccountCheck(textRef.current.trim(), checkedRef.current);
         if (problem === 'unchecked') {
-          showToast({ message: tr('newSettings.myAccount.deleteAccount.checkToConfirmError'), type: 'warning' });
+          showToast({ message: tr('hyperSettings.account.deleteAccount.checkToConfirmError'), type: 'warning' });
           return;
         }
         if (problem === 'mismatch') {
-          showToast({ message: tr('newSettings.myAccount.deleteAccount.confirmTextValidationFailed'), type: 'warning' });
+          showToast({ message: tr('hyperSettings.account.deleteAccount.confirmTextValidationFailed'), type: 'warning' });
           return;
         }
         const result = await UserEventDeleteAccount();
@@ -192,7 +192,7 @@ function AccountDeletion({ closeDialog }: { closeDialog: () => void }) {
           showToast({ message: result.error.msg, type: 'error' });
           return;
         }
-        showToast({ message: tr('newSettings.myAccount.deleteAccount.deleteAccountSuccess') });
+        showToast({ message: tr('hyperSettings.account.deleteAccount.deleteAccountSuccess') });
         close();
         window.setTimeout(() => {
           closeDialog();
@@ -201,7 +201,7 @@ function AccountDeletion({ closeDialog }: { closeDialog: () => void }) {
       },
     });
   };
-  return <SettingsSection title={tr('button.deleteAccount')}><SettingsGroup className="border-destructive/30"><SettingsRow label={tr('button.deleteAccount')} description={tr('newSettings.myAccount.deleteAccount.description')} destructive control={<Button variant="destructive" size="sm" onClick={onTap}>{tr('button.deleteAccount')}</Button>} /></SettingsGroup></SettingsSection>;
+  return <SettingsSection title={tr('button.deleteAccount')}><SettingsGroup className="border-destructive/30"><SettingsRow label={tr('button.deleteAccount')} description={tr('hyperSettings.account.deleteAccount.description')} destructive control={<Button variant="destructive" size="sm" onClick={onTap}>{tr('button.deleteAccount')}</Button>} /></SettingsGroup></SettingsSection>;
 }
 
 /** SettingsAccountView (pages/settings_account_view.dart). */
@@ -212,11 +212,11 @@ export function AccountPage({ user, closeDialog, didLogout, snapshotAuthType }: 
   const authType = user.userAuthType;
   return (
     <SettingsBody title={tr('newSettings.myAccount.title')} autoSeparate={false}>
-      <SettingsCategory key="profile" title={tr('newSettings.myAccount.myProfile')}>
+      <SettingsCategory key="profile" title={tr('hyperSettings.account.myProfile')}>
         <AccountUserProfile user={user} />
       </SettingsCategory>
       {authEnabled && authType !== AuthTypePB.Local && (
-        <SettingsCategory key="account" title={tr('newSettings.myAccount.myAccount')}>
+        <SettingsCategory key="account" title={tr('hyperSettings.account.myAccount')}>
           <EmailSection user={user} />
           <PasswordSection />
           <SignInOutSection signIn={false} didLogout={didLogout} didLogin={closeDialog} />
@@ -227,9 +227,9 @@ export function AccountPage({ user, closeDialog, didLogout, snapshotAuthType }: 
           <SignInOutSection signIn didLogout={didLogout} didLogin={closeDialog} />
         </SettingsCategory>
       )}
-      <SettingsCategory key="about" title={tr('newSettings.myAccount.aboutHypertask')}>
+      <SettingsCategory key="about" title={tr('hyperSettings.account.aboutHypertask')}>
         <AppVersion />
-        <div className="px-4 py-3 text-xs text-muted-foreground">Developed by NaveDanan</div>
+        <div className="px-4 py-3 text-xs text-muted-foreground">{tr('hyperSettings.accountPage.developedByNavedanan')}</div>
       </SettingsCategory>
       {snapshotAuthType === AuthTypePB.Server && <AccountDeletion key="delete" closeDialog={closeDialog} />}
     </SettingsBody>

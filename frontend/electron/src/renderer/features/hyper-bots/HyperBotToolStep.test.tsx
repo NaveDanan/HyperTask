@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { withHyperTestLocale } from '@/i18n/HyperLocaleTestHelpers';
 import { HYPER_BOTS_DEFAULT_SETTINGS, hyperBotsWithDirectRooms, type HyperBotsApproval, type HyperBotsSettings } from '@shared/HyperBots';
 import { HyperBotTurnTools } from './HyperBotApproval';
 import { HyperBotSettingsDialog, hyperBotParseStepLimit } from './HyperBotSettingsDialog';
@@ -56,6 +57,20 @@ describe('HyperBotTurnTools compact steps', () => {
     expect(view.row(2).querySelector('.hb-tool-step__status')!.textContent).toBe('running');
   });
 
+  it('isolates English-led mixed summaries and mirrors Hebrew steps', () => {
+    const mixed = 'Mark 7 Outlook messages: add מבצעים';
+    const hebrew = 'Outlook סימן שבע הודעות: מבצעים';
+    const view = mountTools([approval(1, { summary: mixed }), approval(2, { summary: hebrew })]);
+    const snippet = (n: number) => view.row(n).querySelector('.hb-tool-step__snippet')!;
+    expect(snippet(1).getAttribute('dir')).toBe('auto');
+    expect(snippet(1).textContent).toBe(mixed);
+    expect(view.step(2).getAttribute('dir')).toBe('rtl');
+    expect(snippet(2).getAttribute('dir')).toBe('rtl');
+    expect(snippet(2).textContent).toBe(hebrew);
+    act(() => view.row(2).click());
+    expect(view.details(2).querySelector('.hb-tool-step__summary')?.getAttribute('dir')).toBe('rtl');
+  });
+
   it('expands on click and on Enter or Space, and collapses again', () => {
     const view = mountTools([approval(1)]);
     act(() => view.row(1).click());
@@ -100,7 +115,7 @@ describe('HyperBotTurnTools compact steps', () => {
     expect(card.textContent).toContain('Waiting for you');
     expect(card.textContent).toContain('Create OPS issue "Fix login"');
     expect(card.querySelector('[aria-expanded]')).toBeNull();
-    const approve = [...card.querySelectorAll('button')].find(button => button.textContent === 'Approve')!;
+    const approve = [...card.querySelectorAll('button')].find(button => button.textContent === 'Create issue')!;
     act(() => approve.click());
     expect(view.onDecide).toHaveBeenCalledWith(id(1), true);
     expect(view.container.querySelectorAll('.hb-tool-step')).toHaveLength(1);
@@ -109,7 +124,9 @@ describe('HyperBotTurnTools compact steps', () => {
   it('styles steps as single truncated lines that work right to left', () => {
     expect(css).toMatch(/\.hb-tool-step__snippet \{[^}]*white-space: nowrap;[^}]*text-overflow: ellipsis;/);
     expect(css).toMatch(/\.hb-tool-step__title \{[^}]*text-overflow: ellipsis;/);
-    expect(css).toMatch(/\.hb-tool-step__chevron:dir\(rtl\) \{ transform: scaleX\(-1\); \}/);
+    const { row } = mountTools([approval(1)]);
+    expect(row(1).querySelector('.hb-tool-step__chevron')?.classList.contains('hyper-mirror-icon')).toBe(true);
+    expect(css).toMatch(/\.hb-tool-step\[data-open\] \.hb-tool-step__chevron \{ rotate: calc\(90deg \* var\(--hyper-inline-sign\)\); \}/);
     expect(css).toMatch(/\.hb-turn-tools \{[^}]*padding-inline-start: 12px;/);
     expect(css).toMatch(/\.hb-tool-step__snippet--error,/);
   });
@@ -169,5 +186,22 @@ describe('HyperBotSettingsDialog step limit', () => {
     const view = mountDialog(hyperBotsWithDirectRooms(structuredClone(HYPER_BOTS_DEFAULT_SETTINGS)));
     await act(async () => { view.submit().click(); });
     expect('stepLimit' in view.onSave.mock.calls[0]![0]).toBe(false);
+  });
+});
+
+it('uses Hebrew tool status, access labels and dual step count', async () => {
+  await withHyperTestLocale('he', () => {
+    const view = mountTools([
+      approval(1), approval(2, { status: 'pending', turnId: 'turn-1' }),
+      approval(3, { status: 'pending', turnId: 'turn-1' }),
+    ]);
+    expect(view.container.querySelector('ol')?.getAttribute('aria-label')).toBe('כלים ששימשו במענה הזה');
+    expect(view.container.querySelector('.hb-approval__count')?.textContent).toBe('שתי פעולות');
+    expect(view.row(1).querySelector('.hb-tool-step__status')?.textContent).toBe('הושלם (לפי מדיניות ההרשאות)');
+    press(view.row(1), 'Enter');
+    expect(view.details(1).querySelector('.hb-tool-step__meta')?.textContent).toContain('Scribe · קריאה · אל Outlook');
+    act(() => mounted!.root.unmount());
+    view.container.remove();
+    mounted = null;
   });
 });

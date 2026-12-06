@@ -20,41 +20,42 @@ import { hyperWriteSourceName } from './writeback/HyperWriteBackDialog';
 import { HyperWriteBackController, hyperLatestWrite, hyperWritableSources, useHyperWriteBackRequest } from './writeback/useHyperWriteBackFlow';
 import { HyperTaskHubClient } from './state/HyperTaskHubClient';
 import { useHyperTaskHub } from './state/useHyperTaskHub';
+import { useTr, tr } from '@/i18n';
 
 const hyperHubRejections: Record<HyperHubRejectCode, string> = {
-  'scope-changed': 'Your account or workspace changed. Task Hub reloaded.',
-  'revision-conflict': 'Task Hub changed while you were working. Try again.',
-  unavailable: 'Task Hub is unavailable right now.',
-  'access-denied': 'That source is no longer available to you.',
-  invalid: 'That change is not allowed.',
+  'scope-changed': 'hyperTaskHub.page.scopeChanged',
+  'revision-conflict': 'hyperTaskHub.page.revisionConflict',
+  unavailable: 'hyperTaskHub.page.unavailable',
+  'access-denied': 'hyperTaskHub.page.accessDenied',
+  invalid: 'hyperTaskHub.page.invalid',
 };
 
 /** What a toast says after a local action; undo has no toast of its own. */
 function hyperHubFeedbackDone(event: HyperHubFeedbackEvent): string | null {
   switch (event.type) {
-    case 'accept': return 'Accepted into Next';
-    case 'dismiss': return 'Dismissed';
-    case 'pin': return 'Pinned to the top';
-    case 'unpin': return 'Unpinned';
-    case 'snooze': return 'Snoozed';
-    case 'not-today': return 'Moved out of today';
-    case 'set-state': return event.state === 'done' ? 'Done for you' : event.state === 'doing' ? 'Started' : `Moved to ${hyperHubStateLabels[event.state]}`;
-    case 'reorder': return 'Order updated';
-    case 'reschedule': return 'Block fixed at the new time';
-    case 'link': return 'Linked';
-    case 'unlink': return 'Unlinked';
-    case 'merge': return 'Merged';
-    case 'split': return 'Split';
-    case 'declare-availability': return 'Free window added';
-    case 'clear-availability': return 'Free windows cleared';
+    case 'accept': return tr('hyperTaskHub.page.acceptedIntoNext');
+    case 'dismiss': return tr('hyperTaskHub.board.dismissed');
+    case 'pin': return tr('hyperTaskHub.page.pinnedToTheTop');
+    case 'unpin': return tr('hyperTaskHub.page.unpinned');
+    case 'snooze': return tr('hyperTaskHub.board.snoozed');
+    case 'not-today': return tr('hyperTaskHub.page.movedOutOfToday');
+    case 'set-state': return event.state === 'done' ? tr('hyperTaskHub.page.doneForYou') : event.state === 'doing' ? tr('hyperTaskHub.page.started') : tr('hyperTaskHub.page.stateMoved', { namedArgs: { state: tr(hyperHubStateLabels[event.state]) } });
+    case 'reorder': return tr('hyperTaskHub.page.orderUpdated');
+    case 'reschedule': return tr('hyperTaskHub.page.blockFixedAtTheNewTime');
+    case 'link': return tr('hyperTaskHub.page.linked');
+    case 'unlink': return tr('hyperTaskHub.page.unlinked');
+    case 'merge': return tr('hyperTaskHub.page.merged');
+    case 'split': return tr('hyperTaskHub.page.split');
+    case 'declare-availability': return tr('hyperTaskHub.page.freeWindowAdded');
+    case 'clear-availability': return tr('hyperTaskHub.page.freeWindowsCleared');
     case 'undo': return null;
-    default: return event.type === 'edit' ? 'Updated'
-      : event.type === 'reject-match' ? 'Kept separate'
-      : event.type === 'mark-prepared' ? 'Marked as prepared'
-      : event.type === 'add-prep-task' ? 'Prep task added'
-      : event.type === 'block-before' ? 'Blocked 15 minutes before the meeting'
-      : event.type === 'set-matrix-quadrant' ? `Moved to ${hyperMatrixTitle(event.quadrant)}`
-      : 'Saved';
+    default: return event.type === 'edit' ? tr('hyperTaskHub.page.updated')
+      : event.type === 'reject-match' ? tr('hyperTaskHub.page.keptSeparate')
+      : event.type === 'mark-prepared' ? tr('hyperTaskHub.page.markedAsPrepared')
+      : event.type === 'add-prep-task' ? tr('hyperTaskHub.page.prepTaskAdded')
+      : event.type === 'block-before' ? tr('hyperTaskHub.page.blocked15MinutesBeforeTheMeeting')
+      : event.type === 'set-matrix-quadrant' ? tr('hyperTaskHub.page.quadrantMoved', { namedArgs: { quadrant: hyperMatrixTitle(event.quadrant) } })
+      : tr('hyperTaskHub.page.saved');
   }
 }
 
@@ -72,7 +73,7 @@ function hyperHubSourceOffer(event: HyperHubFeedbackEvent): { label: string; onC
   const target = hyperWritableSources(task).find(({ source, write: writeSource }) => source.statusWrite?.available && snapshot.settings.writeBack?.[writeSource]?.enabled);
   if (!target) return undefined;
   const state = event.state;
-  return { label: `Also update ${hyperWriteSourceName[target.write]}…`, onClick: () => useHyperWriteBackRequest.getState().open({ title: task.title, writeSource: target.write, source: target.source, intent: { kind: 'state', state } }) };
+  return { label: tr('hyperTaskHub.page.alsoUpdate', { namedArgs: { source: hyperWriteSourceName[target.write] } }), onClick: () => useHyperWriteBackRequest.getState().open({ title: task.title, writeSource: target.write, source: target.source, intent: { kind: 'state', state } }) };
 }
 
 /** Re-renders each minute so relative times, "today" and the now line stay current. */
@@ -85,6 +86,7 @@ function useHyperHubNow(): number {
 const hyperHubViewKey = (userId: string) => `hyperTaskHubView:${userId}`;
 
 export function HyperTaskHubPage({ userProfile }: { userProfile?: UserProfilePB | null }) {
+  const { tr } = useTr();
   const snapshot = useHyperTaskHub(s => s.snapshot);
   const loading = useHyperTaskHub(s => s.loading);
   const error = useHyperTaskHub(s => s.error);
@@ -123,7 +125,7 @@ export function HyperTaskHubPage({ userProfile }: { userProfile?: UserProfilePB 
   const onFeedback = useCallback(async (event: HyperHubFeedbackEvent) => {
     const send = (next: HyperHubFeedbackEvent) => useHyperTaskHub.getState().sendFeedback(next);
     const result = await send(event);
-    if (!result.ok) { toast.error(hyperHubRejections[result.code]); return; }
+    if (!result.ok) { toast.error(tr(hyperHubRejections[result.code])); return; }
     const done = hyperHubFeedbackDone(event);
     if (!done) return;
     const ledgerEntryId = result.ledgerEntryId;
@@ -135,19 +137,19 @@ export function HyperTaskHubPage({ userProfile }: { userProfile?: UserProfilePB 
       : 'meetingId' in event ? { type: 'undo', meetingId: event.meetingId, ledgerEntryId, scopeGeneration: result.scopeGeneration, expectedRevision: result.revision }
       : null;
     const offer = hyperHubSourceOffer(event);
-    toast(done, undo ? { cancel: offer, action: { label: 'Undo', onClick: () => {
+    toast(done, undo ? { cancel: offer, action: { label: tr('hyperTaskHub.page.undo'), onClick: () => {
       const latest = useHyperTaskHub.getState().snapshot;
       const current = latest ? { ...undo, scopeGeneration: latest.scopeGeneration, expectedRevision: latest.revision } as HyperHubFeedbackEvent : undo;
-      void send(current).then(outcome => { if (!outcome.ok) toast.error(hyperHubRejections[outcome.code]); });
+      void send(current).then(outcome => { if (!outcome.ok) toast.error(tr(hyperHubRejections[outcome.code])); });
     } } } : offer ? { cancel: offer } : undefined);
   }, []);
   const onOpenSource = useCallback(async (source: HyperHubSourceRef) => {
     if (!source.openable || !source.handle) {
-      toast.error('No openable source link is available for this task.');
+      toast.error(tr('hyperTaskHub.page.noSourceLink'));
       return;
     }
     const result = await useHyperTaskHub.getState().openSource(source.handle);
-    if (!result.ok) toast.error(hyperHubRejections[result.code]);
+    if (!result.ok) toast.error(tr(hyperHubRejections[result.code]));
   }, []);
   // The gear runs first-run setup until setup is complete, then opens Settings → Task Hub (M5 E5).
   const openSetup = useCallback(() => {
@@ -157,16 +159,16 @@ export function HyperTaskHubPage({ userProfile }: { userProfile?: UserProfilePB 
   const saveSetup = useCallback(async (scope: HyperHubSetupScope) => {
     await useHyperTaskHub.getState().setSetupScope(scope);
     const failure = useHyperTaskHub.getState().error;
-    if (failure) throw new Error(failure in hyperHubRejections ? hyperHubRejections[failure as HyperHubRejectCode] : failure);
-    toast('Task Hub is importing your tasks');
+    if (failure) throw new Error(failure in hyperHubRejections ? tr(hyperHubRejections[failure as HyperHubRejectCode]) : failure);
+    toast(tr('hyperTaskHub.page.taskHubIsImportingYourTasks'));
   }, []);
   const onOpenHandle = useCallback(async (handle: string) => {
     const result = await useHyperTaskHub.getState().openSource(handle);
-    if (!result.ok) toast.error(hyperHubRejections[result.code]);
+    if (!result.ok) toast.error(tr(hyperHubRejections[result.code]));
   }, []);
   const loadSetupOptions = useCallback(() => useHyperTaskHub.getState().getSetupOptions(), []);
   const defaultJiraProject = userProfile ? getHyperJiraStore(userId).getState().config?.projectKey : undefined;
-  const errorText = error && error in hyperHubRejections ? hyperHubRejections[error as HyperHubRejectCode] : error;
+  const errorText = error && error in hyperHubRejections ? tr(hyperHubRejections[error as HyperHubRejectCode]) : error;
 
   return <>
     <HyperTaskHubView snapshot={snapshot} loading={loading && !snapshot} refreshing={loading && !!snapshot} error={errorText} nowMs={nowMs}

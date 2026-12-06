@@ -174,9 +174,13 @@ export const hyperBotHasTool = (bot: Pick<HyperBotConfig, 'tools'>, name: string
 /** Core tools are implicit; a stored list never keeps them, so removing a domain never leaves an unknown tool behind. */
 export const hyperBotWithoutCoreTools = <T extends Pick<HyperBotConfig, 'tools'>>(bot: T): T =>
   bot.tools.some(hyperBotIsCoreTool) ? { ...bot, tools: bot.tools.filter(name => !hyperBotIsCoreTool(name)) } : bot;
+/** A mail write the bot asked to save as a draft only: Save to Drafts is the only way it can be approved or run. */
+export function hyperBotsDraftOnly(tool: string, args: unknown): boolean {
+  return !!HYPER_BOTS_TOOLS[tool as HyperBotsToolName]?.delivery && (args as { draftOnly?: unknown } | null)?.draftOnly === true;
+}
 export function hyperBotsMailDelivery(tool: string, args: unknown, choice: HyperBotsDelivery): HyperBotsDelivery | null {
   if (!HYPER_BOTS_TOOLS[tool as HyperBotsToolName]?.delivery) return null;
-  return (args as { draftOnly?: unknown } | null)?.draftOnly === true ? 'draft' : choice;
+  return hyperBotsDraftOnly(tool, args) ? 'draft' : choice;
 }
 /** Pre-allowing reads is set per kind in Bot settings: calendar reads, mail reads, and people directory search. */
 export const HYPER_BOTS_READ_POLICIES: { label: string; allow: string; tools: HyperBotsReadToolName[] }[] = [
@@ -185,7 +189,21 @@ export const HYPER_BOTS_READ_POLICIES: { label: string; allow: string; tools: Hy
   { label: 'Directory & Outlook people search', allow: 'Allow employee & Outlook contact search without asking', tools: ['outlook_search_people'] },
 ];
 /** A line of an approval card, built in main from the call and what it acts on (sender account, recipients, the message). */
-export interface HyperBotsCardRow { label: string; value: string; tone?: 'warning'; long?: boolean }
+export interface HyperBotsCardRow {
+  label: string; value: string; tone?: 'warning'; long?: boolean;
+  /**
+   * A stable id the renderer translates the label by (hyperBots.approval.row.<id>); `label` stays the English fallback.
+   * Rows whose label carries data use it with `count` ("Messages (12)" is id "messages", count 12).
+   */
+  id?: string; count?: number;
+  /** A long value shown folded, for the owner to open (every value of an Excel write). */
+  folded?: boolean;
+}
+/**
+ * Text the renderer builds in the owner's language from a catalog template (hyperBots.approval.text.<key>) and these
+ * values; the English text it accompanies stays the fallback. Values are names, paths and addresses, never translated.
+ */
+export interface HyperBotsDisplayText { key: string; values?: Record<string, string | number> }
 
 export const HYPER_BOT_AVATAR_SHAPES = ['blob', 'cloud', 'square', 'sparkle', 'clover', 'heart', 'flower', 'teardrop', 'tablet', 'wedge', 'house', 'star', 'hex'] as const;
 export const HYPER_BOT_AVATAR_COLORS = ['black', 'brown', 'red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'violet', 'magenta', 'gray'] as const;
@@ -531,6 +549,8 @@ export interface HyperBotsApproval {
   args: unknown; summary: string;
   /** Where the call goes, captured when it was proposed (e.g. 'Jira project OPS at https://jira.example as nave'). */
   destination: string | null;
+  /** The destination as a template, for showing it in the owner's language; `destination` is the English fallback. */
+  destinationText?: HyperBotsDisplayText | null;
   /** What the owner approves, line by line (sender, recipients, the text, the message acted on); null for tools without one. */
   card: HyperBotsCardRow[] | null;
   /** For mail writes: Send or Save to Drafts, chosen by the owner when approving. */

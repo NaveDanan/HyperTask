@@ -18,8 +18,11 @@
 @import '@fontsource-variable/geist-mono';
 @import './global.css' layer(legacy);
 @import './appearance-motion.css';
+@import './HyperDirection.css';
 @import './appearance-typography.css';
 @import './hyper-stage-backdrop.css';
+
+/* Tailwind v4 provides rtl:, logical spacing and inline inset utilities. */
 
 /* applyTheme() sets data-theme="light|dark" on <html>. */
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));

@@ -19,11 +19,13 @@ import { hyperSelectMeetings, hyperSelectToday } from '@/features/hyper-task-hub
 import { useHyperTaskHub } from '@/features/hyper-task-hub/state/useHyperTaskHub';
 import { cn } from '@/lib/utils';
 import { KeyValueStorage } from '@/startup/kv';
+import { useTr, useI18nStore } from '@/i18n';
 
 const hyperHomeFocusBarKey = 'hyperHomeFocusBar';
 const openTaskHub = () => tabsActions.openPlugin(localToolPlugin('taskhub'));
 
 export function HyperHomeFocusBar({ snapshot: snapshotOverride }: { snapshot?: HyperHubSnapshot | null } = {}) {
+  const { tr } = useTr();
   const storeSnapshot = useHyperTaskHub(s => s.snapshot);
   const snapshot = snapshotOverride !== undefined ? snapshotOverride : storeSnapshot;
   const [collapsed, setCollapsed] = useState(() => KeyValueStorage.get(hyperHomeFocusBarKey) === 'collapsed');
@@ -37,7 +39,7 @@ export function HyperHomeFocusBar({ snapshot: snapshotOverride }: { snapshot?: H
   const recommendation = today?.recommendation;
   const zone = snapshot?.settings.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const nowMs = useMemo(() => snapshot ? Date.parse(snapshot.asOf.iso) || Date.now() : Date.now(), [snapshot]);
-  const start = recommendation ? new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', timeZone: zone }).format(Date.parse(recommendation.start.iso)) : null;
+  const start = recommendation ? new Intl.DateTimeFormat(useI18nStore.getState().locale, { hour: '2-digit', minute: '2-digit', timeZone: zone }).format(Date.parse(recommendation.start.iso)) : null;
   const ready = !!snapshot?.settings.setupComplete;
   const triageTasks = useMemo(() => snapshot?.tasks.filter(task => task.state === 'review') ?? [], [snapshot]);
   const triageCount = triageTasks.length;
@@ -51,16 +53,16 @@ export function HyperHomeFocusBar({ snapshot: snapshotOverride }: { snapshot?: H
   const openBrief = (meetingId: string) => { useHyperHubBriefRequest.getState().open(meetingId); openTaskHub(); };
   const openSource = async (source: HyperHubSourceRef) => {
     if (!source.openable || !source.handle) {
-      toast.error('No openable source link is available for this task.');
+      toast.error(tr('hyperWorkspace.home.noSourceLink'));
       return;
     }
     const result = await useHyperTaskHub.getState().openSource(source.handle);
-    if (!result.ok) toast.error('That source is no longer available.');
+    if (!result.ok) toast.error(tr('hyperWorkspace.home.sourceUnavailable'));
   };
   const startTask = async () => {
     if (!snapshot || !recommendation) return;
     const result = await useHyperTaskHub.getState().sendFeedback({ type: 'set-state', state: 'doing', targetId: recommendation.task.id, scopeGeneration: snapshot.scopeGeneration, expectedRevision: snapshot.revision });
-    if (result.ok) toast('Started'); else toast.error('Could not start the task. Open Task Hub and try again.');
+    if (result.ok) toast(tr('hyperWorkspace.home.taskStarted')); else toast.error(tr('hyperWorkspace.home.startTaskFailed'));
   };
 
   const doFirstTitleButton = recommendation && (
@@ -72,9 +74,9 @@ export function HyperHomeFocusBar({ snapshot: snapshotOverride }: { snapshot?: H
   return <div data-hyper-home-focus-bar className={cn('flex shrink-0 items-center gap-2 border-b px-4 text-sm', collapsed ? 'h-8' : 'h-11')}>
     <Crosshair aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
     {collapsed ? <button type="button" className="text-xs text-muted-foreground hover:text-foreground" onClick={openTaskHub}>Task Hub</button>
-      : !ready ? <span className="min-w-0 truncate text-muted-foreground">Set up <button type="button" className="font-medium text-foreground underline-offset-2 hover:underline" onClick={openTaskHub}>Task Hub</button> to see what to do first.</span>
+      : !ready ? <span className="min-w-0 truncate text-muted-foreground">{tr('hyperWorkspace.home.setup') + ' '}<button type="button" className="font-medium text-foreground underline-offset-2 hover:underline" onClick={openTaskHub}>Task Hub</button>{' ' + tr('hyperWorkspace.home.toSeeWhatToDoFirst')}</span>
       : recommendation ? <>
-        <span className="shrink-0 text-xs font-medium text-muted-foreground">Do first</span>
+        <span className="shrink-0 text-xs font-medium text-muted-foreground">{tr('hyperWorkspace.home.doFirst')}</span>
         {recommendation.task.reviewSpan ? (
           <HyperTriageOriginPopover
             task={recommendation.task}
@@ -89,25 +91,25 @@ export function HyperHomeFocusBar({ snapshot: snapshotOverride }: { snapshot?: H
             {doFirstTitleButton}
           </HyperTriageOriginPopover>
         ) : doFirstTitleButton}
-        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{recommendation.kind === 'start-now' ? 'now' : `from ${start}`}</span>
-        {recommendation.task.state !== 'doing' && <Button size="xs" variant="outline" onClick={() => void startTask()}><Play className="size-3.5" />Start</Button>}
+        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{recommendation.kind === 'start-now' ? tr('hyperWorkspace.home.now') : tr('hyperWorkspace.home.fromTime', { namedArgs: { time: start ?? '' } })}</span>
+        {recommendation.task.state !== 'doing' && <Button size="xs" variant="outline" onClick={() => void startTask()}><Play className="size-3.5" />{tr('hyperWorkspace.home.start')}</Button>}
       </>
-      : <span className="min-w-0 truncate text-muted-foreground">{today?.recommendationReason === 'no-coverage' ? 'Add a free window in Task Hub to plan your day.' : today?.recommendationReason === 'nothing-fits' ? 'Nothing fits in the time left today.' : 'Nothing is ready to start right now.'}</span>}
+      : <span className="min-w-0 truncate text-muted-foreground">{today?.recommendationReason === 'no-coverage' ? tr('hyperWorkspace.home.addFreeWindow') : today?.recommendationReason === 'nothing-fits' ? tr('hyperWorkspace.home.nothingFits') : tr('hyperWorkspace.home.nothingReady')}</span>}
     <div className="ms-auto flex shrink-0 items-center gap-1">
       {!collapsed && nextMeeting && <Button variant="ghost" size="sm" className="max-w-72 text-muted-foreground" onClick={() => openBrief(nextMeeting.agendaItem.id)}
-        title={`Prep for ${nextMeeting.agendaItem.title ?? 'the meeting'}`}>
+        title={tr('hyperWorkspace.home.prepForMeeting', { namedArgs: { meeting: nextMeeting.agendaItem.title ?? tr('hyperWorkspace.home.meetingFallback') } })}>
         {nextMeeting.readiness === 'prepared' ? <CircleCheck className="size-3.5 text-success" /> : nextMeeting.readiness === 'planned' ? <CircleDot className="size-3.5 text-info" /> : <Circle className="size-3.5" />}
-        <bdi dir="auto" className="min-w-0 truncate">{nextMeeting.agendaItem.title ?? 'Meeting'}</bdi>
+        <bdi dir="auto" className="min-w-0 truncate">{nextMeeting.agendaItem.title ?? tr('hyperWorkspace.home.meeting')}</bdi>
         <span className="shrink-0 tabular-nums">{hyperHubRelative(nextMeeting.agendaItem.interval.start.iso, Date.now())}</span>
       </Button>}
       {!collapsed && triageCount > 0 && (
         <HoverCard>
           <HoverCardTrigger delay={250} closeDelay={250} render={<Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => hyperOpenTaskHub('board')} />}>
-            <Inbox className="size-3.5" />{triageCount} to triage
+            <Inbox className="size-3.5" />{tr('hyperWorkspace.home.toTriage', { namedArgs: { count: triageCount } })}
           </HoverCardTrigger>
           <HoverCardContent side="bottom" align="end" sideOffset={6} className="w-80 max-w-[calc(100vw-2rem)] p-0 shadow-lg">
             <div className="border-b px-3 py-2">
-              <p className="text-xs font-semibold">Pending triage ({triageCount})</p>
+              <p className="text-xs font-semibold">{tr('hyperWorkspace.home.pendingTriage', { namedArgs: { count: triageCount } })}</p>
             </div>
             <ul className="max-h-64 divide-y overflow-y-auto">
               {triageTasks.slice(0, 5).map(item => {
@@ -127,17 +129,17 @@ export function HyperHomeFocusBar({ snapshot: snapshotOverride }: { snapshot?: H
               })}
             </ul>
             <div className="border-t px-3 py-1.5 text-end">
-              <Button type="button" size="xs" variant="ghost" onClick={() => hyperOpenTaskHub('board')}>Open Triage</Button>
+              <Button type="button" size="xs" variant="ghost" onClick={() => hyperOpenTaskHub('board')}>{tr('hyperWorkspace.home.openTriage')}</Button>
             </div>
           </HoverCardContent>
         </HoverCard>
       )}
       {!collapsed && <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={openTaskHub}>Task Hub<ArrowUpRight className="size-3.5" /></Button>}
       <Tooltip>
-        <TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label={collapsed ? 'Expand the focus bar' : 'Collapse the focus bar'} aria-expanded={!collapsed} onClick={toggle} />}>
+        <TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label={collapsed ? tr('hyperWorkspace.home.expandFocus') : tr('hyperWorkspace.home.collapseFocus')} aria-expanded={!collapsed} onClick={toggle} />}>
           {collapsed ? <ChevronDown className="size-3.5" /> : <ChevronUp className="size-3.5" />}
         </TooltipTrigger>
-        <TooltipContent>{collapsed ? 'Expand' : 'Collapse'}</TooltipContent>
+        <TooltipContent>{collapsed ? tr('hyperWorkspace.home.expand') : tr('hyperWorkspace.home.collapse')}</TooltipContent>
       </Tooltip>
     </div>
   </div>;

@@ -1,4 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/i18n', async original => {
+  const i18n = await original<typeof import('@/i18n')>();
+  return { ...i18n, useTr: () => ({ tr: i18n.tr, plural: i18n.plural }) };
+});
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { HyperHubTaskView } from '@shared/HyperTaskHub';

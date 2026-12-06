@@ -1,0 +1,80 @@
+/* Horizontal offsets and transforms use physical coordinates, so mirror their sign. */
+@layer base {
+  :root, [dir='ltr'] {
+    --hyper-inline-sign: 1;
+    --hyper-inline-start: left;
+    --hyper-inline-end: right;
+  }
+
+  [dir='rtl'] {
+    --hyper-inline-sign: -1;
+    --hyper-inline-start: right;
+    --hyper-inline-end: left;
+  }
+
+  code, pre, kbd {
+    direction: ltr;
+    unicode-bidi: isolate;
+  }
+}
+
+@utility hyper-mirror-icon {
+  scale: var(--hyper-inline-sign) 1;
+}
+
+/*
+ * In right-to-left locales, aligns a dir="auto" label with the interface's start edge rather
+ * than its own text direction, so an English title in a Hebrew row still sits beside the row's
+ * icon. Left-to-right locales keep `text-start`, which follows the label's own direction.
+ */
+@utility hyper-text-ui-start {
+  text-align: start;
+
+  [dir='rtl'] & {
+    text-align: right;
+  }
+}
+
+@utility hyper-slide-in-from-start {
+  --tw-enter-translate-x: calc(var(--hyper-slide-distance, 0.25rem) * -1 * var(--hyper-inline-sign));
+}
+
+@utility hyper-slide-in-from-end {
+  --tw-enter-translate-x: calc(var(--hyper-slide-distance, 0.25rem) * var(--hyper-inline-sign));
+}
+
+@layer components {
+  .hyper-switch-thumb {
+    translate: 0;
+    transform-origin: var(--hyper-inline-start) center;
+    transition: translate 150ms, border-radius 150ms, scale 100ms 100ms, transform-origin 150ms;
+  }
+
+  .hyper-switch-thumb[data-checked] {
+    translate: calc(var(--hyper-switch-travel) * var(--hyper-inline-sign));
+    transform-origin: var(--hyper-inline-end) center;
+  }
+
+  [data-mixed] > .hyper-switch-thumb {
+    translate: calc(var(--hyper-switch-travel) * var(--hyper-inline-sign) / 2);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .hyper-switch-thumb {
+      transition: none;
+    }
+  }
+}
+
+/*
+ * Sonner keeps its toast close button on the inline start corner and swaps it to the right in
+ * RTL, next to the title. Dismiss buttons sit on the inline end everywhere else, so a Hebrew
+ * toast closes from its top-left corner like the dialogs. English keeps Sonner's placement.
+ * Unlayered and doubled to outrank the styles Sonner injects at runtime. `auto` rather than
+ * Sonner's `unset`: an unset custom property inherits the RTL value Sonner puts on <html>.
+ */
+[data-sonner-toaster][data-sonner-toaster][dir='rtl'] {
+  --toast-close-button-start: 0;
+  --toast-close-button-end: auto;
+  --toast-close-button-transform: translate(-35%, -35%);
+}

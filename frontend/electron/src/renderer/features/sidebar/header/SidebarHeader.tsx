@@ -50,7 +50,7 @@ export function SidebarTopMenu() {
             onBackdrop && 'text-white/90 hover:bg-white/10 hover:text-white focus-visible:ring-white')}
             aria-label={tr('sideBar.closeSidebar')}
             onClick={() => homeSettingActions.collapseMenu()}>
-            <PanelLeftClose />
+            <PanelLeftClose className="hyper-mirror-icon" />
           </NavIconButton>
         </Tooltip>
       </div>
@@ -75,7 +75,7 @@ export function UserSettingButton({ isHover = false }: { isHover?: boolean }) {
 
 export function NumberedRedDot() {
   const unread = useReminderStore(unreadReminderCount);
-  return <NavCount count={unread} className="absolute -top-0.5 -right-0.5 h-4 min-w-4 text-2xs" />;
+  return <NavCount count={unread} className="absolute -top-0.5 -end-0.5 h-4 min-w-4 text-2xs" />;
 }
 
 export function NotificationButton({ isHover = false }: { isHover?: boolean }) {
@@ -99,7 +99,7 @@ export function SidebarUser({ user }: { user: UserProfilePB }) {
   const name = user.name || tr('defaultUsername');
   return (
     <div className="flex h-10 shrink-0 items-center gap-1">
-      <button type="button" className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 text-left transition-colors hover:bg-sidebar-accent aria-expanded:bg-sidebar-accent">
+      <button type="button" className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 text-start transition-colors hover:bg-sidebar-accent aria-expanded:bg-sidebar-accent">
         <AFAvatar url={user.iconUrl} name={user.name} size="s" />
         <span className="truncate text-sm font-semibold text-sidebar-accent-foreground">{name}</span>
       </button>

@@ -103,7 +103,9 @@ it('flags only addresses outside the sender domain; subdomains are inside', () =
 it('mail reads: list hides the text of protected mail, read never asks for more than allowed', async () => {
   const { request, tool } = setup();
   const list = tool('outlook_list_messages');
-  expect(await list.bind!({}, signal)).toEqual({ destination: 'Outlook mail on this PC', fingerprint: 'outlook:local-mail' });
+  // The inbox, Sent Items and Drafts need no lookup: the summary names them.
+  expect(await list.bind!(list.parse({}), signal)).toEqual({ destination: 'Outlook mail on this PC', destinationText: { key: 'outlookMail' }, fingerprint: 'outlook:local-mail' });
+  expect(request).not.toHaveBeenCalled();
   const rows = (await list.run(list.parse({ unreadOnly: true, from: 'dana' }), signal) as { messages: any[] }).messages;
   expect(request).toHaveBeenCalledWith('mail.list', { folder: 'inbox', unreadOnly: true, since: null, before: null, from: 'dana', subject: '', after: null, max: 10, preview: true });
   expect(rows[0]).toMatchObject({ id: ID, from: 'Dana <dana@corp.example>', importance: 'normal', preview: 'Hello' });
@@ -137,6 +139,23 @@ it('send: the card shows sender, recipients with outsiders flagged and the text;
   // Another default account after approval: nothing is sent.
   const other = setup({ 'mail.account': () => ({ address: 'other@corp.example', name: 'Other' }) }).tool('outlook_send_message');
   await failsWith(other.run(args, signal, bound.fingerprint, { delivery: 'send' }), 'refused', /changed after it was approved/);
+});
+
+it('a draft-only request is never sent, whatever decision arrives', async () => {
+  const { request, tool } = setup({ 'mail.recipients': () => ({ to: ['dana@corp.example'], cc: [] }) });
+  for (const [name, input] of [['outlook_send_message', { to: ['lee@corp.example'], subject: 'Plan', body: 'Hi' }], ['outlook_reply_message', { id: ID, body: 'Thanks' }],
+    ['outlook_forward_message', { id: ID, to: ['lee@corp.example'] }]] as const) {
+    const draft = tool(name);
+    const args = draft.parse({ ...input, draftOnly: true });
+    const bound = await draft.bind!(args, signal);
+    await failsWith(draft.run(args, signal, bound.fingerprint, { delivery: 'send' }), 'refused', /draft only; nothing was sent/);
+    await failsWith(draft.run(args, signal, bound.fingerprint, { delivery: null }), 'refused', /nothing was sent/);
+  }
+  expect(request.mock.calls.some(([op]) => ['mail.send', 'mail.reply', 'mail.forward'].includes(op))).toBe(false);
+  const send = tool('outlook_send_message');
+  const args = send.parse({ to: ['lee@corp.example'], subject: 'Plan', body: 'Hi', draftOnly: true });
+  await expect(send.run(args, signal, (await send.bind!(args, signal)).fingerprint, { delivery: 'draft' })).resolves.toMatchObject({ delivery: 'draft' });
+  expect(request).toHaveBeenLastCalledWith('mail.send', expect.objectContaining({ delivery: 'draft' }));
 });
 
 it('a lost Outlook request is an unknown outcome; an Outlook refusal is final', async () => {
@@ -324,7 +343,7 @@ it('outlook_search_people resolves English and Hebrew directory queries, strips 
     }),
   });
   const search = tool('outlook_search_people');
-  expect(await search.bind!({ query: 'Aaron Mitchel' }, signal)).toEqual({ destination: 'Employee & Outlook directory on this PC', fingerprint: 'outlook:local-directory' });
+  expect(await search.bind!({ query: 'Aaron Mitchel' }, signal)).toEqual({ destination: 'Employee & Outlook directory on this PC', destinationText: { key: 'outlookDirectory' }, fingerprint: 'outlook:local-directory' });
   const en = await search.run(search.parse({ query: 'Aaron Mitchel' }), signal) as Array<Record<string, unknown>>;
   expect(en).toEqual([{ name: 'Aaron Mitchell', email: 'aaron.mitchell@corp.example', title: 'Staff Engineer', department: 'Platform', office: 'TLV', company: 'HyperTask', source: 'ad' }]);
   expect(en[0]).not.toHaveProperty('photo');
@@ -416,6 +435,36 @@ it('lists mail folders and categories, and pages a folder by date range without 
   expect(list.parse({ ...args, cursor: second.nextCursor })).toMatchObject({ cursor: { at: '2026-10-20T07:00:00.0000000Z', key: mailKey('AA02') } });
 });
 
+it('read approvals name their real target: the message read, or the custom folder listed, looked up as the read looks it up', async () => {
+  const h = organizing({ 'mail.targets': a => a.ids.map((id: string) => target(id, { subject: 'Q3 budget', folder: 'F1', folderPath: 'Inbox/Projects' })) });
+  const read = h.tool('outlook_read_message');
+  const bound = await read.bind!(read.parse({ id: ID }), signal);
+  expect(h.request).toHaveBeenLastCalledWith('mail.targets', expect.objectContaining({ ids: [ID] }));
+  expect(h.request.mock.calls.some(([op]) => op === 'mail.read')).toBe(false);
+  expect(bound.destinationText).toEqual({ key: 'outlookMail' });
+  expect(bound.card).toEqual([
+    { id: 'subject', label: 'Subject', value: 'Q3 budget' }, { id: 'from', label: 'From', value: 'Dana <dana@corp.example>' },
+    { id: 'received', label: 'Received', value: expect.stringContaining('2026') }, { id: 'folder', label: 'Folder', value: '‎⁨Inbox/Projects⁩' },
+  ]);
+  // The message moved to another folder after approval: the approval no longer matches.
+  const moved = organizing({ 'mail.targets': a => a.ids.map((id: string) => target(id, { subject: 'Q3 budget', folder: 'F2', folderPath: 'Archive' })) }).tool('outlook_read_message');
+  expect((await moved.bind!(read.parse({ id: ID }), signal)).fingerprint).not.toBe(bound.fingerprint);
+  // A message in a left-out folder (Deleted Items, Junk Email, Outbox, Conflicts, Sync Issues, RSS Feeds, hidden) keeps the script's refusal.
+  const hidden = organizing({ 'mail.targets': () => { throw new SettingsError('state', 'That message is in a folder bots do not use.'); } }).tool('outlook_read_message');
+  await failsWith(hidden.bind!(read.parse({ id: ID }), signal), 'refused', /folder bots do not use/);
+
+  const list = h.tool('outlook_list_messages');
+  const projects = await list.bind!(list.parse({ folder: 'F1' }), signal);
+  expect(h.request).toHaveBeenLastCalledWith('mail.folder', { id: 'F1' });
+  expect(projects.card).toEqual([{ id: 'folder', label: 'Folder', value: '‎⁨Inbox/Projects⁩' }]);
+  expect((await list.bind!(list.parse({ folder: 'F2' }), signal)).fingerprint).not.toBe(projects.fingerprint);
+  const leftOut = organizing({ 'mail.folder': () => { throw new SettingsError('state', 'That mail folder is left out for bots.'); } }).tool('outlook_list_messages');
+  await failsWith(leftOut.bind!(list.parse({ folder: 'F9' }), signal), 'refused', /left out for bots/);
+  // The summary keeps the exact cutoff, seconds included, in UTC; the subject and sender stay as typed.
+  expect(list.summarize(list.parse({ folder: 'F1', subject: 'before 2026', from: 'Dana', since: '2026-11-01T08:30:15Z', before: '2026-11-17T00:00:00Z' })))
+    .toBe('List Outlook mail folder from "Dana" about "before 2026" since 2026-11-01T08:30:15 UTC before 2026-11-17T00:00 UTC (up to 10)');
+});
+
 it('pages continue right after the last message returned, however many messages share its second', async () => {
   const T = '2026-11-17T07:00:00.0000000Z';
   const h = organizing({ 'mail.list': () => listPage({ items: [listed({ id: 'AB12', at: T }), listed({ id: 'CD34', at: T })], more: true, capped: false, scan: null }) });
@@ -502,8 +551,9 @@ it('moves a capped batch into one folder: the card lists every message and the f
   expect(move.targets!(a)).toEqual(['AB12', 'CD34', 'F2']);
   const bound = await move.bind!(a, signal);
   expect(bound.destination).toBe('Archive in Outlook as nave@corp.example on this PC');
-  expect(bound.card![0]).toMatchObject({ label: 'Move to', value: expect.stringContaining('Archive') });
-  expect(bound.card![1]).toMatchObject({ label: 'Messages (2)', long: true });
+  expect(bound.destinationText).toEqual({ key: 'outlookFolderAs', values: { folder: 'Archive', account: 'nave@corp.example' } });
+  expect(bound.card![0]).toMatchObject({ id: 'move-to', label: 'Move to', value: expect.stringContaining('Archive') });
+  expect(bound.card![1]).toMatchObject({ id: 'messages', count: 2, label: 'Messages (2)', long: true });
   expect(bound.card![1]!.value).toContain('Mail AB12');
   expect(bound.card![1]!.value).toContain('Mail CD34');
   expect(bound.card![1]!.value).toContain('\u2068Dana\u2069 <dana@corp.example>');

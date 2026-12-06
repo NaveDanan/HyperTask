@@ -43,7 +43,7 @@ export function ShortcutsPage(_: SettingsPageProps) {
 
   return (
     <>
-      <SettingsPageHeader title={tr('settings.shortcutsPage.title')} />
+      <SettingsPageHeader title={tr('hyperSettings.navigation.shortcuts')} />
       <SettingsSection>
         <div className="flex items-center gap-3">
           <InputGroup><InputGroupAddon><Search className="size-4" /></InputGroupAddon><InputGroupInput spellCheck={false} placeholder={tr('settings.shortcutsPage.searchHint')} aria-label={tr('settings.shortcutsPage.searchHint')} onChange={(event) => setQuery(event.target.value)} /></InputGroup>
@@ -172,7 +172,7 @@ function ShortcutSettingTile({
       <SettingsRow label={<span className="font-normal">{label}</span>} control={
         <div className="flex items-center gap-2">
           {isEditing ? <div ref={editorRef} className="flex items-center gap-2 rounded-md px-2 py-1 text-xs text-muted-foreground ring-2 ring-ring">
-            <input ref={inputRef} autoFocus value={text} placeholder={tr('settings.shortcutsPage.editBindingHint')} spellCheck={false} className="min-w-0 bg-transparent text-xs outline-none placeholder:text-muted-foreground" onChange={() => {}} onKeyDown={(event) => {
+            <input ref={inputRef} dir="ltr" autoFocus value={text} placeholder={tr('settings.shortcutsPage.editBindingHint')} spellCheck={false} className="min-w-0 bg-transparent text-xs outline-none placeholder:text-muted-foreground" onChange={() => {}} onKeyDown={(event) => {
               event.preventDefault();
               event.stopPropagation();
               if (event.code === 'Enter' && !event.shiftKey) commit();

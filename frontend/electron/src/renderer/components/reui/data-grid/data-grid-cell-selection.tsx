@@ -1,5 +1,7 @@
 "use client"
 
+import { useTr } from "@/i18n"
+
 // Opted out of React Compiler with the rest of the grid (see data-grid.tsx).
 "use no memo"
 
@@ -2538,7 +2540,7 @@ function DataGridSelectionBar({
   children,
   className,
   label,
-  clearLabel = "Clear",
+  clearLabel,
   onClear,
 }: {
   children?: ReactNode
@@ -2548,6 +2550,7 @@ function DataGridSelectionBar({
   onClear?: () => void
 }) {
   const context = useDataGrid()
+  const { tr } = useTr()
   const rowSelectionAtom = context.table.atoms.rowSelection
   if (rowSelectionAtom == null) return null
 
@@ -2581,7 +2584,7 @@ function DataGridSelectionBar({
                   onClear?.()
                 }}
               >
-                {clearLabel}
+                {clearLabel ?? tr("hyperReui.grid.clearSelection")}
               </Button>
             </div>
           </div>

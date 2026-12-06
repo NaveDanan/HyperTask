@@ -1,8 +1,8 @@
 // Copied from t3code (apps/web/src/components/ui/dialog.tsx), Copyright (c) 2026 T3 Tools Inc., MIT License.
 // See src/shared/hyper-voice/NOTICE.md.
+import { useTr } from '@/i18n';
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { useRender } from "@base-ui/react/use-render";
-import { useGT } from "../gt";
 import { XIcon } from "lucide-react";
 import {
   type ComponentProps,
@@ -123,7 +123,7 @@ function DialogPopup({
   variant?: "default" | "media";
   mediaControlsPlacement?: "inside" | "outside";
 }) {
-  const gt = useGT();
+  const { tr } = useTr();
   const { popupRef, initialFocus } = useDialogActionInitialFocus();
   const popup = useRender({
     ref: popupRef,
@@ -144,7 +144,7 @@ function DialogPopup({
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close
-            aria-label={gt("Close", { $context: "button, closes the dialog" })}
+            aria-label={tr('hyperSettings.navigation.close')}
             className="absolute end-2 top-2"
             render={<Button size="icon" variant="ghost" />}
           >

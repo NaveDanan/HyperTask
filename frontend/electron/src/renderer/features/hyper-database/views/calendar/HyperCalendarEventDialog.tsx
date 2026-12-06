@@ -1,3 +1,4 @@
+import { useTr } from '@/i18n';
 import { useEffect, useRef } from 'react';
 import { useHyperUnsavedGuard } from '@/features/tabs/HyperTabGuards';
 import { FieldType } from '@shared/protobuf/hyper-database2/field_entities_pb';
@@ -34,6 +35,7 @@ interface HyperCalendarDialogProps {
   onSaved: () => void;
 }
 export function HyperCalendarEventDialog({ initial, controller, dateField, primaryField, colorField, timeZone, onClose, onSaved, saveTo, source }: HyperCalendarDialogProps) {
+  const { tr } = useTr();
   const [state, setState] = useState(controller.state);
   useEffect(() => controller.store.subscribe(next => setState(next)), [controller]);
   const id = useId();
@@ -50,12 +52,13 @@ export function HyperCalendarEventDialog({ initial, controller, dateField, prima
   const savedDates = hyperCalendarDraftDates(initial, timeZone);
   const patch = (value: Partial<HyperCalendarDraft>) => setDraft(previous => ({ ...previous, ...value }));
   const save = async () => {
-    if (busy || draft.readOnly || dates.error) return;
+    if (busy || draft.readOnly || !dates.start) return;
     setBusy(true);
     let createdId: string | undefined;
     try {
       const rowId = draft.rowId ?? (createdId = (await controller.createRow()).id);
-      if (primaryField) await controller.updateCell(rowId, primaryField.id, { kind: 'text', text: draft.title.trim() || 'Untitled' });
+      // An existing row keeps its stored title unless the user edited it; the placeholder is display-only.
+      if (primaryField && (!initial.rowId || draft.title !== initial.title)) await controller.updateCell(rowId, primaryField.id, { kind: 'text', text: draft.title.trim() || 'Untitled' });
       if (descriptionDirty.current) { const field = descriptionField ?? await controller.createField('Description', FieldType.RichText); await controller.updateCell(rowId, field.id, { kind: 'text', text: description }); }
       for (const [fieldId, text] of Object.entries(peopleValues)) await controller.updateCell(rowId, fieldId, { kind: 'text', text });
       await controller.updateCell(rowId, dateField.id, { kind: 'date', timestamp: hyperCalendarSeconds(dates.start), includeTime: !draft.allDay, isRange: draft.isRange,
@@ -83,31 +86,31 @@ export function HyperCalendarEventDialog({ initial, controller, dateField, prima
   };
   return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>
     <DialogContent className="flex max-h-[calc(100dvh_-_2rem)] flex-col gap-0 overflow-hidden rounded-xl p-0 shadow-xl sm:max-w-md" showCloseButton={!busy}>
-      <DialogHeader className="shrink-0 border-b px-4 py-3 pr-12"><DialogTitle>{draft.rowId ? 'Edit event' : 'New event'}</DialogTitle>
-{source ? <DialogDescription className="text-xs">{source}</DialogDescription> : <DialogDescription className="sr-only">Set the title, dates and colour for this database row.</DialogDescription>}</DialogHeader>
+      <DialogHeader className="shrink-0 border-b px-4 py-3 pe-12"><DialogTitle>{draft.rowId ? tr('hyperDatabase.editEvent') : tr('hyperDatabase.newEvent')}</DialogTitle>
+{source ? <DialogDescription className="text-xs">{source}</DialogDescription> : <DialogDescription className="sr-only">{tr('hyperDatabase.eventDetailsHint')}</DialogDescription>}</DialogHeader>
       <form className="flex min-h-0 flex-1 flex-col" onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.target instanceof HTMLInputElement) { event.preventDefault(); void save(); } }} onSubmit={event => { event.preventDefault(); void save(); }}>
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4">
         {!draft.rowId && saveTo?.(draft)}
         <fieldset disabled={busy || draft.readOnly} className="flex min-w-0 flex-col gap-4">
-          <Field><FieldLabel htmlFor={`${id}-title`}>Title</FieldLabel><HyperMentionInput id={`${id}-title`} autoFocus value={draft.title} onChange={event => patch({ title: event.target.value })} placeholder="Untitled" disabled={!primaryField || busy || draft.readOnly} /></Field>
-          <Field><FieldLabel htmlFor={id + "-description"}>Description</FieldLabel><HyperMentionTextarea id={id + "-description"} value={description} disabled={busy || draft.readOnly} onChange={event => { descriptionDirty.current = true; setDescription(event.target.value); }} placeholder="Add a description…" /></Field>
-          {state.fields.filter(field => hyperIsPeopleField(field.proto)).map(field => <Field key={field.id}><FieldLabel>{field.name}</FieldLabel><HyperPeoplePicker label={field.name} value={peopleValues[field.id] ?? state.cells[draft.rowId ?? ""]?.[field.id]?.display ?? ""} onChange={value => setPeopleValues(previous => ({ ...previous, [field.id]: value }))} disabled={busy || draft.readOnly || Boolean(draft.rowId && (!state.cells[draft.rowId]?.[field.id] || state.cells[draft.rowId]?.[field.id]?.error))} /></Field>)}
-          <Field orientation="horizontal"><FieldLabel htmlFor={`${id}-all-day`}>All day</FieldLabel><Switch id={`${id}-all-day`} checked={draft.allDay} onCheckedChange={allDay => patch({ allDay })} /></Field>
-          <Field><FieldLabel htmlFor={`${id}-start-date`}>Start</FieldLabel><div className="flex gap-2"><Input id={`${id}-start-date`} type="date" value={draft.startDate} onChange={event => patch({ startDate: event.target.value, ...(!draft.isRange ? { endDate: event.target.value } : {}) })} className="min-w-0 flex-1" />{!draft.allDay && <Input aria-label="Start time" type="time" value={draft.startTime} onChange={event => patch({ startTime: event.target.value })} className="w-32" />}</div></Field>
-          <Field orientation="horizontal"><FieldLabel htmlFor={`${id}-range`}>End date</FieldLabel><Switch id={`${id}-range`} checked={draft.isRange} onCheckedChange={isRange => patch({ isRange })} /></Field>
-          {draft.isRange && <Field data-invalid={Boolean(dates.error)}><FieldLabel htmlFor={`${id}-end-date`} className="sr-only">End</FieldLabel><div className="flex gap-2"><Input id={`${id}-end-date`} type="date" aria-invalid={Boolean(dates.error)} value={draft.endDate} onChange={event => patch({ endDate: event.target.value })} className="min-w-0 flex-1" />{!draft.allDay && <Input aria-label="End time" type="time" value={draft.endTime} onChange={event => patch({ endTime: event.target.value })} className="w-32" />}</div></Field>}
-          {colorField && <Field><FieldLabel htmlFor={`${id}-color`}>Colour</FieldLabel><Select value={draft.optionId} onValueChange={optionId => patch({ optionId: optionId ?? '' })} items={[{ value: '', label: 'None' }, ...colorField.options.map(option => ({ value: option.id, label: option.name }))]}>
-            <SelectTrigger id={`${id}-color`} className="w-full"><SelectValue>{draft.optionId && <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: hyperCalendarColor(colorField.options.find(option => option.id === draft.optionId)?.color) }} />}{colorField.options.find(option => option.id === draft.optionId)?.name ?? 'None'}</SelectValue></SelectTrigger><SelectContent className={floatingSurfaceClass}><SelectItem value="">None</SelectItem>{colorField.options.map(option => <SelectItem key={option.id} value={option.id}><span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: hyperCalendarColor(option.color) }} />{option.name}</SelectItem>)}</SelectContent>
+          <Field><FieldLabel htmlFor={`${id}-title`}>{tr('hyperDatabase.title')}</FieldLabel><HyperMentionInput id={`${id}-title`} autoFocus value={draft.title} onChange={event => patch({ title: event.target.value })} placeholder={tr('hyperDatabase.untitled')} disabled={!primaryField || busy || draft.readOnly} /></Field>
+          <Field><FieldLabel htmlFor={id + "-description"}>{tr('hyperDatabase.description')}</FieldLabel><HyperMentionTextarea id={id + "-description"} value={description} disabled={busy || draft.readOnly} onChange={event => { descriptionDirty.current = true; setDescription(event.target.value); }} placeholder={tr('hyperDatabase.addDescription')} /></Field>
+          {state.fields.filter(field => hyperIsPeopleField(field.proto)).map(field => <Field key={field.id}><FieldLabel><bdi>{field.name}</bdi></FieldLabel><HyperPeoplePicker label={field.name} value={peopleValues[field.id] ?? state.cells[draft.rowId ?? ""]?.[field.id]?.display ?? ""} onChange={value => setPeopleValues(previous => ({ ...previous, [field.id]: value }))} disabled={busy || draft.readOnly || Boolean(draft.rowId && (!state.cells[draft.rowId]?.[field.id] || state.cells[draft.rowId]?.[field.id]?.error))} /></Field>)}
+          <Field orientation="horizontal"><FieldLabel htmlFor={`${id}-all-day`}>{tr('hyperDatabase.allDay')}</FieldLabel><Switch id={`${id}-all-day`} checked={draft.allDay} onCheckedChange={allDay => patch({ allDay })} /></Field>
+          <Field><FieldLabel htmlFor={`${id}-start-date`}>{tr('hyperDatabase.start')}</FieldLabel><div className="flex gap-2"><Input id={`${id}-start-date`} type="date" value={draft.startDate} onChange={event => patch({ startDate: event.target.value, ...(!draft.isRange ? { endDate: event.target.value } : {}) })} className="min-w-0 flex-1" />{!draft.allDay && <Input aria-label={tr('hyperDatabase.startTime')} type="time" value={draft.startTime} onChange={event => patch({ startTime: event.target.value })} className="w-32" />}</div></Field>
+          <Field orientation="horizontal"><FieldLabel htmlFor={`${id}-range`}>{tr('hyperDatabase.endDate')}</FieldLabel><Switch id={`${id}-range`} checked={draft.isRange} onCheckedChange={isRange => patch({ isRange })} /></Field>
+          {draft.isRange && <Field data-invalid={Boolean(dates.error)}><FieldLabel htmlFor={`${id}-end-date`} className="sr-only">{tr('hyperDatabase.end')}</FieldLabel><div className="flex gap-2"><Input id={`${id}-end-date`} type="date" aria-invalid={Boolean(dates.error)} value={draft.endDate} onChange={event => patch({ endDate: event.target.value })} className="min-w-0 flex-1" />{!draft.allDay && <Input aria-label={tr('hyperDatabase.endTime')} type="time" value={draft.endTime} onChange={event => patch({ endTime: event.target.value })} className="w-32" />}</div></Field>}
+          {colorField && <Field><FieldLabel htmlFor={`${id}-color`}>{tr('hyperDatabase.colour')}</FieldLabel><Select value={draft.optionId} onValueChange={optionId => patch({ optionId: optionId ?? '' })} items={[{ value: '', label: tr('hyperDatabase.none') }, ...colorField.options.map(option => ({ value: option.id, label: option.name }))]}>
+            <SelectTrigger id={`${id}-color`} className="w-full"><SelectValue>{draft.optionId && <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: hyperCalendarColor(colorField.options.find(option => option.id === draft.optionId)?.color) }} />}{colorField.options.find(option => option.id === draft.optionId)?.name ?? tr('hyperDatabase.none')}</SelectValue></SelectTrigger><SelectContent className={floatingSurfaceClass}><SelectItem value="">{tr('hyperDatabase.none')}</SelectItem>{colorField.options.map(option => <SelectItem key={option.id} value={option.id}><span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: hyperCalendarColor(option.color) }} /><bdi>{option.name}</bdi></SelectItem>)}</SelectContent>
           </Select></Field>}
         </fieldset>
         {dates.error && <FieldError>{dates.error}</FieldError>}
-        {draft.readOnly && <p className="text-xs text-muted-foreground">This row has a property error and cannot be edited.</p>}
+        {draft.readOnly && <p className="text-xs text-muted-foreground">{tr('hyperDatabase.eventPropertyError')}</p>}
         </div>
         <DialogFooter className="mx-0 mb-0 shrink-0 flex-wrap rounded-none px-4 py-3">
           {draft.rowId && <HyperReminderButton size="default" reminder={{ kind: 'event', title: draft.title,
             target: { viewId: controller.viewId, itemId: draft.rowId }, eventStart: savedDates.start, eventTimeZone: timeZone }} />}
-          {draft.rowId && <Button type="button" variant="ghost" className="mr-auto text-destructive hover:text-destructive" disabled={busy || draft.readOnly} onClick={() => setDeleteOpen(true)}><Trash2 className="size-4" />Delete</Button>}
-          <Button type="button" variant="outline" disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" disabled={busy || draft.readOnly || Boolean(dates.error)}>{busy ? 'Saving…' : 'Save'}</Button>
+          {draft.rowId && <Button type="button" variant="ghost" className="me-auto text-destructive hover:text-destructive" disabled={busy || draft.readOnly} onClick={() => setDeleteOpen(true)}><Trash2 className="size-4" />{tr('hyperDatabase.delete')}</Button>}
+          <Button type="button" variant="outline" disabled={busy} onClick={onClose}>{tr('hyperDatabase.cancel')}</Button><Button type="submit" disabled={busy || draft.readOnly || Boolean(dates.error)}>{busy ? tr('hyperDatabase.saving') : tr('hyperDatabase.save')}</Button>
         </DialogFooter>
       </form>
       <HyperCalendarDeleteDialog open={deleteOpen} onOpenChange={setDeleteOpen} onDelete={() => void remove()} busy={busy} />

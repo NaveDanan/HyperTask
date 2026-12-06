@@ -1,19 +1,23 @@
+import { plural, tr as translateNow, useI18nStore, useTr } from '@/i18n';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 export type HyperOutlookSendKind = 'invite' | 'update' | 'cancel' | 'response';
-const people = (count: number) => `${count} ${count === 1 ? 'attendee' : 'attendees'}`;
+const people = (count: number) => plural('hyperOutlook.sendConfirm.attendees', count, {
+  namedArgs: { count: new Intl.NumberFormat(useI18nStore.getState().locale).format(count) },
+});
 export function hyperOutlookSendCopy(kind: HyperOutlookSendKind, count: number) {
-  if (kind === 'invite') return { title: `Send invitation to ${people(count)}?`, description: 'Outlook will email the meeting invitation.', action: 'Send' };
-  if (kind === 'cancel') return { title: `Cancel meeting for ${people(count)}?`, description: 'Outlook will email a cancellation and remove the meeting from your calendar.', action: 'Send cancellation' };
-  if (kind === 'response') return { title: 'Send response to the organizer?', description: 'Outlook will email your response.', action: 'Send' };
-  return { title: `Send update to ${people(count)}?`, description: 'Outlook will email the change. Cancel keeps the meeting unchanged.', action: 'Send update' };
+  if (kind === 'invite') return { title: translateNow('hyperOutlook.sendConfirm.sendInvitationToValue', { namedArgs: { value: String(people(count)) } }), description: translateNow('hyperOutlook.sendConfirm.outlookWillEmailTheMeetingInvitation'), action: translateNow('hyperOutlook.sendConfirm.send') };
+  if (kind === 'cancel') return { title: translateNow('hyperOutlook.sendConfirm.cancelMeetingForValue', { namedArgs: { value: String(people(count)) } }), description: translateNow('hyperOutlook.sendConfirm.outlookWillEmailACancellationAnd'), action: translateNow('hyperOutlook.sendConfirm.sendCancellation') };
+  if (kind === 'response') return { title: translateNow('hyperOutlook.sendConfirm.sendResponseToTheOrganizer'), description: translateNow('hyperOutlook.sendConfirm.outlookWillEmailYourResponse'), action: translateNow('hyperOutlook.sendConfirm.send') };
+  return { title: translateNow('hyperOutlook.sendConfirm.sendUpdateToValue', { namedArgs: { value: String(people(count)) } }), description: translateNow('hyperOutlook.sendConfirm.outlookWillEmailTheChangeCancel'), action: translateNow('hyperOutlook.sendConfirm.sendUpdate') };
 }
 export function HyperOutlookSendConfirm({ count, kind, onConfirm, onCancel }: { count: number; kind: HyperOutlookSendKind; onConfirm: () => void; onCancel: () => void }) {
+  const { tr } = useTr();
   const cancel = useRef<HTMLButtonElement>(null), copy = hyperOutlookSendCopy(kind, count);
   return <Dialog open onOpenChange={open => { if (!open) onCancel(); }}><DialogContent className="rounded-xl shadow-xl sm:max-w-md" initialFocus={cancel} showCloseButton={false}>
     <DialogHeader><DialogTitle>{copy.title}</DialogTitle><DialogDescription>{copy.description}</DialogDescription></DialogHeader>
-    <DialogFooter><Button ref={cancel} variant="outline" onClick={onCancel}>Cancel</Button><Button variant={kind === 'cancel' ? 'destructive' : 'default'} onClick={onConfirm}>{copy.action}</Button></DialogFooter>
+    <DialogFooter><Button ref={cancel} variant="outline" onClick={onCancel}>{tr('button.cancel')}</Button><Button variant={kind === 'cancel' ? 'destructive' : 'default'} onClick={onConfirm}>{copy.action}</Button></DialogFooter>
   </DialogContent></Dialog>;
 }
 export function useHyperOutlookSendConfirm() {

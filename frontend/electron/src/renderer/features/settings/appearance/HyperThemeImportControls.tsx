@@ -5,6 +5,7 @@
 // variant (and its native titlebar inset), the virtualized scroll fade helper, Input's native and compact modes, and
 // the visible-animation observer the spinners use to pause offscreen (they spin with Tailwind's animate-spin here).
 
+import { useTr } from '@/i18n';
 import { AlertDialog as AlertDialogPrimitive } from '@base-ui/react/alert-dialog';
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
 import { Input as InputPrimitive } from '@base-ui/react/input';
@@ -106,7 +107,7 @@ function ScrollBar({ className, orientation = 'vertical', ...props }: ScrollArea
   return (
     <ScrollAreaPrimitive.Scrollbar
       className={cn(
-        'flex opacity-0 transition-opacity delay-300 data-[orientation=horizontal]:mx-1 data-[orientation=horizontal]:mb-px data-[orientation=horizontal]:h-1.5 data-[orientation=vertical]:my-1 data-[orientation=vertical]:mr-px data-[orientation=vertical]:w-1.5 data-[orientation=horizontal]:flex-col data-hovering:opacity-100 data-scrolling:opacity-100 data-hovering:delay-0 data-scrolling:delay-0 data-hovering:duration-100 data-scrolling:duration-100',
+        'flex opacity-0 transition-opacity delay-300 data-[orientation=horizontal]:mx-1 data-[orientation=horizontal]:mb-px data-[orientation=horizontal]:h-1.5 data-[orientation=vertical]:my-1 data-[orientation=vertical]:me-px data-[orientation=vertical]:w-1.5 data-[orientation=horizontal]:flex-col data-hovering:opacity-100 data-scrolling:opacity-100 data-hovering:delay-0 data-scrolling:delay-0 data-hovering:duration-100 data-scrolling:duration-100',
         className,
       )}
       data-slot="scroll-area-scrollbar"
@@ -207,6 +208,7 @@ function DialogPopup({
   showCloseButton?: boolean;
   bottomStickOnMobile?: boolean;
 }) {
+  const { tr } = useTr();
   const { popupRef, initialFocus } = useDialogActionInitialFocus();
   const popup = useRender({
     ref: popupRef,
@@ -227,7 +229,7 @@ function DialogPopup({
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close
-            aria-label="Close"
+            aria-label={tr('hyperSettings.navigation.close')}
             className="absolute end-2 top-2"
             // t3code's "icon" button size (size-9 sm:size-8); the settings Button has no such size.
             render={<Button className="size-9 sm:size-8" size="icon-sm" variant="ghost" />}
@@ -395,7 +397,7 @@ function AlertDialogPopup({
 function AlertDialogHeader({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div
-      className={cn('flex min-h-0 flex-col gap-2 p-6 text-center max-sm:pb-4 sm:text-left', className)}
+      className={cn('flex min-h-0 flex-col gap-2 p-6 text-center max-sm:pb-4 sm:text-start', className)}
       data-slot="alert-dialog-header"
       {...props}
     />
@@ -749,9 +751,10 @@ function Spinner({
   tone,
   ...props
 }: React.ComponentPropsWithoutRef<typeof LoaderCircleIcon> & VariantProps<typeof spinnerVariants>) {
+  const { tr } = useTr();
   return (
     <LoaderCircleIcon
-      aria-label="Loading"
+      aria-label={tr('hyperSettings.themeImportControls.loading')}
       className={cn(spinnerVariants({ size, tone }), className)}
       role="status"
       {...props}

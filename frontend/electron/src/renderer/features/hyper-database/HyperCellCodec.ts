@@ -16,15 +16,36 @@ export function hyperFieldOptions(field: FieldPB) {
   if (field.fieldType !== FieldType.SingleSelect && field.fieldType !== FieldType.MultiSelect) return [];
   return fromBinary(SingleSelectTypeOptionPBSchema, field.typeOptionData).options;
 }
-function dateDisplay(timestamp: bigint | null, includeTime: boolean, field: FieldPB) {
+function dateDisplay(timestamp: bigint | null, includeTime: boolean, field: FieldPB, activeLocale?: string) {
   if (timestamp === null) return '';
   const options = field.fieldType === FieldType.DateTime ? fromBinary(DateTypeOptionPBSchema, field.typeOptionData) : create(DateTypeOptionPBSchema);
   const date = new Date(Number(timestamp) * 1000);
   if (Number.isNaN(date.getTime())) return '';
-  const locale = options.dateFormat === DateFormatPB.US ? 'en-US' : options.dateFormat === DateFormatPB.DayMonthYear ? 'en-GB' : undefined;
+  const locale = options.dateFormat === DateFormatPB.US ? 'en-US' : options.dateFormat === DateFormatPB.DayMonthYear ? 'en-GB' : activeLocale;
   const datePart = options.dateFormat === DateFormatPB.ISO ? new Intl.DateTimeFormat('sv-SE', { timeZone: options.timezoneId || undefined }).format(date) : new Intl.DateTimeFormat(locale, { year: 'numeric', month: options.dateFormat === DateFormatPB.Friendly || options.dateFormat === DateFormatPB.FriendlyFull ? 'short' : '2-digit', day: '2-digit', timeZone: options.timezoneId || undefined }).format(date);
-  return includeTime ? `${datePart} ${new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hour12: options.timeFormat === TimeFormatPB.TwelveHour, timeZone: options.timezoneId || undefined }).format(date)}` : datePart;
+  return includeTime ? `${datePart} ${new Intl.DateTimeFormat(activeLocale ?? locale, { hour: '2-digit', minute: '2-digit', hour12: options.timeFormat === TimeFormatPB.TwelveHour, timeZone: options.timezoneId || undefined }).format(date)}` : datePart;
 }
+/** Format a decoded cell at render time so cached rows follow language changes. */
+export function hyperDatabaseCellDateLabel(cell: HyperCell, field: FieldPB, locale: string): string {
+  if (locale === 'en-US') return cell.display;
+  if (cell.kind === 'date') {
+    const start = dateDisplay(cell.timestamp, cell.includeTime, field, locale);
+    const end = cell.isRange ? dateDisplay(cell.endTimestamp, cell.includeTime, field, locale) : '';
+    return [start, end].filter(Boolean).join(' – ');
+  }
+  if (cell.kind === 'createdTime' || cell.kind === 'lastEditedTime') {
+    return dateDisplay(cell.timestamp, false, field, locale);
+  }
+  return cell.display;
+}
+
+/** Checkbox display text stays the stable English value used by copy and search; translate it only on screen. */
+const HyperCheckboxLabelKeys: Record<string, string> = { Checked: 'hyperDatabase.checked', Yes: 'hyperDatabase.yes', No: 'hyperDatabase.no' };
+export function hyperDatabaseCheckboxLabel(display: string, translate: (key: string) => string): string {
+  const key = HyperCheckboxLabelKeys[display];
+  return key ? translate(key) : display;
+}
+
 /** The core uses UTF-8 for text/number/AI cells, protobuf for all other types. */
 export function decodeHyperCell(cell: CellPB, field: FieldPB): HyperCell {
   try { return decode(cell, field); }

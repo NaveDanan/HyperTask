@@ -58,17 +58,17 @@ export function SitesPage({ workspace, role, closeDialog }: SettingsPageProps) {
 
   return (
     <>
-      <SettingsPageHeader title={tr('settings.sites.title')} />
-      <SettingsSection title={tr('settings.sites.namespaceHeader')} description={tr('settings.sites.namespaceDescription')}>
+      <SettingsPageHeader title={tr('hyperSettings.sites.title')} />
+      <SettingsSection title={tr('hyperSettings.sites.namespaceHeader')} description={tr('hyperSettings.sites.namespaceDescription')}>
         <SettingsGroup><DomainItem bloc={bloc} namespace={state.namespace} isOwner={isOwner} /></SettingsGroup>
       </SettingsSection>
-      <SettingsSection title={tr('settings.sites.publishedPage.title')} description={tr('settings.sites.publishedPage.description')}>
+      <SettingsSection title={tr('hyperSettings.sites.publishedPage.title')} description={tr('hyperSettings.sites.publishedPage.description')}>
         <SettingsGroup>
-          {state.isLoading ? <div className="flex justify-center py-4"><Spinner /></div> : state.publishedViews.length === 0 ? <Empty><EmptyHeader><EmptyDescription>{tr('settings.sites.publishedPage.emptyHinText')}</EmptyDescription></EmptyHeader></Empty> :
+          {state.isLoading ? <div className="flex justify-center py-4"><Spinner /></div> : state.publishedViews.length === 0 ? <Empty><EmptyHeader><EmptyDescription>{tr('hyperSettings.sites.publishedPage.emptyHinText')}</EmptyDescription></EmptyHeader></Empty> :
             <Table className="table-fixed"><TableHeader><TableRow>
-              <TableHead className="px-4 text-xs font-medium text-muted-foreground">{tr('settings.sites.publishedPage.page')}</TableHead>
-              <TableHead className="text-xs font-medium text-muted-foreground">{tr('settings.sites.publishedPage.pathName')}</TableHead>
-              <TableHead className="text-xs font-medium text-muted-foreground">{tr('settings.sites.publishedPage.date')}</TableHead><TableHead className="w-12" />
+              <TableHead className="px-4 text-xs font-medium text-muted-foreground">{tr('hyperSettings.sites.publishedPage.page')}</TableHead>
+              <TableHead className="text-xs font-medium text-muted-foreground">{tr('hyperSettings.sites.publishedPage.pathName')}</TableHead>
+              <TableHead className="text-xs font-medium text-muted-foreground">{tr('hyperSettings.sites.publishedPage.date')}</TableHead><TableHead className="w-12" />
             </TableRow></TableHeader><TableBody>{state.publishedViews.map((view) => <PublishedViewItem key={viewIdOf(view)} bloc={bloc} view={view} closeDialog={closeDialog} />)}</TableBody></Table>}
         </SettingsGroup>
       </SettingsSection>
@@ -84,7 +84,7 @@ function DomainItem({ bloc, namespace, isOwner }: { bloc: SettingsSitesStore; na
       <Tooltip message={`${tr('shareAction.visitSite')}
 ${namespaceUrl}`}><Button variant="ghost" size="sm" className="min-w-0 justify-start px-0 font-mono text-xs" onClick={() => openUrl(buildNamespaceUrl(baseWebDomain(), namespace, true))}><span className="truncate">{namespaceUrl}</span></Button></Tooltip>
     </span>} control={<DomainMoreAction bloc={bloc} namespace={namespace} isOwner={isOwner} />} />
-    <SettingsRow label={tr('settings.sites.homepageHeader')} control={<Homepage bloc={bloc} isOwner={isOwner} />} />
+    <SettingsRow label={tr('hyperSettings.sites.homepageHeader')} control={<Homepage bloc={bloc} isOwner={isOwner} />} />
   </>;
 }
 
@@ -99,21 +99,21 @@ function HomePageButton({ bloc, isOwner }: { bloc: SettingsSitesStore; isOwner: 
   const { tr } = useTr();
   const { isLoading, homePageView } = useStore(bloc.store);
   if (isLoading) return null;
-  const child: ReactNode = homePageView === null ? <Button variant="outline" size="sm"><Search className="size-4" />{tr('settings.sites.selectHomePage')}</Button> : <PublishInfoViewItem view={homePageView} />;
-  if (!isOwner) return <Tooltip message={tr('settings.sites.namespace.onlyWorkspaceOwnerCanSetHomePage')}><div className="pointer-events-none flex min-w-0">{child}</div></Tooltip>;
+  const child: ReactNode = homePageView === null ? <Button variant="outline" size="sm"><Search className="size-4" />{tr('hyperSettings.sites.selectHomePage')}</Button> : <PublishInfoViewItem view={homePageView} />;
+  if (!isOwner) return <Tooltip message={tr('hyperSettings.sites.namespace.onlyWorkspaceOwnerCanSetHomePage')}><div className="pointer-events-none flex min-w-0">{child}</div></Tooltip>;
   return <div className="flex min-w-0 items-center gap-1">
     <HypertaskPopover direction="bottomWithCenterAligned" constraints={{ maxWidth: 260, maxHeight: 345 }} margin="12px 14px" popup={() => <SelectHomePageMenu bloc={bloc} />}>{child}</HypertaskPopover>
-    {homePageView !== null && <Tooltip message={tr('settings.sites.clearHomePage')}><Button variant="ghost" size="icon-sm" aria-label={tr('settings.sites.clearHomePage')} onClick={() => void bloc.actions.removeHomePage()}><X className="size-4" /></Button></Tooltip>}
+    {homePageView !== null && <Tooltip message={tr('hyperSettings.sites.clearHomePage')}><Button variant="ghost" size="icon-sm" aria-label={tr('hyperSettings.sites.clearHomePage')} onClick={() => void bloc.actions.removeHomePage()}><X className="size-4" /></Button></Tooltip>}
   </div>;
 }
 
 function FreePlanUpgradeButton({ bloc, isOwner }: { bloc: SettingsSitesStore; isOwner: boolean }) {
   const { tr } = useTr();
-  return <Tooltip message={tr('settings.sites.homePage.upgradeToPro')}><Button size="sm" onClick={() => {
+  return <Tooltip message={tr('hyperSettings.sites.homePage.upgradeToPro')}><Button size="sm" onClick={() => {
     if (isOwner) {
-      showToast({ type: 'error', message: tr('settings.sites.namespace.redirectToPayment') });
+      showToast({ type: 'error', message: tr('hyperSettings.sites.namespace.redirectToPayment') });
       void bloc.actions.upgradeSubscription();
-    } else showToast({ type: 'error', message: tr('settings.sites.namespace.pleaseAskOwnerToSetHomePage') });
+    } else showToast({ type: 'error', message: tr('hyperSettings.sites.namespace.pleaseAskOwnerToSetHomePage') });
   }}>Pro ↗</Button></Tooltip>;
 }
 
@@ -134,7 +134,7 @@ function SelectHomePageMenu({ bloc }: { bloc: SettingsSitesStore }) {
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   useEffect(() => inputRef.current?.focus(), []);
-  if (source.length === 0) return <p className="truncate text-sm text-muted-foreground">{tr('settings.sites.publishedPage.noPublishedPages')}</p>;
+  if (source.length === 0) return <p className="truncate text-sm text-muted-foreground">{tr('hyperSettings.sites.publishedPage.noPublishedPages')}</p>;
   const views = query === '' ? source : source.filter((view) => (view.view?.name ?? '').toLowerCase().includes(query.toLowerCase()));
   return <div className="flex min-h-0 flex-1 flex-col gap-2">
     <InputGroup className="w-60 shrink-0"><InputGroupAddon><Search className="size-4" /></InputGroupAddon><InputGroupInput ref={inputRef} value={query} placeholder={tr('search.label')} spellCheck={false} onChange={(event) => setQuery(event.target.value)} />
@@ -150,9 +150,9 @@ function SelectHomePageMenu({ bloc }: { bloc: SettingsSitesStore }) {
 function DomainMoreAction({ bloc, namespace, isOwner }: { bloc: SettingsSitesStore; namespace: string; isOwner: boolean }) {
   const { tr } = useTr();
   const plan = useStore(bloc.store, (state) => state.subscriptionInfo?.plan);
-  const forbidden = plan !== WorkspacePlanPB.ProPlan ? tr('settings.sites.namespace.upgradeToPro') : !isOwner ? tr('settings.sites.error.onlyWorkspaceOwnerCanUpdateNamespace') : null;
-  return <DropdownMenu><DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={tr('settings.sites.updateNamespace')} />}><MoreHorizontal className="size-4" /></DropdownMenuTrigger>
-    <DropdownMenuContent align="end" className="w-56"><Tooltip message={forbidden ?? ''}><DropdownMenuItem disabled={forbidden !== null} onClick={() => showDomainSettingsDialog(bloc, namespace)}><PencilLine className="size-4" />{tr('settings.sites.updateNamespace')}</DropdownMenuItem></Tooltip></DropdownMenuContent>
+  const forbidden = plan !== WorkspacePlanPB.ProPlan ? tr('hyperSettings.sites.namespace.upgradeToPro') : !isOwner ? tr('hyperSettings.sites.error.onlyWorkspaceOwnerCanUpdateNamespace') : null;
+  return <DropdownMenu><DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={tr('hyperSettings.sites.updateNamespace')} />}><MoreHorizontal className="size-4" /></DropdownMenuTrigger>
+    <DropdownMenuContent align="end" className="w-56"><Tooltip message={forbidden ?? ''}><DropdownMenuItem disabled={forbidden !== null} onClick={() => showDomainSettingsDialog(bloc, namespace)}><PencilLine className="size-4" />{tr('hyperSettings.sites.updateNamespace')}</DropdownMenuItem></Tooltip></DropdownMenuContent>
   </DropdownMenu>;
 }
 
@@ -162,12 +162,12 @@ function PublishedViewItem({ bloc, view, closeDialog }: { bloc: SettingsSitesSto
   const publishName = view.info?.publishName ?? '';
   const date = formatMonthDayYear(new Date(Number(view.info?.publishTimestampSec ?? 0n) * 1000), locale);
   return <TableRow>
-    <TableCell className="px-4 py-3"><PublishInfoViewItem view={view} extraTooltipMessage={tr('settings.sites.publishedPage.clickToOpenPageInApp')} onTap={async () => {
+    <TableCell className="px-4 py-3"><PublishInfoViewItem view={view} extraTooltipMessage={tr('hyperSettings.sites.publishedPage.clickToOpenPageInApp')} onTap={async () => {
       closeDialog();
       const result = await FolderEventGetView({ value: view.view?.viewId ?? '' });
       if (result.ok) tabsActions.openView(result.value);
     }} /></TableCell>
-    <TableCell><Tooltip message={`${tr('settings.sites.publishedPage.clickToOpenPageInBrowser')}
+    <TableCell><Tooltip message={`${tr('hyperSettings.sites.publishedPage.clickToOpenPageInBrowser')}
 ${publishName}`}><Button variant="ghost" size="sm" className="max-w-full font-mono text-xs" onClick={() => openUrl(buildPublishUrl(baseWebDomain(), namespaceOf(view), publishName))}><span className="truncate">{publishName}</span></Button></Tooltip></TableCell>
     <TableCell className="truncate text-xs tabular-nums text-muted-foreground">{date}</TableCell><TableCell><PublishedViewMoreAction bloc={bloc} view={view} /></TableCell>
   </TableRow>;
@@ -179,10 +179,10 @@ function PublishedViewMoreAction({ bloc, view }: { bloc: SettingsSitesStore; vie
     { icon: Globe, label: tr('shareAction.visitSite'), run: () => visitSite(view, bloc.store.getState().namespace) },
     { icon: Copy, label: tr('shareAction.copyLink'), run: () => copySiteLink(view, bloc.store.getState().namespace) },
     { icon: Trash2, label: tr('shareAction.unPublish'), run: () => void bloc.actions.unpublishView(viewIdOf(view)), destructive: true },
-    { icon: PencilLine, label: tr('settings.sites.customUrl'), run: () => showPublishedViewSettingsDialog(bloc, view) },
-    { icon: Settings, label: tr('settings.popupMenuItem.settings'), run: () => showPublishedViewSettingsDialog(bloc, view) },
+    { icon: PencilLine, label: tr('hyperSettings.sites.customUrl'), run: () => showPublishedViewSettingsDialog(bloc, view) },
+    { icon: Settings, label: tr('hyperSettings.sites.settings'), run: () => showPublishedViewSettingsDialog(bloc, view) },
   ];
-  return <DropdownMenu><DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={tr('settings.popupMenuItem.settings')} />}><MoreHorizontal className="size-4" /></DropdownMenuTrigger>
+  return <DropdownMenu><DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={tr('hyperSettings.sites.settings')} />}><MoreHorizontal className="size-4" /></DropdownMenuTrigger>
     <DropdownMenuContent align="end" className="w-56">{actions.map((action) => <DropdownMenuItem key={action.label} variant={action.destructive ? 'destructive' : 'default'} onClick={action.run}><action.icon className="size-4" />{action.label}</DropdownMenuItem>)}</DropdownMenuContent>
   </DropdownMenu>;
 }
@@ -192,7 +192,8 @@ function DialogTextField({ value, onChange, autoFocus }: { value: string; onChan
 }
 
 function DialogTitle({ children, close, trailing }: { children: string; close: () => void; trailing?: ReactNode }) {
-  return <div className="flex items-center gap-2"><h2 className="min-w-0 flex-1 truncate text-base font-medium">{children}</h2>{trailing}<Button variant="ghost" size="icon-sm" aria-label="Close" onClick={close}><X className="size-4" /></Button></div>;
+  const { tr } = useTr();
+  return <div className="flex items-center gap-2"><h2 className="min-w-0 flex-1 truncate text-base font-medium">{children}</h2>{trailing}<Button variant="ghost" size="icon-sm" aria-label={tr('hyperSettings.navigation.close')} onClick={close}><X className="size-4" /></Button></div>;
 }
 
 function showDomainSettingsDialog(bloc: SettingsSitesStore, namespace: string) {
@@ -206,19 +207,19 @@ function DomainSettingsDialog({ bloc, namespace, close }: { bloc: SettingsSitesS
   const save = async () => {
     const result = await bloc.actions.updateNamespace(text);
     if (result.ok) {
-      showToast({ message: tr('settings.sites.success.namespaceUpdated') });
+      showToast({ message: tr('hyperSettings.sites.success.namespaceUpdated') });
       close();
       return;
     }
-    const basic = tr('settings.sites.error.failedToUpdateNamespace');
+    const basic = tr('hyperSettings.sites.error.failedToUpdateNamespace');
     const key = namespaceErrorKey(result.error.code);
-    const message = key ? tr(key) : null;
+    const message = key ? tr('hyperSettings.sites.error.' + key.split('.').at(-1)) : null;
     setErrorHint(message || basic);
     toastWithDescription('error', basic, message);
   };
   return <div className="flex flex-col gap-4 p-4">
-    <DialogTitle close={close} trailing={<Tooltip message={tr('settings.sites.namespace.tooltip')}><span className="flex"><Info className="size-4 text-muted-foreground" /></span></Tooltip>}>{tr('settings.sites.namespace.updateExistingNamespace')}</DialogTitle>
-    <Field><FieldDescription className="text-sm">{tr('settings.sites.namespace.description')}</FieldDescription><DialogTextField value={text} onChange={setText} />
+    <DialogTitle close={close} trailing={<Tooltip message={tr('hyperSettings.sites.namespace.tooltip')}><span className="flex"><Info className="size-4 text-muted-foreground" /></span></Tooltip>}>{tr('hyperSettings.sites.namespace.updateExistingNamespace')}</DialogTitle>
+    <Field><FieldDescription className="text-sm">{tr('hyperSettings.sites.namespace.description')}</FieldDescription><DialogTextField value={text} onChange={setText} />
       <Tooltip message={buildNamespaceUrl(baseWebDomain(), text)}><p className="truncate font-mono text-xs text-muted-foreground">{buildNamespaceUrl(baseWebDomain(), text)}</p></Tooltip>
       {errorHint && <FieldError className="text-xs">{errorHint}</FieldError>}
     </Field>
@@ -236,16 +237,16 @@ function PublishedViewSettingsDialog({ bloc, view, close }: { bloc: SettingsSite
   const save = async () => {
     const result = await bloc.actions.updatePublishName(viewIdOf(view), text);
     if (result.ok) {
-      showToast({ message: tr('settings.sites.success.updatePathNameSuccess') });
+      showToast({ message: tr('hyperSettings.sites.success.updatePathNameSuccess') });
       close();
       return;
     }
     const key = publishNameErrorKey(result.error.code);
-    toastWithDescription('error', tr('settings.sites.error.updatePathNameFailed'), key ? tr(key) : null);
+    toastWithDescription('error', tr('hyperSettings.sites.error.updatePathNameFailed'), key ? tr('hyperSettings.sites.error.' + key.split('.').at(-1)) : null);
   };
   return <div className="flex flex-col gap-4 p-4">
-    <DialogTitle close={close}>{tr('settings.sites.publishedPage.settings')}</DialogTitle>
-    <Field><FieldLabel>{tr('settings.sites.publishedPage.pathName')}</FieldLabel><div className="flex items-center gap-3"><DialogTextField value={text} onChange={setText} /><Button variant="outline" size="sm" onClick={() => void save()}>{tr('button.save')}</Button></div></Field>
+    <DialogTitle close={close}>{tr('hyperSettings.sites.publishedPage.settings')}</DialogTitle>
+    <Field><FieldLabel>{tr('hyperSettings.sites.publishedPage.pathName')}</FieldLabel><div className="flex items-center gap-3"><DialogTextField value={text} onChange={setText} /><Button variant="outline" size="sm" onClick={() => void save()}>{tr('button.save')}</Button></div></Field>
     <div className="-mx-4 -mb-4 flex justify-end gap-2 rounded-b-xl border-t bg-muted/50 p-4"><Button variant="outline" onClick={() => {
       void bloc.actions.unpublishView(viewIdOf(view));
       close();

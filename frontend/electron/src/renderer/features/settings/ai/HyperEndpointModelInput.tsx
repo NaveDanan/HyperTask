@@ -1,3 +1,4 @@
+import { useTr } from '@/i18n';
 import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from '@/components/ui/combobox';
 
 /** A searchable endpoint catalogue that also accepts unpublished or manually entered IDs. */
@@ -8,6 +9,7 @@ export function HyperEndpointModelInput({ id, value, models, disabled, onChange 
   disabled: boolean;
   onChange: (value: string) => void;
 }) {
+  const { tr } = useTr();
   return (
     <Combobox
       items={models}
@@ -19,7 +21,7 @@ export function HyperEndpointModelInput({ id, value, models, disabled, onChange 
     >
       <ComboboxInput id={id} disabled={disabled} spellCheck={false} autoComplete="off" className="w-full" />
       <ComboboxContent>
-        <ComboboxEmpty>No matching models. You can enter a model ID manually.</ComboboxEmpty>
+        <ComboboxEmpty>{tr('hyperSettings.endpointModelInput.noMatchingModelsYouCanEnter')}</ComboboxEmpty>
         <ComboboxList>
           {(model: string) => <ComboboxItem key={model} value={model} className="break-all">{model}</ComboboxItem>}
         </ComboboxList>

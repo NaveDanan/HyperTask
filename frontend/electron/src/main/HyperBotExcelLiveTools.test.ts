@@ -269,6 +269,29 @@ describe('hyperBotExcelLiveTools', () => {
     expect((await saveTool.bind!({}, signal)).card).toContainEqual({ label: 'AutoSave', value: expect.stringMatching(/^On/) });
   });
 
+  it('keeps the row counts outside the clipped preview and folds every value onto its own row', async () => {
+    const books = [{ name: 'Plan.xlsx', path: 'C:\\Work\\Plan.xlsx', index: 1, saved: true, active: true, autosave: false, sheets: ['Sheet1'] }];
+    const tools = hyperBotExcelLiveTools(createMockBridge(args => okResult(args[1] === 'list' ? { ok: true, workbooks: books } : { ok: true })), { platform: 'win32' });
+    const writeTool = tools.find(t => t.name === 'excel_live_write')!;
+    // 20 rows of long text: the preview is cut by characters before its 8 rows end, and 12 rows are past it.
+    const values = Array.from({ length: 20 }, (_, row) => [`row ${row + 1} ` + 'x'.repeat(200), row + 1]);
+    const bound = await writeTool.bind!(writeTool.parse({ sheet: 'Sheet1', range: 'A1:B20', values }), signal);
+    const labels = bound.card!.map(row => row.label);
+    expect(labels.indexOf('Size')).toBe(labels.indexOf('Values') - 1);
+    expect(bound.card).toContainEqual({ id: 'excel-size', label: 'Size', value: '20 rows × 2 columns: the preview shows the first 8; 12 more rows not shown; the preview is shortened' });
+    const preview = bound.card!.find(row => row.label === 'Values')!.value;
+    expect(preview).not.toMatch(/more rows/);
+    expect(preview.length).toBeLessThanOrEqual(1501);
+    const all = bound.card!.find(row => row.id === 'excel-all-values')!;
+    expect(all).toMatchObject({ label: 'All values', long: true, folded: true });
+    expect(all.value.split('\n')).toHaveLength(20);
+    expect(all.value).toContain('20: "row 20 ' + 'x'.repeat(200) + '", 20');
+    // Everything fits in the preview: no folded row, and the size has nothing left out.
+    const small = await writeTool.bind!(writeTool.parse({ sheet: 'Sheet1', range: 'A1:B2', values: [['a', 1], ['b', 2]] }), signal);
+    expect(small.card).toContainEqual({ id: 'excel-size', label: 'Size', value: '2 rows × 2 columns' });
+    expect(small.card!.some(row => row.id === 'excel-all-values')).toBe(false);
+  });
+
   it('escapes invisible and bidirectional characters in workbook and sheet names on cards', async () => {
     const name = 'Pay\u202Eslx.xlsx', sheet = 'S\u200Bheet';
     const tools = hyperBotExcelLiveTools(createMockBridge(args => args[1] === 'list'

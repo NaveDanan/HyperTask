@@ -1,4 +1,6 @@
-import { isValidElement, type ReactElement, type ReactNode } from 'react';
+// @vitest-environment happy-dom
+import { act, type ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { HYPER_BOTS_DEFAULT_SETTINGS, HYPER_BOTS_TOOLS, hyperBotsWithDirectRooms, type HyperBotsSnapshot } from '@shared/HyperBots';
@@ -15,11 +17,24 @@ const settings = hyperBotsWithDirectRooms(HYPER_BOTS_DEFAULT_SETTINGS);
 const snapshot: HyperBotsSnapshot = { settings, roomId: 'dm-scout', messages: [], runs: [], approvals: [], connections: { model: { ready: false, problem: 'Endpoint disabled.', defaultModel: 'model-a' }, outlook: { ready: true, detail: 'Classic Outlook is available' }, jira: { ready: false, problem: 'Choose a Jira project.' } } };
 const actions: HyperBotActions = { select: vi.fn(), reload: vi.fn(), send: vi.fn(), decide: vi.fn(), saveSettings: vi.fn(async () => true) };
 const render = (roomId = 'dm-scout') => renderToStaticMarkup(<HyperBotsView state={{ phase: 'ready', snapshot: { ...snapshot, roomId }, models: ['model-a'], sending: false, saving: false, deciding: [] }} outbox={new HyperBotsOutbox()} actions={actions} />);
-function all(node: ReactNode, match: (element: ReactElement<any>) => boolean, found: ReactElement<any>[] = []) {
-  if (Array.isArray(node)) node.forEach(child => all(child, match, found));
-  else if (isValidElement<any>(node)) { if (match(node)) found.push(node); all((node as ReactElement<any>).props.children, match, found); }
-  return found;
+function click(view: ReactNode, selector: string) {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    act(() => root.render(view));
+    act(() => container.querySelector<HTMLButtonElement>(selector)!.click());
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+  }
 }
+vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+window.innerWidth = 1280;
+vi.mock('react-dom', async importOriginal => ({
+  ...await importOriginal<typeof import('react-dom')>(),
+  createPortal: (children: ReactNode) => children,
+}));
 it('renders direct chats with native details, tool-derived empty text, exact composer label and model setup notice', () => {
   const html = render();
   expect(html).toContain('data-hyper-bot'); expect(html).toContain('Hyper-Bot');
@@ -57,8 +72,8 @@ it('ports the dialog structure, all 13 shapes, 11 swatches, two types, and scope
   expect(html).toContain('aria-checked="false" aria-label="Enable Outlook"');
   expect(html).not.toContain('Enable Jira');
   const onChange = vi.fn();
-  const picker = HyperBotConnectionPicker({ connections: snapshot.connections, tools: [], onChange });
-  all(picker, element => element.props.label === 'Enable Outlook')[0]!.props.onChange(true);
+  const picker = <HyperBotConnectionPicker connections={snapshot.connections} tools={[]} onChange={onChange} />;
+  click(picker, 'button[aria-label="Enable Outlook"]');
   expect(onChange).toHaveBeenCalledWith(Object.keys(HYPER_BOTS_TOOLS).filter(name => name.startsWith('outlook_')));
   const group = renderToStaticMarkup(<HyperBotGroupDialog settings={settings} onSave={actions.saveSettings} onSelect={actions.select} onClose={vi.fn()} />);
   expect(group).toContain('Choose at least 2 bots'); expect(group.match(/role="checkbox"/g)).toHaveLength(2);
@@ -80,9 +95,10 @@ it('bot settings retain instruction limits and errors; the last bot cannot be de
 });
 it('sidebar selects direct rooms, shows previews, overlaps group members and labels status priority', () => {
   const select = vi.fn();
-  const tree = HyperBotSidebar({ settings, roomId: 'ops', connections: snapshot.connections, onSelect: select, onCreate: vi.fn(), onGroup: vi.fn(), summaries: { 'dm-scribe': { preview: 'Filed OPS-12', pendingApprovals: 1, activeRun: true, unread: true } } });
+  const tree = <HyperBotSidebar settings={settings} roomId="ops" connections={snapshot.connections} onSelect={select} onCreate={vi.fn()} onGroup={vi.fn()}
+    summaries={{ 'dm-scribe': { preview: 'Filed OPS-12', pendingApprovals: 1, activeRun: true, unread: true } }} />;
   const html = renderToStaticMarkup(tree); expect(html).toContain('Filed OPS-12'); expect(html).toContain('members-avatar');
-  all(tree, element => element.props.title === 'Scribe')[0]!.props.onClick(); expect(select).toHaveBeenCalledWith('dm-scribe');
+  click(tree, 'button[title="Scribe"]'); expect(select).toHaveBeenCalledWith('dm-scribe');
   expect(renderToStaticMarkup(<HyperBotStatusDot summary={{ preview: '', pendingApprovals: 2, activeRun: true, unread: true }} />)).toContain('2 waiting for you');
   expect(renderToStaticMarkup(<HyperBotStatusDot summary={{ preview: '', pendingApprovals: 0, activeRun: true, unread: true }} />)).toContain('Working');
 });
@@ -95,13 +111,13 @@ it('groups nearby messages by sender while preserving date dividers and five-min
 
 it('keeps the group-chat action available without groups and removes the list header controls', () => {
   const onGroup = vi.fn(), noGroups = { ...settings, rooms: settings.rooms.filter(room => room.kind === 'direct') };
-  const tree = HyperBotSidebar({ settings: noGroups, roomId: 'dm-scout', connections: snapshot.connections, onSelect: vi.fn(), onCreate: vi.fn(), onGroup });
+  const tree = <HyperBotSidebar settings={noGroups} roomId="dm-scout" connections={snapshot.connections} onSelect={vi.fn()} onCreate={vi.fn()} onGroup={onGroup} />;
   const html = renderToStaticMarkup(tree);
   expect(html).toContain('>Group chats</h2>');
   expect(html).toContain('aria-label="New group chat"');
   expect(html).not.toContain('aria-label="New Bot"');
   expect(html).not.toContain('aria-label="Collapse sidebar"');
   expect(html).not.toContain('aria-label="Expand sidebar"');
-  all(tree, element => element.props['aria-label'] === 'New group chat')[0]!.props.onClick();
+  click(tree, 'button[aria-label="New group chat"]');
   expect(onGroup).toHaveBeenCalledOnce();
 });

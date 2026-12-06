@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { withHyperTestLocale } from '@/i18n/HyperLocaleTestHelpers';
 import { HYPER_BOTS_DEFAULT_SETTINGS, HYPER_BOTS_EDIT_CHANGED, type HyperBotsMessage, type HyperBotsRunSummary, type HyperBotsSnapshot } from '@shared/HyperBots';
 import { HyperBotTranscript } from './HyperBotTranscript';
 import { hyperBotsEditBlocked } from './HyperBotChat';
@@ -82,7 +83,7 @@ it('offers Edit only on the owner’s typed messages; Esc and Cancel close the e
   await click(view.buttonIn(1, 'Edit message')!);
   let area = view.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit message"]')!;
   expect(area.value).toBe('שלום, @[Dana Levi](mailto:dana@example.com) מה המצב?');
-  expect(area.getAttribute('dir')).toBe('auto');
+  expect(area.getAttribute('dir')).toBe('rtl');
   expect(document.activeElement).toBe(area);
   await key(area, { key: 'Escape' });
   expect(view.container.querySelector('textarea')).toBeNull();
@@ -326,4 +327,42 @@ it('leaves Esc and Enter to the input method while a composition is in progress'
   expect(onEdit).not.toHaveBeenCalled();
   await key(area, { key: 'Escape' });
   expect(view.container.querySelector('textarea')).toBeNull();
+});
+
+it('lays out each line of a sent message in its own direction, and copy and edit keep the exact text', async () => {
+  const text = 'GitHub מותקן כאן עכשיו?\nכן, בדקתי.\n\nnpm run build';
+  const onEdit = vi.fn(async (): Promise<HyperBotsEditOutcome> => ({ ok: true }));
+  const view = mount({ snapshot: snapshot({ messages: [message(1, { text })] }), onEdit });
+  const plain = view.article(1).querySelector<HTMLElement>('.bubble__plain')!;
+  expect(plain.getAttribute('dir')).toBe('rtl');
+  expect([...plain.querySelectorAll<HTMLElement>('[data-hyper-line]')].map(line => [line.textContent, line.getAttribute('dir')]))
+    .toEqual([['GitHub מותקן כאן עכשיו?', 'rtl'], ['כן, בדקתי.', 'rtl'], ['', 'rtl'], ['npm run build', 'ltr']]);
+  await click(view.buttonIn(1, 'Copy message')!);
+  expect(writeText).toHaveBeenLastCalledWith(text);
+  await click(view.buttonIn(1, 'Edit message')!);
+  const area = view.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit message"]')!;
+  expect(area.value).toBe(text);
+  // The same text on one line or on several lines reads right to left in the editor too.
+  expect(area.getAttribute('dir')).toBe('rtl');
+  type(area, 'Build complete?');
+  expect(area.getAttribute('dir')).toBe('ltr');
+});
+
+it('uses Hebrew message controls and keeps the edited message direction after a locale switch', async () => {
+  await withHyperTestLocale('he', async () => {
+    const view = mount({ onEdit: vi.fn(async () => ({ ok: true })) });
+    try {
+      expect(view.buttonIn(1, 'העתקת הודעה')).not.toBeNull();
+      expect(view.article(2).querySelector('.hyper-markdown p')?.getAttribute('dir')).toBe('auto');
+      await click(view.buttonIn(1, 'עריכת הודעה')!);
+      const input = view.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="עריכת הודעה"]');
+      expect(input?.getAttribute('dir')).toBe('rtl');
+      expect(view.container.textContent).toContain('Enter');
+      expect(view.container.textContent).toContain('ביטול');
+    } finally {
+      act(() => mounted!.root.unmount());
+      view.container.remove();
+      mounted = null;
+    }
+  });
 });

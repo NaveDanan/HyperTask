@@ -189,6 +189,15 @@ const api: HypertaskApi = {
   desktop: {
     getSettings: () => ipcRenderer.invoke(D.GetSettings),
     setSettings: patch => ipcRenderer.invoke(D.SetSettings, patch),
+    setLocale: locale => ipcRenderer.invoke(D.SetLocale, locale),
+    savedLocale: () => {
+      try {
+        const locale: unknown = ipcRenderer.sendSync(D.GetSavedLocale);
+        return typeof locale === 'string' ? locale : null;
+      } catch {
+        return null;
+      }
+    },
     resizeOverlay: bounds => ipcRenderer.invoke(D.OverlayResize, bounds),
     hideOverlay: () => ipcRenderer.invoke(D.OverlayHide),
     openMain: target => ipcRenderer.invoke(D.OverlayOpenMain, target),

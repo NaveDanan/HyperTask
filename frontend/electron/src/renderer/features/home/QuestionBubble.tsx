@@ -24,8 +24,8 @@ export function QuestionBubble() {
 
   const actions: BubbleAction[] = [
     { label: tr('questionBubble.whatsNew'), icon: Star, run: () => open('https://github.com/NaveDanan/HyperTask') },
-    { label: tr('questionBubble.helpAndDocumentation'), icon: CircleHelp, run: () => open('https://github.com/NaveDanan/HyperTask#readme') },
-    { label: tr('questionBubble.getSupport'), icon: MessageCircle, run: () => open('https://github.com/NaveDanan/HyperTask/issues') },
+    { label: tr('hyperWorkspace.home.helpAndDocumentation'), icon: CircleHelp, run: () => open('https://github.com/NaveDanan/HyperTask#readme') },
+    { label: tr('hyperWorkspace.home.getSupport'), icon: MessageCircle, run: () => open('https://github.com/NaveDanan/HyperTask/issues') },
     {
       label: tr('questionBubble.debug.name'),
       icon: Bug,
@@ -46,7 +46,7 @@ export function QuestionBubble() {
   ];
 
   return (
-    <div className="absolute right-6 bottom-6 z-1">
+    <div className="absolute end-6 bottom-6 z-1">
       <HypertaskPopover
         controllerRef={controller}
         direction="topWithRightAligned"
@@ -63,8 +63,8 @@ export function QuestionBubble() {
           </div>
         )}
       >
-        <Tooltip message={tr('questionBubble.getSupport')}>
-          <Button variant="outline" size="icon-sm" className="rounded-full bg-background shadow-sm" aria-label={tr('questionBubble.getSupport')}>
+        <Tooltip message={tr('hyperWorkspace.home.getSupport')}>
+          <Button variant="outline" size="icon-sm" className="rounded-full bg-background shadow-sm" aria-label={tr('hyperWorkspace.home.getSupport')}>
             <CircleHelp className="size-4" />
           </Button>
         </Tooltip>

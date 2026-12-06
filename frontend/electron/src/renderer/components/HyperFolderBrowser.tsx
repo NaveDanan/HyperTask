@@ -24,8 +24,9 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { hyperMirrorIcon } from '@/components/HyperDirectionalIcon';
 import { cn } from '@/lib/utils';
-import { useTr } from '@/i18n';
+import { tr, useI18nStore, useTr } from '@/i18n';
 import { KeyValueStorage } from '@/startup/kv';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -123,7 +124,7 @@ const SORT_OPTIONS: ReadonlyArray<{ value: HyperFolderSortKey }> = [
 const VIEW_OPTIONS: ReadonlyArray<{ value: HyperFolderViewMode; icon: typeof LayoutGrid }> = [
   { value: 'grid', icon: LayoutGrid },
   { value: 'tiles', icon: Grid2x2 },
-  { value: 'list', icon: List },
+  { value: 'list', icon: hyperMirrorIcon(List) },
   { value: 'details', icon: TableProperties },
 ];
 
@@ -134,26 +135,29 @@ function hyperFillTemplate(template: string, placeholder: string, value: ReactNo
   return <>{template.slice(0, at)}{value}{template.slice(at + placeholder.length + 2)}</>;
 }
 
-const DATE_FORMATTER = new Intl.DateTimeFormat(undefined, {
+const DATE_FORMAT_OPTIONS: Intl.DateTimeFormatOptions = {
   year: 'numeric',
   month: 'short',
   day: 'numeric',
   hour: '2-digit',
   minute: '2-digit',
-});
+};
 
 export function hyperFormatFileSize(size: number): string {
-  if (!Number.isFinite(size) || size < 0) return '0 B';
-  if (size < 1024) return `${Math.round(size)} B`;
-  if (size < 1024 * 1024) return `${Math.round(size / 1024)} KB`;
-  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+  const validSize = Number.isFinite(size) ? Math.max(0, size) : 0;
+  const locale = useI18nStore.getState().locale;
+  const rounded = new Intl.NumberFormat(locale, { maximumFractionDigits: 0, useGrouping: false });
+  if (validSize < 1024) return tr('hyperWorkspace.files.bytes', { namedArgs: { size: rounded.format(validSize) } });
+  if (validSize < 1024 * 1024) return tr('hyperWorkspace.files.kilobytes', { namedArgs: { size: rounded.format(validSize / 1024) } });
+  const precise = new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false });
+  return tr('hyperWorkspace.files.megabytes', { namedArgs: { size: precise.format(validSize / (1024 * 1024)) } });
 }
 
 export function hyperFormatFileDate(iso?: string): string {
   if (!iso) return '—';
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return '—';
-  return DATE_FORMATTER.format(parsed);
+  return new Intl.DateTimeFormat(useI18nStore.getState().locale, DATE_FORMAT_OPTIONS).format(parsed);
 }
 
 /** Isolates a right-to-left stem so the file extension stays at the end, as OS file managers display it. */
@@ -851,7 +855,7 @@ export function HyperFolderBrowser({
     </button>
   );
   const crumbSeparator = (key: string) => (
-    <ChevronRight key={key} className="size-3 shrink-0 text-muted-foreground rtl:rotate-180" aria-hidden="true" />
+    <ChevronRight key={key} className="size-3 shrink-0 text-muted-foreground hyper-mirror-icon" aria-hidden="true" />
   );
 
   const content = (() => {
@@ -1116,8 +1120,8 @@ export function HyperFolderBrowser({
               {sortableHead('name', tr('hyperFolderBrowser.sort.name'), 'h-8 px-3')}
               {sortableHead('modified', tr('hyperFolderBrowser.sort.modified'), 'h-8 px-2')}
               {sortableHead('type', tr('hyperFolderBrowser.sort.type'), 'h-8 px-2')}
-              {sortableHead('size', tr('hyperFolderBrowser.sort.size'), 'h-8 px-2 text-right', 'ms-auto')}
-              <TableHead className="h-8 px-3 text-right text-muted-foreground">{tr('hyperFolderBrowser.actions')}</TableHead>
+              {sortableHead('size', tr('hyperFolderBrowser.sort.size'), 'h-8 px-2 text-end', 'ms-auto')}
+              <TableHead className="h-8 px-3 text-end text-muted-foreground">{tr('hyperFolderBrowser.actions')}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -1144,8 +1148,8 @@ export function HyperFolderBrowser({
                   </TableCell>
                   <TableCell className="px-2 py-1.5 text-muted-foreground tabular-nums">{hyperFormatFileDate(folder.modifiedAt)}</TableCell>
                   <TableCell className="px-2 py-1.5 text-muted-foreground">{tr('hyperFolderBrowser.fileFolder')}</TableCell>
-                  <TableCell className="px-2 py-1.5 text-right text-muted-foreground tabular-nums">{itemCountLabel(folder.itemCount)}</TableCell>
-                  <TableCell className="px-3 py-1.5 text-right">{renderFolderOpen(folder, true)}</TableCell>
+                  <TableCell className="px-2 py-1.5 text-end text-muted-foreground tabular-nums">{itemCountLabel(folder.itemCount)}</TableCell>
+                  <TableCell className="px-3 py-1.5 text-end">{renderFolderOpen(folder, true)}</TableCell>
                 </TableRow>
               );
             })}
@@ -1177,8 +1181,8 @@ export function HyperFolderBrowser({
                   </TableCell>
                   <TableCell className="px-2 py-1.5 text-muted-foreground tabular-nums">{hyperFormatFileDate(file.modifiedAt)}</TableCell>
                   <TableCell className="px-2 py-1.5 text-muted-foreground">{meta.label}</TableCell>
-                  <TableCell className="px-2 py-1.5 text-right text-muted-foreground tabular-nums">{hyperFormatFileSize(file.size)}</TableCell>
-                  <TableCell className="px-3 py-1.5 text-right">{renderActions(file, true)}</TableCell>
+                  <TableCell className="px-2 py-1.5 text-end text-muted-foreground tabular-nums">{hyperFormatFileSize(file.size)}</TableCell>
+                  <TableCell className="px-3 py-1.5 text-end">{renderActions(file, true)}</TableCell>
                 </TableRow>
               );
             })}

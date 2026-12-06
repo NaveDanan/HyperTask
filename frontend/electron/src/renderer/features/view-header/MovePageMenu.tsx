@@ -62,7 +62,7 @@ function ViewRow({
   return (
     <div className={cn(treeRowClass, disabled && 'pointer-events-none opacity-50')} style={{ paddingLeft: treeIndent(level) }}>
       <TreeDisclosure expanded={!!expanded} hasChildren={!!expandable} onToggle={() => onToggle?.()} />
-      <button type="button" disabled={disabled} onClick={onSelected} className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <button type="button" disabled={disabled} onClick={onSelected} className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <span className="flex size-5 shrink-0 items-center justify-center text-base">
           {icon ? <RawEmojiIcon icon={icon} size={16} /> : <Icon className="size-4 text-muted-foreground" />}
         </span>
@@ -140,7 +140,7 @@ export function MovePageMenu({ sourceView, onSelected }: { sourceView: ViewPB; o
     <div className={`${floatingSurfaceClass} flex w-72 min-h-0 flex-col p-0`}>
       <InputGroup className="h-9 shrink-0 rounded-none border-0 border-b bg-transparent dark:bg-transparent">
         <InputGroupAddon><Search className="size-4" /></InputGroupAddon>
-        <InputGroupInput autoFocus value={query} placeholder={tr('search.label')} onChange={(e) => setQuery(e.target.value)} className="h-9" />
+        <InputGroupInput dir="auto" autoFocus value={query} placeholder={tr('search.label')} onChange={(e) => setQuery(e.target.value)} className="h-9" />
       </InputGroup>
       <div className="max-h-80 min-h-0 overflow-y-auto p-1">
         {results ? (

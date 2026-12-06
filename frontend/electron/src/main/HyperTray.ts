@@ -3,6 +3,19 @@ import path from 'node:path';
 import { Menu, Tray, nativeImage, type MenuItemConstructorOptions, type NativeImage } from 'electron';
 import { HYPER_DESKTOP_HOTKEY_LABEL } from '@shared/HyperDesktop';
 
+export const HYPER_TRAY_LOCALE_CACHE = 'hyperDesktop.trayLocale';
+
+const trayLabels = {
+  'en-US': {
+    askVoice: 'Ask Hyper-Bot', show: 'Show HyperTask', hide: 'Hide HyperTask',
+    settings: 'Settings', updates: 'Check for updates', quit: 'Quit HyperTask',
+  },
+  he: {
+    askVoice: 'לשאול את Hyper-Bot', show: 'הצגת HyperTask', hide: 'הסתרת HyperTask',
+    settings: 'הגדרות', updates: 'בדיקת עדכונים', quit: 'יציאה מ-HyperTask',
+  },
+};
+
 export interface HyperTrayLike {
   setToolTip(toolTip: string): void;
   setContextMenu(menu: Menu | null): void;
@@ -54,6 +67,7 @@ export function resolveHyperTrayIconPath(
 /** Manages the HyperTask system tray icon, tooltip, left-click restore, and context menu. */
 export class HyperTray {
   private tray: HyperTrayLike | null = null;
+  private locale: keyof typeof trayLabels = 'en-US';
   private readonly platform: NodeJS.Platform;
   private readonly hotkeyLabel: string;
   private readonly createTrayImpl: (icon: NativeImage | string) => HyperTrayLike;
@@ -84,32 +98,41 @@ export class HyperTray {
     return image;
   }
 
+  setLocale(locale: string): void {
+    const next = /^he(?:-|$)/i.test(locale) ? 'he' : 'en-US';
+    if (this.locale === next) return;
+    this.locale = next;
+    this.refreshMenu();
+  }
+
   buildTemplate(): MenuItemConstructorOptions[] {
+    const labels = trayLabels[this.locale];
+    const hotkey = this.locale === 'he' ? `\u2066${this.hotkeyLabel}\u2069` : this.hotkeyLabel;
     const visible = this.deps.isMainVisible();
     return [
       {
-        label: `Ask Hyper-Bot (${this.hotkeyLabel})`,
+        label: `${labels.askVoice} (${hotkey})`,
         click: () => this.deps.onAskVoice(),
       },
       {
-        label: visible ? 'Hide HyperTask' : 'Show HyperTask',
+        label: visible ? labels.hide : labels.show,
         click: () => (visible ? this.deps.onHideMain() : this.deps.onShowMain()),
       },
       {
-        label: 'Settings',
+        label: labels.settings,
         click: () => this.deps.onOpenSettings(),
       },
       ...(this.deps.onCheckForUpdates
         ? [
             {
-              label: 'Check for updates',
+              label: labels.updates,
               click: () => this.deps.onCheckForUpdates?.(),
             },
           ]
         : []),
       { type: 'separator' },
       {
-        label: 'Quit HyperTask',
+        label: labels.quit,
         click: () => this.deps.onQuit(),
       },
     ];

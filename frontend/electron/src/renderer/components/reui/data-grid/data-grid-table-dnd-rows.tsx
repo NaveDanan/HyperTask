@@ -1,5 +1,7 @@
 "use client"
 
+import { useHyperDragAccessibility } from "@/components/reui/HyperReuiDragDirection"
+
 // Opted out of React Compiler with the rest of the grid (see data-grid.tsx).
 "use no memo"
 
@@ -477,6 +479,7 @@ function DataGridTableDndRows<TData extends object>({
   accessibility?: DndContextProps["accessibility"]
 }) {
   const { table, props } = useDataGrid<TData>()
+  const dragAccessibility = useHyperDragAccessibility(accessibility)
   const mergedHeaderGroups = getDataGridTableMergedHeaderGroups(table)
   const tableContainerRef = useRef<HTMLDivElement>(null)
   const [isDraggingRow, setIsDraggingRow] = useState(false)
@@ -637,7 +640,7 @@ function DataGridTableDndRows<TData extends object>({
   return (
     <DndContext
       id={useId()}
-      accessibility={accessibility}
+      accessibility={dragAccessibility}
       collisionDetection={collisionDetection}
       modifiers={resolvedModifiers}
       onDragCancel={(event) => {

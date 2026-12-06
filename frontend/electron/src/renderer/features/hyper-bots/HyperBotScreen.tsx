@@ -1,3 +1,4 @@
+import { useTr } from '@/i18n';
 import type { HyperBotUpload } from '@shared/HyperBotFiles';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { LoaderCircle, RefreshCw } from 'lucide-react';
@@ -57,6 +58,7 @@ export function HyperBotScreen({ userId }: { userId: string }) {
   return <HyperBotsView userId={userId} state={state} outbox={controller.outbox} actions={{ reload: () => void controller.reload(), loadEarlier: () => void controller.loadEarlier(), select: id => void controller.select(id), send: (text, model, uploads) => controller.send(text, model, uploads), edit: (messageId, text, seenMessageId) => controller.edit(messageId, text, seenMessageId), act: controller.act, decide: (id, approved, delivery) => void controller.decide(id, approved, delivery), saveSettings: settings => controller.saveSettings(settings) }} />;
 }
 export function HyperBotsView({ state, outbox, actions, userId }: { state: HyperBotsViewState; outbox: HyperBotsOutbox; actions: HyperBotActions; userId?: string }) {
+  const { tr } = useTr();
   const root = useRef<HTMLDivElement>(null);
   const [detailsOpen, setDetailsOpen] = useState(() => sessionDetailsOpen ?? (typeof window === 'undefined' || window.innerWidth >= 1100));
   const chromePanel = useHyperChromePanel(330, !!state.snapshot);
@@ -68,7 +70,7 @@ export function HyperBotsView({ state, outbox, actions, userId }: { state: Hyper
   }, []);
   const toggleDetails = (open: boolean) => { sessionDetailsOpen = open; setDetailsOpen(open); };
   const snapshot = state.snapshot;
-  if (!snapshot) return <div data-hyper-bot className="hyper-bot-screen" ref={root}><div className="screen-status"><h1>Hyper-Bot</h1>{state.syncError ? <p role="alert">Bots could not be opened. {state.syncError}</p> : <p role="status"><LoaderCircle size={16} className="animate-spin motion-reduce:animate-none" />Opening Hyper-Bot…</p>}<Button variant="ghost" size="sm" disabled={state.phase === 'opening'} onClick={actions.reload}><RefreshCw />Refresh</Button></div></div>;
+  if (!snapshot) return <div data-hyper-bot className="hyper-bot-screen" ref={root}><div className="screen-status"><h1>Hyper-Bot</h1>{state.syncError ? <p role="alert">{tr('hyperBots.screen.openError', { namedArgs: { error: state.syncError } })}</p> : <p role="status"><LoaderCircle size={16} className="animate-spin motion-reduce:animate-none" />{tr('hyperBots.screen.opening')}</p>}<Button variant="ghost" size="sm" disabled={state.phase === 'opening'} onClick={actions.reload}><RefreshCw />{tr('hyperBots.common.refresh')}</Button></div></div>;
   const settings = snapshot.settings, room = settings.rooms.find(row => row.id === snapshot.roomId);
   const members = settings.bots.filter(bot => room?.botIds.includes(bot.id));
   const bot = room?.kind === 'direct' ? members[0] : undefined, name = bot?.name ?? room?.name ?? 'Hyper-Bot';
@@ -78,7 +80,7 @@ export function HyperBotsView({ state, outbox, actions, userId }: { state: Hyper
     {chromePanel ? createPortal(<div data-hyper-bot className="hb-chrome-panel">{sidebar}</div>, chromePanel) : sidebar}
     <HyperBotChat key={snapshot.roomId} state={readyState} outbox={outbox} actions={actions} bot={bot} name={name} members={members} detailsOpen={detailsOpen} onDetails={() => toggleDetails(!detailsOpen)} onSettings={() => setModal('settings')} onGroup={() => setModal('group')} />
     {detailsOpen && <>
-      <button type="button" className="details-scrim" aria-label="Dismiss details" onClick={() => toggleDetails(false)} />
+      <button type="button" className="details-scrim" aria-label={tr('hyperBots.screen.dismissDetails')} onClick={() => toggleDetails(false)} />
       <HyperBotDetails key={snapshot.roomId} state={readyState} actions={actions} bot={bot} name={name} members={members}
         onClose={() => toggleDetails(false)} onSettings={() => setModal('settings')} onPersonalization={() => setModal('personalization')} onFiles={bot ? () => setModal('files') : undefined} />
     </>}

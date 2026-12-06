@@ -1,4 +1,4 @@
-import { ipcMain, type IpcMainInvokeEvent } from 'electron';
+import { ipcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 import { z } from 'zod';
 import {
   HyperDesktopChannel,
@@ -33,6 +33,9 @@ export interface HyperDesktopIpcDeps {
   trustedWindows: HyperTrustedWindowRegistry;
   getSettings: () => Promise<HyperDesktopSettingsSnapshot> | HyperDesktopSettingsSnapshot;
   setSettings: (patch: HyperDesktopSettingsPatch) => Promise<HyperDesktopSettingsSnapshot>;
+  setLocale: (locale: string) => void | Promise<void>;
+  /** Main's copy of the saved app language, read synchronously while a window boots. */
+  getSavedLocale?: () => string | null;
   resizeOverlay: (bounds: HyperDesktopOverlayBounds) => void | Promise<void>;
   hideOverlay: () => void | Promise<void>;
   openMain: (target?: HyperDesktopOpenMainTarget) => void | Promise<void>;
@@ -41,6 +44,7 @@ export interface HyperDesktopIpcDeps {
 const CHANNELS = [
   HyperDesktopChannel.GetSettings,
   HyperDesktopChannel.SetSettings,
+  HyperDesktopChannel.SetLocale,
   HyperDesktopChannel.OverlayResize,
   HyperDesktopChannel.OverlayHide,
   HyperDesktopChannel.OverlayOpenMain,
@@ -67,6 +71,26 @@ export function registerHyperDesktopIpc(deps: HyperDesktopIpcDeps): () => void {
     return await deps.setSettings(parsed.data);
   });
 
+  ipcMain.handle(HyperDesktopChannel.SetLocale, async (event, locale: unknown) => {
+    assertTrusted(event);
+    if (typeof locale !== 'string' || !/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i.test(locale) || locale.length > 40) {
+      throw new Error('Invalid desktop locale.');
+    }
+    await deps.setLocale(locale);
+  });
+
+  // Synchronous so a window can pick its language before its first paint. Untrusted callers get nothing.
+  const onGetSavedLocale = (event: IpcMainEvent) => {
+    let locale: string | null = null;
+    try {
+      if (deps.trustedWindows.isTrustedSender(event)) locale = deps.getSavedLocale?.() ?? null;
+    } catch {
+      locale = null;
+    }
+    event.returnValue = locale;
+  };
+  ipcMain.on(HyperDesktopChannel.GetSavedLocale, onGetSavedLocale);
+
   ipcMain.handle(HyperDesktopChannel.OverlayResize, async (event, rawBounds: unknown) => {
     assertTrusted(event);
     const parsed = overlayResizeSchema.safeParse(rawBounds);
@@ -91,6 +115,7 @@ export function registerHyperDesktopIpc(deps: HyperDesktopIpcDeps): () => void {
   });
 
   return () => {
+    ipcMain.removeListener(HyperDesktopChannel.GetSavedLocale, onGetSavedLocale);
     for (const channel of CHANNELS) {
       ipcMain.removeHandler(channel);
     }

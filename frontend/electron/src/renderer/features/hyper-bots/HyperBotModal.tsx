@@ -1,4 +1,5 @@
 // Ported from bot-hq (web/src/components/modals/Modal.tsx), Copyright (c) 2026 Nick Vasilescu, MIT License. See features/hyper-bots/NOTICE.md.
+import { useTr } from '@/i18n';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
@@ -62,5 +63,6 @@ export function HyperBotModal({ onClose, children, className, label }: { onClose
   return typeof document === 'undefined' ? content : createPortal(content, document.body);
 }
 export function HyperBotModalHeader({ label, onClose }: { label: string; onClose: () => void }) {
-  return <div className="modal__header"><h2 className="modal__title">{label}</h2><button type="button" className="modal__close" aria-label="Close" onClick={onClose}><X size={14} /></button></div>;
+  const { tr } = useTr();
+  return <div className="modal__header"><h2 className="modal__title">{label}</h2><button type="button" className="modal__close" aria-label={tr('hyperBots.common.close')} onClick={onClose}><X size={14} /></button></div>;
 }

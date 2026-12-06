@@ -1,18 +1,46 @@
 import { describe, expect, it } from 'vitest';
 import type { HyperAssistantBotCandidate } from '@shared/HyperAssistant';
+import { tr } from '@/i18n';
+import { withHyperTestLocale } from '@/i18n/HyperLocaleTestHelpers';
 import { sampleHyperVoiceSpectrum } from '../speech/browserPcmCapture';
 import {
   computeMissingToolsForBot,
   createHyperVoiceVadTracker,
+  HyperVoiceNoticeError,
   isVoiceAssistantPinned,
+  normalizeError,
   OVERLAY_SIZE_COMPACT,
   OVERLAY_SIZE_EXPANDED,
   OVERLAY_SIZE_SETUP,
   overlayBoundsForPhase,
+  renderHyperVoiceNotice,
   VOICE_VAD_INITIAL_GRACE_MS,
   VOICE_VAD_MIN_SPEECH_MS,
   VOICE_VAD_SILENCE_MS,
 } from './useHyperVoiceAssistant';
+
+describe('voice overlay notices', () => {
+  it('keeps app-owned notices as keys so they follow a language switch', async () => {
+    const notice = normalizeError(new HyperVoiceNoticeError({ key: 'hyperVoice.useHyperVoiceAssistant.noLocalSpeechModelWasFound' }));
+    expect(notice).toEqual({ key: 'hyperVoice.useHyperVoiceAssistant.noLocalSpeechModelWasFound' });
+    const english = renderHyperVoiceNotice(notice, tr);
+    expect(english).not.toBe('hyperVoice.useHyperVoiceAssistant.noLocalSpeechModelWasFound');
+    await withHyperTestLocale('he', () => {
+      expect(renderHyperVoiceNotice(notice, tr)).toBe('לא נמצא מודל תמלול מקומי בקטלוג.');
+      expect(renderHyperVoiceNotice({ key: 'hyperVoice.assistant.noSpeech' }, tr)).toMatch(/^לא זוהה דיבור/);
+    });
+    expect(renderHyperVoiceNotice(notice, tr)).toBe(english);
+  });
+
+  it('shows text from services as given and falls back to the translated generic error', async () => {
+    expect(normalizeError(new Error('Endpoint said no'))).toEqual({ text: 'Endpoint said no' });
+    expect(normalizeError('  ')).toEqual({ key: 'hyperVoice.assistant.unexpectedError' });
+    await withHyperTestLocale('he', () => {
+      expect(renderHyperVoiceNotice({ text: 'Endpoint said no' }, tr)).toBe('Endpoint said no');
+    });
+    expect(renderHyperVoiceNotice(null, tr)).toBeNull();
+  });
+});
 
 describe('createHyperVoiceVadTracker', () => {
   it('fires grace-timeout when no speech occurs within the initial grace window', () => {

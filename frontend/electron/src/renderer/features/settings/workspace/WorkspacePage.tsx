@@ -88,6 +88,7 @@ function WorkspaceIcon({ workspace }: { workspace: UserWorkspacePB }) {
 
 /** _WorkspaceIconSetting: only owners can open the emoji picker. */
 function WorkspaceIconSetting({ enableEdit }: { enableEdit: boolean }) {
+  const { tr } = useTr();
   const workspace = useWorkspaceSettingsStore((s) => s.workspace);
   if (!workspace) return <Spinner size={20} />;
   if (!enableEdit) {
@@ -114,7 +115,7 @@ function WorkspaceIconSetting({ enableEdit }: { enableEdit: boolean }) {
           />
         )}
       >
-        <button type="button" className="inline-flex rounded-md focus-visible:ring-2 focus-visible:ring-ring" aria-label="Change icon">
+        <button type="button" className="inline-flex rounded-md focus-visible:ring-2 focus-visible:ring-ring" aria-label={tr('hyperSettings.workspacePage.changeIcon')}>
           <WorkspaceIcon workspace={workspace} />
         </button>
       </HypertaskPopover>

@@ -1,7 +1,9 @@
 // Ported from bot-hq (web/src/components/Composer.tsx), Copyright (c) 2026 Nick Vasilescu, MIT License. See features/hyper-bots/NOTICE.md.
+import { useTr, useI18nStore, tr } from '@/i18n';
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type RefObject } from 'react';
 import { ArrowUp, Bot, Cpu, LoaderCircle, Plus, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { textDirection } from '@/lib/HyperTextDirection';
 import { HyperFileTypeIcon } from '@/components/HyperFileTypeIcon';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { HYPER_BOT_FILE_ACCEPT, type HyperBotUpload } from '@shared/HyperBotFiles';
@@ -65,24 +67,26 @@ export interface HyperBotComposerProps {
 }
 type HyperBotsDictation = HyperComposerDictation & { formRef: RefObject<HTMLFormElement | null> };
 function HyperBotComposerActions({ onGroup, onSettings, group, pickerRef }: Pick<HyperBotComposerProps, 'onGroup' | 'onSettings' | 'group' | 'pickerRef'>) {
+  const { tr } = useTr();
   const [menu, setMenu] = useState(false);
   const items = [
-    ...(pickerRef ? [{ label: 'Add files…', onSelect: () => pickerRef.current?.click() }] : []),
-    ...(onGroup ? [{ label: 'New group chat', onSelect: onGroup }] : []),
-    ...(onSettings ? [{ label: group ? 'Group settings' : 'Bot settings', onSelect: onSettings }] : []),
+    ...(pickerRef ? [{ id: 'add-files', label: tr('hyperBots.composer.addFiles'), onSelect: () => pickerRef.current?.click() }] : []),
+    ...(onGroup ? [{ id: 'new-group', label: tr('hyperBots.common.newGroup'), onSelect: onGroup }] : []),
+    ...(onSettings ? [{ id: 'settings', label: group ? tr('hyperBots.common.groupSettings') : tr('hyperBots.common.botSettings'), onSelect: onSettings }] : []),
   ];
-  return <span className="composer__plus-anchor"><button type="button" className="composer__btn" aria-label="More actions" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(value => !value)}><Plus size={16} /></button>
+  return <span className="composer__plus-anchor"><button type="button" className="composer__btn" aria-label={tr('hyperBots.composer.actions')} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(value => !value)}><Plus size={16} /></button>
     {menu && <HyperBotMenu above onClose={() => setMenu(false)} items={items} />}</span>;
 }
 
 function HyperBotComposerModelSelect({ model, models, onModel, modelRef }: Pick<HyperBotComposerProps, 'model' | 'models' | 'onModel' | 'modelRef'>) {
-  const defaultLabel = 'Bot default';
+  const { tr } = useTr();
+  const defaultLabel = tr('hyperBots.composer.botDefault');
   const options = model && !models.includes(model) ? [model, ...models] : models;
   const items = [{ value: '', label: defaultLabel }, ...options.map(id => ({ value: id, label: id }))];
 
   return (
     <Select value={model} items={items} onValueChange={value => onModel(value ?? '')} modal={false}>
-      <SelectTrigger ref={modelRef} type="button" size="sm" className="composer__model" aria-label="Model for this message" title={model || defaultLabel}>
+      <SelectTrigger ref={modelRef} type="button" size="sm" className="composer__model" aria-label={tr('hyperBots.composer.messageModel')} title={model || defaultLabel}>
         <Cpu aria-hidden="true" className="composer__model-icon size-3.5" />
         <SelectValue dir="auto" />
       </SelectTrigger>
@@ -96,7 +100,7 @@ function HyperBotComposerModelSelect({ model, models, onModel, modelRef }: Pick<
           {options.map(id => (
             <SelectItem key={id} value={id} label={id}>
               <Cpu aria-hidden="true" className="size-3.5" />
-              <span dir="auto" className="font-mono">{id}</span>
+              <span dir="ltr" className="font-mono">{id}</span>
             </SelectItem>
           ))}
         </SelectGroup>
@@ -105,13 +109,19 @@ function HyperBotComposerModelSelect({ model, models, onModel, modelRef }: Pick<
   );
 }
 
-/** Controlled hook-free composer; the outbox owns the draft and the per-message model, including unlisted model IDs. */
-export function HyperBotsComposer({ text, model, models, sending, hint, name = 'the bots', onText, onModel, onSend, onGroup, onSettings, group, mention, dictation, permissionsDisabled, permissionBotId, editorRef, pickerRef, modelRef, skills, onFiles, fileNotice, uploads, preparingFiles, onRemoveFile }: HyperBotComposerProps) {
+/** Controlled composer; the outbox owns the draft and the per-message model, including unlisted model IDs. */
+export function HyperBotsComposer({ text, model, models, sending, hint, name, onText, onModel, onSend, onGroup, onSettings, group, mention, dictation, permissionsDisabled, permissionBotId, editorRef, pickerRef, modelRef, skills, onFiles, fileNotice, uploads, preparingFiles, onRemoveFile }: HyperBotComposerProps) {
+  const { tr } = useTr();
+  const messageLabel = name === undefined ? tr('hyperBots.composer.messageBots') : tr('hyperBots.composer.message', { namedArgs: { name } });
   // Send while recording finishes dictation, then sends the transcript (t3code's submitAfterDictation).
   const dictating = dictation?.speech.blocksSubmission ?? false;
   const blocked = sending || preparingFiles || (dictation?.speech.preparing ?? false) || (!text.trim() && !uploads?.length && !dictating);
   const submit = () => { if (blocked) return; if (dictation) dictation.submit(text); else onSend(text, model || null); };
-  const mentionOpen = Boolean(mention?.open && mention.query && !dictation?.speech.freezesEditor);
+  const mentionQuery = mention?.open && !dictation?.speech.freezesEditor ? mention.query : null;
+  const mentionOffset = mentionQuery?.start ?? 0;
+  const lineStart = text.lastIndexOf('\n', mentionOffset - 1) + 1;
+  const lineEnd = text.indexOf('\n', mentionOffset);
+  const mentionDirection = mentionQuery && (textDirection(text.slice(lineStart, lineEnd < 0 ? undefined : lineEnd)) ?? textDirection(text.slice(0, lineStart)));
 
   return <form ref={dictation?.formRef} className="composer-area" onSubmit={event => { event.preventDefault(); submit(); }}
     onDragOver={event => { if (onFiles && event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
@@ -125,21 +135,21 @@ export function HyperBotsComposer({ text, model, models, sending, hint, name = '
       event.currentTarget.value = '';
       if (files.length) onFiles?.(files);
     }} />}
-    {!!uploads?.length && <ul className="hb-composer-files" aria-label="Attached files">
+    {!!uploads?.length && <ul className="hb-composer-files" aria-label={tr('hyperBots.composer.files')}>
       {uploads.map((file, index) => <li className="hb-file-chip" key={file.name + '-' + index}>
         <HyperFileTypeIcon name={file.name} size={14} variant="inline" /><HyperBotFileNameText name={file.name} />
-        <button type="button" className="icon-btn" aria-label={'Remove attachment ' + file.name} disabled={sending || preparingFiles} onClick={() => onRemoveFile?.(file)}><X size={14} /></button>
+        <button type="button" className="icon-btn" aria-label={tr('hyperBots.composer.remove', { namedArgs: { name: file.name } })} disabled={sending || preparingFiles} onClick={() => onRemoveFile?.(file)}><X size={14} /></button>
       </li>)}
     </ul>}
-    {preparingFiles && <p className="composer__hint" role="status">Reading attachments…</p>}
-    {fileNotice && <p className="notice is-warn composer__error" role="status">{fileNotice}</p>}
+    {preparingFiles && <p className="composer__hint" role="status">{tr('hyperBots.composer.reading')}</p>}
+    {fileNotice && <p className="notice is-warn composer__error" dir="auto" role="status">{fileNotice}</p>}
     {dictation && <HyperComposerDictationPreview dictation={dictation} className="mx-auto mb-2 flex max-h-32 max-w-[800px] flex-col-reverse overflow-y-auto rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap" />}
     <div className="composer__shell">
-      {mentionOpen && mention?.query && (
+      {mention && mentionQuery && <div className="hb-mention-anchor" dir={mentionDirection ?? undefined}>
         <HyperBotMentionPopover
           id={mention.listId}
-          kind={mention.query.kind}
-          query={mention.query.query}
+          kind={mentionQuery.kind}
+          query={mentionQuery.query}
           options={mention.options}
           peopleLoading={mention.peopleLoading}
           peopleError={mention.peopleError}
@@ -147,24 +157,24 @@ export function HyperBotsComposer({ text, model, models, sending, hint, name = '
           onActiveChange={mention.onActiveChange}
           onSelect={mention.onSelect}
         />
-      )}
+      </div>}
       <div className="composer"><div className="composer__left"><HyperBotComposerActions onGroup={onGroup} onSettings={onSettings} group={group} pickerRef={pickerRef} />
         <HyperPromptEditor editorRef={editorRef} skills={skills}
-          aria-label={'Message ' + name} placeholder={'Message ' + name} value={text} className="composer__prompt" maxLength={HYPER_BOT_PROMPT_LIMIT}
-          suggestionId={mentionOpen ? mention?.listId : undefined}
-          activeSuggestionId={mentionOpen && mention?.options[mention.activeIndex] ? mention.listId + '-' + mention.activeIndex : undefined}
+          aria-label={messageLabel} placeholder={messageLabel} value={text} className="composer__prompt" maxLength={HYPER_BOT_PROMPT_LIMIT}
+          suggestionId={mentionQuery ? mention?.listId : undefined}
+          activeSuggestionId={mentionQuery && mention?.options[mention.activeIndex] ? mention.listId + '-' + mention.activeIndex : undefined}
           disabled={dictation?.speech.freezesEditor}
           onChange={(next, selection) => { if (next !== text) onText(next); mention?.onUpdate(next, selection); }}
           onBlur={() => mention?.onDismiss()}
           onFiles={onFiles}
           onKeyDown={(event, inList) => {
             if (event.nativeEvent.isComposing) return;
-            if (mentionOpen && mention?.onKeyDown(event)) return;
+            if (mentionQuery && mention?.onKeyDown(event)) return;
             if (event.key === 'Enter' && !event.shiftKey && !inList) { event.preventDefault(); submit(); }
           }} />
       </div><div className="composer__right"><HyperBotComposerModelSelect model={model} models={models} onModel={onModel} modelRef={modelRef} />
         {dictation && <HyperComposerDictationControls dictation={dictation} />}
-        <Button type="submit" size="icon-sm" className="composer__cta" aria-label="Send" disabled={blocked}>{sending ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <ArrowUp />}</Button>
+        <Button type="submit" size="icon-sm" className="composer__cta" aria-label={tr('hyperBots.composer.send')} disabled={blocked}>{sending ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <ArrowUp />}</Button>
       </div></div>
     </div>
     <div className="composer__footer">
@@ -178,6 +188,7 @@ export function HyperBotsComposerBox({ outbox, roomId, models, sending, hint, on
   onSend: (text: string, model: string | null, uploads?: HyperBotUpload[]) => Promise<boolean>;
   bots?: readonly HyperBotMentionBot[];
 } & Pick<HyperBotComposerProps, 'name' | 'onGroup' | 'onSettings' | 'group' | 'permissionsDisabled' | 'permissionBotId'>) {
+  const locale = useI18nStore(state => state.locale);
   const draft = () => outbox.draft(roomId);
   const text = useSyncExternalStore(outbox.subscribe, draft, draft);
   const staged = () => outbox.uploads(roomId);
@@ -235,14 +246,14 @@ export function HyperBotsComposerBox({ outbox, roomId, models, sending, hint, on
       ).map(([name, skill]) => ({ kind: 'skill', token: '$' + name, ...skill }));
     }
     return HYPER_PROMPT_COMMANDS.filter(command => command.name.includes(query)).map(command => ({
-      kind: 'command', token: '/' + command.name, label: '/' + command.name, description: command.description,
+      kind: 'command', token: '/' + command.name, label: '/' + command.name, description: tr('hyperBots.composer.command.' + command.name),
     }));
-  }, [mentionQuery, effectiveBots, peopleResults.people, skills]);
+  }, [mentionQuery, effectiveBots, peopleResults.people, skills, locale]);
 
   const activeIndex = Math.min(activeMentionIndex, mentionOptions.length - 1);
   const applyDraft = (text: string, caret: number) => {
     if (text.length > HYPER_BOT_PROMPT_LIMIT) {
-      setFileNotice('This message exceeds the 20,000-character limit.');
+      setFileNotice(tr('hyperBots.composer.limit'));
       return;
     }
     if (editorRef.current) editorRef.current.replaceDraft(text, caret);

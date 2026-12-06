@@ -185,7 +185,7 @@ function EventCalendarNavPrev({
       >
         {children ?? (
           <ChevronLeftIcon
-            className="size-4"
+            className="size-4 hyper-mirror-icon"
             aria-hidden="true"
           />
         )}
@@ -220,7 +220,7 @@ function EventCalendarNavNext({
       >
         {children ?? (
           <ChevronRightIcon
-            className="size-4"
+            className="size-4 hyper-mirror-icon"
             aria-hidden="true"
           />
         )}

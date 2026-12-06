@@ -13,21 +13,21 @@ export interface ShortcutDefinition {
   isCodeBlock?: boolean;
   /** `settings.shortcutsPage.keybindings.<labelKey>` (CommandLabel.afLabel). */
   labelKey?: string;
-  /** description?.capitalize(), used when no label key matches. */
-  description?: string;
+  /** HyperTask label key for commands without an upstream key. */
+  descriptionKey?: string;
 }
 
 const kb = (labelKey: string) => ({ labelKey });
-const desc = (description: string) => ({ description });
+const desc = (descriptionKey: string) => ({ descriptionKey });
 
 export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
   { key: 'Align text to the center', command: 'ctrl+shift+c', ...kb('alignCenter') },
   { key: 'Align text to the left', command: 'ctrl+shift+l', ...kb('alignLeft') },
   { key: 'Align text to the right', command: 'ctrl+shift+r', ...kb('alignRight') },
-  { key: 'arrow left to title', command: 'arrow left', ...desc('Arrow left to title') },
-  { key: 'arrow up to title', command: 'arrow up', ...desc('Arrow up to title') },
+  { key: 'arrow left to title', command: 'arrow left', ...desc('arrowLeftToTitle') },
+  { key: 'arrow up to title', command: 'arrow up', ...desc('arrowUpToTitle') },
   { key: 'backspace', command: 'backspace, shift+backspace', ...kb('backspace') },
-  { key: 'backspace to title', command: 'backspace', ...desc('Backspace to title') },
+  { key: 'backspace to title', command: 'backspace', ...desc('backspaceToTitle') },
   { key: 'convert to paragraph', command: 'backspace', ...kb('convertToParagraph') },
   { key: 'copy the selected content', command: 'ctrl+c', macOSCommand: 'cmd+c', ...kb('copy') },
   {
@@ -104,22 +104,22 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
   { key: 'outdent', command: 'shift+tab', ...kb('outdent') },
   { key: 'paste in codeblock', command: 'ctrl+v', macOSCommand: 'cmd+v', isCodeBlock: true, ...kb('pasteInCodeblock') },
   { key: 'paste the content', command: 'ctrl+v', macOSCommand: 'cmd+v', ...kb('paste') },
-  { key: 'paste the plain content', command: 'ctrl+shift+v', macOSCommand: 'cmd+shift+v', ...desc('Paste content') },
-  { key: 'Press arrow down in table cell', command: 'arrow down', ...desc('Move to down cell at same offset') },
-  { key: 'Press arrow left in table cell', command: 'arrow left', ...desc('Move to right cell if its at the end of current cell') },
-  { key: 'Press arrow right in table cell', command: 'arrow right', ...desc('Move to right cell if its at the end of current cell') },
-  { key: 'Press arrow up in table cell', command: 'arrow up', ...desc('Move to up cell at same offset') },
-  { key: 'Press backspace in table cell', command: 'backspace', ...desc('Ignore the backspace key in table cell') },
-  { key: 'Press enter in table cell', command: 'enter', ...desc('Press the enter key in table cell') },
-  { key: 'Press shift + tab in table cell', command: 'shift+tab', ...desc('Move the selection to the previous cell') },
-  { key: 'Press tab in table cell', command: 'tab', ...desc('Move the selection to the next cell') },
+  { key: 'paste the plain content', command: 'ctrl+shift+v', macOSCommand: 'cmd+shift+v', ...desc('pastePlain') },
+  { key: 'Press arrow down in table cell', command: 'arrow down', ...desc('moveDownCell') },
+  { key: 'Press arrow left in table cell', command: 'arrow left', ...desc('moveNextCellAtEnd') },
+  { key: 'Press arrow right in table cell', command: 'arrow right', ...desc('moveNextCellAtEnd') },
+  { key: 'Press arrow up in table cell', command: 'arrow up', ...desc('moveUpCell') },
+  { key: 'Press backspace in table cell', command: 'backspace', ...desc('ignoreBackspaceInCell') },
+  { key: 'Press enter in table cell', command: 'enter', ...desc('enterInCell') },
+  { key: 'Press shift + tab in table cell', command: 'shift+tab', ...desc('previousCell') },
+  { key: 'Press tab in table cell', command: 'tab', ...desc('nextCell') },
   { key: 'redo', command: 'ctrl+y,ctrl+shift+z', macOSCommand: 'cmd+shift+z', ...kb('redo') },
-  { key: 'remove toggle heading style', command: 'backspace', ...desc('Remove toggle heading style') },
+  { key: 'remove toggle heading style', command: 'backspace', ...desc('removeToggle') },
   { key: 'scroll one page down', command: 'page down', ...kb('pageDown') },
   { key: 'scroll one page up', command: 'page up', ...kb('pageUp') },
   { key: 'scroll to the bottom of the document', command: 'ctrl+end', macOSCommand: 'end', ...kb('end') },
   { key: 'scroll to the top of the document', command: 'ctrl+home', macOSCommand: 'home', ...kb('home') },
-  { key: 'Select all contents in table cell', command: 'ctrl+a', macOSCommand: 'cmd+a', ...desc('Select all contents in table cell') },
+  { key: 'Select all contents in table cell', command: 'ctrl+a', macOSCommand: 'cmd+a', ...desc('selectCell') },
   { key: 'select all the selectable content', command: 'ctrl+a', macOSCommand: 'cmd+a', ...kb('selectAll') },
   {
     key: 'shift + tab to delete two spaces at the line start in code block',
@@ -139,14 +139,14 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
     isCodeBlock: true,
     ...kb('indentLineCodeblock'),
   },
-  { key: 'table navigation', command: 'arrow down', ...desc('Table navigation') },
-  { key: 'toggle Body', command: 'ctrl+shift+b', macOSCommand: 'cmd+shift+b', ...desc('Toggle body') },
+  { key: 'table navigation', command: 'arrow down', ...desc('tableNavigation') },
+  { key: 'toggle Body', command: 'ctrl+shift+b', macOSCommand: 'cmd+shift+b', ...desc('toggleBody') },
   { key: 'toggle bold', command: 'ctrl+b', macOSCommand: 'cmd+b', ...kb('toggleBold') },
   { key: 'toggle code', command: 'ctrl+e', macOSCommand: 'cmd+e', ...kb('toggleCode') },
   { key: 'toggle highlight', command: 'ctrl+shift+h', macOSCommand: 'cmd+shift+h', ...kb('toggleHighlight') },
-  { key: 'toggle into Heading 1', command: 'ctrl+shift+t', macOSCommand: 'cmd+shift+t', ...desc('Toggle H1') },
-  { key: 'toggle into Heading 2', command: 'ctrl+shift+g', macOSCommand: 'cmd+shift+g', ...desc('Toggle H2') },
-  { key: 'toggle into Heading 3', command: 'ctrl+shift+j', macOSCommand: 'cmd+shift+j', ...desc('Toggle H3') },
+  { key: 'toggle into Heading 1', command: 'ctrl+shift+t', macOSCommand: 'cmd+shift+t', ...desc('toggleH1') },
+  { key: 'toggle into Heading 2', command: 'ctrl+shift+g', macOSCommand: 'cmd+shift+g', ...desc('toggleH2') },
+  { key: 'toggle into Heading 3', command: 'ctrl+shift+j', macOSCommand: 'cmd+shift+j', ...desc('toggleH3') },
   { key: 'toggle italic', command: 'ctrl+i', macOSCommand: 'cmd+i', ...kb('toggleItalic') },
   { key: 'toggle strikethrough', command: 'ctrl+shift+s', macOSCommand: 'cmd+shift+s', ...kb('toggleStrikethrough') },
   { key: 'toggle the toggle list', command: 'ctrl+enter', macOSCommand: 'cmd+enter', ...kb('toggleToDoList') },

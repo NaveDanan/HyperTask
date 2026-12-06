@@ -1,10 +1,12 @@
 // Ported from t3code (apps/web/src/components/settings/PanelAnimationsPreview.tsx), Copyright (c) 2026 T3 Tools Inc., MIT License. See NOTICE.md in this folder.
 
+import { useTr } from '@/i18n';
 import { type CSSProperties, useState } from 'react';
 
 import { cn } from '@/lib/utils';
 
 export function HyperPanelAnimationsPreview({ durationMs }: { durationMs: number }) {
+  const { tr } = useTr();
   const [panelsOpen, setPanelsOpen] = useState(true);
   const transitionClass =
     'transition-[width,height,border-width] duration-(--preview-duration) ease-out motion-reduce:transition-none';
@@ -12,7 +14,7 @@ export function HyperPanelAnimationsPreview({ durationMs }: { durationMs: number
   return (
     <button
       type="button"
-      aria-label="Replay panel animation preview"
+      aria-label={tr('hyperSettings.panelAnimationsPreview.replayPanelAnimationPreview')}
       className="flex h-10 w-full cursor-pointer overflow-hidden rounded-lg border border-border bg-background p-1 shadow-xs/5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
       onClick={() => setPanelsOpen((open) => !open)}
       style={{ '--preview-duration': `${durationMs}ms` } as CSSProperties}

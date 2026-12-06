@@ -1,3 +1,4 @@
+import { tr as translateNow } from '@/i18n';
 import { ensureHyperGeneralProject } from '@/features/hyper-home/HyperGeneralProject';
 import { ViewLayoutPB, type ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { hyperFindGeneralWidget, hyperGeneralWidgetKey } from '@shared/HyperGeneralProject';
@@ -34,7 +35,7 @@ export function ensureHyperGeneralCalendar(workspaceId: string): Promise<ViewPB>
     let view = hyperFindGeneralWidget(views, 'calendar', cached);
     let created = false;
     if (!view) {
-      if (!sidebarSpace.store.getState().isInitialized || sidebarSpace.actions.workspaceId !== workspaceId) throw new Error('The calendar workspace is not ready.');
+      if (!sidebarSpace.store.getState().isInitialized || sidebarSpace.actions.workspaceId !== workspaceId) throw new Error(translateNow('hyperOutlook.generalCalendar.theCalendarWorkspaceIsNotReady'));
       view = hyperGeneralUnwrap(await ViewBackendService.createView({ layoutType: ViewLayoutPB.Calendar, name: 'Hyper-Event', parentViewId: general.id, openAfterCreate: false, extra: JSON.stringify({ hyper_general_calendar: true }) }));
       view = hyperGeneralUnwrap(await ViewBackendService.updateView({ viewId: view.id, extra: mergeViewExtra(view, { hyper_general_calendar: true }) }));
       created = true;

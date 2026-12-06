@@ -3,6 +3,7 @@
 // Differences from t3code: files are picked with the file input (t3code's desktop build asks its own bridge), and a
 // file read is awaited in a try/catch instead of through t3code's settlePromise.
 
+import { useTr } from '@/i18n';
 import { DownloadIcon, PlusIcon } from 'lucide-react';
 import type { ChangeEvent, DragEvent, UIEvent } from 'react';
 import { useRef, useState } from 'react';
@@ -91,6 +92,7 @@ function highlightJson(value: string): string {
 }
 
 function ThemeJsonEditor({ id, value, onChange }: { id: string; value: string; onChange: (value: string) => void }) {
+  const { tr } = useTr();
   const highlightRef = useRef<HTMLPreElement>(null);
   const isPlainText = value.length > MAX_HIGHLIGHTED_JSON_LENGTH;
   const highlightedJson = isPlainText ? '' : highlightJson(value);
@@ -114,7 +116,7 @@ function ThemeJsonEditor({ id, value, onChange }: { id: string; value: string; o
         </pre>
       )}
       <textarea
-        aria-label="Theme JSON"
+        aria-label={tr('hyperSettings.themeImportDialog.themeJson')}
         className={cn(
           'relative z-10 block min-h-44 w-full resize-y overflow-auto bg-transparent p-3 font-mono text-xs leading-5 caret-foreground outline-none placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground',
           isPlainText ? 'text-foreground' : 'text-transparent',
@@ -146,6 +148,7 @@ export function ThemeImportDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const { tr } = useTr();
   // Each opening is a fresh session: its body remounts with clean state, and
   // closing aborts every read, search, and install the session started.
   const [session, setSession] = useState(() => ({
@@ -171,7 +174,7 @@ export function ThemeImportDialog({
     >
       <DialogPopup className="max-w-3xl overflow-hidden">
         <DialogHeader>
-          <DialogTitle>Add a theme</DialogTitle>
+          <DialogTitle>{tr('hyperSettings.themeImportDialog.addATheme')}</DialogTitle>
         </DialogHeader>
         <ThemeImportBody
           key={session.id}
@@ -194,6 +197,7 @@ function ThemeImportBody({
   session: AbortController;
   onClose: () => void;
 }) {
+  const { tr } = useTr();
   const { signal } = session;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [json, setJson] = useState('');
@@ -224,7 +228,7 @@ function ThemeImportBody({
     if (!isCurrentRequest(requestId)) return;
     setIsReading(false);
     if (!fileText.ok) {
-      setError('Could not read that file. Paste the JSON below instead.');
+      setError(tr('hyperSettings.themeImportDialog.couldNotReadThatFilePaste'));
       return;
     }
     setJson(fileText.value);
@@ -327,7 +331,7 @@ function ThemeImportBody({
       if (getCustomThemes().some((existing) => existing.id === candidate.id)) continue;
       return candidate;
     }
-    throw new Error(`Too many copies of "${theme.label}".`);
+    throw new Error(tr('hyperSettings.themeImportDialog.tooManyCopiesOfValue', { namedArgs: { value: String(theme.label) } }));
   };
 
   const resolveConflicts = (mode: 'update' | 'copy') => {
@@ -374,12 +378,12 @@ function ThemeImportBody({
         try {
           removeCustomTheme(installedTheme.id);
         } catch {}
-        setError('Theme added, but it could not be selected. Try again.');
+        setError(tr('hyperSettings.themeImportDialog.themeAddedButItCouldNot'));
         return;
       }
       onClose();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'That theme file is invalid.');
+      setError(cause instanceof Error ? cause.message : tr('hyperSettings.themeImportDialog.thatThemeFileIsInvalid'));
     }
   };
 
@@ -395,7 +399,7 @@ function ThemeImportBody({
 
       <div className="flex items-center gap-3" aria-hidden>
         <div className="h-px flex-1 bg-border" />
-        <span className="text-muted-foreground text-2xs uppercase tracking-wider">or import a file</span>
+        <span className="text-muted-foreground text-2xs uppercase tracking-wider">{tr('hyperSettings.themeImportDialog.orImportAFile')}</span>
         <div className="h-px flex-1 bg-border" />
       </div>
 
@@ -425,18 +429,16 @@ function ThemeImportBody({
             type="file"
           />
         );
-        const chooseButton = (label = 'Choose files') => (
+        const chooseButton = (label = tr('hyperSettings.themeImportDialog.chooseFiles')) => (
           <Button disabled={isReading} size="sm" variant="outline" onClick={openFilePicker}>
             <DownloadIcon />
-            {isReading ? 'Reading…' : label}
+            {isReading ? tr('hyperSettings.themeImportDialog.reading') : label}
           </Button>
         );
         const editorSection = () => (
           <div className="space-y-2">
             <div className="flex items-baseline justify-between gap-3">
-              <label className="text-sm font-medium" htmlFor="theme-json-editor">
-                Theme JSON
-              </label>
+              <label className="text-sm font-medium" htmlFor="theme-json-editor">{tr('hyperSettings.themeImportDialog.themeJson')}</label>
             </div>
             <ThemeJsonEditor id="theme-json-editor" onChange={setJson} value={json} />
           </div>
@@ -445,22 +447,14 @@ function ThemeImportBody({
           return (
             <div className="space-y-3">
               <div className="rounded-xl border border-border/70 bg-muted/20 p-3">
-                <p className="text-sm font-medium">Already installed</p>
+                <p className="text-sm font-medium">{tr('hyperSettings.themeImportDialog.alreadyInstalled')}</p>
                 <p className="mt-1 text-xs text-muted-foreground">{conflicts.map((theme) => theme.label).join(', ')}</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <Button size="sm" onClick={() => resolveConflicts('update')}>
-                  Update existing
-                </Button>
-                <Button size="sm" variant="outline" onClick={() => resolveConflicts('copy')}>
-                  Keep both
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => setConflicts(null)}>
-                  Back
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => onClose()}>
-                  Cancel
-                </Button>
+                <Button size="sm" onClick={() => resolveConflicts('update')}>{tr('hyperSettings.themeImportDialog.updateExisting')}</Button>
+                <Button size="sm" variant="outline" onClick={() => resolveConflicts('copy')}>{tr('hyperSettings.themeImportDialog.keepBoth')}</Button>
+                <Button size="sm" variant="ghost" onClick={() => setConflicts(null)}>{tr('button.back')}</Button>
+                <Button size="sm" variant="ghost" onClick={() => onClose()}>{tr('button.cancel')}</Button>
               </div>
             </div>
           );
@@ -475,9 +469,9 @@ function ThemeImportBody({
               {...dropHandlers}
             >
               <div className="min-w-0">
-                <p className="text-sm font-medium">Theme file</p>
+                <p className="text-sm font-medium">{tr('hyperSettings.themeImportDialog.themeFile')}</p>
                 <p className="truncate text-xs text-muted-foreground">
-                  {fileName ?? 'Drop HyperTask or VS Code .json files'}
+                  {fileName ?? tr('hyperSettings.themeImportDialog.dropHypertaskOrVsCodeJson')}
                 </p>
               </div>
               {chooseButton()}
@@ -485,13 +479,9 @@ function ThemeImportBody({
             </div>
             {editorSection()}
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <Button variant="ghost" onClick={() => onClose()}>
-                Cancel
-              </Button>
+              <Button variant="ghost" onClick={() => onClose()}>{tr('button.cancel')}</Button>
               <Button disabled={!json.trim() || isReading} onClick={handleSubmit}>
-                <PlusIcon />
-                Add theme
-              </Button>
+                <PlusIcon />{tr('hyperSettings.themeImportDialog.addTheme')}</Button>
             </div>
           </div>
         );

@@ -25,7 +25,7 @@ export function HomeTopBar({ leftBarItem, rightBarItem }: { leftBarItem: ReactNo
     <div className="flex h-12 shrink-0 items-center gap-2 px-3">
       <div className="shrink-0" style={{ width: menuSpacing }} />
       <HyperNavigation leftBarItem={leftBarItem} />
-      <div className="ml-auto flex items-center gap-1">{rightBarItem}</div>
+      <div className="ms-auto flex items-center gap-1">{rightBarItem}</div>
     </div>
   );
 }

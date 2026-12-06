@@ -1,3 +1,4 @@
+import { tr as translate } from '@/i18n';
 import { hyperAggregateSources, hyperMapProjects, hyperProjectColor } from '@shared/HyperGeneralAggregation';
 import type { ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { DatabaseNotification as N } from '@shared/protobuf/hyper-database2/notification_pb';
@@ -74,7 +75,7 @@ export class HyperGeneralCalendarOverlay {
         try {
           await controller.refresh();
           const state = controller.state;
-          if (state.status !== 'ready' || state.view?.oneOfIsLocked.value) throw new Error('Calendar unavailable');
+          if (state.status !== 'ready' || state.view?.oneOfIsLocked.value) throw new Error(translate('hyperDatabase.calendarUnavailable'));
           const field = state.fields.find(field => field.id === state.settings?.layoutSetting?.oneOfCalendar.value?.fieldId && field.type === FieldType.DateTime) ?? state.fields.find(field => field.type === FieldType.DateTime);
           if (!field) return { id: view.id, value: { events: [], ids: new Set<string>(), databaseId: state.databaseId, range: rangeKey } };
           // Core exposes no range endpoint, nor range end/includeTime in its event list.
@@ -92,7 +93,7 @@ export class HyperGeneralCalendarOverlay {
           // calendar has ever been opened/configured by the renderer.
           const titles = primary ? await controller.scanRows(visible.map(row => row.rowId), [primary.id], () => !this.disposed && version === this.version) : {};
           const events: HyperProjectCalendarItem[] = visible.map(({ rowId, event }) => {
-            return { ...event, id: 'project:' + state.databaseId + ':' + field.id + ':' + rowId, title: (primary ? titles[rowId]?.[primary.id]?.display.trim() : '') || 'Untitled', color: hyperCalendarColor(hyperProjectColor(project.name)), readOnly: true,
+            return { ...event, id: 'project:' + state.databaseId + ':' + field.id + ':' + rowId, title: (primary ? titles[rowId]?.[primary.id]?.display.trim() : '') || translate('hyperDatabase.untitled'), color: hyperCalendarColor(hyperProjectColor(project.name)), readOnly: true,
               data: { source: 'project', databaseId: state.databaseId, rowId, dateFieldId: field.id, viewId: view.id, projectId: project.id, projectName: project.name } };
           });
           return { id: view.id, value: { events, databaseId: state.databaseId, ids: new Set([state.databaseId, ...state.rowIds, ...state.fields.map(field => field.id)]), range: rangeKey } };
@@ -101,7 +102,7 @@ export class HyperGeneralCalendarOverlay {
       });
       if (this.disposed || version !== this.version) { sources.forEach(source => this.dirty.add(source.view.id)); this.again = true; return; }
       for (const update of updates) { if (update.value) this.cache.set(update.id, update.value); else this.cache.delete(update.id); }
-      this.publish(failed ? 'Some project calendars could not be loaded. Refresh to retry.' : null);
+      this.publish(failed ? translate('hyperDatabase.projectCalendarsLoadError') : null);
     } finally { this.running = false; if (this.again && !this.disposed) { this.again = false; this.schedule(); } }
   }
 }

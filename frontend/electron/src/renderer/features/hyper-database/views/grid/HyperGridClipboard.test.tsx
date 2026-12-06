@@ -19,3 +19,12 @@ it('formats copied cell values instead of internal row identifiers, including re
 vi.mock('./HyperGridCell', () => ({ HyperGridCell: () => null }));
 vi.mock('./HyperGridExpanded', () => ({ HyperGridExpanded: () => null }));
 vi.mock('./HyperGridFieldMenu', () => ({ HyperGridFieldMenu: () => null, HyperGridAddField: () => null }));
+
+// These tests use a small React harness and call the component or hook directly.
+vi.mock('@/i18n', async (importOriginal) => {
+  const i18n = await importOriginal<typeof import('@/i18n')>();
+  return {
+    ...i18n,
+    useTr: () => ({ tr: i18n.tr, plural: i18n.plural }),
+  };
+});

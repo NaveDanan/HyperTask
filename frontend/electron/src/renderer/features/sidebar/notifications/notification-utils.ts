@@ -1,7 +1,7 @@
 // Notification panel helpers: tab filtering and reminder timestamps.
 import type { ReminderPB } from '@shared/protobuf/hyper-user/reminder_pb';
 import { UserDateFormatPB, UserTimeFormatPB } from '@shared/protobuf/hyper-user/date_time_pb';
-import { tr as translate } from '@/i18n';
+import { tr as translate, useI18nStore } from '@/i18n';
 import { reminderIsArchived } from '../stores/reminder-store';
 
 export type NotificationTabType = 'inbox' | 'unread' | 'archive';
@@ -18,16 +18,17 @@ export function filterReminders(reminders: ReminderPB[], tab: NotificationTabTyp
 
 // ---- date formatting (date_format_ext.dart / time_format_ext.dart, intl en_US patterns) ----
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const pad = (n: number) => String(n).padStart(2, '0');
 
-export function formatUserDate(date: Date, format: UserDateFormatPB): string {
-  const y = date.getFullYear();
-  const m = pad(date.getMonth() + 1);
-  const d = pad(date.getDate());
+
+export function formatUserDate(date: Date, format: UserDateFormatPB, locale = useI18nStore.getState().locale): string {
+  const formatter = new Intl.DateTimeFormat(locale, { year: 'numeric', month: '2-digit', day: '2-digit' });
+  const parts = formatter.formatToParts(date);
+  const y = parts.find(part => part.type === 'year')?.value;
+  const m = parts.find(part => part.type === 'month')?.value;
+  const d = parts.find(part => part.type === 'day')?.value;
   switch (format) {
     case UserDateFormatPB.Locally:
-      return `${m}/${d}/${y}`;
+      return formatter.format(date);
     case UserDateFormatPB.US:
       return `${y}/${m}/${d}`;
     case UserDateFormatPB.ISO:
@@ -35,28 +36,48 @@ export function formatUserDate(date: Date, format: UserDateFormatPB): string {
     case UserDateFormatPB.DayMonthYear:
       return `${d}/${m}/${y}`;
     default:
-      return `${MONTHS[date.getMonth()]} ${d}, ${y}`;
+      return new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: '2-digit' }).format(date);
   }
 }
 
-export function formatUserTime(date: Date, format: UserTimeFormatPB): string {
-  if (format === UserTimeFormatPB.TwentyFourHour) return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-  const h = date.getHours() % 12 || 12;
-  return `${h}:${pad(date.getMinutes())} ${date.getHours() < 12 ? 'AM' : 'PM'}`;
+export function formatUserTime(date: Date, format: UserTimeFormatPB, locale = useI18nStore.getState().locale): string {
+  const twentyFourHour = format === UserTimeFormatPB.TwentyFourHour;
+  return new Intl.DateTimeFormat(locale, {
+    hour: twentyFourHour ? '2-digit' : 'numeric', minute: '2-digit', hourCycle: twentyFourHour ? 'h23' : 'h12',
+  }).format(date);
 }
 
 const isToday = (date: Date, now = new Date()) =>
   date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
 
-/** NotificationReminderBloc._formatTimestamp. */
-export function formatReminderTimestamp(ms: number, dateFormat: UserDateFormatPB, timeFormat: UserTimeFormatPB, now = new Date()): string {
+/** NotificationReminderBloc._formatTimestamp. Called on render, so the text follows a language switch. */
+export function formatReminderTimestamp(
+  ms: number,
+  dateFormat: UserDateFormatPB,
+  timeFormat: UserTimeFormatPB,
+  now = new Date(),
+  locale = useI18nStore.getState().locale,
+): string {
   const date = new Date(ms);
   const diff = now.getTime() - ms;
   if (diff < 60_000) return translate('sideBar.justNow');
   if (diff < 3_600_000 && isToday(date, now)) {
-    return translate('sideBar.minutesAgo', { namedArgs: { count: Math.floor(diff / 60_000) } });
+    return new Intl.RelativeTimeFormat(locale).format(-Math.floor(diff / 60_000), 'minute');
   }
-  if (diff >= 3_600_000 && isToday(date, now)) return formatUserTime(date, timeFormat);
-  return formatUserDate(date, dateFormat);
+  if (diff >= 3_600_000 && isToday(date, now)) return formatUserTime(date, timeFormat, locale);
+  return formatUserDate(date, dateFormat, locale);
+}
+
+/** A date mention in a reminder's preview (`@date`, with the time when the mention has one). */
+export function formatReminderMention(
+  attributes: Record<string, unknown>,
+  dateFormat: UserDateFormatPB,
+  timeFormat: UserTimeFormatPB,
+  locale = useI18nStore.getState().locale,
+): string {
+  const date = typeof attributes.date === 'string' ? new Date(attributes.date) : null;
+  if (!date || Number.isNaN(date.getTime())) return '@';
+  const time = attributes.include_time === true ? ` ${formatUserTime(date, timeFormat, locale)}` : '';
+  return `@${formatUserDate(date, dateFormat, locale)}${time}`;
 }
 

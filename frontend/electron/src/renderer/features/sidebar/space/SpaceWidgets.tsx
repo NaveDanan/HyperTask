@@ -180,7 +180,7 @@ export function SpacePopup({
         )}
       >
         {useIntrinsicWidth ? (
-          <button type="button" className="flex h-full max-w-full items-center rounded-md text-left outline-none transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring">{children}</button>
+          <button type="button" className="flex h-full max-w-full items-center rounded-md text-start outline-none transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring">{children}</button>
         ) : (
           <div className="flex h-full w-full max-w-full items-center rounded-md transition-colors hover:bg-sidebar-accent">{children}</div>
         )}
@@ -507,7 +507,7 @@ function CreateSpacePopup({ close }: { close: () => void }) {
           {tr('space.spaceName')}
         </span>
         <div className="h-10">
-          <HyperTextField hintText={tr('space.spaceNamePlaceholder')} onChanged={(value) => (values.current.name = value)}
+          <HyperTextField hintText={tr('hyperWorkspace.sidebar.spaceNamePlaceholder')} onChanged={(value) => (values.current.name = value)}
             onSubmitted={(value) => {
               values.current.name = value;
               create();

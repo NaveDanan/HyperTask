@@ -29,8 +29,8 @@ export function HyperChromePanel({ available, activeOwner, width, left, transiti
   const context = useMemo(() => ({ target, available, activeOwner }), [target, available, activeOwner]);
   return <HyperChromePanelContext.Provider value={context}>
     <div ref={setTarget} data-slot="hyper-chrome-panel" hidden={!available || width === 0}
-      className="absolute inset-y-0 overflow-hidden border-l border-border pt-10 pb-2 text-sidebar-foreground"
-      style={{ left, width, transition }}><div className="drag-region absolute inset-x-0 top-0 h-10" /></div>
+      className="absolute inset-y-0 overflow-hidden border-s border-border pt-10 pb-2 text-sidebar-foreground"
+      style={{ insetInlineStart: left, width, transition }}><div className="drag-region absolute inset-x-0 top-0 h-10" /></div>
     {children}
   </HyperChromePanelContext.Provider>;
 }

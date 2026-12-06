@@ -123,6 +123,18 @@ describe('HyperTray', () => {
     ]);
     lastTemplate[3]?.click?.({} as never, undefined, {} as never);
     expect(onCheckForUpdates).toHaveBeenCalledTimes(1);
+
+    tray.setLocale('he-IL');
+    expect(lastTemplate.map(item => item.label ?? item.type)).toEqual([
+      'לשאול את Hyper-Bot (\u2066Ctrl+Alt+Space\u2069)',
+      'הסתרת HyperTask',
+      'הגדרות',
+      'בדיקת עדכונים',
+      'separator',
+      'יציאה מ-HyperTask',
+    ]);
+    tray.setLocale('en-US');
+    expect(lastTemplate[2]?.label).toBe('Settings');
     tray.dispose();
   });
 });

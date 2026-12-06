@@ -15,9 +15,21 @@ export type HyperBotsOutlook = Pick<HyperOutlookBridge, 'request'> & Partial<Pic
 /** These tools always bind: `destination` is shown to the owner, `fingerprint` must still match right before the call. */
 export type HyperBotsBoundTool = HyperBotsTool & Required<Pick<HyperBotsTool, 'bind'>>;
 const DAY = 86_400_000;
-const CALENDAR: HyperBotsBinding = { destination: 'Outlook calendar on this PC', fingerprint: 'outlook:local-classic' };
-const MAIL: HyperBotsBinding = { destination: 'Outlook mail on this PC', fingerprint: 'outlook:local-mail' };
-const DIRECTORY: HyperBotsBinding = { destination: 'Employee & Outlook directory on this PC', fingerprint: 'outlook:local-directory' };
+const CALENDAR: HyperBotsBinding = { destination: 'Outlook calendar on this PC', fingerprint: 'outlook:local-classic', destinationText: { key: 'outlookCalendar' } };
+const MAIL: HyperBotsBinding = { destination: 'Outlook mail on this PC', fingerprint: 'outlook:local-mail', destinationText: { key: 'outlookMail' } };
+const DIRECTORY: HyperBotsBinding = { destination: 'Employee & Outlook directory on this PC', fingerprint: 'outlook:local-directory', destinationText: { key: 'outlookDirectory' } };
+/** A write's destination with the account it acts as, in English and as a template for the owner's language. */
+function acting(key: 'outlookMailAs' | 'outlookCalendarAs' | 'outlookAs' | 'outlookDeletedAs' | 'outlookFolderAs' | 'outlookCalendarInvites', account: string, values: Record<string, string | number> = {}): Pick<HyperBotsBinding, 'destination' | 'destinationText'> {
+  const destination = {
+    outlookMailAs: `Outlook mail as ${account} on this PC`,
+    outlookCalendarAs: `Outlook calendar as ${account} on this PC`,
+    outlookAs: `Outlook as ${account} on this PC`,
+    outlookDeletedAs: `Deleted Items in Outlook as ${account} on this PC`,
+    outlookFolderAs: `${values.folder} in Outlook as ${account} on this PC`,
+    outlookCalendarInvites: `Outlook calendar as ${account} on this PC; Outlook sends ${values.count === 1 ? '1 invitation' : `${values.count} invitations`}`,
+  }[key];
+  return { destination, destinationText: { key, values: { account, ...values } } };
+}
 // The content hash binds a reply or forward to what was approved; without it the message cannot be checked.
 const UNREADABLE = 'Outlook could not read all of this message (its text or attachment details), so a bot cannot reply to or forward it; do it in Outlook.';
 // Outlook can finish a move or save and still report an error for it: such messages are reported apart from the failures.
@@ -65,6 +77,8 @@ function span(start: string, end: string, allDay: boolean): string {
   return `${local(start)} – ${sameDay ? new Date(end).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : local(end)}`;
 }
 const RESPONSES = ['none', 'organizer', 'tentative', 'accepted', 'declined', 'not responded'];
+/** An instant as the exact UTC cutoff it is (to the minute, with seconds when it has them): 2026-11-06T12:02 UTC. */
+const utcText = (iso: string) => `${iso.slice(0, iso.slice(17, 19) && iso.slice(17, 19) !== '00' ? 19 : 16)} UTC`;
 const response = (code: number) => RESPONSES[code] ?? 'unknown';
 const ATTENDEE = ['', 'required', 'optional', 'resource'];
 const IMPORTANCE = ['low', 'normal', 'high'];
@@ -132,7 +146,8 @@ function writeTool<A, X>(spec: {
       signal.throwIfAborted();
       const p = await spec.prepare(args as A);
       const draft = spec.delivery && (args as { draftOnly?: boolean }).draftOnly;
-      return { destination: p.destination, fingerprint: p.fingerprint, card: draft ? [...p.card, row('Delivery', 'Save to Drafts')] : p.card };
+      return { destination: p.destination, fingerprint: p.fingerprint, card: draft ? [...p.card, row('Delivery', 'Save to Drafts')] : p.card,
+        ...(p.destinationText && { destinationText: p.destinationText }) };
     },
     async run(args, signal, approved, options) {
       signal.throwIfAborted();
@@ -143,18 +158,27 @@ function writeTool<A, X>(spec: {
       if (approved && p.fingerprint !== approved) throw new HyperBotsToolError('refused', 'What this call acts on changed after it was approved; nothing was sent.');
       const delivery = options?.delivery ?? null;
       if (spec.delivery && !delivery) throw new HyperBotsToolError('refused', 'Choose Send or Save to Drafts first; nothing was sent.');
+      // The card said Save to Drafts: whatever decision arrives, a draft-only call is never sent.
+      if (spec.delivery && (args as { draftOnly?: boolean }).draftOnly === true && delivery !== 'draft') {
+        throw new HyperBotsToolError('refused', 'This request was to save a draft only; nothing was sent.');
+      }
       if (signal.aborted) throw new HyperBotsToolError('refused', 'Stopped before Outlook was asked; nothing was sent.');
       return spec.perform(args as A, p, delivery ?? 'send');
     },
   };
 }
-function readTool<A>(spec: { name: HyperBotsToolName; description: string; parameters: Record<string, unknown>; schema: z.ZodType<A>; binding: HyperBotsBinding; summarize(a: A): string; read(a: A): Promise<unknown> }): HyperBotsBoundTool {
+/**
+ * `bind` names what a read acts on when the call itself only gives an id (one message, a folder): it is looked up the
+ * way the read itself looks it up, so an item in a left-out folder is refused here as it would be there.
+ */
+function readTool<A>(spec: { name: HyperBotsToolName; description: string; parameters: Record<string, unknown>; schema: z.ZodType<A>; binding: HyperBotsBinding; summarize(a: A): string; read(a: A): Promise<unknown>;
+  bind?(a: A): Promise<HyperBotsBinding | null> }): HyperBotsBoundTool {
   return {
     name: spec.name, access: 'read', description: spec.description, parameters: spec.parameters,
     parse: args => hyperBotsParseArgs(spec.schema, args),
     summarize: args => spec.summarize(args as A),
     // The owner's own Outlook on this PC: nothing about it can change between approval and the call.
-    bind: async () => ({ ...spec.binding }),
+    bind: async (args, signal) => { signal.throwIfAborted(); return (await spec.bind?.(args as A)) ?? { ...spec.binding }; },
     async run(args, signal) { signal.throwIfAborted(); return spec.read(args as A); },
   };
 }
@@ -201,7 +225,7 @@ export function hyperBotsOutlookTool(bridge: HyperBotsOutlook): HyperBotsBoundTo
         max: { type: 'integer', minimum: 1, maximum: 50, description: 'Maximum events (default 20)' },
       },
     },
-    summarize: a => `Read Outlook calendar ${a.start.slice(0, 16)} to ${a.end.slice(0, 16)} UTC (up to ${a.max})`,
+    summarize: a => `Read Outlook calendar ${utcText(a.start).slice(0, -4)} to ${utcText(a.end)} (up to ${a.max})`,
     async read(a) {
       const events = await outlook(bridge, 'list', { start: a.start, end: a.end });
       return [...events].sort((x, y) => Date.parse(x.start) - Date.parse(y.start)).slice(0, a.max).map(e => eventOut(e, false));
@@ -396,7 +420,9 @@ function messageLine(t: MailTarget): string {
   const sender = address ? (name ? `${isolate(name)} <${address}>` : address) : isolate(name || clip(t.from.name, fit(caps.name)));
   return `‎"${isolate(clip(t.subject || '(no subject)', fit(caps.subject)))}" from ${sender}, ${when}, in ${isolate(clip(t.folderPath, fit(caps.folder)))}`;
 }
-const messagesRow = (targets: MailTarget[]) => row(targets.length === 1 ? 'Message' : `Messages (${targets.length})`, targets.map(messageLine).join('\n'), { long: true });
+const messagesRow = (targets: MailTarget[]) => targets.length === 1
+  ? row('Message', messageLine(targets[0]!), { long: true, id: 'message' })
+  : row(`Messages (${targets.length})`, targets.map(messageLine).join('\n'), { long: true, id: 'messages', count: targets.length });
 /** What binds an organizing call to the messages its card listed: each one's id, folder and folder path as shown. */
 const shownTargets = (targets: MailTarget[]) => targets.map(t => [t.id, t.folder, t.folderPath]);
 /** What binds a call to a folder its card named: the folder and the name and path the owner saw. */
@@ -433,7 +459,7 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
       }
       const card = [meetingRow(e.subject, span(e.start, e.end, e.allDay))];
       if (cancel) card.push(...recipientRows(recipientsOf(e, from.address), [], from.address, 'Cancellation goes to'));
-      return { destination: `Outlook calendar as ${from.address} on this PC`, fingerprint: fingerprint(['event-delete', identity(from), e.id, e.lastModified, cancel]), card, account: from, extra: e.lastModified };
+      return { ...acting('outlookCalendarAs', from.address), fingerprint: fingerprint(['event-delete', identity(from), e.id, e.lastModified, cancel]), card, account: from, extra: e.lastModified };
     },
     async perform(a, p) {
       await outlook(bridge, 'event.delete', { id: a.id, send: cancel, account: p.account.address, expect: p.extra });
@@ -493,8 +519,8 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
         if (a.onlineMeeting) card.push(row('Online meeting', a.onlineMeeting === 'teams' ? 'Microsoft Teams' : 'Skype for Business'));
         if (a.attendees.length) card.push(...recipientRows(a.attendees, [], from.address, 'Invites', 'Cc', display));
         if (a.description) card.push(row('Description', a.description, { long: true }));
-        const destination = `Outlook calendar as ${from.address} on this PC${a.attendees.length ? `; Outlook sends ${plural(a.attendees.length, 'invitation')}` : ''}`;
-        return { destination, fingerprint: fingerprint(['create', identity(from)]), card, account: from, extra: null };
+        const where = a.attendees.length ? acting('outlookCalendarInvites', from.address, { count: a.attendees.length }) : acting('outlookCalendarAs', from.address);
+        return { ...where, fingerprint: fingerprint(['create', identity(from)]), card, account: from, extra: null };
       },
       async perform(a, p) {
         const created = await outlook(bridge, 'create', {
@@ -545,7 +571,7 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
           const display = enrichRecipients(bridge, invited);
           card.push(...recipientRows(invited, [], from.address, 'Update goes to', 'Cc', display));
         }
-        return { destination: `Outlook calendar as ${from.address} on this PC`, fingerprint: fingerprint(['update', identity(from), e.id, e.lastModified, patch]), card, account: from, extra: { lastModified: e.lastModified, patch } };
+        return { ...acting('outlookCalendarAs', from.address), fingerprint: fingerprint(['update', identity(from), e.id, e.lastModified, patch]), card, account: from, extra: { lastModified: e.lastModified, patch } };
       },
       async perform(a, p) {
         const updated = await outlook(bridge, 'update', { id: a.id, expectedLastModified: p.extra.lastModified, patch: p.extra.patch, send: true, account: p.account.address });
@@ -574,7 +600,7 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
             : `Forwards the invitation you received${e.isRecurring ? ' (the whole series)' : ''}; Exchange tells the organizer.`),
           ...(e.isOrganizer ? recipientRows(a.to, existing, from.address, 'Adds', 'Update also goes to', display) : recipientRows(a.to, [], from.address, 'To', 'Cc', display))];
         if (a.comment && !e.isOrganizer) card.push(row('Comment', a.comment, { long: true }));
-        return { destination: `Outlook as ${from.address} on this PC`, fingerprint: fingerprint(['forward-event', identity(from), e.id, e.lastModified]), card, account: from, extra: e.lastModified };
+        return { ...acting('outlookAs', from.address), fingerprint: fingerprint(['forward-event', identity(from), e.id, e.lastModified]), card, account: from, extra: e.lastModified };
       },
       async perform(a, p) {
         const sent = await outlook(bridge, 'event.forward', { id: a.id, to: a.to, comment: a.comment, account: p.account.address, expect: p.extra });
@@ -606,7 +632,13 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
           preview: { type: 'boolean', description: 'Include a short preview of each message\'s text (default true)' },
         },
       },
-      summarize: a => `List Outlook ${['inbox', 'sent', 'drafts'].includes(a.folder) ? a.folder : 'mail folder'}${a.unreadOnly ? ' (unread)' : ''}${a.from ? ` from "${a.from}"` : ''}${a.subject ? ` about "${a.subject}"` : ''}${a.since ? ` since ${a.since.slice(0, 16)} UTC` : ''}${a.before ? ` before ${a.before.slice(0, 16)} UTC` : ''} (up to ${a.max}${a.cursor ? ', next page' : ''})`,
+      summarize: a => `List Outlook ${['inbox', 'sent', 'drafts'].includes(a.folder) ? a.folder : 'mail folder'}${a.unreadOnly ? ' (unread)' : ''}${a.from ? ` from "${a.from}"` : ''}${a.subject ? ` about "${a.subject}"` : ''}${a.since ? ` since ${utcText(a.since)}` : ''}${a.before ? ` before ${utcText(a.before)}` : ''} (up to ${a.max}${a.cursor ? ', next page' : ''})`,
+      // A folder given by id is named on the card by its path, looked up as the listing looks it up (left-out folders are refused).
+      async bind(a) {
+        if (['inbox', 'sent', 'drafts'].includes(a.folder ?? 'inbox')) return null;
+        const folder = await outlook(bridge, 'mail.folder', { id: a.folder });
+        return { ...MAIL, fingerprint: fingerprint(['mail-list', shownFolder(folder)]), card: [row('Folder', `‎${isolate(folder.path)}`, { id: 'folder' })] };
+      },
       async read(a) {
         // An approval stored before mail was paged by cursor runs with its stored arguments: a later page asked for by
         // offset would otherwise quietly come back as the first page.
@@ -704,9 +736,9 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
         if (!folder.moveInto) throw new HyperBotsToolError('refused', 'Mail cannot be moved into Sent Items or Drafts.');
         const already = targets.filter(t => t.folder === folder.id);
         if (already.length) throw new HyperBotsToolError('args', `${plural(already.length, 'message')} ${already.length === 1 ? 'is' : 'are'} already in ${folder.path}; leave ${already.length === 1 ? 'it' : 'them'} out.`);
-        return { destination: `${folder.path} in Outlook as ${from.address} on this PC`,
+        return { ...acting('outlookFolderAs', from.address, { folder: folder.path }),
           fingerprint: fingerprint(['mail-move', identity(from), shownFolder(folder), shownTargets(targets)]),
-          card: [row('Move to', `‎${isolate(folder.path)}`), messagesRow(targets)], account: from, extra: { folder, expect: targets.map(t => t.folder), expectPaths: targets.map(t => t.folderPath) } };
+          card: [row('Move to', `‎${isolate(folder.path)}`, { id: 'move-to' }), messagesRow(targets)], account: from, extra: { folder, expect: targets.map(t => t.folder), expectPaths: targets.map(t => t.folderPath) } };
       },
       async perform(a, p) {
         const ids = batchIds(a.ids);
@@ -742,7 +774,7 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
         if (all.folders.some(f => f.path.toLowerCase() === path.toLowerCase())) {
           throw new HyperBotsToolError('args', `A folder named "${a.name}" already exists in ${parent.path}; use that folder (its id is in outlook_list_mail_folders) instead of creating another.`);
         }
-        return { destination: `Outlook mail as ${from.address} on this PC`, fingerprint: fingerprint(['mail-folder-create', identity(from), shownFolder(parent), a.name.toLowerCase()]),
+        return { ...acting('outlookMailAs', from.address), fingerprint: fingerprint(['mail-folder-create', identity(from), shownFolder(parent), a.name.toLowerCase()]),
           card: [row('In folder', `‎${isolate(parent.path)}`), row('New folder', a.name)], account: from, extra: parent };
       },
       async perform(a, p) {
@@ -802,7 +834,7 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
         if (a.importance) card.push(row('Importance', a.importance[0]!.toUpperCase() + a.importance.slice(1)));
         card.push(messagesRow(targets));
         const sorted = (list: string[]) => list.map(name => name.toLowerCase()).sort();
-        return { destination: `Outlook mail as ${from.address} on this PC`,
+        return { ...acting('outlookMailAs', from.address),
           fingerprint: fingerprint(['mail-update', identity(from), shownTargets(targets), a.flag ? targets.map(t => t.flag) : null, a.read ?? null, a.flag ?? null,
             sorted(a.addCategories), sorted(created), sorted(a.removeCategories), a.importance ?? null]),
           card, account: from, extra: { expect: targets.map(t => t.folder), expectPaths: targets.map(t => t.folderPath), create: created } };
@@ -826,6 +858,15 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
         properties: { id: { type: 'string', description: 'Message id from outlook_list_messages' }, maxChars: { type: 'integer', minimum: 500, maximum: 20000, description: 'Body length limit (default 8000)' } },
       },
       summarize: () => 'Read one Outlook message',
+      // The card names the message (subject, sender, folder), found the way the read finds it: one in a left-out folder
+      // (Deleted Items, Junk Email, Outbox, Conflicts, Sync Issues, RSS Feeds, hidden folders or below them) is refused.
+      async bind(a) {
+        const [t] = await mailTargets([a.id]);
+        return { ...MAIL, fingerprint: fingerprint(['mail-read', shownTargets([t!])]), card: [
+          row('Subject', t!.subject || '(no subject)', { id: 'subject' }), row('From', person(t!.from), { id: 'from' }),
+          row('Received', local(t!.received), { id: 'received' }), row('Folder', `‎${isolate(t!.folderPath)}`, { id: 'folder' }),
+        ] };
+      },
       async read(a) {
         const m = await outlook(bridge, 'mail.read', { id: a.id, maxChars: a.maxChars });
         const replyTo = m.replyTo.map(person).filter(x => x !== person(m.from));
@@ -844,7 +885,7 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
       summarize: () => 'Move an Outlook message to Deleted Items',
       async prepare(a) {
         const [from, m] = await Promise.all([account(bridge), outlook(bridge, 'mail.deleteTarget', { id: a.id })]);
-        return { destination: `Deleted Items in Outlook as ${from.address} on this PC`,
+        return { ...acting('outlookDeletedAs', from.address),
           fingerprint: fingerprint(['mail-delete', identity(from), a.id, m.folder, m.lastModified]),
           card: [row('Subject', m.subject || '(no subject)'), row('Sender', person(m.from))], account: from, extra: m };
       },
@@ -894,7 +935,7 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
         const from = await account(bridge);
         const display = enrichRecipients(bridge, [...a.to, ...a.cc]);
         const card = [fromRow(from), ...recipientRows(a.to, a.cc, from.address, 'To', 'Cc', display), row('Subject', a.subject), row('Message', a.body, { long: true })];
-        return { destination: `Outlook mail as ${from.address} on this PC`, fingerprint: fingerprint(['send', identity(from)]), card, account: from, extra: null };
+        return { ...acting('outlookMailAs', from.address), fingerprint: fingerprint(['send', identity(from)]), card, account: from, extra: null };
       },
       async perform(a, p, delivery) {
         const done = await outlook(bridge, 'mail.send', { to: a.to, cc: a.cc, subject: a.subject, body: a.body, delivery, account: p.account.address });
@@ -917,7 +958,7 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
         const display = enrichRecipients(bridge, [...to.to, ...to.cc]);
         const card = [fromRow(from), row(a.replyAll ? 'Reply all to' : 'Reply to', target(m)), ...recipientRows(to.to, to.cc, from.address, 'To', 'Cc', display), row('Message', a.body, { long: true })];
         const recipients = [...to.to, ...to.cc].map(x => x.toLowerCase()).sort();
-        return { destination: `Outlook mail as ${from.address} on this PC`, fingerprint: fingerprint(['reply', identity(from), m.id, m.version, a.replyAll, recipients]), card, account: from, extra: { expect: [...to.to, ...to.cc], version: m.version } };
+        return { ...acting('outlookMailAs', from.address), fingerprint: fingerprint(['reply', identity(from), m.id, m.version, a.replyAll, recipients]), card, account: from, extra: { expect: [...to.to, ...to.cc], version: m.version } };
       },
       async perform(a, p, delivery) {
         const done = await outlook(bridge, 'mail.reply', { id: a.id, replyAll: a.replyAll, body: a.body, delivery, account: p.account.address, expect: p.extra.expect, version: p.extra.version });
@@ -945,7 +986,7 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
         const card = [fromRow(from), row(m.kind === 'meeting_request' ? 'Forwarding invitation' : 'Forwarding', target(m)), ...recipientRows(a.to, a.cc, from.address, 'To', 'Cc', display)];
         if (m.hasAttachments) card.push(row('Attachments', 'Its attachments are forwarded too', { tone: 'warning' }));
         if (a.body) card.push(row('Note', a.body, { long: true }));
-        return { destination: `Outlook mail as ${from.address} on this PC`, fingerprint: fingerprint(['forward', identity(from), m.id, m.version]), card, account: from, extra: m.version };
+        return { ...acting('outlookMailAs', from.address), fingerprint: fingerprint(['forward', identity(from), m.id, m.version]), card, account: from, extra: m.version };
       },
       async perform(a, p, delivery) {
         const done = await outlook(bridge, 'mail.forward', { id: a.id, to: a.to, cc: a.cc, body: a.body, delivery, account: p.account.address, version: p.extra });
@@ -973,7 +1014,7 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
         const card = [fromRow(from), meetingRow(m.subject, m.when), row('Organizer', m.organizer), row('Answer', answer)];
         if (a.proposedStart && a.proposedEnd) card.push(row('Proposed new time', span(a.proposedStart, a.proposedEnd, false)));
         if (a.comment) card.push(row('Comment', a.comment, { long: true }));
-        return { destination: `Outlook as ${from.address} on this PC`, fingerprint: fingerprint(['respond', identity(from), ...m.key]), card, account: from, extra: m.expect };
+        return { ...acting('outlookAs', from.address), fingerprint: fingerprint(['respond', identity(from), ...m.key]), card, account: from, extra: m.expect };
       },
       async perform(a, p, delivery) {
         const done = await outlook(bridge, 'meeting.respond', {

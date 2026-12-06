@@ -8,6 +8,7 @@ import type { HyperResult } from '@/backend/dispatch';
 import { NotificationSource, listen } from '@/backend/notifications';
 import { ViewBackendService } from '@/features/view/view-service';
 import { ViewExtKeys, isPinnedView, isSpace, mergeViewExtra } from '@/features/view/view-ext';
+import { tr } from '@/i18n';
 
 /** A favorite with its item present (SectionViewPB.item is a message field). */
 export type FavoriteView = SectionViewPB & { item: ViewPB };
@@ -36,7 +37,7 @@ function pinnedExtra(view: ViewPB, isPinned: boolean): HyperResult<string> {
   try {
     return { ok: true, value: mergeViewExtra(view, { [ViewExtKeys.isPinned]: isPinned }) };
   } catch {
-    return { ok: false, error: createMessage(HyperErrorSchema, { msg: 'Failed to pin favorite' }) };
+    return { ok: false, error: createMessage(HyperErrorSchema, { msg: tr('hyperWorkspace.sidebar.pinFavoriteFailed') }) };
   }
 }
 

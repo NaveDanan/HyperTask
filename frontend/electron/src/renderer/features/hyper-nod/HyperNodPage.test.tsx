@@ -41,7 +41,7 @@ it('offers Stop while Nod works and shows the latest failure and errors, with a 
   expect(render({ snapshot: snapshot({ turns: [turn('failed', 'Rate limited by the provider')] }) })).toContain('Rate limited by the provider');
   expect(render({ error: 'The Nod request failed. Nod returned 500 for POST /api/messages.' })).toContain('Nod returned 500 for POST /api/messages.');
   const html = render({ snapshot: null, syncError: 'Nod is not responding on the VM.' });
-  expect(html).toContain('The conversation could not be reloaded. Nod is not responding on the VM. Retrying automatically.');
+  expect(html).toContain('The conversation could not be reloaded. <bdi>Nod is not responding on the VM.</bdi> Retrying automatically.');
   expect(html).toMatch(/<button[^>]*>.*Reload<\/button>/);
   expect(html).not.toContain('Loading this conversation');
 });

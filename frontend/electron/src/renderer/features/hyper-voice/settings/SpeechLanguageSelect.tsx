@@ -1,7 +1,8 @@
 // Copied from t3code (apps/web/src/components/settings/SpeechLanguageSelect.tsx), Copyright (c) 2026 T3 Tools Inc., MIT License. See src/shared/hyper-voice/NOTICE.md.
+import { useTr } from '@/i18n';
 import type { EnvironmentSpeechStatus } from "@shared/hyper-voice/speech";
 import { effectiveSpeechLanguage } from "@shared/hyper-voice/speechShared";
-import { useGT, useLocale } from "../gt";
+import { useLocale } from "../gt";
 import { updateClientSettings, useClientSettings } from "../settings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 
@@ -21,7 +22,7 @@ type ModelLanguages = Pick<
 >;
 
 export function SpeechLanguageSelect({ model }: { readonly model: ModelLanguages | null }) {
-  const gt = useGT();
+  const { tr } = useTr();
   const locale = useLocale();
   const preference = useClientSettings((settings) => settings.speechLanguage);
   const languages = model?.languages ?? [];
@@ -31,15 +32,15 @@ export function SpeechLanguageSelect({ model }: { readonly model: ModelLanguages
         preference,
       )
     : preference;
-  const effectiveLabel = resolved === "auto" ? gt("Auto-detect") : languageLabel(resolved, locale);
+  const effectiveLabel = resolved === "auto" ? tr('hyperVoice.speechLanguageSelect.autoDetect') : languageLabel(resolved, locale);
   const unavailable =
     preference !== "auto" && preference !== resolved
-      ? gt("{language} unavailable", { language: languageLabel(preference, locale) })
+      ? tr('hyperVoice.speechLanguageSelect.languageUnavailable', { namedArgs: { language: languageLabel(preference, locale) } })
       : null;
   const label = unavailable
-    ? gt("{language} ({unavailable})", { language: effectiveLabel, unavailable })
+    ? tr('hyperVoice.speechLanguageSelect.languageUnavailable2', { namedArgs: { language: effectiveLabel, unavailable } })
     : preference === "auto" && resolved !== "auto"
-      ? gt("Auto ({language})", { language: effectiveLabel })
+      ? tr('hyperVoice.speechLanguageSelect.autoLanguage', { namedArgs: { language: effectiveLabel } })
       : effectiveLabel;
   return (
     <Select
@@ -49,12 +50,12 @@ export function SpeechLanguageSelect({ model }: { readonly model: ModelLanguages
         if (value) void updateClientSettings({ speechLanguage: value });
       }}
     >
-      <SelectTrigger size="sm" aria-label={gt("Transcription language")} className="max-w-64">
+      <SelectTrigger size="sm" aria-label={tr('hyperVoice.speechLanguageSelect.transcriptionLanguage')} className="max-w-64">
         <SelectValue>{label}</SelectValue>
       </SelectTrigger>
       <SelectPopup align="end" alignItemWithTrigger={false}>
         <SelectItem value="auto">
-          {gt("Auto", { $context: "automatic language detection" })}
+          {tr('hyperVoice.speechLanguageSelect.auto')}
         </SelectItem>
         {unavailable ? (
           <SelectItem value={preference} disabled>

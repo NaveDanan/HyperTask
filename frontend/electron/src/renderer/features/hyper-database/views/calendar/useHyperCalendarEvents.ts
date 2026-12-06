@@ -1,3 +1,4 @@
+import { useI18nStore, useTr } from '@/i18n';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FieldType } from '@shared/protobuf/hyper-database2/field_entities_pb';
 import type { EventCalendarRangeInfo, EventCalendarProposedUpdate } from '@/components/reui/event-calendar/event-calendar-types';
@@ -6,6 +7,9 @@ import type { HyperCalendarEvent, HyperDatabaseState, HyperDatabaseViewProps } f
 import { hyperCalendarError, hyperCalendarMapEvent, hyperCalendarSeconds, hyperCalendarWriteUpdate, type HyperCalendarEventData } from './HyperCalendarData';
 
 export function useHyperCalendarEvents({ controller, state, view }: HyperDatabaseViewProps, timeZone: string) {
+  const { tr } = useTr();
+  // Fallback titles are translated while mapping, so a language switch remaps the events.
+  const locale = useI18nStore(store => store.locale);
   const setting = state.settings?.layoutSetting?.oneOfCalendar.value;
   const dateFields = useMemo(() => state.fields.filter(field => field.type === FieldType.DateTime), [state.fields]);
   const dateField = dateFields.find(field => field.id === setting?.fieldId) ?? dateFields[0];
@@ -59,11 +63,11 @@ export function useHyperCalendarEvents({ controller, state, view }: HyperDatabas
   }, [controller, range, dateField?.id, primaryField?.id, colorField?.id, state.dataRevision, state.fields, state.status, rowKey, setting?.fieldId, refetchKey]);
   const pending = useRef(new Set<string>());
   const rowIds = useMemo(() => new Set(state.rowIds), [state.rowIds]);
-  const events = useMemo(() => rawEvents.filter(event => event.dateFieldId === dateField?.id && rowIds.has(event.rowId)).map(event => hyperCalendarMapEvent(event, rawCells[event.rowId]?.[event.dateFieldId], colorField ? rawCells[event.rowId]?.[colorField.id] : undefined, timeZone)), [rawEvents, rawCells, rowIds, dateField?.id, colorField, timeZone]);
+  const events = useMemo(() => rawEvents.filter(event => event.dateFieldId === dateField?.id && rowIds.has(event.rowId)).map(event => hyperCalendarMapEvent(event, rawCells[event.rowId]?.[event.dateFieldId], colorField ? rawCells[event.rowId]?.[colorField.id] : undefined, timeZone)), [rawEvents, rawCells, rowIds, dateField?.id, colorField, timeZone, locale]);
   const noDateRows = useMemo(() => dateField ? state.rowIds.filter(rowId => {
     const cell = rawCells[rowId]?.[dateField.id];
     return cell?.kind === 'date' && cell.timestamp === null && !cell.error;
-  }).map(rowId => ({ rowId, title: (primaryField ? rawCells[rowId]?.[primaryField.id]?.display.trim() : '') || 'Untitled' })) : [], [dateField, state.rowIds, rawCells, primaryField]);
+  }).map(rowId => ({ rowId, title: (primaryField ? rawCells[rowId]?.[primaryField.id]?.display.trim() : '') || tr('hyperDatabase.untitled') })) : [], [dateField, state.rowIds, rawCells, primaryField, locale]);
   // ReUI's public update contract is synchronous. Reject its local commit and
   // publish only the authoritative events after the asynchronous Rust write.
   const onEventUpdate = useCallback((update: EventCalendarProposedUpdate<HyperCalendarEventData>) => {

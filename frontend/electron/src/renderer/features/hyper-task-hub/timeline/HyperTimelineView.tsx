@@ -15,11 +15,12 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { cn } from '@/lib/utils';
 import { HyperHubCardSourceItems, type HyperHubCardActions } from '../board/HyperHubCard';
-import { hyperHubSourceNames, HyperHubSourceBadge } from '../HyperHubSource';
+import { hyperHubSourceNameKeys, HyperHubSourceBadge } from '../HyperHubSource';
 import { hyperHubDueLabel, hyperHubEffortLabel } from '../HyperTaskHubFormat';
 import { HyperWhyPopover } from '../HyperWhyPopover';
 import { hyperSelectTimeline, type HyperHubFilters, type HyperHubTimelineGroupBy, type HyperHubTimelineRow } from '../state/HyperTaskHubSelectors';
 import { HyperWriteBadge } from '../writeback/HyperWriteBadge';
+import { useTr, tr, useI18nStore } from '@/i18n';
 
 export interface HyperTimelineViewProps {
   snapshot: HyperHubSnapshot;
@@ -47,14 +48,15 @@ function hyperShiftCivil(date: string, days: number): string {
 
 /** A readable label for a group key: a project id or a source kind. */
 function hyperGroupLabel(key: string | null, groupBy: HyperHubTimelineGroupBy, rows: readonly HyperHubTimelineRow[]): string {
-  if (key === null) return groupBy === 'project' ? 'No project' : 'Other';
-  if (groupBy === 'source') return hyperHubSourceNames[key as keyof typeof hyperHubSourceNames] ?? key;
+  if (key === null) return groupBy === 'project' ? tr('hyperTaskHub.timeline.noProject') : tr('hyperTaskHub.timeline.other');
+  if (groupBy === 'source') return hyperHubSourceNameKeys[key as keyof typeof hyperHubSourceNameKeys] ?? key;
   const kind = rows[0]?.task.sources[0]?.kind;
   const last = key.split(':').at(-1) ?? key;
-  return kind ? `${hyperHubSourceNames[kind]} · ${last}` : last;
+  return kind ? `${tr(hyperHubSourceNameKeys[kind])} · ${last}` : last;
 }
 
 export function HyperTimelineView({ snapshot, filters, query, nowMs, actions, writes }: HyperTimelineViewProps) {
+  const { tr, plural } = useTr();
   const zone = snapshot.settings.zone;
   const today = hyperCivilToday(nowMs, zone);
   const [start, setStart] = useState(today);
@@ -101,7 +103,7 @@ export function HyperTimelineView({ snapshot, filters, query, nowMs, actions, wr
   }, [timeline, groupBy, needle, nowMs]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const columns = useMemo<GanttColumn[]>(() => [
-    { id: 'effort', title: 'Effort', width: 72, className: 'text-xs', render: ({ resource }) => {
+    { id: 'effort', title: tr('hyperTaskHub.timeline.effort'), width: 72, className: 'text-xs', render: ({ resource }) => {
       const row = rows.get(resource.id);
       if (!row) return null;
       const effort = hyperHubEffortLabel(row.task);
@@ -112,33 +114,33 @@ export function HyperTimelineView({ snapshot, filters, query, nowMs, actions, wr
   const undated = timeline.undated.filter(matches);
   const selected = selectedId ? rows.get(selectedId) ?? timeline.undated.find(row => row.task.id === selectedId) : undefined;
   const rangeStart = new TZDate(`${start}T00:00:00`, zone);
-  const label = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', timeZone: zone });
+  const label = new Intl.DateTimeFormat(useI18nStore.getState().locale, { day: 'numeric', month: 'short', timeZone: zone });
   const rangeText = `${label.format(Date.parse(timeline.interval.start.iso))} – ${label.format(Date.parse(timeline.interval.end.iso) - 1)}`;
 
   return <div data-hyper-timeline className="flex min-h-0 flex-1 flex-col gap-3 p-4">
     <div className="flex flex-wrap items-center gap-2">
       <div className="flex items-center gap-1">
-        <Button variant="outline" size="icon-sm" aria-label="Earlier" onClick={() => setStart(value => hyperShiftCivil(value, -days))}><ChevronLeft className="size-4 rtl:rotate-180" /></Button>
-        <Button variant="outline" size="sm" disabled={start === today} onClick={() => setStart(today)}>Today</Button>
-        <Button variant="outline" size="icon-sm" aria-label="Later" onClick={() => setStart(value => hyperShiftCivil(value, days))}><ChevronRight className="size-4 rtl:rotate-180" /></Button>
+        <Button variant="outline" size="icon-sm" aria-label={tr('hyperTaskHub.timeline.earlier')} onClick={() => setStart(value => hyperShiftCivil(value, -days))}><ChevronLeft className="size-4 hyper-mirror-icon" /></Button>
+        <Button variant="outline" size="sm" disabled={start === today} onClick={() => setStart(today)}>{tr('hyperTaskHub.focus.today')}</Button>
+        <Button variant="outline" size="icon-sm" aria-label={tr('hyperTaskHub.matrix.later')} onClick={() => setStart(value => hyperShiftCivil(value, days))}><ChevronRight className="size-4 hyper-mirror-icon" /></Button>
       </div>
       <span className="text-sm font-medium tabular-nums">{rangeText}</span>
       <div className="ms-auto flex items-center gap-2">
-        <ToggleGroup aria-label="Range" variant="outline" size="sm" value={[String(days)]} onValueChange={value => { if (value[0]) setDays(Number(value[0]) as 7 | 28); }}>
-          <ToggleGroupItem value="7">7 days</ToggleGroupItem>
-          <ToggleGroupItem value="28">4 weeks</ToggleGroupItem>
+        <ToggleGroup aria-label={tr('hyperTaskHub.timeline.range')} variant="outline" size="sm" value={[String(days)]} onValueChange={value => { if (value[0]) setDays(Number(value[0]) as 7 | 28); }}>
+          <ToggleGroupItem value="7">{tr('hyperTaskHub.timeline.7Days')}</ToggleGroupItem>
+          <ToggleGroupItem value="28">{tr('hyperTaskHub.timeline.4Weeks')}</ToggleGroupItem>
         </ToggleGroup>
-        <ToggleGroup aria-label="Group by" variant="outline" size="sm" value={[groupBy]} onValueChange={value => { if (value[0]) setGroupBy(value[0] as HyperHubTimelineGroupBy); }}>
-          <ToggleGroupItem value="project">By project</ToggleGroupItem>
-          <ToggleGroupItem value="source">By source</ToggleGroupItem>
+        <ToggleGroup aria-label={tr('hyperTaskHub.timeline.groupBy')} variant="outline" size="sm" value={[groupBy]} onValueChange={value => { if (value[0]) setGroupBy(value[0] as HyperHubTimelineGroupBy); }}>
+          <ToggleGroupItem value="project">{tr('hyperTaskHub.timeline.byProject')}</ToggleGroupItem>
+          <ToggleGroupItem value="source">{tr('hyperTaskHub.timeline.bySource')}</ToggleGroupItem>
         </ToggleGroup>
       </div>
     </div>
 
     <div className="relative flex min-h-80 flex-1 overflow-hidden rounded-lg border bg-background" data-hyper-timeline-frame>
       {!resources.length ? <Empty className="w-full"><EmptyHeader><EmptyMedia variant="icon"><CalendarRange className="size-5" /></EmptyMedia>
-        <EmptyTitle>Nothing dated in this range</EmptyTitle>
-        <EmptyDescription>{timeline.outOfRangeCount ? `${timeline.outOfRangeCount} dated ${timeline.outOfRangeCount === 1 ? 'task is' : 'tasks are'} outside this range.` : 'Tasks appear here once they have a plan block, a schedule or a due date.'}</EmptyDescription>
+        <EmptyTitle>{tr('hyperTaskHub.timeline.nothingDatedInThisRange')}</EmptyTitle>
+        <EmptyDescription>{timeline.outOfRangeCount ? plural('hyperTaskHub.timeline.outOfRange', timeline.outOfRangeCount) : tr('hyperTaskHub.timeline.emptyHelp')}</EmptyDescription>
       </EmptyHeader></Empty>
         : <Gantt<HyperTimelineEventData>
           key={`${start}:${days}`}
@@ -161,21 +163,21 @@ export function HyperTimelineView({ snapshot, filters, query, nowMs, actions, wr
           metrics={{ minRowHeight: 2.25, rowPadding: 0.5, laneHeight: 1.25 }}
           treePanel={{ width: 300, minWidth: 200, maxWidth: 520, nameColumnWidth: 228 }}
           columns={columns}
-          i18n={{ labels: { resources: 'Task' } }}
+          i18n={{ labels: { resources: tr('hyperTaskHub.weights.task') } }}
           onEventClick={occurrence => setSelectedId(occurrence.event.data?.taskId ?? null)}
           onResourceClick={({ resource }) => { if (rows.has(resource.id)) setSelectedId(resource.id); }}
           selectedRows={selectedId ? [selectedId] : []}
           renderResourceLabel={({ resource }) => {
             const row = rows.get(resource.id);
             return <span className="flex min-w-0 items-center gap-1.5">
-              {row?.cycle && <Repeat2 aria-label="Dependency loop" className="size-3.5 shrink-0 text-warning" />}
+              {row?.cycle && <Repeat2 aria-label={tr('hyperTaskHub.board.dependencyLoop')} className="size-3.5 shrink-0 text-warning" />}
               <bdi dir="auto" className="truncate">{resource.title}</bdi>
-              {row && row.hiddenPredecessorIds.length + row.missingPredecessorIds.length > 0 && <span className="shrink-0 text-2xs text-muted-foreground" title="Some tasks this depends on are outside the view">+{row.hiddenPredecessorIds.length + row.missingPredecessorIds.length} before</span>}
+              {row && row.hiddenPredecessorIds.length + row.missingPredecessorIds.length > 0 && <span className="shrink-0 text-2xs text-muted-foreground" title={tr('hyperTaskHub.timeline.outOfViewDependencies')}>+{row.hiddenPredecessorIds.length + row.missingPredecessorIds.length}{' ' + tr('hyperTaskHub.timeline.before')}</span>}
             </span>;
           }}
           classNames={{ event: 'data-selected:ring-2 data-selected:ring-ring/50' }}
         >
-          <GanttView tabIndex={0} aria-label="Task timeline" className={cn('h-full w-full',
+          <GanttView tabIndex={0} aria-label={tr('hyperTaskHub.timeline.taskTimeline')} className={cn('h-full w-full',
             '[&_[data-slot=gantt-tree-cell]]:sticky [&_[data-slot=gantt-tree-cell]]:start-0 [&_[data-slot=gantt-tree-cell]]:z-10 [&_[data-slot=gantt-tree-cell]]:bg-background')} />
         </Gantt>}
     </div>
@@ -184,14 +186,14 @@ export function HyperTimelineView({ snapshot, filters, query, nowMs, actions, wr
       {selected && <HyperTimelineSelection row={selected} snapshot={snapshot} nowMs={nowMs} actions={actions} write={writes?.get(selected.task.id)} ranked={ranking.get(selected.task.id)} onClose={() => setSelectedId(null)} />}
       <div className="flex min-w-60 flex-1 flex-col gap-2">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-          <span className="flex items-center gap-1"><span className="h-2 w-4 rounded-sm bg-primary" />Planned work</span>
-          <span className="flex items-center gap-1"><span className="size-2 rotate-45 bg-warning" />Due</span>
-          <span className="flex items-center gap-1"><span className="size-2 rotate-45 bg-muted-foreground" />Planned start</span>
-          <span className="flex items-center gap-1"><Repeat2 className="size-3 text-warning" />Dependency loop</span>
-          {timeline.outOfRangeCount > 0 && <span className="ms-auto">{timeline.outOfRangeCount} dated outside this range</span>}
+          <span className="flex items-center gap-1"><span className="h-2 w-4 rounded-sm bg-primary" />{tr('hyperTaskHub.timeline.plannedWork')}</span>
+          <span className="flex items-center gap-1"><span className="size-2 rotate-45 bg-warning" />{tr('hyperTaskHub.timeline.due')}</span>
+          <span className="flex items-center gap-1"><span className="size-2 rotate-45 bg-muted-foreground" />{tr('hyperTaskHub.timeline.plannedStart')}</span>
+          <span className="flex items-center gap-1"><Repeat2 className="size-3 text-warning" />{tr('hyperTaskHub.board.dependencyLoop')}</span>
+          {timeline.outOfRangeCount > 0 && <span className="ms-auto">{timeline.outOfRangeCount}{' ' + tr('hyperTaskHub.timeline.datedOutsideThisRange')}</span>}
         </div>
         {undated.length > 0 && <details className="rounded-lg border px-3 py-2 text-sm">
-          <summary className="cursor-pointer text-xs font-medium text-muted-foreground">No dates ({undated.length})</summary>
+          <summary className="cursor-pointer text-xs font-medium text-muted-foreground">{tr('hyperTaskHub.timeline.undatedCountPrefix')}{undated.length})</summary>
           <ul className="mt-2 flex flex-col gap-1">
             {undated.map(row => <li key={row.task.id}><button type="button" className="flex w-full min-w-0 items-center gap-2 rounded px-1 py-0.5 text-start hover:bg-muted/50" onClick={() => setSelectedId(row.task.id)}>
               {row.task.sources[0] && <HyperHubSourceBadge source={row.task.sources[0]} />}<bdi dir="auto" className="truncate">{row.task.title}</bdi>
@@ -208,25 +210,26 @@ function HyperTimelineSelection({ row, snapshot, nowMs, actions, write, ranked, 
   row: HyperHubTimelineRow; snapshot: HyperHubSnapshot; nowMs: number; actions: HyperHubCardActions; write?: HyperHubWriteView;
   ranked?: HyperHubSnapshot['ranking'][number]; onClose: () => void;
 }) {
+  const { tr } = useTr();
   const { task } = row;
   const zone = snapshot.settings.zone;
   const primary = task.sources[0];
   const due = task.due && hyperHubDueLabel(task.due, nowMs, zone);
-  return <section aria-label={`Selected: ${task.title}`} className="flex w-full max-w-md flex-col gap-2 rounded-lg border bg-card p-3 shadow-xs">
+  return <section aria-label={tr('hyperTaskHub.timeline.selectedTask', { namedArgs: { title: task.title } })} className="flex w-full max-w-md flex-col gap-2 rounded-lg border bg-card p-3 shadow-xs">
     <div className="flex min-w-0 items-center gap-1">
       {primary && <HyperHubSourceBadge source={primary} />}
-      {row.cycle && <Badge variant="warning-light" size="sm" className="gap-1"><Repeat2 className="size-3" />Dependency loop</Badge>}
+      {row.cycle && <Badge variant="warning-light" size="sm" className="gap-1"><Repeat2 className="size-3" />{tr('hyperTaskHub.board.dependencyLoop')}</Badge>}
       <span className="ms-auto flex items-center">
         {ranked && <HyperWhyPopover ranked={ranked} title={task.title} zone={zone} movedByOwner={task.manualOrder !== undefined} />}
         <HyperTimelineMenu task={task} actions={actions} write={write} />
-        <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={onClose}>Close</Button>
+        <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={onClose}>{tr('hyperTaskHub.timeline.close')}</Button>
       </span>
     </div>
     <p dir="auto" className="text-sm font-medium">{task.title}</p>
     <p className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
       {due && <span className={cn('tabular-nums', due.overdue && 'font-medium text-destructive')}>{due.text}</span>}
       <span className="tabular-nums">{hyperHubEffortLabel(task).text}</span>
-      {row.bars.some(bar => bar.kind === 'source') && <span>Scheduled in the source</span>}
+      {row.bars.some(bar => bar.kind === 'source') && <span>{tr('hyperTaskHub.timeline.scheduledInTheSource')}</span>}
     </p>
     {write && <HyperWriteBadge write={write} onRelease={actions.releaseHold ? () => actions.releaseHold!(write) : undefined}
       onCheckInSource={(() => { const source = task.sources.find(item => item.evidenceId === write.evidenceId); return source?.openable ? () => actions.openSource(source) : undefined; })()} />}
@@ -234,11 +237,12 @@ function HyperTimelineSelection({ row, snapshot, nowMs, actions, write, ranked, 
 }
 
 function HyperTimelineMenu({ task, actions, write }: { task: HyperHubTaskView; actions: HyperHubCardActions; write?: HyperHubWriteView }) {
+  const { tr } = useTr();
   const primary = task.sources[0];
   return <DropdownMenu>
-    <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" aria-label={`Actions for ${task.title}`} className="text-muted-foreground" />}><MoreHorizontal className="size-3.5" /></DropdownMenuTrigger>
+    <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" aria-label={tr('hyperTaskHub.board.taskActions', { namedArgs: { title: task.title } })} className="text-muted-foreground" />}><MoreHorizontal className="size-3.5" /></DropdownMenuTrigger>
     <DropdownMenuContent align="end" className="w-60">
-      {primary?.openable && <DropdownMenuItem onClick={() => actions.openSource(primary)}><SquareArrowOutUpRight className="size-4" /><span className="truncate">Open <bdi>{primary.label}</bdi></span></DropdownMenuItem>}
+      {primary?.openable && <DropdownMenuItem onClick={() => actions.openSource(primary)}><SquareArrowOutUpRight className="size-4" /><span className="truncate">{tr('hyperTaskHub.board.open') + ' '}<bdi>{primary.label}</bdi></span></DropdownMenuItem>}
       <HyperHubCardSourceItems task={task} actions={actions} write={write} />
     </DropdownMenuContent>
   </DropdownMenu>;

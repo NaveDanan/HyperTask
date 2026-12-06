@@ -4,6 +4,7 @@
 // so connection, permission and administrator branches are gone. Keys are typed in (no secret-provider references),
 // saved by the main process with the OS credential protection, and never shown again. Reads use React state
 // instead of Effect atoms.
+import { useTr } from '@/i18n';
 import { useCallback, useEffect, useId, useState } from "react";
 import * as Schema from "effect/Schema";
 import { cloudSpeechDisclosure } from "@shared/hyper-voice/speechCopy";
@@ -18,7 +19,7 @@ import {
   type CloudSpeechProvider,
 } from "@shared/hyper-voice/speech";
 import type { VoiceTranscriptionDestination } from "@shared/hyper-voice/settings";
-import { T, useGT, Var } from "../gt";
+import { T, Var } from "../gt";
 import {
   getCloudSpeechKeys,
   getCloudSpeechModels,
@@ -97,7 +98,7 @@ function ModelPicker({
   /** The grant's model, flagged when the catalog no longer lists it. */
   current: string | undefined;
 }) {
-  const gt = useGT();
+  const { tr } = useTr();
   const { contains } = useComboboxFilter();
   const selected = models.find((model) => model.id === value) ?? null;
   const delisted = current !== undefined && !models.some((model) => model.id === current);
@@ -117,14 +118,14 @@ function ModelPicker({
       >
         <ComboboxInput
           id="voice-cloud-model"
-          aria-label={gt("OpenRouter model")}
-          placeholder={gt("Search transcription models")}
+          aria-label={tr('hyperVoice.cloudVoiceConfiguration.openrouterModel')}
+          placeholder={tr('hyperVoice.cloudVoiceConfiguration.searchTranscriptionModels')}
           autoFocus
           size="sm"
         />
         <ComboboxPopup>
           <ComboboxEmpty>
-            <T>No transcription model matches.</T>
+            <T>{tr('hyperVoice.cloudVoiceConfiguration.noTranscriptionModelMatches')}</T>
           </ComboboxEmpty>
           <ComboboxList className="max-h-64">
             {(model: CloudSpeechModel) => (
@@ -140,10 +141,7 @@ function ModelPicker({
       </Combobox>
       {delisted ? (
         <p className="text-sm text-destructive" role="alert">
-          <T>
-            OpenRouter no longer lists <Var>{current}</Var>. Dictation stays off until you choose
-            another model.
-          </T>
+          <T>{tr('hyperVoice.cloudVoiceConfiguration.openrouterNoLongerLists')}<Var>{current}</Var>{tr('hyperVoice.cloudVoiceConfiguration.dictationStaysOffUntilYouChoose')}</T>
         </p>
       ) : selected ? (
         <p className="truncate text-xs text-muted-foreground">{selected.id}</p>
@@ -161,7 +159,7 @@ export function CloudVoiceConfiguration({
   active: boolean;
   close: () => void;
 }) {
-  const gt = useGT();
+  const { tr } = useTr();
   const name = CLOUD_SPEECH_LABELS[provider];
   const company = CLOUD_SPEECH_PROVIDER_NAMES[provider];
   const routed = provider === "openrouter";
@@ -208,7 +206,7 @@ export function CloudVoiceConfiguration({
       commit?.();
       close();
     } catch {
-      setError(gt("Couldn’t save this change. Try again."));
+      setError(tr('hyperVoice.cloudVoiceConfiguration.couldnTSaveThisChangeTry'));
     }
     setBusy(false);
   };
@@ -225,16 +223,16 @@ export function CloudVoiceConfiguration({
   const keyField = (
     <>
       <Label htmlFor="voice-cloud-key">
-        {routed && saved ? gt("Replace API key") : gt("API key")}
+        {routed && saved ? tr('hyperVoice.cloudVoiceConfiguration.replaceApiKey') : tr('hyperVoice.cloudVoiceConfiguration.apiKey')}
       </Label>
       <div className="flex min-w-0 items-start gap-2">
         <div className="min-w-0 flex-1">
           <SecretInput
             id="voice-cloud-key"
             name="key"
-            aria-label={gt("{company} API key", { company })}
+            aria-label={tr('hyperVoice.cloudVoiceConfiguration.companyApiKey', { namedArgs: { company } })}
             autoFocus={!routed}
-            placeholder={gt("Enter API key")}
+            placeholder={tr('hyperVoice.cloudVoiceConfiguration.enterApiKey')}
             value={draft}
             configured={saved === true}
             disabled={busy}
@@ -245,12 +243,12 @@ export function CloudVoiceConfiguration({
       </div>
       <p className="text-sm text-muted-foreground">
         {draft.trim() && !credential
-          ? gt("Enter an API key, not a URL or secret reference.")
+          ? tr('hyperVoice.cloudVoiceConfiguration.enterAnApiKeyNotA')
           : active && !routed
-            ? gt("Updating the key keeps dictation enabled.")
+            ? tr('hyperVoice.cloudVoiceConfiguration.updatingKeepsDictationEnabled')
             : routed && saved
-              ? gt("Leave blank to keep the saved key.")
-              : gt("HyperTask keeps the key protected on this computer and never shows it again.")}
+              ? tr('hyperVoice.cloudVoiceConfiguration.leaveBlankToKeepTheSaved')
+              : tr('hyperVoice.cloudVoiceConfiguration.keyProtected')}
       </p>
     </>
   );
@@ -266,20 +264,18 @@ export function CloudVoiceConfiguration({
         <DialogHeader>
           <DialogTitle>
             {remove
-              ? gt("Remove the {company} key?", { company })
+              ? tr('hyperVoice.cloudVoiceConfiguration.removeTheCompanyKey', { namedArgs: { company } })
               : active
                 ? routed
-                  ? gt("Manage OpenRouter dictation")
-                  : gt("Manage {company} key", { company })
-                : gt("Use {name} for dictation?", { name })}
+                  ? tr('hyperVoice.cloudVoiceConfiguration.manageOpenrouterDictation')
+                  : tr('hyperVoice.cloudVoiceConfiguration.manageCompanyKey', { namedArgs: { company } })
+                : tr('hyperVoice.cloudVoiceConfiguration.useNameForDictation', { namedArgs: { name } })}
           </DialogTitle>
           <DialogDescription>
             {remove
-              ? gt("Dictation with {name} stops until you add a key again.", { name })
+              ? tr('hyperVoice.cloudVoiceConfiguration.dictationStops', { namedArgs: { name } })
               : active && !routed
-                ? gt("HyperTask sends your recordings to {company} with this API key.", {
-                    company,
-                  })
+                ? tr('hyperVoice.cloudVoiceConfiguration.hypertaskSendsYourRecordingsToCompany', { namedArgs: { company } })
                 : cloudSpeechDisclosure(provider, ENVIRONMENT_LABEL)}
           </DialogDescription>
         </DialogHeader>
@@ -287,11 +283,11 @@ export function CloudVoiceConfiguration({
           <DialogPanel>
             {presence._tag === "Failure" && saved === undefined ? (
               <Button size="sm" variant="outline" onClick={refresh}>
-                <T>Retry loading API key</T>
+                <T>{tr('hyperVoice.cloudVoiceConfiguration.retryLoadingApiKey')}</T>
               </Button>
             ) : saved === undefined ? (
               <p role="status">
-                <T>Checking for an API key…</T>
+                <T>{tr('hyperVoice.cloudVoiceConfiguration.checkingForAnApiKey')}</T>
               </p>
             ) : routed ? (
               <form
@@ -304,7 +300,7 @@ export function CloudVoiceConfiguration({
               >
                 <div className="grid gap-2">
                   <Label htmlFor="voice-cloud-model">
-                    <T>Model</T>
+                    <T>{tr('hyperVoice.cloudVoiceConfiguration.model')}</T>
                   </Label>
                   {listedModels ? (
                     <ModelPicker
@@ -316,11 +312,11 @@ export function CloudVoiceConfiguration({
                     />
                   ) : models._tag === "Failure" ? (
                     <Button size="sm" variant="outline" type="button" onClick={refreshModels}>
-                      <T>Retry loading models</T>
+                      <T>{tr('hyperVoice.cloudVoiceConfiguration.retryLoadingModels')}</T>
                     </Button>
                   ) : (
                     <p role="status" className="text-sm text-muted-foreground">
-                      <T>Loading transcription models…</T>
+                      <T>{tr('hyperVoice.cloudVoiceConfiguration.loadingTranscriptionModels')}</T>
                     </p>
                   )}
                 </div>
@@ -339,7 +335,7 @@ export function CloudVoiceConfiguration({
               </form>
             ) : (
               <p className="text-sm text-muted-foreground">
-                <T>Uses the API key already saved in HyperTask. Choose Off to stop using it.</T>
+                {tr('hyperVoice.cloudVoiceConfiguration.usesTheSavedApiKey')}
               </p>
             )}
           </DialogPanel>
@@ -351,7 +347,7 @@ export function CloudVoiceConfiguration({
         )}
         <DialogFooter>
           {saved && (active || routed) && !remove && (
-            <div className="sm:mr-auto">
+            <div className="sm:me-auto">
               <Button
                 type="button"
                 size="sm"
@@ -359,12 +355,12 @@ export function CloudVoiceConfiguration({
                 disabled={busy}
                 onClick={() => setRemove(true)}
               >
-                <T>Remove key…</T>
+                <T>{tr('hyperVoice.cloudVoiceConfiguration.removeKey')}</T>
               </Button>
             </div>
           )}
           <Button type="button" size="sm" variant="outline" disabled={busy} onClick={close}>
-            <T>Cancel</T>
+            <T>{tr('button.cancel')}</T>
           </Button>
           {remove ? (
             <Button
@@ -374,17 +370,17 @@ export function CloudVoiceConfiguration({
               disabled={busy}
               onClick={() => void saveKey(null, false)}
             >
-              <T>Remove key</T>
+              <T>{tr('hyperVoice.cloudVoiceConfiguration.removeKey2')}</T>
             </Button>
           ) : routed ? (
             saved !== undefined ? (
               <Button type="submit" form={formId} size="sm" disabled={busy || !canSubmit}>
-                {active ? gt("Save", { $context: "verb" }) : gt("Save and enable")}
+                {active ? tr('button.save') : tr('hyperVoice.cloudVoiceConfiguration.saveAndEnable')}
               </Button>
             ) : null
           ) : editingKey ? (
             <Button type="submit" form={formId} size="sm" disabled={busy || !credential}>
-              {active ? gt("Save key") : gt("Save and enable")}
+              {active ? tr('hyperVoice.cloudVoiceConfiguration.saveKey') : tr('hyperVoice.cloudVoiceConfiguration.saveAndEnable')}
             </Button>
           ) : saved && !active ? (
             <Button
@@ -395,8 +391,7 @@ export function CloudVoiceConfiguration({
                 close();
               }}
             >
-              <T>
-                Use <Var>{name}</Var>
+              <T>{tr('hyperVoice.cloudVoiceConfiguration.use')}<Var>{name}</Var>
               </T>
             </Button>
           ) : null}

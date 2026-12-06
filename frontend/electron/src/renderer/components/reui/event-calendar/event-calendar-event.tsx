@@ -224,6 +224,7 @@ function EventCalendarEvent<TData = unknown>({
         />
       )}
       <span
+        dir="auto"
         className={cn(
           "font-medium",
           stackedBlock ? EVENT_CALENDAR_FADE_TRUNCATE : "truncate"
@@ -309,7 +310,7 @@ function EventCalendarEvent<TData = unknown>({
         data-slot="event-calendar-agenda-dot"
         className="size-2 shrink-0 rounded-full bg-(--ec-event-color)"
       />
-      <span className="truncate text-sm">{event.title}</span>
+      <span dir="auto" className="truncate text-sm">{event.title}</span>
       {occurrence.isRecurring && (
         <RepeatIcon
           className="text-muted-foreground size-2.5 shrink-0"

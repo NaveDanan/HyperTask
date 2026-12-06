@@ -43,8 +43,8 @@ export function MembersPage({ user }: SettingsPageProps) {
 /** The Free-plan member limit check shared by "Copy link" and "generate a new link". */
 function showUpgradeDialog(bloc: WorkspaceMemberStore) {
   showConfirmDialog({
-    title: trNow('settings.appearance.members.inviteFailedDialogTitle'),
-    description: trNow('settings.appearance.members.inviteFailedMemberLimit'),
+    title: trNow('hyperSettings.members.inviteFailedDialogTitle'),
+    description: trNow('hyperSettings.members.inviteFailedMemberLimit'),
     confirmLabel: trNow('upgradePlanModal.actionButton'),
     onConfirm: () => void bloc.actions.upgradePlan(),
   });
@@ -62,9 +62,9 @@ function InviteMemberByLink({ bloc }: { bloc: WorkspaceMemberStore }) {
     if (state.inviteLink !== null) {
       showConfirmDialog({
         style: 'cancelAndOk',
-        title: tr('settings.appearance.members.resetInviteLink'),
-        description: tr('settings.appearance.members.resetInviteLinkDescription'),
-        confirmLabel: tr('settings.appearance.members.reset'),
+        title: tr('hyperSettings.members.resetInviteLink'),
+        description: tr('hyperSettings.members.resetInviteLinkDescription'),
+        confirmLabel: tr('hyperSettings.members.reset'),
         // confirmButtonBuilder: AFFilledTextButton.destructive
         confirmButtonColor: 'var(--destructive)',
         onConfirm: () => void bloc.actions.generateInviteLink(),
@@ -82,16 +82,16 @@ function InviteMemberByLink({ bloc }: { bloc: WorkspaceMemberStore }) {
     }
     if (state.inviteLink !== null) {
       window.hypertask.clipboard.writeText(state.inviteLink);
-      showToast({ message: tr('shareAction.copyLinkSuccess') });
+      showToast({ message: tr('hyperSettings.members.copyLinkSuccess') });
     } else {
-      showToast({ message: tr('settings.appearance.members.noInviteLink'), type: 'error' });
+      showToast({ message: tr('hyperSettings.members.noInviteLink'), type: 'error' });
     }
   };
 
-  return <SettingsRow label={tr('settings.appearance.members.inviteLinkToAddMember')} description={<>
-    {tr('settings.appearance.members.clickToCopyLink')}{` ${tr('settings.appearance.members.or')} `}
-    <Button variant="link" className="h-auto p-0 text-xs" onClick={onGenerate}>{tr('settings.appearance.members.generateANewLink')}</Button>
-  </>} control={<Button variant="outline" size="sm" onClick={onCopy}><Copy className="size-4" />{tr('settings.appearance.members.copyLink')}</Button>} />;
+  return <SettingsRow label={tr('hyperSettings.members.inviteLinkToAddMember')} description={<>
+    {tr('hyperSettings.members.clickToCopyLink')}{` ${tr('hyperSettings.members.or')} `}
+    <Button variant="link" className="h-auto p-0 text-xs" onClick={onGenerate}>{tr('hyperSettings.members.generateANewLink')}</Button>
+  </>} control={<Button variant="outline" size="sm" onClick={onCopy}><Copy className="size-4" />{tr('hyperSettings.members.copyLink')}</Button>} />;
 }
 
 function InviteMemberByEmail({ bloc }: { bloc: WorkspaceMemberStore }) {
@@ -108,9 +108,9 @@ function InviteMemberByEmail({ bloc }: { bloc: WorkspaceMemberStore }) {
     setEmail('');
   };
 
-  return <SettingsRow label={tr('settings.appearance.members.inviteMemberByEmail')}>
+  return <SettingsRow label={tr('hyperSettings.members.inviteMemberByEmail')}>
     <div className="flex items-start gap-3"><InputGroup><InputGroupAddon><Mail className="size-4" /></InputGroupAddon>
-      <InputGroupInput spellCheck={false} value={email} aria-label={tr('settings.appearance.members.inviteMemberByEmail')} placeholder={tr('settings.appearance.members.inviteHint')} onChange={(event) => setEmail(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') invite(); }} />
+      <InputGroupInput spellCheck={false} value={email} aria-label={tr('hyperSettings.members.inviteMemberByEmail')} placeholder={tr('settings.appearance.members.inviteHint')} onChange={(event) => setEmail(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') invite(); }} />
     </InputGroup><Button onClick={invite}>{tr('settings.appearance.members.sendInvite')}</Button></div>
   </SettingsRow>;
 }

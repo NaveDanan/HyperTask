@@ -122,7 +122,7 @@ export function SharedSection({ workspaceId, projectFilter }: { workspaceId: str
   const firstId = pages[0].view.id;
   return (
     <div className="mt-3 flex flex-col">
-      <NavSectionHeader label={tr('shareSection.shared')} collapsed={!expanded} onToggle={toggle} />
+      <NavSectionHeader label={tr('hyperWorkspace.sidebar.shared')} collapsed={!expanded} onToggle={toggle} />
       <div className="mt-0.5 flex flex-col gap-px">
         {expanded &&
           pages.map((page) => (
@@ -174,7 +174,7 @@ function SharedPageActionsButton({
   const meta: Record<Exclude<SharedAction, 'divider'>, [string, LucideIcon]> = {
     favorite: [tr('disclosureAction.favorite'), Star],
     unFavorite: [tr('disclosureAction.unfavorite'), Star],
-    leaveSharedPage: ['Leave', DoorOpen],
+    leaveSharedPage: [tr('hyperWorkspace.sidebar.leave'), DoorOpen],
     rename: [tr('disclosureAction.rename'), PencilLine],
     changeIcon: [tr('disclosureAction.changeIcon'), SmilePlus],
     delete: [tr('disclosureAction.delete'), Trash2],
@@ -187,7 +187,7 @@ function SharedPageActionsButton({
         void favoriteActions.toggle(view);
         break;
       case 'leaveSharedPage':
-        showConfirmDialog({ title: 'Remove your own access', description: '', style: 'cancelAndOk', confirmLabel: 'Remove', onConfirm: onLeave });
+        showConfirmDialog({ title: tr('hyperWorkspace.sidebar.removeOwnAccess'), description: '', style: 'cancelAndOk', confirmLabel: tr('button.remove'), onConfirm: onLeave });
         break;
       case 'rename':
         showAFTextFieldDialog({

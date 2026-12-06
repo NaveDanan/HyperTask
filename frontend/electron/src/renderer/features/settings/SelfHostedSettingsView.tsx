@@ -1,3 +1,4 @@
+import { useTr } from '@/i18n';
 import { HyperEntraSettings } from '@/features/hyper-entra/HyperEntraSettings';
 import { useEffect, useState, type ReactNode } from 'react';
 import { HardDrive, Server } from 'lucide-react';
@@ -29,7 +30,7 @@ function StorageOption({ selected, disabled, icon, title, description, onSelect 
       disabled={disabled}
       onClick={onSelect}
       className={cn(
-        'flex items-start gap-3 rounded-lg border bg-background p-3 text-left outline-none transition-colors hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50',
+        'flex items-start gap-3 rounded-lg border bg-background p-3 text-start outline-none transition-colors hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50',
         selected && 'border-primary ring-1 ring-primary',
       )}
     >
@@ -48,6 +49,7 @@ function StorageOption({ selected, disabled, icon, title, description, onSelect 
  * English in the Flutter view too.
  */
 export function SelfHostedSettingsView({ restartApp, showCompanySignIn = true }: { restartApp: () => void; showCompanySignIn?: boolean }) {
+  const { tr } = useTr();
   const [loading, setLoading] = useState(true);
   const [shared, setShared] = useState(false);
   const [server, setServer] = useState('');
@@ -81,34 +83,34 @@ export function SelfHostedSettingsView({ restartApp, showCompanySignIn = true }:
       }
       restartApp();
     } catch (e) {
-      setError(`FormatException: ${e instanceof Error ? e.message : String(e)}`);
+      setError(tr('hyperSettings.selfHostedSettingsView.formatexceptionValue', { namedArgs: { value: String(e instanceof Error ? e.message : String(e)) } }));
       setSaving(false);
     }
   };
 
   return (
     <>
-      <SettingsPageHeader title="Storage & server" />
+      <SettingsPageHeader title={tr('hyperSettings.selfHostedSettingsView.storageServer')} />
       {loading ? <div className="flex justify-center py-6"><Spinner /></div> : (
         <SettingsSection>
-          <Alert variant="info"><AlertDescription>Your data stays on this PC or your own collaboration server. Hosted vendor services and automatic vendor updates are disabled.</AlertDescription></Alert>
+          <Alert variant="info"><AlertDescription>{tr('hyperSettings.selfHostedSettingsView.yourDataStaysOnThisPc')}</AlertDescription></Alert>
           <SettingsGroup>
-            <SettingsRow label="Workspace storage">
-              <div className="@container"><div role="radiogroup" aria-label="Workspace storage" className="grid gap-2 @lg:grid-cols-2">
-                <StorageOption selected={!shared} disabled={saving} icon={<HardDrive />} title="Local workspace on this PC"
-                  description="Pages stay in this PC's data folder. No server needed." onSelect={() => setShared(false)} />
-                <StorageOption selected={shared} disabled={saving} icon={<Server />} title="My collaboration server"
-                  description="Connect to your own Hypertask Cloud server to sync and collaborate." onSelect={() => setShared(true)} />
+            <SettingsRow label={tr('hyperSettings.selfHostedSettingsView.workspaceStorage')}>
+              <div className="@container"><div role="radiogroup" aria-label={tr('hyperSettings.selfHostedSettingsView.workspaceStorage')} className="grid gap-2 @lg:grid-cols-2">
+                <StorageOption selected={!shared} disabled={saving} icon={<HardDrive />} title={tr('hyperSettings.selfHostedSettingsView.localWorkspaceOnThisPc')}
+                  description={tr('hyperSettings.selfHostedSettingsView.pagesStayInThisPcS')} onSelect={() => setShared(false)} />
+                <StorageOption selected={shared} disabled={saving} icon={<Server />} title={tr('hyperSettings.selfHostedSettingsView.myCollaborationServer')}
+                  description={tr('hyperSettings.selfHostedSettingsView.connectToYourOwnHypertaskCloud')} onSelect={() => setShared(true)} />
               </div></div>
             </SettingsRow>
             {shared && <div className="flex flex-col gap-4 p-4">
-              <Field><FieldLabel htmlFor="hyper-server-url">Server URL</FieldLabel><Input spellCheck={false} autoComplete="off" id="hyper-server-url" className="font-mono text-xs" placeholder="https://hypertask.internal" value={server} disabled={saving} onChange={(event) => setServer(event.target.value)} /></Field>
-              <Field><FieldLabel htmlFor="hyper-web-url">Web and shared-page URL</FieldLabel><Input spellCheck={false} autoComplete="off" id="hyper-web-url" className="font-mono text-xs" placeholder="Same as server if left blank" value={web} disabled={saving} onChange={(event) => setWeb(event.target.value)} /></Field>
-              <Alert variant="info"><AlertDescription>Sign in to your own server to collaborate. Local workspaces remain separate; export/import them to move existing content.</AlertDescription></Alert>
+              <Field><FieldLabel htmlFor="hyper-server-url">{tr('hyperSettings.selfHostedSettingsView.serverUrl')}</FieldLabel><Input spellCheck={false} autoComplete="off" id="hyper-server-url" className="font-mono text-xs" placeholder="https://hypertask.internal" value={server} disabled={saving} onChange={(event) => setServer(event.target.value)} /></Field>
+              <Field><FieldLabel htmlFor="hyper-web-url">{tr('hyperSettings.selfHostedSettingsView.webAndSharedPageUrl')}</FieldLabel><Input spellCheck={false} autoComplete="off" id="hyper-web-url" className="font-mono text-xs" placeholder={tr('hyperSettings.selfHostedSettingsView.sameAsServerIfLeftBlank')} value={web} disabled={saving} onChange={(event) => setWeb(event.target.value)} /></Field>
+              <Alert variant="info"><AlertDescription>{tr('hyperSettings.selfHostedSettingsView.signInToYourOwnServer')}</AlertDescription></Alert>
             </div>}
           </SettingsGroup>
           {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
-          <div><Button disabled={saving} onClick={() => void save()}>{saving ? 'Applying…' : 'Apply and restart'}</Button></div>
+          <div><Button disabled={saving} onClick={() => void save()}>{saving ? tr('hyperSettings.selfHostedSettingsView.applying') : tr('hyperSettings.selfHostedSettingsView.applyAndRestart')}</Button></div>
         </SettingsSection>
       )}
       {!loading && showCompanySignIn && <HyperEntraSettings />}

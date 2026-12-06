@@ -191,7 +191,7 @@ describe('personal core tools', () => {
     await t.exec('hypertask_get_settings', {});
     await t.exec('hypertask_list_inbox', {});
     await t.exec('hypertask_open_settings', { page: 'appearance' });
-    await t.exec('hypertask_update_appearance', { themeMode: 'dark', font: 'Inter', language: 'he' });
+    await t.exec('hypertask_update_appearance', { themeMode: 'dark', font: 'Inter' });
     await t.exec('hypertask_update_date_time_format', { dateFormat: 'iso', timeFormat: '12h' });
     await t.exec('hypertask_set_notifications', { enabled: false });
     await t.exec('hypertask_update_display_name', { name: 'Dana' });
@@ -283,16 +283,32 @@ describe('personal core tools', () => {
 
   it('changes appearance with a read-modify-write and tells the window to re-read it', async () => {
     const t = await fixture();
-    const { binding, result } = await t.exec('hypertask_update_appearance', { themeMode: 'dark', font: 'Noto Sans Hebrew', language: 'he' });
+    const { binding, result } = await t.exec('hypertask_update_appearance', { themeMode: 'dark', font: 'Noto Sans Hebrew' });
     expect(binding?.card).toEqual([
-      { label: 'Light/dark mode', value: 'System → Dark' }, { label: 'Font', value: 'system → Noto Sans Hebrew' }, { label: 'Language', value: 'en-US → he' },
+      { label: 'Light/dark mode', value: 'System → Dark' }, { label: 'Font', value: 'system → Noto Sans Hebrew' },
     ]);
-    expect(result).toEqual({ themeMode: 'dark', font: 'Noto Sans Hebrew', language: 'he' });
-    // Everything else in the message is kept.
-    expect(t.state.appearance).toMatchObject({ theme: 'Default', themeMode: ThemeModePB.Dark, font: 'Noto Sans Hebrew', locale: { languageCode: 'he', countryCode: '' }, isMenuCollapsed: true, resetToDefault: false });
+    expect(result).toEqual({ themeMode: 'dark', font: 'Noto Sans Hebrew' });
+    // Everything else in the message is kept, including the owner's language.
+    expect(t.state.appearance).toMatchObject({ theme: 'Default', themeMode: ThemeModePB.Dark, font: 'Noto Sans Hebrew', locale: { languageCode: 'en', countryCode: 'US' }, isMenuCollapsed: true });
     expect(t.reloads).toEqual(['appearance']);
     await t.exec('hypertask_update_appearance', { font: 'system' });
     expect(t.state.appearance.font).toBe('');
+  });
+
+  it('never changes the app language or direction, and says so instead of ignoring the request', async () => {
+    const t = await fixture();
+    const tool = t.tool('hypertask_update_appearance');
+    expect(JSON.stringify(tool.parameters)).not.toMatch(/language|locale/i);
+    expect(tool.description).toMatch(/cannot change the app language/);
+    for (const args of [{ language: 'he' }, { themeMode: 'dark', language: 'he' }, { font: 'Inter', locale: 'he' }, { Language: 'en-US' }]) {
+      expect(() => tool.parse(args), JSON.stringify(args)).toThrow(/Bots cannot change the app language/);
+    }
+    await expect(t.exec('hypertask_update_appearance', { themeMode: 'dark', language: 'he' })).rejects.toThrow(HyperBotsToolError);
+    expect(t.state.appearance.locale).toMatchObject({ languageCode: 'en', countryCode: 'US' });
+    expect(t.state.appearance.themeMode).toBe(ThemeModePB.System);
+    expect(t.reloads).toEqual([]);
+    // The bot can still read and report the current language.
+    expect((await t.exec('hypertask_get_settings', {})).result).toMatchObject({ appearance: { language: 'en-US' } });
   });
 
   it('refuses an appearance change when the owner changed it after approval', async () => {

@@ -61,7 +61,7 @@ import { registerHyperAssistantIpc } from './HyperAssistantIpc';
 import { registerHyperDesktopIpc } from './HyperDesktopIpc';
 import { HyperDesktopSettings, isHyperAutoStartLaunch } from './HyperDesktopSettings';
 import { HyperGlobalShortcuts } from './HyperGlobalShortcuts';
-import { HyperTray } from './HyperTray';
+import { HYPER_TRAY_LOCALE_CACHE, HyperTray } from './HyperTray';
 import { HyperTrustedWindows } from './HyperTrustedWindows';
 import {
   HYPER_UPDATE_CHECK_INTERVAL,
@@ -121,6 +121,8 @@ function supportDirectory(): string {
 
 const appRoot = path.resolve(__dirname, '../..');
 const prefs = new SharedPreferences(path.join(supportDirectory(), 'shared_preferences.json'));
+/** Main's copy of the saved app language (the core's appearance locale), read at startup before any window opens. */
+let hyperSavedLocale: string | null = null;
 const jiraCredentials = new HyperHubJiraCredentials(supportDirectory);
 const core = new CoreProcess(coreBinaryPath(appRoot, app.isPackaged));
 // Document pages and Hyper-Bot save HyperDocuments through one serialized, version-checked writer in this process.
@@ -488,6 +490,12 @@ function registerIpc() {
     trustedWindows,
     getSettings: () => desktopSettings.getSnapshot(),
     setSettings: (patch) => desktopSettings.update(patch),
+    setLocale: async (locale) => {
+      hyperSavedLocale = locale;
+      hyperTray.setLocale(locale);
+      await prefs.set(HYPER_TRAY_LOCALE_CACHE, locale);
+    },
+    getSavedLocale: () => hyperSavedLocale,
     resizeOverlay: (bounds) => voiceOverlay.resize(bounds),
     hideOverlay: () => voiceOverlay.hide(),
     openMain: (target) => openMainTarget(target),
@@ -783,6 +791,13 @@ if (!app.requestSingleInstanceLock()) {
     globalShortcuts.register();
     registerIpc();
     try {
+      const trayLocale = await prefs.get(HYPER_TRAY_LOCALE_CACHE);
+      // Without a saved copy (first start after an upgrade) the main window reports its renderer cache as soon as it
+      // loads, and the launcher reports the core's saved language; both update the tray through setLocale.
+      if (typeof trayLocale === 'string') {
+        hyperSavedLocale ??= trayLocale;
+        hyperTray.setLocale(hyperSavedLocale);
+      }
       hyperTray.init();
     } catch (error) {
       console.warn('[hyper-desktop] system tray unavailable', error);

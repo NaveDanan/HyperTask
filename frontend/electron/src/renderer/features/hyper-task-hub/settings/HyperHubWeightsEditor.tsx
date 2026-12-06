@@ -10,31 +10,34 @@ import { Slider } from '@/components/ui/slider';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { cn } from '@/lib/utils';
 import { useHyperTaskHub } from '../state/useHyperTaskHub';
+import { useTr } from '@/i18n';
 
 const hyperHubSignals: { signal: HyperHubSignal; label: string; description: string }[] = [
-  { signal: 'slack', label: 'Deadline slack', description: 'Free working time before the deadline, minus the effort.' },
-  { signal: 'importance', label: 'Importance', description: 'Your priority, or Jira priority when you have not set one.' },
-  { signal: 'unblocking', label: 'Unblocking others', description: 'Verified tasks waiting on this one.' },
-  { signal: 'age', label: 'Age', description: 'How long the task has been open.' },
+  { signal: 'slack', label: 'hyperTaskHub.weights.deadlineSlack', description: 'hyperTaskHub.weights.slackHelp' },
+  { signal: 'importance', label: 'hyperTaskHub.weights.importance', description: 'hyperTaskHub.weights.importanceHelp' },
+  { signal: 'unblocking', label: 'hyperTaskHub.weights.unblockingOthers', description: 'hyperTaskHub.weights.unblockingHelp' },
+  { signal: 'age', label: 'hyperTaskHub.weights.age', description: 'hyperTaskHub.weights.ageHelp' },
 ];
 export const hyperHubWeightPresets: { id: string; label: string; weights: HyperHubWeights }[] = [
-  { id: 'balanced', label: 'Balanced', weights: { slack: 45, importance: 25, unblocking: 20, age: 10 } },
-  { id: 'deadlines', label: 'Deadline first', weights: { slack: 65, importance: 20, unblocking: 10, age: 5 } },
-  { id: 'unblock', label: 'Unblock others', weights: { slack: 30, importance: 20, unblocking: 45, age: 5 } },
+  { id: 'balanced', label: 'hyperTaskHub.weights.balanced', weights: { slack: 45, importance: 25, unblocking: 20, age: 10 } },
+  { id: 'deadlines', label: 'hyperTaskHub.weights.deadlineFirst', weights: { slack: 65, importance: 20, unblocking: 10, age: 5 } },
+  { id: 'unblock', label: 'hyperTaskHub.weights.unblockOthers', weights: { slack: 30, importance: 20, unblocking: 45, age: 5 } },
 ];
 const hyperHubDefaultWeights = hyperHubWeightPresets[0].weights;
 const sameWeights = (a: HyperHubWeights, b: HyperHubWeights) => hyperHubSignals.every(({ signal }) => a[signal] === b[signal]);
 
 function HyperMove({ from, to }: { from: number; to: number }) {
+  const { tr } = useTr();
   const delta = from - to;
-  if (!delta) return <span className="inline-flex w-10 items-center justify-end text-muted-foreground" aria-label="No change"><Minus className="size-3" /></span>;
+  if (!delta) return <span className="inline-flex w-10 items-center justify-end text-muted-foreground" aria-label={tr('hyperTaskHub.weights.noChange')}><Minus className="size-3" /></span>;
   const up = delta > 0;
-  return <span className={cn('inline-flex w-10 items-center justify-end gap-0.5 tabular-nums', up ? 'text-success-foreground dark:text-success' : 'text-muted-foreground')} aria-label={up ? `Up ${delta}` : `Down ${-delta}`}>
+  return <span className={cn('inline-flex w-10 items-center justify-end gap-0.5 tabular-nums', up ? 'text-success-foreground dark:text-success' : 'text-muted-foreground')} aria-label={up ? tr('hyperTaskHub.weights.rankUp', { namedArgs: { count: delta } }) : tr('hyperTaskHub.weights.rankDown', { namedArgs: { count: -delta } })}>
     {up ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />}{Math.abs(delta)}
   </span>;
 }
 
 export function HyperHubWeightsEditor() {
+  const { tr, plural } = useTr();
   const snapshot = useHyperTaskHub(s => s.snapshot);
   const saved = snapshot?.settings.weights ?? hyperHubDefaultWeights;
   const [draft, setDraft] = useState<HyperHubWeights>(saved);
@@ -74,54 +77,54 @@ export function HyperHubWeightsEditor() {
     setSaving(true);
     try {
       const result = await useHyperTaskHub.getState().saveWeights({ scopeGeneration: snapshot.scopeGeneration, expectedRevision: snapshot.revision, weights: draft });
-      if ('ok' in result && !result.ok) toast.error(result.code === 'revision-conflict' || result.code === 'scope-changed' ? 'Task Hub changed while you were editing. Check the preview and save again.' : 'Could not save the weights.');
-      else toast('Ranking weights saved');
+      if ('ok' in result && !result.ok) toast.error(result.code === 'revision-conflict' || result.code === 'scope-changed' ? tr('hyperTaskHub.weights.changedDuringEdit') : tr('hyperTaskHub.weights.saveFailed'));
+      else toast(tr('hyperTaskHub.weights.rankingWeightsSaved'));
     } finally { setSaving(false); }
   };
 
   return <div className="flex flex-col gap-4">
     <div className="flex flex-wrap items-center gap-2">
-      <ToggleGroup aria-label="Weight presets" variant="outline" size="sm" value={preset ? [preset] : []}
+      <ToggleGroup aria-label={tr('hyperTaskHub.weights.weightPresets')} variant="outline" size="sm" value={preset ? [preset] : []}
         onValueChange={value => { const next = hyperHubWeightPresets.find(item => item.id === value[0]); if (next) setDraft(next.weights); }}>
-        {hyperHubWeightPresets.map(item => <ToggleGroupItem key={item.id} value={item.id}>{item.label}</ToggleGroupItem>)}
+        {hyperHubWeightPresets.map(item => <ToggleGroupItem key={item.id} value={item.id}>{tr(item.label)}</ToggleGroupItem>)}
       </ToggleGroup>
-      <Button variant="ghost" size="sm" className="ms-auto" disabled={sameWeights(draft, hyperHubDefaultWeights)} onClick={() => setDraft(hyperHubDefaultWeights)}><RotateCcw className="size-4" />Reset</Button>
+      <Button variant="ghost" size="sm" className="ms-auto" disabled={sameWeights(draft, hyperHubDefaultWeights)} onClick={() => setDraft(hyperHubDefaultWeights)}><RotateCcw className="size-4" />{tr('hyperTaskHub.weights.reset')}</Button>
     </div>
     <div className="flex flex-col divide-y rounded-lg border">
       {hyperHubSignals.map(({ signal, label, description }) => {
         const share = total > 0 ? Math.round(100 * draft[signal] / total) : 0;
         return <div key={signal} className="grid grid-cols-[minmax(0,1fr)_minmax(8rem,14rem)_3.5rem] items-center gap-4 px-4 py-3">
           <div className="min-w-0">
-            <p className="text-sm font-medium">{label}</p>
-            <p className="text-xs text-muted-foreground">{description}</p>
+            <p className="text-sm font-medium">{tr(label)}</p>
+            <p className="text-xs text-muted-foreground">{tr(description)}</p>
           </div>
           <Slider aria-label={label} min={0} max={100} step={1} value={[draft[signal]]} onValueChange={value => setDraft(previous => ({ ...previous, [signal]: Array.isArray(value) ? value[0] : value }))} />
-          <span className="text-end text-sm tabular-nums" aria-label={`${share} percent of the score`}>{share}%</span>
+          <span className="text-end text-sm tabular-nums" aria-label={tr('hyperTaskHub.weights.percentageOfScore', { namedArgs: { percentage: share } })}>{share}%</span>
         </div>;
       })}
     </div>
-    {!valid && <p className="text-xs text-destructive">At least one weight must be above zero.</p>}
+    {!valid && <p className="text-xs text-destructive">{tr('hyperTaskHub.weights.nonZero')}</p>}
 
     <section aria-live="polite" className="flex flex-col gap-2">
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
-        <span className="font-medium text-foreground">Preview</span>
-        {!changed ? <span>Move a slider to see how your list would change.</span>
-          : previewing && !diff ? <span>Ranking…</span>
-          : diff ? <span>{diff.movedCount === 0 ? 'No task changes position.' : `${diff.movedCount} ${diff.movedCount === 1 ? 'task moves' : 'tasks move'}.`}</span> : null}
+        <span className="font-medium text-foreground">{tr('hyperTaskHub.weights.preview')}</span>
+        {!changed ? <span>{tr('hyperTaskHub.weights.previewHelp')}</span>
+          : previewing && !diff ? <span>{tr('hyperTaskHub.weights.ranking')}</span>
+          : diff ? <span>{diff.movedCount === 0 ? tr('hyperTaskHub.weights.noRankChanges') : plural('hyperTaskHub.weights.taskMoves', diff.movedCount)}</span> : null}
       </div>
       {changed && (diff ? <ol className={cn('flex flex-col divide-y rounded-lg border text-sm transition-opacity', previewing && 'opacity-60')}>
         {diff.topTen.map(row => <li key={row.taskId} className="flex items-center gap-3 px-3 py-1.5">
           <span className="w-5 text-end text-xs tabular-nums text-muted-foreground">{row.newPosition}</span>
           <HyperMove from={row.oldPosition} to={row.newPosition} />
-          <bdi dir="auto" className="min-w-0 flex-1 truncate">{titles.get(row.taskId) ?? 'Task'}</bdi>
+          <bdi dir="auto" className="min-w-0 flex-1 truncate">{titles.get(row.taskId) ?? tr('hyperTaskHub.weights.task')}</bdi>
           <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{(row.oldScoreCents / 100).toFixed(1)} → {(row.newScoreCents / 100).toFixed(1)}</span>
         </li>)}
       </ol> : <Skeleton className="h-40 w-full" />)}
     </section>
 
     <div className="flex items-center justify-end gap-2">
-      <Button variant="outline" size="sm" disabled={!changed || saving} onClick={() => setDraft(saved)}>Cancel</Button>
-      <Button size="sm" disabled={!changed || !valid || saving || !snapshot} onClick={() => void save()}>{saving ? 'Saving…' : 'Save weights'}</Button>
+      <Button variant="outline" size="sm" disabled={!changed || saving} onClick={() => setDraft(saved)}>{tr('hyperTaskHub.brief.cancel')}</Button>
+      <Button size="sm" disabled={!changed || !valid || saving || !snapshot} onClick={() => void save()}>{saving ? 'Saving…' : tr('hyperTaskHub.weights.saveWeights')}</Button>
     </div>
   </div>;
 }

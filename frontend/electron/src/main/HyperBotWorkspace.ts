@@ -20,6 +20,12 @@ const MODEL_TEXT = 12_000;
 const MODEL_IMAGES = 12 * 1024 * 1024;
 const digest = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 const nameKey = (name: string) => name.normalize('NFC').toLowerCase();
+/** The name a save tries on its `attempt`th try: the name itself, then "name (2).ext", "name (3).ext", ... */
+const attemptName = (fileName: string, attempt: number) => {
+  const { name: stem, ext } = path.parse(fileName);
+  const suffix = attempt === 1 ? '' : ' (' + attempt + ')';
+  return stem.slice(0, 160 - suffix.length - ext.length).trimEnd() + suffix + ext;
+};
 type PreparedFile = { name: string; type: HyperBotFileType; bytes: Buffer; digest: string };
 type PatchWrite = { name: string; before?: Buffer; after?: Buffer };
 export type HyperBotScopeMeta = { botId?: string; projectName?: string };
@@ -213,12 +219,10 @@ export class HyperBotWorkspace {
         const botId = scope.kind === 'bot' ? HyperBotFileBotId.parse(scope.botId) : HyperBotFileBotId.parse(meta?.botId ?? 'project');
         for (const file of files) {
           if (file.bytes.length > HYPER_BOT_FILE_BYTES) throw new SettingsError('state', 'Files can be up to 16 MB.');
-          const { name: stem, ext } = path.parse(file.name);
           const names = new Set(existing.map(entry => nameKey(entry.name)));
           let saved = false;
           for (let attempt = 1; attempt <= MAX_FILES + 1; attempt++) {
-            const suffix = attempt === 1 ? '' : ' (' + attempt + ')';
-            const name = stem.slice(0, 160 - suffix.length - ext.length).trimEnd() + suffix + ext;
+            const name = attemptName(file.name, attempt);
             // An exact name is the approved one: a name already in use fails instead of saving under another name.
             if (options?.exactName && (attempt > 1 || name !== file.name)) {
               throw new SettingsError('state', `${file.name} already exists in the ${scopeLabel(scope)}. Nothing was saved under another name.`);
@@ -267,6 +271,19 @@ export class HyperBotWorkspace {
     if (existing.length + count > MAX_FILES || existing.reduce((total, file) => total + file.size, 0) + bytes > STORAGE_BYTES) {
       throw new SettingsError('state', `The ${scopeLabel(scope)} holds up to 200 files and 128 MB.`);
     }
+  }
+
+  /**
+   * The name a new file called `name` would be saved under in `scope` now: the name itself, or the first free
+   * "name (2).ext" when it is taken. An approval card shows this name, and the save then uses exactly it (exactName).
+   */
+  availableName(scope: HyperBotFileScope, name: string): string {
+    const names = new Set(this.listScope(scope).map(entry => nameKey(entry.name)));
+    for (let attempt = 1; attempt <= MAX_FILES + 1; attempt++) {
+      const candidate = attemptName(name, attempt);
+      if (!names.has(nameKey(candidate))) return candidate;
+    }
+    throw new SettingsError('state', `The ${scopeLabel(scope)} holds up to 200 files and 128 MB.`);
   }
 
   save(botIds: readonly string[], files: PreparedFile[]): HyperBotAttachment[] {

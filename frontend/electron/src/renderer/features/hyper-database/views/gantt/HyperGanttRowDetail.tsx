@@ -1,3 +1,4 @@
+import { useI18nStore, useTr } from '@/i18n';
 import { hyperIsPeopleField } from '@/features/hyper-people/HyperPeopleProperty';
 import { HyperMentionInput } from '@/features/hyper-people/HyperMentionInput';
 import { HyperPeopleTextProperty } from '@/features/hyper-people/HyperPeopleTextProperty';
@@ -27,6 +28,9 @@ export function HyperGanttRowDetail({ rowId, state, controller, config, task, fr
   rowId: string; state: HyperDatabaseState; controller: HyperDatabaseController; config: HyperGanttConfig; task: HyperGanttTask;
   fraction: boolean; close: () => void; setDates: (rowId: string, start: Date, end: Date) => Promise<void>; remove: () => void;
 }) {
+  const { tr } = useTr();
+  const locale = useI18nStore(state => state.locale);
+  const dateLabel = (date: Date) => locale === "en-US" ? format(date, "MMM d, yyyy") : new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(date);
   const primary = state.fields.find(f => f.isPrimary);
   const statusField = state.fields.find(f => f.id === config.color_field_id) ?? state.fields.find(f => f.type === FieldType.SingleSelect && /status/i.test(f.name));
   const assigneeField = state.fields.find(f => f.id === config.assignee_field_id);
@@ -49,7 +53,7 @@ export function HyperGanttRowDetail({ rowId, state, controller, config, task, fr
     if (inFlight.current) return inFlight.current;
     setBusy(true); setError(null);
     const pending = Promise.resolve().then(work).then(() => true, e => {
-      setError(e instanceof Error ? e.message : (e as { msg?: string }).msg ?? 'Could not save task');
+      setError(e instanceof Error ? e.message : (e as { msg?: string }).msg ?? tr('hyperDatabase.saveTaskError'));
       return false;
     }).finally(() => { inFlight.current = null; setBusy(false); });
     inFlight.current = pending;
@@ -70,40 +74,40 @@ export function HyperGanttRowDetail({ rowId, state, controller, config, task, fr
     if (primary && titleDirty) { await controller.updateCell(rowId, primary.id, { kind: 'text', text: title }); setTitleDirty(false); }
   };
   const closeDetail = () => { if (titleDirty || inFlight.current) void run(saveTitle).then(saved => { if (saved) close(); }); else close(); };
-  const statusItems = [{ value: HyperGanttNone, label: 'No status' }, ...(statusField?.options.map(o => ({ value: o.id, label: o.name })) ?? [])];
+  const statusItems = [{ value: HyperGanttNone, label: tr('hyperDatabase.noStatus') }, ...(statusField?.options.map(o => ({ value: o.id, label: o.name })) ?? [])];
   const selectedAssignees = assigneeCell?.kind === 'singleSelect' || assigneeCell?.kind === 'multiSelect' ? assigneeCell.selected.map(o => o.id) : [];
   return <Sheet open onOpenChange={open => { if (!open) closeDetail(); }}>
     <SheetContent side="right" data-hyper-gantt-detail className="max-w-full data-[side=right]:w-[440px] data-[side=right]:sm:max-w-[440px]">
       <SheetHeader>
-        <SheetTitle>Task details</SheetTitle>
-        <SheetDescription>Edit this task’s schedule and properties.</SheetDescription>
+        <SheetTitle>{tr('hyperDatabase.taskDetails')}</SheetTitle>
+        <SheetDescription>{tr('hyperDatabase.taskDetailsHint')}</SheetDescription>
       </SheetHeader>
       <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-4 pb-4" aria-busy={busy}>
         {error && <Alert variant="destructive">
           <AlertDescription>{error}</AlertDescription>
         </Alert>}
         <Field>
-          <FieldLabel htmlFor="hyper-gantt-task-title">Name</FieldLabel>
+          <FieldLabel htmlFor="hyper-gantt-task-title">{tr('hyperDatabase.name')}</FieldLabel>
           <HyperMentionInput
             id="hyper-gantt-task-title"
             autoFocus
             disabled={!primary || busy}
             value={title}
-            placeholder="Untitled"
+            placeholder={tr('hyperDatabase.untitled')}
             onChange={e => { setTitle(e.target.value); setTitleDirty(true); }}
             onBlur={() => { if (titleDirty) void run(saveTitle); }}
             onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
           />
         </Field>
         <Field>
-          <FieldLabel>Dates</FieldLabel>
+          <FieldLabel>{tr('hyperDatabase.dates')}</FieldLabel>
           <Popover open={dateOpen} onOpenChange={setDateOpen}>
             <PopoverTrigger render={<Button
                 variant="outline"
                 className="justify-start"
                 disabled={!config.start_field_id || busy}
               />}>
-              <CalendarDays className="size-4" />{task.event ? `${format(task.event.start, 'MMM d, yyyy')} – ${format(task.due ?? task.event.start, 'MMM d, yyyy')}` : 'Choose dates'}
+              <CalendarDays className="size-4" />{task.event ? `${dateLabel(task.event.start)} – ${dateLabel(task.due ?? task.event.start)}` : tr('hyperDatabase.chooseDates')}
             </PopoverTrigger>
             <PopoverContent align="start" className="w-auto p-2">
               <Calendar
@@ -117,7 +121,7 @@ export function HyperGanttRowDetail({ rowId, state, controller, config, task, fr
                   size="sm"
                   disabled={!range?.from || busy}
                   onClick={() => { if (!range?.from) return; const from = range.from; const to = range.to ?? from; const includeTime = hyperGanttDateCell(cells[config.start_field_id ?? ''])?.includeTime; void run(async () => { await setDates(rowId, from, from.getTime() === to.getTime() || includeTime ? to : addDays(to, 1)); setDateOpen(false); }); }}
-                >Save dates</Button>
+                >{tr('hyperDatabase.saveDates')}</Button>
               </div>
 
             </PopoverContent>
@@ -126,7 +130,7 @@ export function HyperGanttRowDetail({ rowId, state, controller, config, task, fr
 
         </Field>
         {statusField && <Field>
-          <FieldLabel htmlFor="hyper-gantt-task-status">Status</FieldLabel>
+          <FieldLabel htmlFor="hyper-gantt-task-status">{tr('hyperDatabase.status')}</FieldLabel>
           <Select
             disabled={busy}
             value={statusCell?.kind === 'singleSelect' ? statusCell.selected[0]?.id ?? HyperGanttNone : HyperGanttNone}
@@ -136,11 +140,11 @@ export function HyperGanttRowDetail({ rowId, state, controller, config, task, fr
             <SelectTrigger id="hyper-gantt-task-status" className="w-full">
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>{statusItems.map(item => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent>
+            <SelectContent>{statusItems.map(item => <SelectItem key={item.value} value={item.value}><bdi>{item.label}</bdi></SelectItem>)}</SelectContent>
           </Select>
         </Field>}
         {assigneeField && <Field>
-          <FieldLabel htmlFor="hyper-gantt-task-assignee">Assignee</FieldLabel>
+          <FieldLabel htmlFor="hyper-gantt-task-assignee">{tr('hyperDatabase.assignee')}</FieldLabel>
           {hyperIsPeopleField(assigneeField.proto) ? <HyperPeopleTextProperty controller={controller} rowId={rowId} field={assigneeField} value={assigneeDisplay} disabled={busy || !assigneeReady} /> : assigneeField.type === FieldType.RichText ? <HyperMentionInput
             id="hyper-gantt-task-assignee"
             disabled={busy || !assigneeReady}
@@ -155,7 +159,7 @@ export function HyperGanttRowDetail({ rowId, state, controller, config, task, fr
                 disabled={busy}
               />}>
               <HyperGanttAvatars names={task.assignees} />
-              <span>{task.assignees.join(', ') || 'Unassigned'}</span>
+              <span>{task.assignees.join(', ') || tr('hyperDatabase.unassigned')}</span>
             </PopoverTrigger>
             <PopoverContent align="start" className="w-64 p-2">{assigneeField.options.map(option => <label key={option.id} className="flex items-center gap-2 rounded-md px-2 py-2 text-sm hover:bg-muted">
                 <Checkbox
@@ -168,13 +172,13 @@ export function HyperGanttRowDetail({ rowId, state, controller, config, task, fr
           </Popover>}
 
         </Field>}
-        {state.fields.filter(field => field.type === FieldType.RichText && !field.isPrimary && field.id !== assigneeField?.id).map(field => <Field key={field.id}><FieldLabel>{field.name}</FieldLabel><HyperPeopleTextProperty controller={controller} rowId={rowId} field={field} value={cells[field.id]?.display ?? ''} disabled={busy} /></Field>)}
+        {state.fields.filter(field => field.type === FieldType.RichText && !field.isPrimary && field.id !== assigneeField?.id).map(field => <Field key={field.id}><FieldLabel><bdi>{field.name}</bdi></FieldLabel><HyperPeopleTextProperty controller={controller} rowId={rowId} field={field} value={cells[field.id]?.display ?? ''} disabled={busy} /></Field>)}
         {progressField && <Field>
-          <FieldLabel htmlFor="hyper-gantt-task-progress">Progress <span className="ml-auto tabular-nums text-muted-foreground">{Math.round(progress)}%</span>
+          <FieldLabel htmlFor="hyper-gantt-task-progress">{tr('hyperDatabase.progress')} <span className="ms-auto tabular-nums text-muted-foreground">{Math.round(progress)}%</span>
           </FieldLabel>
           <Slider
             id="hyper-gantt-task-progress"
-            aria-label="Task progress"
+            aria-label={tr('hyperDatabase.taskProgress')}
             disabled={busy}
             value={[progress]}
             min={0}
@@ -200,7 +204,7 @@ export function HyperGanttRowDetail({ rowId, state, controller, config, task, fr
           disabled={busy}
           onClick={remove}
         >
-          <Trash2 className="size-4" />Delete task
+          <Trash2 className="size-4" />{tr('hyperDatabase.deleteTask')}
         </Button>
       </SheetFooter>
 

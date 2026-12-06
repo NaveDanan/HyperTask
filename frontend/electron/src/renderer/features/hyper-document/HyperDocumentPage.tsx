@@ -1,11 +1,12 @@
 // Copyright (c) HyperTask by NaveDanan. All rights reserved.
+import { tr as translate, useI18nStore, useTr } from '@/i18n';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { AlertCircle, Check, Code2, FileText, GitCompareArrows, Info, LayoutDashboard, LayoutTemplate, Lock, Type } from 'lucide-react';
 import {
   HYPER_DOCUMENT_MODES,
-  HYPER_DOCUMENT_MODE_META,
   HYPER_DOCUMENT_TEMPLATES,
   hyperDocumentIsEmpty,
+  hyperDocumentSetModeContent,
   hyperDocumentSwitchMode,
   type HyperDocumentMode,
   type HyperDocumentPayload,
@@ -68,11 +69,12 @@ export interface HyperDocumentWorkspaceProps extends HyperDocumentProjectContext
 }
 
 function HyperDocumentSaveStatus({ snapshot, onRetry }: { snapshot: HyperDocumentSessionSnapshot; onRetry: () => void }) {
+  const { tr } = useTr();
   if (snapshot.status === 'conflict') {
     return (
       <span className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400">
         <GitCompareArrows className="size-3.5" aria-hidden />
-        <span>Not saved</span>
+        <span>{tr('hyperDocument.notSaved')}</span>
       </span>
     );
   }
@@ -80,8 +82,8 @@ function HyperDocumentSaveStatus({ snapshot, onRetry }: { snapshot: HyperDocumen
     return (
       <span role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
         <AlertCircle className="size-3.5" aria-hidden />
-        <span className="max-w-64 truncate" title={snapshot.error ?? undefined}>{snapshot.error ?? 'Could not save.'}</span>
-        <Button type="button" size="xs" variant="outline" onClick={onRetry}>Retry</Button>
+        <span className="max-w-64 truncate" title={snapshot.error ?? undefined}>{snapshot.error ?? tr('hyperDocument.couldNotSave')}</span>
+        <Button type="button" size="xs" variant="outline" onClick={onRetry}>{tr('hyperDocument.retry')}</Button>
       </span>
     );
   }
@@ -89,7 +91,7 @@ function HyperDocumentSaveStatus({ snapshot, onRetry }: { snapshot: HyperDocumen
     return (
       <span aria-live="polite" className="flex items-center gap-1.5 text-xs text-muted-foreground">
         <Spinner className="size-3" aria-hidden />
-        <span>Saving…</span>
+        <span>{tr('hyperDocument.saving')}</span>
       </span>
     );
   }
@@ -97,7 +99,7 @@ function HyperDocumentSaveStatus({ snapshot, onRetry }: { snapshot: HyperDocumen
     return (
       <span aria-live="polite" className="flex items-center gap-1.5 text-xs text-muted-foreground">
         <Check className="size-3.5" aria-hidden />
-        <span>Saved</span>
+        <span>{tr('hyperDocument.saved')}</span>
       </span>
     );
   }
@@ -108,7 +110,7 @@ function HyperDocumentSaveStatus({ snapshot, onRetry }: { snapshot: HyperDocumen
 export function HyperDocumentWorkspace({
   snapshot,
   readOnly: readOnlyProp = false,
-  readOnlyLabel = 'Locked',
+  readOnlyLabel,
   onChange,
   onRetry,
   onKeepDraft,
@@ -120,6 +122,8 @@ export function HyperDocumentWorkspace({
   projectName,
   header,
 }: HyperDocumentWorkspaceProps) {
+  const { tr } = useTr();
+  const locale = useI18nStore(state => state.locale);
   const { payload } = snapshot;
   // A page saved by a newer HyperTask version is shown but never saved over.
   const readOnly = readOnlyProp || snapshot.unsupported === true;
@@ -138,14 +142,19 @@ export function HyperDocumentWorkspace({
     return (
       <div role="alert" className="flex h-full flex-col items-center justify-center gap-3 p-6 text-sm" data-hyper-document-page="error">
         <AlertCircle className="size-5 text-destructive" aria-hidden />
-        <p className="m-0 text-muted-foreground">{snapshot.error ?? 'Could not open this page.'}</p>
-        <Button type="button" size="sm" variant="outline" onClick={onRetry}>Try again</Button>
+        <p className="m-0 text-muted-foreground">{snapshot.error ?? tr('hyperDocument.couldNotOpenPage')}</p>
+        <Button type="button" size="sm" variant="outline" onClick={onRetry}>{tr('hyperDocument.tryAgain')}</Button>
       </div>
     );
   }
 
   const set = (next: HyperDocumentPayload, immediate = false) => onChange(next, { immediate });
-  const applyTemplate = (template: HyperDocumentTemplate) => set({ ...template.payload }, true);
+  const applyTemplate = (template: HyperDocumentTemplate) => {
+    const next = locale === 'he'
+      ? hyperDocumentSetModeContent(template.payload, template.mode, tr('hyperDocument.templateContent.' + template.id))
+      : { ...template.payload };
+    set(next, true);
+  };
   // Remount editors when the page is reloaded from outside (Hyper-Bot, sync) so their local state follows.
   const editorKey = `${payload.mode}:${snapshot.revision}`;
 
@@ -212,7 +221,7 @@ export function HyperDocumentWorkspace({
     <div className="flex h-full min-h-0 flex-col" data-hyper-document-page={payload.mode}>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2">
         <ToggleGroup
-          aria-label="Page type"
+          aria-label={tr('hyperDocument.pageType')}
           value={[payload.mode]}
           onValueChange={next => {
             const picked = next[0] as HyperDocumentMode | undefined;
@@ -226,9 +235,9 @@ export function HyperDocumentWorkspace({
           {HYPER_DOCUMENT_MODES.map(mode => {
             const Icon = MODE_ICON[mode];
             return (
-              <ToggleGroupItem key={mode} value={mode} className="gap-1.5" title={HYPER_DOCUMENT_MODE_META[mode].description}>
+              <ToggleGroupItem key={mode} value={mode} className="gap-1.5" title={tr(`hyperDocument.modes.${mode}.description`)}>
                 <Icon className="size-3.5" aria-hidden />
-                <span>{HYPER_DOCUMENT_MODE_META[mode].shortLabel}</span>
+                <span>{tr(`hyperDocument.modes.${mode}.label`)}</span>
               </ToggleGroupItem>
             );
           })}
@@ -237,7 +246,7 @@ export function HyperDocumentWorkspace({
           {readOnly && (
             <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <Lock className="size-3.5" aria-hidden />
-              <span>{snapshot.unsupported && !readOnlyProp ? 'Read-only' : readOnlyLabel}</span>
+              <span>{snapshot.unsupported && !readOnlyProp ? tr('hyperDocument.readOnly') : readOnlyLabel ?? tr('hyperDocument.locked')}</span>
             </span>
           )}
           <HyperDocumentSaveStatus snapshot={snapshot} onRetry={onRetry} />
@@ -247,10 +256,10 @@ export function HyperDocumentWorkspace({
         <div role="alert" data-testid="hyper-doc-conflict" className="flex flex-wrap items-center gap-2 border-b border-border bg-amber-50 px-4 py-2 text-xs dark:bg-amber-950/30">
           <GitCompareArrows className="size-3.5 shrink-0" aria-hidden />
           <span className="min-w-0 flex-1">
-            This page was changed elsewhere (for example by Hyper-Bot) while you had unsaved edits. Your edits are kept and not saved yet.
+            {tr('hyperDocument.conflict')}
           </span>
-          <Button type="button" size="xs" variant="outline" onClick={onKeepDraft} disabled={!onKeepDraft || readOnly}>Keep my version</Button>
-          <Button type="button" size="xs" variant="ghost" onClick={onLoadOtherVersion} disabled={!onLoadOtherVersion}>Load the other version</Button>
+          <Button type="button" size="xs" variant="outline" onClick={onKeepDraft} disabled={!onKeepDraft || readOnly}>{tr('hyperDocument.keepMyVersion')}</Button>
+          <Button type="button" size="xs" variant="ghost" onClick={onLoadOtherVersion} disabled={!onLoadOtherVersion}>{tr('hyperDocument.loadOtherVersion')}</Button>
         </div>
       )}
       {snapshot.notice && (
@@ -261,14 +270,14 @@ export function HyperDocumentWorkspace({
       )}
       {header}
       {showTemplates && (
-        <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2" role="group" aria-label="Start from a template">
+        <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2" role="group" aria-label={tr('hyperDocument.startFromTemplate')}>
           <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <LayoutTemplate className="size-3.5" aria-hidden />
-            Start from
+            {tr('hyperDocument.startFrom')}
           </span>
           {STARTER_TEMPLATES.map(template => (
-            <Button key={template.id} type="button" size="xs" variant="outline" title={template.description} onClick={() => applyTemplate(template)}>
-              {template.name}
+            <Button key={template.id} type="button" size="xs" variant="outline" title={tr(`hyperDocument.templates.${template.id}.description`)} onClick={() => applyTemplate(template)}>
+              {tr(`hyperDocument.templates.${template.id}.label`)}
             </Button>
           ))}
         </div>
@@ -334,7 +343,7 @@ async function askHyperBot(prompt: string) {
   tabsActions.openPlugin(localToolPlugin('bots'));
   showToast({
     type: copied ? 'success' : 'warning',
-    message: copied ? 'Prompt copied. Paste it into Hyper-Bot to update this page.' : 'Open Hyper-Bot and ask it to update this page.',
+    message: copied ? translate('hyperDocument.promptCopied') : translate('hyperDocument.askBotToUpdate'),
   });
 }
 
@@ -353,6 +362,7 @@ export function hyperDocumentAccess(view: ViewPB, access: PageAccessLevelState |
  * document's own backend data, so Hyper-Bot edits appear live and other clients keep the plain text.
  */
 export function HyperDocumentPage({ view, header }: { view: ViewPB; header?: ReactNode }) {
+  const { tr } = useTr();
   const { session, snapshot } = useHyperDocumentSession(view);
   const project = useHyperDocumentProject(view);
   const onChange = useCallback((next: HyperDocumentPayload, options?: { immediate?: boolean }) => session?.update(next, options), [session]);
@@ -367,7 +377,7 @@ export function HyperDocumentPage({ view, header }: { view: ViewPB; header?: Rea
   const onNavigateView = useCallback((viewId: string) => {
     const target = byId.get(viewId);
     if (target) tabsActions.openView(target);
-    else showToast({ type: 'warning', message: 'That view is no longer in this workspace.' });
+    else showToast({ type: 'warning', message: tr('hyperDocument.viewUnavailable') });
   }, [byId]);
   // Page lock and share access (a read-only recipient gets a read-only editor); outside a view scope only the lock applies.
   const { readOnly, locked } = hyperDocumentAccess(view, usePageAccessLevel());
@@ -378,7 +388,7 @@ export function HyperDocumentPage({ view, header }: { view: ViewPB; header?: Rea
     <HyperDocumentWorkspace
       snapshot={snapshot ?? { status: 'loading', payload: HYPER_DOCUMENT_TEMPLATES[0]!.payload, dirty: false, error: null, revision: 0 }}
       readOnly={readOnly}
-      readOnlyLabel={locked ? 'Locked' : 'View only'}
+      readOnlyLabel={locked ? tr('hyperDocument.locked') : tr('hyperDocument.viewOnly')}
       onChange={onChange}
       onRetry={onRetry}
       onKeepDraft={onKeepDraft}

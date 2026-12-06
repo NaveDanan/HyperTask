@@ -1482,6 +1482,38 @@ describe('mail writes', () => {
     expect(store.getApproval(next.id)).toMatchObject({ status: 'done', delivery: 'draft' });
   });
 
+  test('a draft-only request is approved only as a draft, and a stored Send decision for it never runs', async () => {
+    const store = new HyperBotsStore(null);
+    const seen: unknown[] = [];
+    const mail: HyperBotsTool = {
+      name: 'outlook_send_message', access: 'write', description: 'send', parameters: { type: 'object' },
+      parse: (a) => a, summarize: () => 'Draft an email to Lee',
+      bind: async () => ({ destination: 'as a@corp.example', fingerprint: 'a@corp.example', card: [{ label: 'From', value: 'a@corp.example' }] }),
+      async run(_a, _s, _f, options) { seen.push(options?.delivery); return { ok: true }; },
+    };
+    let n = 0;
+    const engine = fakeEngine(() => (++n % 2 ? tools(call('c1', 'outlook_send_message', { to: 'lee', draftOnly: true })) : say('done')));
+    const runtime = new HyperBotsRuntime({ store, engine, tools: fakeRegistry([mail]), defaultModel: async () => 'm' });
+    runtime.saveSettings(testSettings({ bots: [{ id: 'scout', name: 'Scout', instructions: '', model: '', tools: ['outlook_send_message'] }], rooms: [{ id: 'ops', name: 'Ops', botIds: ['scout'] }] }));
+    await runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scout draft an email to Lee' });
+    await runtime.idle();
+    const [a] = store.listApprovals({ status: ['pending'] });
+    expect(() => runtime.decide(a.id, true, 'send')).toThrow(/draft only; use Save to Drafts/);
+    expect(store.getApproval(a.id)).toMatchObject({ status: 'pending', delivery: null });
+    // A Send decision stored by another path (an older version, a hand-edited file) is refused before anything runs.
+    store.transitionApproval(a.id, ['pending'], 'approved', { decidedBy: 'owner', delivery: 'send' });
+    (runtime as unknown as { schedule(runId: string): void }).schedule(a.runId);
+    await runtime.idle();
+    expect(store.getApproval(a.id)).toMatchObject({ status: 'failed', error: expect.stringMatching(/draft only.*nothing was sent/) });
+    expect(seen).toEqual([]);
+    await runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scout draft it again' });
+    await runtime.idle();
+    const [next] = store.listApprovals({ status: ['pending'] });
+    expect(runtime.decide(next.id, true, 'draft')).toMatchObject({ status: 'approved', delivery: 'draft' });
+    await runtime.idle();
+    expect(seen).toEqual(['draft']);
+  });
+
   test('a standalone Jira write rejects a mail delivery choice', async () => {
     let n = 0;
     const t = setup(() => (++n === 1 ? tools(call('c1', 'jira_create_issue', { summary: 'x' })) : say('ok')));

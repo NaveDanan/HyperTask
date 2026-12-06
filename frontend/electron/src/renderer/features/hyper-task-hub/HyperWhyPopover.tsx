@@ -3,7 +3,7 @@
 import { Info } from 'lucide-react';
 import type { HyperHubPlacementReason, HyperHubRanked } from '@shared/HyperTaskHub';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { useI18nStore } from '@/i18n';
+import { useI18nStore, useTr } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { hyperBuildWhyRows, hyperFormatBlocker, type HyperHubReasonLocale } from './state/HyperTaskHubReasons';
 
@@ -19,19 +19,20 @@ export function HyperWhyPopover({ ranked, title, zone, placement, movedByOwner }
   placement?: readonly HyperHubPlacementReason[];
   movedByOwner?: boolean;
 }) {
+  const { tr } = useTr();
   const locale = useHyperHubReasonLocale();
   const rows = hyperBuildWhyRows(ranked, locale, { zone, placement, movedByOwner });
   const score = (ranked.scoreCents / 100).toFixed(2);
   const blocked = !ranked.feasibility.ready ? hyperFormatBlocker(ranked.feasibility.code, ranked.feasibility.facts, locale, zone) : null;
   return <Popover>
-    <PopoverTrigger render={<button type="button" aria-label={`Why is ${title} ranked here? Score ${score}`}
+    <PopoverTrigger render={<button type="button" aria-label={tr('hyperTaskHub.origin.rankExplanation', { namedArgs: { title, score } })}
       onPointerDown={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}
       className="inline-flex h-5 items-center gap-1 rounded-md px-1 text-2xs font-medium tabular-nums text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />}>
       <Info aria-hidden="true" className="size-3" />{score}
     </PopoverTrigger>
     <PopoverContent align="end" className="w-80 p-0">
       <div className="border-b px-3 py-2">
-        <p className="text-xs font-medium text-muted-foreground">Why this rank</p>
+        <p className="text-xs font-medium text-muted-foreground">{tr('hyperTaskHub.origin.whyThisRank')}</p>
         <p dir="auto" className="truncate text-sm font-medium">{title}</p>
       </div>
       <ul dir={locale === 'he' ? 'rtl' : 'ltr'} className="flex flex-col gap-1 px-3 py-2 text-xs">
@@ -42,7 +43,7 @@ export function HyperWhyPopover({ ranked, title, zone, placement, movedByOwner }
         {blocked && <li className="text-warning-foreground dark:text-warning">{blocked}</li>}
       </ul>
       <div className="flex items-center justify-between border-t px-3 py-2 text-xs">
-        <span className="text-muted-foreground">{ranked.pinned ? 'Pinned · score' : 'Score'}</span>
+        <span className="text-muted-foreground">{ranked.pinned ? tr('hyperTaskHub.origin.pinnedScore') : tr('hyperTaskHub.origin.score')}</span>
         <bdi dir="ltr" className="font-medium tabular-nums">{score}</bdi>
       </div>
     </PopoverContent>
