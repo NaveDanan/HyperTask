@@ -100,6 +100,18 @@
       "outlookUnavailable": "Outlook אינו זמין",
       "outlookClosed": "Outlook סגור. יש לפתוח את Outlook כדי להשתמש בלוח השנה ובדואר."
     },
+    "reason": {
+      "closed": "Outlook סגור. יש לפתוח את Outlook כדי להשתמש בלוח השנה ובדואר.",
+      "required": "נדרש Outlook הקלאסי ל-Windows. יש להפעיל את HyperTask ואת Outlook באותו משתמש Windows וללא הרשאות מנהל.",
+      "disconnected": "החיבור ל-Outlook נותק. יש לפתוח את Outlook כדי להתחבר מחדש.",
+      "connectionClosed": "החיבור ל-Outlook נסגר. יש לרענן כדי להתחבר מחדש.",
+      "connectionStopped": "החיבור ל-Outlook הופסק.",
+      "invalidResponse": "Outlook החזיר תשובה לא תקינה. יש לרענן כדי להתחבר מחדש.",
+      "timedOut": "Outlook לא הגיב בזמן. יש לרענן ולבדוק אם השינוי הושלם לפני שמנסים שוב.",
+      "profileLoading": "פרופיל Outlook עדיין נטען.",
+      "mailboxLost": "הגישה לתיבת הדואר ב-Outlook אבדה.",
+      "calendarUnavailable": "לוח השנה של Outlook אינו זמין."
+    },
     "colors": {
       "red": "אדום",
       "orange": "כתום",

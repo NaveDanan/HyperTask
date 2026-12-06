@@ -1,4 +1,4 @@
-import { HyperOutlookClosed } from '@shared/HyperOutlookPresence';
+import { HYPER_OUTLOOK_REASONS, HyperOutlookClosed, type HyperOutlookReasonCode } from '@shared/HyperOutlookPresence';
 
 /** The stable reason the calendar keeps when Outlook reports no reason of its own. */
 export const HyperOutlookUnavailable = 'Outlook unavailable';
@@ -8,8 +8,22 @@ const HyperOutlookReasonKeys: Record<string, string> = {
   [HyperOutlookUnavailable]: 'hyperOutlook.useHyperOutlookEvents.outlookUnavailable',
 };
 
-/** Outlook state keeps the stable English reason (main sends the same text); translate the known reasons only on screen. */
+/**
+ * Outlook state keeps the stable English reason (main sends the same text); translate the known reasons only on screen.
+ * A known reason followed by Outlook's or Windows' own diagnostic is translated and keeps the diagnostic as reported.
+ * Unknown text, and any reason whose key is missing, is shown unchanged.
+ */
 export function hyperOutlookReasonText(reason: string, translate: (key: string) => string): string {
   const key = HyperOutlookReasonKeys[reason];
-  return key ? translate(key) : reason;
+  if (key) return translate(key);
+  for (const code of Object.keys(HYPER_OUTLOOK_REASONS) as HyperOutlookReasonCode[]) {
+    const text = HYPER_OUTLOOK_REASONS[code];
+    if (!reason.startsWith(text)) continue;
+    const codeKey = 'hyperOutlook.reason.' + code;
+    const translated = translate(codeKey);
+    if (translated === codeKey) return reason;
+    const rest = reason.slice(text.length).trim();
+    return rest ? translated + ' ' + rest : translated;
+  }
+  return reason;
 }

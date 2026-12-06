@@ -1,7 +1,9 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { Menu, Tray, nativeImage, type MenuItemConstructorOptions, type NativeImage } from 'electron';
+import { fromBinary } from '@bufbuild/protobuf';
 import { HYPER_DESKTOP_HOTKEY_LABEL } from '@shared/HyperDesktop';
+import { AppearanceSettingsPBSchema } from '@shared/protobuf/hyper-user/user_setting_pb';
 
 export const HYPER_TRAY_LOCALE_CACHE = 'hyperDesktop.trayLocale';
 
@@ -40,6 +42,48 @@ export interface HyperTrayDeps {
   createImageFromPath?: (filePath: string) => NativeImage;
   createEmptyImage?: () => NativeImage;
   exists?: (filePath: string) => boolean;
+}
+
+type HyperCoreRequest = (event: string, payload: Uint8Array) => Promise<{ status: number; payload: Uint8Array }>;
+
+/** Reads the core's saved app language (the appearance setting the Language pickers write); null when signed out. */
+export async function hyperReadCoreAppearanceLocale(request: HyperCoreRequest): Promise<string | null> {
+  const reply = await request('GetAppearanceSetting', new Uint8Array());
+  if (reply.status !== 0) return null;
+  try {
+    const locale = fromBinary(AppearanceSettingsPBSchema, reply.payload).locale;
+    if (!locale?.languageCode) return null;
+    return locale.countryCode ? `${locale.languageCode}-${locale.countryCode}` : locale.languageCode;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The tray's language before its first menu is built: main's saved copy, or else (first start after an upgrade) the
+ * core's appearance setting, waited for at most timeoutMs so a slow or signed-out core never keeps the tray away.
+ */
+export async function resolveHyperTrayLocale({
+  cached,
+  readCore,
+  timeoutMs = 3000,
+}: {
+  cached: unknown;
+  readCore: () => Promise<string | null>;
+  timeoutMs?: number;
+}): Promise<string | null> {
+  if (typeof cached === 'string' && cached) return cached;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      readCore().catch(() => null),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Resolves the best tray icon path available for the current platform. */

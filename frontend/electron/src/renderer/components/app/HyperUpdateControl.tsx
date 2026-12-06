@@ -76,7 +76,12 @@ export function hyperUpdateNotesText(state: HyperUpdateState): string {
 
 export function hyperUpdateStatusMessage(state: HyperUpdateState, localError?: string | null): string {
   if (localError) return localError;
-  if (state.error) return state.error;
+  if (state.error) {
+    // Main sends a stable code with its English text; the text stays the fallback for a missing key or other errors.
+    const key = state.errorCode ? 'hyperUpdates.error.' + state.errorCode : null;
+    const translated = key ? tr(key) : null;
+    return translated && translated !== key ? translated : state.error;
+  }
   if (state.status === 'downloading') {
     return tr('hyperUpdates.downloadingMessage');
   }

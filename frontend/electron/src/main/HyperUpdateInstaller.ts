@@ -4,6 +4,7 @@ import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { HYPER_UPDATE_ERRORS } from '@shared/HyperUpdates';
 import { HYPER_UPDATE_RUNNER_SCRIPT } from './HyperUpdateRunnerScript';
 import { powerShellExecutable } from './powershell';
 
@@ -71,7 +72,7 @@ export async function takeHyperInstallError(cacheDir: string): Promise<string | 
     const result = JSON.parse(await fs.readFile(file, 'utf8')) as { success?: unknown };
     await fs.unlink(file);
     return result.success === false
-      ? 'The update could not be installed. Download it again and retry, or download the installer from the release page.'
+      ? HYPER_UPDATE_ERRORS.installFailed
       : null;
   } catch {
     return null;

@@ -274,7 +274,7 @@ export function HyperGridExpanded(
       data-hyper-grid-expanded={rowId}
       className={inDialog ? '@container/hyper-grid min-w-0' : 'w-[calc(100cqw-2px)] max-w-full border-b bg-muted/20 py-3 pe-4 ps-18'}>
       <div className='mb-3 flex items-center gap-2 text-sm font-medium'>{rows[rowId]?.icon ? <span>{rows[rowId].icon}</span> : null}<span className='truncate'><HyperMentionText value={title || tr('hyperDatabase.untitledRow')} /></span>
-        <HyperReminderButton reminder={{ kind: 'task', title: title || tr('hyperDatabase.untitledRow'), target: { viewId: grid.view.id, itemId: rowId } }} />
+        <HyperReminderButton reminder={{ kind: 'task', title: title ?? '', target: { viewId: grid.view.id, itemId: rowId } }} />
       </div>
       <div className='grid grid-cols-1 gap-6 @min-[900px]/hyper-grid:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]'>
         <section className='min-w-0 space-y-3'>

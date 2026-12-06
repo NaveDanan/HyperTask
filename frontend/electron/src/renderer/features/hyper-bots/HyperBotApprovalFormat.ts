@@ -272,6 +272,18 @@ function replaceLast(text: string, fragment: string, next: string): string {
 }
 
 /**
+ * A decided step's one-line summary: in another language than English, the template-built summary when the tool has
+ * one; otherwise main's own text, exactly as English always showed it.
+ */
+export function hyperBotStepSummary(approval: ApprovalShape & Pick<HyperBotsApproval, 'summary'>, locale: string): string {
+  if (locale !== 'en-US') {
+    const translated = hyperBotDisplayText(summaryText(approval));
+    if (translated) return translated;
+  }
+  return approval.summary;
+}
+
+/**
  * The approval's summary for the card. Only structured date filters are reformatted, from the call's own values, into
  * the owner's locale and zone with the exact cutoff (date, time, zone); a subject, a sender and every other text the bot
  * or the owner typed stay exactly as given. In another language than English the Outlook organizing summaries are
