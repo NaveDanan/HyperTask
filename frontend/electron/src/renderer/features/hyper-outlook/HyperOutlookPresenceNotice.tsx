@@ -5,6 +5,7 @@ import { LoaderCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { floatingSurfaceClass } from '@/components/app/menu-row';
 import { createHyperOutlookNotice, hyperOutlookNoticeDeadline, hyperOutlookNoticeUpdate, type HyperOutlookNoticeAction } from './HyperOutlookNoticeState';
+import { hyperOutlookReasonText } from './HyperOutlookReason';
 
 // Session memory and one IPC subscription survive shell remounts, including sign-out. Only the signed-in shell renders it.
 const hyperOutlookNotice = createStore(() => createHyperOutlookNotice(Date.now()));
@@ -47,7 +48,7 @@ export function HyperOutlookPresenceNotice() {
         <h2 id={title} className="text-sm font-semibold">{tr('hyperOutlook.presenceNotice.outlookIsClosed')}</h2>
         <p id={description} className="mt-2 text-sm leading-relaxed text-muted-foreground">{tr('hyperOutlook.presenceNotice.hypertaskUsesOutlookForYourCalendar')}</p>
       </div>
-      {state.error && <p role="alert" className="mt-3 text-sm text-destructive">{state.error}</p>}
+      {state.error && <p role="alert" className="mt-3 text-sm text-destructive">{hyperOutlookReasonText(state.error, tr)}</p>}
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <Button type="button" disabled={opening} aria-busy={opening} onClick={() => void hyperOutlookNoticeLaunch()}>
           {opening && <LoaderCircle aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />}

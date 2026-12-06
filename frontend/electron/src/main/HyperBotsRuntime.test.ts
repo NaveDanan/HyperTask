@@ -850,6 +850,22 @@ describe('runtime', () => {
     expect(t.engine.calls).toHaveLength(58);
   });
 
+  test('a run keeps the step limit it started with when the setting changes mid-run', async () => {
+    let t: ReturnType<typeof setup> | undefined;
+    t = setup((_c, n) => {
+      if (n === 2) t!.runtime.saveSettings({ ...t!.runtime.settings(), stepLimit: 10 });
+      return tools(call(randomUUID(), 'outlook_list_events'));
+    }, { settings: { policy: { outlook_list_events: 'allow' }, stepLimit: 3 } });
+    const posted = await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scout loop' });
+    await t.runtime.idle();
+    expect(t.store.getRun(posted.runs[0].id)).toMatchObject({ error: 'Reached the step limit (3). You can raise it in Hyper-Bot settings.', stepLimit: 3 });
+    expect(t.engine.calls).toHaveLength(3);
+    // The next run starts with the new setting.
+    const next = await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scout loop again' });
+    await t.runtime.idle();
+    expect(t.store.getRun(next.runs[0].id)!.error).toBe('Reached the step limit (10). You can raise it in Hyper-Bot settings.');
+  });
+
   test('at the highest step limit, the limit message does not suggest raising it', async () => {
     const t = setup(() => tools(call(randomUUID(), 'outlook_list_events')), { settings: { policy: { outlook_list_events: 'allow' }, stepLimit: 200 } });
     const posted = await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scout loop' });

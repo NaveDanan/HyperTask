@@ -16,6 +16,10 @@ export const hyperIsProjectCalendar = (data?: HyperCalendarEventData | { source:
 export type HyperProjectCalendarItem = CalendarEvent<HyperProjectCalendarData>;
 interface HyperProjectCalendarCache { events: HyperProjectCalendarItem[]; ids: Set<string>; databaseId: string; range: string }
 
+/** Cached events keep the row's raw title (empty when untitled); the shown fallback follows the current language. */
+export const hyperProjectCalendarDisplayEvents = (events: readonly HyperProjectCalendarItem[], untitled: string): HyperProjectCalendarItem[] =>
+  events.map(event => event.title ? event : { ...event, title: untitled });
+
 /** Live range projection over native calendars. No rows are copied or written here. */
 export class HyperGeneralCalendarOverlay {
   private sources: ReturnType<typeof hyperAggregateSources> = [];
@@ -93,7 +97,7 @@ export class HyperGeneralCalendarOverlay {
           // calendar has ever been opened/configured by the renderer.
           const titles = primary ? await controller.scanRows(visible.map(row => row.rowId), [primary.id], () => !this.disposed && version === this.version) : {};
           const events: HyperProjectCalendarItem[] = visible.map(({ rowId, event }) => {
-            return { ...event, id: 'project:' + state.databaseId + ':' + field.id + ':' + rowId, title: (primary ? titles[rowId]?.[primary.id]?.display.trim() : '') || translate('hyperDatabase.untitled'), color: hyperCalendarColor(hyperProjectColor(project.name)), readOnly: true,
+            return { ...event, id: 'project:' + state.databaseId + ':' + field.id + ':' + rowId, title: (primary ? titles[rowId]?.[primary.id]?.display.trim() : '') || '', color: hyperCalendarColor(hyperProjectColor(project.name)), readOnly: true,
               data: { source: 'project', databaseId: state.databaseId, rowId, dateFieldId: field.id, viewId: view.id, projectId: project.id, projectName: project.name } };
           });
           return { id: view.id, value: { events, databaseId: state.databaseId, ids: new Set([state.databaseId, ...state.rowIds, ...state.fields.map(field => field.id)]), range: rangeKey } };

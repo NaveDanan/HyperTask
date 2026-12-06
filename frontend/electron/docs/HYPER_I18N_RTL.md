@@ -85,6 +85,55 @@ English fallback.
   `npm run build`, `npm run harness` and `npm run harness:shot -- <url> <steps.json>`.
   Verify each changed area's tests and run `npm run typecheck`.
 
+## Text from the main process
+
+Main has no catalog. It sends English text with a stable code or key, and the
+renderer translates it; a missing key always shows main's English, so English
+looks the same as before.
+
+- App updates: `HyperUpdateState.errorCode` names an entry of
+  `HYPER_UPDATE_ERRORS` (`@shared/HyperUpdates`). The renderer shows
+  `hyperUpdates.error.<code>` and falls back to `error`.
+- Outlook connection reasons: main's reasons are listed by code in
+  `HYPER_OUTLOOK_REASONS` (`@shared/HyperOutlookPresence`); the English text is
+  the code on the wire. `hyperOutlookReasonText` shows
+  `hyperOutlook.reason.<code>` and keeps any diagnostic that follows it, such as
+  `RPC_E_DISCONNECTED: …`, as reported. Settings → Connections → Outlook, the
+  Outlook notice and the calendar toolbars use it.
+- Bot approval cards and tool steps: row labels use `row.id`, or a key made from
+  the English label, under `hyperBots.approval.row`. Destinations use
+  `destinationText`. The Outlook organizing summaries are built from
+  `hyperBots.approval.text.summary.*`. Tool titles come from
+  `hyperBots.tools.label`.
+- Reminders: a task or event row without a title is saved under the stable
+  English kind name (`hyperReminderUntitled`), because the reminder protocol and
+  its emails need a title. `hyperReminderShownTitle` shows the kind name in the
+  current language, also for reminders that earlier builds saved with the Hebrew
+  name. A row titled exactly "Task", "Event", "משימה" or "אירוע" therefore
+  shows the kind name in the current language.
+- The tray has its own English and Hebrew labels in `HyperTray.ts`. On the first
+  start after an upgrade, when main has no saved copy of the language yet, it
+  reads the core's appearance setting for up to 3 seconds before building the
+  menu.
+
+Still English, and why:
+
+- Outlook's, Windows' and Jira's own error text, HRESULTs and PowerShell
+  diagnostics. They are shown as reported so they can be looked up.
+- Less common Outlook bridge errors outside `HYPER_OUTLOOK_REASONS`, such as
+  directory search timeouts and "Outlook did not give this folder". Most of
+  them reach the bot as tool results, not the owner.
+- Hyper-Bot run and tool errors (for example "Reached the step limit (50)…"),
+  approval summaries other than the Outlook organizing ones, and the values in
+  approval-card rows, such as "Not saved" or "20 rows × 2 columns". Main writes
+  these for the bot and the owner in one text. Translating them needs codes in
+  each tool, which is a separate change.
+- Connection details in Hyper-Bot settings (for example
+  "Classic Outlook is available") and the model endpoint's problem text.
+- Native dialogs and notifications that main opens itself, other than the tray
+  and reminder notifications.
+- Reminder emails, which the cloud sends with the saved title.
+
 ## Phase 2 inventory and ownership
 
 These approximate counts come from JSX text and label-like literals, physical

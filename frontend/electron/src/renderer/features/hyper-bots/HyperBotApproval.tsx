@@ -14,6 +14,7 @@ import {
   hyperBotFormatActors,
   hyperBotFormatApprovalSummary,
   hyperBotGroupApprovalsByDestination,
+  hyperBotStepSummary,
   hyperBotToolLabel,
   hyperBotTurnButtons,
   hyperBotTurnHeadlineAction,
@@ -213,6 +214,7 @@ const hyperBotStepFailed = (approval: HyperBotsApproval) => approval.status === 
 /** One decided tool call: a single line (tool icon, title, one-line summary, status) the owner can expand for the full details. */
 export function HyperBotToolStep({ approval, settings }: { approval: HyperBotsApproval; settings: HyperBotsSettings }) {
   const { tr } = useTr();
+  const locale = useI18nStore(state => state.locale);
   const [open, setOpen] = useState(false);
   const detailsId = useId();
   const title = hyperBotToolLabel(approval.tool, tr);
@@ -220,7 +222,8 @@ export function HyperBotToolStep({ approval, settings }: { approval: HyperBotsAp
     approval.status === 'skipped' || approval.status === 'denied' ? CircleSlash : LoaderCircle;
   // A failed step shows what went wrong on its line; the request itself stays in the details.
   const errorLine = hyperBotStepFailed(approval) && !!approval.error;
-  const summary = approval.summary;
+  const summary = hyperBotStepSummary(approval, locale);
+  const destination = hyperBotApprovalDestination(approval, locale);
   const snippet = errorLine ? approval.error! : summary;
   const status = approvalOutcome(approval, tr);
   const toggle = () => setOpen(value => !value);
@@ -238,7 +241,7 @@ export function HyperBotToolStep({ approval, settings }: { approval: HyperBotsAp
     <div id={detailsId} className="hb-tool-step__details" hidden={!open}>
       {open && <>
         <p className="hb-tool-step__summary" dir={textDirection(summary) ?? 'auto'}>{summary}</p>
-        <p className="hb-tool-step__meta"><bdi>{botName(settings, approval.botId)}</bdi> · {approval.access === 'read' ? tr('hyperBots.common.read') : tr('hyperBots.common.write')}{approval.destination && <> · {tr('hyperBots.approval.to')} <bdi>{approval.destination}</bdi></>}</p>
+        <p className="hb-tool-step__meta"><bdi>{botName(settings, approval.botId)}</bdi> · {approval.access === 'read' ? tr('hyperBots.common.read') : tr('hyperBots.common.write')}{destination && <> · {tr('hyperBots.approval.to')} <bdi>{destination}</bdi></>}</p>
         {approval.error && <p className="hb-tool-step__error" dir={direction ?? 'auto'}>{approval.error}</p>}
       </>}
     </div>

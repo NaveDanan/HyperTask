@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { useTr } from '@/i18n';
-import { hyperReminderIsUpcoming, type HyperReminder } from '@shared/HyperReminders';
+import { hyperReminderIsUpcoming, hyperReminderShownTitle, type HyperReminder } from '@shared/HyperReminders';
 import { actOnHyperReminder, openHyperReminder } from './HyperRemindersHost';
 import { HyperReminderSnoozeItems } from './HyperReminderSnooze';
 import { hyperReminderDue, useHyperReminderClock } from './HyperReminderTime';
@@ -60,15 +60,16 @@ function HyperReminderItem({ reminder }: { reminder: HyperReminder }) {
     input.email ? (reminder.emailSyncPending ? 'emailSyncPending' : 'emailOn') : null;
   const tag = 'rounded px-1.5 py-px font-medium';
   const titleClass = 'line-clamp-2 break-words text-sm font-medium ' + hyperReminderAlign(dir);
+  const title = hyperReminderShownTitle(input, kind => tr('reminders.kind.' + kind));
   return <li className="relative flex items-start gap-3 border-b px-4 py-3 hover:bg-muted/50">
     <span className={'flex size-8 shrink-0 items-center justify-center rounded-md ' + (isFired ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground')}>
       {isFired ? <BellRing className="size-4" /> : <Bell className="size-4" />}
     </span>
     <div className="min-w-0 flex-1">
-      {target ? <button type="button" dir="auto" title={input.title}
+      {target ? <button type="button" dir="auto" title={title}
         className={titleClass + ' w-full rounded-sm hover:underline focus-visible:outline-2 focus-visible:outline-ring'}
-        onClick={() => void openHyperReminder({ workspaceId, target })}>{input.title}</button> :
-        <p dir="auto" className={titleClass}>{input.title}</p>}
+        onClick={() => void openHyperReminder({ workspaceId, target })}>{title}</button> :
+        <p dir="auto" className={titleClass}>{title}</p>}
       <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
         <span>{tr('reminders.kind.' + input.kind)}</span>
         <span aria-hidden>·</span>

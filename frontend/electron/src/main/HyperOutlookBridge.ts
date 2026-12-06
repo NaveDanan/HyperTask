@@ -6,13 +6,13 @@ import { randomUUID } from 'node:crypto';
 import type { z } from 'zod';
 import { powerShellExecutable, stripClixml } from './powershell';
 import { SettingsError } from './settings-error';
-import { HyperOutlookClosed } from '@shared/HyperOutlookPresence';
+import { HYPER_OUTLOOK_REASONS, HyperOutlookClosed } from '@shared/HyperOutlookPresence';
 import { hyperOutlookDisconnected } from './HyperOutlookConnection';
 import { HyperOutlookScript } from './HyperOutlookScript';
 import { HyperOutlookArgs, HyperOutlookPeopleProgress, HyperOutlookReply, HyperOutlookValues, type HyperOutlookOp } from './HyperOutlookSchema';
 import type { HyperAssistantPerson } from '@shared/HyperAssistant';
 import { hyperOutlookColorWire, type HyperOutlookColorId } from '@shared/HyperOutlookColor';
-export const HyperOutlookUnavailable = 'Classic Outlook for Windows is required. Run HyperTask and Outlook as the same Windows user without elevation.';
+export const HyperOutlookUnavailable = HYPER_OUTLOOK_REASONS.required;
 /** The request may already have reached Outlook (timeout, lost host, unreadable reply): its outcome is unknown, so a send is never treated as refused. */
 export class HyperOutlookLost extends SettingsError { constructor(message: string) { super('state', message); this.name = 'HyperOutlookLost'; } }
 // An online-meeting button opens the meeting window and waits for its add-in; mail lists scan up to 3000 items, and

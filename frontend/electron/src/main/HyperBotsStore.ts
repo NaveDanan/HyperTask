@@ -6,7 +6,7 @@ import { z } from 'zod';
 import type {
   HyperBotsAccess, HyperBotsApproval, HyperBotsApprovalStatus, HyperBotsCardRow, HyperBotsDelivery, HyperBotsDisplayText, HyperBotsMessage, HyperBotsRunStatus, HyperBotsRunSummary, HyperBotsSettings,
 } from '@shared/HyperBots';
-import { HYPER_BOTS_EDIT_CHANGED, hyperBotsMailDelivery } from '@shared/HyperBots';
+import { HYPER_BOTS_EDIT_CHANGED, HYPER_BOTS_STEP_LIMIT, hyperBotsMailDelivery } from '@shared/HyperBots';
 import { HyperBotLegacyA2uiInteractionSchema, HyperBotLegacyA2uiPayloadSchema, HyperBotOpenUiInteractionSchema, HyperBotOpenUiSourceSchema } from '@shared/HyperOpenUiSpec';
 import { HYPER_BOT_LEGACY_INTERACTIVE_TEXT, hyperBotLegacyA2uiText } from './HyperBotLegacyA2ui';
 import { HYPER_DISTRIBUTE_FROM_GENERAL, HYPER_DISTRIBUTE_FROM_GENERAL_V1, HYPER_NEW_SHARED_PROJECT, HYPER_BOT_ASSET_LIMIT, HyperBotAsset, HyperBotAssetKind } from '@shared/HyperBotSkills';
@@ -27,7 +27,7 @@ export type HyperBotsChatMessage =
   | { role: 'assistant'; content: string | null; tool_calls?: HyperBotsToolCall[] }
   | { role: 'tool'; tool_call_id: string; content: string };
 export type HyperBotsToolSpec = { type: 'function'; function: { name: string; description: string; parameters: Record<string, unknown> } };
-export type HyperBotsRun = HyperBotsRunSummary & { transcript: HyperBotsChatMessage[]; authoring?: HyperBotAssetKind; assetSaved?: boolean; personalizationRevision?: number; botInstance?: string; notesRevision?: string };
+export type HyperBotsRun = HyperBotsRunSummary & { transcript: HyperBotsChatMessage[]; authoring?: HyperBotAssetKind; assetSaved?: boolean; personalizationRevision?: number; botInstance?: string; notesRevision?: string; stepLimit?: number };
 /** The approval as stored: `fingerprint` binds the call to its destination and never leaves main. */
 export type HyperBotsApprovalRecord = HyperBotsApproval & { fingerprint: string | null; customToolId?: string };
 /** One planned run of a message: the bot and the model captured when the message was stored. */
@@ -82,6 +82,8 @@ const RunRow = z.object({
   createdAt: Iso, updatedAt: Iso, transcript: z.array(ChatMessage),
   authoring: HyperBotAssetKind.optional(), assetSaved: z.boolean().optional(), personalizationRevision: Count.optional(),
   botInstance: z.uuid().optional(), notesRevision: z.string().optional(),
+  // The step limit read when the run started. A damaged value is dropped, so the run reads the setting again.
+  stepLimit: z.int().min(HYPER_BOTS_STEP_LIMIT.min).max(HYPER_BOTS_STEP_LIMIT.max).optional().catch(undefined),
 });
 const CardRow = z.strictObject({ label: z.string().max(80), value: z.string().max(20000), tone: z.literal('warning').optional(), long: z.boolean().optional(),
   id: z.string().max(64).optional(), count: z.number().int().nonnegative().optional(), folded: z.boolean().optional() });
@@ -698,7 +700,7 @@ export class HyperBotsStore {
   runsForMessage(messageId: string): HyperBotsRun[] { return this.state.runs.filter((r) => r.triggerMessageId === messageId).map(copy); }
 
   /** The model is fixed at creation and cannot be patched. */
-  updateRun(id: string, patch: Partial<Pick<HyperBotsRun, 'status' | 'transcript' | 'steps' | 'error' | 'personalizationRevision' | 'notesRevision'>>): HyperBotsRun {
+  updateRun(id: string, patch: Partial<Pick<HyperBotsRun, 'status' | 'transcript' | 'steps' | 'error' | 'personalizationRevision' | 'notesRevision' | 'stepLimit'>>): HyperBotsRun {
     if (!this.state.runs.some((r) => r.id === id)) throw new Error(`Run not found: ${id}`);
     if (patch.steps !== undefined && !isCount(patch.steps)) throw new Error(`Invalid step count: ${patch.steps}`);
     return this.mutate((st) => {
@@ -709,6 +711,7 @@ export class HyperBotsStore {
       if (patch.error !== undefined) run.error = patch.error;
       if ('personalizationRevision' in patch) run.personalizationRevision = patch.personalizationRevision;
       if ('notesRevision' in patch) run.notesRevision = patch.notesRevision;
+      if (patch.stepLimit !== undefined) run.stepLimit = patch.stepLimit;
       run.updatedAt = now();
       const out = copy(run);
       if (patch.status !== undefined && finished(patch.status)) {

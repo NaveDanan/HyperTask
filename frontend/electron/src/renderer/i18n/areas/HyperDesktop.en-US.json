@@ -85,6 +85,19 @@
     "downloadError": "Unable to download the update. Try again.",
     "cancelError": "Unable to cancel the download. Try again.",
     "installError": "Unable to start installation. Try again or download the installer from the release page.",
-    "openError": "Unable to open the release page in your browser. Try again."
+    "openError": "Unable to open the release page in your browser. Try again.",
+    "error": {
+      "invalidUri": "The configured release updates URI is invalid. Check Settings → Desktop.",
+      "checkGitHub": "Unable to check GitHub. Try again later.",
+      "checkUri": "Unable to check for updates at the configured URI. Try again later.",
+      "noInstaller": "This release does not have an installer available for in-app updating. Open the release page to download it manually.",
+      "downloadLater": "Unable to download the update. Try again later.",
+      "sizeMismatch": "The installer size does not match the release. Download it again.",
+      "unverified": "The installer could not be verified. Download it again.",
+      "download": "Unable to download the update. Check your connection and try again.",
+      "start": "Unable to start the update. Download it again and retry, or download the installer from the release page.",
+      "installFailed": "The update could not be installed. Download it again and retry, or download the installer from the release page.",
+      "prepare": "Unable to prepare app updates. Check that the app data folder is writable and restart the app."
+    }
   }
 }

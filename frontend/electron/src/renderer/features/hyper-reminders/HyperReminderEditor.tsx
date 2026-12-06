@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { useTr } from '@/i18n';
-import { hyperReminderInput } from '@shared/HyperReminders';
+import { hyperReminderInput, hyperReminderShownTitle } from '@shared/HyperReminders';
 import { hyperReminderAlign, useHyperReminderDirection } from './useHyperReminderDirection';
 import { useHyperReminderStore, type HyperReminderDraft } from './HyperReminderStore';
 import {
@@ -98,14 +98,15 @@ export function HyperReminderEditor({ draft, workspaceId }: { draft: HyperRemind
     finally { setBusy(false); }
   }
 
+  const draftTitle = hyperReminderShownTitle(draft, kind => tr('reminders.kind.' + kind));
   return <Dialog open onOpenChange={open => { if (!open && !busy) close(); }}>
     <DialogContent dir={dir} showCloseButton={false}
       className="max-h-[calc(100dvh-2rem)] overflow-x-hidden overflow-y-auto bg-popover text-start sm:max-w-md">
       <DialogHeader className="min-w-0 text-start">
         <DialogTitle className="flex items-center gap-2"><Bell className="size-4 text-muted-foreground" />{tr(draft.existing ? 'reminders.edit' : 'reminders.new')}</DialogTitle>
         <DialogDescription className={draft.kind === 'message' ? 'sr-only' : 'line-clamp-2 break-words ' + hyperReminderAlign(dir)}
-          dir={draft.kind === 'message' ? undefined : 'auto'} title={draft.kind === 'message' ? undefined : draft.title}>
-          {draft.kind === 'message' ? tr('reminders.message') : draft.title}
+          dir={draft.kind === 'message' ? undefined : 'auto'} title={draft.kind === 'message' ? undefined : draftTitle}>
+          {draft.kind === 'message' ? tr('reminders.message') : draftTitle}
         </DialogDescription>
       </DialogHeader>
       <form className="grid min-w-0 gap-4" onSubmit={save}>

@@ -281,7 +281,7 @@ function unknownResult(tool: string, msg: string, e: unknown): string {
   const progress = e instanceof HyperBotsToolError ? e.progress : undefined;
   return hyperBotsStoredResult(tool, { error: 'Outcome unknown; the call was not retried.', detail: msg, ...(progress !== undefined && { progress }) });
 }
-const summary = ({ transcript: _t, authoring: _a, assetSaved: _s, personalizationRevision: _p, botInstance: _b, notesRevision: _n, ...run }: HyperBotsRun): HyperBotsRunSummary => run;
+const summary = ({ transcript: _t, authoring: _a, assetSaved: _s, personalizationRevision: _p, botInstance: _b, notesRevision: _n, stepLimit: _l, ...run }: HyperBotsRun): HyperBotsRunSummary => run;
 /** The renderer's view of an approval: the destination fingerprint stays in main. */
 const pub = ({ fingerprint: _f, customToolId: _c, ...a }: HyperBotsApprovalRecord): HyperBotsApproval => a;
 const finished = (s: string) => s === 'done' || s === 'failed';
@@ -1487,6 +1487,10 @@ export class HyperBotsRuntime {
     if (signal.aborted) return;
     if (!this.bot(run.botId)) return this.fail(runId, `Bot ${run.botId} is no longer configured.`);
     if (run.status !== 'running') run = this.setRun(run, { status: 'running' });
+    // The owner's step limit is read once, when the run starts, and kept with the run for its whole life
+    // (approval waits and app restarts included). Only the settings UI changes the setting.
+    if (run.stepLimit === undefined) run = this.setRun(run, { stepLimit: hyperBotsStepLimit(this.settings().stepLimit) });
+    const stepLimit = this.maxSteps ?? hyperBotsStepLimit(run.stepLimit);
     const trigger = this.store.getMessage(run.triggerMessageId);
     const interactive = Boolean(
       trigger && (trigger.clientMessageId.startsWith(OPENUI_MESSAGE_PREFIX) || trigger.clientMessageId.startsWith(LEGACY_A2UI_MESSAGE_PREFIX)),
@@ -1511,8 +1515,6 @@ export class HyperBotsRuntime {
       if (last?.role === 'assistant') return this.reply(run, last.content ?? '');
       // A non-finite counter (damaged state) would make every comparison false and disable the limit.
       if (!Number.isInteger(run.steps) || run.steps < 0) return this.fail(run.id, DAMAGED);
-      // The owner's current setting, read again at every step (only the settings UI changes it).
-      const stepLimit = this.maxSteps ?? hyperBotsStepLimit(this.settings().stepLimit);
       // Raising it is only advice while there is room above the current limit.
       if (run.steps >= stepLimit) return this.fail(run.id, `Reached the step limit (${stepLimit}).${stepLimit < HYPER_BOTS_STEP_LIMIT.max ? ' You can raise it in Hyper-Bot settings.' : ''}`);
       let message: HyperBotsAssistantMessage;

@@ -4,6 +4,7 @@ import type { HyperOutlookPresenceState, HyperOutlookStatus } from '@shared/api'
 import { Button } from '@/components/ui/button';
 import { SettingsGroup, SettingsPageHeader, SettingsRow, SettingsSection } from '@/components/app/settings-layout';
 import { hyperOutlookClient } from '@/features/hyper-outlook/hyper-outlook-client';
+import { hyperOutlookReasonText } from '@/features/hyper-outlook/HyperOutlookReason';
 
 export function useHyperOutlookConnection() {
   const { tr } = useTr();
@@ -86,12 +87,12 @@ export function HyperOutlookSettings() {
     <SettingsPageHeader title="Microsoft Outlook" description={tr('hyperSettings.outlookSettings.hypertaskUsesTheActiveProfileIn')} />
     <SettingsSection><SettingsGroup>
       <SettingsRow label={tr('hyperSettings.outlookSettings.desktopConnection')} description={<span role="status" className="break-words">{label}{status?.available && (status.email || status.userName) ? ` · ${status.email || status.userName}` : ''}</span>}>
-        {!status?.available && !checking && <p className="text-sm text-muted-foreground">{status?.reason || tr('hyperSettings.outlookSettings.openClassicOutlookAndSignIn')}</p>}
+        {!status?.available && !checking && <p className="text-sm text-muted-foreground">{(status?.reason && hyperOutlookReasonText(status.reason, tr)) || tr('hyperSettings.outlookSettings.openClassicOutlookAndSignIn')}</p>}
         <div className="flex flex-wrap gap-2">
           {!status?.available && presence?.installed && <Button size="sm" disabled={opening} onClick={() => void openOutlook()}>{opening ? tr('hyperSettings.outlookSettings.openingOutlook') : tr('hyperSettings.outlookSettings.openOutlook')}</Button>}
           <Button size="sm" variant="outline" disabled={checking || opening} onClick={() => { setLaunchError(''); refresh(); }}>{tr('hyperSettings.outlookSettings.checkConnection')}</Button>
         </div>
-        {(error || launchError) && <p role="alert" className="break-words text-sm text-destructive">{launchError || error}</p>}
+        {(error || launchError) && <p role="alert" className="break-words text-sm text-destructive">{hyperOutlookReasonText(launchError || error, tr)}</p>}
       </SettingsRow>
     </SettingsGroup></SettingsSection>
   </>;

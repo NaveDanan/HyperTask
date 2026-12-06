@@ -9,6 +9,8 @@ export default defineConfig({
       '@resources': resolve(__dirname, '../resources'),
       '@assets': resolve(__dirname, 'resources/assets'),
     },
+    // Shared protocol files under hypercloud/server import zod, installed only in this app (as in electron.vite.config.ts).
+    dedupe: ['zod'],
   },
   test: {
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],

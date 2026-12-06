@@ -61,7 +61,7 @@ import { registerHyperAssistantIpc } from './HyperAssistantIpc';
 import { registerHyperDesktopIpc } from './HyperDesktopIpc';
 import { HyperDesktopSettings, isHyperAutoStartLaunch } from './HyperDesktopSettings';
 import { HyperGlobalShortcuts } from './HyperGlobalShortcuts';
-import { HYPER_TRAY_LOCALE_CACHE, HyperTray } from './HyperTray';
+import { HYPER_TRAY_LOCALE_CACHE, HyperTray, hyperReadCoreAppearanceLocale, resolveHyperTrayLocale } from './HyperTray';
 import { HyperTrustedWindows } from './HyperTrustedWindows';
 import {
   HYPER_UPDATE_CHECK_INTERVAL,
@@ -87,7 +87,7 @@ import path from 'node:path';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, net, safeStorage, session, shell } from 'electron';
 import { IpcChannel as C, type AppInfo, type CoreInitConfig, type FileFilter } from '@shared/api';
 import { HyperDesktopChannel, type HyperDesktopOpenMainTarget } from '@shared/HyperDesktop';
-import { HyperUpdateChannel } from '@shared/HyperUpdates';
+import { HYPER_UPDATE_ERRORS, HyperUpdateChannel } from '@shared/HyperUpdates';
 import { isVendorUrl } from '@shared/self-hosted-policy';
 import { scheduleCapture } from './capture';
 import { coreBinaryPath } from './core/binary';
@@ -738,7 +738,7 @@ if (!app.requestSingleInstanceLock()) {
         await cleanupHyperUpdateCache(updateCacheDir);
         updateInstallError = await takeHyperInstallError(updateCacheDir);
       } catch {
-        updateInstallError = 'Unable to prepare app updates. Check that the app data folder is writable and restart the app.';
+        updateInstallError = HYPER_UPDATE_ERRORS.prepare;
       }
     }
     const updateNetFetch = ((input: string, init?: RequestInit) => net.fetch(input, init)) as typeof fetch;
@@ -790,18 +790,19 @@ if (!app.requestSingleInstanceLock()) {
     hyperUpdateTimer.unref();
     globalShortcuts.register();
     registerIpc();
-    try {
-      const trayLocale = await prefs.get(HYPER_TRAY_LOCALE_CACHE);
-      // Without a saved copy (first start after an upgrade) the main window reports its renderer cache as soon as it
-      // loads, and the launcher reports the core's saved language; both update the tray through setLocale.
-      if (typeof trayLocale === 'string') {
+    // Without main's saved copy (first start after an upgrade) the tray waits briefly for the core's appearance
+    // setting, so its first menu is already in the saved language. The window's later report still updates it.
+    void (async () => {
+      const trayLocale = await resolveHyperTrayLocale({
+        cached: await prefs.get(HYPER_TRAY_LOCALE_CACHE),
+        readCore: async () => { await startCore(); return hyperReadCoreAppearanceLocale(core.request.bind(core)); },
+      });
+      if (trayLocale) {
         hyperSavedLocale ??= trayLocale;
         hyperTray.setLocale(hyperSavedLocale);
       }
-      hyperTray.init();
-    } catch (error) {
-      console.warn('[hyper-desktop] system tray unavailable', error);
-    }
+      if (!isQuitting) hyperTray.init();
+    })().catch((error: unknown) => console.warn('[hyper-desktop] system tray unavailable', error));
     hyperOutlookPresence.start();
     // The renderer-reported 'last Bots user' is retired: the account now always comes from the core.
     void Promise.resolve().then(() => prefs.remove('hyperBots.userId')).catch(() => {});

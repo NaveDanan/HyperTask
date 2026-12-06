@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { HYPER_UPDATES_DEFAULT_URI, type HyperUpdateState } from '@shared/HyperUpdates';
+import { HYPER_UPDATE_ERRORS, HYPER_UPDATES_DEFAULT_URI, type HyperUpdateState } from '@shared/HyperUpdates';
+import { missingHyperTranslationKeys, withHyperTestLocale } from '@/i18n/HyperLocaleTestHelpers';
 import {
   HyperUpdateControlView,
   hyperUpdateButtonLabel,
@@ -121,5 +122,23 @@ describe('HyperUpdateControlView', () => {
     expect(markup).toContain('Update ready to install');
     expect(markup).toContain('Restart and install');
     expect(hyperUpdateStatusMessage(state)).toContain('Update downloaded and verified');
+  });
+});
+
+describe('update errors from main', () => {
+  it('shows a coded error in the app language and keeps main’s English text as the fallback', async () => {
+    const coded = { ...baseState, status: 'error' as const, error: HYPER_UPDATE_ERRORS.checkGitHub, errorCode: 'checkGitHub' as const };
+    expect(hyperUpdateStatusMessage(coded)).toBe('Unable to check GitHub. Try again later.');
+    const hebrew = await withHyperTestLocale('he', () => ({
+      coded: hyperUpdateStatusMessage(coded),
+      // An uncoded error, or a code without a catalog entry, shows main's text unchanged.
+      uncoded: hyperUpdateStatusMessage({ ...baseState, error: 'Windows could not start the update helper.', errorCode: null }),
+      unknown: hyperUpdateStatusMessage({ ...baseState, error: 'Some new error.', errorCode: 'notInCatalog' as never }),
+      missing: missingHyperTranslationKeys(Object.keys(HYPER_UPDATE_ERRORS).map(code => 'hyperUpdates.error.' + code)),
+    }));
+    expect(hebrew.coded).toBe('לא ניתן לבדוק עדכונים ב-GitHub. אפשר לנסות שוב מאוחר יותר.');
+    expect(hebrew.uncoded).toBe('Windows could not start the update helper.');
+    expect(hebrew.unknown).toBe('Some new error.');
+    expect(hebrew.missing).toEqual([]);
   });
 });

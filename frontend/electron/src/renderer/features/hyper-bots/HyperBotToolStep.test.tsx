@@ -142,6 +142,28 @@ describe('HyperBotTurnTools compact steps', () => {
     act(() => view.row(1).click());
     expect(view.step(1).hasAttribute('data-open')).toBe(true);
   });
+
+  it('shows main’s English step summary, destination and card labels in Hebrew from their keys, English otherwise', async () => {
+    const moved = approval(1, { tool: 'outlook_update_messages', access: 'write', args: { ids: ['a', 'b', 'c'] }, summary: 'Mark 3 Outlook messages: flag',
+      destinationText: { key: 'outlookMail' } });
+    const card = approval(2, { status: 'pending', decidedBy: null, tool: 'excel_live_write', access: 'write',
+      card: [{ label: 'Workbook', value: 'Budget.xlsx' }, { label: 'Brand new label', value: 'kept' }] });
+    const english = mountTools([moved]);
+    expect(english.row(1).querySelector('.hb-tool-step__snippet')!.textContent).toBe('Mark 3 Outlook messages: flag');
+    act(() => english.row(1).click());
+    expect(english.details(1).textContent).toContain('to Outlook mail on this PC');
+    act(() => mounted!.root.unmount()); mounted!.container.remove(); mounted = null;
+    await withHyperTestLocale('he', () => {
+      const view = mountTools([moved, card]);
+      expect(view.row(1).querySelector('.hb-tool-step__snippet')!.textContent).toBe('עדכון 3 הודעות ב-Outlook');
+      act(() => view.row(1).click());
+      expect(view.details(1).textContent).toContain('הדואר של Outlook במחשב הזה');
+      const labels = [...view.container.querySelectorAll('.hb-approval__row-label')].map(label => label.textContent);
+      // A label without a catalog entry keeps main's English.
+      expect(labels).toEqual(['חוברת עבודה', 'Brand new label']);
+      act(() => mounted!.root.unmount()); mounted!.container.remove(); mounted = null;
+    });
+  });
 });
 
 describe('HyperBotSettingsDialog step limit', () => {
