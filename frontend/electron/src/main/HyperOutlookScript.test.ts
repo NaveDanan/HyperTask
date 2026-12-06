@@ -1168,6 +1168,39 @@ $store | Add-Member -Force ScriptMethod GetDefaultFolder { param($kind) if ($kin
   expect(value(7)).toMatchObject({ id: 'A1', path: 'Inbox/Projects' });
 }, 30000);
 
+it.skipIf(process.platform !== 'win32')('PowerShell takes “not found” for Conflicts or RSS Feeds as no such folder and leaves out folders with that name', () => {
+  const fixture = String.raw`
+# Outlook answers "not found" for Conflicts and RSS Feeds every time, and once for Outbox, which every mailbox has.
+$conflicts = New-HyperTestFolder 'E0' 'Conflicts' $root
+$inner = New-HyperTestFolder 'E1' 'Inner' $conflicts
+[void](New-HyperTestMail 'E11' $inner ([datetime]::SpecifyKind((New-Object datetime 2026, 11, 20, 9, 0, 0), 'Utc')))
+[void](New-HyperTestFolder 'E2' 'rss feeds' $inbox)
+$outboxNotFound = 1
+$fixtureStoreDefaultBefore = $fixtureStoreDefault
+$store | Add-Member -Force ScriptMethod GetDefaultFolder { param($kind)
+  $notFound = New-Object Runtime.InteropServices.COMException('The attempted operation failed. An object could not be found.', -2147221233)
+  if ($kind -in @(19, 25)) { throw $notFound }
+  if ($kind -eq 4 -and $script:outboxNotFound -gt 0) { $script:outboxNotFound--; throw $notFound }
+  & $script:fixtureStoreDefaultBefore $kind }
+`;
+  const list = { unreadOnly: false, since: null, before: null, from: '', subject: '', max: 10, preview: false, after: null };
+  const { replies, value } = runMailbox('HyperTask-Outlook-not-found-', fixture, [
+    ['mail.folders', undefined],
+    ['mail.folders', undefined],
+    ['mail.folder', { id: 'E0' }],
+    ['mail.folder', { id: 'E1' }],
+    ['mail.folder', { id: 'E2' }],
+    ['mail.list', { ...list, folder: 'E1' }],
+    ['mail.folder', { id: 'A1' }],
+  ]);
+  expect(replies.map(reply => reply.ok), JSON.stringify(replies)).toEqual([false, true, false, false, false, false, true]);
+  // "Not found" for Outbox still refuses: every mailbox has one.
+  expect(replies[0].message).toMatch(/Outlook did not say which folder is Outbox, so HyperTask can.t check folders/);
+  expect(value(1).folders.map((f: { path: string }) => f.path)).toEqual(['Inbox', 'Inbox/Projects', 'Drafts', 'Sent Items', 'Archive']);
+  for (const i of [2, 3, 4, 5]) expect(replies[i].message).toMatch(/Only mail folders in your mailbox can be used/);
+  expect(value(6)).toMatchObject({ id: 'A1', path: 'Inbox/Projects' });
+}, 30000);
+
 it.skipIf(process.platform !== 'win32')('PowerShell refuses a folder when a folder above it gives no id, so one inside Deleted Items is never taken for an ordinary one', () => {
   const fixture = String.raw`
 # Deleted Items/Old, where Deleted Items, read on the way up from Old, gives no EntryID.
