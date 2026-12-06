@@ -53,6 +53,8 @@ export function HyperBotSettingsDialog({ settings, bot, room, connections, onSav
   const [editedPermissions, setEditedPermissions] = useState(false);
   const [editedConnections, setEditedConnections] = useState(false);
   const [stepLimit, setStepLimit] = useState(() => String(hyperBotsStepLimit(settings.stepLimit)));
+  // Only an edited field is saved, so saving another field never writes back a limit changed while the dialog was open.
+  const [editedStepLimit, setEditedStepLimit] = useState(false);
   const stepLimitValue = hyperBotParseStepLimit(stepLimit);
   const label = bot ? tr('hyperBots.common.botSettings') : tr('hyperBots.common.groupSettings');
   const currentDraft = bot && draft ? {
@@ -67,7 +69,7 @@ export function HyperBotSettingsDialog({ settings, bot, room, connections, onSav
     setBusy(true);
     const edited = currentDraft ? hyperBotUpdate(settings, { ...currentDraft, name: name.trim() }) : { ...settings, rooms: settings.rooms.map(row => row.id === room.id ? { ...row, name: name.trim() } : row) };
     const next = deleting ? bot ? hyperBotDelete(settings, bot.id) : { ...settings, rooms: settings.rooms.filter(row => row.id !== room.id) }
-      : stepLimitValue !== undefined && stepLimitValue !== hyperBotsStepLimit(settings.stepLimit) ? { ...edited, stepLimit: stepLimitValue } : edited;
+      : editedStepLimit && stepLimitValue !== undefined && stepLimitValue !== hyperBotsStepLimit(settings.stepLimit) ? { ...edited, stepLimit: stepLimitValue } : edited;
     try { if (await onSave(next)) onClose(); } finally { setBusy(false); }
   };
   if (section === 'skills' && bot) {
@@ -133,7 +135,7 @@ export function HyperBotSettingsDialog({ settings, bot, room, connections, onSav
           <BookOpen aria-hidden="true" />{tr('hyperBots.common.skills')}<ChevronRight className="ms-auto hyper-mirror-icon" aria-hidden="true" />
         </Button>
       </div>}
-      <HyperBotStepLimitSetting value={stepLimit} onChange={setStepLimit} disabled={busy} />
+      <HyperBotStepLimitSetting value={stepLimit} onChange={value => { setEditedStepLimit(true); setStepLimit(value); }} disabled={busy} />
       <div className="delete-bot">{confirm ? <><p>{tr('hyperBots.settings.deleteNamed', { namedArgs: { name: bot?.name ?? room.name } })} {bot ? tr('hyperBots.settings.botDeleteEffect') : tr('hyperBots.settings.groupDeleteEffect')}</p><div><Button variant="ghost" size="sm" onClick={() => setConfirm(false)}>{bot ? tr('hyperBots.settings.keepBot') : tr('hyperBots.settings.keepGroup')}</Button><Button variant="destructive" size="sm" disabled={busy} onClick={() => void save(true)}>{tr('hyperBots.settings.confirmDelete')}</Button></div></>
         : <Button type="button" variant="destructive" size="sm" disabled={!!bot && settings.bots.length <= 1} title={bot && settings.bots.length <= 1 ? tr('hyperBots.settings.keepOne') : undefined} onClick={() => setConfirm(true)}>{bot ? tr('hyperBots.settings.deleteBot') : tr('hyperBots.settings.deleteGroup')}</Button>}{bot && settings.bots.length <= 1 && <p>{tr('hyperBots.settings.keepOne')}</p>}</div>
       {error && <p role="alert" className="card__error">{error}</p>}

@@ -113,7 +113,7 @@ export function HyperBotMessageEditor({ initial, draft: text, onDraft, blocked, 
   // Hebrew message whose first line opens with an English word still reads right to left. The text is never changed.
   const direction = textDirection(text);
   return <div className="hb-msg-editor" dir={direction === 'rtl' ? 'rtl' : undefined}>
-    <textarea ref={area} dir={direction ?? 'auto'} className="hb-msg-editor__input" aria-label={tr('hyperBots.message.edit')} value={text} rows={1}
+    <textarea ref={area} dir={direction ?? 'auto'} className="hb-msg-editor__input" aria-label={tr('hyperBots.message.edit')} value={text} rows={1} readOnly={saving}
       onChange={event => onDraft(event.target.value)} onKeyDown={keyDown} />
     {notice && !saving && <p className="hb-msg-editor__notice" dir="auto" role="alert">{notice}</p>}
     <p className="hb-msg-editor__hint" role={blocked && !saving ? 'status' : undefined}><bdi>{saving ? tr('hyperBots.common.saving') : blocked ?? tr('hyperBots.message.editHint')}</bdi></p>

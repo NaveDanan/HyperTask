@@ -59,7 +59,7 @@ export function hyperBotSafeChatCredential(text: string) {
   if (clean === text) return text;
   const hint = '\n\n(Please use a secure vault card if you need the removed credential.)';
   // Text that already carries the reminder (an edited message that had a credential removed) never gets a second one.
-  if (clean.includes(hint.trim())) return clean;
+  if (clean.includes(hint.trim()) && clean.length <= HYPER_BOT_PROMPT_LIMIT) return clean;
   if (clean.length + hint.length <= HYPER_BOT_PROMPT_LIMIT) return clean + hint;
   return clean.length <= HYPER_BOT_PROMPT_LIMIT ? clean : text.replace(pastedCredential, '…');
 }
