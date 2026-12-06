@@ -1,3 +1,4 @@
+import { useTr } from '@/i18n';
 import { format } from 'date-fns';
 import { useEffect, useState } from 'react';
 import { FieldType } from '@shared/protobuf/hyper-database2/field_entities_pb';
@@ -12,15 +13,16 @@ import type { HyperProjectCalendarData } from './HyperGeneralCalendarOverlay';
 export function HyperProjectCalendarEventDialog({ occurrence, timeZone, onClose, onSaved }: {
   occurrence: EventCalendarOccurrence<HyperProjectCalendarData>; timeZone: string; onClose: () => void; onSaved: () => void;
 }) {
+  const { tr } = useTr();
   const data = occurrence.event.data!;
   const { controller, state } = useHyperDatabase(data.viewId);
   const [draft, setDraft] = useState<HyperCalendarDraft | null>(null);
   const dateField = state.fields.find(field => field.id === data.dateFieldId && field.type === FieldType.DateTime);
   const primaryField = state.fields.find(field => field.isPrimary && field.type === FieldType.RichText);
   useEffect(() => {
-    if (state.status === 'error') { showToast({ type: 'error', message: state.error ?? 'Project calendar unavailable.' }); onClose(); return; }
+    if (state.status === 'error') { showToast({ type: 'error', message: state.error ?? tr('hyperDatabase.projectCalendarUnavailable') }); onClose(); return; }
     if (state.status !== 'ready') return;
-    if (!dateField || state.view?.oneOfIsLocked.value || !state.rowIds.includes(data.rowId)) { showToast({ type: 'error', message: 'This project event is no longer available for editing.' }); onClose(); return; }
+    if (!dateField || state.view?.oneOfIsLocked.value || !state.rowIds.includes(data.rowId)) { showToast({ type: 'error', message: tr('hyperDatabase.projectEventNoLongerAvailable') }); onClose(); return; }
     let active = true;
     void controller.scanRows([data.rowId], [dateField.id, ...(primaryField ? [primaryField.id] : [])]).then(cells => {
       if (!active) return;
@@ -36,5 +38,5 @@ export function HyperProjectCalendarEventDialog({ occurrence, timeZone, onClose,
     }).catch(error => { if (active) { showToast({ type: 'error', message: hyperCalendarError(error) }); onClose(); } });
     return () => { active = false; };
   }, [controller, state.status, state.view, state.rowIds, dateField, primaryField, data.rowId, occurrence, timeZone, onClose]);
-  return draft && dateField ? <HyperCalendarEventDialog source={<>In <bdi dir="auto" className="font-medium text-foreground">{data.projectName}</bdi>. Changes save to its calendar.</>} initial={draft} controller={controller} dateField={dateField} primaryField={primaryField} timeZone={timeZone} onClose={onClose} onSaved={onSaved} /> : null;
+  return draft && dateField ? <HyperCalendarEventDialog source={tr('hyperDatabase.projectEventSource', { namedArgs: { project: data.projectName } })} initial={draft} controller={controller} dateField={dateField} primaryField={primaryField} timeZone={timeZone} onClose={onClose} onSaved={onSaved} /> : null;
 }

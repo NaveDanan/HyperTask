@@ -1,3 +1,4 @@
+import { tr as translateNow } from '@/i18n';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import { JiraDashboardStats } from '../data/jira-dashboard-stats';
 import { JiraDatabaseMapper, type JiraDatabaseSyncReport } from '../data/jira-database-mapper';
@@ -149,7 +150,10 @@ export function createHyperJiraStore(options: HyperJiraStoreOptions): UseBoundSt
         patch({ isSyncing: true, syncLoaded: 0, syncTotal: 0, error: null });
         try {
           const result = await repository.sync({ full, onProgress: (syncLoaded, syncTotal) => patch({ syncLoaded, syncTotal }) });
-          patch({ snapshot: result.snapshot, message: 'Synced ' + result.snapshot.issues.length + ' issues (' + result.added + ' new, ' + result.updated + ' updated' + (result.removed ? ', ' + result.removed + ' no longer matched' : '') + ')' });
+          patch({ snapshot: result.snapshot, message: translateNow('hyperJira.jiraStore.synced', { namedArgs: {
+            total: result.snapshot.issues.length, added: result.added, updated: result.updated,
+            removed: result.removed ? translateNow('hyperJira.jiraStore.noLongerMatched', { namedArgs: { removed: result.removed } }) : '',
+          } }) });
           const config = repository.config;
           if (config && config.scopeId === result.snapshot.scopeId && stripOrderBy(config.effectiveJql) === result.snapshot.jql && get().kanbanEnabled) {
             try { await options.afterSync?.(config, result.snapshot.issues); } catch { /* retry board copy on the next sync */ }
@@ -170,7 +174,7 @@ export function createHyperJiraStore(options: HyperJiraStoreOptions): UseBoundSt
       },
       fullRefresh: () => get().sync(true),
       saveSettings: async (config, credentials) => {
-        try { await repository.saveConfig(config, credentials); await reload(); patch({ error: null, message: 'Settings saved' });
+        try { await repository.saveConfig(config, credentials); await reload(); patch({ error: null, message: translateNow('hyperJira.jiraStore.settingsSaved') });
           if (get().canSync) await get().fullRefresh();
           else if (get().isSyncing && get().isConfigured && get().hasCredentials) refreshAfterSettings = true; }
         catch (e) { patch({ error: asJiraException(e) }); }
@@ -179,18 +183,18 @@ export function createHyperJiraStore(options: HyperJiraStoreOptions): UseBoundSt
       forgetCredentials: () => dialog(async () => { await repository.forgetCredentials(); patch({ hasCredentials: await repository.hasCredentials() }); }),
       getCreatableIssueTypes: () => dialog(async () => (await repository.getCreatableIssueTypes()).filter(t => !t.subtask)),
       getIssue: key => dialog(() => repository.getIssue(key)),
-      createIssue: draft => dialog(async () => { const issue = await repository.createIssue(draft); await get().issueChanged(issue, issue.key + ' created'); return issue; }),
-      updateIssue: (base, draft, o) => dialog(async () => { const issue = await repository.updateIssue(base, draft, o); await get().issueChanged(issue, issue.key + ' updated'); return issue; }),
+      createIssue: draft => dialog(async () => { const issue = await repository.createIssue(draft); await get().issueChanged(issue, translateNow('hyperJira.jiraStore.issueCreated', { namedArgs: { key: issue.key } })); return issue; }),
+      updateIssue: (base, draft, o) => dialog(async () => { const issue = await repository.updateIssue(base, draft, o); await get().issueChanged(issue, translateNow('hyperJira.jiraStore.issueUpdated', { namedArgs: { key: issue.key } })); return issue; }),
       getTransitions: key => dialog(() => repository.getTransitions(key)),
       transitionIssue: (issue, transition, o) => dialog(async () => {
-        const updated = await repository.transitionIssue(issue, transition, o); await get().issueChanged(updated, updated.key + ' is now ' + updated.statusName); return updated;
+        const updated = await repository.transitionIssue(issue, transition, o); await get().issueChanged(updated, translateNow('hyperJira.jiraStore.issueTransitioned', { namedArgs: { key: updated.key, status: updated.statusName } })); return updated;
       }),
       issueChanged: async (_issue, message) => patch({ snapshot: await repository.loadCache(), error: null, message: message ?? null }),
       updateDatabase: async () => {
         const { config, snapshot, isDatabaseSyncing } = get(); if (!mapper || !config || isDatabaseSyncing) return null;
         patch({ isDatabaseSyncing: true, error: null });
         try { const report = await mapper.sync({ viewId: config.databaseViewId, config, issues: snapshot.issues });
-          patch({ isDatabaseSyncing: false, message: 'Database updated: ' + report.summary }); return report; }
+          patch({ isDatabaseSyncing: false, message: translateNow('hyperJira.jiraStore.databaseUpdated', { namedArgs: { summary: report.summary } }) }); return report; }
         catch (e) { patch({ isDatabaseSyncing: false, error: asJiraException(e) }); return null; }
       },
       setFilters: f => { const s = get(); patch({

@@ -4,7 +4,8 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { ViewLayoutPB, type ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import type { UserProfilePB } from '@shared/protobuf/hyper-user/user_profile_pb';
 import { tr, useTr } from '@/i18n';
-import { Bot, BotMessageSquare, FileText, House, ListTodo, SquareCheckBig, Trash2 } from 'lucide-react';
+import { Bot, BotMessageSquare, FileText, House, SquareCheckBig, Trash2 } from 'lucide-react';
+import { HyperListTodoIcon } from '@/components/HyperDirectionalIcon';
 import { cn } from '@/lib/utils';
 import { PluginType, type Plugin } from '../tabs/plugin';
 import { nameOrDefault } from '../view/view-ext';
@@ -61,7 +62,7 @@ export const pluginBuilders = () => [
   { pluginType: PluginType.grid, menuName: tr('grid.menuName'), icon: 'icon_grid_s' as const, layout: ViewLayoutPB.Grid },
   { pluginType: PluginType.board, menuName: tr('board.menuName'), icon: 'icon_board_s' as const, layout: ViewLayoutPB.Board },
   { pluginType: PluginType.calendar, menuName: tr('calendar.menuName'), icon: 'icon_calendar_s' as const, layout: ViewLayoutPB.Calendar },
-  { pluginType: PluginType.grid, menuName: 'Gantt', icon: 'icon_grid_s' as const, layout: ViewLayoutPB.Grid, hyperLayout: 'gantt' as const },
+  { pluginType: PluginType.grid, menuName: tr('hyperDatabase.gantt'), icon: 'icon_grid_s' as const, layout: ViewLayoutPB.Grid, hyperLayout: 'gantt' as const },
 ];
 
 /** ViewTabBarItem (workspace/presentation/widgets/tab_bar_item.dart). */
@@ -95,7 +96,7 @@ function BlankLabel() {
 /** DocumentPluginWidgetBuilder.rightBarItem: collaborators (empty) + 16, Share, Favorite, More. */
 function DocumentRightBar({ view }: { view: ViewPB }) {
   return (
-    <div className="ml-auto flex shrink-0 items-center gap-1">
+    <div className="ms-auto flex shrink-0 items-center gap-1">
       <ShareButton view={view} />
       <ViewFavoriteButton view={view} />
       <MoreViewActions view={view} />
@@ -106,7 +107,7 @@ function DocumentRightBar({ view }: { view: ViewPB }) {
 /** DatabasePluginWidgetBuilder.rightBarItem: Share, Favorite, More. */
 function DatabaseRightBar({ view }: { view: ViewPB }) {
   return (
-    <div className="ml-auto flex shrink-0 items-center gap-1">
+    <div className="ms-auto flex shrink-0 items-center gap-1">
       <ShareButton view={view} />
       <ViewFavoriteButton view={view} />
       <MoreViewActions view={view} />
@@ -116,7 +117,7 @@ function DatabaseRightBar({ view }: { view: ViewPB }) {
 
 function RetiredChatRightBar({ view }: { view: ViewPB }) {
   return (
-    <div className="ml-auto flex shrink-0 items-center gap-1">
+    <div className="ms-auto flex shrink-0 items-center gap-1">
       <ViewFavoriteButton view={view} />
       <MoreViewActions view={view} />
     </div>
@@ -149,7 +150,7 @@ export function pluginWidgets(plugin: Plugin): PluginWidgets {
     case 'localTool':
       return {
         viewName: plugin.title,
-        tabBarItem: (shortForm) => <span className="flex min-w-0 items-center gap-1.5 text-xs">{plugin.toolId === 'home' ? <House className="size-4 text-muted-foreground" /> : plugin.toolId === 'jira' ? <SquareCheckBig className="size-4 text-muted-foreground" /> : plugin.toolId === 'nod' ? <Bot className="size-4 text-muted-foreground" /> : plugin.toolId === 'bots' ? <BotMessageSquare className="size-4 text-muted-foreground" /> : <ListTodo className="size-4 text-muted-foreground" />}{!shortForm && <span className="truncate">{plugin.title}</span>}</span>,
+        tabBarItem: (shortForm) => <span className="flex min-w-0 items-center gap-1.5 text-xs">{plugin.toolId === 'home' ? <House className="size-4 text-muted-foreground" /> : plugin.toolId === 'jira' ? <SquareCheckBig className="size-4 text-muted-foreground" /> : plugin.toolId === 'nod' ? <Bot className="size-4 text-muted-foreground" /> : plugin.toolId === 'bots' ? <BotMessageSquare className="size-4 text-muted-foreground" /> : <HyperListTodoIcon className="size-4 text-muted-foreground" />}{!shortForm && <span className="truncate">{plugin.title}</span>}</span>,
         leftBarItem: <MediumLabel text={plugin.title} />,
         rightBarItem: null,
         hideTopBar: plugin.toolId === 'home' || plugin.toolId === 'taskhub',

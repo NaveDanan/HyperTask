@@ -1,5 +1,6 @@
 import { AFRolePB } from '@shared/protobuf/hyper-user/workspace_pb';
 import type { UserProfilePB } from '@shared/protobuf/hyper-user/user_profile_pb';
+import { tr } from '@/i18n';
 
 // Pure parts of the Members page (widgets/members/**, lib/shared/af_role_pb_extension.dart,
 // lib/shared/af_user_profile_extension.dart).
@@ -67,9 +68,20 @@ export function formatMonthDayYear(date: Date, locale = 'en-US'): string {
   return `${month} ${date.getDate()}, ${date.getFullYear()}`;
 }
 
-/** _MemberItem._formatJoinedDate (hard-coded English prefix). */
-export const formatJoinedDate = (joinedAtSec: number, locale?: string) =>
-  `Joined on ${formatMonthDayYear(new Date(joinedAtSec * 1000), locale)}`;
+/**
+ * _MemberItem._formatJoinedDate: one translated sentence with a {date} placeholder. English keeps `MMM d, y`; other
+ * languages use their own medium date order.
+ */
+export function formatJoinedDate(joinedAtSec: number, locale = 'en-US'): string {
+  const joined = new Date(joinedAtSec * 1000);
+  let date: string;
+  try {
+    date = locale === 'en-US' ? formatMonthDayYear(joined) : new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(joined);
+  } catch {
+    date = formatMonthDayYear(joined);
+  }
+  return tr('hyperSettings.members.joinedOn', { namedArgs: { date } });
+}
 
 export type HttpOutcome<T> = { ok: true; value: T } | { ok: false; msg: string };
 

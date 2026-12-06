@@ -53,11 +53,11 @@ function stateFromCode(error: HyperError) {
       const msg = error.msg;
       const message =
         msg.includes('rate limit') || msg.includes('For security purposes')
-          ? tr('signIn.tooFrequentVerificationCodeRequest')
+          ? tr('hyperWorkspace.auth.tooFrequentVerificationCodeRequest')
           : msg.includes('invalid')
-            ? tr('signIn.tokenHasExpiredOrInvalid')
+            ? tr('hyperWorkspace.auth.tokenHasExpiredOrInvalid')
             : msg.includes('Invalid login credentials')
-              ? tr('signIn.invalidLoginCredentials')
+              ? tr('hyperWorkspace.auth.invalidLoginCredentials')
               : tr('signIn.generalError');
       set({ isSubmitting: false, successOrFail: { ok: false, message } });
       return;
@@ -73,9 +73,9 @@ const authType = () =>
 /** PasswordHttpService: the reset-password calls go straight to GoTrue, as in the Flutter app. */
 async function gotrue(path: string, body: object, token = ''): Promise<{ ok: true; json: unknown } | { ok: false; code: ErrorCode; msg: string }> {
   const fallback: Record<string, string> = {
-    '/gotrue/recover': 'Failed to send password reset email',
-    '/gotrue/verify': 'Failed to verify reset password token',
-    '/gotrue/user/change-password': 'Failed to setup password',
+    '/gotrue/recover': tr('hyperWorkspace.auth.recoveryEmailFailed'),
+    '/gotrue/verify': tr('hyperWorkspace.auth.recoveryTokenFailed'),
+    '/gotrue/user/change-password': tr('hyperWorkspace.auth.passwordSetupFailed'),
   };
   try {
     const response = await window.hypertask.net.request({
@@ -94,10 +94,10 @@ async function gotrue(path: string, body: object, token = ''): Promise<{ ok: tru
     return {
       ok: false,
       code: response.status === 422 ? ErrorCode.NewPasswordTooWeak : ErrorCode.Internal,
-      msg: json?.msg ?? fallback[path] ?? 'Request failed',
+      msg: json?.msg ?? fallback[path] ?? tr('hyperWorkspace.auth.requestFailed'),
     };
   } catch (error) {
-    return { ok: false, code: ErrorCode.Internal, msg: `Network error: ${error}` };
+    return { ok: false, code: ErrorCode.Internal, msg: tr('hyperWorkspace.auth.networkError', { namedArgs: { error: String(error) } }) };
   }
 }
 
@@ -168,7 +168,7 @@ export const signInActions = {
     if (result.ok) return { ok: true };
     return {
       ok: false,
-      message: result.code === ErrorCode.NewPasswordTooWeak ? tr('signIn.passwordMustContain') : result.msg,
+      message: result.code === ErrorCode.NewPasswordTooWeak ? tr('hyperWorkspace.auth.passwordMustContain') : result.msg,
     };
   },
 };

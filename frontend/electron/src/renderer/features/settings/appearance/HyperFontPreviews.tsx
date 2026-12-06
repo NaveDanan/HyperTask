@@ -1,5 +1,6 @@
 // Ported from t3code (apps/web/src/components/settings/SettingsFontPreviews.tsx), Copyright (c) 2026 T3 Tools Inc., MIT License. See NOTICE.md in this folder.
 
+import { useTr } from '@/i18n';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal, type ITheme } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
@@ -9,17 +10,13 @@ import { cn } from '@/lib/utils';
 import { useBrightness } from '@/theme/appearance-store';
 import { HyperPromptEditor } from '@/features/hyper-bots/prompt/HyperPromptEditor';
 
-const PROMPT_PREVIEW_SKILLS = new Map([['frontend-design', { label: 'frontend-design', description: 'Design and style interfaces.' }]]);
-const PROMPT_PREVIEW_TEXT =
-  'Use $frontend-design to fix the flaky test in ' +
-  '[surface.test.ts](apps/web/src/terminal/ghostty/surface.test.ts) and align the header with ' +
-  '[SettingsPanels.tsx](apps/web/src/components/settings/SettingsPanels.tsx) before shipping.';
-
 export function PromptFontPreview() {
-  const [prompt, setPrompt] = useState(PROMPT_PREVIEW_TEXT);
+  const { tr } = useTr();
+  const [prompt, setPrompt] = useState<string | null>(null);
+  const skills = new Map([['frontend-design', { label: 'frontend-design', description: tr('hyperSettings.fontPreviews.sampleSkill') }]]);
   return (
     <div className="mt-1 mb-2 rounded-lg border border-border bg-background px-3 py-2">
-      <HyperPromptEditor aria-label="Prompt font preview" value={prompt} skills={PROMPT_PREVIEW_SKILLS} onChange={setPrompt} />
+      <HyperPromptEditor aria-label={tr('hyperSettings.fontPreviews.promptFontPreview')} value={prompt ?? tr('hyperSettings.fontPreviews.samplePrompt')} skills={skills} onChange={setPrompt} />
     </div>
   );
 }
@@ -54,7 +51,7 @@ export function CodeFontPreview() {
           <span className="font-sans text-xs tabular-nums text-destructive">-1</span>
           <span className="font-sans text-xs tabular-nums text-emerald-600 dark:text-emerald-400">+1</span>
         </div>
-        <div className="overflow-x-auto py-1">
+        <div dir="ltr" className="overflow-x-auto py-1">
           {DIFF_PREVIEW_LINES.map((line, index) => (
             <div
               key={index}
@@ -115,6 +112,7 @@ const LIGHT_TERMINAL_THEME: ITheme = {
 
 /** A read-only xterm showing a sample transcript in the given family and size. */
 export function TerminalFontPreview({ family, size }: { family: string; size: number }) {
+  const { tr } = useTr();
   const mountRef = useRef<HTMLDivElement>(null);
   const brightness = useBrightness();
 
@@ -147,7 +145,7 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
     <div
       ref={mountRef}
       className="relative mt-1 mb-2 h-52 overflow-hidden rounded-lg border border-border"
-      aria-label="Terminal font preview"
+      aria-label={tr('hyperSettings.fontPreviews.terminalFontPreview')}
     />
   );
 }

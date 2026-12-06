@@ -1,6 +1,6 @@
 // Copied from t3code (apps/web/src/components/chat/GlobalVoiceInputIndicator.tsx), Copyright (c) 2026 T3 Tools Inc., MIT License. See src/shared/hyper-voice/NOTICE.md.
 // Adapted for HyperTask by NaveDanan: sessions key on the audio grant alone.
-import { useGT } from "../gt";
+import { useTr } from '@/i18n';
 import { useVoiceTranscriptionDestination } from "../speech/useEnvironmentSpeechInput";
 import {
   useRetainedVoiceInputSession,
@@ -16,7 +16,7 @@ import { ComposerSpeechRecordingPill } from "./ComposerSpeechButton";
  * records into is off screen, shows it so it can be finished, cancelled, or returned to.
  */
 export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean }) {
-  const gt = useGT();
+  const { tr } = useTr();
   const { grantId, cloudProvider, cloudModel } = useVoiceTranscriptionDestination();
   const session = useRetainedVoiceInputSession({ grantId, cloudProvider, cloudModel });
   const { state, target, recordingStartedAt } = useVoiceInputSessionSnapshot(session);
@@ -38,7 +38,7 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
           onClick={() => target.open?.()}
           className="min-w-0 shrink"
         >
-          <span className="truncate">{target.label ?? gt("Untitled draft")}</span>
+          <span className="truncate">{target.label ?? tr('hyperVoice.globalVoiceInputIndicator.untitledDraft')}</span>
         </Button>
         <ComposerSpeechRecordingPill
           state={state}

@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
 import { HyperHubCard, hyperHubStateLabels, type HyperHubCardActions, type HyperHubStatusDiffers } from './HyperHubCard';
+import { useTr } from '@/i18n';
 
 export type HyperHubBoardColumnId = Extract<HyperHubState, 'review' | 'ready' | 'doing' | 'waiting' | 'done'>;
 export interface HyperHubBoardColumnModel {
@@ -53,8 +54,8 @@ interface HyperHubBoardProps {
 }
 
 const hyperHubColumnHints: Partial<Record<HyperHubBoardColumnId, string>> = {
-  review: 'Suggested tasks. Hover to preview original text, accept or dismiss.',
-  done: 'Completed today.',
+  review: 'hyperTaskHub.board.reviewHelp',
+  done: 'hyperTaskHub.board.doneHelp',
 };
 
 const hyperHubBoardValue = (columns: HyperHubBoardColumnModel[], triageCollapsed: boolean): HyperHubBoardValue =>
@@ -63,10 +64,11 @@ const hyperHubBoardValue = (columns: HyperHubBoardColumnModel[], triageCollapsed
 function HyperHubColumn({ column, children, over, visibleCap, onCollapse }: {
   column: HyperHubBoardColumnModel; children: ReactNode; over: boolean; visibleCap: number; onCollapse?: () => void;
 }) {
-  const label = hyperHubStateLabels[column.id];
+  const { tr } = useTr();
+  const label = tr(hyperHubStateLabels[column.id]);
   const total = column.taskIds.length + column.overflow;
   const triage = column.id === 'review';
-  return <KanbanColumn value={column.id} aria-label={`${label} column`} data-hyper-hub-column={column.id}
+  return <KanbanColumn value={column.id} aria-label={tr('hyperTaskHub.board.column', { namedArgs: { label } })} data-hyper-hub-column={column.id}
     className={cn('h-full max-h-full min-h-0 w-72 shrink-0 rounded-lg bg-muted/50 dark:bg-muted/30',
       triage && 'border border-dashed border-border bg-transparent dark:bg-transparent',
       over && 'bg-muted ring-1 ring-ring/40 dark:bg-muted')}>
@@ -74,22 +76,22 @@ function HyperHubColumn({ column, children, over, visibleCap, onCollapse }: {
       {triage && <Inbox aria-hidden="true" className="size-4 text-muted-foreground" />}
       <span className="truncate text-sm font-semibold">{label}</span>
       <Badge variant="outline" size="sm" className="shrink-0 rounded-full tabular-nums">{total}</Badge>
-      {onCollapse && <Button type="button" variant="ghost" size="icon-xs" className="ms-auto" aria-label="Collapse Triage" onClick={onCollapse}><ChevronsLeft className="size-3.5" /></Button>}
+      {onCollapse && <Button type="button" variant="ghost" size="icon-xs" className="ms-auto" aria-label={tr('hyperTaskHub.board.collapseTriage')} onClick={onCollapse}><ChevronsLeft className="size-3.5 hyper-mirror-icon" /></Button>}
     </div>
-    {hyperHubColumnHints[column.id] && <p className="px-2 pb-1.5 text-2xs text-muted-foreground">{hyperHubColumnHints[column.id]}</p>}
+    {hyperHubColumnHints[column.id] && <p className="px-2 pb-1.5 text-2xs text-muted-foreground">{tr(hyperHubColumnHints[column.id]!)}</p>}
     <KanbanColumnContent value={column.id} className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2 pt-0.5">
       {children}
       {!column.taskIds.length && <div className={cn('grid h-16 shrink-0 place-items-center rounded-md border border-dashed border-border text-xs text-muted-foreground', over && 'border-ring/40')}>
-        {triage ? 'Nothing to triage' : 'No cards'}
+        {triage ? tr('hyperTaskHub.board.nothingToTriage') : tr('hyperTaskHub.board.noCards')}
       </div>}
     </KanbanColumnContent>
-    {column.overflow > 0 && <p className="mx-2 mb-2 shrink-0 px-1 text-xs text-muted-foreground" title={`Only the first ${visibleCap} cards are shown. Search or filter by source to narrow the column.`}>
-      +{column.overflow} more · narrow with search or Sources
-    </p>}
+    {column.overflow > 0 && <p className="mx-2 mb-2 shrink-0 px-1 text-xs text-muted-foreground" title={tr('hyperTaskHub.board.visibleLimit', { namedArgs: { limit: visibleCap } })}>
+      +{column.overflow}{' ' + tr('hyperTaskHub.board.moreSearch')}</p>}
   </KanbanColumn>;
 }
 
 export function HyperHubBoard({ columns, ranks, tasks, ranking, nowMs, zone, workdays, actions, renderWhy, suggestions, isPreview, cycles, writes, differs, visibleCap, triageCollapsed, onTriageCollapsed }: HyperHubBoardProps) {
+  const { tr } = useTr();
   const incoming = useMemo(() => hyperHubBoardValue(columns, triageCollapsed), [columns, triageCollapsed]);
   const [value, setValue] = useState(incoming);
   const [active, setActive] = useState<string | null>(null);
@@ -111,9 +113,9 @@ export function HyperHubBoard({ columns, ranks, tasks, ranking, nowMs, zone, wor
       actions.feedback(task, { type: 'reorder', position: before ? { beforeId: before } : 'end' });
       return;
     }
-    if (to === 'review') return revert('Cards cannot move back to Triage.');
+    if (to === 'review') return revert(tr('hyperTaskHub.board.noMoveToTriage'));
     if (from === 'review') {
-      if (to !== 'ready') return revert('Accept the card into Next first.');
+      if (to !== 'ready') return revert(tr('hyperTaskHub.board.acceptBeforeMove'));
       actions.feedback(task, { type: 'accept' });
       return;
     }
@@ -138,11 +140,11 @@ export function HyperHubBoard({ columns, ranks, tasks, ranking, nowMs, zone, wor
       onDragEnd={() => { dragging.current = false; setActive(null); setOver(null); }}
       onDragCancel={() => { dragging.current = false; setActive(null); setOver(null); }}>
       <KanbanBoard className="flex h-full w-max min-w-full items-stretch gap-3 p-4" data-hyper-hub-board>
-        {triage && triageCollapsed && <button type="button" onClick={() => onTriageCollapsed(false)} aria-label={`Show Triage, ${triage.taskIds.length + triage.overflow} items`}
+        {triage && triageCollapsed && <button type="button" onClick={() => onTriageCollapsed(false)} aria-label={tr('hyperTaskHub.board.showTriage', { namedArgs: { count: triage.taskIds.length + triage.overflow } })}
           className="flex w-10 shrink-0 flex-col items-center gap-2 rounded-lg border border-dashed border-border py-3 text-muted-foreground transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          <ChevronsRight className="size-4" /><Inbox className="size-4" />
+          <ChevronsRight className="size-4 hyper-mirror-icon" /><Inbox className="size-4" />
           <span className="text-xs font-medium tabular-nums">{triage.taskIds.length + triage.overflow}</span>
-          <span className="text-xs font-medium [writing-mode:vertical-rl]">Triage</span>
+          <span className="text-xs font-medium [writing-mode:vertical-rl]">{tr('hyperTaskHub.board.triage')}</span>
         </button>}
         {columns.filter(column => column.id in value).map(column =>
           <HyperHubColumn key={column.id} column={{ ...column, taskIds: value[column.id] }} over={active !== null && over === column.id}

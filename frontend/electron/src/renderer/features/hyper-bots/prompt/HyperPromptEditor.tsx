@@ -1,5 +1,6 @@
 // Editor behavior adapted from t3code (apps/web/src/components/ComposerPromptEditorTiptap.tsx),
 // Copyright (c) 2026 T3 Tools Inc., MIT License. See LICENSE.t3code.
+import { useTr } from '@/i18n';
 import { Extension, Node, type Editor, type JSONContent } from '@tiptap/core';
 import { Paragraph } from '@tiptap/extension-paragraph';
 import { newlineInCode, splitBlockKeepMarks } from '@tiptap/pm/commands';
@@ -89,18 +90,19 @@ const HyperPromptChipNode = Node.create({
 });
 
 function HyperPromptCodeBlock({ node, editor, getPos, updateAttributes }: NodeViewProps) {
+  const { tr } = useTr();
   const info = String(node.attrs.language ?? '');
   const language = languageOfInfoString(info);
   const selected = codeLanguageEntry(language)?.id ?? language;
   return <NodeViewWrapper className="hyper-prompt-code" dir="ltr">
     <div className="hyper-prompt-code-header" contentEditable={false}>
-      <select aria-label="Code block language" value={selected} disabled={!editor.isEditable} onChange={event => {
+      <select aria-label={tr('hyperBots.composer.codeLanguage')} value={selected} disabled={!editor.isEditable} onChange={event => {
         updateAttributes({ language: withInfoStringLanguage(info, event.currentTarget.value) });
         const position = getPos();
         if (typeof position === 'number') editor.chain().focus(position + 1 + node.content.size).run();
       }}>
         {selected && !codeLanguageEntry(language) && <option value={selected}>{language}</option>}
-        {CODE_BLOCK_LANGUAGES.map(entry => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
+        {CODE_BLOCK_LANGUAGES.map(entry => <option key={entry.id} value={entry.id}>{entry.id ? entry.label : tr('hyperBots.composer.plainText')}</option>)}
       </select>
     </div>
     <pre><NodeViewContent<"code"> as="code" /></pre>
@@ -405,7 +407,7 @@ export function HyperPromptEditor(props: HyperPromptEditorProps) {
 
   return <div className={className ? 'hyper-prompt-field ' + className : 'hyper-prompt-field'} style={style}>
     {editor ? <EditorContent editor={editor} /> : <textarea
-      data-testid="composer-editor" aria-label={props['aria-label']} placeholder={placeholder}
+      data-testid="composer-editor" dir={value ? 'auto' : undefined} aria-label={props['aria-label']} placeholder={placeholder}
       value={value} rows={1} readOnly={disabled} maxLength={props.maxLength}
       onChange={event => props.onChange(event.currentTarget.value, {
         start: event.currentTarget.selectionStart, end: event.currentTarget.selectionEnd, inCode: false,

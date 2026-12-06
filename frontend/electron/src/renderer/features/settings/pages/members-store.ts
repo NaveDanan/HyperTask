@@ -27,7 +27,7 @@ export interface WorkspaceMemberState {
 const fetchViaMain = (options: { url: string; method: string; headers?: Record<string, string>; body?: string }) =>
   window.hypertask.net.request(options);
 
-const copyLinkToast = () => showToast({ message: tr('shareAction.copyLinkSuccess') });
+const copyLinkToast = () => showToast({ message: tr('hyperSettings.members.copyLinkSuccess') });
 
 /**
  * WorkspaceMemberBloc (widgets/members/workspace_member_bloc.dart) plus the page's result
@@ -90,12 +90,12 @@ export function createWorkspaceMemberStore(user: UserProfilePB) {
       }
       const message =
         result.error.code === ErrorCode.WorkspaceMemberLimitExceeded
-          ? tr('settings.appearance.members.inviteFailedMemberLimit')
+          ? tr('hyperSettings.members.inviteFailedMemberLimit')
           : tr('settings.appearance.members.failedToInviteMember');
       showConfirmDialog({
-        title: tr('settings.appearance.members.inviteFailedDialogTitle'),
+        title: tr('hyperSettings.members.inviteFailedDialogTitle'),
         description: message,
-        confirmLabel: tr('settings.appearance.members.memberLimitExceededUpgrade'),
+        confirmLabel: tr('hyperSettings.members.memberLimitExceededUpgrade'),
         onConfirm: () => void actions.upgradePlan(),
       });
     },
@@ -114,14 +114,14 @@ export function createWorkspaceMemberStore(user: UserProfilePB) {
       if (!result.ok) {
         showToast({
           type: 'error',
-          message: tr(reset ? 'settings.appearance.members.resetLinkFailed' : 'settings.appearance.members.generatedLinkFailed'),
+          message: tr(reset ? 'hyperSettings.members.resetLinkFailed' : 'hyperSettings.members.generatedLinkFailed'),
         });
         return;
       }
       const inviteLink = buildInviteLink(getHypertaskShareDomain(), result.value, authTokenOf(user));
       if (!closed) store.setState({ inviteLink });
       showToast({
-        message: tr(reset ? 'settings.appearance.members.resetLinkSuccessfully' : 'settings.appearance.members.generatedLinkSuccessfully'),
+        message: tr(reset ? 'hyperSettings.members.resetLinkSuccessfully' : 'hyperSettings.members.generatedLinkSuccessfully'),
       });
       window.hypertask.clipboard.writeText(inviteLink);
       window.setTimeout(copyLinkToast, 200);

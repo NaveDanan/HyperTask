@@ -1,3 +1,4 @@
+import { useI18nStore, useTr } from '@/i18n';
 import { hyperAggregateProjects, hyperProjectColor, hyperProjectKey } from '@shared/HyperGeneralAggregation';
 import { useHyperGeneralProjectViews } from '@/features/hyper-home/useHyperGeneralProjectViews';
 import { HyperHomeProjectFilter } from '@/features/hyper-home/HyperHomeProjectFilter';
@@ -68,7 +69,8 @@ const HyperCalendarClasses: EventCalendarClassNames = {
   morePopover: floatingSurfaceClass, agendaDayHeader: 'bg-muted/60', agendaItem: 'px-4 py-2.5 text-sm',
 };
 function HyperCalendarNoEvents() {
-  return <Empty className="min-h-72"><EmptyHeader><EmptyMedia variant="icon"><CalendarX2 className="size-5" /></EmptyMedia><EmptyTitle>No events</EmptyTitle><EmptyDescription>Events scheduled in this period will appear here.</EmptyDescription></EmptyHeader></Empty>;
+  const { tr } = useTr();
+  return <Empty className="min-h-72"><EmptyHeader><EmptyMedia variant="icon"><CalendarX2 className="size-5" /></EmptyMedia><EmptyTitle>{tr('hyperDatabase.noEvents')}</EmptyTitle><EmptyDescription>{tr('hyperDatabase.noEventsHint')}</EmptyDescription></EmptyHeader></Empty>;
 }
 
 function HyperCalendarEmbeddedBanner({ header }: { header?: HyperEmbeddedHeader }) {
@@ -98,7 +100,9 @@ export function hyperCalendarEventMatchesQuery(
 }
 
 function HyperCalendarViewContent(props: HyperCalendarViewProps) {
+  const { tr } = useTr();
   const { controller, state, embeddedHeader } = props;
+  const locale = useI18nStore(store => store.locale);
   const [timeZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
   const [search, setSearch] = useState('');
   const calendar = useHyperCalendarEvents(props, timeZone);
@@ -124,8 +128,8 @@ function HyperCalendarViewContent(props: HyperCalendarViewProps) {
       return [key, { key, name: project.name, count: counts.get(key) ?? 0, color: hyperProjectColor(project.name) }] as const;
     }));
     return [...projects.values(),
-      { key: HYPER_GENERAL_UNASSIGNED_PROJECT, name: 'No project', count: calendar.events.length + outlook.events.length, unassigned: true }];
-  }, [projectViews, projectCalendar.events, calendar.events.length, outlook.events.length]);
+      { key: HYPER_GENERAL_UNASSIGNED_PROJECT, name: tr('hyperDatabase.noProject'), count: calendar.events.length + outlook.events.length, unassigned: true }];
+  }, [projectViews, projectCalendar.events, calendar.events.length, outlook.events.length, locale]);
   const send = useHyperOutlookSendConfirm();
   const [outlookItem, setOutlookItem] = useState<HyperOutlookEvent | null>(null);
   const [saveTo, setSaveTo] = useState<'outlook' | 'calendar'>('outlook');
@@ -146,7 +150,7 @@ function HyperCalendarViewContent(props: HyperCalendarViewProps) {
       await hyperOutlookClient.update({ id: item.id, expectedLastModified: item.lastModified, send: item.attendeeCount > 0, patch: {
         start: update.allDay ? format(update.start, 'yyyy-MM-dd') : new Date(update.start.getTime()).toISOString(), end: update.allDay ? format(update.end, 'yyyy-MM-dd') : new Date(update.end.getTime()).toISOString(), allDay: update.allDay,
       } });
-      showToast({ type: 'success', message: 'Outlook event updated' });
+      showToast({ type: 'success', message: tr('hyperDatabase.outlookEventUpdated') });
     })().catch(error => showToast({ type: 'error', message: hyperCalendarError(error) })).finally(() => { pendingOutlook.current.delete(item.id); outlook.refresh(); });
     return false;
   };
@@ -184,7 +188,8 @@ function HyperCalendarViewContent(props: HyperCalendarViewProps) {
       const end = date?.kind === 'date' && date.endTimestamp !== null ? hyperCalendarDate(date.endTimestamp, timeZone) : addHours(start, 1);
       const color = calendar.colorField ? cells?.[calendar.colorField.id] : undefined;
       setSelectedKey(occurrence?.key ?? null);
-      setDraft({ ...initial, rowId, title: (calendar.primaryField ? cells?.[calendar.primaryField.id]?.display : '') || occurrence?.event.title || '',
+      // The raw title cell seeds the draft; the localized "Untitled" stays a placeholder and is never saved.
+      setDraft({ ...initial, rowId, title: (calendar.primaryField ? cells?.[calendar.primaryField.id]?.display : occurrence?.event.title) ?? '',
         isRange: date?.kind === 'date' && date.isRange, endDate: format(end, 'yyyy-MM-dd'), endTime: format(end, 'HH:mm'),
         optionId: color?.kind === 'singleSelect' ? color.selected[0]?.id ?? '' : '', readOnly: Boolean(!date || date.error || (calendar.primaryField && (!cells?.[calendar.primaryField.id] || cells[calendar.primaryField.id].error)) || (calendar.colorField && (!color || color.error))) });
     } catch (error) { showToast({ type: 'error', message: hyperCalendarError(error) }); }
@@ -203,14 +208,14 @@ function HyperCalendarViewContent(props: HyperCalendarViewProps) {
     catch (error) { showToast({ type: 'error', message: hyperCalendarError(error) }); }
     finally { setAddingField(false); }
   };
-  if (state.status === 'error' || calendar.error) return <div className="flex h-full min-h-0 flex-col bg-background"><HyperCalendarEmbeddedBanner header={embeddedHeader} /><Empty className="min-h-0 flex-1"><EmptyHeader><EmptyMedia variant="icon"><TriangleAlert className="size-5" /></EmptyMedia><EmptyTitle>Calendar could not be loaded</EmptyTitle><EmptyDescription>{state.error || calendar.error}</EmptyDescription></EmptyHeader><EmptyContent><Button variant="outline" onClick={() => void retry()}>Retry</Button></EmptyContent></Empty></div>;
-  if (state.status === 'ready' && !calendar.dateField && !general) return <div className="flex h-full min-h-0 flex-col bg-background"><HyperCalendarEmbeddedBanner header={embeddedHeader} /><Empty className="min-h-0 flex-1"><EmptyHeader><EmptyMedia variant="icon"><CalendarDays className="size-5" /></EmptyMedia><EmptyTitle>No date property</EmptyTitle><EmptyDescription>Add a Date property to place rows on the calendar.</EmptyDescription></EmptyHeader><EmptyContent><Button variant="outline" onClick={() => void addDateField()} disabled={addingField}>{addingField ? 'Adding…' : 'Add date property'}</Button></EmptyContent></Empty></div>;
+  if (state.status === 'error' || calendar.error) return <div className="flex h-full min-h-0 flex-col bg-background"><HyperCalendarEmbeddedBanner header={embeddedHeader} /><Empty className="min-h-0 flex-1"><EmptyHeader><EmptyMedia variant="icon"><TriangleAlert className="size-5" /></EmptyMedia><EmptyTitle>{tr('hyperDatabase.loadCalendarError')}</EmptyTitle><EmptyDescription>{state.error || calendar.error}</EmptyDescription></EmptyHeader><EmptyContent><Button variant="outline" onClick={() => void retry()}>{tr('hyperDatabase.retry')}</Button></EmptyContent></Empty></div>;
+  if (state.status === 'ready' && !calendar.dateField && !general) return <div className="flex h-full min-h-0 flex-col bg-background"><HyperCalendarEmbeddedBanner header={embeddedHeader} /><Empty className="min-h-0 flex-1"><EmptyHeader><EmptyMedia variant="icon"><CalendarDays className="size-5" /></EmptyMedia><EmptyTitle>{tr('hyperDatabase.noDateProperty')}</EmptyTitle><EmptyDescription>{tr('hyperDatabase.addDateHint')}</EmptyDescription></EmptyHeader><EmptyContent><Button variant="outline" onClick={() => void addDateField()} disabled={addingField}>{addingField ? tr('hyperDatabase.adding') : tr('hyperDatabase.addDateProperty')}</Button></EmptyContent></Empty></div>;
   return <div ref={element} data-hyper-calendar className="flex h-full min-h-0 flex-col bg-background">
-    <EventCalendar<HyperOutlookCalendarData> i18n={{ functions: { formatEventLabel: (title, time) => hyperMentionText(title) + (time ? ", " + time : ""), formatEventAriaLabel: (title, time, continues) => hyperMentionText(title) + ", " + time + (continues ? ", continues" : "") } }} className="min-h-0 flex-1" views={HyperCalendarViews} defaultView="month" events={events} onEventsChange={() => calendar.refetch()}
+    <EventCalendar<HyperOutlookCalendarData> i18n={{ functions: { formatEventLabel: (title, time) => hyperMentionText(title) + (time ? ", " + time : ""), formatEventAriaLabel: (title, time, continues) => hyperMentionText(title) + ", " + time + (continues ? ', ' + tr('hyperReui.calendar.continues') : '') } }} className="min-h-0 flex-1" views={HyperCalendarViews} defaultView="month" events={events} onEventsChange={() => calendar.refetch()}
       timeZone={timeZone} weekStartsOn={calendar.setting?.firstDayOfWeek === 1 ? 1 : 0} viewSettings={{ weekends: calendar.setting?.showWeekends ?? true }}
       fixedWeeks snapDuration={15} slotDuration={60} scrollToHour={7} maxEventsPerCell={2} showDayAddButton nowIndicator enableShortcuts
       navButtonVariant="ghost" navButtonSize="sm" interactions={{ drag: true, resize: true, selectSlot: true }} eventTooltip={false}
-      loading={calendar.loading} classNames={HyperCalendarClasses} todayClassName="border-b-0!" renderEvent={renderEvent} renderAgendaEvent={renderEvent} selection={selection} onRangeChange={onRangeChange} onEventUpdate={onEventUpdate} onDragBlocked={occurrence => { if (hyperIsProjectCalendar(occurrence.event.data)) showToast({ message: 'Click to edit this event. Drag and resize in its project calendar.' }); else if (hyperIsOutlook(occurrence.event.data)) showToast({ type: 'error', message: 'This Outlook event is read-only. Respond to the invitation or open it in Outlook.' }); }}
+      loading={calendar.loading} classNames={HyperCalendarClasses} todayClassName="border-b-0!" renderEvent={renderEvent} renderAgendaEvent={renderEvent} selection={selection} onRangeChange={onRangeChange} onEventUpdate={onEventUpdate} onDragBlocked={occurrence => { if (hyperIsProjectCalendar(occurrence.event.data)) showToast({ message: tr('hyperDatabase.editProjectEventHint') }); else if (hyperIsOutlook(occurrence.event.data)) showToast({ type: 'error', message: tr('hyperDatabase.readOnlyOutlookEvent') }); }}
       renderMoreContent={({ day, close }) => <HyperCalendarMoreContent day={day} close={close} />} renderNoEvents={HyperCalendarNoEvents} onEventClick={(occurrence, event) => { event.preventDefault(); if (hyperIsProjectCalendar(occurrence.event.data)) { setSelectedKey(occurrence.key); setProjectOccurrence(occurrence as EventCalendarOccurrence<HyperProjectCalendarData>); } else if (hyperIsOutlook(occurrence.event.data)) { void openOutlook(occurrence.key, occurrence.event.data.item); } else void openRow(occurrence.eventId, occurrence as EventCalendarOccurrence<HyperCalendarEventData>); }}
       onSlotClick={slot => { create(hyperCalendarDraft(slot.date, slot.end, slot.allDay, timeZone)); }}
       onSelectSlot={slot => { create(hyperCalendarDraft(slot.start, slot.end, slot.allDay, timeZone)); }}>

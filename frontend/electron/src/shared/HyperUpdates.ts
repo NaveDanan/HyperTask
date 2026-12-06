@@ -43,11 +43,35 @@ export interface HyperUpdateProgress {
   total: number;
 }
 
+/**
+ * The update errors main reports, by stable code. Main sends the code with the English text; the renderer shows
+ * hyperUpdates.error.<code> in the app's language and falls back to the English text.
+ */
+export const HYPER_UPDATE_ERRORS = {
+  invalidUri: 'The configured release updates URI is invalid. Check Settings → Desktop.',
+  checkGitHub: 'Unable to check GitHub. Try again later.',
+  checkUri: 'Unable to check for updates at the configured URI. Try again later.',
+  noInstaller: 'This release does not have an installer available for in-app updating. Open the release page to download it manually.',
+  downloadLater: 'Unable to download the update. Try again later.',
+  sizeMismatch: 'The installer size does not match the release. Download it again.',
+  unverified: 'The installer could not be verified. Download it again.',
+  download: 'Unable to download the update. Check your connection and try again.',
+  start: 'Unable to start the update. Download it again and retry, or download the installer from the release page.',
+  installFailed: 'The update could not be installed. Download it again and retry, or download the installer from the release page.',
+  prepare: 'Unable to prepare app updates. Check that the app data folder is writable and restart the app.',
+} as const;
+export type HyperUpdateErrorCode = keyof typeof HYPER_UPDATE_ERRORS;
+export function hyperUpdateErrorCode(error: string | null): HyperUpdateErrorCode | null {
+  return (Object.keys(HYPER_UPDATE_ERRORS) as HyperUpdateErrorCode[]).find(code => HYPER_UPDATE_ERRORS[code] === error) ?? null;
+}
+
 export interface HyperUpdateState {
   currentVersion: string;
   status: HyperUpdateStatus;
   release: HyperUpdateRelease | null;
   error: string | null;
+  /** The stable code of `error` when it is one of HYPER_UPDATE_ERRORS; null for other text. */
+  errorCode?: HyperUpdateErrorCode | null;
   canInstall: boolean;
   progress: HyperUpdateProgress | null;
   releaseUri: string;

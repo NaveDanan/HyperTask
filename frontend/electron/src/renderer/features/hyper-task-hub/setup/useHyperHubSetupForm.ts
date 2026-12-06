@@ -7,6 +7,7 @@ import { hyperTaskViewKind } from '@shared/HyperTaskView';
 import { DatabaseEventGetDatabase } from '@/backend/events';
 import { hyperIsGeneralCalendar } from '@/features/hyper-outlook/HyperGeneralCalendar';
 import { ViewBackendService } from '@/features/view/view-service';
+import { useTr } from '@/i18n';
 
 export const hyperHubJiraConnection = 'jira';
 export const hyperHubNewsletterConnection = 'newsletter';
@@ -61,6 +62,7 @@ export interface HyperHubSetupForm {
 export function useHyperHubSetupForm({ active, initial, defaultJiraProject, loadOptions }: {
   active: boolean; initial: HyperHubSetupScope | null; defaultJiraProject?: string; loadOptions?: () => Promise<HyperHubSetupOptions>;
 }): HyperHubSetupForm {
+  const { tr } = useTr();
   const [views, setViews] = useState<ViewPB[] | null>(null);
   const [options, setOptions] = useState<HyperHubSetupOptions | null>(null);
   const [selectedViews, setSelectedViews] = useState<ReadonlySet<string>>(new Set());
@@ -141,7 +143,7 @@ export function useHyperHubSetupForm({ active, initial, defaultJiraProject, load
 
   const resolve = (ids: ReadonlySet<string>) => Promise.all([...ids].map(async viewId => {
     const result = await DatabaseEventGetDatabase({ value: viewId });
-    if (!result.ok) throw new Error('A selected board or calendar is no longer available.');
+    if (!result.ok) throw new Error(tr('hyperTaskHub.setup.selectionUnavailable'));
     return { databaseId: result.value.id, viewId };
   }));
 

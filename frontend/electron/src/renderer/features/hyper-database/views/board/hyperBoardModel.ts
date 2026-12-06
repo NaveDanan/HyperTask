@@ -1,3 +1,4 @@
+import { tr as translate } from '@/i18n';
 import { hyperIsPeopleField } from '@/features/hyper-people/HyperPeopleProperty';
 import { FieldType } from '@shared/protobuf/hyper-database2/field_entities_pb';
 import { FieldVisibility } from '@shared/protobuf/hyper-database2/field_settings_entities_pb';
@@ -15,8 +16,8 @@ export function hyperBoardGroupField(state: HyperDatabaseState) {
   return hyperBoardGroupFields(state.fields).find(field => field.id === id);
 }
 export function hyperBoardGroupName(group: HyperGroup, checkbox = false) {
-  if (checkbox) return group.groupId === 'Yes' ? 'Checked' : 'Unchecked';
-  return group.isDefault ? 'No status' : group.name;
+  if (checkbox) return group.groupId === 'Yes' ? translate('hyperDatabase.checked') : translate('hyperDatabase.unchecked');
+  return group.isDefault ? translate('hyperDatabase.noStatus') : group.name;
 }
 export function hyperBoardOrderedGroups(groups: HyperGroup[]) {
   return [...groups.filter(group => group.isDefault), ...groups.filter(group => !group.isDefault)];
@@ -69,7 +70,7 @@ export function hyperBoardCreateOptions(state: HyperDatabaseState, groupId: stri
 export async function hyperBoardPersistMove(controller: Pick<HyperDatabaseController, 'state' | 'moveGroup' | 'moveRowBetweenGroups' | 'moveRow'>, value: HyperBoardValue, meta: KanbanCommitMeta<string>) {
   if (meta.kind === 'column') {
     const target = controller.state.groups.find(group => group.groupId === meta.overContainer);
-    if (target?.isDefault) throw new Error('No status must stay first');
+    if (target?.isDefault) throw new Error(translate('hyperDatabase.statusStaysFirst'));
     await controller.moveGroup(meta.activeContainer, meta.overContainer);
     return;
   }

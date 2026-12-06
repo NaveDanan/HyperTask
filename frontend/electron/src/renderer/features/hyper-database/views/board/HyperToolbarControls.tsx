@@ -1,3 +1,4 @@
+import { tr as translate, useTr } from '@/i18n';
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { ArrowUpRight, Search, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -48,7 +49,7 @@ export function HyperEmbeddedTitleButton({ header, className }: { header: HyperE
         <span className="truncate">{header.title}</span>
         <ArrowUpRight
           aria-hidden="true"
-          className="size-3.5 shrink-0 -translate-x-0.5 text-primary/0 transition-all duration-200 group-hover/hyper-title:translate-x-0 group-hover/hyper-title:text-primary group-focus-visible/hyper-title:translate-x-0 group-focus-visible/hyper-title:text-primary"
+          className="size-3.5 shrink-0 translate-x-[calc(-0.125rem*var(--hyper-inline-sign))] text-primary/0 transition-all duration-200 group-hover/hyper-title:translate-x-0 group-hover/hyper-title:text-primary group-focus-visible/hyper-title:translate-x-0 group-focus-visible/hyper-title:text-primary"
         />
       </TooltipTrigger>
       <TooltipContent side="bottom" align="start" sideOffset={6} className="gap-1 font-medium">
@@ -93,14 +94,14 @@ export function HyperExpandableButtonContent({
           <span
             aria-hidden="true"
             data-hyper-active-dot="true"
-            className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-primary ring-2 ring-background"
+            className="absolute -top-0.5 -end-0.5 size-1.5 rounded-full bg-primary ring-2 ring-background"
           />
         ) : null}
       </span>
       {badge && !expanded ? (
         <span
           data-hyper-collapsed-badge="true"
-          className="ml-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary/15 px-1 text-2xs font-medium text-primary tabular-nums"
+          className="ms-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary/15 px-1 text-2xs font-medium text-primary tabular-nums"
         >
           {badge}
         </span>
@@ -110,7 +111,7 @@ export function HyperExpandableButtonContent({
         data-hyper-expandable-label="true"
         className={cn(
           'grid overflow-hidden transition-[grid-template-columns,opacity,margin] duration-200 ease-out',
-          expanded ? 'ml-1.5 grid-cols-[1fr] opacity-100' : 'ml-0 grid-cols-[0fr] opacity-0',
+          expanded ? 'ms-1.5 grid-cols-[1fr] opacity-100' : 'ms-0 grid-cols-[0fr] opacity-0',
         )}
       >
         <span className="inline-flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap">
@@ -359,12 +360,13 @@ export interface HyperExpandableSearchProps {
 export function HyperExpandableSearch({
   value,
   onChange,
-  placeholder = 'Search',
-  ariaLabel = 'Search',
+  placeholder = translate('hyperDatabase.search'),
+  ariaLabel = translate('hyperDatabase.search'),
   tooltip,
   disabled,
   className,
 }: HyperExpandableSearchProps) {
+  const { tr } = useTr();
   const [open, setOpen] = useState(false);
   const expanded = open || value.length > 0;
   const containerRef = useRef<HTMLDivElement>(null);
@@ -417,18 +419,18 @@ export function HyperExpandableSearch({
                 }
               }
             }}
-            className="ml-1.5 min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
+            className="ms-1.5 min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
           />
           {value ? (
             <button
               type="button"
-              aria-label={`Clear ${ariaLabel.toLocaleLowerCase()}`}
+              aria-label={tr('hyperDatabase.clearSearchLabel', { namedArgs: { label: ariaLabel.toLocaleLowerCase() } })}
               onMouseDown={event => event.preventDefault()}
               onClick={() => {
                 onChange('');
                 if (open) inputRef.current?.focus();
               }}
-              className="ml-1 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className="ms-1 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
               <X className="size-3" />
             </button>

@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { HyperHubFeedbackEvent, HyperHubSetupOptions, HyperHubFeedbackResult, HyperHubOpenResult, HyperHubSetupScope,
   HyperHubVersion, HyperTaskHubM5Actions, HyperHubSnapshot, HyperTaskHubApi } from '@shared/HyperTaskHub';
 import { HyperTaskHubClient, hyperHubOptimisticTasks } from './HyperTaskHubClient';
+import { tr } from '@/i18n';
 
 type Intent<T> = T extends unknown ? Omit<T, 'expectedRevision' | 'scopeGeneration'> : never;
 export type HyperHubFeedbackIntent = Intent<HyperHubFeedbackEvent>;
@@ -50,7 +51,7 @@ export function createHyperTaskHubStore(client: HyperTaskHubApi = HyperTaskHubCl
     const version = () => ({ expectedRevision: canonical?.revision ?? 0, scopeGeneration: canonical?.scopeGeneration ?? 0 });
     const failure = (code: 'unavailable' | 'scope-changed' | 'revision-conflict') =>
       ({ ok: false as const, code, scopeGeneration: version().scopeGeneration, revision: version().expectedRevision });
-    const detail = (e: unknown) => e instanceof Error ? e.message : 'Task Hub is unavailable.';
+    const detail = (e: unknown) => e instanceof Error ? e.message : tr('hyperTaskHub.setup.unavailable');
     type Failure = ReturnType<typeof failure>;
     type RequestVersion = { scopeGeneration: number; expectedRevision: number };
     async function runM5<T extends HyperHubVersion>(invoke: (() => Promise<T>) | undefined,
@@ -208,7 +209,7 @@ export function createHyperTaskHubStore(client: HyperTaskHubApi = HyperTaskHubCl
         return result.scope;
       },
       async getSetupOptions() {
-        if (!client.getSetupOptions) throw new Error('Task Hub setup options are unavailable.');
+        if (!client.getSetupOptions) throw new Error(tr('hyperTaskHub.setup.optionsUnavailable'));
         const lease = epoch;
         const result = await client.getSetupOptions();
         if (lease !== epoch) throw new Error('scope-changed');

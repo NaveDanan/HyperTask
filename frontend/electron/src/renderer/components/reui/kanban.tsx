@@ -31,7 +31,6 @@ import {
   DndContext,
   DragOverlay,
   getFirstCollision,
-  KeyboardSensor,
   MeasuringStrategy,
   MouseSensor,
   pointerWithin,
@@ -53,6 +52,7 @@ import {
   type AnimateLayoutChanges,
 } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
+import { HyperKeyboardDragSensor, HyperRtlDragScroll, useHyperDragAccessibility } from "@/components/reui/HyperReuiDragDirection"
 import { createPortal } from "react-dom"
 
 import { cn } from "cn"
@@ -201,6 +201,7 @@ function Kanban<T>({
   modifiers,
   ...props
 }: KanbanRootProps<T>) {
+  const dragAccessibility = useHyperDragAccessibility(accessibility)
   const columns = value
   const setColumns = onValueChange
   const [activeId, setActiveId] = useState<UniqueIdentifier | null>(null)
@@ -224,7 +225,7 @@ function Kanban<T>({
   const sensors = useSensors(
     useSensor(MouseSensor, MOUSE_SENSOR_OPTIONS),
     useSensor(TouchSensor, TOUCH_SENSOR_OPTIONS),
-    useSensor(KeyboardSensor, KEYBOARD_SENSOR_OPTIONS)
+    useSensor(HyperKeyboardDragSensor, KEYBOARD_SENSOR_OPTIONS)
   )
 
   const columnIds = useMemo(() => {
@@ -611,7 +612,7 @@ function Kanban<T>({
       <DndContext
         sensors={sensors}
         modifiers={modifiers}
-        accessibility={accessibility}
+        accessibility={dragAccessibility}
         measuring={MEASURING_CONFIG}
         collisionDetection={collisionDetection}
         onDragStart={handleDragStart}
@@ -619,6 +620,7 @@ function Kanban<T>({
         onDragEnd={handleDragEnd}
         onDragCancel={handleDragCancel}
       >
+        <HyperRtlDragScroll />
         {useRender({
           defaultTagName: "div",
           render,

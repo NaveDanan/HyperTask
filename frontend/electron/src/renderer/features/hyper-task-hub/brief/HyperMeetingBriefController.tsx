@@ -7,13 +7,14 @@ import type { HyperHubFeedbackEvent, HyperHubRejectCode } from '@shared/HyperTas
 import { useHyperTaskHub } from '../state/useHyperTaskHub';
 import { HyperMeetingBriefSheet, type HyperMeetingBriefState, type HyperMeetingSummaryState } from './HyperMeetingBriefSheet';
 import { useHyperHubBriefRequest } from './useHyperHubBriefRequest';
+import { useTr } from '@/i18n';
 
 const hyperBriefRejections: Record<HyperHubRejectCode, string> = {
-  'scope-changed': 'Your account or workspace changed.',
-  'revision-conflict': 'The meeting changed. The brief was reloaded.',
-  unavailable: 'The brief is unavailable right now.',
-  'access-denied': 'This meeting or source is no longer available to you.',
-  invalid: 'There is no brief for this meeting.',
+  'scope-changed': 'hyperTaskHub.brief.scopeChanged',
+  'revision-conflict': 'hyperTaskHub.brief.meetingChanged',
+  unavailable: 'hyperTaskHub.brief.fetchUnavailable',
+  'access-denied': 'hyperTaskHub.brief.briefAccessDenied',
+  invalid: 'hyperTaskHub.brief.noBrief',
 };
 
 export function HyperMeetingBriefController({ zone, nowMs, onFeedback }: {
@@ -22,6 +23,7 @@ export function HyperMeetingBriefController({ zone, nowMs, onFeedback }: {
   /** The page's feedback path (toasts and Undo). */
   onFeedback: (event: HyperHubFeedbackEvent) => void;
 }) {
+  const { tr } = useTr();
   const meetingId = useHyperHubBriefRequest(s => s.meetingId);
   const revision = useHyperTaskHub(s => s.snapshot ? `${s.snapshot.scopeGeneration}:${s.snapshot.revision}` : null);
   const [state, setState] = useState<HyperMeetingBriefState>({ status: 'loading' });
@@ -36,8 +38,8 @@ export function HyperMeetingBriefController({ zone, nowMs, onFeedback }: {
     void useHyperTaskHub.getState().getBrief(meetingId).then(result => {
       if (cancelled) return;
       if (result.ok) { setState({ status: 'ready', brief: result.brief }); setSummariesAvailable(result.summariesAvailable); }
-      else setState({ status: 'error', error: hyperBriefRejections[result.code] });
-    }, error => { if (!cancelled) setState({ status: 'error', error: error instanceof Error ? error.message : 'The brief is unavailable right now.' }); });
+      else setState({ status: 'error', error: tr(hyperBriefRejections[result.code]) });
+    }, error => { if (!cancelled) setState({ status: 'error', error: error instanceof Error ? error.message : tr('hyperTaskHub.brief.fetchUnavailable') }); });
     return () => { cancelled = true; };
   }, [meetingId, revision]);
 
@@ -51,7 +53,7 @@ export function HyperMeetingBriefController({ zone, nowMs, onFeedback }: {
     state={state} zone={zone} nowMs={nowMs} summary={summary}
     onOpenEvidence={evidenceId => {
       if (!meetingId) return;
-      void useHyperTaskHub.getState().openBriefEvidence(meetingId, evidenceId).then(result => { if (!result.ok) toast.error(hyperBriefRejections[result.code]); });
+      void useHyperTaskHub.getState().openBriefEvidence(meetingId, evidenceId).then(result => { if (!result.ok) toast.error(tr(hyperBriefRejections[result.code])); });
     }}
     onMarkPrepared={meetingId ? () => onFeedback({ type: 'mark-prepared', meetingId, ...version() }) : undefined}
     onAddPrepTask={meetingId ? () => onFeedback({ type: 'add-prep-task', meetingId, title: `Prepare for ${subject}`.slice(0, 1024), ...version() }) : undefined}
@@ -59,8 +61,8 @@ export function HyperMeetingBriefController({ zone, nowMs, onFeedback }: {
     onSummarize={meetingId && summariesAvailable ? evidenceIds => {
       setSummary({ status: 'running' });
       void useHyperTaskHub.getState().summarizeBrief(meetingId, evidenceIds).then(
-        result => setSummary(result.ok ? { status: 'done', text: result.text, citations: result.citations } : { status: 'failed', error: hyperBriefRejections[result.code] + ' The brief below is unchanged.' }),
-        () => setSummary({ status: 'failed', error: 'The summary failed. The brief below is unchanged.' }),
+        result => setSummary(result.ok ? { status: 'done', text: result.text, citations: result.citations } : { status: 'failed', error: tr(hyperBriefRejections[result.code]) + tr('hyperTaskHub.brief.briefUnchanged') }),
+        () => setSummary({ status: 'failed', error: tr('hyperTaskHub.brief.summaryFailed') }),
       );
     } : undefined} />;
 }

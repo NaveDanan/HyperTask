@@ -191,6 +191,8 @@ describe('createHyperUpdateChecker', () => {
     now += 60_000;
     const failed = await checker.check();
     expect(failed.status).toBe('error');
+    // The error goes out with its stable code and the unchanged English text.
+    expect([failed.errorCode, failed.error]).toEqual(['checkGitHub', 'Unable to check GitHub. Try again later.']);
     expect(failed.release?.version).toBe('0.12.2');
     await checker.stop();
   });

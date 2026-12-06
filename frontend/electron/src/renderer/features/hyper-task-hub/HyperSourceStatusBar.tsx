@@ -9,6 +9,7 @@ import { openSettings } from '@/features/home/notifiers';
 import { cn } from '@/lib/utils';
 import { hyperHubRelative } from './HyperTaskHubFormat';
 import { HyperHubSourceIcon, hyperHubSettingsPage } from './HyperHubSource';
+import { useTr, tr } from '@/i18n';
 
 const hyperHubStatusDot: Record<HyperHubConnectionStatus['status'], string> = {
   fresh: 'bg-success',
@@ -23,22 +24,22 @@ export function hyperHubStatusText(source: HyperHubConnectionStatus, nowMs: numb
   const when = hyperHubRelative(source.lastSuccess?.iso, nowMs);
   switch (source.status) {
     case 'fresh': return when;
-    case 'syncing': return 'syncing…';
-    case 'partial': return `partial · ${when}`;
-    case 'stale': return `stale · ${when}`;
-    case 'error': return source.lastSuccess ? `failed · cached ${when}` : 'failed';
-    case 'unconfigured': return 'not set up';
+    case 'syncing': return tr('hyperTaskHub.sources.statusSyncing');
+    case 'partial': return tr('hyperTaskHub.sources.statusPartial', { namedArgs: { when } });
+    case 'stale': return tr('hyperTaskHub.sources.statusStale', { namedArgs: { when } });
+    case 'error': return source.lastSuccess ? tr('hyperTaskHub.sources.statusFailedCached', { namedArgs: { when } }) : tr('hyperTaskHub.sources.statusFailed');
+    case 'unconfigured': return tr('hyperTaskHub.sources.statusUnconfigured');
   }
 }
 
 function hyperHubStatusDetail(source: HyperHubConnectionStatus): string {
   switch (source.status) {
-    case 'fresh': return 'Up to date.';
-    case 'syncing': return 'Refreshing now.';
-    case 'partial': return 'The last read did not cover everything. Missing items are not treated as removed.';
-    case 'stale': return 'Showing cached items. The source has not refreshed recently.';
-    case 'error': return 'The last refresh failed. Cached items stay visible.';
-    case 'unconfigured': return 'This connection is not set up.';
+    case 'fresh': return tr('hyperTaskHub.sources.current');
+    case 'syncing': return tr('hyperTaskHub.sources.refreshing');
+    case 'partial': return tr('hyperTaskHub.sources.partial');
+    case 'stale': return tr('hyperTaskHub.sources.cached');
+    case 'error': return tr('hyperTaskHub.sources.failed');
+    case 'unconfigured': return tr('hyperTaskHub.sources.unconfigured');
   }
 }
 
@@ -49,8 +50,9 @@ export function HyperSourceStatusBar({ sources, nowMs, onSetup, compact = false,
   compact?: boolean;
   className?: string;
 }) {
+  const { tr } = useTr();
   if (!sources.length) return null;
-  return <div role="list" aria-label="Sources" className={cn('flex min-w-0 flex-wrap items-center gap-1', className)}>
+  return <div role="list" aria-label={tr('hyperTaskHub.sources.sources')} className={cn('flex min-w-0 flex-wrap items-center gap-1', className)}>
     {sources.map(source => {
       const settingsPage = hyperHubSettingsPage(source.kind);
       const actionable = source.status === 'error' || source.status === 'unconfigured';
@@ -74,7 +76,7 @@ export function HyperSourceStatusBar({ sources, nowMs, onSetup, compact = false,
           </TooltipTrigger>
           <TooltipContent className="max-w-72 flex-col items-start gap-0.5">
             <span className="font-medium"><bdi>{source.label}</bdi> · {statusText}</span>
-            <span className="opacity-85">{hyperHubStatusDetail(source)}{actionable ? ' Click to open settings.' : ''}</span>
+            <span className="opacity-85">{hyperHubStatusDetail(source)}{actionable ? tr('hyperTaskHub.sources.openSettingsSuffix') : ''}</span>
           </TooltipContent>
         </Tooltip>
       </div>;

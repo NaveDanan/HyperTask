@@ -3,6 +3,9 @@
 // Opted out of React Compiler with the rest of the grid (see data-grid.tsx).
 "use no memo"
 
+import { useHyperDirection } from "@/i18n"
+import { HyperKeyboardDragSensor, HyperRtlDragScroll, hyperRtlHorizontalSortingStrategy, useHyperDragAccessibility } from "@/components/reui/HyperReuiDragDirection"
+
 import {
   Fragment,
   memo,
@@ -47,14 +50,12 @@ import {
 import {
   closestCenter,
   DndContext,
-  KeyboardSensor,
   MouseSensor,
   TouchSensor,
   useSensor,
   useSensors,
   type DndContextProps,
   type DragEndEvent,
-  type KeyboardSensorProps,
   type Modifier,
 } from "@dnd-kit/core"
 import {
@@ -210,6 +211,7 @@ function DataGridTableDndBodyRows<TData extends object>({
   table: DataGridTableInstance<TData>
 }) {
   const { isLoading, props } = useDataGrid()
+  const direction = useHyperDirection()
   const pagination = table.state.pagination
 
   if (props.loadingMode === "skeleton" && isLoading && pagination?.pageSize) {
@@ -255,7 +257,7 @@ function DataGridTableDndBodyRows<TData extends object>({
             <DataGridTableBodyRow row={row}>
               <SortableContext
                 items={table.state.columnOrder}
-                strategy={horizontalListSortingStrategy}
+                strategy={direction === "rtl" ? hyperRtlHorizontalSortingStrategy : horizontalListSortingStrategy}
               >
                 {/* One keyed list with the fill in the middle, as in the
                     head row below. */}
@@ -293,42 +295,6 @@ const MemoizedDataGridTableDndBodyRows = memo(
   (_prev, next) => !!next.table.state.columnResizing?.isResizingColumn
 ) as typeof DataGridTableDndBodyRows
 
-// dnd-kit's KeyboardSensor scrolls instead of moving when the target sits
-// past the middle of a scroller, and assumes scrollLeft runs 0 to max. RTL
-// runs -max to 0, so from the start edge ArrowRight became a scrollTo that
-// clamps to 0 and swallowed the keypress. The sensor gets an LTR-shaped view
-// of RTL scrollers, scrolled instantly: a smooth scroll drops a key pressed
-// before it settles. The document scroller and the coordinate getter's copy
-// stay real elements: both are matched by identity inside dnd-kit.
-function toLtrScrollView(element: Element): Element {
-  if (
-    element === element.ownerDocument.scrollingElement ||
-    getComputedStyle(element).direction !== "rtl"
-  ) {
-    return element
-  }
-  const offset = () => element.scrollWidth - element.clientWidth
-  return new Proxy(element, {
-    get(target, key) {
-      if (key === "scrollLeft") return target.scrollLeft + offset()
-      if (key === "scrollTo") {
-        return (options: ScrollToOptions) =>
-          target.scrollTo(
-            options.left === undefined
-              ? options
-              : {
-                  ...options,
-                  left: options.left - offset(),
-                  behavior: "instant",
-                }
-          )
-      }
-      const value = Reflect.get(target, key)
-      return typeof value === "function" ? value.bind(target) : value
-    },
-  })
-}
-
 /** A drop on a span's leaves targets its far edge, after its last leaf moving
  *  forward and before its owner moving back, so no move lands inside it. */
 function getDataGridDropBesideSpans<TData extends object>(
@@ -360,33 +326,6 @@ function getDataGridDropBesideSpans<TData extends object>(
   return event
 }
 
-class DataGridKeyboardSensor extends KeyboardSensor {
-  constructor(props: KeyboardSensorProps) {
-    const { context, options } = props
-    const getCoordinates = options.coordinateGetter
-    super({
-      ...props,
-      context: {
-        get current() {
-          const current = context.current
-          return {
-            ...current,
-            scrollableAncestors:
-              current.scrollableAncestors.map(toLtrScrollView),
-          }
-        },
-      },
-      options: getCoordinates
-        ? {
-            ...options,
-            coordinateGetter: (event, args) =>
-              getCoordinates(event, { ...args, context: context.current }),
-          }
-        : options,
-    })
-  }
-}
-
 function DataGridTableDnd({
   handleDragEnd,
   footerContent,
@@ -401,6 +340,8 @@ function DataGridTableDnd({
   accessibility?: DndContextProps["accessibility"]
 }) {
   const { table, props } = useDataGrid()
+  const direction = useHyperDirection()
+  const dragAccessibility = useHyperDragAccessibility(accessibility)
   const mergedHeaderGroups = getDataGridTableMergedHeaderGroups(table)
   const containerRef = useRef<HTMLDivElement>(null)
   const [isDraggingColumn, setIsDraggingColumn] = useState(false)
@@ -410,7 +351,7 @@ function DataGridTableDnd({
     useSensor(TouchSensor, {}),
     // Keyboard reordering moves one sortable position per keypress instead
     // of the sensor's raw 25px default.
-    useSensor(DataGridKeyboardSensor, {
+    useSensor(HyperKeyboardDragSensor, {
       coordinateGetter: sortableKeyboardCoordinates,
     })
   )
@@ -463,7 +404,7 @@ function DataGridTableDnd({
 
   return (
     <DndContext
-      accessibility={accessibility}
+      accessibility={dragAccessibility}
       collisionDetection={closestCenter}
       id={useId()}
       modifiers={modifiers}
@@ -475,6 +416,7 @@ function DataGridTableDnd({
       onDragStart={() => setIsDraggingColumn(true)}
       sensors={sensors}
     >
+      <HyperRtlDragScroll />
       <DataGridTableViewport
         viewportRef={containerRef}
         className={
@@ -490,7 +432,7 @@ function DataGridTableDnd({
                 <DataGridTableHeadRow key={index} rowId={headerGroup.id}>
                   <SortableContext
                     items={table.state.columnOrder}
-                    strategy={horizontalListSortingStrategy}
+                    strategy={direction === "rtl" ? hyperRtlHorizontalSortingStrategy : horizontalListSortingStrategy}
                   >
                     {/* Every row follows DataGridTableBase's colgroup,
                         which puts the fill col between the center and

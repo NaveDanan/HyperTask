@@ -95,3 +95,14 @@ it('settles after a failed cell scan and cache revisions, and retries only on ex
   controller.store.setState({ dataRevision: controller.state.dataRevision + 1 }); render(); await settle();
   expect(controller.scanRows).toHaveBeenCalledTimes(3);
 });
+
+// These tests use a small React harness and call the component or hook directly.
+vi.mock('@/i18n', async (importOriginal) => {
+  const i18n = await importOriginal<typeof import('@/i18n')>();
+  return {
+    ...i18n,
+    useTr: () => ({ tr: i18n.tr, plural: i18n.plural }),
+    // The hook reads the locale through the store's selector; read it directly under the positional React mock.
+    useI18nStore: Object.assign((selector: (state: ReturnType<typeof i18n.useI18nStore.getState>) => unknown) => selector(i18n.useI18nStore.getState()), i18n.useI18nStore),
+  };
+});

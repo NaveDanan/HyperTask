@@ -3296,5 +3296,14 @@
       "write": "열려 있는 Excel 통합 문서의 셀 변경",
       "save": "열려 있는 Excel 통합 문서 저장"
     }
+  },
+  "hyperBotMailOrganize": {
+    "tools": {
+      "listFolders": "메일 폴더 나열",
+      "listCategories": "메일 범주 나열",
+      "move": "메일을 폴더로 이동",
+      "createFolder": "메일 폴더 만들기",
+      "update": "메일 표시, 플래그 지정 및 분류"
+    }
   }
 }

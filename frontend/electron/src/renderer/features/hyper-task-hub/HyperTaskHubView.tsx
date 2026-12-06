@@ -2,7 +2,8 @@
 // active view. M1 ships the Board; Focus, Meetings, Matrix and Timeline join the view switch as their
 // milestones land (spec D9.2, D12). Presentational: HyperTaskHubPage connects it to the renderer store.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { CalendarClock, CalendarDays, ChartGantt, Crosshair, Grid2x2, ListFilter, ListTodo, RefreshCw, Search, Settings, SquareCheckBig, SquareKanban, TriangleAlert, X } from 'lucide-react';
+import { CalendarClock, CalendarDays, ChartGantt, Crosshair, Grid2x2, ListFilter, RefreshCw, Search, Settings, SquareCheckBig, SquareKanban, TriangleAlert, X } from 'lucide-react';
+import { HyperListTodoIcon } from '@/components/HyperDirectionalIcon';
 import type { HyperHubFeedback, HyperHubFeedbackEvent, HyperHubSnapshot, HyperHubSourceKind, HyperHubSourceRef, HyperHubTaskView, HyperHubWriteView } from '@shared/HyperTaskHub';
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/reui/alert';
 import { Button } from '@/components/ui/button';
@@ -27,6 +28,7 @@ import { HyperMeetingsView } from './meetings/HyperMeetingsView';
 import { HyperTimelineView } from './timeline/HyperTimelineView';
 import { useHyperMirrorRequest } from './mirror/HyperMirrorFlow';
 import { hyperReleaseHold, useHyperWriteBackRequest } from './writeback/useHyperWriteBackFlow';
+import { useTr, useI18nStore } from '@/i18n';
 
 export interface HyperTaskHubFilterState {
   query: string;
@@ -52,19 +54,19 @@ export interface HyperTaskHubViewProps {
 }
 export type HyperTaskHubViewId = 'focus' | 'board' | 'meetings' | 'matrix' | 'timeline';
 export const hyperTaskHubViews: { id: HyperTaskHubViewId; label: string; icon: ReactNode }[] = [
-  { id: 'focus', label: 'Focus', icon: <Crosshair className="size-3.5" /> },
-  { id: 'board', label: 'Board', icon: <SquareKanban className="size-3.5" /> },
-  { id: 'meetings', label: 'Meetings', icon: <CalendarClock className="size-3.5" /> },
-  { id: 'matrix', label: 'Matrix', icon: <Grid2x2 className="size-3.5" /> },
-  { id: 'timeline', label: 'Timeline', icon: <ChartGantt className="size-3.5" /> },
+  { id: 'focus', label: 'hyperTaskHub.page.focus', icon: <Crosshair className="size-3.5" /> },
+  { id: 'board', label: 'hyperTaskHub.page.board', icon: <SquareKanban className="size-3.5" /> },
+  { id: 'meetings', label: 'hyperTaskHub.page.meetings', icon: <CalendarClock className="size-3.5" /> },
+  { id: 'matrix', label: 'hyperTaskHub.page.matrix', icon: <Grid2x2 className="size-3.5" /> },
+  { id: 'timeline', label: 'hyperTaskHub.page.timeline', icon: <ChartGantt className="size-3.5" /> },
 ];
 export const hyperIsTaskHubViewId = (value: unknown): value is HyperTaskHubViewId => hyperTaskHubViews.some(view => view.id === value);
 
 const hyperHubConnectKinds: { kind: HyperHubSourceKind; label: string; icon: ReactNode; page: string | null; note?: string }[] = [
   { kind: 'jira', label: 'Jira', icon: <SquareCheckBig className="size-4" />, page: 'connections/jira' },
-  { kind: 'hypertask', label: 'HyperTask boards', icon: <ListTodo className="size-4" />, page: null },
-  { kind: 'outlook-calendar', label: 'Outlook', icon: <CalendarDays className="size-4" />, page: 'connections/outlook', note: 'calendar and mail' },
-  { kind: 'newsletter-task', label: 'Newsletter', icon: <ChartGantt className="size-4" />, page: 'connections/newsletter', note: 'Gantt tasks' },
+  { kind: 'hypertask', label: 'hyperTaskHub.page.hyperTaskBoards', icon: <HyperListTodoIcon className="size-4" />, page: null },
+  { kind: 'outlook-calendar', label: 'Outlook', icon: <CalendarDays className="size-4" />, page: 'connections/outlook', note: 'hyperTaskHub.page.calendarAndMail' },
+  { kind: 'newsletter-task', label: 'Newsletter', icon: <ChartGantt className="size-4" />, page: 'connections/newsletter', note: 'hyperTaskHub.page.ganttTasks' },
 ];
 const hyperHubVisibleCap = 50;
 let hyperHubOfflineDismissed = false;
@@ -91,18 +93,19 @@ function HyperTaskHubLoading() {
 }
 
 function HyperTaskHubConnect({ onSetup }: { onSetup: () => void }) {
+  const { tr } = useTr();
   return <Empty className="flex-1">
     <EmptyHeader>
-      <EmptyMedia variant="icon"><ListTodo className="size-5" /></EmptyMedia>
-      <EmptyTitle>Bring your tasks together</EmptyTitle>
-      <EmptyDescription>Choose which projects and boards count as yours. Task Hub reads them, ranks the work and never changes the sources.</EmptyDescription>
+      <EmptyMedia variant="icon"><HyperListTodoIcon className="size-5" /></EmptyMedia>
+      <EmptyTitle>{tr('hyperTaskHub.page.bringYourTasksTogether')}</EmptyTitle>
+      <EmptyDescription>{tr('hyperTaskHub.page.setupIntroduction')}</EmptyDescription>
     </EmptyHeader>
     <EmptyContent>
-      <Button onClick={onSetup}><Settings className="size-4" />Set up Task Hub</Button>
+      <Button onClick={onSetup}><Settings className="size-4" />{tr('hyperTaskHub.page.setUpTaskHub')}</Button>
       <div className="mt-2 grid w-full max-w-sm gap-1 text-start">
         {hyperHubConnectKinds.map(source => <Button key={source.kind} variant="ghost" size="sm" className="justify-start text-muted-foreground"
           onClick={() => source.page ? openSettings.emit(source.page) : onSetup()}>
-          {source.icon}<span className="text-foreground">{source.label}</span>{source.note && <span className="text-xs">· {source.note}</span>}
+          {source.icon}<span className="text-foreground">{tr(source.label)}</span>{source.note && <span className="text-xs">· {tr(source.note)}</span>}
         </Button>)}
       </div>
     </EmptyContent>
@@ -110,6 +113,7 @@ function HyperTaskHubConnect({ onSetup }: { onSetup: () => void }) {
 }
 
 export function HyperTaskHubFiltersBar({ snapshot, filters, onFilters }: { snapshot: HyperHubSnapshot; filters: HyperTaskHubFilterState; onFilters: (filters: HyperTaskHubFilterState) => void }) {
+  const { tr } = useTr();
   const [searchOpen, setSearchOpen] = useState(false);
   const [sourceMenuOpen, setSourceMenuOpen] = useState(false);
   const [sourceTipOpen, setSourceTipOpen] = useState(false);
@@ -129,12 +133,12 @@ export function HyperTaskHubFiltersBar({ snapshot, filters, onFilters }: { snaps
         if (!filters.query && !event.currentTarget.contains(event.relatedTarget as Node | null)) setSearchOpen(false);
       }}
     >
-      <InputGroupAddon className="pl-2"><Search className="size-3.5" /></InputGroupAddon>
+      <InputGroupAddon className="ps-2"><Search className="size-3.5" /></InputGroupAddon>
       <InputGroupInput
         ref={searchInputRef}
         dir="auto"
-        aria-label="Search tasks"
-        placeholder="Search tasks"
+        aria-label={tr('hyperTaskHub.page.searchTasks')}
+        placeholder={tr('hyperTaskHub.page.searchTasks')}
         className="h-7 text-xs"
         value={filters.query}
         onChange={event => onFilters({ ...filters, query: event.target.value })}
@@ -145,12 +149,12 @@ export function HyperTaskHubFiltersBar({ snapshot, filters, onFilters }: { snaps
           else setSearchOpen(false);
         }}
       />
-      <InputGroupAddon align="inline-end" className="pr-1">
+      <InputGroupAddon align="inline-end" className="pe-1">
         <Button
           type="button"
           variant="ghost"
           size="icon-xs"
-          aria-label={filters.query ? 'Clear search' : 'Close search'}
+          aria-label={filters.query ? tr('hyperTaskHub.page.clearSearch') : tr('hyperTaskHub.page.closeSearch')}
           onClick={() => {
             if (filters.query) {
               setSearchOpen(true);
@@ -165,10 +169,10 @@ export function HyperTaskHubFiltersBar({ snapshot, filters, onFilters }: { snaps
         </Button>
       </InputGroupAddon>
     </InputGroup> : <Tooltip>
-      <TooltipTrigger render={<Button type="button" variant="outline" size="icon-sm" aria-label="Search tasks" aria-expanded={false} onClick={() => setSearchOpen(true)} />}>
+      <TooltipTrigger render={<Button type="button" variant="outline" size="icon-sm" aria-label={tr('hyperTaskHub.page.searchTasks')} aria-expanded={false} onClick={() => setSearchOpen(true)} />}>
         <Search className="size-3.5" />
       </TooltipTrigger>
-      <TooltipContent>Search tasks</TooltipContent>
+      <TooltipContent>{tr('hyperTaskHub.page.searchTasks')}</TooltipContent>
     </Tooltip>}
     {connections.length > 1 && <DropdownMenu open={sourceMenuOpen} onOpenChange={setSourceMenuOpen}>
       <Tooltip
@@ -179,18 +183,18 @@ export function HyperTaskHubFiltersBar({ snapshot, filters, onFilters }: { snaps
         }}
       >
         <DropdownMenuTrigger render={<TooltipTrigger render={<Button type="button" variant="outline" size="sm"
-          aria-label={selected ? `Source filter: ${selected.label}` : 'All sources'}
+          aria-label={selected ? tr('hyperTaskHub.page.sourceFilter', { namedArgs: { source: selected.label } }) : tr('hyperTaskHub.page.allSources')}
           className={cn('max-w-36', !selected && '@max-5xl:size-7 @max-5xl:px-0', selected && 'border-ring/60')} />} />}>
           <ListFilter aria-hidden="true" className="size-3.5" />
-          <span className={cn('truncate', !selected && '@max-5xl:sr-only')}>{selected ? <bdi>{selected.label}</bdi> : 'All sources'}</span>
+          <span className={cn('truncate', !selected && '@max-5xl:sr-only')}>{selected ? <bdi>{selected.label}</bdi> : tr('hyperTaskHub.page.allSources')}</span>
         </DropdownMenuTrigger>
-        <TooltipContent>{selected ? `Showing ${selected.label}` : 'Filter by source'}</TooltipContent>
+        <TooltipContent>{selected ? tr('hyperTaskHub.page.showingSource', { namedArgs: { source: selected.label } }) : tr('hyperTaskHub.page.filterBySource')}</TooltipContent>
       </Tooltip>
       <DropdownMenuContent align="end" className="w-64">
         <DropdownMenuGroup>
-          <DropdownMenuLabel>Show tasks from</DropdownMenuLabel>
+          <DropdownMenuLabel>{tr('hyperTaskHub.page.showTasksFrom')}</DropdownMenuLabel>
           <DropdownMenuRadioGroup value={filters.connectionId ?? ''} onValueChange={value => onFilters({ ...filters, connectionId: value ? String(value) : null })}>
-            <DropdownMenuRadioItem value="">All sources</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="">{tr('hyperTaskHub.page.allSources')}</DropdownMenuRadioItem>
             {connections.map(source => <DropdownMenuRadioItem key={source.connectionId} value={source.connectionId}><bdi className="truncate">{source.label}</bdi></DropdownMenuRadioItem>)}
           </DropdownMenuRadioGroup>
         </DropdownMenuGroup>
@@ -200,6 +204,7 @@ export function HyperTaskHubFiltersBar({ snapshot, filters, onFilters }: { snaps
 }
 
 export function HyperTaskHubView({ snapshot, loading, error, refreshing, nowMs = Date.now(), view, onViewChange, onRefresh, onRetry, onFeedback, onOpenSource, onOpenHandle, onSetup }: HyperTaskHubViewProps) {
+  const { tr } = useTr();
   const [filters, setFilters] = useState<HyperTaskHubFilterState>({ query: '', connectionId: null });
   const [triageCollapsed, setTriageCollapsed] = useState(false);
   const [offlineDismissed, setOfflineDismissed] = useState(hyperHubOfflineDismissed);
@@ -262,17 +267,17 @@ export function HyperTaskHubView({ snapshot, loading, error, refreshing, nowMs =
   const offline = configured.length > 0 && configured.every(source => source.status === 'stale' || source.status === 'error');
   const lastSuccess = configured.map(source => source.lastSuccess?.iso).filter((iso): iso is string => !!iso).sort().at(-1);
   const zone = snapshot?.settings.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const dateLabel = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short', timeZone: zone }).format(nowMs);
+  const dateLabel = new Intl.DateTimeFormat(useI18nStore.getState().locale, { weekday: 'short', day: 'numeric', month: 'short', timeZone: zone }).format(nowMs);
 
   return <div data-hyper-task-hub className="@container flex h-full min-h-0 flex-col bg-background text-foreground">
     <header data-hyper-task-hub-header className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b px-4 py-2">
       <div className="flex min-w-0 shrink-0 items-center gap-2.5">
-        <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted"><ListTodo aria-hidden="true" className="size-4 text-muted-foreground" /></div>
+        <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted"><HyperListTodoIcon aria-hidden="true" className="size-4 text-muted-foreground" /></div>
         <div className="min-w-0">
           <h1 className="truncate text-base font-semibold leading-tight tracking-tight">Task Hub</h1>
           <p className="truncate text-[11px] leading-tight text-muted-foreground">
-            {dateLabel}{snapshot && !needsSetup ? ` · ${openCount} open` : ''}
-            {triageTotal > 0 && <> · <button type="button" className="underline-offset-2 hover:text-foreground hover:underline" onClick={() => setTriageCollapsed(false)}>{triageTotal} to triage</button></>}
+            {dateLabel}{snapshot && !needsSetup ? ' · ' + tr('hyperTaskHub.board.openCount', { namedArgs: { count: openCount } }) : ''}
+            {triageTotal > 0 && <> · <button type="button" className="underline-offset-2 hover:text-foreground hover:underline" onClick={() => setTriageCollapsed(false)}>{tr('hyperTaskHub.board.triageCount', { namedArgs: { count: triageTotal } })}</button></>}
           </p>
         </div>
       </div>
@@ -284,28 +289,28 @@ export function HyperTaskHubView({ snapshot, loading, error, refreshing, nowMs =
         {snapshot && !needsSetup && <>
           <HyperTaskHubFiltersBar snapshot={snapshot} filters={filters} onFilters={setFilters} />
           <span aria-hidden="true" className="hidden h-4 w-px shrink-0 bg-border @min-4xl:block" />
-          <ToggleGroup aria-label="Task Hub view" variant="outline" size="sm" spacing={0} value={[view]} onValueChange={value => { if (value[0]) onViewChange(value[0] as HyperTaskHubViewId); }}>
-            {hyperTaskHubViews.map((item, index) => <Tooltip key={item.id}><TooltipTrigger render={<ToggleGroupItem value={item.id} aria-label={item.label} aria-keyshortcuts={String(index + 1)} />}>{item.icon}<span className="@max-6xl:sr-only">{item.label}</span></TooltipTrigger><TooltipContent>{item.label} · {index + 1}</TooltipContent></Tooltip>)}
+          <ToggleGroup aria-label={tr('hyperTaskHub.page.taskHubView')} variant="outline" size="sm" spacing={0} value={[view]} onValueChange={value => { if (value[0]) onViewChange(value[0] as HyperTaskHubViewId); }}>
+            {hyperTaskHubViews.map((item, index) => <Tooltip key={item.id}><TooltipTrigger render={<ToggleGroupItem value={item.id} aria-label={tr(item.label)} aria-keyshortcuts={String(index + 1)} />}>{item.icon}<span className="@max-6xl:sr-only">{tr(item.label)}</span></TooltipTrigger><TooltipContent>{tr(item.label)} · {index + 1}</TooltipContent></Tooltip>)}
           </ToggleGroup>
         </>}
         <Tooltip>
-          <TooltipTrigger render={<Button type="button" variant="outline" size="sm" aria-label={refreshing ? 'Refreshing…' : 'Refresh'} disabled={!snapshot || refreshing} onClick={onRefresh} className="@max-[86rem]:size-7 @max-[86rem]:px-0" />}>
+          <TooltipTrigger render={<Button type="button" variant="outline" size="sm" aria-label={refreshing ? tr('hyperTaskHub.page.refreshing') : tr('hyperTaskHub.page.refresh')} disabled={!snapshot || refreshing} onClick={onRefresh} className="@max-[86rem]:size-7 @max-[86rem]:px-0" />}>
             <RefreshCw aria-hidden="true" className={cn('size-3.5', refreshing && 'animate-spin')} />
-            <span className="@max-[86rem]:sr-only">{refreshing ? 'Refreshing…' : 'Refresh'}</span>
+            <span className="@max-[86rem]:sr-only">{refreshing ? tr('hyperTaskHub.page.refreshing') : tr('hyperTaskHub.page.refresh')}</span>
           </TooltipTrigger>
-          <TooltipContent>{refreshing ? 'Refreshing…' : 'Refresh'}</TooltipContent>
+          <TooltipContent>{refreshing ? tr('hyperTaskHub.page.refreshing') : tr('hyperTaskHub.page.refresh')}</TooltipContent>
         </Tooltip>
-        {(() => { const label = snapshot?.settings.setupComplete ? 'Task Hub settings' : 'Set up Task Hub'; return <Tooltip><TooltipTrigger render={<Button type="button" variant="ghost" size="icon-sm" aria-label={label} onClick={onSetup} />}><Settings className="size-4" /></TooltipTrigger><TooltipContent>{label}</TooltipContent></Tooltip>; })()}
+        {(() => { const label = snapshot?.settings.setupComplete ? tr('hyperTaskHub.page.taskHubSettings') : tr('hyperTaskHub.page.setUpTaskHub'); return <Tooltip><TooltipTrigger render={<Button type="button" variant="ghost" size="icon-sm" aria-label={label} onClick={onSetup} />}><Settings className="size-4" /></TooltipTrigger><TooltipContent>{label}</TooltipContent></Tooltip>; })()}
       </div>
     </header>
     {snapshot && offline && !offlineDismissed && <Alert variant="warning" className="mx-4 mt-3 w-auto">
       <TriangleAlert className="size-4" />
-      <AlertTitle>Showing cached tasks</AlertTitle>
-      <AlertDescription>The sources could not be refreshed{lastSuccess ? `. Last update ${new Intl.DateTimeFormat(undefined, { timeStyle: 'short', dateStyle: 'short' }).format(Date.parse(lastSuccess))}` : ''}.</AlertDescription>
-      <AlertAction><Button variant="ghost" size="sm" onClick={() => { hyperHubOfflineDismissed = true; setOfflineDismissed(true); }}>Dismiss</Button></AlertAction>
+      <AlertTitle>{tr('hyperTaskHub.page.showingCachedTasks')}</AlertTitle>
+      <AlertDescription>{tr('hyperTaskHub.page.refreshFailed')}{lastSuccess ? tr('hyperTaskHub.page.lastUpdate', { namedArgs: { date: new Intl.DateTimeFormat(useI18nStore.getState().locale, { timeStyle: 'short', dateStyle: 'short' }).format(Date.parse(lastSuccess)) } }) : ''}.</AlertDescription>
+      <AlertAction><Button variant="ghost" size="sm" onClick={() => { hyperHubOfflineDismissed = true; setOfflineDismissed(true); }}>{tr('hyperTaskHub.board.dismiss')}</Button></AlertAction>
     </Alert>}
     {loading && !snapshot ? <HyperTaskHubLoading />
-      : error && !snapshot ? <Empty className="flex-1"><EmptyHeader><EmptyMedia variant="icon"><TriangleAlert className="size-5 text-destructive" /></EmptyMedia><EmptyTitle>Task Hub could not be loaded</EmptyTitle><EmptyDescription>{error}</EmptyDescription></EmptyHeader><EmptyContent><Button variant="outline" onClick={onRetry}>Try again</Button></EmptyContent></Empty>
+      : error && !snapshot ? <Empty className="flex-1"><EmptyHeader><EmptyMedia variant="icon"><TriangleAlert className="size-5 text-destructive" /></EmptyMedia><EmptyTitle>{tr('hyperTaskHub.page.taskHubCouldNotBeLoaded')}</EmptyTitle><EmptyDescription>{error}</EmptyDescription></EmptyHeader><EmptyContent><Button variant="outline" onClick={onRetry}>{tr('hyperTaskHub.page.tryAgain')}</Button></EmptyContent></Empty>
       : !snapshot ? null
       : needsSetup ? <HyperTaskHubConnect onSetup={onSetup} />
       : view === 'focus' && today ? <HyperFocusView snapshot={snapshot} today={today} filters={selectorFilters} query={filters.query} nowMs={nowMs} actions={actions} writes={writes} differs={differs}
@@ -323,6 +328,6 @@ export function HyperTaskHubView({ snapshot, loading, error, refreshing, nowMs =
           suggestions={suggestions} isPreview={isPreview} cycles={cycles} writes={writes} differs={differs}
           renderWhy={(task, ranked) => <HyperWhyPopover ranked={ranked} title={task.title} zone={zone} movedByOwner={task.manualOrder !== undefined} />} />}
     {error && snapshot && <p role="status" className="border-t px-4 py-1.5 text-xs text-destructive">{error}</p>}
-    <span className="sr-only" aria-live="polite">{refreshing ? 'Refreshing tasks' : ''}</span>
+    <span className="sr-only" aria-live="polite">{refreshing ? tr('hyperTaskHub.page.refreshingTasks') : ''}</span>
   </div>;
 }

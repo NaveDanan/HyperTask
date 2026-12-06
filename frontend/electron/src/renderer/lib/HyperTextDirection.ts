@@ -1,4 +1,4 @@
-// Adapted from t3code (packages/shared/src/textDirection.ts), Copyright (c) 2026 T3 Tools Inc., MIT License. See LICENSE.t3code.
+// Adapted from t3code (packages/shared/src/textDirection.ts), Copyright (c) 2026 T3 Tools Inc., MIT License. See features/hyper-bots/prompt/LICENSE.t3code.
 export type TextDirection = "ltr" | "rtl";
 
 // Hebrew through Arabic Extended-A, their presentation forms, and the
@@ -32,9 +32,9 @@ function wordDirection(word: string): TextDirection | undefined {
 }
 
 /**
- * `dir="auto"` misreads Arabic prose that opens with an English term.
+ * `dir="auto"` starts Hebrew or Arabic prose on the left if it opens with an English term.
  * Each sentence follows its main language by word count, and the text follows most of its
- * sentences, so one long English sentence cannot outvote the Arabic ones around it.
+ * sentences, so one long English sentence cannot outvote the Hebrew or Arabic ones around it.
  * Sentence ties use the whole-text word majority, then the first word.
  */
 export function textDirection(text: string): TextDirection | undefined {
@@ -43,4 +43,18 @@ export function textDirection(text: string): TextDirection | undefined {
     text.split(SENTENCE_END).map((sentence) => majority(sentence.split(/\s+/).map(wordDirection))),
     () => majority(text.split(/\s+/).map(wordDirection)),
   );
+}
+
+/**
+ * Plain text split into its lines, each with its own direction the way the composer lays out its blocks
+ * (HyperPromptDirection): a line follows its own main language, and a line without letters continues the one above.
+ * The lines joined with "\n" are the text unchanged.
+ */
+export function textLineDirections(text: string): { line: string; dir: TextDirection | undefined }[] {
+  let previous: TextDirection | undefined;
+  return text.split("\n").map((line) => {
+    const dir = textDirection(line) ?? previous;
+    previous = dir;
+    return { line, dir };
+  });
 }

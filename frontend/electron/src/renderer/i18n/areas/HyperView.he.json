@@ -1,0 +1,90 @@
+{
+  "hyperView": {
+    "unavailablePageType": "סוג הדף הזה יהיה זמין בעדכון עתידי של גרסת שולחן העבודה.",
+    "actions": "פעולות",
+    "smileysPeople": "פרצופים ואנשים",
+    "animalsNature": "חיות וטבע",
+    "foodDrink": "אוכל ושתייה",
+    "activities": "פעילויות",
+    "travelPlaces": "נסיעות ומקומות",
+    "objects": "חפצים",
+    "symbols": "סמלים",
+    "flags": "דגלים",
+    "emojis": "אימוג׳י",
+    "icons": "סמלים",
+    "search": "חיפוש",
+    "decreaseFontSize": "הקטנת גודל הגופן",
+    "increaseFontSize": "הגדלת גודל הגופן",
+    "unimplemented": "טרם נתמך",
+    "cannotPublishReadonly": "ההרשאה שלך היא לקריאה בלבד, ולכן אין לך אפשרות לפרסם את הדף.",
+    "teamSpace": "מרחב צוות",
+    "private": "פרטי",
+    "shared": "משותף",
+    "accessOnlyYou": "רק לך יש גישה",
+    "archived": "בארכיון",
+    "retiredChat": "OpenBot Chat יצא משימוש. אפשר לפתוח שיחה חדשה דרך Hyper-Bot."
+  },
+  "shareAction": {
+    "publishOnHypertask": "פרסום ב-HyperTask",
+    "shareTabTitle": "הזמנה לשיתוף פעולה",
+    "shareTabDescription": "שיתוף פעולה פשוט עם כל מי שצריך",
+    "copyLinkSuccess": "הקישור הועתק ללוח",
+    "copyShareLink": "העתקת קישור השיתוף",
+    "copyLinkFailed": "לא הצלחנו להעתיק את הקישור ללוח",
+    "copyLinkToBlockSuccess": "הקישור לבלוק הועתק ללוח",
+    "copyLinkToBlockFailed": "לא הצלחנו להעתיק את הקישור לבלוק ללוח",
+    "manageAllSites": "ניהול כל האתרים",
+    "updatePathName": "עדכון שם הנתיב"
+  },
+  "publish": {
+    "spaceHasNotBeenPublished": "עדיין אין תמיכה בפרסום מרחב",
+    "copy": {
+      "fileBlock": "הקישור לקובץ הועתק ללוח"
+    },
+    "onlyGridViewCanBePublished": "אפשר לפרסם רק תצוגת טבלה",
+    "database": {
+      "zero": "פרסום {} תצוגות שנבחרו",
+      "one": "פרסום תצוגה אחת שנבחרה",
+      "two": "פרסום {} תצוגות שנבחרו",
+      "many": "פרסום {} תצוגות שנבחרו",
+      "other": "פרסום {} תצוגות שנבחרו"
+    },
+    "mustSelectPrimaryDatabase": "חובה לבחור את התצוגה הראשית",
+    "noDatabaseSelected": "לא נבחר מסד נתונים. יש לבחור לפחות מסד נתונים אחד.",
+    "unableToDeselectPrimaryDatabase": "אי אפשר לבטל את הבחירה במסד הנתונים הראשי",
+    "saveThisPage": "להתחיל מהתבנית הזאת",
+    "duplicateTitle": "לאן להוסיף?",
+    "selectWorkspace": "בחירת סביבת עבודה",
+    "addTo": "הוספה אל",
+    "duplicateSuccessfully": "נוסף לסביבת העבודה שלך",
+    "duplicateSuccessfullyDescription": "HyperTask לא מותקן? ההורדה תתחיל אוטומטית אחרי לחיצה על 'הורדה'.",
+    "downloadIt": "הורדה",
+    "openApp": "פתיחה באפליקציה",
+    "duplicateFailed": "השכפול נכשל",
+    "membersCount": {
+      "zero": "אין חברים",
+      "one": "חבר אחד",
+      "two": "{count} חברים",
+      "many": "{count} חברים",
+      "other": "{count} חברים"
+    },
+    "useThisTemplate": "שימוש בתבנית"
+  },
+  "lockPage": {
+    "lockPage": "נעול",
+    "reLockPage": "נעילה מחדש",
+    "lockTooltip": "הדף נעול כדי למנוע עריכה בטעות. אפשר ללחוץ כדי לבטל את הנעילה.",
+    "pageLockedToast": "הדף ננעל. העריכה מושבתת עד שמישהו יבטל את הנעילה.",
+    "lockedOperationTooltip": "הדף נעול כדי למנוע עריכה בטעות."
+  },
+  "trash": {
+    "restore": "שחזור",
+    "restorePage": {
+      "title": "שחזור: {}",
+      "caption": "לשחזר את הדף הזה?"
+    }
+  },
+  "deletePagePrompt": {
+    "deletePermanentDescription": "למחוק את הדף הזה לצמיתות? זאת פעולה בלתי הפיכה."
+  }
+}

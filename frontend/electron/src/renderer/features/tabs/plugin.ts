@@ -56,6 +56,12 @@ export const localToolPlugin = (toolId: LocalToolId): Plugin => ({
   title: toolId === 'home' ? 'Home' : toolId === 'jira' ? 'Jira' : toolId === 'nod' ? 'Nod assistant' : toolId === 'bots' ? 'Hyper-Bot' : 'Task Hub',
 });
 
+export function hyperLocalizedTabPlugin(plugin: Plugin, tr: (key: string) => string): Plugin {
+  if (plugin.kind !== 'localTool') return plugin;
+  const key = plugin.toolId === 'home' ? 'hyperWorkspace.sidebar.home' : plugin.toolId === 'nod' ? 'hyperWorkspace.tabs.nodAssistant' : null;
+  return key ? { ...plugin, title: tr(key) } : plugin;
+}
+
 export function pluginTypeForLayout(layout: ViewLayoutPB): PluginType {
   switch (layout) {
     case ViewLayoutPB.Grid:

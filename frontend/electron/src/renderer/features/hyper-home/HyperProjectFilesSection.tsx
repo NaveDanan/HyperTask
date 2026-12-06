@@ -84,7 +84,7 @@ export function HyperProjectFilesSection({ projectId, projectName }: { projectId
   return (
     <details data-slot="hyper-project-files" className="group border-b border-border px-4 py-2">
       <summary className="flex cursor-pointer list-none items-center gap-2 rounded-sm text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-        <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90 rtl:rotate-180 rtl:group-open:rotate-90 motion-reduce:transition-none" aria-hidden="true" />
+        <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform hyper-mirror-icon group-open:rotate-[calc(90deg*var(--hyper-inline-sign))] motion-reduce:transition-none" aria-hidden="true" />
         <FolderOpen className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         {tr('hyperProjectFiles.title')}
         <span className="text-xs font-normal text-muted-foreground tabular-nums">

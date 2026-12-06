@@ -1,4 +1,5 @@
 import { cn } from '@/lib/utils';
+import { useI18nStore, useTr } from '@/i18n';
 
 const PALETTE = [
   'var(--chart-1, var(--primary, #2563eb))',
@@ -16,6 +17,8 @@ function seriesColor(color: string | undefined, index: number): string {
 }
 
 function formatAxisNumber(value: number): string {
+  const locale = useI18nStore.getState().locale;
+  if (locale !== 'en-US') return new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
   if (!Number.isFinite(value)) return '0';
   const abs = Math.abs(value);
   if (abs >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
@@ -32,6 +35,7 @@ export interface HyperOpenUiBarChartProps {
 }
 
 export function HyperOpenUiBarChart({ labels, series, title, horizontal, className }: HyperOpenUiBarChartProps) {
+  const { tr } = useTr();
   const safeLabels = Array.isArray(labels) ? labels : [];
   const safeSeries = Array.isArray(series) ? series : [];
   const allValues = safeSeries.flatMap(s => (Array.isArray(s.data) ? s.data : [])).filter(Number.isFinite);
@@ -40,9 +44,7 @@ export function HyperOpenUiBarChart({ labels, series, title, horizontal, classNa
   if (!safeLabels.length || !safeSeries.length) {
     return (
       <div className={cn('rounded-lg border border-border bg-card p-3 text-xs text-muted-foreground', className)}>
-        {title && <p className="mb-1 font-medium text-foreground">{title}</p>}
-        No chart data available.
-      </div>
+        {title && <p className="mb-1 font-medium text-foreground">{title}</p>}{tr('hyperOpenBot.interactive.noChartDataAvailable')}</div>
     );
   }
 
@@ -50,7 +52,7 @@ export function HyperOpenUiBarChart({ labels, series, title, horizontal, classNa
     return (
       <div className={cn('grid min-w-0 gap-2 rounded-lg border border-border bg-card p-3', className)}>
         {title && <h4 className="text-sm font-medium text-foreground">{title}</h4>}
-        <div className="grid gap-2" role="img" aria-label={title ? `${title} bar chart` : 'Bar chart'}>
+        <div className="grid gap-2" role="img" aria-label={title ? tr('hyperOpenBot.interactive.namedBarChart', { namedArgs: { title } }) : tr('hyperOpenBot.interactive.barChart')}>
           {safeLabels.map((label, rowIndex) => (
             <div key={`${label}-${rowIndex}`} className="grid gap-1">
               <div className="flex items-center justify-between gap-2 text-xs">
@@ -99,7 +101,7 @@ export function HyperOpenUiBarChart({ labels, series, title, horizontal, classNa
         viewBox={`0 0 ${width} ${height}`}
         className="h-auto w-full overflow-visible"
         role="img"
-        aria-label={title ? `${title} bar chart` : 'Bar chart'}
+        aria-label={title ? tr('hyperOpenBot.interactive.namedBarChart', { namedArgs: { title } }) : tr('hyperOpenBot.interactive.barChart')}
       >
         {ticks.map(t => {
           const y = pad.top + plotH * (1 - t);
@@ -163,15 +165,14 @@ export interface HyperOpenUiLineChartProps {
 }
 
 export function HyperOpenUiLineChart({ labels, series, title, area, className }: HyperOpenUiLineChartProps) {
+  const { tr } = useTr();
   const safeLabels = Array.isArray(labels) ? labels : [];
   const safeSeries = Array.isArray(series) ? series : [];
   const allValues = safeSeries.flatMap(s => (Array.isArray(s.data) ? s.data : [])).filter(Number.isFinite);
   if (!safeLabels.length || !safeSeries.length || !allValues.length) {
     return (
       <div className={cn('rounded-lg border border-border bg-card p-3 text-xs text-muted-foreground', className)}>
-        {title && <p className="mb-1 font-medium text-foreground">{title}</p>}
-        No chart data available.
-      </div>
+        {title && <p className="mb-1 font-medium text-foreground">{title}</p>}{tr('hyperOpenBot.interactive.noChartDataAvailable')}</div>
     );
   }
 
@@ -196,7 +197,7 @@ export function HyperOpenUiLineChart({ labels, series, title, area, className }:
         viewBox={`0 0 ${width} ${height}`}
         className="h-auto w-full overflow-visible"
         role="img"
-        aria-label={title ? `${title} line chart` : 'Line chart'}
+        aria-label={title ? tr('hyperOpenBot.interactive.namedLineChart', { namedArgs: { title } }) : tr('hyperOpenBot.interactive.lineChart')}
       >
         {ticks.map(t => {
           const val = minVal + span * t;
@@ -252,15 +253,14 @@ export interface HyperOpenUiPieChartProps {
 }
 
 export function HyperOpenUiPieChart({ slices, title, donut, className }: HyperOpenUiPieChartProps) {
+  const { tr } = useTr();
   const safeSlices = (Array.isArray(slices) ? slices : []).filter(slice => Number.isFinite(slice.value) && slice.value > 0);
   const total = safeSlices.reduce((sum, slice) => sum + slice.value, 0);
 
   if (!safeSlices.length || total <= 0) {
     return (
       <div className={cn('rounded-lg border border-border bg-card p-3 text-xs text-muted-foreground', className)}>
-        {title && <p className="mb-1 font-medium text-foreground">{title}</p>}
-        No chart data available.
-      </div>
+        {title && <p className="mb-1 font-medium text-foreground">{title}</p>}{tr('hyperOpenBot.interactive.noChartDataAvailable')}</div>
     );
   }
 
@@ -307,7 +307,7 @@ export function HyperOpenUiPieChart({ slices, title, donut, className }: HyperOp
           viewBox={`0 0 ${size} ${size}`}
           className="size-36 shrink-0"
           role="img"
-          aria-label={title ? `${title} ${donut ? 'donut' : 'pie'} chart` : 'Pie chart'}
+          aria-label={title ? tr(donut ? 'hyperOpenBot.interactive.namedDonutChart' : 'hyperOpenBot.interactive.namedPieChart', { namedArgs: { title } }) : tr('hyperOpenBot.interactive.pieChart')}
         >
           {arcs.map((arc, i) =>
             arc.fullCircle ? (

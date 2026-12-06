@@ -1616,5 +1616,14 @@
       "write": "Měnit buňky v otevřených sešitech Excelu",
       "save": "Ukládat otevřené sešity Excelu"
     }
+  },
+  "hyperBotMailOrganize": {
+    "tools": {
+      "listFolders": "Vypsat složky pošty",
+      "listCategories": "Vypsat kategorie pošty",
+      "move": "Přesouvat poštu do složek",
+      "createFolder": "Vytvářet složky pošty",
+      "update": "Označovat poštu, přidávat příznaky a kategorie"
+    }
   }
 }

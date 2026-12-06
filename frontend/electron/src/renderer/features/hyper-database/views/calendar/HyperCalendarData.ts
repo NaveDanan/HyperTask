@@ -1,3 +1,4 @@
+import { tr as translate } from '@/i18n';
 import { TZDate } from '@date-fns/tz';
 import { addDays, addHours, format, startOfDay } from 'date-fns';
 import { SelectOptionColorPB } from '@shared/protobuf/hyper-database2/select_option_entities_pb';
@@ -40,7 +41,7 @@ export function hyperCalendarMapEvent(event: HyperCalendarEvent, dateCell: Hyper
   const allDay = !event.includeTime;
   const end = event.endTimestamp === null ? null : hyperCalendarDate(event.endTimestamp, timeZone);
   return {
-    id: event.rowId, title: event.title.trim() || 'Untitled',
+    id: event.rowId, title: event.title.trim() || translate('hyperDatabase.untitled'),
     start: allDay ? startOfDay(start) : start,
     end: allDay ? addDays(startOfDay(end ?? start), 1) : end && end > start ? end : addHours(start, 1),
     allDay, readOnly: Boolean(dateCell?.error),
@@ -66,8 +67,8 @@ function hyperCalendarInputDate(date: string, time: string, timeZone: string) {
 export function hyperCalendarDraftDates(draft: HyperCalendarDraft, timeZone: string) {
   const start = hyperCalendarInputDate(draft.startDate, draft.allDay ? '00:00' : draft.startTime, timeZone);
   const end = hyperCalendarInputDate(draft.endDate, draft.allDay ? '00:00' : draft.endTime, timeZone);
-  if (!start || (draft.isRange && !end)) return { error: 'Choose a valid date and time.' } as const;
-  if (draft.isRange && end && end < start) return { error: 'End must be after start' } as const;
+  if (!start || (draft.isRange && !end)) return { error: translate('hyperDatabase.invalidDateTime') } as const;
+  if (draft.isRange && end && end < start) return { error: translate('hyperDatabase.endAfterStart') } as const;
   return { start, end: draft.isRange ? end : null } as const;
 }
 export function hyperCalendarUpdateMutation(update: EventCalendarProposedUpdate<HyperCalendarEventData>, previous: HyperCell | undefined): HyperCellMutation {
@@ -78,7 +79,7 @@ export function hyperCalendarUpdateMutation(update: EventCalendarProposedUpdate<
 }
 export async function hyperCalendarWriteUpdate(controller: Pick<HyperDatabaseController, 'moveCalendarEvent' | 'updateCell'>, update: EventCalendarProposedUpdate<HyperCalendarEventData>, previous: HyperCell | undefined) {
   const fieldId = update.event.data?.dateFieldId;
-  if (!fieldId || update.event.readOnly || previous?.error) throw new Error('This event cannot be changed.');
+  if (!fieldId || update.event.readOnly || previous?.error) throw new Error(translate('hyperDatabase.eventReadOnly'));
   if (update.source === 'drag' && !update.allDay && update.allDay === Boolean(update.event.allDay)) {
     await controller.moveCalendarEvent(update.event.id, fieldId, hyperCalendarSeconds(update.start));
   } else await controller.updateCell(update.event.id, fieldId, hyperCalendarUpdateMutation(update, previous));
@@ -86,7 +87,7 @@ export async function hyperCalendarWriteUpdate(controller: Pick<HyperDatabaseCon
 export function hyperCalendarError(error: unknown) {
   if (error instanceof Error) return error.message;
   if (error && typeof error === 'object' && 'msg' in error) return String(error.msg);
-  return 'The calendar could not be updated. Please try again.';
+  return translate('hyperDatabase.calendarUpdateError');
 }
 
 export function hyperCalendarTypeOnlyUpdate<T>(drag: EventCalendarDragState<T> | null): EventCalendarProposedUpdate<T> | null {

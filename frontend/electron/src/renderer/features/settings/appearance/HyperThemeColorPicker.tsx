@@ -1,5 +1,6 @@
 // Ported from t3code (apps/web/src/components/settings/ThemeColorPicker.tsx), Copyright (c) 2026 T3 Tools Inc., MIT License. See NOTICE.md in this folder.
 
+import { useTr, tr as translateNow } from '@/i18n';
 import { memo, useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { hexToHsv, hsvToHex, themeColorToHex, type HsvColor } from '@/theme/HyperThemeColorMath';
@@ -15,23 +16,23 @@ import {
 import { Tooltip, TooltipPopup, TooltipTrigger } from './HyperSettingsControls';
 export function getThemeRoleLabel(role: ThemeColorRole): string {
   const labels: Partial<Record<ThemeColorRole, string>> = {
-    canvas: 'Background',
-    toolbar: 'Toolbar background',
-    toolbarForeground: 'Toolbar text',
-    toolbarBorder: 'Toolbar border',
-    toolbarControl: 'Toolbar control',
-    toolbarControlForeground: 'Toolbar control text',
-    toolbarControlHover: 'Toolbar control hover',
-    accent: 'Accent color',
-    errorForeground: 'Error text',
-    errorSurface: 'Error background',
-    warningForeground: 'Warning text',
-    warningSurface: 'Warning background',
-    updateForeground: 'Update text',
-    updateSurface: 'Update background',
+    canvas: 'hyperSettings.themeColorPicker.roles.canvas',
+    toolbar: 'hyperSettings.themeColorPicker.roles.toolbar',
+    toolbarForeground: 'hyperSettings.themeColorPicker.roles.toolbarForeground',
+    toolbarBorder: 'hyperSettings.themeColorPicker.roles.toolbarBorder',
+    toolbarControl: 'hyperSettings.themeColorPicker.roles.toolbarControl',
+    toolbarControlForeground: 'hyperSettings.themeColorPicker.roles.toolbarControlForeground',
+    toolbarControlHover: 'hyperSettings.themeColorPicker.roles.toolbarControlHover',
+    accent: 'hyperSettings.themeColorPicker.roles.accent',
+    errorForeground: 'hyperSettings.themeColorPicker.roles.errorForeground',
+    errorSurface: 'hyperSettings.themeColorPicker.roles.errorSurface',
+    warningForeground: 'hyperSettings.themeColorPicker.roles.warningForeground',
+    warningSurface: 'hyperSettings.themeColorPicker.roles.warningSurface',
+    updateForeground: 'hyperSettings.themeColorPicker.roles.updateForeground',
+    updateSurface: 'hyperSettings.themeColorPicker.roles.updateSurface',
   };
   const label = labels[role];
-  if (label) return label;
+  if (label) return translateNow(label);
   return role.replace(/([A-Z])/g, ' $1').replace(/^./, (character) => character.toUpperCase());
 }
 
@@ -112,6 +113,7 @@ function ThemeColorPickerPanel({
   committer: FrameCommitter;
   onChange: (value: string) => void;
 }) {
+  const { tr } = useTr();
   const normalizedValue = normalizeThemePickerColor(value);
   const alphaSuffix = themePickerAlphaSuffix(value);
   const [hsv, setHsv] = useState(() => hexToHsv(normalizedValue));
@@ -165,14 +167,14 @@ function ThemeColorPickerPanel({
       <div className="flex items-center justify-between border-b border-border/70 px-4 py-3">
         <div className="min-w-0">
           <p className="truncate text-xs font-semibold text-foreground">{label}</p>
-          <p className="text-2xs text-muted-foreground">Choose a color</p>
+          <p className="text-2xs text-muted-foreground">{tr('hyperSettings.themeColorPicker.chooseAColor')}</p>
         </div>
         <span className="size-7 shrink-0 rounded-full shadow-sm" style={{ backgroundColor: currentColor }} />
       </div>
       <div className="grid gap-3 px-3 pb-3 pt-3">
         <ColorSaturationValuePlane label={label} value={hsv} onChange={commitHsv} onInteractionEnd={committer.flush} />
         <ColorHueSlider
-          label={`${label} hue`}
+          label={tr('hyperSettings.themeColorPicker.valueHue', { namedArgs: { value: String(label) } })}
           value={hsv.h}
           onChange={(h) => commitHsv({ ...hsv, h })}
           onInteractionEnd={committer.flush}
@@ -183,7 +185,7 @@ function ThemeColorPickerPanel({
             <span className="flex min-w-0 items-center gap-2 rounded-lg border border-input bg-background px-2 focus-within:border-ring">
               <span className="size-3.5 shrink-0 rounded-full" style={{ backgroundColor: currentColor }} />
               <input
-                aria-label={`${label} picker hex value`}
+                aria-label={tr('hyperSettings.themeColorPicker.valuePickerHexValue', { namedArgs: { value: String(label) } })}
                 className="h-8 min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground outline-none"
                 onBlur={() => {
                   setIsEditingText(false);
@@ -203,7 +205,7 @@ function ThemeColorPickerPanel({
             <span className="px-1 text-3xs font-semibold uppercase tracking-widest text-muted-foreground">RGB</span>
             <span className="flex min-w-0 items-center rounded-lg border border-input bg-background px-2 focus-within:border-ring">
               <input
-                aria-label={`${label} picker RGB value`}
+                aria-label={tr('hyperSettings.themeColorPicker.valuePickerRgbValue', { namedArgs: { value: String(label) } })}
                 className="h-8 min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground outline-none"
                 onBlur={() => {
                   setIsEditingText(false);
@@ -240,6 +242,7 @@ function ThemeColorPicker({
   onEditCancel?: () => void;
   onInteract?: () => void;
 }) {
+  const { tr } = useTr();
   const [committer] = useState(createFrameCommitter);
   // Escape reverts the edit, so commits after it (the pending frame flushed on close, or a drag
   // still firing through the exit animation) are dropped instead of landing on the restored colors.
@@ -265,7 +268,7 @@ function ThemeColorPicker({
             <PopoverTrigger
               render={
                 <button
-                  aria-label={`Choose ${label} color`}
+                  aria-label={tr('hyperSettings.themeColorPicker.chooseValueColor', { namedArgs: { value: String(label) } })}
                   className="relative flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-foreground/30 transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring"
                   onFocus={onInteract}
                   onPointerDown={onInteract}
@@ -277,7 +280,7 @@ function ThemeColorPicker({
             />
           }
         />
-        <TooltipPopup side="top">{`Choose ${label} color`}</TooltipPopup>
+        <TooltipPopup side="top">{tr('hyperSettings.themeColorPicker.chooseValueColor', { namedArgs: { value: String(label) } })}</TooltipPopup>
       </Tooltip>
       <PopoverPopup align="end" padding="none" data-theme-editor-panel="" side="bottom" sideOffset={10}>
         <ThemeColorPickerPanel
@@ -314,7 +317,9 @@ export const ThemeColorField = memo(function ThemeColorField({
   selected?: boolean;
   label?: string;
 }) {
+  const { tr } = useTr();
   const label = customLabel ?? getThemeRoleLabel(role);
+  const toggleUsage = tr(selected ? 'hyperSettings.themeColorPicker.hideUsage' : 'hyperSettings.themeColorPicker.showUsage');
   const isColorValue = isThemeColor(value);
   const swatchValue = isColorValue ? value : '#000000';
   const editorValue = value.trim().toLowerCase().startsWith('oklch(') ? (themeColorToHex(value) ?? value) : value;
@@ -331,9 +336,9 @@ export const ThemeColorField = memo(function ThemeColorField({
         <TooltipTrigger
           render={
             <button
-              aria-label={`${selected ? 'Hide' : 'Show'} ${label} usage`}
+              aria-label={tr('hyperSettings.themeColorPicker.value1Value2Usage', { namedArgs: { value1: toggleUsage, value2: String(label) } })}
               aria-pressed={selected}
-              className="flex min-w-0 flex-1 cursor-pointer items-center rounded-md text-left text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="flex min-w-0 flex-1 cursor-pointer items-center rounded-md text-start text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               onClick={() => onToggleSelected?.(role)}
               type="button"
             >
@@ -341,9 +346,9 @@ export const ThemeColorField = memo(function ThemeColorField({
             </button>
           }
         />
-        <TooltipPopup side="top">{`${selected ? 'Hide' : 'Show'} where ${label} is used`}</TooltipPopup>
+        <TooltipPopup side="top">{tr('hyperSettings.themeColorPicker.value1WhereValue2IsUsed', { namedArgs: { value1: toggleUsage, value2: String(label) } })}</TooltipPopup>
       </Tooltip>
-      <div className="ml-auto flex shrink-0 items-center gap-2">
+      <div className="ms-auto flex shrink-0 items-center gap-2">
         <ThemeColorPicker
           label={label}
           onChange={(nextValue) => onChange(role, nextValue)}
@@ -354,7 +359,7 @@ export const ThemeColorField = memo(function ThemeColorField({
         />
         <Input
           aria-invalid={!isColorValue}
-          aria-label={`${label} hex value`}
+          aria-label={tr('hyperSettings.themeColorPicker.valueHexValue', { namedArgs: { value: String(label) } })}
           className="w-28 shrink-0"
           font="mono"
           id={`${role}-hex`}

@@ -2,6 +2,7 @@
 // Adapted for HyperTask by NaveDanan: the environment's /ws/voice socket is the main process's IPC stream
 // (window.hypertask.hyperVoice.stream*); createIpcSpeechSocket gives it the WebSocket shape this file drives.
 // @effect-diagnostics globalTimers:off - imperative WebSocket callbacks own and clear their response deadline.
+import { tr as translateNow } from '@/i18n';
 import { msg } from "gt-i18n";
 import { translatableError } from "../translatable";
 import {
@@ -219,7 +220,7 @@ export function createIpcSpeechSocket(): WebSocket {
             }
             emit({ type: "ready" });
           } else {
-            if (!streamId) return emit({ type: "error", message: "Start speech transcription before finishing." });
+            if (!streamId) return emit({ type: "error", message: translateNow('hyperVoice.stream.startSpeechTranscriptionBeforeFinishing') });
             const result = await voice.streamFinish(streamId);
             finished = true;
             if (!result.ok) return emit({ type: "error", message: result.message });
@@ -231,7 +232,7 @@ export function createIpcSpeechSocket(): WebSocket {
       // Copy the view: IPC serializes the bytes, and the caller may reuse its buffer.
       const chunk = data.slice();
       run(async () => {
-        if (!streamId) return emit({ type: "error", message: "Start speech transcription before sending audio." });
+        if (!streamId) return emit({ type: "error", message: translateNow('hyperVoice.stream.startSpeechTranscriptionBeforeSendingAudio') });
         const result = await voice.streamFeed(streamId, chunk);
         if (!result.ok) return emit({ type: "error", message: result.message });
         emit({ type: "update", revision: result.value.revision, text: result.value.text });

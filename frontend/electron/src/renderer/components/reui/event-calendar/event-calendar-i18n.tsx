@@ -1,6 +1,11 @@
 // Title: Event Calendar I18n
 // Description: Default UI texts, date-format strings, and formatter functions for the event calendar, fully overridable per key.
 
+import { useMemo } from "react"
+import { he } from "date-fns/locale/he"
+import { useI18nStore } from "@/i18n"
+import { hyperReuiDayRange, hyperReuiDayTitle, hyperReuiEventTime } from "@/components/reui/HyperReuiDateFormat"
+
 import type {
   CalendarView,
   EventCalendarDateRange,
@@ -292,3 +297,64 @@ function mergeEventCalendarI18n(
 
 export { DEFAULT_EVENT_CALENDAR_I18N, mergeEventCalendarI18n }
 export type { EventCalendarI18nConfig, EventCalendarI18nOverrides }
+/** Supplies the renderer locale while preserving explicit consumer overrides. */
+export function useHyperEventCalendarLocale(overrides?: EventCalendarI18nOverrides) {
+  const locale = useI18nStore((state) => state.locale)
+  const translator = useI18nStore((state) => state.translator)
+  return useMemo(() => {
+    if (locale !== 'he') return { i18n: overrides, locale: undefined }
+    const number = new Intl.NumberFormat(locale)
+    const label = (key: string, namedArgs?: Record<string, string>) =>
+      translator.tr('hyperReui.calendar.' + key, { namedArgs })
+    const countLabel = (key: string, count: number) => translator.plural('hyperReui.calendar.' + key, count)
+    const i18n: EventCalendarI18nOverrides = {
+      labels: {
+        today: label("today"),
+        previous: label("previous"),
+        next: label("next"),
+        addEvent: label("addEvent"),
+        allDay: label("allDay"),
+        noEvents: label("noEvents"),
+        loading: label("loading"),
+        event: label("event"),
+        selectView: label("selectView"),
+        resources: label("resources"),
+        goToDate: label("goToDate"),
+        dropNotAllowed: label("dropNotAllowed"),
+        continues: label("continues"),
+        week: (weekNumber) => label('weekNumber', { number: number.format(weekNumber) }),
+        events: (count) => countLabel('events', count),
+        more: (count) => label('more', { count: number.format(count) }),
+        moreCompact: (count) => '+' + number.format(count),
+        timeFrom: (time) => label('timeFrom', { time }),
+        timeUntil: (time) => label('timeUntil', { time }),
+        timeRange: (from, to) => label('timeRange', { from, to }),
+        toggleDayEvents: (count) => countLabel('events', count),
+        ...overrides?.labels,
+      },
+      viewNames: {
+        month: label('month'), week: label('week'), day: label('day'), agenda: label('agenda'), resource: label('resource'),
+        days: (count) => countLabel('days', count),
+        ...overrides?.viewNames,
+      },
+      formats: {
+        dayTitle: 'PPPP', monthTitle: 'MMMM yyyy', timeGutter: 'HH:mm', timeGutterMinute: 'HH:mm',
+        eventTime: 'HH:mm', agendaDayHeader: 'EEEE, d MMMM', moreDayHeader: 'EEEE, d MMMM',
+        ...overrides?.formats,
+      },
+      functions: {
+        ...(!overrides?.formats ? {
+          formatTitle: (view, { date, activeRange }) => view === "month"
+            ? hyperReuiDayTitle(locale, date, { month: "long", year: "numeric" })
+            : view === "day" || view === "resource"
+              ? hyperReuiDayTitle(locale, date, { dateStyle: "full" })
+              : hyperReuiDayRange(locale, activeRange.start, activeRange.end),
+          formatEventTime: (start, end, allDay) => allDay ? label("allDay") : hyperReuiEventTime(locale, start, end),
+          formatDayRange: (range) => hyperReuiDayRange(locale, range.start, range.end),
+        } : {}),
+        ...overrides?.functions,
+      },
+    }
+    return { i18n, locale: he }
+  }, [locale, translator, overrides])
+}

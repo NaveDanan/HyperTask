@@ -39,22 +39,33 @@ export type HyperBotsReadToolName = 'outlook_list_events' | 'outlook_get_event' 
 export const HYPER_BOTS_PROJECT_TOOLS = ['hypertask_list_task_views', 'hypertask_search_tasks', 'hypertask_find_people', 'hypertask_create_task', 'hypertask_update_task', 'hypertask_list_projects', 'hypertask_create_project_view', 'hypertask_move_task', 'hypertask_list_calendars', 'hypertask_search_events', 'hypertask_create_event', 'hypertask_update_event', 'hypertask_move_event', 'hypertask_create_project', 'hypertask_list_project_members', 'hypertask_share_project'] as const;
 /** Project document pages (HyperDocument): Markdown, Rich Text, HTML and interactive OpenUI pages. */
 export const HYPER_BOTS_PROJECT_DOCUMENT_TOOLS = ['hypertask_list_project_documents', 'hypertask_read_document', 'hypertask_create_document', 'hypertask_update_document'] as const;
+/** The tools a bot needs to set up a HyperTask project: find projects, create one with its views, pages and tasks, and add its pages. */
+export const HYPER_BOTS_PROJECT_SETUP_TOOLS = ['hypertask_list_projects', 'hypertask_create_project', 'hypertask_create_project_view',
+  'hypertask_list_project_documents', 'hypertask_read_document', 'hypertask_create_document'] as const satisfies readonly HyperBotsToolName[];
+
 const HYPER_BOTS_JIRA_TOOLS = ['jira_search_issues', 'jira_get_issue', 'jira_get_create_fields', 'jira_create_issue', 'jira_get_edit_fields', 'jira_update_issue', 'jira_list_transitions', 'jira_transition_issue'] as const;
 type HyperBotsNewsletterToolName = 'newsletter_list_articles' | 'newsletter_get_article' | 'newsletter_create_article' | 'newsletter_update_article'
   | 'newsletter_list_gantts' | 'newsletter_get_gantt' | 'newsletter_create_gantt' | 'newsletter_update_gantt'
   | 'newsletter_create_gantt_task' | 'newsletter_update_gantt_task';
 const OUTLOOK_CALENDAR_REMOVAL = ['outlook_delete_event', 'outlook_cancel_event'] as const;
+/**
+ * What a bot needs to organize the owner's Outlook mail: see folders, categories and messages, then move, file and mark
+ * them. Nothing here deletes mail for good, sends anything, or changes rules, accounts or stores.
+ */
+export const HYPER_BOTS_MAIL_ORGANIZE_TOOLS = ['outlook_list_mail_folders', 'outlook_list_messages', 'outlook_read_message', 'outlook_list_categories',
+  'outlook_move_messages', 'outlook_create_mail_folder', 'outlook_update_messages'] as const;
 export type HyperBotsProjectToolName = typeof HYPER_BOTS_PROJECT_TOOLS[number];
 /** Every tool name: tools the owner enables per bot, plus core tools (HyperBotsCoreTools.ts) every bot has. */
 export type HyperBotsToolName = HyperBotsReadToolName | HyperBotsCoreToolName
   | HyperBotsProjectToolName | typeof HYPER_BOTS_PROJECT_DOCUMENT_TOOLS[number] | typeof HYPER_BOT_FILE_TOOLS[number] | typeof HYPER_BOT_ARTIFACT_TOOLS[number] | typeof HYPER_BOT_ARTIFACT_TEMPLATE_TOOLS[number] | typeof HYPER_BOT_VAULT_TOOLS[number]
-  | typeof HYPER_BOTS_JIRA_TOOLS[number] | HyperBotsNewsletterToolName | typeof HYPER_BOT_EXCEL_LIVE_TOOLS[number]
+  | typeof HYPER_BOTS_JIRA_TOOLS[number] | HyperBotsNewsletterToolName | typeof HYPER_BOT_EXCEL_LIVE_TOOLS[number] | typeof HYPER_BOTS_MAIL_ORGANIZE_TOOLS[number]
   | 'outlook_create_event' | 'outlook_update_event' | 'outlook_forward_event' | 'outlook_respond_meeting'
   | 'outlook_delete_event' | 'outlook_cancel_event' | 'outlook_delete_message'
   | 'outlook_send_message' | 'outlook_reply_message' | 'outlook_forward_message';
 export const HYPER_BOTS_PERSONAL_TOOLS = [
   'outlook_list_events', 'outlook_get_event', 'outlook_create_event', ...OUTLOOK_CALENDAR_REMOVAL,
   'outlook_list_messages', 'outlook_read_message', 'outlook_search_people', 'outlook_send_message', 'outlook_delete_message',
+  'outlook_list_mail_folders', 'outlook_list_categories', 'outlook_move_messages', 'outlook_create_mail_folder', 'outlook_update_messages',
   ...HYPER_BOTS_PROJECT_TOOLS, ...HYPER_BOTS_PROJECT_DOCUMENT_TOOLS,
 ] as const satisfies readonly HyperBotsToolName[];
 export type HyperBotsToolGroup = 'outlook-calendar' | 'outlook-mail' | 'jira' | 'hypertask-projects' | 'newsletter' | 'bot-files' | 'vault' | 'live-excel' | HyperBotsCoreToolGroup;
@@ -85,6 +96,13 @@ export const HYPER_BOTS_TOOLS: Record<HyperBotsToolName, { access: HyperBotsAcce
   outlook_reply_message: { access: 'write', label: 'Reply to mail', group: 'outlook-mail', delivery: true },
   outlook_forward_message: { access: 'write', label: 'Forward mail', group: 'outlook-mail', delivery: true },
   outlook_delete_message: { access: 'write', label: 'Delete mail', group: 'outlook-mail' },
+  outlook_list_mail_folders: { access: 'read', label: 'List mail folders', group: 'outlook-mail' },
+  outlook_list_categories: { access: 'read', label: 'List mail categories', group: 'outlook-mail' },
+  // Organizing writes change many messages (or the folder tree) at once, so each shows its card at every permission
+  // level, Full included, unless the owner allows that tool explicitly.
+  outlook_move_messages: { access: 'write', label: 'Move mail to folders', group: 'outlook-mail', requiresExplicitAllow: true },
+  outlook_create_mail_folder: { access: 'write', label: 'Create mail folders', group: 'outlook-mail', requiresExplicitAllow: true },
+  outlook_update_messages: { access: 'write', label: 'Mark, flag and categorize mail', group: 'outlook-mail', requiresExplicitAllow: true },
   outlook_respond_meeting: { access: 'write', label: 'Answer meeting invitations', group: 'outlook-mail', delivery: true },
   jira_search_issues: { access: 'read', label: 'Search Jira issues', group: 'jira' },
   jira_get_issue: { access: 'read', label: 'Read Jira issues', group: 'jira' },
@@ -156,9 +174,13 @@ export const hyperBotHasTool = (bot: Pick<HyperBotConfig, 'tools'>, name: string
 /** Core tools are implicit; a stored list never keeps them, so removing a domain never leaves an unknown tool behind. */
 export const hyperBotWithoutCoreTools = <T extends Pick<HyperBotConfig, 'tools'>>(bot: T): T =>
   bot.tools.some(hyperBotIsCoreTool) ? { ...bot, tools: bot.tools.filter(name => !hyperBotIsCoreTool(name)) } : bot;
+/** A mail write the bot asked to save as a draft only: Save to Drafts is the only way it can be approved or run. */
+export function hyperBotsDraftOnly(tool: string, args: unknown): boolean {
+  return !!HYPER_BOTS_TOOLS[tool as HyperBotsToolName]?.delivery && (args as { draftOnly?: unknown } | null)?.draftOnly === true;
+}
 export function hyperBotsMailDelivery(tool: string, args: unknown, choice: HyperBotsDelivery): HyperBotsDelivery | null {
   if (!HYPER_BOTS_TOOLS[tool as HyperBotsToolName]?.delivery) return null;
-  return (args as { draftOnly?: unknown } | null)?.draftOnly === true ? 'draft' : choice;
+  return hyperBotsDraftOnly(tool, args) ? 'draft' : choice;
 }
 /** Pre-allowing reads is set per kind in Bot settings: calendar reads, mail reads, and people directory search. */
 export const HYPER_BOTS_READ_POLICIES: { label: string; allow: string; tools: HyperBotsReadToolName[] }[] = [
@@ -167,7 +189,21 @@ export const HYPER_BOTS_READ_POLICIES: { label: string; allow: string; tools: Hy
   { label: 'Directory & Outlook people search', allow: 'Allow employee & Outlook contact search without asking', tools: ['outlook_search_people'] },
 ];
 /** A line of an approval card, built in main from the call and what it acts on (sender account, recipients, the message). */
-export interface HyperBotsCardRow { label: string; value: string; tone?: 'warning'; long?: boolean }
+export interface HyperBotsCardRow {
+  label: string; value: string; tone?: 'warning'; long?: boolean;
+  /**
+   * A stable id the renderer translates the label by (hyperBots.approval.row.<id>); `label` stays the English fallback.
+   * Rows whose label carries data use it with `count` ("Messages (12)" is id "messages", count 12).
+   */
+  id?: string; count?: number;
+  /** A long value shown folded, for the owner to open (every value of an Excel write). */
+  folded?: boolean;
+}
+/**
+ * Text the renderer builds in the owner's language from a catalog template (hyperBots.approval.text.<key>) and these
+ * values; the English text it accompanies stays the fallback. Values are names, paths and addresses, never translated.
+ */
+export interface HyperBotsDisplayText { key: string; values?: Record<string, string | number> }
 
 export const HYPER_BOT_AVATAR_SHAPES = ['blob', 'cloud', 'square', 'sparkle', 'clover', 'heart', 'flower', 'teardrop', 'tablet', 'wedge', 'house', 'star', 'hex'] as const;
 export const HYPER_BOT_AVATAR_COLORS = ['black', 'brown', 'red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'violet', 'magenta', 'gray'] as const;
@@ -203,14 +239,26 @@ export interface HyperBotsSettings {
   projectDocumentsVersion?: 1;
   /** Set once live Excel control was reset to off for every bot; later only the owner turns it on. */
   liveExcelVersion?: 1;
+  /** Set once every bot was given project setup (hyperBotsWithProjectCreation); the owner's later choices then stay. */
+  projectCreationVersion?: 1;
+  /** Set once every bot was given the mail organizing tools (hyperBotsWithMailOrganizing); the owner's later choices then stay. */
+  mailOrganizeVersion?: 1;
   bots: HyperBotConfig[];      // 1..8
   rooms: HyperBotsRoom[];      // 1..24 (8 direct rooms plus up to 16 groups)
   permissionLevel?: HyperBotsPermissionLevel;
   /** Legacy read overrides, honored until the owner selects a permission level. */
   policy: Partial<Record<HyperBotsReadToolName, HyperBotsPolicy>>;
+  /** Most model steps one run may take (HYPER_BOTS_STEP_LIMIT). Only the owner sets it, in Hyper-Bot settings; no bot tool reads or changes it. */
+  stepLimit?: number;
 }
 
-const elevatedTools = new Set<HyperBotsToolName>(['outlook_list_events', 'outlook_get_event', 'outlook_list_messages', 'outlook_read_message']);
+/** Bounds of the owner's per-run step limit; a missing or invalid value means the default. */
+export const HYPER_BOTS_STEP_LIMIT = { default: 50, min: 1, max: 200 } as const;
+export function hyperBotsStepLimit(value: unknown): number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= HYPER_BOTS_STEP_LIMIT.min && value <= HYPER_BOTS_STEP_LIMIT.max ? value : HYPER_BOTS_STEP_LIMIT.default;
+}
+
+const elevatedTools = new Set<HyperBotsToolName>(['outlook_list_events', 'outlook_get_event', 'outlook_list_messages', 'outlook_read_message', 'outlook_list_mail_folders', 'outlook_list_categories']);
 
 export function hyperBotsPermissions(settings: HyperBotsSettings, bot?: HyperBotConfig): HyperBotsPermissions {
   const level = bot?.permissionLevel ?? settings.permissionLevel;
@@ -271,12 +319,16 @@ export function hyperBotUniqueId(name: string, ids: string[], max = 24, fallback
   return id;
 }
 
-export function hyperBotCreateGroup(settings: HyperBotsSettings, name: string, picked: readonly string[], idBase = name) {
+/**
+ * `used`: IDs of earlier rooms (HyperBotsSnapshot.usedRoomIds). A new group never takes one, so a group deleted and
+ * created again under the same name gets a fresh ID and none of the earlier group's history or pending work.
+ */
+export function hyperBotCreateGroup(settings: HyperBotsSettings, name: string, picked: readonly string[], idBase = name, used: readonly string[] = []) {
   const botIds = settings.bots.filter(bot => picked.includes(bot.id)).map(bot => bot.id);
   if (botIds.length < 2) throw new Error('Choose at least 2 bots for a new group.');
   if (!name.trim() || name.trim().length > 40) throw new Error('Give the group a name (up to 40 characters).');
   if (settings.rooms.filter(room => room.kind !== 'direct').length >= 16) throw new Error('You can have up to 16 group chats.');
-  const room = { id: hyperBotUniqueId(idBase, settings.rooms.map(room => room.id), 32, 'group'), name: name.trim(), kind: 'group' as const, botIds };
+  const room = { id: hyperBotUniqueId(idBase, [...settings.rooms.map(room => room.id), ...used], 32, 'group'), name: name.trim(), kind: 'group' as const, botIds };
   return { room, settings: { ...settings, rooms: [...settings.rooms, room] } };
 }
 
@@ -288,13 +340,15 @@ export const HYPER_BOTS_DEFAULT_SETTINGS: HyperBotsSettings = {
   outlookRemovalVersion: 1,
   projectDocumentsVersion: 1,
   liveExcelVersion: 1,
+  projectCreationVersion: 1,
+  mailOrganizeVersion: 1,
   permissionLevel: 'supervised',
   bots: [
     // The personal assistant defaults include Outlook and HyperTask project tools.
     { id: 'scout', name: 'Scout', avatar: { shape: 'sparkle', color: 'blue' }, mode: 'personal', model: '',
       tools: [...HYPER_BOTS_PERSONAL_TOOLS],
       instructions: 'You are Scout. Manage the owner\'s HyperTask tasks and assignments, Outlook calendar and mail, and employee directory. Summarize your work clearly. When something needs a Jira ticket, hand it to @scribe with the exact details.' },
-    { id: 'scribe', name: 'Scribe', avatar: { shape: 'tablet', color: 'green' }, mode: 'personal', model: '', tools: [...HYPER_BOTS_JIRA_TOOLS],
+    { id: 'scribe', name: 'Scribe', avatar: { shape: 'tablet', color: 'green' }, mode: 'personal', model: '', tools: [...HYPER_BOTS_JIRA_TOOLS, ...HYPER_BOTS_PROJECT_SETUP_TOOLS, ...HYPER_BOTS_MAIL_ORGANIZE_TOOLS],
       instructions: 'You are Scribe. Find, create, and edit Jira issues when asked. Include the relevant issue keys in your reply.' },
   ],
   rooms: [{ id: 'ops', name: 'Ops', kind: 'group', botIds: ['scout', 'scribe'] }],
@@ -369,6 +423,43 @@ export function hyperBotsWithProjectDocuments(settings: HyperBotsSettings): Hype
 }
 
 /**
+ * Every bot can set up a HyperTask project, as the owner can: an older settings file gains the project setup tools once
+ * for every bot. Each added tool that changes something asks before it runs, at every permission level, until the owner
+ * changes that tool's choice, so the upgrade never lets a bot create anything without the owner's approval.
+ */
+export function hyperBotsWithProjectCreation(settings: HyperBotsSettings): HyperBotsSettings {
+  if (settings.projectCreationVersion === 1) return settings;
+  return { ...settings, projectCreationVersion: 1, bots: settings.bots.map(bot => {
+    const added = HYPER_BOTS_PROJECT_SETUP_TOOLS.filter(tool => !bot.tools.includes(tool));
+    if (!added.length) return bot;
+    const asks = added.filter(tool => HYPER_BOTS_TOOLS[tool].access === 'write' && !bot.toolPolicies?.[tool]);
+    return { ...bot, tools: [...bot.tools, ...added],
+      ...(asks.length > 0 && { toolPolicies: { ...bot.toolPolicies, ...Object.fromEntries(asks.map(tool => [tool, 'ask' as const])) } }) };
+  }) };
+}
+
+/**
+ * Every bot can organize the owner's Outlook mail, as the owner can: an older settings file gains the mail organizing
+ * tools once for every bot. Each tool the upgrade adds asks before it runs, reads included (at Elevated, mail reads would
+ * otherwise run without asking for a bot that never had them), until the owner changes that tool's choice. A choice the
+ * owner already made for a tool stays, and a tool the bot already had keeps its choice. A read the owner already allowed
+ * through the legacy read policy (settings.policy, honored until a permission level is chosen) gets no per-bot Ask,
+ * which would otherwise override that choice.
+ */
+export function hyperBotsWithMailOrganizing(settings: HyperBotsSettings): HyperBotsSettings {
+  if (settings.mailOrganizeVersion === 1) return settings;
+  return { ...settings, mailOrganizeVersion: 1, bots: settings.bots.map(bot => {
+    const added = HYPER_BOTS_MAIL_ORGANIZE_TOOLS.filter(tool => !bot.tools.includes(tool));
+    if (!added.length) return bot;
+    const legacyAllowed = (tool: HyperBotsToolName) => HYPER_BOTS_TOOLS[tool].access === 'read' && (bot.permissionLevel ?? settings.permissionLevel) === undefined
+      && settings.policy[tool as HyperBotsReadToolName] === 'allow';
+    const asks = added.filter(tool => !bot.toolPolicies?.[tool] && !legacyAllowed(tool));
+    return { ...bot, tools: [...bot.tools, ...added],
+      ...(asks.length > 0 && { toolPolicies: { ...bot.toolPolicies, ...Object.fromEntries(asks.map(tool => [tool, 'ask' as const])) } }) };
+  }) };
+}
+
+/**
  * Live Excel control is opt-in per bot. A settings file from before the switch (no liveExcelVersion) starts with it off
  * for every bot. Afterwards, a bot without the switch never has a live Excel tool, and none of those tools keeps an
  * owner's per-tool choice, so turning the switch off removes them and turning it on again asks before every write.
@@ -406,6 +497,14 @@ export function hyperBotsWithOutlookRemoval(settings: HyperBotsSettings): HyperB
     if (tools.has('outlook_list_messages') && tools.has('outlook_send_message')) tools.add('outlook_delete_message');
     return { ...bot, tools: [...tools] };
   }) };
+}
+
+/**
+ * Every one-time settings upgrade, in order. Each reacts only to tools a bot had before it: the mail organizing upgrade
+ * runs after the Outlook removal upgrade, so mail reading it adds never earns a bot "Delete mail".
+ */
+export function hyperBotsUpgraded(settings: HyperBotsSettings): HyperBotsSettings {
+  return hyperBotsWithLiveExcel(hyperBotsWithMailOrganizing(hyperBotsWithOutlookRemoval(hyperBotsWithProjectCreation(hyperBotsWithProjectDocuments(hyperBotsWithProjectTools(hyperBotsWithDirectRooms(settings)))))));
 }
 
 /** Add direct rooms without mutating settings. Legacy rooms remain group conversations. */
@@ -450,6 +549,8 @@ export interface HyperBotsApproval {
   args: unknown; summary: string;
   /** Where the call goes, captured when it was proposed (e.g. 'Jira project OPS at https://jira.example as nave'). */
   destination: string | null;
+  /** The destination as a template, for showing it in the owner's language; `destination` is the English fallback. */
+  destinationText?: HyperBotsDisplayText | null;
   /** What the owner approves, line by line (sender, recipients, the text, the message acted on); null for tools without one. */
   card: HyperBotsCardRow[] | null;
   /** For mail writes: Send or Save to Drafts, chosen by the owner when approving. */
@@ -482,10 +583,26 @@ export interface HyperBotsSnapshot {
   runs: HyperBotsRunSummary[];       // active runs and completed runs in the requested window
   approvals: HyperBotsApproval[];    // pending requests and decisions associated with the window
   memoryActivity?: HyperBotMemoryActivity[];
+  /** IDs of earlier rooms (deleted, or with stored history) that a new room must not take; left out when none. */
+  usedRoomIds?: string[];
 }
 
 export interface HyperBotsPostInput { roomId: string; clientMessageId: string; text: string; model?: string | null; uploads?: HyperBotUpload[] }
 export interface HyperBotsPosted { message: HyperBotsMessage; created: boolean; runs: HyperBotsRunSummary[] }
+/**
+ * Replaces one of the owner's sent messages: it and everything after it in the room (replies, hand-offs, tool calls and
+ * their approvals) are removed in one write, and the new text is stored in its place and answered again from scratch.
+ * `clientMessageId` is the new message's ID, so an identical retry is recognised. `seenMessageId` is the newest message of
+ * the room the owner saw when the editor opened; the edit is refused if the room has any other newest message when it
+ * commits, so a message posted while the editor was open is never erased.
+ */
+export interface HyperBotsEditInput { roomId: string; messageId: string; clientMessageId: string; seenMessageId: string; text: string }
+/**
+ * Why an edit is refused when the room got a message after the owner opened the editor or started saving. The renderer
+ * recognises it, keeps the editor open with the draft and takes the newest message now shown as seen, so a second,
+ * deliberate Save applies the edit against the newer history.
+ */
+export const HYPER_BOTS_EDIT_CHANGED = 'The chat changed after you started editing. Review the newer messages, then press Save again to apply your edit and drop everything after the edited message.';
 
 export type HyperBotsEvent =
   | { type: 'message'; roomId: string; messageId: string }
@@ -504,6 +621,12 @@ export interface HyperBotsApi {
   snapshot(args: { roomId: string; limit?: number; fromMessageId?: string }): Promise<import('./api').IpcResult<HyperBotsSnapshot>>;
   post(input: HyperBotsPostInput): Promise<import('./api').IpcResult<HyperBotsPosted>>;
   act(input: import('./HyperOpenUiSpec').HyperBotOpenUiInteraction & { roomId: string; clientMessageId: string }): Promise<import('./api').IpcResult<HyperBotsPosted>>;
+  /**
+   * Refused while any bot in the room is still answering, when a bot answered an earlier message after this one, when
+   * the room got a new message after the editor opened or while the edit was saving, and when the edit names a bot the
+   * message's files never went to.
+   */
+  edit(input: HyperBotsEditInput): Promise<import('./api').IpcResult<HyperBotsPosted>>;
   /** Decides once for the whole turn. Delivery applies to mail writes in the turn. */
   decide(args: { approvalId: string; approved: boolean; delivery?: HyperBotsDelivery }): Promise<import('./api').IpcResult<HyperBotsApproval>>;
   saveSettings(settings: HyperBotsSettings): Promise<import('./api').IpcResult<HyperBotsSettings>>;
@@ -548,6 +671,7 @@ export const HyperBotsChannel = {
   Snapshot: 'hyper-bots:snapshot',
   Post: 'hyper-bots:post',
   Act: 'hyper-bots:act',
+  Edit: 'hyper-bots:edit',
   Decide: 'hyper-bots:decide',
   SaveSettings: 'hyper-bots:save-settings',
   Permissions: 'hyper-bots:permissions',

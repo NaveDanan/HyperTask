@@ -1,3 +1,4 @@
+import { tr } from '@/i18n';
 import type { HyperOutlookPresenceState } from '@shared/HyperOutlookPresence';
 export const HyperOutlookStartupGrace = 5000;
 export const HyperOutlookConnectWait = 90000;
@@ -15,7 +16,7 @@ export function createHyperOutlookNotice(now: number): HyperOutlookNoticeState {
 export function hyperOutlookNoticeUpdate(previous: HyperOutlookNoticeState, action: HyperOutlookNoticeAction): HyperOutlookNoticeState {
   const state = { ...previous, now: action.now };
   if (state.openingUntil !== null && action.now >= state.openingUntil) {
-    state.openingUntil = null; state.error = 'Outlook is taking longer to connect. Check its profile window, then try again.';
+    state.openingUntil = null; state.error = tr('hyperOutlook.presenceNotice.connectionTimeout');
   }
   if (action.type === 'presence') {
     if (!state.presence?.installed && action.presence.installed && !state.seenRunning) state.startedAt = action.now;

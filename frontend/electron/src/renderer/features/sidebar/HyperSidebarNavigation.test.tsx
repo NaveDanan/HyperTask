@@ -6,6 +6,8 @@ import { AFRolePB } from '@shared/protobuf/hyper-user/workspace_pb';
 import { renderToStaticMarkup } from 'react-dom/server';
 import React from 'react';
 import enUS from '@resources/translations/en-US.json';
+import { missingHyperTranslationKeys, withHyperTestLocale } from '@/i18n/HyperLocaleTestHelpers';
+import { SidebarResizer } from '../home/SidebarResizer';
 import enGB from '@resources/translations/en-GB.json';
 
 vi.hoisted(() => {
@@ -108,6 +110,20 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   hyperProjectsFilterActions.reset();
+});
+
+describe('Hebrew sidebar', () => {
+  it('renders Hebrew navigation and positions the resize handle at the inline start', async () => {
+    await withHyperTestLocale('he', () => {
+      expect(missingHyperTranslationKeys(['hyperWorkspace.sidebar.home', 'hyperWorkspace.sidebar.resize'])).toEqual([]);
+      const rail = renderHtml(<HyperSidebarRail user={makeUser()} />);
+      expect(rail).toContain('aria-label="בית"');
+      const resizer = renderHtml(<SidebarResizer left={300} />);
+      expect(resizer).toContain('aria-label="שינוי גודל סרגל הצד"');
+      expect(resizer).toContain('inset-inline-start:300px');
+      expect(resizer).toContain('var(--hyper-inline-sign)');
+    });
+  });
 });
 
 describe('HyperSidebarActionBar and HyperProjectsFilterBar', () => {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { useTr } from '@/i18n';
+import { useHyperDirection, useTr } from '@/i18n';
 import { Maximize2, PanelRightOpen, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -20,16 +20,17 @@ function HomeSecondaryTopBar({ rightBarItem }: { rightBarItem: ReactNode }) {
       <Tooltip message={tr('sideBar.closeSidebar')}>
         <Button variant="ghost" size="icon-sm" aria-label={tr('sideBar.closeSidebar')} onClick={() => tabsActions.closeSecondaryPlugin()}><X className="size-4" /></Button>
       </Tooltip>
-      <Tooltip message={tr('sideBar.expandSidebar')}>
-        <Button variant="ghost" size="icon-sm" aria-label={tr('sideBar.expandSidebar')} onClick={() => tabsActions.expandSecondaryPlugin()}><Maximize2 className="size-4" /></Button>
+      <Tooltip message={tr('hyperWorkspace.tabs.expandSidebar')}>
+        <Button variant="ghost" size="icon-sm" aria-label={tr('hyperWorkspace.tabs.expandSidebar')} onClick={() => tabsActions.expandSecondaryPlugin()}><Maximize2 className="size-4" /></Button>
       </Tooltip>
-      <div className="ml-auto flex min-w-0 items-center gap-1">{rightBarItem}</div>
+      <div className="ms-auto flex min-w-0 items-center gap-1">{rightBarItem}</div>
     </div>
   );
 }
 
 /** SecondaryViewResizer: 1px divider, 6px hit area, ring line on hover (after 500 ms) or drag. */
 function SecondaryViewResizer({ onWidth }: { onWidth: (width: number) => void }) {
+  const rtl = useHyperDirection() === 'rtl';
   const [hover, setHover] = useState(false);
   const [dragging, setDragging] = useState(false);
   const timer = useRef<number>(undefined);
@@ -37,7 +38,7 @@ function SecondaryViewResizer({ onWidth }: { onWidth: (width: number) => void })
   return (
     <div className="relative w-0 shrink-0">
       <div
-        className="absolute inset-y-0 -left-0.5 z-2 flex w-1.5 cursor-col-resize justify-center"
+        className="absolute inset-y-0 -start-0.5 z-2 flex w-1.5 cursor-col-resize justify-center"
         onMouseEnter={() => {
           timer.current = window.setTimeout(() => setHover(true), 500);
         }}
@@ -49,7 +50,7 @@ function SecondaryViewResizer({ onWidth }: { onWidth: (width: number) => void })
           event.preventDefault();
           setDragging(true);
           const move = (e: MouseEvent) => {
-            const width = window.innerWidth - e.clientX;
+            const width = rtl ? e.clientX : window.innerWidth - e.clientX;
             if (width >= MIN_WIDTH) onWidth(width);
           };
           const up = () => {
@@ -97,8 +98,8 @@ export function SecondaryView({ tab, adaptedPercentageWidth }: { tab: Tab; adapt
         style={{ width: open ? width : 0 }}
       >
         {width > 0 && (
-          <div className="flex shrink-0 border-l transition-transform duration-300 ease-out"
-            style={{ width, transform: open ? 'translateX(0)' : 'translateX(100%)' }}
+          <div className="flex shrink-0 border-s transition-transform duration-300 ease-out"
+            style={{ width, transform: open ? 'translateX(0)' : 'translateX(calc(100% * var(--hyper-inline-sign)))' }}
           >
             <SecondaryViewResizer onWidth={setWidth} />
             <ProvideViewScope scope={scope}>
@@ -112,8 +113,8 @@ export function SecondaryView({ tab, adaptedPercentageWidth }: { tab: Tab; adapt
         )}
       </div>
       {!shown && hasSecondary && (
-        <Button variant="outline" size="icon" className="absolute top-30 right-full z-3 rounded-r-none border-r-0 bg-background"
-          onClick={() => tabsActions.showSecondaryPlugin()}><PanelRightOpen className="size-4" /></Button>
+        <Button variant="outline" size="icon" className="absolute top-30 end-full z-3 rounded-e-none border-e-0 bg-background"
+          onClick={() => tabsActions.showSecondaryPlugin()}><PanelRightOpen className="hyper-mirror-icon size-4" /></Button>
       )}
     </div>
   );

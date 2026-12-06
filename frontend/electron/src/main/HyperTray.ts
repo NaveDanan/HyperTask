@@ -1,7 +1,22 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { Menu, Tray, nativeImage, type MenuItemConstructorOptions, type NativeImage } from 'electron';
+import { fromBinary } from '@bufbuild/protobuf';
 import { HYPER_DESKTOP_HOTKEY_LABEL } from '@shared/HyperDesktop';
+import { AppearanceSettingsPBSchema } from '@shared/protobuf/hyper-user/user_setting_pb';
+
+export const HYPER_TRAY_LOCALE_CACHE = 'hyperDesktop.trayLocale';
+
+const trayLabels = {
+  'en-US': {
+    askVoice: 'Ask Hyper-Bot', show: 'Show HyperTask', hide: 'Hide HyperTask',
+    settings: 'Settings', updates: 'Check for updates', quit: 'Quit HyperTask',
+  },
+  he: {
+    askVoice: 'לשאול את Hyper-Bot', show: 'הצגת HyperTask', hide: 'הסתרת HyperTask',
+    settings: 'הגדרות', updates: 'בדיקת עדכונים', quit: 'יציאה מ-HyperTask',
+  },
+};
 
 export interface HyperTrayLike {
   setToolTip(toolTip: string): void;
@@ -29,6 +44,48 @@ export interface HyperTrayDeps {
   exists?: (filePath: string) => boolean;
 }
 
+type HyperCoreRequest = (event: string, payload: Uint8Array) => Promise<{ status: number; payload: Uint8Array }>;
+
+/** Reads the core's saved app language (the appearance setting the Language pickers write); null when signed out. */
+export async function hyperReadCoreAppearanceLocale(request: HyperCoreRequest): Promise<string | null> {
+  const reply = await request('GetAppearanceSetting', new Uint8Array());
+  if (reply.status !== 0) return null;
+  try {
+    const locale = fromBinary(AppearanceSettingsPBSchema, reply.payload).locale;
+    if (!locale?.languageCode) return null;
+    return locale.countryCode ? `${locale.languageCode}-${locale.countryCode}` : locale.languageCode;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The tray's language before its first menu is built: main's saved copy, or else (first start after an upgrade) the
+ * core's appearance setting, waited for at most timeoutMs so a slow or signed-out core never keeps the tray away.
+ */
+export async function resolveHyperTrayLocale({
+  cached,
+  readCore,
+  timeoutMs = 3000,
+}: {
+  cached: unknown;
+  readCore: () => Promise<string | null>;
+  timeoutMs?: number;
+}): Promise<string | null> {
+  if (typeof cached === 'string' && cached) return cached;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      readCore().catch(() => null),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Resolves the best tray icon path available for the current platform. */
 export function resolveHyperTrayIconPath(
   appRoot: string,
@@ -54,6 +111,7 @@ export function resolveHyperTrayIconPath(
 /** Manages the HyperTask system tray icon, tooltip, left-click restore, and context menu. */
 export class HyperTray {
   private tray: HyperTrayLike | null = null;
+  private locale: keyof typeof trayLabels = 'en-US';
   private readonly platform: NodeJS.Platform;
   private readonly hotkeyLabel: string;
   private readonly createTrayImpl: (icon: NativeImage | string) => HyperTrayLike;
@@ -84,32 +142,41 @@ export class HyperTray {
     return image;
   }
 
+  setLocale(locale: string): void {
+    const next = /^he(?:-|$)/i.test(locale) ? 'he' : 'en-US';
+    if (this.locale === next) return;
+    this.locale = next;
+    this.refreshMenu();
+  }
+
   buildTemplate(): MenuItemConstructorOptions[] {
+    const labels = trayLabels[this.locale];
+    const hotkey = this.locale === 'he' ? `\u2066${this.hotkeyLabel}\u2069` : this.hotkeyLabel;
     const visible = this.deps.isMainVisible();
     return [
       {
-        label: `Ask Hyper-Bot (${this.hotkeyLabel})`,
+        label: `${labels.askVoice} (${hotkey})`,
         click: () => this.deps.onAskVoice(),
       },
       {
-        label: visible ? 'Hide HyperTask' : 'Show HyperTask',
+        label: visible ? labels.hide : labels.show,
         click: () => (visible ? this.deps.onHideMain() : this.deps.onShowMain()),
       },
       {
-        label: 'Settings',
+        label: labels.settings,
         click: () => this.deps.onOpenSettings(),
       },
       ...(this.deps.onCheckForUpdates
         ? [
             {
-              label: 'Check for updates',
+              label: labels.updates,
               click: () => this.deps.onCheckForUpdates?.(),
             },
           ]
         : []),
       { type: 'separator' },
       {
-        label: 'Quit HyperTask',
+        label: labels.quit,
         click: () => this.deps.onQuit(),
       },
     ];

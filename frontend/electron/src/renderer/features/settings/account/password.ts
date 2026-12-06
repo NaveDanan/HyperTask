@@ -72,12 +72,12 @@ export type PasswordField = 'current' | 'new' | 'confirm';
  */
 export function changePasswordErrorFor(error: PasswordError, tr: (key: string, options?: { namedArgs?: Record<string, string> }) => string): { field: PasswordField; text: string } {
   const msg = error.msg;
-  if (incorrectPasswordPattern.test(msg)) return { field: 'current', text: tr('newSettings.myAccount.password.error.currentPasswordIsIncorrect') };
+  if (incorrectPasswordPattern.test(msg)) return { field: 'current', text: tr('hyperSettings.account.password.error.currentPasswordIsIncorrect') };
   const short = tooShortPasswordPattern.exec(msg);
-  if (short) return { field: 'new', text: tr('newSettings.myAccount.password.error.passwordShouldBeAtLeast6Characters', { namedArgs: { min: short[1] ?? '6' } }) };
+  if (short) return { field: 'new', text: tr('hyperSettings.account.password.error.passwordShouldBeAtLeast6Characters', { namedArgs: { min: short[1] ?? '6' } }) };
   const long = tooLongPasswordPattern.exec(msg);
-  if (long) return { field: 'new', text: tr('newSettings.myAccount.password.error.passwordCannotBeLongerThan72Characters', { namedArgs: { max: long[1] ?? '72' } }) };
-  if (error.code === ErrorCode.NewPasswordTooWeak) return { field: 'new', text: tr('signIn.passwordMustContain') };
+  if (long) return { field: 'new', text: tr('hyperSettings.account.password.error.passwordCannotBeLongerThan72Characters', { namedArgs: { max: long[1] ?? '72' } }) };
+  if (error.code === ErrorCode.NewPasswordTooWeak) return { field: 'new', text: tr('hyperSettings.account.signIn.passwordMustContain') };
   return { field: 'new', text: msg };
 }
 

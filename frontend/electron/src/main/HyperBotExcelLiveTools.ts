@@ -182,11 +182,33 @@ function previewCell(cell: WriteValue): string {
   if (cell !== null && typeof cell === 'object') return `formula ${visible(cell.formula)}`;
   return typeof cell === 'string' ? visible(JSON.stringify(cell)) : JSON.stringify(cell);
 }
+const PREVIEW_ROWS = 8;
+const PREVIEW_CHARS = 1500;
+/** Most characters the folded "every value" row holds (an approval card row keeps 20,000). */
+const ALL_VALUES_CHARS = 19_000;
+/** The first rows, cut at PREVIEW_CHARS; how many rows it leaves out is said on its own row, never inside this text. */
+const previewText = (values: WriteValue[][]) => values.slice(0, PREVIEW_ROWS).map(row => row.map(previewCell).join(', ')).join('\n');
 function previewValues(values: WriteValue[][]): string {
-  const rows = values.slice(0, 8).map(row => row.map(previewCell).join(', '));
-  if (values.length > 8) rows.push(`… (${values.length - 8} more row(s))`);
-  const joined = rows.join('\n');
-  return joined.length > 1500 ? joined.slice(0, 1500) + '…' : joined;
+  const joined = previewText(values);
+  return joined.length > PREVIEW_CHARS ? joined.slice(0, PREVIEW_CHARS) + '…' : joined;
+}
+/** Whether the preview leaves something out: rows past the first PREVIEW_ROWS, or text past PREVIEW_CHARS. */
+const previewPartial = (values: WriteValue[][]) => values.length > PREVIEW_ROWS || previewText(values).length > PREVIEW_CHARS;
+/** The rows and columns written and how many rows the preview leaves out, kept apart so a long preview never hides it. */
+function valuesCount(values: WriteValue[][]): string {
+  const rows = values.length, columns = values[0]?.length ?? 0;
+  const size = `${rows} row${rows === 1 ? '' : 's'} × ${columns} column${columns === 1 ? '' : 's'}`;
+  const shown = Math.min(rows, PREVIEW_ROWS);
+  const cut = previewText(values).length > PREVIEW_CHARS ? '; the preview is shortened' : '';
+  return rows > shown ? `${size}: the preview shows the first ${shown}; ${rows - shown} more row${rows - shown === 1 ? '' : 's'} not shown${cut}` : `${size}${cut}`;
+}
+/** Every value, row by row, folded on the card for the owner to open. Values too long for the card are named, not cut silently. */
+function allValues(values: WriteValue[][]): string | null {
+  if (!previewPartial(values)) return null;
+  const text = values.map((row, index) => `${index + 1}: ${row.map(previewCell).join(', ')}`).join('\n');
+  return text.length > ALL_VALUES_CHARS
+    ? text.slice(0, ALL_VALUES_CHARS) + `…\n(${text.length - ALL_VALUES_CHARS} more characters: the full call is under Details)`
+    : text;
 }
 
 async function listWorkbooks(bridge: HyperArtifactBridge, signal: AbortSignal): Promise<LiveWorkbookInfo[]> {
@@ -240,21 +262,28 @@ function worksheetIn(book: LiveWorkbookInfo, sheet: string): string {
   return found;
 }
 
+/** Runtime installs started by hyperBotExcelLivePrepare, and the last one's failure, per bridge (one bridge per app). */
+const preparing = new WeakMap<object, Promise<HyperBotsConnectionState>>();
+const prepareFailures = new WeakMap<object, string>();
+
 /**
  * Whether bots can drive Excel on this PC: Windows, the Artifact Runtime, desktop Excel and pywin32. Shown under the
  * Bot settings switch and checked before the tools are offered; the result is cached with the runtime's doctor check.
- * `install: false` (the status probe) never starts the one-time Python environment install; a chat with the switch on does.
+ * `install: false` (the status probe) never starts the one-time Python environment install; saving a bot with the switch
+ * on (hyperBotExcelLivePrepare) or a chat with the switch on does.
  */
 export async function hyperBotExcelLiveAvailability(
   bridge: Pick<HyperArtifactBridge, 'doctor' | 'runner'>,
-  options: { platform?: NodeJS.Platform; signal?: AbortSignal; install?: boolean } = {},
+  options: { platform?: NodeJS.Platform; signal?: AbortSignal; install?: boolean; force?: boolean } = {},
 ): Promise<HyperBotsConnectionState> {
   if ((options.platform ?? process.platform) !== 'win32') return { ready: false, problem: HYPER_BOT_EXCEL_LIVE_WINDOWS_ONLY };
   try {
     if (options.install === false && bridge.runner()?.setupArgs) {
-      return { ready: false, problem: 'The Artifact Runtime is not set up yet. It installs the first time a bot with this switch on is asked to work in Excel.' };
+      if (preparing.has(bridge)) return { ready: false, problem: 'Installing the Artifact Runtime for Excel. The first install can take a few minutes.' };
+      const failure = prepareFailures.get(bridge);
+      return { ready: false, problem: failure ?? 'The Artifact Runtime is not set up yet. It installs when you save a bot with this switch on.' };
     }
-    const doctor = await bridge.doctor({ signal: options.signal });
+    const doctor = await bridge.doctor({ signal: options.signal, ...(options.force && { force: true }) });
     if (!doctor.available) return { ready: false, problem: `Live Excel control needs the Artifact Runtime. ${doctor.reason ?? ''}`.trim() };
     const excel = doctor.capabilities?.office?.excel;
     if (!excel?.executable) return { ready: false, problem: 'Desktop Microsoft Excel was not found on this PC.' };
@@ -263,6 +292,59 @@ export async function hyperBotExcelLiveAvailability(
   } catch (error) {
     return { ready: false, problem: `Could not check for Microsoft Excel: ${error instanceof Error ? error.message : String(error)}` };
   }
+}
+
+/**
+ * Installs the Artifact Runtime when it is not set up yet and checks for Excel: for a bot saved with the live Excel
+ * switch on (`retry`: a fresh check, so a failure a moment ago is tried again at once) and for each chat with the
+ * switch on. Calls during an install share it; while it runs the status probe says it is installing, and a failed
+ * install is shown there until the next try.
+ */
+export function hyperBotExcelLivePrepare(
+  bridge: Pick<HyperArtifactBridge, 'doctor' | 'runner'> & Partial<Pick<HyperArtifactBridge, 'doctorCached'>>,
+  options: { platform?: NodeJS.Platform; retry?: boolean; signal?: AbortSignal } = {},
+): Promise<HyperBotsConnectionState> {
+  let run = preparing.get(bridge);
+  if (!run) {
+    // Only an install changes what the status probe shows (installing, then ready or the failure), so only an install
+    // tells listeners; a plain check of a ready runtime, as in every chat step, never makes them check connections again.
+    // A check the runtime answers from its cached result (a failed install a moment ago) starts no install either.
+    const installs = !!bridge.runner()?.setupArgs && (!!options.retry || !bridge.doctorCached?.());
+    const started = hyperBotExcelLiveAvailability(bridge, { platform: options.platform, force: options.retry }).then(state => {
+      if (state.ready) prepareFailures.delete(bridge);
+      else prepareFailures.set(bridge, state.problem);
+      return state;
+    }).finally(() => {
+      preparing.delete(bridge);
+      if (installs) notifyExcelLiveChange();
+    });
+    preparing.set(bridge, started);
+    if (installs) notifyExcelLiveChange();
+    run = started;
+  }
+  const signal = options.signal;
+  if (!signal) return run;
+  // A cancelled chat stops waiting; the install itself goes on, shared with whoever asks next. The abort listener goes
+  // once the wait ends either way, so a long-lived signal never collects one per check.
+  let cancelled = (): void => {};
+  const cancelledWait = new Promise<HyperBotsConnectionState>(resolve => {
+    cancelled = () => resolve({ ready: false, problem: 'Live Excel check was cancelled.' });
+    if (signal.aborted) cancelled();
+    else signal.addEventListener('abort', cancelled, { once: true });
+  });
+  return Promise.race([run, cancelledWait]).finally(() => signal.removeEventListener('abort', cancelled));
+}
+
+const excelLiveListeners = new Set<() => void>();
+function notifyExcelLiveChange() {
+  for (const listener of excelLiveListeners) {
+    try { listener(); } catch { /* one listener never stops the others */ }
+  }
+}
+/** Called when an Artifact Runtime install for live Excel starts or ends, so the switch's status is checked again. */
+export function onHyperBotExcelLiveChange(listener: () => void): () => void {
+  excelLiveListeners.add(listener);
+  return () => { excelLiveListeners.delete(listener); };
 }
 
 type RunOptions = Parameters<HyperBotsTool['run']>[3];
@@ -447,6 +529,11 @@ export function hyperBotExcelLiveTools(
               : { label: 'Saving', value: 'Not saved: the workbook stays open with unsaved edits.' },
             { label: 'Values', value: previewValues(args.values), long: true },
           ];
+          // The counts sit on their own row, outside the preview, so a long preview can never cut them off; every value
+          // is on a folded row the owner can open.
+          const all = allValues(args.values);
+          card.splice(card.length - 1, 0, { id: 'excel-size', label: 'Size', value: valuesCount(args.values) });
+          if (all !== null) card.push({ id: 'excel-all-values', label: 'All values', value: all, long: true, folded: true });
           return { destination: `Excel · ${visible(book.name)} · ${visible(sheet)}!${shape.address}`, fingerprint: writeFingerprint(book, sheet, args), card };
         },
       },

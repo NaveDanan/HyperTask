@@ -1,3 +1,4 @@
+import { useI18nStore, useTr } from '@/i18n';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { addDays, startOfDay } from 'date-fns';
 import type { GanttEvent, GanttProposedUpdate } from '@/components/reui/gantt/gantt-types';
@@ -10,6 +11,7 @@ import { hyperGanttDateWrites, hyperGanttWrittenTiming, hyperGanttMap, hyperGant
 import { hyperGanttClearDates, hyperGanttCommitDates } from './HyperGanttMutations';
 
 export function useHyperGanttData({ controller, state, view }: HyperDatabaseViewProps) {
+  const { tr } = useTr();
   const [config, setConfig] = useState(() => hyperGanttReadConfig(view, state));
   const configRef = useRef(config);
   const configVersion = useRef(0);
@@ -40,7 +42,7 @@ export function useHyperGanttData({ controller, state, view }: HyperDatabaseView
     saveQueue.current = save.catch(() => {});
     return save.catch(error => {
       if (version === configVersion.current) { configRef.current = persistedConfig.current; setConfig(persistedConfig.current); }
-      showToast({ type: 'error', message: "Couldn't save Gantt settings" });
+      showToast({ type: 'error', message: tr('hyperDatabase.ganttSettingsError') });
       throw error;
     });
   }, [controller]);
@@ -60,14 +62,16 @@ export function useHyperGanttData({ controller, state, view }: HyperDatabaseView
     return () => { active = false; };
     // Hydrate field choices only on schema changes; cell changes must not reset edits.
   }, [controller, dateKey, state.fields, state.status, saveConfig, view.id]);
-  const mapped = useMemo(() => hyperGanttMap(indexedState, config), [indexedState, config]);
+  // Untitled tasks get their fallback while mapping, so a language switch remaps them.
+  const locale = useI18nStore(store => store.locale);
+  const mapped = useMemo(() => hyperGanttMap(indexedState, config), [indexedState, config, locale]);
   const events = useMemo(() => mapped.events.map(event => pending.get(event.id) ?? event).concat([...pending.values()].filter(event => !mapped.tasks.get(event.id)?.event)), [mapped, pending]);
   const setDates = useCallback(async (rowId: string, start: Date, end: Date, move = false) => {
-    if (writing.current.has(rowId)) throw new Error('Dates are still saving');
+    if (writing.current.has(rowId)) throw new Error(tr('hyperDatabase.datesStillSaving'));
     const currentConfig = configRef.current;
     const cells = scan.cells[rowId] ?? controller.state.cells[rowId] ?? {};
     const writes = hyperGanttDateWrites(currentConfig, cells, start, end, move);
-    const event = { ...(mapped.tasks.get(rowId)?.event ?? { id: rowId, resourceId: rowId, title: mapped.tasks.get(rowId)?.title ?? 'Untitled' }), ...hyperGanttWrittenTiming(writes) };
+    const event = { ...(mapped.tasks.get(rowId)?.event ?? { id: rowId, resourceId: rowId, title: mapped.tasks.get(rowId)?.title ?? tr('hyperDatabase.untitled') }), ...hyperGanttWrittenTiming(writes) };
     writing.current.add(rowId);
     setPending(old => new Map(old).set(rowId, event));
     try { await hyperGanttCommitDates(controller, rowId, currentConfig, cells, start, end, move); }
@@ -82,11 +86,11 @@ export function useHyperGanttData({ controller, state, view }: HyperDatabaseView
     let timing;
     try { timing = hyperGanttWrittenTiming(hyperGanttDateWrites(configRef.current, scan.cells[update.event.id] ?? controller.state.cells[update.event.id] ?? {}, update.start, update.end, move)); }
     catch { return false; }
-    void setDates(update.event.id, update.start, update.end, move).catch(error => showToast({ type: 'error', message: error instanceof Error && error.message.includes('check both') ? error.message : "Couldn't update dates" }));
+    void setDates(update.event.id, update.start, update.end, move).catch(error => showToast({ type: 'error', message: error instanceof Error && error.message.includes('check both') ? tr('hyperDatabase.checkDatesAfterFailedUpdate') : tr('hyperDatabase.couldNotUpdateDates') }));
     return timing;
   }, [controller, setDates, scan.cells]);
   const clearDates = async (rowId: string) => {
-    if (writing.current.has(rowId)) throw new Error('Dates are still saving');
+    if (writing.current.has(rowId)) throw new Error(tr('hyperDatabase.datesStillSaving'));
     writing.current.add(rowId);
     try { await hyperGanttClearDates(controller, rowId, configRef.current, scan.cells[rowId] ?? controller.state.cells[rowId] ?? {}); }
     finally { writing.current.delete(rowId); }

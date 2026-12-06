@@ -62,7 +62,7 @@ export function HyperVoiceNameAliases() {
             <li key={hyperVoiceNameAliasKey(alias.spokenName)} className="flex items-center gap-2 p-2">
               <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 text-sm">
                 <bdi className="break-words ps-1 font-medium">{alias.spokenName}</bdi>
-                <ArrowRight className="size-3.5 text-muted-foreground rtl:rotate-180" aria-hidden="true" />
+                <ArrowRight className="size-3.5 text-muted-foreground hyper-mirror-icon" aria-hidden="true" />
                 <div className="min-w-0">
                   <bdi className="block break-words">{alias.name}</bdi>
                   <bdi className="block break-all text-xs text-muted-foreground">{alias.email}</bdi>

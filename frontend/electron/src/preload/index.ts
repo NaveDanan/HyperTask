@@ -152,6 +152,7 @@ const api: HypertaskApi = {
     snapshot: args => ipcRenderer.invoke(B.Snapshot, args),
     post: input => ipcRenderer.invoke(B.Post, input),
     act: input => ipcRenderer.invoke(B.Act, input),
+    edit: input => ipcRenderer.invoke(B.Edit, input),
     decide: args => ipcRenderer.invoke(B.Decide, args),
     saveSettings: settings => ipcRenderer.invoke(B.SaveSettings, settings),
     permissions: level => ipcRenderer.invoke(B.Permissions, level),
@@ -188,6 +189,15 @@ const api: HypertaskApi = {
   desktop: {
     getSettings: () => ipcRenderer.invoke(D.GetSettings),
     setSettings: patch => ipcRenderer.invoke(D.SetSettings, patch),
+    setLocale: locale => ipcRenderer.invoke(D.SetLocale, locale),
+    savedLocale: () => {
+      try {
+        const locale: unknown = ipcRenderer.sendSync(D.GetSavedLocale);
+        return typeof locale === 'string' ? locale : null;
+      } catch {
+        return null;
+      }
+    },
     resizeOverlay: bounds => ipcRenderer.invoke(D.OverlayResize, bounds),
     hideOverlay: () => ipcRenderer.invoke(D.OverlayHide),
     openMain: target => ipcRenderer.invoke(D.OverlayOpenMain, target),

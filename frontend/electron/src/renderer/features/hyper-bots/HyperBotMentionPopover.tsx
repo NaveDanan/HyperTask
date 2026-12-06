@@ -1,3 +1,4 @@
+import { useHyperDirection, useTr } from '@/i18n';
 import { Fragment, useMemo, type ReactNode } from 'react';
 import { Sparkles, Terminal } from 'lucide-react';
 import type { HyperPerson } from '@shared/api';
@@ -114,6 +115,9 @@ export function HyperBotMentionPopover({
   onActiveChange,
   onSelect,
 }: HyperBotMentionPopoverProps) {
+  const { tr } = useTr();
+  // The anchor follows the typed line so the list opens on that side; its rows follow the app.
+  const direction = useHyperDirection();
   const botOptions = options.filter((o): o is Extract<HyperBotMentionOption, { kind: 'bot' }> => o.kind === 'bot');
   const personOptions = options.filter(
     (o): o is Extract<HyperBotMentionOption, { kind: 'person' }> => o.kind === 'person',
@@ -131,8 +135,8 @@ export function HyperBotMentionPopover({
       onMouseMove={() => onActiveChange(idx)} onClick={() => onSelect(item)}>
       <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
       <div className="hb-mention-item__text">
-        <span dir="auto" className="hb-mention-item__name">{item.label}</span>
-        <span dir="auto" className="hb-mention-item__sub">{item.description}</span>
+        <span dir="auto" className="hb-mention-item__name hyper-text-ui-start">{item.label}</span>
+        <span dir="auto" className="hb-mention-item__sub hyper-text-ui-start">{item.description}</span>
       </div>
     </div>;
   };
@@ -152,17 +156,18 @@ export function HyperBotMentionPopover({
       id={id}
       ref={menuRef}
       role="listbox"
-      aria-label={kind === 'skill' ? 'Skills' : kind === 'slash-command' ? 'Commands' : 'Mention bots or people'}
+      aria-label={kind === 'skill' ? tr('hyperBots.common.skills') : kind === 'slash-command' ? tr('hyperBots.mentions.commands') : tr('hyperBots.mentions.label')}
       className="hb-mention-popover"
+      dir={direction}
       onMouseDown={(event) => event.preventDefault()}
     >
       {suggestions.length > 0 && <div className="hb-mention-section">
         {suggestions.map(suggestion)}
       </div>}
-      {!pathMenu && !suggestions.length && <p role="status" className="hb-mention-empty">{kind === 'skill' ? 'No matching skills.' : 'No matching commands.'}</p>}
+      {!pathMenu && !suggestions.length && <p role="status" className="hb-mention-empty"><bdi>{kind === 'skill' ? tr('hyperBots.mentions.noSkills') : tr('hyperBots.mentions.noCommands')}</bdi></p>}
       {botOptions.length > 0 && (
         <div className="hb-mention-section">
-          <div className="hb-mention-section__label">Bots</div>
+          <div className="hb-mention-section__label">{tr('hyperBots.mentions.bots')}</div>
           {botOptions.map((item) => {
             const idx = options.indexOf(item);
             const avatar = hyperBotAvatarOf(item.bot);
@@ -179,10 +184,10 @@ export function HyperBotMentionPopover({
               >
                 <HyperBotAvatar shape={avatar.shape} color={avatar.color} size={24} />
                 <div className="hb-mention-item__text">
-                  <span dir="auto" className="hb-mention-item__name">
+                  <span dir="auto" className="hb-mention-item__name hyper-text-ui-start">
                     {item.bot.name}
                   </span>
-                  <span dir="auto" className="hb-mention-item__sub">
+                  <span dir="auto" className="hb-mention-item__sub hyper-text-ui-start">
                     {item.handle}
                   </span>
                 </div>
@@ -194,7 +199,7 @@ export function HyperBotMentionPopover({
 
       {pathMenu && showPeopleSection && (
         <div className="hb-mention-section">
-          <div className="hb-mention-section__label">People (Outlook)</div>
+          <div className="hb-mention-section__label"><bdi>{tr('hyperBots.mentions.people')}</bdi></div>
           {personOptions.length > 0 ? (
             personOptions.map((item) => {
               const globalIdx = options.indexOf(item);
@@ -211,13 +216,13 @@ export function HyperBotMentionPopover({
                 >
                   <HyperPersonAvatar person={item.person} className="size-6 text-[11px]" />
                   <div className="hb-mention-item__text">
-                    <span dir="auto" className="hb-mention-item__name">
+                    <span dir="auto" className="hb-mention-item__name hyper-text-ui-start">
                       {item.person.name}
                     </span>
-                    <span dir="auto" className="hb-mention-item__sub">
+                    <span dir="auto" className="hb-mention-item__sub hyper-text-ui-start">
                       {[item.person.title, item.person.department, item.person.email]
                         .filter(Boolean)
-                        .join(' · ')}
+                        .map((detail, index) => <Fragment key={index}>{index > 0 && ' · '}<bdi>{detail}</bdi></Fragment>)}
                     </span>
                   </div>
                 </div>
@@ -225,9 +230,9 @@ export function HyperBotMentionPopover({
             })
           ) : (
             <p role="status" className="hb-mention-empty">
-              {peopleLoading
-                ? 'Searching Outlook directory…'
-                : peopleError || 'No matching people found.'}
+              <bdi>{peopleLoading
+                ? tr('hyperBots.mentions.searching')
+                : peopleError || tr('hyperBots.mentions.noPeople')}</bdi>
             </p>
           )}
         </div>
@@ -235,7 +240,7 @@ export function HyperBotMentionPopover({
 
       {pathMenu && !botOptions.length && !showPeopleSection && (
         <p role="status" className="hb-mention-empty">
-          Type at least 2 characters after @ to search people in Outlook.
+          <bdi>{tr('hyperBots.mentions.searchHint')}</bdi>
         </p>
       )}
     </div>

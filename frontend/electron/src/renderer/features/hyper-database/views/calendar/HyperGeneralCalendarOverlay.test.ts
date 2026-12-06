@@ -12,7 +12,9 @@ import { DateCellDataPBSchema } from '@shared/protobuf/hyper-database2/date_enti
 import { SubscribeObjectSchema } from '@shared/protobuf/hyper-notification/subject_pb';
 import { hyperProjectColor } from '@shared/HyperGeneralAggregation';
 import { hyperCalendarColor } from './HyperCalendarData';
-import { HyperGeneralCalendarOverlay, type HyperProjectCalendarItem } from './HyperGeneralCalendarOverlay';
+import { HyperGeneralCalendarOverlay, hyperProjectCalendarDisplayEvents, type HyperProjectCalendarItem } from './HyperGeneralCalendarOverlay';
+import { tr } from '@/i18n';
+import { withHyperTestLocale } from '@/i18n/HyperLocaleTestHelpers';
 import { hyperDatabaseBackend } from '../../HyperDatabaseBackend';
 import { hyperMatchesProjectName } from '@/features/hyper-home/HyperHomeProjectSelection';
 
@@ -70,4 +72,13 @@ it('deduplicates linked calendar views and removes locked or no longer accessibl
   overlay.setSources([create(ViewPBSchema, { ...project, oneOfIsLocked: { case: 'isLocked', value: true } }), calendar]);
   expect(events).toEqual([]);
   overlay.setSources([]); await vi.advanceTimersByTimeAsync(200); expect(events).toEqual([]);
+});
+it('caches an untitled row with its raw empty title and picks the fallback in the current language when shown', async () => {
+  title = '';
+  await vi.advanceTimersByTimeAsync(200);
+  expect(events[0]?.title).toBe('');
+  const hebrew = await withHyperTestLocale('he', () => hyperProjectCalendarDisplayEvents(events, tr('hyperDatabase.untitled')));
+  expect(hebrew[0]?.title).toBe(await withHyperTestLocale('he', () => tr('hyperDatabase.untitled')));
+  expect(hebrew[0]?.title).not.toBe('Untitled');
+  expect(hyperProjectCalendarDisplayEvents(events, tr('hyperDatabase.untitled'))[0]?.title).toBe('Untitled');
 });

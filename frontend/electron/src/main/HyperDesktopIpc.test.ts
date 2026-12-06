@@ -3,11 +3,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HyperDesktopChannel, type HyperDesktopSettingsSnapshot } from '@shared/HyperDesktop';
 import { HYPER_UPDATES_DEFAULT_URI } from '@shared/HyperUpdates';
 
-const ipc = vi.hoisted(() => ({ handlers: new Map<string, (...args: unknown[]) => unknown>() }));
+const ipc = vi.hoisted(() => ({
+  handlers: new Map<string, (...args: unknown[]) => unknown>(),
+  listeners: new Map<string, (...args: unknown[]) => unknown>(),
+}));
 vi.mock('electron', () => ({
   ipcMain: {
     handle: (name: string, fn: (...args: unknown[]) => unknown) => ipc.handlers.set(name, fn),
     removeHandler: (name: string) => ipc.handlers.delete(name),
+    on: (name: string, fn: (...args: unknown[]) => unknown) => ipc.listeners.set(name, fn),
+    removeListener: (name: string) => ipc.listeners.delete(name),
   },
   ipcRenderer: {
     on: vi.fn(),
@@ -46,6 +51,8 @@ describe('HyperDesktopIpc', () => {
     trustedWindows,
     getSettings: vi.fn(() => SNAPSHOT),
     setSettings: vi.fn(async (patch) => ({ ...SNAPSHOT, ...patch })),
+    setLocale: vi.fn(),
+    getSavedLocale: vi.fn((): string | null => 'he'),
     resizeOverlay: vi.fn(),
     hideOverlay: vi.fn(),
     openMain: vi.fn(),
@@ -54,6 +61,7 @@ describe('HyperDesktopIpc', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     ipc.handlers.clear();
+    ipc.listeners.clear();
     trustedWindows.add(mainWin as never);
     trustedWindows.add(overlayWin as never);
     dispose = registerHyperDesktopIpc(deps);
@@ -74,6 +82,7 @@ describe('HyperDesktopIpc', () => {
       for (const channel of [
         HyperDesktopChannel.GetSettings,
         HyperDesktopChannel.SetSettings,
+        HyperDesktopChannel.SetLocale,
         HyperDesktopChannel.OverlayResize,
         HyperDesktopChannel.OverlayHide,
         HyperDesktopChannel.OverlayOpenMain,
@@ -82,6 +91,25 @@ describe('HyperDesktopIpc', () => {
       }
     }
     expect(deps.getSettings).not.toHaveBeenCalled();
+    expect(deps.setLocale).not.toHaveBeenCalled();
+  });
+
+  it('answers the saved language synchronously to trusted windows only', () => {
+    const read = (event: object) => {
+      const reply = { ...event, returnValue: undefined as unknown };
+      ipc.listeners.get(HyperDesktopChannel.GetSavedLocale)!(reply);
+      return reply.returnValue;
+    };
+    expect(read({ sender: mainContents, senderFrame: mainContents.mainFrame })).toBe('he');
+    expect(read({ sender: overlayContents, senderFrame: overlayContents.mainFrame })).toBe('he');
+    expect(read({ sender: mainContents, senderFrame: {} })).toBeNull();
+    deps.getSavedLocale.mockImplementationOnce(() => { throw new Error('unavailable'); });
+    expect(read({ sender: mainContents, senderFrame: mainContents.mainFrame })).toBeNull();
+    deps.getSavedLocale.mockReturnValueOnce(null);
+    expect(read({ sender: mainContents, senderFrame: mainContents.mainFrame })).toBeNull();
+    dispose?.();
+    dispose = undefined;
+    expect(ipc.listeners.size).toBe(0);
   });
 
   it('allows both main and overlay windows, validates payloads, and cleans up handlers on dispose', async () => {
@@ -96,6 +124,11 @@ describe('HyperDesktopIpc', () => {
     await expect(
       ipc.handlers.get(HyperDesktopChannel.SetSettings)!(mainEvent, { autoStart: 'yes' }),
     ).rejects.toThrow();
+
+    await ipc.handlers.get(HyperDesktopChannel.SetLocale)!(mainEvent, 'he');
+    expect(deps.setLocale).toHaveBeenCalledWith('he');
+    await expect(ipc.handlers.get(HyperDesktopChannel.SetLocale)!(mainEvent, { locale: 'he' })).rejects.toThrow('Invalid desktop locale.');
+    expect(deps.setLocale).toHaveBeenCalledTimes(1);
 
     await ipc.handlers.get(HyperDesktopChannel.OverlayResize)!(overlayEvent, { width: 460, height: 540 });
     expect(deps.resizeOverlay).toHaveBeenCalledWith({ width: 460, height: 540 });

@@ -11,6 +11,8 @@ import {
   type MutableRefObject,
   type ReactNode,
 } from 'react';
+import { useDirection } from '@base-ui/react/direction-provider';
+import { textDirection } from '@/lib/HyperTextDirection';
 import {
   createLibrary,
   defineComponent,
@@ -96,6 +98,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { HyperMarkdown } from '@/features/hyper-openbot/transcript/HyperMarkdown';
 import { cn } from '@/lib/utils';
 import { HyperOpenUiBarChart, HyperOpenUiLineChart, HyperOpenUiPieChart } from './HyperOpenUiCharts';
+import { useTr } from '@/i18n';
 
 /** Shares the program identity of the most recent trusted button/item click with HyperOpenUiRenderer. */
 export const HyperOpenUiActionSourceContext = createContext<MutableRefObject<string | undefined> | null>(null);
@@ -230,7 +233,7 @@ function useRequiredField(name: string, required: boolean | undefined, value: un
 
 function HyperOpenUiRoot({ props, renderNode, bindSource }: ComponentRenderProps<z.infer<typeof HyperOpenUiRootProps>>) {
   return (
-    <div {...bindSource?.()} className="hyper-openui-root grid min-w-0 gap-3" dir="auto">
+    <div {...bindSource?.()} className="hyper-openui-root grid min-w-0 gap-3">
       {renderChildList(props.children, renderNode)}
     </div>
   );
@@ -295,7 +298,7 @@ function HyperOpenUiSection({ props, renderNode, bindSource }: ComponentRenderPr
           <span dir="auto" className="truncate [unicode-bidi:plaintext]">{props.title}</span>
           {props.description && <span dir="auto" className="text-xs font-normal text-muted-foreground [unicode-bidi:plaintext]">{props.description}</span>}
         </span>
-        {open ? <ChevronDown className="size-4 shrink-0 text-muted-foreground" /> : <ChevronRight className="size-4 shrink-0 text-muted-foreground" />}
+        {open ? <ChevronDown className="size-4 shrink-0 text-muted-foreground" /> : <ChevronRight className="size-4 shrink-0 text-muted-foreground hyper-mirror-icon" />}
       </CollapsibleTrigger>
       <CollapsibleContent className="grid min-w-0 gap-3 border-t border-border px-3 py-3">
         {renderChildList(props.children, renderNode)}
@@ -337,7 +340,7 @@ function HyperOpenUiTabs({ props, renderNode, bindSource }: ComponentRenderProps
       <TabsList className="max-w-full justify-start overflow-x-auto">
         {validTabs.map(tab => (
           <TabsTrigger key={tab.props.value} value={tab.props.value}>
-            {tab.props.label}
+            <bdi>{tab.props.label}</bdi>
           </TabsTrigger>
         ))}
       </TabsList>
@@ -420,7 +423,7 @@ function HyperOpenUiText({ props, bindSource }: ComponentRenderProps<z.infer<typ
 function HyperOpenUiMarkdown({ props, bindSource }: ComponentRenderProps<z.infer<typeof HyperOpenUiMarkdownProps>>) {
   return (
     <div {...bindSource?.()} dir="auto" className="min-w-0 [unicode-bidi:plaintext]">
-      <HyperMarkdown content={props.content ?? ''} />
+      <HyperMarkdown content={props.content ?? ''} directional />
     </div>
   );
 }
@@ -428,7 +431,7 @@ function HyperOpenUiMarkdown({ props, bindSource }: ComponentRenderProps<z.infer
 function HyperOpenUiBadge({ props, bindSource }: ComponentRenderProps<z.infer<typeof HyperOpenUiBadgeProps>>) {
   return (
     <Badge {...bindSource?.()} variant={mapBadgeVariant(props.variant)} radius="full">
-      {props.label}
+      <bdi>{props.label}</bdi>
     </Badge>
   );
 }
@@ -489,7 +492,7 @@ function HyperOpenUiListItem({ props, statementId, bindSource }: ComponentRender
           <span dir="auto" className="text-xs text-muted-foreground [unicode-bidi:plaintext]">{props.subtitle}</span>
         )}
       </div>
-      {props.badge && <Badge variant={mapBadgeVariant(props.badgeVariant)} radius="full">{props.badge}</Badge>}
+      {props.badge && <Badge variant={mapBadgeVariant(props.badgeVariant)} radius="full"><bdi>{props.badge}</bdi></Badge>}
     </div>
   );
 
@@ -503,7 +506,7 @@ function HyperOpenUiListItem({ props, statementId, bindSource }: ComponentRender
         className="flex w-full items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-start transition-colors hover:bg-muted/60 disabled:opacity-60"
       >
         {inner}
-        <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        <ChevronRight className="size-4 shrink-0 text-muted-foreground hyper-mirror-icon" aria-hidden />
       </button>
     );
   }
@@ -519,7 +522,7 @@ function HyperOpenUiList({ props, renderNode, bindSource }: ComponentRenderProps
   const items = Array.isArray(props.items) ? props.items : [];
   const listClass = cn(
     'm-0 flex min-w-0 gap-2 p-0',
-    props.ordered ? 'list-decimal pl-5' : 'list-none',
+    props.ordered ? 'list-decimal ps-5' : 'list-none',
     props.direction === 'horizontal' ? 'flex-row flex-wrap' : 'flex-col',
   );
   if (props.ordered) {
@@ -556,7 +559,7 @@ function HyperOpenUiTable({ props, bindSource }: ComponentRenderProps<z.infer<ty
   return (
     <div {...bindSource?.()} className="min-w-0 overflow-hidden rounded-lg border border-border bg-card">
       <Table>
-        {props.caption && <TableCaption className="pb-2 text-xs">{props.caption}</TableCaption>}
+        {props.caption && <TableCaption dir="auto" className="pb-2 text-xs">{props.caption}</TableCaption>}
         {columns.length > 0 && (
           <TableHeader>
             <TableRow>
@@ -570,7 +573,7 @@ function HyperOpenUiTable({ props, bindSource }: ComponentRenderProps<z.infer<ty
           {rows.map((row, rowIdx) => (
             <TableRow key={rowIdx}>
               {(Array.isArray(row) ? row : []).map((cell, cellIdx) => (
-                <TableCell key={cellIdx} dir="auto" className="text-xs [unicode-bidi:plaintext]">
+                <TableCell key={cellIdx} dir="auto" className="text-xs text-start">
                   {cell === null || cell === undefined ? '—' : String(cell)}
                 </TableCell>
               ))}
@@ -668,13 +671,14 @@ function HyperOpenUiButton({ props, statementId, bindSource }: ComponentRenderPr
       )}
       onClick={handleClick}
     >
-      {props.label}
+      <bdi>{props.label}</bdi>
     </Button>
   );
 }
 
 function HyperOpenUiTextField({ props, bindSource }: ComponentRenderProps<z.infer<typeof HyperOpenUiTextFieldProps>>) {
   const id = useId();
+  const direction = useDirection();
   const formName = useFormName();
   const setFieldValue = useSetFieldValue();
   const isStreaming = useIsStreaming();
@@ -694,6 +698,8 @@ function HyperOpenUiTextField({ props, bindSource }: ComponentRenderProps<z.infe
     id,
     value: currentValue,
     placeholder: props.placeholder,
+    dir: currentValue ? 'auto' : textDirection(props.placeholder ?? '') ?? direction,
+    className: 'text-start',
     disabled: isStreaming,
     autoComplete: 'off',
     'aria-invalid': Boolean(error) || undefined,
@@ -701,7 +707,7 @@ function HyperOpenUiTextField({ props, bindSource }: ComponentRenderProps<z.infe
 
   return (
     <div {...bindSource?.()} className="grid min-w-0 gap-1.5">
-      {props.label && <Label htmlFor={id} className="text-xs">{props.label}</Label>}
+      {props.label && <Label htmlFor={id} className="text-xs"><bdi>{props.label}</bdi></Label>}
       {props.variant === 'longText'
         ? <Textarea {...shared} onChange={event => handleChange(event.target.value)} />
         : <Input {...shared} type={props.variant === 'number' ? 'number' : 'text'} onChange={event => handleChange(event.target.value)} />}
@@ -731,7 +737,7 @@ function HyperOpenUiCheckBox({ props, bindSource }: ComponentRenderProps<z.infer
     <div {...bindSource?.()} className="grid gap-1">
       <div className="flex items-center gap-2">
         <Checkbox id={id} checked={checked} disabled={isStreaming} onCheckedChange={value => handleChange(Boolean(value))} />
-        <Label htmlFor={id} className="text-sm">{props.label}</Label>
+        <Label htmlFor={id} className="text-sm"><bdi>{props.label}</bdi></Label>
       </div>
       {error && <p className="m-0 text-xs text-destructive" role="alert">{error}</p>}
     </div>
@@ -755,13 +761,14 @@ function HyperOpenUiSwitch({ props, bindSource }: ComponentRenderProps<z.infer<t
 
   return (
     <div {...bindSource?.()} className="flex items-center justify-between gap-2">
-      <Label htmlFor={id} className="text-sm">{props.label}</Label>
+      <Label htmlFor={id} className="text-sm"><bdi>{props.label}</bdi></Label>
       <Switch id={id} checked={checked} disabled={isStreaming} onCheckedChange={value => handleChange(Boolean(value))} />
     </div>
   );
 }
 
 function HyperOpenUiChoicePicker({ props, bindSource }: ComponentRenderProps<z.infer<typeof HyperOpenUiChoicePickerProps>>) {
+  const { tr } = useTr();
   const [filter, setFilter] = useState('');
   const id = useId();
   const formName = useFormName();
@@ -795,12 +802,14 @@ function HyperOpenUiChoicePicker({ props, bindSource }: ComponentRenderProps<z.i
 
   return (
     <fieldset {...bindSource?.()} className="grid min-w-0 gap-2 border-0 p-0" disabled={isStreaming}>
-      {props.label && <legend className="mb-1 text-xs font-medium text-foreground">{props.label}</legend>}
+      {props.label && <legend className="mb-1 text-xs font-medium text-foreground"><bdi>{props.label}</bdi></legend>}
       {props.filterable && (
         <Input
           type="search"
-          aria-label={props.label ? `Filter ${props.label}` : 'Filter options'}
-          placeholder="Filter options…"
+          dir="auto"
+          className="text-start"
+          aria-label={props.label ? tr('hyperOpenBot.interactive.filterLabel', { namedArgs: { label: props.label } }) : tr('hyperOpenBot.interactive.filterOptions')}
+          placeholder={tr('hyperOpenBot.interactive.filterPlaceholder')}
           value={filter}
           onChange={event => setFilter(event.target.value)}
         />
@@ -819,7 +828,7 @@ function HyperOpenUiChoicePicker({ props, bindSource }: ComponentRenderProps<z.i
                 className="rounded-full"
                 onClick={() => pick(option.value)}
               >
-                {option.label || option.value}
+                <bdi>{option.label || option.value}</bdi>
               </Button>
             );
           })}
@@ -829,7 +838,7 @@ function HyperOpenUiChoicePicker({ props, bindSource }: ComponentRenderProps<z.i
           {filtered.map((option, index) => (
             <div key={option.value} className="flex items-center gap-2">
               <Checkbox id={`${id}-${index}`} checked={selected.includes(option.value)} onCheckedChange={() => pick(option.value)} />
-              <Label htmlFor={`${id}-${index}`}>{option.label || option.value}</Label>
+              <Label htmlFor={`${id}-${index}`}><bdi>{option.label || option.value}</bdi></Label>
             </div>
           ))}
         </div>
@@ -838,7 +847,7 @@ function HyperOpenUiChoicePicker({ props, bindSource }: ComponentRenderProps<z.i
           {filtered.map((option, index) => (
             <div key={option.value} className="flex items-center gap-2">
               <RadioGroupItem id={`${id}-${index}`} value={option.value} />
-              <Label htmlFor={`${id}-${index}`}>{option.label || option.value}</Label>
+              <Label htmlFor={`${id}-${index}`}><bdi>{option.label || option.value}</bdi></Label>
             </div>
           ))}
         </RadioGroup>
@@ -849,7 +858,9 @@ function HyperOpenUiChoicePicker({ props, bindSource }: ComponentRenderProps<z.i
 }
 
 function HyperOpenUiSelect({ props, bindSource }: ComponentRenderProps<z.infer<typeof HyperOpenUiSelectProps>>) {
+  const { tr } = useTr();
   const id = useId();
+  const direction = useDirection();
   const formName = useFormName();
   const setFieldValue = useSetFieldValue();
   const isStreaming = useIsStreaming();
@@ -869,15 +880,15 @@ function HyperOpenUiSelect({ props, bindSource }: ComponentRenderProps<z.infer<t
 
   return (
     <div {...bindSource?.()} className="grid min-w-0 gap-1.5">
-      {props.label && <Label htmlFor={id} className="text-xs">{props.label}</Label>}
+      {props.label && <Label htmlFor={id} className="text-xs"><bdi>{props.label}</bdi></Label>}
       <Select value={currentValue || null} onValueChange={handleChange} disabled={isStreaming}>
         <SelectTrigger id={id} className="w-full" aria-invalid={Boolean(error) || undefined}>
-          <SelectValue placeholder={props.placeholder ?? 'Choose an option…'} />
+          <SelectValue dir="auto" placeholder={props.placeholder ?? tr('hyperOpenBot.interactive.chooseAnOption')} />
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent dir={direction} className="hyper-openui-select-options">
           {options.map(option => (
             <SelectItem key={option.value} value={option.value}>
-              {option.label || option.value}
+              <bdi>{option.label || option.value}</bdi>
             </SelectItem>
           ))}
         </SelectContent>
@@ -907,8 +918,8 @@ function HyperOpenUiSlider({ props, bindSource }: ComponentRenderProps<z.infer<t
   return (
     <div {...bindSource?.()} className="grid min-w-0 gap-2">
       <div className="flex items-center justify-between gap-2 text-xs">
-        {props.label && <span className="font-medium text-foreground">{props.label}</span>}
-        <span className="tabular-nums text-muted-foreground">{currentValue}</span>
+        {props.label && <span className="font-medium text-foreground"><bdi>{props.label}</bdi></span>}
+        <span className="tabular-nums text-muted-foreground" dir="ltr">{currentValue}</span>
       </div>
       <Slider
         value={[currentValue]}
@@ -924,6 +935,7 @@ function HyperOpenUiSlider({ props, bindSource }: ComponentRenderProps<z.infer<t
 }
 
 function HyperOpenUiDateTimeInput({ props, bindSource }: ComponentRenderProps<z.infer<typeof HyperOpenUiDateTimeInputProps>>) {
+  const { tr } = useTr();
   const id = useId();
   const formName = useFormName();
   const setFieldValue = useSetFieldValue();
@@ -953,7 +965,7 @@ function HyperOpenUiDateTimeInput({ props, bindSource }: ComponentRenderProps<z.
 
   return (
     <div {...bindSource?.()} className="grid min-w-0 gap-1.5">
-      {props.label && <Label htmlFor={id} className="text-xs">{props.label}</Label>}
+      {props.label && <Label htmlFor={id} className="text-xs"><bdi>{props.label}</bdi></Label>}
       <Input
         id={id}
         type={type}
@@ -962,7 +974,7 @@ function HyperOpenUiDateTimeInput({ props, bindSource }: ComponentRenderProps<z.
         max={format(props.max)}
         disabled={isStreaming}
         aria-invalid={Boolean(error) || undefined}
-        aria-label={props.label || (mode === 'datetime' ? 'Date and time' : mode === 'time' ? 'Time' : 'Date')}
+        aria-label={props.label || (mode === 'datetime' ? tr('hyperOpenBot.interactive.dateAndTime') : mode === 'time' ? tr('hyperOpenBot.interactive.time') : tr('hyperOpenBot.interactive.date'))}
         onChange={event => handleChange(event.target.value)}
       />
       {error && <p className="m-0 text-xs text-destructive" role="alert">{error}</p>}

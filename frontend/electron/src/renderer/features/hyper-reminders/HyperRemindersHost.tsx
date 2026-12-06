@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { BellRing, X } from 'lucide-react';
 import { toast } from 'sonner';
-import type { HyperReminder, HyperReminderCommand, HyperReminderDestination } from '@shared/HyperReminders';
+import { hyperReminderShownTitle, type HyperReminder, type HyperReminderCommand, type HyperReminderDestination } from '@shared/HyperReminders';
 import { Button } from '@/components/ui/button';
 import { tr, useI18nStore, useTr } from '@/i18n';
 import { useDeepLinkStore } from '@/startup/deep-link';
@@ -74,7 +74,7 @@ function HyperReminderToast({ reminder, toastId, dir }: { reminder: HyperReminde
             {tr(reminder.missed ? 'reminders.missed' : 'reminders.toast')} · <bdi>{hyperReminderDue(reminder.input.dueAt, clock, reminder.input.timeZone)}</bdi>
           </span>
           <span dir="auto" className={'mt-0.5 line-clamp-3 break-words text-sm font-medium group-hover/reminder:underline ' + hyperReminderAlign(dir)}>
-            {reminder.input.title}
+            {hyperReminderShownTitle(reminder.input, kind => tr('reminders.kind.' + kind))}
           </span>
         </span>
       </button>

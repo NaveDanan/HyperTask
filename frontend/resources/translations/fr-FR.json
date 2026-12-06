@@ -3515,5 +3515,14 @@
       "write": "Modifier des cellules dans les classeurs Excel ouverts",
       "save": "Enregistrer les classeurs Excel ouverts"
     }
+  },
+  "hyperBotMailOrganize": {
+    "tools": {
+      "listFolders": "Lister les dossiers de messagerie",
+      "listCategories": "Lister les catégories de messagerie",
+      "move": "Déplacer les e-mails dans des dossiers",
+      "createFolder": "Créer des dossiers de messagerie",
+      "update": "Marquer, signaler et catégoriser les e-mails"
+    }
   }
 }

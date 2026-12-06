@@ -1,6 +1,7 @@
 import { forwardRef, type ComponentProps, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useTr } from '@/i18n';
 
 /*
  * Sidebar building blocks. Every sidebar row is one of these so spacing, hover and
@@ -13,7 +14,7 @@ import { cn } from '@/lib/utils';
  */
 
 export const navItemClass =
-  'group/nav flex h-8 w-full min-w-0 cursor-default items-center gap-2 rounded-md px-2 text-left text-sm text-sidebar-foreground outline-none transition-colors ' +
+  'group/nav flex h-8 w-full min-w-0 cursor-default items-center gap-2 rounded-md px-2 text-start text-sm text-sidebar-foreground outline-none transition-colors ' +
   'hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring ' +
   'data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground ' +
   'disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*=size-])]:size-4';
@@ -35,7 +36,7 @@ export const NavItem = forwardRef<HTMLButtonElement, NavItemProps>(function NavI
       {icon && <span className="flex size-4 items-center justify-center text-sidebar-foreground/70 group-hover/nav:text-sidebar-accent-foreground">{icon}</span>}
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {trailing && (
-        <span className="ml-auto flex shrink-0 items-center gap-1 text-sidebar-foreground/60 transition-opacity has-data-[slot=kbd]:opacity-0 group-hover/nav:has-data-[slot=kbd]:opacity-100 group-focus-visible/nav:has-data-[slot=kbd]:opacity-100">
+        <span className="ms-auto flex shrink-0 items-center gap-1 text-sidebar-foreground/60 transition-opacity has-data-[slot=kbd]:opacity-0 group-hover/nav:has-data-[slot=kbd]:opacity-100 group-focus-visible/nav:has-data-[slot=kbd]:opacity-100">
           {trailing}
         </span>
       )}
@@ -90,20 +91,20 @@ export function NavSectionHeader({ label, collapsed, onToggle, actions, classNam
     <div
       data-collapsed={collapsed ? 'true' : undefined}
       className={cn(
-        'group/section flex h-7 items-center gap-1 rounded-md pr-1 pl-2 text-xs font-medium text-sidebar-foreground/60 transition-colors hover:bg-sidebar-accent/60',
+        'group/section flex h-7 items-center gap-1 rounded-md pe-1 ps-2 text-xs font-medium text-sidebar-foreground/60 transition-colors hover:bg-sidebar-accent/60',
         className,
       )}
     >
       <button
         type="button"
         onClick={onToggle}
-        className="flex h-full min-w-0 flex-1 cursor-default items-center gap-1 text-left outline-none hover:text-sidebar-foreground focus-visible:underline"
+        className="flex h-full min-w-0 flex-1 cursor-default items-center gap-1 text-start outline-none hover:text-sidebar-foreground focus-visible:underline"
       >
         <span className="truncate">{label}</span>
         <ChevronRight
           className={cn(
-            'size-3 shrink-0 opacity-0 transition-[transform,opacity] group-hover/section:opacity-100',
-            collapsed ? 'rotate-0' : 'rotate-90',
+            'hyper-mirror-icon size-3 shrink-0 opacity-0 transition-[transform,opacity] group-hover/section:opacity-100',
+            collapsed ? 'rotate-0' : 'rotate-[calc(90deg*var(--hyper-inline-sign))]',
           )}
         />
       </button>
@@ -120,18 +121,19 @@ export function NavSectionHeader({ label, collapsed, onToggle, actions, classNam
 export const treeIndent = (depth: number) => 4 + depth * 14;
 
 export const treeRowClass =
-  'group/row relative flex h-7 w-full min-w-0 cursor-default items-center gap-1 rounded-md pr-1 text-sm text-sidebar-foreground outline-none transition-colors ' +
+  'group/row relative flex h-7 w-full min-w-0 cursor-default items-center gap-1 rounded-md pe-1 text-sm text-sidebar-foreground outline-none transition-colors ' +
   'hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground has-aria-expanded:bg-sidebar-accent/70 ' +
   'data-[selected=true]:bg-sidebar-accent data-[selected=true]:font-medium data-[selected=true]:text-sidebar-accent-foreground ' +
   'data-[drop=into]:bg-sidebar-primary/10 data-[drop=into]:ring-1 data-[drop=into]:ring-sidebar-primary/40';
 
 /** Disclosure button of a tree row; invisible (but keeps its slot) when the row has no children. */
 export function TreeDisclosure({ expanded, hasChildren, onToggle, className }: { expanded: boolean; hasChildren: boolean; onToggle: () => void; className?: string }) {
+  const { tr } = useTr();
   return (
     <button
       type="button"
       tabIndex={-1}
-      aria-label={expanded ? 'Collapse' : 'Expand'}
+      aria-label={expanded ? tr('hyperWorkspace.home.collapse') : tr('hyperWorkspace.home.expand')}
       onClick={(event) => {
         event.stopPropagation();
         onToggle();
@@ -142,7 +144,7 @@ export function TreeDisclosure({ expanded, hasChildren, onToggle, className }: {
         className,
       )}
     >
-      <ChevronRight className={cn('size-3.5 transition-transform duration-150', expanded && 'rotate-90')} />
+      <ChevronRight className={cn('hyper-mirror-icon size-3.5 transition-transform duration-150', expanded && 'rotate-[calc(90deg*var(--hyper-inline-sign))]')} />
     </button>
   );
 }
@@ -152,7 +154,7 @@ export function TreeRowActions({ children, className }: { children: ReactNode; c
   return (
     <div
       className={cn(
-        'ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/row:opacity-100 has-aria-expanded:opacity-100 [&_button]:size-5 [&_svg:not([class*=size-])]:size-3.5',
+        'ms-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/row:opacity-100 has-aria-expanded:opacity-100 [&_button]:size-5 [&_svg:not([class*=size-])]:size-3.5',
         className,
       )}
     >

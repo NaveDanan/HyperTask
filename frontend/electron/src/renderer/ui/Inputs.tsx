@@ -85,11 +85,12 @@ export const AFTextField = forwardRef<AFTextFieldHandle, AFTextFieldProps>(funct
     <div className="flex flex-col" style={style}>
       <div className="relative flex items-center" data-size={size} data-error={error !== null ? 'true' : undefined} data-readonly={readOnly ? 'true' : undefined}>
         <Input
-          className={cn(size === 'l' ? 'h-9' : 'h-8', suffixIcon && 'pr-10')}
+          className={cn(size === 'l' ? 'h-9' : 'h-8', suffixIcon && 'pe-10')}
           aria-invalid={error !== null ? true : undefined}
           ref={inputRef}
           type={obscured ? 'password' : type === 'number' ? 'text' : type}
           inputMode={type === 'number' ? 'numeric' : undefined}
+          dir={type === 'number' || type === 'email' ? 'ltr' : undefined}
           placeholder={hintText}
           defaultValue={value === undefined ? initialText : undefined}
           value={value}
@@ -109,7 +110,7 @@ export const AFTextField = forwardRef<AFTextFieldHandle, AFTextFieldProps>(funct
             if (event.key === 'Escape') onEscape?.();
           }}
         />
-        {suffixIcon && <div className="absolute right-2 flex">{suffixIcon(obscured)}</div>}
+        {suffixIcon && <div className="absolute end-2 flex">{suffixIcon(obscured)}</div>}
       </div>
       {error && <div className="mt-1 text-start text-xs text-destructive">{error}</div>}
     </div>

@@ -10,7 +10,8 @@ import { pluginWidgets, type PluginWidgets } from '../plugins/registry';
 import { HomeTopBar, useMenuSpacing } from '../view-header/HomeTopBar';
 import { ProvideViewScope } from '../view-header/view-scope';
 import { didDeleteStackWidget } from './did-delete';
-import type { Plugin } from './plugin';
+import { hyperLocalizedTabPlugin, type Plugin } from './plugin';
+import { useTr } from '@/i18n';
 import { SecondaryView } from './SecondaryView';
 import { TabsManager } from './TabsManager';
 import { tabsActions, useTabsStore, type Tab } from './tabs-store';
@@ -31,7 +32,8 @@ export function hyperShouldShowTabTopBar(
 function TabPage({ tab, active }: { tab: Tab; active: boolean }) {
   const user = useHomeStore((s) => s.user);
   const scope = usePluginScope(tab.plugin, true);
-  const builder = pluginWidgets(tab.plugin);
+  const { tr } = useTr();
+  const builder = pluginWidgets(hyperLocalizedTabPlugin(tab.plugin, tr));
   // A page that prefers the collapsed menu titles its own panel; the top bar would repeat it while that panel sits in the card.
   const inChrome = useHyperChromePanelStore((s) => s.claim?.owner === tab.key);
   const topBar = hyperShouldShowTabTopBar(tab.plugin, builder, inChrome);
@@ -74,21 +76,22 @@ export function HomeStack() {
   const hidden = useHomeSettingStore((s) => s.menuStatus === MenuStatus.hidden);
 
   // onIndexChanged → FocusScope.unfocus(): hides the editor's selection toolbar.
-  const previousIndex = useRef(currentIndex);
+  const activeTabKey = tabs[currentIndex]?.key;
+  const previousTab = useRef(activeTabKey);
   useEffect(() => {
-    if (previousIndex.current === currentIndex) return;
-    previousIndex.current = currentIndex;
+    if (previousTab.current === activeTabKey) return;
+    previousTab.current = activeTabKey;
     (document.activeElement as HTMLElement | null)?.blur?.();
-  }, [currentIndex]);
+  }, [activeTabKey]);
 
   return (
     <div className="flex h-full flex-col">
-      <TitleBar className="pl-2">
-        <div className="flex min-w-0" style={{ paddingLeft: menuSpacing }}>
+      <TitleBar>
+        <div className="flex min-w-0 ms-2" style={{ paddingInlineStart: menuSpacing }}>
           <TabsManager onIndexChanged={(index) => tabsActions.selectTab(index)} />
         </div>
       </TitleBar>
-      <div className={cn('relative mr-2 mb-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/80 bg-background shadow-xs', hidden && 'ml-2')}>
+      <div className={cn('relative me-2 mb-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/80 bg-background shadow-xs', hidden && 'ms-2')}>
         {tabs.map((tab, index) => (
           <TabPage key={tab.key} tab={tab} active={index === currentIndex} />
         ))}

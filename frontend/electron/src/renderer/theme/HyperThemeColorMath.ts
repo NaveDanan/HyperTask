@@ -16,6 +16,7 @@ import {
   type ThemeVariants,
 } from './HyperThemePalettes';
 import { getDefaultThemeColors } from './HyperThemeLibrary';
+import { tr } from '@/i18n';
 
 export function getStandardThemeColors(appearance: ThemeAppearance): ThemeColors {
   if (appearance === 'dark') {
@@ -132,7 +133,7 @@ function decodeThemeColors(colors: ThemeColors): ThemeColors {
     THEME_COLOR_ROLES.map((role) => {
       const color = toCanonicalThemeColor(colors[role]);
       if (!color) {
-        throw new Error(`The color for "${role}" must be a literal CSS color such as oklch(0.62 0.2 280).`);
+        throw new Error(tr('hyperWorkspace.theme.invalidColor', { namedArgs: { role } }));
       }
       return [role, color];
     }),

@@ -76,7 +76,7 @@ export function ThemeUploadDialog({ close }: { close: (uploaded: boolean) => voi
       </div>),
     );
   return <div className="relative flex w-[min(30rem,calc(100vw-5rem))] flex-col gap-4 rounded-xl bg-popover p-4 text-popover-foreground shadow-xl ring-1 ring-foreground/10">
-    <div className="flex items-center gap-2"><h2 className="flex-1 text-base font-medium">{tr('settings.appearance.themeUpload.button')}</h2><Button variant="ghost" size="icon-sm" aria-label="Close" onClick={() => close(false)}><X className="size-4" /></Button></div>
+    <div className="flex items-center gap-2"><h2 className="flex-1 text-base font-medium">{tr('settings.appearance.themeUpload.button')}</h2><Button variant="ghost" size="icon-sm" aria-label={tr('hyperSettings.navigation.close')} onClick={() => close(false)}><X className="size-4" /></Button></div>
     <div className="flex flex-col items-center gap-3 rounded-lg border-2 border-dashed p-8 text-center">
       {state.kind === 'processing' ? <div className="text-sm">{tr('settings.appearance.themeUpload.loading')}</div> : <>
         {state.kind === 'failure' && <div className="text-sm text-destructive">{state.message}</div>}

@@ -9,6 +9,7 @@ import type { HyperHubSourceRef, HyperHubStatusIntent, HyperHubStatusPreview, Hy
 import { useHyperTaskHub } from '../state/useHyperTaskHub';
 import { HyperWriteBackDialog, hyperWriteSourceName, type HyperWriteBackDialogState, type HyperWriteBackNotice } from './HyperWriteBackDialog';
 import { hyperWriteConflictText, hyperWriteRejectText } from './hyperWriteBackText';
+import { useTr, tr } from '@/i18n';
 
 /** The write source for a reference, or null when the reference can never be written. */
 export function hyperWriteSourceOf(source: HyperHubSourceRef): HyperHubWriteSource | null {
@@ -58,11 +59,12 @@ export async function hyperReleaseHold(write: HyperHubWriteView): Promise<void> 
   const snapshot = useHyperTaskHub.getState().snapshot;
   if (!snapshot) return;
   const result = await useHyperTaskHub.getState().releaseHold({ scopeGeneration: snapshot.scopeGeneration, expectedRevision: snapshot.revision, operationId: write.operationId });
-  if (result.ok) toast(`Released. Task Hub plans with what ${hyperWriteSourceName[write.source]} shows now.`);
+  if (result.ok) toast(tr('hyperTaskHub.writeback.released', { namedArgs: { source: hyperWriteSourceName[write.source] } }));
   else toast.error(hyperWriteRejectText(result.code, write.source));
 }
 
 export function HyperWriteBackController({ onOpenSource }: { onOpenSource: (source: HyperHubSourceRef) => void }) {
+  const { tr } = useTr();
   const request = useHyperWriteBackRequest(s => s.request);
   const close = useHyperWriteBackRequest(s => s.close);
   const [state, setState] = useState<HyperWriteBackDialogState>({ status: 'loading' });
@@ -131,11 +133,11 @@ export function HyperWriteBackController({ onOpenSource }: { onOpenSource: (sour
         return;
       case 'expired':
         setExpired(true);
-        setNotice({ tone: 'info', title: 'This preview expired', description: `Check again to see what ${sourceName} shows now.` });
+        setNotice({ tone: 'info', title: tr('hyperTaskHub.writeback.thisPreviewExpired'), description: tr('hyperTaskHub.writeback.checkAgainHelp', { namedArgs: { source: sourceName } }) });
         return;
       case 'conflict':
         show(result.preview);
-        setNotice({ tone: 'warning', title: hyperWriteConflictText(result.preview), description: 'Review the change again.' });
+        setNotice({ tone: 'warning', title: hyperWriteConflictText(result.preview), description: tr('hyperTaskHub.writeback.reviewAgain') });
         return;
       case 'failed':
         setExpired(true);
@@ -143,14 +145,14 @@ export function HyperWriteBackController({ onOpenSource }: { onOpenSource: (sour
         return;
       case 'unknown':
         close();
-        toast.warning(`${sourceName} didn't confirm the update`, { description: `Task Hub won't send it again. Check in ${sourceName}.` });
+        toast.warning(tr('hyperTaskHub.writeback.updateUnconfirmed', { namedArgs: { source: sourceName } }), { description: tr('hyperTaskHub.writeback.noResend', { namedArgs: { source: sourceName } }) });
         return;
       case 'succeeded': {
         close();
         const { write } = result;
         const label = preview.target.key ?? preview.target.title;
-        const message = write.readback === 'verified' ? `${label} is now ${write.observedName ?? write.toName} in ${sourceName}` : `${sourceName} accepted the update. Checking status.`;
-        toast(message, write.undoAvailable ? { action: { label: 'Undo', onClick: () => useHyperWriteBackRequest.getState().open({
+        const message = write.readback === 'verified' ? tr('hyperTaskHub.writeback.nowStatus', { namedArgs: { label, status: write.observedName ?? write.toName, source: sourceName } }) : tr('hyperTaskHub.writeback.accepted', { namedArgs: { source: sourceName } });
+        toast(message, write.undoAvailable ? { action: { label: tr('hyperTaskHub.page.undo'), onClick: () => useHyperWriteBackRequest.getState().open({
           title: preview.target.title, writeSource: write.source, intent: { kind: 'reverse', operationId: write.operationId },
         }) } } : undefined);
         return;

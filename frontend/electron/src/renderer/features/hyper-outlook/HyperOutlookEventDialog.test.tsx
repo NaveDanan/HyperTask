@@ -1,4 +1,5 @@
 import { Textarea } from '@/components/ui/textarea';
+import { withHyperTestLocale } from '@/i18n/HyperLocaleTestHelpers';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
 import { HyperOutlookFixture as item } from './test/HyperOutlookFixture';
@@ -6,6 +7,10 @@ import { hyperOutlookDraft } from './HyperOutlookData';
 const harness = vi.hoisted(() => ({ active: false, index: 0, values: [] as any[], client: { create: vi.fn(), update: vi.fn(), delete: vi.fn(), respond: vi.fn(), open: vi.fn() }, toast: vi.fn() }));
 vi.mock('./hyper-outlook-client', () => ({ hyperOutlookClient: harness.client }));
 vi.mock('@/ui', () => ({ showToast: harness.toast }));
+vi.mock('@/i18n', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/i18n')>();
+  return { ...actual, useTr: () => harness.active ? { tr: actual.tr, plural: actual.plural } : actual.useTr() };
+});
 // These tests call components as functions with positional hook mocks: the tab draft guard (a context read) is a no-op.
 vi.mock('@/features/tabs/HyperTabGuards', async importOriginal => ({ ...await importOriginal<typeof import('@/features/tabs/HyperTabGuards')>(), useHyperUnsavedGuard: () => {} }));
 vi.mock('react', async original => {
@@ -104,6 +109,10 @@ it('words the send confirmation for each Outlook action', async () => {
   expect(hyperOutlookSendCopy('update', 3).title).toBe('Send update to 3 attendees?');
   expect(hyperOutlookSendCopy('cancel', 2)).toMatchObject({ title: 'Cancel meeting for 2 attendees?', action: 'Send cancellation' });
   expect(hyperOutlookSendCopy('response', 1).title).toBe('Send response to the organizer?');
+  await withHyperTestLocale('he', () => {
+    expect(hyperOutlookSendCopy('invite', 1).title).toBe('לשלוח הזמנה למשתתף אחד?');
+    expect(hyperOutlookSendCopy('cancel', 2).title).toBe('לבטל את הפגישה עבור שני משתתפים?');
+  });
 });
 it('colours an invitation, since the colour is the user\'s own category', async () => {
   const invite = { ...item, isOrganizer: false, responseStatus: 3 }, saved = { ...invite, categories: ['HyperTask Red'] };

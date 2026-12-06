@@ -22,7 +22,7 @@ const ADD_ITEMS: AddItem[] = [
   { layout: ViewLayoutPB.Grid, icon: Table2, label: (tr) => tr('grid.menuName') },
   { layout: ViewLayoutPB.Board, icon: SquareKanban, label: (tr) => tr('board.menuName') },
   { layout: ViewLayoutPB.Calendar, icon: CalendarDays, label: (tr) => tr('calendar.menuName') },
-  { layout: ViewLayoutPB.Grid, hyperLayout: 'gantt', icon: ChartGantt, label: () => 'Gantt' },
+  { layout: ViewLayoutPB.Grid, hyperLayout: 'gantt', icon: ChartGantt, label: (tr) => tr('hyperWorkspace.sidebar.gantt') },
 ];
 
 export function ViewAddButton({

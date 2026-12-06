@@ -2,6 +2,7 @@
 // The headings come from t3code's settingsSearch.ts ("Color scheme", "Themes"). Toasts use HyperTask's showToast in
 // t3code's title-and-description form. Environment (server-published) themes are not ported.
 
+import { useTr } from '@/i18n';
 import {
   CheckIcon,
   CopyIcon,
@@ -151,6 +152,7 @@ function ThemeLibraryCard({
     onSelectAndUse: (themeIndex: number, mode: ThemeAppearance) => void;
   };
 }) {
+  const { tr } = useTr();
   const cardModes = theme.previews.map((preview) => preview.mode);
   const [radialModeOpen, setRadialModeOpen] = useState<ThemeAppearance | null>(null);
   const radialModeGroups = (['light', 'dark'] as const).map((mode) => {
@@ -181,7 +183,7 @@ function ThemeLibraryCard({
             <div className="relative">
               {variantNavigation ? (
                 <div
-                  aria-label="Light and dark theme variants"
+                  aria-label={tr('hyperSettings.themeSettings.lightAndDarkThemeVariants')}
                   className="relative h-20"
                   role="group"
                   onBlurCapture={(event) => {
@@ -207,13 +209,13 @@ function ThemeLibraryCard({
                           <button
                             aria-label={
                               options.length > 1
-                                ? `Choose ${mode} variant, ${options.length} options, currently ${selected.option.label}`
-                                : `Use ${mode} variant, currently ${selected.option.label}`
+                                ? tr('hyperSettings.themeSettings.chooseValue1VariantValue2OptionsCurrently', { namedArgs: { value1: String(mode), value2: String(options.length), value3: String(selected.option.label) } })
+                                : tr('hyperSettings.themeSettings.useValue1VariantCurrentlyValue2', { namedArgs: { value1: String(mode), value2: String(selected.option.label) } })
                             }
                             aria-pressed={isActive}
                             className="absolute left-1/2 top-2 z-20 flex size-14 items-center justify-center rounded-full outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-5 focus-visible:outline-foreground/60"
                             style={{
-                              transform: `translateX(calc(-50% + ${rootOffsetX}px))`,
+                              transform: `translateX(calc(-50% + ${rootOffsetX}px * var(--hyper-inline-sign)))`,
                             }}
                             type="button"
                             onClick={(event) => {
@@ -231,7 +233,7 @@ function ThemeLibraryCard({
                               />
                             ) : null}
                             {isActive ? (
-                              <span className="pointer-events-none absolute -bottom-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full border border-border/70 bg-background text-foreground shadow-sm">
+                              <span className="pointer-events-none absolute -bottom-0.5 -end-0.5 flex size-4 items-center justify-center rounded-full border border-border/70 bg-background text-foreground shadow-sm">
                                 {mode === 'light' ? (
                                   <SunIcon className="size-2.5" />
                                 ) : (
@@ -243,7 +245,7 @@ function ThemeLibraryCard({
                         </ThemeVariantTooltip>
                         <span
                           className="pointer-events-none absolute bottom-0 left-1/2 inline-flex max-w-24 -translate-x-1/2 items-center gap-1 text-2xs font-medium text-foreground"
-                          style={{ marginLeft: rootOffsetX }}
+                          style={{ marginInlineStart: rootOffsetX }}
                         >
                           <span className="truncate">{selected.option.label}</span>
                           {options.length > 1 ? (
@@ -259,9 +261,9 @@ function ThemeLibraryCard({
                               const childOffsetY = Math.abs(progress) * 10;
                               const optionIsActive = option.activeModes.includes(mode);
                               return (
-                                <ThemeVariantTooltip key={option.label} label={`Use ${option.label} for ${mode} mode`}>
+                                <ThemeVariantTooltip key={option.label} label={tr('hyperSettings.themeSettings.useValue1ForValue2Mode', { namedArgs: { value1: String(option.label), value2: tr(`hyperSettings.modes.${mode}`) } })}>
                                   <button
-                                    aria-label={`Use ${option.label} for ${mode} mode${optionIsActive ? ', currently active' : ''}`}
+                                    aria-label={tr('hyperSettings.themeSettings.useValue1ForValue2ModeValue3', { namedArgs: { value1: String(option.label), value2: tr(`hyperSettings.modes.${mode}`), value3: optionIsActive ? tr('hyperSettings.themeSettings.currentlyActiveSuffix') : '' } })}
                                     aria-pressed={optionIsActive}
                                     className={cn(
                                       'absolute left-1/2 top-1 z-30 flex size-7 items-center justify-center rounded-full bg-background shadow-sm outline-none transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
@@ -270,7 +272,7 @@ function ThemeLibraryCard({
                                     style={{
                                       opacity: isOpen ? 1 : 0,
                                       pointerEvents: isOpen ? 'auto' : 'none',
-                                      transform: `translate(calc(-50% + ${isOpen ? childOffsetX : rootOffsetX}px), ${isOpen ? childOffsetY : 28}px) scale(${isOpen ? 1 : 0.55})`,
+                                      transform: `translate(calc(-50% + ${isOpen ? childOffsetX : rootOffsetX}px * var(--hyper-inline-sign)), ${isOpen ? childOffsetY : 28}px) scale(${isOpen ? 1 : 0.55})`,
                                       transitionDelay: isOpen ? `${optionIndex * 35}ms` : '0ms',
                                     }}
                                     type="button"
@@ -306,9 +308,9 @@ function ThemeLibraryCard({
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
                   <button
-                    aria-label={`Use ${variantNavigation ? `${variantNavigation.collectionLabel}, ${theme.label} variant` : `${theme.label} theme`}${isActive ? ', currently active' : ''}`}
+                    aria-label={tr('hyperSettings.themeSettings.useValue1Value2', { namedArgs: { value1: String(variantNavigation ? `${variantNavigation.collectionLabel}, ${theme.label} variant` : `${theme.label} theme`), value2: String(isActive ? ', currently active' : '') } })}
                     aria-pressed={isActive}
-                    className="min-w-0 cursor-pointer truncate rounded-sm text-left text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
+                    className="min-w-0 cursor-pointer truncate rounded-sm text-start text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
                     type="button"
                     onClick={(event) => {
                       event.stopPropagation();
@@ -326,7 +328,7 @@ function ThemeLibraryCard({
                       <TooltipTrigger
                         render={
                           <Button
-                            aria-label={`Duplicate ${theme.label}`}
+                            aria-label={tr('hyperSettings.themeSettings.duplicateValue', { namedArgs: { value: String(theme.label) } })}
                             size="icon-xs"
                             variant="ghost"
                             onClick={(event) => {
@@ -338,7 +340,7 @@ function ThemeLibraryCard({
                           </Button>
                         }
                       />
-                      <TooltipPopup>Duplicate theme</TooltipPopup>
+                      <TooltipPopup>{tr('hyperSettings.themeSettings.duplicateTheme')}</TooltipPopup>
                     </Tooltip>
                   ) : null}
                   {onEdit ? (
@@ -346,7 +348,7 @@ function ThemeLibraryCard({
                       <TooltipTrigger
                         render={
                           <Button
-                            aria-label={`Edit ${theme.label}`}
+                            aria-label={tr('hyperSettings.themeSettings.editValue', { namedArgs: { value: String(theme.label) } })}
                             size="icon-xs"
                             variant="ghost"
                             onClick={(event) => {
@@ -358,7 +360,7 @@ function ThemeLibraryCard({
                           </Button>
                         }
                       />
-                      <TooltipPopup>Edit theme</TooltipPopup>
+                      <TooltipPopup>{tr('hyperSettings.themeSettings.editTheme')}</TooltipPopup>
                     </Tooltip>
                   ) : null}
                   {onDownload ? (
@@ -366,7 +368,7 @@ function ThemeLibraryCard({
                       <TooltipTrigger
                         render={
                           <Button
-                            aria-label={`Export ${theme.label}`}
+                            aria-label={tr('hyperSettings.themeSettings.exportValue', { namedArgs: { value: String(theme.label) } })}
                             size="icon-xs"
                             variant="ghost"
                             onClick={(event) => {
@@ -378,7 +380,7 @@ function ThemeLibraryCard({
                           </Button>
                         }
                       />
-                      <TooltipPopup>Export theme file</TooltipPopup>
+                      <TooltipPopup>{tr('hyperSettings.themeSettings.exportThemeFile')}</TooltipPopup>
                     </Tooltip>
                   ) : null}
                   {onRemove ? (
@@ -388,8 +390,8 @@ function ThemeLibraryCard({
                           <Button
                             aria-label={
                               variantNavigation
-                                ? `Remove themes from ${variantNavigation.collectionLabel}`
-                                : `Remove ${theme.label}`
+                                ? tr('hyperSettings.themeSettings.removeThemesFromValue', { namedArgs: { value: String(variantNavigation.collectionLabel) } })
+                                : tr('hyperSettings.themeSettings.removeValue', { namedArgs: { value: String(theme.label) } })
                             }
                             size="icon-xs"
                             variant="ghost-destructive"
@@ -402,7 +404,7 @@ function ThemeLibraryCard({
                           </Button>
                         }
                       />
-                      <TooltipPopup>{variantNavigation ? 'Remove themes' : 'Remove theme'}</TooltipPopup>
+                      <TooltipPopup>{variantNavigation ? tr('hyperSettings.themeSettings.removeThemes') : tr('hyperSettings.themeSettings.removeTheme')}</TooltipPopup>
                     </Tooltip>
                   ) : null}
                 </div>
@@ -413,10 +415,10 @@ function ThemeLibraryCard({
       />
       <TooltipPopup>
         {variantNavigation
-          ? 'Use the first variants for light and dark'
+          ? tr('hyperSettings.themeSettings.useTheFirstVariantsForLight')
           : cardModes.length > 1
-            ? 'Use for both light and dark'
-            : `Use for ${cardModes[0]} mode only`}
+            ? tr('hyperSettings.themeSettings.useForBothLightAndDark')
+            : tr('hyperSettings.themeSettings.useForValueModeOnly', { namedArgs: { value: String(cardModes[0]) } })}
       </TooltipPopup>
     </Tooltip>
   );
@@ -526,6 +528,7 @@ export function ThemeLibrary({
   themeHalves: ThemeHalves | null;
   setThemeHalf: (appearance: ThemeAppearance, themeId: string | null) => boolean;
 }) {
+  const { tr } = useTr();
   const openThemeEditor = useThemeEditorStore((store) => store.openThemeEditor);
   const environmentThemes = useEnvironmentThemeDefinitions();
   const [themeRemovalTarget, setThemeRemovalTarget] = useState<{
@@ -544,8 +547,8 @@ export function ThemeLibrary({
     toastManager.add(
       stackedThreadToast({
         type: 'error',
-        title: 'Couldn’t save theme selection',
-        description: 'Try again.',
+        title: tr('hyperSettings.themeSettings.couldnTSaveThemeSelection'),
+        description: tr('hyperSettings.themeSettings.tryAgain'),
       }),
     );
   };
@@ -554,8 +557,8 @@ export function ThemeLibrary({
     toastManager.add(
       stackedThreadToast({
         type: 'error',
-        title: 'Couldn’t remove theme',
-        description: 'Try again.',
+        title: tr('hyperSettings.themeSettings.couldnTRemoveTheme'),
+        description: tr('hyperSettings.themeSettings.tryAgain'),
       }),
     );
   };
@@ -672,12 +675,12 @@ export function ThemeLibrary({
   );
 
   const renderModeTiles = () => (
-    <div aria-label="Appearance mode" className="grid w-full grid-cols-3 gap-3" role="group">
+    <div aria-label={tr('hyperSettings.themeSettings.appearanceMode')} className="grid w-full grid-cols-3 gap-3" role="group">
       {(['system', 'light', 'dark'] as const).map((mode) => {
         const isActive = appearanceMode === mode;
         return (
           <button
-            aria-label={mode === 'system' ? 'Follow the system appearance' : `Use ${mode} mode`}
+            aria-label={mode === 'system' ? tr('hyperSettings.themeSettings.followTheSystemAppearance') : tr('hyperSettings.themeSettings.useValueMode', { namedArgs: { value: String(mode) } })}
             aria-pressed={isActive}
             className={cn(
               // The accent ring marks the picked tile; focus is a neutral ring set inside it with a gap.
@@ -697,7 +700,7 @@ export function ThemeLibrary({
                 isActive ? 'text-foreground' : 'text-muted-foreground',
               )}
             >
-              {mode === 'system' ? 'System' : mode === 'light' ? 'Light' : 'Dark'}
+              {mode === 'system' ? tr('hyperSettings.themeSettings.system') : mode === 'light' ? tr('hyperSettings.themeSettings.light') : tr('hyperSettings.themeSettings.dark')}
             </span>
           </button>
         );
@@ -826,10 +829,10 @@ export function ThemeLibrary({
 
   return (
     <div className="space-y-3">
-      <h3 className="flex min-h-7 items-center px-3 text-base font-semibold text-foreground sm:px-4">Color scheme</h3>
+      <h3 className="flex min-h-7 items-center px-3 text-base font-semibold text-foreground sm:px-4">{tr('hyperSettings.themeSettings.colorScheme')}</h3>
       {renderModeTiles()}
       <div className="flex min-h-8 flex-wrap items-center justify-between gap-3 px-3 pt-5 sm:px-4">
-        <h3 className="text-base font-semibold text-foreground">Themes</h3>
+        <h3 className="text-base font-semibold text-foreground">{tr('hyperSettings.themeSettings.themes')}</h3>
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Button
             size="xs"
@@ -843,13 +846,9 @@ export function ThemeLibrary({
               })
             }
           >
-            <PaintbrushIcon />
-            Create theme
-          </Button>
+            <PaintbrushIcon />{tr('hyperSettings.themeSettings.createTheme')}</Button>
           <Button size="xs" variant="outline" onClick={() => onImportOpenChange(true)}>
-            <PlusIcon />
-            Add theme
-          </Button>
+            <PlusIcon />{tr('hyperSettings.themeSettings.addTheme')}</Button>
         </div>
       </div>
       {renderPairGrid()}
@@ -875,8 +874,8 @@ export function ThemeLibrary({
             toastManager.add(
               stackedThreadToast({
                 type: 'success',
-                title: `${importedTheme.label} added`,
-                description: `It’s now your ${modes[0]!} theme.`,
+                title: tr('hyperSettings.themeSettings.valueAdded', { namedArgs: { value: String(importedTheme.label) } }),
+                description: tr('hyperSettings.themeSettings.itSNowYourValueTheme', { namedArgs: { value: String(modes[0]!) } }),
               }),
             );
             return true;
@@ -885,8 +884,8 @@ export function ThemeLibrary({
           toastManager.add(
             stackedThreadToast({
               type: 'success',
-              title: `${importedTheme.label} added`,
-              description: 'It’s now active.',
+              title: tr('hyperSettings.themeSettings.valueAdded', { namedArgs: { value: String(importedTheme.label) } }),
+              description: tr('hyperSettings.themeSettings.itSNowActive'),
             }),
           );
           return true;
@@ -899,13 +898,13 @@ export function ThemeLibrary({
           <AlertDialogHeader>
             <AlertDialogTitle>
               {canRemoveCollection
-                ? `Remove themes from “${removeDialogCollectionLabel}”?`
-                : `Remove “${removeDialogTheme?.label}”?`}
+                ? tr('hyperSettings.themeSettings.removeThemesFromValue2', { namedArgs: { value: String(removeDialogCollectionLabel) } })
+                : tr('hyperSettings.themeSettings.removeValue2', { namedArgs: { value: String(removeDialogTheme?.label) } })}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {canRemoveCollection
-                ? 'Select the variants you want to remove. You can restore them by importing the extension again.'
-                : 'You can bring it back anytime by importing its JSON file.'}
+                ? tr('hyperSettings.themeSettings.selectTheVariantsYouWantTo')
+                : tr('hyperSettings.themeSettings.youCanBringItBackAnytime')}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {canRemoveCollection ? (
@@ -920,7 +919,7 @@ export function ThemeLibrary({
                     htmlFor={checkboxId}
                     key={customTheme.id}
                   >
-                    <span className="absolute right-2 top-2 inline-grid size-5 grid-cols-1 sm:size-4">
+                    <span className="absolute end-2 top-2 inline-grid size-5 grid-cols-1 sm:size-4">
                       <input
                         checked={checked}
                         className="col-start-1 row-start-1 size-full appearance-none rounded-sm border border-input bg-background outline-none checked:border-primary checked:bg-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring checked:focus-visible:inset-ring-3 checked:focus-visible:inset-ring-background dark:not-checked:bg-input/32 forced-colors:appearance-auto"
@@ -956,11 +955,11 @@ export function ThemeLibrary({
             </div>
           ) : null}
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>Cancel</AlertDialogClose>
+            <AlertDialogClose render={<Button variant="outline" />}>{tr('button.cancel')}</AlertDialogClose>
             <Button disabled={themeIdsToRemove.length === 0} variant="destructive" onClick={handleConfirmRemoveTheme}>
               {canRemoveCollection
-                ? `Remove selected${themeIdsToRemove.length > 0 ? ` (${themeIdsToRemove.length})` : ''}`
-                : 'Remove theme'}
+                ? tr('hyperSettings.themeSettings.removeSelectedValue', { namedArgs: { value: String(themeIdsToRemove.length > 0 ? ` (${themeIdsToRemove.length})` : '') } })
+                : tr('hyperSettings.themeSettings.removeTheme')}
             </Button>
           </AlertDialogFooter>
         </AlertDialogPopup>

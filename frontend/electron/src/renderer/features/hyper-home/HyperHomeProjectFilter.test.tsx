@@ -1,4 +1,9 @@
 import { ViewPBSchema } from '@shared/protobuf/hyper-folder/view_pb';
+vi.mock('@/i18n', async original => {
+  const i18n = await original<typeof import('@/i18n')>();
+  return { ...i18n, useTr: () => ({ tr: i18n.tr, plural: i18n.plural }) };
+});
+
 import { create, toBinary } from '@bufbuild/protobuf';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';

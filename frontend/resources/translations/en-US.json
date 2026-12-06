@@ -3807,5 +3807,14 @@
       "write": "Change cells in open Excel workbooks",
       "save": "Save open Excel workbooks"
     }
+  },
+  "hyperBotMailOrganize": {
+    "tools": {
+      "listFolders": "List mail folders",
+      "listCategories": "List mail categories",
+      "move": "Move mail to folders",
+      "createFolder": "Create mail folders",
+      "update": "Mark, flag and categorize mail"
+    }
   }
 }

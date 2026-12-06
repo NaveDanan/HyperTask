@@ -30,7 +30,7 @@ import {
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu';
 import { viewExtra } from '@/features/view/view-ext';
 import { showToast } from '@/ui/toast';
-import { tr } from '@/i18n';
+import { useHyperDirection, useTr } from '@/i18n';
 import { useHyperDatabaseScan } from '../useHyperDatabaseScan';
 import { useHyperDatabaseDisplayState } from '../useHyperDatabase';
 import type { HyperCell, HyperCellMutation, HyperDatabaseViewProps } from '../HyperDatabaseTypes';
@@ -53,6 +53,9 @@ export function HyperGridView(
     openRow,
   }: HyperDatabaseViewProps,
 ) {
+  const { tr, plural } = useTr();
+  const direction = useHyperDirection();
+  const expandKey = direction === 'rtl' ? 'ArrowLeft' : 'ArrowRight';
   const state = useHyperDatabaseDisplayState(databaseState);
   const root = useRef<HTMLDivElement>(null);
   const [detailRow, setDetailRow] = useState<string | null>(null);
@@ -137,7 +140,7 @@ export function HyperGridView(
       delete next[key];
       return next;
     });
-    if (!saved && rejectOnError) throw new Error("Could not save this cell. Try again.");
+    if (!saved && rejectOnError) throw new Error(tr('hyperDatabase.cellSaveError'));
   }, [controller, run]);
 
   useEffect(() => {
@@ -425,16 +428,16 @@ export function HyperGridView(
       <EmptyMedia variant='icon'>
         <Table2 className='size-5' />
       </EmptyMedia>
-      <EmptyTitle>No rows yet</EmptyTitle>
-      <EmptyDescription>Add a row to start filling this database.</EmptyDescription>
+      <EmptyTitle>{tr('hyperDatabase.noRows')}</EmptyTitle>
+      <EmptyDescription>{tr('hyperDatabase.addRowHint')}</EmptyDescription>
     </EmptyHeader>
     <EmptyContent>
       <Button onClick={() => void createRow()} disabled={creating}>
-        <Plus className='size-4' />New row</Button>
+        <Plus className='size-4' />{tr('hyperDatabase.newRow')}</Button>
     </EmptyContent>
   </Empty> : <div className='py-10 text-center text-sm text-muted-foreground'>
-    <p>No rows match “{search || firstSelect?.options.find(item => item.id === option)?.name || query}”</p>
-    <Button variant='ghost' className='mt-2' onClick={clearFilters}>Clear filters</Button>
+    <p>{tr('hyperDatabase.noMatchingRows', { namedArgs: { query: search || firstSelect?.options.find(item => item.id === option)?.name || query } })}</p>
+    <Button variant='ghost' className='mt-2' onClick={clearFilters}>{tr('hyperDatabase.clearFilters')}</Button>
   </div>;
 
   return (
@@ -484,7 +487,7 @@ export function HyperGridView(
 
             setExpanded(old => ({
               ...(old === true ? {} : old),
-              [address.rowId]: event.key === 'ArrowRight' ? true : event.key === 'ArrowLeft' ? false : old === true ? false : !old[address.rowId],
+              [address.rowId]: event.key === expandKey ? true : event.key !== ' ' ? false : old === true ? false : !old[address.rowId],
             }));
 
             return;
@@ -519,11 +522,11 @@ export function HyperGridView(
           <FrameHeader className='gap-3 py-3'>
             <div className='flex flex-wrap items-center justify-between gap-3'>
               <div>
-                <FrameTitle>{view.name}</FrameTitle>
-                <FrameDescription className='text-xs'>{`${databaseRowCount} ${databaseRowCount === 1 ? 'row' : 'rows'} · ${fields.length} ${fields.length === 1 ? 'field' : 'fields'}`}</FrameDescription>
+                <FrameTitle><bdi>{view.name}</bdi></FrameTitle>
+                <FrameDescription className='text-xs'>{tr('hyperDatabase.gridSummary', { namedArgs: { rows: plural('hyperDatabase.rowCount', databaseRowCount), fields: plural('hyperDatabase.fieldCount', fields.length) } })}</FrameDescription>
               </div>
               <Button className='h-8' disabled={creating || state.status !== 'ready'} onClick={() => void createRow()}>
-                <Plus className='size-4' />New row</Button>
+                <Plus className='size-4' />{tr('hyperDatabase.newRow')}</Button>
             </div>
             <HyperGridToolbar
               personField={personField} personValue={personValue}
@@ -543,9 +546,9 @@ export function HyperGridView(
               clearSelection={() => setSelection({})} />
           </FrameHeader>{state.status === 'error' ? <FramePanel className='min-h-0 flex-1 p-4 shadow-none'>
             <Alert variant='destructive'>
-              <AlertTitle>Unable to load this database</AlertTitle>
+              <AlertTitle>{tr('hyperDatabase.loadGridError')}</AlertTitle>
               <AlertDescription>{state.error}</AlertDescription>
-              <Button variant='outline' onClick={() => void run(() => controller.refresh())}>Retry</Button>
+              <Button variant='outline' onClick={() => void run(() => controller.refresh())}>{tr('hyperDatabase.retry')}</Button>
             </Alert>
           </FramePanel> : <DataGrid
             table={table}
@@ -553,7 +556,7 @@ export function HyperGridView(
             isLoading={state.status === 'loading' || state.status === 'idle'}
             loadingMode='skeleton'
             emptyMessage={empty}
-            rowCreateLabel='New row'
+            rowCreateLabel={tr('hyperDatabase.newRow')}
             onRowCreate={databaseRowCount ? () => void createRow() : undefined}
             onCellSelectionChange={snapshot => {
               focused.current = snapshot.focused;
@@ -609,7 +612,7 @@ export function HyperGridView(
                               className='h-9 w-full justify-start rounded-none px-3 font-normal text-muted-foreground'
                               onClick={() => void createRow()}
                               disabled={creating}>
-                              <Plus className='size-4' />New row</Button>
+                              <Plus className='size-4' />{tr('hyperDatabase.newRow')}</Button>
                           </td>
                         </tr> : null}
                         handleDragEnd={event => {
@@ -624,19 +627,19 @@ export function HyperGridView(
                 </ContextMenuTrigger>
                 <ContextMenuContent className='w-48'>{contextRow ? <>
                     <ContextMenuItem onClick={() => expand(contextRow)}>
-                      <ChevronRight />Expand / collapse</ContextMenuItem>
+                      <ChevronRight className="hyper-mirror-icon" />{tr('hyperDatabase.toggleExpanded')}</ContextMenuItem>
                     <ContextMenuItem onClick={() => void run(() => controller.duplicateRow(contextRow))}>
-                      <Copy />Duplicate</ContextMenuItem>
+                      <Copy />{tr('hyperDatabase.duplicate')}</ContextMenuItem>
                     <ContextMenuSeparator />
                     <ContextMenuItem variant='destructive' onClick={() => setRemoving([contextRow])}>
-                      <Trash2 />Delete</ContextMenuItem>
+                      <Trash2 />{tr('hyperDatabase.delete')}</ContextMenuItem>
                   </> : <ContextMenuItem onClick={() => void createRow()}>
-                    <Plus />New row</ContextMenuItem>}</ContextMenuContent>
+                    <Plus />{tr('hyperDatabase.newRow')}</ContextMenuItem>}</ContextMenuContent>
               </ContextMenu>
-            </FramePanel>{state.rowIds.length ? <FrameFooter className='py-1.5 pl-2.5 pr-12'>
+            </FramePanel>{state.rowIds.length ? <FrameFooter className='py-1.5 ps-2.5 pe-12'>
               <DataGridPagination
                 sizes={[10, 25, 50, 100]}
-                info={rowIds.length ? '{from} - {to} of {count}' : `0 of ${state.rowIds.length}`} />
+                info={rowIds.length ? undefined : tr('hyperDatabase.noneOfRows', { namedArgs: { count: state.rowIds.length } })} />
             </FrameFooter> : null}</DataGrid>}</Frame>
         {detailRow && <Dialog open onOpenChange={open => { if (!open) setDetailRow(null); }}>
           <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
@@ -651,10 +654,10 @@ export function HyperGridView(
               setRemoving([]);
           }}>
           <AlertDialogContent>
-            <AlertDialogTitle>Delete {removing.length} {removing.length === 1 ? 'row' : 'rows'}?</AlertDialogTitle>
-            <AlertDialogDescription>This removes the selected rows from this database and its linked views.</AlertDialogDescription>
+            <AlertDialogTitle>{plural('hyperDatabase.deleteRowsTitle', removing.length)}</AlertDialogTitle>
+            <AlertDialogDescription>{tr('hyperDatabase.deleteRowsHint')}</AlertDialogDescription>
             <AlertDialogFooter>
-              <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
+              <AlertDialogCancel disabled={deleting}>{tr('hyperDatabase.cancel')}</AlertDialogCancel>
               <AlertDialogAction
                 variant='destructive'
                 disabled={deleting}
@@ -667,7 +670,7 @@ export function HyperGridView(
                   }
 
                   setDeleting(false);
-                }}>Delete {removing.length === 1 ? 'row' : 'rows'}</AlertDialogAction>
+                }}>{plural('hyperDatabase.deleteRowsAction', removing.length)}</AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>

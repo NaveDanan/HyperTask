@@ -625,7 +625,8 @@ function GanttView({
       const weight = (nextDay.getTime() - cursor.getTime()) / (24 * 60 * 60000)
       units.push({
         key: getDayKey(cursor, timeZone),
-        label: format(zoned, "EEE d", { locale: settings.locale }),
+        // Hebrew short weekdays ("יום א׳") overflow a day column; the narrow form ("א׳") fits like "Sun".
+        label: format(zoned, settings.locale?.code === "he" ? "EEEEE d" : "EEE d", { locale: settings.locale }),
         ms: cursor.getTime(),
         weight,
         isToday: getDayKey(cursor, timeZone) === todayDayKey,
@@ -1727,7 +1728,6 @@ function GanttView({
     }
     // scrollLeft is signed by direction; all edge math runs on the
     // distance-from-inline-start so RTL panes behave identically
-    const isRtl = getComputedStyle(viewport).direction === "rtl"
     const onScroll = () => {
       if (extendLockRef.current) return
       if (performance.now() - lastUserScrollRef.current > 1200) return
@@ -1752,6 +1752,7 @@ function GanttView({
       if (e.ctrlKey || e.metaKey) return
       if (extendLockRef.current || e.deltaX === 0) return
       if (viewport.scrollWidth <= viewport.clientWidth + 8) return
+      const isRtl = getComputedStyle(viewport).direction === "rtl"
       const towardStart = isRtl ? e.deltaX > 0 : e.deltaX < 0
       if (towardStart && getScrollStart(viewport) <= 0) {
         tryExtend("before")
@@ -2777,7 +2778,7 @@ function GanttView({
                       aria-hidden="true"
                     />
                   </TooltipTrigger>
-                  <TooltipContent side="left">
+                  <TooltipContent side="inline-start">
                     {settings.i18n.labels.zoomIn}
                   </TooltipContent>
                 </Tooltip>
@@ -2805,7 +2806,7 @@ function GanttView({
                       aria-hidden="true"
                     />
                   </TooltipTrigger>
-                  <TooltipContent side="left">
+                  <TooltipContent side="inline-start">
                     {settings.i18n.labels.zoomOut}
                   </TooltipContent>
                 </Tooltip>
@@ -3311,7 +3312,8 @@ const GanttTreeRow = memo(function GanttTreeRow({
                   <ChevronRightIcon
                     className={cn(
                       "size-3.5 transition-transform",
-                      !row.collapsed && "rotate-90"
+                      "hyper-mirror-icon",
+                      !row.collapsed && "rotate-[calc(90deg*var(--hyper-inline-sign))]"
                     )}
                     aria-hidden="true"
                   />
@@ -3335,7 +3337,7 @@ const GanttTreeRow = memo(function GanttTreeRow({
               )}
             </span>
             {viewConfig.renderResourceLabel?.(ctx) ?? (
-              <span className="truncate">{row.resource.title}</span>
+              <span dir="auto" className="truncate">{row.resource.title}</span>
             )}
           </div>
         </div>
@@ -4196,7 +4198,7 @@ const GanttTimelineRow = memo(function GanttTimelineRow({
                 arrow reads the same weight as the ones above and below. */}
             <span
               aria-hidden
-              className="bg-foreground absolute start-0 top-1/2 size-1.5 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[1px]"
+              className="bg-foreground absolute start-0 top-1/2 size-1.5 translate-x-[calc(-50%*var(--hyper-inline-sign))] -translate-y-1/2 rotate-45 rounded-[1px]"
             />
           </span>
         </div>
@@ -4279,7 +4281,7 @@ const GanttTimelineRow = memo(function GanttTimelineRow({
               <span
                 data-slot="gantt-schedule-hint-bubble"
                 className={cn(
-                  "bg-foreground text-background absolute start-1/2 inline-flex w-max -translate-x-1/2 items-center rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap",
+                  "bg-foreground text-background absolute start-1/2 inline-flex w-max translate-x-[calc(-50%*var(--hyper-inline-sign))] items-center rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap",
                   rowIndex === 0 ? "top-full mt-2" : "bottom-full mb-2"
                 )}
               >
@@ -4287,7 +4289,7 @@ const GanttTimelineRow = memo(function GanttTimelineRow({
                 <span
                   aria-hidden
                   className={cn(
-                    "bg-foreground absolute start-1/2 size-2.5 -translate-x-1/2 rotate-45 rounded-[2px]",
+                    "bg-foreground absolute start-1/2 size-2.5 translate-x-[calc(-50%*var(--hyper-inline-sign))] rotate-45 rounded-[2px]",
                     rowIndex === 0 ? "-top-1" : "-bottom-1"
                   )}
                 />
@@ -4484,12 +4486,12 @@ function GanttOffscreenChips({
             >
               {chip.side === "start" ? (
                 <ChevronLeftIcon
-                  className="size-3"
+                  className="size-3 hyper-mirror-icon"
                   aria-hidden="true"
                 />
               ) : (
                 <ChevronRightIcon
-                  className="size-3"
+                  className="size-3 hyper-mirror-icon"
                   aria-hidden="true"
                 />
               )}

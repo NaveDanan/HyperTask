@@ -6,6 +6,7 @@ import { ViewBackendService } from '@/features/view/view-service';
 import { sidebarSpace } from '@/features/sidebar/stores/space-store';
 import { KeyValueStorage } from '@/startup/kv';
 import type { HyperResult } from '@/backend/dispatch';
+import { tr } from '@/i18n';
 export function hyperGeneralPageLinks(views: ViewPB[], parentId: string, workspaceId: string) {
   const widgets = (['kanban', 'calendar'] as const).flatMap(kind => {
     const widget = hyperFindGeneralWidget(views, kind, KeyValueStorage.get(hyperGeneralWidgetKey(kind, workspaceId)));
@@ -24,7 +25,7 @@ function unwrap<T>(result: HyperResult<T>): T { if (!result.ok) throw new Error(
 export function ensureHyperGeneralProject(workspaceId: string): Promise<ViewPB> {
   const pending = hyperGeneralProjectPending.get(workspaceId); if (pending) return pending;
   const run = (async () => {
-    if (!sidebarSpace.store.getState().isInitialized || sidebarSpace.actions.workspaceId !== workspaceId) throw new Error('The General workspace is not ready.');
+    if (!sidebarSpace.store.getState().isInitialized || sidebarSpace.actions.workspaceId !== workspaceId) throw new Error(tr('hyperWorkspace.home.generalNotReady'));
     const key = `hyperGeneralProjectViewId:${workspaceId}`, cached = KeyValueStorage.get(key);
     const views = unwrap(await ViewBackendService.getAllViews()).items;
     const valid = (view: ViewPB) => view.layout === ViewLayoutPB.Document && hyperIsGeneralProject(view);

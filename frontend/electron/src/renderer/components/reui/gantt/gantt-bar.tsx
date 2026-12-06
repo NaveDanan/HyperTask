@@ -174,7 +174,7 @@ function GanttBar<TData = unknown>({
           aria-hidden="true"
         />
       )}
-      <span className="truncate font-medium">{event.title}</span>
+      <span dir="auto" className="truncate font-medium">{event.title}</span>
       {!occurrence.allDay && segment.isStart && (
         <span className="text-muted-foreground hidden truncate @[8rem]:inline">
           {settings.i18n.functions.formatEventTime(
@@ -419,7 +419,7 @@ function GanttBar<TData = unknown>({
         {trigger}
         {tipOpen && !anyInteracting && (
           <TooltipContent side="top" className="pointer-events-none">
-            <div className="font-medium">{event.title}</div>
+            <div dir="auto" className="font-medium">{event.title}</div>
             <div className="opacity-80">{timeLabel}</div>
             {plannedLabel && <div className="opacity-80">{plannedLabel}</div>}
           </TooltipContent>

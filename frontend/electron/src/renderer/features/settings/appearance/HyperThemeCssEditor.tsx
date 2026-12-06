@@ -1,10 +1,12 @@
 // Ported from t3code (apps/web/src/components/settings/ThemeCssEditor.tsx), Copyright (c) 2026 T3 Tools Inc., MIT License. See NOTICE.md in this folder.
 
+import { useTr } from '@/i18n';
 import { useId, useState, type KeyboardEvent } from 'react';
 
 import { Button } from './HyperThemeEditorControls';
 
 export function ThemeCssEditor({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const { tr } = useTr();
   const hintId = useId();
   const [position, setPosition] = useState({ line: 1, column: 1 });
   const [tabIndents, setTabIndents] = useState(true);
@@ -70,7 +72,7 @@ export function ThemeCssEditor({ value, onChange }: { value: string; onChange: (
     <div className="space-y-2">
       <div className="overflow-hidden rounded-lg border border-input bg-code text-foreground focus-within:border-ring focus-within:ring-3 focus-within:ring-inset focus-within:ring-ring/24">
         <textarea
-          aria-label="Custom CSS"
+          aria-label={tr('hyperSettings.themeCssEditor.customCss')}
           aria-describedby={hintId}
           autoCapitalize="off"
           autoComplete="off"
@@ -89,16 +91,15 @@ export function ThemeCssEditor({ value, onChange }: { value: string; onChange: (
         />
         <div className="flex items-center justify-between border-t border-input px-3 py-1 font-mono text-xs">
           <span>CSS</span>
-          <span>
-            Ln {position.line}, Col {position.column}
+          <span>{tr('hyperSettings.themeCssEditor.ln')}{position.line}{tr('hyperSettings.themeCssEditor.col')}{position.column}
           </span>
         </div>
       </div>
       <div className="flex items-start justify-between gap-2">
         <p id={hintId} className="text-xs text-muted-foreground">
           {tabIndents
-            ? 'Tab indents. Shift+Tab unindents. Press Escape, then Tab to leave.'
-            : 'Tab moves to the next control.'}
+            ? tr('hyperSettings.themeCssEditor.tabIndentsShiftTabUnindentsPress')
+            : tr('hyperSettings.themeCssEditor.tabMovesToTheNextControl')}
         </p>
         <Button
           size="xs"
@@ -108,9 +109,7 @@ export function ThemeCssEditor({ value, onChange }: { value: string; onChange: (
             onChange('');
             setPosition({ line: 1, column: 1 });
           }}
-        >
-          Clear CSS
-        </Button>
+        >{tr('hyperSettings.themeCssEditor.clearCss')}</Button>
       </div>
     </div>
   );

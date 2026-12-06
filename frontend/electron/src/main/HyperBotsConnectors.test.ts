@@ -208,7 +208,7 @@ it('audit #4: jira bind names the destination, fingerprints it without the secre
   await tool.run(args, signal);
   expect(JSON.parse(String((spy.mock.calls[1] as unknown as [string, RequestInit])[1].body)).fields.project).toEqual({ key: 'SEC' });
   await expect(hyperBotsJiraTool({ access: async () => { throw new Error('Set up Jira in the Jira tab (URL, project and token).'); } }).bind(args, signal)).rejects.toThrow(/Set up Jira/);
-  expect(await hyperBotsOutlookTool({ request: vi.fn() } as never).bind({}, signal)).toEqual({ destination: 'Outlook calendar on this PC', fingerprint: 'outlook:local-classic' });
+  expect(await hyperBotsOutlookTool({ request: vi.fn() } as never).bind({}, signal)).toEqual({ destination: 'Outlook calendar on this PC', destinationText: { key: 'outlookCalendar' }, fingerprint: 'outlook:local-classic' });
 });
 
 it('audit #4: hyperBotsReadJira binds each account to its own Jira settings and destination', async () => {

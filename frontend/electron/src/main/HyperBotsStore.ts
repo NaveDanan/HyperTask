@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import type {
-  HyperBotsAccess, HyperBotsApproval, HyperBotsApprovalStatus, HyperBotsCardRow, HyperBotsDelivery, HyperBotsMessage, HyperBotsRunStatus, HyperBotsRunSummary, HyperBotsSettings,
+  HyperBotsAccess, HyperBotsApproval, HyperBotsApprovalStatus, HyperBotsCardRow, HyperBotsDelivery, HyperBotsDisplayText, HyperBotsMessage, HyperBotsRunStatus, HyperBotsRunSummary, HyperBotsSettings,
 } from '@shared/HyperBots';
-import { hyperBotsMailDelivery } from '@shared/HyperBots';
+import { HYPER_BOTS_EDIT_CHANGED, HYPER_BOTS_STEP_LIMIT, hyperBotsMailDelivery } from '@shared/HyperBots';
 import { HyperBotLegacyA2uiInteractionSchema, HyperBotLegacyA2uiPayloadSchema, HyperBotOpenUiInteractionSchema, HyperBotOpenUiSourceSchema } from '@shared/HyperOpenUiSpec';
 import { HYPER_BOT_LEGACY_INTERACTIVE_TEXT, hyperBotLegacyA2uiText } from './HyperBotLegacyA2ui';
 import { HYPER_DISTRIBUTE_FROM_GENERAL, HYPER_DISTRIBUTE_FROM_GENERAL_V1, HYPER_NEW_SHARED_PROJECT, HYPER_BOT_ASSET_LIMIT, HyperBotAsset, HyperBotAssetKind } from '@shared/HyperBotSkills';
@@ -27,7 +27,7 @@ export type HyperBotsChatMessage =
   | { role: 'assistant'; content: string | null; tool_calls?: HyperBotsToolCall[] }
   | { role: 'tool'; tool_call_id: string; content: string };
 export type HyperBotsToolSpec = { type: 'function'; function: { name: string; description: string; parameters: Record<string, unknown> } };
-export type HyperBotsRun = HyperBotsRunSummary & { transcript: HyperBotsChatMessage[]; authoring?: HyperBotAssetKind; assetSaved?: boolean; personalizationRevision?: number; botInstance?: string; notesRevision?: string };
+export type HyperBotsRun = HyperBotsRunSummary & { transcript: HyperBotsChatMessage[]; authoring?: HyperBotAssetKind; assetSaved?: boolean; personalizationRevision?: number; botInstance?: string; notesRevision?: string; stepLimit?: number };
 /** The approval as stored: `fingerprint` binds the call to its destination and never leaves main. */
 export type HyperBotsApprovalRecord = HyperBotsApproval & { fingerprint: string | null; customToolId?: string };
 /** One planned run of a message: the bot and the model captured when the message was stored. */
@@ -39,10 +39,13 @@ export const HYPER_BOTS_RECOVER_ERROR = 'HyperTask stopped while this call was r
 export const HYPER_BOTS_DAMAGED_RUN = 'Stored run was damaged and was stopped.';
 export const HYPER_BOTS_DAMAGED_APPROVAL = 'Stored request was damaged; it was not run.';
 export const HYPER_BOTS_ORPHAN = JSON.stringify({ error: 'This request no longer applies; the call was not made.' });
+export { HYPER_BOTS_EDIT_CHANGED };
 export const HYPER_BOTS_ROOM_MESSAGES = 2000;
 // Idempotency tombstones (owner messages only) outlive display history so a pruned clientMessageId stays a
 // duplicate. ~150 bytes each; past this cap the oldest are forgotten (about 100k owner messages).
 export const HYPER_BOTS_TOMBSTONES = 100_000;
+/** How many deleted room IDs are remembered so a new room never takes one. */
+export const HYPER_BOTS_RETIRED_ROOMS = 1000;
 const KEEP_TRANSCRIPTS = 50; // finished runs beyond the newest 50 drop their transcript
 
 const ACTIVE: HyperBotsApprovalStatus[] = ['pending', 'approved', 'executing'];
@@ -79,14 +82,19 @@ const RunRow = z.object({
   createdAt: Iso, updatedAt: Iso, transcript: z.array(ChatMessage),
   authoring: HyperBotAssetKind.optional(), assetSaved: z.boolean().optional(), personalizationRevision: Count.optional(),
   botInstance: z.uuid().optional(), notesRevision: z.string().optional(),
+  // The step limit read when the run started. A damaged value is dropped, so the run reads the setting again.
+  stepLimit: z.int().min(HYPER_BOTS_STEP_LIMIT.min).max(HYPER_BOTS_STEP_LIMIT.max).optional().catch(undefined),
 });
-const CardRow = z.strictObject({ label: z.string().max(80), value: z.string().max(20000), tone: z.literal('warning').optional(), long: z.boolean().optional() });
+const CardRow = z.strictObject({ label: z.string().max(80), value: z.string().max(20000), tone: z.literal('warning').optional(), long: z.boolean().optional(),
+  id: z.string().max(64).optional(), count: z.number().int().nonnegative().optional(), folded: z.boolean().optional() });
+const DisplayText = z.strictObject({ key: z.string().max(64), values: z.record(z.string().max(64), z.union([z.string().max(4096), z.number()])).optional() });
 const ApprovalRow = z.object({
   id: z.string().min(1), runId: z.string(), roomId: z.string(), botId: z.string(), toolCallId: z.string(), tool: z.string(),
   access: z.enum(['read', 'write']), args: z.unknown(), summary: z.string(),
   turnId: z.string().min(1).optional(),
   customToolId: z.uuid().optional(),
   destination: z.string().nullable().default(null), fingerprint: z.string().nullable().default(null),
+  destinationText: DisplayText.nullable().optional(),
   // Files from before cards and Send/Save to Drafts load with neither.
   card: z.array(CardRow).max(40).nullable().default(null), delivery: z.enum(['send', 'draft']).nullable().default(null),
   status: z.enum(['pending', 'approved', 'denied', 'executing', 'done', 'failed', 'unknown', 'skipped']),
@@ -105,6 +113,8 @@ const Shape = z.object({
   personalization: z.record(z.string(), z.unknown()).default({}).catch({}),
   memoryActivity: z.array(HyperBotMemoryActivity).max(320).default([]).catch([]),
   botInstances: z.record(z.string(), z.uuid()).optional(),
+  roomInstances: z.record(z.string(), z.uuid()).default({}).catch({}),
+  retiredRooms: z.array(z.string()).default([]).catch([]),
 });
 
 type Stored = HyperBotsMessage & { uploadKey?: string; seq: number; plan: HyperBotsPlanEntry[] | null; turnDecision?: TurnDecision; a2ui?: unknown[] };
@@ -115,13 +125,20 @@ type State = {
   personalization: Record<string, HyperBotPersonalizationState>;
   memoryActivity: HyperBotMemoryActivity[];
   botInstances: Record<string, string>;
+  /**
+   * A random marker per room ID, given on first use and dropped when the room is deleted. A group deleted and created
+   * again under the same ID (same name) gets a new marker, so work begun in the old group never lands in the new one.
+   */
+  roomInstances: Record<string, string>;
+  /** IDs of deleted rooms (newest last, up to HYPER_BOTS_RETIRED_ROOMS): a new room never takes one (see usedRoomIds). */
+  retiredRooms: string[];
   hyperDistributionSkillVersion?: 1 | 2;
   hyperNewSharedProjectSkillVersion?: 1;
   /** 2: the skills added after the first release (see seedHyperArtifactSkills) were seeded too. */
   hyperArtifactSkillsVersion?: 1 | 2;
   projectDeliveries: Record<string, HyperBotsProjectDeliveryState>;
 };
-const empty = (): State => ({ version: 1, seq: 0, messages: [], runs: [], approvals: [], tombstones: {}, settings: null, assets: [], personalization: {}, memoryActivity: [], projectDeliveries: {}, botInstances: {} });
+const empty = (): State => ({ version: 1, seq: 0, messages: [], runs: [], approvals: [], tombstones: {}, settings: null, assets: [], personalization: {}, memoryActivity: [], projectDeliveries: {}, botInstances: {}, roomInstances: {}, retiredRooms: [] });
 const now = () => new Date().toISOString();
 const copy = <T>(value: T): T => structuredClone(value);
 const finished = (s: HyperBotsRunStatus) => s === 'done' || s === 'failed';
@@ -208,7 +225,7 @@ export function hyperBotsParseState(value: unknown): { state: State; repaired: b
     for (const message of messages) for (const entry of message.plan ?? []) entry.botInstance = instanceFor(botInstances, entry.botId);
     repaired = true;
   }
-  return { state: { version: 1, seq: shape.data.seq, messages, runs, approvals, tombstones, settings, assets: shape.data.assets, personalization, memoryActivity: shape.data.memoryActivity, botInstances, projectDeliveries: shape.data.projectDeliveries, hyperNewSharedProjectSkillVersion: shape.data.hyperNewSharedProjectSkillVersion, hyperArtifactSkillsVersion: shape.data.hyperArtifactSkillsVersion, hyperDistributionSkillVersion: shape.data.hyperDistributionSkillVersion }, repaired };
+  return { state: { version: 1, seq: shape.data.seq, messages, runs, approvals, tombstones, settings, assets: shape.data.assets, personalization, memoryActivity: shape.data.memoryActivity, botInstances, roomInstances: { ...shape.data.roomInstances }, retiredRooms: shape.data.retiredRooms.slice(-HYPER_BOTS_RETIRED_ROOMS), projectDeliveries: shape.data.projectDeliveries, hyperNewSharedProjectSkillVersion: shape.data.hyperNewSharedProjectSkillVersion, hyperArtifactSkillsVersion: shape.data.hyperArtifactSkillsVersion, hyperDistributionSkillVersion: shape.data.hyperDistributionSkillVersion }, repaired };
 }
 
 function instanceFor(instances: Record<string, string>, botId: string) {
@@ -278,11 +295,33 @@ export class HyperBotsStore {
   settings(): HyperBotsSettings | null { return this.state.settings ? copy(this.state.settings) : null; }
   currentBotInstance(botId: string) { return own(this.state.botInstances, botId) ? this.state.botInstances[botId] : undefined; }
   botInstance(botId: string) { return this.currentBotInstance(botId) ?? this.mutate(st => instanceFor(st.botInstances, botId)); }
+  currentRoomInstance(roomId: string) { return own(this.state.roomInstances, roomId) ? this.state.roomInstances[roomId] : undefined; }
+  roomInstance(roomId: string) { return this.currentRoomInstance(roomId) ?? this.mutate(st => instanceFor(st.roomInstances, roomId)); }
+  /**
+   * Room IDs used before and not by a room in `current`: a deleted room's, or one with stored messages, runs or
+   * approvals. A new room never takes one of these, so an earlier room's history, queued sends and pending work never
+   * show in it or reach it. `sent` also counts the records of sent messages (slower: they outlive history).
+   */
+  usedRoomIds(current: Iterable<string>, sent = false): Set<string> {
+    const live = new Set(current);
+    const used = new Set<string>([...this.state.retiredRooms, ...Object.keys(this.state.roomInstances)]);
+    for (const row of [...this.state.messages, ...this.state.runs, ...this.state.approvals]) used.add(row.roomId);
+    if (sent) for (const k of Object.keys(this.state.tombstones)) used.add(k.slice(0, k.indexOf('/')));
+    for (const id of live) used.delete(id);
+    return used;
+  }
   saveSettings(s: HyperBotsSettings): void {
     this.mutate(st => {
+      // A hand-edited file may hold anything as its rooms; only string IDs are remembered.
+      const listed: unknown = (st.settings as { rooms?: unknown } | null)?.rooms;
+      const previousRooms = Array.isArray(listed) ? listed.flatMap(room => typeof room?.id === 'string' ? [room.id as string] : []) : [];
       st.settings = copy(s);
       const botIds = new Set(s.bots.map(bot => bot.id));
       for (const id of Object.keys(st.botInstances)) if (!botIds.has(id)) delete st.botInstances[id];
+      const roomIds = new Set(s.rooms.map(room => room.id));
+      const removed = new Set([...previousRooms, ...Object.keys(st.roomInstances)].filter(id => !roomIds.has(id)));
+      if (removed.size) st.retiredRooms = [...st.retiredRooms.filter(id => !removed.has(id) && !roomIds.has(id)), ...removed].slice(-HYPER_BOTS_RETIRED_ROOMS);
+      for (const id of Object.keys(st.roomInstances)) if (!roomIds.has(id)) delete st.roomInstances[id];
       for (const id of Object.keys(st.personalization)) {
         if (!botIds.has(id)) delete st.personalization[id];
       }
@@ -363,9 +402,59 @@ export class HyperBotsStore {
     });
   }
 
-  lastOwnerMessage(roomId: string): HyperBotsMessage | undefined {
-    const row = this.state.messages.findLast(message => message.roomId === roomId && message.author.kind === 'user');
+  lastOwnerMessage(roomId: string, beforeId?: string): HyperBotsMessage | undefined {
+    const end = beforeId === undefined ? this.state.messages.length : this.state.messages.findIndex(message => message.id === beforeId);
+    const row = this.state.messages.slice(0, end < 0 ? this.state.messages.length : end).findLast(message => message.roomId === roomId && message.author.kind === 'user');
     return row && strip(row);
+  }
+
+  /** The sequence number of the room's newest message (0 when it has none); any new message in the room changes it. */
+  roomRevision(roomId: string): number {
+    return this.state.messages.findLast(message => message.roomId === roomId)?.seq ?? 0;
+  }
+
+  /** The ID of the room's newest message (null when it has none): the newest one a room snapshot shows. */
+  roomHead(roomId: string): string | null {
+    return this.state.messages.findLast(message => message.roomId === roomId)?.id ?? null;
+  }
+
+  /**
+   * Why an owner message cannot be replaced now, or null when it can: it must be a live, typed owner message of the
+   * room, no run of the room may still be working or waiting (an approval, a secret card or a queued pass), nothing
+   * after it may belong to a run that an earlier message started (dropping it would leave that earlier message with a
+   * missing run that a retry could start again), and, when `revision` is given, no message may have been added to the
+   * room since the edit started. When `seen` is given (the newest message the owner saw when the editor opened), it must
+   * still be the room's newest message, so nothing posted while the editor was open is ever erased.
+   */
+  editRefusal(roomId: string, messageId: string, busy: (runId: string) => boolean = () => false, revision?: number, seen?: string): string | null {
+    const target = this.state.messages.find(message => message.id === messageId);
+    if (!target || target.roomId !== roomId) return 'That message is no longer in this chat.';
+    if (target.author.kind !== 'user' || target.interaction || target.clientMessageId.includes(':')) return 'Only messages you typed can be edited.';
+    if (this.state.runs.some(run => run.roomId === roomId && (!finished(run.status) || busy(run.id)))) return 'Wait for the bot to finish before editing a message.';
+    if ((revision !== undefined && this.roomRevision(roomId) !== revision) || (seen !== undefined && this.roomHead(roomId) !== seen)) {
+      return HYPER_BOTS_EDIT_CHANGED;
+    }
+    const later = this.state.messages.filter(message => message.roomId === roomId && message.seq >= target.seq);
+    const dropped = new Set(later.map(message => message.id));
+    const runs = new Map(this.state.runs.map(run => [run.id, run]));
+    if (later.some(message => message.runId && runs.has(message.runId) && !dropped.has(runs.get(message.runId)!.triggerMessageId))) {
+      return 'A bot answered an earlier message after this one, so editing here would remove part of that answer. Edit the earlier message, or send a new message instead.';
+    }
+    return null;
+  }
+
+  /**
+   * Drops a room's owner message and everything stored after it: later messages, every run they triggered or that
+   * replied in them, and those runs' approvals. Tombstones stay, so a dropped message ID is never accepted as new again.
+   */
+  private truncate(st: State, roomId: string, messageId: string): void {
+    const target = st.messages.find(message => message.id === messageId)!;
+    const dropped = new Set(st.messages.filter(message => message.roomId === roomId && message.seq >= target.seq).map(message => message.id));
+    const runs = new Set(st.runs.filter(run => run.roomId === roomId && dropped.has(run.triggerMessageId)).map(run => run.id));
+    for (const message of st.messages) if (dropped.has(message.id) && message.runId) runs.add(message.runId);
+    st.messages = st.messages.filter(message => !dropped.has(message.id));
+    st.runs = st.runs.filter(run => !runs.has(run.id));
+    st.approvals = st.approvals.filter(approval => !runs.has(approval.runId));
   }
 
   addMessage(input: Omit<HyperBotsMessage, 'id' | 'createdAt'>): { message: HyperBotsMessage; created: boolean; sameText: boolean } {
@@ -381,6 +470,7 @@ export class HyperBotsStore {
   addMessageWithRuns(
     input: Omit<HyperBotsMessage, 'id' | 'createdAt'> & { uploadKey?: string }, plan: HyperBotsPlanEntry[] | null,
     seed: (trigger: HyperBotsMessage, botId: string) => HyperBotsChatMessage[] = () => [],
+    replaces?: { messageId: string; busy?: (runId: string) => boolean; revision?: number; seen?: string },
   ): HyperBotsStored {
     const prior = this.recall(input.roomId, input.clientMessageId, input.text, input.uploadKey);
     if (prior) {
@@ -400,6 +490,13 @@ export class HyperBotsStore {
       });
     }
     return this.mutate((st) => {
+      // An edit drops the replaced message and everything after it in the same write that stores its replacement, so
+      // the new runs are seeded (promptHistory) without the dropped part and a failed write changes nothing.
+      if (replaces) {
+        const refusal = this.editRefusal(input.roomId, replaces.messageId, replaces.busy, replaces.revision, replaces.seen);
+        if (refusal) throw new Error(refusal);
+        this.truncate(st, input.roomId, replaces.messageId);
+      }
       const m: Stored = {
         id: randomUUID(), roomId: input.roomId, clientMessageId: input.clientMessageId, author: copy(input.author), text: input.text,
         model: input.model ?? null, runId: input.runId ?? null, hop: input.hop, createdAt: now(), seq: ++st.seq, plan: plan ? copy(plan) : null,
@@ -603,7 +700,7 @@ export class HyperBotsStore {
   runsForMessage(messageId: string): HyperBotsRun[] { return this.state.runs.filter((r) => r.triggerMessageId === messageId).map(copy); }
 
   /** The model is fixed at creation and cannot be patched. */
-  updateRun(id: string, patch: Partial<Pick<HyperBotsRun, 'status' | 'transcript' | 'steps' | 'error' | 'personalizationRevision' | 'notesRevision'>>): HyperBotsRun {
+  updateRun(id: string, patch: Partial<Pick<HyperBotsRun, 'status' | 'transcript' | 'steps' | 'error' | 'personalizationRevision' | 'notesRevision' | 'stepLimit'>>): HyperBotsRun {
     if (!this.state.runs.some((r) => r.id === id)) throw new Error(`Run not found: ${id}`);
     if (patch.steps !== undefined && !isCount(patch.steps)) throw new Error(`Invalid step count: ${patch.steps}`);
     return this.mutate((st) => {
@@ -614,6 +711,7 @@ export class HyperBotsStore {
       if (patch.error !== undefined) run.error = patch.error;
       if ('personalizationRevision' in patch) run.personalizationRevision = patch.personalizationRevision;
       if ('notesRevision' in patch) run.notesRevision = patch.notesRevision;
+      if (patch.stepLimit !== undefined) run.stepLimit = patch.stepLimit;
       run.updatedAt = now();
       const out = copy(run);
       if (patch.status !== undefined && finished(patch.status)) {
@@ -627,7 +725,7 @@ export class HyperBotsStore {
   createApproval(input: {
     runId: string; roomId: string; botId: string; toolCallId: string; tool: string; access: HyperBotsAccess; args: unknown;
     turnId?: string; customToolId?: string; summary: string; status: 'pending' | 'approved' | 'denied'; decidedBy: 'policy' | 'owner' | null;
-    destination?: string | null; fingerprint?: string | null; card?: HyperBotsCardRow[] | null; delivery?: HyperBotsDelivery | null;
+    destination?: string | null; destinationText?: HyperBotsDisplayText | null; fingerprint?: string | null; card?: HyperBotsCardRow[] | null; delivery?: HyperBotsDelivery | null;
   }): { approval: HyperBotsApprovalRecord; created: boolean } {
     const prior = this.findApproval(input.runId, input.toolCallId);
     if (prior) return { approval: prior, created: false };
@@ -638,7 +736,8 @@ export class HyperBotsStore {
         access: input.access, args: JSON.parse(JSON.stringify(input.args ?? null)), summary: input.summary,
         ...(input.turnId && { turnId: input.turnId }),
         ...(input.customToolId && { customToolId: input.customToolId }),
-        destination: input.destination ?? null, fingerprint: input.fingerprint ?? null, card: input.card ? copy(input.card) : null, delivery: input.delivery ?? null, status: input.status,
+        destination: input.destination ?? null, ...(input.destinationText && { destinationText: copy(input.destinationText) }),
+        fingerprint: input.fingerprint ?? null, card: input.card ? copy(input.card) : null, delivery: input.delivery ?? null, status: input.status,
         decidedBy: input.decidedBy, result: null, error: null, createdAt: t, updatedAt: t,
       };
       st.approvals.push(approval);
@@ -690,7 +789,7 @@ export class HyperBotsStore {
   transitionApproval(
     id: string, from: HyperBotsApprovalStatus[], to: HyperBotsApprovalStatus,
     patch: {
-      decidedBy?: 'policy' | 'owner' | null; result?: string | null; error?: string | null; destination?: string | null; fingerprint?: string | null;
+      decidedBy?: 'policy' | 'owner' | null; result?: string | null; error?: string | null; destination?: string | null; destinationText?: HyperBotsDisplayText | null; fingerprint?: string | null;
       card?: HyperBotsCardRow[] | null; delivery?: HyperBotsDelivery | null; turnId?: null;
     } = {},
   ): HyperBotsApprovalRecord | null {
@@ -703,6 +802,7 @@ export class HyperBotsStore {
       if (patch.result !== undefined) a.result = patch.result;
       if (patch.error !== undefined) a.error = patch.error;
       if (patch.destination !== undefined) a.destination = patch.destination;
+      if (patch.destinationText !== undefined) { if (patch.destinationText) a.destinationText = copy(patch.destinationText); else delete a.destinationText; }
       if (patch.fingerprint !== undefined) a.fingerprint = patch.fingerprint;
       if (patch.card !== undefined) a.card = patch.card ? copy(patch.card) : null;
       if (patch.delivery !== undefined) a.delivery = patch.delivery;

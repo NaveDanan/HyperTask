@@ -6,6 +6,7 @@
 import { useState, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode } from 'react';
 import { ChevronRightIcon, Undo2Icon, XIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useI18nStore, useTr } from '@/i18n';
 import {
   Button,
   Collapsible,
@@ -29,9 +30,10 @@ export function SettingsBreadcrumbBar({
   section: string;
   onClose: () => void;
 }) {
+  const { tr } = useTr();
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2">
-      <nav aria-label="Settings breadcrumb" className="min-w-0">
+      <nav aria-label={tr('hyperSettings.navigation.breadcrumb')} className="min-w-0">
         <ol className="m-0 flex min-w-0 list-none items-center gap-2 p-0 text-sm sm:gap-3">
           <li className="flex min-w-0 shrink-0 items-center font-medium text-muted-foreground">
             <span className="block min-w-0 truncate py-1.5">{root}</span>
@@ -46,10 +48,10 @@ export function SettingsBreadcrumbBar({
       </nav>
       <div className="ms-auto flex shrink-0 items-center gap-1">
         <Tooltip>
-          <TooltipTrigger render={<Button size="icon-sm" variant="ghost" aria-label="Close" onClick={onClose} />}>
+          <TooltipTrigger render={<Button size="icon-sm" variant="ghost" aria-label={tr('hyperSettings.navigation.close')} onClick={onClose} />}>
             <XIcon />
           </TooltipTrigger>
-          <TooltipPopup side="bottom">Close (Esc)</TooltipPopup>
+          <TooltipPopup side="bottom">{tr('hyperSettings.navigation.closeHint')}</TooltipPopup>
         </Tooltip>
       </div>
     </header>
@@ -183,13 +185,14 @@ export function SettingsRow({
 
 export function SettingResetButton({
   label,
-  tooltip = 'Reset to default',
+  tooltip,
   onClick,
 }: {
   label: string;
   tooltip?: string;
   onClick: () => void;
 }) {
+  const { tr } = useTr();
   return (
     <Tooltip>
       <TooltipTrigger
@@ -197,17 +200,17 @@ export function SettingResetButton({
           <Button
             size="icon-micro"
             variant="ghost-muted"
-            aria-label={`Reset ${label} to default`}
+            aria-label={tr('hyperSettings.navigation.resetSetting', { namedArgs: { label } })}
             onClick={(event) => {
               event.stopPropagation();
               onClick();
             }}
           >
-            <Undo2Icon className="size-3" />
+            <Undo2Icon className="hyper-mirror-icon size-3" />
           </Button>
         }
       />
-      <TooltipPopup side="top">{tooltip}</TooltipPopup>
+      <TooltipPopup side="top">{tooltip ?? tr('hyperSettings.navigation.reset')}</TooltipPopup>
     </Tooltip>
   );
 }
@@ -236,7 +239,12 @@ export function SettingsSlider({
   className?: string;
   onChange: (value: number) => void;
 }) {
+  const locale = useI18nStore(state => state.locale);
+  const { tr } = useTr();
   const ratio = (value - min) / (max - min);
+  const formatted = unit === '%'
+    ? new Intl.NumberFormat(locale, { style: 'percent' }).format(value / 100)
+    : new Intl.NumberFormat(locale).format(value) + (unit === ' ms' ? tr('hyperSettings.slider.milliseconds') : unit);
   const style = {
     '--settings-slider-progress': `${ratio * 100}%`,
     '--settings-slider-fill-offset': `${0.5 - ratio}rem`,
@@ -250,8 +258,7 @@ export function SettingsSlider({
         )}
         htmlFor={id}
       >
-        {value}
-        {unit}
+        {formatted}
       </output>
       <input
         aria-label={label}
@@ -274,15 +281,16 @@ export function SettingsSlider({
 
 /** Folds power-user rows at the end of a section. */
 export function AdvancedSettings({ children }: { children: ReactNode }) {
+  const { tr } = useTr();
   const [open, setOpen] = useState(false);
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger className="group flex min-h-10 w-full items-center gap-1.5 rounded-b-xl px-3 text-left text-xs font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-panel-open:rounded-none sm:px-4">
+      <CollapsibleTrigger className="group flex min-h-10 w-full items-center gap-1.5 rounded-b-xl px-3 text-start text-xs font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-panel-open:rounded-none sm:px-4">
         <ChevronRightIcon
           aria-hidden
-          className="size-3.5 shrink-0 transition-transform duration-150 group-data-panel-open:rotate-90 motion-reduce:transition-none"
+          className="hyper-mirror-icon size-3.5 shrink-0 transition-transform duration-150 group-data-panel-open:rotate-[calc(90deg*var(--hyper-inline-sign))] motion-reduce:transition-none"
         />
-        Advanced
+        {tr('hyperSettings.navigation.advanced')}
       </CollapsibleTrigger>
       <CollapsiblePanel>
         <div className="border-t border-border/50 *:not-first:border-t *:not-first:border-border/50">{children}</div>

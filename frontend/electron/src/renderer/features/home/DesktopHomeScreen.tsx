@@ -31,6 +31,7 @@ import { HyperRemindersHost } from '@/features/hyper-reminders/HyperRemindersHos
 import { reloadAppearance } from '@/theme/appearance-store';
 import { useHyperWindowBridge } from '@/features/hyper-window/HyperWindowBridge';
 import { initNotificationSettings } from '@/features/settings/notifications/notification-settings-store';
+import { useTr } from '@/i18n';
 
 /** DesktopHomeScreen: loads the workspace setting and user, then shows the home. */
 export function DesktopHomeScreen() {
@@ -65,6 +66,7 @@ function useWindowWidth() {
 }
 
 function HomeBody({ user, setting }: { user: UserProfilePB; setting: WorkspaceLatestPB }) {
+  const { tr } = useTr();
   const width = useWindowWidth();
   const activeTabKey = useTabsStore((s) => s.tabs[s.currentIndex]?.key ?? null);
   const chromeClaim = useHyperChromePanelStore((s) => s.claim);
@@ -102,7 +104,7 @@ function HomeBody({ user, setting }: { user: UserProfilePB; setting: WorkspaceLa
         if (!viewId) return;
         void FolderEventGetView({ value: viewId }).then((result) => {
           if (result.ok) tabsActions.openPlugin(viewPlugin(result.value), result.value);
-          else showToast({ type: 'error', message: 'That page could not be opened. It may have been moved to the trash.' });
+          else showToast({ type: 'error', message: tr('hyperWorkspace.home.pageUnavailable') });
         });
         return;
       }
@@ -132,7 +134,7 @@ function HomeBody({ user, setting }: { user: UserProfilePB; setting: WorkspaceLa
       const space = sidebarSpace.store.getState(), workspaceId = sidebarSpace.actions.workspaceId;
       if (!space.isInitialized || !workspaceId || attempted.has(workspaceId)) return;
       attempted.add(workspaceId);
-      void ensureHyperGeneralCalendar(workspaceId).catch(error => { console.error('General calendar could not be initialized', error); showToast({ type: 'error', message: 'General calendar could not be initialized. Reopen the workspace to retry.' }); });
+      void ensureHyperGeneralCalendar(workspaceId).catch(error => { console.error('General calendar could not be initialized', error); showToast({ type: 'error', message: tr('hyperWorkspace.home.calendarInitializationFailed') }); });
     };
     const stop = sidebarSpace.store.subscribe(ensure); ensure(); return stop;
   }, [user]);
@@ -156,10 +158,10 @@ function HomeBody({ user, setting }: { user: UserProfilePB; setting: WorkspaceLa
     <div className="relative h-full overflow-hidden bg-sidebar text-foreground">
       <HyperChromePanel available={layout.chromePanelAvailable} activeOwner={activeTabKey} width={layout.chromePanelWidth} left={layout.railWidth} transition={`width ${ease(layout.animDuration)}`}>
       <div
-        className="absolute inset-y-0 right-0 min-w-0"
+        className="absolute inset-y-0 end-0 min-w-0"
         style={{
-          left: layout.homePageLOffset,
-          transition: `left ${ease(layout.animDuration)}`,
+          insetInlineStart: layout.homePageLOffset,
+          transition: `inset-inline-start ${ease(layout.animDuration)}`,
         }}
       >
         <HomeStack />
@@ -172,10 +174,10 @@ function HomeBody({ user, setting }: { user: UserProfilePB; setting: WorkspaceLa
       )}
       <div
         inert={!layout.showMenu}
-        className="absolute inset-y-0 left-0 z-2"
+        className="absolute inset-y-0 start-0 z-2"
         style={{
           width: layout.menuWidth,
-          transform: layout.showMenu ? 'translateX(0)' : `translateX(-${layout.menuWidth}px)`,
+          transform: layout.showMenu ? 'translateX(0)' : `translateX(calc(-${layout.menuWidth}px * var(--hyper-inline-sign)))`,
           transition: `transform ${ease(layout.animDuration)}, width ${ease(layout.animDuration)}`,
         }}
       >

@@ -1,3 +1,4 @@
+import { tr } from '@/i18n';
 import type { HttpResponse } from '@shared/api';
 import { JiraConfig, JiraCredentials } from './models/jira-config';
 import { JiraIssue, JiraIssueDraft, JiraIssueType, JiraProject, JiraSearchPage, JiraTransition, JiraUser, jsonObject, jsonObjects } from './models/jira-issue';
@@ -32,10 +33,10 @@ export class HyperJiraApiClient {
     return s;
   }
   private async send(method: string, path: string, query?: Record<string, string>, body?: unknown): Promise<unknown> {
-    if (!this.config.isComplete) throw new JiraNotConfiguredException('Set the Jira URL and project key first.');
-    if (this.credentials.isEmpty) throw new JiraNotConfiguredException('Enter a Jira personal access token or password.');
+    if (!this.config.isComplete) throw new JiraNotConfiguredException(tr('hyperJira.api.urlAndProjectMissing'));
+    if (this.credentials.isEmpty) throw new JiraNotConfiguredException(tr('hyperJira.api.credentialsMissing'));
     const url = new URL(this.config.baseUrl + '/rest/api/2' + path);
-    if (!['http:', 'https:'].includes(url.protocol)) throw new JiraNotConfiguredException('Use an HTTP or HTTPS Jira URL.');
+    if (!['http:', 'https:'].includes(url.protocol)) throw new JiraNotConfiguredException(tr('hyperJira.api.invalidScheme'));
     if (query) for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
     let timer: ReturnType<typeof setTimeout> | undefined;
     let response: JiraHttpResponse;
@@ -48,12 +49,12 @@ export class HyperJiraApiClient {
       ]);
     } catch (e) {
       const m = e instanceof Error ? e.message.toLowerCase() : '';
-      if (/redirect/.test(m)) throw new JiraAuthException('Jira redirected the request, usually to a login or SSO page. Check the base URL/context path and that token authentication is allowed.');
-      if (/timeout|timed out|abort/.test(m)) throw new JiraNetworkException('Jira did not respond within ' + this.timeout / 1000 + 's.');
-      if (/tls|ssl|certificate|handshake/.test(m)) throw new JiraNetworkException('TLS handshake with ' + url.host + ' failed. If your company uses a private CA, install it in the OS trust store.');
-      throw new JiraNetworkException('Cannot connect to ' + url.host + '. Check your network and Jira URL.');
+      if (/redirect/.test(m)) throw new JiraAuthException(tr('hyperJira.api.redirected'));
+      if (/timeout|timed out|abort/.test(m)) throw new JiraNetworkException(tr('hyperJira.api.timeout', { namedArgs: { seconds: this.timeout / 1000 } }));
+      if (/tls|ssl|certificate|handshake/.test(m)) throw new JiraNetworkException(tr('hyperJira.api.tlsFailed', { namedArgs: { host: url.host } }));
+      throw new JiraNetworkException(tr('hyperJira.api.unreachable', { namedArgs: { host: url.host } }));
     } finally { if (timer !== undefined) clearTimeout(timer); }
-    if (!response || typeof response.status !== 'number') throw new JiraNetworkException('Cannot connect to ' + url.host + '. Check your network and Jira URL.');
+    if (!response || typeof response.status !== 'number') throw new JiraNetworkException(tr('hyperJira.api.unreachable', { namedArgs: { host: url.host } }));
     return this.decode(response);
   }
   private decode(r: JiraHttpResponse): unknown {
@@ -63,25 +64,25 @@ export class HyperJiraApiClient {
     if (contentType === undefined || contentType.includes('json')) { try { json = JSON.parse(r.body); } catch { /* reported below */ } }
     if (status >= 200 && status < 300) {
       if (!r.body || status === 204) return null;
-      if (json === null) throw new JiraServerException('Expected JSON. The URL may point to a login/SSO page instead of the Jira REST API.', { statusCode: status });
+      if (json === null) throw new JiraServerException(tr('hyperJira.api.nonJson'), { statusCode: status });
       return json;
     }
     const o = { statusCode: status };
-    if (status >= 300 && status < 400) throw new JiraAuthException('Jira redirected the request (HTTP ' + status + '), usually to a login or SSO page. Check the base URL/context path and that token authentication is allowed.', o);
+    if (status >= 300 && status < 400) throw new JiraAuthException(tr('hyperJira.api.redirectedStatus', { namedArgs: { status } }), o);
     const j = jsonObject(json);
     const fieldErrors = Object.fromEntries(Object.entries(jsonObject(j.errors)).map(([k, v]) => [k, this.redact(String(v))]));
     const messages = [...(Array.isArray(j.errorMessages) ? j.errorMessages.map(String) : []), ...Object.entries(fieldErrors).map(([k, v]) => k + ': ' + v),
       ...(typeof j.message === 'string' ? [j.message] : [])].filter(m => m.trim());
     const message = messages.length ? this.redact(messages.join('\n')) : null;
     switch (status) {
-      case 400: throw new JiraValidationException(message ?? 'Jira rejected the request.', { ...o, fieldErrors });
-      case 401: throw new JiraAuthException(message ?? 'The token or password was rejected. Personal access tokens need the "Bearer" mode; basic auth may be disabled.', o);
+      case 400: throw new JiraValidationException(message ?? tr('hyperJira.api.rejected'), { ...o, fieldErrors });
+      case 401: throw new JiraAuthException(message ?? tr('hyperJira.api.authRejected'), o);
       case 403: throw new JiraPermissionException(headers['x-seraph-loginreason']?.includes('AUTHENTICATION_DENIED')
-        ? 'Jira requires a CAPTCHA after failed logins. Sign in once in the browser, then retry.' : message ?? 'You do not have permission for this action.', o);
-      case 404: throw new JiraNotFoundException(message ?? 'Not found. Check the project key and that it is visible to you.', o);
-      case 429: { const retry = headers['retry-after']; throw new JiraRateLimitException(message ?? 'Jira is rate limiting requests. Try again later.',
+        ? tr('hyperJira.api.captcha') : message ?? tr('hyperJira.api.permissionDenied'), o);
+      case 404: throw new JiraNotFoundException(message ?? tr('hyperJira.api.notFound'), o);
+      case 429: { const retry = headers['retry-after']; throw new JiraRateLimitException(message ?? tr('hyperJira.api.rateLimit'),
         { ...o, retryAfter: retry && /^\d+$/.test(retry) ? Number(retry) * 1000 : null }); }
-      default: throw new JiraServerException(message ?? 'Jira returned HTTP ' + status + '.', o);
+      default: throw new JiraServerException(message ?? tr('hyperJira.api.httpError', { namedArgs: { status } }), o);
     }
   }
   async getMyself(): Promise<JiraUser> { return JiraUser.fromJson(jsonObject(await this.send('GET', '/myself'))); }
@@ -131,7 +132,7 @@ export class HyperJiraApiClient {
   }
   async createIssue(draft: JiraIssueDraft): Promise<string> {
     const j = jsonObject(await this.send('POST', '/issue', undefined, { fields: draft.toFields(this.config.projectKey) }));
-    if (typeof j.key !== 'string' || !j.key) throw new JiraServerException('Jira did not return the new issue key.');
+    if (typeof j.key !== 'string' || !j.key) throw new JiraServerException(tr('hyperJira.api.noNewIssueKey'));
     return j.key;
   }
   async updateIssue(key: string, draft: JiraIssueDraft): Promise<void> {

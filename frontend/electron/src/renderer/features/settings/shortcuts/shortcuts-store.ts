@@ -96,9 +96,9 @@ export class CommandShortcutEvent {
 
 /** CommandLabel.afLabel: the localized label, else the capitalized description, else ''. */
 export function shortcutLabel(event: CommandShortcutEvent, mac = isMacOS()): string {
-  const { labelKey, description } = event.definition;
+  const { labelKey, descriptionKey } = event.definition;
   if (labelKey) return tr(`settings.shortcutsPage.keybindings.${labelKey === 'delete' && mac ? 'deleteMacOS' : labelKey}`);
-  if (description) return description.charAt(0).toUpperCase() + description.slice(1);
+  if (descriptionKey) return tr(`hyperSettings.shortcuts.${descriptionKey}`);
   return '';
 }
 

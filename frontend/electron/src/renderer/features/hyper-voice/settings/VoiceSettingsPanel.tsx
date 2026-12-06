@@ -5,6 +5,7 @@
 // policies, permissions or project overrides. The project/shared dictionary row is gone (one person, one device).
 // The cleanup model is a model of the Settings → Connections → AI endpoint endpoint instead of a provider/model picker. Existing model files
 // can also be linked with a native file or folder picker. Settings search targets are plain element ids.
+import { useTr } from '@/i18n';
 import {
   ArrowDownUpIcon,
   AudioLinesIcon,
@@ -51,7 +52,7 @@ import {
   SettingsSection,
 } from "@/features/settings/appearance/appearance-layout";
 
-import { msg, T, useGT, useLocale, useMessages, Var } from "../gt";
+import { msg, T, useLocale, useMessages, Var } from "../gt";
 import { thrownErrorMessage } from "../translatable";
 import {
   cancelEnvironmentSpeechModelDownload,
@@ -137,7 +138,7 @@ const LOCAL = "environment";
 const LOCAL_LABEL = msg("Local model");
 /** t3code's searchable-setting ids, kept as element ids. */
 const setting = (id: string) => ({ id });
-const formatSize = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`;
+const formatSize = (bytes: number, locale: string) => `${new Intl.NumberFormat(locale).format(Math.round(bytes / 1024 / 1024))} MB`;
 const SHORTCUT_MODES: Record<VoiceShortcutMode, { label: string; hint: string }> = {
   auto: {
     label: msg("Auto", { $context: "dictation shortcut mode" }),
@@ -201,7 +202,7 @@ function ModelBadge(props: { icon: ReactNode; label: string; tooltip: string }) 
 }
 
 function ModelCard(props: ModelCardProps) {
-  const gt = useGT();
+  const { tr, plural } = useTr();
   const locale = useLocale();
   const { model } = props;
   const downloading = model.state === "downloading" || model.state === "verifying";
@@ -220,43 +221,35 @@ function ModelCard(props: ModelCardProps) {
             <span className="text-sm font-medium leading-5">{model.name}</span>
             {props.recommendation ? (
               <ModelBadge
-                icon={<StarIcon className="mr-1 size-3" />}
+                icon={<StarIcon className="me-1 size-3" />}
                 label={
                   props.recommendation === "recommended"
-                    ? gt("Recommended")
+                    ? tr('hyperVoice.settingsPanel.recommended')
                     : props.recommendation === "faster"
-                      ? gt("Faster", { $context: "speech model badge, quicker than Recommended" })
-                      : gt("More accurate")
+                      ? tr('hyperVoice.settingsPanel.faster')
+                      : tr('hyperVoice.settingsPanel.moreAccurate')
                 }
                 tooltip={
                   props.recommendation === "recommended"
-                    ? gt(
-                        "Balanced accuracy and speed for your selected languages on Handy’s reference benchmarks.",
-                      )
+                    ? tr('hyperVoice.settingsPanel.balancedAccuracyAndSpeedForYour')
                     : props.recommendation === "faster"
-                      ? gt("Quicker than Recommended on this reference tier, with useful accuracy.")
-                      : gt(
-                          "Higher accuracy with a longer reference processing budget for your selected languages.",
-                        )
+                      ? tr('hyperVoice.settingsPanel.quickerThanRecommendedOnThisReference')
+                      : tr('hyperVoice.settingsPanel.higherAccuracyWithALongerReference')
                 }
               />
             ) : null}
             {model.supportsStreaming ? (
               <ModelBadge
-                icon={<AudioLinesIcon className="mr-1 size-3" />}
-                label={gt("Live preview")}
-                tooltip={gt(
-                  "Shows words in your draft as you speak, before the recording finishes.",
-                )}
+                icon={<AudioLinesIcon className="me-1 size-3" />}
+                label={tr('hyperVoice.settingsPanel.livePreview')}
+                tooltip={tr('hyperVoice.settingsPanel.showsWordsInYourDraftAs')}
               />
             ) : null}
             {model.supportsTranslation ? (
               <ModelBadge
-                icon={<LanguagesIcon className="mr-1 size-3" />}
-                label={gt("Translate")}
-                tooltip={gt(
-                  "Can write English text from speech in another language. Turn on Translate to English to use it.",
-                )}
+                icon={<LanguagesIcon className="me-1 size-3" />}
+                label={tr('hyperVoice.settingsPanel.translate')}
+                tooltip={tr('hyperVoice.settingsPanel.canWriteEnglishTextFromSpeech')}
               />
             ) : null}
           </div>
@@ -267,8 +260,7 @@ function ModelCard(props: ModelCardProps) {
           ) : null}
           {model.linkedFrom ? (
             <p className="mt-0.5 break-all text-2xs text-muted-foreground">
-              <T>
-                Using your file at <Var>{model.linkedFrom}</Var>
+              <T>{tr('hyperVoice.settingsPanel.usingYourFileAt')}<Var>{model.linkedFrom}</Var>
               </T>
             </p>
           ) : null}
@@ -279,21 +271,19 @@ function ModelCard(props: ModelCardProps) {
             facts={[
               ...(model.languages.length > 1
                 ? [
-                    gt("{count, plural, one {{count} language} other {{count} languages}}", {
-                      count: model.languages.length,
-                    }),
+                    plural('hyperVoice.settingsPanel.languages', model.languages.length),
                   ]
                 : model.benchmark
                   ? []
                   : [languageLabel(model.languages[0] ?? "", locale)]),
-              formatSize(model.size),
+              formatSize(model.size, locale),
             ]}
           />
           {downloading ? (
             <div className="mt-2">
               <div
                 role="progressbar"
-                aria-label={gt("{name} download progress", { name: model.name })}
+                aria-label={tr('hyperVoice.settingsPanel.nameDownloadProgress', { namedArgs: { name: model.name } })}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={Math.round(progress)}
@@ -306,8 +296,8 @@ function ModelCard(props: ModelCardProps) {
               </div>
               <p className="mt-1 text-2xs text-muted-foreground">
                 {model.state === "verifying"
-                  ? gt("Verifying download…")
-                  : gt("{percent}% downloaded", { percent: Math.round(progress) })}
+                  ? tr('hyperVoice.settingsPanel.verifyingDownload')
+                  : tr('hyperVoice.settingsPanel.percentDownloaded', { namedArgs: { percent: Math.round(progress) } })}
               </p>
             </div>
           ) : null}
@@ -318,7 +308,7 @@ function ModelCard(props: ModelCardProps) {
             <Button
               size="icon-sm"
               variant="outline"
-              aria-label={gt("Cancel {name} download", { name: model.name })}
+              aria-label={tr('hyperVoice.settingsPanel.cancelNameDownload', { namedArgs: { name: model.name } })}
               disabled={!props.canCancel}
               onClick={props.onCancel}
             >
@@ -327,16 +317,16 @@ function ModelCard(props: ModelCardProps) {
           ) : model.state === "downloadable" ? (
             <Button size="sm" variant="outline" disabled={props.busy} onClick={props.onDownload}>
               <DownloadIcon />
-              <T>Download</T>
+              <T>{tr('hyperVoice.settingsPanel.download')}</T>
             </Button>
           ) : model.active ? (
             <Button size="sm" variant="secondary" disabled>
               <CheckIcon />
-              <T>Selected</T>
+              <T>{tr('hyperVoice.settingsPanel.selected')}</T>
             </Button>
           ) : (
             <Button size="sm" variant="outline" disabled={props.busy} onClick={props.onSelect}>
-              <T>Use model</T>
+              <T>{tr('hyperVoice.settingsPanel.useModel')}</T>
             </Button>
           )}
           {model.state === "installed" && !model.bundled ? (
@@ -346,8 +336,8 @@ function ModelCard(props: ModelCardProps) {
               disabled={props.busy}
               aria-label={
                 model.linkedFrom
-                  ? gt("Stop using your {name} file; the file stays on disk", { name: model.name })
-                  : gt("Delete {name}", { name: model.name })
+                  ? tr('hyperVoice.settingsPanel.stopUsingYourNameFileThe', { namedArgs: { name: model.name } })
+                  : tr('hyperVoice.settingsPanel.deleteName', { namedArgs: { name: model.name } })
               }
               onClick={props.onDelete}
             >
@@ -367,7 +357,7 @@ function DictionaryEditor(props: {
   readonly disabled?: boolean;
   readonly onChange: (words: SpeechCustomWords) => void;
 }) {
-  const gt = useGT();
+  const { tr } = useTr();
   const { words, label, disabled = false, onChange } = props;
   const [termDraft, setTermDraft] = useState("");
   const [aliasDraft, setAliasDraft] = useState<{ term: string; value: string } | null>(null);
@@ -415,8 +405,8 @@ function DictionaryEditor(props: {
             rows={1}
             maxLength={5_100}
             disabled={disabled}
-            placeholder={gt("Add words, separated by commas")}
-            aria-label={gt("Add a word or phrase to the {label}", { label })}
+            placeholder={tr('hyperVoice.settingsPanel.addWordsSeparatedByCommas')}
+            aria-label={tr('hyperVoice.settingsPanel.addAWordOrPhraseTo', { namedArgs: { label } })}
             onChange={(event) => setTermDraft(event.target.value)}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -428,18 +418,18 @@ function DictionaryEditor(props: {
         </div>
         <Button type="button" variant="outline" disabled={!canAddTerm} onClick={addTerm}>
           <PlusIcon />
-          <T>Add</T>
+          <T>{tr('hyperVoice.settingsPanel.add')}</T>
         </Button>
       </div>
       {words.length > 0 ? (
         <ul
-          aria-label={`${label} entries`}
+          aria-label={tr('hyperVoice.settingsPanel.valueEntries', { namedArgs: { value: String(label) } })}
           className="mt-2.5 flex flex-col gap-1.5 @min-[32rem]/settings-row:flex-row @min-[32rem]/settings-row:flex-wrap"
         >
           {words.map(({ term, aliases }) => (
             <li
               key={term}
-              className="flex items-center gap-1 rounded-md border border-border/60 bg-muted/30 py-0.5 pl-2 pr-0.5 text-xs"
+              className="flex items-center gap-1 rounded-md border border-border/60 bg-muted/30 py-0.5 ps-2 pe-0.5 text-xs"
             >
               <span className="font-medium">{term}</span>
               {aliases.length > 0 ? (
@@ -450,8 +440,8 @@ function DictionaryEditor(props: {
                   autoFocus
                   value={aliasDraft.value}
                   maxLength={50}
-                  aria-label={gt("Alias for {term}", { term })}
-                  placeholder={gt("Misspelling")}
+                  aria-label={tr('hyperVoice.settingsPanel.aliasForTerm', { namedArgs: { term } })}
+                  placeholder={tr('hyperVoice.settingsPanel.misspelling')}
                   className="ms-auto w-32"
                   onChange={(event) => setAliasDraft({ term, value: event.target.value })}
                   onBlur={() => setAliasDraft(null)}
@@ -470,10 +460,10 @@ function DictionaryEditor(props: {
                   variant="ghost-muted"
                   className="ms-auto"
                   disabled={disabled || aliases.length >= 8}
-                  aria-label={gt("Add an alias for {term}", { term })}
+                  aria-label={tr('hyperVoice.settingsPanel.addAnAliasForTerm', { namedArgs: { term } })}
                   onClick={() => setAliasDraft({ term, value: "" })}
                 >
-                  <T>Alias</T>
+                  <T>{tr('hyperVoice.settingsPanel.alias')}</T>
                 </Button>
               )}
               <Button
@@ -481,7 +471,7 @@ function DictionaryEditor(props: {
                 size="icon-xs"
                 variant="ghost-muted"
                 disabled={disabled}
-                aria-label={gt("Remove {term}", { term })}
+                aria-label={tr('hyperVoice.settingsPanel.removeTerm', { namedArgs: { term } })}
                 onClick={() => onChange(words.filter((entry) => entry.term !== term))}
               >
                 <XIcon />
@@ -499,7 +489,7 @@ function DictionaryEditor(props: {
  * model of the same endpoint (t3code's dedicated cleanup model selection).
  */
 function CleanupModelRow() {
-  const gt = useGT();
+  const { tr } = useTr();
   const [cleanup, setCleanup] = useState<HyperVoiceCleanupModels | null>(null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -520,7 +510,7 @@ function CleanupModelRow() {
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: gt("Cleanup model not saved"),
+        title: tr('hyperVoice.settingsPanel.cleanupModelNotSaved'),
         description: errorText(error),
       });
     }
@@ -535,18 +525,16 @@ function CleanupModelRow() {
   return (
     <SettingsRow
       {...setting("speech-post-processing-model")}
-      title={gt("Cleanup model")}
-      description={gt(
-        "Model for transcript cleanup, such as a cheaper or faster one. When disabled, use the model configured in Settings → Connections → AI endpoint.",
-      )}
+      title={tr('hyperVoice.settingsPanel.cleanupModel')}
+      description={tr('hyperVoice.settingsPanel.modelForTranscriptCleanupSuchAs')}
       control={
         failed ? (
           <span className="text-sm text-muted-foreground">
-            <T>Couldn’t read the Settings → Connections → AI endpoint endpoint.</T>
+            <T>{tr('hyperVoice.settingsPanel.couldnTReadTheSettingsConnections')}</T>
           </span>
         ) : !cleanup ? null : !cleanup.configured ? (
           <span className="text-sm text-muted-foreground">
-            <T>Set up an endpoint in Settings → Connections → AI endpoint first.</T>
+            <T>{tr('hyperVoice.settingsPanel.setUpAnEndpointInSettings')}</T>
           </span>
         ) : (
           <div className="flex min-w-0 flex-wrap items-center gap-2 @min-[32rem]/settings-row:justify-end">
@@ -559,7 +547,7 @@ function CleanupModelRow() {
                     if (value && value !== selected) void setModel(value);
                   }}
                 >
-                  <SelectTrigger size="sm" aria-label={gt("Cleanup model")} className="max-w-72">
+                  <SelectTrigger size="sm" aria-label={tr('hyperVoice.settingsPanel.cleanupModel')} className="max-w-72">
                     <SelectValue>{selected}</SelectValue>
                   </SelectTrigger>
                   <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -576,7 +564,7 @@ function CleanupModelRow() {
                   size="sm"
                   defaultValue={selected}
                   disabled={busy}
-                  aria-label={gt("Cleanup model")}
+                  aria-label={tr('hyperVoice.settingsPanel.cleanupModel')}
                   className="@min-[32rem]/settings-row:w-48"
                   onBlur={(event) => {
                     const next = event.target.value.trim();
@@ -591,7 +579,7 @@ function CleanupModelRow() {
               onCheckedChange={(checked) =>
                 void setModel(checked ? cleanup.defaultModel || cleanup.models[0] || "" : null)
               }
-              aria-label={gt("Use a separate cleanup model")}
+              aria-label={tr('hyperVoice.settingsPanel.useASeparateCleanupModel')}
             />
           </div>
         )
@@ -601,7 +589,7 @@ function CleanupModelRow() {
 }
 
 function useVoiceModels(enabled: boolean) {
-  const gt = useGT();
+  const { tr } = useTr();
   const [models, setModels] = useState<readonly EnvironmentSpeechModel[]>([]);
   const [status, setStatus] = useState<EnvironmentSpeechStatus | null>(null);
   const [busy, setBusy] = useState(false);
@@ -639,7 +627,7 @@ function useVoiceModels(enabled: boolean) {
       if (current !== epoch.current || revision !== refreshRevision.current) return;
       toastManager.add({
         type: "error",
-        title: gt("Could not load transcription models"),
+        title: tr('hyperVoice.settingsPanel.couldNotLoadTranscriptionModels'),
         description: errorText(error),
       });
     }
@@ -704,8 +692,8 @@ function useVoiceModels(enabled: boolean) {
 type VoiceModels = ReturnType<typeof useVoiceModels>;
 
 function AdvancedSpeechSettings({ catalog }: { catalog: VoiceModels }) {
+  const { tr } = useTr();
   const messages = useMessages();
-  const gt = useGT();
   const settings = useClientSettings();
   const { run, controlsDisabled, status } = catalog;
   if (!status?.supported) return null;
@@ -714,17 +702,15 @@ function AdvancedSpeechSettings({ catalog }: { catalog: VoiceModels }) {
     <AdvancedSettings>
       <SettingsRow
         {...setting("speech-streaming")}
-        title={gt("Streaming transcription")}
+        title={tr('hyperVoice.settingsPanel.streamingTranscription')}
         description={
           supported.supportsStreaming
-            ? gt(
-                "Transcribe while recording. Turn off to transcribe after stopping, which may help when live transcription falls behind.",
-              )
-            : gt("This model doesn’t support native streaming.")
+            ? tr('hyperVoice.settingsPanel.transcribeWhileRecordingTurnOffTo')
+            : tr('hyperVoice.settingsPanel.thisModelDoesnTSupportNative')
         }
         control={
           <Switch
-            aria-label={gt("Streaming transcription")}
+            aria-label={tr('hyperVoice.settingsPanel.streamingTranscription')}
             disabled={!supported.supportsStreaming}
             checked={settings.speechStreaming}
             onCheckedChange={(checked) => void updateClientSettings({ speechStreaming: checked })}
@@ -733,35 +719,35 @@ function AdvancedSpeechSettings({ catalog }: { catalog: VoiceModels }) {
       />
       <SettingsRow
         {...setting("speech-hardware")}
-        title={gt("Hardware")}
-        description={gt("Auto uses this computer’s GPU when it has one.")}
+        title={tr('hyperVoice.settingsPanel.hardware')}
+        description={tr('hyperVoice.settingsPanel.autoUsesThisComputerSGpu')}
         control={
           <Select
             value={supported.acceleration}
             disabled={controlsDisabled}
             onValueChange={(value) => {
               if (value)
-                void run(gt("Could not change transcription hardware"), () =>
+                void run(tr('hyperVoice.settingsPanel.couldNotChangeTranscriptionHardware'), () =>
                   runEnvironmentSpeech(
                     updateEnvironmentSpeechAcceleration(value as SpeechAcceleration),
                   ),
                 );
             }}
           >
-            <SelectTrigger size="sm" aria-label={gt("Transcription hardware")} className="max-w-72">
+            <SelectTrigger size="sm" aria-label={tr('hyperVoice.settingsPanel.transcriptionHardware')} className="max-w-72">
               <SelectValue>
                 {supported.acceleration === "auto"
-                  ? gt("Auto")
+                  ? tr('hyperVoice.settingsPanel.auto')
                   : supported.acceleration === "cpu"
-                    ? gt("CPU")
+                    ? "CPU"
                     : (supported.gpuDevices.find(
                         (device) => `gpu:${device.id}` === supported.acceleration,
-                      )?.name ?? gt("Selected GPU"))}
+                      )?.name ?? tr('hyperVoice.settingsPanel.selectedGpu'))}
               </SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
               <SelectItem value="auto">
-                <T>Auto</T>
+                <T>{tr('hyperVoice.settingsPanel.auto')}</T>
               </SelectItem>
               <SelectItem value="cpu">
                 <T>CPU</T>
@@ -776,22 +762,22 @@ function AdvancedSpeechSettings({ catalog }: { catalog: VoiceModels }) {
         }
       />
       <SettingsRow
-        title={gt("Unload model")}
-        description={gt("Release the model’s memory after it sits idle.")}
+        title={tr('hyperVoice.settingsPanel.unloadModel')}
+        description={tr('hyperVoice.settingsPanel.releaseTheModelSMemoryAfter')}
         control={
           <Select
             value={supported.modelUnloadTimeout}
             disabled={controlsDisabled}
             onValueChange={(value) => {
               if (value)
-                void run(gt("Could not change when the model unloads"), () =>
+                void run(tr('hyperVoice.settingsPanel.couldNotChangeWhenTheModel'), () =>
                   runEnvironmentSpeech(
                     updateEnvironmentSpeechModelUnloadTimeout(value as SpeechModelUnloadTimeout),
                   ),
                 );
             }}
           >
-            <SelectTrigger size="sm" aria-label={gt("Unload model")} className="max-w-72">
+            <SelectTrigger size="sm" aria-label={tr('hyperVoice.settingsPanel.unloadModel')} className="max-w-72">
               <SelectValue>{messages(UNLOAD_LABELS[supported.modelUnloadTimeout])}</SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -809,7 +795,7 @@ function AdvancedSpeechSettings({ catalog }: { catalog: VoiceModels }) {
 }
 
 function SpeechModelBrowser(props: { catalog: VoiceModels }) {
-  const gt = useGT();
+  const { tr } = useTr();
   const locale = useLocale();
   const {
     catalog: { status, models, run, controlsDisabled, canCancel, requestedDownload },
@@ -834,14 +820,14 @@ function SpeechModelBrowser(props: { catalog: VoiceModels }) {
   );
   const accuracyLanguage = selectedLanguages[0] ?? "en";
   const sortLabels: Record<SpeechModelSort, string> = {
-    recommended: gt("Recommended"),
-    size: gt("Smallest"),
-    accuracy: gt("Most accurate"),
-    speed: gt("Fastest"),
+    recommended: tr('hyperVoice.settingsPanel.recommended2'),
+    size: tr('hyperVoice.settingsPanel.smallest'),
+    accuracy: tr('hyperVoice.settingsPanel.mostAccurate'),
+    speed: tr('hyperVoice.settingsPanel.fastest'),
   };
   const languagesLabel =
     selectedLanguages.length === 0
-      ? gt("All languages")
+      ? tr('hyperVoice.settingsPanel.allLanguages')
       : selectedLanguages.map((code) => languageLabel(code, locale)).join(", ");
   const benchmarkTier = status?.supported ? status.benchmarkTier : undefined;
   const recommendations = recommendSpeechModels(models, selectedLanguages, benchmarkTier);
@@ -863,12 +849,12 @@ function SpeechModelBrowser(props: { catalog: VoiceModels }) {
       ? [activeModel, ...sortedModels]
       : sortedModels;
   const linkPath = (path: string) =>
-    run(gt("Could not use a model from that path"), async () => {
+    run(tr('hyperVoice.settingsPanel.couldNotUseAModelFrom'), async () => {
       await runEnvironmentSpeech(linkEnvironmentSpeechModels(path));
       setExistingPath("");
     });
   const browse = (kind: "file" | "folder") =>
-    void run(gt("Could not use a model from that path"), async () => {
+    void run(tr('hyperVoice.settingsPanel.couldNotUseAModelFrom'), async () => {
       const path = await runEnvironmentSpeech(pickEnvironmentSpeechModelPath(kind));
       if (path) {
         await runEnvironmentSpeech(linkEnvironmentSpeechModels(path));
@@ -881,20 +867,15 @@ function SpeechModelBrowser(props: { catalog: VoiceModels }) {
     return (
       <SettingsRow
         {...setting("speech-models")}
-        title={gt("Models")}
-        description={gt("This computer can’t transcribe audio: {reason}.", {
-          reason: status.reason,
-        })}
+        title={tr('hyperVoice.settingsPanel.models')}
+        description={tr('hyperVoice.settingsPanel.thisComputerCanTTranscribeAudio', { namedArgs: { reason: status.reason } })}
       />
     );
   return (
     <SettingsRow
       {...setting("speech-models")}
-      title={gt("Models")}
-      description={gt(
-        "Grades and seconds per 30 s use Handy’s reference {tier}, not your hardware. Select languages for balanced recommendations.",
-        { tier: status.benchmarkTier === "cpu" ? "CPU" : "GPU" },
-      )}
+      title={tr('hyperVoice.settingsPanel.models')}
+      description={tr('hyperVoice.settingsPanel.gradesAndSecondsPerSUse', { namedArgs: { tier: status.benchmarkTier === "cpu" ? "CPU" : "GPU" } })}
       className="@container/voice-models"
     >
       <div className="mt-3 flex min-w-0 gap-2">
@@ -904,8 +885,8 @@ function SpeechModelBrowser(props: { catalog: VoiceModels }) {
           </InputGroupAddon>
           <InputGroupInput
             type="search"
-            aria-label={gt("Search transcription models")}
-            placeholder={gt("Search models")}
+            aria-label={tr('hyperVoice.settingsPanel.searchTranscriptionModels')}
+            placeholder={tr('hyperVoice.settingsPanel.searchModels')}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -913,7 +894,7 @@ function SpeechModelBrowser(props: { catalog: VoiceModels }) {
         <Menu>
           <MenuTrigger
             render={<Button variant="outline" className="max-w-56" />}
-            aria-label={gt("Filter by language: {languagesLabel}", { languagesLabel })}
+            aria-label={tr('hyperVoice.settingsPanel.filterByLanguageLanguageslabel', { namedArgs: { languagesLabel } })}
           >
             <LanguagesIcon />
             <span className="hidden truncate @min-[34rem]/voice-models:inline">
@@ -923,14 +904,14 @@ function SpeechModelBrowser(props: { catalog: VoiceModels }) {
           <MenuPopup align="end">
             <MenuSearchInput
               autoFocus
-              aria-label={gt("Search languages")}
-              placeholder={gt("Search languages")}
+              aria-label={tr('hyperVoice.settingsPanel.searchLanguages')}
+              placeholder={tr('hyperVoice.settingsPanel.searchLanguages')}
               value={languageSearch}
               onChange={(e) => setLanguageSearch(e.target.value)}
             />
             <div
               role="group"
-              aria-label={gt("Browse models by language")}
+              aria-label={tr('hyperVoice.settingsPanel.browseModelsByLanguage')}
               className="max-h-72 overflow-y-auto"
             >
               {needle ? null : (
@@ -938,7 +919,7 @@ function SpeechModelBrowser(props: { catalog: VoiceModels }) {
                   checked={selectedLanguages.length === 0}
                   onCheckedChange={() => setSelection([])}
                 >
-                  <T>All languages</T>
+                  <T>{tr('hyperVoice.settingsPanel.allLanguages')}</T>
                 </MenuCheckboxItem>
               )}
               {visibleLanguages.map((code) => (
@@ -958,7 +939,7 @@ function SpeechModelBrowser(props: { catalog: VoiceModels }) {
               ))}
               {visibleLanguages.length === 0 && (
                 <p className="px-2 py-1.5 text-sm text-muted-foreground">
-                  <T>No languages match.</T>
+                  <T>{tr('hyperVoice.settingsPanel.noLanguagesMatch')}</T>
                 </p>
               )}
             </div>
@@ -969,8 +950,8 @@ function SpeechModelBrowser(props: { catalog: VoiceModels }) {
             render={<Button variant="outline" />}
             aria-label={
               downloadedOnly
-                ? gt("Sort and filter models: {sort}, downloaded only", { sort: sortLabels[sort] })
-                : gt("Sort and filter models: {sort}", { sort: sortLabels[sort] })
+                ? tr('hyperVoice.settingsPanel.sortAndFilterModelsSortDownloaded', { namedArgs: { sort: sortLabels[sort] } })
+                : tr('hyperVoice.settingsPanel.sortAndFilterModelsSort', { namedArgs: { sort: sortLabels[sort] } })
             }
           >
             <ArrowDownUpIcon />
@@ -979,7 +960,7 @@ function SpeechModelBrowser(props: { catalog: VoiceModels }) {
           <MenuPopup align="end">
             <MenuGroup>
               <MenuGroupLabel>
-                <T>Sort by</T>
+                <T>{tr('hyperVoice.settingsPanel.sortBy')}</T>
               </MenuGroupLabel>
               <MenuRadioGroup
                 value={sort}
@@ -989,9 +970,7 @@ function SpeechModelBrowser(props: { catalog: VoiceModels }) {
                   <MenuRadioItem key={value} value={value} closeOnClick>
                     <span className="flex items-center justify-between gap-3">
                       {value === "accuracy"
-                        ? gt("Most accurate in {language}", {
-                            language: languageLabel(accuracyLanguage, locale),
-                          })
+                        ? tr('hyperVoice.settingsPanel.mostAccurateInLanguage', { namedArgs: { language: languageLabel(accuracyLanguage, locale) } })
                         : sortLabels[value]}
                       <MenuRadioItemIndicator />
                     </span>
@@ -1001,7 +980,7 @@ function SpeechModelBrowser(props: { catalog: VoiceModels }) {
             </MenuGroup>
             <MenuSeparator />
             <MenuCheckboxItem checked={downloadedOnly} onCheckedChange={setDownloadedOnly}>
-              <T>Downloaded only</T>
+              <T>{tr('hyperVoice.settingsPanel.downloadedOnly')}</T>
             </MenuCheckboxItem>
           </MenuPopup>
         </Menu>
@@ -1009,12 +988,12 @@ function SpeechModelBrowser(props: { catalog: VoiceModels }) {
       <div
         className="mt-2 mb-2 max-h-96 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border/60"
         role="region"
-        aria-label={gt("Transcription models")}
+        aria-label={tr('hyperVoice.settingsPanel.transcriptionModels')}
         tabIndex={0}
       >
         {sortedModels.length === 0 && (
           <p className="px-3 py-3 text-sm text-muted-foreground">
-            <T>No models match.</T>
+            <T>{tr('hyperVoice.settingsPanel.noModelsMatch')}</T>
           </p>
         )}
         {renderedModels.map((model) => {
@@ -1030,20 +1009,20 @@ function SpeechModelBrowser(props: { catalog: VoiceModels }) {
             benchmarkTier: status.benchmarkTier,
             onDownload: () =>
               void run(
-                gt("Could not download the model"),
+                tr('hyperVoice.settingsPanel.couldNotDownloadTheModel'),
                 () => runEnvironmentSpeech(downloadEnvironmentSpeechModel(model.id)),
                 model.id,
               ),
             onSelect: () =>
-              void run(gt("Could not select the model"), () =>
+              void run(tr('hyperVoice.settingsPanel.couldNotSelectTheModel'), () =>
                 runEnvironmentSpeech(selectEnvironmentSpeechModel(model.id)),
               ),
             onCancel: () =>
-              void run(gt("Could not cancel the download"), () =>
+              void run(tr('hyperVoice.settingsPanel.couldNotCancelTheDownload'), () =>
                 runEnvironmentSpeech(cancelEnvironmentSpeechModelDownload(model.id)),
               ),
             onDelete: () =>
-              void run(gt("Could not delete the model"), () =>
+              void run(tr('hyperVoice.settingsPanel.couldNotDeleteTheModel'), () =>
                 runEnvironmentSpeech(removeEnvironmentSpeechModel(model.id)),
               ),
           };
@@ -1065,8 +1044,8 @@ function SpeechModelBrowser(props: { catalog: VoiceModels }) {
           <div className="w-full min-w-0 flex-1">
             <Input
               size="compact"
-              aria-label={gt("Path to a model file or folder already on this computer")}
-              placeholder={gt("Already downloaded elsewhere? Paste the model file or folder path")}
+              aria-label={tr('hyperVoice.settingsPanel.pathToAModelFileOr')}
+              placeholder={tr('hyperVoice.settingsPanel.alreadyDownloadedElsewherePasteTheModel')}
               value={existingPath}
               onChange={(e) => setExistingPath(e.target.value)}
             />
@@ -1078,16 +1057,16 @@ function SpeechModelBrowser(props: { catalog: VoiceModels }) {
                 disabled={controlsDisabled}
               >
                 <FolderOpenIcon />
-                <T>Browse…</T>
+                <T>{tr('hyperVoice.settingsPanel.browse')}</T>
               </MenuTrigger>
               <MenuPopup align="end">
                 <MenuItem onClick={() => browse("file")}>
                   <FileIcon />
-                  <T>Model file…</T>
+                  <T>{tr('hyperVoice.settingsPanel.modelFile')}</T>
                 </MenuItem>
                 <MenuItem onClick={() => browse("folder")}>
                   <FolderOpenIcon />
-                  <T>Folder of models…</T>
+                  <T>{tr('hyperVoice.settingsPanel.folderOfModels')}</T>
                 </MenuItem>
               </MenuPopup>
             </Menu>
@@ -1097,7 +1076,7 @@ function SpeechModelBrowser(props: { catalog: VoiceModels }) {
               variant="outline"
               disabled={controlsDisabled || !existingPath.trim()}
             >
-              <T>Use existing</T>
+              <T>{tr('hyperVoice.settingsPanel.useExisting')}</T>
             </Button>
           </div>
         </form>
@@ -1107,7 +1086,7 @@ function SpeechModelBrowser(props: { catalog: VoiceModels }) {
 }
 
 function TranscriptionTest(props: { readonly card: ModelCardProps; readonly hidden: boolean }) {
-  const gt = useGT();
+  const { tr } = useTr();
   const [transcript, setTranscript] = useState<string | null>(null);
   const draft = transcript ?? "";
   const [showTranscript, setShowTranscript] = useState(false);
@@ -1151,14 +1130,14 @@ function TranscriptionTest(props: { readonly card: ModelCardProps; readonly hidd
                   }}
                 >
                   <MicIcon />
-                  <T>Test model</T>
+                  <T>{tr('hyperVoice.settingsPanel.testModel')}</T>
                 </Button>
               ) : null
             ) : (
               <span className="text-xs text-muted-foreground">
                 {speech.status?.supported === false
                   ? speech.status.reason
-                  : gt("Waiting for transcription to start")}
+                  : tr('hyperVoice.settingsPanel.waitingForTranscriptionToStart')}
               </span>
             )}
           </div>
@@ -1169,15 +1148,13 @@ function TranscriptionTest(props: { readonly card: ModelCardProps; readonly hidd
             <div className="min-w-0 flex-1 py-1.5">
               {speech.preview || transcript !== null ? null : (
                 <p className="text-xs text-muted-foreground">
-                  <T>
-                    Say a sentence. Cleanup is skipped, so you see exactly what the model heard.
-                  </T>
+                  <T>{tr('hyperVoice.settingsPanel.sayASentenceCleanupIsSkipped')}</T>
                 </p>
               )}
               {speech.preview || transcript !== null ? (
                 <p
                   role="status"
-                  aria-label={gt("Test transcript")}
+                  aria-label={tr('hyperVoice.settingsPanel.testTranscript')}
                   className="select-text whitespace-pre-wrap break-words text-sm leading-relaxed"
                 >
                   {speech.preview ? (
@@ -1186,7 +1163,7 @@ function TranscriptionTest(props: { readonly card: ModelCardProps; readonly hidd
                       <span className="text-muted-foreground">{speech.preview.tentative}</span>
                     </>
                   ) : (
-                    transcript || gt("No speech recognized. Try again.")
+                    transcript || tr('hyperVoice.settingsPanel.noSpeechRecognizedTryAgain')
                   )}
                 </p>
               ) : null}
@@ -1194,7 +1171,7 @@ function TranscriptionTest(props: { readonly card: ModelCardProps; readonly hidd
             <Button
               size="icon-sm"
               variant="ghost-muted"
-              aria-label={gt("Close model test")}
+              aria-label={tr('hyperVoice.settingsPanel.closeModelTest')}
               onClick={() => {
                 speech.cancel();
                 setShowTranscript(false);
@@ -1225,8 +1202,8 @@ function TranscriptionTest(props: { readonly card: ModelCardProps; readonly hidd
 }
 
 export function VoiceSettingsPanel({ connectionsOnly = false }: { connectionsOnly?: boolean } = {}) {
+  const { tr } = useTr();
   const messages = useMessages();
-  const gt = useGT();
   const cleanupEnabled = useCleanupGrant() !== null;
   const settings = useClientSettings();
   const choice = useAudioChoice();
@@ -1273,17 +1250,17 @@ export function VoiceSettingsPanel({ connectionsOnly = false }: { connectionsOnl
       ? LOCAL
       : OFF;
   // OpenRouter users still manage their own model choice.
-  const manageLabel = cloudProvider === "openrouter" ? gt("Manage OpenRouter") : gt("Manage key");
+  const manageLabel = cloudProvider === "openrouter" ? tr('hyperVoice.settingsPanel.manageOpenrouter') : tr('hyperVoice.settingsPanel.manageKey');
   const chosenUnsupported = local && modelStatus?.supported === false;
   const model = local && modelStatus?.supported ? modelStatus : null;
 
   return (
     <SettingsPageContainer>
-      {!connectionsOnly && <SettingsSection id="voice-input" title={gt("Input")}>
+      {!connectionsOnly && <SettingsSection id="voice-input" title={tr('hyperVoice.settingsPanel.input')}>
         <SettingsRow
           {...setting("voice-microphone")}
-          title={gt("Microphone")}
-          description={gt("Voice input uses the first connected microphone in this list.")}
+          title={tr('hyperVoice.settingsPanel.microphone')}
+          description={tr('hyperVoice.settingsPanel.voiceInputUsesTheFirstConnected')}
           control={
             <Tooltip>
               <TooltipTrigger
@@ -1292,7 +1269,7 @@ export function VoiceSettingsPanel({ connectionsOnly = false }: { connectionsOnl
                     type="button"
                     variant="outline"
                     size="icon-sm"
-                    aria-label={gt("Refresh microphones")}
+                    aria-label={tr('hyperVoice.settingsPanel.refreshMicrophones')}
                     onClick={() => void refreshMicrophones()}
                   >
                     <RefreshCwIcon />
@@ -1300,7 +1277,7 @@ export function VoiceSettingsPanel({ connectionsOnly = false }: { connectionsOnl
                 }
               />
               <TooltipPopup>
-                <T>Refresh microphones</T>
+                <T>{tr('hyperVoice.settingsPanel.refreshMicrophones')}</T>
               </TooltipPopup>
             </Tooltip>
           }
@@ -1316,10 +1293,8 @@ export function VoiceSettingsPanel({ connectionsOnly = false }: { connectionsOnl
         />
         <SettingsRow
           {...setting("hyper-bot-voice-hotkey")}
-          title={gt("Global Hyper-Bot voice assistant")}
-          description={gt(
-            "Press Ctrl+Alt+Space from anywhere—even when HyperTask is in the system tray—to open the floating voice sphere for English and Hebrew commands. For offline Hebrew + English, choose Whisper Large v3 Turbo below (or a cloud provider).",
-          )}
+          title={tr('hyperVoice.settingsPanel.globalHyperBotVoiceAssistant')}
+          description={tr('hyperVoice.settingsPanel.pressCtrlAltSpaceFromAnywhere')}
           control={
             <Badge variant="outline" className="font-mono text-xs">
               Ctrl+Alt+Space
@@ -1328,7 +1303,7 @@ export function VoiceSettingsPanel({ connectionsOnly = false }: { connectionsOnl
         />
         <SettingsRow
           {...setting("dictation-shortcut-mode")}
-          title={gt("Dictation shortcut")}
+          title={tr('hyperVoice.settingsPanel.dictationShortcut')}
           description={`${messages(SHORTCUT_MODES[settings.voiceShortcutMode].hint)}.`}
           control={
             <Select
@@ -1338,7 +1313,7 @@ export function VoiceSettingsPanel({ connectionsOnly = false }: { connectionsOnl
                   void updateClientSettings({ voiceShortcutMode: value as VoiceShortcutMode });
               }}
             >
-              <SelectTrigger size="sm" aria-label={gt("Dictation shortcut mode")}>
+              <SelectTrigger size="sm" aria-label={tr('hyperVoice.settingsPanel.dictationShortcutMode')}>
                 <SelectValue>
                   {messages(SHORTCUT_MODES[settings.voiceShortcutMode].label)}
                 </SelectValue>
@@ -1360,14 +1335,14 @@ export function VoiceSettingsPanel({ connectionsOnly = false }: { connectionsOnl
         />
       </SettingsSection>}
 
-      <SettingsSection id="voice-transcription" title={gt("Transcription")}>
+      <SettingsSection id="voice-transcription" title={tr('hyperVoice.settingsPanel.transcription')}>
         <SettingsRow
           {...setting("voice-transcription-destination")}
-          title={gt("Transcribe with")}
+          title={tr('hyperVoice.settingsPanel.transcribeWith')}
           description={
             chosenUnsupported
-              ? gt("This computer can’t transcribe audio locally. Choose another destination.")
-              : gt("Where your speech is turned into text.")
+              ? tr('hyperVoice.settingsPanel.thisComputerCanTTranscribeAudio2')
+              : tr('hyperVoice.settingsPanel.whereYourSpeechIsTurnedInto')
           }
           control={
             <div className="flex w-full min-w-0 items-center gap-1.5 @min-[32rem]/settings-row:w-auto">
@@ -1387,7 +1362,7 @@ export function VoiceSettingsPanel({ connectionsOnly = false }: { connectionsOnl
               >
                 <SelectTrigger
                   size="sm"
-                  aria-label={gt("Transcribe with")}
+                  aria-label={tr('hyperVoice.settingsPanel.transcribeWith')}
                   className="min-w-0 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:max-w-72"
                 >
                   <SelectValue>
@@ -1404,7 +1379,7 @@ export function VoiceSettingsPanel({ connectionsOnly = false }: { connectionsOnl
                           ? CLOUD_SPEECH_LABELS[cloudProvider]
                           : local
                             ? localLabel
-                            : gt("Off")}
+                            : tr('hyperVoice.settingsPanel.off')}
                       </span>
                     </span>
                   </SelectValue>
@@ -1413,12 +1388,12 @@ export function VoiceSettingsPanel({ connectionsOnly = false }: { connectionsOnl
                   <SelectItem value={OFF}>
                     <span className="flex items-center gap-2">
                       <MicOffIcon aria-hidden className="size-4" />
-                      <T>Off</T>
+                      <T>{tr('hyperVoice.settingsPanel.off')}</T>
                     </span>
                   </SelectItem>
                   <SelectGroup>
                     <SelectGroupLabel>
-                      <T>On this computer</T>
+                      <T>{tr('hyperVoice.settingsPanel.onThisComputer')}</T>
                     </SelectGroupLabel>
                     <SelectItem value={LOCAL}>
                       <span className="flex items-center gap-2">
@@ -1429,7 +1404,7 @@ export function VoiceSettingsPanel({ connectionsOnly = false }: { connectionsOnl
                   </SelectGroup>
                   <SelectGroup>
                     <SelectGroupLabel>
-                      <T>Cloud</T>
+                      <T>{tr('hyperVoice.settingsPanel.cloud')}</T>
                     </SelectGroupLabel>
                     {cloudChoices.map(({ value, provider }) => (
                       <SelectItem
@@ -1478,26 +1453,26 @@ export function VoiceSettingsPanel({ connectionsOnly = false }: { connectionsOnl
         {(model || cloudProvider) && (
           <SettingsRow
             {...setting("speech-language")}
-            title={gt("Language")}
+            title={tr('hyperVoice.settingsPanel.language')}
             description={
               cloudProvider
-                ? gt("The provider detects your language automatically.")
+                ? tr('hyperVoice.settingsPanel.theProviderDetectsYourLanguageAutomatically')
                 : model?.supportsLanguageDetection
-                  ? gt("{model} detects the language automatically.", { model: model.model })
+                  ? tr('hyperVoice.settingsPanel.modelDetectsTheLanguageAutomatically', { namedArgs: { model: model.model } })
                   : model
-                    ? gt("{model} uses one fixed language.", { model: model.model })
-                    : gt("This model uses one fixed language.")
+                    ? tr('hyperVoice.settingsPanel.modelUsesOneFixedLanguage', { namedArgs: { model: model.model } })
+                    : tr('hyperVoice.settingsPanel.thisModelUsesOneFixedLanguage')
             }
             control={<SpeechLanguageSelect model={cloudProvider ? cloudSpeechLanguages : model} />}
           />
         )}
         {model?.supportsTranslation ? (
           <SettingsRow
-            title={gt("Translate to English")}
-            description={gt("Speak any language and get English text.")}
+            title={tr('hyperVoice.settingsPanel.translateToEnglish')}
+            description={tr('hyperVoice.settingsPanel.speakAnyLanguageAndGetEnglish')}
             control={
               <Switch
-                aria-label={gt("Translate to English")}
+                aria-label={tr('hyperVoice.settingsPanel.translateToEnglish')}
                 checked={settings.speechTranslateToEnglish}
                 onCheckedChange={(checked) =>
                   void updateClientSettings({ speechTranslateToEnglish: checked })
@@ -1508,15 +1483,15 @@ export function VoiceSettingsPanel({ connectionsOnly = false }: { connectionsOnl
         ) : null}
         <SettingsRow
           {...setting("speech-silence-filtering")}
-          title={gt("Silence filtering")}
+          title={tr('hyperVoice.settingsPanel.silenceFiltering')}
           description={
             cloudProvider === "openai"
-              ? gt("OpenAI handles silence itself.")
-              : gt("Skip silence and background noise before transcribing.")
+              ? tr('hyperVoice.settingsPanel.openaiHandlesSilenceItself')
+              : tr('hyperVoice.settingsPanel.skipSilenceAndBackgroundNoiseBefore')
           }
           control={
             <Switch
-              aria-label={gt("Silence filtering")}
+              aria-label={tr('hyperVoice.settingsPanel.silenceFiltering')}
               disabled={cloudProvider === "openai"}
               checked={settings.speechSilenceFiltering}
               onCheckedChange={(checked) =>
@@ -1527,11 +1502,11 @@ export function VoiceSettingsPanel({ connectionsOnly = false }: { connectionsOnl
         />
         <SettingsRow
           {...setting("remove-filler-words")}
-          title={gt("Remove filler words")}
-          description={gt("Drop “um” and “uh” from transcripts.")}
+          title={tr('hyperVoice.settingsPanel.removeFillerWords')}
+          description={tr('hyperVoice.settingsPanel.dropUmAndUhFromTranscripts')}
           control={
             <Switch
-              aria-label={gt("Remove filler words")}
+              aria-label={tr('hyperVoice.settingsPanel.removeFillerWords')}
               checked={settings.speechRemoveFillerWords}
               onCheckedChange={(checked) =>
                 void updateClientSettings({ speechRemoveFillerWords: checked })
@@ -1545,15 +1520,15 @@ export function VoiceSettingsPanel({ connectionsOnly = false }: { connectionsOnl
       </SettingsSection>
 
       {!connectionsOnly && <>
-      <SettingsSection id="voice-dictionary" title={gt("Dictionary")}>
+      <SettingsSection id="voice-dictionary" title={tr('hyperVoice.settingsPanel.dictionary')}>
         <SettingsRow
           {...setting("speech-dictionary")}
-          title={gt("Your dictionary")}
-          description={gt("Names and terms to spell your way, saved on this device.")}
+          title={tr('hyperVoice.settingsPanel.yourDictionary')}
+          description={tr('hyperVoice.settingsPanel.namesAndTermsToSpellYour')}
         >
           <div className="mt-3 pb-2">
             <DictionaryEditor
-              label="dictionary"
+              label={tr('hyperVoice.settingsPanel.dictionary2')}
               words={settings.speechCustomWords}
               onChange={(words) => void updateClientSettings({ speechCustomWords: words })}
             />
@@ -1563,15 +1538,13 @@ export function VoiceSettingsPanel({ connectionsOnly = false }: { connectionsOnl
 
       <HyperVoiceReplacementsEditor />
 
-      <SettingsSection id="speech-post-processing" title={gt("Cleanup")}>
+      <SettingsSection id="speech-post-processing" title={tr('hyperVoice.settingsPanel.cleanup')}>
         <SettingsRow
-          title={gt("Clean up transcripts")}
-          description={gt(
-            "Off by default. Sends the transcript and nearby draft text, never audio, to the cleanup model.",
-          )}
+          title={tr('hyperVoice.settingsPanel.cleanUpTranscripts')}
+          description={tr('hyperVoice.settingsPanel.offByDefaultSendsTheTranscript')}
           control={
             <Switch
-              aria-label={gt("Clean up transcripts")}
+              aria-label={tr('hyperVoice.settingsPanel.cleanUpTranscripts')}
               checked={cleanupEnabled}
               onCheckedChange={chooseTranscriptCleanup}
             />
@@ -1579,11 +1552,11 @@ export function VoiceSettingsPanel({ connectionsOnly = false }: { connectionsOnl
         />
         {cleanupEnabled ? (
           <SettingsRow
-            title={gt("Instructions")}
+            title={tr('hyperVoice.settingsPanel.instructions')}
             description={
               settings.speechPostProcessingPrompt.mode === "custom"
-                ? gt("Your own instructions for cleanup.")
-                : gt("Fix punctuation, numbers, lists, and spoken corrections.")
+                ? tr('hyperVoice.settingsPanel.yourOwnInstructionsForCleanup')
+                : tr('hyperVoice.settingsPanel.fixPunctuationNumbersListsAndSpoken')
             }
             control={
               <Select
@@ -1602,19 +1575,19 @@ export function VoiceSettingsPanel({ connectionsOnly = false }: { connectionsOnl
                     });
                 }}
               >
-                <SelectTrigger size="sm" aria-label={gt("Cleanup instructions")}>
+                <SelectTrigger size="sm" aria-label={tr('hyperVoice.settingsPanel.cleanupInstructions')}>
                   <SelectValue>
                     {settings.speechPostProcessingPrompt.mode === "custom"
-                      ? gt("Custom")
-                      : gt("Built-in")}
+                      ? tr('hyperVoice.settingsPanel.custom')
+                      : tr('hyperVoice.settingsPanel.builtIn')}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
                   <SelectItem value="default">
-                    <T>Built-in</T>
+                    <T>{tr('hyperVoice.settingsPanel.builtIn')}</T>
                   </SelectItem>
                   <SelectItem value="custom">
-                    <T>Custom</T>
+                    <T>{tr('hyperVoice.settingsPanel.custom')}</T>
                   </SelectItem>
                 </SelectPopup>
               </Select>
@@ -1623,7 +1596,7 @@ export function VoiceSettingsPanel({ connectionsOnly = false }: { connectionsOnl
             {settings.speechPostProcessingPrompt.mode === "custom" ? (
               <div className="mt-3 pb-2">
                 <Textarea
-                  aria-label={gt("Custom cleanup instructions")}
+                  aria-label={tr('hyperVoice.settingsPanel.customCleanupInstructions')}
                   maxLength={10_000}
                   value={settings.speechPostProcessingPrompt.customInstructions}
                   onChange={(event) =>
@@ -1643,15 +1616,15 @@ export function VoiceSettingsPanel({ connectionsOnly = false }: { connectionsOnl
         {cleanupEnabled ? (
           <SettingsRow
             {...setting("speech-correction-word")}
-            title={gt("Correction cue")}
-            description={gt("The phrase you say to fix a mistake, like “scratch that”.")}
+            title={tr('hyperVoice.settingsPanel.correctionCue')}
+            description={tr('hyperVoice.settingsPanel.thePhraseYouSayToFix')}
             control={
               <Input
                 key={settings.speechCorrectionWord}
                 defaultValue={settings.speechCorrectionWord}
                 maxLength={50}
-                placeholder="sorry"
-                aria-label={gt("Correction cue")}
+                placeholder={tr('hyperVoice.settingsPanel.sorry')}
+                aria-label={tr('hyperVoice.settingsPanel.correctionCue')}
                 className="@min-[32rem]/settings-row:w-40"
                 onBlur={(event) => {
                   const next = event.target.value.trim();

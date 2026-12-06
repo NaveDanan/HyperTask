@@ -1,3 +1,4 @@
+import { tr, useI18nStore, useTr } from '@/i18n';
 import type { ComponentProps, ReactNode } from 'react';
 import { X } from 'lucide-react';
 import type { StoreApi, UseBoundStore } from 'zustand';
@@ -25,18 +26,20 @@ export function HyperJiraAvatar({ name }: { name: string }) {
 export function HyperJiraNotice({ title, message, variant = 'info', actions, onDismiss }: {
   title?: string; message: string; variant?: 'info' | 'warning' | 'success' | 'destructive'; actions?: ReactNode; onDismiss?: () => void;
 }) {
-  return <Alert variant={variant} role={variant === 'destructive' ? 'alert' : 'status'} className={cn(onDismiss && 'pr-12')}>
+  const { tr } = useTr();
+  return <Alert variant={variant} role={variant === 'destructive' ? 'alert' : 'status'} className={cn(onDismiss && 'pe-12')}>
     {title && <AlertTitle className="line-clamp-none text-sm">{title}</AlertTitle>}
     <AlertDescription className="gap-2 whitespace-pre-wrap text-xs text-foreground">
-      <span>{message}</span>
+      <span dir="auto">{message}</span>
       {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
     </AlertDescription>
-    {onDismiss && <HyperJiraIconButton label="Dismiss" onClick={onDismiss} className="absolute top-2 right-2"><X className="size-4" /></HyperJiraIconButton>}
+    {onDismiss && <HyperJiraIconButton label={tr('hyperJira.jiraUi.dismiss')} onClick={onDismiss} className="absolute top-2 end-2"><X className="size-4" /></HyperJiraIconButton>}
   </Alert>;
 }
 
 export function HyperJiraError({ error, actions, onDismiss }: { error: JiraException; actions?: ReactNode; onDismiss?: () => void }) {
-  return <HyperJiraNotice variant={error.kind === 'conflict' ? 'warning' : 'destructive'} title={error.title + (error.statusCode == null ? '' : ` (HTTP ${error.statusCode})`)} message={error.message} actions={actions} onDismiss={onDismiss} />;
+  const { tr } = useTr();
+  return <HyperJiraNotice variant={error.kind === 'conflict' ? 'warning' : 'destructive'} title={tr(`hyperJira.errorTitles.${error.kind}`) + (error.statusCode == null ? '' : tr('hyperJira.jiraUi.httpValue', { namedArgs: { value: String(error.statusCode) } }))} message={error.message} actions={actions} onDismiss={onDismiss} />;
 }
 
 export function HyperJiraField({ id, label, required, helper, error, children }: {
@@ -50,11 +53,12 @@ export function HyperJiraField({ id, label, required, helper, error, children }:
 }
 
 export function HyperJiraModal({ title, onClose, children, footer, initialFocus }: { title: string; onClose: () => void; children: ReactNode; footer: ReactNode; initialFocus?: ComponentProps<typeof DialogContent>['initialFocus'] }) {
+  const { tr } = useTr();
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
     <DialogContent initialFocus={initialFocus} showCloseButton={false} aria-describedby={undefined} className="max-h-[min(45rem,calc(100vh-2rem))] grid-rows-[auto_minmax(0,1fr)_auto] shadow-xl sm:max-w-lg">
       <DialogHeader className="flex-row items-center justify-between gap-3">
         <DialogTitle className="text-base font-medium">{title}</DialogTitle>
-        <HyperJiraIconButton label="Close" onClick={onClose}><X className="size-4" /></HyperJiraIconButton>
+        <HyperJiraIconButton label={tr('hyperSettings.navigation.close')} onClick={onClose}><X className="size-4" /></HyperJiraIconButton>
       </DialogHeader>
       <div className="min-h-0 overflow-y-auto p-1">{children}</div>
       <DialogFooter>{footer}</DialogFooter>
@@ -63,9 +67,17 @@ export function HyperJiraModal({ title, onClose, children, footer, initialFocus 
 }
 
 export function formatHyperJiraRelative(time: Date | null, now = new Date()): string {
-  if (!time) return 'never';
+  if (!time) return tr('hyperJira.relative.never');
   const seconds = (now.getTime() - time.getTime()) / 1000;
-  if (seconds < 60) return 'just now';
+  if (seconds < 60) return tr('hyperJira.relative.justNow');
+  const locale = useI18nStore.getState().locale;
+  if (locale !== 'en-US') {
+    const relative = new Intl.RelativeTimeFormat(locale);
+    if (seconds < 3600) return relative.format(-Math.floor(seconds / 60), 'minute');
+    if (seconds < 86400) return relative.format(-Math.floor(seconds / 3600), 'hour');
+    if (seconds < 2592000) return relative.format(-Math.floor(seconds / 86400), 'day');
+    return new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(time);
+  }
   if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
   if (seconds < 86400) return `${Math.floor(seconds / 3600)} h ago`;
   if (seconds < 2592000) return `${Math.floor(seconds / 86400)} d ago`;

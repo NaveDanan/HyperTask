@@ -1,0 +1,47 @@
+{
+  "hyperNod": {
+    "page": {
+      "nodAssistant": "העוזר Nod",
+      "theConversationCouldNotBeReloaded": "לא הצלחנו לטעון מחדש את השיחה. ",
+      "retryingAutomatically": " מנסה שוב באופן אוטומטי.",
+      "reload": "טעינה מחדש",
+      "nodIsWaitingForYourReply": "Nod ממתין לתשובתך.",
+      "connectingToNod": "מתחבר ל-Nod…",
+      "retryingAutomatically2": "מנסה שוב באופן אוטומטי.",
+      "retryNow": "ניסיון חוזר",
+      "onlyTheStartIsShownThe": "מוצגת רק ההתחלה. יתר התוכן יישלח גם הוא.",
+      "chooseAnyThatApplyOrAnswer": "אפשר לסמן את כל התשובות המתאימות או לענות במילים שלך.",
+      "chooseOneOrAnswerInYour": "אפשר לבחור תשובה אחת או לענות במילים שלך.",
+      "sendChoices": "שליחת הבחירות",
+      "yourOwnAnswer": "תשובה במילים שלך",
+      "answer": "שליחת תשובה",
+      "messageNod": "הודעה ל-Nod",
+      "askNod": "אפשר לשאול את Nod",
+      "stopNodSWork": "עצירת הפעילות של Nod",
+      "stopsEveryTaskNodIsRunning": "עוצר את כל המשימות ש-Nod מריץ",
+      "live": "מחובר",
+      "connecting": "מתחבר…",
+      "reconnecting": "מתחבר מחדש…",
+      "working": "מעבד",
+      "loadingEarlier": "טוען הודעות קודמות…",
+      "loadEarlier": "טעינת הודעות קודמות",
+      "needsApproval": "נדרש אישור עבור Nod",
+      "asking": "שאלה מ-Nod",
+      "send": "שליחה"
+    },
+    "problems": {
+      "none": "Nod מוכן.",
+      "signed_out": "יש להיכנס ל-HyperTask לפני השימוש בעוזר Nod.",
+      "profile_required": "העוזר Nod משויך לפרופיל מקומי אחר של HyperTask. יש לעבור לפרופיל הזה כדי להשתמש בו.",
+      "unsupported": "החיבור לעוזר Nod דורש Windows או Linux עם גישת OpenSSH של המערכת למכונה הווירטואלית שהוגדרה.",
+      "ssh_unavailable": "לא ניתן להגיע למכונה הווירטואלית שמריצה את Nod. יש לבדוק את המכונה, הרשת וגישת ה-SSH ולנסות שוב.",
+      "setup_required": "Nod אינו מותקן במכונה הווירטואלית. יש להגדיר אותו לפי מדריך Nod של HyperTask ולנסות שוב.",
+      "unsafe_deployment": "ההתקנה של Nod במכונה הווירטואלית אינה תואמת לפריסה הפרטית שמוגדרת ב-HyperTask. יש לבדוק את התצורה לפני ניסיון נוסף.",
+      "unreachable": "Nod אינו מגיב במכונה הווירטואלית. יש להפעיל את השירותים שלו ולנסות שוב.",
+      "unauthorized": "Nod דחה את אסימון הגישה של HyperTask. יש לבדוק את האסימון בהתקנה במכונה הווירטואלית ולנסות שוב.",
+      "model_required": "אין מודל מחובר ל-Nod. יש לחבר מודל ב-Nod ולנסות שוב.",
+      "request_unavailable": "הבקשה הזאת כבר אינה ממתינה לתשובה.",
+      "operation_failed": "הבקשה ל-Nod נכשלה."
+    }
+  }
+}

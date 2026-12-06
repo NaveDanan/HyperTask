@@ -1,4 +1,5 @@
 // Copyright (c) 2026 CopilotKit. MIT. Adapted from app/src/lib/recorder/bridge.ts.
+import { plural, tr } from '@/i18n';
 import {
   RECORDER_STORE_IDS,
   recorderStorePage,
@@ -162,27 +163,26 @@ export async function askConnectWait(id: string): Promise<ConnectWait> {
 }
 
 const CONNECT_REFUSALS: Record<string, string> = {
-  "not-https": "The Recorder only connects to OpenBot over HTTPS.",
-  "pinned-elsewhere": "Your organization set the Recorder to another OpenBot.",
+  "not-https": "hyperOpenBot.browser.refusal.not-https",
+  "pinned-elsewhere": "hyperOpenBot.browser.refusal.pinned-elsewhere",
   "policy-invalid":
-    "Your organization's Recorder policy names an OpenBot address the Recorder can't use. Ask your IT team.",
-  busy: "The Recorder is finishing another connect request. Try again in a moment.",
+    "hyperOpenBot.browser.refusal.policy-invalid",
+  busy: "hyperOpenBot.browser.refusal.busy",
   // A trusted OpenBot's connect, which the Recorder completes itself with OpenBot, with no Connect page.
   "exchange-refused":
-    "OpenBot didn't accept the Recorder's connect request. Try again.",
+    "hyperOpenBot.browser.refusal.exchange-refused",
   "openbot-unreachable":
-    "The Recorder couldn't reach OpenBot to connect. Check your connection and try again.",
+    "hyperOpenBot.browser.refusal.openbot-unreachable",
 };
 /** The Recorder can also answer `unreachable` or `invalid`, which have no sentence of their own. */
 const CONNECT_REFUSAL_FALLBACK =
-  "The Recorder didn't accept the request. Try again.";
+  "hyperOpenBot.browser.refusal.fallback";
 
 /** The Recorder takes only so many connects from one OpenBot in ten minutes; its refusal says how long is left. */
 function throttledSentence(retryAfterMs: number | undefined): string {
-  const lead = "Too many connect requests in a short time.";
-  if (retryAfterMs === undefined) return `${lead} Try again in a few minutes.`;
+  if (retryAfterMs === undefined) return tr('hyperOpenBot.browser.refusal.throttled');
   const minutes = Math.max(1, Math.ceil(retryAfterMs / 60_000));
-  return `${lead} Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
+  return plural('hyperOpenBot.browser.refusal.retryMinutes', minutes);
 }
 
 /** What a refused `openbot.connect` says to the person, wherever they asked to connect this browser. */
@@ -191,7 +191,7 @@ export function connectRefusalSentence(
   retryAfterMs?: number,
 ): string {
   if (error === "throttled") return throttledSentence(retryAfterMs);
-  return CONNECT_REFUSALS[error] ?? CONNECT_REFUSAL_FALLBACK;
+  return tr(CONNECT_REFUSALS[error] ?? CONNECT_REFUSAL_FALLBACK);
 }
 
 /* THE RECORDER IN THE BROWSER OPENBOT IS OPEN IN (shared/recorder-page.ts). */

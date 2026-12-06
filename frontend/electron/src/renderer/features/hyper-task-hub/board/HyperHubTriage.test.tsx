@@ -6,6 +6,11 @@ import { HyperHubM3Fixture } from '@shared/HyperTaskHub.fixtures';
 import { HyperTaskHubView } from '../HyperTaskHubView';
 import { HyperHubCardMenuItems, type HyperHubCardActions } from './HyperHubCard';
 
+vi.mock('@/i18n', async original => {
+  const i18n = await original<typeof import('@/i18n')>();
+  return { ...i18n, useTr: () => ({ tr: i18n.tr, plural: i18n.plural }) };
+});
+
 const noop = () => {};
 const html = () => renderToStaticMarkup(<HyperTaskHubView snapshot={HyperHubM3Fixture} loading={false} error={null} refreshing={false}
   nowMs={Date.parse(HyperHubM3Fixture.asOf.iso)} view="board" onViewChange={noop} onRefresh={noop} onRetry={noop} onFeedback={noop} onOpenSource={noop} onSetup={noop} />);

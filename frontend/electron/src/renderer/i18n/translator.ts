@@ -13,11 +13,17 @@ export interface TrOptions {
 
 const LINK = /@(?:\.(upper|lower|capitalize))?:([\w\-|.]+)/g;
 
+const englishPluralRules = new Intl.PluralRules('en-US');
+
 export class Translator {
+  private readonly pluralRules: Intl.PluralRules;
   constructor(
     private readonly primary: Translations,
     private readonly fallback: Translations,
-  ) {}
+    locale = 'en-US',
+  ) {
+    this.pluralRules = new Intl.PluralRules(locale);
+  }
 
   tr(key: string, options: TrOptions = {}): string {
     const raw = this.lookup(key);
@@ -25,16 +31,21 @@ export class Translator {
     return this.format(this.resolveLinks(raw), options);
   }
 
-  /** easy_localization's plural(): picks zero/one/two/other by count and substitutes it for `{}`. */
+  /** Explicit zero/two overrides preserve existing catalogs. Other categories follow the locale. */
   plural(key: string, count: number, options: TrOptions = {}): string {
-    const group = this.lookup(key);
-    if (typeof group === 'string') return this.format(this.resolveLinks(group), { ...options, args: [count] });
-    if (!group || typeof group !== 'object') return key;
+    const form = this.pluralForm(resolvePath(this.primary, key), count, this.pluralRules)
+      ?? this.pluralForm(resolvePath(this.fallback, key), count, englishPluralRules);
+    return form === undefined ? key : this.format(this.resolveLinks(form), { args: [count], ...options });
+  }
+
+  private pluralForm(group: unknown, count: number, rules: Intl.PluralRules): string | undefined {
+    if (typeof group === 'string') return group;
+    if (!group || typeof group !== 'object') return undefined;
     const forms = group as Record<string, unknown>;
-    const form =
-      (count === 0 && forms.zero) || (count === 1 && forms.one) || (count === 2 && forms.two) || forms.other;
-    if (typeof form !== 'string') return key;
-    return this.format(this.resolveLinks(form), { args: [count], ...options });
+    const form = (count === 0 ? forms.zero : count === 2 ? forms.two : undefined)
+      ?? forms[rules.select(count)]
+      ?? forms.other;
+    return typeof form === 'string' ? form : undefined;
   }
 
   private lookup(key: string): unknown {
