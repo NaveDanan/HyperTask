@@ -1,0 +1,33 @@
+{
+  "hyperPeople": {
+    "picker": {
+      "couldNotSavePeopleTryAgain": "לא הצלחנו לשמור את רשימת האנשים. כדאי לנסות שוב.",
+      "addPeople": "הוספת אנשים…",
+      "searchEmployees": "חיפוש עובדים",
+      "searchEmployees2": "חיפוש עובדים…",
+      "typeAtLeastTwoCharactersTo": "יש להקליד לפחות שני תווים כדי למצוא עובד או עובדת.",
+      "people": "אנשים",
+      "edit": "עריכה: {name}",
+      "remove": "הסרת {name}"
+    },
+    "results": {
+      "employees": "עובדים",
+      "searchingEmployees": "מחפש עובדים…",
+      "noEmployeesFound": "לא נמצאו עובדים."
+    },
+    "textProperty": {
+      "empty": "ריק",
+      "saveFailed": "לא הצלחנו לשמור את ״{name}״. כדאי לנסות שוב."
+    },
+    "personCard": {
+      "email": "דוא״ל",
+      "teamsChat": "שיחה ב-Teams",
+      "loadingDetails": "טוען פרטים…",
+      "noDetails": "אין פרטים נוספים במדריך.",
+      "detailsUnavailable": "הפרטים ממדריך העובדים אינם זמינים."
+    },
+    "useHyperPeople": {
+      "employeeDirectoryIsUnavailableTryAgain": "מדריך העובדים אינו זמין. כדאי לנסות שוב ברשת הארגונית."
+    }
+  }
+}

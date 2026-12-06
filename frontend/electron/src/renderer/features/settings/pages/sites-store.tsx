@@ -124,7 +124,7 @@ export function createSettingsSitesStore(workspaceId: string) {
       if (result.ok) {
         await window.hypertask.shell.openExternal(result.value.paymentLink).catch(() => {});
       } else {
-        showToast({ type: 'error', message: tr('settings.sites.error.failedToGeneratePaymentLink') });
+        showToast({ type: 'error', message: tr('hyperSettings.sites.error.failedToGeneratePaymentLink') });
       }
     },
 
@@ -132,17 +132,17 @@ export function createSettingsSitesStore(workspaceId: string) {
       if (viewId === null) return;
       const result = await FolderEventSetDefaultPublishView({ value: viewId });
       set({ homePageView: store.getState().publishedViews.find((view) => viewIdOf(view) === viewId) ?? null });
-      if (result.ok) showToast({ message: tr('settings.sites.success.setHomepageSuccess') });
-      else showToast({ type: 'error', message: tr('settings.sites.error.setHomepageFailed') });
+      if (result.ok) showToast({ message: tr('hyperSettings.sites.success.setHomepageSuccess') });
+      else showToast({ type: 'error', message: tr('hyperSettings.sites.error.setHomepageFailed') });
     },
 
     async removeHomePage() {
       const result = await FolderEventRemoveDefaultPublishView();
       if (result.ok) {
         set({ homePageView: null });
-        showToast({ message: tr('settings.sites.success.removeHomePageSuccess') });
+        showToast({ message: tr('hyperSettings.sites.success.removeHomePageSuccess') });
       } else {
-        showToast({ type: 'error', message: tr('settings.sites.error.removeHomePageFailed') });
+        showToast({ type: 'error', message: tr('hyperSettings.sites.error.removeHomePageFailed') });
       }
     },
 

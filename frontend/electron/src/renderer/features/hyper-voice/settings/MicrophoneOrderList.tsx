@@ -1,5 +1,6 @@
 // Copied from t3code (apps/web/src/components/settings/MicrophoneOrderList.tsx), Copyright (c) 2026 T3 Tools Inc., MIT License.
 // See src/shared/hyper-voice/NOTICE.md.
+import { useTr } from '@/i18n';
 import {
   DndContext,
   type DragEndEvent,
@@ -11,7 +12,7 @@ import {
 import { restrictToParentElement, restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { T, useGT } from "../gt";
+import { T } from "../gt";
 import { ArrowDownIcon, ArrowUpIcon, GripVerticalIcon, XIcon } from "lucide-react";
 
 import { cn } from "../ui/lib";
@@ -30,7 +31,7 @@ export function MicrophoneOrderList(props: {
   readonly order: ReadonlyArray<MicrophoneEntry>;
   readonly devices: ReadonlyArray<BrowserMicrophone>;
 }) {
-  const gt = useGT();
+  const { tr } = useTr();
   const { order, devices } = props;
   const keys = order.map(microphoneEntryKey);
   const inUse = microphoneEntryKey(preferredMicrophone(order, devices));
@@ -55,7 +56,7 @@ export function MicrophoneOrderList(props: {
     >
       <SortableContext items={keys} strategy={verticalListSortingStrategy}>
         <ol
-          aria-label={gt("Microphones, preferred first")}
+          aria-label={tr('hyperVoice.microphoneOrderList.microphonesPreferredFirst')}
           className="divide-y divide-border/60 rounded-lg border border-border/60"
         >
           {order.map((entry, index) => {
@@ -70,8 +71,8 @@ export function MicrophoneOrderList(props: {
                 id={key}
                 name={
                   entry.kind === "default"
-                    ? gt("System default")
-                    : entry.label || device?.label || gt("Saved microphone")
+                    ? tr('hyperVoice.microphoneOrderList.systemDefault')
+                    : entry.label || device?.label || tr('hyperVoice.microphoneOrderList.savedMicrophone')
                 }
                 position={index + 1}
                 count={order.length}
@@ -102,7 +103,7 @@ function MicrophoneRow(props: {
   readonly onMove: (steps: number) => void;
   readonly onForget: (() => void) | undefined;
 }) {
-  const gt = useGT();
+  const { tr } = useTr();
   const { name } = props;
   const { listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
     useSortable({ id: props.id });
@@ -123,11 +124,11 @@ function MicrophoneRow(props: {
       <span className="col-start-2 flex @min-[32rem]/settings-row:col-start-auto">
         {props.inUse ? (
           <span className="rounded-sm bg-success/12 px-1 text-2xs text-success-foreground">
-            <T>In use</T>
+            <T>{tr('hyperVoice.microphoneOrderList.inUse')}</T>
           </span>
         ) : props.notConnected ? (
           <span className="text-2xs text-muted-foreground">
-            <T>Not connected</T>
+            <T>{tr('hyperVoice.microphoneOrderList.notConnected')}</T>
           </span>
         ) : null}
       </span>
@@ -145,7 +146,7 @@ function MicrophoneRow(props: {
           size="icon-xs"
           variant="ghost-muted"
           disabled={props.position === 1}
-          aria-label={gt("Move {name} up", { name })}
+          aria-label={tr('hyperVoice.microphoneOrderList.moveNameUp', { namedArgs: { name } })}
           onClick={() => props.onMove(-1)}
         >
           <ArrowUpIcon />
@@ -155,7 +156,7 @@ function MicrophoneRow(props: {
           size="icon-xs"
           variant="ghost-muted"
           disabled={props.position === props.count}
-          aria-label={gt("Move {name} down", { name })}
+          aria-label={tr('hyperVoice.microphoneOrderList.moveNameDown', { namedArgs: { name } })}
           onClick={() => props.onMove(1)}
         >
           <ArrowDownIcon />
@@ -165,7 +166,7 @@ function MicrophoneRow(props: {
             type="button"
             size="icon-xs"
             variant="ghost-muted"
-            aria-label={gt("Forget {name}", { name })}
+            aria-label={tr('hyperVoice.microphoneOrderList.forgetName', { namedArgs: { name } })}
             onClick={props.onForget}
           >
             <XIcon />

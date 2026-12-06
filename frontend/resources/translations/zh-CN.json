@@ -2204,5 +2204,14 @@
       "write": "更改已打开的 Excel 工作簿中的单元格",
       "save": "保存已打开的 Excel 工作簿"
     }
+  },
+  "hyperBotMailOrganize": {
+    "tools": {
+      "listFolders": "列出邮件文件夹",
+      "listCategories": "列出邮件类别",
+      "move": "将邮件移动到文件夹",
+      "createFolder": "创建邮件文件夹",
+      "update": "标记邮件、设置标志和分类"
+    }
   }
 }

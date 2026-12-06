@@ -5,7 +5,7 @@ import { TitleBar, customWindowChrome } from '@/components/app/window-controls';
 export function WindowTitleBar({ leftChildren, style }: { leftChildren?: ReactNode; style?: CSSProperties }) {
   if (!customWindowChrome) return null;
   return (
-    <div className="h-10 shrink-0 bg-sidebar pl-1 [&>div]:h-full" style={style}>
+    <div className="h-10 shrink-0 bg-sidebar ps-1 [&>div]:h-full" style={style}>
       <TitleBar>{leftChildren}</TitleBar>
     </div>
   );

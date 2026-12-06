@@ -1,3 +1,4 @@
+import { tr as translate } from '@/i18n';
 import { hyperMentionPeople, hyperMentionText } from '@/features/hyper-people/hyperMentions';
 import { addDays, startOfDay } from 'date-fns';
 import type { GanttEvent, GanttResource } from '@/components/reui/gantt/gantt-types';
@@ -65,7 +66,7 @@ export function hyperGanttMap(state: HyperDatabaseState, config: HyperGanttConfi
   const resources: GanttResource[] = [];
   for (const rowId of state.rowIds) {
     const cells = state.cells[rowId] ?? {};
-    const title = (primary && cells[primary.id]?.display.trim()) || 'Untitled';
+    const title = (primary && cells[primary.id]?.display.trim()) || translate('hyperDatabase.untitled');
     const date = hyperGanttDateCell(cells[config.start_field_id ?? '']);
     const start = hyperGanttDate(date?.timestamp ?? null);
     const endCell = config.end_field_id ? hyperGanttDateCell(cells[config.end_field_id]) : date;

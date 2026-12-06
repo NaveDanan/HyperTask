@@ -1699,5 +1699,14 @@
       "write": "Cambiar celdas en los libros de Excel abiertos",
       "save": "Guardar los libros de Excel abiertos"
     }
+  },
+  "hyperBotMailOrganize": {
+    "tools": {
+      "listFolders": "Listar carpetas de correo",
+      "listCategories": "Listar categorías de correo",
+      "move": "Mover correo a carpetas",
+      "createFolder": "Crear carpetas de correo",
+      "update": "Marcar, señalar y categorizar correo"
+    }
   }
 }

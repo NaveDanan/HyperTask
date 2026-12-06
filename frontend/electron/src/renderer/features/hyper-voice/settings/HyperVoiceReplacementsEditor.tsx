@@ -172,7 +172,7 @@ export function HyperVoiceReplacementsEditor() {
             <span className="text-muted-foreground">{t('example')}</span>
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <bdi className="rounded border border-border/60 bg-background px-1.5 py-0.5">{sample}</bdi>
-              <ArrowRight className="size-3.5 text-muted-foreground rtl:rotate-180" aria-label={t('becomes')} />
+              <ArrowRight className="size-3.5 text-muted-foreground hyper-mirror-icon" aria-label={t('becomes')} />
               <bdi className="rounded border border-border/60 bg-background px-1.5 py-0.5 font-medium">{result || t('nothingLeft')}</bdi>
             </span>
           </div>
@@ -228,7 +228,7 @@ export function HyperVoiceReplacementsEditor() {
                     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                       <div className="grid min-w-40 flex-1 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 text-sm">
                         <span className="whitespace-pre-wrap break-words ps-1 font-medium"><bdi>{rule.phrase}</bdi></span>
-                        <ArrowRight className="size-3.5 text-muted-foreground rtl:rotate-180" aria-label={t('becomes')} />
+                        <ArrowRight className="size-3.5 text-muted-foreground hyper-mirror-icon" aria-label={t('becomes')} />
                         {rule.kind === 'mention' ? (
                           <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
                             <AtSign className="size-3.5 shrink-0 text-primary" aria-hidden="true" />

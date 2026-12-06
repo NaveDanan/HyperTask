@@ -31,3 +31,12 @@ it('commits the previewed same-column reorder once instead of moving the card ba
   expect(commit.mock.calls[0][0]).toEqual(value);
   expect(commit.mock.calls[0][1]).toMatchObject({ activeIndex: 0, overIndex: 1, previousValue: { todo: ['a', 'b', 'c'] } });
 });
+
+vi.mock('@/i18n', async (importOriginal) => {
+  const i18n = await importOriginal<typeof import('@/i18n')>();
+  return {
+    ...i18n,
+    useI18nStore: (select: (state: ReturnType<typeof i18n.useI18nStore.getState>) => unknown) => select(i18n.useI18nStore.getState()),
+    useTr: () => ({ tr: i18n.tr, plural: i18n.plural }),
+  };
+});

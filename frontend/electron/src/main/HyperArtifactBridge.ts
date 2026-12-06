@@ -432,6 +432,12 @@ export class HyperArtifactBridge {
     this.schemaCache.clear();
   }
 
+  /** Whether doctor() without `force` would return its cached result now, so it neither installs nor checks anything. */
+  doctorCached(): boolean {
+    const ttl = this.options.doctorCacheTtlMs ?? DEFAULT_DOCTOR_TTL_MS;
+    return !!this.doctorCache && this.now() - this.doctorCache.at < ttl;
+  }
+
   runtimeDir(): string | null {
     return resolveHyperArtifactRuntimeDir(this.options);
   }
@@ -711,9 +717,8 @@ export class HyperArtifactBridge {
 
   async doctor(options: { force?: boolean; signal?: AbortSignal } = {}): Promise<HyperArtifactDoctorResult> {
     try {
-      const ttl = this.options.doctorCacheTtlMs ?? DEFAULT_DOCTOR_TTL_MS;
-      if (!options.force && this.doctorCache && this.now() - this.doctorCache.at < ttl) {
-        return structuredClone(this.doctorCache.value);
+      if (!options.force && this.doctorCached()) {
+        return structuredClone(this.doctorCache!.value);
       }
 
       const runtimeDir = this.runtimeDir();

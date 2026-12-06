@@ -3577,5 +3577,14 @@
       "write": "變更已開啟 Excel 活頁簿中的儲存格",
       "save": "儲存已開啟的 Excel 活頁簿"
     }
+  },
+  "hyperBotMailOrganize": {
+    "tools": {
+      "listFolders": "列出郵件資料夾",
+      "listCategories": "列出郵件類別",
+      "move": "將郵件移至資料夾",
+      "createFolder": "建立郵件資料夾",
+      "update": "標記郵件、設定旗標和分類"
+    }
   }
 }

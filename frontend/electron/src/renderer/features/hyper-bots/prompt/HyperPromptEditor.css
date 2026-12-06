@@ -33,6 +33,7 @@
 .hyper-prompt-editor p { margin: 0; }
 .hyper-prompt-editor:has(> p:only-child > br.ProseMirror-trailingBreak):not(:has(> p:only-child > :not(br)))::before {
   content: attr(data-placeholder);
+  unicode-bidi: plaintext;
   position: absolute;
   inset-inline-start: 0;
   color: var(--muted-foreground);

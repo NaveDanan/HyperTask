@@ -1,3 +1,4 @@
+import { tr as translateNow } from '@/i18n';
 import type { HyperProjectCalendarData } from '@/features/hyper-database/views/calendar/HyperGeneralCalendarOverlay';
 import { TZDate } from '@date-fns/tz';
 import { addDays, addHours, format } from 'date-fns';
@@ -28,7 +29,7 @@ export function hyperOutlookDate(value: string, allDay: boolean, timeZone: strin
 }
 export function hyperOutlookMapEvents(items: HyperOutlookEvent[], timeZone: string): CalendarEvent<HyperOutlookCalendarData>[] {
   return items.filter(item => !item.isCancelled).map(item => ({
-    id: `outlook:${item.id}`, title: item.isPrivate ? (item.subject === 'Busy' ? 'Busy' : 'Private') : item.subject || 'Untitled', start: hyperOutlookDate(item.start, item.allDay, timeZone), end: hyperOutlookDate(item.end, item.allDay, timeZone),
+    id: `outlook:${item.id}`, title: item.isPrivate ? (item.subject === 'Busy' ? translateNow('hyperOutlook.data.busy') : translateNow('hyperOutlook.data.private')) : item.subject || translateNow('hyperOutlook.data.untitled'), start: hyperOutlookDate(item.start, item.allDay, timeZone), end: hyperOutlookDate(item.end, item.allDay, timeZone),
     allDay: item.allDay, color: hyperOutlookColorToken(hyperOutlookColorOf(item.categories)), readOnly: !item.isOrganizer || item.recurrenceState === 1 || item.isPrivate,
     data: { source: 'outlook', item },
   }));

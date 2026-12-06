@@ -1,5 +1,6 @@
 import { useId, useState, type ReactNode } from 'react';
 import { ArrowLeft, Eye, EyeOff, Info, RotateCcw, X } from 'lucide-react';
+import { useTr } from '@/i18n';
 import { tr } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Field, FieldLabel } from '@/components/ui/field';
@@ -37,7 +38,8 @@ export function SettingListTile({
 }
 
 export function PasswordSuffixIcon({ isObscured, onTap }: { isObscured: boolean; onTap: () => void }) {
-  return <Button variant="ghost" size="icon-xs" aria-label={isObscured ? 'Show password' : 'Hide password'} onMouseDown={(event) => event.preventDefault()} onClick={onTap}>
+  const { tr } = useTr();
+  return <Button variant="ghost" size="icon-xs" aria-label={isObscured ? tr('hyperSettings.sharedWidgets.showPassword') : tr('hyperSettings.sharedWidgets.hidePassword')} onMouseDown={(event) => event.preventDefault()} onClick={onTap}>
     {isObscured ? <Eye className="size-4" /> : <EyeOff className="size-4" />}
   </Button>;
 }
@@ -163,12 +165,13 @@ export function SettingsAlertDialog({
   confirmEnabled = true,
   close,
 }: SettingsAlertDialogProps & { close: () => void }) {
+  const { tr } = useTr();
   const showButtons = !hideCancelButton || !!confirm;
   // Keep the app's dialog host, barrier and callbacks; match AlertDialog's surface and layout.
   return <div className="relative flex max-h-[min(37.5rem,calc(100vh-5rem))] w-[min(26rem,calc(100vw-2rem))] flex-col gap-4 overflow-y-auto rounded-xl bg-popover p-4 text-popover-foreground shadow-xl ring-1 ring-foreground/10">
     <div className="flex items-center gap-2">
-      {implyLeading && <Button variant="ghost" size="sm" onClick={close}><ArrowLeft className="size-4" />{tr('button.back')}</Button>}
-      <Button variant="ghost" size="icon-sm" className="ml-auto" aria-label="Close" onClick={close}><X className="size-4" /></Button>
+      {implyLeading && <Button variant="ghost" size="sm" onClick={close}><ArrowLeft className="hyper-mirror-icon size-4" />{tr('button.back')}</Button>}
+      <Button variant="ghost" size="icon-sm" className="ms-auto" aria-label={tr('hyperSettings.navigation.close')} onClick={close}><X className="size-4" /></Button>
     </div>
     {icon}
     <div className="text-base font-medium">{title}</div>

@@ -1,0 +1,29 @@
+{
+  "hyperEntra": {
+    "flow": {
+      "companySignInIsNotConfigured": "Company sign-in is not configured. Enter the Tenant and Application IDs under Microsoft Entra ID in Connections. On the sign-in screen, use the settings button.",
+      "companySignInCouldNotFinish": "Company sign-in could not finish. Check your connection and server configuration, then try again or use another sign-in method.",
+      "companySignInWasCancelled": "Company sign-in was cancelled.",
+      "serverRejected": "The login server rejected company sign-in ({status}). Ask IT to check the Azure provider and Application ID, or use another sign-in method."
+    },
+    "settings": {
+      "enterBothIdsAsGuidsOr": "Enter both IDs as GUIDs, or leave both blank to turn company sign-in off.",
+      "couldNotSaveCompanySignIn": "Could not save company sign-in settings. Try again.",
+      "companySignInMicrosoftEntraId": "Company sign-in (Microsoft Entra ID)",
+      "useYourCompanySOwnApplication": "Use your company’s own application registration. Leave both IDs blank to keep automatic sign-in off.",
+      "tenantId": "Tenant ID",
+      "directoryTenantId": "Directory (tenant) ID",
+      "applicationClientId": "Application (client) ID",
+      "brokerRedirectUriForIt": "Broker redirect URI for IT",
+      "saving": "Saving…",
+      "saveCompanySignIn": "Save company sign-in",
+      "off": "Company sign-in is off.",
+      "saved": "Company sign-in saved. It will be available on the sign-in screen."
+    },
+    "signIn": {
+      "signingInAs": "Signing in as ",
+      "signingInWithYourWindowsAccount": "Signing in with your Windows account…",
+      "signInWithRafaelAccount": "Sign in with Rafael account"
+    }
+  }
+}

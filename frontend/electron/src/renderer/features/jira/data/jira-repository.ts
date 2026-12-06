@@ -1,3 +1,4 @@
+import { tr as translateNow } from '@/i18n';
 import { JiraApiClient, type JiraHttpTransport, type JiraSyncProgress } from './jira-api-client';
 import { HyperJiraCredentialStore, type JiraCredentialStore } from './jira-credential-store';
 import { JiraCacheSnapshot, JiraLocalStore } from './jira-local-store';
@@ -95,7 +96,7 @@ export class HyperJiraRepository {
     await this.locked(async () => { if ((await this.loadConfig())?.scopeId === scopeId) await this.saveSnapshot((await this.loadCache()).upsert(issue)); });
   }
   async createIssue(draft: JiraIssueDraft): Promise<JiraIssue> {
-    if (!draft.summary?.trim()) throw new JiraValidationException('Summary is required.', { fieldErrors: { summary: 'Summary is required.' } });
+    if (!draft.summary?.trim()) throw new JiraValidationException('Summary is required.', { fieldErrors: { summary: translateNow('hyperJira.jiraRepository.summaryIsRequired') } });
     if (!draft.issueTypeId) throw new JiraValidationException('Choose an issue type.', { fieldErrors: { issuetype: 'Choose an issue type.' } });
     const result = await this.withClient(async (client, c) => ({ issue: await client.getIssue(await client.createIssue(draft)), scopeId: c.scopeId }));
     await this.cacheIssue(result.issue, result.scopeId); return result.issue;
@@ -107,7 +108,7 @@ export class HyperJiraRepository {
         const conflicts = [draft.summary != null && remote.summary !== base.summary ? 'summary' : '',
           draft.description != null && remote.description !== base.description ? 'description' : '',
           draft.assigneeName != null && remote.assignee?.name !== base.assignee?.name ? 'assignee' : ''].filter(Boolean);
-        if (conflicts.length) throw new JiraConflictException(base.key + ' was changed in Jira after you opened it (' + conflicts.join(', ') + ').', { local: base, remote });
+        if (conflicts.length) throw new JiraConflictException(base.key + ' was changed in Jira after you opened it (' + conflicts.join(', ') + ').', { local: base, remote, fields: conflicts });
       }
       await client.updateIssue(base.key, draft); return { issue: await client.getIssue(base.key), scopeId: c.scopeId };
     });

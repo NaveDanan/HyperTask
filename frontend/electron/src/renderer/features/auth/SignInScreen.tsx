@@ -62,7 +62,7 @@ function HyperSubmitButton({ text, submitting, onTap }: { text: string; submitti
   return (
     <Button size="lg" className="h-10 w-full" disabled={submitting} onClick={onTap}>
       {submitting && <Spinner className="size-4" />}
-      {submitting ? tr('signIn.verifying') : text}
+      {submitting ? tr('hyperWorkspace.auth.verifying') : text}
     </Button>
   );
 }
@@ -77,7 +77,7 @@ function HyperLinkButton({ text, onTap, align = 'center' }: { text: string; onTa
 
 function HyperBackButton({ onTap }: { onTap: () => void }) {
   const { tr } = useTr();
-  return <Button variant="ghost" size="sm" className="self-start text-muted-foreground" onClick={onTap}><ArrowLeft className="size-4" />{tr('signIn.backToLogin')}</Button>;
+  return <Button variant="ghost" size="sm" className="self-start text-muted-foreground" onClick={onTap}><ArrowLeft className="size-4 hyper-mirror-icon" />{tr('hyperWorkspace.auth.backToLogin')}</Button>;
 }
 
 function HyperFormColumn({ children }: { children: ReactNode }) {
@@ -164,7 +164,7 @@ function MainPage({ push }: { push: (page: Page) => void }) {
       const current = useAppStore.getState();
       if (current.launchId !== launchId || !current.env || !isAuthEnabled(current.env) ||
           new URL(current.env.hypertaskCloudConfig.base_url).origin !== session.origin) {
-        setKeycloakError('The server changed during sign-in. Try again.');
+        setKeycloakError(tr('hyperWorkspace.auth.serverChanged'));
         return;
       }
       setKeycloakPhase('handoff');
@@ -175,9 +175,9 @@ function MainPage({ push }: { push: (page: Page) => void }) {
         expiresAt: BigInt(session.expiresAt),
         tokenType: 'bearer',
       }));
-      if (useDeepLinkStore.getState().state === 'error') setKeycloakError('HyperTask could not open your workspace. Try signing in again.');
+      if (useDeepLinkStore.getState().state === 'error') setKeycloakError(tr('hyperWorkspace.auth.workspaceUnavailable'));
     } catch {
-      if (keycloakPending.current === attempt) setKeycloakError('Keycloak sign-in could not finish. Check your connection and try again.');
+      if (keycloakPending.current === attempt) setKeycloakError(tr('hyperWorkspace.auth.keycloakFailed'));
     } finally {
       if (keycloakPending.current === attempt) {
         keycloakPending.current = null;
@@ -203,12 +203,12 @@ function MainPage({ push }: { push: (page: Page) => void }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <HyperFormColumn>
-        <HyperTitleLogo title={tr('welcomeText')} description={env && isAuthEnabled(env) ? 'Sign in to your collaboration server' : undefined} />
-        {!providersReady && <p className="text-center text-sm text-muted-foreground" role="status">Checking server sign-in options…</p>}
+        <HyperTitleLogo title={tr('welcomeText')} description={env && isAuthEnabled(env) ? tr('hyperWorkspace.auth.collaborationSignIn') : undefined} />
+        {!providersReady && <p className="text-center text-sm text-muted-foreground" role="status">{tr('hyperWorkspace.auth.checkingSignIn')}</p>}
         {discoveryFailed && (
           <div className="flex items-center gap-2">
-            <p className="flex-1 text-sm text-muted-foreground" role="status">Could not check the server's sign-in options.</p>
-            <Button variant="ghost" size="sm" onClick={() => { setProviders(undefined); setDiscovery(n => n + 1); }}>Retry</Button>
+            <p className="flex-1 text-sm text-muted-foreground" role="status">{tr('hyperWorkspace.auth.signInOptionsFailed')}</p>
+            <Button variant="ghost" size="sm" onClick={() => { setProviders(undefined); setDiscovery(n => n + 1); }}>{tr('hyperWorkspace.auth.retry')}</Button>
           </div>
         )}
         {providersReady && <div className="contents" inert={keycloakBusy}><HyperEntraSignIn /></div>}
@@ -217,11 +217,11 @@ function MainPage({ push }: { push: (page: Page) => void }) {
             {keycloakBusy ? (
               <div className="flex items-center gap-2">
                 <Spinner className="size-4 shrink-0" />
-                <p className="flex-1 text-sm" role="status">{keycloakPhase === 'browser' ? 'Finish signing in in your browser.' : 'Opening your workspace…'}</p>
-                <Button variant="ghost" size="sm" disabled={keycloakPhase === 'handoff'} onClick={() => void window.hypertask.auth.keycloakCancel()}>Cancel</Button>
+                <p className="flex-1 text-sm" role="status">{keycloakPhase === 'browser' ? tr('hyperWorkspace.auth.finishInBrowser') : tr('hyperWorkspace.auth.openingWorkspace')}</p>
+                <Button variant="ghost" size="sm" disabled={keycloakPhase === 'handoff'} onClick={() => void window.hypertask.auth.keycloakCancel()}>{tr('button.cancel')}</Button>
               </div>
             ) : (
-              <Button size="lg" className="h-10 w-full" disabled={entraBusy || isSubmitting} onClick={() => void signInWithKeycloak()}>Sign in with Keycloak</Button>
+              <Button size="lg" className="h-10 w-full" disabled={entraBusy || isSubmitting} onClick={() => void signInWithKeycloak()}>{tr('hyperWorkspace.auth.signInWithKeycloak')}</Button>
             )}
             {keycloakError && <p className="text-sm text-destructive" role="alert">{keycloakError}</p>}
           </div>
@@ -229,8 +229,8 @@ function MainPage({ push }: { push: (page: Page) => void }) {
         {providersReady && settings?.email !== false && (
           <div className="flex flex-col gap-3" inert={entraBusy || keycloakBusy}>
             <HyperAuthField ref={emailRef} hintText={tr('signIn.pleaseInputYourEmail')} type="email" autoComplete="email" onSubmitted={continueWithEmail} />
-            <Button size="lg" className="h-10 w-full" onClick={continueWithEmail}>{tr('signIn.continueWithEmail')}</Button>
-            <Button variant="outline" size="lg" className="h-10 w-full" onClick={() => withValidEmail((email) => push({ name: 'password', email }))}>{tr('signIn.continueWithPassword')}</Button>
+            <Button size="lg" className="h-10 w-full" onClick={continueWithEmail}>{tr('hyperWorkspace.auth.continueWithEmail')}</Button>
+            <Button variant="outline" size="lg" className="h-10 w-full" onClick={() => withValidEmail((email) => push({ name: 'password', email }))}>{tr('hyperWorkspace.auth.continueWithPassword')}</Button>
           </div>
         )}
       </HyperFormColumn>
@@ -263,7 +263,7 @@ function AnonymousModeButton({ disabled }: { disabled: boolean }) {
         }
       }}
     >
-      <VenetianMask className="size-4" />{tr('signIn.anonymousMode')}
+      <VenetianMask className="size-4" />{tr('hyperWorkspace.auth.anonymousMode')}
     </Button>
   );
 }
@@ -276,13 +276,13 @@ function MagicLinkPage({ email, pop }: { email: string; pop: () => void }) {
   const successOrFail = useSignInStore((s) => s.successOrFail);
 
   useEffect(() => {
-    if (successOrFail?.ok === false) codeRef.current?.syncError(tr('signIn.tokenHasExpiredOrInvalid'));
+    if (successOrFail?.ok === false) codeRef.current?.syncError(tr('hyperWorkspace.auth.tokenHasExpiredOrInvalid'));
   }, [successOrFail, tr]);
 
   const submit = () => {
     const code = codeRef.current?.value().trim() ?? '';
     if (!code) {
-      codeRef.current?.syncError(tr('signIn.invalidVerificationCode'));
+      codeRef.current?.syncError(tr('hyperWorkspace.auth.invalidVerificationCode'));
       return;
     }
     void signInActions.signInWithPasscode(email, code);
@@ -297,15 +297,15 @@ function MagicLinkPage({ email, pop }: { email: string; pop: () => void }) {
       <HyperBackButton onTap={back} />
       {!enteringPasscode ? (
         <>
-          <HyperTitleLogo mail title={tr('signIn.checkYourEmail')} description={tr('signIn.temporaryVerificationLinkSent')} info={<span className="font-medium text-foreground">{email}</span>} />
-          <Button size="lg" className="h-10 w-full" onClick={() => setEnteringPasscode(true)}>{tr('signIn.enterCodeManually')}</Button>
+          <HyperTitleLogo mail title={tr('hyperWorkspace.auth.checkYourEmail')} description={tr('hyperWorkspace.auth.temporaryVerificationLinkSent')} info={<span className="font-medium text-foreground">{email}</span>} />
+          <Button size="lg" className="h-10 w-full" onClick={() => setEnteringPasscode(true)}>{tr('hyperWorkspace.auth.enterCodeManually')}</Button>
         </>
       ) : (
         <>
-          <HyperTitleLogo mail title={tr('signIn.enterCode')} description={tr('signIn.temporaryVerificationCodeSent')} info={<span className="font-medium text-foreground">{email}</span>} />
+          <HyperTitleLogo mail title={tr('hyperWorkspace.auth.enterCode')} description={tr('hyperWorkspace.auth.temporaryVerificationCodeSent')} info={<span className="font-medium text-foreground">{email}</span>} />
           <div className="flex flex-col gap-3">
-            <HyperAuthField passcode ref={codeRef} hintText={tr('signIn.enterCode')} type="number" autoFocus onSubmitted={submit} />
-            <HyperSubmitButton text={tr('signIn.continueWithLoginCode')} submitting={isSubmitting} onTap={submit} />
+            <HyperAuthField passcode ref={codeRef} hintText={tr('hyperWorkspace.auth.enterCode')} type="number" autoFocus onSubmitted={submit} />
+            <HyperSubmitButton text={tr('hyperWorkspace.auth.continueWithLoginCode')} submitting={isSubmitting} onTap={submit} />
           </div>
         </>
       )}
@@ -321,7 +321,7 @@ function PasswordPage({ email, pop, push }: { email: string; pop: () => void; pu
   const passwordError = useSignInStore((s) => s.passwordError);
 
   useEffect(() => {
-    if (successOrFail?.ok === false || passwordError) passwordRef.current?.syncError(tr('signIn.invalidLoginCredentials'));
+    if (successOrFail?.ok === false || passwordError) passwordRef.current?.syncError(tr('hyperWorkspace.auth.invalidLoginCredentials'));
     else passwordRef.current?.clearError();
   }, [successOrFail, passwordError, tr]);
 
@@ -330,17 +330,17 @@ function PasswordPage({ email, pop, push }: { email: string; pop: () => void; pu
   return (
     <HyperFormColumn>
       <HyperBackButton onTap={() => { signInActions.clearErrors(); pop(); }} />
-      <HyperTitleLogo title={tr('signIn.enterPassword')} info={<>{tr('signIn.loginAs')}<span className="font-medium text-foreground"> {email}</span></>} />
+      <HyperTitleLogo title={tr('hyperWorkspace.auth.enterPassword')} info={<>{tr('hyperWorkspace.auth.loginAs')}<span className="font-medium text-foreground"> {email}</span></>} />
       <div className="flex flex-col gap-3">
         <HyperAuthField
           ref={passwordRef}
-          hintText={tr('signIn.enterPassword')}
+          hintText={tr('hyperWorkspace.auth.enterPassword')}
           autoFocus
           obscureText
           autoComplete="current-password"
           onSubmitted={submit}
           suffixIcon={(obscured) => (
-            <Button variant="ghost" size="icon-sm" aria-label={tr('signIn.enterPassword')} onClick={() => passwordRef.current?.syncObscured(!obscured)}>
+            <Button variant="ghost" size="icon-sm" aria-label={tr('hyperWorkspace.auth.enterPassword')} onClick={() => passwordRef.current?.syncObscured(!obscured)}>
               {obscured ? <Eye className="size-4 text-muted-foreground" /> : <EyeOff className="size-4 text-muted-foreground" />}
             </Button>
           )}
@@ -373,10 +373,10 @@ function ForgotPasswordPage({ email, pop, push }: { email: string; pop: () => vo
   return (
     <HyperFormColumn>
       <HyperBackButton onTap={pop} />
-      <HyperTitleLogo title={tr('signIn.resetPassword')} description={tr('signIn.resetPasswordDescription')} />
+      <HyperTitleLogo title={tr('hyperWorkspace.auth.resetPassword')} description={tr('hyperWorkspace.auth.resetPasswordDescription')} />
       <div className="flex flex-col gap-3">
         <HyperAuthField ref={fieldRef} initialText={email} hintText={tr('signIn.pleaseInputYourEmail')} autoFocus onSubmitted={() => void submit()} />
-        <HyperSubmitButton text={tr('button.submit')} submitting={submitting} onTap={() => void submit()} />
+        <HyperSubmitButton text={tr('hyperWorkspace.auth.submit')} submitting={submitting} onTap={() => void submit()} />
       </div>
     </HyperFormColumn>
   );
@@ -393,22 +393,22 @@ function ResetPasswordPage({ email, pop, done }: { email: string; pop: () => voi
   const validate = async () => {
     const code = codeRef.current?.value().trim() ?? '';
     if (!code) {
-      codeRef.current?.syncError(tr('signIn.invalidVerificationCode'));
+      codeRef.current?.syncError(tr('hyperWorkspace.auth.invalidVerificationCode'));
       return;
     }
     if (await signInActions.validateResetPasswordToken(email, code)) setStage('setNewPassword');
-    else codeRef.current?.syncError(tr('signIn.resetPasswordFailed'));
+    else codeRef.current?.syncError(tr('hyperWorkspace.auth.resetPasswordFailed'));
   };
 
   const reset = async () => {
     const password = newRef.current?.value() ?? '';
     const confirm = confirmRef.current?.value() ?? '';
-    if (!password) return newRef.current?.syncError(tr('signIn.newPasswordCannotBeEmpty'));
-    if (!confirm) return confirmRef.current?.syncError(tr('signIn.confirmPasswordCannotBeEmpty'));
-    if (password !== confirm) return confirmRef.current?.syncError(tr('signIn.passwordsDoNotMatch'));
+    if (!password) return newRef.current?.syncError(tr('hyperWorkspace.auth.newPasswordCannotBeEmpty'));
+    if (!confirm) return confirmRef.current?.syncError(tr('hyperWorkspace.auth.confirmPasswordCannotBeEmpty'));
+    if (password !== confirm) return confirmRef.current?.syncError(tr('hyperWorkspace.auth.passwordsDoNotMatch'));
     const result = await signInActions.resetPassword(password);
     if (result.ok) {
-      showToast({ message: tr('signIn.resetPasswordSuccess') });
+      showToast({ message: tr('hyperWorkspace.auth.resetPasswordSuccess') });
       done();
     } else if (result.message) {
       newRef.current?.syncError(result.message);
@@ -420,28 +420,28 @@ function ResetPasswordPage({ email, pop, done }: { email: string; pop: () => voi
       <HyperBackButton onTap={pop} />
       {stage === 'enterPasscode' ? (
         <>
-          <HyperTitleLogo mail title={tr('signIn.checkYourEmail')} description={tr('signIn.temporaryVerificationLinkSent')} info={<span className="font-medium text-foreground">{email}</span>} />
+          <HyperTitleLogo mail title={tr('hyperWorkspace.auth.checkYourEmail')} description={tr('hyperWorkspace.auth.temporaryVerificationLinkSent')} info={<span className="font-medium text-foreground">{email}</span>} />
           <div className="flex flex-col gap-3">
             <HyperAuthField
               passcode
               ref={codeRef}
-              hintText={tr('signIn.enterCode')}
+              hintText={tr('hyperWorkspace.auth.enterCode')}
               type="number"
               autoFocus
               onSubmitted={(value) => {
-                if (!value.trim()) codeRef.current?.syncError(tr('signIn.invalidVerificationCode'));
+                if (!value.trim()) codeRef.current?.syncError(tr('hyperWorkspace.auth.invalidVerificationCode'));
               }}
             />
-            <HyperSubmitButton text={tr('signIn.continueToResetPassword')} submitting={isSubmitting} onTap={() => void validate()} />
+            <HyperSubmitButton text={tr('hyperWorkspace.auth.continueToResetPassword')} submitting={isSubmitting} onTap={() => void validate()} />
           </div>
         </>
       ) : (
         <>
-          <HyperTitleLogo title={tr('signIn.resetPassword')} info={<>{tr('signIn.enterNewPasswordFor')}<span className="font-medium text-foreground">{email}</span></>} />
+          <HyperTitleLogo title={tr('hyperWorkspace.auth.resetPassword')} info={<>{tr('hyperWorkspace.auth.enterNewPasswordFor')}<span className="font-medium text-foreground">{email}</span></>} />
           <div className="flex flex-col gap-3">
-            <HyperAuthField label={tr('signIn.newPassword')} ref={newRef} hintText={tr('signIn.enterNewPassword')} obscureText autoComplete="new-password" />
-            <HyperAuthField label={tr('signIn.confirmPassword')} ref={confirmRef} hintText={tr('signIn.confirmNewPassword')} obscureText autoComplete="new-password" onSubmitted={() => void reset()} />
-            <HyperSubmitButton text={tr('signIn.resetPassword')} submitting={isSubmitting} onTap={() => void reset()} />
+            <HyperAuthField label={tr('hyperWorkspace.auth.newPassword')} ref={newRef} hintText={tr('hyperWorkspace.auth.enterNewPassword')} obscureText autoComplete="new-password" />
+            <HyperAuthField label={tr('hyperWorkspace.auth.confirmPassword')} ref={confirmRef} hintText={tr('hyperWorkspace.auth.confirmNewPassword')} obscureText autoComplete="new-password" onSubmitted={() => void reset()} />
+            <HyperSubmitButton text={tr('hyperWorkspace.auth.resetPassword')} submitting={isSubmitting} onTap={() => void reset()} />
           </div>
         </>
       )}

@@ -1,4 +1,9 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { missingHyperTranslationKeys, withHyperTestLocale } from '@/i18n/HyperLocaleTestHelpers';
+import { HyperRendererDirectionProvider } from '@/i18n/HyperRendererLocale';
 import { describe, expect, it, vi } from 'vitest';
 import type { HyperVoiceCommandPlan } from '@shared/HyperAssistant';
 import type { HyperBotsApproval } from '@shared/HyperBots';
@@ -42,6 +47,27 @@ const baseHudProps = (patch: Partial<HyperVoiceHudProps> = {}): HyperVoiceHudPro
 });
 
 describe('HyperVoiceSphere & HyperVoiceHud', () => {
+  it('renders the overlay error controls in Hebrew under the RTL provider', async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    try {
+      await withHyperTestLocale('he', async () => {
+        expect(missingHyperTranslationKeys(['hyperVoice.hud.voiceAssistantError'])).toEqual([]);
+        await act(async () => root.render(<HyperRendererDirectionProvider>
+          <HyperVoiceHud {...baseHudProps({ phase: 'error' })} />
+        </HyperRendererDirectionProvider>));
+        expect(document.documentElement.dir).toBe('rtl');
+        expect(container.querySelector('[role=alert]')?.getAttribute('aria-label')).toBe('אירעה שגיאה בעוזר הקולי');
+        expect(container.textContent).toContain('הגדרות קול');
+        await act(async () => root.unmount());
+      });
+    } finally {
+      container.remove();
+      vi.unstubAllGlobals();
+    }
+  });
   it('renders the audio-reactive sphere button and canvas with phase metadata', () => {
     const html = renderToStaticMarkup(
       <HyperVoiceSphere phase="listening" size={156} ariaLabel="Stop listening" />,
@@ -332,7 +358,7 @@ describe('HyperVoiceSphere & HyperVoiceHud', () => {
     expect(html).toContain('Aaron Mitchel &lt;aaron.mitchel@company.com&gt;');
     expect(html).toContain('Save to Drafts');
     expect(html).toContain('>Send</button>');
-    expect(html).toContain('>Deny</button>');
+    expect(html).toContain('>Don&#x27;t allow</button>');
     expect(html).toContain('Open in Hyper-Bot');
   });
 

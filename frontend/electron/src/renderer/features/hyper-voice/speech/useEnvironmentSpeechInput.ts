@@ -2,6 +2,7 @@
 // Adapted for HyperTask by NaveDanan: one transcription environment (the app's main process,
 // HYPERTASK_SPEECH_ENVIRONMENT); no draft environment, project vocabulary or router; first-run setup opens
 // Settings → Voice.
+import { useTr } from '@/i18n';
 import {
   cancelEnvironmentSpeechModelDownload,
   downloadEnvironmentSpeechModel,
@@ -18,7 +19,7 @@ import type {
   SpeechBenchmarkTier,
 } from "@shared/hyper-voice/speech";
 import { chooseSetupSpeechModel } from "@shared/hyper-voice/speechShared";
-import { msg, useGT } from "../gt";
+import { msg } from "../gt";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "../hooks/useStableCallback";
@@ -111,7 +112,7 @@ type HookInput = {
  * Voice settings, and the recording is abandoned the moment that choice changes.
  */
 export function useVoiceTranscriptionDestination() {
-  const gt = useGT();
+  const { tr } = useTr();
   const hydrated = useClientSettingsHydrated();
   const choice = useAudioChoice();
   const grant = choice === "off" || !hydrated ? null : choice;
@@ -124,9 +125,9 @@ export function useVoiceTranscriptionDestination() {
     ...(model ? { cloudModel: model } : {}),
     grantId: grant?.id ?? null,
     label: provider
-      ? gt("{provider} via HyperTask", { provider: CLOUD_SPEECH_LABELS[provider] })
+      ? tr('hyperVoice.useEnvironmentSpeechInput.providerViaHypertask', { namedArgs: { provider: CLOUD_SPEECH_LABELS[provider] } })
       : grant
-        ? gt("this computer")
+        ? tr('hyperVoice.useEnvironmentSpeechInput.thisComputer')
         : null,
     prepared: grant ? HYPERTASK_SPEECH_ENVIRONMENT : null,
   };

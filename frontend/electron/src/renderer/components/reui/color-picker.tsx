@@ -17,6 +17,7 @@ import type {
   Ref,
 } from "react"
 import { cn } from "cn"
+import { useHyperDirection, useI18nStore, useTr } from "@/i18n"
 import { flushSync } from "react-dom"
 
 import { Button } from "@/components/ui/button"
@@ -830,18 +831,22 @@ const HUE_NAMES: Array<[number, string]> = [
 ]
 
 /** A rough English name: "dark vibrant blue", "light gray". Swap it through `i18n.functions`. */
-function nameColor(color: ColorPickerColor) {
+function nameColor(color: ColorPickerColor, localize?: (name: string) => string) {
   const [lightness, chroma, hue] = toSpace(color, "oklch")
   const l = lightness / 100
   if (chroma < 0.025) {
-    if (l < 0.2) return "black"
-    if (l < 0.45) return "dark gray"
-    if (l < 0.75) return "gray"
-    return l < 0.95 ? "light gray" : "white"
+    const neutral = l < 0.2 ? "black" : l < 0.45 ? "dark gray" : l < 0.75 ? "gray" : l < 0.95 ? "light gray" : "white"
+    return localize?.(neutral.replaceAll(" ", "-")) ?? neutral
   }
   let name = HUE_NAMES.find(([end]) => hue < end)?.[1] ?? "pink"
   if (l < 0.6 && hue >= 40 && hue < 100) name = "brown"
   else if (l < 0.6 && hue >= 100 && hue < 135) name = "olive"
+  if (localize) {
+    const shade = l < 0.45 ? "dark" : l > 0.82 ? "light" : ""
+    const tone = chroma < 0.07 ? "grayish" : chroma > 0.2 ? "vibrant" : ""
+    return [localize(name.replaceAll(" ", "-")), shade && localize(shade), tone && localize(tone)]
+      .filter(Boolean).join(" ")
+  }
   const tone = chroma < 0.07 ? "grayish " : chroma > 0.2 ? "vibrant " : ""
   const shade = l < 0.45 ? "dark " : l > 0.82 ? "light " : ""
   return `${shade}${tone}${name}`
@@ -1203,7 +1208,23 @@ export function ColorPicker({
   const focusTarget = useRef<HTMLElement | null>(null)
   const fieldRef = useRef<HTMLInputElement | null>(null)
   const resetRef = useRef(() => {})
-  const i18n = mergeColorPickerI18n(i18nProp)
+  const { tr } = useTr()
+  const locale = useI18nStore((state) => state.locale)
+  const labels = { ...DEFAULT_COLOR_PICKER_I18N.labels }
+  if (locale === "he") {
+    for (const key of Object.keys(labels) as Array<keyof ColorPickerLabels>) {
+      labels[key] = tr("hyperReui.colorPicker." + key)
+    }
+  }
+  const i18n = locale === "he"
+    ? mergeColorPickerI18n({
+        labels: { ...labels, ...i18nProp?.labels },
+        functions: {
+          getColorName: (color) => nameColor(color, (name) => tr("hyperReui.colorPicker.swatchNames." + name)),
+          ...i18nProp?.functions,
+        },
+      })
+    : mergeColorPickerI18n(i18nProp)
   const editable = !disabled && !readOnly
 
   const setOpen = (next: boolean) => {
@@ -2033,6 +2054,8 @@ export function ColorPickerSlider({
   const precision = channel === "chroma" ? 0.001 : step
   const value = readChannel(context.display, space, channel)
   const vertical = orientation === "vertical"
+  const direction = useHyperDirection()
+  const mirrored = !vertical && direction === "rtl"
   const set = (next: number) => {
     context.emit(
       withChannel(
@@ -2047,7 +2070,7 @@ export function ColorPickerSlider({
     const thumb = element.lastElementChild as HTMLElement | null
     const inset = (vertical ? thumb?.offsetHeight : thumb?.offsetWidth) ?? 0
     const { x, y } = pointerRatio(event, element, inset)
-    set((vertical ? 1 - y : x) * max)
+    set((vertical ? 1 - y : mirrored ? 1 - x : x) * max)
   })
   /* Stops follow the thumb's travel, so the color under its center is the
      value's own. */
@@ -2055,7 +2078,7 @@ export function ColorPickerSlider({
   const stops = colors.map(
     (color, index) => `${color} ${travel(index / (colors.length - 1))}`
   )
-  const gradient = `linear-gradient(${vertical ? "to top" : "to right"}, ${stops.join(", ")})`
+  const gradient = `linear-gradient(${vertical ? "to top" : mirrored ? "to left" : "to right"}, ${stops.join(", ")})`
   const fraction = clamp(value, 0, max) / max
   const scale = channel === "alpha" ? 100 : 1
 
@@ -2076,7 +2099,6 @@ export function ColorPickerSlider({
       )}
       aria-disabled={context.disabled || undefined}
       aria-readonly={context.readOnly || undefined}
-      dir="ltr"
       data-slot="color-picker-slider"
       data-channel={channel}
       data-orientation={orientation}
@@ -2094,7 +2116,8 @@ export function ColorPickerSlider({
         if (delta === null) return
         event.preventDefault()
         context.startInteraction()
-        set(snap(value, step) + delta)
+        const horizontalKey = event.key === "ArrowLeft" || event.key === "ArrowRight"
+        set(snap(value, step) + (mirrored && horizontalKey ? -delta : delta))
         context.endInteraction()
       }}
       {...handlers}
@@ -2106,7 +2129,7 @@ export function ColorPickerSlider({
         style={
           vertical
             ? { left: "50%", top: travel(1 - fraction) }
-            : { left: travel(fraction), top: "50%" }
+            : { left: travel(mirrored ? 1 - fraction : fraction), top: "50%" }
         }
       />
     </div>
@@ -2534,7 +2557,7 @@ export function ColorPickerChannelInput({
       {...spin}
       data-channel={channel}
       className={cn(
-        "h-auto min-w-0 self-stretch pr-1 pl-2 tabular-nums",
+        "h-auto min-w-0 self-stretch pe-1 ps-2 tabular-nums",
         /* Each field starts at its widest value plus padding, in ch so it
            tracks the font, where a tabular digit measures 1.03ch: 255 or 360,
            99.9 for OKLCH lightness, 0.399, 359.9, 100% and six hex digits. A
@@ -2612,7 +2635,7 @@ const DIVIDER = <Separator orientation="vertical" aria-hidden="true" />
    repeats that inset on the right. maia and luma take 5px a side, concentric
    with the pill: 8px a side clipped OKLCH in the popover on a phone. */
 const FORMAT_ADDON_CLASS =
-  "pr-[0.2rem]"
+  "pe-[0.2rem]"
 
 export type ColorPickerFieldsProps = Omit<
   ComponentProps<typeof InputGroup>,

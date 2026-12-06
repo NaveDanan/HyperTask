@@ -106,7 +106,7 @@ export function ViewItem(props: ViewItemProps) {
   );
   if (shouldIgnoreView?.(view) === 'disable') {
     return (
-      <Tooltip message={tr('space.cannotMovePageToDatabase')}>
+      <Tooltip message={tr('hyperWorkspace.sidebar.cannotMovePageToDatabase')}>
         <div className="cursor-not-allowed opacity-50">
           <div className="pointer-events-none">{inner}</div>
         </div>
@@ -288,7 +288,7 @@ function SingleInnerViewItem(props: InnerProps & { isSelected: boolean }) {
       data-hoverable={hoverable ? 'true' : undefined}
       data-selected={selected ? 'true' : undefined}
       data-actions={hoverable && showActions ? 'true' : undefined}
-      style={{ paddingLeft: treeIndent(level) }}
+      style={{ paddingInlineStart: treeIndent(level) }}
       onClick={(event) => {
         // Popover content is portaled but still bubbles through the React tree.
         if (isFeedback || !event.currentTarget.contains(event.target as Node)) return;
@@ -416,7 +416,7 @@ function ViewIconButton({ view }: { view: ViewPB }) {
   );
   if (locked) {
     return (
-      <Tooltip message={tr('lockPage.lockedOperationTooltip')}>
+      <Tooltip message={tr('hyperWorkspace.sidebar.lockedOperationTooltip')}>
         <div className="flex shrink-0">{button}</div>
       </Tooltip>
     );
@@ -566,9 +566,9 @@ function DraggableNode({
         move(from, view, at);
       }}
     >
-      {isFirstChild && <div data-active={position === 'top' ? 'true' : undefined} className="pointer-events-none absolute top-0 right-0 z-10 h-0.5 rounded-full bg-sidebar-primary opacity-0 data-[active=true]:opacity-100" style={{ left: treeIndent(level) }} />}
+      {isFirstChild && <div data-active={position === 'top' ? 'true' : undefined} className="pointer-events-none absolute top-0 end-0 z-10 h-0.5 rounded-full bg-sidebar-primary opacity-0 data-[active=true]:opacity-100" style={{ insetInlineStart: treeIndent(level) }} />}
       <HyperDropContext.Provider value={{ viewId: view.id, position }}>{children}</HyperDropContext.Provider>
-      <div data-active={position === 'bottom' ? 'true' : undefined} className="pointer-events-none absolute right-0 bottom-0 z-10 h-0.5 rounded-full bg-sidebar-primary opacity-0 data-[active=true]:opacity-100" style={{ left: treeIndent(level) }} />
+      <div data-active={position === 'bottom' ? 'true' : undefined} className="pointer-events-none absolute end-0 bottom-0 z-10 h-0.5 rounded-full bg-sidebar-primary opacity-0 data-[active=true]:opacity-100" style={{ insetInlineStart: treeIndent(level) }} />
     </div>
   );
 }

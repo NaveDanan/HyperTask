@@ -118,7 +118,7 @@ describe('password recovery', () => {
     expect(await signInActions.validateResetPasswordToken('user@example.com', 'bad')).toBe(false);
     expect(useSignInStore.getState().resetToken).toBe('');
     mocks.request.mockResolvedValueOnce({ status: 422, body: '{"msg":"weak"}' });
-    expect(await signInActions.resetPassword('weak')).toEqual({ ok: false, message: 'signIn.passwordMustContain' });
+    expect(await signInActions.resetPassword('weak')).toEqual({ ok: false, message: 'hyperWorkspace.auth.passwordMustContain' });
     expect(useSignInStore.getState().isSubmitting).toBe(false);
   });
 });

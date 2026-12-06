@@ -102,6 +102,14 @@
       decideApproval: async () => ({ ok: false, error: 'Voice assistant requires the desktop app.' }),
       listBots: async () => [],
     },
+    // Native reminders need the main process; the renderer skips them when this is null.
+    reminders: null,
+    // The browser harness cannot install releases; report an idle updater.
+    updates: {
+      getState: async () => ({ currentVersion: '0.0.0-harness', status: 'idle', release: null, error: null, progress: null, canInstall: false, releaseUri: 'https://github.com/NaveDanan/HyperTask' }),
+      onState: () => () => {},
+      check: async () => ({ currentVersion: '0.0.0-harness', status: 'current', release: null, error: null, progress: null, canInstall: false, releaseUri: 'https://github.com/NaveDanan/HyperTask' }),
+    },
     hyperOpenBot: {
       service: { state: async () => aiState, run: async () => aiState, configure: async () => aiState, onState: () => () => {} },
       onNativeDestination: () => () => {}, onChunk: () => () => {}, onSocket: () => () => {},

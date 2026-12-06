@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 vi.mock('electron', () => ({ ipcMain: { handle: vi.fn(), removeHandler: vi.fn() } }));
-import { HYPER_BOTS_DEFAULT_SETTINGS, hyperBotsWithDirectRooms } from '@shared/HyperBots';
+import { HYPER_BOTS_DEFAULT_SETTINGS, HYPER_BOTS_STEP_LIMIT, hyperBotsStepLimit, hyperBotsWithDirectRooms, type HyperBotsSettings } from '@shared/HyperBots';
 import { HyperBotsArgs } from './HyperBotsIpc';
 import { HyperBotsRuntime } from './HyperBotsRuntime';
 import { HyperBotsStore } from './HyperBotsStore';
@@ -39,4 +39,30 @@ it('normalizes legacy groups and direct rooms on both read and save without chan
   expect(runtime.settings()).toEqual(hyperBotsWithDirectRooms(legacy));
   expect(runtime.saveSettings(legacy)).toEqual(hyperBotsWithDirectRooms(legacy));
   expect(store.settings()).toEqual(hyperBotsWithDirectRooms(legacy));
+});
+it('the step limit defaults to 50, saves 1-200 through both schemas and rejects anything else', () => {
+  expect(HYPER_BOTS_STEP_LIMIT).toEqual({ default: 50, min: 1, max: 200 });
+  for (const bad of [undefined, null, 0, -3, 201, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '20']) expect(hyperBotsStepLimit(bad)).toBe(50);
+  expect([hyperBotsStepLimit(1), hyperBotsStepLimit(120), hyperBotsStepLimit(200)]).toEqual([1, 120, 200]);
+  expect(HYPER_BOTS_DEFAULT_SETTINGS.stepLimit).toBeUndefined();
+  const { runtime, store } = create(), base = hyperBotsWithDirectRooms(structuredClone(HYPER_BOTS_DEFAULT_SETTINGS));
+  for (const stepLimit of [1, 120, 200]) {
+    expect(HyperBotsArgs.settings.safeParse({ ...base, stepLimit }).success).toBe(true);
+    expect(runtime.saveSettings({ ...base, stepLimit }).stepLimit).toBe(stepLimit);
+    expect(runtime.settings().stepLimit).toBe(stepLimit);
+  }
+  for (const stepLimit of [0, 201, 1.5, -1, '50', null, Number.NaN]) {
+    expect(HyperBotsArgs.settings.safeParse({ ...base, stepLimit }).success).toBe(false);
+    expect(() => runtime.saveSettings({ ...base, stepLimit })).toThrow('The step limit is a whole number from 1 to 200.');
+  }
+  expect(store.settings()).toMatchObject({ stepLimit: 200 });
+});
+it('a hand-edited step limit out of range falls back to the default without resetting bots or rooms', () => {
+  const { runtime, store } = create(), settings = hyperBotsWithDirectRooms(structuredClone(HYPER_BOTS_DEFAULT_SETTINGS));
+  settings.bots[0]!.name = 'Renamed';
+  store.saveSettings({ ...settings, stepLimit: 999 } as HyperBotsSettings);
+  const read = runtime.settings();
+  expect(read.bots[0]!.name).toBe('Renamed');
+  expect(read.stepLimit).toBeUndefined();
+  expect(hyperBotsStepLimit(read.stepLimit)).toBe(50);
 });

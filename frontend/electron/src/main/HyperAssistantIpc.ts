@@ -128,6 +128,21 @@ function getOrCreateAssistantGroup(runtime: HyperBotsRuntime, botIds: readonly s
 }
 
 /**
+ * Takes back a group a voice dispatch created when the dispatch was refused (no model, the message could not be
+ * stored), so a refused command leaves no empty group behind. A group that got a message meanwhile (another dispatch
+ * to the same bots) stays.
+ */
+function removeEmptyAssistantGroup(runtime: HyperBotsRuntime, roomId: string): void {
+  try {
+    if (runtime.snapshot(roomId, 1).messages.length) return;
+    const settings = runtime.settings();
+    runtime.saveSettings({ ...settings, rooms: settings.rooms.filter(room => room.id !== roomId) });
+  } catch {
+    // The refusal itself is what the caller reports; an empty group left behind is only clutter.
+  }
+}
+
+/**
  * Registers IPC handlers for `window.hypertask.assistant` across all trusted HyperTask windows
  * (both main window and floating voice overlay).
  */
@@ -282,10 +297,13 @@ export function registerHyperAssistantIpc(deps: HyperAssistantIpcDeps): () => vo
     );
     const fallbackRoom = settings.rooms.find((r) => r.botIds.includes(bot.id));
     let enabledTools: HyperBotsToolName[] = [];
+    let createdGroup: string | undefined;
     try {
+      const existingGroup = input.botIds ? hyperBotFindGroup(settings.rooms, botIds) : undefined;
       const room = input.botIds
         ? getOrCreateAssistantGroup(active.runtime, botIds)
         : requestedRoom ?? directRoom ?? fallbackRoom;
+      if (input.botIds && !existingGroup && room) createdGroup = room.id;
       if (!room) {
         return { ok: false, error: `Could not find a conversation room for ${bot.name}.` };
       }
@@ -314,6 +332,7 @@ export function registerHyperAssistantIpc(deps: HyperAssistantIpcDeps): () => vo
         dispatchedText,
       };
     } catch (error) {
+      if (createdGroup) removeEmptyAssistantGroup(active.runtime, createdGroup);
       const message = error instanceof Error ? error.message : String(error);
       return { ok: false, error: enabledTools.length ? message + ' Enabled tools: ' + enabledTools.join(', ') + '.' : message };
     }

@@ -1,6 +1,9 @@
 import { create } from 'zustand';
 import en from '@resources/translations/en-US.json';
+import { mergeHyperCatalog } from './HyperCatalog';
 import { Translator, type Translations, type TrOptions } from './translator';
+
+const english = mergeHyperCatalog('en-US', en);
 
 const loaders = import.meta.glob('@resources/translations/*.json', { import: 'default' }) as Record<
   string,
@@ -24,7 +27,7 @@ interface I18nState {
 
 export const useI18nStore = create<I18nState>(() => ({
   locale: 'en-US',
-  translator: new Translator(en, en),
+  translator: new Translator(english, english, 'en-US'),
 }));
 
 /** Resolves a language/country pair to an available file, as EasyLocalization does. */
@@ -36,11 +39,32 @@ export function resolveLocale(languageCode: string, countryCode: string): string
   return sameLanguage ?? 'en-US';
 }
 
-export async function setLocale(locale: string): Promise<void> {
-  const load = localeFiles.get(locale);
-  const translations = locale === 'en-US' || !load ? en : await load();
-  useI18nStore.setState({ locale: load ? locale : 'en-US', translator: new Translator(translations, en) });
-  document.documentElement.lang = locale;
+export type HyperDirection = 'ltr' | 'rtl';
+
+export function hyperDirection(locale: string): HyperDirection {
+  const language = locale.split('-')[0];
+  return language && ['ar', 'ckb', 'fa', 'he', 'ur'].includes(language) ? 'rtl' : 'ltr';
+}
+
+export function useHyperDirection(): HyperDirection {
+  return useI18nStore((state) => hyperDirection(state.locale));
+}
+
+let localeRequest = 0;
+
+export async function setLocale(requestedLocale: string): Promise<boolean> {
+  const request = ++localeRequest;
+  const load = localeFiles.get(requestedLocale);
+  const locale = load ? requestedLocale : 'en-US';
+  const translations = locale === 'en-US' || !load ? english : mergeHyperCatalog(locale, await load());
+  if (request !== localeRequest) return false;
+
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = locale;
+    document.documentElement.dir = hyperDirection(locale);
+  }
+  useI18nStore.setState({ locale, translator: new Translator(translations, english, locale) });
+  return true;
 }
 
 /** Translate outside React. Components should use useTr() so they follow locale changes. */

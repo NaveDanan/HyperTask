@@ -11,6 +11,9 @@
  * adopting `i18n` is never a breaking change.
  */
 
+import { useMemo } from "react"
+import { useI18nStore } from "@/i18n"
+
 export interface DataGridI18nLabels {
   /* The column header menu. */
   sortAscending: string
@@ -109,4 +112,49 @@ export function mergeDataGridI18n(
   return {
     labels: { ...DEFAULT_DATA_GRID_LABELS, ...overrides.labels },
   }
+}
+export function useHyperDataGridI18n(overrides?: DataGridI18nOverrides): DataGridI18nConfig {
+  const { locale, translator } = useI18nStore()
+  return useMemo(() => {
+    if (locale === "en-US") return mergeDataGridI18n(overrides)
+    const number = new Intl.NumberFormat(locale)
+    const label = (key: keyof DataGridI18nLabels, namedArgs?: Record<string, string>) =>
+      translator.tr('hyperReui.grid.' + key, { namedArgs })
+
+    const labels: DataGridI18nLabels = {
+      sortAscending: label("sortAscending"),
+      sortDescending: label("sortDescending"),
+      pinColumnStart: label("pinColumnStart"),
+      pinColumnEnd: label("pinColumnEnd"),
+      moveColumnStart: label("moveColumnStart"),
+      moveColumnEnd: label("moveColumnEnd"),
+      columnsMenu: label("columnsMenu"),
+      unpinColumn: (title) => label("unpinColumn", { title }),
+      toggleColumns: label("toggleColumns"),
+      rowCreate: label("rowCreate"),
+      pinRow: label("pinRow"),
+      unpinRow: label("unpinRow"),
+      selectRow: label("selectRow"),
+      selectAll: label("selectAll"),
+      expandRow: label("expandRow"),
+      collapseRow: label("collapseRow"),
+      dragToReorder: label("dragToReorder"),
+      dragToReorderRow: label("dragToReorderRow"),
+      reorderingUnavailable: label("reorderingUnavailable"),
+      loading: label("loading"),
+      empty: label("empty"),
+      allRowsLoaded: label("allRowsLoaded"),
+      rowsPerPage: label("rowsPerPage"),
+      paginationInfo: ({ from, to, count }) => label("paginationInfo", { from: number.format(from), to: number.format(to), count: number.format(count) }),
+      previousPage: label("previousPage"),
+      nextPage: label("nextPage"),
+      goToPage: (page) => label("goToPage", { page: number.format(page) }),
+      paginationEllipsis: label("paginationEllipsis"),
+      filterSelectedCount: (count) => translator.plural("hyperReui.grid.filterSelectedCount", count),
+      filterNoResults: label("filterNoResults"),
+      filterClear: label("filterClear"),
+      ...overrides?.labels,
+    }
+    return { labels }
+  }, [locale, translator, overrides])
 }

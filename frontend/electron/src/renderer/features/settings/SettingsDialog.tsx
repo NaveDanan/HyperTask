@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { UserProfilePB } from '@shared/protobuf/hyper-user/user_profile_pb';
 import { UserEventGetUserProfile } from '@/backend/events';
-import { Archive, Bell, BookOpen, CreditCard, Database, Flag, Gem, Globe, Keyboard, LayoutDashboard, ListTodo, Mic, Monitor, Palette, Plug, ShieldCheck, UserRound, Users, X } from 'lucide-react';
+import { Archive, Bell, BookOpen, CreditCard, Database, Flag, Gem, Globe, Keyboard, LayoutDashboard, Mic, Monitor, Palette, Plug, ShieldCheck, UserRound, Users, X } from 'lucide-react';
+import { HyperListTodoIcon } from '@/components/HyperDirectionalIcon';
 import { NavItem } from '@/components/app/nav';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -39,40 +40,32 @@ import { HyperAppearancePage } from './appearance/HyperAppearancePage';
 import { SettingsBreadcrumbBar } from './appearance/appearance-layout';
 import { HyperDesktopSettingsSection } from './HyperDesktopSettingsSection';
 
-const desktopLabel = (tr: (key: string) => string) => {
-  const value = tr('hyperDesktop.menuLabel');
-  return value === 'hyperDesktop.menuLabel' ? 'Desktop' : value;
-};
-
-const MENU: Record<SettingsMenuPage, { label: (tr: (key: string) => string) => string; icon: () => ReactNode }> = {
-  [SettingsPage.account]: { label: (tr) => tr('settings.accountPage.menuLabel'), icon: () => <UserRound className="size-4" /> },
-  // [CUSTOM] hard-coded English label. The Workspace page used to be this entry, see HyperAppearancePage.
-  [SettingsPage.appearance]: { label: () => 'Appearance', icon: () => <Palette className="size-4" /> },
-  [SettingsPage.desktop]: { label: desktopLabel, icon: () => <Monitor className="size-4" /> },
-  [SettingsPage.workspace]: { label: (tr) => tr('settings.workspacePage.menuLabel'), icon: () => <LayoutDashboard className="size-4" /> },
-  [SettingsPage.member]: { label: (tr) => tr('settings.appearance.members.label'), icon: () => <Users className="size-4" /> },
-  [SettingsPage.manageData]: { label: (tr) => tr('settings.manageDataPage.menuLabel'), icon: () => <Database className="size-4" /> },
-  // [CUSTOM] hard-coded English label: the Trash page, under its Settings name.
-  [SettingsPage.archived]: { label: () => 'Archived', icon: () => <Archive className="size-4" /> },
-  [SettingsPage.notifications]: { label: (tr) => tr('settings.menu.notifications'), icon: () => <Bell className="size-4" /> },
-  [SettingsPage.connections]: { label: () => 'Connections', icon: () => <Plug className="size-4" /> },
-  [SettingsPage.taskHub]: { label: () => 'Task Hub', icon: () => <ListTodo className="size-4" /> },
-  [SettingsPage.skills]: { label: () => 'Skills', icon: () => <BookOpen className="size-4" /> },
-  // [CUSTOM] hard-coded English labels.
-  [SettingsPage.companyCertificates]: { label: () => 'Certificates', icon: () => <ShieldCheck className="size-4" /> },
-  [SettingsPage.shortcuts]: { label: (tr) => tr('settings.shortcutsPage.menuLabel'), icon: () => <Keyboard className="size-4" /> },
-  [SettingsPage.voice]: { label: () => 'Voice', icon: () => <Mic className="size-4" /> },
-  [SettingsPage.sites]: { label: (tr) => tr('settings.sites.title'), icon: () => <Globe className="size-4" /> },
-  [SettingsPage.plan]: { label: (tr) => tr('settings.planPage.menuLabel'), icon: () => <Gem className="size-4" /> },
-  [SettingsPage.billing]: { label: (tr) => tr('settings.billingPage.menuLabel'), icon: () => <CreditCard className="size-4" /> },
-  [SettingsPage.featureFlags]: { label: () => 'Feature Flags', icon: () => <Flag className="size-4" /> },
+const MENU: Record<SettingsMenuPage, { icon: () => ReactNode }> = {
+  [SettingsPage.account]: { icon: () => <UserRound className="size-4" /> },
+  [SettingsPage.appearance]: { icon: () => <Palette className="size-4" /> },
+  [SettingsPage.desktop]: { icon: () => <Monitor className="size-4" /> },
+  [SettingsPage.workspace]: { icon: () => <LayoutDashboard className="size-4" /> },
+  [SettingsPage.member]: { icon: () => <Users className="size-4" /> },
+  [SettingsPage.manageData]: { icon: () => <Database className="size-4" /> },
+  [SettingsPage.archived]: { icon: () => <Archive className="size-4" /> },
+  [SettingsPage.notifications]: { icon: () => <Bell className="size-4" /> },
+  [SettingsPage.connections]: { icon: () => <Plug className="size-4" /> },
+  [SettingsPage.taskHub]: { icon: () => <HyperListTodoIcon className="size-4" /> },
+  [SettingsPage.skills]: { icon: () => <BookOpen className="size-4" /> },
+  [SettingsPage.companyCertificates]: { icon: () => <ShieldCheck className="size-4" /> },
+  [SettingsPage.shortcuts]: { icon: () => <Keyboard className="size-4" /> },
+  [SettingsPage.voice]: { icon: () => <Mic className="size-4" /> },
+  [SettingsPage.sites]: { icon: () => <Globe className="size-4" /> },
+  [SettingsPage.plan]: { icon: () => <Gem className="size-4" /> },
+  [SettingsPage.billing]: { icon: () => <CreditCard className="size-4" /> },
+  [SettingsPage.featureFlags]: { icon: () => <Flag className="size-4" /> },
 };
 
 function SettingsMenu({ pages, current }: { pages: ReturnType<typeof visibleSettingsPages>; current: SettingsPage }) {
   const { tr } = useTr();
-  return <nav className="flex h-full w-32 shrink-0 flex-col gap-px overflow-y-auto border-r bg-sidebar p-2 sm:w-48 md:w-56">
-    <div className="px-2 pt-2 pb-2 text-xs font-medium text-muted-foreground">{tr('settings.title')}</div>
-    {pages.map((page) => <NavItem key={page} label={MENU[page].label(tr)} icon={MENU[page].icon()} active={page === current}
+  return <nav aria-label={tr('hyperSettings.navigation.title')} className="flex h-full w-32 shrink-0 flex-col gap-px overflow-y-auto border-e bg-sidebar p-2 sm:w-48 md:w-56">
+    <div className="px-2 pt-2 pb-2 text-xs font-medium text-muted-foreground">{tr('hyperSettings.navigation.title')}</div>
+    {pages.map((page) => <NavItem key={page} label={tr('hyperSettings.navigation.' + page)} icon={MENU[page].icon()} active={page === current}
       role="button" tabIndex={0} data-selected={page === current ? 'true' : undefined}
       onClick={() => settingsDialogActions.setSelectedPage(page)}
       onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') settingsDialogActions.setSelectedPage(page); }} />)}
@@ -94,6 +87,7 @@ function useWindowSize() {
  * so they render nothing.
  */
 function SettingsView({ page, props }: { page: SettingsPage; props: SettingsPageProps & { snapshot: UserProfilePB } }) {
+  const { tr } = useTr();
   switch (page) {
     case SettingsPage.account:
       return <AccountPage {...props} snapshotAuthType={props.snapshot.userAuthType} />;
@@ -106,7 +100,7 @@ function SettingsView({ page, props }: { page: SettingsPage; props: SettingsPage
     case SettingsPage.manageData:
       return <ManageDataPage {...props} />;
     case SettingsPage.archived:
-      return <TrashPage title="Archived" className="p-0" />;
+      return <TrashPage title={tr('hyperSettings.navigation.archived')} className="p-0" />;
     case SettingsPage.notifications:
       return <NotificationsPage {...props} />;
     case SettingsPage.connections:
@@ -176,7 +170,7 @@ function SettingsDialog({ close }: { close: () => void }) {
       <SettingsMenu pages={pages} current={page} />
       {page === SettingsPage.appearance || page === SettingsPage.desktop || page === SettingsPage.voice || page === SettingsPage.connections || page === SettingsPage.skills ? (
         <div className="flex h-full min-w-0 flex-1 flex-col">
-          <SettingsBreadcrumbBar root={tr('settings.title')} section={MENU[page].label(tr)} onClose={close} />
+          <SettingsBreadcrumbBar root={tr('hyperSettings.navigation.title')} section={tr('hyperSettings.navigation.' + page)} onClose={close} />
           <ScrollArea key={page} className="min-h-0 flex-1">
             <div className="mx-auto w-full max-w-4xl px-5 pt-6 pb-12 sm:px-6">
               <SettingsView key={page} page={page} props={pageProps} />
@@ -191,7 +185,7 @@ function SettingsDialog({ close }: { close: () => void }) {
               <SettingsView key={page} page={page} props={pageProps} />
             </div>
           </ScrollArea>
-          <Button variant="ghost" size="icon-sm" className="absolute top-3 right-3" aria-label="Close" onClick={close}><X className="size-4" /></Button>
+          <Button variant="ghost" size="icon-sm" className="absolute top-3 end-3" aria-label={tr('hyperSettings.navigation.close')} onClick={close}><X className="size-4" /></Button>
         </div>
       )}
     </div>

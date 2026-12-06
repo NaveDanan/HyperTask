@@ -6,6 +6,7 @@ import { hyperBoardOptionColor } from '@/features/hyper-database/views/board/hyp
 import { HyperExpandablePopover } from '@/features/hyper-database/views/board/HyperToolbarControls';
 import { cn } from '@/lib/utils';
 import type { HyperHomeProjectOption } from './useHyperHomeKanbanSync';
+import { useTr } from '@/i18n';
 
 export interface HyperHomeProjectFilterProps {
   projects: readonly HyperHomeProjectOption[];
@@ -28,26 +29,27 @@ export function HyperHomeProjectFilter({
   onSelectAllProjects,
   disabled,
 }: HyperHomeProjectFilterProps) {
+  const { tr, plural } = useTr();
   const isFiltered = selectedProjects.size > 0;
   const selectedOptions = projects.filter(project => selectedProjects.has(project.key));
   const namedProjects = projects.filter(project => !project.unassigned);
   const unassignedProject = projects.find(project => project.unassigned);
 
   const label = !isFiltered
-    ? 'All projects'
+    ? tr('hyperWorkspace.home.allProjects')
     : selectedProjects.size === 1
-      ? (selectedOptions[0]?.name ?? '1 project')
-      : `${selectedProjects.size} projects`;
+      ? (selectedOptions[0]?.unassigned ? tr('hyperWorkspace.home.noProject') : selectedOptions[0]?.name ?? plural('hyperWorkspace.home.projectsCount', 1))
+      : plural('hyperWorkspace.home.projectsCount', selectedProjects.size);
 
   const tooltip = !isFiltered
-    ? 'Projects: All projects'
+    ? tr('hyperWorkspace.home.allProjectsTooltip')
     : selectedOptions.length
-      ? `Projects: ${selectedOptions.map(option => option.name).join(', ')}`
-      : `Projects: ${selectedProjects.size} selected`;
+      ? tr('hyperWorkspace.home.projectsTooltip', { namedArgs: { projects: selectedOptions.map(option => option.unassigned ? tr('hyperWorkspace.home.noProject') : option.name).join(', ') } })
+      : tr('hyperWorkspace.home.projectsSelected', { namedArgs: { count: selectedProjects.size } });
 
   const ariaLabel = !isFiltered
-    ? 'Filter by project: All projects'
-    : `Filter by project: ${label}`;
+    ? tr('hyperWorkspace.home.allProjectsFilter')
+    : tr('hyperWorkspace.home.projectFilter', { namedArgs: { label } });
 
   return (
     <HyperExpandablePopover
@@ -63,7 +65,7 @@ export function HyperHomeProjectFilter({
     >
       <div data-hyper-home-project-filter="true" className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
-          <PopoverTitle>Projects</PopoverTitle>
+          <PopoverTitle>{tr('hyperWorkspace.home.projects')}</PopoverTitle>
           {isFiltered ? (
             <Button
               type="button"
@@ -71,9 +73,7 @@ export function HyperHomeProjectFilter({
               size="xs"
               className="h-6 px-1.5 text-xs text-muted-foreground hover:text-foreground"
               onClick={onSelectAllProjects}
-            >
-              Reset
-            </Button>
+            >{tr('hyperWorkspace.home.reset')}</Button>
           ) : null}
         </div>
 
@@ -87,7 +87,7 @@ export function HyperHomeProjectFilter({
               if (checked || isFiltered) onSelectAllProjects();
             }}
           />
-          <span className="min-w-0 flex-1 truncate">All projects</span>
+          <span className="min-w-0 flex-1 truncate">{tr('hyperWorkspace.home.allProjects')}</span>
           {totalCardCount !== undefined ? (
             <span className="shrink-0 text-xs font-normal text-muted-foreground tabular-nums">{totalCardCount}</span>
           ) : null}
@@ -113,7 +113,7 @@ export function HyperHomeProjectFilter({
                     project.color !== undefined ? hyperBoardOptionColor(project.color).dot : 'bg-muted-foreground/50',
                   )}
                 />
-                <bdi dir="auto" className="min-w-0 flex-1 truncate text-left">
+                <bdi dir="auto" className="min-w-0 flex-1 truncate hyper-text-ui-start">
                   {project.name}
                 </bdi>
                 <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{project.count}</span>
@@ -130,16 +130,14 @@ export function HyperHomeProjectFilter({
                   onCheckedChange={() => onToggleProject(unassignedProject.key)}
                 />
                 <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-muted-foreground/40" />
-                <span className="min-w-0 flex-1 truncate">{unassignedProject.name}</span>
+                <span className="min-w-0 flex-1 truncate">{tr('hyperWorkspace.home.noProject')}</span>
                 <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{unassignedProject.count}</span>
               </label>
             ) : null}
           </div>
         ) : null}
         {namedProjects.length === 0 && (
-          <p className="border-t border-border pt-2 text-xs text-muted-foreground">
-            No projects yet. Project tasks and events will appear here automatically.
-          </p>
+          <p className="border-t border-border pt-2 text-xs text-muted-foreground">{tr('hyperWorkspace.home.noProjects')}</p>
         )}
       </div>
     </HyperExpandablePopover>

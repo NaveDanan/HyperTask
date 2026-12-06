@@ -38,7 +38,7 @@ import { hyperBotFileTools } from './HyperBotFileTools';
 import { hyperBotArtifactTools } from './HyperBotArtifactTools';
 import { HyperBotArtifactTemplates } from './HyperBotArtifactTemplates';
 import { hyperBotArtifactTemplateTools } from './HyperBotArtifactTemplateTools';
-import { hyperBotExcelLiveAvailability, hyperBotExcelLiveTools } from './HyperBotExcelLiveTools';
+import { hyperBotExcelLiveAvailability, hyperBotExcelLivePrepare, hyperBotExcelLiveTools, onHyperBotExcelLiveChange } from './HyperBotExcelLiveTools';
 import { HyperArtifactBridge } from './HyperArtifactBridge';
 import { HYPER_BOT_ARTIFACT_SKILLS, HYPER_BOT_ARTIFACT_SKILLS_ADDED, HYPER_LIVE_EXCEL_SKILL } from '@shared/HyperBotArtifactSkills';
 import type { HyperBotProjectResolver } from '@shared/HyperBotFiles';
@@ -61,7 +61,7 @@ import { registerHyperAssistantIpc } from './HyperAssistantIpc';
 import { registerHyperDesktopIpc } from './HyperDesktopIpc';
 import { HyperDesktopSettings, isHyperAutoStartLaunch } from './HyperDesktopSettings';
 import { HyperGlobalShortcuts } from './HyperGlobalShortcuts';
-import { HyperTray } from './HyperTray';
+import { HYPER_TRAY_LOCALE_CACHE, HyperTray, hyperReadCoreAppearanceLocale, resolveHyperTrayLocale } from './HyperTray';
 import { HyperTrustedWindows } from './HyperTrustedWindows';
 import {
   HYPER_UPDATE_CHECK_INTERVAL,
@@ -87,7 +87,7 @@ import path from 'node:path';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, net, safeStorage, session, shell } from 'electron';
 import { IpcChannel as C, type AppInfo, type CoreInitConfig, type FileFilter } from '@shared/api';
 import { HyperDesktopChannel, type HyperDesktopOpenMainTarget } from '@shared/HyperDesktop';
-import { HyperUpdateChannel } from '@shared/HyperUpdates';
+import { HYPER_UPDATE_ERRORS, HyperUpdateChannel } from '@shared/HyperUpdates';
 import { isVendorUrl } from '@shared/self-hosted-policy';
 import { scheduleCapture } from './capture';
 import { coreBinaryPath } from './core/binary';
@@ -121,6 +121,8 @@ function supportDirectory(): string {
 
 const appRoot = path.resolve(__dirname, '../..');
 const prefs = new SharedPreferences(path.join(supportDirectory(), 'shared_preferences.json'));
+/** Main's copy of the saved app language (the core's appearance locale), read at startup before any window opens. */
+let hyperSavedLocale: string | null = null;
 const jiraCredentials = new HyperHubJiraCredentials(supportDirectory);
 const core = new CoreProcess(coreBinaryPath(appRoot, app.isPackaged));
 // Document pages and Hyper-Bot save HyperDocuments through one serialized, version-checked writer in this process.
@@ -132,6 +134,9 @@ const hyperKeycloak = new HyperKeycloak(url => shell.openExternal(url), (url, in
 let coreStarted: Promise<void> | null = null;
 /** Only the latest CoreInit may publish its server to Keycloak sign-in. */
 let coreInitGeneration = 0;
+/** Settles on the first successful CoreInit; the core answers settings only after it. */
+let hyperCoreInitDone: () => void = () => {};
+const hyperCoreInitialized = new Promise<void>((resolve) => { hyperCoreInitDone = resolve; });
 let hyperBots: HyperBotsHub | null = null;
 /** Reminders for Hyper-Bot core tools; set once the Reminders IPC is registered (after the bots hub). */
 let hyperReminderBots: HyperRemindersBots | undefined;
@@ -380,7 +385,7 @@ function createHyperBots(newsletter: HyperNewsletterConnection) {
       const artifactTemplates = new HyperBotArtifactTemplates(directory);
       const projectDocuments = new HyperBotsProjectDocuments(requestCore, user.key, HYPER_BOTS_PROJECT_DOCUMENT_OPENUI);
       return new HyperBotsRuntime({ store, engine, defaultModel, workspace, vault, resolveProject,
-        liveExcel: signal => hyperBotExcelLiveAvailability(hyperArtifactBridge(), { signal }),
+        liveExcel: signal => hyperBotExcelLivePrepare(hyperArtifactBridge(), { signal }),
         tools: new HyperBotsTools([
           ...hyperBotFileTools(workspace, resolveProject),
           ...hyperBotArtifactTools(workspace, hyperArtifactBridge(), resolveProject, artifactTemplates),
@@ -405,6 +410,8 @@ function createHyperBots(newsletter: HyperNewsletterConnection) {
     onOutlookPresenceChange: hyperOutlookPresence.onChange,
     connections: (user: HyperBotsUser) => hyperBotsConnections({ endpoint, outlook: hyperOutlook, jira: () => jira(user), newsletter: () => newsletter.status(user.key),
       excel: () => hyperBotExcelLiveAvailability(hyperArtifactBridge(), { install: false }) }),
+    prepareLiveExcel: () => hyperBotExcelLivePrepare(hyperArtifactBridge(), { retry: true }),
+    onLiveExcelChange: onHyperBotExcelLiveChange,
     models: async () => {
       try {
         const saved = JSON.parse(await fs.readFile(path.join(supportDirectory(), 'local_ai', 'openai-endpoint.json'), 'utf8'));
@@ -486,6 +493,12 @@ function registerIpc() {
     trustedWindows,
     getSettings: () => desktopSettings.getSnapshot(),
     setSettings: (patch) => desktopSettings.update(patch),
+    setLocale: async (locale) => {
+      hyperSavedLocale = locale;
+      hyperTray.setLocale(locale);
+      await prefs.set(HYPER_TRAY_LOCALE_CACHE, locale);
+    },
+    getSavedLocale: () => hyperSavedLocale,
     resizeOverlay: (bounds) => voiceOverlay.resize(bounds),
     hideOverlay: () => voiceOverlay.hide(),
     openMain: (target) => openMainTarget(target),
@@ -526,6 +539,7 @@ function registerIpc() {
     const finishHubTransition = taskHub.begin('CoreInit');
     const result = await core.init(config).finally(finishHubTransition);
     openBotSessions.completeNativeTransition(transition.version, result === 0);
+    if (result === 0) hyperCoreInitDone();
     nodSessions.completeNativeTransition(nodTransition, result === 0);
     if (generation === coreInitGeneration && result === 0 && config.authenticator_type === 2) {
       const base = config.hypertask_cloud_config?.base_url ?? null;
@@ -728,7 +742,7 @@ if (!app.requestSingleInstanceLock()) {
         await cleanupHyperUpdateCache(updateCacheDir);
         updateInstallError = await takeHyperInstallError(updateCacheDir);
       } catch {
-        updateInstallError = 'Unable to prepare app updates. Check that the app data folder is writable and restart the app.';
+        updateInstallError = HYPER_UPDATE_ERRORS.prepare;
       }
     }
     const updateNetFetch = ((input: string, init?: RequestInit) => net.fetch(input, init)) as typeof fetch;
@@ -780,11 +794,19 @@ if (!app.requestSingleInstanceLock()) {
     hyperUpdateTimer.unref();
     globalShortcuts.register();
     registerIpc();
-    try {
-      hyperTray.init();
-    } catch (error) {
-      console.warn('[hyper-desktop] system tray unavailable', error);
-    }
+    // Without main's saved copy (first start after an upgrade) the tray waits briefly for the core's appearance
+    // setting, so its first menu is already in the saved language. The window's later report still updates it.
+    void (async () => {
+      const trayLocale = await resolveHyperTrayLocale({
+        cached: await prefs.get(HYPER_TRAY_LOCALE_CACHE),
+        readCore: async () => { await hyperCoreInitialized; return hyperReadCoreAppearanceLocale(core.request.bind(core)); },
+      });
+      if (trayLocale) {
+        hyperSavedLocale ??= trayLocale;
+        hyperTray.setLocale(hyperSavedLocale);
+      }
+      if (!isQuitting) hyperTray.init();
+    })().catch((error: unknown) => console.warn('[hyper-desktop] system tray unavailable', error));
     hyperOutlookPresence.start();
     // The renderer-reported 'last Bots user' is retired: the account now always comes from the core.
     void Promise.resolve().then(() => prefs.remove('hyperBots.userId')).catch(() => {});

@@ -1,7 +1,7 @@
 import { fromBinary } from '@bufbuild/protobuf';
 import { app, BrowserWindow, ipcMain, Notification, powerMonitor, type IpcMainInvokeEvent } from 'electron';
 import { WorkspaceLatestPBSchema } from '@shared/protobuf/hyper-folder/workspace_pb';
-import { HyperRemindersChannel as Channel, hyperReminderCommand, hyperReminderWorkspace } from '@shared/HyperReminders';
+import { HyperRemindersChannel as Channel, hyperReminderCommand, hyperReminderKindName, hyperReminderShownTitle, hyperReminderWorkspace } from '@shared/HyperReminders';
 import { HyperReminders, hyperRemindersBots } from './HyperReminders';
 import type { HyperCloudClient } from './HyperCloudClient';
 import { hyperBotsReadIdentity } from './HyperBotsHub';
@@ -31,7 +31,7 @@ export function registerHyperRemindersIpc(options: {
       const hebrew = /^he(?:-|$)/.test(locale);
       const title = reminder.missed ? (hebrew ? 'תזכורת שהוחמצה' : 'Missed reminder') : (hebrew ? 'תזכורת' : 'Reminder');
       try {
-        const notification = new Notification({ title: 'HyperTask · ' + title, body: reminder.input.title });
+        const notification = new Notification({ title: 'HyperTask · ' + title, body: hyperReminderShownTitle(reminder.input, kind => hyperReminderKindName(kind, locale)) });
         native.add(notification);
         notification.once('close', () => native.delete(notification));
         if (!app.isPackaged) notification.once('show', () => console.debug('[hyper-reminders] Native notification shown.'));

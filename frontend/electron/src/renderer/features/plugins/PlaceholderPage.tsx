@@ -1,3 +1,4 @@
+import { useTr } from '@/i18n';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ViewLayoutPB, type ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { CalendarDays, ChartGantt, FileText, MessageSquareText, SquareCheckBig, SquareKanban, Table2 } from 'lucide-react';
@@ -14,13 +15,14 @@ import { HyperProjectPage } from '../hyper-home/HyperProjectPage';
 
 export const PLACEHOLDER_LINE = 'This page type opens in a later milestone of the Electron port.';
 
-export function PlaceholderMessage({ icon, name, description = PLACEHOLDER_LINE }: { icon: ReactNode; name: string; description?: string }) {
+export function PlaceholderMessage({ icon, name, description }: { icon: ReactNode; name: string; description?: string }) {
+  const { tr } = useTr();
   return (
     <Empty className="h-full">
       <EmptyHeader className="max-w-md">
         {icon && <EmptyMedia variant="icon">{icon}</EmptyMedia>}
-        <EmptyTitle>{name}</EmptyTitle>
-        <EmptyDescription>{description}</EmptyDescription>
+        <EmptyTitle><bdi>{name}</bdi></EmptyTitle>
+        <EmptyDescription>{description ?? tr('hyperView.unavailablePageType')}</EmptyDescription>
       </EmptyHeader>
     </Empty>
   );
@@ -38,6 +40,7 @@ export function HyperLayoutIcon({ layout, hyperLayout, className }: { layout: Vi
  * permanently → onDeleted), databases close as soon as a trash notification carries an index.
  */
 export function ViewPlaceholderPage({ view, context }: { view: ViewPB; context: PluginContext }) {
+  const { tr } = useTr();
   const notifier = useViewPluginNotifier();
   const scope = useViewScope();
   const current = notifier?.view ?? view;
@@ -60,7 +63,7 @@ export function ViewPlaceholderPage({ view, context }: { view: ViewPB; context: 
   const placeholder = <PlaceholderMessage
     icon={icon ? <span className="text-2xl"><RawEmojiIcon icon={icon} size={24} /></span> : <HyperLayoutIcon layout={current.layout} className="size-5" />}
     name={nameOrDefault(current)}
-    description={view.layout === ViewLayoutPB.Chat ? 'OpenBot Chat has been retired. To start a new conversation, open Hyper-Bot.' : undefined}
+    description={view.layout === ViewLayoutPB.Chat ? tr('hyperView.retiredChat') : undefined}
   />;
   return (
     <div className="flex h-full flex-col">

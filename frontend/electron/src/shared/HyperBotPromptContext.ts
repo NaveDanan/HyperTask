@@ -12,6 +12,18 @@ export function hyperBotPromptRoutingText(text: string): string {
 
 const fencePattern = /^[ \t]{0,3}(~{3,}|`{3,})(.*)$/;
 
+const PERSON_MENTION_RE = /@\[((?:\\.|[^\]\\\r\n])*)\]\(mailto:([^\s()]+)\)/gu;
+const PERSON_EMAIL_RE = /^[^\s@<>()[\]\\]+@[^\s@<>()[\]\\]+\.[^\s@<>()[\]\\]+$/u;
+/** Renders serialized `@[Name](mailto:email)` mentions cleanly as `@Name <email>` for LLM prompts. */
+export function hyperBotsPromptText(text: string): string {
+  return hyperBotMapPromptProse(text, line => line.replace(PERSON_MENTION_RE, (full, rawName: string, rawEmail: string) => {
+    const email = rawEmail.toLowerCase();
+    if (!PERSON_EMAIL_RE.test(email)) return full;
+    const name = rawName.replace(/\\(.)/gu, '$1');
+    return `@${name} <${email}>`;
+  }));
+}
+
 export function hyperBotMapPromptProse(text: string, prose: (line: string) => string, context = (line: string) => line): string {
   let fence: string | undefined;
   return text.split('\n').map((line, index, lines) => {

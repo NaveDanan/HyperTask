@@ -23,6 +23,10 @@ import { HyperGridView } from './views/HyperGridView';
 import { HyperCalendarView } from './views/HyperCalendarView';
 import { HyperCalendarNoDatePopover } from './views/calendar/HyperCalendarNoDatePopover';
 import { HyperCalendarEventDialog } from './views/calendar/HyperCalendarEventDialog';
+import { decodeHyperCell, hyperDatabaseCheckboxLabel } from './HyperCellCodec';
+import { CheckboxCellDataPBSchema } from '@shared/protobuf/hyper-database2/checkbox_entities_pb';
+import { setLocale, tr } from '@/i18n';
+import { withHyperTestLocale } from '@/i18n/HyperLocaleTestHelpers';
 
 // Execute real adapter effects and handlers with a stable React hook dispatcher.
 // Native I/O is mocked, and vendor widgets are never rendered or modified.
@@ -96,6 +100,17 @@ it('retains all Gantt dates and complete numeric scaling, then reloads schema ch
   const next = await flush(work); expect(next.events).toHaveLength(25); expect(next.fraction).toBe(false);
   expect(getCell.mock.calls.length).toBeGreaterThan(before);
   expect(next.tasks.get('row-0')?.progress).toBe(0.5);
+});
+it('relabels an untitled Gantt task after a language switch', async () => {
+  const { view, getCell } = setup(1);
+  const original = getCell.getMockImplementation()!;
+  getCell.mockImplementation(async request => request.fieldId === 'title' ? { ok: true as const, value: create(CellPBSchema, { rowId: request.rowId, fieldId: 'title', data: new Uint8Array() }) } : original(request));
+  const work = () => useHyperGanttData({ controller, state: controller.state, view });
+  await withHyperTestLocale('en-US', async () => {
+    expect((await flush(work)).tasks.get('row-0')?.title).toBe('Untitled');
+    await setLocale('he');
+    expect(render(work).tasks.get('row-0')?.title).toBe('ללא כותרת');
+  });
 });
 it('rolls queued failed Gantt settings back to the persisted configuration and rebases later patches', async () => {
   const { view } = setup(1); const work = () => useHyperGanttData({ controller, state: controller.state, view });
@@ -192,6 +207,42 @@ it('opens an undated row with a failed title read as read-only and never writes 
   find(content, e => e.type === 'form').props.onSubmit({ preventDefault: vi.fn() }); await settle();
   expect(write).not.toHaveBeenCalled();
 });
+it('keeps a blank row title blank in Hebrew when only the date changes', async () => {
+  await withHyperTestLocale('he', async () => {
+    const { fields, view } = setup(1);
+    hooks.calendar = { dateField: fields[1], dateFields: [fields[1]], primaryField: fields[0], colorField: undefined, colorFields: [], events: [], noDateRows: [{ rowId: 'row-0', title: '' }], refetch: vi.fn(), loading: false, error: null, setting: null };
+    vi.spyOn(controller, 'scanRows').mockResolvedValue({ 'row-0': { date: { kind: 'date', timestamp: null, endTimestamp: null, isRange: false, includeTime: false, reminderId: '', display: '' }, title: { kind: 'text', text: '', display: '' } } });
+    vi.spyOn(controller, 'loadRows').mockResolvedValue(undefined);
+    const write = vi.spyOn(controller, 'updateCell').mockResolvedValue(undefined);
+    const wrapper = HyperCalendarView({ controller, state: controller.state, view });
+    const work = () => (wrapper.type as any)({ controller, state: controller.state, view });
+    let tree = render(work);
+    // A scheduled row with a blank title is listed under the localized fallback.
+    find(tree, e => e.props?.onEventClick).props.onEventClick({ key: 'row-0', eventId: 'row-0', event: { id: 'row-0', title: tr('hyperDatabase.untitled'), data: { dateFieldId: 'date' } } }, { preventDefault: vi.fn() }); await settle(); tree = render(work);
+    const dialog = find(tree, e => e.type === HyperCalendarEventDialog);
+    expect(dialog.props.initial.title).toBe('');
+    hooks.values = []; hooks.effects = []; hooks.pending = [];
+    const content = () => render(() => HyperCalendarEventDialog(dialog.props));
+    const title = find(content(), e => e.props?.id === 'hyper-review-id-title');
+    expect(title.props.value).toBe(''); expect(title.props.placeholder).toBe(tr('hyperDatabase.untitled')); expect(title.props.placeholder).not.toBe('Untitled');
+    find(content(), e => e.props?.id === 'hyper-review-id-start-date').props.onChange({ target: { value: '2026-12-01' } });
+    find(content(), e => e.type === 'form').props.onSubmit({ preventDefault: vi.fn() }); await settle();
+    expect(write).toHaveBeenCalledWith('row-0', 'date', expect.objectContaining({ kind: 'date' }));
+    expect(write.mock.calls.some(([, fieldId]) => fieldId === 'title')).toBe(false);
+  });
+});
+it('keeps copied and searched checkbox values stable in Hebrew and translates them on screen', async () => {
+  await withHyperTestLocale('he', async () => {
+    const checkbox = create(FieldPBSchema, { id: 'done', name: 'Done', fieldType: FieldType.Checkbox });
+    const cell = decodeHyperCell(create(CellPBSchema, { rowId: 'row-0', fieldId: 'done', data: toBinary(CheckboxCellDataPBSchema, create(CheckboxCellDataPBSchema, { isChecked: true })) }), checkbox);
+    expect(cell).toMatchObject({ kind: 'checkbox', checked: true, display: 'Checked' });
+    const state = { rowIds: ['row-0'], fields: [{ ...field('done', FieldType.Checkbox), proto: checkbox }], cells: { 'row-0': { done: cell } } } as any;
+    expect(HyperGridFilterRows(state, 'checked')).toEqual(['row-0']);
+    expect(hyperDatabaseCheckboxLabel(cell.display, tr)).toBe('מסומן');
+  });
+  expect(hyperDatabaseCheckboxLabel('Checked', tr)).toBe('Checked');
+  expect(hyperDatabaseCheckboxLabel('Yes', tr)).toBe('Yes');
+});
 
 
 it('updates the actual detail checklist slider without reopening completed items', async () => {
@@ -253,4 +304,18 @@ it('stages People on a new Calendar event and saves them only with the event', a
   const tree = render(work); expect(find(tree, e => e.type === HyperPeoplePicker).props.value).toBe(token);
   find(tree, e => e.type === 'form').props.onSubmit({ preventDefault: vi.fn() }); await settle();
   expect(save).toHaveBeenCalledWith('created', 'people', { kind: 'text', text: token }); expect(onSaved).toHaveBeenCalledOnce();
+});
+
+// These tests use a small React harness and call the component or hook directly.
+vi.mock('@/i18n', async (importOriginal) => {
+  const i18n = await importOriginal<typeof import('@/i18n')>();
+  return {
+    ...i18n,
+    useTr: () => ({ tr: i18n.tr, plural: i18n.plural }),
+    useHyperDirection: () => i18n.hyperDirection(i18n.useI18nStore.getState().locale),
+    useI18nStore: Object.assign(
+      (selector: (state: ReturnType<typeof i18n.useI18nStore.getState>) => unknown) => selector(i18n.useI18nStore.getState()),
+      i18n.useI18nStore,
+    ),
+  };
 });

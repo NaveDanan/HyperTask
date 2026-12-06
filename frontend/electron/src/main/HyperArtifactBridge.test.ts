@@ -208,6 +208,18 @@ describe('HyperArtifactBridge error handling and lifecycle', () => {
     expect(schema).toMatchObject({ ok: false, code: 'runtime_missing', unavailable: true });
   });
 
+  it('says whether a doctor call would reuse its cached result', async () => {
+    let now = 1_000;
+    const bridge = new HyperArtifactBridge({
+      runtimeDir: path.join(os.tmpdir(), 'does-not-exist-' + Date.now()), existsSync: () => false, doctorCacheTtlMs: 60_000, now: () => now,
+    });
+    expect(bridge.doctorCached()).toBe(false);
+    await bridge.doctor();
+    expect(bridge.doctorCached()).toBe(true);
+    now += 60_000;
+    expect(bridge.doctorCached()).toBe(false);
+  });
+
   it('handles missing python runner gracefully', async () => {
     const runtimeDir = makeTempDir();
     fs.mkdirSync(path.join(runtimeDir, 'src', 'artifact_runtime'), { recursive: true });

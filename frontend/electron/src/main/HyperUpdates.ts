@@ -2,8 +2,10 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
+  HYPER_UPDATE_ERRORS,
   HYPER_UPDATES_CHECK_INTERVAL_MS,
   HYPER_UPDATES_DEFAULT_URI,
+  hyperUpdateErrorCode,
   resolveHyperUpdateSource,
   validateHyperUpdateReleaseUri,
   type HyperUpdateInstallerInfo,
@@ -224,6 +226,7 @@ export function createHyperUpdateChecker({
     status: 'idle',
     release: null,
     error: installationError,
+    errorCode: hyperUpdateErrorCode(installationError),
     canInstall: Boolean(cacheDir && installUpdate),
     progress: null,
     releaseUri,
@@ -240,6 +243,8 @@ export function createHyperUpdateChecker({
 
   const publish = (changes: Partial<HyperUpdateState>): HyperUpdateState => {
     state = { ...state, ...changes };
+    // Every error goes out with its stable code, so the renderer can show it in the app's language.
+    state.errorCode = hyperUpdateErrorCode(state.error);
     if (!stopped) onChange({ ...state });
     return { ...state };
   };
@@ -262,7 +267,7 @@ export function createHyperUpdateChecker({
       return Promise.resolve(
         publish({
           status: 'error',
-          error: 'The configured release updates URI is invalid. Check Settings → Desktop.',
+          error: HYPER_UPDATE_ERRORS.invalidUri,
         }),
       );
     }
@@ -335,8 +340,8 @@ export function createHyperUpdateChecker({
         return publish({
           status: 'error',
           error: source.isGitHub
-            ? 'Unable to check GitHub. Try again later.'
-            : 'Unable to check for updates at the configured URI. Try again later.',
+            ? HYPER_UPDATE_ERRORS.checkGitHub
+            : HYPER_UPDATE_ERRORS.checkUri,
         });
       }
     })().finally(() => {
@@ -357,7 +362,7 @@ export function createHyperUpdateChecker({
       return Promise.resolve(
         publish({
           error:
-            'This release does not have an installer available for in-app updating. Open the release page to download it manually.',
+            HYPER_UPDATE_ERRORS.noInstaller,
         }),
       );
     }
@@ -380,7 +385,7 @@ export function createHyperUpdateChecker({
           headers: { 'User-Agent': 'HyperTask' },
         });
         if (!response.ok || !response.body) {
-          throw new HyperDownloadError('Unable to download the update. Try again later.');
+          throw new HyperDownloadError(HYPER_UPDATE_ERRORS.downloadLater);
         }
         const reader = response.body.getReader();
         const hash = createHash('sha256');
@@ -393,7 +398,7 @@ export function createHyperUpdateChecker({
             if (done) break;
             received += value.byteLength;
             if (received > installer.size) {
-              throw new HyperDownloadError('The installer size does not match the release. Download it again.');
+              throw new HyperDownloadError(HYPER_UPDATE_ERRORS.sizeMismatch);
             }
             hash.update(value);
             await file.writeFile(value);
@@ -410,7 +415,7 @@ export function createHyperUpdateChecker({
         file = null;
         signal.throwIfAborted();
         if (received !== installer.size || hash.digest('hex') !== installer.sha256) {
-          throw new HyperDownloadError('The installer could not be verified. Download it again.');
+          throw new HyperDownloadError(HYPER_UPDATE_ERRORS.unverified);
         }
         const target = path.join(directory, 'installer.exe');
         await fs.rename(partial, target);
@@ -432,7 +437,7 @@ export function createHyperUpdateChecker({
             ? null
             : error instanceof HyperDownloadError
               ? error.message
-              : 'Unable to download the update. Check your connection and try again.',
+              : HYPER_UPDATE_ERRORS.download,
         });
       }
     })().finally(() => {
@@ -461,7 +466,7 @@ export function createHyperUpdateChecker({
         return publish({
           status: 'available',
           progress: null,
-          error: 'Unable to start the update. Download it again and retry, or download the installer from the release page.',
+          error: HYPER_UPDATE_ERRORS.start,
         });
       }
     })().finally(() => {

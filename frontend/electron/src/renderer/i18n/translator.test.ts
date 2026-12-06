@@ -27,6 +27,17 @@ describe('Translator', () => {
     expect(t.plural('count', 5)).toBe('5 items');
   });
 
+  it('uses Hebrew plural categories and falls back per form', () => {
+    const hebrew = new Translator(
+      { count: { one: 'פריט אחד', two: 'שני פריטים' } },
+      { count: { one: '{} item', other: '{} items' } },
+      'he',
+    );
+    expect(hebrew.plural('count', 1)).toBe('פריט אחד');
+    expect(hebrew.plural('count', 2)).toBe('שני פריטים');
+    expect(hebrew.plural('count', 5)).toBe('5 items');
+  });
+
   it('reads the real en-US file the Flutter app uses', () => {
     const real = new Translator(en, en);
     expect(real.tr('signIn.loginTitle')).toBe('Login to HyperTask');

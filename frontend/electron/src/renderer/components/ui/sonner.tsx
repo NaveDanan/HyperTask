@@ -1,12 +1,29 @@
+import { useHyperDirection, useTr } from "@/i18n"
 import { useBrightness } from "@/theme/appearance-store"
 import { Toaster as Sonner, type ToasterProps } from "sonner"
 import { CircleCheckIcon, InfoIcon, TriangleAlertIcon, OctagonXIcon, Loader2Icon } from "lucide-react"
 
-const Toaster = ({ ...props }: ToasterProps) => {
+const rtlPositions = {
+  "top-left": "top-right",
+  "top-right": "top-left",
+  "bottom-left": "bottom-right",
+  "bottom-right": "bottom-left",
+  "top-center": "top-center",
+  "bottom-center": "bottom-center",
+} as const
+
+const Toaster = ({ dir, position = "bottom-right", toastOptions, ...props }: ToasterProps) => {
   const theme = useBrightness()
+  const appDirection = useHyperDirection()
+  const { tr } = useTr()
+  const direction = dir ?? appDirection
+  const anchor = direction === "rtl" ? rtlPositions[position] : position
 
   return (
     <Sonner
+      dir={direction}
+      position={anchor}
+      containerAriaLabel={tr('hyperWorkspace.common.notifications')}
       theme={theme}
       className="toaster group"
       icons={{
@@ -35,9 +52,9 @@ const Toaster = ({ ...props }: ToasterProps) => {
         } as React.CSSProperties
       }
       toastOptions={{
-        classNames: {
-          toast: "cn-toast",
-        },
+        closeButtonAriaLabel: tr('hyperWorkspace.common.closeToast'),
+        ...toastOptions,
+        classNames: { toast: "cn-toast", ...toastOptions?.classNames },
       }}
       {...props}
     />

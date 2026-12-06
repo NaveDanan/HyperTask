@@ -81,15 +81,15 @@ export function HyperTextAndLanguageSection() {
       ? LayoutDirectionPB.RTLLayout
       : LayoutDirectionPB.LTRLayout,
   );
-  const locale = useI18nStore((s) => s.locale);
 
   const textDirectionLabel = tr('settings.workspacePage.textDirection.title');
   const rtlItemsLabel = tr('settings.workspacePage.textDirection.enableRTLItems');
   const layoutDirectionLabel = tr('settings.workspacePage.layoutDirection.title');
+  const locale = useI18nStore((s) => s.locale);
   const languageLabel = tr('settings.workspacePage.language.title');
 
   return (
-    <SettingsSection id="appearance-text" title="Text & language">
+    <SettingsSection id="appearance-text" title={tr('hyperSettings.textAndLanguage')}>
       <SettingsRow
         title={textDirectionLabel}
         control={
@@ -131,6 +131,7 @@ export function HyperTextAndLanguageSection() {
           />
         }
       />
+      {/* The full language list; Settings → Desktop → Language offers English and Hebrew. Both save the same preference. */}
       <SettingsRow
         title={languageLabel}
         control={
@@ -141,7 +142,7 @@ export function HyperTextAndLanguageSection() {
               value: value as string,
               label: languageFromLocale(value),
             }))}
-            onChange={(next) => void appearanceActions.setLocale(next)}
+            onChange={(next) => void appearanceActions.setLocale(next).catch(console.error)}
           />
         }
       />
@@ -246,7 +247,7 @@ function DocumentWidthRow() {
     // A number, not KeyValueStorage's string, as setDouble writes.
     void window.hypertask.prefs.setDouble(DocumentAppearanceKeys.width, clamped);
   };
-  const label = tr('settings.appearance.documentSettings.width');
+  const label = tr('hyperSettings.document.width');
   return (
     <SettingsRow
       title={label}
@@ -273,8 +274,9 @@ function DocumentWidthRow() {
 }
 
 export function HyperDocumentSection() {
+  const { tr } = useTr();
   return (
-    <SettingsSection id="appearance-document" title="Document">
+    <SettingsSection id="appearance-document" title={tr('hyperSettings.textAndDocumentSettings.document')}>
       <DocumentColorRow kind="cursor" />
       <DocumentColorRow kind="selection" />
       <DocumentWidthRow />
@@ -285,8 +287,8 @@ export function HyperDocumentSection() {
 // ---- Date & time -------------------------------------------------------------------------
 
 /** DateTime.now().timeZoneName (the Windows long name, e.g. "Israel Standard Time"). */
-function timeZoneName(date: Date): string {
-  const part = new Intl.DateTimeFormat('en-US', { timeZoneName: 'long' })
+function timeZoneName(date: Date, locale: string): string {
+  const part = new Intl.DateTimeFormat(locale, { timeZoneName: 'long' })
     .formatToParts(date)
     .find((p) => p.type === 'timeZoneName');
   return part?.value ?? '';
@@ -302,8 +304,13 @@ const DATE_FORMATS: Array<{ value: UserDateFormatPB; label: string }> = [
 
 export function HyperDateTimeSection() {
   const { tr } = useTr();
+  const locale = useI18nStore(state => state.locale);
   const { dateFormat, timeFormat } = useAppearanceStore((s) => s.dateTime);
   const now = new Date();
+  const time = locale === 'en-US' ? formatTime(now, timeFormat) : new Intl.DateTimeFormat(locale, {
+    hour: 'numeric', minute: '2-digit', hour12: timeFormat !== UserTimeFormatPB.TwentyFourHour,
+  }).format(now);
+  const day = formatDate(now, dateFormat, false, undefined, locale);
   const hourLabel = tr('settings.workspacePage.dateTime.24HourTime');
   const dateFormatLabel = tr('settings.workspacePage.dateTime.dateFormat.label');
   return (
@@ -325,7 +332,7 @@ export function HyperDateTimeSection() {
       <SettingsRow
         title={dateFormatLabel}
         description={tr('settings.workspacePage.dateTime.example', {
-          args: [formatDate(now, dateFormat, false), formatTime(now, timeFormat), timeZoneName(now)],
+          args: [day, time, timeZoneName(now, locale)],
         })}
         control={
           <OptionSelect

@@ -1,11 +1,23 @@
-import { describe, expect, it, vi } from 'vitest';
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { HYPER_UPDATES_DEFAULT_URI } from '@shared/HyperUpdates';
-import { HyperDesktopSettingsView } from './HyperDesktopSettingsSection';
+import { setLocale } from '@/i18n';
+import { DEFAULT_DESKTOP_SETTINGS_SNAPSHOT, HyperDesktopSettingsView } from './HyperDesktopSettingsSection';
 
-vi.mock('@/i18n', () => ({
-  useTr: () => ({ tr: (key: string) => key }),
+vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+
+const saveLocale = vi.hoisted(() => vi.fn<(locale: string) => Promise<void>>());
+vi.mock('@/theme/appearance-store', () => ({
+  appearanceActions: { setLocale: saveLocale },
 }));
+
+afterEach(async () => {
+  await setLocale('en-US');
+  saveLocale.mockReset();
+});
 vi.mock('@/ui/toast', () => ({
   showToast: vi.fn(),
 }));
@@ -40,6 +52,41 @@ describe('HyperDesktopSettingsView', () => {
     expect(markup).toContain('Space');
     expect(markup).toContain('Active');
     expect(markup).not.toContain('OS login registration applies in the packaged desktop app');
+  });
+
+  it('switches the open Desktop settings view to Hebrew and back', async () => {
+    saveLocale.mockImplementation(async (locale) => { await setLocale(locale); });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+
+    try {
+      await act(async () => root.render(
+        <HyperDesktopSettingsView settings={DEFAULT_DESKTOP_SETTINGS_SNAPSHOT} onUpdate={vi.fn()} />,
+      ));
+      const select = container.querySelector<HTMLSelectElement>('#desktop-language-select')!;
+      expect(select.value).toBe('en-US');
+      expect([...select.options].map((option) => option.text)).toEqual(['English', 'עברית']);
+
+      const choose = async (locale: string) => act(async () => {
+        select.value = locale;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        await saveLocale.mock.results.at(-1)?.value;
+      });
+      await choose('he');
+      expect(saveLocale).toHaveBeenCalledWith('he');
+      expect(select.value).toBe('he');
+      expect(document.documentElement.dir).toBe('rtl');
+      expect(container.textContent).toContain('הפעלה ורקע');
+      expect(container.querySelector('[role="switch"]')).toBeTruthy();
+
+      await choose('en-US');
+      expect(document.documentElement.dir).toBe('ltr');
+      expect(container.textContent).toContain('Startup & Background');
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+    }
   });
 
   it('shows dev/packaged notice and hotkey conflict hint when not applied or not registered', () => {

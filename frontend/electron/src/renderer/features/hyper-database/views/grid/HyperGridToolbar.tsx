@@ -1,3 +1,4 @@
+import { useTr } from '@/i18n';
 import { HyperPeoplePicker } from '@/features/hyper-people/HyperPeoplePicker';
 import { hyperIsPeopleField } from '@/features/hyper-people/HyperPeopleProperty';
 import { useState } from 'react';
@@ -34,13 +35,14 @@ export function HyperGridToolbar(
     clearSelection: () => void;
   },
 ) {
+  const { tr, plural } = useTr();
   const grid = useHyperGrid();
   const [dragged, setDragged] = useState<string | null>(null);
   const firstSelect = grid.fields.find(field => field.type === FieldType.SingleSelect);
 
   if (selected.length) return (
-    <div className='flex min-h-8 flex-wrap items-center gap-2' aria-label='Selected rows'>
-      <span className='mr-2 text-sm font-medium'>{`${selected.length} selected`}</span>
+    <div className='flex min-h-8 flex-wrap items-center gap-2' aria-label={tr('hyperDatabase.selectedRows')}>
+      <span className='me-2 text-sm font-medium'>{plural('hyperDatabase.selectedCount', selected.length)}</span>
       <Button
         variant='ghost'
         onClick={() => void grid.run(async () => {
@@ -49,10 +51,10 @@ export function HyperGridToolbar(
 
           clearSelection();
         })}>
-        <Copy className='size-4' />Duplicate</Button>
+        <Copy className='size-4' />{tr('hyperDatabase.duplicate')}</Button>
       <Button variant='destructive' onClick={() => grid.deleteRows(selected)}>
-        <Trash2 className='size-4' />Delete</Button>
-      <Button variant='ghost' size='icon-sm' aria-label='Clear selection' onClick={clearSelection}>
+        <Trash2 className='size-4' />{tr('hyperDatabase.delete')}</Button>
+      <Button variant='ghost' size='icon-sm' aria-label={tr('hyperDatabase.clearSelection')} onClick={clearSelection}>
         <X className='size-4' />
       </Button>
     </div>
@@ -65,23 +67,23 @@ export function HyperGridToolbar(
           <Search className='size-4' />
         </InputGroupAddon>
         <InputGroupInput
-          aria-label='Search rows'
-          placeholder='Search rows'
+          aria-label={tr('hyperDatabase.searchRows')}
+          placeholder={tr('hyperDatabase.searchRows')}
           value={query}
           onChange={event => setQuery(event.target.value)} />
       </InputGroup>{firstSelect ? <Select value={option} onValueChange={value => setOption(value ?? '')}>
-        <SelectTrigger aria-label={`Filter ${firstSelect.name}`} size='sm' className='min-w-40 bg-background'>
-          <SelectValue>{option ? firstSelect.options.find(item => item.id === option)?.name : `All ${firstSelect.name}`}</SelectValue>
+        <SelectTrigger aria-label={tr('hyperDatabase.filterField', { namedArgs: { name: firstSelect.name } })} size='sm' className='min-w-40 bg-background'>
+          <SelectValue>{option ? firstSelect.options.find(item => item.id === option)?.name : tr('hyperDatabase.allOfField', { namedArgs: { name: firstSelect.name } })}</SelectValue>
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value=''>All {firstSelect.name}</SelectItem>{firstSelect.options.map(item => <SelectItem key={item.id} value={item.id}>
-            <Badge variant={HyperGridSelectColor(item.color)} size='sm'>{item.name}</Badge>
+          <SelectItem value=''>{tr('hyperDatabase.allOfField', { namedArgs: { name: firstSelect.name } })}</SelectItem>{firstSelect.options.map(item => <SelectItem key={item.id} value={item.id}>
+            <Badge variant={HyperGridSelectColor(item.color)} size='sm'><bdi>{item.name}</bdi></Badge>
           </SelectItem>)}</SelectContent>
-      </Select> : null}{grid.state.fields.some(field => hyperIsPeopleField(field.proto)) && <Popover><PopoverTrigger render={<Button variant="outline" />}><span>{personValue ? 'Person filter active' : 'Contains person'}</span></PopoverTrigger><PopoverContent align="start" className="w-72 gap-2 p-3"><p className="text-xs font-medium">Contains person</p><Select value={personField} items={grid.state.fields.filter(field => hyperIsPeopleField(field.proto)).map(field => ({ value: field.id, label: field.name }))} onValueChange={value => setPersonFilter(value ?? '', '')}><SelectTrigger aria-label="People field" className="w-full"><SelectValue placeholder="Choose a People field" /></SelectTrigger><SelectContent>{grid.state.fields.filter(field => hyperIsPeopleField(field.proto)).map(field => <SelectItem key={field.id} value={field.id}>{field.name}</SelectItem>)}</SelectContent></Select>{personField && <HyperPeoplePicker value={personValue} single label="person filter" onChange={value => setPersonFilter(personField, value)} />}{personValue && <Button variant="ghost" onClick={() => setPersonFilter('', '')}>Clear person filter</Button>}</PopoverContent></Popover>}<Popover>
-        <PopoverTrigger render={<Button variant='outline' className='ml-auto bg-background' />}>
-          <SlidersHorizontal className='size-4' />View settings</PopoverTrigger>
+      </Select> : null}{grid.state.fields.some(field => hyperIsPeopleField(field.proto)) && <Popover><PopoverTrigger render={<Button variant="outline" />}><span>{personValue ? tr('hyperDatabase.personFilterActive') : tr('hyperDatabase.containsPerson')}</span></PopoverTrigger><PopoverContent align="start" className="w-72 gap-2 p-3"><p className="text-xs font-medium">{tr('hyperDatabase.containsPerson')}</p><Select value={personField} items={grid.state.fields.filter(field => hyperIsPeopleField(field.proto)).map(field => ({ value: field.id, label: field.name }))} onValueChange={value => setPersonFilter(value ?? '', '')}><SelectTrigger aria-label={tr('hyperDatabase.peopleField')} className="w-full"><SelectValue placeholder={tr('hyperDatabase.choosePeopleField')} /></SelectTrigger><SelectContent>{grid.state.fields.filter(field => hyperIsPeopleField(field.proto)).map(field => <SelectItem key={field.id} value={field.id}><bdi>{field.name}</bdi></SelectItem>)}</SelectContent></Select>{personField && <HyperPeoplePicker value={personValue} single label={tr('hyperDatabase.personFilter')} onChange={value => setPersonFilter(personField, value)} />}{personValue && <Button variant="ghost" onClick={() => setPersonFilter('', '')}>{tr('hyperDatabase.clearPersonFilter')}</Button>}</PopoverContent></Popover>}<Popover>
+        <PopoverTrigger render={<Button variant='outline' className='ms-auto bg-background' />}>
+          <SlidersHorizontal className='size-4' />{tr('hyperDatabase.viewSettings')}</PopoverTrigger>
         <PopoverContent className='w-72 p-0' align='end'>
-          <div className='border-b px-3 py-2 text-xs font-medium text-muted-foreground'>Fields</div>
+          <div className='border-b px-3 py-2 text-xs font-medium text-muted-foreground'>{tr('hyperDatabase.fields')}</div>
           <div className='max-h-80 overflow-y-auto p-2'>{grid.fields.map((field, index) => <div
               key={field.id}
               className='flex min-h-9 items-center gap-2 rounded-md px-1 hover:bg-muted/40'
@@ -99,7 +101,7 @@ export function HyperGridToolbar(
               }}>
               <button
                 type='button'
-                aria-label={`Drag ${field.name}`}
+                aria-label={tr('hyperDatabase.dragField', { namedArgs: { name: field.name } })}
                 disabled={field.isPrimary}
                 draggable={!field.isPrimary}
                 onDragStart={event => {
@@ -111,11 +113,11 @@ export function HyperGridToolbar(
                 <GripVertical className='size-3.5' />
               </button>
               <HyperGridFieldIcon type={field.type} people={hyperIsPeopleField(field.proto)} />
-              <span className='min-w-0 flex-1 truncate text-sm'>{field.name}</span>{!field.isPrimary ? <span className='flex'>
+              <span className='min-w-0 flex-1 truncate text-sm'><bdi>{field.name}</bdi></span>{!field.isPrimary ? <span className='flex'>
                 <Button
                   variant='ghost'
                   size='icon-xs'
-                  aria-label={`Move ${field.name} up`}
+                  aria-label={tr('hyperDatabase.moveFieldUp', { namedArgs: { name: field.name } })}
                   disabled={index <= 1}
                   onClick={() => void grid.moveField(field.id, grid.fields[index - 1].id)}>
                   <ArrowUp className='size-3' />
@@ -123,13 +125,13 @@ export function HyperGridToolbar(
                 <Button
                   variant='ghost'
                   size='icon-xs'
-                  aria-label={`Move ${field.name} down`}
+                  aria-label={tr('hyperDatabase.moveFieldDown', { namedArgs: { name: field.name } })}
                   disabled={index === grid.fields.length - 1}
                   onClick={() => void grid.moveField(field.id, grid.fields[index + 1].id)}>
                   <ArrowDown className='size-3' />
                 </Button>
               </span> : null}<Switch
-                aria-label={`Show ${field.name}`}
+                aria-label={tr('hyperDatabase.showField', { namedArgs: { name: field.name } })}
                 disabled={field.isPrimary}
                 checked={field.isPrimary || field.settings.visibility !== FieldVisibility.AlwaysHidden}
                 onCheckedChange={checked => void grid.run(() => grid.controller.updateFieldSettings(field.id, {
@@ -140,7 +142,7 @@ export function HyperGridToolbar(
             <HyperGridAddField>
               <Plus className='size-4' />
             </HyperGridAddField>
-            <span className='text-sm'>Add field</span>
+            <span className='text-sm'>{tr('hyperDatabase.addField')}</span>
           </div>
         </PopoverContent>
       </Popover>

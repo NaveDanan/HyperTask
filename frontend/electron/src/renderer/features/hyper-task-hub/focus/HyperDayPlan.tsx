@@ -13,15 +13,16 @@ import { Progress } from '@/components/ui/progress';
 import { floatingSurfaceClass } from '@/components/app/menu-row';
 import { cn } from '@/lib/utils';
 import type { HyperFocusToday } from './HyperFocusView';
+import { useI18nStore, useTr, tr } from '@/i18n';
 
 type HyperFocusEventData =
   | { kind: 'agenda'; private: boolean; tentative: boolean; meeting: boolean; briefId?: string; readiness?: HyperMeetingReadiness }
   | { kind: 'block'; task: HyperHubTaskView; fixed: boolean; provisional: boolean };
 
 const hyperReadinessIcon = (readiness: HyperMeetingReadiness) => readiness === 'prepared'
-  ? <CircleCheck aria-label="Prepared" className="size-3 shrink-0 text-success" />
-  : readiness === 'planned' ? <CircleDot aria-label="Prep planned" className="size-3 shrink-0 text-info" />
-  : <Circle aria-label="Not prepared" className="size-3 shrink-0 text-muted-foreground" />;
+  ? <CircleCheck aria-label={tr('hyperTaskHub.brief.prepared')} className="size-3 shrink-0 text-success" />
+  : readiness === 'planned' ? <CircleDot aria-label={tr('hyperTaskHub.brief.prepPlanned')} className="size-3 shrink-0 text-info" />
+  : <Circle aria-label={tr('hyperTaskHub.brief.notPrepared')} className="size-3 shrink-0 text-muted-foreground" />;
 
 const hyperFocusClasses: EventCalendarClassNames = {
   event: 'text-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
@@ -36,27 +37,28 @@ function hyperFocusRenderEvent({ occurrence }: EventCalendarRenderEventProps<Hyp
   if (!data) return undefined;
   if (data.kind === 'agenda') return <span className={cn('flex w-full min-w-0 items-center gap-1.5', data.tentative && 'opacity-70')}>
     {data.private ? <Lock aria-hidden="true" className="size-3 shrink-0" /> : <CalendarCheck2 aria-hidden="true" className="size-3 shrink-0" />}
-    <span dir="auto" className="min-w-0 flex-1 truncate text-start font-medium">{occurrence.event.title}</span>
-    {data.tentative && <span className="shrink-0 text-2xs text-muted-foreground">tentative</span>}
+    <span dir="auto" className="min-w-0 flex-1 truncate hyper-text-ui-start font-medium">{occurrence.event.title}</span>
+    {data.tentative && <span className="shrink-0 text-2xs text-muted-foreground">{tr('hyperTaskHub.focus.tentative')}</span>}
     {data.readiness && hyperReadinessIcon(data.readiness)}
   </span>;
   return <span className="flex w-full min-w-0 items-center gap-1.5">
-    {data.fixed ? <Pin aria-label="Fixed block" className="size-3 shrink-0" /> : <CalendarClock aria-hidden="true" className="size-3 shrink-0" />}
-    <span dir="auto" className="min-w-0 flex-1 truncate text-start font-medium">{data.task.title}</span>
-    {data.provisional && <span className="shrink-0 text-2xs text-muted-foreground">provisional</span>}
+    {data.fixed ? <Pin aria-label={tr('hyperTaskHub.focus.fixedBlock')} className="size-3 shrink-0" /> : <CalendarClock aria-hidden="true" className="size-3 shrink-0" />}
+    <span dir="auto" className="min-w-0 flex-1 truncate hyper-text-ui-start font-medium">{data.task.title}</span>
+    {data.provisional && <span className="shrink-0 text-2xs text-muted-foreground">{tr('hyperTaskHub.focus.provisional')}</span>}
   </span>;
 }
 
 function HyperCapacityBar({ today }: { today: HyperFocusToday }) {
+  const { tr } = useTr();
   const { freeMinutes, plannedMinutes, unplacedMinutes, provisional } = today.capacity;
   const percent = freeMinutes > 0 ? Math.min(100, Math.round(plannedMinutes / freeMinutes * 100)) : 0;
   const over = unplacedMinutes > 0;
   return <div className="flex flex-col gap-1.5">
     <div className="flex items-center gap-2 text-xs">
       <span className={cn('font-medium', provisional && 'text-warning-foreground dark:text-warning')}>{today.capacity.text}</span>
-      {over && <span className="ms-auto text-warning-foreground dark:text-warning">{today.unscheduled.filter(entry => entry.task.state !== 'waiting').length} didn&apos;t fit</span>}
+      {over && <span className="ms-auto text-warning-foreground dark:text-warning">{today.unscheduled.filter(entry => entry.task.state !== 'waiting').length}{' ' + tr('hyperTaskHub.focus.didnTFit')}</span>}
     </div>
-    <Progress aria-label="Planned time compared with free time" value={percent} className={cn('h-1.5 [&_[data-slot=progress-track]]:h-1.5', over && '[&_[data-slot=progress-indicator]]:bg-warning')} />
+    <Progress aria-label={tr('hyperTaskHub.focus.plannedTimeComparedWithFreeTime')} value={percent} className={cn('h-1.5 [&_[data-slot=progress-track]]:h-1.5', over && '[&_[data-slot=progress-indicator]]:bg-warning')} />
   </div>;
 }
 
@@ -69,6 +71,9 @@ export function HyperDayPlan({ snapshot, today, nowMs, onReschedule, onDeclare, 
   /** Opens the brief for a verified meeting (agenda id). */
   onOpenMeeting?: (meetingId: string) => void;
 }) {
+  const { tr } = useTr();
+  // Busy and Meeting fallbacks are set while building the events, so a language switch rebuilds them.
+  const locale = useI18nStore(state => state.locale);
   const zone = snapshot.settings.zone;
   const date = useMemo(() => new Date(snapshot.day ? `${snapshot.day.date.date}T12:00:00Z` : nowMs), [snapshot.day, nowMs]);
   const hours = snapshot.settings.hours;
@@ -77,7 +82,7 @@ export function HyperDayPlan({ snapshot, today, nowMs, onReschedule, onDeclare, 
   const events = useMemo<CalendarEvent<HyperFocusEventData>[]>(() => [
     ...today.agenda.filter(item => item.availability !== 'free' && item.availability !== 'working-elsewhere').map(item => ({
       id: 'agenda:' + item.id,
-      title: item.private ? 'Busy' : item.title || (item.isMeeting ? 'Meeting' : 'Busy'),
+      title: item.private ? tr('hyperTaskHub.focus.busy') : item.title || (item.isMeeting ? tr('hyperTaskHub.focus.meeting') : tr('hyperTaskHub.focus.busy')),
       start: new Date(item.interval.start.iso), end: new Date(item.interval.end.iso), allDay: item.allDay,
       color: item.availability === 'tentative' ? 'var(--color-warning)' : 'var(--color-muted-foreground)',
       readOnly: true, draggable: false, resizable: false,
@@ -92,20 +97,20 @@ export function HyperDayPlan({ snapshot, today, nowMs, onReschedule, onDeclare, 
       readOnly: false, draggable: true, resizable: false,
       data: { kind: 'block' as const, task, fixed: block.fixed, provisional: block.provisional },
     })),
-  ], [today.agenda, today.blocks]);
+  ], [today.agenda, today.blocks, locale]);
 
   const onEventUpdate = (update: EventCalendarProposedUpdate<HyperFocusEventData>) => {
     const data = update.event.data;
     if (data?.kind === 'block' && !update.allDay) onReschedule(data.task, update.start, update.end);
     return false; // The next snapshot places the block; nothing moves locally until main accepts it.
   };
-  const coverageLabel = today.coverage === 'complete' ? 'Calendar read in full' : today.coverage === 'provisional' ? 'Calendar not fully current' : 'No calendar coverage';
+  const coverageLabel = today.coverage === 'complete' ? tr('hyperTaskHub.focus.calendarReadInFull') : today.coverage === 'provisional' ? tr('hyperTaskHub.focus.calendarNotFullyCurrent') : tr('hyperTaskHub.focus.noCalendarCoverage');
 
-  return <section aria-label="Today's plan" data-hyper-day-plan className="flex flex-col gap-3 rounded-xl border p-3">
+  return <section aria-label={tr('hyperTaskHub.focus.todaySPlan')} data-hyper-day-plan className="flex flex-col gap-3 rounded-xl border p-3">
     <div className="flex items-center gap-2">
-      <h3 className="text-sm font-semibold">Today</h3>
+      <h3 className="text-sm font-semibold">{tr('hyperTaskHub.focus.today')}</h3>
       <span className={cn('text-xs text-muted-foreground', today.coverage !== 'complete' && 'text-warning-foreground dark:text-warning')}>{coverageLabel}</span>
-      <Button variant="ghost" size="xs" className="ms-auto text-muted-foreground" onClick={onDeclare}>I&apos;m free…</Button>
+      <Button variant="ghost" size="xs" className="ms-auto text-muted-foreground" onClick={onDeclare}>{tr('hyperTaskHub.focus.iMFree')}</Button>
     </div>
     <HyperCapacityBar today={today} />
     <div className="h-[34rem] min-h-0 overflow-hidden rounded-lg border">

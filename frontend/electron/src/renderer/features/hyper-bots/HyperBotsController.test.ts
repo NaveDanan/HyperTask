@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { IpcResult } from '@shared/api';
-import { HYPER_BOTS_DEFAULT_SETTINGS, hyperBotsWithDirectRooms, type HyperBotsApi, type HyperBotsEvent, type HyperBotsSnapshot } from '@shared/HyperBots';
+import { HYPER_BOTS_DEFAULT_SETTINGS, HYPER_BOTS_EDIT_CHANGED, hyperBotsWithDirectRooms, type HyperBotsApi, type HyperBotsEvent, type HyperBotsSnapshot } from '@shared/HyperBots';
 import { HyperBotsController, HyperBotsOutbox, hyperBotsDraftAfterSend, hyperBotsOutbox } from './HyperBotsController';
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const ok = <T,>(value: T): IpcResult<T> => ({ ok: true, value });
@@ -21,7 +21,7 @@ const deferred = () => { let settle: (value: IpcResult<unknown>) => void = () =>
 beforeEach(() => {
   ids = 0; outbox = new HyperBotsOutbox(); off = vi.fn();
   api = {
-    open: vi.fn(async () => ok(snapshot())), snapshot: vi.fn(async () => ok(snapshot())), post: vi.fn(async () => posted), act: vi.fn(async () => posted),
+    open: vi.fn(async () => ok(snapshot())), snapshot: vi.fn(async () => ok(snapshot())), post: vi.fn(async () => posted), act: vi.fn(async () => posted), edit: vi.fn(async () => posted),
     decide: vi.fn(async () => ok({})), saveSettings: vi.fn(async (settings: unknown) => ok(settings)), models: vi.fn(async () => ok(['gpt-x', 'gpt-y'])),
     permissions: vi.fn(async () => ok({ level: 'supervised', legacyReadOverrides: false })),
     skills: vi.fn(async () => ok({ assets: [], bots: [] })), saveSkill: vi.fn(async () => ok({ assets: [], bots: [] })),
@@ -385,4 +385,132 @@ it('a late pre-save snapshot cannot erase a newly created direct room or its set
   late.settle(ok(snapshot({ settings }))); await reading;
   expect(bots.getState().snapshot?.settings).toEqual(next);
   await bots.select('dm-new'); expect(api.open).toHaveBeenLastCalledWith({ roomId: 'dm-new', limit: 16 });
+});
+
+const sent = (n: number, text: string, patch: Record<string, unknown> = {}) => ({ id: id(n), roomId: 'ops', text, author: { kind: 'user' }, clientMessageId: id(n + 100), runId: null, model: null, hop: 0, createdAt: '2026-12-01T10:00:00Z', ...patch }) as never;
+it('edits a sent message through main, scrubs credentials, reuses the ID on an identical retry and refreshes', async () => {
+  api.open.mockResolvedValue(ok(snapshot({ messages: [sent(1, 'Find the Q3 deck'), sent(2, 'Done.', { author: { kind: 'bot', botId: 'scout' } })] })));
+  api.snapshot.mockResolvedValue(ok(snapshot({ messages: [sent(1, 'Find the Q3 deck'), sent(2, 'Done.', { author: { kind: 'bot', botId: 'scout' } })] })));
+  api.edit.mockResolvedValueOnce(fail('Lost the response')).mockResolvedValueOnce(posted);
+  const bots = await opened();
+  api.snapshot.mockClear();
+  expect((await bots.edit(id(1), 'Find the Q4 deck', id(2))).ok).toBe(false);
+  expect(bots.getState()).toMatchObject({ sending: false, error: 'Lost the response' });
+  expect((await bots.edit(id(1), 'Find the Q4 deck', id(2))).ok).toBe(true);
+  // The newest message shown when the editor opened goes with the request, so main can refuse it if the chat moved on.
+  expect(api.edit.mock.calls[0]?.[0]).toEqual({ roomId: 'ops', messageId: id(1), clientMessageId: id(900), seenMessageId: id(2), text: 'Find the Q4 deck' });
+  expect(api.edit.mock.calls[1]?.[0]).toEqual(api.edit.mock.calls[0]?.[0]);
+  expect(bots.getState().error).toBeUndefined();
+  await flush();
+  expect(api.snapshot).toHaveBeenCalled();
+  // A new edit after success gets a fresh ID.
+  expect((await bots.edit(id(1), 'Find the Q4 deck', id(2))).ok).toBe(true);
+  expect(api.edit.mock.calls[2]?.[0]).toMatchObject({ clientMessageId: id(901) });
+  // A typed credential never leaves the renderer; the owner is told why the text changed.
+  expect((await bots.edit(id(1), 'Log in, password: hunter22', id(2))).ok).toBe(true);
+  expect(api.edit.mock.calls[3]?.[0]?.text).toMatch(/^Log in, \[credential removed\]/);
+  expect(bots.getState().notice).toBe('A password or code was removed before sending. Use the secure card to save it.');
+  bots.dispose();
+});
+it('refuses to edit while a bot is answering or waiting, while sending, and for bot replies or interactive clicks', async () => {
+  const messages = [sent(1, 'Hello'), sent(2, 'Hi', { author: { kind: 'bot', botId: 'scout' } }), sent(3, 'Selected “Yes”', { interaction: { messageId: id(2), action: {} } })];
+  for (const status of ['queued', 'running', 'waiting_approval'] as const) {
+    api.open.mockResolvedValueOnce(ok(snapshot({ messages, runs: [{ id: id(70), status } as never] })));
+    const bots = await opened();
+    expect((await bots.edit(id(1), 'Hello again', id(3))).ok).toBe(false);
+    bots.dispose();
+  }
+  api.open.mockResolvedValue(ok(snapshot({ messages, runs: [{ id: id(70), status: 'done' } as never] })));
+  const bots = await opened();
+  expect((await bots.edit(id(2), 'Rewrite the bot', id(3))).ok).toBe(false);
+  expect((await bots.edit(id(3), 'Selected “No”', id(3))).ok).toBe(false);
+  expect((await bots.edit(id(1), '   ', id(3))).ok).toBe(false);
+  expect((await bots.edit(id(1), 'Hello again', '')).ok).toBe(false);
+  const slow = deferred();
+  api.post.mockImplementationOnce(() => slow.promise);
+  const sending = bots.send('Another', null);
+  expect((await bots.edit(id(1), 'Hello again', id(3))).ok).toBe(false);
+  slow.settle(posted); await sending;
+  expect(api.edit).not.toHaveBeenCalled();
+  expect((await bots.edit(id(1), 'Hello again', id(3))).ok).toBe(true);
+  bots.dispose();
+});
+it('an edit refused because the chat changed reads the room first and hands the editor the newest message, with no chat error', async () => {
+  const before = [sent(1, 'Find the Q3 deck'), sent(2, 'Done.', { author: { kind: 'bot', botId: 'scout' } })];
+  const after = [...before, sent(3, 'Draft the agenda'), sent(4, 'Agenda ready', { author: { kind: 'bot', botId: 'scout' } })];
+  api.open.mockResolvedValue(ok(snapshot({ messages: before })));
+  const bots = await opened();
+  api.snapshot.mockResolvedValue(ok(snapshot({ messages: after })));
+  api.edit.mockResolvedValueOnce({ ok: false, kind: 'state', message: HYPER_BOTS_EDIT_CHANGED });
+  const refused = await bots.edit(id(1), 'Find the Q4 deck', id(2));
+  // The newer messages are already shown when the editor learns of them.
+  expect(refused).toEqual({ ok: false, message: HYPER_BOTS_EDIT_CHANGED, seenMessageId: id(4) });
+  expect(bots.getState().snapshot?.messages.at(-1)?.id).toBe(id(4));
+  expect(bots.getState()).toMatchObject({ sending: false, error: undefined });
+  // Nothing is retried on its own; the owner's second Save goes against the newer history with the same retry ID.
+  expect(api.edit).toHaveBeenCalledTimes(1);
+  expect((await bots.edit(id(1), 'Find the Q4 deck', id(4))).ok).toBe(true);
+  expect(api.edit.mock.calls[1]?.[0]).toEqual({ ...api.edit.mock.calls[0]?.[0], seenMessageId: id(4) });
+  // Any other refusal is a chat error and carries no new seen message.
+  api.edit.mockResolvedValueOnce(fail('Wait for the bot to finish before editing a message.'));
+  expect(await bots.edit(id(1), 'Find the Q5 deck', id(4))).toEqual({ ok: false, message: 'Wait for the bot to finish before editing a message.' });
+  expect(bots.getState().error).toBe('Wait for the bot to finish before editing a message.');
+  // Main answers an unchanged edit as a no-op (nothing created); it simply closes the editor.
+  api.edit.mockResolvedValueOnce(ok({ message: sent(1, 'Find the Q3 deck'), created: false, runs: [] }));
+  expect(await bots.edit(id(1), 'Find the Q3 deck', id(4))).toEqual({ ok: true });
+  expect(bots.getState()).toMatchObject({ sending: false, error: undefined });
+  bots.dispose();
+});
+it('keeps the message being edited in the reloaded window however many messages arrive after it', async () => {
+  // The owner edits the oldest of the 16 messages shown; then one more message arrives.
+  const shown = Array.from({ length: 16 }, (_, i) => sent(i + 1, `Message ${i + 1}`));
+  api.open.mockResolvedValueOnce(ok(snapshot({ messages: shown, hasEarlier: true })));
+  const bots = await opened();
+  outbox.setEditing('ops', { messageId: id(1), seen: id(16), draft: 'Changed' });
+  api.snapshot.mockResolvedValueOnce(ok(snapshot({ messages: [...shown, sent(17, 'Message 17')], hasEarlier: true })));
+  listener({ type: 'message', roomId: 'ops', messageId: id(17) });
+  await flush();
+  // Read from the edited message on, not as the newest 16 (which would drop it and close the editor).
+  expect(api.snapshot).toHaveBeenLastCalledWith({ roomId: 'ops', limit: 16, fromMessageId: id(1) });
+  expect(bots.getState().snapshot?.messages.map(message => (message as { id: string }).id)).toContain(id(1));
+  expect(outbox.editing('ops')).toMatchObject({ messageId: id(1), draft: 'Changed' });
+  // Later reads keep that window, also once the editor closes; a saved edit closes the editor.
+  api.snapshot.mockResolvedValue(ok(snapshot({ messages: [...shown, sent(17, 'Message 17')], hasEarlier: true })));
+  expect(await bots.edit(id(1), 'Changed', id(17))).toEqual({ ok: true });
+  expect(outbox.editing('ops')).toBeUndefined();
+  await flush();
+  expect(api.snapshot).toHaveBeenLastCalledWith({ roomId: 'ops', limit: 17, fromMessageId: id(1) });
+  bots.dispose();
+});
+it('reads the edited message back into the window when it is no longer shown', async () => {
+  const shown = Array.from({ length: 16 }, (_, i) => sent(i + 2, `Message ${i + 2}`));
+  api.open.mockResolvedValueOnce(ok(snapshot({ messages: shown, hasEarlier: true })));
+  const bots = await opened();
+  outbox.setEditing('ops', { messageId: id(1), seen: id(17), draft: 'Changed' });
+  await bots.refresh();
+  expect(api.snapshot).toHaveBeenLastCalledWith({ roomId: 'ops', limit: 16, fromMessageId: id(1) });
+  bots.dispose();
+});
+it('opens a room with an edit draft from the draft’s message when it is older than the newest messages', async () => {
+  const settings = hyperBotsWithDirectRooms(HYPER_BOTS_DEFAULT_SETTINGS);
+  const newest = Array.from({ length: 16 }, (_, i) => sent(i + 2, `Message ${i + 2}`));
+  const fromEdited = [sent(1, 'Message 1'), ...newest];
+  api.open.mockImplementation(async ({ roomId }: { roomId?: string }) =>
+    ok(snapshot({ settings, roomId: roomId ?? 'ops', ...(roomId === 'dm-scout' ? {} : { messages: newest, hasEarlier: true }) })));
+  api.snapshot.mockImplementation(async ({ roomId, fromMessageId }: { roomId: string; fromMessageId?: string }) =>
+    ok(snapshot({ settings, roomId, ...(roomId === 'ops' && fromMessageId === id(1) ? { messages: fromEdited } : {}) })));
+  outbox.setEditing('ops', { messageId: id(1), seen: id(17), draft: 'Changed' });
+  // Started on the room: the first window shown already holds the edited message.
+  const bots = await opened();
+  const shownIds = () => bots.getState().snapshot?.messages.map(message => (message as { id: string }).id);
+  expect(api.snapshot).toHaveBeenCalledWith({ roomId: 'ops', limit: 16, fromMessageId: id(1) });
+  expect(shownIds()).toContain(id(1));
+  // Back to the room from another one.
+  await bots.select('dm-scout');
+  api.snapshot.mockClear();
+  await bots.select('ops');
+  expect(api.snapshot).toHaveBeenCalledWith({ roomId: 'ops', limit: 16, fromMessageId: id(1) });
+  expect(shownIds()).toContain(id(1));
+  expect(outbox.editing('ops')).toMatchObject({ messageId: id(1), draft: 'Changed' });
+  bots.dispose();
 });

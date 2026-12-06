@@ -1,7 +1,12 @@
-import { createElement } from 'react';
+// @vitest-environment happy-dom
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { HyperMarkdown, HyperToolMessage, hyperDocumentChipKind, hyperSafeHref } from './index';
+import { tr } from '@/i18n';
+import { withHyperTestLocale } from '@/i18n/HyperLocaleTestHelpers';
+import { HyperMarkdown, HyperToolMessage, HyperTranscript, hyperDocumentChipKind, hyperSafeHref } from './index';
+import { hyperMarkdownTranslations } from './HyperMarkdown';
 import { nextReveal } from './paced-reveal';
 
 describe('Hyper transcript', () => {
@@ -54,5 +59,48 @@ describe('Hyper transcript', () => {
     expect(nextReveal({ text: 'Hello wor', shown: 0, elapsedMs: 100, streaming: true, finishInMs: 300 })).toBe(5);
     expect(nextReveal({ text: 'Hello world', shown: 5, elapsedMs: 100, streaming: false, finishInMs: 1 })).toBe(11);
     expect(nextReveal({ text: 'short', shown: 100, elapsedMs: 16, streaming: false, finishInMs: 1 })).toBe(5);
+  });
+});
+
+describe('Hyper transcript direction and language', () => {
+  const transcript = (content: string, role: 'user' | 'assistant' = 'user') => {
+    const container = document.createElement('div');
+    container.innerHTML = renderToStaticMarkup(createElement(HyperTranscript, { messages: [{ id: 'm1', role, content }] }));
+    return container;
+  };
+  it('gives the owner’s text its own direction line by line, so English stays left to right in a Hebrew window', async () => {
+    await withHyperTestLocale('he', () => {
+      const english = transcript('Build complete?');
+      expect(english.querySelector('article p')?.getAttribute('dir')).toBe('ltr');
+      const mixed = transcript('GitHub מותקן כאן עכשיו?\nnpm run build');
+      expect([...mixed.querySelectorAll('[data-hyper-line]')].map(line => [line.textContent, line.getAttribute('dir')]))
+        .toEqual([['GitHub מותקן כאן עכשיו?', 'rtl'], ['npm run build', 'ltr']]);
+      expect(mixed.querySelector('article p')?.textContent).toBe('GitHub מותקן כאן עכשיו?npm run build');
+    });
+  });
+  it('renders assistant replies and expanded tool results with directional Markdown and isolated link labels', () => {
+    const reply = transcript('שלום עולם, הכול מוכן.\n\nRelease notes are ready.', 'assistant');
+    expect([...reply.querySelectorAll('.hyper-markdown p')].map(block => block.getAttribute('dir'))).toEqual(['auto', 'auto']);
+    const tool = document.createElement('div');
+    tool.innerHTML = renderToStaticMarkup(createElement(HyperToolMessage, { id: 't', label: 'Result', status: 'complete', result: 'הדוח מוכן: [https://example.test/report?](https://example.test/report?)' }));
+    expect(tool.querySelector('.hyper-markdown p')?.getAttribute('dir')).toBe('auto');
+    expect(tool.querySelector('a bdi')?.textContent).toBe('https://example.test/report?');
+  });
+  it('shows Streamdown controls, tool outcomes and access answers in Hebrew', async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    await withHyperTestLocale('he', () => {
+      const labels = hyperMarkdownTranslations(tr);
+      expect(labels.copyCode).toBe('העתקת הקוד');
+      expect(labels.downloadTable).toBe('הורדת הטבלה');
+      // Rendered live: a server render reads the store's initial (English) state.
+      const container = document.createElement('div');
+      const root = createRoot(container);
+      act(() => root.render(createElement(HyperToolMessage, { id: 't', label: 'חיפוש', status: 'failed' })));
+      expect(container.textContent).toBe('חיפוש: לא הצליח');
+      act(() => root.unmount());
+      expect(tr('hyperOpenBot.grants.yes')).toBe('כן');
+      expect(tr('hyperOpenBot.grants.no')).toBe('לא');
+    });
+    expect(hyperMarkdownTranslations(tr).copyCode).toBe('Copy code');
   });
 });

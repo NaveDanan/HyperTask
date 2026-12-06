@@ -24,7 +24,15 @@ describe('desktop caption controls', () => {
     const api = { minimize: vi.fn(), toggleMaximize: vi.fn(), close: vi.fn() };
     vi.stubGlobal('window', { hypertask: { window: api } });
     // Inspect the rendered button handlers through an SSR-compatible hook seam.
-    vi.doMock('react', async (original) => ({ ...await original<typeof import('react')>(), useState: () => [true, vi.fn()], useEffect: vi.fn() }));
+    vi.doMock('react', async (original) => ({
+      ...await original<typeof import('react')>(),
+      useState: () => [true, vi.fn()],
+      useEffect: vi.fn(),
+    }));
+    vi.doMock('@/i18n', async (original) => {
+      const i18n = await original<typeof import('@/i18n')>();
+      return { ...i18n, useTr: () => ({ tr: i18n.tr, plural: i18n.plural }) };
+    });
     const { WindowControls } = await import('./window-controls');
     const controls = WindowControls({})!;
     const captions = Children.toArray(controls.props.children) as ReactElement<{ label: string; onClick: () => void }>[];
@@ -34,5 +42,6 @@ describe('desktop caption controls', () => {
     expect(api.toggleMaximize).toHaveBeenCalledOnce();
     expect(api.close).toHaveBeenCalledOnce();
     vi.doUnmock('react');
+    vi.doUnmock('@/i18n');
   });
 });

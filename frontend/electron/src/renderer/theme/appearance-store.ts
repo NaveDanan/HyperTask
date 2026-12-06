@@ -236,8 +236,9 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (event) =>
 );
 
 async function applyLocale(locale: string): Promise<void> {
-  await setLocale(locale);
+  if (await setLocale(locale) === false) return;
   try { localStorage.setItem(HYPER_OVERLAY_LOCALE_KEY, locale); } catch { /* Storage can be unavailable. */ }
+  void window.hypertask?.desktop?.setLocale?.(locale).catch(console.error);
 }
 
 /**
@@ -294,13 +295,24 @@ export async function reloadAppearance(): Promise<void> {
   }
 }
 
-/** Read-modify-write of the whole AppearanceSettingsPB, as the Flutter cubit re-sends it. */
-export async function updateAppearance(mutate: (pb: AppearanceSettingsPB) => void): Promise<void> {
-  const next = clone(AppearanceSettingsPBSchema, useAppearanceStore.getState().appearance);
+let appearanceWrites = Promise.resolve();
+
+/** Serialize writes of the whole protobuf so a slower write cannot restore an earlier locale. */
+function saveAppearance(mutate: (pb: AppearanceSettingsPB) => void) {
+  const previous = useAppearanceStore.getState().appearance;
+  const next = clone(AppearanceSettingsPBSchema, previous);
   mutate(next);
   useAppearanceStore.setState({ appearance: next });
-  await UserEventSetAppearanceSetting(next);
+  const write = appearanceWrites.then(() => UserEventSetAppearanceSetting(next));
+  appearanceWrites = write.then(() => undefined, () => undefined);
+  return write;
 }
+
+export async function updateAppearance(mutate: (pb: AppearanceSettingsPB) => void): Promise<void> {
+  await saveAppearance(mutate);
+}
+
+let localeSelection = 0;
 
 export async function updateDateTime(mutate: (pb: DateTimeSettingsPB) => void): Promise<void> {
   const next = clone(DateTimeSettingsPBSchema, useAppearanceStore.getState().dateTime);
@@ -324,13 +336,32 @@ export const appearanceActions = {
       if (value === null) delete pb.settingKeyValue[key];
       else pb.settingKeyValue[key] = value;
     }),
-  async setLocale(locale: string) {
-    await applyLocale(locale);
+  async setLocale(requestedLocale: string) {
+    const request = ++localeSelection;
+    const [language, country = ''] = requestedLocale.split('-');
+    const locale = resolveLocale(language!, country);
     const [languageCode, countryCode = ''] = locale.split('-');
-    await updateAppearance((pb) => {
-      pb.locale = { $typeName: 'LocaleSettingsPB', languageCode, countryCode };
-      pb.resetToDefault = false;
-    });
+    try {
+      const result = await saveAppearance((pb) => {
+        pb.locale = { $typeName: 'LocaleSettingsPB', languageCode, countryCode };
+        pb.resetToDefault = false;
+      });
+      if (!result.ok) throw new Error(result.error.msg);
+    } catch (error) {
+      if (request === localeSelection) {
+        const current = await UserEventGetAppearanceSetting().catch(() => null);
+        if (current?.ok && request === localeSelection) {
+          const saved = current.value.locale;
+          useAppearanceStore.setState(({ appearance }) => ({
+            appearance: { ...appearance, locale: saved, resetToDefault: current.value.resetToDefault },
+          }));
+          if (saved?.languageCode) await applyLocale(resolveLocale(saved.languageCode, saved.countryCode));
+        }
+        throw error;
+      }
+      return;
+    }
+    if (request === localeSelection) await applyLocale(locale);
   },
   async setTextScaleFactor(factor: number) {
     const value = Math.min(1, Math.max(0.7, factor));

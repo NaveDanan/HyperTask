@@ -13,7 +13,7 @@ export function LanguageDropdown() {
       selected={locale}
       expandWidth={false}
       options={FLUTTER_SUPPORTED_LOCALES.map((value) => ({ value: value as string, label: languageFromLocale(value) }))}
-      onChanged={(value) => void appearanceActions.setLocale(value)}
+      onChanged={(value) => void appearanceActions.setLocale(value).catch(console.error)}
     />
   );
 }

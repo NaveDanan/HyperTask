@@ -1,5 +1,7 @@
 "use client"
 
+import { useHyperDirection } from "@/i18n"
+
 // Opted out of React Compiler with the rest of the grid (see data-grid.tsx).
 "use no memo"
 
@@ -779,13 +781,12 @@ function DataGridTableVirtual<TData extends object>({
   }) as DataGridTableVirtualizerInstance
 
   // Horizontal offsets invert in RTL; the virtualizer must be told.
+  const direction = useHyperDirection()
   const isRtl = useMemo(
-    () =>
-      viewportElements.containerElement
-        ? getComputedStyle(viewportElements.containerElement).direction ===
-          "rtl"
-        : false,
-    [viewportElements.containerElement]
+    () => viewportElements.containerElement
+      ? getComputedStyle(viewportElements.containerElement).direction === "rtl"
+      : direction === "rtl",
+    [viewportElements.containerElement, direction]
   )
 
   const resolveColumnKey = useCallback(

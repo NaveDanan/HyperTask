@@ -13,10 +13,12 @@ import {
   hyperUpdateButtonLabel,
   hyperUpdateProgressLabel,
   hyperUpdateProgressPercent,
+  hyperUpdateSourceLabel,
   hyperUpdateStatusMessage,
 } from '@/components/app/HyperUpdateControl';
 import { useHyperUpdates } from '@/components/app/useHyperUpdates';
-import { useTr } from '@/i18n';
+import { languageName, tr, useI18nStore, useTr } from '@/i18n';
+import { appearanceActions } from '@/theme/appearance-store';
 import { showToast } from '@/ui/toast';
 import { hyperDeveloperMode } from './HyperDeveloperMode';
 import {
@@ -37,26 +39,6 @@ export const DEFAULT_DESKTOP_SETTINGS_SNAPSHOT: HyperDesktopSettingsSnapshot = {
   updateReleaseUri: HYPER_UPDATES_DEFAULT_URI,
   developerMode: false,
 };
-
-function formatFallback(template: string, namedArgs?: Record<string, string | number>): string {
-  if (!namedArgs) return template;
-  let result = template;
-  for (const [name, value] of Object.entries(namedArgs)) {
-    result = result.split(`{${name}}`).join(String(value));
-  }
-  return result;
-}
-
-function useDesktopTr() {
-  const { tr } = useTr();
-  return useCallback(
-    (key: string, fallback: string, namedArgs?: Record<string, string | number>) => {
-      const value = tr(key, namedArgs ? { namedArgs } : undefined);
-      return value === key ? formatFallback(fallback, namedArgs) : value;
-    },
-    [tr],
-  );
-}
 
 export interface HyperDesktopUpdateControlsProps {
   state: HyperUpdateState | null;
@@ -82,11 +64,13 @@ export function HyperDesktopSettingsView({
   onUpdate,
   updates,
 }: HyperDesktopSettingsViewProps) {
-  const t = useDesktopTr();
-  const autoStartTitle = t('hyperDesktop.autoStart.title', 'Start HyperTask with your OS');
-  const closeToTrayTitle = t('hyperDesktop.closeToTray.title', 'Keep running in system tray when closed');
-  const releaseUriTitle = t('hyperDesktop.updates.releaseUriTitle', 'Release updates URI');
-  const developerModeTitle = t('hyperDesktop.developerMode.title', 'Developer mode');
+  const { tr: t } = useTr();
+  const locale = useI18nStore((state) => state.locale);
+  const [languageBusy, setLanguageBusy] = useState(false);
+  const autoStartTitle = t('hyperDesktop.autoStart.title');
+  const closeToTrayTitle = t('hyperDesktop.closeToTray.title');
+  const releaseUriTitle = t('hyperDesktop.updates.releaseUriTitle');
+  const developerModeTitle = t('hyperDesktop.developerMode.title');
 
   const savedReleaseUri = settings.updateReleaseUri || HYPER_UPDATES_DEFAULT_URI;
   const [draftReleaseUri, setDraftReleaseUri] = useState(savedReleaseUri);
@@ -104,7 +88,9 @@ export function HyperDesktopSettingsView({
       return {
         normalized: null as string | null,
         source: null,
-        error: error instanceof Error ? error.message : 'Invalid release updates URI.',
+        error: error instanceof Error && error.message.startsWith('Hypertask hosted services')
+          ? 'hyperDesktop.updates.disabledUri'
+          : 'hyperDesktop.updates.invalidUri',
       };
     }
   }, [draftReleaseUri]);
@@ -126,16 +112,15 @@ export function HyperDesktopSettingsView({
   };
 
   const autoStartStatus = !settings.autoStartSupported
-    ? t('hyperDesktop.autoStart.unsupported', 'Automatic OS startup is not supported on this platform.')
+    ? t('hyperDesktop.autoStart.unsupported')
     : settings.autoStart && !settings.autoStartApplied
-      ? t('hyperDesktop.autoStart.devNotice', 'Saved. OS login registration applies in the packaged desktop app.')
+      ? t('hyperDesktop.autoStart.devNotice')
       : undefined;
 
   const hotkeyStatus = !settings.hotkeyRegistered
-    ? (settings.hotkeyError ??
-      t('hyperDesktop.voiceShortcut.conflictHint', 'Another application may be using {hotkey}.', {
-        hotkey: settings.hotkey,
-      }))
+    ? (settings.hotkeyError
+      ? <span dir="auto">{settings.hotkeyError}</span>
+      : t('hyperDesktop.voiceShortcut.conflictHint', { namedArgs: { hotkey: settings.hotkey } }))
     : undefined;
 
   const updateState = updates?.state ?? null;
@@ -155,17 +140,40 @@ export function HyperDesktopSettingsView({
 
   return (
     <SettingsPageContainer>
+      <SettingsSection id="desktop-language" title={t('hyperDesktop.language.title')}>
+        <SettingsRow
+          id="desktop-language-row"
+          title={<label htmlFor="desktop-language-select">{t('hyperDesktop.language.label')}</label>}
+          description={t('hyperDesktop.language.description')}
+          control={
+            <select
+              id="desktop-language-select"
+              value={locale}
+              disabled={languageBusy}
+              className="min-w-40 rounded-lg border border-input bg-background px-2.5 py-1.5 text-start text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-64"
+              onChange={(event) => {
+                setLanguageBusy(true);
+                void appearanceActions.setLocale(event.currentTarget.value)
+                  .catch(() => showToast({ type: 'error', message: tr('hyperDesktop.language.saveFailed') }))
+                  .finally(() => setLanguageBusy(false));
+              }}
+            >
+              {locale !== 'en-US' && locale !== 'he' && <option value={locale} lang={locale} disabled>{languageName(locale)}</option>}
+              <option value="en-US" lang="en" dir="ltr">English</option>
+              <option value="he" lang="he" dir="rtl">עברית</option>
+            </select>
+          }
+        />
+      </SettingsSection>
+
       <SettingsSection
         id="desktop-startup"
-        title={t('hyperDesktop.startupSectionTitle', 'Startup & Background')}
+        title={t('hyperDesktop.startupSectionTitle')}
       >
         <SettingsRow
           id="desktop-auto-start"
           title={autoStartTitle}
-          description={t(
-            'hyperDesktop.autoStart.description',
-            'Launch HyperTask automatically at sign-in in the background so your assistant is always ready.',
-          )}
+          description={t('hyperDesktop.autoStart.description')}
           status={autoStartStatus}
           control={
             <Switch
@@ -180,10 +188,7 @@ export function HyperDesktopSettingsView({
         <SettingsRow
           id="desktop-close-to-tray"
           title={closeToTrayTitle}
-          description={t(
-            'hyperDesktop.closeToTray.description',
-            'Closing the main window hides HyperTask to the system tray. Choose Quit HyperTask from the tray menu to exit.',
-          )}
+          description={t('hyperDesktop.closeToTray.description')}
           control={
             <Switch
               aria-label={closeToTrayTitle}
@@ -197,30 +202,27 @@ export function HyperDesktopSettingsView({
 
       <SettingsSection
         id="desktop-updates"
-        title={t('hyperDesktop.updatesSectionTitle', 'App Updates')}
+        title={t('hyperDesktop.updatesSectionTitle')}
       >
         <SettingsRow
           id="desktop-update-release-uri-row"
           title={releaseUriTitle}
-          description={t(
-            'hyperDesktop.updates.releaseUriDescription',
-            'Endpoint checked for new HyperTask releases. Accepts a GitHub repository URL, GitHub Releases API URL, or a compatible JSON release endpoint.',
-          )}
+          description={t('hyperDesktop.updates.releaseUriDescription')}
           resetAction={
             isCustomUri ? (
               <SettingResetButton
                 label={releaseUriTitle}
-                tooltip={t('hyperDesktop.updates.resetUriTooltip', 'Reset to default GitHub releases URI')}
+                tooltip={t('hyperDesktop.updates.resetUriTooltip')}
                 onClick={handleResetReleaseUri}
               />
             ) : undefined
           }
           status={
             uriValidation.error ? (
-              <span className="text-destructive">{uriValidation.error}</span>
+              <span className="text-destructive">{t(uriValidation.error)}</span>
             ) : uriValidation.source ? (
-              t('hyperDesktop.updates.resolvedSource', 'Checking releases from {source}.', {
-                source: uriValidation.source.displaySource,
+              t('hyperDesktop.updates.resolvedSource', {
+                namedArgs: { source: hyperUpdateSourceLabel(uriValidation.source) },
               })
             ) : undefined
           }
@@ -230,6 +232,7 @@ export function HyperDesktopSettingsView({
               id="desktop-update-release-uri"
               aria-label={releaseUriTitle}
               aria-invalid={Boolean(uriValidation.error)}
+              dir="ltr"
               spellCheck={false}
               autoComplete="off"
               size="sm"
@@ -252,11 +255,11 @@ export function HyperDesktopSettingsView({
                 disabled={busy || !isUriDirty || Boolean(uriValidation.error)}
                 onClick={handleSaveReleaseUri}
               >
-                {t('hyperDesktop.updates.saveUri', 'Save')}
+                {t('hyperDesktop.updates.saveUri')}
               </Button>
               {isCustomUri && (
                 <Button size="sm" variant="outline" disabled={busy} onClick={handleResetReleaseUri}>
-                  {t('hyperDesktop.updates.resetUri', 'Reset')}
+                  {t('hyperDesktop.updates.resetUri')}
                 </Button>
               )}
             </div>
@@ -266,9 +269,9 @@ export function HyperDesktopSettingsView({
         {updateState && updates && (
           <SettingsRow
             id="desktop-update-status-row"
-            title={t('hyperDesktop.updates.statusTitle', 'Check for updates')}
-            description={t('hyperDesktop.updates.installedVersion', 'Installed version: {version}', {
-              version: updateState.currentVersion,
+            title={t('hyperDesktop.updates.statusTitle')}
+            description={t('hyperDesktop.updates.installedVersion', {
+              namedArgs: { version: updateState.currentVersion },
             })}
             status={
               updateDownloading && updateState.progress ? (
@@ -276,13 +279,13 @@ export function HyperDesktopSettingsView({
                   <progress
                     max={100}
                     value={hyperUpdateProgressPercent(updateState)}
-                    aria-label="Update download"
+                    aria-label={t('hyperUpdates.downloadProgress')}
                     className="h-2 w-full max-w-xs accent-primary"
                   />
                   <div className="tabular-nums">{hyperUpdateProgressLabel(updateState)}</div>
                 </div>
               ) : updateMessage ? (
-                <span className={updateState.error || updates.localError ? 'text-destructive' : undefined}>
+                <span dir="auto" className={updateState.error || updates.localError ? 'text-destructive' : undefined}>
                   {updateMessage}
                 </span>
               ) : undefined
@@ -302,7 +305,7 @@ export function HyperDesktopSettingsView({
                       disabled={updateDownloading || updateChecking || updates.actionBusy}
                       onClick={updates.onDownload}
                     >
-                      {updateDownloading ? 'Downloading…' : 'Download update'}
+                      {t(updateDownloading ? 'hyperUpdates.downloading' : 'hyperUpdates.download')}
                     </Button>
                   )}
                 {(updateDownloaded || updateInstalling) && (
@@ -312,17 +315,17 @@ export function HyperDesktopSettingsView({
                     disabled={updateInstalling || updates.actionBusy}
                     onClick={updates.onInstall}
                   >
-                    {updateInstalling ? 'Restarting…' : 'Restart and install'}
+                    {t(updateInstalling ? 'hyperUpdates.restarting' : 'hyperUpdates.install')}
                   </Button>
                 )}
                 {updateDownloading && (
                   <Button size="sm" variant="outline" onClick={updates.onCancelDownload}>
-                    Cancel download
+                    {t('hyperUpdates.cancel')}
                   </Button>
                 )}
                 {updateState.release && (
                   <Button size="sm" variant="outline" onClick={updates.onOpenRelease}>
-                    View release
+                    {t('hyperUpdates.view')}
                   </Button>
                 )}
                 {!updateDownloading && !updateDownloaded && !updateInstalling && (
@@ -332,7 +335,7 @@ export function HyperDesktopSettingsView({
                     disabled={updateChecking || updates.actionBusy}
                     onClick={updates.onCheck}
                   >
-                    {updateChecking ? 'Checking…' : 'Check for updates'}
+                    {t(updateChecking ? 'hyperUpdates.checking' : 'hyperUpdates.check')}
                   </Button>
                 )}
               </div>
@@ -343,24 +346,20 @@ export function HyperDesktopSettingsView({
 
       <SettingsSection
         id="desktop-voice-shortcut"
-        title={t('hyperDesktop.voiceShortcutSectionTitle', 'Global Hyper-Bot Voice Shortcut')}
+        title={t('hyperDesktop.voiceShortcutSectionTitle')}
       >
         <SettingsRow
           id="desktop-voice-hotkey"
-          title={t('hyperDesktop.voiceShortcut.title', 'Voice Assistant Hotkey')}
-          description={t(
-            'hyperDesktop.voiceShortcut.description',
-            'Press {hotkey} anywhere—even when HyperTask is hidden in the tray—to open the floating voice sphere.',
-            { hotkey: settings.hotkey },
-          )}
+          title={t('hyperDesktop.voiceShortcut.title')}
+          description={t('hyperDesktop.voiceShortcut.description', { namedArgs: { hotkey: settings.hotkey } })}
           status={hotkeyStatus}
           control={
             <div className="flex items-center gap-2">
               <ShortcutKeys keys={settings.hotkey} />
               <Badge variant={settings.hotkeyRegistered ? 'success-light' : 'warning-light'} size="sm">
                 {settings.hotkeyRegistered
-                  ? t('hyperDesktop.voiceShortcut.registered', 'Active')
-                  : t('hyperDesktop.voiceShortcut.unavailable', 'Unavailable')}
+                  ? t('hyperDesktop.voiceShortcut.registered')
+                  : t('hyperDesktop.voiceShortcut.unavailable')}
               </Badge>
             </div>
           }
@@ -369,15 +368,12 @@ export function HyperDesktopSettingsView({
 
       <SettingsSection
         id="desktop-developer"
-        title={t('hyperDesktop.developerSectionTitle', 'Developer')}
+        title={t('hyperDesktop.developerSectionTitle')}
       >
         <SettingsRow
           id="desktop-developer-mode"
           title={developerModeTitle}
-          description={t(
-            'hyperDesktop.developerMode.description',
-            'Show developer details, such as Hyper-Bot core tools in Bot settings. Bots can use core tools whether or not this is on; it only shows them and their approval settings.',
-          )}
+          description={t('hyperDesktop.developerMode.description')}
           control={
             <Switch
               aria-label={developerModeTitle}
@@ -438,7 +434,7 @@ export function HyperDesktopSettingsSection() {
           hyperDeveloperMode.set(next.developerMode === true);
         }
         if (typeof patch.updateReleaseUri === 'string') {
-          showToast({ type: 'success', message: 'Release updates URI saved.' });
+          showToast({ type: 'success', message: tr('hyperDesktop.updates.uriSaved') });
         }
       })
       .catch((error: unknown) => {
@@ -450,7 +446,7 @@ export function HyperDesktopSettingsSection() {
           .catch(() => {});
         showToast({
           type: 'error',
-          message: error instanceof Error ? error.message : 'Could not update desktop settings.',
+          message: error instanceof Error ? error.message : tr('hyperDesktop.saveFailed'),
         });
       })
       .finally(() => {

@@ -56,7 +56,7 @@ export function SettingsDropdown<T>({ selected, options, onChanged, actions, exp
       <SelectContent align="start" className="max-h-64 p-1">
         {options.map((option, i) => <SelectItem key={i} value={String(i)} className={cn(!showCheck && '[&>span:last-child]:hidden')}>
           {option.leading}<span className="min-w-0 flex-1 truncate" style={{ fontFamily: option.fontFamily }}>{option.label}</span>
-          {option.trailing && <span className="ml-auto inline-flex" onClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>{option.trailing}</span>}
+          {option.trailing && <span className="ms-auto inline-flex" onClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>{option.trailing}</span>}
         </SelectItem>)}
       </SelectContent>
     </Select>

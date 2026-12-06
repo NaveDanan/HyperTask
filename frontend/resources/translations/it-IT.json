@@ -2272,5 +2272,14 @@
       "write": "Modifica celle nelle cartelle di lavoro di Excel aperte",
       "save": "Salva le cartelle di lavoro di Excel aperte"
     }
+  },
+  "hyperBotMailOrganize": {
+    "tools": {
+      "listFolders": "Elenca le cartelle di posta",
+      "listCategories": "Elenca le categorie di posta",
+      "move": "Sposta la posta nelle cartelle",
+      "createFolder": "Crea cartelle di posta",
+      "update": "Segna, contrassegna e classifica la posta"
+    }
   }
 }

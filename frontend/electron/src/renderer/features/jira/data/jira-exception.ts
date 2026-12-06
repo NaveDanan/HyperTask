@@ -1,3 +1,4 @@
+import { tr } from '@/i18n';
 import type { JiraIssue } from './models/jira-issue';
 export type JiraExceptionKind = 'notConfigured' | 'auth' | 'permission' | 'notFound' | 'validation' | 'rateLimit' | 'server' | 'network' | 'conflict' | 'transitionUnsupported';
 const titles: Record<JiraExceptionKind, string> = { notConfigured: 'Jira is not configured', auth: 'Authentication failed', permission: 'Permission denied',
@@ -25,11 +26,13 @@ export class HyperJiraServerException extends HyperJiraException { constructor(m
 export class HyperJiraNetworkException extends HyperJiraException { constructor(m: string) { super(m, 'network'); } }
 export class HyperJiraConflictException extends HyperJiraException {
   readonly local: JiraIssue; readonly remote: JiraIssue;
-  constructor(m: string, o: { local: JiraIssue; remote: JiraIssue }) { super(m, 'conflict'); this.local = o.local; this.remote = o.remote; }
+  /** Stable field codes (summary, description, assignee) that changed on both sides; the dialog names them in the current language. */
+  readonly fields: readonly string[];
+  constructor(m: string, o: { local: JiraIssue; remote: JiraIssue; fields?: readonly string[] }) { super(m, 'conflict'); this.local = o.local; this.remote = o.remote; this.fields = o.fields ?? []; }
 }
 export class HyperJiraTransitionUnsupportedException extends HyperJiraException { constructor(m: string) { super(m, 'transitionUnsupported'); } }
 /** Unexpected errors use a fixed message, never arbitrary credential-bearing error text. */
-export function asJiraException(e: unknown): HyperJiraException { return e instanceof HyperJiraException ? e : new HyperJiraServerException('Unexpected Jira operation failure.'); }
+export function asJiraException(e: unknown): HyperJiraException { return e instanceof HyperJiraException ? e : new HyperJiraServerException(tr('hyperJira.api.unexpected')); }
 export { HyperJiraException as JiraException, HyperJiraNotConfiguredException as JiraNotConfiguredException, HyperJiraAuthException as JiraAuthException,
   HyperJiraPermissionException as JiraPermissionException, HyperJiraNotFoundException as JiraNotFoundException, HyperJiraValidationException as JiraValidationException,
   HyperJiraRateLimitException as JiraRateLimitException, HyperJiraServerException as JiraServerException, HyperJiraNetworkException as JiraNetworkException,

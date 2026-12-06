@@ -20,6 +20,8 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
+import { tr } from '@/i18n';
+
 export type HyperFileTypeKind =
   | 'word'
   | 'spreadsheet'
@@ -64,7 +66,7 @@ const SPECS: Record<HyperFileTypeKind, HyperFileTypeSpec> = {
   word: {
     kind: 'word',
     defaultBadge: 'DOCX',
-    label: 'Word document',
+    label: 'hyperWorkspace.files.type.word',
     icon: FileText,
     colorClass: 'text-blue-600 dark:text-blue-400',
     surfaceClass: 'border-blue-500/25 bg-blue-500/10 text-blue-600 dark:text-blue-400',
@@ -73,7 +75,7 @@ const SPECS: Record<HyperFileTypeKind, HyperFileTypeSpec> = {
   spreadsheet: {
     kind: 'spreadsheet',
     defaultBadge: 'XLSX',
-    label: 'Spreadsheet',
+    label: 'hyperWorkspace.files.type.spreadsheet',
     icon: FileSpreadsheet,
     colorClass: 'text-emerald-600 dark:text-emerald-400',
     surfaceClass: 'border-emerald-500/25 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
@@ -82,7 +84,7 @@ const SPECS: Record<HyperFileTypeKind, HyperFileTypeSpec> = {
   csv: {
     kind: 'csv',
     defaultBadge: 'CSV',
-    label: 'CSV data',
+    label: 'hyperWorkspace.files.type.csv',
     icon: Table2,
     colorClass: 'text-green-600 dark:text-green-400',
     surfaceClass: 'border-green-500/25 bg-green-500/10 text-green-600 dark:text-green-400',
@@ -91,7 +93,7 @@ const SPECS: Record<HyperFileTypeKind, HyperFileTypeSpec> = {
   presentation: {
     kind: 'presentation',
     defaultBadge: 'PPTX',
-    label: 'Presentation',
+    label: 'hyperWorkspace.files.type.presentation',
     icon: Presentation,
     colorClass: 'text-orange-600 dark:text-orange-400',
     surfaceClass: 'border-orange-500/25 bg-orange-500/10 text-orange-600 dark:text-orange-400',
@@ -100,7 +102,7 @@ const SPECS: Record<HyperFileTypeKind, HyperFileTypeSpec> = {
   pdf: {
     kind: 'pdf',
     defaultBadge: 'PDF',
-    label: 'PDF document',
+    label: 'hyperWorkspace.files.type.pdf',
     icon: FileBadge,
     colorClass: 'text-red-600 dark:text-red-400',
     surfaceClass: 'border-red-500/25 bg-red-500/10 text-red-600 dark:text-red-400',
@@ -109,7 +111,7 @@ const SPECS: Record<HyperFileTypeKind, HyperFileTypeSpec> = {
   image: {
     kind: 'image',
     defaultBadge: 'IMG',
-    label: 'Image',
+    label: 'hyperWorkspace.files.type.image',
     icon: FileImage,
     colorClass: 'text-violet-600 dark:text-violet-400',
     surfaceClass: 'border-violet-500/25 bg-violet-500/10 text-violet-600 dark:text-violet-400',
@@ -118,7 +120,7 @@ const SPECS: Record<HyperFileTypeKind, HyperFileTypeSpec> = {
   markdown: {
     kind: 'markdown',
     defaultBadge: 'MD',
-    label: 'Markdown',
+    label: 'hyperWorkspace.files.type.markdown',
     icon: FileType,
     colorClass: 'text-sky-600 dark:text-sky-400',
     surfaceClass: 'border-sky-500/25 bg-sky-500/10 text-sky-600 dark:text-sky-400',
@@ -127,7 +129,7 @@ const SPECS: Record<HyperFileTypeKind, HyperFileTypeSpec> = {
   markup: {
     kind: 'markup',
     defaultBadge: 'HTML',
-    label: 'Markup',
+    label: 'hyperWorkspace.files.type.markup',
     icon: FileCode,
     colorClass: 'text-amber-600 dark:text-amber-400',
     surfaceClass: 'border-amber-500/25 bg-amber-500/10 text-amber-600 dark:text-amber-400',
@@ -136,7 +138,7 @@ const SPECS: Record<HyperFileTypeKind, HyperFileTypeSpec> = {
   json: {
     kind: 'json',
     defaultBadge: 'JSON',
-    label: 'JSON / Config',
+    label: 'hyperWorkspace.files.type.json',
     icon: FileJson,
     colorClass: 'text-yellow-600 dark:text-yellow-400',
     surfaceClass: 'border-yellow-500/25 bg-yellow-500/10 text-yellow-600 dark:text-yellow-400',
@@ -145,7 +147,7 @@ const SPECS: Record<HyperFileTypeKind, HyperFileTypeSpec> = {
   code: {
     kind: 'code',
     defaultBadge: 'CODE',
-    label: 'Source code',
+    label: 'hyperWorkspace.files.type.code',
     icon: FileCode2,
     colorClass: 'text-indigo-600 dark:text-indigo-400',
     surfaceClass: 'border-indigo-500/25 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400',
@@ -154,7 +156,7 @@ const SPECS: Record<HyperFileTypeKind, HyperFileTypeSpec> = {
   shell: {
     kind: 'shell',
     defaultBadge: 'SH',
-    label: 'Script',
+    label: 'hyperWorkspace.files.type.script',
     icon: FileTerminal,
     colorClass: 'text-teal-600 dark:text-teal-400',
     surfaceClass: 'border-teal-500/25 bg-teal-500/10 text-teal-600 dark:text-teal-400',
@@ -163,7 +165,7 @@ const SPECS: Record<HyperFileTypeKind, HyperFileTypeSpec> = {
   database: {
     kind: 'database',
     defaultBadge: 'SQL',
-    label: 'Database',
+    label: 'hyperWorkspace.files.type.database',
     icon: FileDatabase,
     colorClass: 'text-cyan-600 dark:text-cyan-400',
     surfaceClass: 'border-cyan-500/25 bg-cyan-500/10 text-cyan-600 dark:text-cyan-400',
@@ -172,7 +174,7 @@ const SPECS: Record<HyperFileTypeKind, HyperFileTypeSpec> = {
   archive: {
     kind: 'archive',
     defaultBadge: 'ZIP',
-    label: 'Archive',
+    label: 'hyperWorkspace.files.type.archive',
     icon: FileArchive,
     colorClass: 'text-amber-700 dark:text-amber-300',
     surfaceClass: 'border-amber-600/25 bg-amber-600/10 text-amber-700 dark:text-amber-300',
@@ -181,7 +183,7 @@ const SPECS: Record<HyperFileTypeKind, HyperFileTypeSpec> = {
   audio: {
     kind: 'audio',
     defaultBadge: 'AUDIO',
-    label: 'Audio',
+    label: 'hyperWorkspace.files.type.audio',
     icon: FileAudio,
     colorClass: 'text-pink-600 dark:text-pink-400',
     surfaceClass: 'border-pink-500/25 bg-pink-500/10 text-pink-600 dark:text-pink-400',
@@ -190,7 +192,7 @@ const SPECS: Record<HyperFileTypeKind, HyperFileTypeSpec> = {
   video: {
     kind: 'video',
     defaultBadge: 'VIDEO',
-    label: 'Video',
+    label: 'hyperWorkspace.files.type.video',
     icon: FileVideo,
     colorClass: 'text-rose-600 dark:text-rose-400',
     surfaceClass: 'border-rose-500/25 bg-rose-500/10 text-rose-600 dark:text-rose-400',
@@ -199,7 +201,7 @@ const SPECS: Record<HyperFileTypeKind, HyperFileTypeSpec> = {
   text: {
     kind: 'text',
     defaultBadge: 'TXT',
-    label: 'Text file',
+    label: 'hyperWorkspace.files.type.text',
     icon: NotepadText,
     colorClass: 'text-slate-600 dark:text-slate-400',
     surfaceClass: 'border-slate-500/25 bg-slate-500/10 text-slate-600 dark:text-slate-400',
@@ -208,7 +210,7 @@ const SPECS: Record<HyperFileTypeKind, HyperFileTypeSpec> = {
   file: {
     kind: 'file',
     defaultBadge: 'FILE',
-    label: 'File',
+    label: 'hyperWorkspace.files.type.file',
     icon: File,
     colorClass: 'text-muted-foreground',
     surfaceClass: 'border-border bg-muted/60 text-muted-foreground',
@@ -280,7 +282,7 @@ export function hyperFileTypeMeta(name: string, mimeType?: string): HyperFileTyp
     kind: spec.kind,
     extension,
     badge,
-    label: spec.label,
+    label: tr(spec.label),
     icon: spec.icon,
     colorClass: spec.colorClass,
     surfaceClass: spec.surfaceClass,

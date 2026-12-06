@@ -1,3 +1,4 @@
+import { useI18nStore } from '@/i18n';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createStore, useStore } from 'zustand';
 import { HyperOutlookClosed } from '@shared/HyperOutlookPresence';
@@ -6,6 +7,7 @@ import type { EventCalendarRangeInfo } from '@/components/reui/event-calendar/ev
 import { hyperCalendarError } from '@/features/hyper-database/views/calendar/HyperCalendarData';
 import { hyperOutlookClient } from './hyper-outlook-client';
 import { hyperOutlookMapEvents } from './HyperOutlookData';
+import { HyperOutlookUnavailable } from './HyperOutlookReason';
 interface HyperOutlookState { items: HyperOutlookEvent[]; status: HyperOutlookStatus | null; error: string | null; refreshing: boolean; lastSyncedAt: Date | null }
 const hyperOutlookVisible = () => true;
 export function useHyperOutlookEvents(viewId: string, enabled: boolean, timeZone: string, visible = hyperOutlookVisible) {
@@ -27,7 +29,7 @@ export function useHyperOutlookEvents(viewId: string, enabled: boolean, timeZone
       const status = await hyperOutlookClient.status();
       if (request.current !== version) return;
       store.setState({ status });
-      if (!status.available) { store.setState({ error: status.reason ?? 'Outlook unavailable', items: [] }); return; }
+      if (!status.available) { store.setState({ error: status.reason ?? HyperOutlookUnavailable, items: [] }); return; }
       if (shown && range) {
         stop = hyperOutlookClient.subscribe({ start: range.range.start.toISOString(), end: range.range.end.toISOString() },
           items => { if (request.current === version) store.setState({ items, lastSyncedAt: new Date(), refreshing: false, error: null, status }); },
@@ -56,7 +58,9 @@ export function useHyperOutlookEvents(viewId: string, enabled: boolean, timeZone
       }
     });
   }, [enabled, refresh, store]);
-  const events = useMemo(() => enabled && shown ? hyperOutlookMapEvents(state.items, timeZone) : [], [enabled, shown, state.items, timeZone]);
+  // Private and untitled items get their fallback title while mapping, so a language switch remaps them.
+  const locale = useI18nStore(i18n => i18n.locale);
+  const events = useMemo(() => enabled && shown ? hyperOutlookMapEvents(state.items, timeZone) : [], [enabled, shown, state.items, timeZone, locale]);
   // A write returns the event as Outlook now holds it; swapping it in updates the chip without a list round trip.
   const replace = useCallback((item: HyperOutlookEvent) => store.setState(current => ({ items: current.items.map(row => row.id === item.id ? item : row) })), [store]);
   return { ...state, events, shown, toggle, refresh, onRangeChange, replace };

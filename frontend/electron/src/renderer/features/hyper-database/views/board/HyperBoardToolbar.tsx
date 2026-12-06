@@ -1,3 +1,4 @@
+import { useTr } from '@/i18n';
 import type { ReactNode } from 'react';
 import { ChevronDown, Columns3, ListFilter, Plus, Settings2 } from 'lucide-react';
 import { FieldType } from '@shared/protobuf/hyper-database2/field_entities_pb';
@@ -41,6 +42,7 @@ export interface HyperBoardToolbarProps {
 }
 
 export function HyperBoardToolbar(props: HyperBoardToolbarProps) {
+  const { tr } = useTr();
   const {
     fields,
     groupField,
@@ -68,30 +70,30 @@ export function HyperBoardToolbar(props: HyperBoardToolbarProps) {
 
   return (
     <TooltipProvider delay={100}>
-      <div className="flex h-11 shrink-0 flex-nowrap items-center gap-2 border-b border-border px-4" aria-label="Board toolbar">
+      <div className="flex h-11 shrink-0 flex-nowrap items-center gap-2 border-b border-border px-4" aria-label={tr('hyperDatabase.boardToolbar')}>
         {embeddedHeader ? <HyperEmbeddedTitleButton header={embeddedHeader} /> : null}
         {loading ? <Spinner className="size-4 shrink-0 text-muted-foreground" /> : null}
-        <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1">
+        <div className="ms-auto flex min-w-0 shrink-0 items-center gap-1">
           <HyperExpandableSearch
             value={search}
             onChange={onSearch}
-            placeholder="Search cards"
-            ariaLabel="Search cards"
-            tooltip="Search cards"
+            placeholder={tr('hyperDatabase.searchCards')}
+            ariaLabel={tr('hyperDatabase.searchCards')}
+            tooltip={tr('hyperDatabase.searchCards')}
           />
           {extraToolbarSlot}
           <HyperExpandableDropdown
             icon={<Columns3 className="size-4" />}
-            label={groupField ? `Group by: ${groupField.name}` : 'Group by'}
-            ariaLabel="Group by"
-            tooltip={`Group by: ${groupField?.name ?? 'None'}`}
+            label={groupField ? tr('hyperDatabase.groupByField', { namedArgs: { field: (groupField?.name ?? tr('hyperDatabase.none')) } }) : tr('hyperDatabase.groupBy')}
+            ariaLabel={tr('hyperDatabase.groupBy')}
+            tooltip={tr('hyperDatabase.groupByField', { namedArgs: { field: (groupField?.name ?? tr('hyperDatabase.none')) } })}
             active={nonDefaultGroup}
             disabled={loading}
             trailing={<ChevronDown className="size-3.5 opacity-60" />}
             contentClassName="w-56"
           >
             <DropdownMenuGroup>
-              <DropdownMenuLabel>Group by</DropdownMenuLabel>
+              <DropdownMenuLabel>{tr('hyperDatabase.groupBy')}</DropdownMenuLabel>
               <DropdownMenuRadioGroup value={groupField?.id ?? ''} onValueChange={onGroupField}>
                 {groupFields.map(field => (
                   <DropdownMenuRadioItem key={field.id} value={field.id}>
@@ -103,13 +105,13 @@ export function HyperBoardToolbar(props: HyperBoardToolbarProps) {
           </HyperExpandableDropdown>
           <HyperExpandablePopover
             icon={<ListFilter className="size-4" />}
-            label="Filter"
-            ariaLabel="Filter"
-            tooltip="Filter groups"
+            label={tr('hyperDatabase.filter')}
+            ariaLabel={tr('hyperDatabase.filter')}
+            tooltip={tr('hyperDatabase.filterGroups')}
             active={filterActive}
             contentClassName="w-56 gap-2 p-3"
           >
-            <PopoverTitle>Show groups</PopoverTitle>
+            <PopoverTitle>{tr('hyperDatabase.showGroups')}</PopoverTitle>
             {groups.filter(group => group.isVisible).map(group => (
               <label key={group.groupId} className="flex items-center gap-2 py-1 text-sm">
                 <Checkbox
@@ -121,19 +123,19 @@ export function HyperBoardToolbar(props: HyperBoardToolbarProps) {
               </label>
             ))}
             <label className="mt-1 flex items-center justify-between gap-3 border-t border-border pt-3 text-sm">
-              Hide empty groups
+              {tr('hyperDatabase.hideEmptyGroups')}
               <Switch size="sm" checked={hideEmpty} onCheckedChange={onHideEmpty} />
             </label>
           </HyperExpandablePopover>
           <HyperExpandableDropdown
             icon={<Settings2 className="size-4" />}
-            label="Card fields"
-            ariaLabel="Card fields"
-            tooltip="Card fields"
+            label={tr('hyperDatabase.cardFields')}
+            ariaLabel={tr('hyperDatabase.cardFields')}
+            tooltip={tr('hyperDatabase.cardFields')}
             contentClassName="w-56"
           >
             <DropdownMenuGroup>
-              <DropdownMenuLabel>Card fields</DropdownMenuLabel>
+              <DropdownMenuLabel>{tr('hyperDatabase.cardFields')}</DropdownMenuLabel>
               {fields.map(field => (
                 <DropdownMenuCheckboxItem
                   key={field.id}
@@ -147,9 +149,9 @@ export function HyperBoardToolbar(props: HyperBoardToolbarProps) {
               ))}
             </DropdownMenuGroup>
           </HyperExpandableDropdown>
-          <Button size="sm" onClick={onNew} disabled={disabled || loading} className="ml-1">
+          <Button size="sm" onClick={onNew} disabled={disabled || loading} className="ms-1">
             <Plus className="size-4" />
-            New
+            {tr('hyperDatabase.new')}
           </Button>
         </div>
       </div>

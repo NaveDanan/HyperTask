@@ -1,5 +1,6 @@
 // Ported from t3code (apps/web/src/components/settings/ThemeEditorPanel.tsx), Copyright (c) 2026 T3 Tools Inc., MIT License. See NOTICE.md in this folder.
 
+import { useHyperDirection, useTr } from '@/i18n';
 import {
   MousePointer2Icon,
   PaintbrushIcon,
@@ -58,85 +59,85 @@ const THEME_EDITOR_ROLE_GROUPS: ReadonlyArray<{
 }> = [
   {
     id: 'foundation',
-    title: 'Foundation',
+    title: 'hyperSettings.themeEditorPanel.foundation',
     families: [
       {
         id: 'background',
-        label: 'Background',
+        label: 'hyperSettings.themeEditorPanel.background',
         role: 'canvas',
         roles: ['canvas', 'chrome', 'toolbar'],
       },
-      { id: 'surface', label: 'Surface', role: 'surface', roles: ['surface'] },
+      { id: 'surface', label: 'hyperSettings.themeEditorPanel.surface', role: 'surface', roles: ['surface'] },
       {
         id: 'raised-surface',
-        label: 'Raised surface',
+        label: 'hyperSettings.themeEditorPanel.raisedSurface',
         role: 'surfaceRaised',
         roles: ['surfaceRaised'],
       },
       {
         id: 'overlay',
-        label: 'Overlay',
+        label: 'hyperSettings.themeEditorPanel.overlay',
         role: 'surfaceOverlay',
         roles: ['surfaceOverlay'],
       },
       {
         id: 'text',
-        label: 'Text',
+        label: 'hyperSettings.themeEditorPanel.text',
         role: 'text',
         roles: ['text', 'toolbarForeground', 'toolbarControlForeground'],
       },
       {
         id: 'muted-text',
-        label: 'Muted text',
+        label: 'hyperSettings.themeEditorPanel.mutedText',
         role: 'mutedForeground',
         roles: ['textMuted', 'mutedForeground', 'placeholder', 'secondaryLabel', 'iconMuted', 'sidebarMutedForeground'],
       },
       {
         id: 'border',
-        label: 'Border',
+        label: 'hyperSettings.themeEditorPanel.border',
         role: 'border',
         roles: ['border', 'toolbarBorder', 'sidebarBorder'],
       },
-      { id: 'input', label: 'Input', role: 'input', roles: ['input'] },
+      { id: 'input', label: 'hyperSettings.themeEditorPanel.input', role: 'input', roles: ['input'] },
     ],
   },
   {
     id: 'brand-content',
-    title: 'Brand & content',
+    title: 'hyperSettings.themeEditorPanel.brandContent',
     families: [
       {
         id: 'subtle-surface',
-        label: 'Subtle surface',
+        label: 'hyperSettings.themeEditorPanel.subtleSurface',
         role: 'secondary',
         roles: ['secondary', 'secondaryForeground', 'muted', 'toolbarControl'],
       },
       {
         id: 'highlight-surface',
-        label: 'Highlight surface',
+        label: 'hyperSettings.themeEditorPanel.highlightSurface',
         role: 'accentSurface',
         roles: ['accentSurface', 'accentSurfaceForeground', 'toolbarControlHover'],
       },
       {
         id: 'accent',
-        label: 'Accent',
+        label: 'hyperSettings.themeEditorPanel.accent',
         role: 'accent',
         roles: ['accent', 'accentForeground', 'focus', 'update', 'updateForeground', 'updateSurface', 'terminalCursor'],
       },
       {
         id: 'action',
-        label: 'Action',
+        label: 'hyperSettings.themeEditorPanel.action',
         role: 'messageAction',
         roles: ['messageAction', 'messageActionForeground', 'messageActionHover'],
       },
       {
         id: 'message-surface',
-        label: 'Message surface',
+        label: 'hyperSettings.themeEditorPanel.messageSurface',
         role: 'messageSurface',
         roles: ['messageSurface', 'messageForeground'],
       },
       {
         id: 'code-surface',
-        label: 'Code surface',
+        label: 'hyperSettings.themeEditorPanel.codeSurface',
         role: 'codeBackground',
         roles: ['codeBackground', 'codeForeground'],
       },
@@ -144,17 +145,17 @@ const THEME_EDITOR_ROLE_GROUPS: ReadonlyArray<{
   },
   {
     id: 'search',
-    title: 'Search',
+    title: 'hyperSettings.themeEditorPanel.search',
     families: [
       {
         id: 'search-matches',
-        label: 'Search matches',
+        label: 'hyperSettings.themeEditorPanel.searchMatches',
         role: 'searchMatchBackground',
         roles: ['searchMatchBackground', 'searchMatchForeground'],
       },
       {
         id: 'current-match',
-        label: 'Current match',
+        label: 'hyperSettings.themeEditorPanel.currentMatch',
         role: 'searchMatchActiveBackground',
         roles: ['searchMatchActiveBackground', 'searchMatchActiveForeground'],
       },
@@ -162,29 +163,29 @@ const THEME_EDITOR_ROLE_GROUPS: ReadonlyArray<{
   },
   {
     id: 'context',
-    title: 'Context',
+    title: 'hyperSettings.themeEditorPanel.context',
     families: [
       {
         id: 'sidebar-background',
-        label: 'Sidebar background',
+        label: 'hyperSettings.themeEditorPanel.sidebarBackground',
         role: 'sidebar',
         roles: ['sidebar', 'sidebarForeground'],
       },
       {
         id: 'sidebar-controls',
-        label: 'Sidebar controls',
+        label: 'hyperSettings.themeEditorPanel.sidebarControls',
         role: 'sidebarControlSurface',
         roles: ['sidebarControlSurface'],
       },
       {
         id: 'sidebar-selection',
-        label: 'Sidebar selection',
+        label: 'hyperSettings.themeEditorPanel.sidebarSelection',
         role: 'sidebarRowSelected',
         roles: ['sidebarRowHover', 'sidebarRowActive', 'sidebarRowSelected'],
       },
       {
         id: 'terminal-background',
-        label: 'Terminal background',
+        label: 'hyperSettings.themeEditorPanel.terminalBackground',
         role: 'terminalBackground',
         roles: [
           'terminalBackground',
@@ -198,17 +199,17 @@ const THEME_EDITOR_ROLE_GROUPS: ReadonlyArray<{
   },
   {
     id: 'status',
-    title: 'Status',
+    title: 'hyperSettings.themeEditorPanel.status',
     families: [
       {
         id: 'error',
-        label: 'Error',
+        label: 'hyperSettings.themeEditorPanel.error',
         role: 'error',
         roles: ['error', 'errorForeground', 'errorSurface'],
       },
       {
         id: 'warning',
-        label: 'Warning',
+        label: 'hyperSettings.themeEditorPanel.warning',
         role: 'warning',
         roles: ['warning', 'warningForeground', 'warningSurface'],
       },
@@ -312,6 +313,8 @@ export function ThemeEditorPanel({
   seedName?: string | undefined;
   restoreTheme: () => void;
 }) {
+  const { tr, plural } = useTr();
+  const direction = useHyperDirection();
   const isEditing = editingTheme !== null;
   const [name, setName] = useState('');
   const [activeAppearance, setActiveAppearance] = useState<ThemeAppearance>(initialAppearance);
@@ -346,7 +349,7 @@ export function ThemeEditorPanel({
   const resizeStartRef = useRef<{
     pointerX: number;
     pointerY: number;
-    left: number;
+    inlineStart: number;
     top: number;
     width: number;
     height: number;
@@ -605,7 +608,7 @@ export function ThemeEditorPanel({
       hoverInspection = inspection;
       showThemeInspectorHover(
         inspection,
-        getThemeEditorColorFamily(inspection.role)?.label ?? getThemeRoleLabel(inspection.role),
+        tr(getThemeEditorColorFamily(inspection.role)?.label ?? getThemeRoleLabel(inspection.role)),
       );
     };
     const handlePointerOver = (event: PointerEvent) => {
@@ -726,12 +729,12 @@ export function ThemeEditorPanel({
 
   const handleSubmit = () => {
     if (!name.trim()) {
-      setError('Name your theme first.');
+      setError(tr('hyperSettings.themeEditorPanel.nameYourThemeFirst'));
       return;
     }
 
     if (mergeTarget?.css && css.trim() && mergeTarget.css !== css) {
-      setError(`“${mergeTarget.label}” has different custom CSS. Use the same CSS or pick another name.`);
+      setError(tr('hyperSettings.themeEditorPanel.valueHasDifferentCustomCssUse', { namedArgs: { value: String(mergeTarget.label) } }));
       return;
     }
 
@@ -754,7 +757,7 @@ export function ThemeEditorPanel({
         const editedModes = getThemeModes(editingTheme);
         const collision = editedModes.find((mode) => takenAppearances.includes(mode));
         if (collision) {
-          setError(`“${mergeTarget.label}” already has a ${collision} palette. Pick another name.`);
+          setError(tr('hyperSettings.themeEditorPanel.value1AlreadyHasAValue2Palette', { namedArgs: { value1: String(mergeTarget.label), value2: String(collision) } }));
           return;
         }
         mergedAppearance = editedModes[0] ?? null;
@@ -796,7 +799,7 @@ export function ThemeEditorPanel({
         });
       } else if (mergeTarget) {
         if (takenAppearances.includes(activeAppearance)) {
-          setError(`“${mergeTarget.label}” already has light and dark palettes. Pick another name.`);
+          setError(tr('hyperSettings.themeEditorPanel.valueAlreadyHasLightAndDark', { namedArgs: { value: String(mergeTarget.label) } }));
           return;
         }
         mergedAppearance = activeAppearance;
@@ -844,7 +847,7 @@ export function ThemeEditorPanel({
             if (retiredTheme) installCustomTheme(retiredTheme);
           } catch {}
         }
-        setError('Theme saved, but it could not be made active. Try again.');
+        setError(tr('hyperSettings.themeEditorPanel.themeSavedButItCouldNot'));
         return;
       }
       onOpenChange(false);
@@ -853,15 +856,15 @@ export function ThemeEditorPanel({
         cause instanceof Error
           ? cause.message
           : isEditing
-            ? 'Could not save the theme.'
-            : 'Could not create the theme.',
+            ? tr('hyperSettings.themeEditorPanel.couldNotSaveTheTheme')
+            : tr('hyperSettings.themeEditorPanel.couldNotCreateTheTheme'),
       );
     }
   };
 
   const renderNameField = () => (
     <label className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] items-center gap-3">
-      <span className="text-sm font-medium">Theme name</span>
+      <span className="text-sm font-medium">{tr('hyperSettings.themeEditorPanel.themeName')}</span>
       <Input
         autoFocus
         size="sm"
@@ -869,7 +872,7 @@ export function ThemeEditorPanel({
           setName(event.currentTarget.value);
           setError(null);
         }}
-        placeholder={isEditing ? 'Theme name' : 'e.g. Aurora'}
+        placeholder={isEditing ? tr('hyperSettings.themeEditorPanel.themeName') : tr('hyperSettings.themeEditorPanel.eGAurora')}
         value={name}
       />
     </label>
@@ -880,7 +883,7 @@ export function ThemeEditorPanel({
     // Use aria-disabled so locked modes remain hoverable for explanatory tooltips.
     const button = (
       <Toggle aria-disabled={lockReason !== null} value={appearance}>
-        {appearance === 'light' ? 'Light' : 'Dark'}
+        {appearance === 'light' ? tr('hyperSettings.themeEditorPanel.light') : tr('hyperSettings.themeEditorPanel.dark')}
       </Toggle>
     );
     if (lockReason === null) return button;
@@ -894,9 +897,9 @@ export function ThemeEditorPanel({
 
   const renderAppearanceButtons = () => (
     <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] items-center gap-3">
-      <span className="text-sm font-medium">Appearance</span>
+      <span className="text-sm font-medium">{tr('hyperSettings.themeEditorPanel.appearance')}</span>
       <ToggleGroup
-        aria-label="Theme appearance"
+        aria-label={tr('hyperSettings.themeEditorPanel.themeAppearance')}
         variant="segmented"
         value={[activeAppearance]}
         onValueChange={(next) => {
@@ -915,24 +918,24 @@ export function ThemeEditorPanel({
   const renderColorsHeader = () => (
     <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] items-start gap-3">
       <div>
-        <h3 className="text-sm font-medium">Colors</h3>
-        {isAdvanced ? null : <p className="text-xs text-muted-foreground">Two colors, rest derived</p>}
+        <h3 className="text-sm font-medium">{tr('hyperSettings.themeEditorPanel.colors')}</h3>
+        {isAdvanced ? null : <p className="text-xs text-muted-foreground">{tr('hyperSettings.themeEditorPanel.twoColorsRestDerived')}</p>}
       </div>
       <div className="flex min-w-0 items-start gap-3">
         {isAdvanced ? (
           <Input
-            aria-label="Filter colors"
+            aria-label={tr('hyperSettings.themeEditorPanel.filterColors')}
             className="min-w-0 flex-1"
             onChange={(event) => setRoleQuery(event.currentTarget.value)}
-            placeholder="Filter colors"
+            placeholder={tr('hyperSettings.themeEditorPanel.filterColors')}
             size="sm"
             value={roleQuery}
           />
         ) : null}
-        <label className="ml-auto flex shrink-0 cursor-pointer items-center gap-2 pt-0.5 text-sm font-medium">
-          <span>Advanced</span>
+        <label className="ms-auto flex shrink-0 cursor-pointer items-center gap-2 pt-0.5 text-sm font-medium">
+          <span>{tr('hyperSettings.themeEditorPanel.advanced')}</span>
           <Switch
-            aria-label="Use advanced theme colors"
+            aria-label={tr('hyperSettings.themeEditorPanel.useAdvancedThemeColors')}
             checked={isAdvanced}
             onCheckedChange={(checked) => handleAdvancedChange(Boolean(checked))}
           />
@@ -949,7 +952,7 @@ export function ThemeEditorPanel({
       {families.map((family) => (
         <ThemeColorField
           key={family.id}
-          label={family.label}
+          label={tr(family.label)}
           onChange={updateColor}
           onEditCancel={cancelColorEdit}
           onEditStart={startColorEdit}
@@ -970,7 +973,7 @@ export function ThemeEditorPanel({
       families: group.families.filter(
         (family) =>
           !query ||
-          [family.label, ...family.roles.map((role) => getThemeRoleLabel(role))]
+          [tr(family.label), ...family.roles.map((role) => getThemeRoleLabel(role))]
             .join(' ')
             .toLowerCase()
             .includes(query),
@@ -980,11 +983,11 @@ export function ThemeEditorPanel({
       <div className="space-y-5">
         {groups.map((group) => (
           <section className="space-y-2" key={group.id}>
-            <h4 className="text-sm font-medium text-foreground">{group.title}</h4>
+            <h4 className="text-sm font-medium text-foreground">{tr(group.title)}</h4>
             {renderRoleFields(group.families, 'grid gap-1')}
           </section>
         ))}
-        {groups.length === 0 ? <p className="text-xs text-muted-foreground">No matches.</p> : null}
+        {groups.length === 0 ? <p className="text-xs text-muted-foreground">{tr('hyperSettings.themeEditorPanel.noMatches')}</p> : null}
       </div>
     ) : (
       <div className="grid gap-1">
@@ -997,7 +1000,7 @@ export function ThemeEditorPanel({
             onSelect={selectThemeRole}
             onToggleSelected={toggleThemeRole}
             role={role}
-            label={role === 'canvas' ? 'Background' : 'Accent'}
+            label={role === 'canvas' ? tr('hyperSettings.themeEditorPanel.background') : tr('hyperSettings.themeEditorPanel.accent')}
             selected={selectedRole === role}
             value={colorsByAppearance[activeAppearance][role]}
           />
@@ -1048,14 +1051,13 @@ export function ThemeEditorPanel({
     const rect = panelRef.current?.getBoundingClientRect();
     if (!rect) return;
     event.preventDefault();
-    // Resize from where the panel is drawn, so a position clamped after the window shrank, or bottom-right
-    // parking, can't make the top-left corner slide.
+    // Keep the opposite corner fixed when resizing from the currently visible bounds.
     const next = clampPanelPosition(readWindowViewport(), rect.x, rect.y, rect.width);
     setPosition({ ...next, width: rect.width });
     resizeStartRef.current = {
       pointerX: event.clientX,
       pointerY: event.clientY,
-      left: rect.x,
+      inlineStart: direction === 'rtl' ? rect.right : rect.left,
       top: rect.y,
       width: rect.width,
       height: rect.height,
@@ -1066,12 +1068,13 @@ export function ThemeEditorPanel({
   const handleResizePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const start = resizeStartRef.current;
     if (!start) return;
-    const maxWidth = Math.max(PANEL_MIN_WIDTH, window.innerWidth - PANEL_MARGIN - start.left);
+    const rtl = direction === 'rtl';
+    const maxWidth = Math.max(PANEL_MIN_WIDTH, (rtl ? start.inlineStart : window.innerWidth - start.inlineStart) - PANEL_MARGIN);
     const maxHeight = Math.max(PANEL_MIN_HEIGHT, window.innerHeight - PANEL_MARGIN - start.top);
-    setSize({
-      width: Math.min(Math.max(start.width + event.clientX - start.pointerX, PANEL_MIN_WIDTH), maxWidth),
-      height: Math.min(Math.max(start.height + event.clientY - start.pointerY, PANEL_MIN_HEIGHT), maxHeight),
-    });
+    const deltaX = event.clientX - start.pointerX;
+    const width = Math.min(Math.max(start.width + (rtl ? -deltaX : deltaX), PANEL_MIN_WIDTH), maxWidth);
+    setPosition({ x: rtl ? start.inlineStart - width : start.inlineStart, y: start.top, width });
+    setSize({ width, height: Math.min(Math.max(start.height + event.clientY - start.pointerY, PANEL_MIN_HEIGHT), maxHeight) });
   };
 
   const endResize = () => {
@@ -1080,10 +1083,10 @@ export function ThemeEditorPanel({
 
   return (
     <div
-      aria-label={isEditing ? 'Edit theme' : 'Create theme'}
+      aria-label={isEditing ? tr('hyperSettings.themeEditorPanel.editTheme') : tr('hyperSettings.themeEditorPanel.createTheme')}
       className={cn(
         'dialog-glass fixed z-[110] flex max-h-[min(42rem,calc(100dvh-6rem))] w-[min(26rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border text-popover-foreground',
-        position === null && 'bottom-4 right-4',
+        position === null && 'bottom-4 end-4',
         isMinimized && 'max-h-none',
       )}
       data-theme-editor-panel
@@ -1110,14 +1113,14 @@ export function ThemeEditorPanel({
         onPointerUp={endDrag}
       >
         <div className="flex min-w-0 flex-1 items-baseline gap-2">
-          <h2 className="shrink-0 truncate text-sm font-medium">{isEditing ? 'Edit theme' : 'Create theme'}</h2>
+          <h2 className="shrink-0 truncate text-sm font-medium">{isEditing ? tr('hyperSettings.themeEditorPanel.editTheme') : tr('hyperSettings.themeEditorPanel.createTheme')}</h2>
           {isMinimized ? null : (
             <p className="truncate text-xs text-muted-foreground">
               {isInspecting
-                ? 'Select an element · Esc to cancel'
+                ? tr('hyperSettings.themeEditorPanel.selectAnElementEscToCancel')
                 : selectedRole
-                  ? `${isAdvanced ? (getThemeEditorColorFamily(selectedRole)?.label ?? getThemeRoleLabel(selectedRole)) : getThemeRoleLabel(selectedRole)} · ${usageCount ?? 0} ${usageCount === 1 ? 'use' : 'uses'}`
-                  : 'Select a color below'}
+                  ? `${isAdvanced ? tr(getThemeEditorColorFamily(selectedRole)?.label ?? getThemeRoleLabel(selectedRole)) : getThemeRoleLabel(selectedRole)} · ${plural('hyperSettings.themeEditorPanel.usage', usageCount ?? 0)}`
+                  : tr('hyperSettings.themeEditorPanel.selectAColorBelow')}
             </p>
           )}
         </div>
@@ -1125,7 +1128,7 @@ export function ThemeEditorPanel({
           <TooltipTrigger
             render={
               <Button
-                aria-label={isInspecting ? 'Cancel inspecting app colors' : 'Inspect app colors'}
+                aria-label={isInspecting ? tr('hyperSettings.themeEditorPanel.cancelInspectingAppColors') : tr('hyperSettings.themeEditorPanel.inspectAppColors')}
                 aria-pressed={isInspecting}
                 size="xs"
                 variant={isInspecting ? 'secondary' : 'ghost'}
@@ -1143,25 +1146,25 @@ export function ThemeEditorPanel({
             }
           />
           <TooltipPopup data-theme-editor-panel="">
-            {isInspecting ? 'Cancel and clear the selection' : 'Pick a color from the app'}
+            {isInspecting ? tr('hyperSettings.themeEditorPanel.cancelAndClearTheSelection') : tr('hyperSettings.themeEditorPanel.pickAColorFromTheApp')}
           </TooltipPopup>
         </Tooltip>
         <Button
-          aria-label={isMinimized ? 'Expand the theme editor' : 'Minimize the theme editor'}
+          aria-label={isMinimized ? tr('hyperSettings.themeEditorPanel.expandTheThemeEditor') : tr('hyperSettings.themeEditorPanel.minimizeTheThemeEditor')}
           size="icon-xs"
           variant="ghost"
           onClick={() => setIsMinimized(!isMinimized)}
         >
           {isMinimized ? <ChevronUpIcon /> : <ChevronDownIcon />}
         </Button>
-        <Button aria-label="Close the theme editor" size="icon-xs" variant="ghost" onClick={() => onOpenChange(false)}>
+        <Button aria-label={tr('hyperSettings.themeEditorPanel.closeTheThemeEditor')} size="icon-xs" variant="ghost" onClick={() => onOpenChange(false)}>
           <XIcon />
         </Button>
       </div>
 
       {isMinimized ? null : (
         <>
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto py-3 pl-3 pr-1.5">
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto py-3 ps-3 pe-1.5">
             {renderNameField()}
             {error ? (
               <p aria-live="polite" className="text-sm text-destructive">
@@ -1175,47 +1178,38 @@ export function ThemeEditorPanel({
             </div>
             <div className="space-y-2">
               <Button aria-expanded={cssOpen} size="xs" variant="ghost" onClick={() => setCssOpen(!cssOpen)}>
-                {cssOpen ? <ChevronDownIcon /> : <ChevronRightIcon />}
-                Custom CSS
-              </Button>
+                {cssOpen ? <ChevronDownIcon /> : <ChevronRightIcon className="hyper-mirror-icon" />}{tr('hyperSettings.themeEditorPanel.customCss')}</Button>
               {cssOpen ? (
                 <>
-                  <p className="text-xs text-muted-foreground">
-                    Saved with this theme and included when you export it. Web and desktop only. Rules that load remote
-                    files are ignored.
-                  </p>
+                  <p className="text-xs text-muted-foreground">{tr('hyperSettings.themeEditorPanel.savedWithThisThemeAndIncluded')}</p>
                   <ThemeCssEditor value={css} onChange={setCss} />
                 </>
               ) : null}
             </div>
           </div>
           <div className="flex items-center justify-end gap-2 border-t border-border/70 px-3 py-2">
-            <Button size="sm" variant="ghost" onClick={() => onOpenChange(false)}>
-              Cancel
-            </Button>
+            <Button size="sm" variant="ghost" onClick={() => onOpenChange(false)}>{tr('button.cancel')}</Button>
             <Button disabled={!name.trim()} size="sm" onClick={handleSubmit}>
               {isEditing ? (
                 mergeTarget ? (
-                  `Merge into “${mergeTarget.label}”`
+                  tr('hyperSettings.themeEditorPanel.mergeIntoValue', { namedArgs: { value: String(mergeTarget.label) } })
                 ) : (
-                  'Save changes'
+                  tr('hyperSettings.themeEditorPanel.saveChanges')
                 )
               ) : mergeTarget ? (
                 <>
                   <PlusIcon />
-                  {`Add ${activeAppearance} palette`}
+                  {tr('hyperSettings.themeEditorPanel.addValuePalette', { namedArgs: { value: String(activeAppearance) } })}
                 </>
               ) : (
                 <>
-                  <PaintbrushIcon />
-                  Create theme
-                </>
+                  <PaintbrushIcon />{tr('hyperSettings.themeEditorPanel.createTheme')}</>
               )}
             </Button>
           </div>
           <div
             aria-hidden
-            className="absolute bottom-0 right-0 z-10 flex size-5 cursor-se-resize touch-none select-none items-end justify-end p-1 text-muted-foreground/70"
+            className="absolute bottom-0 end-0 z-10 flex size-5 cursor-se-resize rtl:cursor-sw-resize touch-none select-none items-end justify-end p-1 text-muted-foreground/70"
             onPointerCancel={endResize}
             onPointerDown={handleResizePointerDown}
             onPointerMove={handleResizePointerMove}

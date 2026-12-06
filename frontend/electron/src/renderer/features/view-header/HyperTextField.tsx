@@ -41,7 +41,7 @@ export const HyperTextField = forwardRef<HTMLInputElement, HyperTextFieldProps>(
   return (
     <InputGroup style={style}>
       {prefix && <InputGroupAddon>{prefix}</InputGroupAddon>}
-      <InputGroupInput ref={ref} defaultValue={value === undefined ? defaultValue : undefined} value={value}
+      <InputGroupInput dir="auto" ref={ref} defaultValue={value === undefined ? defaultValue : undefined} value={value}
         placeholder={hintText} maxLength={maxLength} readOnly={readOnly} autoFocus={autoFocus} spellCheck={false}
         onChange={(event) => onChange?.(event.target.value)}
         onKeyDown={(event) => {

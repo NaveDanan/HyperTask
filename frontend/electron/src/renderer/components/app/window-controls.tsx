@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
+import { useTr } from '@/i18n';
 import { HyperUpdateControl } from './HyperUpdateControl';
 
 type Caption = 'minimize' | 'maximize' | 'unmaximize' | 'close';
@@ -31,7 +32,9 @@ function CaptionButton({ kind, label, onClick }: { kind: Caption; label: string;
           : 'hover:bg-(--caption-hover) active:bg-(--caption-pressed)',
       )}
     >
-      <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1" aria-hidden>
+      {/* A right-to-left Windows caption mirrors the restore glyph with the rest of the strip. */}
+      <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1" aria-hidden
+        className={kind === 'unmaximize' ? 'hyper-mirror-icon' : undefined}>
         {GLYPHS[kind]}
       </svg>
     </button>
@@ -44,8 +47,13 @@ export function hyperUsesCustomWindowChrome(userAgent: string) {
 
 export const customWindowChrome = hyperUsesCustomWindowChrome(navigator.userAgent);
 
-/** Minimize / maximize / close for the frameless window. Renders nothing on macOS. */
+/**
+ * Minimize / maximize / close for the frameless window. Renders nothing on macOS. The strip
+ * inherits the document direction like a right-to-left Windows caption: close stays outermost,
+ * at the right corner in English and at the left corner in Hebrew.
+ */
 export function WindowControls({ className }: { className?: string }) {
+  const { tr } = useTr();
   const [maximized, setMaximized] = useState(false);
   useEffect(() => {
     void window.hypertask.window.isMaximized().then(setMaximized);
@@ -53,14 +61,14 @@ export function WindowControls({ className }: { className?: string }) {
   }, []);
   if (!customWindowChrome) return null;
   return (
-    <div className={cn('flex h-full shrink-0 items-stretch', className)}>
-      <CaptionButton kind="minimize" label="Minimize" onClick={() => window.hypertask.window.minimize()} />
+    <div data-slot="window-controls" className={cn('flex h-full shrink-0 items-stretch', className)}>
+      <CaptionButton kind="minimize" label={tr('hyperChrome.window.minimize')} onClick={() => window.hypertask.window.minimize()} />
       <CaptionButton
         kind={maximized ? 'unmaximize' : 'maximize'}
-        label={maximized ? 'Restore' : 'Maximize'}
+        label={tr(maximized ? 'hyperChrome.window.restore' : 'hyperChrome.window.maximize')}
         onClick={() => window.hypertask.window.toggleMaximize()}
       />
-      <CaptionButton kind="close" label="Close" onClick={() => window.hypertask.window.close()} />
+      <CaptionButton kind="close" label={tr('hyperChrome.window.close')} onClick={() => window.hypertask.window.close()} />
     </div>
   );
 }
@@ -68,6 +76,8 @@ export function WindowControls({ className }: { className?: string }) {
 /**
  * A draggable window strip (40px). Double-click toggles maximize. Interactive children must
  * carry `no-drag` (Buttons inside `children` get it automatically through the wrapper).
+ * The children sit at the inline start and the update pill and caption buttons at the inline
+ * end, so Hebrew puts the caption buttons at the window's left edge without any reordering.
  */
 export function TitleBar({ children, className, controls = true }: { children?: ReactNode; className?: string; controls?: boolean }) {
   return (

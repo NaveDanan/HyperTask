@@ -1,5 +1,6 @@
 // Settings → Task Hub (M5 E5). Edits the same setup scope as the first-run sheet, through the shared form and
 // sections, and adds write-back opt-ins (E1.2), ranking weights with a live preview, and privacy choices.
+import { useTr } from '@/i18n';
 import { useCallback, useEffect, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
@@ -16,17 +17,18 @@ import { HyperTaskHubClient } from '@/features/hyper-task-hub/state/HyperTaskHub
 import { useHyperTaskHub } from '@/features/hyper-task-hub/state/useHyperTaskHub';
 
 const hyperHubSaveErrors: Partial<Record<HyperHubRejectCode, string>> = {
-  'scope-changed': 'Your account or workspace changed. Open this page again.',
-  'revision-conflict': 'Task Hub changed while you were editing. Try again.',
-  unavailable: 'Task Hub is unavailable right now.',
+  'scope-changed': 'hyperSettings.taskHubSettings.scopeChanged',
+  'revision-conflict': 'hyperSettings.taskHubSettings.revisionConflict',
+  unavailable: 'hyperSettings.taskHubSettings.unavailable',
 };
 
 const hyperWriteBackRows: { source: HyperHubWriteSource; label: string; description: string }[] = [
-  { source: 'jira', label: 'Allow status changes in Jira', description: 'Change an issue\'s status from Task Hub, using the transitions your Jira account is allowed to make.' },
-  { source: 'newsletter', label: 'Allow status changes in Newsletter', description: 'Change the status of your Gantt tasks (not parent rows) from Task Hub, using your Newsletter connection.' },
+  { source: 'jira', label: 'hyperSettings.taskHubSettings.allowStatusChangesInJira', description: 'hyperSettings.taskHubSettings.changeAnIssueSStatusFrom' },
+  { source: 'newsletter', label: 'hyperSettings.taskHubSettings.allowStatusChangesInNewsletter', description: 'hyperSettings.taskHubSettings.changeTheStatusOfYourGantt' },
 ];
 
 export function HyperTaskHubSettings({ userId }: { userId: string }) {
+  const { tr } = useTr();
   const snapshot = useHyperTaskHub(s => s.snapshot);
   const [initial, setInitial] = useState<HyperHubSetupScope | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -50,59 +52,59 @@ export function HyperTaskHubSettings({ userId }: { userId: string }) {
       const scope = await form.build();
       await useHyperTaskHub.getState().setSetupScope(scope);
       const failure = useHyperTaskHub.getState().error;
-      if (failure) throw new Error(hyperHubSaveErrors[failure as HyperHubRejectCode] ?? failure);
+      if (failure) throw new Error(tr(hyperHubSaveErrors[failure as HyperHubRejectCode] ?? failure));
       setInitial(scope);
-      toast('Task Hub settings saved');
+      toast(tr('hyperSettings.taskHubSettings.taskHubSettingsSaved'));
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Could not save Task Hub settings.');
+      toast.error(error instanceof Error ? error.message : tr('hyperSettings.taskHubSettings.couldNotSaveTaskHubSettings'));
     } finally { setSaving(false); }
   };
 
   return <div data-hyper-task-hub-settings className="flex flex-col">
-    <SettingsPageHeader title="Task Hub" description="Your sources, your working week, how tasks are ranked, and what Task Hub may change for you."
+    <SettingsPageHeader title="Task Hub" description={tr('hyperSettings.taskHubSettings.yourSourcesYourWorkingWeekHow')}
       actions={<>
-        {form.dirty && <Button variant="ghost" size="sm" disabled={saving} onClick={() => { setLoaded(false); queueMicrotask(() => setLoaded(true)); }}>Discard</Button>}
-        <Button size="sm" disabled={!loaded || !form.dirty || !form.canSave || saving} onClick={() => void save()}>{saving ? 'Saving…' : 'Save changes'}</Button>
+        {form.dirty && <Button variant="ghost" size="sm" disabled={saving} onClick={() => { setLoaded(false); queueMicrotask(() => setLoaded(true)); }}>{tr('hyperSettings.taskHubSettings.discard')}</Button>}
+        <Button size="sm" disabled={!loaded || !form.dirty || !form.canSave || saving} onClick={() => void save()}>{saving ? tr('hyperSettings.taskHubSettings.saving') : tr('hyperSettings.taskHubSettings.saveChanges')}</Button>
       </>} />
     {!loaded ? <div className="flex flex-col gap-3">{[0, 1, 2].map(id => <Skeleton key={id} className="h-24 w-full" />)}</div> : <>
-      <SettingsSection title="Sources" description="What counts as yours. Changing a source re-imports it.">
+      <SettingsSection title={tr('hyperSettings.taskHubSettings.sources')} description={tr('hyperSettings.taskHubSettings.whatCountsAsYoursChangingA')}>
         <div className="flex flex-col gap-5 rounded-lg border bg-card p-4"><HyperHubSourcesSection form={form} /></div>
       </SettingsSection>
 
-      <SettingsSection title="You">
+      <SettingsSection title={tr('hyperSettings.taskHubSettings.you')}>
         <div className="rounded-lg border bg-card p-4"><HyperHubAliasesField form={form} /></div>
       </SettingsSection>
 
-      <SettingsSection title="Working week">
+      <SettingsSection title={tr('hyperSettings.taskHubSettings.workingWeek')}>
         <div className="flex flex-col gap-4 rounded-lg border bg-card p-4"><HyperHubWeekFields form={form} /></div>
       </SettingsSection>
 
-      <SettingsSection title="Changes to your sources" description="Off by default. Task Hub asks you before every change, uses your own account, and offers only what your permissions allow.">
+      <SettingsSection title={tr('hyperSettings.taskHubSettings.changesToYourSources')} description={tr('hyperSettings.taskHubSettings.offByDefaultTaskHubAsks')}>
         <SettingsGroup>
           {hyperWriteBackRows.map(row => {
             const status = writeBack?.[row.source];
             const checked = row.source === 'jira' ? form.writeBackJira : form.writeBackNewsletter;
             const set = row.source === 'jira' ? form.setWriteBackJira : form.setWriteBackNewsletter;
             const unavailable = status && !status.available && !checked;
-            return <SettingsRow key={row.source} label={row.label}
-              description={<>{row.description}{unavailable && <span className="mt-0.5 block">Connect {row.source === 'jira' ? 'Jira' : 'Newsletter'} in Settings → Connections first.</span>}</>}
-              control={<Switch checked={checked} disabled={!!unavailable} onCheckedChange={set} aria-label={row.label} />} />;
+            return <SettingsRow key={row.source} label={tr(row.label)}
+              description={<>{tr(row.description)}{unavailable && <span className="mt-0.5 block">{tr('hyperSettings.taskHubSettings.connectFirst', { namedArgs: { service: row.source === 'jira' ? 'Jira' : 'Newsletter' } })}</span>}</>}
+              control={<Switch checked={checked} disabled={!!unavailable} onCheckedChange={set} aria-label={tr(row.label)} />} />;
           })}
-          <SettingsRow label="Outlook" description="Outlook stays read-only. Task Hub never changes mail or meetings." />
+          <SettingsRow label="Outlook" description={tr('hyperSettings.taskHubSettings.outlookStaysReadOnlyTaskHub')} />
         </SettingsGroup>
         <p className="flex gap-2 text-xs text-muted-foreground">
           <ShieldCheck className="mt-0.5 size-3.5 shrink-0" />
-          <span>Each change shows a preview, then a system confirmation that only you can approve. Task Hub checks the source again right before sending and never retries a change it couldn't confirm. This does not change how other parts of HyperTask already reach Jira with your saved credentials.</span>
+          <span>{tr('hyperSettings.taskHubSettings.eachChangeShowsAPreviewThen')}</span>
         </p>
       </SettingsSection>
 
-      <SettingsSection title="Ranking" description="How much each signal counts. Task Hub shows the effect on your list before you save.">
+      <SettingsSection title={tr('hyperSettings.taskHubSettings.ranking')} description={tr('hyperSettings.taskHubSettings.howMuchEachSignalCountsTask')}>
         <HyperHubWeightsEditor />
       </SettingsSection>
 
-      <SettingsSection title="Privacy">
+      <SettingsSection title={tr('hyperSettings.taskHubSettings.privacy')}>
         <HyperHubAiConsentField form={form} />
-        <p className="text-xs text-muted-foreground">Mail excerpts and their retention are set under Sources → Suggestions from mail. Everything Task Hub stores is encrypted on this device.</p>
+        <p className="text-xs text-muted-foreground">{tr('hyperSettings.taskHubSettings.mailExcerptsAndTheirRetentionAre')}</p>
       </SettingsSection>
     </>}
   </div>;

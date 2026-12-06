@@ -1,6 +1,6 @@
 // Copied from t3code (apps/web/src/components/ui/spinner.tsx), Copyright (c) 2026 T3 Tools Inc., MIT License.
 // See src/shared/hyper-voice/NOTICE.md.
-import { useGT } from "../gt";
+import { useTr } from '@/i18n';
 import { LoaderCircleIcon } from "lucide-react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { observeVisibleAnimation } from "./visibleAnimation";
@@ -29,10 +29,10 @@ function Spinner({
   tone,
   ...props
 }: React.ComponentPropsWithoutRef<typeof LoaderCircleIcon> & VariantProps<typeof spinnerVariants>) {
-  const gt = useGT();
+  const { tr } = useTr();
   return (
     <LoaderCircleIcon
-      aria-label={gt("Loading")}
+      aria-label={tr('hyperVoice.spinner.loading')}
       ref={observeVisibleAnimation}
       className={cn(spinnerVariants({ size, tone }), className)}
       role="status"

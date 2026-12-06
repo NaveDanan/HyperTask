@@ -1,6 +1,8 @@
-import { isValidElement, type ReactElement, type ReactNode } from 'react';
+// @vitest-environment happy-dom
+import { act, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { expect, it, vi } from 'vitest';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { HYPER_BOTS_DEFAULT_SETTINGS, type HyperBotsApproval, type HyperBotsMessage, type HyperBotsRunSummary, type HyperBotsSnapshot } from '@shared/HyperBots';
 import { HyperBotsOutbox, type HyperBotsViewState } from './HyperBotsController';
 import { HyperBotsPage } from './HyperBotsPage';
@@ -33,8 +35,39 @@ function all(node: ReactNode, match: (element: ReactElement<any>) => boolean, fo
   else if (isValidElement<any>(node)) { if (match(node)) found.push(node); all((node as ReactElement<any>).props.children, match, found); }
   return found;
 }
-const text = (node: ReactNode): string => Array.isArray(node) ? node.map(text).join('') : typeof node === 'string' || typeof node === 'number' ? String(node) : isValidElement<any>(node) ? text((node as ReactElement<any>).props.children) : '';
-const button = (tree: ReactNode, label: string) => all(tree, element => text(element.props.children) === label && typeof element.props.onClick === 'function')[0];
+beforeAll(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  window.innerWidth = 1280;
+  globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+});
+
+let mounted: { root: Root; container: HTMLElement } | undefined;
+afterEach(() => {
+  if (!mounted) return;
+  act(() => mounted!.root.unmount());
+  mounted.container.remove();
+  mounted = undefined;
+});
+
+function mount(node: ReactNode) {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  mounted = { root, container };
+  const draw = (view: ReactNode) => act(() => root.render(view));
+  draw(node);
+  return {
+    container,
+    draw,
+    click: (label: string) => act(() => [...container.querySelectorAll('button')].find(button => button.textContent === label)!.click()),
+    submit: () => act(() => { container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); }),
+    key: (init: KeyboardEventInit) => {
+      const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init });
+      act(() => { container.querySelector('[data-testid="composer-editor"]')!.dispatchEvent(event); });
+      return event;
+    },
+  };
+}
 it('asks for sign-in without a user', () => {
   expect(renderToStaticMarkup(<HyperBotsPage userProfile={null} />)).toContain('Sign in to use Hyper-Bot.');
 });
@@ -64,9 +97,9 @@ it('shows the room, one closed Connections dropdown, transcript, run status and 
   expect(html).toContain('sender-label');
   expect(html).toContain('gpt-y');
   expect(html).toContain('Line one\nLine two');
-  expect(html).toContain('Scout is working…');
-  expect(html).toContain('Scribe is waiting for your approval');
-  expect(html).toContain('Scribe could not finish: Jira returned 401.');
+  expect(html).toContain('<bdi>Scout</bdi> is working…');
+  expect(html).toContain('<bdi>Scribe</bdi> is waiting for your approval');
+  expect(html).toContain('<bdi>Scribe</bdi> could not finish: <bdi>Jira returned 401.</bdi>');
   expect(html).toContain('Mention @scout or @scribe to pick a bot; no mention = all bots in the room.');
   expect(html).toContain('aria-label="Refresh"');
   expect(html).toMatch(/<button(?=[^>]*role="combobox")(?=[^>]*aria-label="Model for this message")[^>]*>/);
@@ -95,26 +128,30 @@ it('shows each tool under the message that triggered it, before the next turn', 
 });
 it('approval card emphasizes writes, shows exact args and decides by approval ID', () => {
   const onDecide = vi.fn();
-  const card = HyperBotsApprovalCard({ approval: approval(5), botName: 'Scribe', busy: false, onDecide });
+  const card = <HyperBotsApprovalCard approval={approval(5)} botName="Scribe" busy={false} onDecide={onDecide} />;
   const html = renderToStaticMarkup(card);
-  expect(html).toMatch(/<span class="[^"]*text-warning[^"]*">Write<\/span>/);
+  expect(html).toContain('data-risk="write"');
+  expect(html).toContain('Changes data');
+  expect(html).toContain('wants to create a Jira issue');
   expect(html).toContain(JSON.stringify({ summary: 'Fix login', projectKey: 'OPS' }, null, 2).replaceAll('"', '&quot;'));
-  button(card, 'Approve').props.onClick();
-  button(card, 'Deny').props.onClick();
+  const view = mount(card);
+  view.click('Create issue');
+  view.click("Don't allow");
   expect(onDecide.mock.calls).toEqual([[id(5), true], [id(5), false]]);
-  const read = renderToStaticMarkup(HyperBotsApprovalCard({ approval: approval(6, { tool: 'outlook_list_events', access: 'read' }), botName: 'Scout', busy: true, onDecide }));
+  const read = renderToStaticMarkup(<HyperBotsApprovalCard approval={approval(6, { tool: 'outlook_list_events', access: 'read' })} botName="Scout" busy onDecide={onDecide} />);
   expect(read).toContain('Read Outlook calendar');
-  expect(read).toMatch(/>Read<\/span>/);
+  expect(read).toContain('Read-only');
+  expect(read).toContain('Allow reading');
   expect(read.match(/<button[^>]*disabled=""/g)).toHaveLength(2);
 });
 it('approval card names where the call goes; recent decisions keep it and explain a skipped call', () => {
-  const card = renderToStaticMarkup(HyperBotsApprovalCard({ approval: approval(5), botName: 'Scribe', busy: false, onDecide: vi.fn() }));
-  expect(card).toMatch(/To: <\/span><span class="[^"]*font-medium[^"]*">Jira project OPS at https:\/\/jira.example as nave<\/span>/);
+  const card = renderToStaticMarkup(<HyperBotsApprovalCard approval={approval(5)} botName="Scribe" busy={false} onDecide={vi.fn()} />);
+  expect(card).toContain('Jira project OPS at https://jira.example as nave');
   expect(card.indexOf('Jira project OPS')).toBeLessThan(card.indexOf('Create OPS issue'));
-  expect(renderToStaticMarkup(HyperBotsApprovalCard({ approval: approval(6, { destination: null }), botName: 'Scribe', busy: false, onDecide: vi.fn() }))).not.toContain('To: ');
+  expect(renderToStaticMarkup(<HyperBotsApprovalCard approval={approval(6, { destination: null })} botName="Scribe" busy={false} onDecide={vi.fn()} />)).not.toContain('hb-approval__target');
   const html = render({ snapshot: snapshot({ approvals: [approval(7, { status: 'skipped', result: '{"error":"This bot no longer has this tool; the call was not made."}' })] }) });
   expect(html).toContain('skipped — the bot no longer has this tool');
-  expect(html).toContain('to Jira project OPS at https://jira.example as nave');
+  expect(html).toMatch(/>to (?:<!-- -->)?<bdi>Jira project OPS at https:\/\/jira\.example as nave<\/bdi>/);
   expect(html).not.toContain('Waiting for you');
 });
 it('audit #2: the composer reads the draft from the outbox, so a remount after settings close shows the cleared draft', async () => {
@@ -139,19 +176,19 @@ it('audit #2: the composer reads the draft from the outbox, so a remount after s
 it('composer sends the text with the selected model, or null for the bot default, on submit and Enter', () => {
   const onSend = vi.fn(), onModel = vi.fn();
   const props = { text: 'File a ticket', model: 'gpt-y', models: ['gpt-x', 'gpt-y'], sending: false, hint: '', onText: vi.fn(), onModel, onSend };
-  const form = HyperBotsComposer(props);
-  form.props.onSubmit({ preventDefault() {} });
+  const view = mount(<HyperBotsComposer {...props} />);
+  view.submit();
   expect(onSend).toHaveBeenLastCalledWith('File a ticket', 'gpt-y');
-  expect(all(form, element => element.props.models === props.models)[0].props.onModel).toBe(onModel);
-  const area = all(HyperBotsComposer({ ...props, model: '' }), element => element.props['aria-label'] === 'Message the bots')[0];
-  const preventDefault = vi.fn();
-  area.props.onKeyDown({ key: 'Enter', shiftKey: true, nativeEvent: {}, preventDefault });
-  expect(preventDefault).not.toHaveBeenCalled();
-  area.props.onKeyDown({ key: 'Enter', shiftKey: false, nativeEvent: {}, preventDefault });
+  view.draw(<HyperBotsComposer {...props} model="" />);
+  view.key({ shiftKey: true });
+  expect(onSend).toHaveBeenCalledTimes(1);
+  view.key({});
   expect(onSend).toHaveBeenLastCalledWith('File a ticket', null);
   onSend.mockClear();
-  HyperBotsComposer({ ...props, sending: true }).props.onSubmit({ preventDefault() {} });
-  HyperBotsComposer({ ...props, text: '  ' }).props.onSubmit({ preventDefault() {} });
+  view.draw(<HyperBotsComposer {...props} sending />);
+  view.submit();
+  view.draw(<HyperBotsComposer {...props} text="  " />);
+  view.submit();
   expect(onSend).not.toHaveBeenCalled();
 });
 it('settings edit instructions and model, and update approval switches when permissions change', () => {
@@ -160,12 +197,23 @@ it('settings edit instructions and model, and update approval switches when perm
   const html = renderToStaticMarkup(form);
   expect(html).toContain('Supervised'); expect(html).toContain('Elevated'); expect(html).toContain('Full access');
   expect(html).toContain('Enable switches control tool availability. Ask switches control approval.');
-  const instructions = HyperBotInstructions({ bot: HYPER_BOTS_DEFAULT_SETTINGS.bots[1]!, onChange });
-  all(instructions, element => element.props['aria-label'] === 'Instructions of @scribe')[0].props.onChange({ target: { value: 'Be brief.' } });
+  const instructions = <HyperBotInstructions bot={HYPER_BOTS_DEFAULT_SETTINGS.bots[1]!} onChange={onChange} />;
+  const view = mount(instructions);
+  const input = view.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Instructions of @scribe"]')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Be brief.');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
   expect(onChange.mock.calls[0][0]).toMatchObject({ id: 'scribe', instructions: 'Be brief.' });
-  const model = HyperBotModelSelect({ id: 'scout', model: '', models: ['gpt-y'], defaultModel: 'gpt-x', onChange });
+  const model = <HyperBotModelSelect id="scout" model="" models={['gpt-y']} defaultModel="gpt-x" onChange={onChange} />;
   expect(renderToStaticMarkup(model)).toContain('Endpoint default (gpt-x)');
-  model.props.onChange('gpt-y'); expect(onChange.mock.calls[1][0]).toBe('gpt-y');
+  view.draw(model);
+  const select = view.container.querySelector('select')!;
+  act(() => {
+    select.value = 'gpt-y';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(onChange.mock.calls[1][0]).toBe('gpt-y');
   const tool = all(form, element => element.props.label === 'Ask before: Read Outlook calendar')[0];
   expect(tool.props.on).toBe(true);
   tool.props.onChange(false);
@@ -183,13 +231,13 @@ it('settings edit instructions and model, and update approval switches when perm
 
 it('renders one decision for multiple requests within the same turn', () => {
   const html = render({ snapshot: snapshot({ approvals: [
-    approval(5, { turnId: id(1), summary: 'Create project task' }),
-    approval(6, { turnId: id(1), summary: 'Assign project task' }),
+    approval(5, { turnId: id(1), tool: 'outlook_list_mail_folders', access: 'read', summary: 'List Outlook mail folders' }),
+    approval(6, { turnId: id(1), tool: 'outlook_list_messages', access: 'read', summary: 'List Outlook inbox' }),
   ] }) });
-  expect(html).toContain('Create project task');
-  expect(html).toContain('Assign project task');
-  expect(html.match(/Approve reads<\/button>/g)).toHaveLength(1);
-  expect(html.match(/Decline turn<\/button>/g)).toHaveLength(1);
+  expect(html).toContain('List Outlook mail folders');
+  expect(html).toContain('List Outlook inbox');
+  expect(html.match(/Allow reading<\/button>/g)).toHaveLength(1);
+  expect(html.match(/Don&#x27;t allow<\/button>/g)).toHaveLength(1);
 });
 it('mail write card shows the approved lines and offers Send or Save to Drafts', () => {
   const onDecide = vi.fn();
@@ -197,21 +245,26 @@ it('mail write card shows the approved lines and offers Send or Save to Drafts',
     tool: 'outlook_send_message', botId: 'scout', summary: 'Email lee@corp.example: "Plan"', destination: 'Outlook mail as nave@corp.example on this PC',
     card: [{ label: 'From', value: 'nave@corp.example' }, { label: 'Outside corp.example', value: 'out@vendor.example', tone: 'warning' }, { label: 'Message', value: 'שלום\nHi', long: true }],
   });
-  const card = HyperBotsApprovalCard({ approval: mail, botName: 'Scout', busy: false, onDecide });
+  const card = <HyperBotsApprovalCard approval={mail} botName="Scout" busy={false} onDecide={onDecide} />;
   const html = renderToStaticMarkup(card);
-  expect(html).toContain('Via: ');
-  expect(html).toMatch(/bg-warning-surface[^>]*><dt[^>]*>Outside corp\.example<\/dt>/);
-  expect(html).toMatch(/whitespace-pre-wrap[^>]*>שלום\nHi<\/dd>/);
+  expect(html).toContain('Outlook mail as nave@corp.example on this PC');
+  expect(html).toMatch(/bg-warning-surface[^>]*><dt[^>]*><bdi>Outside corp\.example<\/bdi><\/dt>/);
+  expect(html).toMatch(/dir="auto"[^>]*>שלום\nHi<\/dd>/);
   expect(html).not.toContain('>Approve<');
-  button(card, 'Save to Drafts').props.onClick();
-  button(card, 'Send').props.onClick();
-  button(card, 'Deny').props.onClick();
+  const view = mount(card);
+  view.click('Save to Drafts');
+  view.click('Send');
+  view.click("Don't allow");
   expect(onDecide.mock.calls).toEqual([[id(7), true, 'draft'], [id(7), true, 'send'], [id(7), false]]);
 });
 
 it.each(['outlook_send_message', 'outlook_reply_message', 'outlook_forward_message', 'outlook_respond_meeting'])('keeps exact delivery labels/actions for %s', tool => {
-  const onDecide = vi.fn(), card = HyperBotsApprovalCard({ approval: approval(8, { tool }), botName: 'Scout', busy: false, onDecide });
-  button(card, 'Save to Drafts').props.onClick(); button(card, 'Send').props.onClick(); button(card, 'Deny').props.onClick();
+  const onDecide = vi.fn();
+  const card = <HyperBotsApprovalCard approval={approval(8, { tool })} botName="Scout" busy={false} onDecide={onDecide} />;
+  const view = mount(card);
+  view.click('Save to Drafts');
+  view.click('Send');
+  view.click("Don't allow");
   expect(onDecide.mock.calls).toEqual([[id(8), true, 'draft'], [id(8), true, 'send'], [id(8), false]]);
   expect(renderToStaticMarkup(card)).not.toContain('>Approve<');
 });
@@ -222,17 +275,18 @@ it('keeps an old failure where it happened; only the latest failures sit at the 
   expect(placed.get(groups[0]!.key)).toEqual([old]);
   expect(placed.get('')).toEqual([latest]);
   const html = render({ snapshot: snapshot({ messages, runs: [old, latest] }) });
-  expect(html.indexOf('could not finish: old')).toBeLessThan(html.indexOf('Message 2'));
-  expect(html.indexOf('could not finish: new')).toBeGreaterThan(html.indexOf('Message 2'));
-  expect(html).toMatch(/<p class="notice is-error">Scout could not finish: old/);
-  expect(html).toMatch(/<p role="alert" class="notice is-error">Scout could not finish: new/);
+  expect(html.indexOf('could not finish: <bdi>old</bdi>')).toBeLessThan(html.indexOf('Message 2'));
+  expect(html.indexOf('could not finish: <bdi>new</bdi>')).toBeGreaterThan(html.indexOf('Message 2'));
+  expect(html).toContain('<p class="notice is-error"><bdi>Scout</bdi> could not finish: <bdi>old</bdi>');
+  expect(html).toContain('<p role="alert" class="notice is-error"><bdi>Scout</bdi> could not finish: <bdi>new</bdi>');
 });
 it('composer preserves text and avoids submitting during IME composition', () => {
   const onSend = vi.fn(), props = { text: ' שלום ', model: '', models: [], sending: false, hint: '', name: 'Scout', onText: vi.fn(), onModel: vi.fn(), onSend };
-  const form = HyperBotsComposer(props), area = all(form, element => element.props['aria-label'] === 'Message Scout')[0];
-  const preventDefault = vi.fn(); area.props.onKeyDown({ key: 'Enter', shiftKey: false, nativeEvent: { isComposing: true }, preventDefault });
-  expect(preventDefault).not.toHaveBeenCalled(); expect(onSend).not.toHaveBeenCalled();
-  form.props.onSubmit({ preventDefault() {} }); expect(onSend).toHaveBeenCalledWith(' שלום ', null);
+  const view = mount(<HyperBotsComposer {...props} />);
+  view.key({ isComposing: true });
+  expect(onSend).not.toHaveBeenCalled();
+  view.submit();
+  expect(onSend).toHaveBeenCalledWith(' שלום ', null);
 });
 it('a turn approval with HyperTask reads says they are covered only in the workspace shown on each card', () => {
   const core = (n: number) => approval(n, { tool: 'hypertask_list_pages', access: 'read', turnId: 'turn-1', destination: 'HyperTask workspace ⁨Product team⁩ · ID ws-1', summary: 'List pages' });

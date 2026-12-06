@@ -2,6 +2,7 @@
 // THEME_PREVIEW_RENDER_SPECS and the standard preview colors come from t3code's packages/shared/src/themePreview.ts
 // (theme/HyperThemePreview.ts).
 
+import { useTr } from '@/i18n';
 import { MoonIcon, SunIcon } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import {
@@ -154,6 +155,7 @@ export function ThemePreviewCircles({
   onSelectMode: (mode: ThemeMode) => void;
   previews: ThemeCardDefinition['previews'];
 }) {
+  const { tr } = useTr();
   return (
     <div className="flex min-h-16 items-center justify-center gap-2.5 px-3 pt-3">
       {previews.map((preview) => {
@@ -164,7 +166,7 @@ export function ThemePreviewCircles({
             <TooltipTrigger
               render={
                 <button
-                  aria-label={`Use ${label} ${mode} mode`}
+                  aria-label={tr('hyperSettings.themePreviewCircles.useValue1Value2Mode', { namedArgs: { value1: String(label), value2: String(mode) } })}
                   aria-pressed={isPicked}
                   className={cn(
                     'relative flex size-[68px] shrink-0 transform-gpu cursor-pointer items-center justify-center rounded-full p-1.5 outline-none transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-5 focus-visible:outline-foreground/60',
@@ -186,7 +188,7 @@ export function ThemePreviewCircles({
                       />
                       <span
                         aria-hidden
-                        className="pointer-events-none absolute bottom-0.5 right-0.5 flex size-5 items-center justify-center rounded-full border border-border/70 bg-background text-foreground shadow-sm"
+                        className="pointer-events-none absolute bottom-0.5 end-0.5 flex size-5 items-center justify-center rounded-full border border-border/70 bg-background text-foreground shadow-sm"
                       >
                         {mode === 'light' ? <SunIcon className="size-3" /> : <MoonIcon className="size-3" />}
                       </span>
@@ -195,7 +197,7 @@ export function ThemePreviewCircles({
                 </button>
               }
             />
-            <TooltipPopup>{mode === 'light' ? 'Use for light mode only' : 'Use for dark mode only'}</TooltipPopup>
+            <TooltipPopup>{mode === 'light' ? tr('hyperSettings.themePreviewCircles.useForLightModeOnly') : tr('hyperSettings.themePreviewCircles.useForDarkModeOnly')}</TooltipPopup>
           </Tooltip>
         );
       })}

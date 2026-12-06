@@ -14,7 +14,7 @@ export function ShortcutKeys({ keys, className }: { keys: string; className?: st
     .map((part) => part.trim())
     .filter(Boolean);
   return (
-    <KbdGroup className={cn('gap-0.5', className)}>
+    <KbdGroup dir="ltr" className={cn('gap-0.5', className)}>
       {parts.map((part, index) => (
         <Kbd key={index} className="h-4.5 min-w-4.5 px-1 text-2xs">
           {GLYPH[part.toLowerCase()] ?? (part.length === 1 ? part.toUpperCase() : part)}

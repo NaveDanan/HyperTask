@@ -64,6 +64,28 @@ export const HyperRemindersChannel = {
 
 export const hyperReminderSnoozeMs = 15 * 60_000;
 
+type HyperReminderKind = 'message' | 'task' | 'event';
+/**
+ * The reminder protocol (shared with the cloud and its emails) needs a title. A task or event row without one is saved
+ * under this stable English name, the same text saved before the language switch; the name shown follows the language.
+ */
+export const hyperReminderUntitled: Record<HyperReminderKind, string> = { message: 'Message', task: 'Task', event: 'Event' };
+const hyperReminderUntitledHebrew: Record<HyperReminderKind, string> = { message: 'הודעה', task: 'משימה', event: 'אירוע' };
+
+/** True for the saved fallback name. Only the English name counts: a Hebrew title is always one the user gave. */
+export function hyperReminderHasFallbackTitle(input: { kind: HyperReminderKind; title: string }) {
+  return input.kind !== 'message' && input.title.trim() === hyperReminderUntitled[input.kind];
+}
+
+/** The title to show: the saved one, or the kind's name in the given language for a saved fallback. */
+export function hyperReminderShownTitle(input: { kind: HyperReminderKind; title: string }, kindName: (kind: HyperReminderKind) => string) {
+  return hyperReminderHasFallbackTitle(input) ? kindName(input.kind) : input.title;
+}
+
+/** Main's kind names (it has no catalog): Hebrew or English. */
+export const hyperReminderKindName = (kind: HyperReminderKind, locale: string) =>
+  (/^he(?:-|$)/i.test(locale) ? hyperReminderUntitledHebrew : hyperReminderUntitled)[kind];
+
 export function hyperReminderIsUpcoming(reminder: Pick<HyperReminder, 'state'>) {
   return reminder.state === 'pending' || reminder.state === 'snoozed';
 }

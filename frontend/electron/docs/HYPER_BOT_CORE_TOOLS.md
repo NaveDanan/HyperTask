@@ -130,7 +130,7 @@ Summary sent to the model: search the whole workspace: page titles, document tex
 
 ### Personal settings & reminders (`core-personal`)
 
-Summary sent to the model: the owner’s reminders (list, create, edit, remove), notification inbox, profile and display name, appearance (light/dark, font, language), date/time formats, notifications on/off, and opening a Settings page.
+Summary sent to the model: the owner’s reminders (list, create, edit, remove), notification inbox, profile and display name, appearance (light/dark, font), date/time formats, notifications on/off, and opening a Settings page.
 
 | Tool | Access | Label (Bot settings, approval cards) | Default approval |
 | --- | --- | --- | --- |
@@ -142,7 +142,7 @@ Summary sent to the model: the owner’s reminders (list, create, edit, remove),
 | `hypertask_create_reminder` | write | Create reminders | asks unless Full |
 | `hypertask_update_reminder` | write | Edit reminders | asks unless Full |
 | `hypertask_remove_reminder` | write | Remove reminders | destructive: asks every time unless explicitly allowed |
-| `hypertask_update_appearance` | write | Change light/dark mode, font and language | asks unless Full; not workspace-bound (account setting) |
+| `hypertask_update_appearance` | write | Change light/dark mode and font | asks unless Full; not workspace-bound (account setting) |
 | `hypertask_update_date_time_format` | write | Change date and time formats | asks unless Full; not workspace-bound (account setting) |
 | `hypertask_set_notifications` | write | Turn notifications on or off | asks unless Full; not workspace-bound (account setting) |
 | `hypertask_update_display_name` | write | Change the display name | asks unless Full; not workspace-bound (account setting) |

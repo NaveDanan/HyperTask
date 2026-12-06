@@ -1,6 +1,7 @@
 // Copied from t3code (apps/web/src/components/chat/ComposerSpeechButton.tsx), Copyright (c) 2026 T3 Tools Inc., MIT License. See src/shared/hyper-voice/NOTICE.md.
+import { useTr } from '@/i18n';
 import type { VoiceInputState } from "../runtime";
-import { m, msg, useGT, useMessages, type MessageResolver } from "../gt";
+import { m, msg, useMessages, type MessageResolver } from "../gt";
 import { CheckIcon, MicIcon, XIcon } from "lucide-react";
 import { useEffect, useState, type PointerEvent, type ReactElement } from "react";
 
@@ -113,9 +114,9 @@ export function ComposerSpeechButton(props: {
   size?: "default" | "compact";
   onStart(): void;
 }) {
-  const gt = useGT();
+  const { tr } = useTr();
   if (props.state.phase !== "idle") return null;
-  const label = gt("Start voice input");
+  const label = tr('hyperVoice.composerSpeechButton.startVoiceInput');
 
   return (
     <ShortcutTooltip label={label} shortcut={props.shortcutLabel}>
@@ -153,7 +154,7 @@ export function ComposerSpeechRecordingPill(props: {
   onCancel(): void;
   onSkipPostProcessing(): void;
 }) {
-  const gt = useGT();
+  const { tr } = useTr();
   const m = useMessages();
   const { phase } = props.state;
   const compact = props.size === "compact";
@@ -178,12 +179,12 @@ export function ComposerSpeechRecordingPill(props: {
 
   return (
     <VoiceInputPill size={props.size}>
-      <ShortcutTooltip label={gt("Cancel voice input")} shortcut={props.cancelShortcutLabel}>
+      <ShortcutTooltip label={tr('hyperVoice.composerSpeechButton.cancelVoiceInput')} shortcut={props.cancelShortcutLabel}>
         <Button
           type="button"
           size={compact ? "icon-xs" : "icon-sm-pill"}
           variant="ghost"
-          aria-label={gt("Cancel voice input")}
+          aria-label={tr('hyperVoice.composerSpeechButton.cancelVoiceInput')}
           onPointerDown={keepFocus}
           onClick={props.onCancel}
           className="shrink-0"
@@ -224,14 +225,14 @@ export function ComposerSpeechRecordingPill(props: {
           onClick={props.onSkipPostProcessing}
           className="shrink-0"
         >
-          {gt("Skip", { $context: "verb, skips cleaning up the transcript" })}
+          {tr('hyperVoice.composerSpeechButton.skip')}
         </Button>
       ) : recording ? (
-        <ShortcutTooltip label={gt("Finish voice input")} shortcut={props.finishShortcutLabel}>
+        <ShortcutTooltip label={tr('hyperVoice.composerSpeechButton.finishVoiceInput')} shortcut={props.finishShortcutLabel}>
           <Button
             type="button"
             size={compact ? "icon-xs" : "icon-sm-pill"}
-            aria-label={gt("Finish voice input")}
+            aria-label={tr('hyperVoice.composerSpeechButton.finishVoiceInput')}
             onPointerDown={keepFocus}
             onClick={props.onStop}
             className="shrink-0"

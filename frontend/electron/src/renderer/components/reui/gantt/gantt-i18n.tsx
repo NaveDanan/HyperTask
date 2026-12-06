@@ -1,6 +1,11 @@
 // Title: Gantt I18n
 // Description: Default UI texts, date-format strings, and formatter functions for the gantt, fully overridable per key.
 
+import { useMemo } from "react"
+import { he } from "date-fns/locale/he"
+import { useI18nStore } from "@/i18n"
+import { hyperReuiDayRange, hyperReuiDayTitle, hyperReuiEventTime } from "@/components/reui/HyperReuiDateFormat"
+
 import type {
   GanttDateRange,
   GanttScale,
@@ -288,3 +293,71 @@ function mergeGanttI18n(overrides?: GanttI18nOverrides): GanttI18nConfig {
 
 export { DEFAULT_GANTT_I18N, mergeGanttI18n }
 export type { GanttI18nConfig, GanttI18nOverrides }
+/** Supplies the renderer locale while preserving explicit consumer overrides. */
+export function useHyperGanttLocale(overrides?: GanttI18nOverrides) {
+  const locale = useI18nStore((state) => state.locale)
+  const translator = useI18nStore((state) => state.translator)
+  return useMemo(() => {
+    if (locale !== 'he') return { i18n: overrides, locale: undefined }
+    const number = new Intl.NumberFormat(locale)
+    const percent = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 })
+    const taskLabel = (key: string, namedArgs?: Record<string, string>) =>
+      translator.tr('hyperReui.gantt.' + key, { namedArgs })
+    const label = (key: string, namedArgs?: Record<string, string>) =>
+      translator.tr('hyperReui.calendar.' + key, { namedArgs })
+    const countLabel = (key: string, count: number) => translator.plural('hyperReui.calendar.' + key, count)
+    const i18n: GanttI18nOverrides = {
+      labels: {
+        today: label("today"),
+        previous: label("previous"),
+        next: label("next"),
+        addEvent: label("addEvent"),
+        allDay: label("allDay"),
+        loading: label("loading"),
+        event: label("event"),
+        resources: label("resources"),
+        goToDate: label("goToDate"),
+        continues: label("continues"),
+        week: (weekNumber) => label('weekNumber', { number: number.format(weekNumber) }),
+        events: (count) => countLabel('events', count),
+        addTask: taskLabel("addTask"),
+        scheduleHint: taskLabel("scheduleHint"),
+        scheduleHintDrag: taskLabel("scheduleHintDrag"),
+        reorder: taskLabel("reorder"),
+        zoomIn: taskLabel("zoomIn"),
+        zoomOut: taskLabel("zoomOut"),
+        resizePanel: taskLabel("resizePanel"),
+        milestone: taskLabel("milestone"),
+        jumpToBar: (title) => taskLabel('jumpToBar', { title }),
+        progress: (value) => taskLabel('progress', { percent: percent.format(value / 100) }),
+        durationDays: (days) => countLabel('days', days),
+        planned: (range) => taskLabel('planned', { range }),
+        ...overrides?.labels,
+        scales: {
+          day: label('day'), week: label('week'), month: label('month'),
+          quarter: taskLabel('quarter'), year: taskLabel('year'),
+          ...overrides?.labels?.scales,
+        },
+      },
+      formats: { dayTitle: 'PPPP', timeGutter: 'HH:mm', eventTime: 'HH:mm', ...overrides?.formats },
+      functions: {
+        ...(!overrides?.formats ? {
+          formatTitle: (scale, { date, activeRange }) => {
+            if (scale === "day") return hyperReuiDayTitle(locale, date, { dateStyle: "full" })
+            if (scale === "month") return hyperReuiDayTitle(locale, date, { month: "long", year: "numeric" })
+            if (scale === "year") return hyperReuiDayTitle(locale, date, { year: "numeric" })
+            if (scale === "quarter") {
+              const quarter = Math.floor(date.getMonth() / 3) + 1
+              return taskLabel("quarterYear", { quarter: number.format(quarter), year: String(date.getFullYear()) })
+            }
+            return hyperReuiDayRange(locale, activeRange.start, activeRange.end)
+          },
+          formatEventTime: (start, end, allDay) => allDay ? hyperReuiDayRange(locale, start, end) : hyperReuiEventTime(locale, start, end),
+          formatDayRange: (range) => hyperReuiDayRange(locale, range.start, range.end),
+        } : {}),
+        ...overrides?.functions,
+      },
+    }
+    return { i18n, locale: he }
+  }, [locale, translator, overrides])
+}

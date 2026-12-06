@@ -228,5 +228,14 @@
       "write": "Athraigh cealla i leabhair oibre oscailte Excel",
       "save": "Sábháil leabhair oibre oscailte Excel"
     }
+  },
+  "hyperBotMailOrganize": {
+    "tools": {
+      "listFolders": "Liostaigh fillteáin ríomhphoist",
+      "listCategories": "Liostaigh catagóirí ríomhphoist",
+      "move": "Bog ríomhphost go fillteáin",
+      "createFolder": "Cruthaigh fillteáin ríomhphoist",
+      "update": "Marcáil, bratach agus catagóirigh ríomhphost"
+    }
   }
 }

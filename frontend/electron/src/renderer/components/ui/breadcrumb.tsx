@@ -3,12 +3,14 @@ import { mergeProps } from "@base-ui/react/merge-props"
 import { useRender } from "@base-ui/react/use-render"
 import { cn } from "cn"
 import { ChevronRightIcon, MoreHorizontalIcon } from "lucide-react"
+import { useTr } from '@/i18n';
 
 function Breadcrumb({ className, ...props }: React.ComponentProps<"nav">) {
+  const { tr } = useTr();
   return (
     <nav
-      aria-label="breadcrumb"
-      data-slot="breadcrumb"
+      aria-label={tr('hyperWorkspace.common.breadcrumb')}
+      data-slot={tr('hyperWorkspace.common.breadcrumb')}
       className={cn(className)}
       {...props}
     />
@@ -85,7 +87,7 @@ function BreadcrumbSeparator({
       {...props}
     >
       {children ?? (
-        <ChevronRightIcon />
+        <ChevronRightIcon className="hyper-mirror-icon" />
       )}
     </li>
   )
@@ -95,6 +97,7 @@ function BreadcrumbEllipsis({
   className,
   ...props
 }: React.ComponentProps<"span">) {
+  const { tr } = useTr();
   return (
     <span
       data-slot="breadcrumb-ellipsis"
@@ -108,7 +111,7 @@ function BreadcrumbEllipsis({
     >
       <MoreHorizontalIcon
       />
-      <span className="sr-only">More</span>
+      <span className="sr-only">{tr('hyperWorkspace.common.more')}</span>
     </span>
   )
 }

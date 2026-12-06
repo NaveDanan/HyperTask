@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AFRolePB } from '@shared/protobuf/hyper-user/workspace_pb';
 import { ErrorCode } from '@shared/protobuf/hyper-error/code_pb';
+import { withHyperTestLocale } from '@/i18n/HyperLocaleTestHelpers';
 import {
   authTokenOf,
   buildInviteLink,
@@ -57,6 +58,16 @@ describe('members (widgets/members/**)', () => {
   it('formats the joined date as "Joined on MMM d, y"', () => {
     const local = new Date(2024, 2, 5, 12).getTime() / 1000;
     expect(formatJoinedDate(local, 'en-US')).toBe('Joined on Mar 5, 2024');
+  });
+
+  it('translates the joined sentence as a whole and orders the date for the language', async () => {
+    const local = new Date(2024, 2, 5, 12).getTime() / 1000;
+    await withHyperTestLocale('he', () => {
+      const joined = formatJoinedDate(local, 'he');
+      expect(joined).toBe(`הצטרפות: ${new Intl.DateTimeFormat('he', { dateStyle: 'medium' }).format(new Date(local * 1000))}`);
+      expect(joined).not.toMatch(/Joined|Mar/);
+      expect(joined.indexOf('5')).toBeLessThan(joined.indexOf('2024'));
+    });
   });
 
   it('maps HTTP results like MemberHttpService', async () => {

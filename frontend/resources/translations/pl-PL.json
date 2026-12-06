@@ -1257,5 +1257,14 @@
       "write": "Zmienianie komórek w otwartych skoroszytach programu Excel",
       "save": "Zapisywanie otwartych skoroszytów programu Excel"
     }
+  },
+  "hyperBotMailOrganize": {
+    "tools": {
+      "listFolders": "Wyświetlanie folderów poczty",
+      "listCategories": "Wyświetlanie kategorii poczty",
+      "move": "Przenoszenie poczty do folderów",
+      "createFolder": "Tworzenie folderów poczty",
+      "update": "Oznaczanie, flagowanie i kategoryzowanie poczty"
+    }
   }
 }

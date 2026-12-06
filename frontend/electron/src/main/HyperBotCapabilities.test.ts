@@ -462,6 +462,39 @@ it.each([
   expect(workspace.list('scout')).toEqual([{ name: input.name, size: expect.any(Number), modifiedAt: expect.any(String) }]);
 });
 
+it('shows the name a new file will really get and refuses the write when that name changed after approval', async () => {
+  const workspace = new HyperBotWorkspace(fixtureRoot());
+  const create = hyperBotFileTools(workspace).find(tool => tool.name === 'bot_create_file')!;
+  workspace.create('scout', 'report.md', Buffer.from('old'), 'text');
+  expect(workspace.availableName({ kind: 'bot', botId: 'scout' }, 'report.md')).toBe('report (2).md');
+  const args = create.parse({ format: 'md', name: 'report.md', text: '# New', destination: 'bot' });
+  const bound = await create.bind!(args, signal, 'scout');
+  expect(bound.card).toEqual([{ label: 'Create', value: 'files/report (2).md' }]);
+  const saved = await create.run(args, signal, bound.fingerprint, { botId: 'scout', delivery: null }) as { file: { name: string } };
+  expect(saved.file.name).toBe('report (2).md');
+  // Approved as "report (3).md", then a file took that name: nothing is written, and the error names both.
+  const next = await create.bind!(args, signal, 'scout');
+  expect(next.card).toEqual([{ label: 'Create', value: 'files/report (3).md' }]);
+  workspace.create('scout', 'report (3).md', Buffer.from('taken'), 'text');
+  await expect(create.run(args, signal, next.fingerprint, { botId: 'scout', delivery: null })).rejects.toThrow(/"report\.md" would now be saved as "report \(4\)\.md".*nothing was saved/);
+  expect(workspace.list('scout').map(file => file.name).sort()).toEqual(['report (2).md', 'report (3).md', 'report.md']);
+});
+
+it('names each file a patch touches on its card, with an id for each kind of change', async () => {
+  const workspace = new HyperBotWorkspace(fixtureRoot());
+  const apply = hyperBotFileTools(workspace).find(tool => tool.name === 'bot_apply_patch')!;
+  for (const name of ['notes.md', 'old.md', 'keep.md']) workspace.create('scout', name, Buffer.from('Old note.\n'), 'text');
+  const args = apply.parse({ patch: patch('*** Delete File: notes.md', '*** Delete File: old.md', '*** Add File: plan.md', '+Plan', '*** Update File: keep.md', '*** Move to: kept.md'), destination: 'bot' });
+  const bound = await apply.bind!(args, signal, 'scout');
+  expect(bound.card).toEqual([
+    { id: 'file-delete', label: 'Delete', value: 'files/notes.md' }, { id: 'file-delete', label: 'Delete', value: 'files/old.md' },
+    { id: 'file-add', label: 'Add', value: 'files/plan.md' },
+    { id: 'file-move-from', label: 'Move from', value: 'files/keep.md' }, { id: 'file-move-to', label: 'Move to', value: 'files/kept.md' },
+  ]);
+  expect(apply.summarize(args)).toBe('Delete notes.md, old.md; Add plan.md; Move keep.md to kept.md');
+  expect(apply.summarize({ patch: 'not a patch' })).toBe('Edit bot files');
+});
+
 it('sends file tool schema patterns without nested character-class syntax', () => {
   const patterns: string[] = [];
   const collect = (value: unknown) => {
@@ -1193,9 +1226,16 @@ it('upgrades a HEAD-era install without widening any bot: Artifact Runtime tools
   const artifacts = (id: string) => bot(id).tools.filter(tool => (HYPER_BOT_ARTIFACT_TOOLS as readonly string[]).includes(tool));
   const documents = (id: string) => bot(id).tools.filter(tool => (HYPER_BOTS_PROJECT_DOCUMENT_TOOLS as readonly string[]).includes(tool));
 
-  // Scribe had no file tools, so it gains no way to write files (the audited regression) and no document pages.
+  // Scribe had no file tools, so it gains no way to write files (the audited regression). Like every bot it can now set up
+  // projects (hyperBotsWithProjectCreation), so it reads project pages and creates them only after asking.
   expect(artifacts('scribe')).toEqual([]);
-  expect(documents('scribe')).toEqual([]);
+  expect(documents('scribe')).toEqual(['hypertask_list_project_documents', 'hypertask_read_document', 'hypertask_create_document']);
+  for (const id of ['scribe', 'reader', 'planner']) {
+    for (const tool of ['hypertask_create_project', 'hypertask_create_project_view', 'hypertask_create_document'] as const) {
+      expect(bot(id).tools, `${id}:${tool}`).toContain(tool);
+      expect(hyperBotsToolPolicy(settings, bot(id), tool), `${id}:${tool}`).toBe('ask');
+    }
+  }
   expect(bot('scribe').tools).toEqual(expect.arrayContaining([...scribe!.tools]));
   expect(bot('scribe').tools.some(tool => (HYPER_BOT_FILE_TOOLS as readonly string[]).includes(tool))).toBe(false);
   // Scout creates and reads files, so it gains all four, and its "Ask before creating files" carries over.
@@ -1206,9 +1246,10 @@ it('upgrades a HEAD-era install without widening any bot: Artifact Runtime tools
     expect(hyperBotsToolPolicy(settings, bot('scout'), tool, { newFilesOnly: true, project: true })).toBe('ask');
   }
   expect(documents('scout').sort()).toEqual([...HYPER_BOTS_PROJECT_DOCUMENT_TOOLS].sort());
-  // A bot that only reads files gains only inspection; one that only reads projects gains only page reads.
+  // A bot that only reads files gains only inspection; one that only reads projects gains page reads, and page creation
+  // only with project setup (asking first, checked above).
   expect(artifacts('reader')).toEqual(['bot_artifact_inspect']);
-  expect(documents('reader')).toEqual(['hypertask_list_project_documents', 'hypertask_read_document']);
+  expect(documents('reader')).toEqual(['hypertask_list_project_documents', 'hypertask_read_document', 'hypertask_create_document']);
   // Full access creates tasks only after asking, so new pages ask too; it never gained page edits.
   expect(documents('planner')).toEqual(['hypertask_list_project_documents', 'hypertask_read_document', 'hypertask_create_document']);
   expect(hyperBotsToolPolicy(settings, bot('planner'), 'hypertask_create_document')).toBe('ask');

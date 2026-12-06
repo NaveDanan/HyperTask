@@ -6,6 +6,7 @@ import { AuthTypePB } from '@shared/protobuf/hyper-user/workspace_pb';
 import { UserEventOauthSignIn } from '@/backend/events';
 import { showToast } from '@/ui/toast';
 import { parseHyperReminderLink, type HyperReminderDestination } from '@shared/HyperReminders';
+import { tr } from '@/i18n';
 
 export type DeepLinkState = 'none' | 'loading' | 'finish' | 'error';
 
@@ -48,7 +49,7 @@ export async function handleDeepLink(url: string): Promise<void> {
   try {
     uri = new URL(url);
   } catch {
-    showToast({ message: 'Unexpected empty DeepLink', type: 'error' });
+    showToast({ message: tr('hyperWorkspace.startup.emptyDeepLink'), type: 'error' });
     return;
   }
 
@@ -85,12 +86,12 @@ export async function handleDeepLink(url: string): Promise<void> {
   }
 
   if (url.includes('error=access_denied')) {
-    showToast({ message: 'Magic link is invalid or has expired', type: 'error' });
+    showToast({ message: tr('hyperWorkspace.startup.expiredMagicLink'), type: 'error' });
     return;
   }
 
   if (url === 'hypertask-flutter://' || url === 'hypertask-flutter:///') return;
-  showToast({ message: `No handler found for DeepLink: ${url}`, type: 'error' });
+  showToast({ message: tr('hyperWorkspace.startup.unsupportedDeepLink', { namedArgs: { url } }), type: 'error' });
 }
 
 /** Listens for links forwarded by the main process and handles the launch link. */

@@ -16,6 +16,7 @@ import { ensureHyperGeneralKanban } from './HyperGeneralKanban';
 import { HyperHomeFocusBar } from './HyperHomeFocusBar';
 import { HyperHomeProjectFilter } from './HyperHomeProjectFilter';
 import { useHyperHomeKanbanSync } from './useHyperHomeKanbanSync';
+import { useTr } from '@/i18n';
 
 type HyperHomeSource = { status: 'loading' } | { status: 'ready'; view: ViewPB } | { status: 'error'; error: string };
 const hyperHomeError = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -80,16 +81,17 @@ function HyperHomeLoading({ title, icon }: { title: string; icon: ReactNode }) {
 }
 
 function HyperHomeFailed({ title, icon, error, onRetry }: { title: string; icon: ReactNode; error: string; onRetry: () => void }) {
+  const { tr } = useTr();
   return (
     <div className="flex h-full min-h-0 flex-col">
       <HyperHomeFallbackBar title={title} icon={icon} />
       <Empty className="min-h-0 flex-1">
         <EmptyHeader>
           <EmptyMedia variant="icon"><TriangleAlert className="size-5 text-destructive" /></EmptyMedia>
-          <EmptyTitle>{title} could not be loaded</EmptyTitle>
+          <EmptyTitle>{title}{' ' + tr('hyperWorkspace.home.panelLoadFailed')}</EmptyTitle>
           <EmptyDescription>{error}</EmptyDescription>
         </EmptyHeader>
-        <EmptyContent><Button variant="outline" onClick={onRetry}>Try again</Button></EmptyContent>
+        <EmptyContent><Button variant="outline" onClick={onRetry}>{tr('hyperWorkspace.home.tryAgain')}</Button></EmptyContent>
       </Empty>
     </div>
   );
@@ -106,10 +108,11 @@ function HyperHomeKanbanDatabase({
   openLabel: string;
   view: ViewPB;
 }) {
+  const { tr } = useTr();
   const { controller, state } = useHyperDatabase(view.id);
   const kanbanSync = useHyperHomeKanbanSync(controller, state);
   if (state.status === 'idle' || state.status === 'loading') return <HyperHomeLoading title={title} icon={icon} />;
-  if (state.status === 'error') return <HyperHomeFailed title={title} icon={icon} error={state.error ?? 'The database did not open.'} onRetry={() => void controller.open()} />;
+  if (state.status === 'error') return <HyperHomeFailed title={title} icon={icon} error={state.error ?? tr('hyperWorkspace.home.databaseUnavailable')} onRetry={() => void controller.open()} />;
   const resolved = state.view ?? view;
   const embeddedHeader: HyperEmbeddedHeader = {
     title,
@@ -151,9 +154,10 @@ function HyperHomeCalendarDatabase({
   openLabel: string;
   view: ViewPB;
 }) {
+  const { tr } = useTr();
   const { controller, state } = useHyperDatabase(view.id);
   if (state.status === 'idle' || state.status === 'loading') return <HyperHomeLoading title={title} icon={icon} />;
-  if (state.status === 'error') return <HyperHomeFailed title={title} icon={icon} error={state.error ?? 'The database did not open.'} onRetry={() => void controller.open()} />;
+  if (state.status === 'error') return <HyperHomeFailed title={title} icon={icon} error={state.error ?? tr('hyperWorkspace.home.databaseUnavailable')} onRetry={() => void controller.open()} />;
   const resolved = state.view ?? view;
   const embeddedHeader: HyperEmbeddedHeader = {
     title,
@@ -201,6 +205,7 @@ function HyperHomeSection({
 
 /** HyperHome: the startup page. The workspace Hyper-Kanban fills the top, Hyper-Calendar the bottom; a row-resize handle between them sets the split. */
 export function HyperHomePage() {
+  const { tr } = useTr();
   const containerRef = useRef<HTMLDivElement>(null);
   const [split, setSplit] = useState(() => readHyperHomeSplit(KeyValueStorage.get(hyperHomeSplitKey)));
   const [dragging, setDragging] = useState(false);
@@ -226,9 +231,9 @@ export function HyperHomePage() {
   return <div data-hyper-home className="flex h-full min-h-0 flex-col bg-background">
     <HyperHomeFocusBar />
     <div ref={containerRef} className="flex min-h-0 flex-1 flex-col">
-    <HyperHomeSection kind="kanban" title="Hyper-Kanban" openLabel="Open kanban" icon={<SquareKanban />} ensure={ensureHyperGeneralKanban} style={{ flex: `0 0 ${hyperHomeTopBasis(split)}` }} />
+    <HyperHomeSection kind="kanban" title="Hyper-Kanban" openLabel={tr('hyperWorkspace.home.openKanban')} icon={<SquareKanban />} ensure={ensureHyperGeneralKanban} style={{ flex: `0 0 ${hyperHomeTopBasis(split)}` }} />
     <div
-      role="separator" aria-orientation="horizontal" aria-label="Resize Hyper-Kanban and Hyper-Calendar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(split * 100)} tabIndex={0}
+      role="separator" aria-orientation="horizontal" aria-label={tr('hyperWorkspace.home.resizeBoards')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(split * 100)} tabIndex={0}
       onPointerDown={grab} onPointerMove={move} onPointerUp={release} onPointerCancel={release}
       onDoubleClick={() => { apply(hyperHomeSplitDefault); persist(); }}
       onKeyDown={event => {
@@ -240,7 +245,7 @@ export function HyperHomePage() {
     >
       <div className={cn('h-px w-full bg-border transition-colors', dragging ? 'bg-ring' : 'group-hover:bg-ring/60 group-focus-visible:bg-ring')} />
     </div>
-    <HyperHomeSection kind="calendar" title="Hyper-Calendar" openLabel="Open calendar" icon={<CalendarDays />} ensure={ensureHyperGeneralCalendar} />
+    <HyperHomeSection kind="calendar" title="Hyper-Calendar" openLabel={tr('hyperWorkspace.home.openCalendar')} icon={<CalendarDays />} ensure={ensureHyperGeneralCalendar} />
     </div>
   </div>;
 }

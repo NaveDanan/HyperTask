@@ -4,7 +4,12 @@ import type { EventCalendarRangeInfo } from '@/components/reui/event-calendar/ev
 const hooks = vi.hoisted(() => ({ index: 0, values: [] as any[], effects: [] as any[], pending: [] as (() => void)[] }));
 const client = vi.hoisted(() => ({ status: vi.fn(), subscribe: vi.fn(), stop: vi.fn() }));
 vi.mock('./hyper-outlook-client', () => ({ hyperOutlookClient: client }));
-vi.mock('zustand', async () => ({ ...await vi.importActual('zustand/vanilla'), useStore: (store: any) => store.getState() }));
+vi.mock('zustand', async () => ({ ...await vi.importActual('zustand'), useStore: (store: any) => store.getState() }));
+vi.mock('@/i18n', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/i18n')>();
+  return { ...actual, useTr: () => ({ tr: actual.tr, plural: actual.plural }),
+    useI18nStore: Object.assign((selector: (state: ReturnType<typeof actual.useI18nStore.getState>) => unknown) => selector(actual.useI18nStore.getState()), actual.useI18nStore) };
+});
 vi.mock('react', () => ({
   useState: (initial: any) => { const i = hooks.index++; if (!(i in hooks.values)) hooks.values[i] = typeof initial === 'function' ? initial() : initial; return [hooks.values[i], (next: any) => { hooks.values[i] = typeof next === 'function' ? next(hooks.values[i]) : next; }]; },
   useRef: (initial: any) => hooks.values[hooks.index++] ??= { current: initial }, useMemo: (run: () => unknown) => run(), useCallback: (callback: unknown) => callback,

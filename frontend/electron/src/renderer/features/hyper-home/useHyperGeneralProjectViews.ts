@@ -3,6 +3,7 @@ import { hyperAccessibleProjectViews } from '@shared/HyperGeneralAggregation';
 import type { ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { FolderNotification } from '@shared/protobuf/hyper-folder/notification_pb';
 import { hyperDatabaseBackend } from '@/features/hyper-database/HyperDatabaseBackend';
+import { tr } from '@/i18n';
 
 /** Shared folder catalog: one listener and one access check per view for both Home widgets. */
 let views: ViewPB[] = [];
@@ -16,7 +17,7 @@ async function refresh() {
   const version = revision;
   try {
     const result = await hyperDatabaseBackend.allViews();
-    if (!result.ok) throw new Error('Project list unavailable');
+    if (!result.ok) throw new Error(tr('hyperWorkspace.home.projectListUnavailable'));
     const fresh = await hyperAccessibleProjectViews(result.value.items, async id => {
       const result = await hyperDatabaseBackend.views.getView(id);
       return result.ok ? result.value : undefined;

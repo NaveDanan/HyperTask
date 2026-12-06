@@ -61,7 +61,7 @@ export function AlertDialogPopup({ className, ...props }: AlertDialogPrimitive.P
 export function AlertDialogHeader({ className, ...props }: ComponentProps<'div'>) {
   return (
     <div
-      className={cn('flex min-h-0 flex-col gap-2 p-6 text-center max-sm:pb-4 sm:text-left', className)}
+      className={cn('flex min-h-0 flex-col gap-2 p-6 text-center max-sm:pb-4 sm:text-start', className)}
       data-slot="alert-dialog-header"
       {...props}
     />

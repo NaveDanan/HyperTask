@@ -1,0 +1,29 @@
+{
+  "hyperEntra": {
+    "flow": {
+      "companySignInIsNotConfigured": "לא הוגדרה כניסה ארגונית. יש להזין את מזהי הדייר והיישום תחת Microsoft Entra ID במסך החיבורים. ממסך הכניסה אפשר להגיע לשם דרך כפתור ההגדרות.",
+      "companySignInCouldNotFinish": "לא הצלחנו להשלים את הכניסה הארגונית. כדאי לבדוק את החיבור ואת הגדרות השרת ולנסות שוב או לבחור בשיטת כניסה אחרת.",
+      "companySignInWasCancelled": "הכניסה הארגונית בוטלה.",
+      "serverRejected": "שרת הכניסה דחה את הכניסה הארגונית ({status}). יש לפנות לצוות המחשוב כדי לבדוק את ספק Azure ומזהה היישום, או לבחור שיטת כניסה אחרת."
+    },
+    "settings": {
+      "enterBothIdsAsGuidsOr": "יש להזין שני מזהים בפורמט GUID, או להשאיר את שני השדות ריקים כדי לכבות את הכניסה הארגונית.",
+      "couldNotSaveCompanySignIn": "לא הצלחנו לשמור את הגדרות הכניסה הארגונית. כדאי לנסות שוב.",
+      "companySignInMicrosoftEntraId": "כניסה ארגונית (Microsoft Entra ID)",
+      "useYourCompanySOwnApplication": "יש להשתמש ברישום היישום של הארגון. כדי להשאיר את הכניסה האוטומטית כבויה, יש להשאיר את שני השדות ריקים.",
+      "tenantId": "מזהה דייר",
+      "directoryTenantId": "מזהה מדריך הכתובות (דייר)",
+      "applicationClientId": "מזהה יישום (לקוח)",
+      "brokerRedirectUriForIt": "כתובת ההפניה למתווך, עבור צוות המחשוב",
+      "saving": "שומר…",
+      "saveCompanySignIn": "שמירת הגדרות הכניסה הארגונית",
+      "off": "הכניסה הארגונית כבויה.",
+      "saved": "הגדרות הכניסה הארגונית נשמרו. אפשר להשתמש בה ממסך הכניסה."
+    },
+    "signIn": {
+      "signingInAs": "כניסה בשם",
+      "signingInWithYourWindowsAccount": "מתחבר באמצעות חשבון Windows שלך…",
+      "signInWithRafaelAccount": "כניסה עם חשבון רפאל"
+    }
+  }
+}

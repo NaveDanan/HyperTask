@@ -79,7 +79,7 @@ export function ViewTitleBar({ view }: { view: ViewPB }) {
                     <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="h-7 px-1.5" />}><BreadcrumbEllipsis /></DropdownMenuTrigger>
                     <DropdownMenuContent className="w-56">
                       {ancestors.filter((ancestor, i) => i > 0 && !(role === AFRolePB.Guest && isSpace(ancestor)) && !crumbs.some((c) => c.type === 'title' && c.view.id === ancestor.id)).map((ancestor) => (
-                        <DropdownMenuItem key={ancestor.id} onMouseDown={() => tabsActions.openView(ancestor)}>{ancestor.name}</DropdownMenuItem>
+                        <DropdownMenuItem key={ancestor.id} onMouseDown={() => tabsActions.openView(ancestor)}><bdi>{ancestor.name}</bdi></DropdownMenuItem>
                       ))}
                     </DropdownMenuContent>
                   </DropdownMenu>
@@ -93,8 +93,8 @@ export function ViewTitleBar({ view }: { view: ViewPB }) {
               );
           }
         })}
-        {showSection && <BreadcrumbItem className="ml-1"><SectionChip access={access} workspaceType={workspace?.workspaceType} workspaceName={workspace?.name} /></BreadcrumbItem>}
-        <BreadcrumbItem className="ml-2"><LockPageStatus /></BreadcrumbItem>
+        {showSection && <BreadcrumbItem className="ms-1"><SectionChip access={access} workspaceType={workspace?.workspaceType} workspaceName={workspace?.name} /></BreadcrumbItem>}
+        <BreadcrumbItem className="ms-2"><LockPageStatus /></BreadcrumbItem>
       </BreadcrumbList>
     </Breadcrumb>
   );
@@ -109,17 +109,18 @@ function SectionChip({
   workspaceType: WorkspaceTypePB | undefined;
   workspaceName: string | undefined;
 }) {
+  const { tr } = useTr();
   // Hidden for local workspaces (the default in this checkout) and while the workspace loads.
   if (workspaceType === undefined || workspaceType === WorkspaceTypePB.LocalW || !access) return null;
   const type = access.sectionType;
   if (type === SharedSectionType.unknown) return null;
   const Icon = type === SharedSectionType.public ? Globe : type === SharedSectionType.private ? Lock : Users;
-  const text = type === SharedSectionType.public ? 'Team space' : type === SharedSectionType.private ? 'Private' : 'Shared';
+  const text = type === SharedSectionType.public ? tr('hyperView.teamSpace') : type === SharedSectionType.private ? tr('hyperView.private') : tr('hyperView.shared');
   const tooltip =
     type === SharedSectionType.public
       ? `Everyone at ${workspaceName} has access`
       : type === SharedSectionType.private
-        ? 'Only you have access'
+        ? tr('hyperView.accessOnlyYou')
         : '';
   return (
     <Tooltip message={tooltip}>
@@ -130,9 +131,10 @@ function SectionChip({
 
 /** TrashBreadcrumb: opens Settings > Archived. */
 export function TrashBreadcrumb() {
+  const { tr } = useTr();
   return (
     <Button variant="ghost" size="sm" className="h-7 max-w-48 gap-1.5 px-1.5 font-normal text-muted-foreground hover:text-foreground" onClick={openTrash}>
-      <Archive className="size-4" /><span className="truncate">Archived</span>
+      <Archive className="size-4" /><span className="truncate">{tr('hyperView.archived')}</span>
     </Button>
   );
 }

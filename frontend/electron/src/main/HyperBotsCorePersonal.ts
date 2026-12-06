@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { HYPER_BOTS_CORE_LOCALES, HYPER_BOTS_CORE_SETTINGS_PAGES } from '@shared/HyperBotsCorePersonal';
+import { HYPER_BOTS_CORE_SETTINGS_PAGES } from '@shared/HyperBotsCorePersonal';
 import type { HyperBotsCardRow } from '@shared/HyperBots';
 import type { HyperDesktopSettingsScope } from '@shared/HyperDesktop';
 import type { HyperReminder, HyperReminderCommand, HyperRemindersResult } from '@shared/HyperReminders';
@@ -78,12 +78,15 @@ const inboxArgs = z.strictObject({
   includeHidden: z.boolean().optional().describe('Also list reminders the inbox panel does not show (not due yet, or their page or mention is gone), marked hidden: true. Default false.'),
   ...hyperBotsCorePage,
 });
+/** Only the owner chooses the app language (and with it the layout direction), in Settings → Desktop → Language. */
+const LANGUAGE_REFUSAL = 'Bots cannot change the app language. The owner changes it in Settings → Desktop → Language.';
 const appearanceArgs = z.strictObject({
   themeMode: z.enum(['light', 'dark', 'system']).optional().describe('Light, dark, or follow the system.'),
   font: z.string().trim().regex(/^(?:system|[A-Za-z0-9][A-Za-z0-9 ]{0,63})$/, 'Use a Google Fonts family name or "system".').optional()
     .describe('Interface font: a Google Fonts family such as Inter or Noto Sans Hebrew, or "system" for the system font.'),
-  language: z.enum(HYPER_BOTS_CORE_LOCALES).optional().describe('App language (locale), e.g. en-US or he.'),
-}).refine(args => args.themeMode !== undefined || args.font !== undefined || args.language !== undefined, 'Give at least one change.');
+}, {
+  error: issue => issue.code === 'unrecognized_keys' && issue.keys.some(key => /^(?:language|locale)$/i.test(key)) ? LANGUAGE_REFUSAL : undefined,
+}).refine(args => args.themeMode !== undefined || args.font !== undefined, 'Give at least one change.');
 const dateTimeArgs = z.strictObject({
   dateFormat: z.enum(Object.keys(DATE_FORMATS) as [keyof typeof DATE_FORMATS, ...(keyof typeof DATE_FORMATS)[]]).optional(),
   timeFormat: z.enum(['12h', '24h']).optional(),
@@ -200,12 +203,11 @@ export const hyperBotsCorePersonalTools: HyperBotsCoreFactory = (context: HyperB
     const core = hyperBotsCoreEvents(context, signal);
     const workspaceId = await core.pin();
     const current = await core.read('GetAppearanceSetting', AppearanceSettingsPBSchema);
-    const mode = nameOf(THEME_MODES, current.themeMode) ?? 'system', font = current.font || 'system', language = localeOf(current);
-    const fingerprint = hyperBotsCoreFingerprint([context.userKey, workspaceId, 'appearance', mode, font, language, args.themeMode, args.font, args.language]);
+    const mode = nameOf(THEME_MODES, current.themeMode) ?? 'system', font = current.font || 'system';
+    const fingerprint = hyperBotsCoreFingerprint([context.userKey, workspaceId, 'appearance', mode, font, args.themeMode, args.font]);
     const card = [
       ...(args.themeMode !== undefined ? [row('Light/dark mode', `${MODE_LABEL[mode]} → ${MODE_LABEL[args.themeMode]}`)] : []),
       ...(args.font !== undefined ? [row('Font', `${font} → ${args.font}`)] : []),
-      ...(args.language !== undefined ? [row('Language', `${language ?? 'Default'} → ${args.language}`)] : []),
     ];
     return { core, current, fingerprint, binding: { destination: 'Your appearance settings', fingerprint, card } };
   };
@@ -329,22 +331,17 @@ export const hyperBotsCorePersonalTools: HyperBotsCoreFactory = (context: HyperB
         }) };
       }, { bind: async (args, signal) => (await removeScope(args, signal)).binding }),
     hyperBotsCoreTool('hypertask_update_appearance', appearanceArgs,
-      'Change the owner’s light/dark mode, interface font or app language.',
+      'Change the owner’s light/dark mode or interface font. It cannot change the app language; only the owner can, in Settings → Desktop → Language.',
       () => 'Change appearance settings',
       async (args, signal, approved) => {
         const { core, current, fingerprint } = await appearanceScope(args, signal);
         hyperBotsCoreVerify(approved, fingerprint);
-        // Read-modify-write of the whole message, as the Appearance page does.
+        // Read-modify-write of the whole message, as the Appearance page does. The locale is written back unchanged.
         if (args.themeMode !== undefined) current.themeMode = THEME_MODES[args.themeMode];
         if (args.font !== undefined) current.font = args.font === 'system' ? '' : args.font;
-        if (args.language !== undefined) {
-          const [languageCode = '', countryCode = ''] = args.language.split('-');
-          current.locale = { $typeName: 'LocaleSettingsPB', languageCode, countryCode };
-          current.resetToDefault = false;
-        }
         await core.writeVoid('SetAppearanceSetting', AppearanceSettingsPBSchema, current);
         changed('appearance');
-        return { themeMode: nameOf(THEME_MODES, current.themeMode) ?? 'system', font: current.font || 'system', language: localeOf(current) };
+        return { themeMode: nameOf(THEME_MODES, current.themeMode) ?? 'system', font: current.font || 'system' };
       }, { bind: async (args, signal) => (await appearanceScope(args, signal)).binding }),
     hyperBotsCoreTool('hypertask_update_date_time_format', dateTimeArgs,
       'Change how dates (local, us, iso, friendly, dayMonthYear) and times (12h, 24h) are shown in the app.',

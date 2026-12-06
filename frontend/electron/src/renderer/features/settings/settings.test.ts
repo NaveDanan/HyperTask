@@ -146,9 +146,9 @@ describe('Password settings', () => {
     expect(changePasswordErrorFor({ code: ErrorCode.Internal, msg: 'Incorrect current password' }, tr).field).toBe('current');
     expect(changePasswordErrorFor({ code: ErrorCode.Internal, msg: 'Password should be at least 8 characters' }, tr)).toEqual({
       field: 'new',
-      text: 'newSettings.myAccount.password.error.passwordShouldBeAtLeast6Characters:{"min":"8"}',
+      text: 'hyperSettings.account.password.error.passwordShouldBeAtLeast6Characters:{"min":"8"}',
     });
-    expect(changePasswordErrorFor({ code: ErrorCode.NewPasswordTooWeak, msg: 'weak' }, tr).text).toBe('signIn.passwordMustContain');
+    expect(changePasswordErrorFor({ code: ErrorCode.NewPasswordTooWeak, msg: 'weak' }, tr).text).toBe('hyperSettings.account.signIn.passwordMustContain');
     expect(changePasswordErrorFor({ code: ErrorCode.Internal, msg: 'boom' }, tr).text).toBe('boom');
     expect(setupPasswordErrorFor({ code: ErrorCode.Internal, msg: 'Incorrect current password' }, tr)).toBe('Incorrect current password');
   });

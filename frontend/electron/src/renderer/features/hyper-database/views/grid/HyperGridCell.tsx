@@ -1,3 +1,4 @@
+import { useHyperDirection, useI18nStore, useTr } from '@/i18n';
 import { HyperMentionInput, type HyperMentionHandle } from '@/features/hyper-people/HyperMentionInput';
 import { HyperMentionText } from '@/features/hyper-people/HyperMentionText';
 import { HyperPeopleDisplay, HyperPeoplePicker } from '@/features/hyper-people/HyperPeoplePicker';
@@ -40,6 +41,9 @@ export function HyperGridCellDisplay(
     wrap?: boolean;
   },
 ) {
+  const { tr } = useTr();
+  const locale = useI18nStore(state => state.locale);
+  const direction = useHyperDirection();
   const textClass = cn('block min-w-0', wrap ? 'whitespace-pre-wrap break-words' : 'truncate');
 
   switch (cell.kind) {
@@ -51,35 +55,44 @@ export function HyperGridCellDisplay(
           variant={HyperGridSelectColor(option.color)}
           size='sm'
           className='max-w-32 truncate'>
-          <span className='size-1.5 shrink-0 rounded-full bg-current' />{option.name}</Badge>)}{!wrap && cell.selected.length > 2 ? <Badge variant='secondary' size='sm'>+{cell.selected.length - 2}</Badge> : null}</span>
+          <span className='size-1.5 shrink-0 rounded-full bg-current' /><bdi>{option.name}</bdi></Badge>)}{!wrap && cell.selected.length > 2 ? <Badge variant='secondary' size='sm'>+{cell.selected.length - 2}</Badge> : null}</span>
     );
-  case 'number':
-    return <span className={cn(textClass, 'text-right tabular-nums')}>{cell.display}</span>;
+  case 'number': {
+    const plain = /^[-+]?\d+(?:\.(\d+))?$/.exec(cell.display);
+    const label = locale !== 'en-US' && cell.value !== null && plain
+      ? new Intl.NumberFormat(locale, {
+        useGrouping: false,
+        maximumFractionDigits: Math.min(20, plain[1]?.length ?? 0),
+        minimumFractionDigits: Math.min(20, plain[1]?.length ?? 0),
+      }).format(cell.value)
+      : cell.display;
+    return <span className={cn(textClass, 'text-end tabular-nums')}>{label}</span>;
+  }
   case 'checkbox':
     return (
       <span className='flex justify-center'>
-        <Checkbox checked={cell.checked} aria-label='Checked' tabIndex={-1} />
+        <Checkbox checked={cell.checked} aria-label={tr('hyperDatabase.checked')} tabIndex={-1} />
       </span>
     );
   case 'date':
-    return <span className={textClass}>{HyperGridFormatDate(cell.timestamp, cell.includeTime)}{cell.isRange && cell.endTimestamp !== null ? ` → ${HyperGridFormatDate(cell.endTimestamp, cell.includeTime)}` : ''}</span>;
+    return <span className={textClass}>{HyperGridFormatDate(cell.timestamp, cell.includeTime, locale)}{cell.isRange && cell.endTimestamp !== null ? ' '+(direction === 'rtl' ? '←' : '→')+' '+HyperGridFormatDate(cell.endTimestamp, cell.includeTime, locale) : ''}</span>;
   case 'createdTime':
   case 'lastEditedTime':
-    return <span className={cn(textClass, 'text-muted-foreground')}>{HyperGridFormatDate(cell.timestamp)}</span>;
+    return <span className={cn(textClass, 'text-muted-foreground')}>{HyperGridFormatDate(cell.timestamp, false, locale)}</span>;
   case 'checklist':
     return (
       <span className='flex items-center gap-2'>
         <Progress
-          aria-label='Checklist completion'
+          aria-label={tr('hyperDatabase.checklistCompletion')}
           value={cell.progress * 100}
           className='w-16 [&_[data-slot=progress-track]]:h-1.5' />
         <span className='text-xs text-muted-foreground tabular-nums'>{cell.items.filter(item => item.completed).length}/{cell.items.length}</span>
       </span>
     );
   case 'url':
-    return <span className={cn(textClass, 'text-info underline-offset-2 hover:underline')}>{cell.url}</span>;
+    return <span dir='ltr' className={cn(textClass, 'text-info underline-offset-2 hover:underline')}>{cell.url}</span>;
   case 'text':
-    return field && hyperIsPeopleField(field.proto) ? <HyperPeopleDisplay value={cell.text} /> : <HyperMentionText className={textClass} value={cell.text} />;
+    return field && hyperIsPeopleField(field.proto) ? <HyperPeopleDisplay value={cell.text} /> : <span dir='auto' className={textClass}><HyperMentionText value={cell.text} /></span>;
   case 'media':
     return cell.files.length ? (
       <span className={cn('flex min-w-0 items-center gap-1', wrap ? 'flex-wrap' : 'overflow-hidden')}>
@@ -96,7 +109,7 @@ export function HyperGridCellDisplay(
       </span>
     ) : null;
   default:
-    return <span className={cn(textClass, 'text-muted-foreground')}>{cell.display}</span>;
+    return <span dir='auto' className={cn(textClass, 'text-muted-foreground')}>{cell.display}</span>;
   }
 }
 
@@ -110,6 +123,7 @@ function HyperGridTextEditor(
     cell: HyperCell;
   },
 ) {
+  const { tr } = useTr();
   const grid = useHyperGrid();
   const input = useRef<HTMLInputElement | HyperMentionHandle>(null);
   const [draft, setDraft] = useState(grid.editing?.initial ?? (cell.kind === 'number' ? cell.value?.toString() ?? '' : cell.display));
@@ -160,7 +174,7 @@ function HyperGridTextEditor(
     <Editor
       data-hyper-grid-editor
       ref={(node: HTMLInputElement | HyperMentionHandle | null) => { input.current = node; }}
-      aria-label={`Edit ${field.name}`}
+      aria-label={tr('hyperDatabase.editField', { namedArgs: { name: field.name } })}
       aria-invalid={invalid}
       inputMode={cell.kind === 'number' ? 'decimal' : undefined}
       value={draft}
@@ -202,6 +216,7 @@ function HyperGridSelectEditor(
     }>;
   },
 ) {
+  const { tr } = useTr();
   const grid = useHyperGrid();
   const [query, setQuery] = useState(grid.editing?.initial ?? '');
   const [busy, setBusy] = useState(false);
@@ -247,21 +262,21 @@ function HyperGridSelectEditor(
       <PopoverContent className='w-64 p-0' align='start' onKeyDown={event => event.stopPropagation()}>
         <Command>
           <CommandInput
-            aria-label={`Search ${field.name} options`}
-            placeholder='Search options'
+            aria-label={tr('hyperDatabase.searchFieldOptions', { namedArgs: { name: field.name } })}
+            placeholder={tr('hyperDatabase.searchOptions')}
             value={query}
             onValueChange={setQuery} />
           <CommandList>
-            <CommandEmpty>No options found.</CommandEmpty>
+            <CommandEmpty>{tr('hyperDatabase.noOptions')}</CommandEmpty>
             <CommandGroup>{field.options.map(option => <CommandItem
                 key={option.id}
                 value={option.name}
                 disabled={busy}
                 data-checked={cell.selected.some(selected => selected.id === option.id)}
                 onSelect={() => void select(option.id)}>
-                <Badge size='sm' variant={HyperGridSelectColor(option.color)}>{option.name}</Badge>
+                <Badge size='sm' variant={HyperGridSelectColor(option.color)}><bdi>{option.name}</bdi></Badge>
               </CommandItem>)}{query.trim() && !field.options.some(option => option.name.toLocaleLowerCase() === query.trim().toLocaleLowerCase()) ? <CommandItem
-                value={`Create ${query}`}
+                value={tr('hyperDatabase.createOption', { namedArgs: { name: query } })}
                 disabled={busy}
                 onSelect={async () => {
                   setBusy(true);
@@ -272,7 +287,7 @@ function HyperGridSelectEditor(
                   if (success && cell.kind !== 'singleSelect')
                     setQuery('');
                 }}>
-                <Plus className='size-4' />Create “{query.trim()}”</CommandItem> : null}</CommandGroup>
+                <Plus className='size-4' />{tr('hyperDatabase.createQuotedOption', { namedArgs: { name: query.trim() } })}</CommandItem> : null}</CommandGroup>
           </CommandList>
         </Command>
       </PopoverContent>
@@ -291,6 +306,7 @@ function HyperGridDateEditor(
     }>;
   },
 ) {
+  const { tr } = useTr();
   const grid = useHyperGrid();
   const [includeTime, setIncludeTime] = useState(cell.includeTime);
   const [range, setRange] = useState(cell.isRange);
@@ -340,7 +356,7 @@ function HyperGridDateEditor(
         <HyperGridCellDisplay cell={cell} />
       </PopoverTrigger>
       <PopoverContent className='w-72 p-3' align='start' onKeyDown={event => event.stopPropagation()}>
-        <label className='text-xs font-medium' htmlFor={`hyper-date-${rowId}`}>Start date</label>
+        <label className='text-xs font-medium' htmlFor={`hyper-date-${rowId}`}>{tr('hyperDatabase.startDate')}</label>
         <Input
           id={`hyper-date-${rowId}`}
           aria-invalid={invalid}
@@ -350,7 +366,7 @@ function HyperGridDateEditor(
             setStart(event.target.value);
             setInvalid(false);
           }} />{range ? <>
-          <label className='text-xs font-medium' htmlFor={`hyper-end-${rowId}`}>End date</label>
+          <label className='text-xs font-medium' htmlFor={`hyper-end-${rowId}`}>{tr('hyperDatabase.endDate')}</label>
           <Input
             id={`hyper-end-${rowId}`}
             aria-invalid={invalid}
@@ -360,7 +376,7 @@ function HyperGridDateEditor(
               setEnd(event.target.value);
               setInvalid(false);
             }} />
-        </> : null}<label className='flex items-center justify-between gap-2 text-sm'>Include time<Switch
+        </> : null}<label className='flex items-center justify-between gap-2 text-sm'>{tr('hyperDatabase.includeTime')}<Switch
             checked={includeTime}
             onCheckedChange={checked => {
               setIncludeTime(checked);
@@ -368,7 +384,7 @@ function HyperGridDateEditor(
               setEnd(end ? checked ? `${end.slice(0, 10)}T00:00` : end.slice(0, 10) : '');
             }} />
         </label>
-        <label className='flex items-center justify-between gap-2 text-sm'>End date<Switch
+        <label className='flex items-center justify-between gap-2 text-sm'>{tr('hyperDatabase.endDate')}<Switch
             checked={range}
             onCheckedChange={checked => {
               setRange(checked);
@@ -376,7 +392,7 @@ function HyperGridDateEditor(
               if (checked && !end)
                 setEnd(start);
             }} />
-        </label>{invalid ? <p role='alert' className='text-xs text-destructive'>Choose valid dates. End must be on or after start.</p> : null}<div className='flex justify-between gap-2'>
+        </label>{invalid ? <p role='alert' className='text-xs text-destructive'>{tr('hyperDatabase.invalidDateRange')}</p> : null}<div className='flex justify-between gap-2'>
           <Button
             variant='ghost'
             onClick={() => {
@@ -391,8 +407,8 @@ function HyperGridDateEditor(
               });
 
               grid.edit(null);
-            }}>Clear</Button>
-          <Button onClick={() => void save()}>Apply</Button>
+            }}>{tr('hyperDatabase.clear')}</Button>
+          <Button onClick={() => void save()}>{tr('hyperDatabase.apply')}</Button>
         </div>
       </PopoverContent>
     </Popover>
@@ -406,6 +422,7 @@ export function HyperGridCell(
     property,
   }: HyperGridCellProps,
 ) {
+  const { tr } = useTr();
   const grid = useHyperGrid();
   const cell = grid.cell(rowId, field.id);
   const editing = grid.editing?.rowId === rowId && grid.editing.fieldId === field.id;
@@ -421,7 +438,7 @@ export function HyperGridCell(
           size='sm'
           className='text-destructive'
           onClick={() => void grid.run(() => grid.controller.loadCell(rowId, field.id, true))} />}>
-        <AlertCircle className='size-3.5' />Retry</TooltipTrigger>
+        <AlertCircle className='size-3.5' />{tr('hyperDatabase.retry')}</TooltipTrigger>
       <TooltipContent>{cell.error}</TooltipContent>
     </Tooltip>
   );
@@ -442,7 +459,7 @@ export function HyperGridCell(
       <Checkbox
         tabIndex={-1}
         checked={cell.checked}
-        aria-label={`${field.name} for row`}
+        aria-label={tr('hyperDatabase.fieldForRow', { namedArgs: { name: field.name } })}
         onCheckedChange={checked => void grid.write(rowId, field.id, {
           kind: 'checkbox',
           checked,
@@ -461,14 +478,14 @@ export function HyperGridCell(
       <Button
         variant='ghost'
         tabIndex={property ? 0 : -1}
-        aria-label={`${editable ? 'Edit' : 'Read'} ${field.name}: ${hyperMentionText(cell.display) || 'empty'}`}
+        aria-label={`${editable ? tr('hyperDatabase.edit') : tr('hyperDatabase.read')} ${field.name}: ${hyperMentionText(cell.display) || 'empty'}`}
         disabled={!editable}
         onClick={() => cell.kind === 'checklist' ? grid.expand(rowId) : grid.edit({
           rowId,
           fieldId: field.id,
         })}
         className={cn(
-          'min-h-10 w-full min-w-0 justify-start rounded-none px-3 text-left font-normal hover:bg-transparent disabled:opacity-100',
+          'min-h-10 w-full min-w-0 justify-start rounded-none px-3 text-start font-normal hover:bg-transparent disabled:opacity-100',
           field.settings.wrapCellContent ? 'h-auto py-2' : 'h-10',
           property && 'min-h-8 rounded-md px-2',
           field.isPrimary && 'font-medium',
@@ -480,8 +497,8 @@ export function HyperGridCell(
         href={cell.url}
         target='_blank'
         rel='noreferrer'
-        aria-label={`Open ${cell.url}`}
-        className='mr-2 shrink-0 text-info opacity-0 group-hover/hyper-cell:opacity-100 focus-visible:opacity-100'>
+        aria-label={tr('hyperDatabase.openUrl', { namedArgs: { url: cell.url } })}
+        className='me-2 shrink-0 text-info opacity-0 group-hover/hyper-cell:opacity-100 focus-visible:opacity-100'>
         <ExternalLink className='size-3' />
       </a> : null}</span>
   );

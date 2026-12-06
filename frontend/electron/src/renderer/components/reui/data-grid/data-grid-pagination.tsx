@@ -149,7 +149,8 @@ function DataGridPagination(props: DataGridPaginationProps): JSX.Element {
   const mergedProps: DataGridPaginationProps = { ...defaultProps, ...props }
 
   const btnBaseClasses = "p-0 text-sm"
-  const btnArrowClasses = btnBaseClasses + " rtl:transform rtl:rotate-180"
+  // The chevrons mirror themselves; rotating the buttons as well would flip them back.
+  const btnArrowClasses = btnBaseClasses
   const pageIndex = table.state.pagination.pageIndex
   const pageSize = table.state.pagination.pageSize
   const from = recordCount === 0 ? 0 : pageIndex * pageSize + 1
@@ -241,7 +242,7 @@ function DataGridPagination(props: DataGridPaginationProps): JSX.Element {
                     {mergedProps.previousPageLabel}
                   </span>
                   <ChevronLeftIcon
-                    className="size-4"
+                    className="size-4 hyper-mirror-icon"
                   />
                 </Button>
 
@@ -298,7 +299,7 @@ function DataGridPagination(props: DataGridPaginationProps): JSX.Element {
                 >
                   <span className="sr-only">{mergedProps.nextPageLabel}</span>
                   <ChevronRightIcon
-                    className="size-4"
+                    className="size-4 hyper-mirror-icon"
                   />
                 </Button>
               </div>

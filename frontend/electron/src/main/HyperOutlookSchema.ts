@@ -25,6 +25,21 @@ const mailCursor = z.strictObject({ modified: instant, entryId: entry });
 const mailDate = instant.nullish().catch(null).transform(v => v && +v.slice(0, 4) > 1601 && +v.slice(0, 4) < 4000 ? v : null);
 const visibility = z.enum(['public', 'unknown']).catch('unknown');
 const headerText = z.string().min(1).max(4096).nullish().catch(null);
+// A HyperBots mail folder: a well-known one by name, or a folder EntryID in the default store.
+const mailFolder = z.union([z.enum(['inbox', 'sent', 'drafts']), entry]);
+// HyperBots organizing acts on a capped batch of distinct messages.
+const mailBatch = z.array(entry).min(1).max(50).refine(ids => new Set(ids).size === ids.length, 'A message is listed twice.');
+// Outlook keeps an item's categories as one list-separated string, so a name never holds a separator (the script also
+// refuses the Windows list separator in effect).
+const categoryName = z.string().trim().min(1).max(100).refine(value => !/[,;\u060C\u061B\r\n]/.test(value), 'A category name cannot hold a comma, semicolon or line break.');
+const folderName = z.string().trim().min(1).max(120).refine(value => !/[\\/\r\n\t]/.test(value), 'A folder name cannot hold a slash, backslash or line break.');
+/**
+ * Where a mail page stops, as the place of the last message handled in the order pages follow (newest second first, then
+ * by key ascending within a second): its sort time to the second (UTC, as the script formats it) and its key
+ * (HyperOutlookScript Hyper-MailKey: the first 16 hex digits of the SHA-256 of the upper-case EntryID). The next page
+ * starts right after that place, however many messages share the second.
+ */
+export const HyperOutlookMailCursor = z.strictObject({ at: instant, key: z.string().regex(/^[0-9A-F]{16}$/) });
 export const HyperOutlookArgs = {
   'people.search': z.strictObject({ query: z.string().trim().min(2, 'Type at least two characters.').max(128), limit: z.number().int().min(1).max(20).default(20) }),
   'people.lookup': z.strictObject({ email: z.email().max(320) }),
@@ -62,7 +77,26 @@ export const HyperOutlookArgs = {
   'event.forward': z.strictObject({ id, to: recipients.min(1), comment: z.string().max(8192), account: email, expect: instant }),
   'mail.account': z.undefined(),
   // Filters are dates and booleans only; from/subject are matched in PowerShell, never put into an Outlook filter string.
-  'mail.list': z.strictObject({ folder: z.enum(['inbox', 'sent', 'drafts']), unreadOnly: z.boolean(), since: instant.nullable(), from: z.string().max(200), subject: z.string().max(200), max: z.number().int().min(1).max(50) }),
+  // after continues from a cursor (newest first); preview false skips reading each message's text.
+  'mail.list': z.strictObject({ folder: mailFolder, unreadOnly: z.boolean(), since: instant.nullable(), before: instant.nullable(), from: z.string().max(200), subject: z.string().max(200),
+    after: HyperOutlookMailCursor.nullable(), max: z.number().int().min(1).max(50), preview: z.boolean() }),
+  // Mail folders of the default store (never Deleted Items, Junk Email, Outbox, Sync Issues, RSS or hidden folders).
+  'mail.folders': z.undefined(),
+  'mail.folder': z.strictObject({ id: mailFolder }),
+  // parentPath: the parent's path the owner approved; a renamed or moved parent stops the call.
+  'mail.createFolder': z.strictObject({ parent: entry, parentPath: z.string().max(4096), name: folderName, account: email }),
+  'mail.categories': z.undefined(),
+  // What an organizing card shows for each message: subject, sender, its folder and its marks; never its text.
+  'mail.targets': z.strictObject({ ids: mailBatch }),
+  // expect, expectPaths: each message's folder and that folder's path when approved (same order as ids); a message
+  // elsewhere, or under a renamed or moved folder, stops the whole call.
+  // folderPath: the destination's path the owner approved; a renamed or moved folder stops the call.
+  'mail.move': z.strictObject({ ids: mailBatch, folder: entry, folderPath: z.string().max(4096), expect: z.array(entry).max(50), expectPaths: z.array(z.string().max(4096)).max(50), account: email })
+    .refine(value => value.expect.length === value.ids.length && value.expectPaths.length === value.ids.length),
+  // createCategories: the added names the card said are new; any other added name missing from the owner's list stops the call.
+  'mail.update': z.strictObject({ ids: mailBatch, expect: z.array(entry).max(50), expectPaths: z.array(z.string().max(4096)).max(50), account: email, read: z.boolean().nullable(), flag: z.enum(['flag', 'complete', 'clear']).nullable(),
+    addCategories: z.array(categoryName).max(10), removeCategories: z.array(categoryName).max(10), createCategories: z.array(categoryName).max(10), importance: z.number().int().min(0).max(2).nullable() })
+    .refine(value => value.expect.length === value.ids.length && value.expectPaths.length === value.ids.length),
   // maxChars 0 reads the header only (sender, recipients, reply-to): what an approval card shows.
   'mail.read': z.strictObject({ id: entry, maxChars: z.number().int().min(0).max(20000) }),
   'mail.deleteTarget': z.strictObject({ id: entry }),
@@ -89,7 +123,14 @@ const Address = z.strictObject({ name: z.string().max(1024), email: z.string().m
 export const HyperOutlookMailSummarySchema = z.strictObject({
   id: entry, kind: z.enum(['mail', 'meeting_request', 'meeting_cancellation', 'meeting_response', 'meeting_forward']), subject: z.string().max(4096), from: Address, received: instant,
   unread: z.boolean(), importance: z.number().int(), hasAttachments: z.boolean(), protected: z.boolean(), preview: z.string().max(400),
+  flag: z.enum(['none', 'flagged', 'complete']).catch('none').default('none'), categories: z.array(z.string().max(255)).max(100).default([]),
 });
+/** A mail folder HyperBots may read; `moveInto` false for Sent Items and Drafts. */
+export const HyperOutlookMailFolderSchema = z.strictObject({
+  id: entry, name: z.string().max(1024), path: z.string().max(4096), kind: z.enum(['inbox', 'sent', 'drafts', 'archive', 'folder']),
+  items: z.number().int().nonnegative(), unread: z.number().int().nonnegative(), moveInto: z.boolean(),
+});
+const MailFailure = z.strictObject({ id: entry, error: z.string().max(1000) });
 export const HyperOutlookMailSchema = HyperOutlookMailSummarySchema.extend({
   to: z.array(Address).max(50), toCount: z.number().int().nonnegative(), cc: z.array(Address).max(50), ccCount: z.number().int().nonnegative(), replyTo: z.array(Address).max(50),
   body: z.string().max(20000), bodyTruncated: z.boolean(), attachments: z.array(z.strictObject({ name: z.string().max(1024), size: z.number().int() })).max(50),
@@ -134,7 +175,30 @@ export const HyperOutlookValues = {
   'event.delete': z.null(),
   'event.forward': z.strictObject({ mode: z.enum(['organizer', 'invitation']), to: z.array(z.string().max(1024)).max(200) }),
   'mail.account': z.strictObject({ address: z.string().max(320), name: z.string().max(1024) }),
-  'mail.list': z.array(HyperOutlookMailSummarySchema).max(50),
+  // Each item's at and key are its place in the order pages follow (its sort time in UTC, to the second, and the key made
+  // from the id the scan read), which is what a cursor after it holds; scan is where a capped scan stopped (null when it
+  // got no further than the cursor); cappedBy says which limit stopped it (look: items looked at, check: messages
+  // checked); unreadable counts mail and meeting messages passed over because Outlook gave no time for them; unusable
+  // counts matching messages left out because Outlook gave no id for them the tools can use (none, or one that is not hex or
+  // is longer than the 2,048 characters an id may hold, as read or when opened again for the page); busy says the page stopped right before a message Outlook could not open, or an
+  // item it could not read (more is then true).
+  'mail.list': z.strictObject({ items: z.array(HyperOutlookMailSummarySchema.extend({ at: instant, key: HyperOutlookMailCursor.shape.key })).max(50), more: z.boolean(), capped: z.boolean(),
+    cappedBy: z.enum(['look', 'check']).nullable().default(null), scan: HyperOutlookMailCursor.nullable(),
+    unreadable: z.number().int().nonnegative().default(0), unusable: z.number().int().nonnegative().default(0), byCreation: z.boolean().default(false), busy: z.boolean().default(false) })
+    .refine(page => !page.busy || (page.more && page.items.length > 0), 'A busy page holds the messages before the one Outlook could not open.'),
+  'mail.folders': z.strictObject({ folders: z.array(HyperOutlookMailFolderSchema).max(300), truncated: z.boolean() }),
+  'mail.folder': HyperOutlookMailFolderSchema,
+  'mail.createFolder': HyperOutlookMailFolderSchema,
+  'mail.categories': z.array(z.strictObject({ name: z.string().max(255), color: z.number().int() })).max(500),
+  'mail.targets': z.array(z.strictObject({
+    id: entry, kind: HyperOutlookMailSummarySchema.shape.kind, subject: z.string().max(4096), from: Address, received: instant, folder: entry, folderPath: z.string().max(4096),
+    unread: z.boolean(), importance: z.number().int(), flag: z.enum(['none', 'flagged', 'complete']).catch('none'), categories: z.array(z.string().max(255)).max(100),
+  })).max(50),
+  // uncertain: Outlook reported an error from the write itself (Move or Save), so the change may have happened anyway. A
+  // moved row with newId null (newIdMissing) is a confirmed move whose new id Outlook did not give in a form the reply can carry.
+  'mail.move': z.strictObject({ moved: z.array(z.union([z.strictObject({ id: entry, newId: entry }), z.strictObject({ id: entry, newId: z.null(), newIdMissing: z.literal(true) })])).max(50), failed: z.array(MailFailure).max(50), uncertain: z.array(MailFailure).max(50).default([]) }),
+  // flagKept: messages whose follow-up flag already was as asked; their flag and dates were left as they were.
+  'mail.update': z.strictObject({ updated: z.array(entry).max(50), failed: z.array(MailFailure).max(50), uncertain: z.array(MailFailure).max(50).default([]), flagKept: z.array(entry).max(50) }),
   'mail.read': HyperOutlookMailSchema,
   'mail.deleteTarget': z.strictObject({ subject: z.string().max(4096), from: Address, folder: entry, lastModified: instant }),
   'mail.delete': z.null(),

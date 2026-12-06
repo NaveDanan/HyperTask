@@ -20,7 +20,7 @@ import { ViewLayoutPB, type ViewPB } from '@shared/protobuf/hyper-folder/view_pb
 import { ResultIconTypePB, type ResultIconPB, type SearchSummaryPB } from '@shared/protobuf/hyper-search/result_pb';
 import { ViewIconTypePB } from '@shared/protobuf/hyper-folder/icon_pb';
 import { FolderEventGetView } from '@/backend/events';
-import { tr, useTr } from '@/i18n';
+import { tr, useI18nStore, useTr } from '@/i18n';
 import { useAppearanceStore } from '@/theme/appearance-store';
 import { showDialog, showToast } from '@/ui';
 import { ShortcutKeys } from '@/components/app/shortcut';
@@ -54,7 +54,7 @@ import { onelinePath, useViewAncestors } from './view-ancestor-cache';
 async function navigateTo(viewId: string) {
   const result = await FolderEventGetView({ value: viewId });
   if (!result.ok) {
-    showToast({ message: tr('search.pageNotExist'), type: 'error' });
+    showToast({ message: tr('hyperWorkspace.search.pageNotExist'), type: 'error' });
     return;
   }
   tabsActions.openView(result.value);
@@ -134,8 +134,8 @@ function OnelinePath({ viewId }: { viewId: string }) {
   const { ancestors } = useViewAncestors(viewId);
   if (ancestors.length === 0) return null;
   return (
-    <span className="ml-auto max-w-[45%] min-w-0 truncate text-xs text-muted-foreground">
-      <span className="mr-2">-</span>
+    <span className="ms-auto max-w-[45%] min-w-0 truncate text-xs text-muted-foreground">
+      <span className="me-2">-</span>
       {onelinePath(ancestors)}
     </span>
   );
@@ -188,7 +188,7 @@ function SearchCell({
         onFocus={onHover}
         onClick={onSelect}
         onKeyDown={(event) => cellKeyDown(event, onSelect)}
-        className="flex h-9 w-full min-w-0 items-center gap-2.5 rounded-md py-0 pr-9 pl-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex h-9 w-full min-w-0 items-center gap-2.5 rounded-md py-0 pe-9 ps-2 text-start text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {children}
       </button>
@@ -199,7 +199,7 @@ function SearchCell({
           aria-label={tr('settings.files.open')}
           onClick={onSelect}
           className={cn(
-            'absolute top-1.5 right-1 text-muted-foreground opacity-0 group-hover/result:opacity-100 group-focus-within/result:opacity-100',
+            'absolute top-1.5 end-1 text-muted-foreground opacity-0 group-hover/result:opacity-100 group-focus-within/result:opacity-100',
             selected && 'opacity-100',
           )}
         >
@@ -230,7 +230,7 @@ function SearchField({ query }: { query: string | null }) {
       <input
         ref={inputRef}
         value={value}
-        placeholder={tr('search.searchFieldHint', { args: [workspace?.name ?? ''] })}
+        placeholder={tr('hyperWorkspace.search.searchFieldHint', { args: [workspace?.name ?? ''] })}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         onChange={(event) => {
@@ -270,11 +270,12 @@ function SearchField({ query }: { query: string | null }) {
 
 function PreviewTime({ title, time }: { title: string; time: bigint }) {
   const dateTime = useAppearanceStore((s) => s.dateTime);
+  const locale = useI18nStore((s) => s.locale);
   return (
     <dl className="flex flex-col gap-1 text-xs">
       <dt>{title}</dt>
       <dd className="text-muted-foreground">
-        {formatDate(new Date(Number(time) * 1000), dateTime.dateFormat, true, dateTime.timeFormat)}
+        {formatDate(new Date(Number(time) * 1000), dateTime.dateFormat, true, dateTime.timeFormat, locale)}
       </dd>
     </dl>
   );
@@ -286,7 +287,7 @@ function PreviewPath({ viewId }: { viewId: string }) {
   if (!isLoading && ancestors.length === 0) return null;
   return (
     <div className="flex flex-col gap-1 text-xs">
-      <div>{tr('commandPalette.location')}</div>
+      <div>{tr('hyperWorkspace.search.location')}</div>
       <div className="min-h-4 line-clamp-2 text-muted-foreground">
         {isLoading ? '' : ancestors.map((a) => a.name).join(' / ')}
       </div>
@@ -301,7 +302,7 @@ function PagePreview({ view, onViewOpened }: { view: ViewPB; onViewOpened: () =>
   const icon = viewIcon(view);
   const Icon = RESULT_LAYOUT_ICONS[String(view.layout)] ?? FileText;
   return (
-    <div data-search-preview className="hidden w-72 shrink-0 flex-col gap-3 overflow-y-auto border-l bg-muted/30 p-4 md:flex">
+    <div data-search-preview className="hidden w-72 shrink-0 flex-col gap-3 overflow-y-auto border-s bg-muted/30 p-4 md:flex">
       <div className="flex size-8 items-center justify-center text-3xl text-muted-foreground">
         {icon ? <RawEmojiIcon icon={icon} size={16} lineHeight={20 / 16} /> : <Icon className="size-4" />}
       </div>
@@ -310,12 +311,12 @@ function PagePreview({ view, onViewOpened }: { view: ViewPB; onViewOpened: () =>
         onMouseEnter={() => setHover(true)}
         onMouseLeave={() => setHover(false)}
         onClick={onViewOpened}
-        className={cn('text-left text-base font-semibold outline-none underline-offset-2 focus-visible:underline', hover && 'underline')}
+        className={cn('text-start text-base font-semibold outline-none underline-offset-2 focus-visible:underline', hover && 'underline')}
       >
         <span className="line-clamp-3 wrap-anywhere">
           {nameOrDefault(view)}
           <Tooltip>
-            <TooltipTrigger render={<span />} tabIndex={-1} className="inline-flex pl-1 align-middle">
+            <TooltipTrigger render={<span />} tabIndex={-1} className="inline-flex ps-1 align-middle">
               <SquareArrowOutUpRight className="size-4 text-muted-foreground" />
             </TooltipTrigger>
             <TooltipContent>{tr('settings.files.open')}</TooltipContent>
@@ -323,8 +324,8 @@ function PagePreview({ view, onViewOpened }: { view: ViewPB; onViewOpened: () =>
         </span>
       </button>
       <PreviewPath viewId={view.id} />
-      <PreviewTime title={tr('commandPalette.created')} time={view.createTime} />
-      {view.lastEdited !== view.createTime && <PreviewTime title={tr('commandPalette.edited')} time={view.lastEdited} />}
+      <PreviewTime title={tr('hyperWorkspace.search.created')} time={view.createTime} />
+      {view.lastEdited !== view.createTime && <PreviewTime title={tr('hyperWorkspace.search.edited')} time={view.lastEdited} />}
     </div>
   );
 }
@@ -332,14 +333,14 @@ function PagePreview({ view, onViewOpened }: { view: ViewPB; onViewOpened: () =>
 function SomethingWentWrong() {
   const { tr } = useTr();
   return (
-    <div data-search-preview className="hidden w-72 shrink-0 overflow-y-auto border-l bg-muted/30 p-4 md:flex">
+    <div data-search-preview className="hidden w-72 shrink-0 overflow-y-auto border-s bg-muted/30 p-4 md:flex">
       <Empty className="py-10">
         <EmptyHeader>
           <EmptyMedia variant="icon">
             <TriangleAlert className="size-5 text-muted-foreground" />
           </EmptyMedia>
-          <EmptyTitle>{tr('search.somethingWentWrong')}</EmptyTitle>
-          <EmptyDescription className="text-xs">{tr('search.tryAgainOrLater')}</EmptyDescription>
+          <EmptyTitle>{tr('hyperWorkspace.search.somethingWentWrong')}</EmptyTitle>
+          <EmptyDescription className="text-xs">{tr('hyperWorkspace.search.tryAgainOrLater')}</EmptyDescription>
         </EmptyHeader>
       </Empty>
     </div>
@@ -493,9 +494,9 @@ function NoSearchResultsHint({ onClose }: { onClose: () => void }) {
         <EmptyMedia variant="icon">
           <SearchX className="size-5 text-muted-foreground" />
         </EmptyMedia>
-        <EmptyTitle>{tr('search.noResultForSearching')}</EmptyTitle>
+        <EmptyTitle>{tr('hyperWorkspace.search.noResultForSearching')}</EmptyTitle>
         <EmptyDescription className="whitespace-pre-wrap text-xs">
-          {tr('search.noResultForSearchingHintWithoutTrash')}
+          {tr('hyperWorkspace.search.noResultForSearchingHintWithoutTrash')}
           <button
             type="button"
             className="underline underline-offset-2 hover:text-foreground focus-visible:outline-ring"
@@ -503,9 +504,7 @@ function NoSearchResultsHint({ onClose }: { onClose: () => void }) {
               onClose();
               openTrash();
             }}
-          >
-            Archived
-          </button>
+          >{tr('hyperWorkspace.search.archived')}</button>
         </EmptyDescription>
       </EmptyHeader>
     </Empty>
@@ -525,6 +524,7 @@ function useWindowSize() {
 }
 
 function CommandPaletteModal({ close }: { close: () => void }) {
+  const { tr } = useTr();
   const state = useStore(useCommandPaletteStore);
   const { width: windowWidth } = useWindowSize();
   // Preserve the existing viewport threshold for enabling hover previews.
@@ -565,9 +565,9 @@ function CommandPaletteModal({ close }: { close: () => void }) {
           </div>
         )}
         <footer className="flex h-9 shrink-0 items-center gap-4 border-t bg-muted/30 px-3 text-xs text-muted-foreground">
-          <span className="flex items-center gap-1"><ShortcutKeys keys="↑" /><ShortcutKeys keys="↓" /><span className="ml-1">Navigate</span></span>
-          <span className="flex items-center gap-1"><Kbd>↵</Kbd>Open</span>
-          <span className="flex items-center gap-1"><Kbd>Esc</Kbd>Close</span>
+          <span className="flex items-center gap-1"><ShortcutKeys keys="↑" /><ShortcutKeys keys="↓" /><span className="ms-1">{tr('hyperWorkspace.search.navigate')}</span></span>
+          <span className="flex items-center gap-1"><Kbd>↵</Kbd>{tr('hyperWorkspace.search.open')}</span>
+          <span className="flex items-center gap-1"><Kbd>Esc</Kbd>{tr('button.close')}</span>
         </footer>
       </div>
     </div>

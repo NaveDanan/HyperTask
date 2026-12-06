@@ -2,7 +2,9 @@ import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('electron', () => ({ Tray: vi.fn(), Menu: { buildFromTemplate: vi.fn() }, nativeImage: { createFromPath: vi.fn(), createEmpty: vi.fn() } }));
 import type { MenuItemConstructorOptions } from 'electron';
-import { HyperTray, resolveHyperTrayIconPath } from './HyperTray';
+import { create, toBinary } from '@bufbuild/protobuf';
+import { AppearanceSettingsPBSchema } from '@shared/protobuf/hyper-user/user_setting_pb';
+import { HyperTray, hyperReadCoreAppearanceLocale, resolveHyperTrayIconPath, resolveHyperTrayLocale } from './HyperTray';
 
 function createFakeTray() {
   const emitter = new EventEmitter();
@@ -123,6 +125,46 @@ describe('HyperTray', () => {
     ]);
     lastTemplate[3]?.click?.({} as never, undefined, {} as never);
     expect(onCheckForUpdates).toHaveBeenCalledTimes(1);
+
+    tray.setLocale('he-IL');
+    expect(lastTemplate.map(item => item.label ?? item.type)).toEqual([
+      'לשאול את Hyper-Bot (\u2066Ctrl+Alt+Space\u2069)',
+      'הסתרת HyperTask',
+      'הגדרות',
+      'בדיקת עדכונים',
+      'separator',
+      'יציאה מ-HyperTask',
+    ]);
+    tray.setLocale('en-US');
+    expect(lastTemplate[2]?.label).toBe('Settings');
+    tray.dispose();
+  });
+
+  it('builds its first menu in the core’s saved language when main has no saved copy yet', async () => {
+    const payload = toBinary(AppearanceSettingsPBSchema, create(AppearanceSettingsPBSchema, { locale: { languageCode: 'he', countryCode: 'IL' } }));
+    const request = vi.fn(async () => ({ status: 0, payload }));
+    const locale = await resolveHyperTrayLocale({ cached: undefined, readCore: () => hyperReadCoreAppearanceLocale(request) });
+    expect(request).toHaveBeenCalledWith('GetAppearanceSetting', expect.any(Uint8Array));
+    expect(locale).toBe('he-IL');
+    // A saved copy wins without asking the core; a signed-out or slow core leaves the default.
+    expect(await resolveHyperTrayLocale({ cached: 'en-US', readCore: request as never })).toBe('en-US');
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(await hyperReadCoreAppearanceLocale(async () => ({ status: 1, payload: new Uint8Array() }))).toBeNull();
+    expect(await resolveHyperTrayLocale({ cached: null, readCore: () => new Promise(() => {}), timeoutMs: 5 })).toBeNull();
+
+    const templates: MenuItemConstructorOptions[][] = [];
+    const fakeImage = { isEmpty: () => false, resize: vi.fn(() => fakeImage) };
+    const tray = new HyperTray({
+      appRoot: '/app', platform: 'win32', isMainVisible: () => false,
+      onAskVoice: vi.fn(), onShowMain: vi.fn(), onHideMain: vi.fn(), onOpenSettings: vi.fn(), onQuit: vi.fn(),
+      createTray: () => createFakeTray(),
+      buildMenu: (template) => { templates.push(template); return { template } as never; },
+      createImageFromPath: () => fakeImage as never, createEmptyImage: () => fakeImage as never, exists: () => true,
+    });
+    tray.setLocale(locale!);
+    tray.init();
+    expect(templates).toHaveLength(1);
+    expect(templates[0]?.[2]?.label).toBe('הגדרות');
     tray.dispose();
   });
 });

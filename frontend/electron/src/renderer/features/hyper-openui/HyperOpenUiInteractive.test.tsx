@@ -74,6 +74,27 @@ function mountChat(code: string, respond?: () => Promise<{ ok: true; value: neve
 }
 
 describe('HyperOpenUi interactive behavior', () => {
+  it('lays out a Hebrew chat panel and isolates text fields, actions and table cells', async () => {
+    const code = [
+      'root = Root([card])',
+      'card = Card([field, table, btn], "בחירת הודעות", "סיכום מבצעים")',
+      'field = TextField("name", "שם הקטגוריה", "הקלידו כאן")',
+      'table = Table(["כותרת", "Count"], [["מבצעים (Outlook)", 41]])',
+      'btn = Button("אישור בחירה", @ToAssistant("אישור בחירה"))',
+    ].join('\n');
+    const { container, sent } = mountChat(code);
+    expect(container.querySelector('[data-hyper-openui="chat"]')?.getAttribute('dir')).toBe('rtl');
+    const input = container.querySelector('input')!;
+    expect(input.getAttribute('dir')).toBe('rtl');
+    typeInto(input, 'Outlook');
+    expect(input.getAttribute('dir')).toBe('auto');
+    expect([...container.querySelectorAll('th, td')].map(cell => cell.getAttribute('dir'))).toEqual(['auto', 'auto', 'auto', 'auto']);
+    const button = buttonNamed(container, 'אישור בחירה');
+    expect(button.querySelector('bdi')?.textContent).toBe('אישור בחירה');
+    await click(button);
+    expect(sent[0]?.label).toBe('אישור בחירה');
+  });
+
   it('marks every bindable input prop reactive so actions read the current $variable', async () => {
     for (const schema of [
       HyperOpenUiTextFieldProps.shape.value,

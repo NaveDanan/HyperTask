@@ -3,6 +3,7 @@ import { CalendarDays, ChartGantt, FileText, Mail, Newspaper, SquareCheckBig } f
 import type { HyperHubSourceKind, HyperHubSourceRef } from '@shared/HyperTaskHub';
 import { Badge } from '@/components/reui/badge';
 import { cn } from '@/lib/utils';
+import { useTr } from '@/i18n';
 
 const hyperHubSourceIcons = {
   jira: SquareCheckBig,
@@ -13,13 +14,13 @@ const hyperHubSourceIcons = {
   'outlook-calendar': CalendarDays,
 } satisfies Record<HyperHubSourceKind, unknown>;
 
-export const hyperHubSourceNames: Record<HyperHubSourceKind, string> = {
+export const hyperHubSourceNameKeys: Record<HyperHubSourceKind, string> = {
   jira: 'Jira',
   hypertask: 'HyperTask',
-  'newsletter-task': 'Newsletter Gantt',
-  'newsletter-article': 'Newsletter',
-  'outlook-mail': 'Mail',
-  'outlook-calendar': 'Meeting',
+  'newsletter-task': 'hyperTaskHub.sources.newsletterGantt',
+  'newsletter-article': 'hyperTaskHub.sources.newsletter',
+  'outlook-mail': 'hyperTaskHub.sources.mail',
+  'outlook-calendar': 'hyperTaskHub.focus.meeting',
 };
 
 /** The Settings → Connections page for a source kind; HyperTask sources are chosen in the Hub setup. */
@@ -37,10 +38,11 @@ export function HyperHubSourceIcon({ kind, className }: { kind: HyperHubSourceKi
 
 /** A compact source badge; a stale or errored source keeps its cached label with a warning dot. */
 export function HyperHubSourceBadge({ source, className }: { source: HyperHubSourceRef; className?: string }) {
+  const { tr } = useTr();
   return <Badge variant="outline" size="sm" className={cn('max-w-40 gap-1 font-normal text-muted-foreground', className)}
-    title={`${hyperHubSourceNames[source.kind]} · ${source.label}${source.stale ? ' (not refreshed)' : ''}`}>
+    title={`${tr(hyperHubSourceNameKeys[source.kind])} · ${source.label}${source.stale ? tr('hyperTaskHub.sources.staleSuffix') : ''}`}>
     <HyperHubSourceIcon kind={source.kind} className="size-3" />
     <bdi className="truncate">{source.label}</bdi>
-    {source.stale && <span aria-label="not refreshed" className="size-1.5 shrink-0 rounded-full bg-warning" />}
+    {source.stale && <span aria-label={tr('hyperTaskHub.sources.stale')} className="size-1.5 shrink-0 rounded-full bg-warning" />}
   </Badge>;
 }

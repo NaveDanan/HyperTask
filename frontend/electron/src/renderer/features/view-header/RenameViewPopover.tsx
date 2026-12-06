@@ -91,7 +91,7 @@ export function RenameViewPopover({
             popover?.close();
           }} />
         </InputGroupAddon>
-        <InputGroupInput ref={inputRef} defaultValue={name} maxLength={256} spellCheck={false}
+        <InputGroupInput dir="auto" ref={inputRef} defaultValue={name} maxLength={256} spellCheck={false}
           onChange={(event) => (textRef.current = event.target.value)}
           onKeyDown={(event) => {
             if (event.key !== 'Enter') return;

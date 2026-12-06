@@ -221,7 +221,7 @@ function SidebarSwitchWorkspaceButton({ user, currentWorkspace, isHover: _isHove
           borderRadius={8} figmaLineHeight={18}
           onSelected={(icon) => void workspaceActions.updateWorkspaceIcon(currentWorkspace.workspaceId, icon)} />
         <Tooltip message={currentWorkspace.name}>
-          <span className="min-w-0 flex-1 truncate text-left text-sm font-semibold text-sidebar-accent-foreground">{currentWorkspace.name}</span>
+          <span className="min-w-0 flex-1 truncate text-start text-sm font-semibold text-sidebar-accent-foreground">{currentWorkspace.name}</span>
         </Tooltip>
         <ChevronsUpDown className="size-3.5 shrink-0 text-sidebar-foreground/50" />
       </button>
@@ -340,7 +340,7 @@ function WorkspaceMenuItem({
 /** GuestTag (features/share_tab/presentation/widgets/guest_tag.dart). */
 function GuestTag() {
   const { tr } = useTr();
-  return <Badge variant="secondary" size="xs" className="text-2xs">{tr('shareTab.guest')}</Badge>;
+  return <Badge variant="secondary" size="xs" className="text-2xs">{tr('hyperWorkspace.sidebar.guest')}</Badge>;
 }
 
 type WorkspaceMoreAction = 'rename' | 'changeIcon' | 'divider' | 'delete' | 'leave';
@@ -424,7 +424,7 @@ function WorkspaceMoreActionList({ workspace, myRole, mutex }: { workspace: User
 /** WorkspaceMoreButton: log out, sign out and restart the app. */
 function WorkspaceMoreButton({ mutex: _mutex }: { mutex: PopoverMutex }) {
   const { tr } = useTr();
-  return <MenuRow icon={<LogOut />} label={tr('button.logout')} onClick={async () => {
+  return <MenuRow icon={<LogOut className="hyper-mirror-icon" />} label={tr('button.logout')} onClick={async () => {
     await hyperEntraRecordSignOut();
     await UserEventSignOut();
     await runHypertask();
@@ -449,7 +449,7 @@ function ImportNotionButton() {
   const container = usePopoverContainer();
   return (
     <div className="relative">
-      <MenuRow icon={<Import />} label={tr('workspace.importFromNotion')} className="pr-8" onClick={async () => {
+      <MenuRow icon={<Import />} label={tr('hyperWorkspace.sidebar.importFromNotion')} className="pe-8" onClick={async () => {
         const paths = await window.hypertask.dialog.pickFiles({ filters: [{ name: 'zip', extensions: ['zip'] }] });
         const path = paths[0];
         if (!path) return;
@@ -465,8 +465,8 @@ function ImportNotionButton() {
           </MaterialDialog>
         ));
       }} />
-      <div className="absolute top-0.5 right-1">
-        <SbIconButton tooltip={tr('workspace.learnMore')} preferBelow icon={<Info />}
+      <div className="absolute top-0.5 end-1">
+        <SbIconButton tooltip={tr('hyperWorkspace.sidebar.learnMore')} preferBelow icon={<Info />}
           onPressed={() => void window.hypertask.shell.openExternal('https://docs.hypertask.io/docs/guides/import-from-notion').catch(() => {})} />
       </div>
     </div>
@@ -484,8 +484,8 @@ function NotionImporter({ filePath }: { filePath: string }) {
   }, [filePath]);
   return (
     <div className="flex min-h-8 max-h-52 flex-col items-center justify-center gap-3 text-sm text-foreground">
-      {state === 'uploading' ? <><Spinner /><span className="text-base">{tr('settings.common.uploadingFile')}</span></>
-        : state === 'success' ? <span className="line-clamp-[10] text-base">{tr('settings.common.uploadNotionSuccess')}</span>
+      {state === 'uploading' ? <><Spinner /><span className="text-base">{tr('hyperWorkspace.sidebar.uploadingFile')}</span></>
+        : state === 'success' ? <span className="line-clamp-[10] text-base">{tr('hyperWorkspace.sidebar.uploadNotionSuccess')}</span>
         : <span className="line-clamp-[10]">{state.error}</span>}
     </div>
   );

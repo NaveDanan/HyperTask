@@ -5,6 +5,7 @@
 // secondary button and the compact mono native input that HyperSettingsControls leaves out), Popover, ToggleGroup and
 // the color picker planes. Left out: the inline button variants and the popover title/close/handle helpers.
 
+import { useHyperDirection, useI18nStore, useTr } from '@/i18n';
 import { mergeProps } from '@base-ui/react/merge-props';
 import { Input as InputPrimitive } from '@base-ui/react/input';
 import { Popover as PopoverPrimitive } from '@base-ui/react/popover';
@@ -464,7 +465,7 @@ function useColorDrag(
     onInteractionEnd?.();
   };
   return {
-    thumbTransition: isDragging ? undefined : 'left 80ms linear, top 80ms linear, background-color 80ms linear',
+    thumbTransition: isDragging ? undefined : 'inset-inline-start 80ms linear, top 80ms linear, background-color 80ms linear',
     handlers: {
       onPointerDown(event: PointerEvent<HTMLDivElement>) {
         if (pointerId.current !== null || event.button !== 0) return;
@@ -500,6 +501,10 @@ export function ColorSaturationValuePlane({
   className,
   variant = 'inset',
 }: ColorControlProps<HsvColor> & { variant?: 'inset' | 'edge' }) {
+  const { tr } = useTr();
+  const rtl = useHyperDirection() === 'rtl';
+  const locale = useI18nStore(state => state.locale);
+  const percent = new Intl.NumberFormat(locale, { style: 'percent' });
   const instructionsId = useId();
   const saturationRef = useRef<HTMLInputElement>(null);
   const { handlers, thumbTransition } = useColorDrag(
@@ -508,7 +513,7 @@ export function ColorSaturationValuePlane({
       if (!bounds.width || !bounds.height) return;
       onChange({
         ...value,
-        s: clamp((event.clientX - bounds.left) / bounds.width),
+        s: clamp((rtl ? bounds.right - event.clientX : event.clientX - bounds.left) / bounds.width),
         v: 1 - clamp((event.clientY - bounds.top) / bounds.height),
       });
     },
@@ -519,7 +524,9 @@ export function ColorSaturationValuePlane({
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>, axis: 's' | 'v') => {
     const step = event.shiftKey ? 0.1 : 0.02;
     let nextValue: number;
-    switch (event.key) {
+    const key = rtl && event.key === 'ArrowRight' ? 'ArrowLeft'
+      : rtl && event.key === 'ArrowLeft' ? 'ArrowRight' : event.key;
+    switch (key) {
       case 'ArrowRight':
       case 'ArrowUp':
         nextValue = clamp(value[axis] + step);
@@ -543,10 +550,10 @@ export function ColorSaturationValuePlane({
 
   return (
     <div
-      aria-label={`${label} saturation and brightness`}
+      aria-label={tr('hyperSettings.themeEditorControls.valueSaturationAndBrightness', { namedArgs: { value: String(label) } })}
       role="group"
       className={cn(
-        'relative cursor-crosshair touch-none overflow-hidden bg-[linear-gradient(to_top,#000,transparent),linear-gradient(to_right,#fff,transparent)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-popover',
+        'relative cursor-crosshair touch-none overflow-hidden bg-[linear-gradient(to_top,#000,transparent),linear-gradient(to_right,#fff,transparent)] rtl:bg-[linear-gradient(to_top,#000,transparent),linear-gradient(to_left,#fff,transparent)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-popover',
         variant === 'edge' ? 'h-36 rounded-none' : 'h-32 rounded-lg',
         className,
       )}
@@ -555,14 +562,11 @@ export function ColorSaturationValuePlane({
       }}
       {...handlers}
     >
-      <span id={instructionsId} className="sr-only">
-        Use arrow keys to adjust the focused value. Hold Shift for larger steps. Use Home and End for the minimum and
-        maximum. Press Tab to move between saturation and brightness.
-      </span>
+      <span id={instructionsId} className="sr-only">{tr('hyperSettings.themeEditorControls.useArrowKeysToAdjustThe')}</span>
       {(
         [
-          ['s', 'Saturation'],
-          ['v', 'Brightness'],
+          ['s', tr('hyperSettings.themeEditorControls.saturation')],
+          ['v', tr('hyperSettings.themeEditorControls.brightness')],
         ] as const
       ).map(([axis, axisLabel]) => (
         <label key={axis} className="contents">
@@ -575,23 +579,23 @@ export function ColorSaturationValuePlane({
             value={value[axis] * 100}
             aria-label={`${label} ${axisLabel.toLowerCase()}`}
             aria-describedby={instructionsId}
-            aria-valuetext={`${Math.round(value[axis] * 100)}%`}
+            aria-valuetext={percent.format(value[axis])}
             className="peer sr-only"
             onKeyDown={(event) => handleKeyDown(event, axis)}
             onChange={(event) => onChange({ ...value, [axis]: event.currentTarget.valueAsNumber / 100 })}
           />
           <span
             aria-hidden
-            className="pointer-events-none invisible absolute bottom-2 left-2 z-10 rounded bg-popover px-1.5 py-0.5 text-xs text-popover-foreground peer-focus-visible:visible"
+            className="pointer-events-none invisible absolute bottom-2 start-2 z-10 rounded bg-popover px-1.5 py-0.5 text-xs text-popover-foreground peer-focus-visible:visible"
           >
-            {axisLabel} {Math.round(value[axis] * 100)}%
+            {axisLabel} {percent.format(value[axis])}
           </span>
         </label>
       ))}
       <span
-        className="pointer-events-none absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_rgb(0_0_0/0.4)]"
+        className="pointer-events-none absolute size-3 translate-x-[calc(-50%*var(--hyper-inline-sign))] -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_rgb(0_0_0/0.4)]"
         style={{
-          left: `calc(${value.s} * (100% - 0.75rem) + 0.375rem)`,
+          insetInlineStart: `calc(${value.s} * (100% - 0.75rem) + 0.375rem)`,
           top: `calc(${1 - value.v} * (100% - 0.75rem) + 0.375rem)`,
           transition: thumbTransition,
         }}
@@ -601,10 +605,11 @@ export function ColorSaturationValuePlane({
 }
 
 export function ColorHueSlider({ label, value, onChange, onInteractionEnd, className }: ColorControlProps<number>) {
+  const rtl = useHyperDirection() === 'rtl';
   const { handlers, thumbTransition } = useColorDrag((event) => {
     const bounds = event.currentTarget.getBoundingClientRect();
     if (!bounds.width) return;
-    onChange(clamp((event.clientX - bounds.left) / bounds.width) * 360);
+    onChange(clamp((rtl ? bounds.right - event.clientX : event.clientX - bounds.left) / bounds.width) * 360);
   }, onInteractionEnd);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -616,8 +621,8 @@ export function ColorHueSlider({ label, value, onChange, onInteractionEnd, class
     if (!['ArrowDown', 'ArrowLeft', 'ArrowRight', 'ArrowUp'].includes(event.key)) return;
     event.preventDefault();
     const step = event.shiftKey ? 10 : 1;
-    const direction = event.key === 'ArrowRight' || event.key === 'ArrowUp' ? 1 : -1;
-    onChange((value + direction * step + 360) % 360);
+    const increases = event.key === 'ArrowUp' || event.key === (rtl ? 'ArrowLeft' : 'ArrowRight');
+    onChange((value + (increases ? step : -step) + 360) % 360);
   };
 
   return (
@@ -637,12 +642,12 @@ export function ColorHueSlider({ label, value, onChange, onInteractionEnd, class
     >
       <span
         aria-hidden
-        className="h-2.5 w-full rounded-full bg-[linear-gradient(to_right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)] shadow-[inset_0_0_0_1px_rgb(0_0_0_/_12%)]"
+        className="h-2.5 w-full rounded-full bg-[linear-gradient(to_right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)] rtl:bg-[linear-gradient(to_left,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)] shadow-[inset_0_0_0_1px_rgb(0_0_0_/_12%)]"
       />
       <span
-        className="pointer-events-none absolute top-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_rgb(0_0_0/0.4)]"
+        className="pointer-events-none absolute top-1/2 size-4 translate-x-[calc(-50%*var(--hyper-inline-sign))] -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_rgb(0_0_0/0.4)]"
         style={{
-          left: `calc(${value / 360} * (100% - 1rem) + 0.5rem)`,
+          insetInlineStart: `calc(${value / 360} * (100% - 1rem) + 0.5rem)`,
           backgroundColor: `hsl(${value} 100% 50%)`,
           transition: thumbTransition,
         }}

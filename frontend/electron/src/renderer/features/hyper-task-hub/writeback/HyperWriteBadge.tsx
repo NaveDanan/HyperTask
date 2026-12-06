@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Spinner } from '@/components/ui/spinner';
 import { hyperWriteSourceName } from './HyperWriteBackDialog';
+import { useTr } from '@/i18n';
 
 export interface HyperWriteBadgeProps {
   write: HyperHubWriteView;
@@ -21,40 +22,40 @@ export interface HyperWriteBadgeProps {
 
 /** The card's one-line summary of the latest write. Returns null when there is nothing to say. */
 export function HyperWriteBadge({ write, onCheckInSource, onRelease, failureText }: HyperWriteBadgeProps) {
+  const { tr } = useTr();
   const source = hyperWriteSourceName[write.source];
   if (write.state === 'pending') {
-    return <Badge variant="info-light" size="sm" className="gap-1" data-hyper-write="pending"><Spinner className="size-3" />Updating {source}…</Badge>;
+    return <Badge variant="info-light" size="sm" className="gap-1" data-hyper-write="pending"><Spinner className="size-3" />{tr('hyperTaskHub.writeback.updating') + ' '}{source}…</Badge>;
   }
   if (write.state === 'succeeded' && write.readback !== 'verified') {
-    return <Badge variant="info-light" size="sm" className="gap-1" data-hyper-write="checking" title={`${source} accepted the update. Task Hub is checking the result.`}>
-      <Hourglass className="size-3" />Waiting for {source} to confirm
+    return <Badge variant="info-light" size="sm" className="gap-1" data-hyper-write="checking" title={tr('hyperTaskHub.writeback.acceptedChecking', { namedArgs: { source } })}>
+      <Hourglass className="size-3" />{tr('hyperTaskHub.board.waitingToConfirm', { namedArgs: { name: source } })}
     </Badge>;
   }
   if (write.state === 'failed') {
-    return <Badge variant="destructive-light" size="sm" className="gap-1" data-hyper-write="failed" title={failureText}><CircleX className="size-3" />{source} not updated</Badge>;
+    return <Badge variant="destructive-light" size="sm" className="gap-1" data-hyper-write="failed" title={failureText}><CircleX className="size-3" />{source}{' ' + tr('hyperTaskHub.writeback.notUpdated')}</Badge>;
   }
   if (write.state === 'unknown') {
     const released = !!write.ownerReleasedAt;
     return <Popover>
-      <PopoverTrigger render={<button type="button" className="inline-flex rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`${source} update unknown. Details`} />}>
+      <PopoverTrigger render={<button type="button" className="inline-flex rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={tr('hyperTaskHub.writeback.unknownUpdate', { namedArgs: { source } })} />}>
         <Badge variant="warning-light" size="sm" className="cursor-pointer gap-1" data-hyper-write="unknown">
-          <CircleAlert className="size-3" />{released ? `Released by you · ${source} unconfirmed` : `${source} update unknown`}
+          <CircleAlert className="size-3" />{released ? tr('hyperTaskHub.writeback.releasedUnconfirmed', { namedArgs: { source } }) : tr('hyperTaskHub.writeback.updateUnknownShort', { namedArgs: { source } })}
         </Badge>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-80 gap-3 text-sm">
         <div className="flex flex-col gap-1">
-          <p className="font-medium">{released ? 'You released this task' : `Task Hub couldn't confirm the ${source} update`}</p>
+          <p className="font-medium">{released ? tr('hyperTaskHub.writeback.youReleasedThisTask') : tr('hyperTaskHub.writeback.couldNotConfirm', { namedArgs: { source } })}</p>
           <p className="text-xs text-muted-foreground">
-            You asked to change <bdi>{write.fromName}</bdi> → <bdi>{write.toName}</bdi>.{' '}
-            {write.observedName ? <>{source} now shows <bdi className="text-foreground">{write.observedName}</bdi>. </> : null}
-            The earlier update may still apply. Task Hub won't send it again{released ? ', and further changes wait until it settles.' : '.'}
+            {tr('hyperTaskHub.writeback.requestedChange', { namedArgs: { from: write.fromName, to: write.toName } })}{' '}
+            {write.observedName ? <>{tr('hyperTaskHub.writeback.observedStatus', { namedArgs: { source, status: write.observedName } })}{' '}</> : null}{tr('hyperTaskHub.writeback.noRetry')}{released ? tr('hyperTaskHub.writeback.waitFurtherChanges') : '.'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {onCheckInSource && <Button size="sm" variant="outline" onClick={onCheckInSource}><SquareArrowOutUpRight className="size-4" />Check in {source}</Button>}
-          {onRelease && write.ownerReleaseAvailable && !released && <Button size="sm" onClick={onRelease}><CircleCheck className="size-4" />I checked in {source}</Button>}
+          {onCheckInSource && <Button size="sm" variant="outline" onClick={onCheckInSource}><SquareArrowOutUpRight className="size-4" />{tr('hyperTaskHub.writeback.checkIn') + ' '}{source}</Button>}
+          {onRelease && write.ownerReleaseAvailable && !released && <Button size="sm" onClick={onRelease}><CircleCheck className="size-4" />{tr('hyperTaskHub.writeback.iCheckedIn') + ' '}{source}</Button>}
         </div>
-        {!released && !write.ownerReleaseAvailable && <p className="text-2xs text-muted-foreground">You can release this task after Task Hub reads {source} again.</p>}
+        {!released && !write.ownerReleaseAvailable && <p className="text-2xs text-muted-foreground">{tr('hyperTaskHub.writeback.readAgainBeforeRelease', { namedArgs: { source } })}</p>}
       </PopoverContent>
     </Popover>;
   }

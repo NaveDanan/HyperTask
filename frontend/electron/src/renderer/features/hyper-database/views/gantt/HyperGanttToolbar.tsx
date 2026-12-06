@@ -1,3 +1,4 @@
+import { useTr } from '@/i18n';
 import { Plus } from 'lucide-react';
 import { GanttNavToday, GanttNavPrev, GanttNavNext, GanttTitle } from '@/components/reui/gantt/gantt-nav';
 import { Button } from '@/components/ui/button';
@@ -10,10 +11,11 @@ export function HyperGanttToolbar({ config, fields, save, settingsOpen, setSetti
   config: HyperGanttConfig; fields: HyperField[]; save: (patch: Partial<HyperGanttConfig>) => Promise<void>;
   settingsOpen: boolean; setSettingsOpen: (open: boolean) => void; createTask: () => void; creating: boolean; hasDateField: boolean;
 }) {
-  const items = HyperGanttScales.map(value => ({ value, label: value[0].toUpperCase() + value.slice(1) }));
+  const { tr } = useTr();
+  const items = HyperGanttScales.map(value => ({ value, label: tr((value === 'quarter' || value === 'year' ? 'hyperReui.gantt.' : 'hyperReui.calendar.') + value) }));
   return <div className="flex h-10 shrink-0 items-center gap-1" data-hyper-gantt-toolbar>
     {hasDateField && <>
-    <GanttNavToday tooltip={null}>Today</GanttNavToday>
+    <GanttNavToday tooltip={null}>{tr('hyperDatabase.today')}</GanttNavToday>
     <Select
       value={config.scale}
       items={items}
@@ -22,7 +24,7 @@ export function HyperGanttToolbar({ config, fields, save, settingsOpen, setSetti
       <SelectTrigger
         size="sm"
         className="w-28"
-        aria-label="Timeline scale"
+        aria-label={tr('hyperDatabase.timelineScale')}
       >
         <SelectValue />
       </SelectTrigger>
@@ -31,9 +33,9 @@ export function HyperGanttToolbar({ config, fields, save, settingsOpen, setSetti
     </Select>
     <GanttNavPrev />
     <GanttNavNext />
-    <GanttTitle className="ml-1" />
+    <GanttTitle className="ms-1" />
     </>}
-    <div className="ml-auto flex shrink-0 items-center gap-2">
+    <div className="ms-auto flex shrink-0 items-center gap-2">
       <HyperGanttSettings
         fields={fields}
         config={config}
@@ -49,7 +51,7 @@ export function HyperGanttToolbar({ config, fields, save, settingsOpen, setSetti
         disabled={creating}
         onClick={createTask}
       >
-        <Plus className="size-4" />{creating ? 'Creating…' : 'New task'}
+        <Plus className="size-4" />{creating ? tr('hyperDatabase.creating') : tr('hyperDatabase.newTask')}
       </Button>}
 
     </div>

@@ -1,4 +1,5 @@
 // Copyright (c) HyperTask by NaveDanan. All rights reserved.
+import { tr as translate, useTr } from '@/i18n';
 import { useRef, type KeyboardEvent } from 'react';
 import {
   Bold,
@@ -13,13 +14,12 @@ import {
   Italic,
   Link2,
   List,
-  ListChecks,
-  ListOrdered,
   Minus,
   Quote,
   Strikethrough,
   Table2,
 } from 'lucide-react';
+import { HyperListChecksIcon, HyperListOrderedIcon } from '@/components/HyperDirectionalIcon';
 import type { HyperDocumentMarkdownView } from '@shared/HyperDocumentModel';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
@@ -88,9 +88,10 @@ export function HyperDocumentMarkdownEditor({
   onChange,
   onViewModeChange,
   readOnly = false,
-  placeholder = 'Write in Markdown… Use # for headings, - [ ] for tasks, ``` for code blocks.',
+  placeholder = translate('hyperDocument.markdownPlaceholder'),
   className,
 }: HyperDocumentMarkdownEditorProps) {
+  const { tr } = useTr();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const effectiveView: HyperDocumentMarkdownView = readOnly ? 'rendered' : viewMode;
 
@@ -124,13 +125,13 @@ export function HyperDocumentMarkdownEditor({
     const key = event.key.toLowerCase();
     if (key === 'b') {
       event.preventDefault();
-      applyEdit((s, e) => wrapSelection(value, s, e, '**', '**', 'bold text'));
+      applyEdit((s, e) => wrapSelection(value, s, e, '**', '**', tr('hyperDocument.snippets.boldText')));
     } else if (key === 'i') {
       event.preventDefault();
-      applyEdit((s, e) => wrapSelection(value, s, e, '*', '*', 'italic text'));
+      applyEdit((s, e) => wrapSelection(value, s, e, '*', '*', tr('hyperDocument.snippets.italicText')));
     } else if (key === 'k') {
       event.preventDefault();
-      applyEdit((s, e) => wrapSelection(value, s, e, '[', '](https://)', 'link text'));
+      applyEdit((s, e) => wrapSelection(value, s, e, '[', '](https://)', tr('hyperDocument.snippets.linkText')));
     }
   };
 
@@ -146,70 +147,70 @@ export function HyperDocumentMarkdownEditor({
     <div className={cn('flex h-full min-h-0 flex-col', className)}>
       <div
         role="toolbar"
-        aria-label="Markdown editor controls"
+        aria-label={tr('hyperDocument.markdownToolbar')}
         className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/20 px-3 py-1.5"
       >
         <div className="flex flex-wrap items-center gap-0.5">
           {showFormatting ? (
             <>
-              <Button type="button" variant="ghost" size="icon-xs" title="Heading 1" aria-label="Heading 1" onClick={() => applyEdit((s, e) => prefixLine(value, s, e, '# '))}>
+              <Button type="button" variant="ghost" size="icon-xs" title={tr('hyperDocument.heading1')} aria-label={tr('hyperDocument.heading1')} onClick={() => applyEdit((s, e) => prefixLine(value, s, e, '# '))}>
                 <Heading1 className="size-3.5" />
               </Button>
-              <Button type="button" variant="ghost" size="icon-xs" title="Heading 2" aria-label="Heading 2" onClick={() => applyEdit((s, e) => prefixLine(value, s, e, '## '))}>
+              <Button type="button" variant="ghost" size="icon-xs" title={tr('hyperDocument.heading2')} aria-label={tr('hyperDocument.heading2')} onClick={() => applyEdit((s, e) => prefixLine(value, s, e, '## '))}>
                 <Heading2 className="size-3.5" />
               </Button>
-              <Button type="button" variant="ghost" size="icon-xs" title="Heading 3" aria-label="Heading 3" onClick={() => applyEdit((s, e) => prefixLine(value, s, e, '### '))}>
+              <Button type="button" variant="ghost" size="icon-xs" title={tr('hyperDocument.heading3')} aria-label={tr('hyperDocument.heading3')} onClick={() => applyEdit((s, e) => prefixLine(value, s, e, '### '))}>
                 <Heading3 className="size-3.5" />
               </Button>
               <Separator orientation="vertical" className="mx-1 h-4" />
-              <Button type="button" variant="ghost" size="icon-xs" title="Bold (Ctrl+B)" aria-label="Bold" onClick={() => applyEdit((s, e) => wrapSelection(value, s, e, '**', '**', 'bold'))}>
+              <Button type="button" variant="ghost" size="icon-xs" title={tr('hyperDocument.boldShortcut')} aria-label={tr('hyperDocument.bold')} onClick={() => applyEdit((s, e) => wrapSelection(value, s, e, '**', '**', tr('hyperDocument.snippets.bold')))}>
                 <Bold className="size-3.5" />
               </Button>
-              <Button type="button" variant="ghost" size="icon-xs" title="Italic (Ctrl+I)" aria-label="Italic" onClick={() => applyEdit((s, e) => wrapSelection(value, s, e, '*', '*', 'italic'))}>
+              <Button type="button" variant="ghost" size="icon-xs" title={tr('hyperDocument.italicShortcut')} aria-label={tr('hyperDocument.italic')} onClick={() => applyEdit((s, e) => wrapSelection(value, s, e, '*', '*', tr('hyperDocument.snippets.italic')))}>
                 <Italic className="size-3.5" />
               </Button>
-              <Button type="button" variant="ghost" size="icon-xs" title="Strikethrough" aria-label="Strikethrough" onClick={() => applyEdit((s, e) => wrapSelection(value, s, e, '~~', '~~', 'text'))}>
+              <Button type="button" variant="ghost" size="icon-xs" title={tr('hyperDocument.strikethrough')} aria-label={tr('hyperDocument.strikethrough')} onClick={() => applyEdit((s, e) => wrapSelection(value, s, e, '~~', '~~', tr('hyperDocument.snippets.text')))}>
                 <Strikethrough className="size-3.5" />
               </Button>
-              <Button type="button" variant="ghost" size="icon-xs" title="Inline code" aria-label="Inline code" onClick={() => applyEdit((s, e) => wrapSelection(value, s, e, '`', '`', 'code'))}>
+              <Button type="button" variant="ghost" size="icon-xs" title={tr('hyperDocument.inlineCode')} aria-label={tr('hyperDocument.inlineCode')} onClick={() => applyEdit((s, e) => wrapSelection(value, s, e, '`', '`', tr('hyperDocument.snippets.code')))}>
                 <Code className="size-3.5" />
               </Button>
               <Separator orientation="vertical" className="mx-1 h-4" />
-              <Button type="button" variant="ghost" size="icon-xs" title="Bullet list" aria-label="Bullet list" onClick={() => applyEdit((s, e) => prefixLine(value, s, e, '- '))}>
-                <List className="size-3.5" />
+              <Button type="button" variant="ghost" size="icon-xs" title={tr('hyperDocument.bulletList')} aria-label={tr('hyperDocument.bulletList')} onClick={() => applyEdit((s, e) => prefixLine(value, s, e, '- '))}>
+                <List className="hyper-mirror-icon size-3.5" />
               </Button>
-              <Button type="button" variant="ghost" size="icon-xs" title="Numbered list" aria-label="Numbered list" onClick={() => applyEdit((s, e) => prefixLine(value, s, e, '1. '))}>
-                <ListOrdered className="size-3.5" />
+              <Button type="button" variant="ghost" size="icon-xs" title={tr('hyperDocument.numberedList')} aria-label={tr('hyperDocument.numberedList')} onClick={() => applyEdit((s, e) => prefixLine(value, s, e, '1. '))}>
+                <HyperListOrderedIcon className="size-3.5" />
               </Button>
-              <Button type="button" variant="ghost" size="icon-xs" title="Checklist" aria-label="Checklist" onClick={() => applyEdit((s, e) => prefixLine(value, s, e, '- [ ] '))}>
-                <ListChecks className="size-3.5" />
+              <Button type="button" variant="ghost" size="icon-xs" title={tr('hyperDocument.checklist')} aria-label={tr('hyperDocument.checklist')} onClick={() => applyEdit((s, e) => prefixLine(value, s, e, '- [ ] '))}>
+                <HyperListChecksIcon className="size-3.5" />
               </Button>
-              <Button type="button" variant="ghost" size="icon-xs" title="Quote" aria-label="Quote" onClick={() => applyEdit((s, e) => prefixLine(value, s, e, '> '))}>
-                <Quote className="size-3.5" />
+              <Button type="button" variant="ghost" size="icon-xs" title={tr('hyperDocument.quote')} aria-label={tr('hyperDocument.quote')} onClick={() => applyEdit((s, e) => prefixLine(value, s, e, '> '))}>
+                <Quote className="hyper-mirror-icon size-3.5" />
               </Button>
               <Separator orientation="vertical" className="mx-1 h-4" />
-              <Button type="button" variant="ghost" size="icon-xs" title="Link (Ctrl+K)" aria-label="Insert link" onClick={() => applyEdit((s, e) => wrapSelection(value, s, e, '[', '](https://)', 'link text'))}>
+              <Button type="button" variant="ghost" size="icon-xs" title={tr('hyperDocument.linkShortcut')} aria-label={tr('hyperDocument.insertLink')} onClick={() => applyEdit((s, e) => wrapSelection(value, s, e, '[', '](https://)', tr('hyperDocument.snippets.linkText')))}>
                 <Link2 className="size-3.5" />
               </Button>
-              <Button type="button" variant="ghost" size="icon-xs" title="Code block" aria-label="Code block" onClick={() => applyEdit((s, e) => insertBlock(value, s, e, '```ts\n// code\n```'))}>
+              <Button type="button" variant="ghost" size="icon-xs" title={tr('hyperDocument.codeBlock')} aria-label={tr('hyperDocument.codeBlock')} onClick={() => applyEdit((s, e) => insertBlock(value, s, e, tr('hyperDocument.snippets.codeBlock')))}>
                 <FileCode2 className="size-3.5" />
               </Button>
-              <Button type="button" variant="ghost" size="icon-xs" title="Table" aria-label="Insert table" onClick={() => applyEdit((s, e) => insertBlock(value, s, e, '| Column 1 | Column 2 |\n| --- | --- |\n| Value 1 | Value 2 |'))}>
+              <Button type="button" variant="ghost" size="icon-xs" title={tr('hyperDocument.table')} aria-label={tr('hyperDocument.insertTable')} onClick={() => applyEdit((s, e) => insertBlock(value, s, e, tr('hyperDocument.snippets.table')))}>
                 <Table2 className="size-3.5" />
               </Button>
-              <Button type="button" variant="ghost" size="icon-xs" title="Divider" aria-label="Horizontal rule" onClick={() => applyEdit((s, e) => insertBlock(value, s, e, '---'))}>
+              <Button type="button" variant="ghost" size="icon-xs" title={tr('hyperDocument.divider')} aria-label={tr('hyperDocument.horizontalRule')} onClick={() => applyEdit((s, e) => insertBlock(value, s, e, '---'))}>
                 <Minus className="size-3.5" />
               </Button>
             </>
           ) : (
             <span className="px-1 text-xs text-muted-foreground">
-              {readOnly ? 'Read-only Markdown view' : 'Rendered Markdown view'}
+              {readOnly ? tr('hyperDocument.readOnlyMarkdown') : tr('hyperDocument.renderedMarkdown')}
             </span>
           )}
         </div>
 
         {!readOnly && (
-          <div className="inline-flex items-center gap-0.5 rounded-md border border-border bg-background p-0.5" role="group" aria-label="Markdown view mode">
+          <div className="inline-flex items-center gap-0.5 rounded-md border border-border bg-background p-0.5" role="group" aria-label={tr('hyperDocument.markdownViewMode')}>
             <Button
               type="button"
               size="xs"
@@ -219,7 +220,7 @@ export function HyperDocumentMarkdownEditor({
               className="h-6 gap-1 px-2 text-xs"
             >
               <Code2 className="size-3" />
-              Plain view
+              {tr('hyperDocument.plainView')}
             </Button>
             <Button
               type="button"
@@ -230,7 +231,7 @@ export function HyperDocumentMarkdownEditor({
               className="h-6 gap-1 px-2 text-xs"
             >
               <Eye className="size-3" />
-              Markdown view
+              {tr('hyperDocument.markdownView')}
             </Button>
             <Button
               type="button"
@@ -241,7 +242,7 @@ export function HyperDocumentMarkdownEditor({
               className="h-6 gap-1 px-2 text-xs"
             >
               <Columns2 className="size-3" />
-              Split
+              {tr('hyperDocument.split')}
             </Button>
           </div>
         )}
@@ -261,7 +262,7 @@ export function HyperDocumentMarkdownEditor({
               dir="auto"
               readOnly={readOnly}
               placeholder={placeholder}
-              aria-label="Markdown source editor"
+              aria-label={tr('hyperDocument.markdownEditor')}
               spellCheck
               onChange={(event) => onChange(event.target.value)}
               onKeyDown={handleKeyDown}
@@ -276,16 +277,17 @@ export function HyperDocumentMarkdownEditor({
             className="h-full min-h-[280px] flex-1 overflow-y-auto p-6"
           >
             {value.trim() ? (
-              <div className="mx-auto max-w-3xl">
+              <div dir="auto" className="mx-auto max-w-3xl [&_p]:[unicode-bidi:plaintext] [&_li]:[unicode-bidi:plaintext] [&_h1]:[unicode-bidi:plaintext] [&_h2]:[unicode-bidi:plaintext] [&_h3]:[unicode-bidi:plaintext]">
                 <HyperMarkdown
                   content={value}
+                  directional
                   onOpenLink={handleOpenLink}
-                  className="text-[length:inherit] leading-relaxed [&_h1]:mb-4 [&_h1]:text-2xl [&_h1]:font-semibold [&_h2]:mt-6 [&_h2]:mb-3 [&_h2]:text-xl [&_h2]:font-semibold [&_h3]:mt-4 [&_h3]:mb-2 [&_h3]:text-base [&_h3]:font-semibold [&_li]:my-1 [&_ol]:my-3 [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:my-3 [&_ul]:my-3 [&_ul]:list-disc [&_ul]:pl-6"
+                  className="text-[length:inherit] leading-relaxed [&_h1]:mb-4 [&_h1]:text-2xl [&_h1]:font-semibold [&_h2]:mt-6 [&_h2]:mb-3 [&_h2]:text-xl [&_h2]:font-semibold [&_h3]:mt-4 [&_h3]:mb-2 [&_h3]:text-base [&_h3]:font-semibold [&_li]:my-1 [&_ol]:my-3 [&_ol]:list-decimal [&_ol]:ps-6 [&_p]:my-3 [&_ul]:my-3 [&_ul]:list-disc [&_ul]:ps-6"
                 />
               </div>
             ) : (
               <p className="text-sm text-muted-foreground">
-                Nothing written yet. Switch to Plain view or Split to start writing in Markdown.
+                {tr('hyperDocument.emptyMarkdown')}
               </p>
             )}
           </div>

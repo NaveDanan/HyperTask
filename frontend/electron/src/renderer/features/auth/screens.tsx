@@ -131,7 +131,7 @@ function SkipLoginFooter() {
           <PopoverContent side="top" align="end" className="max-h-100 w-60 overflow-y-auto p-1">
             {supportedLocales.map((value) => (
               <MenuRow key={value} label={languageName(value)} checked={value === locale} className="h-8" onClick={() => {
-                void appearanceActions.setLocale(value);
+                void appearanceActions.setLocale(value).catch(console.error);
                 setOpen(false);
               }} />
             ))}
@@ -152,8 +152,8 @@ export function WorkspaceErrorScreen({ error }: { error: HyperError }) {
         <Empty className="flex-none p-0">
           <EmptyHeader className="w-full">
             <EmptyMedia variant="icon" className="bg-destructive/10 text-destructive"><TriangleAlert className="size-5" /></EmptyMedia>
-            <EmptyTitle className="w-full rounded-md bg-muted p-3 text-left font-mono text-xs font-normal break-words">{error.msg}</EmptyTitle>
-            <EmptyDescription className="w-full rounded-md bg-muted p-3 text-left font-mono text-xs">{`Error code: ${error.code}`}</EmptyDescription>
+            <EmptyTitle className="w-full rounded-md bg-muted p-3 text-start font-mono text-xs font-normal break-words">{error.msg}</EmptyTitle>
+            <EmptyDescription className="w-full rounded-md bg-muted p-3 text-start font-mono text-xs">{tr('hyperWorkspace.auth.errorCode', { namedArgs: { code: error.code } })}</EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
             <Button size="lg" className="h-10 w-full" onClick={async () => {
@@ -199,6 +199,7 @@ export function WorkspaceFailedScreen() {
 
 /** Startup failure (the Flutter app aborts launch on these errors). */
 export function FatalScreen({ message }: { message: string }) {
+  const { tr } = useTr();
   return (
     <div className={hyperAuthScreenClass}>
       <TitleBar />
@@ -206,9 +207,9 @@ export function FatalScreen({ message }: { message: string }) {
         <Empty className="flex-none p-0">
           <EmptyHeader className="w-full">
             <EmptyMedia variant="icon" className="bg-destructive/10 text-destructive"><TriangleAlert className="size-5" /></EmptyMedia>
-            <EmptyTitle className="w-full rounded-md bg-muted p-3 text-left font-mono text-xs font-normal break-words">{message}</EmptyTitle>
+            <EmptyTitle className="w-full rounded-md bg-muted p-3 text-start font-mono text-xs font-normal break-words">{message}</EmptyTitle>
           </EmptyHeader>
-          <EmptyContent><Button size="lg" className="h-10 w-full" onClick={() => void runHypertask()}>Restart</Button></EmptyContent>
+          <EmptyContent><Button size="lg" className="h-10 w-full" onClick={() => void runHypertask()}>{tr('hyperWorkspace.auth.restart')}</Button></EmptyContent>
         </Empty>
       </div>
     </div>

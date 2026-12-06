@@ -31,7 +31,7 @@ function PasswordField({ label, hint, fieldRef }: { label: string; hint: string;
 function DialogShell({ title, close, children, onSave }: { title: string; close: () => void; children: React.ReactNode; onSave: () => void }) {
   const { tr } = useTr();
   return <div className="flex w-[min(25rem,calc(100vw-5rem))] flex-col gap-4 rounded-xl bg-popover p-4 text-popover-foreground shadow-xl ring-1 ring-foreground/10">
-    <div className="flex items-center gap-2"><h2 className="flex-1 text-base font-medium">{title}</h2><Button variant="ghost" size="icon-sm" aria-label="Close" onClick={close}><X className="size-4" /></Button></div>
+    <div className="flex items-center gap-2"><h2 className="flex-1 text-base font-medium">{title}</h2><Button variant="ghost" size="icon-sm" aria-label={tr('hyperSettings.navigation.close')} onClick={close}><X className="size-4" /></Button></div>
     {children}
     <div className="-mx-4 -mb-4 flex justify-end gap-2 rounded-b-xl border-t bg-muted/50 p-4"><Button variant="outline" onClick={close}>{tr('button.cancel')}</Button><Button onClick={onSave}>{tr('button.save')}</Button></div>
   </div>;
@@ -49,13 +49,13 @@ function ChangePasswordDialog({ close }: { close: () => void }) {
     const [c, n, f] = [current.current?.value() ?? '', next.current?.value() ?? '', confirm.current?.value() ?? ''];
     const invalid = validateChangePassword(c, n, f);
     if (invalid) {
-      fields[invalid.field].current?.syncError(tr(invalid.key));
+      fields[invalid.field].current?.syncError(tr('hyperSettings.account.password.error.' + invalid.key.split('.').at(-1)));
       return;
     }
     const result = await passwordActions.changePassword(c, n);
     if (!result) return;
     if (result.ok) {
-      showToast({ message: tr('newSettings.myAccount.password.toast.passwordUpdatedSuccessfully') });
+      showToast({ message: tr('hyperSettings.account.password.toast.passwordUpdatedSuccessfully') });
       close();
       return;
     }
@@ -64,10 +64,10 @@ function ChangePasswordDialog({ close }: { close: () => void }) {
   };
 
   return (
-    <DialogShell title={tr('newSettings.myAccount.password.changePassword')} close={close} onSave={() => void save()}>
-      <PasswordField label={tr('newSettings.myAccount.password.currentPassword')} hint={tr('newSettings.myAccount.password.hint.enterYourCurrentPassword')} fieldRef={current} />
-      <PasswordField label={tr('newSettings.myAccount.password.newPassword')} hint={tr('newSettings.myAccount.password.hint.enterYourNewPassword')} fieldRef={next} />
-      <PasswordField label={tr('newSettings.myAccount.password.confirmNewPassword')} hint={tr('newSettings.myAccount.password.hint.confirmYourNewPassword')} fieldRef={confirm} />
+    <DialogShell title={tr('hyperSettings.account.password.changePassword')} close={close} onSave={() => void save()}>
+      <PasswordField label={tr('hyperSettings.account.password.currentPassword')} hint={tr('hyperSettings.account.password.hint.enterYourCurrentPassword')} fieldRef={current} />
+      <PasswordField label={tr('hyperSettings.account.password.newPassword')} hint={tr('hyperSettings.account.password.hint.enterYourNewPassword')} fieldRef={next} />
+      <PasswordField label={tr('hyperSettings.account.password.confirmNewPassword')} hint={tr('hyperSettings.account.password.hint.confirmYourNewPassword')} fieldRef={confirm} />
     </DialogShell>
   );
 }
@@ -82,13 +82,13 @@ function SetupPasswordDialog({ close }: { close: () => void }) {
     const [p, c] = [password.current?.value() ?? '', confirm.current?.value() ?? ''];
     const invalid = validateSetupPassword(p, c);
     if (invalid) {
-      (invalid.field === 'new' ? password : confirm).current?.syncError(tr(invalid.key));
+      (invalid.field === 'new' ? password : confirm).current?.syncError(tr('hyperSettings.account.password.error.' + invalid.key.split('.').at(-1)));
       return;
     }
     const result = await passwordActions.setupPassword(p);
     if (!result) return;
     if (result.ok) {
-      showToast({ message: tr('newSettings.myAccount.password.toast.passwordSetupSuccessfully') });
+      showToast({ message: tr('hyperSettings.account.password.toast.passwordSetupSuccessfully') });
       close();
       return;
     }
@@ -96,9 +96,9 @@ function SetupPasswordDialog({ close }: { close: () => void }) {
   };
 
   return (
-    <DialogShell title={tr('newSettings.myAccount.password.setupPassword')} close={close} onSave={() => void save()}>
-      <PasswordField label={tr('newSettings.myAccount.password.title')} hint={tr('newSettings.myAccount.password.hint.confirmYourPassword')} fieldRef={password} />
-      <PasswordField label={tr('newSettings.myAccount.password.confirmPassword')} hint={tr('newSettings.myAccount.password.hint.confirmYourPassword')} fieldRef={confirm} />
+    <DialogShell title={tr('hyperSettings.account.password.setupPassword')} close={close} onSave={() => void save()}>
+      <PasswordField label={tr('hyperSettings.account.password.title')} hint={tr('hyperSettings.account.password.hint.confirmYourPassword')} fieldRef={password} />
+      <PasswordField label={tr('hyperSettings.account.password.confirmPassword')} hint={tr('hyperSettings.account.password.hint.confirmYourPassword')} fieldRef={confirm} />
     </DialogShell>
   );
 }

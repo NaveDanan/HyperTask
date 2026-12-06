@@ -2,7 +2,7 @@ import { Bell, BellRing } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { hyperMentionText } from '@/features/hyper-people/hyperMentions';
 import { useTr } from '@/i18n';
-import { hyperReminderIsUpcoming } from '@shared/HyperReminders';
+import { hyperReminderIsUpcoming, hyperReminderUntitled } from '@shared/HyperReminders';
 import { useHyperReminderStore, type HyperReminderDraft } from './HyperReminderStore';
 import { hyperReminderDue, useHyperReminderClock } from './HyperReminderTime';
 
@@ -18,7 +18,8 @@ export function HyperReminderButton({ reminder, size = 'sm' }: { reminder: Hyper
   return <Button type="button" size={size} variant="outline" disabled={disabled}
     aria-label={due ? tr('reminders.setFor', { namedArgs: { time: due } }) : undefined} title={due}
     onClick={() => useHyperReminderStore.setState({ draft: { ...reminder, existing,
-      title: hyperMentionText(reminder.title).trim().slice(0, 500) || tr('reminders.kind.' + reminder.kind),
+      // An untitled row saves the stable fallback name; the shown name follows the language (hyperReminderShownTitle).
+      title: hyperMentionText(reminder.title).trim().slice(0, 500) || hyperReminderUntitled[reminder.kind],
     } })}>
     {due ? <BellRing data-icon="inline-start" className="text-primary" /> : <Bell data-icon="inline-start" />}
     {due ? <bdi className="min-w-0 truncate">{due}</bdi> : tr('reminders.remind')}
