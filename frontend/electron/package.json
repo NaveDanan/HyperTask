@@ -1,7 +1,7 @@
 {
   "name": "hypertask",
   "productName": "HyperTask",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "private": true,
   "author": "NaveDanan",
   "description": "HyperTask desktop workspace, developed by NaveDanan",
