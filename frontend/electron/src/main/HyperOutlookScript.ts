@@ -747,8 +747,12 @@ function Hyper-MailDeleteFolder($item) {
 # Mail folders for HyperBots organizing: mail folders of the default store only. Deleted Items, Outbox, Junk Email, Sync
 # Issues (and its conflict folders), RSS Feeds, hidden folders and anything below them are never listed or used; Sent
 # Items and Drafts can be read, but nothing is moved or created in them.
-# The default folders never used, each with the name a refusal gives when Outlook cannot say which folder it is.
-$HyperMailSkipped = @(@(3, 'Deleted Items'), @(4, 'Outbox'), @(19, 'Conflicts'), @(20, 'Local Failures'), @(21, 'Server Failures'), @(22, 'Sync Issues'), @(23, 'Junk Email'), @(25, 'RSS Feeds'))
+# The default folders never used, each with the name a refusal gives when Outlook cannot say which folder it is, and
+# whether Outlook's "not found" for it may be taken as "this mailbox has no such folder". Many mailboxes have no Conflicts,
+# Local Failures, Server Failures, Sync Issues or RSS Feeds folder, and Outlook then answers "not found" instead of
+# nothing; any folder with that English name (and everything inside it) is then left out instead (Hyper-MailFolderUsable).
+# Deleted Items, Outbox and Junk Email exist in every mailbox: "not found" for them still refuses the folder tools.
+$HyperMailSkipped = @(@(3, 'Deleted Items', $false), @(4, 'Outbox', $false), @(19, 'Conflicts', $true), @(20, 'Local Failures', $true), @(21, 'Server Failures', $true), @(22, 'Sync Issues', $true), @(23, 'Junk Email', $false), @(25, 'RSS Feeds', $true))
 # Whether two folder EntryIDs name the same folder. Outlook can give one folder more than one EntryID, so ids that differ
 # as text are compared by Outlook itself (Namespace.CompareEntryIDs). Throws when Outlook cannot compare them: a folder
 # that cannot be told apart from Deleted Items or Junk Email is never taken for an ordinary one.
@@ -759,14 +763,17 @@ function Hyper-SameFolder([string]$left, [string]$right) {
 }
 function Hyper-SameAnyFolder([string]$id, $list) { foreach ($other in @($list)) { if (Hyper-SameFolder $id ([string]$other)) { return $true } }; return $false }
 function Hyper-MailSpecial {
-  $skipped = New-Object Collections.ArrayList
+  $skipped = New-Object Collections.ArrayList; $named = New-Object Collections.ArrayList
   $store = $ns.DefaultStore
   foreach ($pair in $HyperMailSkipped) {
     $unknown = 'Outlook did not say which folder is ' + $pair[1] + ', so HyperTask can''t check folders.'
-    # The default store's own lookup answers $null for a folder it does not have. Any failure leaves the folder unknown,
-    # "not found" (MAPI_E_NOT_FOUND) included: that can also mean a property of an existing folder was missing.
-    $found = $null
-    try { $found = $store.GetDefaultFolder([int]$pair[0]) } catch { throw $unknown }
+    # The default store's own lookup answers $null for a folder it does not have. Any other failure leaves the folder
+    # unknown, "not found" (MAPI_E_NOT_FOUND) included, except for the folders many mailboxes lack ($pair[2]): those are
+    # then matched by name.
+    $found = $null; $missing = $false
+    try { $found = $store.GetDefaultFolder([int]$pair[0]) }
+    catch { if ($pair[2] -and (Hyper-HasHResult $_.Exception '8004010F')) { $missing = $true } else { throw $unknown } }
+    if ($missing) { [void]$named.Add([string]$pair[1]); continue }
     if ($null -eq $found) { continue }
     $id = ''; try { $id = [string]$found.EntryID } catch {}
     if (!$id) { throw $unknown }
@@ -777,7 +784,7 @@ function Hyper-MailSpecial {
   $topId = ''; try { $topId = [string](Hyper-ComGet $store.GetRootFolder() 'EntryID') } catch {}
   if (!$topId) { throw 'Outlook did not give the mailbox''s top folder id, so HyperTask can''t check folders.' }
   return @{ root = $topId; inbox = [string]$ns.GetDefaultFolder(6).EntryID; sent = [string]$ns.GetDefaultFolder(5).EntryID
-    drafts = [string]$ns.GetDefaultFolder(16).EntryID; skipped = @($skipped) }
+    drafts = [string]$ns.GetDefaultFolder(16).EntryID; skipped = @($skipped); named = @($named) }
 }
 function Hyper-MailFolderUsable($folder, $special) {
   if ([int]$folder.DefaultItemType -ne 0) { return $false }
@@ -785,6 +792,12 @@ function Hyper-MailFolderUsable($folder, $special) {
   $id = ''; try { $id = [string](Hyper-ComGet $folder 'EntryID') } catch {}
   if (!$id) { return $false }
   if ((Hyper-SameFolder $id $special.root) -or (Hyper-SameAnyFolder $id $special.skipped)) { return $false }
+  # A left-out folder Outlook answered "not found" for is matched by name (any case); one whose name cannot be read is
+  # unusable while there is such a folder.
+  if (@($special.named).Count -gt 0) {
+    $name = $null; try { $name = [string](Hyper-ComGet $folder 'Name') } catch {}
+    if ($null -eq $name -or $name.Trim() -in @($special.named)) { return $false }
+  }
   # PR_ATTR_HIDDEN: a folder without it (MAPI_E_NOT_FOUND) is visible. One whose flag cannot be read otherwise is unusable:
   # it could be hidden, and a hidden folder and everything in it is never listed or used.
   $hidden = $false
