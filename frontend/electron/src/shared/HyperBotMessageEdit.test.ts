@@ -10,6 +10,9 @@ it('adds the vault reminder once, also to text that already carries it', () => {
   expect(once).toBe('Log in, [credential removed]' + reminder);
   expect(hyperBotSafeChatCredential(once)).toBe(once);
   expect(hyperBotSafeChatCredential('Log in, password: other-secret' + reminder)).toBe(once);
+  // Text that carries the reminder still fits the prompt limit after the credential is replaced.
+  const full = 'x'.repeat(20000 - reminder.length - ' password: a'.length) + reminder + ' password: a';
+  expect(hyperBotSafeChatCredential(full).length).toBeLessThanOrEqual(20000);
 });
 
 it('compares edits as the bots receive them', () => {

@@ -295,6 +295,8 @@ export class HyperBotsController {
         if (!this.current(generation)) return;
         // A read begun before a settings save must not erase newly created rooms or tool changes.
         if (revision !== this.settingsRevision) { this.refreshAgain = true; continue; }
+        // An editor opened after this read began is not anchored in the response: read again from its message.
+        if (this.outbox.editing(roomId)?.messageId !== edited) { this.refreshAgain = true; continue; }
         if (!result.ok) { this.set({ syncError: result.message }); return; }
         // A window widened to keep an edited message stays that wide, as after "Load earlier", so it never shrinks
         // under the reader when the editor closes.
