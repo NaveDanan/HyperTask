@@ -37,3 +37,12 @@ The live harness reproduces the pointer at (1070, 626) on “Follow up on feedba
 Typecheck, the full test suite (1,652 passed, 1 skipped), and the production build pass with the supplied Rust core. This pass inspects four images, within the five-image limit. The shared browser's 2x hover captures are saved at the brief's 1440×900 size using nearest-neighbour downsampling; rendered pixels are checked again after saving.
 
 Remaining limits are the vendor's reverse-resize clamp, which prevents an invalid reversed-span ghost, and visible Grid date-cell evidence, which requires the Grid PR. Both remain outside this view's permitted scope.
+
+## Hebrew timeline direction
+
+The Hebrew Gantt timeline starts on the right and advances to the left, in the
+same reading order as the calendar week. The task tree stays at inline start.
+Dates, dependency lines, scrolling, resize handles and the keyboard all follow
+that axis. The left arrow moves a focused task later and the right arrow moves
+it earlier. Saved dates and task order use the same representation in both
+languages.

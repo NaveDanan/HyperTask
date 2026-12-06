@@ -2,6 +2,7 @@
 // Differences from t3code: theme lookups re-run when the custom library in appearance-store changes (useCustomThemes)
 // instead of subscribing to localStorage, and the save-failure toast is HyperTask's showToast.
 
+import { tr as translateNow } from '@/i18n';
 import { lazy, Suspense } from 'react';
 import { getThemeDefinition, type ThemeAppearance, type ThemeDefinition } from '@/theme/HyperThemeLibrary';
 import { showToast } from '@/ui';
@@ -23,8 +24,8 @@ function showSaveFailedToast() {
     type: 'error',
     message: (
       <>
-        <div className="font-medium">Could not save your theme</div>
-        <div>Browser storage is unavailable, so the change was not kept.</div>
+        <div className="font-medium">{translateNow('hyperSettings.themeEditorHost.couldNotSaveYourTheme')}</div>
+        <div>{translateNow('hyperSettings.themeEditorHost.browserStorageIsUnavailableSoThe')}</div>
       </>
     ),
   });

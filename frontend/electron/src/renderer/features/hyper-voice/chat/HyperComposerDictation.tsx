@@ -3,9 +3,9 @@
 // useDictationSubmissionShortcut, the live transcription box, and ComposerSpeechRecordingPill, ComposerSpeechButton
 // and VoiceInputSetup before the send button). Copyright (c) 2026 T3 Tools Inc., MIT License.
 // See src/shared/hyper-voice/NOTICE.md. Adapted for HyperTask by NaveDanan.
+import { useTr } from '@/i18n';
 import { useEffect, useRef, useState, type RefObject } from "react";
 
-import { useGT } from "../gt";
 import { useDictationShortcut } from "../speech/useDictationShortcut";
 import { useDictationSubmissionShortcut } from "../speech/useDictationSubmissionShortcut";
 import { useEnvironmentSpeechInput } from "../speech/useEnvironmentSpeechInput";
@@ -121,13 +121,13 @@ export function HyperComposerDictationPreview({
   dictation: HyperComposerDictation;
   className?: string;
 }) {
-  const gt = useGT();
+  const { tr } = useTr();
   const preview = dictation.speech.preview;
   if (!preview) return null;
   return (
     // column-reverse pins the scroll to the bottom; the single inner div keeps the text in normal order.
     <div
-      aria-label={gt("Live transcription")}
+      aria-label={tr('hyperVoice.composerDictation.liveTranscription')}
       className={
         className ??
         "mb-2 flex max-h-32 flex-col-reverse overflow-y-auto rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap"

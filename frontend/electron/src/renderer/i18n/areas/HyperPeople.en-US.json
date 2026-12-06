@@ -1,0 +1,33 @@
+{
+  "hyperPeople": {
+    "picker": {
+      "couldNotSavePeopleTryAgain": "Could not save people. Try again.",
+      "addPeople": "Add people…",
+      "searchEmployees": "Search employees",
+      "searchEmployees2": "Search employees…",
+      "typeAtLeastTwoCharactersTo": "Type at least two characters to find an employee.",
+      "people": "People",
+      "edit": "Edit {name}",
+      "remove": "Remove {name}"
+    },
+    "results": {
+      "employees": "Employees",
+      "searchingEmployees": "Searching employees…",
+      "noEmployeesFound": "No employees found."
+    },
+    "textProperty": {
+      "empty": "Empty",
+      "saveFailed": "Could not save {name}. Try again."
+    },
+    "personCard": {
+      "email": "Email",
+      "teamsChat": "Teams chat",
+      "loadingDetails": "Loading details…",
+      "noDetails": "No additional directory details.",
+      "detailsUnavailable": "Directory details are unavailable."
+    },
+    "useHyperPeople": {
+      "employeeDirectoryIsUnavailableTryAgain": "Employee directory is unavailable. Try again on the company network."
+    }
+  }
+}

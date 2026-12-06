@@ -9,6 +9,6 @@ export function HyperGanttAvatars({ names }: { names: string[] }) {
     {names.slice(0, 2).map((name, index) => <Avatar key={`${name}-${index}`} className="size-5 ring-1 ring-background">
       <AvatarFallback className="text-2xs font-medium">{name.split(/\s+/).map(word => word[0]).slice(0, 2).join('').toUpperCase()}</AvatarFallback>
     </Avatar>)}
-    {names.length > 2 && <span className="pl-2 text-2xs text-muted-foreground">+{names.length - 2}</span>}
+    {names.length > 2 && <span className="ps-2 text-2xs text-muted-foreground">+{names.length - 2}</span>}
   </div>;
 }

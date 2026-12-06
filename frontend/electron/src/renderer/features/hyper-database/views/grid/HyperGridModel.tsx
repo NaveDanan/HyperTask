@@ -9,7 +9,6 @@ import {
   Hash,
   Link,
   List,
-  ListChecks,
   SquareCheck,
   Type,
   FileText,
@@ -17,6 +16,7 @@ import {
   Network,
   Timer,
 } from 'lucide-react';
+import { HyperListChecksIcon, hyperMirrorIcon } from '@/components/HyperDirectionalIcon';
 
 import { FieldType } from '@shared/protobuf/hyper-database2/field_entities_pb';
 import { FieldVisibility } from '@shared/protobuf/hyper-database2/field_settings_entities_pb';
@@ -24,65 +24,65 @@ import type { HyperCell, HyperCellMutation, HyperDatabaseState, HyperField } fro
 
 export const HyperGridFieldTypes = [{
   type: FieldType.RichText,
-  label: 'Text',
+  label: 'Text', labelKey: 'hyperDatabase.text',
   icon: Type,
 }, {
-  type: FieldType.RichText, label: 'People', icon: Users, people: true,
+  type: FieldType.RichText, label: 'People', labelKey: 'hyperDatabase.people', icon: Users, people: true,
 }, {
   type: FieldType.Number,
-  label: 'Number',
+  label: 'Number', labelKey: 'hyperDatabase.number',
   icon: Hash,
 }, {
   type: FieldType.SingleSelect,
-  label: 'Single select',
+  label: 'Single select', labelKey: 'hyperDatabase.singleSelect',
   icon: CircleChevronDown,
 }, {
   type: FieldType.MultiSelect,
-  label: 'Multi select',
-  icon: List,
+  label: 'Multi select', labelKey: 'hyperDatabase.multiSelect',
+  icon: hyperMirrorIcon(List),
 }, {
   type: FieldType.DateTime,
-  label: 'Date',
+  label: 'Date', labelKey: 'hyperDatabase.date',
   icon: Calendar,
 }, {
   type: FieldType.Checkbox,
-  label: 'Checkbox',
+  label: 'Checkbox', labelKey: 'hyperDatabase.checkbox',
   icon: SquareCheck,
 }, {
   type: FieldType.URL,
-  label: 'URL',
+  label: 'URL', labelKey: 'hyperDatabase.url',
   icon: Link,
 }, {
   type: FieldType.Checklist,
-  label: 'Checklist',
-  icon: ListChecks,
+  label: 'Checklist', labelKey: 'hyperDatabase.checklist',
+  icon: HyperListChecksIcon,
 }, {
   type: FieldType.CreatedTime,
-  label: 'Created time',
+  label: 'Created time', labelKey: 'hyperDatabase.createdTime',
   icon: Clock,
 }, {
   type: FieldType.LastEditedTime,
-  label: 'Last edited time',
+  label: 'Last edited time', labelKey: 'hyperDatabase.lastEditedTime',
   icon: Clock,
 }, {
   type: FieldType.Relation,
-  label: 'Relation',
+  label: 'Relation', labelKey: 'hyperDatabase.relation',
   icon: Network,
 }, {
   type: FieldType.Media,
-  label: 'Media',
+  label: 'Media', labelKey: 'hyperDatabase.media',
   icon: Paperclip,
 }, {
   type: FieldType.Time,
-  label: 'Time',
+  label: 'Time', labelKey: 'hyperDatabase.time',
   icon: Timer,
 }, {
   type: FieldType.Summary,
-  label: 'Summary',
+  label: 'Summary', labelKey: 'hyperDatabase.summary',
   icon: FileText,
 }, {
   type: FieldType.Translate,
-  label: 'Translate',
+  label: 'Translate', labelKey: 'hyperDatabase.translate',
   icon: FileText,
 }];
 
@@ -185,12 +185,17 @@ export function HyperGridClearMutation(cell: HyperCell): HyperCellMutation | und
   }
 }
 
-export function HyperGridFormatDate(timestamp: bigint | null, includeTime = false) {
+export function HyperGridFormatDate(timestamp: bigint | null, includeTime = false, locale = "en-US") {
   if (timestamp === null)
     return '';
 
   const date = new Date(Number(timestamp) * 1000);
-  return Number.isNaN(date.getTime()) ? '' : format(date, includeTime ? 'MMM d, yyyy HH:mm' : 'MMM d, yyyy');
+  if (Number.isNaN(date.getTime())) return '';
+  if (locale === 'en-US') return format(date, includeTime ? 'MMM d, yyyy HH:mm' : 'MMM d, yyyy');
+  return new Intl.DateTimeFormat(locale, {
+    day: 'numeric', month: 'short', year: 'numeric',
+    ...(includeTime ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } : {}),
+  }).format(date);
 }
 
 export function HyperGridDateInput(timestamp: bigint | null, includeTime: boolean) {

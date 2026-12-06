@@ -34,6 +34,6 @@ export function hyperBotAvatarOf(bot: Pick<HyperBotConfig, 'id' | 'avatar'>): { 
 }
 export function HyperBotMembersAvatar({ bots, size = 36 }: { bots: HyperBotConfig[]; size?: number }) {
   return <span className="members-avatar" style={{ width: size, height: size }} aria-label={bots.map(bot => bot.name).join(', ')} role="img">
-    {bots.slice(0, 3).map((bot, i) => { const avatar = hyperBotAvatarOf(bot); return <span key={bot.id} style={{ left: i * size * .22, top: i % 2 * size * .2 }}><HyperBotAvatar shape={avatar.shape} color={avatar.color} size={size * .68} /></span>; })}
+    {bots.slice(0, 3).map((bot, i) => { const avatar = hyperBotAvatarOf(bot); return <span key={bot.id} style={{ insetInlineStart: i * size * .22, top: i % 2 * size * .2 }}><HyperBotAvatar shape={avatar.shape} color={avatar.color} size={size * .68} /></span>; })}
   </span>;
 }

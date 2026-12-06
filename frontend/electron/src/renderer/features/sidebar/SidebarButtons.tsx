@@ -6,12 +6,12 @@ import {
   FolderPlus,
   House,
   ListFilter,
-  ListTodo,
   Search,
   SquareCheckBig,
   SquarePen,
   X,
 } from 'lucide-react';
+import { HyperListTodoIcon } from '@/components/HyperDirectionalIcon';
 import { ViewLayoutPB, ViewSectionPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { AFRolePB } from '@shared/protobuf/hyper-user/workspace_pb';
 import { NavIconButton, NavItem } from '@/components/app/nav';
@@ -103,13 +103,13 @@ export function HyperSidebarActionBar({ role }: { role?: AFRolePB }) {
 
   return (
     <div data-slot="sidebar-action-bar" className="relative z-10 flex h-8 shrink-0 items-center gap-0.5 py-0.5">
-      <Tooltip rich={hintTooltip(tr('search.sidebarSearchIcon'), searchKeys)}>
+      <Tooltip rich={hintTooltip(tr('hyperWorkspace.sidebar.sidebarSearchIcon'), searchKeys)}>
         <button
           type="button"
           aria-label={tr('search.label')}
           onClick={() => toggleCommandPalette.emit()}
           className={cn(
-            'group/search flex h-8 min-w-0 flex-1 cursor-default items-center gap-2 rounded-md px-2 text-left text-sm',
+            'group/search flex h-8 min-w-0 flex-1 cursor-default items-center gap-2 rounded-md px-2 text-start text-sm',
             'text-sidebar-muted-foreground outline-none transition-colors',
             'hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring',
             '[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*=size-])]:size-4',
@@ -239,15 +239,16 @@ export function HyperProjectsFilterBar() {
 
 /** HyperHome: the Hyper-Kanban + Hyper-Event startup page. */
 export function HyperHomeButton() {
+  const { tr } = useTr();
   const active = useTabsStore((s) => s.tabs[s.currentIndex]?.plugin.id === 'local-tool:home');
-  return <NavItem icon={<House />} label="Home" active={active}
+  return <NavItem icon={<House />} label={tr('hyperWorkspace.sidebar.home')} active={active}
     onClick={() => tabsActions.openPlugin(localToolPlugin('home'))} />;
 }
 
 /** HyperTaskHub: tasks from every connection, ranked, with today's plan. */
 export function HyperTaskHubButton() {
   const active = useTabsStore((s) => s.tabs[s.currentIndex]?.plugin.id === 'local-tool:taskhub');
-  return <NavItem icon={<ListTodo />} label="Task Hub" active={active}
+  return <NavItem icon={<HyperListTodoIcon />} label="Task Hub" active={active}
     onClick={() => tabsActions.openPlugin(localToolPlugin('taskhub'))} />;
 }
 

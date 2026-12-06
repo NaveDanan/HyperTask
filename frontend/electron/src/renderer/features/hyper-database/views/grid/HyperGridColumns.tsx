@@ -1,4 +1,5 @@
 "use no memo";
+import { tr } from '@/i18n';
 import { ChevronRight, Plus } from 'lucide-react';
 import { FieldType } from '@shared/protobuf/hyper-database2/field_entities_pb';
 import type { ColumnDef, Row, HeaderContext } from '@tanstack/react-table';
@@ -30,7 +31,7 @@ function HyperGridPrimaryCell(
   const grid = useHyperGrid();
 
   return (
-    <span className='flex min-w-0 items-center'>{grid.state.rows[rowId]?.icon ? <span className='ml-3 shrink-0'>{grid.state.rows[rowId].icon}</span> : null}<span className='min-w-0 flex-1'>
+    <span className='flex min-w-0 items-center'>{grid.state.rows[rowId]?.icon ? <span className='ms-3 shrink-0'>{grid.state.rows[rowId].icon}</span> : null}<span className='min-w-0 flex-1'>
         <HyperGridCell rowId={rowId} field={field} />
       </span>
     </span>
@@ -43,6 +44,7 @@ export function HyperGridColumns(
   fieldCreated: (id: string) => void,
   cellDisplay: (rowId: string, fieldId: string) => string = () => '',
 ): HyperGridColumn[] {
+  // Not a component: it runs inside useMemo, so it reads strings with the plain tr() when each header or cell renders.
   return [{
     id: 'hyper-expand',
     size: 36,
@@ -51,7 +53,7 @@ export function HyperGridColumns(
     enableResizing: false,
     enableHiding: false,
     enableSorting: false,
-    header: () => <span className='sr-only'>Expand row</span>,
+    header: () => <span className='sr-only'>{tr('hyperDatabase.expandRow')}</span>,
 
     cell: (
       {
@@ -59,7 +61,7 @@ export function HyperGridColumns(
       },
     ) => <DataGridTableRowExpand row={row}>
       <ChevronRight
-        className='size-4 transition-transform in-aria-[expanded=true]:rotate-90 motion-reduce:transition-none' />
+        className='size-4 hyper-mirror-icon transition-[rotate] in-aria-[expanded=true]:rotate-[calc(90deg*var(--hyper-inline-sign))] motion-reduce:transition-none' />
     </DataGridTableRowExpand>,
 
     meta: {

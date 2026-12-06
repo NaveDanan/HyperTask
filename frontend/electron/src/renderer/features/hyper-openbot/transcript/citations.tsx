@@ -1,6 +1,7 @@
 // Copyright (c) 2026 CopilotKit. MIT license, see LICENSE.
 import { File, FileText, Presentation, Table2 } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { useTr } from '@/i18n';
 const DRIVE_KINDS = [
   { match: "/document/", icon: FileText, label: "Doc" },
   { match: "/spreadsheets/", icon: Table2, label: "Sheet" },
@@ -58,15 +59,21 @@ export function hyperSafeHref(href: string): string | undefined {
   } catch { return undefined; }
 }
 export function HyperCitation({ href, children, onOpenLink }: HyperCitationProps) {
+  const { tr } = useTr();
   const safe = hyperSafeHref(href);
-  if (!safe) return <span>{children}</span>;
+  // A link's label is isolated (bdi), so a URL label keeps its own punctuation inside Hebrew text ("…/report?" ends with
+  // its question mark) and the sentence around it keeps its order.
+  if (!safe) return <bdi>{children}</bdi>;
   const kind = hyperDocumentChipKind(safe);
   const Icon = kind?.icon;
+  const label = kind?.label === "Doc" ? tr('hyperOpenBot.transcript.citationDoc')
+    : kind?.label === "Sheet" ? tr('hyperOpenBot.transcript.citationSheet')
+      : kind?.label === "Slides" ? tr('hyperOpenBot.transcript.citationSlides') : kind?.label;
   return <a href={safe} target="_blank" rel="noreferrer noopener"
     onClick={onOpenLink ? event => { event.preventDefault(); onOpenLink(safe); } : undefined}
     className={kind ? 'inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-muted/40 px-1.5 py-0.5 align-middle text-xs leading-tight no-underline transition-colors hover:bg-muted' : 'underline underline-offset-2 hover:no-underline'}>
     {Icon && <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />}
-    <span className="truncate">{children}</span>
-    {kind && <span className="shrink-0 text-muted-foreground">{kind.label}</span>}
+    <bdi className="truncate">{children}</bdi>
+    {kind && <span className="shrink-0 text-muted-foreground">{label}</span>}
   </a>;
 }

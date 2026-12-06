@@ -1,3 +1,4 @@
+import { useTr } from '@/i18n';
 import { hyperIsPeopleField } from '@/features/hyper-people/HyperPeopleProperty';
 "use no memo";
 import { useState } from 'react';
@@ -86,6 +87,7 @@ export function HyperGridFieldMenu(
     pinned: false | 'start' | 'end';
   },
 ) {
+  const { tr } = useTr();
   const grid = useHyperGrid();
   const [open, setOpen] = useState(false);
   const [rename, setRename] = useState(false);
@@ -96,7 +98,7 @@ export function HyperGridFieldMenu(
   if (rename) return (
     <Input
       autoFocus
-      aria-label={`Rename ${field.name}`}
+      aria-label={tr('hyperDatabase.renameField', { namedArgs: { name: field.name } })}
       value={name}
       onChange={event => setName(event.target.value)}
       onBlur={() => {
@@ -129,55 +131,55 @@ export function HyperGridFieldMenu(
               setOpen(true);
             }} />}>
           <HyperGridFieldIcon type={field.type} people={hyperIsPeopleField(field.proto)} />
-          <span className={`truncate ${sort ? 'text-foreground' : ''}`}>{field.name}</span>{sort ? sort.condition === SortConditionPB.Ascending ? <ArrowUp className='size-3.5 shrink-0 text-foreground' /> : <ArrowDown className='size-3.5 shrink-0 text-foreground' /> : null}</DropdownMenuTrigger>
+          <span className={`truncate ${sort ? 'text-foreground' : ''}`}><bdi>{field.name}</bdi></span>{sort ? sort.condition === SortConditionPB.Ascending ? <ArrowUp className='size-3.5 shrink-0 text-foreground' /> : <ArrowDown className='size-3.5 shrink-0 text-foreground' /> : null}</DropdownMenuTrigger>
         <DropdownMenuContent className='w-56'>
           <DropdownMenuItem
             onClick={() => {
               setName(field.name);
               setRename(true);
             }}>
-            <PencilLine />Rename</DropdownMenuItem>{!field.isPrimary ? <DropdownMenuSub>
+            <PencilLine />{tr('hyperDatabase.rename')}</DropdownMenuItem>{!field.isPrimary ? <DropdownMenuSub>
             <DropdownMenuSubTrigger>
-              <HyperGridFieldIcon type={field.type} people={hyperIsPeopleField(field.proto)} />Type</DropdownMenuSubTrigger>
+              <HyperGridFieldIcon type={field.type} people={hyperIsPeopleField(field.proto)} />{tr('hyperDatabase.type')}</DropdownMenuSubTrigger>
             <DropdownMenuSubContent className='max-h-80 overflow-y-auto'>{HyperGridFieldTypes.map(item => <DropdownMenuItem
                 key={item.label}
                 onClick={() => void grid.run(() => grid.controller.changeFieldType(field.id, item.type, item.people))}>
-                <item.icon />{item.label}</DropdownMenuItem>)}</DropdownMenuSubContent>
+                <item.icon />{tr(item.labelKey)}</DropdownMenuItem>)}</DropdownMenuSubContent>
           </DropdownMenuSub> : null}<DropdownMenuSeparator />
           <DropdownMenuItem onClick={() => void grid.run(() => HyperGridSetSort(grid.controller, field, false))}>
-            <ArrowUp />{sort?.condition === SortConditionPB.Ascending ? 'Clear sort' : 'Sort ascending'}</DropdownMenuItem>
+            <ArrowUp />{sort?.condition === SortConditionPB.Ascending ? tr('hyperDatabase.clearSort') : tr('hyperDatabase.sortAscending')}</DropdownMenuItem>
           <DropdownMenuItem onClick={() => void grid.run(() => HyperGridSetSort(grid.controller, field, true))}>
-            <ArrowDown />{sort?.condition === SortConditionPB.Descending ? 'Clear sort' : 'Sort descending'}</DropdownMenuItem>{!field.isPrimary ? <>
+            <ArrowDown />{sort?.condition === SortConditionPB.Descending ? tr('hyperDatabase.clearSort') : tr('hyperDatabase.sortDescending')}</DropdownMenuItem>{!field.isPrimary ? <>
             <DropdownMenuItem
               onClick={() => void grid.run(() => grid.controller.updateFieldSettings(field.id, {
                 visibility: FieldVisibility.AlwaysHidden,
               }))}>
-              <EyeOff />Hide</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => pin(pinned ? false : 'start')}>{pinned ? <PinOff /> : <Pin />}{pinned ? 'Unpin' : 'Pin to start'}</DropdownMenuItem>
+              <EyeOff />{tr('hyperDatabase.hide')}</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => pin(pinned ? false : 'start')}>{pinned ? <PinOff /> : <Pin />}{pinned ? tr('hyperDatabase.unpin') : tr('hyperDatabase.pinToStart')}</DropdownMenuItem>
           </> : null}<DropdownMenuItem
             onClick={() => void grid.run(() => grid.controller.updateFieldSettings(field.id, {
               wrapCellContent: !field.settings.wrapCellContent,
             }))}>
-            <WrapText />{field.settings.wrapCellContent ? 'Unwrap text' : 'Wrap text'}</DropdownMenuItem>
+            <WrapText className="hyper-mirror-icon" />{field.settings.wrapCellContent ? tr('hyperDatabase.unwrapText') : tr('hyperDatabase.wrapText')}</DropdownMenuItem>
           <DropdownMenuItem onClick={() => void grid.run(() => grid.controller.duplicateField(field.id))}>
-            <Copy />Duplicate</DropdownMenuItem>{!field.isPrimary ? <>
+            <Copy />{tr('hyperDatabase.duplicate')}</DropdownMenuItem>{!field.isPrimary ? <>
             <DropdownMenuSeparator />
             <DropdownMenuItem variant='destructive' onClick={() => setRemove(true)}>
-              <Trash2 />Delete</DropdownMenuItem>
+              <Trash2 />{tr('hyperDatabase.delete')}</DropdownMenuItem>
           </> : null}</DropdownMenuContent>
       </DropdownMenu>
       <AlertDialog open={remove} onOpenChange={setRemove}>
         <AlertDialogContent>
-          <AlertDialogTitle>Delete “{field.name}”?</AlertDialogTitle>
-          <AlertDialogDescription>This removes the field and its values from every row in this database.</AlertDialogDescription>
+          <AlertDialogTitle>{tr('hyperDatabase.confirmFieldDeletion', { namedArgs: { name: field.name } })}</AlertDialogTitle>
+          <AlertDialogDescription>{tr('hyperDatabase.fieldDeletionHint')}</AlertDialogDescription>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{tr('hyperDatabase.cancel')}</AlertDialogCancel>
             <AlertDialogAction
               variant='destructive'
               onClick={async () => {
                 if (await grid.run(() => grid.controller.deleteField(field.id)))
                   setRemove(false);
-              }}>Delete field</AlertDialogAction>
+              }}>{tr('hyperDatabase.deleteField')}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -194,6 +196,7 @@ export function HyperGridAddField(
     onCreated?: (id: string) => void;
   },
 ) {
+  const { tr } = useTr();
   const grid = useHyperGrid();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
@@ -220,13 +223,13 @@ export function HyperGridAddField(
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<Button variant='ghost' size='icon-xs' aria-label='Add field' />}>{children}</PopoverTrigger>
+      <PopoverTrigger render={<Button variant='ghost' size='icon-xs' aria-label={tr('hyperDatabase.addField')} />}>{children}</PopoverTrigger>
       <PopoverContent className='w-64 p-2' align='end'>
-        <label className='text-xs font-medium' htmlFor='hyper-grid-field-name'>Field name</label>
+        <label className='text-xs font-medium' htmlFor='hyper-grid-field-name'>{tr('hyperDatabase.fieldName')}</label>
         <Input
           id='hyper-grid-field-name'
           autoFocus
-          placeholder='Field name'
+          placeholder={tr('hyperDatabase.fieldName')}
           value={name}
           onChange={event => setName(event.target.value)}
           onKeyDown={event => {
@@ -238,7 +241,7 @@ export function HyperGridAddField(
             disabled={busy}
             onClick={() => void create(item.type, item.people)}
             icon={<item.icon className='size-4 text-muted-foreground' />}
-            label={item.label} />)}</div>
+            label={tr(item.labelKey)} />)}</div>
       </PopoverContent>
     </Popover>
   );

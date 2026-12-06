@@ -189,3 +189,12 @@ describe('HyperToolbarControls interactions', () => {
     expect(onOpen).toHaveBeenCalledOnce();
   });
 });
+
+// These tests use a small React harness and call the component or hook directly.
+vi.mock('@/i18n', async (importOriginal) => {
+  const i18n = await importOriginal<typeof import('@/i18n')>();
+  return {
+    ...i18n,
+    useTr: () => ({ tr: i18n.tr, plural: i18n.plural }),
+  };
+});

@@ -150,7 +150,7 @@ function GanttNavPrev({
       >
         {children ?? (
           <ChevronLeftIcon
-            className="size-4"
+            className="size-4 hyper-mirror-icon"
             aria-hidden="true"
           />
         )}
@@ -185,7 +185,7 @@ function GanttNavNext({
       >
         {children ?? (
           <ChevronRightIcon
-            className="size-4"
+            className="size-4 hyper-mirror-icon"
             aria-hidden="true"
           />
         )}

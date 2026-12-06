@@ -5,6 +5,7 @@
 // and the theme, halves and custom library are key-value entries. Writes report success synchronously, as t3code's
 // localStorage writes do; a failed key-value write is logged.
 
+import { tr as translateNow } from '@/i18n';
 import { ThemeModePB } from '@shared/protobuf/hyper-user/user_setting_pb';
 import {
   appearanceActions,
@@ -30,7 +31,7 @@ import {
 } from '@/theme/HyperThemeLibrary';
 
 function logWriteFailure(what: string) {
-  return (error: unknown) => console.error(`Failed to save the ${what}`, error);
+  return (error: unknown) => console.error(translateNow('hyperSettings.useHyperTheme.failedToSaveTheValue', { namedArgs: { value: String(what) } }), error);
 }
 
 export function setTheme(next: ThemePreference): boolean {
@@ -116,16 +117,16 @@ export function replaceCustomThemeCollection(
   themes: ReadonlyArray<ThemeDefinition>,
   options?: { expectedCollection?: ReadonlyArray<ThemeDefinition> },
 ): ReadonlyArray<ThemeDefinition> {
-  if (themes.length === 0) throw new Error('A theme collection cannot be empty.');
+  if (themes.length === 0) throw new Error(translateNow('hyperSettings.useHyperTheme.aThemeCollectionCannotBeEmpty'));
 
   const replacement = parseStoredThemes(JSON.stringify(themes));
   if (replacement.length !== themes.length || replacement.some((theme) => theme.collection?.id !== collectionId)) {
-    throw new Error('That theme collection is invalid.');
+    throw new Error(translateNow('hyperSettings.useHyperTheme.thatThemeCollectionIsInvalid'));
   }
   const current = getCustomThemes();
   const currentCollection = current.filter((theme) => theme.collection?.id === collectionId);
   if (options?.expectedCollection && JSON.stringify(currentCollection) !== JSON.stringify(options.expectedCollection)) {
-    throw new Error('Your installed themes changed while this package was downloading. Try again.');
+    throw new Error(translateNow('hyperSettings.useHyperTheme.yourInstalledThemesChangedWhileThis'));
   }
   const occupiedIds = new Set(BUILT_IN_THEMES.map((theme) => theme.id));
   for (const theme of current) {
@@ -133,7 +134,7 @@ export function replaceCustomThemeCollection(
   }
   const conflictingTheme = replacement.find((theme) => RESERVED_THEME_IDS.has(theme.id) || occupiedIds.has(theme.id));
   if (conflictingTheme) {
-    throw new Error(`A theme named "${conflictingTheme.label}" is already installed.`);
+    throw new Error(translateNow('hyperSettings.useHyperTheme.aThemeNamedValueIsAlready', { namedArgs: { value: String(conflictingTheme.label) } }));
   }
 
   const nextThemes: ThemeDefinition[] = [];
@@ -150,6 +151,6 @@ export function replaceCustomThemeCollection(
 
   void themeActions
     .saveLibrary(nextThemes)
-    .catch((error: unknown) => console.error('Failed to save the theme library', error));
+    .catch((error: unknown) => console.error(translateNow('hyperSettings.useHyperTheme.failedToSaveTheThemeLibrary'), error));
   return replacement;
 }

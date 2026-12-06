@@ -6,6 +6,7 @@ import { hyperFindGeneralWidget, hyperGeneralWidgetKey } from '@shared/HyperGene
 import { sidebarSpace } from '@/features/sidebar/stores/space-store';
 import { KeyValueStorage } from '@/startup/kv';
 import type { HyperResult } from '@/backend/dispatch';
+import { tr } from '@/i18n';
 /** The workspace board shown on HyperHome, marked in its view extra like the General calendar. */
 export { hyperIsGeneralKanban };
 const hyperKanbanPending = new Map<string, Promise<ViewPB>>();
@@ -19,7 +20,7 @@ export function ensureHyperGeneralKanban(workspaceId: string): Promise<ViewPB> {
     const views = hyperKanbanUnwrap(await ViewBackendService.getAllViews()).items;
     let view = hyperFindGeneralWidget(views, 'kanban', cached);
     if (!view) {
-      if (!sidebarSpace.store.getState().isInitialized || sidebarSpace.actions.workspaceId !== workspaceId) throw new Error('The board workspace is not ready.');
+      if (!sidebarSpace.store.getState().isInitialized || sidebarSpace.actions.workspaceId !== workspaceId) throw new Error(tr('hyperWorkspace.home.boardNotReady'));
       view = hyperKanbanUnwrap(await ViewBackendService.createView({
         layoutType: ViewLayoutPB.Board, name: 'Hyper-Kanban', parentViewId: general.id,
         openAfterCreate: false, extra: JSON.stringify({ hyper_general_kanban: true }),

@@ -1,3 +1,4 @@
+import { useTr } from '@/i18n';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { HyperNewsletterConnectionState } from '@shared/HyperBots';
 import { SettingsGroup, SettingsPageHeader, SettingsRow, SettingsSection } from '@/components/app/settings-layout';
@@ -6,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
 export function HyperNewsletterSettings() {
+  const { tr } = useTr();
   const [connection, setConnection] = useState<HyperNewsletterConnectionState | null>(null);
   const [baseUrl, setBaseUrl] = useState('');
   const [token, setToken] = useState('');
@@ -22,7 +24,7 @@ export function HyperNewsletterSettings() {
       }
       setConnection(result.value);
       setBaseUrl(result.value?.baseUrl ?? '');
-    }).catch(() => { if (active) setError('Could not open the Newsletter connection.'); })
+    }).catch(() => { if (active) setError(tr('hyperSettings.newsletterSettings.couldNotOpenTheNewsletterConnection')); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, []);
@@ -41,7 +43,7 @@ export function HyperNewsletterSettings() {
       setBaseUrl(result.value?.baseUrl ?? '');
       setToken('');
     } catch {
-      setError('Could not save the Newsletter connection.');
+      setError(tr('hyperSettings.newsletterSettings.couldNotSaveTheNewsletterConnection'));
     } finally {
       setBusy(false);
     }
@@ -50,31 +52,31 @@ export function HyperNewsletterSettings() {
     event.preventDefault();
     void changeConnection({ baseUrl: baseUrl.trim(), token: token.trim() });
   };
-  const status = loading ? 'Checking connection…' : connection
-    ? `${connection.baseUrl} · ${connection.gantt ? 'Newsletters and Gantt projects' : 'Newsletters'}`
-    : 'Disconnected';
+  const status = loading ? tr('hyperSettings.newsletterSettings.checking') : connection
+    ? `${connection.baseUrl} · ${connection.gantt ? tr('hyperSettings.newsletterSettings.connectedWithGantt') : tr('hyperSettings.newsletterSettings.connected')}`
+    : tr('hyperSettings.newsletterSettings.disconnected');
 
   return <>
-    <SettingsPageHeader title="Newsletter" description="Connect Hyper Bot to your Newsletter site." />
+    <SettingsPageHeader title="Newsletter" description={tr('hyperSettings.newsletterSettings.connectHyperBotToYourNewsletter')} />
     <SettingsSection><SettingsGroup>
-      <SettingsRow label="Connection" description={<span role="status" className="break-words">{status}</span>}>
-        {connection && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void changeConnection(null)}>Disconnect</Button>}
+      <SettingsRow label={tr('hyperSettings.newsletterSettings.connection')} description={<span role="status" className="break-words">{status}</span>}>
+        {connection && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void changeConnection(null)}>{tr('hyperSettings.newsletterSettings.disconnect')}</Button>}
       </SettingsRow>
       <form className="space-y-4 p-4" onSubmit={submit}>
         <div className="space-y-2">
-          <Label htmlFor="hyper-newsletter-url">Newsletter site URL</Label>
+          <Label htmlFor="hyper-newsletter-url">{tr('hyperSettings.newsletterSettings.newsletterSiteUrl')}</Label>
           <Input id="hyper-newsletter-url" dir="ltr" type="url" value={baseUrl} placeholder="https://newsletter.example.com"
             maxLength={2048} onChange={event => setBaseUrl(event.target.value)} required disabled={loading || busy} />
         </div>
         <div className="space-y-2">
-          <Label htmlFor="hyper-newsletter-token">API access token</Label>
+          <Label htmlFor="hyper-newsletter-token">{tr('hyperSettings.newsletterSettings.apiAccessToken')}</Label>
           <Input id="hyper-newsletter-token" dir="ltr" type="password" value={token} autoComplete="off" maxLength={128}
             onChange={event => setToken(event.target.value)} aria-describedby="hyper-newsletter-token-help" required disabled={loading || busy} />
-          <p id="hyper-newsletter-token-help" className="text-xs text-muted-foreground">In Newsletter, open Profile → API access tokens and choose Newsletter &amp; Gantt authoring. Select Read and write to let the bot create and edit records.</p>
+          <p id="hyper-newsletter-token-help" className="text-xs text-muted-foreground">{tr('hyperSettings.newsletterSettings.inNewsletterOpenProfileApiAccess')}</p>
         </div>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <Button type="submit" size="sm" disabled={loading || busy || !baseUrl.trim() || !token.trim()}>
-          {busy ? 'Working…' : connection ? 'Update connection' : 'Connect Newsletter'}
+          {busy ? tr('hyperSettings.newsletterSettings.working') : connection ? tr('hyperSettings.newsletterSettings.updateConnection') : tr('hyperSettings.newsletterSettings.connectNewsletter')}
         </Button>
       </form>
     </SettingsGroup></SettingsSection>

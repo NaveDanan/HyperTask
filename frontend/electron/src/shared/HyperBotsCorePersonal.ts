@@ -2,13 +2,14 @@ import { hyperBotsCoreDomain } from './HyperBotsCoreDomain';
 
 /**
  * Core domain "personal settings & reminders": the owner's reminders (the Reminders panel), the notification inbox,
- * appearance (light/dark mode, font, language), date and time formats, notifications, the profile's display name, and
- * opening a Settings page. Never: sign-in or sign-out, password or email, account deletion, cloud or self-hosted
+ * appearance (light/dark mode, font; the app language is read, never changed), date and time formats, notifications,
+ * the profile's display name, and opening a Settings page. Never: the app language or direction, sign-in or sign-out,
+ * password or email, account deletion, cloud or self-hosted
  * servers, AI endpoints and keys, certificates, Developer mode, or any bot's own settings and permissions.
  * Main side: src/main/HyperBotsCorePersonal.ts.
  */
 export const HYPER_BOTS_CORE_PERSONAL = hyperBotsCoreDomain('core-personal', 'Personal settings & reminders',
-  'the owner’s reminders (list, create, edit, remove), notification inbox, profile and display name, appearance (light/dark, font, language), date/time formats, notifications on/off, and opening a Settings page',
+  'the owner’s reminders (list, create, edit, remove), notification inbox, profile and display name, appearance (light/dark, font), date/time formats, notifications on/off, and opening a Settings page',
   {
     hypertask_list_reminders: { access: 'read', label: 'List reminders' },
     hypertask_list_inbox: { access: 'read', label: 'Read the notification inbox' },
@@ -20,7 +21,7 @@ export const HYPER_BOTS_CORE_PERSONAL = hyperBotsCoreDomain('core-personal', 'Pe
     hypertask_update_reminder: { access: 'write', label: 'Edit reminders' },
     hypertask_remove_reminder: { access: 'write', label: 'Remove reminders', destructive: true },
     // Account settings: they apply in every workspace, so their cards name no workspace.
-    hypertask_update_appearance: { access: 'write', label: 'Change light/dark mode, font and language', scope: 'account' },
+    hypertask_update_appearance: { access: 'write', label: 'Change light/dark mode and font', scope: 'account' },
     hypertask_update_date_time_format: { access: 'write', label: 'Change date and time formats', scope: 'account' },
     hypertask_set_notifications: { access: 'write', label: 'Turn notifications on or off', scope: 'account' },
     hypertask_update_display_name: { access: 'write', label: 'Change the display name', scope: 'account' },

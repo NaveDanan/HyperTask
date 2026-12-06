@@ -1,10 +1,11 @@
 // Copied from t3code (apps/web/src/components/settings/MicrophoneTest.tsx), Copyright (c) 2026 T3 Tools Inc., MIT License.
 // See src/shared/hyper-voice/NOTICE.md.
 // Adapted for HyperTask by NaveDanan: settings search target removed; the browser-only fallback hint names the app.
+import { useTr } from '@/i18n';
 import { errorDisplayMessage } from "../translatable";
 import { MICROPHONE_PERMISSION_ERROR } from "../runtime/controller";
 import { MicIcon, PauseIcon, PlayIcon, RotateCcwIcon, SquareIcon, XIcon } from "lucide-react";
-import { T, useGT, useMessages } from "../gt";
+import { T, useMessages } from "../gt";
 import { useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "./useStableCallback";
@@ -42,7 +43,7 @@ export function MicrophoneTest({
   /** Labels and device ids become readable once the browser grants access. */
   onMicrophoneAccess: () => void;
 }) {
-  const gt = useGT();
+  const { tr } = useTr();
   const messages = useMessages();
   const [phase, setPhase] = useState<"idle" | "starting" | "recording" | "ready">("idle");
   const [recording, setRecording] = useState<{ url: string; duration: number } | null>(null);
@@ -92,7 +93,7 @@ export function MicrophoneTest({
       typeof AudioWorkletNode === "undefined"
     ) {
       setError(
-        gt("Microphone testing is unavailable in this window."),
+        tr('hyperVoice.microphoneTest.microphoneTestingIsUnavailableInThis'),
       );
       setPhase("idle");
       return;
@@ -121,7 +122,7 @@ export function MicrophoneTest({
         releaseCapture();
         setLevel(0);
         if (!blob.size) {
-          setError(gt("No audio was recorded. Try again."));
+          setError(tr('hyperVoice.microphoneTest.noAudioWasRecordedTryAgain'));
           setPhase("idle");
           return;
         }
@@ -133,7 +134,7 @@ export function MicrophoneTest({
         if (capture.current !== current) return;
         releaseCapture();
         setLevel(0);
-        setError(gt("Could not record microphone audio. Try again."));
+        setError(tr('hyperVoice.microphoneTest.couldNotRecordMicrophoneAudioTry'));
         setPhase("idle");
       };
       recorder.addEventListener("error", onRecordingError);
@@ -142,7 +143,7 @@ export function MicrophoneTest({
           "ended",
           () => {
             if (capture.current !== current) return;
-            setError(gt("The microphone disconnected."));
+            setError(tr('hyperVoice.microphoneTest.theMicrophoneDisconnected'));
             if (recorder.state !== "inactive") recorder.stop();
           },
           { once: true },
@@ -185,10 +186,10 @@ export function MicrophoneTest({
         name === "NotAllowedError"
           ? messages(MICROPHONE_PERMISSION_ERROR)
           : name === "NotFoundError"
-            ? gt("No microphone found.")
+            ? tr('hyperVoice.microphoneTest.noMicrophoneFound')
             : cause instanceof Error
               ? (errorDisplayMessage(cause) ?? cause.message)
-              : gt("Could not access the microphone."),
+              : tr('hyperVoice.microphoneTest.couldNotAccessTheMicrophone'),
       );
     }
   };
@@ -203,7 +204,7 @@ export function MicrophoneTest({
       <Button
         size="sm"
         variant="outline"
-        aria-label={gt("Stop recording")}
+        aria-label={tr('hyperVoice.microphoneTest.stopRecording')}
         disabled={phase !== "recording"}
         onClick={() => {
           const recorder = capture.current?.recorder;
@@ -211,12 +212,12 @@ export function MicrophoneTest({
         }}
       >
         <SquareIcon />
-        <T>Stop</T>
+        <T>{tr('hyperVoice.microphoneTest.stop')}</T>
       </Button>
     ) : (
       <Button size="sm" variant="outline" onClick={() => void start()}>
         {phase === "ready" ? <RotateCcwIcon /> : <MicIcon />}
-        {phase === "ready" ? gt("Record again") : gt("Record")}
+        {phase === "ready" ? tr('hyperVoice.microphoneTest.recordAgain') : tr('hyperVoice.microphoneTest.record')}
       </Button>
     );
   const panel = error ? (
@@ -225,7 +226,7 @@ export function MicrophoneTest({
     </p>
   ) : phase === "starting" ? (
     <span role="status" className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-      <T>Opening microphone…</T>
+      <T>{tr('hyperVoice.microphoneTest.openingMicrophone')}</T>
     </span>
   ) : phase === "recording" ? (
     <>
@@ -235,12 +236,12 @@ export function MicrophoneTest({
       </div>
       <span
         className="ms-auto shrink-0 text-xs tabular-nums text-muted-foreground"
-        aria-label={gt("Recording time")}
+        aria-label={tr('hyperVoice.microphoneTest.recordingTime')}
       >
         {formatTime(elapsed)} / {formatTime(LOOPBACK_SECONDS)}
       </span>
       <meter
-        aria-label={gt("Microphone input level")}
+        aria-label={tr('hyperVoice.microphoneTest.microphoneInputLevel')}
         min={0}
         max={1}
         value={level}
@@ -254,8 +255,8 @@ export function MicrophoneTest({
   return (
     <SettingsRow
       id="microphone-test"
-      title={gt("Test microphone")}
-      description={gt("Record ten seconds and play it back. The audio stays on this device.")}
+      title={tr('hyperVoice.microphoneTest.testMicrophone')}
+      description={tr('hyperVoice.microphoneTest.recordTenSecondsAndPlayIt')}
       control={control}
     >
       {panel ? (
@@ -269,7 +270,7 @@ export function MicrophoneTest({
           <Button
             size="icon-sm"
             variant="ghost-muted"
-            aria-label={phase === "ready" ? gt("Discard recording") : gt("Cancel microphone test")}
+            aria-label={phase === "ready" ? tr('hyperVoice.microphoneTest.discardRecording') : tr('hyperVoice.microphoneTest.cancelMicrophoneTest')}
             onClick={cancel}
           >
             <XIcon />
@@ -281,7 +282,7 @@ export function MicrophoneTest({
 }
 
 function MicrophonePlayback({ src, duration }: { src: string; duration: number }) {
-  const gt = useGT();
+  const { tr } = useTr();
   const audio = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [position, setPosition] = useState(0);
@@ -319,19 +320,19 @@ function MicrophonePlayback({ src, duration }: { src: string; duration: number }
       <Button
         size="icon-sm-pill"
         variant="outline"
-        aria-label={playing ? gt("Pause recording") : gt("Play recording")}
+        aria-label={playing ? tr('hyperVoice.microphoneTest.pauseRecording') : tr('hyperVoice.microphoneTest.playRecording')}
         onClick={() => void togglePlayback()}
       >
         {playing ? <PauseIcon /> : <PlayIcon />}
       </Button>
       {failed ? (
         <p role="alert" className="min-w-0 flex-1 text-xs text-destructive">
-          <T>Could not play this recording. Try recording again.</T>
+          <T>{tr('hyperVoice.microphoneTest.couldNotPlayThisRecordingTry')}</T>
         </p>
       ) : (
         <input
           type="range"
-          aria-label={gt("Recording playback position")}
+          aria-label={tr('hyperVoice.microphoneTest.recordingPlaybackPosition')}
           min={0}
           max={duration}
           step={0.01}

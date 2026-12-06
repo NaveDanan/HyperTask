@@ -1,6 +1,7 @@
 // Copied from t3code (apps/web/src/components/chat/VoiceInputErrorPill.tsx), Copyright (c) 2026 T3 Tools Inc., MIT License. See src/shared/hyper-voice/NOTICE.md.
 // Adapted for HyperTask by NaveDanan: "Settings" opens Settings → Voice.
-import { msg, useGT, useMessages } from "../gt";
+import { useTr } from '@/i18n';
+import { msg, useMessages } from "../gt";
 import type { VoiceInputErrorCode } from "../runtime";
 import { CircleAlertIcon, XIcon } from "lucide-react";
 
@@ -36,20 +37,20 @@ export function VoiceInputErrorPill(props: {
   onRetry(): void;
   onDismiss(): void;
 }) {
-  const gt = useGT();
+  const { tr } = useTr();
   const m = useMessages();
-  const message = props.error ?? gt("Voice input failed");
+  const message = props.error ?? tr('hyperVoice.inputErrorPill.voiceInputFailed');
   const openSettings = props.errorAction === "settings";
   const compact = props.size === "compact";
   const errorLabel = props.errorCode ? VOICE_ERROR_LABELS[props.errorCode] : undefined;
   const action = openSettings
-    ? { label: gt("Open voice settings"), text: gt("Settings") }
+    ? { label: tr('hyperVoice.inputErrorPill.openVoiceSettings'), text: tr('hyperVoice.inputErrorPill.settings') }
     : props.errorCode === "transcription-failed"
       ? {
-          label: gt("Retry transcription"),
-          text: gt("Retry", { $context: "verb, retries transcription" }),
+          label: tr('hyperVoice.inputErrorPill.retryTranscription'),
+          text: tr('hyperVoice.inputErrorPill.retry'),
         }
-      : { label: gt("Record again"), text: gt("Record again") };
+      : { label: tr('hyperVoice.inputErrorPill.recordAgain'), text: tr('hyperVoice.inputErrorPill.recordAgain') };
   return (
     <VoiceInputPill tone="error" size={props.size}>
       <Tooltip>
@@ -59,7 +60,7 @@ export function VoiceInputErrorPill(props: {
               type="button"
               size={compact ? "icon-xs" : "icon-sm-pill"}
               variant="ghost"
-              aria-label={gt("Dismiss voice input error")}
+              aria-label={tr('hyperVoice.inputErrorPill.dismissVoiceInputError')}
               onPointerDown={(event) => event.preventDefault()}
               onClick={props.onDismiss}
               className="shrink-0"
@@ -70,8 +71,8 @@ export function VoiceInputErrorPill(props: {
         />
         <TooltipPopup side="top">
           {props.cancelShortcutLabel
-            ? gt("Dismiss ({shortcut})", { shortcut: props.cancelShortcutLabel })
-            : gt("Dismiss")}
+            ? tr('hyperVoice.inputErrorPill.dismissShortcut', { namedArgs: { shortcut: props.cancelShortcutLabel } })
+            : tr('hyperVoice.inputErrorPill.dismiss')}
         </TooltipPopup>
       </Tooltip>
       <Tooltip>
@@ -86,7 +87,7 @@ export function VoiceInputErrorPill(props: {
           }
         >
           <CircleAlertIcon aria-hidden className="size-3.5 shrink-0" />
-          <span className="truncate">{errorLabel ? m(errorLabel) : gt("Voice input failed")}</span>
+          <span className="truncate">{errorLabel ? m(errorLabel) : tr('hyperVoice.inputErrorPill.voiceInputFailed')}</span>
         </TooltipTrigger>
         <TooltipPopup side="top">{message}</TooltipPopup>
       </Tooltip>

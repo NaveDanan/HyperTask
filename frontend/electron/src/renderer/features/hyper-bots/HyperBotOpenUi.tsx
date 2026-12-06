@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTr } from '@/i18n';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useDirection } from '@base-ui/react/direction-provider';
 import { BuiltinActionType } from '@openuidev/react-lang';
 import {
   HyperBotOpenUiActionSchema,
+  hyperOpenUiStringLiterals,
   type HyperBotOpenUiAction,
   type HyperBotOpenUiValue,
 } from '@shared/HyperOpenUiSpec';
 import type { HyperBotsApi } from '@shared/HyperBots';
 import { HyperOpenUi, type HyperOpenUiActionEvent } from '@/features/hyper-openui';
+import { textDirection } from '@/lib/HyperTextDirection';
 
 type Props = {
   roomId: string;
@@ -90,6 +94,9 @@ export function hyperBotOpenUiBuildAction(event: HyperOpenUiActionEvent) {
 }
 
 export function HyperBotOpenUi({ roomId, messageId, code, onAction }: Props) {
+  const { tr } = useTr();
+  const chatDirection = useDirection();
+  const direction = useMemo(() => textDirection(hyperOpenUiStringLiterals(code).join('\n')), [code]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string>();
   const retry = useRef(new Map<string, string>());
@@ -125,7 +132,7 @@ export function HyperBotOpenUi({ roomId, messageId, code, onAction }: Props) {
       }
       for (const key of keys) retry.current.delete(key);
     } catch {
-      if (mounted.current) setError('The selection could not be sent. Try again.');
+      if (mounted.current) setError('hyperBots.openUi.sendErrorRetry');
     } finally {
       active.current = false;
       if (mounted.current) setSending(false);
@@ -137,7 +144,7 @@ export function HyperBotOpenUi({ roomId, messageId, code, onAction }: Props) {
     const parsed = hyperBotOpenUiBuildAction(event);
     if (!parsed) return;
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? 'This selection could not be sent.');
+      setError(parsed.error.issues[0]?.message ?? 'hyperBots.openUi.sendError');
       return;
     }
     if (batch.current) {
@@ -160,11 +167,12 @@ export function HyperBotOpenUi({ roomId, messageId, code, onAction }: Props) {
         <HyperOpenUi
           code={code}
           surface="chat"
+          direction={direction === 'rtl' ? direction : chatDirection}
           onAction={handleAction}
         />
       </div>
-      {sending && <p className="hyper-bot-openui__status" role="status">Sending selection…</p>}
-      {error && <p className="hyper-bot-openui__status is-error" role="alert">{error}</p>}
+      {sending && <p className="hyper-bot-openui__status" role="status">{tr('hyperBots.openUi.sending')}</p>}
+      {error && <p className="hyper-bot-openui__status is-error" dir="auto" role="alert">{tr(error)}</p>}
     </div>
   );
 }

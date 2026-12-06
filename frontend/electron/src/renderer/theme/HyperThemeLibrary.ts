@@ -18,6 +18,7 @@ import {
   type ThemeDefinition,
   type ThemeVariants,
 } from './HyperThemePalettes';
+import { tr } from '@/i18n';
 
 export type { ThemeAppearance, ThemeColorRole, ThemeColors, ThemeDefinition, ThemeVariants };
 export { BUILT_IN_THEMES };
@@ -200,9 +201,9 @@ export function themeIdFromName(name: string): string {
 
 /** The library with `theme` added; throws for reserved or taken ids, as t3code's installCustomTheme does. */
 export function withInstalledTheme(theme: ThemeDefinition): ReadonlyArray<ThemeDefinition> {
-  if (RESERVED_THEME_IDS.has(theme.id)) throw new Error(`The theme id "${theme.id}" is reserved.`);
+  if (RESERVED_THEME_IDS.has(theme.id)) throw new Error(tr('hyperWorkspace.theme.reservedId', { namedArgs: { id: theme.id } }));
   if (BUILT_IN_THEMES.some((existing) => existing.id === theme.id) || customThemes.some((t) => t.id === theme.id)) {
-    throw new Error(`A theme named "${theme.label}" is already installed.`);
+    throw new Error(tr('hyperWorkspace.theme.duplicateName', { namedArgs: { name: theme.label } }));
   }
   return [...customThemes, theme];
 }
@@ -235,51 +236,51 @@ export function uniqueThemeId(name: string): string {
 // ---- Theme files -----------------------------------------------------------------------------
 
 function parseThemeColorOverrides(value: unknown): ThemeColorOverrides {
-  if (!isRecord(value)) throw new Error('Theme colors must be objects.');
+  if (!isRecord(value)) throw new Error(tr('hyperWorkspace.theme.invalidColors'));
   const overrides: Partial<Record<ThemeColorRole, string>> = {};
   for (const [role, color] of Object.entries(value)) {
     if (!THEME_COLOR_ROLE_SET.has(role)) throw new Error(`"${role}" is not a supported theme color role.`);
     const normalized = toCanonicalThemeColor(color);
     if (!normalized) {
-      throw new Error(`The color for "${role}" must be a literal CSS color such as oklch(0.62 0.2 280).`);
+      throw new Error(tr('hyperWorkspace.theme.invalidColor', { namedArgs: { role } }));
     }
     overrides[role as ThemeColorRole] = normalized;
   }
-  if (Object.keys(overrides).length === 0) throw new Error('Add at least one color role to the theme file.');
+  if (Object.keys(overrides).length === 0) throw new Error(tr('hyperWorkspace.theme.noRoles'));
   return overrides;
 }
 
 export function parseThemeFile(value: unknown): ThemeDefinition {
-  if (!isRecord(value)) throw new Error('Theme files must contain a JSON object.');
+  if (!isRecord(value)) throw new Error(tr('hyperWorkspace.theme.themeNotObject'));
   if (value.version !== THEME_FILE_VERSION) {
-    throw new Error(`This theme file uses an unsupported version. Expected ${THEME_FILE_VERSION}.`);
+    throw new Error(tr('hyperWorkspace.theme.unsupportedVersion', { namedArgs: { version: THEME_FILE_VERSION } }));
   }
   const name = value.name;
   const appearance = value.appearance;
   const rawColors = value.colors;
-  if (!isThemeLabel(name)) throw new Error('Theme files need a name (48 characters or fewer).');
-  if (!isThemeAppearance(appearance)) throw new Error('Theme files need an appearance of "light" or "dark".');
-  if (!isRecord(rawColors)) throw new Error('Theme files need a colors object.');
+  if (!isThemeLabel(name)) throw new Error(tr('hyperWorkspace.theme.invalidName'));
+  if (!isThemeAppearance(appearance)) throw new Error(tr('hyperWorkspace.theme.invalidAppearance'));
+  if (!isRecord(rawColors)) throw new Error(tr('hyperWorkspace.theme.missingColors'));
 
   const id = value.id === undefined ? themeIdFromName(name) : value.id;
-  if (!isThemeId(id)) throw new Error('Theme ids may only contain lowercase letters, numbers, and hyphens.');
-  if (RESERVED_THEME_IDS.has(id)) throw new Error(`The theme id "${id}" is reserved.`);
+  if (!isThemeId(id)) throw new Error(tr('hyperWorkspace.theme.invalidId'));
+  if (RESERVED_THEME_IDS.has(id)) throw new Error(tr('hyperWorkspace.theme.reservedId', { namedArgs: { id } }));
 
   const overrides = parseThemeColorOverrides(rawColors);
   const collection = parseThemeCollection(value.collection);
-  if (value.collection !== undefined && !collection) throw new Error('Theme collections need a valid id and label.');
+  if (value.collection !== undefined && !collection) throw new Error(tr('hyperWorkspace.theme.invalidCollection'));
   if (value.css !== undefined && !isThemeCss(value.css)) {
-    throw new Error(`Theme CSS must be text of ${THEME_CSS_MAX_LENGTH} characters or fewer.`);
+    throw new Error(tr('hyperWorkspace.theme.cssLength', { namedArgs: { limit: THEME_CSS_MAX_LENGTH } }));
   }
 
   const fallback = getDefaultThemeColors(appearance);
   const variants: Partial<Record<ThemeAppearance, ThemeColors>> = {};
   if (value.variants !== undefined) {
-    if (!isRecord(value.variants)) throw new Error('Theme variants must be an object.');
+    if (!isRecord(value.variants)) throw new Error(tr('hyperWorkspace.theme.invalidVariants'));
     for (const [variantAppearance, variantColors] of Object.entries(value.variants)) {
-      if (!isThemeAppearance(variantAppearance)) throw new Error('Theme variants may only be named "light" or "dark".');
+      if (!isThemeAppearance(variantAppearance)) throw new Error(tr('hyperWorkspace.theme.invalidVariantName'));
       if (variantAppearance === appearance) {
-        throw new Error(`Theme variants must not repeat the base appearance "${appearance}".`);
+        throw new Error(tr('hyperWorkspace.theme.duplicateAppearance', { namedArgs: { appearance } }));
       }
       variants[variantAppearance] = {
         ...getDefaultThemeColors(variantAppearance),

@@ -295,7 +295,7 @@ function DataGridColumnHeaderInner<TData extends object, TValue>({
           onClick={() => column.pin(isPinned === "start" ? false : "start")}
         >
           <ArrowLeftToLineIcon
-            className="size-3.5!"
+            className="size-3.5! hyper-mirror-icon"
             aria-hidden="true"
           />
           <span className="grow">{i18n.labels.pinColumnStart}</span>
@@ -310,7 +310,7 @@ function DataGridColumnHeaderInner<TData extends object, TValue>({
           onClick={() => column.pin(isPinned === "end" ? false : "end")}
         >
           <ArrowRightToLineIcon
-            className="size-3.5!"
+            className="size-3.5! hyper-mirror-icon"
             aria-hidden="true"
           />
           <span className="grow">{i18n.labels.pinColumnEnd}</span>
@@ -338,7 +338,7 @@ function DataGridColumnHeaderInner<TData extends object, TValue>({
           disabled={!canMoveLeft || isPinned !== false}
         >
           <ArrowLeftIcon
-            className="size-3.5!"
+            className="size-3.5! hyper-mirror-icon"
             aria-hidden="true"
           />
           <span>{i18n.labels.moveColumnStart}</span>
@@ -351,7 +351,7 @@ function DataGridColumnHeaderInner<TData extends object, TValue>({
           disabled={!canMoveRight || isPinned !== false}
         >
           <ArrowRightIcon
-            className="size-3.5!"
+            className="size-3.5! hyper-mirror-icon"
             aria-hidden="true"
           />
           <span>{i18n.labels.moveColumnEnd}</span>
@@ -373,7 +373,7 @@ function DataGridColumnHeaderInner<TData extends object, TValue>({
             />
             <span>{i18n.labels.columnsMenu}</span>
           </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent side="right">
+          <DropdownMenuSubContent side="inline-end">
             {table
               .getAllColumns()
               .filter((col) => col.getCanHide())

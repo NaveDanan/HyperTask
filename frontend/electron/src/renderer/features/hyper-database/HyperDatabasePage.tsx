@@ -1,3 +1,4 @@
+import { useTr } from '@/i18n';
 import { hyperIsGeneralKanban } from '@shared/HyperTaskView';
 import { HyperGeneralBoardView } from './views/HyperGeneralBoardView';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -24,7 +25,7 @@ import { HyperCalendarView } from './views/HyperCalendarView';
 import { HyperGanttView } from './views/HyperGanttView';
 
 const layouts: HyperLayout[] = ['grid', 'board', 'calendar', 'gantt'];
-const labels = { grid: 'Grid', board: 'Hyper-Kanban', calendar: 'Hyper-Event', gantt: 'Gantt' };
+const layoutLabelKeys = { grid: 'hyperDatabase.grid', gantt: 'hyperDatabase.gantt' } as const;
 
 export interface HyperDatabaseLayoutProps extends HyperDatabaseViewProps {
   embeddedHeader?: HyperEmbeddedHeader;
@@ -65,6 +66,7 @@ export function HyperDatabaseLayout({
   }
 }
 export function HyperDatabasePage({ view, context, openRow }: { view: ViewPB; context: PluginContext; openRow?: PluginArguments }) {
+  const { tr } = useTr();
   const { controller, state } = useHyperDatabase(view.id);
   const notifier = useViewPluginNotifier();
   const current = notifier?.view ?? view;
@@ -79,24 +81,24 @@ export function HyperDatabasePage({ view, context, openRow }: { view: ViewPB; co
     try { await work(); } catch (error) { setActionError(error instanceof Error ? error.message : error && typeof error === 'object' && 'msg' in error ? String(error.msg) : String(error)); }
     finally { setPending(false); }
   };
-  if (state.status === 'idle' || state.status === 'loading') return <div aria-label="Loading database" aria-busy="true" className="flex h-full flex-col gap-4 px-6 py-4"><Skeleton className="h-8 w-80" /><Skeleton className="h-8 w-full" /><Skeleton className="h-24 w-full" /></div>;
-  if (state.status === 'error') return <Empty className="h-full"><EmptyHeader><EmptyMedia variant="icon"><TriangleAlert className="size-5 text-destructive" /></EmptyMedia><EmptyTitle>Could not open database</EmptyTitle><EmptyDescription>{state.error}</EmptyDescription></EmptyHeader><EmptyContent><Button variant="outline" onClick={() => void controller.open()}>Try again</Button></EmptyContent></Empty>;
+  if (state.status === 'idle' || state.status === 'loading') return <div aria-label={tr('hyperDatabase.loadingDatabase')} aria-busy="true" className="flex h-full flex-col gap-4 px-6 py-4"><Skeleton className="h-8 w-80" /><Skeleton className="h-8 w-full" /><Skeleton className="h-24 w-full" /></div>;
+  if (state.status === 'error') return <Empty className="h-full"><EmptyHeader><EmptyMedia variant="icon"><TriangleAlert className="size-5 text-destructive" /></EmptyMedia><EmptyTitle>{tr('hyperDatabase.databaseOpenError')}</EmptyTitle><EmptyDescription>{state.error}</EmptyDescription></EmptyHeader><EmptyContent><Button variant="outline" onClick={() => void controller.open()}>{tr('hyperDatabase.tryAgain')}</Button></EmptyContent></Empty>;
   const views = state.views.length ? state.views : [state.view ?? current];
   return <div data-hyper-database={view.id} data-hyper-views-ready={state.views.some(item => item.id === view.id)} data-hyper-layout={hyperLayout(state.view ?? current)} className="flex h-full min-h-0 flex-col">
     <Tabs value={view.id} onValueChange={id => { const next = views.find(v => v.id === id); if (next) tabsActions.openView(next); }} className="min-h-0 flex-1 gap-0">
       <div className="flex shrink-0 items-center gap-2 border-b px-6">
-        <TabsList variant="line" aria-label="Database views" className="min-w-0 justify-start overflow-x-auto rounded-none p-0 group-data-horizontal/tabs:h-11">
+        <TabsList variant="line" aria-label={tr('hyperDatabase.databaseViews')} className="min-w-0 justify-start overflow-x-auto rounded-none p-0 group-data-horizontal/tabs:h-11">
           {views.map(tab => <div key={tab.id} className="flex shrink-0 items-center gap-0.5">
-            <TabsTrigger value={tab.id} className="h-11 shrink-0 px-2 group-data-horizontal/tabs:after:bottom-0"><HyperLayoutIcon layout={tab.layout} hyperLayout={hyperLayout(tab)} /><span className="max-w-40 truncate">{tab.name || 'Untitled'}</span></TabsTrigger>
-            <DropdownMenu><DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" disabled={pending} aria-label={`Actions for ${tab.name || 'Untitled'}`} />}><MoreHorizontal className="size-4" /></DropdownMenuTrigger><DropdownMenuContent className="w-44">
-              <DropdownMenuItem onClick={() => showAFTextFieldDialog({ title: 'Rename view', initialValue: tab.name, onConfirm: name => void run(() => controller.renameView(tab.id, name)) })}><PencilLine className="size-4" />Rename</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => void run(async () => { const copy = await controller.duplicateView(tab); tabsActions.openView(copy); })}><Copy className="size-4" />Duplicate</DropdownMenuItem>
-              <DropdownMenuItem variant="destructive" onClick={() => showConfirmDeletionDialog({ name: tab.name || 'Untitled', description: 'Move this view and its child pages to Trash?', onConfirm: () => void run(() => controller.deleteView(tab.id)) })}><Trash2 className="size-4" />Delete</DropdownMenuItem>
+            <TabsTrigger value={tab.id} className="h-11 shrink-0 px-2 group-data-horizontal/tabs:after:bottom-0"><HyperLayoutIcon layout={tab.layout} hyperLayout={hyperLayout(tab)} /><span dir="auto" className="max-w-40 truncate">{tab.name || tr('hyperDatabase.untitled')}</span></TabsTrigger>
+            <DropdownMenu><DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" disabled={pending} aria-label={tr('hyperDatabase.actionsFor', { namedArgs: { title: (tab.name || tr('hyperDatabase.untitled')) } })} />}><MoreHorizontal className="size-4" /></DropdownMenuTrigger><DropdownMenuContent className="w-44">
+              <DropdownMenuItem onClick={() => showAFTextFieldDialog({ title: tr('hyperDatabase.renameView'), initialValue: tab.name, onConfirm: name => void run(() => controller.renameView(tab.id, name)) })}><PencilLine className="size-4" />{tr('hyperDatabase.rename')}</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void run(async () => { const copy = await controller.duplicateView(tab); tabsActions.openView(copy); })}><Copy className="size-4" />{tr('hyperDatabase.duplicate')}</DropdownMenuItem>
+              <DropdownMenuItem variant="destructive" onClick={() => showConfirmDeletionDialog({ name: tab.name || tr('hyperDatabase.untitled'), description: tr('hyperDatabase.trashView'), onConfirm: () => void run(() => controller.deleteView(tab.id)) })}><Trash2 className="size-4" />{tr('hyperDatabase.delete')}</DropdownMenuItem>
             </DropdownMenuContent></DropdownMenu>
           </div>)}
         </TabsList>
-        <DropdownMenu><DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" disabled={pending} aria-label="Add database view" />}><Plus className="size-4" /></DropdownMenuTrigger><DropdownMenuContent className="w-44">
-          {layouts.map(layout => <DropdownMenuItem key={layout} onClick={() => void run(async () => { const added = await controller.addView(layout, labels[layout]); tabsActions.openView(added); })}><HyperLayoutIcon layout={hyperCoreLayout(layout)} hyperLayout={layout} />{labels[layout]}</DropdownMenuItem>)}
+        <DropdownMenu><DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" disabled={pending} aria-label={tr('hyperDatabase.addView')} />}><Plus className="size-4" /></DropdownMenuTrigger><DropdownMenuContent className="w-44">
+          {layouts.map(layout => <DropdownMenuItem key={layout} onClick={() => void run(async () => { const added = await controller.addView(layout, layout === 'board' ? 'Hyper-Kanban' : layout === 'calendar' ? 'Hyper-Event' : tr(layoutLabelKeys[layout])); tabsActions.openView(added); })}><HyperLayoutIcon layout={hyperCoreLayout(layout)} hyperLayout={layout} />{layout === 'board' ? 'Hyper-Kanban' : layout === 'calendar' ? 'Hyper-Event' : tr(layoutLabelKeys[layout])}</DropdownMenuItem>)}
         </DropdownMenuContent></DropdownMenu>
       </div>
       {(actionError || state.error) && <p role="alert" className="px-6 py-2 text-sm text-destructive">{actionError || state.error}</p>}

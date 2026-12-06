@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import type {
-  HyperBotsAccess, HyperBotsApproval, HyperBotsApprovalStatus, HyperBotsCardRow, HyperBotsDelivery, HyperBotsMessage, HyperBotsRunStatus, HyperBotsRunSummary, HyperBotsSettings,
+  HyperBotsAccess, HyperBotsApproval, HyperBotsApprovalStatus, HyperBotsCardRow, HyperBotsDelivery, HyperBotsDisplayText, HyperBotsMessage, HyperBotsRunStatus, HyperBotsRunSummary, HyperBotsSettings,
 } from '@shared/HyperBots';
 import { HYPER_BOTS_EDIT_CHANGED, hyperBotsMailDelivery } from '@shared/HyperBots';
 import { HyperBotLegacyA2uiInteractionSchema, HyperBotLegacyA2uiPayloadSchema, HyperBotOpenUiInteractionSchema, HyperBotOpenUiSourceSchema } from '@shared/HyperOpenUiSpec';
@@ -83,13 +83,16 @@ const RunRow = z.object({
   authoring: HyperBotAssetKind.optional(), assetSaved: z.boolean().optional(), personalizationRevision: Count.optional(),
   botInstance: z.uuid().optional(), notesRevision: z.string().optional(),
 });
-const CardRow = z.strictObject({ label: z.string().max(80), value: z.string().max(20000), tone: z.literal('warning').optional(), long: z.boolean().optional() });
+const CardRow = z.strictObject({ label: z.string().max(80), value: z.string().max(20000), tone: z.literal('warning').optional(), long: z.boolean().optional(),
+  id: z.string().max(64).optional(), count: z.number().int().nonnegative().optional(), folded: z.boolean().optional() });
+const DisplayText = z.strictObject({ key: z.string().max(64), values: z.record(z.string().max(64), z.union([z.string().max(4096), z.number()])).optional() });
 const ApprovalRow = z.object({
   id: z.string().min(1), runId: z.string(), roomId: z.string(), botId: z.string(), toolCallId: z.string(), tool: z.string(),
   access: z.enum(['read', 'write']), args: z.unknown(), summary: z.string(),
   turnId: z.string().min(1).optional(),
   customToolId: z.uuid().optional(),
   destination: z.string().nullable().default(null), fingerprint: z.string().nullable().default(null),
+  destinationText: DisplayText.nullable().optional(),
   // Files from before cards and Send/Save to Drafts load with neither.
   card: z.array(CardRow).max(40).nullable().default(null), delivery: z.enum(['send', 'draft']).nullable().default(null),
   status: z.enum(['pending', 'approved', 'denied', 'executing', 'done', 'failed', 'unknown', 'skipped']),
@@ -719,7 +722,7 @@ export class HyperBotsStore {
   createApproval(input: {
     runId: string; roomId: string; botId: string; toolCallId: string; tool: string; access: HyperBotsAccess; args: unknown;
     turnId?: string; customToolId?: string; summary: string; status: 'pending' | 'approved' | 'denied'; decidedBy: 'policy' | 'owner' | null;
-    destination?: string | null; fingerprint?: string | null; card?: HyperBotsCardRow[] | null; delivery?: HyperBotsDelivery | null;
+    destination?: string | null; destinationText?: HyperBotsDisplayText | null; fingerprint?: string | null; card?: HyperBotsCardRow[] | null; delivery?: HyperBotsDelivery | null;
   }): { approval: HyperBotsApprovalRecord; created: boolean } {
     const prior = this.findApproval(input.runId, input.toolCallId);
     if (prior) return { approval: prior, created: false };
@@ -730,7 +733,8 @@ export class HyperBotsStore {
         access: input.access, args: JSON.parse(JSON.stringify(input.args ?? null)), summary: input.summary,
         ...(input.turnId && { turnId: input.turnId }),
         ...(input.customToolId && { customToolId: input.customToolId }),
-        destination: input.destination ?? null, fingerprint: input.fingerprint ?? null, card: input.card ? copy(input.card) : null, delivery: input.delivery ?? null, status: input.status,
+        destination: input.destination ?? null, ...(input.destinationText && { destinationText: copy(input.destinationText) }),
+        fingerprint: input.fingerprint ?? null, card: input.card ? copy(input.card) : null, delivery: input.delivery ?? null, status: input.status,
         decidedBy: input.decidedBy, result: null, error: null, createdAt: t, updatedAt: t,
       };
       st.approvals.push(approval);
@@ -782,7 +786,7 @@ export class HyperBotsStore {
   transitionApproval(
     id: string, from: HyperBotsApprovalStatus[], to: HyperBotsApprovalStatus,
     patch: {
-      decidedBy?: 'policy' | 'owner' | null; result?: string | null; error?: string | null; destination?: string | null; fingerprint?: string | null;
+      decidedBy?: 'policy' | 'owner' | null; result?: string | null; error?: string | null; destination?: string | null; destinationText?: HyperBotsDisplayText | null; fingerprint?: string | null;
       card?: HyperBotsCardRow[] | null; delivery?: HyperBotsDelivery | null; turnId?: null;
     } = {},
   ): HyperBotsApprovalRecord | null {
@@ -795,6 +799,7 @@ export class HyperBotsStore {
       if (patch.result !== undefined) a.result = patch.result;
       if (patch.error !== undefined) a.error = patch.error;
       if (patch.destination !== undefined) a.destination = patch.destination;
+      if (patch.destinationText !== undefined) { if (patch.destinationText) a.destinationText = copy(patch.destinationText); else delete a.destinationText; }
       if (patch.fingerprint !== undefined) a.fingerprint = patch.fingerprint;
       if (patch.card !== undefined) a.card = patch.card ? copy(patch.card) : null;
       if (patch.delivery !== undefined) a.delivery = patch.delivery;

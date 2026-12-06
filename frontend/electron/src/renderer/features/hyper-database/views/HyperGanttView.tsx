@@ -1,3 +1,4 @@
+import { useHyperDirection, useI18nStore, useTr } from '@/i18n';
 import { HyperPeopleDisplay } from '@/features/hyper-people/HyperPeoplePicker';
 import { hyperIsPeopleField } from '@/features/hyper-people/HyperPeopleProperty';
 import { HyperMentionText } from '@/features/hyper-people/HyperMentionText';
@@ -26,6 +27,9 @@ import { HyperGanttMenu } from './gantt/HyperGanttMenu';
 
 /** Live rows and Rust-backed mutations; timeline rendering and gestures belong to MIT ReUI. */
 export function HyperGanttView(props: HyperDatabaseViewProps) {
+  const { tr } = useTr();
+  const direction = useHyperDirection();
+  const locale = useI18nStore(state => state.locale);
   const { controller } = props;
   const state = useHyperDatabaseDisplayState(props.state);
   const data = useHyperGanttData({ ...props, state });
@@ -38,33 +42,33 @@ export function HyperGanttView(props: HyperDatabaseViewProps) {
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const run = (work: () => Promise<unknown>, message: string) => { void work().catch(error => showToast({ type: 'error', message: error instanceof Error && error.message.includes('check both') ? error.message : message })); };
+  const run = (work: () => Promise<unknown>, message: string) => { void work().catch(error => showToast({ type: 'error', message: error instanceof Error && error.message.includes('check both') ? tr('hyperDatabase.checkDatesAfterFailedUpdate') : message })); };
   const create = () => {
     if (creating) return;
     setCreating(true);
     void data.createTask().then(id => {
       setSelectedId(id); setDetailId(id); apiRef.current?.today();
       requestAnimationFrame(() => { rootRef.current?.querySelector(`[data-gantt-row-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' }); });
-    }).catch(() => showToast({ type: 'error', message: "Couldn't create task" })).finally(() => setCreating(false));
+    }).catch(() => showToast({ type: 'error', message: tr('hyperDatabase.createTaskError') })).finally(() => setCreating(false));
   };
   const primaryId = state.fields.find(field => field.isPrimary)?.id ?? '';
   const mentionTitle = (id: string, fallback: string) => data.tasks.get(id)?.title || state.cells[id]?.[primaryId]?.display || fallback;
   const columns = useMemo<GanttColumn[]>(() => [
-    { id: 'due', title: 'Due', width: 96, className: 'text-xs', render: ({ resource }) => {
+    { id: 'due', title: tr('hyperDatabase.due'), width: 96, className: 'text-xs', render: ({ resource }) => {
       const task = data.tasks.get(resource.id);
-      return <span className={cn('tabular-nums text-muted-foreground', task?.due && startOfDay(task.due) < startOfDay(new Date()) && !task.done && 'text-destructive')}>{task?.due ? format(task.due, 'MMM d') : '—'}</span>;
+      return <span className={cn('tabular-nums text-muted-foreground', task?.due && startOfDay(task.due) < startOfDay(new Date()) && !task.done && 'text-destructive')}>{task?.due ? locale === 'en-US' ? format(task.due, 'MMM d') : new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' }).format(task.due) : '—'}</span>;
     } },
-    { id: 'assignee', title: 'Assignee', width: 80, render: ({ resource }) => { const field = state.fields.find(item => item.id === data.config.assignee_field_id), cell = field ? state.cells[resource.id]?.[field.id] : undefined; return field && hyperIsPeopleField(field.proto) && cell?.kind === 'text' ? <HyperPeopleDisplay value={cell.text} /> : <HyperGanttAvatars names={data.tasks.get(resource.id)?.assignees ?? []} />; } },
-  ], [data.tasks, state.fields, state.cells, data.config.assignee_field_id]);
+    { id: 'assignee', title: tr('hyperDatabase.assignee'), width: 80, render: ({ resource }) => { const field = state.fields.find(item => item.id === data.config.assignee_field_id), cell = field ? state.cells[resource.id]?.[field.id] : undefined; return field && hyperIsPeopleField(field.proto) && cell?.kind === 'text' ? <HyperPeopleDisplay value={cell.text} /> : <HyperGanttAvatars names={data.tasks.get(resource.id)?.assignees ?? []} />; } },
+  ], [data.tasks, state.fields, state.cells, data.config.assignee_field_id, locale, tr]);
   const menu = (id: string) => {
     const index = state.rowIds.indexOf(id);
     return <HyperGanttMenu
     open={() => { setSelectedId(id); setDetailId(id); }}
-    clear={() => run(() => data.clearDates(id), "Couldn't clear dates")}
-    duplicate={() => run(() => controller.duplicateRow(id), "Couldn't duplicate task")}
+    clear={() => run(() => data.clearDates(id), tr('hyperDatabase.couldNotClearDates'))}
+    duplicate={() => run(() => controller.duplicateRow(id), tr('hyperDatabase.couldNotDuplicateTask'))}
     remove={() => setDeleteId(id)}
-    moveUp={index > 0 ? () => run(() => controller.moveRow(id, state.rowIds[index - 1]), "Couldn't move task") : undefined}
-    moveDown={index < state.rowIds.length - 1 ? () => run(() => controller.moveRow(id, state.rowIds[index + 1]), "Couldn't move task") : undefined}
+    moveUp={index > 0 ? () => run(() => controller.moveRow(id, state.rowIds[index - 1]), tr('hyperDatabase.couldNotMoveTask')) : undefined}
+    moveDown={index < state.rowIds.length - 1 ? () => run(() => controller.moveRow(id, state.rowIds[index + 1]), tr('hyperDatabase.couldNotMoveTask')) : undefined}
   />;
   };
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -80,7 +84,7 @@ export function HyperGanttView(props: HyperDatabaseViewProps) {
     if (!rowId || !event) return;
     if (e.key === 'Enter') { e.preventDefault(); setDetailId(rowId); }
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-      e.preventDefault(); const amount = e.key === 'ArrowLeft' ? -1 : 1;
+      e.preventDefault(); const amount = (e.key === 'ArrowLeft' ? -1 : 1) * (direction === 'rtl' ? -1 : 1);
       data.commit({ event, occurrence: null, source: 'keyboard', start: e.shiftKey ? event.start : addDays(event.start, amount), end: addDays(event.end, amount), allDay: !!event.allDay, resourceId: rowId });
     }
   };
@@ -97,7 +101,7 @@ export function HyperGanttView(props: HyperDatabaseViewProps) {
     rootRef.current.querySelectorAll('[data-slot=gantt-row-group]').forEach(row => observer.observe(row));
     return () => observer.disconnect();
   }, [controller, loading, state.rowIds, data.fieldKey, state.fields]);
-  const weekStartsOn = hyperGanttWeekStartsOn(navigator.language);
+  const weekStartsOn = hyperGanttWeekStartsOn(locale);
   return <Gantt
     ref={rootRef}
     className="flex h-full min-h-0 flex-col gap-2 px-4 pb-4 text-xs"
@@ -117,7 +121,7 @@ export function HyperGanttView(props: HyperDatabaseViewProps) {
     scheduleMode="single"
     barLabel="auto"
     nowIndicator
-    i18n={{ labels: { resources: 'Name' } }}
+    i18n={{ labels: { resources: tr('hyperDatabase.name') } }}
     timelineLines={{ vertical: true, horizontal: true }}
     zoomControl
     offscreenIndicators
@@ -134,7 +138,7 @@ export function HyperGanttView(props: HyperDatabaseViewProps) {
     columnsMenu={<Button
       variant="ghost"
       size="icon-xs"
-      aria-label="Configure Gantt fields"
+      aria-label={tr('hyperDatabase.configureGantt')}
       onClick={() => setSettingsOpen(true)}
     >
       <Plus className="size-4" />
@@ -151,9 +155,9 @@ export function HyperGanttView(props: HyperDatabaseViewProps) {
     canDropEvent={update => update.end >= update.start}
     enforceCanDrop
 
-    onSlotClick={slot => { if (slot.resourceId && !data.tasks.get(slot.resourceId)?.event) run(() => data.setDates(slot.resourceId!, startOfDay(slot.date), addDays(startOfDay(slot.date), 1)), "Couldn't schedule task"); }}
+    onSlotClick={slot => { if (slot.resourceId && !data.tasks.get(slot.resourceId)?.event) run(() => data.setDates(slot.resourceId!, startOfDay(slot.date), addDays(startOfDay(slot.date), 1)), tr('hyperDatabase.couldNotScheduleTask')); }}
 
-    onSelectSlot={slot => { if (slot.resourceId) run(() => data.setDates(slot.resourceId!, slot.start, slot.end), "Couldn't schedule task"); }}
+    onSelectSlot={slot => { if (slot.resourceId) run(() => data.setDates(slot.resourceId!, slot.start, slot.end), tr('hyperDatabase.couldNotScheduleTask')); }}
 
     onEventClick={occurrence => setSelectedId(occurrence.event.id)}
     onEventDoubleClick={occurrence => { setSelectedId(occurrence.event.id); setDetailId(occurrence.event.id); }}
@@ -162,25 +166,25 @@ export function HyperGanttView(props: HyperDatabaseViewProps) {
     onResourceDoubleClick={({ resource }) => { setSelectedId(resource.id); setDetailId(resource.id); }}
     selectedRows={selectedId ? [selectedId] : []}
 
-    onResourceReorder={proposal => { const index = proposal.resources.findIndex(r => r.id === proposal.resourceId); const target = state.rowIds[index]; if (target && target !== proposal.resourceId) run(() => controller.moveRow(proposal.resourceId, target), "Couldn't reorder task"); }}
+    onResourceReorder={proposal => { const index = proposal.resources.findIndex(r => r.id === proposal.resourceId); const target = state.rowIds[index]; if (target && target !== proposal.resourceId) run(() => controller.moveRow(proposal.resourceId, target), tr('hyperDatabase.reorderTaskError')); }}
 
-    renderEvent={({ occurrence }) => <span className="min-w-0 truncate"><HyperMentionText value={mentionTitle(occurrence.event.id, occurrence.event.title)} /></span>}
+    renderEvent={({ occurrence }) => <span dir="auto" className="min-w-0 truncate"><HyperMentionText value={mentionTitle(occurrence.event.id, occurrence.event.title)} /></span>}
     renderEventMenu={({ occurrence }) => menu(occurrence.event.id)}
     renderResourceMenu={({ resource }) => menu(resource.id)}
 
     renderResourceLabel={({ resource }) => <span className="flex min-w-0 items-center gap-2">
-      <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: resource.color }} />{state.rows[resource.id]?.icon && <span className="shrink-0">{state.rows[resource.id].icon}</span>}<span className="truncate"><HyperMentionText value={mentionTitle(resource.id, resource.title)} /></span>
+      <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: resource.color }} />{state.rows[resource.id]?.icon && <span className="shrink-0">{state.rows[resource.id].icon}</span>}<span dir="auto" className="truncate"><HyperMentionText value={mentionTitle(resource.id, resource.title)} /></span>
     </span>}
 
     renderDragPreview={({ occurrence, valid }) => <div data-hyper-gantt-drag-preview data-valid={valid} className="flex h-full items-center px-2 text-foreground">
-      <span className="truncate font-medium"><HyperMentionText value={mentionTitle(occurrence.event.id, occurrence.event.title)} /></span>
+      <span dir="auto" className="truncate font-medium"><HyperMentionText value={mentionTitle(occurrence.event.id, occurrence.event.title)} /></span>
     </div>}
 
     renderScheduleHint={({ resource, start, end }) => <Button
       variant="ghost" size="sm" data-slot="gantt-schedule-hint-tile"
       className="pointer-events-none h-5 rounded-sm border border-dashed border-border bg-background px-2 text-xs text-muted-foreground"
-      onClick={e => { e.stopPropagation(); run(() => data.setDates(resource.id, start, end), "Couldn't schedule task"); }}
-    >Click to schedule</Button>}
+      onClick={e => { e.stopPropagation(); run(() => data.setDates(resource.id, start, end), tr('hyperDatabase.couldNotScheduleTask')); }}
+    >{tr('hyperDatabase.clickToSchedule')}</Button>}
     classNames={{ event: 'data-selected:ring-2 data-selected:ring-ring/50' }}
     onKeyDown={onKeyDown}
   >
@@ -196,13 +200,13 @@ export function HyperGanttView(props: HyperDatabaseViewProps) {
     />
     <div className="relative flex min-h-0 flex-1 overflow-hidden rounded-lg border border-border bg-background" data-hyper-gantt-frame>
       {state.status === 'error' ? <Alert variant="destructive" className="m-4 self-start">
-        <AlertDescription>{state.error ?? 'Could not load tasks'}</AlertDescription>
+        <AlertDescription>{state.error ?? tr('hyperDatabase.loadTasksError')}</AlertDescription>
         <Button
           variant="outline"
           size="sm"
-          onClick={() => run(() => controller.open(), 'Could not reload tasks')}
-        >Retry</Button>
-      </Alert> : loading ? <div className="flex w-full flex-col" aria-label="Loading tasks">{Array.from({ length: 8 }, (_, index) => <div key={index} className="grid h-9 grid-cols-2 items-center gap-8 border-b px-4">
+          onClick={() => run(() => controller.open(), tr('hyperDatabase.reloadTasksError'))}
+        >{tr('hyperDatabase.retry')}</Button>
+      </Alert> : loading ? <div className="flex w-full flex-col" aria-label={tr('hyperDatabase.loadingTasks')}>{Array.from({ length: 8 }, (_, index) => <div key={index} className="grid h-9 grid-cols-2 items-center gap-8 border-b px-4">
           <Skeleton className="h-4 w-40" />
           <Skeleton className="h-4 w-56" />
         </div>)}</div> : !data.config.start_field_id ? <Empty className="w-full">
@@ -210,19 +214,19 @@ export function HyperGanttView(props: HyperDatabaseViewProps) {
           <EmptyMedia variant="icon">
             <GanttChart className="size-5" />
           </EmptyMedia>
-          <EmptyTitle>Add a date field</EmptyTitle>
-          <EmptyDescription>The timeline needs a date or date range for each task.</EmptyDescription>
+          <EmptyTitle>{tr('hyperDatabase.addDateField')}</EmptyTitle>
+          <EmptyDescription>{tr('hyperDatabase.timelineNeedsDate')}</EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
-          <Button size="sm" onClick={() => run(data.addDateField, "Couldn't add Dates field")}>Add Dates field</Button>
+          <Button size="sm" onClick={() => run(data.addDateField, tr('hyperDatabase.couldNotAddDates'))}>{tr('hyperDatabase.addDatesField')}</Button>
         </EmptyContent>
       </Empty> : !state.rowIds.length ? <Empty className="w-full">
         <EmptyHeader>
           <EmptyMedia variant="icon">
             <GanttChart className="size-5" />
           </EmptyMedia>
-          <EmptyTitle>No tasks yet</EmptyTitle>
-          <EmptyDescription>Add a task to see it on the timeline.</EmptyDescription>
+          <EmptyTitle>{tr('hyperDatabase.noTasks')}</EmptyTitle>
+          <EmptyDescription>{tr('hyperDatabase.addTaskHint')}</EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
           <Button
@@ -230,7 +234,7 @@ export function HyperGanttView(props: HyperDatabaseViewProps) {
             onClick={create}
             disabled={creating}
           >
-            <Plus className="size-4" />New task
+            <Plus className="size-4" />{tr('hyperDatabase.newTask')}
           </Button>
         </EmptyContent>
       </Empty> : <HyperGanttTimeline zoom={data.config.zoom} />}
@@ -250,16 +254,16 @@ export function HyperGanttView(props: HyperDatabaseViewProps) {
     <AlertDialog open={!!deleteId} onOpenChange={open => { if (!open && !deleting) setDeleteId(null); }}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Delete task?</AlertDialogTitle>
-          <AlertDialogDescription>This removes the task from every view of this database.</AlertDialogDescription>
+          <AlertDialogTitle>{tr('hyperDatabase.confirmTaskDeletion')}</AlertDialogTitle>
+          <AlertDialogDescription>{tr('hyperDatabase.taskDeletionHint')}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
+          <AlertDialogCancel disabled={deleting}>{tr('hyperDatabase.cancel')}</AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
             disabled={deleting}
-            onClick={() => { if (!deleteId) return; setDeleting(true); void controller.deleteRows([deleteId]).then(() => { if (detailId === deleteId) setDetailId(null); setDeleteId(null); }).catch(() => showToast({ type: 'error', message: "Couldn't delete task" })).finally(() => setDeleting(false)); }}
-          >{deleting ? 'Deleting…' : 'Delete task'}</AlertDialogAction>
+            onClick={() => { if (!deleteId) return; setDeleting(true); void controller.deleteRows([deleteId]).then(() => { if (detailId === deleteId) setDetailId(null); setDeleteId(null); }).catch(() => showToast({ type: 'error', message: tr('hyperDatabase.deleteTaskError') })).finally(() => setDeleting(false)); }}
+          >{deleting ? tr('hyperDatabase.deleting') : tr('hyperDatabase.deleteTask')}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

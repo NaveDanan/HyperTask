@@ -1,0 +1,21 @@
+{
+  "hyperChrome": {
+    "window": {
+      "minimize": "מזעור",
+      "maximize": "הגדלה",
+      "restore": "שחזור גודל החלון",
+      "close": "סגירה"
+    },
+    "calendar": {
+      "today": "היום, {date}",
+      "selected": "{date}, נבחר",
+      "nextMonth": "מעבר לחודש הבא",
+      "previousMonth": "מעבר לחודש הקודם",
+      "monthDropdown": "בחירת חודש",
+      "yearDropdown": "בחירת שנה",
+      "navigation": "ניווט בין חודשים",
+      "weekNumber": "שבוע {week}",
+      "weekNumberHeader": "מספר שבוע"
+    }
+  }
+}

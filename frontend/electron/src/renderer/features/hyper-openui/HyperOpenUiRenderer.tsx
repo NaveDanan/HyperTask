@@ -6,6 +6,7 @@ import {
   type OpenUIError,
   type RendererProps,
 } from '@openuidev/react-lang';
+import { DirectionProvider, useDirection } from '@base-ui/react/direction-provider';
 import { hyperOpenUiSourceProblems } from '@shared/HyperOpenUiSpec';
 import { cn } from '@/lib/utils';
 import {
@@ -13,6 +14,7 @@ import {
   hyperOpenUiChatReactLibrary,
   hyperOpenUiDocumentReactLibrary,
 } from './HyperOpenUiLibrary';
+import { useTr } from '@/i18n';
 
 export type HyperOpenUiSurface = 'chat' | 'document';
 
@@ -27,6 +29,7 @@ export interface HyperOpenUiActionEvent extends ActionEvent {
 export interface HyperOpenUiProps {
   code: string;
   surface: HyperOpenUiSurface;
+  direction?: 'ltr' | 'rtl';
   isStreaming?: boolean;
   onAction?: (event: HyperOpenUiActionEvent) => void;
   onNavigateView?: (viewId: string, label?: string) => void;
@@ -50,12 +53,13 @@ function safeExternalUrl(raw: unknown): string | null {
 
 /** Shown instead of model UI that cannot be displayed, with the raw OpenUI Lang source for reference. */
 function HyperOpenUiFallback({ source }: { source: string }) {
+  const { tr } = useTr();
   return (
     <div role="alert" data-hyper-openui-fallback className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs">
-      <p className="m-0 text-destructive">This interactive view could not be displayed.</p>
+      <p className="m-0 text-destructive">{tr('hyperOpenBot.interactive.viewFailed')}</p>
       <details className="mt-1">
-        <summary className="cursor-pointer text-muted-foreground">Show raw content</summary>
-        <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] text-foreground">
+        <summary className="cursor-pointer text-muted-foreground">{tr('hyperOpenBot.interactive.showRawContent')}</summary>
+        <pre dir="ltr" className="mt-1 text-start max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] text-foreground">
           {source}
         </pre>
       </details>
@@ -99,6 +103,7 @@ function renderedNothing(element: HTMLElement): boolean {
 export function HyperOpenUi({
   code,
   surface,
+  direction,
   isStreaming = false,
   onAction,
   onNavigateView,
@@ -108,6 +113,7 @@ export function HyperOpenUi({
   onError,
   className,
 }: HyperOpenUiProps) {
+  const inheritedDirection = useDirection();
   const sourceStatementIdRef = useRef<string | undefined>(undefined);
   const library = surface === 'document' ? hyperOpenUiDocumentReactLibrary : hyperOpenUiChatReactLibrary;
   // Chat replies are complete programs: anything the lenient parser would guess at is shown as the fallback.
@@ -154,7 +160,7 @@ export function HyperOpenUi({
   return (
     <div
       data-hyper-openui={surface}
-      dir="auto"
+      dir={direction ?? 'auto'}
       className={cn('hyper-openui min-w-0', surface === 'document' && 'hyper-openui--document', className)}
     >
       {problems.length || empty === code ? (
@@ -163,7 +169,7 @@ export function HyperOpenUi({
         <HyperOpenUiErrorBoundary resetKey={`${surface}:${code}`} source={code}>
           <HyperOpenUiActionSourceContext.Provider value={sourceStatementIdRef}>
             <div ref={panel} className="contents">
-              <Renderer
+              <DirectionProvider direction={direction ?? inheritedDirection}><Renderer
                 library={library}
                 response={code}
                 isStreaming={isStreaming}
@@ -173,7 +179,7 @@ export function HyperOpenUi({
                 onStateUpdate={onStateUpdate}
                 onError={onError}
                 publishObservability={false}
-              />
+              /></DirectionProvider>
             </div>
           </HyperOpenUiActionSourceContext.Provider>
         </HyperOpenUiErrorBoundary>

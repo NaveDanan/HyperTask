@@ -133,7 +133,7 @@ function ViewMoreActionItem({
   if (meta.disabledWhenLocked && isViewLocked(view)) {
     // LockPageButtonWrapper: a tooltip and IgnorePointer, no dimming.
     return (
-      <Tooltip message={tr('lockPage.lockedOperationTooltip')}>
+      <Tooltip message={tr('hyperWorkspace.sidebar.lockedOperationTooltip')}>
         <div>
           <div className="pointer-events-none">{child}</div>
         </div>

@@ -1,6 +1,7 @@
 // HyperSidebarRail: the 56px icon rail the sidebar collapses to (as in CPA-Desktop). Built on the
 // shared ReUI/base-ui primitives: base-ui Tooltip, the app's sidebar tokens and nav icons.
-import { BotMessageSquare, FolderPlus, House, ListFilter, ListTodo, PanelLeftOpen, Search, SquareCheckBig } from 'lucide-react';
+import { BotMessageSquare, FolderPlus, House, ListFilter, PanelLeftOpen, Search, SquareCheckBig } from 'lucide-react';
+import { HyperListTodoIcon } from '@/components/HyperDirectionalIcon';
 import type { ReactNode } from 'react';
 import { AFRolePB } from '@shared/protobuf/hyper-user/workspace_pb';
 import type { UserProfilePB } from '@shared/protobuf/hyper-user/user_profile_pb';
@@ -38,7 +39,7 @@ interface HyperRailButtonProps {
   className?: string;
 }
 
-/** A rail icon in a right-side tooltip (base-ui), matching ReUI's collapsed SidebarMenuButton. */
+/** A rail icon in a tooltip on the content side (base-ui), matching ReUI's collapsed SidebarMenuButton. */
 export function HyperRailButton({ icon, label, tooltip, active, onClick, className }: HyperRailButtonProps) {
   return (
     <Tooltip>
@@ -47,7 +48,7 @@ export function HyperRailButton({ icon, label, tooltip, active, onClick, classNa
       >
         {icon}
       </TooltipTrigger>
-      <TooltipContent side="right" align="center" className="[&_kbd]:bg-background/20 [&_kbd]:text-background">
+      <TooltipContent side="inline-end" align="center" className="[&_kbd]:bg-background/20 [&_kbd]:text-background">
         {tooltip}
       </TooltipContent>
     </Tooltip>
@@ -66,7 +67,7 @@ export function HyperSidebarRail({ user }: { user: UserProfilePB }) {
   const filterActive = useHyperProjectsFilterStore((s) => isHyperProjectsFilterActive(s));
 
   return (
-    <div data-slot="sidebar-rail" className="absolute inset-y-0 left-0 z-2 flex w-14 flex-col bg-sidebar text-sidebar-foreground">
+    <div data-slot="sidebar-rail" className="absolute inset-y-0 start-0 z-2 flex w-14 flex-col bg-sidebar text-sidebar-foreground">
       {/* The drag region above the rail keeps window dragging where the title bar begins. */}
       <div className={cn(isMac && 'mt-10', "drag-region flex h-10 shrink-0 items-center justify-center")} >
         <HyperLogo size={18} className="no-drag" />
@@ -74,7 +75,7 @@ export function HyperSidebarRail({ user }: { user: UserProfilePB }) {
       {/* The open-sidebar button stays the top control, as in the CPA-Desktop rail. */}
       <div className="flex min-h-0 flex-1 overflow-y-auto flex-col items-center gap-1 px-1 pb-2">
         <HyperRailButton
-          label={tr('sideBar.openSidebar')} icon={<PanelLeftOpen />}
+          label={tr('sideBar.openSidebar')} icon={<PanelLeftOpen className="hyper-mirror-icon" />}
           active
           onClick={() => homeSettingActions.changeMenuStatus(MenuStatus.expanded)}
           tooltip={<span className="flex items-center gap-2">{tr('sideBar.openSidebar')}<ShortcutKeys keys={isMac ? '⌘+.' : 'Ctrl+\\'} /></span>}
@@ -91,7 +92,7 @@ export function HyperSidebarRail({ user }: { user: UserProfilePB }) {
         <HyperRailButton
           label={tr('search.label')} icon={<Search />}
           onClick={() => toggleCommandPalette.emit()}
-          tooltip={<span className="flex items-center gap-2">{tr('search.sidebarSearchIcon')}<ShortcutKeys keys={isMac ? '⌘+P' : 'Ctrl+P'} /></span>}
+          tooltip={<span className="flex items-center gap-2">{tr('hyperWorkspace.sidebar.sidebarSearchIcon')}<ShortcutKeys keys={isMac ? '⌘+P' : 'Ctrl+P'} /></span>}
         />
         <HyperRailButton
           label={tr('sideBar.projects.filter')} icon={<ListFilter />}
@@ -107,9 +108,9 @@ export function HyperSidebarRail({ user }: { user: UserProfilePB }) {
             <span className="flex items-center gap-2">{tr('newPageText')}<ShortcutKeys keys={isMac ? '⌘+N' : 'Ctrl+N'} /></span>
           } />
         )}
-        <HyperRailButton label="Home" icon={<House />} active={activeTab === 'local-tool:home'}
-          onClick={() => tabsActions.openPlugin(localToolPlugin('home'))} tooltip="Home" />
-        <HyperRailButton label="Task Hub" icon={<ListTodo />} active={activeTab === 'local-tool:taskhub'}
+        <HyperRailButton label={tr('hyperWorkspace.sidebar.home')} icon={<House />} active={activeTab === 'local-tool:home'}
+          onClick={() => tabsActions.openPlugin(localToolPlugin('home'))} tooltip={tr('hyperWorkspace.sidebar.home')} />
+        <HyperRailButton label="Task Hub" icon={<HyperListTodoIcon />} active={activeTab === 'local-tool:taskhub'}
           onClick={() => tabsActions.openPlugin(localToolPlugin('taskhub'))} tooltip="Task Hub" />
         <HyperRailButton label="Hyper-Bot" icon={<BotMessageSquare />} active={activeTab === 'local-tool:bots'}
           onClick={() => tabsActions.openPlugin(localToolPlugin('bots'))} tooltip="Hyper-Bot" />

@@ -95,7 +95,7 @@ describe('HomeStack', () => {
     mockTabsState.currentIndex = 0;
     const homeHtml = renderToStaticMarkup(<HomeStack />);
     expect(homeHtml).toContain('data-mock-titlebar');
-    expect(homeHtml).toContain('padding-left:80px');
+    expect(homeHtml).toContain('padding-inline-start:80px');
     expect(homeHtml).toContain('data-mock-pagestack="local-tool:home"');
     expect(homeHtml).not.toContain('data-mock-home-top-bar');
 
@@ -103,7 +103,7 @@ describe('HomeStack', () => {
     mockTabsState.currentIndex = 0;
     const hubHtml = renderToStaticMarkup(<HomeStack />);
     expect(hubHtml).toContain('data-mock-titlebar');
-    expect(hubHtml).toContain('padding-left:80px');
+    expect(hubHtml).toContain('padding-inline-start:80px');
     expect(hubHtml).toContain('data-mock-pagestack="local-tool:taskhub"');
     expect(hubHtml).not.toContain('data-mock-home-top-bar');
 

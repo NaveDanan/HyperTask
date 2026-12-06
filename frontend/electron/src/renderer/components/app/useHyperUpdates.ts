@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { HyperUpdateState, HyperUpdatesApi } from '@shared/HyperUpdates';
+import { useTr } from '@/i18n';
 
 function getUpdatesBridge(): HyperUpdatesApi | null {
   if (typeof window === 'undefined') return null;
@@ -22,7 +23,8 @@ export interface UseHyperUpdatesResult {
 export function useHyperUpdates(): UseHyperUpdatesResult {
   const [state, setState] = useState<HyperUpdateState | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
-  const [localError, setLocalError] = useState<string | null>(null);
+  const [localErrorKey, setLocalErrorKey] = useState<string | null>(null);
+  const { tr } = useTr();
   const bridge = getUpdatesBridge();
 
   useEffect(() => {
@@ -31,7 +33,7 @@ export function useHyperUpdates(): UseHyperUpdatesResult {
     const unsubscribe = bridge.onState((next) => {
       if (alive) {
         setState(next);
-        setLocalError(null);
+        setLocalErrorKey(null);
       }
     });
     void bridge
@@ -49,16 +51,16 @@ export function useHyperUpdates(): UseHyperUpdatesResult {
   }, [bridge]);
 
   const runAction = useCallback(
-    async (invoke: (api: HyperUpdatesApi) => Promise<HyperUpdateState>, failureMessage: string) => {
+    async (invoke: (api: HyperUpdatesApi) => Promise<HyperUpdateState>, failureKey: string) => {
       const api = getUpdatesBridge();
       if (!api) return;
       setActionBusy(true);
-      setLocalError(null);
+      setLocalErrorKey(null);
       try {
         const next = await invoke(api);
         if (next) setState(next);
       } catch {
-        setLocalError(failureMessage);
+        setLocalErrorKey(failureKey);
       } finally {
         setActionBusy(false);
       }
@@ -67,30 +69,30 @@ export function useHyperUpdates(): UseHyperUpdatesResult {
   );
 
   const check = useCallback(
-    () => runAction((api) => api.check(), 'Unable to check for updates. Try again later.'),
+    () => runAction((api) => api.check(), 'hyperUpdates.checkError'),
     [runAction],
   );
   const download = useCallback(
-    () => runAction((api) => api.download(), 'Unable to download the update. Try again.'),
+    () => runAction((api) => api.download(), 'hyperUpdates.downloadError'),
     [runAction],
   );
   const cancelDownload = useCallback(
-    () => runAction((api) => api.cancelDownload(), 'Unable to cancel the download. Try again.'),
+    () => runAction((api) => api.cancelDownload(), 'hyperUpdates.cancelError'),
     [runAction],
   );
   const install = useCallback(
-    () => runAction((api) => api.install(), 'Unable to start installation. Try again or download the installer from the release page.'),
+    () => runAction((api) => api.install(), 'hyperUpdates.installError'),
     [runAction],
   );
   const openRelease = useCallback(async () => {
     const api = getUpdatesBridge();
     if (!api) return;
-    setLocalError(null);
+    setLocalErrorKey(null);
     try {
       const opened = await api.openRelease();
-      if (!opened) setLocalError('Unable to open the release page in your browser. Try again.');
+      if (!opened) setLocalErrorKey('hyperUpdates.openError');
     } catch {
-      setLocalError('Unable to open the release page in your browser. Try again.');
+      setLocalErrorKey('hyperUpdates.openError');
     }
   }, []);
 
@@ -98,7 +100,7 @@ export function useHyperUpdates(): UseHyperUpdatesResult {
     state,
     available: Boolean(bridge),
     actionBusy,
-    localError,
+    localError: localErrorKey ? tr(localErrorKey) : null,
     check,
     download,
     cancelDownload,

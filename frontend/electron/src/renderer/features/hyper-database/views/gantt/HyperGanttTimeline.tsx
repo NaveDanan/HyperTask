@@ -1,3 +1,4 @@
+import { useI18nStore, useTr } from '@/i18n';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { GanttView } from '@/components/reui/gantt/gantt-view';
@@ -5,6 +6,9 @@ import { cn } from '@/lib/utils';
 
 /** Keep all timeline rendering in ReUI; the zoom readout joins its existing control. */
 export function HyperGanttTimeline({ zoom }: { zoom: number }) {
+  const { tr } = useTr();
+  const locale = useI18nStore(state => state.locale);
+  const zoomLabel = locale === "en-US" ? String(zoom) : new Intl.NumberFormat(locale, { maximumFractionDigits: 3, useGrouping: false }).format(zoom);
   const viewRef = useRef<HTMLDivElement | null>(null);
   const [zoomControl, setZoomControl] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
@@ -14,7 +18,7 @@ export function HyperGanttTimeline({ zoom }: { zoom: number }) {
     <GanttView
       ref={viewRef}
       tabIndex={0}
-      aria-label="Task timeline"
+      aria-label={tr('hyperDatabase.taskTimeline')}
       className={cn(
         'h-full w-full',
         '[&_[data-slot=gantt-columns-menu]]:px-1 [&_[data-slot=gantt-columns-menu]]:z-30',
@@ -24,7 +28,7 @@ export function HyperGanttTimeline({ zoom }: { zoom: number }) {
       )}
     />
     {zoomControl && createPortal(
-      <span data-hyper-gantt-zoom-readout aria-label={`Zoom ${zoom}`} className="text-2xs tabular-nums text-muted-foreground">x{zoom}</span>,
+      <span dir="ltr" data-hyper-gantt-zoom-readout aria-label={tr('hyperDatabase.zoomLabel', { namedArgs: { zoom: zoomLabel } })} className="text-2xs tabular-nums text-muted-foreground">x{zoomLabel}</span>,
       zoomControl,
     )}
   </>;

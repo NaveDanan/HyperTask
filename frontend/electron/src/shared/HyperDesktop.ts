@@ -5,6 +5,9 @@ export const HYPER_DESKTOP_AUTOSTART_ARG = '--hyper-autostart';
 export const HyperDesktopChannel = {
   GetSettings: 'hyper-desktop:get-settings',
   SetSettings: 'hyper-desktop:set-settings',
+  SetLocale: 'hyper-desktop:set-locale',
+  /** Synchronous: main's copy of the saved app language, so a window with an empty renderer cache can boot in it. */
+  GetSavedLocale: 'hyper-desktop:get-saved-locale',
   OverlayResize: 'hyper-desktop:overlay-resize',
   OverlayHide: 'hyper-desktop:overlay-hide',
   OverlayOpenMain: 'hyper-desktop:overlay-open-main',
@@ -67,6 +70,9 @@ export interface HyperDesktopOverlayBounds {
 export interface HyperDesktopApi {
   getSettings(): Promise<HyperDesktopSettingsSnapshot>;
   setSettings(patch: HyperDesktopSettingsPatch): Promise<HyperDesktopSettingsSnapshot>;
+  setLocale?(locale: string): Promise<void>;
+  /** Main's copy of the saved app language (null when none was saved yet). Optional: older preloads do not have it. */
+  savedLocale?(): string | null;
   resizeOverlay(bounds: HyperDesktopOverlayBounds): Promise<void>;
   hideOverlay(): Promise<void>;
   openMain(target?: HyperDesktopOpenMainTarget): Promise<void>;

@@ -1,3 +1,4 @@
+import { tr as translate } from '@/i18n';
 import { HyperPeopleFieldIcon, hyperIsPeopleField } from '../hyper-people/HyperPeopleProperty';
 import { create, fromBinary, toBinary, type MessageInitShape } from '@bufbuild/protobuf';
 import { createStore } from 'zustand/vanilla';
@@ -339,7 +340,7 @@ export class HyperDatabaseController {
         case N.DidUpdateLayoutSettings: case N.DidUpdateDatabaseLayout: case N.DidUpdateFieldSettings:
           this.scheduleRefresh(); break;
       }
-    } catch (error) { this.patch({ error: `Database notification: ${message(error)}` }); this.scheduleRefresh(); }
+    } catch (error) { this.patch({ error: translate('hyperDatabase.databaseNotificationError', { namedArgs: { error: message(error) } }) }); this.scheduleRefresh(); }
   }
   private async mutate<T>(work: Promise<T>): Promise<T> { const value = await work; await this.refresh(); return value; }
   createRow(options: Omit<MessageInitShape<typeof CreateRowPayloadPBSchema>, 'viewId' | '$typeName'> = {}) { return this.mutate(this.backend.DatabaseEventCreateRow(create(CreateRowPayloadPBSchema, { ...options, viewId: this.viewId })).then(unwrap)); }
@@ -414,8 +415,8 @@ export class HyperDatabaseController {
     const key = rowId + ':' + fieldId + ':' + itemId;
     const run = (this.checklistQueue.get(key) ?? Promise.resolve()).catch(() => undefined).then(async () => {
       const cell = await this.loadCell(rowId, fieldId);
-      if (cell?.kind !== 'checklist' || cell.error) throw new Error('Checklist could not be loaded');
-      const item = cell.items.find(item => item.id === itemId); if (!item) throw new Error('Checklist item was deleted');
+      if (cell?.kind !== 'checklist' || cell.error) throw new Error(translate('hyperDatabase.checklistLoadError'));
+      const item = cell.items.find(item => item.id === itemId); if (!item) throw new Error(translate('hyperDatabase.checklistItemDeleted'));
       if (item.completed !== completed) await this.updateCell(rowId, fieldId, { kind: 'checklist', completedIds: [itemId] });
     }).finally(() => { if (this.checklistQueue.get(key) === run) this.checklistQueue.delete(key); });
     this.checklistQueue.set(key, run);
@@ -443,7 +444,7 @@ export class HyperDatabaseController {
     const group = this.state.groups.find(g => g.groupId === groupId);
     const field = this.state.fields.find(f => f.id === group?.fieldId);
     const option = field?.options.find(o => o.id === groupId);
-    if (!group || group.isDefault || field?.type !== FieldType.SingleSelect || !option) throw new Error('Choose a status option group');
+    if (!group || group.isDefault || field?.type !== FieldType.SingleSelect || !option) throw new Error(translate('hyperDatabase.pickStatusGroup'));
     // Rust DeleteGroup deletes its rows. Removing the option schema instead clears
     // decoded selections across linked views while preserving every card.
     const options = fromBinary(SingleSelectTypeOptionPBSchema, field.proto.typeOptionData);
@@ -489,7 +490,7 @@ export class HyperDatabaseController {
     })); await this.loadRowMeta(rowId); await this.refresh();
   }
   async addView(layout: HyperLayout, name: string) {
-    const current = this.state.view; if (!current) throw new Error('Open the database first');
+    const current = this.state.view; if (!current) throw new Error(translate('hyperDatabase.openDatabaseFirst'));
     const root = this.state.views.find(v => !this.state.views.some(p => p.id === v.parentViewId)) ?? current;
     let view = unwrap(await this.backend.views.createView({ parentViewId: root.id, name, layoutType: hyperCoreLayout(layout), ext: { database_id: this.state.databaseId } }));
     if (layout === 'gantt') { const extra = mergeViewExtra(view, { hyper_layout: 'gantt' }); unwrap(await this.backend.views.updateView({ viewId: view.id, extra })); view = { ...view, oneOfExtra: { case: 'extra', value: extra } }; }
@@ -497,7 +498,7 @@ export class HyperDatabaseController {
   }
   updateViewExtra(patch: Record<string, unknown>) {
     const run = this.extraQueue.then(async () => {
-      const view = this.state.view; if (!view) throw new Error('Open the database first');
+      const view = this.state.view; if (!view) throw new Error(translate('hyperDatabase.openDatabaseFirst'));
       const extra = mergeViewExtra(view, patch);
       unwrap(await this.backend.updateView({ viewId: view.id, oneOfExtra: { case: 'extra', value: extra } }));
       // Extra writes need only the core acknowledgement; retain the known full view.

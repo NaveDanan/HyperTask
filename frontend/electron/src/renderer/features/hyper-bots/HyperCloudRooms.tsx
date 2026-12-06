@@ -1,9 +1,11 @@
+import { useTr, useI18nStore } from '@/i18n';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { AtSign, MessageSquare, Send } from 'lucide-react';
 import type { HyperBotConfig } from '@shared/HyperBots';
-import { hyperBotIsFileTool, HYPER_BOTS_TOOLS } from '@shared/HyperBots';
+import { hyperBotIsFileTool } from '@shared/HyperBots';
 import type { HyperCloudMessage, HyperCloudResponses, HyperCloudRun } from '@shared/HyperCloud';
 import { Button } from '@/components/ui/button';
+import { hyperBotToolLabel } from './HyperBotApprovalFormat';
 import { cloudInputClass, cloudStatusLabel, HyperCloudBotSelect, HyperCloudNotice, hyperCloudError } from './HyperCloudControls';
 
 type Member = HyperCloudResponses['members'][number];
@@ -24,6 +26,7 @@ function mergeRuns(previous: HyperCloudRun[], incoming: HyperCloudRun[]) {
 }
 
 export function HyperCloudRooms({ workspaceId, userId, bots }: { workspaceId: string; userId: string; bots: HyperBotConfig[] }) {
+  const { tr } = useTr();
   const api = window.hypertask.hyperCloud;
   const [rooms, setRooms] = useState<HyperCloudResponses['rooms']>([]);
   const [roomId, setRoomId] = useState('');
@@ -61,13 +64,13 @@ export function HyperCloudRooms({ workspaceId, userId, bots }: { workspaceId: st
   }
 
   return <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] overflow-hidden lg:grid-cols-[15rem_minmax(0,1fr)] lg:grid-rows-1">
-    <aside aria-label="Shared rooms" className="max-h-60 space-y-3 overflow-auto border-b bg-muted/25 p-3 lg:max-h-none lg:border-e lg:border-b-0">
-      <h2 className="text-sm font-semibold">Shared rooms</h2>
+    <aside aria-label={tr('hyperBots.cloud.tabs.rooms')} className="max-h-60 space-y-3 overflow-auto border-b bg-muted/25 p-3 lg:max-h-none lg:border-e lg:border-b-0">
+      <h2 className="text-sm font-semibold">{tr('hyperBots.cloud.tabs.rooms')}</h2>
       <form className="flex items-end gap-2 lg:flex-wrap" onSubmit={create}>
-        <label className="grid min-w-32 flex-1 gap-1 text-xs">Room name
+        <label className="grid min-w-32 flex-1 gap-1 text-xs">{tr('hyperBots.rooms.roomName')}
           <input className={cloudInputClass} value={roomName} onChange={event => setRoomName(event.target.value)} maxLength={120} required dir="auto" />
         </label>
-        <Button type="submit" size="sm" disabled={creating || !roomName.trim()}>Create room</Button>
+        <Button type="submit" size="sm" disabled={creating || !roomName.trim()}>{tr('hyperBots.rooms.createRoom')}</Button>
       </form>
       <HyperCloudNotice loading={loading} error={error} retry={() => void load()} />
       <ul className="space-y-1">
@@ -80,13 +83,15 @@ export function HyperCloudRooms({ workspaceId, userId, bots }: { workspaceId: st
       </ul>
     </aside>
     {roomId ? <HyperCloudRoom key={roomId} workspaceId={workspaceId} roomId={roomId} userId={userId} localBots={bots} onRevoked={load} />
-      : <p className="self-center p-4 text-center text-sm text-muted-foreground">{loading ? 'Loading rooms…' : 'Create a room to start sharing with workspace members.'}</p>}
+      : <p className="self-center p-4 text-center text-sm text-muted-foreground">{loading ? tr('hyperBots.rooms.loading') : tr('hyperBots.rooms.emptyList')}</p>}
   </div>;
 }
 
 function HyperCloudRoom({ workspaceId, roomId, userId, localBots, onRevoked }: {
   workspaceId: string; roomId: string; userId: string; localBots: HyperBotConfig[]; onRevoked(): Promise<void>;
 }) {
+  const { tr, plural } = useTr();
+  const locale = useI18nStore(state => state.locale);
   const api = window.hypertask.hyperCloud;
   const [detail, setDetail] = useState<Detail>();
   // The server resends presence only on change, so a snapshot requested before a presence event must not replace it.
@@ -161,7 +166,7 @@ function HyperCloudRoom({ workspaceId, roomId, userId, localBots, onRevoked }: {
         }
         if (event.type === 'participants_changed') void refresh();
         if (event.type === 'access_revoked') {
-          setDetail(undefined); setMessages([]); setOutbox([]); setError('You no longer have access to this room.');
+          setDetail(undefined); setMessages([]); setOutbox([]); setError('hyperBots.cloud.error.roomAccess');
           void onRevoked();
         }
       }
@@ -236,7 +241,9 @@ function HyperCloudRoom({ workspaceId, roomId, userId, localBots, onRevoked }: {
   }
 
   if (!detail) return <div className="p-4"><HyperCloudNotice loading={!error} error={error} retry={() => retryRoom(value => value + 1)} /></div>;
-  const actor = (id: string) => id === userId ? 'You' : members.find(member => member.userId === id)?.name || members.find(member => member.userId === id)?.email || 'Room member';
+  const timeFormat = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' });
+  const percent = new Intl.NumberFormat(locale, { style: 'percent' });
+  const actor = (id: string) => id === userId ? tr('hyperBots.message.you') : members.find(member => member.userId === id)?.name || members.find(member => member.userId === id)?.email || tr('hyperBots.rooms.member');
   const query = body.slice(0, composer.current?.selectionStart ?? body.length).match(/(?:^|\s)@([^\n@]*)$/u)?.[1]?.toLocaleLowerCase() ?? '';
   const suggestions = detail.bots.filter(bot => bot.displayName.toLocaleLowerCase().includes(query));
   const owner = detail.participants.some(person => person.userId === userId && person.role === 'owner');
@@ -244,12 +251,12 @@ function HyperCloudRoom({ workspaceId, roomId, userId, localBots, onRevoked }: {
   return <section aria-label={detail.name} className="flex min-h-0 min-w-0 flex-col">
     <header className="border-b px-4 py-3">
       <h2 className="text-base font-semibold" dir="auto">{detail.name}</h2>
-      <p className="text-xs text-muted-foreground">{detail.participants.length} {detail.participants.length === 1 ? 'participant' : 'participants'}</p>
+      <p className="text-xs text-muted-foreground">{plural('hyperBots.rooms.participantCount', detail.participants.length)}</p>
       <HyperCloudRoomSettings detail={detail} workspaceId={workspaceId} roomId={roomId} userId={userId} owner={owner}
         members={members} localBots={localBots} update={applySnapshot} presenceVersion={() => presence.current.version} />
-      {!!detail.bots.length && <ul aria-label="Contributed bots" className="mt-2 flex flex-wrap gap-2">
+      {!!detail.bots.length && <ul aria-label={tr('hyperBots.rooms.bots')} className="mt-2 flex flex-wrap gap-2">
         {detail.bots.map(bot => <li key={bot.id} className="flex items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-1 text-xs">
-          <bdi className="font-medium">{bot.displayName}</bdi><span className="text-muted-foreground">{bot.available ? 'Online' : 'Offline'}</span>
+          <bdi className="font-medium">{bot.displayName}</bdi><span className="text-muted-foreground">{bot.available ? tr('hyperBots.rooms.online') : tr('hyperBots.rooms.offline')}</span>
         </li>)}
       </ul>}
     </header>
@@ -258,46 +265,46 @@ function HyperCloudRoom({ workspaceId, roomId, userId, localBots, onRevoked }: {
       followTail.current = area.scrollHeight - area.clientHeight - area.scrollTop < 50;
       if (area.scrollTop < 80) void loadEarlier();
     }}>
-      {earlier && <Button variant="ghost" type="button" size="sm" disabled={loadingEarlier} onClick={() => void loadEarlier()}>{loadingEarlier ? 'Loading…' : 'Load earlier messages'}</Button>}
+      {earlier && <Button variant="ghost" type="button" size="sm" disabled={loadingEarlier} onClick={() => void loadEarlier()}>{loadingEarlier ? tr('hyperBots.common.loading') : tr('hyperBots.message.loadEarlier')}</Button>}
       <HyperCloudNotice error={error} retry={() => retryRoom(value => value + 1)} />
-      {!messages.length && !outbox.length && <p className="text-sm text-muted-foreground">Start the conversation. Mention a contributed bot to request a run.</p>}
-      <ol aria-label="Room messages" className="space-y-3">
+      {!messages.length && !outbox.length && <p className="text-sm text-muted-foreground">{tr('hyperBots.rooms.empty')}</p>}
+      <ol aria-label={tr('hyperBots.rooms.messages')} className="space-y-3">
         {messages.map(message => {
           const linked = runs.find(run => run.triggerSeq === message.seq);
           return <li key={message.seq} className="space-y-1">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <bdi className="font-semibold">{message.author.kind === 'bot' ? message.author.displayName : actor(message.author.userId)}</bdi>
-              <time className="text-muted-foreground" dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time>
+              <time className="text-muted-foreground" dateTime={message.createdAt}>{timeFormat.format(new Date(message.createdAt))}</time>
             </div>
             <p dir="auto" className="max-w-prose break-words whitespace-pre-wrap text-sm">{message.text}</p>
-            {linked && <p role="status" className="text-xs text-muted-foreground"><bdi>{linked.displayName}</bdi> · {cloudStatusLabel[linked.status]}{linked.status === 'running' && linked.progress != null ? ' ' + linked.progress + '%' : ''}</p>}
+            {linked && <p role="status" className="text-xs text-muted-foreground"><bdi>{linked.displayName}</bdi> · {cloudStatusLabel(linked.status, tr)}{linked.status === 'running' && linked.progress != null ? ' ' + percent.format(linked.progress / 100) : ''}</p>}
           </li>;
         })}
         {outbox.map(row => <li key={row.clientRequestId} className="space-y-1">
-          <p className="text-xs font-semibold">You</p><p className="break-words whitespace-pre-wrap text-sm" dir="auto">{row.text}</p>
+          <p className="text-xs font-semibold">{tr('hyperBots.message.you')}</p><p className="break-words whitespace-pre-wrap text-sm" dir="auto">{row.text}</p>
           <div className="flex items-center gap-2 text-xs">
-            {row.failed ? <><span role="alert" className="text-destructive">Send failed</span><Button type="button" variant="outline" size="sm" onClick={() => void post(row)}>Retry</Button></>
-              : <span role="status" className="text-muted-foreground">Sending…</span>}
+            {row.failed ? <><span role="alert" className="text-destructive">{tr('hyperBots.rooms.sendError')}</span><Button type="button" variant="outline" size="sm" onClick={() => void post(row)}>{tr('hyperBots.common.retry')}</Button></>
+              : <span role="status" className="text-muted-foreground">{tr('hyperBots.rooms.sending')}</span>}
           </div>
         </li>)}
       </ol>
     </div>
-    <form className="relative flex items-end gap-2 border-t p-3 pr-16" onSubmit={send}>
-      {mentionOpen && !!suggestions.length && <ul aria-label="Bots to mention" className="absolute right-16 bottom-full left-3 z-10 max-h-44 overflow-auto rounded-md border bg-popover p-1 shadow-md">
+    <form className="relative flex items-end gap-2 border-t p-3 pe-16" onSubmit={send}>
+      {mentionOpen && !!suggestions.length && <ul aria-label={tr('hyperBots.rooms.mentions')} className="absolute end-16 bottom-full start-3 z-10 max-h-44 overflow-auto rounded-md border bg-popover p-1 shadow-md">
         {suggestions.map(bot => <li key={bot.id}><Button type="button" variant="ghost" size="sm" className="w-full justify-start" onClick={() => pick(bot)}>
-          <bdi>{bot.displayName}</bdi><span className="text-muted-foreground">{bot.available ? 'Online' : 'Offline'}</span>
+          <bdi>{bot.displayName}</bdi><span className="text-muted-foreground">{bot.available ? tr('hyperBots.rooms.online') : tr('hyperBots.rooms.offline')}</span>
         </Button></li>)}
       </ul>}
-      <Button type="button" variant="ghost" size="icon" aria-label="Mention a bot" aria-expanded={mentionOpen} disabled={!detail.bots.length}
+      <Button type="button" variant="ghost" size="icon" aria-label={tr('hyperBots.rooms.mentionBot')} aria-expanded={mentionOpen} disabled={!detail.bots.length}
         onClick={() => setMentionOpen(previous => !previous)}><AtSign /></Button>
-      <textarea ref={composer} value={body} rows={2} maxLength={16_384} dir="auto" className={cloudInputClass} aria-label="Shared message" placeholder="Write a shared message"
+      <textarea ref={composer} value={body} rows={2} maxLength={16_384} dir="auto" className={cloudInputClass} aria-label={tr('hyperBots.rooms.message')} placeholder={tr('hyperBots.rooms.write')}
         onChange={event => {
           const value = event.target.value;
           setBody(value);
           setMentionOpen(/(?:^|\s)@[^\n@]*$/u.test(value.slice(0, event.target.selectionStart)) && !detail.bots.some(bot => bot.id === mentionId && value.includes('@' + bot.displayName)));
         }}
         onKeyDown={event => { if (event.key === 'Escape') setMentionOpen(false); }} />
-      <Button type="submit" size="sm" disabled={!body.trim()}><Send /> Send</Button>
+      <Button type="submit" size="sm" disabled={!body.trim()}><Send className="hyper-mirror-icon" /> {tr('hyperBots.composer.send')}</Button>
     </form>
   </section>;
 }
@@ -320,6 +327,7 @@ function HyperCloudRoomSettings({ detail, workspaceId, roomId, userId, owner, me
   detail: Detail; workspaceId: string; roomId: string; userId: string; owner: boolean; members: Member[];
   localBots: HyperBotConfig[]; update(detail: Detail, presenceVersion: number): void; presenceVersion(): number;
 }) {
+  const { tr } = useTr();
   const api = window.hypertask.hyperCloud;
   const [selected, setSelected] = useState('');
   const [botId, setBotId] = useState('');
@@ -334,7 +342,7 @@ function HyperCloudRoomSettings({ detail, workspaceId, roomId, userId, owner, me
   const availableBots = localBots.filter(row => !detail.bots.some(shared => shared.ownerId === userId && shared.botId === row.id));
   const memberName = (id: string) => {
     const member = members.find(row => row.userId === id);
-    return id === userId ? 'You' : member?.name || member?.email || 'Room member';
+    return id === userId ? tr('hyperBots.message.you') : member?.name || member?.email || tr('hyperBots.rooms.member');
   };
 
   async function mutate(action: () => Promise<unknown>) {
@@ -350,37 +358,37 @@ function HyperCloudRoomSettings({ detail, workspaceId, roomId, userId, owner, me
   }
 
   return <details className="mt-2 max-h-52 overflow-auto text-sm">
-    <summary className="w-fit cursor-pointer font-medium">People and bots</summary>
+    <summary className="w-fit cursor-pointer font-medium">{tr('hyperBots.rooms.peopleAndBots')}</summary>
     <div className="mt-2 grid gap-3 lg:grid-cols-2">
       <div className="space-y-2">
-        <h3 className="text-xs font-semibold">Participants</h3>
+        <h3 className="text-xs font-semibold">{tr('hyperBots.rooms.participants')}</h3>
         <ul className="space-y-1">
           {detail.participants.map(person => <li key={person.userId} className="flex flex-wrap items-center gap-2 text-xs">
             <bdi>{memberName(person.userId)}</bdi>
-            {person.role === 'owner' && <span className="text-muted-foreground">Owner</span>}
+            {person.role === 'owner' && <span className="text-muted-foreground">{tr('hyperBots.rooms.owner')}</span>}
             {owner && person.role !== 'owner' && <Button type="button" variant="ghost" size="sm" disabled={busy}
-              aria-label={'Remove ' + memberName(person.userId)} onClick={() => void mutate(() => api.act({ type: 'removeParticipant', ...key, userId: person.userId }))}>Remove</Button>}
+              aria-label={tr('hyperBots.rooms.removeNamed', { namedArgs: { name: memberName(person.userId) } })} onClick={() => void mutate(() => api.act({ type: 'removeParticipant', ...key, userId: person.userId }))}>{tr('hyperBots.common.remove')}</Button>}
           </li>)}
         </ul>
         {owner && <form className="flex flex-wrap items-end gap-2" onSubmit={async event => {
           event.preventDefault();
           if (await mutate(() => api.act({ type: 'addParticipant', ...key, input: { userId: selected } }))) setSelected('');
         }}>
-          <label className="grid min-w-32 flex-1 gap-1 text-xs">Workspace member
+          <label className="grid min-w-32 flex-1 gap-1 text-xs">{tr('hyperBots.rooms.workspaceMember')}
             <select className={cloudInputClass} value={selected} onChange={event => setSelected(event.target.value)} required>
-              <option value="">Choose a member</option>
+              <option value="">{tr('hyperBots.rooms.chooseMember')}</option>
               {availableMembers.map(member => <option key={member.userId} value={member.userId}>{member.name || member.email} {member.name && member.email ? '(' + member.email + ')' : ''}</option>)}
             </select>
           </label>
-          <Button type="submit" size="sm" disabled={!selected || busy}>Add participant</Button>
+          <Button type="submit" size="sm" disabled={!selected || busy}>{tr('hyperBots.rooms.addParticipant')}</Button>
         </form>}
       </div>
       <div className="space-y-2">
-        <h3 className="text-xs font-semibold">Your contributed bots</h3>
+        <h3 className="text-xs font-semibold">{tr('hyperBots.rooms.yourBots')}</h3>
         <ul className="space-y-1">
           {detail.bots.filter(row => row.ownerId === userId).map(row => <li key={row.id} className="flex flex-wrap items-center gap-2 text-xs">
             <bdi>{row.displayName}</bdi><Button type="button" variant="ghost" size="sm" disabled={busy}
-              aria-label={'Revoke ' + row.displayName} onClick={() => void mutate(() => api.act({ type: 'revoke', ...key, contributionId: row.id }))}>Revoke</Button>
+              aria-label={tr('hyperBots.rooms.revokeNamed', { namedArgs: { name: row.displayName } })} onClick={() => void mutate(() => api.act({ type: 'revoke', ...key, contributionId: row.id }))}>{tr('hyperBots.rooms.revoke')}</Button>
           </li>)}
         </ul>
         {!!availableBots.length && <form className="space-y-2" onSubmit={async event => {
@@ -389,23 +397,23 @@ function HyperCloudRoomSettings({ detail, workspaceId, roomId, userId, owner, me
             setBotId(''); setName(''); setTools([]);
           }
         }}>
-          <label className="grid gap-1 text-xs">Bot
+          <label className="grid gap-1 text-xs">{tr('hyperBots.approval.bot')}
             <HyperCloudBotSelect bots={availableBots} value={botId} onChange={id => {
               setBotId(id); setName(localBots.find(row => row.id === id)?.name ?? ''); setTools([]);
             }} />
           </label>
           {bot && <>
-            <label className="grid gap-1 text-xs">Display name
+            <label className="grid gap-1 text-xs">{tr('hyperBots.rooms.displayName')}
               <input className={cloudInputClass} value={name} onChange={event => setName(event.target.value)} required maxLength={120} dir="auto" />
             </label>
             {!!sharedTools.length && <fieldset className="space-y-1 text-xs">
-              <legend className="font-medium">Allowed capabilities</legend>
+              <legend className="font-medium">{tr('hyperBots.rooms.capabilities')}</legend>
               {sharedTools.map(tool => <label key={tool} className="flex items-center gap-2">
                 <input type="checkbox" checked={tools.includes(tool)} onChange={event => setTools(current => event.target.checked ? [...current, tool] : current.filter(name => name !== tool))} />
-                {HYPER_BOTS_TOOLS[tool].label}
+                {hyperBotToolLabel(tool, tr)}
               </label>)}
             </fieldset>}
-            <Button type="submit" size="sm" disabled={busy || !name.trim()}>Contribute bot</Button>
+            <Button type="submit" size="sm" disabled={busy || !name.trim()}>{tr('hyperBots.rooms.contribute')}</Button>
           </>}
         </form>}
       </div>

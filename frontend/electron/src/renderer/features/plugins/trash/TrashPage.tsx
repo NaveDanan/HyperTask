@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useStore } from 'zustand';
 import type { TrashPB } from '@shared/protobuf/hyper-folder/trash_pb';
-import { tr, useTr } from '@/i18n';
+import { tr, useI18nStore, useTr } from '@/i18n';
 import { FileText, RotateCcw, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -41,7 +41,7 @@ function TopBar({ store, title }: { store: TrashStore; title?: string }) {
   return (
     <div className="flex h-10 shrink-0 items-center gap-2">
       <h1 className="text-lg font-semibold tracking-tight">{title ?? tr('trash.text')}</h1>
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ms-auto flex items-center gap-2">
         <Button variant="outline" size="sm" onClick={() => showCancelAndConfirmDialog({
           confirmLabel: tr('trash.restore'), title: tr('trash.confirmRestoreAll.title'), description: tr('trash.confirmRestoreAll.caption'), onConfirm: () => void store.restoreAll(),
         })}><RotateCcw className="size-4" />{tr('trash.restoreAll')}</Button>
@@ -61,18 +61,19 @@ function TrashHeader() {
         <TableHead className="text-xs font-medium text-muted-foreground">{tr('trash.pageHeader.fileName')}</TableHead>
         <TableHead className="text-xs font-medium text-muted-foreground">{tr('trash.pageHeader.lastModified')}</TableHead>
         <TableHead className="text-xs font-medium text-muted-foreground">{tr('trash.pageHeader.created')}</TableHead>
-        <TableHead><span className="sr-only">Actions</span></TableHead>
+        <TableHead><span className="sr-only">{tr('hyperView.actions')}</span></TableHead>
       </TableRow>
     </TableHeader>
   );
 }
 
 function TrashCell({ object, onRestore, onDelete }: { object: TrashPB; onRestore: () => void; onDelete: () => void }) {
+  const locale = useI18nStore(state => state.locale);
   return (
     <TableRow className="group/row">
       <TableCell><span className="flex max-w-64 items-center gap-2"><FileText className="size-4 shrink-0 text-muted-foreground" /><span className="truncate">{object.name || tr('menuAppHeader.defaultNewPageName')}</span></span></TableCell>
-      <TableCell className="text-muted-foreground tabular-nums">{formatTrashDate(object.modifiedTime)}</TableCell>
-      <TableCell className="text-muted-foreground tabular-nums">{formatTrashDate(object.createTime)}</TableCell>
+      <TableCell className="text-muted-foreground tabular-nums">{formatTrashDate(object.modifiedTime, locale)}</TableCell>
+      <TableCell className="text-muted-foreground tabular-nums">{formatTrashDate(object.createTime, locale)}</TableCell>
       <TableCell>
         <div className="flex justify-end gap-1 opacity-0 group-hover/row:opacity-100 focus-within:opacity-100">
           <Tooltip message={tr('trash.restore')}><Button variant="ghost" size="icon-sm" aria-label={tr('trash.restore')} onClick={onRestore}><RotateCcw className="size-4" /></Button></Tooltip>

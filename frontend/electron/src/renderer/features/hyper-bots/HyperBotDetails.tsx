@@ -1,4 +1,5 @@
 // Ported from bot-hq (web/src/components/DetailsPanel.tsx), Copyright (c) 2026 Nick Vasilescu, MIT License. See features/hyper-bots/NOTICE.md.
+import { useI18nStore, useTr } from '@/i18n';
 import { useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, FolderOpen, Settings, X } from 'lucide-react';
 import type { HyperBotConfig, HyperBotsSnapshot } from '@shared/HyperBots';
@@ -39,49 +40,51 @@ export function HyperBotDetails({ state, actions, bot, name, members, onClose, o
   onPersonalization: () => void;
   onFiles?: () => void;
 }) {
+  const { tr, plural } = useTr();
+  const locale = useI18nStore(state => state.locale);
   const [tab, setTab] = useState<'activity' | 'tools'>('activity'), snapshot = state.snapshot;
   const room = snapshot.settings.rooms.find(row => row.id === snapshot.roomId)!;
   const decided = snapshot.approvals.filter(row => row.status !== 'pending').slice(-20);
-  return <aside className="details" style={botVars(bot && hyperBotAvatarOf(bot).color)} aria-label="Conversation details"><div className="details__top"><button type="button" className="icon-btn icon-btn--bordered details__gear" onClick={onSettings} aria-label={bot ? 'Bot settings' : 'Group settings'}><Settings size={16} /></button><button type="button" className="icon-btn icon-btn--bordered" onClick={onClose} aria-label="Close details"><X size={16} /></button></div>
-  <div className="details__scroll"><div className="details__hero"><div className="details__who">{bot ? <HyperBotAvatarFor bot={bot} size={36} /> : <HyperBotMembersAvatar bots={members} size={36} />}<div className="details__who-text"><div className="details__who-head"><span className="details__who-name" title={name}>{name}</span>{bot && <span className="details__model" title={bot.model || snapshot.connections.model.defaultModel || 'Endpoint default'}>{bot.model || snapshot.connections.model.defaultModel || 'Default'}</span>}</div><div className="details__who-sub">{bot ? hyperBotType(bot) : members.length + ' members'}</div></div></div>
-    {bot && onFiles && <Button type="button" variant="outline" size="sm" className="w-full justify-start" onClick={onFiles}><FolderOpen aria-hidden="true" />Files<ChevronRight className="ms-auto rtl:rotate-180" aria-hidden="true" /></Button>}
+  return <aside className="details" style={botVars(bot && hyperBotAvatarOf(bot).color)} aria-label={tr('hyperBots.details.label')}><div className="details__top"><button type="button" className="icon-btn icon-btn--bordered details__gear" onClick={onSettings} aria-label={bot ? tr('hyperBots.common.botSettings') : tr('hyperBots.common.groupSettings')}><Settings size={16} /></button><button type="button" className="icon-btn icon-btn--bordered" onClick={onClose} aria-label={tr('hyperBots.details.close')}><X size={16} /></button></div>
+  <div className="details__scroll"><div className="details__hero"><div className="details__who">{bot ? <HyperBotAvatarFor bot={bot} size={36} /> : <HyperBotMembersAvatar bots={members} size={36} />}<div className="details__who-text"><div className="details__who-head"><span className="details__who-name" dir="auto" title={name}>{name}</span>{bot && <span className="details__model" title={bot.model || snapshot.connections.model.defaultModel || tr('hyperBots.common.endpointDefault')}>{bot.model || snapshot.connections.model.defaultModel || tr('hyperBots.details.default')}</span>}</div><div className="details__who-sub">{bot ? hyperBotType(bot) : plural('hyperBots.details.memberCount', members.length)}</div></div></div>
+    {bot && onFiles && <Button type="button" variant="outline" size="sm" className="w-full justify-start" onClick={onFiles}><FolderOpen aria-hidden="true" />{tr('hyperBots.common.files')}<ChevronRight className="ms-auto hyper-mirror-icon" aria-hidden="true" /></Button>}
   </div>
-    {bot && <div className="details__tabs"><div className="segmented" role="tablist" aria-label="Conversation details sections"><button type="button" role="tab" aria-selected={tab === 'activity'} className={cn(tab === 'activity' && 'is-active')} onClick={() => setTab('activity')}>Activity</button>{bot && <button type="button" role="tab" aria-selected={tab === 'tools'} className={cn(tab === 'tools' && 'is-active')} onClick={() => setTab('tools')}>Tools</button>}</div></div>}
+    {bot && <div className="details__tabs"><div className="segmented" role="tablist" aria-label={tr('hyperBots.details.sections')}><button type="button" role="tab" aria-selected={tab === 'activity'} className={cn(tab === 'activity' && 'is-active')} onClick={() => setTab('activity')}>{tr('hyperBots.details.activity')}</button>{bot && <button type="button" role="tab" aria-selected={tab === 'tools'} className={cn(tab === 'tools' && 'is-active')} onClick={() => setTab('tools')}>{tr('hyperBots.details.tools')}</button>}</div></div>}
     {tab === 'tools' && bot
       ? <HyperBotTools settings={snapshot.settings} bot={bot} saving={state.saving} error={state.settingsError} onSave={actions.saveSettings} />
       : <div className="details__sections details__activity">
         {bot ? <>
-          <HyperBotActivitySection title="Connections">
+          <HyperBotActivitySection title={tr('hyperBots.connections.title')}>
             <HyperBotConnections connections={snapshot.connections} connectedOnly />
           </HyperBotActivitySection>
-          <HyperBotActivitySection title="Engine">
+          <HyperBotActivitySection title={tr('hyperBots.details.engine')}>
             <HyperBotEngine bot={bot} settings={snapshot.settings} connection={snapshot.connections.model} models={state.models} saving={state.saving} error={state.settingsError} onSave={actions.saveSettings} />
           </HyperBotActivitySection>
-          <HyperBotActivitySection title="Dedicated skills & tools" lazy>
+          <HyperBotActivitySection title={tr('hyperBots.details.dedicated')} lazy>
             <HyperBotDedicatedAssets botId={bot.id} />
           </HyperBotActivitySection>
-          <HyperBotActivitySection title="Memory & Soul">
+          <HyperBotActivitySection title={tr('hyperBots.common.memorySoul')}>
             <Button type="button" variant="ghost" className="panel-row panel-row--action" onClick={onPersonalization}>
-              Open Memory &amp; Soul<ChevronRight className="ms-auto rtl:rotate-180" aria-hidden="true" />
+              {tr('hyperBots.details.openMemorySoul')}<ChevronRight className="ms-auto hyper-mirror-icon" aria-hidden="true" />
             </Button>
           </HyperBotActivitySection>
-        </> : <HyperBotActivitySection title="Members">
+        </> : <HyperBotActivitySection title={tr('hyperBots.details.members')}>
           <HyperBotMembers room={room} settings={snapshot.settings} saving={state.saving} error={state.settingsError} onSave={actions.saveSettings} />
         </HyperBotActivitySection>}
-        {!!snapshot.memoryActivity?.length && <HyperBotActivitySection title="Memory & Soul updates">
+        {!!snapshot.memoryActivity?.length && <HyperBotActivitySection title={tr('hyperBots.details.updates')}>
           <ul className="panel-card hb-memory-activity">
             {[...snapshot.memoryActivity].reverse().map(update => <li key={update.id} className="panel-row">
-              <span className="panel-row__text">{update.summary}</span>
-              <time dateTime={update.at} className="hb-memory-time">{new Date(update.at).toLocaleString()}</time>
+              <span className="panel-row__text" dir="auto">{update.summary}</span>
+              <time dateTime={update.at} className="hb-memory-time">{new Date(update.at).toLocaleString(locale)}</time>
             </li>)}
             {bot && <li><Button type="button" variant="ghost" className="panel-row panel-row--action" onClick={onPersonalization}>
-              Review or undo in Memory &amp; Soul<ChevronRight className="ms-auto rtl:rotate-180" aria-hidden="true" />
+              {tr('hyperBots.details.reviewMemorySoul')}<ChevronRight className="ms-auto hyper-mirror-icon" aria-hidden="true" />
             </Button></li>}
           </ul>
         </HyperBotActivitySection>}
-        <HyperBotActivitySection title="Recent decisions">
+        <HyperBotActivitySection title={tr('hyperBots.details.recentDecisions')}>
           <div className="panel-card decisions">
-            {decided.length ? <HyperBotsDecided approvals={decided} settings={snapshot.settings} flat /> : <p className="panel-empty">No decisions in this conversation yet.</p>}
+            {decided.length ? <HyperBotsDecided approvals={decided} settings={snapshot.settings} flat /> : <p className="panel-empty">{tr('hyperBots.details.noDecisions')}</p>}
           </div>
         </HyperBotActivitySection>
       </div>}

@@ -91,6 +91,9 @@ describe('HyperUpdateControlView', () => {
       releaseUri: 'https://updates.internal/releases.json',
     };
     expect(hyperUpdateProgressLabel(state)).toBe('50% · 5.0 of 10.0 MB');
+    // English shows sizes without a thousands separator, as before.
+    expect(hyperUpdateProgressLabel({ ...state, progress: { received: 1_073_741_824, total: 2_147_483_648 } }))
+      .toBe('50% · 1024.0 of 2048.0 MB');
     const markup = renderToStaticMarkup(<HyperUpdateControlView state={state} open={true} {...noopHandlers} />);
     expect(markup).toContain('50% · 5.0 of 10.0 MB');
     expect(markup).toContain('Cancel download');

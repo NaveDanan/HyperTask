@@ -182,11 +182,33 @@ function previewCell(cell: WriteValue): string {
   if (cell !== null && typeof cell === 'object') return `formula ${visible(cell.formula)}`;
   return typeof cell === 'string' ? visible(JSON.stringify(cell)) : JSON.stringify(cell);
 }
+const PREVIEW_ROWS = 8;
+const PREVIEW_CHARS = 1500;
+/** Most characters the folded "every value" row holds (an approval card row keeps 20,000). */
+const ALL_VALUES_CHARS = 19_000;
+/** The first rows, cut at PREVIEW_CHARS; how many rows it leaves out is said on its own row, never inside this text. */
+const previewText = (values: WriteValue[][]) => values.slice(0, PREVIEW_ROWS).map(row => row.map(previewCell).join(', ')).join('\n');
 function previewValues(values: WriteValue[][]): string {
-  const rows = values.slice(0, 8).map(row => row.map(previewCell).join(', '));
-  if (values.length > 8) rows.push(`… (${values.length - 8} more row(s))`);
-  const joined = rows.join('\n');
-  return joined.length > 1500 ? joined.slice(0, 1500) + '…' : joined;
+  const joined = previewText(values);
+  return joined.length > PREVIEW_CHARS ? joined.slice(0, PREVIEW_CHARS) + '…' : joined;
+}
+/** Whether the preview leaves something out: rows past the first PREVIEW_ROWS, or text past PREVIEW_CHARS. */
+const previewPartial = (values: WriteValue[][]) => values.length > PREVIEW_ROWS || previewText(values).length > PREVIEW_CHARS;
+/** The rows and columns written and how many rows the preview leaves out, kept apart so a long preview never hides it. */
+function valuesCount(values: WriteValue[][]): string {
+  const rows = values.length, columns = values[0]?.length ?? 0;
+  const size = `${rows} row${rows === 1 ? '' : 's'} × ${columns} column${columns === 1 ? '' : 's'}`;
+  const shown = Math.min(rows, PREVIEW_ROWS);
+  const cut = previewText(values).length > PREVIEW_CHARS ? '; the preview is shortened' : '';
+  return rows > shown ? `${size}: the preview shows the first ${shown}; ${rows - shown} more row${rows - shown === 1 ? '' : 's'} not shown${cut}` : `${size}${cut}`;
+}
+/** Every value, row by row, folded on the card for the owner to open. Values too long for the card are named, not cut silently. */
+function allValues(values: WriteValue[][]): string | null {
+  if (!previewPartial(values)) return null;
+  const text = values.map((row, index) => `${index + 1}: ${row.map(previewCell).join(', ')}`).join('\n');
+  return text.length > ALL_VALUES_CHARS
+    ? text.slice(0, ALL_VALUES_CHARS) + `…\n(${text.length - ALL_VALUES_CHARS} more characters: the full call is under Details)`
+    : text;
 }
 
 async function listWorkbooks(bridge: HyperArtifactBridge, signal: AbortSignal): Promise<LiveWorkbookInfo[]> {
@@ -507,6 +529,11 @@ export function hyperBotExcelLiveTools(
               : { label: 'Saving', value: 'Not saved: the workbook stays open with unsaved edits.' },
             { label: 'Values', value: previewValues(args.values), long: true },
           ];
+          // The counts sit on their own row, outside the preview, so a long preview can never cut them off; every value
+          // is on a folded row the owner can open.
+          const all = allValues(args.values);
+          card.splice(card.length - 1, 0, { id: 'excel-size', label: 'Size', value: valuesCount(args.values) });
+          if (all !== null) card.push({ id: 'excel-all-values', label: 'All values', value: all, long: true, folded: true });
           return { destination: `Excel · ${visible(book.name)} · ${visible(sheet)}!${shape.address}`, fingerprint: writeFingerprint(book, sheet, args), card };
         },
       },

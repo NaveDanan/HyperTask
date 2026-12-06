@@ -16,6 +16,7 @@ import {
 } from "react"
 import {
   mergeGanttI18n,
+  useHyperGanttLocale,
   type GanttI18nConfig,
   type GanttI18nOverrides,
 } from "@/components/reui/gantt/gantt-i18n"
@@ -867,8 +868,10 @@ function createGanttStore<TData>(
 function useGanttState<TData = unknown>(
   options: UseGanttStateOptions<TData> = {}
 ): GanttInstance<TData> {
-  const [store] = useState(() => createGanttStore<TData>(options))
-  const changed = store.setOptions(options)
+  const localized = useHyperGanttLocale(options.i18n)
+  const resolved = { ...options, i18n: localized.i18n, locale: options.locale ?? localized.locale }
+  const [store] = useState(() => createGanttStore<TData>(resolved))
+  const changed = store.setOptions(resolved)
   const changedRef = useRef(false)
   if (changed) changedRef.current = true
   useLayoutEffect(() => {

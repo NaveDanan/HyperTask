@@ -1095,7 +1095,7 @@ function DataGridTableBase({ children }: { children: ReactNode }) {
           : undefined
       }
       className={cn(
-        "text-foreground caption-bottom text-left align-middle text-sm font-normal rtl:text-right",
+        "text-foreground caption-bottom text-start align-middle text-sm font-normal",
         /* Opaque surfaces (pinned cells, the footer band, their premixed
            tints) read --data-grid-surface and fall back to --background;
            inside a Card that is the wrong token, so they follow --card. The
@@ -1454,7 +1454,7 @@ function DataGridTableHeadRowCell<TData extends object>({
         isLastStartPinned ? "start" : isFirstEndPinned ? "end" : undefined
       }
       className={cn(
-        "text-foreground relative h-10 text-left align-middle font-medium rtl:text-right [&:has([role=checkbox])]:pe-0",
+        "text-foreground relative h-10 text-start align-middle font-medium [&:has([role=checkbox])]:pe-0",
         headerCellSpacing,
         isBanded && "align-bottom",
         props.tableLayout?.headerBackground && "bg-muted",
@@ -1885,9 +1885,9 @@ function DataGridTableBody({ children }: { children: ReactNode }) {
       data-slot="data-grid-table-body"
       className={cn(
         props.tableLayout?.rowRounded &&
-          "[&_td:first-child]:rounded-l-lg",
+          "[&_td:first-child]:rounded-s-lg",
         props.tableLayout?.rowRounded &&
-          "[&_td:last-child]:rounded-r-lg",
+          "[&_td:last-child]:rounded-e-lg",
         props.tableClassNames?.body
       )}
     >
@@ -2850,7 +2850,7 @@ function DataGridTableBodyRows<TData extends object>({
         >
           <div className="flex items-center justify-center">
             <svg
-              className="text-muted-foreground mr-3 -ml-1 h-5 w-5 animate-spin"
+              className="text-muted-foreground me-3 -ms-1 h-5 w-5 animate-spin"
               xmlns="http://www.w3.org/2000/svg"
               fill="none"
               viewBox="0 0 24 24"

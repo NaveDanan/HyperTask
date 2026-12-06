@@ -1,6 +1,7 @@
 // Copied from t3code (packages/client-runtime/src/errors/translatable.ts), Copyright (c) 2026 T3 Tools Inc., MIT License.
 // See src/shared/hyper-voice/NOTICE.md.
-import { decodeMsg, decodeOptions, mFallback } from "gt-i18n";
+import { decodeMsg, decodeOptions } from "gt-i18n";
+import { m } from './gt';
 import type { MFunctionType } from "gt-i18n/types";
 import * as Schema from "effect/Schema";
 
@@ -19,7 +20,7 @@ export function markedTextEnglish(text: MarkedText): string {
   return text.map(englishSentence).join(" ");
 }
 
-export function resolveMarkedText(text: MarkedText, resolve: MFunctionType = mFallback): string {
+export function resolveMarkedText(text: MarkedText, resolve: MFunctionType = m): string {
   return text.map((sentence) => resolve(sentence)).join(" ");
 }
 
@@ -53,7 +54,7 @@ export function errorI18nMessage(error: unknown): MarkedText | undefined {
  */
 export function errorDisplayMessage(
   error: unknown,
-  resolve: MFunctionType = mFallback,
+  resolve: MFunctionType = m,
 ): string | null {
   const text = errorI18nMessage(error);
   if (text !== undefined) return resolveMarkedText(text, resolve);
@@ -69,7 +70,7 @@ export function errorDisplayMessage(
  */
 export function thrownErrorMessage(
   error: unknown,
-  resolve: MFunctionType = mFallback,
+  resolve: MFunctionType = m,
 ): string | null {
   if (!(error instanceof Error)) return null;
   const text = errorI18nMessage(error);

@@ -1,5 +1,6 @@
 // Copied from t3code (apps/web/src/components/settings/SpeechModelComparison.tsx), Copyright (c) 2026 T3 Tools Inc., MIT License.
 // See src/shared/hyper-voice/NOTICE.md.
+import { useTr } from '@/i18n';
 import type { EnvironmentSpeechModel, SpeechBenchmarkTier } from "@shared/hyper-voice/speech";
 import { T, useLocale, Var } from "../gt";
 
@@ -62,6 +63,7 @@ export function ModelBenchmarks({
   /** Plain facts, such as language count and size, shown after the scores. */
   facts: readonly string[];
 }) {
+  const { tr } = useTr();
   const locale = useLocale();
   const data = model.benchmark;
   const seconds = tier === undefined ? undefined : data?.secondsPer30s[tier];
@@ -84,12 +86,10 @@ export function ModelBenchmarks({
                 <strong className="font-medium text-foreground">
                   <Var>{score.grade}</Var>
                 </strong>{" "}
-                (<Var>{score.errorPercent}</Var>% error)
-              </T>
+                (<Var>{score.errorPercent}</Var>{tr('hyperVoice.speechModelComparison.error')}</T>
             ) : (
               <T>
-                <Var>{languageLabel(code, locale)}</Var>: not benchmarked
-              </T>
+                <Var>{languageLabel(code, locale)}</Var>{tr('hyperVoice.speechModelComparison.notBenchmarked')}</T>
             )}
           </span>
         );
@@ -97,17 +97,13 @@ export function ModelBenchmarks({
       {data ? (
         <span>
           {seconds === undefined ? (
-            <T>Speed: update server for this benchmark</T>
+            <T>{tr('hyperVoice.speechModelComparison.speedUpdateServerForThisBenchmark')}</T>
           ) : seconds === null ? (
-            <T>Speed: not benchmarked</T>
+            <T>{tr('hyperVoice.speechModelComparison.speedNotBenchmarked')}</T>
           ) : (
-            <T>
-              Speed:{" "}
+            <T>{tr('hyperVoice.speechModelComparison.speed')}{" "}
               <strong className="font-medium text-foreground">
-                <Var>{Number(seconds.toFixed(2))}</Var> s
-              </strong>{" "}
-              / 30 s
-            </T>
+                <Var>{Number(seconds.toFixed(2))}</Var>{tr('hyperVoice.speechModelComparison.s')}</strong>{" "}{tr('hyperVoice.speechModelComparison.s2')}</T>
           )}
         </span>
       ) : null}

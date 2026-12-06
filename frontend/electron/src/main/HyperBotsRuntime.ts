@@ -4,10 +4,10 @@ import { EventEmitter } from 'node:events';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
-  HYPER_CLOUD_RUN_APPROVAL, HYPER_BOTS_DEFAULT_SETTINGS, HYPER_BOTS_TOOLS, HYPER_BOTS_PERMISSION_LEVELS, HYPER_BOTS_READ_POLICIES, HYPER_BOT_AVATAR_SHAPES, HYPER_BOT_AVATAR_COLORS, hyperBotsMailDelivery, hyperBotsUpgraded, hyperBotsWithDirectRooms, hyperBotsWithArtifactTools, hyperBotsToolPolicy,
+  HYPER_CLOUD_RUN_APPROVAL, HYPER_BOTS_DEFAULT_SETTINGS, HYPER_BOTS_TOOLS, HYPER_BOTS_PERMISSION_LEVELS, HYPER_BOTS_READ_POLICIES, HYPER_BOT_AVATAR_SHAPES, HYPER_BOT_AVATAR_COLORS, hyperBotsDraftOnly, hyperBotsMailDelivery, hyperBotsUpgraded, hyperBotsWithDirectRooms, hyperBotsWithArtifactTools, hyperBotsToolPolicy,
   HYPER_BOT_ARTIFACT_TOOLS, HYPER_BOT_ARTIFACT_TEMPLATE_TOOLS, hyperBotsWithArtifactTemplateTools, HYPER_BOT_FILE_TOOLS, HYPER_BOT_VAULT_TOOLS, hyperBotIsFileTool, hyperBotIsVaultTool,
   hyperBotIsExcelLiveTool, hyperBotUniqueId, type HyperBotsConnectionState,
-  type HyperBotConfig, type HyperBotsAccess, type HyperBotsApproval, type HyperBotsCardRow, type HyperBotsDelivery, type HyperBotsEvent, type HyperBotsMessage, type HyperBotsPostInput, type HyperBotsEditInput,
+  type HyperBotConfig, type HyperBotsAccess, type HyperBotsApproval, type HyperBotsCardRow, type HyperBotsDelivery, type HyperBotsDisplayText, type HyperBotsEvent, type HyperBotsMessage, type HyperBotsPostInput, type HyperBotsEditInput,
   type HyperBotsPosted, type HyperBotsRoom, type HyperBotsRunSummary, type HyperBotsSettings, type HyperBotsSnapshot, type HyperBotsToolName,
   type HyperBotsFileWrite,
 } from '@shared/HyperBots';
@@ -40,7 +40,9 @@ import {
  * `card`: the lines the owner approves (sender, recipients, the text); refreshed with the destination.
  * `newFilesOnly` / `projectWrite`: a file call that only adds files / writes into a project files folder (see hyperBotsToolPolicy).
  */
-export type HyperBotsBinding = { destination: string; fingerprint: string; card?: HyperBotsCardRow[]; newFilesOnly?: true; projectWrite?: true };
+export type HyperBotsBinding = { destination: string; fingerprint: string; card?: HyperBotsCardRow[]; newFilesOnly?: true; projectWrite?: true;
+  /** `destination` as a template the renderer shows in the owner's language. */
+  destinationText?: HyperBotsDisplayText };
 /** What a file tool may read besides its folder: the files the owner attached to the request (read-only, bot folder). */
 export type HyperBotsToolContext = { uploads?: readonly HyperBotAttachment[] };
 
@@ -124,6 +126,7 @@ const ID = /^[a-z0-9-]{1,32}$/;
 const MENTION = /@([a-z0-9-]{1,32})/g;
 const DECLINED = JSON.stringify({ error: 'The owner declined this call.' });
 const DESTINATION_CHANGED = 'The destination or item changed after approval. Ask the owner to start a new turn.';
+const DRAFT_ONLY = 'This request was to save a draft only, and it was not approved as a draft; nothing was sent.';
 const PERSONALIZATION_CHANGED = 'Memory & Soul changed during this request. Start a new turn to use the current preferences.';
 const UNKNOWN = JSON.stringify({ error: 'Outcome unknown; the call was not retried.' });
 const NO_MODEL = 'Choose a model in Settings → Connections → AI endpoint or in the bot settings.';
@@ -1143,6 +1146,8 @@ export class HyperBotsRuntime {
     }
     if (current.tool === PROJECT_SHARE && approved && delivery !== 'send') throw new HyperBotsRuntimeError('invalid', 'Use Share and invite to approve project sharing.');
     if (approved && choice && !delivery) throw new HyperBotsRuntimeError('invalid', 'Choose Send or Save to Drafts.');
+    // The bot asked for a draft: Send is never a way to approve it.
+    if (approved && delivery === 'send' && hyperBotsDraftOnly(current.tool, current.args)) throw new HyperBotsRuntimeError('invalid', 'This request is to save a draft only; use Save to Drafts.');
     if (delivery && (!approved || !choice)) throw new HyperBotsRuntimeError('invalid', 'Only an approved mail write takes Send or Save to Drafts.');
     const a = this.store.transitionApproval(approvalId, ['pending'], approved ? 'approved' : 'denied', { decidedBy: 'owner', delivery: delivery ?? null });
     if (!a) throw new HyperBotsRuntimeError('not_pending', `This approval is already ${this.store.getApproval(approvalId)?.status ?? 'gone'}.`);
@@ -1762,7 +1767,7 @@ export class HyperBotsRuntime {
       const { approval, created } = this.store.createApproval({
         runId: run.id, roomId: run.roomId, botId: run.botId, toolCallId: call.id, tool: tool.name, access: tool.access, args, summary: line,
         turnId: standalone ? undefined : turnId, status: turnApproval ? (turnApproval.approved ? 'approved' : 'denied') : auto ? 'approved' : 'pending',
-        decidedBy: turnApproval ? 'owner' : auto ? 'policy' : null, destination: bound?.destination ?? null, fingerprint: bound?.fingerprint ?? null,
+        decidedBy: turnApproval ? 'owner' : auto ? 'policy' : null, destination: bound?.destination ?? null, destinationText: bound?.destinationText ?? null, fingerprint: bound?.fingerprint ?? null,
         delivery: turnApproval?.approved || auto ? hyperBotsMailDelivery(connector, args, turnApproval?.delivery ?? 'send') : null,
         ...(alias && { customToolId: alias.id }),
         card: bound?.card ?? null,
@@ -1864,7 +1869,7 @@ export class HyperBotsRuntime {
     const undelivered = !!HYPER_BOTS_TOOLS[cur.tool as HyperBotsToolName]?.delivery && cur.delivery !== 'send' && cur.delivery !== 'draft';
     if (cur.access === 'write' && cur.turnId && !isCloudRoom(run.roomId)) {
       const back = this.store.transitionApproval(cur.id, ['approved'], 'pending', {
-        turnId: null, decidedBy: null, delivery: null, destination: bound?.destination ?? cur.destination,
+        turnId: null, decidedBy: null, delivery: null, destination: bound?.destination ?? cur.destination, ...(bound && { destinationText: bound.destinationText ?? null }),
         fingerprint: bound?.fingerprint ?? null, card: bound?.card ?? cur.card,
       });
       if (back) this.emitApproval(back);
@@ -1884,9 +1889,15 @@ export class HyperBotsRuntime {
     if (revoked || moved || undelivered) {
       // The owner decides again: the policy no longer covers it, or it would now go somewhere else.
       const back = this.store.transitionApproval(cur.id, ['approved'], 'pending', {
-        decidedBy: null, delivery: null, ...(moved ? { destination: bound?.destination ?? null, fingerprint: bound?.fingerprint ?? null, card: bound?.card ?? null } : {}),
+        decidedBy: null, delivery: null, ...(moved ? { destination: bound?.destination ?? null, destinationText: bound?.destinationText ?? null, fingerprint: bound?.fingerprint ?? null, card: bound?.card ?? null } : {}),
       });
       if (back) this.emitApproval(back);
+      return this.resolve(cur.id);
+    }
+    // A draft-only request never sends, whatever decision was stored (an approval saved by an earlier version may say Send).
+    if (hyperBotsDraftOnly(cur.tool, cur.args) && cur.delivery !== 'draft') {
+      const failed = this.store.transitionApproval(cur.id, ['approved'], 'failed', { error: DRAFT_ONLY, result: errJson(DRAFT_ONLY) });
+      if (failed) this.emitApproval(failed);
       return this.resolve(cur.id);
     }
     const claimed = this.store.transitionApproval(cur.id, ['approved'], 'executing');

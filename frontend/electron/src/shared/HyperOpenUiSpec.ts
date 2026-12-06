@@ -468,6 +468,10 @@ const TK = {
   True: 10, False: 11, Null: 12, EOF: 13, Str: 14, Num: 15, Ident: 16, Type: 17, StateVar: 18, Dot: 19,
   Minus: 21, Not: 33, Question: 34, BuiltinCall: 35,
 } as const;
+export function hyperOpenUiStringLiterals(source: string): string[] {
+  return tokenize(source).flatMap(token => token.t === TK.Str && typeof token.v === 'string' ? [token.v] : []);
+}
+
 const BINARY_TOKENS = new Set([20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]);
 const MEMBER_FIELD_TOKENS = new Set<number>([TK.Ident, TK.Type, TK.Str, TK.Num, TK.StateVar]);
 // A PascalCase name followed by `(` is a call unless it names a builtin (those need `@`); the lenient parser

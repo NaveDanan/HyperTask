@@ -15,7 +15,7 @@ export const floatingSurfaceClass =
 
 /** Same classes as shadcn DropdownMenuItem (base-nova), with hover instead of focus. */
 export const menuRowClass =
-  'group/menu-row relative flex w-full min-w-0 cursor-default items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-sm outline-none select-none ' +
+  'group/menu-row relative flex w-full min-w-0 cursor-default items-center gap-1.5 rounded-md px-1.5 py-1 text-start text-sm outline-none select-none ' +
   'hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground ' +
   'data-[highlighted=true]:bg-accent data-[highlighted=true]:text-accent-foreground ' +
   'data-[variant=destructive]:text-destructive data-[variant=destructive]:hover:bg-destructive/10 dark:data-[variant=destructive]:hover:bg-destructive/20 ' +
@@ -54,10 +54,10 @@ export const MenuRow = forwardRef<HTMLButtonElement, MenuRowProps>(function Menu
         <span className="truncate">{label}</span>
         {description && <span className="text-xs leading-snug text-muted-foreground">{description}</span>}
       </span>
-      {shortcut && <span className="ml-auto pl-3 text-xs tracking-widest text-muted-foreground">{shortcut}</span>}
+      {shortcut && <span className="ms-auto ps-3 text-xs tracking-widest text-muted-foreground">{shortcut}</span>}
       {trailing}
-      {checked && <Check className="ml-auto text-foreground" />}
-      {submenu && <ChevronRight className="ml-auto text-muted-foreground" />}
+      {checked && <Check className="ms-auto text-foreground" />}
+      {submenu && <ChevronRight className="hyper-mirror-icon ms-auto text-muted-foreground" />}
     </button>
   );
 });

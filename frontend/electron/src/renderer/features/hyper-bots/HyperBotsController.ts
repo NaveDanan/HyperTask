@@ -1,3 +1,4 @@
+import { tr } from '@/i18n';
 import type { HyperBotUpload } from '@shared/HyperBotFiles';
 import { hyperBotSafeChatCredential } from '@shared/HyperBotSecrets';
 import type { IpcResult } from '@shared/api';
@@ -326,7 +327,7 @@ export class HyperBotsController {
     const entry = this.outbox.begin(snapshot.roomId, text, model || null, this.uuid, uploads, typed);
     const generation = this.generation;
     this.set({ sending: true, error: undefined, notice: text === typed ? undefined
-      : 'A password or code was removed before sending. Use the secure card to save it.' });
+      : tr('hyperBots.controller.removedCredential') });
     const result = await this.api.post({ roomId: snapshot.roomId, clientMessageId: entry.clientMessageId, text, model: entry.model, ...(uploads?.length && { uploads }) });
     // Recorded even when this controller is gone, so whichever page is open now sees the message as sent.
     // The room deduplicates by ID, so an attempt that failed after an identical one was accepted was accepted too.
@@ -358,7 +359,7 @@ export class HyperBotsController {
     this.edits.set(key, clientMessageId);
     const generation = this.generation;
     this.set({ sending: true, error: undefined, notice: text === typed ? undefined
-      : 'A password or code was removed before sending. Use the secure card to save it.' });
+      : tr('hyperBots.controller.removedCredential') });
     const result = await this.api.edit({ roomId: snapshot.roomId, messageId, clientMessageId, seenMessageId, text });
     if (result.ok) {
       this.edits.delete(key);
@@ -377,7 +378,7 @@ export class HyperBotsController {
   }
   readonly act: HyperBotsApi['act'] = async input => {
     if (this.state.phase !== 'ready' || this.state.snapshot?.roomId !== input.roomId) {
-      return { ok: false, kind: 'state', message: 'Open the room to use this interactive reply.' };
+      return { ok: false, kind: 'state', message: tr('hyperBots.controller.openRoomForReply') };
     }
     const result = await this.api.act(input);
     if (this.state.snapshot?.roomId === input.roomId) void this.refresh();

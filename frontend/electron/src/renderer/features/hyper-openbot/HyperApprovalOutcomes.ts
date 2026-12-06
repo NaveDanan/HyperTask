@@ -21,6 +21,8 @@
  * What the Bot is told when the person says no. Plain, and distinct from a policy or boundary
  * refusal, so the model reports it truthfully and does not go looking for another way round it.
  */
+import { tr } from '@/i18n';
+
 export const DECLINED_BY_PERSON =
   "The person declined this action when you asked for their approval, so it was not done. This was their decision, not a policy or a boundary. Do not try this action, or anything equivalent, again in this conversation unless the person asks you to in words; tell them you did not do it because they declined.";
 /** What a Bot retrying an action that is still waiting is told, instead of opening a second request. */
@@ -92,19 +94,19 @@ export function notCarriedOut(reason: string): string {
 }
 
 const FOR_PERSON = new Map<string, string>([
-  [DECLINED_BY_PERSON, "You declined it."],
-  [ALREADY_WAITING, "It's already waiting for your answer."],
-  [WITHDRAWN_APPROVALS_OFF, "Withdrawn. You turned off asking before changes."],
-  [WITHDRAWN_RULE_ALLOWS, "Withdrawn. A rule you saved now allows it."],
-  [HANDLED_BY_PERSON, "You did it yourself."],
+  [DECLINED_BY_PERSON, "hyperOpenBot.transcript.outcomeDeclined"],
+  [ALREADY_WAITING, "hyperOpenBot.transcript.outcomeWaiting"],
+  [WITHDRAWN_APPROVALS_OFF, "hyperOpenBot.transcript.outcomeAskOff"],
+  [WITHDRAWN_RULE_ALLOWS, "hyperOpenBot.transcript.outcomeRuleAllows"],
+  [HANDLED_BY_PERSON, "hyperOpenBot.transcript.outcomeDoneByPerson"],
   [
     NOT_RUN_WHILE_WAITING,
-    "Not done. The Bot stopped to wait for you on another step.",
+    "hyperOpenBot.transcript.outcomeNotRunWaiting",
   ],
-  [NOT_RUN_AFTER_FAILURE, "Not done. A step before it didn't work."],
+  [NOT_RUN_AFTER_FAILURE, "hyperOpenBot.transcript.outcomeNotRunFailure"],
   [
     OUTCOME_UNKNOWN,
-    "It started, but OpenBot can't tell whether it finished. It wasn't run again.",
+    "hyperOpenBot.transcript.outcomeUnknown",
   ],
 ]);
 
@@ -116,7 +118,7 @@ const FOR_PERSON = new Map<string, string>([
  */
 export function outcomeForPerson(text: string): string {
   const known = FOR_PERSON.get(text.trim());
-  if (known) return known;
+  if (known) return tr(known);
   if (!text.startsWith("Not done:") && !text.startsWith("Not run:"))
     return text;
   const end = firstSentenceEnd(text);

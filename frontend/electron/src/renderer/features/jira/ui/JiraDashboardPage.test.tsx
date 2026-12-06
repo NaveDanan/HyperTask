@@ -1,5 +1,6 @@
 import { Children, createElement, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { missingHyperTranslationKeys, withHyperTestLocale } from '@/i18n/HyperLocaleTestHelpers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHyperJiraStore, JiraAuthType, JiraCacheSnapshot, JiraConfig, JiraConflictException, JiraDashboardStats, JiraIssue, JiraStatusCategory, JiraUser, type HyperJiraStore } from '..';
 import { HyperJiraDashboardView, HyperJiraEmptyState, HyperJiraFilterChips, HyperJiraIssueRow, HyperJiraStats } from './JiraDashboardPage';
@@ -9,6 +10,11 @@ import { HyperJiraStatusBadge } from './JiraStatusBadge';
 import { formatHyperJiraRelative } from './jira-ui';
 
 vi.mock('@/ui', () => ({ showToast: vi.fn() }));
+// Action tests call some components directly to inspect callbacks.
+vi.mock('@/i18n', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/i18n')>();
+  return { ...actual, useTr: () => ({ tr: actual.tr, plural: actual.plural }) };
+});
 // Base UI portals do not render on the server. Keep real fields/buttons and
 // replace only the modal host so its form can be checked with the repo's SSR approach.
 vi.mock('./jira-ui', async importOriginal => {
@@ -50,6 +56,14 @@ function readyStore() {
 }
 
 describe('Jira dashboard', () => {
+  it('renders the Jira connection state in Hebrew', async () => {
+    await withHyperTestLocale('he', () => {
+      expect(missingHyperTranslationKeys(['hyperJira.dashboardPage.connectAJiraProject'])).toEqual([]);
+      const html = markup(<HyperJiraEmptyState onConnect={vi.fn()} />);
+      expect(html).toContain('חיבור פרויקט Jira');
+      expect(html).toContain('חיבור ל-Jira');
+    });
+  });
   it('renders the first-run connection state and preserves its action', () => {
     const connect = vi.fn();
     const element = HyperJiraEmptyState({ onConnect: connect });

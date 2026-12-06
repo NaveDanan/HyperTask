@@ -1,0 +1,21 @@
+{
+  "hyperChrome": {
+    "window": {
+      "minimize": "Minimize",
+      "maximize": "Maximize",
+      "restore": "Restore",
+      "close": "Close"
+    },
+    "calendar": {
+      "today": "Today, {date}",
+      "selected": "{date}, selected",
+      "nextMonth": "Go to the Next Month",
+      "previousMonth": "Go to the Previous Month",
+      "monthDropdown": "Choose the Month",
+      "yearDropdown": "Choose the Year",
+      "navigation": "",
+      "weekNumber": "Week {week}",
+      "weekNumberHeader": "Week Number"
+    }
+  }
+}

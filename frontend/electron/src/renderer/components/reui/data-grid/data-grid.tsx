@@ -19,8 +19,9 @@ import {
   useSyncExternalStore,
 } from "react"
 import type { ReactNode } from "react"
+import { useHyperDirection } from "@/i18n"
 import {
-  mergeDataGridI18n,
+  useHyperDataGridI18n,
   type DataGridI18nConfig,
   type DataGridI18nOverrides,
 } from "@/components/reui/data-grid/data-grid-i18n"
@@ -1086,7 +1087,8 @@ function DataGridProvider<TData extends object>({
   // change, including each resize tick.
   const propsRef = useRef(props)
   propsRef.current = props
-  const i18n = mergeDataGridI18n(props.i18n)
+  const i18n = useHyperDataGridI18n(props.i18n)
+  const direction = useHyperDirection()
   const i18nRef = useRef(i18n)
   i18nRef.current = i18n
   const tableRef = useRef(table)
@@ -1103,10 +1105,14 @@ function DataGridProvider<TData extends object>({
       : undefined
 
   useEffect(() => {
-    if (!resizeMode) return
-    if (table.options.columnResizeMode === resizeMode) return
-    table.setOptions((old) => ({ ...old, columnResizeMode: resizeMode }))
-  }, [table, resizeMode])
+    if (table.options.columnResizeDirection === direction &&
+      (!resizeMode || table.options.columnResizeMode === resizeMode)) return
+    table.setOptions((old) => ({
+      ...old,
+      columnResizeDirection: direction,
+      ...(resizeMode ? { columnResizeMode: resizeMode } : {}),
+    }))
+  }, [table, resizeMode, direction])
 
   // With the selection UI on, every paste/fill/clear batch replaces `data`,
   // and the feature's default autoResetCellSelection would wipe the selection
@@ -1170,7 +1176,7 @@ function DataGridProvider<TData extends object>({
   } | null>(null)
   let published = publishedRef.current
   if (!published || !isResizing) {
-    const stateInputs = getDataGridStateInputs(table, props, autoSize)
+    const stateInputs = [...getDataGridStateInputs(table, props, autoSize), i18n]
     const callbackInputs = getDataGridCallbackInputs(props)
     const stateChanged =
       !published || !isSameDataGridInputs(published.stateInputs, stateInputs)

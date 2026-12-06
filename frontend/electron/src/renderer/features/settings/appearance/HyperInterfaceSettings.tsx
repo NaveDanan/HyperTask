@@ -3,6 +3,7 @@
 // ranges, steps, defaults and labels follow t3code. Each preference is stored through appearance-prefs.ts;
 // the features that read it are listed in appearance-prefs.ts and the OpenBot composer.
 
+import { useTr } from '@/i18n';
 import {
   AdvancedSettings,
   SettingResetButton,
@@ -35,22 +36,22 @@ import {
 } from '@/features/sidebar/HyperSidebarStageBackdrop';
 
 const CHAT_WIDTH_LABELS: Record<ChatWidth, string> = {
-  comfortable: 'Comfortable',
-  wide: 'Wide',
-  full: 'Full',
+  comfortable: 'hyperSettings.interfaceSettings.comfortable',
+  wide: 'hyperSettings.interfaceSettings.wide',
+  full: 'hyperSettings.interfaceSettings.full',
 };
 
 const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string> = {
-  label: 'Word',
-  bars: 'Bars',
+  label: 'hyperSettings.interfaceSettings.word',
+  bars: 'hyperSettings.interfaceSettings.bars',
 };
 
 const ENVIRONMENT_IDENTIFICATION_LABELS: Record<EnvironmentIdentificationMode, string> = {
-  artwork: 'Artwork',
-  'nightly-artwork': 'Nightly artwork',
-  'dev-artwork': 'Dev artwork',
-  pill: 'Version pill',
-  none: 'None',
+  artwork: 'hyperSettings.interfaceSettings.artwork',
+  'nightly-artwork': 'hyperSettings.interfaceSettings.nightlyArtwork',
+  'dev-artwork': 'hyperSettings.interfaceSettings.devArtwork',
+  pill: 'hyperSettings.interfaceSettings.versionPill',
+  none: 'hyperSettings.interfaceSettings.none',
 };
 
 // The default "artwork" follows the running channel (Dev for an unpackaged build), so it is labeled as
@@ -60,28 +61,29 @@ function environmentIdentificationOptions(
 ): ReadonlyArray<readonly [EnvironmentIdentificationMode, string]> {
   if (stageVariant === 'dev') {
     return [
-      ['artwork', 'Dev artwork'],
-      ['nightly-artwork', 'Nightly artwork'],
-      ['pill', 'Version pill'],
-      ['none', 'None'],
+      ['artwork', 'hyperSettings.interfaceSettings.devArtwork'],
+      ['nightly-artwork', 'hyperSettings.interfaceSettings.nightlyArtwork'],
+      ['pill', 'hyperSettings.interfaceSettings.versionPill'],
+      ['none', 'hyperSettings.interfaceSettings.none'],
     ];
   }
   if (stageVariant === 'nightly') {
     return [
-      ['artwork', 'Nightly artwork'],
-      ['dev-artwork', 'Dev artwork'],
-      ['pill', 'Version pill'],
-      ['none', 'None'],
+      ['artwork', 'hyperSettings.interfaceSettings.nightlyArtwork'],
+      ['dev-artwork', 'hyperSettings.interfaceSettings.devArtwork'],
+      ['pill', 'hyperSettings.interfaceSettings.versionPill'],
+      ['none', 'hyperSettings.interfaceSettings.none'],
     ];
   }
   return [
-    ['artwork', 'None'],
-    ['nightly-artwork', 'Nightly artwork'],
-    ['dev-artwork', 'Dev artwork'],
+    ['artwork', 'hyperSettings.interfaceSettings.none'],
+    ['nightly-artwork', 'hyperSettings.interfaceSettings.nightlyArtwork'],
+    ['dev-artwork', 'hyperSettings.interfaceSettings.devArtwork'],
   ];
 }
 
 export function HyperInterfaceSettingsSection() {
+  const { tr } = useTr();
   const appearanceContrast = useAppearancePrefsStore((s) => s.appearanceContrast);
   const glassOpacity = useAppearancePrefsStore((s) => s.glassOpacity);
   const chatWidth = useAppearancePrefsStore((s) => s.chatWidth);
@@ -102,25 +104,25 @@ export function HyperInterfaceSettingsSection() {
     resolveSidebarStageBackdropVariant(environmentStageLabel, environmentIdentificationMode) !== null;
   const environmentIdentificationDescription = themeHidesEnvironmentArtwork
     ? environmentStageVariant
-      ? 'Only built-in themes show artwork, so this theme shows the version pill.'
-      : 'Only built-in themes show artwork.'
+      ? tr('hyperSettings.interfaceSettings.showVersionPill')
+      : tr('hyperSettings.interfaceSettings.builtInArtwork')
     : environmentStageVariant
-      ? 'Choose how Dev and Nightly environments are identified.'
-      : 'Show Dev or Nightly artwork in the sidebar header.';
+      ? tr('hyperSettings.interfaceSettings.environmentChoice')
+      : tr('hyperSettings.interfaceSettings.sidebarArtwork');
 
   return (
-    <SettingsSection id="appearance-interface" title="Interface">
+    <SettingsSection id="appearance-interface" title={tr('hyperSettings.interfaceSettings.interface')}>
       <SettingsRow
-        title="Contrast"
-        description="Adjust the contrast of colors and borders across the interface."
+        title={tr('hyperSettings.interfaceSettings.contrast')}
+        description={tr('hyperSettings.interfaceSettings.adjustTheContrastOfColorsAnd')}
         resetAction={
           appearanceContrast !== DEFAULT_APPEARANCE_PREFS.appearanceContrast ? (
-            <SettingResetButton label="contrast" onClick={() => void resetAppearancePrefs(['appearanceContrast'])} />
+            <SettingResetButton label={tr('hyperSettings.interfaceSettings.contrast2')} onClick={() => void resetAppearancePrefs(['appearanceContrast'])} />
           ) : null
         }
         control={
           <SettingsSlider
-            label="Contrast"
+            label={tr('hyperSettings.interfaceSettings.contrast')}
             id="appearance-contrast"
             value={appearanceContrast}
             min={MIN_APPEARANCE_CONTRAST}
@@ -133,16 +135,16 @@ export function HyperInterfaceSettingsSection() {
       />
 
       <SettingsRow
-        title="Glass opacity"
-        description="Higher values make menus, dialogs, and the composer more solid."
+        title={tr('hyperSettings.interfaceSettings.glassOpacity')}
+        description={tr('hyperSettings.interfaceSettings.higherValuesMakeMenusDialogsAnd')}
         resetAction={
           glassOpacity !== DEFAULT_APPEARANCE_PREFS.glassOpacity ? (
-            <SettingResetButton label="glass opacity" onClick={() => void resetAppearancePrefs(['glassOpacity'])} />
+            <SettingResetButton label={tr('hyperSettings.interfaceSettings.glassOpacity2')} onClick={() => void resetAppearancePrefs(['glassOpacity'])} />
           ) : null
         }
         control={
           <SettingsSlider
-            label="Glass opacity"
+            label={tr('hyperSettings.interfaceSettings.glassOpacity')}
             id="glass-opacity"
             value={glassOpacity}
             min={MIN_GLASS_OPACITY}
@@ -155,11 +157,11 @@ export function HyperInterfaceSettingsSection() {
       />
 
       <SettingsRow
-        title="Chat width"
-        description="Set how wide messages and the composer can grow on large screens."
+        title={tr('hyperSettings.interfaceSettings.chatWidth')}
+        description={tr('hyperSettings.interfaceSettings.setHowWideMessagesAndThe')}
         resetAction={
           chatWidth !== DEFAULT_APPEARANCE_PREFS.chatWidth ? (
-            <SettingResetButton label="chat width" onClick={() => void resetAppearancePrefs(['chatWidth'])} />
+            <SettingResetButton label={tr('hyperSettings.interfaceSettings.chatWidth2')} onClick={() => void resetAppearancePrefs(['chatWidth'])} />
           ) : null
         }
         control={
@@ -171,13 +173,13 @@ export function HyperInterfaceSettingsSection() {
                   void updateAppearancePrefs({ chatWidth: value });
               }}
             >
-              <SelectTrigger size="sm" className="w-full min-w-0" aria-label="Chat width">
-                <SelectValue>{CHAT_WIDTH_LABELS[chatWidth]}</SelectValue>
+              <SelectTrigger size="sm" className="w-full min-w-0" aria-label={tr('hyperSettings.interfaceSettings.chatWidth')}>
+                <SelectValue>{tr(CHAT_WIDTH_LABELS[chatWidth])}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
-                <SelectItem value="comfortable">Comfortable (default)</SelectItem>
-                <SelectItem value="wide">Wide</SelectItem>
-                <SelectItem value="full">Full</SelectItem>
+                <SelectItem value="comfortable">{tr('hyperSettings.interfaceSettings.comfortableDefault')}</SelectItem>
+                <SelectItem value="wide">{tr('hyperSettings.interfaceSettings.wide')}</SelectItem>
+                <SelectItem value="full">{tr('hyperSettings.interfaceSettings.full')}</SelectItem>
               </SelectPopup>
             </Select>
           </div>
@@ -185,11 +187,11 @@ export function HyperInterfaceSettingsSection() {
       />
 
       <SettingsRow
-        title="Effort display"
-        description="Show reasoning effort in the composer as its name, such as High, or as bars."
+        title={tr('hyperSettings.interfaceSettings.effortDisplay')}
+        description={tr('hyperSettings.interfaceSettings.showReasoningEffortInTheComposer')}
         resetAction={
           effortDisplay !== DEFAULT_APPEARANCE_PREFS.effortDisplay ? (
-            <SettingResetButton label="effort display" onClick={() => void resetAppearancePrefs(['effortDisplay'])} />
+            <SettingResetButton label={tr('hyperSettings.interfaceSettings.effortDisplay2')} onClick={() => void resetAppearancePrefs(['effortDisplay'])} />
           ) : null
         }
         control={
@@ -200,12 +202,12 @@ export function HyperInterfaceSettingsSection() {
                 if (value === 'bars' || value === 'label') void updateAppearancePrefs({ effortDisplay: value });
               }}
             >
-              <SelectTrigger size="sm" className="w-full min-w-0" aria-label="Effort display">
-                <SelectValue>{EFFORT_DISPLAY_LABELS[effortDisplay]}</SelectValue>
+              <SelectTrigger size="sm" className="w-full min-w-0" aria-label={tr('hyperSettings.interfaceSettings.effortDisplay')}>
+                <SelectValue>{tr(EFFORT_DISPLAY_LABELS[effortDisplay])}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
-                <SelectItem value="label">Word (default)</SelectItem>
-                <SelectItem value="bars">Bars</SelectItem>
+                <SelectItem value="label">{tr('hyperSettings.interfaceSettings.wordDefault')}</SelectItem>
+                <SelectItem value="bars">{tr('hyperSettings.interfaceSettings.bars')}</SelectItem>
               </SelectPopup>
             </Select>
           </div>
@@ -213,12 +215,12 @@ export function HyperInterfaceSettingsSection() {
       />
 
       <SettingsRow
-        title="Render math"
-        description="Typeset LaTeX math, such as $x^2$ or \[x^2\], in messages and Markdown previews. The composer keeps TeX source editable."
+        title={tr('hyperSettings.interfaceSettings.renderMath')}
+        description={tr('hyperSettings.interfaceSettings.typesetLatexMathSuchAsX')}
         resetAction={
           mathRenderingEnabled !== DEFAULT_APPEARANCE_PREFS.mathRenderingEnabled ? (
             <SettingResetButton
-              label="math rendering"
+              label={tr('hyperSettings.interfaceSettings.mathRendering')}
               onClick={() => void resetAppearancePrefs(['mathRenderingEnabled'])}
             />
           ) : null
@@ -231,19 +233,19 @@ export function HyperInterfaceSettingsSection() {
                 mathRenderingEnabled: Boolean(checked),
               })
             }
-            aria-label="Render math"
+            aria-label={tr('hyperSettings.interfaceSettings.renderMath')}
           />
         }
       />
 
       <AdvancedSettings>
         <SettingsRow
-          title="Panel animations"
-          description="Set how fast panels open and close."
+          title={tr('hyperSettings.interfaceSettings.panelAnimations')}
+          description={tr('hyperSettings.interfaceSettings.setHowFastPanelsOpenAnd')}
           resetAction={
             panelAnimationDurationMs !== DEFAULT_APPEARANCE_PREFS.panelAnimationDurationMs ? (
               <SettingResetButton
-                label="panel animations"
+                label={tr('hyperSettings.interfaceSettings.panelAnimations2')}
                 onClick={() => void resetAppearancePrefs(['panelAnimationDurationMs'])}
               />
             ) : null
@@ -252,7 +254,7 @@ export function HyperInterfaceSettingsSection() {
             <div className="grid w-full grid-cols-[5rem_minmax(0,1fr)] items-center gap-3 sm:w-auto sm:grid-cols-[7rem_13rem] sm:gap-4">
               <HyperPanelAnimationsPreview durationMs={panelAnimationDurationMs} />
               <SettingsSlider
-                label="Panel animation duration"
+                label={tr('hyperSettings.interfaceSettings.panelAnimationDuration')}
                 id="panel-animation-duration"
                 value={panelAnimationDurationMs}
                 min={MIN_PANEL_ANIMATION_DURATION_MS}
@@ -272,12 +274,12 @@ export function HyperInterfaceSettingsSection() {
         />
 
         <SettingsRow
-          title="Environment identification"
+          title={tr('hyperSettings.interfaceSettings.environmentIdentification')}
           description={environmentIdentificationDescription}
           resetAction={
             environmentIdentificationMode !== DEFAULT_APPEARANCE_PREFS.environmentIdentificationMode ? (
               <SettingResetButton
-                label="environment identification"
+                label={tr('hyperSettings.interfaceSettings.environmentIdentification2')}
                 onClick={() => void resetAppearancePrefs(['environmentIdentificationMode'])}
               />
             ) : null
@@ -293,13 +295,13 @@ export function HyperInterfaceSettingsSection() {
                   });
               }}
             >
-              <SelectTrigger size="sm" className="w-full sm:w-40" aria-label="Environment identification">
-                <SelectValue>{environmentIdentificationLabel}</SelectValue>
+              <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={tr('hyperSettings.interfaceSettings.environmentIdentification')}>
+                <SelectValue>{tr(environmentIdentificationLabel)}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
                 {environmentIdentificationOptionList.map(([value, label]) => (
                   <SelectItem key={value} value={value}>
-                    {label}
+                    {tr(label)}
                   </SelectItem>
                 ))}
               </SelectPopup>
@@ -308,12 +310,12 @@ export function HyperInterfaceSettingsSection() {
         />
 
         <SettingsRow
-          title="Composer context"
-          description="Keep branch and worktree controls below the composer after a thread starts."
+          title={tr('hyperSettings.interfaceSettings.composerContext')}
+          description={tr('hyperSettings.interfaceSettings.keepBranchAndWorktreeControlsBelow')}
           resetAction={
             persistComposerContextStrip !== DEFAULT_APPEARANCE_PREFS.persistComposerContextStrip ? (
               <SettingResetButton
-                label="composer context"
+                label={tr('hyperSettings.interfaceSettings.composerContext2')}
                 onClick={() => void resetAppearancePrefs(['persistComposerContextStrip'])}
               />
             ) : null
@@ -326,7 +328,7 @@ export function HyperInterfaceSettingsSection() {
                   persistComposerContextStrip: Boolean(checked),
                 })
               }
-              aria-label="Keep composer context visible in active threads"
+              aria-label={tr('hyperSettings.interfaceSettings.keepComposerContextVisibleInActive')}
             />
           }
         />

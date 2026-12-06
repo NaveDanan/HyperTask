@@ -2,6 +2,7 @@
 // Lists installed fonts from window.queryLocalFonts. When that is unavailable or not granted, the
 // Typography row shows a plain text field instead (see TypographySettings.tsx).
 
+import { useTr } from '@/i18n';
 import { CheckIcon } from 'lucide-react';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
@@ -129,6 +130,7 @@ export function HyperFontFamilyPicker({
   initialOpen?: boolean;
   onSelect: (family: string) => void;
 }) {
+  const { tr } = useTr();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   // Base UI needs an initial closed commit; mounting open loses exit transitionend and leaves the popup
@@ -156,8 +158,8 @@ export function HyperFontFamilyPicker({
   const handlePick = (value: string) => {
     setOpen(false);
     if (value !== DEFAULT_FONT_VALUE && requireMonospace && !isMonospaceFamily(value)) {
-      toast.error(`"${value}" isn't monospace`, {
-        description: 'Code and terminal need a fixed-width font, so the current font was kept.',
+      toast.error(tr('hyperSettings.fontFamilyPicker.valueIsnTMonospace', { namedArgs: { value: String(value) } }), {
+        description: tr('hyperSettings.fontFamilyPicker.codeAndTerminalNeedAFixed'),
       });
       return;
     }
@@ -168,13 +170,13 @@ export function HyperFontFamilyPicker({
     const isDefault = item === DEFAULT_FONT_VALUE;
     const family = isDefault ? defaultFamily : item;
     return (
-      <ComboboxItem key={item} value={item} className="pr-2 [&>span]:hidden">
+      <ComboboxItem key={item} value={item} className="pe-2 [&>span]:hidden">
         <div className="flex w-full min-w-0 items-center justify-between gap-2">
           <span className="min-w-0 truncate" style={{ fontFamily: displayFontFamily(family) }}>
             {family}
           </span>
           <span className="flex shrink-0 items-center gap-1.5">
-            {isDefault ? <span className="text-[0.625rem] text-muted-foreground/60">default</span> : null}
+            {isDefault ? <span className="text-[0.625rem] text-muted-foreground/60">{tr('hyperSettings.fontFamilyPicker.default')}</span> : null}
             {item === selectedValue ? <CheckIcon className="size-3.5 text-muted-foreground" /> : null}
           </span>
         </div>
@@ -202,8 +204,8 @@ export function HyperFontFamilyPicker({
         {selectedFamily.length === 0 ? defaultFamily : selectedFamily}
       </ComboboxTrigger>
       <ComboboxContent align="end" className="flex w-72 flex-col">
-        <ComboboxInput placeholder="Search fonts…" showTrigger={false} />
-        <ComboboxEmpty>No fonts found.</ComboboxEmpty>
+        <ComboboxInput placeholder={tr('hyperSettings.fontFamilyPicker.searchFonts')} showTrigger={false} />
+        <ComboboxEmpty>{tr('hyperSettings.fontFamilyPicker.noFontsFound')}</ComboboxEmpty>
         <ComboboxList className="max-h-72">{items.map((item) => renderItem(item))}</ComboboxList>
       </ComboboxContent>
     </Combobox>

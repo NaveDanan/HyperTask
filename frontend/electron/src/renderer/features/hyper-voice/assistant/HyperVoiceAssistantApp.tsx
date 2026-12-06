@@ -1,9 +1,7 @@
 import { useEffect } from 'react';
 import { Square, X } from 'lucide-react';
 import { HYPER_DESKTOP_HOTKEY_LABEL } from '@shared/HyperDesktop';
-import { HYPER_OVERLAY_LOCALE_KEY, resolveLocale, setLocale, useTr } from '@/i18n';
-import { UserEventGetAppearanceSetting } from '@/backend/events/hyper-user';
-import type { TrOptions } from '@/i18n/translator';
+import { useHyperDirection, useI18nStore, useTr } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { HyperVoiceSphere } from './HyperVoiceSphere';
@@ -11,18 +9,10 @@ import { HyperVoiceHud } from './HyperVoiceHud';
 import { useHyperVoiceAssistant } from './useHyperVoiceAssistant';
 import './HyperVoiceAssistant.css';
 
-function formatElapsed(seconds: number): string {
-  const m = Math.floor(seconds / 60);
-  const s = seconds % 60;
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
-
-function useT() {
-  const { tr } = useTr();
-  return (key: string, fallback: string, options?: TrOptions) => {
-    const resolved = tr(key, options);
-    return resolved === key ? fallback : resolved;
-  };
+function formatElapsed(seconds: number, locale: string): string {
+  const minutes = new Intl.NumberFormat(locale).format(Math.floor(seconds / 60));
+  const remainder = new Intl.NumberFormat(locale, { minimumIntegerDigits: 2 }).format(seconds % 60);
+  return `${minutes}:${remainder}`;
 }
 
 /**
@@ -30,41 +20,10 @@ function useT() {
  * Hosts the live audio-reactive `HyperVoiceSphere` and two-step Confirmation + Outlook Approval HUD.
  */
 export function HyperVoiceAssistantApp() {
-  const t = useT();
+  const { tr } = useTr();
+  const locale = useI18nStore(state => state.locale);
+  const hotkey = useHyperDirection() === 'rtl' ? `\u2066${HYPER_DESKTOP_HOTKEY_LABEL}\u2069` : HYPER_DESKTOP_HOTKEY_LABEL;
   const assistant = useHyperVoiceAssistant();
-
-  useEffect(() => {
-    let disposed = false;
-    let changed = false;
-    let applying = Promise.resolve();
-    const apply = (locale: string) => {
-      applying = applying.then(async () => {
-        if (!disposed) await setLocale(locale);
-      }).catch(() => undefined);
-    };
-    const onStorage = (event: StorageEvent) => {
-      if (event.key !== HYPER_OVERLAY_LOCALE_KEY || !event.newValue) return;
-      changed = true;
-      apply(event.newValue);
-    };
-    window.addEventListener('storage', onStorage);
-    try {
-      const cached = localStorage.getItem(HYPER_OVERLAY_LOCALE_KEY);
-      if (cached) apply(cached);
-    } catch { /* The core still holds the saved locale. */ }
-    void UserEventGetAppearanceSetting().then((result) => {
-      if (disposed || changed || !result.ok) return;
-      const { locale, resetToDefault } = result.value;
-      const [language, country = ''] = navigator.language.split('-');
-      apply(!resetToDefault && locale?.languageCode
-        ? resolveLocale(locale.languageCode, locale.countryCode)
-        : resolveLocale(language!, country));
-    }).catch(() => undefined);
-    return () => {
-      disposed = true;
-      window.removeEventListener('storage', onStorage);
-    };
-  }, []);
 
   // Enable transparent overlay root styling and match system/app light-dark polarity.
   useEffect(() => {
@@ -111,17 +70,17 @@ export function HyperVoiceAssistantApp() {
   const statusText = (() => {
     switch (assistant.phase) {
       case 'idle':
-        return t('hyperVoiceAssistant.status.idle', 'Click sphere or press {hotkey}', {
-          namedArgs: { hotkey: HYPER_DESKTOP_HOTKEY_LABEL },
+        return tr('hyperVoiceAssistant.status.idle', {
+          namedArgs: { hotkey },
         });
       case 'preparing':
-        return t('hyperVoiceAssistant.status.preparing', 'Starting microphone…');
+        return tr('hyperVoiceAssistant.status.preparing');
       case 'listening':
-        return t('hyperVoiceAssistant.status.listening', 'Listening…');
+        return tr('hyperVoiceAssistant.status.listening');
       case 'transcribing':
-        return t('hyperVoiceAssistant.status.transcribing', 'Transcribing…');
+        return tr('hyperVoiceAssistant.status.transcribing');
       case 'parsing':
-        return t('hyperVoiceAssistant.status.parsing', 'Finding bot & people…');
+        return tr('hyperVoiceAssistant.status.parsing');
       default:
         return null;
     }
@@ -129,8 +88,8 @@ export function HyperVoiceAssistantApp() {
 
   const sphereAriaLabel =
     assistant.phase === 'listening'
-      ? t('hyperVoiceAssistant.sphereStopLabel', 'Stop listening and process voice command')
-      : t('hyperVoiceAssistant.sphereStartLabel', 'Start speaking to Hyper-Bot');
+      ? tr('hyperVoiceAssistant.sphereStopLabel')
+      : tr('hyperVoiceAssistant.sphereStartLabel');
 
   return (
     <TooltipProvider delay={400}>
@@ -143,7 +102,7 @@ export function HyperVoiceAssistantApp() {
           <button
             type="button"
             className="hva-close-corner"
-            aria-label={t('hyperVoiceAssistant.closeOverlay', 'Close voice assistant')}
+            aria-label={tr('hyperVoiceAssistant.closeOverlay')}
             onClick={assistant.cancelAndHide}
           >
             <X className="size-3.5" />
@@ -165,8 +124,8 @@ export function HyperVoiceAssistantApp() {
               {assistant.phase === 'listening' && <span className="hva-dot-pulse" aria-hidden="true" />}
               <span>{statusText}</span>
               {assistant.phase === 'listening' && (
-                <span className="tabular-nums text-[11px] text-muted-foreground">
-                  {formatElapsed(assistant.elapsedSeconds)}
+                <span dir="ltr" className="tabular-nums text-[11px] text-muted-foreground">
+                  {formatElapsed(assistant.elapsedSeconds, locale)}
                 </span>
               )}
             </div>
@@ -189,11 +148,7 @@ export function HyperVoiceAssistantApp() {
             {assistant.phase === 'listening' && (
               <>
                 <p className="hva-pill__meta">
-                  {t(
-                    'hyperVoiceAssistant.stopHint',
-                    'Pause to finish · Enter or {hotkey} to send · Esc to cancel',
-                    { namedArgs: { hotkey: HYPER_DESKTOP_HOTKEY_LABEL } },
-                  )}
+                  {tr('hyperVoiceAssistant.stopHint', { namedArgs: { hotkey } })}
                 </p>
                 {assistant.englishOnlyLocalModel && (
                   <p className="hva-pill__meta">
@@ -202,20 +157,17 @@ export function HyperVoiceAssistantApp() {
                       className="underline hover:text-foreground"
                       onClick={assistant.openVoiceSettings}
                     >
-                      {t(
-                        'hyperVoiceAssistant.hebrewModelTip',
-                        'Tip: switch to Whisper Large v3 Turbo or Cloud STT for Hebrew.',
-                      )}
+                      {tr('hyperVoiceAssistant.hebrewModelTip')}
                     </button>
                   </p>
                 )}
                 <div className="hva-pill__actions">
                   <Button type="button" size="sm" onClick={() => void assistant.stopAndProcess()}>
                     <Square className="size-3 fill-current" />
-                    {t('hyperVoiceAssistant.finishSpeaking', 'Done')}
+                    {tr('hyperVoiceAssistant.finishSpeaking')}
                   </Button>
                   <Button type="button" size="sm" variant="ghost" onClick={assistant.cancelAndHide}>
-                    {t('hyperVoiceAssistant.cancel', 'Cancel')}
+                    {tr('hyperVoiceAssistant.cancel')}
                   </Button>
                 </div>
               </>

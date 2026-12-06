@@ -1,0 +1,114 @@
+{
+  "hyperOutlook": {
+    "generalCalendar": {
+      "theCalendarWorkspaceIsNotReady": "סביבת העבודה של לוח השנה עדיין לא מוכנה."
+    },
+    "data": {
+      "busy": "תפוס",
+      "private": "אירוע פרטי",
+      "untitled": "ללא כותרת"
+    },
+    "eventDialog": {
+      "none": "ללא צבע",
+      "enterValidAttendeeEmailAddressesUp": "יש להזין כתובות דוא״ל תקינות, עד 200 משתתפים.",
+      "outlookEvent": "אירוע מ-Outlook",
+      "newEvent": "אירוע חדש",
+      "reviewAndRespondToThisOutlook": "אפשר לעיין בהזמנה מ-Outlook ולהשיב לה.",
+      "setTheTitleDatesAndDetails": "הגדרת הכותרת, התאריכים והפרטים של האירוע ב-Outlook.",
+      "title": "כותרת",
+      "untitled": "ללא כותרת",
+      "allDay": "כל היום",
+      "start": "התחלה",
+      "startTime": "שעת התחלה",
+      "end": "סיום",
+      "inclusive": "(כולל יום זה)",
+      "endTime": "שעת סיום",
+      "location": "מיקום",
+      "description": "תיאור",
+      "openInOutlookToEditThis": "כדי לערוך את התיאור הארוך, יש לפתוח את האירוע ב-Outlook.",
+      "attendeeEmails": "כתובות דוא״ל של משתתפים",
+      "separateWithCommas": "יש להפריד בפסיקים",
+      "colour": "צבע",
+      "chooseValidDatesEndMustBe": "יש לבחור תאריכים תקינים. הסיום חייב להיות אחרי ההתחלה.",
+      "organizer": "מארגן: ",
+      "changesApplyToThisOccurrenceOpen": "השינויים יחולו על המופע הזה. לעריכת הסדרה יש לפתוח את האירוע ב-Outlook.",
+      "privateEventOpenInOutlookTo": "אירוע פרטי. כדי להציג או לשנות את הפרטים, יש לפתוח אותו ב-Outlook.",
+      "openInOutlook": "פתיחה ב-Outlook",
+      "join": "הצטרפות",
+      "prepBrief": "הכנת תדריך",
+      "sendResponse": "שליחת תשובה",
+      "cancelMeeting": "ביטול הפגישה",
+      "decline": "דחייה",
+      "tentative": "אולי",
+      "accept": "אישור הגעה",
+      "saving": "שומר…",
+      "thisWillDeleteTheEventFrom": "האירוע יימחק מ-Outlook.",
+      "updated": "האירוע עודכן ב-Outlook",
+      "created": "האירוע נוצר ב-Outlook",
+      "deleted": "האירוע נמחק מ-Outlook",
+      "responseSaved": "התשובה נשמרה ב-Outlook",
+      "changedInOutlook": "האירוע השתנה ב-Outlook ונטען מחדש",
+      "attendees": {
+        "one": "משתתף אחד",
+        "two": "שני משתתפים",
+        "other": "{} משתתפים"
+      }
+    },
+    "presenceNotice": {
+      "couldNotOpenOutlookOpenIt": "לא הצלחנו לפתוח את Outlook. יש לפתוח אותו מתפריט ההתחלה ולנסות שוב.",
+      "outlookIsClosed": "Outlook סגור",
+      "hypertaskUsesOutlookForYourCalendar": "HyperTask משתמש ב-Outlook עבור לוח השנה, הדואר והכלים של Hyper-Bot. מומלץ להשאיר את Outlook פתוח ולמזער את החלון במקום לסגור אותו.",
+      "openingOutlook": "פותח את Outlook…",
+      "openOutlook": "פתיחת Outlook",
+      "notNow": "לא עכשיו",
+      "connectionTimeout": "החיבור ל-Outlook מתעכב. יש לבדוק את חלון הפרופיל שלו ולנסות שוב."
+    },
+    "saveTo": {
+      "saveTo": "שמירה ב",
+      "thisCalendar": "לוח השנה הזה"
+    },
+    "sendConfirm": {
+      "sendInvitationToValue": "לשלוח הזמנה ל{value}?",
+      "outlookWillEmailTheMeetingInvitation": "Outlook ישלח את ההזמנה לפגישה בדוא״ל.",
+      "cancelMeetingForValue": "לבטל את הפגישה עבור {value}?",
+      "outlookWillEmailACancellationAnd": "Outlook ישלח הודעת ביטול ויסיר את הפגישה מלוח השנה שלך.",
+      "sendResponseToTheOrganizer": "לשלוח תשובה למארגן הפגישה?",
+      "outlookWillEmailYourResponse": "Outlook ישלח את התשובה שלך בדוא״ל.",
+      "sendUpdateToValue": "לשלוח עדכון ל{value}?",
+      "outlookWillEmailTheChangeCancel": "Outlook ישלח את השינוי בדוא״ל. לחיצה על ״ביטול״ תשאיר את הפגישה כפי שהיא.",
+      "attendees": {
+        "one": "משתתף אחד",
+        "two": "שני משתתפים",
+        "other": "{count} משתתפים"
+      },
+      "sendCancellation": "שליחת הודעת ביטול",
+      "sendUpdate": "שליחת עדכון",
+      "send": "שליחה"
+    },
+    "toolbar": {
+      "manageOutlookConnection": "ניהול החיבור ל-Outlook",
+      "showOutlook": "הצגת Outlook",
+      "hideOutlookEvents": "הסתרת אירועי Outlook",
+      "showOutlookEvents": "הצגת אירועי Outlook",
+      "refreshOutlook": "רענון Outlook",
+      "lastSyncedValue": " · סנכרון אחרון {value}",
+      "loading": "טוען את Outlook…",
+      "unavailable": "Outlook אינו זמין",
+      "connecting": "מתחבר ל-Outlook…"
+    },
+    "useHyperOutlookEvents": {
+      "outlookUnavailable": "Outlook אינו זמין",
+      "outlookClosed": "Outlook סגור. יש לפתוח את Outlook כדי להשתמש בלוח השנה ובדואר."
+    },
+    "colors": {
+      "red": "אדום",
+      "orange": "כתום",
+      "yellow": "צהוב",
+      "green": "ירוק",
+      "teal": "טורקיז",
+      "blue": "כחול",
+      "purple": "סגול",
+      "gray": "אפור"
+    }
+  }
+}

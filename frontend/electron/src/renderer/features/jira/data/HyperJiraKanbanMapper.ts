@@ -1,3 +1,4 @@
+import { tr as translateNow } from '@/i18n';
 import { fromBinary } from '@bufbuild/protobuf';
 import { unwrap } from '@/backend/dispatch';
 import { DatabaseEventGetDatabase, DatabaseEventGetAllRows, DatabaseEventGetFields, DatabaseEventGetDatabaseSetting, DatabaseEventGetGroups, DatabaseEventGetCell,
@@ -43,7 +44,7 @@ export class HyperJiraKanbanMapper {
   constructor(private readonly gateway?: HyperJiraKanbanGateway) {}
   async sync(viewId: string, config: JiraConfig, issues: JiraIssue[], isCurrent = () => true): Promise<void> {
     const g = this.gateway ?? new HyperBackendJiraKanbanGateway(isCurrent);
-    const check = () => { if (!isCurrent()) throw new Error('Jira board copy stopped.'); };
+    const check = () => { if (!isCurrent()) throw new Error(translateNow('hyperJira.kanbanMapper.jiraBoardCopyStopped')); };
     check();
     const board = await g.getBoard(viewId);
     check();
@@ -58,7 +59,7 @@ export class HyperJiraKanbanMapper {
       check(); fields.set(name, existing?.id ?? (await g.createTextField(viewId, name)).id);
     }
     const keyId = fields.get(JiraDatabaseMapper.keyColumn), updatedId = fields.get(JiraDatabaseMapper.updatedColumn), linkId = fields.get('Jira Link');
-    if (!keyId || !updatedId || !linkId) throw new Error('Jira Key, Link and Updated must be text fields.');
+    if (!keyId || !updatedId || !linkId) throw new Error(translateNow('hyperJira.kanbanMapper.jiraKeyLinkAndUpdatedMust'));
     const rows = new Map<string, HyperJiraKanbanRow>();
     for (const id of await g.getRowIds(viewId)) {
       check();
@@ -96,7 +97,7 @@ export class HyperJiraKanbanMapper {
 }
 export class HyperBackendJiraKanbanGateway extends HyperBackendJiraDatabaseGateway implements HyperJiraKanbanGateway {
   constructor(private readonly isCurrent = () => true) { super(); }
-  private check() { if (!this.isCurrent()) throw new Error('Jira board copy stopped.'); }
+  private check() { if (!this.isCurrent()) throw new Error(translateNow('hyperJira.kanbanMapper.jiraBoardCopyStopped')); }
   async getBoard(viewId: string): Promise<HyperJiraKanbanBoard> {
     // Initialize the native editor before its metadata calls, as HyperDatabaseController does.
     unwrap(await DatabaseEventGetDatabase({ value: viewId }));

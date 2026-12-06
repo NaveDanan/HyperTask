@@ -28,7 +28,6 @@ import type {
 } from '@shared/HyperAssistant';
 import { HYPER_BOTS_TOOLS, type HyperBotsDelivery, type HyperBotsToolName } from '@shared/HyperBots';
 import { useTr } from '@/i18n';
-import type { TrOptions } from '@/i18n/translator';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -75,54 +74,46 @@ export function buildStep1CommandPreview(
   return { previewText: body, hasLeadingBotChip };
 }
 
-function useT() {
-  const { tr } = useTr();
-  return (key: string, fallback: string, options?: TrOptions) => {
-    const resolved = tr(key, options);
-    return resolved === key ? fallback : resolved;
-  };
-}
-
-function intentBadge(intent: HyperAssistantIntent, t: ReturnType<typeof useT>) {
+function intentBadge(intent: HyperAssistantIntent, tr: ReturnType<typeof useTr>['tr']) {
   switch (intent) {
     case 'meeting':
       return {
         icon: <Calendar className="size-3.5" aria-hidden="true" />,
-        label: t('hyperVoiceAssistant.intent.meeting', 'Meeting'),
+        label: tr('hyperVoiceAssistant.intent.meeting'),
       };
     case 'email':
       return {
         icon: <Mail className="size-3.5" aria-hidden="true" />,
-        label: t('hyperVoiceAssistant.intent.email', 'Email'),
+        label: tr('hyperVoiceAssistant.intent.email'),
       };
     default:
       return {
         icon: <Sparkles className="size-3.5" aria-hidden="true" />,
-        label: t('hyperVoiceAssistant.intent.general', 'Command'),
+        label: tr('hyperVoiceAssistant.intent.general'),
       };
   }
 }
 
-function slotStatusBadge(status: HyperAssistantPersonSlot['status'], t: ReturnType<typeof useT>) {
+function slotStatusBadge(status: HyperAssistantPersonSlot['status'], tr: ReturnType<typeof useTr>['tr']) {
   switch (status) {
     case 'exact':
       return {
-        label: t('hyperVoiceAssistant.personStatus.exact', 'Matched'),
+        label: tr('hyperVoiceAssistant.personStatus.exact'),
         className: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
       };
     case 'fuzzy':
       return {
-        label: t('hyperVoiceAssistant.personStatus.fuzzy', 'Closest match'),
+        label: tr('hyperVoiceAssistant.personStatus.fuzzy'),
         className: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
       };
     case 'ambiguous':
       return {
-        label: t('hyperVoiceAssistant.personStatus.ambiguous', 'Pick person'),
+        label: tr('hyperVoiceAssistant.personStatus.ambiguous'),
         className: 'bg-amber-500/20 text-amber-800 dark:text-amber-200',
       };
     case 'unresolved':
       return {
-        label: t('hyperVoiceAssistant.personStatus.unresolved', 'Not found'),
+        label: tr('hyperVoiceAssistant.personStatus.unresolved'),
         className: 'bg-destructive/15 text-destructive',
       };
   }
@@ -141,7 +132,7 @@ function PeopleSearchInline({
   readonly onPick: (person: HyperAssistantPerson) => void;
   readonly onClose: () => void;
 }) {
-  const t = useT();
+  const { tr } = useTr();
   const [query, setQuery] = useState(initialQuery);
   const [results, setResults] = useState<HyperAssistantPerson[]>([]);
   const [loading, setLoading] = useState(false);
@@ -167,7 +158,7 @@ function PeopleSearchInline({
         })
         .catch(() => {
           if (!alive) return;
-          setError(t('hyperVoiceAssistant.searchUnavailable', 'Directory search is unavailable.'));
+          setError(tr('hyperVoiceAssistant.searchUnavailable'));
           setLoading(false);
         });
     }, 220);
@@ -189,7 +180,7 @@ function PeopleSearchInline({
           className="h-7 text-xs [unicode-bidi:plaintext] text-start"
           autoFocus
         />
-        <Button type="button" variant="ghost" size="icon-sm" aria-label="Close search" onClick={onClose}>
+        <Button type="button" variant="ghost" size="icon-sm" aria-label={tr('hyperVoice.hud.closeSearch')} onClick={onClose}>
           <X className="size-3.5" />
         </Button>
       </div>
@@ -197,7 +188,7 @@ function PeopleSearchInline({
         {loading ? (
           <p className="flex items-center gap-1.5 px-1 py-1.5 text-xs text-muted-foreground">
             <LoaderCircle className="size-3 animate-spin" />
-            {t('hyperVoiceAssistant.searchingDirectory', 'Searching Outlook directory…')}
+            {tr('hyperVoiceAssistant.searchingDirectory')}
           </p>
         ) : error ? (
           <p className="px-1 py-1 text-xs text-destructive">{error}</p>
@@ -226,11 +217,11 @@ function PeopleSearchInline({
           ))
         ) : query.trim().length >= 2 ? (
           <p className="px-1 py-1 text-xs text-muted-foreground">
-            {t('hyperVoiceAssistant.noPeopleFound', 'No matching people found.')}
+            {tr('hyperVoiceAssistant.noPeopleFound')}
           </p>
         ) : (
           <p className="px-1 py-1 text-xs text-muted-foreground">
-            {t('hyperVoiceAssistant.typeToSearchPeople', 'Type at least 2 characters (English or Hebrew).')}
+            {tr('hyperVoiceAssistant.typeToSearchPeople')}
           </p>
         )}
       </div>
@@ -249,9 +240,9 @@ function PersonConfirmationSlot({
   readonly onSelectCandidate: (slotId: string, person: HyperAssistantPerson) => void;
   readonly onRemove: (slotId: string) => void;
 }) {
-  const t = useT();
+  const { tr } = useTr();
   const [searching, setSearching] = useState(slot.status === 'unresolved');
-  const badge = slotStatusBadge(slot.status, t);
+  const badge = slotStatusBadge(slot.status, tr);
 
   return (
     <div className="hva-person-card" data-status={slot.status} data-testid={`person-slot-${slot.id}`}>
@@ -272,12 +263,12 @@ function PersonConfirmationSlot({
             onClick={() => setSearching((v) => !v)}
           >
             {searching
-              ? t('hyperVoiceAssistant.closeSearch', 'Close')
-              : t('hyperVoiceAssistant.changeOrSearch', 'Change / Search')}
+              ? tr('hyperVoiceAssistant.closeSearch')
+              : tr('hyperVoiceAssistant.changeOrSearch')}
           </button>
           <button
             type="button"
-            aria-label={t('hyperVoiceAssistant.removePerson', 'Remove person')}
+            aria-label={tr('hyperVoiceAssistant.removePerson')}
             className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
             onClick={() => onRemove(slot.id)}
           >
@@ -311,24 +302,21 @@ function PersonConfirmationSlot({
       ) : (
         <p dir="auto" className="text-start text-xs text-destructive">
           {slot.error || (slot.candidates.length > 1
-            ? t('hyperVoiceAssistant.chooseDirectoryMatch', 'Choose the person you meant.')
-            : t(
-                'hyperVoiceAssistant.personUnresolvedHint',
-                'Could not match this person automatically. Search Outlook below or remove.',
-              ))}
+            ? tr('hyperVoiceAssistant.chooseDirectoryMatch')
+            : tr('hyperVoiceAssistant.personUnresolvedHint'))}
         </p>
       )}
 
       {slot.cutShort && (
         <p dir="auto" className="text-start text-xs text-muted-foreground">
-          {t('hyperVoiceAssistant.directorySearchCutShort', 'Directory search was cut short. Try a more specific name or search again.')}
+          {tr('hyperVoiceAssistant.directorySearchCutShort')}
         </p>
       )}
 
       {slot.candidates.length > 1 && (
         <div className="space-y-1">
           <p dir="auto" className="text-start text-[11px] font-medium text-muted-foreground">
-            {t('hyperVoiceAssistant.possibleMatches', 'Possible matches:')}{' '}
+            {tr('hyperVoiceAssistant.possibleMatches')}{' '}
             <span className="tabular-nums">{slot.candidates.length}</span>
           </p>
           <div className="flex flex-col gap-1">
@@ -376,7 +364,7 @@ function PersonConfirmationSlot({
       {searching && (
         <PeopleSearchInline
           initialQuery={slot.query || slot.rawName}
-          placeholder={t('hyperVoiceAssistant.searchPeoplePlaceholder', 'Search by name or email…')}
+          placeholder={tr('hyperVoiceAssistant.searchPeoplePlaceholder')}
           searchPeople={searchPeople}
           onPick={(person) => {
             onSelectCandidate(slot.id, person);
@@ -429,32 +417,29 @@ export interface HyperVoiceHudProps {
  * - Step 2: Live Bot Execution & Inline Outlook Write Approval (`HyperBotsApprovalCard`)
  */
 export function HyperVoiceHud(props: HyperVoiceHudProps) {
-  const t = useT();
+  const { tr } = useTr();
   const [addingPerson, setAddingPerson] = useState(false);
   const [typedDraft, setTypedDraft] = useState('');
 
   if (props.phase === 'needs-setup') {
     return (
-      <section className="hva-hud" aria-label={t('hyperVoiceAssistant.setupTitle', 'Set up voice input')}>
+      <section className="hva-hud" aria-label={tr('hyperVoice.hud.setUpVoiceInput')}>
         <header className="hva-hud__header">
           <div className="flex items-center gap-2">
             <Mic className="size-4 text-primary" aria-hidden="true" />
             <h2 className="text-sm font-semibold">
               {props.missingLocalModel
-                ? t('hyperVoiceAssistant.downloadModelTitle', 'Download speech model')
-                : t('hyperVoiceAssistant.setupTitle', 'Enable Hyper-Bot Voice')}
+                ? tr('hyperVoiceAssistant.downloadModelTitle')
+                : tr('hyperVoiceAssistant.setupTitle')}
             </h2>
           </div>
-          <Button type="button" variant="ghost" size="icon-sm" onClick={props.onCancel} aria-label="Close">
+          <Button type="button" variant="ghost" size="icon-sm" onClick={props.onCancel} aria-label={tr('hyperSettings.navigation.close')}>
             <X className="size-4" />
           </Button>
         </header>
         <div className="hva-hud__body">
           <p className="text-xs leading-relaxed text-muted-foreground">
-            {t(
-              'hyperVoiceAssistant.setupDescription',
-              'Choose local Whisper (English & Hebrew, runs offline on this PC) or configure Cloud STT in Settings → Voice.',
-            )}
+            {tr('hyperVoiceAssistant.setupDescription')}
           </p>
           {props.errorMessage && (
             <p role="alert" className="rounded-md bg-destructive/12 px-2.5 py-1.5 text-xs text-destructive">
@@ -472,18 +457,18 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
                 <>
                   <LoaderCircle className="size-3.5 animate-spin" />
                   {props.downloadProgress !== null
-                    ? t('hyperVoiceAssistant.downloadingProgress', 'Downloading Whisper ({percent}%)…', {
+                    ? tr('hyperVoiceAssistant.downloadingProgress', {
                         namedArgs: { percent: props.downloadProgress },
                       })
-                    : t('hyperVoiceAssistant.downloadingModel', 'Preparing Whisper (EN + HE)…')}
+                    : tr('hyperVoiceAssistant.downloadingModel')}
                 </>
               ) : (
-                t('hyperVoiceAssistant.enableLocalWhisper', 'Enable local Whisper (English + Hebrew)')
+                tr('hyperVoiceAssistant.enableLocalWhisper')
               )}
             </Button>
             <Button type="button" variant="outline" size="sm" onClick={props.onOpenVoiceSettings}>
               <Settings className="size-3.5" />
-              {t('hyperVoiceAssistant.openVoiceSettings', 'Open Voice Settings')}
+              {tr('hyperVoiceAssistant.openVoiceSettings')}
             </Button>
           </div>
           <form
@@ -497,14 +482,11 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
               value={typedDraft}
               onChange={(e) => setTypedDraft(e.target.value)}
               dir="auto"
-              placeholder={t(
-                'hyperVoiceAssistant.typeFallbackPlaceholder',
-                'Or type a command (e.g. Tell Abby to set meeting…)',
-              )}
+              placeholder={tr('hyperVoiceAssistant.typeFallbackPlaceholder')}
               className="h-8 text-xs [unicode-bidi:plaintext] text-start"
             />
             <Button type="submit" size="sm" variant="secondary" disabled={!typedDraft.trim()}>
-              <Send className="size-3.5" />
+              <Send className="hyper-mirror-icon size-3.5" />
             </Button>
           </form>
         </div>
@@ -518,7 +500,7 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
     const opensGroup = groupBotIds && plan.groupAction !== 'send';
     const peopleSlots = commandChanged ? [] : props.peopleSlots;
     const missingTools = commandChanged ? [] : props.missingTools;
-    const intent = intentBadge(plan.intent, t);
+    const intent = intentBadge(plan.intent, tr);
     const botAvatar = selectedBot ? hyperBotAvatarOf(selectedBot) : null;
     const targetReady = props.unresolvedCount === 0 && (groupBotIds ? groupBotIds.length >= 2 : selectedBot);
     const canDispatch = Boolean(props.commandText.trim() && (commandChanged || (plan.signedIn && targetReady)));
@@ -530,7 +512,7 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
       <section
         className="hva-hud"
         data-testid="hyper-voice-confirm-hud"
-        aria-label={t('hyperVoiceAssistant.confirmTitle', 'Confirm voice command')}
+        aria-label={tr('hyperVoiceAssistant.confirmTitle')}
       >
         <header className="hva-hud__header">
           <div className="flex min-w-0 items-center gap-2">
@@ -540,9 +522,9 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
             </span>
             <h2 className="truncate text-xs font-semibold text-foreground">
               {opensGroup
-                ? t('hyperVoiceAssistant.confirmGroupTitle', 'Confirm group chat')
-                : groupBotIds ? t('hyperVoiceAssistant.confirmTitle', 'Confirm voice command')
-                : t('hyperVoiceAssistant.step1Title', 'Confirm bot & people')}
+                ? tr('hyperVoiceAssistant.confirmGroupTitle')
+                : groupBotIds ? tr('hyperVoiceAssistant.confirmTitle')
+                : tr('hyperVoiceAssistant.step1Title')}
             </h2>
           </div>
           {!groupBotIds && plan.availableBots.length > 0 && (
@@ -551,7 +533,7 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
                 <HyperBotAvatar shape={botAvatar.shape} color={botAvatar.color} size={20} />
               )}
               <select
-                aria-label={t('hyperVoiceAssistant.targetBot', 'Target bot')}
+                aria-label={tr('hyperVoiceAssistant.targetBot')}
                 value={selectedBot?.id ?? ''}
                 onChange={(e) => props.onSelectBot(e.target.value)}
                 dir="auto"
@@ -571,7 +553,7 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
           {!plan.signedIn && (
             <p role="alert" className="flex items-center gap-1.5 rounded-md bg-destructive/12 px-2.5 py-2 text-xs text-destructive">
               <AlertTriangle className="size-3.5 shrink-0" />
-              {t('hyperVoiceAssistant.signInRequired', 'Sign in to HyperTask to send commands to Hyper-Bot.')}
+              {tr('hyperVoiceAssistant.signInRequired')}
             </p>
           )}
 
@@ -584,7 +566,7 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
 
           <div>
             <div className="hva-section-label">
-              {t('hyperVoiceAssistant.recognizedCommand', 'Command')}
+              {tr('hyperVoiceAssistant.recognizedCommand')}
             </div>
             <div
               dir="auto"
@@ -607,7 +589,7 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
               />
             </div>
             <Textarea
-              aria-label={t('hyperVoiceAssistant.editCommand', 'Edit recognized command')}
+              aria-label={tr('hyperVoiceAssistant.editCommand')}
               value={props.commandText}
               onChange={(e) => props.onCommandTextChange(e.target.value)}
               rows={2}
@@ -619,7 +601,7 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
           {!opensGroup && <div>
             <div className="flex items-center justify-between">
               <div className="hva-section-label">
-                {t('hyperVoiceAssistant.matchedPeople', 'Matched people ({count})', {
+                {tr('hyperVoiceAssistant.matchedPeople', {
                   namedArgs: { count: peopleSlots.length },
                 })}
               </div>
@@ -629,7 +611,7 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
                 onClick={() => setAddingPerson((v) => !v)}
               >
                 <UserPlus className="size-3" />
-                {t('hyperVoiceAssistant.addPerson', 'Add person')}
+                {tr('hyperVoiceAssistant.addPerson')}
               </button>
             </div>
 
@@ -647,17 +629,14 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
               </div>
             ) : (
               <p className="rounded-lg border border-dashed border-border/80 px-2.5 py-2 text-xs text-muted-foreground">
-                {t(
-                  'hyperVoiceAssistant.noPeopleDetected',
-                  'No specific co-workers detected. You can add someone from Outlook or continue.',
-                )}
+                {tr('hyperVoiceAssistant.noPeopleDetected')}
               </p>
             )}
 
             {addingPerson && (
               <PeopleSearchInline
                 initialQuery=""
-                placeholder={t('hyperVoiceAssistant.searchPeoplePlaceholder', 'Search by name or email…')}
+                placeholder={tr('hyperVoiceAssistant.searchPeoplePlaceholder')}
                 searchPeople={props.onSearchPeople}
                 onPick={(person) => {
                   props.onAddPerson(person);
@@ -681,18 +660,14 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
                 onChange={(e) => props.onEnableMissingToolsChange(e.target.checked)}
               />
               <span className="leading-snug text-foreground">
-                {t(
-                  'hyperVoiceAssistant.enableMissingTools',
-                  'Enable Outlook tools ({tools}) for {bot} and run.',
-                  {
+                {tr('hyperVoiceAssistant.enableMissingTools', {
                     namedArgs: {
                       bot: selectedBot.handle,
                       tools: missingTools
                         .map((tool) => HYPER_BOTS_TOOLS[tool]?.label ?? tool)
                         .join(', '),
                     },
-                  },
-                )}
+                  })}
               </span>
             </label>
           )}
@@ -701,11 +676,11 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
         <footer className="hva-hud__footer">
           <div className="flex items-center gap-1.5">
             <Button type="button" variant="ghost" size="sm" onClick={props.onCancel}>
-              {t('hyperVoiceAssistant.cancel', 'Cancel')}
+              {tr('hyperVoiceAssistant.cancel')}
             </Button>
             <Button type="button" variant="outline" size="sm" onClick={props.onReRecord}>
               <RotateCcw className="size-3.5" />
-              {t('hyperVoiceAssistant.rerecord', 'Re-record')}
+              {tr('hyperVoiceAssistant.rerecord')}
             </Button>
           </div>
           <Button
@@ -715,17 +690,17 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
             onClick={props.onConfirmDispatch}
             data-testid="hyper-voice-confirm-send"
           >
-            <Send className="size-3.5" />
+            <Send className="hyper-mirror-icon size-3.5" />
             {commandChanged
-              ? t('hyperVoiceAssistant.reviewChanges', 'Review changes')
-              : plan.groupAction === 'send' ? t('hyperVoiceAssistant.sendToGroup', 'Confirm & Send to group')
+              ? tr('hyperVoiceAssistant.reviewChanges')
+              : plan.groupAction === 'send' ? tr('hyperVoiceAssistant.sendToGroup')
               : opensGroup ? plan.targetRoomId
-                ? t('hyperVoiceAssistant.openGroup', 'Open group chat')
-                : t('hyperVoiceAssistant.createGroup', 'Create group chat')
-              : selectedBot ? t('hyperVoiceAssistant.confirmAndSendTo', 'Confirm & Send to {bot}', {
+                ? tr('hyperVoiceAssistant.openGroup')
+                : tr('hyperVoiceAssistant.createGroup')
+              : selectedBot ? tr('hyperVoiceAssistant.confirmAndSendTo', {
                   namedArgs: { bot: selectedBot.handle },
                 })
-              : t('hyperVoiceAssistant.confirmAndSend', 'Confirm & Send')}
+              : tr('hyperVoiceAssistant.confirmAndSend')}
           </Button>
         </footer>
       </section>
@@ -742,7 +717,7 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
         className="hva-hud"
         data-hyper-bot
         data-testid="hyper-voice-execution-hud"
-        aria-label={t('hyperVoiceAssistant.executionTitle', 'Hyper-Bot progress')}
+        aria-label={tr('hyperVoiceAssistant.executionTitle')}
       >
         <header className="hva-hud__header">
           <div className="flex min-w-0 items-center gap-2">
@@ -753,21 +728,21 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
             )}
             <span dir="auto" className="truncate text-xs font-semibold text-foreground">
               {waitingApproval
-                ? t('hyperVoiceAssistant.waitingApproval', '{bot} needs your approval to continue', {
+                ? tr('hyperVoiceAssistant.waitingApproval', {
                     namedArgs: { bot: execution.botName },
                   })
                 : isDone
-                  ? t('hyperVoiceAssistant.completedBy', '{bot} finished', {
+                  ? tr('hyperVoiceAssistant.completedBy', {
                       namedArgs: { bot: execution.botName },
                     })
-                  : t('hyperVoiceAssistant.working', '{bot} is working…', {
+                  : tr('hyperVoiceAssistant.working', {
                       namedArgs: { bot: execution.botName },
                     })}
             </span>
           </div>
           <Button type="button" variant="ghost" size="sm" onClick={props.onOpenInHyperBot}>
             <ExternalLink className="size-3.5" />
-            {t('hyperVoiceAssistant.openInHyperBot', 'Open in Hyper-Bot')}
+            {tr('hyperVoiceAssistant.openInHyperBot')}
           </Button>
         </header>
 
@@ -796,9 +771,9 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
                   <span className="shrink-0 text-[11px] capitalize text-muted-foreground">
                     {approval.status === 'done' && approval.delivery
                       ? approval.delivery === 'draft'
-                        ? t('hyperVoiceAssistant.savedToDrafts', 'Saved to Drafts')
-                        : t('hyperVoiceAssistant.sent', 'Sent')
-                      : approval.status}
+                        ? tr('hyperVoiceAssistant.savedToDrafts')
+                        : tr('hyperVoiceAssistant.sent')
+                      : tr(`hyperVoice.hud.approvalStatus.${approval.status}`)}
                   </span>
                 </div>
               ))}
@@ -820,7 +795,7 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
             </div>
           ) : !waitingApproval ? (
             <p dir="auto" className="rounded-lg bg-muted/40 px-3 py-2 text-xs text-muted-foreground [unicode-bidi:plaintext] text-start">
-              {t('hyperVoiceAssistant.preparingAction', 'Preparing Outlook action and checking details…')}
+              {tr('hyperVoiceAssistant.preparingAction')}
             </p>
           ) : null}
         </div>
@@ -828,10 +803,10 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
         <footer className="hva-hud__footer">
           <Button type="button" variant="outline" size="sm" onClick={props.onReRecord}>
             <Plus className="size-3.5" />
-            {t('hyperVoiceAssistant.newCommand', 'New command')}
+            {tr('hyperVoiceAssistant.newCommand')}
           </Button>
           <Button type="button" variant={isDone ? 'default' : 'ghost'} size="sm" onClick={props.onCancel}>
-            {isDone ? t('hyperVoiceAssistant.done', 'Done') : t('hyperVoiceAssistant.hide', 'Hide')}
+            {isDone ? tr('hyperVoiceAssistant.done') : tr('hyperVoiceAssistant.hide')}
           </Button>
         </footer>
       </section>
@@ -840,37 +815,37 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
 
   if (props.phase === 'error') {
     return (
-      <section className="hva-hud" role="alert" aria-label={t('hyperVoiceAssistant.errorTitle', 'Voice assistant error')}>
+      <section className="hva-hud" role="alert" aria-label={tr('hyperVoice.hud.voiceAssistantError')}>
         <header className="hva-hud__header">
           <div className="flex items-center gap-2 text-destructive">
             <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
             <h2 className="text-xs font-semibold">
-              {t('hyperVoiceAssistant.errorTitle', 'Something went wrong')}
+              {tr('hyperVoiceAssistant.errorTitle')}
             </h2>
           </div>
-          <Button type="button" variant="ghost" size="icon-sm" onClick={props.onCancel} aria-label="Close">
+          <Button type="button" variant="ghost" size="icon-sm" onClick={props.onCancel} aria-label={tr('hyperSettings.navigation.close')}>
             <X className="size-4" />
           </Button>
         </header>
         <div className="hva-hud__body">
           <p dir="auto" className="text-xs leading-relaxed text-foreground [unicode-bidi:plaintext] text-start">
-            {props.errorMessage || t('hyperVoiceAssistant.genericError', 'Could not complete the voice command.')}
+            {props.errorMessage || tr('hyperVoiceAssistant.genericError')}
           </p>
         </div>
         <footer className="hva-hud__footer">
           <Button type="button" variant="outline" size="sm" onClick={props.onOpenVoiceSettings}>
             <Settings className="size-3.5" />
-            {t('hyperVoiceAssistant.openVoiceSettings', 'Voice Settings')}
+            {tr('hyperVoiceAssistant.openVoiceSettings')}
           </Button>
           <div className="flex items-center gap-1.5">
             {props.execution && (
               <Button type="button" variant="ghost" size="sm" onClick={props.onOpenInHyperBot}>
-                {t('hyperVoiceAssistant.openInHyperBot', 'Open in Hyper-Bot')}
+                {tr('hyperVoiceAssistant.openInHyperBot')}
               </Button>
             )}
             <Button type="button" size="sm" onClick={props.onReRecord}>
               <RotateCcw className="size-3.5" />
-              {t('hyperVoiceAssistant.tryAgain', 'Try again')}
+              {tr('hyperVoiceAssistant.tryAgain')}
             </Button>
           </div>
         </footer>

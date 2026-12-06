@@ -1,4 +1,9 @@
 import { expect, it, vi } from 'vitest';
+vi.mock('@/i18n', async original => {
+  const i18n = await original<typeof import('@/i18n')>();
+  return { ...i18n, useTr: () => ({ tr: i18n.tr, plural: i18n.plural }) };
+});
+
 import type { FormEvent } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { HyperConnectionSecrets } from './HyperConnectionSecrets';

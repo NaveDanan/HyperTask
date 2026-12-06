@@ -18,6 +18,7 @@ import {
 } from "react"
 import {
   mergeEventCalendarI18n,
+  useHyperEventCalendarLocale,
   type EventCalendarI18nConfig,
   type EventCalendarI18nOverrides,
 } from "@/components/reui/event-calendar/event-calendar-i18n"
@@ -942,8 +943,10 @@ function createEventCalendarStore<TData>(
 function useEventCalendarState<TData = unknown>(
   options: UseEventCalendarStateOptions<TData> = {}
 ): EventCalendarInstance<TData> {
-  const [store] = useState(() => createEventCalendarStore<TData>(options))
-  const changed = store.setOptions(options)
+  const localized = useHyperEventCalendarLocale(options.i18n)
+  const resolved = { ...options, i18n: localized.i18n, locale: options.locale ?? localized.locale }
+  const [store] = useState(() => createEventCalendarStore<TData>(resolved))
+  const changed = store.setOptions(resolved)
   const changedRef = useRef(false)
   if (changed) changedRef.current = true
   useLayoutEffect(() => {

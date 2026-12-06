@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { ViewLayoutPB, type ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { WorkspaceTypePB } from '@shared/protobuf/hyper-user/workspace_pb';
-import { useTr } from '@/i18n';
+import { useI18nStore, useTr } from '@/i18n';
 import type { HyperSvgName } from '@/icons/hyper-svgs';
 import { useAppearanceStore } from '@/theme/appearance-store';
 import { Copy, FolderInput, Lock, Minus, MoreHorizontal, Plus, Trash2, Type } from 'lucide-react';
@@ -46,21 +46,22 @@ function FontSizeAction() {
   const { tr } = useTr();
   return (
     <div className="relative flex items-center">
-      <MenuRow icon={<Type className="size-4" />} label={tr('moreAction.fontSize')} className="pr-24" />
-      <div className="absolute right-1.5"><FontSizeStepper /></div>
+      <MenuRow icon={<Type className="size-4" />} label={tr('moreAction.fontSize')} className="pe-24" />
+      <div className="absolute end-1.5"><FontSizeStepper /></div>
     </div>
   );
 }
 
 function FontSizeStepper() {
+  const { tr } = useTr();
   const fontSize = useDocumentFontSize((s) => s.fontSize);
   const [value, setValue] = useState(() => Math.min(24, Math.max(10, fontSize)));
   const update = (next: number) => { setValue(next); void syncFontSize(next); };
   return (
     <ButtonGroup>
-      <Button variant="outline" size="icon-xs" aria-label="Decrease font size" disabled={value <= 10} onClick={() => update(Math.max(10, value - 1.75))}><Minus className="size-4" /></Button>
+      <Button variant="outline" size="icon-xs" aria-label={tr('hyperView.decreaseFontSize')} disabled={value <= 10} onClick={() => update(Math.max(10, value - 1.75))}><Minus className="size-4" /></Button>
       <span className="flex w-8 items-center justify-center text-center text-xs tabular-nums">{value}</span>
-      <Button variant="outline" size="icon-xs" aria-label="Increase font size" disabled={value >= 24} onClick={() => update(Math.min(24, value + 1.75))}><Plus className="size-4" /></Button>
+      <Button variant="outline" size="icon-xs" aria-label={tr('hyperView.increaseFontSize')} disabled={value >= 24} onClick={() => update(Math.min(24, value + 1.75))}><Plus className="size-4" /></Button>
     </ButtonGroup>
   );
 }
@@ -74,8 +75,8 @@ function LockPageAction() {
   const toggle = () => void (access.isLocked ? scope.accessLevel.unlock() : scope.accessLevel.lock());
   return (
     <div className="relative flex items-center">
-      <MenuRow icon={<Lock className="size-4" />} label={tr('disclosureAction.lockPage')} onClick={toggle} className="pr-10" />
-      {!access.isLoadingLockStatus && <Switch size="sm" className="absolute right-1.5" aria-label={tr('disclosureAction.lockPage')} checked={access.isLocked} onCheckedChange={toggle} />}
+      <MenuRow icon={<Lock className="size-4" />} label={tr('disclosureAction.lockPage')} onClick={toggle} className="pe-10" />
+      {!access.isLoadingLockStatus && <Switch size="sm" className="absolute end-1.5" aria-label={tr('disclosureAction.lockPage')} checked={access.isLocked} onCheckedChange={toggle} />}
     </div>
   );
 }
@@ -83,8 +84,9 @@ function LockPageAction() {
 /** ViewMetaInfo: "Created: <date>" (word counts come with the document editor). */
 function ViewMetaInfo({ createdAt }: { createdAt: Date }) {
   const { tr } = useTr();
+  const locale = useI18nStore(state => state.locale);
   const dateTime = useAppearanceStore((s) => s.dateTime);
-  return <MenuFootnote>{tr('moreAction.createdAt', { args: [formatDate(createdAt, dateTime.dateFormat, true, dateTime.timeFormat)] })}</MenuFootnote>;
+  return <MenuFootnote>{tr('moreAction.createdAt', { args: [formatDate(createdAt, dateTime.dateFormat, true, dateTime.timeFormat, locale)] })}</MenuFootnote>;
 }
 
 /** MoreViewActions (workspace/presentation/widgets/more_view_actions/more_view_actions.dart). */

@@ -1,9 +1,11 @@
+import { useTr } from '@/i18n';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Check, Copy, Pencil } from 'lucide-react';
 import type { HyperBotsMessage } from '@shared/HyperBots';
 import { hyperParseMentions } from '@shared/HyperPeopleMentions';
 import { hyperBotsSameEdit } from '@shared/HyperBotMessageEdit';
 import { Button } from '@/components/ui/button';
+import { textDirection } from '@/lib/HyperTextDirection';
 
 /**
  * The text a message's copy button puts on the clipboard: an owner message as typed, with people mentions as "@Name";
@@ -26,13 +28,15 @@ export async function hyperBotWriteClipboard(text: string): Promise<boolean> {
 const COPIED_MS = 1500;
 
 /** Copy and (for the owner's typed messages) Edit, shown on hover or keyboard focus of a message. */
-export function HyperBotMessageActions({ message, onEdit, editBlocked }: {
+export function HyperBotMessageActions({ message, onEdit, editBlocked, direction }: {
   message: Pick<HyperBotsMessage, 'author' | 'text'>;
+  direction?: 'rtl';
   /** Given only for a message the owner can edit. */
   onEdit?: () => void;
   /** Why editing is unavailable now; the edit button is disabled with this as its tooltip. */
   editBlocked?: string;
 }) {
+  const { tr } = useTr();
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -42,14 +46,14 @@ export function HyperBotMessageActions({ message, onEdit, editBlocked }: {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setCopied(false), COPIED_MS);
   };
-  return <div className="hb-msg-actions" data-copied={copied || undefined}>
-    <button type="button" className="icon-btn icon-btn--plain" aria-label="Copy message" title={copied ? 'Copied' : 'Copy message'} onClick={() => void copy()}>
+  return <div className="hb-msg-actions" dir={direction} data-copied={copied || undefined}>
+    <button type="button" className="icon-btn icon-btn--plain" aria-label={tr('hyperBots.message.copy')} title={copied ? tr('hyperBots.message.copied') : tr('hyperBots.message.copy')} onClick={() => void copy()}>
       {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
     </button>
-    {onEdit && <button type="button" className="icon-btn icon-btn--plain" aria-label="Edit message" title={editBlocked ?? 'Edit message'} disabled={!!editBlocked} onClick={onEdit}>
+    {onEdit && <button type="button" className="icon-btn icon-btn--plain" aria-label={tr('hyperBots.message.edit')} title={editBlocked ?? tr('hyperBots.message.edit')} disabled={!!editBlocked} onClick={onEdit}>
       <Pencil size={14} aria-hidden />
     </button>}
-    <span role="status" className="sr-only">{copied ? 'Copied' : ''}</span>
+    <span role="status" className="sr-only">{copied ? tr('hyperBots.message.copied') : ''}</span>
   </div>;
 }
 
@@ -72,6 +76,7 @@ export function HyperBotMessageEditor({ initial, draft: text, onDraft, blocked, 
   onSave: (text: string) => Promise<boolean>;
   onCancel: () => void;
 }) {
+  const { tr } = useTr();
   const [saving, setSaving] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -104,14 +109,17 @@ export function HyperBotMessageEditor({ initial, draft: text, onDraft, blocked, 
     }
     if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void save(); }
   };
-  return <div className="hb-msg-editor">
-    <textarea ref={area} dir="auto" className="hb-msg-editor__input" aria-label="Edit message" value={text} rows={1}
+  // The field follows the text's main language, sentence by sentence (textDirection), as the composer's lines do: a
+  // Hebrew message whose first line opens with an English word still reads right to left. The text is never changed.
+  const direction = textDirection(text);
+  return <div className="hb-msg-editor" dir={direction === 'rtl' ? 'rtl' : undefined}>
+    <textarea ref={area} dir={direction ?? 'auto'} className="hb-msg-editor__input" aria-label={tr('hyperBots.message.edit')} value={text} rows={1}
       onChange={event => onDraft(event.target.value)} onKeyDown={keyDown} />
-    {notice && !saving && <p className="hb-msg-editor__notice" role="alert">{notice}</p>}
-    <p className="hb-msg-editor__hint" role={blocked && !saving ? 'status' : undefined}>{saving ? 'Saving…' : blocked ?? 'Saving replaces this message and everything after it. Enter to save · Shift+Enter for a new line · Esc to cancel'}</p>
+    {notice && !saving && <p className="hb-msg-editor__notice" dir="auto" role="alert">{notice}</p>}
+    <p className="hb-msg-editor__hint" role={blocked && !saving ? 'status' : undefined}><bdi>{saving ? tr('hyperBots.common.saving') : blocked ?? tr('hyperBots.message.editHint')}</bdi></p>
     <div className="hb-msg-editor__actions">
-      <Button variant="ghost" size="sm" disabled={saving} onClick={onCancel}>Cancel</Button>
-      <Button size="sm" disabled={disabled} title={blocked ?? (unchanged ? 'Change the message to save it.' : undefined)} onClick={() => void save()}>Save</Button>
+      <Button variant="ghost" size="sm" disabled={saving} onClick={onCancel}>{tr('button.cancel')}</Button>
+      <Button size="sm" disabled={disabled} title={blocked ?? (unchanged ? tr('hyperBots.message.changeToSave') : undefined)} onClick={() => void save()}>{tr('button.save')}</Button>
     </div>
   </div>;
 }

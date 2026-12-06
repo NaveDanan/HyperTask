@@ -215,6 +215,23 @@ function fileTool<S extends z.ZodType>(
 }
 
 const changedAfterApproval = () => new HyperBotsToolError('refused', 'A file changed after this call was approved, so nothing was changed. Read it again and propose a new edit.');
+/** A new file is bound to the folder and the exact name it is saved under. */
+const createBinding = (resolved: HyperBotResolvedScope, name: string) => hyperBotScopeBinding(resolved, 'create', [name]);
+const nameChanged = (asked: string, now: string) => new HyperBotsToolError('refused',
+  `The name "${asked}" would now be saved as "${now}", not the name the owner approved, so nothing was saved. Propose the call again so the owner sees the new name.`);
+
+/** One line naming what a patch does to each file: "Delete notes.md, old.md; Add plan.md". */
+function patchSummary(patch: unknown): string {
+  try {
+    const parts = new Map<string, string[]>();
+    for (const operation of hyperBotParsePatch(String(patch))) {
+      const moveTo = operation.kind === 'update' ? operation.moveTo : undefined;
+      const verb = moveTo ? 'Move' : operation.kind === 'add' ? 'Add' : operation.kind === 'delete' ? 'Delete' : 'Update';
+      parts.set(verb, [...parts.get(verb) ?? [], moveTo ? `${operation.name} to ${moveTo}` : operation.name]);
+    }
+    return [...parts].map(([verb, names]) => `${verb} ${names.join(', ')}`).join('; ') || HYPER_BOTS_TOOLS.bot_apply_patch.label;
+  } catch { return HYPER_BOTS_TOOLS.bot_apply_patch.label; }
+}
 
 function patchPlan(workspace: HyperBotWorkspace, resolved: HyperBotResolvedScope, patch: string) {
   const operations = hyperBotParsePatch(patch);
@@ -227,8 +244,9 @@ function patchPlan(workspace: HyperBotWorkspace, resolved: HyperBotResolvedScope
       digests.set(name, workspace.referenceInScope(resolved.scope, name, { botId: resolved.botId, projectName: resolved.project?.name }).digest);
     }
     const moveTo = kind === 'update' ? operation.moveTo : undefined;
-    if (moveTo) return [{ label: 'Move from', value: 'files/' + name }, { label: 'Move to', value: 'files/' + moveTo }];
-    return [{ label: kind === 'add' ? 'Add' : kind === 'delete' ? 'Delete' : 'Update', value: 'files/' + name }];
+    // Each row's id names the operation, so the card's headline, risk and button say what the patch really does.
+    if (moveTo) return [{ id: 'file-move-from', label: 'Move from', value: 'files/' + name }, { id: 'file-move-to', label: 'Move to', value: 'files/' + moveTo }];
+    return [{ id: 'file-' + kind, label: kind === 'add' ? 'Add' : kind === 'delete' ? 'Delete' : 'Update', value: 'files/' + name }];
   });
   const fingerprint = createHash('sha256').update(JSON.stringify([resolved.scope, card, [...digests.values()]])).digest('hex');
   return { operations, card, digests, fingerprint };
@@ -320,7 +338,7 @@ export function hyperBotFileTools(workspace: HyperBotWorkspace, resolveProject?:
       'bot_create_file',
       'Create and attach a new file to your reply. Always set destination: "project" with the projectId (from hypertask_list_projects) for a file that belongs to a HyperTask project, so it is saved in that project\'s files folder; "bot" saves it in your bot folder. Supply a matching name and format. Word takes blocks, Excel takes sheets, PowerPoint takes slides, and md/txt/csv/json/html take text. For an Excel formula use {"value":"=SUM(A1:A5)","formula":true}; ordinary strings stay text. A numbered suffix is added to duplicate names.',
       CreateFileWithScope,
-      async (botId, rawArgs, signal, options) => {
+      async (botId, rawArgs, signal, options, fingerprint) => {
         const { projectId, destination, ...fileFields } = rawArgs;
         const createArgs = HyperBotCreateFile.parse(fileFields);
         const resolved = await hyperBotResolveFileScope(botId, { projectId, destination }, undefined, resolveProject);
@@ -328,25 +346,30 @@ export function hyperBotFileTools(workspace: HyperBotWorkspace, resolveProject?:
         await hyperBotValidateDocument(createArgs.name, bytes, signal);
         await hyperBotConfirmScope(resolved, resolveProject);
         signal.throwIfAborted();
+        // Right before writing: the name the card showed must still be the one the file gets. A file saved under that
+        // name meanwhile would move the new one to another name, so nothing is written and the owner is asked again.
+        const name = workspace.availableName(resolved.scope, createArgs.name);
+        if (fingerprint && createBinding(resolved, name).fingerprint !== fingerprint) throw nameChanged(createArgs.name, name);
         options.beforeFileWrite?.();
-        const file = workspace.createInScope(resolved.scope, createArgs.name, bytes, type, {
+        const file = workspace.createInScope(resolved.scope, name, bytes, type, {
           botId,
           projectName: resolved.project?.name,
-        });
+        }, { exactName: true });
         return { file, verification: await verifyFile(workspace, file, signal) };
       },
       CreateFileParametersWithScope,
       ),
       // Resolving the folder when the call is proposed shows it on the approval row and refuses an unknown project
-      // before anything is generated.
+      // before anything is generated. The card names the file as it will be saved: "report (2).xlsx" when report.xlsx exists.
       bind: async (args, signal, botId) => {
         signal.throwIfAborted();
         if (!botId) throw new Error('The bot folder is unavailable.');
         const { projectId, destination, name } = storedCreate.parse(args);
         const resolved = await hyperBotResolveFileScope(botId, { projectId, destination }, undefined, resolveProject);
+        const saved = workspace.availableName(resolved.scope, name);
         return {
-          ...hyperBotScopeBinding(resolved, 'create'),
-          card: [{ label: 'Create', value: 'files/' + name }],
+          ...createBinding(resolved, saved),
+          card: [{ label: 'Create', value: 'files/' + saved }],
           newFilesOnly: true as const,
           ...(resolved.scope.kind === 'project' && { projectWrite: true as const }),
         };
@@ -372,6 +395,7 @@ export function hyperBotFileTools(workspace: HyperBotWorkspace, resolveProject?:
         PatchParameters,
       ),
       bind: bindPatch(workspace, resolveProject),
+      summarize: args => patchSummary((args as { patch?: unknown } | null)?.patch),
     },
   ];
 }

@@ -125,13 +125,13 @@ export async function runHypertask({ isAnon = false }: { isAnon?: boolean } = {}
       hypertask_cloud_config: env.hypertaskCloudConfig,
       envs: {},
     });
-    if (code !== 0) throw new Error('Failed to initialize the SDK');
+    if (code !== 0) throw new Error(tr('hyperWorkspace.startup.sdkFailed'));
 
     if (info.developmentJwt && !info.isPackaged) {
       const callback = await window.hypertask.auth.devJwtSession();
       if (callback) {
         const signedIn = await UserEventOauthSignIn({ map: { sign_in_url: callback, device_id: deviceId }, authType: AuthTypePB.Server });
-        if (!signedIn.ok) throw new Error('Development JWT session could not sign in to the dev server.');
+        if (!signedIn.ok) throw new Error(tr('hyperWorkspace.startup.developmentSignInFailed'));
       }
     }
 

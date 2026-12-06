@@ -7,8 +7,9 @@ import { Badge } from '@/components/reui/badge';
 import { Button } from '@/components/ui/button';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
 import { cn } from '@/lib/utils';
-import { HyperHubSourceIcon, hyperHubSourceNames } from './HyperHubSource';
+import { HyperHubSourceIcon, hyperHubSourceNameKeys } from './HyperHubSource';
 import { hyperHubDueLabel, hyperHubRelative } from './HyperTaskHubFormat';
+import { useTr, tr, useI18nStore } from '@/i18n';
 
 export interface HyperTriageOriginModel {
   primarySource?: HyperHubSourceRef;
@@ -35,16 +36,16 @@ function formatOriginTimestamp(iso: string | undefined, zone: string): string | 
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return undefined;
   try {
-    return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: zone }).format(ms);
+    return new Intl.DateTimeFormat(useI18nStore.getState().locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: zone }).format(ms);
   } catch {
-    return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(ms);
+    return new Intl.DateTimeFormat(useI18nStore.getState().locale, { dateStyle: 'medium', timeStyle: 'short' }).format(ms);
   }
 }
 
 function formatChannelLabel(channel?: string): string | undefined {
   if (!channel) return undefined;
-  if (channel === 'inbox') return 'Inbox';
-  if (channel === 'sent') return 'Sent';
+  if (channel === 'inbox') return tr('hyperTaskHub.origin.inbox');
+  if (channel === 'sent') return tr('hyperTaskHub.origin.sent');
   return channel;
 }
 
@@ -52,7 +53,7 @@ export function hyperTriageOriginModel(task: HyperHubTaskView, nowMs: number, zo
   const span = task.reviewSpan;
   const primarySource = task.sources[0];
   const openableSource = task.sources.find(source => source.openable && Boolean(source.handle));
-  const sourceKindName = primarySource ? hyperHubSourceNames[primarySource.kind] : undefined;
+  const sourceKindName = primarySource ? tr(hyperHubSourceNameKeys[primarySource.kind]) : undefined;
   const sourceLabel = primarySource?.label;
   const subject = span?.subject?.trim() || (primarySource?.kind === 'outlook-mail' && sourceLabel !== 'Outlook mail' ? sourceLabel : undefined);
   const sender = span?.sender?.trim() || task.people.find(person => person.role === 'requester' || person.role === 'reporter')?.name;
@@ -114,13 +115,14 @@ export interface HyperTriageOriginContentProps {
 }
 
 export function HyperTriageOriginContent({ task, nowMs, zone, onOpenSource, className }: HyperTriageOriginContentProps) {
+  const { tr } = useTr();
   const model = hyperTriageOriginModel(task, nowMs, zone);
   const showSeparateExcerpt = !!model.excerpt && !!model.rawText && !model.highlightRange && model.excerpt !== model.rawText;
 
   return (
     <div
       role="dialog"
-      aria-label="Original message context"
+      aria-label={tr('hyperTaskHub.origin.originalMessageContext')}
       data-hyper-triage-origin-content
       className={cn('flex flex-col text-start text-popover-foreground', className)}
     >
@@ -132,7 +134,7 @@ export function HyperTriageOriginContent({ task, nowMs, zone, onOpenSource, clas
               <span className="truncate">{model.sourceKindName}</span>
             </Badge>
           ) : (
-            <Badge variant="outline" size="sm" className="font-normal text-muted-foreground">Triage item</Badge>
+            <Badge variant="outline" size="sm" className="font-normal text-muted-foreground">{tr('hyperTaskHub.origin.triageItem')}</Badge>
           )}
           {model.channelLabel && (
             <Badge variant="secondary" size="sm" className="font-normal">{model.channelLabel}</Badge>
@@ -152,15 +154,14 @@ export function HyperTriageOriginContent({ task, nowMs, zone, onOpenSource, clas
           </p>
         )}
         {model.sender && (
-          <p dir="auto" className="mt-0.5 truncate text-2xs text-muted-foreground">
-            From <bdi>{model.sender}</bdi>
+          <p dir="auto" className="mt-0.5 truncate text-2xs text-muted-foreground">{tr('hyperTaskHub.focus.from') + ' '}<bdi>{model.sender}</bdi>
           </p>
         )}
       </div>
 
       <div className="max-h-60 overflow-y-auto px-3.5 py-2.5">
         <p className="text-2xs font-medium tracking-wide text-muted-foreground uppercase">
-          {model.rawText ? 'Original message' : 'Source context'}
+          {model.rawText ? tr('hyperTaskHub.origin.originalMessage') : tr('hyperTaskHub.origin.sourceContext')}
         </p>
         <div
           dir="auto"
@@ -185,7 +186,7 @@ export function HyperTriageOriginContent({ task, nowMs, zone, onOpenSource, clas
         </div>
         {showSeparateExcerpt && (
           <div className="mt-2">
-            <p className="text-2xs font-medium text-muted-foreground">Extracted request</p>
+            <p className="text-2xs font-medium text-muted-foreground">{tr('hyperTaskHub.origin.extractedRequest')}</p>
             <blockquote dir="auto" className="mt-1 border-s-2 border-border ps-2 text-xs text-muted-foreground">
               {model.excerpt}
             </blockquote>
@@ -197,8 +198,8 @@ export function HyperTriageOriginContent({ task, nowMs, zone, onOpenSource, clas
         <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
           {model.rule && <span>{model.rule}</span>}
           {!model.rule && model.rawStatus && <span>{model.rawStatus}</span>}
-          {model.inferredOwner && <span>· for <bdi>{model.inferredOwner}</bdi></span>}
-          {model.dueText && <span>· due {model.dueText}</span>}
+          {model.inferredOwner && <span>{tr('hyperTaskHub.board.suggestedFor') + ' '}<bdi>{model.inferredOwner}</bdi></span>}
+          {model.dueText && <span>{tr('hyperTaskHub.origin.due') + ' '}{model.dueText}</span>}
         </span>
         {model.openableSource && onOpenSource && (
           <Button
@@ -209,9 +210,7 @@ export function HyperTriageOriginContent({ task, nowMs, zone, onOpenSource, clas
             className="ms-auto h-6 shrink-0 gap-1 px-1.5 text-2xs"
             onClick={() => onOpenSource(model.openableSource!)}
           >
-            <SquareArrowOutUpRight className="size-3" />
-            Go to source
-          </Button>
+            <SquareArrowOutUpRight className="size-3" />{tr('hyperTaskHub.board.goToSource')}</Button>
         )}
       </div>
     </div>

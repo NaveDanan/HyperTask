@@ -91,7 +91,7 @@ function ExportTab({ store }: { store: ShareStore }) {
   const view = store.view;
 
   // Document export needs the editor's document → HTML / Markdown encoders (document milestone).
-  const unsupported = () => showToast({ message: `${tr('settings.files.exportFileFail')}: Unimplemented` });
+  const unsupported = () => showToast({ message: `${tr('settings.files.exportFileFail')}: ${tr('hyperView.unimplemented')}` });
 
   const exportCSV = async () => {
     const path = await window.hypertask.dialog.saveFile({ title: '', defaultPath: `${toFileName(store.getState().viewName)}.csv` });
@@ -128,7 +128,7 @@ function ShareTab({ store }: { store: ShareStore }) {
       <div className="flex items-center gap-1.5 text-sm font-medium"><Link className="size-4 text-muted-foreground" />{tr('shareAction.shareTabTitle')}</div>
       <p className="text-sm text-muted-foreground">{tr('shareAction.shareTabDescription')}</p>
       <InputGroup>
-        <InputGroupInput value={url} readOnly spellCheck={false} className="font-mono text-xs" />
+        <InputGroupInput dir="ltr" value={url} readOnly spellCheck={false} className="font-mono text-xs" />
         <InputGroupAddon align="inline-end">
           <InputGroupButton onClick={() => {
             window.hypertask.clipboard.writeText(url);
@@ -176,8 +176,8 @@ function PublishedWidget({ store }: { store: ShareStore }) {
         <Badge variant="success-light" size="sm"><Check className="size-3" />{tr('shareAction.publishTab')}</Badge>
       </div>
       <InputGroup>
-        <InputGroupAddon className="max-w-56 border-r"><span className="truncate font-mono text-xs">{prefix}</span></InputGroupAddon>
-        <InputGroupInput ref={inputRef} value={text} spellCheck={false} className="font-mono text-xs"
+        <InputGroupAddon className="max-w-56 border-e"><span dir="ltr" className="truncate font-mono text-xs">{prefix}</span></InputGroupAddon>
+        <InputGroupInput dir="ltr" ref={inputRef} value={text} spellCheck={false} className="font-mono text-xs"
           onChange={(event) => setText(event.target.value)}
           onFocus={() => setTimeout(() => setFocused(true), 0)}
           onBlur={() => setTimeout(() => setFocused(false), 0)} />
@@ -229,7 +229,7 @@ function PublishWidget({ store }: { store: ShareStore }) {
     button = (
       <Tooltip>
         <TooltipTrigger render={<div />}><div className="pointer-events-none">{button}</div></TooltipTrigger>
-        <TooltipContent>You are a readonly user, you can't publish a page.</TooltipContent>
+        <TooltipContent>{tr('hyperView.cannotPublishReadonly')}</TooltipContent>
       </Tooltip>
     );
   }

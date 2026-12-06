@@ -45,11 +45,11 @@ describe('shortcut defaults', () => {
     expect(SHORTCUT_DEFINITIONS.filter((d) => d.isCodeBlock)).toHaveLength(6);
   });
 
-  it('labels from keybindings keys, else the capitalized description', () => {
+  it('chooses upstream and HyperTask translation keys for command labels', () => {
     expect(shortcutLabel(find('toggle bold'), false)).toBe('settings.shortcutsPage.keybindings.toggleBold');
     expect(shortcutLabel(find('Delete Key'), false)).toBe('settings.shortcutsPage.keybindings.delete');
     expect(shortcutLabel(find('Delete Key'), true)).toBe('settings.shortcutsPage.keybindings.deleteMacOS');
-    expect(shortcutLabel(find('table navigation'), false)).toBe('Table navigation');
+    expect(shortcutLabel(find('table navigation'), false)).toBe('hyperSettings.shortcuts.tableNavigation');
   });
 
   it('uses the macOS command only on macOS', () => {

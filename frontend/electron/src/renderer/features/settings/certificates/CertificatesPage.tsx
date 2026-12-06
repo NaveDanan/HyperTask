@@ -1,3 +1,4 @@
+import { tr as translateNow, useTr } from '@/i18n';
 import { useEffect, useRef, useState } from 'react';
 import type { CompanyCertificate, IpcResult } from '@shared/api';
 import { showDialog } from '@/ui';
@@ -49,13 +50,13 @@ function confirmRemove(certificate: CompanyCertificate): Promise<boolean> {
         };
         return (
           <div className="flex w-[min(26rem,calc(100vw-2rem))] flex-col gap-4 rounded-xl bg-popover p-4 text-popover-foreground shadow-xl ring-1 ring-foreground/10">
-            <h2 className="text-base font-medium">Remove company certificate?</h2>
+            <h2 className="text-base font-medium">{translateNow('hyperSettings.certificatesPage.removeCompanyCertificate')}</h2>
             <p className="text-sm text-muted-foreground">{certificate.installedByApp
-              ? `This removes ${certificate.subject} from your Windows account’s trusted certificates. Restart HyperTask afterward.`
-              : `This removes ${certificate.subject} from HyperTask’s imported list. The certificate was already trusted in Windows and will remain there.`}</p>
+              ? translateNow('hyperSettings.certificatesPage.thisRemovesValueFromYourWindows', { namedArgs: { value: String(certificate.subject) } })
+              : translateNow('hyperSettings.certificatesPage.thisRemovesValueFromHypertaskS', { namedArgs: { value: String(certificate.subject) } })}</p>
             <div className="-mx-4 -mb-4 flex justify-end gap-2 rounded-b-xl border-t bg-muted/50 p-4">
-              <Button variant="outline" onClick={() => answer(false)}>Cancel</Button>
-              <Button className="bg-destructive text-white hover:bg-destructive/90" onClick={() => answer(true)}>Remove</Button>
+              <Button variant="outline" onClick={() => answer(false)}>{translateNow('button.cancel')}</Button>
+              <Button className="bg-destructive text-white hover:bg-destructive/90" onClick={() => answer(true)}>{translateNow('hyperSettings.certificatesPage.remove')}</Button>
             </div>
           </div>
         );
@@ -67,17 +68,19 @@ function confirmRemove(certificate: CompanyCertificate): Promise<boolean> {
 
 /** _CertificateDetails */
 function CertificateDetails({ certificate }: { certificate: CompanyCertificate }) {
+  const { tr } = useTr();
   return <CollapsibleContent className="px-4 pb-3"><dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 font-mono text-xs">
-    <dt>SHA-256 fingerprint</dt><dd className="break-all select-text">{certificate.sha256}</dd>
+    <dt>{tr('hyperSettings.certificatesPage.shaFingerprint')}</dt><dd className="break-all select-text">{certificate.sha256}</dd>
   </dl></CollapsibleContent>;
 }
 
 function HyperCertificateRow({ certificate, busy, onRemove }: { certificate: CompanyCertificate; busy: boolean; onRemove?: () => void }) {
+  const { tr } = useTr();
   const expired = new Date(certificate.notAfter).getTime() < Date.now();
   return <Collapsible>
     <SettingsRow label={<span className="flex min-w-0 items-center gap-3"><span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted"><ShieldCheck className="size-4 text-muted-foreground" /></span><span className="min-w-0 break-words">{certificate.subject}</span></span>}
-      description={<><div>{`Issued by: ${certificate.issuer}`}</div><div className={expired ? 'text-destructive' : undefined}>{`${expired ? 'Expired' : 'Expires'}: ${localIsoDate(certificate.notAfter)}`}</div></>}
-      control={<><CollapsibleTrigger render={<Button variant="ghost" size="sm" />}>Details</CollapsibleTrigger>{onRemove && <Button variant="ghost" size="icon-sm" aria-label="Remove" className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive" disabled={busy} onClick={onRemove}><Trash2 className="size-4" /></Button>}</>} />
+      description={<><div>{tr('hyperSettings.certificatesPage.issuedByValue', { namedArgs: { value: String(certificate.issuer) } })}</div><div className={expired ? 'text-destructive' : undefined}>{`${expired ? tr('hyperSettings.certificatesPage.expired') : tr('hyperSettings.certificatesPage.expires')}: ${localIsoDate(certificate.notAfter)}`}</div></>}
+      control={<><CollapsibleTrigger render={<Button variant="ghost" size="sm" />}>{tr('hyperSettings.certificatesPage.details')}</CollapsibleTrigger>{onRemove && <Button variant="ghost" size="icon-sm" aria-label={tr('hyperSettings.certificatesPage.remove')} className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive" disabled={busy} onClick={onRemove}><Trash2 className="size-4" /></Button>}</>} />
     <CertificateDetails certificate={certificate} />
   </Collapsible>;
 }
@@ -87,6 +90,7 @@ function HyperCertificateRow({ certificate, busy, onRemove }: { certificate: Com
  * [CUSTOM]: hard-coded English; a divider between every child (autoSeparate).
  */
 export function CertificatesPage(_: SettingsPageProps) {
+  const { tr } = useTr();
   const isWindows = useAppStore((s) => s.info?.platform === 'win32');
   const [certificates, setCertificates] = useState<CompanyCertificate[]>([]);
   const [selected, setSelected] = useState<CompanyCertificate[]>([]);
@@ -126,8 +130,8 @@ export function CertificatesPage(_: SettingsPageProps) {
     setSelected([]);
     try {
       const [file] = await window.hypertask.dialog.pickFiles({
-        title: 'Choose a public company CA certificate',
-        filters: [{ name: 'Certificates', extensions: ['cer', 'crt', 'pem'] }],
+        title: tr('hyperSettings.certificatesPage.chooseAPublicCompanyCaCertificate'),
+        filters: [{ name: tr('hyperSettings.certificatesPage.certificates'), extensions: ['cer', 'crt', 'pem'] }],
       });
       const chosen = file ? unwrap(await window.hypertask.certificates.inspectFile(file)) : [];
       if (mounted.current) {
@@ -149,7 +153,7 @@ export function CertificatesPage(_: SettingsPageProps) {
       setCertificates(list);
       setSelected([]);
       setBusy(false);
-      setMessage('Certificate imported. Restart HyperTask to refresh all connections.');
+      setMessage(tr('hyperSettings.certificatesPage.certificateImportedRestartHypertaskToRefresh'));
     } catch (e) {
       failed(e);
     }
@@ -165,7 +169,7 @@ export function CertificatesPage(_: SettingsPageProps) {
       if (mounted.current) {
         setCertificates(list);
         setBusy(false);
-        setMessage('Certificate removed. Restart HyperTask to refresh all connections.');
+        setMessage(tr('hyperSettings.certificatesPage.certificateRemovedRestartHypertaskToRefresh'));
       }
     } catch (e) {
       failed(e);
@@ -174,20 +178,20 @@ export function CertificatesPage(_: SettingsPageProps) {
 
   return (
     <>
-      <SettingsPageHeader title="Company certificates" description="Import the root or intermediate CA certificate provided by your IT team for Jira, your collaboration server, and AI endpoints." />
-      <SettingsSection title="Imported certificates" actions={isWindows && <Button variant="outline" size="sm" disabled={busy} onClick={() => void choose()}><Plus className="size-4" />Choose certificate file</Button>}>
-        <p className="text-sm text-muted-foreground">Certificates are trusted for your Windows account and other apps using that account. No administrator permission is needed.</p>
-        {!isWindows && <p className="text-sm text-muted-foreground">Certificate import is available in the Windows desktop app.</p>}
+      <SettingsPageHeader title={tr('hyperSettings.certificatesPage.companyCertificates')} description={tr('hyperSettings.certificatesPage.importTheRootOrIntermediateCa')} />
+      <SettingsSection title={tr('hyperSettings.certificatesPage.importedCertificates')} actions={isWindows && <Button variant="outline" size="sm" disabled={busy} onClick={() => void choose()}><Plus className="size-4" />{tr('hyperSettings.certificatesPage.chooseCertificateFile')}</Button>}>
+        <p className="text-sm text-muted-foreground">{tr('hyperSettings.certificatesPage.certificatesAreTrustedForYourWindows')}</p>
+        {!isWindows && <p className="text-sm text-muted-foreground">{tr('hyperSettings.certificatesPage.certificateImportIsAvailableInThe')}</p>}
         {busy && <Spinner />}
         {error !== null && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
         {message !== null && <Alert variant="success"><AlertDescription>{message}</AlertDescription></Alert>}
-        <SettingsGroup>{!busy && certificates.length === 0 && <SettingsRow label="No company certificates imported yet." />}
+        <SettingsGroup>{!busy && certificates.length === 0 && <SettingsRow label={tr('hyperSettings.certificatesPage.noCompanyCertificatesImportedYet')} />}
           {certificates.map((certificate) => <HyperCertificateRow key={certificate.thumbprint} certificate={certificate} busy={busy} onRemove={() => void remove(certificate)} />)}
         </SettingsGroup>
       </SettingsSection>
-      {selected.length > 0 && <SettingsSection title="Review before importing"><SettingsGroup>
+      {selected.length > 0 && <SettingsSection title={tr('hyperSettings.certificatesPage.reviewBeforeImporting')}><SettingsGroup>
         {selected.map((certificate) => <HyperCertificateRow key={`sel-${certificate.thumbprint}`} certificate={certificate} busy={busy} />)}
-      </SettingsGroup><div><Button disabled={busy} onClick={() => void importSelected()}><ShieldCheck className="size-4" />{selected.length === 1 ? 'Trust certificate' : 'Trust certificates'}</Button></div></SettingsSection>}
+      </SettingsGroup><div><Button disabled={busy} onClick={() => void importSelected()}><ShieldCheck className="size-4" />{selected.length === 1 ? tr('hyperSettings.certificatesPage.trustCertificate') : tr('hyperSettings.certificatesPage.trustCertificates')}</Button></div></SettingsSection>}
     </>
   );
 }

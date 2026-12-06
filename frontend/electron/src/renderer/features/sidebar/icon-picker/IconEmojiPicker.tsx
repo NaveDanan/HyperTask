@@ -24,7 +24,7 @@ export interface SelectedEmojiIconResult {
   keepOpen: boolean;
 }
 
-const TAB_LABEL: Record<PickerTabType, string> = { emoji: 'Emojis', icon: 'Icons', custom: 'Upload' };
+const TAB_LABEL: Record<PickerTabType, string> = { emoji: 'hyperWorkspace.sidebar.emojis', icon: 'hyperWorkspace.sidebar.icons', custom: 'hyperWorkspace.sidebar.upload' };
 
 interface EmojiEntry {
   emoji: string;
@@ -74,6 +74,7 @@ export function IconEmojiPicker({
   width?: number;
   height?: number;
 }) {
+  const { tr } = useTr();
   // The Upload tab (custom images) is not ported.
   const visibleTabs: PickerTabType[] = tabs.filter((t) => t !== 'custom');
   const [current, setCurrent] = useState<PickerTabType>(
@@ -82,7 +83,7 @@ export function IconEmojiPicker({
   return (
     <Tabs value={current} onValueChange={(value) => setCurrent(value as PickerTabType)} className={cn(floatingSurfaceClass, 'flex w-[22rem] max-w-full flex-col gap-0 p-0')} style={{ height }}>
       <TabsList variant="line" className="h-9 w-full shrink-0 justify-start rounded-none border-b px-2">
-        {visibleTabs.map((tab) => <TabsTrigger key={tab} value={tab} className="flex-none">{TAB_LABEL[tab]}</TabsTrigger>)}
+        {visibleTabs.map((tab) => <TabsTrigger key={tab} value={tab} className="flex-none">{tr(TAB_LABEL[tab])}</TabsTrigger>)}
       </TabsList>
       <div className="flex min-h-0 flex-1 flex-col">
         {current === 'emoji' ? <EmojiTab onSelected={onSelected} onRemove={() => onSelected({ data: emptyEmojiIcon(), keepOpen: false })} /> : <IconTab onSelected={onSelected} onRemove={() => onSelected({ data: emptyEmojiIcon(), keepOpen: false })} />}

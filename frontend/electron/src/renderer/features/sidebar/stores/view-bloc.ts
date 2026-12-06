@@ -198,7 +198,7 @@ export function createViewBloc(view: ViewPB, { shouldLoadChildViews = true, enga
         openAfterDuplicate: true,
         syncAfterDuplicate: true,
         includeChildren: true,
-        suffix: ` (${tr('menuAppHeader.pageNameSuffix')})`,
+        suffix: ` (${tr('hyperWorkspace.sidebar.pageNameSuffix')})`,
       });
     },
 

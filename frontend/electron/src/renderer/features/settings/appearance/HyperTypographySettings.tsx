@@ -3,6 +3,7 @@
 // values live in appearance-prefs.ts and the theme store, and the rules that apply them are in
 // styles/appearance-typography.css and in the composer, terminal and markdown code blocks.
 
+import { useTr, tr as translateNow } from '@/i18n';
 import type { ReactNode } from 'react';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { appearanceActions, useAppearanceStore } from '@/theme/appearance-store';
@@ -42,8 +43,8 @@ let fontDefaultFamilies: { readonly sans: string; readonly code: string } | unde
 function resolveFontDefaultFamilies() {
   if (fontDefaultFamilies !== undefined) return fontDefaultFamilies;
   const families = {
-    sans: resolveDefaultFamilyLabel(DEFAULT_SANS_FONT_STACK) ?? 'System default',
-    code: resolveDefaultFamilyLabel(DEFAULT_CODE_FONT_STACK) ?? 'System monospace',
+    sans: resolveDefaultFamilyLabel(DEFAULT_SANS_FONT_STACK) ?? 'hyperSettings.typographySettings.systemDefault',
+    code: resolveDefaultFamilyLabel(DEFAULT_CODE_FONT_STACK) ?? 'hyperSettings.typographySettings.systemMonospace',
   };
   if (document.fonts.status === 'loaded') fontDefaultFamilies = families;
   return families;
@@ -55,13 +56,14 @@ function isMacPlatform(platform: string): boolean {
 }
 
 function InterfaceFontRow({ preview }: { preview?: ReactNode }) {
+  const { tr } = useTr();
   const font = useAppearanceStore((s) => s.appearance.font);
   const size = useAppearancePrefsStore((s) => s.fontSizeInterface);
   return (
     <FontFamilySettingsRow
-      title="Interface font"
-      description="Everything outside code blocks and the terminal."
-      defaultFamily={resolveFontDefaultFamilies().sans}
+      title={tr('hyperSettings.typographySettings.interfaceFont')}
+      description={tr('hyperSettings.typographySettings.everythingOutsideCodeBlocksAndThe')}
+      defaultFamily={tr(resolveFontDefaultFamilies().sans)}
       defaultValue={''}
       value={font}
       onValueChange={(next) => void appearanceActions.setFontFamily(next)}
@@ -70,7 +72,7 @@ function InterfaceFontRow({ preview }: { preview?: ReactNode }) {
         void resetAppearancePrefs(['fontSizeInterface']);
       }}
       size={{
-        label: 'Interface font size',
+        label: tr('hyperSettings.typographySettings.interfaceFontSize'),
         min: MIN_INTERFACE_FONT_SIZE,
         max: MAX_INTERFACE_FONT_SIZE,
         value: size,
@@ -83,20 +85,21 @@ function InterfaceFontRow({ preview }: { preview?: ReactNode }) {
 }
 
 function PromptFontRow() {
+  const { tr } = useTr();
   const font = useAppearancePrefsStore((s) => s.fontFamilyComposer);
   const size = useAppearancePrefsStore((s) => s.fontSizePrompt);
-  const interfaceFamily = useAppearanceStore((s) => s.appearance.font).trim() || resolveFontDefaultFamilies().sans;
+  const interfaceFamily = useAppearanceStore((s) => s.appearance.font).trim() || tr(resolveFontDefaultFamilies().sans);
   return (
     <FontFamilySettingsRow
-      title="Prompt font"
-      description="Only the box you write prompts in. Mono works well here."
+      title={tr('hyperSettings.typographySettings.promptFont')}
+      description={tr('hyperSettings.typographySettings.onlyTheBoxYouWritePrompts')}
       defaultFamily={interfaceFamily}
       defaultValue={DEFAULT_APPEARANCE_PREFS.fontFamilyComposer}
       value={font}
       onValueChange={(fontFamilyComposer) => void updateAppearancePrefs({ fontFamilyComposer })}
       onReset={() => void resetAppearancePrefs(['fontFamilyComposer', 'fontSizePrompt'])}
       size={{
-        label: 'Prompt font size',
+        label: tr('hyperSettings.typographySettings.promptFontSize'),
         min: MIN_PROMPT_FONT_SIZE,
         max: MAX_PROMPT_FONT_SIZE,
         value: size,
@@ -109,21 +112,22 @@ function PromptFontRow() {
 }
 
 function CodeFontRow({
-  title = 'Code font',
-  description = 'Code blocks, diffs, and file previews.',
+  title = translateNow('hyperSettings.typographySettings.codeFont'),
+  description = translateNow('hyperSettings.typographySettings.codeBlocksDiffsAndFilePreviews'),
   preview,
 }: {
   title?: string;
   description?: string;
   preview?: ReactNode;
 }) {
+  const { tr } = useTr();
   const font = useAppearanceStore((s) => s.appearance.monospaceFont);
   const size = useAppearancePrefsStore((s) => s.fontSizeCode);
   return (
     <FontFamilySettingsRow
       title={title}
       description={description}
-      defaultFamily={resolveFontDefaultFamilies().code}
+      defaultFamily={tr(resolveFontDefaultFamilies().code)}
       defaultValue={''}
       value={font}
       onValueChange={(next) => void appearanceActions.setMonospaceFont(next)}
@@ -133,7 +137,7 @@ function CodeFontRow({
       }}
       requireMonospace
       size={{
-        label: 'Code font size',
+        label: tr('hyperSettings.typographySettings.codeFontSize'),
         min: MIN_CODE_FONT_SIZE,
         max: MAX_CODE_FONT_SIZE,
         value: size,
@@ -146,20 +150,21 @@ function CodeFontRow({
 }
 
 function TerminalFontRow() {
+  const { tr } = useTr();
   const font = useAppearancePrefsStore((s) => s.fontFamilyTerminal);
   const size = useAppearancePrefsStore((s) => s.fontSizeTerminal);
   return (
     <FontFamilySettingsRow
-      title="Terminal font"
-      description="Terminal output, independent from code blocks and diffs."
-      defaultFamily={resolveFontDefaultFamilies().code}
+      title={tr('hyperSettings.typographySettings.terminalFont')}
+      description={tr('hyperSettings.typographySettings.terminalOutputIndependentFromCodeBlocks')}
+      defaultFamily={tr(resolveFontDefaultFamilies().code)}
       defaultValue={DEFAULT_APPEARANCE_PREFS.fontFamilyTerminal}
       value={font}
       onValueChange={(fontFamilyTerminal) => void updateAppearancePrefs({ fontFamilyTerminal })}
       onReset={() => void resetAppearancePrefs(['fontFamilyTerminal', 'fontSizeTerminal'])}
       requireMonospace
       size={{
-        label: 'Terminal font size',
+        label: tr('hyperSettings.typographySettings.terminalFontSize'),
         min: MIN_TERMINAL_FONT_SIZE,
         max: MAX_TERMINAL_FONT_SIZE,
         value: size,
@@ -183,14 +188,15 @@ function FontSettingsGroup() {
 }
 
 function SimpleFontRows() {
+  const { tr } = useTr();
   const codeFont = useAppearanceStore((s) => s.appearance.monospaceFont);
   const codeSize = useAppearancePrefsStore((s) => s.fontSizeCode);
   return (
     <>
       <InterfaceFontRow preview={<PromptFontPreview />} />
       <CodeFontRow
-        title="Monospace font"
-        description="Code blocks, diffs, file previews, and the terminal."
+        title={tr('hyperSettings.typographySettings.monospaceFont')}
+        description={tr('hyperSettings.typographySettings.codeBlocksDiffsFilePreviewsAnd')}
         preview={
           <>
             <CodeFontPreview />
@@ -209,15 +215,16 @@ function SeparateFontsRow({
   readonly checked: boolean;
   readonly onCheckedChange: (checked: boolean) => void;
 }) {
+  const { tr } = useTr();
   return (
     <SettingsRow
-      title="Separate fonts"
-      description="Set the prompt, code, and terminal fonts separately instead of one monospace font."
+      title={tr('hyperSettings.typographySettings.separateFonts')}
+      description={tr('hyperSettings.typographySettings.setThePromptCodeAndTerminal')}
       control={
         <Switch
           checked={checked}
           onCheckedChange={(next) => onCheckedChange(Boolean(next))}
-          aria-label="Separate fonts"
+          aria-label={tr('hyperSettings.typographySettings.separateFonts')}
         />
       }
     />
@@ -225,21 +232,22 @@ function SeparateFontsRow({
 }
 
 function WordWrapRow() {
+  const { tr } = useTr();
   const wordWrap = useAppearancePrefsStore((s) => s.wordWrap);
   return (
     <SettingsRow
-      title="Word wrap"
-      description="Wrap long lines in code blocks, diffs, and file previews by default."
+      title={tr('hyperSettings.typographySettings.wordWrap')}
+      description={tr('hyperSettings.typographySettings.wrapLongLinesInCodeBlocks')}
       resetAction={
         wordWrap !== DEFAULT_APPEARANCE_PREFS.wordWrap ? (
-          <SettingResetButton label="word wrapping" onClick={() => void resetAppearancePrefs(['wordWrap'])} />
+          <SettingResetButton label={tr('hyperSettings.typographySettings.wordWrapping')} onClick={() => void resetAppearancePrefs(['wordWrap'])} />
         ) : null
       }
       control={
         <Switch
           checked={wordWrap}
           onCheckedChange={(checked) => void updateAppearancePrefs({ wordWrap: Boolean(checked) })}
-          aria-label="Wrap code, diffs, and file previews by default"
+          aria-label={tr('hyperSettings.typographySettings.wrapCodeDiffsAndFilePreviews')}
         />
       }
     />
@@ -247,22 +255,23 @@ function WordWrapRow() {
 }
 
 function FontSmoothingRow() {
+  const { tr } = useTr();
   const smoothing = useAppearancePrefsStore((s) => s.fontSmoothing);
   if (!isMacPlatform(navigator.platform)) return null;
   return (
     <SettingsRow
-      title="Font smoothing"
-      description="Use thinner grayscale text smoothing instead of the macOS default."
+      title={tr('hyperSettings.typographySettings.fontSmoothing')}
+      description={tr('hyperSettings.typographySettings.useThinnerGrayscaleTextSmoothingInstead')}
       resetAction={
         smoothing !== DEFAULT_APPEARANCE_PREFS.fontSmoothing ? (
-          <SettingResetButton label="font smoothing" onClick={() => void resetAppearancePrefs(['fontSmoothing'])} />
+          <SettingResetButton label={tr('hyperSettings.typographySettings.fontSmoothing2')} onClick={() => void resetAppearancePrefs(['fontSmoothing'])} />
         ) : null
       }
       control={
         <Switch
           checked={smoothing}
           onCheckedChange={(checked) => void updateAppearancePrefs({ fontSmoothing: Boolean(checked) })}
-          aria-label="Font smoothing"
+          aria-label={tr('hyperSettings.typographySettings.fontSmoothing')}
         />
       }
     />
@@ -270,9 +279,10 @@ function FontSmoothingRow() {
 }
 
 export function HyperTypographySettingsSection() {
+  const { tr } = useTr();
   const separate = useSeparateFonts();
   return (
-    <SettingsSection id="typography" title="Typography">
+    <SettingsSection id="typography" title={tr('hyperSettings.typographySettings.typography')}>
       {separate ? <FontSettingsGroup /> : <SimpleFontRows />}
       <WordWrapRow />
       <AdvancedSettings>
@@ -316,6 +326,7 @@ function FontFamilySettingsRow({
   requireMonospace = false,
   size,
 }: FontFamilyRowProps) {
+  const { tr } = useTr();
   const trimmed = value.trim();
   const [draft, setDraft] = useState(value);
   const [draftSettled, setDraftSettled] = useState(true);
@@ -384,7 +395,7 @@ function FontFamilySettingsRow({
     ) : (
       <Input
         size="sm"
-        aria-label={`${title} family`}
+        aria-label={tr('hyperSettings.typographySettings.valueFamily', { namedArgs: { value: String(title) } })}
         aria-invalid={draftPending || undefined}
         autoCapitalize="off"
         autoComplete="off"
@@ -444,13 +455,12 @@ function FontFamilySettingsRow({
         }}
       >
         <SelectTrigger size="sm" className="w-22 shrink-0" aria-label={size.label}>
-          <SelectValue>{`${size.value} px`}</SelectValue>
+          <SelectValue>{tr('hyperSettings.typographySettings.valuePx', { namedArgs: { value: String(size.value) } })}</SelectValue>
         </SelectTrigger>
         <SelectPopup align="end" alignItemWithTrigger={false}>
           {Array.from({ length: size.max - size.min + 1 }, (_, index) => size.min + index).map((px) => (
             <SelectItem key={px} value={String(px)}>
-              {px} px
-            </SelectItem>
+              {px}{tr('hyperSettings.typographySettings.px')}</SelectItem>
           ))}
         </SelectPopup>
       </Select>

@@ -1,23 +1,30 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { describeHyperUpdateSource, type HyperUpdateState } from '@shared/HyperUpdates';
+import {
+  describeHyperUpdateSource,
+  HYPER_UPDATES_DEFAULT_URI,
+  resolveHyperUpdateSource,
+  type HyperUpdateSource,
+  type HyperUpdateState,
+} from '@shared/HyperUpdates';
 import { cn } from '@/lib/utils';
+import { tr, useI18nStore, useTr } from '@/i18n';
 import { useHyperUpdates } from './useHyperUpdates';
 
 export function hyperUpdateButtonLabel(state: HyperUpdateState): string {
   const { status, release } = state;
-  if (status === 'downloading') return 'Downloading update…';
-  if (status === 'downloaded') return 'Update ready to install';
-  if (status === 'installing') return 'Installing update…';
-  if (release) return `Update ${release.version} available`;
+  if (status === 'downloading') return tr('hyperUpdates.downloadingStatus');
+  if (status === 'downloaded') return tr('hyperUpdates.ready');
+  if (status === 'installing') return tr('hyperUpdates.installing');
+  if (release) return tr('hyperUpdates.available', { namedArgs: { version: release.version } });
   switch (status) {
     case 'checking':
-      return 'Checking updates…';
+      return tr('hyperUpdates.checkingStatus');
     case 'current':
-      return 'Up to date';
+      return tr('hyperUpdates.current');
     case 'error':
-      return 'Check failed';
+      return tr('hyperUpdates.checkFailed');
     default:
-      return 'Updates';
+      return tr('hyperUpdates.shortTitle');
   }
 }
 
@@ -29,43 +36,67 @@ export function hyperUpdateProgressPercent(state: HyperUpdateState): number {
 export function hyperUpdateProgressLabel(state: HyperUpdateState): string {
   if (!state.progress || state.progress.total <= 0) return '';
   const percent = hyperUpdateProgressPercent(state);
-  const receivedMb = (state.progress.received / 1_048_576).toFixed(1);
-  const totalMb = (state.progress.total / 1_048_576).toFixed(1);
-  return `${percent}% · ${receivedMb} of ${totalMb} MB`;
+  const { locale } = useI18nStore.getState();
+  // English keeps its earlier "1024.0 MB" display, without a thousands separator.
+  const number = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+    ...(locale === 'en-US' ? { useGrouping: false } : {}),
+  });
+  return tr('hyperUpdates.progress', {
+    namedArgs: {
+      percent: new Intl.NumberFormat(locale, { style: 'percent' }).format(percent / 100),
+      received: number.format(state.progress.received / 1_048_576),
+      total: number.format(state.progress.total / 1_048_576),
+    },
+  });
+}
+
+export function hyperUpdateSourceLabel(source: HyperUpdateSource): string {
+  if (!source.webReleasesUrl) return source.displaySource;
+  const url = new URL(source.webReleasesUrl);
+  const repository = decodeURIComponent(url.pathname.slice(1, -'/releases'.length));
+  const host = url.hostname === 'github.com' ? 'GitHub' : url.host;
+  return tr('hyperUpdates.repositorySource', { namedArgs: { repository, host } });
 }
 
 export function hyperUpdateNotesText(state: HyperUpdateState): string {
   if (state.release?.notes) return state.release.notes;
   if (state.status === 'current') {
-    return 'You have the latest published version. Checks run automatically every six hours.';
+    return tr('hyperUpdates.latestNotes');
   }
-  const source = describeHyperUpdateSource(state.releaseUri);
-  return `Checks published releases from ${source.displaySource}.`;
+  let source: HyperUpdateSource;
+  try {
+    source = resolveHyperUpdateSource(state.releaseUri);
+  } catch {
+    source = resolveHyperUpdateSource(HYPER_UPDATES_DEFAULT_URI);
+  }
+  return tr('hyperUpdates.sourceNotes', { namedArgs: { source: hyperUpdateSourceLabel(source) } });
 }
 
 export function hyperUpdateStatusMessage(state: HyperUpdateState, localError?: string | null): string {
   if (localError) return localError;
   if (state.error) return state.error;
   if (state.status === 'downloading') {
-    return 'Downloading the update. You can keep using the app.';
+    return tr('hyperUpdates.downloadingMessage');
   }
   if (state.status === 'downloaded') {
-    return 'Update downloaded and verified. Restart and install will close HyperTask to apply the update and reopen it automatically. Your settings and workspace data are kept.';
+    return tr('hyperUpdates.downloadedMessage');
   }
   if (state.status === 'installing') {
-    return 'Closing the app to install the update. It will reopen when installation finishes.';
+    return tr('hyperUpdates.installingMessage');
   }
   if (state.release && !state.canInstall) {
     const source = describeHyperUpdateSource(state.releaseUri);
     return source.isGitHub
-      ? 'In-app installation is available in the installed Windows app. Download the installer from GitHub.'
-      : 'In-app installation is available in the installed Windows app. Download the installer from the release page.';
+      ? tr('hyperUpdates.githubInstaller')
+      : tr('hyperUpdates.releaseInstaller');
   }
   if (state.release && !state.release.installer) {
     const source = describeHyperUpdateSource(state.releaseUri);
     return source.isGitHub
-      ? 'The installer is not available for in-app updating. View the release on GitHub, or check again later.'
-      : 'The installer is not available for in-app updating. View the release page, or check again later.';
+      ? tr('hyperUpdates.missingGithubInstaller')
+      : tr('hyperUpdates.missingReleaseInstaller');
   }
   return '';
 }
@@ -101,6 +132,7 @@ export function HyperUpdateControlView({
   onInstall,
   onOpenRelease,
 }: HyperUpdateControlViewProps) {
+  const { tr: t } = useTr();
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const downloadRef = useRef<HTMLButtonElement>(null);
@@ -211,21 +243,22 @@ export function HyperUpdateControlView({
       </button>
 
       {open && (
-        <div className="absolute top-full right-0 z-[1000] pt-1">
+        <div className="absolute top-full end-0 z-[1000] pt-1">
           <section
             id="hyper-update-panel"
             aria-labelledby="hyper-update-heading"
             className="max-h-[calc(100vh-56px)] w-[min(380px,calc(100vw-160px))] overflow-y-auto rounded-lg border border-border bg-popover p-4 text-xs leading-relaxed text-popover-foreground shadow-xl select-text"
           >
             <h2 id="hyper-update-heading" className="mb-1.5 text-[13px] font-semibold text-foreground">
-              {release ? `What's new in ${release.version}` : 'App updates'}
+              {release ? t('hyperUpdates.releaseTitle', { namedArgs: { version: release.version } }) : t('hyperUpdates.title')}
             </h2>
             <p id="hyper-update-version" className="mb-3 text-muted-foreground">
-              Installed version: {state.currentVersion}
+              {t('hyperDesktop.updates.installedVersion', { namedArgs: { version: state.currentVersion } })}
             </p>
             <div
               id="hyper-update-notes"
               tabIndex={0}
+              dir="auto"
               className="mb-3 max-h-[min(320px,50vh)] overflow-y-auto whitespace-pre-wrap break-words text-foreground/90"
             >
               {notesText}
@@ -237,7 +270,7 @@ export function HyperUpdateControlView({
                   id="hyper-update-progress"
                   max={100}
                   value={progressPercent}
-                  aria-label="Update download"
+                  aria-label={t('hyperUpdates.downloadProgress')}
                   className="h-2 w-full accent-primary"
                 />
                 <p id="hyper-update-progress-label" className="mt-1 mb-3 text-muted-foreground tabular-nums">
@@ -256,7 +289,7 @@ export function HyperUpdateControlView({
                   onClick={() => handleActionClick('download', onDownload)}
                   className={cn(ACTION_BTN, 'font-semibold')}
                 >
-                  {downloading ? 'Downloading…' : 'Download update'}
+                  {t(downloading ? 'hyperUpdates.downloading' : 'hyperUpdates.download')}
                 </button>
               )}
               {showInstall && (
@@ -268,7 +301,7 @@ export function HyperUpdateControlView({
                   onClick={() => handleActionClick('install', onInstall)}
                   className={cn(ACTION_BTN, 'font-semibold')}
                 >
-                  {installing ? 'Restarting…' : 'Restart and install'}
+                  {t(installing ? 'hyperUpdates.restarting' : 'hyperUpdates.install')}
                 </button>
               )}
               {showCancel && (
@@ -279,7 +312,7 @@ export function HyperUpdateControlView({
                   onClick={() => handleActionClick('cancel', onCancelDownload)}
                   className={ACTION_BTN}
                 >
-                  Cancel download
+                  {t('hyperUpdates.cancel')}
                 </button>
               )}
               {showReleaseLink && (
@@ -289,7 +322,7 @@ export function HyperUpdateControlView({
                   onClick={onOpenRelease}
                   className={ACTION_BTN}
                 >
-                  {source.isGitHub ? 'View release on GitHub' : 'View release'}
+                  {t(source.isGitHub ? 'hyperUpdates.viewGitHub' : 'hyperUpdates.view')}
                 </button>
               )}
               {showCheck && (
@@ -300,7 +333,7 @@ export function HyperUpdateControlView({
                   onClick={onCheck}
                   className={ACTION_BTN}
                 >
-                  {checking ? 'Checking…' : 'Check for updates'}
+                  {t(checking ? 'hyperUpdates.checking' : 'hyperUpdates.check')}
                 </button>
               )}
             </div>

@@ -14,6 +14,7 @@ import {
 import { createPortal } from 'react-dom';
 import { floatingSurfaceClass } from '@/components/app/menu-row';
 import { cn } from '@/lib/utils';
+import { useHyperDirection } from '@/i18n';
 
 export type PopoverDirection =
   | 'topLeft'
@@ -33,6 +34,26 @@ export type PopoverDirection =
   | 'leftWithTopAligned'
   | 'leftWithCenterAligned'
   | 'leftWithBottomAligned';
+
+const mirroredPlacement: Record<PopoverDirection, PopoverDirection> = {
+  topLeft: 'topRight',
+  topRight: 'topLeft',
+  bottomLeft: 'bottomRight',
+  bottomRight: 'bottomLeft',
+  center: 'center',
+  topWithLeftAligned: 'topWithRightAligned',
+  topWithCenterAligned: 'topWithCenterAligned',
+  topWithRightAligned: 'topWithLeftAligned',
+  bottomWithLeftAligned: 'bottomWithRightAligned',
+  bottomWithCenterAligned: 'bottomWithCenterAligned',
+  bottomWithRightAligned: 'bottomWithLeftAligned',
+  rightWithTopAligned: 'leftWithTopAligned',
+  rightWithCenterAligned: 'leftWithCenterAligned',
+  rightWithBottomAligned: 'leftWithBottomAligned',
+  leftWithTopAligned: 'rightWithTopAligned',
+  leftWithCenterAligned: 'rightWithCenterAligned',
+  leftWithBottomAligned: 'rightWithBottomAligned',
+};
 
 export interface Offset {
   x: number;
@@ -311,6 +332,9 @@ function PopoverOverlay({
   close: () => void;
   children: ReactNode;
 }) {
+  const rtl = useHyperDirection() === 'rtl';
+  const placement = rtl ? mirroredPlacement[direction] : direction;
+  const offsetX = rtl ? -offset.x : offset.x;
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<Offset | null>(null);
   const [isFirst, setIsFirst] = useState(stack[0]?.id === id || stack.length === 0);
@@ -329,8 +353,8 @@ function PopoverOverlay({
     if (cursor) {
       setPos(
         layoutPopover(
-          'bottomRight',
-          { left: cursor.x + offset.x, top: cursor.y + offset.y, right: cursor.x + offset.x, bottom: cursor.y + offset.y },
+          rtl ? 'bottomLeft' : 'bottomRight',
+          { left: cursor.x + offsetX, top: cursor.y + offset.y, right: cursor.x + offsetX, bottom: cursor.y + offset.y },
           size,
           { width: window.innerWidth, height: window.innerHeight },
           0,
@@ -347,14 +371,14 @@ function PopoverOverlay({
     const a = target.getBoundingClientRect();
     setPos(
       layoutPopover(
-        direction,
-        { left: a.left + offset.x, top: a.top + offset.y, right: a.right + offset.x, bottom: a.bottom + offset.y },
+        placement,
+        { left: a.left + offsetX, top: a.top + offset.y, right: a.right + offsetX, bottom: a.bottom + offset.y },
         size,
         { width: window.innerWidth, height: window.innerHeight },
         windowPadding,
       ),
     );
-  }, [anchorEl, cursor, direction, offset.x, offset.y, windowPadding]);
+  }, [anchorEl, cursor, placement, offsetX, offset.y, rtl, windowPadding]);
 
   useLayoutEffect(() => {
     reposition();
@@ -392,7 +416,7 @@ function PopoverOverlay({
       )}
       <div
         ref={ref}
-        className={cn(floatingSurfaceClass, 'fixed z-50', popoverEnterClass(direction, cursor !== null), containerClassName)}
+        className={cn(floatingSurfaceClass, 'fixed z-50', popoverEnterClass(placement, cursor !== null), containerClassName)}
         style={{
           left: pos?.x ?? 0,
           top: pos?.y ?? 0,

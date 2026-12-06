@@ -1,3 +1,4 @@
+import { useTr } from '@/i18n';
 import { isValidElement, type ReactNode } from 'react';
 import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -41,6 +42,7 @@ export function HyperCalendarToolbar({
   search,
   onSearch,
 }: HyperCalendarToolbarProps) {
+  const { tr } = useTr();
   // Keep HyperCalendarView passing HyperCalendarNoDatePopover directly for test compatibility while rendering the compact expandable trigger.
   const renderedNoDate =
     isValidElement<{ rows: Array<{ rowId: string; title: string }>; onSchedule: (rowId: string) => void }>(noDate) &&
@@ -63,19 +65,19 @@ export function HyperCalendarToolbar({
         <div className="flex min-w-0 items-center gap-1">
           <EventCalendarNavToday className="h-7 shrink-0 px-2 text-xs" />
           <div className="flex shrink-0 items-center">
-            <EventCalendarNavPrev tooltip="Previous" className="size-7" />
-            <EventCalendarNavNext tooltip="Next" className="size-7" />
+            <EventCalendarNavPrev tooltip={tr('hyperDatabase.previous')} className="size-7" />
+            <EventCalendarNavNext tooltip={tr('hyperDatabase.next')} className="size-7" />
           </div>
-          <EventCalendarTitle className="ml-1 min-w-0 truncate text-sm font-semibold" />
+          <EventCalendarTitle className="ms-1 min-w-0 truncate text-sm font-semibold" />
         </div>
-        <div className="ml-auto flex shrink-0 items-center gap-1">
+        <div className="ms-auto flex shrink-0 items-center gap-1">
           {onSearch ? (
             <HyperExpandableSearch
               value={search ?? ''}
               onChange={onSearch}
-              placeholder="Search events"
-              ariaLabel="Search events"
-              tooltip="Search events"
+              placeholder={tr('hyperDatabase.searchEvents')}
+              ariaLabel={tr('hyperDatabase.searchEvents')}
+              tooltip={tr('hyperDatabase.searchEvents')}
             />
           ) : null}
           {projects}
@@ -83,9 +85,9 @@ export function HyperCalendarToolbar({
           <HyperCalendarViewControl />
           {renderedNoDate}
           {settings}
-          <Button size="sm" aria-label="New event" onClick={onCreate} disabled={disabled} className="ml-1">
+          <Button size="sm" aria-label={tr('hyperDatabase.newEvent')} onClick={onCreate} disabled={disabled} className="ms-1">
             <Plus className="size-4" />
-            New
+            {tr('hyperDatabase.new')}
           </Button>
         </div>
       </EventCalendarToolbar>

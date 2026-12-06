@@ -18,7 +18,7 @@ vi.mock('@/backend/events', () => ({
 }));
 
 const { createViewTitleBarStore } = await import('./view-title-bar-store');
-const { formatDate, formatTrashDate } = await import('./date-format');
+const { formatDate, formatFriendlyDate, formatTrashDate } = await import('./date-format');
 const { generatePublishName } = await import('./share/publish-name');
 
 // ViewTitleBarBloc (docs/parity/02-home-shell.md §3.4.2).
@@ -66,6 +66,16 @@ describe('date formats (date_format_ext.dart)', () => {
   it('adds the time in 24 or 12 hour format', () => {
     expect(formatDate(date, UserDateFormatPB.Friendly, true, UserTimeFormatPB.TwentyFourHour)).toBe('Mar 05, 2024 14:07');
     expect(formatDate(date, UserDateFormatPB.Friendly, true, UserTimeFormatPB.TwelveHour)).toBe('Mar 05, 2024 2:07 PM');
+  });
+  it('uses one locale-aware Friendly format for the Created footer and the Appearance preview', () => {
+    const hebrew = new Intl.DateTimeFormat('he', { day: '2-digit', month: 'short', year: 'numeric' }).format(date);
+    expect(formatFriendlyDate(date, 'he')).toBe(hebrew);
+    expect(formatDate(date, UserDateFormatPB.Friendly, false, undefined, 'he')).toBe(hebrew);
+    expect(formatDate(date, UserDateFormatPB.Friendly, true, UserTimeFormatPB.TwentyFourHour, 'he')).toMatch(new RegExp(`^${hebrew} 14:07$`));
+    expect(hebrew).not.toMatch(/Mar/);
+    expect(formatFriendlyDate(date)).toBe('Mar 05, 2024');
+    // The other formats are fixed patterns and stay as they were.
+    expect(formatDate(date, UserDateFormatPB.ISO, false, undefined, 'he')).toBe('2024-03-05');
   });
   it('formats trash dates as MM/dd/yyyy hh:mm a', () => {
     expect(formatTrashDate(BigInt(Math.floor(date.getTime() / 1000)))).toBe('03/05/2024 02:07 PM');

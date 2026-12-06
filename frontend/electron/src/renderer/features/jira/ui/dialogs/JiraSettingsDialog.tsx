@@ -1,3 +1,4 @@
+import { useTr } from '@/i18n';
 import { useId, useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -5,7 +6,7 @@ import { Input } from '@/components/ui/input';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { JiraAuthType, jiraAuthLabels, JiraConfig, JiraCredentials, asJiraException, type JiraException } from '../..';
+import { JiraAuthType, JiraConfig, JiraCredentials, asJiraException, type JiraException } from '../..';
 import { HyperJiraError, HyperJiraField, HyperJiraIconButton, HyperJiraModal, HyperJiraNotice, type HyperJiraStoreHook } from '../jira-ui';
 
 export function HyperJiraSettingsDialog({ store, onClose, inline }: { store: HyperJiraStoreHook; onClose: () => void; inline?: boolean }) {
@@ -17,6 +18,7 @@ export function HyperJiraSettingsForm({ config, hasCredentials, credentialsPersi
   config: JiraConfig | null; hasCredentials: boolean; credentialsPersist: boolean;
   actions: Pick<ReturnType<HyperJiraStoreHook['getState']>, 'testConnection' | 'saveSettings'>; onClose: () => void; inline?: boolean;
 }) {
+  const { tr } = useTr();
   const id = useId();
   const suggested = JiraConfig.fromUserUrl('https://jira.example.com/projects/DEMO/');
   const [url, setUrl] = useState(config?.baseUrl || suggested.baseUrl);
@@ -38,8 +40,8 @@ export function HyperJiraSettingsForm({ config, hasCredentials, credentialsPersi
     const parsed = JiraConfig.parseJiraUrl(url);
     const key = project.trim().toUpperCase() || parsed.projectKey || '';
     const nextErrors: Record<string, string> = {};
-    if (!parsed.baseUrl) nextErrors.url = 'Enter a valid Jira URL.';
-    if (!key) nextErrors.project = 'Enter the project key, e.g. DEMO.';
+    if (!parsed.baseUrl) nextErrors.url = tr('hyperJira.settingsDialog.invalidUrl');
+    if (!key) nextErrors.project = tr('hyperJira.settingsDialog.missingProject');
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length) return null;
     return (config ?? suggested).copyWith({ baseUrl: parsed.baseUrl, projectKey: key, authType, username: basic ? username.trim() : '', customJql: jql.trim(), databaseViewId: viewId.trim() });
@@ -50,55 +52,55 @@ export function HyperJiraSettingsForm({ config, hasCredentials, credentialsPersi
     setTesting(true); setResult(null); setError(null);
     try {
       const { user, project: connectedProject } = await actions.testConnection(next, credentials());
-      setResult(`Connected as ${user.displayName || user.name} · ${connectedProject.key} – ${connectedProject.name}`);
+      setResult(tr('hyperJira.settingsDialog.connectedAs', { namedArgs: { user: user.displayName || user.name, project: connectedProject.key, name: connectedProject.name } }));
     } catch (e) { setError(asJiraException(e)); } finally { setTesting(false); }
   }
   async function save() {
     const next = buildConfig(); if (!next) return;
     const value = credentials();
     const keepsSecret = hasCredentials && config?.scopeId === next.scopeId && config.authType === next.authType && config.username === next.username;
-    if (!value && !keepsSecret) { setErrors({ secret: 'Enter a token to connect.' }); return; }
-    if (basic && !next.username) { setErrors({ secret: 'Basic auth needs a username.' }); return; }
+    if (!value && !keepsSecret) { setErrors({ secret: tr('hyperJira.settingsDialog.missingToken') }); return; }
+    if (basic && !next.username) { setErrors({ secret: tr('hyperJira.settingsDialog.missingUsername') }); return; }
     setSaving(true);
     try { await actions.saveSettings(next, value); }
     finally { setSaving(false); }
     onClose();
   }
   const footer = <>
-    <Button type="button" variant="outline" className="sm:mr-auto" disabled={testing || saving} onClick={() => void test()}>{testing ? 'Testing…' : 'Test connection'}</Button>
-    <Button type="button" variant="outline" disabled={saving} onClick={onClose}>Cancel</Button>
-    <Button type="submit" disabled={testing || saving} form={id + '-form'}>{saving ? 'Saving and syncing…' : 'Save'}</Button>
+    <Button type="button" variant="outline" className="sm:me-auto" disabled={testing || saving} onClick={() => void test()}>{testing ? tr('hyperJira.settingsDialog.testing') : tr('hyperJira.settingsDialog.testConnection')}</Button>
+    <Button type="button" variant="outline" disabled={saving} onClick={onClose}>{tr('button.cancel')}</Button>
+    <Button type="submit" disabled={testing || saving} form={id + '-form'}>{saving ? tr('hyperJira.settingsDialog.savingAndSyncing') : tr('button.save')}</Button>
   </>;
   const form = <form id={id + '-form'} onSubmit={event => { event.preventDefault(); if (!testing && !saving) void save(); }}>
     <fieldset disabled={saving} className="flex min-w-0 flex-col gap-4">
-      <HyperJiraField id={id + 'url'} label="Jira URL" required error={errors.url} helper="Server or Data Center URL, including any context path. Pasting a project or issue link works too.">
-        <Input {...control('url')} data-testid="jira-settings-url" className="font-mono text-xs" placeholder="https://jira.example.com/projects/KEY" value={url} onChange={event => { const value = event.target.value; setUrl(value); if (!project.trim()) setProject(JiraConfig.parseJiraUrl(value).projectKey ?? ''); }} />
+      <HyperJiraField id={id + 'url'} label={tr('hyperJira.settingsDialog.jiraUrl')} required error={errors.url} helper={tr('hyperJira.settingsDialog.serverHelp')}>
+        <Input {...control('url')} dir="ltr" data-testid="jira-settings-url" className="font-mono text-xs" placeholder="https://jira.example.com/projects/KEY" value={url} onChange={event => { const value = event.target.value; setUrl(value); if (!project.trim()) setProject(JiraConfig.parseJiraUrl(value).projectKey ?? ''); }} />
       </HyperJiraField>
-      <HyperJiraField id={id + 'project'} label="Project key" required error={errors.project}>
-        <Input {...control('project')} data-testid="jira-settings-project" placeholder="DEMO" value={project} onChange={event => setProject(event.target.value)} />
+      <HyperJiraField id={id + 'project'} label={tr('hyperJira.settingsDialog.projectKey')} required error={errors.project}>
+        <Input {...control('project')} dir="ltr" data-testid="jira-settings-project" placeholder="DEMO" value={project} onChange={event => setProject(event.target.value)} />
       </HyperJiraField>
-      <HyperJiraField id={id + 'auth'} label="Authentication">
+      <HyperJiraField id={id + 'auth'} label={tr('hyperJira.settingsDialog.authentication')}>
         <ToggleGroup id={id + 'auth'} aria-labelledby={id + 'auth-label'} variant="outline" className="flex-wrap" value={[authType]} onValueChange={values => { const value = values[0]; if (value) setAuthType(value as JiraAuthType); }}>
-          {Object.values(JiraAuthType).map(type => <ToggleGroupItem key={type} value={type} className="h-auto whitespace-normal py-2 text-xs">{jiraAuthLabels[type]}</ToggleGroupItem>)}
+          {Object.values(JiraAuthType).map(type => <ToggleGroupItem key={type} value={type} className="h-auto whitespace-normal py-2 text-xs">{tr(`hyperJira.auth.${type}`)}</ToggleGroupItem>)}
         </ToggleGroup>
       </HyperJiraField>
-      {basic && <HyperJiraField id={id + 'username'} label="Username" required><Input id={id + 'username'} autoComplete="username" value={username} onChange={event => setUsername(event.target.value)} /></HyperJiraField>}
-      <HyperJiraField id={id + 'secret'} label={basic ? 'Password or token' : 'Personal access token'} required={!hasCredentials} error={errors.secret} helper={[hasCredentials ? 'Leave empty to keep the current one.' : '', credentialsPersist ? 'Stored in the OS secure storage.' : 'Kept in memory for this session only; re-enter after restarting HyperTask.', 'Only sent to your Jira server.'].filter(Boolean).join(' ')}>
-        <InputGroup><InputGroupInput {...control('secret')} data-testid="jira-settings-secret" type={visible ? 'text' : 'password'} autoComplete="current-password" placeholder={hasCredentials ? '••••••••' : undefined} value={secret} onChange={event => setSecret(event.target.value)} />
-          <InputGroupAddon align="inline-end"><HyperJiraIconButton label={visible ? 'Hide password' : 'Show password'} size="icon-xs" aria-pressed={visible} onClick={() => setVisible(value => !value)}>{visible ? <EyeOff className="size-4" /> : <Eye className="size-4" />}</HyperJiraIconButton></InputGroupAddon>
+      {basic && <HyperJiraField id={id + 'username'} label={tr('hyperJira.settingsDialog.username')} required><Input id={id + 'username'} autoComplete="username" value={username} onChange={event => setUsername(event.target.value)} /></HyperJiraField>}
+      <HyperJiraField id={id + 'secret'} label={basic ? tr('hyperJira.settingsDialog.passwordOrToken') : tr('hyperJira.settingsDialog.personalAccessToken')} required={!hasCredentials} error={errors.secret} helper={[hasCredentials ? tr('hyperJira.settingsDialog.keepSecret') : '', credentialsPersist ? tr('hyperJira.settingsDialog.secretSecure') : tr('hyperJira.settingsDialog.secretTemporary'), tr('hyperJira.settingsDialog.secretDestination')].filter(Boolean).join(' ')}>
+        <InputGroup><InputGroupInput {...control('secret')} dir="ltr" data-testid="jira-settings-secret" type={visible ? 'text' : 'password'} autoComplete="current-password" placeholder={hasCredentials ? '••••••••' : undefined} value={secret} onChange={event => setSecret(event.target.value)} />
+          <InputGroupAddon align="inline-end"><HyperJiraIconButton label={visible ? tr('hyperJira.settingsDialog.hidePassword') : tr('hyperJira.settingsDialog.showPassword')} size="icon-xs" aria-pressed={visible} onClick={() => setVisible(value => !value)}>{visible ? <EyeOff className="size-4" /> : <Eye className="size-4" />}</HyperJiraIconButton></InputGroupAddon>
         </InputGroup>
       </HyperJiraField>
-      <HyperJiraField id={id + 'jql'} label="Custom JQL (optional)" helper={'Defaults to: project = "<key>". Ordering is applied automatically for stable paging.'}>
-        <Textarea id={id + 'jql'} aria-describedby={id + 'jql-help'} className="font-mono text-xs" value={jql} onChange={event => setJql(event.target.value)} />
+      <HyperJiraField id={id + 'jql'} label={tr('hyperJira.settingsDialog.customJqlOptional')} helper={tr('hyperJira.settingsDialog.jqlHelp')}>
+        <Textarea id={id + 'jql'} dir="ltr" aria-describedby={id + 'jql-help'} className="font-mono text-xs" value={jql} onChange={event => setJql(event.target.value)} />
       </HyperJiraField>
-      <HyperJiraField id={id + 'database'} label="Mirror into HyperTask database (optional)" helper={'View id of an existing Grid/Board. Issues are mirrored one-way (Jira → HyperTask) into "Jira …" columns; rows are never deleted.'}>
-        <Input id={id + 'database'} aria-describedby={id + 'database-help'} className="font-mono text-xs" value={viewId} onChange={event => setViewId(event.target.value)} />
+      <HyperJiraField id={id + 'database'} label={tr('hyperJira.settingsDialog.mirrorIntoHypertaskDatabaseOptional')} helper={tr('hyperJira.settingsDialog.databaseHelp')}>
+        <Input id={id + 'database'} dir="ltr" aria-describedby={id + 'database-help'} className="font-mono text-xs" value={viewId} onChange={event => setViewId(event.target.value)} />
       </HyperJiraField>
       {result && <HyperJiraNotice variant="success" message={result} />}
       {error && <HyperJiraError error={error} />}
     </fieldset>
   </form>;
   return inline ? <div className="flex flex-col gap-4">{form}<div className="flex flex-wrap gap-2">{footer}</div></div>
-    : <HyperJiraModal title="Jira connection" onClose={onClose} footer={footer}>{form}</HyperJiraModal>;
+    : <HyperJiraModal title={tr('hyperJira.settingsDialog.jiraConnection')} onClose={onClose} footer={footer}>{form}</HyperJiraModal>;
 }
 export { HyperJiraSettingsDialog as JiraSettingsDialog };
