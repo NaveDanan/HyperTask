@@ -72,9 +72,9 @@ type HyperReminderKind = 'message' | 'task' | 'event';
 export const hyperReminderUntitled: Record<HyperReminderKind, string> = { message: 'Message', task: 'Task', event: 'Event' };
 const hyperReminderUntitledHebrew: Record<HyperReminderKind, string> = { message: 'הודעה', task: 'משימה', event: 'אירוע' };
 
-/** True for a saved fallback name, including the Hebrew one earlier builds saved. Typed messages are never fallbacks. */
+/** True for the saved fallback name. Only the English name counts: a Hebrew title is always one the user gave. */
 export function hyperReminderHasFallbackTitle(input: { kind: HyperReminderKind; title: string }) {
-  return input.kind !== 'message' && [hyperReminderUntitled[input.kind], hyperReminderUntitledHebrew[input.kind]].includes(input.title.trim());
+  return input.kind !== 'message' && input.title.trim() === hyperReminderUntitled[input.kind];
 }
 
 /** The title to show: the saved one, or the kind's name in the given language for a saved fallback. */

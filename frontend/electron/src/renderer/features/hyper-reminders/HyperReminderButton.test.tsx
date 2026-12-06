@@ -23,8 +23,8 @@ it('saves an untitled row under the stable fallback name and shows the name in t
     // The saved title is language-neutral, not the Hebrew label of the moment.
     expect(draft.title).toBe('Task');
     expect(hyperReminderShownTitle(draft, kind => tr('reminders.kind.' + kind))).toBe('משימה');
-    // A reminder an earlier build saved with the Hebrew fallback reads naturally in English too.
-    expect(hyperReminderShownTitle({ kind: 'event', title: 'אירוע' }, kind => hyperReminderKindName(kind, 'en-US'))).toBe('Event');
+    // A real Hebrew title is never taken for the fallback name.
+    expect(hyperReminderShownTitle({ kind: 'event', title: 'אירוע' }, kind => hyperReminderKindName(kind, 'en-US'))).toBe('אירוע');
     act(() => root.unmount());
   });
   expect(hyperReminderShownTitle({ kind: 'task', title: 'Task' }, kind => tr('reminders.kind.' + kind))).toBe('Task');

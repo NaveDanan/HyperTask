@@ -108,9 +108,9 @@ looks the same as before.
 - Reminders: a task or event row without a title is saved under the stable
   English kind name (`hyperReminderUntitled`), because the reminder protocol and
   its emails need a title. `hyperReminderShownTitle` shows the kind name in the
-  current language, also for reminders that earlier builds saved with the Hebrew
-  name. A row titled exactly "Task", "Event", "משימה" or "אירוע" therefore
-  shows the kind name in the current language.
+  current language. Only the English names count as the fallback, so a Hebrew
+  title is always shown as typed; a row titled exactly "Task" or "Event" shows
+  the kind name in the current language.
 - The tray has its own English and Hebrew labels in `HyperTray.ts`. On the first
   start after an upgrade, when main has no saved copy of the language yet, it
   reads the core's appearance setting for up to 3 seconds before building the

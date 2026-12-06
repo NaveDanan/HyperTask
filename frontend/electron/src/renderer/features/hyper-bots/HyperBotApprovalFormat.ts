@@ -233,10 +233,8 @@ function summaryText(approval: ApprovalShape): HyperBotsDisplayText | null {
       const count = idsOf(args), folder = rowValue(approval.card, 'move-to');
       return count !== null && folder ? { key: 'summary.outlook_move_messages', values: { count, folder } } : null;
     }
-    case 'outlook_update_messages': {
-      const count = idsOf(args);
-      return count !== null ? { key: 'summary.outlook_update_messages', values: { count } } : null;
-    }
+    // outlook_update_messages has no template: main's text names each change (flag, read state, categories) and a
+    // count-only translation would hide them, so it is shown as main wrote it.
     case 'outlook_delete_message': return { key: 'summary.outlook_delete_message' };
     case 'outlook_read_message': return { key: 'summary.outlook_read_message' };
     case 'outlook_create_mail_folder':

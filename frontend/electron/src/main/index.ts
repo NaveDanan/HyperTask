@@ -134,6 +134,9 @@ const hyperKeycloak = new HyperKeycloak(url => shell.openExternal(url), (url, in
 let coreStarted: Promise<void> | null = null;
 /** Only the latest CoreInit may publish its server to Keycloak sign-in. */
 let coreInitGeneration = 0;
+/** Settles on the first successful CoreInit; the core answers settings only after it. */
+let hyperCoreInitDone: () => void = () => {};
+const hyperCoreInitialized = new Promise<void>((resolve) => { hyperCoreInitDone = resolve; });
 let hyperBots: HyperBotsHub | null = null;
 /** Reminders for Hyper-Bot core tools; set once the Reminders IPC is registered (after the bots hub). */
 let hyperReminderBots: HyperRemindersBots | undefined;
@@ -536,6 +539,7 @@ function registerIpc() {
     const finishHubTransition = taskHub.begin('CoreInit');
     const result = await core.init(config).finally(finishHubTransition);
     openBotSessions.completeNativeTransition(transition.version, result === 0);
+    if (result === 0) hyperCoreInitDone();
     nodSessions.completeNativeTransition(nodTransition, result === 0);
     if (generation === coreInitGeneration && result === 0 && config.authenticator_type === 2) {
       const base = config.hypertask_cloud_config?.base_url ?? null;
@@ -795,7 +799,7 @@ if (!app.requestSingleInstanceLock()) {
     void (async () => {
       const trayLocale = await resolveHyperTrayLocale({
         cached: await prefs.get(HYPER_TRAY_LOCALE_CACHE),
-        readCore: async () => { await startCore(); return hyperReadCoreAppearanceLocale(core.request.bind(core)); },
+        readCore: async () => { await hyperCoreInitialized; return hyperReadCoreAppearanceLocale(core.request.bind(core)); },
       });
       if (trayLocale) {
         hyperSavedLocale ??= trayLocale;
