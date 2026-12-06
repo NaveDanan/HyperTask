@@ -1,16 +1,27 @@
 import type { HyperBotUpload } from '@shared/HyperBotFiles';
 import { hyperBotSafeChatCredential } from '@shared/HyperBotSecrets';
 import type { IpcResult } from '@shared/api';
-import type { HyperBotsApi, HyperBotsDelivery, HyperBotsEvent, HyperBotsSettings, HyperBotsSnapshot } from '@shared/HyperBots';
+import { HYPER_BOTS_EDIT_CHANGED, type HyperBotsApi, type HyperBotsDelivery, type HyperBotsEvent, type HyperBotsMessage, type HyperBotsSettings, type HyperBotsSnapshot } from '@shared/HyperBots';
+/**
+ * How an edit ended. A refusal may carry its reason; when it was refused because the chat changed, `seenMessageId` is
+ * the newest message now shown, for the open editor to save against next.
+ */
+export type HyperBotsEditOutcome = { ok: true } | { ok: false; message?: string; seenMessageId?: string };
+/**
+ * The open message editor of a room: the edited message, the newest message the next Save is checked against, the
+ * draft, and why the last save was refused. Kept outside the transcript, so a re-render that remounts the message (a
+ * regrouped or reloaded history) never loses the draft.
+ */
+export interface HyperBotsEditSession { readonly messageId: string; readonly seen: string; readonly draft: string; readonly notice?: string }
 /** A rejected invoke (no handler, window closing) reads as a failure, so no busy flag or 'opening' phase sticks. */
-function hyperBotsSettled(api: HyperBotsApi): Pick<HyperBotsApi, 'open' | 'snapshot' | 'post' | 'act' | 'decide' | 'saveSettings' | 'models' | 'onEvent'> {
+function hyperBotsSettled(api: HyperBotsApi): Pick<HyperBotsApi, 'open' | 'snapshot' | 'post' | 'act' | 'edit' | 'decide' | 'saveSettings' | 'models' | 'onEvent'> {
   const failure = (error: unknown): IpcResult<never> => ({ ok: false, kind: 'other', message: error instanceof Error ? error.message : String(error) });
   const wrap = <A extends unknown[], T>(call: (...args: A) => Promise<IpcResult<T>>) => (...args: A): Promise<IpcResult<T>> => {
     try { return Promise.resolve(call(...args)).catch(failure); } catch (error) { return Promise.resolve(failure(error)); }
   };
   return {
     open: wrap(args => api.open(args)), snapshot: wrap(args => api.snapshot(args)), post: wrap(input => api.post(input)),
-    act: wrap(input => api.act(input)),
+    act: wrap(input => api.act(input)), edit: wrap(input => api.edit(input)),
     decide: wrap(args => api.decide(args)), saveSettings: wrap(settings => api.saveSettings(settings)), models: wrap(() => api.models()),
     onEvent: listener => api.onEvent(listener),
   };
@@ -70,6 +81,14 @@ export class HyperBotsOutbox {
   private changed() { for (const listener of this.listeners) listener(); }
   readonly draft = (roomId: string) => this.drafts.get(roomId) ?? '';
   readonly setDraft = (roomId: string, text: string) => { if (this.draft(roomId) !== text) { this.drafts.set(roomId, text); this.changed(); } };
+  private readonly edits = new Map<string, HyperBotsEditSession>();
+  /** The room's open message editor, if any (one per room). */
+  readonly editing = (roomId: string): HyperBotsEditSession | undefined => this.edits.get(roomId);
+  readonly setEditing = (roomId: string, session: HyperBotsEditSession | undefined) => {
+    if (this.edits.get(roomId) === session) return;
+    if (session) this.edits.set(roomId, session); else this.edits.delete(roomId);
+    this.changed();
+  };
   readonly uploads = (roomId: string) => this.files.get(roomId) ?? this.emptyUploads;
   readonly setUploads = (roomId: string, uploads: HyperBotUpload[]) => {
     if (uploads.length) this.files.set(roomId, uploads);
@@ -136,6 +155,8 @@ export class HyperBotsController {
   private missed = false;
   private modelsLoaded = false;
   private readonly summaryReads = new Map<string, { generation: number; again: boolean; done: Promise<void> }>();
+  /** Edit retry IDs by room, message and sent text. */
+  private readonly edits = new Map<string, string>();
   private readonly api: ReturnType<typeof hyperBotsSettled>;
   constructor(api: HyperBotsApi, readonly outbox: HyperBotsOutbox, private readonly uuid: () => string = () => crypto.randomUUID()) { this.api = hyperBotsSettled(api); }
   readonly getState = () => this.state;
@@ -155,10 +176,27 @@ export class HyperBotsController {
     const opened = await this.api.open({ roomId: roomId ?? this.state.snapshot?.roomId, limit: INITIAL_MESSAGES });
     if (!this.current(generation)) return;
     if (!opened.ok) { this.set({ phase: 'unavailable', syncError: opened.message }); return; }
-    this.applySnapshot(opened.value);
+    const shown = await this.withEditedMessage(opened.value, generation);
+    if (!shown) return;
+    this.applySnapshot(shown);
     void this.loadModels();
     void this.sweep();
     if (this.missed) { this.missed = false; void this.refresh(); }
+  }
+  /**
+   * The snapshot a room opens with. A room left with an edit draft whose message is older than the window read is read
+   * again from that message on (as refresh does), so the editor opens on it instead of reporting it gone. Undefined
+   * when a newer navigation took over meanwhile.
+   */
+  private async withEditedMessage(snapshot: HyperBotsSnapshot, generation: number): Promise<HyperBotsSnapshot | undefined> {
+    const edited = this.outbox.editing(snapshot.roomId)?.messageId;
+    if (!edited || snapshot.messages.some(message => message.id === edited)) return snapshot;
+    const result = await this.api.snapshot({ roomId: snapshot.roomId, limit: INITIAL_MESSAGES, fromMessageId: edited });
+    if (!this.current(generation)) return undefined;
+    if (!result.ok) return snapshot;
+    // The window keeps the edited message, as a refresh would.
+    this.windowSize = Math.max(INITIAL_MESSAGES, Math.min(100_000, result.value.messages.length));
+    return { ...result.value, connections: snapshot.connections };
   }
   private applySnapshot(snapshot: HyperBotsSnapshot) {
     const summaries = snapshot.roomSummaries ? Object.fromEntries(Object.entries(snapshot.roomSummaries).map(([id, row]) => [id, {
@@ -177,7 +215,9 @@ export class HyperBotsController {
     if (!this.current(generation)) return;
     if (!result.ok) { this.set({ phase: this.state.snapshot ? 'ready' : 'unavailable', syncError: result.message }); return; }
     this.windowSize = INITIAL_MESSAGES;
-    this.applySnapshot(result.value);
+    const shown = await this.withEditedMessage(result.value, generation);
+    if (!shown) return;
+    this.applySnapshot(shown);
     void this.sweep();
     if (this.missed) { this.missed = false; void this.refresh(); }
   }
@@ -244,12 +284,20 @@ export class HyperBotsController {
         const roomId = this.state.snapshot?.roomId;
         if (!roomId) return;
         const revision = this.settingsRevision;
-        const fromMessageId = this.windowSize > INITIAL_MESSAGES ? this.state.snapshot?.messages[0]?.id : undefined;
+        const shown = this.state.snapshot?.messages ?? [];
+        // A message being edited stays in the window, however many messages arrive after it: the window then starts at
+        // it (or at the earliest message already loaded, when that is earlier), so the open editor never scrolls away.
+        const edited = this.outbox.editing(roomId)?.messageId;
+        const keep = edited && !shown.some(message => message.id === edited) ? edited : undefined;
+        const fromMessageId = keep ?? (this.windowSize > INITIAL_MESSAGES || edited ? shown[0]?.id : undefined);
         const result = await this.api.snapshot({ roomId, limit: this.windowSize, ...(fromMessageId && { fromMessageId }) });
         if (!this.current(generation)) return;
         // A read begun before a settings save must not erase newly created rooms or tool changes.
         if (revision !== this.settingsRevision) { this.refreshAgain = true; continue; }
         if (!result.ok) { this.set({ syncError: result.message }); return; }
+        // A window widened to keep an edited message stays that wide, as after "Load earlier", so it never shrinks
+        // under the reader when the editor closes.
+        if (edited) this.windowSize = Math.max(this.windowSize, Math.min(100_000, result.value.messages.length));
         this.applySnapshot(result.value);
       } while (this.refreshAgain);
     };
@@ -287,6 +335,45 @@ export class HyperBotsController {
     this.set({ sending: false, ...(accepted || result.ok ? {} : { error: result.message }) });
     void this.refresh();
     return accepted;
+  }
+  /**
+   * Replaces a sent owner message: main drops it and everything after it (replies, tool calls, approvals) and the bots
+   * answer the new text from scratch. Refused while a bot of the room is still answering or waiting, and while a send or
+   * another edit is in flight. An identical retry (same message and text) reuses its ID, so it is never applied twice.
+   * `seenMessageId` is the room's newest message when the editor opened: main refuses the edit if anything was posted
+   * since, so saving never erases a message (or its replies) sent while the editor was open. Such a refusal is not shown
+   * as a chat error: the room is read again and the outcome carries the refusal and the newest message now shown, so the
+   * editor stays open with the draft and a second, deliberate Save applies the edit against the newer history.
+   * Saving the text the message already has is a no-op in main (nothing is dropped and no bot runs again).
+   */
+  async edit(messageId: string, text: string, seenMessageId: string): Promise<HyperBotsEditOutcome> {
+    const snapshot = this.state.snapshot;
+    if (!snapshot || this.state.phase !== 'ready' || this.state.sending || !text.trim() || !seenMessageId || hyperBotsRoomBusy(snapshot)) return { ok: false };
+    const message = snapshot.messages.find(row => row.id === messageId);
+    if (!message || !hyperBotsEditable(message)) return { ok: false };
+    const typed = text;
+    text = hyperBotSafeChatCredential(text);
+    const key = JSON.stringify([snapshot.roomId, messageId, text]);
+    const clientMessageId = this.edits.get(key) ?? this.uuid();
+    this.edits.set(key, clientMessageId);
+    const generation = this.generation;
+    this.set({ sending: true, error: undefined, notice: text === typed ? undefined
+      : 'A password or code was removed before sending. Use the secure card to save it.' });
+    const result = await this.api.edit({ roomId: snapshot.roomId, messageId, clientMessageId, seenMessageId, text });
+    if (result.ok) {
+      this.edits.delete(key);
+      // The editor closes once main took the edit, even if this page is gone meanwhile.
+      if (this.outbox.editing(snapshot.roomId)?.messageId === messageId) this.outbox.setEditing(snapshot.roomId, undefined);
+    }
+    if (!this.current(generation)) return result.ok ? { ok: true } : { ok: false, message: result.message };
+    const changed = !result.ok && result.message === HYPER_BOTS_EDIT_CHANGED;
+    this.set({ sending: false, ...(result.ok || changed ? {} : { error: result.message }) });
+    if (result.ok) { void this.refresh(); return { ok: true }; }
+    if (!changed) { void this.refresh(); return { ok: false, message: result.message }; }
+    // The newer messages are read before the editor takes the newest one as seen, so they are on screen when it does.
+    await this.refresh();
+    const newest = this.current(generation) && this.state.snapshot?.roomId === snapshot.roomId ? this.state.snapshot.messages.at(-1)?.id : undefined;
+    return { ok: false, message: result.message, ...(newest && { seenMessageId: newest }) };
   }
   readonly act: HyperBotsApi['act'] = async input => {
     if (this.state.phase !== 'ready' || this.state.snapshot?.roomId !== input.roomId) {
@@ -328,3 +415,8 @@ export class HyperBotsController {
 }
 /** After a send succeeds, only the text that was sent is cleared; anything typed meanwhile stays. */
 export const hyperBotsDraftAfterSend = (current: string, sent: string) => current === sent ? '' : current;
+/** A bot of the room is still answering, or waits for an approval or a secure card. */
+export const hyperBotsRoomBusy = (snapshot: Pick<HyperBotsSnapshot, 'runs'>) =>
+  snapshot.runs.some(run => run.status === 'queued' || run.status === 'running' || run.status === 'waiting_approval');
+/** Only a message the owner typed can be edited; a click on an interactive reply is not one. */
+export const hyperBotsEditable = (message: HyperBotsMessage) => message.author.kind === 'user' && !message.interaction;

@@ -230,6 +230,14 @@ export interface HyperBotsSettings {
   permissionLevel?: HyperBotsPermissionLevel;
   /** Legacy read overrides, honored until the owner selects a permission level. */
   policy: Partial<Record<HyperBotsReadToolName, HyperBotsPolicy>>;
+  /** Most model steps one run may take (HYPER_BOTS_STEP_LIMIT). Only the owner sets it, in Hyper-Bot settings; no bot tool reads or changes it. */
+  stepLimit?: number;
+}
+
+/** Bounds of the owner's per-run step limit; a missing or invalid value means the default. */
+export const HYPER_BOTS_STEP_LIMIT = { default: 50, min: 1, max: 200 } as const;
+export function hyperBotsStepLimit(value: unknown): number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= HYPER_BOTS_STEP_LIMIT.min && value <= HYPER_BOTS_STEP_LIMIT.max ? value : HYPER_BOTS_STEP_LIMIT.default;
 }
 
 const elevatedTools = new Set<HyperBotsToolName>(['outlook_list_events', 'outlook_get_event', 'outlook_list_messages', 'outlook_read_message', 'outlook_list_mail_folders', 'outlook_list_categories']);
@@ -293,12 +301,16 @@ export function hyperBotUniqueId(name: string, ids: string[], max = 24, fallback
   return id;
 }
 
-export function hyperBotCreateGroup(settings: HyperBotsSettings, name: string, picked: readonly string[], idBase = name) {
+/**
+ * `used`: IDs of earlier rooms (HyperBotsSnapshot.usedRoomIds). A new group never takes one, so a group deleted and
+ * created again under the same name gets a fresh ID and none of the earlier group's history or pending work.
+ */
+export function hyperBotCreateGroup(settings: HyperBotsSettings, name: string, picked: readonly string[], idBase = name, used: readonly string[] = []) {
   const botIds = settings.bots.filter(bot => picked.includes(bot.id)).map(bot => bot.id);
   if (botIds.length < 2) throw new Error('Choose at least 2 bots for a new group.');
   if (!name.trim() || name.trim().length > 40) throw new Error('Give the group a name (up to 40 characters).');
   if (settings.rooms.filter(room => room.kind !== 'direct').length >= 16) throw new Error('You can have up to 16 group chats.');
-  const room = { id: hyperBotUniqueId(idBase, settings.rooms.map(room => room.id), 32, 'group'), name: name.trim(), kind: 'group' as const, botIds };
+  const room = { id: hyperBotUniqueId(idBase, [...settings.rooms.map(room => room.id), ...used], 32, 'group'), name: name.trim(), kind: 'group' as const, botIds };
   return { room, settings: { ...settings, rooms: [...settings.rooms, room] } };
 }
 
@@ -551,10 +563,26 @@ export interface HyperBotsSnapshot {
   runs: HyperBotsRunSummary[];       // active runs and completed runs in the requested window
   approvals: HyperBotsApproval[];    // pending requests and decisions associated with the window
   memoryActivity?: HyperBotMemoryActivity[];
+  /** IDs of earlier rooms (deleted, or with stored history) that a new room must not take; left out when none. */
+  usedRoomIds?: string[];
 }
 
 export interface HyperBotsPostInput { roomId: string; clientMessageId: string; text: string; model?: string | null; uploads?: HyperBotUpload[] }
 export interface HyperBotsPosted { message: HyperBotsMessage; created: boolean; runs: HyperBotsRunSummary[] }
+/**
+ * Replaces one of the owner's sent messages: it and everything after it in the room (replies, hand-offs, tool calls and
+ * their approvals) are removed in one write, and the new text is stored in its place and answered again from scratch.
+ * `clientMessageId` is the new message's ID, so an identical retry is recognised. `seenMessageId` is the newest message of
+ * the room the owner saw when the editor opened; the edit is refused if the room has any other newest message when it
+ * commits, so a message posted while the editor was open is never erased.
+ */
+export interface HyperBotsEditInput { roomId: string; messageId: string; clientMessageId: string; seenMessageId: string; text: string }
+/**
+ * Why an edit is refused when the room got a message after the owner opened the editor or started saving. The renderer
+ * recognises it, keeps the editor open with the draft and takes the newest message now shown as seen, so a second,
+ * deliberate Save applies the edit against the newer history.
+ */
+export const HYPER_BOTS_EDIT_CHANGED = 'The chat changed after you started editing. Review the newer messages, then press Save again to apply your edit and drop everything after the edited message.';
 
 export type HyperBotsEvent =
   | { type: 'message'; roomId: string; messageId: string }
@@ -573,6 +601,12 @@ export interface HyperBotsApi {
   snapshot(args: { roomId: string; limit?: number; fromMessageId?: string }): Promise<import('./api').IpcResult<HyperBotsSnapshot>>;
   post(input: HyperBotsPostInput): Promise<import('./api').IpcResult<HyperBotsPosted>>;
   act(input: import('./HyperOpenUiSpec').HyperBotOpenUiInteraction & { roomId: string; clientMessageId: string }): Promise<import('./api').IpcResult<HyperBotsPosted>>;
+  /**
+   * Refused while any bot in the room is still answering, when a bot answered an earlier message after this one, when
+   * the room got a new message after the editor opened or while the edit was saving, and when the edit names a bot the
+   * message's files never went to.
+   */
+  edit(input: HyperBotsEditInput): Promise<import('./api').IpcResult<HyperBotsPosted>>;
   /** Decides once for the whole turn. Delivery applies to mail writes in the turn. */
   decide(args: { approvalId: string; approved: boolean; delivery?: HyperBotsDelivery }): Promise<import('./api').IpcResult<HyperBotsApproval>>;
   saveSettings(settings: HyperBotsSettings): Promise<import('./api').IpcResult<HyperBotsSettings>>;
@@ -617,6 +651,7 @@ export const HyperBotsChannel = {
   Snapshot: 'hyper-bots:snapshot',
   Post: 'hyper-bots:post',
   Act: 'hyper-bots:act',
+  Edit: 'hyper-bots:edit',
   Decide: 'hyper-bots:decide',
   SaveSettings: 'hyper-bots:save-settings',
   Permissions: 'hyper-bots:permissions',

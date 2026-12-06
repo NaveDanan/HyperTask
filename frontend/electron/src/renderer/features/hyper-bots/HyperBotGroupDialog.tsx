@@ -8,10 +8,10 @@ import { cn } from '@/lib/utils';
 import { HyperBotAvatarFor } from './HyperBotAvatar';
 import { HyperBotModal, HyperBotModalHeader } from './HyperBotModal';
 import { hyperBotCreateGroup } from './HyperBotSettings';
-export function HyperBotGroupDialog({ settings, onSave, onSelect, onClose, error }: { settings: HyperBotsSettings; onSave: (settings: HyperBotsSettings) => Promise<boolean>; onSelect: (id: string) => void; onClose: () => void; error?: string }) {
+export function HyperBotGroupDialog({ settings, usedRoomIds, onSave, onSelect, onClose, error }: { settings: HyperBotsSettings; /** Earlier rooms' IDs, never given to the new group. */ usedRoomIds?: readonly string[]; onSave: (settings: HyperBotsSettings) => Promise<boolean>; onSelect: (id: string) => void; onClose: () => void; error?: string }) {
   const [name, setName] = useState(''), [picked, setPicked] = useState<string[]>([]), [busy, setBusy] = useState(false), [localError, setError] = useState('');
   const create = async () => { if (!name.trim() || picked.length < 2 || busy) return; setBusy(true); setError('');
-    try { const next = hyperBotCreateGroup(settings, name, picked); if (await onSave(next.settings)) { onSelect(next.room.id); onClose(); } }
+    try { const next = hyperBotCreateGroup(settings, name, picked, name, usedRoomIds); if (await onSave(next.settings)) { onSelect(next.room.id); onClose(); } }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   };
   return <HyperBotModal onClose={onClose} className="create-modal" label="New group chat"><form onSubmit={event => { event.preventDefault(); void create(); }}><HyperBotModalHeader label="New group chat" onClose={onClose} />

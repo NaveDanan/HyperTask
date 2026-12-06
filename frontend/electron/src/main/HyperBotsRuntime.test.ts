@@ -1,14 +1,17 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test, vi } from 'vitest';
 import type { HyperBotPersonalizationUpdate } from '@shared/HyperBotPersonalization';
 import { HYPER_BOTS_DEFAULT_SETTINGS, HYPER_CLOUD_RUN_APPROVAL, hyperBotSetPermissionLevel, hyperBotsWithDirectRooms, type HyperBotsEvent, type HyperBotsSettings, type HyperBotsToolName } from '@shared/HyperBots';
 import type { HyperBotsAssistantMessage, HyperBotsEngine } from './HyperBotsEngine';
-import { HYPER_BOTS_NO_TOOL, hyperBotsClock, hyperBotsShownIds, hyperBotsStoredResult, hyperBotsVerifiedEmails, HyperBotsRuntime, HyperBotsRuntimeError, HyperBotsToolError, type HyperBotsTool, type HyperBotsToolRegistry } from './HyperBotsRuntime';
-import { HYPER_BOTS_DAMAGED_RUN, HyperBotsStore, type HyperBotsChatMessage, type HyperBotsToolSpec } from './HyperBotsStore';
+import { HYPER_BOTS_NO_TOOL, hyperBotHasEveryUpload, hyperBotsClock, hyperBotsShownIds, hyperBotsStoredResult, hyperBotsVerifiedEmails, HyperBotsRuntime, HyperBotsRuntimeError, HyperBotsToolError, type HyperBotsTool, type HyperBotsToolRegistry } from './HyperBotsRuntime';
+import { HYPER_BOTS_DAMAGED_RUN, HYPER_BOTS_EDIT_CHANGED, HyperBotsStore, type HyperBotsChatMessage, type HyperBotsToolSpec } from './HyperBotsStore';
 import { HYPER_BOT_READ_SKILL, HYPER_BOT_SAVE_ASSET, hyperBotCustomToolName } from './HyperBotSkillTools';
+import { HyperBotWorkspace } from './HyperBotWorkspace';
+import { hyperBotFileTools } from './HyperBotFileTools';
+import { HyperBotsTools } from './HyperBotsConnectors';
 
 type Reply = HyperBotsAssistantMessage | Error;
 type Call = { model: string; messages: HyperBotsChatMessage[]; tools: HyperBotsToolSpec[] };
@@ -69,7 +72,7 @@ const toolMsgs = (c: Call) => c.messages.filter((m) => m.role === 'tool').map((m
 const code = (c: string) => (e: unknown) => e instanceof HyperBotsRuntimeError && e.code === c;
 const rejectsWith = async (p: Promise<unknown>, c: string) => { const e = await p.then(() => null, (x) => x); expect(code(c)(e), String(e)).toBe(true); return e as HyperBotsRuntimeError; };
 
-type Options = { settings?: Partial<HyperBotsSettings>; store?: HyperBotsStore; maxSteps?: number; maxHops?: number; defaultModel?: () => Promise<string | null> };
+type Options = { settings?: Partial<HyperBotsSettings>; store?: HyperBotsStore; maxSteps?: number; maxHops?: number; defaultModel?: () => Promise<string | null>; vault?: boolean };
 function setup(script: (c: Call, n: number) => Reply, o: Options = {}) {
   const store = o.store ?? new HyperBotsStore(null);
   const ev = fakeTool('outlook_list_events', 'read');
@@ -79,6 +82,8 @@ function setup(script: (c: Call, n: number) => Reply, o: Options = {}) {
   const runtime = new HyperBotsRuntime({
     store, engine, tools: fakeRegistry([ev, jira, task]), defaultModel: o.defaultModel ?? (async () => 'm-default'),
     now: () => new Date('2026-01-02T03:04:05Z'), maxSteps: o.maxSteps, maxHops: o.maxHops,
+    // Only its presence matters here: with a vault, pasted credentials are removed from chat messages.
+    ...(o.vault && { vault: { stop: async () => {} } as never }),
   });
   if (o.settings || !store.settings()) runtime.saveSettings(testSettings(o.settings));
   const events: HyperBotsEvent[] = [];
@@ -825,6 +830,41 @@ describe('runtime', () => {
     await t.runtime.idle();
     expect(t.store.getRun(r.runs[0].id)!.status).toBe('failed');
     expect(t.engine.calls).toHaveLength(2);
+  });
+
+  test("the owner's step limit setting stops a run and is read again for the next run; the default is 50", async () => {
+    const t = setup(() => tools(call(randomUUID(), 'outlook_list_events')), { settings: { policy: { outlook_list_events: 'allow' }, stepLimit: 3 } });
+    const first = await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scout loop' });
+    await t.runtime.idle();
+    expect([t.store.getRun(first.runs[0].id)!.status, t.store.getRun(first.runs[0].id)!.error]).toEqual(['failed', 'Reached the step limit (3). You can raise it in Hyper-Bot settings.']);
+    expect(t.engine.calls).toHaveLength(3);
+    t.runtime.saveSettings({ ...t.runtime.settings(), stepLimit: 5 });
+    const second = await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scout loop again' });
+    await t.runtime.idle();
+    expect(t.store.getRun(second.runs[0].id)!.error).toBe('Reached the step limit (5). You can raise it in Hyper-Bot settings.');
+    expect(t.engine.calls).toHaveLength(8);
+    t.runtime.saveSettings({ ...t.runtime.settings(), stepLimit: undefined });
+    const third = await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scout long loop' });
+    await t.runtime.idle();
+    expect(t.store.getRun(third.runs[0].id)!.error).toBe('Reached the step limit (50). You can raise it in Hyper-Bot settings.');
+    expect(t.engine.calls).toHaveLength(58);
+  });
+
+  test('at the highest step limit, the limit message does not suggest raising it', async () => {
+    const t = setup(() => tools(call(randomUUID(), 'outlook_list_events')), { settings: { policy: { outlook_list_events: 'allow' }, stepLimit: 200 } });
+    const posted = await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scout loop' });
+    await t.runtime.idle();
+    expect(t.store.getRun(posted.runs[0].id)!.error).toBe('Reached the step limit (200).');
+    expect(t.engine.calls).toHaveLength(200);
+  });
+
+  test('a bot tool never sees the step limit setting', async () => {
+    const t = setup((_c, n) => (n === 1 ? tools(call('a', 'outlook_list_events')) : say('ok')), { settings: { policy: { outlook_list_events: 'allow' }, stepLimit: 7 } });
+    await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scout go' });
+    await t.runtime.idle();
+    const sent = JSON.stringify(t.engine.calls.map(c => [c.messages, c.tools]));
+    expect(sent).not.toMatch(/stepLimit|step limit/i);
+    expect(t.engine.calls.flatMap(c => c.tools.map(x => x.function.name))).not.toContain('settings');
   });
 
   test('crash mid-call: unknown outcome is never re-run; queued runs resume once', async () => {
@@ -1601,6 +1641,30 @@ describe('verified project sharing recipients', () => {
     }
     await runtime.stop();
   });
+
+  test('a share whose recipients can no longer be verified when it runs fails with its reason in the room snapshot', async () => {
+    const store = new HyperBotsStore(null), send = vi.fn(async () => ({ shared: true }));
+    let emails = ['person@example.com'];
+    const share: HyperBotsTool = { name: 'hypertask_share_project', access: 'write', description: 'share', parameters: {}, parse: args => args, summarize: () => 'Share project', emails: () => emails,
+      bind: async () => ({ destination: 'Project', fingerprint: 'project' }), run: send };
+    const engine = fakeEngine((input, n) => n === 1 ? tools(call('share', share.name, {})) : say(toolMsgs(input).join(' | ')));
+    const runtime = new HyperBotsRuntime({ store, engine, tools: fakeRegistry([share]), defaultModel: async () => 'm' });
+    runtime.saveSettings(testSettings({ permissionLevel: 'full', bots: [{ id: 'scout', name: 'Scout', instructions: '', model: '', tools: [share.name] }], rooms: [{ id: 'ops', name: 'Ops', botIds: ['scout'] }] }));
+    await runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scout share with person@example.com' });
+    await runtime.idle();
+    const [approval] = store.listApprovals({ status: ['pending'] });
+    expect(approval).toMatchObject({ tool: share.name });
+    // The call now names someone nobody verified.
+    emails = ['stranger@example.com'];
+    runtime.decide(approval!.id, true, 'send');
+    await runtime.idle();
+    expect(send).not.toHaveBeenCalled();
+    const reason = 'The sharing recipients could not be verified. Search for them or ask the owner for their email.';
+    expect(store.getApproval(approval!.id)).toMatchObject({ status: 'failed', error: reason });
+    // The room snapshot strips `result`, so the reason must be in `error` for the tool step to show it.
+    expect(runtime.snapshot('ops', 50).approvals.find(row => row.id === approval!.id)).toMatchObject({ status: 'failed', result: null, error: reason });
+    await runtime.stop();
+  });
 });
 
 describe('HyperCloud shared runs', () => {
@@ -1747,5 +1811,479 @@ describe('oversized tool results', () => {
 
     const inspected = parse(hyperBotsStoredResult('bot_artifact_inspect', { name: 'report.pdf', action: 'inspect', result: { pages: 40, text: 'x'.repeat(66_437) } }));
     expect(inspected).toMatchObject({ name: 'report.pdf', action: 'inspect', result: { pages: 40, text: expect.stringMatching(/^x{1000,}… \[\d+ more characters cut\]$/) } });
+  });
+});
+
+describe('editing a sent owner message', () => {
+  const request = (c: Call) => c.messages[1]?.content ?? '';
+  test('drops the message and everything after it, re-runs from the new text, and persists the shorter history', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hyper-bots-edit-'));
+    try {
+      const file = join(dir, 'state.json');
+      const t = setup((_c, n) => say(`answer ${n}`), { store: new HyperBotsStore(file) });
+      await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scout What is on Monday?' });
+      await t.runtime.idle();
+      const dropped = await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scout Plan the offsite' });
+      await t.runtime.idle();
+      expect(t.store.listMessages('ops').map(m => m.text)).toEqual(['@scout What is on Monday?', 'answer 1', '@scout Plan the offsite', 'answer 2']);
+      const droppedRun = dropped.runs[0]!.id;
+      const edit = { roomId: 'ops', messageId: dropped.message.id, clientMessageId: randomUUID(), seenMessageId: t.store.roomHead('ops')!, text: '@scout תכנן את ישיבת הדירקטוריון' };
+      const edited = await t.runtime.edit(edit);
+      expect(edited.created).toBe(true);
+      await t.runtime.idle();
+      expect(t.store.listMessages('ops').map(m => m.text)).toEqual(['@scout What is on Monday?', 'answer 1', '@scout תכנן את ישיבת הדירקטוריון', 'answer 3']);
+      expect(t.store.getMessage(dropped.message.id)).toBeUndefined();
+      expect(t.store.getRun(droppedRun)).toBeUndefined();
+      // What the model saw for the new turn: the earlier history, never the dropped request or its reply.
+      const prompt = request(t.engine.calls.at(-1)!);
+      expect(prompt).toContain('What is on Monday?');
+      expect(prompt).toContain('answer 1');
+      expect(prompt).toContain('[Owner]: @scout תכנן את ישיבת הדירקטוריון');
+      expect(prompt).not.toContain('Plan the offsite');
+      expect(prompt).not.toContain('answer 2');
+      expect(t.events).toContainEqual({ type: 'message', roomId: 'ops', messageId: edited.message.id });
+      // An identical retry is recognised and changes nothing.
+      const retried = await t.runtime.edit(edit);
+      expect(retried).toMatchObject({ created: false, message: { id: edited.message.id } });
+      await t.runtime.idle();
+      expect(t.engine.calls).toHaveLength(3);
+      // The shorter history is what is stored on disk.
+      expect(new HyperBotsStore(file).listMessages('ops').map(m => m.text)).toEqual(t.store.listMessages('ops').map(m => m.text));
+      // The dropped message's ID can never be posted again as new.
+      await rejectsWith(t.runtime.post({ roomId: 'ops', clientMessageId: dropped.message.clientMessageId, text: 'other' }), 'conflict');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test('never replays a dropped tool call; an approval given before the edit does not cover the new run', async () => {
+    const t = setup(c => toolMsgs(c).length ? say('filed') : tools(call('c1', 'jira_create_issue', { summary: 'S' })));
+    const first = await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scribe file it' });
+    await t.runtime.idle();
+    const [approved] = t.store.listApprovals({ status: ['pending'] });
+    t.runtime.decide(approved!.id, true);
+    await t.runtime.idle();
+    expect(t.jira.runs).toBe(1);
+    expect(t.store.getRun(first.runs[0]!.id)?.status).toBe('done');
+    const edited = await t.runtime.edit({ roomId: 'ops', messageId: first.message.id, clientMessageId: randomUUID(), seenMessageId: t.store.roomHead('ops')!, text: '@scribe file it as a bug' });
+    await t.runtime.idle();
+    expect(t.store.getApproval(approved!.id)).toBeUndefined();
+    expect(t.jira.runs).toBe(1);
+    expect(t.store.getRun(edited.runs[0]!.id)?.status).toBe('waiting_approval');
+    const pending = t.store.listApprovals({ status: ['pending'] });
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({ runId: edited.runs[0]!.id, status: 'pending', decidedBy: null });
+    expect(pending[0]!.turnId === undefined || pending[0]!.turnId === edited.message.id).toBe(true);
+    expect(t.store.listMessages('ops').map(m => m.text)).toEqual(['@scribe file it as a bug']);
+  });
+
+  test('saving the unchanged text is a no-op: the turn stays and its Jira issue is never created again', async () => {
+    const base = testSettings();
+    const t = setup(c => toolMsgs(c).length ? say('filed') : tools(call('c1', 'jira_create_issue', { summary: 'S' })),
+      { settings: { bots: [base.bots[0]!, hyperBotSetPermissionLevel(base.bots[1]!, 'full')] } });
+    const first = await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scribe file it' });
+    await t.runtime.idle();
+    expect(t.jira.runs).toBe(1);
+    const before = t.store.listMessages('ops');
+    expect(before.map(m => m.text)).toEqual(['@scribe file it', 'filed']);
+    const calls = t.engine.calls.length;
+    // Same text, also with spaces after it: nothing is dropped, stored or run. (Leading spaces are a change: they decide
+    // whether a line opens a code block.)
+    for (const text of ['@scribe file it', '@scribe file it \n']) {
+      const same = await t.runtime.edit({ roomId: 'ops', messageId: first.message.id, clientMessageId: randomUUID(), seenMessageId: t.store.roomHead('ops')!, text });
+      expect(same).toMatchObject({ created: false, runs: [], message: { id: first.message.id } });
+    }
+    await t.runtime.idle();
+    expect(t.jira.runs).toBe(1);
+    expect(t.engine.calls).toHaveLength(calls);
+    expect(t.store.listMessages('ops')).toEqual(before);
+    expect(t.store.getRun(first.runs[0]!.id)?.status).toBe('done');
+  });
+
+  test('a formatting-only edit is a no-op too: an email’s casing in a mention, or another credential where one was removed', async () => {
+    const base = testSettings();
+    const t = setup(c => toolMsgs(c).length ? say('filed') : tools(call('c1', 'jira_create_issue', { summary: 'S' })),
+      { settings: { bots: [base.bots[0]!, hyperBotSetPermissionLevel(base.bots[1]!, 'full')] }, vault: true });
+    const first = await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scribe file it for @[Dana Levi](mailto:Dana.Levi@Example.com), password: hunter22' });
+    await t.runtime.idle();
+    expect(t.jira.runs).toBe(1);
+    const reminder = '\n\n(Please use a secure vault card if you need the removed credential.)';
+    expect(t.store.getMessage(first.message.id)?.text).toBe('@scribe file it for @[Dana Levi](mailto:Dana.Levi@Example.com), [credential removed]' + reminder);
+    const before = t.store.listMessages('ops');
+    const calls = t.engine.calls.length;
+    for (const text of [
+      // The prompt lowercases the email, so the model would get the same request.
+      '@scribe file it for @[Dana Levi](mailto:dana.levi@example.com), [credential removed]' + reminder,
+      // Another credential is removed again, and the reminder already in the text is not added a second time.
+      '@scribe file it for @[Dana Levi](mailto:Dana.Levi@Example.com), password: other-secret' + reminder,
+    ]) {
+      const same = await t.runtime.edit({ roomId: 'ops', messageId: first.message.id, clientMessageId: randomUUID(), seenMessageId: t.store.roomHead('ops')!, text });
+      expect(same).toMatchObject({ created: false, runs: [], message: { id: first.message.id } });
+    }
+    await t.runtime.idle();
+    expect(t.jira.runs).toBe(1);
+    expect(t.engine.calls).toHaveLength(calls);
+    expect(t.store.listMessages('ops')).toEqual(before);
+    // A change the bots would see still applies.
+    const changed = await t.runtime.edit({ roomId: 'ops', messageId: first.message.id, clientMessageId: randomUUID(), seenMessageId: t.store.roomHead('ops')!, text: '@scribe file it for @[Dana Levi](mailto:dana.levi@example.com) today' });
+    expect(changed.created).toBe(true);
+  });
+
+  test('is refused while a bot is still working or waiting, and for bot replies or unknown messages', async () => {
+    const t = setup(c => toolMsgs(c).length ? say('filed') : tools(call('c1', 'jira_create_issue', { summary: 'S' })));
+    const first = await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scribe file it' });
+    await t.runtime.idle();
+    expect(t.store.getRun(first.runs[0]!.id)?.status).toBe('waiting_approval');
+    const edit = (messageId: string, text = '@scribe something else') => t.runtime.edit({ roomId: 'ops', messageId, clientMessageId: randomUUID(), seenMessageId: t.store.roomHead('ops')!, text });
+    const refused = await rejectsWith(edit(first.message.id), 'conflict');
+    expect(refused.message).toBe('Wait for the bot to finish before editing a message.');
+    expect(t.store.listMessages('ops')).toHaveLength(1);
+    t.runtime.decide(t.store.listApprovals({ status: ['pending'] })[0]!.id, false);
+    await t.runtime.idle();
+    const reply = t.store.listMessages('ops')[1]!;
+    expect(reply.author.kind).toBe('bot');
+    expect((await rejectsWith(edit(reply.id), 'conflict')).message).toBe('Only messages you typed can be edited.');
+    expect((await rejectsWith(edit(randomUUID()), 'conflict')).message).toBe('That message is no longer in this chat.');
+    await rejectsWith(t.runtime.edit({ roomId: 'ops', messageId: first.message.id, clientMessageId: randomUUID(), seenMessageId: t.store.roomHead('ops')!, text: '  ' }), 'invalid');
+    expect(t.store.listMessages('ops')).toHaveLength(2);
+  });
+
+  test('is refused when an earlier message’s answer arrived after it, so a retry of that message can never run its tool again', async () => {
+    const base = testSettings();
+    const t = setup(c => c.model === 'm-scribe' ? (toolMsgs(c).length ? say('filed') : tools(call('c1', 'jira_create_issue', { summary: 'S' }))) : say('Monday is free'),
+      { settings: { bots: [base.bots[0]!, hyperBotSetPermissionLevel(base.bots[1]!, 'full')] } });
+    let release: () => void = () => {};
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const complete = t.engine.complete.bind(t.engine);
+    t.engine.complete = async (input, signal) => { if (input.model === 'm-scribe' && !toolMsgs(input as Call).length) await gate; return complete(input, signal); };
+    const a = { roomId: 'ops', clientMessageId: randomUUID(), text: '@scribe file it' };
+    await t.runtime.post(a);
+    const b = await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scout What is on Monday?' });
+    await vi.waitFor(() => expect(t.store.listMessages('ops')).toHaveLength(3));
+    release();
+    await t.runtime.idle();
+    expect(t.jira.runs).toBe(1);
+    const before = t.store.listMessages('ops').map(m => m.text);
+    expect(before).toEqual(['@scribe file it', '@scout What is on Monday?', 'Monday is free', 'filed']);
+    const refused = await rejectsWith(t.runtime.edit({ roomId: 'ops', messageId: b.message.id, clientMessageId: randomUUID(), seenMessageId: t.store.roomHead('ops')!, text: '@scout And Tuesday?' }), 'conflict');
+    expect(refused.message).toBe('A bot answered an earlier message after this one, so editing here would remove part of that answer. Edit the earlier message, or send a new message instead.');
+    expect(t.store.listMessages('ops').map(m => m.text)).toEqual(before);
+    // The earlier message keeps its run, so retrying it changes nothing and never files the issue again.
+    expect(await t.runtime.post(a)).toMatchObject({ created: false });
+    await t.runtime.idle();
+    expect(t.jira.runs).toBe(1);
+    expect(t.store.listMessages('ops').map(m => m.text)).toEqual(before);
+  });
+
+  test('is refused when a message was added while the edit was saving, and never erases it', async () => {
+    const base = testSettings();
+    let discovery: Promise<string> | null = null;
+    const t = setup((_c, n) => say(`answer ${n}`), { settings: { bots: [{ ...base.bots[0]!, model: '' }, base.bots[1]!] }, defaultModel: () => discovery ?? Promise.resolve('m-default') });
+    const first = await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scout What is on Monday?' });
+    await t.runtime.idle();
+    let found: (model: string) => void = () => {};
+    discovery = new Promise(resolve => { found = resolve; });
+    // The edit waits for the default model; meanwhile a new message is sent and answered.
+    const editing = t.runtime.edit({ roomId: 'ops', messageId: first.message.id, clientMessageId: randomUUID(), seenMessageId: t.store.roomHead('ops')!, text: '@scout And Tuesday?' });
+    await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scribe Draft the agenda' });
+    await t.runtime.idle();
+    const before = t.store.listMessages('ops').map(m => m.text);
+    expect(before).toEqual(['@scout What is on Monday?', 'answer 1', '@scribe Draft the agenda', 'answer 2']);
+    found('m-default');
+    expect((await rejectsWith(editing, 'conflict')).message).toBe(HYPER_BOTS_EDIT_CHANGED);
+    await t.runtime.idle();
+    expect(t.store.listMessages('ops').map(m => m.text)).toEqual(before);
+    expect(t.engine.calls).toHaveLength(2);
+  });
+
+  test('a dropped turn teaches Memory & Soul nothing, even when its reflection finishes after the edit', async () => {
+    const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'hyper-bots-edit-reflect-')));
+    try {
+      const workspace = new HyperBotWorkspace(dir);
+      const reply = (content: string) => ({ message: { role: 'assistant' as const, content }, finishReason: 'stop' });
+      let settle: (output: ReturnType<typeof reply>) => void = () => {};
+      const reflected = new Promise<ReturnType<typeof reply>>(resolve => { settle = resolve; });
+      const complete = vi.fn<HyperBotsEngine['complete']>()
+        .mockResolvedValueOnce(reply('Understood.')).mockReturnValueOnce(reflected).mockResolvedValue(reply('Done.'));
+      const store = new HyperBotsStore(null);
+      const runtime = new HyperBotsRuntime({ store, workspace, engine: { complete }, tools: new HyperBotsTools(hyperBotFileTools(workspace)), defaultModel: async () => 'model' });
+      const text = 'I prefer concise weekly summaries and a warm tone.';
+      const posted = await runtime.post({ roomId: 'dm-scout', text, clientMessageId: randomUUID() });
+      await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(2));
+      expect(complete.mock.calls[1]![0].messages[0]?.content).toMatch(/^Review the completed Hyper-Bot turn/);
+      const edited = await runtime.edit({ roomId: 'dm-scout', messageId: posted.message.id, clientMessageId: randomUUID(), seenMessageId: store.roomHead('dm-scout')!, text: 'What is the weather like?' });
+      expect(edited.created).toBe(true);
+      settle(reply(JSON.stringify({
+        changes: [
+          { file: 'memory', find: '', replace: '- Prefer concise weekly summaries.', quote: 'I prefer concise weekly summaries' },
+          { file: 'soul', find: '', replace: '- Use a warm tone.', quote: 'a warm tone' },
+        ],
+        suggestions: [{ draft: { kind: 'soul', field: 'detail', value: 'Prefer concise weekly summaries.' }, quote: text, signal: 'stated' }],
+      })));
+      await runtime.idle();
+      expect(runtime.notes('scout').memory).not.toContain('concise weekly summaries');
+      expect(runtime.notes('scout').soul).not.toContain('warm tone');
+      expect(runtime.snapshot('dm-scout').memoryActivity).toBeUndefined();
+      expect(runtime.personalization('scout').suggestions).toEqual([]);
+      await runtime.stop();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test('keeps a message’s files with the bots they were sent to: an edit that names another bot is refused', async () => {
+    const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'hyper-bots-edit-files-')));
+    try {
+      const workspace = new HyperBotWorkspace(dir);
+      const complete = vi.fn<HyperBotsEngine['complete']>().mockResolvedValue({ message: { role: 'assistant', content: 'Read.' }, finishReason: 'stop' });
+      const store = new HyperBotsStore(null);
+      const runtime = new HyperBotsRuntime({ store, workspace, engine: { complete }, tools: new HyperBotsTools(hyperBotFileTools(workspace)), defaultModel: async () => 'model' });
+      runtime.saveSettings(testSettings());
+      const posted = await runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scout Read this', uploads: [{ name: 'note.txt', data: new TextEncoder().encode('fixture agenda sentinel') }] });
+      await runtime.idle();
+      expect(posted.message.attachments).toMatchObject([{ name: 'note.txt', botId: 'scout' }]);
+      const refused = await rejectsWith(runtime.edit({ roomId: 'ops', messageId: posted.message.id, clientMessageId: randomUUID(), seenMessageId: store.roomHead('ops')!, text: '@scribe Read this' }), 'conflict');
+      expect(refused.message).toBe('The files on this message went only to the bots it first named. To give them to another bot, send a new message with the files attached.');
+      expect(store.listMessages('ops').map(m => m.text)).toEqual(['@scout Read this', 'Read.']);
+      // Re-asking the same bot keeps the files, and the model gets their content again.
+      const edited = await runtime.edit({ roomId: 'ops', messageId: posted.message.id, clientMessageId: randomUUID(), seenMessageId: store.roomHead('ops')!, text: '@scout Summarize this' });
+      await runtime.idle();
+      expect(edited.message.attachments).toEqual(posted.message.attachments);
+      const asked = complete.mock.calls.map(([input]) => input).filter(input => input.messages[1]?.content?.includes('[Owner]: @scout'));
+      expect(asked.map(input => input.model)).toEqual(['m-scout', 'm-scout']);
+      expect(asked[1]!.messages[1]?.content).toContain('[Owner]: @scout Summarize this');
+      expect(asked[1]!.messages[1]?.content).toContain('fixture agenda sentinel');
+      await runtime.stop();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test('is refused when a message was posted while the editor was open, and never erases it or its reply', async () => {
+    const t = setup((_c, n) => say(`answer ${n}`));
+    const first = await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scout What is on Monday?' });
+    await t.runtime.idle();
+    // The editor opens on the first message; the newest message shown then is its answer.
+    const seenMessageId = t.store.roomHead('ops')!;
+    // While the editor is open, a new message is sent through the composer and answered.
+    await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scribe Draft the agenda' });
+    await t.runtime.idle();
+    const before = t.store.listMessages('ops').map(m => m.text);
+    expect(before).toEqual(['@scout What is on Monday?', 'answer 1', '@scribe Draft the agenda', 'answer 2']);
+    const save = { roomId: 'ops', messageId: first.message.id, text: '@scout And Tuesday?' };
+    const refused = await rejectsWith(t.runtime.edit({ ...save, clientMessageId: randomUUID(), seenMessageId }), 'conflict');
+    expect(refused.message).toBe(HYPER_BOTS_EDIT_CHANGED);
+    await t.runtime.idle();
+    expect(t.store.listMessages('ops').map(m => m.text)).toEqual(before);
+    expect(t.engine.calls).toHaveLength(2);
+    // The same check guards the store write that commits the edit.
+    expect(t.store.editRefusal('ops', first.message.id, undefined, undefined, seenMessageId)).toBe(HYPER_BOTS_EDIT_CHANGED);
+    expect(() => t.store.addMessageWithRuns({ roomId: 'ops', clientMessageId: randomUUID(), author: { kind: 'user' }, text: 'x', model: null, runId: null, hop: 0 }, [],
+      undefined, { messageId: first.message.id, seen: seenMessageId })).toThrow(HYPER_BOTS_EDIT_CHANGED);
+    expect(t.store.listMessages('ops').map(m => m.text)).toEqual(before);
+    // Opened again on the newest message, the edit goes through.
+    const edited = await t.runtime.edit({ ...save, clientMessageId: randomUUID(), seenMessageId: t.store.roomHead('ops')! });
+    expect(edited.created).toBe(true);
+  });
+
+  test('keeps files that were saved under a different name for each bot: an edit to the same bots is allowed', async () => {
+    const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'hyper-bots-edit-names-')));
+    try {
+      const workspace = new HyperBotWorkspace(dir);
+      const complete = vi.fn<HyperBotsEngine['complete']>().mockResolvedValue({ message: { role: 'assistant', content: 'Read.' }, finishReason: 'stop' });
+      const store = new HyperBotsStore(null);
+      const runtime = new HyperBotsRuntime({ store, workspace, engine: { complete }, tools: new HyperBotsTools(hyperBotFileTools(workspace)), defaultModel: async () => 'model' });
+      runtime.saveSettings(testSettings());
+      // Scout already has a report.txt, so the upload is saved as "report (2).txt" for Scout and "report.txt" for Scribe.
+      workspace.create('scout', 'report.txt', Buffer.from('an older report'), 'text');
+      const posted = await runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: 'Read this', uploads: [{ name: 'report.txt', data: new TextEncoder().encode('fixture report sentinel') }] });
+      await runtime.idle();
+      expect(posted.message.attachments?.map(file => [file.botId, file.name])).toEqual([['scout', 'report (2).txt'], ['scribe', 'report.txt']]);
+      const edited = await runtime.edit({ roomId: 'ops', messageId: posted.message.id, clientMessageId: randomUUID(), seenMessageId: store.roomHead('ops')!, text: 'Summarize this' });
+      expect(edited.created).toBe(true);
+      expect(edited.message.attachments).toEqual(posted.message.attachments);
+      expect(edited.runs.map(run => run.botId).sort()).toEqual(['scout', 'scribe']);
+      await runtime.stop();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test('matches each bot’s copy of an upload by content and bot instance, never by name', () => {
+    const digest = (c: string) => c.repeat(64);
+    const file = (botId: string, name: string, d: string, botInstance?: string) => ({ botId, name, size: 1, type: 'text' as const, digest: digest(d), ...(botInstance && { botInstance }) });
+    const instance = randomUUID();
+    const files = [file('scout', 'a (2).txt', 'a', instance), file('scout', 'b.txt', 'b', instance), file('scribe', 'a.txt', 'a'), file('scribe', 'b.txt', 'b')];
+    expect(hyperBotHasEveryUpload(files, 'scout', instance)).toBe(true);
+    expect(hyperBotHasEveryUpload(files, 'scribe', randomUUID())).toBe(true);
+    // A bot that never got the files, a bot recreated since (another instance), and a bot missing one upload.
+    expect(hyperBotHasEveryUpload(files, 'other', undefined)).toBe(false);
+    expect(hyperBotHasEveryUpload(files, 'scout', randomUUID())).toBe(false);
+    expect(hyperBotHasEveryUpload(files.filter(row => row.name !== 'b.txt' || row.botId !== 'scribe'), 'scribe', undefined)).toBe(false);
+    // Two uploads with the same content: each bot needs both copies.
+    const twins = [file('scout', 'x.txt', 'c'), file('scout', 'y.txt', 'c'), file('scribe', 'x.txt', 'c')];
+    expect(hyperBotHasEveryUpload(twins, 'scout', undefined)).toBe(true);
+    expect(hyperBotHasEveryUpload(twins, 'scribe', undefined)).toBe(false);
+  });
+
+  test('an edit or a new message is refused when its chat or a planned bot is removed while the model is looked up', async () => {
+    const base = testSettings();
+    let discovery: Promise<string> | null = null;
+    const t = setup((_c, n) => say(`answer ${n}`), { settings: { bots: [{ ...base.bots[0]!, model: '' }, base.bots[1]!] }, defaultModel: () => discovery ?? Promise.resolve('m-default') });
+    const first = await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scout What is on Monday?' });
+    await t.runtime.idle();
+    const gate = () => { let found: (model: string) => void = () => {}; discovery = new Promise(resolve => { found = resolve; }); return (model: string) => found(model); };
+    // The edit waits for the default model; meanwhile Scout leaves the room.
+    let release = gate();
+    const editing = t.runtime.edit({ roomId: 'ops', messageId: first.message.id, clientMessageId: randomUUID(), seenMessageId: t.store.roomHead('ops')!, text: '@scout And Tuesday?' });
+    const posting = t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scout And Wednesday?' });
+    const settings = t.runtime.settings();
+    t.runtime.saveSettings({ ...settings, rooms: settings.rooms.map(room => room.id === 'ops' ? { ...room, botIds: ['scribe'] } : room) });
+    release('m-default');
+    await rejectsWith(editing, 'not_found');
+    await rejectsWith(posting, 'not_found');
+    await t.runtime.idle();
+    expect(t.store.listMessages('ops').map(m => m.text)).toEqual(['@scout What is on Monday?', 'answer 1']);
+    expect(t.engine.calls).toHaveLength(1);
+    // The same while the whole group is deleted.
+    t.runtime.saveSettings(settings);
+    release = gate();
+    const editingDeleted = t.runtime.edit({ roomId: 'ops', messageId: first.message.id, clientMessageId: randomUUID(), seenMessageId: t.store.roomHead('ops')!, text: '@scout And Tuesday?' });
+    const postingDeleted = t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scout And Wednesday?' });
+    t.runtime.saveSettings({ ...settings, rooms: settings.rooms.filter(room => room.id !== 'ops') });
+    release('m-default');
+    expect((await rejectsWith(editingDeleted, 'not_found')).message).toBe('This chat was deleted. Your message was not sent.');
+    expect((await rejectsWith(postingDeleted, 'not_found')).message).toBe('This chat was deleted. Your message was not sent.');
+    await t.runtime.idle();
+    expect(t.store.listMessages('ops').map(m => m.text)).toEqual(['@scout What is on Monday?', 'answer 1']);
+    expect(t.engine.calls).toHaveLength(1);
+  });
+
+  test('a group deleted and created again gets a fresh ID: work paused on the model in the old group is refused, and the new one shows none of its history', async () => {
+    const base = testSettings();
+    let discovery: Promise<string> | null = null;
+    const form = ['Pick one.', '```openui-lang', 'root = Root([card])', 'card = Card([go], "Pick")', 'go = Button("Go", @ToAssistant("Go", {}), "primary")', '```'].join('\n');
+    const t = setup((c, n) => c.messages[1]?.content?.includes('Show a form') ? say(form) : say(`answer ${n}`),
+      { settings: { bots: [{ ...base.bots[0]!, model: '' }, { ...base.bots[1]!, model: '' }] }, defaultModel: () => discovery ?? Promise.resolve('m-default') });
+    const first = await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scout What is on Monday?' });
+    await t.runtime.idle();
+    await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scribe Show a form' });
+    await t.runtime.idle();
+    const panel = t.store.listMessages('ops').at(-1)!;
+    expect(panel.openui).toContain('root = Root([card])');
+    const before = t.store.listMessages('ops').map(m => m.text);
+    const calls = t.engine.calls.length;
+    let found: (model: string) => void = () => {};
+    discovery = new Promise(resolve => { found = resolve; });
+    const settings = t.runtime.settings();
+    const editing = t.runtime.edit({ roomId: 'ops', messageId: first.message.id, clientMessageId: randomUUID(), seenMessageId: t.store.roomHead('ops')!, text: '@scout And Tuesday?' });
+    const posting = t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scout And Wednesday?' });
+    const clicking = t.runtime.act({ roomId: 'ops', messageId: panel.id, clientMessageId: randomUUID(), action: { type: 'continue_conversation', label: 'Go', sourceStatementId: 'go', context: {}, formState: {} } as never });
+    // The group is deleted, then created again with the same name and bots (the same natural ID): it gets a fresh ID.
+    t.runtime.saveSettings({ ...settings, rooms: settings.rooms.filter(room => room.id !== 'ops') });
+    const recreated = t.runtime.saveSettings(settings).rooms.map(room => room.id);
+    expect(recreated).toContain('ops-2');
+    expect(recreated).not.toContain('ops');
+    // Other rooms keep their IDs.
+    expect(recreated.filter(id => id !== 'ops-2')).toEqual(settings.rooms.map(room => room.id).filter(id => id !== 'ops'));
+    found('m-default');
+    for (const work of [editing, posting, clicking]) {
+      expect((await rejectsWith(work, 'not_found')).message).toBe('This chat was deleted. Your message was not sent.');
+    }
+    await t.runtime.idle();
+    expect(t.store.listMessages('ops').map(m => m.text)).toEqual(before);
+    expect(t.runtime.snapshot('ops-2', 16).messages).toEqual([]);
+    expect(t.runtime.snapshot('ops-2', 16).usedRoomIds).toContain('ops');
+    expect(t.engine.calls).toHaveLength(calls);
+    // A send still aimed at the old group's ID is refused; work begun in the new group goes through.
+    discovery = null;
+    await rejectsWith(t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scout Old window' }), 'not_found');
+    const fresh = await t.runtime.post({ roomId: 'ops-2', clientMessageId: randomUUID(), text: '@scout And Thursday?' });
+    expect(fresh.created).toBe(true);
+    // Saving the settings again keeps the new group's ID.
+    expect(t.runtime.saveSettings(t.runtime.settings()).rooms.map(room => room.id)).toEqual(recreated);
+  });
+
+  test('a voice dispatch paused on the model enables no tools when its group is deleted and created again meanwhile', async () => {
+    const base = testSettings();
+    let found: (model: string) => void = () => {};
+    const t = setup(() => say('ok'), { settings: { bots: [{ ...base.bots[0]!, model: '' }, base.bots[1]!] }, defaultModel: () => new Promise(resolve => { found = resolve; }) });
+    const settings = t.runtime.settings();
+    const enabled = vi.fn();
+    const dispatch = t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: 'File the Monday notes' },
+      { botIds: ['scout'], enableTools: ['jira_create_issue'], onToolsEnabled: enabled });
+    t.runtime.saveSettings({ ...settings, rooms: settings.rooms.filter(room => room.id !== 'ops') });
+    t.runtime.saveSettings(settings);
+    found('m-default');
+    expect((await rejectsWith(dispatch, 'not_found')).message).toBe('This chat was deleted. Your message was not sent.');
+    expect(t.runtime.settings().bots.find(bot => bot.id === 'scout')?.tools).not.toContain('jira_create_issue');
+    expect(enabled).not.toHaveBeenCalled();
+    await t.runtime.idle();
+    expect(t.engine.calls).toHaveLength(0);
+  });
+
+  test('a voice dispatch enables its tools only once the message is stored', async () => {
+    const t = setup(() => say('ok'));
+    const enabled = vi.fn();
+    const send = () => t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: 'File the Monday notes' },
+      { botIds: ['scout'], enableTools: ['jira_create_issue'], onToolsEnabled: enabled });
+    vi.spyOn(t.store, 'addMessageWithRuns').mockImplementationOnce(() => { throw new Error('Could not save message.'); });
+    await expect(send()).rejects.toThrow('Could not save message.');
+    expect(t.runtime.settings().bots.find(bot => bot.id === 'scout')?.tools).not.toContain('jira_create_issue');
+    expect(enabled).not.toHaveBeenCalled();
+    const sent = await send();
+    expect(sent.created).toBe(true);
+    expect(t.runtime.settings().bots.find(bot => bot.id === 'scout')?.tools).toContain('jira_create_issue');
+    expect(enabled).toHaveBeenCalledWith(['jira_create_issue']);
+    await t.runtime.idle();
+    // The run's first step already had the tool.
+    expect(t.engine.calls[0]?.tools.map(spec => spec.function.name)).toContain('jira_create_issue');
+  });
+
+  test('a deleted room’s ID is remembered across a restart, so a room created later under that name still gets a fresh ID', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hyper-bots-retired-room-'));
+    try {
+      const file = join(dir, 'state.json');
+      const rooms = [{ id: 'ops', name: 'Ops', botIds: ['scout', 'scribe'] }, { id: 'team', name: 'Team', botIds: ['scout', 'scribe'] }];
+      const first = setup(() => say('ok'), { store: new HyperBotsStore(file), settings: { rooms } });
+      const settings = first.runtime.settings();
+      // The room never had a message: only its deletion marks its ID as used.
+      first.runtime.saveSettings({ ...settings, rooms: settings.rooms.filter(room => room.id !== 'team') });
+      const second = setup(() => say('ok'), { store: new HyperBotsStore(file) });
+      expect(second.runtime.snapshot('ops', 16).usedRoomIds).toEqual(['team']);
+      const current = second.runtime.settings();
+      const saved = second.runtime.saveSettings({ ...current, rooms: [...current.rooms, { id: 'team', name: 'Team', kind: 'group', botIds: ['scout', 'scribe'] }] });
+      expect(saved.rooms.map(room => room.id)).toEqual([...current.rooms.map(room => room.id), 'team-2']);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test('a room keeps its marker across a restart and while other rooms change, and drops it only when deleted', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hyper-bots-room-instance-'));
+    try {
+      const file = join(dir, 'state.json');
+      const store = new HyperBotsStore(file);
+      const settings = { ...testSettings(), rooms: [{ id: 'ops', name: 'Ops', botIds: ['scout', 'scribe'] }, { id: 'team', name: 'Team', botIds: ['scout', 'scribe'] }] };
+      store.saveSettings(settings as never);
+      const ops = store.roomInstance('ops');
+      expect(store.roomInstance('ops')).toBe(ops);
+      expect(new HyperBotsStore(file).currentRoomInstance('ops')).toBe(ops);
+      store.saveSettings({ ...settings, rooms: settings.rooms.filter(room => room.id !== 'team') } as never);
+      expect(store.currentRoomInstance('ops')).toBe(ops);
+      store.saveSettings({ ...settings, rooms: settings.rooms.filter(room => room.id !== 'ops') } as never);
+      expect(store.currentRoomInstance('ops')).toBeUndefined();
+      expect(store.roomInstance('ops')).not.toBe(ops);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test('a click on an interactive reply that an edit removes in the same turn is refused, never stored', async () => {
+    const form = ['Pick a focus.', '```openui-lang', '$focus = "Release"', 'root = Root([card])', 'card = Card([form], "Planner")', 'form = Form("planner", [focusField, submit])',
+      'focusField = TextField("focus", "Focus area", "Area", "shortText", $focus)', 'submit = Button("Build my plan", @ToAssistant("Build my plan", {focus: $focus}), "primary")', '```'].join('\n');
+    const t = setup(() => say(form), { settings: { permissionLevel: 'full' } });
+    const first = await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scribe Show a planning form' });
+    await t.runtime.idle();
+    const panel = t.store.listMessages('ops').at(-1)!;
+    expect(panel.openui).toContain('root = Root([card])');
+    const action = { type: 'continue_conversation' as const, label: 'Build my plan', sourceStatementId: 'submit', formName: 'planner', context: { focus: 'QA' }, formState: { focus: 'QA' } };
+    // Save and the click arrive in the same turn: the edit drops the reply the click came from.
+    const editing = t.runtime.edit({ roomId: 'ops', messageId: first.message.id, clientMessageId: randomUUID(), seenMessageId: panel.id, text: '@scribe Show it again' });
+    const clicking = t.runtime.act({ roomId: 'ops', messageId: panel.id, clientMessageId: randomUUID(), action });
+    expect((await editing).created).toBe(true);
+    expect((await rejectsWith(clicking, 'not_found')).message).toBe('That interactive reply is no longer available.');
+    await t.runtime.idle();
+    expect(t.store.getMessage(panel.id)).toBeUndefined();
+    expect(t.store.listMessages('ops').some(m => m.interaction)).toBe(false);
+    expect(t.store.listMessages('ops').map(m => m.text)).toEqual(['@scribe Show it again', 'Pick a focus.']);
   });
 });

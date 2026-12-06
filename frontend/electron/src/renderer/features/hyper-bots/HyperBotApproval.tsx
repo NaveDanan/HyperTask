@@ -1,5 +1,6 @@
 // Ported from bot-hq (web/src/styles/cards.css), Copyright (c) 2026 Nick Vasilescu, MIT License. See features/hyper-bots/NOTICE.md.
-import { Check, CircleAlert, CircleSlash, LoaderCircle } from 'lucide-react';
+import { useId, useState } from 'react';
+import { Check, ChevronRight, CircleAlert, CircleSlash, LoaderCircle } from 'lucide-react';
 import { HYPER_BOTS_TOOLS, HYPER_CLOUD_RUN_APPROVAL, hyperBotIsCoreTool, type HyperBotsApproval, type HyperBotsApprovalStatus, type HyperBotsCardRow, type HyperBotsDelivery, type HyperBotsSettings } from '@shared/HyperBots';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -100,29 +101,49 @@ function HyperBotsCardRows({ rows }: { rows: HyperBotsCardRow[] }) {
   </dl>;
 }
 const outcome = (approval: HyperBotsApproval) => approval.status === 'done' && approval.delivery ? approval.delivery === 'draft' ? 'saved to Drafts' : 'sent' : approval.status === 'skipped' && approval.error ? 'skipped' : STATUS_LABEL[approval.status];
+const hyperBotStepFailed = (approval: HyperBotsApproval) => approval.status === 'failed' || approval.status === 'unknown';
+
+/** One decided tool call: a single line (tool icon, title, one-line summary, status) the owner can expand for the full details. */
+export function HyperBotToolStep({ approval, settings }: { approval: HyperBotsApproval; settings: HyperBotsSettings }) {
+  const [open, setOpen] = useState(false);
+  const detailsId = useId();
+  const tool = HYPER_BOTS_TOOLS[approval.tool as keyof typeof HYPER_BOTS_TOOLS];
+  const title = tool?.label ?? approval.tool;
+  const Status = approval.status === 'done' ? Check : hyperBotStepFailed(approval) ? CircleAlert :
+    approval.status === 'skipped' || approval.status === 'denied' ? CircleSlash : LoaderCircle;
+  // A failed step shows what went wrong on its line; the request itself stays in the details.
+  const errorLine = hyperBotStepFailed(approval) && !!approval.error;
+  const snippet = errorLine ? approval.error! : approval.summary;
+  const status = outcome(approval) + (approval.decidedBy === 'policy' ? ' (allowed by policy)' : '');
+  const toggle = () => setOpen(value => !value);
+  return <li className="hb-tool-step" data-status={approval.status} data-open={open || undefined}>
+    <div role="button" tabIndex={0} className="hb-tool-step__line" aria-expanded={open} aria-controls={detailsId}
+      title={open ? undefined : snippet} onClick={toggle}
+      onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle(); } }}>
+      <ChevronRight size={13} aria-hidden="true" className="hb-tool-step__chevron" />
+      <HyperBotToolLogo tool={approval.tool} />
+      <strong className="hb-tool-step__title">{title}</strong>
+      {!open && <span className={cn('hb-tool-step__snippet', errorLine && 'hb-tool-step__snippet--error')} dir="auto">{snippet}</span>}
+      <span className="hb-tool-step__status"><Status size={13} aria-hidden="true" />{status}</span>
+    </div>
+    <div id={detailsId} className="hb-tool-step__details" hidden={!open}>
+      {open && <>
+        <p className="hb-tool-step__summary" dir="auto">{approval.summary}</p>
+        <p className="hb-tool-step__meta">{botName(settings, approval.botId)} · {approval.access === 'read' ? 'Read' : 'Write'}{approval.destination && ' · to ' + approval.destination}</p>
+        {approval.error && <p className="hb-tool-step__error" dir="auto">{approval.error}</p>}
+      </>}
+    </div>
+  </li>;
+}
 
 export function HyperBotTurnTools({ approvals, settings, deciding, onDecide }: {
   approvals: HyperBotsApproval[]; settings: HyperBotsSettings; deciding: string[];
   onDecide: (id: string, approved: boolean, delivery?: HyperBotsDelivery) => void;
 }) {
-  return <ol className="hb-turn-tools" aria-label="Tools used in this turn">{hyperBotApprovalGroups(approvals).map(group => <li key={group[0]!.id} id={group[0]!.turnId ? undefined : 'hyper-bot-request-' + group[0]!.id} tabIndex={-1}>
+  return <ol className="hb-turn-tools" aria-label="Tools used in this turn">{hyperBotApprovalGroups(approvals).map(group => <li key={group[0]!.id} className="hb-turn-tools__approval" id={group[0]!.turnId ? undefined : 'hyper-bot-request-' + group[0]!.id} tabIndex={-1}>
     <p className="hb-tool-waiting">Waiting for you</p>
     <HyperBotTurnApproval approvals={group} settings={settings} deciding={deciding} onDecide={onDecide} />
-  </li>)}{approvals.filter(approval => approval.status !== 'pending').map(approval => {
-    const name = botName(settings, approval.botId);
-    const tool = HYPER_BOTS_TOOLS[approval.tool as keyof typeof HYPER_BOTS_TOOLS];
-    const Status = approval.status === 'done' ? Check : approval.status === 'failed' || approval.status === 'unknown' ? CircleAlert :
-      approval.status === 'skipped' || approval.status === 'denied' ? CircleSlash : LoaderCircle;
-    return <li key={approval.id} className="hb-tool-step" data-status={approval.status}>
-      <div className="hb-tool-step__line"><HyperBotToolLogo tool={approval.tool} />
-        <strong>{tool?.label ?? approval.tool}</strong>
-        <span className="hb-tool-step__status"><Status size={13} aria-hidden="true" />{outcome(approval)}{approval.decidedBy === 'policy' && ' (allowed by policy)'}</span>
-      </div>
-      <p className="hb-tool-step__summary" dir="auto">{approval.summary}</p>
-      <p className="hb-tool-step__meta">{name} · {approval.access === 'read' ? 'Read' : 'Write'}{approval.destination && ' · to ' + approval.destination}</p>
-      {approval.error && <p className="hb-tool-step__error">{approval.error}</p>}
-    </li>;
-  })}</ol>;
+  </li>)}{approvals.filter(approval => approval.status !== 'pending').map(approval => <HyperBotToolStep key={approval.id} approval={approval} settings={settings} />)}</ol>;
 }
 /** `flat`: the bare list, for the details panel, whose section already says "Recent decisions". */
 export function HyperBotsDecided({ approvals, settings, flat }: { approvals: HyperBotsApproval[]; settings: HyperBotsSettings; flat?: boolean }) {
