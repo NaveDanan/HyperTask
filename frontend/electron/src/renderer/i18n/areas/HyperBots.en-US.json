@@ -569,10 +569,6 @@
             "one": "Move 1 Outlook message to {folder}",
             "other": "Move {count} Outlook messages to {folder}"
           },
-          "outlook_update_messages": {
-            "one": "Update 1 Outlook message",
-            "other": "Update {count} Outlook messages"
-          },
           "outlook_delete_message": "Move an Outlook message to Deleted Items",
           "outlook_read_message": "Read one Outlook message",
           "outlook_create_mail_folder": "Create Outlook mail folder {name}"

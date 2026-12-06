@@ -583,11 +583,6 @@
             "two": "העברת 2 הודעות ב-Outlook אל ⁨{folder}⁩",
             "other": "העברת {count} הודעות ב-Outlook אל ⁨{folder}⁩"
           },
-          "outlook_update_messages": {
-            "one": "עדכון הודעה אחת ב-Outlook",
-            "two": "עדכון 2 הודעות ב-Outlook",
-            "other": "עדכון {count} הודעות ב-Outlook"
-          },
           "outlook_delete_message": "העברת הודעה ב-Outlook לפריטים שנמחקו",
           "outlook_read_message": "קריאת הודעה אחת ב-Outlook",
           "outlook_create_mail_folder": "יצירת תיקיית דואר {name} ב-Outlook"

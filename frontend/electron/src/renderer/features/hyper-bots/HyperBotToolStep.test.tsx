@@ -155,7 +155,8 @@ describe('HyperBotTurnTools compact steps', () => {
     act(() => mounted!.root.unmount()); mounted!.container.remove(); mounted = null;
     await withHyperTestLocale('he', () => {
       const view = mountTools([moved, card]);
-      expect(view.row(1).querySelector('.hb-tool-step__snippet')!.textContent).toBe('עדכון 3 הודעות ב-Outlook');
+      // Mail updates keep main's full text, which names each change, rather than a count-only translation.
+      expect(view.row(1).querySelector('.hb-tool-step__snippet')!.textContent).toBe('Mark 3 Outlook messages: flag');
       act(() => view.row(1).click());
       expect(view.details(1).textContent).toContain('הדואר של Outlook במחשב הזה');
       const labels = [...view.container.querySelectorAll('.hb-approval__row-label')].map(label => label.textContent);

@@ -6,6 +6,8 @@ export const HyperOutlookUnavailable = 'Outlook unavailable';
 const HyperOutlookReasonKeys: Record<string, string> = {
   [HyperOutlookClosed]: 'hyperOutlook.useHyperOutlookEvents.outlookClosed',
   [HyperOutlookUnavailable]: 'hyperOutlook.useHyperOutlookEvents.outlookUnavailable',
+  // Main's launch failure (HyperOutlookPresenceWindows), returned as an unsuccessful IPC result.
+  'Could not open Outlook. Open it from the Start menu, then try again.': 'hyperOutlook.presenceNotice.couldNotOpenOutlookOpenIt',
 };
 
 /**
