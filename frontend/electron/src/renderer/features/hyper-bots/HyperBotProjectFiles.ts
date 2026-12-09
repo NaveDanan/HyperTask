@@ -53,7 +53,15 @@ export async function hyperBotLoadProjectFolders(api: HyperBotFilesApi, botId: s
   return listings.filter((listing): listing is HyperBotProjectFolderListing => listing !== null);
 }
 
-/** The IPC target of a browser item: a project item addresses its project folder, anything else the bot folder. */
-export function hyperBotFileTarget(botId: string, file: Pick<HyperFolderFileItem, 'name' | 'projectId'>): HyperBotFileTarget {
-  return { botId, name: file.name, ...(file.projectId && { projectId: file.projectId }) };
+/** The brain folders of a bot's files (HyperBotBrain); a project folder never takes one of these names. */
+export const HYPER_BOT_BRAIN_FOLDERS = ['memory', 'soul'] as const;
+const brainFolder = (folder?: string) => HYPER_BOT_BRAIN_FOLDERS.find(name => name === folder);
+
+/**
+ * The IPC target of a browser item: a project item addresses its project folder, an item in the memory or soul folder
+ * the bot's brain, anything else the bot folder.
+ */
+export function hyperBotFileTarget(botId: string, file: Pick<HyperFolderFileItem, 'name' | 'projectId' | 'folder'>): HyperBotFileTarget {
+  const folder = file.projectId ? undefined : brainFolder(file.folder);
+  return { botId, name: file.name, ...(file.projectId && { projectId: file.projectId }), ...(folder && { folder }) };
 }

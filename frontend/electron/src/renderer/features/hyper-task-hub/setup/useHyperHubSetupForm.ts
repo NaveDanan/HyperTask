@@ -42,6 +42,7 @@ export interface HyperHubSetupForm {
   retentionDays: number; setRetentionDays: (value: number) => void;
   importFlags: boolean; setImportFlags: (value: boolean) => void;
   aiSummaries: boolean; setAiSummaries: (value: boolean) => void;
+  botExcerpts: boolean; setBotExcerpts: (value: boolean) => void;
   writeBackJira: boolean; setWriteBackJira: (value: boolean) => void;
   writeBackNewsletter: boolean; setWriteBackNewsletter: (value: boolean) => void;
   jiraProjects: string; setJiraProjects: (value: string) => void;
@@ -74,6 +75,7 @@ export function useHyperHubSetupForm({ active, initial, defaultJiraProject, load
   const [retentionDays, setRetentionDays] = useState(30);
   const [importFlags, setImportFlags] = useState(false);
   const [aiSummaries, setAiSummaries] = useState(false);
+  const [botExcerpts, setBotExcerpts] = useState(false);
   const [writeBackJira, setWriteBackJira] = useState(false);
   const [writeBackNewsletter, setWriteBackNewsletter] = useState(false);
   const [jiraProjects, setJiraProjects] = useState('');
@@ -103,6 +105,7 @@ export function useHyperHubSetupForm({ active, initial, defaultJiraProject, load
     setRetentionDays(saved?.mail?.retentionDays ?? 30);
     setImportFlags(!!saved?.mail?.importFlags);
     setAiSummaries(!!saved?.ai?.summaries);
+    setBotExcerpts(!!saved?.bots?.excerpts);
     setWriteBackJira(!!saved?.writeBack?.jira);
     setWriteBackNewsletter(!!saved?.writeBack?.newsletter);
     setViews(null); setOptions(null); setDirty(false);
@@ -166,6 +169,8 @@ export function useHyperHubSetupForm({ active, initial, defaultJiraProject, load
           : null,
       // Consent (spec D8.6): summaries also need a configured AI endpoint and a per-brief excerpt selection.
       ai: aiSummaries ? { summaries: true, confirmedAt: saved?.ai?.summaries ? saved.ai.confirmedAt ?? now : now } : null,
+      // Consent: Hyper-Bot gets mail and brief excerpts from Task Hub only while this is on.
+      bots: botExcerpts ? { excerpts: true, confirmedAt: saved?.bots?.excerpts ? saved.bots.confirmedAt ?? now : now } : null,
       // M5 E1.2: off by default; main binds consent to the configured connection.
       writeBack: { jira: writeBackJira, newsletter: writeBackNewsletter },
       aliases: hyperHubSplitList(aliases),
@@ -189,6 +194,7 @@ export function useHyperHubSetupForm({ active, initial, defaultJiraProject, load
     retentionDays, setRetentionDays: mark(setRetentionDays),
     importFlags, setImportFlags: mark(setImportFlags),
     aiSummaries, setAiSummaries: mark(setAiSummaries),
+    botExcerpts, setBotExcerpts: mark(setBotExcerpts),
     writeBackJira, setWriteBackJira: mark(setWriteBackJira),
     writeBackNewsletter, setWriteBackNewsletter: mark(setWriteBackNewsletter),
     jiraProjects, setJiraProjects: mark(setJiraProjects),

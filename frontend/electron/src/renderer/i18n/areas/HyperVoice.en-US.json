@@ -92,6 +92,16 @@
         "failed": "failed",
         "unknown": "unknown",
         "skipped": "skipped"
+      },
+      "conversation": {
+        "ownerTurn": "You said",
+        "earlier": "Earlier in this conversation",
+        "noReply": "No reply to this one.",
+        "replyLabel": "Reply to {bot}",
+        "replyPlaceholder": "Reply to {bot}…",
+        "send": "Send reply",
+        "voiceHint": "Or press {hotkey} to reply by voice",
+        "followUpTo": "Follow-up to {bot}"
       }
     },
     "useHyperVoiceAssistant": {
@@ -261,7 +271,10 @@
       "nameDownloadProgress": "{name} download progress",
       "verifyingDownload": "Verifying download…",
       "percentDownloaded": "{percent}% downloaded",
-      "cancelNameDownload": "Cancel {name} download",
+      "cancelNameDownload": "Stop the {name} download",
+      "stopDownload": "Stop download",
+      "downloadStopped": "Download stopped",
+      "namePartialDownloadDeleted": "The partial {name} download was deleted.",
       "download": "Download",
       "selected": "Selected",
       "useModel": "Use model",
@@ -382,7 +395,14 @@
       "languages": {
         "one": "{} language",
         "other": "{} languages"
-      }
+      },
+      "answerAttention": "When the answer is ready",
+      "answerAttentionDescription": "While Hyper-Bot works on a voice request, the assistant moves to the bottom corner of the screen so you can keep working. Choose what it does when the answer is ready or Hyper-Bot needs you.",
+      "answerAttentionMode": "Voice answer behavior",
+      "answerAttentionInterrupt": "Bring it back",
+      "answerAttentionInterruptHint": "Returns to the middle of the screen and takes focus",
+      "answerAttentionIndicator": "Show a dot",
+      "answerAttentionIndicatorHint": "Stays in the corner with a dot until you click it"
     },
     "useEnvironmentSpeechInput": {
       "providerViaHypertask": "{provider} via HyperTask",
@@ -407,7 +427,14 @@
       "requestUnavailable": "This bot request is no longer available.",
       "requestFailed": "The bot could not finish this request.",
       "serviceUnavailable": "Hyper-Bot assistant service is unavailable.",
-      "dispatchFailed": "Could not send command to Hyper-Bot."
+      "dispatchFailed": "Could not send command to Hyper-Bot.",
+      "dock": {
+        "thinking": "Thinking…",
+        "done": "Done",
+        "needsYou": "Needs you",
+        "failed": "Didn’t finish",
+        "expand": "Expand"
+      }
     }
   }
 }

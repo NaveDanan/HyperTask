@@ -24,6 +24,7 @@ export interface HyperTriageOriginModel {
   relativeTime?: string;
   rawText: string;
   excerpt: string;
+  description?: string;
   highlightRange: { start: number; end: number } | null;
   rule?: string;
   inferredOwner?: string;
@@ -98,6 +99,7 @@ export function hyperTriageOriginModel(task: HyperHubTaskView, nowMs: number, zo
     relativeTime,
     rawText,
     excerpt,
+    description: span?.description?.trim() || undefined,
     highlightRange,
     rule: span?.rule,
     inferredOwner: span?.inferredOwner,
@@ -160,6 +162,18 @@ export function HyperTriageOriginContent({ task, nowMs, zone, onOpenSource, clas
       </div>
 
       <div className="max-h-60 overflow-y-auto px-3.5 py-2.5">
+        {model.description && (
+          <div className="mb-2.5">
+            <p className="text-2xs font-medium tracking-wide text-muted-foreground uppercase">{tr('hyperTaskHub.origin.taskDescription')}</p>
+            <p
+              dir="auto"
+              data-hyper-triage-description
+              className="mt-1.5 whitespace-pre-line break-words text-xs leading-relaxed text-foreground select-text [unicode-bidi:plaintext]"
+            >
+              {model.description}
+            </p>
+          </div>
+        )}
         <p className="text-2xs font-medium tracking-wide text-muted-foreground uppercase">
           {model.rawText ? tr('hyperTaskHub.origin.originalMessage') : tr('hyperTaskHub.origin.sourceContext')}
         </p>

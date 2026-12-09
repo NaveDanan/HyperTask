@@ -87,7 +87,7 @@ export class HyperTaskHubSync {
             (r.expiresAt ?? Infinity) <= at || (r.key.kind === 'outlook-mail' && checkedMail.has(r.key.entryId))) records.delete(id);
       }
       for (const rawRecord of batch?.records ?? []) {
-        const record = hyperNormalizeTriageRecord(rawRecord, draft.setup?.aliases);
+        const record = hyperNormalizeTriageRecord(rawRecord, draft.setup?.aliases, draft.setup?.zone);
         records.set(record.id, record);
         for (const e of Object.values(draft.ledger.writes ?? {})) if (e.target.id === record.id && e.view.undoAvailable &&
           e.afterRevision !== record.revision) e.view.undoAvailable = false;

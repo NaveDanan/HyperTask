@@ -61,7 +61,9 @@ export const HyperOutlookArgs = {
   'hub.occurrence': z.strictObject({ storeId: entry, entryId: entry, originalStart: instant, start: instant, modified: instant, open: z.boolean() }),
   'calendar.resolve': z.strictObject({ storeId: entry, entryId: entry, originalStart: instant, start: instant }),
   'hub.store': z.strictObject({ storeId: entry }).optional(),
-  'hub.calendar': z.strictObject({ storeId: entry, start: instant, end: instant, markers: z.boolean().optional(), seriesIds: z.array(z.string().min(1).max(4096)).max(2000).optional() }).refine(dates),
+  'hub.calendarToken': z.strictObject({ storeId: entry }).optional(),
+  // details: false leaves out each meeting's attendees, excerpt and organizer (the calendar view does not show them).
+  'hub.calendar': z.strictObject({ storeId: entry, start: instant, end: instant, markers: z.boolean().optional(), details: z.boolean().optional(), seriesIds: z.array(z.string().min(1).max(4096)).max(2000).optional() }).refine(dates),
   list: z.strictObject({ start: instant, end: instant }).refine(value => dates(value) && Date.parse(value.end) - Date.parse(value.start) <= 740 * 86400000, 'Choose a calendar range of at most two years.'),
   // onlineMeeting presses the add-in's ribbon button on the new item; account sends invitations from that Outlook account only.
   create: fields.extend({ attendees: z.array(z.email().max(320)).max(200), send: z.boolean(), onlineMeeting: z.enum(['teams', 'skype']).nullable().optional(), account: email.optional() })
@@ -167,6 +169,8 @@ export const HyperOutlookValues = {
   'hub.occurrence': z.null(),
   'calendar.resolve': HyperOutlookEventSchema,
   'hub.store': entry,
+  // Changes whenever a calendar item is added, changed or deleted (the item count and the newest modification time).
+  'hub.calendarToken': z.strictObject({ storeId: entry, token: z.string().max(200) }),
   'hub.calendar': z.strictObject({ storeId: entry, ...hubInterval, exhausted: z.boolean(), completeness: z.enum(['complete', 'partial']), events: z.array(hubOccurrence).max(2000) })
     .refine(read => read.exhausted || read.completeness === 'partial'),
   list: z.array(HyperOutlookEventSchema).max(2000), create: HyperOutlookEventSchema, update: HyperOutlookEventSchema,

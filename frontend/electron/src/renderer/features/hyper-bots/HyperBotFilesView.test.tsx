@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HyperBotFileInfo } from '@shared/HyperBotFiles';
+import type { HyperBotBrainFile } from '@shared/HyperBotNotes';
 
 const projectNames = vi.hoisted(() => new Map<string, string>());
 vi.mock('@/features/view/view-service', () => ({
@@ -33,6 +34,7 @@ afterEach(() => {
 });
 
 let botFiles: HyperBotFileInfo[];
+let brainFiles: HyperBotBrainFile[];
 let projectFiles: Record<string, HyperBotFileInfo[]>;
 const ok = <T,>(value: T) => ({ ok: true as const, value });
 const api = {
@@ -41,8 +43,10 @@ const api = {
   openFolder: vi.fn(async (_: { botId: string; projectId?: string }) => ok(undefined)),
   openFile: vi.fn(async (_: { botId: string; name: string; projectId?: string }) => ok<string | null>(null)),
   saveFile: vi.fn(async (_: { botId: string; name: string; projectId?: string }) => ok(true)),
-  deleteFile: vi.fn(async ({ name, projectId }: { botId: string; name: string; projectId?: string }) => {
-    if (projectId) projectFiles[projectId] = (projectFiles[projectId] ?? []).filter(file => file.name !== name);
+  notes: vi.fn(async (_: { botId: string }) => ok({ files: brainFiles, revision: 'r', canUndo: false })),
+  deleteFile: vi.fn(async ({ name, projectId, folder }: { botId: string; name: string; projectId?: string; folder?: string }) => {
+    if (folder) brainFiles = brainFiles.filter(file => file.path !== folder + '/' + name);
+    else if (projectId) projectFiles[projectId] = (projectFiles[projectId] ?? []).filter(file => file.name !== name);
     else botFiles = botFiles.filter(file => file.name !== name);
     return ok(projectId ? projectFiles[projectId]! : botFiles);
   }),
@@ -53,6 +57,7 @@ beforeEach(() => {
   projectNames.clear();
   projectNames.set(P1, 'Website redesign');
   botFiles = [{ name: 'own.txt', size: 3 }];
+  brainFiles = [];
   projectFiles = { [P1]: [{ name: 'brief.md', size: 5 }] };
   vi.stubGlobal('hypertask', { hyperBots: api });
   (window as unknown as { hypertask: unknown }).hypertask = { hyperBots: api };
@@ -124,6 +129,27 @@ describe('HyperBotFilesView project folders', () => {
     const container = await mount();
     await click(byLabel(container, 'Download own.txt'));
     expect(container.textContent).not.toContain('Saved');
+  });
+
+  it('shows the brain areas in the memory and soul folders, keeps project folders apart, and routes their actions to the brain', async () => {
+    brainFiles = [{ path: 'MEMORY.md', content: '# Memory\n' }, { path: 'memory/work.md', content: '# Work\n- Apollo.\n', modifiedAt: '2026-12-08T10:00:00.000Z' },
+      { path: 'soul/tone.md', content: '# Tone\n' }];
+    projectNames.set(P2, 'Memory');
+    projectFiles[P2] = [{ name: 'x.md', size: 1 }];
+    const container = await mount();
+    expect(api.notes).toHaveBeenCalledWith({ botId: 'scout' });
+    expect(byLabel(container, 'Open folder soul')).toBeTruthy();
+    expect(byLabel(container, 'Open folder Memory (' + P2.slice(0, 8) + ')')).toBeTruthy();
+    await click(byLabel(container, 'Open folder memory'));
+    expect(container.textContent).toContain('work.md');
+    expect(container.textContent).not.toContain('x.md');
+    await click(byLabel(container, 'Download work.md'));
+    expect(api.saveFile).toHaveBeenCalledWith({ botId: 'scout', name: 'work.md', folder: 'memory' });
+    await click(byLabel(container, 'Delete work.md'));
+    await click(byLabel(container, 'Confirm delete work.md'));
+    expect(api.deleteFile).toHaveBeenCalledWith({ botId: 'scout', name: 'work.md', folder: 'memory' });
+    await act(async () => {});
+    expect(container.textContent).not.toContain('work.md');
   });
 
   it('still lists bot files when the project folders cannot be read', async () => {

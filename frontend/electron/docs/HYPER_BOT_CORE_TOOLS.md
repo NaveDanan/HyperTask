@@ -85,7 +85,7 @@ No core tool exists for these, and the Settings pages that hold them are not on 
 ## Domains and tools
 
 <!-- core-tool-catalog:start — generated from the catalog by src/shared/HyperBotsCoreToolsDoc.test.ts; do not edit by hand -->
-11 domains, 88 tools.
+11 domains, 92 tools.
 
 ### Workspace & pages (`core-workspace`)
 
@@ -205,7 +205,7 @@ Summary sent to the model: a database’s fields and views: create, rename, rety
 
 ### Task Hub (`core-taskhub`)
 
-Summary sent to the model: the owner’s Task Hub: read cards (tasks from every source) with status, rank and sources, source sync status and meeting briefs; accept, dismiss, change status, snooze, pin, rename and prioritize cards; prepare for meetings; add a card to Hyper-Kanban.
+Summary sent to the model: the owner’s Task Hub: read cards (tasks from every source) with status, rank and sources, source sync status and meeting briefs; accept, dismiss, change status, snooze, pin, rename and prioritize cards; prepare for meetings; add a card to Hyper-Kanban; read and change Settings → Task Hub (sources, names, working week, ranking, mail, status changes, AI summaries).
 
 | Tool | Access | Label (Bot settings, approval cards) | Default approval |
 | --- | --- | --- | --- |
@@ -214,6 +214,10 @@ Summary sent to the model: the owner’s Task Hub: read cards (tasks from every 
 | `hypertask_hub_update_task` | write | Change Task Hub cards | asks unless Full |
 | `hypertask_hub_meeting_prep` | write | Prepare for meetings in Task Hub | asks unless Full |
 | `hypertask_hub_add_to_board` | write | Add Task Hub cards to Hyper-Kanban | destructive: asks every time unless explicitly allowed |
+| `hypertask_hub_get_settings` | read | Read Task Hub settings | asks at Supervised (once per turn) |
+| `hypertask_hub_update_settings` | write | Change Task Hub sources, names and working week | asks every time unless explicitly allowed |
+| `hypertask_hub_set_ranking` | write | Change Task Hub ranking weights | asks unless Full |
+| `hypertask_hub_update_permissions` | write | Change what Task Hub may read and change | asks every time unless explicitly allowed |
 
 ### Sidebar spaces & inbox (`core-sidebar`)
 

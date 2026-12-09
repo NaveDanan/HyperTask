@@ -16,8 +16,7 @@ const baseHudProps = (patch: Partial<HyperVoiceHudProps> = {}): HyperVoiceHudPro
   phase: 'idle',
   errorMessage: null,
   missingLocalModel: false,
-  downloadingModel: false,
-  downloadProgress: null,
+  modelDownload: { kind: 'idle', stopped: false },
   plan: null,
   commandText: '',
   commandChanged: false,
@@ -41,6 +40,7 @@ const baseHudProps = (patch: Partial<HyperVoiceHudProps> = {}): HyperVoiceHudPro
   onReRecord: noop,
   onCancel: noop,
   onEnableLocalMultilingual: noop,
+  onStopModelDownload: noop,
   onOpenVoiceSettings: noop,
   onOpenInHyperBot: noop,
   ...patch,
@@ -337,6 +337,7 @@ describe('HyperVoiceSphere & HyperVoiceHud', () => {
         {...baseHudProps({
           phase: 'executing',
           execution: {
+            ownerText: 'send email to Aaron Mitchel',
             roomId: 'dm-abby',
             runId: approval.runId,
             messageId: 'msg-1',

@@ -4,6 +4,8 @@ import {
   HyperDesktopChannel,
   type HyperDesktopOpenMainTarget,
   type HyperDesktopOverlayBounds,
+  type HyperDesktopOverlayDockRequest,
+  type HyperDesktopOverlayDockResult,
   type HyperDesktopSettingsPatch,
   type HyperDesktopSettingsSnapshot,
 } from '@shared/HyperDesktop';
@@ -21,6 +23,21 @@ const overlayResizeSchema = z.strictObject({
   height: z.number().finite().positive().max(4096),
 });
 
+const overlayDockSchema = z.discriminatedUnion('state', [
+  z.strictObject({
+    state: z.literal('docked'),
+    width: z.number().finite().positive().max(4096),
+    height: z.number().finite().positive().max(4096),
+    inset: z.number().finite().min(0).max(64),
+    instant: z.boolean().optional(),
+  }),
+  z.strictObject({
+    state: z.literal('centered'),
+    focus: z.boolean(),
+    instant: z.boolean().optional(),
+  }),
+]);
+
 const openMainSchema = z
   .strictObject({
     route: z.enum(['hyper-bots', 'settings']).optional(),
@@ -37,6 +54,7 @@ export interface HyperDesktopIpcDeps {
   /** Main's copy of the saved app language, read synchronously while a window boots. */
   getSavedLocale?: () => string | null;
   resizeOverlay: (bounds: HyperDesktopOverlayBounds) => void | Promise<void>;
+  dockOverlay: (request: HyperDesktopOverlayDockRequest) => Promise<HyperDesktopOverlayDockResult>;
   hideOverlay: () => void | Promise<void>;
   openMain: (target?: HyperDesktopOpenMainTarget) => void | Promise<void>;
 }
@@ -46,6 +64,7 @@ const CHANNELS = [
   HyperDesktopChannel.SetSettings,
   HyperDesktopChannel.SetLocale,
   HyperDesktopChannel.OverlayResize,
+  HyperDesktopChannel.OverlayDock,
   HyperDesktopChannel.OverlayHide,
   HyperDesktopChannel.OverlayOpenMain,
 ] as const;
@@ -98,6 +117,15 @@ export function registerHyperDesktopIpc(deps: HyperDesktopIpcDeps): () => void {
       throw new Error(parsed.error.issues[0]?.message ?? 'Invalid overlay size.');
     }
     await deps.resizeOverlay(parsed.data);
+  });
+
+  ipcMain.handle(HyperDesktopChannel.OverlayDock, async (event, rawRequest: unknown) => {
+    assertTrusted(event);
+    const parsed = overlayDockSchema.safeParse(rawRequest);
+    if (!parsed.success) {
+      throw new Error(parsed.error.issues[0]?.message ?? 'Invalid overlay dock request.');
+    }
+    return await deps.dockOverlay(parsed.data);
   });
 
   ipcMain.handle(HyperDesktopChannel.OverlayHide, async (event) => {

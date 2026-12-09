@@ -1,5 +1,7 @@
 export const HYPER_DESKTOP_DEFAULT_HOTKEY = 'Control+Alt+Space';
 export const HYPER_DESKTOP_HOTKEY_LABEL = 'Ctrl+Alt+Space';
+/** How long the docked voice pill slides between the middle and the screen corner (main moves it, the renderer times its fades). */
+export const HYPER_DESKTOP_OVERLAY_SLIDE_MS = 440;
 export const HYPER_DESKTOP_AUTOSTART_ARG = '--hyper-autostart';
 
 export const HyperDesktopChannel = {
@@ -9,6 +11,8 @@ export const HyperDesktopChannel = {
   /** Synchronous: main's copy of the saved app language, so a window with an empty renderer cache can boot in it. */
   GetSavedLocale: 'hyper-desktop:get-saved-locale',
   OverlayResize: 'hyper-desktop:overlay-resize',
+  /** Slides the voice overlay to the screen corner as a small pill while Hyper-Bot works, or back to the middle. */
+  OverlayDock: 'hyper-desktop:overlay-dock',
   OverlayHide: 'hyper-desktop:overlay-hide',
   OverlayOpenMain: 'hyper-desktop:overlay-open-main',
   OverlayEvent: 'hyper-desktop:overlay-event',
@@ -67,6 +71,21 @@ export interface HyperDesktopOverlayBounds {
   height: number;
 }
 
+/**
+ * `docked`: shrink the overlay to a `width` x `height` pill window at its bottom-right corner, then slide it to the
+ * bottom-right of its display's work area. `inset` is the transparent margin around the visible pill, so the pill
+ * itself keeps a fixed gap from the taskbar. `centered`: slide the pill back to the bottom-right corner of the normal
+ * centered bounds; the overlay then asks for its card size with `resizeOverlay`. `instant` skips the slide (reduced motion).
+ */
+export type HyperDesktopOverlayDockRequest =
+  | { state: 'docked'; width: number; height: number; inset: number; instant?: boolean }
+  | { state: 'centered'; focus: boolean; instant?: boolean };
+
+/** `completed` is false when a later dock request, a hide, or a closed window cut the slide short. */
+export interface HyperDesktopOverlayDockResult {
+  completed: boolean;
+}
+
 export interface HyperDesktopApi {
   getSettings(): Promise<HyperDesktopSettingsSnapshot>;
   setSettings(patch: HyperDesktopSettingsPatch): Promise<HyperDesktopSettingsSnapshot>;
@@ -74,6 +93,8 @@ export interface HyperDesktopApi {
   /** Main's copy of the saved app language (null when none was saved yet). Optional: older preloads do not have it. */
   savedLocale?(): string | null;
   resizeOverlay(bounds: HyperDesktopOverlayBounds): Promise<void>;
+  /** Optional: older preloads do not have it, and the overlay then stays in the middle. */
+  dockOverlay?(request: HyperDesktopOverlayDockRequest): Promise<HyperDesktopOverlayDockResult>;
   hideOverlay(): Promise<void>;
   openMain(target?: HyperDesktopOpenMainTarget): Promise<void>;
   onOverlayEvent(listener: (event: HyperDesktopOverlayEvent) => void): () => void;

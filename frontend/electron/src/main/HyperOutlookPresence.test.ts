@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { HyperOutlookPresence } from './HyperOutlookPresence';
+import { HyperOutlookConnectedCheckMs, HyperOutlookPresence } from './HyperOutlookPresence';
+import { hyperOutlookBackground, hyperOutlookIsBackground } from './HyperOutlookBackground';
 import type { HyperOutlookProcessState } from './HyperOutlookPresenceWindows';
 let presence: HyperOutlookPresence;
 let processState: HyperOutlookProcessState;
@@ -79,4 +80,26 @@ it('responds to a bridge disconnect, coalesces launch clicks, and removes timers
   const a = presence.launch(), b = presence.launch(); expect(a).toBe(b); expect(deps.launch).toHaveBeenCalledOnce(); finish(); await a;
   presence.stop(); expect(vi.getTimerCount()).toBe(0); availability(true);
   const count = deps.detect.mock.calls.length; await vi.advanceTimersByTimeAsync(60000); expect(deps.detect).toHaveBeenCalledTimes(count);
+});
+it('asks a connected Outlook again only every few minutes, as background work, and exposes its process ids', async () => {
+  const background: boolean[] = [];
+  bridge.request.mockImplementation(async () => { background.push(hyperOutlookIsBackground()); return { available: true }; });
+  processState = { ...running, identity: '123,456' }; presence.start(); await settle();
+  expect(presence.current().connected).toBe(true); expect([...presence.processIds()]).toEqual([123, 456]);
+  await vi.advanceTimersByTimeAsync(HyperOutlookConnectedCheckMs - 4000); expect(bridge.request).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(4000); expect(bridge.request).toHaveBeenCalledTimes(2);
+  // The probe that connects is never held; only the health check of a connected Outlook is background work.
+  expect(background).toEqual([false, true]);
+});
+it('probes a restarted Outlook as foreground work until it answers, even when called from background work', async () => {
+  const background: boolean[] = [];
+  bridge.request.mockImplementation(async () => { background.push(hyperOutlookIsBackground()); return { available: background.length !== 2 }; });
+  processState = running; hyperOutlookBackground(() => presence.start()); await settle();
+  expect(presence.current().connected).toBe(true);
+  // The owner restarts Outlook and starts typing in it: the new profile is still loading at the first probe.
+  processState = { ...running, identity: '456' }; await vi.advanceTimersByTimeAsync(4000);
+  expect(presence.current().connected).toBe(false);
+  await vi.advanceTimersByTimeAsync(4000);
+  expect(presence.current().connected).toBe(true);
+  expect(background).toEqual([false, false, false]);
 });

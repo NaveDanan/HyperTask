@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { HyperHubAgendaItem, HyperHubInterval, HyperHubConnectionStatus, HyperHubInstant, HyperHubObservation, HyperHubPerson, HyperHubSetupScope, HyperHubState } from '@shared/HyperTaskHub';
-import { hyperSummarizeTriageTitle } from '@shared/HyperTriageSummary';
+import { hyperSummarizeTriageDescription, hyperSummarizeTriageTitle } from '@shared/HyperTriageSummary';
 
 export const hyperHubHash = (...parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 export const hyperHubEmailIdentity = (email: string) => /^[^@\s]+@[^@\s]+$/.test(email) ? hyperHubHash('smtp', email.toLowerCase()) : undefined;
@@ -26,6 +26,11 @@ export interface HyperHubRecord extends HyperHubObservation {
   people?: HyperHubPerson[];
   createdAt?: HyperHubInstant;
   reviewSpan?: import('@shared/HyperTaskHub').HyperHubReviewSpan;
+  /**
+   * The model's unchecked to-do for this request, kept in main only. A later read reuses it, after checking it again,
+   * while `key` (prompt version, revision and request) is unchanged, instead of asking the model again.
+   */
+  triageDraft?: { key: string; title?: string; description?: string };
   attachmentNames?: string[];
   occurrence?: import('@shared/HyperMeetingBrief').HyperMeetingOccurrence;
   briefExcerpt?: string;
@@ -266,7 +271,7 @@ export class HyperTaskHubStore extends HyperHubEncryptedPartition {
  * and carries a concise actionable title instead of raw email/chat prose.
  * Never mutates user-edited `ledger.decisions[id].titleOverride`.
  */
-export function hyperNormalizeTriageRecord(record: HyperHubRecord, aliases?: readonly string[]): HyperHubRecord {
+export function hyperNormalizeTriageRecord(record: HyperHubRecord, aliases?: readonly string[], zone?: string): HyperHubRecord {
   const span = record.reviewSpan;
   if (!span) return record;
   const sender = span.sender ?? record.people?.find(person => person.role === 'requester' || person.role === 'reporter')?.name;
@@ -283,32 +288,36 @@ export function hyperNormalizeTriageRecord(record: HyperHubRecord, aliases?: rea
     ...(channel && { channel }),
   };
   const needsSummary = !record.title?.trim() || record.title.trim() === span.excerpt.trim();
-  const title = needsSummary
-    ? hyperSummarizeTriageTitle({
-        excerpt: span.excerpt,
-        originalText,
-        subject,
-        rule: span.rule,
-        aliases,
-        cohort: span.cohort,
-        hasResolvedDate: !!span.resolvedDate || !!record.due,
-      })
-    : record.title;
+  const summaryInput = {
+    excerpt: span.excerpt,
+    originalText,
+    subject,
+    sender,
+    rule: span.rule,
+    aliases,
+    cohort: span.cohort,
+    resolvedDate: span.resolvedDate ?? record.due,
+    zone,
+  };
+  const title = needsSummary ? hyperSummarizeTriageTitle(summaryInput) : record.title;
+  // Records cached before descriptions existed get the local one; a stored (possibly AI) description is kept.
+  const description = span.description ?? hyperSummarizeTriageDescription(summaryInput);
   if (title === record.title &&
       nextSpan.originalText === span.originalText &&
       nextSpan.subject === span.subject &&
       nextSpan.sender === span.sender &&
       nextSpan.authoredAt === span.authoredAt &&
-      nextSpan.channel === span.channel) {
+      nextSpan.channel === span.channel &&
+      description === span.description) {
     return record;
   }
-  return { ...record, title, reviewSpan: nextSpan };
+  return { ...record, title, reviewSpan: { ...nextSpan, description } };
 }
 
 function hyperNormalizeCachedTriageRecords(state: HyperHubDiskState) {
   const aliases = state.setup?.aliases;
   for (const inventory of Object.values(state.cache)) {
-    inventory.records = inventory.records.map(record => hyperNormalizeTriageRecord(record, aliases));
+    inventory.records = inventory.records.map(record => hyperNormalizeTriageRecord(record, aliases, state.setup?.zone));
   }
 }
 

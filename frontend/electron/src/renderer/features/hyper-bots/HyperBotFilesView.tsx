@@ -1,20 +1,25 @@
 import { tr as trNow, useTr } from '@/i18n';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { HyperBotFileInfo } from '@shared/HyperBotFiles';
+import type { HyperBotBrainFile } from '@shared/HyperBotNotes';
 import { HyperFolderBrowser, type HyperFolderFileItem, type HyperFolderOpenResult } from '@/components/HyperFolderBrowser';
-import { hyperBotFileTarget, hyperBotLoadProjectFolders, hyperBotProjectFolderNames, type HyperBotProjectFolderListing } from './HyperBotProjectFiles';
+import { HYPER_BOT_BRAIN_FOLDERS, hyperBotFileTarget, hyperBotLoadProjectFolders, hyperBotProjectFolderNames, type HyperBotProjectFolderListing } from './HyperBotProjectFiles';
 
 /** The chosen layout and sort are a per-user preference shared by every bot folder. */
 export const hyperBotFilesViewKey = (userId?: string) => userId ? `hyperBotFilesView:${userId}` : 'hyperBotFilesView';
 
+const encoder = new TextEncoder();
+
 /**
- * The bot's own files at the root, and one folder per project the account's bots created files for
+ * The bot's own files at the root, its brain's area files in the memory and soul folders (MEMORY.md and SOUL.md, their
+ * indexes, are at the root), and one folder per project the account's bots created files for
  * (stored in that project's folder, not the bot folder). Actions on a project file use its project scope.
  */
 export function HyperBotFilesView({ botId, botName, userId }: { botId: string; botName?: string; userId?: string }) {
   const { tr } = useTr();
   const [files, setFiles] = useState<HyperBotFileInfo[] | null>(null);
   const [projects, setProjects] = useState<HyperBotProjectFolderListing[]>([]);
+  const [brain, setBrain] = useState<HyperBotBrainFile[]>([]);
   const [loadError, setLoadError] = useState('');
   const [projectError, setProjectError] = useState('');
   const request = useRef(0);
@@ -22,8 +27,10 @@ export function HyperBotFilesView({ botId, botName, userId }: { botId: string; b
 
   const refresh = useCallback(async () => {
     const id = ++request.current;
-    const [own, shared] = await Promise.allSettled([api?.listFiles({ botId }), api ? hyperBotLoadProjectFolders(api, botId) : Promise.resolve([])]);
+    const [own, shared, notes] = await Promise.allSettled([api?.listFiles({ botId }), api ? hyperBotLoadProjectFolders(api, botId) : Promise.resolve([]), api?.notes?.({ botId })]);
     if (id !== request.current) return;
+    // Area files only: the indexes are listed with the bot's own files.
+    if (notes.status === 'fulfilled' && notes.value?.ok) setBrain(notes.value.value.files.filter(file => file.path.includes('/')));
     const result = own.status === 'fulfilled' ? own.value : undefined;
     if (result?.ok) {
       setFiles(result.value);
@@ -41,12 +48,17 @@ export function HyperBotFilesView({ botId, botName, userId }: { botId: string; b
 
   useEffect(() => {
     void refresh();
+    // The bot and the reflection after a chat change its brain files while this view is open.
+    const off = api?.onEvent?.(event => { if (event.type === 'memory' && event.botId === botId) void refresh(); });
     return () => {
       request.current++;
+      off?.();
     };
-  }, [refresh]);
+  }, [refresh, api, botId]);
 
-  const folderNames = useMemo(() => hyperBotProjectFolderNames(projects), [projects]);
+  // A project folder never shows under a brain folder's name.
+  const folderNames = useMemo(() => new Map([...hyperBotProjectFolderNames(projects)].map(([projectId, name]) =>
+    [projectId, (HYPER_BOT_BRAIN_FOLDERS as readonly string[]).includes(name.toLowerCase()) ? name + ' (' + projectId.slice(0, 8) + ')' : name])), [projects]);
   const folderProjects = useMemo(() => new Map([...folderNames].map(([projectId, folder]) => [folder, projectId])), [folderNames]);
   const projectOf = useCallback((path: readonly string[]) => path.length ? folderProjects.get(path[0]!) : undefined, [folderProjects]);
 
@@ -79,13 +91,21 @@ export function HyperBotFilesView({ botId, botName, userId }: { botId: string; b
     const { projectId } = file;
     if (projectId) setProjects(current => current.map(project => project.projectId === projectId ? { ...project, files: result.value } : project));
     else setFiles(result.value);
-  }, [api, botId]);
+    // Deleting a brain file (or an index) also changes the brain's other files.
+    if (!projectId) void refresh();
+  }, [api, botId, refresh]);
 
   const items = useMemo<HyperFolderFileItem[]>(() => [
     ...(files ?? []).map(file => ({
       name: file.name,
       size: file.size,
       ...(file.modifiedAt && { modifiedAt: file.modifiedAt }),
+    })),
+    ...brain.map(file => ({
+      name: file.path.slice(file.path.indexOf('/') + 1),
+      size: encoder.encode(file.content).length,
+      ...(file.modifiedAt && { modifiedAt: file.modifiedAt }),
+      folder: file.path.slice(0, file.path.indexOf('/')),
     })),
     ...projects.flatMap(project => project.files.map(file => ({
       name: file.name,
@@ -95,7 +115,7 @@ export function HyperBotFilesView({ botId, botName, userId }: { botId: string; b
       projectId: project.projectId,
       ...(project.name && { projectName: project.name }),
     }))),
-  ], [files, projects, folderNames]);
+  ], [files, brain, projects, folderNames]);
 
   const error = [loadError, projectError].filter(Boolean).map(message => tr(message)).join(' ');
   return (

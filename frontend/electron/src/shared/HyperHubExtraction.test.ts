@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hyperHubExtract, hyperHubFixturePrecision, type HyperHubAuthoredMail } from './HyperHubExtraction';
+import { hyperHubAuthoredText, hyperHubExtract, hyperHubFixturePrecision, type HyperHubAuthoredMail } from './HyperHubExtraction';
 
 const mail: HyperHubAuthoredMail = { aliases: ['Yael', 'יעל', 'José'], to: ['Yael'], authoredAt: '2026-11-29T23:00:00Z',
   zone: 'Asia/Jerusalem', folder: 'inbox', body: '', distributionList: false };
@@ -53,5 +53,65 @@ describe('authored mail', () => {
     const text = 'Please review https://jira.example/context/browse/ENG-9.';
     expect(extract(text)[0].excerpt).toBe(text);
     expect(hyperHubFixturePrecision).toEqual({ en: 1, he: 1, mixed: 1 });
+  });
+  it('reads "Could you", "Also" and polite Hebrew openers as requests, not as the name of someone else', () => {
+    expect(extract('Hi Yael,\nCould you please send me the Q4 budget by Thursday? Finance needs it.').map(r => r.excerpt))
+      .toEqual(['Could you please send me the Q4 budget by Thursday?']);
+    expect(extract('Hi Yael,\nAlso, please send the deck.')).toHaveLength(1);
+    expect(extract("Yael, I'd appreciate it if you could prepare the release notes.")).toHaveLength(1);
+    expect(extract('היי יעל,\nאשמח אם תשלחי את הדוח עד מחר.')[0].resolvedDate?.date).toBe('2026-12-01');
+    // A request to someone else still belongs to them.
+    expect(extract('Dan, please send the deck.')).toEqual([]);
+    expect(extract('דן, אשמח אם תשלח את הדוח.')).toEqual([]);
+  });
+  it('does not read the relative pronoun "אשר" or a noun phrase as a command', () => {
+    expect(extract('יעל, בהמשך לשיחתנו על הכלי שאת מפתחת, אשר אמור להקל על הצוות.')).toEqual([]);
+    expect(extract('Yael, forward test from the bots.')).toEqual([]);
+    expect(extract('יעל, אשרי את ההזמנה.')).toHaveLength(1);
+  });
+  it('returns only the passage the sender wrote', () => {
+    expect(hyperHubAuthoredText('Please send the file.\n\nOn Mon, Dec 7, 2026 Amit wrote:\n> Please restart the service.').trim()).toBe('Please send the file.');
+    expect(hyperHubAuthoredText('נא לשלוח את הקובץ.\nבברכה,\nעמית').trim()).toBe('נא לשלוח את הקובץ.');
+  });
+});
+
+describe('who a mail addresses', () => {
+  const owner = { aliases: ['Nave', 'נווה'], to: ['Nave'] };
+  it.each([
+    'Hello Nave,\nPlease send the budget.', 'Hey Nave,\nCould you send the budget?', 'Good morning Nave,\nPlease send the budget.',
+    'Hi Nave,\nQuick question, could you send the budget?', 'Hi Nave,\nAs discussed, could you send the budget?',
+    'Hi Nave,\nFollowing up, please send the budget.', 'Hello,\nPlease send the budget.',
+    'אהלן נוה,\nנא לשלוח את התקציב.', 'הי נווה,\nנא לשלוח את התקציב.', 'בוקר טוב נווה,\nנא לשלוח את התקציב.', 'ערב טוב נווה,\nנא לשלוח את התקציב.',
+    'צהריים טובים נווה,\nנא לשלוח את התקציב.', 'היי נווה,\nבהמשך לשיחה, אשמח אם תשלח את התקציב.', 'שלום,\nנא לשלוח את התקציב.',
+  ])('reads a greeting or a discourse opener in %j as a mail to the owner', body => {
+    expect(extract(body, owner)).toHaveLength(1);
+  });
+  it.each([
+    'Hello Dan,\nPlease send the budget.', 'Hi Nave,\nDan, please send the budget.', 'Hi Nave,\nDan Cohen, please send the budget.',
+    'בוקר טוב נווה,\nדן, נא לשלוח את התקציב.', 'Hi team,\nPlease send the budget.',
+  ])('still gives %j to the person it names', body => {
+    expect(extract(body, owner)).toEqual([]);
+  });
+  it('reads the masculine "אשר את" as approve, but not "אשר אתה"', () => {
+    expect(extract('נוה, אשר את ההזמנה', owner).map(r => r.excerpt)).toEqual(['נוה, אשר את ההזמנה']);
+    expect(extract('נווה, הכלי אשר אתה מפתח עובד יפה.', owner)).toEqual([]);
+  });
+  it('skips notifications from no-reply senders and does not read "שאפשר" as a request', () => {
+    const footer = 'Hi,\nRonen sent you a message.\nUpdate your email preferences in Teams.';
+    expect(extract(footer, owner)).toHaveLength(1);
+    expect(extract(footer, { ...owner, sender: 'no-reply@teams.mail.microsoft' })).toEqual([]);
+    expect(extract(footer, { ...owner, sender: 'noreply_digest@engage.mail.microsoft' })).toEqual([]);
+    expect(extract('שלום,\nזה כל מה שאפשר לצפות מהכלי ביום יום.', owner)).toEqual([]);
+    expect(extract('שלום,\nאפשר לשלוח לי את הדוח?', owner)).toHaveLength(1);
+  });
+  it('stays linear on 20,000-character bodies', () => {
+    const bodies = ['Nave, please send ' + '“'.repeat(20_000), 'Nave, please send it' + '\n'.repeat(20_000) + 'x',
+      'Nave, please send' + ' '.repeat(20_000) + 'x', 'please send ' + '-,'.repeat(10_000), 'Nave, please send it' + ' \r\n'.repeat(7_000) + 'x'];
+    for (const body of bodies) extract(body.slice(0, 200), owner);
+    for (const body of bodies) {
+      const started = performance.now();
+      extract(body, owner);
+      expect(performance.now() - started).toBeLessThan(50);
+    }
   });
 });

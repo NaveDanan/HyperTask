@@ -61,7 +61,11 @@ export class SpeechModelStore extends Context.Service<
     readonly isBundled: (model: ModelFile) => Effect.Effect<boolean>;
     /** The installed file once its SHA-256 has been verified, hashing it on first use. */
     readonly installedPath: (model: ModelFile) => Effect.Effect<string | undefined>;
-    /** Links a copy the Hugging Face cache or Handy already holds; fetches only without one. */
+    /**
+     * Links a copy the Hugging Face cache or Handy already holds; fetches only without one.
+     * Interrupting it aborts the transfer and deletes the partial file; once the digest has
+     * passed, the install finishes before the interruption takes effect.
+     */
     readonly download: (
       model: ModelFile,
       progress?: SpeechModelDownloadProgress,
@@ -370,14 +374,20 @@ const make = (directory: string, bundledDirectory?: string) => Effect.gen(functi
         const complete = yield* expectedFile(model, partialPath);
         if (!complete || !(yield* digestMatches(model, partialPath)))
           return yield* new SpeechModelDownloadError({ modelId: model.id, reason: "verification" });
-        yield* fs.rename(partialPath, finalPath);
-        yield* fs.remove(`${finalPath}.source`, { force: true }).pipe(Effect.ignore);
-        // Rename changes file metadata, so record the verified file's final identity.
-        const info = yield* fs.stat(finalPath);
-        yield* fs
-          .writeFileString(`${finalPath}.verified`, identity(model, info), { mode: 0o600 })
-          .pipe(Effect.ignore);
-        return finalPath;
+        // A stop that lands after the digest waits for the install instead of racing the rename,
+        // so the model is either fully installed or the partial file is removed below.
+        return yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            yield* fs.rename(partialPath, finalPath);
+            yield* fs.remove(`${finalPath}.source`, { force: true }).pipe(Effect.ignore);
+            // Rename changes file metadata, so record the verified file's final identity.
+            const info = yield* fs.stat(finalPath);
+            yield* fs
+              .writeFileString(`${finalPath}.verified`, identity(model, info), { mode: 0o600 })
+              .pipe(Effect.ignore);
+            return finalPath;
+          }),
+        );
       }).pipe(
         Effect.onExit((exit) =>
           Exit.isSuccess(exit)
