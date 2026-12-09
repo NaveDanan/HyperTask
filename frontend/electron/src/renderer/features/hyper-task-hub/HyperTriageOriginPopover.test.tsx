@@ -74,6 +74,18 @@ describe('HyperTriageOriginPopover', () => {
     expect(markup).toContain('Go to source');
   });
 
+  it('shows the task description above the original message, each line in its own direction', () => {
+    const description = 'בקשה מאת Noa Tal במייל בנושא "QA handoff":\nנא לשלוח את קובץ ה-QA מחר.\nDue: Mon, Nov 30, 2026';
+    const task = { ...hebrewTriage, reviewSpan: { ...hebrewTriage.reviewSpan!, description } };
+    expect(hyperTriageOriginModel(task, nowMs, zone).description).toBe(description);
+    const markup = renderToStaticMarkup(<HyperTriageOriginContent task={task} nowMs={nowMs} zone={zone} onOpenSource={vi.fn()} />);
+    expect(markup).toContain('Task description');
+    expect(markup).toContain('data-hyper-triage-description');
+    expect(markup).toContain('whitespace-pre-line');
+    expect(markup.indexOf('data-hyper-triage-description')).toBeLessThan(markup.indexOf('data-hyper-triage-original-text'));
+    expect(renderToStaticMarkup(<HyperTriageOriginContent task={hebrewTriage} nowMs={nowMs} zone={zone} />)).not.toContain('data-hyper-triage-description');
+  });
+
   it('triggers onOpenSource when clicking Go to source inside the popover', () => {
     const onOpenSource = vi.fn();
     const buttons = findElements(

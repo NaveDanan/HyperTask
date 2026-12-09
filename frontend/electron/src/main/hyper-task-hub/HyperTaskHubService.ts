@@ -11,6 +11,7 @@ import type { HyperHubRankInput } from '@shared/HyperPriorityEngine';
 import type { HyperHubStatusIntent, HyperHubWriteSource } from '@shared/HyperTaskHub';
 import { randomUUID } from 'node:crypto';
 import { TZDate } from '@date-fns/tz';
+import { hyperHubNextWorkStart } from '@shared/HyperHubWorkWeek';
 import type { HyperHubConnectionStatus, HyperHubFeedbackEvent, HyperHubSetupOptions, HyperHubFeedbackResult, HyperHubOpenResult, HyperHubOpenTarget,
   HyperHubRejectCode, HyperHubSetupScope, HyperHubSnapshot, HyperHubTaskView } from '@shared/HyperTaskHub';
 import { hyperHubAvailabilityFromSnapshotParts, hyperHubProjectAvailabilityDay, hyperPlanDay, hyperCompareFocusOrder } from '@shared/HyperDayPlanner';
@@ -159,11 +160,13 @@ export class HyperTaskHubService {
   get hasSyncedKanban() { return this.kanbanSync?.hasSyncedOnce ?? false; }
   isKanbanSyncWriting() { return this.kanbanSync?.wasRecentlyWritten() ?? false; }
   get outlookStore() { return this.store.current.outlookStore; }
+  /** The saved ranking weights (Settings → Task Hub → Ranking). */
+  get weights() { return { ...(this.store.current.ledger.weights ?? defaultWeights) }; }
   get version() { return { revision: this.store.current.revision, scopeGeneration: this.deps.generation }; }
   get setup() {
     const scope = this.store.current.setup;
     return { ...this.version, scope: scope && { ...scope, writeBack: scope.writeBack ?? { jira: false, newsletter: false },
-      ai: scope.ai ?? null, mail: scope.mail ?? null } };
+      ai: scope.ai ?? null, bots: scope.bots ?? null, mail: scope.mail ?? null } };
   }
   getSetupOptions() {
     if (!this.deps.setupOptions) throw new HyperHubRejection('unavailable');
@@ -1106,9 +1109,8 @@ export class HyperTaskHubService {
             break;
           case 'snooze': item.snoozeUntil = e.until; break;
           case 'not-today': {
-            const tomorrow = new TZDate(this.now(), draft.setup!.zone);
-            tomorrow.setHours(24, 0, 0, 0);
-            item.snoozeUntil = hyperHubInstant(+tomorrow);
+            // Out of today until the next working day of the owner's week (days off skipped), when working hours start.
+            item.snoozeUntil = hyperHubInstant(hyperHubNextWorkStart(this.now(), draft.setup!));
             break;
           }
           case 'reschedule': item.fixedBlocks = [e.block]; break;

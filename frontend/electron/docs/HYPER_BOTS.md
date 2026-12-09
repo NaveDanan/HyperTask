@@ -74,19 +74,93 @@ Use **Settings → Skills** to edit Global skills or assign Dedicated skills to 
 
 ## Memory & Soul
 
-Open a bot's direct chat and choose **Bot settings → Memory & Soul**. Edit `MEMORY.md` for durable facts, preferences and ongoing work. Edit `SOUL.md` for identity, tone and working style. **Save changes** writes these files into the bot's folder. The bot reads them as context at the start of each model request, up to 6,000 characters from each file. The current request takes precedence.
+A bot's brain lives in its **Files** library (`bots/<botId>/files/`), not beside it:
 
-By default, the bot reflects after eligible desktop chats and can add, revise, or remove items based on the owner's message. The chat reply is available while reflection runs. The privacy filter covers credential-like strings, including short PINs and verification codes. Updates appear under **Details → Activity → Memory & Soul updates**. Use **Undo last update** in Memory & Soul to restore the prior files if they have not been edited since the reflection. A pending proposal expires if the notes it used change.
+- `MEMORY.md` is an index. Each line points to one memory area: `- [Work](memory/work.md): projects, decisions and deadlines`. The index holds no memories itself.
+- `memory/<area>.md` holds compact bullets under `## Topic` headings. Example areas: owner, work, people, routines.
+- `SOUL.md` is the index of the bot's personality. Every brain starts with these areas:
+  - `soul/answer-style.md`: structure, length and format of answers.
+  - `soul/tone.md`: tone and formality, and how to match the owner's tone.
+  - `soul/words-he.md` and `soul/words-en.md`: Hebrew and English words the owner prefers or rejects.
 
-Existing entries migrate into the Markdown files on first use. Open **Structured preferences and suggestions** to manage prior entries and choose how the bot uses them.
+Area names use 1–40 lowercase letters, digits or dashes. Each kind holds up to 24 areas. Each file holds up to 16,000 characters. A new area is added to its index automatically. Deleting an area removes its index line. Deleting `MEMORY.md` or `SOUL.md` replaces it with a fresh index rebuilt from its areas.
 
-- **Learn automatically (default)** uses saved preferences and updates Memory & Soul after eligible chats. For direct chats, the same request can produce structured suggestions for **Review**.
-- **Use saved preferences** applies Soul and relevant memories in direct conversations, including confirmed voice requests. The bot updates Memory & Soul when you ask it to remember something.
-- **Off** disables learning and pauses use of structured preferences. Saved Off settings carry forward. You can still read and edit the Markdown files.
+**Each turn**, the bot gets `SOUL.md` and every personality area that holds something; these shape every answer. It also gets `MEMORY.md` and the memory areas that best match the request (up to three, or all of them when the owner asks what the bot remembers). Other areas are named so the bot can open them. The current request takes precedence.
 
-Each account and bot has its own files. Structured preference suggestions are limited to direct owner messages. Group chats can use the Markdown files and reflect independently for each responding bot. Interactive selections, skill authoring and hand-offs are skipped for reflection. Reflection runs without tools. The configured endpoint receives eligible owner text and limited context.
+**The bot keeps its own brain.** Local, non-interactive runs get three internal tools:
 
-Edit or forget individual entries, or choose **Clear personalization** to empty Memory & Soul and remove saved preferences and suggestions. Clear preserves the selected learning mode. Past messages remain in room history and can still inform that conversation. Previous requests to the model provider follow its retention policy. A preference change cancels pending tool proposals that used the previous profile. HyperTask stores structured preference metadata in the account file and reads the Markdown files at call time, including after a restart. See the [research note](HYPER_BOT_PERSONALIZATION_RESEARCH.md) for the design and benchmarks.
+- `bot_brain_read`
+- `bot_brain_write`: add or remove bullets under a topic, or replace a whole file.
+- `bot_brain_delete`
+
+They need no approval, because they touch only the bot's own brain. But every write or delete must quote the owner's own typed words: at least two words from one of the owner's last 20 messages in that chat. The quote must share a word with what is added, removed or deleted. Text from tool results, emails or other bots can never change the brain on its own. In **Use saved preferences** mode, the quoted message must ask to remember, forget or change something. A message the owner marked "off the record" never supports a change.
+
+Every write is recorded under **Details → Activity → Memory & Soul updates** and can be undone. File tools (`bot_apply_patch`) refuse `MEMORY.md` and `SOUL.md`. While memory updates are Off, the bot can only read.
+
+**After each eligible chat**, the app reviews the part of the thread it has not reviewed yet, in one model call without tools. The call asks: "What are the most important things from this thread that need to be remembered and are still not included in my memory?" It also asks the model to summarize, from the owner's own messages, the preferred answer style, the tone and formality to match, and the preferred Hebrew and English words.
+
+Each update has to quote one of the owner's messages. Bot replies are context only, so a fact from an email or tool reaches memory only when the owner took it up. Lines, titles and summaries with credentials, contact details or links are dropped. Outdated bullets are replaced, not duplicated.
+
+Other parts of the review:
+- Messages kept "off the record", and the bots' replies to them, are left out.
+- The review is applied to the newest files even when the brain changed while the model answered.
+- Each area is saved on its own, so one area at its limits never drops the others.
+- A long area shows the bot its heading and newest notes; the full file is always available through `bot_brain_read`.
+
+**Undo** in Memory & Soul restores everything one run or one review wrote. An owner edit clears the undo.
+
+The bot's own writes and reviews never stop a running request. An owner edit, or a change made to the files outside the app, does stop it: a pending proposal that used the earlier files expires.
+
+Open **Bot settings → Memory & Soul** to edit any file, add or delete an area, or rebuild an index. The same files appear in the bot's **Files** view: `MEMORY.md` and `SOUL.md` at the top, the areas in the `memory` and `soul` folders. There they can be opened, saved elsewhere or deleted.
+
+On first use after an update, the older `MEMORY.md` and `SOUL.md` from the bot folder move into `memory/general.md` and `soul/general.md`, listed in the new indexes. Structured preferences are mirrored in those general areas.
+
+- **Learn automatically (default)** reviews each eligible chat. For direct chats, the same review can produce structured suggestions for **Review**.
+- **Use saved preferences** changes the brain only when the owner asks the bot to remember, forget or change something. It also reviews before a new conversation.
+- **Off** stops every change. The bot reads its brain but cannot write it. You can still edit the files.
+
+Each account and bot has its own files. Interactive selections, skill authoring and hand-offs are skipped for review. **Clear personalization** resets the brain to fresh indexes and removes saved preferences and suggestions. It keeps the selected learning mode. See the [research note](HYPER_BOT_PERSONALIZATION_RESEARCH.md) for the design.
+
+## New conversation
+
+The round arrow at the top of a chat starts a **new conversation**. After you confirm, each bot of the room whose memory updates are on reviews the thread and saves what is important to its brain. The review covers whatever it has not reviewed yet, page by page, up to the room's newest 200 messages. Then the room's messages, runs and approvals are deleted for good. The chat shows what happened:
+
+- the important points were saved;
+- nothing new was needed;
+- memory is off.
+
+When a bot's review fails, nothing is deleted. Causes: no model, a timeout, an unusable answer, an owner edit of the brain during the review, or every area refusing the update. The chat says it was kept and offers **Clear anyway**, which clears without reviewing again. A review that runs after a turn waits for a new conversation that is starting; the new conversation's own review covers that turn.
+
+New conversation is refused while a bot is working, waiting for an approval or queued. Nothing can be sent while it runs. A send that began earlier is refused like one to a deleted chat. Drafts stay.
+
+## Working week
+
+Every bot is told the owner's working week from **Settings → Task Hub**. It is read when a run starts and on every step, waiting at most 2 s; if Task Hub has not been opened yet in this session, its service is started first. Until Task Hub is set up, bots get the week its setup form would propose (Sunday–Thursday where the week starts on Sunday, Monday–Friday elsewhere, 09:00–18:00), marked as a default. Bots are told:
+
+- working days and weekend;
+- working hours and breaks;
+- days off in the next 60 days;
+- whether today is a working day, and the next working day.
+
+The bot uses this week for planning, scheduling, due dates, meeting times and "N working days". The clock line gives the weekday and the time in the Task Hub time zone. Task Hub's **Not today** (also when a bot uses it) snoozes until the start of the next working day, skipping days off.
+
+## The rest of Settings → Task Hub
+
+Once Task Hub is set up, bots are also told the rest of the page, read with the week, and follow it:
+
+- **You:** the names the owner goes by, quoted as data. Work assigned to, requested from or promised by any of them is the owner's.
+- **Sources:** what Task Hub gathers the owner's work from (Jira projects, HyperTask boards, Newsletter projects, calendars, suggestions from mail). For the owner's tasks and workload, bots read Task Hub.
+- **Ranking:** the four weights as shares (deadline slack, importance, unblocking others, age). Bots follow Task Hub's rank order when they prioritize or plan the owner's day.
+- **Changes to your sources:** whether Task Hub may change statuses in Jira and Newsletter. Where it is off, a bot changes only the Task Hub card, not the Jira issue or Newsletter task, unless the owner asks for that change itself.
+- **Privacy:** **Let Hyper-Bot read mail and brief excerpts** (off by default) is a consent of its own, separate from AI summaries of meeting briefs. While it is off, the Task Hub tools leave out mail and brief excerpts; titles, subjects, dates and people stay. The rule covers Task Hub only: a bot's mail tools still read a message the owner asks about.
+
+Bots can also change the page when the owner asks. Each change shows an approval card that lists exactly what changes:
+
+- **`hypertask_hub_update_settings`:** Sources, You and Working week, including the first setup. Asks every time.
+- **`hypertask_hub_set_ranking`:** a preset or weights. The card shows how many tasks move and the new top 3.
+- **`hypertask_hub_update_permissions`:** mail suggestions, status changes, AI summaries and the bots' access to excerpts. Asks every time. Turning mail suggestions on with the same choices confirms them again, which Task Hub requires after the Outlook mailbox changes.
+
+A bot's change shows at once on an open Settings → Task Hub page. If the owner is editing the page at that moment, it says the settings changed elsewhere and keeps **Save** off until **Reload**, so saving the page never silently undoes the bot's change. The bot's tools also read Task Hub's version right before saving, because a background refresh can move it while the owner reads the card. See `docs/HYPER_BOT_CORE_TOOLS.md` (Task Hub).
 
 ## Conversation history and tool activity
 
@@ -103,7 +177,7 @@ On 2026-11-20 a local fixture with 2,000 messages, 1,000 completed runs and 1,00
 - **State:**
   - Each HyperTask account has its own messages, runs, approvals, tombstones and bot settings in `<support>/hyper_bots/users/<account>/state.json`. `<account>` is the first 32 hex digits of a SHA-256 of the core profile's auth type, numeric id and email.
   - The file is written atomically, and every record is validated when it is loaded.
-  - The same account directory contains `vault.enc` and `bots/<botId>/`. The latter contains `files/`, `MEMORY.md` and `SOUL.md`. A bot recreated under a previously used ID gets a fresh folder. Its prior folder is kept under `bots/.archive/`.
+  - The same account directory contains `vault.enc` and `bots/<botId>/`. The latter contains `files/`, which holds the bot's brain (`MEMORY.md`, `SOUL.md`, `memory/` and `soul/`), and the brain's bookkeeping (`.brain-*`). A bot recreated under a previously used ID gets a fresh folder. Its prior folder is kept under `bots/.archive/`.
   - A run that fails validation, such as a step counter that is missing or not a whole number, is kept but stopped as *failed* ("Stored run was damaged and was stopped."). It is never run, and its open requests are *skipped*.
   - A request that fails validation becomes *unknown* and never runs.
   - A file that cannot be read at all is set aside as `state.json.corrupt-<time>`. The app still starts, and that account's Bots calls report the problem.

@@ -15,6 +15,8 @@ import { hyperBotSafeCsv } from './HyperBotSpreadsheetSafety';
 import { SettingsError } from './settings-error';
 
 const STORAGE_BYTES = 128 * 1024 * 1024;
+/** The brain's indexes in a bot's files folder (HyperBotBrain): file tools leave them to the brain tools. */
+const HYPER_BOT_BRAIN_NAMES = new Set(['memory.md', 'soul.md']);
 const MAX_FILES = 200;
 const MODEL_TEXT = 12_000;
 const MODEL_IMAGES = 12 * 1024 * 1024;
@@ -344,6 +346,7 @@ export class HyperBotWorkspace {
     const reserve = (name: string, mustExist: boolean) => {
       const key = nameKey(name);
       if (touched.has(key)) throw new Error('A file can appear only once in a patch: ' + name);
+      if (scope.kind === 'bot' && HYPER_BOT_BRAIN_NAMES.has(key)) throw new Error(name + ' is part of your brain. Change it with bot_brain_write or bot_brain_delete.');
       if (mustExist ? !existing.has(name) : names.has(key)) {
         throw new Error(mustExist ? 'File not found: ' + name : 'A file already exists with the name ' + name + '.');
       }

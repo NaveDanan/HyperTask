@@ -251,7 +251,7 @@ const triage = assignments.map(({ excerpt, originalText, subject, sender, cohort
   const source = ref(20 + i, mailbox, message);
   const due = i === 0 || i === 2 ? civil('2026-11-30') : undefined;
   const title = hyperSummarizeTriageTitle({
-    excerpt, originalText, subject, cohort, aliases: ['Yael', 'יעל'], hasResolvedDate: !!due,
+    excerpt, originalText, subject, cohort, aliases: ['Yael', 'יעל'], resolvedDate: due,
     rule: 'Request addressed to you',
   });
   return task(20 + i, title, i === 1 ? 'dismissed' : 'review', source, 'Received', {

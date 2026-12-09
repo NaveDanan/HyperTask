@@ -1,0 +1,11 @@
+stages:
+  - release
+
+release:
+  stage: release
+  tags:
+    - ubuntu
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"'
+  script:
+    - python3 scripts/gitlab_release.py

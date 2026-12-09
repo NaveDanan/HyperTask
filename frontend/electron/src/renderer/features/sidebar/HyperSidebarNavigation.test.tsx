@@ -270,6 +270,19 @@ describe('HyperSidebarRail collapsed navigation', () => {
     expect(html).not.toContain('lucide-layout-template');
   });
 
+  it('puts Settings above Notifications at the bottom of the collapsed rail', () => {
+    const html = renderHtml(<HyperSidebarRail user={makeUser()} />);
+    const footer = html.slice(html.indexOf('data-hyper-rail-footer'));
+    const settingsIdx = footer.indexOf('aria-label="Open Settings"');
+    const notificationsIdx = footer.indexOf('aria-label="Notifications"');
+    expect(html.indexOf('aria-label="Jira"')).toBeLessThan(html.indexOf('data-hyper-rail-footer'));
+    expect(settingsIdx).toBeGreaterThan(-1);
+    expect(notificationsIdx).toBeGreaterThan(settingsIdx);
+    expect(footer).toContain('flex-col');
+    expect(footer).toContain('lucide-settings');
+    expect(footer).toContain('lucide-bell');
+  });
+
   it('hides New project on the collapsed rail for Guests', () => {
     useWorkspaceStore.setState({ currentWorkspace: makeWorkspace(AFRolePB.Guest) });
     const html = renderHtml(<HyperSidebarRail user={makeUser()} />);

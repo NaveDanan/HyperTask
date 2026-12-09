@@ -22,6 +22,8 @@ export interface HyperVoiceSphereProps {
   readonly ariaLabel?: string;
   readonly disabled?: boolean;
   readonly className?: string;
+  /** Draw only, for a sphere inside another control: no button, hidden from assistive tech. */
+  readonly decorative?: boolean;
 }
 
 interface SpherePalette {
@@ -202,6 +204,7 @@ export function HyperVoiceSphere({
   ariaLabel,
   disabled = false,
   className = '',
+  decorative = false,
 }: HyperVoiceSphereProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const phaseRef = useRef<HyperVoiceSpherePhase>(phase);
@@ -561,6 +564,20 @@ export function HyperVoiceSphere({
       motionQuery?.removeEventListener?.('change', onMotionChange);
     };
   }, [analyserRef, levelRef, size]);
+
+  if (decorative) {
+    return (
+      <span
+        aria-hidden="true"
+        data-testid="hyper-voice-sphere"
+        data-phase={phase}
+        className={`hva-sphere-btn ${className}`.trim()}
+        style={{ width: size, height: size }}
+      >
+        <canvas ref={canvasRef} className="hva-sphere-canvas" style={{ width: size, height: size }} />
+      </span>
+    );
+  }
 
   return (
     <button

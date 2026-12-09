@@ -15,7 +15,7 @@ export type HyperBotsEditOutcome = { ok: true } | { ok: false; message?: string;
  */
 export interface HyperBotsEditSession { readonly messageId: string; readonly seen: string; readonly draft: string; readonly notice?: string }
 /** A rejected invoke (no handler, window closing) reads as a failure, so no busy flag or 'opening' phase sticks. */
-function hyperBotsSettled(api: HyperBotsApi): Pick<HyperBotsApi, 'open' | 'snapshot' | 'post' | 'act' | 'edit' | 'decide' | 'saveSettings' | 'models' | 'onEvent'> {
+function hyperBotsSettled(api: HyperBotsApi): Pick<HyperBotsApi, 'open' | 'snapshot' | 'post' | 'act' | 'edit' | 'decide' | 'saveSettings' | 'models' | 'resetRoom' | 'onEvent'> {
   const failure = (error: unknown): IpcResult<never> => ({ ok: false, kind: 'other', message: error instanceof Error ? error.message : String(error) });
   const wrap = <A extends unknown[], T>(call: (...args: A) => Promise<IpcResult<T>>) => (...args: A): Promise<IpcResult<T>> => {
     try { return Promise.resolve(call(...args)).catch(failure); } catch (error) { return Promise.resolve(failure(error)); }
@@ -24,6 +24,7 @@ function hyperBotsSettled(api: HyperBotsApi): Pick<HyperBotsApi, 'open' | 'snaps
     open: wrap(args => api.open(args)), snapshot: wrap(args => api.snapshot(args)), post: wrap(input => api.post(input)),
     act: wrap(input => api.act(input)), edit: wrap(input => api.edit(input)),
     decide: wrap(args => api.decide(args)), saveSettings: wrap(settings => api.saveSettings(settings)), models: wrap(() => api.models()),
+    resetRoom: wrap(args => api.resetRoom(args)),
     onEvent: listener => api.onEvent(listener),
   };
 }
@@ -57,6 +58,12 @@ export interface HyperBotsViewState {
   error?: string;
   /** Why the last sent message differs from the draft; it stays until the next send. */
   notice?: string;
+  /** A new conversation is starting: the bots save what matters to memory, then the history is cleared. */
+  resetting?: boolean;
+  /** What starting a new conversation did (saved to memory or not); it stays until the next action. */
+  info?: string;
+  /** A new conversation was not started because a bot could not save what matters: the owner may clear anyway. */
+  resetKept?: boolean;
   /** The last settings save failure. */
   settingsError?: string;
   /** Why the room could not be opened or reloaded; a successful read clears it. */
@@ -266,7 +273,11 @@ export class HyperBotsController {
     if (this.state.phase !== 'ready' || !snapshot) { this.missed = true; return; }
     if (event.type === 'connections') { void this.refresh(); return; }
     if (event.type === 'settings') { void this.refresh().then(() => this.sweep()); return; }
-    if (event.roomId === snapshot.roomId) { void this.refresh(); return; }
+    if (event.roomId === snapshot.roomId) {
+      if (event.type === 'reset') this.windowSize = INITIAL_MESSAGES;
+      void this.refresh();
+      return;
+    }
     if (!snapshot.settings.rooms.some(room => room.id === event.roomId)) return;
     const previous = this.state.summaries?.[event.roomId] ?? { preview: '', pendingApprovals: 0, activeRun: false, unread: false };
     this.set({ summaries: { ...this.state.summaries, [event.roomId]: { ...previous, unread: previous.unread || event.type === 'message',
@@ -328,7 +339,7 @@ export class HyperBotsController {
     // The draft still holds the typed secret, so it is cleared against what was typed, not what was sent.
     const entry = this.outbox.begin(snapshot.roomId, text, model || null, this.uuid, uploads, typed);
     const generation = this.generation;
-    this.set({ sending: true, error: undefined, notice: text === typed ? undefined
+    this.set({ sending: true, error: undefined, info: undefined, resetKept: false, notice: text === typed ? undefined
       : tr('hyperBots.controller.removedCredential') });
     const result = await this.api.post({ roomId: snapshot.roomId, clientMessageId: entry.clientMessageId, text, model: entry.model, ...(uploads?.length && { uploads }) });
     // Recorded even when this controller is gone, so whichever page is open now sees the message as sent.
@@ -386,6 +397,30 @@ export class HyperBotsController {
     if (this.state.snapshot?.roomId === input.roomId) void this.refresh();
     return result;
   };
+  /**
+   * Starts a new conversation in the open room. Main first lets each bot of the room record what is important from the
+   * thread in its brain (MEMORY.md / SOUL.md), then drops the history for good. Refused while a bot is still answering
+   * or waiting; drafts stay.
+   */
+  async newConversation(force = false): Promise<boolean> {
+    const snapshot = this.state.snapshot;
+    if (!snapshot || this.state.phase !== 'ready' || this.state.resetting || this.state.sending || hyperBotsRoomBusy(snapshot)) return false;
+    const generation = this.generation;
+    this.set({ resetting: true, error: undefined, notice: undefined, info: undefined, resetKept: false });
+    const result = await this.api.resetRoom({ roomId: snapshot.roomId, ...(force && { force }) });
+    const cleared = result.ok && result.value.cleared;
+    if (cleared) this.outbox.setEditing(snapshot.roomId, undefined);
+    if (!this.current(generation)) return cleared;
+    const names = (ids: readonly string[]) => ids.map(id => snapshot.settings.bots.find(bot => bot.id === id)?.name ?? id).join(', ');
+    this.set({ resetting: false, ...(!result.ok ? { error: result.message }
+      : !result.value.cleared ? { info: tr('hyperBots.chat.newConversationKept', { namedArgs: { names: names(result.value.failed) } }), resetKept: true }
+      : { info: result.value.failed.length ? tr('hyperBots.chat.newConversationMemoryFailed', { namedArgs: { names: names(result.value.failed) } })
+        : result.value.remembered.length ? tr('hyperBots.chat.newConversationSaved')
+        : result.value.skipped.length ? tr('hyperBots.chat.newConversationMemoryOff') : tr('hyperBots.chat.newConversationStarted') }) });
+    if (cleared) this.windowSize = INITIAL_MESSAGES;
+    void this.refresh();
+    return cleared;
+  }
   /** `delivery`: Send or Save to Drafts, given only when approving a mail write. */
   async decide(approvalId: string, approved: boolean, delivery?: HyperBotsDelivery): Promise<boolean> {
     if (this.state.deciding.includes(approvalId)) return false;

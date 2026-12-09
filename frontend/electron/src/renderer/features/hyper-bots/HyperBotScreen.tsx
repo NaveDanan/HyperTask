@@ -18,6 +18,8 @@ import { hyperBotStoredRoom, hyperBotRememberRoom } from './HyperBotSettings';
 import './HyperBot.css';
 export interface HyperBotActions {
   reload(): void;
+  /** Starts a new conversation: the bots save what matters to memory, then the room's history is cleared. */
+  newConversation?(force?: boolean): Promise<boolean>;
   loadEarlier?(): void;
   select(roomId: string): void;
   send(text: string, model: string | null, uploads?: HyperBotUpload[]): Promise<boolean>;
@@ -55,7 +57,7 @@ export function HyperBotScreen({ userId }: { userId: string }) {
     window.addEventListener('hyper-bots:select-room', onSelectRoom);
     return () => window.removeEventListener('hyper-bots:select-room', onSelectRoom);
   }, [controller, userId]);
-  return <HyperBotsView userId={userId} state={state} outbox={controller.outbox} actions={{ reload: () => void controller.reload(), loadEarlier: () => void controller.loadEarlier(), select: id => void controller.select(id), send: (text, model, uploads) => controller.send(text, model, uploads), edit: (messageId, text, seenMessageId) => controller.edit(messageId, text, seenMessageId), act: controller.act, decide: (id, approved, delivery) => void controller.decide(id, approved, delivery), saveSettings: settings => controller.saveSettings(settings) }} />;
+  return <HyperBotsView userId={userId} state={state} outbox={controller.outbox} actions={{ reload: () => void controller.reload(), newConversation: force => controller.newConversation(force), loadEarlier: () => void controller.loadEarlier(), select: id => void controller.select(id), send: (text, model, uploads) => controller.send(text, model, uploads), edit: (messageId, text, seenMessageId) => controller.edit(messageId, text, seenMessageId), act: controller.act, decide: (id, approved, delivery) => void controller.decide(id, approved, delivery), saveSettings: settings => controller.saveSettings(settings) }} />;
 }
 export function HyperBotsView({ state, outbox, actions, userId }: { state: HyperBotsViewState; outbox: HyperBotsOutbox; actions: HyperBotActions; userId?: string }) {
   const { tr } = useTr();

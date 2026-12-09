@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -139,7 +140,10 @@ export class SpeechService extends Context.Service<
     readonly models: (includeBenchmarks: boolean) => Effect.Effect<SpeechModels, SpeechError>;
     readonly downloadModel: (modelId: string) => Effect.Effect<SpeechModels, SpeechError>;
     readonly selectModel: (modelId: string) => Effect.Effect<SpeechModels, SpeechError>;
+    /** Stops the download: the transfer is aborted and its partial files are deleted. */
     readonly cancelDownload: (modelId: string) => Effect.Effect<SpeechModels, SpeechError>;
+    /** Emits whenever a model download starts or ends (installed, failed or stopped). */
+    readonly downloadChanges: Stream.Stream<void>;
     readonly removeModel: (modelId: string) => Effect.Effect<SpeechModels, SpeechError>;
     /** Uses catalog model files already on this machine, from a file or folder path. */
     readonly linkModels: (source: string) => Effect.Effect<SpeechModels, SpeechError>;
@@ -199,6 +203,9 @@ const make = Effect.gen(function* () {
         fiber: Deferred.Deferred<Fiber.Fiber<string, SpeechError>>;
       }
     | undefined;
+  const downloadChanged = yield* PubSub.unbounded<void>();
+  yield* Effect.addFinalizer(() => PubSub.shutdown(downloadChanged));
+  const announceDownload = () => void PubSub.publishUnsafe(downloadChanged, undefined);
   let activeTranscriptions = 0;
   // One native request at a time; the slot is a promise so unload waits for it.
   let activeOperation: Promise<unknown> | undefined;
@@ -314,6 +321,7 @@ const make = Effect.gen(function* () {
       fiber: Deferred.makeUnsafe<Fiber.Fiber<string, SpeechError>>(),
     };
     downloading = transfer;
+    announceDownload();
     const fiber = yield* store
       .download(definition, {
         onProgress: (downloaded) => {
@@ -335,6 +343,7 @@ const make = Effect.gen(function* () {
       if (downloading !== transfer) return;
       downloading = undefined;
       scheduleUnload();
+      announceDownload();
     });
     yield* Deferred.succeed(transfer.fiber, fiber);
     return fiber;
@@ -923,6 +932,7 @@ const make = Effect.gen(function* () {
           : Effect.void,
       ).pipe(Effect.andThen(modelsEffect)),
     ),
+    downloadChanges: Stream.fromPubSub(downloadChanged),
     removeModel: Effect.fn("SpeechService.removeModel")((modelId) =>
       readSettings("model removal").pipe(
         Effect.flatMap((settings) =>

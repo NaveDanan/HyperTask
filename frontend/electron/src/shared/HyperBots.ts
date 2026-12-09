@@ -9,7 +9,7 @@ export { HYPER_BOTS_CORE_GROUPS, HYPER_BOTS_CORE_TOOLS, hyperBotIsCoreTool, type
 
 import type { HyperBotArtifact, HyperBotAttachment, HyperBotFileInfo, HyperBotFileTarget, HyperBotProjectFileTarget, HyperBotProjectFolder, HyperBotUpload, HyperBotVaultEntry, HyperBotVaultInput } from './HyperBotFiles';
 import type { HyperBotSecretAnswer, HyperBotSecretRequest } from './HyperBotSecrets';
-import type { HyperBotMemoryActivity, HyperBotNotesContent, HyperBotNotesView } from './HyperBotNotes';
+import type { HyperBotMemoryActivity, HyperBotNotesEdit, HyperBotNotesRemove, HyperBotNotesView } from './HyperBotNotes';
 
 export const HYPER_BOT_FILE_TOOLS = ['bot_list_files', 'bot_read_file', 'bot_search_files', 'bot_create_file', 'bot_apply_patch'] as const;
 /** Styled Office/PDF files through the bundled Artifact Runtime. They only add new files to the bot or project folder. */
@@ -604,6 +604,13 @@ export interface HyperBotsEditInput { roomId: string; messageId: string; clientM
  */
 export const HYPER_BOTS_EDIT_CHANGED = 'The chat changed after you started editing. Review the newer messages, then press Save again to apply your edit and drop everything after the edited message.';
 
+/**
+ * What starting a new conversation did: per bot, the summary of what its brain recorded; the bots whose review failed;
+ * the bots whose memory updates are off (nothing reviewed); and whether the history was cleared. A failed review keeps
+ * the history (`cleared` false) unless the owner chose to clear anyway.
+ */
+export type HyperBotsRoomReset = { roomId: string; remembered: Array<{ botId: string; summary: string }>; failed: string[]; skipped: string[]; cleared: boolean };
+
 export type HyperBotsEvent =
   | { type: 'message'; roomId: string; messageId: string }
   | { type: 'run'; roomId: string; runId: string; status: HyperBotsRunStatus }
@@ -612,6 +619,8 @@ export type HyperBotsEvent =
   | { type: 'skills' }
   | { type: 'personalization'; botId: string }
   | { type: 'memory'; roomId: string; botId: string }
+  /** The room started a new conversation: its history was cleared. */
+  | { type: 'reset'; roomId: string }
   | { type: 'connections' };
 
 /** Renderer API. Every call is refused unless it comes from the main window's top frame. */
@@ -657,8 +666,16 @@ export interface HyperBotsApi {
   saveProjectFile(input: HyperBotProjectFileTarget): Promise<import('./api').IpcResult<boolean>>;
   deleteProjectFile(input: HyperBotProjectFileTarget): Promise<import('./api').IpcResult<HyperBotFileInfo[]>>;
   notes(input: { botId: string }): Promise<import('./api').IpcResult<HyperBotNotesView>>;
-  saveNotes(input: { botId: string; revision: string; content: HyperBotNotesContent }): Promise<import('./api').IpcResult<HyperBotNotesView>>;
+  /** Saves one brain file (MEMORY.md, SOUL.md, memory/<area>.md or soul/<area>.md); a new area joins its index. */
+  saveNotes(input: HyperBotNotesEdit): Promise<import('./api').IpcResult<HyperBotNotesView>>;
+  /** Deletes one brain file; an area leaves its index, and a deleted index is rebuilt from the areas. */
+  removeNote(input: HyperBotNotesRemove): Promise<import('./api').IpcResult<HyperBotNotesView>>;
   undoNotes(input: { botId: string; revision: string }): Promise<import('./api').IpcResult<HyperBotNotesView>>;
+  /**
+   * Starts a new conversation: each bot of the room first records what is important from the thread in its brain
+   * (unless its memory updates are off), then the room's history is cleared for good. Refused while a bot is working.
+   */
+  resetRoom(input: { roomId: string; force?: boolean }): Promise<import('./api').IpcResult<HyperBotsRoomReset>>;
   /** Model IDs offered by the configured endpoint (/models); [] when discovery is unavailable. */
   models(): Promise<import('./api').IpcResult<string[]>>;
   newsletterConnection(): Promise<import('./api').IpcResult<HyperNewsletterConnectionState | null>>;
@@ -700,6 +717,8 @@ export const HyperBotsChannel = {
   Notes: 'hyper-bots:notes',
   SaveNotes: 'hyper-bots:save-notes',
   UndoNotes: 'hyper-bots:undo-notes',
+  RemoveNote: 'hyper-bots:remove-note',
+  ResetRoom: 'hyper-bots:reset-room',
   Models: 'hyper-bots:models',
   NewsletterConnection: 'hyper-bots:newsletter-connection',
   SaveNewsletterConnection: 'hyper-bots:save-newsletter-connection',

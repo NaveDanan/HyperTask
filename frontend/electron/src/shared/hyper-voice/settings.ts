@@ -19,6 +19,13 @@ import {
 export const VoiceShortcutMode = Schema.Literals(["auto", "hold", "toggle"]);
 export type VoiceShortcutMode = typeof VoiceShortcutMode.Type;
 
+/**
+ * What the voice assistant does when Hyper-Bot's answer is ready (or it needs the owner) after it moved to the screen
+ * corner while thinking: slide back to the middle and take focus, or stay in the corner and show a dot.
+ */
+export const VoiceAnswerAttention = Schema.Literals(["interrupt", "indicator"]);
+export type VoiceAnswerAttention = typeof VoiceAnswerAttention.Type;
+
 export const VoiceMicrophoneEntry = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("default") }),
   Schema.Struct({ kind: Schema.Literal("device"), deviceId: Schema.String, label: Schema.String }),
@@ -52,6 +59,9 @@ export const HyperVoiceClientSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
   voiceShortcutMode: VoiceShortcutMode.pipe(Schema.withDecodingDefault(Effect.succeed("auto"))),
+  voiceAnswerAttention: VoiceAnswerAttention.pipe(
+    Schema.withDecodingDefault(Effect.succeed("interrupt")),
+  ),
   speechLanguage: SpeechLanguage.pipe(Schema.withDecodingDefault(Effect.succeed("auto"))),
   speechTranslateToEnglish: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   speechCustomWords: SpeechCustomWords.pipe(Schema.withDecodingDefault(Effect.succeed([]))),

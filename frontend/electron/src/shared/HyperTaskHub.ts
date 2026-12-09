@@ -237,6 +237,8 @@ export interface HyperHubReviewSpan {
   authoredAt?: HyperHubInstant;
   /** Original source folder or channel context (e.g. inbox, sent). */
   channel?: string;
+  /** What the to-do is about: who asked, the request and its context, and the due date. Built in main. */
+  description?: string;
 }
 export interface HyperHubLinkSuggestion { targetId: string; otherTaskId: string; facts: string[] }
 export type HyperHubPriority = 0 | 1 | 2 | 3;
@@ -424,6 +426,8 @@ export const HyperHubSetupScopeSchema = z.strictObject({
     importFlags: z.boolean().optional(),
   }).nullable().default(null),
   ai: z.strictObject({ summaries: z.boolean(), confirmedAt: instant.optional() }).nullable().default(null),
+  /** Privacy: Hyper-Bot may receive short mail and brief excerpts from Task Hub tools (sent to the bot's AI model). Off by default. */
+  bots: z.strictObject({ excerpts: z.boolean(), confirmedAt: instant.optional() }).nullable().default(null),
   newsletterArticles: z.array(z.strictObject({ connectionId: z.literal('newsletter'), articleId: z.string().regex(/^[\w-]{1,128}$/), meetingId: id.optional() })).max(100).default([]),
   meetingLinks: z.array(z.strictObject({ meetingId: id, evidenceId: id })).max(1000).default([]),
   nativePages: z.array(z.strictObject({ viewId: id, meetingId: id.optional() })).max(100).default([]),
@@ -493,6 +497,12 @@ const opaqueId = z.string().min(1).max(2048).regex(/^[a-zA-Z0-9._~-]+$/);
 const weight = z.number().nonnegative();
 export const HyperHubWeightsSchema = z.strictObject({ slack: weight, importance: weight, unblocking: weight, age: weight })
   .refine(w => Object.values(w).some(value => value > 0));
+/** The ranking presets of Settings → Task Hub (the first is the default), shared with Hyper-Bot's ranking tool. */
+export const HYPER_HUB_WEIGHT_PRESETS = [
+  { id: 'balanced', weights: { slack: 45, importance: 25, unblocking: 20, age: 10 } },
+  { id: 'deadlines', weights: { slack: 65, importance: 20, unblocking: 10, age: 5 } },
+  { id: 'unblock', weights: { slack: 30, importance: 20, unblocking: 45, age: 5 } },
+] as const satisfies readonly { id: string; weights: HyperHubWeights }[];
 export const HyperTaskHubArgs = {
   previewStatus: z.union([
     z.strictObject({ ...version, handle: opaqueId, intent: z.union([

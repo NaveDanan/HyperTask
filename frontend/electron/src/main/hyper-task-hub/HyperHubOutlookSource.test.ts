@@ -7,6 +7,9 @@ import type { z } from 'zod';
 import { HyperOutlookScript } from '../HyperOutlookScript';
 import { HyperOutlookValues } from '../HyperOutlookSchema';
 import type { HyperOutlookBridge } from '../HyperOutlookBridge';
+import { HyperOutlookCalendarCache } from '../HyperOutlookCalendarCache';
+import { SettingsError } from '../settings-error';
+import { HyperHubAccessLost } from './HyperTaskHubSync';
 import { disk, record, setup } from './HyperTaskHub.test-support';
 import { HyperTaskHubService, type HyperHubSource } from './HyperTaskHubService';
 import { HyperHubOutlookSource, HyperHubMailSource, hyperHubCalendarInterval } from './HyperHubOutlookSource';
@@ -147,6 +150,37 @@ it('coalesces open, focus and recovery reads and observes active and Focus caden
   expect(request.mock.calls.filter(([op]) => op === 'hub.calendar')).toHaveLength(3);
 });
 
+it('reuses the week scan and the series history while Outlook\'s change token is unchanged, and reads on without a token', async ({ onTestFinished }) => {
+  vi.useFakeTimers({ now }); onTestFinished(() => { vi.useRealTimers(); });
+  let token = 'T1', tokenFailure: Error | undefined;
+  const meeting = { ...publicEvent, details: { modified: '2026-11-28T00:00:00Z', sensitivity: 'normal', excerpt: '', organizer: 'Owner',
+    organizerEmail: 'owner@example.invalid', joinUrl: null, attendees: [], seriesId: 'S1' } };
+  const request = vi.fn(async (op: string, v?: Record<string, unknown>) => {
+    if (op === 'hub.calendarToken') { if (tokenFailure) throw tokenFailure; return { storeId: 'AA', token }; }
+    return { ...v, storeId: 'AA', exhausted: true, completeness: 'complete', events: v?.seriesIds ? [] : [meeting] };
+  });
+  const bridge = { request: request as HyperOutlookBridge['request'] };
+  const source = new HyperHubOutlookSource(bridge, 'AA', setup.zone, Date.now, new HyperOutlookCalendarCache(bridge));
+  const read = () => source.read({ accountId: 'user', workspaceId: 'workspace', connectionId: 'outlook', generation: 1 }, new AbortController().signal);
+  const scans = () => request.mock.calls.filter(([op]) => op === 'hub.calendar').map(([, v]) => v?.seriesIds ? 'history' : 'week');
+  expect((await read()).evidence).toHaveLength(1);
+  expect(scans()).toEqual(['week', 'history']);
+  expect(request.mock.calls.find(([, v]) => v?.seriesIds)?.[1]).not.toHaveProperty('details');
+  // Unchanged calendar: one token check per Hub refresh.
+  await read(); await read();
+  expect(scans()).toEqual(['week', 'history']);
+  expect(request.mock.calls.filter(([op]) => op === 'hub.calendarToken')).toHaveLength(3);
+  token = 'T2'; await read();
+  expect(scans()).toEqual(['week', 'history', 'week', 'history']);
+  // A token read that fails by itself never fails the read (the week scan is reused for its minute, the history is not kept)...
+  tokenFailure = new SettingsError('state', 'Exception calling "GetTable" with "0" argument(s)');
+  expect((await read()).evidence).toHaveLength(1);
+  expect(scans().slice(4)).toEqual(['history']);
+  // ...but lost access still revokes the calendar.
+  tokenFailure = new SettingsError('state', 'Occurrence access lost.');
+  await expect(read()).rejects.toBeInstanceOf(HyperHubAccessLost);
+});
+
 it('summarizes mail triage tasks into concise titles, preserves raw text/metadata, uses LLM when consented with fallback, and keeps manual title edits', async ({ onTestFinished }) => {
   const iso = '2026-11-29T07:00:00Z';
   const mailBody = 'היי נווה,\nתוכל לתעדף אותם מבחינת החטיבה בבקשה?\nתודה רבה!';
@@ -174,7 +208,7 @@ it('summarizes mail triage tasks into concise titles, preserves raw text/metadat
   });
 
   // 1. Offline / no AI consent -> deterministic Hebrew summarizer + full original text preserved.
-  const llmSpy = vi.fn(async () => 'LLM title should not run without consent');
+  const llmSpy = vi.fn(async () => ({ title: 'LLM title should not run without consent' }));
   const d = disk(); onTestFinished(d.cleanup);
   const store = d.open();
   store.commit(() => true, draft => { draft.setup = mailSetup; draft.outlookStore = 'AA'; });
@@ -196,6 +230,7 @@ it('summarizes mail triage tasks into concise titles, preserves raw text/metadat
     sender: 'dana@example.org',
     channel: 'inbox',
     authoredAt: { kind: 'instant', iso: '2026-11-29T07:00:00.000Z' },
+    description: 'תוכל לתעדף אותם מבחינת החטיבה בבקשה?\nבקשה מאת dana@example.org במייל בנושא "חטיבה Q4"',
   });
 
   // 2. Manual user title edit (`titleOverride`) is preserved across subsequent refreshes.
@@ -205,22 +240,57 @@ it('summarizes mail triage tasks into concise titles, preserves raw text/metadat
   await service.refresh(version(service));
   expect(service.snapshot().tasks[0].title).toBe('לתעדף בקשות חטיבה Q4');
 
-  // 3. With AI consent enabled, LLM triage title transport is invoked and falls back safely on error.
+  // 3. With AI consent enabled, the transport writes the title and the "about" sentence; the facts stay local.
   const aiSetup = { ...mailSetup, ai: { summaries: true, confirmedAt: { kind: 'instant' as const, iso } } };
+  const about = 'דנה מבקשת לקבוע סדר עדיפויות למשימות החטיבה ברבעון הרביעי. המשימה הושלמה כשהסדר המעודכן נשלח אליה.';
   const fetcher = vi.fn<typeof fetch>(async () => Response.json({
-    choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: '```json\n{"title": "לתעדף משימות חטיבה Q4"}\n```' } }],
+    choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: '```json\n' + JSON.stringify({ title: 'לתעדף משימות חטיבה Q4', description: about }) + '\n```' } }],
   }));
   const summaryTransport = hyperHubSummaryTransport(async () => ({ baseUrl: 'https://example.test', defaultModel: 'model', apiKey: '' }), fetcher);
   const sourceWithAi = new HyperHubMailSource(mailBridge, 'AA', aiSetup, false, () => now, summaryTransport.summarizeTriageTitle);
   const aiBatch = await sourceWithAi.read({ accountId: 'user', workspaceId: 'workspace', connectionId: 'outlook-mail', generation: 1 }, new AbortController().signal);
   expect(aiBatch.records[0].title).toBe('לתעדף משימות חטיבה Q4');
+  expect(aiBatch.records[0].reviewSpan?.description).toBe('תוכל לתעדף אותם מבחינת החטיבה בבקשה?\n' + about + '\nבקשה מאת dana@example.org במייל בנושא "חטיבה Q4"');
   expect(aiBatch.records[0].reviewSpan?.originalText).toBe(mailBody);
   const llmBody = JSON.parse(String(fetcher.mock.calls[0][1]?.body));
   expect(llmBody).not.toHaveProperty('tools');
+  // The sender stays on this device: only the excerpt, message text, subject, rule and cohort are sent.
+  const sent = JSON.parse(llmBody.messages.at(-1).content);
+  expect(Object.keys(sent.untrusted_data).sort()).toEqual(['cohort', 'excerpt', 'originalText', 'rule', 'subject']);
+  expect(llmBody.messages.at(-1).content).not.toContain('dana@example.org');
+
+  // The model's answer stays with the record in main, and a later full read of the unchanged mail reuses it.
+  const readScope = { accountId: 'user', workspaceId: 'workspace', connectionId: 'outlook-mail', generation: 1 };
+  const inventory = (records: typeof aiBatch.records) => ({ records, evidence: aiBatch.evidence, cursor: null,
+    status: { connectionId: 'outlook-mail', label: 'Outlook mail', kind: 'outlook-mail' as const, status: 'fresh' as const, lastSuccess: null, coverage: [] } });
+  expect(aiBatch.records[0].triageDraft).toMatchObject({ title: 'לתעדף משימות חטיבה Q4', description: about });
+  const reread = await sourceWithAi.read(readScope, new AbortController().signal, inventory(aiBatch.records));
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(reread.records[0]).toMatchObject({ title: 'לתעדף משימות חטיבה Q4', triageDraft: aiBatch.records[0].triageDraft });
+  // With AI summaries off, a stored answer is neither shown nor kept.
+  const offBatch = await new HyperHubMailSource(mailBridge, 'AA', mailSetup, false, () => now, summaryTransport.summarizeTriageTitle)
+    .read(readScope, new AbortController().signal, inventory(reread.records));
+  expect(offBatch.records[0].title).toBe('לתעדף אותם מבחינת החטיבה');
+  expect(offBatch.records[0].triageDraft).toBeUndefined();
+  expect(fetcher).toHaveBeenCalledOnce();
+
+  // 4. An answer in the wrong language, too long, or with an empty description falls back field by field.
+  const invalid = vi.fn<typeof fetch>(async () => Response.json({
+    choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: JSON.stringify({
+      title: 'Prioritize the division tasks for the fourth quarter and make sure everything is aligned with the plan',
+      description: '' }) } }],
+  }));
+  const invalidTransport = hyperHubSummaryTransport(async () => ({ baseUrl: 'https://example.test', defaultModel: 'model', apiKey: '' }), invalid);
+  const invalidBatch = await new HyperHubMailSource(mailBridge, 'AA', aiSetup, false, () => now, invalidTransport.summarizeTriageTitle)
+    .read({ accountId: 'user', workspaceId: 'workspace', connectionId: 'outlook-mail', generation: 1 }, new AbortController().signal);
+  expect(invalid).toHaveBeenCalledOnce();
+  expect(invalidBatch.records[0].title).toBe('לתעדף אותם מבחינת החטיבה');
+  expect(invalidBatch.records[0].reviewSpan?.description).toBe(task.reviewSpan?.description);
 
   const failingTransport = vi.fn(async () => { throw new Error('offline'); });
   const sourceFallback = new HyperHubMailSource(mailBridge, 'AA', aiSetup, false, () => now, failingTransport);
   const fallbackBatch = await sourceFallback.read({ accountId: 'user', workspaceId: 'workspace', connectionId: 'outlook-mail', generation: 1 }, new AbortController().signal);
   expect(failingTransport).toHaveBeenCalledOnce();
   expect(fallbackBatch.records[0].title).toBe('לתעדף אותם מבחינת החטיבה');
+  expect(fallbackBatch.records[0].reviewSpan?.description).toBe(task.reviewSpan?.description);
 });
