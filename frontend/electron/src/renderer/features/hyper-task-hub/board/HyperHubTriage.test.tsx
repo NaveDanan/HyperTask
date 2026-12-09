@@ -3,6 +3,7 @@ import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { HyperHubSourceKind, HyperHubTaskView } from '@shared/HyperTaskHub';
 import { HyperHubM3Fixture } from '@shared/HyperTaskHub.fixtures';
+import { hyperSummarizeTriageDescription } from '@shared/HyperTriageSummary';
 import { HyperTaskHubView } from '../HyperTaskHubView';
 import { HyperHubCardMenuItems, type HyperHubCardActions } from './HyperHubCard';
 
@@ -80,6 +81,45 @@ describe('Triage', () => {
     const markup = html();
     expect(markup).toContain('<blockquote dir="auto"');
     expect(markup).toContain('data-hyper-triage-origin-trigger');
+  });
+
+  it('shows the to-do description under the title in place of the bare quote, one bidi paragraph per line', () => {
+    const target = triage.find(task => /[֐-׿]/.test(task.reviewSpan?.excerpt ?? ''))!;
+    const span = target.reviewSpan!;
+    const description = hyperSummarizeTriageDescription({ excerpt: span.excerpt, originalText: span.originalText, subject: span.subject,
+      sender: span.sender, rule: span.rule, aliases: ['Yael', 'יעל'], cohort: span.cohort, resolvedDate: span.resolvedDate });
+    const snapshot = { ...HyperHubM3Fixture, tasks: HyperHubM3Fixture.tasks.map(task => task.id === target.id ? { ...task, reviewSpan: { ...span, description } } : task) };
+    const markup = renderToStaticMarkup(<HyperTaskHubView snapshot={snapshot} loading={false} error={null} refreshing={false}
+      nowMs={Date.parse(HyperHubM3Fixture.asOf.iso)} view="board" onViewChange={noop} onRefresh={noop} onRetry={noop} onFeedback={noop} onOpenSource={noop} onSetup={noop} />);
+    expect(description.split('\n')[0]).toBe('נא לשלוח את קובץ ה-QA מחר. חשוב שנסיים לפני הבדיקה הסופית.');
+    expect(description.split('\n').at(-1)).toBe('בקשה מאת Noa Tal <noa@example.org> במייל בנושא "QA handoff"');
+    expect(markup).toContain('data-hyper-hub-description');
+    expect(markup).toContain('[unicode-bidi:plaintext]');
+    expect(markup).toContain('בקשה מאת Noa Tal &lt;noa@example.org&gt; במייל בנושא');
+    expect(markup.split('<blockquote').length).toBe(html().split('<blockquote').length - 1);
+  });
+
+  it.each([
+    ['English', 'Please send the Q4 budget by Thursday.', 'Dana Levi-Montalcini, Finance and Strategic Planning <dana.levi-montalcini@finance.example.com>',
+      'RE: FW: Quarterly budget planning for the research and development group, all regions, including the revised headcount plan',
+      'Following our long discussion with the finance team and the regional controllers, the board asked for the revised headcount numbers as well.'],
+    ['Hebrew', 'נא לשלוח את התקציב הרבעוני עד יום חמישי.', 'דנה לוי-מונטלצ\'יני, אגף כספים ותכנון אסטרטגי <dana.levi@finance.example.co.il>',
+      'תשובה: תכנון התקציב הרבעוני של קבוצת המחקר והפיתוח בכל האזורים, כולל תוכנית כוח האדם המעודכנת לשנה הבאה',
+      'בהמשך לדיון הארוך עם צוות הכספים והבקרים האזוריים, ההנהלה ביקשה לקבל גם את מספרי כוח האדם המעודכנים לשנה הבאה.'],
+  ])('leads the clamped %s card description with the request, however long the sender, subject and earlier context are', (_language, excerpt, sender, subject, earlier) => {
+    const target = triage[0];
+    const originalText = `${earlier}\n${excerpt}`;
+    const description = hyperSummarizeTriageDescription({ excerpt, originalText, subject, sender, rule: 'Request addressed to you', aliases: ['Yael', 'יעל'] });
+    const reviewSpan = { ...target.reviewSpan!, excerpt, start: 0, end: excerpt.length, originalText, subject, sender, description };
+    const snapshot = { ...HyperHubM3Fixture, tasks: HyperHubM3Fixture.tasks.map(task => task.id === target.id ? { ...task, reviewSpan } : task) };
+    const markup = renderToStaticMarkup(<HyperTaskHubView snapshot={snapshot} loading={false} error={null} refreshing={false}
+      nowMs={Date.parse(HyperHubM3Fixture.asOf.iso)} view="board" onViewChange={noop} onRefresh={noop} onRetry={noop} onFeedback={noop} onOpenSource={noop} onSetup={noop} />);
+    const shown = markup.match(/<p [^>]*data-hyper-hub-description[^>]*class="([^"]*)"[^>]*>([^<]*)<\/p>/u);
+    expect(shown?.[1]).toContain('line-clamp-3');
+    // The clamp shows the first lines: the request first, then the earlier sentence, and the long "from … in the email …" line last.
+    const lines = shown![2].replace(/&quot;/g, '"').replace(/&#x27;/g, '\'').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').split('\n');
+    expect(lines.slice(0, 2)).toEqual([excerpt, earlier]);
+    expect(lines.at(-1)).toContain(sender.slice(0, 20));
   });
 
   it.each([

@@ -10,7 +10,7 @@ describe('M2 availability contract', () => {
     const setup = { zone: day.date.zone, workdays: [0], hours: { start: '09:00', end: '18:00' },
       breaks: [], daysOff: [], aliases: [], jiraProjects: [], nativeViews: [] };
     expect(HyperHubSetupScopeSchema.parse(setup)).toEqual({
-      ...setup, writeBack: { jira: false, newsletter: false }, mail: null, ai: null, meetingLinks: [], nativePages: [], newsletterArticles: [], outlookCalendar: false, nativeCalendars: [], newsletterProjects: [],
+      ...setup, writeBack: { jira: false, newsletter: false }, mail: null, ai: null, bots: null, meetingLinks: [], nativePages: [], newsletterArticles: [], outlookCalendar: false, nativeCalendars: [], newsletterProjects: [],
     });
   });
 

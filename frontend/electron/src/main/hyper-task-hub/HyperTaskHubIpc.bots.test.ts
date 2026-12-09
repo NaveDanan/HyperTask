@@ -144,6 +144,47 @@ it('preparing a bot approval never writes to the shared Hyper-Kanban board', asy
   expect(rows).toHaveLength(0);
 });
 
+it('a bot changes Settings → Task Hub through the page’s own save, and every bot then follows the new settings', async ({ onTestFinished }) => {
+  const d = disk(); onTestFinished(d.cleanup); Object.assign(safeStorage, d.encryption);
+  const sender = { mainFrame: {}, send: vi.fn() }, event = { sender, senderFrame: sender.mainFrame };
+  const board = create(ViewPBSchema, { id: 'board', name: 'Team board', layout: ViewLayoutPB.Board });
+  const request = vi.fn(async (op: string) => {
+    if (op === 'GetUserProfile') return ok(UserProfilePBSchema, { id: 9n, userAuthType: AuthTypePB.Server });
+    if (op === 'GetCurrentWorkspaceSetting') return ok(WorkspaceLatestPBSchema, { workspaceId: 'workspace' });
+    if (op === 'GetAllViews') return ok(RepeatedViewPBSchema, { items: [board] });
+    throw Error('Unexpected ' + op);
+  });
+  // Reading the sources is not what this test is about.
+  const refresh = vi.spyOn(HyperTaskHubService.prototype, 'refresh').mockImplementation(async function (this: HyperTaskHubService) { return this.snapshot(); });
+  onTestFinished(() => refresh.mockRestore());
+  const hub = registerHyperTaskHubIpc({ window: () => ({ webContents: sender }) as never, directory: d.directory, request,
+    prefs: { get: async () => null }, credentials: { read: async () => null } });
+  onTestFinished(() => hub.invalidate());
+  const invoke = (c: string, v?: unknown) => handlers.get(c)!(event, v);
+  const snapshot = await invoke(C.GetSnapshot) as HyperHubSnapshot;
+  await invoke(C.SetSetupScope, { scopeGeneration: snapshot.scopeGeneration, expectedRevision: snapshot.revision, scope: { ...setup, jiraProjects: [] } });
+  const user = (await hyperBotsReadIdentity(request))!;
+  const tools = hyperBotsCoreTaskHubTools({ request, userKey: user.key, host: { taskHub: hub.bots } });
+  const run = async (name: string, args: unknown) => {
+    const tool = tools.find(item => item.name === name)!, parsed = tool.parse(args);
+    const binding = await tool.bind!(parsed, new AbortController().signal);
+    return { binding, result: await tool.run(parsed, new AbortController().signal, binding.fingerprint) as Record<string, unknown> };
+  };
+  const { binding } = await run('hypertask_hub_update_settings', { names: ['Dana Levi'], hours: { start: '08:00', end: '16:00' } });
+  expect(binding.card).toContainEqual({ label: 'Working hours', value: '09:00–17:00 → 08:00–16:00' });
+  const saved = await invoke(C.GetSetupScope) as { scope: Record<string, unknown> };
+  expect(saved.scope).toMatchObject({ aliases: ['Dana Levi'], hours: { start: '08:00', end: '16:00' }, nativeViews: [{ databaseId: 'db', viewId: 'board' }], bots: null });
+  await run('hypertask_hub_update_permissions', { botExcerpts: true });
+  expect((await invoke(C.GetSetupScope) as { scope: Record<string, unknown> }).scope).toMatchObject({ bots: { excerpts: true, confirmedAt: { kind: 'instant' } } });
+  // What every bot's prompt is built from.
+  expect(await hub.bots.workWeek(user.key)).toMatchObject({ hours: { start: '08:00', end: '16:00' },
+    hub: { aliases: ['Dana Levi'], botExcerpts: true, writeBack: { jira: false, newsletter: false }, sources: { boards: 1, jiraProjects: [], mail: null } } });
+  // A session that is no longer the Hub's (sign-out, setup change) never saves.
+  const session = (await hub.bots.open(user.key))!;
+  hub.invalidate();
+  await expect(session.applySetup({ scopeGeneration: 0, expectedRevision: 0 }, { ...setup, jiraProjects: [] })).rejects.toMatchObject({ code: 'scope-changed' });
+});
+
 it('never hands out a Task Hub session when sign-out began while it read the sources', async ({ onTestFinished }) => {
   const d = disk(); onTestFinished(d.cleanup);
   Object.assign(safeStorage, d.encryption);

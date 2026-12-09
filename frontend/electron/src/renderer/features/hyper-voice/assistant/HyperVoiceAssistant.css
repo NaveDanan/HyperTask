@@ -177,8 +177,8 @@ html[data-hyper-voice-overlay='true'] #root {
   flex-direction: column;
   border-radius: 18px;
   border: 1px solid color-mix(in oklab, var(--border) 82%, transparent);
-  background: color-mix(in oklab, var(--popover) 94%, transparent);
-  backdrop-filter: blur(24px) saturate(150%);
+  /* Opaque: backdrop blur cannot reach the apps behind a transparent window, so their text would show through. */
+  background: var(--popover);
   box-shadow: 0 18px 46px rgba(0, 0, 0, 0.32), 0 1px 0 rgba(255, 255, 255, 0.08) inset;
   overflow: hidden;
   user-select: text;
@@ -300,4 +300,271 @@ html[data-hyper-voice-overlay='true'] #root {
   .hva-sphere-btn {
     transition: none;
   }
+}
+
+/* Docking while Hyper-Bot works. The card folds into its bottom-right corner (the way it is about to travel), main
+ * shrinks the window around that corner and slides it to the screen's corner, and the pill grows in on the way.
+ * Coming back reverses it. One ease-out curve for every step, the same one main uses for the window slide. */
+.hva-root {
+  --hva-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hva-root[data-dock='collapsing'] {
+  transform-origin: 100% 100%;
+  animation: hva-card-out 200ms var(--hva-ease) both;
+  pointer-events: none;
+}
+
+.hva-root[data-dock='entering'] {
+  transform-origin: 100% 100%;
+  animation: hva-card-in 280ms var(--hva-ease) both;
+}
+
+.hva-root[data-dock='docked'],
+.hva-root[data-dock='returning'],
+.hva-root[data-dock='expanding'] {
+  padding: 0;
+  -webkit-app-region: no-drag;
+}
+
+@keyframes hva-card-out {
+  to {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+
+@keyframes hva-card-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+}
+
+.hva-dock {
+  position: fixed;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding-inline: 8px 7px;
+  box-sizing: border-box;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
+  /* Opaque: backdrop blur cannot reach the apps behind a transparent window, so their text would show through. */
+  background: var(--popover);
+  box-shadow: 0 3px 10px -2px rgba(0, 0, 0, 0.32), 0 1px 0 rgba(255, 255, 255, 0.08) inset;
+  color: var(--foreground);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transform-origin: 100% 100%;
+  animation: hva-pill-in 240ms var(--hva-ease) both;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.hva-dock:hover {
+  border-color: var(--border);
+}
+
+.hva-root[data-dock='expanding'] .hva-dock {
+  animation: hva-pill-out 120ms var(--hva-ease) both;
+  pointer-events: none;
+}
+
+@keyframes hva-pill-in {
+  from {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+}
+
+@keyframes hva-pill-out {
+  to {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+
+.hva-dock__sphere {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.hva-dock .hva-sphere-btn,
+.hva-dock .hva-sphere-btn:hover {
+  transform: none;
+  cursor: inherit;
+}
+
+/* Answer ready or waiting for the owner: a dot on the sphere with one soft ring that keeps breathing. */
+.hva-dock__dot {
+  position: absolute;
+  top: -1px;
+  inset-inline-end: -1px;
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+  background: var(--hva-dot);
+  box-shadow: 0 0 0 2px var(--popover);
+}
+
+.hva-dock__dot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--hva-dot);
+  animation: hva-dot-ring 1.8s var(--hva-ease) infinite;
+}
+
+.hva-dock__dot[data-signal='done'] {
+  --hva-dot: var(--success, #10b981);
+}
+
+.hva-dock__dot[data-signal='needs-you'] {
+  --hva-dot: var(--warning, #f59e0b);
+}
+
+.hva-dock__dot[data-signal='failed'] {
+  --hva-dot: var(--destructive);
+}
+
+@keyframes hva-dot-ring {
+  from {
+    opacity: 0.6;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(2.6);
+  }
+}
+
+.hva-dock__text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+  text-align: start;
+}
+
+.hva-dock__label {
+  font-size: 12.5px;
+  font-weight: 600;
+  animation: hva-label-in 180ms var(--hva-ease) both;
+}
+
+.hva-dock__bot {
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--muted-foreground);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  unicode-bidi: plaintext;
+}
+
+@keyframes hva-label-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+}
+
+.hva-dock__expand {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  outline: none;
+  transition: background-color 150ms ease, color 150ms ease, transform 120ms ease;
+}
+
+.hva-dock__expand:hover,
+.hva-dock:hover .hva-dock__expand {
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--muted) 70%, transparent);
+}
+
+.hva-dock__expand:active {
+  transform: scale(0.94);
+}
+
+.hva-dock__expand:focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring) 75%, transparent);
+}
+
+/* Less motion: nothing scales or slides (main moves the window at once); state changes stay visible. */
+@media (prefers-reduced-motion: reduce) {
+  .hva-root[data-dock='collapsing'] {
+    animation: none;
+    opacity: 0;
+  }
+  .hva-root[data-dock='entering'],
+  .hva-dock,
+  .hva-dock__label,
+  .hva-dock__dot::after {
+    animation: none;
+  }
+  .hva-root[data-dock='expanding'] .hva-dock {
+    animation: none;
+    opacity: 0;
+  }
+}
+
+/* The voice conversation in the card: earlier turns first, the owner's words on the inline-end side, and a reply box
+ * above the footer for typed follow-ups. */
+.hva-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hva-thread__exchange {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hva-turn--owner {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.hva-turn__bubble {
+  max-width: 85%;
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 14px;
+  border-end-end-radius: 4px;
+  background: color-mix(in oklab, var(--primary) 16%, var(--card));
+  color: var(--foreground);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: start;
+  unicode-bidi: plaintext;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.hva-reply {
+  flex-shrink: 0;
+  padding: 8px 14px 7px;
+  border-top: 1px solid color-mix(in oklab, var(--border) 65%, transparent);
+}
+
+.hva-reply__hint {
+  margin-top: 4px;
+  font-size: 10.5px;
+  color: var(--muted-foreground);
 }

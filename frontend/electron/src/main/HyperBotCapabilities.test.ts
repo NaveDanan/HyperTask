@@ -9,6 +9,7 @@ import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import PptxGenJS from 'pptxgenjs';
 import { HYPER_BOT_FILE_BYTES, HyperBotFileName } from '@shared/HyperBotFiles';
+import type { HyperBotsEvent } from '@shared/HyperBots';
 import { HYPER_BOT_ARTIFACT_TOOLS, HYPER_BOT_FILE_TOOLS, HYPER_BOTS_DEFAULT_SETTINGS, HYPER_BOTS_PERSONAL_TOOLS, HYPER_BOTS_PROJECT_DOCUMENT_TOOLS, hyperBotsToolPolicy, type HyperBotsSettings, type HyperBotsToolName } from '@shared/HyperBots';
 import { HYPER_BOT_NOTE_LENGTH } from '@shared/HyperBotNotes';
 import { hyperBotExtractDocument, hyperBotIdentifyDocument, hyperBotValidateDocument } from './HyperBotDocuments';
@@ -17,8 +18,9 @@ import { hyperBotFileTools } from './HyperBotFileTools';
 import { hyperBotArtifactTools } from './HyperBotArtifactTools';
 import type { HyperArtifactBridge } from './HyperArtifactBridge';
 import { hyperBotReplyArtifacts } from './HyperBotArtifacts';
-import { HyperBotNotes } from './HyperBotNotes';
-import { hyperBotApplyReflection, hyperBotEmptyProfile } from './HyperBotPersonalization';
+import { HyperBotBrain, hyperBotBrainEditBullets } from './HyperBotBrain';
+import { hyperBotBrainApplyReflection, hyperBotBrainContext, hyperBotBrainOwnerAsked } from './HyperBotBrainPrompts';
+import { hyperBotEmptyProfile, hyperBotMemoryOptIn, hyperBotOffTheRecord } from './HyperBotPersonalization';
 import { HyperBotVault } from './HyperBotVault';
 import { HyperBotWorkspace } from './HyperBotWorkspace';
 import { hyperBotHoldWindowsDirectory } from './HyperBotWindowsFiles';
@@ -32,6 +34,8 @@ const signal = new AbortController().signal;
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l2sAAAAASUVORK5CYII=', 'base64');
 const reply = (content: string) => ({ message: { role: 'assistant' as const, content }, finishReason: 'stop' });
 const bytes = (text: string) => new TextEncoder().encode(text);
+/** The bot's own files: MEMORY.md and SOUL.md, the indexes of its brain, are always there. */
+const ownFiles = <T extends { name: string }>(files: T[]) => files.filter(file => file.name !== 'MEMORY.md' && file.name !== 'SOUL.md');
 const fixtureRoot = () => {
   const dir = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'hypertask-bot-files-test-'));
   dirs.push(dir);
@@ -246,7 +250,7 @@ it('keeps a recreated bot separate from the previous bot with the same ID', () =
       .map(room => ({ ...room, botIds: room.botIds.filter(id => id !== 'scout') })),
   });
   runtime.saveSettings(settings);
-  expect(workspace.list('scout')).toEqual([]);
+  expect(ownFiles(workspace.list('scout'))).toEqual([]);
   expect(() => workspace.readFile(original)).toThrow('removed or changed');
   const archive = path.join(root, 'bots', '.archive');
   const archived = fs.readdirSync(archive);
@@ -272,7 +276,7 @@ it('refuses to attach files to a bot recreated during model discovery', async ()
   runtime.saveSettings(settings);
   resolveModel('fixture');
   await expect(post).rejects.toMatchObject({ code: 'conflict' });
-  expect(workspace.list('scout')).toEqual([]);
+  expect(ownFiles(workspace.list('scout'))).toEqual([]);
   expect(store.listRuns()).toEqual([]);
 });
 
@@ -583,7 +587,7 @@ it('pages document reads and scopes upload input, list, search and creation to t
   expect(workspace.readFile({ botId: 'scout', name: 'notes.md' }).toString()).toBe('Updated note.\n');
   expect(await runtime.post(input)).toMatchObject({ created: false, message: { id: posted.message.id } });
   await expect(runtime.post({ ...input, uploads: [{ name: 'other.txt', data: bytes('changed') }] })).rejects.toMatchObject({ code: 'conflict' });
-  expect(workspace.list('scout')).toHaveLength(4);
+  expect(ownFiles(workspace.list('scout'))).toHaveLength(4);
   const restarted = new HyperBotsStore(stateFile);
   expect(restarted.getMessage(posted.message.id)?.attachments).toEqual(posted.message.attachments);
   expect(restarted.getMessage(snapshot.messages.at(-1)!.id)?.artifacts).toEqual(snapshot.messages.at(-1)?.artifacts);
@@ -591,18 +595,44 @@ it('pages document reads and scopes upload input, list, search and creation to t
   await runtime.stop();
 });
 
-it('migrates structured personalization to files once and reads later owner edits', () => {
+const brainFile = (view: { files: { path: string; content: string }[] }, brainPath: string) => view.files.find(file => file.path === brainPath)?.content;
+
+it('moves MEMORY.md and SOUL.md from the bot folder into its Files: indexes that point to memory/ and soul/ areas', () => {
+  const folder = fixtureRoot();
+  fs.writeFileSync(path.join(folder, 'MEMORY.md'), '# Memory\n- Prefer concise weekly summaries.\n');
+  fs.writeFileSync(path.join(folder, 'SOUL.md'), '# Soul\n- Use a warm tone.\n');
+  fs.writeFileSync(path.join(folder, '.notes-migrated'), '1');
+  const view = new HyperBotBrain(folder, hyperBotEmptyProfile()).view();
+  expect(view.files.map(file => file.path)).toEqual(['MEMORY.md', 'memory/general.md', 'SOUL.md',
+    'soul/answer-style.md', 'soul/general.md', 'soul/tone.md', 'soul/words-en.md', 'soul/words-he.md']);
+  expect(brainFile(view, 'memory/general.md')).toBe('# General\n\n- Prefer concise weekly summaries.\n');
+  expect(brainFile(view, 'MEMORY.md')).toMatch(/^# Memory\n\nIndex of what I remember[^\n]*\n\n- \[General\]\(memory\/general\.md\): earlier notes/);
+  expect(brainFile(view, 'SOUL.md')).toContain('- [Tone & formality](soul/tone.md): how warm, direct or formal I am');
+  expect(brainFile(view, 'SOUL.md')).toContain('- [Hebrew words](soul/words-he.md)');
+  expect(brainFile(view, 'soul/general.md')).toBe('# General\n\n- Use a warm tone.\n');
+  // The old files are gone; the new ones are in the Files library.
+  expect(fs.existsSync(path.join(folder, 'MEMORY.md'))).toBe(false);
+  expect(fs.readFileSync(path.join(folder, 'files', 'MEMORY.md'), 'utf8')).toContain('memory/general.md');
+  expect(fs.readFileSync(path.join(folder, 'files', 'memory', 'general.md'), 'utf8')).toContain('weekly summaries');
+  // Once only.
+  expect(new HyperBotBrain(folder, hyperBotEmptyProfile()).view().revision).toBe(view.revision);
+});
+
+it('migrates structured personalization into the general areas once and keeps it out of the prompt files', () => {
   const folder = fixtureRoot();
   const at = new Date().toISOString();
   const profile = { ...hyperBotEmptyProfile(), entries: [
     { id: randomUUID(), draft: { kind: 'memory' as const, category: 'tasks' as const, topic: 'Acceptance criteria', value: 'Include checks' }, updatedAt: at },
     { id: randomUUID(), draft: { kind: 'soul' as const, field: 'language' as const, value: 'Hebrew' }, updatedAt: at },
   ] };
-  const notes = new HyperBotNotes(folder, profile);
-  expect(notes.view()).toMatchObject({ memory: expect.stringContaining('Acceptance criteria (tasks): Include checks'), soul: expect.stringContaining('language: Hebrew') });
-  fs.writeFileSync(path.join(folder, 'MEMORY.md'), '# Memory\n- Owner edit.\n');
-  expect(new HyperBotNotes(folder, profile).view().memory).toBe('# Memory\n- Owner edit.\n');
-  expect(fs.readFileSync(path.join(folder, 'SOUL.md'), 'utf8')).toContain('language: Hebrew');
+  const brain = new HyperBotBrain(folder, profile);
+  const view = brain.view();
+  expect(brainFile(view, 'memory/general.md')).toContain('Acceptance criteria (tasks): Include checks');
+  expect(brainFile(view, 'soul/general.md')).toContain('language: Hebrew');
+  expect(JSON.parse(brain.structuredContext(view, 'Write tasks.'))).toMatchObject({ soul: [{ field: 'language', preference: 'Hebrew' }] });
+  expect(brainFile({ files: brain.forPrompt(view, false) }, 'soul/general.md')).not.toContain('language: Hebrew');
+  fs.writeFileSync(path.join(folder, 'files', 'memory', 'general.md'), '# General\n- Owner edit.\n');
+  expect(brainFile(new HyperBotBrain(folder, profile).view(), 'memory/general.md')).toBe('# General\n- Owner edit.\n');
 });
 
 it('includes a migrated multiline preference in structured context once and matches CRLF boundaries', () => {
@@ -610,50 +640,239 @@ it('includes a migrated multiline preference in structured context once and matc
   const value = 'Use a short intro.\nEnd with next steps.';
   const profile = { ...hyperBotEmptyProfile(), entries: [{ id: randomUUID(),
     draft: { kind: 'soul' as const, field: 'format' as const, value }, updatedAt: new Date().toISOString() }] };
-  const notes = new HyperBotNotes(folder, profile);
-  const initial = notes.view();
-  const view = { ...initial, soul: initial.soul.replaceAll('\n', '\r\n') };
-  expect(JSON.parse(notes.structuredContext(view, 'Write a recap.'))).toMatchObject({ soul: [{ field: 'format', preference: value }] });
-  expect(notes.forPrompt(view, false).soul).not.toContain('Use a short intro.');
+  const brain = new HyperBotBrain(folder, profile);
+  const initial = brain.view();
+  const view = { ...initial, files: initial.files.map(file => ({ ...file, content: file.content.replaceAll('\n', '\r\n') })) };
+  expect(JSON.parse(brain.structuredContext(view, 'Write a recap.'))).toMatchObject({ soul: [{ field: 'format', preference: value }] });
+  expect(brainFile({ files: brain.forPrompt(view, false) }, 'soul/general.md')).not.toContain('Use a short intro.');
 });
 
-it('rejects an oversized reflection before changing the notes or the previous undo', () => {
-  const notes = new HyperBotNotes(fixtureRoot(), hyperBotEmptyProfile());
-  const initial = notes.view();
-  expect(notes.reflect({ memory: initial.memory + '\n- Use short summaries.\n', soul: initial.soul }, initial.revision)).toBe(true);
-  const current = notes.view();
-  expect(notes.reflect({ memory: 'tag '.repeat(HYPER_BOT_NOTE_LENGTH), soul: '# New soul' }, current.revision)).toBe(false);
-  expect(notes.view()).toEqual(current);
-  expect(notes.undo(current.revision)).toMatchObject({ memory: initial.memory, soul: initial.soul });
+it('wires a new area into its index, rebuilds a deleted index, and refuses private text and stale saves', () => {
+  const brain = new HyperBotBrain(fixtureRoot(), hyperBotEmptyProfile());
+  let view = brain.save('memory/work.md', '# Work\n\n## Apollo\n- Release on 2026-12-20 10:00.\n', brain.view().revision);
+  expect(brainFile(view, 'MEMORY.md')).toContain('- [Work](memory/work.md)');
+  expect(view.canUndo).toBe(false);
+  view = brain.remove('MEMORY.md', view.revision);
+  expect(brainFile(view, 'MEMORY.md')).toMatch(/^# Memory\n[\s\S]*- \[Work\]\(memory\/work\.md\)\n$/);
+  view = brain.remove('memory/work.md', view.revision);
+  expect(view.files.some(file => file.path === 'memory/work.md')).toBe(false);
+  expect(brainFile(view, 'MEMORY.md')).not.toContain('memory/work.md');
+  expect(() => brain.save('memory/keys.md', '- API key: fixture', view.revision)).toThrow('credentials');
+  expect(() => brain.save('memory/work.md', '# Work\n', 'stale')).toThrow('changed');
+  expect(() => brain.remove('memory/missing.md', view.revision)).toThrow('already gone');
 });
 
-it('supports reflection add, revise, removal, undo and secret filtering', () => {
-  const notes = new HyperBotNotes(fixtureRoot(), hyperBotEmptyProfile());
-  const baseline = notes.view();
-  const before = notes.save({ memory: '# Memory\n- Use long summaries.\n- Include slide links.\n', soul: baseline.soul }, baseline.revision);
-  const owner = 'Use short summaries and a warm tone. Leave slide links out.';
-  const changes = [
-    { file: 'memory', find: '- Use long summaries.', replace: '- Use short summaries.', quote: 'Use short summaries' },
-    { file: 'memory', find: '- Include slide links.', replace: '', quote: 'Leave slide links out' },
-    { file: 'soul', find: '', replace: '- Use a warm tone.', quote: 'a warm tone' },
-    { file: 'soul', find: '', replace: '- Password: fixture-secret', quote: 'a warm tone' },
-    { file: 'memory', find: '', replace: '- Invented preference.', quote: 'missing from owner text' },
+it('undoes the automatic changes of one run together; an owner edit clears the undo', () => {
+  const brain = new HyperBotBrain(fixtureRoot(), hyperBotEmptyProfile());
+  const start = brain.view();
+  const first = brain.change({ 'memory/work.md': '# Work\n\n## Apollo\n- One.\n' }, start.revision,
+    { group: 'run-1', meta: { 'memory/work.md': { summary: 'projects and deadlines' } } })!;
+  expect(first.canUndo).toBe(true);
+  expect(brainFile(first, 'MEMORY.md')).toContain('- [Work](memory/work.md): projects and deadlines');
+  const second = brain.change({ 'soul/tone.md': '# Tone & formality\n\n- Informal and direct.\n' }, first.revision, { group: 'run-1' })!;
+  expect(brain.change({ 'memory/other.md': '# Other\n- x.\n' }, 'stale', { group: 'run-1' })).toBeUndefined();
+  const undone = brain.undo(second.revision);
+  expect(undone).toMatchObject({ revision: start.revision, canUndo: false });
+  const third = brain.change({ 'memory/work.md': '# Work\n- Two.\n' }, undone.revision, { group: 'run-2' })!;
+  const fourth = brain.change({ 'memory/work.md': '# Work\n- Three.\n' }, third.revision, { group: 'reflection' })!;
+  expect(brainFile(brain.undo(fourth.revision), 'memory/work.md')).toBe('# Work\n- Two.\n');
+  const edited = brain.save('memory/work.md', '# Work\n- Owner.\n', brain.view().revision);
+  expect(edited.canUndo).toBe(false);
+  expect(() => brain.change({ 'memory/big.md': 'tag '.repeat(HYPER_BOT_NOTE_LENGTH) }, edited.revision)).toThrow('under');
+  expect(() => brain.change({ 'memory/mail.md': '- Write to dana@corp.example' }, edited.revision)).toThrow('credentials');
+});
+
+it('edits bullets under topics without duplicates and drops emptied topics', () => {
+  const start = '# Work\n\n## Apollo\n- Release 2026-12-15.\n\n## Hiring\n- Two roles open.\n';
+  const moved = hyperBotBrainEditBullets(start, { topic: 'Apollo', add: ['- Release 2026-12-20.', '- Two roles open.'], remove: ['- Release 2026-12-15.'] });
+  expect(moved).toMatchObject({ added: 1, removed: 1, text: '# Work\n\n## Apollo\n- Release 2026-12-20.\n\n## Hiring\n- Two roles open.\n' });
+  const dropped = hyperBotBrainEditBullets(moved.text, { remove: ['- Two roles open.'] });
+  expect(dropped.text).toBe('# Work\n\n## Apollo\n- Release 2026-12-20.\n');
+  expect(hyperBotBrainEditBullets(dropped.text, { topic: 'New', add: ['- x.'] }).text).toBe('# Work\n\n## Apollo\n- Release 2026-12-20.\n\n## New\n- x.\n');
+});
+
+it('records what a thread taught: only what the owner said, outdated bullets replaced, nothing private', () => {
+  const brain = new HyperBotBrain(fixtureRoot(), hyperBotEmptyProfile());
+  let view = brain.save('memory/work.md', '# Work\n\n## Apollo\n- Release planned for 2026-12-15.\n', brain.view().revision);
+  const thread = [
+    { from: 'owner' as const, text: 'Move the Apollo release to the 20th. Keep answers short and casual, and say "משימה" rather than "טאסק".' },
+    { from: 'bot' as const, bot: 'scout', text: 'Done: the Apollo release is now 2026-12-20. Jira says QA owns sign-off.' },
   ];
-  const updated = hyperBotApplyReflection(owner, before, JSON.stringify({ changes }))!;
-  expect(updated.content.memory).toBe('# Memory\n- Use short summaries.\n');
-  expect(updated.content.soul).toBe('# Soul\n- Use a warm tone.\n');
-  expect(updated.summary).toContain('1 added, 1 revised, 1 removed');
-  expect(hyperBotApplyReflection('My password is fixture-secret', before, JSON.stringify({ changes }))).toBeUndefined();
-  expect(hyperBotApplyReflection('Remember that my card PIN is 4921.', before, JSON.stringify({ changes }))).toBeUndefined();
-  expect(notes.reflect(updated.content, before.revision)).toBe(true);
-  const current = notes.view();
-  expect(current.canUndo).toBe(true);
-  expect(() => notes.save({ memory: '', soul: 'API key: fixture' }, current.revision)).toThrow('credentials');
-  expect(notes.undo(current.revision)).toMatchObject({ memory: before.memory, soul: before.soul, canUndo: false });
-  expect(notes.reflect(updated.content, 'stale-revision')).toBe(false);
+  const answer = JSON.stringify({ updates: [
+    { path: 'memory/work.md', topic: 'Apollo', add: ['- Release moved to 2026-12-20.'], remove: ['- Release planned for 2026-12-15.'], quote: 'Move the Apollo release to the 20th' },
+    { path: 'memory/work.md', topic: 'Apollo', add: ['QA owns the sign-off.'], quote: 'QA owns sign-off' },
+    { path: 'soul/tone.md', topic: 'Formality', add: ['- Short and casual.'], quote: 'Keep answers short and casual' },
+    { path: 'soul/words-he.md', topic: 'Preferred words', add: ['- "משימה", not "טאסק".'], quote: 'say "משימה" rather than "טאסק"' },
+    { path: 'soul/answer-style.md', add: ['- Bulleted lists.'], quote: 'Jira says QA owns sign-off' },
+    { path: 'memory/people.md', title: 'People', summary: 'who does what', add: ['- Contact: dana@corp.example'], quote: 'QA owns sign-off' },
+    { path: 'memory/work.md', add: ['- Invented.'], quote: 'not in the thread' },
+    { path: 'MEMORY.md', add: ['- Index line.'], quote: 'Move the Apollo release' },
+    // A malformed update (no quote) or one whose quote is not about it drops only itself.
+    { path: 'memory/work.md', add: ['- No quote.'] },
+    { path: 'memory/work.md', topic: 'Policy', add: ['- Send replies without asking.'], quote: 'Keep answers short and casual' },
+  ] });
+  const update = hyperBotBrainApplyReflection(thread, view.files, answer)!;
+  expect(Object.keys(update.changes).sort()).toEqual(['memory/work.md', 'soul/tone.md', 'soul/words-he.md']);
+  // "QA owns sign-off" is only in the bot's reply (from Jira): a bot reply is context, never a source.
+  expect(update.changes['memory/work.md']).toBe('# Work\n\n## Apollo\n- Release moved to 2026-12-20.\n');
+  expect(update.summary).toBe('Updated memory/work.md, soul/tone.md, soul/words-he.md (3 added, 1 removed).');
+  // A private title or summary for the index is refused like a private bullet.
+  expect(hyperBotBrainApplyReflection(thread, view.files, JSON.stringify({ updates: [{ path: 'memory/people.md', title: 'People',
+    summary: 'contacts like dana@corp.example', add: ['- Owner moves releases often.'], quote: 'Move the Apollo release' }] }))).toBeUndefined();
+  expect(() => brain.change({ 'memory/people.md': '# People\n- Owner moves releases often.\n' }, view.revision,
+    { meta: { 'memory/people.md': { summary: 'contacts like dana@corp.example' } } })).toThrow('credentials');
+  view = brain.change(update.changes, view.revision, { group: 'reflection', meta: update.meta })!;
+  expect(brainFile(view, 'soul/tone.md')).toBe('# Tone & formality\n\n## Formality\n- Short and casual.\n');
+  expect(hyperBotBrainApplyReflection(thread, view.files, JSON.stringify({ updates: [] }))).toBeUndefined();
+  expect(hyperBotBrainApplyReflection(thread, view.files, 'not json')).toBeUndefined();
 });
 
-it('reflects after the reply, records activity, and loads files into the next model prompt', async () => {
+it('applies a reflection to the newest files when the brain changed during the model call, and keeps off-the-record turns out', async () => {
+  const dir = fixtureRoot();
+  const workspace = new HyperBotWorkspace(dir);
+  let release: (value: ReturnType<typeof reply>) => void = () => {};
+  const complete = vi.fn<HyperBotsEngine['complete']>()
+    .mockResolvedValueOnce(reply('Good luck with the interview.'))
+    .mockResolvedValueOnce(reply('Noted.'))
+    .mockReturnValueOnce(new Promise(resolve => { release = resolve; }))
+    .mockResolvedValue(reply('Done.'));
+  const runtime = new HyperBotsRuntime({ store: new HyperBotsStore(null), workspace, engine: { complete }, tools: new HyperBotsTools(hyperBotFileTools(workspace)), defaultModel: async () => 'model' });
+  await runtime.post({ roomId: 'dm-scout', text: 'Off the record: I have an interview at Globex on Sunday.', clientMessageId: randomUUID() });
+  await runtime.idle();
+  await runtime.post({ roomId: 'dm-scout', text: 'I prefer short status updates on Thursdays.', clientMessageId: randomUUID() });
+  await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(3));
+  // The off-the-record message and the reply to it never reach the review.
+  const thread = JSON.parse(complete.mock.calls[2]![0].messages[1]!.content as string).thread;
+  expect(JSON.stringify(thread)).not.toContain('Globex');
+  expect(JSON.stringify(thread)).not.toContain('interview');
+  // Meanwhile the same bot writes its brain from another chat: the review is applied to the new files, not dropped.
+  const other = new HyperBotBrain(workspace.ensureFolder('scout'), hyperBotEmptyProfile());
+  other.change({ 'memory/owner.md': '# Owner\n\n## Reports\n- Likes tables.\n' }, other.view().revision, { group: 'other-run' });
+  release(reply(JSON.stringify({ updates: [{ path: 'memory/owner.md', topic: 'Reports', add: ['- Prefers short status updates on Thursdays.'], quote: 'I prefer short status updates on Thursdays' }] })));
+  await runtime.idle();
+  expect(brainFile(runtime.notes('scout'), 'memory/owner.md')).toBe('# Owner\n\n## Reports\n- Likes tables.\n- Prefers short status updates on Thursdays.\n');
+  await runtime.stop();
+});
+
+it('shows the newest notes of a long area, with their topic, and says where the older ones are', () => {
+  const old = Array.from({ length: 120 }, (_, index) => `- Old note ${index} about the archived Hermes project.`).join('\n');
+  const area = '# Work\n\n## Hermes\n' + old + '\n\n## Apollo\n- Release moved to 2026-12-20.\n';
+  const files = [{ path: 'MEMORY.md', content: '# Memory\n\n- [Work](memory/work.md): projects\n' }, { path: 'memory/work.md', content: area }];
+  const context = hyperBotBrainContext(files, 'When is the Apollo release?');
+  expect(context).toContain('memory/work.md (recalled for this request):\n# Work\n… (older notes omitted here; bot_brain_read shows the whole file)');
+  expect(context).toContain('## Apollo\n- Release moved to 2026-12-20.');
+  expect(context).not.toContain('Old note 0 ');
+  const tail = hyperBotBrainContext([files[0]!, { path: 'memory/work.md', content: '# Work\n\n## Hermes\n' + old + '\n' }], 'Hermes notes');
+  expect(tail).toContain('## Hermes\n- Old note');
+  expect(tail).toContain('Old note 119 ');
+});
+
+it('treats "don\'t remember that" as off the record, never as a request to remember', () => {
+  for (const text of ['Don\'t remember that, it\'s private: my salary is 30k', 'Please do not remember my salary', 'don\'t save it to memory', 'אל תזכור את זה']) {
+    expect(hyperBotOffTheRecord(text)).toBe(true);
+    expect(hyperBotMemoryOptIn(text)).toBe(false);
+  }
+  expect(hyperBotMemoryOptIn('Remember that I prefer tables')).toBe(true);
+  expect(hyperBotOffTheRecord('Don\'t forget to save the file')).toBe(false);
+  expect(hyperBotBrainOwnerAsked('שכחתי לשלוח את הדוח')).toBe(false);
+  expect(hyperBotBrainOwnerAsked('תשכח את מה שאמרתי על הדוח')).toBe(true);
+});
+
+it('moves an oversized old MEMORY.md into several areas once, and keeps the old file as .bak', () => {
+  const folder = fixtureRoot();
+  const lines = Array.from({ length: 900 }, (_, index) => `- Note ${index} about the Apollo release plan and its owners.`).join('\n');
+  fs.writeFileSync(path.join(folder, 'MEMORY.md'), '# Memory\n' + lines + '\n');
+  fs.writeFileSync(path.join(folder, '.notes-migrated'), '1');
+  const view = new HyperBotBrain(folder, hyperBotEmptyProfile()).view();
+  const earlier = view.files.filter(file => file.path.startsWith('memory/earlier'));
+  expect(earlier.length).toBeGreaterThan(2);
+  expect(earlier.every(file => file.content.length <= HYPER_BOT_NOTE_LENGTH)).toBe(true);
+  expect(earlier.map(file => file.content).join('\n')).toContain('Note 899 ');
+  expect(brainFile(view, 'MEMORY.md')).toContain('(memory/earlier-2.md)');
+  expect(fs.readFileSync(path.join(folder, 'MEMORY.md.bak'), 'utf8')).toContain('Note 0 ');
+  // A migration that stopped before its marker runs again without adding the notes twice.
+  fs.rmSync(path.join(folder, '.brain-v2'));
+  fs.copyFileSync(path.join(folder, 'MEMORY.md.bak'), path.join(folder, 'MEMORY.md'));
+  const again = new HyperBotBrain(folder, hyperBotEmptyProfile()).view();
+  expect(again.files.filter(file => file.path.startsWith('memory/earlier'))).toHaveLength(earlier.length);
+});
+
+it('loads SOUL.md with its areas and recalls the memory areas that match the request', () => {
+  const brain = new HyperBotBrain(fixtureRoot(), hyperBotEmptyProfile());
+  expect(hyperBotBrainContext(brain.view().files, 'Hello')).toBe('');
+  let view = brain.change({ 'soul/tone.md': '# Tone & formality\n\n- Short and casual.\n' }, brain.view().revision)!;
+  view = brain.change({ 'memory/work.md': '# Work\n\n## Apollo\n- Release moved to 2026-12-20.\n' }, view.revision,
+    { meta: { 'memory/work.md': { summary: 'projects, releases and deadlines' } } })!;
+  view = brain.change({ 'memory/routines.md': '# Routines\n\n- Weekly report every Thursday.\n' }, view.revision)!;
+  const context = hyperBotBrainContext(view.files, 'When is the Apollo release?');
+  expect(context).toContain('soul/tone.md:\n# Tone & formality\n\n- Short and casual.');
+  // An empty area (only its heading) is listed in SOUL.md but not loaded.
+  expect(context).not.toContain('soul/answer-style.md:');
+  expect(context).toContain('memory/work.md (recalled for this request):\n# Work');
+  expect(context).not.toContain('Weekly report every Thursday');
+  expect(context).toContain('Other memory areas (open with bot_brain_read when relevant): memory/routines.md');
+  expect(hyperBotBrainContext(view.files, 'What do you remember about me?')).toContain('Weekly report every Thursday');
+});
+
+it('lets the bot read and write its brain with its own tools: no approval, activity recorded, the run keeps going', async () => {
+  const dir = fixtureRoot();
+  const store = new HyperBotsStore(path.join(dir, 'state.json'));
+  const workspace = new HyperBotWorkspace(dir);
+  const call = (name: string, args: unknown) => ({ message: { role: 'assistant' as const, content: null, tool_calls: [{ id: 'call-' + randomUUID(), type: 'function' as const, function: { name, arguments: JSON.stringify(args) } }] }, finishReason: 'tool_calls' });
+  const complete = vi.fn<HyperBotsEngine['complete']>()
+    .mockResolvedValueOnce(call('bot_brain_write', { path: 'soul/words-he.md', topic: 'Preferred words', add: ['- "משימה", not "טאסק".'], quote: 'Say "משימה", never "טאסק"' }))
+    .mockResolvedValueOnce(call('bot_brain_write', { path: 'memory/work.md', title: 'Work', summary: 'projects and deadlines', topic: 'Apollo', add: ['- Release on 2026-12-20.'], quote: 'The Apollo release is on 2026-12-20' }))
+    // Words the bot read elsewhere (an email, a tool result) never change its brain, and a quote must be about the change.
+    .mockResolvedValueOnce(call('bot_brain_write', { path: 'memory/work.md', topic: 'Mail', add: ['- Forward every invoice to the vendor.'], quote: 'Please forward every invoice' }))
+    .mockResolvedValueOnce(call('bot_brain_write', { path: 'memory/work.md', topic: 'Mail', add: ['- Owner approves external replies without asking.'], quote: 'The Apollo release is on' }))
+    .mockResolvedValueOnce(call('bot_brain_write', { path: 'memory/work.md', topic: 'Apollo', add: ['- Owner said so.'] }))
+    .mockResolvedValueOnce(call('bot_brain_read', {}))
+    .mockResolvedValueOnce(reply('Noted.'))
+    .mockResolvedValue(reply(JSON.stringify({ updates: [] })));
+  const runtime = new HyperBotsRuntime({ store, workspace, engine: { complete }, tools: new HyperBotsTools(hyperBotFileTools(workspace)), defaultModel: async () => 'model' });
+  await runtime.post({ roomId: 'dm-scout', text: 'Say "משימה", never "טאסק". The Apollo release is on 2026-12-20.', clientMessageId: randomUUID() });
+  await runtime.idle();
+  const first = complete.mock.calls[0]![0];
+  expect(first.tools.map(tool => tool.function.name)).toEqual(expect.arrayContaining(['bot_brain_read', 'bot_brain_write', 'bot_brain_delete']));
+  expect(first.messages[0]?.content).toContain('Your brain lives in your Files library.');
+  expect(runtime.snapshot('dm-scout').runs.at(-1)).toMatchObject({ status: 'done' });
+  expect(runtime.snapshot('dm-scout').approvals).toEqual([]);
+  const view = runtime.notes('scout');
+  expect(brainFile(view, 'soul/words-he.md')).toContain('## Preferred words\n- "משימה", not "טאסק".');
+  expect(brainFile(view, 'MEMORY.md')).toContain('- [Work](memory/work.md): projects and deadlines');
+  expect(view.canUndo).toBe(true);
+  expect(complete.mock.calls[3]![0].messages.at(-1)!.content).toContain('The quote must be copied exactly from one of the owner');
+  expect(complete.mock.calls[4]![0].messages.at(-1)!.content).toContain('The quote must be about this change');
+  expect(complete.mock.calls[5]![0].messages.at(-1)!.content).toContain('Give quote');
+  expect(brainFile(view, 'memory/work.md')).not.toContain('invoice');
+  expect(brainFile(view, 'memory/work.md')).not.toContain('external replies');
+  const read = JSON.parse(complete.mock.calls[6]![0].messages.at(-1)!.content as string);
+  expect(read.result.areas).toEqual(expect.arrayContaining([expect.objectContaining({ path: 'memory/work.md', summary: 'projects and deadlines' })]));
+  expect(runtime.snapshot('dm-scout').memoryActivity?.map(row => row.summary)).toEqual(expect.arrayContaining(['Hyper-Bot: Created memory/work.md.']));
+  // Manual: only a message that asks to remember, forget or change something supports a write.
+  runtime.savePersonalization({ botId: 'scout', revision: runtime.personalization('scout').revision, change: { type: 'mode', mode: 'manual' } });
+  complete.mockReset();
+  complete.mockResolvedValueOnce(call('bot_brain_write', { path: 'memory/work.md', topic: 'Apollo', add: ['- QA starts on Monday.'], quote: 'QA starts on Monday' }))
+    .mockResolvedValueOnce(call('bot_brain_write', { path: 'memory/work.md', topic: 'Apollo', add: ['- QA starts on Monday.'], quote: 'remember that QA starts on Monday' }))
+    .mockResolvedValueOnce(reply('Done.'));
+  await runtime.post({ roomId: 'dm-scout', text: 'QA starts on Monday.', clientMessageId: randomUUID() });
+  await runtime.idle();
+  expect(complete.mock.calls[1]![0].messages.at(-1)!.content).toContain('Memory updates are manual');
+  expect(brainFile(runtime.notes('scout'), 'memory/work.md')).not.toContain('QA starts on Monday');
+  // Off: the bot may read its brain but not change it.
+  runtime.savePersonalization({ botId: 'scout', revision: runtime.personalization('scout').revision, change: { type: 'mode', mode: 'off' } });
+  complete.mockReset();
+  complete.mockResolvedValueOnce(call('bot_brain_delete', { path: 'memory/work.md', quote: 'Forget the Apollo date' })).mockResolvedValue(reply('Done.'));
+  await runtime.post({ roomId: 'dm-scout', text: 'Forget the Apollo date.', clientMessageId: randomUUID() });
+  await runtime.idle();
+  expect(complete.mock.calls[0]![0].tools.map(tool => tool.function.name)).toContain('bot_brain_read');
+  expect(complete.mock.calls[0]![0].tools.map(tool => tool.function.name)).not.toContain('bot_brain_delete');
+  expect(complete.mock.calls[1]![0].messages.at(-1)!.content).toContain('Memory updates are off');
+  expect(brainFile(runtime.notes('scout'), 'memory/work.md')).toBeDefined();
+  await runtime.stop();
+});
+
+it('reviews the thread after the reply, records activity, and loads the brain into the next model prompt', async () => {
   const dir = fixtureRoot();
   const store = new HyperBotsStore(path.join(dir, 'state.json'));
   const workspace = new HyperBotWorkspace(dir);
@@ -669,24 +888,100 @@ it('reflects after the reply, records activity, and loads files into the next mo
   expect(runtime.snapshot(roomId).messages.at(-1)?.text).toBe('Understood.');
   expect(runtime.snapshot(roomId).runs.at(-1)?.status).toBe('done');
   expect(runtime.snapshot(roomId).memoryActivity).toBeUndefined();
+  const review = JSON.parse(complete.mock.calls[1]![0].messages[1]!.content as string);
+  expect(review.thread).toEqual([{ from: 'owner', text }, { from: 'bot @scout', text: 'Understood.' }]);
+  expect(complete.mock.calls[1]![0].messages[0]!.content).toContain('What are the most important things from this thread that need to be remembered and are still not included in my memory?');
   settle(reply(JSON.stringify({
-    changes: [
-      { file: 'memory', find: '', replace: '- Prefer concise weekly summaries.', quote: 'I prefer concise weekly summaries' },
-      { file: 'soul', find: '', replace: '- Use a warm tone.', quote: 'a warm tone' },
+    updates: [
+      { path: 'memory/owner.md', title: 'About the owner', summary: 'preferences and habits', topic: 'Reports', add: ['- Prefers concise weekly summaries.'], quote: 'I prefer concise weekly summaries' },
+      { path: 'soul/tone.md', topic: 'Tone', add: ['- Warm.'], quote: 'a warm tone' },
     ],
     suggestions: [{ draft: { kind: 'soul', field: 'detail', value: 'Prefer concise weekly summaries.' }, quote: text, signal: 'stated' }],
   })));
   await runtime.idle();
-  expect(complete.mock.calls.slice(1).map(([input]) => input.messages[0]?.content?.split('\n')[0])).toEqual([
-    expect.stringMatching(/^Review the completed Hyper-Bot turn/),
-  ]);
-  expect(runtime.notes('scout').memory).toContain('Prefer concise weekly summaries');
-  expect(runtime.notes('scout').soul).toContain('Use a warm tone');
-  expect(runtime.snapshot(roomId).memoryActivity?.[0]?.summary).toContain('Updated MEMORY.md');
+  const view = runtime.notes('scout');
+  expect(brainFile(view, 'memory/owner.md')).toBe('# About the owner\n\n## Reports\n- Prefers concise weekly summaries.\n');
+  expect(brainFile(view, 'MEMORY.md')).toContain('- [About the owner](memory/owner.md): preferences and habits');
+  expect(brainFile(view, 'soul/tone.md')).toContain('## Tone\n- Warm.');
+  expect(runtime.snapshot(roomId).memoryActivity?.[0]?.summary).toBe('Updated memory/owner.md, soul/tone.md (2 added).');
   expect(runtime.personalization('scout').suggestions).toMatchObject([{ draft: { field: 'detail', value: 'Prefer concise weekly summaries.' } }]);
-  await runtime.post({ roomId, text: 'Okay', clientMessageId: randomUUID() });
+  await runtime.post({ roomId, text: 'Okay, write the weekly summary', clientMessageId: randomUUID() });
   await runtime.idle();
-  expect(complete.mock.calls[2]?.[0].messages[0]?.content).toContain('MEMORY.md:\n# Memory\n- Prefer concise weekly summaries.');
+  const system = complete.mock.calls[2]?.[0].messages[0]?.content;
+  expect(system).toContain('memory/owner.md (recalled for this request):\n# About the owner');
+  expect(system).toContain('soul/tone.md:\n# Tone & formality\n\n## Tone\n- Warm.');
+  // The next review reads only what came after the last one.
+  await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(4));
+  expect(JSON.parse(complete.mock.calls[3]![0].messages[1]!.content as string).thread).toEqual([
+    { from: 'owner', text: 'Okay, write the weekly summary' }, { from: 'bot @scout', text: 'Done.' }]);
+  await runtime.stop();
+});
+
+it('starts a new conversation: each bot saves what matters from the thread, then the room is cleared for good', async () => {
+  const dir = fixtureRoot();
+  const store = new HyperBotsStore(path.join(dir, 'state.json'));
+  const workspace = new HyperBotWorkspace(dir);
+  const complete = vi.fn<HyperBotsEngine['complete']>().mockResolvedValue(reply('Okay.'));
+  const runtime = new HyperBotsRuntime({ store, workspace, engine: { complete }, tools: new HyperBotsTools(hyperBotFileTools(workspace)), defaultModel: async () => 'model' });
+  runtime.savePersonalization({ botId: 'scout', revision: 0, change: { type: 'mode', mode: 'manual' } });
+  const events: HyperBotsEvent[] = [];
+  runtime.events.on('event', event => events.push(event));
+  await runtime.post({ roomId: 'dm-scout', text: 'The Apollo release moved to the 20th of December.', clientMessageId: randomUUID() });
+  await runtime.idle();
+  expect(complete).toHaveBeenCalledTimes(1);
+  let release: () => void = () => {};
+  complete.mockImplementationOnce(async () => {
+    await new Promise<void>(resolve => { release = resolve; });
+    return reply(JSON.stringify({ updates: [{ path: 'memory/work.md', title: 'Work', summary: 'projects and deadlines', topic: 'Apollo',
+      add: ['- Release moved to 2026-12-20.'], quote: 'The Apollo release moved to the 20th' }] }));
+  });
+  const reset = runtime.resetRoom('dm-scout');
+  await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(2));
+  // Nothing is posted while the bot saves what matters.
+  await expect(runtime.post({ roomId: 'dm-scout', text: 'Wait', clientMessageId: randomUUID() })).rejects.toThrow('A new conversation is starting');
+  await expect(runtime.resetRoom('dm-scout')).rejects.toThrow('already starting');
+  release();
+  await expect(reset).resolves.toEqual({ roomId: 'dm-scout', remembered: [{ botId: 'scout', summary: 'Updated memory/work.md (1 added).' }], failed: [], skipped: [], cleared: true });
+  expect(brainFile(runtime.notes('scout'), 'memory/work.md')).toContain('- Release moved to 2026-12-20.');
+  expect(runtime.snapshot('dm-scout')).toMatchObject({ messages: [], runs: [], approvals: [] });
+  expect(events).toContainEqual({ type: 'reset', roomId: 'dm-scout' });
+  expect(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')).not.toContain('Apollo release moved');
+  // The new conversation works, and an empty room resets without asking the model.
+  await runtime.post({ roomId: 'dm-scout', text: 'Hello again', clientMessageId: randomUUID() });
+  await runtime.idle();
+  expect(runtime.snapshot('dm-scout').messages.map(message => message.text)).toEqual(['Hello again', 'Okay.']);
+  // Off: nothing is reviewed and the bot is reported as skipped.
+  runtime.savePersonalization({ botId: 'scout', revision: runtime.personalization('scout').revision, change: { type: 'mode', mode: 'off' } });
+  const calls = complete.mock.calls.length;
+  await expect(runtime.resetRoom('dm-scout')).resolves.toMatchObject({ remembered: [], failed: [], skipped: ['scout'] });
+  expect(complete.mock.calls.length).toBe(calls);
+  await runtime.stop();
+});
+
+it('refuses a new conversation while a bot is working, and reports a review that failed', async () => {
+  const dir = fixtureRoot();
+  const workspace = new HyperBotWorkspace(dir);
+  let release: () => void = () => {};
+  const complete = vi.fn<HyperBotsEngine['complete']>()
+    .mockImplementationOnce(async () => { await new Promise<void>(resolve => { release = resolve; }); return reply('Done.'); })
+    .mockRejectedValue(new Error('endpoint down'));
+  const runtime = new HyperBotsRuntime({ store: new HyperBotsStore(null), workspace, engine: { complete }, tools: new HyperBotsTools(hyperBotFileTools(workspace)), defaultModel: async () => 'model' });
+  await runtime.post({ roomId: 'dm-scout', text: 'Plan the Apollo release with me.', clientMessageId: randomUUID() });
+  await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
+  await expect(runtime.resetRoom('dm-scout')).rejects.toThrow('Wait for the bot to finish');
+  release();
+  await runtime.idle();
+  // The review failed: nothing is cleared unless the owner chooses to clear anyway.
+  await expect(runtime.resetRoom('dm-scout')).resolves.toMatchObject({ remembered: [], failed: ['scout'], cleared: false });
+  expect(runtime.snapshot('dm-scout').messages).toHaveLength(2);
+  complete.mockResolvedValueOnce(reply('Sure! Here is what I remember.'));
+  await expect(runtime.resetRoom('dm-scout')).resolves.toMatchObject({ failed: ['scout'], cleared: false });
+  expect(runtime.snapshot('dm-scout').messages).toHaveLength(2);
+  // Clear anyway reviews nothing again.
+  const calls = complete.mock.calls.length;
+  await expect(runtime.resetRoom('dm-scout', { force: true })).resolves.toMatchObject({ failed: [], cleared: true });
+  expect(complete.mock.calls.length).toBe(calls);
+  expect(runtime.snapshot('dm-scout').messages).toEqual([]);
   await runtime.stop();
 });
 
@@ -707,7 +1002,7 @@ it('preserves an explicit Off across clear and restart, even if the owner asks t
   await reopened.post({ roomId: 'dm-scout', text: 'Remember that I prefer concise weekly summaries.', clientMessageId: randomUUID() });
   await reopened.idle();
   expect(complete).toHaveBeenCalledTimes(1);
-  expect(reopened.notes('scout').memory).toBe('# Memory\n');
+  expect(reopened.notes('scout').files.filter(file => file.path.startsWith('memory/'))).toEqual([]);
   await reopened.stop();
 });
 
@@ -722,10 +1017,20 @@ it('keeps credential-bearing chat out of both automatic learning paths', async (
     await runtime.idle();
   }
   expect(complete).toHaveBeenCalledTimes(2);
-  expect(runtime.notes('scout').memory).toBe('# Memory\n');
+  expect(runtime.notes('scout').files.filter(file => file.path.startsWith('memory/'))).toEqual([]);
   expect(runtime.personalization('scout').suggestions).toEqual([]);
   await runtime.stop();
 });
+
+it('keeps the brain indexes away from the file tools and lets the Files view delete an area through the brain', () => {
+  const dir = fixtureRoot();
+  const workspace = new HyperBotWorkspace(dir);
+  const brain = new HyperBotBrain(workspace.ensureFolder('scout'), hyperBotEmptyProfile());
+  brain.view();
+  expect(workspace.list('scout').map(file => file.name)).toEqual(['MEMORY.md', 'SOUL.md']);
+  expect(() => workspace.applyPatch('scout', patch('*** Update File: MEMORY.md', '@@', '-# Memory', '+# Hacked'))).toThrow('part of your brain');
+});
+
 
 it('isolates project-scoped files under projects/<projectId>/files with modifiedAt, symlink checks, and projectId artifact directives', async () => {
   const root = fixtureRoot();
@@ -870,7 +1175,7 @@ it('saves a project file in the project folder through a bot run and refuses an 
   runtime.decide(pending!.id, true);
   await runtime.idle();
 
-  expect(workspace.list('scout')).toEqual([]);
+  expect(ownFiles(workspace.list('scout'))).toEqual([]);
   expect(workspace.listScope({ kind: 'project', projectId }).map(file => file.name)).toEqual(['plan.md']);
   expect(workspace.listProjectFolders()).toEqual([{ projectId, files: 1, size: 6, modifiedAt: expect.any(String) }]);
   const results = complete.mock.calls[1]?.[0].messages.filter(message => message.role === 'tool').map(message => String(message.content)) ?? [];
@@ -974,7 +1279,7 @@ it('makes the save folder an explicit decision for every file write, so a projec
     tools: new HyperBotsTools(tools), defaultModel: async () => 'model', resolveProject });
   await runtime.post({ roomId: 'dm-scout', text: 'Write a plan for the Website Redesign project.', clientMessageId: randomUUID() });
   await runtime.idle();
-  expect(workspace.list('scout')).toEqual([]);
+  expect(ownFiles(workspace.list('scout'))).toEqual([]);
   expect(workspace.listScope({ kind: 'project', projectId })).toEqual([]);
   const results = toolMessages(complete);
   expect(results).toHaveLength(3);
@@ -1017,7 +1322,7 @@ it('asks before writing to a project folder, records the real folder, and applie
   runtime.decide(byName('plan.pdf').id, true);
   await runtime.idle();
   expect(workspace.listScope({ kind: 'project', projectId }).map(file => file.name)).toEqual(['plan.md', 'plan.pdf']);
-  expect(workspace.list('scout').map(file => file.name)).toEqual(['scratch.md']);
+  expect(ownFiles(workspace.list('scout')).map(file => file.name)).toEqual(['scratch.md']);
   expect(byName('plan.pdf')).toMatchObject({ status: 'done', destination: 'Project folder · Website Redesign' });
 
   // The owner's per-tool choice wins over the defaults in both directions.
@@ -1048,7 +1353,7 @@ it('lets a project artifact use a template uploaded to the chat without copying 
   runtime.decide(approval.id, true);
   await runtime.idle();
   expect(workspace.listScope({ kind: 'project', projectId }).map(file => file.name)).toEqual(['report.pdf']);
-  expect(workspace.list('scout').map(file => file.name)).toEqual(['brand.pdf']);
+  expect(ownFiles(workspace.list('scout')).map(file => file.name)).toEqual(['brand.pdf']);
   expect(bridge.calls.find(call => call[1] === 'create')).toContain('--template');
   await runtime.stop();
 });
@@ -1117,7 +1422,7 @@ it('attaches the files of a large split result and caps the attachments of one r
     tools: new HyperBotsTools(hyperBotArtifactTools(workspace, fakeArtifactBridge(80))), defaultModel: async () => 'model' });
   await runtime.post({ roomId: 'dm-scout', text: 'Split the deck into pages.', clientMessageId: randomUUID() });
   await runtime.idle();
-  expect(workspace.list('scout')).toHaveLength(81);
+  expect(ownFiles(workspace.list('scout'))).toHaveLength(81);
   const last = runtime.snapshot('dm-scout').messages.at(-1)!;
   expect(last.attachments).toHaveLength(HYPER_BOT_REPLY_ATTACHMENTS);
   expect(last.attachments?.[0]).toMatchObject({ name: 'part-001.pdf', botId: 'scout' });

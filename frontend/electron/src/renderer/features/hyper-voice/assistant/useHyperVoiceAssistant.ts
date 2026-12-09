@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   HyperAssistantBotCandidate,
   HyperAssistantConfirmedPerson,
+  HyperAssistantDispatchInput,
   HyperAssistantIntent,
   HyperAssistantPerson,
   HyperAssistantPersonSlot,
@@ -32,16 +33,13 @@ import {
 } from '@shared/hyper-voice/speechShared';
 import { createBrowserPcmCapture } from '../speech/browserPcmCapture';
 import { chooseRecordingMicrophone } from '../speech/browserMicrophones';
-import { bindAudioGrant, chooseAudioDestination, readCleanupGrant, useAudioChoice } from '../speech/voiceConsent';
+import { bindAudioGrant, readCleanupGrant, useAudioChoice } from '../speech/voiceConsent';
 import { useClientSettings } from '../settings';
 import {
-  downloadEnvironmentSpeechModel,
-  getEnvironmentSpeechModels,
   getEnvironmentSpeechStatus,
   openSpeechStream,
   postProcessEnvironmentTranscript,
   requireCloudSpeechKey,
-  selectEnvironmentSpeechModel,
   throwIfVoiceTranscriptionAborted,
   transcribeCloudPcm,
   transcribeEnvironmentPcm,
@@ -50,12 +48,14 @@ import {
 } from '../runtime';
 import { runEnvironmentSpeech } from '../environment';
 import type { HyperVoiceSpherePhase } from './HyperVoiceSphere';
+import { useHyperVoiceDock } from './HyperVoiceDock';
+import { HyperVoiceSetupModelMissingError, useHyperVoiceModelDownload } from './HyperVoiceModelDownload';
 
-export const MULTILINGUAL_RECOMMENDED_MODEL_ID = 'handy-computer/whisper-large-v3-turbo-gguf';
+export { MULTILINGUAL_RECOMMENDED_MODEL_ID } from './HyperVoiceModelDownload';
 
 export const VOICE_VAD_SPEECH_THRESHOLD = 0.08;
 export const VOICE_VAD_MIN_SPEECH_MS = 250;
-export const VOICE_VAD_SILENCE_MS = 1_800;
+export const VOICE_VAD_SILENCE_MS = 1_260;
 export const VOICE_VAD_INITIAL_GRACE_MS = 6_000;
 
 export const OVERLAY_SIZE_COMPACT = { width: 320, height: 300 } as const;
@@ -76,7 +76,7 @@ export interface HyperVoiceVadConfig {
 /**
  * Pure end-of-utterance Voice Activity Detection tracker:
  * - Arms silence auto-stop once continuous voiced audio exceeds `minSpeechMs`.
- * - Fires `'auto-stop'` after `silenceMs` (~1.8s) of silence following speech.
+ * - Fires `'auto-stop'` after `silenceMs` (~1.26s) of silence following speech.
  * - Fires `'grace-timeout'` if no speech is detected within `initialGraceMs` (~6s).
  */
 export function createHyperVoiceVadTracker(startedAt: number, config: HyperVoiceVadConfig = {}) {
@@ -153,6 +153,8 @@ export function overlayBoundsForPhase(phase: HyperVoiceAssistantPhase): { width:
 }
 
 export interface HyperVoiceExecutionState {
+  /** What the owner said or typed for this turn, as the conversation shows it. */
+  readonly ownerText: string;
   readonly roomId: string;
   readonly runId: string | null;
   readonly messageId: string | null;
@@ -166,6 +168,72 @@ export interface HyperVoiceExecutionState {
   readonly reply: { text: string; botId: string } | null;
   readonly error: string | null;
 }
+
+/** One finished turn of the voice conversation: what the owner said or typed, and the bot's reply. */
+export interface HyperVoiceExchange {
+  readonly id: string;
+  readonly ownerText: string;
+  readonly reply: string | null;
+  readonly failed: boolean;
+}
+
+/**
+ * The overlay's voice conversation: one bot in one room, continued by voice (the hotkey) or by typing until the
+ * overlay is hidden. `exchanges` are the earlier turns; the current one is the execution. The room keeps everything.
+ */
+export interface HyperVoiceConversation {
+  readonly roomId: string;
+  readonly botId: string;
+  readonly botName: string;
+  readonly exchanges: readonly HyperVoiceExchange[];
+}
+
+/** A follow-up goes to the conversation's bot in the conversation's room, so the bot answers with that history. */
+export function hyperVoiceFollowUpDispatch(
+  conversation: Pick<HyperVoiceConversation, 'roomId' | 'botId'>,
+  text: string,
+  clientMessageId?: string,
+): HyperAssistantDispatchInput {
+  return {
+    botId: conversation.botId,
+    targetRoomId: conversation.roomId,
+    text,
+    confirmedPeople: [],
+    ...(clientMessageId ? { clientMessageId } : {}),
+  };
+}
+
+/** Moves the turn that just finished into the conversation, before the next one starts. */
+export function hyperVoiceArchiveTurn(
+  conversation: HyperVoiceConversation,
+  turn: { readonly ownerText: string; readonly reply: string | null; readonly failed: boolean; readonly id: string },
+): HyperVoiceConversation {
+  if (!turn.ownerText.trim()) return conversation;
+  return { ...conversation, exchanges: [...conversation.exchanges, turn] };
+}
+
+export type HyperVoiceTriggerAction = 'expand' | 'stop' | 'follow-up' | 'listen' | 'ignore';
+
+/**
+ * What the hotkey or tray does: bring a docked overlay back, finish listening, continue the conversation once an answer
+ * (or a failed follow-up) is on screen, or start a new command.
+ */
+export function hyperVoiceTriggerAction(input: {
+  readonly phase: HyperVoiceAssistantPhase;
+  readonly away: boolean;
+  readonly conversation: boolean;
+}): HyperVoiceTriggerAction {
+  if (input.away) return 'expand';
+  if (input.phase === 'listening') return 'stop';
+  if (input.conversation && (input.phase === 'done' || input.phase === 'error')) return 'follow-up';
+  if (input.phase === 'idle' || input.phase === 'done' || input.phase === 'error' || input.phase === 'needs-setup') {
+    return 'listen';
+  }
+  return 'ignore';
+}
+
+const newClientMessageId = () =>
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : undefined;
 
 interface ActiveCapture {
   readonly abort: AbortController;
@@ -210,6 +278,7 @@ export function useHyperVoiceAssistant() {
   const { tr: translate } = useTr();
   const audioChoice = useAudioChoice();
   const clientSettings = useClientSettings();
+  const answerAttention = clientSettings.voiceAnswerAttention;
   const grant = audioChoice === 'off' ? null : audioChoice;
   const cloudDest = grant?.destination.kind === 'cloud' ? grant.destination : undefined;
   const cloudProvider: CloudSpeechProvider | undefined = cloudDest?.provider;
@@ -223,8 +292,6 @@ export function useHyperVoiceAssistant() {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [englishOnlyLocalModel, setEnglishOnlyLocalModel] = useState(false);
   const [missingLocalModel, setMissingLocalModel] = useState(false);
-  const [downloadingModel, setDownloadingModel] = useState(false);
-  const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
 
   // Step 1 confirmation state
   const [plan, setPlan] = useState<HyperVoiceCommandPlan | null>(null);
@@ -237,6 +304,27 @@ export function useHyperVoiceAssistant() {
   // Step 2 execution & inline Outlook approval state
   const [execution, setExecution] = useState<HyperVoiceExecutionState | null>(null);
   const [decidingIds, setDecidingIds] = useState<string[]>([]);
+
+  // The voice conversation: kept while the overlay is open, so the owner can follow up by voice or by typing.
+  const [conversation, setConversationState] = useState<HyperVoiceConversation | null>(null);
+  const conversationRef = useRef<HyperVoiceConversation | null>(null);
+  const setConversation = useCallback((next: HyperVoiceConversation | null) => {
+    conversationRef.current = next;
+    setConversationState(next);
+  }, []);
+  // The owner's words for the turn in flight, shown before the bot's run exists.
+  const [pendingOwnerText, setPendingOwnerText] = useState<string | null>(null);
+  // Bot the microphone is listening to a follow-up for; null for a new command.
+  const [followUpBot, setFollowUpBot] = useState<string | null>(null);
+  const followUpRef = useRef(false);
+  const executionRef = useRef(execution);
+  executionRef.current = execution;
+  const pendingOwnerTextRef = useRef(pendingOwnerText);
+  pendingOwnerTextRef.current = pendingOwnerText;
+  // Set once sendFollowUp exists below; a finished voice follow-up calls it.
+  const sendFollowUpRef = useRef<
+    ((text: string, options?: { readonly voiceReplacements?: HyperVoiceReplacementRules }) => Promise<void>) | null
+  >(null);
 
   const analyserRef = useRef<AnalyserNode | null>(null);
   const levelRef = useRef<number>(0);
@@ -259,6 +347,16 @@ export function useHyperVoiceAssistant() {
   const cloudRef = useRef({ provider: cloudProvider, model: cloudModel });
   cloudRef.current = { provider: cloudProvider, model: cloudModel };
   const generationRef = useRef(0);
+
+  // While Hyper-Bot thinks, the overlay docks to the screen corner as a pill (HyperVoiceDock).
+  const dock = useHyperVoiceDock({
+    phase,
+    execution,
+    attention: answerAttention,
+    cardBounds: () => overlayBoundsForPhase(phaseRef.current),
+  });
+  const dockRef = useRef(dock);
+  dockRef.current = dock;
 
   const clearTimers = useCallback(() => {
     if (elapsedTimerRef.current) {
@@ -489,6 +587,10 @@ export function useHyperVoiceAssistant() {
         return;
       }
       captureSessionRef.current = null;
+      if (followUpRef.current && conversationRef.current && sendFollowUpRef.current) {
+        await sendFollowUpRef.current(finalTranscript, { voiceReplacements: settingsRef.current.voiceReplacements });
+        return;
+      }
       if (!finalTranscript) {
         setPreview(null);
         setPhase('idle');
@@ -504,15 +606,23 @@ export function useHyperVoiceAssistant() {
     }
   }, [cancelRevokedCapture, clearTimers, disposeCapture, parseTranscript]);
 
-  const startListening = useCallback(async () => {
+  const startListening = useCallback(async (options?: { readonly followUp?: boolean }) => {
     disposeCapture();
     const gen = ++generationRef.current;
+    const followUp = Boolean(options?.followUp && conversationRef.current);
+    followUpRef.current = followUp;
+    setFollowUpBot(followUp ? conversationRef.current!.botName : null);
     setErrorMessage(null);
     setStatusNotice(null);
     setPreview(null);
-    setPlan(null);
-    setExecution(null);
     setElapsedSeconds(0);
+    if (!followUp) {
+      // A new command starts a new conversation; the bot's room keeps the old one.
+      setPlan(null);
+      setExecution(null);
+      setConversation(null);
+      setPendingOwnerText(null);
+    }
 
     const currentGrant = grantRef.current;
     if (!currentGrant) {
@@ -577,7 +687,8 @@ export function useHyperVoiceAssistant() {
             void stopAndProcess();
           } else if (action === 'grace-timeout') {
             disposeCapture();
-            setPhase('idle');
+            setPhase(followUpRef.current && executionRef.current ? 'done' : 'idle');
+            setFollowUpBot(null);
             setStatusNotice(voiceNotice('hyperVoice.assistant.noSpeech'));
           }
         },
@@ -745,63 +856,45 @@ export function useHyperVoiceAssistant() {
       setErrorMessage(normalizeError(error));
       setPhase('error');
     }
-  }, [cancelRevokedCapture, disposeCapture, probeLocalSpeech, refreshBotsCache, stopAndProcess]);
+  }, [cancelRevokedCapture, disposeCapture, probeLocalSpeech, refreshBotsCache, setConversation, stopAndProcess]);
 
   const cancelAndHide = useCallback(() => {
     generationRef.current += 1;
     disposeCapture();
+    dockRef.current.reset();
+    // Hide, Esc and Cancel end the voice conversation: the next open starts fresh.
+    setConversation(null);
+    setPendingOwnerText(null);
+    setFollowUpBot(null);
+    followUpRef.current = false;
     setPhase('idle');
     setPreview(null);
     setStatusNotice(null);
     setErrorMessage(null);
     void window.hypertask?.desktop?.hideOverlay().catch(() => undefined);
-  }, [disposeCapture]);
+  }, [disposeCapture, setConversation]);
 
-  // Quick-enable local multilingual Whisper Large v3 Turbo from the setup card.
-  const enableLocalMultilingualVoice = useCallback(async () => {
-    setDownloadingModel(true);
-    setDownloadProgress(0);
-    setErrorMessage(null);
-    try {
-      chooseAudioDestination({ kind: 'environment' });
-      const catalog = await runEnvironmentSpeech(getEnvironmentSpeechModels(false));
-      const target =
-        catalog.models.find((m) => m.id === MULTILINGUAL_RECOMMENDED_MODEL_ID) ??
-        catalog.models.find((m) => m.languages.includes('he') && m.languages.includes('en')) ??
-        catalog.models[0];
-      if (!target) {
-        throw new HyperVoiceNoticeError({ key: 'hyperVoice.useHyperVoiceAssistant.noLocalSpeechModelWasFound' });
-      }
-      if (target.state !== 'installed') {
-        const poll = setInterval(() => {
-          void runEnvironmentSpeech(getEnvironmentSpeechModels(false))
-            .then((next) => {
-              const entry = next.models.find((m) => m.id === target.id);
-              if (entry?.downloaded && entry.size > 0) {
-                setDownloadProgress(Math.min(99, Math.round((entry.downloaded / entry.size) * 100)));
-              }
-            })
-            .catch(() => undefined);
-        }, 700);
-        try {
-          await runEnvironmentSpeech(downloadEnvironmentSpeechModel(target.id));
-        } finally {
-          clearInterval(poll);
-        }
-      }
-      await runEnvironmentSpeech(selectEnvironmentSpeechModel(target.id));
-      setDownloadProgress(100);
+  // Quick-enable local multilingual Whisper Large v3 Turbo from the setup card; a second click stops the download.
+  const modelDownload = useHyperVoiceModelDownload({
+    active: phase === 'needs-setup',
+    onInstalled: () => {
       setMissingLocalModel(false);
       setEnglishOnlyLocalModel(false);
-      setDownloadingModel(false);
       setPhase('idle');
       setStatusNotice(voiceNotice('hyperVoice.assistant.multilingualModelReady'));
-    } catch (error) {
-      setDownloadingModel(false);
-      setDownloadProgress(null);
-      setErrorMessage(normalizeError(error));
-    }
-  }, []);
+    },
+    onError: (error) =>
+      setErrorMessage(
+        error instanceof HyperVoiceSetupModelMissingError
+          ? voiceNotice('hyperVoice.useHyperVoiceAssistant.noLocalSpeechModelWasFound')
+          : normalizeError(error),
+      ),
+  });
+  const { start: startModelDownload, stop: stopModelDownload } = modelDownload;
+  const enableLocalMultilingualVoice = useCallback(async () => {
+    setErrorMessage(null);
+    await startModelDownload();
+  }, [startModelDownload]);
 
   // Step 1 mutation helpers
   const selectBot = useCallback((botId: string) => {
@@ -1025,7 +1118,16 @@ export function useHyperVoiceAssistant() {
         return;
       }
       if (!selectedBot) return;
+      const ownerText = commandText.trim();
+      setConversation({
+        roomId: result.roomId,
+        botId: result.botId ?? selectedBot.id,
+        botName: result.botName ?? selectedBot.name,
+        exchanges: [],
+      });
+      setPendingOwnerText(null);
       setExecution({
+        ownerText,
         roomId: result.roomId,
         runId: result.runId ?? null,
         messageId: result.messageId ?? null,
@@ -1050,6 +1152,7 @@ export function useHyperVoiceAssistant() {
     cancelAndHide,
     commandChanged,
     commandText,
+    setConversation,
     parseTranscript,
     enableMissingTools,
     missingTools,
@@ -1106,6 +1209,83 @@ export function useHyperVoiceAssistant() {
     [decidingIds, execution, syncExecutionSnapshot],
   );
 
+  /**
+   * Continues the conversation: the turn on screen moves into the thread, and the owner's words go to the same bot in
+   * the same room. Voice follow-ups get the owner's voice replacements, like a spoken command.
+   */
+  const sendFollowUp = useCallback(
+    async (rawText: string, options?: { readonly voiceReplacements?: HyperVoiceReplacementRules }) => {
+      const current = conversationRef.current;
+      const api = window.hypertask?.assistant;
+      if (!current || !api) return;
+      const text = (options?.voiceReplacements
+        ? hyperApplyVoiceReplacements(rawText.trim(), options.voiceReplacements)
+        : rawText
+      ).trim();
+      followUpRef.current = false;
+      setFollowUpBot(null);
+      setPreview(null);
+      if (!text) {
+        setPhase(executionRef.current ? 'done' : 'error');
+        setStatusNotice(voiceNotice(
+          options?.voiceReplacements && rawText.trim() ? 'hyperVoice.assistant.emptyAfterReplacements' : 'hyperVoice.assistant.didNotCatch',
+        ));
+        return;
+      }
+      const gen = ++generationRef.current;
+      const finished = executionRef.current;
+      const finishedText = finished?.ownerText ?? pendingOwnerTextRef.current;
+      const thread = finishedText
+        ? hyperVoiceArchiveTurn(current, {
+            id: finished?.messageId ?? `turn-${current.exchanges.length}`,
+            ownerText: finishedText,
+            reply: finished?.reply?.text ?? null,
+            failed: phaseRef.current === 'error',
+          })
+        : current;
+      setConversation(thread);
+      setPendingOwnerText(text);
+      setExecution(null);
+      setErrorMessage(null);
+      setStatusNotice(null);
+      phaseRef.current = 'executing';
+      setPhase('executing');
+      try {
+        const result = await api.dispatch(hyperVoiceFollowUpDispatch(thread, text, newClientMessageId()));
+        if (gen !== generationRef.current) return;
+        if (!result.ok || !result.roomId) {
+          setErrorMessage(result.error ? { text: result.error } : voiceNotice('hyperVoice.assistant.dispatchFailed'));
+          setPhase('error');
+          return;
+        }
+        if (result.roomId !== thread.roomId) setConversation({ ...thread, roomId: result.roomId });
+        setPendingOwnerText(null);
+        setExecution({
+          ownerText: text,
+          roomId: result.roomId,
+          runId: result.runId ?? null,
+          messageId: result.messageId ?? null,
+          botId: result.botId ?? thread.botId,
+          botName: result.botName ?? thread.botName,
+          dispatchedText: result.dispatchedText ?? text,
+          runStatus: 'running',
+          pendingApprovals: [],
+          decidedApprovals: [],
+          botSettings: finished?.botSettings ?? null,
+          reply: null,
+          error: null,
+        });
+        await syncExecutionSnapshot(result.roomId, result.runId ?? null, result.messageId ?? null, gen);
+      } catch (error) {
+        if (gen !== generationRef.current) return;
+        setErrorMessage(normalizeError(error));
+        setPhase('error');
+      }
+    },
+    [setConversation, syncExecutionSnapshot],
+  );
+  sendFollowUpRef.current = sendFollowUp;
+
   const openVoiceSettings = useCallback(() => {
     void window.hypertask?.desktop
       ?.openMain({ route: 'settings', settingsPage: 'voice' })
@@ -1120,32 +1300,36 @@ export function useHyperVoiceAssistant() {
   }, [execution?.roomId, plan?.targetRoomId, selectedBot?.roomId]);
 
   const handleSphereClick = useCallback(() => {
-    if (phaseRef.current === 'listening') {
-      void stopAndProcess();
-    } else if (
-      phaseRef.current === 'idle' ||
-      phaseRef.current === 'done' ||
-      phaseRef.current === 'error'
-    ) {
-      void startListening();
-    }
+    const action = hyperVoiceTriggerAction({
+      phase: phaseRef.current,
+      away: false,
+      conversation: conversationRef.current !== null,
+    });
+    if (action === 'stop') void stopAndProcess();
+    else if (action === 'follow-up') void startListening({ followUp: true });
+    else if (action === 'listen' && phaseRef.current !== 'needs-setup') void startListening();
   }, [startListening, stopAndProcess]);
 
   // Listen to global hotkey / tray triggers and overlay hidden notifications from main.
   useEffect(() => {
     const off = window.hypertask?.desktop?.onOverlayEvent?.((event) => {
       if (event.type === 'trigger') {
-        if (phaseRef.current === 'listening') {
-          void stopAndProcess();
-        } else if (
-          phaseRef.current === 'idle' ||
-          phaseRef.current === 'done' ||
-          phaseRef.current === 'error' ||
-          phaseRef.current === 'needs-setup'
-        ) {
-          void startListening();
-        }
+        // Docked: bring the card back. Answer on screen: listen for a follow-up in the same conversation.
+        const action = hyperVoiceTriggerAction({
+          phase: phaseRef.current,
+          away: dockRef.current.isAway(),
+          conversation: conversationRef.current !== null,
+        });
+        if (action === 'expand') dockRef.current.expand();
+        else if (action === 'stop') void stopAndProcess();
+        else if (action === 'follow-up') void startListening({ followUp: true });
+        else if (action === 'listen') void startListening();
       } else if (event.type === 'hidden') {
+        dockRef.current.reset();
+        setConversation(null);
+        setPendingOwnerText(null);
+        setFollowUpBot(null);
+        followUpRef.current = false;
         if (phaseRef.current === 'preparing' || phaseRef.current === 'listening') {
           generationRef.current += 1;
           disposeCapture();
@@ -1160,7 +1344,7 @@ export function useHyperVoiceAssistant() {
     return () => {
       off?.();
     };
-  }, [disposeCapture, startListening, stopAndProcess]);
+  }, [disposeCapture, setConversation, startListening, stopAndProcess]);
 
   // Global keyboard shortcuts inside the overlay window: Esc cancels/hides, Enter finishes listening.
   useEffect(() => {
@@ -1191,14 +1375,14 @@ export function useHyperVoiceAssistant() {
   return {
     phase,
     pinned: isVoiceAssistantPinned(phase),
+    dock: { view: dock.view, signal: dock.signal, expand: dock.expand },
     statusNotice: renderHyperVoiceNotice(statusNotice, translate),
     errorMessage: renderHyperVoiceNotice(errorMessage, translate),
     preview,
     elapsedSeconds,
     englishOnlyLocalModel,
     missingLocalModel,
-    downloadingModel,
-    downloadProgress,
+    modelDownload: modelDownload.view,
     analyserRef,
     levelRef,
     // Step 1
@@ -1220,6 +1404,11 @@ export function useHyperVoiceAssistant() {
     // Step 2
     execution,
     decidingIds,
+    // Conversation
+    conversation,
+    pendingOwnerText,
+    followUpBot,
+    sendFollowUp,
     // Actions
     startListening,
     stopAndProcess,
@@ -1228,6 +1417,7 @@ export function useHyperVoiceAssistant() {
     confirmAndDispatch,
     decideApproval,
     enableLocalMultilingualVoice,
+    stopModelDownload,
     openVoiceSettings,
     openInHyperBot,
     handleSphereClick,

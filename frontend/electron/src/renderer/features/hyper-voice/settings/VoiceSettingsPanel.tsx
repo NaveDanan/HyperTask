@@ -39,7 +39,7 @@ import {
   type SpeechModelUnloadTimeout,
 } from "@shared/hyper-voice/speech";
 import type { HyperVoiceCleanupModels } from "@shared/hyper-voice/api";
-import type { VoiceShortcutMode } from "@shared/hyper-voice/settings";
+import type { VoiceAnswerAttention, VoiceShortcutMode } from "@shared/hyper-voice/settings";
 import {
   cloudSpeechLanguages,
   recommendSpeechModels,
@@ -61,6 +61,7 @@ import {
   getEnvironmentSpeechStatus,
   getSpeechCleanupModels,
   linkEnvironmentSpeechModels,
+  onEnvironmentSpeechModelsChanged,
   pickEnvironmentSpeechModelPath,
   removeEnvironmentSpeechModel,
   runEnvironmentSpeech,
@@ -151,6 +152,16 @@ const SHORTCUT_MODES: Record<VoiceShortcutMode, { label: string; hint: string }>
   toggle: {
     label: msg("Toggle", { $context: "dictation shortcut mode: tap to start and stop" }),
     hint: msg("Tap to start, tap to stop"),
+  },
+};
+const ANSWER_ATTENTION: Record<VoiceAnswerAttention, { label: string; hint: string }> = {
+  interrupt: {
+    label: "hyperVoice.settingsPanel.answerAttentionInterrupt",
+    hint: "hyperVoice.settingsPanel.answerAttentionInterruptHint",
+  },
+  indicator: {
+    label: "hyperVoice.settingsPanel.answerAttentionIndicator",
+    hint: "hyperVoice.settingsPanel.answerAttentionIndicatorHint",
   },
 };
 const UNLOAD_LABELS: Record<SpeechModelUnloadTimeout, string> = {
@@ -305,15 +316,22 @@ function ModelCard(props: ModelCardProps) {
         <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1.5">
           {props.testControls}
           {downloading ? (
-            <Button
-              size="icon-sm"
-              variant="outline"
-              aria-label={tr('hyperVoice.settingsPanel.cancelNameDownload', { namedArgs: { name: model.name } })}
-              disabled={!props.canCancel}
-              onClick={props.onCancel}
-            >
-              <XIcon className="size-3.5" />
-            </Button>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    size="icon-sm"
+                    variant="outline"
+                    aria-label={tr('hyperVoice.settingsPanel.cancelNameDownload', { namedArgs: { name: model.name } })}
+                    disabled={!props.canCancel}
+                    onClick={props.onCancel}
+                  />
+                }
+              >
+                <XIcon className="size-3.5" />
+              </TooltipTrigger>
+              <TooltipPopup side="top">{tr('hyperVoice.settingsPanel.stopDownload')}</TooltipPopup>
+            </Tooltip>
           ) : model.state === "downloadable" ? (
             <Button size="sm" variant="outline" disabled={props.busy} onClick={props.onDownload}>
               <DownloadIcon />
@@ -638,6 +656,11 @@ function useVoiceModels(enabled: boolean) {
     return () => {
       epoch.current += 1;
     };
+  }, [enabled, refresh]);
+  // The voice overlay starts and stops the same downloads; follow them here as they happen.
+  useEffect(() => {
+    if (!enabled) return;
+    return onEnvironmentSpeechModelsChanged(() => void refresh("progress"));
   }, [enabled, refresh]);
   const downloading =
     requestedDownload !== null ||
@@ -1018,9 +1041,16 @@ function SpeechModelBrowser(props: { catalog: VoiceModels }) {
                 runEnvironmentSpeech(selectEnvironmentSpeechModel(model.id)),
               ),
             onCancel: () =>
-              void run(tr('hyperVoice.settingsPanel.couldNotCancelTheDownload'), () =>
-                runEnvironmentSpeech(cancelEnvironmentSpeechModelDownload(model.id)),
-              ),
+              void run(tr('hyperVoice.settingsPanel.couldNotCancelTheDownload'), async () => {
+                const result = await runEnvironmentSpeech(cancelEnvironmentSpeechModelDownload(model.id));
+                // A download that finished as the stop arrived is kept and shows as installed.
+                if (result.models.some(({ id, state }) => id === model.id && state !== "installed"))
+                  toastManager.add({
+                    type: "info",
+                    title: tr('hyperVoice.settingsPanel.downloadStopped'),
+                    description: tr('hyperVoice.settingsPanel.namePartialDownloadDeleted', { namedArgs: { name: model.name } }),
+                  });
+              }),
             onDelete: () =>
               void run(tr('hyperVoice.settingsPanel.couldNotDeleteTheModel'), () =>
                 runEnvironmentSpeech(removeEnvironmentSpeechModel(model.id)),
@@ -1299,6 +1329,36 @@ export function VoiceSettingsPanel({ connectionsOnly = false }: { connectionsOnl
             <Badge variant="outline" className="font-mono text-xs">
               Ctrl+Alt+Space
             </Badge>
+          }
+        />
+        <SettingsRow
+          {...setting("voice-answer-attention")}
+          title={tr('hyperVoice.settingsPanel.answerAttention')}
+          description={tr('hyperVoice.settingsPanel.answerAttentionDescription')}
+          control={
+            <Select
+              value={settings.voiceAnswerAttention}
+              onValueChange={(value) => {
+                if (value)
+                  void updateClientSettings({ voiceAnswerAttention: value as VoiceAnswerAttention });
+              }}
+            >
+              <SelectTrigger size="sm" aria-label={tr('hyperVoice.settingsPanel.answerAttentionMode')}>
+                <SelectValue>{tr(ANSWER_ATTENTION[settings.voiceAnswerAttention].label)}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {(Object.keys(ANSWER_ATTENTION) as VoiceAnswerAttention[]).map((mode) => (
+                  <SelectItem key={mode} value={mode}>
+                    <span className="flex flex-col">
+                      {tr(ANSWER_ATTENTION[mode].label)}
+                      <span className="text-xs text-muted-foreground">
+                        {tr(ANSWER_ATTENTION[mode].hint)}
+                      </span>
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
           }
         />
         <SettingsRow

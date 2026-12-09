@@ -1,6 +1,10 @@
 import type { HyperOutlookPresenceState } from '@shared/HyperOutlookPresence';
 import type { HyperOutlookBridge } from './HyperOutlookBridge';
+import { hyperOutlookBackground, hyperOutlookForeground } from './HyperOutlookBackground';
 import { HyperOutlookWindows, type HyperOutlookProcessState } from './HyperOutlookPresenceWindows';
+
+/** How often a connected Outlook is asked whether it still answers. */
+export const HyperOutlookConnectedCheckMs = 5 * 60_000;
 
 export interface HyperOutlookPresenceDeps {
   detect(): Promise<HyperOutlookProcessState>;
@@ -25,6 +29,8 @@ export class HyperOutlookPresence {
   private launching: Promise<void> | null = null;
   constructor(private bridge: Pick<HyperOutlookBridge, 'request' | 'setRunning' | 'onAvailability'>, private deps: HyperOutlookPresenceDeps = new HyperOutlookWindows()) {}
   current = (): HyperOutlookPresenceState => ({ ...this.state });
+  /** The running Outlook processes, from the last process check. */
+  processIds = (): ReadonlySet<number> => new Set(this.identity ? this.identity.split(',').map(Number) : []);
   onChange = (listener: (state: HyperOutlookPresenceState) => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   private publish(state: HyperOutlookPresenceState) {
     if (state.installed === this.state.installed && state.running === this.state.running && state.connected === this.state.connected) return;
@@ -66,14 +72,18 @@ export class HyperOutlookPresence {
   private probe() {
     const generation = this.generation;
     this.probing = true;
-    void this.bridge.request('status', undefined).then(status => {
+    // A connected Outlook is checked again only every few minutes (each check is a call into its UI thread), as background
+    // work that waits while the owner is busy in Outlook; process checks still notice an exit or restart within seconds.
+    // Until Outlook answers (it just started or restarted), the probe is never held: Task Hub, Home and the bots wait on it.
+    const ask = () => this.bridge.request('status', undefined);
+    void (this.state.connected ? hyperOutlookBackground(ask) : hyperOutlookForeground(ask)).then(status => {
       if (!this.stopped && generation === this.generation) this.publish({ ...this.state, connected: this.state.running && status.available });
     }, () => {
       if (!this.stopped && generation === this.generation) this.publish({ ...this.state, connected: false });
     }).finally(() => {
       this.probing = false;
       if (generation !== this.generation) return;
-      this.retryAt = this.now() + (this.state.connected || this.now() - this.retryStarted >= 90000 ? 30000 : this.retryDelay);
+      this.retryAt = this.now() + (this.state.connected ? HyperOutlookConnectedCheckMs : this.now() - this.retryStarted >= 90000 ? 30000 : this.retryDelay);
       this.retryDelay = Math.min(15000, this.retryDelay * 2);
     });
   }

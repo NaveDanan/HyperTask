@@ -1,8 +1,8 @@
 // HyperSidebarRail: the 56px icon rail the sidebar collapses to (as in CPA-Desktop). Built on the
 // shared ReUI/base-ui primitives: base-ui Tooltip, the app's sidebar tokens and nav icons.
-import { BotMessageSquare, FolderPlus, House, ListFilter, PanelLeftOpen, Search, SquareCheckBig } from 'lucide-react';
+import { Bell, BotMessageSquare, FolderPlus, House, ListFilter, PanelLeftOpen, Search, Settings, SquareCheckBig } from 'lucide-react';
 import { HyperListTodoIcon } from '@/components/HyperDirectionalIcon';
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { AFRolePB } from '@shared/protobuf/hyper-user/workspace_pb';
 import type { UserProfilePB } from '@shared/protobuf/hyper-user/user_profile_pb';
 import { ShortcutKeys } from '@/components/app/shortcut';
@@ -11,11 +11,14 @@ import { HyperLogo } from '@/ui/HyperLogo';
 import { AFAvatar } from '@/ui';
 import { useTr } from '@/i18n';
 import { cn } from '@/lib/utils';
-import { MenuStatus, homeSettingActions } from '@/features/home/home-setting-store';
+import { MenuStatus, homeSettingActions, useHomeSettingStore } from '@/features/home/home-setting-store';
 import { loseFocus, openSettings, toggleCommandPalette } from '@/features/home/notifiers';
 import { localToolPlugin } from '@/features/tabs/plugin';
 import { tabsActions, useTabsStore } from '@/features/tabs/tabs-store';
 import { isMac } from './components';
+import { NumberedRedDot } from './header/SidebarHeader';
+import { useNotificationSettingsStore } from './stores/notification-settings-store';
+import { reminderActions } from './stores/reminder-store';
 import { createNewPageInSidebar } from './SidebarButtons';
 import { hyperProjectsFilterActions, isHyperProjectsFilterActive, useHyperProjectsFilterStore } from './stores/HyperProjectsFilter';
 import { useWorkspaceStore, workspaceRole } from './stores/workspace-store';
@@ -52,6 +55,19 @@ export function HyperRailButton({ icon, label, tooltip, active, onClick, classNa
         {tooltip}
       </TooltipContent>
     </Tooltip>
+  );
+}
+
+/** Notifications on the rail: the same panel, unread count and "Show notifications icon" setting as the account row. */
+function HyperRailNotifications() {
+  const { tr } = useTr();
+  const visible = useNotificationSettingsStore((s) => s.isShowNotificationsIconEnabled);
+  const open = useHomeSettingStore((s) => !s.isNotificationPanelCollapsed);
+  useEffect(() => reminderActions.started(), []);
+  if (!visible) return null;
+  return (
+    <HyperRailButton label={tr('notificationHub.title')} icon={<><Bell /><NumberedRedDot /></>} active={open} className="relative"
+      onClick={() => homeSettingActions.collapseNotificationPanel()} tooltip={tr('notificationHub.title')} />
   );
 }
 
@@ -116,6 +132,18 @@ export function HyperSidebarRail({ user }: { user: UserProfilePB }) {
           onClick={() => tabsActions.openPlugin(localToolPlugin('bots'))} tooltip="Hyper-Bot" />
         <HyperRailButton label="Jira" icon={<SquareCheckBig />} active={activeTab === 'local-tool:jira'}
           onClick={() => tabsActions.openPlugin(localToolPlugin('jira'))} tooltip="Jira" />
+      </div>
+      {/* Settings and notifications, one above the other, at the bottom where the open sidebar has its account row. */}
+      <div data-hyper-rail-footer className="flex shrink-0 flex-col items-center gap-1 border-t border-sidebar-border px-1 py-2">
+        <HyperRailButton
+          label={tr('settings.menu.open')} icon={<Settings />}
+          onClick={() => {
+            loseFocus.emit();
+            openSettings.emit();
+          }}
+          tooltip={<span className="flex items-center gap-2">{tr('settings.menu.open')}<ShortcutKeys keys={isMac ? '⌘+,' : 'Ctrl+,'} /></span>}
+        />
+        <HyperRailNotifications key={String(user.id)} />
       </div>
     </div>
   );

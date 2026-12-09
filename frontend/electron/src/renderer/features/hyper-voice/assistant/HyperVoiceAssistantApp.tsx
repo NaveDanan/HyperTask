@@ -6,6 +6,8 @@ import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { HyperVoiceSphere } from './HyperVoiceSphere';
 import { HyperVoiceHud } from './HyperVoiceHud';
+import { hyperVoiceDockShowsPill } from './HyperVoiceDock';
+import { HyperVoiceDockPill } from './HyperVoiceDockPill';
 import { useHyperVoiceAssistant } from './useHyperVoiceAssistant';
 import './HyperVoiceAssistant.css';
 
@@ -97,116 +99,139 @@ export function HyperVoiceAssistantApp() {
         className="hva-root"
         data-phase={assistant.phase}
         data-pinned={assistant.pinned ? 'true' : 'false'}
+        data-dock={assistant.dock.view}
       >
-        <div className="hva-top-bar">
-          <button
-            type="button"
-            className="hva-close-corner"
-            aria-label={tr('hyperVoiceAssistant.closeOverlay')}
-            onClick={assistant.cancelAndHide}
-          >
-            <X className="size-3.5" />
-          </button>
-
-          <HyperVoiceSphere
+        {hyperVoiceDockShowsPill(assistant.dock.view) ? (
+          <HyperVoiceDockPill
             phase={assistant.phase}
-            analyserRef={assistant.analyserRef}
-            levelRef={assistant.levelRef}
-            size={sphereSize}
-            onClick={assistant.handleSphereClick}
-            ariaLabel={sphereAriaLabel}
+            signal={assistant.dock.signal}
+            botName={assistant.execution?.botName ?? null}
+            onExpand={assistant.dock.expand}
           />
-        </div>
+        ) : (
+          <>
+            <div className="hva-top-bar">
+              <button
+                type="button"
+                className="hva-close-corner"
+                aria-label={tr('hyperVoiceAssistant.closeOverlay')}
+                onClick={assistant.cancelAndHide}
+              >
+                <X className="size-3.5" />
+              </button>
 
-        {compactPhase && (
-          <div className="hva-pill" role="status" aria-live="polite">
-            <div className="hva-pill__status">
-              {assistant.phase === 'listening' && <span className="hva-dot-pulse" aria-hidden="true" />}
-              <span>{statusText}</span>
-              {assistant.phase === 'listening' && (
-                <span dir="ltr" className="tabular-nums text-[11px] text-muted-foreground">
-                  {formatElapsed(assistant.elapsedSeconds, locale)}
-                </span>
-              )}
+              <HyperVoiceSphere
+                phase={assistant.phase}
+                analyserRef={assistant.analyserRef}
+                levelRef={assistant.levelRef}
+                size={sphereSize}
+                onClick={assistant.handleSphereClick}
+                ariaLabel={sphereAriaLabel}
+              />
             </div>
 
-            {assistant.preview && (assistant.preview.committed || assistant.preview.tentative) && (
-              <div className="hva-pill__transcript" dir="auto">
-                <span>{assistant.preview.committed}</span>
-                {assistant.preview.tentative && (
-                  <span className="hva-pill__tentative">{assistant.preview.tentative}</span>
+            {compactPhase && (
+              <div className="hva-pill" role="status" aria-live="polite">
+                <div className="hva-pill__status">
+                  {assistant.phase === 'listening' && <span className="hva-dot-pulse" aria-hidden="true" />}
+                  <span>{statusText}</span>
+                  {assistant.phase === 'listening' && (
+                    <span dir="ltr" className="tabular-nums text-[11px] text-muted-foreground">
+                      {formatElapsed(assistant.elapsedSeconds, locale)}
+                    </span>
+                  )}
+                </div>
+
+                {assistant.followUpBot &&
+                  (assistant.phase === 'preparing' || assistant.phase === 'listening' || assistant.phase === 'transcribing') && (
+                  <p className="hva-pill__meta" dir="auto">
+                    {tr('hyperVoice.hud.conversation.followUpTo', { namedArgs: { bot: assistant.followUpBot } })}
+                  </p>
+                )}
+
+                {assistant.preview && (assistant.preview.committed || assistant.preview.tentative) && (
+                  <div className="hva-pill__transcript" dir="auto">
+                    <span>{assistant.preview.committed}</span>
+                    {assistant.preview.tentative && (
+                      <span className="hva-pill__tentative">{assistant.preview.tentative}</span>
+                    )}
+                  </div>
+                )}
+
+                {assistant.statusNotice && (
+                  <p className="hva-pill__meta" dir="auto">
+                    {assistant.statusNotice}
+                  </p>
+                )}
+
+                {assistant.phase === 'listening' && (
+                  <>
+                    <p className="hva-pill__meta">
+                      {tr('hyperVoiceAssistant.stopHint', { namedArgs: { hotkey } })}
+                    </p>
+                    {assistant.englishOnlyLocalModel && (
+                      <p className="hva-pill__meta">
+                        <button
+                          type="button"
+                          className="underline hover:text-foreground"
+                          onClick={assistant.openVoiceSettings}
+                        >
+                          {tr('hyperVoiceAssistant.hebrewModelTip')}
+                        </button>
+                      </p>
+                    )}
+                    <div className="hva-pill__actions">
+                      <Button type="button" size="sm" onClick={() => void assistant.stopAndProcess()}>
+                        <Square className="size-3 fill-current" />
+                        {tr('hyperVoiceAssistant.finishSpeaking')}
+                      </Button>
+                      <Button type="button" size="sm" variant="ghost" onClick={assistant.cancelAndHide}>
+                        {tr('hyperVoiceAssistant.cancel')}
+                      </Button>
+                    </div>
+                  </>
                 )}
               </div>
             )}
 
-            {assistant.statusNotice && (
-              <p className="hva-pill__meta" dir="auto">
-                {assistant.statusNotice}
-              </p>
-            )}
-
-            {assistant.phase === 'listening' && (
-              <>
-                <p className="hva-pill__meta">
-                  {tr('hyperVoiceAssistant.stopHint', { namedArgs: { hotkey } })}
-                </p>
-                {assistant.englishOnlyLocalModel && (
-                  <p className="hva-pill__meta">
-                    <button
-                      type="button"
-                      className="underline hover:text-foreground"
-                      onClick={assistant.openVoiceSettings}
-                    >
-                      {tr('hyperVoiceAssistant.hebrewModelTip')}
-                    </button>
-                  </p>
-                )}
-                <div className="hva-pill__actions">
-                  <Button type="button" size="sm" onClick={() => void assistant.stopAndProcess()}>
-                    <Square className="size-3 fill-current" />
-                    {tr('hyperVoiceAssistant.finishSpeaking')}
-                  </Button>
-                  <Button type="button" size="sm" variant="ghost" onClick={assistant.cancelAndHide}>
-                    {tr('hyperVoiceAssistant.cancel')}
-                  </Button>
-                </div>
-              </>
-            )}
-          </div>
+            <HyperVoiceHud
+              phase={assistant.phase}
+              errorMessage={assistant.errorMessage}
+              missingLocalModel={assistant.missingLocalModel}
+              modelDownload={assistant.modelDownload}
+              plan={assistant.plan}
+              commandChanged={assistant.commandChanged}
+              commandText={assistant.commandText}
+              onCommandTextChange={assistant.setCommandText}
+              selectedBot={assistant.selectedBot}
+              onSelectBot={assistant.selectBot}
+              peopleSlots={assistant.peopleSlots}
+              unresolvedCount={assistant.unresolvedCount}
+              missingTools={assistant.missingTools}
+              enableMissingTools={assistant.enableMissingTools}
+              onEnableMissingToolsChange={assistant.setEnableMissingTools}
+              onSelectCandidate={assistant.selectCandidateForSlot}
+              onRemovePerson={assistant.removePersonSlot}
+              onAddPerson={assistant.addPersonSlot}
+              onSearchPeople={assistant.searchDirectoryPeople}
+              execution={assistant.execution}
+              decidingIds={assistant.decidingIds}
+              onParseTypedCommand={(text) => void assistant.parseTranscript(text)}
+              onConfirmDispatch={() => void assistant.confirmAndDispatch()}
+              onDecideApproval={(id, approved, delivery) => void assistant.decideApproval(id, approved, delivery)}
+              onReRecord={() => void assistant.startListening()}
+              onCancel={assistant.cancelAndHide}
+              onEnableLocalMultilingual={() => void assistant.enableLocalMultilingualVoice()}
+              onStopModelDownload={() => void assistant.stopModelDownload()}
+              onOpenVoiceSettings={assistant.openVoiceSettings}
+              onOpenInHyperBot={assistant.openInHyperBot}
+              conversation={assistant.conversation}
+              pendingOwnerText={assistant.pendingOwnerText}
+              followUpHotkey={hotkey}
+              onSendFollowUp={(text) => void assistant.sendFollowUp(text)}
+            />
+          </>
         )}
-
-        <HyperVoiceHud
-          phase={assistant.phase}
-          errorMessage={assistant.errorMessage}
-          missingLocalModel={assistant.missingLocalModel}
-          downloadingModel={assistant.downloadingModel}
-          downloadProgress={assistant.downloadProgress}
-          plan={assistant.plan}
-          commandChanged={assistant.commandChanged}
-          commandText={assistant.commandText}
-          onCommandTextChange={assistant.setCommandText}
-          selectedBot={assistant.selectedBot}
-          onSelectBot={assistant.selectBot}
-          peopleSlots={assistant.peopleSlots}
-          unresolvedCount={assistant.unresolvedCount}
-          missingTools={assistant.missingTools}
-          enableMissingTools={assistant.enableMissingTools}
-          onEnableMissingToolsChange={assistant.setEnableMissingTools}
-          onSelectCandidate={assistant.selectCandidateForSlot}
-          onRemovePerson={assistant.removePersonSlot}
-          onAddPerson={assistant.addPersonSlot}
-          onSearchPeople={assistant.searchDirectoryPeople}
-          execution={assistant.execution}
-          decidingIds={assistant.decidingIds}
-          onParseTypedCommand={(text) => void assistant.parseTranscript(text)}
-          onConfirmDispatch={() => void assistant.confirmAndDispatch()}
-          onDecideApproval={(id, approved, delivery) => void assistant.decideApproval(id, approved, delivery)}
-          onReRecord={() => void assistant.startListening()}
-          onCancel={assistant.cancelAndHide}
-          onEnableLocalMultilingual={() => void assistant.enableLocalMultilingualVoice()}
-          onOpenVoiceSettings={assistant.openVoiceSettings}
-          onOpenInHyperBot={assistant.openInHyperBot}
-        />
       </div>
     </TooltipProvider>
   );

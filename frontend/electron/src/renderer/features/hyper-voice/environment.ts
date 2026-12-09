@@ -81,6 +81,10 @@ export const selectEnvironmentSpeechModel = (modelId: string) => request(() => v
 export const cancelEnvironmentSpeechModelDownload = (modelId: string) =>
   request(() => voice().cancelModelDownload(modelId));
 
+/** Calls `listener` in this window whenever a model download starts or ends in main; returns the unsubscribe. */
+export const onEnvironmentSpeechModelsChanged = (listener: () => void): (() => void) =>
+  window.hypertask?.hyperVoice?.onModelsChanged?.(listener) ?? (() => undefined);
+
 export const prepareEnvironmentSpeechModel = () => request(() => voice().prepareModel());
 
 export const transcribeEnvironmentPcm = (

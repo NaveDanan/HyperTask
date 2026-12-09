@@ -77,6 +77,11 @@ function HyperHubExcerpt({ span }: { span: NonNullable<HyperHubTaskView['reviewS
   </blockquote>;
 }
 
+/** Each line is its own bidi paragraph, so a Hebrew line and an English quote each keep their direction. */
+function HyperHubDescription({ text, triage }: { text: string; triage: boolean }) {
+  return <p dir="auto" data-hyper-hub-description className={cn('whitespace-pre-line break-words text-xs text-muted-foreground [unicode-bidi:plaintext]', triage ? 'line-clamp-3' : 'line-clamp-2')}>{text}</p>;
+}
+
 /** Source-changing entries (M5): one status change per write-capable reference, and the Hyper-Kanban mirror. */
 export function HyperHubCardSourceItems({ task, actions, write }: { task: HyperHubTaskView; actions: HyperHubCardActions; write?: HyperHubWriteView }) {
   const { tr } = useTr();
@@ -251,8 +256,9 @@ export function HyperHubCard({ task, ranked, rank, nowMs, zone, workdays, action
           }}
           onBlur={() => { setEditing(false); setDraft(task.title); }} />
       : <p dir="auto" className="line-clamp-2 text-sm font-medium hyper-text-ui-start">{task.title}</p>}
+    {task.reviewSpan?.description && <HyperHubDescription text={task.reviewSpan.description} triage={triage} />}
     {triage && task.reviewSpan && <>
-      <HyperHubExcerpt span={task.reviewSpan} />
+      {!task.reviewSpan.description && <HyperHubExcerpt span={task.reviewSpan} />}
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-muted-foreground">
         {preview && <Badge variant="info-light" size="sm" title={tr('hyperTaskHub.board.suggestionAccuracy')}>{tr('hyperTaskHub.board.suggestionPreview')}</Badge>}
         <span>{task.reviewSpan.rule}</span>

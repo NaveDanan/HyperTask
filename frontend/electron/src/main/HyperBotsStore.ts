@@ -413,6 +413,39 @@ export class HyperBotsStore {
     return this.state.messages.findLast(message => message.roomId === roomId)?.seq ?? 0;
   }
 
+  /**
+   * The room's messages stored after `afterSeq`, oldest first, each with its sequence number: the newest `limit` of them,
+   * or with `from` 'oldest' the earliest `limit` (to page through them in order).
+   */
+  roomThread(roomId: string, afterSeq: number, limit: number, from: 'newest' | 'oldest' = 'newest'): Array<{ seq: number; message: HyperBotsMessage }> {
+    const rows = this.state.messages.filter(message => message.roomId === roomId && message.seq > afterSeq && !message.secretRequest);
+    return (from === 'oldest' ? rows.slice(0, limit) : rows.slice(-limit)).map(message => ({ seq: message.seq, message: strip(message) }));
+  }
+
+  /** Why the room cannot be cleared now (a run still working, waiting or queued), or null. */
+  clearRefusal(roomId: string, busy: (runId: string) => boolean = () => false): string | null {
+    return this.state.runs.some(run => run.roomId === roomId && (!finished(run.status) || busy(run.id)))
+      ? 'Wait for the bot to finish, or answer its request, before starting a new conversation.' : null;
+  }
+
+  /**
+   * Starts the room over: every message, run and approval of the room is dropped for good and the room gets a new
+   * instance marker, so a send begun before the clear never lands in the new conversation. Tombstones stay, so a
+   * dropped message ID is never accepted as new again.
+   */
+  clearRoom(roomId: string, busy: (runId: string) => boolean = () => false): string | null {
+    const refusal = this.clearRefusal(roomId, busy);
+    if (refusal) return refusal;
+    this.mutate(st => {
+      const runs = new Set(st.runs.filter(run => run.roomId === roomId).map(run => run.id));
+      st.messages = st.messages.filter(message => message.roomId !== roomId);
+      st.runs = st.runs.filter(run => !runs.has(run.id));
+      st.approvals = st.approvals.filter(approval => approval.roomId !== roomId && !runs.has(approval.runId));
+      st.roomInstances[roomId] = randomUUID();
+    });
+    return null;
+  }
+
   /** The ID of the room's newest message (null when it has none): the newest one a room snapshot shows. */
   roomHead(roomId: string): string | null {
     return this.state.messages.findLast(message => message.roomId === roomId)?.id ?? null;

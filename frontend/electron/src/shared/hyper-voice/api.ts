@@ -39,7 +39,10 @@ export interface HyperVoiceApi {
   models(includeBenchmarks: boolean): Promise<IpcResult<EnvironmentSpeechModels>>;
   downloadModel(modelId: string): Promise<IpcResult<EnvironmentSpeechModels>>;
   selectModel(modelId: string): Promise<IpcResult<EnvironmentSpeechModels>>;
+  /** Stops a download: main aborts the transfer and deletes its partial files. */
   cancelModelDownload(modelId: string): Promise<IpcResult<EnvironmentSpeechModels>>;
+  /** Fires in every HyperTask window when a model download starts or ends; returns the unsubscribe. */
+  onModelsChanged(listener: () => void): () => void;
   removeModel(modelId: string): Promise<IpcResult<EnvironmentSpeechModels>>;
   /** Uses catalog model files already on this machine, from a file or folder path. */
   linkModels(path: string): Promise<IpcResult<EnvironmentSpeechModels>>;
@@ -78,6 +81,7 @@ export const HyperVoiceChannel = {
   DownloadModel: 'hyper-voice:download-model',
   SelectModel: 'hyper-voice:select-model',
   CancelModelDownload: 'hyper-voice:cancel-model-download',
+  ModelsChanged: 'hyper-voice:models-changed',
   RemoveModel: 'hyper-voice:remove-model',
   LinkModels: 'hyper-voice:link-models',
   PickModelPath: 'hyper-voice:pick-model-path',

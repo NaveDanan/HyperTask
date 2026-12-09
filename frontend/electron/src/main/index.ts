@@ -12,6 +12,7 @@ import { registerHyperEntraIpc } from './HyperEntraIpc';
 import { HyperDevJwtBootstrap } from './HyperDevJwtBootstrap';
 import { HyperOutlookCalendarCache } from './HyperOutlookCalendarCache';
 import { HyperOutlookBridge } from './HyperOutlookBridge';
+import { HyperOutlookActivity } from './HyperOutlookBackground';
 import { HyperOutlookPresence } from './HyperOutlookPresence';
 import { HyperOutlookWindows } from './HyperOutlookPresenceWindows';
 import { registerHyperOutlookPresenceIpc } from './HyperOutlookPresenceIpc';
@@ -198,6 +199,9 @@ const hyperTray = new HyperTray({
 });
 const hyperOutlookWindows = new HyperOutlookWindows();
 const hyperOutlookPresence = new HyperOutlookPresence(hyperOutlook, { detect: () => hyperOutlookWindows.detect(), launch: () => hyperOutlookWindows.launch(), hidden: () => !mainWindow || mainWindow.isMinimized() || !mainWindow.isVisible() });
+// Background Outlook reads (refreshes nobody asked for) wait while the owner is working in Outlook.
+const hyperOutlookActivity = new HyperOutlookActivity(hyperOutlookPresence.processIds);
+hyperOutlook.setBackgroundGate(() => hyperOutlookActivity.busy());
 let launchDeepLink: string | null = findDeepLink(process.argv);
 if (launchDeepLink && hyperKeycloak.handleCallback(launchDeepLink)) launchDeepLink = null;
 const initialBrowserReturn = launchDeepLink !== null && hyperClassifyBrowserReturn(launchDeepLink) === 'return';
@@ -386,6 +390,8 @@ function createHyperBots(newsletter: HyperNewsletterConnection) {
       const projectDocuments = new HyperBotsProjectDocuments(requestCore, user.key, HYPER_BOTS_PROJECT_DOCUMENT_OPENUI);
       return new HyperBotsRuntime({ store, engine, defaultModel, workspace, vault, resolveProject,
         liveExcel: signal => hyperBotExcelLivePrepare(hyperArtifactBridge(), { signal }),
+        // Task Hub's working week (days, hours, breaks, days off, zone) for every bot's planning and scheduling.
+        workWeek: () => hyperCoreHost.taskHub?.workWeek?.(user.key) ?? null,
         tools: new HyperBotsTools([
           ...hyperBotFileTools(workspace, resolveProject),
           ...hyperBotArtifactTools(workspace, hyperArtifactBridge(), resolveProject, artifactTemplates),
@@ -500,6 +506,7 @@ function registerIpc() {
     },
     getSavedLocale: () => hyperSavedLocale,
     resizeOverlay: (bounds) => voiceOverlay.resize(bounds),
+    dockOverlay: (request) => voiceOverlay.dock(request),
     hideOverlay: () => voiceOverlay.hide(),
     openMain: (target) => openMainTarget(target),
   });

@@ -1,11 +1,12 @@
 import { hyperReadGeneralTaskSources } from './HyperGeneralTaskSources';
+import { hyperBotsDefaultWorkWeek } from '../HyperBotsWorkWeek';
 import { HyperBotsProjectTasks } from '../HyperBotsProjectTasks';
 import { fromBinary } from '@bufbuild/protobuf';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { BrowserWindow, dialog, ipcMain, net, safeStorage, shell } from 'electron';
 import type { z } from 'zod';
-import { HyperTaskHubArgs as args, HyperTaskHubChannel as C, type HyperHubSnapshot } from '@shared/HyperTaskHub';
+import { HyperHubSetupScopeSchema, HyperTaskHubArgs as args, HyperTaskHubChannel as C, type HyperHubSetupScope, type HyperHubSnapshot } from '@shared/HyperTaskHub';
 import { SubscribeObjectSchema } from '@shared/protobuf/hyper-notification/subject_pb';
 import { UserNotification } from '@shared/protobuf/hyper-user/notification_pb';
 import { DatabaseNotification } from '@shared/protobuf/hyper-database2/notification_pb';
@@ -22,6 +23,7 @@ import type { HyperHubDocument } from './HyperTaskHubWriteback';
 import { HyperHubStatusError } from './HyperHubStatusWriter';
 import { HyperHubJiraSource } from './HyperHubJiraSource';
 import type { HyperOutlookBridge } from '../HyperOutlookBridge';
+import { hyperOutlookBackground } from '../HyperOutlookBackground';
 import { HyperNewsletterConnection } from '../HyperNewsletterConnection';
 import { HyperHubOutlookSource, HyperHubMailSource, HyperHubPersonalFlagsVerified, hyperHubMailConsent } from './HyperHubOutlookSource';
 import { HyperHubCalendarSource } from './HyperHubCalendarSource';
@@ -286,29 +288,34 @@ export function registerHyperTaskHubIpc(options: { window: HyperWindowSource; di
   handle(C.OpenBriefEvidence, args.openBriefEvidence, (s, v) => s.openBriefEvidence(v));
   handle(C.SummarizeBrief, args.summarizeBrief, (s, v, trusted) => s.summarizeBrief(v, trusted));
   handle(C.Refresh, args.refresh, (s, v) => s.refresh(v, undefined, !v.automatic));
-  handle(C.SetSetupScope, args.setSetupScope, async (s, v) => {
-    if (v.scope.jiraProjects.some(p => p.connectionId !== 'jira')) throw new HyperHubRejection('invalid');
-    if (!jiraConnected && v.scope.jiraProjects.length) throw new HyperHubRejection('unavailable');
-    if (v.scope.newsletterProjects.some(p => p.connectionId !== 'newsletter' || !/^[\w-]{1,128}$/.test(p.projectId))) throw new HyperHubRejection('invalid');
+  handle(C.SetSetupScope, args.setSetupScope, (s, v) => applySetup(s, v, v.scope));
+  /**
+   * Saves a setup and starts the Hub on it: Settings → Task Hub's Save, or a Hyper-Bot change the owner approved
+   * (bots.open → applySetup), through the same checks.
+   */
+  async function applySetup(s: HyperTaskHubService, v: { scopeGeneration: number; expectedRevision: number }, scope: z.output<typeof HyperHubSetupScopeSchema>) {
+    if (scope.jiraProjects.some(p => p.connectionId !== 'jira')) throw new HyperHubRejection('invalid');
+    if (!jiraConnected && scope.jiraProjects.length) throw new HyperHubRejection('unavailable');
+    if (scope.newsletterProjects.some(p => p.connectionId !== 'newsletter' || !/^[\w-]{1,128}$/.test(p.projectId))) throw new HyperHubRejection('invalid');
     const previous = s.setup.scope;
-    const mailEnabled = hyperHubMailConsent(v.scope);
-    const needsStore = v.scope.outlookCalendar || mailEnabled;
-    const keepsCalendar = !v.scope.outlookCalendar || previous?.outlookCalendar;
+    const mailEnabled = hyperHubMailConsent(scope);
+    const needsStore = scope.outlookCalendar || mailEnabled;
+    const keepsCalendar = !scope.outlookCalendar || previous?.outlookCalendar;
     const keepsMail = !mailEnabled || (previous && hyperHubMailConsent(previous) &&
-      previous.mail?.confirmedAt?.iso === v.scope.mail?.confirmedAt?.iso);
+      previous.mail?.confirmedAt?.iso === scope.mail?.confirmedAt?.iso);
     const keepStore = keepsCalendar && keepsMail && (!mailEnabled || options.outlookAvailable?.() === false);
     const storeId = needsStore
       ? (keepStore && s.outlookStore) || await options.outlook?.request('hub.store', undefined)
       : undefined;
     if (needsStore && !storeId) throw new HyperHubRejection('unavailable');
     if (await current() !== s) throw new HyperHubRejection('scope-changed');
-    s.setSetupScope(v, v.scope, storeId);
+    s.setSetupScope({ scopeGeneration: v.scopeGeneration, expectedRevision: v.expectedRevision }, scope, storeId);
     const expected = partition;
     invalidate();
     const next = await current();
     if (!next || expected !== partition || next !== service || next.setup.scope === null) throw new HyperHubRejection('scope-changed');
     return next.setup;
-  });
+  }
 
   async function refresh(kind?: 'hypertask' | 'jira' | 'outlook-calendar' | 'newsletter-task' | 'outlook-mail' | 'newsletter-article', cadence?: number) {
     if (!used || transitions) return;
@@ -318,14 +325,15 @@ export function registerHyperTaskHubIpc(options: { window: HyperWindowSource; di
   function wakeOutlook(cadence = 60_000) {
     if (service?.setup.scope?.outlookCalendar) void refresh('outlook-calendar', cadence).catch(() => {});
   }
-  const availabilityTimer = setInterval(() => {
+  // Timed refreshes are background Outlook work: they wait while the owner is busy in Outlook (HyperOutlookBackground).
+  const availabilityTimer = setInterval(() => hyperOutlookBackground(() => {
     if (!transitions && service?.setup.scope) broadcast(service.snapshot());
     void service?.writeback.reconcile().catch(() => {});
     if (options.active?.() !== false) wakeOutlook(focusVisible ? 60_000 : 5 * 60_000);
     if (service?.setup.scope && hyperHubMailConsent(service.setup.scope)) void refresh('outlook-mail').catch(() => {});
     if (service?.setup.scope?.newsletterArticles?.length) void refresh('newsletter-article').catch(() => {});
     if (service?.setup.scope?.newsletterProjects?.length) void refresh('newsletter-task').catch(() => {});
-  }, 60_000);
+  }), 60_000);
   availabilityTimer.unref();
   let lastJiraTrigger = 0;
   const tick = () => {
@@ -377,7 +385,41 @@ export function registerHyperTaskHubIpc(options: { window: HyperWindowSource; di
           current: async () => live() && (await current().catch(() => null)) === s,
           // The mirror flow binds a preview to a document; a bot's call gets its own, valid while the service is.
           document: () => { const token = {}; return { window: token, frame: token, trusted: live, confirm: async () => false }; },
+          // A settings change the owner approved on the bot's card, through the same checks as the settings page's Save.
+          applySetup: async (v: { scopeGeneration: number; expectedRevision: number }, scope: HyperHubSetupScope) => {
+            if (!live()) throw new HyperHubRejection('scope-changed');
+            const parsed = HyperHubSetupScopeSchema.safeParse(scope);
+            if (!parsed.success) throw new HyperHubRejection('invalid');
+            return applySetup(s, v, parsed.data);
+          },
         };
+      },
+      async workWeek(accountId: string) {
+        if (transitions) return null;
+        // Bots may run before the window opened the Hub: the service is created as the window's first read would (and
+        // as a bot session does), so it follows sign-in and workspace changes from then on.
+        if (!service) {
+          used = true;
+          await current().catch(() => null);
+        }
+        if (transitions || !service || !boundAccount || boundAccount !== accountId) return null;
+        try {
+          const scope = service.setup.scope;
+          // Not set up yet: the week the setup form would propose, marked as a default.
+          if (!scope) return hyperBotsDefaultWorkWeek();
+          const mail = hyperHubMailConsent(scope) && scope.mail;
+          return { zone: scope.zone, workdays: [...scope.workdays], hours: { ...scope.hours },
+            breaks: (scope.breaks ?? []).map(window => ({ ...window })), daysOff: [...(scope.daysOff ?? [])],
+            // The rest of Settings → Task Hub that every bot follows (HyperBotsWorkWeek.hyperBotsHubPrompt).
+            hub: {
+              aliases: [...scope.aliases],
+              sources: { jiraProjects: scope.jiraProjects.map(p => p.projectId), boards: scope.nativeViews.length, calendars: (scope.nativeCalendars ?? []).length,
+                outlookCalendar: !!scope.outlookCalendar, newsletterProjects: new Set((scope.newsletterProjects ?? []).map(p => p.projectId)).size,
+                mail: mail ? { folders: [...mail.folders], retentionDays: mail.retentionDays ?? 30, importFlags: !!mail.importFlags } : null },
+              writeBack: { jira: !!scope.writeBack?.jira, newsletter: !!scope.writeBack?.newsletter },
+              weights: service.weights, botExcerpts: !!scope.bots?.excerpts,
+            } };
+        } catch { return null; }
       },
     } satisfies HyperBotsCoreTaskHubAccess,
     meetingIds(store: string) {

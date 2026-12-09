@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
 import { disk, record, setup } from './HyperTaskHub.test-support';
-import { HyperTaskHubStore } from './HyperTaskHubStore';
+import { HyperTaskHubStore, hyperNormalizeTriageRecord } from './HyperTaskHubStore';
 
 it('round-trips the ledger and setup in ciphertext under hashed partition names', ({ onTestFinished }) => {
   const d = disk(); onTestFinished(d.cleanup);
@@ -105,5 +105,20 @@ it('upgrades legacy cached triage records on load while keeping original excerpt
   expect(reopened.cache.mail.records[0].title).toBe('לתעדף אותם מבחינת החטיבה');
   expect(reopened.cache.mail.records[0].reviewSpan?.excerpt).toBe(rawHebrew);
   expect(reopened.cache.mail.records[0].reviewSpan?.originalText).toBe(rawHebrew);
+  expect(reopened.cache.mail.records[0].reviewSpan?.description).toBe(rawHebrew + '\nבקשה במייל בנושא "ENG-9"');
   expect(reopened.ledger.decisions['action-1'].titleOverride).toBe('Manual user title');
+});
+
+it('backfills a local description for cached triage records without touching a summarized title or a stored description', () => {
+  const span = { evidenceId: 'e', excerpt: 'Please review the Apollo test plan by Friday.', rule: 'Request addressed to you', confidence: 0.95,
+    cohort: 'en' as const, subject: 'Re: Apollo', sender: 'amit@example.com' };
+  const cached = { ...record(), initialState: 'review' as const, title: 'Review Apollo plan', reviewSpan: span };
+  const upgraded = hyperNormalizeTriageRecord(cached);
+  expect(upgraded.title).toBe('Review Apollo plan');
+  expect(upgraded.reviewSpan?.description).toBe('Please review the Apollo test plan by Friday.\nDeadline mentioned: by Friday\nRequest from amit@example.com in the email "Apollo"');
+  expect(hyperNormalizeTriageRecord(upgraded)).toBe(upgraded);
+  expect(hyperNormalizeTriageRecord({ ...cached, reviewSpan: { ...span, description: 'From the model.' } }).reviewSpan?.description).toBe('From the model.');
+  // A due time is written in the setup's zone.
+  const timed = hyperNormalizeTriageRecord({ ...cached, due: { kind: 'instant', iso: '2026-12-10T22:30:00Z' } }, ['Nave'], 'Asia/Tokyo');
+  expect(timed.reviewSpan?.description).toMatch(/\nDue: Dec 11, 2026, 7:30\sAM\n/u);
 });

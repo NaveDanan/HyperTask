@@ -5,7 +5,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { HyperBotFileTarget, HyperBotProjectFileTarget, HyperBotProjectId, HyperBotUploads, type HyperBotFileScope, HyperBotVaultInput, hyperBotSupportsUpload } from '@shared/HyperBotFiles';
 import { HyperBotSecretAnswer } from '@shared/HyperBotSecrets';
-import { HyperBotNotesEdit, HyperBotNotesUndo } from '@shared/HyperBotNotes';
+import { HyperBotBrainPath, HyperBotNotesEdit, HyperBotNotesRemove, HyperBotNotesUndo } from '@shared/HyperBotNotes';
 import { hyperBotDiskRealPath, hyperBotDiskWrite } from './HyperBotDisk';
 import { hyperBotHoldWindowsDirectory } from './HyperBotWindowsFiles';
 import type { HyperBotWorkspace } from './HyperBotWorkspace';
@@ -86,7 +86,7 @@ const CONNECTIONS_TTL_MS = 15_000;
 const CHANNELS = [B.Open, B.Snapshot, B.Post, B.Act, B.Edit, B.Decide, B.SaveSettings, B.Permissions, B.Skills, B.SaveSkill,
   B.Personalization, B.SavePersonalization, B.ListVault, B.AddVault, B.RemoveVault, B.CopyVault, B.SetVaultBotAccess, B.AnswerSecretRequest, B.OpenSecretSite,
   B.ListFiles, B.OpenFolder, B.ListProjectFolders, B.DeleteFile, B.SaveFile, B.OpenFile,
-  B.ListProjectFiles, B.OpenProjectFolder, B.OpenProjectFile, B.SaveProjectFile, B.DeleteProjectFile, B.Notes, B.SaveNotes, B.UndoNotes, B.Models, B.NewsletterConnection, B.SaveNewsletterConnection];
+  B.ListProjectFiles, B.OpenProjectFolder, B.OpenProjectFile, B.SaveProjectFile, B.DeleteProjectFile, B.Notes, B.SaveNotes, B.RemoveNote, B.UndoNotes, B.ResetRoom, B.Models, B.NewsletterConnection, B.SaveNewsletterConnection];
 
 /** When HyperBots could not start (e.g. its state file is unreadable), every call answers with why; the app keeps running. */
 export function registerHyperBotsUnavailable(problem: string): () => void {
@@ -237,11 +237,30 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
     return runtime.workspace(input.botId).listScope(scope);
   });
   handle(B.ListProjectFolders, null, (_, { runtime }) => runtime.projectFolders());
+  /** A brain area file addressed by the Files view (folder memory or soul): its path and current text. */
+  const brainFile = (input: HyperBotFileTarget, runtime: HyperBotsRuntime) => {
+    if (!input.folder) return undefined;
+    if (input.projectId) throw new SettingsError('format', 'Memory and soul files belong to a bot, not a project.');
+    const brainPath = HyperBotBrainPath.safeParse(input.folder + '/' + input.name);
+    if (!brainPath.success) throw new SettingsError('format', 'This is not a memory or soul file.');
+    const view = runtime.notes(input.botId);
+    const file = view.files.find(entry => entry.path === brainPath.data);
+    if (!file) throw new SettingsError('state', 'This file was removed or changed.');
+    return { path: brainPath.data, content: file.content, revision: view.revision };
+  };
   handle(B.DeleteFile, HyperBotFileTarget, async (input, { runtime }) => {
     const scope = await folderScope(input, runtime);
     const workspace = runtime.workspace(input.botId, input.botInstance);
+    const brain = brainFile(input, runtime);
+    if (brain) {
+      runtime.removeNote(input.botId, brain.path, brain.revision);
+      return workspace.listScope(scope);
+    }
     if (input.digest) workspace.readFile(input);
-    workspace.deleteFile(input);
+    // The brain's indexes go through the brain: a deleted index is rebuilt from its areas, and the change is recorded.
+    const index = !input.projectId && ['MEMORY.md', 'SOUL.md'].find(name => name.toLowerCase() === input.name.toLowerCase());
+    if (index) runtime.removeNote(input.botId, index, runtime.notes(input.botId).revision);
+    else workspace.deleteFile(input);
     return workspace.listScope(scope);
   });
   const open = async (target: string) => {
@@ -296,12 +315,19 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
   };
   handle(B.OpenFile, HyperBotFileTarget, async (input, { runtime }) => {
     await folderScope(input, runtime);
+    const brain = brainFile(input, runtime);
+    if (brain) return brain.content;
     const workspace = runtime.workspace(input.botId, input.botInstance);
     const data = workspace.readFile(input);
     return openStored(runtime, input.name, data, () => workspace.targetFilePath(input), () => runtime.workspace(input.botId, input.botInstance));
   });
   handle(B.SaveFile, HyperBotFileTarget, async (input, { runtime }, event) => {
     await folderScope(input, runtime);
+    if (brainFile(input, runtime)) {
+      return saveStored(runtime, event, input.name, async () => ({
+        workspace: runtime.workspace(input.botId, input.botInstance), data: Buffer.from(brainFile(input, runtime)!.content, 'utf8'),
+      }));
+    }
     runtime.workspace(input.botId, input.botInstance).readFile(input);
     return saveStored(runtime, event, input.name, async () => {
       const workspace = runtime.workspace(input.botId, input.botInstance);
@@ -340,8 +366,10 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
     return workspace.listScope(scope);
   });
   handle(B.Notes, HyperBotPersonalizationTarget, ({ botId }, { runtime }) => runtime.notes(botId));
-  handle(B.SaveNotes, HyperBotNotesEdit, ({ botId, content, revision }, { runtime }) => runtime.saveNotes(botId, content, revision));
+  handle(B.SaveNotes, HyperBotNotesEdit, ({ botId, path, content, revision }, { runtime }) => runtime.saveNotes(botId, path, content, revision));
+  handle(B.RemoveNote, HyperBotNotesRemove, ({ botId, path, revision }, { runtime }) => runtime.removeNote(botId, path, revision));
   handle(B.UndoNotes, HyperBotNotesUndo, ({ botId, revision }, { runtime }) => runtime.undoNotes(botId, revision));
+  handle(B.ResetRoom, z.strictObject({ roomId, force: z.boolean().optional() }), ({ roomId, force }, { runtime }) => runtime.resetRoom(roomId, { force }));
   handle(B.NewsletterConnection, null, (_, { user }) => deps.newsletter.status(user.key));
   handle(B.SaveNewsletterConnection, HyperNewsletterConnectionInputSchema, async (input, { user, runtime }) => {
     const state = await deps.newsletter.save(user.key, input);

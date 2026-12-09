@@ -78,3 +78,22 @@
   --toast-close-button-end: auto;
   --toast-close-button-transform: translate(-35%, -35%);
 }
+
+/*
+ * Directional HyperMarkdown gives each list a dir from its own text. Outside markers then hang on
+ * that list's start side: a Hebrew list on the right, an English one on the left, in either
+ * interface language. Unlayered to replace Streamdown's `list-inside` and physical `pl-6` nesting.
+ */
+.hyper-markdown-directional :is(ul, ol) {
+  padding-inline: 1.5em 0;
+  list-style-position: outside;
+}
+
+/* Room for the marker of an item that faces the other way from its list. */
+.hyper-markdown-directional :is(ul, ol)[data-opposite-marker] {
+  padding-inline-end: 1.5em;
+}
+
+.hyper-markdown-directional :is(ul, ol) :is(input[type='checkbox'], [role='checkbox']) {
+  margin-inline: 0 0.5em;
+}

@@ -5,8 +5,23 @@ $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
 $outlook = $null; $ns = $null; $calendar = $null
 $HyperPeopleProgressId = ''
+# The Outlook processes this host is attached to, the profile identity read from them (status) with the account count it
+# was read at, and whether the calendar folder exposes its change markers (hub.calendarToken; $null until known).
+$HyperProcess = ''; $HyperIdentity = $null; $HyperIdentityAccounts = $null; $HyperCalendarMarks = $null
+# Within one scan, each series' exceptions are read once (Hyper-Original); $null outside scans.
+$HyperOriginals = $null
+# Background requests (the bridge marks them) pause now and then, so Outlook's own message loop (the owner's typing,
+# scrolling and painting) is never starved by a long scan: Outlook serves every object-model call on its UI thread.
+# A request pauses for at most $HyperPauseLeft ms in all (the bridge adds that to its timeout), and stops pausing as soon
+# as the bridge creates the file $HyperUrgent: the owner's own request is waiting behind it.
+$HyperBackground = $false; $HyperYield = [Diagnostics.Stopwatch]::StartNew(); $HyperPauseLeft = 0; $HyperUrgent = ''
+function Hyper-Yield {
+  if (!$HyperBackground -or $HyperYield.ElapsedMilliseconds -lt 40) { return }
+  if ($HyperPauseLeft -lt 40 -or ($HyperUrgent -and [IO.File]::Exists($HyperUrgent))) { $script:HyperBackground = $false; return }
+  Start-Sleep -Milliseconds 40; $script:HyperPauseLeft -= 40; $HyperYield.Restart()
+}
 function Reset-Hyper {
-  $script:calendar = $null; $script:ns = $null; $script:outlook = $null
+  $script:calendar = $null; $script:ns = $null; $script:outlook = $null; $script:HyperIdentity = $null; $script:HyperCalendarMarks = $null
 }
 function Hyper-Disconnected($exception) {
   while ($null -ne $exception) {
@@ -17,10 +32,15 @@ function Hyper-Disconnected($exception) {
 }
 function Connect-Hyper {
   $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
-  if (!(Get-Process -Name OUTLOOK -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session })) {
+  $running = @(Get-Process -Name OUTLOOK -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session })
+  if (!$running) {
     Reset-Hyper
     throw 'Outlook is closed. Open Outlook to use your calendar and mail.'
   }
+  # Switching profiles restarts Outlook. Objects from another process (another profile) are never reused, so a folder
+  # that still answers is known to belong to the current profile without attaching again for every request.
+  $process = (@($running | ForEach-Object { $_.Id }) | Sort-Object) -join ','
+  if ($process -ne $script:HyperProcess) { Reset-Hyper; $script:HyperProcess = $process }
   if ($null -ne $calendar) {
     try { if ([string](Hyper-ComGet $calendar 'EntryID')) { return } } catch {}
     Reset-Hyper
@@ -38,10 +58,28 @@ function Hyper-Date([string]$text) { return [datetime]::Parse($text, [Globalizat
 function Hyper-Original($item) {
   $original = $item.Start
   if ([int]$item.RecurrenceState -eq 3) {
-    $pattern = $item.GetRecurrencePattern()
+    if ($null -ne $HyperOriginals) {
+      # A scan meets every moved occurrence of a series: map their starts once (the first exception with a start wins).
+      $series = [string]$item.EntryID; $starts = $HyperOriginals[$series]
+      if ($null -eq $starts) {
+        $pattern = $item.GetRecurrencePattern(); $exceptions = $pattern.Exceptions; $count = $exceptions.Count
+        $starts = @{}; $time = $pattern.StartTime.TimeOfDay
+        for ($i = 1; $i -le $count; $i++) {
+          try {
+            $exception = $exceptions.Item($i)
+            if (!$exception.Deleted) { $at = [long]$exception.AppointmentItem.Start.Ticks; if (!$starts.ContainsKey($at)) { $starts[$at] = $exception.OriginalDate.Date.Add($time) } }
+          } catch {}
+        }
+        $HyperOriginals[$series] = $starts
+      }
+      $at = [long]$original.Ticks
+      if (!$starts.ContainsKey($at)) { throw 'Could not resolve this recurring occurrence. Open it in Outlook.' }
+      return $starts[$at]
+    }
+    $pattern = $item.GetRecurrencePattern(); $exceptions = $pattern.Exceptions; $count = $exceptions.Count
     $matched = $false
-    for ($i = 1; $i -le $pattern.Exceptions.Count; $i++) {
-      $exception = $pattern.Exceptions.Item($i)
+    for ($i = 1; $i -le $count; $i++) {
+      $exception = $exceptions.Item($i)
       if (!$exception.Deleted -and $exception.AppointmentItem.Start -eq $item.Start) {
         $original = $exception.OriginalDate.Date.Add($pattern.StartTime.TimeOfDay); $matched = $true; break
       }
@@ -56,7 +94,9 @@ function Hyper-HubStore {
   return $store
 }
 function Hyper-HubOccurrence($item) {
-  if ($item.MeetingStatus -in @(5,7) -or (!$a.markers -and $item.ResponseStatus -eq 4)) { return }
+  # Every property read is a call into Outlook's UI thread: read each one once.
+  $meeting = $item.MeetingStatus
+  if ($meeting -in @(5,7) -or (!$a.markers -and $item.ResponseStatus -eq 4)) { return }
   $busy = $item.BusyStatus
   $start = $item.Start; $end = $item.End
   if ($null -eq $start -or $end -le $start -or $end.Year -ge 4500) { throw 'Unavailable occurrence interval.' }
@@ -72,16 +112,18 @@ function Hyper-HubOccurrence($item) {
   $result.private = $false
   $result.entryId = [string]$item.EntryID
   $result.originalStart = Hyper-Utc $original
-  if ($a.markers) { $result.marker = @{ attendeeCount = [int]$item.Recipients.Count; responseStatus = [int]$item.ResponseStatus; recurrenceState = [int]$item.RecurrenceState
-    isOrganizer = ([int]$item.MeetingStatus -in @(0,1)); categories = @(Hyper-Categories $item); modified = (Hyper-Utc $item.LastModificationTime)
-    start = $(if ($item.AllDayEvent) { $start.ToString('yyyy-MM-dd') } else { $result.start })
-    end = $(if ($item.AllDayEvent) { $end.ToString('yyyy-MM-dd') } else { $result.end }) } }
+  $response = $item.ResponseStatus; $allDay = $item.AllDayEvent; $modified = $item.LastModificationTime
+  if ($a.markers) { $result.marker = @{ attendeeCount = [int]$item.Recipients.Count; responseStatus = [int]$response; recurrenceState = [int]$item.RecurrenceState
+    isOrganizer = ([int]$meeting -in @(0,1)); categories = @(Hyper-Categories $item); modified = (Hyper-Utc $modified)
+    start = $(if ($allDay) { $start.ToString('yyyy-MM-dd') } else { $result.start })
+    end = $(if ($allDay) { $end.ToString('yyyy-MM-dd') } else { $result.end }) } }
   $result.title = [string]$item.Subject
-  $result.allDay = [bool]$item.AllDayEvent
+  $result.allDay = [bool]$allDay
   $result.availability = switch ($busy) { 0 { 'free' } 1 { 'tentative' } 3 { 'oof' } 4 { 'working-elsewhere' } default { 'busy' } }
-  $result.organizerIsOwner = $item.MeetingStatus -eq 1
-  $result.isMeeting = $result.organizerIsOwner -or ($item.MeetingStatus -eq 3 -and $item.ResponseStatus -eq 3)
-  if ($result.isMeeting -and $item.LastModificationTime) {
+  $result.organizerIsOwner = $meeting -eq 1
+  $result.isMeeting = $result.organizerIsOwner -or ($meeting -eq 3 -and $response -eq 3)
+  # The calendar view asks without details: attendees, body and organizer cost many calls per meeting.
+  if ($result.isMeeting -and $a.details -ne $false -and $modified) {
     $details = Hyper-Map $item
     $result.details = @{
       modified = $details.lastModified; sensitivity = $(if ($sensitivity -eq 0) { 'normal' } else { 'personal' })
@@ -716,6 +758,7 @@ function Hyper-HubMailPage($a) {
       if ($rows.Count -eq $a.limit) { $cutoff = $modified }
     } catch { $complete = $false }
     finally { if ([Runtime.InteropServices.Marshal]::IsComObject($item)) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($item) } }
+    Hyper-Yield
   }
   $rows.Sort([Collections.Generic.Comparer[object]]::Create([Comparison[object]]{
     param($left, $right)
@@ -1328,22 +1371,63 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
   $request = $null; $HyperCommitted = $false
   try {
     $request = ConvertFrom-Json -InputObject $line; $a = $request.args; $value = $null
-    # A still-readable COM folder can belong to the previous profile after a switch.
-    if ($request.op -like 'hub.*' -or $request.op -eq 'mail.open') { Reset-Hyper }
+    $HyperBackground = [bool]$request.background; $HyperYield.Restart(); $HyperOriginals = $null
+    $HyperPauseLeft = [int]$request.pauseMs; $HyperUrgent = [string]$request.urgent
+    # A folder from a previous profile is never reused: Connect-Hyper attaches again whenever Outlook's process changes.
     if ($request.op -notlike 'people.*') { Connect-Hyper }
     switch ($request.op) {
       'people.searchBatch' { $value = Hyper-PeopleBatch $a ([string]$request.id) }
       'people.search' { $value = @(Hyper-People $a.query ([Math]::Min(20, [int]$a.limit)) $false) }
       'people.lookup' { $found = @(Hyper-People $a.email 1 $true); $value = if ($found.Count) { $found[0] } else { $null } }
       'status' {
-        $email = ''; try { $email = [string]$ns.Accounts.Item(1).SmtpAddress } catch {}
-        $current = Hyper-ComGet $ns 'CurrentUser'; $name = [string](Hyper-ComGet $current 'Name')
-        if (!$name) { throw 'Outlook profile is still loading.' }
-        $value = @{ available = $true; userName = $name; email = $email }
+        # The profile's name and address do not change while the same Outlook process runs, unless an account is added or
+        # removed; reading them again on every check (CurrentUser resolves through the address book) costs Outlook's UI
+        # thread for nothing, so only the account count is read each time.
+        $accounts = -1; try { $accounts = [int](Hyper-ComGet (Hyper-ComGet $ns 'Accounts') 'Count') } catch {}
+        if ($null -eq $HyperIdentity -or $accounts -ne $HyperIdentityAccounts) {
+          $email = ''; try { $email = [string]$ns.Accounts.Item(1).SmtpAddress } catch {}
+          $current = Hyper-ComGet $ns 'CurrentUser'; $name = [string](Hyper-ComGet $current 'Name')
+          if (!$name) { throw 'Outlook profile is still loading.' }
+          $identity = @{ available = $true; userName = $name; email = $email }
+          $HyperIdentity = $null; if ($email) { $HyperIdentity = $identity; $HyperIdentityAccounts = $accounts }
+        } else { $identity = $HyperIdentity }
+        $value = $identity
       }
       'hub.store' {
         $value = Hyper-HubStore
         if ($a.storeId -and $value -ne $a.storeId) { throw 'Outlook calendar store changed.' }
+      }
+      'hub.calendarToken' {
+        $store = Hyper-HubStore
+        if ($a.storeId -and $store -ne $a.storeId) { throw 'Outlook calendar store changed.' }
+        # Adding, changing or deleting an item changes a row (an occurrence's change modifies its series item), so a digest
+        # of every row's entry id and modification time tells a reader whether its last scan is still current. Unlike the
+        # newest time alone it also sees an older item saved under a future time that stays the newest, a delete plus a
+        # restore (the item comes back under a new entry id), and two items saved within the time resolution. GetArray reads
+        # all rows in one call, the newest 5000 for a very large calendar.
+        $table = $calendar.GetTable(); $table.Columns.RemoveAll(); [void]$table.Columns.Add('EntryID'); [void]$table.Columns.Add('LastModificationTime')
+        $table.Sort('LastModificationTime', $true)
+        $count = [int]$table.GetRowCount(); $text = New-Object Text.StringBuilder
+        if ($count -gt 0) {
+          $rows = $table.GetArray(5000); if ($null -eq $rows) { throw 'Outlook returned no calendar rows.' }; $column = $rows.GetLowerBound(1)
+          for ($i = $rows.GetLowerBound(0); $i -le $rows.GetUpperBound(0); $i++) {
+            $rowId = $rows[$i, $column]; $rowAt = $rows[$i, ($column + 1)]
+            [void]$text.Append([string]$rowId).Append('|').Append(([datetime]$rowAt).Ticks).Append(';')
+          }
+        }
+        $digest = [BitConverter]::ToString([Security.Cryptography.SHA1]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($text.ToString()))).Replace('-', '')
+        $token = [string]$count + '|' + $digest
+        # Where the store keeps them, the folder's own change markers (last local commit time, total deleted count, one call)
+        # also see the same item saved twice within the time resolution. Exchange cached-mode folders do not expose them;
+        # that is remembered until Outlook is attached again.
+        if ($HyperCalendarMarks -ne $false) {
+          try {
+            $marks = @($calendar.PropertyAccessor.GetProperties([object[]]@('http://schemas.microsoft.com/mapi/proptag/0x670A0040', 'http://schemas.microsoft.com/mapi/proptag/0x670B0003')))
+            if ($marks.Count -eq 2 -and $marks[0] -is [datetime] -and $marks[1] -is [int] -and $marks[1] -ge 0) { $token += '|' + [string]$marks[0].Ticks + '|' + [string]$marks[1]; $script:HyperCalendarMarks = $true }
+            else { $script:HyperCalendarMarks = $false }
+          } catch {}
+        }
+        $value = @{ storeId = $store; token = $token }
       }
       'hub.mailHeaders' { $value = Hyper-HubMailPage $a }
       'hub.mailDetail' {
@@ -1414,14 +1498,18 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $start = (Hyper-Date $a.start).ToString('dd MMM yyyy HH:mm', $culture)
         $end = (Hyper-Date $a.end).ToString('dd MMM yyyy HH:mm', $culture)
         $found = $items.Restrict("[Start] < '$end' AND [End] > '$start'")
-        $list = New-Object Collections.ArrayList; $seen = 0; $exhausted = $true; $complete = $true
+        $list = New-Object Collections.ArrayList; $seen = 0; $exhausted = $true; $complete = $true; $HyperOriginals = @{}
         foreach ($item in $found) {
           try {
-            $mapped = Hyper-HubOccurrence $item
-            if ($null -ne $mapped -and (!$a.seriesIds -or ($mapped.details.seriesId -and $mapped.details.seriesId -in $a.seriesIds))) { [void]$list.Add($mapped) }
+            # A series history read maps only that series' occurrences; the others are passed over unread.
+            if (!$a.seriesIds -or ($item.IsRecurring -and [string]$item.GlobalAppointmentID -in $a.seriesIds)) {
+              $mapped = Hyper-HubOccurrence $item
+              if ($null -ne $mapped -and (!$a.seriesIds -or ($mapped.details.seriesId -and $mapped.details.seriesId -in $a.seriesIds))) { [void]$list.Add($mapped) }
+            }
           } catch { $complete = $false }
           finally { if ([Runtime.InteropServices.Marshal]::IsComObject($item)) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($item) } }
           if (++$seen -ge 2000) { $exhausted = $false; break }
+          Hyper-Yield
         }
         if ((Hyper-HubStore) -ne $a.storeId) { throw 'Outlook calendar store changed.' }
         $value = @{ storeId = $a.storeId; start = $a.start; end = $a.end; exhausted = $exhausted; completeness = $(if ($exhausted -and $complete) { 'complete' } else { 'partial' }); events = @($list) }
@@ -1431,11 +1519,12 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $start = Hyper-Date $a.start; $end = Hyper-Date $a.end
         # Outlook may use a different short-date order than the host; month names avoid ambiguity.
         $filter = "[Start] < '" + $end.ToString('dd MMM yyyy HH:mm', [Globalization.CultureInfo]::InvariantCulture) + "' AND [End] > '" + $start.ToString('dd MMM yyyy HH:mm', [Globalization.CultureInfo]::InvariantCulture) + "'"
-        $found = $items.Restrict($filter); $list = New-Object Collections.ArrayList; $seen = 0
+        $found = $items.Restrict($filter); $list = New-Object Collections.ArrayList; $seen = 0; $HyperOriginals = @{}
         foreach ($item in $found) {
           if ($seen++ -ge 2000) { break }
           try { if ([int]$item.MeetingStatus -notin @(5,7)) { [void]$list.Add((Hyper-Map $item)) } }
           finally { if ($null -ne $item) { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($item) } }
+          Hyper-Yield
         }
         $value = @($list)
       }
@@ -1928,7 +2017,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $cause = $cause.InnerException
       }
     }
-    if ($request.op -in @('hub.calendar','hub.occurrence')) {
+    if ($request.op -in @('hub.calendar','hub.calendarToken','hub.occurrence')) {
       $cause = $_.Exception
       while ($null -ne $cause) {
         if ($cause.HResult.ToString('X8') -in @('80070005','8004010F')) { $reason = 'Occurrence access lost.'; break }
