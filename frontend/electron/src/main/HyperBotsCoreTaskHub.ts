@@ -11,6 +11,7 @@ import {
 } from './HyperBotsCoreKit';
 import type { HyperBotsCoreTaskHubSession } from './HyperBotsCoreHost';
 import { HyperBotsToolError } from './HyperBotsRuntime';
+import { hyperBotsCoreTaskHubSettingsTools } from './HyperBotsCoreTaskHubSettings';
 
 // Core domain "Task Hub" (catalog: src/shared/HyperBotsCoreTaskHub.ts). Uses the Hub service the window uses
 // (registerHyperTaskHubIpc(...).bots → context.host.taskHub), for the runtime's account and the workspace the call runs
@@ -18,7 +19,9 @@ import { HyperBotsToolError } from './HyperBotsRuntime';
 // was checked against (so a Hub that changed since rejects it), and the Hub re-verifies access to the card's source
 // before it records anything. A write's approval covers the card as the owner saw it (title, status, pin, snooze), and
 // a board write the exact board (its stable ID); a card that changed since asks again. Opening the Hub for a bot only
-// reads: it never writes to Hyper-Kanban, and reading a brief never marks it viewed.
+// reads: it never writes to Hyper-Kanban, and reading a brief never marks it viewed. Mail and brief excerpts reach the
+// model only while the owner lets Hyper-Bot read them (Settings → Task Hub → Privacy, `setup.bots.excerpts`; a consent of
+// its own, apart from AI summaries of briefs). Settings → Task Hub itself: src/main/HyperBotsCoreTaskHubSettings.ts.
 
 const REJECTIONS: Record<HyperHubRejectCode, string> = {
   'scope-changed': 'Task Hub changed (account, workspace or setup). Read Task Hub again.',
@@ -70,7 +73,8 @@ const meetingArgs = z.strictObject({
 }).refine(args => args.title === undefined || args.action === 'add-prep-task', 'title is only used with add-prep-task.');
 const boardArgs = z.strictObject({ taskId });
 
-function taskOut(task: HyperHubTaskView, rank: number | undefined) {
+/** `excerpts`: the owner lets Hyper-Bot read Task Hub excerpts, so a triage card's mail excerpt may reach the model. */
+function taskOut(task: HyperHubTaskView, rank: number | undefined, excerpts: boolean) {
   return {
     id: task.id, title: clip(task.title, 300), state: task.state, ...(rank !== undefined && { rank }),
     ...(task.pinned && { pinned: true }), ...(task.snoozeUntil && { snoozedUntil: task.snoozeUntil.iso }),
@@ -80,7 +84,7 @@ function taskOut(task: HyperHubTaskView, rank: number | undefined) {
     ...(task.people.length && { people: task.people.slice(0, 5).map(person => ({ name: clip(person.name, 80), role: person.role })) }),
     ...(task.meetingIds.length && { meetingIds: task.meetingIds.slice(0, 5) }),
     ...(task.mirror && { onBoard: task.mirror.exists, ...(!task.mirror.exists && { canAddToBoard: task.mirror.eligible }) }),
-    ...(task.reviewSpan && { triageExcerpt: clip(task.reviewSpan.excerpt, 200) }),
+    ...(task.reviewSpan && excerpts && { triageExcerpt: clip(task.reviewSpan.excerpt, 200) }),
   };
 }
 const meetingOut = (item: HyperHubAgendaItem) => item.private ? null : {
@@ -128,6 +132,8 @@ export const hyperBotsCoreTaskHubTools: HyperBotsCoreFactory = (context: HyperBo
     if (!await session.current()) reject('scope-changed');
     return { scopeGeneration: snapshot.scopeGeneration, expectedRevision: snapshot.revision };
   };
+  /** Settings → Task Hub → Privacy: mail and brief excerpts are sent to the model only with the owner's consent for Hyper-Bot. */
+  const excerptsAllowed = (session: HyperBotsCoreTaskHubSession) => { try { return !!session.service.setup.scope?.bots?.excerpts; } catch { return false; } };
   const findTask = (snapshot: HyperHubSnapshot, id: string) => {
     const task = snapshot.tasks.find(item => item.id === id);
     if (!task) throw new HyperBotsToolError('refused', 'No Task Hub card with that ID. Use an ID from hypertask_hub_list_tasks.');
@@ -152,7 +158,7 @@ export const hyperBotsCoreTaskHubTools: HyperBotsCoreFactory = (context: HyperBo
     }
     const change = {
       accept: 'Accept into Next', dismiss: 'Dismiss (hide it from Task Hub; undo there)', 'set-state': `Status ${STATE_LABEL[task.state]} → ${STATE_LABEL[args.state ?? 'ready']}`,
-      snooze: `Snooze until ${at(args.until ?? '')}`, 'not-today': 'Snooze until tomorrow', pin: 'Pin to top', unpin: 'Unpin',
+      snooze: `Snooze until ${at(args.until ?? '')}`, 'not-today': 'Snooze until the next working day', pin: 'Pin to top', unpin: 'Unpin',
       rename: `Rename to ${hyperBotsCoreIsolate(args.title ?? '')}`, 'set-quadrant': `Priority: ${QUADRANT_LABEL[args.quadrant ?? 'neither']}`,
     }[args.action];
     const fingerprint = hyperBotsCoreFingerprint([context.userKey, found.workspaceId, 'hub-task', task.id, task.title, task.state, task.pinned, task.snoozeUntil?.iso,
@@ -194,23 +200,26 @@ export const hyperBotsCoreTaskHubTools: HyperBotsCoreFactory = (context: HyperBo
   };
 
   return [
+    ...hyperBotsCoreTaskHubSettingsTools(context, { hub, version, reject, readFingerprint }),
     hyperBotsCoreTool('hypertask_hub_list_tasks', listArgs,
       'Read Task Hub: cards (tasks gathered from Jira, Outlook, HyperTask projects and other sources) in rank order with status, due dates, sources and whether they are on Hyper-Kanban; each source’s sync status; and upcoming meetings (IDs for hypertask_hub_get_meeting_brief). Paged.',
       args => args.query ? `Find Task Hub cards matching ${hyperBotsCoreIsolate(args.query)}` : 'Read Task Hub cards',
       async (args, signal, approved) => {
-        const { workspaceId, snapshot } = await hub(signal);
+        const { workspaceId, session, snapshot } = await hub(signal);
         hyperBotsCoreVerify(approved, readFingerprint(workspaceId));
+        const excerpts = excerptsAllowed(session);
         const states = new Set<HyperHubState>(args.states ?? ['review', 'ready', 'doing', 'waiting']);
         const ranks = new Map(snapshot.ranking.map((entry, index) => [entry.taskId, index + 1]));
         const query = args.query && fold(args.query);
         const tasks = snapshot.tasks.filter(task => states.has(task.state) && (!query || fold(task.title).includes(query)))
           .sort((a, b) => (ranks.get(a.id) ?? Infinity) - (ranks.get(b.id) ?? Infinity))
-          .map(task => taskOut(task, ranks.get(task.id)));
+          .map(task => taskOut(task, ranks.get(task.id), excerpts));
         const counts: Partial<Record<HyperHubState, number>> = {};
         for (const task of snapshot.tasks) counts[task.state] = (counts[task.state] ?? 0) + 1;
         const first = (args.offset ?? 0) === 0;
         return {
           asOf: snapshot.asOf.iso, setupComplete: snapshot.settings.setupComplete, counts,
+          ...(!excerpts && snapshot.tasks.some(task => task.reviewSpan) && { excerpts: 'left out: the owner has not let Hyper-Bot read Task Hub excerpts (Settings → Task Hub → Privacy)' }),
           ...(first && {
             sources: snapshot.sources.slice(0, 30).map(source => ({ kind: source.kind, label: clip(source.label, 120), status: source.status, lastSuccess: source.lastSuccess?.iso ?? null })),
             meetings: (snapshot.agenda ?? []).filter(item => item.isMeeting && Date.parse(item.interval.end.iso) > Date.now()).slice(0, 15).flatMap(item => meetingOut(item) ?? []),
@@ -219,7 +228,7 @@ export const hyperBotsCoreTaskHubTools: HyperBotsCoreFactory = (context: HyperBo
         };
       }, { bind: (_, signal) => hyperBotsCoreWorkspaceBinding(context, signal) }),
     hyperBotsCoreTool('hypertask_hub_get_meeting_brief', briefArgs,
-      'Read Task Hub’s brief for an upcoming meeting: attendees, open actions, decisions due, related issues, blockers, prior decisions, linked documents and related mail threads. Reading it does not mark the brief as viewed (only the owner opening it does).',
+      'Read Task Hub’s brief for an upcoming meeting: attendees, open actions, decisions due, related issues, blockers, prior decisions, linked documents and related mail threads (with excerpts only when the owner lets Hyper-Bot read them). Reading it does not mark the brief as viewed (only the owner opening it does).',
       () => 'Read a meeting brief',
       async (args, signal, approved) => {
         const { workspaceId, session, snapshot } = await hub(signal);
@@ -228,17 +237,20 @@ export const hyperBotsCoreTaskHubTools: HyperBotsCoreFactory = (context: HyperBo
         const result = await session.service.getBrief({ ...await version(session, snapshot), meetingId: args.meetingId }, { markViewed: false });
         if (!result.ok) return reject(result.code);
         if (!result.brief.eligible) return { meetingId: args.meetingId, eligible: false, note: 'Task Hub has no brief for this meeting.' };
+        // Excerpts only with the owner's consent for Hyper-Bot; without it subjects, dates and people stay.
+        const allowed = excerptsAllowed(session);
         // Keep the result well under the stored-result cap: shorter excerpts first, then none.
-        for (const excerpt of [300, 120, 0]) {
-          const out = { meetingId: args.meetingId, eligible: true, ...briefOut(result.brief, excerpt) };
+        for (const excerpt of allowed ? [300, 120, 0] : [0]) {
+          const out = { meetingId: args.meetingId, eligible: true, ...briefOut(result.brief, excerpt),
+            ...(!allowed && { excerpts: 'left out: the owner has not let Hyper-Bot read Task Hub excerpts (Settings → Task Hub → Privacy)' }) };
           if (JSON.stringify(out).length < 16_000 || excerpt === 0) return out;
         }
       }, { bind: (_, signal) => hyperBotsCoreWorkspaceBinding(context, signal) }),
     hyperBotsCoreTool('hypertask_hub_update_task', updateArgs,
-      'Change a Task Hub card as its menu does: accept a Triage card, dismiss it, set its status (ready = Next, doing, waiting, done), snooze it until a time or until tomorrow (not-today), pin or unpin it, rename it in Task Hub, or set its priority quadrant. The change can be undone in Task Hub.',
+      'Change a Task Hub card as its menu does: accept a Triage card, dismiss it, set its status (ready = Next, doing, waiting, done), snooze it until a time or until the start of the next working day of the owner’s Task Hub week (not-today), pin or unpin it, rename it in Task Hub, or set its priority quadrant. The change can be undone in Task Hub.',
       args => ({
         accept: 'Accept a Task Hub card into Next', dismiss: 'Dismiss a Task Hub card', 'set-state': `Move a Task Hub card to ${STATE_LABEL[args.state ?? 'ready']}`,
-        snooze: 'Snooze a Task Hub card', 'not-today': 'Snooze a Task Hub card until tomorrow', pin: 'Pin a Task Hub card', unpin: 'Unpin a Task Hub card',
+        snooze: 'Snooze a Task Hub card', 'not-today': 'Snooze a Task Hub card until the next working day', pin: 'Pin a Task Hub card', unpin: 'Unpin a Task Hub card',
         rename: `Rename a Task Hub card to ${hyperBotsCoreIsolate(args.title ?? '')}`, 'set-quadrant': 'Set a Task Hub card’s priority',
       }[args.action]),
       async (args, signal, approved) => {

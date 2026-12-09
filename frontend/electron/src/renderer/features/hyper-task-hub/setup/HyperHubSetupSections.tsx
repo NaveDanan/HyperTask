@@ -129,18 +129,28 @@ export function HyperHubAiConsentField({ form }: { form: HyperHubSetupForm }) {
   </label>;
 }
 
+/** Privacy: whether Hyper-Bot may receive Task Hub's mail and brief excerpts (titles, subjects, dates and people always reach it). */
+export function HyperHubBotExcerptsField({ form }: { form: HyperHubSetupForm }) {
+  const { tr } = useTr();
+  return <label className="flex items-start gap-2.5 rounded-lg border px-3 py-2 text-sm">
+    <Switch className="mt-0.5" checked={form.botExcerpts} onCheckedChange={form.setBotExcerpts} aria-label={tr('hyperTaskHub.setup.allowHyperBotExcerpts')} />
+    <span className="min-w-0 flex-1">{tr('hyperTaskHub.setup.allowHyperBotExcerpts')}<span className="block text-xs text-muted-foreground">{tr('hyperTaskHub.setup.botExcerptsPrivacy')}</span></span>
+  </label>;
+}
+
 export function HyperHubWeekFields({ form }: { form: HyperHubSetupForm }) {
   const { tr } = useTr();
   return <>
     <Field>
       <FieldLabel>{tr('hyperTaskHub.setup.workingWeek')}</FieldLabel>
-      <ToggleGroup variant="outline" value={[form.week]} onValueChange={value => { if (value[0]) form.setWeek(value[0] as HyperHubWeek); }}>
+      <ToggleGroup variant="outline" className="max-w-full flex-wrap" value={[form.week]} onValueChange={value => { if (value[0]) form.setWeek(value[0] as HyperHubWeek); }}>
         <ToggleGroupItem value="sun-thu">{tr('hyperTaskHub.setup.sundayThursday')}</ToggleGroupItem>
         <ToggleGroupItem value="mon-fri">{tr('hyperTaskHub.setup.mondayFriday')}</ToggleGroupItem>
       </ToggleGroup>
       {form.week === 'custom' && <FieldDescription>{tr('hyperTaskHub.setup.customWeekHelp')}</FieldDescription>}
     </Field>
-    <div className="grid max-w-sm grid-cols-2 gap-3">
+    {/* Side by side when there is room; one under the other on a narrow page, so the times are never cut off. */}
+    <div className="grid max-w-sm grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-3">
       <Field><FieldLabel htmlFor="hyper-hub-start">{tr('hyperTaskHub.setup.starts')}</FieldLabel><Input id="hyper-hub-start" type="time" value={form.start} onChange={event => form.setStart(event.target.value)} aria-invalid={!form.hoursValid} /></Field>
       <Field><FieldLabel htmlFor="hyper-hub-end">{tr('hyperTaskHub.setup.ends')}</FieldLabel><Input id="hyper-hub-end" type="time" value={form.end} onChange={event => form.setEnd(event.target.value)} aria-invalid={!form.hoursValid} /></Field>
     </div>

@@ -64,6 +64,8 @@ export const HyperBotFileTarget = z.strictObject({
   botInstance: z.uuid().optional(),
   projectId: HyperBotProjectId.optional(),
   projectName: HyperBotProjectName.optional(),
+  /** A file of the bot's brain in its files folder: memory/<name> or soul/<name> (never with projectId). */
+  folder: z.enum(['memory', 'soul']).optional(),
 });
 export type HyperBotFileTarget = z.infer<typeof HyperBotFileTarget>;
 /** A file in a project's files folder, addressed without any bot (the project page's Files section). */

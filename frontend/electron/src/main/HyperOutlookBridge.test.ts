@@ -3,8 +3,9 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 const mock = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock('node:child_process', () => ({ spawn: mock.spawn }));
-import { readFileSync } from 'node:fs';
-import { HyperOutlookBridge, HyperOutlookLost } from './HyperOutlookBridge';
+import { existsSync, readFileSync } from 'node:fs';
+import { HyperOutlookBackgroundWaitMs, HyperOutlookBridge, HyperOutlookLost, HyperOutlookPauseMaxMs } from './HyperOutlookBridge';
+import { hyperOutlookBackground, hyperOutlookIsBackground } from './HyperOutlookBackground';
 import { HyperPeopleResolver } from './HyperPeopleResolver';
 import { HyperVoiceCommandParser } from './HyperVoiceCommandParser';
 const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
@@ -186,4 +187,62 @@ it('rechecks Hub access before a queued open reaches Outlook and continues with 
   await busy; await refused;
   expect(requests(host).map(r => r.op)).toEqual(['status', 'status']);
   reply(requests(host)[1].id); await next;
+});
+it('holds background work while the owner is busy in Outlook, sends the owner\'s requests first and marks background lines', async () => {
+  const host = child(); mock.spawn.mockReturnValue(host);
+  let busy = true; bridge.setBackgroundGate(() => busy);
+  const reply = (id: string) => host.stdout.write(JSON.stringify({ id, ok: true, value: status }) + '\n');
+  const background = hyperOutlookBackground(() => bridge.request('status', undefined));
+  expect(requests(host)).toHaveLength(0);
+  // The owner's own request is not held, and goes ahead of the waiting background request.
+  const owner = bridge.request('status', undefined);
+  expect(requests(host)).toHaveLength(1); expect(requests(host)[0].background).toBeUndefined();
+  reply(requests(host)[0].id); await owner;
+  await vi.advanceTimersByTimeAsync(5000); expect(requests(host)).toHaveLength(1);
+  busy = false; await vi.advanceTimersByTimeAsync(1000);
+  expect(requests(host)).toHaveLength(2); expect(requests(host)[1]).toMatchObject({ op: 'status', background: true });
+  reply(requests(host)[1].id); await background;
+});
+it('runs held background work after the longest wait even while the owner stays busy', async () => {
+  const host = child(); mock.spawn.mockReturnValue(host);
+  bridge.setBackgroundGate(() => true);
+  const background = hyperOutlookBackground(() => bridge.request('status', undefined));
+  await vi.advanceTimersByTimeAsync(HyperOutlookBackgroundWaitMs - 1000); expect(requests(host)).toHaveLength(0);
+  await vi.advanceTimersByTimeAsync(1000); expect(requests(host)).toHaveLength(1);
+  host.stdout.write(JSON.stringify({ id: requests(host)[0].id, ok: true, value: status }) + '\n'); await background;
+});
+it('sends the owner\'s request ahead of queued background work and tells a running background scan to stop pausing', async () => {
+  const host = child(); mock.spawn.mockReturnValue(host);
+  const reply = (id: string) => host.stdout.write(JSON.stringify({ id, ok: true, value: status }) + '\n');
+  const scan = hyperOutlookBackground(() => bridge.request('status', undefined));
+  const queued = hyperOutlookBackground(() => bridge.request('status', undefined));
+  const [sent] = requests(host);
+  expect(sent).toMatchObject({ background: true, pauseMs: HyperOutlookPauseMaxMs, urgent: expect.stringMatching(/\.urgent$/) });
+  expect(existsSync(sent.urgent)).toBe(false);
+  // The owner's request waits for the running scan, which finds the urgent file at its next pause and stops pausing.
+  const owner = bridge.request('status', undefined);
+  expect(requests(host)).toHaveLength(1); expect(existsSync(sent.urgent)).toBe(true);
+  reply(sent.id); await scan;
+  // It then goes ahead of the background request queued before it, and the file is gone for that one.
+  expect(requests(host)).toHaveLength(2); expect(requests(host)[1].background).toBeUndefined(); expect(existsSync(sent.urgent)).toBe(false);
+  reply(requests(host)[1].id); await owner;
+  expect(requests(host)[2]).toMatchObject({ background: true }); reply(requests(host)[2].id); await queued;
+});
+it('adds the pause budget to a background request\'s timeout, so pauses alone never time it out', async () => {
+  const host = child(); mock.spawn.mockReturnValue(host);
+  const span = { storeId: 'AA', start: '2026-11-01T00:00:00Z', end: '2026-12-01T00:00:00Z' };
+  const scan = hyperOutlookBackground(() => bridge.request('hub.calendar', span)), lost = expect(scan).rejects.toBeInstanceOf(HyperOutlookLost);
+  await vi.advanceTimersByTimeAsync(60_000 + HyperOutlookPauseMaxMs - 1); expect(host.kill).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1); await lost; expect(host.kill).toHaveBeenCalledOnce();
+  // The owner's own scan never pauses: it keeps the plain timeout.
+  const next = child(); mock.spawn.mockReturnValue(next);
+  const owner = bridge.request('hub.calendar', span), failed = expect(owner).rejects.toThrow('timed out');
+  await vi.advanceTimersByTimeAsync(60_000); await failed; expect(next.kill).toHaveBeenCalledOnce();
+});
+it('starts the host outside a background caller\'s context, so its replies and reports are not background work', async () => {
+  const host = child(); let spawnedInBackground: boolean | undefined;
+  mock.spawn.mockImplementation(() => { spawnedInBackground = hyperOutlookIsBackground(); return host; });
+  const call = hyperOutlookBackground(() => bridge.request('status', undefined));
+  expect(spawnedInBackground).toBe(false);
+  host.stdout.write(JSON.stringify({ id: requests(host)[0].id, ok: true, value: status }) + '\n'); await call;
 });

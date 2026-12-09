@@ -1,13 +1,14 @@
 import type { z } from 'zod';
 import { hyperHubExtract } from '@shared/HyperHubExtraction';
-import type { HyperHubSetupScope } from '@shared/HyperTaskHub';
-import { hyperExtractOriginalMessageText, hyperSummarizeTriageTitle } from '@shared/HyperTriageSummary';
+import type { HyperHubDate, HyperHubSetupScope } from '@shared/HyperTaskHub';
+import { hyperExtractOriginalMessageText, hyperSummarizeTriageTodo, hyperValidateTriageTodo, type HyperTriageTodo, type HyperTriageTodoDraft } from '@shared/HyperTriageSummary';
 import type { HyperOutlookValues } from '../HyperOutlookSchema';
 import type { HyperHubInventory, HyperHubRecord } from './HyperTaskHubStore';
 import { TZDate } from '@date-fns/tz';
 import type { HyperHubAgendaItem, HyperHubReadScope } from '@shared/HyperTaskHub';
 import type { HyperOutlookBridge } from '../HyperOutlookBridge';
-import type { HyperTriageTitleRequest, HyperTriageTitleTransport } from './HyperHubSummaryTransport';
+import { hyperOutlookTokenLost } from '../HyperOutlookCalendarCache';
+import { HyperTriageTodoPromptVersion, type HyperTriageTitleRequest, type HyperTriageTitleTransport } from './HyperHubSummaryTransport';
 import { hyperHubEmailIdentity, hyperHubBusyInterval, hyperHubHash, hyperHubInstant, hyperNormalizeTriageRecord } from './HyperTaskHubStore';
 import { HyperHubAccessLost, HyperHubStoreAccessLost, type HyperHubBatch } from './HyperTaskHubSync';
 
@@ -66,7 +67,14 @@ export class HyperHubOutlookSource {
     try {
       signal.throwIfAborted();
       const range = { start: interval.start.iso, end: interval.end.iso };
-      const result = this.calendar ? await this.calendar.read(storeId, range) : await this.bridge.request('hub.calendar', { storeId, ...range });
+      // The shared scan, and the series history below, are reused while Outlook's calendar change token is unchanged (one
+      // small call instead of a scan). A token read that fails by itself only costs a scan.
+      let token: string | undefined;
+      if (this.calendar) {
+        try { token = (await this.bridge.request('hub.calendarToken', { storeId }, () => signal.throwIfAborted())).token || undefined; }
+        catch (error) { if (signal.aborted || !hyperOutlookTokenLost(error)) throw error; }
+      }
+      const result = this.calendar ? await this.calendar.read(storeId, range, { token }) : await this.bridge.request('hub.calendar', { storeId, ...range });
       if (result.storeId !== storeId) throw new HyperHubStoreAccessLost();
       signal.throwIfAborted();
       if (Date.parse(result.start) !== Date.parse(interval.start.iso) || Date.parse(result.end) !== Date.parse(interval.end.iso)) {
@@ -77,7 +85,9 @@ export class HyperHubOutlookSource {
       if (seriesIds.length) {
         const end = interval.start.iso, start = hyperHubInstant(Date.parse(end) - 30 * 86400000).iso;
         try {
-          const page = await this.bridge.request('hub.calendar', { storeId, start, end, seriesIds }, () => signal.throwIfAborted());
+          // With meeting details: they carry each occurrence's series id and the evidence (organizer, attendees, excerpt).
+          const page = this.calendar ? await this.calendar.seriesHistory(storeId, { start, end }, seriesIds, token, () => signal.throwIfAborted())
+            : await this.bridge.request('hub.calendar', { storeId, start, end, seriesIds }, () => signal.throwIfAborted());
           if (page.storeId !== storeId) throw new HyperHubStoreAccessLost();
           if (page.start === start && page.end === end && page.exhausted && page.completeness === 'complete') {
             for (const series of seriesIds) historical.push(...page.events.filter(e => !e.private && e.isMeeting &&
@@ -156,21 +166,26 @@ export class HyperHubMailSource {
     return !!(this.summarizeTitle && this.setup.ai?.summaries && this.setup.ai.confirmedAt && Number.isFinite(Date.parse(this.setup.ai.confirmedAt.iso)));
   }
 
-  private async summarizeCandidateTitle(
-    request: HyperTriageTitleRequest & { hasResolvedDate: boolean },
+  /**
+   * The to-do for one request. With AI summaries on, the model's answer is checked against the mail; an answer stored
+   * for this unchanged request (`stored`) is checked again and reused instead of asking the model again.
+   */
+  private async summarizeCandidate(
+    request: HyperTriageTitleRequest & { resolvedDate?: HyperHubDate },
     signal: AbortSignal,
-  ): Promise<string> {
-    if (this.aiSummaryEnabled()) {
+    stored?: HyperTriageTodoDraft,
+  ): Promise<HyperTriageTodo & { answer?: HyperTriageTodoDraft }> {
+    let answer: HyperTriageTodoDraft | null | undefined = stored;
+    if (this.aiSummaryEnabled() && !answer) {
       const controller = new AbortController();
       const onAbort = () => controller.abort(signal.reason);
       signal.addEventListener('abort', onAbort, { once: true });
       const timer = setTimeout(() => controller.abort(new Error('Triage title summary timed out.')), 5000);
       timer.unref?.();
       try {
-        const aiTitle = await this.summarizeTitle!(request, controller.signal, async () => {
+        answer = await this.summarizeTitle!(request, controller.signal, async () => {
           signal.throwIfAborted();
         });
-        if (aiTitle) return aiTitle;
       } catch {
         if (signal.aborted) throw signal.reason;
       } finally {
@@ -178,15 +193,19 @@ export class HyperHubMailSource {
         signal.removeEventListener('abort', onAbort);
       }
     }
-    return hyperSummarizeTriageTitle({
+    const input = {
       excerpt: request.excerpt,
       originalText: request.originalText,
       subject: request.subject,
+      sender: request.sender,
       rule: request.rule,
       aliases: request.aliases,
       cohort: request.cohort,
-      hasResolvedDate: request.hasResolvedDate,
-    });
+      resolvedDate: request.resolvedDate,
+      zone: this.setup.zone,
+    };
+    const draft = this.aiSummaryEnabled() && answer ? hyperValidateTriageTodo(answer, input) : null;
+    return { ...hyperSummarizeTriageTodo(input, draft), ...(this.aiSummaryEnabled() && answer && { answer }) };
   }
 
   private binding(signal: AbortSignal) {
@@ -267,15 +286,18 @@ export class HyperHubMailSource {
     }
     // A complete header inventory still checks privacy and folder membership every time.
     // Reuse extracted text only when every revision, reply header and flag is unchanged.
-    const checkpoint = hyperHubHash('triage-summary-v1', this.aiSummaryEnabled(), sentCovered, [...headers.keys()].sort().map(id => {
+    // A new summary version reads every mail again, but reuses the model's stored answers (see triageDraft).
+    const checkpoint = hyperHubHash('triage-summary-v3', this.aiSummaryEnabled(), sentCovered, [...headers.keys()].sort().map(id => {
       const item = headers.get(id)!;
       return [item.folder, item.header, Date.parse(item.header.authoredAt ?? '') >= now - retention];
     }));
     if (complete && previous?.evidence && previous.cursor === checkpoint && previous.status.coverage.every(c => c.completeness === 'complete')) {
       const records = previous.records.filter(r => r.rawStatus === 'Flagged' || (r.expiresAt ?? 0) > now)
-        .map(r => hyperNormalizeTriageRecord({ ...r, scope, observedAt, expiresAt: r.rawStatus === 'Flagged' ? now + retention : r.expiresAt }, this.setup.aliases));
+        .map(r => hyperNormalizeTriageRecord({ ...r, scope, observedAt, expiresAt: r.rawStatus === 'Flagged' ? now + retention : r.expiresAt }, this.setup.aliases, this.setup.zone));
       return { records, evidence: previous.evidence.filter(r => (r.expiresAt ?? 0) > now).map(r => ({ ...r, scope, observedAt })), cursor: checkpoint, completeness: 'complete' };
     }
+    // Model answers are reused only while AI summaries stay on; turning them off drops the stored answers.
+    const answers = new Map(this.aiSummaryEnabled() ? previous?.records.flatMap(r => r.triageDraft ? [[r.id, r.triageDraft] as const] : []) : []);
     const sent = [...headers.values()].filter(h => h.folder === 'sent').map(h => h.header);
     const replies = new Set(sent.map(h => h.inReplyTo));
     const conversations = new Set(sent.map(h => h.conversationId));
@@ -314,7 +336,7 @@ export class HyperHubMailSource {
         due: header.flagDue ? { kind: 'instant', iso: header.flagDue } : undefined });
       if (!recent || (folder === 'sent' && !detail.ownerSender && !this.setup.aliases.some(a => a.toLowerCase() === detail.sender.toLowerCase()))) continue;
       const candidates = hyperHubExtract({ folder, body: detail.body, truncated: detail.bodyTruncated, to: detail.to, aliases: this.setup.aliases, zone: header.authoredZone ?? this.setup.zone,
-        distributionList: detail.distributionList, authoredAt: header.authoredAt!,
+        distributionList: detail.distributionList, authoredAt: header.authoredAt!, sender: detail.sender,
         unanswered: complete && sentCovered && !!header.conversationId && !!header.messageId &&
           !replies.has(header.messageId) && !conversations.has(header.conversationId) });
       const originalText = hyperExtractOriginalMessageText(detail.body, 2000);
@@ -323,7 +345,9 @@ export class HyperHubMailSource {
       for (const candidate of candidates) {
         signal.throwIfAborted();
         const id = hyperHubHash(storeId, entryId, candidate.fingerprint);
-        const title = await this.summarizeCandidateTitle({
+        const answerKey = hyperHubHash(HyperTriageTodoPromptVersion, header.modified, candidate.excerpt, candidate.rule, candidate.cohort);
+        const stored = answers.get(id);
+        const { title, description, answer } = await this.summarizeCandidate({
           excerpt: candidate.excerpt,
           originalText,
           subject,
@@ -331,11 +355,12 @@ export class HyperHubMailSource {
           rule: candidate.rule,
           cohort: candidate.cohort,
           aliases: this.setup.aliases,
-          hasResolvedDate: !!candidate.resolvedDate,
-        }, signal);
+          resolvedDate: candidate.resolvedDate,
+        }, signal, stored?.key === answerKey ? stored : undefined);
         records.push({
           ...base, people, id, key: { ...openTarget, actionSpan: id }, expiresAt: Math.min(authored, now) + retention,
           initialState: 'review', title, due: candidate.resolvedDate, rawStatus: folder === 'sent' ? 'Sent' : 'Received',
+          ...(answer && { triageDraft: { key: answerKey, title: answer.title, description: answer.description } }),
           reviewSpan: {
             ...candidate,
             fingerprint: id,
@@ -345,6 +370,7 @@ export class HyperHubMailSource {
             ...(sender && { sender }),
             ...(base.createdAt && { authoredAt: base.createdAt }),
             channel: folder,
+            description,
           },
         });
       }

@@ -92,6 +92,16 @@
         "failed": "נכשל",
         "unknown": "לא ידוע",
         "skipped": "דולג"
+      },
+      "conversation": {
+        "ownerTurn": "אמרת",
+        "earlier": "מוקדם יותר בשיחה",
+        "noReply": "לא התקבלה תשובה לבקשה הזו.",
+        "replyLabel": "להשיב ל-{bot}",
+        "replyPlaceholder": "להשיב ל-{bot}…",
+        "send": "שליחת התשובה",
+        "voiceHint": "אפשר גם להקיש {hotkey} כדי להשיב בקול",
+        "followUpTo": "המשך השיחה עם {bot}"
       }
     },
     "useHyperVoiceAssistant": {
@@ -261,7 +271,10 @@
       "nameDownloadProgress": "התקדמות הורדת {name}",
       "verifyingDownload": "מאמת את ההורדה…",
       "percentDownloaded": "{percent}% הורדו",
-      "cancelNameDownload": "ביטול ההורדה של {name}",
+      "cancelNameDownload": "עצירת ההורדה של {name}",
+      "stopDownload": "עצירת ההורדה",
+      "downloadStopped": "ההורדה נעצרה",
+      "namePartialDownloadDeleted": "ההורדה החלקית של {name} נמחקה.",
       "download": "הורדה",
       "selected": "נבחר",
       "useModel": "שימוש במודל",
@@ -383,7 +396,14 @@
         "one": "שפה אחת",
         "two": "שתי שפות",
         "other": "{} שפות"
-      }
+      },
+      "answerAttention": "כשהתשובה מוכנה",
+      "answerAttentionDescription": "בזמן ש-Hyper-Bot מטפל בבקשה קולית, העוזר עובר לפינה התחתונה של המסך כדי שאפשר יהיה להמשיך לעבוד. כאן בוחרים מה קורה כשהתשובה מוכנה או כש-Hyper-Bot צריך אותך.",
+      "answerAttentionMode": "מה קורה כשהתשובה הקולית מוכנה",
+      "answerAttentionInterrupt": "חזרה למרכז",
+      "answerAttentionInterruptHint": "העוזר חוזר למרכז המסך ומקבל את המיקוד",
+      "answerAttentionIndicator": "נקודה בפינה",
+      "answerAttentionIndicatorHint": "העוזר נשאר בפינה עם נקודה עד שלוחצים עליו"
     },
     "useEnvironmentSpeechInput": {
       "providerViaHypertask": "{provider} דרך HyperTask",
@@ -408,7 +428,14 @@
       "requestUnavailable": "הבקשה הזאת ל-Hyper-Bot כבר אינה זמינה.",
       "requestFailed": "Hyper-Bot לא הצליח להשלים את הבקשה.",
       "serviceUnavailable": "שירות העוזר של Hyper-Bot אינו זמין.",
-      "dispatchFailed": "לא הצלחנו לשלוח את הפקודה ל-Hyper-Bot."
+      "dispatchFailed": "לא הצלחנו לשלוח את הפקודה ל-Hyper-Bot.",
+      "dock": {
+        "thinking": "חושב…",
+        "done": "הושלם",
+        "needsYou": "מחכה לך",
+        "failed": "לא הושלם",
+        "expand": "הרחבה"
+      }
     }
   }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bot,
@@ -39,7 +39,10 @@ import { HyperMarkdown } from '@/features/hyper-openbot/transcript/HyperMarkdown
 import { hyperApplyConfirmedPeople } from '@shared/HyperAssistantPeople';
 import { HyperPersonAvatar } from '@/features/hyper-people/HyperPersonCard';
 import { cn } from '@/lib/utils';
-import type { HyperVoiceAssistantPhase, HyperVoiceExecutionState } from './useHyperVoiceAssistant';
+import type { HyperVoiceAssistantPhase, HyperVoiceConversation, HyperVoiceExecutionState } from './useHyperVoiceAssistant';
+import { HyperVoiceOwnerTurn, HyperVoiceReplyBox, HyperVoiceThread, useHyperVoiceScrollToTurn } from './HyperVoiceConversation';
+import type { HyperVoiceModelDownloadView } from './HyperVoiceModelDownload';
+import { HyperVoiceModelDownloadButton } from './HyperVoiceModelDownloadButton';
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -381,8 +384,8 @@ export interface HyperVoiceHudProps {
   readonly phase: HyperVoiceAssistantPhase;
   readonly errorMessage: string | null;
   readonly missingLocalModel: boolean;
-  readonly downloadingModel: boolean;
-  readonly downloadProgress: number | null;
+  /** The setup card's speech model download, as its button shows it. */
+  readonly modelDownload: HyperVoiceModelDownloadView;
   readonly plan: HyperVoiceCommandPlan | null;
   readonly commandText: string;
   readonly commandChanged: boolean;
@@ -406,8 +409,16 @@ export interface HyperVoiceHudProps {
   readonly onReRecord: () => void;
   readonly onCancel: () => void;
   readonly onEnableLocalMultilingual: () => void;
+  /** Stops the speech model download; main deletes the partial files. */
+  readonly onStopModelDownload: () => void;
   readonly onOpenVoiceSettings: () => void;
   readonly onOpenInHyperBot: () => void;
+  /** The voice conversation the owner can follow up on. Without it the card shows the current turn only. */
+  readonly conversation?: HyperVoiceConversation | null;
+  /** The owner's words for a follow-up that is still being sent. */
+  readonly pendingOwnerText?: string | null;
+  readonly followUpHotkey?: string;
+  readonly onSendFollowUp?: (text: string) => void;
 }
 
 /**
@@ -420,6 +431,16 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
   const { tr } = useTr();
   const [addingPerson, setAddingPerson] = useState(false);
   const [typedDraft, setTypedDraft] = useState('');
+  const conversation = props.conversation ?? null;
+  const ownerText = props.execution?.ownerText ?? props.pendingOwnerText ?? null;
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const currentTurnRef = useRef<HTMLDivElement | null>(null);
+  useHyperVoiceScrollToTurn(bodyRef, currentTurnRef, [
+    conversation?.exchanges.length,
+    ownerText,
+    props.execution?.reply?.text,
+    props.execution?.pendingApprovals.length,
+  ]);
 
   if (props.phase === 'needs-setup') {
     return (
@@ -447,25 +468,11 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
             </p>
           )}
           <div className="flex flex-col gap-2">
-            <Button
-              type="button"
-              size="sm"
-              disabled={props.downloadingModel}
-              onClick={props.onEnableLocalMultilingual}
-            >
-              {props.downloadingModel ? (
-                <>
-                  <LoaderCircle className="size-3.5 animate-spin" />
-                  {props.downloadProgress !== null
-                    ? tr('hyperVoiceAssistant.downloadingProgress', {
-                        namedArgs: { percent: props.downloadProgress },
-                      })
-                    : tr('hyperVoiceAssistant.downloadingModel')}
-                </>
-              ) : (
-                tr('hyperVoiceAssistant.enableLocalWhisper')
-              )}
-            </Button>
+            <HyperVoiceModelDownloadButton
+              view={props.modelDownload}
+              onStart={props.onEnableLocalMultilingual}
+              onStop={props.onStopModelDownload}
+            />
             <Button type="button" variant="outline" size="sm" onClick={props.onOpenVoiceSettings}>
               <Settings className="size-3.5" />
               {tr('hyperVoiceAssistant.openVoiceSettings')}
@@ -707,10 +714,15 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
     );
   }
 
-  if ((props.phase === 'executing' || props.phase === 'done') && props.execution) {
+  if (
+    ((props.phase === 'executing' || props.phase === 'done') && (props.execution || (conversation && ownerText))) ||
+    (props.phase === 'error' && conversation)
+  ) {
     const { execution } = props;
     const isDone = props.phase === 'done';
-    const waitingApproval = execution.pendingApprovals.length > 0;
+    const isError = props.phase === 'error';
+    const botName = execution?.botName ?? conversation?.botName ?? '';
+    const waitingApproval = (execution?.pendingApprovals.length ?? 0) > 0;
 
     return (
       <section
@@ -721,22 +733,26 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
       >
         <header className="hva-hud__header">
           <div className="flex min-w-0 items-center gap-2">
-            {isDone ? (
+            {isError ? (
+              <AlertTriangle className="size-4 shrink-0 text-destructive" aria-hidden="true" />
+            ) : isDone ? (
               <CheckCircle2 className="size-4 shrink-0 text-emerald-500" aria-hidden="true" />
             ) : (
               <LoaderCircle className="size-4 shrink-0 animate-spin text-primary motion-reduce:animate-none" aria-hidden="true" />
             )}
             <span dir="auto" className="truncate text-xs font-semibold text-foreground">
-              {waitingApproval
+              {isError
+                ? tr('hyperVoiceAssistant.errorTitle')
+                : waitingApproval
                 ? tr('hyperVoiceAssistant.waitingApproval', {
-                    namedArgs: { bot: execution.botName },
+                    namedArgs: { bot: botName },
                   })
                 : isDone
                   ? tr('hyperVoiceAssistant.completedBy', {
-                      namedArgs: { bot: execution.botName },
+                      namedArgs: { bot: botName },
                     })
                   : tr('hyperVoiceAssistant.working', {
-                      namedArgs: { bot: execution.botName },
+                      namedArgs: { bot: botName },
                     })}
             </span>
           </div>
@@ -746,19 +762,26 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
           </Button>
         </header>
 
-        <div className="hva-hud__body">
+        <div ref={bodyRef} className="hva-hud__body">
+          {conversation && <HyperVoiceThread exchanges={conversation.exchanges} botName={botName} />}
+          {conversation && ownerText && (
+            <div ref={currentTurnRef}>
+              <HyperVoiceOwnerTurn text={ownerText} />
+            </div>
+          )}
+
           {props.errorMessage && (
             <p role="alert" className="rounded-md bg-destructive/12 px-2.5 py-1.5 text-xs text-destructive">
               {props.errorMessage}
             </p>
           )}
 
-          {hyperBotApprovalGroups(execution.pendingApprovals).map(group => <HyperBotTurnApproval
+          {execution && hyperBotApprovalGroups(execution.pendingApprovals).map(group => <HyperBotTurnApproval
             key={group[0]!.id} approvals={group} settings={execution.botSettings}
             deciding={props.decidingIds} onDecide={props.onDecideApproval}
           />)}
 
-          {execution.decidedApprovals.length > 0 && (
+          {execution && execution.decidedApprovals.length > 0 && (
             <div className="space-y-1">
               {execution.decidedApprovals.map((approval) => (
                 <div
@@ -780,7 +803,7 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
             </div>
           )}
 
-          {execution.reply ? (
+          {execution?.reply ? (
             <div className="rounded-xl border border-border/70 bg-card/90 p-3 text-xs">
               <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
                 <Bot className="size-3.5" aria-hidden="true" />
@@ -790,15 +813,26 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
               </div>
               <HyperMarkdown
                 content={execution.reply.text}
-                className="[&_li]:[unicode-bidi:plaintext] [&_p]:[unicode-bidi:plaintext] [&_li]:text-start [&_p]:text-start"
+                directional
+                className="[&_li]:text-start [&_p]:text-start"
               />
             </div>
-          ) : !waitingApproval ? (
+          ) : !waitingApproval && !isError ? (
             <p dir="auto" className="rounded-lg bg-muted/40 px-3 py-2 text-xs text-muted-foreground [unicode-bidi:plaintext] text-start">
               {tr('hyperVoiceAssistant.preparingAction')}
             </p>
           ) : null}
         </div>
+
+        {conversation && props.onSendFollowUp && (
+          <HyperVoiceReplyBox
+            botName={botName}
+            busy={props.phase === 'executing'}
+            hotkey={props.followUpHotkey ?? ''}
+            autoFocus={isDone || isError}
+            onSend={props.onSendFollowUp}
+          />
+        )}
 
         <footer className="hva-hud__footer">
           <Button type="button" variant="outline" size="sm" onClick={props.onReRecord}>

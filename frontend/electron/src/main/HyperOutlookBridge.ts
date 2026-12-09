@@ -12,6 +12,8 @@ import { HyperOutlookScript } from './HyperOutlookScript';
 import { HyperOutlookArgs, HyperOutlookPeopleProgress, HyperOutlookReply, HyperOutlookValues, type HyperOutlookOp } from './HyperOutlookSchema';
 import type { HyperAssistantPerson } from '@shared/HyperAssistant';
 import { hyperOutlookColorWire, type HyperOutlookColorId } from '@shared/HyperOutlookColor';
+import { HyperOutlookTrace, type HyperOutlookTraceEntry } from './HyperOutlookTrace';
+import { hyperOutlookForeground, hyperOutlookIsBackground } from './HyperOutlookBackground';
 export const HyperOutlookUnavailable = HYPER_OUTLOOK_REASONS.required;
 /** The request may already have reached Outlook (timeout, lost host, unreadable reply): its outcome is unknown, so a send is never treated as refused. */
 export class HyperOutlookLost extends SettingsError { constructor(message: string) { super('state', message); this.name = 'HyperOutlookLost'; } }
@@ -29,6 +31,7 @@ interface HyperOutlookPending {
   reject: (error: Error) => void;
   timer: ReturnType<typeof setTimeout>;
   onPeople?: HyperPeopleReadOptions['onPeople'];
+  trace?: HyperOutlookTraceEntry;
 }
 // Colour ids become the Outlook category write here, so the renderer never handles Outlook colour numbers.
 function hyperOutlookWire(op: HyperOutlookOp, args: unknown): unknown {
@@ -47,7 +50,17 @@ interface HyperOutlookQueued {
   resolve: (value: any) => void;
   reject: (error: Error) => void;
   peopleRead?: HyperPeopleReadOptions;
+  trace?: HyperOutlookTraceEntry;
+  background: boolean;
+  queuedAt: number;
 }
+/** Background work held while the owner is busy in Outlook still runs after this long, so a long session cannot starve it. */
+export const HyperOutlookBackgroundWaitMs = 120_000;
+/**
+ * The most a background request pauses in all (Hyper-Yield). Its timeout is longer by as much, so pauses never make a
+ * request time out that would have finished without them.
+ */
+export const HyperOutlookPauseMaxMs = 20_000;
 export class HyperOutlookBridge {
   private child: ChildProcessWithoutNullStreams | null = null;
   private directoryHost?: HyperOutlookBridge;
@@ -57,6 +70,14 @@ export class HyperOutlookBridge {
   private stopped = false;
   private running: boolean | null = null;
   private availability = new Set<(connected: boolean) => void>();
+  private trace = new HyperOutlookTrace();
+  private outlookBusy: () => boolean = () => false;
+  private recheck: ReturnType<typeof setTimeout> | null = null;
+  /** Exists while one of the owner's requests waits: a running background request stops pausing when it sees it. */
+  private readonly urgentFile = join(tmpdir(), 'HyperOutlook-' + randomUUID() + '.urgent');
+  private urgent = false;
+  /** Background requests (hyperOutlookBackground) wait while this says the owner is working in Outlook. */
+  setBackgroundGate(busy: () => boolean) { this.outlookBusy = busy; }
   onAvailability(listener: (connected: boolean) => void) { this.availability.add(listener); return () => { this.availability.delete(listener); }; }
   private reportAvailability(connected: boolean) { for (const listener of this.availability) listener(connected); }
   setRunning(running: boolean) {
@@ -110,6 +131,7 @@ export class HyperOutlookBridge {
           }
           const reply = HyperOutlookReply.parse(payload), request = this.pending.get(reply.id);
           if (!request) continue;
+          if (request.trace) request.trace.replyBytes = line.length;
           if (!reply.ok) {
             this.pending.delete(reply.id); clearTimeout(request.timer);
             // 'unknown': Outlook failed after it began writing (a Save or Send), so the change may have happened.
@@ -172,13 +194,15 @@ export class HyperOutlookBridge {
           done(value);
         };
       }
-      const queued: HyperOutlookQueued = { op, beforeDispatch, args: hyperOutlookWire(op, valid.data) ?? {}, resolve, reject, peopleRead };
+      const queued: HyperOutlookQueued = { op, beforeDispatch, args: hyperOutlookWire(op, valid.data) ?? {}, resolve, reject, peopleRead,
+        background: hyperOutlookIsBackground(), queuedAt: Date.now() };
       if (peopleRead) {
         const { signal } = peopleRead;
         const abort = () => {
           const index = this.queue.indexOf(queued);
           if (index >= 0) {
             this.queue.splice(index, 1);
+            this.signalUrgent();
             queued.reject(new SettingsError('state', 'Directory search timed out.'));
           }
         };
@@ -186,18 +210,51 @@ export class HyperOutlookBridge {
         queued.resolve = value => { signal.removeEventListener('abort', abort); resolve(value); };
         queued.reject = error => { signal.removeEventListener('abort', abort); reject(error); };
       }
+      if (this.trace.enabled) {
+        const trace: HyperOutlookTraceEntry = queued.trace = { op, caller: this.trace.caller(), queued: Date.now(), background: queued.background };
+        const { resolve: traced, reject: failed } = queued;
+        queued.resolve = value => { this.trace.record(trace, 'ok'); traced(value); };
+        queued.reject = error => { this.trace.record(trace, trace.sent === undefined ? 'skipped' : 'error', error.message); failed(error); };
+      }
       this.queue.push(queued);
       this.pump();
     });
   }
   /**
+   * The owner's own requests go first, oldest first. Background work runs after them and waits while the owner is busy in
+   * Outlook: held background work is checked again every second (and runs anyway after HyperOutlookBackgroundWaitMs).
+   */
+  private next(): HyperOutlookQueued | undefined {
+    const index = this.queue.findIndex(request => !request.background);
+    if (index >= 0) return this.queue.splice(index, 1)[0];
+    const head = this.queue[0];
+    if (!head || Date.now() - head.queuedAt >= HyperOutlookBackgroundWaitMs || !this.outlookBusy()) return this.queue.shift();
+    if (!this.recheck) {
+      this.recheck = setTimeout(() => { this.recheck = null; this.pump(); }, 1000);
+      this.recheck.unref?.();
+    }
+    return undefined;
+  }
+  /**
+   * The host, timers and listeners started here belong to no caller: a background caller's context must not mark the
+   * host's own callbacks (replies, availability reports and the requests those start) as background work.
+   */
+  private pump() { hyperOutlookForeground(() => { this.dispatch(); this.signalUrgent(); }); }
+  /** Tells a running background request (Hyper-Yield) that one of the owner's requests waits behind it: it stops pausing. */
+  private signalUrgent() {
+    const urgent = !this.stopped && this.queue.some(request => !request.background);
+    if (urgent === this.urgent) return;
+    this.urgent = urgent;
+    try { if (urgent) writeFileSync(this.urgentFile, ''); else unlinkSync(this.urgentFile); } catch { /* The request only keeps pausing. */ }
+  }
+  /**
    * The host runs one request at a time, so requests are sent one at a time too: a request's timeout starts when it is
    * sent, and a short request waiting behind a long one (an online meeting) can never time out the long one.
    */
-  private pump() {
+  private dispatch() {
     if (this.pending.size || !this.queue.length) return;
     let next: HyperOutlookQueued | undefined;
-    while ((next = this.queue.shift())) {
+    while ((next = this.next())) {
       try {
         next.beforeDispatch?.();
         if (next.op === 'people.searchBatch' && next.peopleRead?.budgetAtDispatch) {
@@ -213,7 +270,7 @@ export class HyperOutlookBridge {
     const timer = setTimeout(() => {
       if (this.child === child) this.child = null;
       this.failPending(new HyperOutlookLost('Outlook timed out. Refresh to check whether the change completed before retrying.')); child.kill(); this.reportAvailability(false);
-    }, HyperOutlookSlow.has(next.op) ? 60000 : 30000);
+    }, (HyperOutlookSlow.has(next.op) ? 60000 : 30000) + (next.background ? HyperOutlookPauseMaxMs : 0));
     const { resolve, reject, peopleRead } = next;
     const abort = () => {
       this.pending.delete(id);
@@ -229,8 +286,13 @@ export class HyperOutlookBridge {
       finish(value);
     };
     peopleRead?.signal.addEventListener('abort', abort, { once: true });
-    this.pending.set(id, { op: next.op, resolve: done(resolve), reject: done(reject), timer, onPeople: peopleRead?.onPeople });
-    try { child.stdin.write(JSON.stringify({ id, op: next.op, args: next.args }) + '\n'); }
+    this.pending.set(id, { op: next.op, resolve: done(resolve), reject: done(reject), timer, onPeople: peopleRead?.onPeople, trace: next.trace });
+    // A background request tells the host to pause now and then during long scans (Hyper-Yield), for at most pauseMs in
+    // all, and until the urgent file appears.
+    const line = JSON.stringify({ id, op: next.op, args: next.args,
+      ...(next.background && { background: true, pauseMs: HyperOutlookPauseMaxMs, urgent: this.urgentFile }) }) + '\n';
+    if (next.trace) { next.trace.sent = Date.now(); next.trace.argBytes = line.length; }
+    try { child.stdin.write(line); }
     catch { if (this.child === child) this.child = null; this.failPending(new HyperOutlookLost('Outlook connection closed. Refresh to reconnect.')); child.kill(); this.reportAvailability(false); }
   }
   /** The request in Outlook may have run (outcome unknown); queued requests never reached it. */
@@ -239,6 +301,7 @@ export class HyperOutlookBridge {
     this.pending.clear();
     const queued = this.queue.splice(0);
     for (const request of queued) request.reject(new SettingsError('state', `${error.message} This request was not sent to Outlook.`));
+    this.signalUrgent();
   }
-  stop() { this.directoryHost?.stop(); this.peopleCache.clear(); for (const script of this.scripts) { try { unlinkSync(script); } catch {} } this.scripts.clear(); this.stopped = true; const child = this.child; this.child = null; this.failPending(new HyperOutlookLost('Outlook connection has stopped.')); child?.kill(); }
+  stop() { if (this.recheck) clearTimeout(this.recheck); this.recheck = null; this.directoryHost?.stop(); this.peopleCache.clear(); for (const script of this.scripts) { try { unlinkSync(script); } catch {} } this.scripts.clear(); this.stopped = true; const child = this.child; this.child = null; this.failPending(new HyperOutlookLost('Outlook connection has stopped.')); child?.kill(); }
 }

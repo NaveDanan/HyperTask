@@ -60,7 +60,21 @@ describe('createHyperVoiceVadTracker', () => {
     expect(vad.update(0.01, 2_500)).toBe('continue');
   });
 
-  it('auto-stops after ~1.8s of silence once real speech has occurred, resetting on resumed speech', () => {
+  it('waits 30% less than the old 1.8s for the end of speech, and keeps the min-speech and grace windows', () => {
+    expect(VOICE_VAD_SILENCE_MS).toBe(1_260);
+    expect(VOICE_VAD_SILENCE_MS).toBe(Math.round(1_800 * 0.7));
+    expect(VOICE_VAD_MIN_SPEECH_MS).toBe(250);
+    expect(VOICE_VAD_INITIAL_GRACE_MS).toBe(6_000);
+
+    const vad = createHyperVoiceVadTracker(0);
+    vad.update(0.3, 0);
+    vad.update(0.3, VOICE_VAD_MIN_SPEECH_MS);
+    expect(vad.update(0.01, 1_000)).toBe('continue');
+    expect(vad.update(0.01, 1_000 + 1_259)).toBe('continue');
+    expect(vad.update(0.01, 1_000 + 1_260)).toBe('auto-stop');
+  });
+
+  it('auto-stops after ~1.26s of silence once real speech has occurred, resetting on resumed speech', () => {
     const vad = createHyperVoiceVadTracker(0);
     expect(vad.update(0.25, 200)).toBe('continue');
     expect(vad.update(0.28, 200 + VOICE_VAD_MIN_SPEECH_MS)).toBe('continue');

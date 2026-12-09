@@ -475,6 +475,17 @@
 [data-hyper-bot] .chat__pill-anchor { max-width: calc(100% - 220px); }
 [data-hyper-bot] .chat__header-right .icon-btn { width: 30px; height: 30px; }
 [data-hyper-bot] .chat__notices { padding: 0 16px; }
+[data-hyper-bot] .hb-reset { position: relative; }
+[data-hyper-bot] .hb-reset .icon-btn:disabled { opacity: .55; cursor: default; }
+[data-hyper-bot] .hb-reset__panel { position: absolute; z-index: 50; inset-block-start: calc(100% + 8px); inset-inline-end: 0; width: min(320px, calc(100vw - 32px));
+  display: grid; gap: 6px; padding: 12px; border-radius: calc(var(--radius) + 4px);
+  background: var(--hb-bg-pane); border: 1px solid var(--hb-border-secondary); box-shadow: var(--hb-shadow-popover);
+  animation: rise 120ms var(--hb-ease-out); }
+[data-hyper-bot] .hb-reset__title { font-size: calc(0.875rem * var(--text-scale, 1)); font-weight: 600; line-height: 20px; color: var(--hb-text-primary); }
+[data-hyper-bot] .hb-reset__body { font-size: calc(0.8125rem * var(--text-scale, 1)); line-height: 18px; color: var(--hb-text-secondary); }
+[data-hyper-bot] .hb-reset__actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px; }
+[data-hyper-bot] .notice.hb-reset-kept { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
+@media (prefers-reduced-motion: reduce) { [data-hyper-bot] .hb-reset__panel { animation: none; } }
 [data-hyper-bot] .chat__notices .notice { margin: 0 auto 8px; }
 [data-hyper-bot] .transcript__col { max-width: 800px; }
 [data-hyper-bot] .transcript-group { width: 100%; }
@@ -814,7 +825,24 @@
   display: grid; gap: 5px; font-size: calc(.8125rem * var(--text-scale, 1)); font-weight: 500;
 }
 [data-hyper-bot] .hb-vault-form input, [data-hyper-bot] .hb-notes textarea { font-weight: 400; }
-[data-hyper-bot] .hb-notes textarea { unicode-bidi: plaintext; text-align: start; }
+[data-hyper-bot] .hb-notes textarea { unicode-bidi: plaintext; text-align: start; min-height: 180px; font-family: var(--font-mono, ui-monospace, monospace); font-size: calc(.8125rem * var(--text-scale, 1)); }
+[data-hyper-bot] .hb-notes__intro, [data-hyper-bot] .hb-notes__hint { color: var(--hb-text-secondary); font-size: calc(.75rem * var(--text-scale, 1)); line-height: 16px; font-weight: 400; }
+[data-hyper-bot] .hb-notes__group { display: grid; gap: 6px; }
+[data-hyper-bot] .hb-notes__label { font-size: calc(.75rem * var(--text-scale, 1)); font-weight: 600; color: var(--hb-text-secondary); text-transform: uppercase; letter-spacing: .04em; }
+[data-hyper-bot] .hb-notes__chips { display: flex; flex-wrap: wrap; gap: 6px; }
+[data-hyper-bot] .hb-notes__chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: var(--hb-radius-full);
+  border: 1px solid var(--hb-border-tertiary); background: var(--hb-bg-pane); color: var(--hb-text-primary);
+  font-size: calc(.75rem * var(--text-scale, 1)); line-height: 16px; transition: background-color 120ms var(--hb-ease-out), border-color 120ms var(--hb-ease-out); }
+[data-hyper-bot] .hb-notes__chip:hover:not(:disabled) { background: var(--hb-bg-elevated-hover); }
+[data-hyper-bot] .hb-notes__chip.is-index { font-weight: 600; }
+[data-hyper-bot] .hb-notes__chip[aria-pressed="true"] { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, var(--hb-bg-pane)); }
+[data-hyper-bot] .hb-notes__chip.is-add { border-style: dashed; color: var(--hb-text-secondary); }
+[data-hyper-bot] .hb-notes__chip.is-add svg { width: 13px; height: 13px; }
+[data-hyper-bot] .hb-notes__chip:focus-visible { outline: 2px solid var(--hb-border-focus); outline-offset: 1px; }
+[data-hyper-bot] .hb-notes__dirty { width: 6px; height: 6px; border-radius: 50%; background: var(--hb-warn); }
+[data-hyper-bot] .hb-notes__new { display: grid; gap: 6px; padding: 10px; border-radius: calc(var(--radius) + 2px); border: 1px dashed var(--hb-border-secondary); }
+[data-hyper-bot] .hb-notes__file { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+[data-hyper-bot] .hb-notes__title { color: var(--hb-text-secondary); font-weight: 400; }
 [data-hyper-bot] .hb-vault-form button { justify-self: start; }
 [data-hyper-bot] .hb-vault-entry { display: flex; flex: 1 1 0; align-items: center; gap: 8px; min-width: 0; }
 [data-hyper-bot] .hb-vault-entry svg { flex: 0 0 auto; color: var(--hb-text-secondary); }

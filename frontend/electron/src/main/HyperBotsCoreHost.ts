@@ -1,6 +1,7 @@
 import type { HyperHubDocument } from './hyper-task-hub/HyperTaskHubWriteback';
 import type { HyperTaskHubService } from './hyper-task-hub/HyperTaskHubService';
 import type { HyperWindowRequest, HyperWindowValue } from '@shared/HyperWindowBridge';
+import type { HyperHubSetup, HyperHubSetupScope } from '@shared/HyperTaskHub';
 import type { HyperOutlookPresenceState } from '@shared/HyperOutlookPresence';
 import type { HyperOutlookArgs, HyperOutlookOp, HyperOutlookValues } from './HyperOutlookSchema';
 import type { EnvironmentSpeechModels, EnvironmentSpeechStatus } from '@shared/hyper-voice/speech';
@@ -23,17 +24,29 @@ export interface HyperBotsCoreHost {
 
 /** The Task Hub service of the signed-in account, as the window uses it, with its account and workspace. */
 export interface HyperBotsCoreTaskHubSession {
-  service: Pick<HyperTaskHubService, 'snapshot' | 'version' | 'getBrief' | 'sendFeedback' | 'previewMirror' | 'mirrorBoard' | 'applyMirror'>;
+  service: Pick<HyperTaskHubService, 'snapshot' | 'version' | 'getBrief' | 'sendFeedback' | 'previewMirror' | 'mirrorBoard' | 'applyMirror'
+    | 'setup' | 'weights' | 'getSetupOptions' | 'previewWeights' | 'saveWeights'>;
   accountId: string;
   workspaceId: string;
   /** True while this is still the Hub's current service (no sign-out, workspace switch or setup change since). */
   current(): Promise<boolean>;
   /** A stand-in for the window document that the Hub's mirror flow binds a preview to. */
   document(): HyperHubDocument;
+  /**
+   * Saves a Task Hub setup (Settings → Task Hub) with the checks of the settings page's Save, and starts the Hub on it:
+   * this session is no longer current afterwards. Throws HyperHubRejection.
+   */
+  applySetup(version: { scopeGeneration: number; expectedRevision: number }, scope: HyperHubSetupScope): Promise<HyperHubSetup>;
 }
 export interface HyperBotsCoreTaskHubAccess {
   /** The Hub session of `accountId`; null when the Hub is not set up or belongs to another account. */
   open(accountId: string): Promise<HyperBotsCoreTaskHubSession | null>;
+  /**
+   * The owner's working week from the Hub setup of `accountId` (working days, hours, breaks, days off and zone), read
+   * without opening a bot session (the Hub service is created first when the window has not created it yet). While the Hub
+   * has no setup, the default week of its setup form (`isDefault`). Null while signing in or out, or for another account.
+   */
+  workWeek?(accountId: string): Promise<import('./HyperBotsWorkWeek').HyperBotsWorkWeek | null>;
 }
 
 /** What the window must still show when it acts on a request: the call's account and workspace, and the window session. */

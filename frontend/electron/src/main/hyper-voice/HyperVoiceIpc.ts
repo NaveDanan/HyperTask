@@ -11,6 +11,7 @@ import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Schema from 'effect/Schema';
 import * as Scope from 'effect/Scope';
+import * as Stream from 'effect/Stream';
 import { HyperVoiceChannel as V, type HyperVoiceCleanupModels } from '@shared/hyper-voice/api';
 import {
   CloudSpeechError,
@@ -178,6 +179,12 @@ export function registerHyperVoiceIpc(options: {
 
   const trustedRegistry = options.trustedWindows ?? hyperTrustedWindowAdapter(options.window);
   const trusted = (event: IpcMainEvent | IpcMainInvokeEvent) => trustedRegistry.isTrustedSender(event);
+  // Settings → Voice and the voice overlay can show the same download; each refreshes when one starts or ends.
+  void speech()
+    .then((service) => runtime.runFork(service.downloadChanges.pipe(
+      Stream.runForEach(() => Effect.sync(() => trustedRegistry.broadcast(V.ModelsChanged, null))),
+    )))
+    .catch(() => undefined);
   const handle = <T>(channel: string, work: (event: IpcMainInvokeEvent, ...args: unknown[]) => Promise<T>) =>
     ipcMain.handle(channel, (event, ...args) => toIpcResult(async () => {
       if (!trusted(event)) throw new SettingsError('state', 'Untrusted voice caller refused.');

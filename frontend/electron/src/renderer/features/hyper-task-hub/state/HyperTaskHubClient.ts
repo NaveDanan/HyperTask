@@ -3,7 +3,7 @@ import { hyperBuildTaskGraph } from '@shared/HyperDayPlanner';
 import { hyperHubMergedIds, hyperHubPair, type HyperHubMerge } from '@shared/HyperHubLinks';
 import { hyperHubCohortIsPreview } from '@shared/HyperTaskHub';
 import { hyperHubFixturePrecision } from '@shared/HyperHubExtraction';
-import { TZDate } from '@date-fns/tz';
+import { hyperHubNextWorkStart, type HyperHubWorkWeekLike } from '@shared/HyperHubWorkWeek';
 import { hyperCompareFocusOrder, hyperHubAvailabilityFromSnapshotParts, hyperHubProjectAvailabilityDay, hyperPlanDay } from '@shared/HyperDayPlanner';
 import { hyperRankTasks } from '@shared/HyperPriorityEngine';
 import type { HyperHubFeedback, HyperHubFeedbackEvent, HyperHubInterval, HyperHubOpenResult, HyperHubOpenTarget, HyperHubSetupScope, HyperHubSnapshot,
@@ -49,7 +49,7 @@ async function finishOpen(result: HyperHubOpenResult & { target?: HyperHubOpenTa
 }
 
 /** The subset whose visual effect is known before main recalculates ranking and order. */
-function optimisticTask(task: HyperHubTaskView, e: HyperHubFeedback, zone: string): HyperHubTaskView {
+function optimisticTask(task: HyperHubTaskView, e: HyperHubFeedback, week: HyperHubWorkWeekLike): HyperHubTaskView {
   if (task.id !== e.targetId) return task;
   switch (e.type) {
     case 'edit': return { ...task, title: e.title };
@@ -57,11 +57,8 @@ function optimisticTask(task: HyperHubTaskView, e: HyperHubFeedback, zone: strin
     case 'accept': case 'dismiss': case 'set-state':
       return { ...task, state: e.type === 'set-state' ? e.state : e.type === 'dismiss' ? 'dismissed' : 'ready' };
     case 'snooze': return { ...task, snoozeUntil: e.until };
-    case 'not-today': {
-      const tomorrow = new TZDate(Date.now(), zone);
-      tomorrow.setHours(24, 0, 0, 0);
-      return { ...task, snoozeUntil: { kind: 'instant', iso: new Date(+tomorrow).toISOString() } };
-    }
+    case 'not-today':
+      return { ...task, snoozeUntil: { kind: 'instant', iso: new Date(hyperHubNextWorkStart(Date.now(), week)).toISOString() } };
     case 'reschedule': return { ...task, fixedBlocks: [e.block] };
     default: return task;
   }
@@ -69,7 +66,7 @@ function optimisticTask(task: HyperHubTaskView, e: HyperHubFeedback, zone: strin
 
 export function hyperHubOptimisticTasks(s: HyperHubSnapshot, e: HyperHubFeedbackEvent): HyperHubTaskView[] {
   if (e.type === 'set-matrix-quadrant' || 'day' in e || 'meetingId' in e) return s.tasks;
-  if (e.type !== 'reorder') return s.tasks.map(t => optimisticTask(t, e, s.settings.zone));
+  if (e.type !== 'reorder') return s.tasks.map(t => optimisticTask(t, e, s.settings));
   const task = s.tasks.find(t => t.id === e.targetId);
   if (!task) return s.tasks;
   if (e.position === 'reset') return s.tasks.map(t => t === task ? { ...t, manualOrder: undefined } : t);

@@ -54,6 +54,7 @@ describe('HyperDesktopIpc', () => {
     setLocale: vi.fn(),
     getSavedLocale: vi.fn((): string | null => 'he'),
     resizeOverlay: vi.fn(),
+    dockOverlay: vi.fn(async () => ({ completed: true })),
     hideOverlay: vi.fn(),
     openMain: vi.fn(),
   };
@@ -84,6 +85,7 @@ describe('HyperDesktopIpc', () => {
         HyperDesktopChannel.SetSettings,
         HyperDesktopChannel.SetLocale,
         HyperDesktopChannel.OverlayResize,
+        HyperDesktopChannel.OverlayDock,
         HyperDesktopChannel.OverlayHide,
         HyperDesktopChannel.OverlayOpenMain,
       ]) {
@@ -136,6 +138,21 @@ describe('HyperDesktopIpc', () => {
     await expect(
       ipc.handlers.get(HyperDesktopChannel.OverlayResize)!(overlayEvent, { width: -10, height: 100 }),
     ).rejects.toThrow();
+
+    const dock = ipc.handlers.get(HyperDesktopChannel.OverlayDock)!;
+    expect(await dock(overlayEvent, { state: 'docked', width: 248, height: 76, inset: 14 })).toEqual({ completed: true });
+    expect(deps.dockOverlay).toHaveBeenLastCalledWith({ state: 'docked', width: 248, height: 76, inset: 14 });
+    await dock(overlayEvent, { state: 'centered', focus: true, instant: true });
+    expect(deps.dockOverlay).toHaveBeenLastCalledWith({ state: 'centered', focus: true, instant: true });
+    for (const bad of [
+      { state: 'docked', width: 248, height: 76 },
+      { state: 'docked', width: 248, height: 76, inset: 14, focus: true },
+      { state: 'centered' },
+      { state: 'corner', focus: true },
+    ]) {
+      await expect(dock(overlayEvent, bad)).rejects.toThrow();
+    }
+    expect(deps.dockOverlay).toHaveBeenCalledTimes(2);
 
     await ipc.handlers.get(HyperDesktopChannel.OverlayHide)!(overlayEvent);
     expect(deps.hideOverlay).toHaveBeenCalledTimes(1);

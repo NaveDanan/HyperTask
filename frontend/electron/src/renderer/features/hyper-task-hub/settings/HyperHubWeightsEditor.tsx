@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Minus, RotateCcw } from 'lucide-react';
 import { toast } from 'sonner';
-import type { HyperHubSignal, HyperHubWeights, HyperHubWeightsDiff } from '@shared/HyperTaskHub';
+import { HYPER_HUB_WEIGHT_PRESETS, type HyperHubSignal, type HyperHubWeights, type HyperHubWeightsDiff } from '@shared/HyperTaskHub';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Slider } from '@/components/ui/slider';
@@ -18,11 +18,11 @@ const hyperHubSignals: { signal: HyperHubSignal; label: string; description: str
   { signal: 'unblocking', label: 'hyperTaskHub.weights.unblockingOthers', description: 'hyperTaskHub.weights.unblockingHelp' },
   { signal: 'age', label: 'hyperTaskHub.weights.age', description: 'hyperTaskHub.weights.ageHelp' },
 ];
-export const hyperHubWeightPresets: { id: string; label: string; weights: HyperHubWeights }[] = [
-  { id: 'balanced', label: 'hyperTaskHub.weights.balanced', weights: { slack: 45, importance: 25, unblocking: 20, age: 10 } },
-  { id: 'deadlines', label: 'hyperTaskHub.weights.deadlineFirst', weights: { slack: 65, importance: 20, unblocking: 10, age: 5 } },
-  { id: 'unblock', label: 'hyperTaskHub.weights.unblockOthers', weights: { slack: 30, importance: 20, unblocking: 45, age: 5 } },
-];
+const hyperHubPresetLabels: Record<typeof HYPER_HUB_WEIGHT_PRESETS[number]['id'], string> = {
+  balanced: 'hyperTaskHub.weights.balanced', deadlines: 'hyperTaskHub.weights.deadlineFirst', unblock: 'hyperTaskHub.weights.unblockOthers',
+};
+export const hyperHubWeightPresets: { id: string; label: string; weights: HyperHubWeights }[] =
+  HYPER_HUB_WEIGHT_PRESETS.map(preset => ({ id: preset.id, label: hyperHubPresetLabels[preset.id], weights: preset.weights }));
 const hyperHubDefaultWeights = hyperHubWeightPresets[0].weights;
 const sameWeights = (a: HyperHubWeights, b: HyperHubWeights) => hyperHubSignals.every(({ signal }) => a[signal] === b[signal]);
 
@@ -84,21 +84,22 @@ export function HyperHubWeightsEditor() {
 
   return <div className="flex flex-col gap-4">
     <div className="flex flex-wrap items-center gap-2">
-      <ToggleGroup aria-label={tr('hyperTaskHub.weights.weightPresets')} variant="outline" size="sm" value={preset ? [preset] : []}
+      <ToggleGroup aria-label={tr('hyperTaskHub.weights.weightPresets')} variant="outline" size="sm" className="max-w-full flex-wrap" value={preset ? [preset] : []}
         onValueChange={value => { const next = hyperHubWeightPresets.find(item => item.id === value[0]); if (next) setDraft(next.weights); }}>
         {hyperHubWeightPresets.map(item => <ToggleGroupItem key={item.id} value={item.id}>{tr(item.label)}</ToggleGroupItem>)}
       </ToggleGroup>
       <Button variant="ghost" size="sm" className="ms-auto" disabled={sameWeights(draft, hyperHubDefaultWeights)} onClick={() => setDraft(hyperHubDefaultWeights)}><RotateCcw className="size-4" />{tr('hyperTaskHub.weights.reset')}</Button>
     </div>
-    <div className="flex flex-col divide-y rounded-lg border">
+    {/* A narrow page (small window, open side panel) puts each slider under its label instead of squeezing the label. */}
+    <div className="@container flex flex-col divide-y rounded-lg border">
       {hyperHubSignals.map(({ signal, label, description }) => {
         const share = total > 0 ? Math.round(100 * draft[signal] / total) : 0;
-        return <div key={signal} className="grid grid-cols-[minmax(0,1fr)_minmax(8rem,14rem)_3.5rem] items-center gap-4 px-4 py-3">
-          <div className="min-w-0">
+        return <div key={signal} data-hyper-weight-row className="grid grid-cols-[minmax(0,1fr)_3.5rem] items-center gap-x-4 gap-y-2 px-4 py-3 @xl:grid-cols-[minmax(0,1fr)_minmax(8rem,14rem)_3.5rem]">
+          <div className="col-span-2 min-w-0 @xl:col-span-1">
             <p className="text-sm font-medium">{tr(label)}</p>
             <p className="text-xs text-muted-foreground">{tr(description)}</p>
           </div>
-          <Slider aria-label={label} min={0} max={100} step={1} value={[draft[signal]]} onValueChange={value => setDraft(previous => ({ ...previous, [signal]: Array.isArray(value) ? value[0] : value }))} />
+          <Slider className="min-w-0" aria-label={tr(label)} min={0} max={100} step={1} value={[draft[signal]]} onValueChange={value => setDraft(previous => ({ ...previous, [signal]: Array.isArray(value) ? value[0] : value }))} />
           <span className="text-end text-sm tabular-nums" aria-label={tr('hyperTaskHub.weights.percentageOfScore', { namedArgs: { percentage: share } })}>{share}%</span>
         </div>;
       })}

@@ -17,7 +17,11 @@ export function useHyperOutlookEvents(viewId: string, enabled: boolean, timeZone
   const [range, setRange] = useState<EventCalendarRangeInfo | null>(null);
   const [revision, setRevision] = useState(0);
   const request = useRef(0);
-  const refresh = useCallback(() => setRevision(value => value + 1), []);
+  // Every Outlook read is served by Outlook's UI thread. Only an explicit refresh (the button, a save) asks Outlook to
+  // scan again; waking up (focus, visibility, reconnection) reuses a scan that Outlook's change token still vouches for.
+  const forced = useRef(false);
+  const refresh = useCallback(() => { forced.current = true; setRevision(value => value + 1); }, []);
+  const wake = useCallback(() => setRevision(value => value + 1), []);
   const toggle = useCallback((value: boolean) => { setShown(value); try { localStorage.setItem(`hyper.calendar.outlook.${viewId}`, String(value)); } catch { /* Session toggle still works. */ } }, [viewId]);
   const onRangeChange = useCallback((info: EventCalendarRangeInfo) => setRange(previous => previous?.range.start.getTime() === info.range.start.getTime() && previous.range.end.getTime() === info.range.end.getTime() ? previous : info), []);
   useEffect(() => {
@@ -31,10 +35,11 @@ export function useHyperOutlookEvents(viewId: string, enabled: boolean, timeZone
       store.setState({ status });
       if (!status.available) { store.setState({ error: status.reason ?? HyperOutlookUnavailable, items: [] }); return; }
       if (shown && range) {
+        const force = forced.current; forced.current = false;
         stop = hyperOutlookClient.subscribe({ start: range.range.start.toISOString(), end: range.range.end.toISOString() },
           items => { if (request.current === version) store.setState({ items, lastSyncedAt: new Date(), refreshing: false, error: null, status }); },
           error => { if (request.current === version) store.setState({ items: [], error: hyperCalendarError(error), refreshing: false,
-            status: { available: false, userName: '', email: '', reason: hyperCalendarError(error) } }); }, revision > 0);
+            status: { available: false, userName: '', email: '', reason: hyperCalendarError(error) } }); }, force);
       }
       if (request.current === version && !stop) store.setState({ error: null });
     })().catch(error => { if (request.current === version) store.setState({ error: hyperCalendarError(error), status: { available: false, userName: '', email: '', reason: hyperCalendarError(error) } }); })
@@ -43,21 +48,21 @@ export function useHyperOutlookEvents(viewId: string, enabled: boolean, timeZone
   }, [enabled, range, shown, revision, store]);
   useEffect(() => {
     if (!enabled) return;
-    const tick = () => { if (document.visibilityState === 'visible' && visible() && !store.getState().refreshing) refresh(); };
+    const tick = () => { if (document.visibilityState === 'visible' && visible() && !store.getState().refreshing) wake(); };
 
     window.addEventListener('focus', tick); document.addEventListener('visibilitychange', tick);
     return () => { window.removeEventListener('focus', tick); document.removeEventListener('visibilitychange', tick); };
-  }, [enabled, refresh, visible, store]);
+  }, [enabled, wake, visible, store]);
   useEffect(() => {
     if (!enabled) return;
     return window.hypertask?.outlook?.onPresence?.(presence => {
-      if (presence.connected) refresh();
+      if (presence.connected) wake();
       else if (!presence.running) {
         request.current++;
         store.setState({ items: [], refreshing: false, error: HyperOutlookClosed, status: { available: false, userName: '', email: '', reason: HyperOutlookClosed } });
       }
     });
-  }, [enabled, refresh, store]);
+  }, [enabled, wake, store]);
   // Private and untitled items get their fallback title while mapping, so a language switch remaps them.
   const locale = useI18nStore(i18n => i18n.locale);
   const events = useMemo(() => enabled && shown ? hyperOutlookMapEvents(state.items, timeZone) : [], [enabled, shown, state.items, timeZone, locale]);

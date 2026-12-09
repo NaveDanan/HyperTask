@@ -488,6 +488,8 @@
       "mailExcerptsAndTheirRetentionAre": "Mail excerpts and their retention are set under Sources → Suggestions from mail. Everything Task Hub stores is encrypted on this device.",
       "scopeChanged": "Your account or workspace changed. Open this page again.",
       "revisionConflict": "Task Hub changed while you were editing. Try again.",
+      "changedElsewhere": "Task Hub settings were changed elsewhere, for example by Hyper-Bot. Reload to see them. Your edits here are not saved.",
+      "reload": "Reload",
       "unavailable": "Task Hub is unavailable right now.",
       "saving": "Saving…",
       "saveChanges": "Save changes",

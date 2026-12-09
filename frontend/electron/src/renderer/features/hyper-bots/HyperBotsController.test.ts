@@ -30,7 +30,7 @@ beforeEach(() => {
     setVaultBotAccess: vi.fn(), answerSecretRequest: vi.fn(), openSecretSite: vi.fn(),
     listFiles: vi.fn(), openFolder: vi.fn(), listProjectFolders: vi.fn(), deleteFile: vi.fn(), saveFile: vi.fn(), openFile: vi.fn(),
     listProjectFiles: vi.fn(), openProjectFolder: vi.fn(), openProjectFile: vi.fn(), saveProjectFile: vi.fn(), deleteProjectFile: vi.fn(),
-    notes: vi.fn(), saveNotes: vi.fn(), undoNotes: vi.fn(),
+    notes: vi.fn(), saveNotes: vi.fn(), removeNote: vi.fn(), undoNotes: vi.fn(), resetRoom: vi.fn(),
     newsletterConnection: vi.fn(async () => ok(null)), saveNewsletterConnection: vi.fn(async () => ok(null)),
     onEvent: vi.fn(next => { listener = next; return off; }),
   };
@@ -513,4 +513,53 @@ it('opens a room with an edit draft from the draft’s message when it is older 
   expect(shownIds()).toContain(id(1));
   expect(outbox.editing('ops')).toMatchObject({ messageId: id(1), draft: 'Changed' });
   bots.dispose();
+});
+
+it('starts a new conversation: main saves what matters to memory and clears the room, then the empty room is read', async () => {
+  const bots = await opened();
+  api.resetRoom.mockResolvedValueOnce(ok({ roomId: 'ops', remembered: [{ botId: 'scout', summary: 'Updated memory/work.md (1 added).' }], failed: [], skipped: [], cleared: true }));
+  api.snapshot.mockResolvedValue(ok(snapshot()));
+  outbox.setEditing('ops', { messageId: id(5), seen: id(5), draft: 'Draft edit' });
+  expect(await bots.newConversation()).toBe(true);
+  expect(api.resetRoom).toHaveBeenCalledWith({ roomId: 'ops' });
+  expect(outbox.editing('ops')).toBeUndefined();
+  expect(bots.getState()).toMatchObject({ resetting: false, info: 'New conversation started. The important points were saved to memory.' });
+  await flush();
+  expect(api.snapshot).toHaveBeenCalled();
+});
+
+it('refuses a new conversation while a bot is answering, and shows the refusal from main', async () => {
+  api.open.mockResolvedValueOnce(ok(snapshot({ runs: [{ status: 'running' } as never] })));
+  const busy = await opened();
+  expect(await busy.newConversation()).toBe(false);
+  expect(api.resetRoom).not.toHaveBeenCalled();
+  const bots = await opened();
+  api.resetRoom.mockResolvedValueOnce(fail('Wait for the bot to finish, or answer its request, before starting a new conversation.'));
+  expect(await bots.newConversation()).toBe(false);
+  expect(bots.getState()).toMatchObject({ resetting: false, error: 'Wait for the bot to finish, or answer its request, before starting a new conversation.' });
+});
+
+it('says when memory is off or could not be updated for a bot', async () => {
+  const bots = await opened();
+  api.resetRoom.mockResolvedValueOnce(ok({ roomId: 'ops', remembered: [], failed: [], skipped: ['scout'], cleared: true }));
+  await bots.newConversation();
+  expect(bots.getState().info).toBe('New conversation started. Memory updates are off, so nothing was saved.');
+  api.resetRoom.mockResolvedValueOnce(ok({ roomId: 'ops', remembered: [], failed: ['scout'], skipped: [], cleared: true }));
+  await bots.newConversation();
+  expect(bots.getState().info).toMatch(/memory could not be updated for /);
+});
+
+it('keeps the chat when a bot could not save what matters, and clears it anyway only when the owner asks', async () => {
+  const bots = await opened();
+  outbox.setEditing('ops', { messageId: id(5), seen: id(5), draft: 'Draft edit' });
+  api.resetRoom.mockResolvedValueOnce(ok({ roomId: 'ops', remembered: [], failed: ['scout'], skipped: [], cleared: false }));
+  expect(await bots.newConversation()).toBe(false);
+  expect(api.resetRoom).toHaveBeenLastCalledWith({ roomId: 'ops' });
+  expect(bots.getState()).toMatchObject({ resetKept: true, info: expect.stringMatching(/^The chat was kept: .* could not save/) });
+  expect(outbox.editing('ops')).toBeDefined();
+  api.resetRoom.mockResolvedValueOnce(ok({ roomId: 'ops', remembered: [], failed: ['scout'], skipped: [], cleared: true }));
+  expect(await bots.newConversation(true)).toBe(true);
+  expect(api.resetRoom).toHaveBeenLastCalledWith({ roomId: 'ops', force: true });
+  expect(bots.getState().resetKept).toBe(false);
+  expect(outbox.editing('ops')).toBeUndefined();
 });
