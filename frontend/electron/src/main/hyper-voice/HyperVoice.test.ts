@@ -108,6 +108,27 @@ describe('voice settings file', () => {
       await NodeFs.rm(directory, { recursive: true, force: true });
     }
   });
+
+  it('keeps Whisper as a packaged build\'s default model now that the setup leaves it out', async () => {
+    const directory = await NodeFs.mkdtemp(NodePath.join(NodeOs.tmpdir(), 'hyper-voice-release-'));
+    const { hyperVoiceLayer } = await import('./HyperVoiceRuntime');
+    const { DEFAULT_SPEECH_MODEL_ID } = await import('./model');
+    const defaultModel = (profile: string, bundledModelsDirectory?: string) => Effect.runPromise(
+      Effect.gen(function* () {
+        return (yield* (yield* VoiceSettings.VoiceSettingsService).getSettings).speechModelId;
+      }).pipe(Effect.provide(hyperVoiceLayer({
+        directory: NodePath.join(directory, profile), bundledModelsDirectory,
+        fetch: async () => { throw new Error('Offline'); }, cleanup: { complete: async () => '' },
+      }))),
+    );
+    try {
+      // The packaged models folder holds only Silero; the Whisper file is in the profile or still to be downloaded.
+      expect(await defaultModel('packaged', NodePath.join(directory, 'resources', 'models'))).toBe(bundledModels.whisperId);
+      expect(await defaultModel('development')).toBe(DEFAULT_SPEECH_MODEL_ID);
+    } finally {
+      await NodeFs.rm(directory, { recursive: true, force: true });
+    }
+  });
 });
 
 it('verifies packaged models in place and uses them without fetching', async () => {

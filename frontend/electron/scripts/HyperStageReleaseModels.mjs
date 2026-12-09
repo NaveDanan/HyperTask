@@ -5,12 +5,10 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
-import catalog from '../src/main/hyper-voice/catalog.json' with { type: 'json' };
 import bundle from '../src/main/hyper-voice/HyperBundledSpeechModels.json' with { type: 'json' };
 
+// The release includes only Silero; speech models are downloaded in Settings → Voice.
 const directory = fileURLToPath(new URL('../.cache/windows-release-models/', import.meta.url));
-const whisper = catalog.models.find(model => model.id === bundle.whisperId);
-if (!whisper) throw new Error(`Bundled model ${bundle.whisperId} is missing from the speech catalog.`);
 
 async function matches(file, model) {
   const info = await stat(file).catch(error => {
@@ -42,4 +40,4 @@ async function stage(model) {
 }
 
 await mkdir(directory, { recursive: true });
-await Promise.all([stage(whisper), stage(bundle.silero)]);
+await stage(bundle.silero);
