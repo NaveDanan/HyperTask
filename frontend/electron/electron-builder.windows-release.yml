@@ -1,4 +1,6 @@
 extends: ./electron-builder.shared.yml
+# HyperTask checks releases itself through the GitHub Releases API.
+publish: null
 artifactName: ${productName}-${version}-windows-${arch}.${ext}
 directories:
   output: dist/windows
