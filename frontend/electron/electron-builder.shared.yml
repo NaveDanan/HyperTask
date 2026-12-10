@@ -1,41 +1,55 @@
 appId: io.hypertask.hypertask
 productName: HyperTask
-asar: true
-# All native broker/runtime DLLs stay beside their Node addons after packaging.
-asarUnpack:
-  - node_modules/@azure/msal-node-runtime/**
-  - node_modules/@azure/msal-node-extensions/bin/**
-  - node_modules/keytar/**
-  # Voice input: the speech worker is a plain Node process (ELECTRON_RUN_AS_NODE) that requires transcribe-cpp, its
-  # native libraries (loaded by koffi outside the ASAR-aware filesystem) and koffi itself from real files.
-  - node_modules/transcribe-cpp/**
-  - node_modules/@transcribe-cpp/**
-  - node_modules/koffi/**
-  - node_modules/@koromix/koffi-*/**
-  # PDF.js ships the native decoder used to validate JPEG and WebP attachments.
-  - node_modules/@napi-rs/canvas*/**
-files:
-  - out/**
-  - resources/assets/**
-  - resources/hypertask.ico
-  - package.json
-extraResources:
-  - from: ../../LICENSE
-    to: LICENSE
-  - from: resources/artifact-runtime
-    to: artifact-runtime
-    # Only what `uv sync` and `python -m artifact_runtime.cli` need; skills are built into HyperBotArtifactSkills.ts.
-    filter:
-      - LICENSE
-      - README.md
-      - pyproject.toml
-      - uv.lock
-      - "src/**/*"
-      - "!**/__pycache__/**"
-npmRebuild: false
+asar:
+  # All native broker/runtime DLLs stay beside their Node addons after packaging.
+  unpack:
+    - node_modules/@azure/msal-node-runtime/**
+    - node_modules/@azure/msal-node-extensions/bin/**
+    - node_modules/keytar/**
+    # Voice input: the speech worker is a plain Node process (ELECTRON_RUN_AS_NODE) that requires transcribe-cpp, its
+    # native libraries (loaded by koffi outside the ASAR-aware filesystem) and koffi itself from real files.
+    - node_modules/transcribe-cpp/**
+    - node_modules/@transcribe-cpp/**
+    - node_modules/koffi/**
+    - node_modules/@koromix/koffi-*/**
+    # PDF.js ships the native decoder used to validate JPEG and WebP attachments.
+    - node_modules/@napi-rs/canvas*/**
+fileOptions:
+  extraResources:
+    - from: ../../LICENSE
+      to: LICENSE
+    - from: resources/artifact-runtime
+      to: artifact-runtime
+      # Only what `uv sync` and `python -m artifact_runtime.cli` need; skills are built into HyperBotArtifactSkills.ts.
+      filter:
+        - LICENSE
+        - README.md
+        - pyproject.toml
+        - uv.lock
+        - "src/**/*"
+        - "!**/__pycache__/**"
+nativeModules:
+  npmRebuild: false
 win:
+  fileOptions:
+    files:
+      - out/**
+      - resources/assets/**
+      - resources/hypertask.ico
+      - package.json
   icon: resources/hypertask.ico
-  signExecutable: false
+  sign: false
+# The Entra account broker loads DPAPI only on Windows.
+linux:
+  fileOptions:
+    files: &unixAppFiles
+      - out/**
+      - resources/assets/**
+      - resources/hypertask.ico
+      - package.json
+      - "!node_modules/@azure/msal-node-extensions/bin/**"
 mac:
+  fileOptions:
+    files: *unixAppFiles
   extendInfo:
     NSMicrophoneUsageDescription: HyperTask uses your microphone to capture voice commands for Hyper-Bot.

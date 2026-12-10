@@ -5,15 +5,15 @@ import { describe, expect, it } from 'vitest';
 
 const root = path.resolve(__dirname, '../..');
 
-/** The `from` of every top-level `extraResources` entry in an electron-builder YAML config. */
+/** The `from` of every `fileOptions.extraResources` entry in an electron-builder YAML config. */
 function extraResourceSources(file: string): string[] {
   const lines = fs.readFileSync(path.join(root, file), 'utf8').split(/\r?\n/);
-  const start = lines.findIndex(line => line === 'extraResources:');
+  const start = lines.findIndex(line => line === '  extraResources:');
   if (start < 0) return [];
   const sources: string[] = [];
   for (const line of lines.slice(start + 1)) {
-    if (line && !/^\s/.test(line)) break;
-    const from = /^ {2}- from: (.+)$/.exec(line)?.[1];
+    if (line && !/^ {4}/.test(line)) break;
+    const from = /^ {4}- from: (.+)$/.exec(line)?.[1];
     if (from) sources.push(from.trim());
   }
   return sources;
