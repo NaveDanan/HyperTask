@@ -3,13 +3,16 @@ import { z } from 'zod';
 const number = (min: number, max: number, fallback: number) =>
   z.coerce.number().int().min(min).max(max).default(fallback);
 
+// PostgreSQL startup fields are encoded as NUL-terminated strings.
+const startupValue = z.string().min(1).refine(value => !value.includes('\0'));
+
 const config = z.object({
   PORT: number(1, 65535, 8081),
   JWT_SECRET: z.string().min(32),
   PGHOST: z.string().min(1).default('localhost'),
   PGPORT: number(1, 65535, 5432),
-  PGUSER: z.string().min(1),
-  PGDATABASE: z.string().min(1),
+  PGUSER: startupValue,
+  PGDATABASE: startupValue,
   POSTGRES_PASSWORD: z.string().min(1),
   HYPERCLOUD_CLOUD_URL: z.url({ protocol: /^https?$/ }),
   HYPERCLOUD_MEMBERSHIP_CACHE_MS: number(0, 60_000, 30_000),

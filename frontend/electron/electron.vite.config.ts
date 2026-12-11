@@ -10,10 +10,14 @@ export default defineConfig({
     resolve: { alias: { '@shared': shared } },
     // Bundle the document parsers: loading them from hundreds of node_modules files can take 25 s when
     // on-access scanning slows each file open, and every document worker loads its parser again.
-    build: { externalizeDeps: { exclude: ['exceljs', 'mammoth', 'jszip'] }, rollupOptions: { input: {
-      index: resolve(__dirname, 'src/main/index.ts'),
-      HyperBotDocumentWorker: resolve(__dirname, 'src/main/HyperBotDocumentWorker.ts'),
-    } } },
+    build: { externalizeDeps: { exclude: ['exceljs', 'mammoth', 'jszip'] }, rollupOptions: {
+      // unzipper loads this SDK lazily for S3 reads. The document worker reads local bytes only.
+      external: ['@aws-sdk/client-s3'],
+      input: {
+        index: resolve(__dirname, 'src/main/index.ts'),
+        HyperBotDocumentWorker: resolve(__dirname, 'src/main/HyperBotDocumentWorker.ts'),
+      },
+    } },
   },
   preload: {
     resolve: { alias: { '@shared': shared } },
