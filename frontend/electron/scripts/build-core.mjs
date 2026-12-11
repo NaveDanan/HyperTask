@@ -33,7 +33,13 @@ if (release) args.push('--release');
 console.log(`cargo ${args.join(' ')}`);
 const result = spawnSync('cargo', args, { cwd: rustLib, env, stdio: 'inherit', shell: process.platform === 'win32' });
 if (result.status === 0 && process.platform === 'win32') {
-  const binary = path.join(path.resolve(rustLib, env.CARGO_TARGET_DIR || 'target'), windowsTarget, release ? 'release' : 'debug', 'hypertask_core.exe');
+  // Cargo config and CARGO_BUILD_TARGET_DIR can move the output, so ask Cargo where it built.
+  const metadata = spawnSync('cargo', ['metadata', '--format-version', '1', '--no-deps'], { cwd: rustLib, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, shell: true });
+  if (metadata.status !== 0) {
+    console.error(`cargo metadata failed, so the core's Visual C++ runtime imports were not checked.\n${metadata.stderr ?? ''}`);
+    process.exit(1);
+  }
+  const binary = path.join(JSON.parse(metadata.stdout).target_directory, windowsTarget, release ? 'release' : 'debug', 'hypertask_core.exe');
   const runtime = msvcRuntimeImports(readPeImports(fs.readFileSync(binary)));
   if (runtime.length > 0) {
     console.error(`${binary} imports ${runtime.join(', ')}, which only the Visual C++ Redistributable provides. Unset RUSTFLAGS so the crt-static target flag applies.`);
