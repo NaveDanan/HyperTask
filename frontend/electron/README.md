@@ -24,7 +24,7 @@ The core build generates Rust and protobuf types; run it before `npm run gen`. T
 
 ## Windows release
 
-On a Windows x64 build machine with the prerequisites above, run `npm install` and `npm run build:release:windows` from this directory. The build downloads and verifies the pinned Silero voice-activity model, builds the release Rust core and writes a setup EXE and a portable ZIP under `dist/windows`.
+On a Windows x64 build machine with the prerequisites above, run `npm install` and `npm run build:release:windows` from this directory. The build downloads and verifies the pinned Silero voice-activity model, builds the release Rust core with the C runtime linked in (so the app runs without the Visual C++ Redistributable) and writes a setup EXE and a portable ZIP under `dist/windows`.
 
 The setup includes no speech model, only Silero under `resources/models`. A fresh profile selects the multilingual Whisper Large v3 Turbo model for local voice input and downloads it in **Settings → Voice**. Setups up to 0.12.1 included that model; when one of those installs is upgraded, the setup first moves the included models into the profile (`%APPDATA%\HyperTask\hyper-voice\models`), so they are not downloaded again (`resources/HyperInstaller.nsh`). To use the portable build, extract the entire ZIP and open `HyperTask.exe` in the extracted folder; to use the model in an older portable folder, choose **Settings → Voice → Folder of models…** and pick that folder's `resources\models`.
 
