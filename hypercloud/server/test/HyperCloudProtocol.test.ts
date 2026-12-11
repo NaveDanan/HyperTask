@@ -1,6 +1,7 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { verifyHyperCloudToken } from '../src/HyperCloudAuth.js';
+import { readHyperCloudConfig } from '../src/HyperCloudConfig.js';
 import { HyperCloudRest, HyperCloudWsRequest } from '../src/HyperCloudProtocol.js';
 import { firstHyperCloudOccurrence, nextHyperCloudOccurrence, shouldFireHyperCloudOccurrence } from '../src/HyperCloudTiming.js';
 
@@ -64,5 +65,17 @@ describe('protocol schemas', () => {
     expect(HyperCloudRest.history.safeParse({ beforeSeq: '1', afterSeq: '0' }).success).toBe(false);
     expect(HyperCloudRest.history.safeParse({ afterSeq: '9007199254740992' }).success).toBe(false);
     expect(HyperCloudWsRequest.safeParse({ type: 'register_worker', requestId: '1', workerId: userId, userId }).success).toBe(false);
+  });
+});
+
+describe('database configuration', () => {
+  const env = {
+    JWT_SECRET: secret, PGUSER: 'hypercloud', PGDATABASE: 'hypercloud',
+    POSTGRES_PASSWORD: 'fixture password', HYPERCLOUD_CLOUD_URL: 'https://cloud.example.test',
+  };
+
+  it.each(['PGUSER', 'PGDATABASE'] as const)('rejects a NUL in %s', key => {
+    expect(readHyperCloudConfig(env)[key]).toBe('hypercloud');
+    expect(() => readHyperCloudConfig({ ...env, [key]: 'hyper\0cloud' })).toThrow('Invalid settings: ' + key);
   });
 });

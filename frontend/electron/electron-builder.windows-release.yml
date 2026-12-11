@@ -1,21 +1,24 @@
 extends: ./electron-builder.shared.yml
+# HyperTask checks releases itself through the GitHub Releases API.
+publish: null
 artifactName: ${productName}-${version}-windows-${arch}.${ext}
 directories:
   output: dist/windows
-extraResources:
-  - from: src/shared/hyper-voice/NOTICE.md
-    to: THIRD-PARTY-VOICE-NOTICE.md
-  - from: ../rust-lib/target/x86_64-pc-windows-msvc/release/hypertask_core.exe
-    to: hypertask_core.exe
-  # Only Silero (1 MB) for voice activity detection; speech models are downloaded in Settings → Voice.
-  - from: .cache/windows-release-models
-    to: models
-    filter:
-      - silero-vad-v6.2-F32.gguf
-  - from: resources/model-licenses
-    to: models/licenses
-    filter:
-      - Silero-VAD-MIT.txt
+fileOptions:
+  extraResources:
+    - from: src/shared/hyper-voice/NOTICE.md
+      to: THIRD-PARTY-VOICE-NOTICE.md
+    - from: ../rust-lib/target/x86_64-pc-windows-msvc/release/hypertask_core.exe
+      to: hypertask_core.exe
+    # Only Silero (1 MB) for voice activity detection; speech models are downloaded in Settings → Voice.
+    - from: .cache/windows-release-models
+      to: models
+      filter:
+        - silero-vad-v6.2-F32.gguf
+    - from: resources/model-licenses
+      to: models/licenses
+      filter:
+        - Silero-VAD-MIT.txt
 win:
   target:
     - nsis

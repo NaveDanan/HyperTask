@@ -1,7 +1,8 @@
 extends: ./electron-builder.shared.yml
-extraResources:
-  - from: ../rust-lib/target/x86_64-pc-windows-msvc/debug/hypertask_core.exe
-    to: hypertask_core.exe
+fileOptions:
+  extraResources:
+    - from: ../rust-lib/target/x86_64-pc-windows-msvc/debug/hypertask_core.exe
+      to: hypertask_core.exe
 directories:
   output: .cache/hyper-people/desktop-build
 win:
