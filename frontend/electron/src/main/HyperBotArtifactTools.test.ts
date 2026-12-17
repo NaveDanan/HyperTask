@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HyperArtifactBridge } from './HyperArtifactBridge';
 import { HYPER_BOT_ARTIFACT_TOOL_NAMES, hyperBotArtifactTools } from './HyperBotArtifactTools';
+import { hyperBotGenerateFile } from './HyperBotGenerateFiles';
 import { HyperBotWorkspace } from './HyperBotWorkspace';
 
 const dirs: string[] = [];
@@ -108,6 +109,127 @@ describe('hyperBotArtifactTools schemas & security invariants', () => {
 
     // Edit rejects invalid format/action combinations on parse()
     expect(() => editTool.parse({ format: 'pdf', action: 'xlsx_ops', inputName: 'a.pdf', operations: [{}] })).toThrow();
+  });
+});
+
+/** A runtime that records each call with the replacements file it was given, and copies --input to --out. */
+function recordingBridge(result: () => Record<string, unknown>) {
+  const calls: { cli: string[]; replacements?: unknown }[] = [];
+  const runArtifactCli = vi.fn(async (cli: string[]) => {
+    const at = cli.indexOf('--replacements-json');
+    calls.push({ cli, ...(at >= 0 && { replacements: JSON.parse(fs.readFileSync(cli[at + 1]!, 'utf8')) }) });
+    if (cli.includes('--out')) fs.copyFileSync(cli[cli.indexOf('--input') + 1]!, cli[cli.indexOf('--out') + 1]!);
+    return { ok: true as const, data: result(), stdout: '', stderr: '', exitCode: 0 };
+  });
+  return { bridge: { runArtifactCli } as unknown as HyperArtifactBridge, runArtifactCli, calls };
+}
+
+async function officeFixture(result: () => Record<string, unknown> = () => ({ ok: true, replacements: 1 })) {
+  const workspace = new HyperBotWorkspace(fixtureRoot());
+  const scope = { kind: 'bot', botId: 'scout' } as const;
+  workspace.createInScope(scope, 'memo.docx', (await hyperBotGenerateFile({ name: 'memo.docx', format: 'docx', blocks: [{ type: 'paragraph', text: 'Total: x=1' }] })).bytes, 'docx');
+  workspace.createInScope(scope, 'deck.pptx', (await hyperBotGenerateFile({ name: 'deck.pptx', format: 'pptx', slides: [{ title: 'Rate a=b' }] })).bytes, 'pptx');
+  const fake = recordingBridge(result);
+  const edit = hyperBotArtifactTools(workspace, fake.bridge).find(tool => tool.name === 'bot_artifact_edit')!;
+  const run = async (input: Record<string, unknown>) => {
+    const args = edit.parse({ destination: 'bot', ...input });
+    const binding = await edit.bind!(args, signal, 'scout', { uploads: [] });
+    return { binding, result: await edit.run(args, signal, binding.fingerprint, { botId: 'scout', delivery: null }) as { file: { name: string }; warnings: string[] } };
+  };
+  return { workspace, scope, edit, run, ...fake };
+}
+
+describe('bot_artifact_edit replace keeps the original and changes only the requested text', () => {
+  it('sends docx and pptx replacements to Python as one JSON object, so old text containing "=" stays exact', async () => {
+    const { run, calls } = await officeFixture();
+    const replacements = { 'x=1': 'x=2', '--force': '-', 'a=b=c': '' };
+    const docx = await run({ format: 'docx', action: 'replace', inputName: 'memo.docx', outputName: 'memo-v2.docx', replacements, metadata: { title: '-Draft' } });
+    await run({ format: 'pptx', action: 'replace', inputName: 'deck.pptx', outputName: 'deck-v2.pptx', replacements, notes: [{ slide: 1, text: 'k=v' }] });
+    expect(calls.map(call => call.cli.slice(0, 2))).toEqual([['docx', 'edit'], ['pptx', 'edit']]);
+    for (const call of calls) {
+      expect(call.replacements).toEqual(replacements);
+      expect(call.cli).not.toContain('--replace');
+      expect(call.cli.some(arg => arg.includes('x=1'))).toBe(false);
+    }
+    // A metadata value starting with "-" stays one option value; a notes value splits at the slide number only.
+    expect(calls[0]!.cli).toContain('--title=-Draft');
+    expect(calls[1]!.cli).toEqual(expect.arrayContaining(['--notes', '1=k=v']));
+    // The owner approves the exact text changes.
+    expect(docx.binding.card).toContainEqual({ label: 'Replace (3)', value: '"x=1" → "x=2"\n"--force" → "-"\n"a=b=c" → ""', long: true });
+    expect(docx.result.file.name).toBe('memo-v2.docx');
+    expect(docx.result.warnings).toEqual([]);
+  });
+
+  it('warns that longer text can reflow, and passes no replacements file when only notes change', async () => {
+    const { run, calls } = await officeFixture();
+    const longer = await run({ format: 'pptx', action: 'replace', inputName: 'deck.pptx', outputName: 'deck-v2.pptx', replacements: { 'a=b': 'a much longer rate label' } });
+    expect(longer.result.warnings).toEqual([expect.stringMatching(/^1 replacement is longer than the original text: lines can wrap/)]);
+    await run({ format: 'pptx', action: 'replace', inputName: 'deck.pptx', outputName: 'deck-v3.pptx', notes: [{ slide: 1, text: 'Speaker' }] });
+    expect(calls[1]!.cli).not.toContain('--replacements-json');
+  });
+
+  it('saves nothing when the runtime did not find a requested text', async () => {
+    let result: Record<string, unknown> = { ok: true, replacements: 2, replacement_counts: { 'x=1': 2 } };
+    const { run, workspace, scope } = await officeFixture(() => result);
+    const input = { format: 'docx', action: 'replace', inputName: 'memo.docx', outputName: 'memo-v2.docx', replacements: { 'x=1': 'x=2', Missing: 'Found' } };
+    await expect(run(input)).rejects.toThrow(/Not found in the original, so nothing was saved: "Missing"\./);
+    // An older runtime reports only a total.
+    result = { ok: true, replacements: 0 };
+    await expect(run(input)).rejects.toThrow(/Not found in the original.*"x=1", "Missing"/);
+    expect(workspace.listScope(scope).map(file => file.name).sort()).toEqual(['deck.pptx', 'memo.docx']);
+  });
+
+  it('accepts templateId only for docx and pptx replace, never with a file input', () => {
+    const edit = hyperBotArtifactTools(new HyperBotWorkspace(fixtureRoot()), new HyperArtifactBridge()).find(tool => tool.name === 'bot_artifact_edit')!;
+    const base = { destination: 'bot', templateId: 'artifact-template-brand-report', replacements: { Old: 'New' } };
+    expect(edit.parse({ ...base, format: 'docx', action: 'replace' })).toMatchObject({ templateId: 'artifact-template-brand-report' });
+    expect(edit.parse({ ...base, format: 'pptx', action: 'replace' })).toMatchObject({ format: 'pptx' });
+    expect(() => edit.parse({ ...base, format: 'docx', action: 'replace', inputName: 'memo.docx' })).toThrow(/not both/);
+    expect(() => edit.parse({ ...base, format: 'docx', action: 'merge', inputNames: ['a.docx', 'b.docx'] })).toThrow(/templateId is only for action ..rewrite.. or ..replace.. on docx or pptx/);
+    expect(() => edit.parse({ ...base, format: 'docx', action: 'accept_changes' })).toThrow(/templateId is only for action ..rewrite.. or ..replace.. on docx or pptx/);
+    expect(() => edit.parse({ ...base, format: 'xlsx', action: 'recalc' })).toThrow(/templateId is only for action ..rewrite.. or ..replace.. on docx or pptx/);
+    expect(() => edit.parse({ ...base, templateId: '../../etc', format: 'docx', action: 'replace' })).toThrow();
+    // Without a source, the error names both ways to give one.
+    expect(() => edit.parse({ destination: 'bot', format: 'docx', action: 'replace', replacements: { Old: 'New' } })).toThrow(/requires inputName \(or templateId for a saved template\)/);
+  });
+});
+
+describe('bot_artifact_inspect extract for Word and PowerPoint', () => {
+  const extracted = (text: string) => () => ({ ok: true, input: path.join(os.tmpdir(), 'elsewhere', 'memo.docx'), text, characters: text.length });
+
+  it('returns every editable Word and PowerPoint text in bounded parts, without PDF page fields', async () => {
+    let text = '===== word/document.xml =====\nTotal: x=1\n\n===== word/footer1.xml =====\nPage footer';
+    const { workspace, bridge, calls } = await officeFixture(() => extracted(text)());
+    const inspect = hyperBotArtifactTools(workspace, bridge).find(tool => tool.name === 'bot_artifact_inspect')!;
+    const run = (args: Record<string, unknown>) => inspect.run(inspect.parse(args), signal, null, { botId: 'scout', delivery: null }) as Promise<{ name: string; result: Record<string, unknown> }>;
+    for (const name of ['memo.docx', 'deck.pptx']) {
+      const read = await run({ name, action: 'extract' });
+      expect(read).toMatchObject({ name, result: { text, textLength: text.length, offset: 0, nextOffset: null, characters: text.length } });
+      expect(read.result).not.toHaveProperty('pageCount');
+      expect(read.result).not.toHaveProperty('pages');
+    }
+    expect(calls.map(call => call.cli.slice(0, 2))).toEqual([['docx', 'extract'], ['pptx', 'extract']]);
+    expect(calls.every(call => !call.cli.includes('--pages') && !call.cli.includes('--out'))).toBe(true);
+
+    // A long extract is read in parts; the next call repeats the same name (Word has no pages to narrow).
+    text = Array.from({ length: 120 }, (_, line) => `Line ${line}: exact text`).join('\n');
+    const first = await run({ name: 'memo.docx', action: 'extract', maxChars: 1_000 });
+    expect(first.result.truncated).toMatch(/again with action "extract", the same name, and offset: \d+ for the rest\.$/);
+    const rest = await run({ name: 'memo.docx', action: 'extract', offset: first.result.nextOffset });
+    expect(`${first.result.text}${rest.result.text}`).toBe(text);
+  });
+
+  it('refuses pages for Word or PowerPoint, other file types, and a call without exactly one source', async () => {
+    const { workspace, bridge, scope, runArtifactCli } = await officeFixture(extracted('text'));
+    workspace.createInScope(scope, 'notes.csv', Buffer.from('a,b\n1,2\n'), 'text');
+    const inspect = hyperBotArtifactTools(workspace, bridge).find(tool => tool.name === 'bot_artifact_inspect')!;
+    const run = (args: Record<string, unknown>) => inspect.run(inspect.parse(args), signal, null, { botId: 'scout', delivery: null });
+    await expect(run({ name: 'memo.docx', action: 'extract', pages: '1' })).rejects.toThrow(/pages applies to a PDF extract only/);
+    await expect(run({ name: 'notes.csv', action: 'extract' })).rejects.toThrow(/extract requires a \.pdf, \.docx, or \.pptx file/);
+    expect(runArtifactCli).not.toHaveBeenCalled();
+    expect(() => inspect.parse({ action: 'extract' })).toThrow(/exactly one/);
+    expect(() => inspect.parse({ name: 'memo.docx', templateId: 'artifact-template-brand-report' })).toThrow(/exactly one/);
+    expect(() => inspect.parse({ templateId: 'artifact-template-brand-report', projectId: randomUUID() })).toThrow(/remove projectId/);
   });
 });
 
@@ -356,4 +478,88 @@ describe('hyperBotArtifactTools live end-to-end with vendored artifact-runtime',
     ) as { result: { row_count: number; column_count: number } };
     expect(csvProfile.result).toMatchObject({ row_count: 3, column_count: 2 });
   });
+
+  it('extracts exact Word and PowerPoint text and changes only the requested text, including old text containing "="', async () => {
+    const workspace = new HyperBotWorkspace(fixtureRoot());
+    const tools = hyperBotArtifactTools(workspace, new HyperArtifactBridge());
+    const [create, edit, inspect] = ['bot_artifact_create', 'bot_artifact_edit', 'bot_artifact_inspect'].map(name => tools.find(tool => tool.name === name)!);
+    const options = { botId: 'scout', delivery: null };
+    await create!.run({ name: 'rates.docx', format: 'docx', verify: false, destination: 'bot', spec: { title: 'Rates', blocks: [
+      { type: 'heading', level: 1, text: 'Rates' },
+      { type: 'paragraph', text: 'Rate x=1 applies from Monday.' },
+      { type: 'paragraph', text: 'Keep this line.' },
+    ] } }, signal, null, options);
+    await create!.run({ name: 'rates.pptx', format: 'pptx', verify: false, destination: 'bot', spec: { title: 'Rates', slides: [
+      { layout: 'title', title: 'Rate x=1', subtitle: 'Keep this subtitle' },
+    ] } }, signal, null, options);
+    const extract = async (name: string) => ((await inspect!.run({ name, action: 'extract' }, signal, null, options)) as { result: { text: string } }).result.text;
+
+    for (const format of ['docx', 'pptx'] as const) {
+      const before = await extract(`rates.${format}`);
+      expect(before).toContain('x=1');
+      expect(before).toContain(format === 'docx' ? 'Keep this line.' : 'Keep this subtitle');
+      const edited = await edit!.run({ format, action: 'replace', inputName: `rates.${format}`, outputName: `rates-v2.${format}`, replacements: { 'x=1': 'x=2' }, destination: 'bot' },
+        signal, null, options) as { result: { replacement_counts: Record<string, number>; fidelity: { mode: string } } };
+      expect(edited.result.replacement_counts['x=1']).toBeGreaterThan(0);
+      expect(edited.result.fidelity).toMatchObject({ mode: 'preserve-package' });
+      // Every other editable text stays exactly as it was.
+      expect(await extract(`rates-v2.${format}`)).toBe(before.replaceAll('x=1', 'x=2'));
+      // Text the file does not hold is refused and nothing is saved.
+      await expect(edit!.run({ format, action: 'replace', inputName: `rates.${format}`, outputName: `rates-v3.${format}`, replacements: { 'x=1': 'x=2', 'x=9': 'x=0' }, destination: 'bot' },
+        signal, null, options)).rejects.toThrow();
+      expect(workspace.list('scout').map(file => file.name)).not.toContain(`rates-v3.${format}`);
+    }
+  });
+});
+
+it('retains and validates a literal __proto__ replacement key through parsing and JSON transport', async () => {
+  const { edit, run, calls } = await officeFixture();
+  const replacements = JSON.parse('{"__proto__":"renamed","x=1":"x=2"}');
+  const args = { format: 'docx', action: 'replace', inputName: 'memo.docx', replacements };
+  const parsed = edit.parse({ destination: 'bot', ...args }) as { replacements: Record<string, string> };
+  expect(Object.keys(parsed.replacements)).toEqual(['__proto__', 'x=1']);
+  expect(Object.prototype.hasOwnProperty.call(parsed.replacements, '__proto__')).toBe(true);
+  expect(Object.getPrototypeOf(parsed.replacements)).toBe(Object.prototype);
+  await run(args);
+  expect(calls[0]!.replacements).toEqual(replacements);
+  for (const value of [12, 'x'.repeat(4001)]) {
+    expect(() => edit.parse({ destination: 'bot', ...args, replacements: { ...replacements, ['__proto__']: value } })).toThrow();
+  }
+});
+
+it('accepts the redundant storageScope emitted by GPT-4o when it agrees with the explicit write destination', async () => {
+  const { edit } = await officeFixture();
+  const base = { destination: 'bot', format: 'docx', action: 'replace', inputName: 'memo.docx',
+    outputName: 'memo-v2.docx', replacements: { 'x=1': 'x=2' } };
+  const canonical = edit.parse(base);
+  const compatible = edit.parse({ ...base, storageScope: 'bot' });
+  const a = await edit.bind!(canonical, signal, 'scout', { uploads: [] });
+  const b = await edit.bind!(compatible, signal, 'scout', { uploads: [] });
+  expect(b.destination).toBe(a.destination);
+  expect(b.fingerprint).toBe(a.fingerprint);
+  expect(() => edit.parse({ ...base, storageScope: 'project' })).toThrow(/storageScope must match destination/);
+  expect(() => edit.parse({ ...base, destination: 'project', projectId: randomUUID(), storageScope: 'bot' })).toThrow(/storageScope must match destination/);
+});
+
+it('accepts a complete source paragraph for a substantive rewrite without truncating its exact text', async () => {
+  const { edit } = await officeFixture();
+  const oldText = 'This is a full reference paragraph with styled text. '.repeat(30);
+  const args = { destination: 'bot', format: 'docx', action: 'replace', inputName: 'memo.docx', replacements: { [oldText]: 'A substantially rewritten paragraph.' } };
+  const parsed = edit.parse(args) as { replacements: Record<string, string> };
+  expect(Object.keys(parsed.replacements)).toEqual([oldText]);
+  expect(() => edit.parse({ ...args, replacements: { ['x'.repeat(4001)]: 'new' } })).toThrow();
+});
+
+it('binds part-limited text rewrites to the selected document parts and passes them to Python', async () => {
+  const { edit, run, calls } = await officeFixture();
+  const base = { destination: 'bot', format: 'docx', action: 'replace', inputName: 'memo.docx', replacements: { 'x=1': 'Revised acceptance check' } };
+  const args = edit.parse({ ...base, parts: ['word/document.xml'] });
+  const binding = await edit.bind!(args, signal, 'scout', { uploads: [] });
+  const other = await edit.bind!(edit.parse({ ...base, parts: ['word/header1.xml'] }), signal, 'scout', { uploads: [] });
+  expect(binding.fingerprint).not.toBe(other.fingerprint);
+  expect(binding.card).toContainEqual({ label: 'Text parts', value: 'word/document.xml' });
+  await run({ ...base, parts: ['word/document.xml'] });
+  expect(calls[0]!.cli).toEqual(expect.arrayContaining(['--part', 'word/document.xml']));
+  expect(() => edit.parse({ ...base, parts: ['ppt/slides/slide1.xml'] })).toThrow();
+  expect(() => edit.parse({ ...base, parts: ['word/../document.xml'] })).toThrow();
 });

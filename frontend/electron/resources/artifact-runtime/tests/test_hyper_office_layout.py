@@ -1,0 +1,230 @@
+import json
+import shutil
+from pathlib import Path
+
+from docx import Document
+from PIL import Image
+from reportlab.pdfgen import canvas
+
+from artifact_runtime.common.hyper_office_blocks import (
+    hyper_apply_office_blocks,
+    hyper_office_blocks,
+)
+from artifact_runtime.common.hyper_office_layout import _locate, hyper_check_office_layout
+
+
+def test_split_identifier_is_included_in_original_paragraph_height():
+    words = [
+        {"norm": "part", "text": "Part", "top": 20, "bottom": 30, "x0": 10, "x1": 25},
+        {"norm": "identifier", "text": "identifier", "top": 20, "bottom": 30, "x0": 30, "x1": 65},
+        {"norm": "8768", "text": "8768", "top": 40, "bottom": 50, "x0": 10, "x1": 25},
+        {"norm": "s", "text": "-S.", "top": 40, "bottom": 50, "x0": 26, "x1": 35},
+    ]
+    result = _locate("Part identifier 8768-S.", [{"page": 1, "words": words}])
+    assert result and result["lines"] == 2 and result["bottom"] == 50
+
+
+def test_gate_detects_a_moved_picture_and_text_fit_without_changing_files(tmp_path, monkeypatch):
+    source, candidate = tmp_path / "source.docx", tmp_path / "candidate.docx"
+    old = "Part acceptance must confirm the complete assembly identifier 8768-S."
+    new = "Verify part 8768-S and record the inspection."
+    doc = Document()
+    doc.add_paragraph(old)
+    doc.save(source)
+    extracted = hyper_office_blocks(source, kind="docx")
+    block = extracted["blocks"][0]
+    plan = {
+        "source_sha256": extracted["source_sha256"],
+        "edits": [{"id": block["id"], "text": new}],
+    }
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text(json.dumps(plan))
+    hyper_apply_office_blocks(source, plan, candidate, kind="docx")
+    raw_source, raw_candidate = source.read_bytes(), candidate.read_bytes()
+    image = tmp_path / "image.png"
+    Image.new("RGB", (20, 20), "blue").save(image)
+    for path, lines, y in [
+        (source, [old.rsplit(" ", 1)[0], old.rsplit(" ", 1)[1]], 450),
+        (candidate, [new], 472.5),
+    ]:
+        c = canvas.Canvas(str(path.with_suffix(".pdf")), pagesize=(600, 800))
+        for n, line in enumerate(lines):
+            c.drawString(50, 720 - n * 22.5, line)
+        c.drawImage(str(image), 50, y, width=100, height=100)
+        c.save()
+
+    def convert(path: Path, outdir: Path):
+        outdir.mkdir(parents=True, exist_ok=True)
+        target = outdir / (path.stem + ".pdf")
+        shutil.copyfile(path.with_suffix(".pdf"), target)
+        return target, "test-pdf-fixture"
+
+    monkeypatch.setattr("artifact_runtime.common.hyper_office_layout.convert_to_pdf", convert)
+    result = hyper_check_office_layout(
+        source, candidate, plan_path, tmp_path / "check", kind="docx"
+    )
+    assert not result["ok"]
+    assert any(i["type"] == "image_position" for i in result["issues"])
+    assert any(
+        i["type"] == "text_fit" and i["source_lines"] == 2 and i["generated_lines"] == 1
+        for i in result["issues"]
+    )
+    assert source.read_bytes() == raw_source and candidate.read_bytes() == raw_candidate
+
+
+def test_location_uses_shape_frame_for_duplicate_subtitles_and_hidden_wrapping():
+    def word(text, x, y):
+        return {
+            "text": text,
+            "norm": text.lower(),
+            "x0": x,
+            "x1": x + 25,
+            "top": y,
+            "bottom": y + 12,
+        }
+
+    pages = [
+        {
+            "page": 1,
+            "words": [
+                word("subtitle", 90, 20),
+                word("subtitle", 90, 140),
+                word("subtitle", 90, 260),
+            ],
+        }
+    ]
+    result = _locate("subtitle", pages, 1, frame=[60, 130, 130, 165])
+    assert result and result["top"] == 140
+    pages = [
+        {
+            "page": 1,
+            "words": [
+                word("new", 60, 20),
+                word("hidden", 60, 40),
+                word("text", 60, 60),
+                word("new", 200, 40),
+                word("visible", 230, 40),
+            ],
+        }
+    ]
+    result = _locate("new hidden text", pages, 1, frame=[50, 15, 100, 35])
+    assert result and result["right"] < 110 and result["lines"] == 3
+
+
+def test_invisible_wrap_requires_pixel_neutrality(tmp_path):
+    from artifact_runtime.common.hyper_office_layout import _nonvisual_text
+
+    paths = [tmp_path / name for name in ("original.pdf", "invisible.pdf", "visible.pdf")]
+    for path in paths:
+        c = canvas.Canvas(str(path), pagesize=(400, 300))
+        if path.name == "visible.pdf":
+            c.setFillColorRGB(0, 0, 1)
+            c.rect(40, 190, 140, 60, fill=1, stroke=0)
+        c.setFillColorRGB(1, 1, 1)
+        c.drawString(50, 230, "Hidden text")
+        if path.name != "original.pdf":
+            c.drawString(50, 210, "wrapped")
+        c.save()
+    old = {"page": 1, "left": 50, "right": 160, "top": 55, "bottom": 75}
+    new = {**old, "bottom": 95}
+    assert _nonvisual_text(paths[0], paths[1], old, new)
+    assert not _nonvisual_text(paths[0], paths[2], old, new)
+
+
+def test_mixed_script_title_with_letter_spacing_matches_one_baseline():
+    words = []
+    for x, text in enumerate(["A", "I", "תי", "נ", "כ", "ת"]):
+        words.append(
+            {
+                "text": text,
+                "norm": text.casefold(),
+                "x0": x * 20,
+                "x1": x * 20 + 15,
+                "top": 25,
+                "bottom": 50,
+                "baseline": 45,
+            }
+        )
+    box = _locate("תכנית AI", [{"page": 1, "words": words}])
+    assert box and box["score"] == 1 and box["lines"] == 1 and box["left"] == 0
+
+
+def test_rtl_prefix_attached_to_a_latin_identifier_is_included_in_the_box():
+    words = []
+    for x, text in enumerate(["SNDV-ו", "SNST", "ניטריד"]):
+        words.append(
+            {
+                "text": text,
+                "norm": text.replace("-", "").casefold(),
+                "x0": x * 50,
+                "x1": x * 50 + 40,
+                "top": 20,
+                "bottom": 32,
+            }
+        )
+    box = _locate("ניטריד SNST ו-SNDV", [{"page": 1, "words": words}])
+    assert box and box["left"] == 0 and box["score"] == 1
+
+
+def test_mixed_script_trailing_token_on_a_new_line_is_not_dropped():
+    words = [
+        {"text": t, "norm": t.casefold(), "x0": x, "x1": x + 40, "top": y, "bottom": y + 12}
+        for t, x, y in [("תכנית", 100, 20), ("לוכיאה", 50, 20), ("RIEBHF", 100, 40)]
+    ]
+    box = _locate("תכנית האיכול-RIE+BHF", [{"page": 1, "words": words}])
+    assert box and box["score"] == 1 and box["lines"] == 2 and box["bottom"] == 52
+
+
+def test_overlapping_textboxes_and_latin_lists_are_located_from_pdf_stream(tmp_path):
+    from artifact_runtime.common.hyper_office_layout import _pdf_data
+
+    pdf = tmp_path / "overlap.pdf"
+    c = canvas.Canvas(str(pdf), pagesize=(400, 300))
+    c.drawString(40, 200, "Original overlapping sentence")
+    c.drawString(40, 200.8, "Independent heading")
+    c.drawString(40, 140, "Gas Box")
+    c.save()
+    pages = _pdf_data(pdf)
+    heading = _locate("Independent heading", pages)
+    sentence = _locate("Original overlapping sentence", pages)
+    assert heading and heading["score"] == 1 and heading["lines"] == 1
+    assert sentence and sentence["score"] == 1 and sentence["lines"] == 1
+
+
+def test_mixed_script_visibility_accepts_pdf_reading_order_without_changing_letters():
+    from artifact_runtime.common.hyper_office_layout import _bidi_variants
+
+    assert "heב" in _bidi_variants("בhe")
+    assert "heא" not in _bidi_variants("בhe")
+
+
+def test_multiline_paragraph_keeps_pdf_flow_order_when_another_textbox_overlaps():
+    def word(text, x, y):
+        return {
+            "text": text,
+            "norm": text,
+            "x0": x,
+            "x1": x + 20,
+            "top": y,
+            "bottom": y + 12,
+            "baseline": y + 10,
+        }
+
+    flow = [
+        word("הקספ", 10, 10),
+        word("תליחת", 40, 10),
+        word("טפשמה", 10, 40),
+        word("םויס", 40, 40),
+        word("תרתוכ", 30, 39.2),
+    ]
+    page = {"page": 1, "words": [word("corrupted", 10, 10)], "flow_words": flow}
+    box = _locate("תחילת פסקה סיום המשפט", [page])
+    assert box and box["score"] == 1 and box["lines"] == 2 and box["bottom"] == 52
+
+
+def test_exact_match_prefers_one_compact_line_over_a_distant_duplicate_word():
+    def word(text,x,y):
+        return {"text":text,"norm":text.casefold(),"x0":x,"x1":x+25,"top":y,"bottom":y+12}
+    page={"page":1,"words":[word("AI",10,20),word("Heading",50,20),word("AI",100,100)]}
+    box=_locate("Heading AI",[page])
+    assert box and box["score"]==1 and box["lines"]==1 and box["bottom"]==32

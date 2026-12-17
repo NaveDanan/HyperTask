@@ -2,6 +2,7 @@
 // Artifact Runtime: Copyright (c) 2026 Artifact Runtime Contributors, MIT License.
 // See resources/assets/licenses/Artifact-Runtime-MIT.txt.
 import { createHash } from 'node:crypto';
+import { hyperRewriteOffice } from './HyperOfficeRewrite';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -78,10 +79,17 @@ const TEMPLATE_EXTENSIONS: Record<(typeof HYPER_ARTIFACT_CREATE_FORMATS)[number]
   pdf: ['docx', 'pptx', 'xlsx', 'pdf', 'png', 'jpg', 'jpeg', 'webp'],
 };
 
+/** bot_artifact_edit formats whose `replace` may start from a saved template's reference (an exact copy of the package). */
+const SAVED_EDIT_FORMATS = ['docx', 'pptx'] as const;
+type SavedEditFormat = typeof SAVED_EDIT_FORMATS[number];
+const isSavedEditFormat = (format: string): format is SavedEditFormat => (SAVED_EDIT_FORMATS as readonly string[]).includes(format);
+/** Where a saved template is read from (the approval's destination for a read of one). */
+const SAVED_TEMPLATES = 'Saved file templates (this account)';
+
 const EDIT_ACTIONS_BY_FORMAT: Record<(typeof HYPER_ARTIFACT_EDIT_FORMATS)[number], readonly string[]> = {
-  docx: ['replace', 'merge', 'comments_strip', 'accept_changes'],
+  docx: ['rewrite', 'replace', 'merge', 'comments_strip', 'accept_changes'],
   pdf: ['fill', 'merge', 'split', 'rotate'],
-  pptx: ['replace', 'add_slides', 'delete_slides'],
+  pptx: ['rewrite', 'replace', 'add_slides', 'delete_slides'],
   xlsx: ['xlsx_ops', 'recalc', 'to_csv'],
   csv: ['to_xlsx'],
 };
@@ -118,9 +126,25 @@ const CreateArgs = CreateArgsParameters.superRefine((args, ctx) => {
 });
 type CreateArgsValue = z.output<typeof CreateArgs>;
 
+const HyperReplacementKey = z.string().min(1).max(4000);
+const HyperReplacementValue = z.string().max(4000);
+const HyperReplacementRecord = z.record(HyperReplacementKey, HyperReplacementValue);
+const hyperReplacementJsonSchema = z.toJSONSchema(HyperReplacementRecord, { target: 'draft-7' });
+delete hyperReplacementJsonSchema.$schema;
+/** Zod records skip __proto__ entirely. Validate it separately and retain every literal key as an own data property. */
+const HyperReplacementMap = z.unknown().superRefine((raw, ctx) => {
+  const parsed = HyperReplacementRecord.safeParse(raw);
+  if (!parsed.success) for (const issue of parsed.error.issues) ctx.addIssue({ ...issue });
+  if (isRecord(raw) && Object.prototype.hasOwnProperty.call(raw, '__proto__')) {
+    const value = HyperReplacementValue.safeParse(raw['__proto__']);
+    if (!value.success) for (const issue of value.error.issues) ctx.addIssue({ ...issue, path: ['__proto__', ...issue.path] });
+  }
+}).transform(raw => Object.fromEntries(Object.entries(raw as Record<string, string>))).meta(hyperReplacementJsonSchema);
+
 const EditArgsParameters = z.strictObject({
   format: z.enum(HYPER_ARTIFACT_EDIT_FORMATS),
   action: z.enum([
+    'rewrite',
     'replace',
     'merge',
     'comments_strip',
@@ -135,15 +159,22 @@ const EditArgsParameters = z.strictObject({
     'to_csv',
     'to_xlsx',
   ]),
-  inputName: HyperBotFileName.optional(),
+  inputName: HyperBotFileName.optional()
+    .describe('The original file: in your bot folder, the project files folder (with projectId), or attached to this chat. It is never changed.'),
   inputNames: z.array(HyperBotFileName).min(2).max(12).optional(),
-  outputName: HyperBotFileName.optional(),
-  replacements: z.record(z.string().min(1).max(500), z.string().max(4000)).optional(),
+  templateId: HyperBotArtifactTemplateId.optional()
+    .describe('rewrite or replace on docx/pptx: start from a saved template (bot_artifact_template_list) instead of inputName. Managed rewrite preserves the reference structure and validates the requested text changes before saving.'),
+  outputName: HyperBotFileName.optional()
+    .describe('A new file name for the result; the original stays unchanged.'),
+  replacements: HyperReplacementMap.optional()
+    .describe('replace: exact current text (copied from bot_artifact_inspect action "extract", each key within one line) mapped to its new text. Only matched text changes; every key must be found or the call fails.'),
+  parts: z.array(z.string().min(1).max(200).regex(/^(?:word|ppt)\/[^\\\u0000]+\.xml$/)).min(1).max(200).optional()
+    .describe('replace on docx/pptx only: exact package part names from extract labels, for example word/document.xml or ppt/slides/slide2.xml. Limit edits to these parts so identical text in other slides, headers, notes or masters stays unchanged.'),
   metadata: z.strictObject({
     title: z.string().max(300).optional(),
     author: z.string().max(200).optional(),
     subject: z.string().max(300).optional(),
-  }).optional(),
+  }).optional().describe('Word document properties only, when the owner explicitly requests metadata changes. To change the visible title or a heading, use replacements; leave metadata omitted.'),
   notes: z.array(z.strictObject({ slide: z.int().min(1).max(500), text: z.string().max(8000) })).max(50).optional(),
   slides: z.array(z.record(z.string(), z.unknown())).min(1).max(50).optional(),
   before: z.int().min(1).max(500).optional(),
@@ -158,11 +189,22 @@ const EditArgsParameters = z.strictObject({
   operations: z.array(z.record(z.string(), z.unknown())).min(1).max(200).optional(),
   sheet: z.string().trim().min(1).max(31).regex(/^[^\\/*?:\[\]]+$/).optional(),
   verify: z.boolean().optional(),
+  storageScope: z.enum(['bot', 'project']).optional()
+    .describe('Optional compatibility alias copied from read tools. If present it must equal destination; destination is still required.'),
   ...HyperBotDestinationFields,
 });
 
 const EditArgs = EditArgsParameters.superRefine((args, ctx) => {
   hyperBotCheckDestination(args, ctx);
+  if (args.storageScope !== undefined && args.storageScope !== args.destination) {
+    ctx.addIssue({ code: 'custom', path: ['storageScope'], message: 'storageScope must match destination. Use destination to choose where the file is saved.' });
+  }
+  if (args.parts && (args.action !== 'replace' || !isSavedEditFormat(args.format) || !args.replacements || !Object.keys(args.replacements).length)) {
+    ctx.addIssue({ code: 'custom', path: ['parts'], message: 'parts requires text replacements on docx or pptx.' });
+  }
+  if (args.parts?.some(part => !part.startsWith(args.format === 'docx' ? 'word/' : 'ppt/') || part.split('/').some(piece => piece === '..' || piece === '.'))) {
+    ctx.addIssue({ code: 'custom', path: ['parts'], message: 'parts must name XML parts in the selected document format.' });
+  }
   const allowedActions = EDIT_ACTIONS_BY_FORMAT[args.format];
   if (!allowedActions.includes(args.action)) {
     ctx.addIssue({
@@ -173,14 +215,25 @@ const EditArgs = EditArgsParameters.superRefine((args, ctx) => {
     return;
   }
 
-  if (args.action === 'merge') {
+  if (args.templateId !== undefined) {
+    if (!['rewrite', 'replace'].includes(args.action) || !isSavedEditFormat(args.format)) {
+      ctx.addIssue({ code: 'custom', path: ['templateId'], message: 'templateId is only for action "rewrite" or "replace" on docx or pptx. To create new content in a saved template\'s style, use bot_artifact_create with templateId.' });
+    }
+    if (args.inputName !== undefined || args.inputNames !== undefined) {
+      ctx.addIssue({ code: 'custom', path: ['templateId'], message: 'Use inputName (a file) or templateId (a saved template), not both.' });
+    }
+  } else if (args.action === 'merge') {
     if (!args.inputNames?.length) {
       ctx.addIssue({ code: 'custom', path: ['inputNames'], message: 'merge requires inputNames with at least 2 files.' });
     }
   } else if (!args.inputName) {
-    ctx.addIssue({ code: 'custom', path: ['inputName'], message: `${args.action} requires inputName.` });
+    const saved = ['rewrite', 'replace'].includes(args.action) && isSavedEditFormat(args.format) ? ' (or templateId for a saved template)' : '';
+    ctx.addIssue({ code: 'custom', path: ['inputName'], message: `${args.action} requires inputName${saved}.` });
   }
 
+  if (args.action === 'rewrite' && (args.replacements || args.metadata || args.notes || args.parts || args.operations || args.slides || args.inputNames)) {
+    ctx.addIssue({code:'custom',path:['action'],message:'Managed rewrite reads the original owner request. Supply only format, source, outputName and destination; omit replacements, metadata, notes and other edit operations.'});
+  }
   if (args.action === 'replace') {
     const hasReplacements = Boolean(args.replacements && Object.keys(args.replacements).length > 0);
     const hasMetadata = Boolean(args.metadata && Object.values(args.metadata).some(Boolean));
@@ -217,28 +270,40 @@ const EditArgs = EditArgsParameters.superRefine((args, ctx) => {
 type EditArgsValue = z.output<typeof EditArgs>;
 
 const InspectArgs = z.strictObject({
-  name: HyperBotFileName,
+  name: HyperBotFileName.optional()
+    .describe('The file: in your bot folder, a project\'s files folder (with projectId), or attached to this chat.'),
+  templateId: HyperBotArtifactTemplateId.optional()
+    .describe('Instead of name: a saved .docx or .pptx template from bot_artifact_template_list, read-only (for example "extract" its exact text before bot_artifact_edit replace with templateId).'),
   action: z.enum(['inspect', 'theme', 'verify', 'render', 'comments', 'extract', 'csv_summarize']).default('inspect'),
   pages: z.string().trim().min(1).max(200).optional(),
   rows: z.int().min(1).max(100).optional(),
   dpi: z.int().min(72).max(200).optional(),
   offset: z.int().min(0).max(100_000_000).optional()
-    .describe('extract only: character offset into the extracted text. A long extraction comes in parts; pass the nextOffset of the previous result (with the same pages) to read the next part.'),
+    .describe('extract only: character offset into the extracted text. A long extraction comes in parts; pass the nextOffset of the previous result (with the same name or templateId, and pages) to read the next part.'),
   maxChars: z.int().min(1_000).max(HYPER_BOTS_TEXT_PART_MAX).optional()
     .describe(`extract only: largest part of the extracted text to return (default and maximum ${HYPER_BOTS_TEXT_PART_MAX} characters).`),
   ...HyperBotScopeFields,
-}).refine(args => args.action === 'extract' || (args.offset === undefined && args.maxChars === undefined), {
-  message: 'offset and maxChars apply to action "extract" only.',
-  path: ['offset'],
+}).superRefine((args, ctx) => {
+  if (args.action !== 'extract' && (args.offset !== undefined || args.maxChars !== undefined)) {
+    ctx.addIssue({ code: 'custom', path: ['offset'], message: 'offset and maxChars apply to action "extract" only.' });
+  }
+  if ((args.name === undefined) === (args.templateId === undefined)) {
+    ctx.addIssue({ code: 'custom', path: ['name'], message: 'Pass name (a file) or templateId (a saved template), exactly one.' });
+  }
+  if (args.templateId !== undefined && (args.projectId !== undefined || args.storageScope !== undefined)) {
+    ctx.addIssue({ code: 'custom', path: ['templateId'], message: 'A saved template is read from this account\'s saved templates; remove projectId and storageScope.' });
+  }
 });
 
 /**
- * A `pdf extract` result as one bounded part of the combined text: page sizes instead of repeating every page's text,
- * which pages the part covers, and how to read the next part.
+ * An `extract` result as one bounded part of the combined text. A PDF lists page sizes instead of repeating every
+ * page's text and which pages the part covers; Word and PowerPoint text comes labeled by package part. `again` names
+ * what the next call repeats (for example "the same name and pages").
  */
-function extractPart(raw: unknown, offset: number, maxChars: number): Record<string, unknown> {
+function extractPart(raw: unknown, offset: number, maxChars: number, again: string): Record<string, unknown> {
   if (!isRecord(raw)) return { text: '', textLength: 0, offset: 0, nextOffset: null };
-  const pages = Array.isArray(raw.pages) ? raw.pages.filter(isRecord) : [];
+  const paged = Array.isArray(raw.pages);
+  const pages = paged ? (raw.pages as unknown[]).filter(isRecord) : [];
   const combined = typeof raw.text === 'string'
     ? raw.text
     : pages.map(page => `===== Page ${String(page.page)} =====\n\n${typeof page.text === 'string' ? page.text.trim() : ''}`).join('\n\n');
@@ -249,8 +314,7 @@ function extractPart(raw: unknown, offset: number, maxChars: number): Record<str
   return {
     ...(typeof raw.ok === 'boolean' && { ok: raw.ok }),
     ...(typeof raw.input === 'string' && { input: raw.input }),
-    pageCount: pages.length,
-    pages: pages.map(({ page, characters }) => ({ page, characters })),
+    ...(paged && { pageCount: pages.length, pages: pages.map(({ page, characters }) => ({ page, characters })) }),
     ...(typeof raw.characters === 'number' && { characters: raw.characters }),
     text: part.text,
     textLength: combined.length,
@@ -258,7 +322,7 @@ function extractPart(raw: unknown, offset: number, maxChars: number): Record<str
     nextOffset: part.nextOffset,
     ...(covered.length && { partPages: [covered[0], covered.at(-1)] }),
     ...(part.nextOffset !== null && {
-      truncated: `This part holds characters ${part.offset}-${part.end} of ${combined.length}. Call bot_artifact_inspect again with action "extract", the same name and pages, and offset: ${part.nextOffset} for the rest (or narrow pages).`,
+      truncated: `This part holds characters ${part.offset}-${part.end} of ${combined.length}. Call bot_artifact_inspect again with action "extract", ${again}, and offset: ${part.nextOffset} for the rest${paged ? ' (or narrow pages)' : ''}.`,
     }),
   };
 }
@@ -321,6 +385,41 @@ function summarizeVerification(raw: unknown, stagingDir: string): Record<string,
   };
 }
 
+const CARD_REPLACEMENTS = 20;
+const CARD_TEXT = 160;
+const cardText = (text: string) => JSON.stringify(text.length > CARD_TEXT ? `${text.slice(0, CARD_TEXT - 1).replace(/[\uD800-\uDBFF]$/, '')}…` : text);
+
+/** The text changes on the approval card, so the owner sees what will differ from the original. */
+function replacementsRow(replacements: Record<string, string> | undefined): HyperBotsCardRow | undefined {
+  const pairs = Object.entries(replacements ?? {});
+  if (!pairs.length) return undefined;
+  const lines = pairs.slice(0, CARD_REPLACEMENTS).map(([oldText, newText]) => `${cardText(oldText)} → ${cardText(newText)}`);
+  if (pairs.length > CARD_REPLACEMENTS) lines.push(`… and ${pairs.length - CARD_REPLACEMENTS} more (see details)`);
+  return { label: `Replace (${pairs.length})`, value: lines.join('\n'), long: true };
+}
+
+/** Longer replacement text keeps the original's formatting but can still wrap, overflow its box or move later content. */
+function layoutWarning(replacements: Record<string, string> | undefined, verified: boolean): string | undefined {
+  const longer = Object.entries(replacements ?? {}).filter(([oldText, newText]) => newText.length > oldText.length).length;
+  if (!longer) return undefined;
+  return `${longer} replacement${longer === 1 ? ' is' : 's are'} longer than the original text: lines can wrap, and text can overflow its box or move later content to another page or slide.`
+    + (verified ? ' Check the verification result before calling the file identical to the original.' : ' Inspect or render the result (or edit again with verify: true) before calling its layout identical to the original.');
+}
+
+/** Requested old texts the runtime did not find: by its per-key counts, or all of them when it reports only a zero total. */
+function unmatchedReplacements(replacements: Record<string, string> | undefined, result: Record<string, unknown>): string[] {
+  const keys = Object.keys(replacements ?? {});
+  if (!keys.length) return [];
+  const counts = result.replacement_counts;
+  if (isRecord(counts)) {
+    return keys.filter(key => {
+      const count = Object.prototype.hasOwnProperty.call(counts, key) ? counts[key] : undefined;
+      return !(typeof count === 'number' && count > 0);
+    });
+  }
+  return result.replacements === 0 ? keys : [];
+}
+
 function defaultOutputName(args: EditArgsValue): string {
   if (args.outputName) return args.outputName;
   if (args.action === 'merge') {
@@ -328,7 +427,7 @@ function defaultOutputName(args: EditArgsValue): string {
     const stem = path.parse(first).name.slice(0, 120);
     return `${stem}-merged.${args.format}`;
   }
-  const stem = path.parse(args.inputName!).name.slice(0, 120);
+  const stem = path.parse(args.inputName ?? args.templateId!.replace(/^artifact-template-/, '')).name.slice(0, 120);
   if (args.action === 'to_csv') {
     const safeSheet = (args.sheet ?? 'sheet').replace(/[^A-Za-z0-9._ -]+/g, '_').trim() || 'sheet';
     return `${stem}.${safeSheet}.csv`;
@@ -380,6 +479,7 @@ function artifactTool<S extends z.ZodType>(
         if ('name' in args && typeof args.name === 'string') return `${base} · ${args.name}`;
         if ('outputName' in args && typeof args.outputName === 'string') return `${base} · ${args.outputName}`;
         if ('inputName' in args && typeof args.inputName === 'string') return `${base} · ${args.inputName}`;
+        if ('templateId' in args && typeof args.templateId === 'string') return `${base} · ${args.templateId}`;
         if ('kind' in args && typeof args.kind === 'string') return `${base} · ${args.kind}`;
       }
       return base;
@@ -518,17 +618,28 @@ async function runOptionalVerify(
 }
 
 
+/**
+ * Text replacements reach Python as one JSON object in a staged file: an old text may itself contain "=" (or start
+ * with "-"), which a `--replace old=new` argument cannot carry unambiguously.
+ */
+function pushReplacements(cliArgs: string[], replacements: Record<string, string> | undefined, stagingDir: string) {
+  if (!replacements || !Object.keys(replacements).length) return;
+  const file = path.join(stagingDir, 'replacements.json');
+  fs.writeFileSync(file, JSON.stringify(replacements), { encoding: 'utf8', mode: 0o600 });
+  cliArgs.push('--replacements-json', file);
+}
+
 function editCli(args: EditArgsValue, stagedInputs: string[], outPath: string | undefined, splitDir: string, stagingDir: string): string[] {
   let cliArgs: string[];
   if (args.format === 'docx') {
     if (args.action === 'replace') {
       cliArgs = ['docx', 'edit', '--input', stagedInputs[0]!, '--out', outPath!];
-      for (const [oldText, newText] of Object.entries(args.replacements ?? {})) {
-        cliArgs.push('--replace', `${oldText}=${newText}`);
-      }
-      if (args.metadata?.title) cliArgs.push('--title', args.metadata.title);
-      if (args.metadata?.author) cliArgs.push('--author', args.metadata.author);
-      if (args.metadata?.subject) cliArgs.push('--subject', args.metadata.subject);
+      pushReplacements(cliArgs, args.replacements, stagingDir);
+      for (const part of args.parts ?? []) cliArgs.push('--part', part);
+      // One `--flag=value` argument each, so a value starting with "-" is never read as an option.
+      if (args.metadata?.title) cliArgs.push(`--title=${args.metadata.title}`);
+      if (args.metadata?.author) cliArgs.push(`--author=${args.metadata.author}`);
+      if (args.metadata?.subject) cliArgs.push(`--subject=${args.metadata.subject}`);
     } else if (args.action === 'merge') {
       cliArgs = ['docx', 'merge', ...stagedInputs.flatMap(file => ['--input', file]), '--out', outPath!];
     } else if (args.action === 'comments_strip') {
@@ -554,9 +665,8 @@ function editCli(args: EditArgsValue, stagedInputs: string[], outPath: string | 
   } else if (args.format === 'pptx') {
     if (args.action === 'replace') {
       cliArgs = ['pptx', 'edit', '--input', stagedInputs[0]!, '--out', outPath!];
-      for (const [oldText, newText] of Object.entries(args.replacements ?? {})) {
-        cliArgs.push('--replace', `${oldText}=${newText}`);
-      }
+      pushReplacements(cliArgs, args.replacements, stagingDir);
+      for (const part of args.parts ?? []) cliArgs.push('--part', part);
       for (const note of args.notes ?? []) {
         cliArgs.push('--notes', `${note.slide}=${note.text}`);
       }
@@ -606,16 +716,45 @@ export function hyperBotArtifactTools(
   };
 
   /** A saved template's reference, read once per plan; its digest is part of the approval fingerprint. */
-  const savedTemplate = (templateId: string, format: CreateArgsValue['format']) => {
+  const readSavedTemplate = (templateId: string) => {
     if (!templates) throw new HyperBotsToolError('refused', 'Saved templates are unavailable in this session.');
-    let saved: ReturnType<HyperBotArtifactTemplates['reference']>;
-    try { saved = templates.reference(templateId); } catch (error) {
+    try { return templates.reference(templateId); } catch (error) {
       throw new HyperBotsToolError('refused', error instanceof Error ? error.message : 'The saved template could not be read.');
     }
+  };
+
+  const savedTemplate = (templateId: string, format: CreateArgsValue['format']) => {
+    const saved = readSavedTemplate(templateId);
     if (!TEMPLATE_EXTENSIONS[format].includes(saved.info.extension)) {
       throw new HyperBotsToolError('refused', `"${saved.info.name}" is a .${saved.info.extension} template; use it for ${saved.info.formats.join(' or ')} files.`);
     }
     return saved;
+  };
+
+  /** A saved reference an edit copies: only into a file of its own type (a .docx reference into a .docx). */
+  const savedEditSource = (templateId: string, format: SavedEditFormat) => {
+    const saved = readSavedTemplate(templateId);
+    if (saved.info.extension !== format) {
+      throw new HyperBotsToolError('refused', `"${saved.info.name}" is a .${saved.info.extension} template; bot_artifact_edit can copy it only with format "${saved.info.extension}".`);
+    }
+    return saved;
+  };
+
+  /** A saved reference an inspect reads (read-only): Word and PowerPoint references only. */
+  const savedInspectSource = (templateId: string) => {
+    const saved = readSavedTemplate(templateId);
+    if (!isSavedEditFormat(saved.info.extension)) {
+      throw new HyperBotsToolError('refused', `"${saved.info.name}" is a .${saved.info.extension} template; bot_artifact_inspect reads saved .docx and .pptx templates only.`);
+    }
+    return saved;
+  };
+
+  /** Just before saving: the saved template is still the one approved (same contents, same name on the card). */
+  const confirmSavedTemplate = (approved: ReturnType<typeof readSavedTemplate>, reread: () => ReturnType<typeof readSavedTemplate>) => {
+    const now = reread();
+    if (now.digest !== approved.digest || now.info.name !== approved.info.name) {
+      throw new HyperBotsToolError('refused', `The saved template "${approved.info.name}" changed after this call was approved, so nothing was saved. Propose the call again.`);
+    }
   };
 
   /** What a create call reads and writes, shared by its approval and its run. */
@@ -649,7 +788,13 @@ export function hyperBotArtifactTools(
 
   /** What an edit call reads and writes, shared by its approval and its run. */
   const editPlan = (args: EditArgsValue, resolved: HyperBotResolvedScope, uploads?: readonly HyperBotAttachment[]) => {
-    const names = args.action === 'merge' ? args.inputNames! : [args.inputName!];
+    // A saved template is read from this account's store, never from a folder; the schema allows it for docx/pptx replace only.
+    const savedFormat = args.templateId !== undefined && isSavedEditFormat(args.format) ? args.format : undefined;
+    const saved = savedFormat ? savedEditSource(args.templateId!, savedFormat) : undefined;
+    const confirmSaved = saved && savedFormat
+      ? () => confirmSavedTemplate(saved, () => savedEditSource(saved.info.templateId, savedFormat))
+      : undefined;
+    const names = saved ? [] : args.action === 'merge' ? args.inputNames! : [args.inputName!];
     for (const input of names) hyperBotValidateArtifactFileName(input, { allowedExtensions: [args.format], label: 'Input file' });
     const locator = inputLocator(workspace, resolved, uploads);
     const inputs = names.map(name => locator.locate(name));
@@ -659,17 +804,26 @@ export function hyperBotArtifactTools(
     const outputLabel = args.action === 'split' ? `Multiple split PDFs from ${args.inputName}` : defaultOutputName(args);
     const card: HyperBotsCardRow[] = [
       { label: 'Action', value: `${args.format.toUpperCase()} · ${args.action}` },
-      { label: inputs.length > 1 ? 'Inputs' : 'Input', value: inputs.map(inputLabel).join(', ') },
+      saved
+        ? { label: 'Input', value: `Saved template · ${saved.info.name} (${saved.info.templateId})` }
+        : { label: inputs.length > 1 ? 'Inputs' : 'Input', value: inputs.map(inputLabel).join(', ') },
       { label: 'Output', value: args.action === 'split' ? outputLabel : 'files/' + outputLabel },
     ];
+    const replaced = args.action === 'replace' ? replacementsRow(args.replacements) : undefined;
+    if (replaced) card.push(replaced);
+    if (args.parts) card.push({ label: 'Text parts', value: args.parts.join(', ') });
+    if (args.action === 'rewrite') card.push({label:'Validation',value:'Original request · complete text coverage · source layout and picture positions · automatic correction before saving'});
     if (images.length) card.push({ label: 'Images', value: images.map(inputLabel).join(', ') });
     if (args.pages) card.push({ label: 'Pages', value: args.pages });
     if (args.degrees !== undefined) card.push({ label: 'Rotate', value: `${args.degrees}°` });
     if (args.sheet) card.push({ label: 'Sheet', value: args.sheet });
     if (args.flatten) card.push({ label: 'Flatten form', value: 'Yes' });
     const all = [...inputs, ...images];
-    const fingerprint = (digests: readonly string[]) => inputsFingerprint('artifact-edit', resolved, all, digests, [args.format, args.action, outputLabel]);
-    return { inputs, images, all, outputLabel, card, fingerprint };
+    // A saved source is approved by its id, the name the card shows and its contents: a change after approval is refused.
+    const fingerprint = (digests: readonly string[]) => inputsFingerprint('artifact-edit', resolved, all, digests, [args.format, args.action, outputLabel,
+      ...(args.parts ? ['parts', ...args.parts] : []),
+      ...(saved ? ['saved-template', saved.info.templateId, saved.info.name, saved.digest] : [])]);
+    return { saved, confirmSaved, inputs, images, all, outputLabel, card, fingerprint };
   };
 
   const writeBinding = (resolved: HyperBotResolvedScope, fingerprint: string, card: HyperBotsCardRow[]): HyperBotsBinding => ({
@@ -702,6 +856,9 @@ export function hyperBotArtifactTools(
     signal.throwIfAborted();
     if (!botId) throw new Error('The bot folder is unavailable.');
     const args = InspectArgs.parse(rawArgs);
+    if (args.templateId) {
+      return { destination: SAVED_TEMPLATES, fingerprint: createHash('sha256').update(JSON.stringify(['read-saved-template', args.templateId])).digest('hex') };
+    }
     return hyperBotScopeBinding(await hyperBotResolveFileScope(botId, args, undefined, resolveProject), 'read');
   };
 
@@ -723,7 +880,7 @@ export function hyperBotArtifactTools(
     artifactTool(
       'bot_artifact_create',
       'write',
-      'Create a polished, styled Word (.docx), PDF (.pdf), PowerPoint (.pptx), or Excel (.xlsx) file from a structured Artifact Runtime JSON spec (with covers, tables, charts, formulas, themes, optional template inheritance, recalculation, and verification). Always set destination: "project" with the projectId (from hypertask_list_projects) for a file that belongs to a HyperTask project, or "bot" for your bot folder. A template or image may also be a file the owner attached to this chat. To match a saved template, pass its templateId from bot_artifact_template_list instead of templateName.',
+      'Create a polished, styled Word (.docx), PDF (.pdf), PowerPoint (.pptx), or Excel (.xlsx) file from a structured Artifact Runtime JSON spec (with covers, tables, charts, formulas, themes, optional template inheritance, recalculation, and verification). Always set destination: "project" with the projectId (from hypertask_list_projects) for a file that belongs to a HyperTask project, or "bot" for your bot folder. A template or image may also be a file the owner attached to this chat. To match a saved template, pass its templateId from bot_artifact_template_list instead of templateName. A template (templateName or templateId) lends only its design (theme, fonts, page or slide setup): every page or slide is generated anew from spec and none of the template\'s own content or layout is kept. To keep an existing Word or PowerPoint file exactly and change only some text, use bot_artifact_edit with action "replace" instead.',
       CreateArgs,
       async (args, signal, fingerprint, options) => {
         const resolved = await resolveScopeOrThrow(args, options);
@@ -789,12 +946,7 @@ export function hyperBotArtifactTools(
           await hyperBotValidateDocument(cleanName, bytes, signal);
           // Just before saving: the project keeps its approved name, and a saved template is still the approved one.
           await hyperBotConfirmScope(resolved, resolveProject, { sameName: true });
-          if (plan.saved) {
-            const now = savedTemplate(plan.saved.info.templateId, args.format);
-            if (now.digest !== plan.saved.digest || now.info.name !== plan.saved.info.name) {
-              throw new HyperBotsToolError('refused', `The saved template "${plan.saved.info.name}" changed after this call was approved, so nothing was saved. Propose the call again.`);
-            }
-          }
+          if (plan.saved) confirmSavedTemplate(plan.saved, () => savedTemplate(plan.saved!.info.templateId, args.format));
           signal.throwIfAborted();
           options?.beforeFileWrite?.();
 
@@ -828,7 +980,7 @@ export function hyperBotArtifactTools(
     artifactTool(
       'bot_artifact_edit',
       'write',
-      'Edit or transform existing Office, PDF, or CSV files into new files: Word (replace text/metadata, merge, strip comments, accept tracked changes), PDF (fill/flatten AcroForms, merge, split, rotate), PowerPoint (replace text/notes, add/delete slides), Excel (structured cell/sheet ops, recalc, to_csv), and CSV (to_xlsx). Always set destination: "project" with projectId to read and save in a project\'s files folder, or "bot" for your bot folder. An input may also be a file the owner attached to this chat.',
+      'Copy and rewrite an existing Word (.docx) or PowerPoint (.pptx) with action "rewrite": specify the original inputName (or templateId), new outputName, format and destination. The harness reads the actual owner request, chooses stable text blocks, preserves exact quoted replacements, generates fresh prose with the current model, validates full coverage and rendered layout, automatically fixes text fit and saves only a validated copy. Do not pass replacements, metadata or notes for rewrite; no inspection or helper files are required first. Use this for any same-template/same-structure/reference-file request, including long multi-page rewrites. Other actions support low-level replace, merge, PDF fill/split/rotate, spreadsheet operations and slide operations. A file attached to this chat may be an input. Every write needs destination "bot" or "project" (with projectId).',
       EditArgs,
       async (args, signal, fingerprint, options) => {
         const resolved = await resolveScopeOrThrow(args, options);
@@ -851,13 +1003,23 @@ export function hyperBotArtifactTools(
         try {
           const staged = await stageInputs(workspace, plan.all, digests => !fingerprint || plan.fingerprint(digests) === fingerprint,
             stagingDir, (input, index) => index < plan.inputs.length ? `in-${index}-${input.name}` : input.name, signal);
-          const stagedInputs = staged.slice(0, plan.inputs.length);
+          let stagedInputs = staged.slice(0, plan.inputs.length);
+          if (plan.saved) {
+            // The reference bytes read with the plan (the approved digest) get the same content checks as any input before Python opens them.
+            const savedName = `saved-template.${plan.saved.info.extension}`;
+            await validateInput(savedName, plan.saved.bytes, signal);
+            const target = path.join(stagingDir, `in-0-${savedName}`);
+            fs.writeFileSync(target, plan.saved.bytes, { mode: 0o600 });
+            stagedInputs = [target];
+          }
 
           const outPath = targetOutputName ? path.join(stagingDir, `out-${targetOutputName}`) : undefined;
           const splitDir = path.join(stagingDir, 'split');
-          const cliArgs = editCli(args, stagedInputs, outPath, splitDir, stagingDir);
-
-          const edited = await bridge.runArtifactCli(cliArgs, { cwd: stagingDir, signal });
+          const cliArgs = args.action === 'rewrite' ? [] : editCli(args, stagedInputs, outPath, splitDir, stagingDir);
+          if (args.action === 'rewrite' && (!options?.officeRewrite?.request || !isSavedEditFormat(args.format))) throw new HyperBotsToolError('refused', 'The original owner request and rewrite model are unavailable.');
+          const edited = args.action === 'rewrite'
+            ? {ok:true as const,data:await hyperRewriteOffice({bridge,source:stagedInputs[0]!,output:outPath!,directory:stagingDir,format:args.format as SavedEditFormat,context:options!.officeRewrite!,signal})}
+            : await bridge.runArtifactCli(cliArgs, { cwd: stagingDir, signal });
           if (!edited.ok) {
             const detail = edited.details ? ` Details: ${JSON.stringify(edited.details).slice(0, 1000)}` : '';
             throw new HyperBotsToolError('refused', `${edited.error}${detail}`);
@@ -915,9 +1077,16 @@ export function hyperBotArtifactTools(
           if (args.action === 'to_csv') {
             bytes = Buffer.from(hyperBotSafeCsv(bytes.toString('utf8')), 'utf8');
           }
+          // A replace whose requested text was not found is not the file the owner asked for. The runtime reports matches per
+          // key (replacement_counts); an older one reports only a total.
+          const unmatched = args.action === 'replace' ? unmatchedReplacements(args.replacements, edited.data) : [];
+          if (unmatched.length) {
+            throw new HyperBotsToolError('refused', `Not found in the original, so nothing was saved: ${unmatched.slice(0, 5).map(key => cardText(key)).join(', ')}${unmatched.length > 5 ? ` and ${unmatched.length - 5} more` : ''}. Call bot_artifact_inspect with action "extract" and copy the exact current text, each key within one line.`);
+          }
           hyperBotValidateArtifactSize(bytes);
           await hyperBotValidateDocument(targetOutputName!, bytes, signal);
           await hyperBotConfirmScope(resolved, resolveProject);
+          plan.confirmSaved?.();
           signal.throwIfAborted();
           options?.beforeFileWrite?.();
 
@@ -929,9 +1098,12 @@ export function hyperBotArtifactTools(
           const verification = args.verify && fileType !== 'text'
             ? await runOptionalVerify(bridge, fileType as 'docx' | 'pdf' | 'pptx' | 'xlsx', outPath!, stagingDir, 144, signal, warnings)
             : undefined;
+          const layout = args.action === 'replace' ? layoutWarning(args.replacements, Boolean(verification)) : undefined;
+          if (layout) warnings.push(layout);
 
           return {
             file: saved,
+            ...(plan.saved && { savedTemplate: { templateId: plan.saved.info.templateId, name: plan.saved.info.name } }),
             result: sanitizePaths(edited.data, stagingDir),
             ...(verification && { verification }),
             warnings,
@@ -947,42 +1119,60 @@ export function hyperBotArtifactTools(
     artifactTool(
       'bot_artifact_inspect',
       'read',
-      'Deeply inspect a workspace Word, PDF, PowerPoint, Excel, CSV, or image file (in your bot folder, a project\'s files folder with projectId, or attached to this chat): structure/formulas/overflow/AcroForm fields ("inspect"), design theme/palette ("theme"), structural + visual verification ("verify"), page/slide rendering ("render"), Word comments ("comments"), PDF page text extraction ("extract"), or CSV column profiling ("csv_summarize"). A long "extract" result comes in parts: when nextOffset is not null, call again with the same name and pages and offset: nextOffset. A result too large for one reply has its longest fields shortened; use pages to inspect less at once.',
+      'Deeply inspect a workspace Word, PDF, PowerPoint, Excel, CSV, or image file (in your bot folder, a project\'s files folder with projectId, or attached to this chat), or a saved .docx or .pptx template by templateId instead of name: structure/formulas/overflow/AcroForm fields ("inspect"), design theme/palette ("theme"), structural + visual verification ("verify"), page/slide rendering ("render"), Word comments ("comments"), exact text ("extract": PDF page text, or every editable Word or PowerPoint text including headers, footers, notes and text boxes, one paragraph per line under ===== part ===== labels), or CSV column profiling ("csv_summarize"). Copy bot_artifact_edit replacement keys from a Word or PowerPoint extract, each within one line and without the labels. A long "extract" result comes in parts: when nextOffset is not null, call again with the same name (or templateId) and pages and offset: nextOffset. A result too large for one reply has its longest fields shortened; use pages to inspect less at once.',
       InspectArgs,
       async (args, signal, _fingerprint, options) => {
-        const resolved = await resolveScopeOrThrow(args, options);
-        const cleanName = hyperBotValidateArtifactFileName(args.name, {
-          allowedExtensions: HYPER_ARTIFACT_INSPECT_FORMATS,
-          label: 'Input file',
-        });
+        // A saved template is read (read-only) from this account's store; a file from the call's folder or this chat.
+        const saved = args.templateId ? savedInspectSource(args.templateId) : undefined;
+        const resolved = saved ? undefined : await resolveScopeOrThrow(args, options);
+        const cleanName = saved
+          ? `saved-template.${saved.info.extension}`
+          : hyperBotValidateArtifactFileName(args.name!, { allowedExtensions: HYPER_ARTIFACT_INSPECT_FORMATS, label: 'Input file' });
         const ext = hyperBotFileExtension(cleanName);
-        const input = inputLocator(workspace, resolved, options?.uploads).locate(cleanName);
+        const input = resolved ? inputLocator(workspace, resolved, options?.uploads).locate(cleanName) : undefined;
+        const source = saved ? { templateId: saved.info.templateId, templateName: saved.info.name } : { name: cleanName };
+        const project = resolved?.project && { projectId: resolved.project.id, projectName: resolved.project.name };
 
         const stagingDir = makeStagingDir();
         try {
-          const [staged] = await stageInputs(workspace, [input], () => true, stagingDir, entry => entry.name, signal);
+          let staged: string;
+          if (saved) {
+            // The saved reference gets the same content checks as any input before Python opens it.
+            await validateInput(cleanName, saved.bytes, signal);
+            staged = path.join(stagingDir, cleanName);
+            fs.writeFileSync(staged, saved.bytes, { mode: 0o600 });
+          } else {
+            const [first] = await stageInputs(workspace, [input!], () => true, stagingDir, entry => entry.name, signal);
+            staged = first!;
+          }
           const dpi = args.dpi ?? 144;
           let cliArgs: string[];
 
           if (args.action === 'csv_summarize') {
             if (ext !== 'csv') throw new HyperBotsToolError('refused', 'csv_summarize requires a .csv file.');
-            cliArgs = ['csv', 'summarize', '--input', staged!];
+            cliArgs = ['csv', 'summarize', '--input', staged];
             if (args.rows !== undefined) cliArgs.push('--rows', String(args.rows));
           } else if (args.action === 'comments') {
             if (ext !== 'docx') throw new HyperBotsToolError('refused', 'comments inspection requires a .docx file.');
-            cliArgs = ['docx', 'comments', '--input', staged!];
+            cliArgs = ['docx', 'comments', '--input', staged];
           } else if (args.action === 'extract') {
-            if (ext !== 'pdf') throw new HyperBotsToolError('refused', 'extract requires a .pdf file.');
-            cliArgs = ['pdf', 'extract', '--input', staged!];
-            if (args.pages) cliArgs.push('--pages', args.pages);
+            if (ext === 'pdf') {
+              cliArgs = ['pdf', 'extract', '--input', staged];
+              if (args.pages) cliArgs.push('--pages', args.pages);
+            } else if (ext === 'docx' || ext === 'pptx') {
+              if (args.pages) throw new HyperBotsToolError('refused', 'pages applies to a PDF extract only; a Word or PowerPoint extract returns all of its text.');
+              cliArgs = [ext, 'extract', '--input', staged];
+            } else {
+              throw new HyperBotsToolError('refused', 'extract requires a .pdf, .docx, or .pptx file.');
+            }
           } else if (args.action === 'theme') {
             const group = ['docx', 'pdf', 'pptx', 'xlsx'].includes(ext) ? ext : 'pdf';
-            cliArgs = [group, 'theme', '--input', staged!];
+            cliArgs = [group, 'theme', '--input', staged];
           } else {
             if (!['docx', 'pdf', 'pptx', 'xlsx'].includes(ext)) {
               throw new HyperBotsToolError('refused', `Action "${args.action}" requires a .docx, .pdf, .pptx, or .xlsx file.`);
             }
-            cliArgs = [ext, args.action, '--input', staged!];
+            cliArgs = [ext, args.action, '--input', staged];
             if (args.action === 'render' || args.action === 'verify') {
               cliArgs.push('--outdir', path.join(stagingDir, args.action), '--dpi', String(dpi));
             }
@@ -992,28 +1182,29 @@ export function hyperBotArtifactTools(
           if (!res.ok) {
             if (args.action === 'verify' && res.data) {
               return {
-                name: cleanName,
+                ...source,
                 action: args.action,
                 ...summarizeVerification(res.data, stagingDir),
-                ...(resolved.project && { projectId: resolved.project.id, projectName: resolved.project.name }),
+                ...project,
               };
             }
             throw new HyperBotsToolError('refused', res.error);
           }
 
+          const again = saved ? 'the same templateId' : ext === 'pdf' ? 'the same name and pages' : 'the same name';
           const payload = args.action === 'render'
             ? summarizeRender(res.data, stagingDir)
             : args.action === 'verify'
               ? summarizeVerification(res.data, stagingDir)
               : args.action === 'extract'
-                ? extractPart(sanitizePaths(res.data, stagingDir), args.offset ?? 0, args.maxChars ?? HYPER_BOTS_TEXT_PART_MAX)
+                ? extractPart(sanitizePaths(res.data, stagingDir), args.offset ?? 0, args.maxChars ?? HYPER_BOTS_TEXT_PART_MAX, again)
                 : sanitizePaths(res.data, stagingDir);
 
           return {
-            name: cleanName,
+            ...source,
             action: args.action,
             result: payload,
-            ...(resolved.project && { projectId: resolved.project.id, projectName: resolved.project.name }),
+            ...project,
           };
         } finally {
           try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch { /* best-effort cleanup */ }

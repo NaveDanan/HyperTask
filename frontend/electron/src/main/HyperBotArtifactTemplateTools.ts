@@ -75,7 +75,7 @@ export function hyperBotArtifactTemplateTools(
   const create: HyperBotsTool = {
     name: 'bot_artifact_template_create',
     access: HYPER_BOTS_TOOLS.bot_artifact_template_create.access,
-    description: 'Save a reference PowerPoint, Word, Excel or PDF file as a reusable template (Artifact Runtime template-creator): it packages a copy of the file with its theme (fonts, colors, page or slide setup) and a preview image in this account\'s saved templates. The file can be in your bot folder, a project\'s files folder (pass projectId) or attached to this chat. Inspect the file first; the template keeps its full contents. Later, pass the returned templateId to bot_artifact_create.',
+    description: 'Save a reference PowerPoint, Word, Excel or PDF file as a reusable template (Artifact Runtime template-creator): it packages a copy of the file with its theme (fonts, colors, page or slide setup) and a preview image in this account\'s saved templates. The file can be in your bot folder, a project\'s files folder (pass projectId) or attached to this chat. Inspect the file first; the template keeps its full contents. Later, pass the returned templateId to bot_artifact_edit with action "rewrite" to preserve its structure and change the requested text. bot_artifact_create only inherits its design for a newly composed file.',
     parameters: z.toJSONSchema(HyperBotArtifactTemplateCreateArgs, { target: 'draft-7', io: 'input' }),
     parse: args => HyperBotArtifactTemplateCreateArgs.parse(args),
     summarize: args => `${HYPER_BOTS_TOOLS.bot_artifact_template_create.label} · ${(args as CreateArgs).templateName}`,
@@ -119,9 +119,12 @@ export function hyperBotArtifactTemplateTools(
         const template = templates.publish(outDir, { referenceDigest: read.digest, extension: p.ext });
         return {
           template,
+          referenceDigest: read.digest,
           source: inputLabel(p.input),
           ...(resolved.project && { projectId: resolved.project.id, projectName: resolved.project.name }),
-          next: `Create files in this style with bot_artifact_create and templateId "${template.templateId}" (format ${template.formats.join(' or ')}).`,
+          next: p.ext==='docx' || p.ext==='pptx'
+            ? `Copy this template with bot_artifact_edit, action "rewrite", templateId "${template.templateId}" and format "${p.ext}". The harness preserves its structure and validates the requested changes.`
+            : `Create files in this style with bot_artifact_create and templateId "${template.templateId}" (format ${template.formats.join(' or ')}).`,
         };
       } catch (error) {
         signal.throwIfAborted();
@@ -136,7 +139,7 @@ export function hyperBotArtifactTemplateTools(
   const list: HyperBotsTool = {
     name: 'bot_artifact_template_list',
     access: HYPER_BOTS_TOOLS.bot_artifact_template_list.access,
-    description: 'List the reusable file templates saved in this account (from bot_artifact_template_create): templateId, name, a short description, kind, the bot_artifact_create formats each can serve and how many packaging warnings it has. Paged: when nextOffset is present, call again with offset: nextOffset. Pass templateId here to read one template in full (description, theme, warnings), or to bot_artifact_create to make a new file in that style.',
+    description: 'List the reusable file templates saved in this account (from bot_artifact_template_create): templateId, name, a short description, kind, the bot_artifact_create formats each can serve and how many packaging warnings it has. Paged: when nextOffset is present, call again with offset: nextOffset. Pass templateId here to read one template in full (description, theme, warnings), or to bot_artifact_edit action "rewrite" to copy a Word/PowerPoint template while changing text. bot_artifact_create inherits only the design for newly composed files.',
     parameters: z.toJSONSchema(HyperBotArtifactTemplateListArgs, { target: 'draft-7', io: 'input' }),
     parse: args => HyperBotArtifactTemplateListArgs.parse(args),
     summarize: () => HYPER_BOTS_TOOLS.bot_artifact_template_list.label,

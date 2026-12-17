@@ -1,3 +1,4 @@
+import { hyperOfficeManagedArguments } from './HyperOfficeRewrite';
 import type { HyperAssistantExecution } from '@shared/HyperAssistant';
 import type { HyperBotOpenUiInteraction } from '@shared/HyperOpenUiSpec';
 import { EventEmitter } from 'node:events';
@@ -50,7 +51,7 @@ export type HyperBotsBinding = { destination: string; fingerprint: string; card?
   /** `destination` as a template the renderer shows in the owner's language. */
   destinationText?: HyperBotsDisplayText };
 /** What a file tool may read besides its folder: the files the owner attached to the request (read-only, bot folder). */
-export type HyperBotsToolContext = { uploads?: readonly HyperBotAttachment[] };
+export type HyperBotsToolContext = { uploads?: readonly HyperBotAttachment[]; officeRewrite?: import('./HyperOfficeRewrite').HyperOfficeRewriteContext };
 
 export interface HyperBotsTool {
   name: HyperBotsToolName;
@@ -170,6 +171,8 @@ const PROJECT_SHARE = 'hypertask_share_project';
 const PROJECT_CREATE = 'hypertask_create_project';
 /** System guidance while hypertask_create_project is available: one approved call sets up the whole project. */
 export const HYPER_BOTS_PROJECT_SETUP_PROMPT = 'Project setup: when the owner asks to create or set up a project, check hypertask_list_projects for an existing one, then propose ONE hypertask_create_project call that includes everything requested: views (kanban, gantt, calendar, grid), a homepage (the project\'s root page, in markdown, richtext, html or interactive mode), extra document pages, starter tasks (status, dates on a Gantt, verified assignees from hypertask_find_people) and starter files. Do not split the setup into separate create calls. The approval card lists everything it creates. If the result has partial: true, report exactly what was created (with IDs) and what failed, and never repeat the call; complete missing items with the individual tools only after the owner asks.';
+/** Shown with bot_artifact_edit: an "exactly like the original" request copies the file; create regenerates it. */
+export const HYPER_BOTS_ARTIFACT_FIDELITY_PROMPT = 'When the owner wants a Word or PowerPoint file copied from an original or saved template, preserving its structure/design while changing or rewriting text, call bot_artifact_edit with action "rewrite", the source inputName (or templateId), format, a new outputName and destination. When asked to save and use a reusable template, first call bot_artifact_template_create and use its returned templateId as the rewrite source. The harness receives the original owner request directly, identifies stable text blocks, preserves exact requested literal strings, writes new prose with your current model, checks every target, renders the copy against the original and revises any text that moves pictures or changes pagination. It saves only after validation passes. You do not need to transcribe replacement keys, rewrite passages yourself, pass metadata/notes, create helper files or build a new document. Never rebuild a reference with bot_artifact_create. If managed rewrite reports a failure or missing render backend, do not bypass it by create or legacy replace; explain the actual failure without claiming success. Use legacy replace only for an owner explicitly requesting an unchecked low-level find/replace. A create template lends design for a newly composed file and does not preserve the original layout.';
 const requiresExplicitAllow = (tool: string) => HYPER_BOTS_TOOLS[tool as HyperBotsToolName]?.requiresExplicitAllow === true;
 const PROJECT_SHARE_APPROVAL = 'Project sharing needs its own approval. Start a new request to review the recipients and access.';
 const INTERACTIVE_READ_ONLY = 'An interactive reply can request information. Ask the owner to type a new request for workspace changes.';
@@ -1783,6 +1786,7 @@ export class HyperBotsRuntime {
             !interactive && available.some(spec => spec.function.name === PROJECT_CREATE) && HYPER_BOTS_PROJECT_SETUP_PROMPT,
             !cloudRun && !interactive && available.some(spec => spec.function.name === 'bot_artifact_template_list') &&
               'Saved file templates: when the owner wants a new Word, PowerPoint, Excel or PDF file "in our style" or "like the usual deck", call bot_artifact_template_list and pass a fitting templateId to bot_artifact_create. To make a reusable template from a file the owner provides (bot folder, project files folder or a chat attachment), use bot_artifact_template_create.',
+            !cloudRun && !interactive && !authoring && available.some(spec => spec.function.name === 'bot_artifact_edit') && HYPER_BOTS_ARTIFACT_FIDELITY_PROMPT,
             liveExcel && (!liveExcel.ready ? hyperBotLiveExcelUnavailablePrompt(liveExcel.problem)
               : available.some(spec => hyperBotIsExcelLiveTool(spec.function.name)) && HYPER_BOT_LIVE_EXCEL_PROMPT),
           ].filter(Boolean).join('\n\n') };
@@ -1840,12 +1844,32 @@ export class HyperBotsRuntime {
     return JSON.stringify({ saved: asset.name, id: asset.id });
   }
 
+  private fileToolArguments(run: HyperBotsRun, name: string | undefined, args: unknown): unknown {
+    if (name!=='bot_artifact_edit' || run.authoring || this.interactive(run) || isCloudRoom(run.roomId)) return args;
+    const request=this.store.getMessage(run.triggerMessageId)?.text ?? '';
+    const normalized=hyperOfficeManagedArguments(args,request);
+    if (!normalized || typeof normalized!=='object' || Array.isArray(normalized))return normalized;
+    const edit=normalized as Record<string,unknown>;
+    if(edit.action!=='rewrite' || edit.templateId || edit.destination!=='bot' || edit.projectId || typeof edit.inputName!=='string' || !this.deps.workspace || !/use (?:that |the )?saved template|צור\s+ממנה|הפק\s+ממנה/i.test(request))return normalized;
+    const saved=this.store.listApprovals({runId:run.id,status:['done']}).filter(approval=>approval.tool==='bot_artifact_template_create' && approval.args && typeof approval.args==='object' && 'name' in approval.args && approval.args.name===edit.inputName && !('projectId' in approval.args && approval.args.projectId));
+    if(saved.length!==1 || !saved[0].result)return normalized;
+    try {
+      const result=JSON.parse(saved[0].result) as {referenceDigest?:unknown;template?:{templateId?:unknown}};
+      if(typeof result.referenceDigest!=='string' || typeof result.template?.templateId!=='string')return normalized;
+      const bytes=this.deps.workspace.readInScope({kind:'bot',botId:run.botId},edit.inputName);
+      if(createHash('sha256').update(bytes).digest('hex')!==result.referenceDigest)return normalized;
+      const {inputName:_source,...remaining}=edit;
+      return {...remaining,templateId:result.template.templateId};
+    } catch {return normalized;}
+  }
+
   /** A stored approval answers a repeated tool_call_id only for the same tool and arguments. */
   private sameCall(a: HyperBotsApprovalRecord, name: string, raw: string): boolean {
     if ((a.customToolId ? hyperBotCustomToolName(a.customToolId) : a.tool) !== name) return false;
     try {
       const tool = this.deps.tools.get(a.tool);
-      const parsed: unknown = JSON.parse(raw);
+      const run=this.store.getRun(a.runId);
+      const parsed: unknown = run ? this.fileToolArguments(run,a.tool,JSON.parse(raw)) : JSON.parse(raw);
       // A tool that changed its arguments compares calls in their stored form, so a call stored before still matches.
       if (tool?.parseStored) return JSON.stringify(tool.parseStored(parsed) ?? null) === JSON.stringify(tool.parseStored(a.args) ?? null);
       return JSON.stringify((tool ? tool.parse(parsed) : parsed) ?? null) === JSON.stringify(a.args);
@@ -1947,7 +1971,7 @@ export class HyperBotsRuntime {
         continue;
       }
       let args: unknown;
-      try { args = tool.parse(JSON.parse(raw)); } catch (e) {
+      try { args = tool.parse(this.fileToolArguments(run,connector,JSON.parse(raw))); } catch (e) {
         plan.push({ id: call.id, content: errJson(`Invalid arguments: ${errText(e)}`) }); continue;
       }
       let line: string;
@@ -2134,8 +2158,26 @@ export class HyperBotsRuntime {
     const runSignal = excel ? AbortSignal.any([signal, excel.signal]) : signal;
     let done: HyperBotsApprovalRecord | null;
     try {
+      const operation = cur.args && typeof cur.args === 'object' ? cur.args as {format?:unknown;action?:unknown} : {};
+      if (cur.tool==='bot_artifact_edit' && operation.action==='rewrite' && this.store.listApprovals({runId:run.id,status:['failed']}).filter(a=>a.tool==='bot_artifact_edit' && a.args && typeof a.args==='object' && 'action' in a.args && a.args.action==='rewrite').length>=2) {
+        throw new HyperBotsToolError('refused','Managed Office validation failed twice in this request. No validated file was published; do not bypass the validation gate.');
+      }
+      if (['bot_artifact_edit','bot_artifact_create','bot_create_file'].includes(cur.tool) && ['docx','pptx'].includes(String(operation.format)) && operation.action !== 'rewrite' &&
+          this.store.listApprovals({runId:run.id}).some(a=>a.tool==='bot_artifact_edit' && a.args && typeof a.args==='object' && 'action' in a.args && a.args.action==='rewrite')) {
+        throw new HyperBotsToolError('refused','This reference-copy task requires managed rewrite validation. Legacy replace/create cannot bypass a failed or pending managed rewrite. No file was saved.');
+      }
       const value = await tool.run(cur.args, runSignal, cur.fingerprint, {
         // Core tools may save into the bot's files folder (a database CSV export): they get the bot and the file-write check too.
+        ...(cur.tool === 'bot_artifact_edit' && !cloud && !run.authoring && !this.interactive(run) ? { officeRewrite: {
+          request: this.store.getMessage(run.triggerMessageId)?.text ?? '',
+          model: run.model,
+          complete: async (system: string, user: string, rewriteSignal: AbortSignal) => {
+            if (!this.currentRun(run) || !this.hasApprovalTool(this.settings(), cur)) throw new HyperBotsToolError('refused', 'This rewrite is no longer available.');
+            const result = await this.deps.engine.complete({model:run.model,messages:[{role:'system',content:system},{role:'user',content:user}],tools:[]}, rewriteSignal);
+            if (!result.message.content || result.message.tool_calls?.length) throw new HyperBotsToolError('refused', 'The rewrite worker returned no JSON text.');
+            return result.message.content;
+          },
+        } } : {}),
         delivery: cur.delivery, ...((hyperBotIsFileTool(cur.tool) || ((cur.tool === PROJECT_CREATE || hyperBotIsCoreTool(cur.tool)) && !isCloudRoom(run.roomId))) && { botId: cur.botId, uploads: this.uploads(run), beforeFileWrite: () => {
           if (!this.currentRun(run) || !this.hasApprovalTool(this.settings(), cur)) {
             throw new HyperBotsToolError('refused', 'This bot or file tool is no longer available.');
@@ -2188,6 +2230,16 @@ export class HyperBotsRuntime {
 
   /** Posts the answer once (keyed by run) and finishes the run. Mentions in it start nothing: hand-offs use hand_off. */
   private async reply(run: HyperBotsRun, content: string): Promise<void> {
+    const managed = this.store.listApprovals({runId:run.id}).filter(a=>a.tool==='bot_artifact_edit' && a.args && typeof a.args==='object' && 'action' in a.args && a.args.action==='rewrite');
+    const outputKey=(approval:HyperBotsApprovalRecord)=>{
+      const args=approval.args as {format?:unknown;destination?:unknown;projectId?:unknown;outputName?:unknown};
+      return JSON.stringify([args.format,args.destination,args.projectId,args.outputName]);
+    };
+    const incomplete=managed.filter(approval=>!managed.some(done=>done.status==='done' && outputKey(done)===outputKey(approval)));
+    if (incomplete.length) {
+      const saved=managed.some(a=>a.status==='done');
+      return this.fail(run.id, 'The Office rewrite did not pass automatic validation for every output. '+(saved?'Successfully validated files remain in their destination. ':'No validated output was saved. ')+(incomplete.at(-1)?.error ?? ''));
+    }
     if (!this.currentRun(run)) return;
     const trigger = this.store.getMessage(run.triggerMessageId);
     const cloud = isCloudRoom(run.roomId);

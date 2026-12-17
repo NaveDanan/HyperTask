@@ -22,103 +22,45 @@ COMMENT_PARTS = {
 }
 
 
-def _iter_paragraphs(container):
-    yield from container.paragraphs
-    for table in container.tables:
-        for row in table.rows:
-            for cell in row.cells:
-                yield from _iter_paragraphs(cell)
-
-
-def _replace_in_paragraph(paragraph, replacements: list[tuple[str, str]]) -> tuple[int, int]:
-    count = 0
-    rebuilds = 0
-    for old, new in replacements:
-        if not old:
-            continue
-        while True:
-            runs = paragraph.runs
-            text = "".join(run.text for run in runs)
-            start = text.find(old)
-            if start < 0:
-                break
-            end = start + len(old)
-            first = last = None
-            position = 0
-            for index, run in enumerate(runs):
-                run_end = position + len(run.text)
-                if first is None and start < run_end:
-                    first = index
-                if first is not None and end <= run_end:
-                    last = index
-                    break
-                position = run_end
-            if first is None or last is None:
-                break
-            first_run = runs[first]
-            first_start = sum(len(run.text) for run in runs[:first])
-            last_start = sum(len(run.text) for run in runs[:last])
-            prefix = first_run.text[: start - first_start]
-            suffix = runs[last].text[end - last_start :]
-            first_run.text = prefix + new + suffix
-            for run in runs[first + 1 : last + 1]:
-                run.text = ""
-            count += 1
-            rebuilds += int(first != last)
-    return count, rebuilds
-
-
 def replace_text(path: Path, replacements: dict[str, str], out: Path | None = None) -> dict:
-    source = path.expanduser().resolve()
-    if not source.exists():
-        raise ArtifactError(f"Document not found: {source}", code="file_not_found")
-    doc = Document(str(source))
-    pairs = [(old, new) for old, new in replacements.items() if old]
-    total = 0
-    rebuilds = 0
-    containers = [doc]
-    for section in doc.sections:
-        containers.extend([section.header, section.footer, section.first_page_header, section.first_page_footer])
-    for container in containers:
-        for paragraph in _iter_paragraphs(container):
-            found, rebuilt = _replace_in_paragraph(paragraph, pairs)
-            total += found
-            rebuilds += rebuilt
+    from artifact_runtime.common.hyper_office import hyper_replace_office_text
 
-    target = (out or source).expanduser().resolve()
-    ensure_parent(target)
-    temp = target.with_name(target.stem + ".editing" + target.suffix)
-    try:
-        doc.save(str(temp))
-        os.replace(temp, target)
-    finally:
-        temp.unlink(missing_ok=True)
-    return {
-        "ok": True,
-        "output": str(target),
-        "replacements": total,
-        "paragraphs_rebuilt": rebuilds,
-    }
+    return hyper_replace_office_text(path, replacements, out, kind="docx")
 
 
 def set_core_properties(path: Path, out: Path | None = None, **values) -> dict:
-    source = path.expanduser().resolve()
-    doc = Document(str(source))
-    allowed = {"title", "author", "subject", "keywords", "comments", "category", "last_modified_by"}
-    applied = {}
-    for key, value in values.items():
-        if key in allowed and value is not None:
-            setattr(doc.core_properties, key, value)
-            applied[key] = value
+    from artifact_runtime.common.files import require_file
+    from artifact_runtime.common.hyper_office import hyper_write_office_package
+
+    source = require_file(path, label="document")
+    namespaces = {
+        "title": ("http://purl.org/dc/elements/1.1/", "title"),
+        "author": ("http://purl.org/dc/elements/1.1/", "creator"),
+        "subject": ("http://purl.org/dc/elements/1.1/", "subject"),
+        "comments": ("http://purl.org/dc/elements/1.1/", "description"),
+        **{key: ("http://schemas.openxmlformats.org/package/2006/metadata/core-properties", local)
+           for key, local in {"keywords": "keywords", "category": "category",
+                              "last_modified_by": "lastModifiedBy"}.items()},
+    }
+    applied = {key: value for key, value in values.items() if key in namespaces and value is not None}
+    with zipfile.ZipFile(source) as archive:
+        original = archive.read("docProps/core.xml")
+    root = etree.fromstring(original, parser=etree.XMLParser(resolve_entities=False, no_network=True))
+    changed = False
+    for key, value in applied.items():
+        ns, local = namespaces[key]
+        tag = f"{{{ns}}}{local}"
+        node = root.find(tag)
+        if node is None:
+            node = etree.SubElement(root, tag)
+            changed = True
+        if (node.text or "") != value:
+            node.text = value
+            changed = True
+    changes = {"docProps/core.xml": etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)} if changed else {}
     target = (out or source).expanduser().resolve()
-    ensure_parent(target)
-    temp = target.with_name(target.stem + ".editing" + target.suffix)
-    try:
-        doc.save(str(temp))
-        os.replace(temp, target)
-    finally:
-        temp.unlink(missing_ok=True)
-    return {"ok": True, "output": str(target), "properties": applied}
+    fidelity = hyper_write_office_package(source, target, changes)
+    return {"ok": True, "output": str(target), "properties": applied, "fidelity": fidelity}
 
 
 def merge_documents(inputs: list[Path], output: Path) -> dict:

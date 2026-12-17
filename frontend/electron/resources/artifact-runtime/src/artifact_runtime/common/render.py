@@ -207,7 +207,8 @@ def _run_libreoffice(source: Path, outdir: Path) -> Path:
         "--nodefault",
         f"-env:UserInstallation={profile.resolve().as_uri()}",
         "--convert-to",
-        "pdf",
+        ('pdf:impress_pdf_Export:{"ExportHiddenSlides":{"type":"boolean","value":"true"}}'
+         if source.suffix.lower() == ".pptx" else "pdf"),
         "--outdir",
         str(outdir),
         str(source),

@@ -5,7 +5,7 @@ import type { HyperBotAsset } from './HyperBotSkills';
 
 export const HYPER_WORD_DOCUMENTS_SKILL: HyperBotAsset = {
   id: '2a7e5c31-9c41-4c28-a34b-5f7b4011d001',
-  revision: 1,
+  revision: 3,
   kind: 'skill',
   scope: { kind: 'global' },
   name: 'Hyper Word Documents',
@@ -16,8 +16,9 @@ Use this workflow when asked to create, revise, merge, review, or verify a Word 
 
 ## Choose the right tool
 - **New polished Word document**: Call \`bot_artifact_schema\` with \`kind: "document"\` when you need exact field names, then call \`bot_artifact_create\` with \`format: "docx"\` and a strict JSON \`spec\`. Unknown keys fail validation.
+- **Same structure as a reference, with text changes or new prose**: Call \`bot_artifact_edit\` with \`action: "rewrite"\`, \`format: "docx"\`, the source \`inputName\` (or saved \`templateId\`), a new \`outputName\`, and destination. The harness reads the original owner request, drafts with the current model, checks all selected blocks and rendered layout, and corrects private drafts before saving. Supply source/output fields only; the harness owns targeting and replacements. Deliver the accepted file when validation passes; report the actual failure otherwise.
 - **Edit or merge an existing DOCX**: Call \`bot_artifact_inspect\` first, then \`bot_artifact_edit\` (supports \`replace\` pairs, metadata \`title\`/\`author\`/\`subject\`, \`merge\`, \`comments\` strip, and \`accept_changes\`). Always write to a new output file name so the source stays intact unless asked to overwrite.
-- **Extract design from a reference DOCX**: Call \`bot_artifact_inspect\` with \`action: "theme"\`, then pass \`templateName\` to \`bot_artifact_create\` and omit theme keys you want inherited.
+- **New content using a reference DOCX design**: Call \`bot_artifact_inspect\` with \`action: "theme"\`, then pass \`templateName\` to \`bot_artifact_create\` and omit theme keys you want inherited. This generates new pages from the spec; the reference body and layout are replaced.
 
 ## DocumentSpec structure
 - Required: \`title\` (nonempty string) and ordered \`blocks\`.
@@ -79,7 +80,7 @@ Use this workflow when the deliverable must be a fixed-pagination PDF, a print-r
 
 export const HYPER_PRESENTATIONS_SKILL: HyperBotAsset = {
   id: '2a7e5c31-9c41-4c28-a34b-5f7b4011d003',
-  revision: 1,
+  revision: 3,
   kind: 'skill',
   scope: { kind: 'global' },
   name: 'Hyper Presentations',
@@ -87,6 +88,9 @@ export const HYPER_PRESENTATIONS_SKILL: HyperBotAsset = {
   instructions: `# Hyper Presentations
 
 Use this workflow for slide decks, pitch decks, readouts, training decks, and revising existing PowerPoint (.pptx) files.
+
+## Preserve a reference deck
+For "same structure, change only text" or rewriting prose within existing slides, call \`bot_artifact_edit\` with \`action: "rewrite"\`, \`format: "pptx"\`, the source \`inputName\` (or saved \`templateId\`), a new \`outputName\`, and destination. The harness reads the owner request, targets original text blocks, drafts and reviews with the current model, and checks the rendered copy before saving. Supply source/output fields only. Deliver an accepted file; report failed validation accurately. Use creation for new slides and design changes.
 
 ## Plan clear slides
 - Give each slide one clear takeaway with an action title (e.g., "Median wait fell to six minutes").
@@ -200,7 +204,7 @@ export const hyperBotLiveExcelUnavailablePrompt = (problem: string) =>
 
 export const HYPER_ARTIFACT_TEMPLATES_SKILL: HyperBotAsset = {
   id: '2a7e5c31-9c41-4c28-a34b-5f7b4011d006',
-  revision: 1,
+  revision: 3,
   kind: 'skill',
   scope: { kind: 'global' },
   name: 'Hyper File Templates',
@@ -218,12 +222,13 @@ Use this workflow when the owner supplies a reference file (a branded deck, repo
 
 ## Use a saved template
 1. Call \`bot_artifact_template_list\` and pick the template whose \`formats\` include the file you need. Ask the owner when several fit.
-2. Call \`bot_artifact_create\` with \`templateId\` (never together with \`templateName\`), the matching \`format\`, and a spec for the new content. Omit theme keys you want inherited; explicit \`theme\` keys override the template.
-3. Request \`verify: true\` (and \`render: true\` when layout matters). Compare the result with the template: wrapped titles, filled tables and page breaks change most often.
+2. To keep a Word or PowerPoint reference structure while changing or rewriting text, call \`bot_artifact_edit\` with \`action: "rewrite"\`, that \`templateId\`, matching \`format\`, a new \`outputName\`, and destination. The managed harness handles targeting, prose and layout validation from the original owner request. When saving and using a template in one request, use the ID returned by \`bot_artifact_template_create\`.
+3. For new content using the reference's design: call \`bot_artifact_create\` with \`templateId\` (instead of \`templateName\`), matching \`format\`, and a new spec. This regenerates content and layout; omit theme keys you want inherited.
+4. Request \`verify: true\` when layout matters. Longer text can wrap or overflow even when the file's formatting and geometry are preserved. Report unavailable rendering and verification failures.
 
 ## Rules
 - Saved templates are read-only: new files are always written as new files in the bot or project folder.
-- A PDF template only lends its page setup and palette to new PDFs; Word, PowerPoint and Excel templates are applied as real templates.
+- On create, a template supplies design settings for newly generated content. For a Word or PowerPoint copy that preserves the reference structure, use edit/rewrite.
 - Never claim a template exists without listing it first.`,
 };
 
