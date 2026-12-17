@@ -30,6 +30,8 @@ afterEach(() => {
 });
 
 const docx = async (text = 'Brand') => (await hyperBotGenerateFile({ name: 'brand.docx', format: 'docx', blocks: [{ type: 'heading', text }] })).bytes;
+const pptx = async (title = 'Q=2 review') => (await hyperBotGenerateFile({ name: 'deck.pptx', format: 'pptx', slides: [{ title }] })).bytes;
+const editTool = (...args: Parameters<typeof hyperBotArtifactTools>) => hyperBotArtifactTools(...args).find(item => item.name === 'bot_artifact_edit')!;
 
 /** Writes what the template-creator writes for a reference: one artifact-template-<slug> folder with five files. */
 function writePackage(input: HyperArtifactTemplateCreateInput, tamper?: (folder: string) => void) {
@@ -269,6 +271,143 @@ describe('bot_artifact_create with templateId', () => {
     const without = hyperBotArtifactTools(workspace, bridge).find(item => item.name === 'bot_artifact_create')!;
     await expect(without.bind!(without.parse({ ...base, name: 'a.docx', format: 'docx', templateId: 'artifact-template-brand-report' }), signal, 'scout', { uploads: [] })).rejects.toThrow(/unavailable/);
     expect(runArtifactCli).not.toHaveBeenCalled();
+  });
+});
+
+describe('bot_artifact_edit with templateId', () => {
+  /** bot_artifact_edit's runtime: records the staged input and the replacements file, and copies the input to --out. */
+  const copyEdits = (runArtifactCli: ReturnType<typeof fakeBridge>['runArtifactCli']) => {
+    const seen: { cli: string[]; input: Buffer; replacements: unknown }[] = [];
+    runArtifactCli.mockImplementation(async (cli: string[]) => {
+      const staged = cli[cli.indexOf('--input') + 1]!;
+      seen.push({ cli, input: fs.readFileSync(staged), replacements: JSON.parse(fs.readFileSync(cli[cli.indexOf('--replacements-json') + 1]!, 'utf8')) });
+      fs.copyFileSync(staged, cli[cli.indexOf('--out') + 1]!);
+      return { ok: true as const, data: { replacements: 1 } };
+    });
+    return seen;
+  };
+
+  it.each([
+    ['docx', 'artifact-template-brand-report', 'Brand Report'],
+    ['pptx', 'artifact-template-brand-deck', 'Brand Deck'],
+  ] as const)('copies the saved .%s reference with only the approved text changes into the approved project folder', async (format, templateId, name) => {
+    const { create, workspace, templates, bridge, runArtifactCli, projectId, resolveProject } = await fixture();
+    workspace.createInScope({ kind: 'bot', botId: 'scout' }, 'deck.pptx', await pptx(), 'pptx');
+    await (await create(input)).run();
+    await (await create({ name: 'deck.pptx', templateName: 'Brand Deck', description: 'Decks in the company style.' })).run();
+    const reference = templates.reference(templateId).bytes;
+    const seen = copyEdits(runArtifactCli);
+    const tool = editTool(workspace, bridge, resolveProject, templates);
+    const args = tool.parse({ format, action: 'replace', templateId, outputName: `q3.${format}`, replacements: { 'Q=2': 'Q=3' }, destination: 'project', projectId });
+
+    const binding = await tool.bind!(args, signal, 'scout', { uploads: [] });
+    expect(binding).toMatchObject({ destination: 'Project folder · Alpha', projectWrite: true, newFilesOnly: true });
+    expect(binding.card).toEqual([
+      { label: 'Action', value: `${format.toUpperCase()} · replace` },
+      { label: 'Input', value: `Saved template · ${name} (${templateId})` },
+      { label: 'Output', value: `files/q3.${format}` },
+      { label: 'Replace (1)', value: '"Q=2" → "Q=3"', long: true },
+    ]);
+    const result = await tool.run(args, signal, binding.fingerprint, { botId: 'scout', delivery: null });
+    expect(result).toMatchObject({ file: { name: `q3.${format}`, projectId }, savedTemplate: { templateId, name } });
+
+    // Python edits a staged copy of exactly the saved reference (never the store itself), with the exact replacements.
+    const [call] = seen;
+    const staged = call!.cli[call!.cli.indexOf('--input') + 1]!;
+    expect(path.basename(staged)).toBe(`in-0-saved-template.${format}`);
+    expect(staged.startsWith(templates.root)).toBe(false);
+    expect(call!.input.equals(reference)).toBe(true);
+    expect(call!.replacements).toEqual({ 'Q=2': 'Q=3' });
+    expect(workspace.readInScope({ kind: 'project', projectId }, `q3.${format}`).equals(reference)).toBe(true);
+    // The saved template itself never changes, and nothing is written to the bot folder.
+    expect(templates.reference(templateId).bytes.equals(reference)).toBe(true);
+    expect(workspace.list('scout').map(file => file.name).sort()).toEqual(['brand.docx', 'deck.pptx']);
+  });
+
+  it('refuses a saved template of another type, an unknown one, and sessions without saved templates before running Python', async () => {
+    const { create, workspace, templates, bridge, runArtifactCli } = await fixture();
+    await (await create(input)).run();
+    const tool = editTool(workspace, bridge, undefined, templates);
+    const base = { action: 'replace', replacements: { Brand: 'Acme' }, destination: 'bot' };
+    const approve = (target: typeof tool, args: Record<string, unknown>) => target.bind!(target.parse({ ...base, ...args }), signal, 'scout', { uploads: [] });
+    await expect(approve(tool, { format: 'pptx', templateId: 'artifact-template-brand-report' })).rejects.toThrow(/is a \.docx template; bot_artifact_edit can copy it only with format "docx"/);
+    await expect(tool.run(tool.parse({ ...base, format: 'pptx', templateId: 'artifact-template-brand-report' }), signal, null, { botId: 'scout', delivery: null })).rejects.toThrow(/\.docx template/);
+    await expect(approve(tool, { format: 'docx', templateId: 'artifact-template-nope' })).rejects.toThrow(/No saved template/);
+    await expect(approve(editTool(workspace, bridge), { format: 'docx', templateId: 'artifact-template-brand-report' })).rejects.toThrow(/unavailable/);
+    expect(runArtifactCli).not.toHaveBeenCalled();
+  });
+
+  it('refuses when the saved template changes after approval or while its copy is edited', async () => {
+    const { create, workspace, templates, bridge, runArtifactCli, root } = await fixture();
+    await (await create(input)).run();
+    copyEdits(runArtifactCli);
+    const tool = editTool(workspace, bridge, undefined, templates);
+    const args = tool.parse({ format: 'docx', action: 'replace', templateId: 'artifact-template-brand-report', outputName: 'out.docx', replacements: { Brand: 'Acme' }, destination: 'bot' });
+    const approve = () => tool.bind!(args, signal, 'scout', { uploads: [] });
+    const run = (fingerprint: string) => tool.run(args, signal, fingerprint, { botId: 'scout', delivery: null });
+    const folder = path.join(root, 'account', 'artifact-templates', 'artifact-template-brand-report');
+    const reference = path.join(folder, 'assets', 'reference.docx');
+    const manifest = path.join(folder, 'artifact-template.json');
+    const rename = (name: string) => fs.writeFileSync(manifest, JSON.stringify({ ...JSON.parse(fs.readFileSync(manifest, 'utf8')), name }));
+    const original = fs.readFileSync(reference);
+
+    // Other contents after approval.
+    const first = await approve();
+    fs.writeFileSync(reference, await docx('Other brand'));
+    await expect(run(first.fingerprint)).rejects.toThrow(/changed after this call was approved/);
+    fs.writeFileSync(reference, original);
+
+    // Another display name after approval.
+    const second = await approve();
+    rename('Other Brand');
+    await expect(run(second.fingerprint)).rejects.toThrow(/changed after this call was approved/);
+    rename('Brand Report');
+    expect(runArtifactCli).not.toHaveBeenCalled();
+
+    // Changed while the copy was being edited: refused just before the file is saved.
+    const third = await approve();
+    runArtifactCli.mockImplementationOnce(async (cli: string[]) => {
+      fs.copyFileSync(cli[cli.indexOf('--input') + 1]!, cli[cli.indexOf('--out') + 1]!);
+      fs.writeFileSync(reference, await docx('Changed during the edit'));
+      return { ok: true as const, data: { replacements: 1 } };
+    });
+    await expect(run(third.fingerprint)).rejects.toThrow(/The saved template "Brand Report" changed after this call was approved, so nothing was saved/);
+    expect(workspace.list('scout').map(file => file.name)).toEqual(['brand.docx']);
+  });
+});
+
+describe('bot_artifact_inspect with templateId', () => {
+  it('reads a saved .docx or .pptx reference read-only, such as its exact text for a later replace', async () => {
+    const { create, workspace, templates, bridge, runArtifactCli } = await fixture();
+    workspace.createInScope({ kind: 'bot', botId: 'scout' }, 'book.xlsx', (await hyperBotGenerateFile({ name: 'book.xlsx', format: 'xlsx', sheets: [{ name: 'S', rows: [['a']] }] })).bytes, 'xlsx');
+    await (await create(input)).run();
+    await (await create({ name: 'book.xlsx', templateName: 'Brand Book', description: 'Workbooks in the company style.' })).run();
+    const staged: Buffer[] = [];
+    const text = '===== word/document.xml =====\nBrand';
+    runArtifactCli.mockImplementation(async (cli: string[]) => {
+      const file = cli[cli.indexOf('--input') + 1]!;
+      staged.push(fs.readFileSync(file));
+      return { ok: true as const, data: { ok: true, input: file, text, characters: text.length } };
+    });
+    const tool = hyperBotArtifactTools(workspace, bridge, undefined, templates).find(item => item.name === 'bot_artifact_inspect')!;
+    const args = tool.parse({ templateId: 'artifact-template-brand-report', action: 'extract' });
+    expect(await tool.bind!(args, signal, 'scout', { uploads: [] })).toMatchObject({ destination: 'Saved file templates (this account)' });
+    const read = await tool.run(args, signal, null, { botId: 'scout', delivery: null });
+    expect(read).toEqual({
+      templateId: 'artifact-template-brand-report', templateName: 'Brand Report', action: 'extract',
+      result: { ok: true, input: 'saved-template.docx', characters: text.length, text, textLength: text.length, offset: 0, nextOffset: null },
+    });
+    expect(runArtifactCli.mock.calls[0]![0].slice(0, 2)).toEqual(['docx', 'extract']);
+    const reference = templates.reference('artifact-template-brand-report').bytes;
+    expect(staged[0]!.equals(reference)).toBe(true);
+
+    // Other saved types, unknown ids and sessions without saved templates are refused before Python runs.
+    await expect(tool.run(tool.parse({ templateId: 'artifact-template-brand-book' }), signal, null, { botId: 'scout', delivery: null })).rejects.toThrow(/reads saved \.docx and \.pptx templates only/);
+    await expect(tool.run(tool.parse({ templateId: 'artifact-template-nope' }), signal, null, { botId: 'scout', delivery: null })).rejects.toThrow(/No saved template/);
+    const without = hyperBotArtifactTools(workspace, bridge).find(item => item.name === 'bot_artifact_inspect')!;
+    await expect(without.run(without.parse({ templateId: 'artifact-template-brand-report' }), signal, null, { botId: 'scout', delivery: null })).rejects.toThrow(/unavailable/);
+    expect(runArtifactCli).toHaveBeenCalledTimes(1);
+    expect(templates.reference('artifact-template-brand-report').bytes.equals(reference)).toBe(true);
   });
 });
 

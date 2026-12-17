@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,10 +6,11 @@ import { describe, expect, test, vi } from 'vitest';
 import type { HyperBotPersonalizationUpdate } from '@shared/HyperBotPersonalization';
 import { HYPER_BOTS_DEFAULT_SETTINGS, HYPER_CLOUD_RUN_APPROVAL, hyperBotSetPermissionLevel, hyperBotsWithDirectRooms, type HyperBotsEvent, type HyperBotsSettings, type HyperBotsToolName } from '@shared/HyperBots';
 import type { HyperBotsAssistantMessage, HyperBotsEngine } from './HyperBotsEngine';
-import { HYPER_BOTS_NO_TOOL, hyperBotHasEveryUpload, hyperBotsClock, hyperBotsShownIds, hyperBotsStoredResult, hyperBotsVerifiedEmails, HyperBotsRuntime, HyperBotsRuntimeError, HyperBotsToolError, type HyperBotsTool, type HyperBotsToolRegistry } from './HyperBotsRuntime';
+import { HYPER_BOTS_ARTIFACT_FIDELITY_PROMPT, HYPER_BOTS_NO_TOOL, hyperBotHasEveryUpload, hyperBotsClock, hyperBotsShownIds, hyperBotsStoredResult, hyperBotsVerifiedEmails, HyperBotsRuntime, HyperBotsRuntimeError, HyperBotsToolError, type HyperBotsTool, type HyperBotsToolRegistry } from './HyperBotsRuntime';
 import { HYPER_BOTS_DAMAGED_RUN, HYPER_BOTS_EDIT_CHANGED, HyperBotsStore, type HyperBotsChatMessage, type HyperBotsToolSpec } from './HyperBotsStore';
 import { HYPER_BOT_READ_SKILL, HYPER_BOT_SAVE_ASSET, hyperBotCustomToolName } from './HyperBotSkillTools';
 import { HyperBotWorkspace } from './HyperBotWorkspace';
+import { hyperBotGenerateFile } from './HyperBotGenerateFiles';
 import { hyperBotsDefaultWorkWeek, hyperBotsHubPrompt, hyperBotsWorkWeekPrompt, type HyperBotsHubPrefs, type HyperBotsWorkWeek } from './HyperBotsWorkWeek';
 import { hyperBotFileTools } from './HyperBotFileTools';
 import { HyperBotsTools } from './HyperBotsConnectors';
@@ -1509,6 +1510,28 @@ test('the bot follows the rest of Settings → Task Hub: names, sources, ranking
   expect(hyperBotsHubPrompt(undefined)).toBe('');
 });
 
+test('a bot that can edit Office files is told to copy an original for "exactly like it, change only" requests', async () => {
+  const store = new HyperBotsStore(null);
+  const engine = fakeEngine(() => say('Done.'));
+  const runtime = new HyperBotsRuntime({ store, engine, tools: fakeRegistry([fakeTool('bot_artifact_edit', 'write')]), defaultModel: async () => 'model' });
+  runtime.saveSettings(testSettings({ bots: [
+    { id: 'scout', name: 'Scout', instructions: 'You edit files.', model: 'm-scout', tools: ['bot_artifact_edit'] },
+    { id: 'scribe', name: 'Scribe', instructions: 'You file issues.', model: 'm-scribe', tools: ['jira_create_issue'] },
+  ] }));
+  for (const roomId of ['dm-scout', 'dm-scribe']) {
+    await runtime.post({ roomId, text: 'Same structure as the attached deck, change only the date.', clientMessageId: randomUUID() });
+    await runtime.idle();
+  }
+  const prompt = (model: string) => String(engine.calls.find(item => item.model === model)!.messages[0]!.content);
+  const scout = prompt('m-scout');
+  expect(scout).toContain(HYPER_BOTS_ARTIFACT_FIDELITY_PROMPT);
+  expect(HYPER_BOTS_ARTIFACT_FIDELITY_PROMPT).toMatch(/Never rebuild a reference with bot_artifact_create/);
+  expect(HYPER_BOTS_ARTIFACT_FIDELITY_PROMPT).toContain('bot_artifact_edit with action "rewrite"');
+  expect(HYPER_BOTS_ARTIFACT_FIDELITY_PROMPT).toContain('does not preserve the original layout');
+  // A bot without the edit tool is not told to call it.
+  expect(prompt('m-scribe')).not.toContain('bot_artifact_edit');
+});
+
 test('a run is told the Task Hub working week and clock in the Task Hub zone, read fresh on every step', async () => {
   const store = new HyperBotsStore(null);
   const engine = fakeEngine(() => say('Done.'));
@@ -2410,4 +2433,73 @@ describe('editing a sent owner message', () => {
     expect(t.store.listMessages('ops').some(m => m.interaction)).toBe(false);
     expect(t.store.listMessages('ops').map(m => m.text)).toEqual(['@scribe Show it again', 'Pick a focus.']);
   });
+});
+
+test.each(['bot_artifact_edit','bot_artifact_create'] as const)('a failed managed Office rewrite cannot be bypassed through %s',async bypassName=>{
+  const store=new HyperBotsStore(null);
+  const edit=fakeTool('bot_artifact_edit','write');
+  edit.run=async()=>{edit.runs++;throw new HyperBotsToolError('refused','Automatic layout validation failed.');};
+  const bypass=bypassName==='bot_artifact_edit'?edit:fakeTool(bypassName,'write');
+  const engine=fakeEngine((_input,n)=>n===1?tools(call('managed','bot_artifact_edit',{format:'docx',action:'rewrite',inputName:'source.docx',outputName:'out.docx',destination:'bot'}))
+    :n===2?tools(call('bypass',bypassName,{format:'docx',action:bypassName==='bot_artifact_edit'?'replace':undefined,inputName:'source.docx',outputName:'out.docx',destination:'bot'})):say('Done.'));
+  const runtime=new HyperBotsRuntime({store,engine,tools:fakeRegistry(bypass===edit?[edit]:[edit,bypass]),defaultModel:async()=> 'old-model'});
+  runtime.saveSettings(testSettings({permissionLevel:'full',bots:[{id:'scout',name:'Scout',instructions:'Copy the reference.',model:'old-model',tools:bypass===edit?['bot_artifact_edit']:['bot_artifact_edit',bypassName]}],rooms:[{id:'copy',name:'Copy',botIds:['scout']}]}));
+  await runtime.post({roomId:'dm-scout',text:'Copy the original Word template and rewrite its text.',clientMessageId:randomUUID()});
+  await runtime.idle();
+  expect(edit.runs).toBe(1);
+  if(bypass!==edit)expect(bypass.runs).toBe(0);
+  expect(store.listApprovals().find(a=>a.toolCallId==='bypass')?.error).toMatch(/cannot bypass/);
+  await runtime.stop();
+});
+
+
+test('legacy model Office replacements are normalized before approval and receive the original owner request',async()=>{
+ const store=new HyperBotsStore(null), edit=fakeTool('bot_artifact_edit','write');
+ const request='Rewrite this Word reference with new quality-review text and preserve its layout.';
+ let workerRequest:unknown;
+ edit.run=async(_args,_signal,_fingerprint,options)=>{edit.runs++;workerRequest=options?.officeRewrite?.request;return {ok:true};};
+ const engine=fakeEngine((_input,n)=>n===1?tools(call('legacy','bot_artifact_edit',{format:'docx',action:'replace',inputName:'reference.docx',outputName:'generated.docx',destination:'bot',replacements:{'mistyped old text':'model draft'},parts:['word/document.xml']})):say('Done.'));
+ const runtime=new HyperBotsRuntime({store,engine,tools:fakeRegistry([edit]),defaultModel:async()=> 'old-model'});
+ runtime.saveSettings(testSettings({permissionLevel:'full',bots:[{id:'scout',name:'Scout',instructions:'Copy the reference.',model:'old-model',tools:['bot_artifact_edit']}],rooms:[{id:'copy',name:'Copy',botIds:['scout']}]}));
+ await runtime.post({roomId:'dm-scout',text:request,clientMessageId:randomUUID()});await runtime.idle();
+ expect(edit.runs).toBe(1);
+ expect(store.listApprovals().find(a=>a.toolCallId==='legacy')?.args).toEqual({format:'docx',action:'rewrite',inputName:'reference.docx',outputName:'generated.docx',destination:'bot'});
+ expect(workerRequest).toBe(request);
+ await runtime.stop();
+});
+
+
+test('one accepted Office output cannot conceal a failed second output',async()=>{
+ const store=new HyperBotsStore(null), edit=fakeTool('bot_artifact_edit','write');
+ edit.run=async(args)=>{edit.runs++;if((args as {outputName:string}).outputName==='second.docx')throw new HyperBotsToolError('refused','Second output failed layout validation.');return {ok:true};};
+ const engine=fakeEngine((_input,n)=>n===1?tools(...['first.docx','second.docx'].map((outputName,i)=>call('copy-'+i,'bot_artifact_edit',{format:'docx',action:'rewrite',inputName:'source.docx',outputName,destination:'bot'}))):say('Both files are done.'));
+ const runtime=new HyperBotsRuntime({store,engine,tools:fakeRegistry([edit]),defaultModel:async()=> 'old-model'});
+ runtime.saveSettings(testSettings({permissionLevel:'full',bots:[{id:'scout',name:'Scout',instructions:'Copy the references.',model:'old-model',tools:['bot_artifact_edit']}],rooms:[{id:'copy',name:'Copy',botIds:['scout']}]}));
+ await runtime.post({roomId:'dm-scout',text:'Create two copies from the Word reference.',clientMessageId:randomUUID()});await runtime.idle();
+ expect(edit.runs).toBe(2);
+ expect(store.listRuns()[0]?.status).toBe('failed');
+ expect(store.listRuns()[0]?.error).toMatch(/Successfully validated files remain/);
+ await runtime.stop();
+});
+
+
+test('binds a newly saved identical bot-file template before rewrite approval when the model repeats inputName',async()=>{
+ const dir=realpathSync.native(mkdtempSync(join(tmpdir(),'hyper-template-route-')));
+ try {
+  const workspace=new HyperBotWorkspace(dir),store=new HyperBotsStore(null);
+  const {bytes}=await hyperBotGenerateFile({name:'reference.pptx',format:'pptx',slides:[{title:'Reference layout'}]});
+  workspace.createInScope({kind:'bot',botId:'scout'},'reference.pptx',bytes,'pptx');
+  const save=fakeTool('bot_artifact_template_create','write'),edit=fakeTool('bot_artifact_edit','write');
+  save.bind=async()=>({destination:'Saved file templates (this account)',fingerprint:'source-template',newFilesOnly:true});
+  edit.bind=async()=>({destination:'Bot files',fingerprint:'saved-template-copy',newFilesOnly:true});
+  save.run=async()=>({template:{templateId:'artifact-template-saved-reference'},referenceDigest:createHash('sha256').update(bytes).digest('hex')});
+  const engine=fakeEngine((_input,n)=>n===1?tools(call('save-template','bot_artifact_template_create',{name:'reference.pptx',templateName:'Saved reference',description:'Source'}))
+   :n===2?tools(call('rewrite','bot_artifact_edit',{format:'pptx',action:'rewrite',inputName:'reference.pptx',outputName:'generated.pptx',destination:'bot'})):say('Done.'));
+  const runtime=new HyperBotsRuntime({store,workspace,engine,tools:fakeRegistry([save,edit]),defaultModel:async()=> 'old-model'});
+  runtime.saveSettings(testSettings({permissionLevel:'full',bots:[{id:'scout',name:'Scout',instructions:'Use file templates.',model:'old-model',tools:['bot_artifact_template_create','bot_artifact_edit']}],rooms:[{id:'copy',name:'Copy',botIds:['scout']}]}));
+  await runtime.post({roomId:'dm-scout',text:'Save the reference as a template. Use that saved template to create the edited presentation.',clientMessageId:randomUUID()});await runtime.idle();
+  for(let round=0;round<3;round++){const pending=runtime.snapshot('dm-scout').approvals.filter(a=>a.status==='pending');if(!pending.length)break;for(const approval of pending)runtime.decide(approval.id,true);await runtime.idle();}
+  expect(store.listApprovals().find(a=>a.toolCallId==='rewrite')?.args).toEqual({format:'pptx',action:'rewrite',templateId:'artifact-template-saved-reference',outputName:'generated.pptx',destination:'bot'});
+  expect(edit.runs).toBe(1);await runtime.stop();
+ } finally {rmSync(dir,{recursive:true,force:true});}
 });

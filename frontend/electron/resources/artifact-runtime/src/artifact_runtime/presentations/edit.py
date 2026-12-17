@@ -1,16 +1,11 @@
 from __future__ import annotations
 
-import re
-from bisect import bisect_right
-from copy import deepcopy
-from itertools import accumulate, groupby
+from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile
 
 from pptx import Presentation
-from pptx.oxml.text import CT_RegularTextRun
-from pptx.oxml.xmlchemy import OxmlElement
 from pptx.presentation import Presentation as Deck
-from pptx.text.text import _Paragraph
 
 from artifact_runtime.common.files import require_file
 from artifact_runtime.errors import ArtifactError
@@ -23,7 +18,6 @@ from artifact_runtime.presentations.build import (
     _set_notes,
     _SlideBuilder,
 )
-from artifact_runtime.presentations.inspect import _iter_shapes, _notes_frames, _shape_text_frames
 from artifact_runtime.specs import SlideSpec
 
 
@@ -32,63 +26,10 @@ def _open_deck(path: Path) -> tuple[Path, Deck]:
     return source, Presentation(str(source))
 
 
-def _replace_in_runs(runs: list[CT_RegularTextRun], match: re.Pattern[str], replacements: dict[str, str]) -> int:
-    text = "".join(run.text for run in runs)
-    offsets = list(accumulate((len(run.text) for run in runs), initial=0))
-    occurrences = list(match.finditer(text))
-    # Work backwards so earlier matches keep their offsets and unaffected runs retain their styles.
-    for occurrence in reversed(occurrences):
-        start, end = occurrence.span()
-        first = bisect_right(offsets, start) - 1
-        last = bisect_right(offsets, end - 1) - 1
-        anchor = runs[first]
-        prefix = anchor.text[: start - offsets[first]]
-        suffix = runs[last].text[end - offsets[last] :]
-        replacement = re.split(r"\r\n|[\n\r\v]", replacements[occurrence[0]])
-        anchor.text = prefix + replacement[0]
-        current = anchor
-        for line in replacement[1:]:
-            br = OxmlElement("a:br")
-            current.addnext(br)
-            current = deepcopy(anchor)
-            current.text = line
-            br.addnext(current)
-        if first == last:
-            current.text += suffix
-        else:
-            for run in runs[first + 1 : last]:
-                run.text = ""
-            runs[last].text = suffix
-    return len(occurrences)
-
-
-def _replace_in_paragraph(
-    paragraph: _Paragraph, match: re.Pattern[str], replacements: dict[str, str]
-) -> int:
-    count = 0
-    # Line breaks and fields are preserved as boundaries between editable runs.
-    for editable, parts in groupby(paragraph._p.content_children, key=lambda part: isinstance(part, CT_RegularTextRun)):
-        if editable:
-            count += _replace_in_runs(list(parts), match, replacements)
-    return count
-
-
 def replace_text(path: Path, replacements: dict[str, str], out: Path | None = None) -> dict:
-    source, deck = _open_deck(path)
-    keys = [key for key in replacements if key]
-    total = 0
-    if keys:
-        match = re.compile("|".join(re.escape(key) for key in sorted(keys, key=len, reverse=True)))
-        for slide in deck.slides:
-            for shape in _iter_shapes(slide.shapes):
-                for frame in _shape_text_frames(shape):
-                    for paragraph in frame.paragraphs:
-                        total += _replace_in_paragraph(paragraph, match, replacements)
-            for frame in _notes_frames(slide):
-                for paragraph in frame.paragraphs:
-                    total += _replace_in_paragraph(paragraph, match, replacements)
-    target = _save_deck(deck, out or source)
-    return {"ok": True, "output": str(target), "replacements": total}
+    from artifact_runtime.common.hyper_office import hyper_replace_office_text
+
+    return hyper_replace_office_text(path, replacements, out, kind="pptx")
 
 
 def _validate_index(index: int, last: int) -> None:
@@ -100,9 +41,29 @@ def _validate_index(index: int, last: int) -> None:
 def set_notes(path: Path, index: int, text: str, out: Path | None = None) -> dict:
     source, deck = _open_deck(path)
     _validate_index(index, len(deck.slides))
-    _set_notes(deck.slides[index - 1], text)
-    target = _save_deck(deck, out or source)
-    return {"ok": True, "output": str(target), "index": index}
+    from artifact_runtime.common.hyper_office import hyper_write_office_package
+
+    slide = deck.slides[index - 1]
+    had_notes = slide.has_notes_slide
+    _set_notes(slide, text)
+    notes_name = str(slide.notes_slide.part.partname).lstrip("/")
+    buffer = BytesIO()
+    deck.save(buffer)
+    with ZipFile(source) as original, ZipFile(buffer) as edited:
+        changes = {notes_name: edited.read(notes_name)}
+        if not had_notes:
+            # Adding a notes part may also create its master and package relationships.
+            slide_name = str(slide.part.partname).lstrip("/")
+            folder, name = slide_name.rsplit("/", 1)
+            links = {f"{folder}/_rels/{name}.rels", "[Content_Types].xml",
+                     "ppt/presentation.xml", "ppt/_rels/presentation.xml.rels"}
+            links.update(set(edited.namelist()) - set(original.namelist()))
+            changes.update({name: edited.read(name) for name in links if name in edited.namelist()})
+        changes = {name: data for name, data in changes.items()
+                   if name not in original.namelist() or original.read(name) != data}
+    target = (out or source).expanduser().resolve()
+    fidelity = hyper_write_office_package(source, target, changes)
+    return {"ok": True, "output": str(target), "index": index, "fidelity": fidelity}
 
 
 def _renumber_footers(deck: Deck) -> None:

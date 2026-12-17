@@ -1,0 +1,186 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { HyperArtifactBridge } from './HyperArtifactBridge';
+import { hyperOfficeRewriteSelection, hyperOfficeProtectedPrefix, hyperOfficeTechnicalTerms, hyperOfficeWritingBrief, hyperOfficeManagedArguments, hyperOfficeCandidateValue, hyperOfficeSourceVocabulary, hyperOfficeVocabularyTokens, hyperOfficeFrequentVocabulary, hyperOfficeRestorePrefix, hyperRewriteOffice, type HyperOfficeBlock } from './HyperOfficeRewrite';
+const blocks: HyperOfficeBlock[] = [
+  {id:'word/document.xml#0:aaa',part:'word/document.xml',index:0,text:'Shared title',characters:12,body:true},
+  {id:'word/document.xml#1:bbb',part:'word/document.xml',index:1,text:'A paragraph about Shared title.',characters:31,body:true},
+  {id:'word/header1.xml#0:ccc',part:'word/header1.xml',index:0,text:'Shared title',characters:12,body:false},
+];
+describe('authoritative Office rewrite selections',()=>{
+  it('uses exact paragraph targets and keeps headers and substring references outside the selection',()=>{
+    const result=hyperOfficeRewriteSelection('Rewrite these paragraphs: '+JSON.stringify({'word/document.xml':['Shared title']}),blocks);
+    expect(result.targets.map(b=>b.id)).toEqual([blocks[0].id]);
+    expect(result.literal.size).toBe(0);
+  });
+  it('retains user-provided Hebrew and literal JSON keys without model transcription',()=>{
+    const b={...blocks[0],text:'תת-כותרת'};
+    const text='שלב ביצוע';
+    const result=hyperOfficeRewriteSelection('Apply: '+JSON.stringify({'word/document.xml':{'תת-כותרת':text}}),[b]);
+    expect(result.literal.get(b.id)).toBe(text);
+  });
+  it('applies a requested phrase to its source block without discarding its surrounding content',()=>{
+    const result=hyperOfficeRewriteSelection('Apply: '+JSON.stringify({'word/document.xml':{'paragraph':'review'}}),blocks);
+    expect(result.literal.get(blocks[1].id)).toBe('A review about Shared title.');
+  });
+  it('refuses a target absent from the source instead of silently publishing a partial document',()=>{
+    expect(()=>hyperOfficeRewriteSelection(JSON.stringify({'word/document.xml':['Missing passage']}),blocks)).toThrow('absent');
+  });
+  it('indexes exact quoted titles for literal references',()=>{
+    const result=hyperOfficeRewriteSelection('Set title to "Rafael CPD holder acceptance review". Rewrite: '+JSON.stringify({'word/document.xml':['Shared title']}),blocks);
+    expect(result.quotes).toEqual([{id:'q0',text:'Rafael CPD holder acceptance review'}]);
+  });
+});
+
+
+it('protects component labels without freezing a complete sentence or a bare technical value',()=>{
+ expect(hyperOfficeProtectedPrefix('Handle – attaches to the chip cover for transport.')).toBe('Handle – ');
+ expect(hyperOfficeProtectedPrefix('Tousimis catalog number should be engraved for identification – 8768-S.')).toBe('');
+ expect(hyperOfficeProtectedPrefix('Identifier – 8768-S.')).toBe('');
+});
+it('binds a requested document title only to its title block, never every target paragraph',()=>{
+ const selection=hyperOfficeRewriteSelection('Set the document title to "Acceptance review". Rewrite: '+JSON.stringify({'word/document.xml':['Shared title','A paragraph about Shared title.']}),blocks);
+ expect([...selection.literal]).toEqual([[blocks[0].id,'Acceptance review']]);
+});
+
+
+it.each(['valid','non-json','invalid-break','invalid-script'])('preserves prose targets and source contracts with a %s reviewer',async review=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'hyper-rewrite-test-'));
+ try {
+  const bridge=new HyperArtifactBridge();
+  const sourceBlocks=[{...blocks[0],id:'b1'},{...blocks[1],id:'b2'}];
+  const plans:Array<{edits:Array<{id:string;text:string}>}>=[];
+  vi.spyOn(bridge,'runArtifactCli').mockImplementation(async <T extends Record<string,unknown>>(args:readonly string[])=>{
+   let data:Record<string,unknown>={ok:true};
+   if(args[1]==='blocks')data={ok:true,source_sha256:'source',render_backends:['test'],blocks:sourceBlocks};
+   if(args[1]==='apply-blocks')plans.push(JSON.parse(fs.readFileSync(args[args.indexOf('--plan')+1],'utf8')));
+   if(args[1]==='check-layout')data={ok:true,issues:[]};
+   return {ok:true as const,data:data as T,stdout:'',stderr:'',exitCode:0};
+  });
+  const complete=vi.fn().mockResolvedValueOnce(JSON.stringify({targets:['b1','b2'],literals:[{id:'b1',quote:'q0'},{id:'b2',quote:'q0'}]}))
+   .mockResolvedValueOnce(JSON.stringify({targets:['b1','b2'],literals:[{id:'b1',quote:'q0'},{id:'b2',quote:'q0'}]}))
+   .mockResolvedValueOnce(JSON.stringify({b2:['Each inspection records evidence.','Review evidence for acceptance.','Record inspection observations.']}))
+   .mockResolvedValueOnce(review==='valid' ? JSON.stringify({b2:['Each inspection records evidence.','Review evidence for acceptance.','Record inspection observations.']}) : review==='non-json' ? 'Please provide the file.' : JSON.stringify({b2:[review==='invalid-script'?'معلومات جديدة لا تتبع اللغة المطلوبة':'New paragraph\nwith a forbidden break.']}));
+  await hyperRewriteOffice({bridge,source:'original.docx',output:path.join(directory,'result.docx'),directory,format:'docx',signal:new AbortController().signal,
+   context:{request:'Set the document title to "Acceptance review". Rewrite the following paragraph to discuss inspection.',model:'test',complete}});
+  expect(plans.at(-1)?.edits).toEqual([{id:'b1',text:'Acceptance review'},{id:'b2',text:'Review evidence for acceptance.'}]);
+  expect(complete).toHaveBeenCalledTimes(4);
+ } finally {fs.rmSync(directory,{recursive:true,force:true});}
+});
+
+
+it('protects Latin machine names and subscript chemical formulae inside Hebrew prose',()=>{
+ expect(hyperOfficeTechnicalTerms('מכונת ה-DRIE לפי Top-Down משתמשת ב-He, N₂, SF₆, C₄F₈ ו-O₂.')).toEqual(['DRIE','Top-Down','He','N₂','SF₆','C₄F₈','O₂']);
+});
+
+
+it('gives the prose worker writing requirements without already handled file operations',()=>{
+ expect(hyperOfficeWritingBrief('Create generated.docx from reference.docx in the bot folder. Rewrite the text as an acceptance review. Keep numbers and materials.')).toBe('Rewrite the text as an acceptance review. Keep numbers and materials.');
+});
+
+
+it('routes legacy Office replacements through managed rewriting while retaining source and destination',()=>{
+ const args={format:'pptx',action:'replace',inputName:'reference.pptx',outputName:'generated.pptx',destination:'project',projectId:'project',replacements:'model-transcribed malformed JSON',parts:['ppt/slides/slide1.xml']};
+ expect(hyperOfficeManagedArguments(args,'Rewrite the original presentation and retain its layout.')).toEqual({format:'pptx',action:'rewrite',inputName:'reference.pptx',outputName:'generated.pptx',destination:'project',projectId:'project'});
+ expect(hyperOfficeManagedArguments(args,'Perform an unchecked low-level replacement.')).toBe(args);
+ const metadata={...args,metadata:{author:'Requested author'}};
+ expect(hyperOfficeManagedArguments(metadata,'Change the author.')).toBe(metadata);
+ const pdf={...args,format:'pdf'};
+ expect(hyperOfficeManagedArguments(pdf,'Change a PDF field.')).toBe(pdf);
+});
+
+
+it('recovers model JSON wrappers by exact block IDs without assigning another block prose',()=>{
+ expect(hyperOfficeCandidateValue({blocks:[{id:'b1',selection:'Accepted draft'},{id:'b2',alternatives:['Different draft']}]},'b1')).toEqual(['Accepted draft']);
+ expect(hyperOfficeCandidateValue({blocks:[{id:'b2',text:'Wrong block'}]},'b1')).toBeUndefined();
+ expect(hyperOfficeCandidateValue({blocks:{b1:['One','Two']}},'b1')).toEqual(['One','Two']);
+});
+
+
+it('takes protected Hebrew technical terms only from the actual source',()=>{
+ expect(hyperOfficeSourceVocabulary(['איכול','פרוסות','מסכה','מונח מומצא'],'בדיקת איכול בפרוסות בעלות מסכה')).toEqual(['איכול','פרוסות','מסכה']);
+});
+
+
+it('automatically retries prose that loses technical Hebrew source terms before applying any document edits',async()=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'hyper-vocabulary-test-'));
+ try {
+  const bridge=new HyperArtifactBridge();
+  const source='לפני סקירת התהליך יש לבצע בדיקת עובי בכל פרוסות הבדיקה ולבחון את שלמות המסכה לצורך תיעוד האיכות.';
+  const wrong='תחילה נבצע בחינת פלטות תחת הקוד ונרשום את כל הממצאים הקשורים לבקרת התהליך.';
+  const corrected='נאסוף מדידות עובי בכל פרוסות הבדיקה ונבחן את המסכה כדי לתעד ממצאים עקיבים לקראת סקירת האיכות.';
+  const plans:Array<{edits:Array<{id:string;text:string}>}>=[];
+  vi.spyOn(bridge,'runArtifactCli').mockImplementation(async <T extends Record<string,unknown>>(args:readonly string[])=>{
+   let data:Record<string,unknown>={ok:true};
+   if(args[1]==='blocks')data={ok:true,source_sha256:'source',render_backends:['test'],blocks:[{id:'b1',part:'word/document.xml',index:0,text:source,characters:source.length,body:true}]};
+   if(args[1]==='apply-blocks')plans.push(JSON.parse(fs.readFileSync(args[args.indexOf('--plan')+1],'utf8')));
+   if(args[1]==='check-layout')data={ok:true,issues:[]};
+   return {ok:true as const,data:data as T,stdout:'',stderr:'',exitCode:0};
+  });
+  const complete=vi.fn().mockResolvedValueOnce(JSON.stringify({b1:['פרוסות','מסכה','עובי']}))
+   .mockResolvedValueOnce(JSON.stringify({b1:[wrong]})).mockResolvedValueOnce(JSON.stringify({b1:[wrong]}))
+   .mockResolvedValueOnce(JSON.stringify({b1:[corrected]})).mockResolvedValueOnce(JSON.stringify({b1:[corrected]}));
+  await hyperRewriteOffice({bridge,source:'original.docx',output:path.join(directory,'result.docx'),directory,format:'docx',signal:new AbortController().signal,
+   context:{request:'כתוב מחדש בעברית לצורך בקרת איכות: '+JSON.stringify({'word/document.xml':[source]}),model:'old-model',complete}});
+  expect(plans).toHaveLength(1);
+  expect(plans[0].edits).toEqual([{id:'b1',text:corrected}]);
+  expect(complete).toHaveBeenCalledTimes(5);
+  expect(complete.mock.calls[3][1]).toContain('פרוסות');
+ } finally {fs.rmSync(directory,{recursive:true,force:true});}
+});
+
+
+it('filters non-Hebrew glossary entries before applying the term limit',()=>{
+ expect(hyperOfficeSourceVocabulary(['RIE','FAB','790','Plasma','Therm','איכול יבש','פרוסות','מסכה'],'איכול יבש בפרוסות בעלות מסכה')).toEqual(['איכול יבש','פרוסות','מסכה']);
+});
+
+
+it('assigns exact IDs to Hebrew source vocabulary rather than having the model transcribe terms',()=>{
+ expect(hyperOfficeVocabularyTokens('קצב האיכול בפרוסות SNST ובדיקת מסכה')).toEqual([{id:'v1',text:'קצב'},{id:'v2',text:'האיכול'},{id:'v3',text:'בפרוסות'},{id:'v4',text:'ובדיקת'},{id:'v5',text:'מסכה'}]);
+});
+
+
+it('retains repeated source terminology even when a small model omits it from a glossary',()=>{
+ const corpus=['בדיקת פרוסות לפני איכול','מדידת עובי בפרוסות לפני סקירה','ניטור הפרוסות לפני עיבוד'].map((text,index)=>({id:'b'+index,part:'word/document.xml',index,text,characters:text.length,body:true}));
+ expect(hyperOfficeFrequentVocabulary(corpus)).toContain('פרוסות');
+ expect(hyperOfficeFrequentVocabulary(corpus)).not.toContain('לפני');
+});
+
+
+it('restores fixed labels once when a small model repeats them with different punctuation or spacing',()=>{
+ expect(hyperOfficeRestorePrefix('Chip Holder - record inspection evidence.','Chip holder – ')).toBe('Chip holder – record inspection evidence.');
+ expect(hyperOfficeRestorePrefix('זמני כל מחזור Dep/Boost/Main) - בדיקת תהליך.','זמני כל מחזורDep/Boost/Main)) - ')).toBe('זמני כל מחזורDep/Boost/Main)) - בדיקת תהליך.');
+ expect(hyperOfficeRestorePrefix("Handle's inspection record.",'Handle – ')).toBe("Handle – Handle's inspection record.");
+});
+
+
+it('bounds concurrent independent draft batches and joins them before applying the source contract',async()=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'hyper-batch-test-'));
+ try {
+  const bridge=new HyperArtifactBridge();
+  const sourceBlocks=['Alpha','Beta','Gamma','Delta','Epsilon','Zeta','Eta','Theta','Iota','Kappa'].map((name,index)=>{
+   const text=name+' inspection evidence records component acceptance and manufacturing observations.';
+   return {id:'b'+(index+1),part:'word/document.xml',index,text,characters:text.length,body:true};
+  });
+  let active=0,maximum=0,applied=0;
+  vi.spyOn(bridge,'runArtifactCli').mockImplementation(async <T extends Record<string,unknown>>(args:readonly string[])=>{
+   let data:Record<string,unknown>={ok:true};
+   if(args[1]==='blocks')data={ok:true,source_sha256:'source',render_backends:['test'],blocks:sourceBlocks};
+   if(args[1]==='apply-blocks'){expect(active).toBe(0);applied++;}
+   if(args[1]==='check-layout')data={ok:true,issues:[]};
+   return {ok:true as const,data:data as T,stdout:'',stderr:'',exitCode:0};
+  });
+  const complete=vi.fn(async(_system:string,user:string)=>{
+   active++;maximum=Math.max(maximum,active);
+   await new Promise(resolve=>setTimeout(resolve,5));
+   active--;
+   const request=JSON.parse(user) as {blocks:Array<{id:string}>};
+   return JSON.stringify(Object.fromEntries(request.blocks.map(block=>[block.id,['Each component review records traceable inspection evidence and a clear acceptance decision.']])));
+  });
+  await hyperRewriteOffice({bridge,source:'original.docx',output:path.join(directory,'result.docx'),directory,format:'docx',signal:new AbortController().signal,
+   context:{request:'Rewrite: '+JSON.stringify({'word/document.xml':sourceBlocks.map(b=>b.text)}),model:'old-model',complete}});
+  expect(maximum).toBe(3);expect(applied).toBe(1);expect(complete).toHaveBeenCalledTimes(6);
+ } finally {fs.rmSync(directory,{recursive:true,force:true});}
+});

@@ -26,7 +26,9 @@ def _emit(payload: dict[str, Any], *, as_json: bool) -> None:
     if payload.get("ok") is False:
         message = payload.get("error") or "Command failed"
         print(f"error: {message}", file=sys.stderr)
-        for item in payload.get("warnings", []) if isinstance(payload.get("warnings"), list) else []:
+        for item in (
+            payload.get("warnings", []) if isinstance(payload.get("warnings"), list) else []
+        ):
             print(f"  warning: {item.get('detail') or item}", file=sys.stderr)
         return
     interesting = (
@@ -70,8 +72,20 @@ def _emit(payload: dict[str, Any], *, as_json: bool) -> None:
             print(f"  {issue.get('severity', 'info')}: {issue.get('message', '')}")
 
 
-def _replacements(values: list[str]) -> dict[str, str]:
+def _replacements(values: list[str], json_path: Path | None = None) -> dict[str, str]:
     result: dict[str, str] = {}
+    if json_path:
+        from artifact_runtime.common.files import read_json
+
+        raw = read_json(json_path)
+        if not isinstance(raw, dict) or any(
+            not isinstance(key, str) or not key or not isinstance(value, str)
+            for key, value in raw.items()
+        ):
+            raise ArtifactError(
+                "Replacement JSON must map nonempty text to text.", code="invalid_replacement"
+            )
+        result.update(raw)
     for value in values:
         if "=" not in value:
             raise ArtifactError(
@@ -117,13 +131,17 @@ def _render_command(args: argparse.Namespace, *, kind: str) -> dict[str, Any]:
     return render_artifact(args.input, outdir, kind=kind, dpi=args.dpi, keep_pdf=True)
 
 
-def _verify_command(args: argparse.Namespace, verify: Callable[..., dict[str, Any]]) -> dict[str, Any]:
+def _verify_command(
+    args: argparse.Namespace, verify: Callable[..., dict[str, Any]]
+) -> dict[str, Any]:
     return verify(args.input, outdir=args.outdir, dpi=args.dpi)
 
 
 def _add_render_options(parser: argparse.ArgumentParser, *, with_render: bool = True) -> None:
     if with_render:
-        parser.add_argument("--render", action="store_true", help="Render preview images after creating")
+        parser.add_argument(
+            "--render", action="store_true", help="Render preview images after creating"
+        )
         parser.add_argument("--render-dir", type=Path, help="Directory for preview PNGs")
         parser.add_argument("--dpi", type=int, default=144, help="Preview resolution (default 144)")
     else:
@@ -169,9 +187,9 @@ def _docx(args: argparse.Namespace) -> dict[str, Any]:
             _render_into(result, args.out.resolve(), args, kind="docx")
         return result
     if args.docx_command == "edit":
-        from artifact_runtime.documents.edit import replace_text, set_core_properties
+        from artifact_runtime.common.hyper_office import hyper_edit_office
 
-        replacements = _replacements(args.replace)
+        replacements = _replacements(args.replace, args.replacements_json)
         metadata = {
             key: value
             for key, value in {
@@ -183,14 +201,34 @@ def _docx(args: argparse.Namespace) -> dict[str, Any]:
         }
         if not replacements and not metadata:
             raise ArtifactError("Provide --replace or a metadata flag.", code="invalid_input")
-        target = args.out or args.input
-        result: dict[str, Any] = {"ok": True, "output": str(target.resolve())}
-        if replacements:
-            result = replace_text(args.input, replacements, target)
-        if metadata:
-            props = set_core_properties(target, out=target, **metadata)
-            result["properties"] = props["properties"]
-        return result
+        return hyper_edit_office(
+            args.input,
+            replacements,
+            args.out or args.input,
+            kind="docx",
+            metadata=metadata,
+            parts=args.part,
+        )
+    if args.docx_command == "blocks":
+        from artifact_runtime.common.hyper_office_blocks import hyper_office_blocks
+
+        return hyper_office_blocks(args.input, kind="docx")
+    if args.docx_command == "apply-blocks":
+        from artifact_runtime.common.hyper_office_blocks import hyper_apply_office_blocks
+
+        return hyper_apply_office_blocks(
+            args.input, json.loads(args.plan.read_text(encoding="utf-8")), args.out, kind="docx"
+        )
+    if args.docx_command == "check-layout":
+        from artifact_runtime.common.hyper_office_layout import hyper_check_office_layout
+
+        return hyper_check_office_layout(
+            args.input, args.candidate, args.plan, args.outdir, kind="docx"
+        )
+    if args.docx_command == "extract":
+        from artifact_runtime.common.hyper_office import hyper_extract_office_text
+
+        return hyper_extract_office_text(args.input, kind="docx")
     if args.docx_command == "inspect":
         from artifact_runtime.documents.inspect import inspect_document
 
@@ -268,7 +306,9 @@ def _pdf(args: argparse.Namespace) -> dict[str, Any]:
 
         data = read_json(args.data)
         if not isinstance(data, dict):
-            raise ArtifactError("Form data must be a JSON object keyed by field name.", code="invalid_input")
+            raise ArtifactError(
+                "Form data must be a JSON object keyed by field name.", code="invalid_input"
+            )
         return fill_form(args.input, data, args.out, flatten=args.flatten)
     if args.pdf_command == "merge":
         from artifact_runtime.pdf.ops import merge_pdfs
@@ -329,9 +369,9 @@ def _pptx(args: argparse.Namespace) -> dict[str, Any]:
             _render_into(result, args.out.resolve(), args, kind="pptx")
         return result
     if args.pptx_command == "edit":
-        from artifact_runtime.presentations.edit import replace_text, set_notes
+        from artifact_runtime.common.hyper_office import hyper_edit_office
 
-        replacements = _replacements(args.replace)
+        replacements = _replacements(args.replace, args.replacements_json)
         notes = []
         for value in args.notes:
             if "=" not in value:
@@ -343,15 +383,34 @@ def _pptx(args: argparse.Namespace) -> dict[str, Any]:
             notes.append((int(index), text))
         if not replacements and not notes:
             raise ArtifactError("Provide --replace or --notes.", code="invalid_input")
-        target = args.out or args.input
-        result: dict[str, Any] = {"ok": True, "output": str(target.resolve())}
-        working = args.input
-        for index, text in notes:
-            result = set_notes(working, index, text, target)
-            working = target
-        if replacements:
-            result = replace_text(working, replacements, target)
-        return result
+        return hyper_edit_office(
+            args.input,
+            replacements,
+            args.out or args.input,
+            kind="pptx",
+            notes=notes,
+            parts=args.part,
+        )
+    if args.pptx_command == "blocks":
+        from artifact_runtime.common.hyper_office_blocks import hyper_office_blocks
+
+        return hyper_office_blocks(args.input, kind="pptx")
+    if args.pptx_command == "apply-blocks":
+        from artifact_runtime.common.hyper_office_blocks import hyper_apply_office_blocks
+
+        return hyper_apply_office_blocks(
+            args.input, json.loads(args.plan.read_text(encoding="utf-8")), args.out, kind="pptx"
+        )
+    if args.pptx_command == "check-layout":
+        from artifact_runtime.common.hyper_office_layout import hyper_check_office_layout
+
+        return hyper_check_office_layout(
+            args.input, args.candidate, args.plan, args.outdir, kind="pptx"
+        )
+    if args.pptx_command == "extract":
+        from artifact_runtime.common.hyper_office import hyper_extract_office_text
+
+        return hyper_extract_office_text(args.input, kind="pptx")
     if args.pptx_command == "inspect":
         from artifact_runtime.presentations.inspect import inspect_deck
 
@@ -373,7 +432,9 @@ def _pptx(args: argparse.Namespace) -> dict[str, Any]:
         try:
             indices = [int(item.strip()) for item in args.slides.split(",") if item.strip()]
         except ValueError as exc:
-            raise ArtifactError("--slides must be 1-based numbers such as 2,4.", code="invalid_input") from exc
+            raise ArtifactError(
+                "--slides must be 1-based numbers such as 2,4.", code="invalid_input"
+            ) from exc
         return delete_slides(args.input, indices, args.out or args.input)
     if args.pptx_command == "theme":
         from artifact_runtime.theme import extract_theme
@@ -403,7 +464,9 @@ def _xlsx(args: argparse.Namespace) -> dict[str, Any]:
 
         operations = read_json(args.ops)
         if not isinstance(operations, list):
-            raise ArtifactError("Ops file must contain a JSON array of operations.", code="invalid_input")
+            raise ArtifactError(
+                "Ops file must contain a JSON array of operations.", code="invalid_input"
+            )
         return apply_operations(args.input, operations, args.out or args.input)
     if args.xlsx_command == "inspect":
         from artifact_runtime.spreadsheets.inspect import inspect_workbook
@@ -517,11 +580,36 @@ def build_parser() -> argparse.ArgumentParser:
     edit = docx_sub.add_parser("edit", help="Replace text and metadata in a document")
     _add_file(edit)
     edit.add_argument("--replace", action="append", default=[], help='Text replacement "old=new"')
+    edit.add_argument(
+        "--replacements-json", type=Path, help="JSON mapping of exact source text to new text"
+    )
+    edit.add_argument(
+        "--part",
+        action="append",
+        help="Limit replacements to this exact Office XML part; repeat as needed",
+    )
     edit.add_argument("--out", type=Path)
     edit.add_argument("--title")
     edit.add_argument("--author")
     edit.add_argument("--subject")
-    inspect_docx = docx_sub.add_parser("inspect", help="Inspect structure, styles, comments, and changes")
+    _add_file(docx_sub.add_parser("blocks", help="Read immutable text block IDs"))
+    apply_blocks = docx_sub.add_parser(
+        "apply-blocks", help="Apply text edits addressed by stable block ID"
+    )
+    _add_file(apply_blocks)
+    apply_blocks.add_argument("--plan", type=Path, required=True)
+    apply_blocks.add_argument("--out", type=Path, required=True)
+    layout = docx_sub.add_parser("check-layout", help="Validate a copy against the source layout")
+    _add_file(layout)
+    layout.add_argument("--candidate", type=Path, required=True)
+    layout.add_argument("--plan", type=Path, required=True)
+    layout.add_argument("--outdir", type=Path, required=True)
+    _add_file(
+        docx_sub.add_parser("extract", help="Extract exact editable text from all document parts")
+    )
+    inspect_docx = docx_sub.add_parser(
+        "inspect", help="Inspect structure, styles, comments, and changes"
+    )
     _add_file(inspect_docx)
     render_docx = docx_sub.add_parser("render", help="Export every page to PNG")
     _add_file(render_docx)
@@ -547,7 +635,9 @@ def build_parser() -> argparse.ArgumentParser:
     pdf = subparsers.add_parser("pdf", help="PDF tools")
     pdf_sub = pdf.add_subparsers(dest="pdf_command", required=True)
     _add_create(pdf_sub.add_parser("create", help="Build a PDF from a JSON spec"))
-    inspect_pdf = pdf_sub.add_parser("inspect", help="Inspect pages, text, fonts, images, and forms")
+    inspect_pdf = pdf_sub.add_parser(
+        "inspect", help="Inspect pages, text, fonts, images, and forms"
+    )
     _add_file(inspect_pdf)
     render_pdf = pdf_sub.add_parser("render", help="Rasterize every page to PNG")
     _add_file(render_pdf)
@@ -587,9 +677,36 @@ def build_parser() -> argparse.ArgumentParser:
     edit_pptx = pptx_sub.add_parser("edit", help="Replace text and set speaker notes")
     _add_file(edit_pptx)
     edit_pptx.add_argument("--replace", action="append", default=[])
+    edit_pptx.add_argument(
+        "--replacements-json", type=Path, help="JSON mapping of exact source text to new text"
+    )
+    edit_pptx.add_argument(
+        "--part",
+        action="append",
+        help="Limit replacements to this exact Office XML part; repeat as needed",
+    )
     edit_pptx.add_argument("--notes", action="append", default=[], help='1-based "2=text"')
     edit_pptx.add_argument("--out", type=Path)
-    inspect_pptx = pptx_sub.add_parser("inspect", help="Inspect slides, shapes, notes, and overflow risk")
+    _add_file(pptx_sub.add_parser("blocks", help="Read immutable text block IDs"))
+    apply_blocks = pptx_sub.add_parser(
+        "apply-blocks", help="Apply text edits addressed by stable block ID"
+    )
+    _add_file(apply_blocks)
+    apply_blocks.add_argument("--plan", type=Path, required=True)
+    apply_blocks.add_argument("--out", type=Path, required=True)
+    layout = pptx_sub.add_parser("check-layout", help="Validate a copy against the source layout")
+    _add_file(layout)
+    layout.add_argument("--candidate", type=Path, required=True)
+    layout.add_argument("--plan", type=Path, required=True)
+    layout.add_argument("--outdir", type=Path, required=True)
+    _add_file(
+        pptx_sub.add_parser(
+            "extract", help="Extract exact editable text from all presentation parts"
+        )
+    )
+    inspect_pptx = pptx_sub.add_parser(
+        "inspect", help="Inspect slides, shapes, notes, and overflow risk"
+    )
     _add_file(inspect_pptx)
     render_pptx = pptx_sub.add_parser("render", help="Export every slide to PNG")
     _add_file(render_pptx)
@@ -617,7 +734,9 @@ def build_parser() -> argparse.ArgumentParser:
     _add_file(edit_xlsx)
     edit_xlsx.add_argument("--ops", type=Path, required=True)
     edit_xlsx.add_argument("--out", type=Path)
-    inspect_xlsx = xlsx_sub.add_parser("inspect", help="Inspect sheets, formulas, charts, and issues")
+    inspect_xlsx = xlsx_sub.add_parser(
+        "inspect", help="Inspect sheets, formulas, charts, and issues"
+    )
     _add_file(inspect_xlsx)
     render_xlsx = xlsx_sub.add_parser("render", help="Export every sheet to PNG")
     _add_file(render_xlsx)
@@ -663,7 +782,9 @@ def build_parser() -> argparse.ArgumentParser:
     write_excel.add_argument("--range", required=True)
     write_excel.add_argument("--values", type=Path, required=True)
     write_excel.add_argument("--workbook", required=True, help="Exact workbook name")
-    write_excel.add_argument("--path", required=True, help="Exact full path; empty for a workbook never saved")
+    write_excel.add_argument(
+        "--path", required=True, help="Exact full path; empty for a workbook never saved"
+    )
     _add_json(write_excel)
     recalc_excel = excel_sub.add_parser("recalc", help="Recalculate the open workbook")
     recalc_excel.add_argument("--workbook")
@@ -672,13 +793,17 @@ def build_parser() -> argparse.ArgumentParser:
     save_excel = excel_sub.add_parser("save", help="Save the open workbook")
     save_excel.add_argument("--workbook", required=True, help="Exact workbook name")
     save_excel.add_argument("--path", required=True, help="Exact full path of the saved workbook")
-    save_excel.add_argument("--expect-saved", action="store_true", help="Refuse when it has unsaved changes")
+    save_excel.add_argument(
+        "--expect-saved", action="store_true", help="Refuse when it has unsaved changes"
+    )
     _add_json(save_excel)
 
     # template
     template = subparsers.add_parser("template", help="Package reference files as template skills")
     template_sub = template.add_subparsers(dest="template_command", required=True)
-    create_template = template_sub.add_parser("create", help="Create an artifact-template skill folder")
+    create_template = template_sub.add_parser(
+        "create", help="Create an artifact-template skill folder"
+    )
     create_template.add_argument("--reference", type=Path, required=True)
     create_template.add_argument("--out", type=Path, required=True)
     create_template.add_argument("--name")
@@ -686,7 +811,9 @@ def build_parser() -> argparse.ArgumentParser:
     create_template.add_argument("--skill-name")
     create_template.add_argument("--force", action="store_true")
     _add_json(create_template)
-    inspect_template = template_sub.add_parser("inspect", help="Validate a generated template folder")
+    inspect_template = template_sub.add_parser(
+        "inspect", help="Validate a generated template folder"
+    )
     _add_file(inspect_template, label="template folder")
 
     return parser
