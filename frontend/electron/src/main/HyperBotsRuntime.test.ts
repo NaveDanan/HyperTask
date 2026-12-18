@@ -1170,7 +1170,7 @@ describe('audit regressions', () => {
     return store.updateRun(run.id, { status: 'running', steps: 1 });
   };
 
-  test('a restart cannot send mail on a saved Full-access decision', async () => {
+  test.each(['policy', 'turn', null] as const)('a restart cannot send mail on a saved %s decision', async decision => {
     const store = new HyperBotsStore(null);
     const send = fakeTool('outlook_send_message', 'write');
     const settings = testSettings({ permissionLevel: 'full' });
@@ -1180,13 +1180,15 @@ describe('audit regressions', () => {
     const run = pendingRun(store, 'scout', [call('send', send.name)]);
     const { approval } = store.createApproval({
       runId: run.id, roomId: 'ops', botId: 'scout', toolCallId: 'send', tool: send.name, access: 'write',
-      args: {}, summary: 'Email', status: 'approved', decidedBy: 'policy', delivery: 'send',
+      args: {}, summary: 'Email', status: 'approved', delivery: 'send',
+      ...(decision === 'turn' ? { turnId: run.triggerMessageId, decidedBy: 'owner' } : { decidedBy: decision }),
     });
     const runtime = new HyperBotsRuntime({ store, engine: fakeEngine(() => say('Done.')), tools: fakeRegistry([send]), defaultModel: async () => 'm' });
     runtime.start();
     await runtime.idle();
     expect(send.runs).toBe(0);
     expect(store.getApproval(approval.id)).toMatchObject({ status: 'pending', decidedBy: null, delivery: null });
+    expect(store.getApproval(approval.id)?.turnId).toBeUndefined();
     runtime.decide(approval.id, false);
     await runtime.idle();
     expect(send.runs).toBe(0);
