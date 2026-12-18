@@ -1329,6 +1329,9 @@ export const hyperBotsCoreDatabaseTools: HyperBotsCoreFactory = (context: HyperB
         catch (error) { throw refused(`The CSV could not be saved: ${error instanceof Error ? error.message : 'unknown error'}`); }
         return { viewId: db.view.id, file: { name: saved.name, size: saved.size, folder: resolved.destination, ...(saved.projectId && { projectId: saved.projectId }) },
           rows, fields: db.fields.length, scope: 'The rows this view shows, after its filters, in its order; every field.' };
-      }), { bind: async (args, signal, botId) => (await exportScope(args, signal, botId)).binding }),
+      }), { bind: async (args, signal, botId) => {
+        const { binding, resolved } = await exportScope(args, signal, botId);
+        return resolved.scope.kind === 'project' ? { ...binding, projectWrite: true } : binding;
+      } }),
   ];
 };

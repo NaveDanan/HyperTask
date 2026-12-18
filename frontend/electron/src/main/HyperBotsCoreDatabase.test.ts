@@ -688,6 +688,7 @@ describe('database core tools: view settings and export', () => {
     const t = await setup();
     t.state.cells.set('r2:title', utf8('=HYPERLINK("x")'));
     const { binding, result } = await t.exec('hypertask_db_export_csv', { viewId: 'grid', destination: 'bot' });
+    expect(binding?.projectWrite).toBeUndefined();
     expect(binding).toMatchObject({ destination: 'Bot folder', card: expect.arrayContaining([{ label: 'Save as', value: 'files/Tasks.csv' }]) });
     // The card names the scope: the view's filtered rows, in its order, every field.
     expect(binding?.card).toContainEqual(expect.objectContaining({ label: 'Rows', value: expect.stringContaining('Name contains a') }));
@@ -703,6 +704,7 @@ describe('database core tools: view settings and export', () => {
     expect(t.saved[0]!.text).not.toContain('Hidden');
     expect(t.state.calls.some(entry => entry.event === 'ExportCSV')).toBe(false);
     const project = await t.exec('hypertask_db_export_csv', { viewId: 'grid', destination: 'project', projectId: t.project, fileName: 'tasks-export.csv' });
+    expect(project.binding?.projectWrite).toBe(true);
     expect(project.result.file).toMatchObject({ name: 'tasks-export.csv', folder: 'Project folder · Launch', projectId: t.project });
     await refusal(t.exec('hypertask_db_export_csv', { viewId: 'grid', destination: 'project', projectId: '99999999-2222-4333-8444-555555555555' }), /not found/);
     // A run without the bot that bound it saves nothing.
