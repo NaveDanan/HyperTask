@@ -98,8 +98,7 @@ export const HYPER_BOTS_TOOLS: Record<HyperBotsToolName, { access: HyperBotsAcce
   outlook_delete_message: { access: 'write', label: 'Delete mail', group: 'outlook-mail' },
   outlook_list_mail_folders: { access: 'read', label: 'List mail folders', group: 'outlook-mail' },
   outlook_list_categories: { access: 'read', label: 'List mail categories', group: 'outlook-mail' },
-  // Organizing writes change many messages (or the folder tree) at once, so each shows its card at every permission
-  // level, Full included, unless the owner allows that tool explicitly.
+  // Mail changes need an individual owner decision, including on older installations.
   outlook_move_messages: { access: 'write', label: 'Move mail to folders', group: 'outlook-mail', requiresExplicitAllow: true },
   outlook_create_mail_folder: { access: 'write', label: 'Create mail folders', group: 'outlook-mail', requiresExplicitAllow: true },
   outlook_update_messages: { access: 'write', label: 'Mark, flag and categorize mail', group: 'outlook-mail', requiresExplicitAllow: true },
@@ -268,7 +267,14 @@ export function hyperBotsPermissions(settings: HyperBotsSettings, bot?: HyperBot
 /** What a bound file call writes: only new files, and/or into a project files folder. */
 export type HyperBotsFileWrite = { newFilesOnly?: boolean; project?: boolean };
 
+/** Never let Full access or a saved per-tool Allow stand in for review of an Outlook change. */
+export function hyperBotsAlwaysAsk(tool: HyperBotsToolName): boolean {
+  const { access, group } = HYPER_BOTS_TOOLS[tool];
+  return tool === 'hypertask_share_project' || (access === 'write' && (group === 'outlook-mail' || group === 'outlook-calendar'));
+}
+
 export function hyperBotsToolPolicy(settings: HyperBotsSettings, bot: HyperBotConfig, tool: HyperBotsToolName, write?: HyperBotsFileWrite): HyperBotsPolicy {
+  if (hyperBotsAlwaysAsk(tool)) return 'ask';
   if (hyperBotIsVaultTool(tool)) return tool === 'vault_http_request' ? 'ask' : 'allow';
   const override = bot.toolPolicies?.[tool];
   if (hyperBotIsFileTool(tool)) {

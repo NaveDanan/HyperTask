@@ -678,7 +678,7 @@
       },
       "full": {
         "label": "Full access",
-        "detail": "Run enabled tools automatically, including deleting email and canceling meetings. Some project tools require separate approval."
+        "detail": "Run permitted tools automatically. Outlook changes, project sharing and other protected actions still require approval."
       },
       "title": "Permissions",
       "saveError": "Could not save permissions.",

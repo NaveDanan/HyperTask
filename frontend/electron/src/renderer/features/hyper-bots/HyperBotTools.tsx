@@ -1,6 +1,6 @@
 // Ported from bot-hq (web/src/components/DetailsPanel.tsx), Copyright (c) 2026 Nick Vasilescu, MIT License. See features/hyper-bots/NOTICE.md.
 import { useState } from 'react';
-import { hyperBotIsCoreTool, hyperBotIsFileTool, HYPER_BOTS_CORE_GROUPS, HYPER_BOTS_TOOLS, HYPER_BOTS_TOOL_GROUPS, hyperBotsPermissions, hyperBotsToolPolicy, hyperBotSetPermissionLevel, type HyperBotConfig, type HyperBotsSettings, type HyperBotsToolGroup, type HyperBotsToolName } from '@shared/HyperBots';
+import { hyperBotIsCoreTool, hyperBotIsFileTool, HYPER_BOTS_CORE_GROUPS, HYPER_BOTS_TOOLS, HYPER_BOTS_TOOL_GROUPS, hyperBotsPermissions, hyperBotsAlwaysAsk, hyperBotsToolPolicy, hyperBotSetPermissionLevel, type HyperBotConfig, type HyperBotsSettings, type HyperBotsToolGroup, type HyperBotsToolName } from '@shared/HyperBots';
 import { tr as trNow, useTr } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { useHyperDeveloperMode } from '../settings/HyperDeveloperMode';
@@ -41,7 +41,8 @@ export function HyperBotToolsForm({ settings, bot, disabled, onChange, developer
           <span className="panel-row__text"><span className="tool-label hb-tool-name"><HyperBotToolLogo tool={name} />{label}</span></span>
           <span className={cn('tool-tag', tool.access === 'write' && 'is-write')}>{tool.access === 'read' ? tr('hyperBots.common.read') : tr('hyperBots.common.write')}</span>
           {tool.destructive && <span className="tool-tag is-write" title={tr('hyperBots.tools.destructiveHint')}>{tr('hyperBots.approval.destructive')}</span>}
-          {group === 'vault' ? <span className="tool-tag">{name === 'vault_http_request' ? tr('hyperBots.tools.alwaysAsk') : name === 'vault_request_secret' ? tr('hyperBots.tools.secureCard') : tr('hyperBots.tools.metadata')}</span> : hyperBotIsFileTool(name) ? <>
+          {hyperBotsAlwaysAsk(name) ? <span className="tool-tag">{tr('hyperBots.tools.alwaysAsk')}</span>
+            : group === 'vault' ? <span className="tool-tag">{name === 'vault_http_request' ? tr('hyperBots.tools.alwaysAsk') : name === 'vault_request_secret' ? tr('hyperBots.tools.secureCard') : tr('hyperBots.tools.metadata')}</span> : hyperBotIsFileTool(name) ? <>
             {/* Two switches on one row: visible captions tell Ask (approval) from Enable (availability). */}
             {(name === 'bot_apply_patch' || name === 'bot_artifact_template_create') && <><span className="tool-tag" aria-hidden="true">{tr('hyperBots.tools.ask')}</span><HyperBotToggle label={name === 'bot_apply_patch' ? tr('hyperBots.tools.askEditFiles') : tr('hyperBots.tools.askSaveTemplate')} on={hyperBotsToolPolicy(settings, bot, name) === 'ask'}
               disabled={disabled || !bot.tools.includes(name)} onChange={ask => toggle(name, ask)} /><span className="tool-tag" aria-hidden="true">{tr('hyperBots.tools.enable')}</span></>}

@@ -539,19 +539,18 @@ describe('runtime', () => {
     await runtime.idle();
     const first = runtime.assistantExecution('dm-scout', posted.message.id, posted.runs[0]!.id)!;
     expect(first.approvals.filter(a => a.status === 'pending').map(a => a.tool)).toEqual(
-      permissionLevel === 'supervised' ? [readEvent.name, readMail.name] : permissionLevel === 'elevated' ? [directory.name, cancel.name, remove.name] : [],
+      permissionLevel === 'supervised' ? [readEvent.name, readMail.name] : permissionLevel === 'elevated' ? [directory.name, cancel.name, remove.name] : [cancel.name, remove.name],
     );
-    expect(runtime.snapshot('dm-scout', 20).roomSummaries?.['dm-scout'].pendingApprovals).toBe(permissionLevel === 'full' ? 0 : permissionLevel === 'elevated' ? 3 : 1);
+    expect(runtime.snapshot('dm-scout', 20).roomSummaries?.['dm-scout'].pendingApprovals).toBe(permissionLevel === 'full' ? 2 : permissionLevel === 'elevated' ? 3 : 1);
     const waiting = first.approvals.find(a => a.status === 'pending');
-    if (waiting) runtime.decide(waiting.id, permissionLevel === 'supervised');
+    if (waiting && waiting.access === 'read') runtime.decide(waiting.id, permissionLevel === 'supervised');
     await runtime.idle();
     const writes = runtime.assistantExecution('dm-scout', posted.message.id, posted.runs[0]!.id)!.approvals.filter(a => a.status === 'pending');
-    if (permissionLevel !== 'full') {
-      expect(writes.map(a => a.tool)).toEqual([cancel.name, remove.name]);
-      expect(writes.every(a => !a.turnId)).toBe(true);
-      for (const approval of writes) runtime.decide(approval.id, permissionLevel === 'supervised');
-      await runtime.idle();
-    }
+    expect(writes.map(a => a.tool)).toEqual([cancel.name, remove.name]);
+    expect(writes.every(a => !a.turnId)).toBe(true);
+    expect([cancel.runs, remove.runs]).toEqual([0, 0]);
+    for (const approval of writes) runtime.decide(approval.id, permissionLevel !== 'elevated');
+    await runtime.idle();
     expect(toolset.map(tool => tool.runs)).toEqual(permissionLevel === 'elevated' ? [1, 1, 0, 0, 0] : [1, 1, 1, 1, 1]);
     const end = runtime.assistantExecution('dm-scout', posted.message.id, posted.runs[0]!.id)!;
     expect(end.runs[0]?.status).toBe('done');
@@ -1170,6 +1169,28 @@ describe('audit regressions', () => {
       transcript: [{ role: 'system', content: 's' }, { role: 'user', content: 'u' }, { role: 'assistant', content: null, tool_calls: calls }] });
     return store.updateRun(run.id, { status: 'running', steps: 1 });
   };
+
+  test('a restart cannot send mail on a saved Full-access decision', async () => {
+    const store = new HyperBotsStore(null);
+    const send = fakeTool('outlook_send_message', 'write');
+    const settings = testSettings({ permissionLevel: 'full' });
+    settings.bots[0]!.tools = [send.name];
+    settings.bots[0]!.toolPolicies = { outlook_send_message: 'allow' };
+    store.saveSettings(settings);
+    const run = pendingRun(store, 'scout', [call('send', send.name)]);
+    const { approval } = store.createApproval({
+      runId: run.id, roomId: 'ops', botId: 'scout', toolCallId: 'send', tool: send.name, access: 'write',
+      args: {}, summary: 'Email', status: 'approved', decidedBy: 'policy', delivery: 'send',
+    });
+    const runtime = new HyperBotsRuntime({ store, engine: fakeEngine(() => say('Done.')), tools: fakeRegistry([send]), defaultModel: async () => 'm' });
+    runtime.start();
+    await runtime.idle();
+    expect(send.runs).toBe(0);
+    expect(store.getApproval(approval.id)).toMatchObject({ status: 'pending', decidedBy: null, delivery: null });
+    runtime.decide(approval.id, false);
+    await runtime.idle();
+    expect(send.runs).toBe(0);
+  });
 
   test('#1 revoking the read policy adds it to the turn approval', async () => {
     const t = setup((c, n) => (n === 1 ? tools(call('r', 'outlook_list_events'), call('w', 'jira_create_issue', { summary: 'S' })) : say(toolMsgs(c).join('|'))),
