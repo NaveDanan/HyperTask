@@ -196,6 +196,8 @@ it('settings edit instructions and model, and update approval switches when perm
   const form = HyperBotToolsForm({ settings: HYPER_BOTS_DEFAULT_SETTINGS, bot, onChange });
   const html = renderToStaticMarkup(form);
   expect(html).toContain('Supervised'); expect(html).toContain('Elevated'); expect(html).toContain('Full access');
+  expect(html).not.toContain('Ask before: Send mail');
+  expect(html).toContain('Always ask');
   expect(html).toContain('Enable switches control tool availability. Ask switches control approval.');
   const instructions = <HyperBotInstructions bot={HYPER_BOTS_DEFAULT_SETTINGS.bots[1]!} onChange={onChange} />;
   const view = mount(instructions);
@@ -226,7 +228,7 @@ it('settings edit instructions and model, and update approval switches when perm
   expect(elevated.bots[0].toolPolicies).toBeUndefined();
   const next = HyperBotToolsForm({ settings: elevated, bot: elevated.bots[0], onChange });
   expect(all(next, element => element.props.label === 'Ask before: Read Outlook calendar')[0].props.on).toBe(false);
-  expect(all(next, element => element.props.label === 'Ask before: Create events and meetings')[0].props.on).toBe(true);
+  expect(all(next, element => element.props.label === 'Ask before: Create events and meetings')).toHaveLength(0);
 });
 
 it('renders one decision for multiple requests within the same turn', () => {
