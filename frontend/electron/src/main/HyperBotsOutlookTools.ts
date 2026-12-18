@@ -131,7 +131,7 @@ type Prepared<X> = HyperBotsBinding & { card: HyperBotsCardRow[]; account: Accou
 // Check parsed arguments again on resume. Keep natural RTL text and emoji, but reject
 // hidden tags, direction overrides and control characters that can misrepresent the card.
 function checkOutlookText(value: unknown): void {
-  if (typeof value === 'string' && /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200b\u202a-\u202e\u2060-\u206f\ufeff\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/u.test(value)) {
+  if (typeof value === 'string' && /(?![\t\n\r\u200c\u200d])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u034f\u{e0100}-\u{e01ef}]/u.test(value)) {
     throw new HyperBotsToolError('refused', 'Outlook changes cannot contain hidden control characters. Review the text and try again.');
   }
   if (value && typeof value === 'object') Object.values(value).forEach(checkOutlookText);
