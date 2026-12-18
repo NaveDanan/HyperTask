@@ -116,16 +116,16 @@ it('gives every bot of an older settings file the mail organizing tools once, ea
   for (const tool of HYPER_BOTS_MAIL_ORGANIZE_TOOLS) expect(HYPER_BOTS_TOOLS[tool].group).toBe('outlook-mail');
 });
 
-it('asks before every mail organizing write at every permission level, Full included, unless the owner allows that tool', () => {
-  const writes = ['outlook_move_messages', 'outlook_create_mail_folder', 'outlook_update_messages'] as const;
+it('requires an individual decision for every Outlook write even with a saved Allow', () => {
   const settings = structuredClone(HYPER_BOTS_DEFAULT_SETTINGS);
-  for (const level of HYPER_BOTS_PERMISSION_LEVELS) {
-    const bot = { ...settings.bots[0]!, permissionLevel: level };
+  const writes = (Object.keys(HYPER_BOTS_TOOLS) as Array<keyof typeof HYPER_BOTS_TOOLS>)
+    .filter(name => name.startsWith('outlook_') && HYPER_BOTS_TOOLS[name].access === 'write');
+  expect(writes).toContain('outlook_send_message');
+  for (const permissionLevel of HYPER_BOTS_PERMISSION_LEVELS) {
+    const bot = { ...settings.bots[0]!, permissionLevel };
     for (const tool of writes) {
-      expect(HYPER_BOTS_TOOLS[tool].requiresExplicitAllow).toBe(true);
-      expect(hyperBotsToolPolicy(settings, bot, tool)).toBe('ask');
-      // The Bot settings Ask switch still sets Allow for the tool, and that choice is honored.
-      expect(hyperBotsToolPolicy(settings, { ...bot, toolPolicies: { [tool]: 'allow' } }, tool)).toBe('allow');
+      expect(hyperBotsToolPolicy(settings, bot, tool), tool).toBe('ask');
+      expect(hyperBotsToolPolicy(settings, { ...bot, toolPolicies: { [tool]: 'allow' } }, tool), tool).toBe('ask');
     }
   }
 });

@@ -1634,7 +1634,7 @@ export class HyperBotsRuntime {
   }
 
   private reopenApproval(approval: HyperBotsApprovalRecord) {
-    const turnId = requiresExplicitAllow(approval.tool) ? null : approval.turnId;
+    const turnId = approval.access === 'write' || requiresExplicitAllow(approval.tool) ? null : approval.turnId;
     const turn = turnId ? this.store.turnDecision(turnId) : undefined;
     if (turn) return this.store.transitionApproval(approval.id, ['approved'], turn.approved ? 'approved' : 'denied', {
       decidedBy: 'owner', delivery: turn.approved ? hyperBotsMailDelivery(approval.tool, approval.args, turn.delivery) : null,
@@ -2116,7 +2116,7 @@ export class HyperBotsRuntime {
     const moved = (bound?.fingerprint ?? null) !== cur.fingerprint;
     // An approved mail write always carries the owner's Send or Save to Drafts; one without it is decided again.
     const undelivered = !!HYPER_BOTS_TOOLS[cur.tool as HyperBotsToolName]?.delivery && cur.delivery !== 'send' && cur.delivery !== 'draft';
-    if (cur.access === 'write' && cur.turnId && !isCloudRoom(run.roomId)) {
+    if (tool.access === 'write' && (cur.turnId || cur.decidedBy == null)) {
       const back = this.store.transitionApproval(cur.id, ['approved'], 'pending', {
         turnId: null, decidedBy: null, delivery: null, destination: bound?.destination ?? cur.destination, ...(bound && { destinationText: bound.destinationText ?? null }),
         fingerprint: bound?.fingerprint ?? null, card: bound?.card ?? cur.card,

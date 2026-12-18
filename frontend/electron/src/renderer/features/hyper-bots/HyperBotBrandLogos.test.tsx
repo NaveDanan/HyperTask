@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
-import { HYPER_BOT_ARTIFACT_TEMPLATE_TOOLS, HYPER_BOT_ARTIFACT_TOOLS, HYPER_BOT_FILE_TOOLS, HYPER_BOTS_TOOLS } from '@shared/HyperBots';
+import { HYPER_BOT_ARTIFACT_TEMPLATE_TOOLS, HYPER_BOT_ARTIFACT_TOOLS, HYPER_BOT_FILE_TOOLS, HYPER_BOTS_TOOLS, hyperBotsAlwaysAsk } from '@shared/HyperBots';
 import { HyperOutlookLogo, HyperJiraLogo, HyperBotToolLogo } from './HyperBotBrandLogos';
 import { hyperBotToolProvider } from './HyperBotToolProvider';
 import { HyperBotToolsForm } from './HyperBotTools';
@@ -35,6 +35,10 @@ it('decorates each available tool row and labels its approval switch', () => {
   const bot = settings.bots[0]!;
   const html = renderToStaticMarkup(<HyperBotToolsForm settings={settings} bot={bot} onChange={() => {}} />);
   expect(html.match(/\bhb-brand-logo\b/g)).toHaveLength(bot.tools.length + HYPER_BOT_FILE_TOOLS.length + HYPER_BOT_ARTIFACT_TOOLS.length + HYPER_BOT_ARTIFACT_TEMPLATE_TOOLS.length);
-  for (const name of bot.tools) expect(html).toContain('aria-label="Ask before: ' + HYPER_BOTS_TOOLS[name].label + '"');
+  for (const name of bot.tools) {
+    const label = 'aria-label="Ask before: ' + HYPER_BOTS_TOOLS[name].label + '"';
+    if (hyperBotsAlwaysAsk(name)) expect(html).not.toContain(label);
+    else expect(html).toContain(label);
+  }
   for (const name of [...HYPER_BOT_FILE_TOOLS, ...HYPER_BOT_ARTIFACT_TOOLS, ...HYPER_BOT_ARTIFACT_TEMPLATE_TOOLS]) expect(html).toContain('aria-label="Enable ' + HYPER_BOTS_TOOLS[name].label.toLowerCase() + '"');
 });

@@ -54,7 +54,7 @@ The Outlook chip checks whether classic Outlook answers the bridge and shows the
 1. **Read and write decisions.** Pick a bot’s level below its direct chat or in **Details → Tools**. The level applies to that bot in chat and voice. The level in a group chat is the default for bots without their own level.
    - **Supervised** is the default. Reads can share a turn decision, and writes have their own decisions.
    - **Elevated** automatically allows Outlook email and calendar reads. Other calls use the approval rules above.
-   - **Full access** authorizes enabled tools by policy. Project sharing, vault HTTP and the Outlook mail organizing writes (move, create folder, mark/flag/categorize) always ask for an individual decision unless the owner allows that tool explicitly.
+   - **Full access** runs permitted tools automatically. Every Outlook write (including drafts, moves, deletes and meeting changes), project share and vault HTTP request still needs its own approval. A saved Allow cannot bypass this review.
    - Use the approval switches in **Details → Tools** to override the level for individual tools. Changing the level resets those switches to the new defaults.
    - Add-only bot file operations run automatically. Existing files use the **Ask before changing existing files** setting. Outlook write cards offer **Save to Drafts** where supported.
    - The runtime checks the destination again before execution. A changed destination skips the affected action and requires a new turn. Disabling a tool skips its pending actions.
