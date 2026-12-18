@@ -47,7 +47,7 @@ import {
 
 /**
  * `card`: the lines the owner approves (sender, recipients, the text); refreshed with the destination.
- * `newFilesOnly` / `projectWrite`: a file call that only adds files / writes into a project files folder (see hyperBotsToolPolicy).
+ * `newFilesOnly` marks additions to a files folder, excluding account-wide templates. Set `projectWrite` for any tool writing project files.
  */
 export type HyperBotsBinding = { destination: string; fingerprint: string; card?: HyperBotsCardRow[]; newFilesOnly?: true; projectWrite?: true;
   /** `destination` as a template the renderer shows in the owner's language. */
@@ -182,8 +182,8 @@ const INTERACTIVE_READ_ONLY = 'An interactive reply can request information. Ask
 const TOO_LARGE = JSON.stringify('arguments too large');
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const fileWrite = (tool: string, bound: HyperBotsBinding | null | undefined): HyperBotsFileWrite | undefined =>
-  bound && hyperBotIsFileTool(tool) ? { newFilesOnly: !!bound.newFilesOnly, project: !!bound.projectWrite } : undefined;
+const fileWrite = (bound: HyperBotsBinding | null | undefined): HyperBotsFileWrite | undefined =>
+  bound ? { newFilesOnly: !!bound.newFilesOnly, project: !!bound.projectWrite } : undefined;
 /**
  * The stored result of a call. A file tool's oversized result keeps its saved files (capped) so the reply can still
  * attach them; any other oversized object or list keeps its structure with its longest texts and lists shortened.
@@ -2060,7 +2060,7 @@ export class HyperBotsRuntime {
       const turn = turnId ? this.store.turnDecision(turnId) : undefined;
       const projectShare = connector === PROJECT_SHARE;
       const review = this.needsReview(run, tool, bound);
-      const allowed = !review && this.allowed(settings, run.botId, tool.name, fileWrite(tool.name, bound));
+      const allowed = !review && this.allowed(settings, run.botId, tool.name, fileWrite(bound));
       const localFile = hyperBotIsFileTool(connector);
       const standalone = review || localFile || hyperBotIsVaultTool(tool.name) || tool.access === 'write' || (!allowed && requiresExplicitAllow(tool.name))
         // An approved turn covers a core read only in the account and workspace the owner approved reads for.
@@ -2166,7 +2166,7 @@ export class HyperBotsRuntime {
       return this.resolve(cur.id);
     }
     const review = this.needsReview(run, tool, bound);
-    const allowed = !review && this.allowed(settings, cur.botId, cur.tool, fileWrite(cur.tool, bound));
+    const allowed = !review && this.allowed(settings, cur.botId, cur.tool, fileWrite(bound));
     const revoked = cur.decidedBy === 'policy' && (!allowed || this.sharedCloudRun(run));
     const moved = (bound?.fingerprint ?? null) !== cur.fingerprint;
     // An approved mail write always carries the owner's Send or Save to Drafts; one without it is decided again.

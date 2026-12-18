@@ -264,7 +264,7 @@ export function hyperBotsPermissions(settings: HyperBotsSettings, bot?: HyperBot
   return { level: level ?? 'supervised', legacyReadOverrides: level === undefined && Object.values(settings.policy).includes('allow') };
 }
 
-/** What a bound file call writes: only new files, and/or into a project files folder. */
+/** File effects of a bound tool, including CSV exports and project setup. */
 export type HyperBotsFileWrite = { newFilesOnly?: boolean; project?: boolean };
 
 /** Never let Full access or a saved per-tool Allow stand in for review of an Outlook change. */
@@ -275,11 +275,11 @@ export function hyperBotsAlwaysAsk(tool: HyperBotsToolName): boolean {
 
 export function hyperBotsToolPolicy(settings: HyperBotsSettings, bot: HyperBotConfig, tool: HyperBotsToolName, write?: HyperBotsFileWrite): HyperBotsPolicy {
   if (hyperBotsAlwaysAsk(tool)) return 'ask';
+  // A tool's saved permission never authorizes publishing files in a project folder.
+  if (write?.project && HYPER_BOTS_TOOLS[tool].access === 'write') return 'ask';
   if (hyperBotIsVaultTool(tool)) return tool === 'vault_http_request' ? 'ask' : 'allow';
   const override = bot.toolPolicies?.[tool];
   if (hyperBotIsFileTool(tool)) {
-    // A private-file preference never grants permission to publish in a project folder.
-    if (write?.project && HYPER_BOTS_TOOLS[tool].access === 'write') return 'ask';
     // A file tool that requires an explicit allow asks at every permission level and for every folder.
     if (HYPER_BOTS_TOOLS[tool].requiresExplicitAllow) return override === 'allow' ? 'allow' : 'ask';
     // The owner's choice for a tool comes first; reads and new files in the bot folder are allowed by default.
