@@ -8,6 +8,11 @@ it('refreshes the restored approval after reconnect without publishing the pendi
   const run = { id: 'run', workspaceId: 'space', roomId: 'room', ownerId: 'owner', requestedBy: 'member',
     botId: 'bot', displayName: 'Scout', status: 'awaiting_owner_approval' };
   const approval = { id: 'approval', tool: 'hypercloud_reply', roomId: 'hypercloud:run', summary: 'Private draft' };
+  const mail = { id: 'mail', tool: 'outlook_send_message', roomId: 'hypercloud:run', summary: 'Send an update',
+    destination: 'Outlook as owner@example.com', destinationText: { key: 'outlook', values: { email: 'owner@example.com' } },
+    card: [{ label: 'To', value: 'client@example.com' }] };
+  let lookups = true;
+  const pending = [mail, approval];
   const grant = { run, prompt: 'Summarize', leaseToken: 'lease', started: true, leaseUntil: new Date(Date.now() + 60_000).toISOString() };
   const client = {
     identity: () => ({ userId: 'owner', accountId: 'account' }),
@@ -16,14 +21,17 @@ it('refreshes the restored approval after reconnect without publishing the pendi
     emit: (event: HyperCloudDesktopEvent) => events.emit('change', event),
     loadWorkspaces: async () => [{ id: 'space' }],
     ask: vi.fn(async ({ type }) => type === 'list_runs' ? { runs: [run] } : { grant }),
-    rest: async (_space: string, _path: string, type: string) => type === 'room' ? { name: 'Project' } : [],
+    rest: async (_space: string, _path: string, type: string) => {
+      if (!lookups) throw new Error('Offline');
+      return type === 'room' ? { name: 'Project\n' } : [{ userId: 'member', name: '\u202eAlex', email: 'alex@example.com' }];
+    },
   };
   let approve = false;
   let finish!: () => void;
   const prepared = new Promise<void>(resolve => { finish = resolve; });
   const runtime = {
     settings: () => ({ bots: [{ id: 'bot' }] }), events: new EventEmitter(),
-    cloudApprovals: () => approve ? [] : [approval], prepareCloudRun: vi.fn(() => prepared),
+    cloudApprovals: () => approve ? [] : pending, prepareCloudRun: vi.fn(() => prepared),
     cloudRunState: () => approve ? { status: 'succeeded', result: approval.summary } : { status: 'awaiting_owner_approval' },
     discardCloudApprovals: vi.fn(),
   };
@@ -38,7 +46,18 @@ it('refreshes the restored approval after reconnect without publishing the pendi
     await vi.waitFor(() => expect(runtime.prepareCloudRun).toHaveBeenCalled());
     expect(await worker.approvals()).toEqual([]);
     finish();
-    await vi.waitFor(() => expect(visible).toMatchObject([{ ...approval, destination: expect.stringContaining('Project') }]));
+    await vi.waitFor(() => expect(visible).toMatchObject([
+      { ...mail, card: [
+        { label: 'Shared room', value: 'Project' },
+        { label: 'Requested by', value: 'Alex <alex@example.com>' },
+        { label: 'Shared as', value: 'Scout' },
+        ...mail.card,
+      ] },
+      { ...approval, destination: expect.stringContaining('Project') },
+    ]));
+    expect(mail.card).toHaveLength(1);
+    lookups = false;
+    expect((await worker.approvals())[0]?.card?.map(row => row.value)).toEqual(['room', 'member', 'Scout', 'client@example.com']);
     expect(client.ask.mock.calls.map(([frame]) => frame.type)).toEqual(['list_runs', 'claim_run']);
     approve = true;
     runtime.events.emit('event', { type: 'approval', roomId: approval.roomId });
