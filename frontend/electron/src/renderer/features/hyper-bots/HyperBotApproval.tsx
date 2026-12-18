@@ -3,7 +3,7 @@ import { useI18nStore, useTr } from '@/i18n';
 import { useId, useState } from 'react';
 import { Check, ChevronRight, CircleAlert, CircleSlash, Eye, LoaderCircle, PencilLine, Send, TriangleAlert } from 'lucide-react';
 import { hyperMirrorIcon } from '@/components/HyperDirectionalIcon';
-import { HYPER_BOTS_TOOLS, HYPER_CLOUD_RUN_APPROVAL, hyperBotIsCoreTool, type HyperBotsApproval, type HyperBotsCardRow, type HyperBotsDelivery, type HyperBotsSettings } from '@shared/HyperBots';
+import { HYPER_BOTS_TOOLS, HYPER_CLOUD_RUN_APPROVAL, HYPER_CLOUD_REPLY_APPROVAL, hyperBotIsCoreTool, type HyperBotsApproval, type HyperBotsCardRow, type HyperBotsDelivery, type HyperBotsSettings } from '@shared/HyperBots';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import {
@@ -61,7 +61,7 @@ export function HyperBotsApprovalCard({ approval, botName, busy, onDecide }: { a
   const formattedSummary = hyperBotFormatApprovalSummary(approval, locale);
   const destination = hyperBotApprovalDestination(approval, locale);
   const rows = approval.card ?? [];
-  const isCloud = approval.tool === HYPER_CLOUD_RUN_APPROVAL;
+  const isCloud = approval.tool === HYPER_CLOUD_RUN_APPROVAL || approval.tool === HYPER_CLOUD_REPLY_APPROVAL;
   const spinner = busy && <LoaderCircle className="animate-spin motion-reduce:animate-none" />;
   return <section aria-label={`${botName} ${action}`} data-risk={risk.level} className="card approval-card hb-approval">
     <div className="hb-approval__head">
@@ -75,7 +75,7 @@ export function HyperBotsApprovalCard({ approval, botName, busy, onDecide }: { a
       {destination && <div className="hb-approval__target"><span className="hb-approval__target-value" dir="auto">{destination}</span></div>}
       <p dir="auto" className="hb-approval__summary">{formattedSummary}</p>
       {isCloud
-        ? <p className="hb-approval__note">{tr('hyperBots.approval.roomReply')}</p>
+        ? <p className="hb-approval__note">{tr(approval.tool === HYPER_CLOUD_RUN_APPROVAL ? 'hyperBots.approval.reviewLater' : 'hyperBots.approval.roomReply')}</p>
         : <>
           {!!rows.length && <HyperBotsCardRows rows={rows} />}
           <HyperApprovalRawDetails approval={approval} formattedSummary={formattedSummary} />
