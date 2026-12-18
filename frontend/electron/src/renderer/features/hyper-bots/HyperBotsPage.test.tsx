@@ -241,6 +241,14 @@ it('renders one decision for multiple requests within the same turn', () => {
   expect(html.match(/Allow reading<\/button>/g)).toHaveLength(1);
   expect(html.match(/Don&#x27;t allow<\/button>/g)).toHaveLength(1);
 });
+it('offers separate read decisions for two bots answering the same message', () => {
+  const html = render({ snapshot: snapshot({ approvals: [
+    approval(5, { turnId: id(1), tool: 'outlook_list_messages', access: 'read', botId: 'scout', runId: id(51) }),
+    approval(6, { turnId: id(1), tool: 'outlook_list_messages', access: 'read', botId: 'scribe', runId: id(52) }),
+  ] }) });
+  expect(html.match(/Allow reading<\/button>/g)).toHaveLength(2);
+  expect(html.match(/Don&#x27;t allow<\/button>/g)).toHaveLength(2);
+});
 it('mail write card shows the approved lines and offers Send or Save to Drafts', () => {
   const onDecide = vi.fn();
   const mail = approval(7, {

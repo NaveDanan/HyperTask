@@ -3,7 +3,7 @@ import { useI18nStore, useTr } from '@/i18n';
 import { useId, useState } from 'react';
 import { Check, ChevronRight, CircleAlert, CircleSlash, Eye, LoaderCircle, PencilLine, Send, TriangleAlert } from 'lucide-react';
 import { hyperMirrorIcon } from '@/components/HyperDirectionalIcon';
-import { HYPER_BOTS_TOOLS, HYPER_CLOUD_RUN_APPROVAL, HYPER_CLOUD_REPLY_APPROVAL, hyperBotIsCoreTool, type HyperBotsApproval, type HyperBotsCardRow, type HyperBotsDelivery, type HyperBotsSettings } from '@shared/HyperBots';
+import { HYPER_BOTS_TOOLS, HYPER_CLOUD_RUN_APPROVAL, HYPER_CLOUD_REPLY_APPROVAL, hyperBotApprovalGroupKey, hyperBotIsCoreTool, type HyperBotsApproval, type HyperBotsCardRow, type HyperBotsDelivery, type HyperBotsSettings } from '@shared/HyperBots';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import {
@@ -102,7 +102,7 @@ export function hyperBotApprovalGroups(approvals: HyperBotsApproval[]): HyperBot
   const groups = new Map<string, HyperBotsApproval[]>();
   for (const approval of approvals) {
     if (approval.status !== 'pending') continue;
-    const key = approval.turnId ?? approval.id;
+    const key = hyperBotApprovalGroupKey(approval);
     const group = groups.get(key);
     if (group) group.push(approval); else groups.set(key, [approval]);
   }

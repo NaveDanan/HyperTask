@@ -548,7 +548,7 @@ export const HYPER_CLOUD_REPLY_APPROVAL = 'hypercloud_reply';
 export type HyperBotsApprovalStatus = 'pending' | 'approved' | 'denied' | 'executing' | 'done' | 'failed' | 'unknown' | 'skipped';
 export interface HyperBotsApproval {
   id: string; runId: string; roomId: string; botId: string; toolCallId: string; tool: string; access: HyperBotsAccess;
-  /** Original owner message, shared by every bot and hand-off in this turn. */
+  /** Original owner message for transcript placement. Read decisions only cover one bot run. */
   turnId?: string;
   args: unknown; summary: string;
   /** Where the call goes, captured when it was proposed (e.g. 'Jira project OPS at https://jira.example as nave'). */
@@ -561,6 +561,11 @@ export interface HyperBotsApproval {
   delivery: HyperBotsDelivery | null;
   status: HyperBotsApprovalStatus; decidedBy: 'policy' | 'owner' | null;
   result: string | null; error: string | null; createdAt: string; updatedAt: string;
+}
+
+/** Keep the visible cards and pending counts aligned with the scope of the owner's decision. */
+export function hyperBotApprovalGroupKey(approval: HyperBotsApproval): string {
+  return approval.turnId ? approval.runId : approval.id;
 }
 
 export type HyperBotsConnectionState = { ready: true; detail: string } | { ready: false; problem: string; checking?: boolean };
@@ -640,7 +645,7 @@ export interface HyperBotsApi {
    * message's files never went to.
    */
   edit(input: HyperBotsEditInput): Promise<import('./api').IpcResult<HyperBotsPosted>>;
-  /** Decides once for the whole turn. Delivery applies to mail writes in the turn. */
+  /** Decides one card. Eligible reads can share a decision within one bot's run. */
   decide(args: { approvalId: string; approved: boolean; delivery?: HyperBotsDelivery }): Promise<import('./api').IpcResult<HyperBotsApproval>>;
   saveSettings(settings: HyperBotsSettings): Promise<import('./api').IpcResult<HyperBotsSettings>>;
   permissions(input?: HyperBotsPermissionLevel | { botId: string; level?: HyperBotsPermissionLevel }): Promise<import('./api').IpcResult<HyperBotsPermissions>>;
