@@ -13,6 +13,7 @@ import { HyperHubAccessLost } from './HyperTaskHubSync';
 import { disk, record, setup } from './HyperTaskHub.test-support';
 import { HyperTaskHubService, type HyperHubSource } from './HyperTaskHubService';
 import { HyperHubOutlookSource, HyperHubMailSource, hyperHubCalendarInterval } from './HyperHubOutlookSource';
+import { hyperHubHash } from './HyperTaskHubStore';
 import { hyperHubSummaryTransport } from './HyperHubSummaryTransport';
 import { HyperHubSetupScopeSchema } from '@shared/HyperTaskHub';
 
@@ -184,13 +185,14 @@ it('reuses the week scan and the series history while Outlook\'s change token is
 it('summarizes mail triage tasks into concise titles, preserves raw text/metadata, uses LLM when consented with fallback, and keeps manual title edits', async ({ onTestFinished }) => {
   const iso = '2026-11-29T07:00:00Z';
   const mailBody = 'היי נווה,\nתוכל לתעדף אותם מבחינת החטיבה בבקשה?\nתודה רבה!';
+  const mailHeader = { entryId: 'he-1', visibility: 'public', modified: iso, authoredAt: iso, flag: 'none',
+    flagStart: null, flagDue: null, flagCompleted: null, messageId: '<he-1>', conversationId: 'conv-1', inReplyTo: null };
   const mailBridge = {
     request: vi.fn(async (op: string) => {
       if (op === 'hub.store') return 'AA';
       if (op === 'hub.mailHeaders') return {
         storeId: 'AA', exhausted: true, complete: true, replyCoverage: true, next: null, excludedIds: [],
-        headers: [{ entryId: 'he-1', visibility: 'public', modified: iso, authoredAt: iso, flag: 'none',
-          flagStart: null, flagDue: null, flagCompleted: null, messageId: '<he-1>', conversationId: 'conv-1', inReplyTo: null }],
+        headers: [mailHeader],
       };
       if (op === 'hub.mailDetail') return {
         visibility: 'public', storeId: 'AA', entryId: 'he-1', modified: iso,
@@ -267,6 +269,12 @@ it('summarizes mail triage tasks into concise titles, preserves raw text/metadat
   const reread = await sourceWithAi.read(readScope, new AbortController().signal, inventory(aiBatch.records));
   expect(fetcher).toHaveBeenCalledOnce();
   expect(reread.records[0]).toMatchObject({ title: 'לתעדף משימות חטיבה Q4', triageDraft: aiBatch.records[0].triageDraft });
+  // An identical mailbox with a pre-screening cursor must re-read the message, even with complete coverage.
+  const oldCursor = hyperHubHash('triage-summary-v3', true, false, [['inbox', mailHeader, true]]);
+  const refreshed = await sourceWithAi.read(readScope, new AbortController().signal, {
+    ...inventory(aiBatch.records), evidence: [], cursor: oldCursor, records: aiBatch.records.map(r => ({ ...r, title: 'Stale' })),
+  });
+  expect(refreshed.records[0].title).toBe(aiBatch.records[0].title);
   // With AI summaries off, a stored answer is neither shown nor kept.
   const offBatch = await new HyperHubMailSource(mailBridge, 'AA', mailSetup, false, () => now, summaryTransport.summarizeTriageTitle)
     .read(readScope, new AbortController().signal, inventory(reread.records));

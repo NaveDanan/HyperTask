@@ -889,7 +889,7 @@ it('reviews the thread after the reply, records activity, and loads the brain in
   expect(runtime.snapshot(roomId).runs.at(-1)?.status).toBe('done');
   expect(runtime.snapshot(roomId).memoryActivity).toBeUndefined();
   const review = JSON.parse(complete.mock.calls[1]![0].messages[1]!.content as string);
-  expect(review.thread).toEqual([{ from: 'owner', text }, { from: 'bot @scout', text: 'Understood.' }]);
+  expect(review.thread).toEqual([{ from: 'owner', text }]);
   expect(complete.mock.calls[1]![0].messages[0]!.content).toContain('What are the most important things from this thread that need to be remembered and are still not included in my memory?');
   settle(reply(JSON.stringify({
     updates: [
@@ -913,7 +913,7 @@ it('reviews the thread after the reply, records activity, and loads the brain in
   // The next review reads only what came after the last one.
   await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(4));
   expect(JSON.parse(complete.mock.calls[3]![0].messages[1]!.content as string).thread).toEqual([
-    { from: 'owner', text: 'Okay, write the weekly summary' }, { from: 'bot @scout', text: 'Done.' }]);
+    { from: 'owner', text: 'Okay, write the weekly summary' }]);
   await runtime.stop();
 });
 
@@ -1293,7 +1293,7 @@ it('makes the save folder an explicit decision for every file write, so a projec
   await runtime.stop();
 });
 
-it('asks before writing to a project folder, records the real folder, and applies per-tool choices first', async () => {
+it('always asks before writing to a shared project folder and honors stricter private file policies', async () => {
   const { root, workspace, projectId, resolveProject } = projectFixture();
   const complete = scriptedModel({
     'Website Redesign plan': [
@@ -1325,13 +1325,13 @@ it('asks before writing to a project folder, records the real folder, and applie
   expect(ownFiles(workspace.list('scout')).map(file => file.name)).toEqual(['scratch.md']);
   expect(byName('plan.pdf')).toMatchObject({ status: 'done', destination: 'Project folder · Website Redesign' });
 
-  // The owner's per-tool choice wins over the defaults in both directions.
+  // A saved Allow cannot authorize publishing a file in the shared folder.
   const settings = runtime.settings();
   runtime.saveSettings({ ...settings, bots: settings.bots.map(bot => bot.id === 'scout'
     ? { ...bot, toolPolicies: { ...bot.toolPolicies, bot_create_file: 'allow', bot_artifact_create: 'ask' } } : bot) });
   await runtime.post({ roomId: 'dm-scout', text: 'Add follow-up notes.', clientMessageId: randomUUID() });
   await runtime.idle();
-  expect(byName('notes.md')).toMatchObject({ status: 'approved', decidedBy: 'policy', destination: 'Project folder · Website Redesign' });
+  expect(byName('notes.md')).toMatchObject({ status: 'pending', decidedBy: null, destination: 'Project folder · Website Redesign' });
   expect(byName('memo.pdf')).toMatchObject({ status: 'pending', destination: 'Bot folder' });
   await runtime.stop();
 });

@@ -140,6 +140,7 @@
     },
     "approval": {
       "action": {
+        "hand_off": "send this request to another bot",
         "outlook_list_events": "read your Outlook calendar",
         "outlook_get_event": "read an Outlook event",
         "outlook_create_event": "create an Outlook event",
@@ -734,6 +735,7 @@
         "live-excel": "Open Excel workbooks"
       },
       "label": {
+        "hand_off": "Bot hand-off",
         "outlook_list_events": "Read Outlook calendar",
         "outlook_get_event": "Read an event in full",
         "outlook_create_event": "Create events and meetings",
@@ -904,7 +906,7 @@
         "hypertask_delete_page_permanently": "Permanently delete pages from the trash"
       },
       "groupOf": "{group} tools of @{id}",
-      "filesIntro": "Enabled file tools work in this bot’s folder. Files for a project are saved in that project’s folder, shared by your bots and shown on the project page.",
+      "filesIntro": "Enabled file tools work in this bot’s folder. Files for a project are saved in that project’s folder, shared by your bots and shown on the project page. Each project file change requires your approval.",
       "destructiveHint": "Asks every time unless you turn off Ask for this tool.",
       "alwaysAsk": "Always ask",
       "secureCard": "Secure card",
