@@ -76,7 +76,7 @@ export class HyperBotsProjectManagement {
   }
   async bindCreateProject(input: HyperBotsCreateProject, signal: AbortSignal): Promise<HyperBotsBinding> {
     const scope = await this.createScope(input, signal);
-    return { destination: scope.destination, fingerprint: scope.fingerprint, card: [
+    return { destination: scope.destination, fingerprint: scope.fingerprint, ...(input.files?.length && { projectWrite: true as const }), card: [
       { label: 'Project', value: isolate(input.name) },
       { label: 'Description', value: isolate(input.description || (input.homepage ? 'See homepage' : 'No description')), long: true },
       { label: 'Views', value: (input.views ?? []).map(view => HYPER_BOTS_PROJECT_VIEW_LABELS[view]).join(', ') || 'Document only' },

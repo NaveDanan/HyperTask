@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { describe, expect, test, vi } from 'vitest';
 import type { HyperBotPersonalizationUpdate } from '@shared/HyperBotPersonalization';
 import { HYPER_BOTS_DEFAULT_SETTINGS, HYPER_CLOUD_REPLY_APPROVAL, HYPER_CLOUD_RUN_APPROVAL, hyperBotSetPermissionLevel, hyperBotsWithDirectRooms, type HyperBotsEvent, type HyperBotsSettings, type HyperBotsToolName } from '@shared/HyperBots';
+import { HYPER_BOTS_CORE_LOADER } from '@shared/HyperBotsCoreTools';
 import type { HyperBotsAssistantMessage, HyperBotsEngine } from './HyperBotsEngine';
 import { HYPER_BOTS_ARTIFACT_FIDELITY_PROMPT, HYPER_BOTS_NO_TOOL, hyperBotHasEveryUpload, hyperBotsClock, hyperBotsShownIds, hyperBotsStoredResult, hyperBotsVerifiedEmails, HyperBotsRuntime, HyperBotsRuntimeError, HyperBotsToolError, type HyperBotsTool, type HyperBotsToolRegistry } from './HyperBotsRuntime';
 import { HYPER_BOTS_DAMAGED_RUN, HYPER_BOTS_EDIT_CHANGED, HyperBotsStore, type HyperBotsChatMessage, type HyperBotsToolSpec } from './HyperBotsStore';
@@ -1169,6 +1170,42 @@ describe('audit regressions', () => {
       transcript: [{ role: 'system', content: 's' }, { role: 'user', content: 'u' }, { role: 'assistant', content: null, tool_calls: calls }] });
     return store.updateRun(run.id, { status: 'running', steps: 1 });
   };
+
+  test.each(['hypertask_db_export_csv', 'hypertask_create_project'] as const)('%s needs separate approval for project files, including on restart', async name => {
+    const store = new HyperBotsStore(null);
+    const write = fakeTool(name, 'write');
+    write.bind = async () => ({ destination: 'Project folder', fingerprint: 'target', projectWrite: true });
+    const csv = name === 'hypertask_db_export_csv';
+    const engine = fakeEngine((_c, n) => {
+      if (csv && n === 1) return tools(call('load', HYPER_BOTS_CORE_LOADER, { domain: 'core-database' }));
+      return n === (csv ? 2 : 1) ? tools(call('write', name)) : say('Done.');
+    });
+    const options = { store, engine, tools: fakeRegistry([write]), defaultModel: async () => 'm' };
+    const runtime = new HyperBotsRuntime(options);
+    const settings = testSettings({ permissionLevel: 'full' });
+    settings.bots[0]!.tools = ['hypertask_create_project'];
+    settings.bots[0]!.toolPolicies = { hypertask_create_project: 'allow' };
+    runtime.saveSettings(settings);
+    await runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scout save the files' });
+    await runtime.idle();
+    expect(write.runs).toBe(0);
+    const [gate] = store.listApprovals({ status: ['pending'] });
+    expect(gate).toMatchObject({ tool: name, decidedBy: null });
+    expect(gate!.turnId).toBeUndefined();
+    await runtime.stop();
+
+    // Simulate a policy-approved action persisted by an older version before it executed.
+    store.transitionApproval(gate!.id, ['pending'], 'approved', { decidedBy: 'policy' });
+    const resumed = new HyperBotsRuntime(options);
+    resumed.start();
+    await resumed.idle();
+    expect(write.runs).toBe(0);
+    expect(store.getApproval(gate!.id)).toMatchObject({ status: 'pending', decidedBy: null });
+    resumed.decide(gate!.id, true);
+    await resumed.idle();
+    expect(write.runs).toBe(1);
+    await resumed.stop();
+  });
 
   test.each(['policy', 'turn', null] as const)('a restart cannot send mail on a saved %s decision', async decision => {
     const store = new HyperBotsStore(null);

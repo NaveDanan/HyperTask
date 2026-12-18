@@ -84,7 +84,7 @@ export function hyperBotArtifactTemplateTools(
       if (!botId) throw new Error('The bot folder is unavailable.');
       const args = HyperBotArtifactTemplateCreateArgs.parse(raw);
       const p = plan(args, await scope(botId, args), context?.uploads);
-      return { destination: DESTINATION, fingerprint: p.fingerprint(readInput(workspace, p.input).digest), card: p.card, newFilesOnly: true };
+      return { destination: DESTINATION, fingerprint: p.fingerprint(readInput(workspace, p.input).digest), card: p.card };
     },
     async run(raw, signal, fingerprint, options) {
       signal.throwIfAborted();
