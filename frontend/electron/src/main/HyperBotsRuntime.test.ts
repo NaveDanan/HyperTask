@@ -1876,6 +1876,7 @@ describe('HyperCloud shared runs', () => {
     const { runtime, engine } = setup(() => say('should not run'));
     const id = randomUUID();
     const input = { id, botId: 'scout', prompt: 'Summarize today', history: '', audience: 'room A', started: false, capabilities: ['outlook_list_events'] };
+    await expect(runtime.prepareCloudRun({ ...input, audience: null })).rejects.toThrow(/shared room/);
     await runtime.prepareCloudRun(input);
     expect(runtime.cloudRunState(id)?.status).toBe('awaiting_owner_approval');
     // Workspace access was revoked while the request waited for the owner.
