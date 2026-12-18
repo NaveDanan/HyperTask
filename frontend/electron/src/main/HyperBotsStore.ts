@@ -75,6 +75,7 @@ const MessageRow = z.object({
   artifacts: z.array(HyperBotArtifact).max(12).optional().catch(undefined),
   secretRequest: HyperBotSecretRequest.optional().catch(undefined),
   uploadKey: z.string().optional(),
+  localReplyBy: z.uuid().optional().catch(undefined),
 });
 const RunRow = z.object({
   id: z.string().min(1), roomId: z.string(), botId: z.string(), triggerMessageId: z.string(), model: z.string(),
@@ -117,7 +118,7 @@ const Shape = z.object({
   retiredRooms: z.array(z.string()).default([]).catch([]),
 });
 
-type Stored = HyperBotsMessage & { uploadKey?: string; seq: number; plan: HyperBotsPlanEntry[] | null; turnDecision?: TurnDecision; a2ui?: unknown[] };
+type Stored = HyperBotsMessage & { localReplyBy?: string; uploadKey?: string; seq: number; plan: HyperBotsPlanEntry[] | null; turnDecision?: TurnDecision; a2ui?: unknown[] };
 type Tomb = z.infer<typeof Tombstone>;
 type State = {
   version: 1; seq: number; messages: Stored[]; runs: HyperBotsRun[]; approvals: HyperBotsApprovalRecord[];
@@ -142,7 +143,7 @@ const empty = (): State => ({ version: 1, seq: 0, messages: [], runs: [], approv
 const now = () => new Date().toISOString();
 const copy = <T>(value: T): T => structuredClone(value);
 const finished = (s: HyperBotsRunStatus) => s === 'done' || s === 'failed';
-const strip = ({ seq: _seq, plan: _plan, turnDecision: _decision, uploadKey: _uploadKey, a2ui: _a2ui, ...m }: Stored): HyperBotsMessage => copy(m);
+const strip = ({ localReplyBy: _local, seq: _seq, plan: _plan, turnDecision: _decision, uploadKey: _uploadKey, a2ui: _a2ui, ...m }: Stored): HyperBotsMessage => copy(m);
 const hash = (text: string) => createHash('sha256').update(text, 'utf8').digest('base64url').slice(0, 22); // 132 bits: plenty to tell two texts apart
 const key = (roomId: string, clientMessageId: string) => `${roomId}/${clientMessageId}`;
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
@@ -490,7 +491,7 @@ export class HyperBotsStore {
     st.approvals = st.approvals.filter(approval => !runs.has(approval.runId));
   }
 
-  addMessage(input: Omit<HyperBotsMessage, 'id' | 'createdAt'>): { message: HyperBotsMessage; created: boolean; sameText: boolean } {
+  addMessage(input: Omit<HyperBotsMessage, 'id' | 'createdAt'> & { localReplyBy?: string }): { message: HyperBotsMessage; created: boolean; sameText: boolean } {
     const { message, created, sameText } = this.addMessageWithRuns(input, null);
     return { message, created, sameText };
   }
@@ -501,7 +502,7 @@ export class HyperBotsStore {
    * record was pruned is recalled from its tombstone and never gets runs again.
    */
   addMessageWithRuns(
-    input: Omit<HyperBotsMessage, 'id' | 'createdAt'> & { uploadKey?: string }, plan: HyperBotsPlanEntry[] | null,
+    input: Omit<HyperBotsMessage, 'id' | 'createdAt'> & { uploadKey?: string; localReplyBy?: string }, plan: HyperBotsPlanEntry[] | null,
     seed: (trigger: HyperBotsMessage, botId: string) => HyperBotsChatMessage[] = () => [],
     replaces?: { messageId: string; busy?: (runId: string) => boolean; revision?: number; seen?: string },
   ): HyperBotsStored {
@@ -533,6 +534,7 @@ export class HyperBotsStore {
       const m: Stored = {
         id: randomUUID(), roomId: input.roomId, clientMessageId: input.clientMessageId, author: copy(input.author), text: input.text,
         model: input.model ?? null, runId: input.runId ?? null, hop: input.hop, createdAt: now(), seq: ++st.seq, plan: plan ? copy(plan) : null,
+        ...(input.localReplyBy && { localReplyBy: input.localReplyBy }),
         ...(input.uploadKey && { uploadKey: input.uploadKey }), ...(input.attachments?.length && { attachments: copy(input.attachments) }),
         ...(input.artifacts?.length && { artifacts: copy(input.artifacts) }),
         ...(input.secretRequest && { secretRequest: copy(input.secretRequest) }),
@@ -669,15 +671,17 @@ export class HyperBotsStore {
   }
 
   /** Recent, complete messages preceding this turn. Bound prompt size even when individual replies are long. */
-  promptHistory(trigger: HyperBotsMessage, maxCharacters: number): string[] {
+  promptHistory(trigger: HyperBotsMessage, maxCharacters: number, botId: string): string[] {
     const messages = this.state.messages;
     const before = messages.findIndex(message => message.id === trigger.id);
     const history: string[] = [];
+    const instance = this.currentBotInstance(botId);
     let remaining = maxCharacters;
     for (let index = before - 1; index >= 0; index--) {
       const message = messages[index]!;
       if (message.roomId !== trigger.roomId || message.secretRequest) continue;
-      const author = message.author.kind === 'user' ? (message.interaction ? 'Owner interaction' : 'Owner') : `Bot @${message.author.botId}`;
+      const author = message.author.kind === 'user' ? (message.interaction ? 'Owner interaction' : 'Owner')
+        : instance && message.localReplyBy === instance ? `Local bot @${botId}` : `Bot @${message.author.botId}`;
       const names = [...new Set([...(message.attachments ?? []), ...(message.artifacts ?? [])].map(file => file.name))].slice(0, 8);
       const line = `[${author}]: ${message.text}${names.length ? '\nAttached files (names only): ' + JSON.stringify(names) : ''}`;
       if (line.length + 1 > remaining) break;

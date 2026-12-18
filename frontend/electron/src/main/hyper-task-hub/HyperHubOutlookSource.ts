@@ -287,7 +287,7 @@ export class HyperHubMailSource {
     // A complete header inventory still checks privacy and folder membership every time.
     // Reuse extracted text only when every revision, reply header and flag is unchanged.
     // A new summary version reads every mail again, but reuses the model's stored answers (see triageDraft).
-    const checkpoint = hyperHubHash('triage-summary-v3', this.aiSummaryEnabled(), sentCovered, [...headers.keys()].sort().map(id => {
+    const checkpoint = hyperHubHash('triage-summary-v3', HyperTriageTodoPromptVersion, this.aiSummaryEnabled(), sentCovered, [...headers.keys()].sort().map(id => {
       const item = headers.get(id)!;
       return [item.folder, item.header, Date.parse(item.header.authoredAt ?? '') >= now - retention];
     }));

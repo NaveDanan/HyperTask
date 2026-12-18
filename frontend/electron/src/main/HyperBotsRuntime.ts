@@ -497,8 +497,10 @@ export class HyperBotsRuntime {
   private externalInput(run: HyperBotsRun): boolean {
     const trigger = this.store.getMessage(run.triggerMessageId);
     if (!trigger || trigger.author.kind !== 'user' || trigger.attachments?.length || trigger.interaction) return true;
+    // Old or pruned history lacks provenance. Only a known local turn from this bot can stay local.
+    if (run.transcript.some(m => m.role === 'user' && (m.content.includes('[Bot @') || m.content.includes('[Owner interaction]')))) return true;
     return run.transcript.some(entry => entry.role === 'assistant' && entry.tool_calls?.some(call =>
-      call.function.name !== HYPER_BOTS_CORE_LOADER && call.function.name !== HYPER_BOTS_HAND_OFF && !hyperBotIsBrainTool(call.function.name)) &&
+      call.function.name !== HYPER_BOTS_CORE_LOADER && call.function.name !== HYPER_BOTS_HAND_OFF && call.function.name !== 'vault_request_secret' && !hyperBotIsBrainTool(call.function.name)) &&
       entry !== run.transcript.at(-1));
   }
 
@@ -509,7 +511,7 @@ export class HyperBotsRuntime {
     if (hyperBotIsFileTool(tool.name) && bound?.newFilesOnly && !bound.projectWrite) return false;
     // Even a search query can disclose text to another service.
     if (tool.access !== 'write' && !tool.name.startsWith('jira_') && !tool.name.startsWith('newsletter_')) return false;
-    return this.externalInput(run) || run.transcript.some(m => m.role === 'user' && m.content.includes('[Bot @'));
+    return this.externalInput(run);
   }
 
   /** Permission levels never enable a disabled or mismatched tool. */
@@ -1081,6 +1083,14 @@ export class HyperBotsRuntime {
     return { assets, bots };
   }
 
+  private currentHandOff(a: HyperBotsApprovalRecord): boolean {
+    const args = HandOffArgs.safeParse(a.args);
+    const room = this.room(a.roomId);
+    const run = this.store.getRun(a.runId);
+    return !!run && this.currentRun(run) && !!room && room.botIds.includes(a.botId) &&
+      args.success && room.botIds.includes(args.data.botId) && a.fingerprint === this.store.currentBotInstance(args.data.botId);
+  }
+
   /**
    * Open requests follow the current tool list and permission level: a call whose tool is gone is skipped, and a
    * policy approval the settings no longer cover goes back to the owner. A settings change never approves a card that
@@ -1090,9 +1100,9 @@ export class HyperBotsRuntime {
   private reconcile(s: HyperBotsSettings): void {
     const resume = new Set<string>();
     for (const a of this.store.listApprovals({ status: ['pending', 'approved'] })) {
-      if (isCloudRoom(a.roomId) || a.tool === HYPER_BOTS_HAND_OFF) continue;
+      if (isCloudRoom(a.roomId)) continue;
       let next: HyperBotsApprovalRecord | null = null;
-      if (!this.hasApprovalTool(s, a)) {
+      if (a.tool === HYPER_BOTS_HAND_OFF ? !this.currentHandOff(a) : !this.hasApprovalTool(s, a)) {
         next = this.store.transitionApproval(a.id, [a.status], 'skipped', { result: HYPER_BOTS_NO_TOOL });
         if (next) resume.add(next.runId);
       } else if (a.status === 'approved' && a.decidedBy === 'policy' && a.tool !== 'bot_apply_patch' && !this.allowed(s, a.botId, a.tool)) {
@@ -1342,7 +1352,7 @@ export class HyperBotsRuntime {
     for (const run of runs) { this.emit({ type: 'run', roomId: run.roomId, runId: run.id, status: run.status }); this.schedule(run.id); }
   }
 
-  /** A decision covers the owner request, all its initial runs and subsequent hand-offs. */
+  /** Turn decisions cover eligible reads. Writes and delegated tool calls each have their own card. */
   decide(approvalId: string, approved: boolean, delivery?: HyperBotsDelivery): HyperBotsApproval {
     const current = this.store.getApproval(approvalId);
     if (!current) throw new HyperBotsRuntimeError('not_found', `Unknown approval: ${approvalId}`);
@@ -1624,8 +1634,8 @@ export class HyperBotsRuntime {
       others.length ? `Other bots in this room: ${others.join(', ')}. To hand work to one of them, call the ${HYPER_BOTS_HAND_OFF} tool; mentioning a bot in your reply does not reach it.`
         : 'You are the only bot in this room.',
       TRUST, hyperBotsClock(this.now(), this.workWeek()?.zone)].filter(Boolean).join('\n\n');
-    const history = this.store.promptHistory(trigger, 32_000).map(line =>
-      line.startsWith('[Bot @') && hyperBotSuspectContent(line) ? '[Bot @unknown]: [untrusted message withheld]' : hyperBotsPromptText(line));
+    const history = this.store.promptHistory(trigger, 32_000, botId).map(line =>
+      (line.startsWith('[Bot @') || line.startsWith('[Local bot @')) && hyperBotSuspectContent(line) ? '[Bot @unknown]: [untrusted message withheld]' : hyperBotsPromptText(line));
     const owner = trigger.author.kind === 'user' ? undefined : this.ownerRequest(trigger);
     const triggerText = hyperBotsPromptText(trigger.text);
     const source = trigger.interaction && this.store.getMessage(trigger.interaction.messageId);
@@ -2253,43 +2263,56 @@ export class HyperBotsRuntime {
    * starts it twice. The target sees it as a bot request, never as the owner's.
    */
   private async handOff(run: HyperBotsRun, callId: string, raw: string): Promise<string | null> {
+    const refuse = (reason: string) => {
+      const gate = this.store.findApproval(run.id, callId);
+      const result = errJson(reason);
+      if (gate?.tool === HYPER_BOTS_HAND_OFF) {
+        const skipped = this.store.transitionApproval(gate.id, ['pending', 'approved'], 'skipped', { result, error: reason });
+        if (skipped) this.emitApproval(skipped);
+      }
+      return result;
+    };
     let args: z.infer<typeof HandOffArgs>;
     try { args = HandOffArgs.parse(JSON.parse(raw)); } catch {
-      return errJson(`${HYPER_BOTS_HAND_OFF} takes {"botId": "<another bot in this room>", "request": "<the task, 1-4000 characters>"}.`);
+      return refuse(`${HYPER_BOTS_HAND_OFF} takes {"botId": "<another bot in this room>", "request": "<the task, 1-4000 characters>"}.`);
     }
     const room = this.room(run.roomId);
     const target = room && args.botId !== run.botId && room.botIds.includes(args.botId) ? this.bot(args.botId) : undefined;
-    if (!room || !target) return errJson(`@${args.botId} is not another bot in this room.`);
+    if (!room || !target || !room.botIds.includes(run.botId)) return refuse(`@${args.botId} is not another bot in this room.`);
     const hop = (this.store.getMessage(run.triggerMessageId)?.hop ?? 0) + 1;
-    if (hop >= this.maxHops) return errJson(`Hand-off limit reached (${this.maxHops}); answer the owner directly.`);
-    if (hyperBotSuspectContent(args.request)) return errJson(HYPER_BOT_UNTRUSTED_STOP);
+    if (hop >= this.maxHops) return refuse(`Hand-off limit reached (${this.maxHops}); answer the owner directly.`);
+    if (hyperBotSuspectContent(args.request)) return refuse(HYPER_BOT_UNTRUSTED_STOP);
     let gate: HyperBotsApprovalRecord | undefined;
-    if (this.externalInput(run) || run.transcript.some(m => m.role === 'user' && m.content.includes('[Bot @'))) {
+    if (this.externalInput(run)) {
       const { approval, created } = this.store.createApproval({
         runId: run.id, roomId: run.roomId, botId: run.botId, toolCallId: callId, tool: HYPER_BOTS_HAND_OFF,
         access: 'write', args, summary: args.request, destination: '@' + target.id,
         fingerprint: this.store.botInstance(target.id), status: 'pending', decidedBy: null,
       });
       if (approval.tool !== HYPER_BOTS_HAND_OFF || approval.fingerprint !== this.store.currentBotInstance(target.id) ||
-          JSON.stringify(approval.args) !== JSON.stringify(args)) return errJson(DESTINATION_CHANGED);
+          JSON.stringify(approval.args) !== JSON.stringify(args)) return refuse(DESTINATION_CHANGED);
       if (created) this.emitApproval(approval);
       if (approval.status === 'pending') return null;
       if (approval.status === 'done') return approval.result ?? UNKNOWN;
-      if (approval.status !== 'approved' || approval.decidedBy !== 'owner' || approval.turnId) return DECLINED;
+      if (approval.status !== 'approved') return DECLINED;
+      if (approval.decidedBy !== 'owner' || approval.turnId) return refuse(DESTINATION_CHANGED);
       gate = approval;
     }
     let plans: Plan[];
-    try { plans = await this.plan([target], null); } catch (e) { return errJson(`@${target.id} cannot start: ${errText(e)}`); }
+    try { plans = await this.plan([target], null); } catch (e) { return refuse(`@${target.id} cannot start: ${errText(e)}`); }
     if (!this.currentRun(run) || !this.room(run.roomId)?.botIds.includes(target.id) ||
-        (gate && gate.fingerprint !== this.store.currentBotInstance(target.id))) return errJson(DESTINATION_CHANGED);
+        (gate && (!this.currentHandOff(gate) || this.store.getApproval(gate.id)?.status !== 'approved'))) return refuse(DESTINATION_CHANGED);
     const r = this.store.addMessageWithRuns(
       { roomId: room.id, clientMessageId: `handoff:${run.id}:${callId}`, author: { kind: 'bot', botId: run.botId }, text: `Hand-off to @${target.id}: ${args.request}`, model: null, runId: run.id, hop },
       plans.map((p) => ({ botId: p.bot.id, model: p.model })), (m, botId) => this.seed(botId, m));
-    if (!r.sameText) return errJson(`Tool call id ${callId} was already used for a different hand-off in this run.`);
+    if (!r.sameText) return refuse(`Tool call id ${callId} was already used for a different hand-off in this run.`);
     if (r.created) this.emit({ type: 'message', roomId: room.id, messageId: r.message.id });
     this.started(r.added);
     const result = JSON.stringify({ source: HYPER_BOTS_HAND_OFF, result: { handedOffTo: target.id, runId: r.runs[0]?.id ?? null } });
-    if (gate) this.store.transitionApproval(gate.id, ['approved'], 'done', { result });
+    if (gate) {
+      const done = this.store.transitionApproval(gate.id, ['approved'], 'done', { result });
+      if (done) this.emitApproval(done);
+    }
     return result;
   }
 
@@ -2376,6 +2399,7 @@ export class HyperBotsRuntime {
       // approval or restart resumes here without generating a different answer.
       const parsed = HyperCloudText.safeParse(text.slice(0, 16_384).toWellFormed().replaceAll('\0', ''));
       if (!parsed.success) return this.fail(run.id, 'This reply cannot be posted in a shared room.');
+      if (hyperBotSuspectContent(parsed.data)) return this.fail(run.id, HYPER_BOT_UNTRUSTED_STOP);
       text = parsed.data;
       const { approval, created } = this.store.createApproval({
         runId: run.id, roomId: run.roomId, botId: run.botId, toolCallId: HYPER_CLOUD_REPLY_APPROVAL,
@@ -2396,6 +2420,7 @@ export class HyperBotsRuntime {
     }
     const { message, created } = this.store.addMessage({
       roomId: run.roomId, clientMessageId: `run:${run.id}`, author: { kind: 'bot', botId: run.botId }, text, model: run.model, runId: run.id, hop: (trigger?.hop ?? 0) + 1,
+      ...(!isCloudRoom(run.roomId) && !this.externalInput(run) && { localReplyBy: run.botInstance }),
       ...(reply.openui && { openui: reply.openui }), ...(attachments.length && { attachments }), ...(artifacts.length && { artifacts }),
     });
     if (created) this.emit({ type: 'message', roomId: run.roomId, messageId: message.id });
