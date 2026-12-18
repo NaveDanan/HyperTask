@@ -1,5 +1,5 @@
 import { HyperCloudText, type HyperCloudGrant, type HyperCloudWorkerRun } from '@shared/HyperCloud';
-import { HYPER_CLOUD_RUN_APPROVAL, type HyperBotsEvent } from '@shared/HyperBots';
+import { HYPER_CLOUD_REPLY_APPROVAL, HYPER_CLOUD_RUN_APPROVAL, type HyperBotsEvent } from '@shared/HyperBots';
 import type { HyperBotsHub } from './HyperBotsHub';
 import type { HyperBotsCloudExecution } from './HyperBotsRuntime';
 import { HyperCloudClient, HyperCloudError } from './HyperCloudClient';
@@ -112,7 +112,7 @@ export class HyperCloudWorker {
     const members = new Map<string, Promise<Map<string, string>>>();
     const enriched = await Promise.all(pending.map(async approval => {
       const run = this.activeRuns.get(approval.roomId.slice('hypercloud:'.length));
-      if (!run?.roomId || approval.tool !== HYPER_CLOUD_RUN_APPROVAL) return approval;
+      if (!run?.roomId || (approval.tool !== HYPER_CLOUD_RUN_APPROVAL && approval.tool !== HYPER_CLOUD_REPLY_APPROVAL)) return approval;
       const roomKey = run.workspaceId + '/' + run.roomId;
       if (!rooms.has(roomKey)) rooms.set(roomKey, this.client.rest(run.workspaceId, '/rooms/' + run.roomId, 'room').then(room => room.name));
       if (!members.has(run.workspaceId)) members.set(run.workspaceId, this.client.rest(run.workspaceId, '/members', 'members')
@@ -161,6 +161,8 @@ export class HyperCloudWorker {
     }
     signal.throwIfAborted();
     if (grant.started && saved !== grant.leaseToken) return;
+    if (grant.run.id !== run.id || grant.run.workspaceId !== run.workspaceId || grant.run.roomId !== run.roomId ||
+        grant.run.ownerId !== run.ownerId || grant.run.botId !== run.botId || grant.run.requestedBy !== run.requestedBy) return;
     this.journal.save(identity, run.id, grant.leaseToken);
     const credentials = { ...key, leaseToken: grant.leaseToken };
     let deadline = Date.parse(grant.leaseUntil);
@@ -203,7 +205,8 @@ export class HyperCloudWorker {
       const history = runtime.cloudRunState(run.id) ? '' : await this.sharedHistory(grant, signal);
       signal.throwIfAborted();
       await runtime.prepareCloudRun({
-        id: run.id, botId: grant.run.botId, prompt: grant.prompt, history, shared: !!grant.run.roomId,
+        id: run.id, botId: grant.run.botId, prompt: grant.prompt, history,
+        audience: run.roomId ? JSON.stringify([run.workspaceId, run.roomId, run.ownerId, run.requestedBy]) : null,
         started: grant.started, capabilities: grant.capabilities,
       });
       const scheduleHeartbeat = () => {
@@ -217,8 +220,7 @@ export class HyperCloudWorker {
         const state = runtime.cloudRunState(run.id);
         if (!state) return;
         if (lastStatus !== state.status) {
-          const text = state.result?.slice(0, 16_384).toWellFormed().replaceAll('\0', '');
-          const parsed = HyperCloudText.safeParse(text);
+          const parsed = HyperCloudText.safeParse(state.result);
           const result = run.roomId && state.status === 'succeeded' && parsed.success ? parsed.data : undefined;
           const status = run.roomId && state.status === 'succeeded' && !result ? 'failed' : state.status;
           await this.client.ask({ type: 'report_run', ...credentials, status,
