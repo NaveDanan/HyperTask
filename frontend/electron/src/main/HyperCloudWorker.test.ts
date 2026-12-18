@@ -12,6 +12,7 @@ it('refreshes the restored approval after reconnect without publishing the pendi
     destination: 'Outlook as owner@example.com', destinationText: { key: 'outlook', values: { email: 'owner@example.com' } },
     card: [{ label: 'To', value: 'client@example.com' }] };
   let lookups = true;
+  let lookupDelay: Promise<void> | undefined;
   const pending = [mail, approval];
   const grant = { run, prompt: 'Summarize', leaseToken: 'lease', started: true, leaseUntil: new Date(Date.now() + 60_000).toISOString() };
   const client = {
@@ -22,6 +23,7 @@ it('refreshes the restored approval after reconnect without publishing the pendi
     loadWorkspaces: async () => [{ id: 'space' }],
     ask: vi.fn(async ({ type }) => type === 'list_runs' ? { runs: [run] } : { grant }),
     rest: async (_space: string, _path: string, type: string) => {
+      await lookupDelay;
       if (!lookups) throw new Error('Offline');
       return type === 'room' ? { name: 'Project\n' } : [{ userId: 'member', name: '\u202eAlex', email: 'alex@example.com' }];
     },
@@ -56,6 +58,13 @@ it('refreshes the restored approval after reconnect without publishing the pendi
       { ...approval, destination: expect.stringContaining('Project') },
     ]));
     expect(mail.card).toHaveLength(1);
+    let release!: () => void;
+    lookupDelay = new Promise(resolve => { release = resolve; });
+    const slow = worker.approvals();
+    await Promise.resolve();
+    pending[0] = { ...mail, id: 'reopened' };
+    release();
+    expect((await slow).some(row => row.id === mail.id)).toBe(false);
     lookups = false;
     expect((await worker.approvals())[0]?.card?.map(row => row.value)).toEqual(['room', 'member', 'Scout', 'client@example.com']);
     expect(client.ask.mock.calls.map(([frame]) => frame.type)).toEqual(['list_runs', 'claim_run']);

@@ -1,5 +1,5 @@
 import { useTr } from '@/i18n';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { CalendarClock, Globe2, LockKeyhole } from 'lucide-react';
 import type { HyperBotConfig, HyperBotsApproval, HyperBotsDelivery } from '@shared/HyperBots';
 import type { HyperCloudContext } from '@shared/HyperCloud';
@@ -24,9 +24,13 @@ export function HyperCloudBots({ children }: { children: ReactNode }) {
   const [approvals, setApprovals] = useState<HyperBotsApproval[]>([]);
   const [deciding, setDeciding] = useState('');
   const [approvalError, setApprovalError] = useState<string | null>(null);
+  const approvalRefresh = useRef(0);
   const refreshApprovals = useCallback(async () => {
-    try { setApprovals(await window.hypertask.hyperCloud.approvals()); }
-    catch { setApprovals([]); }
+    const request = ++approvalRefresh.current;
+    try {
+      const cards = await window.hypertask.hyperCloud.approvals();
+      if (request === approvalRefresh.current) setApprovals(cards);
+    } catch { if (request === approvalRefresh.current) setApprovals([]); }
   }, []);
 
   useEffect(() => {
@@ -40,7 +44,7 @@ export function HyperCloudBots({ children }: { children: ReactNode }) {
         if (!active) return;
         setContext(value);
         setWorkspaceId(previous => value.workspaces.some(workspace => workspace.id === previous) ? previous : value.workspaces[0]?.id ?? '');
-        if (!value.userId) { setTab('private'); setApprovals([]); }
+        if (!value.userId) { approvalRefresh.current++; setTab('private'); setApprovals([]); }
       } catch { if (active) setContext(undefined); }
     };
     const loadBots = async () => {
@@ -57,7 +61,7 @@ export function HyperCloudBots({ children }: { children: ReactNode }) {
       if (event.type === 'connection' || event.type === 'approvals_changed') void refreshApprovals();
     });
     const unsubBots = local.onEvent(event => { if (event.type === 'settings') void loadBots(); });
-    return () => { active = false; unsubCloud(); unsubBots(); };
+    return () => { active = false; approvalRefresh.current++; unsubCloud(); unsubBots(); };
   }, [refreshApprovals]);
 
   async function decide(approvalId: string, approved: boolean, delivery?: HyperBotsDelivery) {
@@ -66,9 +70,8 @@ export function HyperCloudBots({ children }: { children: ReactNode }) {
     try {
       const result = await window.hypertask.hyperBots.decide({ approvalId, approved, delivery });
       if (!result.ok) throw new Error(result.message);
-      await refreshApprovals();
     } catch { setApprovalError('hyperBots.cloud.error.approval'); }
-    finally { setDeciding(''); }
+    finally { await refreshApprovals(); setDeciding(''); }
   }
 
   if (!context?.userId) return children;

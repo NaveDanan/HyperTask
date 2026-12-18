@@ -6,7 +6,7 @@ import { z } from 'zod';
 import type {
   HyperBotsAccess, HyperBotsApproval, HyperBotsApprovalStatus, HyperBotsCardRow, HyperBotsDelivery, HyperBotsDisplayText, HyperBotsMessage, HyperBotsRunStatus, HyperBotsRunSummary, HyperBotsSettings,
 } from '@shared/HyperBots';
-import { HYPER_BOTS_EDIT_CHANGED, HYPER_BOTS_STEP_LIMIT, hyperBotApprovalGroupKey, hyperBotsMailDelivery } from '@shared/HyperBots';
+import { HYPER_BOTS_EDIT_CHANGED, HYPER_BOTS_STEP_LIMIT, hyperBotApprovalGroupKey, hyperBotIsCoreTool, hyperBotsMailDelivery } from '@shared/HyperBots';
 import { HyperBotLegacyA2uiInteractionSchema, HyperBotLegacyA2uiPayloadSchema, HyperBotOpenUiInteractionSchema, HyperBotOpenUiSourceSchema } from '@shared/HyperOpenUiSpec';
 import { HYPER_BOT_LEGACY_INTERACTIVE_TEXT, hyperBotLegacyA2uiText } from './HyperBotLegacyA2ui';
 import { HYPER_DISTRIBUTE_FROM_GENERAL, HYPER_DISTRIBUTE_FROM_GENERAL_V1, HYPER_NEW_SHARED_PROJECT, HYPER_BOT_ASSET_LIMIT, HyperBotAsset, HyperBotAssetKind } from '@shared/HyperBotSkills';
@@ -59,7 +59,7 @@ const ChatMessage = z.discriminatedUnion('role', [
   z.object({ role: z.literal('tool'), tool_call_id: z.string(), content: z.string() }),
 ]);
 const PlanEntry = z.object({ botId: z.string(), model: z.string(), authoring: HyperBotAssetKind.optional(), botInstance: z.uuid().optional() });
-const TurnDecision = z.strictObject({ approved: z.boolean(), delivery: z.enum(['send', 'draft']) });
+const TurnDecision = z.strictObject({ approved: z.boolean(), delivery: z.enum(['send', 'draft']), coreFingerprints: z.array(z.string()).optional() });
 type TurnDecision = z.infer<typeof TurnDecision>;
 const MessageRow = z.object({
   id: z.string().min(1), roomId: z.string(), clientMessageId: z.string(),
@@ -812,7 +812,6 @@ export class HyperBotsStore {
     if (!turn || this.turnDecision(turnId, runId)) return [];
     return this.mutate(st => {
       const message = st.messages.find(m => m.id === turnId)!;
-      (message.turnDecisions ??= []).push({ ...decision, runId });
       const updated: HyperBotsApprovalRecord[] = [];
       for (const approval of st.approvals) {
         if (approval.runId !== runId || approval.turnId !== turnId || approval.roomId !== turn.roomId) continue;
@@ -823,6 +822,10 @@ export class HyperBotsStore {
         approval.updatedAt = now();
         updated.push(copy(approval));
       }
+      // Only the pending reads on this card establish workspace access. Historical rows may carry legacy grants.
+      const coreFingerprints = updated.flatMap(a => a.status === 'approved' && a.access === 'read' &&
+        hyperBotIsCoreTool(a.tool) && a.fingerprint ? [a.fingerprint] : []);
+      (message.turnDecisions ??= []).push({ ...decision, runId, coreFingerprints: [...new Set(coreFingerprints)] });
       return updated;
     });
   }
@@ -839,6 +842,9 @@ export class HyperBotsStore {
     if (!current || !from.includes(current.status)) return null;
     return this.mutate((st) => {
       const a = st.approvals.find((x) => x.id === id)!;
+      // A reopened cloud card is a new decision. A click on the old card must never approve the new target.
+      // The run and tool call IDs still identify the same operation across retries and restarts.
+      if (to === 'pending' && a.roomId.startsWith('hypercloud:')) a.id = randomUUID();
       a.status = to; a.updatedAt = now();
       if (patch.decidedBy !== undefined) a.decidedBy = patch.decidedBy;
       if (patch.result !== undefined) a.result = patch.result;

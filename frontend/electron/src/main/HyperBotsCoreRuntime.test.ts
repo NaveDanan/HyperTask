@@ -172,6 +172,28 @@ describe('core tools in the bots runtime', () => {
     expect(t.list.runs).toBe(2);
   });
 
+  test('a completed legacy page read cannot widen a new Outlook-only decision', async () => {
+    const t = setup(input => {
+      const done = input.messages.filter(message => message.role === 'tool').length;
+      if (!input.tools.length) return say('Pages');
+      if (done === 0) return tools(call('load', HYPER_BOTS_CORE_LOADER, { domain: 'core-workspace' }));
+      if (done === 1) return tools(call('events', 'outlook_list_events'));
+      return done === 2 ? tools(call('pages', 'hypertask_list_pages')) : say('Done.');
+    }, 'supervised');
+    const runId = await t.post('Check my calendar and pages');
+    const [events] = t.store.listApprovals({ runId });
+    // A previous release may have stamped a historical read as owner-approved by a sibling's turn decision.
+    const { approval } = t.store.createApproval({ runId, toolCallId: 'legacy', roomId: events!.roomId, botId: events!.botId,
+      turnId: events!.turnId, tool: 'hypertask_list_pages', access: 'read', args: {}, summary: 'Old pages',
+      status: 'approved', decidedBy: 'owner', fingerprint: where.workspace });
+    t.store.transitionApproval(approval.id, ['approved'], 'done');
+    t.runtime.decide(events!.id, true);
+    await t.runtime.idle();
+    expect(t.list.runs).toBe(0);
+    expect(t.store.findApproval(runId, 'pages')).toMatchObject({ status: 'pending', decidedBy: null });
+    expect(t.store.findApproval(runId, 'pages')?.turnId).toBeUndefined();
+  });
+
   test('revoking a core read cannot reuse a turn approved only for Outlook', async () => {
     const t = setup((_input, n) => n === 1 ? tools(call('load', HYPER_BOTS_CORE_LOADER, { domain: 'core-workspace' }))
       : n === 2 ? tools(call('events', 'outlook_list_events'), call('pages', 'hypertask_list_pages'), call('create', 'hypertask_create_page')) : say('Done.'),
