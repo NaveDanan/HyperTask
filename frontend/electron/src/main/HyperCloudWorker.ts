@@ -88,7 +88,6 @@ export class HyperCloudWorker {
       this.queued.delete(id);
       const controller = new AbortController();
       this.active.set(id, controller);
-      this.activeRuns.set(id, run);
       void this.run(run, controller).catch(() => {}).finally(() => {
         this.active.delete(id);
         this.activeRuns.delete(id);
@@ -100,13 +99,14 @@ export class HyperCloudWorker {
 
   async approvals() {
     const identity = this.client.identity();
-    if (!identity || this.active.size === 0) return [];
+    if (!identity || this.activeRuns.size === 0) return [];
     const { user, runtime } = await this.hub.current();
     if (user.userId !== identity.accountId || this.client.identity()?.userId !== identity.userId) return [];
-    const pending = runtime.cloudApprovals().filter(approval => {
-      const active = this.active.get(approval.roomId.slice('hypercloud:'.length));
-      return active && !active.signal.aborted;
-    });
+    const verified = (approval: { roomId: string }) => {
+      const id = approval.roomId.slice('hypercloud:'.length);
+      return this.activeRuns.has(id) && this.active.get(id)?.signal.aborted === false;
+    };
+    const pending = runtime.cloudApprovals().filter(verified);
     // The owner sees which room asked, who asked, and the name the room knows the bot by.
     const rooms = new Map<string, Promise<string>>();
     const members = new Map<string, Promise<Map<string, string>>>();
@@ -123,7 +123,7 @@ export class HyperCloudWorker {
     }));
     // The lookups above are async; never return one account's requests after a switch.
     const current = await this.hub.current();
-    return current.user.userId === identity.accountId && this.client.identity()?.userId === identity.userId ? enriched : [];
+    return current.user.userId === identity.accountId && this.client.identity()?.userId === identity.userId ? enriched.filter(verified) : [];
   }
 
   private async sharedHistory(grant: HyperCloudGrant, signal: AbortSignal) {
@@ -162,7 +162,7 @@ export class HyperCloudWorker {
     signal.throwIfAborted();
     if (grant.started && saved !== grant.leaseToken) return;
     if (grant.run.id !== run.id || grant.run.workspaceId !== run.workspaceId || grant.run.roomId !== run.roomId ||
-        grant.run.ownerId !== run.ownerId || grant.run.botId !== run.botId || grant.run.requestedBy !== run.requestedBy) return;
+        grant.run.displayName !== run.displayName || grant.run.ownerId !== run.ownerId || grant.run.botId !== run.botId || grant.run.requestedBy !== run.requestedBy) return;
     this.journal.save(identity, run.id, grant.leaseToken);
     const credentials = { ...key, leaseToken: grant.leaseToken };
     let deadline = Date.parse(grant.leaseUntil);
@@ -206,9 +206,13 @@ export class HyperCloudWorker {
       signal.throwIfAborted();
       await runtime.prepareCloudRun({
         id: run.id, botId: grant.run.botId, prompt: grant.prompt, history,
-        audience: run.roomId ? JSON.stringify([run.workspaceId, run.roomId, run.ownerId, run.requestedBy]) : null,
+        audience: run.roomId ? JSON.stringify([run.workspaceId, run.roomId, run.ownerId, run.requestedBy, run.displayName]) : null,
         started: grant.started, capabilities: grant.capabilities,
       });
+      signal.throwIfAborted();
+      // Restored requests already exist, so the runtime may not emit a new approval.
+      this.activeRuns.set(run.id, grant.run);
+      this.client.emit({ type: 'approvals_changed' });
       const scheduleHeartbeat = () => {
         heartbeat = setTimeout(() => {
           void renew().then(scheduleHeartbeat).catch(() => {});

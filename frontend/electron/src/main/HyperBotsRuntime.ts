@@ -1410,6 +1410,9 @@ export class HyperBotsRuntime {
     const roomId = cloudRoom(input.id);
     const bot = this.bot(input.botId);
     if (!bot) throw new HyperBotsRuntimeError('not_found', 'The scheduled or contributed bot is no longer configured.');
+    if (input.capabilities != null && !input.audience) {
+      throw new HyperBotsRuntimeError('invalid', 'A contributed bot needs a shared room.');
+    }
     // A shared run never gets core tools or their catalog, whatever its capability list says.
     if (input.capabilities?.some(name => hyperBotIsFileTool(name) || hyperBotIsCoreTool(name) || name === HYPER_BOTS_CORE_LOADER || !this.hasTool(this.settings(), bot.id, name))) {
       throw new HyperBotsRuntimeError('invalid', 'The contributed bot no longer has all of its shared capabilities.');
@@ -1452,6 +1455,7 @@ export class HyperBotsRuntime {
     const reply = approvals.find(a => a.tool === HYPER_CLOUD_REPLY_APPROVAL);
     const status = approvals.some(a => a.status === 'unknown' && a.access === 'write') ? 'failed'
       : approvals.some(a => a.status === 'denied') ? 'cancelled'
+      : local.status === 'failed' ? 'failed'
       : reply?.status === 'skipped' ? 'cancelled'
       // Only a completed reply decision survives recovery. A legacy completed run has no permission to publish.
       : shared && local.status === 'done' && (reply?.status !== 'done' || reply.decidedBy !== 'owner') ? 'failed'
@@ -1459,7 +1463,7 @@ export class HyperBotsRuntime {
       // A discarded owner gate (revoked access) never counts as approval.
       : approvals.some(a => a.tool === HYPER_CLOUD_RUN_APPROVAL && a.status !== 'pending' && a.status !== 'approved') ? 'cancelled'
       : approvals.some(a => a.status === 'pending') ? 'awaiting_owner_approval'
-      : local.status === 'failed' ? 'failed' : 'running';
+      : 'running';
     const result = status === 'succeeded' ? this.store.findMessage(roomId, 'run:' + local.id)?.text : undefined;
     if (shared && status === 'succeeded' && result !== reply?.summary) return { status: 'failed', result: undefined } as const;
     return { status, result } as const;
