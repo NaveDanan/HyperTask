@@ -128,6 +128,15 @@ const fromRow = (a: Account) => row('From', a.name && a.name !== a.address ? `${
 
 /** Re-read right before the call: it runs only if the account and item still match what the owner approved. */
 type Prepared<X> = HyperBotsBinding & { card: HyperBotsCardRow[]; account: Account; extra: X };
+// Check parsed arguments again on resume. Keep natural RTL text and emoji, but reject
+// hidden tags, direction overrides and control characters that can misrepresent the card.
+function checkOutlookText(value: unknown): void {
+  if (typeof value === 'string' && /(?![\t\n\r\u200c\u200d])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u034f\u{e0100}-\u{e01ef}]/u.test(value)) {
+    throw new HyperBotsToolError('refused', 'Outlook changes cannot contain hidden control characters. Review the text and try again.');
+  }
+  if (value && typeof value === 'object') Object.values(value).forEach(checkOutlookText);
+}
+
 function writeTool<A, X>(spec: {
   name: HyperBotsToolName; description: string; parameters: Record<string, unknown>; schema: z.ZodType<A>; delivery?: true;
   /** The items the call acts on: each must be one the bot was shown by an approved read (HyperBotsRuntime checks). */
@@ -144,6 +153,7 @@ function writeTool<A, X>(spec: {
     ...(spec.targets ? { targets: (args: unknown) => spec.targets!(args as A) } : {}),
     async bind(args, signal) {
       signal.throwIfAborted();
+      checkOutlookText(args);
       const p = await spec.prepare(args as A);
       const draft = spec.delivery && (args as { draftOnly?: boolean }).draftOnly;
       return { destination: p.destination, fingerprint: p.fingerprint, card: draft ? [...p.card, row('Delivery', 'Save to Drafts')] : p.card,
@@ -151,6 +161,7 @@ function writeTool<A, X>(spec: {
     },
     async run(args, signal, approved, options) {
       signal.throwIfAborted();
+      checkOutlookText(args);
       // Only reads happen here, so whatever fails, nothing was written.
       let p: Prepared<X>;
       try { p = await spec.prepare(args as A); }

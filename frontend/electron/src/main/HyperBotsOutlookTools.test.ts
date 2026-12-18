@@ -54,6 +54,19 @@ const failsWith = async (run: Promise<unknown>, kind: string, pattern?: RegExp) 
   if (pattern) expect((error as Error).message).toMatch(pattern);
 };
 
+it('rejects concealed text in outbound messages before contacting Outlook', async () => {
+  const { tool, request } = setup();
+  const send = tool('outlook_send_message');
+  const args = { to: ['lee@corp.example'], subject: 'Meeting', body: 'שלום Lee\nSee you soon 👋 👩‍💻' };
+  expect(send.parse(args)).toMatchObject(args);
+  for (const hidden of ['\u202e', '\u2028', '\u061c', '\u200e', '\u200f', '\u00ad', '\u200b', '\u0000', '\u{e0041}']) {
+    const parsed = send.parse({ ...args, body: 'Hello' + hidden + 'Lee' });
+    await failsWith(send.bind(parsed, signal), 'refused', /hidden/i);
+    await failsWith(send.run(parsed, signal, 'saved', { delivery: 'send' }), 'refused', /hidden/i);
+  }
+  expect(request).not.toHaveBeenCalled();
+});
+
 it('offers every Outlook tool once, reads as reads and writes as writes', () => {
   const { tools } = setup();
   expect(Object.keys(tools).sort()).toEqual(['outlook_cancel_event', 'outlook_create_event', 'outlook_create_mail_folder', 'outlook_delete_event', 'outlook_delete_message', 'outlook_forward_event', 'outlook_forward_message', 'outlook_get_event',
