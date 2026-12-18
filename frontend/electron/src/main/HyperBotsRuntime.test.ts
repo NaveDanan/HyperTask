@@ -2133,6 +2133,33 @@ describe('HyperCloud shared runs', () => {
     expect(runtime.cloudApprovals()).toEqual([]);
   });
 
+  test('a renamed cloud target requires the new card even if the earlier click arrives again', async () => {
+    const t = setup((_input, n) => n === 1 ? tools(call('read', 'outlook_list_events')) : say('Done.'));
+    let target = 'Original calendar';
+    t.ev.bind = async () => ({ destination: target, fingerprint: target });
+    const id = randomUUID();
+    const context = { signal: new AbortController().signal, capabilities: null, requestedByOwner: false, beforeEffect: async () => {} };
+    await t.runtime.prepareCloudRun({ id, botId: 'scout', prompt: 'Check calendar', history: '', audience: 'room A', started: false, capabilities: null });
+    t.runtime.decide(t.runtime.cloudApprovals()[0]!.id, true);
+    t.runtime.resumeCloudRun(id, context);
+    await t.runtime.idle();
+    const [old] = t.runtime.cloudApprovals();
+    expect(old?.destination).toBe(target);
+    target = 'Renamed calendar';
+    t.runtime.decide(old!.id, true);
+    t.runtime.resumeCloudRun(id, context);
+    await t.runtime.idle();
+    const [current] = t.runtime.cloudApprovals();
+    expect(current?.destination).toBe(target);
+    expect(() => t.runtime.decide(old!.id, true)).toThrow();
+    expect(t.ev.runs).toBe(0);
+    t.runtime.decide(current!.id, true);
+    t.runtime.resumeCloudRun(id, context);
+    await t.runtime.idle();
+    expect(t.ev.runs).toBe(1);
+    await t.runtime.stop();
+  });
+
   test('a shared schedule with no capability list cannot auto-read mail or publish a reply', async () => {
     const t = setup((_input, n) => n === 1 ? tools(call('read', 'outlook_list_events')) : say('Private schedule'), { settings: { permissionLevel: 'full' } });
     const id = randomUUID();

@@ -138,9 +138,11 @@ export class HyperCloudWorker {
         ...(approval.card ?? []),
       ] };
     }));
-    // The lookups above are async; never return one account's requests after a switch.
+    // The owner may have decided a card or switched accounts during the lookups.
     const current = await this.hub.current();
-    return current.user.userId === identity.accountId && this.client.identity()?.userId === identity.userId ? enriched.filter(verified) : [];
+    if (current.runtime !== runtime || current.user.userId !== identity.accountId || this.client.identity()?.userId !== identity.userId) return [];
+    const stillPending = new Set(runtime.cloudApprovals().map(row => row.id));
+    return enriched.filter(row => stillPending.has(row.id) && verified(row));
   }
 
   private async sharedHistory(grant: HyperCloudGrant, signal: AbortSignal) {
