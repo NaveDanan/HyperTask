@@ -110,7 +110,8 @@ describe('bot_artifact_template_create', () => {
   it('lists the template, reference and destination on the approval card', async () => {
     const { create } = await fixture();
     const { binding } = await create(input);
-    expect(binding).toMatchObject({ destination: 'Saved file templates (this account)', newFilesOnly: true });
+    expect(binding.destination).toBe('Saved file templates (this account)');
+    expect(binding.newFilesOnly).toBeUndefined();
     expect(binding.card).toContainEqual({ label: 'Template', value: 'Brand Report (artifact-template-brand-report)' });
     expect(binding.card!.find(row => row.label === 'Reference')!.value).toContain('brand.docx');
   });
@@ -413,11 +414,14 @@ describe('bot_artifact_inspect with templateId', () => {
 
 describe('bot_artifact_template_create approval', () => {
   /** A runtime whose bot proposes one template save in the first turn. */
-  async function propose(policy: { level?: 'supervised' | 'full'; allow?: boolean } = {}) {
+  async function propose(policy: { level?: 'supervised' | 'full'; allow?: boolean; afterRead?: boolean } = {}) {
     const { root, workspace, templates, bridge, createTemplate } = await fixture();
     const tools = [...hyperBotArtifactTemplateTools(workspace, bridge, templates), ...hyperBotFileTools(workspace)];
-    const complete = vi.fn<HyperBotsEngine['complete']>()
-      .mockResolvedValueOnce({ message: { role: 'assistant', content: null, tool_calls: [{ id: 'save', type: 'function', function: { name: 'bot_artifact_template_create', arguments: JSON.stringify(input) } }] }, finishReason: 'tool_calls' })
+    const complete = vi.fn<HyperBotsEngine['complete']>();
+    if (policy.afterRead) complete.mockResolvedValueOnce({
+      message: { role: 'assistant', content: null, tool_calls: [{ id: 'read', type: 'function', function: { name: 'bot_list_files', arguments: '{}' } }] }, finishReason: 'tool_calls',
+    });
+    complete.mockResolvedValueOnce({ message: { role: 'assistant', content: null, tool_calls: [{ id: 'save', type: 'function', function: { name: 'bot_artifact_template_create', arguments: JSON.stringify(input) } }] }, finishReason: 'tool_calls' })
       .mockResolvedValue({ message: { role: 'assistant', content: 'Done.' }, finishReason: 'stop' });
     const runtime = new HyperBotsRuntime({ store: new HyperBotsStore(path.join(root, 'state.json')), workspace, engine: { complete }, tools: new HyperBotsTools(tools), defaultModel: async () => 'model' });
     const settings = runtime.settings();
@@ -440,6 +444,19 @@ describe('bot_artifact_template_create approval', () => {
       expect(templates.list()).toEqual([]);
       await runtime.stop();
     }
+  });
+
+  it('asks before saving an account-wide template after a file read even with saved Allow', async () => {
+    const { runtime, approval, createTemplate, templates } = await propose({ level: 'full', allow: true, afterRead: true });
+    expect(runtime.snapshot('dm-scout').approvals).toContainEqual(expect.objectContaining({ tool: 'bot_list_files', status: 'done' }));
+    expect(approval).toMatchObject({ status: 'pending', decidedBy: null });
+    expect(approval.turnId).toBeUndefined();
+    expect(createTemplate).not.toHaveBeenCalled();
+    expect(templates.list()).toEqual([]);
+    runtime.decide(approval.id, true);
+    await runtime.idle();
+    expect(createTemplate).toHaveBeenCalledTimes(1);
+    await runtime.stop();
   });
 
   it('runs without a card only when the owner explicitly allowed the tool', async () => {

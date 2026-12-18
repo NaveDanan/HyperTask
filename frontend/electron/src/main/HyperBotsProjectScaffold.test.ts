@@ -157,7 +157,10 @@ describe('hypertask_create_project approval card', () => {
   it('lists every view, page, task and file the setup creates', async () => {
     const { tool, tasks } = await fixture();
     const args = tool.parse(setup) as Parameters<typeof tasks.bindCreateProject>[0];
-    const card = (await tasks.bindCreateProject(args, signal)).card!;
+    const binding = await tasks.bindCreateProject(args, signal);
+    expect(binding.projectWrite).toBe(true);
+    expect((await tasks.bindCreateProject({ ...args, files: undefined }, signal)).projectWrite).toBeUndefined();
+    const card = binding.card!;
     const row = (label: string) => card.find(item => item.label === label)?.value ?? '';
     expect(row('Views')).toBe('Kanban, Gantt, Calendar, Table');
     expect(row('Description')).toContain('See homepage');
