@@ -56,6 +56,22 @@ function mount(element: React.ReactElement) {
   return container;
 }
 
+it('distinguishes starting a shared run from posting the full plain-text answer', () => {
+  const onDecide = vi.fn();
+  const summary = 'Review <details>\n' + 'long content '.repeat(300) + 'end';
+  const request = makeApproval(1, { tool: 'hypercloud_run' });
+  const reply = makeApproval(2, { tool: 'hypercloud_reply', summary, access: 'write' });
+  const view = mount(<>
+    <HyperBotsApprovalCard approval={request} botName="Scout" busy={false} onDecide={onDecide} />
+    <HyperBotsApprovalCard approval={reply} botName="Scout" busy={false} onDecide={onDecide} />
+  </>);
+  expect(view.querySelectorAll('.hb-approval__summary')[1]?.textContent).toBe(summary);
+  expect(view.textContent).toContain('Start request');
+  const post = [...view.querySelectorAll('button')].find(button => button.textContent === 'Post reply');
+  act(() => post!.click());
+  expect(onDecide).toHaveBeenCalledWith(reply.id, true);
+});
+
 describe('hyperBotFormatApprovalSummary', () => {
   const list = (args: Record<string, unknown>, summary: string) => ({ tool: 'outlook_list_messages', access: 'read' as const, args, summary });
   // Intl puts narrow and thin no-break spaces around times and range dashes.

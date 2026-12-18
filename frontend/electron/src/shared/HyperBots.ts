@@ -546,6 +546,7 @@ export interface HyperBotsRunSummary {
 }
 // 'skipped': the call was never made because the bot lost the tool or the request no longer applies.
 export const HYPER_CLOUD_RUN_APPROVAL = 'hypercloud_run';
+export const HYPER_CLOUD_REPLY_APPROVAL = 'hypercloud_reply';
 
 export type HyperBotsApprovalStatus = 'pending' | 'approved' | 'denied' | 'executing' | 'done' | 'failed' | 'unknown' | 'skipped';
 export interface HyperBotsApproval {
