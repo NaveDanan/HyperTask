@@ -1361,7 +1361,7 @@ export class HyperBotsRuntime {
     if (delivery !== undefined && delivery !== 'send' && delivery !== 'draft') throw new HyperBotsRuntimeError('invalid', 'Delivery must be send or draft.');
     if (current.turnId) {
       if (delivery && !approved) throw new HyperBotsRuntimeError('invalid', 'Approval is required to choose mail delivery.');
-      const batch = this.store.decideTurn(current.turnId, { approved, delivery: delivery ?? 'send' });
+      const batch = this.store.decideTurn(current.turnId, current.runId, { approved, delivery: delivery ?? 'send' });
       const decided = batch.find(a => a.id === approvalId);
       if (!decided) throw new HyperBotsRuntimeError('not_pending', 'This turn was already decided.');
       for (const approval of batch) this.emitApproval(approval);
@@ -1663,25 +1663,19 @@ export class HyperBotsRuntime {
     return trigger && this.ownerRequest(trigger)?.id;
   }
 
-  /**
-   * Whether the owner's approval of a turn's reads covers a new core read: only when the owner approved a core read of
-   * this turn with the same binding (core read fingerprints are the account and workspace), so reads approved for one
-   * workspace never carry into another workspace or account within the turn.
-   */
-  private turnCovers(run: HyperBotsRun, turnId: string, bound: HyperBotsBinding | null): boolean {
-    if (!bound?.fingerprint) return false;
-    return this.store.listApprovals({ roomId: run.roomId }).some(a => a.turnId === turnId && a.decidedBy === 'owner' && a.access === 'read' &&
-      a.status !== 'pending' && a.status !== 'denied' && hyperBotIsCoreTool(a.tool) && a.fingerprint === bound.fingerprint);
+  private outsideApprovedWorkspace(turn: ReturnType<HyperBotsStore['turnDecision']>, tool: string, fingerprint?: string | null) {
+    return turn?.approved && hyperBotIsCoreTool(tool) && (!fingerprint || !turn.coreFingerprints?.includes(fingerprint));
   }
 
   private reopenApproval(approval: HyperBotsApprovalRecord) {
     const turnId = approval.access === 'write' || requiresExplicitAllow(approval.tool) ? null : approval.turnId;
-    const turn = turnId ? this.store.turnDecision(turnId) : undefined;
-    if (turn) return this.store.transitionApproval(approval.id, ['approved'], turn.approved ? 'approved' : 'denied', {
+    const turn = turnId ? this.store.turnDecision(turnId, approval.runId) : undefined;
+    const outsideWorkspace = this.outsideApprovedWorkspace(turn, approval.tool, approval.fingerprint);
+    if (turn && !outsideWorkspace) return this.store.transitionApproval(approval.id, ['approved'], turn.approved ? 'approved' : 'denied', {
       decidedBy: 'owner', delivery: turn.approved ? hyperBotsMailDelivery(approval.tool, approval.args, turn.delivery) : null,
     });
     return this.store.transitionApproval(approval.id, ['approved'], 'pending', {
-      decidedBy: null, delivery: null, ...(turnId === null && { turnId }),
+      decidedBy: null, delivery: null, ...((turnId === null || outsideWorkspace) && { turnId: null }),
     });
   }
 
@@ -2030,7 +2024,7 @@ export class HyperBotsRuntime {
       let line: string;
       try { line = tool.summarize(args); } catch { line = tool.name; }
       if (turnId && this.store.listApprovals({ roomId: run.roomId, status: ['skipped'] })
-        .some(a => (a.turnId === turnId || a.runId === run.id) && a.tool === connector && a.error === DESTINATION_CHANGED)) {
+        .some(a => a.runId === run.id && a.tool === connector && a.error === DESTINATION_CHANGED)) {
         plan.push({ id: call.id, content: errJson(DESTINATION_CHANGED) });
         continue;
       }
@@ -2045,7 +2039,7 @@ export class HyperBotsRuntime {
       }
       // The destination is captured with the proposal and shown to the owner.
       let bound: HyperBotsBinding | null = null;
-      if (tool.bind && (tool.access === 'write' || !turnId || this.store.turnDecision(turnId)?.approved !== false)) {
+      if (tool.bind && (tool.access === 'write' || !turnId || this.store.turnDecision(turnId, run.id)?.approved !== false)) {
         try { bound = await tool.bind(args, signal, run.botId, { uploads: this.uploads(run) }); } catch (e) {
           if (signal.aborted) return null;
           plan.push({ id: call.id, content: errJson(`Could not prepare ${tool.name}; it was not called: ${errText(e)}`) }); continue;
@@ -2057,14 +2051,14 @@ export class HyperBotsRuntime {
         plan.push({ id: call.id, content: HYPER_BOTS_NO_TOOL });
         continue;
       }
-      const turn = turnId ? this.store.turnDecision(turnId) : undefined;
+      const turn = turnId ? this.store.turnDecision(turnId, run.id) : undefined;
       const projectShare = connector === PROJECT_SHARE;
       const review = this.needsReview(run, tool, bound);
       const allowed = !review && this.allowed(settings, run.botId, tool.name, fileWrite(bound));
       const localFile = hyperBotIsFileTool(connector);
       const standalone = review || localFile || hyperBotIsVaultTool(tool.name) || tool.access === 'write' || (!allowed && requiresExplicitAllow(tool.name))
         // An approved turn covers a core read only in the account and workspace the owner approved reads for.
-        || (!!turn?.approved && hyperBotIsCoreTool(tool.name) && !this.turnCovers(run, turnId!, bound));
+        || this.outsideApprovedWorkspace(turn, tool.name, bound?.fingerprint);
       const turnApproval = standalone ? undefined : turn;
       const auto = !shared && !projectShare && allowed && !turnApproval;
       const { approval, created } = this.store.createApproval({
@@ -2092,7 +2086,8 @@ export class HyperBotsRuntime {
 
   /** The tool message for an approval, running it if approved; null while it waits for the owner. */
   private async resolve(approvalId: string): Promise<string | null> {
-    const a = this.store.getApproval(approvalId)!;
+    const a = this.store.getApproval(approvalId);
+    if (!a) return null; // A reopened cloud card retired this decision ID.
     switch (a.status) {
       case 'approved': return this.runApproved(a);
       case 'pending': return null;
@@ -2171,7 +2166,9 @@ export class HyperBotsRuntime {
     const moved = (bound?.fingerprint ?? null) !== cur.fingerprint;
     // An approved mail write always carries the owner's Send or Save to Drafts; one without it is decided again.
     const undelivered = !!HYPER_BOTS_TOOLS[cur.tool as HyperBotsToolName]?.delivery && cur.delivery !== 'send' && cur.delivery !== 'draft';
-    if ((review || tool.access === 'write') && (cur.turnId || cur.decidedBy == null)) {
+    const turn = cur.turnId && cur.decidedBy === 'owner' ? this.store.turnDecision(cur.turnId, run.id) : undefined;
+    const unscoped = cur.turnId && cur.decidedBy !== 'policy' && (!turn?.approved || this.outsideApprovedWorkspace(turn, cur.tool, cur.fingerprint));
+    if (unscoped || ((review || tool.access === 'write') && (cur.turnId || cur.decidedBy == null))) {
       const back = this.store.transitionApproval(cur.id, ['approved'], 'pending', {
         turnId: null, decidedBy: null, delivery: null, destination: bound?.destination ?? cur.destination, ...(bound && { destinationText: bound.destinationText ?? null }),
         fingerprint: bound?.fingerprint ?? null, card: bound?.card ?? cur.card,

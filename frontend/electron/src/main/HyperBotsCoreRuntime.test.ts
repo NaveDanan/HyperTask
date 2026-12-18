@@ -172,6 +172,46 @@ describe('core tools in the bots runtime', () => {
     expect(t.list.runs).toBe(2);
   });
 
+  test('a completed legacy page read cannot widen a new Outlook-only decision', async () => {
+    const t = setup(input => {
+      const done = input.messages.filter(message => message.role === 'tool').length;
+      if (!input.tools.length) return say('Pages');
+      if (done === 0) return tools(call('load', HYPER_BOTS_CORE_LOADER, { domain: 'core-workspace' }));
+      if (done === 1) return tools(call('events', 'outlook_list_events'));
+      return done === 2 ? tools(call('pages', 'hypertask_list_pages')) : say('Done.');
+    }, 'supervised');
+    const runId = await t.post('Check my calendar and pages');
+    const [events] = t.store.listApprovals({ runId });
+    // A previous release may have stamped a historical read as owner-approved by a sibling's turn decision.
+    const { approval } = t.store.createApproval({ runId, toolCallId: 'legacy', roomId: events!.roomId, botId: events!.botId,
+      turnId: events!.turnId, tool: 'hypertask_list_pages', access: 'read', args: {}, summary: 'Old pages',
+      status: 'approved', decidedBy: 'owner', fingerprint: where.workspace });
+    t.store.transitionApproval(approval.id, ['approved'], 'done');
+    t.runtime.decide(events!.id, true);
+    await t.runtime.idle();
+    expect(t.list.runs).toBe(0);
+    expect(t.store.findApproval(runId, 'pages')).toMatchObject({ status: 'pending', decidedBy: null });
+    expect(t.store.findApproval(runId, 'pages')?.turnId).toBeUndefined();
+  });
+
+  test('revoking a core read cannot reuse a turn approved only for Outlook', async () => {
+    const t = setup((_input, n) => n === 1 ? tools(call('load', HYPER_BOTS_CORE_LOADER, { domain: 'core-workspace' }))
+      : n === 2 ? tools(call('events', 'outlook_list_events'), call('pages', 'hypertask_list_pages'), call('create', 'hypertask_create_page')) : say('Done.'),
+    'supervised', { hypertask_list_pages: 'allow' });
+    const runId = await t.post('Review my calendar and pages');
+    const approvals = t.store.listApprovals({ runId });
+    const pages = approvals.find(a => a.tool === 'hypertask_list_pages')!;
+    expect(pages).toMatchObject({ status: 'approved', decidedBy: 'policy' });
+    t.runtime.decide(approvals.find(a => a.tool === 'outlook_list_events')!.id, true);
+    await t.runtime.idle();
+    const settings = t.runtime.settings();
+    settings.bots[0]!.toolPolicies = { hypertask_list_pages: 'ask' };
+    t.runtime.saveSettings(settings);
+    expect(t.store.getApproval(pages.id)).toMatchObject({ status: 'pending', decidedBy: null });
+    expect(t.store.getApproval(pages.id)?.turnId).toBeUndefined();
+    expect(t.list.runs).toBe(0);
+  });
+
   test('a shared HyperCloud run never gets core tools or their catalog', async () => {
     const t = setup((_input, n) => n === 1 ? tools(call('use', 'hypertask_list_pages'), call('load', HYPER_BOTS_CORE_LOADER, { domain: 'core-workspace' })) : say('Done.'), 'full');
     await expect(t.runtime.prepareCloudRun({ id: randomUUID(), botId: 'scout', prompt: 'List pages', history: '', audience: 'room A', started: false, capabilities: ['hypertask_list_pages'] }))
