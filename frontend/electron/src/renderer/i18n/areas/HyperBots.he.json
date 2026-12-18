@@ -344,6 +344,9 @@
       "to": "אל",
       "recentCount": "החלטות אחרונות ({count})",
       "row": {
+        "shared-room": "חדר משותף",
+        "requested-by": "מגיש הבקשה",
+        "shared-as": "שם הבוט בחדר",
         "action": "פעולה",
         "add": "הוספה",
         "add-categories": "הוספת קטגוריות",

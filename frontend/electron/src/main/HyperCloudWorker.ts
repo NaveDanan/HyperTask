@@ -8,6 +8,8 @@ import type { HyperCloudJournal } from './HyperCloudJournal';
 const runnable = new Set(['queued', 'claimed', 'awaiting_owner_approval', 'running']);
 const terminal = new Set(['succeeded', 'failed', 'cancelled', 'expired']);
 const revoked = new Set(['not_found', 'workspace_access_denied', 'run_unavailable']);
+// Shared names are supplied by other users. Keep each identity on one line without direction overrides.
+const identityLabel = (value: string) => value.replace(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu, ' ').trim();
 
 export class HyperCloudWorker {
   private readonly active = new Map<string, AbortController>();
@@ -112,14 +114,29 @@ export class HyperCloudWorker {
     const members = new Map<string, Promise<Map<string, string>>>();
     const enriched = await Promise.all(pending.map(async approval => {
       const run = this.activeRuns.get(approval.roomId.slice('hypercloud:'.length));
-      if (!run?.roomId || (approval.tool !== HYPER_CLOUD_RUN_APPROVAL && approval.tool !== HYPER_CLOUD_REPLY_APPROVAL)) return approval;
+      if (!run?.roomId) return approval;
       const roomKey = run.workspaceId + '/' + run.roomId;
       if (!rooms.has(roomKey)) rooms.set(roomKey, this.client.rest(run.workspaceId, '/rooms/' + run.roomId, 'room').then(room => room.name));
       if (!members.has(run.workspaceId)) members.set(run.workspaceId, this.client.rest(run.workspaceId, '/members', 'members')
-        .then(list => new Map(list.map(member => [member.userId, member.name || member.email]))));
-      const [room, names] = await Promise.all([rooms.get(roomKey)!.catch(() => 'Shared room'), members.get(run.workspaceId)!.catch(() => new Map<string, string>())]);
-      const requester = run.requestedBy === run.ownerId ? 'you' : names.get(run.requestedBy) || 'a room member';
-      return { ...approval, destination: `${room} · asked by ${requester} · shared as ${run.displayName}` };
+        .then(list => new Map(list.map(member => {
+          const name = identityLabel(member.name);
+          const account = identityLabel(member.email) || member.userId;
+          return [member.userId, name && name !== account ? `${name} <${account}>` : account];
+        }))));
+      const [name, names] = await Promise.all([rooms.get(roomKey)!.catch(() => ''), members.get(run.workspaceId)!.catch(() => new Map<string, string>())]);
+      const room = identityLabel(name) || run.roomId;
+      const requester = run.requestedBy === run.ownerId ? 'you' : names.get(run.requestedBy) || run.requestedBy;
+      const bot = identityLabel(run.displayName) || run.botId;
+      if (approval.tool === HYPER_CLOUD_RUN_APPROVAL || approval.tool === HYPER_CLOUD_REPLY_APPROVAL) {
+        return { ...approval, destination: `${room} · asked by ${requester} · shared as ${bot}` };
+      }
+      // Keep the tool's actual destination and approved arguments intact.
+      return { ...approval, card: [
+        { label: 'Shared room', value: room },
+        { label: 'Requested by', value: requester },
+        { label: 'Shared as', value: bot },
+        ...(approval.card ?? []),
+      ] };
     }));
     // The lookups above are async; never return one account's requests after a switch.
     const current = await this.hub.current();

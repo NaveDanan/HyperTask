@@ -341,6 +341,9 @@
       "to": "to",
       "recentCount": "Recent decisions ({count})",
       "row": {
+        "shared-room": "Shared room",
+        "requested-by": "Requested by",
+        "shared-as": "Shared as",
         "action": "Action",
         "add": "Add",
         "add-categories": "Add categories",
