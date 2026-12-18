@@ -2,7 +2,7 @@ import { tr, plural } from '@/i18n';
 import {
   HYPER_BOTS_TOOLS,
   HYPER_BOTS_TOOL_GROUPS,
-  HYPER_CLOUD_RUN_APPROVAL,
+  HYPER_CLOUD_RUN_APPROVAL, HYPER_CLOUD_REPLY_APPROVAL,
   hyperBotsDraftOnly,
   type HyperBotsApproval,
   type HyperBotsCardRow,
@@ -96,7 +96,7 @@ function patchPhrase(counts: Partial<Record<HyperBotPatchKind, number>>, button:
 }
 
 export function hyperBotApprovalRisk(approval: ApprovalShape): HyperBotApprovalRisk {
-  if (approval.tool === HYPER_CLOUD_RUN_APPROVAL) {
+  if (approval.tool === HYPER_CLOUD_REPLY_APPROVAL) {
     return { level: 'high', kind: 'send', label: tr('hyperBots.approval.postsToRoom') };
   }
   const tool = HYPER_BOTS_TOOLS[approval.tool as keyof typeof HYPER_BOTS_TOOLS];
@@ -115,7 +115,8 @@ export function hyperBotApprovalRisk(approval: ApprovalShape): HyperBotApprovalR
 }
 
 export function hyperBotApprovalHeadlineAction(approval: ApprovalShape, locale?: string): string {
-  if (approval.tool === HYPER_CLOUD_RUN_APPROVAL) return tr('hyperBots.approval.replyInRoom');
+  if (approval.tool === HYPER_CLOUD_RUN_APPROVAL) return tr('hyperBots.approval.startInRoom');
+  if (approval.tool === HYPER_CLOUD_REPLY_APPROVAL) return tr('hyperBots.approval.replyInRoom');
   const operations = isPatch(approval) ? hyperBotPatchOperations(approval.card) : null;
   if (operations) return patchPhrase(operations, false, locale);
   if (hyperBotsDraftOnly(approval.tool, approval.args)) {
@@ -154,7 +155,8 @@ export function hyperBotFormatActors(names: readonly string[]): { text: string; 
 /** The refuse button records a denial on every card, so it always says so ("Don't allow"), never "Cancel". */
 export function hyperBotApprovalButtons(approval: ApprovalShape, locale?: string): HyperBotApprovalButtons {
   const decline = tr('hyperBots.approval.deny');
-  if (approval.tool === HYPER_CLOUD_RUN_APPROVAL) {
+  if (approval.tool === HYPER_CLOUD_RUN_APPROVAL) return { approve: tr('hyperBots.approval.startRequest'), decline };
+  if (approval.tool === HYPER_CLOUD_REPLY_APPROVAL) {
     return { approve: tr('hyperBots.approval.allowReply'), decline };
   }
   if (approval.tool === 'hypertask_share_project') {

@@ -174,16 +174,16 @@ describe('core tools in the bots runtime', () => {
 
   test('a shared HyperCloud run never gets core tools or their catalog', async () => {
     const t = setup((_input, n) => n === 1 ? tools(call('use', 'hypertask_list_pages'), call('load', HYPER_BOTS_CORE_LOADER, { domain: 'core-workspace' })) : say('Done.'), 'full');
-    await expect(t.runtime.prepareCloudRun({ id: randomUUID(), botId: 'scout', prompt: 'List pages', history: '', shared: true, started: false, capabilities: ['hypertask_list_pages'] }))
+    await expect(t.runtime.prepareCloudRun({ id: randomUUID(), botId: 'scout', prompt: 'List pages', history: '', audience: 'room A', started: false, capabilities: ['hypertask_list_pages'] }))
       .rejects.toThrow(/no longer has all/);
-    await expect(t.runtime.prepareCloudRun({ id: randomUUID(), botId: 'scout', prompt: 'List pages', history: '', shared: true, started: false, capabilities: [HYPER_BOTS_CORE_LOADER] }))
+    await expect(t.runtime.prepareCloudRun({ id: randomUUID(), botId: 'scout', prompt: 'List pages', history: '', audience: 'room A', started: false, capabilities: [HYPER_BOTS_CORE_LOADER] }))
       .rejects.toThrow(/no longer has all/);
 
     const id = randomUUID();
-    await t.runtime.prepareCloudRun({ id, botId: 'scout', prompt: 'List pages', history: '', shared: true, started: false, capabilities: null });
+    await t.runtime.prepareCloudRun({ id, botId: 'scout', prompt: 'List pages', history: '', audience: 'room A', started: false, capabilities: null });
     t.runtime.decide(t.runtime.cloudApprovals()[0]!.id, true);
     t.runtime.resumeCloudRun(id, { signal: new AbortController().signal, capabilities: null, requestedByOwner: true, beforeEffect: async () => {} });
-    await vi.waitFor(() => expect(t.runtime.cloudRunState(id)?.status).toBe('succeeded'));
+    await vi.waitFor(() => expect(t.runtime.cloudRunState(id)?.status).toBe('awaiting_owner_approval'));
     expect(names(t.calls[0]!)).toEqual(['outlook_list_events']);
     expect(t.calls[0]!.messages[0]!.content).not.toContain(HYPER_BOTS_CORE_LOADER);
     expect(results(t.calls[1]!)).toHaveLength(2);
