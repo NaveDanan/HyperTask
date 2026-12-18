@@ -2,7 +2,7 @@ import { tr } from '@/i18n';
 import type { HyperBotUpload } from '@shared/HyperBotFiles';
 import { hyperBotSafeChatCredential } from '@shared/HyperBotSecrets';
 import type { IpcResult } from '@shared/api';
-import { HYPER_BOTS_EDIT_CHANGED, type HyperBotsApi, type HyperBotsDelivery, type HyperBotsEvent, type HyperBotsMessage, type HyperBotsSettings, type HyperBotsSnapshot } from '@shared/HyperBots';
+import { HYPER_BOTS_EDIT_CHANGED, hyperBotApprovalGroupKey, type HyperBotsApi, type HyperBotsDelivery, type HyperBotsEvent, type HyperBotsMessage, type HyperBotsSettings, type HyperBotsSnapshot } from '@shared/HyperBots';
 /**
  * How an edit ended. A refusal may carry its reason; when it was refused because the chat changed, `seenMessageId` is
  * the newest message now shown, for the open editor to save against next.
@@ -40,7 +40,7 @@ export const hyperBotsPreviewText = (text: string) => text.replace(/```[\s\S]*?`
 export function hyperBotsRoomSummary(snapshot: HyperBotsSnapshot, unread = false): HyperBotsRoomSummary {
   const last = snapshot.messages.at(-1);
   return { preview: last ? hyperBotsPreviewText(last.text) : '',
-    pendingApprovals: new Set(snapshot.approvals.filter(row => row.status === 'pending').map(row => row.turnId ?? row.id)).size,
+    pendingApprovals: new Set(snapshot.approvals.filter(row => row.status === 'pending').map(hyperBotApprovalGroupKey)).size,
     activeRun: snapshot.runs.some(row => row.status === 'queued' || row.status === 'running'), unread };
 }
 export interface HyperBotsViewState {

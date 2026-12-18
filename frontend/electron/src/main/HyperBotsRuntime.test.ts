@@ -558,6 +558,49 @@ describe('runtime', () => {
     expect(end.approvals.filter(a => a.status === 'pending')).toHaveLength(0);
   });
 
+  test('group read approvals and later reads stay with the bot the owner chose', async () => {
+    const settings = testSettings();
+    settings.bots[1]!.tools = ['outlook_list_events'];
+    const t = setup(c => {
+      const step = toolMsgs(c).length;
+      return step < 2 ? tools(call('events-' + step, 'outlook_list_events')) : say('Done.');
+    }, { settings });
+    await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: 'Check my calendar' });
+    await t.runtime.idle();
+    const pending = t.store.listApprovals({ status: ['pending'] });
+    expect(pending).toHaveLength(2);
+    expect(t.runtime.snapshot('ops', 20).roomSummaries?.ops.pendingApprovals).toBe(2);
+    t.runtime.decide(pending.find(a => a.botId === 'scout')!.id, true);
+    await t.runtime.idle();
+    expect(t.ev.runs).toBe(2);
+    const sibling = pending.find(a => a.botId === 'scribe')!;
+    expect(t.store.getApproval(sibling.id)).toMatchObject({ status: 'pending', decidedBy: null });
+    t.runtime.decide(sibling.id, false);
+    await t.runtime.idle();
+    expect(t.store.listApprovals({ runId: sibling.runId }).map(a => a.status)).toEqual(['denied', 'denied']);
+    expect(t.ev.runs).toBe(2);
+  });
+
+  test('a late read from a second bot cannot use the first bot’s approval', async () => {
+    const settings = testSettings();
+    settings.bots[1]!.tools = ['outlook_list_events'];
+    const t = setup(c => toolMsgs(c).length ? say('Done.') : tools(call('events', 'outlook_list_events')), { settings });
+    const complete = t.engine.complete;
+    let release!: () => void;
+    const delayed = new Promise<void>(resolve => { release = resolve; });
+    t.engine.complete = async (input, signal) => {
+      if (input.model === 'm-scribe') await delayed;
+      return complete(input, signal);
+    };
+    await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: 'Check my calendar' });
+    await vi.waitFor(() => expect(t.store.listApprovals({ status: ['pending'] })).toHaveLength(1));
+    t.runtime.decide(t.store.listApprovals({ status: ['pending'] })[0]!.id, true);
+    release();
+    await t.runtime.idle();
+    expect(t.ev.runs).toBe(1);
+    expect(t.store.listApprovals({ status: ['pending'] })).toMatchObject([{ botId: 'scribe', decidedBy: null }]);
+  });
+
   test('a voice group sees all initial runs and a connector write has an independent decision', async () => {
     const t = setup(c => {
       const name = c.model === 'm-scout' ? 'outlook_list_events' : 'jira_create_issue';
@@ -1205,6 +1248,29 @@ describe('audit regressions', () => {
     await resumed.idle();
     expect(write.runs).toBe(1);
     await resumed.stop();
+  });
+
+  test('restart asks again for an approved read with only a legacy room-wide decision', async () => {
+    const temp = tempStore();
+    try {
+      const store = new HyperBotsStore(temp.file);
+      store.saveSettings(testSettings());
+      const run = pendingRun(store, 'scout', [call('r', 'outlook_list_events')]);
+      const { approval } = store.createApproval({ runId: run.id, roomId: 'ops', botId: 'scout', toolCallId: 'r',
+        tool: 'outlook_list_events', access: 'read', args: {}, summary: 'Events', turnId: run.triggerMessageId,
+        status: 'approved', decidedBy: 'owner' });
+      const state = JSON.parse(readFileSync(temp.file, 'utf8'));
+      state.messages[0].turnDecision = { approved: true, delivery: 'send' };
+      writeFileSync(temp.file, JSON.stringify(state));
+      const t = setup(() => say('Done.'), { store: new HyperBotsStore(temp.file) });
+      t.runtime.start();
+      await t.runtime.idle();
+      expect(t.ev.runs).toBe(0);
+      expect(t.store.getApproval(approval.id)).toMatchObject({ status: 'pending', decidedBy: null });
+      t.runtime.decide(approval.id, true);
+      await t.runtime.idle();
+      expect(t.ev.runs).toBe(1);
+    } finally { temp.done(); }
   });
 
   test.each(['policy', 'turn', null] as const)('a restart cannot send mail on a saved %s decision', async decision => {
@@ -2065,6 +2131,33 @@ describe('HyperCloud shared runs', () => {
     await runtime.idle();
     expect(runtime.cloudRunState(input.id)).toEqual({ status: 'failed', result: undefined });
     expect(runtime.cloudApprovals()).toEqual([]);
+  });
+
+  test('a renamed cloud target requires the new card even if the earlier click arrives again', async () => {
+    const t = setup((_input, n) => n === 1 ? tools(call('read', 'outlook_list_events')) : say('Done.'));
+    let target = 'Original calendar';
+    t.ev.bind = async () => ({ destination: target, fingerprint: target });
+    const id = randomUUID();
+    const context = { signal: new AbortController().signal, capabilities: null, requestedByOwner: false, beforeEffect: async () => {} };
+    await t.runtime.prepareCloudRun({ id, botId: 'scout', prompt: 'Check calendar', history: '', audience: 'room A', started: false, capabilities: null });
+    t.runtime.decide(t.runtime.cloudApprovals()[0]!.id, true);
+    t.runtime.resumeCloudRun(id, context);
+    await t.runtime.idle();
+    const [old] = t.runtime.cloudApprovals();
+    expect(old?.destination).toBe(target);
+    target = 'Renamed calendar';
+    t.runtime.decide(old!.id, true);
+    t.runtime.resumeCloudRun(id, context);
+    await t.runtime.idle();
+    const [current] = t.runtime.cloudApprovals();
+    expect(current?.destination).toBe(target);
+    expect(() => t.runtime.decide(old!.id, true)).toThrow();
+    expect(t.ev.runs).toBe(0);
+    t.runtime.decide(current!.id, true);
+    t.runtime.resumeCloudRun(id, context);
+    await t.runtime.idle();
+    expect(t.ev.runs).toBe(1);
+    await t.runtime.stop();
   });
 
   test('a shared schedule with no capability list cannot auto-read mail or publish a reply', async () => {

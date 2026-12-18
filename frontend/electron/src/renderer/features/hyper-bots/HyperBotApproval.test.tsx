@@ -8,6 +8,7 @@ import { HYPER_BOTS_DEFAULT_SETTINGS, type HyperBotsApproval } from '@shared/Hyp
 import { HyperBotsApprovalCard, HyperBotTurnApproval } from './HyperBotApproval';
 import { hyperBotApprovalButtons, hyperBotApprovalHeadlineAction, hyperBotApprovalRisk, hyperBotFormatApprovalSummary, hyperBotTurnHeadlineAction } from './HyperBotApprovalFormat';
 import { HyperBotMenu } from './HyperBotMenu';
+import { HyperCloudBots } from './HyperCloudBots';
 
 const css = readFileSync('src/renderer/features/hyper-bots/HyperBot.css', 'utf8');
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -55,6 +56,28 @@ function mount(element: React.ReactElement) {
   mounted = { root, container };
   return container;
 }
+
+it('keeps the latest cloud card when an older requester lookup finishes last', async () => {
+  let finish!: (cards: HyperBotsApproval[]) => void;
+  const slow = new Promise<HyperBotsApproval[]>(resolve => { finish = resolve; });
+  let refresh!: () => void;
+  vi.stubGlobal('hypertask', {
+    hyperBots: { open: async () => ({ ok: false }), onEvent: () => () => {} },
+    hyperCloud: {
+      act: async () => ({ userId: 'owner', workspaces: [], status: 'connected' }),
+      onEvent: (notify: (event: { type: string }) => void) => { refresh = () => notify({ type: 'approvals_changed' }); return () => {}; },
+      approvals: vi.fn().mockReturnValueOnce(slow).mockResolvedValue([makeApproval(2, { destination: 'Current folder' })]),
+    },
+  });
+  try {
+    const view = mount(<HyperCloudBots>Private</HyperCloudBots>);
+    await act(async () => refresh());
+    expect(view.textContent).toContain('Current folder');
+    await act(async () => finish([makeApproval(1, { destination: 'Old folder' })]));
+    expect(view.textContent).toContain('Current folder');
+    expect(view.textContent).not.toContain('Old folder');
+  } finally { vi.unstubAllGlobals(); }
+});
 
 it('distinguishes starting a shared run from posting the full plain-text answer', () => {
   const onDecide = vi.fn();
