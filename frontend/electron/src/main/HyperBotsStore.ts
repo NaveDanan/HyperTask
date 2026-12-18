@@ -6,7 +6,7 @@ import { z } from 'zod';
 import type {
   HyperBotsAccess, HyperBotsApproval, HyperBotsApprovalStatus, HyperBotsCardRow, HyperBotsDelivery, HyperBotsDisplayText, HyperBotsMessage, HyperBotsRunStatus, HyperBotsRunSummary, HyperBotsSettings,
 } from '@shared/HyperBots';
-import { HYPER_BOTS_EDIT_CHANGED, HYPER_BOTS_STEP_LIMIT, hyperBotsMailDelivery } from '@shared/HyperBots';
+import { HYPER_BOTS_EDIT_CHANGED, HYPER_BOTS_STEP_LIMIT, hyperBotApprovalGroupKey, hyperBotsMailDelivery } from '@shared/HyperBots';
 import { HyperBotLegacyA2uiInteractionSchema, HyperBotLegacyA2uiPayloadSchema, HyperBotOpenUiInteractionSchema, HyperBotOpenUiSourceSchema } from '@shared/HyperOpenUiSpec';
 import { HYPER_BOT_LEGACY_INTERACTIVE_TEXT, hyperBotLegacyA2uiText } from './HyperBotLegacyA2ui';
 import { HYPER_DISTRIBUTE_FROM_GENERAL, HYPER_DISTRIBUTE_FROM_GENERAL_V1, HYPER_NEW_SHARED_PROJECT, HYPER_BOT_ASSET_LIMIT, HyperBotAsset, HyperBotAssetKind } from '@shared/HyperBotSkills';
@@ -67,6 +67,7 @@ const MessageRow = z.object({
   text: z.string(), model: z.string().nullable(), runId: z.string().nullable(), hop: Count, createdAt: Iso, seq: Count,
   plan: z.array(PlanEntry).nullable().default(null),
   turnDecision: TurnDecision.optional(),
+  turnDecisions: z.array(TurnDecision.extend({ runId: z.string().min(1) })).optional(),
   openui: HyperBotOpenUiSourceSchema.optional().catch(undefined),
   interaction: z.union([HyperBotOpenUiInteractionSchema, HyperBotLegacyA2uiInteractionSchema]).optional().catch(undefined),
   // A2UI-era reply content: no longer rendered, but kept so rewriting the file does not lose it.
@@ -118,7 +119,8 @@ const Shape = z.object({
   retiredRooms: z.array(z.string()).default([]).catch([]),
 });
 
-type Stored = HyperBotsMessage & { localReplyBy?: string; uploadKey?: string; seq: number; plan: HyperBotsPlanEntry[] | null; turnDecision?: TurnDecision; a2ui?: unknown[] };
+type Stored = HyperBotsMessage & { localReplyBy?: string; uploadKey?: string; seq: number; plan: HyperBotsPlanEntry[] | null;
+  turnDecision?: TurnDecision; turnDecisions?: (TurnDecision & { runId: string })[]; a2ui?: unknown[] };
 type Tomb = z.infer<typeof Tombstone>;
 type State = {
   version: 1; seq: number; messages: Stored[]; runs: HyperBotsRun[]; approvals: HyperBotsApprovalRecord[];
@@ -143,7 +145,7 @@ const empty = (): State => ({ version: 1, seq: 0, messages: [], runs: [], approv
 const now = () => new Date().toISOString();
 const copy = <T>(value: T): T => structuredClone(value);
 const finished = (s: HyperBotsRunStatus) => s === 'done' || s === 'failed';
-const strip = ({ localReplyBy: _local, seq: _seq, plan: _plan, turnDecision: _decision, uploadKey: _uploadKey, a2ui: _a2ui, ...m }: Stored): HyperBotsMessage => copy(m);
+const strip = ({ localReplyBy: _local, seq: _seq, plan: _plan, turnDecision: _decision, turnDecisions: _decisions, uploadKey: _uploadKey, a2ui: _a2ui, ...m }: Stored): HyperBotsMessage => copy(m);
 const hash = (text: string) => createHash('sha256').update(text, 'utf8').digest('base64url').slice(0, 22); // 132 bits: plenty to tell two texts apart
 const key = (roomId: string, clientMessageId: string) => `${roomId}/${clientMessageId}`;
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
@@ -703,7 +705,7 @@ export class HyperBotsStore {
     const pending = new Set<string>();
     for (const approval of this.state.approvals) {
       const room = summaries.get(approval.roomId);
-      const key = approval.turnId ?? approval.id;
+      const key = hyperBotApprovalGroupKey(approval);
       if (room && approval.status === 'pending' && !pending.has(key)) {
         pending.add(key);
         room.pendingApprovals++;
@@ -797,20 +799,23 @@ export class HyperBotsStore {
       && (filter.runId === undefined || a.runId === filter.runId) && (filter.roomId === undefined || a.roomId === filter.roomId)).map(copy);
   }
 
-  turnDecision(turnId: string): TurnDecision | undefined {
-    const decision = this.state.messages.find(m => m.id === turnId && m.author.kind === 'user')?.turnDecision;
+  turnDecision(turnId: string, runId: string): TurnDecision | undefined {
+    const turn = this.state.messages.find(m => m.id === turnId && m.author.kind === 'user');
+    // Preserve legacy refusals. An old room-wide grant cannot identify which bot the owner saw.
+    const decision = turn?.turnDecision?.approved === false ? turn.turnDecision : turn?.turnDecisions?.find(d => d.runId === runId);
     return decision && copy(decision);
   }
 
-  /** Claim the turn and update every waiting call together in the same persisted write. */
-  decideTurn(turnId: string, decision: TurnDecision): HyperBotsApprovalRecord[] {
+  /** Claim this bot's read group and update its waiting calls in the same persisted write. */
+  decideTurn(turnId: string, runId: string, decision: TurnDecision): HyperBotsApprovalRecord[] {
     const turn = this.state.messages.find(m => m.id === turnId && m.author.kind === 'user');
-    if (!turn || turn.turnDecision) return [];
+    if (!turn || this.turnDecision(turnId, runId)) return [];
     return this.mutate(st => {
-      st.messages.find(m => m.id === turnId)!.turnDecision = decision;
+      const message = st.messages.find(m => m.id === turnId)!;
+      (message.turnDecisions ??= []).push({ ...decision, runId });
       const updated: HyperBotsApprovalRecord[] = [];
       for (const approval of st.approvals) {
-        if (approval.turnId !== turnId || approval.roomId !== turn.roomId) continue;
+        if (approval.runId !== runId || approval.turnId !== turnId || approval.roomId !== turn.roomId) continue;
         if (approval.status !== 'pending' && (approval.status !== 'approved' || decision.approved)) continue;
         approval.status = decision.approved ? 'approved' : 'denied';
         approval.decidedBy = 'owner';
