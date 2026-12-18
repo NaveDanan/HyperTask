@@ -278,13 +278,10 @@ export function hyperBotsToolPolicy(settings: HyperBotsSettings, bot: HyperBotCo
   if (hyperBotIsVaultTool(tool)) return tool === 'vault_http_request' ? 'ask' : 'allow';
   const override = bot.toolPolicies?.[tool];
   if (hyperBotIsFileTool(tool)) {
+    // A private-file preference never grants permission to publish in a project folder.
+    if (write?.project && HYPER_BOTS_TOOLS[tool].access === 'write') return 'ask';
     // A file tool that requires an explicit allow asks at every permission level and for every folder.
     if (HYPER_BOTS_TOOLS[tool].requiresExplicitAllow) return override === 'allow' ? 'allow' : 'ask';
-    // A project files folder is shared with the project: a write there runs without asking only when the owner chose so
-    // for this tool, or chose the Full permission level. The bot-folder defaults below never cover it.
-    if (write?.project && HYPER_BOTS_TOOLS[tool].access === 'write') {
-      return override === 'allow' || (!override && (bot.permissionLevel ?? settings.permissionLevel) === 'full') ? 'allow' : 'ask';
-    }
     // The owner's choice for a tool comes first; reads and new files in the bot folder are allowed by default.
     if (tool !== 'bot_apply_patch') return override ?? 'allow';
     // "Ask before changing existing files" covers existing files only.

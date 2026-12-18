@@ -1,3 +1,4 @@
+import { hyperBotSuspectContent, HYPER_BOT_UNTRUSTED_STOP } from './HyperBotContentGuard';
 import { hyperOfficeManagedArguments } from './HyperOfficeRewrite';
 import { HyperCloudText } from '@shared/HyperCloud';
 import type { HyperAssistantExecution } from '@shared/HyperAssistant';
@@ -25,7 +26,7 @@ import { hyperBotReplyArtifacts } from './HyperBotArtifacts';
 import { HyperBotBrain, hyperBotBrainPrivate } from './HyperBotBrain';
 import { SettingsError } from './settings-error';
 import {
-  hyperBotBrainApplyReflection, hyperBotBrainContext, hyperBotBrainGuide, hyperBotBrainReflectionPrompt, hyperBotBrainRunTool, hyperBotBrainToolSpecs,
+  HYPER_BOT_BRAIN_WRITE, HYPER_BOT_BRAIN_DELETE, hyperBotBrainApplyReflection, hyperBotBrainContext, hyperBotBrainGuide, hyperBotBrainReflectionPrompt, hyperBotBrainRunTool, hyperBotBrainToolSpecs,
   hyperBotBrainOwnerAsked, hyperBotBrainReflectionValid, hyperBotIsBrainTool, type HyperBotBrainThreadEntry,
 } from './HyperBotBrainPrompts';
 import { hyperBotsClock, hyperBotsHubPrompt, hyperBotsWorkWeekPrompt, type HyperBotsWorkWeek } from './HyperBotsWorkWeek';
@@ -492,6 +493,25 @@ export class HyperBotsRuntime {
   private bot(id: string) { return this.settings().bots.find((b) => b.id === id); }
   private currentRun(run: HyperBotsRun) { return !!run.botInstance && this.store.currentBotInstance(run.botId) === run.botInstance && !!this.bot(run.botId); }
   private room(id: string) { return this.settings().rooms.find((r) => r.id === id); }
+  /** Recompute from the checkpoint, including on restart. Catalog lookups and personal notes are local. */
+  private externalInput(run: HyperBotsRun): boolean {
+    const trigger = this.store.getMessage(run.triggerMessageId);
+    if (!trigger || trigger.author.kind !== 'user' || trigger.attachments?.length || trigger.interaction) return true;
+    return run.transcript.some(entry => entry.role === 'assistant' && entry.tool_calls?.some(call =>
+      call.function.name !== HYPER_BOTS_CORE_LOADER && call.function.name !== HYPER_BOTS_HAND_OFF && !hyperBotIsBrainTool(call.function.name)) &&
+      entry !== run.transcript.at(-1));
+  }
+
+  private needsReview(run: HyperBotsRun, tool: HyperBotsTool, bound: HyperBotsBinding | null): boolean {
+    const trigger = this.store.getMessage(run.triggerMessageId);
+    if (trigger?.author.kind !== 'user') return true;
+    // Keep new private artifacts local. Publishing and overwriting are separate effects.
+    if (hyperBotIsFileTool(tool.name) && bound?.newFilesOnly && !bound.projectWrite) return false;
+    // Even a search query can disclose text to another service.
+    if (tool.access !== 'write' && !tool.name.startsWith('jira_') && !tool.name.startsWith('newsletter_')) return false;
+    return this.externalInput(run) || run.transcript.some(m => m.role === 'user' && m.content.includes('[Bot @'));
+  }
+
   /** Permission levels never enable a disabled or mismatched tool. */
   private allowed(s: HyperBotsSettings, botId: string, name: string, write?: HyperBotsFileWrite) {
     const tool = name as HyperBotsToolName;
@@ -790,21 +810,12 @@ export class HyperBotsRuntime {
     if (!rows.length) return;
     const left = (message: HyperBotsMessage) => message.author.kind === 'user' &&
       (hyperBotOffTheRecord(message.text) || Boolean(options.onlyAsked && !message.interaction && !hyperBotBrainOwnerAsked(message.text)));
-    /** A bot message answering (through any hand-offs) an owner message that is left out, even on an earlier page. */
-    const answersLeft = (message: HyperBotsMessage) => {
-      let current: HyperBotsMessage | undefined = message;
-      for (let depth = 0; current?.author.kind === 'bot' && current.runId && depth < 8; depth++) {
-        const trigger: string | undefined = this.store.getRun(current.runId)?.triggerMessageId;
-        current = trigger ? this.store.getMessage(trigger) : undefined;
-      }
-      return Boolean(current && current !== message && left(current));
-    };
+    // A summary can repeat instructions from mail, files or other bots. Never feed it to the memory writer.
     const thread = rows.flatMap(({ message }): HyperBotBrainThreadEntry[] => {
-      if (left(message) || (message.author.kind === 'bot' && answersLeft(message))) return [];
-      if (message.interaction) return [];
+      if (message.author.kind !== 'user' || message.interaction || left(message)) return [];
       const text = message.text.split(/\r?\n/u).filter(line => !hyperBotBrainPrivate(line)).join('\n').trim();
       if (!text) return [];
-      return [message.author.kind === 'user' ? { from: 'owner', text } : { from: 'bot', bot: message.author.botId, text }];
+      return [{ from: 'owner', text }];
     });
     return { thread, last: rows.at(-1)!.seq };
   }
@@ -1079,7 +1090,7 @@ export class HyperBotsRuntime {
   private reconcile(s: HyperBotsSettings): void {
     const resume = new Set<string>();
     for (const a of this.store.listApprovals({ status: ['pending', 'approved'] })) {
-      if (isCloudRoom(a.roomId)) continue;
+      if (isCloudRoom(a.roomId) || a.tool === HYPER_BOTS_HAND_OFF) continue;
       let next: HyperBotsApprovalRecord | null = null;
       if (!this.hasApprovalTool(s, a)) {
         next = this.store.transitionApproval(a.id, [a.status], 'skipped', { result: HYPER_BOTS_NO_TOOL });
@@ -1413,6 +1424,9 @@ export class HyperBotsRuntime {
     if (input.capabilities != null && !input.audience) {
       throw new HyperBotsRuntimeError('invalid', 'A contributed bot needs a shared room.');
     }
+    if (hyperBotSuspectContent(input.history) || (input.audience && hyperBotSuspectContent(input.prompt))) {
+      throw new HyperBotsRuntimeError('invalid', HYPER_BOT_UNTRUSTED_STOP);
+    }
     // A shared run never gets core tools or their catalog, whatever its capability list says.
     if (input.capabilities?.some(name => hyperBotIsFileTool(name) || hyperBotIsCoreTool(name) || name === HYPER_BOTS_CORE_LOADER || !this.hasTool(this.settings(), bot.id, name))) {
       throw new HyperBotsRuntimeError('invalid', 'The contributed bot no longer has all of its shared capabilities.');
@@ -1610,7 +1624,8 @@ export class HyperBotsRuntime {
       others.length ? `Other bots in this room: ${others.join(', ')}. To hand work to one of them, call the ${HYPER_BOTS_HAND_OFF} tool; mentioning a bot in your reply does not reach it.`
         : 'You are the only bot in this room.',
       TRUST, hyperBotsClock(this.now(), this.workWeek()?.zone)].filter(Boolean).join('\n\n');
-    const history = this.store.promptHistory(trigger, 32_000).map(hyperBotsPromptText);
+    const history = this.store.promptHistory(trigger, 32_000).map(line =>
+      line.startsWith('[Bot @') && hyperBotSuspectContent(line) ? '[Bot @unknown]: [untrusted message withheld]' : hyperBotsPromptText(line));
     const owner = trigger.author.kind === 'user' ? undefined : this.ownerRequest(trigger);
     const triggerText = hyperBotsPromptText(trigger.text);
     const source = trigger.interaction && this.store.getMessage(trigger.interaction.messageId);
@@ -1713,13 +1728,19 @@ export class HyperBotsRuntime {
     const interactive = Boolean(
       trigger && (trigger.clientMessageId.startsWith(OPENUI_MESSAGE_PREFIX) || trigger.clientMessageId.startsWith(LEGACY_A2UI_MESSAGE_PREFIX)),
     );
+    if (trigger?.author.kind === 'bot' && hyperBotSuspectContent(trigger.text)) return this.fail(run.id, HYPER_BOT_UNTRUSTED_STOP);
     let attachments: Awaited<ReturnType<HyperBotWorkspace['modelInput']>> | undefined;
+    let scanned = 0;
     for (;;) {
       if (signal.aborted) return;
       if (this.stopIfPersonalizationChanged(run)) return;
       // The bot is read on every pass: a tool removed in settings is never offered again.
       const bot = this.bot(run.botId);
       if (!bot || !this.currentRun(run)) return this.fail(runId, `Bot ${run.botId} is no longer configured.`);
+      if (run.transcript.slice(scanned).some(entry => entry.role === 'tool' && hyperBotSuspectContent(entry.content))) {
+        return this.fail(run.id, HYPER_BOT_UNTRUSTED_STOP);
+      }
+      scanned = run.transcript.length;
       const last = run.transcript.at(-1);
       if (last?.role === 'assistant' && last.tool_calls?.length) {
         const results = await this.step(run, last.tool_calls, interactive, signal);
@@ -1765,10 +1786,11 @@ export class HyperBotsRuntime {
         });
         const authoring = run.authoring && !interactive ? hyperBotAuthoring(run.authoring, available.map(spec => spec.function.name as HyperBotsToolName)) : undefined;
         const profile = this.store.personalization(bot.id);
+        const external = this.externalInput(run);
         const tools = authoring?.tools ?? [
           ...available, ...aliases, ...(assets.length ? [hyperBotReadSkillSpec] : []), ...(coreLoader ? [coreLoader] : []),
-          ...(interactive ? [] : this.handOffSpec(run.roomId, bot.id)),
-          ...(!cloudRun && this.deps.workspace ? hyperBotBrainToolSpecs(!interactive && profile.mode !== 'off') : []),
+          ...(interactive || trigger?.author.kind === 'bot' ? [] : this.handOffSpec(run.roomId, bot.id)),
+          ...(!cloudRun && this.deps.workspace ? hyperBotBrainToolSpecs(!external && !interactive && profile.mode !== 'off') : []),
         ];
         const extra = authoring?.prompt ?? hyperBotSkillCatalog(assets);
         let personalization = !this.deps.workspace && profile.mode !== 'off' && !interactive && !authoring && trigger?.author.kind === 'user' &&
@@ -1786,12 +1808,13 @@ export class HyperBotsRuntime {
             trigger.attachments.filter(file => !file.botInstance || file.botInstance === run!.botInstance), signal);
           if (!this.currentRun(run)) return;
         }
+        if (attachments?.text && hyperBotSuspectContent(attachments.text)) return this.fail(run.id, HYPER_BOT_UNTRUSTED_STOP);
         if (personalization || notes) personalizationRevision = profile.contextRevision;
         // Never persist the retrieved profile in a run. Resumes re-read the owner's current choices.
         const messages = run.transcript.map((entry, index) => {
           if (index === 0 && entry.role === 'system') return { ...entry, content: [
             entry.content, authoring || cloudRun ? '' : hyperBotOpenUiPrompt, extra, !authoring && hyperBotsCorePrompt(coreGroups), (personalization || notes) && HYPER_BOT_PERSONALIZATION_TRUST, notes,
-            !cloudRun && this.deps.workspace && !authoring && hyperBotBrainGuide(profile.mode, !interactive && profile.mode !== 'off'),
+            !cloudRun && this.deps.workspace && !authoring && hyperBotBrainGuide(profile.mode, !external && !interactive && profile.mode !== 'off'),
             !authoring && hyperBotsWorkWeekPrompt(this.workWeek(), this.now()),
             !authoring && hyperBotsHubPrompt(this.workWeek()?.hub),
             !cloudRun && this.deps.vault && 'Use vault_request_secret to request credentials in a secure card. If the owner typed a credential in chat, never repeat it, store it, or put it in a tool argument. Offer the secure card and use vault_http_request with a saved entry after the owner approves the call.',
@@ -1917,6 +1940,10 @@ export class HyperBotsRuntime {
         plan.push({ id: call.id, content: HYPER_BOTS_NO_TOOL });
         continue;
       }
+      if ((name === 'vault_request_secret' || name === HYPER_BOT_BRAIN_WRITE || name === HYPER_BOT_BRAIN_DELETE) && this.externalInput(run)) {
+        plan.push({ id: call.id, content: errJson('After external input, start a new owner request for this action.') });
+        continue;
+      }
       // The bot's own brain (MEMORY.md, SOUL.md and their areas in its Files): no connector, so no approval. Writes are
       // automatic changes the owner can review and undo; they are refused while the owner keeps memory updates off.
       if (hyperBotIsBrainTool(name)) {
@@ -2022,9 +2049,10 @@ export class HyperBotsRuntime {
       }
       const turn = turnId ? this.store.turnDecision(turnId) : undefined;
       const projectShare = connector === PROJECT_SHARE;
-      const allowed = this.allowed(settings, run.botId, tool.name, fileWrite(tool.name, bound));
+      const review = this.needsReview(run, tool, bound);
+      const allowed = !review && this.allowed(settings, run.botId, tool.name, fileWrite(tool.name, bound));
       const localFile = hyperBotIsFileTool(connector);
-      const standalone = localFile || hyperBotIsVaultTool(tool.name) || tool.access === 'write' || (!allowed && requiresExplicitAllow(tool.name))
+      const standalone = review || localFile || hyperBotIsVaultTool(tool.name) || tool.access === 'write' || (!allowed && requiresExplicitAllow(tool.name))
         // An approved turn covers a core read only in the account and workspace the owner approved reads for.
         || (!!turn?.approved && hyperBotIsCoreTool(tool.name) && !this.turnCovers(run, turnId!, bound));
       const turnApproval = standalone ? undefined : turn;
@@ -2127,12 +2155,13 @@ export class HyperBotsRuntime {
       if (refused) this.emitApproval(refused);
       return this.resolve(cur.id);
     }
-    const allowed = this.allowed(settings, cur.botId, cur.tool, fileWrite(cur.tool, bound));
+    const review = this.needsReview(run, tool, bound);
+    const allowed = !review && this.allowed(settings, cur.botId, cur.tool, fileWrite(cur.tool, bound));
     const revoked = cur.decidedBy === 'policy' && (!allowed || this.sharedCloudRun(run));
     const moved = (bound?.fingerprint ?? null) !== cur.fingerprint;
     // An approved mail write always carries the owner's Send or Save to Drafts; one without it is decided again.
     const undelivered = !!HYPER_BOTS_TOOLS[cur.tool as HyperBotsToolName]?.delivery && cur.delivery !== 'send' && cur.delivery !== 'draft';
-    if (tool.access === 'write' && (cur.turnId || cur.decidedBy == null)) {
+    if ((review || tool.access === 'write') && (cur.turnId || cur.decidedBy == null)) {
       const back = this.store.transitionApproval(cur.id, ['approved'], 'pending', {
         turnId: null, decidedBy: null, delivery: null, destination: bound?.destination ?? cur.destination, ...(bound && { destinationText: bound.destinationText ?? null }),
         fingerprint: bound?.fingerprint ?? null, card: bound?.card ?? cur.card,
@@ -2219,11 +2248,11 @@ export class HyperBotsRuntime {
   }
 
   /**
-   * hand_off: internal routing, no approval and no external call. Validated against the current room, bounded by
+   * hand_off: internal routing. Review the forwarded text after outside input. Validated against the current room, bounded by
    * maxHops, and stored with the target's run (its own model) in one write, keyed by the tool call so a resume never
    * starts it twice. The target sees it as a bot request, never as the owner's.
    */
-  private async handOff(run: HyperBotsRun, callId: string, raw: string): Promise<string> {
+  private async handOff(run: HyperBotsRun, callId: string, raw: string): Promise<string | null> {
     let args: z.infer<typeof HandOffArgs>;
     try { args = HandOffArgs.parse(JSON.parse(raw)); } catch {
       return errJson(`${HYPER_BOTS_HAND_OFF} takes {"botId": "<another bot in this room>", "request": "<the task, 1-4000 characters>"}.`);
@@ -2233,15 +2262,35 @@ export class HyperBotsRuntime {
     if (!room || !target) return errJson(`@${args.botId} is not another bot in this room.`);
     const hop = (this.store.getMessage(run.triggerMessageId)?.hop ?? 0) + 1;
     if (hop >= this.maxHops) return errJson(`Hand-off limit reached (${this.maxHops}); answer the owner directly.`);
+    if (hyperBotSuspectContent(args.request)) return errJson(HYPER_BOT_UNTRUSTED_STOP);
+    let gate: HyperBotsApprovalRecord | undefined;
+    if (this.externalInput(run) || run.transcript.some(m => m.role === 'user' && m.content.includes('[Bot @'))) {
+      const { approval, created } = this.store.createApproval({
+        runId: run.id, roomId: run.roomId, botId: run.botId, toolCallId: callId, tool: HYPER_BOTS_HAND_OFF,
+        access: 'write', args, summary: args.request, destination: '@' + target.id,
+        fingerprint: this.store.botInstance(target.id), status: 'pending', decidedBy: null,
+      });
+      if (approval.tool !== HYPER_BOTS_HAND_OFF || approval.fingerprint !== this.store.currentBotInstance(target.id) ||
+          JSON.stringify(approval.args) !== JSON.stringify(args)) return errJson(DESTINATION_CHANGED);
+      if (created) this.emitApproval(approval);
+      if (approval.status === 'pending') return null;
+      if (approval.status === 'done') return approval.result ?? UNKNOWN;
+      if (approval.status !== 'approved' || approval.decidedBy !== 'owner' || approval.turnId) return DECLINED;
+      gate = approval;
+    }
     let plans: Plan[];
     try { plans = await this.plan([target], null); } catch (e) { return errJson(`@${target.id} cannot start: ${errText(e)}`); }
+    if (!this.currentRun(run) || !this.room(run.roomId)?.botIds.includes(target.id) ||
+        (gate && gate.fingerprint !== this.store.currentBotInstance(target.id))) return errJson(DESTINATION_CHANGED);
     const r = this.store.addMessageWithRuns(
       { roomId: room.id, clientMessageId: `handoff:${run.id}:${callId}`, author: { kind: 'bot', botId: run.botId }, text: `Hand-off to @${target.id}: ${args.request}`, model: null, runId: run.id, hop },
       plans.map((p) => ({ botId: p.bot.id, model: p.model })), (m, botId) => this.seed(botId, m));
     if (!r.sameText) return errJson(`Tool call id ${callId} was already used for a different hand-off in this run.`);
     if (r.created) this.emit({ type: 'message', roomId: room.id, messageId: r.message.id });
     this.started(r.added);
-    return JSON.stringify({ source: HYPER_BOTS_HAND_OFF, result: { handedOffTo: target.id, runId: r.runs[0]?.id ?? null } });
+    const result = JSON.stringify({ source: HYPER_BOTS_HAND_OFF, result: { handedOffTo: target.id, runId: r.runs[0]?.id ?? null } });
+    if (gate) this.store.transitionApproval(gate.id, ['approved'], 'done', { result });
+    return result;
   }
 
   /** Posts the answer once (keyed by run) and finishes the run. Mentions in it start nothing: hand-offs use hand_off. */
