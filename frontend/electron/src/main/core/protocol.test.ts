@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { FrameReader, Kind, decodePortMessage, decodeResponse, encodeFrame, encodeRequest } from './protocol';
+import { describe, expect, it, vi } from 'vitest';
+import { FrameReader, Kind, decodePortMessage, decodeResponse, encodeFrame, encodeRequest, type Frame } from './protocol';
 
 describe('core protocol', () => {
   it('encodes a request as length, kind, id, name length, name, payload', () => {
@@ -34,8 +34,43 @@ describe('core protocol', () => {
     expect([...frames[1].body]).toEqual([9, 9]);
   });
 
-  it('rejects an empty frame', () => {
-    expect(() => new FrameReader().push(Buffer.from([0, 0, 0, 0]))).toThrow();
+  it('reads headers and kind-only frames one byte at a time', () => {
+    const reader = new FrameReader();
+    const stream = Buffer.concat([encodeFrame(Kind.Shutdown), encodeFrame(Kind.Notification, Buffer.from('ok'))]);
+    const frames = Array.from(stream).flatMap(byte => reader.push(Buffer.from([byte])));
+    expect(frames).toEqual([
+      { kind: Kind.Shutdown, body: Buffer.alloc(0) },
+      { kind: Kind.Notification, body: Buffer.from('ok') },
+    ]);
+  });
+
+  it('concatenates at most one frame of bytes across many socket reads', () => {
+    const reader = new FrameReader();
+    const payload = Buffer.alloc(128 * 1024, 42);
+    const wire = encodeFrame(Kind.Response, payload);
+    const frames: Frame[] = [];
+    const concat = vi.spyOn(Buffer, 'concat');
+    let copied = 0;
+    try {
+      for (let i = 0; i < wire.length; i += 4096) {
+        frames.push(...reader.push(wire.subarray(i, i + 4096)));
+      }
+      for (const result of concat.mock.results) {
+        if (result.type === 'return') copied += result.value.length;
+      }
+    } finally {
+      concat.mockRestore();
+    }
+    expect(frames).toHaveLength(1);
+    expect(frames[0].body.equals(payload)).toBe(true);
+    expect(copied).toBeLessThanOrEqual(wire.length);
+  });
+
+  it('rejects an empty frame even when its header is split', () => {
+    expect(() => new FrameReader().push(Buffer.alloc(4))).toThrow();
+    const reader = new FrameReader();
+    expect(reader.push(Buffer.alloc(3))).toEqual([]);
+    expect(() => reader.push(Buffer.alloc(1))).toThrow();
   });
 
   it('decodes stream port messages like Dart would receive them', () => {
