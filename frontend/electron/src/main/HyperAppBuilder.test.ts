@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { hyperCalculate, parseHyperApp } from '@shared/HyperAppProgram';
+import { HYPER_APP_LIMIT, hyperCalculate, parseHyperApp } from '@shared/HyperAppProgram';
 import { buildHyperApp } from './HyperAppBuilder';
 import { streamHyperAppOpenCode } from './HyperAppOpenCode';
 
@@ -37,4 +37,19 @@ it('requests one repair for a missing project widget and streams the replacement
   expect(await buildHyperApp({ id: 'new', request: 'Add my project', linked: true, previous: source }, updates, new AbortController().signal)).toEqual(fixed);
   expect(stream.mock.calls[1]![0]).toContain('Include a HyperProject');
   expect(updates).toHaveBeenLastCalledWith(fixed, true);
+});
+
+it('repairs a program that only exceeds the size limit after serialization', async () => {
+  const ids = ['l0', 'l1', 'l2', 'l3', 'l4', 'l5'];
+  const items = JSON.stringify(Array(30).fill('x'.repeat(62)));
+  const compact = [
+    'root=HyperApp("Test","clock","mint","",[' + ids.join(',') + ',count])',
+    ...ids.map(id => id + '=HyperList("List",' + items + ',false)'),
+    'count=HyperCounter("Count",1e-6,1e-6,"",true)',
+  ].join('\n');
+  expect(compact.length).toBeLessThan(HYPER_APP_LIMIT);
+  vi.mocked(streamHyperAppOpenCode).mockImplementationOnce(async (_, emit) => emit(compact))
+    .mockImplementationOnce(async (_, emit) => emit(source));
+  const app = await buildHyperApp({ id: 'test', request: 'Focus', linked: false }, vi.fn(), new AbortController().signal);
+  expect(parseHyperApp(app).source).toBe(source);
 });
