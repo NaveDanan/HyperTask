@@ -244,10 +244,11 @@ export const workspaceActions = {
     set({ actionResult: { actionType: 'open', isLoading: true, result: null } });
     const result = await UserEventOpenWorkspace({ workspaceId, workspaceType });
     if (gen !== generation) return;
+    const workspaceChanged = result.ok && workspaceId !== get().currentWorkspace?.workspaceId;
     const currentWorkspace = result.ok ? findById(workspaceId) : get().currentWorkspace;
     if (result.ok) void workspaceActions.fetchWorkspaceSubscriptionInfo(workspaceId);
     set({ currentWorkspace, actionResult: { actionType: 'open', isLoading: false, result } });
-    reminderActions.started();
+    reminderActions.started({ workspaceChanged });
   },
 
   async renameWorkspace(workspaceId: string, name: string) {
