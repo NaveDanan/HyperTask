@@ -119,17 +119,49 @@ export function decodePortMessage(body: Buffer): { port: bigint; value: unknown 
 
 /** Accumulates socket chunks and yields complete frames. */
 export class FrameReader {
-  private buffer: Buffer = Buffer.alloc(0);
+  private readonly header = Buffer.alloc(4);
+  private headerBytes = 0;
+  private remaining = 0;
+  private readonly parts: Buffer[] = [];
 
   push(chunk: Buffer): Frame[] {
-    this.buffer = this.buffer.length === 0 ? chunk : Buffer.concat([this.buffer, chunk]);
     const frames: Frame[] = [];
-    while (this.buffer.length >= 4) {
-      const length = this.buffer.readUInt32LE(0);
-      if (length === 0) throw new Error('Invalid empty frame from HyperTask core');
-      if (this.buffer.length < 4 + length) break;
-      frames.push({ kind: this.buffer.readUInt8(4), body: this.buffer.subarray(5, 4 + length) });
-      this.buffer = this.buffer.subarray(4 + length);
+    let offset = 0;
+    while (offset < chunk.length) {
+      if (this.remaining === 0) {
+        if (this.headerBytes === 0 && chunk.length - offset >= 4) {
+          this.remaining = chunk.readUInt32LE(offset);
+          offset += 4;
+        } else {
+          const copied = chunk.copy(this.header, this.headerBytes, offset);
+          offset += copied;
+          this.headerBytes += copied;
+          if (this.headerBytes < 4) break;
+          this.headerBytes = 0;
+          this.remaining = this.header.readUInt32LE(0);
+        }
+        if (this.remaining === 0) throw new Error('Invalid empty frame from HyperTask core');
+        if (offset === chunk.length) break;
+      }
+
+      // Keep slices until the whole frame arrives. Concatenating each prefix
+      // repeatedly copies large responses on Electron's main thread.
+      const end = offset + this.remaining;
+      if (end > chunk.length) {
+        this.parts.push(offset === 0 ? chunk : chunk.subarray(offset));
+        this.remaining = end - chunk.length;
+        break;
+      }
+      if (this.parts.length === 0) {
+        frames.push({ kind: chunk[offset], body: chunk.subarray(offset + 1, end) });
+      } else {
+        this.parts.push(chunk.subarray(offset, end));
+        const frame = Buffer.concat(this.parts);
+        this.parts.length = 0;
+        frames.push({ kind: frame[0], body: frame.subarray(1) });
+      }
+      offset = end;
+      this.remaining = 0;
     }
     return frames;
   }
