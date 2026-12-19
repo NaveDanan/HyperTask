@@ -1,25 +1,48 @@
 import type { HyperHubDate, HyperHubLinkSuggestion, HyperHubTaskView } from './HyperTaskHub';
 
 export interface HyperHubIssueAlias { evidenceId: string; instance: string; key: string; url: string }
-export function hyperHubMentions(text: string, issues: HyperHubIssueAlias[]): string[] {
-  const ids = new Set<string>();
-  const instances = new Set(issues.map(i => i.instance));
-  // Consume whole URLs before matching bare keys. A key inside an unrelated URL is not a citation.
-  const prose = text.replace(/https?:\/\/[^\s<>"']+/gi, raw => {
-    try {
-      const url = new URL(raw.replace(/[).,;!?]+$/, ''));
-      for (const issue of issues) {
-        const expected = new URL(issue.url);
-        if (!url.username && !url.password && url.origin === expected.origin && url.pathname === expected.pathname) ids.add(issue.evidenceId);
-      }
-    } catch { /* Malformed text cannot resolve an issue. */ }
-    return ' ';
-  });
-  if (instances.size === 1) {
-    const keys = new Set(prose.match(/\b[A-Z][A-Z0-9_]*-\d+\b/g));
-    for (const issue of issues) if (keys.has(issue.key)) ids.add(issue.evidenceId);
+const urlKey = (url: URL) => JSON.stringify([url.origin, url.pathname]);
+
+/** Build once per snapshot so mail, task excerpts and meetings share the same visible issues. */
+export function hyperHubMentionResolver(issues: readonly HyperHubIssueAlias[]): (text: string) => string[] {
+  if (!issues.length) return () => [];
+  const byUrl = new Map<string, string[]>();
+  const byKey = new Map<string, string[]>();
+  const add = (index: Map<string, string[]>, key: string, id: string) => {
+    const ids = index.get(key);
+    if (ids) ids.push(id);
+    else index.set(key, [id]);
+  };
+  if (issues.every(issue => issue.instance === issues[0].instance)) {
+    for (const issue of issues) add(byKey, issue.key, issue.evidenceId);
   }
-  return [...ids].sort();
+  for (const issue of issues) {
+    try {
+      add(byUrl, urlKey(new URL(issue.url)), issue.evidenceId);
+    } catch {
+      // Preserve the original scan's stopping point for a malformed cached alias.
+      break;
+    }
+  }
+  return text => {
+    const ids = new Set<string>();
+    // Consume whole URLs before matching bare keys. A key inside an unrelated URL is not a citation.
+    const prose = text.replace(/https?:\/\/[^\s<>"']+/gi, raw => {
+      try {
+        const url = new URL(raw.replace(/[).,;!?]+$/, ''));
+        if (!url.username && !url.password) {
+          for (const id of byUrl.get(urlKey(url)) ?? []) ids.add(id);
+        }
+      } catch { /* Malformed text cannot resolve an issue. */ }
+      return ' ';
+    });
+    if (byKey.size) {
+      for (const key of prose.match(/\b[A-Z][A-Z0-9_]*-\d+\b/g) ?? []) {
+        for (const id of byKey.get(key) ?? []) ids.add(id);
+      }
+    }
+    return [...ids].sort();
+  };
 }
 export const hyperHubPair = (a: string, b: string) => JSON.stringify([a, b].sort());
 const dateKey = (date?: HyperHubDate) => date && (date.kind === 'instant' ? Date.parse(date.iso) : date.date + '/' + date.zone);
