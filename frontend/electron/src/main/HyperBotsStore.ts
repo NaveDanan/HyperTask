@@ -146,6 +146,9 @@ const now = () => new Date().toISOString();
 const copy = <T>(value: T): T => structuredClone(value);
 const finished = (s: HyperBotsRunStatus) => s === 'done' || s === 'failed';
 const strip = ({ localReplyBy: _local, seq: _seq, plan: _plan, turnDecision: _decision, turnDecisions: _decisions, uploadKey: _uploadKey, a2ui: _a2ui, ...m }: Stored): HyperBotsMessage => copy(m);
+export const hyperBotsRunSummary = ({ transcript: _t, authoring: _a, assetSaved: _s, personalizationRevision: _p, botInstance: _b, notesRevision: _n, stepLimit: _l, ...run }: HyperBotsRun): HyperBotsRunSummary => run;
+/** The renderer's view of an approval: the destination fingerprint stays in main. */
+export const hyperBotsPublicApproval = ({ fingerprint: _f, customToolId: _c, ...a }: HyperBotsApprovalRecord): HyperBotsApproval => a;
 const hash = (text: string) => createHash('sha256').update(text, 'utf8').digest('base64url').slice(0, 22); // 132 bits: plenty to tell two texts apart
 const key = (roomId: string, clientMessageId: string) => `${roomId}/${clientMessageId}`;
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
@@ -670,6 +673,34 @@ export class HyperBotsStore {
       .map(({ fingerprint: _fingerprint, customToolId: _customToolId, ...approval }) => copy({ ...approval, result: null,
         ...(approval.status !== 'pending' && { card: null, args: null }) }));
     return { roomId, messages, hasEarlier: start > 0, runs, approvals };
+  }
+
+  /** A voice request owns all initial runs for its message and their hand-offs. Project before copying. */
+  assistantExecution(roomId: string, messageId: string, runId: string) {
+    const runs = this.state.runs.filter(run => run.roomId === roomId);
+    const family = new Set(runs.filter(run => run.triggerMessageId === messageId).map(run => run.id));
+    if (!family.has(runId)) return null;
+
+    // Runs are stored in creation order, so their hand-off parents always precede them.
+    const parents = new Map<string, string | null>();
+    for (const message of this.state.messages) {
+      if (message.roomId === roomId) parents.set(message.id, message.runId);
+    }
+    for (const run of runs) {
+      const parentId = parents.get(run.triggerMessageId);
+      if (parentId && family.has(parentId)) family.add(run.id);
+    }
+    const selected = runs.filter(run => family.has(run.id)).map(hyperBotsRunSummary);
+    const replies = new Set(selected.filter(run => run.status === 'done').map(run => 'run:' + run.id));
+    const reply = this.state.messages.findLast(message =>
+      message.roomId === roomId && message.author.kind === 'bot' && replies.has(message.clientMessageId),
+    );
+    return {
+      runs: selected,
+      approvals: this.state.approvals.filter(row => row.roomId === roomId && family.has(row.runId))
+        .map(row => copy(hyperBotsPublicApproval(row))),
+      reply: reply?.author.kind === 'bot' ? { text: reply.text, botId: reply.author.botId } : null,
+    };
   }
 
   /** Recent, complete messages preceding this turn. Bound prompt size even when individual replies are long. */
