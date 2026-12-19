@@ -1,0 +1,134 @@
+{
+  "hyperProjectChat": {
+    "nav": {
+      "contacts": "אנשי קשר"
+    },
+    "hub": {
+      "overview": "סקירה",
+      "contacts": "אנשי קשר",
+      "contactsCount": "אנשי קשר ({count})",
+      "chat": "צ'אט",
+      "tabsLabel": "חלקי הפרויקט",
+      "taskNotFound": "תצוגת המשימה כבר אינה זמינה."
+    },
+    "mode": {
+      "cloud": "ענן",
+      "local": "מקומי",
+      "offline": "לא מקוון"
+    },
+    "header": {
+      "channelLabel": "צ'אט הפרויקט עבור {name}",
+      "membersCount": "{count} חברים",
+      "membersCountOne": "חבר אחד",
+      "mainBot": "בוט ראשי",
+      "projectBot": "בוט פרויקט",
+      "online": "מחובר",
+      "offline": "לא מחובר",
+      "assignBot": "הוסף בוט",
+      "assignBotTitle": "בוטי פרויקט וסנכרון",
+      "includeMainBot": "כלול בוט ראשי",
+      "includeMainBotHint": "אפשר לבוט הראשי שלך להגיב כשמתייגים אותו כאן עם @",
+      "kanbanSync": "סנכרן עדכוני קאנבן לצ'אט",
+      "kanbanSyncHint": "פרסם שיוכי משימות ומעברי עמודות בערוץ זה",
+      "availableBots": "הבוטים שלך",
+      "noLocalBots": "לא הוגדרו בוטים מקומיים עדיין.",
+      "teamAndBots": "צוות ובוטים",
+      "assigned": "משויך",
+      "assign": "שייך",
+      "revoke": "הסר",
+      "openContacts": "פתח אנשי קשר"
+    },
+    "roles": {
+      "owner": "בעלים",
+      "lead": "מוביל",
+      "member": "חבר",
+      "viewer": "צופה"
+    },
+    "message": {
+      "you": "אתה",
+      "member": "חבר",
+      "loadEarlier": "טען הודעות קודמות",
+      "loadingEarlier": "טוען...",
+      "emptyTitle": "התחל את השיחה בפרויקט",
+      "emptyDescription": "כתוב לצוות, שתף עדכונים, או תייג @בוט כשאתה צריך עזרה.",
+      "replyInThread": "השב בשרשור",
+      "replyCountOne": "תגובה אחת",
+      "replyCountOther": "{count} תגובות",
+      "react": "הגב",
+      "reactWith": "הגב עם {emoji}",
+      "sending": "שולח...",
+      "sendFailed": "השליחה נכשלה",
+      "retry": "נסה שוב",
+      "accessRevoked": "הגישה שלך לערוץ פרויקט זה בוטלה.",
+      "loadError": "לא ניתן לטעון את צ'אט הפרויקט.",
+      "actionError": "לא ניתן להשלים את הפעולה.",
+      "ownerApproval": "נדרש אישור בעלים",
+      "approvalError": "לא ניתן לשמור את החלטת האישור.",
+      "today": "היום",
+      "yesterday": "אתמול",
+      "transcriptLabel": "הודעות הערוץ",
+      "inThread": "תגובה בשרשור"
+    },
+    "kanban": {
+      "activity": "עדכון קאנבן",
+      "assigned": "שויך",
+      "status_changed": "סטטוס שונה",
+      "created": "נוצר",
+      "updated": "עודכן",
+      "openTask": "פתח משימה"
+    },
+    "drawer": {
+      "threadTitle": "שרשור",
+      "threadEmpty": "אין תגובות עדיין. התחל את השרשור למטה.",
+      "threadPlaceholder": "השב בשרשור...",
+      "teamTitle": "צוות ובוטים",
+      "contactsHeading": "אנשי קשר בפרויקט",
+      "botsHeading": "בוטים פעילים",
+      "noContacts": "עדיין לא סונכרנו אנשי קשר לפרויקט זה.",
+      "noBots": "עדיין לא שויכו בוטים לערוץ זה.",
+      "openContacts": "נהל אנשי קשר",
+      "inChargeOf": "אחראי על {area}",
+      "mention": "תייג",
+      "close": "סגור חלונית",
+      "assign": "שייך",
+      "revoke": "הסר"
+    },
+    "composer": {
+      "label": "הודעה ל-#{name}",
+      "placeholder": "הודעה ל-#{name} — הקלד @ כדי לתייג אדם או בוט",
+      "send": "שלח",
+      "mentionButton": "תייג אדם או בוט",
+      "mentionsLabel": "אזכורים",
+      "botsSection": "בוטים",
+      "contactsSection": "אנשי קשר בפרויקט",
+      "noMatches": "לא נמצאו בוטים או אנשי קשר תואמים",
+      "willNotify": "יתריע ל-@{name}",
+      "willNotifyMain": "יתריע ל-@{name} (בוט ראשי)",
+      "hint": "Enter לשליחה · Shift+Enter לשורה חדשה",
+      "typingOne": "{name} מקליד/ה...",
+      "typingTwo": "{a} ו-{b} מקלידים...",
+      "typingMany": "{count} אנשים מקלידים..."
+    },
+    "run": {
+      "queued": "בתור",
+      "claimed": "מתחיל",
+      "awaiting_owner_approval": "ממתין לאישור בעלים",
+      "running": "פועל",
+      "succeeded": "הושלם",
+      "failed": "נכשל",
+      "cancelled": "בוטל",
+      "expired": "פג תוקף"
+    },
+    "share": {
+      "contactsAndRoles": "אנשי קשר ותפקידים בפרויקט",
+      "contactsCountOne": "איש קשר אחד בפרויקט זה",
+      "contactsCountOther": "{count} אנשי קשר בפרויקט זה",
+      "openContacts": "פתח אנשי קשר"
+    },
+    "people": {
+      "projectContacts": "אנשי קשר בפרויקט",
+      "directoryResults": "ספרייה ארגונית",
+      "workspaceMembers": "חברי מרחב העבודה"
+    }
+  }
+}

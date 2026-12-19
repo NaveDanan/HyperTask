@@ -4,7 +4,7 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { ViewLayoutPB, type ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import type { UserProfilePB } from '@shared/protobuf/hyper-user/user_profile_pb';
 import { tr, useTr } from '@/i18n';
-import { Bot, BotMessageSquare, FileText, House, LayoutGrid, SquareCheckBig, Trash2, type LucideIcon } from 'lucide-react';
+import { Bot, BotMessageSquare, ContactRound, FileText, House, LayoutGrid, SquareCheckBig, Trash2, type LucideIcon } from 'lucide-react';
 import { HyperListTodoIcon } from '@/components/HyperDirectionalIcon';
 import { cn } from '@/lib/utils';
 import { PluginType, type LocalToolId, type Plugin } from '../tabs/plugin';
@@ -26,6 +26,7 @@ import { HyperNodPage } from '../hyper-nod/HyperNodPage';
 import { HyperBotsPage } from '../hyper-bots/HyperBotsPage';
 import { HyperAppsPage } from '../hyper-apps/HyperAppsPage';
 import { HyperTaskHubPage } from '../hyper-task-hub/HyperTaskHubPage';
+import { HyperContactsPage } from '../hyper-contacts/HyperContactsPage';
 
 /** PluginContext: onDeleted(view, index) and the user (null in the secondary view). */
 export interface PluginContext {
@@ -133,6 +134,7 @@ const localTools: Record<LocalToolId, { icon: LucideIcon; hideTopBar?: boolean; 
   nod: { icon: Bot, buildWidget: () => <HyperNodPage /> },
   bots: { icon: BotMessageSquare, buildWidget: ({ userProfile }) => <HyperBotsPage userProfile={userProfile} /> },
   taskhub: { icon: HyperListTodoIcon, hideTopBar: true, buildWidget: ({ userProfile }) => <HyperTaskHubPage userProfile={userProfile} /> },
+  contacts: { icon: ContactRound, buildWidget: () => <HyperContactsPage /> },
   apps: { icon: LayoutGrid, hideTopBar: true, buildWidget: ({ userProfile }) => <HyperAppsPage userProfile={userProfile} /> },
 };
 

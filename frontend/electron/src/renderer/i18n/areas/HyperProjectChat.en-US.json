@@ -1,0 +1,134 @@
+{
+  "hyperProjectChat": {
+    "nav": {
+      "contacts": "Contacts"
+    },
+    "hub": {
+      "overview": "Overview",
+      "contacts": "Contacts",
+      "contactsCount": "Contacts ({count})",
+      "chat": "Chat",
+      "tabsLabel": "Project sections",
+      "taskNotFound": "That task view is no longer available."
+    },
+    "mode": {
+      "cloud": "Cloud",
+      "local": "Local",
+      "offline": "Offline"
+    },
+    "header": {
+      "channelLabel": "Project chat for {name}",
+      "membersCount": "{count} members",
+      "membersCountOne": "1 member",
+      "mainBot": "Main Bot",
+      "projectBot": "Project Bot",
+      "online": "Online",
+      "offline": "Offline",
+      "assignBot": "Assign Bot",
+      "assignBotTitle": "Project bots & sync",
+      "includeMainBot": "Include Main Bot",
+      "includeMainBotHint": "Allow your primary bot to answer when @mentioned here",
+      "kanbanSync": "Sync Kanban updates to chat",
+      "kanbanSyncHint": "Post task assignments and column moves to this channel",
+      "availableBots": "Your bots",
+      "noLocalBots": "No local bots configured yet.",
+      "teamAndBots": "Team & Bots",
+      "assigned": "Assigned",
+      "assign": "Assign",
+      "revoke": "Remove",
+      "openContacts": "Open Contacts"
+    },
+    "roles": {
+      "owner": "Owner",
+      "lead": "Lead",
+      "member": "Member",
+      "viewer": "Viewer"
+    },
+    "message": {
+      "you": "You",
+      "member": "Member",
+      "loadEarlier": "Load earlier messages",
+      "loadingEarlier": "Loading...",
+      "emptyTitle": "Start the project conversation",
+      "emptyDescription": "Message your team, share updates, or @mention a bot when you need help.",
+      "replyInThread": "Reply in thread",
+      "replyCountOne": "1 reply",
+      "replyCountOther": "{count} replies",
+      "react": "React",
+      "reactWith": "React with {emoji}",
+      "sending": "Sending...",
+      "sendFailed": "Failed to send",
+      "retry": "Retry",
+      "accessRevoked": "Your access to this project channel has been revoked.",
+      "loadError": "Could not load project chat.",
+      "actionError": "Could not complete that action.",
+      "ownerApproval": "Owner approval needed",
+      "approvalError": "Could not submit your approval decision.",
+      "today": "Today",
+      "yesterday": "Yesterday",
+      "transcriptLabel": "Channel messages",
+      "inThread": "Threaded reply"
+    },
+    "kanban": {
+      "activity": "Kanban update",
+      "assigned": "Assigned",
+      "status_changed": "Status changed",
+      "created": "Created",
+      "updated": "Updated",
+      "openTask": "Open task"
+    },
+    "drawer": {
+      "threadTitle": "Thread",
+      "threadEmpty": "No replies yet. Start the thread below.",
+      "threadPlaceholder": "Reply in thread...",
+      "teamTitle": "Team & Bots",
+      "contactsHeading": "Project contacts",
+      "botsHeading": "Active bots",
+      "noContacts": "No contacts synced to this project yet.",
+      "noBots": "No bots assigned to this channel yet.",
+      "openContacts": "Manage contacts",
+      "inChargeOf": "In charge of {area}",
+      "mention": "Mention",
+      "close": "Close panel",
+      "assign": "Assign",
+      "revoke": "Remove"
+    },
+    "composer": {
+      "label": "Message #{name}",
+      "placeholder": "Message #{name} — type @ to mention a person or bot",
+      "send": "Send",
+      "mentionButton": "Mention a person or bot",
+      "mentionsLabel": "Mentions",
+      "botsSection": "Bots",
+      "contactsSection": "Project contacts",
+      "noMatches": "No matching bots or contacts",
+      "willNotify": "Will notify @{name}",
+      "willNotifyMain": "Will notify @{name} (Main Bot)",
+      "hint": "Enter to send · Shift+Enter for new line",
+      "typingOne": "{name} is typing...",
+      "typingTwo": "{a} and {b} are typing...",
+      "typingMany": "{count} people are typing..."
+    },
+    "run": {
+      "queued": "Queued",
+      "claimed": "Starting",
+      "awaiting_owner_approval": "Awaiting owner approval",
+      "running": "Running",
+      "succeeded": "Completed",
+      "failed": "Failed",
+      "cancelled": "Cancelled",
+      "expired": "Expired"
+    },
+    "share": {
+      "contactsAndRoles": "Project Contacts & Roles",
+      "contactsCountOne": "1 contact in this project",
+      "contactsCountOther": "{count} contacts in this project",
+      "openContacts": "Open Contacts"
+    },
+    "people": {
+      "projectContacts": "Project contacts",
+      "directoryResults": "Directory",
+      "workspaceMembers": "Workspace members"
+    }
+  }
+}

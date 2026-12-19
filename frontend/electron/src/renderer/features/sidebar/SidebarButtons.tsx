@@ -3,6 +3,7 @@
 import { useEffect, useRef } from 'react';
 import {
   BotMessageSquare,
+  ContactRound,
   FolderPlus,
   House,
   LayoutGrid,
@@ -257,6 +258,14 @@ export function JiraButton() {
   const active = useTabsStore((s) => s.tabs[s.currentIndex]?.plugin.id === 'local-tool:jira');
   return <NavItem icon={<SquareCheckBig />} label="Jira" active={active}
     onClick={() => tabsActions.openPlugin(localToolPlugin('jira'))} />;
+}
+
+/** HyperContacts: workspace & project contact directory with roles and quick actions. */
+export function HyperContactsButton() {
+  const { tr } = useTr();
+  const active = useTabsStore((s) => s.tabs[s.currentIndex]?.plugin.id === 'local-tool:contacts');
+  return <NavItem icon={<ContactRound />} label={tr('hyperProjectChat.nav.contacts')} active={active}
+    onClick={() => tabsActions.openPlugin(localToolPlugin('contacts'))} />;
 }
 
 /** HyperBots: bots in a room that read Outlook and file Jira issues, each tool call approved by the owner. */

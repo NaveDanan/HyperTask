@@ -18,6 +18,7 @@ import { SidebarTopMenu, SidebarUser } from './header/SidebarHeader';
 import {
   HyperAppsButton,
   HyperBotsButton,
+  HyperContactsButton,
   HyperHomeButton,
   HyperTaskHubButton,
   HyperProjectsFilterBar,
@@ -153,6 +154,7 @@ export function SidebarBody({ user }: { user: UserProfilePB }) {
         <HyperProjectsFilterBar />
         <HyperHomeButton />
         <HyperTaskHubButton />
+        <HyperContactsButton />
         <HyperBotsButton />
         <HyperAppsButton />
         <JiraButton />

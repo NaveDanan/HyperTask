@@ -1,6 +1,6 @@
 // HyperSidebarRail: the 56px icon rail the sidebar collapses to (as in CPA-Desktop). Built on the
 // shared ReUI/base-ui primitives: base-ui Tooltip, the app's sidebar tokens and nav icons.
-import { Bell, BotMessageSquare, FolderPlus, House, LayoutGrid, ListFilter, PanelLeftOpen, Search, Settings, SquareCheckBig } from 'lucide-react';
+import { Bell, BotMessageSquare, ContactRound, FolderPlus, House, LayoutGrid, ListFilter, PanelLeftOpen, Search, Settings, SquareCheckBig } from 'lucide-react';
 import { HyperListTodoIcon } from '@/components/HyperDirectionalIcon';
 import { useEffect, type ReactNode } from 'react';
 import { AFRolePB } from '@shared/protobuf/hyper-user/workspace_pb';
@@ -128,6 +128,8 @@ export function HyperSidebarRail({ user }: { user: UserProfilePB }) {
           onClick={() => tabsActions.openPlugin(localToolPlugin('home'))} tooltip={tr('hyperWorkspace.sidebar.home')} />
         <HyperRailButton label="Task Hub" icon={<HyperListTodoIcon />} active={activeTab === 'local-tool:taskhub'}
           onClick={() => tabsActions.openPlugin(localToolPlugin('taskhub'))} tooltip="Task Hub" />
+        <HyperRailButton label={tr('hyperProjectChat.nav.contacts')} icon={<ContactRound />} active={activeTab === 'local-tool:contacts'}
+          onClick={() => tabsActions.openPlugin(localToolPlugin('contacts'))} tooltip={tr('hyperProjectChat.nav.contacts')} />
         <HyperRailButton label="Hyper-Bot" icon={<BotMessageSquare />} active={activeTab === 'local-tool:bots'}
           onClick={() => tabsActions.openPlugin(localToolPlugin('bots'))} tooltip="Hyper-Bot" />
         <HyperRailButton label={tr('hyperWorkspace.sidebar.apps')} icon={<LayoutGrid />} active={activeTab === 'local-tool:apps'}
