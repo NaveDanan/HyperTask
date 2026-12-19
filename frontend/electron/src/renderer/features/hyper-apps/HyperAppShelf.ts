@@ -24,27 +24,28 @@ export function hyperReviseAppData(data: HyperSavedApp['data'], current: HyperAp
   const revised = { ...data };
   for (const before of current.widgets) {
     const after = next.widgets.find(w => w.id === before.id && w.name === before.name);
-    const log = 'log:' + before.id, list = 'list:' + before.id;
+    const log = 'log:' + before.id, list = 'list:' + before.id, summary = 'summary:' + before.id;
     const rows = data[log] as { id: string; values: string[] }[] | undefined;
     if (before.fields && rows?.length) {
       const fields = after?.fields;
       if (!fields || before.fields.some(field => !fields.includes(field))) return undefined;
       const order = fields.map(field => before.fields!.indexOf(field));
       revised[log] = rows.map(row => ({ ...row, values: order.map(i => row.values[i] ?? '') }));
-      const summary = 'summary:' + before.id;
       revised[summary] = hyperLogSummary(before.fields, data[summary]);
+    } else if (before.fields && JSON.stringify(before.fields) !== JSON.stringify(after?.fields)) {
+      delete revised[summary];
     }
     if (before.items && after?.items && Array.isArray(data[list])) {
       if (JSON.stringify(before.items) === JSON.stringify(after.items)) continue;
-      // Match old starters once each. Extra copies, even with identical labels, belong to the owner.
+      // Only a known starter can be removed. Preserve manual and unmarked copies.
       const remaining = [...data[list]] as { text: string; checked: string; manual?: boolean }[];
       const starters = before.items.map(text => {
-        const index = remaining.findIndex(item => !item.manual && item.text === text);
+        const index = remaining.findIndex(item => item.manual === false && item.text === text);
         return { text, item: index >= 0 ? remaining.splice(index, 1)[0] : undefined };
       });
       const items = after.items.flatMap(text => {
         const index = starters.findIndex(starter => starter.text === text);
-        if (index < 0) return [{ text, checked: '' }];
+        if (index < 0) return [{ text, checked: '', manual: false }];
         const item = starters.splice(index, 1)[0]!.item;
         return item ? [item] : []; // Respect manually removed starters.
       });
