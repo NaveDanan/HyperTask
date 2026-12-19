@@ -29,7 +29,7 @@ import {
   WorkspaceMemberInvitationPBSchema,
   WorkspaceTypePB,
 } from '@shared/protobuf/hyper-user/workspace_pb';
-import { HyperCloudClient } from './HyperCloudClient';
+import { HyperCloudClient, HyperCloudError } from './HyperCloudClient';
 import { HyperProjectCollabService } from './HyperProjectCollabService';
 import type { HyperBotsRuntime } from './HyperBotsRuntime';
 
@@ -139,7 +139,7 @@ function makeFakeBotsHub() {
       { id: 'dm-scout', name: 'Scout', kind: 'direct' as const, botIds: ['scout'] },
     ],
   };
-  const messages: Array<{ id: string; roomId: string; author: { kind: 'bot'; botId: string }; text: string; runId: string; createdAt: string }> = [];
+  const messages: Array<{ id: string; roomId: string; clientMessageId: string; author: { kind: 'user' } | { kind: 'bot'; botId: string }; text: string; runId: string | null; createdAt: string }> = [];
   const runs: Array<{ id: string; roomId: string; botId: string; triggerMessageId: string; model: string; status: 'queued' | 'done'; steps: number; error: string | null; createdAt: string; updatedAt: string }> = [];
 
   const runtime = {
@@ -159,12 +159,22 @@ function makeFakeBotsHub() {
     post: async (input: { roomId: string; clientMessageId: string; text: string }) => {
       posted.push(input);
       const now = new Date().toISOString();
+      const triggerId = randomUUID();
+      messages.push({
+        id: triggerId,
+        roomId: input.roomId,
+        clientMessageId: input.clientMessageId,
+        author: { kind: 'user' },
+        text: input.text,
+        runId: null,
+        createdAt: now,
+      });
       const runId = randomUUID();
       const run = {
         id: runId,
         roomId: input.roomId,
         botId: 'scout',
-        triggerMessageId: input.clientMessageId,
+        triggerMessageId: triggerId,
         model: 'test-model',
         status: 'queued' as const,
         steps: 0,
@@ -179,6 +189,7 @@ function makeFakeBotsHub() {
         messages.push({
           id: replyId,
           roomId: input.roomId,
+          clientMessageId: randomUUID(),
           author: { kind: 'bot', botId: 'scout' },
           text: `Echo: ${input.text}`,
           runId,
@@ -367,11 +378,176 @@ describe('HyperProjectCollabService local mode', () => {
     expect(k2.message?.seq).toBe(k1.message?.seq);
     expect(emitted.filter((e) => e.type === 'project_kanban_updated')).toHaveLength(1);
 
+    // Deleting a linked contact must fail until removed from every project (S2)
+    await expect(service.deleteContact(workspaceId, created.id)).rejects.toMatchObject({
+      code: 'contact_linked_to_projects',
+    });
+
     // Remove project contact and delete workspace contact
     const removed = await service.removeProjectContact(workspaceId, projectId, created.id);
     expect(removed.shareStatus).toBe('local');
     await service.deleteContact(workspaceId, created.id);
     expect(await service.listContacts(workspaceId)).toEqual([]);
+  });
+
+  test('correlates concurrent local bot dispatches strictly by runId and flattens replies to thread root (S8, S9, S10)', async () => {
+    const dir = await makeTempDir();
+    const workspaceId = randomUUID();
+    const projectId = randomUUID();
+    const { requestCore } = makeCoreResponder({
+      authType: AuthTypePB.Local,
+      email: 'owner@example.com',
+      workspaceId,
+      workspaceType: WorkspaceTypePB.LocalW,
+    });
+
+    const events = new EventEmitter();
+    const settings = {
+      version: 1 as const,
+      bots: [{ id: 'scout', name: 'Scout', tools: ['outlook_list_events'] }],
+      rooms: [{ id: 'dm-scout', name: 'Scout', kind: 'direct' as const, botIds: ['scout'] }],
+    };
+    const runtimeMessages: Array<{
+      id: string;
+      roomId: string;
+      clientMessageId: string;
+      author: { kind: 'user' } | { kind: 'bot'; botId: string };
+      text: string;
+      runId: string | null;
+      createdAt: string;
+    }> = [];
+    const runtimeRuns: Array<{
+      id: string;
+      roomId: string;
+      botId: string;
+      triggerMessageId: string;
+      model: string;
+      status: 'queued' | 'running' | 'done';
+      steps: number;
+      error: string | null;
+      createdAt: string;
+      updatedAt: string;
+    }> = [];
+    const resolvers: Array<() => void> = [];
+
+    const runtime = {
+      events,
+      settings: () => settings,
+      saveSettings: () => settings,
+      snapshot: (roomId: string) => ({
+        settings,
+        roomId,
+        messages: runtimeMessages.filter((m) => m.roomId === roomId),
+        runs: runtimeRuns.filter((r) => r.roomId === roomId),
+        approvals: [],
+      }),
+      post: async (input: { roomId: string; clientMessageId: string; text: string }) => {
+        const now = new Date().toISOString();
+        const triggerId = randomUUID();
+        const runId = randomUUID();
+        runtimeMessages.push({
+          id: triggerId,
+          roomId: input.roomId,
+          clientMessageId: input.clientMessageId,
+          author: { kind: 'user' },
+          text: input.text,
+          runId: null,
+          createdAt: now,
+        });
+        const run = {
+          id: runId,
+          roomId: input.roomId,
+          botId: 'scout',
+          triggerMessageId: triggerId,
+          model: 'test-model',
+          status: 'queued' as const,
+          steps: 0,
+          error: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        runtimeRuns.push(run);
+        resolvers.push(() => {
+          const replyId = randomUUID();
+          runtimeMessages.push({
+            id: replyId,
+            roomId: input.roomId,
+            clientMessageId: randomUUID(),
+            author: { kind: 'bot', botId: 'scout' },
+            text: `Reply to ${input.text}`,
+            runId,
+            createdAt: new Date().toISOString(),
+          });
+          events.emit('event', { type: 'message', roomId: input.roomId, messageId: replyId });
+          const idx = runtimeRuns.findIndex((r) => r.id === runId);
+          if (idx >= 0) {
+            runtimeRuns[idx] = { ...runtimeRuns[idx]!, status: 'done', updatedAt: new Date().toISOString() };
+          }
+          events.emit('event', { type: 'run', roomId: input.roomId, runId, status: 'done' });
+        });
+        return { runs: [run] };
+      },
+    } as unknown as HyperBotsRuntime;
+
+    const service = new HyperProjectCollabService({
+      directory: dir,
+      requestCore,
+      botsHub: {
+        current: async () => ({ user: { key: 'b'.repeat(64), userId: '42' }, runtime }),
+        onSwitch: () => () => {},
+      },
+    });
+    const emitted: HyperProjectEvent[] = [];
+    service.onEvent((ev) => emitted.push(ev));
+    cleanup.push(() => service.dispose());
+
+    const init = await service.getProjectState(workspaceId, projectId, 'Thread Test');
+    expect(init.channel.localBotRoomId).toBeNull();
+
+    // Thread root message (seq 1)
+    const root = await service.sendMessage(workspaceId, projectId, {
+      clientRequestId: randomUUID(),
+      text: 'Root discussion',
+    });
+    // Nested reply to root (seq 2, replyToSeq 1)
+    const nested = await service.sendMessage(workspaceId, projectId, {
+      clientRequestId: randomUUID(),
+      text: 'Nested follow-up',
+      replyToSeq: root.message.seq,
+    });
+    // Reply targeting nested reply (seq 3) -> must flatten to root (replyToSeq 1) and dispatch bot
+    const threadBotPrompt = await service.sendMessage(workspaceId, projectId, {
+      clientRequestId: randomUUID(),
+      text: 'Summarize thread',
+      replyToSeq: nested.message.seq,
+      mentionBotId: 'scout',
+    });
+    expect(threadBotPrompt.message.replyToSeq).toBe(root.message.seq);
+
+    // Concurrent channel-root bot prompt (seq 4, replyToSeq null)
+    const channelBotPrompt = await service.sendMessage(workspaceId, projectId, {
+      clientRequestId: randomUUID(),
+      text: 'Quick root question',
+      mentionBotId: 'scout',
+    });
+    expect(channelBotPrompt.message.replyToSeq).toBeNull();
+
+    // Complete second (channel-root) run FIRST, then first (threaded) run!
+    expect(resolvers).toHaveLength(2);
+    resolvers[1]!();
+    resolvers[0]!();
+
+    await until(() => emitted.filter((e) => e.type === 'message' && e.message.author.kind === 'bot').length === 2);
+    const botReplies = emitted
+      .filter((e): e is Extract<HyperProjectEvent, { type: 'message' }> => e.type === 'message' && e.message.author.kind === 'bot')
+      .map((e) => e.message);
+
+    const threadReply = botReplies.find((m) => m.text.includes('Summarize thread'))!;
+    const rootReply = botReplies.find((m) => m.text.includes('Quick root question'))!;
+    expect(threadReply.runId).toBe(threadBotPrompt.run?.id);
+    expect(threadReply.replyToSeq).toBe(root.message.seq);
+    expect(rootReply.runId).toBe(channelBotPrompt.run?.id);
+    expect(rootReply.replyToSeq).toBeNull();
   });
 });
 
@@ -625,7 +801,9 @@ describe('HyperProjectCollabService cloud mode', () => {
       restJson: vi.fn(async (_ws: string, reqPath: string, schema: { parse(data: unknown): unknown } | null, method = 'GET', body?: unknown) => {
         restCalls.push({ path: reqPath, method, body });
         let data: unknown = undefined;
-        if (reqPath.endsWith('/ensure')) {
+        if (reqPath === `/projects/${projectId}` && method === 'GET') {
+          data = { project: channel, room: { id: roomId, workspaceId, name: 'Cloud Project', createdAt: now, participants: [], bots: [], currentSeq: 0 } };
+        } else if (reqPath.endsWith('/ensure')) {
           data = { project: channel, room: { id: roomId, workspaceId, name: 'Cloud Project', createdAt: now, participants: [], bots: [], currentSeq: 0 } };
         } else if (reqPath === `/projects/${projectId}/contacts` && method === 'POST') {
           const input = body as { contact?: { email?: string }; role?: HyperProjectContact['role'] };
@@ -734,6 +912,242 @@ describe('HyperProjectCollabService cloud mode', () => {
     });
     expect(synced.ok).toBe(true);
     expect(synced.message?.messageKind).toBe('kanban');
+  });
+
+  test('skips /ensure for read-only viewer on 404 (S1), enforces Core-first share/unshare (S4), and syncs mainBotEnabled (S7)', async () => {
+    const dir = await makeTempDir();
+    const workspaceId = randomUUID();
+    const projectId = randomUUID();
+    const roomId = randomUUID();
+    const cloudUserId = randomUUID();
+    const contactId = randomUUID();
+    const mainContributionId = randomUUID();
+    const now = new Date().toISOString();
+
+    let callerRole = AFRolePB.Guest;
+    let shareStatus = 0;
+    let unshareStatus = 0;
+    const order: string[] = [];
+
+    const requestCore = async (event: string, payload: Uint8Array) => {
+      if (event === 'GetUserProfile') {
+        return {
+          status: 0,
+          payload: toBinary(
+            UserProfilePBSchema,
+            create(UserProfilePBSchema, { id: 42n, email: 'caller@example.com', userAuthType: AuthTypePB.Server }),
+          ),
+        };
+      }
+      if (event === 'GetAllWorkspace') {
+        return {
+          status: 0,
+          payload: toBinary(
+            RepeatedUserWorkspacePBSchema,
+            create(RepeatedUserWorkspacePBSchema, {
+              items: [{ workspaceId, name: 'Main', workspaceType: WorkspaceTypePB.ServerW }],
+            }),
+          ),
+        };
+      }
+      if (event === 'GetWorkspaceMembers') {
+        return {
+          status: 0,
+          payload: toBinary(
+            RepeatedWorkspaceMemberPBSchema,
+            create(RepeatedWorkspaceMemberPBSchema, {
+              items: [
+                { name: 'Caller', email: 'caller@example.com', role: callerRole },
+                { name: 'Bob', email: 'bob@example.com', role: AFRolePB.Member },
+              ],
+            }),
+          ),
+        };
+      }
+      if (event === 'SharePageWithUser') {
+        order.push('core:share');
+        return { status: shareStatus, payload: new Uint8Array() };
+      }
+      if (event === 'RemoveUserFromSharedPage') {
+        order.push('core:unshare');
+        return { status: unshareStatus, payload: new Uint8Array() };
+      }
+      void payload;
+      return { status: 1, payload: new Uint8Array() };
+    };
+
+    const channel: HyperProjectChannel = {
+      workspaceId,
+      projectId,
+      roomId,
+      projectName: 'Cloud Project',
+      mainBotEnabled: true,
+      kanbanSyncEnabled: true,
+      createdBy: cloudUserId,
+      createdAt: now,
+      updatedAt: now,
+    };
+    let roomBots: Array<{ id: string; ownerId: string; botId: string; displayName: string; capabilities: string[]; available: boolean }> = [];
+    let projectExists = false;
+
+    const bobContact: HyperProjectContact = {
+      workspaceId,
+      projectId,
+      contactId,
+      role: 'member',
+      roleLabel: '',
+      inChargeOf: '',
+      responsibilities: [],
+      favorite: false,
+      addedBy: cloudUserId,
+      addedAt: now,
+      updatedAt: now,
+      userId: randomUUID(),
+      online: false,
+      workspaceMember: true,
+      contact: {
+        id: contactId,
+        workspaceId,
+        userId: randomUUID(),
+        displayName: 'Bob',
+        email: 'bob@example.com',
+        personalEmail: '',
+        workPhone: '',
+        personalPhone: '',
+        company: '',
+        jobTitle: '',
+        department: '',
+        office: '',
+        birthday: '',
+        links: [],
+        tags: [],
+        avatarUrl: '',
+        source: 'workspace',
+        favorite: false,
+        notes: '',
+        createdBy: cloudUserId,
+        createdAt: now,
+        updatedAt: now,
+        projectIds: [projectId],
+      },
+    };
+
+    const restCalls: Array<{ path: string; method: string }> = [];
+    const cloud = {
+      identity: () => ({ origin: 'https://cloud.example.com', userId: cloudUserId, accountId: '42' }),
+      context: () => ({ status: 'connected' as const, userId: cloudUserId, workspaces: [{ id: workspaceId, name: 'Main' }] }),
+      subscribe: vi.fn().mockResolvedValue(undefined),
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+      sendTyping: vi.fn(),
+      onEvent: () => () => {},
+      onRawEvent: () => () => {},
+      restJson: vi.fn(async (_ws: string, reqPath: string, schema: { parse(data: unknown): unknown } | null, method = 'GET', body?: unknown) => {
+        restCalls.push({ path: reqPath, method });
+        let data: unknown;
+        if (reqPath === `/projects/${projectId}` && method === 'GET') {
+          if (!projectExists) throw new HyperCloudError('not_found', 404);
+          data = { project: channel, room: { id: roomId, workspaceId, name: 'Cloud Project', createdAt: now, participants: [], bots: roomBots, currentSeq: 0 } };
+        } else if (reqPath === `/projects/${projectId}/ensure` && method === 'POST') {
+          projectExists = true;
+          data = { project: channel, room: { id: roomId, workspaceId, name: 'Cloud Project', createdAt: now, participants: [], bots: roomBots, currentSeq: 0 } };
+        } else if (reqPath === `/projects/${projectId}` && method === 'PATCH') {
+          const patch = body as { mainBotEnabled?: boolean };
+          data = { ...channel, ...(patch.mainBotEnabled !== undefined ? { mainBotEnabled: patch.mainBotEnabled } : {}) };
+        } else if (reqPath === `/projects/${projectId}/contacts` && method === 'GET') {
+          data = [bobContact];
+        } else if (reqPath === `/projects/${projectId}/contacts` && method === 'POST') {
+          order.push('cloud:add');
+          data = { contact: bobContact, roomId };
+        } else if (reqPath === `/projects/${projectId}/contacts/${contactId}` && method === 'PATCH') {
+          order.push('cloud:patch');
+          const patch = body as { role?: HyperProjectContact['role'] };
+          data = { ...bobContact, role: patch.role ?? bobContact.role };
+        } else if (reqPath === `/projects/${projectId}/contacts/${contactId}` && method === 'DELETE') {
+          order.push('cloud:delete');
+          return undefined;
+        } else if (reqPath === `/rooms/${roomId}` && method === 'GET') {
+          data = { id: roomId, workspaceId, name: 'Cloud Project', createdAt: now, participants: [], bots: roomBots, currentSeq: 0 };
+        } else if (reqPath === `/rooms/${roomId}/bots` && method === 'POST') {
+          const b = body as { botId: string; displayName: string; capabilities: string[] };
+          const c = { id: mainContributionId, ownerId: cloudUserId, botId: b.botId, displayName: b.displayName, capabilities: b.capabilities, available: true };
+          roomBots = [c];
+          data = c;
+        } else if (reqPath === `/rooms/${roomId}/bots/${mainContributionId}` && method === 'DELETE') {
+          roomBots = [];
+          return undefined;
+        } else if (reqPath.startsWith(`/rooms/${roomId}/messages`)) {
+          data = { messages: [], hasMore: false };
+        } else if (reqPath === `/rooms/${roomId}/runs`) {
+          data = [];
+        } else if (reqPath === '/members') {
+          data = [];
+        }
+        return schema ? schema.parse(data) : undefined;
+      }),
+    };
+
+    const fakeBots = makeFakeBotsHub();
+    const service = new HyperProjectCollabService({
+      directory: dir,
+      cloud: cloud as unknown as HyperCloudClient,
+      requestCore,
+      botsHub: fakeBots.hub,
+    });
+    cleanup.push(() => service.dispose());
+
+    // S1: Guest gets 404 -> returns uninitialized read-only state without calling /ensure
+    const guestState = await service.getProjectState(workspaceId, projectId, 'ReadOnly');
+    expect(guestState.channel.roomId).toBe('');
+    expect(guestState.contacts).toEqual([]);
+    expect(restCalls.some((c) => c.path.endsWith('/ensure'))).toBe(false);
+
+    // S1 + S7: Owner initializes brand-new channel -> calls /ensure and auto-contributes Main Bot
+    callerRole = AFRolePB.Owner;
+    const ownerState = await service.getProjectState(workspaceId, projectId, 'Cloud Project');
+    expect(ownerState.channel.roomId).toBe(roomId);
+    expect(ownerState.roomBots.some((b) => b.botId === 'scout' && b.isMainBot)).toBe(true);
+
+    // S7: Disable then re-enable mainBotEnabled revokes and re-contributes Main Bot
+    await service.updateProjectSettings(workspaceId, projectId, { mainBotEnabled: false });
+    expect(roomBots).toEqual([]);
+    await service.updateProjectSettings(workspaceId, projectId, { mainBotEnabled: true });
+    expect(roomBots.some((b) => b.botId === 'scout')).toBe(true);
+
+    // S4: Core share failure aborts Cloud POST
+    shareStatus = 1;
+    order.length = 0;
+    await expect(
+      service.addProjectContact(workspaceId, projectId, { contact: { displayName: 'Bob', email: 'bob@example.com' }, role: 'member' }),
+    ).rejects.toMatchObject({ code: 'share_failed' });
+    expect(order).toEqual(['core:share']);
+
+    // S4: Core share runs BEFORE Cloud POST on success
+    shareStatus = 0;
+    order.length = 0;
+    await service.addProjectContact(workspaceId, projectId, { contact: { displayName: 'Bob', email: 'bob@example.com' }, role: 'member' });
+    expect(order).toEqual(['core:share', 'cloud:add']);
+
+    // S4: Core share failure aborts Cloud PATCH on role change
+    shareStatus = 1;
+    order.length = 0;
+    await expect(
+      service.updateProjectContact(workspaceId, projectId, contactId, { role: 'lead' }),
+    ).rejects.toMatchObject({ code: 'share_failed' });
+    expect(order).toEqual(['core:share']);
+
+    // S4: Core unshare failure aborts Cloud DELETE (keeps contact for retry)
+    unshareStatus = 1;
+    order.length = 0;
+    await expect(service.removeProjectContact(workspaceId, projectId, contactId)).rejects.toMatchObject({
+      code: 'unshare_failed',
+    });
+    expect(order).toEqual(['core:unshare']);
+
+    // S4: Core unshare runs BEFORE Cloud DELETE on success
+    unshareStatus = 0;
+    order.length = 0;
+    await service.removeProjectContact(workspaceId, projectId, contactId);
+    expect(order).toEqual(['core:unshare', 'cloud:delete']);
   });
 });
 

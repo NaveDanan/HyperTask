@@ -211,7 +211,7 @@ export type HyperProjectContactPatch = z.input<typeof HyperProjectContactPatch>;
 export const HyperProjectChannel = z.object({
   workspaceId: HyperProjectId,
   projectId: HyperProjectId,
-  roomId: HyperProjectId,
+  roomId: z.union([HyperProjectId, z.literal('')]),
   projectName: z.string().max(200),
   mainBotEnabled: z.boolean(),
   kanbanSyncEnabled: z.boolean(),
@@ -219,6 +219,7 @@ export const HyperProjectChannel = z.object({
   createdAt: HyperProjectTimestamp,
   updatedAt: HyperProjectTimestamp,
   assignedLocalBotIds: z.array(HyperProjectBotId).optional(),
+  localBotRoomId: z.string().max(128).nullable().optional(),
 });
 export type HyperProjectChannel = z.infer<typeof HyperProjectChannel>;
 

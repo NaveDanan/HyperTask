@@ -126,7 +126,7 @@
       "removeConfirmTitle": "Remove from project?",
       "removeConfirmDescription": "{name} will be removed from this project's contacts and channel access.",
       "deleteConfirmTitle": "Delete contact?",
-      "deleteConfirmDescription": "{name} will be permanently deleted from workspace contacts and all projects.",
+      "deleteConfirmDescription": "{name} will be permanently deleted from workspace contacts.",
       "cancel": "Cancel",
       "confirmRemove": "Remove",
       "confirmDelete": "Delete",
@@ -191,7 +191,8 @@
     "errors": {
       "loadFailed": "Failed to load contacts.",
       "actionFailed": "Action failed. Please try again.",
-      "searchFailed": "Directory search failed."
+      "searchFailed": "Directory search failed.",
+      "linkedToProjects": "Remove this contact from all projects before deleting it."
     }
   }
 }

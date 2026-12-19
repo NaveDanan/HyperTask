@@ -318,6 +318,16 @@ export class HyperDatabaseController {
       void this.loadCell(rowId, fieldId, true);
     });
   }
+  /** Invalidate cached or pending cells for a single row so remote updates reload fresh values. */
+  invalidateRow(rowId: string) {
+    if (!this.state.rows[rowId]) return;
+    for (const field of this.state.fields) {
+      const key = `${rowId}:${field.id}`;
+      if (this.state.cells[rowId]?.[field.id] || this.pendingCells.has(key)) {
+        this.invalidateCell(rowId, field.id);
+      }
+    }
+  }
   /** Public for replay fixtures; the adapter supplies unmodified SubscribeObject messages. */
   onNotification(subject: SubscribeObject) {
     if (subject.oneOfError.case === 'error') return;

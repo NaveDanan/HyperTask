@@ -41,8 +41,14 @@ import {
 } from '@shared/HyperProjectCollab';
 import {
   AFAccessLevelPB,
+  GetSharedUsersPayloadPBSchema,
+  GetSharedViewSectionResponsePBSchema,
   RemoveUserFromSharedPagePayloadPBSchema,
+  RepeatedSharedUserPBSchema,
+  SharedViewSectionPB,
   SharePageWithUserPayloadPBSchema,
+  ViewIdPBSchema,
+  ViewPBSchema,
 } from '@shared/protobuf/hyper-folder/view_pb';
 import { RepeatedUserWorkspacePBSchema, UserProfilePBSchema } from '@shared/protobuf/hyper-user/user_profile_pb';
 import {
@@ -212,6 +218,7 @@ interface WorkspaceScope {
   mode: 'cloud' | 'local';
   accountKey: string;
   currentUserId: string;
+  profileId: bigint;
   userEmail: string;
   isServerWorkspace: boolean;
 }
@@ -226,6 +233,13 @@ interface LocalBotDispatch {
   displayName: string;
   ownerId: string;
   triggerSeq: number;
+  threadRootSeq: number | null;
+}
+
+const MAX_LOCAL_BOT_DISPATCHES = 500;
+
+function isNotFoundError(error: unknown): boolean {
+  return error instanceof HyperCloudError && (error.status === 404 || error.code === 'not_found');
 }
 
 export class HyperProjectCollabService {
@@ -235,6 +249,7 @@ export class HyperProjectCollabService {
   private readonly roomToProject = new Map<string, { workspaceId: string; projectId: string }>();
   private readonly roomLastSeq = new Map<string, number>();
   private readonly localBotDispatches = new Map<string, LocalBotDispatch>();
+  private readonly pendingLocalPosts = new Map<string, LocalBotDispatch>();
   private readonly mirroredRuntimeMessages = new Set<string>();
   private readonly unsubscribers: Array<() => void> = [];
   private attachedRuntime: HyperBotsRuntime | null = null;
@@ -286,6 +301,7 @@ export class HyperProjectCollabService {
     this.roomToProject.clear();
     this.roomLastSeq.clear();
     this.localBotDispatches.clear();
+    this.pendingLocalPosts.clear();
     this.mirroredRuntimeMessages.clear();
     this.detachRuntime?.();
     this.detachRuntime = undefined;
@@ -347,6 +363,7 @@ export class HyperProjectCollabService {
       mode: isCloud ? 'cloud' : 'local',
       accountKey: identity.key,
       currentUserId: isCloud ? cloudIdentity.userId : identity.userId,
+      profileId: profile.id,
       userEmail: profile.email ?? '',
       isServerWorkspace,
     };
@@ -373,9 +390,7 @@ export class HyperProjectCollabService {
 
     const handler = (ev: HyperBotsEvent) => {
       if (ev.type !== 'run' && ev.type !== 'message') return;
-      const dispatch = this.localBotDispatches.get(ev.roomId);
-      if (!dispatch) return;
-      void this.handleLocalBotEvent(runtime, dispatch, ev).catch(() => {});
+      void this.handleLocalBotEvent(runtime, ev).catch(() => {});
     };
     runtime.events.on('event', handler);
     this.detachRuntime = () => {
@@ -383,19 +398,46 @@ export class HyperProjectCollabService {
     };
   }
 
+  private recordLocalBotDispatch(runId: string, dispatch: LocalBotDispatch): void {
+    this.localBotDispatches.delete(runId);
+    this.localBotDispatches.set(runId, dispatch);
+    while (this.localBotDispatches.size > MAX_LOCAL_BOT_DISPATCHES) {
+      const oldest = this.localBotDispatches.keys().next().value;
+      if (oldest === undefined) break;
+      this.localBotDispatches.delete(oldest);
+    }
+  }
+
+  private resolveLocalDispatchForRun(
+    snapshot: ReturnType<HyperBotsRuntime['snapshot']>,
+    runId: string,
+  ): LocalBotDispatch | undefined {
+    const existing = this.localBotDispatches.get(runId);
+    if (existing) return existing;
+    const run = snapshot.runs.find((r) => r.id === runId);
+    if (!run) return undefined;
+    const trigger = snapshot.messages.find((m) => m.id === run.triggerMessageId);
+    const pending = trigger ? this.pendingLocalPosts.get(trigger.clientMessageId) : undefined;
+    if (!pending) return undefined;
+    const bound: LocalBotDispatch = { ...pending, botId: run.botId };
+    this.recordLocalBotDispatch(runId, bound);
+    return bound;
+  }
+
   private async handleLocalBotEvent(
     runtime: HyperBotsRuntime,
-    dispatch: LocalBotDispatch,
     ev: Extract<HyperBotsEvent, { type: 'run' | 'message' }>,
   ): Promise<void> {
-    const scope = await this.resolveScope(dispatch.workspaceId).catch(() => null);
-    if (!scope || scope.mode !== 'local' || scope.accountKey !== dispatch.accountKey) return;
-    const store = this.getStore(scope.accountKey);
     const snapshot = runtime.snapshot(ev.roomId);
 
     if (ev.type === 'run') {
+      const dispatch = this.resolveLocalDispatchForRun(snapshot, ev.runId);
+      if (!dispatch) return;
+      const scope = await this.resolveScope(dispatch.workspaceId).catch(() => null);
+      if (!scope || scope.mode !== 'local' || scope.accountKey !== dispatch.accountKey) return;
       const found = snapshot.runs.find((r) => r.id === ev.runId);
       if (!found) return;
+      const store = this.getStore(scope.accountKey);
       const mapped: HyperProjectRun = {
         id: found.id,
         workspaceId: dispatch.workspaceId,
@@ -417,8 +459,13 @@ export class HyperProjectCollabService {
 
     if (this.mirroredRuntimeMessages.has(ev.messageId)) return;
     const found = snapshot.messages.find((m) => m.id === ev.messageId);
-    if (!found || found.author.kind !== 'bot') return;
+    if (!found || found.author.kind !== 'bot' || !found.runId) return;
+    const dispatch = this.resolveLocalDispatchForRun(snapshot, found.runId);
+    if (!dispatch) return;
+    const scope = await this.resolveScope(dispatch.workspaceId).catch(() => null);
+    if (!scope || scope.mode !== 'local' || scope.accountKey !== dispatch.accountKey) return;
     this.mirroredRuntimeMessages.add(ev.messageId);
+    const store = this.getStore(scope.accountKey);
     const botId = found.author.botId;
     const displayName = runtime.settings().bots.find((b) => b.id === botId)?.name ?? dispatch.displayName;
     const { message, created } = await store.appendMessage(dispatch.workspaceId, dispatch.roomId, {
@@ -427,7 +474,7 @@ export class HyperProjectCollabService {
       author: { kind: 'bot', botId, ownerId: dispatch.ownerId, displayName },
       runId: found.runId,
       clientRequestId: `local-bot-${found.id}`,
-      replyToSeq: dispatch.triggerSeq,
+      replyToSeq: dispatch.threadRootSeq ?? null,
       messageKind: 'chat',
       metadata: null,
     });
@@ -486,11 +533,129 @@ export class HyperProjectCollabService {
     }
   }
 
+  private async canManageProjectInCore(
+    workspaceId: string,
+    projectId: string,
+    profileId: bigint,
+    userEmail: string,
+  ): Promise<boolean> {
+    const emailLower = userEmail.trim().toLowerCase();
+    try {
+      const viewReply = await this.deps.requestCore(
+        'GetView',
+        toBinary(ViewIdPBSchema, create(ViewIdPBSchema, { value: projectId })),
+      );
+      if (viewReply.status === 0) {
+        const view = fromBinary(ViewPBSchema, viewReply.payload);
+        if (view.oneOfCreatedBy.case === 'createdBy' && view.oneOfCreatedBy.value === profileId) {
+          return true;
+        }
+      }
+    } catch {
+      /* continue to role/share checks */
+    }
+
+    let callerRole: AFRolePB | undefined;
+    try {
+      const membersReply = await this.deps.requestCore(
+        'GetWorkspaceMembers',
+        toBinary(QueryWorkspacePBSchema, create(QueryWorkspacePBSchema, { workspaceId })),
+      );
+      if (membersReply.status === 0) {
+        const members = fromBinary(RepeatedWorkspaceMemberPBSchema, membersReply.payload).items;
+        const caller = members.find((m) => m.email.toLowerCase() === emailLower);
+        callerRole = caller?.role;
+        if (callerRole === AFRolePB.Owner) return true;
+      }
+    } catch {
+      /* continue */
+    }
+
+    if (callerRole !== undefined && callerRole !== AFRolePB.Guest) {
+      try {
+        const sectionReply = await this.deps.requestCore(
+          'GetSharedViewSection',
+          toBinary(ViewIdPBSchema, create(ViewIdPBSchema, { value: projectId })),
+        );
+        if (sectionReply.status === 0) {
+          const { section } = fromBinary(GetSharedViewSectionResponsePBSchema, sectionReply.payload);
+          if (section === SharedViewSectionPB.PublicSection) return true;
+        }
+      } catch {
+        /* continue */
+      }
+    }
+
+    if (emailLower) {
+      try {
+        const sharedReply = await this.deps.requestCore(
+          'GetCloudSharedUsers',
+          toBinary(GetSharedUsersPayloadPBSchema, create(GetSharedUsersPayloadPBSchema, { viewId: projectId })),
+        );
+        if (sharedReply.status === 0) {
+          const shared = fromBinary(RepeatedSharedUserPBSchema, sharedReply.payload).items;
+          if (
+            shared.some(
+              (u) => u.email.toLowerCase() === emailLower && u.accessLevel === AFAccessLevelPB.FullAccess,
+            )
+          ) {
+            return true;
+          }
+        }
+      } catch {
+        /* fail closed */
+      }
+    }
+
+    return false;
+  }
+
+  private async getCloudProject(
+    workspaceId: string,
+    projectId: string,
+  ): Promise<{ channel: HyperProjectChannel; room: z.infer<typeof CloudRoomDetailSchema> } | null> {
+    try {
+      const existing = await this.deps.cloud!.restJson(
+        workspaceId,
+        `/projects/${enc(projectId)}`,
+        CloudEnsureResponseSchema,
+      );
+      this.cacheRoom(workspaceId, projectId, existing.project.roomId);
+      this.roomLastSeq.set(`${workspaceId}:${existing.project.roomId}`, existing.room.currentSeq);
+      return { channel: existing.project, room: existing.room };
+    } catch (error) {
+      if (isNotFoundError(error)) return null;
+      throw error;
+    }
+  }
+
   private async ensureCloudChannel(
     workspaceId: string,
     projectId: string,
+    scope: WorkspaceScope,
     projectName?: string,
+    knownBrandNew?: boolean,
   ): Promise<{ channel: HyperProjectChannel; room: z.infer<typeof CloudRoomDetailSchema> }> {
+    let isBrandNew = knownBrandNew === true;
+    if (knownBrandNew === undefined) {
+      const existing = await this.getCloudProject(workspaceId, projectId);
+      if (existing) return existing;
+      isBrandNew = true;
+    }
+    if (isBrandNew) {
+      const allowed = await this.canManageProjectInCore(
+        workspaceId,
+        projectId,
+        scope.profileId,
+        scope.userEmail,
+      );
+      if (!allowed) {
+        throw new HyperProjectCollabError(
+          'forbidden',
+          'You do not have permission to initialize this project channel.',
+        );
+      }
+    }
     const ensured = await this.deps.cloud!.restJson(
       workspaceId,
       `/projects/${enc(projectId)}/ensure`,
@@ -500,13 +665,31 @@ export class HyperProjectCollabService {
     );
     this.cacheRoom(workspaceId, projectId, ensured.project.roomId);
     this.roomLastSeq.set(`${workspaceId}:${ensured.project.roomId}`, ensured.room.currentSeq);
+    if (isBrandNew && ensured.project.mainBotEnabled) {
+      const { mainBotId } = await this.readLocalBots();
+      const alreadyContributed =
+        mainBotId !== null &&
+        ensured.room.bots.some((c) => c.ownerId === scope.currentUserId && c.botId === mainBotId);
+      if (mainBotId && !alreadyContributed) {
+        await this.assignProjectBot(workspaceId, projectId, mainBotId).catch(() => {});
+        const refreshed = await this.deps.cloud!
+          .restJson(workspaceId, `/rooms/${enc(ensured.project.roomId)}`, CloudRoomDetailSchema)
+          .catch(() => ensured.room);
+        return { channel: ensured.project, room: refreshed };
+      }
+    }
     return { channel: ensured.project, room: ensured.room };
   }
 
-  private async resolveCloudRoomId(workspaceId: string, projectId: string, projectName?: string): Promise<string> {
+  private async resolveCloudRoomId(
+    workspaceId: string,
+    projectId: string,
+    scope: WorkspaceScope,
+    projectName?: string,
+  ): Promise<string> {
     const cached = this.projectToRoom.get(`${workspaceId}:${projectId}`);
     if (cached) return cached;
-    const { channel } = await this.ensureCloudChannel(workspaceId, projectId, projectName);
+    const { channel } = await this.ensureCloudChannel(workspaceId, projectId, scope, projectName);
     return channel.roomId;
   }
 
@@ -675,12 +858,14 @@ export class HyperProjectCollabService {
       return;
     }
     const store = this.getStore(scope.accountKey);
-    const affectedProjects = await store.deleteContact(workspaceId, contactId);
-    this.emit({ type: 'contacts_changed', workspaceId });
-    for (const projectId of affectedProjects) {
-      const roomId = `local-${projectId}`;
-      this.emit({ type: 'project_contacts_changed', workspaceId, projectId, roomId });
+    const result = await store.deleteContact(workspaceId, contactId);
+    if (!result.deleted) {
+      throw new HyperProjectCollabError(
+        'contact_linked_to_projects',
+        'Remove this contact from all projects before deleting it.',
+      );
     }
+    this.emit({ type: 'contacts_changed', workspaceId });
   }
 
   async searchDirectory(workspaceId: string, query: string): Promise<HyperDirectoryEntry[]> {
@@ -828,7 +1013,43 @@ export class HyperProjectCollabService {
     }));
 
     if (scope.mode === 'cloud') {
-      const { channel, room } = await this.ensureCloudChannel(workspaceId, projectId, projectName);
+      let existing = await this.getCloudProject(workspaceId, projectId);
+      if (!existing) {
+        const canManage = await this.canManageProjectInCore(
+          workspaceId,
+          projectId,
+          scope.profileId,
+          scope.userEmail,
+        );
+        if (!canManage) {
+          const now = new Date().toISOString();
+          return {
+            mode: 'cloud',
+            currentUserId: scope.currentUserId,
+            channel: {
+              workspaceId,
+              projectId,
+              roomId: '',
+              projectName: projectName?.trim() || 'Project',
+              mainBotEnabled: false,
+              kanbanSyncEnabled: false,
+              createdBy: '',
+              createdAt: now,
+              updatedAt: now,
+            },
+            contacts: [],
+            roomBots: [],
+            mainBotId,
+            messages: [],
+            hasMore: false,
+            runs: [],
+            members: [],
+            localBots,
+          };
+        }
+        existing = await this.ensureCloudChannel(workspaceId, projectId, scope, projectName, true);
+      }
+      const { channel, room } = existing;
       const roomId = channel.roomId;
       const [contacts, runs, members] = await Promise.all([
         this.deps.cloud!.restJson(workspaceId, `/projects/${enc(projectId)}/contacts`, CloudProjectContactListSchema),
@@ -896,6 +1117,24 @@ export class HyperProjectCollabService {
         patch,
       );
       this.cacheRoom(workspaceId, projectId, channel.roomId);
+      if (patch.mainBotEnabled !== undefined) {
+        const { mainBotId } = await this.readLocalBots();
+        if (mainBotId) {
+          const room = await this.deps.cloud!.restJson(
+            workspaceId,
+            `/rooms/${enc(channel.roomId)}`,
+            CloudRoomDetailSchema,
+          );
+          const existing = room.bots.find(
+            (c) => c.ownerId === scope.currentUserId && c.botId === mainBotId,
+          );
+          if (patch.mainBotEnabled && !existing) {
+            await this.assignProjectBot(workspaceId, projectId, mainBotId);
+          } else if (!patch.mainBotEnabled && existing) {
+            await this.revokeProjectBot(workspaceId, projectId, existing.id);
+          }
+        }
+      }
       return channel;
     }
     const channel = await this.getStore(scope.accountKey).updateChannel(
@@ -928,7 +1167,34 @@ export class HyperProjectCollabService {
         ...(sanitizedInput.contactId !== undefined ? { contact: undefined } : {}),
       };
       if (payload.contact === undefined) delete payload.contact;
-      await this.ensureCloudChannel(workspaceId, projectId, projectName);
+      await this.ensureCloudChannel(workspaceId, projectId, scope, projectName);
+
+      let targetEmail = sanitizedInput.contact?.email?.trim() ?? '';
+      if (!targetEmail && sanitizedInput.contactId) {
+        const contacts = await this.deps.cloud!
+          .restJson(workspaceId, '/contacts', CloudContactListSchema)
+          .catch(() => [] as HyperContact[]);
+        targetEmail = contacts.find((c) => c.id === sanitizedInput.contactId)?.email.trim() ?? '';
+      }
+
+      let share: { shareStatus: HyperProjectShareStatus; shareNote?: string } = { shareStatus: 'synced' };
+      if (targetEmail && targetEmail.toLowerCase() !== scope.userEmail.toLowerCase()) {
+        share = await this.shareProjectContactInCore(
+          workspaceId,
+          projectId,
+          scope.userEmail,
+          targetEmail,
+          sanitizedInput.role ?? 'member',
+          sendWorkspaceInvite,
+        );
+        if (share.shareStatus === 'error') {
+          throw new HyperProjectCollabError(
+            'share_failed',
+            share.shareNote ?? 'Could not share the project page in HyperTask.',
+          );
+        }
+      }
+
       const added = await this.deps.cloud!.restJson(
         workspaceId,
         `/projects/${enc(projectId)}/contacts`,
@@ -938,14 +1204,6 @@ export class HyperProjectCollabService {
       );
       this.cacheRoom(workspaceId, projectId, added.roomId);
       const member = added.contact;
-      const share = await this.shareProjectContactInCore(
-        workspaceId,
-        projectId,
-        scope.userEmail,
-        member.contact.email,
-        member.role,
-        sendWorkspaceInvite,
-      );
       return { member, ...share };
     }
 
@@ -976,6 +1234,33 @@ export class HyperProjectCollabService {
     };
 
     if (scope.mode === 'cloud') {
+      let share: { shareStatus: HyperProjectShareStatus; shareNote?: string } = { shareStatus: 'synced' };
+      if (sanitizedPatch.role !== undefined) {
+        const existingList = await this.deps.cloud!.restJson(
+          workspaceId,
+          `/projects/${enc(projectId)}/contacts`,
+          CloudProjectContactListSchema,
+        );
+        const existing = existingList.find((item) => item.contactId === contactId);
+        const targetEmail = sanitizedPatch.contact?.email?.trim() || existing?.contact.email.trim() || '';
+        if (targetEmail && targetEmail.toLowerCase() !== scope.userEmail.toLowerCase()) {
+          share = await this.shareProjectContactInCore(
+            workspaceId,
+            projectId,
+            scope.userEmail,
+            targetEmail,
+            sanitizedPatch.role,
+            false,
+          );
+          if (share.shareStatus === 'error') {
+            throw new HyperProjectCollabError(
+              'share_failed',
+              share.shareNote ?? 'Could not update project page sharing in HyperTask.',
+            );
+          }
+        }
+      }
+
       const member = await this.deps.cloud!.restJson(
         workspaceId,
         `/projects/${enc(projectId)}/contacts/${enc(contactId)}`,
@@ -983,18 +1268,7 @@ export class HyperProjectCollabService {
         'PATCH',
         sanitizedPatch,
       );
-      if (sanitizedPatch.role !== undefined && member.contact.email) {
-        const share = await this.shareProjectContactInCore(
-          workspaceId,
-          projectId,
-          scope.userEmail,
-          member.contact.email,
-          member.role,
-          false,
-        );
-        return { member, ...share };
-      }
-      return { member, shareStatus: 'synced' };
+      return { member, ...share };
     }
 
     const updated = await this.getStore(scope.accountKey).updateProjectContact(
@@ -1017,20 +1291,33 @@ export class HyperProjectCollabService {
   ): Promise<{ shareStatus: HyperProjectShareStatus; shareNote?: string }> {
     const scope = await this.resolveScope(workspaceId);
     if (scope.mode === 'cloud') {
-      const existingList = await this.deps.cloud!
-        .restJson(workspaceId, `/projects/${enc(projectId)}/contacts`, CloudProjectContactListSchema)
-        .catch(() => [] as HyperProjectContact[]);
+      const existingList = await this.deps.cloud!.restJson(
+        workspaceId,
+        `/projects/${enc(projectId)}/contacts`,
+        CloudProjectContactListSchema,
+      );
       const existing = existingList.find((item) => item.contactId === contactId);
+      let unshare: { shareStatus: HyperProjectShareStatus; shareNote?: string } = { shareStatus: 'synced' };
+      if (
+        existing?.workspaceMember &&
+        existing.contact.email.trim() &&
+        existing.contact.email.trim().toLowerCase() !== scope.userEmail.toLowerCase()
+      ) {
+        unshare = await this.unshareProjectContactInCore(projectId, scope.userEmail, existing.contact.email);
+        if (unshare.shareStatus === 'error') {
+          throw new HyperProjectCollabError(
+            'unshare_failed',
+            unshare.shareNote ?? 'Could not revoke shared page access. Contact was kept so you can retry.',
+          );
+        }
+      }
       await this.deps.cloud!.restJson(
         workspaceId,
         `/projects/${enc(projectId)}/contacts/${enc(contactId)}`,
         null,
         'DELETE',
       );
-      if (existing?.contact.email) {
-        return this.unshareProjectContactInCore(projectId, scope.userEmail, existing.contact.email);
-      }
-      return { shareStatus: 'synced' };
+      return unshare;
     }
 
     const removed = await this.getStore(scope.accountKey).removeProjectContact(workspaceId, projectId, contactId);
@@ -1053,7 +1340,7 @@ export class HyperProjectCollabService {
     if (!bot) throw new HyperProjectCollabError('not_found', 'Selected bot was not found.');
 
     if (scope.mode === 'cloud') {
-      const roomId = await this.resolveCloudRoomId(workspaceId, projectId);
+      const roomId = await this.resolveCloudRoomId(workspaceId, projectId, scope);
       const requested = capabilities ?? bot.tools;
       const safeCapabilities = requested.filter(
         (tool) =>
@@ -1101,7 +1388,7 @@ export class HyperProjectCollabService {
     const { bots: localBots, mainBotId } = await this.readLocalBots();
 
     if (scope.mode === 'cloud') {
-      const roomId = await this.resolveCloudRoomId(workspaceId, projectId);
+      const roomId = await this.resolveCloudRoomId(workspaceId, projectId, scope);
       const before = await this.deps.cloud!.restJson(workspaceId, `/rooms/${enc(roomId)}`, CloudRoomDetailSchema);
       const match =
         before.bots.find((c) => c.id === botIdOrContributionId) ??
@@ -1130,7 +1417,7 @@ export class HyperProjectCollabService {
   ): Promise<{ messages: HyperProjectMessage[]; hasMore: boolean }> {
     const scope = await this.resolveScope(workspaceId);
     if (scope.mode === 'cloud') {
-      const roomId = await this.resolveCloudRoomId(workspaceId, projectId);
+      const roomId = await this.resolveCloudRoomId(workspaceId, projectId, scope);
       return this.deps.cloud!.restJson(
         workspaceId,
         `/rooms/${enc(roomId)}/messages?beforeSeq=${beforeSeq}&limit=50`,
@@ -1149,7 +1436,7 @@ export class HyperProjectCollabService {
   ): Promise<{ message: HyperProjectMessage; run: HyperProjectRun | null }> {
     const scope = await this.resolveScope(workspaceId);
     if (scope.mode === 'cloud') {
-      const roomId = await this.resolveCloudRoomId(workspaceId, projectId);
+      const roomId = await this.resolveCloudRoomId(workspaceId, projectId, scope);
       let mentionContributionId = input.mentionContributionId;
       if (!mentionContributionId && input.mentionBotId) {
         const room = await this.deps.cloud!.restJson(workspaceId, `/rooms/${enc(roomId)}`, CloudRoomDetailSchema);
@@ -1277,7 +1564,8 @@ export class HyperProjectCollabService {
         botRoomId = directFallback?.id ?? `dm-${targetBot.id}`;
       }
 
-      this.localBotDispatches.set(botRoomId, {
+      const threadRootSeq = message.replyToSeq ?? null;
+      const baseDispatch: LocalBotDispatch = {
         accountKey,
         workspaceId,
         projectId,
@@ -1287,7 +1575,8 @@ export class HyperProjectCollabService {
         displayName: targetBot.name,
         ownerId,
         triggerSeq: message.seq,
-      });
+        threadRootSeq,
+      };
 
       const alreadyMentioned =
         input.text.toLocaleLowerCase().includes(`@${targetBot.id.toLocaleLowerCase()}`) ||
@@ -1295,7 +1584,16 @@ export class HyperProjectCollabService {
       const promptText = alreadyMentioned ? input.text : `@${targetBot.id} ${input.text}`;
       const clientMessageId = UUID_RE.test(input.clientRequestId) ? input.clientRequestId : randomUUID();
 
-      const posted = await runtime.post({ roomId: botRoomId, clientMessageId, text: promptText });
+      this.pendingLocalPosts.set(clientMessageId, baseDispatch);
+      let posted: Awaited<ReturnType<HyperBotsRuntime['post']>>;
+      try {
+        posted = await runtime.post({ roomId: botRoomId, clientMessageId, text: promptText });
+      } finally {
+        this.pendingLocalPosts.delete(clientMessageId);
+      }
+      for (const r of posted.runs) {
+        this.recordLocalBotDispatch(r.id, { ...baseDispatch, botId: r.botId });
+      }
       const runtimeRun = posted.runs.find((r) => r.botId === targetBot.id) ?? posted.runs[0];
       if (!runtimeRun) return null;
 
@@ -1346,7 +1644,7 @@ export class HyperProjectCollabService {
   ): Promise<{ seq: number; reactions: z.infer<typeof HyperMessageReaction>[] }> {
     const scope = await this.resolveScope(workspaceId);
     if (scope.mode === 'cloud') {
-      const roomId = await this.resolveCloudRoomId(workspaceId, projectId);
+      const roomId = await this.resolveCloudRoomId(workspaceId, projectId, scope);
       const reactions = await this.deps.cloud!.restJson(
         workspaceId,
         `/rooms/${enc(roomId)}/messages/${seq}/reactions`,
@@ -1447,7 +1745,12 @@ export class HyperProjectCollabService {
   async subscribeProject(workspaceId: string, projectId: string): Promise<void> {
     const scope = await this.resolveScope(workspaceId);
     if (scope.mode !== 'cloud' || !this.deps.cloud) return;
-    const roomId = await this.resolveCloudRoomId(workspaceId, projectId);
+    let roomId = this.projectToRoom.get(`${workspaceId}:${projectId}`);
+    if (!roomId) {
+      const existing = await this.getCloudProject(workspaceId, projectId);
+      if (!existing) return;
+      roomId = existing.channel.roomId;
+    }
     const afterSeq = this.roomLastSeq.get(`${workspaceId}:${roomId}`) ?? 0;
     await this.deps.cloud.subscribe({ workspaceId, roomId, afterSeq });
   }

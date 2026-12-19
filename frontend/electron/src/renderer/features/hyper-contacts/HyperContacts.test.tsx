@@ -710,6 +710,75 @@ describe('HyperContacts', () => {
     expect(dialog.textContent).not.toContain('Already saved');
   });
 
+  it('blocks deleting linked contacts with a localized message and handles contact_linked_to_projects errors', async () => {
+    // 1. Contact linked to a project shows warning and disables confirm delete.
+    const projectContainer = await mountView();
+    const moreBtn = projectContainer.querySelector('button[aria-label="Contact options"]') as HTMLButtonElement;
+    await act(async () => {
+      moreBtn.click();
+    });
+    await flush();
+    const deleteMenuItem = [...document.body.querySelectorAll('[role="menuitem"]')].find((el) =>
+      el.textContent?.includes('Delete contact'),
+    ) as HTMLElement;
+    await act(async () => {
+      deleteMenuItem.click();
+    });
+    await flush();
+
+    const alertDialog = document.body.querySelector('[data-slot="alert-dialog-content"]') as HTMLElement;
+    expect(alertDialog).toBeTruthy();
+    expect(alertDialog.textContent).toContain('Remove this contact from all projects before deleting it.');
+    const confirmBtn = [...alertDialog.querySelectorAll('button')].find(
+      (b) => b.textContent?.trim() === 'Delete',
+    ) as HTMLButtonElement;
+    expect(confirmBtn.disabled).toBe(true);
+
+    // Unmount and test reactive error handling in global mode with stale empty projectIds.
+    act(() => mounted!.root.unmount());
+    mounted!.container.remove();
+    mounted = null;
+
+    contactsDb = [
+      makeContact({
+        id: 'c-stale',
+        displayName: 'Stale Contact',
+        email: 'stale@example.com',
+        projectIds: [],
+      }),
+    ];
+    apiMock.deleteContact = vi.fn(async () => {
+      throw Object.assign(new Error('contact_linked_to_projects'), { code: 'contact_linked_to_projects' });
+    });
+
+    const globalContainer = await mountView({ projectId: undefined, projectName: undefined });
+    const globalMoreBtn = globalContainer.querySelector('button[aria-label="Contact options"]') as HTMLButtonElement;
+    await act(async () => {
+      globalMoreBtn.click();
+    });
+    await flush();
+    const globalDeleteMenuItem = [...document.body.querySelectorAll('[role="menuitem"]')].find((el) =>
+      el.textContent?.includes('Delete contact'),
+    ) as HTMLElement;
+    await act(async () => {
+      globalDeleteMenuItem.click();
+    });
+    await flush();
+
+    const globalAlertDialog = document.body.querySelector('[data-slot="alert-dialog-content"]') as HTMLElement;
+    const globalConfirmBtn = [...globalAlertDialog.querySelectorAll('button')].find(
+      (b) => b.textContent?.trim() === 'Delete',
+    ) as HTMLButtonElement;
+    expect(globalConfirmBtn.disabled).toBe(false);
+    await act(async () => {
+      globalConfirmBtn.click();
+    });
+    await flush();
+
+    expect(apiMock.deleteContact).toHaveBeenCalledWith(WORKSPACE_ID, 'c-stale');
+    expect(globalContainer.textContent).toContain('Remove this contact from all projects before deleting it.');
+  });
+
   it('has complete key parity between en-US and he catalogs', () => {
     const enKeys = collectKeys(enCatalog as unknown as Record<string, unknown>);
     const heKeys = collectKeys(heCatalog as unknown as Record<string, unknown>);

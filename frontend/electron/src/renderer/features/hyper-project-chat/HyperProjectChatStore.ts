@@ -274,6 +274,7 @@ const stateRequestVersions = new Map<string, number>();
 const approvalRequestVersions = new Map<string, number>();
 let globalEventsUnsub: (() => void) | null = null;
 let globalCloudUnsub: (() => void) | null = null;
+let globalBotsUnsub: (() => void) | null = null;
 let totalSubscriptions = 0;
 
 interface StoreState {
@@ -442,6 +443,18 @@ function ensureGlobalListeners() {
       }
     });
   }
+  if (!globalBotsUnsub && typeof window !== 'undefined' && window.hypertask?.hyperBots?.onEvent) {
+    globalBotsUnsub = window.hypertask.hyperBots.onEvent((event) => {
+      if (event.type === 'approval' || event.type === 'run') {
+        const projects = useHyperProjectChatStore.getState().projects;
+        for (const slice of Object.values(projects)) {
+          if (slice.mode === 'local' && (refCounts.get(getHyperProjectKey(slice.workspaceId, slice.projectId)) ?? 0) > 0) {
+            void useHyperProjectChatStore.getState().refreshApprovals(slice.workspaceId, slice.projectId);
+          }
+        }
+      }
+    });
+  }
 }
 
 function maybeReleaseGlobalListeners() {
@@ -450,6 +463,8 @@ function maybeReleaseGlobalListeners() {
   globalEventsUnsub = null;
   globalCloudUnsub?.();
   globalCloudUnsub = null;
+  globalBotsUnsub?.();
+  globalBotsUnsub = null;
 }
 
 export const useHyperProjectChatStore = create<StoreState>((set, get) => ({
@@ -484,9 +499,7 @@ export const useHyperProjectChatStore = create<StoreState>((set, get) => ({
       updateSlice(key, workspaceId, projectId, (slice) =>
         applyProjectState(slice, snapshot, presenceAtStart, key),
       );
-      if (snapshot.mode === 'cloud') {
-        void get().refreshApprovals(workspaceId, projectId);
-      }
+      void get().refreshApprovals(workspaceId, projectId);
     } catch (err) {
       if (stateRequestVersions.get(key) !== reqId) return;
       updateSlice(key, workspaceId, projectId, (slice) => ({
@@ -598,6 +611,9 @@ export const useHyperProjectChatStore = create<StoreState>((set, get) => ({
         runs: result.run ? mergeRuns(slice.runs, [result.run]) : slice.runs,
         outbox: slice.outbox.filter((item) => item.clientRequestId !== clientRequestId),
       }));
+      if (result.run) {
+        void get().refreshApprovals(workspaceId, projectId);
+      }
     } catch {
       updateSlice(key, workspaceId, projectId, (slice) => ({
         ...slice,
@@ -747,8 +763,56 @@ export const useHyperProjectChatStore = create<StoreState>((set, get) => ({
   async refreshApprovals(workspaceId, projectId) {
     const key = getHyperProjectKey(workspaceId, projectId);
     const slice = get().projects[key];
+    if (!slice || !slice.channel) return;
+
+    if (slice.mode === 'local') {
+      const botsApi = typeof window !== 'undefined' ? window.hypertask?.hyperBots : undefined;
+      if (!botsApi?.open) return;
+      const localBotRoomId = (slice.channel as { localBotRoomId?: string | null }).localBotRoomId || null;
+      const roomIds = new Set<string>();
+      if (localBotRoomId) roomIds.add(localBotRoomId);
+      for (const run of slice.runs) {
+        if (run.botId) roomIds.add(`dm-${run.botId}`);
+      }
+      if (roomIds.size === 0) {
+        updateSlice(key, workspaceId, projectId, (s) => (s.approvals.length ? { ...s, approvals: EMPTY_APPROVALS } : s));
+        return;
+      }
+      const reqId = (approvalRequestVersions.get(key) ?? 0) + 1;
+      approvalRequestVersions.set(key, reqId);
+      const runIds = new Set(slice.runs.map((r) => r.id));
+      try {
+        const snapshots = await Promise.all(
+          [...roomIds].map((roomId) => botsApi.open({ roomId }).catch(() => null)),
+        );
+        if (approvalRequestVersions.get(key) !== reqId) return;
+        const byId = new Map<string, HyperBotsApproval>();
+        for (const reply of snapshots) {
+          if (!reply || !reply.ok) continue;
+          for (const card of reply.value.approvals ?? []) {
+            if (card.status !== 'pending') continue;
+            const matchesRoom = localBotRoomId ? card.roomId === localBotRoomId : roomIds.has(card.roomId);
+            if (!matchesRoom && !runIds.has(card.runId)) continue;
+            byId.set(card.id, card);
+          }
+        }
+        const pendingLocal = [...byId.values()];
+        updateSlice(key, workspaceId, projectId, (s) => ({
+          ...s,
+          approvals: pendingLocal.length ? pendingLocal : EMPTY_APPROVALS,
+        }));
+      } catch {
+        if (approvalRequestVersions.get(key) !== reqId) return;
+        updateSlice(key, workspaceId, projectId, (s) => ({
+          ...s,
+          approvals: EMPTY_APPROVALS,
+        }));
+      }
+      return;
+    }
+
     const cloud = typeof window !== 'undefined' ? window.hypertask?.hyperCloud : undefined;
-    if (!slice || slice.mode !== 'cloud' || !slice.channel?.roomId || !cloud?.approvals) return;
+    if (!slice.channel.roomId || !cloud?.approvals) return;
     const reqId = (approvalRequestVersions.get(key) ?? 0) + 1;
     approvalRequestVersions.set(key, reqId);
     const roomId = slice.channel.roomId;
@@ -844,6 +908,9 @@ export const useHyperProjectChatStore = create<StoreState>((set, get) => ({
             ...s,
             runs: mergeRuns(s.runs, [event.run]),
           }));
+          if (slice.mode === 'local' && (refCounts.get(key) ?? 0) > 0) {
+            void get().refreshApprovals(slice.workspaceId, slice.projectId);
+          }
         }
         break;
       }
