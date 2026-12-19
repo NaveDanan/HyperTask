@@ -510,9 +510,18 @@ test('HyperCloud through two gateways running the unified image', { timeout: 180
       const { room } = await post(alice, project + '/ensure', { projectName });
       const path = '/rooms/' + room.id;
       await call(bob, project, { status: 404 }, replica);
-      const { contact } = await post(alice, project + '/contacts', {
+      const { contact: pending } = await post(alice, project + '/contacts', {
         contact: { displayName: 'Bob', email: bob.email, source: 'outlook' },
         role: 'member', roleLabel: 'QA', inChargeOf: 'Release checks',
+      });
+      assert.equal(pending.userId, null);
+      assert.equal(pending.workspaceMember, false);
+      await call(bob, project, { status: 404 }, replica);
+      await post(alice, project + '/reconcile', {});
+      await call(bob, path, { status: 404 }, replica);
+      await bobClient.ask('subscribe', { workspaceId, roomId: room.id }, 'error', 'not_found');
+      const contact = await call(alice, project + '/contacts/' + pending.contactId, {
+        method: 'PATCH', data: { role: 'member', accessEmail: bob.email },
       });
       assert.equal(contact.userId, bob.id);
       await bobClient.event('project_membership_changed', e => e.projectId === projectId && e.action === 'added');

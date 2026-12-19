@@ -577,6 +577,23 @@ describe('HyperContacts', () => {
     );
   });
 
+  it('lets a manager invite a previously saved external contact without re-entering their details', async () => {
+    const container = await mountView();
+    const invite = () => [...container.querySelectorAll('button')].find(
+      button => button.textContent?.includes('Invite to workspace'),
+    );
+    expect(invite()).toBeUndefined();
+    await act(async () => {
+      container.querySelectorAll('[role="option"]')[1]!.querySelector('button')!.click();
+    });
+    expect(invite()).toBeTruthy();
+    expect(apiMock.addProjectContact).not.toHaveBeenCalled();
+    await act(async () => { invite()!.click(); });
+    expect(apiMock.addProjectContact).toHaveBeenCalledWith(
+      WORKSPACE_ID, PROJECT_ID, { contactId: 'c-ben', sendWorkspaceInvite: true }, expect.any(String),
+    );
+  });
+
   it('inline edits role and in-charge-of via updateProjectContact', async () => {
     const container = await mountView();
 

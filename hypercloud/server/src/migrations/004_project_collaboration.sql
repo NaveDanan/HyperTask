@@ -61,6 +61,8 @@ CREATE TABLE hypercloud.project_contacts (
   workspace_id uuid NOT NULL,
   project_id uuid NOT NULL,
   contact_id uuid NOT NULL REFERENCES hypercloud.contacts(id) ON DELETE CASCADE,
+  -- Set by a project manager only after Core confirms this address has access.
+  access_email text CHECK (access_email <> ''),
   role text NOT NULL DEFAULT 'member' CHECK (role IN ('owner', 'lead', 'member', 'viewer')),
   role_label text NOT NULL DEFAULT '',
   in_charge_of text NOT NULL DEFAULT '',

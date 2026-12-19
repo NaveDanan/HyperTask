@@ -1199,7 +1199,7 @@ function Hyper-OutlookPeople([string[]]$queries, [int]$limit, [bool]$lookup, $wa
             if (Hyper-AnyQueryMatches $hay $contactQueries $lookup) {
               $title = [string]$item.JobTitle
               $dept = [string]$item.Department
-              $phone = [string]$item.BusinessTelephoneNumber; if (!$phone) { $phone = [string]$item.MobileTelephoneNumber }
+              $phone = [string]$item.BusinessTelephoneNumber
               $website = ''; try { $website = ([string]$item.WebPage).Trim() } catch {}
               $office = [string]$item.OfficeLocation
               $contactPerson = @{ name = $(if ($fullName) { $fullName } else { $email }); email = $email; title = $title; department = $dept; phone = $phone; office = $office; company = $company; source = 'outlook' }

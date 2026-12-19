@@ -98,6 +98,7 @@ interface ProjectContactJoinedRow {
   updated_at: Date;
   online: boolean;
   workspace_member: boolean;
+  project_user_id: string | null;
   c_id: string;
   c_workspace_id: string;
   c_user_id: string | null;
@@ -210,8 +211,8 @@ function projectContactJoinedView(row: ProjectContactJoinedRow): HyperCloudProje
     addedAt: row.added_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
     contact,
-    userId: row.c_user_id,
-    online: Boolean(row.online),
+    userId: row.project_user_id,
+    online: Boolean(row.workspace_member && row.online),
     workspaceMember: Boolean(row.workspace_member),
   };
 }
@@ -225,13 +226,24 @@ const projectContactJoinSelect = `SELECT pc.*,
   c.avatar_url AS c_avatar_url, c.source AS c_source, c.favorite AS c_favorite,
   c.notes AS c_notes, c.created_by AS c_created_by, c.created_at AS c_created_at,
   c.updated_at AS c_updated_at,
-  CASE WHEN c.user_id IS NOT NULL THEN EXISTS (
-    SELECT 1 FROM hypercloud.workers w WHERE w.user_id = c.user_id AND w.alive_until > clock_timestamp()
+  p.user_id AS project_user_id,
+  CASE WHEN p.user_id IS NOT NULL THEN EXISTS (
+    SELECT 1 FROM hypercloud.workers w WHERE w.user_id = p.user_id AND w.alive_until > clock_timestamp()
   ) ELSE false END AS online,
-  CASE WHEN c.user_id IS NOT NULL THEN hypercloud.is_workspace_member(pc.workspace_id, c.user_id)
+  CASE WHEN p.user_id IS NOT NULL THEN hypercloud.is_workspace_member(pc.workspace_id, p.user_id)
   ELSE false END AS workspace_member
 FROM hypercloud.project_contacts pc
-JOIN hypercloud.contacts c ON c.id = pc.contact_id AND c.workspace_id = pc.workspace_id`;
+JOIN hypercloud.contacts c ON c.id = pc.contact_id AND c.workspace_id = pc.workspace_id
+JOIN hypercloud.project_channels ch ON ch.workspace_id = pc.workspace_id AND ch.project_id = pc.project_id
+LEFT JOIN hypercloud.participants p ON p.room_id = ch.room_id AND p.user_id = c.user_id
+  AND (p.role = 'owner' OR lower(pc.access_email) = lower(c.email))`;
+
+function verifiedAccessEmail(email: string, requested?: string, existing?: string | null) {
+  if (requested !== undefined && (!email || requested.toLowerCase() !== email.toLowerCase())) {
+    throw HyperCloudConflict('contact_email_mismatch');
+  }
+  return requested ?? (existing?.toLowerCase() === email.toLowerCase() ? existing : null);
+}
 
 function formatKanbanMessage(input: HyperCloudKanbanSyncInput): string {
   const statusSuffix = input.status ? ` (${input.status})` : '';
@@ -300,6 +312,7 @@ async function getCallerProjectRole(db: HyperCloudQuery, key: ProjectKey): Promi
     FROM hypercloud.project_contacts pc
     JOIN hypercloud.contacts c ON c.id = pc.contact_id AND c.workspace_id = pc.workspace_id
     WHERE pc.workspace_id = $1 AND pc.project_id = $2 AND c.user_id = $3
+      AND lower(pc.access_email) = lower(c.email)
     ORDER BY CASE pc.role WHEN 'owner' THEN 1 WHEN 'lead' THEN 2 WHEN 'member' THEN 3 ELSE 4 END
     LIMIT 1`, [key.workspaceId, key.projectId, key.userId]);
   return row?.role ?? null;
@@ -326,7 +339,7 @@ async function projectContactCount(db: HyperCloudQuery, workspaceId: string, pro
 async function resolveProjectContacts(
   tx: HyperCloudTransaction,
   channel: ProjectChannelRow,
-  onlyUserId: string | null = null,
+  only: { userId?: string; contactId?: string } = {},
 ) {
   const { workspace_id: workspaceId, project_id: projectId, room_id: roomId } = channel;
   const resolved = await tx.db.query<{ id: string; user_id: string }>(`UPDATE hypercloud.contacts c
@@ -340,23 +353,28 @@ async function resolveProjectContacts(
       JOIN public.af_workspace w ON w.workspace_id = wm.workspace_id
       WHERE pc.workspace_id = $1 AND pc.project_id = $2
         AND c2.user_id IS NULL AND c2.email <> ''
+        AND lower(pc.access_email) = lower(c2.email)
         AND lower(u.email) = lower(c2.email)
         AND ($3::uuid IS NULL OR u.uuid = $3)
+        AND ($4::uuid IS NULL OR pc.contact_id = $4)
         AND u.deleted_at IS NULL AND w.deleted_at IS NULL
     ) m
     WHERE c.id = m.id AND c.user_id IS NULL AND c.email = m.email
-    RETURNING c.id, c.user_id`, [workspaceId, projectId, onlyUserId]);
+    RETURNING c.id, c.user_id`, [workspaceId, projectId, only.userId, only.contactId]);
 
   const members = await tx.db.query<{ user_id: string }>(`SELECT DISTINCT c.user_id
     FROM hypercloud.project_contacts pc
     JOIN hypercloud.contacts c ON c.id = pc.contact_id AND c.workspace_id = pc.workspace_id
+    JOIN public.af_user u ON u.uuid = c.user_id AND lower(u.email) = lower(c.email)
     WHERE pc.workspace_id = $1 AND pc.project_id = $2
       AND c.user_id IS NOT NULL
+      AND lower(pc.access_email) = lower(c.email)
       AND ($4::uuid IS NULL OR c.user_id = $4)
+      AND ($5::uuid IS NULL OR pc.contact_id = $5)
       AND hypercloud.is_workspace_member($1, c.user_id)
       AND NOT EXISTS (
         SELECT 1 FROM hypercloud.participants p WHERE p.room_id = $3 AND p.user_id = c.user_id
-      )`, [workspaceId, projectId, roomId, onlyUserId]);
+      )`, [workspaceId, projectId, roomId, only.userId, only.contactId]);
 
   let participantsAdded = false;
   for (const member of members.rows) {
@@ -382,7 +400,7 @@ async function resolveProjectContacts(
   if (resolved.rows.length > 0) {
     await emitContactsChanged(tx, workspaceId);
   }
-  if (resolved.rows.length > 0 || participantsAdded) {
+  if (only.contactId || resolved.rows.length > 0 || participantsAdded) {
     tx.events.push({
       workspaceId, roomId, userId: null,
       payload: { type: 'project_contacts_changed', workspaceId, projectId, roomId },
@@ -394,6 +412,25 @@ async function resolveProjectContacts(
       payload: { type: 'participants_changed', workspaceId, roomId },
     });
   }
+  return participantsAdded;
+}
+
+async function finishProjectContactChange(tx: HyperCloudTransaction, channel: ProjectChannelRow, contactId: string) {
+  const { workspace_id: workspaceId, project_id: projectId, room_id: roomId } = channel;
+  const added = await resolveProjectContacts(tx, channel, { contactId });
+  const joined = (await one<ProjectContactJoinedRow>(tx.db,
+    `${projectContactJoinSelect} WHERE pc.workspace_id = $1 AND pc.project_id = $2 AND pc.contact_id = $3`,
+    [workspaceId, projectId, contactId]))!;
+  if (!added && joined.project_user_id && joined.workspace_member) {
+    tx.events.push({
+      workspaceId, roomId: null, userId: joined.project_user_id,
+      payload: {
+        type: 'project_membership_changed', workspaceId, projectId, roomId,
+        projectName: channel.project_name, action: 'updated',
+      },
+    });
+  }
+  return projectContactJoinedView(joined);
 }
 
 interface LinkedProjectAccess {
@@ -425,6 +462,7 @@ async function loadContactProjectAccess(
         FROM hypercloud.project_contacts pc2
         JOIN hypercloud.contacts c2 ON c2.id = pc2.contact_id AND c2.workspace_id = pc2.workspace_id
         WHERE pc2.workspace_id = pc.workspace_id AND pc2.project_id = pc.project_id AND c2.user_id = $3
+          AND p.user_id IS NOT NULL AND lower(pc2.access_email) = lower(c2.email)
         ORDER BY CASE pc2.role WHEN 'owner' THEN 1 WHEN 'lead' THEN 2 WHEN 'member' THEN 3 ELSE 4 END
         LIMIT 1) AS caller_project_role,
        (SELECT p2.role FROM hypercloud.participants p2
@@ -479,12 +517,17 @@ async function assertCanEditWorkspaceContact(
   if (emailChanged) {
     const resolved = await resolveWorkspaceUserByEmail(db, workspaceId, effectiveEmail);
     if (existing.user_id !== null) {
-      if (resolved !== null && resolved !== existing.user_id) {
+      if (resolved !== existing.user_id && (resolved !== null || linkedProjects.length > 0)) {
         throw HyperCloudConflict('contact_user_mismatch');
       }
       nextUserId = existing.user_id;
     } else {
       nextUserId = resolved;
+      // A pending grant belongs to the old address, even if a later edit restores it.
+      if (linkedProjects.length) {
+        await db.query(`UPDATE hypercloud.project_contacts SET access_email = NULL
+          WHERE workspace_id = $1 AND contact_id = $2 AND access_email IS NOT NULL`, [workspaceId, existing.id]);
+      }
     }
   }
   return { linkedProjects, emailChanged, nextUserId };
@@ -675,7 +718,7 @@ export class HyperCloudProjects {
       if (!room) {
         // The caller may have joined the workspace after being invited. Another
         // project may already have resolved the same workspace contact's ID.
-        await resolveProjectContacts(tx, channel, key.userId);
+        await resolveProjectContacts(tx, channel, { userId: key.userId });
         room = await requireHyperCloudRoom(tx.db, { ...key, roomId: channel.room_id }, 'read');
       }
       const count = await projectContactCount(tx.db, key.workspaceId, key.projectId);
@@ -769,10 +812,10 @@ export class HyperCloudProjects {
 
       await tx.db.query(
         `INSERT INTO hypercloud.project_contacts
-         (workspace_id, project_id, contact_id, role, added_by)
-         VALUES ($1,$2,$3,'owner',$4)
+         (workspace_id, project_id, contact_id, role, added_by, access_email)
+         VALUES ($1,$2,$3,'owner',$4,$5)
          ON CONFLICT (workspace_id, project_id, contact_id) DO NOTHING`,
-        [key.workspaceId, key.projectId, ownerContact.id, key.userId],
+        [key.workspaceId, key.projectId, ownerContact.id, key.userId, ownerEmail || null],
       );
 
       if (contactChanged) await emitContactsChanged(tx, key.workspaceId);
@@ -934,11 +977,12 @@ export class HyperCloudProjects {
 
       const existingPc = await one<{
         role: HyperCloudProjectRole; role_label: string; in_charge_of: string;
-        responsibilities: string[]; favorite: boolean;
+        responsibilities: string[]; favorite: boolean; access_email: string | null;
       }>(tx.db,
-        'SELECT role, role_label, in_charge_of, responsibilities, favorite FROM hypercloud.project_contacts WHERE workspace_id = $1 AND project_id = $2 AND contact_id = $3 FOR UPDATE',
+        'SELECT role, role_label, in_charge_of, responsibilities, favorite, access_email FROM hypercloud.project_contacts WHERE workspace_id = $1 AND project_id = $2 AND contact_id = $3 FOR UPDATE',
         [key.workspaceId, key.projectId, contact.id]);
 
+      const accessEmail = verifiedAccessEmail(contact.email, input.accessEmail, existingPc?.access_email);
       const nextRole = input.role ?? existingPc?.role ?? 'member';
       if (nextRole === 'owner' && existingPc?.role !== 'owner' && !callerIsOwner) {
         throw HyperCloudDenied();
@@ -951,9 +995,10 @@ export class HyperCloudProjects {
       }
 
       await tx.db.query(`INSERT INTO hypercloud.project_contacts
-        (workspace_id, project_id, contact_id, role, role_label, in_charge_of, responsibilities, favorite, added_by)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+        (workspace_id, project_id, contact_id, role, role_label, in_charge_of, responsibilities, favorite, added_by, access_email)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
         ON CONFLICT (workspace_id, project_id, contact_id) DO UPDATE SET
+          access_email = EXCLUDED.access_email,
           role = EXCLUDED.role,
           role_label = EXCLUDED.role_label,
           in_charge_of = EXCLUDED.in_charge_of,
@@ -965,49 +1010,11 @@ export class HyperCloudProjects {
         input.inChargeOf ?? existingPc?.in_charge_of ?? '',
         input.responsibilities ?? existingPc?.responsibilities ?? [],
         input.favorite ?? existingPc?.favorite ?? false,
-        key.userId,
+        key.userId, accessEmail,
       ]);
 
-      let participantAdded = false;
-      if (contact.user_id !== null && await isHyperCloudMember(tx.db, key.workspaceId, contact.user_id)) {
-        const inserted = await tx.db.query(
-          "INSERT INTO hypercloud.participants (room_id, user_id, role) VALUES ($1,$2,'member') ON CONFLICT (room_id, user_id) DO NOTHING RETURNING user_id",
-          [channel.room_id, contact.user_id],
-        );
-        participantAdded = (inserted.rowCount ?? inserted.rows.length) > 0;
-        if (participantAdded) {
-          tx.events.push({
-            workspaceId: key.workspaceId, roomId: null, userId: contact.user_id,
-            payload: { type: 'rooms_changed', workspaceId: key.workspaceId },
-          });
-          tx.events.push({
-            workspaceId: key.workspaceId, roomId: channel.room_id, userId: null,
-            payload: { type: 'participants_changed', workspaceId: key.workspaceId, roomId: channel.room_id },
-          });
-        }
-        tx.events.push({
-          workspaceId: key.workspaceId, roomId: null, userId: contact.user_id,
-          payload: {
-            type: 'project_membership_changed', workspaceId: key.workspaceId, projectId: key.projectId,
-            roomId: channel.room_id, projectName: channel.project_name,
-            action: existingPc ? 'updated' : 'added',
-          },
-        });
-      }
-
       if (contactChanged) await emitContactsChanged(tx, key.workspaceId);
-      tx.events.push({
-        workspaceId: key.workspaceId, roomId: channel.room_id, userId: null,
-        payload: {
-          type: 'project_contacts_changed', workspaceId: key.workspaceId,
-          projectId: key.projectId, roomId: channel.room_id,
-        },
-      });
-
-      const joined = (await one<ProjectContactJoinedRow>(tx.db,
-        `${projectContactJoinSelect} WHERE pc.workspace_id = $1 AND pc.project_id = $2 AND pc.contact_id = $3`,
-        [key.workspaceId, key.projectId, contact.id]))!;
-      return { contact: projectContactJoinedView(joined), roomId: channel.room_id };
+      return { contact: await finishProjectContactChange(tx, channel, contact.id), roomId: channel.room_id };
     });
   }
 
@@ -1017,9 +1024,9 @@ export class HyperCloudProjects {
       const room = await requireHyperCloudRoom(tx.db, { ...key, roomId: channel.room_id }, 'write');
       const existingPc = await one<{
         role: HyperCloudProjectRole; role_label: string; in_charge_of: string;
-        responsibilities: string[]; favorite: boolean;
+        responsibilities: string[]; favorite: boolean; access_email: string | null;
       }>(tx.db,
-        'SELECT role, role_label, in_charge_of, responsibilities, favorite FROM hypercloud.project_contacts WHERE workspace_id = $1 AND project_id = $2 AND contact_id = $3 FOR UPDATE',
+        'SELECT role, role_label, in_charge_of, responsibilities, favorite, access_email FROM hypercloud.project_contacts WHERE workspace_id = $1 AND project_id = $2 AND contact_id = $3 FOR UPDATE',
         [key.workspaceId, key.projectId, key.contactId]);
       if (!existingPc) throw HyperCloudMissing();
       const existingContact = (await one<ContactRow>(tx.db,
@@ -1032,7 +1039,7 @@ export class HyperCloudProjects {
       const isSelf = existingContact.user_id !== null && existingContact.user_id === key.userId;
 
       if (!isPrivileged) {
-        if (!isSelf) throw HyperCloudDenied();
+        if (!isSelf || patch.accessEmail !== undefined) throw HyperCloudDenied();
         if (patch.role !== undefined && patch.role !== existingPc.role) throw HyperCloudDenied();
       }
       if (patch.role !== undefined && patch.role !== existingPc.role) {
@@ -1045,22 +1052,21 @@ export class HyperCloudProjects {
         }
       }
 
+      const accessEmail = verifiedAccessEmail(patch.contact?.email ?? existingContact.email, patch.accessEmail, existingPc.access_email);
       let contactChanged = false;
-      let targetUserId = existingContact.user_id;
       if (patch.contact) {
         const cp = patch.contact;
         const { nextUserId } = await assertCanEditWorkspaceContact(
           tx.db, key.workspaceId, key.userId, existingContact, cp.email,
         );
         const nextEmail = cp.email ?? existingContact.email;
-        targetUserId = nextUserId;
         try {
           await tx.db.query(`UPDATE hypercloud.contacts SET
             user_id = $3, display_name = $4, email = $5, personal_email = $6, work_phone = $7, personal_phone = $8,
             company = $9, job_title = $10, department = $11, office = $12, birthday = $13, links = $14, tags = $15,
             avatar_url = $16, source = $17, favorite = $18, notes = $19, updated_at = clock_timestamp()
             WHERE id = $1 AND workspace_id = $2`, [
-            existingContact.id, key.workspaceId, targetUserId,
+            existingContact.id, key.workspaceId, nextUserId,
             cp.displayName ?? existingContact.display_name,
             nextEmail,
             cp.personalEmail ?? existingContact.personal_email,
@@ -1086,7 +1092,8 @@ export class HyperCloudProjects {
       }
 
       await tx.db.query(`UPDATE hypercloud.project_contacts SET
-        role = $4, role_label = $5, in_charge_of = $6, responsibilities = $7, favorite = $8, updated_at = clock_timestamp()
+        role = $4, role_label = $5, in_charge_of = $6, responsibilities = $7, favorite = $8,
+        access_email = $9, updated_at = clock_timestamp()
         WHERE workspace_id = $1 AND project_id = $2 AND contact_id = $3`, [
         key.workspaceId, key.projectId, key.contactId,
         patch.role ?? existingPc.role,
@@ -1094,47 +1101,11 @@ export class HyperCloudProjects {
         patch.inChargeOf ?? existingPc.in_charge_of,
         patch.responsibilities ?? existingPc.responsibilities,
         patch.favorite ?? existingPc.favorite,
+        accessEmail,
       ]);
 
-      if (targetUserId !== null && await isHyperCloudMember(tx.db, key.workspaceId, targetUserId)) {
-        if (targetUserId !== existingContact.user_id) {
-          const inserted = await tx.db.query(
-            "INSERT INTO hypercloud.participants (room_id, user_id, role) VALUES ($1,$2,'member') ON CONFLICT (room_id, user_id) DO NOTHING RETURNING user_id",
-            [channel.room_id, targetUserId],
-          );
-          if ((inserted.rowCount ?? inserted.rows.length) > 0) {
-            tx.events.push({
-              workspaceId: key.workspaceId, roomId: null, userId: targetUserId,
-              payload: { type: 'rooms_changed', workspaceId: key.workspaceId },
-            });
-            tx.events.push({
-              workspaceId: key.workspaceId, roomId: channel.room_id, userId: null,
-              payload: { type: 'participants_changed', workspaceId: key.workspaceId, roomId: channel.room_id },
-            });
-          }
-        }
-        tx.events.push({
-          workspaceId: key.workspaceId, roomId: null, userId: targetUserId,
-          payload: {
-            type: 'project_membership_changed', workspaceId: key.workspaceId, projectId: key.projectId,
-            roomId: channel.room_id, projectName: channel.project_name, action: 'updated',
-          },
-        });
-      }
-
       if (contactChanged) await emitContactsChanged(tx, key.workspaceId);
-      tx.events.push({
-        workspaceId: key.workspaceId, roomId: channel.room_id, userId: null,
-        payload: {
-          type: 'project_contacts_changed', workspaceId: key.workspaceId,
-          projectId: key.projectId, roomId: channel.room_id,
-        },
-      });
-
-      const joined = (await one<ProjectContactJoinedRow>(tx.db,
-        `${projectContactJoinSelect} WHERE pc.workspace_id = $1 AND pc.project_id = $2 AND pc.contact_id = $3`,
-        [key.workspaceId, key.projectId, key.contactId]))!;
-      return projectContactJoinedView(joined);
+      return finishProjectContactChange(tx, channel, key.contactId);
     });
   }
 
@@ -1156,11 +1127,13 @@ export class HyperCloudProjects {
       const isSelf = existing.user_id !== null && existing.user_id === key.userId;
       if (!isPrivileged && !isSelf) throw HyperCloudDenied();
 
+      let participating = false;
       if (existing.user_id !== null) {
         const participant = await one<{ role: 'owner' | 'member' }>(tx.db,
           'SELECT role FROM hypercloud.participants WHERE room_id = $1 AND user_id = $2',
           [channel.room_id, existing.user_id]);
         if (participant?.role === 'owner') throw HyperCloudConflict('cannot_remove_owner');
+        participating = Boolean(participant);
       }
       if (existing.role === 'owner') {
         const owners = await one<{ count: number }>(tx.db,
@@ -1174,7 +1147,7 @@ export class HyperCloudProjects {
         [key.workspaceId, key.projectId, key.contactId],
       );
 
-      if (existing.user_id !== null) {
+      if (participating && existing.user_id !== null) {
         await tx.db.query(
           "DELETE FROM hypercloud.participants WHERE room_id = $1 AND user_id = $2 AND role <> 'owner'",
           [channel.room_id, existing.user_id],
