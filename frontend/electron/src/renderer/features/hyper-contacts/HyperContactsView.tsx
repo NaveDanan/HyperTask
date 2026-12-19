@@ -170,6 +170,19 @@ function isValidOptionalEmail(value: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
 }
 
+function isLinkedToProjectsError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  if ('code' in err && (err as { code?: unknown }).code === 'contact_linked_to_projects') {
+    return true;
+  }
+  const message = err instanceof Error ? err.message : '';
+  const lower = message.toLowerCase();
+  return (
+    lower.includes('contact_linked_to_projects') ||
+    lower.includes('remove this contact from all projects')
+  );
+}
+
 interface EditContactDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -719,8 +732,14 @@ export function HyperContactsView({
         await deleteContact(workspaceId, target.id);
         toast.success(tr('hyperContacts.detail.deletedContact', { namedArgs: { name: target.contact.displayName } }));
       }
-    } catch {
-      toast.error(tr('hyperContacts.errors.actionFailed'));
+    } catch (err) {
+      if (action === 'delete' && isLinkedToProjectsError(err)) {
+        const message = tr('hyperContacts.errors.linkedToProjects');
+        setNoticeBanner({ contactId: target.id, text: message });
+        toast.error(message);
+      } else {
+        toast.error(tr('hyperContacts.errors.actionFailed'));
+      }
     }
   }, [selectedItem, confirmAction, workspaceId, projectId, removeProjectContact, deleteContact, tr]);
 
@@ -1973,37 +1992,51 @@ export function HyperContactsView({
         />
 
         {/* Confirm Remove / Delete Dialog */}
-        <AlertDialog open={confirmAction !== null} onOpenChange={(open) => { if (!open) setConfirmAction(null); }}>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>
-                {confirmAction === 'remove'
-                  ? tr('hyperContacts.detail.removeConfirmTitle')
-                  : tr('hyperContacts.detail.deleteConfirmTitle')}
-              </AlertDialogTitle>
-              <AlertDialogDescription>
-                {confirmAction === 'remove'
-                  ? tr('hyperContacts.detail.removeConfirmDescription', {
-                      namedArgs: { name: selectedItem?.contact.displayName ?? '' },
-                    })
-                  : tr('hyperContacts.detail.deleteConfirmDescription', {
-                      namedArgs: { name: selectedItem?.contact.displayName ?? '' },
-                    })}
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>{tr('hyperContacts.detail.cancel')}</AlertDialogCancel>
-              <AlertDialogAction
-                onClick={() => void handleConfirmDestructive()}
-                className="bg-destructive text-white hover:bg-destructive/90"
-              >
-                {confirmAction === 'remove'
-                  ? tr('hyperContacts.detail.confirmRemove')
-                  : tr('hyperContacts.detail.confirmDelete')}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+        {(() => {
+          const deleteBlockedByProjects =
+            confirmAction === 'delete' &&
+            selectedItem !== null &&
+            (Boolean(projectId) || selectedItem.contact.projectIds.length > 0);
+          return (
+            <AlertDialog open={confirmAction !== null} onOpenChange={(open) => { if (!open) setConfirmAction(null); }}>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>
+                    {confirmAction === 'remove'
+                      ? tr('hyperContacts.detail.removeConfirmTitle')
+                      : tr('hyperContacts.detail.deleteConfirmTitle')}
+                  </AlertDialogTitle>
+                  <AlertDialogDescription>
+                    {confirmAction === 'remove'
+                      ? tr('hyperContacts.detail.removeConfirmDescription', {
+                          namedArgs: { name: selectedItem?.contact.displayName ?? '' },
+                        })
+                      : tr('hyperContacts.detail.deleteConfirmDescription', {
+                          namedArgs: { name: selectedItem?.contact.displayName ?? '' },
+                        })}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                {deleteBlockedByProjects && (
+                  <Alert variant="warning">
+                    <AlertDescription>{tr('hyperContacts.errors.linkedToProjects')}</AlertDescription>
+                  </Alert>
+                )}
+                <AlertDialogFooter>
+                  <AlertDialogCancel>{tr('hyperContacts.detail.cancel')}</AlertDialogCancel>
+                  <AlertDialogAction
+                    disabled={deleteBlockedByProjects}
+                    onClick={() => void handleConfirmDestructive()}
+                    className="bg-destructive text-white hover:bg-destructive/90"
+                  >
+                    {confirmAction === 'remove'
+                      ? tr('hyperContacts.detail.confirmRemove')
+                      : tr('hyperContacts.detail.confirmDelete')}
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          );
+        })()}
       </div>
     </TooltipProvider>
   );

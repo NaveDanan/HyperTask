@@ -1367,8 +1367,8 @@ export function HyperProjectChatView({
       {/* Main Split: Stream + Collapsible Drawer */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {/* Owner Approval Banner (Cloud mode only) */}
-          {slice.mode === 'cloud' && slice.approvals.length > 0 && (
+          {/* Owner Approval Banner (Cloud & Local modes) */}
+          {slice.approvals.length > 0 && (
             <div
               aria-label={tr('hyperProjectChat.message.ownerApproval')}
               className="max-h-64 shrink-0 space-y-2 overflow-y-auto border-b border-border bg-muted/30 px-4 py-2.5"

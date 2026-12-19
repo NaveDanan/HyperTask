@@ -26,7 +26,7 @@ import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 import type { HyperDatabaseController } from '../../HyperDatabaseController';
 import type { HyperDatabaseState } from '../../HyperDatabaseTypes';
-import { hyperBoardTitle } from './hyperBoardModel';
+import { hyperBoardGroupField, hyperBoardTitle } from './hyperBoardModel';
 
 function hyperBoardFieldIcon(type: FieldType) {
   switch (type) {
@@ -56,6 +56,7 @@ export function HyperBoardCardDetail({ controller, state, rowId, sourceLink, ret
   const { tr } = useTr();
   const locale = useI18nStore(state => state.locale);
   const primary = state.fields.find(field => field.isPrimary);
+  const groupFieldId = hyperBoardGroupField(state)?.id;
   const titleCell = rowId && primary ? state.cells[rowId]?.[primary.id] : undefined;
   const titleReady = Boolean(titleCell && !titleCell.error);
   const title = rowId ? hyperBoardTitle(state, rowId) : '';
@@ -79,10 +80,15 @@ export function HyperBoardCardDetail({ controller, state, rowId, sourceLink, ret
     return hyperMentionPeople(cell.text).map(p => ({ name: p.name, email: p.email }));
   };
 
-  const broadcastKanban = (id: string, kind: 'status_changed' | 'updated', status?: string) => {
+  const broadcastKanban = (
+    id: string,
+    kind: 'status_changed' | 'updated',
+    options: { status?: string; postToChat?: boolean; taskTitle?: string } = {},
+  ) => {
     const api = typeof window !== 'undefined' ? window.hypertask?.hyperProjects : undefined;
     const workspaceId = useWorkspaceStore.getState().currentWorkspace?.workspaceId ?? '';
     if (!api?.broadcastKanbanUpdate || !workspaceId) return;
+    const postToChat = options.postToChat ?? kind === 'status_changed';
     void (async () => {
       const project = await resolveHyperProjectForViewId(controller.viewId);
       if (!project) return;
@@ -93,11 +99,11 @@ export function HyperBoardCardDetail({ controller, state, rowId, sourceLink, ret
           clientRequestId: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `kb-${Date.now()}`,
           viewId: controller.viewId,
           rowId: id,
-          taskTitle: draft || title || tr('hyperDatabase.untitled'),
+          taskTitle: options.taskTitle || draft || title || tr('hyperDatabase.untitled'),
           kind,
-          ...(status !== undefined ? { status } : {}),
+          ...(options.status !== undefined ? { status: options.status } : {}),
           assignees: rowAssignees(id),
-          postToChat: true,
+          postToChat,
         },
         project.projectName || undefined,
       );
@@ -107,7 +113,11 @@ export function HyperBoardCardDetail({ controller, state, rowId, sourceLink, ret
   const saveTitle = async () => {
     if (!dirty.current || !rowId || !primary || !titleReady || busy) return;
     setBusy(true);
-    try { await controller.updateCell(rowId, primary.id, { kind: 'text', text: draft }); if (draftRow.current === rowId) dirty.current = false; }
+    try {
+      await controller.updateCell(rowId, primary.id, { kind: 'text', text: draft });
+      if (draftRow.current === rowId) dirty.current = false;
+      broadcastKanban(rowId, 'updated', { taskTitle: draft, postToChat: false });
+    }
     catch { toast.error(tr('hyperDatabase.saveCardTitleError')); }
     finally { setBusy(false); }
   };
@@ -134,8 +144,12 @@ export function HyperBoardCardDetail({ controller, state, rowId, sourceLink, ret
                         const deleteOptionIds = cell.selected.map(o => o.id).filter(id => id !== targetId);
                         const insertOptionIds = targetId && !cell.selected.some(o => o.id === targetId) ? [targetId] : [];
                         const nextName = cell.options.find(o => o.id === targetId)?.name ?? '';
+                        const isStatusField = field.id === groupFieldId;
                         void controller.updateCell(rowId, field.id, { kind: 'singleSelect', insertOptionIds, deleteOptionIds })
-                          .then(() => broadcastKanban(rowId, 'status_changed', nextName))
+                          .then(() => {
+                            if (isStatusField) broadcastKanban(rowId, 'status_changed', { status: nextName, postToChat: true });
+                            else broadcastKanban(rowId, 'updated', { postToChat: false });
+                          })
                           .catch(() => toast.error(tr('hyperDatabase.saveCardPropertiesError')));
                       }}
                     >
@@ -181,7 +195,9 @@ export function HyperBoardCardDetail({ controller, state, rowId, sourceLink, ret
                                 kind: 'multiSelect',
                                 insertOptionIds: active ? [] : [option.id],
                                 deleteOptionIds: active ? [option.id] : [],
-                              }).catch(() => toast.error(tr('hyperDatabase.saveCardPropertiesError')));
+                              })
+                                .then(() => broadcastKanban(rowId, 'updated', { postToChat: false }))
+                                .catch(() => toast.error(tr('hyperDatabase.saveCardPropertiesError')));
                             }}
                             className={cn('rounded-md transition-opacity', active ? 'ring-1 ring-ring' : 'opacity-55 hover:opacity-100')}
                           >
@@ -202,6 +218,7 @@ export function HyperBoardCardDetail({ controller, state, rowId, sourceLink, ret
                       disabled={busy}
                       onCheckedChange={checked => {
                         void controller.updateCell(rowId, field.id, { kind: 'checkbox', checked: Boolean(checked) })
+                          .then(() => broadcastKanban(rowId, 'updated', { postToChat: false }))
                           .catch(() => toast.error(tr('hyperDatabase.saveCardPropertiesError')));
                       }}
                     />
@@ -219,6 +236,7 @@ export function HyperBoardCardDetail({ controller, state, rowId, sourceLink, ret
                       const raw = event.target.value;
                       if (!raw) {
                         void controller.updateCell(rowId, field.id, { kind: 'date', clear: true })
+                          .then(() => broadcastKanban(rowId, 'updated', { postToChat: false }))
                           .catch(() => toast.error(tr('hyperDatabase.saveCardPropertiesError')));
                         return;
                       }
@@ -227,7 +245,9 @@ export function HyperBoardCardDetail({ controller, state, rowId, sourceLink, ret
                       void controller.updateCell(rowId, field.id, {
                         kind: 'date',
                         timestamp: BigInt(Math.floor(parsed.getTime() / 1000)),
-                      }).catch(() => toast.error(tr('hyperDatabase.saveCardPropertiesError')));
+                      })
+                        .then(() => broadcastKanban(rowId, 'updated', { postToChat: false }))
+                        .catch(() => toast.error(tr('hyperDatabase.saveCardPropertiesError')));
                     }}
                     className="h-7 w-40 text-xs"
                   />

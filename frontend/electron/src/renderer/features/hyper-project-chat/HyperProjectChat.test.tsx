@@ -510,4 +510,130 @@ describe('HyperProjectChatView & Store', () => {
     });
     expect(host.textContent).not.toContain('Aaron Phillips is typing...');
   });
+
+  it('loads local-mode pending approvals, renders HyperBotsApprovalCard, decides, and refreshes on hyperBots events', async () => {
+    const botListeners = new Set<(event: { type: string; roomId: string; approvalId?: string; runId?: string; status?: string }) => void>();
+    let approvalList = [
+      {
+        id: 'appr-local-1',
+        runId: 'run-local-1',
+        roomId: 'bot-room-proj-1',
+        botId: 'bot-scout',
+        toolCallId: 'tc-1',
+        tool: 'jira_create_issue',
+        access: 'write' as const,
+        summary: 'Create bug ticket in Jira',
+        args: { project: 'HT', title: 'Fix sync race' },
+        status: 'pending' as const,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    ];
+    fixture = makeFixtureState({
+      mode: 'local',
+      channel: {
+        ...makeFixtureState().channel,
+        localBotRoomId: 'bot-room-proj-1',
+      } as HyperProjectState['channel'],
+      runs: [
+        {
+          id: 'run-local-1',
+          workspaceId: 'ws-1',
+          roomId: 'room-1',
+          ownerId: 'user-me',
+          requestedBy: 'user-me',
+          botId: 'bot-scout',
+          displayName: 'Scout',
+          triggerSeq: 1,
+          status: 'awaiting_owner_approval',
+          progress: null,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+      ],
+    });
+    const openSpy = vi.fn(async ({ roomId }: { roomId?: string }) => ({
+      ok: true as const,
+      value: {
+        settings: { bots: [] },
+        connections: {},
+        roomId: roomId ?? 'bot-room-proj-1',
+        messages: [],
+        runs: [],
+        approvals: structuredClone(approvalList),
+      },
+    }));
+    const decideSpy = vi.fn(async ({ approvalId }: { approvalId: string; approved: boolean }) => {
+      approvalList = approvalList.filter((a) => a.id !== approvalId);
+      return { ok: true as const, value: null };
+    });
+
+    Object.defineProperty(window, 'hypertask', {
+      configurable: true,
+      writable: true,
+      value: {
+        hyperProjects: api,
+        hyperBots: {
+          open: openSpy,
+          decide: decideSpy,
+          onEvent: (listener: (event: { type: string; roomId: string }) => void) => {
+            botListeners.add(listener);
+            return () => botListeners.delete(listener);
+          },
+        },
+      },
+    });
+
+    await act(async () => {
+      root.render(
+        <HyperProjectChatView workspaceId="ws-1" projectId="proj-1" projectName="Launch Roadmap" />,
+      );
+    });
+    await flush();
+    await flush();
+
+    expect(openSpy).toHaveBeenCalledWith({ roomId: 'bot-room-proj-1' });
+    expect(host.textContent).toContain('Owner approval needed');
+    expect(host.textContent).toContain('Create bug ticket in Jira');
+
+    const actionButtons = host.querySelectorAll('section.approval-card .hb-approval__actions button');
+    const approveBtn = actionButtons[actionButtons.length - 1] as HTMLButtonElement | undefined;
+    expect(approveBtn).toBeDefined();
+
+    await act(async () => {
+      approveBtn!.click();
+    });
+    await flush();
+    await flush();
+
+    expect(decideSpy).toHaveBeenCalledWith({ approvalId: 'appr-local-1', approved: true, delivery: undefined });
+    expect(host.textContent).not.toContain('Create bug ticket in Jira');
+
+    // Emit hyperBots approval event to confirm live refresh re-fetches approvals.
+    approvalList = [
+      {
+        id: 'appr-local-2',
+        runId: 'run-local-1',
+        roomId: 'bot-room-proj-1',
+        botId: 'bot-scout',
+        toolCallId: 'tc-2',
+        tool: 'jira_create_issue',
+        access: 'write' as const,
+        summary: 'Follow-up Jira update',
+        args: { project: 'HT', title: 'Follow-up Jira update' },
+        status: 'pending' as const,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    ];
+    await act(async () => {
+      botListeners.forEach((l) =>
+        l({ type: 'approval', roomId: 'bot-room-proj-1', approvalId: 'appr-local-2', status: 'pending' }),
+      );
+    });
+    await flush();
+    await flush();
+
+    expect(host.textContent).toContain('Follow-up Jira update');
+  });
 });

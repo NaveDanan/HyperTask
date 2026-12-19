@@ -105,6 +105,14 @@ export function HyperBoardView({ controller, state: databaseState, embeddedHeade
   }, [controller.viewId]);
   useEffect(() => {
     const api = typeof window !== 'undefined' ? window.hypertask?.hyperProjects : undefined;
+    if (!workspaceId || !owningProject?.projectId || !api?.subscribeProject) return;
+    void api.subscribeProject(workspaceId, owningProject.projectId).catch(() => {});
+    return () => {
+      void api.unsubscribeProject?.(workspaceId, owningProject.projectId)?.catch(() => {});
+    };
+  }, [workspaceId, owningProject?.projectId]);
+  useEffect(() => {
+    const api = typeof window !== 'undefined' ? window.hypertask?.hyperProjects : undefined;
     if (!api?.onEvent) return;
     return api.onEvent(event => {
       if (event.type !== 'project_kanban_updated') return;
@@ -114,6 +122,7 @@ export function HyperBoardView({ controller, state: databaseState, embeddedHeade
       if (selfUserId && event.actorUserId === selfUserId) return;
       const recentAt = selfBroadcastRows.current.get(event.rowId);
       if (recentAt && Date.now() - recentAt < 3000) return;
+      controller.invalidateRow(event.rowId);
       void controller.refresh();
     });
   }, [controller, owningProject, selfUserId]);

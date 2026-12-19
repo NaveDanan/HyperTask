@@ -126,7 +126,7 @@
       "removeConfirmTitle": "להסיר מהפרויקט?",
       "removeConfirmDescription": "״{name}״ יוסר מאנשי הקשר ומהגישה לערוץ הפרויקט.",
       "deleteConfirmTitle": "למחוק את איש הקשר?",
-      "deleteConfirmDescription": "״{name}״ יימחק לצמיתות מאנשי הקשר של סביבת העבודה ומכל הפרויקטים.",
+      "deleteConfirmDescription": "״{name}״ יימחק לצמיתות מאנשי הקשר של סביבת העבודה.",
       "cancel": "ביטול",
       "confirmRemove": "הסרה",
       "confirmDelete": "מחיקה",
@@ -191,7 +191,8 @@
     "errors": {
       "loadFailed": "טעינת אנשי הקשר נכשלה.",
       "actionFailed": "הפעולה נכשלה. כדאי לנסות שוב.",
-      "searchFailed": "החיפוש במדריך נכשל."
+      "searchFailed": "החיפוש במדריך נכשל.",
+      "linkedToProjects": "יש להסיר את איש הקשר מכל הפרויקטים לפני המחיקה."
     }
   }
 }

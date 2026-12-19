@@ -301,19 +301,22 @@ export class HyperProjectCollabStore {
     });
   }
 
-  async deleteContact(workspaceId: string, contactId: string): Promise<string[]> {
+  private hydrateChannel(ws: StoredWorkspaceState, channel: HyperProjectChannel): HyperProjectChannel {
+    return {
+      ...channel,
+      localBotRoomId: ws.localBotRooms[channel.projectId] ?? null,
+    };
+  }
+
+  async deleteContact(workspaceId: string, contactId: string): Promise<{ deleted: boolean; projectIds: string[] }> {
     return this.mutate((data) => {
       const ws = this.workspace(data, workspaceId);
-      delete ws.contacts[contactId];
-      const affectedProjects: string[] = [];
-      for (const [projectId, links] of Object.entries(ws.projectContacts)) {
-        const filtered = links.filter((link) => link.contactId !== contactId);
-        if (filtered.length !== links.length) {
-          ws.projectContacts[projectId] = filtered;
-          affectedProjects.push(projectId);
-        }
+      const projectIds = this.projectIdsForContact(ws, contactId);
+      if (projectIds.length > 0) {
+        return { deleted: false, projectIds };
       }
-      return affectedProjects;
+      delete ws.contacts[contactId];
+      return { deleted: true, projectIds: [] };
     });
   }
 
@@ -334,9 +337,9 @@ export class HyperProjectCollabStore {
             updatedAt: new Date().toISOString(),
           };
           ws.channels[projectId] = updated;
-          return { ...updated };
+          return this.hydrateChannel(ws, updated);
         }
-        return { ...existing };
+        return this.hydrateChannel(ws, existing);
       }
       const now = new Date().toISOString();
       const channel: HyperProjectChannel = {
@@ -352,7 +355,7 @@ export class HyperProjectCollabStore {
         assignedLocalBotIds: [],
       };
       ws.channels[projectId] = channel;
-      return { ...channel };
+      return this.hydrateChannel(ws, channel);
     });
   }
 
@@ -384,7 +387,7 @@ export class HyperProjectCollabStore {
         updatedAt: new Date().toISOString(),
       };
       ws.channels[projectId] = updated;
-      return { ...updated };
+      return this.hydrateChannel(ws, updated);
     });
   }
 
@@ -399,7 +402,7 @@ export class HyperProjectCollabStore {
         updatedAt: new Date().toISOString(),
       };
       ws.channels[projectId] = updated;
-      return { ...updated };
+      return this.hydrateChannel(ws, updated);
     });
   }
 
@@ -610,6 +613,13 @@ export class HyperProjectCollabStore {
         if (existing) return { message: existing, created: false };
       }
       const nextSeq = list.length > 0 ? list[list.length - 1]!.seq + 1 : 1;
+      let resolvedReplyToSeq: number | null = input.replyToSeq ?? null;
+      if (resolvedReplyToSeq !== null) {
+        const target = list.find((m) => m.seq === resolvedReplyToSeq);
+        if (target) {
+          resolvedReplyToSeq = target.replyToSeq ?? target.seq;
+        }
+      }
       const message: HyperProjectMessage = {
         roomId,
         seq: nextSeq,
@@ -618,7 +628,7 @@ export class HyperProjectCollabStore {
         author: input.author,
         runId: input.runId,
         clientRequestId: input.clientRequestId ?? null,
-        replyToSeq: input.replyToSeq ?? null,
+        replyToSeq: resolvedReplyToSeq,
         messageKind: input.messageKind ?? 'chat',
         metadata: input.metadata ?? null,
         reactions: input.reactions ? input.reactions.map((r) => ({ emoji: r.emoji, userIds: [...r.userIds] })) : [],
