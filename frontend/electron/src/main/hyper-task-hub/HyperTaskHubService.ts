@@ -567,6 +567,36 @@ export class HyperTaskHubService {
     });
   }
 
+  private kanbanNativeSources() {
+    const { revision } = this.store.current;
+    const { tasks, nowMs } = this.project(true);
+    const batches = this.inventories().map(({ batch }) => batch);
+    const records = new Map<string, HyperHubRecord>();
+    let expiresAt = Infinity;
+    for (const batch of batches) {
+      for (const record of batch?.records ?? []) {
+        if (!records.has(record.id)) records.set(record.id, record);
+        // project() includes records exactly 30 days old, but excludes them at expiresAt.
+        const end = Math.min(record.expiresAt ?? Infinity, Date.parse(record.observedAt.iso) + 30 * 86400000 + 1);
+        if (end > nowMs) expiresAt = Math.min(expiresAt, end);
+      }
+    }
+    const byTask = new Map<string, HyperHubRecord>();
+    for (const task of tasks) {
+      const source = task.sources.find(s => s.kind === 'hypertask' && s.role !== 'mirror' && s.role !== 'mentions');
+      const record = source && records.get(source.evidenceId);
+      if (record) byTask.set(task.id, record);
+    }
+    const isCurrent = () => {
+      const now = this.now();
+      if (revision !== this.store.current.revision || now < nowMs || now >= expiresAt) return false;
+      // Automatic source discovery can change membership before a refresh commits.
+      const current = this.inventories();
+      return current.length === batches.length && current.every(({ batch }, i) => batch === batches[i]);
+    };
+    return { byTask, isCurrent };
+  }
+
   syncKanban(trigger: 'hub' | 'kanban' = 'hub', options?: { createBoard?: boolean }): Promise<HyperHubKanbanSyncResult> {
     const work = this.kanbanWrite.then(() => this.reconcileKanban(trigger, options));
     this.kanbanWrite = work.catch(() => {});
@@ -599,10 +629,11 @@ export class HyperTaskHubService {
     if (this.controller.signal.aborted) return result;
     const nativeUpdates = new Map<string, HyperHubRecord>();
     const appliedUpdates: typeof result.hubUpdates = [];
+    let sources: ReturnType<typeof this.kanbanNativeSources> | undefined;
     for (const update of result.hubUpdates) {
-      const task = this.snapshot().tasks.find(task => task.id === update.taskId);
-      const source = task?.sources.find(source => source.kind === 'hypertask' && source.role !== 'mirror' && source.role !== 'mentions');
-      const record = source && this.inventories().flatMap(item => item.batch?.records ?? []).find(record => record.id === source.evidenceId);
+      if (this.controller.signal.aborted) return result;
+      if (this.deps.updateNativeTask && !sources?.isCurrent()) sources = this.kanbanNativeSources();
+      const record = sources?.byTask.get(update.taskId);
       if (this.deps.updateNativeTask && record?.openTarget?.kind === 'hypertask' && record.openTarget.viewId !== result.boardViewId) {
         try {
           await this.deps.updateNativeTask(record, update, this.controller.signal);
