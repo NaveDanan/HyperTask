@@ -145,6 +145,19 @@ const ROLE_TO_ACCESS: Record<HyperProjectRole, AFAccessLevelPB> = {
   viewer: AFAccessLevelPB.ReadOnly,
 };
 
+function contactMatchesQuery(contact: HyperContact, q: string): boolean {
+  if (!q) return true;
+  return [
+    contact.displayName,
+    contact.email,
+    contact.personalEmail,
+    contact.company,
+    contact.jobTitle,
+    contact.department,
+    ...contact.tags,
+  ].some((field) => field.toLocaleLowerCase().includes(q));
+}
+
 function enc(segment: string): string {
   return encodeURIComponent(segment);
 }
@@ -624,8 +637,10 @@ export class HyperProjectCollabService {
   async listContacts(workspaceId: string, query?: string): Promise<HyperContact[]> {
     const scope = await this.resolveScope(workspaceId);
     if (scope.mode === 'cloud') {
-      const qs = query?.trim() ? `?query=${enc(query.trim())}` : '';
-      return this.deps.cloud!.restJson(workspaceId, `/contacts${qs}`, CloudContactListSchema);
+      const trimmed = query?.trim() ?? '';
+      const qs = trimmed ? `?query=${enc(trimmed)}` : '';
+      const contacts = await this.deps.cloud!.restJson(workspaceId, `/contacts${qs}`, CloudContactListSchema);
+      return trimmed ? contacts.filter((contact) => contactMatchesQuery(contact, trimmed.toLocaleLowerCase())) : contacts;
     }
     return this.getStore(scope.accountKey).listContacts(workspaceId, query);
   }
@@ -760,6 +775,7 @@ export class HyperProjectCollabService {
     }
 
     for (const contact of savedContacts) {
+      if (!contactMatchesQuery(contact, q)) continue;
       const photo = sanitizeHyperAvatar(contact.avatarUrl);
       const website = contact.links.find((link) => isSafeHyperContactLinkUrl(link.url))?.url;
       mergeEntry({

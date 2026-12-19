@@ -600,8 +600,26 @@
   };
 
   const aiState = { backend: 'mmems-personal', phase: 'idle', ready: false, problem: 'unsupported', checks: [], autoStart: false, checkedAt: null };
+  const hyperBots = new Proxy({
+    onEvent: () => () => {},
+    listProjectFolders: async () => ({ ok: true, value: [] }),
+    listProjectFiles: async () => ({ ok: true, value: [] }),
+    open: async () => ({ ok: true, value: { settings: { bots: [] }, rooms: [], messages: [], runs: [], approvals: [] } }),
+    decide: async () => ({ ok: true, value: null }),
+    decideApproval: async () => ({ ok: true, value: null }),
+  }, { get: (target, name) => (name in target ? target[name] : fallback('hyperBots')[name]) });
+  const hyperCloud = new Proxy({
+    onEvent: () => () => {},
+    approvals: async () => [],
+    act: async (input) => {
+      if (input?.type === 'context') return { userId: null, status: 'offline', workspaces: [] };
+      return null;
+    },
+  }, { get: (target, name) => (name in target ? target[name] : fallback('hyperCloud')[name]) });
   const api = {
     hyperProjects,
+    hyperBots,
+    hyperCloud,
     outlook: new Proxy({
       status: async () => ({ ok: true, value: { available: false, userName: '', email: '', reason: 'Outlook requires the desktop app.' } }),
       presence: async () => ({ ok: true, value: { installed: false, running: false, connected: false } }),

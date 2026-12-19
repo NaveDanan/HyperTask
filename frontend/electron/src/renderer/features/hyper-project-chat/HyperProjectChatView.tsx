@@ -24,7 +24,7 @@ import type {
   HyperProjectRole,
   HyperProjectRun,
 } from '@shared/HyperProjectCollab';
-import { Avatar, AvatarFallback, AvatarGroup, AvatarGroupCount, AvatarImage } from '@/components/ui/avatar';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -1226,19 +1226,23 @@ export function HyperProjectChatView({
             }
           >
             {memberAvatars.length > 0 && (
-              <AvatarGroup className="-space-x-2">
+              <span className="flex items-center gap-1">
                 {memberAvatars.slice(0, 3).map((m) => (
-                  <Avatar key={m.id} size="sm">
+                  <Avatar key={m.id} size="sm" className="ring-1 ring-border/60">
                     {m.avatarUrl && <AvatarImage src={m.avatarUrl} alt="" />}
-                    <AvatarFallback className="text-2xs">{initials(m.name)}</AvatarFallback>
+                    <AvatarFallback className="bg-muted text-2xs font-medium text-foreground">
+                      {Array.from(m.name.trim())[0]?.toUpperCase() ?? '?'}
+                    </AvatarFallback>
                   </Avatar>
                 ))}
                 {totalMemberCount > 3 && (
-                  <AvatarGroupCount className="size-6 text-2xs">+{totalMemberCount - 3}</AvatarGroupCount>
+                  <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-2xs font-medium text-muted-foreground ring-1 ring-border/60 tabular-nums">
+                    +{totalMemberCount - 3}
+                  </span>
                 )}
-              </AvatarGroup>
+              </span>
             )}
-            <span className="font-bold tabular-nums">{totalMemberCount}</span>
+            <span className="ps-0.5 font-bold tabular-nums">{totalMemberCount}</span>
           </button>
 
           {/* + Assign Bot Popover */}

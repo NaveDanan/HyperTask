@@ -253,6 +253,10 @@ function installApiMock() {
   (window as unknown as { hypertask: unknown }).hypertask = {
     hyperProjects: apiMock,
     shell: { openExternal: vi.fn(async () => {}) },
+    core: {
+      onNotification: vi.fn(() => () => {}),
+      invoke: vi.fn(async () => new Uint8Array()),
+    },
   };
 }
 
@@ -645,6 +649,65 @@ describe('HyperContacts', () => {
     expect(container.textContent).toContain('Bobby Nolan');
     expect(container.textContent).toContain('Displayed contacts · 3');
     expect(onCountChange).toHaveBeenLastCalledWith(3);
+  });
+
+  it('shows Already saved in All Contacts scope and Already in project in project scope', async () => {
+    directoryResults = [
+      {
+        name: 'Aaron Phillips',
+        email: 'aaronp@activisionblizzard.com',
+        company: 'Activision Blizzard',
+        jobTitle: 'Gameplay engineer',
+        source: 'manual',
+        workspaceMember: false,
+        existingContactId: 'c-aaron',
+      },
+    ];
+
+    const workspaceContainer = await mountView({ projectId: undefined, projectName: undefined });
+    const openWsAdd = workspaceContainer.querySelector('button[aria-label="Add contact"]') as HTMLButtonElement;
+    await act(async () => {
+      openWsAdd.click();
+    });
+    await flush();
+
+    let dialog = document.body.querySelector('[data-slot="dialog-content"]') as HTMLElement;
+    vi.useFakeTimers();
+    await act(async () => {
+      setNativeInputValue(dialog.querySelector('input[placeholder*="Search by name"]') as HTMLInputElement, 'Aaron');
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(260);
+    });
+    vi.useRealTimers();
+    await flush();
+    expect(dialog.textContent).toContain('Already saved');
+    expect(dialog.textContent).not.toContain('Already in project');
+
+    // Unmount workspace view and verify project scope shows "Already in project".
+    act(() => mounted!.root.unmount());
+    mounted!.container.remove();
+    mounted = null;
+
+    const projectContainer = await mountView({ projectId: PROJECT_ID, projectName: 'Project Alpha' });
+    const openProjAdd = projectContainer.querySelector('button[aria-label="Add contact"]') as HTMLButtonElement;
+    await act(async () => {
+      openProjAdd.click();
+    });
+    await flush();
+
+    dialog = document.body.querySelector('[data-slot="dialog-content"]') as HTMLElement;
+    vi.useFakeTimers();
+    await act(async () => {
+      setNativeInputValue(dialog.querySelector('input[placeholder*="Search by name"]') as HTMLInputElement, 'Aaron');
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(260);
+    });
+    vi.useRealTimers();
+    await flush();
+    expect(dialog.textContent).toContain('Already in project');
+    expect(dialog.textContent).not.toContain('Already saved');
   });
 
   it('has complete key parity between en-US and he catalogs', () => {

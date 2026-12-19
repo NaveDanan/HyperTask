@@ -641,7 +641,7 @@ export function HyperContactAddDialog({
                     <div className="flex max-h-60 flex-col gap-1.5 overflow-y-auto pe-1">
                       {results.map((entry, idx) => {
                         const key = `${entry.source}-${entry.existingContactId ?? ''}-${entry.email || entry.name}-${idx}`;
-                        const alreadyInProject = Boolean(
+                        const alreadyPresent = Boolean(
                           entry.existingContactId && existingContactIds.includes(entry.existingContactId),
                         );
                         const avatar = sanitizeHyperAvatar(entry.photo);
@@ -649,11 +649,11 @@ export function HyperContactAddDialog({
                           <button
                             key={key}
                             type="button"
-                            disabled={alreadyInProject}
+                            disabled={alreadyPresent}
                             onClick={() => setSelectedEntry(entry)}
                             className={cn(
                               'flex w-full items-center gap-3 rounded-2xl border border-border bg-card p-2.5 text-start transition-colors hover:bg-accent',
-                              alreadyInProject && 'cursor-default opacity-60 hover:bg-card',
+                              alreadyPresent && 'cursor-default opacity-60 hover:bg-card',
                             )}
                           >
                             <Avatar className="size-10 shrink-0">
@@ -670,10 +670,12 @@ export function HyperContactAddDialog({
                                 <Badge variant={sourceBadgeVariant(entry.source)} size="sm" radius="full">
                                   {tr(`hyperContacts.sources.${entry.source}`)}
                                 </Badge>
-                                {alreadyInProject && (
+                                {alreadyPresent && (
                                   <Badge variant="secondary" size="sm" radius="full" className="gap-1">
                                     <Check className="size-2.5" />
-                                    {tr('hyperContacts.add.alreadyAdded')}
+                                    {projectId
+                                      ? tr('hyperContacts.add.alreadyAdded')
+                                      : tr('hyperContacts.add.alreadySaved')}
                                   </Badge>
                                 )}
                               </div>
