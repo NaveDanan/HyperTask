@@ -1,5 +1,6 @@
 import { create } from '@bufbuild/protobuf';
 import { ViewLayoutPB, ViewPBSchema } from '@shared/protobuf/hyper-folder/view_pb';
+import { UserProfilePBSchema } from '@shared/protobuf/hyper-user/user_profile_pb';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { blankPlugin, localToolPlugin, PluginType, trashPlugin, viewPlugin } from '../tabs/plugin';
@@ -24,7 +25,7 @@ it('opens a saved Chat page as a retirement notice without accessing Electron IP
   }
 });
 
-it('hides the redundant HomeTopBar only on Home and Task Hub while preserving their tab labels', async () => {
+it('hides the redundant HomeTopBar on pages with their own header while preserving their tab labels', async () => {
   vi.stubGlobal('window', { addEventListener: vi.fn() });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn() }));
   try {
@@ -37,6 +38,17 @@ it('hides the redundant HomeTopBar only on Home and Task Hub while preserving th
     expect(taskHub.hideTopBar).toBe(true);
     expect(taskHub.viewName).toBe('Task Hub');
     expect(renderToStaticMarkup(<>{taskHub.tabBarItem(false)}</>)).toContain('Task Hub');
+
+    const apps = localToolPlugin('apps');
+    const { HyperAppsPage } = await import('../hyper-apps/HyperAppsPage');
+    const userProfile = create(UserProfilePBSchema, { id: 24n });
+    const widgets = pluginWidgets(apps);
+    expect(apps.id).toBe('local-tool:apps');
+    expect(widgets.hideTopBar).toBe(true);
+    expect(widgets.viewName).toBe('Apps');
+    expect(widgets.buildWidget({ userProfile })).toMatchObject({ type: HyperAppsPage, props: { userProfile } });
+    expect(renderToStaticMarkup(<>{widgets.tabBarItem(true)}</>)).toContain('lucide-layout-grid');
+    expect(renderToStaticMarkup(<>{widgets.tabBarItem(false)}</>)).toContain('Apps');
 
     const doc = create(ViewPBSchema, { id: 'doc-1', name: 'Notes', layout: ViewLayoutPB.Document });
     const board = create(ViewPBSchema, { id: 'board-1', name: 'Kanban', layout: ViewLayoutPB.Board });

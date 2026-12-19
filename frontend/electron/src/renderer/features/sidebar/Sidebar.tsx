@@ -16,6 +16,7 @@ import { showLoading } from './components';
 import { SidebarFolder } from './folder/SidebarFolder';
 import { SidebarTopMenu, SidebarUser } from './header/SidebarHeader';
 import {
+  HyperAppsButton,
   HyperBotsButton,
   HyperHomeButton,
   HyperTaskHubButton,
@@ -153,6 +154,7 @@ export function SidebarBody({ user }: { user: UserProfilePB }) {
         <HyperHomeButton />
         <HyperTaskHubButton />
         <HyperBotsButton />
+        <HyperAppsButton />
         <JiraButton />
       </div>
       <FolderOrSpace onScrolled={setScrolled} scrolled={scrolled} />

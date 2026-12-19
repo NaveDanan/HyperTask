@@ -31,6 +31,7 @@ it('keeps tab order logical in Hebrew and does not reorder tabs on drag', async 
   tabs.value = [
     { key: 1, plugin: localToolPlugin('home'), isPinned: false },
     { key: 2, plugin: localToolPlugin('taskhub'), isPinned: false },
+    { key: 3, plugin: localToolPlugin('apps'), isPinned: false },
   ];
   try {
     await withHyperTestLocale('he', () => {
@@ -39,9 +40,10 @@ it('keeps tab order logical in Hebrew and does not reorder tabs on drag', async 
       expect(strip?.getAttribute('dir')).toBe('rtl');
       expect(strip?.getAttribute('aria-label')).toBe('לשוניות פתוחות');
       expect(missingHyperTranslationKeys(['hyperWorkspace.tabs.list', 'hyperWorkspace.sidebar.home'])).toEqual([]);
-      const [home, hub] = [...strip!.children] as HTMLElement[];
+      const [home, hub, apps] = [...strip!.children] as HTMLElement[];
       // Order in the DOM stays logical (home first); the strip's direction places it at the right.
       expect(home.textContent).toContain('בית');
+      expect(apps.textContent).toContain('אפליקציות');
       const close = home.querySelector<HTMLButtonElement>('button[aria-label="סגירת בית"]');
       close?.click();
       expect(tabs.close).toHaveBeenCalledWith('local-tool:home');
@@ -50,7 +52,7 @@ it('keeps tab order logical in Hebrew and does not reorder tabs on drag', async 
       expect(node.querySelector('[draggable]')).toBeNull();
       home.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }));
       hub.dispatchEvent(new MouseEvent('drop', { bubbles: true, clientX: 120 }));
-      expect([...strip!.children].map((child) => child.textContent)).toEqual([home.textContent, hub.textContent]);
+      expect([...strip!.children].map((child) => child.textContent)).toEqual([home.textContent, hub.textContent, apps.textContent]);
     });
   } finally {
     act(() => root.unmount());
