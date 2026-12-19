@@ -4,6 +4,7 @@ import { IpcChannel as C, type HypertaskApi } from '@shared/api';
 import { HyperCloudChannel as Cloud } from '@shared/HyperCloud';
 import { HyperRemindersChannel as Reminders } from '@shared/HyperReminders';
 import { HyperBotsChannel as B } from '@shared/HyperBots';
+import { HyperAppsChannel as Apps } from '@shared/HyperApps';
 import { HyperTaskHubChannel as H } from '@shared/HyperTaskHub';
 import { HyperDesktopChannel as D } from '@shared/HyperDesktop';
 import { HyperWindowChannel } from '@shared/HyperWindowBridge';
@@ -145,6 +146,11 @@ const api: HypertaskApi = {
     subscribe: () => ipcRenderer.invoke(C.NodSubscribe),
     unsubscribe: () => ipcRenderer.send(C.NodUnsubscribe),
     onEvent: listener => on(C.NodEvent, listener),
+  },
+  hyperApps: {
+    build: input => ipcRenderer.invoke(Apps.build, input),
+    cancel: id => ipcRenderer.invoke(Apps.cancel, id),
+    onProgress: listener => on(Apps.progress, listener),
   },
   hyperBots: {
     // Only the room travels: main reads who is signed in from the core.

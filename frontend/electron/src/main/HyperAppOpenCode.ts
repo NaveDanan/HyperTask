@@ -1,0 +1,124 @@
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createInterface } from 'node:readline';
+
+const model = 'opencode/nemotron-3.5-super-vl-free';
+const effort = 'xhigh';
+const unavailable = 'Install the OpenCode CLI to build Hyper-Apps.';
+const timedOut = 'OpenCode timed out. Please try again.';
+const incompatible = 'OpenCode could not select Nemotron 3.5 Super VL Free with Extra High effort. Update OpenCode and try again.';
+const failed = 'OpenCode could not complete this build. Check your connection and try again.';
+
+function openCodeBinary() {
+  // npm's Windows shim needs a shell. Launch its native binary directly instead.
+  if (process.platform === 'win32' && process.env.APPDATA) {
+    const npm = path.join(process.env.APPDATA, 'npm/node_modules/@opencode/cli/bin/opencode.exe');
+    if (existsSync(npm)) return npm;
+  }
+  return process.platform === 'win32' ? 'opencode.exe' : 'opencode';
+}
+
+function configured(options: { id: string; currentValue: string }[]) {
+  const value = (id: string) => options.find(o => o.id === id)?.currentValue;
+  return value('mode') === 'hyperapp' && value('model') === model && value('effort') === effort;
+}
+
+/** A fresh OpenCode ACP session for each generation. No user prompt on the command line, no project access. */
+export async function streamHyperAppOpenCode(prompt: string, onDelta: (text: string) => void, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
+  const cwd = await mkdtemp(path.join(tmpdir(), 'hypertask-app-'));
+  try {
+    // OpenCode Free expects a tool-capable agent. Only the scratch config can prompt. This client always refuses.
+    const permission = { '*': 'deny', read: { '*': 'deny', 'opencode.json': 'ask' } };
+    await writeFile(path.join(cwd, 'opencode.json'), JSON.stringify({
+      model, small_model: model, share: 'disabled', snapshot: false, permission, default_agent: 'hyperapp',
+      agent: { hyperapp: { mode: 'primary', description: 'Generate OpenUI directly. Do not use tools.', permission } },
+    }));
+    signal.throwIfAborted();
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+      /^(APPDATA|LOCALAPPDATA|USERPROFILE|TEMP|TMP|WINDIR|SystemRoot|Path|HOME|XDG_(CONFIG|CACHE|DATA|STATE)_HOME|XDG_RUNTIME_DIR|LANG|TMPDIR)$/i.test(key)));
+    const child = spawn(openCodeBinary(), ['acp'], { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    await new Promise<void>((resolve, reject) => {
+      let sessionId = '', expected = '', length = 0, closing = false;
+      let error: Error | undefined;
+      const send = (message: object) => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
+      const request = (id: string, method: string, params: object) => {
+        expected = id;
+        send({ id, method, params });
+      };
+      const abort = () => finish(signal.reason?.name === 'TimeoutError' ? timedOut : 'Build cancelled.');
+      let timer = setTimeout(() => finish(timedOut), 180_000);
+
+      function finish(problem?: string) {
+        if (closing) return;
+        closing = true;
+        if (problem) error = new Error(problem);
+        signal.removeEventListener('abort', abort);
+        clearTimeout(timer);
+        timer = setTimeout(() => child.kill('SIGKILL'), 1500);
+        if (sessionId && child.stdin.writable) {
+          if (problem) send({ method: 'session/cancel', params: { sessionId } });
+          request('delete', 'session/delete', { sessionId });
+        } else child.stdin.end();
+      }
+
+      child.on('error', () => finish(unavailable));
+      child.stdin.on('error', () => finish(failed));
+      child.on('close', () => {
+        signal.removeEventListener('abort', abort);
+        clearTimeout(timer);
+        if (closing && !error) resolve();
+        else reject(error ?? new Error(failed));
+      });
+      const lines = createInterface({ input: child.stdout });
+      lines.on('error', () => finish(failed));
+      lines.on('line', line => {
+        try {
+          const msg = JSON.parse(line);
+          if (msg.method && msg.id != null) {
+            if (msg.method === 'session/request_permission') send({ id: msg.id, result: { outcome: { outcome: 'cancelled' } } });
+            return finish('Hyper-Apps cannot access OpenCode tools. Describe an app that runs locally.');
+          }
+          if (closing) {
+            if (msg.id === expected) child.stdin.end();
+            return;
+          }
+          if (msg.method === 'session/update' && expected === 'build' && msg.params.sessionId === sessionId) {
+            const update = msg.params.update;
+            if (update.sessionUpdate === 'config_option_update' && !configured(update.configOptions)) return finish(incompatible);
+            if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
+              const text = update.content.text;
+              if (typeof text !== 'string' || (length += text.length) > 64_000) return finish('Try building a smaller app.');
+              try { onDelta(text); } catch (cause) { finish(cause instanceof Error ? cause.message : failed); }
+            }
+            return;
+          }
+          if (msg.id !== expected) return;
+          if (msg.error?.data?.status === 429) return finish('OpenCode Free usage limit reached. Please try again later.');
+          if (!msg.result) return finish(expected === 'build' ? failed : incompatible);
+          switch (expected) {
+            case 'init': return request('new', 'session/new', { cwd, mcpServers: [] });
+            case 'new':
+              sessionId = msg.result.sessionId;
+              if (typeof sessionId !== 'string' || !sessionId) return finish(incompatible);
+              return request('model', 'session/set_config_option', { sessionId, configId: 'model', value: model });
+            case 'model': return request('effort', 'session/set_config_option', { sessionId, configId: 'effort', value: effort });
+            case 'effort':
+              if (!configured(msg.result.configOptions)) return finish(incompatible);
+              return request('build', 'session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }] });
+            case 'build': return finish(msg.result.stopReason === 'end_turn' && length ? undefined : failed);
+          }
+        } catch {
+          finish(failed);
+        }
+      });
+      signal.addEventListener('abort', abort, { once: true });
+      request('init', 'initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'HyperTask', version: '1' } });
+    });
+  } finally {
+    await rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 }).catch(() => {});
+  }
+}

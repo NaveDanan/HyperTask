@@ -1,0 +1,158 @@
+.hyper-apps {
+  --ink: #1464be;
+  --light: #55beff;
+  --wash: color-mix(in srgb, var(--ink) 12%, var(--background));
+  display: flex; flex-direction: column; height: 100%; min-height: 0;
+  font-size: 14px; color: var(--foreground); background: var(--background);
+  container: apps / inline-size;
+}
+.hyper-apps {
+  [data-color=ocean] { --ink: #1464be; --light: #55beff }
+  [data-color=mint] { --ink: #057a68; --light: #38d8ad }
+  [data-color=iris] { --ink: #5c42bf; --light: #ad97ff }
+  [data-color=berry] { --ink: #b62757; --light: #ff8290 }
+  [data-color=amber] { --ink: #ba500d; --light: #ffbf42 }
+  [data-color=slate] { --ink: #304259; --light: #84a3c1 }
+  svg { width: 16px; height: 16px; flex-shrink: 0 }
+  h1, h2, h3, p { padding: 0; margin: 0; overflow-wrap: anywhere }
+  h1 { font-size: 27px; font-weight: 650; line-height: 1.25; letter-spacing: -.04em }
+  h2 { font-size: 17px; font-weight: 600; letter-spacing: -.025em }
+  h3 { font-size: 16px; font-weight: 600; letter-spacing: -.02em }
+  small, time, .ha-muted, .ha-product p { color: var(--muted-foreground); font-size: 12px; line-height: 1.5 }
+  [role=alert] { color: var(--destructive); padding: 8px 12px }
+  button, input, textarea, select { font: inherit; border-radius: 10px; min-width: 0; accent-color: var(--ink) }
+  input:not([type=checkbox]), select, textarea {
+    background: var(--background); padding: 8px 10px; border: 1px solid var(--border); max-width: 100%;
+  }
+  input:not([type=checkbox]), textarea { width: 100% }
+  textarea { resize: vertical }
+  button {
+    display: inline-flex; gap: 7px; align-items: center; justify-content: center; padding: 8px 10px;
+    font-weight: 550; font-size: 13px; cursor: pointer; transition: background .16s, filter .16s;
+  }
+  button:hover { background: var(--muted) }
+  button:disabled { opacity: .5; cursor: default }
+  button.ha-solid { background: var(--ink); color: white; padding-inline: 14px }
+  button.ha-solid:enabled:hover { filter: brightness(1.13) }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px }
+  .ha-row { display: flex; align-items: center; gap: 9px; min-width: 0 }
+  .ha-row > * { min-width: 0; overflow-wrap: anywhere }
+  .ha-row > button { flex-shrink: 0 }
+  .ha-icon {
+    color: white; display: grid; place-items: center; width: 68px; aspect-ratio: 1; flex: none; border-radius: 24%;
+    background: linear-gradient(150deg, var(--light), var(--ink) 82%);
+    box-shadow: inset 0 1px 1px #ffffffa8, inset 0 -1px 2px #0001, 0 5px 10px -4px color-mix(in srgb, var(--ink) 50%, transparent);
+    svg { width: 53%; height: 53%; filter: drop-shadow(0 1px 1px #0002) }
+  }
+  .ha-home {
+    isolation: isolate; position: relative; flex: 1; min-height: 0; color: #173659;
+    background: linear-gradient(163deg, #c3dffa, #eef6fc 46%, #ffe5c0);
+  }
+  .ha-sky {
+    position: absolute; inset: 0; z-index: -1; pointer-events: none;
+    background: url('./HyperHills.svg') center bottom / 100% 53% no-repeat;
+  }
+  .ha-shelf { height: 100%; overflow-y: auto; padding: clamp(28px, 6cqw, 82px) 7cqw }
+  .ha-shelf h1 { font-size: 36px }
+  .ha-shelf input[type=search] { width: min(46%, 240px); background: #ffffff80; color: #173659 }
+  .ha-grid {
+    display: grid; align-items: start; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 25px 14px;
+    margin-block: 34px;
+    button { display: flex; flex-direction: column; gap: 11px; overflow-wrap: anywhere; text-shadow: 0 1px 4px #fff }
+    button:hover { background: #ffffff45 }
+    button:hover .ha-icon { transform: translateY(-3px) }
+    .ha-icon { transition: transform .18s }
+    .ha-add { background: #ffffff75; color: inherit; border: 1.5px dashed #6685a9; box-shadow: none }
+  }
+  .ha-ideas {
+    margin-top: clamp(34px, 7cqw, 90px);
+    > div { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 14px }
+    button { flex: 1 1 190px; max-width: 300px; padding: 15px; border-radius: 18px; text-align: start; background: #ffffff85; backdrop-filter: blur(14px); border: 1px solid #fff9; box-shadow: 0 4px 16px #1a41620a }
+    button:hover { background: #ffffffd9 }
+    .ha-icon { width: 40px }
+  }
+  .ha-studio { --wash: color-mix(in srgb, var(--ink) 12%, var(--background)); display: flex; flex: 1; min-height: 0; flex-direction: column }
+  .ha-toolbar { padding: 10px 16px; border-bottom: 1px solid var(--border) }
+  .ha-body { flex: 1; display: flex; min-height: 0 }
+  .ha-chat { display: flex; flex-direction: column; width: clamp(290px, 34%, 425px); gap: 12px; padding: 22px 18px 16px; border-inline-end: 1px solid var(--border); overflow-y: auto }
+  .ha-thread {
+    overflow-y: auto; min-height: 110px; flex: 1; padding-inline-end: 4px;
+    p { line-height: 1.6; margin-block: 10px; white-space: pre-wrap }
+    .ha-bubble { width: fit-content; max-width: 94%; margin-inline-start: auto; border-radius: 18px; padding: 10px 14px; background: var(--wash) }
+  }
+  .ha-composer {
+    box-shadow: 0 3px 14px #132e5510; border: 1px solid var(--border); border-radius: 16px; padding: 10px;
+    textarea { display: block; border: none; resize: none; padding: 2px 4px; outline: none }
+    button { padding: 9px; border-radius: 50% }
+  }
+  .ha-composer:focus-within { border-color: var(--ink) }
+  .ha-preview {
+    flex: 1; min-width: 0; overflow-y: auto; container-type: inline-size;
+    background: linear-gradient(var(--wash), transparent 330px), color-mix(in srgb, var(--muted) 55%, var(--background));
+  }
+  .ha-placeholder {
+    display: grid; height: 100%; padding: 24px; place-content: center; justify-items: center; text-align: center; gap: 8px;
+    svg { color: var(--ink); width: 36px; height: 36px; margin-bottom: 6px }
+    p { color: var(--muted-foreground) }
+  }
+  .ha-product { max-width: 960px; margin: auto; padding: clamp(16px, 5cqw, 52px) }
+  .ha-product > header { gap: 18px; margin-bottom: 26px }
+  .ha-product header p { margin-top: 5px; font-size: 14px }
+  .ha-widgets { display: flex; flex-wrap: wrap; gap: 16px }
+  .ha-panel {
+    display: flex; flex-direction: column; flex: 1 1 calc(50% - 8px); gap: 12px; padding: 22px; border-radius: 20px; background: var(--card);
+    border: 1px solid var(--border); box-shadow: 0 3px 10px #142f4d06; min-width: 0; overflow-wrap: anywhere;
+    label:not(.ha-row) { display: grid; min-width: 0; gap: 4px; color: var(--muted-foreground); font-size: 12px }
+    input:not([type=checkbox]) { color: var(--foreground); font-size: 14px }
+    input[type=checkbox] { width: 17px; height: 17px; flex: none }
+    select { flex-shrink: 0; max-width: 45% }
+    textarea { flex: 1 }
+    progress { width: 100%; height: 8px; background: var(--wash); border-radius: 10px; overflow: hidden }
+    progress::-webkit-progress-bar { background: var(--wash) }
+    progress::-webkit-progress-value { background: var(--ink); border-radius: 10px }
+    small, time { flex-shrink: 0; max-width: 35% }
+  }
+  .ha-wide { flex-basis: 100% }
+  .ha-summary { display: grid; grid-template-columns: 1fr 2fr; align-items: center; gap: 16px }
+  .ha-summary > div:first-child { padding: 12px 16px; background: var(--wash); border-radius: 14px }
+  .ha-calc { display: grid; align-items: end; grid-template-columns: repeat(auto-fit, minmax(min(148px, 100%), 1fr)); gap: 12px }
+  .ha-time { text-align: center; margin-block: auto; padding-block: 16px; font-size: 48px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -.05em }
+  .ha-total { display: flex; align-items: center; gap: 8px; font-size: 26px; font-weight: 600; letter-spacing: -.03em }
+  .ha-dial {
+    display: grid; width: min(150px, 55%); aspect-ratio: 1; padding: 9px; border-radius: 50%;
+    > div { border-radius: 50%; background: var(--card); display: flex; flex-direction: column; align-items: center; justify-content: center }
+    strong { font-size: 28px } small { max-width: 90% }
+  }
+  .ha-bars { max-height: 180px; overflow: auto }
+  .ha-bars > div { display: grid; grid-template-columns: minmax(60px, 1fr) 2fr 1fr; gap: 12px; align-items: center; margin-block: 6px; font-size: 13px }
+  .ha-bars span { text-align: end }
+  .ha-bars:empty, .ha-scroll:empty { display: none }
+  .ha-scroll { max-height: 325px; overflow: auto }
+  .ha-line { border-top: 1px solid var(--border); padding: 9px 3px }
+  .ha-line time { font-variant-numeric: tabular-nums }
+  .ha-line time.text-destructive { color: var(--destructive) }
+  .ha-form { display: grid; align-items: end; grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr)); gap: 10px }
+  @container (max-width: 630px) {
+    .ha-panel { padding: 16px; flex-basis: 100% }
+    .ha-summary { grid-template-columns: 1fr }
+    .ha-product .ha-icon { width: 52px }
+    .ha-toolbar { flex-wrap: wrap; padding: 8px; gap: 4px }
+    .ha-toolbar .ha-muted { display: none }
+  }
+  @container apps (max-width: 700px) {
+    .ha-body { flex-direction: column }
+    .ha-chat { width: 100%; max-height: 47%; padding: 10px 14px; gap: 6px; border-bottom: 1px solid var(--border) }
+    .ha-chat h2 { display: none }
+    .ha-thread { min-height: 52px }
+    .ha-composer textarea { height: 42px }
+    .ha-ideas button { max-width: none }
+  }
+}
+[data-theme=dark] .hyper-apps {
+  .ha-panel progress::-webkit-progress-value { background: var(--light) }
+  .ha-home { color: #e4f1ff; background: linear-gradient(165deg,#102443,#31456e 62%,#81637d) }
+  .ha-sky { filter: brightness(.52) saturate(.75) }
+  .ha-ideas button, .ha-grid .ha-add { background: #1e304d91; border-color: #ffffff40 }
+  .ha-ideas button:hover, .ha-grid button:hover { background: #ffffff20 }
+  .ha-grid button { text-shadow: 0 1px 4px #1119 }
+}

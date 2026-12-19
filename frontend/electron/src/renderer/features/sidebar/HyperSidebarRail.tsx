@@ -1,6 +1,6 @@
 // HyperSidebarRail: the 56px icon rail the sidebar collapses to (as in CPA-Desktop). Built on the
 // shared ReUI/base-ui primitives: base-ui Tooltip, the app's sidebar tokens and nav icons.
-import { Bell, BotMessageSquare, FolderPlus, House, ListFilter, PanelLeftOpen, Search, Settings, SquareCheckBig } from 'lucide-react';
+import { Bell, BotMessageSquare, FolderPlus, House, LayoutGrid, ListFilter, PanelLeftOpen, Search, Settings, SquareCheckBig } from 'lucide-react';
 import { HyperListTodoIcon } from '@/components/HyperDirectionalIcon';
 import { useEffect, type ReactNode } from 'react';
 import { AFRolePB } from '@shared/protobuf/hyper-user/workspace_pb';
@@ -130,6 +130,8 @@ export function HyperSidebarRail({ user }: { user: UserProfilePB }) {
           onClick={() => tabsActions.openPlugin(localToolPlugin('taskhub'))} tooltip="Task Hub" />
         <HyperRailButton label="Hyper-Bot" icon={<BotMessageSquare />} active={activeTab === 'local-tool:bots'}
           onClick={() => tabsActions.openPlugin(localToolPlugin('bots'))} tooltip="Hyper-Bot" />
+        <HyperRailButton label={tr('hyperWorkspace.sidebar.apps')} icon={<LayoutGrid />} active={activeTab === 'local-tool:apps'}
+          onClick={() => tabsActions.openPlugin(localToolPlugin('apps'))} tooltip={tr('hyperWorkspace.sidebar.apps')} />
         <HyperRailButton label="Jira" icon={<SquareCheckBig />} active={activeTab === 'local-tool:jira'}
           onClick={() => tabsActions.openPlugin(localToolPlugin('jira'))} tooltip="Jira" />
       </div>

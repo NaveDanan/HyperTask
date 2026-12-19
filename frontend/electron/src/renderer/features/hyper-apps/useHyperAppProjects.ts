@@ -1,0 +1,176 @@
+import { useEffect, useMemo, useReducer, useState } from 'react';
+import { format } from 'date-fns';
+import { hyperAccessibleProjectViews, hyperAggregateProjects, hyperAggregateSources, hyperMapProjects } from '@shared/HyperGeneralAggregation';
+import { hyperGanttDate, hyperGanttReadConfigFromExtra } from '@shared/HyperGanttSchedule';
+import { hyperParseMentions } from '@shared/HyperPeopleMentions';
+import { hyperTaskViewExtra, hyperTaskViewKind } from '@shared/HyperTaskView';
+import { FieldType, type FieldPB } from '@shared/protobuf/hyper-database2/field_entities_pb';
+import { DatabaseNotification as Database } from '@shared/protobuf/hyper-database2/notification_pb';
+import { FolderNotification as Folder } from '@shared/protobuf/hyper-folder/notification_pb';
+import type { ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
+import { unwrap } from '@/backend/dispatch';
+import { useHomeStore } from '@/features/home/home-store';
+import { decodeHyperCell } from '@/features/hyper-database/HyperCellCodec';
+import { hyperDatabaseBackend as backend } from '@/features/hyper-database/HyperDatabaseBackend';
+import { useTr } from '@/i18n';
+
+export interface HyperAppProject { id: string; name: string }
+export interface HyperAppTask { id: string; title: string; status: string; done: boolean; due?: string }
+
+interface HyperAppCatalog { scope: string; views: ViewPB[]; failed?: boolean }
+interface HyperAppSnapshot { project: HyperAppProject; tasks: HyperAppTask[]; failed?: boolean }
+
+// Always verify complete ancestry, but avoid issuing a GetView for every note,
+// attachment and calendar in the workspace when the Apps launcher opens.
+function projectPaths(views: ViewPB[]) {
+  const parents = new Map(views.map(view => [view.id, view.parentViewId]));
+  const ids = new Set<string>();
+  const tasks = hyperAggregateSources(views, 'tasks').map(source => source.view);
+  for (const view of [...hyperAggregateProjects(views), ...tasks]) {
+    for (let id: string | undefined = view.id; id && !ids.has(id); id = parents.get(id)) ids.add(id);
+  }
+  return views.filter(view => ids.has(view.id));
+}
+
+// Read only the linked project's task fields. A database can have several linked
+// views with different row filters, so deduplicate rows instead of entire views.
+async function readTasks(views: ViewPB[], projectId: string, watched: Set<string>, signal: AbortSignal) {
+  const tasks: HyperAppTask[] = [];
+  const seen = new Set<string>();
+  for (const { project, view } of hyperAggregateSources(views, 'tasks')) {
+    if (project.id !== projectId) continue;
+    signal.throwIfAborted();
+    watched.add(view.id);
+    const db = unwrap(await backend.DatabaseEventGetDatabase({ value: view.id }));
+    signal.throwIfAborted();
+    watched.add(db.id);
+    const { items: fields } = unwrap(await backend.DatabaseEventGetFields({ viewId: view.id }));
+    signal.throwIfAborted();
+    const primary = fields.find(field => field.isPrimary && field.fieldType === FieldType.RichText);
+    if (!primary) throw new Error('Missing task title field');
+    const gantt = hyperTaskViewKind(view) === 'gantt' ? hyperGanttReadConfigFromExtra(hyperTaskViewExtra(view)?.hyper_gantt, {
+      fields: fields.map(field => ({ ...field, type: field.fieldType })), rowIds: [], cells: {},
+    }) : undefined;
+    const statusId = gantt ? gantt.color_field_id
+      : unwrap(await backend.DatabaseEventGetDatabaseSetting({ value: view.id })).groupSettings?.items[0]?.fieldId;
+    signal.throwIfAborted();
+    const selects = fields.filter(field => field.fieldType === FieldType.SingleSelect);
+    const statusField = selects.find(field => field.id === statusId) ?? selects.find(field => /status|state|stage/i.test(field.name));
+    const doneField = fields.find(field => field.fieldType === FieldType.Checkbox && /done|complete|check/i.test(field.name));
+    const dates = fields.filter(field => field.fieldType === FieldType.DateTime);
+    const endField = dates.find(field => field.id === gantt?.end_field_id)
+      ?? dates.find(field => /due|deadline|end|finish/i.test(field.name));
+    const dueField = endField ?? dates.find(field => field.id === gantt?.start_field_id)
+      ?? dates.find(field => /schedule|timeline/i.test(field.name));
+    for (const field of [primary, statusField, doneField, dueField]) if (field) watched.add(field.id);
+    for (const row of db.rows) watched.add(row.id);
+
+    const rows = await hyperMapProjects(db.rows, async row => {
+      const id = db.id + ':' + row.id;
+      if (seen.has(id)) return;
+      seen.add(id);
+      async function read(field?: FieldPB) {
+        signal.throwIfAborted();
+        if (!field) return;
+        const cell = decodeHyperCell(unwrap(await backend.DatabaseEventGetCell({ viewId: view.id, rowId: row.id, fieldId: field.id })), field);
+        if (cell.error) throw new Error(cell.error);
+        return cell;
+      }
+      const raw = (await read(primary))?.display.trim();
+      if (!raw) return; // Empty starter cards are not tasks.
+      const title = hyperParseMentions(raw).map(part => part.kind === 'mention' ? part.person.name : part.text).join('');
+      const status = (await read(statusField))?.display.trim() ?? '';
+      const check = await read(doneField);
+      const done = (check?.kind === 'checkbox' && check.checked) || /^(done|completed?|closed|resolved|finished|archived)$/i.test(status);
+      const date = await read(dueField);
+      const due = date?.kind === 'date' && (date.isRange || endField)
+        ? hyperGanttDate(date.isRange ? date.endTimestamp : date.timestamp) : null;
+      return { id, title, status, done, due: due ? format(due, 'yyyy-MM-dd') : undefined };
+    });
+    for (const row of rows) if (row) tasks.push(row);
+  }
+  return tasks;
+}
+
+const folderChanges = [Folder.DidUpdateView, Folder.DidUpdateChildViews, Folder.DidMoveViewToTrash, Folder.DidDeleteView,
+  Folder.DidRestoreView, Folder.DidUpdateSectionViews, Folder.DidUpdateWorkspaceViews, Folder.DidUpdateSharedViews, Folder.DidUpdateSharedUsers];
+const ignoreDatabase = [Database.DidFetchRow, Database.DidUpdateDatabaseSyncUpdate, Database.DidUpdateDatabaseSnapshotState];
+
+export function useHyperAppProjects(projectId?: string) {
+  const { tr } = useTr();
+  const workspaceId = useHomeStore(state => state.workspaceSetting?.workspaceId ?? '');
+  const account = useHomeStore(state => state.user?.id);
+  const scope = account + ':' + workspaceId;
+  const [revision, refresh] = useReducer(value => value + 1, 0);
+  const [index, setIndex] = useState<HyperAppCatalog>();
+  const [snapshot, setSnapshot] = useState<HyperAppSnapshot>();
+  const catalog = index?.scope === scope ? index : undefined;
+  const untitled = tr('menuAppHeader.defaultNewPageName');
+  const projects = useMemo<HyperAppProject[]>(() => hyperAggregateProjects(catalog?.views ?? [])
+    .map(view => ({ id: view.id, name: view.name || untitled }))
+    .sort((a, b) => a.name.localeCompare(b.name)), [catalog, untitled]);
+  const project = projects.find(item => item.id === projectId);
+
+  useEffect(() => {
+    if (!workspaceId) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const stop = backend.subscribe(subject => {
+      if (subject.source === 'Database' || !folderChanges.includes(subject.ty)) return;
+      clearTimeout(timer);
+      timer = setTimeout(refresh, 150);
+    });
+    async function discover() {
+      const all = unwrap(await backend.allViews());
+      if (!active) return;
+      const views = await hyperAccessibleProjectViews(projectPaths(all.items), async id => {
+        if (!active) return;
+        const result = await backend.views.getView(id);
+        return result.ok ? result.value : undefined;
+      });
+      if (active) setIndex({ scope, views });
+    }
+    void discover().catch(() => { if (active) setIndex({ scope, views: [], failed: true }); });
+    return () => { active = false; clearTimeout(timer); stop(); };
+  }, [scope, workspaceId, revision]);
+
+  useEffect(() => {
+    setSnapshot(undefined);
+    if (!catalog || !project) return;
+    let timer: ReturnType<typeof setTimeout>;
+    let controller: AbortController;
+    const watched = new Set<string>();
+    const load = async () => {
+      controller?.abort();
+      watched.clear();
+      controller = new AbortController();
+      const { signal } = controller;
+      try {
+        const tasks = await readTasks(catalog.views, project.id, watched, signal);
+        if (!signal.aborted) setSnapshot({ project, tasks });
+      } catch {
+        if (signal.aborted) return;
+        controller.abort();
+        setSnapshot({ project, tasks: [], failed: true });
+      }
+    };
+    const stop = backend.subscribe(({ source, id, ty }) => {
+      if (source !== 'Database' || ignoreDatabase.includes(ty)) return;
+      if (!watched.has(id) && (ty !== Database.DidUpdateCell || !watched.has(id.slice(0, id.lastIndexOf(':'))))) return;
+      clearTimeout(timer);
+      timer = setTimeout(load, 150);
+    });
+    void load();
+    return () => { controller.abort(); clearTimeout(timer); stop(); };
+  }, [catalog, project]);
+
+  // Gate the snapshot during render, before effect cleanup runs on scope changes.
+  const current = snapshot?.project === project ? snapshot : undefined;
+  const loading = !catalog || Boolean(project && !current);
+  const error = catalog?.failed ? tr('hyperWorkspace.home.projectListUnavailable')
+    : catalog && projectId && !project ? tr('hyperApps.projectUnavailable')
+    : current?.failed ? tr('hyperApps.tasksUnavailable') : undefined;
+  const noStatus = tr('hyperDatabase.noStatus');
+  const tasks = useMemo(() => current?.tasks.map(task => task.status ? task : { ...task, status: noStatus }) ?? [], [current, noStatus]);
+  return { workspaceId, projects, project, tasks, loading, error, refresh };
+}
