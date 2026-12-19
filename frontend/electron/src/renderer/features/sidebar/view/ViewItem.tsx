@@ -66,8 +66,8 @@ export interface ViewItemProps {
   /** Replaces the default `···` and `+` buttons. */
   rightIconsBuilder?: (view: ViewPB, bloc: ViewBloc) => ReactNode;
   shouldLoadChildViews?: boolean;
-  /** isExpandedNotifier: every change collapses all pages (not forwarded to children). */
-  collapseAllSignal?: number;
+  /** Only space roots register for collapse-all. Never forwarded to children. */
+  registerRoot?: (bloc: ViewBloc) => () => void;
   extendBuilder?: (view: ViewPB) => ReactNode;
   disableSelectedStatus?: boolean;
   shouldIgnoreView?: (view: ViewPB) => IgnoreViewType;
@@ -80,8 +80,9 @@ export interface ViewItemProps {
 /** ViewItem: provides the row's ViewBloc and filters ignored children. */
 export function ViewItem(props: ViewItemProps) {
   const { tr } = useTr();
-  const { view, shouldLoadChildViews = true, engagedInExpanding = false, shouldIgnoreView, projectFilter } = props;
+  const { view, shouldLoadChildViews = true, engagedInExpanding = false, shouldIgnoreView, projectFilter, registerRoot } = props;
   const bloc = useViewBloc(view, { shouldLoadChildViews, engagedInExpanding });
+  useEffect(() => registerRoot?.(bloc), [bloc, registerRoot]);
   const state = useStore(bloc.store);
   const filterActive = isHyperProjectsFilterActive(projectFilter);
   const selfMatched = !filterActive || viewSelfMatchesHyperProjectFilter(state.view, projectFilter!);
@@ -138,16 +139,8 @@ function InnerViewItem(props: InnerProps) {
     isPlaceholder = false,
     isFirstChild = false,
     isFeedback = false,
-    collapseAllSignal,
     disableSelectedStatus,
   } = props;
-
-  // isExpandedNotifier: react to later notifications only.
-  const firstSignal = useRef(collapseAllSignal);
-  useEffect(() => {
-    if (collapseAllSignal === undefined || collapseAllSignal === firstSignal.current) return;
-    void bloc.collapseAllPages();
-  }, [bloc, collapseAllSignal]);
 
   const isSelected = useTabsStore((s) => hyperActiveTabViewId(s) === view.id) && !disableSelectedStatus;
 

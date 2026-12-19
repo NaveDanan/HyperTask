@@ -236,10 +236,8 @@ export function createViewBloc(view: ViewPB, { shouldLoadChildViews = true, enga
       if (gen === generation && result.ok) store.setState({ lastCreatedView: result.value });
     },
 
-    /** collapseAllPages: forget the expand state of the (constructor) view's direct children, then collapse. */
-    async collapseAllPages() {
-      for (const child of view.childViews) await setExpanded(child.id, false);
-      await actions.setIsExpanded(false);
+    collapseAllPages(): Promise<void> {
+      return collapseViewRoots([actions]);
     },
 
     unpublish(sync: boolean) {
@@ -251,6 +249,17 @@ export function createViewBloc(view: ViewPB, { shouldLoadChildViews = true, enga
 }
 
 export type ViewBloc = ReturnType<typeof createViewBloc>;
+
+/** Collapse mounted rows now and forget their constructor views' direct children in the same KV write. */
+export async function collapseViewRoots(roots: Iterable<ViewBloc>): Promise<void> {
+  const ids: string[] = [];
+  for (const { store, view } of roots) {
+    if (store.getState().isExpanded) store.setState({ isExpanded: false });
+    ids.push(view.id);
+    for (const child of view.childViews) ids.push(child.id);
+  }
+  if (ids.length) await setExpanded(ids, false);
+}
 
 /** One ViewBloc per mounted row, created once (BlocProvider.create) and closed on unmount. */
 export function useViewBloc(view: ViewPB, options: ViewBlocOptions = {}): ViewBloc {
