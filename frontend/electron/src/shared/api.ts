@@ -5,6 +5,7 @@ import type { HyperOpenBotServiceAction, HyperOpenBotServiceState } from './Hype
 import type { HyperOutlookColorId } from './HyperOutlookColor';
 import type { HyperNodEvent, HyperNodHistoryCursor, HyperNodHistoryPage, HyperNodSendInput, HyperNodSnapshot, HyperNodStatus, HyperNodSubmitted } from './HyperNod';
 import type { HyperCloudApi } from './HyperCloud';
+import type { HyperProjectsApi } from './HyperProjectCollab';
 import type { HyperRemindersApi } from './HyperReminders';
 import type { HyperBotsApi } from './HyperBots';
 import type { HyperAppsApi } from './HyperApps';
@@ -135,7 +136,7 @@ export interface HyperOutlookCreate extends HyperOutlookEditFields { attendees: 
 export interface HyperOutlookUpdate { id: string; expectedLastModified: string; patch: Partial<HyperOutlookEditFields>; send: boolean }
 export interface HyperOutlookDelete { id: string; send: boolean }
 export interface HyperOutlookRespond extends HyperOutlookDelete { response: 'accept' | 'tentative' | 'decline' }
-export interface HyperPerson { name: string; email: string; title: string; department: string; phone: string; office: string; company: string; photo?: string; source: 'ad' | 'outlook' }
+export interface HyperPerson { name: string; email: string; title: string; department: string; phone: string; office: string; company: string; personalPhone?: string; personalEmail?: string; birthday?: string; website?: string; photo?: string; source: 'ad' | 'outlook' }
 export interface HyperOutlookApi {
   people: { search(args: { query: string; limit?: number }): Promise<IpcResult<HyperPerson[]>>; lookup(args: { email: string }): Promise<IpcResult<HyperPerson | null>> };
   status(): Promise<IpcResult<HyperOutlookStatus>>;
@@ -184,6 +185,7 @@ export interface HypertaskApi {
   hyperBots: HyperBotsApi;
   hyperApps: HyperAppsApi;
   hyperCloud: HyperCloudApi;
+  hyperProjects: HyperProjectsApi;
   reminders: HyperRemindersApi;
   /** Desktop shell controls: OS auto-start, tray, global voice hotkey, and floating overlay lifecycle. */
   desktop: HyperDesktopApi;

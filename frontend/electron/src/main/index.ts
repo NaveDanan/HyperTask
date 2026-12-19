@@ -3,6 +3,8 @@ import { HyperCloudJournal } from './HyperCloudJournal';
 import { HyperCloudWorker } from './HyperCloudWorker';
 import { hyperCloudOrigin, readHyperCloudSession, readHyperCloudWorkspaces } from './HyperCloudSession';
 import { registerHyperCloudIpc } from './HyperCloudIpc';
+import { HyperProjectCollabService } from './HyperProjectCollabService';
+import { registerHyperProjectCollabIpc } from './HyperProjectCollabIpc';
 import { registerHyperRemindersIpc } from './HyperRemindersIpc';
 import type { HyperRemindersBots } from './HyperReminders';
 import type { HyperBotsCoreHost } from './HyperBotsCoreHost';
@@ -497,6 +499,15 @@ function registerIpc() {
   });
   app.once('before-quit', reminders.stop);
   hyperReminderBots = reminders.bots;
+  const projectCollab = new HyperProjectCollabService({
+    directory: path.join(supportDirectory(), 'hyper_projects', 'users'),
+    cloud: hyperCloud,
+    requestCore: async (event, payload) => { await startCore(); return core.request(event, payload); },
+    botsHub: hyperBots ?? undefined,
+    outlook: hyperOutlook,
+  });
+  const unregisterProjectCollab = registerHyperProjectCollabIpc(() => mainWindow, projectCollab);
+  app.once('before-quit', () => { unregisterProjectCollab(); projectCollab.dispose(); });
   registerHyperDesktopIpc({
     trustedWindows,
     getSettings: () => desktopSettings.getSnapshot(),
@@ -535,10 +546,11 @@ function registerIpc() {
   };
   browserReturnReady = () => !!mainWindow && !mainWindow.isDestroyed() && !!openBotService?.snapshot().ready && !!handleBrowserReturn;
   openBotService.subscribe(() => { void browserReturns.flush(); });
-  core.on('exit', () => { reminders.invalidate(); hyperCloud?.invalidate(); void openBotSessions.beginNativeTransition().cleared.catch(() => {}); nodSessions.beginNativeTransition(); });
+  core.on('exit', () => { reminders.invalidate(); projectCollab.invalidate(); hyperCloud?.invalidate(); void openBotSessions.beginNativeTransition().cleared.catch(() => {}); nodSessions.beginNativeTransition(); });
   ipcMain.handle(C.CoreInit, async (_, config: CoreInitConfig) => {
     const generation = ++coreInitGeneration;
     reminders.invalidate();
+    projectCollab.invalidate();
     hyperKeycloak.setServer(null);
     hyperCloud?.setServer(null);
     const transition = openBotSessions.beginNativeTransition(false);
@@ -569,6 +581,7 @@ function registerIpc() {
       return requestCore(event, payload);
     })).finally(() => { finishHubTransition(); finishCloudTransition?.(); finishReminderTransition?.(); });
     if (accountChanging || event === 'InitUser') {
+      projectCollab.invalidate();
       reconcileBots();
       void hyperCloud?.refresh();
     }
