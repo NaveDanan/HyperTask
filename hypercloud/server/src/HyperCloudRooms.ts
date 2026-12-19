@@ -57,6 +57,12 @@ export async function findHyperCloudBot(db: HyperCloudQuery, key: RoomActor, bot
   [key.roomId, key.userId, botId]);
 }
 
+async function requireMainBotEnabled(db: HyperCloudQuery, roomId: string) {
+  const channel = await one<{ main_bot_enabled: boolean }>(db,
+    'SELECT main_bot_enabled FROM hypercloud.project_channels WHERE room_id = $1', [roomId]);
+  if (channel && !channel.main_bot_enabled) throw HyperCloudConflict('main_bot_disabled');
+}
+
 export async function loadHyperCloudReactions(
   db: HyperCloudQuery,
   roomId: string,
@@ -86,6 +92,25 @@ export async function loadHyperCloudReactions(
     bySeq.set(seq, [...emojiMap.entries()].map(([emoji, userIds]) => ({ emoji, userIds })));
   }
   return bySeq;
+}
+
+export async function resolveHyperCloudThreadRoot(
+  db: HyperCloudQuery,
+  roomId: string,
+  seq: number,
+): Promise<number | null> {
+  // Each reply must refer to an earlier message, so legacy chains can be
+  // followed to the root without a depth limit or the risk of cycling.
+  const row = await one<{ root_seq: string }>(db, `WITH RECURSIVE chain(seq, reply_to_seq) AS (
+    SELECT seq, reply_to_seq FROM hypercloud.messages WHERE room_id = $1 AND seq = $2
+    UNION ALL
+    SELECT m.seq, m.reply_to_seq
+    FROM chain c
+    JOIN hypercloud.messages m ON m.room_id = $1 AND m.seq = c.reply_to_seq
+    WHERE m.seq < c.seq
+  )
+  SELECT seq::text AS root_seq FROM chain WHERE reply_to_seq IS NULL`, [roomId, seq]);
+  return row ? Number(row.root_seq) : null;
 }
 
 export async function readHyperCloudHistory(db: HyperCloudQuery, roomId: string, query: z.output<typeof HyperCloudRest.history>) {
@@ -190,6 +215,7 @@ export class HyperCloudRooms {
     return hyperCloudTransaction(this.pool, async ({ db, events }) => {
       const room = await requireHyperCloudRoom(db, key, 'write');
       if (room.role !== 'owner') throw HyperCloudDenied();
+      if (room.project_id) throw HyperCloudConflict('manage_project_contacts');
       if (!await isHyperCloudMember(db, key.workspaceId, userId)) throw HyperCloudMissing();
       const row = await one<{ role: 'owner' | 'member' }>(db,
         `SELECT role FROM hypercloud.participants WHERE room_id = $1 AND user_id = $2`, [key.roomId, userId]);
@@ -205,6 +231,7 @@ export class HyperCloudRooms {
     return hyperCloudTransaction(this.pool, async tx => {
       const room = await requireHyperCloudRoom(tx.db, key, 'write');
       if (room.role !== 'owner') throw HyperCloudDenied();
+      if (room.project_id) throw HyperCloudConflict('manage_project_contacts');
       if (userId === key.userId) throw HyperCloudConflict('cannot_remove_owner');
       await tx.db.query('DELETE FROM hypercloud.participants WHERE room_id = $1 AND user_id = $2', [key.roomId, userId]);
       await tx.db.query(`UPDATE hypercloud.contributions SET revoked_at = clock_timestamp()
@@ -221,14 +248,17 @@ export class HyperCloudRooms {
   async contribute(key: RoomActor, input: z.output<typeof HyperCloudRest.contribute>) {
     return hyperCloudTransaction(this.pool, async ({ db, notify }) => {
       await requireHyperCloudRoom(db, key, 'write');
+      const isMainBot = input.isMainBot ?? false;
+      if (isMainBot) await requireMainBotEnabled(db, key.roomId);
       const existing = await findHyperCloudBot(db, key, input.botId);
       if (existing && (existing.display_name !== input.displayName ||
-          JSON.stringify(existing.capabilities) !== JSON.stringify(input.capabilities))) {
+          JSON.stringify(existing.capabilities) !== JSON.stringify(input.capabilities) ||
+          (input.isMainBot !== undefined && Boolean(existing.is_main_bot) !== input.isMainBot))) {
         throw HyperCloudConflict('revoke_contribution_before_changing_it');
       }
       if (!existing) {
-        await db.query(`INSERT INTO hypercloud.contributions (id, room_id, owner_id, bot_id, display_name, capabilities)
-          VALUES ($1,$2,$3,$4,$5,$6)`, [randomUUID(), key.roomId, key.userId, input.botId, input.displayName, input.capabilities]);
+        await db.query(`INSERT INTO hypercloud.contributions (id, room_id, owner_id, bot_id, display_name, capabilities, is_main_bot)
+          VALUES ($1,$2,$3,$4,$5,$6,$7)`, [randomUUID(), key.roomId, key.userId, input.botId, input.displayName, input.capabilities, isMainBot]);
         notify(key.workspaceId, key.roomId);
       }
       return (await listHyperCloudBots(db, key)).find(bot => bot.ownerId === key.userId && bot.botId === input.botId)!;
@@ -274,10 +304,8 @@ export class HyperCloudRooms {
         const existingReply = existing.reply_to_seq == null ? null : Number(existing.reply_to_seq);
         let expectedReply: number | null = input.replyToSeq ?? null;
         if (expectedReply !== null && existingReply !== expectedReply) {
-          const target = await one<{ seq: string; reply_to_seq: string | null }>(tx.db,
-            'SELECT seq, reply_to_seq FROM hypercloud.messages WHERE room_id = $1 AND seq = $2',
-            [key.roomId, expectedReply]);
-          if (target) expectedReply = target.reply_to_seq != null ? Number(target.reply_to_seq) : Number(target.seq);
+          const root = await resolveHyperCloudThreadRoot(tx.db, key.roomId, expectedReply);
+          if (root !== null) expectedReply = root;
         }
         if (existing.text !== input.text || existing.mention_id !== (input.mentionContributionId ?? null) ||
             existingReply !== expectedReply) {
@@ -290,10 +318,9 @@ export class HyperCloudRooms {
       }
       let replyToSeq: number | undefined;
       if (input.replyToSeq !== undefined) {
-        const target = await one<{ seq: string; reply_to_seq: string | null }>(tx.db,
-          'SELECT seq, reply_to_seq FROM hypercloud.messages WHERE room_id = $1 AND seq = $2', [key.roomId, input.replyToSeq]);
-        if (!target) throw HyperCloudMissing();
-        replyToSeq = target.reply_to_seq != null ? Number(target.reply_to_seq) : Number(target.seq);
+        const root = await resolveHyperCloudThreadRoot(tx.db, key.roomId, input.replyToSeq);
+        if (root === null) throw HyperCloudMissing();
+        replyToSeq = root;
       }
       const bot = input.mentionContributionId
         ? await one<HyperCloudBotRow>(tx.db, `SELECT b.* FROM hypercloud.contributions b
@@ -301,6 +328,7 @@ export class HyperCloudRooms {
         [input.mentionContributionId, key.roomId, key.workspaceId])
         : undefined;
       if (input.mentionContributionId && !bot) throw HyperCloudMissing();
+      if (bot?.is_main_bot) await requireMainBotEnabled(tx.db, key.roomId);
       const message = await appendHyperCloudMessage(tx, {
         ...key, authorId: key.userId, text: input.text, clientRequestId: input.clientRequestId,
         mentionId: input.mentionContributionId, replyToSeq,

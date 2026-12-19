@@ -5,7 +5,7 @@ import {
   hyperCloudTransaction, liveRunSql, notifyHyperCloud, one, recordRunChange, workerRunView,
 } from './HyperCloudDatabase.js';
 import type { HyperCloudQuery, HyperCloudRunRow, HyperCloudTransaction } from './HyperCloudDatabase.js';
-import { appendHyperCloudMessage, requireHyperCloudRoom } from './HyperCloudRooms.js';
+import { appendHyperCloudMessage, requireHyperCloudRoom, resolveHyperCloudThreadRoot } from './HyperCloudRooms.js';
 import type { HyperCloudConfig } from './HyperCloudConfig.js';
 import type { HyperCloudWsRequest } from './HyperCloudProtocol.js';
 
@@ -166,10 +166,9 @@ export class HyperCloudWorkers {
       if (run.room_id && input.result) {
         let replyToSeq: number | undefined;
         if (run.trigger_seq !== null) {
-          const trigger = await one<{ seq: string; reply_to_seq: string | null }>(tx.db,
-            'SELECT seq, reply_to_seq FROM hypercloud.messages WHERE room_id = $1 AND seq = $2',
-            [run.room_id, run.trigger_seq]);
-          if (trigger?.reply_to_seq != null) replyToSeq = Number(trigger.reply_to_seq);
+          const trigger = Number(run.trigger_seq);
+          const root = await resolveHyperCloudThreadRoot(tx.db, run.room_id, trigger);
+          if (root !== null && root !== trigger) replyToSeq = root;
         }
         await appendHyperCloudMessage(tx, {
           workspaceId: run.workspace_id, roomId: run.room_id, authorId: run.owner_id,

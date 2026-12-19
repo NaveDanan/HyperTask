@@ -24,6 +24,7 @@ import type {
 } from './HyperCloudProtocol.js';
 import {
   appendHyperCloudMessage,
+  findHyperCloudRoom,
   isHyperCloudMember,
   listHyperCloudBots,
   loadHyperCloudReactions,
@@ -325,12 +326,13 @@ async function projectContactCount(db: HyperCloudQuery, workspaceId: string, pro
 async function resolveProjectContacts(
   tx: HyperCloudTransaction,
   channel: ProjectChannelRow,
+  onlyUserId: string | null = null,
 ) {
   const { workspace_id: workspaceId, project_id: projectId, room_id: roomId } = channel;
   const resolved = await tx.db.query<{ id: string; user_id: string }>(`UPDATE hypercloud.contacts c
     SET user_id = m.user_id, updated_at = clock_timestamp()
     FROM (
-      SELECT DISTINCT ON (c2.id) c2.id, u.uuid AS user_id
+      SELECT DISTINCT ON (c2.id) c2.id, c2.email, u.uuid AS user_id
       FROM hypercloud.project_contacts pc
       JOIN hypercloud.contacts c2 ON c2.id = pc.contact_id AND c2.workspace_id = pc.workspace_id
       JOIN public.af_workspace_member wm ON wm.workspace_id = pc.workspace_id
@@ -339,20 +341,22 @@ async function resolveProjectContacts(
       WHERE pc.workspace_id = $1 AND pc.project_id = $2
         AND c2.user_id IS NULL AND c2.email <> ''
         AND lower(u.email) = lower(c2.email)
+        AND ($3::uuid IS NULL OR u.uuid = $3)
         AND u.deleted_at IS NULL AND w.deleted_at IS NULL
     ) m
-    WHERE c.id = m.id
-    RETURNING c.id, c.user_id`, [workspaceId, projectId]);
+    WHERE c.id = m.id AND c.user_id IS NULL AND c.email = m.email
+    RETURNING c.id, c.user_id`, [workspaceId, projectId, onlyUserId]);
 
   const members = await tx.db.query<{ user_id: string }>(`SELECT DISTINCT c.user_id
     FROM hypercloud.project_contacts pc
     JOIN hypercloud.contacts c ON c.id = pc.contact_id AND c.workspace_id = pc.workspace_id
     WHERE pc.workspace_id = $1 AND pc.project_id = $2
       AND c.user_id IS NOT NULL
+      AND ($4::uuid IS NULL OR c.user_id = $4)
       AND hypercloud.is_workspace_member($1, c.user_id)
       AND NOT EXISTS (
         SELECT 1 FROM hypercloud.participants p WHERE p.room_id = $3 AND p.user_id = c.user_id
-      )`, [workspaceId, projectId, roomId]);
+      )`, [workspaceId, projectId, roomId, onlyUserId]);
 
   let participantsAdded = false;
   for (const member of members.rows) {
@@ -663,15 +667,36 @@ export class HyperCloudProjects {
   }
 
   async getProject(key: ProjectKey) {
-    return hyperCloudTransaction(this.pool, async ({ db }) => {
-      if (!await isHyperCloudMember(db, key.workspaceId, key.userId)) throw HyperCloudDenied();
-      const channel = await findProjectChannel(db, key.workspaceId, key.projectId);
+    return hyperCloudTransaction(this.pool, async tx => {
+      if (!await isHyperCloudMember(tx.db, key.workspaceId, key.userId)) throw HyperCloudDenied();
+      const channel = await findProjectChannel(tx.db, key.workspaceId, key.projectId);
       if (!channel) throw HyperCloudMissing();
-      const room = await requireHyperCloudRoom(db, { ...key, roomId: channel.room_id }, 'read');
-      const count = await projectContactCount(db, key.workspaceId, key.projectId);
+      let room = await findHyperCloudRoom(tx.db, { ...key, roomId: channel.room_id }, 'write');
+      if (!room) {
+        // The caller may have joined the workspace after being invited. Another
+        // project may already have resolved the same workspace contact's ID.
+        await resolveProjectContacts(tx, channel, key.userId);
+        room = await requireHyperCloudRoom(tx.db, { ...key, roomId: channel.room_id }, 'read');
+      }
+      const count = await projectContactCount(tx.db, key.workspaceId, key.projectId);
       return {
         project: projectChannelView(channel, count),
-        room: await readRoomDetail(db, key.workspaceId, room),
+        room: await readRoomDetail(tx.db, key.workspaceId, room),
+      };
+    });
+  }
+
+  async reconcileProject(key: ProjectKey) {
+    return hyperCloudTransaction(this.pool, async tx => {
+      const channel = await requireProjectChannel(tx.db, key.workspaceId, key.projectId);
+      const room = await requireHyperCloudRoom(tx.db, { ...key, roomId: channel.room_id }, 'write');
+      const callerRole = await getCallerProjectRole(tx.db, key);
+      if (!isPrivilegedRole(room.role, callerRole)) throw HyperCloudDenied();
+      await resolveProjectContacts(tx, channel);
+      const count = await projectContactCount(tx.db, key.workspaceId, key.projectId);
+      return {
+        project: projectChannelView(channel, count),
+        room: await readRoomDetail(tx.db, key.workspaceId, room),
       };
     });
   }
@@ -684,7 +709,9 @@ export class HyperCloudProjects {
       const existing = await findProjectChannel(tx.db, key.workspaceId, key.projectId);
       if (existing) {
         const room = await requireHyperCloudRoom(tx.db, { ...key, roomId: existing.room_id }, 'write');
-        await resolveProjectContacts(tx, existing);
+        if (isPrivilegedRole(room.role, await getCallerProjectRole(tx.db, key))) {
+          await resolveProjectContacts(tx, existing);
+        }
         const count = await projectContactCount(tx.db, key.workspaceId, key.projectId);
         return {
           project: projectChannelView(existing, count),
@@ -784,19 +811,33 @@ export class HyperCloudProjects {
       const callerRole = await getCallerProjectRole(tx.db, key);
       if (room.role !== 'owner' && callerRole !== 'owner' && callerRole !== 'lead') throw HyperCloudDenied();
 
-      const nextName = patch.projectName ?? channel.project_name;
       const updated = (await one<ProjectChannelRow>(tx.db,
         `UPDATE hypercloud.project_channels SET
-         project_name = $3, main_bot_enabled = $4, kanban_sync_enabled = $5, updated_at = clock_timestamp()
+         project_name = COALESCE($3, project_name), main_bot_enabled = COALESCE($4, main_bot_enabled),
+         kanban_sync_enabled = COALESCE($5, kanban_sync_enabled), updated_at = clock_timestamp()
          WHERE workspace_id = $1 AND project_id = $2 RETURNING *`,
-        [
-          key.workspaceId, key.projectId, nextName,
-          patch.mainBotEnabled ?? channel.main_bot_enabled,
-          patch.kanbanSyncEnabled ?? channel.kanban_sync_enabled,
-        ]))!;
+        [key.workspaceId, key.projectId, patch.projectName, patch.mainBotEnabled, patch.kanbanSyncEnabled]))!;
 
-      if (patch.projectName !== undefined && patch.projectName !== channel.project_name) {
-        await tx.db.query('UPDATE hypercloud.rooms SET name = $2 WHERE id = $1', [channel.room_id, nextName]);
+      if (patch.mainBotEnabled === false) {
+        const revoked = await tx.db.query<{ id: string }>(
+          `UPDATE hypercloud.contributions SET revoked_at = clock_timestamp()
+           WHERE room_id = $1 AND is_main_bot = true AND revoked_at IS NULL RETURNING id`,
+          [channel.room_id],
+        );
+        if (revoked.rows.length > 0) {
+          const contributionIds = revoked.rows.map(row => row.id);
+          const { rows: cancelledRuns } = await tx.db.query<HyperCloudRunRow>(
+            `UPDATE hypercloud.runs
+             SET status = 'cancelled', updated_at = clock_timestamp(), lease_until = NULL
+             WHERE contribution_id = ANY($1::uuid[]) AND ${liveRunSql} RETURNING *`,
+            [contributionIds],
+          );
+          for (const run of cancelledRuns) recordRunChange(tx, run);
+          tx.notify(key.workspaceId, channel.room_id);
+        }
+      }
+      if (patch.projectName !== undefined && patch.projectName !== room.name) {
+        await tx.db.query('UPDATE hypercloud.rooms SET name = $2 WHERE id = $1', [channel.room_id, patch.projectName]);
         const { rows: participants } = await tx.db.query<{ user_id: string }>(
           'SELECT user_id FROM hypercloud.participants WHERE room_id = $1', [channel.room_id]);
         for (const participant of participants) {

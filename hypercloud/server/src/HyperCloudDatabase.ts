@@ -141,6 +141,7 @@ export interface HyperCloudBotRow {
   display_name: string;
   capabilities: string[];
   available: boolean;
+  is_main_bot?: boolean;
 }
 export interface HyperCloudRunRow {
   id: string;
@@ -208,7 +209,7 @@ export function messageView(row: HyperCloudMessageRow, reactions: HyperCloudMess
 export function botView(row: HyperCloudBotRow) {
   return {
     id: row.id, ownerId: row.owner_id, botId: row.bot_id, displayName: row.display_name,
-    capabilities: row.capabilities, available: row.available,
+    capabilities: row.capabilities, available: row.available, isMainBot: Boolean(row.is_main_bot),
   };
 }
 
