@@ -437,6 +437,55 @@ async function loadContactProjectAccess(
   return rows;
 }
 
+async function assertCanEditWorkspaceContact(
+  db: HyperCloudQuery,
+  workspaceId: string,
+  callerUserId: string,
+  existing: ContactRow,
+  nextEmail?: string,
+): Promise<{ linkedProjects: LinkedProjectAccess[]; emailChanged: boolean; nextUserId: string | null }> {
+  const isSelf = existing.user_id !== null && existing.user_id === callerUserId;
+  const isCreator = existing.created_by === callerUserId;
+  const linkedProjects = await loadContactProjectAccess(db, workspaceId, existing.id, callerUserId, existing.user_id);
+  const effectiveEmail = nextEmail ?? existing.email;
+  const emailChanged = nextEmail !== undefined && nextEmail.toLowerCase() !== existing.email.toLowerCase();
+
+  if (existing.user_id !== null && !isSelf) {
+    if (emailChanged) throw HyperCloudDenied();
+    const allowed = linkedProjects.length === 0
+      ? isCreator
+      : linkedProjects.every(link =>
+        isPrivilegedRole(link.caller_room_role, link.caller_project_role) &&
+        (link.contact_role !== 'owner' || link.caller_room_role === 'owner' || link.caller_project_role === 'owner'));
+    if (!allowed) throw HyperCloudDenied();
+  } else if (!isSelf) {
+    const allowed = linkedProjects.length === 0
+      ? isCreator
+      : linkedProjects.every(link => isPrivilegedRole(link.caller_room_role, link.caller_project_role));
+    if (!allowed) throw HyperCloudDenied();
+  }
+
+  if (emailChanged && effectiveEmail) {
+    const dup = await one<{ id: string }>(db,
+      'SELECT id FROM hypercloud.contacts WHERE workspace_id = $1 AND lower(email) = lower($2) AND id <> $3 LIMIT 1',
+      [workspaceId, effectiveEmail, existing.id]);
+    if (dup) throw HyperCloudConflict('contact_email_exists');
+  }
+  let nextUserId = existing.user_id;
+  if (emailChanged) {
+    const resolved = await resolveWorkspaceUserByEmail(db, workspaceId, effectiveEmail);
+    if (existing.user_id !== null) {
+      if (resolved !== null && resolved !== existing.user_id) {
+        throw HyperCloudConflict('contact_user_mismatch');
+      }
+      nextUserId = existing.user_id;
+    } else {
+      nextUserId = resolved;
+    }
+  }
+  return { linkedProjects, emailChanged, nextUserId };
+}
+
 export class HyperCloudProjects {
   constructor(private readonly pool: Pool) {}
 
@@ -451,9 +500,11 @@ export class HyperCloudProjects {
       filterSql = ` AND (
         c.display_name ILIKE $3 ESCAPE '\\'
         OR c.email ILIKE $3 ESCAPE '\\'
+        OR c.personal_email ILIKE $3 ESCAPE '\\'
         OR c.company ILIKE $3 ESCAPE '\\'
         OR c.job_title ILIKE $3 ESCAPE '\\'
         OR c.department ILIKE $3 ESCAPE '\\'
+        OR EXISTS (SELECT 1 FROM unnest(c.tags) AS t WHERE t ILIKE $3 ESCAPE '\\')
       )`;
     }
     const { rows } = await this.pool.query<ContactRow>(`SELECT c.*,
@@ -509,45 +560,10 @@ export class HyperCloudProjects {
         'SELECT * FROM hypercloud.contacts WHERE id = $1 AND workspace_id = $2 FOR UPDATE',
         [key.contactId, key.workspaceId]);
       if (!existing) throw HyperCloudMissing();
-      const isSelf = existing.user_id !== null && existing.user_id === key.userId;
-      const isCreator = existing.created_by === key.userId;
-      const linkedProjects = await loadContactProjectAccess(tx.db, key.workspaceId, existing.id, key.userId, existing.user_id);
+      const { linkedProjects, nextUserId } = await assertCanEditWorkspaceContact(
+        tx.db, key.workspaceId, key.userId, existing, patch.email,
+      );
       const nextEmail = patch.email ?? existing.email;
-      const emailChanged = patch.email !== undefined && patch.email.toLowerCase() !== existing.email.toLowerCase();
-
-      if (existing.user_id !== null && !isSelf) {
-        if (emailChanged) throw HyperCloudDenied();
-        const allowed = linkedProjects.length === 0
-          ? isCreator
-          : linkedProjects.every(link =>
-            isPrivilegedRole(link.caller_room_role, link.caller_project_role) &&
-            (link.contact_role !== 'owner' || link.caller_room_role === 'owner' || link.caller_project_role === 'owner'));
-        if (!allowed) throw HyperCloudDenied();
-      } else if (!isSelf) {
-        const allowed = linkedProjects.length === 0
-          ? isCreator
-          : linkedProjects.every(link => isPrivilegedRole(link.caller_room_role, link.caller_project_role));
-        if (!allowed) throw HyperCloudDenied();
-      }
-
-      if (emailChanged && nextEmail) {
-        const dup = await one<{ id: string }>(tx.db,
-          'SELECT id FROM hypercloud.contacts WHERE workspace_id = $1 AND lower(email) = lower($2) AND id <> $3 LIMIT 1',
-          [key.workspaceId, nextEmail, existing.id]);
-        if (dup) throw HyperCloudConflict('contact_email_exists');
-      }
-      let nextUserId = existing.user_id;
-      if (emailChanged) {
-        const resolved = await resolveWorkspaceUserByEmail(tx.db, key.workspaceId, nextEmail);
-        if (existing.user_id !== null) {
-          if (resolved !== null && resolved !== existing.user_id) {
-            throw HyperCloudConflict('contact_user_mismatch');
-          }
-          nextUserId = existing.user_id;
-        } else {
-          nextUserId = resolved;
-        }
-      }
       let updated: ContactRow | undefined;
       try {
         updated = await one<ContactRow>(tx.db, `UPDATE hypercloud.contacts SET
@@ -622,13 +638,8 @@ export class HyperCloudProjects {
               link.caller_room_role !== 'owner' && link.caller_project_role !== 'owner') {
             throw HyperCloudDenied();
           }
-          if (link.contact_room_role === 'owner') {
-            throw HyperCloudConflict('cannot_remove_owner');
-          }
-          if (link.contact_role === 'owner' && Number(link.owner_count) <= 1) {
-            throw HyperCloudConflict('cannot_remove_sole_owner');
-          }
         }
+        throw HyperCloudConflict('contact_linked_to_projects');
       }
 
       const deleted = await one<{ id: string }>(tx.db,
@@ -636,15 +647,6 @@ export class HyperCloudProjects {
         [key.contactId, key.workspaceId]);
       if (!deleted) throw HyperCloudMissing();
       await emitContactsChanged(tx, key.workspaceId);
-      for (const project of linkedProjects) {
-        tx.events.push({
-          workspaceId: key.workspaceId, roomId: project.room_id, userId: null,
-          payload: {
-            type: 'project_contacts_changed', workspaceId: key.workspaceId,
-            projectId: project.project_id, roomId: project.room_id,
-          },
-        });
-      }
     });
   }
 
@@ -658,6 +660,20 @@ export class HyperCloudProjects {
       WHERE ch.workspace_id = $1 AND hypercloud.is_workspace_member($1, $2)
       ORDER BY ch.created_at, ch.project_id`, [actor.workspaceId, actor.userId]);
     return rows.map(row => projectChannelView(row));
+  }
+
+  async getProject(key: ProjectKey) {
+    return hyperCloudTransaction(this.pool, async ({ db }) => {
+      if (!await isHyperCloudMember(db, key.workspaceId, key.userId)) throw HyperCloudDenied();
+      const channel = await findProjectChannel(db, key.workspaceId, key.projectId);
+      if (!channel) throw HyperCloudMissing();
+      const room = await requireHyperCloudRoom(db, { ...key, roomId: channel.room_id }, 'read');
+      const count = await projectContactCount(db, key.workspaceId, key.projectId);
+      return {
+        project: projectChannelView(channel, count),
+        room: await readRoomDetail(db, key.workspaceId, room),
+      };
+    });
   }
 
   async ensureProject(key: ProjectKey, input: HyperCloudProjectEnsureInput) {
@@ -675,6 +691,10 @@ export class HyperCloudProjects {
           room: await readRoomDetail(tx.db, key.workspaceId, room),
         };
       }
+      const canManage = await one<{ allowed: boolean }>(tx.db,
+        'SELECT hypercloud.can_manage_project($1, $2, $3) AS allowed',
+        [key.workspaceId, key.projectId, key.userId]);
+      if (!canManage?.allowed) throw HyperCloudDenied();
 
       const roomId = randomUUID();
       const room = (await one<HyperCloudRoomRow>(tx.db,
@@ -845,17 +865,12 @@ export class HyperCloudProjects {
             [key.workspaceId, inline.email]);
         }
         if (contact) {
-          contact = (await one<ContactRow>(tx.db, `UPDATE hypercloud.contacts SET
-            user_id = COALESCE(user_id, $3), display_name = $4, email = $5, personal_email = $6,
-            work_phone = $7, personal_phone = $8, company = $9, job_title = $10, department = $11,
-            office = $12, birthday = $13, links = $14, tags = $15, avatar_url = $16, source = $17,
-            favorite = $18, notes = $19, updated_at = clock_timestamp()
-            WHERE id = $1 AND workspace_id = $2 RETURNING *`, [
-            contact.id, key.workspaceId, resolved, inline.displayName, inline.email, inline.personalEmail,
-            inline.workPhone, inline.personalPhone, inline.company, inline.jobTitle, inline.department,
-            inline.office, inline.birthday, JSON.stringify(inline.links), inline.tags, inline.avatarUrl,
-            inline.source, inline.favorite, inline.notes,
-          ]))!;
+          if (contact.user_id === null && resolved !== null) {
+            contact = (await one<ContactRow>(tx.db,
+              'UPDATE hypercloud.contacts SET user_id = $2, updated_at = clock_timestamp() WHERE id = $1 RETURNING *',
+              [contact.id, resolved]))!;
+            contactChanged = true;
+          }
         } else {
           try {
             contact = (await one<ContactRow>(tx.db, `INSERT INTO hypercloud.contacts
@@ -872,8 +887,8 @@ export class HyperCloudProjects {
             if (isPgUniqueViolation(error)) throw HyperCloudConflict('contact_email_exists');
             throw error;
           }
+          contactChanged = true;
         }
-        contactChanged = true;
       }
 
       const existingPc = await one<{
@@ -993,28 +1008,11 @@ export class HyperCloudProjects {
       let targetUserId = existingContact.user_id;
       if (patch.contact) {
         const cp = patch.contact;
+        const { nextUserId } = await assertCanEditWorkspaceContact(
+          tx.db, key.workspaceId, key.userId, existingContact, cp.email,
+        );
         const nextEmail = cp.email ?? existingContact.email;
-        const emailChanged = cp.email !== undefined && cp.email.toLowerCase() !== existingContact.email.toLowerCase();
-        if (emailChanged && existingContact.user_id !== null && !isSelf) {
-          throw HyperCloudDenied();
-        }
-        if (emailChanged && nextEmail) {
-          const dup = await one<{ id: string }>(tx.db,
-            'SELECT id FROM hypercloud.contacts WHERE workspace_id = $1 AND lower(email) = lower($2) AND id <> $3 LIMIT 1',
-            [key.workspaceId, nextEmail, existingContact.id]);
-          if (dup) throw HyperCloudConflict('contact_email_exists');
-        }
-        if (emailChanged) {
-          const resolved = await resolveWorkspaceUserByEmail(tx.db, key.workspaceId, nextEmail);
-          if (existingContact.user_id !== null) {
-            if (resolved !== null && resolved !== existingContact.user_id) {
-              throw HyperCloudConflict('contact_user_mismatch');
-            }
-            targetUserId = existingContact.user_id;
-          } else {
-            targetUserId = resolved;
-          }
-        }
+        targetUserId = nextUserId;
         try {
           await tx.db.query(`UPDATE hypercloud.contacts SET
             user_id = $3, display_name = $4, email = $5, personal_email = $6, work_phone = $7, personal_phone = $8,

@@ -21,6 +21,7 @@ import {
 } from '../src/HyperCloudProtocol.js';
 import { HyperCloudRooms } from '../src/HyperCloudRooms.js';
 import { HyperCloudSockets } from '../src/HyperCloudSockets.js';
+import { HyperCloudWorkers } from '../src/HyperCloudWorkers.js';
 
 const secret = 'test-secret-of-at-least-thirty-two-characters';
 const wsId = '11111111-1111-4111-8111-111111111111';
@@ -179,6 +180,8 @@ function createMockDb() {
   const runs: MockRun[] = [];
   const events: MockEvent[] = [];
   const notifications: Array<{ workspaceId?: string; roomId?: string | null; seq?: number }> = [];
+  const deniedProjectManagers = new Set<string>();
+  const activeWorkers = new Map<string, { session_id: string; alive_until: Date }>();
   let nextEventId = 1;
 
   const isMember = (workspaceId: string, userId: string) => users.get(userId)?.workspaceIds.has(workspaceId) ?? false;
@@ -241,6 +244,40 @@ function createMockDb() {
     }
     if (normalized.startsWith('SELECT hypercloud.is_workspace_member')) {
       return { rows: [{ member: isMember(String(params[0]), String(params[1])) }], rowCount: 1 };
+    }
+    if (normalized.startsWith('SELECT hypercloud.can_manage_project')) {
+      const wid = String(params[0]);
+      const pid = String(params[1]);
+      const uid = String(params[2]);
+      const allowed = isMember(wid, uid) && !deniedProjectManagers.has(`${wid}:${pid}:${uid}`);
+      return { rows: [{ allowed }], rowCount: 1 };
+    }
+    if (normalized.startsWith('SELECT worker_id FROM hypercloud.workers')) {
+      const key = `${params[0]}:${params[1]}`;
+      const w = activeWorkers.get(key);
+      const ok = Boolean(w && w.session_id === params[2] && w.alive_until > new Date());
+      return { rows: ok ? [{ worker_id: params[1] }] : [], rowCount: ok ? 1 : 0 };
+    }
+    if (normalized.startsWith('SELECT room_id FROM hypercloud.runs WHERE id = $1 AND workspace_id = $2 AND owner_id = $3')) {
+      const r = runs.find(x => x.id === params[0] && x.workspace_id === params[1] && x.owner_id === params[2]);
+      return { rows: r ? [{ room_id: r.room_id }] : [], rowCount: r ? 1 : 0 };
+    }
+    if (normalized.startsWith('SELECT r.* FROM hypercloud.runs r WHERE id = $1 AND workspace_id = $2 AND owner_id = $3')) {
+      const r = runs.find(x => x.id === params[0] && x.workspace_id === params[1] && x.owner_id === params[2]);
+      return { rows: r ? [{ ...r }] : [], rowCount: r ? 1 : 0 };
+    }
+    if (normalized === 'SELECT clock_timestamp() AS now') {
+      return { rows: [{ now: new Date() }], rowCount: 1 };
+    }
+    if (normalized.startsWith('UPDATE hypercloud.runs SET status = $2, progress = $3')) {
+      const r = runs.find(x => x.id === params[0]);
+      if (!r) return { rows: [], rowCount: 0 };
+      r.status = String(params[1]);
+      r.progress = params[2] as number | null;
+      r.updated_at = new Date();
+      if (r.status === 'running' && !r.started_at) r.started_at = new Date();
+      if (params[3]) r.lease_until = null;
+      return { rows: [{ ...r }], rowCount: 1 };
     }
     if (normalized.startsWith('SELECT u.uuid AS user_id FROM public.af_workspace_member m') && normalized.includes('lower(u.email)')) {
       const wid = String(params[0]);
@@ -415,7 +452,7 @@ function createMockDb() {
       const rows = [...contacts.values()].filter(c => {
         if (c.workspace_id !== wid) return false;
         if (!needle) return true;
-        return [c.display_name, c.email, c.company, c.job_title, c.department]
+        return [c.display_name, c.email, c.personal_email, c.company, c.job_title, c.department, ...c.tags]
           .some(value => value.toLowerCase().includes(needle));
       }).map(c => ({
         ...c,
@@ -675,6 +712,10 @@ function createMockDb() {
       const m = messages.find(x => x.room_id === params[0] && x.author_id === params[1] && x.client_request_id === params[2]);
       return { rows: m ? [{ ...m }] : [], rowCount: m ? 1 : 0 };
     }
+    if (normalized.startsWith('SELECT seq, reply_to_seq FROM hypercloud.messages WHERE room_id = $1 AND seq = $2')) {
+      const m = messages.find(x => x.room_id === params[0] && Number(x.seq) === Number(params[1]));
+      return { rows: m ? [{ seq: m.seq, reply_to_seq: m.reply_to_seq }] : [], rowCount: m ? 1 : 0 };
+    }
     if (normalized.startsWith('SELECT seq FROM hypercloud.messages WHERE room_id = $1 AND seq = $2')) {
       const m = messages.find(x => x.room_id === params[0] && Number(x.seq) === Number(params[1]));
       return { rows: m ? [{ seq: m.seq }] : [], rowCount: m ? 1 : 0 };
@@ -749,7 +790,10 @@ function createMockDb() {
 
   const client = { query: exec, release: () => {} };
   const pool = { query: exec, connect: async () => client } as unknown as Pool;
-  return { pool, users, rooms, participants, contacts, channels, projectContacts, messages, reactions, contributions, runs, events, notifications };
+  return {
+    pool, users, rooms, participants, contacts, channels, projectContacts, messages, reactions,
+    contributions, runs, events, notifications, deniedProjectManagers, activeWorkers,
+  };
 }
 
 describe('HyperCloudProjectProtocol schemas', () => {
@@ -897,10 +941,14 @@ describe('HyperCloudProjects & rooms collaboration', () => {
       { workspaceId: wsId, userId: leadId, contactId: ownerContact.contactId },
     )).rejects.toMatchObject({ status: 403 });
 
-    // Owner cannot delete owner's contact while it is the sole/room owner.
+    // Owner cannot delete owner's contact while it is linked to a project (S2).
     await expect(projects.deleteContact(
       { workspaceId: wsId, userId: ownerId, contactId: ownerContact.contactId },
-    )).rejects.toMatchObject({ status: 409 });
+    )).rejects.toMatchObject({ status: 409, code: 'contact_linked_to_projects' });
+    // Even a linked member contact must be removed from projects before workspace deletion (S2).
+    await expect(projects.deleteContact(
+      { workspaceId: wsId, userId: ownerId, contactId: memberAdded.contact.contactId },
+    )).rejects.toMatchObject({ status: 409, code: 'contact_linked_to_projects' });
 
     // Self cannot hijack another workspace user's identity by swapping email to theirs.
     await expect(projects.updateContact(
@@ -1137,6 +1185,119 @@ describe('HyperCloudProjects & rooms collaboration', () => {
     await expect(rooms.toggleReaction({ workspaceId: wsId, roomId, userId: ownerId }, 999, '👍'))
       .rejects.toMatchObject({ status: 404 });
   });
+
+  it('enforces S1 can_manage_project/getProject, S3 inline reuse & cross-project edits, and S10 flat threads + worker replies', async () => {
+    const db = createMockDb();
+    const projects = new HyperCloudProjects(db.pool);
+    const rooms = new HyperCloudRooms(db.pool, 60_000);
+    const workers = new HyperCloudWorkers(db.pool, {
+      HYPERCLOUD_LEASE_MS: 30_000,
+      HYPERCLOUD_OFFLINE_EXPIRY_MS: 60_000,
+    } as never);
+
+    // S1: GET /projects/:id returns 404 without creating a channel; ensureProject checks can_manage_project.
+    await expect(projects.getProject({ workspaceId: wsId, userId: ownerId, projectId }))
+      .rejects.toMatchObject({ status: 404 });
+    expect(db.channels.size).toBe(0);
+
+    db.deniedProjectManagers.add(`${wsId}:${projectId}:${memberId}`);
+    await expect(projects.ensureProject({ workspaceId: wsId, userId: memberId, projectId }, { projectName: 'Blocked' }))
+      .rejects.toMatchObject({ status: 403 });
+    expect(db.channels.size).toBe(0);
+
+    const { project } = await projects.ensureProject({ workspaceId: wsId, userId: ownerId, projectId }, { projectName: 'Project A' });
+    const roomId = project.roomId;
+    const fetched = await projects.getProject({ workspaceId: wsId, userId: ownerId, projectId });
+    expect(fetched.project.roomId).toBe(roomId);
+    await expect(projects.getProject({ workspaceId: wsId, userId: memberId, projectId }))
+      .rejects.toMatchObject({ status: 404 });
+
+    // S3: Inline add reuses existing contact profile without overwriting it.
+    const existing = await projects.createContact(
+      { workspaceId: wsId, userId: ownerId },
+      HyperCloudRest.createContact.parse({ displayName: 'Original Name', email: 'reuse@example.com', jobTitle: 'Principal' }),
+    );
+    const reused = await projects.addProjectContact(
+      { workspaceId: wsId, userId: ownerId, projectId },
+      HyperCloudRest.addProjectContact.parse({
+        contact: { displayName: 'Overwritten Name', email: 'REUSE@example.com', jobTitle: 'Intern' },
+        role: 'member',
+      }),
+    );
+    expect(reused.contact.contactId).toBe(existing.id);
+    expect(reused.contact.contact.displayName).toBe('Original Name');
+    expect(reused.contact.contact.jobTitle).toBe('Principal');
+
+    // S3: Cross-project nested patch.contact denied when caller is not privileged in every linked project.
+    const projectB = '99999999-9999-4999-8999-999999999999';
+    await projects.ensureProject({ workspaceId: wsId, userId: ownerId, projectId: projectB }, { projectName: 'Project B' });
+    await projects.addProjectContact(
+      { workspaceId: wsId, userId: ownerId, projectId },
+      HyperCloudRest.addProjectContact.parse({ contact: { displayName: 'Lead', email: 'lead@example.com' }, role: 'lead' }),
+    );
+    await projects.addProjectContact(
+      { workspaceId: wsId, userId: ownerId, projectId: projectB },
+      HyperCloudRest.addProjectContact.parse({ contactId: existing.id, role: 'member' }),
+    );
+    // Lead is privileged in Project A, NOT in Project B -> nested contact edit must fail with 403.
+    await expect(projects.updateProjectContact(
+      { workspaceId: wsId, userId: leadId, projectId, contactId: existing.id },
+      { contact: { jobTitle: 'Cross-Project Tamper' } },
+    )).rejects.toMatchObject({ status: 403 });
+
+    // S10: Flat Slack thread normalization on nested replies + idempotent retry.
+    const rootMsg = await rooms.post({ workspaceId: wsId, roomId, userId: ownerId }, {
+      clientRequestId: 's10-root', text: 'Thread root',
+    });
+    const firstReply = await rooms.post({ workspaceId: wsId, roomId, userId: ownerId }, {
+      clientRequestId: 's10-reply-1', text: 'First reply', replyToSeq: rootMsg.message.seq,
+    });
+    expect(firstReply.message.replyToSeq).toBe(rootMsg.message.seq);
+    const nestedReply = await rooms.post({ workspaceId: wsId, roomId, userId: ownerId }, {
+      clientRequestId: 's10-reply-2', text: 'Nested reply', replyToSeq: firstReply.message.seq,
+    });
+    expect(nestedReply.message.replyToSeq).toBe(rootMsg.message.seq);
+    const retryNested = await rooms.post({ workspaceId: wsId, roomId, userId: ownerId }, {
+      clientRequestId: 's10-reply-2', text: 'Nested reply', replyToSeq: firstReply.message.seq,
+    });
+    expect(retryNested.message.seq).toBe(nestedReply.message.seq);
+
+    // S10: Worker report attaches threaded trigger reply to thread root, channel-root trigger to channel root.
+    const workerId = randomUUID();
+    const sessionId = randomUUID();
+    const leaseToken = randomUUID();
+    db.activeWorkers.set(`${ownerId}:${workerId}`, { session_id: sessionId, alive_until: new Date(Date.now() + 60_000) });
+
+    const threadedRunId = randomUUID();
+    db.runs.push({
+      id: threadedRunId, workspace_id: wsId, room_id: roomId, owner_id: ownerId, requested_by: ownerId,
+      contribution_id: null, bot_id: 'bot-1', display_name: 'Main Bot', capabilities: null, prompt: 'help',
+      trigger_seq: String(nestedReply.message.seq), schedule_id: null, status: 'running', progress: 50,
+      worker_id: workerId, lease_token: leaseToken, lease_until: new Date(Date.now() + 60_000),
+      started_at: new Date(), expires_at: new Date(Date.now() + 60_000), created_at: new Date(), updated_at: new Date(),
+    });
+    await workers.report(
+      { userId: ownerId, workerId, sessionId },
+      { type: 'report_run', requestId: 'rep-1', workspaceId: wsId, runId: threadedRunId, leaseToken, status: 'succeeded', result: 'Threaded bot reply' },
+    );
+    const botThreadMsg = db.messages.find(m => m.run_id === threadedRunId)!;
+    expect(Number(botThreadMsg.reply_to_seq)).toBe(rootMsg.message.seq);
+
+    const rootRunId = randomUUID();
+    db.runs.push({
+      id: rootRunId, workspace_id: wsId, room_id: roomId, owner_id: ownerId, requested_by: ownerId,
+      contribution_id: null, bot_id: 'bot-1', display_name: 'Main Bot', capabilities: null, prompt: 'summary',
+      trigger_seq: String(rootMsg.message.seq), schedule_id: null, status: 'running', progress: 50,
+      worker_id: workerId, lease_token: leaseToken, lease_until: new Date(Date.now() + 60_000),
+      started_at: new Date(), expires_at: new Date(Date.now() + 60_000), created_at: new Date(), updated_at: new Date(),
+    });
+    await workers.report(
+      { userId: ownerId, workerId, sessionId },
+      { type: 'report_run', requestId: 'rep-2', workspaceId: wsId, runId: rootRunId, leaseToken, status: 'succeeded', result: 'Root bot reply' },
+    );
+    const botRootMsg = db.messages.find(m => m.run_id === rootRunId)!;
+    expect(botRootMsg.reply_to_seq).toBeNull();
+  });
 });
 
 describe('HyperCloudProjects HTTP routing', () => {
@@ -1175,12 +1336,19 @@ describe('HyperCloudProjects HTTP routing', () => {
     expect((await call('GET', '/contacts', ownerId)).body).toHaveLength(1);
     expect((await call('GET', '/contacts?query=ada', ownerId)).body).toHaveLength(1);
     expect((await call('GET', '/contacts?query=nomatch', ownerId)).body).toHaveLength(0);
-    expect((await call('PATCH', `/contacts/${created.body.id}`, ownerId, { company: 'HyperTask' })).status).toBe(200);
+    expect((await call('PATCH', `/contacts/${created.body.id}`, ownerId, {
+      company: 'HyperTask', personalEmail: 'ada.home@personal.test', tags: ['vip-partner'],
+    })).status).toBe(200);
     expect((await call('GET', '/contacts?query=hypertask', ownerId)).body).toHaveLength(1);
+    expect((await call('GET', '/contacts?query=personal.test', ownerId)).body).toHaveLength(1);
+    expect((await call('GET', '/contacts?query=vip-partner', ownerId)).body).toHaveLength(1);
     expect((await call('POST', '/contacts', ownerId, { displayName: 'Bad', avatarUrl: 'data:image/svg+xml;base64,AA==' })).status).toBe(400);
+    expect((await call('GET', `/projects/${projectId}`, ownerId)).status).toBe(404);
+    expect(db.channels.size).toBe(0);
 
     const ensured = await call('POST', `/projects/${projectId}/ensure`, ownerId, { projectName: 'Core' });
     expect(ensured.status).toBe(200);
+    expect((await call('GET', `/projects/${projectId}`, ownerId)).status).toBe(200);
     const roomId = ensured.body.project.roomId as string;
     expect((await call('GET', '/projects', ownerId)).body).toHaveLength(1);
     expect((await call('PATCH', `/projects/${projectId}`, ownerId, { mainBotEnabled: false })).body.mainBotEnabled).toBe(false);
