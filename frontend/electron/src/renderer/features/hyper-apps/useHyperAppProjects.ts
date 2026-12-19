@@ -59,13 +59,12 @@ async function readTasks(views: ViewPB[], projectId: string, watched: Set<string
     const selects = fields.filter(field => field.fieldType === FieldType.SingleSelect);
     const statusField = selects.find(field => field.id === statusId) ?? selects.find(field => /status|state|stage/i.test(field.name));
     const doneField = fields.find(field => field.fieldType === FieldType.Checkbox && /done|complete|check/i.test(field.name));
-    const progressField = fields.find(field => field.id === gantt?.progress_field_id);
-    const dates = fields.filter(field => field.fieldType === FieldType.DateTime);
-    const endField = dates.find(field => field.id === gantt?.end_field_id)
-      ?? dates.find(field => /due|deadline|end|finish/i.test(field.name));
-    const dueField = endField ?? dates.find(field => field.id === gantt?.start_field_id)
-      ?? dates.find(field => /schedule|timeline/i.test(field.name));
-    for (const field of [primary, statusField, doneField, dueField, progressField]) if (field) watched.add(field.id);
+    const ganttFields = gantt ? fields.filter(field =>
+      field.id === gantt.progress_field_id || field.id === (gantt.end_field_id ?? gantt.start_field_id)) : [];
+    const boardDates = gantt ? [] : fields.filter(field => field.fieldType === FieldType.DateTime);
+    const endField = boardDates.find(field => /due|deadline|end|finish/i.test(field.name));
+    const dueField = endField ?? boardDates.find(field => /schedule|timeline/i.test(field.name));
+    for (const field of [primary, statusField, doneField, dueField, ...ganttFields]) if (field) watched.add(field.id);
     for (const row of db.rows) watched.add(row.id);
 
     const cells: HyperDatabaseState['cells'] = Object.create(null);
@@ -78,11 +77,10 @@ async function readTasks(views: ViewPB[], projectId: string, watched: Set<string
         if (cell.error) throw new Error(cell.error);
         return cell;
       }
-      // Gantt infers percentages vs fractions across the entire column, including
-      // rows already seen in another view of this database.
-      if (progressField) {
-        const progress = await read(progressField);
-        if (progress) cells[row.id] = { [progressField.id]: progress };
+      // Gantt can supply progress and milestone dates for rows already read from a board.
+      for (const field of ganttFields) {
+        const cell = await read(field);
+        if (cell) (cells[row.id] ??= Object.create(null))[field.id] = cell;
       }
       if (seen.has(id)) return;
       seen.add(id);
@@ -98,15 +96,17 @@ async function readTasks(views: ViewPB[], projectId: string, watched: Set<string
       return { id, title, status, done, due: due ? format(due, 'yyyy-MM-dd') : undefined };
     });
     for (const row of rows) if (row) tasks.set(row.id, row);
-    if (gantt && progressField) {
-      // Project just the progress cells through the same mapper as the Gantt view.
+    if (gantt && ganttFields.length) {
+      // Reuse the Gantt view's date fallback and column-wide progress rules.
       const mapped = hyperGanttMap({
         view, viewId: view.id, views: [view], databaseId: db.id, rowIds: db.rows.map(row => row.id), cells,
         fields: [], rows: {}, groups: [], settings: null, status: 'ready', error: null, revision: 0, dataRevision: 0,
       }, gantt);
-      for (const [rowId, { done }] of mapped.tasks) {
+      for (const [rowId, { done, due }] of mapped.tasks) {
         const task = tasks.get(db.id + ':' + rowId);
-        if (task && done) task.done = true;
+        if (!task) continue;
+        if (done) task.done = true;
+        if (due) task.due = format(due, 'yyyy-MM-dd');
       }
     }
   }
