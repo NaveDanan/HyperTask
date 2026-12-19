@@ -47,7 +47,10 @@ export function hyperReviseAppData(data: HyperSavedApp['data'], current: HyperAp
         const index = starters.findIndex(starter => starter.text === text);
         if (index < 0) return [{ text, checked: '', manual: false }];
         const item = starters.splice(index, 1)[0]!.item;
-        return item ? [item] : []; // Respect manually removed starters.
+        if (item) return [item];
+        // Reuse an unmarked row only for retained starters. Never discard it on removal.
+        const saved = remaining.findIndex(row => row.manual === undefined && row.text === text);
+        return saved < 0 ? [] : remaining.splice(saved, 1);
       });
       revised[list] = [...items, ...remaining];
     }
