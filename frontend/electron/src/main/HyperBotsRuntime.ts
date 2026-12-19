@@ -11,7 +11,7 @@ import {
   HYPER_BOT_ARTIFACT_TOOLS, HYPER_BOT_ARTIFACT_TEMPLATE_TOOLS, hyperBotsWithArtifactTemplateTools, HYPER_BOT_FILE_TOOLS, HYPER_BOT_VAULT_TOOLS, hyperBotIsFileTool, hyperBotIsVaultTool,
   hyperBotIsExcelLiveTool, hyperBotUniqueId, type HyperBotsConnectionState,
   type HyperBotConfig, type HyperBotsAccess, type HyperBotsApproval, type HyperBotsCardRow, type HyperBotsDelivery, type HyperBotsDisplayText, type HyperBotsEvent, type HyperBotsMessage, type HyperBotsPostInput, type HyperBotsEditInput,
-  type HyperBotsPosted, type HyperBotsRoom, type HyperBotsRoomReset, type HyperBotsRunSummary, type HyperBotsSettings, type HyperBotsSnapshot, type HyperBotsToolName,
+  type HyperBotsPosted, type HyperBotsRoom, type HyperBotsRoomReset, type HyperBotsSettings, type HyperBotsSnapshot, type HyperBotsToolName,
   type HyperBotsFileWrite,
 } from '@shared/HyperBots';
 import { extractBotMentions, hyperBotDisplayHandle, type HyperBotLike } from '@shared/HyperBotResolver';
@@ -32,6 +32,7 @@ import {
 import { hyperBotsClock, hyperBotsHubPrompt, hyperBotsWorkWeekPrompt, type HyperBotsWorkWeek } from './HyperBotsWorkWeek';
 import type { HyperBotsAssistantMessage, HyperBotsEngine } from './HyperBotsEngine';
 import type { HyperBotsApprovalRecord, HyperBotsChatMessage, HyperBotsRun, HyperBotsStore, HyperBotsToolCall, HyperBotsToolSpec } from './HyperBotsStore';
+import { hyperBotsPublicApproval as pub, hyperBotsRunSummary as summary } from './HyperBotsStore';
 import { hyperBotHasTool, hyperBotIsCoreTool, hyperBotWithoutCoreTools, hyperBotsStepLimit, HYPER_BOTS_STEP_LIMIT } from '@shared/HyperBots';
 import { HYPER_BOTS_CORE_DOMAINS, HYPER_BOTS_CORE_LOADER, hyperBotsCoreDomainTools, type HyperBotsCoreToolGroup } from '@shared/HyperBotsCoreTools';
 import { hyperBotsCoreLoad, hyperBotsCoreLoaded, hyperBotsCoreLoaderSpec, hyperBotsCorePrompt } from './HyperBotsCoreLoader';
@@ -291,9 +292,6 @@ function unknownResult(tool: string, msg: string, e: unknown): string {
   const progress = e instanceof HyperBotsToolError ? e.progress : undefined;
   return hyperBotsStoredResult(tool, { error: 'Outcome unknown; the call was not retried.', detail: msg, ...(progress !== undefined && { progress }) });
 }
-const summary = ({ transcript: _t, authoring: _a, assetSaved: _s, personalizationRevision: _p, botInstance: _b, notesRevision: _n, stepLimit: _l, ...run }: HyperBotsRun): HyperBotsRunSummary => run;
-/** The renderer's view of an approval: the destination fingerprint stays in main. */
-const pub = ({ fingerprint: _f, customToolId: _c, ...a }: HyperBotsApprovalRecord): HyperBotsApproval => a;
 const finished = (s: string) => s === 'done' || s === 'failed';
 const json = (text: string | null) => { if (text === null) return null; try { return JSON.parse(text) as unknown; } catch { return text; } };
 // Lives in shared code so the message editor compares edits on the same text the model receives.
@@ -1400,30 +1398,9 @@ export class HyperBotsRuntime {
     };
   }
 
-  /** A voice request owns all initial runs for its message and their hand-offs. */
   assistantExecution(roomId: string, messageId: string, runId: string): HyperAssistantExecution | null {
-    const runs = this.store.listRuns({ roomId });
-    const root = runs.find((run) => run.id === runId && run.triggerMessageId === messageId);
-    if (!root) return null;
-
-    // Runs are stored in creation order, so their hand-off parents always precede them.
-    const messages = this.store.listMessages(roomId, { limit: Infinity });
-    const byId = new Map(messages.map((message) => [message.id, message]));
-    const family = new Set(runs.filter(run => run.triggerMessageId === messageId).map(run => run.id));
-    for (const run of runs) {
-      const parentId = byId.get(run.triggerMessageId)?.runId;
-      if (parentId && family.has(parentId)) family.add(run.id);
-    }
-    const replies = new Set(runs.filter((run) => family.has(run.id) && run.status === 'done').map((run) => 'run:' + run.id));
-    const reply = messages.findLast((message) =>
-      replies.has(message.clientMessageId) && message.author.kind === 'bot',
-    );
-    return {
-      runs: runs.filter((run) => family.has(run.id)).map(summary),
-      approvals: this.store.listApprovals({ roomId }).filter((approval) => family.has(approval.runId)).map(pub),
-      settings: this.settings(),
-      reply: reply?.author.kind === 'bot' ? { text: reply.text, botId: reply.author.botId } : null,
-    };
+    const execution = this.store.assistantExecution(roomId, messageId, runId);
+    return execution && { ...execution, settings: this.settings() };
   }
 
   /** The shared input and checkpoints live in an execution room that private chat IPC cannot open. */
