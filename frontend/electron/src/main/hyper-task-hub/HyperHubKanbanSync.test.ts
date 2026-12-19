@@ -280,7 +280,8 @@ function projectTask(title: string, initialState: HyperHubRecord['initialState']
   };
 }
 
-async function startProjectTaskSync(mock: ReturnType<typeof createMockKanbanCore>, records: HyperHubRecord[], updateNativeTask?: NativeTaskWriter) {
+async function startProjectTaskSync(mock: ReturnType<typeof createMockKanbanCore>, records: HyperHubRecord[],
+  updateNativeTask?: NativeTaskWriter, selected = () => true) {
   const accountId = (await hyperBotsReadIdentity(mock.request))!.key;
   const d = disk();
   onTestFinished(d.cleanup);
@@ -288,10 +289,10 @@ async function startProjectTaskSync(mock: ReturnType<typeof createMockKanbanCore
   store.commit(() => true, draft => { draft.setup = setup; });
   const service = new HyperTaskHubService(store, {
     accountId, workspaceId: 'workspace', generation: 1, validate: async () => true,
-    queries: () => [{
+    queries: () => selected() ? [{
       kind: 'hypertask', connectionId: 'hypertask', queryId: 'project-db', label: 'Project board', check: async () => {},
       read: async scope => ({ records: records.map(record => ({ ...record, scope })), completeness: 'complete', cursor: null }),
-    }],
+    }] : [],
     mirror: new HyperHubMirror(mock.request, accountId, 'workspace'), updateNativeTask,
     changed: vi.fn(), openExternal: vi.fn(),
   });
@@ -398,6 +399,72 @@ describe('HyperHubKanbanSync integration with HyperTaskHubService', () => {
       { title: 'Home card', status: 'Concurrent Status', project: 'Concurrent Project' },
       { title: 'Project task', status: 'Waiting', project: 'Project A' },
     ]);
+  });
+
+  it('applies a batch in order without building a full snapshot per card', async () => {
+    const mock = createMockKanbanCore();
+    const records = Array.from({ length: 10 }, (_, i) => projectTask('Project task ' + i));
+    const writer = vi.fn<NativeTaskWriter>(async () => {});
+    const { service } = await startProjectTaskSync(mock, records, writer);
+    const snapshots = vi.spyOn(service, 'snapshot');
+    for (const row of mock.rows) mock.setRowStatus(row.id, 'Doing');
+
+    await service.syncKanban('kanban');
+
+    expect(snapshots).toHaveBeenCalledTimes(2); // Build the board inputs and publish the commit.
+    expect(writer.mock.calls.map(([source]) => source.id)).toEqual(records.map(record => record.id));
+    expect(service.snapshot().tasks.map(task => task.state)).toEqual(records.map(() => 'doing'));
+  });
+
+  it('uses refreshed sources and skips removed records between native writes', async () => {
+    const mock = createMockKanbanCore();
+    const records = [projectTask('First'), projectTask('Changed'), projectTask('Removed')];
+    const writer = vi.fn<NativeTaskWriter>(async () => {});
+    const { service, version } = await startProjectTaskSync(mock, records, writer);
+    writer.mockImplementationOnce(async () => {
+      records[1] = { ...records[1]!, revision: 'newer' };
+      records.pop();
+      await service.refresh(version(), 'hypertask', true, undefined, { syncKanban: false });
+    });
+    for (const row of mock.rows) mock.setRowStatus(row.id, 'Doing');
+
+    await service.syncKanban('kanban');
+
+    expect(writer.mock.calls.map(([source]) => [source.id, source.revision])).toEqual(records.map(r => [r.id, r.revision]));
+  });
+
+  it.for(['deselected', 'closed'])('stops writing to a project that was %s between writes', async change => {
+    const mock = createMockKanbanCore();
+    let selected = true;
+    const writer = vi.fn<NativeTaskWriter>(async () => {});
+    const { service } = await startProjectTaskSync(mock, [projectTask('First'), projectTask('Second')], writer, () => selected);
+    writer.mockImplementationOnce(async () => {
+      if (change === 'closed') service.close();
+      else selected = false;
+    });
+    for (const row of mock.rows) mock.setRowStatus(row.id, 'Doing');
+
+    await service.syncKanban('kanban');
+
+    expect(writer).toHaveBeenCalledTimes(1);
+  });
+
+  it.for(['expiry', 'retention'])('rechecks %s between native writes even without a store commit', async boundary => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const mock = createMockKanbanCore();
+    const now = Date.now();
+    const expiring = projectTask('Expires');
+    if (boundary === 'expiry') expiring.expiresAt = now + 1;
+    else expiring.observedAt = hyperHubInstant(now - 30 * 86400000);
+    const writer = vi.fn<NativeTaskWriter>(async () => { vi.setSystemTime(now + 1); });
+    const { service } = await startProjectTaskSync(mock, [projectTask('First'), expiring, projectTask('Last')], writer);
+    for (const row of mock.rows) mock.setRowStatus(row.id, 'Doing');
+
+    const result = await service.syncKanban('kanban');
+
+    expect(result.hubUpdates).toHaveLength(3);
+    expect(writer.mock.calls.map(([source]) => source.title)).toEqual(['First', 'Last']);
   });
 
   it('retries a rejected native write on the next sync and commits the successful write', async () => {
