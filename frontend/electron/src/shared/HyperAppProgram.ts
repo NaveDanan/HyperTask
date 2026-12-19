@@ -56,7 +56,7 @@ function validFormula(formula: string, count: number) {
 
 export interface HyperAppProgram extends HyperAppInfo {
   source: string;
-  widgets: { id: string; name: HyperWidget; fields?: string[]; items?: string[] }[];
+  widgets: { id: string; name: HyperWidget; fields?: string[]; items?: string[]; inputs?: string[] }[];
 }
 
 function decode(schema: z.ZodObject, args: string, name: string) {
@@ -92,11 +92,12 @@ export function parseHyperApp(raw: string, partial = false): HyperAppProgram {
     const id = match[1]!, name = match[2]! as HyperWidget;
     if (!ids.includes(id) || statements.has(id)) throw new Error('Match the root widget ids exactly.');
     const props = decode(HyperAppWidgets[name], match[3]!, name);
+    const widget: HyperAppProgram['widgets'][number] = { id, name };
     if (name === 'HyperCalc') {
       const { formula, inputs } = HyperAppWidgets.HyperCalc.parse(props);
       if (!validFormula(formula, inputs.length)) throw new Error('Reference all inputs in order as a,b,c,d,e using only arithmetic.');
+      widget.inputs = inputs;
     }
-    const widget: HyperAppProgram['widgets'][number] = { id, name };
     if (name === 'HyperList') widget.items = HyperAppWidgets.HyperList.parse(props).items;
     if (name === 'HyperLog') {
       widget.fields = HyperAppWidgets.HyperLog.parse(props).fields;
@@ -106,6 +107,7 @@ export function parseHyperApp(raw: string, partial = false): HyperAppProgram {
   }
   if (!partial && statements.size !== ids.length) throw new Error('Define every referenced widget.');
   const ready = ids.filter(id => statements.has(id));
-  return { ...header, widgets: ready.map(id => statements.get(id)!.widget),
-    source: ['root = HyperApp(' + positional(header) + ',[' + ready.join(',') + '])', ...ready.map(id => statements.get(id)!.line)].join('\n') };
+  const source = ['root = HyperApp(' + positional(header) + ',[' + ready.join(',') + '])', ...ready.map(id => statements.get(id)!.line)].join('\n');
+  if (source.length > HYPER_APP_LIMIT) throw new Error('Shorten the app.');
+  return { ...header, widgets: ready.map(id => statements.get(id)!.widget), source };
 }

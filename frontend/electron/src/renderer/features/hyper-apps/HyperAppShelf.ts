@@ -24,6 +24,17 @@ export function hyperReviseAppData(data: HyperSavedApp['data'], current: HyperAp
   const revised = { ...data };
   for (const before of current.widgets) {
     const after = next.widgets.find(w => w.id === before.id && w.name === before.name);
+    const calc = 'calc:' + before.id;
+    const values = data[calc];
+    const inputs = before.inputs;
+    if (inputs && Array.isArray(values) && JSON.stringify(inputs) !== JSON.stringify(after?.inputs)) {
+      const labels = after?.inputs;
+      if (!labels || new Set(inputs).size !== inputs.length || new Set(labels).size !== labels.length) {
+        delete revised[calc]; // Removed calculator or ambiguous labels.
+      } else {
+        revised[calc] = labels.map(label => values[inputs.indexOf(label)] ?? '');
+      }
+    }
     const log = 'log:' + before.id, list = 'list:' + before.id, summary = 'summary:' + before.id;
     const rows = data[log] as { id: string; values: string[] }[] | undefined;
     if (before.fields && rows?.length) {
