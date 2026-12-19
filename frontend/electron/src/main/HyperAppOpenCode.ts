@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { lstat, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
+import { runPowerShell } from './powershell';
 
 const model = 'opencode/nemotron-3.5-super-vl-free';
 const effort = 'xhigh';
@@ -24,6 +25,37 @@ function openCodeBinary() {
 function configured(options: { id: string; currentValue: string }[]) {
   const value = (id: string) => options.find(o => o.id === id)?.currentValue;
   return value('mode') === 'hyperapp' && value('model') === model && value('effort') === effort;
+}
+
+/** Machine policy can load plugins before ACP starts (even during "debug config"). Never
+ * override those settings or launch the CLI when their absence cannot be established. */
+async function unmanagedOpenCode(): Promise<boolean> {
+  if (process.platform === 'win32') {
+    const result = await runPowerShell({
+      timeoutMs: 8000,
+      script: String.raw`
+$ErrorActionPreference = 'Stop'
+$root = [IO.Path]::GetPathRoot([Environment]::SystemDirectory)
+foreach ($dir in @((Join-Path $root 'ProgramData'), [Environment]::GetFolderPath('CommonApplicationData'), $env:ProgramData)) {
+  if ($dir -and (Test-Path -LiteralPath (Join-Path $dir 'opencode'))) { exit 1 }
+}
+$base = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64')
+$key = $base.OpenSubKey('SOFTWARE\Policies\opencode')
+if ($key -and ($key.GetValueNames() -contains 'Config')) { exit 1 }
+Write-Output 'clear'`,
+    });
+    return result.exitCode === 0 && result.stdout.trim() === 'clear';
+  }
+  const sources = process.platform === 'darwin' ? [
+    '/Library/Application Support/opencode',
+    '/Library/Managed Preferences/ai.opencode.managed.plist',
+    path.join('/Library/Managed Preferences', userInfo().username, 'ai.opencode.managed.plist'),
+  ] : ['/etc/opencode'];
+  for (const source of sources) {
+    try { await lstat(source); return false; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false; }
+  }
+  return true;
 }
 
 /** The agent's tool policy does not cover plugins. Keep both OpenCode's profile and its service
@@ -51,6 +83,9 @@ function hyperAppEnvironment(home: string): NodeJS.ProcessEnv {
 /** A fresh OpenCode ACP session for each generation. No user prompt on the command line, no project access. */
 export async function streamHyperAppOpenCode(prompt: string, onDelta: (text: string) => void, signal: AbortSignal): Promise<void> {
   signal.throwIfAborted();
+  if (!await unmanagedOpenCode().catch(() => false)) {
+    throw new Error('Hyper-Apps cannot verify an isolated OpenCode setup. Ask your administrator to check machine-wide OpenCode settings.');
+  }
   const cwd = await mkdtemp(path.join(tmpdir(), 'hypertask-app-'));
   try {
     signal.throwIfAborted();

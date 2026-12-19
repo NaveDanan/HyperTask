@@ -12,7 +12,7 @@ import { HyperAppContext, HyperAppPanel, useHyperValue, useToday, type HyperAppS
 function HyperList({ props, statementId }: WidgetProps<'HyperList'>) {
   const { tr } = useTr();
   const today = useToday();
-  const [items, update] = useHyperValue('list:' + statementId, props.items.map(text => ({ text, checked: '' })));
+  const [items, update] = useHyperValue('list:' + statementId, props.items.map(text => ({ text, checked: '', manual: false })));
   const [draft, setDraft] = useState('');
   const checked = (item: typeof items[number]) => props.daily ? item.checked === today : !!item.checked;
   const count = items.filter(checked).length;
@@ -28,7 +28,7 @@ function HyperList({ props, statementId }: WidgetProps<'HyperList'>) {
     </div>)}
     <form className="ha-row" onSubmit={event => {
       event.preventDefault();
-      if (draft.trim()) { update([...items, { text: draft.trim(), checked: '' }]); setDraft(''); }
+      if (draft.trim()) { update([...items, { text: draft.trim(), checked: '', manual: true }]); setDraft(''); }
     }}>
       <input aria-label={tr('hyperApps.addItem')} placeholder={tr('hyperApps.addItem')} value={draft} maxLength={200} onChange={e => setDraft(e.target.value)} />
       <button className="ha-solid" disabled={!draft.trim()} aria-label={tr('hyperApps.addItem')}><Plus /></button>

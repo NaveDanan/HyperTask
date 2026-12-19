@@ -29,3 +29,23 @@ it('applies checklist revisions while retaining manual additions, removals and c
     { text: 'Passport', checked: '' }, { text: 'Keys', checked: '2026-12-19' }, { text: 'Charger', checked: '' },
   ]);
 });
+
+it('retains the original total and grouping across multiple reorders of a populated log', () => {
+  const original = parseHyperApp(source.replace('"Category:category"', '"Category:category","Budget:number","Place:category"'));
+  const swapped = parseHyperApp(source.replace('"Amount:number"', '"Budget:number","Place:category","Amount:number"'));
+  const log = { 'log:costs': [{ id: 'lunch', values: ['20', 'Food', '100', 'Rome'] }] };
+  const updated = hyperReviseAppData(log, original, swapped)!;
+  const summary = { amount: 'Amount:number', category: 'Category:category' };
+  expect(updated['summary:costs']).toEqual(summary);
+  expect(hyperReviseAppData(updated, swapped, original)?.['summary:costs']).toEqual(summary);
+});
+
+it('keeps a second occurrence added by hand even if its matching starter is removed', () => {
+  const extra = { text: 'Camera', checked: '2026-12-20' };
+  const duplicate = { 'list:pack': [...data['list:pack'], extra] };
+  expect(hyperReviseAppData(duplicate, current, current)).toEqual(duplicate);
+  const revised = parseHyperApp(source.replace('"Camera"', '"Phone"'));
+  expect(hyperReviseAppData(duplicate, current, revised)?.['list:pack']).toEqual([
+    data['list:pack'][0], { text: 'Phone', checked: '' }, data['list:pack'][2], extra,
+  ]);
+});
