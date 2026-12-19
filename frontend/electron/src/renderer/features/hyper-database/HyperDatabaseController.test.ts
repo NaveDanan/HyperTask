@@ -166,6 +166,31 @@ describe('Hyper database controller', () => {
     await controller.refresh(); await controller.loadRows(controller.state.rowIds.slice(0, 10));
     expect(controller.state.rowIds).toHaveLength(2500); expect(backend.DatabaseEventGetCell).toHaveBeenCalledTimes(10);
   });
+  it('checks select options once per field on refresh and reloads cells only when the options change', async () => {
+    const { controller, backend, f, open } = fixture();
+    const options = (name: string) => toBinary(SingleSelectTypeOptionPBSchema, create(SingleSelectTypeOptionPBSchema, { options: [{ id: 'o', name }] }));
+    f.fieldType = FieldType.SingleSelect;
+    f.typeOptionData = options('To do');
+    backend.DatabaseEventGetCell.mockImplementation(async ({ rowId, fieldId }) => ok(create(CellPBSchema, { rowId, fieldId })));
+    await open();
+    await controller.loadRows(controller.state.rowIds);
+    const cached = controller.state.cells;
+    const compare = vi.spyOn(f.typeOptionData, 'toString');
+    const refreshed = { ...f, typeOptionData: options('To do') };
+    backend.DatabaseEventGetFields.mockResolvedValue(ok(create(RepeatedFieldPBSchema, { items: [refreshed] })));
+    await controller.refresh();
+    expect(compare.mock.calls.length).toBeLessThanOrEqual(1);
+    expect(controller.state.cells.r.f).toBe(cached.r.f);
+    expect(controller.state.cells.s.f).toBe(cached.s.f);
+    expect(backend.DatabaseEventGetCell).toHaveBeenCalledTimes(2);
+
+    const changed = { ...f, typeOptionData: options('In progress') };
+    backend.DatabaseEventGetFields.mockResolvedValue(ok(create(RepeatedFieldPBSchema, { items: [changed] })));
+    await controller.refresh();
+    await controller.loadRows(controller.state.rowIds);
+    expect(backend.DatabaseEventGetCell).toHaveBeenCalledTimes(4);
+    expect(controller.state.cells.r.f).toMatchObject({ options: [{ name: 'In progress' }] });
+  });
   it('coalesces fields, settings, filters, sorts and group notifications into a metadata reload', async () => {
     vi.useFakeTimers(); const { controller, backend, f, open } = fixture(); await open();
     f.name = 'Renamed task'; const before = backend.DatabaseEventGetDatabase.mock.calls.length;
