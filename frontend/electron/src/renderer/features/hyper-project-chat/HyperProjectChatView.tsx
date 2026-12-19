@@ -100,11 +100,9 @@ function runStatusVariant(
   }
 }
 
-function sortBotsWithMainFirst(bots: readonly HyperProjectBotInfo[], mainBotId: string | null): HyperProjectBotInfo[] {
+function sortBotsWithMainFirst(bots: readonly HyperProjectBotInfo[]): HyperProjectBotInfo[] {
   return [...bots].sort((a, b) => {
-    const aMain = a.isMainBot || (mainBotId !== null && a.botId === mainBotId);
-    const bMain = b.isMainBot || (mainBotId !== null && b.botId === mainBotId);
-    if (aMain !== bMain) return aMain ? -1 : 1;
+    if (a.isMainBot !== b.isMainBot) return a.isMainBot ? -1 : 1;
     if (a.available !== b.available) return a.available ? -1 : 1;
     return a.displayName.localeCompare(b.displayName);
   });
@@ -132,7 +130,9 @@ function formatDayDivider(iso: string, locale: string, todayLabel: string, yeste
 function sameAuthor(a: HyperProjectMessage, b: HyperProjectMessage): boolean {
   if (a.author.kind !== b.author.kind) return false;
   if (a.author.kind === 'user' && b.author.kind === 'user') return a.author.userId === b.author.userId;
-  if (a.author.kind === 'bot' && b.author.kind === 'bot') return a.author.botId === b.author.botId;
+  if (a.author.kind === 'bot' && b.author.kind === 'bot') {
+    return a.author.ownerId === b.author.ownerId && a.author.botId === b.author.botId;
+  }
   return false;
 }
 
@@ -251,7 +251,6 @@ function HyperProjectChatComposer({
   projectName,
   placeholder,
   bots,
-  mainBotId,
   contacts,
   disabled,
   prefillMention,
@@ -262,7 +261,6 @@ function HyperProjectChatComposer({
   projectName: string;
   placeholder?: string;
   bots: readonly HyperProjectBotInfo[];
-  mainBotId: string | null;
   contacts: readonly HyperProjectContact[];
   disabled?: boolean;
   prefillMention?: string | null;
@@ -310,14 +308,14 @@ function HyperProjectChatComposer({
     };
   }, [onTyping]);
 
-  const sortedBots = useMemo(() => sortBotsWithMainFirst(bots, mainBotId), [bots, mainBotId]);
+  const sortedBots = useMemo(() => sortBotsWithMainFirst(bots), [bots]);
 
   const suggestions = useMemo<UnifiedSuggestion[]>(() => {
     const q = mentionQuery.trim().toLocaleLowerCase();
     const botItems: UnifiedSuggestion[] = sortedBots
       .filter((bot) => !q || bot.displayName.toLocaleLowerCase().includes(q))
       .map((bot) => {
-        const isMain = bot.isMainBot || (mainBotId !== null && bot.botId === mainBotId);
+        const isMain = bot.isMainBot;
         return {
           key: `bot:${bot.contributionId ?? bot.botId}`,
           kind: 'bot',
@@ -348,14 +346,15 @@ function HyperProjectChatComposer({
         contact: c,
       }));
     return [...botItems, ...contactItems];
-  }, [sortedBots, mainBotId, contacts, mentionQuery, tr]);
+  }, [sortedBots, contacts, mentionQuery, tr]);
 
   const resolvedBot = useMemo(() => {
     if (selectedBot && resolveHyperBotMentions(text, [selectedBot]).length > 0) {
-      return selectedBot;
+      return sortedBots.find(bot =>
+        bot.botId === selectedBot.botId && bot.contributionId === selectedBot.contributionId && bot.ownerId === selectedBot.ownerId,
+      ) ?? null;
     }
-    const matches = resolveHyperBotMentions(text, sortedBots);
-    return matches.length === 1 ? matches[0]! : matches[0] ?? null;
+    return resolveHyperBotMentions(text, sortedBots)[0] ?? null;
   }, [selectedBot, text, sortedBots]);
 
   const notifyTyping = (nextText: string) => {
@@ -475,8 +474,6 @@ function HyperProjectChatComposer({
 
   const botSuggestions = suggestions.filter((s) => s.kind === 'bot');
   const contactSuggestions = suggestions.filter((s) => s.kind === 'contact');
-  const resolvedIsMain =
-    resolvedBot && (resolvedBot.isMainBot || (mainBotId !== null && resolvedBot.botId === mainBotId));
 
   return (
     <div className={cn('relative shrink-0 border-t border-border bg-background', compact ? 'p-2.5' : 'px-4 py-3')}>
@@ -594,7 +591,7 @@ function HyperProjectChatComposer({
           <Badge variant="info-light" size="sm" className="gap-1.5">
             <Bot className="size-3" />
             <bdi>
-              {resolvedIsMain
+              {resolvedBot.isMainBot
                 ? tr('hyperProjectChat.composer.willNotifyMain', { namedArgs: { name: resolvedBot.displayName } })
                 : tr('hyperProjectChat.composer.willNotify', { namedArgs: { name: resolvedBot.displayName } })}
             </bdi>
@@ -715,10 +712,7 @@ export function HyperProjectChatView({
     [locale],
   );
 
-  const sortedBots = useMemo(
-    () => sortBotsWithMainFirst(slice.roomBots, slice.mainBotId),
-    [slice.roomBots, slice.mainBotId],
-  );
+  const sortedBots = useMemo(() => sortBotsWithMainFirst(slice.roomBots), [slice.roomBots]);
 
   const contactByUserId = useMemo(() => {
     const map = new Map<string, HyperProjectContact>();
@@ -816,13 +810,13 @@ export function HyperProjectChatView({
           ? tr('hyperProjectChat.composer.typingMany', { namedArgs: { count: typingNames.length } })
           : '';
 
-  const isAssignedLocalBot = (botId: string) =>
-    slice.roomBots.some((b) => b.botId === botId && b.assigned);
+  const assignedLocalBot = (botId: string) =>
+    slice.roomBots.find((b) => b.isLocal && b.botId === botId && b.assigned);
 
   const handleToggleLocalBot = async (bot: { id: string; name: string; isMainBot: boolean }) => {
     setBusyBotId(bot.id);
     try {
-      const existing = slice.roomBots.find((b) => b.botId === bot.id && b.assigned);
+      const existing = assignedLocalBot(bot.id);
       if (existing) {
         await revokeBot(workspaceId, projectId, existing.contributionId ?? existing.botId);
       } else {
@@ -1034,10 +1028,9 @@ export function HyperProjectChatView({
     const isBot = message.author.kind === 'bot';
     const userInfo = message.author.kind === 'user' ? resolveUser(message.author.userId) : null;
     const botAuthor = message.author.kind === 'bot' ? message.author : null;
-    const botMeta = botAuthor ? slice.roomBots.find((b) => b.botId === botAuthor.botId) : undefined;
-    const botIsMain =
-      botAuthor !== null &&
-      Boolean(botMeta?.isMainBot || (slice.mainBotId !== null && botAuthor.botId === slice.mainBotId));
+    const botIsMain = botAuthor && slice.roomBots.some((b) =>
+      b.isMainBot && b.botId === botAuthor.botId && (b.ownerId ?? slice.currentUserId) === botAuthor.ownerId,
+    );
     const displayName = message.author.kind === 'bot' ? message.author.displayName : userInfo?.name ?? '';
     const linkedRuns = slice.runs.filter((run) => run.triggerSeq === message.seq);
     const replyCount = !inThread ? (repliesByParent.get(message.seq)?.length ?? 0) : 0;
@@ -1188,7 +1181,7 @@ export function HyperProjectChatView({
         {sortedBots.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5">
             {sortedBots.map((bot) => {
-              const isMain = bot.isMainBot || (slice.mainBotId !== null && bot.botId === slice.mainBotId);
+              const isMain = bot.isMainBot;
               return (
                 <Badge
                   key={bot.contributionId ?? bot.botId}
@@ -1310,7 +1303,7 @@ export function HyperProjectChatView({
                   ) : (
                     <ul className="space-y-1.5">
                       {slice.localBots.map((bot) => {
-                        const assigned = isAssignedLocalBot(bot.id);
+                        const assigned = assignedLocalBot(bot.id);
                         return (
                           <li
                             key={bot.id}
@@ -1332,7 +1325,7 @@ export function HyperProjectChatView({
                               size="sm"
                               variant={assigned ? 'outline' : 'default'}
                               className="h-6 px-2 text-2xs"
-                              disabled={busyBotId === bot.id}
+                              disabled={busyBotId === bot.id || (!assigned && bot.isMainBot && slice.mode === 'cloud' && !slice.channel?.mainBotEnabled)}
                               onClick={() => void handleToggleLocalBot(bot)}
                             >
                               {assigned
@@ -1387,7 +1380,7 @@ export function HyperProjectChatView({
                   approval={approval}
                   botName={
                     slice.localBots.find((b) => b.id === approval.botId)?.name ??
-                    slice.roomBots.find((b) => b.botId === approval.botId)?.displayName ??
+                    assignedLocalBot(approval.botId)?.displayName ??
                     approval.botId
                   }
                   busy={slice.decidingApprovalId === approval.id}
@@ -1522,7 +1515,6 @@ export function HyperProjectChatView({
           <HyperProjectChatComposer
             projectName={channelName}
             bots={slice.roomBots}
-            mainBotId={slice.mainBotId}
             contacts={slice.contacts}
             disabled={slice.accessRevoked}
             prefillMention={drawerPrefill}
@@ -1591,7 +1583,6 @@ export function HyperProjectChatView({
                     projectName={channelName}
                     placeholder={tr('hyperProjectChat.drawer.threadPlaceholder')}
                     bots={slice.roomBots}
-                    mainBotId={slice.mainBotId}
                     contacts={slice.contacts}
                     disabled={slice.accessRevoked}
                     onSend={(payload) =>
@@ -1689,7 +1680,7 @@ export function HyperProjectChatView({
                   ) : (
                     <ul className="space-y-2">
                       {sortedBots.map((bot) => {
-                        const isMain = bot.isMainBot || (slice.mainBotId !== null && bot.botId === slice.mainBotId);
+                        const isMain = bot.isMainBot;
                         return (
                           <li
                             key={bot.contributionId ?? bot.botId}

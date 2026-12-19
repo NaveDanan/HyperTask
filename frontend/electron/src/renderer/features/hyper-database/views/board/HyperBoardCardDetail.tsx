@@ -110,6 +110,11 @@ export function HyperBoardCardDetail({ controller, state, rowId, sourceLink, ret
     })().catch(() => {});
   };
 
+  const broadcastFieldChange = (id: string, fieldId: string, status: string) => {
+    if (fieldId === groupFieldId) broadcastKanban(id, 'status_changed', { status });
+    else broadcastKanban(id, 'updated');
+  };
+
   const saveTitle = async () => {
     if (!dirty.current || !rowId || !primary || !titleReady || busy) return;
     setBusy(true);
@@ -143,13 +148,9 @@ export function HyperBoardCardDetail({ controller, state, rowId, sourceLink, ret
                         const targetId = !nextVal || nextVal === NONE_OPTION ? '' : String(nextVal);
                         const deleteOptionIds = cell.selected.map(o => o.id).filter(id => id !== targetId);
                         const insertOptionIds = targetId && !cell.selected.some(o => o.id === targetId) ? [targetId] : [];
-                        const nextName = cell.options.find(o => o.id === targetId)?.name ?? '';
-                        const isStatusField = field.id === groupFieldId;
+                        const nextName = cell.options.find(o => o.id === targetId)?.name ?? tr('hyperDatabase.noStatus');
                         void controller.updateCell(rowId, field.id, { kind: 'singleSelect', insertOptionIds, deleteOptionIds })
-                          .then(() => {
-                            if (isStatusField) broadcastKanban(rowId, 'status_changed', { status: nextName, postToChat: true });
-                            else broadcastKanban(rowId, 'updated', { postToChat: false });
-                          })
+                          .then(() => broadcastFieldChange(rowId, field.id, nextName))
                           .catch(() => toast.error(tr('hyperDatabase.saveCardPropertiesError')));
                       }}
                     >
@@ -217,8 +218,10 @@ export function HyperBoardCardDetail({ controller, state, rowId, sourceLink, ret
                       checked={cell.checked}
                       disabled={busy}
                       onCheckedChange={checked => {
-                        void controller.updateCell(rowId, field.id, { kind: 'checkbox', checked: Boolean(checked) })
-                          .then(() => broadcastKanban(rowId, 'updated', { postToChat: false }))
+                        const nextChecked = Boolean(checked);
+                        const destLabel = tr(nextChecked ? 'hyperDatabase.checked' : 'hyperDatabase.unchecked');
+                        void controller.updateCell(rowId, field.id, { kind: 'checkbox', checked: nextChecked })
+                          .then(() => broadcastFieldChange(rowId, field.id, destLabel))
                           .catch(() => toast.error(tr('hyperDatabase.saveCardPropertiesError')));
                       }}
                     />

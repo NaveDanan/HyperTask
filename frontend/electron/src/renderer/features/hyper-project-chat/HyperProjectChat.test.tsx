@@ -348,6 +348,13 @@ describe('HyperProjectChatView & Store', () => {
     expect(options[0]).toContain('Main Bot');
     expect(options[1]).toContain('Aaron Phillips');
     expect(options[1]).toContain('Combat & movement');
+
+    await act(async () => { listbox.querySelector<HTMLElement>('[role="option"]')!.click(); });
+    expect(host.textContent).toContain('Will notify @Scout');
+    await act(async () => {
+      listeners.forEach(listener => listener({ type: 'presence', workspaceId: 'ws-1', roomId: 'room-1', bots: [] }));
+    });
+    expect(host.textContent).not.toContain('Will notify @Scout');
   });
 
   it('supports assigning/revoking a bot and toggling Main Bot & Kanban sync settings', async () => {
@@ -372,6 +379,31 @@ describe('HyperProjectChatView & Store', () => {
       await useHyperProjectChatStore.getState().revokeBot('ws-1', 'proj-1', 'contrib-bot-scribe');
     });
     expect(api.revokeProjectBot).toHaveBeenCalledWith('ws-1', 'proj-1', 'contrib-bot-scribe');
+  });
+
+  it('distinguishes contributors with the same bot ID in messages and assignment controls', async () => {
+    fixture.mode = 'cloud';
+    const own = fixture.roomBots[0]!;
+    const remote = { ...own, ownerId: 'user-aaron', displayName: 'Guide', isLocal: false, isMainBot: false, contributionId: 'remote' };
+    fixture.roomBots = [remote, own];
+    fixture.messages = fixture.roomBots.map((bot, index) => ({
+      roomId: 'room-1', seq: index + 1, text: 'Hello', createdAt: new Date().toISOString(),
+      author: { kind: 'bot', ownerId: bot.ownerId!, botId: bot.botId, displayName: bot.displayName },
+      runId: null, messageKind: 'chat', reactions: [],
+    }));
+    await act(async () => {
+      root.render(<HyperProjectChatView workspaceId="ws-1" projectId="proj-1" projectName="Launch Roadmap" />);
+    });
+    expect(host.querySelector('[data-message-seq="1"]')!.textContent).toContain('GuideProject Bot');
+    expect(host.querySelector('[data-message-seq="2"]')!.textContent).toContain('ScoutMain Bot');
+    const assignButton = [...host.querySelectorAll('button')].find(button => button.textContent === 'Assign Bot')!;
+    await act(async () => { assignButton.click(); });
+    const toggle = () => [...document.body.querySelectorAll('li')].find(item => item.textContent?.startsWith('Scout'))!.querySelector('button')!;
+    await act(async () => { toggle().click(); });
+    expect(api.revokeProjectBot).toHaveBeenCalledWith('ws-1', 'proj-1', own.contributionId);
+    expect(toggle().textContent).toBe('Assign');
+    await act(async () => { toggle().click(); });
+    expect(api.assignProjectBot).toHaveBeenCalledWith('ws-1', 'proj-1', own.botId, own.displayName, undefined);
   });
 
   it('opens thread drawer, posts threaded reply, and updates reply count', async () => {
@@ -511,13 +543,52 @@ describe('HyperProjectChatView & Store', () => {
     expect(host.textContent).not.toContain('Aaron Phillips is typing...');
   });
 
-  it('loads local-mode pending approvals, renders HyperBotsApprovalCard, decides, and refreshes on hyperBots events', async () => {
+  it('clears stale state when removed and resumes live chat when the project is shared again', async () => {
+    fixture.mode = 'cloud';
+    await act(async () => {
+      root.render(<HyperProjectChatView workspaceId="ws-1" projectId="proj-1" projectName="Launch Roadmap" />);
+    });
+    expect(host.textContent).toContain('Hello team!');
+
+    let resolveLoad!: (snapshot: HyperProjectState) => void;
+    vi.mocked(api.getProjectState).mockReturnValueOnce(new Promise(resolve => { resolveLoad = resolve; }));
+    const membership = {
+      type: 'project_membership_changed' as const, workspaceId: 'ws-1', projectId: 'proj-1',
+      roomId: 'room-1', projectName: 'Launch Roadmap',
+    };
+    await act(async () => {
+      void useHyperProjectChatStore.getState().loadProjectState('ws-1', 'proj-1');
+      listeners.forEach(listener => listener({ ...membership, action: 'removed' }));
+      resolveLoad(structuredClone(fixture));
+    });
+    expect(host.textContent).toContain('Your access to this project channel has been revoked.');
+    expect(host.textContent).not.toContain('Hello team!');
+    expect(useHyperProjectChatStore.getState().projects['ws-1:proj-1']!.contacts).toEqual([]);
+
+    const live = { ...fixture.messages[0]!, seq: 3, text: 'Sent while rejoining' };
+    await act(async () => {
+      for (const listener of listeners) {
+        listener({ ...membership, action: 'added' });
+        listener({ type: 'message', workspaceId: 'ws-1', projectId: 'proj-1', roomId: 'room-1', message: live });
+        listener({ type: 'message', workspaceId: 'ws-1', projectId: 'proj-1', roomId: 'room-1', message: live });
+      }
+    });
+    expect(host.textContent).toContain('Hello team!');
+    expect(host.querySelectorAll('[data-message-seq="3"]')).toHaveLength(1);
+    expect(api.subscribeProject).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { room: 'bot-room-proj-1', dedicated: true, legacy: false },
+    { room: 'shared-inbox', dedicated: false, legacy: false },
+    { room: 'dm-bot-scout', dedicated: false, legacy: true },
+  ])('shows and decides only project approvals in local room $room', async ({ room, dedicated, legacy }) => {
     const botListeners = new Set<(event: { type: string; roomId: string; approvalId?: string; runId?: string; status?: string }) => void>();
     let approvalList = [
       {
         id: 'appr-local-1',
         runId: 'run-local-1',
-        roomId: 'bot-room-proj-1',
+        roomId: room,
         botId: 'bot-scout',
         toolCallId: 'tc-1',
         tool: 'jira_create_issue',
@@ -529,15 +600,19 @@ describe('HyperProjectChatView & Store', () => {
         updatedAt: new Date().toISOString(),
       },
     ];
+    if (!dedicated) {
+      approvalList.push({ ...approvalList[0]!, id: 'private-approval', runId: 'another-run', summary: 'Personal DM approval' });
+    }
     fixture = makeFixtureState({
       mode: 'local',
       channel: {
         ...makeFixtureState().channel,
-        localBotRoomId: 'bot-room-proj-1',
-      } as HyperProjectState['channel'],
+        localBotRoomId: dedicated ? room : null,
+      },
       runs: [
         {
           id: 'run-local-1',
+          botRoomId: legacy ? undefined : room,
           workspaceId: 'ws-1',
           roomId: 'room-1',
           ownerId: 'user-me',
@@ -557,7 +632,7 @@ describe('HyperProjectChatView & Store', () => {
       value: {
         settings: { bots: [] },
         connections: {},
-        roomId: roomId ?? 'bot-room-proj-1',
+        roomId: roomId ?? room,
         messages: [],
         runs: [],
         approvals: structuredClone(approvalList),
@@ -592,7 +667,8 @@ describe('HyperProjectChatView & Store', () => {
     await flush();
     await flush();
 
-    expect(openSpy).toHaveBeenCalledWith({ roomId: 'bot-room-proj-1' });
+    expect(openSpy).toHaveBeenCalledWith({ roomId: room });
+    expect(host.textContent).not.toContain('Personal DM approval');
     expect(host.textContent).toContain('Owner approval needed');
     expect(host.textContent).toContain('Create bug ticket in Jira');
 
@@ -614,7 +690,7 @@ describe('HyperProjectChatView & Store', () => {
       {
         id: 'appr-local-2',
         runId: 'run-local-1',
-        roomId: 'bot-room-proj-1',
+        roomId: room,
         botId: 'bot-scout',
         toolCallId: 'tc-2',
         tool: 'jira_create_issue',
@@ -628,7 +704,7 @@ describe('HyperProjectChatView & Store', () => {
     ];
     await act(async () => {
       botListeners.forEach((l) =>
-        l({ type: 'approval', roomId: 'bot-room-proj-1', approvalId: 'appr-local-2', status: 'pending' }),
+        l({ type: 'approval', roomId: room, approvalId: 'appr-local-2', status: 'pending' }),
       );
     });
     await flush();

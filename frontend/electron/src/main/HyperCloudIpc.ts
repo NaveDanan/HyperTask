@@ -30,11 +30,14 @@ export function registerHyperCloudIpc(window: () => BrowserWindow | null, client
           const identity = client.identity();
           const { runtime, user } = await hub.current();
           if (!identity || identity.accountId !== user.userId || identity.userId !== client.identity()?.userId) throw new HyperCloudError('sign_in_required');
-          const bot = runtime.settings().bots.find(row => row.id === action.input.botId);
+          const bots = runtime.settings().bots;
+          const bot = bots.find(row => row.id === action.input.botId);
           if (!bot || action.input.capabilities.some(tool => !bot.tools.some(name => name === tool))) {
             throw new HyperCloudError('invalid_capabilities');
           }
-          return await client.rest(workspaceId, room + '/bots', 'contribution', 'POST', action.input);
+          return await client.rest(workspaceId, room + '/bots', 'contribution', 'POST', {
+            ...action.input, isMainBot: bot.id === bots[0]?.id,
+          });
         }
         case 'revoke': return await client.rest(workspaceId, room + '/bots/' + action.contributionId, null, 'DELETE');
         case 'history': return await client.rest(workspaceId, room + '/messages?beforeSeq=' + action.beforeSeq, 'history');
