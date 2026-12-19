@@ -4,7 +4,7 @@ import {
   HYPER_BOTS_CORE_SPACE_COLORS, HYPER_BOTS_CORE_SPACE_ICONS, type HyperBotsCoreSpaceColor,
 } from '@shared/HyperBotsCoreSidebar';
 import { hyperTaskViewExtra } from '@shared/HyperTaskView';
-import { hyperReminderInInbox } from '@shared/HyperReminderInbox';
+import { hyperRemindersInInbox } from '@shared/HyperReminderInbox';
 import { DocumentDataPBSchema, OpenDocumentPayloadPBSchema } from '@shared/protobuf/hyper-document/entities_pb';
 import { RepeatedReminderPBSchema, ReminderPBSchema, type ReminderPB } from '@shared/protobuf/hyper-user/reminder_pb';
 import {
@@ -43,15 +43,10 @@ export const HYPER_BOTS_CORE_SIDEBAR_EVENTS = [
 export async function hyperBotsCoreInboxItems(core: HyperBotsProjectCore): Promise<{ all: ReminderPB[]; shown: ReminderPB[] }> {
   const { items } = await core.read('GetAllReminders', RepeatedReminderPBSchema);
   const { items: views } = await core.read('GetAllViews', RepeatedViewPBSchema);
-  const ids = new Set(items.map(item => item.id)), now = Date.now();
-  const shown: ReminderPB[] = [];
-  for (const item of items) {
-    const inInbox = await hyperReminderInInbox(item, ids, {
-      now, view: viewId => views.find(view => view.id === viewId),
-      openDocument: documentId => core.read('OpenDocument', DocumentDataPBSchema, OpenDocumentPayloadPBSchema, { documentId }).catch(() => null),
-    });
-    if (inInbox) shown.push(item);
-  }
+  const shown = await hyperRemindersInInbox(items, {
+    now: Date.now(), view: viewId => views.find(view => view.id === viewId),
+    openDocument: documentId => core.read('OpenDocument', DocumentDataPBSchema, OpenDocumentPayloadPBSchema, { documentId }).catch(() => null),
+  });
   return { all: items, shown };
 }
 /** Whether the panel lists the item under Archived (meta.is_archived, as the panel sets it). */
