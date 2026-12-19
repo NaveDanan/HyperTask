@@ -18,7 +18,7 @@ import {
 import { sectionsActions } from '@/features/sidebar/stores/sections-store';
 import { sidebarSpace } from '@/features/sidebar/stores/space-store';
 import { useWorkspaceStore } from '@/features/sidebar/stores/workspace-store';
-import { showToast } from '@/ui';
+import { showToast } from '@/ui/toast';
 import { HyperGeneralChildIcon, useHyperChildViews } from './HyperGeneralPage';
 import { HyperProjectFilesSection } from './HyperProjectFilesSection';
 import { useTr } from '@/i18n';

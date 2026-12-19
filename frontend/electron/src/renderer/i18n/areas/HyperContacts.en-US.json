@@ -145,6 +145,7 @@
       "noResults": "No matching people found.",
       "outlookFallbackHint": "If Classic Outlook is closed, results come from Active Directory, workspace members, and saved contacts.",
       "alreadyAdded": "Already in project",
+      "alreadySaved": "Already saved",
       "selectedPerson": "Selected person",
       "clearSelection": "Change",
       "projectAssignmentTitle": "Project role & details",

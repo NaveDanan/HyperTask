@@ -445,6 +445,77 @@ describe('HyperProjectCollabService searchDirectory', () => {
     expect(fallback).toHaveLength(1);
     expect(fallback[0]?.existingContactId).toBe(saved.id);
   });
+
+  test('filters non-matching cloud contacts client-side when the server ignores ?query', async () => {
+    const dir = await makeTempDir();
+    const workspaceId = randomUUID();
+    const cloudUserId = randomUUID();
+    const now = new Date().toISOString();
+    const { requestCore } = makeCoreResponder({
+      authType: AuthTypePB.Server,
+      email: 'owner@example.com',
+      workspaceId,
+      workspaceType: WorkspaceTypePB.ServerW,
+    });
+
+    const baseContact = (id: string, displayName: string, email: string, department = ''): HyperContact => ({
+      id,
+      workspaceId,
+      userId: null,
+      displayName,
+      email,
+      personalEmail: '',
+      workPhone: '',
+      personalPhone: '',
+      company: 'Acme',
+      jobTitle: '',
+      department,
+      office: '',
+      birthday: '',
+      links: [],
+      tags: [],
+      avatarUrl: '',
+      source: 'manual',
+      favorite: false,
+      notes: '',
+      createdBy: cloudUserId,
+      createdAt: now,
+      updatedAt: now,
+      projectIds: [],
+    });
+
+    const matching = baseContact(randomUUID(), 'Alice Matching', 'alice@acme.com', 'Platform');
+    const unrelated = baseContact(randomUUID(), 'Zack Unrelated', 'zack@other.com', 'Sales');
+
+    const cloud = {
+      identity: () => ({ origin: 'https://cloud.example.com', userId: cloudUserId, accountId: '42' }),
+      context: () => ({ status: 'connected' as const, userId: cloudUserId, workspaces: [{ id: workspaceId, name: 'Main' }] }),
+      subscribe: vi.fn().mockResolvedValue(undefined),
+      unsubscribe: vi.fn().mockResolvedValue(undefined),
+      sendTyping: vi.fn(),
+      onEvent: () => () => {},
+      onRawEvent: () => () => {},
+      restJson: vi.fn(async (_ws: string, reqPath: string, schema: { parse(data: unknown): unknown } | null) => {
+        if (reqPath.startsWith('/contacts')) return schema ? schema.parse([matching, unrelated]) : undefined;
+        if (reqPath === '/members') return schema ? schema.parse([]) : undefined;
+        return undefined;
+      }),
+    };
+
+    const service = new HyperProjectCollabService({
+      directory: dir,
+      cloud: cloud as unknown as HyperCloudClient,
+      requestCore,
+    });
+    cleanup.push(() => service.dispose());
+
+    const listed = await service.listContacts(workspaceId, 'alice');
+    expect(listed.map((c) => c.id)).toEqual([matching.id]);
+
+    const searched = await service.searchDirectory(workspaceId, 'platform');
+    expect(searched).toHaveLength(1);
+    expect(searched[0]).toMatchObject({ email: 'alice@acme.com', existingContactId: matching.id });
+  });
 });
 
 describe('HyperProjectCollabService cloud mode', () => {

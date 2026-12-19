@@ -145,6 +145,7 @@
       "noResults": "לא נמצאו אנשים תואמים.",
       "outlookFallbackHint": "אם Classic Outlook סגור, התוצאות מוצגות מ-Active Directory, מחברי סביבת העבודה ומאנשי הקשר השמורים.",
       "alreadyAdded": "כבר בפרויקט",
+      "alreadySaved": "כבר שמור",
       "selectedPerson": "אדם שנבחר",
       "clearSelection": "שינוי",
       "projectAssignmentTitle": "תפקיד ופרטים בפרויקט",
