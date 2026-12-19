@@ -14,6 +14,20 @@ const data = {
   'list:pack': [{ text: 'Keys', checked: '2026-12-19', manual: false }, { text: 'Camera', checked: '', manual: false }, { text: 'Charger', checked: '', manual: true }],
 };
 
+it('keeps calculator inputs with their labels when a chat edit reorders or replaces them', () => {
+  const calc = (labels: string[], formula: string) => parseHyperApp([
+    'root = HyperApp("Tip","wallet","mint","",[total])',
+    'total = HyperCalc("Total",' + JSON.stringify(labels) + ',"' + formula + '","$")',
+  ].join('\n'));
+  const original = calc(['Price', 'Tip %'], 'a*(1+b/100)');
+  const saved = { 'calc:total': ['100', '10'] };
+  expect(hyperReviseAppData(saved, original, original)).toEqual(saved);
+  expect(hyperReviseAppData(saved, original, calc(['Tip %', 'Price'], 'b*(1+a/100)'))?.['calc:total']).toEqual(['10', '100']);
+  expect(hyperReviseAppData(saved, original, calc(['Price', 'Tax'], 'a+b'))?.['calc:total']).toEqual(['100', '']);
+  expect(hyperReviseAppData(saved, original, calc(['Price', 'Price'], 'a+b'))).not.toHaveProperty('calc:total');
+  expect(hyperReviseAppData(saved, original, current)).not.toHaveProperty('calc:total');
+});
+
 it('maps entries by field name and type when a log is extended or reordered', () => {
   const revised = parseHyperApp(source.replace('"Amount:number","Category:category"', '"Category:category","Date:date","Amount:number"'));
   expect(hyperReviseAppData(data, current, revised)?.['log:costs']).toEqual([{ id: 'lunch', values: ['Food', '', '20'] }]);
