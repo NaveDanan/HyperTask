@@ -45,6 +45,7 @@ export function hyperReminderDeltaMentions(ops: HyperReminderDeltaOp[], reminder
 const DATABASE_LAYOUTS = new Set([1, 2, 3]);
 
 export interface HyperReminderInboxDeps {
+  /** One cutoff for the whole batch, independent of how long each page takes to open. */
   now: number;
   /** The page a reminder points at (from all views); undefined when it no longer exists. */
   view(viewId: string): { id: string; layout: number } | undefined;
@@ -54,20 +55,37 @@ export interface HyperReminderInboxDeps {
 
 /**
  * The inbox shows a reminder when it is due (or read), its page exists, and, on a document page, the mention that set it
- * is still in the document. `reminderIds`: every reminder's ID (a mention names its reminder).
+ * is still in the document. A single-item update also needs the IDs of the other reminders for the mention check.
  */
-export async function hyperReminderInInbox(reminder: ReminderPB, reminderIds: Set<string>, deps: HyperReminderInboxDeps): Promise<boolean> {
-  if (!(deps.now > Number(reminder.scheduledAt) * 1000) && !reminder.isRead) return false;
-  const view = deps.view(reminder.objectId);
-  if (!view) return false;
-  if (DATABASE_LAYOUTS.has(view.layout)) return true;
-  const blockId = reminder.meta.block_id;
-  if (blockId === undefined) return false;
-  const doc = await deps.openDocument(view.id);
-  if (!doc) return false;
-  const block = hyperReminderFindBlock(doc, blockId);
-  if (!block) return false;
-  const delta = hyperReminderBlockDelta(doc, block);
-  if (!delta) return false;
-  return hyperReminderDeltaMentions(delta, reminderIds);
+export async function hyperRemindersInInbox(
+  reminders: ReminderPB[],
+  deps: HyperReminderInboxDeps,
+  reminderIds = new Set(reminders.map(r => r.id)),
+): Promise<ReminderPB[]> {
+  const shown = new Set<ReminderPB>();
+  const byDocument = new Map<string, ReminderPB[]>();
+  for (const reminder of reminders) {
+    if (!reminder.isRead && deps.now <= Number(reminder.scheduledAt) * 1000) continue;
+    const view = deps.view(reminder.objectId);
+    if (!view) continue;
+    if (DATABASE_LAYOUTS.has(view.layout)) {
+      shown.add(reminder);
+    } else if (reminder.meta.block_id !== undefined) {
+      const group = byDocument.get(view.id);
+      if (group) group.push(reminder);
+      else byDocument.set(view.id, [reminder]);
+    }
+  }
+
+  // Keep only one decoded document at a time, even when reminders from different pages are interleaved.
+  for (const [documentId, group] of byDocument) {
+    const doc = await deps.openDocument(documentId);
+    if (!doc) continue;
+    for (const reminder of group) {
+      const block = hyperReminderFindBlock(doc, reminder.meta.block_id);
+      const delta = block && hyperReminderBlockDelta(doc, block);
+      if (delta && hyperReminderDeltaMentions(delta, reminderIds)) shown.add(reminder);
+    }
+  }
+  return reminders.filter(reminder => shown.has(reminder));
 }

@@ -219,6 +219,21 @@ describe('sidebar core tools', () => {
     expect(() => update.parse({ action: 'read', all: true, ids: ['r1'] })).toThrow();
   });
 
+  it('opens each page once per approval check, retrying failed pages on the next check', async () => {
+    const { core, state, tool } = await fixture();
+    const due = (id: string, objectId: string) => create(ReminderPBSchema, { ...state.reminders[0], id, objectId, title: id });
+    state.reminders = [due('a', 'page-2'), due('b', 'page-1'), due('c', 'page-2'), due('d', 'page-1')];
+    state.documents['page-1'] = mentioning('page-1', ['b', 'd']);
+    const update = tool('hypertask_update_inbox');
+    const args = update.parse({ action: 'read', all: true });
+    const binding = await update.bind!(args, signal);
+    expect(core.state.events.filter(e => e === 'OpenDocument')).toHaveLength(2);
+    state.documents['page-2'] = mentioning('page-2', ['a', 'c']);
+    await refusal(update.run(args, signal, binding.fingerprint), /changed since approval/);
+    expect(core.state.events.filter(e => e === 'OpenDocument')).toHaveLength(4);
+    expect(state.writes).toHaveLength(0);
+  });
+
   it('refuses an inbox change when the items changed after approval', async () => {
     const { tool, state } = await fixture();
     const update = tool('hypertask_update_inbox');
