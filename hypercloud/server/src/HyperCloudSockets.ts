@@ -161,7 +161,7 @@ export class HyperCloudSockets {
         return this.send(state, { type: 'worker_registered', requestId, workerId: input.workerId });
       }
       if (input.type === 'subscribe') {
-        if (!state.subscriptions.has(input.roomId) && state.subscriptions.size >= 16) {
+        if (!state.subscriptions.has(input.roomId) && state.subscriptions.size >= 32) {
           throw new HyperCloudFault(429, 'too_many_subscriptions');
         }
         await this.services.membership.require(identity, input.workspaceId, true);
@@ -173,6 +173,34 @@ export class HyperCloudSockets {
         });
         this.send(state, { type: 'subscribed', requestId, currentSeq });
         this.wake(state);
+        return;
+      }
+      if (input.type === 'typing') {
+        const subscription = state.subscriptions.get(input.roomId);
+        if (!subscription || subscription.workspaceId !== input.workspaceId) {
+          throw HyperCloudConflict('not_subscribed');
+        }
+        const room = await findHyperCloudRoom(this.services.pool, {
+          workspaceId: input.workspaceId, roomId: input.roomId, userId: identity.userId,
+        });
+        if (!room) {
+          state.subscriptions.delete(input.roomId);
+          this.send(state, { type: 'access_revoked', workspaceId: input.workspaceId, roomId: input.roomId });
+          return;
+        }
+        const event: HyperCloudEvent = {
+          type: 'typing',
+          workspaceId: input.workspaceId,
+          roomId: input.roomId,
+          userId: identity.userId,
+          typing: input.typing,
+        };
+        for (const other of this.states) {
+          if (other === state || !other.identity) continue;
+          if (other.subscriptions.get(input.roomId)?.workspaceId === input.workspaceId) {
+            this.send(other, event);
+          }
+        }
         return;
       }
 

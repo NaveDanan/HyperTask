@@ -1,5 +1,25 @@
 import { z } from 'zod';
+import {
+  HyperCloudContact,
+  HyperCloudContactInput,
+  HyperCloudContactPatch,
+  HyperCloudKanbanAssignee,
+  HyperCloudKanbanSyncInput,
+  HyperCloudKanbanSyncKind,
+  HyperCloudMessageKind,
+  HyperCloudMessageReaction,
+  HyperCloudProjectChannel,
+  HyperCloudProjectChannelPatch,
+  HyperCloudProjectContact,
+  HyperCloudProjectContactInput,
+  HyperCloudProjectContactPatch,
+  HyperCloudProjectEnsureInput,
+  HyperCloudProjectMembershipAction,
+  HyperCloudReactionToggleInput,
+} from './HyperCloudProjectProtocol.js';
 import { hyperCloudReminder, hyperCloudReminderList, postgresText } from './HyperCloudReminderProtocol.js';
+
+export * from './HyperCloudProjectProtocol.js';
 
 export const HyperCloudId = z.uuid().transform(value => value.toLowerCase());
 export const HyperCloudRequestId = z.string().min(1).max(128).refine(postgresText);
@@ -16,6 +36,7 @@ export const HyperCloudRunStatus = z.enum([
 export const HyperCloudRole = z.enum(['owner', 'member']);
 export const HyperCloudRoom = z.object({
   id: HyperCloudId, workspaceId: HyperCloudId, name: HyperCloudDisplayName, createdAt: HyperCloudTimestamp,
+  projectId: HyperCloudId.nullable().optional(),
 });
 export const HyperCloudParticipant = z.object({ userId: HyperCloudId, role: HyperCloudRole });
 export const HyperCloudContribution = z.object({
@@ -30,6 +51,10 @@ export const HyperCloudMessage = z.object({
   ]),
   runId: HyperCloudId.nullable(),
   clientRequestId: HyperCloudRequestId.nullable().optional(),
+  replyToSeq: HyperCloudSeq.nullable().optional(),
+  messageKind: HyperCloudMessageKind.optional(),
+  metadata: z.record(z.string(), z.unknown()).nullable().optional(),
+  reactions: z.array(HyperCloudMessageReaction).optional(),
 });
 export const HyperCloudRun = z.object({
   id: HyperCloudId, workspaceId: HyperCloudId, roomId: HyperCloudId.nullable(),
@@ -77,6 +102,13 @@ export const HyperCloudRest = {
   participantParams: z.object({ workspaceId: HyperCloudId, roomId: HyperCloudId, userId: HyperCloudId }),
   contributionParams: z.object({ workspaceId: HyperCloudId, roomId: HyperCloudId, contributionId: HyperCloudId }),
   scheduleParams: z.object({ workspaceId: HyperCloudId, scheduleId: HyperCloudId }),
+  contactParams: z.object({ workspaceId: HyperCloudId, contactId: HyperCloudId }),
+  projectParams: z.object({ workspaceId: HyperCloudId, projectId: HyperCloudId }),
+  projectContactParams: z.object({ workspaceId: HyperCloudId, projectId: HyperCloudId, contactId: HyperCloudId }),
+  reactionParams: z.object({
+    workspaceId: HyperCloudId, roomId: HyperCloudId,
+    seq: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  }),
   createRoom: z.strictObject({ name: HyperCloudDisplayName }),
   addParticipant: z.strictObject({ userId: HyperCloudId }),
   contribute: z.strictObject({
@@ -84,6 +116,7 @@ export const HyperCloudRest = {
   }),
   sendMessage: z.strictObject({
     clientRequestId: HyperCloudRequestId, text: HyperCloudText, mentionContributionId: HyperCloudId.optional(),
+    replyToSeq: HyperCloudSeq.optional(),
   }),
   history: z.strictObject({
     afterSeq: z.coerce.number().int().nonnegative().optional(),
@@ -93,6 +126,14 @@ export const HyperCloudRest = {
   createSchedule: HyperCloudScheduleInput,
   updateSchedule: HyperCloudScheduleUpdate,
   runNow: z.strictObject({ clientRequestId: HyperCloudRequestId }),
+  createContact: HyperCloudContactInput,
+  updateContact: HyperCloudContactPatch,
+  ensureProject: HyperCloudProjectEnsureInput,
+  updateProject: HyperCloudProjectChannelPatch,
+  addProjectContact: HyperCloudProjectContactInput,
+  updateProjectContact: HyperCloudProjectContactPatch,
+  kanbanSync: HyperCloudKanbanSyncInput,
+  toggleReaction: HyperCloudReactionToggleInput,
 };
 export const HyperCloudRoomDetail = HyperCloudRoom.extend({
   participants: z.array(HyperCloudParticipant), bots: z.array(HyperCloudContribution), currentSeq: HyperCloudSeq,
@@ -110,6 +151,7 @@ export const HyperCloudWsRequest = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('auth'), token: z.string().min(1).max(8192) }),
   z.strictObject({ type: z.literal('subscribe'), ...room, afterSeq: HyperCloudSeq.default(0) }),
   z.strictObject({ type: z.literal('unsubscribe'), ...room }),
+  z.strictObject({ type: z.literal('typing'), ...room, typing: z.boolean() }),
   z.strictObject({ type: z.literal('register_worker'), ...request, workerId: HyperCloudId }),
   z.strictObject({ type: z.literal('list_runs'), ...request, workspaceId: HyperCloudId }),
   z.strictObject({ type: z.literal('claim_run'), ...run, resumeLeaseToken: HyperCloudId.optional() }),
@@ -130,6 +172,24 @@ export const HyperCloudEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('rooms_changed'), workspaceId: HyperCloudId }),
   z.object({ type: z.literal('participants_changed'), workspaceId: HyperCloudId, roomId: HyperCloudId }),
   z.object({ type: z.literal('access_revoked'), workspaceId: HyperCloudId, roomId: HyperCloudId }),
+  z.object({ type: z.literal('contacts_changed'), workspaceId: HyperCloudId }),
+  z.object({ type: z.literal('project_contacts_changed'), workspaceId: HyperCloudId, projectId: HyperCloudId, roomId: HyperCloudId }),
+  z.object({
+    type: z.literal('project_membership_changed'), workspaceId: HyperCloudId, projectId: HyperCloudId,
+    roomId: HyperCloudId, projectName: HyperCloudDisplayName, action: HyperCloudProjectMembershipAction,
+  }),
+  z.object({ type: z.literal('project_channel_changed'), workspaceId: HyperCloudId, projectId: HyperCloudId, roomId: HyperCloudId }),
+  z.object({
+    type: z.literal('project_kanban_updated'), workspaceId: HyperCloudId, projectId: HyperCloudId, roomId: HyperCloudId,
+    viewId: z.string().min(1).max(128), rowId: z.string().min(1).max(128), taskTitle: z.string().min(1).max(240),
+    kind: HyperCloudKanbanSyncKind, status: z.string().max(80).nullable(), assignees: z.array(HyperCloudKanbanAssignee),
+    actorUserId: HyperCloudId, updatedAt: HyperCloudTimestamp,
+  }),
+  z.object({
+    type: z.literal('message_reaction_changed'), workspaceId: HyperCloudId, roomId: HyperCloudId,
+    seq: HyperCloudSeq, reactions: z.array(HyperCloudMessageReaction),
+  }),
+  z.object({ type: z.literal('typing'), workspaceId: HyperCloudId, roomId: HyperCloudId, userId: HyperCloudId, typing: z.boolean() }),
 ]);
 export const HyperCloudError = z.object({ error: z.string() });
 export const HyperCloudRestResponse = {
@@ -146,6 +206,16 @@ export const HyperCloudRestResponse = {
   listSchedules: z.array(HyperCloudSchedule),
   schedule: HyperCloudSchedule,
   runNow: HyperCloudWorkerRun,
+  contacts: z.array(HyperCloudContact),
+  contact: HyperCloudContact,
+  projects: z.array(HyperCloudProjectChannel),
+  project: HyperCloudProjectChannel,
+  projectEnsure: z.object({ project: HyperCloudProjectChannel, room: HyperCloudRoomDetail }),
+  projectContacts: z.array(HyperCloudProjectContact),
+  projectContactAdded: z.object({ contact: HyperCloudProjectContact, roomId: HyperCloudId }),
+  projectContact: HyperCloudProjectContact,
+  kanbanSync: z.object({ updated: z.boolean(), roomId: HyperCloudId, message: HyperCloudMessage.nullable() }),
+  reactions: z.array(HyperCloudMessageReaction),
   error: HyperCloudError,
 };
 export const HyperCloudWsResponse = z.union([
