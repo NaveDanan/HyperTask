@@ -76,9 +76,10 @@ const isViewExpanded = (viewId: string) => [...(expanders.get(viewId) ?? [])].so
 /** _expandAncestors: persist every ancestor as expanded and expand the first registered one. */
 async function expandAncestors(view: ViewPB) {
   if (isViewExpanded(view.parentViewId)) return;
-  const expanded = KeyValueStorage.getJson<Record<string, boolean>>(KVKeys.expandedViews) ?? {};
   const ancestors = await FolderEventGetViewAncestors({ value: view.id });
   if (!ancestors.ok) return;
+  // Merge into the latest map so a collapse during the lookup stays collapsed.
+  const expanded = KeyValueStorage.getJson<Record<string, boolean>>(KVKeys.expandedViews) ?? {};
   for (const ancestor of ancestors.value.items) expanded[ancestor.id] = true;
   await KeyValueStorage.set(KVKeys.expandedViews, JSON.stringify(expanded));
   for (const ancestor of ancestors.value.items) {

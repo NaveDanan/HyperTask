@@ -1,6 +1,6 @@
 // Space mode: SidebarSpace and _Space (space/sidebar_space.dart), SidebarSpaceHeader
 // (space/sidebar_space_header.dart) and SpaceMorePopup (space/space_more_popup.dart).
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ViewLayoutPB, type ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { AFRolePB } from '@shared/protobuf/hyper-user/workspace_pb';
 import { ChevronsDownUp, Copy, MoreHorizontal, PencilLine, Plus, SlidersHorizontal, SmilePlus, Trash2, type LucideIcon } from 'lucide-react';
@@ -31,6 +31,7 @@ import {
 } from '../stores/HyperProjectsFilter';
 import { useFavoriteStore } from '../stores/favorite-store';
 import { sidebarSpace, spaceDeleteDisabledReason } from '../stores/space-store';
+import { collapseViewRoots, type ViewBloc } from '../stores/view-bloc';
 import { useWorkspaceStore, workspaceRole } from '../stores/workspace-store';
 import { ViewAddButton } from '../view/ViewAddButton';
 import { CurrentSpace, SpacePages, SpacePopup, showCreateSpaceDialog, showManageSpaceDialog } from './SpaceWidgets';
@@ -64,8 +65,13 @@ function Space({ projectFilter }: { projectFilter?: HyperProjectsFilterCriteria 
   const stateSpace = useSpaceState((s) => s.currentSpace);
   const isExpanded = useSpaceState((s) => s.isExpanded);
   const workspaceId = useWorkspaceStore((s) => s.currentWorkspace?.workspaceId ?? '');
-  // isExpandedNotifier: each "collapse all" notifies every root row.
-  const [collapseAllSignal, setCollapseAllSignal] = useState(0);
+  // Only the roots mounted by this space participate, including when a project filter is active.
+  const roots = useRef(new Set<ViewBloc>());
+  const registerRoot = useCallback((bloc: ViewBloc) => {
+    const mounted = roots.current;
+    mounted.add(bloc);
+    return () => { mounted.delete(bloc); };
+  }, []);
   const filterActive = isHyperProjectsFilterActive(projectFilter);
   const expanded = filterActive || isExpanded;
 
@@ -91,7 +97,7 @@ function Space({ projectFilter }: { projectFilter?: HyperProjectsFilterCriteria 
           void sidebarSpace.actions.expand(currentSpace, true);
         }}
         onCreateNewSpace={() => showCreateSpaceDialog(sidebarSpace)}
-        onCollapseAllPages={() => setCollapseAllSignal((n) => n + 1)}
+        onCollapseAllPages={() => void collapseViewRoots(roots.current)}
       />
       {expanded && (
         <div>
@@ -99,7 +105,7 @@ function Space({ projectFilter }: { projectFilter?: HyperProjectsFilterCriteria 
             key={`${workspaceId} ${currentSpace.id}`}
             space={currentSpace}
             hoverGated
-            collapseAllSignal={collapseAllSignal}
+            registerRoot={registerRoot}
             onSelected={openFromSidebar}
             onTertiarySelected={(view) => tabsActions.openViewInNewTab(view)}
             projectFilter={projectFilter}

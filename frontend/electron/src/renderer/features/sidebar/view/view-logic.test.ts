@@ -1,17 +1,19 @@
 import { create, toBinary } from '@bufbuild/protobuf';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FolderNotification } from '@shared/protobuf/hyper-folder/notification_pb';
-import { ChildViewUpdatePBSchema, ViewLayoutPB, ViewPBSchema, type ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
+import { ChildViewUpdatePBSchema, RepeatedViewPBSchema, ViewLayoutPB, ViewPBSchema, type ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 
 vi.mock('@/backend/events', async () => (await import('../test/mocks')).eventsMock());
 vi.mock('@/backend/notifications', async () => (await import('../test/mocks')).notificationsMock());
 vi.mock('@/startup/kv', async () => (await import('../test/mocks')).kvMock());
 
 const events = await import('@/backend/events');
+const { KeyValueStorage } = await import('@/startup/kv');
 const { flush, kvStore, notify, resetKv } = await import('../test/mocks');
 const { computeHoverPosition, computeMoveTarget, shouldAcceptDrop } = await import('./dnd');
 const { buildViewMoreActionTypes } = await import('./view-actions');
-const { applyChildViewsUpdate, createViewBloc } = await import('../stores/view-bloc');
+const { applyChildViewsUpdate, collapseViewRoots, createViewBloc } = await import('../stores/view-bloc');
+const { tabsActions } = await import('@/features/tabs/tabs-store');
 
 const view = (id: string, opts: Partial<Pick<ViewPB, 'layout' | 'parentViewId' | 'isFavorite'>> & { children?: ViewPB[] } = {}): ViewPB =>
   create(ViewPBSchema, {
@@ -138,15 +140,47 @@ describe('ViewBloc', () => {
     bloc.dispose();
   });
 
-  it('collapse all forgets the direct children and collapses the row', async () => {
-    kvStore.expandedViews = JSON.stringify({ v: true, c1: true, c2: true, other: true });
-    vi.mocked(events.FolderEventGetView).mockResolvedValue(ok(view('v')) as never);
-    const bloc = createViewBloc(view('v', { children: [view('c1'), view('c2')] }));
+  it('collapses immediately and forgets only constructor children in one write', async () => {
+    kvStore.expandedViews = JSON.stringify({ v: true, c1: true, c2: true, deep: true, loaded: true });
+    vi.mocked(events.FolderEventGetView).mockResolvedValue(ok(view('v', { children: [view('loaded')] })) as never);
+    const bloc = createViewBloc(view('v', { children: [view('c1', { children: [view('deep')] }), view('c2')] }));
     bloc.initial();
-    await bloc.collapseAllPages();
-    expect(JSON.parse(kvStore.expandedViews)).toEqual({ other: true });
+    await flush();
+    const write = vi.spyOn(KeyValueStorage, 'set');
+    const pending = bloc.collapseAllPages();
     expect(bloc.store.getState().isExpanded).toBe(false);
+    expect(JSON.parse(kvStore.expandedViews)).toEqual({ deep: true, loaded: true });
+    await pending;
+    expect(write).toHaveBeenCalledTimes(1);
+    write.mockRestore();
     bloc.dispose();
+  });
+
+  it('keeps a batched collapse when a pending tab lookup expands another branch', async () => {
+    kvStore.expandedViews = JSON.stringify({ a: true, child: true, filtered: true });
+    const a = createViewBloc(view('a'), { shouldLoadChildViews: false });
+    const b = createViewBloc(view('b', { children: [view('child')] }), { shouldLoadChildViews: false });
+    a.initial();
+    b.initial();
+    let finishLookup!: () => void;
+    vi.mocked(events.FolderEventGetViewAncestors).mockReturnValueOnce(new Promise((resolve) => {
+      finishLookup = () => resolve(ok(create(RepeatedViewPBSchema, { items: [view('parent')] })));
+    }));
+    tabsActions.openView(view('other'));
+    const write = vi.spyOn(KeyValueStorage, 'set');
+    const pending = collapseViewRoots([a, b]);
+    expect(a.store.getState().isExpanded).toBe(false);
+    expect(JSON.parse(kvStore.expandedViews)).toEqual({ filtered: true });
+    expect(write).toHaveBeenCalledTimes(1);
+    await pending;
+    finishLookup();
+    await flush();
+    expect(JSON.parse(kvStore.expandedViews)).toEqual({ filtered: true, parent: true });
+    expect(write).toHaveBeenCalledTimes(2);
+    write.mockRestore();
+    tabsActions.reset();
+    a.dispose();
+    b.dispose();
   });
 
   it('follows DidUpdateChildViews for its own id', async () => {

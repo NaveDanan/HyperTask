@@ -214,7 +214,7 @@ export function SidebarSpaceMenu({ showCreateButton }: { showCreateButton: boole
 export function SpacePages({
   space,
   hoverGated,
-  collapseAllSignal,
+  registerRoot,
   onSelected,
   onTertiarySelected,
   rightIconsBuilder,
@@ -225,7 +225,7 @@ export function SpacePages({
 }: {
   space: ViewPB;
   hoverGated: boolean;
-  collapseAllSignal?: number;
+  registerRoot?: (bloc: ViewBloc) => () => void;
   onSelected: ViewItemOnSelected;
   onTertiarySelected?: (view: ViewPB) => void;
   rightIconsBuilder?: (view: ViewPB, bloc: ViewBloc) => ReactNode;
@@ -255,7 +255,7 @@ export function SpacePages({
           hoverGated={hoverGated}
           enableRightClickContext={!disableSelectedStatus}
           disableSelectedStatus={disableSelectedStatus}
-          collapseAllSignal={collapseAllSignal}
+          registerRoot={registerRoot}
           rightIconsBuilder={rightIconsBuilder}
           onSelected={onSelected}
           onTertiarySelected={onTertiarySelected}
