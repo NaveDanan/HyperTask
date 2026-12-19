@@ -32,6 +32,16 @@ const snapshotRow = (meta: RowMetaPB, previous?: HyperRow): HyperRow =>
   previous && meta.oneOfDocumentId.case === undefined && meta.oneOfIsDocumentEmpty.case === undefined ? previous : normalizeRow(meta);
 const initial = (viewId: string): HyperDatabaseState => ({ status: 'idle', error: null, databaseId: '', viewId, view: null, views: [], fields: [], rowIds: [], rows: {}, cells: {}, groups: [], settings: null, revision: 0, dataRevision: 0 });
 
+interface HyperCellRequest {
+  key: string;
+  rowId: string;
+  fieldId: string;
+  epoch: number;
+  version: number;
+  promise: Promise<HyperCell | undefined>;
+  direct?: boolean;
+}
+
 /** One controller per mounted database page. Dispose it when the page closes. */
 export class HyperDatabaseController {
   readonly store;
@@ -44,7 +54,7 @@ export class HyperDatabaseController {
   private viewRefreshAgain = false;
   private dirtyCells = new Set<string>();
   private versions = new Map<string, number>();
-  private pendingCells = new Map<string, { epoch: number; version: number; promise: Promise<HyperCell | undefined> }>();
+  private pendingCells = new Map<string, HyperCellRequest>();
   private rowOrderPatches?: Array<(ids: string[], rows: HyperDatabaseState['rows']) => string[]>;
   private extraQueue: Promise<unknown> = Promise.resolve();
   private extraVersion = 0;
@@ -176,18 +186,18 @@ export class HyperDatabaseController {
   }
   /** Load only rows/fields a view needs. Deduplicated, bounded concurrency, bounded cache. */
   async loadRows(rowIds: readonly string[], fieldIds: readonly string[] = this.state.fields.map(f => f.id)) {
-    for (let index = 0; index < rowIds.length; index += this.options.batchSize) {
-      await Promise.all(rowIds.slice(index, index + this.options.batchSize).flatMap(row => fieldIds.map(field => this.loadCell(row, field))));
+    const epoch = this.epoch;
+    for (let index = 0; index < rowIds.length && epoch === this.epoch; index += this.options.batchSize) {
+      await this.loadBatch(rowIds.slice(index, index + this.options.batchSize), fieldIds);
     }
   }
   /** Finite scans retain requested values independently of the bounded viewport cache. */
   async scanRows(rowIds: readonly string[], fieldIds: readonly string[], active: () => boolean = () => true): Promise<HyperDatabaseState['cells']> {
     const cells: HyperDatabaseState['cells'] = {};
-    for (let index = 0; index < rowIds.length && active(); index += this.options.batchSize) {
-      await Promise.all(rowIds.slice(index, index + this.options.batchSize).map(async rowId => {
-        const values = await Promise.all(fieldIds.map(async fieldId => [fieldId, await this.loadCell(rowId, fieldId)] as const));
-        if (active()) cells[rowId] = Object.fromEntries(values.filter((entry): entry is readonly [string, HyperCell] => entry[1] !== undefined));
-      }));
+    const epoch = this.epoch;
+    for (let index = 0; index < rowIds.length && epoch === this.epoch && active(); index += this.options.batchSize) {
+      const batch = await this.loadBatch(rowIds.slice(index, index + this.options.batchSize), fieldIds);
+      if (epoch === this.epoch && active()) Object.assign(cells, batch);
     }
     return cells;
   }
@@ -212,39 +222,82 @@ export class HyperDatabaseController {
         delete cells[rowId][fieldId]; this.cachedKeys.delete(key); this.patch({ cells });
       }
     }
+    const batch = await this.loadBatch([rowId], [fieldId], true);
+    return epoch === this.epoch ? batch[rowId]?.[fieldId] : undefined;
+  }
+  private requestCell(rowId: string, fieldId: string): HyperCellRequest {
+    const key = `${rowId}:${fieldId}`;
     const pending = this.pendingCells.get(key);
-    if (pending) {
-      const cell = await pending.promise;
-      if (epoch !== this.epoch) return;
-      if (pending.epoch !== epoch || pending.version !== (this.versions.get(key) ?? 0)) return this.loadCell(rowId, fieldId);
-      return cell;
-    }
-    if (!force && this.state.cells[rowId]?.[fieldId] && !this.state.cells[rowId][fieldId].error) return this.state.cells[rowId][fieldId];
+    if (pending) return pending;
+    const epoch = this.epoch;
     const version = this.versions.get(key) ?? 0;
+    const cached = this.state.cells[rowId]?.[fieldId];
+    if (cached && !cached.error) return { key, rowId, fieldId, epoch, version, promise: Promise.resolve(cached) };
     const promise = this.limited(async () => {
       const field = this.state.fields.find(f => f.id === fieldId);
       if (!field || !this.state.rows[rowId] || epoch !== this.epoch) return;
       const result = await this.backend.DatabaseEventGetCell({ viewId: this.viewId, rowId, fieldId }).catch(error => ({ ok: false as const, error }));
       if (epoch !== this.epoch || version !== (this.versions.get(key) ?? 0) || !this.state.rows[rowId]) return;
-      const cell = result.ok ? decodeHyperCell(result.value, field.proto) : { ...decodeHyperCell({ $typeName: 'CellPB', rowId, fieldId, data: new Uint8Array(), oneOfFieldType: { case: undefined } }, field.proto), error: message(result.error) };
-      const cells = { ...this.state.cells, [rowId]: { ...this.state.cells[rowId], [fieldId]: cell } };
+      return result.ok ? decodeHyperCell(result.value, field.proto) : { ...decodeHyperCell({ $typeName: 'CellPB', rowId, fieldId, data: new Uint8Array(), oneOfFieldType: { case: undefined } }, field.proto), error: message(result.error) };
+    });
+    const request = { key, rowId, fieldId, epoch, version, promise };
+    this.pendingCells.set(key, request);
+    return request;
+  }
+  private async loadBatch(rowIds: readonly string[], fieldIds: readonly string[], direct = false): Promise<HyperDatabaseState['cells']> {
+    const epoch = this.epoch;
+    const requests = rowIds.flatMap(row => fieldIds.map(field => this.requestCell(row, field)));
+    if (direct) requests[0].direct = true;
+    const results = await Promise.allSettled(requests.map(request => request.promise));
+    const values: HyperDatabaseState['cells'] = Object.fromEntries(rowIds.map(id => [id, {}]));
+    const writes: HyperCellRequest[] = [];
+    const priority: HyperCellRequest[] = [];
+    let changed = false;
+    const stale = (request: HyperCellRequest) => request.epoch !== epoch || request.version !== (this.versions.get(request.key) ?? 0);
+    for (const [i, request] of requests.entries()) {
+      const { key, rowId, fieldId } = request;
+      // A single-cell caller can finish a shared read before its larger batch.
+      // Only the first finisher publishes it, against the latest snapshot.
+      const publish = this.pendingCells.get(key) === request;
+      if (publish) this.pendingCells.delete(key);
+      const result = results[i];
+      if (result.status === 'rejected' || !result.value || epoch !== this.epoch || stale(request)) continue;
+      if (!this.state.rows[rowId] || !this.state.fields.some(f => f.id === fieldId)) continue;
+      values[rowId][fieldId] = result.value;
+      // Keep shared direct reads last in eviction order, even if their caller
+      // just published them while this batch was waiting for a sibling.
+      if (publish) changed = true;
+      if (request.direct && (publish || this.state.cells[rowId]?.[fieldId] === result.value)) priority.push(request);
+      else if (publish) writes.push(request);
+    }
+    if (changed) this.publishCells(writes.concat(priority), values);
+    const failed = results.find(result => result.status === 'rejected');
+    if (failed) throw failed.reason;
+    // A live edit can supersede a completed cell while other reads are still in flight.
+    const retries = requests.filter(stale);
+    if (epoch === this.epoch && retries.length) await Promise.all(retries.map(async ({ rowId, fieldId }) => {
+      const cell = await this.loadCell(rowId, fieldId);
+      if (cell) values[rowId][fieldId] = cell;
+    }));
+    return values;
+  }
+  private publishCells(writes: HyperCellRequest[], values: HyperDatabaseState['cells']) {
+    const previous = this.state.cells;
+    const cells = { ...previous };
+    const writableRow = (id: string) => {
+      if (cells[id] === previous[id]) cells[id] = { ...previous[id] };
+      return cells[id];
+    };
+    for (const { key, rowId, fieldId } of writes) {
+      writableRow(rowId)[fieldId] = values[rowId][fieldId];
       this.cachedKeys.delete(key); this.cachedKeys.set(key, true);
       while (this.cachedKeys.size > this.options.maxCachedCells) {
         const oldest = this.cachedKeys.keys().next().value!; this.cachedKeys.delete(oldest);
         const split = oldest.lastIndexOf(':'); const row = oldest.slice(0, split); const f = oldest.slice(split + 1);
-        if (cells[row]) { cells[row] = { ...cells[row] }; delete cells[row][f]; }
+        if (cells[row]) delete writableRow(row)[f];
       }
-      this.patch({ cells });
-      return cell;
-    });
-    const request = { epoch, version, promise };
-    this.pendingCells.set(key, request);
-    let cell: HyperCell | undefined;
-    try { cell = await promise; } finally { if (this.pendingCells.get(key) === request) this.pendingCells.delete(key); }
-    // A live invalidation may reject this generation while a scan is awaiting it.
-    // Retry that generation, but never retry errors or work invalidated by disposal.
-    if (epoch === this.epoch && version !== (this.versions.get(key) ?? 0) && this.state.rows[rowId] && this.state.fields.some(f => f.id === fieldId)) return this.loadCell(rowId, fieldId);
-    return cell;
+    }
+    this.patch({ cells });
   }
   private scheduleRefresh() {
     if (this.timer) return;
