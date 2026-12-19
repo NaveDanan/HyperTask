@@ -112,9 +112,13 @@ export class HyperDatabaseController {
             const proto = fieldMap.get(fieldId); if (!proto) return [];
             return [{ id: proto.id, name: proto.name, type: proto.fieldType, isPrimary: proto.isPrimary, proto, options: hyperFieldOptions(proto), settings: settingsById.get(proto.id) ?? create(FieldSettingsPBSchema, { fieldId: proto.id, width: 180 }) }];
           });
+          const retainedFieldIds: string[] = [];
           for (const f of orderedFields) {
             const old = previousFields.get(f.id);
-            if (old && (old.type !== f.type || old.proto.typeOptionData.toString() !== f.proto.typeOptionData.toString() || old.proto.icon !== f.proto.icon)) {
+            if (!old) continue;
+            if (old.type === f.type && old.proto.typeOptionData.toString() === f.proto.typeOptionData.toString() && old.proto.icon === f.proto.icon) {
+              retainedFieldIds.push(f.id);
+            } else {
               for (const key of this.pendingCells.keys()) if (key.endsWith(`:${f.id}`)) this.versions.set(key, (this.versions.get(key) ?? 0) + 1);
             }
           }
@@ -125,11 +129,7 @@ export class HyperDatabaseController {
           const cells: HyperDatabaseState['cells'] = {};
           for (const meta of database.rows) {
             const cached = previous.cells[meta.id]; if (!cached) continue;
-            const retained = Object.fromEntries(orderedFields.flatMap(f => {
-              const old = previousFields.get(f.id);
-              const same = old?.type === f.type && old.proto.typeOptionData.toString() === f.proto.typeOptionData.toString() && old.proto.icon === f.proto.icon;
-              return same && cached[f.id] ? [[f.id, cached[f.id]]] : [];
-            }));
+            const retained = Object.fromEntries(retainedFieldIds.flatMap(id => cached[id] ? [[id, cached[id]]] : []));
             if (Object.keys(retained).length) cells[meta.id] = retained;
           }
           const optionMap = new Map(orderedFields.flatMap(f => f.options.map(o => [o.id, o] as const)));
