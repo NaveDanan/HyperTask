@@ -593,8 +593,8 @@ export class HyperBotsProjectTasks {
     const { items } = await core.read('GetAllViews', RepeatedViewPBSchema);
     return { core, workspaceId, items };
   }
-  private path(view: ViewPB, items: readonly ViewPB[]) {
-    const byId = new Map(items.map(item => [item.id, item])), names: string[] = [], seen = new Set<string>();
+  private path(view: ViewPB, items: readonly ViewPB[], byId: ReadonlyMap<string, ViewPB> = new Map(items.map(item => [item.id, item]))) {
+    const names: string[] = [], seen = new Set<string>();
     let next: ViewPB | undefined = view;
     while (next && !seen.has(next.id)) { seen.add(next.id); names.unshift(next.name || 'Untitled'); next = byId.get(next.parentViewId); }
     return names.join(' / ');
@@ -634,13 +634,21 @@ export class HyperBotsProjectTasks {
   async listProjects(input: HyperBotsListProjects, signal: AbortSignal, approved?: string | null) {
     const { core, items } = await this.index(signal, approved);
     const projects = hyperProjectViews(items).filter(view => !input.query || fold(view.name).includes(fold(input.query)));
+    if (!projects.length) { await core.pin(); return { projects: [] }; }
+    const byId = new Map(items.map(view => [view.id, view]));
+    const viewsByProject = new Map<string, ViewPB[]>(projects.map(project => [project.id, []]));
+    for (const view of items) {
+      if (!hyperTaskViewKind(view) && view.layout !== ViewLayoutPB.Calendar) continue;
+      const project = hyperProjectForView(view, items, byId);
+      if (project) viewsByProject.get(project.id)?.push(view);
+    }
     const output = [];
     for (const project of projects) {
       await core.read('GetView', ViewPBSchema, ViewIdPBSchema, { value: project.id });
-      const views = items.filter(view => hyperProjectForView(view, items)?.id === project.id && (hyperTaskViewKind(view) || view.layout === ViewLayoutPB.Calendar));
-      output.push({ projectId: project.id, name: project.name, path: this.path(project, items), views: await Promise.all(views.map(async item => {
+      const views = viewsByProject.get(project.id)!;
+      output.push({ projectId: project.id, name: project.name, path: this.path(project, items, byId), views: await Promise.all(views.map(async item => {
         const view = await core.read('GetView', ViewPBSchema, ViewIdPBSchema, { value: item.id });
-        return { viewId: view.id, kind: view.layout === ViewLayoutPB.Calendar ? 'calendar' : hyperTaskViewKind(view), path: this.path(view, items) };
+        return { viewId: view.id, kind: view.layout === ViewLayoutPB.Calendar ? 'calendar' : hyperTaskViewKind(view), path: this.path(view, items, byId) };
       })) });
     }
     await core.pin(); return { projects: output };
