@@ -1,6 +1,7 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { HyperCloudRest } from '@shared/HyperCloud';
 import {
   hyperBotIsCoreTool,
   hyperBotIsExcelLiveTool,
@@ -10,6 +11,7 @@ import {
   type HyperBotsRunStatus,
 } from '@shared/HyperBots';
 import { HYPER_BOTS_CORE_LOADER } from '@shared/HyperBotsCoreTools';
+import { HyperErrorSchema } from '@shared/protobuf/hyper-error/errors_pb';
 import {
   HyperContact,
   HyperMessageReaction,
@@ -50,6 +52,7 @@ import {
   ViewIdPBSchema,
   ViewPBSchema,
 } from '@shared/protobuf/hyper-folder/view_pb';
+import { WorkspaceLatestPBSchema } from '@shared/protobuf/hyper-folder/workspace_pb';
 import { RepeatedUserWorkspacePBSchema, UserProfilePBSchema } from '@shared/protobuf/hyper-user/user_profile_pb';
 import {
   AFRolePB,
@@ -96,6 +99,7 @@ const CloudContributionSchema = z.object({
   displayName: z.string().min(1).max(120),
   capabilities: z.array(z.string()).default([]),
   available: z.boolean(),
+  isMainBot: z.boolean().optional(),
 });
 
 const CloudRoomDetailSchema = z.object({
@@ -141,7 +145,6 @@ const CloudProjectContactListSchema = z.array(HyperProjectContact);
 const CloudMemberListSchema = z.array(HyperProjectMember);
 const CloudRunListSchema = z.array(HyperProjectRun);
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LOCAL_ROOM_ID_RE = /^[a-z0-9-]{1,32}$/;
 
 const ROLE_TO_ACCESS: Record<HyperProjectRole, AFAccessLevelPB> = {
@@ -150,6 +153,19 @@ const ROLE_TO_ACCESS: Record<HyperProjectRole, AFAccessLevelPB> = {
   member: AFAccessLevelPB.ReadAndWrite,
   viewer: AFAccessLevelPB.ReadOnly,
 };
+
+type ShareResult = { shareStatus: HyperProjectShareStatus; shareNote?: string };
+type ContactChange =
+  | { kind: 'add'; input: HyperProjectContactInput; projectName?: string }
+  | { kind: 'update'; contactId: string; patch: HyperProjectContactPatch }
+  | { kind: 'remove'; contactId: string };
+
+// Validate the cloud's stricter limits before any page grant or invitation is sent.
+function validateContactRequest(schema: z.ZodType, input: unknown): void {
+  const parsed = schema.safeParse(input);
+  if (!parsed.success) throw new HyperProjectCollabError('invalid_input', parsed.error.issues[0]?.message);
+  if (Buffer.byteLength(JSON.stringify(input)) > 72 * 1024) throw new HyperProjectCollabError('payload_too_large');
+}
 
 function contactMatchesQuery(contact: HyperContact, q: string): boolean {
   if (!q) return true;
@@ -207,7 +223,7 @@ function toProjectBotInfo(
     displayName: contribution.displayName,
     ownerId: contribution.ownerId,
     contributionId: contribution.id,
-    isMainBot: isLocal && mainBotId !== null && contribution.botId === mainBotId,
+    isMainBot: contribution.isMainBot ?? (isLocal && mainBotId !== null && contribution.botId === mainBotId),
     available: contribution.available,
     isLocal,
     assigned: true,
@@ -242,12 +258,21 @@ function isNotFoundError(error: unknown): boolean {
   return error instanceof HyperCloudError && (error.status === 404 || error.code === 'not_found');
 }
 
+interface ProjectSubscription {
+  workspaceId: string;
+  projectId: string;
+  refCount: number;
+  roomId?: string;
+  pending?: Promise<void>;
+}
+
 export class HyperProjectCollabService {
   private readonly listeners = new Set<(event: HyperProjectEvent) => void>();
   private readonly stores = new Map<string, HyperProjectCollabStore>();
   private readonly projectToRoom = new Map<string, string>();
   private readonly roomToProject = new Map<string, { workspaceId: string; projectId: string }>();
   private readonly roomLastSeq = new Map<string, number>();
+  private readonly desiredSubscriptions = new Map<string, ProjectSubscription>();
   private readonly localBotDispatches = new Map<string, LocalBotDispatch>();
   private readonly pendingLocalPosts = new Map<string, LocalBotDispatch>();
   private readonly mirroredRuntimeMessages = new Set<string>();
@@ -262,8 +287,19 @@ export class HyperProjectCollabService {
           if (event.type === 'connection') {
             const status = deps.cloud!.context().status;
             this.emit({ type: 'connection', status: status === 'connected' ? 'cloud' : status === 'offline' ? 'offline' : 'local' });
+            if (status === 'connected') this.reconcileDesiredSubscriptions();
+            if (status === 'unavailable') {
+              // A cleared session drops every feed in HyperCloudClient.
+              for (const sub of this.desiredSubscriptions.values()) sub.roomId = undefined;
+              this.projectToRoom.clear();
+              this.roomToProject.clear();
+              this.roomLastSeq.clear();
+            }
+          } else if (event.type === 'rooms_changed') {
+            this.reconcileDesiredSubscriptions(event.workspaceId);
           } else if (event.type === 'access_revoked') {
-            this.emit({ type: 'access_revoked', workspaceId: event.workspaceId, roomId: event.roomId });
+            this.forgetRoom(event.workspaceId, event.roomId);
+            this.emit(event);
           }
         }),
       );
@@ -300,6 +336,7 @@ export class HyperProjectCollabService {
     this.projectToRoom.clear();
     this.roomToProject.clear();
     this.roomLastSeq.clear();
+    this.desiredSubscriptions.clear();
     this.localBotDispatches.clear();
     this.pendingLocalPosts.clear();
     this.mirroredRuntimeMessages.clear();
@@ -315,8 +352,23 @@ export class HyperProjectCollabService {
   }
 
   private cacheRoom(workspaceId: string, projectId: string, roomId: string): void {
-    this.projectToRoom.set(`${workspaceId}:${projectId}`, roomId);
+    const key = `${workspaceId}:${projectId}`;
+    const prev = this.projectToRoom.get(key);
+    this.projectToRoom.set(key, roomId);
     this.roomToProject.set(`${workspaceId}:${roomId}`, { workspaceId, projectId });
+    if (prev !== roomId) this.reconcileDesiredSubscriptions(workspaceId, projectId);
+  }
+
+  private forgetRoom(workspaceId: string, roomId: string): void {
+    const roomKey = `${workspaceId}:${roomId}`;
+    const ref = this.roomToProject.get(roomKey);
+    if (!ref) return;
+    this.roomToProject.delete(roomKey);
+    this.roomLastSeq.delete(roomKey);
+    const key = `${workspaceId}:${ref.projectId}`;
+    if (this.projectToRoom.get(key) === roomId) this.projectToRoom.delete(key);
+    const sub = this.desiredSubscriptions.get(key);
+    if (sub?.roomId === roomId) sub.roomId = undefined;
   }
 
   private getStore(accountKey: string): HyperProjectCollabStore {
@@ -451,6 +503,7 @@ export class HyperProjectCollabService {
         progress: found.status === 'done' ? 100 : null,
         createdAt: found.createdAt,
         updatedAt: found.updatedAt,
+        botRoomId: dispatch.botRoomId,
       };
       await store.upsertRun(dispatch.workspaceId, dispatch.roomId, mapped);
       this.emit({ type: 'run_status', run: mapped });
@@ -527,9 +580,17 @@ export class HyperProjectCollabService {
       return;
     }
 
+    if (type === 'access_revoked') return; // Already handled by the typed client listener.
     const parsed = HyperProjectEvent.safeParse(raw);
     if (parsed.success) {
       this.emit(parsed.data);
+      if (parsed.data.type === 'project_membership_changed' || parsed.data.type === 'project_channel_changed') {
+        if (parsed.data.type === 'project_membership_changed' && parsed.data.action === 'removed') {
+          this.forgetRoom(parsed.data.workspaceId, parsed.data.roomId);
+        } else {
+          this.reconcileDesiredSubscriptions(parsed.data.workspaceId, parsed.data.projectId);
+        }
+      }
     }
   }
 
@@ -693,128 +754,182 @@ export class HyperProjectCollabService {
     return channel.roomId;
   }
 
-  private async shareProjectContactInCore(
-    workspaceId: string,
-    projectId: string,
-    callerEmail: string,
-    recipientEmail: string,
-    role: HyperProjectRole,
-    sendWorkspaceInvite: boolean,
-  ): Promise<{ shareStatus: HyperProjectShareStatus; shareNote?: string }> {
-    const email = recipientEmail.trim();
-    if (!email) return { shareStatus: 'synced' };
-    if (callerEmail && email.toLowerCase() === callerEmail.toLowerCase()) {
-      return { shareStatus: 'synced' };
-    }
-    try {
-      const membersReply = await this.deps.requestCore(
-        'GetWorkspaceMembers',
-        toBinary(QueryWorkspacePBSchema, create(QueryWorkspacePBSchema, { workspaceId })),
-      );
-      if (membersReply.status !== 0) {
-        return { shareStatus: 'error', shareNote: 'Could not read workspace members to sync page access.' };
-      }
-      const members = fromBinary(RepeatedWorkspaceMemberPBSchema, membersReply.payload).items;
-      const caller = members.find((m) => m.email.toLowerCase() === callerEmail.toLowerCase());
-      const callerIsOwner = caller?.role === AFRolePB.Owner;
-      const recipient = members.find((m) => m.email.toLowerCase() === email.toLowerCase());
-      const accessLevel = ROLE_TO_ACCESS[role];
-
-      if (recipient) {
-        const shareReply = await this.deps.requestCore(
-          'SharePageWithUser',
-          toBinary(
-            SharePageWithUserPayloadPBSchema,
-            create(SharePageWithUserPayloadPBSchema, {
-              viewId: projectId,
-              emails: [email],
-              accessLevel,
-              autoConfirm: false,
-            }),
-          ),
-        );
-        if (shareReply.status !== 0) {
-          return { shareStatus: 'error', shareNote: 'Contact saved, but sharing the project page failed.' };
-        }
-        return { shareStatus: 'shared' };
-      }
-
-      if (sendWorkspaceInvite && callerIsOwner) {
-        const inviteReply = await this.deps.requestCore(
-          'InviteWorkspaceMember',
-          toBinary(
-            WorkspaceMemberInvitationPBSchema,
-            create(WorkspaceMemberInvitationPBSchema, {
-              workspaceId,
-              inviteeEmail: email,
-              role: AFRolePB.Member,
-            }),
-          ),
-        );
-        if (inviteReply.status !== 0) {
-          return { shareStatus: 'error', shareNote: 'Contact saved, but inviting them to the workspace failed.' };
-        }
-        const shareReply = await this.deps.requestCore(
-          'SharePageWithUser',
-          toBinary(
-            SharePageWithUserPayloadPBSchema,
-            create(SharePageWithUserPayloadPBSchema, {
-              viewId: projectId,
-              emails: [email],
-              accessLevel,
-              autoConfirm: false,
-            }),
-          ),
-        );
-        return shareReply.status === 0
-          ? { shareStatus: 'invited', shareNote: 'Workspace invitation sent and project access requested.' }
-          : { shareStatus: 'invited', shareNote: 'Workspace invitation sent; share again once they accept.' };
-      }
-
-      return {
-        shareStatus: 'needs_workspace_invite',
-        shareNote: callerIsOwner
-          ? 'This person is not a workspace member yet. Invite them to share the project page.'
-          : 'This person is not a workspace member. Ask a workspace owner to invite them.',
-      };
-    } catch (error) {
-      return {
-        shareStatus: 'error',
-        shareNote: error instanceof Error ? error.message : 'Could not update project sharing.',
-      };
+  private async assertSharingScope(scope: WorkspaceScope, workspaceId: string): Promise<void> {
+    // The Rust sharing events use the active workspace, not a workspace ID from the payload.
+    const identity = await hyperBotsReadIdentity(this.deps.requestCore);
+    const workspace = await this.deps.requestCore('GetCurrentWorkspaceSetting', new Uint8Array());
+    if (identity?.key !== scope.accountKey || this.deps.cloud?.identity()?.userId !== scope.currentUserId ||
+        workspace.status !== 0 || fromBinary(WorkspaceLatestPBSchema, workspace.payload).workspaceId !== workspaceId) {
+      throw new HyperProjectCollabError('forbidden', 'The active account or workspace changed. Please try again.');
     }
   }
 
-  private async unshareProjectContactInCore(
+  private async readPageAccess(projectId: string, email: string): Promise<AFAccessLevelPB | null | 'unsupported'> {
+    const shared = await this.deps.requestCore(
+      'GetCloudSharedUsers',
+      toBinary(GetSharedUsersPayloadPBSchema, create(GetSharedUsersPayloadPBSchema, { viewId: projectId })),
+    );
+    if (shared.status !== 0) {
+      // Core maps AppFlowy 1067 to Internal and preserves the server message.
+      const error = fromBinary(HyperErrorSchema, shared.payload);
+      if (/does not support guest editors/i.test(error.msg)) return 'unsupported';
+      throw new HyperProjectCollabError('share_failed', 'Could not verify current project access.');
+    }
+    return fromBinary(RepeatedSharedUserPBSchema, shared.payload).items
+      .find(user => user.email.trim().toLowerCase() === email.toLowerCase())?.accessLevel ?? null;
+  }
+
+  private async writePageAccess(projectId: string, email: string, access: AFAccessLevelPB | null): Promise<void> {
+    const target = { viewId: projectId, emails: [email] };
+    const reply = access === null
+      ? await this.deps.requestCore(
+          'RemoveUserFromSharedPage',
+          toBinary(RemoveUserFromSharedPagePayloadPBSchema, create(RemoveUserFromSharedPagePayloadPBSchema, target)),
+        )
+      : await this.deps.requestCore(
+          'SharePageWithUser',
+          toBinary(SharePageWithUserPayloadPBSchema, create(SharePageWithUserPayloadPBSchema, {
+            ...target, accessLevel: access, autoConfirm: false,
+          })),
+        );
+    if (reply.status !== 0) {
+      throw new HyperProjectCollabError(access === null ? 'unshare_failed' : 'share_failed', 'Could not update project page access.');
+    }
+  }
+
+  private async changeProjectAccess<T>(
+    scope: WorkspaceScope,
+    workspaceId: string,
     projectId: string,
-    callerEmail: string,
-    recipientEmail: string,
-  ): Promise<{ shareStatus: HyperProjectShareStatus; shareNote?: string }> {
-    const email = recipientEmail.trim();
-    if (!email || (callerEmail && email.toLowerCase() === callerEmail.toLowerCase())) {
-      return { shareStatus: 'synced' };
+    change: ContactChange,
+    save: () => Promise<T>,
+  ): Promise<{ value: T; share: ShareResult }> {
+    const project = change.kind === 'add'
+      ? await this.ensureCloudChannel(workspaceId, projectId, scope, change.projectName)
+      : await this.getCloudProject(workspaceId, projectId);
+    if (!project) throw new HyperProjectCollabError('not_found');
+    const contacts = await this.deps.cloud!.restJson(
+      workspaceId, `/projects/${enc(projectId)}/contacts`, CloudProjectContactListSchema,
+    );
+    const callerRole = contacts.find(c => c.userId === scope.currentUserId)?.role;
+    const roomOwner = project.room.participants.find(p => p.role === 'owner')?.userId ?? project.channel.createdBy;
+    const isOwner = roomOwner === scope.currentUserId || callerRole === 'owner';
+    const contactId = change.kind === 'add' ? change.input.contactId : change.contactId;
+    const inlineEmail = change.kind === 'add' ? change.input.contact?.email?.trim() : undefined;
+    const existing = contacts.find(c => contactId ? c.contactId === contactId
+      : inlineEmail && c.contact.email.toLowerCase() === inlineEmail.toLowerCase());
+    if (change.kind !== 'add' && !existing) throw new HyperProjectCollabError('not_found');
+    const requestedRole = change.kind === 'add' ? change.input.role : change.kind === 'update' ? change.patch.role : null;
+    const isSelf = existing?.userId === scope.currentUserId;
+    if (!isOwner && callerRole !== 'lead' &&
+        (!isSelf || change.kind === 'add' || (requestedRole && requestedRole !== existing.role))) {
+      throw new HyperProjectCollabError('forbidden');
     }
-    try {
-      const reply = await this.deps.requestCore(
-        'RemoveUserFromSharedPage',
-        toBinary(
-          RemoveUserFromSharedPagePayloadPBSchema,
-          create(RemoveUserFromSharedPagePayloadPBSchema, {
-            viewId: projectId,
-            emails: [email],
-          }),
-        ),
-      );
-      if (reply.status !== 0) {
-        return { shareStatus: 'error', shareNote: 'Contact removed, but revoking shared page access failed.' };
+    if (requestedRole === 'owner' && existing?.role !== 'owner' && !isOwner) {
+      throw new HyperProjectCollabError('forbidden');
+    }
+    if (change.kind === 'remove' && existing?.userId === roomOwner) {
+      throw new HyperProjectCollabError('cannot_remove_owner');
+    }
+    if (existing?.role === 'owner' && requestedRole !== undefined && requestedRole !== 'owner' &&
+        !contacts.some(c => c.role === 'owner' && c.contactId !== existing.contactId)) {
+      throw new HyperProjectCollabError(change.kind === 'remove' ? 'cannot_remove_sole_owner' : 'cannot_demote_sole_owner');
+    }
+
+    let email = existing?.contact.email.trim() ?? inlineEmail ?? '';
+    if (change.kind === 'add' && contactId && !existing) {
+      const saved = await this.deps.cloud!.restJson(workspaceId, '/contacts', CloudContactListSchema);
+      const target = saved.find(c => c.id === contactId);
+      if (!target) throw new HyperProjectCollabError('not_found');
+      email = target.email.trim();
+    }
+    if (change.kind === 'update' && change.patch.contact?.email !== undefined) {
+      const next = change.patch.contact.email.trim();
+      const changed = next.toLowerCase() !== email.toLowerCase();
+      if (!changed && requestedRole === undefined) {
+        return { value: await save(), share: { shareStatus: 'synced' } };
       }
-      return { shareStatus: 'synced' };
-    } catch (error) {
-      return {
-        shareStatus: 'error',
-        shareNote: error instanceof Error ? error.message : 'Could not revoke shared page access.',
-      };
+      if (changed && existing?.userId && !isSelf) throw new HyperProjectCollabError('forbidden');
+      email = next;
     }
+    if (isSelf || !email || email.toLowerCase() === scope.userEmail.trim().toLowerCase()) {
+      return { value: await save(), share: { shareStatus: 'synced' } };
+    }
+
+    const role = requestedRole ?? existing?.role ?? 'member';
+    const nextAccess = change.kind === 'remove' ? null : ROLE_TO_ACCESS[role];
+    let invite = false;
+    let workspaceAccess = false;
+    if (nextAccess !== null) {
+      const members = await this.deps.requestCore(
+        'GetWorkspaceMembers',
+        toBinary(QueryWorkspacePBSchema, create(QueryWorkspacePBSchema, { workspaceId })),
+      );
+      if (members.status !== 0) throw new HyperProjectCollabError('share_failed', 'Could not read workspace members.');
+      const list = fromBinary(RepeatedWorkspaceMemberPBSchema, members.payload).items;
+      const recipient = list.find(m => m.email.toLowerCase() === email.toLowerCase());
+      workspaceAccess = recipient?.role === AFRolePB.Owner || recipient?.role === AFRolePB.Member;
+      if (!recipient) {
+        const caller = list.find(m => m.email.toLowerCase() === scope.userEmail.toLowerCase());
+        invite = change.kind === 'add' && !!change.input.sendWorkspaceInvite && caller?.role === AFRolePB.Owner;
+        if (!invite) return { value: await save(), share: { shareStatus: 'needs_workspace_invite' } };
+      }
+    }
+
+    await this.assertSharingScope(scope, workspaceId);
+    const previous = await this.readPageAccess(projectId, email);
+    if (previous === 'unsupported' && nextAccess !== null) {
+      // Workspace-public projects already sync to members through Core. Never
+      // infer private-page access from workspace membership or an arbitrary error.
+      const section = await this.deps.requestCore(
+        'GetSharedViewSection', toBinary(ViewIdPBSchema, create(ViewIdPBSchema, { value: projectId })),
+      );
+      if (!(workspaceAccess || invite) || section.status !== 0 ||
+          fromBinary(GetSharedViewSectionResponsePBSchema, section.payload).section !== SharedViewSectionPB.PublicSection) {
+        throw new HyperProjectCollabError('share_failed', 'This server requires a workspace member and a project in a public space.');
+      }
+      await this.assertSharingScope(scope, workspaceId);
+    }
+    const accessChanged = previous !== 'unsupported' && previous !== nextAccess;
+    if (accessChanged) {
+      await this.assertSharingScope(scope, workspaceId);
+      await this.writePageAccess(projectId, email, nextAccess);
+    }
+    let value: T;
+    try {
+      if (this.deps.cloud?.identity()?.userId !== scope.currentUserId) throw new HyperProjectCollabError('forbidden');
+      value = await save();
+    } catch (error) {
+      if (accessChanged) {
+        try {
+          await this.assertSharingScope(scope, workspaceId);
+          // Do not overwrite a concurrent change by another project manager.
+          const current = await this.readPageAccess(projectId, email);
+          if (current !== previous && current !== nextAccess) throw new HyperProjectCollabError('share_conflict');
+          await this.assertSharingScope(scope, workspaceId);
+          await this.writePageAccess(projectId, email, previous);
+        } catch {
+          throw new HyperProjectCollabError('share_rollback_failed', 'The contact change failed and page access could not be restored. Check project sharing.');
+        }
+      }
+      throw error;
+    }
+
+    // An emailed workspace invitation cannot be rolled back. Send only after both writes succeeded.
+    if (invite) {
+      await this.assertSharingScope(scope, workspaceId);
+      const sent = await this.deps.requestCore(
+        'InviteWorkspaceMember',
+        toBinary(WorkspaceMemberInvitationPBSchema, create(WorkspaceMemberInvitationPBSchema, {
+          workspaceId, inviteeEmail: email, role: AFRolePB.Member,
+        })),
+      );
+      if (sent.status !== 0) {
+        return { value, share: { shareStatus: 'error', shareNote: 'Contact saved, but the workspace invitation failed.' } };
+      }
+      return { value, share: { shareStatus: 'invited' } };
+    }
+    return { value, share: { shareStatus: nextAccess === null || previous === 'unsupported' ? 'synced' : 'shared' } };
   }
 
   async listContacts(workspaceId: string, query?: string): Promise<HyperContact[]> {
@@ -1051,11 +1166,24 @@ export class HyperProjectCollabService {
       }
       const { channel, room } = existing;
       const roomId = channel.roomId;
-      const [contacts, runs, members] = await Promise.all([
-        this.deps.cloud!.restJson(workspaceId, `/projects/${enc(projectId)}/contacts`, CloudProjectContactListSchema),
+      const readContacts = () => this.deps.cloud!.restJson(
+        workspaceId, `/projects/${enc(projectId)}/contacts`, CloudProjectContactListSchema,
+      );
+      const [initialContacts, runs, members] = await Promise.all([
+        readContacts(),
         this.deps.cloud!.restJson(workspaceId, `/rooms/${enc(roomId)}/runs`, CloudRunListSchema),
         this.deps.cloud!.restJson(workspaceId, '/members', CloudMemberListSchema),
       ]);
+      let contacts = initialContacts;
+      const canReconcile = room.participants.some(p => p.userId === scope.currentUserId && p.role === 'owner') ||
+        contacts.some(c => c.userId === scope.currentUserId && (c.role === 'owner' || c.role === 'lead'));
+      const participants = new Set(room.participants.map(p => p.userId));
+      if (canReconcile && contacts.some(c => c.userId ? !participants.has(c.userId) : Boolean(c.contact.email))) {
+        await this.deps.cloud!.restJson(
+          workspaceId, `/projects/${enc(projectId)}/reconcile`, CloudEnsureResponseSchema, 'POST',
+        );
+        contacts = await readContacts();
+      }
       this.roomLastSeq.set(`${workspaceId}:${roomId}`, room.currentSeq);
       const history = await this.deps.cloud!.restJson(
         workspaceId,
@@ -1080,7 +1208,6 @@ export class HyperProjectCollabService {
 
     const store = this.getStore(scope.accountKey);
     const channel = await store.ensureChannel(workspaceId, projectId, scope.currentUserId, projectName);
-    this.cacheRoom(workspaceId, projectId, channel.roomId);
     const [contacts, history, runs] = await Promise.all([
       store.listProjectContacts(workspaceId, projectId),
       store.getMessages(workspaceId, channel.roomId, { limit: 50 }),
@@ -1143,7 +1270,6 @@ export class HyperProjectCollabService {
       scope.currentUserId,
       patch,
     );
-    this.cacheRoom(workspaceId, projectId, channel.roomId);
     this.emit({ type: 'project_channel_changed', workspaceId, projectId, roomId: channel.roomId });
     return channel;
   }
@@ -1167,44 +1293,15 @@ export class HyperProjectCollabService {
         ...(sanitizedInput.contactId !== undefined ? { contact: undefined } : {}),
       };
       if (payload.contact === undefined) delete payload.contact;
-      await this.ensureCloudChannel(workspaceId, projectId, scope, projectName);
-
-      let targetEmail = sanitizedInput.contact?.email?.trim() ?? '';
-      if (!targetEmail && sanitizedInput.contactId) {
-        const contacts = await this.deps.cloud!
-          .restJson(workspaceId, '/contacts', CloudContactListSchema)
-          .catch(() => [] as HyperContact[]);
-        targetEmail = contacts.find((c) => c.id === sanitizedInput.contactId)?.email.trim() ?? '';
-      }
-
-      let share: { shareStatus: HyperProjectShareStatus; shareNote?: string } = { shareStatus: 'synced' };
-      if (targetEmail && targetEmail.toLowerCase() !== scope.userEmail.toLowerCase()) {
-        share = await this.shareProjectContactInCore(
-          workspaceId,
-          projectId,
-          scope.userEmail,
-          targetEmail,
-          sanitizedInput.role ?? 'member',
-          sendWorkspaceInvite,
-        );
-        if (share.shareStatus === 'error') {
-          throw new HyperProjectCollabError(
-            'share_failed',
-            share.shareNote ?? 'Could not share the project page in HyperTask.',
-          );
-        }
-      }
-
-      const added = await this.deps.cloud!.restJson(
-        workspaceId,
-        `/projects/${enc(projectId)}/contacts`,
-        CloudProjectContactAddedSchema,
-        'POST',
-        payload,
+      validateContactRequest(HyperCloudRest.addProjectContact, payload);
+      const { value: added, share } = await this.changeProjectAccess(
+        scope, workspaceId, projectId, { kind: 'add', input: { ...payload, sendWorkspaceInvite }, projectName },
+        () => this.deps.cloud!.restJson(
+          workspaceId, `/projects/${enc(projectId)}/contacts`, CloudProjectContactAddedSchema, 'POST', payload,
+        ),
       );
       this.cacheRoom(workspaceId, projectId, added.roomId);
-      const member = added.contact;
-      return { member, ...share };
+      return { member: added.contact, ...share };
     }
 
     const store = this.getStore(scope.accountKey);
@@ -1234,39 +1331,15 @@ export class HyperProjectCollabService {
     };
 
     if (scope.mode === 'cloud') {
-      let share: { shareStatus: HyperProjectShareStatus; shareNote?: string } = { shareStatus: 'synced' };
-      if (sanitizedPatch.role !== undefined) {
-        const existingList = await this.deps.cloud!.restJson(
-          workspaceId,
-          `/projects/${enc(projectId)}/contacts`,
-          CloudProjectContactListSchema,
-        );
-        const existing = existingList.find((item) => item.contactId === contactId);
-        const targetEmail = sanitizedPatch.contact?.email?.trim() || existing?.contact.email.trim() || '';
-        if (targetEmail && targetEmail.toLowerCase() !== scope.userEmail.toLowerCase()) {
-          share = await this.shareProjectContactInCore(
-            workspaceId,
-            projectId,
-            scope.userEmail,
-            targetEmail,
-            sanitizedPatch.role,
-            false,
-          );
-          if (share.shareStatus === 'error') {
-            throw new HyperProjectCollabError(
-              'share_failed',
-              share.shareNote ?? 'Could not update project page sharing in HyperTask.',
-            );
-          }
-        }
+      validateContactRequest(HyperCloudRest.updateProjectContact, sanitizedPatch);
+      const save = () => this.deps.cloud!.restJson(
+        workspaceId, `/projects/${enc(projectId)}/contacts/${enc(contactId)}`, HyperProjectContact, 'PATCH', sanitizedPatch,
+      );
+      if (sanitizedPatch.role === undefined && sanitizedPatch.contact?.email === undefined) {
+        return { member: await save(), shareStatus: 'synced' };
       }
-
-      const member = await this.deps.cloud!.restJson(
-        workspaceId,
-        `/projects/${enc(projectId)}/contacts/${enc(contactId)}`,
-        HyperProjectContact,
-        'PATCH',
-        sanitizedPatch,
+      const { value: member, share } = await this.changeProjectAccess(
+        scope, workspaceId, projectId, { kind: 'update', contactId, patch: sanitizedPatch }, save,
       );
       return { member, ...share };
     }
@@ -1291,33 +1364,13 @@ export class HyperProjectCollabService {
   ): Promise<{ shareStatus: HyperProjectShareStatus; shareNote?: string }> {
     const scope = await this.resolveScope(workspaceId);
     if (scope.mode === 'cloud') {
-      const existingList = await this.deps.cloud!.restJson(
-        workspaceId,
-        `/projects/${enc(projectId)}/contacts`,
-        CloudProjectContactListSchema,
+      const { share } = await this.changeProjectAccess(
+        scope, workspaceId, projectId, { kind: 'remove', contactId },
+        () => this.deps.cloud!.restJson(
+          workspaceId, `/projects/${enc(projectId)}/contacts/${enc(contactId)}`, null, 'DELETE',
+        ),
       );
-      const existing = existingList.find((item) => item.contactId === contactId);
-      let unshare: { shareStatus: HyperProjectShareStatus; shareNote?: string } = { shareStatus: 'synced' };
-      if (
-        existing?.workspaceMember &&
-        existing.contact.email.trim() &&
-        existing.contact.email.trim().toLowerCase() !== scope.userEmail.toLowerCase()
-      ) {
-        unshare = await this.unshareProjectContactInCore(projectId, scope.userEmail, existing.contact.email);
-        if (unshare.shareStatus === 'error') {
-          throw new HyperProjectCollabError(
-            'unshare_failed',
-            unshare.shareNote ?? 'Could not revoke shared page access. Contact was kept so you can retry.',
-          );
-        }
-      }
-      await this.deps.cloud!.restJson(
-        workspaceId,
-        `/projects/${enc(projectId)}/contacts/${enc(contactId)}`,
-        null,
-        'DELETE',
-      );
-      return unshare;
+      return share;
     }
 
     const removed = await this.getStore(scope.accountKey).removeProjectContact(workspaceId, projectId, contactId);
@@ -1360,6 +1413,7 @@ export class HyperProjectCollabService {
           botId: bot.id,
           displayName: displayName?.trim() || bot.name,
           capabilities: safeCapabilities,
+          isMainBot: bot.id === mainBotId,
         },
       );
       const room = await this.deps.cloud!.restJson(workspaceId, `/rooms/${enc(roomId)}`, CloudRoomDetailSchema);
@@ -1370,10 +1424,9 @@ export class HyperProjectCollabService {
 
     const store = this.getStore(scope.accountKey);
     const channel = await store.ensureChannel(workspaceId, projectId, scope.currentUserId);
-    const updatedChannel = await store.setAssignedLocalBots(workspaceId, projectId, [
-      ...(channel.assignedLocalBotIds ?? []),
-      bot.id,
-    ]);
+    const updatedChannel = bot.id === mainBotId
+      ? await this.updateProjectSettings(workspaceId, projectId, { mainBotEnabled: true })
+      : await store.setAssignedLocalBots(workspaceId, projectId, [...(channel.assignedLocalBotIds ?? []), bot.id]);
     const { roomBots } = buildLocalProjectBots(localBots, updatedChannel);
     this.emit({ type: 'presence', workspaceId, roomId: updatedChannel.roomId, bots: roomBots });
     return roomBots;
@@ -1404,7 +1457,9 @@ export class HyperProjectCollabService {
     const store = this.getStore(scope.accountKey);
     const channel = await store.ensureChannel(workspaceId, projectId, scope.currentUserId);
     const remaining = (channel.assignedLocalBotIds ?? []).filter((id) => id !== botIdOrContributionId);
-    const updatedChannel = await store.setAssignedLocalBots(workspaceId, projectId, remaining);
+    const updatedChannel = botIdOrContributionId === mainBotId
+      ? await this.updateProjectSettings(workspaceId, projectId, { mainBotEnabled: false })
+      : await store.setAssignedLocalBots(workspaceId, projectId, remaining);
     const { roomBots } = buildLocalProjectBots(localBots, updatedChannel);
     this.emit({ type: 'presence', workspaceId, roomId: updatedChannel.roomId, bots: roomBots });
     return roomBots;
@@ -1468,7 +1523,6 @@ export class HyperProjectCollabService {
 
     const store = this.getStore(scope.accountKey);
     const channel = await store.ensureChannel(workspaceId, projectId, scope.currentUserId);
-    this.cacheRoom(workspaceId, projectId, channel.roomId);
     const { message, created } = await store.appendMessage(workspaceId, channel.roomId, {
       text: input.text,
       author: { kind: 'user', userId: scope.currentUserId },
@@ -1512,7 +1566,7 @@ export class HyperProjectCollabService {
       this.attachRuntime(runtime);
       const settings = runtime.settings();
       const targetBot = settings.bots.find((b) => b.id === input.mentionBotId);
-      if (!targetBot) return null;
+      if (!targetBot || !buildLocalProjectBots(settings.bots, channel).roomBots.some(b => b.botId === targetBot.id)) return null;
 
       let botRoomId = await store.getLocalBotRoom(workspaceId, projectId);
       let room = botRoomId ? settings.rooms.find((r) => r.id === botRoomId) : undefined;
@@ -1582,7 +1636,8 @@ export class HyperProjectCollabService {
         input.text.toLocaleLowerCase().includes(`@${targetBot.id.toLocaleLowerCase()}`) ||
         input.text.toLocaleLowerCase().includes(`@${targetBot.name.toLocaleLowerCase()}`);
       const promptText = alreadyMentioned ? input.text : `@${targetBot.id} ${input.text}`;
-      const clientMessageId = UUID_RE.test(input.clientRequestId) ? input.clientRequestId : randomUUID();
+      // The project idempotency key is room-scoped. Fallback DMs can be shared across projects.
+      const clientMessageId = randomUUID();
 
       this.pendingLocalPosts.set(clientMessageId, baseDispatch);
       let posted: Awaited<ReturnType<HyperBotsRuntime['post']>>;
@@ -1601,6 +1656,7 @@ export class HyperProjectCollabService {
         id: runtimeRun.id,
         workspaceId,
         roomId: channel.roomId,
+        botRoomId,
         ownerId,
         requestedBy: ownerId,
         botId: runtimeRun.botId,
@@ -1742,24 +1798,60 @@ export class HyperProjectCollabService {
     return { ok: true, message: result.message };
   }
 
-  async subscribeProject(workspaceId: string, projectId: string): Promise<void> {
-    const scope = await this.resolveScope(workspaceId);
-    if (scope.mode !== 'cloud' || !this.deps.cloud) return;
-    let roomId = this.projectToRoom.get(`${workspaceId}:${projectId}`);
-    if (!roomId) {
-      const existing = await this.getCloudProject(workspaceId, projectId);
-      if (!existing) return;
-      roomId = existing.channel.roomId;
+  private reconcileDesiredSubscriptions(workspaceId?: string, projectId?: string): void {
+    for (const [key, sub] of this.desiredSubscriptions) {
+      if (workspaceId && sub.workspaceId !== workspaceId) continue;
+      if (projectId && sub.projectId !== projectId) continue;
+      if (!sub.roomId) void this.followProject(key, sub).catch(() => {});
     }
-    const afterSeq = this.roomLastSeq.get(`${workspaceId}:${roomId}`) ?? 0;
-    await this.deps.cloud.subscribe({ workspaceId, roomId, afterSeq });
+  }
+
+  // Boards can mount before a channel exists. Keep their interest until unmount, and
+  // serialize lookups so a membership change during an earlier 404 isn't lost.
+  private followProject(key: string, sub: ProjectSubscription): Promise<void> {
+    const { workspaceId, projectId } = sub;
+    const cloud = this.deps.cloud!;
+    const wanted = () => this.desiredSubscriptions.get(key) === sub && !sub.roomId;
+    const follow = async () => {
+      if (!wanted() || !cloud.identity()) return;
+      const scope = await this.resolveScope(workspaceId);
+      if (!wanted() || scope.mode !== 'cloud') return;
+      const roomId = this.projectToRoom.get(key) ??
+        (await this.getCloudProject(workspaceId, projectId))?.channel.roomId;
+      if (!roomId || !wanted()) return;
+      const afterSeq = this.roomLastSeq.get(`${workspaceId}:${roomId}`) ?? 0;
+      sub.roomId = roomId;
+      try {
+        await cloud.subscribe({ workspaceId, roomId, afterSeq });
+      } catch (error) {
+        if (sub.roomId === roomId && this.desiredSubscriptions.get(key) === sub) {
+          sub.roomId = undefined;
+          await cloud.unsubscribe({ workspaceId, roomId });
+        }
+        throw error;
+      }
+    };
+    const pending = (sub.pending ?? Promise.resolve()).then(follow, follow);
+    sub.pending = pending;
+    return pending;
+  }
+
+  async subscribeProject(workspaceId: string, projectId: string): Promise<void> {
+    if (!this.deps.cloud) return;
+    const key = `${workspaceId}:${projectId}`;
+    const sub = this.desiredSubscriptions.get(key) ?? { workspaceId, projectId, refCount: 0 };
+    this.desiredSubscriptions.set(key, sub);
+    sub.refCount++;
+    if (!sub.roomId) await this.followProject(key, sub);
   }
 
   async unsubscribeProject(workspaceId: string, projectId: string): Promise<void> {
     if (!this.deps.cloud) return;
-    const roomId = this.projectToRoom.get(`${workspaceId}:${projectId}`);
-    if (!roomId) return;
-    await this.deps.cloud.unsubscribe({ workspaceId, roomId });
+    const key = `${workspaceId}:${projectId}`;
+    const sub = this.desiredSubscriptions.get(key);
+    if (!sub || --sub.refCount > 0) return;
+    this.desiredSubscriptions.delete(key);
+    if (sub.roomId) await this.deps.cloud.unsubscribe({ workspaceId, roomId: sub.roomId });
   }
 }
 

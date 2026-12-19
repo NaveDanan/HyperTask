@@ -60,7 +60,6 @@ export function HyperBoardView({ controller, state: databaseState, embeddedHeade
   const focusReturn = useRef<HTMLElement | null>(null);
   const initialized = useRef(false);
   const grouping = useRef(false);
-  const selfBroadcastRows = useRef(new Map<string, number>());
   const workspaceId = useWorkspaceStore(s => s.currentWorkspace?.workspaceId ?? '');
   const selfUserId = useWorkspaceStore(s => (s.userProfile?.id != null ? String(s.userProfile.id) : ''));
   const [owningProject, setOwningProject] = useState<{ projectId: string; projectName: string } | null>(null);
@@ -115,17 +114,16 @@ export function HyperBoardView({ controller, state: databaseState, embeddedHeade
     const api = typeof window !== 'undefined' ? window.hypertask?.hyperProjects : undefined;
     if (!api?.onEvent) return;
     return api.onEvent(event => {
-      if (event.type !== 'project_kanban_updated') return;
-      const matchesView = event.viewId === controller.viewId;
-      const matchesProject = Boolean(owningProject && event.projectId === owningProject.projectId);
-      if (!matchesView && !matchesProject) return;
-      if (selfUserId && event.actorUserId === selfUserId) return;
-      const recentAt = selfBroadcastRows.current.get(event.rowId);
-      if (recentAt && Date.now() - recentAt < 3000) return;
+      if (event.type !== 'project_kanban_updated' || event.workspaceId !== workspaceId) return;
+      if (event.viewId === controller.viewId) {
+        if (selfUserId && event.actorUserId === selfUserId) return;
+      } else if (!controller.state.rows[event.rowId] && !controller.state.views.some(view => view.id === event.viewId)) {
+        return;
+      }
       controller.invalidateRow(event.rowId);
       void controller.refresh();
     });
-  }, [controller, owningProject, selfUserId]);
+  }, [controller, workspaceId, selfUserId]);
   useEffect(() => {
     if (state.status !== 'ready') return;
     // Preload a small card viewport; search uses the retained scan above.
@@ -170,7 +168,6 @@ export function HyperBoardView({ controller, state: databaseState, embeddedHeade
         const api = typeof window !== 'undefined' ? window.hypertask?.hyperProjects : undefined;
         if (!api?.broadcastKanbanUpdate || !workspaceId) return;
         const rowId = String(meta.event.active.id);
-        selfBroadcastRows.current.set(rowId, Date.now());
         const targetGroup = groups.find(g => g.groupId === meta.overContainer);
         const status = targetGroup ? hyperBoardGroupName(targetGroup, groupField?.type === FieldType.Checkbox) : meta.overContainer;
         const taskTitle = hyperBoardTitle(controller.state, rowId) || tr('hyperDatabase.untitled');

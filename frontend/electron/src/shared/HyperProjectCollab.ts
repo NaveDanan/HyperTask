@@ -286,6 +286,7 @@ export const HyperProjectRun = z.object({
   progress: z.number().int().min(0).max(100).nullable(),
   createdAt: HyperProjectTimestamp,
   updatedAt: HyperProjectTimestamp,
+  botRoomId: z.string().max(128).nullable().optional(),
 });
 export type HyperProjectRun = z.infer<typeof HyperProjectRun>;
 

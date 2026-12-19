@@ -118,6 +118,22 @@ function sanitizeAccountFolder(accountKey: string): string {
   return normalized.slice(0, 32);
 }
 
+export function resolveLocalThreadRoot(
+  messages: ReadonlyArray<{ seq: number; replyToSeq?: number | null }>,
+  seq: number,
+): number {
+  const bySeq = new Map(messages.map((m) => [m.seq, m]));
+  const seen = new Set<number>();
+  let currSeq = seq;
+  while (!seen.has(currSeq)) {
+    seen.add(currSeq);
+    const curr = bySeq.get(currSeq);
+    if (curr?.replyToSeq == null) return currSeq;
+    currSeq = curr.replyToSeq;
+  }
+  return seq;
+}
+
 /**
  * Per-account atomic JSON store for local/offline project contacts, channels, messages, reactions, and runs.
  * Path: <baseDir>/<accountKeyPrefix>/state.json (typically <support>/hyper_projects/users/<account>/state.json).
@@ -613,13 +629,8 @@ export class HyperProjectCollabStore {
         if (existing) return { message: existing, created: false };
       }
       const nextSeq = list.length > 0 ? list[list.length - 1]!.seq + 1 : 1;
-      let resolvedReplyToSeq: number | null = input.replyToSeq ?? null;
-      if (resolvedReplyToSeq !== null) {
-        const target = list.find((m) => m.seq === resolvedReplyToSeq);
-        if (target) {
-          resolvedReplyToSeq = target.replyToSeq ?? target.seq;
-        }
-      }
+      const resolvedReplyToSeq: number | null =
+        input.replyToSeq != null ? resolveLocalThreadRoot(list, input.replyToSeq) : null;
       const message: HyperProjectMessage = {
         roomId,
         seq: nextSeq,
@@ -785,7 +796,10 @@ export function buildLocalProjectBots(
 ): { roomBots: HyperProjectBotInfo[]; mainBotId: string | null } {
   const mainBotId = bots[0]?.id ?? null;
   const assignedSet = new Set(channel.assignedLocalBotIds ?? []);
-  if (channel.mainBotEnabled && mainBotId) assignedSet.add(mainBotId);
+  if (mainBotId) {
+    if (channel.mainBotEnabled) assignedSet.add(mainBotId);
+    else assignedSet.delete(mainBotId);
+  }
   const roomBots: HyperProjectBotInfo[] = bots
     .filter((bot) => assignedSet.has(bot.id))
     .map((bot) => ({

@@ -338,6 +338,20 @@ function updateSlice(
   });
 }
 
+function revokeProjectAccess(key: string, slice: HyperProjectChatSlice) {
+  // Invalidate requests made while the account still had access.
+  stateRequestVersions.set(key, (stateRequestVersions.get(key) ?? 0) + 1);
+  approvalRequestVersions.set(key, (approvalRequestVersions.get(key) ?? 0) + 1);
+  contactsCache.delete(key);
+  updateSlice(key, slice.workspaceId, slice.projectId, () => ({
+    ...emptySlice(slice.workspaceId, slice.projectId, slice.projectName),
+    mode: slice.mode,
+    connectionStatus: slice.connectionStatus,
+    accessRevoked: true,
+    error: 'hyperProjectChat.message.accessRevoked',
+  }));
+}
+
 function applyProjectState(
   slice: HyperProjectChatSlice,
   snapshot: HyperProjectState,
@@ -496,6 +510,11 @@ export const useHyperProjectChatStore = create<StoreState>((set, get) => ({
     try {
       const snapshot = await api.getProjectState(workspaceId, projectId, projectName);
       if (stateRequestVersions.get(key) !== reqId) return;
+      const current = get().projects[key];
+      if (!snapshot.channel.roomId && current && (current.channel?.roomId || current.accessRevoked)) {
+        revokeProjectAccess(key, current);
+        return;
+      }
       updateSlice(key, workspaceId, projectId, (slice) =>
         applyProjectState(slice, snapshot, presenceAtStart, key),
       );
@@ -768,11 +787,11 @@ export const useHyperProjectChatStore = create<StoreState>((set, get) => ({
     if (slice.mode === 'local') {
       const botsApi = typeof window !== 'undefined' ? window.hypertask?.hyperBots : undefined;
       if (!botsApi?.open) return;
-      const localBotRoomId = (slice.channel as { localBotRoomId?: string | null }).localBotRoomId || null;
+      const localBotRoomId = slice.channel.localBotRoomId;
       const roomIds = new Set<string>();
       if (localBotRoomId) roomIds.add(localBotRoomId);
       for (const run of slice.runs) {
-        if (run.botId) roomIds.add(`dm-${run.botId}`);
+        roomIds.add(run.botRoomId || `dm-${run.botId}`);
       }
       if (roomIds.size === 0) {
         updateSlice(key, workspaceId, projectId, (s) => (s.approvals.length ? { ...s, approvals: EMPTY_APPROVALS } : s));
@@ -791,8 +810,8 @@ export const useHyperProjectChatStore = create<StoreState>((set, get) => ({
           if (!reply || !reply.ok) continue;
           for (const card of reply.value.approvals ?? []) {
             if (card.status !== 'pending') continue;
-            const matchesRoom = localBotRoomId ? card.roomId === localBotRoomId : roomIds.has(card.roomId);
-            if (!matchesRoom && !runIds.has(card.runId)) continue;
+            // A fallback bot DM may contain unrelated personal and project approvals.
+            if (card.roomId !== localBotRoomId && !runIds.has(card.runId)) continue;
             byId.set(card.id, card);
           }
         }
@@ -882,7 +901,7 @@ export const useHyperProjectChatStore = create<StoreState>((set, get) => ({
             : findKeysByRoom(event.workspaceId, event.roomId);
         for (const key of targetKeys) {
           const slice = get().projects[key];
-          if (!slice) continue;
+          if (!slice || slice.accessRevoked || (slice.channel?.roomId && slice.channel.roomId !== event.roomId)) continue;
           updateSlice(key, slice.workspaceId, slice.projectId, (s) => ({
             ...s,
             messages: mergeMessages(s.messages, [event.message]),
@@ -950,11 +969,20 @@ export const useHyperProjectChatStore = create<StoreState>((set, get) => ({
         }
         break;
       }
+      case 'project_membership_changed':
       case 'project_contacts_changed':
       case 'project_channel_changed': {
         const key = getHyperProjectKey(event.workspaceId, event.projectId);
-        if (projects[key]) {
-          void get().loadProjectState(event.workspaceId, event.projectId, projects[key]!.projectName, true);
+        const slice = projects[key];
+        if (!slice) break;
+        if (event.type === 'project_membership_changed' && event.action === 'removed') {
+          revokeProjectAccess(key, slice);
+        } else if (refCounts.has(key)) {
+          // Accept messages delivered after the new grant while the history snapshot is in flight.
+          if (slice.accessRevoked && event.type === 'project_membership_changed' && event.action === 'added') {
+            updateSlice(key, event.workspaceId, event.projectId, s => ({ ...s, accessRevoked: false, loading: true, error: null }));
+          }
+          void get().loadProjectState(event.workspaceId, event.projectId, slice.projectName, true);
         }
         break;
       }
@@ -962,16 +990,7 @@ export const useHyperProjectChatStore = create<StoreState>((set, get) => ({
         const targetKeys = findKeysByRoom(event.workspaceId, event.roomId);
         for (const key of targetKeys) {
           const slice = get().projects[key];
-          if (!slice) continue;
-          updateSlice(key, slice.workspaceId, slice.projectId, (s) => ({
-            ...s,
-            messages: EMPTY_MESSAGES,
-            outbox: EMPTY_OUTBOX,
-            runs: EMPTY_RUNS,
-            approvals: EMPTY_APPROVALS,
-            accessRevoked: true,
-            error: 'hyperProjectChat.message.accessRevoked',
-          }));
+          if (slice) revokeProjectAccess(key, slice);
         }
         break;
       }

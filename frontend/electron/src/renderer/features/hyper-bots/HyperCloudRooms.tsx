@@ -246,7 +246,7 @@ function HyperCloudRoom({ workspaceId, roomId, userId, localBots, onRevoked }: {
   const actor = (id: string) => id === userId ? tr('hyperBots.message.you') : members.find(member => member.userId === id)?.name || members.find(member => member.userId === id)?.email || tr('hyperBots.rooms.member');
   const query = body.slice(0, composer.current?.selectionStart ?? body.length).match(/(?:^|\s)@([^\n@]*)$/u)?.[1]?.toLocaleLowerCase() ?? '';
   const suggestions = detail.bots.filter(bot => bot.displayName.toLocaleLowerCase().includes(query));
-  const owner = detail.participants.some(person => person.userId === userId && person.role === 'owner');
+  const owner = !detail.projectId && detail.participants.some(person => person.userId === userId && person.role === 'owner');
 
   return <section aria-label={detail.name} className="flex min-h-0 min-w-0 flex-col">
     <header className="border-b px-4 py-3">
@@ -339,7 +339,9 @@ function HyperCloudRoomSettings({ detail, workspaceId, roomId, userId, owner, me
   const bot = localBots.find(row => row.id === botId);
   const sharedTools = bot?.tools.filter(tool => !hyperBotIsFileTool(tool)) ?? [];
   const availableMembers = members.filter(member => !detail.participants.some(person => person.userId === member.userId));
-  const availableBots = localBots.filter(row => !detail.bots.some(shared => shared.ownerId === userId && shared.botId === row.id));
+  // The project settings control its main bot. Only offer other bots here.
+  const availableBots = localBots.filter((row, index) => !(detail.projectId && index === 0) &&
+    !detail.bots.some(shared => shared.ownerId === userId && shared.botId === row.id));
   const memberName = (id: string) => {
     const member = members.find(row => row.userId === id);
     return id === userId ? tr('hyperBots.message.you') : member?.name || member?.email || tr('hyperBots.rooms.member');
