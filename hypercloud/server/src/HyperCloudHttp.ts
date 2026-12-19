@@ -161,6 +161,9 @@ export function hyperCloudHttp(services: HttpServices) {
         if (!services.projects || subAction !== undefined) throw HyperCloudMissing();
         if (id === undefined && method === 'GET') return respond(res, 200, await services.projects.listProjects(actor));
         const key = { userId: actor.userId, ...parseHyperCloudInput(R.projectParams, { workspaceId, projectId: id }) };
+        if (action === undefined && method === 'GET') {
+          return respond(res, 200, await services.projects.getProject(key));
+        }
         if (action === undefined && method === 'PATCH') {
           return respond(res, 200, await services.projects.updateProject(key, await body(req, R.updateProject)));
         }

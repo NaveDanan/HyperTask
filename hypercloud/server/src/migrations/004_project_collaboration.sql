@@ -72,3 +72,47 @@ CREATE TABLE hypercloud.project_contacts (
   PRIMARY KEY (workspace_id, project_id, contact_id)
 );
 CREATE INDEX project_contacts_by_contact ON hypercloud.project_contacts (workspace_id, contact_id);
+
+CREATE FUNCTION hypercloud.can_manage_project(wid uuid, pid uuid, member uuid) RETURNS boolean
+LANGUAGE plpgsql STABLE AS $$
+DECLARE
+  caller_uid bigint;
+  caller_role text;
+  collab_owner bigint;
+  collab_exists boolean;
+BEGIN
+  IF NOT hypercloud.is_workspace_member(wid, member) THEN
+    RETURN false;
+  END IF;
+  SELECT u.uid, r.name INTO caller_uid, caller_role
+  FROM public.af_workspace_member m
+    JOIN public.af_user u ON u.uid = m.uid
+    JOIN public.af_workspace w ON w.workspace_id = m.workspace_id
+    LEFT JOIN public.af_roles r ON r.id = m.role_id
+  WHERE m.workspace_id = wid AND u.uuid = member
+    AND u.deleted_at IS NULL AND w.deleted_at IS NULL
+  LIMIT 1;
+  IF caller_uid IS NULL THEN
+    RETURN false;
+  END IF;
+  SELECT true, c.owner_uid INTO collab_exists, collab_owner
+  FROM public.af_collab c
+  WHERE c.oid = pid AND c.workspace_id = wid AND c.deleted_at IS NULL
+  LIMIT 1;
+  IF COALESCE(collab_exists, false) THEN
+    RETURN COALESCE(collab_owner = caller_uid, false)
+      OR COALESCE(caller_role = 'Owner', false)
+      OR EXISTS (
+        SELECT 1 FROM public.af_collab_member cm
+          JOIN public.af_permissions p ON p.id = cm.permission_id
+        WHERE cm.uid = caller_uid AND cm.oid = pid::text AND p.name = 'Full access'
+      );
+  END IF;
+  RETURN COALESCE(caller_role IN ('Owner', 'Member'), false)
+    AND NOT EXISTS (
+      SELECT 1 FROM public.af_collab_member cm
+        JOIN public.af_permissions p ON p.id = cm.permission_id
+      WHERE cm.uid = caller_uid AND cm.oid = pid::text AND p.name <> 'Full access'
+    );
+END;
+$$;

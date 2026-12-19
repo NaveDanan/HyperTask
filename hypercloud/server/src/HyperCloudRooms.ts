@@ -272,8 +272,15 @@ export class HyperCloudRooms {
         WHERE room_id = $1 AND author_id = $2 AND client_request_id = $3`, [key.roomId, key.userId, input.clientRequestId]);
       if (existing) {
         const existingReply = existing.reply_to_seq == null ? null : Number(existing.reply_to_seq);
+        let expectedReply: number | null = input.replyToSeq ?? null;
+        if (expectedReply !== null && existingReply !== expectedReply) {
+          const target = await one<{ seq: string; reply_to_seq: string | null }>(tx.db,
+            'SELECT seq, reply_to_seq FROM hypercloud.messages WHERE room_id = $1 AND seq = $2',
+            [key.roomId, expectedReply]);
+          if (target) expectedReply = target.reply_to_seq != null ? Number(target.reply_to_seq) : Number(target.seq);
+        }
         if (existing.text !== input.text || existing.mention_id !== (input.mentionContributionId ?? null) ||
-            existingReply !== (input.replyToSeq ?? null)) {
+            existingReply !== expectedReply) {
           throw HyperCloudConflict('client_request_id_reused');
         }
         const run = await one<HyperCloudRunRow>(tx.db, `SELECT * FROM hypercloud.runs WHERE room_id = $1 AND trigger_seq = $2`,
@@ -281,10 +288,12 @@ export class HyperCloudRooms {
         const reactions = await loadHyperCloudReactions(tx.db, key.roomId, [existing.seq]);
         return { message: messageView(existing, reactions.get(existing.seq) ?? []), run: run ? runView(run) : null };
       }
+      let replyToSeq: number | undefined;
       if (input.replyToSeq !== undefined) {
-        const target = await one<{ seq: string }>(tx.db,
-          'SELECT seq FROM hypercloud.messages WHERE room_id = $1 AND seq = $2', [key.roomId, input.replyToSeq]);
+        const target = await one<{ seq: string; reply_to_seq: string | null }>(tx.db,
+          'SELECT seq, reply_to_seq FROM hypercloud.messages WHERE room_id = $1 AND seq = $2', [key.roomId, input.replyToSeq]);
         if (!target) throw HyperCloudMissing();
+        replyToSeq = target.reply_to_seq != null ? Number(target.reply_to_seq) : Number(target.seq);
       }
       const bot = input.mentionContributionId
         ? await one<HyperCloudBotRow>(tx.db, `SELECT b.* FROM hypercloud.contributions b
@@ -294,7 +303,7 @@ export class HyperCloudRooms {
       if (input.mentionContributionId && !bot) throw HyperCloudMissing();
       const message = await appendHyperCloudMessage(tx, {
         ...key, authorId: key.userId, text: input.text, clientRequestId: input.clientRequestId,
-        mentionId: input.mentionContributionId, replyToSeq: input.replyToSeq,
+        mentionId: input.mentionContributionId, replyToSeq,
       });
       const run = bot ? await enqueueHyperCloudRun(tx, {
         ...key, ownerId: bot.owner_id, requestedBy: key.userId, botId: bot.bot_id, prompt: input.text, bot, triggerSeq: message.seq,

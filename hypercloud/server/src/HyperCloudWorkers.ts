@@ -163,9 +163,19 @@ export class HyperCloudWorkers {
           started_at = CASE WHEN $2 = 'running' THEN COALESCE(started_at, clock_timestamp()) ELSE started_at END,
           lease_until = CASE WHEN $4 THEN NULL ELSE lease_until END
         WHERE id = $1 RETURNING *`, [run.id, input.status, progress, terminal]))!;
-      if (run.room_id && input.result) await appendHyperCloudMessage(tx, {
-        workspaceId: run.workspace_id, roomId: run.room_id, authorId: run.owner_id, text: input.result, run,
-      });
+      if (run.room_id && input.result) {
+        let replyToSeq: number | undefined;
+        if (run.trigger_seq !== null) {
+          const trigger = await one<{ seq: string; reply_to_seq: string | null }>(tx.db,
+            'SELECT seq, reply_to_seq FROM hypercloud.messages WHERE room_id = $1 AND seq = $2',
+            [run.room_id, run.trigger_seq]);
+          if (trigger?.reply_to_seq != null) replyToSeq = Number(trigger.reply_to_seq);
+        }
+        await appendHyperCloudMessage(tx, {
+          workspaceId: run.workspace_id, roomId: run.room_id, authorId: run.owner_id,
+          text: input.result, run, replyToSeq,
+        });
+      }
       recordRunChange(tx, updated);
       return workerRunView(updated);
     });
