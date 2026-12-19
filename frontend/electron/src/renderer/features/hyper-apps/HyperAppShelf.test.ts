@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { parseHyperApp } from '@shared/HyperAppProgram';
-import { hyperReviseAppData } from './HyperAppShelf';
+import { hyperLogSummary, hyperReviseAppData } from './HyperAppShelf';
 
 const source = [
   'root = HyperApp("Trip","plane","ocean","Pack and track expenses",[costs,pack])',
@@ -11,7 +11,7 @@ const source = [
 const current = parseHyperApp(source);
 const data = {
   'log:costs': [{ id: 'lunch', values: ['20', 'Food'] }],
-  'list:pack': [{ text: 'Keys', checked: '2026-12-19' }, { text: 'Camera', checked: '' }, { text: 'Charger', checked: '' }],
+  'list:pack': [{ text: 'Keys', checked: '2026-12-19', manual: false }, { text: 'Camera', checked: '', manual: false }, { text: 'Charger', checked: '', manual: true }],
 };
 
 it('maps entries by field name and type when a log is extended or reordered', () => {
@@ -26,7 +26,7 @@ it('maps entries by field name and type when a log is extended or reordered', ()
 it('applies checklist revisions while retaining manual additions, removals and checks', () => {
   const revised = parseHyperApp(source.replace('"Keys","Camera"', '"Passport","Keys"'));
   expect(hyperReviseAppData(data, current, revised)?.['list:pack']).toEqual([
-    { text: 'Passport', checked: '' }, { text: 'Keys', checked: '2026-12-19' }, { text: 'Charger', checked: '' },
+    { text: 'Passport', checked: '', manual: false }, data['list:pack'][0], data['list:pack'][2],
   ]);
 });
 
@@ -46,6 +46,23 @@ it('keeps a second occurrence added by hand even if its matching starter is remo
   expect(hyperReviseAppData(duplicate, current, current)).toEqual(duplicate);
   const revised = parseHyperApp(source.replace('"Camera"', '"Phone"'));
   expect(hyperReviseAppData(duplicate, current, revised)?.['list:pack']).toEqual([
-    data['list:pack'][0], { text: 'Phone', checked: '' }, data['list:pack'][2], extra,
+    data['list:pack'][0], { text: 'Phone', checked: '', manual: false }, data['list:pack'][2], extra,
   ]);
+});
+
+it('preserves checked rows of unknown origin when removing a starter with the same text', () => {
+  const row = { text: 'Camera', checked: '2026-12-20' };
+  const removed = parseHyperApp(source.replace('"Camera",', ''));
+  expect(hyperReviseAppData({ 'list:pack': [row] }, current, removed)?.['list:pack']).toEqual([row]);
+});
+
+it('resets stale summaries when an empty log is redesigned or removed', () => {
+  const cleared = { 'log:costs': [], 'summary:costs': { amount: 'Amount:number', category: 'Category:category' } };
+  const budget = parseHyperApp(source.replace('Amount:number', 'Budget:number'));
+  const both = parseHyperApp(source.replace('"Amount:number"', '"Budget:number","Amount:number"'));
+  const updated = hyperReviseAppData(cleared, current, budget)!;
+  const restored = hyperReviseAppData(updated, budget, both)!;
+  expect(hyperLogSummary(both.widgets[0]!.fields!, restored['summary:costs']).amount).toBe('Budget:number');
+  const listOnly = parseHyperApp(source.replace('costs,pack', 'pack').replace(/costs = .+\n/, ''));
+  expect(hyperReviseAppData(cleared, current, listOnly)).not.toHaveProperty('summary:costs');
 });
