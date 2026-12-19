@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { withHyperTestLocale } from '@/i18n/HyperLocaleTestHelpers';
 import { HyperBotFileCard } from '@/features/hyper-bots/HyperBotFileCard';
 import { HyperBotsComposer } from '@/features/hyper-bots/HyperBotComposer';
 import { HyperBotFilesView, hyperBotFilesViewKey } from '@/features/hyper-bots/HyperBotFilesView';
@@ -61,10 +62,50 @@ afterEach(() => {
 
 describe('HyperFolderBrowser helpers', () => {
   it('formats byte sizes cleanly across B, KB, and MB', () => {
+    expect([-1, NaN, Infinity].map(hyperFormatFileSize)).toEqual(['0 B', '0 B', '0 B']);
     expect(hyperFormatFileSize(0)).toBe('0 B');
     expect(hyperFormatFileSize(691)).toBe('691 B');
+    expect(hyperFormatFileSize(1023)).toBe('1023 B');
+    expect(hyperFormatFileSize(1024)).toBe('1 KB');
+    expect(hyperFormatFileSize(1536)).toBe('2 KB');
     expect(hyperFormatFileSize(9216)).toBe('9 KB');
+    expect(hyperFormatFileSize(1024 * 1024)).toBe('1.0 MB');
     expect(hyperFormatFileSize(2 * 1024 * 1024 + 512 * 1024)).toBe('2.5 MB');
+  });
+
+  it('reuses number and date formatters across rows', () => {
+    const numbers = vi.spyOn(Intl, 'NumberFormat');
+    const dates = vi.spyOn(Intl, 'DateTimeFormat');
+    try {
+      for (const file of sampleFiles) {
+        hyperFormatFileSize(file.size);
+        hyperFormatFileSize(file.size + 1024 * 1024);
+        hyperFormatFileDate(file.modifiedAt);
+      }
+      expect(numbers.mock.calls.length).toBeLessThanOrEqual(2);
+      expect(dates.mock.calls.length).toBeLessThanOrEqual(1);
+    } finally {
+      numbers.mockRestore();
+      dates.mockRestore();
+    }
+  });
+
+  it('follows locale changes for numbers, units and dates', async () => {
+    const iso = '2026-12-04T06:00:00.000Z';
+    const date = (locale: string) => new Intl.DateTimeFormat(locale, {
+      year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+    }).format(new Date(iso));
+    const mb = 1024 * 1024;
+    await withHyperTestLocale('de-DE', () => {
+      expect(hyperFormatFileSize(2.5 * mb)).toBe('2,5 MB');
+      expect(hyperFormatFileDate(iso)).toBe(date('de-DE'));
+    });
+    await withHyperTestLocale('he', () => {
+      expect(hyperFormatFileSize(2.5 * mb)).toBe('2.5 מ״ב');
+      expect(hyperFormatFileDate(iso)).toBe(date('he'));
+    });
+    expect(hyperFormatFileSize(2.5 * mb)).toBe('2.5 MB');
+    expect(hyperFormatFileDate(iso)).toBe(date('en-US'));
   });
 
   it('formats valid ISO timestamps and degrades cleanly on missing/invalid dates', () => {
@@ -108,6 +149,20 @@ describe('HyperFolderBrowser helpers', () => {
     expect(hyperFilterFolderFiles(withProject, 'pdf').map(f => f.name)).toEqual(['inspection-report.pdf']);
     expect(hyperFilterFolderFiles(withProject, 'apollo').map(f => f.name)).toEqual(['notes.txt']);
     expect(hyperFilterFolderFiles(withProject, 'nonexistent')).toEqual([]);
+  });
+
+  it('breaks numeric and case ties by name, keeping file and folder tie directions distinct', () => {
+    const names = ['file-02.txt', 'file-2.txt', 'File-2.txt', 'file-10.txt'];
+    const files = names.toReversed().map(name => ({ name, size: 1 }));
+    const folders = files.map(file => ({ ...file, path: file.name, itemCount: 1 }));
+    expect(hyperSortFolderFiles(files, 'name', 'asc').map(f => f.name)).toEqual(names);
+    expect(hyperSortFolderFiles(files, 'size', 'desc').map(f => f.name)).toEqual(names);
+    expect(hyperSortFolderEntries(folders, 'size', 'desc').map(f => f.name)).toEqual(names.toReversed());
+  });
+
+  it('compares extensions of the same type as text without numeric ordering', () => {
+    const files = [{ name: 'a.x2', size: 1 }, { name: 'z.x10', size: 1 }];
+    expect(hyperSortFolderFiles(files, 'type', 'asc')).toEqual(files.toReversed());
   });
 
   it('sorts files by name, size, modified date, and type in ascending and descending order', () => {
