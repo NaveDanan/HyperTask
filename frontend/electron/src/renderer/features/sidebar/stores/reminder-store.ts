@@ -4,7 +4,7 @@ import { ReminderPBSchema, type ReminderPB } from '@shared/protobuf/hyper-user/r
 import type { ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { DocumentEventOpenDocument, UserEventGetAllReminders, UserEventRemoveReminder, UserEventUpdateReminder } from '@/backend/events';
 import { ViewBackendService } from '@/features/view/view-service';
-import { hyperReminderInInbox } from '@shared/HyperReminderInbox';
+import { hyperRemindersInInbox } from '@shared/HyperReminderInbox';
 
 /** ReminderMetaKeys (user/application/reminder/reminder_extension.dart). */
 export const ReminderMetaKeys = {
@@ -94,19 +94,28 @@ const allReminders = () => uniqueReminders([...get().serverReminders, ...get().r
 export const unreadReminderCount = (state: ReminderState) => state.reminders.filter((r) => !r.isRead).length;
 
 let allViews: ViewPB[] = [];
+// A batch can still be waiting for a document when the sidebar switches workspaces or is disposed.
+let generation = 0;
 let timer: number | undefined;
 let onFocus: (() => void) | null = null;
 
-/** checkReminderAvailable: due (or read), its view exists, and for documents the mention still exists (shared rule). */
-function checkReminderAvailable(reminder: ReminderPB, reminderIds: Set<string>): Promise<boolean> {
-  return hyperReminderInInbox(reminder, reminderIds, {
+function resetReminders() {
+  generation++;
+  allViews = [];
+  set({ reminders: [], serverReminders: [] });
+}
+
+function availableReminders(reminders: ReminderPB[], reminderIds?: Set<string>) {
+  const gen = generation;
+  return hyperRemindersInInbox(reminders, {
     now: Date.now(),
     view: (viewId) => allViews.find((v) => v.id === viewId),
     openDocument: async (documentId) => {
+      if (gen !== generation) return null;
       const doc = await DocumentEventOpenDocument({ documentId });
       return doc.ok ? doc.value : null;
     },
-  });
+  }, reminderIds);
 }
 
 function periodicCheck() {
@@ -116,7 +125,8 @@ function periodicCheck() {
 
 export const reminderActions = {
   /** ReminderEvent.started → refresh. Also starts the 30 s refresh timer the bloc owns. */
-  started() {
+  started({ workspaceChanged = false } = {}) {
+    if (workspaceChanged) resetReminders();
     if (timer === undefined) {
       periodicCheck();
       // AppLifecycleListener.onResume → resetTimer.
@@ -131,21 +141,20 @@ export const reminderActions = {
     timer = undefined;
     if (onFocus) window.removeEventListener('focus', onFocus);
     onFocus = null;
-    allViews = [];
-    set({ reminders: [], serverReminders: [] });
+    resetReminders();
   },
 
   async refresh() {
+    const gen = generation;
     const result = await UserEventGetAllReminders();
+    if (gen !== generation) return;
     const views = await ViewBackendService.getAllViews();
+    if (gen !== generation) return;
     if (views.ok) allViews = views.value.items;
     if (!result.ok) return;
     const reminders = result.value.items;
-    const ids = new Set(reminders.map((r) => r.id));
-    const available: ReminderPB[] = [];
-    for (const r of reminders) {
-      if (await checkReminderAvailable(r, ids)) available.push(r);
-    }
+    const available = await availableReminders(reminders);
+    if (gen !== generation) return;
     set({ reminders: normalizeReminders(available), serverReminders: reminders });
   },
 
@@ -155,14 +164,16 @@ export const reminderActions = {
   },
 
   async update(update: ReminderUpdate) {
+    const gen = generation;
     const reminder = allReminders().find((r) => r.id === update.id);
     if (!reminder) return;
     const next = mergeReminderUpdate(update, reminder);
     const result = await UserEventUpdateReminder(next);
-    if (!result.ok) return;
+    if (!result.ok || gen !== generation) return;
     const ids = new Set(allReminders().map((r) => r.id));
     const index = get().reminders.findIndex((r) => r.id === next.id);
-    const available = await checkReminderAvailable(next, ids);
+    const [available] = await availableReminders([next], ids);
+    if (gen !== generation) return;
     if (index === -1) {
       if (available) setReminders([...get().reminders, next]);
       return;

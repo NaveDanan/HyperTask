@@ -1,5 +1,6 @@
 import { create, toBinary } from '@bufbuild/protobuf';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DocumentDataPBSchema } from '@shared/protobuf/hyper-document/entities_pb';
 import { FolderNotification } from '@shared/protobuf/hyper-folder/notification_pb';
 import {
   SectionViewPBSchema,
@@ -21,7 +22,7 @@ vi.mock('@/backend/notifications', async () => (await import('../test/mocks')).n
 vi.mock('@/startup/kv', async () => (await import('../test/mocks')).kvMock());
 
 const events = await import('@/backend/events');
-const { notify, resetKv } = await import('../test/mocks');
+const { flush, notify, resetKv } = await import('../test/mocks');
 const favorites = await import('./favorite-store');
 const reminders = await import('./reminder-store');
 const sections = await import('./sections-store');
@@ -122,6 +123,88 @@ describe('FavoriteBloc', () => {
 
 const reminder = (id: string, scheduledAtS: number, extra: { isRead?: boolean; meta?: Record<string, string> } = {}): ReminderPB =>
   create(ReminderPBSchema, { id, objectId: 'doc', scheduledAt: BigInt(scheduledAtS), ...extra });
+
+describe('ReminderBloc inbox', () => {
+  const { reminderActions, useReminderStore } = reminders;
+  const open = vi.mocked(events.DocumentEventOpenDocument);
+  const seed = (items: ReminderPB[], views = [view('doc'), view('page')]) => {
+    vi.mocked(events.UserEventGetAllReminders).mockResolvedValueOnce(ok({ items }) as never);
+    vi.mocked(events.FolderEventGetAllViews).mockResolvedValueOnce(ok({ items: views }) as never);
+  };
+  beforeEach(() => {
+    open.mockClear();
+    vi.stubGlobal('window', { clearInterval, setInterval, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  });
+  afterEach(() => {
+    reminderActions.dispose();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('opens each eligible page once per refresh and rechecks the current block on update', async () => {
+    const due = (id: string, objectId: string, block_id: string) => create(ReminderPBSchema, { id, objectId, scheduledAt: 1n, meta: { block_id } });
+    const later = reminder('later', 100, { meta: { block_id: 'a' } });
+    const items = [due('first', 'doc', 'a'), due('other', 'page', 'a'), due('last', 'doc', 'b'),
+      due('missing', 'doc', 'gone'), later, { ...later, id: 'read', isRead: true }];
+    seed(items);
+    const mention = (reminder_id: string) => JSON.stringify([{ insert: '@', attributes: { mention: { reminder_id } } }]);
+    const doc = create(DocumentDataPBSchema, {
+      blocks: { a: { oneOfExternalId: { case: 'externalId', value: 'a' } }, b: { oneOfExternalId: { case: 'externalId', value: 'b' } } },
+      meta: { textMap: { a: mention('later'), b: mention('last') } },
+    });
+    open.mockResolvedValueOnce(ok(doc)).mockResolvedValueOnce(ok(doc));
+    vi.spyOn(Date, 'now').mockReturnValue(Number(later.scheduledAt) * 1000);
+    await reminderActions.refresh();
+    const visible = () => useReminderStore.getState().reminders.map(r => r.id);
+    expect(visible()).toEqual(['first', 'other', 'last', 'read']);
+    expect(useReminderStore.getState().serverReminders).toEqual(items);
+    expect(open.mock.calls.map(([payload]) => payload.documentId)).toEqual(['doc', 'page']);
+
+    open.mockResolvedValueOnce(ok(doc));
+    await reminderActions.update({ id: 'first', isRead: true });
+    expect(useReminderStore.getState().reminders[0].isRead).toBe(true);
+    open.mockRejectedValueOnce(new Error('IPC disconnected'));
+    await expect(reminderActions.update({ id: 'first', isRead: false })).rejects.toThrow('IPC disconnected');
+    expect(visible()).toEqual(['first', 'other', 'last', 'read']);
+    open.mockResolvedValueOnce(ok(create(DocumentDataPBSchema)));
+    await reminderActions.update({ id: 'first', isRead: false });
+    expect(visible()).toEqual(['other', 'last', 'read']);
+    expect(open).toHaveBeenCalledTimes(5);
+  });
+
+  it.each(['dispose', 'switch workspace'])('stops a pending batch on %s', async (action) => {
+    const first = reminder('first', 1, { meta: { block_id: 'a' } });
+    seed([first, { ...first, id: 'other', objectId: 'page' }]);
+    open.mockImplementationOnce(async () => {
+      if (action === 'dispose') reminderActions.dispose();
+      else {
+        seed([]);
+        vi.mocked(events.UserEventGetCloudConfig).mockResolvedValueOnce(ok({ serverUrl: 'https://self.hosted' }) as never);
+        await workspace.workspaceActions.openWorkspace('new', 0);
+        await flush();
+      }
+      return ok(create(DocumentDataPBSchema));
+    });
+    await reminderActions.refresh();
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(useReminderStore.getState().serverReminders).toEqual([]);
+  });
+
+  it('keeps a pending read update when the sidebar remounts in the same workspace', async () => {
+    const item = reminder('r', 1);
+    const grid = { ...view('doc'), layout: ViewLayoutPB.Grid };
+    seed([item], [grid]);
+    await reminderActions.refresh();
+    seed([item], [grid]);
+    vi.mocked(events.UserEventUpdateReminder).mockImplementationOnce(async () => {
+      reminderActions.started();
+      await flush();
+      return ok(undefined);
+    });
+    await reminderActions.update({ id: item.id, isRead: true });
+    expect(useReminderStore.getState().reminders[0].isRead).toBe(true);
+  });
+});
 
 describe('ReminderBloc', () => {
   it('orders past reminders before upcoming ones, each by time', () => {
