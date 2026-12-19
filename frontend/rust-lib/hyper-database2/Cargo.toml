@@ -50,7 +50,8 @@ strum = "0.25"
 strum_macros = "0.25"
 validator = { workspace = true, features = ["derive"] }
 tokio-util.workspace = true
-moka = { version = "0.12.8", features = ["future"] }
+# Use std::time::Instant to avoid Quanta's clock calibration on the first database open.
+moka = { version = "0.12.8", default-features = false, features = ["atomic64", "future"] }
 uuid.workspace = true
 
 [dev-dependencies]
