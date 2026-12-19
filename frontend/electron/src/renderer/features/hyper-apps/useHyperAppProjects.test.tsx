@@ -181,7 +181,18 @@ it.each([
   expect(data.tasks[0]?.done).toBe(true);
 });
 
-it('includes progress when the same database row was already read from a linked Kanban', async () => {
+it('uses the single start date of a Gantt milestone as its due date without a progress field', async () => {
+  const original = vi.mocked(backend.views.getView).getMockImplementation()!;
+  vi.mocked(backend.views.getView).mockImplementation(id => id === 'plan'
+    ? ok(view(id, 'Design', ViewLayoutPB.Grid, { hyper_layout: 'gantt', hyper_gantt: {
+      start_field_id: 'd', end_field_id: null, progress_field_id: null,
+    } }))
+    : original(id));
+  await select('Design');
+  expect(data.tasks[0]).toMatchObject({ title: 'Design review', due: '2026-11-17', done: false });
+});
+
+it('includes Gantt progress and milestone dates when a linked Kanban already read the row', async () => {
   progress = [1];
   const original = vi.mocked(backend.views.getView).getMockImplementation()!;
   vi.mocked(backend.views.getView).mockImplementation(id => id === 'linked'
@@ -189,5 +200,5 @@ it('includes progress when the same database row was already read from a linked 
     : original(id));
   await select('Release');
   expect(data.tasks).toHaveLength(1);
-  expect(data.tasks[0]).toMatchObject({ id: 'release:row', title: 'Ship Sam', done: true });
+  expect(data.tasks[0]).toMatchObject({ id: 'release:row', title: 'Ship Sam', done: true, due: '2026-11-17' });
 });
