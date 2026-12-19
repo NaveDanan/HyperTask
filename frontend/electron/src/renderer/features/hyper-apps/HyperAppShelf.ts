@@ -12,6 +12,13 @@ const record = z.object({
 
 export type HyperSavedApp = z.infer<typeof record>;
 
+export function hyperLogSummary(fields: string[], saved?: unknown) {
+  const previous = saved as { amount?: string; category?: string } | undefined;
+  const field = (type: 'number' | 'category', name?: string) =>
+    name && fields.includes(name) ? name : fields.find(value => value.endsWith(':' + type));
+  return { amount: field('number', previous?.amount), category: field('category', previous?.category) };
+}
+
 /** Derive a preview copy. The saved app stays intact until the owner accepts the revision. */
 export function hyperReviseAppData(data: HyperSavedApp['data'], current: HyperAppProgram, next: HyperAppProgram) {
   const revised = { ...data };
@@ -24,16 +31,24 @@ export function hyperReviseAppData(data: HyperSavedApp['data'], current: HyperAp
       if (!fields || before.fields.some(field => !fields.includes(field))) return undefined;
       const order = fields.map(field => before.fields!.indexOf(field));
       revised[log] = rows.map(row => ({ ...row, values: order.map(i => row.values[i] ?? '') }));
+      const summary = 'summary:' + before.id;
+      revised[summary] = hyperLogSummary(before.fields, data[summary]);
     }
     if (before.items && after?.items && Array.isArray(data[list])) {
-      const remaining = [...data[list]] as { text: string; checked: string }[];
-      const items = after.items.flatMap(text => {
-        const index = remaining.findIndex(item => item.text === text);
-        if (index >= 0) return remaining.splice(index, 1);
-        // A missing item from the old definition was manually removed.
-        return before.items!.includes(text) ? [] : [{ text, checked: '' }];
+      if (JSON.stringify(before.items) === JSON.stringify(after.items)) continue;
+      // Match old starters once each. Extra copies, even with identical labels, belong to the owner.
+      const remaining = [...data[list]] as { text: string; checked: string; manual?: boolean }[];
+      const starters = before.items.map(text => {
+        const index = remaining.findIndex(item => !item.manual && item.text === text);
+        return { text, item: index >= 0 ? remaining.splice(index, 1)[0] : undefined };
       });
-      revised[list] = [...items, ...remaining.filter(item => !before.items!.includes(item.text))];
+      const items = after.items.flatMap(text => {
+        const index = starters.findIndex(starter => starter.text === text);
+        if (index < 0) return [{ text, checked: '' }];
+        const item = starters.splice(index, 1)[0]!.item;
+        return item ? [item] : []; // Respect manually removed starters.
+      });
+      revised[list] = [...items, ...remaining];
     }
   }
   return revised;

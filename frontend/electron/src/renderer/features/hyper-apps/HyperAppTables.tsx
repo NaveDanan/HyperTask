@@ -1,6 +1,7 @@
 import { useContext, useId, useState } from 'react';
 import { CheckCircle2, Circle, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useTr } from '@/i18n';
+import { hyperLogSummary } from './HyperAppShelf';
 import { HyperAppContext, HyperAppPanel, useHyperValue, useToday, type WidgetProps } from './HyperAppSession';
 
 function HyperBars({ groups, unit }: { groups: Map<string, number>; unit?: string }) {
@@ -73,8 +74,10 @@ export function HyperAppLog({ props, statementId }: WidgetProps<'HyperLog'>) {
   const [draft, setDraft] = useState<HyperRecord>({ id: '', values: [] });
   const [search, setSearch] = useState('');
   const results = records.filter(r => r.values.some(v => v.toLowerCase().includes(search.toLowerCase())));
-  const amount = fields.findIndex(f => f.type === 'number');
-  const category = fields.findIndex(f => f.type === 'category');
+  const { data } = useContext(HyperAppContext)!;
+  const summary = hyperLogSummary(props.fields, data['summary:' + statementId]);
+  const amount = props.fields.indexOf(summary.amount ?? '');
+  const category = props.fields.indexOf(summary.category ?? '');
   const groups = new Map<string, number>();
   let total = 0;
   for (const row of results) {

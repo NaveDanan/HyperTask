@@ -8,6 +8,25 @@ const spawn = vi.hoisted(() => vi.fn());
 vi.mock('node:child_process', () => ({ spawn }));
 afterEach(() => { spawn.mockReset(); vi.unstubAllEnvs(); });
 
+const policy = vi.hoisted(() => ({
+  windows: vi.fn(async () => ({ exitCode: 0, stdout: 'clear' })),
+  stat: vi.fn(async (): Promise<unknown> => { throw Object.assign(new Error(), { code: 'ENOENT' }); }),
+}));
+vi.mock('./powershell', () => ({ runPowerShell: policy.windows }));
+vi.mock('node:fs/promises', async importOriginal => ({ ...await importOriginal<typeof import('node:fs/promises')>(), lstat: policy.stat }));
+
+it.each(['present', 'unreadable'])('refuses to launch OpenCode when machine policy is %s', async condition => {
+  if (condition === 'present') {
+    policy.windows.mockResolvedValueOnce({ exitCode: 1, stdout: '' });
+    policy.stat.mockResolvedValueOnce({});
+  } else {
+    policy.windows.mockRejectedValueOnce(new Error('access denied'));
+    policy.stat.mockRejectedValueOnce(Object.assign(new Error(), { code: 'EACCES' }));
+  }
+  await expect(streamHyperAppOpenCode('private', vi.fn(), new AbortController().signal)).rejects.toThrow('administrator');
+  expect(spawn).not.toHaveBeenCalled();
+});
+
 /** Exercise the ACP handshake, including arbitrary pipe boundaries and server-initiated requests. */
 function agent(answer: (send: (message: object) => void) => void, effort = 'xhigh') {
   const requests: { id: string; method: string; params: Record<string, unknown>; result?: unknown }[] = [];
