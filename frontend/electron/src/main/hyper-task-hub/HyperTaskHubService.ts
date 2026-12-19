@@ -17,7 +17,7 @@ import type { HyperHubConnectionStatus, HyperHubFeedbackEvent, HyperHubSetupOpti
 import { hyperHubAvailabilityFromSnapshotParts, hyperHubProjectAvailabilityDay, hyperPlanDay, hyperCompareFocusOrder } from '@shared/HyperDayPlanner';
 import { hyperHubCohortIsPreview, type HyperHubCohortPrecision, type HyperHubLanguageCohort } from '@shared/HyperTaskHub';
 import { hyperHubFixturePrecision } from '@shared/HyperHubExtraction';
-import { type HyperHubIssueAlias, hyperHubLinkSuggestions, hyperHubMentions, hyperHubMergedIds, hyperHubPair } from '@shared/HyperHubLinks';
+import { hyperHubLinkSuggestions, hyperHubMentionResolver, hyperHubMergedIds, hyperHubPair } from '@shared/HyperHubLinks';
 import { hyperBuildTaskGraph } from '@shared/HyperDayPlanner';
 import { hyperHubRelations, type HyperHubRelationChange } from './HyperTaskHubStore';
 import { hyperRankTasks } from '@shared/HyperPriorityEngine';
@@ -56,7 +56,7 @@ function sourceSchedule(r: HyperHubRecord): HyperHubTaskView['schedule'] {
 
 type BriefRecords = Map<string, { r: HyperHubRecord; stale: boolean }>;
 
-function meetingEvidence(records: BriefRecords, tasks: HyperHubTaskView[], issues: HyperHubIssueAlias[]) {
+function meetingEvidence(records: BriefRecords, tasks: HyperHubTaskView[], resolveMentions: (text: string) => string[]) {
   const tasksBySource = new Map(tasks.flatMap(task => task.sources.filter(s => s.role !== 'mentions').map(s => [s.evidenceId, task] as const)));
   const evidence: HyperMeetingBriefEvidence[] = [];
   const originByCitation = new Map<string, string>();
@@ -71,7 +71,7 @@ function meetingEvidence(records: BriefRecords, tasks: HyperHubTaskView[], issue
       verifiedIdentityIds: r.verifiedIdentityIds, projectIds: r.projectId ? [hyperHubHash(r.scope.connectionId, r.projectId)] : [],
       trustedDocumentIds: [r.id] };
     const jiraKeys = key.kind === 'jira' ? [{ instanceId: key.instanceId, key: r.label }] :
-      hyperHubMentions(subject + ' ' + base.excerpt, issues).flatMap(id => {
+      resolveMentions(subject + ' ' + base.excerpt).flatMap(id => {
         const issue = records.get(id)?.r;
         return issue?.key.kind === 'jira' ? [{ instanceId: issue.key.instanceId, key: issue.label }] : [];
       });
@@ -241,15 +241,15 @@ export class HyperTaskHubService {
       }
     }
     const allRecords = new Map([...groups.values()].flatMap(group => [...group]));
-    const issues = [...allRecords.values()].flatMap(r => r.key.kind === 'jira' && r.jiraAlias ?
-      [{ evidenceId: r.id, key: r.label, instance: r.key.instanceId, url: r.jiraAlias }] : []);
+    const resolveMentions = hyperHubMentionResolver([...allRecords.values()].flatMap(r => r.key.kind === 'jira' && r.jiraAlias ?
+      [{ evidenceId: r.id, key: r.label, instance: r.key.instanceId, url: r.jiraAlias }] : []));
     const tasks: HyperHubTaskView[] = [];
     for (const [id, group] of groups) {
       const originals = [...group.values()].filter(r => r.role !== 'mirror');
       const primary = originals.find(r => ledger.actionIds[r.id] === id) ?? originals[0];
       if (!primary) continue;
       const records = [primary, ...[...group.values()].filter(r => r !== primary && (r.role !== 'mirror' || originals.some(o => r.originKey ? r.originKey === hyperHubOriginKey(o) : !!o.jiraAlias && o.jiraAlias === r.jiraAlias)))];
-      const mentions = new Set(originals.flatMap(r => r.reviewSpan ? hyperHubMentions(r.reviewSpan.excerpt, issues) : []));
+      const mentions = new Set(originals.flatMap(r => r.reviewSpan ? resolveMentions(r.reviewSpan.excerpt) : []));
       for (const [key, linked] of Object.entries(relations.references)) {
         const [owner, evidence] = JSON.parse(key);
         if (mergedId(owner) !== id) continue;
@@ -347,7 +347,7 @@ export class HyperTaskHubService {
     if (!preview) {
       const liveVersions = new Set<string>();
       const jiraInstance = [...records.values()].map(({ r }) => r.key).find(k => k.kind === 'jira')?.instanceId;
-      const { tasksBySource, evidence, originByCitation } = meetingEvidence(records, tasks, issues);
+      const { tasksBySource, evidence, originByCitation } = meetingEvidence(records, tasks, resolveMentions);
       const newsletterConnections = [...new Set([...scope?.newsletterProjects ?? [], ...scope?.newsletterArticles ?? []].map(s => s.connectionId))];
       const evidenceSignature = hyperHubHash(evidence.map(e => [e.id, e.revision, e.stale, e.sourceTime, e.kind, 'open' in e && e.open]));
       for (const item of agenda) {
@@ -370,7 +370,7 @@ export class HyperTaskHubService {
             prep.some(t => relations.references[JSON.stringify([t.id, id])]);
         }).map(e => e.id);
         const content = event.subject + ' ' + (event.excerpt ?? '');
-        const issueIds = hyperHubMentions(content, issues);
+        const issueIds = resolveMentions(content);
         const jiraKeys = issueIds.flatMap(id => {
           const issue = records.get(id)?.r;
           return issue?.key.kind === 'jira' ? [{ instanceId: issue.key.instanceId, key: issue.label }] : [];
