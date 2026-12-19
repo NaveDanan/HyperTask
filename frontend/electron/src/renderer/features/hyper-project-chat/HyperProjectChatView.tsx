@@ -127,6 +127,26 @@ function formatDayDivider(iso: string, locale: string, todayLabel: string, yeste
   return new Intl.DateTimeFormat(locale, { weekday: 'short', month: 'short', day: 'numeric' }).format(date);
 }
 
+function groupThreadReplies(messages: readonly HyperProjectMessage[]) {
+  const roots = new Map<number, number>();
+  const replies = new Map<number, HyperProjectMessage[]>();
+  // The store sorts by sequence. Only a previously resolved ancestor can be a
+  // parent, so cycles are ignored and loading older pages reconnects replies.
+  for (const message of messages) {
+    if (message.replyToSeq == null) {
+      roots.set(message.seq, message.seq);
+      continue;
+    }
+    const root = roots.get(message.replyToSeq);
+    if (root === undefined) continue;
+    roots.set(message.seq, root);
+    const list = replies.get(root);
+    if (list) list.push(message);
+    else replies.set(root, [message]);
+  }
+  return replies;
+}
+
 function sameAuthor(a: HyperProjectMessage, b: HyperProjectMessage): boolean {
   if (a.author.kind !== b.author.kind) return false;
   if (a.author.kind === 'user' && b.author.kind === 'user') return a.author.userId === b.author.userId;
@@ -734,16 +754,7 @@ export function HyperProjectChatView({
     [slice.messages],
   );
 
-  const repliesByParent = useMemo(() => {
-    const map = new Map<number, HyperProjectMessage[]>();
-    for (const msg of slice.messages) {
-      if (msg.replyToSeq == null) continue;
-      const list = map.get(msg.replyToSeq);
-      if (list) list.push(msg);
-      else map.set(msg.replyToSeq, [msg]);
-    }
-    return map;
-  }, [slice.messages]);
+  const repliesByParent = useMemo(() => groupThreadReplies(slice.messages), [slice.messages]);
 
   const activeThreadParent = useMemo(
     () => (slice.threadSeq != null ? slice.messages.find((m) => m.seq === slice.threadSeq) ?? null : null),

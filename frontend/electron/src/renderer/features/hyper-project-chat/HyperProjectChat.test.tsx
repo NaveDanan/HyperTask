@@ -439,6 +439,30 @@ describe('HyperProjectChatView & Store', () => {
     expect(host.textContent).toContain('1 reply');
   });
 
+  it('shows nested legacy replies once in the root thread and ignores malformed cycles', async () => {
+    const rootMessage = fixture.messages[0]!;
+    fixture.messages = [
+      rootMessage,
+      { ...rootMessage, seq: 2, text: 'First reply', replyToSeq: 1 },
+      { ...rootMessage, seq: 3, text: 'Nested reply', replyToSeq: 2 },
+      {
+        ...rootMessage, seq: 4, text: 'Nested bot answer', replyToSeq: 3,
+        author: { kind: 'bot', ownerId: 'user-me', botId: 'bot-scout', displayName: 'Scout' },
+      },
+      { ...rootMessage, seq: 5, text: 'Cycle A', replyToSeq: 6 },
+      { ...rootMessage, seq: 6, text: 'Cycle B', replyToSeq: 5 },
+    ];
+    await act(async () => {
+      root.render(<HyperProjectChatView workspaceId="ws-1" projectId="proj-1" projectName="Launch Roadmap" />);
+    });
+    expect(host.textContent).toContain('3 replies');
+    await act(async () => { host.querySelector<HTMLElement>('[aria-label="Reply in thread"]')!.click(); });
+    const drawer = host.querySelector('[data-slot="hyper-project-chat-drawer"]')!;
+    expect([...drawer.querySelectorAll('[data-message-seq]')].map(el => el.getAttribute('data-message-seq')))
+      .toEqual(['1', '2', '3', '4']);
+    expect(drawer.textContent).toContain('Nested bot answer');
+  });
+
   it('toggles reactions and renders Kanban sync activity card with Open task callback', async () => {
     const onOpenTask = vi.fn();
     await act(async () => {
@@ -600,9 +624,7 @@ describe('HyperProjectChatView & Store', () => {
         updatedAt: new Date().toISOString(),
       },
     ];
-    if (!dedicated) {
-      approvalList.push({ ...approvalList[0]!, id: 'private-approval', runId: 'another-run', summary: 'Personal DM approval' });
-    }
+    approvalList.push({ ...approvalList[0]!, id: 'private-approval', runId: 'another-run', summary: 'Unrelated bot approval' });
     fixture = makeFixtureState({
       mode: 'local',
       channel: {
@@ -668,7 +690,7 @@ describe('HyperProjectChatView & Store', () => {
     await flush();
 
     expect(openSpy).toHaveBeenCalledWith({ roomId: room });
-    expect(host.textContent).not.toContain('Personal DM approval');
+    expect(host.textContent).not.toContain('Unrelated bot approval');
     expect(host.textContent).toContain('Owner approval needed');
     expect(host.textContent).toContain('Create bug ticket in Jira');
 

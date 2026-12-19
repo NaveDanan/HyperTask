@@ -809,9 +809,8 @@ export const useHyperProjectChatStore = create<StoreState>((set, get) => ({
         for (const reply of snapshots) {
           if (!reply || !reply.ok) continue;
           for (const card of reply.value.approvals ?? []) {
-            if (card.status !== 'pending') continue;
-            // A fallback bot DM may contain unrelated personal and project approvals.
-            if (card.roomId !== localBotRoomId && !runIds.has(card.runId)) continue;
+            // Even a dedicated room can contain runs started from the separate Bots UI.
+            if (card.status !== 'pending' || !runIds.has(card.runId)) continue;
             byId.set(card.id, card);
           }
         }
