@@ -13,6 +13,7 @@ const { createHyperTaskHubStore } = await vi.importActual<{ createHyperTaskHubSt
 import type { HyperOutlookValues } from '../HyperOutlookSchema';
 import { HyperHubOutlookSource } from './HyperHubOutlookSource';
 import { HyperTaskHubService, type HyperHubSource } from './HyperTaskHubService';
+import { hyperHubHash } from './HyperTaskHubStore';
 import { HyperHubAccessLost } from './HyperTaskHubSync';
 import { disk, setup, record } from './HyperTaskHub.test-support';
 import { hyperHubSummaryTransport, type HyperHubSummaryTransport } from './HyperHubSummaryTransport';
@@ -45,9 +46,10 @@ function fixture(cleanup: (f: () => void) => void, summary?: HyperHubSummaryTran
     check: async () => { if (state.denied) throw new HyperHubAccessLost(); return 'https://jira.example/browse/ENG-9'; },
     read: async scope => { if (state.denied) throw new HyperHubAccessLost();
       return { records: [{ ...issue, scope }], cursor: null, completeness: 'complete' }; } };
+  const sources: HyperHubSource[] = [outlook, jira];
   const listeners = new Set<(snapshot: HyperHubSnapshot) => void>();
   const deps = { accountId: 'account', workspaceId: 'workspace', generation: 1, now: () => now,
-    queries: () => [outlook, jira], validate: async () => true, outlookOffline: () => state.offline,
+    queries: () => sources, validate: async () => true, outlookOffline: () => state.offline,
     openExternal: vi.fn(), changed: (s: HyperHubSnapshot) => listeners.forEach(fn => fn(s)), summary, summaryConfigured: async () => true };
   const service = new HyperTaskHubService(store, deps);
   const version = () => ({ expectedRevision: service.version.revision, scopeGeneration: 1 });
@@ -57,8 +59,51 @@ function fixture(cleanup: (f: () => void) => void, summary?: HyperHubSummaryTran
     onSnapshot: fn => { listeners.add(fn); return () => listeners.delete(fn); }, openSource: h => service.openSource(h),
     getSetupScope: async () => service.setup, setSetupScope: async () => service.setup, sendFeedback: e => service.sendFeedback(e) });
   const refresh = () => service.refresh(version());
-  return { state, service, version, refresh, renderer, issue, bridge, files, deps };
+  return { state, service, version, refresh, renderer, issue, bridge, files, deps, sources, jira };
 }
+
+it('matches mail to a meeting by Jira links in a cached snapshot', async ({ onTestFinished }) => {
+  const benchmark = process.env.HYPER_HUB_BENCH === '1';
+  const { service, refresh, version, issue, jira, sources, files } = fixture(onTestFinished);
+  const instanceId = 'https://jira.example/context';
+  const issues = Array.from({ length: benchmark ? 500 : 10 }, (_, i) => {
+    const key = { kind: 'jira' as const, instanceId, issueId: String(i) };
+    const label = 'ENG-' + i;
+    return { ...issue, id: hyperHubHash(key), key, openTarget: key, label, jiraAlias: instanceId + '/browse/' + label };
+  });
+  jira.read = async scope => ({ records: issues.map(r => ({ ...r, scope })), cursor: null, completeness: 'complete' });
+  sources.push({
+    kind: 'outlook-mail', connectionId: 'outlook', queryId: 'inbox', label: 'Mail', check: async () => {},
+    read: async scope => ({ records: [], cursor: null, completeness: 'complete',
+      evidence: Array.from({ length: 2 * issues.length }, (_, i) => {
+        const key = { kind: 'outlook-mail' as const, storeId: 'AA', entryId: String(i) };
+        return { key, openTarget: key, scope, id: hyperHubHash(key), observedAt: issue.observedAt, revision: '1',
+          completion: 'unknown', role: 'origin', projectId: '', label: 'Atlas launch', initialState: 'review',
+          briefExcerpt: `Review ${issues[i % issues.length].jiraAlias} please. More at https://meet.example/docs/${i}` };
+      }),
+    }),
+  });
+  const initial = await refresh();
+  const mail = Object.values(files.open().current.cache).find(batch => batch.status.kind === 'outlook-mail');
+  expect(mail?.evidence).toHaveLength(2 * issues.length);
+  expect(initial.tasks).toHaveLength(issues.length);
+  expect(initial.tasks.find(t => t.sources[0].label === 'ENG-9')?.meetingIds).toEqual([initial.agenda![0].id]);
+  if (benchmark) {
+    const samples: number[] = [];
+    for (let i = 0; i < 9; i++) {
+      const start = performance.now();
+      service.snapshot();
+      if (i >= 2) samples.push(performance.now() - start);
+    }
+    const median = samples.sort((a, b) => a - b)[3];
+    console.info(`500 Jira issues, 1000 emails, 1 meeting (7 warmed snapshots): median ${median.toFixed(2)} ms`);
+  }
+  const result = await service.getBrief({ ...version(), meetingId: initial.agenda![0].id }, { markViewed: false });
+  if (!result.ok) throw Error('Expected a meeting brief');
+  const linked = result.brief.threads.flatMap(t => t.messages)
+    .filter(m => m.reasons.some(r => r.code === 'jira-key' && r.facts.key === 'ENG-9'));
+  expect(linked.map(m => m.id).sort()).toEqual([9, 9 + issues.length].map(i => mail!.evidence![i].id).sort());
+});
 
 it('opens a verified cited brief offline after restart, keeping Viewed independent of readiness', async ({ onTestFinished }) => {
   const f = fixture(onTestFinished);
