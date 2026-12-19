@@ -129,6 +129,7 @@ interface MockContribution {
   bot_id: string;
   display_name: string;
   capabilities: string[];
+  is_main_bot?: boolean;
   revoked_at: Date | null;
 }
 interface MockRun {
@@ -359,21 +360,36 @@ function createMockDb() {
         .map(c => ({ ...c, available: onlineWorkers.has(c.owner_id) }));
       return { rows, rowCount: rows.length };
     }
+    if (normalized.startsWith('SELECT main_bot_enabled FROM hypercloud.project_channels')) {
+      const channel = [...channels.values()].find(ch => ch.room_id === params[0]);
+      return { rows: channel ? [channel] : [], rowCount: channel ? 1 : 0 };
+    }
+    if (normalized.startsWith('SELECT b.* FROM hypercloud.contributions b')) {
+      const bot = contributions.find(c => c.revoked_at === null && (normalized.includes('WHERE b.id = $1')
+        ? c.id === params[0] && c.room_id === params[1]
+        : c.room_id === params[0] && c.owner_id === params[1] && c.bot_id === params[2]));
+      return { rows: bot ? [bot] : [], rowCount: bot ? 1 : 0 };
+    }
+    if (normalized.startsWith('INSERT INTO hypercloud.contributions')) {
+      contributions.push({
+        id: String(params[0]), room_id: String(params[1]), owner_id: String(params[2]),
+        bot_id: String(params[3]), display_name: String(params[4]), capabilities: params[5] as string[],
+        is_main_bot: Boolean(params[6]), revoked_at: null,
+      });
+      return { rows: [], rowCount: 1 };
+    }
     if (normalized.startsWith('UPDATE hypercloud.contributions SET revoked_at = clock_timestamp()')) {
-      let count = 0;
-      for (const c of contributions) {
-        if (c.room_id === params[0] && c.owner_id === params[1] && c.revoked_at === null) {
-          c.revoked_at = new Date();
-          count++;
-        }
-      }
-      return { rows: [], rowCount: count };
+      const revoked = contributions.filter(c => c.room_id === params[0] && c.revoked_at === null &&
+        (normalized.includes('is_main_bot = true') ? c.is_main_bot : c.owner_id === params[1]));
+      for (const c of revoked) c.revoked_at = new Date();
+      return { rows: revoked.map(c => ({ id: c.id })), rowCount: revoked.length };
     }
     if (normalized.startsWith('UPDATE hypercloud.runs SET status = \'cancelled\'')) {
       const matched: MockRun[] = [];
       for (const r of runs) {
-        if (r.room_id === params[0] && (r.owner_id === params[1] || r.requested_by === params[1]) &&
-            ['queued', 'claimed', 'awaiting_owner_approval', 'running'].includes(r.status)) {
+        const targeted = Array.isArray(params[0]) ? params[0].includes(r.contribution_id)
+          : r.room_id === params[0] && (r.owner_id === params[1] || r.requested_by === params[1]);
+        if (targeted && ['queued', 'claimed', 'awaiting_owner_approval', 'running'].includes(r.status)) {
           r.status = 'cancelled';
           r.lease_until = null;
           r.updated_at = new Date();
@@ -407,9 +423,9 @@ function createMockDb() {
     }
     if (normalized.startsWith('UPDATE hypercloud.project_channels SET')) {
       const ch = channels.get(channelKey(String(params[0]), String(params[1])))!;
-      ch.project_name = String(params[2]);
-      ch.main_bot_enabled = Boolean(params[3]);
-      ch.kanban_sync_enabled = Boolean(params[4]);
+      if (params[2] != null) ch.project_name = String(params[2]);
+      if (params[3] != null) ch.main_bot_enabled = Boolean(params[3]);
+      if (params[4] != null) ch.kanban_sync_enabled = Boolean(params[4]);
       ch.updated_at = new Date();
       return { rows: [{ ...ch }], rowCount: 1 };
     }
@@ -539,7 +555,7 @@ function createMockDb() {
         const c = contacts.get(pc.contact_id);
         if (!c || c.user_id !== null || !c.email) continue;
         const user = [...users.values()].find(u => u.workspaceIds.has(wid) && u.email.toLowerCase() === c.email.toLowerCase());
-        if (user) {
+        if (user && (params[2] == null || user.uuid === params[2])) {
           c.user_id = user.uuid;
           c.updated_at = new Date();
           updated.push({ id: c.id, user_id: user.uuid });
@@ -642,6 +658,7 @@ function createMockDb() {
       const rows = [...new Set(projectContacts
         .filter(pc => pc.workspace_id === params[0] && pc.project_id === params[1])
         .map(pc => contacts.get(pc.contact_id)?.user_id)
+        .filter(uid => params[3] == null || uid === params[3])
         .filter((uid): uid is string => uid !== null && uid !== undefined && isMember(String(params[0]), uid) && !findParticipant(String(params[2]), uid)))]
         .map(user_id => ({ user_id }));
       return { rows, rowCount: rows.length };
@@ -712,9 +729,12 @@ function createMockDb() {
       const m = messages.find(x => x.room_id === params[0] && x.author_id === params[1] && x.client_request_id === params[2]);
       return { rows: m ? [{ ...m }] : [], rowCount: m ? 1 : 0 };
     }
-    if (normalized.startsWith('SELECT seq, reply_to_seq FROM hypercloud.messages WHERE room_id = $1 AND seq = $2')) {
-      const m = messages.find(x => x.room_id === params[0] && Number(x.seq) === Number(params[1]));
-      return { rows: m ? [{ seq: m.seq, reply_to_seq: m.reply_to_seq }] : [], rowCount: m ? 1 : 0 };
+    if (normalized.startsWith('WITH RECURSIVE chain(seq, reply_to_seq)')) {
+      const bySeq = (seq: string) => messages.find(x => x.room_id === params[0] && x.seq === seq);
+      let m = bySeq(String(params[1]));
+      while (m && m.reply_to_seq != null && Number(m.reply_to_seq) < Number(m.seq)) m = bySeq(m.reply_to_seq);
+      const rows = m && m.reply_to_seq === null ? [{ root_seq: m.seq }] : [];
+      return { rows, rowCount: rows.length };
     }
     if (normalized.startsWith('SELECT seq FROM hypercloud.messages WHERE room_id = $1 AND seq = $2')) {
       const m = messages.find(x => x.room_id === params[0] && Number(x.seq) === Number(params[1]));
@@ -1130,6 +1150,83 @@ describe('HyperCloudProjects & rooms collaboration', () => {
     )).toBe(true);
   });
 
+  it('lets late joiners claim only their linked projects and managers reconcile other pending contacts', async () => {
+    const db = createMockDb();
+    const projects = new HyperCloudProjects(db.pool);
+    const rooms = new HyperCloudRooms(db.pool, 60_000);
+    const first = { workspaceId: wsId, userId: ownerId, projectId };
+    const second = { ...first, projectId: randomUUID() };
+    const { room } = await projects.ensureProject(first, { projectName: 'First' });
+    await projects.ensureProject(second, { projectName: 'Second' });
+    db.users.get(memberId)!.workspaceIds.clear();
+    db.users.get(leadId)!.workspaceIds.clear();
+    const pending = await projects.addProjectContact(first, HyperCloudRest.addProjectContact.parse({
+      contact: { displayName: 'Future Member', email: 'MEMBER@example.com' },
+    }));
+    await projects.addProjectContact(second, { contactId: pending.contact.contactId });
+    const other = await projects.addProjectContact(first, HyperCloudRest.addProjectContact.parse({
+      contact: { displayName: 'Future Lead', email: 'lead@example.com' }, role: 'lead',
+    }));
+    const member = { ...first, userId: memberId };
+    await expect(projects.getProject(member)).rejects.toMatchObject({ status: 403 });
+    db.users.get(memberId)!.workspaceIds.add(wsId);
+    db.users.get(leadId)!.workspaceIds.add(wsId);
+    const opened = await projects.getProject(member);
+    expect(opened.room.participants.map(p => p.userId)).toEqual([ownerId, memberId]);
+    expect(db.contacts.get(other.contact.contactId)?.user_id).toBeNull();
+    expect((await projects.getProject({ ...second, userId: memberId })).room.participants)
+      .toContainEqual({ userId: memberId, role: 'member' });
+    expect(db.events.filter(e => e.payload.type === 'project_membership_changed' && e.user_id === memberId)).toHaveLength(2);
+    await expect(projects.reconcileProject(member)).rejects.toMatchObject({ status: 403 });
+    const reconciled = await projects.reconcileProject(first);
+    expect(reconciled.room.participants).toContainEqual({ userId: leadId, role: 'member' });
+    const before = db.events.length;
+    await projects.reconcileProject({ ...first, userId: leadId });
+    expect(db.events).toHaveLength(before);
+    const roomKey = { workspaceId: wsId, roomId: room.id, userId: ownerId };
+    await expect(rooms.remove(roomKey, memberId)).rejects.toMatchObject({ code: 'manage_project_contacts' });
+    await projects.removeProjectContact({ ...first, contactId: pending.contact.contactId });
+    await expect(rooms.grant(roomKey, memberId)).rejects.toMatchObject({ code: 'manage_project_contacts' });
+    await expect(projects.getProject(member)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('disabling the main bot revokes all owners’ main bots and cancels only their active runs', async () => {
+    const db = createMockDb();
+    const projects = new HyperCloudProjects(db.pool);
+    const rooms = new HyperCloudRooms(db.pool, 60_000);
+    const project = { workspaceId: wsId, userId: ownerId, projectId };
+    const { room } = await projects.ensureProject(project, { projectName: 'Bot project' });
+    await projects.addProjectContact(project, HyperCloudRest.addProjectContact.parse({
+      contact: { displayName: 'Member', email: 'member@example.com' },
+    }));
+    const owner = { workspaceId: wsId, roomId: room.id, userId: ownerId };
+    const member = { ...owner, userId: memberId };
+    const mainInput = { botId: 'main', displayName: 'Main Bot', capabilities: [], isMainBot: true };
+    const main = await rooms.contribute(member, mainInput);
+    expect(main.isMainBot).toBe(true);
+    await rooms.contribute(owner, mainInput);
+    const assigned = await rooms.contribute(member, { botId: 'other', displayName: 'Project Bot', capabilities: [] });
+    for (const bot of [main, assigned]) {
+      db.runs.push({
+        id: randomUUID(), workspace_id: wsId, room_id: room.id, owner_id: memberId, requested_by: ownerId,
+        contribution_id: bot.id, bot_id: bot.botId, display_name: bot.displayName, capabilities: [], prompt: 'hi',
+        trigger_seq: null, schedule_id: null, status: 'running', progress: 50, worker_id: null, lease_token: null,
+        lease_until: new Date(Date.now() + 60_000), started_at: new Date(), expires_at: new Date(Date.now() + 60_000),
+        created_at: new Date(), updated_at: new Date(),
+      });
+    }
+    await projects.updateProject(project, { mainBotEnabled: false });
+    expect((await rooms.detail(member)).bots).toEqual([assigned]);
+    expect(db.runs.map(r => r.status)).toEqual(['cancelled', 'running']);
+    expect(db.events.some(e => e.payload.type === 'run_status' && e.room_id === room.id)).toBe(true);
+    await expect(rooms.contribute(member, mainInput)).rejects.toMatchObject({ code: 'main_bot_disabled' });
+    await expect(rooms.post(owner, {
+      clientRequestId: 'disabled', text: 'help', mentionContributionId: main.id,
+    })).rejects.toMatchObject({ status: 404 });
+    await projects.updateProject(project, { mainBotEnabled: true });
+    expect((await rooms.contribute(member, mainInput)).id).not.toBe(main.id);
+  });
+
   it('handles kanbanSync idempotency, toggle, replyToSeq validation, and reaction toggling', async () => {
     const db = createMockDb();
     const projects = new HyperCloudProjects(db.pool);
@@ -1262,6 +1359,13 @@ describe('HyperCloudProjects & rooms collaboration', () => {
     });
     expect(retryNested.message.seq).toBe(nestedReply.message.seq);
 
+    // Existing data can still refer to a reply instead of its root.
+    db.messages.find(m => Number(m.seq) === nestedReply.message.seq)!.reply_to_seq = String(firstReply.message.seq);
+    const deep = { clientRequestId: 'legacy-chain', text: 'Deep reply', replyToSeq: nestedReply.message.seq };
+    const actor = { workspaceId: wsId, roomId, userId: ownerId };
+    expect((await rooms.post(actor, deep)).message.replyToSeq).toBe(rootMsg.message.seq);
+    expect((await rooms.post(actor, deep)).message.replyToSeq).toBe(rootMsg.message.seq);
+
     // S10: Worker report attaches threaded trigger reply to thread root, channel-root trigger to channel root.
     const workerId = randomUUID();
     const sessionId = randomUUID();
@@ -1349,6 +1453,7 @@ describe('HyperCloudProjects HTTP routing', () => {
     const ensured = await call('POST', `/projects/${projectId}/ensure`, ownerId, { projectName: 'Core' });
     expect(ensured.status).toBe(200);
     expect((await call('GET', `/projects/${projectId}`, ownerId)).status).toBe(200);
+    expect((await call('POST', `/projects/${projectId}/reconcile`, ownerId)).body).toEqual(ensured.body);
     const roomId = ensured.body.project.roomId as string;
     expect((await call('GET', '/projects', ownerId)).body).toHaveLength(1);
     expect((await call('PATCH', `/projects/${projectId}`, ownerId, { mainBotEnabled: false })).body.mainBotEnabled).toBe(false);

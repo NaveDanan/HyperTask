@@ -42,6 +42,7 @@ export const HyperCloudParticipant = z.object({ userId: HyperCloudId, role: Hype
 export const HyperCloudContribution = z.object({
   id: HyperCloudId, ownerId: HyperCloudId, botId: HyperCloudBotId,
   displayName: HyperCloudDisplayName, capabilities: HyperCloudCapabilities, available: z.boolean(),
+  isMainBot: z.boolean().optional(),
 });
 export const HyperCloudMessage = z.object({
   roomId: HyperCloudId, seq: HyperCloudSeq, text: HyperCloudText, createdAt: HyperCloudTimestamp,
@@ -113,6 +114,7 @@ export const HyperCloudRest = {
   addParticipant: z.strictObject({ userId: HyperCloudId }),
   contribute: z.strictObject({
     botId: HyperCloudBotId, displayName: HyperCloudDisplayName, capabilities: HyperCloudCapabilities,
+    isMainBot: z.boolean().optional(),
   }),
   sendMessage: z.strictObject({
     clientRequestId: HyperCloudRequestId, text: HyperCloudText, mentionContributionId: HyperCloudId.optional(),
@@ -211,6 +213,7 @@ export const HyperCloudRestResponse = {
   projects: z.array(HyperCloudProjectChannel),
   project: HyperCloudProjectChannel,
   projectEnsure: z.object({ project: HyperCloudProjectChannel, room: HyperCloudRoomDetail }),
+  projectReconcile: z.object({ project: HyperCloudProjectChannel, room: HyperCloudRoomDetail }),
   projectContacts: z.array(HyperCloudProjectContact),
   projectContactAdded: z.object({ contact: HyperCloudProjectContact, roomId: HyperCloudId }),
   projectContact: HyperCloudProjectContact,

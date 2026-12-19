@@ -170,6 +170,9 @@ export function hyperCloudHttp(services: HttpServices) {
         if (action === 'ensure' && itemId === undefined && method === 'POST') {
           return respond(res, 200, await services.projects.ensureProject(key, await body(req, R.ensureProject)));
         }
+        if (action === 'reconcile' && itemId === undefined && method === 'POST') {
+          return respond(res, 200, await services.projects.reconcileProject(key));
+        }
         if (action === 'contacts' && itemId === undefined && method === 'GET') {
           return respond(res, 200, await services.projects.listProjectContacts(key));
         }
