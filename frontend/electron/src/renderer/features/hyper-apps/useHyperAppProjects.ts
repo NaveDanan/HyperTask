@@ -12,6 +12,8 @@ import { unwrap } from '@/backend/dispatch';
 import { useHomeStore } from '@/features/home/home-store';
 import { decodeHyperCell } from '@/features/hyper-database/HyperCellCodec';
 import { hyperDatabaseBackend as backend } from '@/features/hyper-database/HyperDatabaseBackend';
+import type { HyperDatabaseState } from '@/features/hyper-database/HyperDatabaseTypes';
+import { hyperGanttMap } from '@/features/hyper-database/views/gantt/HyperGanttMapping';
 import { useTr } from '@/i18n';
 
 export interface HyperAppProject { id: string; name: string }
@@ -35,7 +37,7 @@ function projectPaths(views: ViewPB[]) {
 // Read only the linked project's task fields. A database can have several linked
 // views with different row filters, so deduplicate rows instead of entire views.
 async function readTasks(views: ViewPB[], projectId: string, watched: Set<string>, signal: AbortSignal) {
-  const tasks: HyperAppTask[] = [];
+  const tasks = new Map<string, HyperAppTask>();
   const seen = new Set<string>();
   for (const { project, view } of hyperAggregateSources(views, 'tasks')) {
     if (project.id !== projectId) continue;
@@ -57,18 +59,18 @@ async function readTasks(views: ViewPB[], projectId: string, watched: Set<string
     const selects = fields.filter(field => field.fieldType === FieldType.SingleSelect);
     const statusField = selects.find(field => field.id === statusId) ?? selects.find(field => /status|state|stage/i.test(field.name));
     const doneField = fields.find(field => field.fieldType === FieldType.Checkbox && /done|complete|check/i.test(field.name));
+    const progressField = fields.find(field => field.id === gantt?.progress_field_id);
     const dates = fields.filter(field => field.fieldType === FieldType.DateTime);
     const endField = dates.find(field => field.id === gantt?.end_field_id)
       ?? dates.find(field => /due|deadline|end|finish/i.test(field.name));
     const dueField = endField ?? dates.find(field => field.id === gantt?.start_field_id)
       ?? dates.find(field => /schedule|timeline/i.test(field.name));
-    for (const field of [primary, statusField, doneField, dueField]) if (field) watched.add(field.id);
+    for (const field of [primary, statusField, doneField, dueField, progressField]) if (field) watched.add(field.id);
     for (const row of db.rows) watched.add(row.id);
 
+    const cells: HyperDatabaseState['cells'] = Object.create(null);
     const rows = await hyperMapProjects(db.rows, async row => {
       const id = db.id + ':' + row.id;
-      if (seen.has(id)) return;
-      seen.add(id);
       async function read(field?: FieldPB) {
         signal.throwIfAborted();
         if (!field) return;
@@ -76,6 +78,14 @@ async function readTasks(views: ViewPB[], projectId: string, watched: Set<string
         if (cell.error) throw new Error(cell.error);
         return cell;
       }
+      // Gantt infers percentages vs fractions across the entire column, including
+      // rows already seen in another view of this database.
+      if (progressField) {
+        const progress = await read(progressField);
+        if (progress) cells[row.id] = { [progressField.id]: progress };
+      }
+      if (seen.has(id)) return;
+      seen.add(id);
       const raw = (await read(primary))?.display.trim();
       if (!raw) return; // Empty starter cards are not tasks.
       const title = hyperParseMentions(raw).map(part => part.kind === 'mention' ? part.person.name : part.text).join('');
@@ -87,14 +97,28 @@ async function readTasks(views: ViewPB[], projectId: string, watched: Set<string
         ? hyperGanttDate(date.isRange ? date.endTimestamp : date.timestamp) : null;
       return { id, title, status, done, due: due ? format(due, 'yyyy-MM-dd') : undefined };
     });
-    for (const row of rows) if (row) tasks.push(row);
+    for (const row of rows) if (row) tasks.set(row.id, row);
+    if (gantt && progressField) {
+      // Project just the progress cells through the same mapper as the Gantt view.
+      const mapped = hyperGanttMap({
+        view, viewId: view.id, views: [view], databaseId: db.id, rowIds: db.rows.map(row => row.id), cells,
+        fields: [], rows: {}, groups: [], settings: null, status: 'ready', error: null, revision: 0, dataRevision: 0,
+      }, gantt);
+      for (const [rowId, { done }] of mapped.tasks) {
+        const task = tasks.get(db.id + ':' + rowId);
+        if (task && done) task.done = true;
+      }
+    }
   }
-  return tasks;
+  return [...tasks.values()];
 }
 
 const folderChanges = [Folder.DidUpdateView, Folder.DidUpdateChildViews, Folder.DidMoveViewToTrash, Folder.DidDeleteView,
   Folder.DidRestoreView, Folder.DidUpdateSectionViews, Folder.DidUpdateWorkspaceViews, Folder.DidUpdateSharedViews, Folder.DidUpdateSharedUsers];
-const ignoreDatabase = [Database.DidFetchRow, Database.DidUpdateDatabaseSyncUpdate, Database.DidUpdateDatabaseSnapshotState];
+// GetDatabase on large views itself publishes reorder and visibility notifications.
+// Only underlying data, schema, grouping, or filter changes need another read.
+const taskChanges = [Database.DidUpdateRow, Database.DidUpdateCell, Database.DidUpdateField, Database.DidUpdateFields,
+  Database.DidGroupByField, Database.DidUpdateFilter, Database.DidUpdateDatabaseLayout, Database.DidUpdateSettings];
 
 export function useHyperAppProjects(projectId?: string) {
   const { tr } = useTr();
@@ -155,7 +179,7 @@ export function useHyperAppProjects(projectId?: string) {
       }
     };
     const stop = backend.subscribe(({ source, id, ty }) => {
-      if (source !== 'Database' || ignoreDatabase.includes(ty)) return;
+      if (source !== 'Database' || !taskChanges.includes(ty)) return;
       if (!watched.has(id) && (ty !== Database.DidUpdateCell || !watched.has(id.slice(0, id.lastIndexOf(':'))))) return;
       clearTimeout(timer);
       timer = setTimeout(load, 150);

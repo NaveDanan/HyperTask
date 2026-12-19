@@ -1,6 +1,7 @@
 import { create } from '@bufbuild/protobuf';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ViewPBSchema, type ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
+import { hyperRegisterEditorGuard } from './HyperTabGuards';
 
 vi.mock('@/backend/events', () => ({
   FolderEventSetLatestView: vi.fn(async () => ({ ok: true, value: undefined })),
@@ -32,6 +33,22 @@ describe('tabs store', () => {
     expect(events.FolderEventSetLatestView).toHaveBeenCalledWith({ value: 'a' });
     tabsActions.openView(view('b'));
     expect(ids()).toEqual(['b']);
+  });
+
+  it('keeps a Hyper-App draft mounted during sidebar navigation', () => {
+    const apps = localToolPlugin('apps');
+    tabsActions.openPlugin(apps);
+    const key = useTabsStore.getState().tabs[0]!.key;
+    const release = hyperRegisterEditorGuard({ tabKey: key, dirty: () => true });
+    try {
+      tabsActions.openView(view('project'));
+      expect(ids()).toEqual([apps.id, 'project']);
+      expect(current()).toBe(1);
+      tabsActions.openPlugin(apps);
+      expect(useTabsStore.getState().tabs[current()]!.key).toBe(key);
+    } finally { release(); }
+    tabsActions.openPlugin(localToolPlugin('home'));
+    expect(ids()).toEqual(['local-tool:home', 'project']);
   });
 
   it('openTab appends a tab or selects the existing one', () => {

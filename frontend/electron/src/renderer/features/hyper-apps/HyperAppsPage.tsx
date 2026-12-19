@@ -9,7 +9,7 @@ import { parseHyperApp, type HyperAppInfo, type HyperAppProgram } from '@shared/
 import { useTr } from '@/i18n';
 import { useHomeStore } from '@/features/home/home-store';
 import { useHyperUnsavedGuard } from '@/features/tabs/HyperTabGuards';
-import { hyperReadShelf, type HyperSavedApp } from './HyperAppShelf';
+import { hyperReadShelf, hyperReviseAppData, type HyperSavedApp } from './HyperAppShelf';
 import { useHyperAppProjects } from './useHyperAppProjects';
 import { HyperAppRuntime } from './HyperAppRuntime';
 import './HyperApps.css';
@@ -122,7 +122,7 @@ function HyperAppStudio({ initial, idea, home, persist }: {
   async function build() {
     const request = text.trim();
     if (!request || run.current) return;
-    if (!app.projectId && request === tr('hyperApps.launchPrompt')) {
+    if (idea === 'launch' && !app.source && !app.projectId) {
       setError(tr('hyperApps.chooseProject'));
       return;
     }
@@ -140,8 +140,10 @@ function HyperAppStudio({ initial, idea, home, persist }: {
       if (run.current !== id) return;
       if (!result.ok) throw new Error(result.message);
       const next = parseHyperApp(result.value);
+      const data = current ? hyperReviseAppData(app.data, current, next) : app.data;
+      if (!data) throw new Error(tr('hyperApps.logConflict'));
       const answer = next.name + ' · ' + next.subtitle;
-      setApp({ ...app, source: next.source, history: [...app.history, { request, answer }].slice(-20) });
+      setApp({ ...app, data, source: next.source, history: [...app.history, { request, answer }].slice(-20) });
     } catch (reason) {
       if (run.current === id) { setText(request); setError((reason as Error).message); }
     } finally {
@@ -221,7 +223,7 @@ function HyperAppStudio({ initial, idea, home, persist }: {
             <HyperAppIcon {...program} />
             <div><h1 dir="auto">{program.name}</h1><p dir="auto">{program.subtitle}</p></div>
           </header>
-          <HyperAppRuntime key={program.source} program={program} session={{ project, data: app.data, change }} streaming={busy} />
+          <HyperAppRuntime key={program.source} program={program} session={{ project, data: preview ? {} : app.data, change }} streaming={busy} />
         </div> : <div className="ha-placeholder">
           {busy ? <LoaderCircle className="animate-spin" /> : <LayoutGrid />}
           <h2>{busy ? phase : tr('hyperApps.preview')}</h2>

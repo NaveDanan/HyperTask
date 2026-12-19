@@ -1,12 +1,12 @@
 import { EventEmitter } from 'node:events';
-import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import { afterEach, expect, it, vi } from 'vitest';
 import { streamHyperAppOpenCode } from './HyperAppOpenCode';
 
 const spawn = vi.hoisted(() => vi.fn());
 vi.mock('node:child_process', () => ({ spawn }));
-afterEach(() => spawn.mockReset());
+afterEach(() => { spawn.mockReset(); vi.unstubAllEnvs(); });
 
 /** Exercise the ACP handshake, including arbitrary pipe boundaries and server-initiated requests. */
 function agent(answer: (send: (message: object) => void) => void, effort = 'xhigh') {
@@ -42,7 +42,7 @@ function agent(answer: (send: (message: object) => void) => void, effort = 'xhig
     },
   });
   spawn.mockImplementationOnce((_bin, _args, options) => {
-    const config = JSON.parse(readFileSync(options.cwd + '/opencode.json', 'utf8'));
+    const config = JSON.parse(options.env.OPENCODE_CONFIG_CONTENT);
     expect(config.agent.hyperapp.permission).toEqual({ '*': 'deny', read: { '*': 'deny', 'opencode.json': 'ask' } });
     return Object.assign(child, { stdout, stdin, kill: vi.fn() });
   });
@@ -113,4 +113,22 @@ it('refuses a model change mid-stream before publishing any further text', async
 it('reports a free tier limit without showing raw provider errors', async () => {
   agent(send => send({ id: 'build', error: { message: 'private', data: { status: 429 } } }));
   await expect(streamHyperAppOpenCode('test', vi.fn(), new AbortController().signal)).rejects.toThrow(/^OpenCode Free usage limit reached\. Please try again later\.$/);
+});
+
+it('isolates OpenCode profile, plugins, MCP and service paths from the user environment', async () => {
+  for (const key of ['OPENCODE_CONFIG', 'OPENCODE_CONFIG_DIR', 'OPENCODE_CONFIG_CONTENT', 'OPENCODE_SERVER_URL', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'HOME', 'USERPROFILE', 'NODE_OPTIONS']) {
+    vi.stubEnv(key, 'unrelated-user-profile');
+  }
+  const requests = agent(send => {
+    send(chunk('app'));
+    send({ id: 'build', result: { stopReason: 'end_turn' } });
+  });
+  await streamHyperAppOpenCode('test', vi.fn(), new AbortController().signal);
+  const { env, cwd } = spawn.mock.calls[0]![2];
+  expect(JSON.stringify(env)).not.toContain('unrelated-user-profile');
+  expect(env.OPENCODE_DISABLE_PROJECT_CONFIG).toBe('1');
+  expect(requests[1]?.params).toEqual({ cwd, mcpServers: [] });
+  for (const key of ['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_RUNTIME_DIR', 'TEMP', 'TMP', 'TMPDIR']) {
+    expect(env[key] === cwd || path.dirname(env[key]) === cwd).toBe(true);
+  }
 });

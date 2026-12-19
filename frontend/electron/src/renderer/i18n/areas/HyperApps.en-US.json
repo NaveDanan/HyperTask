@@ -1,5 +1,6 @@
 {
   "hyperApps": {
+    "logConflict": "This revision would remove or rename fields with saved entries. Try again and keep the existing log fields.",
     "loading": "Loading…",
     "create": "New app",
     "ideas": "Start with an idea",
