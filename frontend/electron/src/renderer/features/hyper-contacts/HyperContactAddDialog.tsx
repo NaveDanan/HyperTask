@@ -401,16 +401,14 @@ export function HyperContactAddDialog({
       : [];
     const safeAvatar = sanitizeHyperAvatar(entry.photo);
     return {
-      displayName: entry.name.trim() || entry.email.trim(),
+      // Only import work details. Personal fields can be entered explicitly.
+      displayName: (entry.name.trim() || entry.email.trim()).slice(0, 120),
       email: entry.email.trim() || undefined,
-      personalEmail: entry.personalEmail?.trim() || undefined,
-      workPhone: entry.workPhone?.trim() || undefined,
-      personalPhone: entry.personalPhone?.trim() || undefined,
-      company: entry.company?.trim() || undefined,
-      jobTitle: entry.jobTitle?.trim() || undefined,
-      department: entry.department?.trim() || undefined,
-      office: entry.office?.trim() || undefined,
-      birthday: entry.birthday?.trim() || undefined,
+      workPhone: entry.workPhone?.trim().slice(0, 64) || undefined,
+      company: entry.company?.trim().slice(0, 120) || undefined,
+      jobTitle: entry.jobTitle?.trim().slice(0, 120) || undefined,
+      department: entry.department?.trim().slice(0, 120) || undefined,
+      office: entry.office?.trim().slice(0, 120) || undefined,
       links: safeLinks.length > 0 ? safeLinks : undefined,
       tags: tags.length > 0 ? tags : undefined,
       avatarUrl: safeAvatar || undefined,

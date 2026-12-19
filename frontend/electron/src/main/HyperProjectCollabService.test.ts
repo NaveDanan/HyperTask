@@ -652,12 +652,12 @@ describe('HyperProjectCollabService searchDirectory', () => {
     expect(merged[0]).toMatchObject({
       email: 'alice@company.com',
       jobTitle: 'Principal Engineer',
-      personalPhone: '555-0199',
       website: 'https://alice.example.com',
       source: 'ad',
       existingContactId: saved.id,
     });
     expect(merged[0]?.photo).toBeUndefined();
+    expect(merged[0]?.personalPhone).toBeUndefined();
 
     // Outlook throws -> saved contact still returned
     outlook.request.mockRejectedValueOnce(new Error('Outlook unavailable'));
