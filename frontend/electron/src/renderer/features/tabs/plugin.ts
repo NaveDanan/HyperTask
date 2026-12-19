@@ -28,6 +28,7 @@ const localToolTitles = {
   nod: 'Nod assistant',
   bots: 'Hyper-Bot',
   taskhub: 'Task Hub',
+  contacts: 'Contacts',
   apps: 'Apps',
 };
 export type LocalToolId = keyof typeof localToolTitles;
@@ -35,6 +36,7 @@ export type LocalToolId = keyof typeof localToolTitles;
 const localToolTitleKeys: Partial<Record<LocalToolId, string>> = {
   home: 'hyperWorkspace.sidebar.home',
   nod: 'hyperWorkspace.tabs.nodAssistant',
+  contacts: 'hyperProjectChat.nav.contacts',
   apps: 'hyperWorkspace.sidebar.apps',
 };
 

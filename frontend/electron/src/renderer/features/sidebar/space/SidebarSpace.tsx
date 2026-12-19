@@ -2,7 +2,7 @@
 // (space/sidebar_space_header.dart) and SpaceMorePopup (space/space_more_popup.dart).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ViewLayoutPB, type ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
-import { AFRolePB } from '@shared/protobuf/hyper-user/workspace_pb';
+import { AFRolePB, WorkspaceTypePB } from '@shared/protobuf/hyper-user/workspace_pb';
 import { ChevronsDownUp, Copy, MoreHorizontal, PencilLine, Plus, SlidersHorizontal, SmilePlus, Trash2, type LucideIcon } from 'lucide-react';
 import { NavIconButton } from '@/components/app/nav';
 import { cn } from '@/lib/utils';
@@ -40,6 +40,8 @@ import { useSpaceState } from './space-context';
 export function SidebarSpace({ projectFilter: activeFilter }: { projectFilter?: HyperProjectsFilterCriteria }) {
   const favorites = useFavoriteStore((s) => s.views);
   const currentWorkspace = useWorkspaceStore((s) => s.currentWorkspace);
+  const isCollabWorkspace =
+    useWorkspaceStore((s) => s.isCollabWorkspaceOn) || currentWorkspace?.workspaceType === WorkspaceTypePB.ServerW;
   const role = workspaceRole(currentWorkspace);
   // Guests see no spaces.
   const shouldShowSpaces = role === AFRolePB.Member || role === AFRolePB.Owner;
@@ -53,7 +55,7 @@ export function SidebarSpace({ projectFilter: activeFilter }: { projectFilter?: 
           <FavoriteFolder views={filteredFavorites} projectFilter={activeFilter} />
         </div>
       )}
-      {isSharedSectionOn() && <SharedSection key={currentWorkspace?.workspaceId ?? ''} workspaceId={currentWorkspace?.workspaceId ?? ''} projectFilter={activeFilter} />}
+      {(isSharedSectionOn() || isCollabWorkspace) && <SharedSection key={currentWorkspace?.workspaceId ?? ''} workspaceId={currentWorkspace?.workspaceId ?? ''} projectFilter={activeFilter} />}
       {shouldShowSpaces && <Space projectFilter={activeFilter} />}
     </div>
   );

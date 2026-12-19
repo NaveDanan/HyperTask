@@ -78,11 +78,20 @@ function useSharedSection(workspaceId: string) {
       },
       workspaceId,
     );
+    const stopProjects =
+      typeof window !== 'undefined' && window.hypertask?.hyperProjects?.onEvent
+        ? window.hypertask.hyperProjects.onEvent((event) => {
+            if (event.type === 'project_membership_changed' && (!workspaceId || event.workspaceId === workspaceId)) {
+              void refresh(true);
+            }
+          })
+        : () => {};
     const timer = window.setInterval(() => void refresh(true), 30_000);
     void refresh(false);
     return () => {
       alive = false;
       stop();
+      stopProjects();
       window.clearInterval(timer);
     };
   }, [workspaceId]);
