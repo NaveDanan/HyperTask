@@ -58,6 +58,7 @@ import { HYPER_BOTS_PROJECT_DOCUMENT_OPENUI, HyperBotsProjectDocuments, hyperBot
 import { hyperFlushRendererDocuments } from './HyperDocumentFlush';
 import { hyperCoreWithDocumentWrites } from './HyperDocumentWriter';
 import { registerHyperBotsIpc, registerHyperBotsUnavailable } from './HyperBotsIpc';
+import { registerHyperAppsIpc } from './HyperAppsIpc';
 import { registerHyperAssistantIpc } from './HyperAssistantIpc';
 import { registerHyperDesktopIpc } from './HyperDesktopIpc';
 import { HyperDesktopSettings, isHyperAutoStartLaunch } from './HyperDesktopSettings';
@@ -446,6 +447,7 @@ function registerIpc() {
   registerHyperOutlookIpc(hyperOutlook, trustedWindows, calendar);
   registerHyperOutlookPresenceIpc(hyperOutlookPresence, trustedWindows);
   registerHyperEntraIpc(() => mainWindow);
+  app.once('before-quit', registerHyperAppsIpc(() => mainWindow));
   const openBotSessions = createHyperOpenBotSession(app.getPath('userData'), async () => { await startCore(); return hyperReadCoreIdentity((event, payload) => core.request(event, payload)); });
   const nodSessions = createHyperNodSession(app.getPath('userData'), async () => { await startCore(); return hyperReadCoreIdentity((event, payload) => core.request(event, payload)); });
   nodSessions.onInvalidate(() => hyperNodTunnel.close());

@@ -22,7 +22,21 @@ export interface PluginArguments {
   rowId?: string;
 }
 
-export type LocalToolId = 'home' | 'jira' | 'nod' | 'bots' | 'taskhub';
+const localToolTitles = {
+  home: 'Home',
+  jira: 'Jira',
+  nod: 'Nod assistant',
+  bots: 'Hyper-Bot',
+  taskhub: 'Task Hub',
+  apps: 'Apps',
+};
+export type LocalToolId = keyof typeof localToolTitles;
+
+const localToolTitleKeys: Partial<Record<LocalToolId, string>> = {
+  home: 'hyperWorkspace.sidebar.home',
+  nod: 'hyperWorkspace.tabs.nodAssistant',
+  apps: 'hyperWorkspace.sidebar.apps',
+};
 
 /**
  * What a tab shows. Tab identity is `id`: the view id for view plugins, "TrashStack",
@@ -53,12 +67,12 @@ export const localToolPlugin = (toolId: LocalToolId): Plugin => ({
   type: PluginType.blank,
   toolId,
   prefersCollapsedMenu: toolId === 'bots',
-  title: toolId === 'home' ? 'Home' : toolId === 'jira' ? 'Jira' : toolId === 'nod' ? 'Nod assistant' : toolId === 'bots' ? 'Hyper-Bot' : 'Task Hub',
+  title: localToolTitles[toolId],
 });
 
 export function hyperLocalizedTabPlugin(plugin: Plugin, tr: (key: string) => string): Plugin {
   if (plugin.kind !== 'localTool') return plugin;
-  const key = plugin.toolId === 'home' ? 'hyperWorkspace.sidebar.home' : plugin.toolId === 'nod' ? 'hyperWorkspace.tabs.nodAssistant' : null;
+  const key = localToolTitleKeys[plugin.toolId];
   return key ? { ...plugin, title: tr(key) } : plugin;
 }
 

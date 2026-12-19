@@ -4,10 +4,10 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { ViewLayoutPB, type ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import type { UserProfilePB } from '@shared/protobuf/hyper-user/user_profile_pb';
 import { tr, useTr } from '@/i18n';
-import { Bot, BotMessageSquare, FileText, House, SquareCheckBig, Trash2 } from 'lucide-react';
+import { Bot, BotMessageSquare, FileText, House, LayoutGrid, SquareCheckBig, Trash2, type LucideIcon } from 'lucide-react';
 import { HyperListTodoIcon } from '@/components/HyperDirectionalIcon';
 import { cn } from '@/lib/utils';
-import { PluginType, type Plugin } from '../tabs/plugin';
+import { PluginType, type LocalToolId, type Plugin } from '../tabs/plugin';
 import { nameOrDefault } from '../view/view-ext';
 import { ViewFavoriteButton } from '../view-header/FavoriteButton';
 import { MoreViewActions } from '../view-header/MoreViewActions';
@@ -16,7 +16,7 @@ import { RawEmojiIcon, viewIcon } from '../view-header/ViewIcon';
 import { ViewTitleBar } from '../view-header/ViewTitleBar';
 import { ViewTitleBarWithRow } from '../view-header/ViewTitleBarWithRow';
 import { listenView } from '../view-header/view-listener';
-import { BlankPage, HyperLayoutIcon, LocalToolPlaceholder, PlaceholderMessage, ViewPlaceholderPage } from './PlaceholderPage';
+import { BlankPage, HyperLayoutIcon, PlaceholderMessage, ViewPlaceholderPage } from './PlaceholderPage';
 import { TrashPage } from './trash/TrashPage';
 import { HyperDatabasePage } from '../hyper-database/HyperDatabasePage';
 import { hyperLayout } from '../hyper-database/HyperDatabaseController';
@@ -24,6 +24,7 @@ import { JiraDashboardPage } from '../jira/ui/JiraDashboardPage';
 import { HyperHomePage } from '../hyper-home/HyperHomePage';
 import { HyperNodPage } from '../hyper-nod/HyperNodPage';
 import { HyperBotsPage } from '../hyper-bots/HyperBotsPage';
+import { HyperAppsPage } from '../hyper-apps/HyperAppsPage';
 import { HyperTaskHubPage } from '../hyper-task-hub/HyperTaskHubPage';
 
 /** PluginContext: onDeleted(view, index) and the user (null in the secondary view). */
@@ -126,6 +127,15 @@ function RetiredChatRightBar({ view }: { view: ViewPB }) {
 
 const DEFAULT_PADDING: CSSProperties['padding'] = '28px 40px';
 
+const localTools: Record<LocalToolId, { icon: LucideIcon; hideTopBar?: boolean; buildWidget: PluginWidgets['buildWidget'] }> = {
+  home: { icon: House, hideTopBar: true, buildWidget: () => <HyperHomePage /> },
+  jira: { icon: SquareCheckBig, buildWidget: ({ userProfile }) => <JiraDashboardPage userProfile={userProfile} /> },
+  nod: { icon: Bot, buildWidget: () => <HyperNodPage /> },
+  bots: { icon: BotMessageSquare, buildWidget: ({ userProfile }) => <HyperBotsPage userProfile={userProfile} /> },
+  taskhub: { icon: HyperListTodoIcon, hideTopBar: true, buildWidget: ({ userProfile }) => <HyperTaskHubPage userProfile={userProfile} /> },
+  apps: { icon: LayoutGrid, hideTopBar: true, buildWidget: ({ userProfile }) => <HyperAppsPage userProfile={userProfile} /> },
+};
+
 /** plugin.widgetBuilder for every plugin kind of features/tabs/plugin.ts. */
 export function pluginWidgets(plugin: Plugin): PluginWidgets {
   switch (plugin.kind) {
@@ -147,16 +157,18 @@ export function pluginWidgets(plugin: Plugin): PluginWidgets {
         contentPadding: 0,
         buildWidget: () => <TrashPage />,
       };
-    case 'localTool':
+    case 'localTool': {
+      const { icon: Icon, hideTopBar, buildWidget } = localTools[plugin.toolId];
       return {
         viewName: plugin.title,
-        tabBarItem: (shortForm) => <span className="flex min-w-0 items-center gap-1.5 text-xs">{plugin.toolId === 'home' ? <House className="size-4 text-muted-foreground" /> : plugin.toolId === 'jira' ? <SquareCheckBig className="size-4 text-muted-foreground" /> : plugin.toolId === 'nod' ? <Bot className="size-4 text-muted-foreground" /> : plugin.toolId === 'bots' ? <BotMessageSquare className="size-4 text-muted-foreground" /> : <HyperListTodoIcon className="size-4 text-muted-foreground" />}{!shortForm && <span className="truncate">{plugin.title}</span>}</span>,
+        tabBarItem: (shortForm) => <span className="flex min-w-0 items-center gap-1.5 text-xs"><Icon className="size-4 text-muted-foreground" />{!shortForm && <span className="truncate">{plugin.title}</span>}</span>,
         leftBarItem: <MediumLabel text={plugin.title} />,
         rightBarItem: null,
-        hideTopBar: plugin.toolId === 'home' || plugin.toolId === 'taskhub',
+        hideTopBar,
         contentPadding: 0,
-        buildWidget: (context) => plugin.toolId === 'home' ? <HyperHomePage /> : plugin.toolId === 'jira' ? <JiraDashboardPage userProfile={context.userProfile} /> : plugin.toolId === 'nod' ? <HyperNodPage /> : plugin.toolId === 'bots' ? <HyperBotsPage userProfile={context.userProfile} /> : plugin.toolId === 'taskhub' ? <HyperTaskHubPage userProfile={context.userProfile} /> : <LocalToolPlaceholder title={plugin.title} />,
+        buildWidget,
       };
+    }
     case 'databaseDocument':
       return {
         viewName: nameOrDefault(plugin.view),
