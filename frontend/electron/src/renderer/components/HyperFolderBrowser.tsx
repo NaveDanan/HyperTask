@@ -143,13 +143,30 @@ const DATE_FORMAT_OPTIONS: Intl.DateTimeFormatOptions = {
   minute: '2-digit',
 };
 
+let fileFormatters: {
+  locale: string;
+  rounded: Intl.NumberFormat;
+  precise: Intl.NumberFormat;
+  date?: Intl.DateTimeFormat;
+} | undefined;
+
+function getFileFormatters() {
+  const locale = useI18nStore.getState().locale;
+  if (fileFormatters?.locale !== locale) {
+    fileFormatters = {
+      locale,
+      rounded: new Intl.NumberFormat(locale, { maximumFractionDigits: 0, useGrouping: false }),
+      precise: new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false }),
+    };
+  }
+  return fileFormatters;
+}
+
 export function hyperFormatFileSize(size: number): string {
   const validSize = Number.isFinite(size) ? Math.max(0, size) : 0;
-  const locale = useI18nStore.getState().locale;
-  const rounded = new Intl.NumberFormat(locale, { maximumFractionDigits: 0, useGrouping: false });
+  const { rounded, precise } = getFileFormatters();
   if (validSize < 1024) return tr('hyperWorkspace.files.bytes', { namedArgs: { size: rounded.format(validSize) } });
   if (validSize < 1024 * 1024) return tr('hyperWorkspace.files.kilobytes', { namedArgs: { size: rounded.format(validSize / 1024) } });
-  const precise = new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false });
   return tr('hyperWorkspace.files.megabytes', { namedArgs: { size: precise.format(validSize / (1024 * 1024)) } });
 }
 
@@ -157,7 +174,13 @@ export function hyperFormatFileDate(iso?: string): string {
   if (!iso) return '—';
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return '—';
-  return new Intl.DateTimeFormat(useI18nStore.getState().locale, DATE_FORMAT_OPTIONS).format(parsed);
+  const formatters = getFileFormatters();
+  if (!formatters.date) {
+    formatters.date = new Intl.DateTimeFormat(formatters.locale, DATE_FORMAT_OPTIONS);
+    // Share across rows, then pick up any system time zone change on the next render.
+    queueMicrotask(() => { formatters.date = undefined; });
+  }
+  return formatters.date.format(parsed);
 }
 
 /** Isolates a right-to-left stem so the file extension stays at the end, as OS file managers display it. */
@@ -325,8 +348,11 @@ export function hyperFilterFolderFiles<T extends HyperFolderFileItem>(files: rea
   });
 }
 
-const compareText = (a: string, b: string) =>
-  a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }) || a.localeCompare(b, 'en', { sensitivity: 'variant' });
+const nameCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const nameTieBreaker = new Intl.Collator('en', { sensitivity: 'variant' });
+const typeCollator = new Intl.Collator(undefined, { sensitivity: 'base' });
+
+const compareText = (a: string, b: string) => nameCollator.compare(a, b) || nameTieBreaker.compare(a, b);
 
 const timeOf = (iso?: string) => {
   const parsed = iso ? Date.parse(iso) : Number.NaN;
@@ -352,8 +378,8 @@ export function hyperSortFolderFiles<T extends HyperFolderFileItem>(
         const metaA = hyperFileTypeMeta(a.name);
         const metaB = hyperFileTypeMeta(b.name);
         diff =
-          metaA.label.localeCompare(metaB.label, undefined, { sensitivity: 'base' }) ||
-          metaA.extension.localeCompare(metaB.extension, undefined, { sensitivity: 'base' });
+          typeCollator.compare(metaA.label, metaB.label) ||
+          typeCollator.compare(metaA.extension, metaB.extension);
         break;
       }
       case 'name':
