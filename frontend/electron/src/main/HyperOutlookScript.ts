@@ -1013,12 +1013,8 @@ function Hyper-LdapEscape([string]$text) {
 function Hyper-AdValue($result, [string]$field) { $values = $result.Properties[$field]; if ($null -ne $values -and $values.Count -gt 0) { return [string]$values[0] }; return '' }
 function Hyper-AdPerson($result) {
   $p = $result.Properties
-  $homePhone = Hyper-AdValue $result 'homephone'
-  $mobile = Hyper-AdValue $result 'mobile'
-  $personalPhone = if ($homePhone) { $homePhone } else { $mobile }
   $website = Hyper-AdValue $result 'wwwhomepage'
   $person = @{ name = (Hyper-AdValue $result 'displayname'); email = (Hyper-AdValue $result 'mail'); title = (Hyper-AdValue $result 'title'); department = (Hyper-AdValue $result 'department'); phone = (Hyper-AdValue $result 'telephonenumber'); office = (Hyper-AdValue $result 'physicaldeliveryofficename'); company = (Hyper-AdValue $result 'company'); source = 'ad' }
-  if ($personalPhone) { $person.personalPhone = $personalPhone }
   if ($website) { $person.website = $website }
   if (!$person.name) { $person.name = $person.email }
   if ($null -ne $p['thumbnailphoto'] -and $p['thumbnailphoto'].Count -gt 0) {
@@ -1056,18 +1052,6 @@ function Hyper-AddPerson($list, $seen, $person, [int]$limit) {
     office = (Hyper-ClipField ([string]$person.office).Trim() 1024)
     company = (Hyper-ClipField ([string]$person.company).Trim() 1024)
     source = [string]$person.source
-  }
-  if ($person.personalPhone) {
-    $pp = ([string]$person.personalPhone).Trim()
-    if ($pp) { $out.personalPhone = Hyper-ClipField $pp 256 }
-  }
-  if ($person.personalEmail) {
-    $pe = ([string]$person.personalEmail).Trim()
-    if ((Hyper-ValidEmail $pe) -and !$pe.Equals($email, [StringComparison]::OrdinalIgnoreCase)) { $out.personalEmail = $pe }
-  }
-  if ($person.birthday) {
-    $bd = ([string]$person.birthday).Trim()
-    if ($bd) { $out.birthday = Hyper-ClipField $bd 64 }
   }
   if ($person.website) {
     $ws = ([string]$person.website).Trim()
@@ -1215,19 +1199,10 @@ function Hyper-OutlookPeople([string[]]$queries, [int]$limit, [bool]$lookup, $wa
             if (Hyper-AnyQueryMatches $hay $contactQueries $lookup) {
               $title = [string]$item.JobTitle
               $dept = [string]$item.Department
-              $bizPhone = [string]$item.BusinessTelephoneNumber
-              $mobPhone = ''; try { $mobPhone = [string]$item.MobileTelephoneNumber } catch {}
-              $homePhone = ''; try { $homePhone = [string]$item.HomeTelephoneNumber } catch {}
-              $phone = if ($bizPhone) { $bizPhone } else { $mobPhone }
-              $personalPhone = if ($homePhone) { $homePhone } elseif ($bizPhone -and $mobPhone) { $mobPhone } else { '' }
-              $personalEmail = ''; try { $cand = ([string]$item.Email2Address).Trim(); if ((Hyper-ValidEmail $cand) -and !$cand.Equals($email, [StringComparison]::OrdinalIgnoreCase)) { $personalEmail = $cand } } catch {}
-              $birthday = ''; try { $bd = $item.Birthday; if ($bd -is [datetime] -and $bd.Year -ge 1900 -and $bd.Year -lt 4500) { $birthday = $bd.ToString('yyyy-MM-dd') } } catch {}
+              $phone = [string]$item.BusinessTelephoneNumber; if (!$phone) { $phone = [string]$item.MobileTelephoneNumber }
               $website = ''; try { $website = ([string]$item.WebPage).Trim() } catch {}
               $office = [string]$item.OfficeLocation
               $contactPerson = @{ name = $(if ($fullName) { $fullName } else { $email }); email = $email; title = $title; department = $dept; phone = $phone; office = $office; company = $company; source = 'outlook' }
-              if ($personalPhone) { $contactPerson.personalPhone = $personalPhone }
-              if ($personalEmail) { $contactPerson.personalEmail = $personalEmail }
-              if ($birthday) { $contactPerson.birthday = $birthday }
               if ($website) { $contactPerson.website = $website }
               Hyper-AddPerson $list $seen $contactPerson $limit
               break
@@ -1329,7 +1304,7 @@ function Hyper-DirectoryPeople([string]$filter, [int]$limit, [int]$timeoutMs) {
     $searcher.SizeLimit = $limit
     $searcher.ServerTimeLimit = [timespan]::FromSeconds([Math]::Max(1, [Math]::Floor($timeoutMs / 1000)))
     $searcher.ClientTimeout = [timespan]::FromSeconds([Math]::Max(1, [Math]::Ceiling($timeoutMs / 1000)))
-    foreach ($field in @('displayName','mail','title','department','telephoneNumber','homePhone','mobile','physicalDeliveryOfficeName','company','wWWHomePage','thumbnailPhoto')) { [void]$searcher.PropertiesToLoad.Add($field) }
+    foreach ($field in @('displayName','mail','title','department','telephoneNumber','physicalDeliveryOfficeName','company','wWWHomePage','thumbnailPhoto')) { [void]$searcher.PropertiesToLoad.Add($field) }
     $results = $searcher.FindAll()
     foreach ($result in $results) { Hyper-AddPerson $adList $adSeen (Hyper-AdPerson $result) $limit }
   } finally { if ($null -ne $results) { $results.Dispose() }; if ($searcher) { $searcher.Dispose() }; if ($root) { $root.Dispose() } }

@@ -18,7 +18,7 @@ function dates(value: { start: string; end: string; allDay?: boolean }) {
   return Date.parse(value.end) > Date.parse(value.start) && (value.allDay === undefined || (value.allDay ? value.start.length === 10 && value.end.length === 10 : value.start.length > 10 && value.end.length > 10));
 }
 const fewRecipients = (value: { to: string[]; cc: string[] }) => value.to.length + value.cc.length <= 20;
-export const HyperPersonSchema = z.strictObject({ name: z.string().max(512), email: z.email().max(320), title: z.string().max(1024), department: z.string().max(1024), phone: z.string().max(256), office: z.string().max(1024), company: z.string().max(1024), personalPhone: z.string().max(256).optional(), personalEmail: z.string().max(320).optional(), birthday: z.string().max(64).optional(), website: z.string().max(512).optional(), photo: z.string().regex(/^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/=]+$/).max(90000).optional(), source: z.enum(['ad', 'outlook']) });
+export const HyperPersonSchema = z.strictObject({ name: z.string().max(512), email: z.email().max(320), title: z.string().max(1024), department: z.string().max(1024), phone: z.string().max(256), office: z.string().max(1024), company: z.string().max(1024), website: z.string().max(512).optional(), photo: z.string().regex(/^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/=]+$/).max(90000).optional(), source: z.enum(['ad', 'outlook']) });
 const hubFolder = z.enum(['inbox', 'sent']);
 const mailTarget = z.strictObject({ storeId: entry, entryId: entry, folder: hubFolder });
 const mailCursor = z.strictObject({ modified: instant, entryId: entry });
