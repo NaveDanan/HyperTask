@@ -4,6 +4,7 @@ import path from 'node:path';
 import { create, fromBinary, toBinary, type DescMessage, type MessageInitShape } from '@bufbuild/protobuf';
 import { describe, expect, it, vi } from 'vitest';
 import { HYPER_BOTS_DEFAULT_SETTINGS, HYPER_BOTS_PROJECT_TOOLS, hyperBotsWithProjectTools } from '@shared/HyperBots';
+import * as projectViews from '@shared/HyperGeneralProject';
 import { HYPER_HUB_ORIGIN_FIELD_NAME, HYPER_HUB_PROJECT_ASSIGNMENT_FIELD_NAME } from '@shared/HyperHubSyncFields';
 import { RepeatedGroupPBSchema } from '@shared/protobuf/hyper-database2/group_pb';
 import { CellChangesetPBSchema, CellIdPBSchema, CellPBSchema } from '@shared/protobuf/hyper-database2/cell_entities_pb';
@@ -41,6 +42,57 @@ it('adds project tools once to legacy Scout settings and retains future opt-outs
   expect(migrated.bots[1]).toEqual(legacy.bots[1]);
   migrated.bots[0]!.tools = ['outlook_list_events'];
   expect(hyperBotsWithProjectTools(migrated).bots[0]?.tools).toEqual(['outlook_list_events']);
+});
+
+it('groups project views in one pass while checking access in project and view order', async ({ onTestFinished }) => {
+  const items = [
+    { id: 'a', parentViewId: 'workspace', name: 'Team A' },
+    { id: 'b', parentViewId: 'workspace', name: 'Team B' },
+    { id: 'other', parentViewId: 'workspace', name: 'Other' },
+    { id: 'board', parentViewId: 'b', layout: ViewLayoutPB.Board },
+    { id: 'notes', parentViewId: 'a' },
+    { id: 'dates', parentViewId: 'notes', name: 'Dates', layout: ViewLayoutPB.Calendar },
+    { id: 'tasks', parentViewId: 'a', name: 'Tasks', layout: ViewLayoutPB.Board },
+    { id: 'excluded', parentViewId: 'other', layout: ViewLayoutPB.Board },
+  ];
+  const calls: string[] = [];
+  const request = async (event: string, payload: Uint8Array) => {
+    const id = event === 'GetView' ? fromBinary(ViewIdPBSchema, payload).value : undefined;
+    calls.push(id ?? event);
+    switch (event) {
+      case 'GetUserProfile': return ok(UserProfilePBSchema, { id: 1n });
+      case 'GetCurrentWorkspaceSetting': return ok(WorkspaceLatestPBSchema, { workspaceId: 'workspace' });
+      case 'GetAllViews': return ok(RepeatedViewPBSchema, { items });
+      case 'GetView': {
+        const view = items.find(item => item.id === id)!;
+        return ok(ViewPBSchema, id === 'board' ? { ...view, name: 'Renamed' } : view);
+      }
+      default: throw Error(event);
+    }
+  };
+  const tasks = new HyperBotsProjectTasks(request, (await hyperBotsReadIdentity(request))!.key);
+  calls.length = 0;
+  const lookup = vi.spyOn(projectViews, 'hyperProjectForView');
+  onTestFinished(() => { lookup.mockRestore(); });
+  expect(await tasks.listProjects({ query: ' TEAM ' }, new AbortController().signal)).toEqual({ projects: [
+    { projectId: 'a', name: 'Team A', path: 'Team A', views: [
+      { viewId: 'dates', kind: 'calendar', path: 'Team A / Untitled / Dates' },
+      { viewId: 'tasks', kind: 'board', path: 'Team A / Tasks' },
+    ] },
+    { projectId: 'b', name: 'Team B', path: 'Team B', views: [{ viewId: 'board', kind: 'board', path: 'Team B / Renamed' }] },
+  ] });
+  const pin = ['GetUserProfile', 'GetCurrentWorkspaceSetting'];
+  expect(calls).toEqual([...pin, 'GetAllViews', 'a', 'dates', 'tasks', 'b', 'board', ...pin]);
+  const indexes = lookup.mock.calls.map(([, , byId]) => byId);
+  expect(indexes).toHaveLength(4);
+  expect(indexes[0]?.size).toBe(items.length);
+  expect(new Set(indexes).size).toBe(1);
+
+  calls.length = 0;
+  lookup.mockClear();
+  expect(await tasks.listProjects({ query: 'missing' }, new AbortController().signal)).toEqual({ projects: [] });
+  expect(calls).toEqual([...pin, 'GetAllViews', ...pin]);
+  expect(lookup).not.toHaveBeenCalled();
 });
 
 it('returns a blank-title task by exact row ID in General and in the project board', async () => {
