@@ -376,10 +376,48 @@ function createMockDb() {
       ch.updated_at = new Date();
       return { rows: [{ ...ch }], rowCount: 1 };
     }
+    if (normalized.startsWith('SELECT ch.project_id, ch.room_id, pc.role AS contact_role')) {
+      const wid = String(params[0]);
+      const cid = String(params[1]);
+      const callerUid = String(params[2]);
+      const contactUid = (params[3] as string | null) ?? null;
+      const roleOrder: Record<string, number> = { owner: 1, lead: 2, member: 3, viewer: 4 };
+      const rows = projectContacts
+        .filter(pc => pc.workspace_id === wid && pc.contact_id === cid)
+        .map(pc => {
+          const ch = channels.get(channelKey(wid, pc.project_id));
+          if (!ch) return null;
+          const callerPart = findParticipant(ch.room_id, callerUid);
+          const contactPart = contactUid ? findParticipant(ch.room_id, contactUid) : undefined;
+          const callerProjRoles = projectContacts
+            .filter(p => p.workspace_id === wid && p.project_id === pc.project_id && contacts.get(p.contact_id)?.user_id === callerUid)
+            .sort((a, b) => roleOrder[a.role] - roleOrder[b.role]);
+          const ownerCount = projectContacts
+            .filter(p => p.workspace_id === wid && p.project_id === pc.project_id && p.role === 'owner').length;
+          return {
+            project_id: ch.project_id,
+            room_id: ch.room_id,
+            contact_role: pc.role,
+            caller_room_role: callerPart?.role ?? null,
+            caller_project_role: callerProjRoles[0]?.role ?? null,
+            contact_room_role: contactPart?.role ?? null,
+            owner_count: ownerCount,
+          };
+        })
+        .filter((row): row is NonNullable<typeof row> => row !== null);
+      return { rows, rowCount: rows.length };
+    }
     if (normalized.startsWith('SELECT c.*, COALESCE(array_agg')) {
       const wid = String(params[0]);
       const uid = String(params[1]);
-      const rows = [...contacts.values()].filter(c => c.workspace_id === wid).map(c => ({
+      const rawPattern = params.length > 2 ? String(params[2]) : '';
+      const needle = rawPattern ? rawPattern.slice(1, -1).replace(/\\([%_\\])/g, '$1').toLowerCase() : '';
+      const rows = [...contacts.values()].filter(c => {
+        if (c.workspace_id !== wid) return false;
+        if (!needle) return true;
+        return [c.display_name, c.email, c.company, c.job_title, c.department]
+          .some(value => value.toLowerCase().includes(needle));
+      }).map(c => ({
         ...c,
         project_ids: [...new Set(projectContacts.filter(pc => {
           if (pc.workspace_id !== wid || pc.contact_id !== c.id) return false;
@@ -818,6 +856,97 @@ describe('HyperCloudProjects & rooms collaboration', () => {
     expect(await projects.listContacts({ workspaceId: wsId, userId: ownerId })).toEqual([]);
   });
 
+  it('blocks privilege escalation and unauthorized cascade deletes via contacts endpoints', async () => {
+    const db = createMockDb();
+    const projects = new HyperCloudProjects(db.pool);
+    const { project } = await projects.ensureProject({ workspaceId: wsId, userId: ownerId, projectId }, { projectName: 'Security Project' });
+    const ownerContact = (await projects.listProjectContacts({ workspaceId: wsId, userId: ownerId, projectId }))
+      .find(c => c.userId === ownerId)!;
+
+    await projects.addProjectContact(
+      { workspaceId: wsId, userId: ownerId, projectId },
+      HyperCloudRest.addProjectContact.parse({
+        contact: { displayName: 'Lead User', email: 'lead@example.com' },
+        role: 'lead',
+      }),
+    );
+    const memberAdded = await projects.addProjectContact(
+      { workspaceId: wsId, userId: ownerId, projectId },
+      HyperCloudRest.addProjectContact.parse({
+        contact: { displayName: 'Member User', email: 'member@example.com' },
+        role: 'member',
+      }),
+    );
+
+    // Member cannot hijack owner or lead contact by changing email or editing profile fields.
+    await expect(projects.updateContact(
+      { workspaceId: wsId, userId: memberId, contactId: ownerContact.contactId },
+      { email: 'member@example.com' },
+    )).rejects.toMatchObject({ status: 403 });
+    await expect(projects.updateContact(
+      { workspaceId: wsId, userId: memberId, contactId: ownerContact.contactId },
+      { jobTitle: 'Hijacked' },
+    )).rejects.toMatchObject({ status: 403 });
+
+    // Lead cannot reassign owner's email or delete owner's contact.
+    await expect(projects.updateContact(
+      { workspaceId: wsId, userId: leadId, contactId: ownerContact.contactId },
+      { email: 'lead@example.com' },
+    )).rejects.toMatchObject({ status: 403 });
+    await expect(projects.deleteContact(
+      { workspaceId: wsId, userId: leadId, contactId: ownerContact.contactId },
+    )).rejects.toMatchObject({ status: 403 });
+
+    // Owner cannot delete owner's contact while it is the sole/room owner.
+    await expect(projects.deleteContact(
+      { workspaceId: wsId, userId: ownerId, contactId: ownerContact.contactId },
+    )).rejects.toMatchObject({ status: 409 });
+
+    // Self cannot hijack another workspace user's identity by swapping email to theirs.
+    await expect(projects.updateContact(
+      { workspaceId: wsId, userId: memberId, contactId: memberAdded.contact.contactId },
+      { email: 'owner@example.com' },
+    )).rejects.toMatchObject({ status: 409, code: 'contact_email_exists' });
+
+    // Member cannot delete another user's linked contact or hijack via updateProjectContact.
+    await expect(projects.deleteContact(
+      { workspaceId: wsId, userId: memberId, contactId: ownerContact.contactId },
+    )).rejects.toMatchObject({ status: 403 });
+
+    // Sole project owner cannot be removed via removeProjectContact even if participant role is member.
+    const ownerPart = db.participants.find(p => p.room_id === project.roomId && p.user_id === ownerId)!;
+    ownerPart.role = 'member';
+    await expect(projects.removeProjectContact(
+      { workspaceId: wsId, userId: ownerId, projectId, contactId: ownerContact.contactId },
+    )).rejects.toMatchObject({ status: 409, code: 'cannot_remove_sole_owner' });
+    ownerPart.role = 'owner';
+
+    // Non-creator member cannot edit or delete an unlinked contact created by owner.
+    const privateContact = await projects.createContact(
+      { workspaceId: wsId, userId: ownerId },
+      HyperCloudRest.createContact.parse({ displayName: 'Private Vendor', email: 'vendor@example.com' }),
+    );
+    await expect(projects.updateContact(
+      { workspaceId: wsId, userId: memberId, contactId: privateContact.id },
+      { notes: 'tampered' },
+    )).rejects.toMatchObject({ status: 403 });
+    await expect(projects.deleteContact(
+      { workspaceId: wsId, userId: memberId, contactId: privateContact.id },
+    )).rejects.toMatchObject({ status: 403 });
+
+    // Self cannot swap email to another workspace user via updateProjectContact (no existing contact with new email).
+    const otherUserId = '88888888-8888-4888-8888-888888888888';
+    db.users.set(otherUserId, { uuid: otherUserId, name: 'Target User', email: 'target@example.com', workspaceIds: new Set([wsId]) });
+    await expect(projects.updateContact(
+      { workspaceId: wsId, userId: memberId, contactId: memberAdded.contact.contactId },
+      { email: 'target@example.com' },
+    )).rejects.toMatchObject({ status: 409, code: 'contact_user_mismatch' });
+    await expect(projects.updateProjectContact(
+      { workspaceId: wsId, userId: memberId, projectId, contactId: memberAdded.contact.contactId },
+      { contact: { email: 'target@example.com' } },
+    )).rejects.toMatchObject({ status: 409, code: 'contact_user_mismatch' });
+  });
+
   it('ensures project idempotently, resolves members, enforces roles, and syncs removal cleanup', async () => {
     const db = createMockDb();
     const projects = new HyperCloudProjects(db.pool);
@@ -1044,7 +1173,10 @@ describe('HyperCloudProjects HTTP routing', () => {
     expect(created.status).toBe(201);
     expect((await call('POST', '/contacts', ownerId, { displayName: 'Ada', email: 'ada@example.com' })).status).toBe(409);
     expect((await call('GET', '/contacts', ownerId)).body).toHaveLength(1);
+    expect((await call('GET', '/contacts?query=ada', ownerId)).body).toHaveLength(1);
+    expect((await call('GET', '/contacts?query=nomatch', ownerId)).body).toHaveLength(0);
     expect((await call('PATCH', `/contacts/${created.body.id}`, ownerId, { company: 'HyperTask' })).status).toBe(200);
+    expect((await call('GET', '/contacts?query=hypertask', ownerId)).body).toHaveLength(1);
     expect((await call('POST', '/contacts', ownerId, { displayName: 'Bad', avatarUrl: 'data:image/svg+xml;base64,AA==' })).status).toBe(400);
 
     const ensured = await call('POST', `/projects/${projectId}/ensure`, ownerId, { projectName: 'Core' });

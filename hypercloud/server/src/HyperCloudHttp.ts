@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Pool } from 'pg';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { HyperCloudFault, HyperCloudMissing, HyperCloudUnauthorized, verifyHyperCloudToken } from './HyperCloudAuth.js';
 import type { HyperCloudMembership } from './HyperCloudAuth.js';
 import { logHyperCloud } from './HyperCloudConfig.js';
@@ -9,7 +9,7 @@ import type { HyperCloudRooms } from './HyperCloudRooms.js';
 import type { HyperCloudSchedules } from './HyperCloudSchedules.js';
 import type { HyperCloudReminders } from './HyperCloudReminders.js';
 import type { HyperCloudProjects } from './HyperCloudProjects.js';
-import { hyperCloudReminderChange } from './HyperCloudReminderProtocol.js';
+import { hyperCloudReminderChange, postgresText } from './HyperCloudReminderProtocol.js';
 import { HyperCloudId } from './HyperCloudProtocol.js';
 
 export const maxHyperCloudBody = 73_728;
@@ -137,7 +137,13 @@ export function hyperCloudHttp(services: HttpServices) {
       }
       if (resource === 'contacts') {
         if (!services.projects || action !== undefined || subAction !== undefined) throw HyperCloudMissing();
-        if (id === undefined && method === 'GET') return respond(res, 200, await services.projects.listContacts(actor));
+        if (id === undefined && method === 'GET') {
+          const query = parseHyperCloudInput(
+            z.string().trim().max(120).refine(postgresText).optional(),
+            url.searchParams.get('query') ?? undefined,
+          );
+          return respond(res, 200, await services.projects.listContacts(actor, query || undefined));
+        }
         if (id === undefined && method === 'POST') {
           return respond(res, 201, await services.projects.createContact(actor, await body(req, R.createContact)));
         }
