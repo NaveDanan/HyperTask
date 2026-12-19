@@ -624,6 +624,57 @@ describe('runtime', () => {
     expect([t.ev.runs, t.jira.runs]).toEqual([0, 0]);
   });
 
+  test('voice polls copy only the requested run family and keep its public data detached', () => {
+    const { store, runtime } = setup(() => say('unused'));
+    const owner = { roomId: 'ops', clientMessageId: randomUUID(), author: { kind: 'user' as const }, text: 'Help', model: null, runId: null, hop: 0 };
+    const scout = { botId: 'scout', model: 'm-scout' }, scribe = { botId: 'scribe', model: 'm-scribe' };
+    const { message, runs: [first, second] } = store.addMessageWithRuns(owner, [scout, scribe],
+      () => [{ role: 'system', content: 'private transcript' }]);
+    const bot = (runId: string, botId: string, text: string) => ({
+      ...owner, author: { kind: 'bot' as const, botId }, runId, clientMessageId: 'run:' + runId, text,
+    });
+    const [child] = store.addMessageWithRuns({ ...bot(first.id, 'scout', 'Delegate'), clientMessageId: 'handoff', hop: 1 }, [scribe]).runs;
+    const [other] = store.addMessageWithRuns({ ...owner, clientMessageId: randomUUID(), text: 'Unrelated' }, [scout]).runs;
+    for (const run of [first, second, other]) store.updateRun(run.id, { status: 'done', stepLimit: 10, personalizationRevision: 1 });
+    store.updateRun(child.id, { status: 'waiting_approval' });
+    store.addMessage(bot(second.id, 'scribe', 'Earlier'));
+    store.addMessage(bot(first.id, 'scout', 'Latest'));
+    store.addMessage(bot(other.id, 'scout', 'Unrelated reply'));
+    store.addMessage({ ...bot(first.id, 'scout', 'Wrong room'), roomId: 'dm-scout' });
+    const approval = {
+      runId: child.id, roomId: 'ops', botId: 'scribe', toolCallId: 'call', tool: 'jira_create_issue', access: 'write' as const,
+      args: { issue: { title: 'Review' } }, card: [{ label: 'Title', value: 'Review' }], summary: 'File issue',
+      fingerprint: 'private', customToolId: randomUUID(), status: 'pending' as const, decidedBy: null,
+    };
+    store.createApproval({ ...approval, runId: other.id });
+    store.createApproval(approval);
+    store.createApproval({ ...approval, roomId: 'dm-scout', toolCallId: 'elsewhere' });
+
+    const poll = () => runtime.assistantExecution('ops', message.id, second.id)!;
+    expect(runtime.assistantExecution('dm-scout', message.id, second.id)).toBeNull();
+    expect(runtime.assistantExecution('ops', message.id, child.id)).toBeNull();
+    const clone = vi.spyOn(globalThis, 'structuredClone');
+    let snapshot;
+    try {
+      snapshot = poll();
+      const copied = JSON.stringify(clone.mock.calls);
+      expect(copied).not.toContain(other.id);
+      expect(copied).not.toContain('private transcript');
+    } finally { clone.mockRestore(); }
+    expect(snapshot.runs.map(run => run.id)).toEqual([first.id, second.id, child.id]);
+    expect(snapshot.reply).toEqual({ text: 'Latest', botId: 'scout' });
+    expect(snapshot.approvals).toMatchObject([{ runId: child.id, status: 'pending' }]);
+    for (const key of ['transcript', 'stepLimit', 'personalizationRevision', 'botInstance']) expect(snapshot.runs[0]).not.toHaveProperty(key);
+    for (const key of ['fingerprint', 'customToolId']) expect(snapshot.approvals[0]).not.toHaveProperty(key);
+
+    snapshot.runs[0].status = 'failed';
+    (snapshot.approvals[0].args as typeof approval.args).issue.title = 'Changed';
+    snapshot.approvals[0].card![0].value = 'Changed';
+    const next = poll();
+    expect(next.runs[0].status).toBe('done');
+    expect(next.approvals[0]).toMatchObject({ args: approval.args, card: approval.card });
+  });
+
   test('plain reply: targets mention, posts once, model per message', async () => {
     const t = setup(() => say('Hello owner'));
     const r = await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scout hi', model: 'custom-1' });
