@@ -27,4 +27,6 @@ cleanup are recorded in [the controller README](../../features/hyper-database/RE
 A focused Kanban item-drop correction commits the order already previewed during dragOver;
 applying arrayMove a second time previously reversed the move and skipped persistence.
 HyperKanbanReorder.test.tsx reproduces the old failure and verifies one commit.
+In event-calendar-lib.tsx, buildEventIndex reuses the last zoned day's bounds and bucket
+for fully visible timed events within that day. HyperCalendarIndex.test.ts covers the change.
 All other vendor contents match the downloaded registry files.

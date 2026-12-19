@@ -23,6 +23,7 @@ import {
   startOfMonth,
   startOfWeek,
 } from "date-fns"
+import { millisecondsInDay, millisecondsInMinute } from "date-fns/constants"
 
 type WeekStartsOn = 0 | 1 | 2 | 3 | 4 | 5 | 6
 
@@ -546,16 +547,66 @@ function buildEventIndex<TData>(
     weekStartsOn,
   })
 
+  function bucketFor(key: string) {
+    let bucket = byDay.get(key)
+    if (!bucket) {
+      bucket = { allDay: [], timed: [] }
+      byDay.set(key, bucket)
+    }
+    return bucket
+  }
+
+  // Default order groups starts by day. Check both bounds for custom orders
+  // and use the next zoned midnight, since a day need not last 24 hours.
+  let day: {
+    start: number
+    end: number
+    bucket?: EventCalendarDayBucket<TData>
+  } | undefined
   for (const occurrence of occurrences) {
+    const start = occurrence.start.getTime()
+    const end = occurrence.end.getTime()
+    if (
+      !occurrence.allDay &&
+      start <= end &&
+      start >= visibleRange.start.getTime() &&
+      end <= visibleRange.end.getTime()
+    ) {
+      let midnight: TZDate | undefined
+      if (!day || start < day.start || start >= day.end) {
+        midnight = zonedStartOfDay(occurrence.start, timeZone)
+        const next = addDays(midnight, 1)
+        // A skipped midnight can leave addDays at 01:00 the following day.
+        const needsReset = next.getHours() || next.getMinutes() || next.getSeconds()
+        day = {
+          start: midnight.getTime(),
+          end: (needsReset ? startOfDay(next) : next).getTime(),
+        }
+      }
+      // When midnight repeats, the library can resolve it to the later
+      // instant. Leave starts on either side of that ambiguity to segmentation.
+      const elapsed = start - day.start
+      if (elapsed >= 0 && elapsed < millisecondsInDay && end <= day.end) {
+        const date = midnight ?? new TZDate(day.start, timeZone)
+        day.bucket ??= bucketFor(getDayKey(date, timeZone))
+        day.bucket.timed.push({
+          occurrence,
+          day: date,
+          isStart: true,
+          isEnd: true,
+          continuesBefore: false,
+          continuesAfter: false,
+          startMin: Math.floor(elapsed / millisecondsInMinute),
+          endMin: Math.floor((end - day.start) / millisecondsInMinute),
+        })
+        continue
+      }
+    }
+
     const segments = segmentOccurrence(occurrence, visibleRange, timeZone)
     const bar = isBarOccurrence(occurrence, timeZone)
     for (const seg of segments) {
-      const key = getDayKey(seg.day, timeZone)
-      let bucket = byDay.get(key)
-      if (!bucket) {
-        bucket = { allDay: [], timed: [] }
-        byDay.set(key, bucket)
-      }
+      const bucket = bucketFor(getDayKey(seg.day, timeZone))
       if (bar) {
         bucket.allDay.push(seg)
         // calendar-day math, not a fixed 168h divisor: DST transition weeks
