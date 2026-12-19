@@ -9,7 +9,8 @@ vi.mock('@/startup/kv', async () => (await import('../test/mocks')).kvMock());
 
 const events = await import('@/backend/events');
 const { flush, kvStore, resetKv } = await import('../test/mocks');
-const { getFolderIsExpanded, getViewIsExpanded, setExpanded } = await import('./expand-storage');
+const { getFolderIsExpanded, getViewIsExpanded, readExpandedViews, setExpanded } = await import('./expand-storage');
+const { KeyValueStorage } = await import('@/startup/kv');
 const { createSpaceStore, lastOpenedSpace, nextSpace, spaceDeleteDisabledReason, spacesFromSections, updatedSpaceExtra } =
   await import('./space-store');
 const { SpacePermission } = await import('@/features/view/view-ext');
@@ -28,6 +29,23 @@ const ok = <T,>(value: T) => ({ ok: true as const, value });
 
 describe('expandedViews (KV)', () => {
   beforeEach(resetKv);
+
+  it('parses once for row and folder reads until the stored string changes', () => {
+    kvStore.expandedViews = JSON.stringify({ doc: true, folder: false });
+    const parse = vi.spyOn(KeyValueStorage, 'getJson');
+    expect(getViewIsExpanded('doc')).toBe(true);
+    expect(getFolderIsExpanded('folder')).toBe(false);
+    expect(parse).toHaveBeenCalledTimes(1);
+    parse.mockRestore();
+    delete readExpandedViews().doc;
+    expect(getViewIsExpanded('doc')).toBe(true);
+    // Tabs can replace the map without calling setExpanded.
+    kvStore.expandedViews = JSON.stringify({ newDoc: true });
+    expect(getViewIsExpanded('doc')).toBe(false);
+    expect(getViewIsExpanded('newDoc')).toBe(true);
+    resetKv();
+    expect(getViewIsExpanded('newDoc')).toBe(false);
+  });
 
   it('stores expanded ids as true and removes collapsed ones', async () => {
     await setExpanded('a', true);

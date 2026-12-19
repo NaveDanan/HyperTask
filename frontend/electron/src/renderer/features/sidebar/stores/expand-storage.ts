@@ -10,20 +10,31 @@ export function readExpandedViews(): Record<string, unknown> {
   return map && typeof map === 'object' ? map : {};
 }
 
+// Rows mount together. Share only their read snapshot, keyed by the actual KV value
+// since opening a tab can also replace it. Writers still get a fresh mutable map.
+let snapshot: { raw: string | null; map: Readonly<Record<string, unknown>> } | undefined;
+function expandedSnapshot() {
+  const raw = KeyValueStorage.get(KVKeys.expandedViews);
+  if (snapshot?.raw !== raw) snapshot = { raw, map: readExpandedViews() };
+  return snapshot.map;
+}
+
 /** _setViewIsExpanded / _setSpaceExpandStatus / FolderBloc._setFolderExpandStatus. */
-export async function setExpanded(key: string, isExpanded: boolean): Promise<void> {
+export async function setExpanded(keys: string | readonly string[], isExpanded: boolean): Promise<void> {
   const map = readExpandedViews();
-  if (isExpanded) map[key] = true;
-  else delete map[key];
+  for (const key of typeof keys === 'string' ? [keys] : keys) {
+    if (isExpanded) map[key] = true;
+    else delete map[key];
+  }
   await KeyValueStorage.set(KVKeys.expandedViews, JSON.stringify(map));
 }
 
 /** ViewBloc._getViewIsExpanded: `map[id] ?? false`. */
 export function getViewIsExpanded(viewId: string): boolean {
-  return Boolean(readExpandedViews()[viewId] ?? false);
+  return Boolean(expandedSnapshot()[viewId] ?? false);
 }
 
 /** FolderBloc / SpaceBloc: `map[key] ?? true`. */
 export function getFolderIsExpanded(key: string): boolean {
-  return Boolean(readExpandedViews()[key] ?? true);
+  return Boolean(expandedSnapshot()[key] ?? true);
 }
