@@ -56,6 +56,18 @@ it('preserves checked rows of unknown origin when removing a starter with the sa
   expect(hyperReviseAppData({ 'list:pack': [row] }, current, removed)?.['list:pack']).toEqual([row]);
 });
 
+it('keeps an unmarked starter in place and prefers an explicit match when available', () => {
+  const passport = { text: 'Passport', checked: '2026-12-20' };
+  const [keys, camera] = data['list:pack'];
+  const known = { ...passport, checked: '', manual: false };
+  const old = parseHyperApp(source.replace('"Camera"', '"Passport","Camera"'));
+  const next = parseHyperApp(old.source.replace('"Book"', '"Book","Phone"'));
+  const revise = (rows: unknown[]) => hyperReviseAppData({ 'list:pack': rows }, old, next)?.['list:pack'];
+  const phone = { text: 'Phone', checked: '', manual: false };
+  expect(revise([keys, passport, camera])).toEqual([keys, passport, camera, phone]);
+  expect(revise([keys, passport, camera, known])).toEqual([keys, known, camera, phone, passport]);
+});
+
 it('resets stale summaries when an empty log is redesigned or removed', () => {
   const cleared = { 'log:costs': [], 'summary:costs': { amount: 'Amount:number', category: 'Category:category' } };
   const budget = parseHyperApp(source.replace('Amount:number', 'Budget:number'));
