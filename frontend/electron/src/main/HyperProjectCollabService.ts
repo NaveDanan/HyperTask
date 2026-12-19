@@ -11,6 +11,7 @@ import {
   type HyperBotsRunStatus,
 } from '@shared/HyperBots';
 import { HYPER_BOTS_CORE_LOADER } from '@shared/HyperBotsCoreTools';
+import { hyperTaskViewExtra } from '@shared/HyperTaskView';
 import { HyperErrorSchema } from '@shared/protobuf/hyper-error/errors_pb';
 import {
   HyperContact,
@@ -47,12 +48,14 @@ import {
   GetSharedViewSectionResponsePBSchema,
   RemoveUserFromSharedPagePayloadPBSchema,
   RepeatedSharedUserPBSchema,
+  RepeatedViewPBSchema,
   SharedViewSectionPB,
   SharePageWithUserPayloadPBSchema,
   ViewIdPBSchema,
+  ViewLayoutPB,
   ViewPBSchema,
 } from '@shared/protobuf/hyper-folder/view_pb';
-import { WorkspaceLatestPBSchema } from '@shared/protobuf/hyper-folder/workspace_pb';
+import { GetWorkspaceViewPBSchema, WorkspaceLatestPBSchema } from '@shared/protobuf/hyper-folder/workspace_pb';
 import { RepeatedUserWorkspacePBSchema, UserProfilePBSchema } from '@shared/protobuf/hyper-user/user_profile_pb';
 import {
   AFRolePB,
@@ -594,12 +597,12 @@ export class HyperProjectCollabService {
     }
   }
 
-  private async canManageProjectInCore(
+  private async projectManagerAccess(
     workspaceId: string,
     projectId: string,
     profileId: bigint,
     userEmail: string,
-  ): Promise<boolean> {
+  ): Promise<'newDocument' | 'manager' | null> {
     const emailLower = userEmail.trim().toLowerCase();
     try {
       const viewReply = await this.deps.requestCore(
@@ -608,8 +611,10 @@ export class HyperProjectCollabService {
       );
       if (viewReply.status === 0) {
         const view = fromBinary(ViewPBSchema, viewReply.payload);
-        if (view.oneOfCreatedBy.case === 'createdBy' && view.oneOfCreatedBy.value === profileId) {
-          return true;
+        if (view.id === projectId && view.oneOfCreatedBy.case === 'createdBy' && view.oneOfCreatedBy.value === profileId) {
+          const created = Number(view.createTime);
+          const ageMs = Date.now() - (created < 1e11 ? created * 1000 : created);
+          return view.layout === ViewLayoutPB.Document && ageMs >= 0 && ageMs < 60_000 ? 'newDocument' : 'manager';
         }
       }
     } catch {
@@ -626,7 +631,7 @@ export class HyperProjectCollabService {
         const members = fromBinary(RepeatedWorkspaceMemberPBSchema, membersReply.payload).items;
         const caller = members.find((m) => m.email.toLowerCase() === emailLower);
         callerRole = caller?.role;
-        if (callerRole === AFRolePB.Owner) return true;
+        if (callerRole === AFRolePB.Owner) return 'manager';
       }
     } catch {
       /* continue */
@@ -634,14 +639,7 @@ export class HyperProjectCollabService {
 
     if (callerRole !== undefined && callerRole !== AFRolePB.Guest) {
       try {
-        const sectionReply = await this.deps.requestCore(
-          'GetSharedViewSection',
-          toBinary(ViewIdPBSchema, create(ViewIdPBSchema, { value: projectId })),
-        );
-        if (sectionReply.status === 0) {
-          const { section } = fromBinary(GetSharedViewSectionResponsePBSchema, sectionReply.payload);
-          if (section === SharedViewSectionPB.PublicSection) return true;
-        }
+        if (await this.isWorkspacePublicProject(workspaceId, projectId)) return 'manager';
       } catch {
         /* continue */
       }
@@ -660,7 +658,7 @@ export class HyperProjectCollabService {
               (u) => u.email.toLowerCase() === emailLower && u.accessLevel === AFAccessLevelPB.FullAccess,
             )
           ) {
-            return true;
+            return 'manager';
           }
         }
       } catch {
@@ -668,7 +666,34 @@ export class HyperProjectCollabService {
       }
     }
 
-    return false;
+    return null;
+  }
+
+  private async isWorkspacePublicProject(workspaceId: string, projectId: string): Promise<boolean> {
+    // The section lookup only checks space permissions. A regular page can
+    // itself be a private root. ReadWorkspaceViews excludes all such roots.
+    const id = toBinary(ViewIdPBSchema, create(ViewIdPBSchema, { value: projectId }));
+    const section = await this.deps.requestCore('GetSharedViewSection', id);
+    if (section.status !== 0 ||
+        fromBinary(GetSharedViewSectionResponsePBSchema, section.payload).section !== SharedViewSectionPB.PublicSection) {
+      return false;
+    }
+    const ancestors = await this.deps.requestCore('GetViewAncestors', id);
+    if (ancestors.status !== 0) return false;
+    const { items } = fromBinary(RepeatedViewPBSchema, ancestors.payload);
+    const path = items[0]?.id === workspaceId ? items.slice(1) : items;
+    const root = path[0];
+    if (!root || path.at(-1)?.id !== projectId || root.parentViewId !== workspaceId) return false;
+    for (const [index, view] of path.entries()) {
+      if (index && view.parentViewId !== path[index - 1]!.id) return false;
+      const extra = hyperTaskViewExtra(view);
+      if (extra?.is_space === true && extra.space_permission !== 0) return false;
+    }
+    const roots = await this.deps.requestCore(
+      'ReadWorkspaceViews',
+      toBinary(GetWorkspaceViewPBSchema, create(GetWorkspaceViewPBSchema, { value: workspaceId })),
+    );
+    return roots.status === 0 && fromBinary(RepeatedViewPBSchema, roots.payload).items.some(view => view.id === root.id);
   }
 
   private async getCloudProject(
@@ -695,38 +720,44 @@ export class HyperProjectCollabService {
     projectId: string,
     scope: WorkspaceScope,
     projectName?: string,
-    knownBrandNew?: boolean,
+    knownAccess?: 'newDocument' | 'manager',
   ): Promise<{ channel: HyperProjectChannel; room: z.infer<typeof CloudRoomDetailSchema> }> {
-    let isBrandNew = knownBrandNew === true;
-    if (knownBrandNew === undefined) {
+    if (!knownAccess) {
       const existing = await this.getCloudProject(workspaceId, projectId);
       if (existing) return existing;
-      isBrandNew = true;
     }
-    if (isBrandNew) {
-      const allowed = await this.canManageProjectInCore(
-        workspaceId,
-        projectId,
-        scope.profileId,
-        scope.userEmail,
+    const access = knownAccess ?? await this.projectManagerAccess(workspaceId, projectId, scope.profileId, scope.userEmail);
+    if (!access) {
+      throw new HyperProjectCollabError(
+        'forbidden',
+        'You do not have permission to initialize this project channel.',
       );
-      if (!allowed) {
-        throw new HyperProjectCollabError(
-          'forbidden',
-          'You do not have permission to initialize this project channel.',
-        );
-      }
     }
-    const ensured = await this.deps.cloud!.restJson(
+    const ensure = () => this.deps.cloud!.restJson(
       workspaceId,
       `/projects/${enc(projectId)}/ensure`,
       CloudEnsureResponseSchema,
       'POST',
       { projectName: (projectName?.trim() || 'Project').slice(0, 120) },
     );
+    // Core registers new documents in the background. Only their creator
+    // retries while that registration reaches the server's access check.
+    const delays = access === 'newDocument' ? [200, 500, 1000, 2000] : [];
+    let ensured: Awaited<ReturnType<typeof ensure>>;
+    for (;;) {
+      try {
+        ensured = await ensure();
+        break;
+      } catch (error) {
+        const delay = delays.shift();
+        if (delay === undefined || !(error instanceof HyperCloudError) || error.status !== 403) throw error;
+        await new Promise(resolve => setTimeout(resolve, delay));
+        await this.assertSharingScope(scope, workspaceId);
+      }
+    }
     this.cacheRoom(workspaceId, projectId, ensured.project.roomId);
     this.roomLastSeq.set(`${workspaceId}:${ensured.project.roomId}`, ensured.room.currentSeq);
-    if (isBrandNew && ensured.project.mainBotEnabled) {
+    if (ensured.project.mainBotEnabled) {
       const { mainBotId } = await this.readLocalBots();
       const alreadyContributed =
         mainBotId !== null &&
@@ -802,7 +833,7 @@ export class HyperProjectCollabService {
     workspaceId: string,
     projectId: string,
     change: ContactChange,
-    save: () => Promise<T>,
+    save: (accessEmail?: string) => Promise<T>,
   ): Promise<{ value: T; share: ShareResult }> {
     const project = change.kind === 'add'
       ? await this.ensureCloudChannel(workspaceId, projectId, scope, change.projectName)
@@ -872,6 +903,8 @@ export class HyperProjectCollabService {
       if (!recipient) {
         const caller = list.find(m => m.email.toLowerCase() === scope.userEmail.toLowerCase());
         invite = change.kind === 'add' && !!change.input.sendWorkspaceInvite && caller?.role === AFRolePB.Owner;
+        // Saving a contact does not grant a future workspace member access.
+        // An explicit invitation or a later verified share can enable sync.
         if (!invite) return { value: await save(), share: { shareStatus: 'needs_workspace_invite' } };
       }
     }
@@ -881,11 +914,7 @@ export class HyperProjectCollabService {
     if (previous === 'unsupported' && nextAccess !== null) {
       // Workspace-public projects already sync to members through Core. Never
       // infer private-page access from workspace membership or an arbitrary error.
-      const section = await this.deps.requestCore(
-        'GetSharedViewSection', toBinary(ViewIdPBSchema, create(ViewIdPBSchema, { value: projectId })),
-      );
-      if (!(workspaceAccess || invite) || section.status !== 0 ||
-          fromBinary(GetSharedViewSectionResponsePBSchema, section.payload).section !== SharedViewSectionPB.PublicSection) {
+      if (!(workspaceAccess || invite) || !await this.isWorkspacePublicProject(workspaceId, projectId)) {
         throw new HyperProjectCollabError('share_failed', 'This server requires a workspace member and a project in a public space.');
       }
       await this.assertSharingScope(scope, workspaceId);
@@ -898,7 +927,7 @@ export class HyperProjectCollabService {
     let value: T;
     try {
       if (this.deps.cloud?.identity()?.userId !== scope.currentUserId) throw new HyperProjectCollabError('forbidden');
-      value = await save();
+      value = await save(nextAccess === null ? undefined : email);
     } catch (error) {
       if (accessChanged) {
         try {
@@ -1127,7 +1156,7 @@ export class HyperProjectCollabService {
     if (scope.mode === 'cloud') {
       let existing = await this.getCloudProject(workspaceId, projectId);
       if (!existing) {
-        const canManage = await this.canManageProjectInCore(
+        const canManage = await this.projectManagerAccess(
           workspaceId,
           projectId,
           scope.profileId,
@@ -1159,7 +1188,7 @@ export class HyperProjectCollabService {
             localBots,
           };
         }
-        existing = await this.ensureCloudChannel(workspaceId, projectId, scope, projectName, true);
+        existing = await this.ensureCloudChannel(workspaceId, projectId, scope, projectName, canManage);
       }
       const { channel, room } = existing;
       const roomId = channel.roomId;
@@ -1293,8 +1322,9 @@ export class HyperProjectCollabService {
       validateContactRequest(HyperCloudRest.addProjectContact, payload);
       const { value: added, share } = await this.changeProjectAccess(
         scope, workspaceId, projectId, { kind: 'add', input: { ...payload, sendWorkspaceInvite }, projectName },
-        () => this.deps.cloud!.restJson(
-          workspaceId, `/projects/${enc(projectId)}/contacts`, CloudProjectContactAddedSchema, 'POST', payload,
+        (accessEmail) => this.deps.cloud!.restJson(
+          workspaceId, `/projects/${enc(projectId)}/contacts`, CloudProjectContactAddedSchema, 'POST',
+          accessEmail ? { ...payload, accessEmail } : payload,
         ),
       );
       this.cacheRoom(workspaceId, projectId, added.roomId);
@@ -1329,8 +1359,9 @@ export class HyperProjectCollabService {
 
     if (scope.mode === 'cloud') {
       validateContactRequest(HyperCloudRest.updateProjectContact, sanitizedPatch);
-      const save = () => this.deps.cloud!.restJson(
-        workspaceId, `/projects/${enc(projectId)}/contacts/${enc(contactId)}`, HyperProjectContact, 'PATCH', sanitizedPatch,
+      const save = (accessEmail?: string) => this.deps.cloud!.restJson(
+        workspaceId, `/projects/${enc(projectId)}/contacts/${enc(contactId)}`, HyperProjectContact, 'PATCH',
+        accessEmail ? { ...sanitizedPatch, accessEmail } : sanitizedPatch,
       );
       if (sanitizedPatch.role === undefined && sanitizedPatch.contact?.email === undefined) {
         return { member: await save(), shareStatus: 'synced' };

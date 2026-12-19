@@ -22,6 +22,7 @@ const isSafeLinkUrl = (value: string) => {
 const contactShortText = (max: number) => z.string().trim().max(max).refine(postgresText);
 const contactEmail = z.string().trim().max(320).refine(postgresText)
   .refine(value => value === '' || projectEmailSchema.safeParse(value).success, 'Invalid email');
+const projectAccessEmail = contactEmail.refine(value => value !== '', 'Access requires an email address');
 
 export const HyperCloudProjectRole = z.enum(['owner', 'lead', 'member', 'viewer']);
 export const HyperCloudContactSource = z.enum(['outlook', 'ad', 'workspace', 'manual']);
@@ -149,6 +150,7 @@ export const HyperCloudProjectContact = z.object({
 });
 
 export const HyperCloudProjectContactInput = z.strictObject({
+  accessEmail: projectAccessEmail.optional(),
   contactId: projectIdSchema.optional(),
   contact: HyperCloudContactInput.optional(),
   role: HyperCloudProjectRole.optional(),
@@ -162,6 +164,7 @@ export const HyperCloudProjectContactInput = z.strictObject({
 );
 
 export const HyperCloudProjectContactPatch = z.strictObject({
+  accessEmail: projectAccessEmail.optional(),
   role: HyperCloudProjectRole.optional(),
   roleLabel: contactShortText(120).optional(),
   inChargeOf: contactShortText(240).optional(),

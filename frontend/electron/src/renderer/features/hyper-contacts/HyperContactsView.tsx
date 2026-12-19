@@ -638,6 +638,27 @@ export function HyperContactsView({
     [workspaceId, projectId, updateProjectContact, updateContact, tr],
   );
 
+  const inviteSavedContact = async (contactId: string) => {
+    if (!projectId) return;
+    setSavingOwnership(true);
+    try {
+      const { shareStatus, shareNote } = await addProjectContact(
+        workspaceId, projectId, { contactId, sendWorkspaceInvite: true }, projectName,
+      );
+      const message = shareNote?.trim() || tr(`hyperContacts.shareStatus.${shareStatus}`);
+      if (shareStatus === 'needs_workspace_invite' || shareStatus === 'error') {
+        setNoticeBanner({ contactId, text: message });
+      } else {
+        setNoticeBanner(null);
+        toast.success(message);
+      }
+    } catch (err) {
+      setNoticeBanner({ contactId, text: err instanceof Error && err.message ? err.message : tr('hyperContacts.errors.actionFailed') });
+    } finally {
+      setSavingOwnership(false);
+    }
+  };
+
   const handleRoleChange = useCallback(
     async (item: ContactRowItem, nextRole: HyperProjectRole) => {
       if (!projectId || item.role === nextRole) return;
@@ -1580,6 +1601,16 @@ export function HyperContactsView({
                       );
                     })()}
                   </div>
+
+                  {mode === 'cloud' && projectSlice?.canManage && !selectedItem.workspaceMember && selectedItem.contact.email && (
+                    <Button
+                      variant="outline"
+                      disabled={savingOwnership}
+                      onClick={() => void inviteSavedContact(selectedItem.id)}
+                    >
+                      {tr('hyperContacts.add.inviteLabel')}
+                    </Button>
+                  )}
 
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div className="flex flex-col gap-1.5">

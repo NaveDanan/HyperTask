@@ -91,6 +91,7 @@ interface MockProjectContact {
   workspace_id: string;
   project_id: string;
   contact_id: string;
+  access_email: string | null;
   role: 'owner' | 'lead' | 'member' | 'viewer';
   role_label: string;
   in_charge_of: string;
@@ -189,12 +190,18 @@ function createMockDb() {
   const channelKey = (workspaceId: string, pid: string) => `${workspaceId}:${pid}`;
   const findParticipant = (roomId: string, userId: string) =>
     participants.find(p => p.room_id === roomId && p.user_id === userId);
+  const hasAccess = (pc: MockProjectContact) =>
+    !!pc.access_email && pc.access_email.toLowerCase() === contacts.get(pc.contact_id)?.email.toLowerCase();
   const joinProjectContact = (pc: MockProjectContact) => {
     const c = contacts.get(pc.contact_id)!;
+    const channel = channels.get(channelKey(pc.workspace_id, pc.project_id))!;
+    const participant = c.user_id ? findParticipant(channel.room_id, c.user_id) : undefined;
+    const projectUserId = participant && (participant.role === 'owner' || hasAccess(pc)) ? participant.user_id : null;
     return {
       ...pc,
-      online: c.user_id !== null && onlineWorkers.has(c.user_id),
-      workspace_member: c.user_id !== null && isMember(pc.workspace_id, c.user_id),
+      project_user_id: projectUserId,
+      online: projectUserId !== null && onlineWorkers.has(projectUserId),
+      workspace_member: projectUserId !== null && isMember(pc.workspace_id, projectUserId),
       c_id: c.id,
       c_workspace_id: c.workspace_id,
       c_user_id: c.user_id,
@@ -443,7 +450,7 @@ function createMockDb() {
           const callerPart = findParticipant(ch.room_id, callerUid);
           const contactPart = contactUid ? findParticipant(ch.room_id, contactUid) : undefined;
           const callerProjRoles = projectContacts
-            .filter(p => p.workspace_id === wid && p.project_id === pc.project_id && contacts.get(p.contact_id)?.user_id === callerUid)
+            .filter(p => callerPart && hasAccess(p) && p.workspace_id === wid && p.project_id === pc.project_id && contacts.get(p.contact_id)?.user_id === callerUid)
             .sort((a, b) => roleOrder[a.role] - roleOrder[b.role]);
           const ownerCount = projectContacts
             .filter(p => p.workspace_id === wid && p.project_id === pc.project_id && p.role === 'owner').length;
@@ -551,7 +558,8 @@ function createMockDb() {
       const pid = String(params[1]);
       const updated: Array<{ id: string; user_id: string }> = [];
       for (const pc of projectContacts) {
-        if (pc.workspace_id !== wid || pc.project_id !== pid) continue;
+        if (pc.workspace_id !== wid || pc.project_id !== pid || !hasAccess(pc)) continue;
+        if (params[3] != null && params[3] !== pc.contact_id) continue;
         const c = contacts.get(pc.contact_id);
         if (!c || c.user_id !== null || !c.email) continue;
         const user = [...users.values()].find(u => u.workspaceIds.has(wid) && u.email.toLowerCase() === c.email.toLowerCase());
@@ -645,7 +653,7 @@ function createMockDb() {
     if (normalized.startsWith('SELECT pc.role FROM hypercloud.project_contacts pc JOIN hypercloud.contacts c')) {
       const order: Record<string, number> = { owner: 1, lead: 2, member: 3, viewer: 4 };
       const matches = projectContacts
-        .filter(pc => pc.workspace_id === params[0] && pc.project_id === params[1] && contacts.get(pc.contact_id)?.user_id === params[2])
+        .filter(pc => hasAccess(pc) && pc.workspace_id === params[0] && pc.project_id === params[1] && contacts.get(pc.contact_id)?.user_id === params[2])
         .sort((a, b) => order[a.role] - order[b.role]);
       return { rows: matches.length ? [{ role: matches[0].role }] : [], rowCount: matches.length ? 1 : 0 };
     }
@@ -656,25 +664,26 @@ function createMockDb() {
     }
     if (normalized.startsWith('SELECT DISTINCT c.user_id FROM hypercloud.project_contacts pc')) {
       const rows = [...new Set(projectContacts
-        .filter(pc => pc.workspace_id === params[0] && pc.project_id === params[1])
+        .filter(pc => hasAccess(pc) && pc.workspace_id === params[0] && pc.project_id === params[1])
+        .filter(pc => params[4] == null || params[4] === pc.contact_id)
         .map(pc => contacts.get(pc.contact_id)?.user_id)
         .filter(uid => params[3] == null || uid === params[3])
         .filter((uid): uid is string => uid !== null && uid !== undefined && isMember(String(params[0]), uid) && !findParticipant(String(params[2]), uid)))]
         .map(user_id => ({ user_id }));
       return { rows, rowCount: rows.length };
     }
-    if (normalized.startsWith('SELECT role, role_label, in_charge_of, responsibilities, favorite FROM hypercloud.project_contacts')) {
+    if (normalized.startsWith('SELECT role, role_label, in_charge_of, responsibilities, favorite, access_email FROM hypercloud.project_contacts')) {
       const pc = projectContacts.find(p => p.workspace_id === params[0] && p.project_id === params[1] && p.contact_id === params[2]);
       return { rows: pc ? [{ ...pc }] : [], rowCount: pc ? 1 : 0 };
     }
-    if (normalized.startsWith('INSERT INTO hypercloud.project_contacts (workspace_id, project_id, contact_id, role, added_by)')) {
+    if (normalized.startsWith('INSERT INTO hypercloud.project_contacts (workspace_id, project_id, contact_id, role, added_by, access_email)')) {
       const exists = projectContacts.some(p => p.workspace_id === params[0] && p.project_id === params[1] && p.contact_id === params[2]);
       if (!exists) {
         const now = new Date();
         projectContacts.push({
           workspace_id: String(params[0]), project_id: String(params[1]), contact_id: String(params[2]),
           role: 'owner', role_label: '', in_charge_of: '', responsibilities: [], favorite: false,
-          added_by: String(params[3]), added_at: now, updated_at: now,
+          added_by: String(params[3]), access_email: params[4] as string | null, added_at: now, updated_at: now,
         });
       }
       return { rows: [], rowCount: exists ? 0 : 1 };
@@ -688,16 +697,23 @@ function createMockDb() {
         existing.in_charge_of = String(params[5]);
         existing.responsibilities = [...(params[6] as string[])];
         existing.favorite = Boolean(params[7]);
+        existing.access_email = params[9] as string | null;
         existing.updated_at = now;
       } else {
         projectContacts.push({
           workspace_id: String(params[0]), project_id: String(params[1]), contact_id: String(params[2]),
           role: params[3] as MockProjectContact['role'], role_label: String(params[4]), in_charge_of: String(params[5]),
           responsibilities: [...(params[6] as string[])], favorite: Boolean(params[7]),
-          added_by: String(params[8]), added_at: now, updated_at: now,
+          added_by: String(params[8]), access_email: params[9] as string | null, added_at: now, updated_at: now,
         });
       }
       return { rows: [], rowCount: 1 };
+    }
+    if (normalized.startsWith('UPDATE hypercloud.project_contacts SET access_email = NULL')) {
+      for (const pc of projectContacts) {
+        if (pc.workspace_id === params[0] && pc.contact_id === params[1]) pc.access_email = null;
+      }
+      return { rows: [], rowCount: 0 };
     }
     if (normalized.startsWith('UPDATE hypercloud.project_contacts SET')) {
       const existing = projectContacts.find(p => p.workspace_id === params[0] && p.project_id === params[1] && p.contact_id === params[2])!;
@@ -706,6 +722,7 @@ function createMockDb() {
       existing.in_charge_of = String(params[5]);
       existing.responsibilities = [...(params[6] as string[])];
       existing.favorite = Boolean(params[7]);
+      existing.access_email = params[8] as string | null;
       existing.updated_at = new Date();
       return { rows: [], rowCount: 1 };
     }
@@ -852,6 +869,9 @@ describe('HyperCloudProjectProtocol schemas', () => {
       contactId: ownerId, contact: { displayName: 'Both' },
     }).success).toBe(false);
     expect(HyperCloudProjectContactInput.safeParse({ contactId: ownerId }).success).toBe(true);
+    expect(HyperCloudProjectContactInput.safeParse({ contactId: ownerId, accessEmail: '' }).success).toBe(false);
+    expect(HyperCloudRest.updateProjectContact.safeParse({ accessEmail: 'invalid' }).success).toBe(false);
+    expect(HyperCloudRest.updateProjectContact.safeParse({ accessEmail: 'a@example.com' }).success).toBe(true);
     expect(HyperCloudProjectContactInput.safeParse({ contact: { displayName: 'Alice', email: 'alice@example.com' } }).success).toBe(true);
 
     expect(HyperCloudKanbanSyncInput.safeParse({
@@ -931,6 +951,7 @@ describe('HyperCloudProjects & rooms collaboration', () => {
       { workspaceId: wsId, userId: ownerId, projectId },
       HyperCloudRest.addProjectContact.parse({
         contact: { displayName: 'Lead User', email: 'lead@example.com' },
+        accessEmail: 'lead@example.com',
         role: 'lead',
       }),
     );
@@ -938,6 +959,7 @@ describe('HyperCloudProjects & rooms collaboration', () => {
       { workspaceId: wsId, userId: ownerId, projectId },
       HyperCloudRest.addProjectContact.parse({
         contact: { displayName: 'Member User', email: 'member@example.com' },
+        accessEmail: 'member@example.com',
         role: 'member',
       }),
     );
@@ -1043,6 +1065,7 @@ describe('HyperCloudProjects & rooms collaboration', () => {
       { workspaceId: wsId, userId: ownerId, projectId },
       HyperCloudRest.addProjectContact.parse({
         contact: { displayName: 'Future Teammate', email: futureMemberEmail },
+        accessEmail: futureMemberEmail,
         role: 'member',
       }),
     );
@@ -1061,6 +1084,7 @@ describe('HyperCloudProjects & rooms collaboration', () => {
       { workspaceId: wsId, userId: ownerId, projectId },
       HyperCloudRest.addProjectContact.parse({
         contact: { displayName: 'Lead User', email: 'lead@example.com' },
+        accessEmail: 'lead@example.com',
         role: 'lead',
         roleLabel: 'Tech Lead',
         inChargeOf: 'Backend',
@@ -1074,6 +1098,7 @@ describe('HyperCloudProjects & rooms collaboration', () => {
       { workspaceId: wsId, userId: leadId, projectId },
       HyperCloudRest.addProjectContact.parse({
         contact: { displayName: 'Member User', email: 'member@example.com' },
+        accessEmail: 'member@example.com',
         role: 'member',
       }),
     );
@@ -1162,10 +1187,13 @@ describe('HyperCloudProjects & rooms collaboration', () => {
     db.users.get(leadId)!.workspaceIds.clear();
     const pending = await projects.addProjectContact(first, HyperCloudRest.addProjectContact.parse({
       contact: { displayName: 'Future Member', email: 'MEMBER@example.com' },
+      accessEmail: 'member@example.com',
     }));
-    await projects.addProjectContact(second, { contactId: pending.contact.contactId });
+    const contactId = pending.contact.contactId;
+    await projects.addProjectContact(second, { contactId, role: 'lead' });
     const other = await projects.addProjectContact(first, HyperCloudRest.addProjectContact.parse({
       contact: { displayName: 'Future Lead', email: 'lead@example.com' }, role: 'lead',
+      accessEmail: 'lead@example.com',
     }));
     const member = { ...first, userId: memberId };
     await expect(projects.getProject(member)).rejects.toMatchObject({ status: 403 });
@@ -1174,6 +1202,25 @@ describe('HyperCloudProjects & rooms collaboration', () => {
     const opened = await projects.getProject(member);
     expect(opened.room.participants.map(p => p.userId)).toEqual([ownerId, memberId]);
     expect(db.contacts.get(other.contact.contactId)?.user_id).toBeNull();
+    const notYetShared = { ...second, userId: memberId };
+    await expect(projects.getProject(notYetShared)).rejects.toMatchObject({ status: 404 });
+    expect((await projects.reconcileProject(second)).room.participants.map(p => p.userId)).toEqual([ownerId]);
+    expect((await projects.listProjectContacts(second)).find(c => c.contactId === contactId))
+      .toMatchObject({ role: 'lead', userId: null, workspaceMember: false, online: false });
+    await expect(projects.updateProjectContact({ ...second, contactId }, {
+      accessEmail: 'lead@example.com',
+    })).rejects.toMatchObject({ code: 'contact_email_mismatch' });
+    await expect(projects.addProjectContact(second, {
+      contactId, accessEmail: 'lead@example.com',
+    })).rejects.toMatchObject({ code: 'contact_email_mismatch' });
+    expect(db.events.filter(e => e.payload.type === 'project_membership_changed' && e.user_id === memberId)).toHaveLength(1);
+    const authorized = await projects.updateProjectContact({ ...second, contactId }, {
+      role: 'member', accessEmail: 'member@example.com',
+    });
+    expect(authorized).toMatchObject({ userId: memberId, workspaceMember: true });
+    await expect(projects.updateProjectContact({ ...notYetShared, contactId }, {
+      accessEmail: 'member@example.com',
+    })).rejects.toMatchObject({ status: 403 });
     expect((await projects.getProject({ ...second, userId: memberId })).room.participants)
       .toContainEqual({ userId: memberId, role: 'member' });
     expect(db.events.filter(e => e.payload.type === 'project_membership_changed' && e.user_id === memberId)).toHaveLength(2);
@@ -1190,6 +1237,27 @@ describe('HyperCloudProjects & rooms collaboration', () => {
     await expect(projects.getProject(member)).rejects.toMatchObject({ status: 404 });
   });
 
+  it('keeps a saved role pending after an address edit until a manager verifies the new email', async () => {
+    const db = createMockDb();
+    const projects = new HyperCloudProjects(db.pool);
+    const key = { workspaceId: wsId, userId: ownerId, projectId };
+    await projects.ensureProject(key, { projectName: 'Private' });
+    const { contact } = await projects.addProjectContact(key, HyperCloudRest.addProjectContact.parse({
+      contact: { displayName: 'Lead', email: 'pending@example.com' }, role: 'lead', accessEmail: 'pending@example.com',
+    }));
+    const target = { ...key, contactId: contact.contactId };
+    const pending = await projects.updateProjectContact(target, { contact: { email: 'lead@example.com' } });
+    expect(pending).toMatchObject({ role: 'lead', userId: null, workspaceMember: false, online: false });
+    await projects.updateProjectContact(target, { favorite: true });
+    await projects.reconcileProject(key);
+    await expect(projects.getProject({ ...key, userId: leadId })).rejects.toMatchObject({ status: 404 });
+    expect(db.events.some(e => e.payload.type === 'project_membership_changed' && e.user_id === leadId)).toBe(false);
+    const confirmed = await projects.addProjectContact(key, { contactId: contact.contactId, accessEmail: 'LEAD@example.com' });
+    expect(confirmed.contact).toMatchObject({ role: 'lead', userId: leadId, workspaceMember: true, online: true });
+    const kept = await projects.addProjectContact(key, { contactId: contact.contactId });
+    expect(kept.contact).toMatchObject({ role: 'lead', userId: leadId, workspaceMember: true });
+  });
+
   it('disabling the main bot revokes all owners’ main bots and cancels only their active runs', async () => {
     const db = createMockDb();
     const projects = new HyperCloudProjects(db.pool);
@@ -1198,6 +1266,7 @@ describe('HyperCloudProjects & rooms collaboration', () => {
     const { room } = await projects.ensureProject(project, { projectName: 'Bot project' });
     await projects.addProjectContact(project, HyperCloudRest.addProjectContact.parse({
       contact: { displayName: 'Member', email: 'member@example.com' },
+      accessEmail: 'member@example.com',
     }));
     const owner = { workspaceId: wsId, roomId: room.id, userId: ownerId };
     const member = { ...owner, userId: memberId };
@@ -1330,7 +1399,7 @@ describe('HyperCloudProjects & rooms collaboration', () => {
     await projects.ensureProject({ workspaceId: wsId, userId: ownerId, projectId: projectB }, { projectName: 'Project B' });
     await projects.addProjectContact(
       { workspaceId: wsId, userId: ownerId, projectId },
-      HyperCloudRest.addProjectContact.parse({ contact: { displayName: 'Lead', email: 'lead@example.com' }, role: 'lead' }),
+      HyperCloudRest.addProjectContact.parse({ contact: { displayName: 'Lead', email: 'lead@example.com' }, role: 'lead', accessEmail: 'lead@example.com' }),
     );
     await projects.addProjectContact(
       { workspaceId: wsId, userId: ownerId, projectId: projectB },

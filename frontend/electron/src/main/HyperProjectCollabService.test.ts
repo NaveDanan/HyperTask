@@ -23,7 +23,10 @@ import {
   SharedViewSectionPB,
   RemoveUserFromSharedPagePayloadPBSchema,
   RepeatedSharedUserPBSchema,
+  RepeatedViewPBSchema,
   SharePageWithUserPayloadPBSchema,
+  ViewLayoutPB,
+  ViewPBSchema,
 } from '@shared/protobuf/hyper-folder/view_pb';
 import { WorkspaceLatestPBSchema } from '@shared/protobuf/hyper-folder/workspace_pb';
 import { RepeatedUserWorkspacePBSchema, UserProfilePBSchema } from '@shared/protobuf/hyper-user/user_profile_pb';
@@ -897,11 +900,13 @@ describe('HyperProjectCollabService cloud mode', () => {
       role: 'lead',
     });
     expect(addedLead.shareStatus).toBe('shared');
+    expect(restCalls.at(-1)?.body).toHaveProperty('accessEmail', 'bob@example.com');
     const lastShare = core.calls.filter((c) => c.event === 'SharePageWithUser').at(-1)!;
     expect(fromBinary(SharePageWithUserPayloadPBSchema, lastShare.payload).accessLevel).toBe(AFAccessLevelPB.FullAccess);
 
     // 2. Role update -> viewer maps to ReadOnly
     await service.updateProjectContact(workspaceId, projectId, contactId, { role: 'viewer' });
+    expect(restCalls.at(-1)?.body).toHaveProperty('accessEmail', 'bob@example.com');
     const viewerShare = core.calls.filter((c) => c.event === 'SharePageWithUser').at(-1)!;
     expect(fromBinary(SharePageWithUserPayloadPBSchema, viewerShare.payload).accessLevel).toBe(AFAccessLevelPB.ReadOnly);
 
@@ -911,6 +916,7 @@ describe('HyperProjectCollabService cloud mode', () => {
       role: 'member',
     });
     expect(nonMember.shareStatus).toBe('needs_workspace_invite');
+    expect(restCalls.at(-1)?.body).not.toHaveProperty('accessEmail');
 
     // 4. Non-member with invite as owner -> InviteWorkspaceMember + SharePageWithUser
     const invited = await service.addProjectContact(workspaceId, projectId, {
@@ -919,6 +925,7 @@ describe('HyperProjectCollabService cloud mode', () => {
       sendWorkspaceInvite: true,
     });
     expect(invited.shareStatus).toBe('invited');
+    expect(restCalls.at(-1)?.body).toHaveProperty('accessEmail', 'ext@other.com');
     const inviteCall = core.calls.filter((c) => c.event === 'InviteWorkspaceMember').at(-1)!;
     expect(fromBinary(WorkspaceMemberInvitationPBSchema, inviteCall.payload).inviteeEmail).toBe('ext@other.com');
 
@@ -977,6 +984,11 @@ describe('HyperProjectCollabService cloud mode', () => {
     let currentAccess: AFAccessLevelPB | null = null;
     let shareLookupFails = false;
     let unsupportedSection: SharedViewSectionPB | undefined;
+    const rootId = randomUUID();
+    let publicRoot = false;
+    let nested = false;
+    let createdAt = 0n;
+    let registrationPending = false;
     let rejectCloudWrite = false;
     let otherOwner = false;
     let concurrentChange = false;
@@ -1019,6 +1031,20 @@ describe('HyperProjectCollabService cloud mode', () => {
       }
       if (event === 'GetCurrentWorkspaceSetting') {
         return { status: 0, payload: toBinary(WorkspaceLatestPBSchema, create(WorkspaceLatestPBSchema, { workspaceId })) };
+      }
+      if (event === 'GetView' && createdAt) {
+        const view = create(ViewPBSchema, {
+          id: projectId, layout: ViewLayoutPB.Document, createTime: createdAt,
+          oneOfCreatedBy: { case: 'createdBy', value: 42n },
+        });
+        return { status: 0, payload: toBinary(ViewPBSchema, view) };
+      }
+      if (event === 'GetViewAncestors' || event === 'ReadWorkspaceViews') {
+        const root = { id: nested ? rootId : projectId, parentViewId: workspaceId };
+        const items = event === 'ReadWorkspaceViews'
+          ? (publicRoot ? [root] : [])
+          : nested ? [root, { id: projectId, parentViewId: rootId }] : [root];
+        return { status: 0, payload: toBinary(RepeatedViewPBSchema, create(RepeatedViewPBSchema, { items })) };
       }
       if (event === 'GetSharedViewSection' && unsupportedSection !== undefined) {
         const section = create(GetSharedViewSectionResponsePBSchema, { section: unsupportedSection });
@@ -1125,6 +1151,10 @@ describe('HyperProjectCollabService cloud mode', () => {
         } else if (reqPath === `/projects/${projectId}/reconcile` && method === 'POST') {
           data = { project: channel, room: { id: roomId, workspaceId, name: 'Cloud Project', createdAt: now, participants: [], bots: roomBots, currentSeq: 0 } };
         } else if (reqPath === `/projects/${projectId}/ensure` && method === 'POST') {
+          if (registrationPending) {
+            registrationPending = false;
+            throw new HyperCloudError('forbidden', 403);
+          }
           projectExists = true;
           data = { project: channel, room: { id: roomId, workspaceId, name: 'Cloud Project', createdAt: now, participants: [], bots: roomBots, currentSeq: 0 } };
         } else if (reqPath === `/projects/${projectId}` && method === 'PATCH') {
@@ -1184,7 +1214,14 @@ describe('HyperProjectCollabService cloud mode', () => {
 
     // S1 + S7: Owner initializes brand-new channel -> calls /ensure and auto-contributes Main Bot
     callerRole = AFRolePB.Owner;
+    createdAt = BigInt(Math.floor(Date.now() / 1000) - 3600);
+    registrationPending = true;
+    await expect(service.getProjectState(workspaceId, projectId)).rejects.toMatchObject({ status: 403 });
+    expect(restCalls.filter(c => c.path.endsWith('/ensure'))).toHaveLength(1);
+    createdAt = BigInt(Math.floor(Date.now() / 1000));
+    registrationPending = true;
     const ownerState = await service.getProjectState(workspaceId, projectId, 'Cloud Project');
+    expect(restCalls.filter(c => c.path.endsWith('/ensure'))).toHaveLength(3);
     expect(ownerState.channel.roomId).toBe(roomId);
     expect(ownerState.roomBots.some((b) => b.botId === 'scout' && b.isMainBot)).toBe(true);
     expect(roomBots).toMatchObject([{ botId: 'scout', isMainBot: true }]);
@@ -1255,6 +1292,12 @@ describe('HyperProjectCollabService cloud mode', () => {
     unsupportedSection = SharedViewSectionPB.PrivateSection;
     await expect(service.addProjectContact(workspaceId, projectId, add)).rejects.toMatchObject({ code: 'share_failed' });
     unsupportedSection = SharedViewSectionPB.PublicSection;
+    // Core can return PublicSection for ordinary pages in the private section.
+    await expect(service.addProjectContact(workspaceId, projectId, add)).rejects.toMatchObject({ code: 'share_failed' });
+    nested = true;
+    await expect(service.addProjectContact(workspaceId, projectId, add)).rejects.toMatchObject({ code: 'share_failed' });
+    expect(order).toEqual([]);
+    publicRoot = true;
     await expect(service.addProjectContact(workspaceId, projectId, add)).resolves.toMatchObject({ shareStatus: 'synced' });
     await service.removeProjectContact(workspaceId, projectId, contactId);
     expect(order).toEqual(['cloud:add', 'cloud:delete']);
