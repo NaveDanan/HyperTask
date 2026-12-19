@@ -161,6 +161,72 @@ describe('Hyper database controller', () => {
     expect(peak).toBeLessThanOrEqual(2); expect(Object.values(controller.state.cells).reduce((count, cells) => count + Object.keys(cells).length, 0)).toBeLessThanOrEqual(10);
     expect(backend.DatabaseEventGetCell).toHaveBeenCalledTimes(25);
   });
+  it.each(['scanRows', 'loadRows'] as const)('publishes %s once per cold batch and preserves earlier snapshots on eviction', async method => {
+    const rows = Array.from({ length: 12 }, (_, i) => 'row-' + i);
+    const { controller, backend, open } = fixture(rows); await open();
+    const f = controller.state.fields[0];
+    controller.store.setState({ fields: [f, { ...f, id: 'g' }] });
+    const snapshots: (typeof controller.state.cells)[] = [];
+    controller.store.subscribe(state => snapshots.push(state.cells));
+    await controller[method](rows, ['f', 'g']);
+    await controller[method](rows.slice(-2), ['f', 'g']);
+    expect(snapshots).toHaveLength(2);
+    expect(snapshots[0]['row-5'].f.display).toBe('A task');
+    expect(snapshots[0]['row-11']).toBeUndefined();
+    expect(snapshots[1]['row-5']?.f).toBeUndefined();
+    expect(snapshots[1]['row-11'].g.display).toBe('A task');
+    expect(snapshots[1]['row-9']).toBe(snapshots[0]['row-9']);
+    expect(backend.DatabaseEventGetCell).toHaveBeenCalledTimes(24);
+  });
+  it('drops a partially completed batch and stops scheduling reads on disposal', async () => {
+    const rows = Array.from({ length: 11 }, (_, i) => 'row-' + i);
+    const { controller, backend, open } = fixture(rows); await open();
+    let finish!: (value: ReturnType<typeof ok<ReturnType<typeof cell>>>) => void;
+    backend.DatabaseEventGetCell.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const scan = controller.scanRows(rows, ['f']);
+    await vi.waitFor(() => expect(backend.DatabaseEventGetCell).toHaveBeenCalledTimes(10));
+    controller.dispose();
+    finish(ok(cell(utf8('Late'))));
+    expect(await scan).toEqual({});
+    expect(controller.state.cells).toEqual({});
+    expect(backend.DatabaseEventGetCell).toHaveBeenCalledTimes(10);
+  });
+  it('shares a read with a single-cell caller without waiting for a slow sibling or overwriting a live edit', async () => {
+    const { controller, backend, open } = fixture(); await open();
+    let finish!: (value: ReturnType<typeof ok<ReturnType<typeof cell>>>) => void;
+    backend.DatabaseEventGetCell.mockImplementationOnce(async () => ok(cell(utf8('Old'))))
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockImplementation(async () => ok(cell(utf8('Edited'))));
+    const scan = controller.scanRows(['r', 's'], ['f']);
+    const first = await controller.loadCell('r', 'f');
+    expect(controller.state.cells.r.f).toBe(first);
+    expect(backend.DatabaseEventGetCell).toHaveBeenCalledTimes(2);
+    notify(controller, N.DidUpdateCell, new Uint8Array(), 'r:f');
+    await vi.waitFor(() => expect(controller.state.cells.r?.f?.display).toBe('Edited'));
+    finish(ok(cell(utf8('Slow'))));
+    expect((await scan).r.f.display).toBe('Edited');
+    expect(controller.state.cells.r.f.display).toBe('Edited');
+    expect(backend.DatabaseEventGetCell).toHaveBeenCalledTimes(3);
+  });
+  it.each(['first', 'last'])('keeps an awaited cell visible when it finishes %s in a scan larger than the cache', async order => {
+    const { controller, backend, open } = fixture(); await open();
+    const small = new HyperDatabaseController('v', backend, { batchSize: 2, concurrency: 2, maxCachedCells: 1 });
+    small.store.setState(controller.state); disposals.push(() => small.dispose());
+    const finish: Record<string, (value: ReturnType<typeof ok<ReturnType<typeof cell>>>) => void> = {};
+    backend.DatabaseEventGetCell.mockImplementation(({ rowId }) => new Promise(resolve => { finish[rowId!] = resolve; }));
+    const scan = small.scanRows(['r', 's'], ['f']);
+    const read = small.loadCell('r', 'f');
+    if (order === 'last') finish.s(ok(cell(utf8('Sibling'))));
+    finish.r(ok(cell(utf8('Direct'))));
+    await Promise.resolve();
+    if (order === 'first') finish.s(ok(cell(utf8('Sibling'))));
+    const result = await read;
+    expect(result?.display).toBe('Direct');
+    expect(small.state.cells.r?.f).toBe(result);
+    expect((await scan).s.f.display).toBe('Sibling');
+    expect(small.state.cells.s?.f).toBeUndefined();
+    expect(backend.DatabaseEventGetCell).toHaveBeenCalledTimes(2);
+  });
   it('opens thousands of row metadata entries while fetching only the initial viewport batch', async () => {
     const { controller, backend, open } = fixture(Array.from({ length: 2500 }, (_, index) => `task-${index}`)); await open();
     await controller.refresh(); await controller.loadRows(controller.state.rowIds.slice(0, 10));
