@@ -3,6 +3,7 @@ import type { ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { FolderEventGetViewAncestors, FolderEventSetLatestView } from '@/backend/events';
 import { KVKeys, KeyValueStorage } from '@/startup/kv';
 import { isSpace } from '../view/view-ext';
+import { hyperTabHasUnsavedEdits } from './HyperTabGuards';
 import { PluginType, blankPlugin, pluginView, viewPlugin, type Plugin, type PluginArguments } from './plugin';
 
 export interface Tab {
@@ -169,7 +170,13 @@ export const tabsActions = {
       set(opensRow ? { currentIndex: existing, tabs: tabs.map((tab, index) => index === existing ? { ...tab, plugin } : tab) } : { currentIndex: existing });
     } else {
       announceLatest(plugin, setLatest);
-      set({ tabs: tabs.map((t, i) => (i === currentIndex ? { ...t, plugin } : t)) });
+      const current = tabs[currentIndex];
+      // Keep the active builder mounted until the user saves or explicitly discards it.
+      if (current?.plugin.kind === 'localTool' && current.plugin.toolId === 'apps' && hyperTabHasUnsavedEdits(current.key)) {
+        set({ tabs: [...tabs, newTab(plugin)], currentIndex: tabs.length });
+      } else {
+        set({ tabs: tabs.map((t, i) => (i === currentIndex ? { ...t, plugin } : t)) });
+      }
     }
     if (setLatest && view && !isSpace(view)) void expandAncestors(view);
   },

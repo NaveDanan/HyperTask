@@ -21,6 +21,7 @@ session = HyperTimer("Quiet reading",20)
 pages = HyperCounter("Pages today",30,5,"pages",true)
 shelf = HyperLog("Bookshelf",["Book:text","Author:text","Genre:category","Finished:date"],"Add book","")
 ${previous ? 'Revise this complete app. Preserve existing widget ids, field order and name unless asked to change them. Keep existing features.\n' + previous : ''}
+Match the requested language in every visible label, including units, placeholders and action buttons. When revising a log keep the existing Label:type pairs intact so saved entries carry over.
 Design brief (JSON string): ${JSON.stringify(request)}`;
 }
 

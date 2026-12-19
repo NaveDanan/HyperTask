@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -26,20 +26,35 @@ function configured(options: { id: string; currentValue: string }[]) {
   return value('mode') === 'hyperapp' && value('model') === model && value('effort') === effort;
 }
 
+/** The agent's tool policy does not cover plugins. Keep both OpenCode's profile and its service
+ * discovery in the fresh scratch space. Do not scan ancestor projects, even when TEMP is in one. */
+function hyperAppEnvironment(home: string): NodeJS.ProcessEnv {
+  const system = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    /^(WINDIR|SystemRoot|Path|LANG)$/i.test(key)));
+  // OpenCode Free expects a tool-capable agent. Even a scratch config read asks this client, which refuses.
+  const permission = { '*': 'deny', read: { '*': 'deny', 'opencode.json': 'ask' } };
+  return {
+    ...system,
+    HOME: home, USERPROFILE: home, APPDATA: path.join(home, 'roaming'), LOCALAPPDATA: path.join(home, 'local'),
+    TEMP: home, TMP: home, TMPDIR: home,
+    XDG_CONFIG_HOME: path.join(home, 'config'), XDG_CACHE_HOME: path.join(home, 'cache'),
+    XDG_DATA_HOME: path.join(home, 'data'), XDG_STATE_HOME: path.join(home, 'state'),
+    XDG_RUNTIME_DIR: path.join(home, 'run'),
+    OPENCODE_DISABLE_PROJECT_CONFIG: '1', OPENCODE_DISABLE_CLAUDE_CODE: '1',
+    OPENCODE_CONFIG_CONTENT: JSON.stringify({
+      model, small_model: model, share: 'disabled', snapshot: false, permission, default_agent: 'hyperapp',
+      agent: { hyperapp: { mode: 'primary', description: 'Generate OpenUI directly. Do not use tools.', permission } },
+    }),
+  };
+}
+
 /** A fresh OpenCode ACP session for each generation. No user prompt on the command line, no project access. */
 export async function streamHyperAppOpenCode(prompt: string, onDelta: (text: string) => void, signal: AbortSignal): Promise<void> {
   signal.throwIfAborted();
   const cwd = await mkdtemp(path.join(tmpdir(), 'hypertask-app-'));
   try {
-    // OpenCode Free expects a tool-capable agent. Only the scratch config can prompt. This client always refuses.
-    const permission = { '*': 'deny', read: { '*': 'deny', 'opencode.json': 'ask' } };
-    await writeFile(path.join(cwd, 'opencode.json'), JSON.stringify({
-      model, small_model: model, share: 'disabled', snapshot: false, permission, default_agent: 'hyperapp',
-      agent: { hyperapp: { mode: 'primary', description: 'Generate OpenUI directly. Do not use tools.', permission } },
-    }));
     signal.throwIfAborted();
-    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-      /^(APPDATA|LOCALAPPDATA|USERPROFILE|TEMP|TMP|WINDIR|SystemRoot|Path|HOME|XDG_(CONFIG|CACHE|DATA|STATE)_HOME|XDG_RUNTIME_DIR|LANG|TMPDIR)$/i.test(key)));
+    const env = hyperAppEnvironment(cwd);
     const child = spawn(openCodeBinary(), ['acp'], { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
     await new Promise<void>((resolve, reject) => {
       let sessionId = '', expected = '', length = 0, closing = false;

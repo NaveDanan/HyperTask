@@ -24,6 +24,8 @@ it.each(['list = HyperTimer("Invalid",0)', 'list = HyperNote("Title",@OpenUrl("h
 
 it('uses OpenUI arithmetic with numeric inputs', () => {
   expect(hyperCalculate('a * (1 + b / 100)', [80, 25])).toBe(100);
+  expect(hyperCalculate('a / b', [500, 0])).toBeUndefined();
+  expect(hyperCalculate('a / (b - 2) + 3', [500, 2])).toBeUndefined();
 });
 
 it('requests one repair for a missing project widget and streams the replacement', async () => {

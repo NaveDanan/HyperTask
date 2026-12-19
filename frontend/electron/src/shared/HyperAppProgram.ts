@@ -1,4 +1,4 @@
-import { evaluate, parseExpression, tokenize } from '@openuidev/lang-core';
+import { evaluate, parseExpression, tokenize, walkAST } from '@openuidev/lang-core';
 import { z } from 'zod';
 
 const title = z.string().trim().min(1).max(70);
@@ -25,10 +25,18 @@ export const HYPER_APP_LIMIT = 12_000;
 
 // The formula is an arithmetic OpenUI expression. Only single-letter references can read an input.
 export function hyperCalculate(formula: string, values: number[]) {
-  const result = evaluate(parseExpression(tokenize(formula)), {
+  const expression = parseExpression(tokenize(formula));
+  const context = {
     getState: () => undefined,
-    resolveRef: name => values[name.charCodeAt(0) - 97],
+    resolveRef: (name: string) => values[name.charCodeAt(0) - 97],
+  };
+  // OpenUI normally substitutes zero for division by zero. A calculator must show no result.
+  let undefinedRatio = false;
+  walkAST(expression, node => {
+    if (node.k === 'BinOp' && node.op === '/' && evaluate(node.right, context) === 0) undefinedRatio = true;
   });
+  if (undefinedRatio) return undefined;
+  const result = evaluate(expression, context);
   return typeof result === 'number' && Number.isFinite(result) ? result : undefined;
 }
 
@@ -48,7 +56,7 @@ function validFormula(formula: string, count: number) {
 
 export interface HyperAppProgram extends HyperAppInfo {
   source: string;
-  widgets: { id: string; name: HyperWidget }[];
+  widgets: { id: string; name: HyperWidget; fields?: string[]; items?: string[] }[];
 }
 
 function decode(schema: z.ZodObject, args: string, name: string) {
@@ -76,7 +84,7 @@ export function parseHyperApp(raw: string, partial = false): HyperAppProgram {
   if (ids.length > 8 || new Set(ids).size !== ids.length || ids.some(id => !/^[a-z][a-zA-Z0-9_]{0,30}$/.test(id) || id in Object.prototype || ['root', 'true', 'false', 'null'].includes(id))) {
     throw new Error('Use 1 to 8 distinct short lowercase widget ids.');
   }
-  const statements = new Map<string, { name: HyperWidget; line: string }>();
+  const statements = new Map<string, { widget: HyperAppProgram['widgets'][number]; line: string }>();
   for (const line of lines) {
     const match = line.match(/^(\w+)\s*=\s*(\w+)\((.*)\)$/);
     if (!match && partial) continue;
@@ -88,10 +96,16 @@ export function parseHyperApp(raw: string, partial = false): HyperAppProgram {
       const { formula, inputs } = HyperAppWidgets.HyperCalc.parse(props);
       if (!validFormula(formula, inputs.length)) throw new Error('Reference all inputs in order as a,b,c,d,e using only arithmetic.');
     }
-    statements.set(id, { name, line: id + ' = ' + name + '(' + positional(props) + ')' });
+    const widget: HyperAppProgram['widgets'][number] = { id, name };
+    if (name === 'HyperList') widget.items = HyperAppWidgets.HyperList.parse(props).items;
+    if (name === 'HyperLog') {
+      widget.fields = HyperAppWidgets.HyperLog.parse(props).fields;
+      if (new Set(widget.fields).size !== widget.fields.length) throw new Error('Use distinct log fields.');
+    }
+    statements.set(id, { widget, line: id + ' = ' + name + '(' + positional(props) + ')' });
   }
   if (!partial && statements.size !== ids.length) throw new Error('Define every referenced widget.');
   const ready = ids.filter(id => statements.has(id));
-  return { ...header, widgets: ready.map(id => ({ id, name: statements.get(id)!.name })),
+  return { ...header, widgets: ready.map(id => statements.get(id)!.widget),
     source: ['root = HyperApp(' + positional(header) + ',[' + ready.join(',') + '])', ...ready.map(id => statements.get(id)!.line)].join('\n') };
 }

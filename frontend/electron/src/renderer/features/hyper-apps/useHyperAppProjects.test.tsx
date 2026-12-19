@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CellPBSchema } from '@shared/protobuf/hyper-database2/cell_entities_pb';
+import { ChecklistCellDataPBSchema } from '@shared/protobuf/hyper-database2/checklist_entities_pb';
 import { DatabasePBSchema } from '@shared/protobuf/hyper-database2/database_entities_pb';
 import { DateCellDataPBSchema } from '@shared/protobuf/hyper-database2/date_entities_pb';
 import { FieldType, RepeatedFieldPBSchema } from '@shared/protobuf/hyper-database2/field_entities_pb';
@@ -25,6 +26,7 @@ const workspace = (workspaceId: string) => create(WorkspaceLatestPBSchema, { wor
 const ok = <T,>(value: T) => Promise.resolve({ ok: true as const, value });
 const listeners = new Set<Parameters<typeof backend.subscribe>[0]>();
 let root: Root, data: ReturnType<typeof useHyperAppProjects>, status: string, locked: boolean;
+let progress: number[], progressType: FieldType;
 function Probe({ id }: { id?: string }) {
   data = useHyperAppProjects(id);
   return null;
@@ -44,12 +46,14 @@ beforeEach(() => {
   useHomeStore.setState({ workspaceSetting: workspace('demo') });
   status = 'Doing';
   locked = false;
+  progress = [];
+  progressType = FieldType.Number;
   const items = [
     view('space', 'demo', ViewLayoutPB.Document, { is_space: true }),
     view('General', 'space', ViewLayoutPB.Document, { hyper_general_project: true }),
     view('Release', 'space'), view('Design', 'space'), view('Notes', 'Release'),
     view('kanban', 'Release', ViewLayoutPB.Board), view('linked', 'Release', ViewLayoutPB.Board),
-    view('plan', 'Design', ViewLayoutPB.Grid, { hyper_layout: 'gantt', hyper_gantt: { end_field_id: 'd' } }),
+    view('plan', 'Design', ViewLayoutPB.Grid, { hyper_layout: 'gantt', hyper_gantt: { end_field_id: 'd', progress_field_id: 'work' } }),
     view('archive', 'space'), view('private', 'archive', ViewLayoutPB.Board),
   ];
   vi.spyOn(backend, 'subscribe').mockImplementation(listener => { listeners.add(listener); return () => listeners.delete(listener); });
@@ -67,9 +71,14 @@ beforeEach(() => {
     { id: 's', name: 'Status', fieldType: FieldType.SingleSelect },
     { id: 'd', name: 'Launch', fieldType: FieldType.DateTime },
     { id: 'notes', fieldType: FieldType.RichText },
+    { id: 'work', name: 'Coverage', fieldType: progressType },
   ] })));
   vi.spyOn(backend, 'DatabaseEventGetCell').mockImplementation(({ viewId, fieldId, rowId }) => {
-    const data = fieldId === 's' ? toBinary(SelectOptionCellDataPBSchema, create(SelectOptionCellDataPBSchema, { selectOptions: [{ name: status }] }))
+    const value = progress[rowId === 'row' ? 0 : Number(rowId)];
+    const data = fieldId === 'work' ? progressType === FieldType.Checklist
+      ? toBinary(ChecklistCellDataPBSchema, create(ChecklistCellDataPBSchema, { percentage: value }))
+      : new TextEncoder().encode(value?.toString() ?? '')
+      : fieldId === 's' ? toBinary(SelectOptionCellDataPBSchema, create(SelectOptionCellDataPBSchema, { selectOptions: [{ name: status }] }))
       : fieldId === 'd' ? toBinary(DateCellDataPBSchema, create(DateCellDataPBSchema, { oneOfTimestamp: { case: 'timestamp', value: BigInt(+new Date(2026, 10, 17) / 1000) } }))
       : new TextEncoder().encode(rowId === 'blank' ? ' ' : viewId === 'plan' ? 'Design review' : 'Ship @[Sam](mailto:sam@example.com)');
     return ok(create(CellPBSchema, { data }));
@@ -136,4 +145,49 @@ it('reports read failures and supports retry', async () => {
   await act(async () => data.refresh());
   expect(data.error).toBeUndefined();
   expect(data.tasks).toHaveLength(1);
+});
+
+it('does not fetch again when a large sorted or filtered view publishes its read results', async () => {
+  vi.mocked(backend.DatabaseEventGetDatabase).mockImplementation(({ value: id }) => {
+    for (const ty of [DatabaseNotification.DidReorderRows, DatabaseNotification.DidUpdateViewRowsVisibility]) {
+      listeners.forEach(listener => listener(create(SubscribeObjectSchema, { source: 'Database', id, ty })));
+    }
+    return ok(create(DatabasePBSchema, { id: 'release', rows: Array.from({ length: 50 }, (_, i) => ({ id: String(i) })) }));
+  });
+  await select('Release');
+  await notify('Database', DatabaseNotification.DidReorderSingleRow, 'kanban');
+  await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+  expect(data.tasks).toHaveLength(50);
+  expect(backend.DatabaseEventGetDatabase).toHaveBeenCalledTimes(2); // One read per linked board.
+  await notify('Database', DatabaseNotification.DidUpdateRow, 'kanban');
+  expect(backend.DatabaseEventGetDatabase).toHaveBeenCalledTimes(4);
+});
+
+it.each([
+  { kind: 'percentage', type: FieldType.Number, values: [1, 99, 100], expected: [false, false, true] },
+  { kind: 'fraction', type: FieldType.Number, values: [0, 0.75, 1], expected: [false, false, true] },
+  { kind: 'checklist', type: FieldType.Checklist, values: [0.2, 1, 0], expected: [false, true, false] },
+])('keeps Gantt $kind completion in sync, even with a past due date and open status', async ({ type, values, expected }) => {
+  progress = values;
+  progressType = type;
+  vi.mocked(backend.DatabaseEventGetDatabase).mockImplementation(() => ok(create(DatabasePBSchema, {
+    id: 'design', rows: progress.map((_, i) => ({ id: String(i) })),
+  })));
+  await select('Design');
+  expect(data.tasks.map(task => task.done)).toEqual(expected);
+  expect(data.tasks[0]).toMatchObject({ status: 'Doing', due: '2026-11-17' });
+  progress[0] = Math.max(...values);
+  await notify('Database', DatabaseNotification.DidUpdateCell, '0:work');
+  expect(data.tasks[0]?.done).toBe(true);
+});
+
+it('includes progress when the same database row was already read from a linked Kanban', async () => {
+  progress = [1];
+  const original = vi.mocked(backend.views.getView).getMockImplementation()!;
+  vi.mocked(backend.views.getView).mockImplementation(id => id === 'linked'
+    ? ok(view(id, 'Release', ViewLayoutPB.Grid, { hyper_layout: 'gantt', hyper_gantt: { progress_field_id: 'work' } }))
+    : original(id));
+  await select('Release');
+  expect(data.tasks).toHaveLength(1);
+  expect(data.tasks[0]).toMatchObject({ id: 'release:row', title: 'Ship Sam', done: true });
 });
