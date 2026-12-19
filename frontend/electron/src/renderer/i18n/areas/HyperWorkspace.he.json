@@ -132,6 +132,7 @@
     },
     "sidebar": {
       "home": "בית",
+      "apps": "אפליקציות",
       "leave": "עזיבה",
       "removeOwnAccess": "הסרת הגישה שלך",
       "pinFavoriteFailed": "לא ניתן להצמיד את המועדף",

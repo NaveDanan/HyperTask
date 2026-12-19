@@ -131,6 +131,7 @@
     },
     "sidebar": {
       "home": "Home",
+      "apps": "Apps",
       "leave": "Leave",
       "removeOwnAccess": "Remove your own access",
       "pinFavoriteFailed": "Failed to pin favorite",

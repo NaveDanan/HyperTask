@@ -7,6 +7,7 @@ import type { HyperNodEvent, HyperNodHistoryCursor, HyperNodHistoryPage, HyperNo
 import type { HyperCloudApi } from './HyperCloud';
 import type { HyperRemindersApi } from './HyperReminders';
 import type { HyperBotsApi } from './HyperBots';
+import type { HyperAppsApi } from './HyperApps';
 import type { HyperDesktopApi } from './HyperDesktop';
 import type { HyperUpdatesApi } from './HyperUpdates';
 import type { HyperAssistantApi } from './HyperAssistant';
@@ -181,6 +182,7 @@ export interface HypertaskApi {
   hyperNod: HyperNodApi;
   /** HyperBots: bots in rooms. Main owns the runtime, storage, approvals and connectors. */
   hyperBots: HyperBotsApi;
+  hyperApps: HyperAppsApi;
   hyperCloud: HyperCloudApi;
   reminders: HyperRemindersApi;
   /** Desktop shell controls: OS auto-start, tray, global voice hotkey, and floating overlay lifecycle. */

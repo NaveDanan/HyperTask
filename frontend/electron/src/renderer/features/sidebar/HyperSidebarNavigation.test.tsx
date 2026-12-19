@@ -34,6 +34,7 @@ vi.hoisted(() => {
 });
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ViewBackendService } from '@/features/view/view-service';
+import { localToolPlugin } from '@/features/tabs/plugin';
 import { tabsActions } from '@/features/tabs/tabs-store';
 import { ViewTitle } from '@/features/view-header/ViewTitleBar';
 import { HyperSidebarRail } from './HyperSidebarRail';
@@ -115,9 +116,11 @@ afterEach(() => {
 describe('Hebrew sidebar', () => {
   it('renders Hebrew navigation and positions the resize handle at the inline start', async () => {
     await withHyperTestLocale('he', () => {
-      expect(missingHyperTranslationKeys(['hyperWorkspace.sidebar.home', 'hyperWorkspace.sidebar.resize'])).toEqual([]);
+      expect(missingHyperTranslationKeys(['hyperWorkspace.sidebar.home', 'hyperWorkspace.sidebar.apps', 'hyperWorkspace.sidebar.resize'])).toEqual([]);
       const rail = renderHtml(<HyperSidebarRail user={makeUser()} />);
       expect(rail).toContain('aria-label="בית"');
+      expect(rail).toContain('aria-label="אפליקציות"');
+      expect(renderHtml(<SidebarBody user={makeUser()} />)).toContain('>אפליקציות<');
       const resizer = renderHtml(<SidebarResizer left={300} />);
       expect(resizer).toContain('aria-label="שינוי גודל סרגל הצד"');
       expect(resizer).toContain('inset-inline-start:300px');
@@ -175,6 +178,23 @@ describe('HyperSidebarActionBar and HyperProjectsFilterBar', () => {
 });
 
 describe('SidebarBody navigation, Nod removal, and Projects filtering', () => {
+  it('highlights Apps in both sidebar states only while its tab is selected', () => {
+    const highlighted = (element: React.ReactElement, label: string) =>
+      renderHtml(element).split('</button>').find(button => button.includes(label))?.includes('data-active="true"');
+    const sidebar = <SidebarBody user={makeUser()} />;
+    const rail = <HyperSidebarRail user={makeUser()} />;
+    try {
+      tabsActions.openPlugin(localToolPlugin('apps'));
+      expect(highlighted(sidebar, '>Apps<')).toBe(true);
+      expect(highlighted(rail, 'aria-label="Apps"')).toBe(true);
+      tabsActions.openTab(localToolPlugin('home'));
+      expect(highlighted(sidebar, '>Apps<')).toBe(false);
+      expect(highlighted(rail, 'aria-label="Apps"')).toBe(false);
+    } finally {
+      tabsActions.reset();
+    }
+  });
+
   it('places Search before Home, renames section to Projects, and removes Nod assistant', () => {
     useSectionsStore.setState({
       section: {
@@ -196,6 +216,7 @@ describe('SidebarBody navigation, Nod removal, and Projects filtering', () => {
     expect(homeIdx).toBeGreaterThan(searchIdx);
 
     expect(html).toContain('Hyper-Bot');
+    expect(html).toContain('>Apps<');
     expect(html).toContain('Jira');
     expect(html).toContain('Projects');
     expect(html).toContain('Alpha Roadmap');
@@ -263,6 +284,7 @@ describe('HyperSidebarRail collapsed navigation', () => {
     expect(html).toContain('lucide-list-filter');
     expect(html).toContain('lucide-folder-plus');
     expect(html).toContain('aria-label="Hyper-Bot"');
+    expect(html).toContain('aria-label="Apps"');
     expect(html).toContain('aria-label="Jira"');
     expect(html).not.toContain('Nod assistant');
     expect(html).not.toContain('New page');
