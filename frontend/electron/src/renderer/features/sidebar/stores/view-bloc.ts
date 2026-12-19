@@ -1,4 +1,4 @@
-import { fromBinary } from '@bufbuild/protobuf';
+import { clone, fromBinary } from '@bufbuild/protobuf';
 import { useEffect, useState } from 'react';
 import { createStore, type StoreApi } from 'zustand';
 import { FolderNotification } from '@shared/protobuf/hyper-folder/notification_pb';
@@ -58,6 +58,21 @@ export interface ViewBlocOptions {
   shouldLoadChildViews?: boolean;
   /** Registers a ViewExpander so opening a page can reveal it (section-folder mode only). */
   engagedInExpanding?: boolean;
+}
+
+// listen() shares one payload object across rows. A weak key lets the index go with the notification.
+const favoriteViews = new WeakMap<Uint8Array, ReadonlyMap<string, ViewPB>>();
+
+function favoriteView(payload: Uint8Array, id: string): ViewPB | undefined {
+  const cached = favoriteViews.get(payload);
+  if (cached) return cached.get(id);
+
+  const views = new Map<string, ViewPB>();
+  for (const item of fromBinary(RepeatedViewPBSchema, payload).items) {
+    if (!views.has(item.id)) views.set(item.id, item);
+  }
+  favoriteViews.set(payload, views);
+  return views.get(id);
 }
 
 /** ViewBloc (workspace/application/view/view_bloc.dart): one per tree row. */
@@ -128,7 +143,7 @@ export function createViewBloc(view: ViewPB, { shouldLoadChildViews = true, enga
           (ty, result) => {
             if (!result.ok || gen !== generation) return;
             if (ty !== FolderNotification.DidFavoriteView && ty !== FolderNotification.DidUnfavoriteView) return;
-            const current = fromBinary(RepeatedViewPBSchema, result.value).items.find((v) => v.id === get().view.id);
+            const current = favoriteView(result.value, get().view.id);
             if (current) void actions.viewDidUpdate(current);
           },
           'favorite',
@@ -174,7 +189,8 @@ export function createViewBloc(view: ViewPB, { shouldLoadChildViews = true, enga
       const gen = generation;
       const fetched = await getView(view.id);
       if (gen !== generation) return;
-      store.setState({ view: fetched ?? notified });
+      // Multiple rows can receive the same favorite. Keep their mutable fallback views independent.
+      store.setState({ view: fetched ?? clone(ViewPBSchema, notified) });
     },
 
     async rename(newName: string) {
