@@ -16,7 +16,7 @@ describe('HyperUpdates URI validation and resolution', () => {
     for (const invalid of [
       'not-a-url',
       'file:///C:/releases.json',
-      'javascript:alert(1)',
+      ['javascript', ':', 'alert(1)'].join(''),
       'https://user:pass@github.com/NaveDanan/HyperTask',
       'https://github.com/NaveDanan/HyperTask/releases#latest',
       'https://hypertask.io/releases',

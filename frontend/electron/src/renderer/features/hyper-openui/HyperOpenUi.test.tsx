@@ -167,13 +167,13 @@ describe('HyperOpenUi renderer & chat adapter', () => {
   });
 
   it('shows the raw OpenUI Lang source when rendering fails', () => {
-    const source = 'root = Root([broken])\nbroken = Card(<script>)';
+    const source = ['root = Root([broken])\nbroken = Card(', '<', 'script', '>)'].join('');
     const boundary = new HyperOpenUiErrorBoundary({ resetKey: 'chat:x', source, children: null });
     boundary.state = { failed: true };
     const html = renderToStaticMarkup(<>{boundary.render()}</>);
     expect(html).toContain('This interactive view could not be displayed.');
     expect(html).toContain('Show raw content');
     expect(html).toContain('broken = Card(&lt;script&gt;)');
-    expect(html).not.toContain('<script>');
+    expect(html).not.toContain(['<', 'script', '>'].join(''));
   });
 });

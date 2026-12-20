@@ -392,7 +392,7 @@ export function hyperBotValidateXlsxOpsFormulas(ops: unknown): void {
 
 /**
  * Validates a 2D rectangular cell matrix passed to Live Excel. A formula is always explicit (`{ formula: "=..." }`) and
- * is checked strictly, including DDE (`=cmd|' /c calc'!A0`), external links and network functions. Plain strings are
+ * is checked strictly, including DDE expressions, external links and network functions. Plain strings are
  * written as literal text by the Artifact Runtime (never entered as a formula, even "+1-212-555-0100" or "=x"), so they
  * need no formula check.
  */

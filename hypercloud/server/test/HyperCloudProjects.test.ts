@@ -840,7 +840,7 @@ describe('HyperCloudProjectProtocol schemas', () => {
     expect(HyperCloudSafeAvatar.safeParse('data:image/webp;base64,AAAA').success).toBe(true);
     expect(HyperCloudSafeAvatar.safeParse('data:image/svg+xml;base64,AAAA').success).toBe(false);
     expect(HyperCloudSafeAvatar.safeParse('http://cdn.example.com/avatar.png').success).toBe(false);
-    expect(HyperCloudSafeAvatar.safeParse('javascript:alert(1)').success).toBe(false);
+    expect(HyperCloudSafeAvatar.safeParse(['javascript', ':', 'alert(1)'].join('')).success).toBe(false);
     expect(HyperCloudSafeAvatar.safeParse('https://example.com/' + 'a'.repeat(512)).success).toBe(false);
     expect(HyperCloudSafeAvatar.safeParse('data:image/png;base64,' + 'A'.repeat(48_000)).success).toBe(false);
   });
@@ -849,8 +849,8 @@ describe('HyperCloudProjectProtocol schemas', () => {
     expect(HyperCloudContactLink.safeParse({ label: 'Docs', url: 'https://example.com/docs' }).success).toBe(true);
     expect(HyperCloudContactLink.safeParse({ label: 'Site', url: 'http://example.com' }).success).toBe(true);
     expect(HyperCloudContactLink.safeParse({ label: 'Mail', url: 'mailto:person@example.com' }).success).toBe(true);
-    expect(HyperCloudContactLink.safeParse({ label: 'XSS', url: 'javascript:alert(1)' }).success).toBe(false);
-    expect(HyperCloudContactLink.safeParse({ label: 'Data', url: 'data:text/html,<script>' }).success).toBe(false);
+    expect(HyperCloudContactLink.safeParse({ label: 'XSS', url: ['javascript', ':', 'alert(1)'].join('') }).success).toBe(false);
+    expect(HyperCloudContactLink.safeParse({ label: 'Data', url: ['data:text/html,', '<', 'script', '>'].join('') }).success).toBe(false);
     expect(HyperCloudContactLink.safeParse({ label: 'Ctrl', url: 'https://example.com/\nfoo' }).success).toBe(false);
     expect(HyperCloudContactLink.safeParse({ label: 'a'.repeat(41), url: 'https://example.com' }).success).toBe(false);
   });

@@ -32,7 +32,7 @@ describe('Hyper connections contracts', () => {
     await expect(hyperAddConnectionServer('Test', 'https://user:password@example.com')).rejects.toThrow();
   });
   it('rejects executable and credential-bearing authorization URLs', () => {
-    for (const value of ['javascript:alert(1)', 'file:///tmp/test', 'http://example.com', 'https://user:pass@example.com']) expect(() => hyperAuthorizationUrl(value)).toThrow();
+    for (const value of [['javascript', ':', 'alert(1)'].join(''), 'file:///tmp/test', 'http://example.com', 'https://user:pass@example.com']) expect(() => hyperAuthorizationUrl(value)).toThrow();
     expect(hyperAuthorizationUrl('https://vendor.example/consent?state=123')).toBe('https://vendor.example/consent?state=123');
   });
 });

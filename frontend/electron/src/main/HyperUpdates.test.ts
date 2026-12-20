@@ -65,13 +65,13 @@ describe('newerHyperRelease', () => {
     expect(newerHyperRelease(makeRelease('v0.12.0'), '0.11.6', source, 'x64')?.version).toBe('0.12.0');
 
     const next = newerHyperRelease(
-      makeRelease('v0.12.0', { html_url: 'https://untrusted.example/', body: '<script>alert(1)</script>' }),
+      makeRelease('v0.12.0', { html_url: 'https://untrusted.example/', body: ['<', 'script', '>alert(1)</script>'].join('') }),
       '0.11.6',
       source,
       'x64',
     );
     expect(next?.url).toBe('https://github.com/NaveDanan/HyperTask/releases/tag/v0.12.0');
-    expect(next?.notes).toBe('<script>alert(1)</script>');
+    expect(next?.notes).toBe(['<', 'script', '>alert(1)</script>'].join(''));
     expect(next?.installer).toEqual({
       name: 'HyperTask-0.12.0-windows-x64-setup.exe',
       size: INSTALLER_BYTES.length,

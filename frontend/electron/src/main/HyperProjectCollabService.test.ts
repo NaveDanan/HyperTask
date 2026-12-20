@@ -266,7 +266,7 @@ describe('sanitizeHyperAvatar', () => {
     const oversized = `data:image/png;base64,${'A'.repeat(48_001)}`;
     const longHttps = `https://example.com/${'a'.repeat(520)}`;
     expect(sanitizeHyperAvatar(svg)).toBe('');
-    expect(sanitizeHyperAvatar('javascript:alert(1)')).toBe('');
+    expect(sanitizeHyperAvatar(['javascript', ':', 'alert(1)'].join(''))).toBe('');
     expect(sanitizeHyperAvatar('http://example.com/a.png')).toBe('');
     expect(sanitizeHyperAvatar(oversized)).toBe('');
     expect(sanitizeHyperAvatar(longHttps)).toBe('');

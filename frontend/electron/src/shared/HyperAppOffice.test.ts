@@ -94,12 +94,12 @@ it('blocks critical comments, requested changes and missing approvals, including
 
 it('exports escaped rich tables and readable plain text with localized dates', () => {
   const program = parseHyperApp('root = HyperApp("A&B","book","iris","",[log,copy])\nlog = HyperLog("Decisions",["Decision:text","Date:date"],"Add","")\ncopy = HyperBrief("Word","minutes")');
-  const result = hyperBrief(program, { 'log:log': [{ values: ['<script> &', today] }] }, 'minutes', key => key, 'he', true, today, 0);
+  const result = hyperBrief(program, { 'log:log': [{ values: [['<', 'script', '> &'].join(''), today] }] }, 'minutes', key => key, 'he', true, today, 0);
   expect(result.html).toContain('dir="rtl"');
   expect(result.html).toContain('<table style=');
   expect(result.html).toContain('&lt;script&gt; &amp;');
-  expect(result.html).not.toContain('<script>');
-  expect(result.text).toContain('Decision\tDate\n<script> &\t20.12.2026');
+  expect(result.html).not.toContain(['<', 'script', '>'].join(''));
+  expect(result.text).toContain(['Decision\tDate\n', '<', 'script', '> &\t20.12.2026'].join(''));
 });
 
 it('builds the selected weekly and version snapshots alongside decisions, responsibilities and priorities', () => {

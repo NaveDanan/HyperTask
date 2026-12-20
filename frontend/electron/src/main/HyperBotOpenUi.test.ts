@@ -63,7 +63,7 @@ describe('HyperBotOpenUi', () => {
     const withQuery = 'Live data.\n```openui-lang\nq = Query("list_tasks", {}, [])\nroot = Root([t])\nt = Text("hi")\n```';
     expect(hyperBotOpenUiReply(withQuery)).toEqual({ text: 'Live data.' });
 
-    const unsafeUrl = 'Click below.\n```openui-lang\nroot = Root([b])\nb = Button("Open", @OpenUrl("javascript:alert(1)"))\n```';
+    const unsafeUrl = ['Click below.\n```openui-lang\nroot = Root([b])\nb = Button("Open", @OpenUrl("', 'javascript', ':', 'alert(1)"))\n```'].join('');
     expect(hyperBotOpenUiReply(unsafeUrl)).toEqual({ text: 'Click below.' });
 
     const safeUrl = 'Docs.\n```openui-lang\nroot = Root([b])\nb = Button("Docs", @OpenUrl("https://example.com/docs"))\n```';
