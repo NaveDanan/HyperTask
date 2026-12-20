@@ -20,6 +20,8 @@ export interface ProjectContactsSlice {
   contacts: HyperProjectContact[];
   channel: HyperProjectChannel | null;
   canInviteToWorkspace?: boolean;
+  canShareProject?: boolean;
+  workspaceEmails?: ReadonlySet<string>;
   mode: 'cloud' | 'local';
   loading: boolean;
   loaded: boolean;
@@ -290,6 +292,7 @@ export const useHyperContactsStore = create<HyperContactsStoreState>((set, get) 
           projectName: projectName ?? prev?.projectName,
           contacts: prev?.contacts ?? [],
           channel: prev?.channel ?? null,
+          workspaceEmails: prev?.workspaceEmails,
           mode: prev?.mode ?? 'local',
           loading: !prev?.loaded,
           loaded: prev?.loaded ?? false,
@@ -311,6 +314,9 @@ export const useHyperContactsStore = create<HyperContactsStoreState>((set, get) 
               contacts,
               channel: state.channel,
               canInviteToWorkspace: state.mode === 'cloud' && state.canInviteToWorkspace === true,
+              canShareProject: state.mode === 'cloud' && (state.channel.createdBy === state.currentUserId ||
+                contacts.some(c => c.userId === state.currentUserId && (c.role === 'owner' || c.role === 'lead'))),
+              workspaceEmails: new Set(state.members.map(m => m.email.trim().toLowerCase()).filter(Boolean)),
               mode: state.mode,
               loading: false,
               loaded: true,
@@ -332,6 +338,7 @@ export const useHyperContactsStore = create<HyperContactsStoreState>((set, get) 
               projectName: projectName ?? prev?.projectName,
               contacts: prev?.contacts ?? [],
               channel: prev?.channel ?? null,
+              workspaceEmails: prev?.workspaceEmails,
               mode: prev?.mode ?? 'local',
               loading: false,
               loaded: prev?.loaded ?? false,
@@ -423,6 +430,8 @@ export const useHyperContactsStore = create<HyperContactsStoreState>((set, get) 
             contacts: sortProjectContacts(nextMembers),
             channel: slice?.channel ?? null,
             canInviteToWorkspace: slice?.canInviteToWorkspace,
+            canShareProject: slice?.canShareProject,
+            workspaceEmails: slice?.workspaceEmails,
             mode: slice?.mode ?? 'local',
             loading: false,
             loaded: true,

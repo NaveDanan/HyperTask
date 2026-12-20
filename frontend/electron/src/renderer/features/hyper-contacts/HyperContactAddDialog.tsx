@@ -261,6 +261,7 @@ export interface HyperContactAddDialogProps {
   projectId?: string;
   projectName?: string;
   canInviteToWorkspace?: boolean;
+  workspaceEmails?: ReadonlySet<string>;
   initialTab?: 'directory' | 'manual';
   existingContactIds?: readonly string[];
   onAdded?: (contactId: string, shareStatus?: HyperProjectShareStatus, shareNote?: string) => void;
@@ -273,6 +274,7 @@ export function HyperContactAddDialog({
   projectId,
   projectName,
   canInviteToWorkspace = false,
+  workspaceEmails,
   initialTab = 'directory',
   existingContactIds = [],
   onAdded,
@@ -387,6 +389,7 @@ export function HyperContactAddDialog({
   const showInviteCheckbox =
     Boolean(projectId) &&
     canInviteToWorkspace &&
+    !workspaceEmails?.has((tab === 'directory' ? selectedEntry?.email ?? '' : email).trim().toLowerCase()) &&
     ((tab === 'directory' && selectedEntry !== null && !selectedEntry.workspaceMember && Boolean(selectedEntry.email)) ||
       (tab === 'manual' && Boolean(email.trim())));
 

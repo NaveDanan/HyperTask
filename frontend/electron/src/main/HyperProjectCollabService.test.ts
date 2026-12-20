@@ -911,6 +911,10 @@ describe('HyperProjectCollabService cloud mode', () => {
     expect(fromBinary(SharePageWithUserPayloadPBSchema, viewerShare.payload).accessLevel).toBe(AFAccessLevelPB.ReadOnly);
 
     // 3. Non-member without invite -> needs_workspace_invite
+    await expect(service.addProjectContact(workspaceId, projectId, {
+      contact: { displayName: 'Phone only', workPhone: '555-0123' },
+    })).resolves.toMatchObject({ shareStatus: 'saved' });
+    expect(restCalls.at(-1)?.body).not.toHaveProperty('accessEmail');
     const nonMember = await service.addProjectContact(workspaceId, projectId, {
       contact: { displayName: 'External', email: 'ext@other.com' },
       role: 'member',
