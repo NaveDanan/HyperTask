@@ -39,14 +39,19 @@ const sharedView = z.object({
 
 // A page-view read by ID doesn't prove visibility. AppFlowy's folder collab
 // also records ordinary private roots which aren't marked as private spaces.
-function isPublicPath(data: unknown, workspaceId: string, projectId: string): boolean {
+function hasProjectPath(data: unknown, workspaceId: string, projectId: string, privateOwnerUid?: string): boolean {
   const { data: { collab: { folder } } } = z.object({
     code: z.literal(0), data: z.object({ collab: z.object({ folder: workspaceFolder }) }),
   }).parse(data);
   if (folder.meta.current_workspace !== workspaceId || projectId === workspaceId) return false;
   const excluded = new Set<string>();
-  for (const section of [folder.section.private, folder.section.trash]) {
-    for (const entries of Object.values(section)) for (const item of entries) excluded.add(item.id.toLowerCase());
+  const ownPrivate = new Set<string>();
+  for (const [uid, entries] of Object.entries(folder.section.private)) {
+    const target = uid === privateOwnerUid ? ownPrivate : excluded;
+    for (const item of entries) target.add(item.id.toLowerCase());
+  }
+  for (const entries of Object.values(folder.section.trash)) {
+    for (const item of entries) excluded.add(item.id.toLowerCase());
   }
   for (let id = projectId; id !== workspaceId;) {
     if (excluded.has(id)) return false;
@@ -55,7 +60,8 @@ function isPublicPath(data: unknown, workspaceId: string, projectId: string): bo
     if (view.id !== id || !children.parse(folder.relation[view.bid]).some(child => child.id === id)) return false;
     if (view.extra) {
       const extra = JSON.parse(view.extra);
-      if (extra.is_space && extra.space_permission !== 0) return false;
+      if (extra.is_space && extra.space_permission !== 0 &&
+          !(extra.space_permission === 1 && ownPrivate.has(id))) return false;
     }
     id = view.bid;
   }
@@ -104,22 +110,24 @@ export class HyperCloudMembership {
     return response.ok ? response.json() : null;
   }
 
-  async sharedProjectEmails(identity: HyperCloudIdentity, workspaceId: string, projectId: string): Promise<Set<string>> {
+  async sharedProjectEmails(identity: HyperCloudIdentity, workspaceId: string, projectId: string, access: 'read' | 'full' = 'read'): Promise<Set<string>> {
     try {
       const path = `/api/sharing/workspace/${workspaceId}/view/${projectId}`;
       const { data } = sharedView.parse(await this.readProjectData(identity, path));
-      if (data.view_id === projectId) return new Set(data.shared_with.map(user => user.email.trim().toLowerCase()));
+      if (data.view_id === projectId) return new Set(data.shared_with
+        .filter(user => access === 'read' || user.access_level === 50)
+        .map(user => user.email.trim().toLowerCase()));
     } catch {
       // The bundled server does not support explicit page shares.
     }
     return new Set();
   }
 
-  async isPublicProject(identity: HyperCloudIdentity, workspaceId: string, projectId: string): Promise<boolean> {
+  async hasProjectPath(identity: HyperCloudIdentity, workspaceId: string, projectId: string, privateOwnerUid?: string): Promise<boolean> {
     try {
       // CollabType::Folder = 3. Read the live folder with the caller's credentials.
       const path = `/api/workspace/v1/${workspaceId}/collab/${workspaceId}/json?collab_type=3`;
-      return isPublicPath(await this.readProjectData(identity, path), workspaceId, projectId);
+      return hasProjectPath(await this.readProjectData(identity, path), workspaceId, projectId, privateOwnerUid);
     } catch {
       // A missing, unreadable or incomplete folder leaves the contact pending.
       return false;

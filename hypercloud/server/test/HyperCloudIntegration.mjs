@@ -525,6 +525,9 @@ test('HyperCloud through two gateways running the unified image', { timeout: 180
         method: 'POST', token: alice.token, data: { new_parent_view_id: space },
       });
       const project = '/projects/' + projectId;
+      // The previous creator still owns the collab, but no longer sees the page.
+      await post(bob, project + '/ensure', { projectName: 'Moved project' }, 403, replica);
+      await call(bob, project, { status: 404 }, replica);
       const { room } = await post(alice, project + '/ensure', { projectName: 'Moved project' });
       const { contact } = await post(alice, project + '/contacts', {
         contact: { displayName: 'Bob', email: bob.email }, accessEmail: bob.email,

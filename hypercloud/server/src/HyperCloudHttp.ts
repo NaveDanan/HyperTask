@@ -163,8 +163,8 @@ export function hyperCloudHttp(services: HttpServices) {
         const project = parseHyperCloudInput(R.projectParams, { workspaceId, projectId: id });
         const key = {
           userId: actor.userId, ...project,
-          isPublicProject: () => services.membership.isPublicProject(identity, project.workspaceId, project.projectId),
-          sharedProjectEmails: () => services.membership.sharedProjectEmails(identity, project.workspaceId, project.projectId),
+          hasProjectPath: (uid?: string) => services.membership.hasProjectPath(identity, project.workspaceId, project.projectId, uid),
+          sharedProjectEmails: (access?: 'read' | 'full') => services.membership.sharedProjectEmails(identity, project.workspaceId, project.projectId, access),
         };
         if (action === undefined && method === 'GET') {
           return respond(res, 200, await services.projects.getProject(key));
