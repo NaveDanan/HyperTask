@@ -173,11 +173,16 @@ function handleHyperProjectEvent(event: HyperProjectEvent): void {
       let changed = false;
       for (const [key, slice] of Object.entries(current)) {
         if (slice.workspaceId === event.workspaceId && slice.channel?.roomId === event.roomId) {
+          // Discard any refresh that started before the revocation.
+          bumpMap(projectSeq, key);
           nextProjects[key] = {
             ...slice,
             contacts: [],
             channel: null,
             canInviteToWorkspace: false,
+            canShareProject: false,
+            workspaceEmails: undefined,
+            loading: false,
             error: 'hyperContacts.errors.loadFailed',
           };
           changed = true;
@@ -287,15 +292,11 @@ export const useHyperContactsStore = create<HyperContactsStoreState>((set, get) 
       projects: {
         ...state.projects,
         [key]: {
+          ...(prev ?? { contacts: [], channel: null, mode: 'local', loaded: false }),
           workspaceId,
           projectId,
           projectName: projectName ?? prev?.projectName,
-          contacts: prev?.contacts ?? [],
-          channel: prev?.channel ?? null,
-          workspaceEmails: prev?.workspaceEmails,
-          mode: prev?.mode ?? 'local',
           loading: !prev?.loaded,
-          loaded: prev?.loaded ?? false,
           error: null,
         },
       },
@@ -333,15 +334,8 @@ export const useHyperContactsStore = create<HyperContactsStoreState>((set, get) 
           projects: {
             ...current.projects,
             [key]: {
-              workspaceId,
-              projectId,
-              projectName: projectName ?? prev?.projectName,
-              contacts: prev?.contacts ?? [],
-              channel: prev?.channel ?? null,
-              workspaceEmails: prev?.workspaceEmails,
-              mode: prev?.mode ?? 'local',
+              ...current.projects[key],
               loading: false,
-              loaded: prev?.loaded ?? false,
               error: errorMessage(err),
             },
           },

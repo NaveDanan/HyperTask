@@ -649,6 +649,36 @@ describe('HyperContacts', () => {
     );
   });
 
+  it('retries a saved contact’s workspace join after a failed project refresh', async () => {
+    const snapshot = await apiMock.getProjectState(WORKSPACE_ID, PROJECT_ID);
+    const container = await mountView();
+    vi.useFakeTimers();
+    await act(async () => {
+      container.querySelectorAll('[role="option"]')[1]!.querySelector('button')!.click();
+    });
+    const members = [{ userId: 'u-ben', name: 'Ben Francis', email: 'ben@ubisoft.com' }];
+    const roster = vi.mocked(window.hypertask.hyperCloud.act).mockResolvedValue(members);
+    vi.mocked(apiMock.getProjectState).mockRejectedValueOnce(new Error('Offline')).mockResolvedValue({ ...snapshot, members });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(container.textContent).toContain('Invite to workspace');
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(roster).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain('Share project');
+    expect(container.textContent).not.toContain('Invite to workspace');
+  });
+
+  it('does not restore contacts when a refresh finishes after access is revoked', async () => {
+    const container = await mountView();
+    expect(container.textContent).toContain('Ben Francis');
+    await act(async () => {
+      for (const listener of eventListeners) {
+        listener({ type: 'project_contacts_changed', workspaceId: WORKSPACE_ID, projectId: PROJECT_ID, roomId: ROOM_ID });
+        listener({ type: 'access_revoked', workspaceId: WORKSPACE_ID, roomId: ROOM_ID });
+      }
+    });
+    expect(container.textContent).not.toContain('Ben Francis');
+  });
+
   it('lets a manager who owns the workspace invite a previously saved external contact', async () => {
     const container = await mountView();
     const invite = () => [...container.querySelectorAll('button')].find(
