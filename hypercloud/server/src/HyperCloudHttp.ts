@@ -160,7 +160,11 @@ export function hyperCloudHttp(services: HttpServices) {
       if (resource === 'projects') {
         if (!services.projects || subAction !== undefined) throw HyperCloudMissing();
         if (id === undefined && method === 'GET') return respond(res, 200, await services.projects.listProjects(actor));
-        const key = { userId: actor.userId, ...parseHyperCloudInput(R.projectParams, { workspaceId, projectId: id }) };
+        const project = parseHyperCloudInput(R.projectParams, { workspaceId, projectId: id });
+        const key = {
+          userId: actor.userId, ...project,
+          isPublicProject: () => services.membership.isPublicProject(identity, project.workspaceId, project.projectId),
+        };
         if (action === undefined && method === 'GET') {
           return respond(res, 200, await services.projects.getProject(key));
         }
@@ -180,11 +184,11 @@ export function hyperCloudHttp(services: HttpServices) {
           return respond(res, 200, await services.projects.addProjectContact(key, await body(req, R.addProjectContact)));
         }
         if (action === 'contacts' && itemId !== undefined && method === 'PATCH') {
-          const params = { userId: actor.userId, ...parseHyperCloudInput(R.projectContactParams, { ...key, contactId: itemId }) };
+          const params = { ...key, ...parseHyperCloudInput(R.projectContactParams, { ...project, contactId: itemId }) };
           return respond(res, 200, await services.projects.updateProjectContact(params, await body(req, R.updateProjectContact)));
         }
         if (action === 'contacts' && itemId !== undefined && method === 'DELETE') {
-          const params = { userId: actor.userId, ...parseHyperCloudInput(R.projectContactParams, { ...key, contactId: itemId }) };
+          const params = { ...key, ...parseHyperCloudInput(R.projectContactParams, { ...project, contactId: itemId }) };
           await services.projects.removeProjectContact(params);
           return respond(res, 204);
         }

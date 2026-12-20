@@ -20,6 +20,41 @@ const jwtClaims = z.object({
 });
 const workspaceList = z.object({ code: z.literal(0), data: z.array(z.object({ workspace_id: HyperCloudId })) });
 
+const sectionUsers = z.record(z.string(), z.array(z.object({ id: z.string() })));
+const workspaceFolder = z.object({
+  meta: z.object({ current_workspace: HyperCloudId }),
+  section: z.object({ private: sectionUsers, trash: sectionUsers }),
+  views: z.record(z.string(), z.unknown()),
+  relation: z.record(z.string(), z.unknown()),
+});
+const folderView = z.object({ id: HyperCloudId, bid: HyperCloudId, extra: z.string().nullish() });
+const children = z.array(z.object({ id: z.string() }));
+
+// A page-view read by ID doesn't prove visibility. AppFlowy's folder collab
+// also records ordinary private roots which aren't marked as private spaces.
+function isPublicPath(data: unknown, workspaceId: string, projectId: string): boolean {
+  const { data: { collab: { folder } } } = z.object({
+    code: z.literal(0), data: z.object({ collab: z.object({ folder: workspaceFolder }) }),
+  }).parse(data);
+  if (folder.meta.current_workspace !== workspaceId || projectId === workspaceId) return false;
+  const excluded = new Set<string>();
+  for (const section of [folder.section.private, folder.section.trash]) {
+    for (const entries of Object.values(section)) for (const item of entries) excluded.add(item.id.toLowerCase());
+  }
+  for (let id = projectId; id !== workspaceId;) {
+    if (excluded.has(id)) return false;
+    excluded.add(id); // Reject cycles too.
+    const view = folderView.parse(folder.views[id]);
+    if (view.id !== id || !children.parse(folder.relation[view.bid]).some(child => child.id === id)) return false;
+    if (view.extra) {
+      const extra = JSON.parse(view.extra);
+      if (extra.is_space && extra.space_permission !== 0) return false;
+    }
+    id = view.bid;
+  }
+  return true;
+}
+
 export interface HyperCloudIdentity {
   userId: string;
   token: string;
@@ -53,6 +88,21 @@ export class HyperCloudMembership {
   private readonly cache = new Map<string, { expiresAt: number; workspaces: Set<string> }>();
 
   constructor(private readonly cloudUrl: string, private readonly ttlMs: number) {}
+
+  async isPublicProject(identity: HyperCloudIdentity, workspaceId: string, projectId: string): Promise<boolean> {
+    try {
+      // CollabType::Folder = 3. Read the live folder with the caller's credentials.
+      const url = new URL(`/api/workspace/v1/${workspaceId}/collab/${workspaceId}/json?collab_type=3`, this.cloudUrl);
+      const response = await fetch(url, {
+        headers: { authorization: `Bearer ${identity.token}` },
+        signal: AbortSignal.timeout(3500), redirect: 'error',
+      });
+      return response.ok && isPublicPath(await response.json(), workspaceId, projectId);
+    } catch {
+      // A missing, unreadable or incomplete folder leaves the contact pending.
+      return false;
+    }
+  }
 
   async require(identity: HyperCloudIdentity, workspaceId: string, fresh: boolean): Promise<void> {
     const cached = this.cache.get(identity.userId);

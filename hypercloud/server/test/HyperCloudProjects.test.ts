@@ -183,6 +183,8 @@ function createMockDb() {
   const events: MockEvent[] = [];
   const notifications: Array<{ workspaceId?: string; roomId?: string | null; seq?: number }> = [];
   const deniedProjectManagers = new Set<string>();
+  const pageReaders = new Set(users.keys());
+  const guests = new Set<string>();
   const activeWorkers = new Map<string, { session_id: string; alive_until: Date }>();
   let nextEventId = 1;
 
@@ -662,14 +664,14 @@ function createMockDb() {
       if (!pc) return { rows: [], rowCount: 0 };
       return { rows: [{ role: pc.role, user_id: contacts.get(pc.contact_id)?.user_id ?? null }], rowCount: 1 };
     }
-    if (normalized.startsWith('SELECT DISTINCT c.user_id FROM hypercloud.project_contacts pc')) {
+    if (normalized.startsWith('SELECT DISTINCT c.user_id, (page.owner_uid')) {
       const rows = [...new Set(projectContacts
         .filter(pc => hasAccess(pc) && pc.workspace_id === params[0] && pc.project_id === params[1])
         .filter(pc => params[4] == null || params[4] === pc.contact_id)
         .map(pc => contacts.get(pc.contact_id)?.user_id)
         .filter(uid => params[3] == null || uid === params[3])
         .filter((uid): uid is string => uid !== null && uid !== undefined && isMember(String(params[0]), uid) && !findParticipant(String(params[2]), uid)))]
-        .map(user_id => ({ user_id }));
+        .map(user_id => ({ user_id, page_access: pageReaders.has(user_id), workspace_access: !guests.has(user_id) }));
       return { rows, rowCount: rows.length };
     }
     if (normalized.startsWith('SELECT role, role_label, in_charge_of, responsibilities, favorite, access_email FROM hypercloud.project_contacts')) {
@@ -829,7 +831,7 @@ function createMockDb() {
   const pool = { query: exec, connect: async () => client } as unknown as Pool;
   return {
     pool, users, rooms, participants, contacts, channels, projectContacts, messages, reactions,
-    contributions, runs, events, notifications, deniedProjectManagers, activeWorkers,
+    contributions, runs, events, notifications, deniedProjectManagers, activeWorkers, pageReaders, guests,
   };
 }
 
@@ -1073,7 +1075,7 @@ describe('HyperCloudProjects & rooms collaboration', () => {
     db.users.set(futureUserId, { uuid: futureUserId, name: 'Future Teammate', email: futureMemberEmail, workspaceIds: new Set([wsId]) });
 
     const ensuredAgain = await projects.ensureProject(
-      { workspaceId: wsId, userId: ownerId, projectId },
+      { workspaceId: wsId, userId: ownerId, projectId, isPublicProject: async () => true },
       { projectName: 'Ignored Name' },
     );
     expect(ensuredAgain.project.roomId).toBe(roomId);
@@ -1173,6 +1175,61 @@ describe('HyperCloudProjects & rooms collaboration', () => {
       e.room_id === null && e.user_id === memberId &&
       e.payload.type === 'project_membership_changed' && e.payload.action === 'removed',
     )).toBe(true);
+  });
+
+  it('leaves matching addresses pending without page access and never grants guests through workspace visibility', async () => {
+    const db = createMockDb();
+    db.pageReaders.clear();
+    db.guests.add(leadId);
+    const projects = new HyperCloudProjects(db.pool);
+    const isPublicProject = vi.fn(async () => false);
+    const key = { workspaceId: wsId, userId: ownerId, projectId, isPublicProject };
+    await projects.ensureProject(key, { projectName: 'Pending' });
+    for (const email of ['member@example.com', 'lead@example.com']) {
+      const saved = await projects.addProjectContact(key, HyperCloudRest.addProjectContact.parse({
+        contact: { displayName: email, email }, accessEmail: email,
+      }));
+      expect(saved.contact).toMatchObject({ userId: null, workspaceMember: false });
+    }
+    await expect(projects.getProject({ ...key, userId: memberId })).rejects.toMatchObject({ status: 404 });
+    expect((await projects.reconcileProject(key)).room.participants.map(p => p.userId)).toEqual([ownerId]);
+    expect(db.events.some(e => e.payload.type === 'project_membership_changed' && e.user_id === memberId)).toBe(false);
+    isPublicProject.mockResolvedValue(true);
+    expect((await projects.reconcileProject(key)).room.participants.map(p => p.userId)).toEqual([ownerId, memberId]);
+    await expect(projects.getProject({ ...key, userId: leadId })).rejects.toMatchObject({ status: 404 });
+    db.pageReaders.add(leadId);
+    expect((await projects.getProject({ ...key, userId: leadId })).room.participants)
+      .toContainEqual({ userId: leadId, role: 'member' });
+  });
+
+  it('rejects private and incomplete AppFlowy folder paths, including ordinary private roots', async () => {
+    const authority = new HyperCloudMembership('http://127.0.0.1', 0);
+    const identity = { token: signToken(ownerId), userId: ownerId, expiresAt: Date.now() + 60_000 };
+    const parent = randomUUID();
+    const folder = {
+      meta: { current_workspace: wsId },
+      views: { [parent]: { id: parent, bid: wsId, extra: '' }, [projectId]: { id: projectId, bid: parent, extra: '' } },
+      relation: { [wsId]: [{ id: parent }], [parent]: [{ id: projectId }] },
+      section: { private: { '123': [] as { id: string }[] }, trash: {} },
+    };
+    const read = () => authority.isPublicProject(identity, wsId, projectId);
+    const request = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      Response.json({ code: 0, data: { collab: { folder } } }));
+    try {
+      expect(await read()).toBe(true);
+      folder.section.private['123'].push({ id: parent });
+      expect(await read()).toBe(false);
+      folder.section.private['123'].pop();
+      folder.views[parent].extra = JSON.stringify({ is_space: true, space_permission: 1 });
+      expect(await read()).toBe(false);
+      folder.views[parent].extra = '';
+      folder.relation[wsId] = [];
+      expect(await read()).toBe(false);
+      request.mockRejectedValueOnce(new Error('offline'));
+      expect(await read()).toBe(false);
+    } finally {
+      request.mockRestore();
+    }
   });
 
   it('lets late joiners claim only their linked projects and managers reconcile other pending contacts', async () => {
