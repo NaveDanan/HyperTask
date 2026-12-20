@@ -45,31 +45,58 @@
     svg { width: 53%; height: 53%; filter: drop-shadow(0 1px 1px #0002) }
   }
   .ha-home {
-    isolation: isolate; position: relative; flex: 1; min-height: 0; color: #173659;
-    background: linear-gradient(163deg, #c3dffa, #eef6fc 46%, #ffe5c0);
+    /* Appearance owns the palette accent. Default palettes also inherit the desktop scheme. */
+    --ha-hue: var(--app-theme-accent, color-mix(in srgb, var(--primary) 56%, var(--cs-primary, var(--primary))));
+    --ha-surface: color-mix(in srgb, var(--ha-hue) 5%, var(--background));
+    --ha-edge: color-mix(in srgb, var(--foreground) 14%, transparent);
+    --ha-glass: color-mix(in srgb, var(--ha-surface) 92%, transparent);
+    --ha-land: color-mix(in srgb, var(--ha-hue) 55%, var(--foreground));
+    isolation: isolate; position: relative; flex: 1; min-height: 0; color: var(--foreground);
+    background: linear-gradient(166deg, color-mix(in srgb, var(--ha-hue) 26%, var(--background)), var(--ha-surface) 49%, color-mix(in srgb, var(--ha-hue) 20%, var(--background)));
+    :focus-visible { outline-color: var(--foreground) }
   }
   .ha-sky {
     position: absolute; inset: 0; z-index: -1; pointer-events: none;
-    background: url('./HyperHills.svg') center bottom / 100% 53% no-repeat;
+    background: linear-gradient(transparent 44%, var(--ha-land) 58%, color-mix(in srgb, var(--ha-land) 66%, var(--ha-hue)) 78%, var(--ha-land));
+    mask: url('./HyperHills.svg') center bottom / 100% 52% no-repeat;
+    mask-mode: luminance;
   }
-  .ha-shelf { height: 100%; overflow-y: auto; padding: clamp(28px, 6cqw, 82px) 7cqw }
+  .ha-shelf { height: 100%; overflow-y: auto; padding: clamp(24px, 5cqw, 64px) 7cqw 12cqw }
   .ha-shelf h1 { font-size: 36px }
-  .ha-shelf input[type=search] { width: min(46%, 240px); background: #ffffff80; color: #173659 }
+  .ha-shelf input[type=search] {
+    width: min(46%, 240px); background: var(--ha-glass); color: inherit; border-color: var(--ha-edge);
+    &::placeholder { color: color-mix(in srgb, var(--foreground) 80%, var(--background)) }
+  }
+  .ha-grid:has(> button:nth-child(10)) button > span:last-child,
+  .ha-shelf:has(.ha-grid > button:nth-child(10)) .ha-templates h2 {
+    background: var(--ha-glass); border-radius: 8px; padding: 3px 7px; width: fit-content;
+  }
   .ha-grid {
     display: grid; align-items: start; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 25px 14px;
-    margin-block: 34px;
-    button { display: flex; flex-direction: column; gap: 11px; overflow-wrap: anywhere; text-shadow: 0 1px 4px #fff }
-    button:hover { background: #ffffff45 }
+    margin-block: 30px;
+    button { display: flex; flex-direction: column; gap: 11px; overflow-wrap: anywhere }
+    button:hover { background: var(--ha-glass) }
     button:hover .ha-icon { transform: translateY(-3px) }
     .ha-icon { transition: transform .18s }
-    .ha-add { background: #ffffff75; color: inherit; border: 1.5px dashed #6685a9; box-shadow: none }
+    .ha-add { background: var(--ha-glass); color: inherit; border: 1.5px dashed color-mix(in srgb, var(--foreground) 55%, var(--ha-hue)); box-shadow: none }
   }
-  .ha-ideas {
-    margin-top: clamp(34px, 7cqw, 90px);
-    > div { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 14px }
-    button { flex: 1 1 190px; max-width: 300px; padding: 15px; border-radius: 18px; text-align: start; background: #ffffff85; backdrop-filter: blur(14px); border: 1px solid #fff9; box-shadow: 0 4px 16px #1a41620a }
-    button:hover { background: #ffffffd9 }
-    .ha-icon { width: 40px }
+  .ha-templates {
+    margin-top: clamp(32px, 4cqw, 60px);
+    > div { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px }
+    button {
+      justify-content: start; gap: 14px; padding: 17px; border-radius: 16px; text-align: start;
+      background: var(--ha-glass); backdrop-filter: blur(14px); border: 1px solid var(--ha-edge);
+      box-shadow: 0 4px 14px color-mix(in srgb, var(--ha-land) 8%, transparent);
+    }
+    button:hover { background: var(--background); border-color: var(--ha-land) }
+    strong { display: block; font-size: 15px; font-weight: 600 }
+    small { display: block; margin-top: 3px; font-weight: 400; color: color-mix(in srgb, var(--foreground) 84%, var(--background)) }
+    .ha-icon { width: 42px }
+  }
+  @container apps (max-width: 1000px) { .ha-templates > div { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
+  @container apps (max-width: 640px) {
+    .ha-templates > div { grid-template-columns: minmax(0, 1fr) }
+    .ha-sky { opacity: .43 }
   }
   .ha-studio { --wash: color-mix(in srgb, var(--ink) 12%, var(--background)); display: flex; flex: 1; min-height: 0; flex-direction: column }
   .ha-toolbar { padding: 10px 16px; border-bottom: 1px solid var(--border) }
@@ -100,6 +127,7 @@
   .ha-product header p { margin-top: 5px; font-size: 14px }
   .ha-widgets { display: flex; flex-wrap: wrap; gap: 16px }
   .ha-panel {
+    container: panel / inline-size;
     display: flex; flex-direction: column; flex: 1 1 calc(50% - 8px); gap: 12px; padding: 22px; border-radius: 20px; background: var(--card);
     border: 1px solid var(--border); box-shadow: 0 3px 10px #142f4d06; min-width: 0; overflow-wrap: anywhere;
     label:not(.ha-row) { display: grid; min-width: 0; gap: 4px; color: var(--muted-foreground); font-size: 12px }
@@ -145,14 +173,10 @@
     .ha-chat h2 { display: none }
     .ha-thread { min-height: 52px }
     .ha-composer textarea { height: 42px }
-    .ha-ideas button { max-width: none }
+
   }
 }
 [data-theme=dark] .hyper-apps {
   .ha-panel progress::-webkit-progress-value { background: var(--light) }
-  .ha-home { color: #e4f1ff; background: linear-gradient(165deg,#102443,#31456e 62%,#81637d) }
-  .ha-sky { filter: brightness(.52) saturate(.75) }
-  .ha-ideas button, .ha-grid .ha-add { background: #1e304d91; border-color: #ffffff40 }
-  .ha-ideas button:hover, .ha-grid button:hover { background: #ffffff20 }
-  .ha-grid button { text-shadow: 0 1px 4px #1119 }
+  .ha-home { --ha-land: color-mix(in srgb, var(--ha-hue) 53%, var(--background)) }
 }

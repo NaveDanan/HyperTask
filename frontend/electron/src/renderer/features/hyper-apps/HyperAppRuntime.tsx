@@ -6,6 +6,9 @@ import { HyperAppHeader, HyperAppWidgets as widgets, hyperCalculate, type HyperA
 import { HyperOpenUiErrorBoundary } from '@/features/hyper-openui/HyperOpenUiRenderer';
 import { HyperOpenUiNodeSchema } from '@shared/HyperOpenUiSpec';
 import { useTr } from '@/i18n';
+import { HyperAgenda, HyperActions, HyperReview } from './HyperAppMeeting';
+import { HyperMatrix, HyperRaci, HyperStatus, HyperRisks } from './HyperAppPlanning';
+import { HyperWriting, HyperBrief } from './HyperAppDocuments';
 import { HyperAppLog, HyperAppTasks } from './HyperAppTables';
 import { HyperAppContext, HyperAppPanel, useHyperValue, useToday, type HyperAppSession, type WidgetProps } from './HyperAppSession';
 
@@ -110,6 +113,15 @@ const library = createLibrary({
         {props.children.map((node, i) => <Fragment key={i}>{renderNode(node)}</Fragment>)}
       </div>,
     }),
+    defineComponent({ name: 'HyperAgenda', description: 'HyperAgenda', props: widgets.HyperAgenda, component: HyperAgenda }),
+    defineComponent({ name: 'HyperActions', description: 'HyperActions', props: widgets.HyperActions, component: HyperActions }),
+    defineComponent({ name: 'HyperBrief', description: 'HyperBrief', props: widgets.HyperBrief, component: HyperBrief }),
+    defineComponent({ name: 'HyperReview', description: 'HyperReview', props: widgets.HyperReview, component: HyperReview }),
+    defineComponent({ name: 'HyperWriting', description: 'HyperWriting', props: widgets.HyperWriting, component: HyperWriting }),
+    defineComponent({ name: 'HyperMatrix', description: 'HyperMatrix', props: widgets.HyperMatrix, component: HyperMatrix }),
+    defineComponent({ name: 'HyperStatus', description: 'HyperStatus', props: widgets.HyperStatus, component: HyperStatus }),
+    defineComponent({ name: 'HyperRisks', description: 'HyperRisks', props: widgets.HyperRisks, component: HyperRisks }),
+    defineComponent({ name: 'HyperRaci', description: 'HyperRaci', props: widgets.HyperRaci, component: HyperRaci }),
     defineComponent({ name: 'HyperList', description: 'HyperList', props: widgets.HyperList, component: HyperList }),
     defineComponent({ name: 'HyperCounter', description: 'HyperCounter', props: widgets.HyperCounter, component: HyperCounter }),
     defineComponent({ name: 'HyperTimer', description: 'HyperTimer', props: widgets.HyperTimer, component: HyperTimer }),
@@ -123,7 +135,9 @@ const library = createLibrary({
 export function HyperAppRuntime({ program, session, streaming }: {
   program: HyperAppProgram; session: HyperAppSession; streaming: boolean;
 }) {
-  return <HyperAppContext.Provider value={session}>
+  const [selections, setSelections] = useState<Record<string, string | number>>({});
+  return <HyperAppContext.Provider value={{ ...session, program, selections,
+    select: (id, value) => setSelections(current => ({ ...current, [id]: value })) }}>
     <HyperOpenUiErrorBoundary resetKey={program.source} source={program.source}>
       <div inert={streaming} data-hyper-openui="apps">
         <Renderer library={library} response={program.source} isStreaming={streaming} toolProvider={null} publishObservability={false} />

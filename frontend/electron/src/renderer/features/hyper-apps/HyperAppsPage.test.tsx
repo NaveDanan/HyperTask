@@ -51,7 +51,15 @@ it('previews a stream, saves only on request, and restores independent app data 
   };
   try {
     workspace('A');
-    await click('Focus timer');
+    await click('Meeting minutes');
+    expect(container.querySelectorAll('.ha-panel')).toHaveLength(4);
+    expect(container.querySelector('textarea')?.value).toBe('');
+    expect(localStorage.length).toBe(0);
+    await act(async () => {
+      const textarea = container.querySelector('textarea')!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, 'Make a hydration app');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     await click('Build app');
     expect(container.querySelectorAll('.ha-panel')).toHaveLength(1);
     expect(container.querySelector('[data-hyper-openui="apps"]')?.hasAttribute('inert')).toBe(true);

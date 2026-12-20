@@ -5,13 +5,22 @@ const title = z.string().trim().min(1).max(70);
 const unit = z.string().max(24);
 export const HyperAppHeader = z.object({
   name: z.string().trim().min(1).max(36),
-  icon: z.enum(['sun', 'moon', 'pulse', 'book', 'leaf', 'bolt', 'chart', 'wallet', 'check', 'clock', 'coffee', 'target', 'plane', 'music', 'heart', 'box']),
+  icon: z.enum(['sun', 'moon', 'pulse', 'book', 'leaf', 'bolt', 'chart', 'wallet', 'check', 'clock', 'coffee', 'target', 'plane', 'music', 'heart', 'box', 'doc', 'users', 'grid', 'flag', 'pen', 'meeting']),
   color: z.enum(['ocean', 'mint', 'berry', 'iris', 'amber', 'slate']),
   subtitle: z.string().trim().max(140),
 });
 export type HyperAppInfo = z.infer<typeof HyperAppHeader>;
 const positive = z.number().positive().max(1e9);
 export const HyperAppWidgets = {
+  HyperAgenda: z.object({ title, topics: z.array(title).max(30) }),
+  HyperActions: z.object({ title }),
+  HyperBrief: z.object({ title, kind: z.enum(['minutes', 'status', 'review', 'plan']) }),
+  HyperReview: z.object({ title }),
+  HyperWriting: z.object({ title }),
+  HyperMatrix: z.object({ title }),
+  HyperStatus: z.object({ title }),
+  HyperRisks: z.object({ title }),
+  HyperRaci: z.object({ title }),
   HyperList: z.object({ title, items: z.array(title).max(30), daily: z.boolean() }),
   HyperCounter: z.object({ title, goal: positive, step: positive, unit, daily: z.boolean() }),
   HyperTimer: z.object({ title, minutes: z.number().int().min(1).max(1440) }),
@@ -56,7 +65,7 @@ function validFormula(formula: string, count: number) {
 
 export interface HyperAppProgram extends HyperAppInfo {
   source: string;
-  widgets: { id: string; name: HyperWidget; fields?: string[]; items?: string[]; inputs?: string[] }[];
+  widgets: { title: string; topics?: string[]; id: string; name: HyperWidget; fields?: string[]; items?: string[]; inputs?: string[] }[];
 }
 
 function decode(schema: z.ZodObject, args: string, name: string) {
@@ -92,7 +101,8 @@ export function parseHyperApp(raw: string, partial = false): HyperAppProgram {
     const id = match[1]!, name = match[2]! as HyperWidget;
     if (!ids.includes(id) || statements.has(id)) throw new Error('Match the root widget ids exactly.');
     const props = decode(HyperAppWidgets[name], match[3]!, name);
-    const widget: HyperAppProgram['widgets'][number] = { id, name };
+    const widget: HyperAppProgram['widgets'][number] = { id, name, title: props.title as string };
+    if (name === 'HyperAgenda') widget.topics = HyperAppWidgets.HyperAgenda.parse(props).topics;
     if (name === 'HyperCalc') {
       const { formula, inputs } = HyperAppWidgets.HyperCalc.parse(props);
       if (!validFormula(formula, inputs.length)) throw new Error('Reference all inputs in order as a,b,c,d,e using only arithmetic.');

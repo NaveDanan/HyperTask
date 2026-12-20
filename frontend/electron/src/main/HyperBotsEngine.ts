@@ -6,7 +6,7 @@ import { endpointApiUrl, shouldUseResponses, validateEndpointUrl } from '@shared
 import type { HyperBotsChatMessage, HyperBotsToolCall, HyperBotsToolSpec } from './HyperBotsStore';
 
 export type { HyperBotsChatMessage, HyperBotsToolCall, HyperBotsToolSpec } from './HyperBotsStore';
-export type HyperBotsEndpoint = { baseUrl: string; apiKey: string; defaultModel: string };
+export type HyperBotsEndpoint = { selection?: { id: string; effort?: string; fast: boolean }; baseUrl: string; apiKey: string; defaultModel: string };
 export type HyperBotsAssistantMessage = Extract<HyperBotsChatMessage, { role: 'assistant' }>;
 
 export const HYPER_BOTS_MAX_BODY = 2 * 1024 * 1024;
@@ -82,11 +82,11 @@ export function hyperBotsSafeError(text: string, secrets: Array<string | null | 
 const shapeError = (msg: string, status: number) => new HyperBotsEngineError(`The model endpoint returned an invalid completion: ${msg}`, status);
 
 export class HyperBotsOpenAIEngine implements HyperBotsEngine {
-  private readonly endpoint: () => Promise<HyperBotsEndpoint>;
+  private readonly endpoint: (value: string) => Promise<HyperBotsEndpoint>;
   private readonly fetch: typeof fetch;
   private readonly timeoutMs: number;
 
-  constructor(opts: { endpoint: () => Promise<HyperBotsEndpoint>; fetch?: typeof fetch; timeoutMs?: number }) {
+  constructor(opts: { endpoint: (value: string) => Promise<HyperBotsEndpoint>; fetch?: typeof fetch; timeoutMs?: number }) {
     this.endpoint = opts.endpoint;
     this.fetch = opts.fetch ?? globalThis.fetch;
     this.timeoutMs = opts.timeoutMs ?? 120_000;
@@ -94,8 +94,26 @@ export class HyperBotsOpenAIEngine implements HyperBotsEngine {
 
   async complete(input: { model: string; messages: HyperBotsChatMessage[]; tools: HyperBotsToolSpec[] }, signal: AbortSignal):
     Promise<{ message: HyperBotsAssistantMessage; finishReason: string | null }> {
-    const ep = await this.endpoint();
-    const headers: Record<string, string> = { 'content-type': 'application/json', accept: 'application/json' };
+    const { res, text, responses } = await this.request(input, signal);
+    return responses ? parseResponses(text, res.status) : parseCompletion(text, res.status);
+  }
+
+  async stream(model: string, prompt: string, emit: (delta: string) => void, signal: AbortSignal) {
+    await this.request({ model, messages: [{ role: 'user', content: prompt }], tools: [] }, signal, emit);
+  }
+
+  private async request(input: Parameters<HyperBotsEngine['complete']>[0], signal: AbortSignal, emit?: (delta: string) => void) {
+    if (emit) signal.throwIfAborted();
+    const ep = await this.endpoint(input.model);
+    if (emit) signal.throwIfAborted();
+    const selection = ep.selection;
+    if (selection) input = { ...input, model: selection.id };
+    const options = (responses: boolean) => ({
+      stream: !!emit,
+      ...(selection?.effort && (responses ? { reasoning: { effort: selection.effort } } : { reasoning_effort: selection.effort })),
+      ...(selection?.fast && { service_tier: 'priority' }),
+    });
+    const headers: Record<string, string> = { 'content-type': 'application/json', accept: emit ? 'text/event-stream' : 'application/json' };
     if (ep.apiKey) headers.authorization = `Bearer ${ep.apiKey}`;
     const secrets = [ep.apiKey, headers.authorization];
     const route = `${ep.baseUrl}\n${input.model}`;
@@ -105,35 +123,41 @@ export class HyperBotsOpenAIEngine implements HyperBotsEngine {
           { type: 'text', text: message.content },
           ...message.images.map(url => ({ type: 'image_url', image_url: { url } })),
         ] } : message);
-      const body: Record<string, unknown> = { model: input.model, messages, stream: false };
+      const body: Record<string, unknown> = { model: input.model, messages, ...options(false) };
       if (input.tools.length) { body.tools = input.tools; body.tool_choice = 'auto'; }
-      const { res, text } = await this.post(ep.baseUrl, 'chat/completions', headers, body, secrets, signal);
-      if (res.ok) return parseCompletion(text, res.status);
+      const { res, text } = await this.post(ep.baseUrl, 'chat/completions', headers, body, secrets, signal, emit);
+      if (res.ok) return { res, text, responses: false };
       // Same rule as Settings → Connections → AI endpoint's test: some endpoints serve a model only through the Responses API.
       // Nothing ran yet (a refused request), so asking again through /responses cannot repeat any work.
       if (!shouldUseResponses(res.status, text)) throw httpError(res, text, secrets);
       this.responsesOnly.add(route);
     }
-    const { res, text } = await this.post(ep.baseUrl, 'responses', headers, hyperBotsResponsesBody(input), secrets, signal);
+    const { res, text } = await this.post(ep.baseUrl, 'responses', headers, { ...hyperBotsResponsesBody(input), ...options(true) }, secrets, signal, emit);
     if (!res.ok) throw httpError(res, text, secrets);
-    return parseResponses(text, res.status);
+    return { res, text, responses: true };
   }
 
   /** Models (per base URL) that the endpoint serves only through /responses, learned from its own refusal. */
   private readonly responsesOnly = new Set<string>();
 
-  private async post(baseUrl: string, api: string, headers: Record<string, string>, body: unknown, secrets: string[], signal: AbortSignal): Promise<{ res: Response; text: string }> {
+  private async post(baseUrl: string, api: string, headers: Record<string, string>, body: unknown, secrets: string[], signal: AbortSignal, emit?: (delta: string) => void): Promise<{ res: Response; text: string }> {
     try {
       // A credential must never follow a redirect: 'manual' surfaces it and it is refused below.
+      const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]);
       const res = await this.fetch(endpointApiUrl(baseUrl, api), {
-        method: 'POST', headers, body: JSON.stringify(body), redirect: 'manual', signal: AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]),
+        method: 'POST', headers, body: JSON.stringify(body), redirect: 'manual', signal: requestSignal,
       });
       if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
         await res.body?.cancel().catch(() => {});
         throw new HyperBotsEngineError(`The model endpoint answered with a redirect (HTTP ${res.status || 'redirect'}); redirects are refused. Check the base URL in Settings → Connections → AI endpoint.`, res.status || null);
       }
+      if (emit && res.ok) {
+        await hyperReadStream(res, emit, requestSignal);
+        return { res, text: '' };
+      }
       return { res, text: await hyperBotsReadCapped(res) };
     } catch (err) {
+      if (emit) signal.throwIfAborted();
       if (err instanceof HyperBotsEngineError) throw err;
       throw new HyperBotsEngineError(`The model endpoint request failed: ${hyperBotsSafeError((err as Error)?.message ?? String(err), secrets)}`);
     }
@@ -235,7 +259,10 @@ export async function hyperBotsReadEndpoint(supportDirectory: string, unprotect:
   const baseUrl = str('base_url'), model = str('model');
   if (json.enabled !== true || !baseUrl || !model) throw new HyperBotsEngineError(SETUP);
   try { validateEndpointUrl(baseUrl); } catch (e) { throw new HyperBotsEngineError(`${(e as Error).message} (Settings → Connections → AI endpoint)`); }
-  const protectedKey = str('protected_key');
+  return hyperUnlockEndpoint(baseUrl, model, str('protected_key'), unprotect);
+}
+
+export async function hyperUnlockEndpoint(baseUrl: string, model: string, protectedKey: string, unprotect: (key: string) => Promise<string>): Promise<HyperBotsEndpoint> {
   let apiKey = '';
   if (protectedKey) {
     try {
@@ -251,4 +278,42 @@ export async function hyperBotsReadEndpoint(supportDirectory: string, unprotect:
     }
   }
   return { baseUrl, apiKey, defaultModel: model };
+}
+/** Both OpenAI transports send one JSON event per SSE data line. Bound the wire data
+ * independently of the program limit (usage and reasoning events can be large). */
+async function hyperReadStream(res: Response, emit: (delta: string) => void, signal: AbortSignal) {
+  if (!res.body) throw new HyperBotsEngineError('Empty model stream.');
+  const reader = res.body.getReader();
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener('abort', cancel, { once: true });
+  const decoder = new TextDecoder();
+  let pending = '', bytes = 0;
+  try {
+    for (;;) {
+      signal.throwIfAborted();
+      const { done, value } = await reader.read();
+      signal.throwIfAborted();
+      bytes += value?.byteLength ?? 0;
+      if (bytes > HYPER_BOTS_MAX_BODY) throw new HyperBotsEngineError('Model stream too large.');
+      const lines = (pending + decoder.decode(value, { stream: !done })).split('\n');
+      pending = done ? '' : lines.pop()!;
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue;
+        const data = line.slice(5).trim();
+        if (!data) continue;
+        if (data === '[DONE]') return;
+        let event;
+        try { event = JSON.parse(data); } catch { throw new HyperBotsEngineError('Invalid model stream.'); }
+        if (event.error || ['error', 'response.failed', 'response.incomplete'].includes(event.type)) throw new HyperBotsEngineError('Model stream failed.');
+        if (event.type === 'response.completed') return;
+        const delta = event.type === 'response.output_text.delta' ? event.delta : event.choices?.[0]?.delta?.content;
+        if (typeof delta === 'string') emit(delta);
+        signal.throwIfAborted();
+      }
+      if (done) return;
+    }
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    cancel();
+  }
 }

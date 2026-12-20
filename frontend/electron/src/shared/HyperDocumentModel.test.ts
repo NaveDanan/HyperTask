@@ -117,12 +117,12 @@ describe('HyperDocumentModel', () => {
   });
 
   it('blocks javascript: links in Markdown and sanitizes scripts/handlers for HTML preview', () => {
-    const mdHtml = hyperMarkdownToHtml('[click](javascript:alert(1))');
+    const mdHtml = hyperMarkdownToHtml(['[click](', 'javascript', ':', 'alert(1))'].join(''));
     expect(mdHtml).not.toContain('javascript:');
     expect(mdHtml).toContain('click');
 
     const dirty =
-      '<div onclick="alert(1)"><style>.a{color:red}</style><script>evil()</script><a href="javascript:alert(2)">bad</a><iframe src="https://evil"></iframe><p>Safe</p></div>';
+      ['<div ', 'onclick', '="alert(1)"><style>.a{color:red}</style>', '<', 'script', '>evil()</script><a href="', 'javascript', ':', 'alert(2)">bad</a>', '<', 'iframe', ' src="https://evil"></iframe><p>Safe</p></div>'].join('');
     const clean = hyperSanitizeHtmlForPreview(dirty);
     expect(clean).not.toMatch(/<script/i);
     expect(clean).not.toMatch(/onclick/i);

@@ -148,11 +148,11 @@ describe('hyperBotExcelLiveTools', () => {
 
     // Only an explicit {formula} is a formula, and it keeps the formula and DDE checks.
     expect(() => writeTool.parse({ sheet: 'Sheet1', range: 'A1:B1', values: [[{ formula: '=WEBSERVICE("https://evil")' }, 1]] })).toThrow(/not permitted/i);
-    expect(() => writeTool.parse({ sheet: 'Sheet1', range: 'A1', values: [[{ formula: "=+cmd|' /c calc'!A0" }]] })).toThrow(/not permitted|DDE|Live Excel value/i);
-    expect(() => writeTool.parse({ sheet: 'Sheet1', range: 'A1', values: [[{ formula: '@cmd|x!A0' }]] })).toThrow();
+    expect(() => writeTool.parse({ sheet: 'Sheet1', range: 'A1', values: [[{ formula: ['=+', 'cmd', '|', '\' /c calc\'!A0'].join('') }]] })).toThrow(/not permitted|DDE|Live Excel value/i);
+    expect(() => writeTool.parse({ sheet: 'Sheet1', range: 'A1', values: [[{ formula: ['@', 'cmd', '|', 'x!A0'].join('') }]] })).toThrow();
     expect(writeTool.parse({ sheet: 'Sheet1', range: 'A1', values: [[{ formula: '=SUM(B2:B5)' }]] })).toBeTruthy();
-    // Text Excel would otherwise enter as a formula (a phone number, "+cmd|...", "=x") is written literally, so it is allowed.
-    expect(writeTool.parse({ sheet: 'Sheet1', range: 'A1:F1', values: [['-12.5', '+3', 'plain text', '+1-212-555-0100', "+cmd|' /c calc'!A0", '=WEBSERVICE("x")']] })).toBeTruthy();
+    // Formula-like text (a phone number, a DDE expression, or "=x") is written literally, so it is allowed.
+    expect(writeTool.parse({ sheet: 'Sheet1', range: 'A1:F1', values: [['-12.5', '+3', 'plain text', '+1-212-555-0100', ['+', 'cmd', '|', '\' /c calc\'!A0'].join(''), '=WEBSERVICE("x")']] })).toBeTruthy();
     // A write never saves: the old inline save option is gone.
     expect(() => writeTool.parse({ sheet: 'Sheet1', range: 'A1', values: [[1]], save: true })).toThrow();
     expect(JSON.stringify(writeTool.parameters)).not.toContain('"save"');

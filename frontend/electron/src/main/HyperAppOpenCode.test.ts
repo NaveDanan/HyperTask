@@ -93,6 +93,15 @@ it('selects Extra High before sending text and streams only answers from this se
   expect(requests.at(-1)?.method).toBe('session/delete');
 });
 
+it('passes a selected effort through the ACP handshake', async () => {
+  const requests = agent(send => {
+    send(chunk('root = HyperApp()'));
+    send({ id: 'build', result: { stopReason: 'end_turn' } });
+  }, 'low');
+  await streamHyperAppOpenCode('build', vi.fn(), new AbortController().signal, 'low');
+  expect(requests.find(r => r.params?.configId === 'effort')?.params.value).toBe('low');
+});
+
 it('withholds the prompt when OpenCode silently drops the requested effort', async () => {
   const requests = agent(() => {}, 'default');
   await expect(streamHyperAppOpenCode('private', vi.fn(), new AbortController().signal)).rejects.toThrow('Extra High');

@@ -1,3 +1,4 @@
+import { hyperCatalog, readHyperRegistry, saveHyperRegistry } from './HyperModelRegistry';
 import { ipcMain, type BrowserWindow } from 'electron';
 import { IpcChannel as C, type CompanyCertificate, type CustomThemeFiles, type JiraCredentials, type HyperEndpointModelsRequest, type OpenAIEndpointTestRequest } from '@shared/api';
 import { CompanyCertificateStore } from './certificates';
@@ -34,6 +35,9 @@ export function registerSettingsIpc(deps: SettingsIpcDeps): void {
   ipcMain.handle(C.AiEndpointWriteSettings, (_, json: string) =>
     toIpcResult(() => writeEndpointSettings(deps.supportDirectory(), json)),
   );
+  ipcMain.handle(C.HyperRegistry, () => toIpcResult(() => readHyperRegistry(deps.supportDirectory())));
+  ipcMain.handle(C.HyperSaveRegistry, (_, value) => toIpcResult(() => saveHyperRegistry(deps.supportDirectory(), value)));
+  ipcMain.handle(C.HyperCatalog, (_, refresh) => toIpcResult(() => hyperCatalog(deps.supportDirectory(), refresh === true ? listEndpointModels : undefined)));
   ipcMain.handle(C.HyperAiEndpointModels, (_, request: HyperEndpointModelsRequest) => toIpcResult(() => listEndpointModels(request)));
   ipcMain.handle(C.AiEndpointTest, (_, request: OpenAIEndpointTestRequest) => toIpcResult(() => testEndpoint(request)));
 

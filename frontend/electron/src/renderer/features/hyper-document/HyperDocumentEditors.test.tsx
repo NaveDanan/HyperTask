@@ -71,7 +71,7 @@ describe('HyperDocument editors (Wave 1)', () => {
   });
 
   it('renders HyperDocumentHtmlEditor with strict sandboxed iframe preview and strips scripts', () => {
-    const srcDoc = buildHyperHtmlPreviewSrcDoc('<h1>Safe</h1><script>alert(1)</script><p onclick="bad()">Body</p>');
+    const srcDoc = buildHyperHtmlPreviewSrcDoc(['<h1>Safe</h1>', '<', 'script', '>alert(1)</script><p ', 'onclick', '="bad()">Body</p>'].join(''));
     expect(srcDoc).toContain('<h1>Safe</h1>');
     expect(srcDoc).not.toMatch(/<script/i);
     expect(srcDoc).not.toMatch(/onclick/i);

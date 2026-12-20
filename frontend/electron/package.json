@@ -1,7 +1,7 @@
 {
   "name": "hypertask",
   "productName": "HyperTask",
-  "version": "0.12.4",
+  "version": "0.12.5",
   "private": true,
   "author": "NaveDanan",
   "description": "HyperTask desktop workspace, developed by NaveDanan",
@@ -86,7 +86,7 @@
     "sonner": "^2.0.8",
     "streamdown": "2.5.0",
     "transcribe-cpp": "0.4.1",
-    "ws": "8.23.2",
+    "ws": "8.23.4",
     "zod": "4.6.7",
     "zustand": "^5.1.0"
   },
@@ -113,23 +113,29 @@
   },
   "overrides": {
     "@electron/asar": {
-      "glob": "^15.0.3"
+      "glob": "15.0.5"
+    },
+    "app-builder-lib": {
+      "semver": "7.8.6"
     },
     "archiver-utils": {
-      "glob": "^15.0.3"
+      "glob": "15.0.5"
     },
     "exceljs": {
+      "fast-csv": "5.0.9",
       "unzipper": "^0.12.4",
       "uuid": "^11.1.1"
     },
     "mermaid": {
       "katex": "^0.18.2"
     },
+    "minimatch@^11.0.0": "11.0.14",
     "plist": "$plist",
     "pptxgenjs": {
       "image-size": "^2.3.0"
     },
-    "tar": "^8.1.7"
+    "tar": "8.1.9",
+    "ws": "$ws"
   },
   "allowScripts": {
     "electron@44.10.2": true,

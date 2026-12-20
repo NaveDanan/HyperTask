@@ -1,3 +1,4 @@
+import { hyperOpenCodeId as model, type HyperEffort } from '@shared/HyperModels';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { lstat, mkdtemp, rm } from 'node:fs/promises';
@@ -6,11 +7,8 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { runPowerShell } from './powershell';
 
-const model = 'opencode/nemotron-3.5-super-vl-free';
-const effort = 'xhigh';
 const unavailable = 'Install the OpenCode CLI to build Hyper-Apps.';
 const timedOut = 'OpenCode timed out. Please try again.';
-const incompatible = 'OpenCode could not select Nemotron 3.5 Super VL Free with Extra High effort. Update OpenCode and try again.';
 const failed = 'OpenCode could not complete this build. Check your connection and try again.';
 
 function openCodeBinary() {
@@ -22,7 +20,7 @@ function openCodeBinary() {
   return process.platform === 'win32' ? 'opencode.exe' : 'opencode';
 }
 
-function configured(options: { id: string; currentValue: string }[]) {
+function configured(options: { id: string; currentValue: string }[], effort: HyperEffort) {
   const value = (id: string) => options.find(o => o.id === id)?.currentValue;
   return value('mode') === 'hyperapp' && value('model') === model && value('effort') === effort;
 }
@@ -81,7 +79,8 @@ function hyperAppEnvironment(home: string): NodeJS.ProcessEnv {
 }
 
 /** A fresh OpenCode ACP session for each generation. No user prompt on the command line, no project access. */
-export async function streamHyperAppOpenCode(prompt: string, onDelta: (text: string) => void, signal: AbortSignal): Promise<void> {
+export async function streamHyperAppOpenCode(prompt: string, onDelta: (text: string) => void, signal: AbortSignal, effort: HyperEffort = 'xhigh'): Promise<void> {
+  const incompatible = `OpenCode could not select Nemotron 3.5 Super VL Free with ${effort === 'xhigh' ? 'Extra High' : effort} effort. Update OpenCode and try again.`;
   signal.throwIfAborted();
   if (!await unmanagedOpenCode().catch(() => false)) {
     throw new Error('Hyper-Apps cannot verify an isolated OpenCode setup. Ask your administrator to check machine-wide OpenCode settings.');
@@ -138,7 +137,7 @@ export async function streamHyperAppOpenCode(prompt: string, onDelta: (text: str
           }
           if (msg.method === 'session/update' && expected === 'build' && msg.params.sessionId === sessionId) {
             const update = msg.params.update;
-            if (update.sessionUpdate === 'config_option_update' && !configured(update.configOptions)) return finish(incompatible);
+            if (update.sessionUpdate === 'config_option_update' && !configured(update.configOptions, effort)) return finish(incompatible);
             if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
               const text = update.content.text;
               if (typeof text !== 'string' || (length += text.length) > 64_000) return finish('Try building a smaller app.');
@@ -157,7 +156,7 @@ export async function streamHyperAppOpenCode(prompt: string, onDelta: (text: str
               return request('model', 'session/set_config_option', { sessionId, configId: 'model', value: model });
             case 'model': return request('effort', 'session/set_config_option', { sessionId, configId: 'effort', value: effort });
             case 'effort':
-              if (!configured(msg.result.configOptions)) return finish(incompatible);
+              if (!configured(msg.result.configOptions, effort)) return finish(incompatible);
               return request('build', 'session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }] });
             case 'build': return finish(msg.result.stopReason === 'end_turn' && length ? undefined : failed);
           }

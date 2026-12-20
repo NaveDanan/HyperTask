@@ -1,12 +1,12 @@
 {
-  "release": "hypercloud-1.1.0-20261201.2",
+  "release": "hypercloud-1.2.0-20261220.2",
   "platform": "linux/amd64",
-  "verifiedAt": "2026-12-01T12:00:00+00:00",
+  "verifiedAt": "2026-12-20T09:35:00+00:00",
   "images": {
     "hypercloud": {
-      "reference": "artifactory.rafael.co.il/mems-docker-local-ww/danan/hypercloud:1.1.0-20261201.2",
-      "digest": "sha256:62f97852a7dee5bf09f3e97adc7c6a446dc66322e2dfa324df282f57af34c050",
-      "source": "hypercloud/Dockerfile at eb19d587 (server 1.1.0)"
+      "reference": "artifactory.rafael.co.il/mems-docker-local-ww/danan/hypercloud:1.2.0-20261220.2",
+      "digest": "sha256:7b44019186317270690b4f4c03f669d9a7013c05279416085c698c218f5a74c3",
+      "source": "hypercloud/Dockerfile at 18df34a0 (server 1.2.0)"
     },
     "postgres": {
       "reference": "artifactory.rafael.co.il/mems-docker-local-ww/docker.io/pgvector/pgvector:0.8.0-pg16",

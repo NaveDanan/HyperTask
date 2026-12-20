@@ -24,6 +24,10 @@ export function hyperReviseAppData(data: HyperSavedApp['data'], current: HyperAp
   const revised = { ...data };
   for (const before of current.widgets) {
     const after = next.widgets.find(w => w.id === before.id && w.name === before.name);
+    // Reject revisions that orphan populated office widgets, even if the model changed just the id.
+    const key = before.name.slice(5).toLowerCase() + ':' + before.id;
+    if (!after && ['HyperAgenda', 'HyperActions', 'HyperReview', 'HyperWriting', 'HyperMatrix',
+      'HyperStatus', 'HyperRisks', 'HyperRaci'].includes(before.name) && Object.hasOwn(data, key)) return undefined;
     const calc = 'calc:' + before.id;
     const values = data[calc];
     const inputs = before.inputs;

@@ -379,6 +379,9 @@ const api: HypertaskApi = {
     protect: (value) => ipcRenderer.invoke(C.DpapiProtect, value),
   },
   aiEndpoint: {
+    registry: () => ipcRenderer.invoke(C.HyperRegistry),
+    saveRegistry: value => ipcRenderer.invoke(C.HyperSaveRegistry, value),
+    catalog: refresh => ipcRenderer.invoke(C.HyperCatalog, refresh),
     writeSettings: (json) => ipcRenderer.invoke(C.AiEndpointWriteSettings, json),
     test: (request) => ipcRenderer.invoke(C.AiEndpointTest, request),
     listModels: (request) => ipcRenderer.invoke(C.HyperAiEndpointModels, request),

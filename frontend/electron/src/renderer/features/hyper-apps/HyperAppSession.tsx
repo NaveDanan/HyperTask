@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import type { ComponentRenderProps } from '@openuidev/react-lang';
 import { format } from 'date-fns';
 import type { z } from 'zod';
-import type { HyperAppWidgets as widgets } from '@shared/HyperAppProgram';
+import type { HyperAppProgram, HyperAppWidgets as widgets } from '@shared/HyperAppProgram';
 import type { useHyperAppProjects } from './useHyperAppProjects';
 
 export interface HyperAppSession {
@@ -10,7 +10,19 @@ export interface HyperAppSession {
   data: Record<string, unknown>;
   change: (key: string, value: unknown) => void;
 }
-export const HyperAppContext = createContext<HyperAppSession | null>(null);
+interface HyperRuntimeSession extends HyperAppSession {
+  program: HyperAppProgram;
+  selections: Record<string, string | number>;
+  select: (id: string, value: string | number) => void;
+}
+export const HyperAppContext = createContext<HyperRuntimeSession | null>(null);
+
+// The Word preview follows the version/week on screen. Reopening starts at the latest.
+export function useHyperSelection<T extends number | string>(id: string | undefined, initial: T): [T, (next: T) => void] {
+  const { selections, select } = useContext(HyperAppContext)!;
+  const key = id ?? '';
+  return [(selections[key] ?? initial) as T, next => select(key, next)];
+}
 
 export function useHyperValue<T>(key: string, initial: T): [T, (next: T) => void] {
   const { data, change } = useContext(HyperAppContext)!;

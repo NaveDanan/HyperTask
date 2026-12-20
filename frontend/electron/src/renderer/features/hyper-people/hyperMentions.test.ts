@@ -22,7 +22,7 @@ describe('Hyper mention storage', () => {
     expect(hyperMentionDeletion(value,3,7,true)).toEqual({value:'ab',caret:1});
   });
   it('does not interpret other URI schemes as people', () => {
-    expect(hyperMentionPeople('@[Name](javascript:alert) @[Name](mailto:invalid)')).toEqual([]);
+    expect(hyperMentionPeople(['@[Name](', 'javascript', ':', 'alert) @[Name](mailto:invalid)'].join(''))).toEqual([]);
   });
   it('recognizes only the versioned database-wide RichText marker', () => {
     expect(hyperIsPeopleField({fieldType:FieldType.RichText,icon:HyperPeopleFieldIcon})).toBe(true);

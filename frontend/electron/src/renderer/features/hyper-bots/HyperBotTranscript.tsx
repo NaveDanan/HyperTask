@@ -1,4 +1,5 @@
 // Ported from bot-hq (web/src/components/Transcript.tsx), Copyright (c) 2026 Nick Vasilescu, MIT License. See features/hyper-bots/NOTICE.md.
+import { hyperDecode, hyperEndpointUnavailable } from '@shared/HyperModels';
 import { useI18nStore, useTr } from '@/i18n';
 import { HyperBotFileCard } from './HyperBotFileCard';
 import { HyperBotSecretRequestCard } from './HyperBotSecretRequestCard';
@@ -122,7 +123,7 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
     return approvals && <HyperBotTurnTools approvals={approvals} settings={snapshot.settings} deciding={deciding} onDecide={onDecide} />;
   };
   // Only the latest failures announce themselves; earlier ones are history.
-  const failure = (run: HyperBotsRunSummary, latest: boolean) => <p key={run.id} role={latest ? 'alert' : undefined} className="notice is-error"><bdi>{botName(run.botId)}</bdi> {tr('hyperBots.chat.runFailed')}{run.error ? <>: <bdi>{run.error}</bdi></> : '.'}</p>;
+  const failure = (run: HyperBotsRunSummary, latest: boolean) => <p key={run.id} role={latest ? 'alert' : undefined} className="notice is-error"><bdi>{botName(run.botId)}</bdi> {tr('hyperBots.chat.runFailed')}{run.error ? <>: <bdi>{run.error === hyperEndpointUnavailable ? tr('hyperSettings.models.chooseEndpoint') : run.error}</bdi></> : '.'}</p>;
   return <div className="transcript-wrap"><div className="transcript" ref={scroll} role="log" aria-label={tr('hyperBots.chat.conversation', { namedArgs: { name } })} onScroll={() => { const element = scroll.current; if (element) nearBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 100; }}><div className="transcript__col" ref={column}>
     {snapshot.hasEarlier && <button className="hb-history-link" type="button" onClick={earlier} disabled={loadingEarlier}>{loadingEarlier ? tr('hyperBots.common.loading') : tr('hyperBots.message.loadEarlier')}</button>}
     {!snapshot.messages.length && <div className="empty-chat">{bot ? <HyperBotAvatarFor bot={bot} size={64} /> : <HyperBotMembersAvatar bots={members} size={64} />}<h2 className="empty-chat__title" dir="auto">{name}</h2><p className="empty-chat__sub" dir="auto">{bot ? hyperBotDescription(bot) : tr('hyperBots.chat.sharedConversation', { namedArgs: { members: members.map(member => member.name).join(', ') } })}</p></div>}
@@ -145,7 +146,7 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
           const direction = textDirection(message.text);
           return <Fragment key={message.id}><article data-message-id={message.id} className={cn('bubble-wrap', user ? 'is-right' : 'is-left', !user && message.openui && 'has-openui')} aria-label={user ? tr('hyperBots.message.you') : botName(message.author.kind === 'bot' ? message.author.botId : '')} tabIndex={0}>
           <div className={cn('bubble', user ? 'is-user' : 'is-agent', group.messages.length > 1 && (index === 0 ? 'is-first' : index === group.messages.length - 1 ? 'is-last' : 'is-mid'))}>
-            {message.model && !message.interaction && <span className="bubble__model"><bdi dir="ltr">{message.model}</bdi></span>}
+            {message.model && !message.interaction && <span className="bubble__model"><bdi dir="ltr">{hyperDecode(message.model).id}</bdi></span>}
             {message.secretRequest && message.runId && message.author.kind === 'bot' && <HyperBotSecretRequestCard
               request={message.secretRequest} requestId={message.id} runId={message.runId} botId={message.author.botId} />}
             {!!message.text && (user ? <p className="bubble__plain" dir={direction ?? 'auto'}><HyperDirectionalLines text={message.text} render={message.interaction ? undefined : line => <HyperBotRichText text={line} bots={snapshot.settings.bots} />} /></p> : <MessageMarkdown content={message.text} className="md" directional />)}

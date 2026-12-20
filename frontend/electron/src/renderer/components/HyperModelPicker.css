@@ -1,0 +1,26 @@
+.hyper-model-picker {
+  display: flex; align-items: center; gap: 2px; min-width: 0; flex-wrap: wrap;
+}
+.hyper-model-picker button:is([data-slot=select-trigger], [aria-pressed]) {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: min(100%, 14rem);
+  border-radius: 7px; padding: 4px 6px; height: 28px; line-height: 1.3; font-size: 12px;
+  font-weight: 500; color: var(--muted-foreground); background: transparent; border: 1px solid transparent;
+}
+.hyper-model-picker button:is(:hover, [data-popup-open], [aria-pressed=true]) {
+  color: var(--foreground); background: var(--accent);
+}
+.hyper-model-picker button:focus-visible { outline: 2px solid var(--ring); }
+.hyper-model-picker button[aria-pressed=true] svg { fill: currentColor; }
+.hyper-model-picker svg { width: 14px; height: 14px; flex-shrink: 0; }
+.hyper-model-picker [data-slot=select-value] { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.hyper-model-menu[data-slot=select-content] { width: max-content; min-width: 260px; max-width: min(380px, 90vw); max-height: min(420px, var(--available-height)); padding: 4px; }
+.hyper-model-menu [data-slot=select-item] { font-size: 13px; padding-block: 7px; }
+.hyper-model-menu [data-slot=select-item] > span:first-child { min-width: 0; display: flex; align-items: center; gap: 10px; flex: 1; white-space: normal; }
+.hyper-model-menu bdi { overflow-wrap: anywhere; }
+.hyper-model-badges { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; color: var(--muted-foreground); }
+.hyper-model-badges > span { display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px; border-radius: 5px; background: var(--muted); font-size: 11px; }
+.hyper-model-menu .hyper-model-badges { margin-inline-start: auto; flex-shrink: 0; }
+.hyper-model-menu .hyper-model-badges > span { background: none; padding: 0; }
+.hyper-apps .ha-composer .hyper-model-picker { flex: 1; }
+.hyper-apps .ha-composer .hyper-model-picker button { border-radius: 7px; padding: 4px 6px; }
+[data-hyper-bot] .composer__right { min-width: 0; }
