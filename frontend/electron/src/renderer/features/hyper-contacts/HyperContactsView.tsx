@@ -612,6 +612,32 @@ export function HyperContactsView({
     !(noticeBanner.shareStatus === 'pending' && selectedItem.projectContact?.workspaceMember)
     ? noticeBanner : null;
 
+  // An invitation accepted outside this project does not send a project event.
+  // Check only the roster while the selected contact needs an invitation.
+  const awaitingEmail = !selectedItem?.workspaceMember &&
+    (projectSlice?.canInviteToWorkspace || visibleNotice?.shareStatus === 'needs_workspace_invite')
+    ? selectedItem?.contact.email.trim().toLowerCase() : undefined;
+  useEffect(() => {
+    if (!projectId || mode !== 'cloud' || !awaitingEmail) return;
+    let stopped = false;
+    const checkRoster = async () => {
+      try {
+        const members = await window.hypertask.hyperCloud.act({ type: 'members', workspaceId });
+        if (!stopped && members.some(member => member.email.trim().toLowerCase() === awaitingEmail)) {
+          await loadProjectContacts(workspaceId, projectId, projectName);
+        }
+      } catch {
+        // Keep the current status during a temporary connection failure.
+      }
+      if (!stopped) timer = window.setTimeout(checkRoster, 5_000);
+    };
+    let timer = window.setTimeout(checkRoster, 5_000);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [workspaceId, projectId, projectName, mode, awaitingEmail, loadProjectContacts]);
+
   // Sync ownership drafts when selection or server value updates.
   useEffect(() => {
     setRoleLabelDraft(selectedItem?.projectContact?.roleLabel ?? '');
