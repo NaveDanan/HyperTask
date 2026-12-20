@@ -253,6 +253,7 @@ function installApiMock() {
 
   (window as unknown as { hypertask: unknown }).hypertask = {
     hyperProjects: apiMock,
+    hyperCloud: { act: vi.fn(async () => []) },
     shell: { openExternal: vi.fn(async () => {}) },
     core: {
       onNotification: vi.fn(() => () => {}),
@@ -558,6 +559,7 @@ describe('HyperContacts', () => {
     const submitBtn = [...dialog.querySelectorAll('button')].find((b) =>
       b.textContent?.includes('Add to project'),
     ) as HTMLButtonElement;
+    vi.useFakeTimers();
     await act(async () => {
       submitBtn.click();
     });
@@ -585,20 +587,26 @@ describe('HyperContacts', () => {
     );
     const warning = 'This contact needs a workspace invitation';
     expect(container.textContent).toContain(warning);
+    // Joining via a separate workspace invitation emits no project event.
+    const roster = vi.mocked(window.hypertask.hyperCloud.act);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(roster).toHaveBeenCalledWith({ type: 'members', workspaceId: WORKSPACE_ID });
+    expect(container.textContent).toContain(warning);
     const snapshot = await apiMock.getProjectState(WORKSPACE_ID, PROJECT_ID);
+    const members = [{ userId: 'u-corey', name: external.contact.displayName, email: external.contact.email.toUpperCase() }];
+    roster.mockResolvedValue(members);
     vi.mocked(apiMock.getProjectState).mockResolvedValue({
       ...snapshot,
       contacts: [...snapshot.contacts, external],
-      members: [{ userId: 'u-corey', name: external.contact.displayName, email: external.contact.email }],
+      members,
     });
-    await act(async () => {
-      for (const listener of eventListeners) listener({
-        type: 'project_contacts_changed', workspaceId: WORKSPACE_ID, projectId: PROJECT_ID, roomId: ROOM_ID,
-      });
-    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
     await flush();
     expect(container.textContent).toContain('Share project');
     expect(container.textContent).not.toContain(warning);
+    expect(container.textContent).not.toContain('Invite to workspace');
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(roster).toHaveBeenCalledTimes(2);
   });
 
   it('hides both workspace invitation controls for a project lead without workspace ownership', async () => {
