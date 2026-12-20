@@ -1,3 +1,5 @@
+import { hyperEfforts, hyperValidChoice } from '@shared/HyperModels';
+import type { HyperBotsOpenAIEngine } from './HyperBotsEngine';
 import { ipcMain } from 'electron';
 import { z } from 'zod';
 import { HyperAppsChannel as channel } from '@shared/HyperApps';
@@ -8,10 +10,14 @@ import { hyperTrustedWindowAdapter, type HyperWindowSource } from './HyperTruste
 
 const request = z.strictObject({
   id: z.uuid(), linked: z.boolean(), request: z.string().trim().min(1).max(4000),
+  transport: z.discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('opencode'), effort: z.enum(hyperEfforts) }),
+    z.strictObject({ kind: z.literal('endpoint'), model: z.string().min(1).refine(hyperValidChoice) }),
+  ]).optional(),
   previous: z.string().max(HYPER_APP_LIMIT).optional(),
 });
 
-export function registerHyperAppsIpc(window: HyperWindowSource) {
+export function registerHyperAppsIpc(window: HyperWindowSource, engine: HyperBotsOpenAIEngine) {
   const trusted = hyperTrustedWindowAdapter(window);
   const runs = new Map<string, AbortController>();
   const cancelAll = () => { for (const run of runs.values()) run.abort(); };
@@ -31,7 +37,7 @@ export function registerHyperAppsIpc(window: HyperWindowSource) {
     try {
       return await buildHyperApp(input, (source, repairing) => {
         if (!controller.signal.aborted) event.sender.send(channel.progress, { id: input.id, source, repairing });
-      }, AbortSignal.any([controller.signal, AbortSignal.timeout(180_000)]));
+      }, AbortSignal.any([controller.signal, AbortSignal.timeout(180_000)]), engine);
     } finally {
       controller.abort();
       runs.delete(input.id);

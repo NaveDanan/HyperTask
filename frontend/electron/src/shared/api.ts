@@ -1,3 +1,4 @@
+import type { HyperRegistry, HyperModelGroup } from './HyperModels';
 export type HyperCallbackKeyAction = 'create' | 'rotate' | 'revoke';
 export interface HyperCallbackKeyResult { status: 'issued' | 'revoked' | 'cancelled' | 'refused' | 'failed' }
 export interface HyperNativeDestination { kind: 'connections'; confirmation: 'native-confirmed'; serverId?: string }
@@ -308,6 +309,9 @@ export interface HypertaskApi {
   };
   /** OpenAI-compatible endpoint settings (C.8). */
   aiEndpoint: {
+    registry(): Promise<IpcResult<HyperRegistry>>;
+    saveRegistry(value: HyperRegistry): Promise<IpcResult<void>>;
+    catalog(refresh?: boolean): Promise<IpcResult<HyperModelGroup[]>>;
     /** Writes `<support>/local_ai/openai-endpoint.json` (flushed) and returns its absolute path. */
     writeSettings(json: string): Promise<IpcResult<string>>;
     /** POST <base>/chat/completions, 30 s timeouts, redirects not followed, vendor hosts refused. */
@@ -416,6 +420,9 @@ export const IpcChannel = {
   JiraCredentialsPersistent: 'jira:credentials-persistent',
   AiEndpointWriteSettings: 'ai-endpoint:write-settings',
   AiEndpointTest: 'ai-endpoint:test',
+  HyperRegistry: 'ai-endpoint:registry',
+  HyperSaveRegistry: 'ai-endpoint:save-registry',
+  HyperCatalog: 'ai-endpoint:catalog',
   HyperAiEndpointModels: 'ai-endpoint:list-models',
   CertificatesList: 'certificates:list',
   CertificatesInspectFile: 'certificates:inspect-file',

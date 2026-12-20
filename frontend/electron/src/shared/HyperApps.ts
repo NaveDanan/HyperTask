@@ -1,3 +1,4 @@
+import type { HyperEffort } from './HyperModels';
 import type { IpcResult } from './api';
 
 export const HyperAppsChannel = {
@@ -11,6 +12,7 @@ export interface HyperAppRequest {
   request: string;
   linked: boolean;
   previous?: string;
+  transport?: { kind: 'opencode'; effort: HyperEffort } | { kind: 'endpoint'; model: string };
 }
 
 export interface HyperAppsApi {

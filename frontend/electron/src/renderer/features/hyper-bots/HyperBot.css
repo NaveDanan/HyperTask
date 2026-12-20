@@ -509,60 +509,6 @@
 [data-hyper-bot] .composer-area { padding: 0 20px 16px; }
 [data-hyper-bot] .composer { max-width: 800px; align-items: flex-end; gap: 6px; }
 [data-hyper-bot] .composer__error { max-width: 800px; }
-[data-hyper-bot] .composer__model {
-  max-width: 10.5rem;
-  gap: 6px;
-  padding-block: 0;
-  padding-inline: 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--hb-radius-full);
-  background: var(--secondary);
-  color: var(--secondary-foreground);
-  font-size: calc(.75rem * var(--text-scale, 1));
-  font-weight: 500;
-  cursor: pointer;
-}
-[data-hyper-bot] .composer__model:hover,
-[data-hyper-bot] .composer__model[data-popup-open] { background: var(--accent); color: var(--accent-foreground); }
-[data-hyper-bot] .composer__model:focus-visible,
-[data-hyper-bot] .composer__model[data-popup-open] { border-color: var(--ring); }
-[data-hyper-bot] .composer__model-icon { color: var(--primary); }
-[data-hyper-bot] .composer__model > [data-slot='select-value'] {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-  text-align: start;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-[data-hyper-bot] .composer__model > svg:last-child { width: 12px; height: 12px; }
-[data-hyper-bot] .composer__model[data-popup-side='top'] > svg:last-child { rotate: 180deg; }
-
-/* The select popup is portalled outside the composer. */
-.hyper-bot-model-options {
-  width: min(21rem, var(--available-width));
-  min-width: 0;
-  max-height: min(20rem, var(--available-height));
-  border-radius: calc(var(--radius) + 4px);
-}
-.hyper-bot-model-options [data-slot='select-item'] {
-  min-height: 32px;
-  padding: 6px 8px;
-  padding-inline-end: 32px;
-  font-size: calc(.75rem * var(--text-scale, 1));
-}
-.hyper-bot-model-options [data-slot='select-item'] > :first-child {
-  align-items: center;
-  min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.hyper-bot-model-options [data-slot='select-item'] > :first-child > svg { color: var(--muted-foreground); }
-.hyper-bot-model-options [data-slot='select-item'][data-selected] { background: var(--secondary); }
-.hyper-bot-model-options [data-slot='select-item'][data-highlighted] { background: var(--accent); }
-.hyper-bot-model-options [data-slot='select-item'] > span.absolute { inset-inline: auto 8px; }
-.hyper-bot-model-options [data-slot='select-item'] > span.absolute > svg { color: var(--primary); }
-
 [data-hyper-bot] select option { background: var(--popover); color: var(--foreground); }
 [data-hyper-bot] .composer__footer { display: flex; align-items: center; gap: 8px; max-width: 800px; margin: 6px auto 0; }
 [data-hyper-bot] .composer__hint { min-width: 0; margin: 0; font-size: calc(.6875rem * var(--text-scale, 1)); line-height: 1.5; color: var(--muted-foreground); }
@@ -662,7 +608,7 @@
 @container hyper-bot (max-width: 700px) {
   [data-hyper-bot] .sidebar { width: 212px; }
   [data-hyper-bot] .composer-area { padding-inline: 10px; }
-  [data-hyper-bot] .composer__model { max-width: 7.5rem; }
+  [data-hyper-bot] .composer__right .hyper-model-picker button { max-width: 7.5rem; }
   [data-hyper-bot] .chat__pill-anchor { max-width: calc(100% - 150px); }
 }
 @media (prefers-reduced-motion: reduce) {

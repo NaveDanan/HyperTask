@@ -1,3 +1,4 @@
+import type { HyperBotsOpenAIEngine } from './HyperBotsEngine';
 import type { HyperAppRequest } from '@shared/HyperApps';
 import { HYPER_APP_LIMIT, parseHyperApp } from '@shared/HyperAppProgram';
 import { streamHyperAppOpenCode } from './HyperAppOpenCode';
@@ -25,12 +26,18 @@ Match the requested language in every visible label, including units, placeholde
 Design brief (JSON string): ${JSON.stringify(request)}`;
 }
 
-export async function buildHyperApp(input: HyperAppRequest, progress: (source: string, repairing: boolean) => void, signal: AbortSignal) {
+export async function buildHyperApp(input: HyperAppRequest, progress: (source: string, repairing: boolean) => void, signal: AbortSignal, engine?: Pick<HyperBotsOpenAIEngine, 'stream'>) {
+  const transport = input.transport;
+  const stream = (text: string, emit: (delta: string) => void, signal: AbortSignal) => {
+    if (transport?.kind !== 'endpoint') return streamHyperAppOpenCode(text, emit, signal, transport?.effort);
+    if (!engine) throw new Error('Model endpoint unavailable.');
+    return engine.stream(transport.model, text, emit, signal);
+  };
   const prompt = hyperAppPrompt(input);
   let correction = '';
   for (let attempt = 0; attempt < 2; attempt++) {
     let source = '';
-    await streamHyperAppOpenCode(prompt + correction, delta => {
+    await stream(prompt + correction, delta => {
       source += delta;
       if (source.length > HYPER_APP_LIMIT) throw new Error('The app is too large. Try a smaller request.');
       if (delta.includes('\n') || delta.includes(')')) progress(source, attempt > 0);
@@ -47,5 +54,5 @@ export async function buildHyperApp(input: HyperAppRequest, progress: (source: s
       progress('', true);
     }
   }
-  throw new Error('OpenCode could not produce a valid app. Try rephrasing your request.');
+  throw new Error(transport?.kind === 'endpoint' ? 'The selected model could not produce a valid app.' : 'OpenCode could not produce a valid app. Try rephrasing your request.');
 }

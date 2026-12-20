@@ -1,3 +1,4 @@
+import { hyperValidChoice } from '@shared/HyperModels';
 import { BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -30,7 +31,7 @@ export const HyperBotsArgs = {
   // Who the caller is comes from the core in main (hub.current()), never from the renderer.
   open: z.strictObject({ roomId: roomId.optional(), limit }),
   snapshot: z.strictObject({ roomId, limit, fromMessageId: uuid.optional() }),
-  post: z.strictObject({ roomId, clientMessageId: uuid, text: z.string().max(20000), model: z.string().min(1).max(200).nullable().optional(), uploads: HyperBotUploads.optional() })
+  post: z.strictObject({ roomId, clientMessageId: uuid, text: z.string().max(20000), model: z.string().min(1).refine(hyperValidChoice).nullable().optional(), uploads: HyperBotUploads.optional() })
     .refine(({ text, uploads }) => Boolean(text.trim() || uploads?.length), 'Write a message or attach a file.'),
   act: HyperBotOpenUiInteractionSchema.extend({ roomId, clientMessageId: uuid }),
   edit: z.strictObject({ roomId, messageId: uuid, clientMessageId: uuid, seenMessageId: uuid, text: z.string().max(20000) })
@@ -51,7 +52,7 @@ export const HyperBotsArgs = {
     projectCreationVersion: z.literal(1).optional(),
     mailOrganizeVersion: z.literal(1).optional(),
     stepLimit: HyperBotStepLimitField,
-    bots: z.array(z.strictObject({ id: slug, name: z.string().trim().min(1).max(40), instructions: z.string().max(4000), model: z.string().max(200), tools: z.array(z.enum(toolNames)).max(toolNames.length), avatar: z.strictObject({ shape: z.enum(HYPER_BOT_AVATAR_SHAPES), color: z.enum(HYPER_BOT_AVATAR_COLORS) }).optional(), mode: z.enum(['personal', 'teammate']).optional(), liveExcel: z.boolean().optional(), ...HyperBotPermissionFields })).min(1).max(8),
+    bots: z.array(z.strictObject({ id: slug, name: z.string().trim().min(1).max(40), instructions: z.string().max(4000), model: z.string().refine(hyperValidChoice), tools: z.array(z.enum(toolNames)).max(toolNames.length), avatar: z.strictObject({ shape: z.enum(HYPER_BOT_AVATAR_SHAPES), color: z.enum(HYPER_BOT_AVATAR_COLORS) }).optional(), mode: z.enum(['personal', 'teammate']).optional(), liveExcel: z.boolean().optional(), ...HyperBotPermissionFields })).min(1).max(8),
     rooms: z.array(z.strictObject({ id: slug, name: z.string().trim().min(1).max(40), botIds: z.array(slug).max(8), kind: z.enum(['direct', 'group']).optional() })).min(1).max(24),
     // Only read tools take a policy; one left out is 'ask'.
     policy: z.strictObject(Object.fromEntries(readTools.map(name => [name, z.enum(['ask', 'allow']).optional()]))),
