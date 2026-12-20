@@ -639,14 +639,14 @@ export function HyperContactsView({
   );
 
   const inviteSavedContact = async (contactId: string) => {
-    if (!projectId) return;
+    if (!projectId || !projectSlice?.canInviteToWorkspace) return;
     setSavingOwnership(true);
     try {
       const { shareStatus, shareNote } = await addProjectContact(
         workspaceId, projectId, { contactId, sendWorkspaceInvite: true }, projectName,
       );
       const message = shareNote?.trim() || tr(`hyperContacts.shareStatus.${shareStatus}`);
-      if (shareStatus === 'needs_workspace_invite' || shareStatus === 'error') {
+      if (shareStatus === 'needs_workspace_invite' || shareStatus === 'pending' || shareStatus === 'error') {
         setNoticeBanner({ contactId, text: message });
       } else {
         setNoticeBanner(null);
@@ -664,8 +664,9 @@ export function HyperContactsView({
       if (!projectId || item.role === nextRole) return;
       setSavingOwnership(true);
       try {
-        await updateProjectContact(workspaceId, projectId, item.id, { role: nextRole });
-        toast.success(tr('hyperContacts.detail.saved'));
+        const result = await updateProjectContact(workspaceId, projectId, item.id, { role: nextRole });
+        if (result.shareStatus === 'pending') toast.warning(tr('hyperContacts.shareStatus.pending'));
+        else toast.success(tr('hyperContacts.detail.saved'));
       } catch {
         toast.error(tr('hyperContacts.detail.saveFailed'));
       } finally {
@@ -1602,7 +1603,7 @@ export function HyperContactsView({
                     })()}
                   </div>
 
-                  {mode === 'cloud' && projectSlice?.canManage && !selectedItem.workspaceMember && selectedItem.contact.email && (
+                  {projectSlice?.canInviteToWorkspace && !selectedItem.workspaceMember && selectedItem.contact.email && (
                     <Button
                       variant="outline"
                       disabled={savingOwnership}
@@ -1998,7 +1999,7 @@ export function HyperContactsView({
           workspaceId={workspaceId}
           projectId={projectId}
           projectName={projectName}
-          mode={mode}
+          canInviteToWorkspace={projectSlice?.canInviteToWorkspace}
           initialTab={addDialogTab}
           existingContactIds={existingContactIds}
           onAdded={(contactId, shareStatus, shareNote) => {

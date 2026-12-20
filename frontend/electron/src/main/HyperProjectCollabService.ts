@@ -158,6 +158,15 @@ const ROLE_TO_ACCESS: Record<HyperProjectRole, AFAccessLevelPB> = {
 };
 
 type ShareResult = { shareStatus: HyperProjectShareStatus; shareNote?: string };
+
+function savedCloudContact(member: HyperProjectContact, share: ShareResult): ShareResult & { member: HyperProjectContact } {
+  // Core may have accepted the change before HyperCloud can confirm the page grant.
+  if (!member.workspaceMember && (share.shareStatus === 'shared' || share.shareStatus === 'synced')) {
+    return { member, shareStatus: 'pending' };
+  }
+  return { member, ...share };
+}
+
 type ContactChange =
   | { kind: 'add'; input: HyperProjectContactInput; projectName?: string }
   | { kind: 'update'; contactId: string; patch: HyperProjectContactPatch }
@@ -1144,6 +1153,24 @@ export class HyperProjectCollabService {
     return members.map((m) => ({ userId: '', name: m.name, email: m.email }));
   }
 
+  private async isWorkspaceOwner(scope: WorkspaceScope, workspaceId: string): Promise<boolean> {
+    const email = scope.userEmail.trim().toLowerCase();
+    if (!email) return false;
+    try {
+      const reply = await this.deps.requestCore(
+        'GetWorkspaceMembers',
+        toBinary(QueryWorkspacePBSchema, create(QueryWorkspacePBSchema, { workspaceId })),
+      );
+      if (reply.status !== 0) return false;
+      const members = fromBinary(RepeatedWorkspaceMemberPBSchema, reply.payload).items;
+      if (members.find(m => m.email.trim().toLowerCase() === email)?.role !== AFRolePB.Owner) return false;
+      await this.assertSharingScope(scope, workspaceId);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async getProjectState(workspaceId: string, projectId: string, projectName?: string): Promise<HyperProjectState> {
     const scope = await this.resolveScope(workspaceId);
     const { bots: localBotConfigs, mainBotId } = await this.readLocalBots();
@@ -1201,10 +1228,10 @@ export class HyperProjectCollabService {
         this.deps.cloud!.restJson(workspaceId, '/members', CloudMemberListSchema),
       ]);
       let contacts = initialContacts;
-      const canReconcile = room.participants.some(p => p.userId === scope.currentUserId && p.role === 'owner') ||
+      const canManage = () => room.participants.some(p => p.userId === scope.currentUserId && p.role === 'owner') ||
         contacts.some(c => c.userId === scope.currentUserId && (c.role === 'owner' || c.role === 'lead'));
       const participants = new Set(room.participants.map(p => p.userId));
-      if (canReconcile && contacts.some(c => c.userId ? !participants.has(c.userId) : Boolean(c.contact.email))) {
+      if (canManage() && contacts.some(c => c.userId ? !participants.has(c.userId) : Boolean(c.contact.email))) {
         await this.deps.cloud!.restJson(
           workspaceId, `/projects/${enc(projectId)}/reconcile`, CloudEnsureResponseSchema, 'POST',
         );
@@ -1220,6 +1247,7 @@ export class HyperProjectCollabService {
       return {
         mode: 'cloud',
         currentUserId: scope.currentUserId,
+        canInviteToWorkspace: canManage() && await this.isWorkspaceOwner(scope, workspaceId),
         channel,
         contacts,
         roomBots,
@@ -1328,7 +1356,7 @@ export class HyperProjectCollabService {
         ),
       );
       this.cacheRoom(workspaceId, projectId, added.roomId);
-      return { member: added.contact, ...share };
+      return savedCloudContact(added.contact, share);
     }
 
     const store = this.getStore(scope.accountKey);
@@ -1369,7 +1397,7 @@ export class HyperProjectCollabService {
       const { value: member, share } = await this.changeProjectAccess(
         scope, workspaceId, projectId, { kind: 'update', contactId, patch: sanitizedPatch }, save,
       );
-      return { member, ...share };
+      return savedCloudContact(member, share);
     }
 
     const updated = await this.getStore(scope.accountKey).updateProjectContact(

@@ -991,6 +991,9 @@ describe('HyperProjectCollabService cloud mode', () => {
     let registrationPending = false;
     let rejectCloudWrite = false;
     let otherOwner = false;
+    let projectLead = false;
+    let membersUnavailable = false;
+    let activeWorkspace = workspaceId;
     let concurrentChange = false;
     const order: string[] = [];
 
@@ -1016,6 +1019,7 @@ describe('HyperProjectCollabService cloud mode', () => {
         };
       }
       if (event === 'GetWorkspaceMembers') {
+        if (membersUnavailable) return { status: 1, payload: new Uint8Array() };
         return {
           status: 0,
           payload: toBinary(
@@ -1030,7 +1034,7 @@ describe('HyperProjectCollabService cloud mode', () => {
         };
       }
       if (event === 'GetCurrentWorkspaceSetting') {
-        return { status: 0, payload: toBinary(WorkspaceLatestPBSchema, create(WorkspaceLatestPBSchema, { workspaceId })) };
+        return { status: 0, payload: toBinary(WorkspaceLatestPBSchema, create(WorkspaceLatestPBSchema, { workspaceId: activeWorkspace })) };
       }
       if (event === 'GetView' && createdAt) {
         const view = create(ViewPBSchema, {
@@ -1161,7 +1165,7 @@ describe('HyperProjectCollabService cloud mode', () => {
           const patch = body as { mainBotEnabled?: boolean };
           data = { ...channel, ...(patch.mainBotEnabled !== undefined ? { mainBotEnabled: patch.mainBotEnabled } : {}) };
         } else if (reqPath === `/projects/${projectId}/contacts` && method === 'GET') {
-          data = [bobContact];
+          data = projectLead ? [{ ...bobContact, userId: cloudUserId, role: 'lead' }] : [bobContact];
         } else if (reqPath === `/projects/${projectId}/contacts` && method === 'POST') {
           order.push('cloud:add');
           if (rejectCloudWrite) throw new HyperCloudError('forbidden', 403);
@@ -1225,10 +1229,23 @@ describe('HyperProjectCollabService cloud mode', () => {
     expect(ownerState.channel.roomId).toBe(roomId);
     expect(ownerState.roomBots.some((b) => b.botId === 'scout' && b.isMainBot)).toBe(true);
     expect(roomBots).toMatchObject([{ botId: 'scout', isMainBot: true }]);
-    await service.getProjectState(workspaceId, projectId);
+    expect((await service.getProjectState(workspaceId, projectId)).canInviteToWorkspace).toBe(true);
     otherOwner = true;
-    await service.getProjectState(workspaceId, projectId);
+    expect((await service.getProjectState(workspaceId, projectId)).canInviteToWorkspace).toBe(false);
     expect(restCalls.filter(c => c.path.endsWith('/reconcile'))).toHaveLength(1);
+    // Project management and workspace invitation authority are independent.
+    projectLead = true;
+    callerRole = AFRolePB.Member;
+    expect((await service.getProjectState(workspaceId, projectId)).canInviteToWorkspace).toBe(false);
+    callerRole = AFRolePB.Owner;
+    expect((await service.getProjectState(workspaceId, projectId)).canInviteToWorkspace).toBe(true);
+    membersUnavailable = true;
+    expect((await service.getProjectState(workspaceId, projectId)).canInviteToWorkspace).toBe(false);
+    membersUnavailable = false;
+    activeWorkspace = randomUUID();
+    expect((await service.getProjectState(workspaceId, projectId)).canInviteToWorkspace).toBe(false);
+    activeWorkspace = workspaceId;
+    projectLead = false;
     otherOwner = false;
 
     // S7: Disable then re-enable mainBotEnabled revokes and re-contributes Main Bot
@@ -1298,9 +1315,12 @@ describe('HyperProjectCollabService cloud mode', () => {
     await expect(service.addProjectContact(workspaceId, projectId, add)).rejects.toMatchObject({ code: 'share_failed' });
     expect(order).toEqual([]);
     publicRoot = true;
+    bobContact.workspaceMember = false;
+    await expect(service.addProjectContact(workspaceId, projectId, add)).resolves.toMatchObject({ shareStatus: 'pending' });
+    bobContact.workspaceMember = true;
     await expect(service.addProjectContact(workspaceId, projectId, add)).resolves.toMatchObject({ shareStatus: 'synced' });
     await service.removeProjectContact(workspaceId, projectId, contactId);
-    expect(order).toEqual(['cloud:add', 'cloud:delete']);
+    expect(order).toEqual(['cloud:add', 'cloud:add', 'cloud:delete']);
     order.length = 0;
     unsupportedSection = undefined;
 

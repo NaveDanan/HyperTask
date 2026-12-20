@@ -19,7 +19,7 @@ export interface ProjectContactsSlice {
   projectName?: string;
   contacts: HyperProjectContact[];
   channel: HyperProjectChannel | null;
-  canManage?: boolean;
+  canInviteToWorkspace?: boolean;
   mode: 'cloud' | 'local';
   loading: boolean;
   loaded: boolean;
@@ -175,6 +175,7 @@ function handleHyperProjectEvent(event: HyperProjectEvent): void {
             ...slice,
             contacts: [],
             channel: null,
+            canInviteToWorkspace: false,
             error: 'hyperContacts.errors.loadFailed',
           };
           changed = true;
@@ -289,7 +290,6 @@ export const useHyperContactsStore = create<HyperContactsStoreState>((set, get) 
           projectName: projectName ?? prev?.projectName,
           contacts: prev?.contacts ?? [],
           channel: prev?.channel ?? null,
-          canManage: prev?.canManage,
           mode: prev?.mode ?? 'local',
           loading: !prev?.loaded,
           loaded: prev?.loaded ?? false,
@@ -310,9 +310,7 @@ export const useHyperContactsStore = create<HyperContactsStoreState>((set, get) 
               projectName: projectName ?? state.channel.projectName,
               contacts,
               channel: state.channel,
-              canManage: state.channel.createdBy === state.currentUserId || contacts.some(
-                c => c.userId === state.currentUserId && (c.role === 'owner' || c.role === 'lead'),
-              ),
+              canInviteToWorkspace: state.mode === 'cloud' && state.canInviteToWorkspace === true,
               mode: state.mode,
               loading: false,
               loaded: true,
@@ -334,7 +332,6 @@ export const useHyperContactsStore = create<HyperContactsStoreState>((set, get) 
               projectName: projectName ?? prev?.projectName,
               contacts: prev?.contacts ?? [],
               channel: prev?.channel ?? null,
-              canManage: prev?.canManage,
               mode: prev?.mode ?? 'local',
               loading: false,
               loaded: prev?.loaded ?? false,
@@ -425,7 +422,7 @@ export const useHyperContactsStore = create<HyperContactsStoreState>((set, get) 
             projectName: projectName ?? slice?.projectName,
             contacts: sortProjectContacts(nextMembers),
             channel: slice?.channel ?? null,
-            canManage: slice?.canManage,
+            canInviteToWorkspace: slice?.canInviteToWorkspace,
             mode: slice?.mode ?? 'local',
             loading: false,
             loaded: true,

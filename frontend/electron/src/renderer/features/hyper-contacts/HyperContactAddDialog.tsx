@@ -260,7 +260,7 @@ export interface HyperContactAddDialogProps {
   workspaceId: string;
   projectId?: string;
   projectName?: string;
-  mode?: 'cloud' | 'local';
+  canInviteToWorkspace?: boolean;
   initialTab?: 'directory' | 'manual';
   existingContactIds?: readonly string[];
   onAdded?: (contactId: string, shareStatus?: HyperProjectShareStatus, shareNote?: string) => void;
@@ -272,7 +272,7 @@ export function HyperContactAddDialog({
   workspaceId,
   projectId,
   projectName,
-  mode = 'local',
+  canInviteToWorkspace = false,
   initialTab = 'directory',
   existingContactIds = [],
   onAdded,
@@ -386,7 +386,7 @@ export function HyperContactAddDialog({
 
   const showInviteCheckbox =
     Boolean(projectId) &&
-    mode === 'cloud' &&
+    canInviteToWorkspace &&
     ((tab === 'directory' && selectedEntry !== null && !selectedEntry.workspaceMember && Boolean(selectedEntry.email)) ||
       (tab === 'manual' && Boolean(email.trim())));
 
@@ -418,7 +418,7 @@ export function HyperContactAddDialog({
 
   const announceShareStatus = (status: HyperProjectShareStatus, shareNote?: string) => {
     const message = shareNote?.trim() || tr(`hyperContacts.shareStatus.${status}`);
-    if (status === 'needs_workspace_invite' || status === 'error') {
+    if (status === 'needs_workspace_invite' || status === 'pending' || status === 'error') {
       toast.warning(message);
     } else {
       toast.success(message);

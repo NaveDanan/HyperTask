@@ -33,6 +33,7 @@ export const HyperProjectShareStatus = z.enum([
   'synced',
   'shared',
   'invited',
+  'pending',
   'needs_workspace_invite',
   'local',
   'error',
@@ -337,6 +338,7 @@ export type HyperProjectMember = z.infer<typeof HyperProjectMember>;
 export const HyperProjectState = z.object({
   mode: z.enum(['cloud', 'local']),
   currentUserId: z.string(),
+  canInviteToWorkspace: z.boolean().optional(),
   channel: HyperProjectChannel,
   contacts: z.array(HyperProjectContact),
   roomBots: z.array(HyperProjectBotInfo),
