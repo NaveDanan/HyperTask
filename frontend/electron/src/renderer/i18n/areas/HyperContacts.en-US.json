@@ -64,7 +64,8 @@
       "synced": "Added and synced in realtime.",
       "shared": "Added and shared with the project.",
       "invited": "Added and invited to the workspace.",
-      "needs_workspace_invite": "Added as an external contact. Invite them to the workspace to enable realtime sync.",
+      "pending": "Contact saved. Sync starts once the server confirms project access.",
+      "needs_workspace_invite": "Contact saved. A workspace owner can invite them to sync in realtime.",
       "local": "Saved locally.",
       "error": "Saved with a sync warning. Try again later."
     },
@@ -130,7 +131,7 @@
       "cancel": "Cancel",
       "confirmRemove": "Remove",
       "confirmDelete": "Delete",
-      "externalBanner": "External contact — not yet a workspace member. Invite them to enable realtime sync.",
+      "externalBanner": "This contact needs a workspace invitation before they can sync.",
       "dismiss": "Dismiss"
     },
     "add": {

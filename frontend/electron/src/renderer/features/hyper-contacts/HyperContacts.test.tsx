@@ -167,6 +167,7 @@ function installApiMock() {
     getProjectState: vi.fn(async (): Promise<HyperProjectState> => ({
       mode: 'cloud',
       currentUserId: 'u-1',
+      canInviteToWorkspace: true,
       channel: sampleChannel,
       contacts: [...projectContactsDb],
       roomBots: [],
@@ -523,6 +524,7 @@ describe('HyperContacts', () => {
       personBtn.click();
     });
     await flush();
+    expect(dialog.textContent).toContain('Invite to workspace & sync in realtime');
 
     // Set role to Lead.
     const roleTrigger = dialog.querySelector('#hc-add-role') as HTMLButtonElement;
@@ -577,7 +579,28 @@ describe('HyperContacts', () => {
     );
   });
 
-  it('lets a manager invite a previously saved external contact without re-entering their details', async () => {
+  it('hides both workspace invitation controls for a project lead without workspace ownership', async () => {
+    const state = await apiMock.getProjectState(WORKSPACE_ID, PROJECT_ID);
+    vi.mocked(apiMock.getProjectState).mockResolvedValue({
+      ...state, currentUserId: 'u-aaron', canInviteToWorkspace: false,
+    });
+    const container = await mountView();
+    await act(async () => {
+      container.querySelectorAll('[role="option"]')[1]!.querySelector('button')!.click();
+    });
+    expect(container.textContent).toContain('Ben Francis');
+    expect(container.textContent).not.toContain('Invite to workspace');
+    await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Add contact"]')!.click(); });
+    const dialog = document.body.querySelector<HTMLElement>('[data-slot="dialog-content"]')!;
+    const manual = [...dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(b => b.textContent === 'Create Manually')!;
+    await act(async () => { manual.click(); });
+    await act(async () => { setNativeInputValue(dialog.querySelector<HTMLInputElement>('#hc-add-work-email')!, 'new@example.com'); });
+    expect(dialog.textContent).not.toContain('Invite to workspace');
+    expect(dialog.querySelector('#hc-add-role')).toBeTruthy();
+    expect(apiMock.addProjectContact).not.toHaveBeenCalled();
+  });
+
+  it('lets a manager who owns the workspace invite a previously saved external contact', async () => {
     const container = await mountView();
     const invite = () => [...container.querySelectorAll('button')].find(
       button => button.textContent?.includes('Invite to workspace'),
