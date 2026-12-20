@@ -12,6 +12,7 @@
 !server/node_modules/
 server/node_modules/*
 !server/node_modules/croner/**
+!server/node_modules/nodemailer/**
 !server/node_modules/pg/**
 !server/node_modules/pg-cloudflare/**
 !server/node_modules/pg-connection-string/**

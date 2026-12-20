@@ -492,6 +492,117 @@ test('HyperCloud through two gateways running the unified image', { timeout: 180
       await worker.close();
     });
 
+    await t.test('a manager requesting access cannot grant private project chat to a workspace member', async () => {
+      const { view_id: space } = await cloudRequest(cloud, `/api/workspace/${workspaceId}/space`, {
+        method: 'POST', token: alice.token,
+        data: { name: 'Private', space_permission: 1, space_icon: '', space_icon_color: '' },
+      });
+      const { view_id: projectId } = await cloudRequest(cloud, `/api/workspace/${workspaceId}/page-view`, {
+        method: 'POST', token: alice.token, data: { parent_view_id: space, layout: 0, name: 'Private project' },
+      });
+      const project = '/projects/' + projectId;
+      const { room } = await post(alice, project + '/ensure', { projectName: 'Private project' });
+      const { contact } = await post(alice, project + '/contacts', {
+        contact: { displayName: 'Bob', email: bob.email }, role: 'lead', accessEmail: bob.email,
+      });
+      assert.equal(contact.userId, null);
+      assert.equal(contact.workspaceMember, false);
+      await call(bob, project, { status: 404 }, replica);
+      await post(alice, project + '/reconcile', {});
+      await call(bob, '/rooms/' + room.id, { status: 404 }, replica);
+      await bobClient.ask('subscribe', { workspaceId, roomId: room.id }, 'error', 'not_found');
+    });
+
+    await t.test('moving a page into another user’s private space blocks a grant to its original creator', async () => {
+      const { view_id: projectId } = await cloudRequest(cloud, `/api/workspace/${workspaceId}/page-view`, {
+        method: 'POST', token: bob.token, data: { parent_view_id: workspaceId, layout: 0, name: 'Moved project' },
+      });
+      const { view_id: space } = await cloudRequest(cloud, `/api/workspace/${workspaceId}/space`, {
+        method: 'POST', token: alice.token,
+        data: { name: 'Owner only', space_permission: 1, space_icon: '', space_icon_color: '' },
+      });
+      await cloudRequest(cloud, `/api/workspace/${workspaceId}/page-view/${projectId}/move`, {
+        method: 'POST', token: alice.token, data: { new_parent_view_id: space },
+      });
+      const project = '/projects/' + projectId;
+      // The previous creator still owns the collab, but no longer sees the page.
+      await post(bob, project + '/ensure', { projectName: 'Moved project' }, 403, replica);
+      await call(bob, project, { status: 404 }, replica);
+      const { room } = await post(alice, project + '/ensure', { projectName: 'Moved project' });
+      const { contact } = await post(alice, project + '/contacts', {
+        contact: { displayName: 'Bob', email: bob.email }, accessEmail: bob.email,
+      });
+      assert.equal(contact.userId, null);
+      await post(alice, project + '/reconcile', {});
+      await call(bob, project, { status: 404 }, replica);
+      await call(bob, '/rooms/' + room.id, { status: 404 }, replica);
+    });
+
+    await t.test('project contacts, chat, bot controls and Kanban updates reach another gateway without a reload', async () => {
+      const projectName = 'Release';
+      await post(alice, '/projects/' + randomUUID() + '/ensure', { projectName }, 403);
+      const { view_id: projectId } = await cloudRequest(cloud, `/api/workspace/${workspaceId}/page-view`, {
+        method: 'POST', token: alice.token, data: { parent_view_id: workspaceId, layout: 0, name: projectName },
+      });
+      const project = '/projects/' + projectId;
+      const sharing = await request(cloud, `/api/sharing/workspace/${workspaceId}/view/${projectId}`, { token: alice.token });
+      if (sharing.code !== 0) {
+        assert.equal(sharing.code, 1067);
+        assert.match(sharing.message, /does not support guest editors/i);
+        // The pinned server has no guest API. Members already see workspace-public pages.
+        const visible = await cloudRequest(cloud, `/api/workspace/${workspaceId}/page-view/${projectId}`, { token: bob.token });
+        assert.equal(visible.view.view_id, projectId);
+      }
+      const { room } = await post(alice, project + '/ensure', { projectName });
+      const path = '/rooms/' + room.id;
+      await call(bob, project, { status: 404 }, replica);
+      const { contact: pending } = await post(alice, project + '/contacts', {
+        contact: { displayName: 'Bob', email: bob.email, source: 'outlook' },
+        role: 'member', roleLabel: 'QA', inChargeOf: 'Release checks',
+      });
+      assert.equal(pending.userId, null);
+      assert.equal(pending.workspaceMember, false);
+      await call(bob, project, { status: 404 }, replica);
+      await post(alice, project + '/reconcile', {});
+      await call(bob, path, { status: 404 }, replica);
+      await bobClient.ask('subscribe', { workspaceId, roomId: room.id }, 'error', 'not_found');
+      const contact = await call(alice, project + '/contacts/' + pending.contactId, {
+        method: 'PATCH', data: { role: 'member', accessEmail: bob.email },
+      });
+      assert.equal(contact.userId, bob.id);
+      await bobClient.event('project_membership_changed', e => e.projectId === projectId && e.action === 'added');
+      await bobClient.ask('subscribe', { workspaceId, roomId: room.id }, 'subscribed');
+      await post(bob, project + '/reconcile', {}, 403, replica);
+      await post(alice, project + '/reconcile', {});
+      const roster = await call(bob, project + '/contacts', {}, replica);
+      assert.equal(roster.find(c => c.userId === bob.id).inChargeOf, 'Release checks');
+      const send = (text, replyToSeq) => post(alice, path + '/messages', { clientRequestId: randomUUID(), text, replyToSeq });
+      const { message: root } = await send('Ready?');
+      await bobClient.event('message', e => e.message.roomId === room.id && e.message.text === root.text);
+      const { message: reply } = await send('Yes', root.seq);
+      assert.equal((await send('Confirmed', reply.seq)).message.replyToSeq, root.seq);
+      await post(alice, path + '/messages/' + root.seq + '/reactions', { emoji: '👍' });
+      await bobClient.event('message_reaction_changed', e => e.roomId === room.id && e.reactions[0]?.userIds.includes(alice.id));
+      const rowId = randomUUID();
+      await post(alice, project + '/kanban-sync', {
+        clientRequestId: randomUUID(), viewId: randomUUID(), rowId, taskTitle: 'Ship',
+        kind: 'status_changed', status: 'Done', assignees: [{ name: 'Bob', email: bob.email }], postToChat: true,
+      });
+      const update = await bobClient.event('project_kanban_updated', e => e.rowId === rowId);
+      assert.equal(update.status, 'Done');
+      assert.equal(update.assignees[0].email, bob.email);
+      await bobClient.event('message', e => e.message.roomId === room.id && e.message.messageKind === 'kanban');
+      const bot = { botId: 'main', displayName: 'Main Bot', capabilities: ['notes.read'], isMainBot: true };
+      const contribution = await post(bob, path + '/bots', bot, 200, replica);
+      assert.equal(contribution.isMainBot, true);
+      await call(alice, project, { method: 'PATCH', data: { mainBotEnabled: false } });
+      assert.equal((await call(bob, path, {}, replica)).bots.length, 0);
+      await post(bob, path + '/bots', bot, 409, replica);
+      await call(alice, project + '/contacts/' + contact.contactId, { method: 'DELETE', status: 204 });
+      await bobClient.event('access_revoked', e => e.roomId === room.id);
+      await call(bob, project, { status: 404 }, replica);
+    });
+
     await t.test('participant removal revokes access and contributions on the other replica', async () => {
       const { run } = await post(alice, shared + '/messages', {
         clientRequestId: 'cancel-when-removed', text: 'Cancel this', mentionContributionId: bobBot.id,

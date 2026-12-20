@@ -2,6 +2,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import { IpcChannel as C, type HypertaskApi } from '@shared/api';
 import { HyperCloudChannel as Cloud } from '@shared/HyperCloud';
+import { HyperProjectsChannel as Projects } from '@shared/HyperProjectCollab';
 import { HyperRemindersChannel as Reminders } from '@shared/HyperReminders';
 import { HyperBotsChannel as B } from '@shared/HyperBots';
 import { HyperAppsChannel as Apps } from '@shared/HyperApps';
@@ -89,6 +90,28 @@ const api: HypertaskApi = {
     act: action => hubRead(Cloud.Act, action),
     approvals: () => hubRead(Cloud.Approvals),
     onEvent: listener => on(Cloud.Event, listener),
+  },
+  hyperProjects: {
+    listContacts: (workspaceId, query) => hubRead(Projects.Act, { type: 'listContacts', workspaceId, ...(query !== undefined ? { query } : {}) }),
+    createContact: (workspaceId, input) => hubRead(Projects.Act, { type: 'createContact', workspaceId, input }),
+    updateContact: (workspaceId, contactId, patch) => hubRead(Projects.Act, { type: 'updateContact', workspaceId, contactId, patch }),
+    deleteContact: (workspaceId, contactId) => hubRead(Projects.Act, { type: 'deleteContact', workspaceId, contactId }),
+    searchDirectory: (workspaceId, query) => hubRead(Projects.Act, { type: 'searchDirectory', workspaceId, query }),
+    getProjectState: (workspaceId, projectId, projectName) => hubRead(Projects.Act, { type: 'getProjectState', workspaceId, projectId, ...(projectName !== undefined ? { projectName } : {}) }),
+    updateProjectSettings: (workspaceId, projectId, patch) => hubRead(Projects.Act, { type: 'updateProjectSettings', workspaceId, projectId, patch }),
+    addProjectContact: (workspaceId, projectId, input, projectName) => hubRead(Projects.Act, { type: 'addProjectContact', workspaceId, projectId, input, ...(projectName !== undefined ? { projectName } : {}) }),
+    updateProjectContact: (workspaceId, projectId, contactId, patch) => hubRead(Projects.Act, { type: 'updateProjectContact', workspaceId, projectId, contactId, patch }),
+    removeProjectContact: (workspaceId, projectId, contactId) => hubRead(Projects.Act, { type: 'removeProjectContact', workspaceId, projectId, contactId }),
+    assignProjectBot: (workspaceId, projectId, botId, displayName, capabilities) => hubRead(Projects.Act, { type: 'assignProjectBot', workspaceId, projectId, botId, ...(displayName !== undefined ? { displayName } : {}), ...(capabilities !== undefined ? { capabilities } : {}) }),
+    revokeProjectBot: (workspaceId, projectId, botIdOrContributionId) => hubRead(Projects.Act, { type: 'revokeProjectBot', workspaceId, projectId, botIdOrContributionId }),
+    loadEarlierMessages: (workspaceId, projectId, beforeSeq) => hubRead(Projects.Act, { type: 'loadEarlierMessages', workspaceId, projectId, beforeSeq }),
+    sendMessage: (workspaceId, projectId, input) => hubRead(Projects.Act, { type: 'sendMessage', workspaceId, projectId, input }),
+    toggleReaction: (workspaceId, projectId, seq, emoji) => hubRead(Projects.Act, { type: 'toggleReaction', workspaceId, projectId, seq, emoji }),
+    sendTyping: (workspaceId, projectId, typing) => hubRead(Projects.Act, { type: 'sendTyping', workspaceId, projectId, typing }),
+    broadcastKanbanUpdate: (workspaceId, projectId, input, projectName) => hubRead(Projects.Act, { type: 'broadcastKanbanUpdate', workspaceId, projectId, input, ...(projectName !== undefined ? { projectName } : {}) }),
+    subscribeProject: (workspaceId, projectId) => hubRead(Projects.Act, { type: 'subscribeProject', workspaceId, projectId }),
+    unsubscribeProject: (workspaceId, projectId) => hubRead(Projects.Act, { type: 'unsubscribeProject', workspaceId, projectId }),
+    onEvent: listener => on(Projects.Event, listener),
   },
   taskHub: {
     previewStatus: request => ipcRenderer.invoke(H.PreviewStatus, request),

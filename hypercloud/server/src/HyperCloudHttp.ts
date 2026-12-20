@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Pool } from 'pg';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { HyperCloudFault, HyperCloudMissing, HyperCloudUnauthorized, verifyHyperCloudToken } from './HyperCloudAuth.js';
 import type { HyperCloudMembership } from './HyperCloudAuth.js';
 import { logHyperCloud } from './HyperCloudConfig.js';
@@ -8,7 +8,8 @@ import { HyperCloudRest as R } from './HyperCloudProtocol.js';
 import type { HyperCloudRooms } from './HyperCloudRooms.js';
 import type { HyperCloudSchedules } from './HyperCloudSchedules.js';
 import type { HyperCloudReminders } from './HyperCloudReminders.js';
-import { hyperCloudReminderChange } from './HyperCloudReminderProtocol.js';
+import type { HyperCloudProjects } from './HyperCloudProjects.js';
+import { hyperCloudReminderChange, postgresText } from './HyperCloudReminderProtocol.js';
 import { HyperCloudId } from './HyperCloudProtocol.js';
 
 export const maxHyperCloudBody = 73_728;
@@ -86,6 +87,7 @@ interface HttpServices {
   rooms: HyperCloudRooms;
   schedules: HyperCloudSchedules;
   reminders: HyperCloudReminders;
+  projects?: HyperCloudProjects;
 }
 
 export function hyperCloudHttp(services: HttpServices) {
@@ -110,13 +112,16 @@ export function hyperCloudHttp(services: HttpServices) {
       services.rate.check(identity.userId);
       const root = hyperCloudApi + '/workspaces/';
       if (!url.pathname.startsWith(root)) throw HyperCloudMissing();
-      const [workspaceId, resource, id, action, itemId, ...rest] = url.pathname.slice(root.length).split('/');
-      if (rest.length || (resource !== 'rooms' && resource !== 'schedules' && resource !== 'members' && resource !== 'reminders')) throw HyperCloudMissing();
+      const [workspaceId, resource, id, action, itemId, subAction, ...rest] = url.pathname.slice(root.length).split('/');
+      if (rest.length || (
+        resource !== 'rooms' && resource !== 'schedules' && resource !== 'members' &&
+        resource !== 'reminders' && resource !== 'contacts' && resource !== 'projects'
+      )) throw HyperCloudMissing();
       const actor = { ...parseHyperCloudInput(R.workspaceParams, { workspaceId }), userId: identity.userId };
       await services.membership.require(identity, actor.workspaceId, method !== 'GET');
 
       if (resource === 'reminders') {
-        if (action !== undefined) throw HyperCloudMissing();
+        if (action !== undefined || subAction !== undefined) throw HyperCloudMissing();
         if (id === undefined && method === 'GET') return respond(res, 200, await services.reminders.list(actor));
         if (id !== undefined && method === 'PUT') {
           const reminderId = parseHyperCloudInput(HyperCloudId, id);
@@ -130,6 +135,69 @@ export function hyperCloudHttp(services: HttpServices) {
         if (id === undefined && method === 'GET') return respond(res, 200, await services.rooms.members(actor.workspaceId, actor.userId));
         throw HyperCloudMissing();
       }
+      if (resource === 'contacts') {
+        if (!services.projects || action !== undefined || subAction !== undefined) throw HyperCloudMissing();
+        if (id === undefined && method === 'GET') {
+          const query = parseHyperCloudInput(
+            z.string().trim().max(120).refine(postgresText).optional(),
+            url.searchParams.get('query') ?? undefined,
+          );
+          return respond(res, 200, await services.projects.listContacts(actor, query || undefined));
+        }
+        if (id === undefined && method === 'POST') {
+          return respond(res, 201, await services.projects.createContact(actor, await body(req, R.createContact)));
+        }
+        const key = { userId: actor.userId, ...parseHyperCloudInput(R.contactParams, { workspaceId, contactId: id }) };
+        if (method === 'PATCH') {
+          return respond(res, 200, await services.projects.updateContact(key, await body(req, R.updateContact)));
+        }
+        if (method === 'DELETE') {
+          await services.projects.deleteContact(key);
+          return respond(res, 204);
+        }
+        throw HyperCloudMissing();
+      }
+      if (resource === 'projects') {
+        if (!services.projects || subAction !== undefined) throw HyperCloudMissing();
+        if (id === undefined && method === 'GET') return respond(res, 200, await services.projects.listProjects(actor));
+        const project = parseHyperCloudInput(R.projectParams, { workspaceId, projectId: id });
+        const key = {
+          userId: actor.userId, ...project,
+          hasProjectPath: (uid?: string) => services.membership.hasProjectPath(identity, project.workspaceId, project.projectId, uid),
+          sharedProjectEmails: (access?: 'read' | 'full') => services.membership.sharedProjectEmails(identity, project.workspaceId, project.projectId, access),
+        };
+        if (action === undefined && method === 'GET') {
+          return respond(res, 200, await services.projects.getProject(key));
+        }
+        if (action === undefined && method === 'PATCH') {
+          return respond(res, 200, await services.projects.updateProject(key, await body(req, R.updateProject)));
+        }
+        if (action === 'ensure' && itemId === undefined && method === 'POST') {
+          return respond(res, 200, await services.projects.ensureProject(key, await body(req, R.ensureProject)));
+        }
+        if (action === 'reconcile' && itemId === undefined && method === 'POST') {
+          return respond(res, 200, await services.projects.reconcileProject(key));
+        }
+        if (action === 'contacts' && itemId === undefined && method === 'GET') {
+          return respond(res, 200, await services.projects.listProjectContacts(key));
+        }
+        if (action === 'contacts' && itemId === undefined && method === 'POST') {
+          return respond(res, 200, await services.projects.addProjectContact(key, await body(req, R.addProjectContact)));
+        }
+        if (action === 'contacts' && itemId !== undefined && method === 'PATCH') {
+          const params = { ...key, ...parseHyperCloudInput(R.projectContactParams, { ...project, contactId: itemId }) };
+          return respond(res, 200, await services.projects.updateProjectContact(params, await body(req, R.updateProjectContact)));
+        }
+        if (action === 'contacts' && itemId !== undefined && method === 'DELETE') {
+          const params = { ...key, ...parseHyperCloudInput(R.projectContactParams, { ...project, contactId: itemId }) };
+          await services.projects.removeProjectContact(params);
+          return respond(res, 204);
+        }
+        if (action === 'kanban-sync' && itemId === undefined && method === 'POST') {
+          return respond(res, 200, await services.projects.kanbanSync(key, await body(req, R.kanbanSync)));
+        }
+        throw HyperCloudMissing();
+      }
       if (resource === 'rooms') {
         if (id === undefined && method === 'GET') return respond(res, 200, await services.rooms.list(actor.workspaceId, actor.userId));
         if (id === undefined && method === 'POST') {
@@ -137,6 +205,12 @@ export function hyperCloudHttp(services: HttpServices) {
           return respond(res, 201, await services.rooms.create(actor.workspaceId, actor.userId, input.name));
         }
         const key = { userId: actor.userId, ...parseHyperCloudInput(R.roomParams, { workspaceId, roomId: id }) };
+        if (action === 'messages' && itemId !== undefined && subAction === 'reactions' && method === 'POST') {
+          const params = parseHyperCloudInput(R.reactionParams, { ...key, seq: itemId });
+          const input = await body(req, R.toggleReaction);
+          return respond(res, 200, await services.rooms.toggleReaction(key, params.seq, input.emoji));
+        }
+        if (subAction !== undefined) throw HyperCloudMissing();
         if (action === undefined && method === 'GET') return respond(res, 200, await services.rooms.detail(key));
         if (action === 'messages' && itemId === undefined && method === 'GET') {
           const query = parseHyperCloudInput(R.history, Object.fromEntries(url.searchParams));
@@ -164,6 +238,7 @@ export function hyperCloudHttp(services: HttpServices) {
           return respond(res, 204);
         }
       } else {
+        if (subAction !== undefined) throw HyperCloudMissing();
         if (id === undefined && method === 'GET') return respond(res, 200, await services.schedules.list(actor));
         if (id === undefined && method === 'POST') {
           return respond(res, 201, await services.schedules.create(actor, await body(req, R.createSchedule)));

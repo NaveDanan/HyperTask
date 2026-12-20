@@ -23,8 +23,12 @@ import { HyperBoardColumn } from './board/HyperBoardColumn';
 import { HyperBoardCard } from './board/HyperBoardCard';
 import { HyperBoardCardDetail } from './board/HyperBoardCardDetail';
 import { useHyperReminderRow } from '@/features/hyper-reminders/useHyperReminderRow';
+import { hyperMentionPeople } from '@/features/hyper-people/hyperMentions';
+import { hyperIsPeopleField } from '@/features/hyper-people/HyperPeopleProperty';
+import { resolveHyperProjectForViewId } from '@/features/hyper-project-chat/HyperProjectChatStore';
+import { useWorkspaceStore } from '@/features/sidebar/stores/workspace-store';
 import { HyperBoardDragMonitor } from './board/HyperBoardDragMonitor';
-import { hyperBoardCreateOptions, hyperBoardDefaultFields, hyperBoardFieldsInitialized, hyperBoardGroupField, hyperBoardGroupFields, hyperBoardGroupName, hyperBoardOrderedGroups, hyperBoardPersistMove, hyperBoardValue, hyperBoardVisibleFields, type HyperBoardValue } from './board/hyperBoardModel';
+import { hyperBoardCreateOptions, hyperBoardDefaultFields, hyperBoardFieldsInitialized, hyperBoardGroupField, hyperBoardGroupFields, hyperBoardGroupName, hyperBoardOrderedGroups, hyperBoardPersistMove, hyperBoardTitle, hyperBoardValue, hyperBoardVisibleFields, type HyperBoardValue } from './board/hyperBoardModel';
 import { hyperBoardGroupDot } from './board/hyperBoardColors';
 
 export interface HyperBoardViewProps extends HyperDatabaseViewProps {
@@ -56,6 +60,9 @@ export function HyperBoardView({ controller, state: databaseState, embeddedHeade
   const focusReturn = useRef<HTMLElement | null>(null);
   const initialized = useRef(false);
   const grouping = useRef(false);
+  const workspaceId = useWorkspaceStore(s => s.currentWorkspace?.workspaceId ?? '');
+  const selfUserId = useWorkspaceStore(s => (s.userProfile?.id != null ? String(s.userProfile.id) : ''));
+  const [owningProject, setOwningProject] = useState<{ projectId: string; projectName: string } | null>(null);
   const groupField = hyperBoardGroupField(state);
   const fields = useMemo(() => hyperBoardVisibleFields(state), [state.fields, state.view]);
   const groups = useMemo(() => hyperBoardOrderedGroups(state.groups), [state.groups]);
@@ -88,6 +95,35 @@ export function HyperBoardView({ controller, state: databaseState, embeddedHeade
 
   useEffect(() => { const timer = setTimeout(() => setQuery(search), 150); return () => clearTimeout(timer); }, [search]);
   useEffect(() => { if (!active && !moving) setValue(authoritative); }, [state.revision, authoritative, active, moving]);
+  useEffect(() => {
+    let alive = true;
+    void resolveHyperProjectForViewId(controller.viewId).then(found => {
+      if (alive) setOwningProject(found);
+    });
+    return () => { alive = false; };
+  }, [controller.viewId]);
+  useEffect(() => {
+    const api = typeof window !== 'undefined' ? window.hypertask?.hyperProjects : undefined;
+    if (!workspaceId || !owningProject?.projectId || !api?.subscribeProject) return;
+    void api.subscribeProject(workspaceId, owningProject.projectId).catch(() => {});
+    return () => {
+      void api.unsubscribeProject?.(workspaceId, owningProject.projectId)?.catch(() => {});
+    };
+  }, [workspaceId, owningProject?.projectId]);
+  useEffect(() => {
+    const api = typeof window !== 'undefined' ? window.hypertask?.hyperProjects : undefined;
+    if (!api?.onEvent) return;
+    return api.onEvent(event => {
+      if (event.type !== 'project_kanban_updated' || event.workspaceId !== workspaceId) return;
+      if (event.viewId === controller.viewId) {
+        if (selfUserId && event.actorUserId === selfUserId) return;
+      } else if (!controller.state.rows[event.rowId] && !controller.state.views.some(view => view.id === event.viewId)) {
+        return;
+      }
+      controller.invalidateRow(event.rowId);
+      void controller.refresh();
+    });
+  }, [controller, workspaceId, selfUserId]);
   useEffect(() => {
     if (state.status !== 'ready') return;
     // Preload a small card viewport; search uses the retained scan above.
@@ -127,7 +163,38 @@ export function HyperBoardView({ controller, state: databaseState, embeddedHeade
   const commit = (next: HyperBoardValue, meta: KanbanCommitMeta<string>) => {
     if (meta.kind === 'column' && groups.find(group => group.groupId === meta.overContainer)?.isDefault) { setValue(meta.previousValue); return; }
     setMoving(true);
-    void hyperBoardPersistMove(controller, next, meta).catch(async () => {
+    void hyperBoardPersistMove(controller, next, meta).then(() => {
+      if (meta.kind === 'item' && meta.activeContainer !== meta.overContainer) {
+        const api = typeof window !== 'undefined' ? window.hypertask?.hyperProjects : undefined;
+        if (!api?.broadcastKanbanUpdate || !workspaceId) return;
+        const rowId = String(meta.event.active.id);
+        const targetGroup = groups.find(g => g.groupId === meta.overContainer);
+        const status = targetGroup ? hyperBoardGroupName(targetGroup, groupField?.type === FieldType.Checkbox) : meta.overContainer;
+        const taskTitle = hyperBoardTitle(controller.state, rowId) || tr('hyperDatabase.untitled');
+        const peopleField = controller.state.fields.find(f => hyperIsPeopleField(f.proto));
+        const peopleCell = peopleField ? controller.state.cells[rowId]?.[peopleField.id] : undefined;
+        const assignees = peopleCell?.kind === 'text' ? hyperMentionPeople(peopleCell.text).map(p => ({ name: p.name, email: p.email })) : [];
+        void (async () => {
+          const project = owningProject ?? (await resolveHyperProjectForViewId(controller.viewId));
+          if (!project) return;
+          await api.broadcastKanbanUpdate(
+            workspaceId,
+            project.projectId,
+            {
+              clientRequestId: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `kb-${Date.now()}`,
+              viewId: controller.viewId,
+              rowId,
+              taskTitle,
+              kind: 'status_changed',
+              status,
+              assignees,
+              postToChat: true,
+            },
+            project.projectName || undefined,
+          );
+        })().catch(() => {});
+      }
+    }).catch(async () => {
       setValue(meta.previousValue);
       toast.error(meta.kind === 'column' ? tr('hyperDatabase.moveGroupError') : tr('hyperDatabase.moveCardError'));
       await controller.refresh();

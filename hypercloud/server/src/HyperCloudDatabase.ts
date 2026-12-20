@@ -4,7 +4,8 @@ import type { Pool, PoolClient, QueryResultRow } from 'pg';
 import type { HyperCloudConfig } from './HyperCloudConfig.js';
 import { logHyperCloud } from './HyperCloudConfig.js';
 import type {
-  HyperCloudEvent, HyperCloudRunStatus, HyperCloudWorkerRun, HyperCloudMessage, HyperCloudScheduleInput,
+  HyperCloudEvent, HyperCloudMessageKind, HyperCloudMessageReaction, HyperCloudRunStatus,
+  HyperCloudWorkerRun, HyperCloudMessage, HyperCloudScheduleInput,
 } from './HyperCloudProtocol.js';
 
 export function hyperCloudConnection(config: HyperCloudConfig) {
@@ -115,6 +116,7 @@ export interface HyperCloudRoomRow {
   seq: string;
   created_at: Date;
   role: 'owner' | 'member';
+  project_id?: string | null;
 }
 
 export interface HyperCloudMessageRow {
@@ -128,6 +130,9 @@ export interface HyperCloudMessageRow {
   created_at: Date;
   mention_id: string | null;
   client_request_id: string | null;
+  reply_to_seq?: string | null;
+  message_kind?: HyperCloudMessageKind;
+  metadata?: Record<string, unknown> | null;
 }
 export interface HyperCloudBotRow {
   id: string;
@@ -136,6 +141,7 @@ export interface HyperCloudBotRow {
   display_name: string;
   capabilities: string[];
   available: boolean;
+  is_main_bot?: boolean;
 }
 export interface HyperCloudRunRow {
   id: string;
@@ -180,13 +186,20 @@ export interface HyperCloudScheduleRow {
 export const liveRunSql = "status IN ('queued', 'claimed', 'awaiting_owner_approval', 'running')";
 
 export function roomView(row: HyperCloudRoomRow) {
-  return { id: row.id, workspaceId: row.workspace_id, name: row.name, createdAt: row.created_at.toISOString() };
+  return {
+    id: row.id, workspaceId: row.workspace_id, name: row.name,
+    createdAt: row.created_at.toISOString(), projectId: row.project_id ?? null,
+  };
 }
 
-export function messageView(row: HyperCloudMessageRow): HyperCloudMessage {
+export function messageView(row: HyperCloudMessageRow, reactions: HyperCloudMessageReaction[] = []): HyperCloudMessage {
   return {
     roomId: row.room_id, seq: Number(row.seq), text: row.text, createdAt: row.created_at.toISOString(), runId: row.run_id,
     clientRequestId: row.client_request_id,
+    replyToSeq: row.reply_to_seq == null ? null : Number(row.reply_to_seq),
+    messageKind: row.message_kind ?? 'chat',
+    metadata: row.metadata ?? null,
+    reactions,
     author: row.bot_id === null
       ? { kind: 'user', userId: row.author_id }
       : { kind: 'bot', botId: row.bot_id, ownerId: row.author_id, displayName: row.display_name! },
@@ -196,7 +209,7 @@ export function messageView(row: HyperCloudMessageRow): HyperCloudMessage {
 export function botView(row: HyperCloudBotRow) {
   return {
     id: row.id, ownerId: row.owner_id, botId: row.bot_id, displayName: row.display_name,
-    capabilities: row.capabilities, available: row.available,
+    capabilities: row.capabilities, available: row.available, isMainBot: Boolean(row.is_main_bot),
   };
 }
 

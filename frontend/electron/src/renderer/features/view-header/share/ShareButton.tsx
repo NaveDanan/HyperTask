@@ -3,7 +3,7 @@ import { useStore } from 'zustand';
 import { ViewLayoutPB, type ViewPB } from '@shared/protobuf/hyper-folder/view_pb';
 import { FolderEventGetView } from '@/backend/events';
 import { useTr } from '@/i18n';
-import { CalendarDays, Check, Copy, FileCode, FileText, Globe, Link, SquareArrowOutUpRight, SquareKanban, Table2, type LucideIcon } from 'lucide-react';
+import { CalendarDays, Check, Copy, FileCode, FileText, Globe, Link, SquareArrowOutUpRight, SquareKanban, Table2, Users, type LucideIcon } from 'lucide-react';
 import { floatingSurfaceClass, MenuLabel } from '@/components/app/menu-row';
 import { Badge } from '@/components/reui/badge';
 import { Button } from '@/components/ui/button';
@@ -22,6 +22,12 @@ import {
   type ShareStore,
 } from './share-store';
 import { generatePublishName } from './publish-name';
+import {
+  fetchHyperProjectContacts,
+  requestHyperProjectTab,
+  resolveHyperProjectForViewId,
+} from '@/features/hyper-project-chat/HyperProjectChatStore';
+import { tabsActions } from '@/features/tabs/tabs-store';
 
 type ShareMenuTab = 'share' | 'publish' | 'exportAs';
 
@@ -120,9 +126,28 @@ function ShareTab({ store }: { store: ShareStore }) {
   const { tr } = useTr();
   const { workspaceId, viewId } = useStore(store);
   const [url, setUrl] = useState('');
+  const [projectInfo, setProjectInfo] = useState<{ projectId: string; projectName: string; count: number } | null>(null);
   useEffect(() => {
     void buildShareUrl(workspaceId, viewId).then(setUrl);
   }, [workspaceId, viewId]);
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const project = await resolveHyperProjectForViewId(viewId);
+      if (!alive || !project) return;
+      const contacts = workspaceId ? await fetchHyperProjectContacts(workspaceId, project.projectId) : [];
+      if (alive) setProjectInfo({ ...project, count: contacts.length });
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [workspaceId, viewId]);
+  const openProjectContacts = async () => {
+    const projectId = projectInfo?.projectId ?? viewId;
+    const result = await FolderEventGetView({ value: projectId });
+    if (result.ok) tabsActions.openView(result.value);
+    requestHyperProjectTab(projectId, 'contacts');
+  };
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center gap-1.5 text-sm font-medium"><Link className="size-4 text-muted-foreground" />{tr('shareAction.shareTabTitle')}</div>
@@ -136,6 +161,26 @@ function ShareTab({ store }: { store: ShareStore }) {
           }}><Copy className="size-4" />{tr('button.copyLink')}</InputGroupButton>
         </InputGroupAddon>
       </InputGroup>
+      {projectInfo && (
+        <div className="mt-1 flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted">
+              <Users className="size-4 text-muted-foreground" />
+            </span>
+            <div className="min-w-0">
+              <p className="truncate text-xs font-medium text-foreground">{tr('hyperProjectChat.share.contactsAndRoles')}</p>
+              <p className="truncate text-2xs text-muted-foreground">
+                {projectInfo.count === 1
+                  ? tr('hyperProjectChat.share.contactsCountOne')
+                  : tr('hyperProjectChat.share.contactsCountOther', { namedArgs: { count: projectInfo.count } })}
+              </p>
+            </div>
+          </div>
+          <Button type="button" variant="outline" size="sm" className="shrink-0 text-xs" onClick={() => void openProjectContacts()}>
+            {tr('hyperProjectChat.share.openContacts')}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

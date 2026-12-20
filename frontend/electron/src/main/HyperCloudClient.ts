@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { WebSocket } from 'ws';
 import {
-  HyperCloudEvent, HyperCloudRestResponse as Response, HyperCloudWsRequest, HyperCloudWsResponse,
+  HyperCloudEvent, HyperCloudId, HyperCloudRestResponse as Response, HyperCloudWsRequest, HyperCloudWsResponse,
   type HyperCloudContext, type HyperCloudDesktopEvent, type HyperCloudWorkspace,
 } from '@shared/HyperCloud';
 import type { HyperCloudSession } from './HyperCloudSession';
@@ -9,7 +9,20 @@ import type { HyperCloudSession } from './HyperCloudSession';
 type Command = Exclude<HyperCloudWsRequest, { type: 'auth' }>;
 type Request = Command extends infer T ? T extends Command ? Omit<T, 'requestId'> : never : never;
 type ReplyType = Exclude<HyperCloudWsResponse, HyperCloudEvent>['type'];
-type Subscription = { workspaceId: string; roomId: string; afterSeq: number };
+type Subscription = { workspaceId: string; roomId: string; afterSeq: number; refCount: number; live: boolean };
+
+const MAX_SUBSCRIPTIONS = 32;
+const MAX_REST_BODY_BYTES = 72 * 1024;
+const RAW_EVENT_TYPES = new Set([
+  'contacts_changed',
+  'project_contacts_changed',
+  'project_membership_changed',
+  'project_channel_changed',
+  'project_kanban_updated',
+  'message_reaction_changed',
+  'typing',
+]);
+const subKey = (workspaceId: string, roomId: string) => `${workspaceId}:${roomId}`;
 
 export class HyperCloudError extends Error {
   constructor(readonly code: string, readonly status?: number) { super(code); }
@@ -29,9 +42,10 @@ export class HyperCloudClient {
   private sessionTransitions = 0;
   private syncing?: Promise<void>;
   private lifetime = new AbortController();
-  private subscription?: Subscription;
+  private readonly subscriptions = new Map<string, Subscription>();
   private readonly pending = new Map<string, { resolve: (value: HyperCloudWsResponse) => void; reject: (error: Error) => void }>();
   private readonly listeners = new Set<(event: HyperCloudDesktopEvent) => void>();
+  private readonly rawListeners = new Set<(event: Record<string, unknown>) => void>();
   private readonly tick = setInterval(() => { void this.refresh(); }, 4000);
 
   constructor(private readonly options: {
@@ -44,6 +58,17 @@ export class HyperCloudClient {
   onEvent(listener: (event: HyperCloudDesktopEvent) => void) {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
+  }
+
+  onRawEvent(listener: (event: Record<string, unknown>) => void) {
+    this.rawListeners.add(listener);
+    return () => { this.rawListeners.delete(listener); };
+  }
+
+  private emitRaw(event: Record<string, unknown>) {
+    for (const listener of this.rawListeners) {
+      try { listener(event); } catch { /* best effort */ }
+    }
   }
 
   emit(event: HyperCloudDesktopEvent) {
@@ -72,7 +97,7 @@ export class HyperCloudClient {
   invalidate() {
     this.generation++;
     this.syncing = undefined;
-    this.subscription = undefined;
+    this.subscriptions.clear();
     this.workspaces = [];
     this.setSession(null);
   }
@@ -118,7 +143,7 @@ export class HyperCloudClient {
 
   private setSession(session: HyperCloudSession | null) {
     if (!session || this.session?.userId !== session.userId) {
-      this.subscription = undefined;
+      this.subscriptions.clear();
       this.workspaces = [];
     }
     this.session = session;
@@ -135,6 +160,7 @@ export class HyperCloudClient {
     this.socket = undefined;
     this.authenticated = false;
     this.connected = false;
+    for (const sub of this.subscriptions.values()) sub.live = false;
     clearTimeout(this.retry);
     this.retry = undefined;
     clearTimeout(this.keepAlive);
@@ -174,14 +200,29 @@ export class HyperCloudClient {
       if (this.socket !== socket) return;
       try {
         if (binary) throw new Error('Invalid frame');
-        this.receive(socket, session, HyperCloudWsResponse.parse(JSON.parse(raw.toString())));
+        const parsed: unknown = JSON.parse(raw.toString());
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid frame');
+        const record = parsed as Record<string, unknown>;
+        const known = HyperCloudWsResponse.safeParse(parsed);
+        if (known.success) {
+          this.receive(socket, session, known.data, record);
+          return;
+        }
+        if (typeof record.type === 'string' && RAW_EVENT_TYPES.has(record.type)) {
+          if (record.type === 'access_revoked' && typeof record.workspaceId === 'string' && typeof record.roomId === 'string') {
+            this.subscriptions.delete(subKey(record.workspaceId, record.roomId));
+          }
+          this.emitRaw(record);
+          return;
+        }
+        throw new Error('Invalid frame');
       } catch {
         socket.terminate();
       }
     });
   }
 
-  private receive(socket: WebSocket, session: HyperCloudSession, frame: HyperCloudWsResponse) {
+  private receive(socket: WebSocket, session: HyperCloudSession, frame: HyperCloudWsResponse, rawRecord: Record<string, unknown>) {
     if (frame.type === 'authenticated') {
       if (frame.userId !== session.userId || this.authenticated) return socket.terminate();
       this.authenticated = true;
@@ -201,11 +242,16 @@ export class HyperCloudClient {
     }
     const event = HyperCloudEvent.safeParse(frame);
     if (!event.success) return;
-    const sub = this.subscription;
     const value = event.data;
-    if (value.type === 'message' && sub?.roomId === value.message.roomId) sub.afterSeq = value.message.seq;
-    if (value.type === 'access_revoked' && sub?.roomId === value.roomId) this.subscription = undefined;
+    if (value.type === 'message') {
+      const sub = this.subscriptions.get(subKey(value.workspaceId, value.message.roomId));
+      if (sub && value.message.seq > sub.afterSeq) sub.afterSeq = value.message.seq;
+    }
+    if (value.type === 'access_revoked') {
+      this.subscriptions.delete(subKey(value.workspaceId, value.roomId));
+    }
     this.emit(value);
+    this.emitRaw(rawRecord);
   }
 
   ask<T extends ReplyType>(input: Request, type: T): Promise<Extract<HyperCloudWsResponse, { type: T }>> {
@@ -230,69 +276,112 @@ export class HyperCloudClient {
     });
   }
 
-  async subscribe(subscription: Subscription) {
-    const old = this.subscription;
-    this.subscription = subscription;
-    if (old && old.roomId !== subscription.roomId) await this.unfollow(old);
+  sendTyping(workspaceId: string, roomId: string, typing: boolean) {
+    const socket = this.socket;
+    if (!this.connected || !this.authenticated || socket?.readyState !== WebSocket.OPEN) return;
+    if (!HyperCloudId.safeParse(workspaceId).success || !HyperCloudId.safeParse(roomId).success) return;
+    const frame = JSON.stringify({ type: 'typing', requestId: randomUUID(), workspaceId, roomId, typing });
+    socket.send(frame, () => { /* best effort */ });
+  }
+
+  async subscribe(input: { workspaceId: string; roomId: string; afterSeq: number }) {
+    const key = subKey(input.workspaceId, input.roomId);
+    const existing = this.subscriptions.get(key);
+    if (existing) {
+      existing.refCount++;
+      if (input.afterSeq > existing.afterSeq) existing.afterSeq = input.afterSeq;
+      if (this.connected && !existing.live && !await this.follow(existing)) {
+        throw new HyperCloudError('live_updates_unavailable');
+      }
+      return;
+    }
+    if (this.subscriptions.size >= MAX_SUBSCRIPTIONS) {
+      throw new HyperCloudError('subscription_limit_reached');
+    }
+    const subscription: Subscription = { ...input, refCount: 1, live: false };
+    this.subscriptions.set(key, subscription);
     // A room that opens without its live feed must say so rather than look current.
-    if (this.connected && this.subscription === subscription && !await this.follow(subscription)) {
+    if (this.connected && this.subscriptions.get(key) === subscription && !await this.follow(subscription)) {
       throw new HyperCloudError('live_updates_unavailable');
     }
   }
 
-  async unsubscribe(key: Omit<Subscription, 'afterSeq'>) {
-    if (this.subscription?.roomId !== key.roomId || this.subscription.workspaceId !== key.workspaceId) return;
-    this.subscription = undefined;
-    await this.unfollow(key);
+  async unsubscribe(keyInput: { workspaceId: string; roomId: string }) {
+    const key = subKey(keyInput.workspaceId, keyInput.roomId);
+    const existing = this.subscriptions.get(key);
+    if (!existing) return;
+    existing.refCount--;
+    if (existing.refCount > 0) return;
+    this.subscriptions.delete(key);
+    await this.unfollow(keyInput);
   }
 
-  private async unfollow(key: Omit<Subscription, 'afterSeq'>) {
+  private async unfollow(key: { workspaceId: string; roomId: string }) {
     if (!this.connected) return;
     await this.ask({ type: 'unsubscribe', workspaceId: key.workspaceId, roomId: key.roomId }, 'unsubscribed').catch(() => {});
   }
 
   /**
-   * Restores the room feed after a reconnect and announces the connection once it is live, so room refreshes
+   * Restores all active room feeds after a reconnect and announces the connection once live, so room refreshes
    * cannot miss updates. Transient failures are retried while this socket lives; each success announces again.
    */
   private async restore(socket: WebSocket) {
-    const subscription = this.subscription;
+    const targets = [...this.subscriptions.values()];
     for (let delay = 1000, first = true; ; delay = Math.min(delay * 2, 15_000), first = false) {
-      const live = !subscription || await this.follow(subscription);
-      if (this.socket !== socket) return;
-      if (live || first) this.emit({ type: 'connection' });
-      if (live || this.subscription !== subscription) return;
+      let pending = false;
+      for (const subscription of targets) {
+        const key = subKey(subscription.workspaceId, subscription.roomId);
+        if (this.subscriptions.get(key) !== subscription || subscription.live) continue;
+        const ok = await this.follow(subscription);
+        if (this.socket !== socket) return;
+        if (!ok && this.subscriptions.get(key) === subscription) pending = true;
+      }
+      if (!pending || first) this.emit({ type: 'connection' });
+      if (!pending) return;
       await new Promise(resolve => setTimeout(resolve, delay));
-      if (this.socket !== socket || this.subscription !== subscription) return;
+      if (this.socket !== socket) return;
     }
   }
 
   private async follow(subscription: Subscription) {
+    const key = subKey(subscription.workspaceId, subscription.roomId);
     try {
-      await this.ask({ type: 'subscribe', ...subscription }, 'subscribed');
+      await this.ask({ type: 'subscribe', workspaceId: subscription.workspaceId, roomId: subscription.roomId, afterSeq: subscription.afterSeq }, 'subscribed');
+      subscription.live = true;
       return true;
     } catch (error) {
+      subscription.live = false;
       if (error instanceof HyperCloudError && ['not_found', 'workspace_access_denied'].includes(error.code)
-          && this.subscription === subscription) {
-        this.subscription = undefined;
+          && this.subscriptions.get(key) === subscription) {
+        this.subscriptions.delete(key);
         this.emit({ type: 'access_revoked', workspaceId: subscription.workspaceId, roomId: subscription.roomId });
       }
       return false;
     }
   }
 
-  async rest<T extends keyof typeof Response>(workspaceId: string, path: string, schema: T, method?: string, body?: unknown, signal?: AbortSignal): Promise<ReturnType<(typeof Response)[T]['parse']>>;
-  async rest(workspaceId: string, path: string, schema: null, method: 'DELETE'): Promise<void>;
-  async rest(workspaceId: string, path: string, schema: keyof typeof Response | null, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<unknown> {
+  private async fetchRaw(workspaceId: string, path: string, method: string, body: unknown, signal?: AbortSignal): Promise<{ response: Response; session: HyperCloudSession }> {
     const session = this.session;
     if (!session || !this.origin) throw new HyperCloudError('sign_in_required');
+    const ws = HyperCloudId.safeParse(workspaceId);
+    if (!ws.success) throw new HyperCloudError('invalid_workspace');
+    if (!path.startsWith('/')) throw new HyperCloudError('invalid_path');
+    const originUrl = new URL(this.origin);
+    const url = new URL('/hypercloud/api/v1/workspaces/' + ws.data + path, originUrl);
+    if (url.origin !== originUrl.origin || !url.pathname.startsWith('/hypercloud/api/v1/workspaces/')) {
+      throw new HyperCloudError('invalid_path');
+    }
+    const serialized = body === undefined ? undefined : JSON.stringify(body);
+    if (serialized !== undefined && Buffer.byteLength(serialized, 'utf8') > MAX_REST_BODY_BYTES) {
+      throw new HyperCloudError('payload_too_large');
+    }
     let response: Response;
     try {
-      response = await this.options.fetch(new URL('/hypercloud/api/v1/workspaces/' + workspaceId + path, this.origin), {
+      response = await this.options.fetch(url, {
         method, redirect: 'error',
         signal: AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(10_000), ...(signal ? [signal] : [])]),
-        headers: { authorization: 'Bearer ' + session.token, ...(body ? { 'content-type': 'application/json' } : {}) },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        headers: { authorization: 'Bearer ' + session.token, ...(serialized !== undefined ? { 'content-type': 'application/json' } : {}) },
+        body: serialized,
       });
     } catch {
       throw new HyperCloudError('offline');
@@ -302,10 +391,27 @@ export class HyperCloudClient {
       const error = Response.error.safeParse(await response.json().catch(() => null));
       throw new HyperCloudError(error.success ? error.data.error : 'service_unavailable', response.status);
     }
+    return { response, session };
+  }
+
+  async rest<T extends keyof typeof Response>(workspaceId: string, path: string, schema: T, method?: string, body?: unknown, signal?: AbortSignal): Promise<ReturnType<(typeof Response)[T]['parse']>>;
+  async rest(workspaceId: string, path: string, schema: null, method: 'DELETE'): Promise<void>;
+  async rest(workspaceId: string, path: string, schema: keyof typeof Response | null, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<unknown> {
+    const { response, session } = await this.fetchRaw(workspaceId, path, method, body, signal);
     if (schema) {
       const data = Response[schema].parse(await response.json());
       if (this.session !== session) throw new HyperCloudError('offline');
       return data;
     }
+  }
+
+  async restJson<T>(workspaceId: string, path: string, schema: { parse(data: unknown): T }, method?: string, body?: unknown, signal?: AbortSignal): Promise<T>;
+  async restJson(workspaceId: string, path: string, schema: null, method?: string, body?: unknown, signal?: AbortSignal): Promise<void>;
+  async restJson<T>(workspaceId: string, path: string, schema: { parse(data: unknown): T } | null, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T | void> {
+    const { response, session } = await this.fetchRaw(workspaceId, path, method, body, signal);
+    if (!schema || response.status === 204) return;
+    const data = schema.parse(await response.json());
+    if (this.session !== session) throw new HyperCloudError('offline');
+    return data;
   }
 }

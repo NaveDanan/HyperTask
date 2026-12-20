@@ -5,7 +5,7 @@ import {
   hyperCloudTransaction, liveRunSql, notifyHyperCloud, one, recordRunChange, workerRunView,
 } from './HyperCloudDatabase.js';
 import type { HyperCloudQuery, HyperCloudRunRow, HyperCloudTransaction } from './HyperCloudDatabase.js';
-import { appendHyperCloudMessage, requireHyperCloudRoom } from './HyperCloudRooms.js';
+import { appendHyperCloudMessage, requireHyperCloudRoom, resolveHyperCloudThreadRoot } from './HyperCloudRooms.js';
 import type { HyperCloudConfig } from './HyperCloudConfig.js';
 import type { HyperCloudWsRequest } from './HyperCloudProtocol.js';
 
@@ -163,9 +163,18 @@ export class HyperCloudWorkers {
           started_at = CASE WHEN $2 = 'running' THEN COALESCE(started_at, clock_timestamp()) ELSE started_at END,
           lease_until = CASE WHEN $4 THEN NULL ELSE lease_until END
         WHERE id = $1 RETURNING *`, [run.id, input.status, progress, terminal]))!;
-      if (run.room_id && input.result) await appendHyperCloudMessage(tx, {
-        workspaceId: run.workspace_id, roomId: run.room_id, authorId: run.owner_id, text: input.result, run,
-      });
+      if (run.room_id && input.result) {
+        let replyToSeq: number | undefined;
+        if (run.trigger_seq !== null) {
+          const trigger = Number(run.trigger_seq);
+          const root = await resolveHyperCloudThreadRoot(tx.db, run.room_id, trigger);
+          if (root !== null && root !== trigger) replyToSeq = root;
+        }
+        await appendHyperCloudMessage(tx, {
+          workspaceId: run.workspace_id, roomId: run.room_id, authorId: run.owner_id,
+          text: input.result, run, replyToSeq,
+        });
+      }
       recordRunChange(tx, updated);
       return workerRunView(updated);
     });
