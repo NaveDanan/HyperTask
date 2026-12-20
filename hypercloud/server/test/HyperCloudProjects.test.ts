@@ -183,7 +183,6 @@ function createMockDb() {
   const events: MockEvent[] = [];
   const notifications: Array<{ workspaceId?: string; roomId?: string | null; seq?: number }> = [];
   const deniedProjectManagers = new Set<string>();
-  const pageReaders = new Set(users.keys());
   const guests = new Set<string>();
   const activeWorkers = new Map<string, { session_id: string; alive_until: Date }>();
   let nextEventId = 1;
@@ -664,14 +663,14 @@ function createMockDb() {
       if (!pc) return { rows: [], rowCount: 0 };
       return { rows: [{ role: pc.role, user_id: contacts.get(pc.contact_id)?.user_id ?? null }], rowCount: 1 };
     }
-    if (normalized.startsWith('SELECT DISTINCT c.user_id, (page.owner_uid')) {
+    if (normalized.startsWith('SELECT DISTINCT c.user_id, u.email,')) {
       const rows = [...new Set(projectContacts
         .filter(pc => hasAccess(pc) && pc.workspace_id === params[0] && pc.project_id === params[1])
         .filter(pc => params[4] == null || params[4] === pc.contact_id)
         .map(pc => contacts.get(pc.contact_id)?.user_id)
         .filter(uid => params[3] == null || uid === params[3])
         .filter((uid): uid is string => uid !== null && uid !== undefined && isMember(String(params[0]), uid) && !findParticipant(String(params[2]), uid)))]
-        .map(user_id => ({ user_id, page_access: pageReaders.has(user_id), workspace_access: !guests.has(user_id) }));
+        .map(user_id => ({ user_id, email: users.get(user_id)!.email, workspace_access: !guests.has(user_id) }));
       return { rows, rowCount: rows.length };
     }
     if (normalized.startsWith('SELECT role, role_label, in_charge_of, responsibilities, favorite, access_email FROM hypercloud.project_contacts')) {
@@ -831,7 +830,7 @@ function createMockDb() {
   const pool = { query: exec, connect: async () => client } as unknown as Pool;
   return {
     pool, users, rooms, participants, contacts, channels, projectContacts, messages, reactions,
-    contributions, runs, events, notifications, deniedProjectManagers, activeWorkers, pageReaders, guests,
+    contributions, runs, events, notifications, deniedProjectManagers, activeWorkers, guests,
   };
 }
 
@@ -950,7 +949,7 @@ describe('HyperCloudProjects & rooms collaboration', () => {
       .find(c => c.userId === ownerId)!;
 
     await projects.addProjectContact(
-      { workspaceId: wsId, userId: ownerId, projectId },
+      { workspaceId: wsId, userId: ownerId, projectId, isPublicProject: async () => true },
       HyperCloudRest.addProjectContact.parse({
         contact: { displayName: 'Lead User', email: 'lead@example.com' },
         accessEmail: 'lead@example.com',
@@ -958,7 +957,7 @@ describe('HyperCloudProjects & rooms collaboration', () => {
       }),
     );
     const memberAdded = await projects.addProjectContact(
-      { workspaceId: wsId, userId: ownerId, projectId },
+      { workspaceId: wsId, userId: ownerId, projectId, isPublicProject: async () => true },
       HyperCloudRest.addProjectContact.parse({
         contact: { displayName: 'Member User', email: 'member@example.com' },
         accessEmail: 'member@example.com',
@@ -1064,7 +1063,7 @@ describe('HyperCloudProjects & rooms collaboration', () => {
     const futureMemberEmail = 'future@example.com';
     const futureUserId = '77777777-7777-4777-8777-777777777777';
     const futureAdded = await projects.addProjectContact(
-      { workspaceId: wsId, userId: ownerId, projectId },
+      { workspaceId: wsId, userId: ownerId, projectId, isPublicProject: async () => true },
       HyperCloudRest.addProjectContact.parse({
         contact: { displayName: 'Future Teammate', email: futureMemberEmail },
         accessEmail: futureMemberEmail,
@@ -1083,7 +1082,7 @@ describe('HyperCloudProjects & rooms collaboration', () => {
 
     // Add lead and member; lead appears online from mock workers table.
     const leadAdded = await projects.addProjectContact(
-      { workspaceId: wsId, userId: ownerId, projectId },
+      { workspaceId: wsId, userId: ownerId, projectId, isPublicProject: async () => true },
       HyperCloudRest.addProjectContact.parse({
         contact: { displayName: 'Lead User', email: 'lead@example.com' },
         accessEmail: 'lead@example.com',
@@ -1097,7 +1096,7 @@ describe('HyperCloudProjects & rooms collaboration', () => {
     expect(leadAdded.contact.workspaceMember).toBe(true);
 
     const memberAdded = await projects.addProjectContact(
-      { workspaceId: wsId, userId: leadId, projectId },
+      { workspaceId: wsId, userId: leadId, projectId, isPublicProject: async () => true },
       HyperCloudRest.addProjectContact.parse({
         contact: { displayName: 'Member User', email: 'member@example.com' },
         accessEmail: 'member@example.com',
@@ -1179,11 +1178,11 @@ describe('HyperCloudProjects & rooms collaboration', () => {
 
   it('leaves matching addresses pending without page access and never grants guests through workspace visibility', async () => {
     const db = createMockDb();
-    db.pageReaders.clear();
     db.guests.add(leadId);
     const projects = new HyperCloudProjects(db.pool);
     const isPublicProject = vi.fn(async () => false);
-    const key = { workspaceId: wsId, userId: ownerId, projectId, isPublicProject };
+    const shares = new Set<string>();
+    const key = { workspaceId: wsId, userId: ownerId, projectId, isPublicProject, sharedProjectEmails: async () => shares };
     await projects.ensureProject(key, { projectName: 'Pending' });
     for (const email of ['member@example.com', 'lead@example.com']) {
       const saved = await projects.addProjectContact(key, HyperCloudRest.addProjectContact.parse({
@@ -1197,9 +1196,26 @@ describe('HyperCloudProjects & rooms collaboration', () => {
     isPublicProject.mockResolvedValue(true);
     expect((await projects.reconcileProject(key)).room.participants.map(p => p.userId)).toEqual([ownerId, memberId]);
     await expect(projects.getProject({ ...key, userId: leadId })).rejects.toMatchObject({ status: 404 });
-    db.pageReaders.add(leadId);
+    shares.add('lead@example.com');
     expect((await projects.getProject({ ...key, userId: leadId })).room.participants)
       .toContainEqual({ userId: leadId, role: 'member' });
+  });
+
+  it('checks the exact AppFlowy page and confirmed email when reading explicit page shares', async () => {
+    const authority = new HyperCloudMembership('http://127.0.0.1', 0);
+    const identity = { token: signToken(ownerId), userId: ownerId, expiresAt: Date.now() + 60_000 };
+    const data = { view_id: projectId, shared_with: [{ email: 'Lead@Example.com', access_level: 10 }] };
+    const request = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ code: 0, data }));
+    const read = () => authority.sharedProjectEmails(identity, wsId, projectId);
+    try {
+      expect(await read()).toEqual(new Set(['lead@example.com']));
+      data.view_id = randomUUID();
+      expect(await read()).toEqual(new Set());
+      request.mockResolvedValueOnce(Response.json({ code: 1067 }));
+      expect(await read()).toEqual(new Set());
+    } finally {
+      request.mockRestore();
+    }
   });
 
   it('rejects private and incomplete AppFlowy folder paths, including ordinary private roots', async () => {
@@ -1236,7 +1252,7 @@ describe('HyperCloudProjects & rooms collaboration', () => {
     const db = createMockDb();
     const projects = new HyperCloudProjects(db.pool);
     const rooms = new HyperCloudRooms(db.pool, 60_000);
-    const first = { workspaceId: wsId, userId: ownerId, projectId };
+    const first = { workspaceId: wsId, userId: ownerId, projectId, isPublicProject: async () => true };
     const second = { ...first, projectId: randomUUID() };
     const { room } = await projects.ensureProject(first, { projectName: 'First' });
     await projects.ensureProject(second, { projectName: 'Second' });
@@ -1297,7 +1313,7 @@ describe('HyperCloudProjects & rooms collaboration', () => {
   it('keeps a saved role pending after an address edit until a manager verifies the new email', async () => {
     const db = createMockDb();
     const projects = new HyperCloudProjects(db.pool);
-    const key = { workspaceId: wsId, userId: ownerId, projectId };
+    const key = { workspaceId: wsId, userId: ownerId, projectId, sharedProjectEmails: async () => new Set(['lead@example.com']) };
     await projects.ensureProject(key, { projectName: 'Private' });
     const { contact } = await projects.addProjectContact(key, HyperCloudRest.addProjectContact.parse({
       contact: { displayName: 'Lead', email: 'pending@example.com' }, role: 'lead', accessEmail: 'pending@example.com',
@@ -1319,7 +1335,7 @@ describe('HyperCloudProjects & rooms collaboration', () => {
     const db = createMockDb();
     const projects = new HyperCloudProjects(db.pool);
     const rooms = new HyperCloudRooms(db.pool, 60_000);
-    const project = { workspaceId: wsId, userId: ownerId, projectId };
+    const project = { workspaceId: wsId, userId: ownerId, projectId, isPublicProject: async () => true };
     const { room } = await projects.ensureProject(project, { projectName: 'Bot project' });
     await projects.addProjectContact(project, HyperCloudRest.addProjectContact.parse({
       contact: { displayName: 'Member', email: 'member@example.com' },
@@ -1441,7 +1457,7 @@ describe('HyperCloudProjects & rooms collaboration', () => {
       HyperCloudRest.createContact.parse({ displayName: 'Original Name', email: 'reuse@example.com', jobTitle: 'Principal' }),
     );
     const reused = await projects.addProjectContact(
-      { workspaceId: wsId, userId: ownerId, projectId },
+      { workspaceId: wsId, userId: ownerId, projectId, isPublicProject: async () => true },
       HyperCloudRest.addProjectContact.parse({
         contact: { displayName: 'Overwritten Name', email: 'REUSE@example.com', jobTitle: 'Intern' },
         role: 'member',
@@ -1455,7 +1471,7 @@ describe('HyperCloudProjects & rooms collaboration', () => {
     const projectB = '99999999-9999-4999-8999-999999999999';
     await projects.ensureProject({ workspaceId: wsId, userId: ownerId, projectId: projectB }, { projectName: 'Project B' });
     await projects.addProjectContact(
-      { workspaceId: wsId, userId: ownerId, projectId },
+      { workspaceId: wsId, userId: ownerId, projectId, isPublicProject: async () => true },
       HyperCloudRest.addProjectContact.parse({ contact: { displayName: 'Lead', email: 'lead@example.com' }, role: 'lead', accessEmail: 'lead@example.com' }),
     );
     await projects.addProjectContact(

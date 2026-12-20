@@ -29,6 +29,13 @@ const workspaceFolder = z.object({
 });
 const folderView = z.object({ id: HyperCloudId, bid: HyperCloudId, extra: z.string().nullish() });
 const children = z.array(z.object({ id: z.string() }));
+const sharedView = z.object({
+  code: z.literal(0),
+  data: z.object({
+    view_id: HyperCloudId,
+    shared_with: z.array(z.object({ email: z.string(), access_level: z.literal([10, 20, 30, 50]) })),
+  }),
+});
 
 // A page-view read by ID doesn't prove visibility. AppFlowy's folder collab
 // also records ordinary private roots which aren't marked as private spaces.
@@ -89,15 +96,30 @@ export class HyperCloudMembership {
 
   constructor(private readonly cloudUrl: string, private readonly ttlMs: number) {}
 
+  private async readProjectData(identity: HyperCloudIdentity, path: string): Promise<unknown> {
+    const response = await fetch(new URL(path, this.cloudUrl), {
+      headers: { authorization: `Bearer ${identity.token}` },
+      signal: AbortSignal.timeout(3500), redirect: 'error',
+    });
+    return response.ok ? response.json() : null;
+  }
+
+  async sharedProjectEmails(identity: HyperCloudIdentity, workspaceId: string, projectId: string): Promise<Set<string>> {
+    try {
+      const path = `/api/sharing/workspace/${workspaceId}/view/${projectId}`;
+      const { data } = sharedView.parse(await this.readProjectData(identity, path));
+      if (data.view_id === projectId) return new Set(data.shared_with.map(user => user.email.trim().toLowerCase()));
+    } catch {
+      // The bundled server does not support explicit page shares.
+    }
+    return new Set();
+  }
+
   async isPublicProject(identity: HyperCloudIdentity, workspaceId: string, projectId: string): Promise<boolean> {
     try {
       // CollabType::Folder = 3. Read the live folder with the caller's credentials.
-      const url = new URL(`/api/workspace/v1/${workspaceId}/collab/${workspaceId}/json?collab_type=3`, this.cloudUrl);
-      const response = await fetch(url, {
-        headers: { authorization: `Bearer ${identity.token}` },
-        signal: AbortSignal.timeout(3500), redirect: 'error',
-      });
-      return response.ok && isPublicPath(await response.json(), workspaceId, projectId);
+      const path = `/api/workspace/v1/${workspaceId}/collab/${workspaceId}/json?collab_type=3`;
+      return isPublicPath(await this.readProjectData(identity, path), workspaceId, projectId);
     } catch {
       // A missing, unreadable or incomplete folder leaves the contact pending.
       return false;

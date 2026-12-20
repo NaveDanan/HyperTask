@@ -513,6 +513,28 @@ test('HyperCloud through two gateways running the unified image', { timeout: 180
       await bobClient.ask('subscribe', { workspaceId, roomId: room.id }, 'error', 'not_found');
     });
 
+    await t.test('moving a page into another user’s private space blocks a grant to its original creator', async () => {
+      const { view_id: projectId } = await cloudRequest(cloud, `/api/workspace/${workspaceId}/page-view`, {
+        method: 'POST', token: bob.token, data: { parent_view_id: workspaceId, layout: 0, name: 'Moved project' },
+      });
+      const { view_id: space } = await cloudRequest(cloud, `/api/workspace/${workspaceId}/space`, {
+        method: 'POST', token: alice.token,
+        data: { name: 'Owner only', space_permission: 1, space_icon: '', space_icon_color: '' },
+      });
+      await cloudRequest(cloud, `/api/workspace/${workspaceId}/page-view/${projectId}/move`, {
+        method: 'POST', token: alice.token, data: { new_parent_view_id: space },
+      });
+      const project = '/projects/' + projectId;
+      const { room } = await post(alice, project + '/ensure', { projectName: 'Moved project' });
+      const { contact } = await post(alice, project + '/contacts', {
+        contact: { displayName: 'Bob', email: bob.email }, accessEmail: bob.email,
+      });
+      assert.equal(contact.userId, null);
+      await post(alice, project + '/reconcile', {});
+      await call(bob, project, { status: 404 }, replica);
+      await call(bob, '/rooms/' + room.id, { status: 404 }, replica);
+    });
+
     await t.test('project contacts, chat, bot controls and Kanban updates reach another gateway without a reload', async () => {
       const projectName = 'Release';
       await post(alice, '/projects/' + randomUUID() + '/ensure', { projectName }, 403);
