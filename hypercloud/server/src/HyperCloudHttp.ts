@@ -164,6 +164,7 @@ export function hyperCloudHttp(services: HttpServices) {
         const key = {
           userId: actor.userId, ...project,
           isPublicProject: () => services.membership.isPublicProject(identity, project.workspaceId, project.projectId),
+          sharedProjectEmails: () => services.membership.sharedProjectEmails(identity, project.workspaceId, project.projectId),
         };
         if (action === undefined && method === 'GET') {
           return respond(res, 200, await services.projects.getProject(key));

@@ -41,6 +41,7 @@ interface ContactKey extends Actor {
 interface ProjectKey extends Actor {
   projectId: string;
   isPublicProject?: () => Promise<boolean>;
+  sharedProjectEmails?: () => Promise<Set<string>>;
 }
 interface ProjectContactKey extends ProjectKey {
   contactId: string;
@@ -340,7 +341,7 @@ async function projectContactCount(db: HyperCloudQuery, workspaceId: string, pro
 async function resolveProjectContacts(
   tx: HyperCloudTransaction,
   channel: ProjectChannelRow,
-  isPublicProject: ProjectKey['isPublicProject'],
+  key: ProjectKey,
   only: { userId?: string; contactId?: string } = {},
 ) {
   const { workspace_id: workspaceId, project_id: projectId, room_id: roomId } = channel;
@@ -364,16 +365,11 @@ async function resolveProjectContacts(
     WHERE c.id = m.id AND c.user_id IS NULL AND c.email = m.email
     RETURNING c.id, c.user_id`, [workspaceId, projectId, only.userId, only.contactId]);
 
-  // A manager can request access for an address, but only AppFlowy can
-  // authorize it. Guests need explicit page access even on a public path.
+  // Moving a page changes its visibility without updating collab ownership
+  // or the creator's collab permission. Verify the current path or page share.
   const members = await tx.db.query<{
-    user_id: string; page_access: boolean; workspace_access: boolean;
-  }>(`SELECT DISTINCT c.user_id,
-      (page.owner_uid = u.uid OR EXISTS (
-        SELECT 1 FROM public.af_collab_member cm
-        JOIN public.af_permissions perm ON perm.id = cm.permission_id
-        WHERE cm.uid = u.uid AND cm.oid = page.oid::text AND perm.access_level >= 10
-      )) AS page_access,
+    user_id: string; email: string; workspace_access: boolean;
+  }>(`SELECT DISTINCT c.user_id, u.email,
       r.name IN ('Owner','Member') AS workspace_access
     FROM hypercloud.project_contacts pc
     JOIN hypercloud.contacts c ON c.id = pc.contact_id AND c.workspace_id = pc.workspace_id
@@ -393,11 +389,12 @@ async function resolveProjectContacts(
 
   let participantsAdded = false;
   let publicPath: boolean | undefined;
+  let sharedEmails: Set<string> | undefined;
   for (const member of members.rows) {
-    if (!member.page_access) {
-      if (!member.workspace_access || !isPublicProject) continue;
-      publicPath ??= await isPublicProject();
-      if (!publicPath) continue;
+    if (member.workspace_access) publicPath ??= await key.isPublicProject?.() ?? false;
+    if (!member.workspace_access || !publicPath) {
+      sharedEmails ??= await key.sharedProjectEmails?.() ?? new Set();
+      if (!sharedEmails.has(member.email.trim().toLowerCase())) continue;
     }
     const inserted = await tx.db.query(
       "INSERT INTO hypercloud.participants (room_id, user_id, role) VALUES ($1,$2,'member') ON CONFLICT (room_id, user_id) DO NOTHING RETURNING user_id",
@@ -436,11 +433,10 @@ async function resolveProjectContacts(
   return participantsAdded;
 }
 
-async function finishProjectContactChange(
-  tx: HyperCloudTransaction, channel: ProjectChannelRow, contactId: string, isPublicProject: ProjectKey['isPublicProject'],
-) {
+async function finishProjectContactChange(tx: HyperCloudTransaction, channel: ProjectChannelRow, key: ProjectContactKey) {
+  const { contactId } = key;
   const { workspace_id: workspaceId, project_id: projectId, room_id: roomId } = channel;
-  const added = await resolveProjectContacts(tx, channel, isPublicProject, { contactId });
+  const added = await resolveProjectContacts(tx, channel, key, { contactId });
   const joined = (await one<ProjectContactJoinedRow>(tx.db,
     `${projectContactJoinSelect} WHERE pc.workspace_id = $1 AND pc.project_id = $2 AND pc.contact_id = $3`,
     [workspaceId, projectId, contactId]))!;
@@ -741,7 +737,7 @@ export class HyperCloudProjects {
       if (!room) {
         // The caller may have joined the workspace after being invited. Another
         // project may already have resolved the same workspace contact's ID.
-        await resolveProjectContacts(tx, channel, key.isPublicProject, { userId: key.userId });
+        await resolveProjectContacts(tx, channel, key, { userId: key.userId });
         room = await requireHyperCloudRoom(tx.db, { ...key, roomId: channel.room_id }, 'read');
       }
       const count = await projectContactCount(tx.db, key.workspaceId, key.projectId);
@@ -758,7 +754,7 @@ export class HyperCloudProjects {
       const room = await requireHyperCloudRoom(tx.db, { ...key, roomId: channel.room_id }, 'write');
       const callerRole = await getCallerProjectRole(tx.db, key);
       if (!isPrivilegedRole(room.role, callerRole)) throw HyperCloudDenied();
-      await resolveProjectContacts(tx, channel, key.isPublicProject);
+      await resolveProjectContacts(tx, channel, key);
       const count = await projectContactCount(tx.db, key.workspaceId, key.projectId);
       return {
         project: projectChannelView(channel, count),
@@ -776,7 +772,7 @@ export class HyperCloudProjects {
       if (existing) {
         const room = await requireHyperCloudRoom(tx.db, { ...key, roomId: existing.room_id }, 'write');
         if (isPrivilegedRole(room.role, await getCallerProjectRole(tx.db, key))) {
-          await resolveProjectContacts(tx, existing, key.isPublicProject);
+          await resolveProjectContacts(tx, existing, key);
         }
         const count = await projectContactCount(tx.db, key.workspaceId, key.projectId);
         return {
@@ -861,7 +857,7 @@ export class HyperCloudProjects {
         workspaceId: key.workspaceId, roomId, userId: null,
         payload: { type: 'project_contacts_changed', workspaceId: key.workspaceId, projectId: key.projectId, roomId },
       });
-      await resolveProjectContacts(tx, channel, key.isPublicProject);
+      await resolveProjectContacts(tx, channel, key);
       const count = await projectContactCount(tx.db, key.workspaceId, key.projectId);
       return {
         project: projectChannelView(channel, count),
@@ -1037,7 +1033,7 @@ export class HyperCloudProjects {
       ]);
 
       if (contactChanged) await emitContactsChanged(tx, key.workspaceId);
-      return { contact: await finishProjectContactChange(tx, channel, contact.id, key.isPublicProject), roomId: channel.room_id };
+      return { contact: await finishProjectContactChange(tx, channel, { ...key, contactId: contact.id }), roomId: channel.room_id };
     });
   }
 
@@ -1128,7 +1124,7 @@ export class HyperCloudProjects {
       ]);
 
       if (contactChanged) await emitContactsChanged(tx, key.workspaceId);
-      return finishProjectContactChange(tx, channel, key.contactId, key.isPublicProject);
+      return finishProjectContactChange(tx, channel, key);
     });
   }
 
