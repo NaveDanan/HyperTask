@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity, ArrowLeft, ArrowUp, ArrowUpRight, BookOpen, Box, ChartNoAxesCombined, CircleCheckBig,
+  Activity, ArrowLeft, ArrowUp, FileCheck2, Users, Grid2X2, Flag, PenLine, Presentation, BookOpen, Box, ChartNoAxesCombined, CircleCheckBig,
   Clock3, Coffee, Heart, LayoutGrid, Leaf, Link2, LoaderCircle, Moon, Music, Pencil, Plane, Plus,
   Sparkles, Square, Sun, Target, Trash2, Wallet, Zap,
 } from 'lucide-react';
@@ -12,15 +12,13 @@ import { useHyperUnsavedGuard } from '@/features/tabs/HyperTabGuards';
 import { hyperReadShelf, hyperReviseAppData, type HyperSavedApp } from './HyperAppShelf';
 import { useHyperAppProjects } from './useHyperAppProjects';
 import { HyperAppRuntime } from './HyperAppRuntime';
+import { hyperTemplates, hyperTemplateSource } from './HyperAppTemplates';
 import './HyperApps.css';
+import './HyperAppOffice.css';
 
 const icons = { sun: Sun, moon: Moon, pulse: Activity, book: BookOpen, leaf: Leaf, bolt: Zap, chart: ChartNoAxesCombined,
-  wallet: Wallet, check: CircleCheckBig, clock: Clock3, coffee: Coffee, target: Target, plane: Plane, music: Music, heart: Heart, box: Box };
-const ideas = [
-  { id: 'focus', icon: 'clock', color: 'iris' },
-  { id: 'budget', icon: 'wallet', color: 'mint' },
-  { id: 'launch', icon: 'bolt', color: 'amber' },
-] as const;
+  wallet: Wallet, check: CircleCheckBig, clock: Clock3, coffee: Coffee, target: Target, plane: Plane, music: Music, heart: Heart, box: Box,
+  doc: FileCheck2, users: Users, grid: Grid2X2, flag: Flag, pen: PenLine, meeting: Presentation };
 
 function HyperAppIcon({ icon, color }: Pick<HyperAppInfo, 'icon' | 'color'>) {
   const Icon = icons[icon];
@@ -28,7 +26,7 @@ function HyperAppIcon({ icon, color }: Pick<HyperAppInfo, 'icon' | 'color'>) {
 }
 
 function HyperAppLauncher({ apps, open, create }: {
-  apps: HyperSavedApp[]; open: (item: HyperSavedApp) => void; create: (idea?: string) => void;
+  apps: HyperSavedApp[]; open: (item: HyperSavedApp) => void; create: (source?: string) => void;
 }) {
   const { tr } = useTr();
   const [query, setQuery] = useState('');
@@ -47,12 +45,14 @@ function HyperAppLauncher({ apps, open, create }: {
         </button>)}
         <button onClick={() => create()}><span className="ha-icon ha-add"><Plus /></span><span>{tr('hyperApps.create')}</span></button>
       </div>
-      {!apps.length && <div className="ha-ideas">
-        <h2>{tr('hyperApps.ideas')}</h2>
-        <div>{ideas.map(idea => <button className="ha-row" key={idea.id} onClick={() => create(idea.id)}>
-          <HyperAppIcon {...idea} /><span className="grow">{tr('hyperApps.' + idea.id)}</span><ArrowUpRight />
+      <div className="ha-templates">
+        <h2>{tr('hyperApps.templates')}</h2>
+        <div>{hyperTemplates.map(template => <button className="ha-row" key={template.id}
+          aria-label={tr('hyperApps.' + template.id)} onClick={() => create(hyperTemplateSource(template, tr))}>
+          <HyperAppIcon {...template} /><span><strong>{tr('hyperApps.' + template.id)}</strong>
+            <small>{tr('hyperApps.' + template.id + 'Hint')}</small></span>
         </button>)}</div>
-      </div>}
+      </div>
     </div>
   </div>;
 }
@@ -69,7 +69,7 @@ function HyperAppWorkspace({ prefix }: { prefix: string }) {
   const { tr } = useTr();
   const [shelf, setShelf] = useState(() => hyperReadShelf(prefix));
   const [failed, setFailed] = useState(false);
-  const [active, select] = useState<{ app: HyperSavedApp; idea?: string }>();
+  const [active, select] = useState<{ app: HyperSavedApp; template?: boolean }>();
   function persist(app: HyperSavedApp, remove = false) {
     try {
       if (remove) localStorage.removeItem(prefix + app.id);
@@ -81,21 +81,21 @@ function HyperAppWorkspace({ prefix }: { prefix: string }) {
   function home() { select(undefined); setFailed(false); setShelf(hyperReadShelf(prefix)); }
   return <div className="hyper-apps">
     {(failed || shelf.failed) && <div role="alert">{tr(failed ? 'hyperApps.storageFailed' : 'hyperApps.readFailed')}</div>}
-    {active ? <HyperAppStudio initial={active.app} idea={active.idea} home={home} persist={persist} /> :
+    {active ? <HyperAppStudio initial={active.app} template={active.template} home={home} persist={persist} /> :
       <HyperAppLauncher apps={shelf.apps} open={app => select({ app })}
-        create={idea => select({ app: { id: crypto.randomUUID(), createdAt: Date.now(), source: '', data: {}, history: [] }, idea })} />}
+        create={(source = '') => select({ app: { id: crypto.randomUUID(), createdAt: Date.now(), source, data: {}, history: [] }, template: !!source })} />}
   </div>;
 }
 
-function HyperAppStudio({ initial, idea, home, persist }: {
-  initial: HyperSavedApp; idea?: string; home: () => void; persist: (app: HyperSavedApp, remove?: boolean) => boolean;
+function HyperAppStudio({ initial, template, home, persist }: {
+  initial: HyperSavedApp; template?: boolean; home: () => void; persist: (app: HyperSavedApp, remove?: boolean) => boolean;
 }) {
   const { tr } = useTr();
-  const [saved, setSaved] = useState(initial);
+  const [saved, setSaved] = useState(template ? { ...initial, source: '' } : initial);
   const [app, setApp] = useState(initial);
-  const [editing, edit] = useState(!initial.source);
+  const [editing, edit] = useState(!!template || !initial.source);
   const [deleting, confirmDelete] = useState(false);
-  const [text, setText] = useState(idea ? tr('hyperApps.' + idea + 'Prompt') : '');
+  const [text, setText] = useState('');
   const [pending, setPending] = useState('');
   const [error, setError] = useState('');
   const [preview, setPreview] = useState<HyperAppProgram>();
@@ -122,10 +122,6 @@ function HyperAppStudio({ initial, idea, home, persist }: {
   async function build() {
     const request = text.trim();
     if (!request || run.current) return;
-    if (idea === 'launch' && !app.source && !app.projectId) {
-      setError(tr('hyperApps.chooseProject'));
-      return;
-    }
     const api = window.hypertask.hyperApps;
     const id = crypto.randomUUID();
     run.current = id;
@@ -185,7 +181,7 @@ function HyperAppStudio({ initial, idea, home, persist }: {
       {editing && <aside className="ha-chat">
         <h2 className="ha-row"><Sparkles />{tr('hyperApps.builder')}</h2>
         <div className="ha-thread" ref={transcript} role="log">
-          <p>{tr('hyperApps.intro')}</p>
+          <p>{tr(template && !saved.source ? 'hyperApps.templateIntro' : 'hyperApps.intro')}</p>
           {app.history.map(({ request, answer }, i) => <div key={i}>
             <p className="ha-bubble" dir="auto">{request}</p><p dir="auto">{answer}</p>
           </div>)}
@@ -204,7 +200,7 @@ function HyperAppStudio({ initial, idea, home, persist }: {
         {project.error && <small role="alert">{project.error}</small>}
         <div className="ha-composer">
           <textarea autoFocus dir="auto" rows={3} value={text} maxLength={4000} disabled={busy}
-            placeholder={tr(app.source ? 'hyperApps.revise' : 'hyperApps.describe')} aria-label={tr('hyperApps.describe')}
+            placeholder={tr(template && !saved.source ? 'hyperApps.adapt' : app.source ? 'hyperApps.revise' : 'hyperApps.describe')} aria-label={tr('hyperApps.describe')}
             onChange={e => setText(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void build(); } }} />
           <div className="ha-row">

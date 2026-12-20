@@ -11,7 +11,7 @@ const source = [header, timer, list].join('\n');
 
 it('previews complete widgets without accepting incomplete apps', () => {
   const partial = source.slice(0, -5);
-  expect(parseHyperApp(partial, true).widgets).toEqual([{ id: 'work', name: 'HyperTimer' }]);
+  expect(parseHyperApp(partial, true).widgets).toEqual([{ id: 'work', name: 'HyperTimer', title: 'Focus' }]);
   expect(() => parseHyperApp(partial)).toThrow();
   expect(parseHyperApp(source).source).toBe(source);
 });

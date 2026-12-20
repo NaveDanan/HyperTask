@@ -1,6 +1,7 @@
 import { useContext, useId, useState } from 'react';
 import { CheckCircle2, Circle, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useTr } from '@/i18n';
+import { HyperDateInput, useOffice } from './HyperAppOfficeControls';
 import { hyperLogSummary } from './HyperAppShelf';
 import { HyperAppContext, HyperAppPanel, useHyperValue, useToday, type WidgetProps } from './HyperAppSession';
 
@@ -64,6 +65,7 @@ export function HyperAppTasks({ props }: WidgetProps<'HyperProject'>) {
 interface HyperRecord { id: string; values: string[] }
 export function HyperAppLog({ props, statementId }: WidgetProps<'HyperLog'>) {
   const { tr } = useTr();
+  const { day, n } = useOffice();
   const uid = useId();
   const today = useToday();
   const fields = props.fields.map(field => {
@@ -86,9 +88,14 @@ export function HyperAppLog({ props, statementId }: WidgetProps<'HyperLog'>) {
     total += value;
     if (label) groups.set(label, (groups.get(label) ?? 0) + value);
   }
+  function changeField(i: number, value: string) {
+    const values = [...draft.values];
+    values[i] = value;
+    setDraft({ ...draft, values });
+  }
   function clear() { setDraft({ id: '', values: [] }); }
   return <HyperAppPanel title={props.title} wide>
-    <div className="ha-row"><strong className="ha-total">{total.toLocaleString()} {props.unit}</strong>
+    <div className="ha-row"><strong className="ha-total">{n(total)} {props.unit}</strong>
       <small>{amount < 0 ? tr('hyperApps.entries') : fields[amount]!.label}</small></div>
     <HyperBars groups={groups} unit={props.unit} />
     <form className="ha-form" onSubmit={event => {
@@ -100,12 +107,10 @@ export function HyperAppLog({ props, statementId }: WidgetProps<'HyperLog'>) {
       clear(); setSearch('');
     }}>
       {fields.map(({ label, type }, i) => <label key={i}>{label}
-        <input type={type === 'category' ? 'text' : type} list={type === 'category' ? uid + i : undefined}
-          name={String(i)} required maxLength={250} step="any" value={draft.values[i] ?? (type === 'date' ? today : '')}
-          onChange={e => {
-            const values = [...draft.values]; values[i] = e.target.value;
-            setDraft({ ...draft, values });
-          }} />
+        {type === 'date' ? <HyperDateInput name={String(i)} required value={draft.values[i] ?? today}
+          onChange={e => changeField(i, e.target.value)} /> : <input type={type === 'category' ? 'text' : type} list={type === 'category' ? uid + i : undefined}
+          name={String(i)} required maxLength={250} step="any" value={draft.values[i] ?? ''}
+          onChange={e => changeField(i, e.target.value)} />}
         {type === 'category' && <datalist id={uid + i}>{[...new Set(records.map(r => r.values[i]))].map(v => <option key={v} value={v} />)}</datalist>}
       </label>)}
       <button className="ha-solid">{draft.id ? tr('hyperApps.save') : <><Plus />{props.addLabel}</>}</button>
@@ -114,7 +119,7 @@ export function HyperAppLog({ props, statementId }: WidgetProps<'HyperLog'>) {
     {records.length > 0 && <input type="search" aria-label={tr('hyperApps.search')} placeholder={tr('hyperApps.search')} value={search} onChange={e => setSearch(e.target.value)} />}
     <div className="ha-scroll">
       {results.map(row => <div className="ha-row ha-line" key={row.id}>
-        <div className="grow">{row.values.map((value, i) => <bdi key={i} className="me-3 inline-block">{value}{i === amount && ' ' + props.unit}</bdi>)}</div>
+        <div className="grow">{row.values.map((value, i) => <bdi key={i} className="me-3 inline-block">{fields[i]?.type === 'date' ? day(value) : fields[i]?.type === 'number' && value ? n(Number(value)) : value}{i === amount && ' ' + props.unit}</bdi>)}</div>
         <button aria-label={tr('hyperApps.edit')} onClick={() => setDraft(row)}><Pencil /></button>
         <button aria-label={tr('hyperApps.remove')} onClick={() => {
           if (draft.id === row.id) clear();

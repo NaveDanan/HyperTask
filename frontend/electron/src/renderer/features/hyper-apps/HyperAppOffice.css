@@ -1,0 +1,109 @@
+.hyper-apps .ha-panel {
+  --ha-tone: color-mix(in srgb, var(--ink) 66%, var(--foreground));
+  --ha-alert: color-mix(in srgb, #c23625 66%, var(--foreground));
+  --ha-quiet: color-mix(in srgb, var(--foreground) 73%, var(--card));
+  --ha-rule: color-mix(in srgb, var(--foreground) 16%, var(--card));
+  font-variant-numeric: tabular-nums;
+  small, p, label:not(.ha-row) { color: var(--ha-quiet) }
+  small { max-width: none }
+  select { font-size: 13px; color: var(--foreground) }
+  :is(input, select, textarea):not([type=checkbox]) { border-color: var(--ha-rule) }
+  button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline-color: var(--ha-tone) }
+  .ha-date { display: grid; position: relative; min-width: 0; direction: ltr }
+  .ha-date:not(:focus-within) input::-webkit-datetime-edit { opacity: 0 }
+  .ha-date > span {
+    position: absolute; left: 11px; right: 34px; top: 50%; transform: translateY(-50%);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none;
+    color: var(--foreground); font-size: 14px;
+  }
+  .ha-date:focus-within > span { display: none }
+  .ha-wrap, .ha-banner { display: flex; flex-wrap: wrap; gap: 10px; align-items: center }
+  .ha-wrap > *, .ha-banner > *, .ha-pair > * { min-width: 0; max-width: 100% }
+  .ha-expand { flex: 1 1 120px }
+  .ha-wrap button[aria-pressed=true], .ha-add-row { background: var(--wash); color: var(--ha-tone) }
+  .ha-tools { display: inline-flex; align-items: center; color: var(--ha-quiet) }
+  .ha-tools button, .ha-raci th button { padding: 6px }
+  .ha-banner { background: var(--wash); border-radius: 13px; padding: 14px; gap: 12px; justify-content: space-between }
+  .ha-banner label { max-width: min(100%, 145px) }
+  .ha-banner small, .ha-expand small { display: block }
+  .ha-topic {
+    display: grid; gap: 8px; align-items: center;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 68px 62px auto;
+    > span { margin-top: 20px }
+    &[aria-current=true] { box-shadow: 0 0 0 6px var(--wash); background: var(--wash); border-radius: 6px }
+  }
+  .ha-warning { color: var(--ha-alert); font-size: 13px; font-weight: 550 }
+  .ha-editor { display: flex; flex-wrap: wrap }
+  .ha-editor > label { flex: 1 1 124px }
+  .ha-editor > label:has(input[type=date]) { flex-basis: 148px }
+  .ha-editor > label:has(input[type=number]), .ha-editor > label.ha-row { flex-basis: 92px }
+  .ha-editor > label.ha-prose { flex: 1 1 200px }
+  .ha-editor > button { margin-inline-start: auto }
+  .ha-editor > button + button { margin-inline-start: 0 }
+  @container panel (min-width: 520px) {
+    .ha-editor:has(.ha-prose + .ha-prose) > label:not(.ha-prose) { flex-basis: 28% }
+    .ha-editor:has(.ha-prose + .ha-prose) > label.ha-prose { flex-basis: 30% }
+    .ha-editor:has(.ha-prose) > label:first-child { flex-grow: 2 }
+  }
+  .ha-editor select { width: 100%; max-width: none; min-height: 39px }
+  .ha-editor button, .ha-editor .ha-row { min-height: 39px }
+  .ha-pair, .ha-counts, .ha-quadrants { display: grid; gap: 14px; grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .ha-pair { white-space: pre-wrap }
+  .ha-counts { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  .ha-counts .ha-row { margin-top: 7px }
+  .ha-counts label { flex: 1 }
+  .ha-quadrants section { padding: 14px; min-height: 126px; border: 1px solid var(--ha-rule); border-radius: 12px }
+  .ha-quadrants section:first-child { background: var(--wash); border-color: transparent }
+  .ha-quadrants h3 { color: var(--ha-tone) }
+  .ha-quadrants p { margin: 2px 0 10px }
+  .ha-quadrants .ha-line { gap: 4px; border-color: var(--ha-rule) }
+  .ha-quadrants .ha-expand { flex-basis: 90px }
+  .ha-risk-view { display: grid; grid-template-columns: minmax(145px, 210px) 1fr; align-items: center; gap: 24px }
+  .ha-risk-view h2 { margin-block: 4px 10px }
+  .ha-risk-view p { margin-top: 8px }
+  .ha-heat { border-collapse: separate; border-spacing: 3px; width: 100%; text-align: center; font-size: 12px }
+  .ha-heat th, .ha-heat caption { font-weight: 500; color: var(--ha-quiet) }
+  [data-band] { font-size: 12px; font-weight: 600; padding: 4px 7px; border-radius: 6px; background: color-mix(in srgb, var(--ha-band) 18%, var(--card)) }
+  :is([data-band=critical],[data-band=overdue],[data-band=red]) { --ha-band: #ec4242 }
+  :is([data-band=high],[data-band=major]) { --ha-band: #f0782c }
+  :is([data-band=medium],[data-band=amber],[data-band=soon]) { --ha-band: #e6b10e }
+  :is([data-band=low],[data-band=green],[data-band=minor]) { --ha-band: #19b77d }
+  .ha-heat td[data-band] { width: 17%; padding: 3px; border-radius: 4px }
+  .ha-overflow { overflow: auto; max-width: 100%; max-height: 420px }
+  .ha-raci { width: 100%; font-size: 13px }
+  .ha-raci :is(td, th) { border-bottom: 1px solid var(--border); padding: 5px; text-align: center; min-width: 85px }
+  .ha-raci th:first-child { text-align: start; min-width: 130px; position: sticky; inset-inline-start: 0; background: var(--card) }
+  .ha-raci td button { width: 38px; height: 34px; border-radius: 7px; background: var(--muted) }
+  .ha-raci button:is([data-role=R],[data-role=A]) { background: var(--wash); color: var(--ha-tone) }
+  .ha-raci button[data-role=A] { background: var(--ink); color: white }
+  .ha-metrics { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(108px, 100%), 1fr)); margin-block: 6px }
+  .ha-metrics dt { color: var(--ha-quiet); font-size: 12px }
+  .ha-metrics dd { font-size: 20px; font-weight: 600; text-align: match-parent }
+  details { border-top: 1px solid var(--border); padding-top: 10px }
+  summary { font-weight: 550; cursor: pointer }
+  details p { margin-top: 6px }
+  .ha-paper { background: var(--background); border: 1px solid var(--ha-rule); border-radius: 6px; padding: clamp(14px, 4cqw, 32px); user-select: text }
+  .ha-paper td, .ha-paper th { min-width: 95px }
+  @container panel (max-width: 490px) {
+    .ha-topic {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 64px;
+      > span { margin-top: 0 }
+      .ha-tools { grid-column: span 2; justify-content: end }
+    }
+    .ha-counts { grid-template-columns: 1fr }
+    .ha-counts > div { display: grid; grid-template-columns: 1fr 2fr; gap: 6px; align-items: center }
+    .ha-risk-view, .ha-pair { grid-template-columns: minmax(0, 1fr); gap: 10px }
+    .ha-heat { max-width: 216px; margin: auto }
+    .ha-quadrants { gap: 6px }
+    .ha-quadrants section { padding: 9px }
+    .ha-quadrants h3 { font-size: 14px }
+  }
+  @container panel (max-width: 265px) {
+    .ha-topic { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+    .ha-tools button { padding: 4px }
+  }
+}
+[data-theme=dark] .hyper-apps .ha-panel {
+  --ha-tone: color-mix(in srgb, var(--light) 60%, var(--foreground));
+  --ha-alert: color-mix(in srgb, #ff8d77 70%, var(--foreground));
+}

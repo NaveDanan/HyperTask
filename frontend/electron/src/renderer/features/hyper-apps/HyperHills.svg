@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 480" preserveAspectRatio="none">
   <defs>
     <linearGradient id="ridge" x2="0.4" y2="1">
-      <stop stop-color="#729ac8"/><stop offset="1" stop-color="#c2d3e8"/>
+      <stop stop-color="#888"/><stop offset="1" stop-color="#444"/>
     </linearGradient>
     <linearGradient id="coast" x2=".8" y2=".3">
-      <stop stop-color="#306797"/><stop offset="1" stop-color="#6da8cc"/>
+      <stop stop-color="#ccc"/><stop offset="1" stop-color="#999"/>
     </linearGradient>
     <linearGradient id="water" x2=".7" y2="1">
-      <stop stop-color="#9bd3e3"/><stop offset=".45" stop-color="#d5eaeb"/><stop offset="1" stop-color="#77b4d4"/>
+      <stop stop-color="#555"/><stop offset=".45" stop-color="#111"/><stop offset="1" stop-color="#666"/>
     </linearGradient>
     <path id="fir" d="M0 0 -8 30 -4 27 -12 49 -6 46 -16 70 16 70 6 46 12 49 4 27 8 30Z"/>
     <g id="grove">
@@ -16,21 +16,21 @@
       <use href="#fir" transform="translate(62 44) scale(.5)"/>
     </g>
   </defs>
-  <path fill="#bccce2" d="M0 175 143 117 256 164 338 134 464 195 550 164 690 214 941 126 1004 148 1169 60 1246 109 1390 40 1440 61V400H0Z"/>
+  <path fill="#444" d="M0 175 143 117 256 164 338 134 464 195 550 164 690 214 941 126 1004 148 1169 60 1246 109 1390 40 1440 61V400H0Z"/>
   <path fill="url(#ridge)" d="M0 31Q118 83 185 127L291 172 371 177 541 245 642 225 714 261 925 184 1061 220 1212 157 1348 166 1440 117V411H0Z"/>
-  <path fill="#749ec6" d="M690 299Q845 265 938 239T1116 198L1252 126 1317 115 1440 40V320H690Z"/>
+  <path fill="#777" d="M690 299Q845 265 938 239T1116 198L1252 126 1317 115 1440 40V320H690Z"/>
   <path fill="url(#water)" d="M0 296H1440V480H0Z"/>
   <path fill="url(#coast)" d="M0 108Q115 183 238 205T448 259L734 307H0ZM1440 151 1285 221 1173 246 1045 302 1440 309Z"/>
-  <path fill="#fffc" d="M761 321H1098L947 326ZM805 359H1025L920 363ZM687 393H988L826 397ZM566 433H869L703 436Z"/>
-  <path fill="#3c7399" d="M0 222Q145 284 263 296L566 349 0 353ZM1440 240 1234 310 1151 316 1014 333 1440 351Z"/>
-  <g fill="#285879">
+  <path fill="#111" d="M761 321H1098L947 326ZM805 359H1025L920 363ZM687 393H988L826 397ZM566 433H869L703 436Z"/>
+  <path fill="#bbb" d="M0 222Q145 284 263 296L566 349 0 353ZM1440 240 1234 310 1151 316 1014 333 1440 351Z"/>
+  <g fill="#ddd">
     <use href="#grove" x="30" y="280"/><use href="#grove" x="73" y="305"/>
     <use href="#grove" transform="translate(158 341) scale(.65)"/>
     <use href="#grove" transform="translate(1300 302) scale(.8)"/>
     <use href="#grove" x="1376" y="273"/>
     <path d="M0 288Q218 394 430 411L690 480H0ZM1440 311Q1224 385 1164 383L914 437 770 480H1440Z"/>
   </g>
-  <g fill="#18415e">
+  <g fill="#fff">
     <use href="#grove" transform="translate(14 320) scale(1.8)"/>
     <use href="#grove" x="97" y="379"/><use href="#grove" x="1292" y="376"/>
     <use href="#grove" transform="translate(1344 321) scale(1.8)"/>
