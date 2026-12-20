@@ -98,7 +98,7 @@ npm test
 npm run build
 cd ..
 docker build --pull=false --platform linux/amd64 \
-  -t hypercloud:1.1.0-20261201.2 -t hypercloud:dev .
+  -t hypercloud:1.2.0-20261220.2 -t hypercloud:dev .
 cd server
 npm run test:integration
 ```
