@@ -600,6 +600,25 @@ describe('HyperContacts', () => {
     expect(apiMock.addProjectContact).not.toHaveBeenCalled();
   });
 
+  it('offers project sharing without a workspace invitation for a member awaiting access', async () => {
+    const state = await apiMock.getProjectState(WORKSPACE_ID, PROJECT_ID);
+    vi.mocked(apiMock.getProjectState).mockResolvedValue({
+      ...state, members: [{ userId: 'u-ben', name: 'Ben Francis', email: 'BEN@ubisoft.com' }],
+    });
+    const container = await mountView();
+    await act(async () => {
+      container.querySelectorAll('[role="option"]')[1]!.querySelector('button')!.click();
+    });
+    expect(container.textContent).not.toContain('Invite to workspace');
+    expect(container.textContent).toContain('Workspace member');
+    const share = [...container.querySelectorAll('button')].find(b => b.textContent === 'Share project');
+    expect(share).toBeTruthy();
+    await act(async () => { share!.click(); });
+    expect(apiMock.addProjectContact).toHaveBeenCalledWith(
+      WORKSPACE_ID, PROJECT_ID, { contactId: 'c-ben', sendWorkspaceInvite: false }, expect.any(String),
+    );
+  });
+
   it('lets a manager who owns the workspace invite a previously saved external contact', async () => {
     const container = await mountView();
     const invite = () => [...container.querySelectorAll('button')].find(

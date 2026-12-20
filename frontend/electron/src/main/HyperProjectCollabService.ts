@@ -887,13 +887,13 @@ export class HyperProjectCollabService {
       const next = change.patch.contact.email.trim();
       const changed = next.toLowerCase() !== email.toLowerCase();
       if (!changed && requestedRole === undefined) {
-        return { value: await save(), share: { shareStatus: 'synced' } };
+        return { value: await save(), share: { shareStatus: 'saved' } };
       }
       if (changed && existing?.userId && !isSelf) throw new HyperProjectCollabError('forbidden');
       email = next;
     }
     if (isSelf || !email || email.toLowerCase() === scope.userEmail.trim().toLowerCase()) {
-      return { value: await save(), share: { shareStatus: 'synced' } };
+      return { value: await save(), share: { shareStatus: change.kind === 'remove' ? 'synced' : 'saved' } };
     }
 
     const role = requestedRole ?? existing?.role ?? 'member';

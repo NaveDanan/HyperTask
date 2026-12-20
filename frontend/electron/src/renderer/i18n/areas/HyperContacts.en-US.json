@@ -61,6 +61,7 @@
       "manual": "Saved"
     },
     "shareStatus": {
+      "saved": "Contact saved.",
       "synced": "Added and synced in realtime.",
       "shared": "Added and shared with the project.",
       "invited": "Added and invited to the workspace.",
@@ -70,6 +71,7 @@
       "error": "Saved with a sync warning. Try again later."
     },
     "detail": {
+      "shareProject": "Share project",
       "moreOptions": "Contact options",
       "editDetails": "Edit details",
       "manageRole": "Manage role",

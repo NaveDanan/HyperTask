@@ -30,6 +30,7 @@ export const HyperKanbanSyncKind = z.enum(['assigned', 'status_changed', 'create
 export type HyperKanbanSyncKind = z.infer<typeof HyperKanbanSyncKind>;
 
 export const HyperProjectShareStatus = z.enum([
+  'saved',
   'synced',
   'shared',
   'invited',

@@ -459,7 +459,9 @@ export function HyperContactsView({
         role: pc.role,
         userId: pc.userId,
         online: pc.online,
-        workspaceMember: pc.workspaceMember,
+        // The project contact reflects room participation. An existing workspace
+        // member can still be waiting for access to this particular project.
+        workspaceMember: pc.workspaceMember || Boolean(projectSlice?.workspaceEmails?.has(pc.contact.email.trim().toLowerCase())),
       }));
     }
     return (workspaceContacts ?? []).map((c) => ({
@@ -472,7 +474,7 @@ export function HyperContactsView({
       online: false,
       workspaceMember: Boolean(c.userId),
     }));
-  }, [projectId, projectSlice?.contacts, workspaceContacts]);
+  }, [projectId, projectSlice?.contacts, projectSlice?.workspaceEmails, workspaceContacts]);
 
   const isLoading = projectId ? (projectSlice?.loading ?? false) : workspaceLoading;
   const isLoaded = projectId ? (projectSlice?.loaded ?? false) : workspaceLoaded;
@@ -638,12 +640,12 @@ export function HyperContactsView({
     [workspaceId, projectId, updateProjectContact, updateContact, tr],
   );
 
-  const inviteSavedContact = async (contactId: string) => {
-    if (!projectId || !projectSlice?.canInviteToWorkspace) return;
+  const shareWithSavedContact = async ({ id: contactId, workspaceMember }: ContactRowItem) => {
+    if (!projectId || !(workspaceMember ? projectSlice?.canShareProject : projectSlice?.canInviteToWorkspace)) return;
     setSavingOwnership(true);
     try {
       const { shareStatus, shareNote } = await addProjectContact(
-        workspaceId, projectId, { contactId, sendWorkspaceInvite: true }, projectName,
+        workspaceId, projectId, { contactId, sendWorkspaceInvite: !workspaceMember }, projectName,
       );
       const message = shareNote?.trim() || tr(`hyperContacts.shareStatus.${shareStatus}`);
       if (shareStatus === 'needs_workspace_invite' || shareStatus === 'pending' || shareStatus === 'error') {
@@ -809,7 +811,7 @@ export function HyperContactsView({
     if (item.online) {
       return { variant: 'success-light' as const, label: tr('hyperContacts.sync.online') };
     }
-    if (item.workspaceMember && mode === 'cloud') {
+    if (item.projectContact?.workspaceMember && mode === 'cloud') {
       return { variant: 'info-light' as const, label: tr('hyperContacts.sync.realtime') };
     }
     if (item.workspaceMember) {
@@ -1603,13 +1605,14 @@ export function HyperContactsView({
                     })()}
                   </div>
 
-                  {projectSlice?.canInviteToWorkspace && !selectedItem.workspaceMember && selectedItem.contact.email && (
+                  {!selectedItem.projectContact.workspaceMember && selectedItem.contact.email &&
+                    (selectedItem.workspaceMember ? projectSlice?.canShareProject : projectSlice?.canInviteToWorkspace) && (
                     <Button
                       variant="outline"
                       disabled={savingOwnership}
-                      onClick={() => void inviteSavedContact(selectedItem.id)}
+                      onClick={() => void shareWithSavedContact(selectedItem)}
                     >
-                      {tr('hyperContacts.add.inviteLabel')}
+                      {tr(selectedItem.workspaceMember ? 'hyperContacts.detail.shareProject' : 'hyperContacts.add.inviteLabel')}
                     </Button>
                   )}
 
@@ -2000,6 +2003,7 @@ export function HyperContactsView({
           projectId={projectId}
           projectName={projectName}
           canInviteToWorkspace={projectSlice?.canInviteToWorkspace}
+          workspaceEmails={projectSlice?.workspaceEmails}
           initialTab={addDialogTab}
           existingContactIds={existingContactIds}
           onAdded={(contactId, shareStatus, shareNote) => {
