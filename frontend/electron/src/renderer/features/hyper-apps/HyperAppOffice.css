@@ -107,3 +107,11 @@
   --ha-tone: color-mix(in srgb, var(--light) 60%, var(--foreground));
   --ha-alert: color-mix(in srgb, #ff8d77 70%, var(--foreground));
 }
+
+/* Workstream bars carry their health, not the app color (the label states it in text too). */
+.hyper-apps .ha-panel progress[data-health] {
+  &[data-health=green] { --ha-health: #19b77d }
+  &[data-health=amber] { --ha-health: #e6b10e }
+  &[data-health=red] { --ha-health: #ec4242 }
+  &::-webkit-progress-value { background: var(--ha-health) }
+}

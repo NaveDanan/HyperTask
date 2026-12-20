@@ -116,7 +116,7 @@ function HyperStreams({ week, update }: { week: ReturnType<typeof hyperStatus>; 
           <HyperSelect label="rag" options={colors} value={row.rag} set={rag => change({ ...row, rag })} />
           {controls(row)}
         </div>
-        <progress aria-label={row.stream} max={100} value={row.percent} />
+        <progress aria-label={row.stream} max={100} value={row.percent} data-health={row.rag} />
         <div className="ha-pair"><div><small>{t('wins')}</small><div dir="auto">{row.wins}</div></div>
           <div><small>{t('nextSteps')}</small><div dir="auto">{row.nextSteps}</div></div></div>
       </div>;

@@ -64,7 +64,7 @@ export function HyperAppTasks({ props }: WidgetProps<'HyperProject'>) {
 
 interface HyperRecord { id: string; values: string[] }
 export function HyperAppLog({ props, statementId }: WidgetProps<'HyperLog'>) {
-  const { tr } = useTr();
+  const { tr, plural } = useTr();
   const { day, n } = useOffice();
   const uid = useId();
   const today = useToday();
@@ -96,7 +96,7 @@ export function HyperAppLog({ props, statementId }: WidgetProps<'HyperLog'>) {
   function clear() { setDraft({ id: '', values: [] }); }
   return <HyperAppPanel title={props.title} wide>
     <div className="ha-row"><strong className="ha-total">{n(total)} {props.unit}</strong>
-      <small>{amount < 0 ? tr('hyperApps.entries') : fields[amount]!.label}</small></div>
+      <small>{amount < 0 ? plural('hyperApps.entries', total) : fields[amount]!.label}</small></div>
     <HyperBars groups={groups} unit={props.unit} />
     <form className="ha-form" onSubmit={event => {
       event.preventDefault();

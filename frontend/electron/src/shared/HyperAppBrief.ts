@@ -12,6 +12,11 @@ export function hyperBrief(program: HyperAppProgram, data: Record<string, unknow
   t: (key: string) => string, locale: string, rtl: boolean, today: string, now: number, selections: Record<string, string | number> = {}) {
   const n = (value: number) => value.toLocaleString(locale, { maximumFractionDigits: 2 });
   const day = (date: string) => date && new Date(date + 'T12:00:00').toLocaleDateString(locale);
+  // Agenda actuals read like the meeting clock (m:ss), not fractional minutes.
+  const clock = (ms: number) => {
+    const seconds = Math.max(0, Math.round(ms / 1000));
+    return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+  };
   const heading = t(kind + 'Title');
   const text = [program.name, heading, day(today)];
   const html = ['<div dir="' + (rtl ? 'rtl' : 'ltr') + '" style="font-family:Calibri,Arial,sans-serif;font-size:11pt">',
@@ -37,7 +42,7 @@ export function hyperBrief(program: HyperAppProgram, data: Record<string, unknow
       case 'HyperAgenda': {
         const meeting = value as HyperMeeting ?? hyperMeeting(widget.topics ?? []);
         section(title, ['topic', 'presenter', 'minutesUnit', 'actual'].map(t),
-          hyperAgenda(meeting, now).rows.map(r => [r.topic, r.presenter, n(r.minutes), n(r.elapsed / 60000)]));
+          hyperAgenda(meeting, now).rows.map(r => [r.topic, r.presenter, n(r.minutes), clock(r.elapsed)]));
         break;
       }
       case 'HyperLog':
