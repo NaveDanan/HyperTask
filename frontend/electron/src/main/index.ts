@@ -82,8 +82,7 @@ import { HyperVoiceOverlayWindow } from './HyperVoiceOverlayWindow';
 import { registerHyperVoiceIpc, type HyperVoiceMain } from './hyper-voice/HyperVoiceIpc';
 import { HYPER_BOTS_SIGN_IN, HyperBotsHub, hyperBotsReadIdentity, type HyperBotsUser } from './HyperBotsHub';
 import { unprotect } from './dpapi';
-import { listEndpointModels } from './openai-endpoint';
-import fs from 'node:fs/promises';
+import { hyperCatalog, hyperRouteModel } from './HyperModelRegistry';
 import os from 'node:os';
 import { existsSync } from 'node:fs';
 import { supportPath } from './support-path';
@@ -365,7 +364,7 @@ function createHyperBots(newsletter: HyperNewsletterConnection) {
   const endpoint = () => hyperBotsReadEndpoint(supportDirectory(), unprotect);
   const jira = (user: HyperBotsUser) => hyperBotsReadJira(prefs, jiraCredentials, user.userId);
   const netFetch = ((input, init) => net.fetch(input as string, init)) as typeof fetch;
-  const engine = new HyperBotsOpenAIEngine({ endpoint, fetch: netFetch });
+  const engine = new HyperBotsOpenAIEngine({ endpoint: value => hyperRouteModel(supportDirectory(), unprotect, value), fetch: netFetch });
   const defaultModel = async () => {
     try { return (await endpoint()).defaultModel || null; } catch (error) {
       // A key Windows cannot unlock is not a missing model, so report it as it is.
@@ -423,8 +422,10 @@ function createHyperBots(newsletter: HyperNewsletterConnection) {
     onLiveExcelChange: onHyperBotExcelLiveChange,
     models: async () => {
       try {
-        const saved = JSON.parse(await fs.readFile(path.join(supportDirectory(), 'local_ai', 'openai-endpoint.json'), 'utf8'));
-        return await listEndpointModels({ baseUrl: String(saved.base_url ?? ''), protectedKey: String(saved.protected_key ?? '') });
+        // Legacy string consumers only understand primary model IDs. The grouped picker
+        // uses aiEndpoint.catalog for live discovery across all enabled endpoints.
+        const groups = await hyperCatalog(supportDirectory());
+        return groups.find(g => g.id === 'primary')?.models.filter(m => !m.hidden).map(m => m.id) ?? [];
       } catch { return []; }
     },
   };
@@ -449,7 +450,10 @@ function registerIpc() {
   registerHyperOutlookIpc(hyperOutlook, trustedWindows, calendar);
   registerHyperOutlookPresenceIpc(hyperOutlookPresence, trustedWindows);
   registerHyperEntraIpc(() => mainWindow);
-  app.once('before-quit', registerHyperAppsIpc(() => mainWindow));
+  app.once('before-quit', registerHyperAppsIpc(() => mainWindow, new HyperBotsOpenAIEngine({
+    endpoint: value => hyperRouteModel(supportDirectory(), unprotect, value),
+    fetch: (input, init) => net.fetch(String(input), init), timeoutMs: 180_000,
+  })));
   const openBotSessions = createHyperOpenBotSession(app.getPath('userData'), async () => { await startCore(); return hyperReadCoreIdentity((event, payload) => core.request(event, payload)); });
   const nodSessions = createHyperNodSession(app.getPath('userData'), async () => { await startCore(); return hyperReadCoreIdentity((event, payload) => core.request(event, payload)); });
   nodSessions.onInvalidate(() => hyperNodTunnel.close());

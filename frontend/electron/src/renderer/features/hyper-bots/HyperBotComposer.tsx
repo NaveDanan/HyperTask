@@ -1,11 +1,11 @@
 // Ported from bot-hq (web/src/components/Composer.tsx), Copyright (c) 2026 Nick Vasilescu, MIT License. See features/hyper-bots/NOTICE.md.
 import { useTr, useI18nStore, tr } from '@/i18n';
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type RefObject } from 'react';
-import { ArrowUp, Bot, Cpu, LoaderCircle, Plus, X } from 'lucide-react';
+import { ArrowUp, LoaderCircle, Plus, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { textDirection } from '@/lib/HyperTextDirection';
 import { HyperFileTypeIcon } from '@/components/HyperFileTypeIcon';
-import { Select, SelectContent, SelectGroup, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { HyperBotModelPicker } from '@/components/HyperModelPicker';
 import { HYPER_BOT_FILE_ACCEPT, type HyperBotUpload } from '@shared/HyperBotFiles';
 import { HYPER_BOT_PROMPT_LIMIT, hyperBotSkillInvocation } from '@shared/HyperBotPromptContext';
 import { hyperBotUsesAsset, type HyperBotAsset } from '@shared/HyperBotSkills';
@@ -48,7 +48,7 @@ export interface HyperBotComposerMention {
   readonly onKeyDown: (event: PromptKey) => boolean;
 }
 export interface HyperBotComposerProps {
-  text: string; model: string; models: string[]; sending: boolean; hint: string; name?: string;
+  fallback?: string; text: string; model: string; models: string[]; sending: boolean; hint: string; name?: string;
   onText: (text: string) => void; onModel: (model: string) => void; onSend: (text: string, model: string | null) => void;
   onGroup?: () => void; onSettings?: () => void; group?: boolean; permissionsDisabled?: boolean; permissionBotId?: string;
   /** HyperBotsComposerBox supplies the room's prompt completions. */
@@ -78,39 +78,8 @@ function HyperBotComposerActions({ onGroup, onSettings, group, pickerRef }: Pick
     {menu && <HyperBotMenu above onClose={() => setMenu(false)} items={items} />}</span>;
 }
 
-function HyperBotComposerModelSelect({ model, models, onModel, modelRef }: Pick<HyperBotComposerProps, 'model' | 'models' | 'onModel' | 'modelRef'>) {
-  const { tr } = useTr();
-  const defaultLabel = tr('hyperBots.composer.botDefault');
-  const options = model && !models.includes(model) ? [model, ...models] : models;
-  const items = [{ value: '', label: defaultLabel }, ...options.map(id => ({ value: id, label: id }))];
-
-  return (
-    <Select value={model} items={items} onValueChange={value => onModel(value ?? '')} modal={false}>
-      <SelectTrigger ref={modelRef} type="button" size="sm" className="composer__model" aria-label={tr('hyperBots.composer.messageModel')} title={model || defaultLabel}>
-        <Cpu aria-hidden="true" className="composer__model-icon size-3.5" />
-        <SelectValue dir="auto" />
-      </SelectTrigger>
-      <SelectContent side="top" align="end" sideOffset={14} alignItemWithTrigger={false} className="hyper-bot-model-options motion-reduce:transition-none">
-        <SelectGroup>
-          <SelectItem value="" label={defaultLabel}>
-            <Bot aria-hidden="true" className="size-3.5" />
-            <span>{defaultLabel}</span>
-          </SelectItem>
-          {options.length > 0 && <SelectSeparator className="mx-1" />}
-          {options.map(id => (
-            <SelectItem key={id} value={id} label={id}>
-              <Cpu aria-hidden="true" className="size-3.5" />
-              <span dir="ltr" className="font-mono">{id}</span>
-            </SelectItem>
-          ))}
-        </SelectGroup>
-      </SelectContent>
-    </Select>
-  );
-}
-
 /** Controlled composer; the outbox owns the draft and the per-message model, including unlisted model IDs. */
-export function HyperBotsComposer({ text, model, models, sending, hint, name, onText, onModel, onSend, onGroup, onSettings, group, mention, dictation, permissionsDisabled, permissionBotId, editorRef, pickerRef, modelRef, skills, onFiles, fileNotice, uploads, preparingFiles, onRemoveFile }: HyperBotComposerProps) {
+export function HyperBotsComposer({ text, fallback, model, models, sending, hint, name, onText, onModel, onSend, onGroup, onSettings, group, mention, dictation, permissionsDisabled, permissionBotId, editorRef, pickerRef, modelRef, skills, onFiles, fileNotice, uploads, preparingFiles, onRemoveFile }: HyperBotComposerProps) {
   const { tr } = useTr();
   const messageLabel = name === undefined ? tr('hyperBots.composer.messageBots') : tr('hyperBots.composer.message', { namedArgs: { name } });
   // Send while recording finishes dictation, then sends the transcript (t3code's submitAfterDictation).
@@ -172,7 +141,7 @@ export function HyperBotsComposer({ text, model, models, sending, hint, name, on
             if (mentionQuery && mention?.onKeyDown(event)) return;
             if (event.key === 'Enter' && !event.shiftKey && !inList) { event.preventDefault(); submit(); }
           }} />
-      </div><div className="composer__right"><HyperBotComposerModelSelect model={model} models={models} onModel={onModel} modelRef={modelRef} />
+      </div><div className="composer__right"><HyperBotModelPicker fallback={fallback} defaultLabel={tr('hyperBots.composer.botDefault')} model={model} models={models} onModel={onModel} modelRef={modelRef} />
         {dictation && <HyperComposerDictationControls dictation={dictation} />}
         <Button type="submit" size="icon-sm" className="composer__cta" aria-label={tr('hyperBots.composer.send')} disabled={blocked}>{sending ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <ArrowUp />}</Button>
       </div></div>
@@ -187,7 +156,7 @@ export function HyperBotsComposerBox({ outbox, roomId, models, sending, hint, on
   outbox: HyperBotsOutbox; roomId: string; models: string[]; sending: boolean; hint: string;
   onSend: (text: string, model: string | null, uploads?: HyperBotUpload[]) => Promise<boolean>;
   bots?: readonly HyperBotMentionBot[];
-} & Pick<HyperBotComposerProps, 'name' | 'onGroup' | 'onSettings' | 'group' | 'permissionsDisabled' | 'permissionBotId'>) {
+} & Pick<HyperBotComposerProps, 'fallback' | 'name' | 'onGroup' | 'onSettings' | 'group' | 'permissionsDisabled' | 'permissionBotId'>) {
   const locale = useI18nStore(state => state.locale);
   const draft = () => outbox.draft(roomId);
   const text = useSyncExternalStore(outbox.subscribe, draft, draft);

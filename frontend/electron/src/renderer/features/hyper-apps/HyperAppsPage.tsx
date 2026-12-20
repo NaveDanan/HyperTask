@@ -13,6 +13,7 @@ import { hyperReadShelf, hyperReviseAppData, type HyperSavedApp } from './HyperA
 import { useHyperAppProjects } from './useHyperAppProjects';
 import { HyperAppRuntime } from './HyperAppRuntime';
 import { hyperTemplates, hyperTemplateSource } from './HyperAppTemplates';
+import { useHyperAppModels } from './HyperAppModels';
 import './HyperApps.css';
 import './HyperAppOffice.css';
 
@@ -107,6 +108,7 @@ function HyperAppStudio({ initial, template, home, persist }: {
   const program = preview ?? current;
   const needsBuild = !!program && program.widgets.some(w => w.name === 'HyperProject') !== !!app.projectId;
   const busy = !!pending;
+  const models = useHyperAppModels(busy);
   useHyperUnsavedGuard(busy || app !== saved || !!text);
 
   function abort() {
@@ -121,7 +123,7 @@ function HyperAppStudio({ initial, template, home, persist }: {
 
   async function build() {
     const request = text.trim();
-    if (!request || run.current) return;
+    if (!request || run.current || !models.ready) return;
     const api = window.hypertask.hyperApps;
     const id = crypto.randomUUID();
     run.current = id;
@@ -132,9 +134,9 @@ function HyperAppStudio({ initial, template, home, persist }: {
       try { setPreview(parseHyperApp(update.source, true)); } catch { /* Hold the last complete widget while the next one streams. */ }
     });
     try {
-      const result = await api.build({ request, id, linked: !!app.projectId, previous: app.source || undefined });
+      const result = await api.build({ request, id, transport: models.transport, linked: !!app.projectId, previous: app.source || undefined });
       if (run.current !== id) return;
-      if (!result.ok) throw new Error(result.message);
+      if (!result.ok) throw new Error(models.transport.kind === 'endpoint' ? tr('hyperSettings.models.buildFailed') : result.message);
       const next = parseHyperApp(result.value);
       const data = current ? hyperReviseAppData(app.data, current, next) : app.data;
       if (!data) throw new Error(tr('hyperApps.logConflict'));
@@ -204,14 +206,14 @@ function HyperAppStudio({ initial, template, home, persist }: {
             onChange={e => setText(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void build(); } }} />
           <div className="ha-row">
-            <small className="grow">OpenCode · Nemotron 3.5 Super VL Free · {tr('hyperApps.effort')}</small>
+            {models.picker}
             {busy ? <button aria-label={tr('hyperApps.stop')} onClick={() => {
               abort(); setText(pending); setPending(''); setPreview(undefined);
             }}><Square /></button> :
-              <button className="ha-solid" aria-label={tr('hyperApps.send')} disabled={!text.trim()} onClick={build}><ArrowUp /></button>}
+              <button className="ha-solid" aria-label={tr('hyperApps.send')} disabled={!text.trim() || !models.ready} onClick={build}><ArrowUp /></button>}
           </div>
         </div>
-        <small className="ha-muted">{tr('hyperApps.privacy')}</small>
+        <small className="ha-muted">{models.privacy}</small>
       </aside>}
       <main className="ha-preview">
         {program ? <div className="ha-product">

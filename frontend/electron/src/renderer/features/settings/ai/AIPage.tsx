@@ -1,178 +1,209 @@
+import { useEffect, useState } from 'react';
+import { ChevronDown, Eye, EyeOff, Plus, Server, Trash2 } from 'lucide-react';
+import { hyperModels, type HyperProvider, type HyperRegistry } from '@shared/HyperModels';
+import { validateEndpointUrl } from '@shared/openai-endpoint';
 import { useTr } from '@/i18n';
-import { useEffect, useRef, useState } from 'react';
-import type { SettingsPageProps } from '../page-props';
-import { SettingsPageHeader, SettingsSection, SettingsGroup, SettingsRow } from '@/components/app/settings-layout';
+import { SettingsPageHeader, SettingsSection, SettingsGroup } from '@/components/app/settings-layout';
+import { hyperModelsChanged } from '@/components/HyperModelPicker';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { InputGroup, InputGroupInput, InputGroupAddon, InputGroupButton } from '@/components/ui/input-group';
-import { Field, FieldLabel, FieldDescription } from '@/components/ui/field';
 import { Switch } from '@/components/ui/switch';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Spinner } from '@/components/ui/spinner';
-import { Alert, AlertDescription } from '@/components/reui/alert';
-import { Eye, EyeOff } from 'lucide-react';
-import { validateEndpointUrl } from '@shared/openai-endpoint';
+import type { SettingsPageProps } from '../page-props';
 import { HyperEndpointModelInput } from './HyperEndpointModelInput';
-
+import { HyperEndpointModels } from './HyperEndpointModels';
 import {
-  encryptKey,
-  discoverEndpointModels,
-  SettingsError,
-  endpointErrorMessage,
-  loadEndpointSettings,
-  saveEndpointSettings,
-  testEndpointConnection,
+  encryptKey, discoverEndpointModels, loadEndpointSettings, saveEndpointSettings, testEndpointConnection,
   type OpenAIEndpointSettings,
 } from './openai-endpoint-settings';
 
+type Card = HyperProvider & Pick<OpenAIEndpointSettings, 'embeddingModel' | 'imageModel'>;
+const blank: Card = {
+  id: 'primary', name: '', enabled: false, baseUrl: '', protectedKey: '', model: '', embeddingModel: '', imageModel: '',
+  overrides: [], discovered: [],
+};
 
-/**
- * LocalSettingsAIView → OpenAIEndpointSettingsView
- * (pages/setting_ai_view/openai_endpoint_settings_view.dart) [CUSTOM]. Hard-coded English, as
- * in Dart.
- */
 export function AIPage(_: SettingsPageProps) {
   const { tr } = useTr();
-  const [url, setUrl] = useState('');
-  const [model, setModel] = useState('');
-  const [key, setKey] = useState('');
-  const [obscured, setObscured] = useState(true);
-  const [embedding, setEmbedding] = useState('');
-  const [imageModel, setImageModel] = useState('');
-  const [protectedKey, setProtectedKey] = useState('');
-  const [enabled, setEnabled] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [cards, setCards] = useState<Card[]>();
+  const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [removeKey, setRemoveKey] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-  const mounted = useRef(true);
-  const [models, setModels] = useState<string[]>([]);
-  const [modelsLoaded, setModelsLoaded] = useState(false);
-  const [discovering, setDiscovering] = useState(false);
-  const [discoveryError, setDiscoveryError] = useState<string | null>(null);
-  const [modelRefresh, setModelRefresh] = useState(0);
-
+  const [expanded, expand] = useState('primary');
+  const [adding, add] = useState<Card>();
   useEffect(() => {
-    mounted.current = true;
-    void (async () => {
-      try {
-        const settings = await loadEndpointSettings();
-        if (!mounted.current) return;
-        setUrl(settings?.baseUrl ?? '');
-        setModel(settings?.model ?? '');
-        setEmbedding(settings?.embeddingModel ?? '');
-        setImageModel(settings?.imageModel ?? '');
-        setProtectedKey(settings?.protectedKey ?? '');
-        setEnabled(settings?.enabled ?? false);
-      } catch {
-        setMessage(tr('hyperSettings.aiPage.couldNotLoadAiSettingsEnter'));
-        setFailed(true);
-      } finally {
-        if (mounted.current) setLoading(false);
-      }
-    })();
-    return () => {
-      mounted.current = false;
-      // _key.clear() on dispose.
-      setKey('');
-    };
+    let cancelled = false;
+    void Promise.all([loadEndpointSettings(), window.hypertask.aiEndpoint.registry()]).then(([primary, result]) => {
+      if (cancelled) return;
+      if (!result.ok) throw new Error();
+      setCards([{ ...blank, ...primary, ...result.value.primary }, ...result.value.endpoints.map(ep => ({ ...blank, ...ep }))]);
+    }).catch(() => { if (!cancelled) setError(true); });
+    return () => { cancelled = true; };
   }, []);
 
-  useEffect(() => {
-    setModels([]);
-    setModelsLoaded(false);
-    setDiscoveryError(null);
-    setDiscovering(false);
-    if (loading) return;
-    const baseUrl = url.trim();
-    try { validateEndpointUrl(baseUrl); } catch { return; }
-    let cancelled = false;
-    setDiscovering(true);
-    const timer = setTimeout(() => {
-      void (async () => {
-        try {
-          const credential = removeKey ? '' : key === '' ? protectedKey : await encryptKey(key);
-          if (cancelled) return;
-          const available = await discoverEndpointModels({ baseUrl, protectedKey: credential });
-          if (!cancelled) { setModels(available); setModelsLoaded(true); }
-        } catch (error) {
-          if (!cancelled) setDiscoveryError(error instanceof SettingsError ? error.message : tr('hyperSettings.aiPage.loadModelsFailed'));
-        } finally {
-          if (!cancelled) setDiscovering(false);
-        }
-      })();
-    }, 600);
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [url, key, protectedKey, removeKey, loading, modelRefresh]);
-
-  /** _settings(): the key text is not trimmed; an empty field keeps the saved key. */
-  const settings = async (): Promise<OpenAIEndpointSettings> => ({
-    baseUrl: url.trim(),
-    model: model.trim(),
-    embeddingModel: embedding.trim(),
-    imageModel: imageModel.trim(),
-    enabled,
-    protectedKey: removeKey ? '' : key === '' ? protectedKey : await encryptKey(key),
-  });
-
-  const act = async (test: boolean) => {
+  async function persist(card: Card, remove: boolean) {
+    if (!cards) return;
+    const next = cards.filter(c => !remove || c.id !== card.id).map(c => c.id === card.id ? card : c);
+    if (!remove && adding?.id === card.id) next.push(card);
+    const [primary, ...endpoints] = next;
+    const registry: HyperRegistry = {
+      primary: { name: primary.name, overrides: primary.overrides, discovered: primary.discovered }, endpoints,
+    };
     setBusy(true);
-    setMessage(null);
     try {
-      const current = await settings();
-      if (test) {
-        await testEndpointConnection(current);
-      } else {
-        await saveEndpointSettings(current);
-        setProtectedKey(current.protectedKey);
-        setKey('');
-        setRemoveKey(false);
-      }
-      if (!mounted.current) return;
-      setFailed(false);
-      setMessage(test ? tr('hyperSettings.aiPage.endpointRespondedSuccessfully') : tr('hyperSettings.aiPage.aiSettingsSaved'));
-    } catch (error) {
-      if (!mounted.current) return;
-      setFailed(true);
-      setMessage(endpointErrorMessage(error));
-    } finally {
-      if (mounted.current) setBusy(false);
-    }
-  };
+      if (card.id === 'primary') await saveEndpointSettings(card);
+      const result = await window.hypertask.aiEndpoint.saveRegistry(registry);
+      if (!result.ok) throw new Error();
+      setCards(next);
+      if (adding?.id === card.id) add(undefined);
+      if (remove) expand('');
+      window.dispatchEvent(new Event(hyperModelsChanged));
+    } finally { setBusy(false); }
+  }
 
-  return (
-    <>
-      <SettingsPageHeader title={tr('hyperSettings.aiPage.aiEndpoint')} description={tr('hyperSettings.aiPage.useYourOwnOpenaiCompatibleApi')} />
-      <SettingsSection>
-        {loading ? <Spinner /> : <>
-          <SettingsGroup>
-            <SettingsRow label={<label htmlFor="hyper-ai-enabled" className="cursor-pointer">{tr('hyperSettings.aiPage.enableAiEndpoint')}</label>} control={<Switch id="hyper-ai-enabled" aria-label={tr('hyperSettings.aiPage.enableAiEndpoint')} checked={enabled} disabled={busy} onCheckedChange={setEnabled} />} />
-            <div className="flex flex-col gap-4 p-4">
-              <Field><FieldLabel htmlFor="hyper-ai-url">{tr('hyperSettings.aiPage.apiBaseUrl')}</FieldLabel><Input spellCheck={false} autoComplete="off" id="hyper-ai-url" type="url" className="font-mono text-xs" placeholder="http://localhost:8000/v1" value={url} disabled={busy} onChange={(event) => setUrl(event.target.value)} /><FieldDescription className="text-xs">{tr('hyperSettings.aiPage.includeTheApiPrefixUsuallyV1')}</FieldDescription></Field>
-              <div className="flex flex-wrap items-center gap-3 text-xs" aria-live="polite" aria-atomic="true">
-                {discovering ? <span className="flex items-center gap-2 text-muted-foreground"><Spinner />{tr('hyperSettings.aiPage.loadingModels')}</span>
-                  : discoveryError ? <span className="text-destructive">{discoveryError}{tr('hyperSettings.aiPage.youCanStillEnterModelIds')}</span>
-                  : <span className="text-muted-foreground">{models.length > 0 ? tr('hyperSettings.aiPage.valueModelsAvailableFromThisEndpoint', { namedArgs: { value: String(models.length) } }) : modelsLoaded ? tr('hyperSettings.aiPage.theEndpointReturnedNoModelsEnter') : tr('hyperSettings.aiPage.enterAnEndpointUrlToDiscover')}</span>}
-                <Button variant="outline" size="sm" disabled={busy || discovering || url.trim() === ''} onClick={() => setModelRefresh((value) => value + 1)}>{tr('hyperSettings.aiPage.refreshModels')}</Button>
-              </div>
-              <Field><FieldLabel htmlFor="hyper-ai-model">{tr('hyperSettings.aiPage.chatModelId')}</FieldLabel><HyperEndpointModelInput id="hyper-ai-model" value={model} models={models} disabled={busy} onChange={setModel} /><FieldDescription className="text-xs">{tr('hyperSettings.aiPage.chooseAChatModelFromYour')}</FieldDescription></Field>
-              <Field><FieldLabel htmlFor="hyper-ai-embedding">{tr('hyperSettings.aiPage.embeddingsModelIdOptional')}</FieldLabel><HyperEndpointModelInput id="hyper-ai-embedding" value={embedding} models={models} disabled={busy} onChange={setEmbedding} /><FieldDescription className="text-xs">{tr('hyperSettings.aiPage.leaveEmptyForLocalTextSearch')}</FieldDescription></Field>
-              <Field><FieldLabel htmlFor="hyper-ai-image">{tr('hyperSettings.aiPage.imageGenerationModelIdOptional')}</FieldLabel><HyperEndpointModelInput id="hyper-ai-image" value={imageModel} models={models} disabled={busy} onChange={setImageModel} /><FieldDescription className="text-xs">{tr('hyperSettings.aiPage.requiresPostImagesGenerationsGeneratedImages')}</FieldDescription></Field>
-              <Field><FieldLabel htmlFor="hyper-ai-key">{tr('hyperSettings.aiPage.apiKeyOptional')}</FieldLabel>
-                <InputGroup><InputGroupInput spellCheck={false} autoComplete="off" id="hyper-ai-key" type={obscured ? 'password' : 'text'} value={key} disabled={busy || removeKey} onChange={(event) => setKey(event.target.value)} />
-                  <InputGroupAddon align="inline-end"><InputGroupButton size="icon-xs" aria-label={obscured ? tr('hyperSettings.aiPage.showApiKey') : tr('hyperSettings.aiPage.hideApiKey')} onMouseDown={(event) => event.preventDefault()} onClick={() => setObscured(!obscured)}>{obscured ? <Eye /> : <EyeOff />}</InputGroupButton></InputGroupAddon>
-                </InputGroup>
-                <FieldDescription className="text-xs">{protectedKey === '' ? tr('hyperSettings.aiPage.leaveEmptyIfYourEndpointDoes') : tr('hyperSettings.aiPage.aKeyIsSavedUsingWindows')}</FieldDescription>
-              </Field>
-            </div>
-            {protectedKey !== '' && <SettingsRow label={<label htmlFor="hyper-ai-remove-key" className="cursor-pointer">{tr('hyperSettings.aiPage.removeSavedApiKey')}</label>} control={<Checkbox id="hyper-ai-remove-key" aria-label={tr('hyperSettings.aiPage.removeSavedApiKey')} checked={removeKey} disabled={busy} onCheckedChange={setRemoveKey} />} />}
-          </SettingsGroup>
-          <p className="text-sm text-muted-foreground">{tr('hyperSettings.aiPage.workspaceAiActionsSummariesTranslationsAnd')}</p>
-          <div className="flex flex-wrap items-center gap-3"><Button disabled={busy} onClick={() => void act(false)}>{tr('hyperSettings.aiPage.saveAiSettings')}</Button><Button variant="outline" disabled={busy} onClick={() => void act(true)}>{tr('hyperSettings.aiPage.testEndpoint')}</Button>{busy && <Spinner />}</div>
-          {message !== null && <div aria-live="polite"><Alert variant={failed ? 'destructive' : 'success'}><AlertDescription>{message}</AlertDescription></Alert></div>}
-        </>}
-      </SettingsSection>
-    </>
-  );
+  return <>
+    <SettingsPageHeader title={tr('hyperSettings.aiPage.aiEndpoint')} description={tr('hyperSettings.models.intro')}
+      actions={<Button size="sm" variant="outline" disabled={!cards || busy || !!adding} onClick={() => {
+        const id = crypto.randomUUID();
+        add({ ...blank, id, enabled: true });
+        expand(id);
+      }}><Plus />{tr('hyperSettings.models.add')}</Button>} />
+    <SettingsSection>
+      {error ? <p role="alert">{tr('hyperSettings.aiPage.couldNotLoadAiSettingsEnter')}</p> : !cards ? <Spinner /> :
+        [...cards, ...adding ? [adding] : []].map(card => <HyperEndpointCard key={card.id} initial={card}
+          expanded={expanded === card.id} toggle={() => expand(expanded === card.id ? '' : card.id)}
+          locked={busy} save={persist} cancel={adding?.id === card.id ? () => add(undefined) : undefined} />)}
+    </SettingsSection>
+  </>;
+}
+
+function HyperEndpointCard({ initial, expanded, toggle, locked, save, cancel }: {
+  initial: Card; expanded: boolean; toggle: () => void; locked: boolean;
+  save: (card: Card, remove: boolean) => Promise<void>; cancel?: () => void;
+}) {
+  const { tr } = useTr();
+  const t = (key: string) => tr('hyperSettings.models.' + key);
+  const ai = (key: string) => tr('hyperSettings.aiPage.' + key);
+  const [card, set] = useState(initial);
+  const [key, setKey] = useState('');
+  const [visible, reveal] = useState(false);
+  const [removeKey, remove] = useState(false);
+  const [confirm, ask] = useState(false);
+  const [pending, wait] = useState(false);
+  const [notice, notify] = useState<{ error?: boolean; text: string }>();
+  const primary = card.id === 'primary';
+  const busy = locked || pending;
+  const prefix = 'hyper-ai-' + card.id + '-';
+  const models = hyperModels({ ...card, model: card.model.trim() });
+  const ids = models.map(m => m.id);
+  const name = card.name.trim() || t(primary ? 'primary' : 'new');
+  const dirty = card !== initial || !!key || removeKey;
+  function change(values: Partial<Card>) {
+    set({ ...card, ...values });
+    notify(undefined);
+  }
+  async function act(action: 'save' | 'test' | 'discover' | 'remove') {
+    wait(true);
+    notify(undefined);
+    try {
+      if (action === 'remove') return await save(card, true);
+      const baseUrl = card.baseUrl.trim();
+      try { validateEndpointUrl(baseUrl); } catch { return notify({ error: true, text: t('invalidUrl') }); }
+      if (initial.protectedKey && baseUrl !== initial.baseUrl && !key && !removeKey) return notify({ error: true, text: t('newKey') });
+      const protectedKey = removeKey ? '' : key ? await encryptKey(key) : initial.protectedKey;
+      if (action === 'discover') {
+        const discovered = (await discoverEndpointModels({ baseUrl, protectedKey })).filter(id => id.length <= 200);
+        change({ discovered });
+        notify({ text: discovered.length ? tr('hyperSettings.aiPage.valueModelsAvailableFromThisEndpoint', { namedArgs: { value: String(discovered.length) } }) : ai('theEndpointReturnedNoModelsEnter') });
+        return;
+      }
+      const current = { ...card, name: card.name.trim(), baseUrl, protectedKey, model: card.model.trim(),
+        embeddingModel: card.embeddingModel.trim(), imageModel: card.imageModel.trim() };
+      if (!current.model || current.model.length > 200) return notify({ error: true, text: ai('chooseAChatModelFromYour') });
+      if (action === 'test') {
+        await testEndpointConnection(current);
+        notify({ text: ai('endpointRespondedSuccessfully') });
+      } else {
+        if (!primary && !current.name) return notify({ error: true, text: t('needName') });
+        await save(current, false);
+        set(current);
+        setKey('');
+        remove(false);
+        reveal(false);
+        notify({ text: ai('aiSettingsSaved') });
+      }
+    } catch {
+      notify({ error: true, text: action === 'discover' ? ai('loadModelsFailed') : t(action === 'test' ? 'testFailed' : 'saveFailed') });
+    } finally { wait(false); }
+  }
+  const field = (key: 'model' | 'embeddingModel' | 'imageModel', label: string, help?: string) =>
+    <div className="min-w-0 space-y-1.5">
+      <label className="text-sm font-medium" htmlFor={prefix + key}>{ai(label)}</label>
+      <HyperEndpointModelInput id={prefix + key} value={card[key]} models={ids} disabled={busy} onChange={v => change({ [key]: v })} />
+      {help && <p className="text-xs text-muted-foreground">{ai(help)}</p>}
+    </div>;
+  return <SettingsGroup>
+    <div className="flex items-center gap-3 px-4 py-3">
+      <button type="button" aria-expanded={expanded} aria-controls={prefix + 'content'} onClick={toggle}
+        className="flex min-w-0 grow items-center gap-3 rounded-md text-start focus-visible:ring-2">
+        <span className="rounded-lg bg-muted p-2"><Server size={17} /></span>
+        <span className="min-w-0 grow">
+          <span className="block truncate text-sm font-semibold"><bdi>{name}</bdi>
+            {dirty && <span className="ms-2 text-xs font-normal text-muted-foreground">{t('unsaved')}</span>}
+          </span>
+          <span className="block truncate text-xs text-muted-foreground">{t(primary ? 'workspace' : 'chat')}
+            {card.baseUrl && <> · <bdi dir="ltr">{card.baseUrl}</bdi></>}</span>
+        </span>
+        <ChevronDown size={16} className={expanded ? 'rotate-180' : ''} />
+      </button>
+      <Switch aria-label={ai('enableAiEndpoint') + ' · ' + name} checked={card.enabled} disabled={busy}
+        onCheckedChange={enabled => { change({ enabled }); if (!expanded) toggle(); }} />
+    </div>
+    <div id={prefix + 'content'} hidden={!expanded} className="divide-y">
+      <div className="grid gap-3 p-4 sm:grid-cols-2">
+        <label className="flex flex-col gap-1.5 text-sm font-medium">{t('name')}
+          <Input autoFocus={!!cancel} dir="auto" maxLength={80} disabled={busy} placeholder={t(primary ? 'primary' : 'new')} value={card.name}
+            onChange={e => change({ name: e.target.value })} />
+        </label>
+        <label className="flex flex-col gap-1.5 text-sm font-medium">{ai('apiBaseUrl')}
+          <Input dir="ltr" spellCheck={false} autoComplete="off" type="url" className="font-mono text-xs" placeholder="http://localhost:8000/v1"
+            value={card.baseUrl} disabled={busy} onChange={e => change({ baseUrl: e.target.value, discovered: [] })} />
+        </label>
+        <div className="space-y-1.5">
+          <label className="text-sm font-medium" htmlFor={prefix + 'key'}>{ai('apiKeyOptional')}</label>
+          <InputGroup><InputGroupInput dir="ltr" spellCheck={false} autoComplete="off" id={prefix + 'key'} type={visible ? 'text' : 'password'}
+            value={key} disabled={busy || removeKey} onChange={e => setKey(e.target.value)} />
+            <InputGroupAddon align="inline-end"><InputGroupButton size="icon-xs" aria-label={ai(visible ? 'hideApiKey' : 'showApiKey')}
+              onClick={() => reveal(!visible)}>{visible ? <EyeOff /> : <Eye />}</InputGroupButton></InputGroupAddon>
+          </InputGroup>
+          <p className="text-xs text-muted-foreground">{ai(initial.protectedKey ? 'aKeyIsSavedUsingWindows' : 'leaveEmptyIfYourEndpointDoes')}</p>
+          {!!initial.protectedKey && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={removeKey} disabled={busy}
+            onChange={e => remove(e.target.checked)} />{ai('removeSavedApiKey')}</label>}
+        </div>
+        {field('model', 'chatModelId', 'chooseAChatModelFromYour')}
+        {primary && <details className="col-span-full text-sm">
+          <summary className="cursor-pointer font-medium">{t('advanced')}</summary>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            {field('embeddingModel', 'embeddingsModelIdOptional', 'leaveEmptyForLocalTextSearch')}
+            {field('imageModel', 'imageGenerationModelIdOptional', 'requiresPostImagesGenerationsGeneratedImages')}
+          </div>
+        </details>}
+      </div>
+      <HyperEndpointModels models={models} overrides={card.overrides} disabled={busy} refresh={() => void act('discover')}
+        change={(overrides, added, removed) => change({ overrides, model: removed === card.model ? ids.find(id => id !== removed) ?? '' : card.model || added || '' })} />
+      <div className="space-y-2 p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" disabled={busy} onClick={() => void act('save')}>{ai('saveAiSettings')}</Button>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => void act('test')}>{ai('testEndpoint')}</Button>
+          {pending && <Spinner />}
+          {!primary && <div className="ms-auto flex items-center gap-1">
+            {(cancel || confirm) && <Button size="sm" variant="ghost" disabled={busy} onClick={cancel ?? (() => ask(false))}>{tr('button.cancel')}</Button>}
+            {!cancel && <Button size="sm" variant={confirm ? 'destructive' : 'ghost'} disabled={busy}
+              onClick={() => confirm ? void act('remove') : ask(true)}><Trash2 />{t(confirm ? 'confirm' : 'remove')}</Button>}
+          </div>}
+        </div>
+        {notice && <p role={notice.error ? 'alert' : 'status'} className={notice.error ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>{notice.text}</p>}
+      </div>
+    </div>
+  </SettingsGroup>;
 }

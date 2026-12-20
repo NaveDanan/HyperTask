@@ -1,3 +1,4 @@
+import { hyperValidChoice } from '@shared/HyperModels';
 import { hyperBotSuspectContent, HYPER_BOT_UNTRUSTED_STOP } from './HyperBotContentGuard';
 import { hyperOfficeManagedArguments } from './HyperOfficeRewrite';
 import { HyperCloudText } from '@shared/HyperCloud';
@@ -384,7 +385,7 @@ const SettingsSchema = z.strictObject({
     id: z.string().regex(ID, 'Bot ids use 1-32 lowercase letters, digits or dashes.'),
     name: z.string().trim().min(1, 'Every bot needs a name.').max(40, 'Bot names are limited to 40 characters.'),
     instructions: z.string().max(4000, 'Bot instructions are limited to 4000 characters.'),
-    model: z.string().trim().max(200, 'Model ids are limited to 200 characters.'),
+    model: z.string().trim().refine(hyperValidChoice, 'Model ids are limited to 200 characters.'),
     tools: z.array(z.enum(toolNames, 'Unknown tool.')).refine(uniq, 'A tool is listed twice.'),
     avatar: z.strictObject({ shape: z.enum(HYPER_BOT_AVATAR_SHAPES), color: z.enum(HYPER_BOT_AVATAR_COLORS) }).optional(),
     mode: z.enum(['personal', 'teammate']).optional(),
@@ -1168,7 +1169,7 @@ export class HyperBotsRuntime {
     if (this.deps.vault) input = { ...input, text: hyperBotSafeChatCredential(input.text) };
     if (input.model !== undefined && input.model !== null && typeof input.model !== 'string') throw new HyperBotsRuntimeError('invalid', 'model must be a string.');
     const model = input.model?.trim() || null;
-    if (model !== null && model.length > 200) throw new HyperBotsRuntimeError('invalid', 'Model ids are limited to 200 characters.');
+    if (model !== null && !hyperValidChoice(model)) throw new HyperBotsRuntimeError('invalid', 'Model ids are limited to 200 characters.');
     const conflict = () => new HyperBotsRuntimeError('conflict', 'This message ID was already used with different text or files.');
     const workspace = this.deps.workspace;
     if (input.uploads?.length && !workspace) throw new HyperBotsRuntimeError('invalid', 'File attachments are unavailable.');

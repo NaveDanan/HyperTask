@@ -8,8 +8,8 @@ import { hyperReviseAppData } from './HyperAppShelf';
 for (const catalog of [en, he]) {
   const translate = (key: string) => {
     const text = catalog.hyperApps[key.slice('hyperApps.'.length) as keyof typeof en.hyperApps];
-    expect(text, key).toBeTruthy();
-    return text;
+    expect(typeof text, key).toBe('string');
+    return text as string;
   };
   it.each(hyperTemplates)('parses and preserves $id widget state on revision', template => {
     const source = hyperTemplateSource(template, translate);

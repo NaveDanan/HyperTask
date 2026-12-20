@@ -191,7 +191,7 @@ it('composer sends the text with the selected model, or null for the bot default
   view.submit();
   expect(onSend).not.toHaveBeenCalled();
 });
-it('settings edit instructions and model, and update approval switches when permissions change', () => {
+it('settings edit instructions and model, and update approval switches when permissions change', async () => {
   const onChange = vi.fn(), bot = HYPER_BOTS_DEFAULT_SETTINGS.bots[0]!;
   const form = HyperBotToolsForm({ settings: HYPER_BOTS_DEFAULT_SETTINGS, bot, onChange });
   const html = renderToStaticMarkup(form);
@@ -210,11 +210,10 @@ it('settings edit instructions and model, and update approval switches when perm
   const model = <HyperBotModelSelect id="scout" model="" models={['gpt-y']} defaultModel="gpt-x" onChange={onChange} />;
   expect(renderToStaticMarkup(model)).toContain('Endpoint default (gpt-x)');
   view.draw(model);
-  const select = view.container.querySelector('select')!;
-  act(() => {
-    select.value = 'gpt-y';
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-  });
+  const select = view.container.querySelector<HTMLButtonElement>('[role=combobox]')!;
+  await act(async () => { select.focus(); select.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); });
+  const option = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(el => el.textContent === 'gpt-y');
+  await act(async () => option!.click());
   expect(onChange.mock.calls[1][0]).toBe('gpt-y');
   const tool = all(form, element => element.props.label === 'Ask before: Read Outlook calendar')[0];
   expect(tool.props.on).toBe(true);
