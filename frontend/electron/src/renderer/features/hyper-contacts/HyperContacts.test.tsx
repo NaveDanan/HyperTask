@@ -549,6 +549,12 @@ describe('HyperContacts', () => {
     });
 
     // Submit add to project.
+    const external = makeProjectContact(makeContact({
+      id: 'c-corey', displayName: 'Corey Daniels', email: 'corey@activisionblizzard.com',
+    }), { workspaceMember: false, role: 'lead' });
+    vi.mocked(apiMock.addProjectContact).mockResolvedValueOnce({
+      member: external, shareStatus: 'needs_workspace_invite',
+    });
     const submitBtn = [...dialog.querySelectorAll('button')].find((b) =>
       b.textContent?.includes('Add to project'),
     ) as HTMLButtonElement;
@@ -577,6 +583,22 @@ describe('HyperContacts', () => {
       }),
       'Project Alpha',
     );
+    const warning = 'This contact needs a workspace invitation';
+    expect(container.textContent).toContain(warning);
+    const snapshot = await apiMock.getProjectState(WORKSPACE_ID, PROJECT_ID);
+    vi.mocked(apiMock.getProjectState).mockResolvedValue({
+      ...snapshot,
+      contacts: [...snapshot.contacts, external],
+      members: [{ userId: 'u-corey', name: external.contact.displayName, email: external.contact.email }],
+    });
+    await act(async () => {
+      for (const listener of eventListeners) listener({
+        type: 'project_contacts_changed', workspaceId: WORKSPACE_ID, projectId: PROJECT_ID, roomId: ROOM_ID,
+      });
+    });
+    await flush();
+    expect(container.textContent).toContain('Share project');
+    expect(container.textContent).not.toContain(warning);
   });
 
   it('hides both workspace invitation controls for a project lead without workspace ownership', async () => {

@@ -40,8 +40,8 @@ interface ContactKey extends Actor {
 }
 interface ProjectKey extends Actor {
   projectId: string;
-  isPublicProject?: () => Promise<boolean>;
-  sharedProjectEmails?: () => Promise<Set<string>>;
+  hasProjectPath?: (privateOwnerUid?: string) => Promise<boolean>;
+  sharedProjectEmails?: (access?: 'read' | 'full') => Promise<Set<string>>;
 }
 interface ProjectContactKey extends ProjectKey {
   contactId: string;
@@ -391,7 +391,7 @@ async function resolveProjectContacts(
   let publicPath: boolean | undefined;
   let sharedEmails: Set<string> | undefined;
   for (const member of members.rows) {
-    if (member.workspace_access) publicPath ??= await key.isPublicProject?.() ?? false;
+    if (member.workspace_access) publicPath ??= await key.hasProjectPath?.() ?? false;
     if (!member.workspace_access || !publicPath) {
       sharedEmails ??= await key.sharedProjectEmails?.() ?? new Set();
       if (!sharedEmails.has(member.email.trim().toLowerCase())) continue;
@@ -780,10 +780,26 @@ export class HyperCloudProjects {
           room: await readRoomDetail(tx.db, key.workspaceId, room),
         };
       }
-      const canManage = await one<{ allowed: boolean }>(tx.db,
-        'SELECT hypercloud.can_manage_project($1, $2, $3) AS allowed',
+      // Collab permissions can survive a move. Before seeding the first room
+      // owner, verify the current path using the caller's actual AppFlowy UID.
+      const owner = await one<{
+        allowed: boolean; uid: string; workspace_access: boolean; name: string; email: string;
+      }>(tx.db,
+        `SELECT hypercloud.can_manage_project($1, $2, $3) AS allowed,
+          u.uid::text AS uid, r.name IN ('Owner','Member') AS workspace_access,
+          COALESCE(u.name, '') AS name, COALESCE(u.email, '') AS email
+         FROM public.af_user u
+         JOIN public.af_workspace_member m ON m.uid = u.uid AND m.workspace_id = $1
+         JOIN public.af_roles r ON r.id = m.role_id
+         WHERE u.uuid = $3 AND u.deleted_at IS NULL`,
         [key.workspaceId, key.projectId, key.userId]);
-      if (!canManage?.allowed) throw HyperCloudDenied();
+      if (!owner?.allowed) throw HyperCloudDenied();
+      const ownerEmail = owner.email.trim();
+      const ownerName = owner.name.trim() || ownerEmail || 'Owner';
+      const visible = owner.workspace_access && await key.hasProjectPath?.(owner.uid);
+      if (!visible && !(ownerEmail && (await key.sharedProjectEmails?.('full'))?.has(ownerEmail.toLowerCase()))) {
+        throw HyperCloudDenied();
+      }
 
       const roomId = randomUUID();
       const room = (await one<HyperCloudRoomRow>(tx.db,
@@ -799,12 +815,6 @@ export class HyperCloudProjects {
          (workspace_id, project_id, room_id, project_name, created_by)
          VALUES ($1,$2,$3,$4,$5) RETURNING *`,
         [key.workspaceId, key.projectId, roomId, input.projectName, key.userId]))!;
-
-      const ownerProfile = await one<{ uuid: string; name: string; email: string }>(tx.db,
-        "SELECT uuid, COALESCE(name, '') AS name, COALESCE(email, '') AS email FROM public.af_user WHERE uuid = $1 AND deleted_at IS NULL",
-        [key.userId]);
-      const ownerEmail = ownerProfile?.email.trim() ?? '';
-      const ownerName = ownerProfile?.name.trim() || ownerEmail || 'Owner';
 
       let ownerContact = await one<ContactRow>(tx.db,
         `SELECT * FROM hypercloud.contacts

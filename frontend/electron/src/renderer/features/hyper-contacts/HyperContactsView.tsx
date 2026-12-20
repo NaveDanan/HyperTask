@@ -32,6 +32,7 @@ import {
   type HyperContactPatch,
   type HyperProjectContact,
   type HyperProjectRole,
+  type HyperProjectShareStatus,
 } from '@shared/HyperProjectCollab';
 import { hyperAggregateProjects } from '@shared/HyperGeneralAggregation';
 import { toast } from 'sonner';
@@ -498,7 +499,9 @@ export function HyperContactsView({
   const [addDialogTab, setAddDialogTab] = useState<'directory' | 'manual'>('directory');
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState<'remove' | 'delete' | null>(null);
-  const [noticeBanner, setNoticeBanner] = useState<{ contactId: string; text: string } | null>(null);
+  const [noticeBanner, setNoticeBanner] = useState<{
+    contactId: string; text: string; shareStatus?: HyperProjectShareStatus;
+  } | null>(null);
 
   // Inline ownership editing drafts for the selected project contact.
   const [roleLabelDraft, setRoleLabelDraft] = useState('');
@@ -604,6 +607,10 @@ export function HyperContactsView({
     () => displayedItems.find((item) => item.id === selectedId) ?? null,
     [displayedItems, selectedId],
   );
+  const visibleNotice = noticeBanner && noticeBanner.contactId === selectedItem?.id &&
+    !(noticeBanner.shareStatus === 'needs_workspace_invite' && selectedItem.workspaceMember) &&
+    !(noticeBanner.shareStatus === 'pending' && selectedItem.projectContact?.workspaceMember)
+    ? noticeBanner : null;
 
   // Sync ownership drafts when selection or server value updates.
   useEffect(() => {
@@ -649,7 +656,7 @@ export function HyperContactsView({
       );
       const message = shareNote?.trim() || tr(`hyperContacts.shareStatus.${shareStatus}`);
       if (shareStatus === 'needs_workspace_invite' || shareStatus === 'pending' || shareStatus === 'error') {
-        setNoticeBanner({ contactId, text: message });
+        setNoticeBanner({ contactId, shareStatus, text: message });
       } else {
         setNoticeBanner(null);
         toast.success(message);
@@ -1352,9 +1359,9 @@ export function HyperContactsView({
             </div>
           ) : (
             <div className="flex flex-col gap-3 pb-4">
-              {noticeBanner && noticeBanner.contactId === selectedItem.id && (
+              {visibleNotice && (
                 <Alert variant="warning">
-                  <AlertDescription>{noticeBanner.text}</AlertDescription>
+                  <AlertDescription>{visibleNotice.text}</AlertDescription>
                   <AlertAction>
                     <Button
                       type="button"
@@ -2011,6 +2018,7 @@ export function HyperContactsView({
             if (shareStatus === 'needs_workspace_invite') {
               setNoticeBanner({
                 contactId,
+                shareStatus,
                 text: shareNote?.trim() || tr('hyperContacts.detail.externalBanner'),
               });
             } else {
