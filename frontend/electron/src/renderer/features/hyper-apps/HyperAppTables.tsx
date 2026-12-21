@@ -1,23 +1,24 @@
 import { useContext, useId, useState } from 'react';
 import { CheckCircle2, Circle, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
-import { useTr } from '@/i18n';
+import { hyperAppLabel, useAppTr } from './HyperAppLocale';
 import { HyperDateInput, useOffice } from './HyperAppOfficeControls';
 import { hyperLogSummary } from './HyperAppShelf';
 import { HyperAppContext, HyperAppPanel, useHyperValue, useToday, type WidgetProps } from './HyperAppSession';
 
 function HyperBars({ groups, unit }: { groups: Map<string, number>; unit?: string }) {
+  const { locale } = useAppTr();
   const top = [...groups].sort((a, b) => b[1] - a[1]);
   const max = top.reduce((n, [, value]) => Math.max(n, Math.abs(value)), 1);
   return <div className="ha-bars">
     {top.map(([label, value]) => <div key={label}>
       <bdi>{label}</bdi><progress max={max} value={Math.abs(value)} />
-      <span>{value.toLocaleString()} {unit}</span>
+      <span>{value.toLocaleString(locale)} {unit}</span>
     </div>)}
   </div>;
 }
 
 export function HyperAppTasks({ props }: WidgetProps<'HyperProject'>) {
-  const { tr } = useTr();
+  const { tr, locale } = useAppTr();
   const { project: { project, tasks, loading, refresh, error } } = useContext(HyperAppContext)!;
   const [filter, setFilter] = useState<string>(props.filter);
   const [search, setSearch] = useState('');
@@ -54,7 +55,7 @@ export function HyperAppTasks({ props }: WidgetProps<'HyperProject'>) {
           {task.done ? <CheckCircle2 /> : <Circle />}
           <bdi className="grow">{task.title}</bdi>
           <small>{task.status}</small>
-          {task.due && <time className={!task.done && task.due < today ? 'text-destructive' : ''}>{task.due}</time>}
+          {task.due && <time dateTime={task.due} className={!task.done && task.due < today ? 'text-destructive' : ''}>{new Date(task.due + 'T12:00:00').toLocaleDateString(locale)}</time>}
         </div>)}
         {!visible.length && <p>{tr(tasks.length ? 'hyperApps.noMatch' : 'hyperApps.noTasks')}</p>}
       </div>
@@ -64,13 +65,13 @@ export function HyperAppTasks({ props }: WidgetProps<'HyperProject'>) {
 
 interface HyperRecord { id: string; values: string[] }
 export function HyperAppLog({ props, statementId }: WidgetProps<'HyperLog'>) {
-  const { tr, plural } = useTr();
+  const { tr, plural, locale } = useAppTr();
   const { day, n } = useOffice();
   const uid = useId();
   const today = useToday();
   const fields = props.fields.map(field => {
     const index = field.lastIndexOf(':');
-    return { label: field.slice(0, index), type: field.slice(index + 1) };
+    return { label: hyperAppLabel(field.slice(0, index), locale), type: field.slice(index + 1) };
   });
   const [records, update] = useHyperValue<HyperRecord[]>('log:' + statementId, []);
   const [draft, setDraft] = useState<HyperRecord>({ id: '', values: [] });

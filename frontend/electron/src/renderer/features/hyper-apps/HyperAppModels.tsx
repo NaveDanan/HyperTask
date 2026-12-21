@@ -1,36 +1,50 @@
 import { useState } from 'react';
 import type { HyperAppRequest } from '@shared/HyperApps';
-import { hyperDecode, hyperEncode, hyperEfforts, hyperOpenCodeId, type HyperModelGroup } from '@shared/HyperModels';
+import { hyperDecode, hyperEncode, hyperOptions, type HyperModelGroup } from '@shared/HyperModels';
 import { HyperModelPicker, useHyperCatalog } from '@/components/HyperModelPicker';
 import { useTr } from '@/i18n';
 
 const storageKey = 'hypertask.hyperApps.model.v1';
-const fallback = hyperEncode({ endpoint: 'opencode', id: hyperOpenCodeId, effort: 'xhigh' });
 
-export function useHyperAppModels(busy: boolean) {
+function initialModel() {
+  try {
+    const saved = localStorage.getItem(storageKey);
+    if (saved && hyperDecode(saved).endpoint !== 'opencode') return saved;
+    if (saved) localStorage.removeItem(storageKey);
+  } catch { /* Storage may be disabled. */ }
+  return '';
+}
+
+function firstModel(groups: HyperModelGroup[]) {
+  for (const group of groups) {
+    const visible = group.models.filter(m => !m.hidden);
+    const entry = visible.find(m => m.id === group.defaultModel) ?? visible[0];
+    if (entry) return hyperEncode({ endpoint: group.id, id: entry.id });
+  }
+  return '';
+}
+
+export function useHyperAppModels(busy: boolean, enabled = true) {
   const { tr } = useTr();
-  const catalog = useHyperCatalog();
-  const [model, setModel] = useState(() => {
-    try { return localStorage.getItem(storageKey) || fallback; } catch { return fallback; }
-  });
-  const openCode: HyperModelGroup = {
-    id: 'opencode', name: 'OpenCode', defaultModel: hyperOpenCodeId,
-    models: [{ id: hyperOpenCodeId, name: tr('hyperSettings.models.nemotron'), efforts: [...hyperEfforts], defaultEffort: 'xhigh' }],
-  };
-  const groups = [openCode, ...catalog ?? []];
-  const choice = hyperDecode(model);
+  const catalog = useHyperCatalog(enabled);
+  const [saved, setModel] = useState(initialModel);
+  const groups = catalog ?? [];
+  const fallback = firstModel(groups);
+  const choice = hyperDecode(saved || fallback);
   const owner = groups.find(g => g.id === choice.endpoint && g.models.some(m => !m.hidden && m.id === choice.id));
-  const cli = choice.endpoint === 'opencode';
-  const transport: HyperAppRequest['transport'] = cli ? { kind: 'opencode', effort: choice.effort ?? 'xhigh' } : { kind: 'endpoint', model };
+  const current = owner?.models.find(m => m.id === choice.id);
+  const model = current ? hyperEncode({ ...choice, ...hyperOptions(current, choice) }) : saved;
+  const transport: HyperAppRequest['transport'] = { kind: 'endpoint', model: owner ? model : '' };
   const select = (value: string) => {
     setModel(value);
     try { localStorage.setItem(storageKey, value); } catch { /* Keep the choice for this session. */ }
   };
-  const privacy = cli ? tr('hyperApps.privacy') : owner
+  const loading = !catalog && typeof window !== 'undefined' && typeof window.hypertask?.aiEndpoint?.catalog === 'function';
+  const privacy = owner
     ? tr('hyperSettings.models.privacy', { namedArgs: { name: owner.name || tr('hyperSettings.models.primary') } })
-    : tr(catalog ? 'hyperSettings.models.unavailable' : 'hyperApps.loading');
+    : tr(loading ? 'hyperApps.loading' : fallback ? 'hyperSettings.models.unavailable' : 'hyperSettings.models.setup');
   return {
     transport, privacy, ready: !!owner,
-    picker: <HyperModelPicker model={model} groups={groups} onModel={select} label={tr('hyperBots.common.model')} disabled={busy} />,
+    picker: <HyperModelPicker model={model} groups={groups} onModel={select} label={tr('hyperBots.common.model')} disabled={busy || !fallback} />,
   };
 }

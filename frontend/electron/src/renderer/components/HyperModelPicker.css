@@ -1,7 +1,7 @@
 .hyper-model-picker {
   display: flex; align-items: center; gap: 2px; min-width: 0; flex-wrap: wrap;
 }
-.hyper-model-picker button:is([data-slot=select-trigger], [aria-pressed]) {
+.hyper-model-picker button:is([data-slot=combobox-trigger], [data-slot=select-trigger], [aria-pressed]) {
   display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: min(100%, 14rem);
   border-radius: 7px; padding: 4px 6px; height: 28px; line-height: 1.3; font-size: 12px;
   font-weight: 500; color: var(--muted-foreground); background: transparent; border: 1px solid transparent;
@@ -10,13 +10,32 @@
   color: var(--foreground); background: var(--accent);
 }
 .hyper-model-picker button:focus-visible { outline: 2px solid var(--ring); }
+.hyper-model-picker button:disabled { opacity: .55; cursor: not-allowed; }
 .hyper-model-picker button[aria-pressed=true] svg { fill: currentColor; }
 .hyper-model-picker svg { width: 14px; height: 14px; flex-shrink: 0; }
 .hyper-model-picker [data-slot=select-value] { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.hyper-model-menu[data-slot=select-content] { width: max-content; min-width: 260px; max-width: min(380px, 90vw); max-height: min(420px, var(--available-height)); padding: 4px; }
-.hyper-model-menu [data-slot=select-item] { font-size: 13px; padding-block: 7px; }
-.hyper-model-menu [data-slot=select-item] > span:first-child { min-width: 0; display: flex; align-items: center; gap: 10px; flex: 1; white-space: normal; }
+.hyper-model-menu[data-slot=combobox-content] {
+  display: flex; flex-direction: column; width: min(23rem, 90vw); min-width: 0;
+  max-height: min(27rem, var(--available-height)); padding: 4px;
+}
+.hyper-model-menu [data-slot=input-group] { flex: none; }
+.hyper-model-menu [data-slot=combobox-list] { min-height: 0; max-height: none; }
+.hyper-model-menu [data-slot=combobox-item] { font-size: 13px; padding-block: 7px; }
+.hyper-model-menu [data-slot=combobox-item][data-selected] { font-weight: 600; }
 .hyper-model-menu bdi { overflow-wrap: anywhere; }
+.hyper-model-filters {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 3px;
+  padding: 8px 4px; border-bottom: 1px solid var(--border); color: var(--muted-foreground);
+}
+.hyper-model-filters svg { margin-inline: 3px; }
+.hyper-model-filters button {
+  padding: 4px 7px; font-size: 11px; font-weight: 500; line-height: 1.35; border-radius: 6px;
+}
+.hyper-model-filters button:hover { background: var(--accent); color: var(--accent-foreground); }
+.hyper-model-filters button[aria-pressed=true] { background: var(--primary); color: var(--primary-foreground); }
+.hyper-model-filters button:focus-visible { outline: 2px solid var(--ring); }
+.hyper-effort-menu[data-slot=select-content] { width: max-content; max-width: 90vw; }
+.hyper-effort-menu [data-slot=select-item] { font-size: 13px; padding-block: 6px; }
 .hyper-model-badges { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; color: var(--muted-foreground); }
 .hyper-model-badges > span { display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px; border-radius: 5px; background: var(--muted); font-size: 11px; }
 .hyper-model-menu .hyper-model-badges { margin-inline-start: auto; flex-shrink: 0; }

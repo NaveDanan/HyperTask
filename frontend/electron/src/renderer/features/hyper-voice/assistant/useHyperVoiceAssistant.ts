@@ -5,11 +5,11 @@ import type {
   HyperAssistantBotCandidate,
   HyperAssistantConfirmedPerson,
   HyperAssistantDispatchInput,
-  HyperAssistantIntent,
   HyperAssistantPerson,
   HyperAssistantPersonSlot,
   HyperVoiceCommandPlan,
 } from '@shared/HyperAssistant';
+import { hyperAssistantMissingTools } from '@shared/HyperAssistant';
 import { hyperRemoveAssistantPerson } from '@shared/HyperAssistantPeople';
 import { hyperApplyVoiceReplacements, type HyperVoiceReplacementRules } from '@shared/HyperVoiceReplacements';
 import type {
@@ -115,21 +115,7 @@ export function createHyperVoiceVadTracker(startedAt: number, config: HyperVoice
 }
 
 /** Computes Outlook tools missing on a chosen bot for the parsed intent & people slots. */
-export function computeMissingToolsForBot(
-  bot: HyperAssistantBotCandidate | null,
-  intent: HyperAssistantIntent,
-  hasPeople: boolean,
-): HyperBotsToolName[] {
-  if (!bot) return [];
-  const missing: HyperBotsToolName[] = [];
-  const has = (tool: HyperBotsToolName) => bot.tools.includes(tool);
-  if (intent === 'meeting' && !has('outlook_create_event')) missing.push('outlook_create_event');
-  if (intent === 'email' && !has('outlook_send_message')) missing.push('outlook_send_message');
-  if ((intent === 'meeting' || intent === 'email' || hasPeople) && !has('outlook_search_people')) {
-    missing.push('outlook_search_people');
-  }
-  return missing;
-}
+export const computeMissingToolsForBot = hyperAssistantMissingTools;
 
 /** Determines whether the overlay should resist auto-dismiss on window blur. */
 export function isVoiceAssistantPinned(phase: HyperVoiceAssistantPhase): boolean {
@@ -972,10 +958,11 @@ export function useHyperVoiceAssistant() {
     null;
 
   const missingTools: HyperBotsToolName[] = plan
-    ? computeMissingToolsForBot(selectedBot, plan.intent, peopleSlots.length > 0)
+    ? computeMissingToolsForBot(selectedBot, plan.intent, peopleSlots.length > 0, plan.cleanedCommand)
     : [];
 
-  const unresolvedCount = peopleSlots.filter((slot) => !slot.selected).length;
+  // A sender can be found directly in cached Outlook mail even if the directory is offline.
+  const unresolvedCount = peopleSlots.filter((slot) => !slot.selected && !(slot.role === 'from' && slot.status === 'unresolved')).length;
 
   // Step 2: dispatch confirmed plan to Hyper-Bot and track live run & Outlook approvals
   const syncExecutionSnapshot = useCallback(

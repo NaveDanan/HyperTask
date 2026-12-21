@@ -47,7 +47,7 @@ export function AIPage(_: SettingsPageProps) {
     if (!remove && adding?.id === card.id) next.push(card);
     const [primary, ...endpoints] = next;
     const registry: HyperRegistry = {
-      primary: { name: primary.name, overrides: primary.overrides, discovered: primary.discovered }, endpoints,
+      primary: { name: primary.name, overrides: primary.overrides, discovered: primary.discovered, reported: primary.reported }, endpoints,
     };
     setBusy(true);
     try {
@@ -112,8 +112,9 @@ function HyperEndpointCard({ initial, expanded, toggle, locked, save, cancel }: 
       if (initial.protectedKey && baseUrl !== initial.baseUrl && !key && !removeKey) return notify({ error: true, text: t('newKey') });
       const protectedKey = removeKey ? '' : key ? await encryptKey(key) : initial.protectedKey;
       if (action === 'discover') {
-        const discovered = (await discoverEndpointModels({ baseUrl, protectedKey })).filter(id => id.length <= 200);
-        change({ discovered });
+        const result = await discoverEndpointModels({ baseUrl, protectedKey });
+        const discovered = result.discovered.filter(id => id.length <= 200);
+        change({ discovered, reported: result.reported });
         notify({ text: discovered.length ? tr('hyperSettings.aiPage.valueModelsAvailableFromThisEndpoint', { namedArgs: { value: String(discovered.length) } }) : ai('theEndpointReturnedNoModelsEnter') });
         return;
       }
@@ -167,7 +168,7 @@ function HyperEndpointCard({ initial, expanded, toggle, locked, save, cancel }: 
         </label>
         <label className="flex flex-col gap-1.5 text-sm font-medium">{ai('apiBaseUrl')}
           <Input dir="ltr" spellCheck={false} autoComplete="off" type="url" className="font-mono text-xs" placeholder="http://localhost:8000/v1"
-            value={card.baseUrl} disabled={busy} onChange={e => change({ baseUrl: e.target.value, discovered: [] })} />
+            value={card.baseUrl} disabled={busy} onChange={e => change({ baseUrl: e.target.value, discovered: [], reported: [] })} />
         </label>
         <div className="space-y-1.5">
           <label className="text-sm font-medium" htmlFor={prefix + 'key'}>{ai('apiKeyOptional')}</label>
@@ -189,7 +190,7 @@ function HyperEndpointCard({ initial, expanded, toggle, locked, save, cancel }: 
           </div>
         </details>}
       </div>
-      <HyperEndpointModels models={models} overrides={card.overrides} disabled={busy} refresh={() => void act('discover')}
+      <HyperEndpointModels models={models} overrides={card.overrides} reported={card.reported} disabled={busy} refresh={() => void act('discover')}
         change={(overrides, added, removed) => change({ overrides, model: removed === card.model ? ids.find(id => id !== removed) ?? '' : card.model || added || '' })} />
       <div className="space-y-2 p-4">
         <div className="flex flex-wrap items-center gap-2">

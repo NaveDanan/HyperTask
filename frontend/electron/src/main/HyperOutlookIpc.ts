@@ -5,9 +5,26 @@ import type { HyperOutlookBridge } from './HyperOutlookBridge';
 import { HyperOutlookArgs, type HyperOutlookOp } from './HyperOutlookSchema';
 import { SettingsError, toIpcResult } from './settings-error';
 import { hyperTrustedWindowAdapter, type HyperWindowSource } from './HyperTrustedWindows';
-export function registerHyperOutlookIpc(bridge: HyperOutlookBridge, window: HyperWindowSource, calendar?: import('./HyperOutlookCalendarCache').HyperOutlookCalendarCache) {
+import { HyperSignatureChangeSchema, type HyperOutlookSignatures } from './HyperOutlookSignatures';
+
+export function registerHyperOutlookIpc(bridge: HyperOutlookBridge, window: HyperWindowSource, calendar?: import('./HyperOutlookCalendarCache').HyperOutlookCalendarCache,
+  signatures?: { store: HyperOutlookSignatures; owner(): Promise<string | undefined> }) {
   const registry = hyperTrustedWindowAdapter(window);
   const trusted = (event: IpcMainInvokeEvent) => registry.isTrustedSender(event);
+  if (signatures) ipcMain.handle(C.OutlookSignatures, (event, raw: unknown) => toIpcResult(async () => {
+    if (!trusted(event)) throw new SettingsError('state', 'Untrusted Outlook caller refused.');
+    const parsed = HyperSignatureChangeSchema.optional().safeParse(raw);
+    if (!parsed.success) throw new SettingsError('format', 'Invalid signature settings.');
+    const owner = await signatures.owner();
+    if (!owner) throw new SettingsError('state', 'Sign in to manage signatures.');
+    const { address } = await bridge.request('mail.account', undefined);
+    if (!z.email().safeParse(address).success) throw new SettingsError('state', 'Outlook has no sending address.');
+    const state = await signatures.store.read(owner, address);
+    if ((await bridge.request('mail.account', undefined)).address !== address || await signatures.owner() !== owner || !trusted(event)) {
+      throw new SettingsError('state', 'The current account changed.');
+    }
+    return parsed.data ? signatures.store.change(owner, address, parsed.data) : state;
+  }));
   if (calendar) {
     const handle = <T>(channel: string, schema: z.ZodType<T>, run: (event: IpcMainInvokeEvent, value: T) => unknown) =>
       ipcMain.handle(channel, (event, raw: unknown) => toIpcResult(async () => {

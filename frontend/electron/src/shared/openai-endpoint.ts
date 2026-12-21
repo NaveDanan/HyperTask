@@ -1,6 +1,7 @@
 // Pure parts of OpenAIEndpointSettings (lib/ai/service/openai_endpoint_settings.dart),
 // shared by the renderer (validation before Save) and the main process (Test endpoint).
 // No node or electron imports.
+import { hyperReportedReasoning, type HyperReasoning } from './HyperReasoning';
 
 export type EndpointErrorKind = 'format' | 'state' | 'other';
 
@@ -97,6 +98,12 @@ export function endpointApiUrl(baseUrl: string, resource: string): string {
   return `${baseUrl.replace(/\/+$/, '')}/${resource}`;
 }
 
+// OpenCode Console serves GPT models on Responses and other compatible
+// models on Chat Completions under the same API prefix.
+export function hyperUsesResponses(baseUrl: string, model: string) {
+  return /^https:\/\/opencode\.ai\/inference\/openai\/v1\/*$/i.test(baseUrl) && model.startsWith('gpt-');
+}
+
 /** The test request body, keys in the order Dart's jsonEncode writes them. */
 export function completionTestBody(model: string): string {
   return JSON.stringify({ model, stream: false, messages: [{ role: 'user', content: 'Reply with OK.' }] });
@@ -127,14 +134,26 @@ export function parseCompletionBody(text: string): void {
 
 /** OpenAI model IDs are opaque: preserve their spelling and include every model type. */
 export function parseEndpointModels(text: string): string[] {
+  return parseHyperModelDiscovery(text).discovered;
+}
+
+export type HyperModelDiscovery = { discovered: string[]; reported: ({ id: string } & HyperReasoning)[] };
+
+export function parseHyperModelDiscovery(text: string): HyperModelDiscovery {
   let body: unknown;
   try { body = JSON.parse(text); } catch { throw new EndpointError('format', 'Endpoint returned an invalid model list.'); }
   if (!body || typeof body !== 'object' || !('data' in body) || !Array.isArray(body.data)) {
     throw new EndpointError('format', 'Endpoint returned an invalid model list.');
   }
-  return [...new Set(body.data.flatMap((entry: unknown) =>
-    entry && typeof entry === 'object' && 'id' in entry && typeof entry.id === 'string' && entry.id.trim() !== '' ? [entry.id] : [],
-  ))];
+  const ids = new Set<string>();
+  const reported: HyperModelDiscovery['reported'] = [];
+  for (const entry of body.data) {
+    if (!entry || typeof entry !== 'object' || typeof entry.id !== 'string' || !entry.id.trim() || ids.has(entry.id)) continue;
+    ids.add(entry.id);
+    const reasoning = hyperReportedReasoning(entry);
+    if (reasoning && entry.id.length <= 200) reported.push({ id: entry.id, ...reasoning });
+  }
+  return { discovered: [...ids], reported };
 }
 
 /** Retry only API-shape mismatches; model, permission and quota errors keep their meaning. */

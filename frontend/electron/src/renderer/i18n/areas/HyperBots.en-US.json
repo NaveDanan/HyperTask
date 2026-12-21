@@ -1,5 +1,23 @@
 {
   "hyperBots": {
+    "templates": {
+      "folder": "Templates",
+      "offer": "Save this file as a template?",
+      "fullCopy": "All bots on this account can reuse the full file, including hidden content. You can review it before saving.",
+      "name": "Template name",
+      "nameHint": "Include at least one letter or number and remove any control characters.",
+      "dismiss": "Not now",
+      "save": "Review and save",
+      "saved": "Saved in Bot files / Templates",
+      "choose": "Use a saved template?",
+      "exact": "Choose a layout to keep. The bot will rewrite the text and check the result against the original.",
+      "design": "Choose a design for the new file. The bot will use its styling and create new content.",
+      "preview": "Open a copy of {name}",
+      "skip": "Continue without a template",
+      "listError": "Couldn’t load saved templates.",
+      "saveError": "Couldn’t update this request. If a template already uses this name, choose a different one. Otherwise, refresh the chat.",
+      "choiceError": "This template or request is unavailable. Refresh the chat or choose another option."
+    },
     "message": {
       "copy": "Copy message",
       "copied": "Copied",
@@ -396,6 +414,7 @@
         "mark-as": "Mark as",
         "meeting": "Meeting",
         "message": "Message",
+        "signature": "Signature",
         "mode": "Mode",
         "move-to": "Move to",
         "name": "Name",

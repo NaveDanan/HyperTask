@@ -43,6 +43,26 @@ function createFakeProcess() {
 }
 
 describe('HyperArtifactBridge resolution', () => {
+  it('runs packaged Windows tools in isolation even with an old profile, uv and Python on PATH', async () => {
+    const runtimeDir = path.resolve('/app/resources/artifact-runtime');
+    const environmentDir = path.resolve('/profile/.venv');
+    const command = path.join(runtimeDir, 'python', 'python.exe');
+    const options = {
+      runtimeDir, environmentDir, isPackaged: true, platform: 'win32' as const,
+      env: { PATH: '/tools', HYPERTASK_ARTIFACT_PYTHON: 'untrusted.exe' },
+      existsSync: () => true,
+    };
+    const runner = resolveHyperArtifactRunner(runtimeDir, options);
+    expect(runner?.command).toBe(command);
+    expect(runner?.argsPrefix).toContain('-I');
+    expect(runner?.setupArgs).toBeUndefined();
+    const spawnProcess = vi.fn();
+    const broken = new HyperArtifactBridge({ ...options, existsSync: target => target !== command, spawnProcess });
+    const result = await broken.getSchema('document');
+    expect(result).toMatchObject({ ok: false, unavailable: true, error: expect.stringMatching(/reinstall HyperTask/i) });
+    expect(spawnProcess).not.toHaveBeenCalled();
+  });
+
   it('prefers HYPERTASK_ARTIFACT_RUNTIME_DIR over packaged and dev paths', () => {
     const envDir = path.resolve('/custom/artifact-runtime');
     const devRoot = path.resolve('/dev/electron');

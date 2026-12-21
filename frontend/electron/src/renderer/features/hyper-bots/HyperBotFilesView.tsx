@@ -1,6 +1,7 @@
 import { tr as trNow, useTr } from '@/i18n';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { HyperBotFileInfo } from '@shared/HyperBotFiles';
+import { hyperBotTemplateFileName, type HyperBotTemplateItem } from '@shared/HyperBotTemplates';
 import type { HyperBotBrainFile } from '@shared/HyperBotNotes';
 import { HyperFolderBrowser, type HyperFolderFileItem, type HyperFolderOpenResult } from '@/components/HyperFolderBrowser';
 import { HYPER_BOT_BRAIN_FOLDERS, hyperBotFileTarget, hyperBotLoadProjectFolders, hyperBotProjectFolderNames, type HyperBotProjectFolderListing } from './HyperBotProjectFiles';
@@ -20,6 +21,9 @@ export function HyperBotFilesView({ botId, botName, userId }: { botId: string; b
   const [files, setFiles] = useState<HyperBotFileInfo[] | null>(null);
   const [projects, setProjects] = useState<HyperBotProjectFolderListing[]>([]);
   const [brain, setBrain] = useState<HyperBotBrainFile[]>([]);
+  const [templates, setTemplates] = useState<HyperBotTemplateItem[]>([]);
+  const [templateError, setTemplateError] = useState(false);
+  const templateFolder = tr('hyperBots.templates.folder');
   const [loadError, setLoadError] = useState('');
   const [projectError, setProjectError] = useState('');
   const request = useRef(0);
@@ -27,8 +31,10 @@ export function HyperBotFilesView({ botId, botName, userId }: { botId: string; b
 
   const refresh = useCallback(async () => {
     const id = ++request.current;
-    const [own, shared, notes] = await Promise.allSettled([api?.listFiles({ botId }), api ? hyperBotLoadProjectFolders(api, botId) : Promise.resolve([]), api?.notes?.({ botId })]);
+    const [own, shared, notes, saved] = await Promise.allSettled([api?.listFiles({ botId }), api ? hyperBotLoadProjectFolders(api, botId) : Promise.resolve([]), api?.notes?.({ botId }), api?.listTemplates?.({ botId })]);
     if (id !== request.current) return;
+    setTemplates(saved.status === 'fulfilled' && saved.value?.ok ? saved.value.value : []);
+    setTemplateError(saved.status === 'rejected' || saved.value?.ok === false);
     // Area files only: the indexes are listed with the bot's own files.
     if (notes.status === 'fulfilled' && notes.value?.ok) setBrain(notes.value.value.files.filter(file => file.path.includes('/')));
     const result = own.status === 'fulfilled' ? own.value : undefined;
@@ -49,7 +55,9 @@ export function HyperBotFilesView({ botId, botName, userId }: { botId: string; b
   useEffect(() => {
     void refresh();
     // The bot and the reflection after a chat change its brain files while this view is open.
-    const off = api?.onEvent?.(event => { if (event.type === 'memory' && event.botId === botId) void refresh(); });
+    const off = api?.onEvent?.(event => {
+      if ((event.type === 'memory' && event.botId === botId) || event.type === 'templates') void refresh();
+    });
     return () => {
       request.current++;
       off?.();
@@ -58,7 +66,7 @@ export function HyperBotFilesView({ botId, botName, userId }: { botId: string; b
 
   // A project folder never shows under a brain folder's name.
   const folderNames = useMemo(() => new Map([...hyperBotProjectFolderNames(projects)].map(([projectId, name]) =>
-    [projectId, (HYPER_BOT_BRAIN_FOLDERS as readonly string[]).includes(name.toLowerCase()) ? name + ' (' + projectId.slice(0, 8) + ')' : name])), [projects]);
+    [projectId, [...HYPER_BOT_BRAIN_FOLDERS, templateFolder.toLowerCase()].includes(name.toLowerCase()) ? name + ' (' + projectId.slice(0, 8) + ')' : name])), [projects, templateFolder]);
   const folderProjects = useMemo(() => new Map([...folderNames].map(([projectId, folder]) => [folder, projectId])), [folderNames]);
   const projectOf = useCallback((path: readonly string[]) => path.length ? folderProjects.get(path[0]!) : undefined, [folderProjects]);
 
@@ -69,20 +77,33 @@ export function HyperBotFilesView({ botId, botName, userId }: { botId: string; b
     if (!result.ok) throw new Error(result.message);
   }, [api, botId, projectOf]);
 
+  const templateFiles = useMemo(() => {
+    const entries = new Map<string, HyperBotTemplateItem>();
+    for (const template of templates) {
+      const name = hyperBotTemplateFileName(template);
+      entries.set(entries.has(name) ? template.templateId + '.' + template.extension : name, template);
+    }
+    return entries;
+  }, [templates]);
+  const templateTarget = useCallback((file: HyperFolderFileItem) => {
+    const item = file.readOnly && file.folder === templateFolder && templateFiles.get(file.name);
+    if (!item) throw new Error(trNow('hyperBots.files.unavailable'));
+    return { botId, templateId: item.templateId };
+  }, [botId, templateFiles, templateFolder]);
   const openFile = useCallback(async (file: HyperFolderFileItem): Promise<HyperFolderOpenResult> => {
     if (!api) return { ok: false, error: trNow('hyperBots.files.unavailable') };
-    const result = await api.openFile(hyperBotFileTarget(botId, file));
+    const result = file.readOnly ? await api.openTemplate(templateTarget(file)) : await api.openFile(hyperBotFileTarget(botId, file));
     if (!result.ok) return { ok: false, error: result.message };
     if (result.value !== null) return { ok: true, kind: 'text', text: result.value };
     return { ok: true, kind: 'os' };
-  }, [api, botId]);
+  }, [api, botId, templateTarget]);
 
   const saveFile = useCallback(async (file: HyperFolderFileItem) => {
     if (!api) throw new Error(trNow('hyperBots.files.unavailable'));
-    const result = await api.saveFile(hyperBotFileTarget(botId, file));
+    const result = file.readOnly ? await api.exportTemplate(templateTarget(file)) : await api.saveFile(hyperBotFileTarget(botId, file));
     if (!result.ok) throw new Error(result.message);
     return result.value; // false: the save dialog was cancelled
-  }, [api, botId]);
+  }, [api, botId, templateTarget]);
 
   const deleteFile = useCallback(async (file: HyperFolderFileItem) => {
     if (!api) throw new Error(trNow('hyperBots.files.unavailable'));
@@ -96,6 +117,9 @@ export function HyperBotFilesView({ botId, botName, userId }: { botId: string; b
   }, [api, botId, refresh]);
 
   const items = useMemo<HyperFolderFileItem[]>(() => [
+    ...[...templateFiles].map(([name, item]) => ({
+      name, size: item.size, modifiedAt: item.created, folder: templateFolder, readOnly: true,
+    })),
     ...(files ?? []).map(file => ({
       name: file.name,
       size: file.size,
@@ -115,9 +139,9 @@ export function HyperBotFilesView({ botId, botName, userId }: { botId: string; b
       projectId: project.projectId,
       ...(project.name && { projectName: project.name }),
     }))),
-  ], [files, brain, projects, folderNames]);
+  ], [files, brain, projects, folderNames, templateFiles, templateFolder]);
 
-  const error = [loadError, projectError].filter(Boolean).map(message => tr(message)).join(' ');
+  const error = [loadError, projectError, templateError ? 'hyperBots.templates.listError' : ''].filter(Boolean).map(message => tr(message)).join(' ');
   return (
     <div className="hb-files-view">
       <HyperFolderBrowser
@@ -127,7 +151,7 @@ export function HyperBotFilesView({ botId, botName, userId }: { botId: string; b
         loading={files === null && !loadError}
         error={error || null}
         storageKey={hyperBotFilesViewKey(userId)}
-        openFolderLabel={path => projectOf(path) ? tr('hyperBots.files.openProjectFolder') : tr('hyperBots.files.openBotFolder')}
+        openFolderLabel={path => path[0] === templateFolder ? null : projectOf(path) ? tr('hyperBots.files.openProjectFolder') : tr('hyperBots.files.openBotFolder')}
         onOpenFolder={api ? openFolder : undefined}
         onRefresh={refresh}
         onOpenFile={openFile}

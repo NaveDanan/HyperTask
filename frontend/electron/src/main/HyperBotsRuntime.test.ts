@@ -94,6 +94,41 @@ function setup(script: (c: Call, n: number) => Reply, o: Options = {}) {
   return { store, engine, runtime, events, ev, jira, task };
 }
 
+describe('Outlook people in the current owner request', () => {
+  test.each([
+    ['חפש מיילים מערן בזל, ותראה אם יש לי משימות ממנו', 'outlook_list_messages', { max: 15 }, { max: 15, from: 'ערן בזל' }],
+    ['@Scout חפש מיילים מערן בזל ותראה אם יש לי משימות ממנו', 'outlook_list_messages', { from: 'מערן בזל', subject: 'תכנון' }, { from: 'ערן בזל', subject: 'תכנון' }],
+    ['@Scout חפש מיילים מ @[ערן בזל](mailto:eeran@corp.example), ותראה אם יש לי משימות ממנו', 'outlook_list_messages', { from: 'ערן בזל' }, { from: 'eeran@corp.example' }],
+    ['@Scout חפש מיילים מ @[ערן בזל](mailto:eeran@corp.example)', 'outlook_list_messages', { from: 'guessed@corp.example' }, { from: 'eeran@corp.example' }],
+    ['חפש מיילים מערן בזל', 'outlook_list_messages', { from: 'eran@corp.example' }, { from: 'eran@corp.example' }],
+    ['חפש מיילים מערן בזל', 'outlook_list_messages', { folder: 'AF21' }, { folder: 'AF21', from: 'ערן בזל' }],
+    ['חפש מיילים מערן בזל', 'outlook_list_messages', { folder: 'sent' }, { folder: 'sent' }],
+    ['חפש מיילים מערן בזל', 'outlook_search_people', { query: 'מערן בזל' }, { query: 'ערן בזל' }],
+    ['שלח מייל תזכורת לדנן נווה על המצגת שהוא צריך לשלוח לי שבוע הבא', 'outlook_search_people', { query: 'לדנן נווה על המצגת' }, { query: 'דנן נווה' }],
+    ['שלח מייל תזכורת לדנן נווה על המצגת', 'outlook_list_messages', {}, {}],
+    ['חפש מיילים מערן בזל או מדנה כהן', 'outlook_list_messages', {}, {}],
+    ['חפש מיילים מערן בזל, מדנה כהן', 'outlook_list_messages', {}, {}],
+    ['חפש מיילים מערן בזל ובדוק מה אני צריך לשלוח לו', 'outlook_list_messages', { cursor: 'next' }, { cursor: 'next', from: 'ערן בזל' }],
+    ['Look for messages from Eran Bazel and check for tasks', 'outlook_list_messages', {}, { from: 'Eran Bazel' }],
+    ['חפש מיילים מהשבוע', 'outlook_list_messages', {}, {}],
+  ] as const)('normalizes only a clear sender or directory lookup in %s / %s', async (text, name, args, expected) => {
+    const store = new HyperBotsStore(null);
+    const tool = fakeTool(name, 'read');
+    const engine = fakeEngine((c) => toolMsgs(c).length ? say('Done') : tools(call('find', name, args)));
+    const runtime = new HyperBotsRuntime({ store, engine, tools: fakeRegistry([tool]), defaultModel: async () => 'model' });
+    const settings = testSettings();
+    settings.bots[0]!.tools = [name];
+    runtime.saveSettings(settings);
+    const posted = await runtime.post({ roomId: 'dm-scout', clientMessageId: randomUUID(), text });
+    await runtime.idle();
+    const approval = store.listApprovals({ runId: posted.runs[0]!.id })[0]!;
+    expect(approval.args).toEqual(expected);
+    if (approval.status === 'pending') runtime.decide(approval.id, true);
+    await runtime.idle();
+    expect(tool.runs).toBe(1);
+  });
+});
+
 describe('Memory & Soul', () => {
   const change = (runtime: HyperBotsRuntime, update: HyperBotPersonalizationUpdate['change'], botId = 'scribe') =>
     runtime.savePersonalization({ botId, revision: runtime.personalization(botId).revision, change: update });

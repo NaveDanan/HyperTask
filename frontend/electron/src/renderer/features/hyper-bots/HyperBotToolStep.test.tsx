@@ -41,6 +41,15 @@ function mountTools(approvals: HyperBotsApproval[], onDecide = vi.fn()) {
 const press = (element: HTMLElement, key: string) => act(() => { element.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); });
 
 describe('HyperBotTurnTools compact steps', () => {
+  it('spins only for active calls and respects reduced motion', () => {
+    const statuses = ['approved', 'executing', 'done', 'failed', 'denied', 'skipped', 'unknown'] as const;
+    const { row } = mountTools(statuses.map((status, i) => approval(i + 1, { status })));
+    statuses.forEach((status, i) => {
+      const icon = row(i + 1).querySelector('.hb-tool-step__status svg')!;
+      expect(icon.classList.contains('motion-safe:animate-spin'), status).toBe(status === 'approved' || status === 'executing');
+    });
+  });
+
   it('shows each decided call as one collapsed line with icon, title, summary and status', () => {
     const view = mountTools([approval(1), approval(2, { status: 'executing', decidedBy: 'owner' })]);
     const row = view.row(1);

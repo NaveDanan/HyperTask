@@ -29,6 +29,7 @@ beforeEach(() => {
     listVault: vi.fn(), addVault: vi.fn(), removeVault: vi.fn(), copyVault: vi.fn(),
     setVaultBotAccess: vi.fn(), answerSecretRequest: vi.fn(), openSecretSite: vi.fn(),
     listFiles: vi.fn(), openFolder: vi.fn(), listProjectFolders: vi.fn(), deleteFile: vi.fn(), saveFile: vi.fn(), openFile: vi.fn(),
+    listTemplates: vi.fn(), openTemplate: vi.fn(), exportTemplate: vi.fn(), answerTemplate: vi.fn(), chooseTemplate: vi.fn(),
     listProjectFiles: vi.fn(), openProjectFolder: vi.fn(), openProjectFile: vi.fn(), saveProjectFile: vi.fn(), deleteProjectFile: vi.fn(),
     notes: vi.fn(), saveNotes: vi.fn(), removeNote: vi.fn(), undoNotes: vi.fn(), resetRoom: vi.fn(),
     newsletterConnection: vi.fn(async () => ok(null)), saveNewsletterConnection: vi.fn(async () => ok(null)),

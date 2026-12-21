@@ -6,8 +6,9 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import bundle from '../src/main/hyper-voice/HyperBundledSpeechModels.json' with { type: 'json' };
+import catalog from '../src/main/hyper-voice/catalog.json' with { type: 'json' };
 
-// The release includes only Silero; speech models are downloaded in Settings → Voice.
+// Include the default multilingual recognizer for offline first use.
 const directory = fileURLToPath(new URL('../.cache/windows-release-models/', import.meta.url));
 
 async function matches(file, model) {
@@ -41,3 +42,6 @@ async function stage(model) {
 
 await mkdir(directory, { recursive: true });
 await stage(bundle.silero);
+const whisper = catalog.models.find(model => model.id === bundle.whisperId);
+if (!whisper) throw new Error('Default speech model is missing from the catalog.');
+await stage(whisper);

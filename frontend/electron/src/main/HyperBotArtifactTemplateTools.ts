@@ -29,7 +29,7 @@ const singleLine = (max: number) => z.string().trim().min(1).max(max).refine(val
 
 export const HyperBotArtifactTemplateCreateArgs = z.strictObject({
   name: HyperBotFileName.describe('The reference file (.pptx, .docx, .xlsx or .pdf): in your bot folder, a project\'s files folder (pass projectId), or attached to this chat.'),
-  templateName: singleLine(80).refine(value => /[A-Za-z0-9]/.test(value), 'Include at least one Latin letter or digit; the template ID is made from them.')
+  templateName: singleLine(80).refine(value => /[\p{L}\p{N}]/u.test(value), 'Include at least one letter or digit.')
     .describe('Display name recognizable in a list, e.g. "Quarterly Operations Deck". Unique per account.'),
   description: z.string().trim().min(1).max(500).describe('When to use the template: the artifact type and the style or audience it is for.'),
   ...HyperBotScopeFields,
@@ -84,7 +84,8 @@ export function hyperBotArtifactTemplateTools(
       if (!botId) throw new Error('The bot folder is unavailable.');
       const args = HyperBotArtifactTemplateCreateArgs.parse(raw);
       const p = plan(args, await scope(botId, args), context?.uploads);
-      return { destination: DESTINATION, fingerprint: p.fingerprint(readInput(workspace, p.input).digest), card: p.card };
+      const referenceDigest = readInput(workspace, p.input).digest;
+      return { destination: DESTINATION, fingerprint: p.fingerprint(referenceDigest), referenceDigest, card: p.card };
     },
     async run(raw, signal, fingerprint, options) {
       signal.throwIfAborted();

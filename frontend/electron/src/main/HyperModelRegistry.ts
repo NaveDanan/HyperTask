@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { hyperDecode, hyperEndpointUnavailable, hyperModels, hyperOptions, hyperRegistry, type HyperModelGroup, type HyperProvider } from '@shared/HyperModels';
-import { validateEndpointUrl } from '@shared/openai-endpoint';
+import { hyperDecode, hyperEndpointUnavailable, hyperModels, hyperOptions, hyperRegistry, hyperResolveModel, type HyperModelGroup, type HyperProvider } from '@shared/HyperModels';
+import { validateEndpointUrl, type HyperModelDiscovery } from '@shared/openai-endpoint';
 import { HyperBotsEngineError, hyperBotsReadEndpoint, hyperUnlockEndpoint, type HyperBotsEndpoint } from './HyperBotsEngine';
 
 function registryFile(directory: string) {
@@ -17,7 +17,20 @@ export async function readHyperRegistry(directory: string) {
   }
 }
 
-export async function saveHyperRegistry(directory: string, value: unknown) {
+// An automatic catalogue refresh can finish while Settings is saving. Serialize the
+// short read/modify/write step, never the network requests, with explicit saves.
+let pendingWrite = Promise.resolve();
+function queueWrite(write: () => Promise<void>) {
+  const result = pendingWrite.then(write);
+  pendingWrite = result.catch(() => {});
+  return result;
+}
+
+export function saveHyperRegistry(directory: string, value: unknown) {
+  return queueWrite(() => writeRegistry(directory, value));
+}
+
+async function writeRegistry(directory: string, value: unknown) {
   const registry = hyperRegistry(value);
   for (const ep of registry.endpoints) validateEndpointUrl(ep.baseUrl);
   const file = registryFile(directory);
@@ -36,17 +49,41 @@ export async function hyperPrimarySettings(directory: string) {
 }
 
 // No credentials or server URLs in the picker, including for the primary.
-export async function hyperCatalog(directory: string, discover?: (request: Pick<HyperProvider, 'baseUrl' | 'protectedKey'>) => Promise<string[]>): Promise<HyperModelGroup[]> {
+export async function hyperCatalog(directory: string, discover?: (request: Pick<HyperProvider, 'baseUrl' | 'protectedKey'>) => Promise<HyperModelDiscovery | string[]>): Promise<HyperModelGroup[]> {
   const registry = await readHyperRegistry(directory);
   const primary = await hyperPrimarySettings(directory).catch(() => null);
   const enabled = registry.endpoints.filter(ep => ep.enabled);
   if (primary) enabled.unshift({ ...registry.primary, ...primary, id: 'primary', enabled: true });
-  return Promise.all(enabled.map(async ep => {
+  const changes = new Map<string, HyperModelDiscovery['reported']>();
+  const groups = await Promise.all(enabled.map(async ep => {
     // Saved custom and discovered entries stay usable even while a server is offline.
-    const live = discover ? await discover({ baseUrl: ep.baseUrl, protectedKey: ep.protectedKey }).catch(() => []) : [];
-    const discovered = [...ep.discovered, ...live.filter(id => id.length <= 200)];
-    return { id: ep.id, name: ep.name, defaultModel: ep.model, models: hyperModels({ ...ep, discovered }) };
+    const live = await discover?.({ baseUrl: ep.baseUrl, protectedKey: ep.protectedKey }).catch(() => undefined);
+    const ids = Array.isArray(live) ? live : live?.discovered ?? [];
+    const reported = !live || Array.isArray(live) ? ep.reported : live.reported;
+    if (reported && JSON.stringify(reported) !== JSON.stringify(ep.reported ?? [])) changes.set(ep.id, reported);
+    const discovered = [...ep.discovered, ...ids.filter(id => id.length <= 200)];
+    return { id: ep.id, name: ep.name, defaultModel: ep.model, models: hyperModels({ ...ep, discovered, reported }) };
   }));
+  // Persist only the allowlisted levels, so jobs and retries resolve the same
+  // options after restart. Never replace a newer settings edit with a stale fetch.
+  if (changes.size) {
+    let stale = false;
+    await queueWrite(async () => {
+      const current = await readHyperRegistry(directory);
+      const currentPrimary = await hyperPrimarySettings(directory).catch(() => null);
+      if (JSON.stringify(current) !== JSON.stringify(registry) || JSON.stringify(currentPrimary) !== JSON.stringify(primary)) {
+        stale = true;
+        return;
+      }
+      for (const [id, reported] of changes) {
+        const target = id === 'primary' ? current.primary : current.endpoints.find(ep => ep.id === id);
+        if (target) target.reported = reported;
+      }
+      await writeRegistry(directory, current);
+    });
+    if (stale) return hyperCatalog(directory);
+  }
+  return groups;
 }
 
 export async function hyperRouteModel(directory: string, unprotect: (key: string) => Promise<string>, value: string): Promise<HyperBotsEndpoint> {
@@ -55,7 +92,8 @@ export async function hyperRouteModel(directory: string, unprotect: (key: string
   const extra = registry.endpoints.find(ep => ep.id === choice.endpoint);
   if (!extra && choice.endpoint !== 'primary') throw new HyperBotsEngineError(hyperEndpointUnavailable);
   const endpoint = extra ? await unlock(extra, unprotect) : await hyperBotsReadEndpoint(directory, unprotect);
-  const model = (extra ?? registry.primary).overrides.find(m => m.id === choice.id);
+  const { overrides, reported } = extra ?? registry.primary;
+  const model = hyperResolveModel(choice.id, overrides.find(m => m.id === choice.id), reported?.find(m => m.id === choice.id));
   return { ...endpoint, selection: { id: choice.id, ...hyperOptions(model, choice) } };
 }
 

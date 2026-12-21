@@ -733,6 +733,60 @@ function runMailbox(name: string, fixture: string, steps: [string, unknown][], t
   } finally { rmSync(folder, { recursive: true, force: true }); }
 }
 
+it.skipIf(process.platform !== 'win32')('PowerShell restricts sender and subject before reading items, then checks the actual sender again', () => {
+  const fixture = String.raw`
+$at = [datetime]'2026-11-20T10:00:00'
+for ($i = 1; $i -le 64; $i++) { [void](New-HyperTestMail ('A' + $i) $inbox $at.AddMinutes($i)) }
+$match = New-HyperTestMail 'EE' $inbox $at
+$match.SenderName = 'בזל, ערן'; $match.Subject = "Sam's project"
+$near = New-HyperTestMail 'FF' $inbox $at.AddMinutes(1)
+$near.SenderName = 'יערן בזל'; $near.Subject = $match.Subject
+$fixtureItemHook = { [Console]::Error.WriteLine('read') }
+$inbox | Add-Member -Force ScriptProperty Items {
+  $all = New-HyperTestItems $this
+  $all | Add-Member -Force ScriptMethod Restrict {
+    param($filter)
+    [Console]::Error.WriteLine('filter:' + $filter)
+    $subset = New-HyperTestItems $this.Owner
+    $subset | Add-Member -Force ScriptMethod All { return ,@($script:fixtureMail['EE'], $script:fixtureMail['FF']) }
+    return $subset
+  }
+  return $all
+}
+`;
+  const list = { folder: 'inbox', unreadOnly: false, since: null, before: null, from: 'ערן בזל', subject: "Sam's", max: 10, preview: false, after: null };
+  const { replies, value, log, stderr } = runMailbox('HyperTask-Outlook-sender-filter-', fixture, [['mail.list', list]]);
+  expect(replies[0].ok, JSON.stringify(replies)).toBe(true);
+  expect(log.length).toBeLessThanOrEqual(4);
+  expect(stderr).toContain('filter:@SQL=');
+  expect(stderr).toContain("'%ערן%'");
+  expect(stderr).toContain("'%בזל%'");
+  expect(stderr).toContain("'%Sam''s%'");
+  expect(value(0).items.map((item: { id: string }) => item.id)).toEqual(['EE']);
+}, 20000);
+
+it.skipIf(process.platform !== 'win32')('PowerShell resumes a slow fallback scan after the last complete second and matches SMTP addresses exactly', () => {
+  const fixture = String.raw`
+$at = [datetime]'2026-11-20T10:00:00'
+foreach ($i in 1..5) { [void](New-HyperTestMail ('E' + $i) $inbox $at.AddMinutes(-$i)) }
+$fixtureMail['E1'].SenderName = 'dana@example.com'
+$fixtureMail['E1'].SenderEmailAddress = 'other@corp.example'
+$fixtureMail['E4'].SenderEmailAddress = 'dana@example.com.evil'
+$fixtureBeforeSort = { $script:HyperMailPageMs = 12000 }
+$fixtureItemHook = { param($i) if ($i -eq 3) { $script:HyperMailPageMs = 0; $script:fixtureItemHook = $null } }
+`;
+  const list = { folder: 'inbox', unreadOnly: true, since: null, before: null, from: 'dana@example.com', subject: '', max: 10, preview: false, after: null };
+  const after = { at: '2026-11-20T09:58:00.0000000Z', key: mailKey('E2') };
+  const { replies, value, stderr } = runMailbox('HyperTask-Outlook-slow-folder-', fixture, [
+    ['mail.list', list], ['mail.list', { ...list, after }],
+  ]);
+  expect(replies.every(reply => reply.ok), JSON.stringify(replies)).toBe(true);
+  expect(stderr).toContain('filter:[UnRead] = True');
+  expect(stderr).toContain('filter:@SQL=');
+  expect(value(0)).toMatchObject({ items: [{ id: 'E2' }], capped: true, cappedBy: 'time', scan: after });
+  expect(value(1)).toMatchObject({ items: [{ id: 'E3' }, { id: 'E5' }], capped: false });
+}, 20000);
+
 it.skipIf(process.platform !== 'win32')('PowerShell pages Inbox mail across the clocks going back and past reports, and drafts by the time they were created', () => {
   const fixture = String.raw`
 # Israel time on any PC: clocks go back from 02:00 to 01:00 on 25 Oct 2026 (23:00 UTC), so 01:00-02:00 comes twice.

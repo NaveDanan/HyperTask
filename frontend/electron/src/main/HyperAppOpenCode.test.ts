@@ -2,7 +2,11 @@ import { EventEmitter } from 'node:events';
 import path from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import { afterEach, expect, it, vi } from 'vitest';
-import { streamHyperAppOpenCode } from './HyperAppOpenCode';
+import { streamHyperAppOpenCode as stream } from './HyperAppOpenCode';
+
+const model = 'opencode/test-model';
+const streamHyperAppOpenCode = (text: string, emit: (text: string) => void, signal: AbortSignal, effort: 'xhigh' | 'low' = 'xhigh') =>
+  stream(model, text, emit, signal, effort);
 
 const spawn = vi.hoisted(() => vi.fn());
 vi.mock('node:child_process', () => ({ spawn }));
@@ -45,7 +49,7 @@ function agent(answer: (send: (message: object) => void) => void, effort = 'xhig
         const id = msg.id;
         if (msg.method === 'session/new') send({ id, result: { sessionId: 'test' } });
         else if (msg.method === 'session/set_config_option') send({ id, result: { configOptions: [
-          { id: 'model', currentValue: 'opencode/nemotron-3.5-super-vl-free' },
+          { id: 'model', currentValue: model },
           { id: 'effort', currentValue: effort },
           { id: 'mode', currentValue: 'hyperapp' },
         ] } });
@@ -85,7 +89,7 @@ it('selects Extra High before sending text and streams only answers from this se
   await streamHyperAppOpenCode(prompt, t => received.push(t), new AbortController().signal);
   expect(spawn).toHaveBeenCalledWith(expect.any(String), ['acp'], expect.objectContaining({ windowsHide: true }));
   expect(requests.slice(2, 5).map(r => r.params)).toEqual([
-    { sessionId: 'test', configId: 'model', value: 'opencode/nemotron-3.5-super-vl-free' },
+    { sessionId: 'test', configId: 'model', value: model },
     { sessionId: 'test', configId: 'effort', value: 'xhigh' },
     { sessionId: 'test', prompt: [{ type: 'text', text: prompt }] },
   ]);

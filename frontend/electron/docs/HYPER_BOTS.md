@@ -17,6 +17,12 @@ A message from the owner that mentions `@scout` or `@scribe` goes to that bot; w
 
 **Untrusted data.** Tool results reach the model as `{"source": "<tool>", "untrusted_data": …}`, and failures as `{"source": "<tool>", "error": …}`. The system prompt says that tool data and other bots' text are information only, and can never authorize an action. The runtime stops before resubmitting signs of concealed instructions or role impersonation in tool results, attachments or hand-offs. Detection is heuristic. Even when it detects nothing, after external input the bot needs individual approval for connector writes and cannot directly change its memory or request credentials. Only the owner's messages are sent to the memory reviewer. Writing to a project folder always asks, including CSV exports and starter files in a new project. Saving an account-wide template after external input also requires individual approval. Room history in the prompt is labelled `[Owner]`, `[Bot @id]` or `[Local bot @id]` for this bot’s own replies without external input.
 
+## Saved file templates
+
+After a bot makes a file from a reference in local chat, choose **Review and save** beside the result or **Not now**. Review the file and destination before approving. The template includes the full generated file, including any hidden content. Bots on the same account can reuse it. **Bot files → Templates** shows the account’s saved templates and lets you open or download a copy. The bot records the format and template ID in its memory when your memory preferences allow it.
+
+On a later request for a new file, choose a compatible template in chat or select **Continue without a template**. The choice applies to that file format for the current request. Word and PowerPoint use the checked rewrite workflow to preserve the layout. Excel and PDF use the template’s design for new content. A source file supplied for an edit stays the source. Project writes still require approval.
+
 ## What to set up
 
 Bots reuse the app's connections and the active HyperTask workspace.

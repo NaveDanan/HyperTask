@@ -85,9 +85,10 @@ function intentBadge(intent: HyperAssistantIntent, tr: ReturnType<typeof useTr>[
         label: tr('hyperVoiceAssistant.intent.meeting'),
       };
     case 'email':
+    case 'mail-search':
       return {
         icon: <Mail className="size-3.5" aria-hidden="true" />,
-        label: tr('hyperVoiceAssistant.intent.email'),
+        label: intent === 'mail-search' ? tr('hyperVoiceAssistant.intent.mailSearch') : tr('hyperVoiceAssistant.intent.email'),
       };
     default:
       return {
@@ -244,11 +245,14 @@ function PersonConfirmationSlot({
   readonly onRemove: (slotId: string) => void;
 }) {
   const { tr } = useTr();
-  const [searching, setSearching] = useState(slot.status === 'unresolved');
-  const badge = slotStatusBadge(slot.status, tr);
+  const byName = slot.role === 'from' && slot.status === 'unresolved';
+  const [searching, setSearching] = useState(slot.status === 'unresolved' && !byName);
+  const badge = byName
+    ? { label: tr('hyperVoiceAssistant.senderByName'), className: 'bg-sky-500/15 text-sky-700 dark:text-sky-300' }
+    : slotStatusBadge(slot.status, tr);
 
   return (
-    <div className="hva-person-card" data-status={slot.status} data-testid={`person-slot-${slot.id}`}>
+    <div className="hva-person-card" data-status={byName ? 'by-name' : slot.status} data-testid={`person-slot-${slot.id}`}>
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
           <UserCheck className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -302,6 +306,8 @@ function PersonConfirmationSlot({
             </p>
           </div>
         </div>
+      ) : byName ? (
+        <p dir="auto" className="text-start text-xs text-muted-foreground">{tr('hyperVoiceAssistant.searchSenderByName')}</p>
       ) : (
         <p dir="auto" className="text-start text-xs text-destructive">
           {slot.error || (slot.candidates.length > 1

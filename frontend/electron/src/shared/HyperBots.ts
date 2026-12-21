@@ -10,6 +10,7 @@ export { HYPER_BOTS_CORE_GROUPS, HYPER_BOTS_CORE_TOOLS, hyperBotIsCoreTool, type
 import type { HyperBotArtifact, HyperBotAttachment, HyperBotFileInfo, HyperBotFileTarget, HyperBotProjectFileTarget, HyperBotProjectFolder, HyperBotUpload, HyperBotVaultEntry, HyperBotVaultInput } from './HyperBotFiles';
 import type { HyperBotSecretAnswer, HyperBotSecretRequest } from './HyperBotSecrets';
 import type { HyperBotMemoryActivity, HyperBotNotesEdit, HyperBotNotesRemove, HyperBotNotesView } from './HyperBotNotes';
+import type { HyperBotTemplateAnswer, HyperBotTemplateChoice, HyperBotTemplateItem, HyperBotTemplateOffer, HyperBotTemplatePicker, HyperBotTemplateTarget } from './HyperBotTemplates';
 
 export const HYPER_BOT_FILE_TOOLS = ['bot_list_files', 'bot_read_file', 'bot_search_files', 'bot_create_file', 'bot_apply_patch'] as const;
 /** Styled Office/PDF files through the bundled Artifact Runtime. They only add new files to the bot or project folder. */
@@ -535,9 +536,11 @@ export interface HyperBotsMessage {
   attachments?: HyperBotAttachment[];
   artifacts?: HyperBotArtifact[];
   secretRequest?: HyperBotSecretRequest;
+  templateOffers?: HyperBotTemplateOffer[];
 }
 export type HyperBotsRunStatus = 'queued' | 'running' | 'waiting_approval' | 'done' | 'failed';
 export interface HyperBotsRunSummary {
+  templatePicker?: HyperBotTemplatePicker;
   id: string; roomId: string; botId: string; triggerMessageId: string; model: string;
   status: HyperBotsRunStatus; steps: number; error: string | null; createdAt: string; updatedAt: string;
 }
@@ -626,6 +629,7 @@ export type HyperBotsEvent =
   | { type: 'approval'; roomId: string; approvalId: string; status: HyperBotsApprovalStatus }
   | { type: 'settings' }
   | { type: 'skills' }
+  | { type: 'templates' }
   | { type: 'personalization'; botId: string }
   | { type: 'memory'; roomId: string; botId: string }
   /** The room started a new conversation: its history was cleared. */
@@ -662,6 +666,11 @@ export interface HyperBotsApi {
   openSecretSite(input: { requestId: string }): Promise<import('./api').IpcResult<void>>;
   /** With projectId: that project's files folder (shared by all bots), never the bot folder. */
   listFiles(input: { botId: string; projectId?: string }): Promise<import('./api').IpcResult<HyperBotFileInfo[]>>;
+  listTemplates(input: { botId: string }): Promise<import('./api').IpcResult<HyperBotTemplateItem[]>>;
+  openTemplate(input: HyperBotTemplateTarget): Promise<import('./api').IpcResult<string | null>>;
+  exportTemplate(input: HyperBotTemplateTarget): Promise<import('./api').IpcResult<boolean>>;
+  answerTemplate(input: HyperBotTemplateAnswer): Promise<import('./api').IpcResult<void>>;
+  chooseTemplate(input: HyperBotTemplateChoice): Promise<import('./api').IpcResult<void>>;
   openFolder(input: { botId: string; projectId?: string }): Promise<import('./api').IpcResult<void>>;
   /** Projects that have a files folder, newest change first. Names come from the renderer's project list. */
   listProjectFolders(): Promise<import('./api').IpcResult<HyperBotProjectFolder[]>>;
@@ -713,6 +722,11 @@ export const HyperBotsChannel = {
   AnswerSecretRequest: 'hyper-bots:answer-secret-request',
   OpenSecretSite: 'hyper-bots:open-secret-site',
   ListFiles: 'hyper-bots:list-files',
+  ListTemplates: 'hyper-bots:list-templates',
+  OpenTemplate: 'hyper-bots:open-template',
+  ExportTemplate: 'hyper-bots:export-template',
+  AnswerTemplate: 'hyper-bots:answer-template',
+  ChooseTemplate: 'hyper-bots:choose-template',
   OpenFolder: 'hyper-bots:open-folder',
   ListProjectFolders: 'hyper-bots:list-project-folders',
   DeleteFile: 'hyper-bots:delete-file',

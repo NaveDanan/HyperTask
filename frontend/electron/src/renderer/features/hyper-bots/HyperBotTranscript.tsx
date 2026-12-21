@@ -3,6 +3,7 @@ import { hyperDecode, hyperEndpointUnavailable } from '@shared/HyperModels';
 import { useI18nStore, useTr } from '@/i18n';
 import { HyperBotFileCard } from './HyperBotFileCard';
 import { HyperBotSecretRequestCard } from './HyperBotSecretRequestCard';
+import { HyperBotTemplatePickerCard, HyperBotTemplateSaveCard } from './HyperBotTemplateCards';
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import type { HyperBotConfig, HyperBotsApi, HyperBotsDelivery, HyperBotsMessage, HyperBotsRunSummary, HyperBotsSnapshot } from '@shared/HyperBots';
@@ -94,7 +95,7 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
       anchor.current = null;
     }
   }, [loadingEarlier, snapshot.messages]);
-  const last = snapshot.messages.at(-1)?.id, waiting = pending.map(row => row.id).join();
+  const last = snapshot.messages.at(-1)?.id, waiting = [...pending.map(row => row.id), ...snapshot.runs.flatMap(run => run.templatePicker?.id ?? [])].join();
   useEffect(() => { nearBottom.current = true; end.current?.scrollIntoView?.({ block: 'end' }); }, [snapshot.roomId]);
   useEffect(() => { if (nearBottom.current) end.current?.scrollIntoView?.({ block: 'end' }); }, [last, waiting]);
   useEffect(() => {
@@ -153,11 +154,16 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
             {(!!message.attachments?.length || !!message.artifacts?.length) && <HyperBotMessageFiles message={message} bots={snapshot.settings.bots} />}
           </div>{!!message.text && <HyperBotMessageActions message={message} direction={direction === 'rtl' ? direction : undefined} editBlocked={editing ? tr('hyperBots.message.otherEdit') : editBlocked} onEdit={edit ? () => updateEditing(current => current ?? { messageId: message.id, seen: snapshot.messages.at(-1)?.id ?? message.id, draft: message.text }) : undefined} />}<time dateTime={message.createdAt} className="bubble__time"><bdi dir="ltr">{clock(message.createdAt, timeFormat)}</bdi></time>
           {!user && message.openui && <HyperBotOpenUi roomId={message.roomId} messageId={message.id} code={message.openui} onAction={onAction} />}
-        </article>{toolsAt(message.id)}</Fragment>; })}
+        </article>
+        {!user && message.templateOffers?.map(offer => <HyperBotTemplateSaveCard key={offer.id} messageId={message.id} offer={offer}
+          status={offer.saveRunId ? snapshot.approvals.find(row => row.runId === offer.saveRunId)?.status : undefined} />)}
+        {toolsAt(message.id)}</Fragment>; })}
       </div>{failures.get(group.key)?.map(run => failure(run, false))}</div>;
     })}
     {failures.get('')?.map(run => failure(run, true))}
     {snapshot.runs.filter(run => ['queued', 'running', 'waiting_approval'].includes(run.status)).map(run => {
+      if (run.templatePicker && run.status === 'waiting_approval') return <HyperBotTemplatePickerCard key={run.templatePicker.id}
+        picker={run.templatePicker} botId={run.botId} botName={botName(run.botId)} runId={run.id} />;
       const request = pending.find(row => row.runId === run.id);
       const asking = !request && snapshot.messages.some(row => row.runId === run.id && row.secretRequest?.status === 'pending');
       return <div key={run.id} className="run-status"><span role="status">{run.status !== 'waiting_approval' && !asking && <LoaderCircle size={14} className="inline animate-spin motion-reduce:animate-none" />}<bdi>{botName(run.botId)}</bdi> {asking ? tr('hyperBots.chat.awaitsAnswer') : run.status === 'waiting_approval' ? tr('hyperBots.chat.awaitsApproval') : tr('hyperBots.chat.working')}</span>

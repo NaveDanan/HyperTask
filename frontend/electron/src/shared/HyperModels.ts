@@ -1,18 +1,21 @@
 import { z } from 'zod';
+import { hyperEfforts, hyperKnownEfforts, type HyperEffort, type HyperReasoning } from './HyperReasoning';
 
-export const hyperEfforts = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'] as const;
-export type HyperEffort = typeof hyperEfforts[number];
+export { hyperEfforts, type HyperEffort };
 export const hyperEndpointUnavailable = 'The selected endpoint is unavailable.';
-export const hyperOpenCodeId = 'opencode/nemotron-3.5-super-vl-free';
 const id = z.string().trim().min(1).max(200);
+const reasoning = z.object({
+  id, efforts: z.array(z.enum(hyperEfforts)).max(hyperEfforts.length), defaultEffort: z.enum(hyperEfforts).optional(),
+});
 const model = z.object({
   id, name: z.string().max(100).optional(), custom: z.boolean().optional(), hidden: z.boolean().optional(),
-  efforts: z.array(z.enum(hyperEfforts)).max(6).optional(), defaultEffort: z.enum(hyperEfforts).optional(),
+  efforts: reasoning.shape.efforts.optional(), defaultEffort: reasoning.shape.defaultEffort,
   fast: z.boolean().optional(), images: z.boolean().optional(), tools: z.boolean().optional(),
 });
 export type HyperModel = z.infer<typeof model>;
 const preferences = z.object({
   name: z.string().max(80), discovered: z.array(id), overrides: z.array(model),
+  reported: z.array(reasoning).optional(),
 });
 export const hyperRegistrySchema = z.object({
   primary: preferences,
@@ -29,10 +32,20 @@ export function hyperRegistry(saved?: unknown): HyperRegistry {
   return hyperRegistrySchema.parse(saved ?? { primary: { name: '', discovered: [], overrides: [] }, endpoints: [] });
 }
 
-export function hyperModels({ discovered, overrides, model }: HyperRegistry['primary'] & { model: string }): HyperModel[] {
+export function hyperResolveModel(id: string, override?: HyperModel, reported?: HyperReasoning): HyperModel {
+  const supported = reported?.efforts ?? hyperKnownEfforts(id);
+  const levels = override?.efforts ?? supported;
+  if (!levels) return override ?? { id };
+  const efforts = hyperEfforts.filter(level => levels.includes(level) && (!supported || supported.includes(level)));
+  const defaultEffort = [override?.defaultEffort, reported?.defaultEffort].find(level => level && efforts.includes(level));
+  return { id, ...override, efforts, defaultEffort };
+}
+
+export function hyperModels({ discovered, overrides, reported, model }: HyperRegistry['primary'] & { model: string }): HyperModel[] {
   const byId = new Map(overrides.map(m => [m.id, m]));
-  return [...new Set([...overrides.filter(m => m.custom).map(m => m.id), model, ...discovered])]
-    .filter(Boolean).map(id => byId.get(id) ?? { id });
+  const capabilities = new Map(reported?.map(m => [m.id, m]));
+  return [...new Set([...overrides.filter(m => m.custom).map(m => m.id), model, ...discovered, ...capabilities.keys()])]
+    .filter(Boolean).map(id => hyperResolveModel(id, byId.get(id), capabilities.get(id)));
 }
 
 export function hyperOverride(models: HyperModel[], next: HyperModel) {
@@ -47,7 +60,7 @@ export function hyperEncode({ endpoint, id, effort, fast }: HyperChoice) {
   return `hyper:v1:${endpoint}:${effort ?? ''}:${fast ? 1 : 0}:${id}`;
 }
 export function hyperDecode(value: string): HyperChoice {
-  const match = /^hyper:v1:(primary|opencode|[\da-f-]{36}):(none|minimal|low|medium|high|xhigh|):([01]):(.+)$/s.exec(value);
+  const match = /^hyper:v1:(primary|opencode|[\da-f-]{36}):(none|minimal|low|medium|high|xhigh|max|):([01]):(.+)$/s.exec(value);
   return match ? { endpoint: match[1], effort: match[2] as HyperEffort || undefined, fast: match[3] === '1', id: match[4] }
     : { endpoint: 'primary', id: value };
 }
@@ -55,7 +68,6 @@ export const hyperValidChoice = (value: string) => value.length <= 280 && hyperD
 
 export function hyperOptions(model: HyperModel | undefined, choice: HyperChoice) {
   const efforts = model?.efforts ?? [];
-  const wanted = choice.effort ?? model?.defaultEffort;
-  const effort = wanted && efforts.includes(wanted) ? wanted : efforts[0];
+  const effort = [choice.effort, model?.defaultEffort].find(level => level && efforts.includes(level));
   return { effort, fast: !!model?.fast && !!choice.fast };
 }

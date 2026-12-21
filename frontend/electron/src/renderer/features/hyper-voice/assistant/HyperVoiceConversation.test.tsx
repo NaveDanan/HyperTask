@@ -311,6 +311,35 @@ describe('useHyperVoiceAssistant conversation', () => {
     vi.unstubAllGlobals();
   });
 
+  it.each(['ambiguous', 'unresolved'] as const)('allows a name-only search when the directory misses but blocks an ambiguous choice (%s)', async status => {
+    const text = 'חפש מיילים מערן בזל';
+    const byName: HyperVoiceCommandPlan = {
+      ...plan, rawText: text, cleanedCommand: text, intent: 'mail-search', language: 'he',
+      people: [{ id: 's', role: 'from', query: 'ערן בזל', rawName: 'ערן בזל', status, selected: null, candidates: [] }],
+    };
+    vi.mocked(window.hypertask!.assistant!.parseCommand).mockResolvedValueOnce(byName);
+    await act(async () => latest.parseTranscript(text));
+    expect(latest.missingTools).toEqual(['outlook_list_messages']);
+    expect(latest.unresolvedCount).toBe(status === 'ambiguous' ? 1 : 0);
+    if (status === 'unresolved') {
+      const hud = document.createElement('div');
+      const hudRoot = createRoot(hud);
+      try {
+        await withHyperTestLocale('he', async () => {
+          await act(async () => hudRoot.render(<HyperRendererDirectionProvider>
+            <HyperVoiceHud {...hudProps({ phase: 'confirming', plan: byName, selectedBot: scout, peopleSlots: byName.people, commandText: text })} />
+          </HyperRendererDirectionProvider>));
+          expect(hud.textContent).toContain('חיפוש בדואר');
+          expect(hud.textContent).toContain('לפי השם שנאמר');
+        });
+      } finally { await act(async () => hudRoot.unmount()); }
+    }
+    replies.set('m1', 'Done.');
+    await act(async () => latest.confirmAndDispatch());
+    if (status === 'ambiguous') expect(dispatches).toHaveLength(0);
+    else expect(dispatches).toMatchObject([{ text, confirmedPeople: [], enableMissingTools: ['outlook_list_messages'] }]);
+  });
+
   async function answerFirstCommand() {
     replies.set(`m${dispatches.length + 1}`, '19 × 21 = 399.');
     await act(async () => latest.parseTranscript('Scout, what is 19 times 21?'));

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { endpointApiUrl, shouldUseResponses, validateEndpointUrl } from '@shared/openai-endpoint';
+import { endpointApiUrl, hyperUsesResponses, shouldUseResponses, validateEndpointUrl } from '@shared/openai-endpoint';
 import type { HyperBotsChatMessage, HyperBotsToolCall, HyperBotsToolSpec } from './HyperBotsStore';
 
 export type { HyperBotsChatMessage, HyperBotsToolCall, HyperBotsToolSpec } from './HyperBotsStore';
@@ -117,7 +117,7 @@ export class HyperBotsOpenAIEngine implements HyperBotsEngine {
     if (ep.apiKey) headers.authorization = `Bearer ${ep.apiKey}`;
     const secrets = [ep.apiKey, headers.authorization];
     const route = `${ep.baseUrl}\n${input.model}`;
-    if (!this.responsesOnly.has(route)) {
+    if (!this.responsesOnly.has(route) && !hyperUsesResponses(ep.baseUrl, input.model)) {
       const messages = input.messages.map(message => message.role === 'user' && message.images?.length
         ? { role: 'user', content: [
           { type: 'text', text: message.content },

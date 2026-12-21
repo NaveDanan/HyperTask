@@ -236,7 +236,7 @@ export function HyperBotToolStep({ approval, settings }: { approval: HyperBotsAp
       <HyperBotToolLogo tool={approval.tool} />
       <strong className="hb-tool-step__title" dir="auto">{title}</strong>
       {!open && <span className={cn('hb-tool-step__snippet', errorLine && 'hb-tool-step__snippet--error')} dir={direction ?? 'auto'}>{snippet}</span>}
-      <span className="hb-tool-step__status"><Status size={13} aria-hidden="true" /><bdi>{status}</bdi></span>
+      <span className="hb-tool-step__status"><Status size={13} aria-hidden="true" className={Status === LoaderCircle ? 'motion-safe:animate-spin' : undefined} /><bdi>{status}</bdi></span>
     </div>
     <div id={detailsId} className="hb-tool-step__details" hidden={!open}>
       {open && <>

@@ -6,7 +6,7 @@ const commonSpellings: Record<string, readonly string[]> = {
   אברהם: ['Avraham', 'Abraham'], אבי: ['Avi', 'Avy'], אהרן: ['Aharon', 'Aaron'],
   אהרון: ['Aharon', 'Aaron'], אור: ['Or', 'Ohr'], אורן: ['Oren', 'Oran'],
   אלון: ['Alon', 'Allon'], אסף: ['Asaf', 'Assaf'], אריאל: ['Ariel'],
-  בן: ['Ben'], ברק: ['Barak', 'Barack'], גל: ['Gal'], דן: ['Dan'],
+  בזל: ['Bazel', 'Basel', 'Bezel'], בן: ['Ben'], ברק: ['Barak', 'Barack'], גל: ['Gal'], דן: ['Dan'],
   דנה: ['Dana', 'Danah'], דנן: ['Danan', 'Dannan'], דוד: ['David', 'Dvid', 'Dovid'],
   דויד: ['David', 'Dovid'], דרור: ['Dror'], הדס: ['Hadas'], זיו: ['Ziv'],
   חן: ['Chen', 'Hen'], חנה: ['Hana', 'Hanna', 'Chana'],

@@ -1,4 +1,4 @@
-import { hyperEfforts, hyperValidChoice } from '@shared/HyperModels';
+import { hyperValidChoice } from '@shared/HyperModels';
 import type { HyperBotsOpenAIEngine } from './HyperBotsEngine';
 import { ipcMain } from 'electron';
 import { z } from 'zod';
@@ -10,10 +10,8 @@ import { hyperTrustedWindowAdapter, type HyperWindowSource } from './HyperTruste
 
 const request = z.strictObject({
   id: z.uuid(), linked: z.boolean(), request: z.string().trim().min(1).max(4000),
-  transport: z.discriminatedUnion('kind', [
-    z.strictObject({ kind: z.literal('opencode'), effort: z.enum(hyperEfforts) }),
-    z.strictObject({ kind: z.literal('endpoint'), model: z.string().min(1).refine(hyperValidChoice) }),
-  ]).optional(),
+  locale: z.enum(['he', 'en-US']).optional(),
+  transport: z.strictObject({ kind: z.literal('endpoint'), model: z.string().trim().min(1).refine(hyperValidChoice) }),
   previous: z.string().max(HYPER_APP_LIMIT).optional(),
 });
 

@@ -1,5 +1,6 @@
 appId: io.hypertask.hypertask
 productName: HyperTask
+afterPack: ./scripts/HyperBundleOffice.mjs
 asar:
   # All native broker/runtime DLLs stay beside their Node addons after packaging.
   unpack:
@@ -20,7 +21,7 @@ fileOptions:
       to: LICENSE
     - from: resources/artifact-runtime
       to: artifact-runtime
-      # Only what `uv sync` and `python -m artifact_runtime.cli` need; skills are built into HyperBotArtifactSkills.ts.
+      # Windows adds its isolated interpreter, dependencies and layout renderer after packaging.
       filter:
         - LICENSE
         - README.md

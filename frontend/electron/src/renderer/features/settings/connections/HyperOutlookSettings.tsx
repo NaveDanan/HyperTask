@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { SettingsGroup, SettingsPageHeader, SettingsRow, SettingsSection } from '@/components/app/settings-layout';
 import { hyperOutlookClient } from '@/features/hyper-outlook/hyper-outlook-client';
 import { hyperOutlookReasonText } from '@/features/hyper-outlook/HyperOutlookReason';
+import { HyperSignatureSettingsPanel } from './HyperSignatureSettingsPanel';
 
 export function useHyperOutlookConnection() {
   const { tr } = useTr();
@@ -95,5 +96,6 @@ export function HyperOutlookSettings() {
         {(error || launchError) && <p role="alert" className="break-words text-sm text-destructive">{hyperOutlookReasonText(launchError || error, tr)}</p>}
       </SettingsRow>
     </SettingsGroup></SettingsSection>
+    <HyperSignatureSettingsPanel key={status?.email} connected={!!status?.available} checking={checking} />
   </>;
 }

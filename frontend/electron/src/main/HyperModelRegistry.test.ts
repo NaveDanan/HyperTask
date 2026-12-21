@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { hyperEncode, hyperOverride, hyperRegistry, type HyperModel } from '@shared/HyperModels';
 import { hyperCatalog, hyperRouteModel, readHyperRegistry, saveHyperRegistry } from './HyperModelRegistry';
 import { HyperBotsOpenAIEngine } from './HyperBotsEngine';
+import { buildHyperApp } from './HyperAppBuilder';
 
 let directory: string;
 const primary = { base_url: 'https://primary.test/v1', model: 'same', protected_key: 'first',
@@ -87,4 +88,78 @@ it('discovers enabled endpoints independently and keeps saved entries when one d
   expect(discover).toHaveBeenCalledTimes(2);
   expect(groups[0].models).toEqual([{ id: primary.model }]);
   expect(groups[1].models).toEqual([override, { id: 'hidden' }, { id: 'fresh' }]);
+});
+
+it('uses endpoint-specific reported levels in picker, runtime and offline retries, including explicit opt-out', async () => {
+  const model = 'gpt-6.1-sol';
+  await saveHyperRegistry(directory, { ...hyperRegistry(), endpoints: [{ ...extra, model,
+    overrides: [{ ...override, id: model, efforts: ['low', 'max'], defaultEffort: 'low' }] }] });
+  const groups = await hyperCatalog(directory, async ({ baseUrl }) => ({
+    discovered: [model],
+    reported: [{ id: model, efforts: baseUrl === extra.baseUrl ? ['high', 'max'] : [] }],
+  }));
+  expect(groups[0].models.find(m => m.id === model)?.efforts).toEqual([]);
+  expect(groups[1].models.find(m => m.id === model)?.efforts).toEqual(['max']);
+  const offline = await hyperCatalog(directory, async () => { throw new Error('offline'); });
+  expect(offline[1].models.find(m => m.id === model)?.efforts).toEqual(['max']);
+  const selected = hyperEncode({ endpoint: extra.id, id: model, effort: 'max' });
+  expect((await route(selected)).selection).toEqual({ id: model, effort: 'max', fast: false });
+  expect((await route(hyperEncode({ endpoint: 'primary', id: model, effort: 'max' }))).selection?.effort).toBeUndefined();
+  expect((await route(hyperEncode({ endpoint: extra.id, id: model, effort: 'low' }))).selection?.effort).toBeUndefined();
+});
+
+it('matches ID-only models exactly, leaves the provider default unset and respects explicitly disabled levels', async () => {
+  const discovered = ['openai/gpt-5.4-mini-2026-03-17', 'gpt-5.2-pro', 'gpt-6.1-terra', 'gpt-5', 'gpt-5-chat-latest', 'gpt-4o', 'gpt-6.1-sol'];
+  const overrides: HyperModel[] = [{ id: 'gpt-6.1-sol', efforts: [] }];
+  await saveHyperRegistry(directory, { ...hyperRegistry(), endpoints: [{ ...extra, discovered, overrides }] });
+  const [, group] = await hyperCatalog(directory);
+  expect(group.models.slice(1).map(m => m.efforts)).toEqual([
+    ['none', 'low', 'medium', 'high', 'xhigh'], ['medium', 'high', 'xhigh'],
+    ['none', 'low', 'medium', 'high', 'xhigh', 'max'], ['minimal', 'low', 'medium', 'high'], undefined, undefined, [],
+  ]);
+  const pick = (id: string, effort?: 'none' | 'max') => route(hyperEncode({ endpoint: extra.id, id, effort }));
+  expect((await pick('gpt-6.1-terra')).selection?.effort).toBeUndefined();
+  expect((await pick('gpt-6.1-terra', 'none')).selection?.effort).toBe('none');
+  expect((await pick('gpt-5.2-pro', 'none')).selection?.effort).toBeUndefined();
+  expect((await pick('gpt-6.1-sol', 'max')).selection?.effort).toBeUndefined();
+});
+
+it('does not overwrite a settings change during discovery', async () => {
+  await hyperCatalog(directory, async () => {
+    await saveHyperRegistry(directory, { ...hyperRegistry(), endpoints: [extra] });
+    return { discovered: ['same'], reported: [{ id: 'same', efforts: ['high'] }] };
+  });
+  const registry = await readHyperRegistry(directory);
+  expect(registry.endpoints).toEqual([extra]);
+  expect(registry.primary.reported).toBeUndefined();
+});
+
+it('routes two configured OpenCode models and their selected efforts through a streamed build and bot chat', async () => {
+  const baseUrl = 'https://opencode.ai/inference/openai/v1';
+  const model = 'gpt-6.1-sol';
+  const other = 'qwen3.8-max';
+  await saveHyperRegistry(directory, { ...hyperRegistry(), endpoints: [{ ...extra, name: 'OpenCode', baseUrl, model,
+    discovered: [other], overrides: [{ id: other, efforts: ['low', 'high'] }] }] });
+  const groups = await hyperCatalog(directory);
+  expect(groups[1].models[0].efforts).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+  const source = 'root = HyperApp("Focus","clock","mint","Focus timer",[work])\nwork = HyperTimer("Focus",25)';
+  const requests: { url: string; body: Record<string, unknown> }[] = [];
+  const engine = new HyperBotsOpenAIEngine({ endpoint: route, fetch: async (url, init) => {
+    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer second-secret');
+    requests.push({ url: String(url), body: JSON.parse(String(init?.body)) });
+    if (String(url).endsWith('/responses')) return new Response([
+      { type: 'response.output_text.delta', delta: source }, { type: 'response.completed' },
+    ].map(event => 'data: ' + JSON.stringify(event) + '\n\n').join(''));
+    return Response.json({ choices: [{ message: { role: 'assistant', content: 'ok' } }] });
+  } });
+  const signal = new AbortController().signal;
+  const transport = { kind: 'endpoint' as const, model: hyperEncode({ endpoint: extra.id, id: model, effort: 'max' }) };
+  expect(await buildHyperApp({ id: 'test', linked: false, request: 'Timer', transport }, vi.fn(), signal, engine)).toBe(source);
+  await engine.complete({ model: hyperEncode({ endpoint: extra.id, id: other, effort: 'low' }), tools: [], messages: [] }, signal);
+  expect(requests).toMatchObject([
+    { url: baseUrl + '/responses', body: { model, stream: true, reasoning: { effort: 'max' } } },
+    { url: baseUrl + '/chat/completions', body: { model: other, stream: false, reasoning_effort: 'low' } },
+  ]);
+  expect(requests[0].body).not.toHaveProperty('reasoning_effort');
+  expect(requests[1].body).not.toHaveProperty('reasoning');
 });

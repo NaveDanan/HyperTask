@@ -130,6 +130,54 @@ function makeParser(opts: { directory?: HyperAssistantPerson[]; refineWithLlm?: 
 }
 
 describe('HyperVoiceCommandParser', () => {
+  it.each([
+    ['שלח מייל תזכורת קצרה לבן דוד נווה על המצגת', 'נווה בן דוד', 'בן דוד נווה'],
+    ['שלחי מייל לבת שבע בן דוד בנושא הכנס', 'בת שבע בן דוד', 'בת שבע בן דוד'],
+    ['תשלח מייל תזכורת לבן־דוד נווה דנן לגבי הכנס', 'נווה דנן בן דוד', 'בן דוד נווה דנן'],
+    ['שלח מייל תזכורת לדנן נווה על המצגת', 'Nave Danan', 'דנן נווה'],
+    ['כתוב מייל אל בן דוד נווה דנן שהוא צריך לשלוח לי את הקובץ', 'Nave Danan Ben David', 'בן דוד נווה דנן'],
+    ['תכתוב לשני כהן מייל על ישיבת הצוות', 'שני כהן', 'שני כהן'],
+  ])('preserves compound and mixed-script directory names in %s', async (text, name, query) => {
+    const recipient = { ...DANA_HE, name };
+    const plan = await makeParser({ directory: [recipient] }).parse({ text, settings: SETTINGS, signedIn: true });
+    expect(plan.people).toMatchObject([{ query, selected: recipient, role: 'to' }]);
+  });
+
+  it('keeps ambiguous senders unselected and ignores replacement at-signs before the mail noun', async () => {
+    const sender = { ...DANA_HE, name: 'ערן בזל' };
+    const plan = await makeParser({ directory: [sender, { ...sender, email: 'other@corp.example' }] }).parse({
+      text: 'חפש את המיילים שקיבלתי מערן בזל ותראה אם יש לי משימות ממנו',
+      voiceReplacements: DEFAULT_HYPER_VOICE_REPLACEMENTS, settings: SETTINGS, signedIn: true,
+    });
+    expect(plan.intent).toBe('mail-search');
+    expect(plan.people).toMatchObject([{ query: 'ערן בזל', selected: null, status: 'ambiguous', role: 'from' }]);
+    expect(plan.missingTools).toEqual([]);
+  });
+
+  it('never appends a recipient invented by optional refinement', async () => {
+    const plan = await makeParser({ refineWithLlm: async () => JSON.stringify({ intent: 'email', people: ['Aaron Mitchell'] }) })
+      .parse({ text: 'כתוב מייל על הכנס הקרוב', settings: SETTINGS, signedIn: true });
+    expect(plan.people).toHaveLength(0);
+    expect(plan.canonicalText).not.toContain('mailto:');
+  });
+
+  it('extracts the recipient in spoken reminder mail, preserving the topic outside the name', async () => {
+    const recipient = { ...DANA_HE, name: 'נווה דנן' };
+    const plan = await makeParser({ directory: [recipient] }).parse({
+      text: 'שלח מייל תזכורת לדנן נווה על המצגת שהוא צריך לשלוח לי שבוע הבא', settings: SETTINGS, signedIn: true,
+    });
+    expect(plan.people).toMatchObject([{ query: 'דנן נווה', selected: recipient, role: 'to' }]);
+    expect(plan.canonicalText).toContain('על המצגת שהוא צריך לשלוח לי שבוע הבא');
+  });
+
+  it('distinguishes a sender lookup from an instruction to send mail', async () => {
+    const sender = { ...DANA_HE, name: 'ערן בזל' };
+    const plan = await makeParser({ directory: [sender] }).parse({
+      text: 'חפש מיילים מערן בזל, ותראה אם יש לי משימות ממנו', settings: SETTINGS, signedIn: true,
+    });
+    expect(plan.people).toMatchObject([{ query: 'ערן בזל', selected: sender, role: 'from' }]);
+    expect(plan.missingTools).not.toContain('outlook_send_message');
+  });
   it('parses the signature English meeting command, resolves Abby + Aaron Mitchel, and flags missing write tools', async () => {
     const parser = makeParser();
     const plan = await parser.parse({

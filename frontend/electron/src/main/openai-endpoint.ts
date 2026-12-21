@@ -5,12 +5,13 @@ import type { HyperEndpointModelsRequest, OpenAIEndpointTestRequest } from '@sha
 import { unprotect } from './dpapi';
 import {
   endpointApiUrl,
+  hyperUsesResponses,
   completionTestBody,
   httpStatusMessage,
   parseCompletionBody,
   parseResponsesBody,
   shouldUseResponses,
-  parseEndpointModels,
+  parseHyperModelDiscovery,
   validateEndpointUrl,
   unreachableMessage,
   validateEndpoint,
@@ -97,20 +98,23 @@ export async function testEndpoint(request: OpenAIEndpointTestRequest): Promise<
   const key = await unprotect(request.protectedKey);
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (key !== '') headers.Authorization = `Bearer ${key}`;
-  let response = await send('POST', endpointApiUrl(request.baseUrl, 'chat/completions'), headers, completionTestBody(request.model));
-  const responses = shouldUseResponses(response.status, response.body ?? '');
-  if (responses) {
-    response = await send('POST', endpointApiUrl(request.baseUrl, 'responses'), headers, JSON.stringify({ model: request.model, stream: false, store: false, input: [{ role: 'user', content: 'Reply with OK.' }] }));
-  }
+  const chat = hyperUsesResponses(request.baseUrl, request.model) ? undefined :
+    await send('POST', endpointApiUrl(request.baseUrl, 'chat/completions'), headers, completionTestBody(request.model));
+  const response = chat && !shouldUseResponses(chat.status, chat.body ?? '') ? chat :
+    await send('POST', endpointApiUrl(request.baseUrl, 'responses'), headers, JSON.stringify({ model: request.model, stream: false, store: false, input: [{ role: 'user', content: 'Reply with OK.' }] }));
   if (response.status < 200 || response.status >= 300) {
     throw new SettingsError('state', httpStatusMessage(response.status));
   }
-  if (responses) parseResponsesBody(response.body ?? '');
+  if (response !== chat) parseResponsesBody(response.body ?? '');
   else parseCompletionBody(response.body ?? '');
 }
 
 /** Discover models using Chromium's Windows trust store, without following redirects. */
 export async function listEndpointModels(request: HyperEndpointModelsRequest): Promise<string[]> {
+  return (await discoverHyperModels(request)).discovered;
+}
+
+export async function discoverHyperModels(request: HyperEndpointModelsRequest) {
   validateEndpointUrl(request.baseUrl);
   const key = await unprotect(request.protectedKey);
   const headers: Record<string, string> = { Accept: 'application/json' };
@@ -119,5 +123,5 @@ export async function listEndpointModels(request: HyperEndpointModelsRequest): P
   if (response.status < 200 || response.status >= 300) {
     throw new SettingsError('state', `Model discovery returned HTTP ${response.status}. Check the URL and credential, or enter model IDs manually.`);
   }
-  return parseEndpointModels(response.body ?? '');
+  return parseHyperModelDiscovery(response.body ?? '');
 }

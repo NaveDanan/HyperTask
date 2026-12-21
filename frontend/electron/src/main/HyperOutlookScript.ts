@@ -278,6 +278,8 @@ $HyperMailLookLimit = 8000
 # Most messages one page checks (those within since/before that no earlier page handled); a page stops at the end of a
 # second once it has checked this many.
 $HyperMailCheckLimit = 3000
+# Return a usable continuation before the bridge's 60-second timeout even on slow stores.
+$HyperMailPageMs = 12000
 # Most times a page finds its place again after the folder changed while it was read (see mail.list).
 $HyperMailRefindLimit = 20
 # How far a later item of a folder Outlook sorted by time, newest first, can be newer than an item at this UTC time.
@@ -427,6 +429,46 @@ function Hyper-MailFlush($group, $state, $a) {
   }
   return $false
 }
+# Outlook can apply these restrictions in its store before any MailItem is opened. A store
+# without DASL support falls back to the same checks below, including the second read on reopen.
+# Keep identifiers fixed and quote the values. Wildcards and control characters use local checks.
+function Hyper-MailRestriction($a, [string[]]$words) {
+  $clauses = @()
+  if ($a.subject -and $a.subject -notmatch '[%\x00-\x1f]') {
+    $clauses += '"http://schemas.microsoft.com/mapi/proptag/0x0037001F" LIKE ''%' + $a.subject.Replace("'", "''") + '%'''
+  }
+  if ($a.from -and $a.from -notmatch '[%\x00-\x1f]') {
+    $name = '"http://schemas.microsoft.com/mapi/proptag/0x0C1A001F"'
+    if ($words.Count) {
+      foreach ($word in $words) { $clauses += $name + ' LIKE ''%' + $word.Replace("'", "''") + '%''' }
+    } elseif ($a.from -notmatch '\s') {
+      $like = ' LIKE ''%' + $a.from.Replace("'", "''") + '%'''
+      $address = '"http://schemas.microsoft.com/mapi/proptag/0x0C1F001F"'
+      $smtp = '"http://schemas.microsoft.com/mapi/proptag/0x5D01001F"'
+      $type = '"http://schemas.microsoft.com/mapi/proptag/0x0C1E001F"'
+      # Legacy Exchange records may have only an X.500 address. Retain them for SMTP resolution.
+      $test = if ($HyperSenderAddress) { ' = ''' + $a.from.Replace("'", "''") + '''' } else { $like }
+      $nameTest = if ($HyperSenderAddress) { '' } else { $name + $like + ' OR ' }
+      $clauses += '(' + $nameTest + $address + $test + ' OR ' + $smtp + $test + ' OR (' + $type + ' = ''EX'' AND ' + $smtp + ' IS NULL))'
+    }
+  }
+  if ($clauses.Count) { return '@SQL=' + ($clauses -join ' AND ') }
+}
+function Hyper-MailSenderMatches([string]$name, [string]$query, $email, $item) {
+  if (!$HyperSenderWords.Count) {
+    if (!$HyperSenderAddress -and $name.IndexOf($query, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+    if ($null -ne $item) { $email = Hyper-SenderEmail $item }
+    if ($null -eq $email) { throw 'Outlook could not read who sent this message.' }
+    # A full address must match SMTP, never a display name or a longer domain.
+    if ($HyperSenderAddress) { return [string]::Equals($email, $query, [StringComparison]::OrdinalIgnoreCase) }
+    return ($name + ' ' + $email).IndexOf($query, [StringComparison]::OrdinalIgnoreCase) -ge 0
+  }
+  # "Family, Given" and "Given Family" are both common in company address books.
+  $parts = [Collections.Generic.List[string]]::new()
+  foreach ($part in ($name -split '[^\p{L}\p{M}\p{N}]+')) { if ($part) { $parts.Add($part.ToLowerInvariant()) } }
+  foreach ($word in $HyperSenderWords) { if (!$parts.Remove($word.ToLowerInvariant())) { return $false } }
+  return $true
+}
 # Whether a mail or meeting message matches a listing's filters on it: unread with unreadOnly, and subject and sender text.
 # Throws when Outlook cannot read what a filter needs, so a failed read never passes for a message that does not match.
 function Hyper-MailMatches($item, $a) {
@@ -439,7 +481,7 @@ function Hyper-MailMatches($item, $a) {
   if ($a.from) {
     # The sender's address is looked up only when the name alone does not match; a failed lookup throws (Hyper-SenderEmail).
     $name = [string](Hyper-ComGet $item 'SenderName')
-    if ($name.IndexOf([string]$a.from, [StringComparison]::OrdinalIgnoreCase) -lt 0 -and ($name + ' ' + (Hyper-SenderEmail $item)).IndexOf([string]$a.from, [StringComparison]::OrdinalIgnoreCase) -lt 0) { return $false }
+    return Hyper-MailSenderMatches $name $a.from $null $item
   }
   return $true
 }
@@ -462,7 +504,7 @@ function Hyper-MailSnapshot($item, [bool]$created, $a) {
   $name = ''; try { $name = [string](Hyper-ComGet $item 'SenderName') } catch { if ($a.from) { throw } }
   $email = $null; try { $email = Hyper-SenderEmail $item } catch {}
   $kept = !($a.unreadOnly -and !$unread) -and !($a.subject -and $subject.IndexOf([string]$a.subject, [StringComparison]::OrdinalIgnoreCase) -lt 0)
-  if ($kept -and $a.from -and $null -eq $email -and $name.IndexOf([string]$a.from, [StringComparison]::OrdinalIgnoreCase) -lt 0) { throw 'Outlook could not read who sent this message.' }
+  if ($kept -and $a.from -and $null -eq $email) { [void](Hyper-MailSenderMatches $name $a.from $null $null) }
   $protected = Hyper-Protected $item; $text = ''
   if ($a.preview -and !$protected) { try { $text = ([string]$item.Body -replace '\s+', ' ').Trim() } catch {}; if ($text.Length -gt 300) { $text = $text.Substring(0, 300) } }
   $attached = $false; try { $attached = [int]$item.Attachments.Count -gt 0 } catch {}
@@ -483,7 +525,7 @@ function Hyper-MailSnapshotMatches($snap, $record, $state, $a) {
   if (($state.beforeAt -and [string]::CompareOrdinal($exact, $state.beforeAt) -ge 0) -or ($state.sinceAt -and [string]::CompareOrdinal($exact, $state.sinceAt) -lt 0)) { return $false }
   if ($a.unreadOnly -and !$snap.unread) { return $false }
   if ($a.subject -and $snap.subject.IndexOf([string]$a.subject, [StringComparison]::OrdinalIgnoreCase) -lt 0) { return $false }
-  if ($a.from -and ($snap.name + ' ' + $snap.email).IndexOf([string]$a.from, [StringComparison]::OrdinalIgnoreCase) -lt 0) { return $false }
+  if ($a.from) { return Hyper-MailSenderMatches $snap.name $a.from $snap.email $null }
   return $true
 }
 function Hyper-MailKindOf([int]$class) { switch ($class) { 43 { 'mail' } 53 { 'meeting_request' } 54 { 'meeting_cancellation' } 181 { 'meeting_forward' } default { 'meeting_response' } } }
@@ -957,13 +999,70 @@ function Hyper-Html([string]$text) {
   }
   return '<div style="font-family:Calibri,Arial,sans-serif;font-size:11pt">' + ($paragraphs -join '') + '</div>'
 }
-# The owner's text goes above the quoted original, which keeps its own formatting.
-function Hyper-Prepend($item, [string]$text) {
-  if (!$text) { return }
+# Outlook loads the active account's default (including roaming signatures) into a new inspector.
+# No inspector is displayed. Discard the unsaved item even if an add-in denies a property read.
+function Hyper-DefaultSignature([string]$address) {
+  $account = Hyper-Account
+  if ([string]$account.SmtpAddress -ne $address) { throw 'Outlook account changed.' }
+  $result = @{ name = ''; text = ''; html = ''; images = @() }
+  $probe = $null
+  try {
+    $probe = $outlook.CreateItem(0)
+    $probe.SendUsingAccount = $account
+    $inspector = $probe.GetInspector
+    try { $result.name = [string]$inspector.WordEditor.Application.EmailOptions.EmailSignature.NewMessageSignature } catch {}
+    $body = ([string]$probe.Body).Trim()
+    if ($body.Length -le 10000) { $result.text = $body }
+    $html = [string]$probe.HTMLBody
+    if ($html.Length -le 524288) { $result.html = $html }
+    foreach ($attachment in $probe.Attachments) {
+      if ($result.images.Count -ge 4) { break }
+      try {
+        if ([int]$attachment.Size -gt 262144) { continue }
+        $props = $attachment.PropertyAccessor
+        $cid = [string]$props.GetProperty('http://schemas.microsoft.com/mapi/proptag/0x3712001F')
+        if (!$cid -or $cid.Length -gt 512 -or !$html.Contains('cid:' + $cid)) { continue }
+        $bytes = [byte[]]$props.GetProperty('http://schemas.microsoft.com/mapi/proptag/0x37010102')
+        if ($bytes.Length -le 262144) { $result.images += @{ cid = $cid; data = [Convert]::ToBase64String($bytes) } }
+      } catch {}
+    }
+  } catch { if (Hyper-Disconnected $_.Exception) { throw } }
+  finally { if ($null -ne $probe) { Hyper-Discard $probe } }
+  return $result
+}
+# Only inline logos verified and supplied by main. The file name cannot be chosen by a signature or a model.
+function Hyper-SignatureHtml($item, $signature) {
+  if ($null -eq $signature) { return '' }
+  $html = [string]$signature.html
+  foreach ($image in $signature.images) {
+    # A quoted thread can already contain this logo. A fresh CID keeps each copy bound to its own pixels.
+    $cid = 'hyper-' + [Guid]::NewGuid().ToString('N') + '@signature'
+    $html = $html.Replace(('src="cid:' + [string]$image.cid + '"'), ('src="cid:' + $cid + '"'))
+    $extension = if ($image.mime -eq 'image/png') { '.png' } else { '.jpg' }
+    $tmp = [IO.Path]::Combine([IO.Path]::GetTempPath(), [Guid]::NewGuid().ToString() + $extension)
+    $stream = [IO.File]::Open($tmp, 'CreateNew', 'Write', 'None')
+    try {
+      try { $data = [Convert]::FromBase64String($image.data); $stream.Write($data, 0, $data.Length) }
+      finally { $stream.Dispose() }
+      $file = $item.Attachments.Add($tmp, 1, 0)
+      $props = $file.PropertyAccessor
+      $props.SetProperty('http://schemas.microsoft.com/mapi/proptag/0x3712001F', $cid)
+      $props.SetProperty('http://schemas.microsoft.com/mapi/proptag/0x370E001F', [string]$image.mime)
+      $props.SetProperty('http://schemas.microsoft.com/mapi/proptag/0x7FFE000B', $true)
+    } finally { [IO.File]::Delete($tmp) }
+  }
+  return '<br>' + $html
+}
+# The owner's text and signature go above the quoted original, which keeps its own formatting.
+function Hyper-Prepend($item, [string]$text, $signature = $null) {
+  if (!$text -and !$signature) { return }
   $gap = [Environment]::NewLine + [Environment]::NewLine
-  if ([int]$item.Class -ne 43 -or [int]$item.BodyFormat -eq 1) { $item.Body = $text + $gap + [string]$item.Body; return }
+  if ([int]$item.Class -ne 43 -or ([int]$item.BodyFormat -eq 1 -and !$signature)) {
+    if ($signature) { $text += $gap + [string]$signature.text }
+    $item.Body = $text + $gap + [string]$item.Body; return
+  }
   if ([int]$item.BodyFormat -ne 2) { $item.BodyFormat = 2 }
-  $html = [string]$item.HTMLBody; $block = (Hyper-Html $text) + '<br>'
+  $html = [string]$item.HTMLBody; $block = (Hyper-Html $text) + (Hyper-SignatureHtml $item $signature) + '<br>'
   $open = [regex]::Match($html, '<body[^>]*>', 'IgnoreCase')
   $item.HTMLBody = if ($open.Success) { $html.Insert($open.Index + $open.Length, $block) } else { $block + $html }
 }
@@ -1615,6 +1714,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
           $value = @{ mode = 'invitation'; to = @($sentTo) }
         }
       }
+      'mail.signatureDefault' { $value = Hyper-DefaultSignature ([string]$a.account) }
       'mail.account' {
         $account = Hyper-Account
         if ($null -eq $account) { throw 'Outlook has no mail account.' }
@@ -1634,6 +1734,10 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         Hyper-Commit; $item.Delete()
       }
       'mail.list' {
+        $mailWatch = [Diagnostics.Stopwatch]::StartNew()
+        $HyperSenderWords = @()
+        $HyperSenderAddress = $a.from -match '^[^\s@]+@[^\s@]+\.[^\s@]+$'
+        if ($a.from -match '^[\p{L}\p{M}]+(?:[\s\-\u05be]+[\p{L}\p{M}]+){1,5}$') { $HyperSenderWords = @($a.from -split '[\s\-\u05be]+') }
         $folder = Hyper-MailFolder ([string]$a.folder)
         $folderId = [string](Hyper-ComGet $folder 'EntryID')
         if (!$folderId) { throw 'Outlook did not give this folder''s id; nothing was listed.' }
@@ -1681,8 +1785,20 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         # a new search.
         $items = $folder.Items
         if ($a.unreadOnly) { $items = $items.Restrict('[UnRead] = True') }
-        $items.Sort($field, $true)
-        $count = $null; try { $count = $items.Count } catch {}
+        $restriction = Hyper-MailRestriction $a $HyperSenderWords
+        $count = $null
+        if ($restriction) {
+          try {
+            $subset = $items.Restrict($restriction)
+            $subset.Sort($field, $true)
+            $count = $subset.Count
+            if ($count -is [int]) { $items = $subset }
+          } catch { $count = $null }
+        }
+        if ($count -isnot [int]) {
+          $items.Sort($field, $true)
+          try { $count = $items.Count } catch {}
+        }
         if ($count -isnot [int]) { throw 'Outlook did not say how many items this folder holds; nothing was listed.' }
         $list = New-Object Collections.ArrayList
         $state = @{ list = $list; scan = $null; busy = $false; folder = $folderId; unusable = 0; later = 0; special = (Hyper-MailSpecial); created = $created; sinceAt = $sinceAt; beforeAt = $beforeAt }
@@ -1696,6 +1812,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         :walk while ($true) {
           $ended = $index -gt $count; $broken = $false; $shifted = $false
           if (!$ended) {
+            if ($looked -gt 0 -and $mailWatch.ElapsedMilliseconds -ge $HyperMailPageMs) { $capped = $true; $cappedBy = 'time'; break walk }
             if (++$looked -gt $HyperMailLookLimit) { $capped = $true; $cappedBy = 'look'; break walk }
             $item = $null; try { $item = $items.Item($index) } catch {}
             if ($null -eq $item) { $broken = $true }
@@ -1940,7 +2057,8 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         try {
           $mail.SendUsingAccount = $account
           Hyper-AddRecipients $mail $a.to 1; Hyper-AddRecipients $mail $a.cc 2; Hyper-Resolved $mail
-          $mail.Subject = [string]$a.subject; $mail.BodyFormat = 2; $mail.HTMLBody = '<html><body>' + (Hyper-Html ([string]$a.body)) + '</body></html>'
+          $mail.Subject = [string]$a.subject; $mail.BodyFormat = 2
+          $mail.HTMLBody = '<html><body>' + (Hyper-Html ([string]$a.body)) + (Hyper-SignatureHtml $mail $a.signature) + '</body></html>'
           $sentTo = Hyper-Emails $mail 1; $sentCc = Hyper-Emails $mail 2
           Hyper-Deliver $mail ([string]$a.delivery); $done = $true
         } catch { if (!$done) { Hyper-Discard $mail }; throw }
@@ -1960,7 +2078,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
           $got = @(@($now.to) + @($now.cc) | ForEach-Object { ([string]$_).ToLowerInvariant() } | Sort-Object) -join ';'
           $want = @(@($a.expect) | ForEach-Object { ([string]$_).ToLowerInvariant() } | Sort-Object) -join ';'
           if ($got -ne $want) { throw 'The reply would now go to other recipients than the ones approved; nothing was sent.' }
-          $mail.SendUsingAccount = $account; Hyper-Prepend $mail ([string]$a.body)
+          $mail.SendUsingAccount = $account; Hyper-Prepend $mail ([string]$a.body) $a.signature
           $sentTo = $now.to; $sentCc = $now.cc; $subject = [string]$mail.Subject
           Hyper-Deliver $mail ([string]$a.delivery); $done = $true
         } catch { if (!$done) { Hyper-Discard $mail }; throw }
@@ -1972,7 +2090,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $mail = $source.Forward(); $done = $false
         try {
           $mail.SendUsingAccount = $account
-          Hyper-AddRecipients $mail $a.to 1; Hyper-AddRecipients $mail $a.cc 2; Hyper-Resolved $mail; Hyper-Prepend $mail ([string]$a.body)
+          Hyper-AddRecipients $mail $a.to 1; Hyper-AddRecipients $mail $a.cc 2; Hyper-Resolved $mail; Hyper-Prepend $mail ([string]$a.body) $a.signature
           $sentTo = Hyper-Emails $mail 1; $sentCc = Hyper-Emails $mail 2; $subject = [string]$mail.Subject
           Hyper-Deliver $mail ([string]$a.delivery); $done = $true
         } catch { if (!$done) { Hyper-Discard $mail }; throw }

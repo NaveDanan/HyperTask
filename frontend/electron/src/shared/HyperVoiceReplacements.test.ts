@@ -11,6 +11,8 @@ describe('voice replacements', () => {
     const apply = (text: string) => hyperApplyVoiceReplacements(text, DEFAULT_HYPER_VOICE_REPLACEMENTS);
     expect(apply('Please LOOK   For Jane Doe.')).toBe('Please look @Jane Doe.');
     expect(apply('חפש את דנן נווה')).toBe('חפש @דנן נווה');
+    expect(apply('חפש את המיילים מערן בזל')).toBe('חפש את המיילים מערן בזל');
+    expect(apply('Look for emails from Jane Doe')).toBe('Look for emails from Jane Doe');
     expect(apply('קבע פגישה עם נווה דנן מחר')).toBe('קבע פגישה עם @נווה דנן מחר');
     expect(apply('Look for @Jane Doe')).toBe('look @Jane Doe');
     expect(apply('Look for @ Jane Doe')).toBe('look @Jane Doe');

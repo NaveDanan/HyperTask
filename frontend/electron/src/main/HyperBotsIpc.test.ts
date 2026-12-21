@@ -61,6 +61,21 @@ function setup(onOutlookPresenceChange?: (listener: () => void) => () => void, l
   return { hub, runtimes, contents, deps, unregister, event, call, jiraFetch, trustedWindows, as: (user: HyperBotsUser | null) => { who = user; } };
 }
 
+it('accepts template actions only from trusted windows and refuses paths, account overrides and fabricated offers', async () => {
+  const h = setup();
+  try {
+    for (const channel of [B.ListTemplates, B.OpenTemplate, B.ExportTemplate, B.AnswerTemplate, B.ChooseTemplate]) {
+      expect(await h.call(channel, {}, { ...h.event, senderFrame: {} })).toMatchObject({ ok: false, message: expect.stringMatching(/untrusted/i) });
+    }
+    expect(await h.call(B.ListTemplates, { botId: 'scout', account: B2.key })).toMatchObject({ ok: false, kind: 'format' });
+    expect(await h.call(B.OpenTemplate, { botId: 'scout', templateId: '../files' })).toMatchObject({ ok: false, kind: 'format' });
+    const answer = { messageId: MESSAGE, offerId: MESSAGE, templateName: 'Team Report' };
+    expect(await h.call(B.AnswerTemplate, { ...answer, name: 'other.docx' })).toMatchObject({ ok: false, kind: 'format' });
+    expect(await h.call(B.AnswerTemplate, answer)).toMatchObject({ ok: false, kind: 'state' });
+    expect(await h.call(B.ChooseTemplate, { runId: MESSAGE, pickerId: MESSAGE, templateId: null })).toMatchObject({ ok: false, kind: 'state' });
+  } finally { h.unregister(); await h.hub.stop(); }
+});
+
 it('only accepts Newsletter setup from trusted windows and resolves the signed-in account in main', async () => {
   const h = setup();
   const input = { baseUrl: 'https://newsletter.example', token: 'nlpat_' + 'x'.repeat(48) };

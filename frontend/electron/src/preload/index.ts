@@ -146,6 +146,7 @@ const api: HypertaskApi = {
   outlook: {
     people: { search: args => ipcRenderer.invoke(C.OutlookPeopleSearch, args), lookup: args => ipcRenderer.invoke(C.OutlookPeopleLookup, args) },
     status: () => ipcRenderer.invoke(C.OutlookStatus),
+    signatures: change => ipcRenderer.invoke(C.OutlookSignatures, change),
     presence: () => ipcRenderer.invoke(C.OutlookPresenceRead),
     launch: () => ipcRenderer.invoke(C.OutlookLaunch),
     onPresence: listener => on(C.OutlookPresence, listener),
@@ -197,6 +198,11 @@ const api: HypertaskApi = {
     answerSecretRequest: input => ipcRenderer.invoke(B.AnswerSecretRequest, input),
     openSecretSite: input => ipcRenderer.invoke(B.OpenSecretSite, input),
     listFiles: input => ipcRenderer.invoke(B.ListFiles, input),
+    listTemplates: input => ipcRenderer.invoke(B.ListTemplates, input),
+    openTemplate: input => ipcRenderer.invoke(B.OpenTemplate, input),
+    exportTemplate: input => ipcRenderer.invoke(B.ExportTemplate, input),
+    answerTemplate: input => ipcRenderer.invoke(B.AnswerTemplate, input),
+    chooseTemplate: input => ipcRenderer.invoke(B.ChooseTemplate, input),
     openFolder: input => ipcRenderer.invoke(B.OpenFolder, input),
     listProjectFolders: () => ipcRenderer.invoke(B.ListProjectFolders),
     deleteFile: input => ipcRenderer.invoke(B.DeleteFile, input),
@@ -385,6 +391,7 @@ const api: HypertaskApi = {
     writeSettings: (json) => ipcRenderer.invoke(C.AiEndpointWriteSettings, json),
     test: (request) => ipcRenderer.invoke(C.AiEndpointTest, request),
     listModels: (request) => ipcRenderer.invoke(C.HyperAiEndpointModels, request),
+    discoverModels: (request) => ipcRenderer.invoke(C.HyperAiEndpointModels, request, true),
   },
   certificates: {
     list: () => ipcRenderer.invoke(C.CertificatesList),

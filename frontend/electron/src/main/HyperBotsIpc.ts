@@ -6,6 +6,8 @@ import path from 'node:path';
 import { z } from 'zod';
 import { HyperBotFileTarget, HyperBotProjectFileTarget, HyperBotProjectId, HyperBotUploads, type HyperBotFileScope, HyperBotVaultInput, hyperBotSupportsUpload } from '@shared/HyperBotFiles';
 import { HyperBotSecretAnswer } from '@shared/HyperBotSecrets';
+import { HyperBotTemplateAnswer, HyperBotTemplateChoice, HyperBotTemplateTarget, hyperBotTemplateFileName } from '@shared/HyperBotTemplates';
+import { hyperBotTemplateItems } from './HyperBotTemplateChat';
 import { HyperBotBrainPath, HyperBotNotesEdit, HyperBotNotesRemove, HyperBotNotesUndo } from '@shared/HyperBotNotes';
 import { hyperBotDiskRealPath, hyperBotDiskWrite } from './HyperBotDisk';
 import { hyperBotHoldWindowsDirectory } from './HyperBotWindowsFiles';
@@ -87,6 +89,7 @@ const CONNECTIONS_TTL_MS = 15_000;
 const CHANNELS = [B.Open, B.Snapshot, B.Post, B.Act, B.Edit, B.Decide, B.SaveSettings, B.Permissions, B.Skills, B.SaveSkill,
   B.Personalization, B.SavePersonalization, B.ListVault, B.AddVault, B.RemoveVault, B.CopyVault, B.SetVaultBotAccess, B.AnswerSecretRequest, B.OpenSecretSite,
   B.ListFiles, B.OpenFolder, B.ListProjectFolders, B.DeleteFile, B.SaveFile, B.OpenFile,
+  B.ListTemplates, B.OpenTemplate, B.ExportTemplate, B.AnswerTemplate, B.ChooseTemplate,
   B.ListProjectFiles, B.OpenProjectFolder, B.OpenProjectFile, B.SaveProjectFile, B.DeleteProjectFile, B.Notes, B.SaveNotes, B.RemoveNote, B.UndoNotes, B.ResetRoom, B.Models, B.NewsletterConnection, B.SaveNewsletterConnection];
 
 /** When HyperBots could not start (e.g. its state file is unreadable), every call answers with why; the app keeps running. */
@@ -150,7 +153,9 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
     return snapshot(active, (first ?? settings.rooms[0]!).id, true, args.limit);
   });
   handle(B.Snapshot, HyperBotsArgs.snapshot, (args, active) => snapshot(active, args.roomId, false, args.limit, args.fromMessageId));
-  handle(B.Post, HyperBotsArgs.post, (args, { runtime }) => runtime.post(args));
+  handle(B.Post, HyperBotsArgs.post, (args, { runtime }) => runtime.post({ ...args, templateChat: true }));
+  handle(B.AnswerTemplate, HyperBotTemplateAnswer, (args, { runtime }) => runtime.answerTemplate(args));
+  handle(B.ChooseTemplate, HyperBotTemplateChoice, (args, { runtime }) => runtime.chooseTemplate(args));
   handle(B.Act, HyperBotsArgs.act, (args, { runtime }) => runtime.act(args));
   handle(B.Edit, HyperBotsArgs.edit, (args, { runtime }) => runtime.edit(args));
   handle(B.Decide, HyperBotsArgs.decide, (args, { runtime }) => runtime.decide(args.approvalId, args.approved, args.delivery));
@@ -314,6 +319,19 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
     hyperBotDiskWrite(result.filePath, data, true);
     return true;
   };
+  handle(B.ListTemplates, HyperBotPersonalizationTarget, ({ botId }, { runtime }) => hyperBotTemplateItems(runtime.templates(botId)));
+  handle(B.OpenTemplate, HyperBotTemplateTarget, async ({ botId, templateId }, { runtime }) => {
+    const { info, bytes } = runtime.templates(botId).reference(templateId);
+    // The package is immutable. Only a validated temporary copy can be opened.
+    return openStored(runtime, hyperBotTemplateFileName(info), bytes, () => { throw new SettingsError('format', 'Unsupported template.'); },
+      () => runtime.templates(botId).get(templateId));
+  });
+  handle(B.ExportTemplate, HyperBotTemplateTarget, ({ botId, templateId }, { runtime }, event) => {
+    const store = runtime.templates(botId);
+    return saveStored(runtime, event, hyperBotTemplateFileName(store.get(templateId)), async () => ({
+      workspace: runtime.workspace(botId), data: store.reference(templateId).bytes,
+    }));
+  });
   handle(B.OpenFile, HyperBotFileTarget, async (input, { runtime }) => {
     await folderScope(input, runtime);
     const brain = brainFile(input, runtime);

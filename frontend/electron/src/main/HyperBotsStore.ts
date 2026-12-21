@@ -12,6 +12,7 @@ import { HYPER_BOT_LEGACY_INTERACTIVE_TEXT, hyperBotLegacyA2uiText } from './Hyp
 import { HYPER_DISTRIBUTE_FROM_GENERAL, HYPER_DISTRIBUTE_FROM_GENERAL_V1, HYPER_NEW_SHARED_PROJECT, HYPER_BOT_ASSET_LIMIT, HyperBotAsset, HyperBotAssetKind } from '@shared/HyperBotSkills';
 import { HyperBotPersonalizationState, HyperBotPersonalizationTarget } from '@shared/HyperBotPersonalization';
 import { HyperBotArtifact, HyperBotAttachment } from '@shared/HyperBotFiles';
+import { HyperBotTemplateDecision, HyperBotTemplateOffer, HyperBotTemplatePicker } from '@shared/HyperBotTemplates';
 import { HyperBotSecretRequest, type HyperBotSecretStatus } from '@shared/HyperBotSecrets';
 import { HyperBotMemoryActivity } from '@shared/HyperBotNotes';
 import { hyperBotEmptyProfile } from './HyperBotPersonalization';
@@ -27,11 +28,12 @@ export type HyperBotsChatMessage =
   | { role: 'assistant'; content: string | null; tool_calls?: HyperBotsToolCall[] }
   | { role: 'tool'; tool_call_id: string; content: string };
 export type HyperBotsToolSpec = { type: 'function'; function: { name: string; description: string; parameters: Record<string, unknown> } };
-export type HyperBotsRun = HyperBotsRunSummary & { transcript: HyperBotsChatMessage[]; authoring?: HyperBotAssetKind; assetSaved?: boolean; personalizationRevision?: number; botInstance?: string; notesRevision?: string; stepLimit?: number };
+export type HyperBotsRun = HyperBotsRunSummary & { transcript: HyperBotsChatMessage[]; authoring?: HyperBotAssetKind; assetSaved?: boolean; personalizationRevision?: number; botInstance?: string; notesRevision?: string; stepLimit?: number;
+  templateChat?: boolean; templateSave?: string; templateDecisions?: HyperBotTemplateDecision[] };
 /** The approval as stored: `fingerprint` binds the call to its destination and never leaves main. */
 export type HyperBotsApprovalRecord = HyperBotsApproval & { fingerprint: string | null; customToolId?: string };
 /** One planned run of a message: the bot and the model captured when the message was stored. */
-export type HyperBotsPlanEntry = { botId: string; model: string; authoring?: HyperBotAssetKind; botInstance?: string };
+export type HyperBotsPlanEntry = { botId: string; model: string; authoring?: HyperBotAssetKind; botInstance?: string; templateChat?: boolean };
 export type HyperBotsRecall = { message: HyperBotsMessage; sameText: boolean; live: boolean; plan: HyperBotsPlanEntry[] | null };
 export type HyperBotsStored = HyperBotsRecall & { created: boolean; runs: HyperBotsRun[]; added: HyperBotsRun[] };
 
@@ -58,7 +60,7 @@ const ChatMessage = z.discriminatedUnion('role', [
   z.object({ role: z.literal('assistant'), content: z.string().nullable(), tool_calls: z.array(ToolCall).optional() }),
   z.object({ role: z.literal('tool'), tool_call_id: z.string(), content: z.string() }),
 ]);
-const PlanEntry = z.object({ botId: z.string(), model: z.string(), authoring: HyperBotAssetKind.optional(), botInstance: z.uuid().optional() });
+const PlanEntry = z.object({ botId: z.string(), model: z.string(), authoring: HyperBotAssetKind.optional(), botInstance: z.uuid().optional(), templateChat: z.boolean().optional() });
 const TurnDecision = z.strictObject({ approved: z.boolean(), delivery: z.enum(['send', 'draft']), coreFingerprints: z.array(z.string()).optional() });
 type TurnDecision = z.infer<typeof TurnDecision>;
 const MessageRow = z.object({
@@ -75,6 +77,7 @@ const MessageRow = z.object({
   attachments: z.array(HyperBotAttachment).max(128).optional().catch(undefined),
   artifacts: z.array(HyperBotArtifact).max(12).optional().catch(undefined),
   secretRequest: HyperBotSecretRequest.optional().catch(undefined),
+  templateOffers: z.array(HyperBotTemplateOffer).max(128).optional().catch(undefined),
   uploadKey: z.string().optional(),
   localReplyBy: z.uuid().optional().catch(undefined),
 });
@@ -84,6 +87,8 @@ const RunRow = z.object({
   createdAt: Iso, updatedAt: Iso, transcript: z.array(ChatMessage),
   authoring: HyperBotAssetKind.optional(), assetSaved: z.boolean().optional(), personalizationRevision: Count.optional(),
   botInstance: z.uuid().optional(), notesRevision: z.string().optional(),
+  templateChat: z.boolean().optional(), templateSave: z.uuid().optional(),
+  templatePicker: HyperBotTemplatePicker.optional(), templateDecisions: z.array(HyperBotTemplateDecision).max(4).optional(),
   // The step limit read when the run started. A damaged value is dropped, so the run reads the setting again.
   stepLimit: z.int().min(HYPER_BOTS_STEP_LIMIT.min).max(HYPER_BOTS_STEP_LIMIT.max).optional().catch(undefined),
 });
@@ -146,7 +151,8 @@ const now = () => new Date().toISOString();
 const copy = <T>(value: T): T => structuredClone(value);
 const finished = (s: HyperBotsRunStatus) => s === 'done' || s === 'failed';
 const strip = ({ localReplyBy: _local, seq: _seq, plan: _plan, turnDecision: _decision, turnDecisions: _decisions, uploadKey: _uploadKey, a2ui: _a2ui, ...m }: Stored): HyperBotsMessage => copy(m);
-export const hyperBotsRunSummary = ({ transcript: _t, authoring: _a, assetSaved: _s, personalizationRevision: _p, botInstance: _b, notesRevision: _n, stepLimit: _l, ...run }: HyperBotsRun): HyperBotsRunSummary => run;
+export const hyperBotsRunSummary = ({ transcript: _t, authoring: _a, assetSaved: _s, personalizationRevision: _p, botInstance: _b, notesRevision: _n, stepLimit: _l,
+  templateChat: _chat, templateSave: _save, templateDecisions: _choices, ...run }: HyperBotsRun): HyperBotsRunSummary => run;
 /** The renderer's view of an approval: the destination fingerprint stays in main. */
 export const hyperBotsPublicApproval = ({ fingerprint: _f, customToolId: _c, ...a }: HyperBotsApprovalRecord): HyperBotsApproval => a;
 const hash = (text: string) => createHash('sha256').update(text, 'utf8').digest('base64url').slice(0, 22); // 132 bits: plenty to tell two texts apart
@@ -543,6 +549,7 @@ export class HyperBotsStore {
         ...(input.uploadKey && { uploadKey: input.uploadKey }), ...(input.attachments?.length && { attachments: copy(input.attachments) }),
         ...(input.artifacts?.length && { artifacts: copy(input.artifacts) }),
         ...(input.secretRequest && { secretRequest: copy(input.secretRequest) }),
+        ...(input.templateOffers?.length && { templateOffers: copy(input.templateOffers) }),
         ...(input.openui && { openui: input.openui }), ...(input.interaction && { interaction: copy(input.interaction) }),
       };
       st.messages.push(m);
@@ -551,6 +558,21 @@ export class HyperBotsStore {
       const added = (plan ?? []).map((p) => this.newRun(st, message, p, seed));
       this.prune(st, m.roomId);
       return { message, sameText: true, live: true, plan: copy(m.plan), created: true, runs: added.map(copy), added: added.map(copy) };
+    });
+  }
+
+  /** Consume once, atomically with the approval-only run. No user text is synthesized or sent to the model. */
+  answerTemplateOffer(messageId: string, offerId: string, call: HyperBotsToolCall | null) {
+    return this.mutate(st => {
+      const message = st.messages.find(row => row.id === messageId);
+      const offer = message?.templateOffers?.find(row => row.id === offerId);
+      if (!message || message.author.kind !== 'bot' || !offer || offer.dismissed || offer.saveRunId) throw new Error('This template offer is no longer available.');
+      if (!call) { offer.dismissed = true; return; }
+      const run = this.newRun(st, strip(message), { botId: message.author.botId, model: message.model ?? '' },
+        () => [{ role: 'assistant', content: null, tool_calls: [call] }]);
+      run.templateSave = offer.id;
+      offer.saveRunId = run.id;
+      return run.id;
     });
   }
 
@@ -577,6 +599,7 @@ export class HyperBotsStore {
       status: 'queued', steps: 0, error: null, createdAt: t, updatedAt: t, transcript: copy(seed(trigger, p.botId)),
       botInstance: p.botInstance ?? instanceFor(st.botInstances, p.botId),
       ...(p.authoring && { authoring: p.authoring }),
+      ...(p.templateChat && { templateChat: true }),
     };
     st.runs.push(run);
     return run;
@@ -667,7 +690,7 @@ export class HyperBotsStore {
     const replies = new Set(messages.map(message => message.runId));
     const runs = this.state.runs.filter(run => run.roomId === roomId &&
       (!finished(run.status) || visible.has(run.triggerMessageId) || replies.has(run.id)))
-      .map(({ transcript: _transcript, authoring: _authoring, assetSaved: _assetSaved, botInstance: _b, notesRevision: _n, ...run }) => run);
+      .map(hyperBotsRunSummary);
     const runIds = new Set(runs.map(run => run.id));
     const approvals = this.state.approvals.filter(row => row.roomId === roomId && (row.status === 'pending' || runIds.has(row.runId)))
       .map(({ fingerprint: _fingerprint, customToolId: _customToolId, ...approval }) => copy({ ...approval, result: null,
@@ -732,6 +755,7 @@ export class HyperBotsStore {
     for (const run of this.state.runs) {
       const room = summaries.get(run.roomId);
       if (room && (run.status === 'running' || run.status === 'queued')) room.activeRun = true;
+      if (room && run.status === 'waiting_approval' && run.templatePicker) room.pendingApprovals++;
     }
     const pending = new Set<string>();
     for (const approval of this.state.approvals) {
@@ -770,7 +794,7 @@ export class HyperBotsStore {
   runsForMessage(messageId: string): HyperBotsRun[] { return this.state.runs.filter((r) => r.triggerMessageId === messageId).map(copy); }
 
   /** The model is fixed at creation and cannot be patched. */
-  updateRun(id: string, patch: Partial<Pick<HyperBotsRun, 'status' | 'transcript' | 'steps' | 'error' | 'personalizationRevision' | 'notesRevision' | 'stepLimit'>>): HyperBotsRun {
+  updateRun(id: string, patch: Partial<Pick<HyperBotsRun, 'status' | 'transcript' | 'steps' | 'error' | 'personalizationRevision' | 'notesRevision' | 'stepLimit' | 'templatePicker' | 'templateDecisions'>>): HyperBotsRun {
     if (!this.state.runs.some((r) => r.id === id)) throw new Error(`Run not found: ${id}`);
     if (patch.steps !== undefined && !isCount(patch.steps)) throw new Error(`Invalid step count: ${patch.steps}`);
     return this.mutate((st) => {
@@ -782,6 +806,9 @@ export class HyperBotsStore {
       if ('personalizationRevision' in patch) run.personalizationRevision = patch.personalizationRevision;
       if ('notesRevision' in patch) run.notesRevision = patch.notesRevision;
       if (patch.stepLimit !== undefined) run.stepLimit = patch.stepLimit;
+      if ('templatePicker' in patch) run.templatePicker = copy(patch.templatePicker);
+      if (patch.templateDecisions) run.templateDecisions = copy(patch.templateDecisions);
+      if (patch.status && finished(patch.status)) delete run.templatePicker;
       run.updatedAt = now();
       const out = copy(run);
       if (patch.status !== undefined && finished(patch.status)) {

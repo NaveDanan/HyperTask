@@ -1,4 +1,4 @@
-import { hyperOpenCodeId as model, type HyperEffort } from '@shared/HyperModels';
+import type { HyperEffort } from '@shared/HyperModels';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { lstat, mkdtemp, rm } from 'node:fs/promises';
@@ -20,7 +20,7 @@ function openCodeBinary() {
   return process.platform === 'win32' ? 'opencode.exe' : 'opencode';
 }
 
-function configured(options: { id: string; currentValue: string }[], effort: HyperEffort) {
+function configured(options: { id: string; currentValue: string }[], model: string, effort: HyperEffort) {
   const value = (id: string) => options.find(o => o.id === id)?.currentValue;
   return value('mode') === 'hyperapp' && value('model') === model && value('effort') === effort;
 }
@@ -58,7 +58,7 @@ Write-Output 'clear'`,
 
 /** The agent's tool policy does not cover plugins. Keep both OpenCode's profile and its service
  * discovery in the fresh scratch space. Do not scan ancestor projects, even when TEMP is in one. */
-function hyperAppEnvironment(home: string): NodeJS.ProcessEnv {
+function hyperAppEnvironment(home: string, model: string): NodeJS.ProcessEnv {
   const system = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     /^(WINDIR|SystemRoot|Path|LANG)$/i.test(key)));
   // OpenCode Free expects a tool-capable agent. Even a scratch config read asks this client, which refuses.
@@ -78,9 +78,9 @@ function hyperAppEnvironment(home: string): NodeJS.ProcessEnv {
   };
 }
 
-/** A fresh OpenCode ACP session for each generation. No user prompt on the command line, no project access. */
-export async function streamHyperAppOpenCode(prompt: string, onDelta: (text: string) => void, signal: AbortSignal, effort: HyperEffort = 'xhigh'): Promise<void> {
-  const incompatible = `OpenCode could not select Nemotron 3.5 Super VL Free with ${effort === 'xhigh' ? 'Extra High' : effort} effort. Update OpenCode and try again.`;
+/** Opt-in live test adapter only. The desktop app never launches this CLI. */
+export async function streamHyperAppOpenCode(model: string, prompt: string, onDelta: (text: string) => void, signal: AbortSignal, effort: HyperEffort): Promise<void> {
+  const incompatible = `OpenCode could not select the test model with ${effort === 'xhigh' ? 'Extra High' : effort} effort. Update OpenCode and try again.`;
   signal.throwIfAborted();
   if (!await unmanagedOpenCode().catch(() => false)) {
     throw new Error('Hyper-Apps cannot verify an isolated OpenCode setup. Ask your administrator to check machine-wide OpenCode settings.');
@@ -88,7 +88,7 @@ export async function streamHyperAppOpenCode(prompt: string, onDelta: (text: str
   const cwd = await mkdtemp(path.join(tmpdir(), 'hypertask-app-'));
   try {
     signal.throwIfAborted();
-    const env = hyperAppEnvironment(cwd);
+    const env = hyperAppEnvironment(cwd, model);
     const child = spawn(openCodeBinary(), ['acp'], { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
     await new Promise<void>((resolve, reject) => {
       let sessionId = '', expected = '', length = 0, closing = false;
@@ -137,7 +137,7 @@ export async function streamHyperAppOpenCode(prompt: string, onDelta: (text: str
           }
           if (msg.method === 'session/update' && expected === 'build' && msg.params.sessionId === sessionId) {
             const update = msg.params.update;
-            if (update.sessionUpdate === 'config_option_update' && !configured(update.configOptions, effort)) return finish(incompatible);
+            if (update.sessionUpdate === 'config_option_update' && !configured(update.configOptions, model, effort)) return finish(incompatible);
             if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
               const text = update.content.text;
               if (typeof text !== 'string' || (length += text.length) > 64_000) return finish('Try building a smaller app.');
@@ -156,7 +156,7 @@ export async function streamHyperAppOpenCode(prompt: string, onDelta: (text: str
               return request('model', 'session/set_config_option', { sessionId, configId: 'model', value: model });
             case 'model': return request('effort', 'session/set_config_option', { sessionId, configId: 'effort', value: effort });
             case 'effort':
-              if (!configured(msg.result.configOptions, effort)) return finish(incompatible);
+              if (!configured(msg.result.configOptions, model, effort)) return finish(incompatible);
               return request('build', 'session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }] });
             case 'build': return finish(msg.result.stopReason === 'end_turn' && length ? undefined : failed);
           }

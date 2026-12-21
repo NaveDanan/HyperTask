@@ -76,7 +76,7 @@ export class HyperBotWorkspace {
   }
 
   contains(target: string) {
-    return isInside(this.root, target) || isInside(this.projectsRoot, target);
+    return isInside(this.root, target) || isInside(this.projectsRoot, target) || isInside(path.join(path.dirname(this.root), 'artifact-templates'), target);
   }
 
   filePath(botId: string, name: string) { return this.scopeFilePath({ kind: 'bot', botId }, name); }

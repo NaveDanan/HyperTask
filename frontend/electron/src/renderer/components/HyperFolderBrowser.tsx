@@ -50,6 +50,8 @@ export interface HyperFolderFileItem {
   modifiedAt?: string;
   /** Sub-folder path relative to the browser root, separated by "/" ("" or undefined = root). */
   folder?: string;
+  /** A managed reference may be opened or downloaded, but never deleted via file actions. */
+  readOnly?: boolean;
   projectId?: string;
   projectName?: string;
 }
@@ -94,7 +96,7 @@ export interface HyperFolderBrowserProps {
   /** Sub-folder to open first ("a/b"); the root when omitted. */
   initialFolder?: string;
   /** A fixed label, or one for the open sub-folder (e.g. a project folder opens a different place). */
-  openFolderLabel?: string | ((path: readonly string[]) => string);
+  openFolderLabel?: string | ((path: readonly string[]) => string | null);
   /** Opens the folder in the OS file manager; receives the sub-folder currently shown. */
   onOpenFolder?: (path: readonly string[]) => void | Promise<void>;
   onRefresh?: () => void | Promise<void>;
@@ -617,6 +619,7 @@ export function HyperFolderBrowser({
   const visibleBytes = useMemo(() => visibleFiles.reduce((sum, file) => sum + Math.max(0, file.size), 0), [visibleFiles]);
   const contextSegments = useMemo(() => folderPathLabel.split(/\s*\/\s*/).filter(Boolean), [folderPathLabel]);
   const rootLabel = contextSegments.at(-1) ?? folderTitle;
+  const openLabel = typeof openFolderLabel === 'function' ? openFolderLabel(currentPath) : openFolderLabel;
   const parentSegments = contextSegments.slice(0, -1);
   const relativeFolder = (file: HyperFolderFileItem) => hyperFolderSegments(file.folder).slice(currentPath.length).join(' / ');
 
@@ -708,7 +711,7 @@ export function HyperFolderBrowser({
   };
 
   const handleDeleteFile = async (file: HyperFolderFileItem) => {
-    if (!onDeleteFile || busyId) return;
+    if (!onDeleteFile || file.readOnly || busyId) return;
     const id = hyperFolderItemPath(file);
     setBusyId(id);
     setActionError('');
@@ -759,7 +762,7 @@ export function HyperFolderBrowser({
     const id = hyperFolderItemPath(file);
     const busy = busyId === id;
     const isPreviewing = preview?.id === id;
-    if (confirmDeleteId === id && onDeleteFile) {
+    if (confirmDeleteId === id && onDeleteFile && !file.readOnly) {
       return (
         <HyperFolderDeleteConfirm
           fileName={file.name}
@@ -802,7 +805,7 @@ export function HyperFolderBrowser({
           {busy ? <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <ExternalLink aria-hidden="true" />}
           {!compact && <span>{tr(isPreviewing ? 'hyperFolderBrowser.close' : 'hyperFolderBrowser.open')}</span>}
         </Button>
-        {onDeleteFile && (
+        {onDeleteFile && !file.readOnly && (
           <Button
             type="button"
             size="icon-xs"
@@ -1266,10 +1269,10 @@ export function HyperFolderBrowser({
 
       {/* Command bar */}
       <div className="flex flex-wrap items-center gap-1.5">
-        {onOpenFolder && (
+        {onOpenFolder && openLabel !== null && (
           <Button type="button" size="sm" variant="outline" disabled={openingFolder} onClick={handleOpenFolder}>
             <FolderOpen aria-hidden="true" />
-            {typeof openFolderLabel === 'function' ? openFolderLabel(currentPath) : openFolderLabel ?? tr('hyperFolderBrowser.openFolder')}
+            {openLabel ?? tr('hyperFolderBrowser.openFolder')}
           </Button>
         )}
         {onUpload && (

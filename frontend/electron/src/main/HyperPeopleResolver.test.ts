@@ -88,11 +88,15 @@ describe('HyperPeopleResolver helpers', () => {
       'Mary Ann Lee', 'Mary Lee Ann', 'Ann Mary Lee', 'Ann Lee Mary', 'Lee Mary Ann', 'Lee Ann Mary',
     ]);
     expect(hyperPersonNameOrders('Mary Ann Ann')).toEqual(['Mary Ann Ann', 'Ann Mary Ann', 'Ann Ann Mary']);
-    expect(hyperPersonNameOrders('Mary Ann Van Lee')).toEqual(['Mary Ann Van Lee']);
+    expect(hyperPersonNameOrders('Mary Ann Van Lee')).toEqual(['Mary Ann Van Lee', 'Ann Van Lee Mary', 'Van Lee Mary Ann', 'Lee Mary Ann Van']);
+    expect(hyperPersonNameOrders('בן דוד כהן נווה דנן')).toContain('נווה דנן בן דוד כהן');
     expect(hyperPersonNameOrders(AARON.email)).toEqual([AARON.email]);
   });
 
   it('scores phonetic English & Hebrew typos accurately', () => {
+    expect(scorePersonAgainstQuery('בן דוד נווה', { ...MOSHE, name: 'נווה בן־דוד' })).toMatchObject({ exact: true, score: 1 });
+    expect(scorePersonAgainstQuery('בן בן דוד', { ...MOSHE, name: 'דוד בן בן' })).toMatchObject({ exact: true, score: 1 });
+    expect(scorePersonAgainstQuery('Aaron Mitchell', { ...AARON, name: 'Aaron Miller' }).exact).toBe(false);
     expect(scorePersonAgainstQuery('Aaron Mitchell', AARON)).toMatchObject({ exact: true, score: 1 });
     expect(scorePersonAgainstQuery('Aaron Mitchel', AARON).score).toBeGreaterThan(0.9);
     expect(scorePersonAgainstQuery('Aron Mitchell', AARON).score).toBeGreaterThan(0.8);

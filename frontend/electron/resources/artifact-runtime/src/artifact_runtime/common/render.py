@@ -77,6 +77,11 @@ def office_exe(app: str) -> Path | None:
 
 
 def find_libreoffice() -> Path | None:
+    # Resolve relative to the packaged interpreter, independently of PATH and the user's profile.
+    if sys.platform == "win32":
+        bundled = Path(sys.executable).parent.parent / "libreoffice" / "program" / "soffice.com"
+        if bundled.is_file():
+            return bundled
     for name in ("soffice", "soffice.exe", "soffice.com"):
         found = shutil.which(name)
         if found:
@@ -133,6 +138,10 @@ def _kill_process_tree(pid: int) -> None:
 def _run_bridge(app: str, source: Path, pdf_path: Path, *, mode: str = "render") -> None:
     command = [
         sys.executable,
+        "-B",
+        "-P",
+        "-X",
+        "utf8",
         "-m",
         "artifact_runtime.common.office_bridge",
         "--app",
@@ -191,6 +200,51 @@ def _run_bridge(app: str, source: Path, pdf_path: Path, *, mode: str = "render")
         )
 
 
+def _libreoffice_convert(soffice: Path, source: Path, output: Path, target: str) -> Path:
+    # A deep staging path can exceed Windows' path limit when LibreOffice creates user extensions.
+    # Use a short-lived independent profile so concurrent renders cannot share state or lock each other.
+    base = tempfile.gettempdir()
+    if sys.platform == "win32" and len(base) > 80:
+        from ctypes import create_unicode_buffer, windll
+
+        short = create_unicode_buffer(261)
+        if 0 < windll.kernel32.GetShortPathNameW(base, short, len(short)) < len(short):
+            base = short.value
+    # Extension indexes can still exceed MAX_PATH. Python needs the extended path for cleanup,
+    # whereas LibreOffice's profile URL must use the ordinary drive name.
+    extended = "\\\\?\\"
+    if sys.platform == "win32" and len(base) > 2 and base[1:3] == ":\\":
+        base = extended + base
+    with tempfile.TemporaryDirectory(prefix="ht-", dir=base) as directory:
+        root = Path(directory.removeprefix(extended))
+        profile = root / "p"
+        command = [
+            str(soffice), "--headless", "--norestore", "--nolockcheck", "--nodefault",
+            f"-env:UserInstallation={profile.as_uri()}", "--convert-to", target, "--outdir", str(root), str(source),
+        ]
+        env = {**os.environ, "HOME": str(root), "TMPDIR": str(root), "TMP": str(root), "TEMP": str(root), "PYTHONUTF8": "1"}
+        try:
+            result = subprocess.run(
+                command, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=LO_TIMEOUT_SECONDS, creationflags=CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+                env=env, check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raise RenderError(
+                f"LibreOffice did not finish within {LO_TIMEOUT_SECONDS} seconds.",
+                details={"backend": "libreoffice"},
+            ) from None
+        generated = root / f"{source.stem}.{target.split(':', 1)[0]}"
+        if result.returncode != 0 or not generated.is_file() or not generated.stat().st_size:
+            detail = (result.stderr or result.stdout or "").strip()
+            raise RenderError(
+                f"LibreOffice could not convert {source.name}. {detail[:500]}",
+                details={"backend": "libreoffice", "returncode": result.returncode},
+            )
+        shutil.copyfile(generated, output)
+        return output
+
+
 def _run_libreoffice(source: Path, outdir: Path) -> Path:
     outdir = outdir.expanduser().resolve()
     soffice = find_libreoffice()
@@ -198,53 +252,9 @@ def _run_libreoffice(source: Path, outdir: Path) -> Path:
         raise DependencyError(
             "LibreOffice is not installed. Install Microsoft Office or LibreOffice to render artifacts."
         )
-    profile = ensure_dir(outdir / ".lo-profile")
-    command = [
-        str(soffice),
-        "--headless",
-        "--norestore",
-        "--nolockcheck",
-        "--nodefault",
-        f"-env:UserInstallation={profile.resolve().as_uri()}",
-        "--convert-to",
-        ('pdf:impress_pdf_Export:{"ExportHiddenSlides":{"type":"boolean","value":"true"}}'
-         if source.suffix.lower() == ".pptx" else "pdf"),
-        "--outdir",
-        str(outdir),
-        str(source),
-    ]
-    env = os.environ.copy()
-    env["HOME"] = str(profile)
-    env["TMPDIR"] = str(profile)
-    env["PYTHONUTF8"] = "1"
-    try:
-        completed = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=LO_TIMEOUT_SECONDS,
-            env=env,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        raise RenderError(
-            f"LibreOffice did not finish within {LO_TIMEOUT_SECONDS} seconds.",
-            details={"backend": "libreoffice"},
-        ) from None
-
-    expected = outdir / f"{source.stem}.pdf"
-    if expected.exists() and expected.stat().st_size > 0:
-        return expected
-    pdfs = sorted(outdir.glob("*.pdf"), key=lambda item: item.stat().st_mtime, reverse=True)
-    if pdfs:
-        return pdfs[0]
-    detail = (completed.stderr or completed.stdout or "").strip()
-    raise RenderError(
-        f"LibreOffice could not convert {source.name} to PDF. {detail[:500]}",
-        details={"backend": "libreoffice", "returncode": completed.returncode},
-    )
+    target = ('pdf:impress_pdf_Export:{"ExportHiddenSlides":{"type":"boolean","value":"true"}}'
+              if source.suffix.lower() == ".pptx" else "pdf")
+    return _libreoffice_convert(soffice, source, outdir / f"{source.stem}.pdf", target)
 
 
 def convert_to_pdf(source: Path, outdir: Path, *, kind: str | None = None) -> tuple[Path, str]:
@@ -540,40 +550,10 @@ def recalculate_workbook(source: Path, outdir: Path, *, output: Path | None = No
         finally:
             temp.unlink(missing_ok=True)
 
-    if find_libreoffice():
-        soffice = find_libreoffice()
-        profile = ensure_dir(outdir / ".lo-recalc-profile")
-        command = [
-            str(soffice),
-            "--headless",
-            "--norestore",
-            "--nolockcheck",
-            "--nodefault",
-            f"-env:UserInstallation={profile.resolve().as_uri()}",
-            "--convert-to",
-            "xlsx",
-            "--outdir",
-            str(outdir),
-            str(source),
-        ]
-        completed = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=LO_TIMEOUT_SECONDS,
-            check=False,
-        )
-        candidate = outdir / f"{source.stem}.xlsx"
-        if candidate.exists() and candidate.stat().st_size > 0:
-            os.replace(candidate, target)
-            return {"ok": True, "output": str(target), "backend": "libreoffice"}
-        detail = (completed.stderr or completed.stdout or "").strip()
-        raise RenderError(
-            f"LibreOffice could not recalculate {source.name}. {detail[:400]}",
-            details={"backend": "libreoffice"},
-        )
+    soffice = find_libreoffice()
+    if soffice:
+        _libreoffice_convert(soffice, source, target, "xlsx")
+        return {"ok": True, "output": str(target), "backend": "libreoffice"}
 
     raise DependencyError(
         "No workbook recalculation backend is available. Install Microsoft Excel or LibreOffice."

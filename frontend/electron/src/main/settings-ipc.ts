@@ -6,7 +6,7 @@ import { installCustomTheme, listCustomThemes, readPluginDirectory, removeCustom
 import { protect } from './dpapi';
 import { loadGoogleFont } from './google-fonts';
 import type { JiraCredentialFiles } from './jira-credentials';
-import { listEndpointModels, testEndpoint, writeEndpointSettings } from './openai-endpoint';
+import { discoverHyperModels, listEndpointModels, testEndpoint, writeEndpointSettings } from './openai-endpoint';
 import { toIpcResult } from './settings-error';
 
 export interface SettingsIpcDeps {
@@ -37,8 +37,9 @@ export function registerSettingsIpc(deps: SettingsIpcDeps): void {
   );
   ipcMain.handle(C.HyperRegistry, () => toIpcResult(() => readHyperRegistry(deps.supportDirectory())));
   ipcMain.handle(C.HyperSaveRegistry, (_, value) => toIpcResult(() => saveHyperRegistry(deps.supportDirectory(), value)));
-  ipcMain.handle(C.HyperCatalog, (_, refresh) => toIpcResult(() => hyperCatalog(deps.supportDirectory(), refresh === true ? listEndpointModels : undefined)));
-  ipcMain.handle(C.HyperAiEndpointModels, (_, request: HyperEndpointModelsRequest) => toIpcResult(() => listEndpointModels(request)));
+  ipcMain.handle(C.HyperCatalog, (_, refresh) => toIpcResult(() => hyperCatalog(deps.supportDirectory(), refresh === true ? discoverHyperModels : undefined)));
+  ipcMain.handle(C.HyperAiEndpointModels, (_, request: HyperEndpointModelsRequest, details) => details === true
+    ? toIpcResult(() => discoverHyperModels(request)) : toIpcResult(() => listEndpointModels(request)));
   ipcMain.handle(C.AiEndpointTest, (_, request: OpenAIEndpointTestRequest) => toIpcResult(() => testEndpoint(request)));
 
   ipcMain.handle(C.CertificatesList, () => toIpcResult(() => certificates.list()));

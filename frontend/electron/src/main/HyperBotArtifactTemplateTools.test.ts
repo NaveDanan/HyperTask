@@ -60,6 +60,7 @@ function fakeBridge(tamper?: (folder: string) => void) {
     return { ok: true as const, data: {} };
   });
   const runArtifactCli = vi.fn(async (args: string[]) => {
+    if (args[1] === 'verify') return { ok: true as const, data: {} };
     // bot_artifact_create: copy the --template file to --out so the produced file is a valid document.
     const template = args[args.indexOf('--template') + 1]!;
     fs.copyFileSync(template, args[args.indexOf('--out') + 1]!);
@@ -155,7 +156,7 @@ describe('bot_artifact_template_create', () => {
     const { create, workspace, createTemplate } = await fixture();
     workspace.createInScope({ kind: 'bot', botId: 'scout' }, 'notes.txt', Buffer.from('text'), 'text');
     await expect(create({ ...input, name: 'notes.txt' })).rejects.toThrow(/\.pptx, \.docx, \.xlsx or \.pdf/);
-    await expect(create({ ...input, templateName: '???' })).rejects.toThrow(/Latin letter/);
+    await expect(create({ ...input, templateName: '???' })).rejects.toThrow(/letter or digit/);
     await expect(create({ ...input, templateName: 'Two\nLines' })).rejects.toThrow();
 
     const approved = await create(input);
@@ -464,6 +465,181 @@ describe('bot_artifact_template_create approval', () => {
     expect(approval).toMatchObject({ status: 'done', decidedBy: 'policy' });
     expect(createTemplate).toHaveBeenCalledTimes(1);
     await runtime.stop();
+  });
+});
+
+describe('Hyper-Bot template chat', () => {
+  const roomId = 'dm-scout';
+  const plain = { name: 'Report.docx', format: 'docx', spec: { title: 'Report' }, verify: false, destination: 'bot' };
+  const copy = { ...plain, templateName: 'brand.docx' };
+  const call = (name: string, args: unknown) => ({ message: { role: 'assistant' as const, content: null,
+    tool_calls: [{ id: randomUUID(), type: 'function' as const, function: { name, arguments: JSON.stringify(args) } }] }, finishReason: 'tool_calls' });
+  async function chat() {
+    const f = await fixture();
+    const complete = vi.fn<HyperBotsEngine['complete']>().mockResolvedValue({ message: { role: 'assistant', content: 'Done.' }, finishReason: 'stop' });
+    const tools = new HyperBotsTools([...hyperBotArtifactTools(f.workspace, f.bridge, f.resolveProject, f.templates), f.list, f.createTool, ...hyperBotFileTools(f.workspace)]);
+    const start = () => {
+      const store = new HyperBotsStore(path.join(f.root, 'chat.json'));
+      const runtime = new HyperBotsRuntime({ store, workspace: f.workspace, artifactTemplates: f.templates, engine: { complete }, tools,
+        resolveProject: f.resolveProject, defaultModel: async () => 'model' });
+      const settings = runtime.settings();
+      runtime.saveSettings({ ...settings, bots: settings.bots.map(bot => bot.id !== 'scout' ? bot : {
+        ...bot, tools: [f.list.name, f.createTool.name, 'bot_artifact_create', 'bot_artifact_edit', 'bot_create_file'],
+        toolPolicies: { bot_artifact_edit: 'ask' as const },
+      }) });
+      runtime.start();
+      return runtime;
+    };
+    const runtime = start();
+    const post = async (args: unknown, tool = 'bot_artifact_create') => {
+      complete.mockResolvedValueOnce(call(tool, args));
+      await runtime.post({ roomId, clientMessageId: randomUUID(), text: 'Make a file', templateChat: true });
+      await runtime.idle();
+      return runtime.snapshot(roomId, 30);
+    };
+    return { ...f, runtime, start, post, tools, complete };
+  }
+
+  it('offers a verified output once, survives restart, requires separate approval, and remembers only the template identifier', async () => {
+    const f = await chat();
+    const reply = (await f.post(copy)).messages.at(-1)!;
+    expect(reply.templateOffers).toMatchObject([{ file: { name: 'Report.docx', type: 'docx' } }]);
+    expect(f.templates.list()).toEqual([]);
+    await f.runtime.stop();
+    const runtime = f.start();
+    const answer = { messageId: reply.id, offerId: reply.templateOffers![0]!.id, templateName: 'Team Report' };
+    runtime.answerTemplate(answer);
+    expect(() => runtime.answerTemplate(answer)).toThrow(/no longer/);
+    await runtime.idle();
+    const pending = runtime.snapshot(roomId, 30).approvals.find(row => row.status === 'pending')!;
+    expect(pending).toMatchObject({ tool: 'bot_artifact_template_create', args: { name: 'Report.docx', templateName: 'Team Report' } });
+    expect(f.createTemplate).not.toHaveBeenCalled();
+    runtime.decide(pending.id, true);
+    await runtime.idle();
+    expect(f.templates.reference('artifact-template-team-report').bytes.equals(f.bytes)).toBe(true);
+    expect(runtime.notes('scout').files.find(file => file.path === 'memory/templates.md')?.content).toContain('DOCX · artifact-template-team-report');
+    expect(runtime.snapshot(roomId).messages).toHaveLength(2);
+    expect(f.complete).toHaveBeenCalledTimes(2);
+    await runtime.stop();
+  });
+
+  it('does not change memory when it is off and keeps a duplicate name available for correction', async () => {
+    const f = await chat();
+    const profile = f.runtime.personalization('scout');
+    f.runtime.savePersonalization({ botId: 'scout', revision: profile.revision, change: { type: 'mode', mode: 'off' } });
+    await (await f.create(input)).run();
+    const reply = (await f.post(copy)).messages.at(-1)!;
+    const answer = { messageId: reply.id, offerId: reply.templateOffers![0]!.id };
+    expect(() => f.runtime.answerTemplate({ ...answer, templateName: 'Brand Report' })).toThrow(/another template name/);
+    f.runtime.answerTemplate({ ...answer, templateName: 'מכירות' });
+    await f.runtime.idle();
+    const pending = f.runtime.snapshot(roomId).approvals.find(row => row.status === 'pending')!;
+    f.runtime.decide(pending.id, true);
+    await f.runtime.idle();
+    expect(f.templates.list()).toContainEqual(expect.objectContaining({ name: 'מכירות', templateId: 'artifact-template-u-12084e7c30dd30d5' }));
+    expect(hyperBotArtifactTemplateIdFor('תכנית 2026')).not.toBe(hyperBotArtifactTemplateIdFor('תבנית 2026'));
+    expect(f.runtime.notes('scout').files.some(file => file.path === 'memory/templates.md')).toBe(false);
+    await f.runtime.stop();
+  });
+
+  it('dismisses without a write, and rejects an edited output before asking for approval', async () => {
+    const f = await chat();
+    const reply = (await f.post(copy)).messages.at(-1)!;
+    f.runtime.answerTemplate({ messageId: reply.id, offerId: reply.templateOffers![0]!.id, templateName: null });
+    expect(f.runtime.snapshot(roomId).messages.at(-1)?.templateOffers?.[0]?.dismissed).toBe(true);
+    const next = (await f.post({ ...copy, name: 'Next.docx' })).messages.at(-1)!;
+    fs.writeFileSync(f.workspace.filePath('scout', 'Next.docx'), await docx('changed'));
+    f.runtime.answerTemplate({ messageId: next.id, offerId: next.templateOffers![0]!.id, templateName: 'New report' });
+    await f.runtime.idle();
+    expect(f.runtime.snapshot(roomId).runs.at(-1)?.status).toBe('failed');
+    expect(f.runtime.snapshot(roomId).approvals.some(row => row.tool === f.createTool.name)).toBe(false);
+    expect(f.createTemplate).not.toHaveBeenCalled();
+    await f.runtime.stop();
+  });
+
+  it('waits on compatible account templates, restores the picker and binds an exact rewrite to the same project', async () => {
+    const f = await chat();
+    await (await f.create(input)).run();
+    f.workspace.createInScope({ kind: 'bot', botId: 'scout' }, 'deck.pptx', await pptx(), 'pptx');
+    await (await f.create({ ...input, templateName: 'Slides', name: 'deck.pptx' })).run();
+    const snapshot = await f.post({ ...plain, destination: 'project', projectId: f.projectId });
+    const run = snapshot.runs[0]!;
+    expect(run.status).toBe('waiting_approval');
+    expect(snapshot.approvals).toEqual([]);
+    expect(run.templatePicker?.options.map(row => row.name)).toEqual(['Brand Report']);
+    expect(f.runArtifactCli).not.toHaveBeenCalled();
+    await f.runtime.stop();
+    const runtime = f.start();
+    await runtime.idle();
+    const choice = { runId: run.id, pickerId: run.templatePicker!.id, templateId: 'artifact-template-brand-report' };
+    expect(() => runtime.chooseTemplate({ ...choice, templateId: 'artifact-template-slides' })).toThrow(/unavailable/);
+    runtime.chooseTemplate(choice);
+    expect(() => runtime.chooseTemplate(choice)).toThrow(/no longer/);
+    await runtime.idle();
+    const approval = runtime.snapshot(roomId, 30).approvals[0]!;
+    expect(approval).toMatchObject({ tool: 'bot_artifact_edit', status: 'pending', args: {
+      format: 'docx', action: 'rewrite', templateId: choice.templateId, outputName: plain.name, destination: 'project', projectId: f.projectId,
+    } });
+    expect(approval.args).not.toHaveProperty('spec');
+    runtime.decide(approval.id, false);
+    await runtime.idle();
+    expect(f.runArtifactCli).not.toHaveBeenCalled();
+    await runtime.stop();
+  });
+
+  it('uses the original typed request for a managed Office copy and offers to save only validated, attached results', async () => {
+    const f = await chat();
+    const edit = f.tools.get('bot_artifact_edit')!;
+    const run = vi.spyOn(edit, 'run').mockImplementationOnce(async (_args, _signal, _fingerprint, options) => {
+      options!.beforeFileWrite!();
+      const file = f.workspace.createInScope({ kind: 'bot', botId: 'scout' }, 'Validated.docx', f.bytes, 'docx', { botId: 'scout' });
+      return { file };
+    });
+    const args = { format: 'docx', action: 'rewrite', inputName: 'brand.docx', outputName: 'Validated.docx', destination: 'bot' };
+    const waiting = await f.post(args, 'bot_artifact_edit');
+    expect(waiting.messages.some(row => row.templateOffers)).toBe(false);
+    f.runtime.decide(waiting.approvals[0]!.id, true);
+    await f.runtime.idle();
+    expect(run.mock.calls[0]![3]?.officeRewrite?.request).toBe('Make a file');
+    expect(f.runtime.snapshot(roomId).messages.at(-1)?.templateOffers?.[0]?.file.name).toBe('Validated.docx');
+    await f.runtime.stop();
+  });
+
+  it('uses a compatible Excel template with basic file generation and preserves literal cells separately from formulas', async () => {
+    const f = await chat();
+    const sheets = [{ name: 'Summary', rows: [['Code', 'Total'], ['=ABC', { value: '=SUM(B3:B4)', formula: true }]] }];
+    const source = { format: 'xlsx' as const, name: 'Sales.xlsx', sheets };
+    const { bytes } = await hyperBotGenerateFile(source);
+    f.workspace.createInScope({ kind: 'bot', botId: 'scout' }, source.name, bytes, 'xlsx');
+    await (await f.create({ ...input, templateName: 'Sales', name: source.name })).run();
+    const run = (await f.post({ ...source, name: 'Accounts.xlsx', destination: 'bot' }, 'bot_create_file')).runs[0]!;
+    expect(run.templatePicker?.options.map(row => row.name)).toEqual(['Sales']);
+    f.runtime.chooseTemplate({ runId: run.id, pickerId: run.templatePicker!.id, templateId: 'artifact-template-sales' });
+    await f.runtime.idle();
+    expect(f.runtime.snapshot(roomId).approvals[0]?.error).toBeNull();
+    expect(f.runtime.snapshot(roomId).approvals[0]).toMatchObject({ status: 'done', tool: 'bot_artifact_create', args: {
+      templateId: 'artifact-template-sales', spec: { sheets: [{ name: 'Summary', rows: [[{ value: '=ABC' }, { formula: 'SUM(B3:B4)' }]] }] },
+    } });
+    expect(f.runtime.snapshot(roomId).messages.at(-1)?.templateOffers).toBeUndefined();
+    await f.runtime.stop();
+  });
+
+  it('continues without a template even when the model proposed one, and never offers a plain file for saving', async () => {
+    const f = await chat();
+    await (await f.create(input)).run();
+    const run = (await f.post({ ...plain, templateId: 'artifact-template-brand-report' })).runs[0]!;
+    f.runArtifactCli.mockImplementationOnce(async args => {
+      fs.writeFileSync(args[args.indexOf('--out') + 1]!, f.bytes);
+      return { ok: true as const, data: {} };
+    });
+    f.runtime.chooseTemplate({ runId: run.id, pickerId: run.templatePicker!.id, templateId: null });
+    await f.runtime.idle();
+    const snapshot = f.runtime.snapshot(roomId);
+    expect(snapshot.runs[0]?.status).toBe('done');
+    expect(snapshot.messages.at(-1)?.attachments?.[0]?.name).toBe(plain.name);
+    expect(snapshot.messages.at(-1)?.templateOffers).toBeUndefined();
+    expect(f.runArtifactCli.mock.calls[0]![0]).not.toContain('--template');
+    await f.runtime.stop();
   });
 });
 

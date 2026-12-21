@@ -1,12 +1,12 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import type { ComponentRenderProps } from '@openuidev/react-lang';
 import { format } from 'date-fns';
-import type { z } from 'zod';
-import type { HyperAppProgram, HyperAppWidgets as widgets } from '@shared/HyperAppProgram';
+import type { HyperAppProgram, HyperWidget, HyperWidgetProps } from '@shared/HyperAppProgram';
 import type { useHyperAppProjects } from './useHyperAppProjects';
+import type { useHyperAppFiles } from './useHyperAppFiles';
 
 export interface HyperAppSession {
   project: ReturnType<typeof useHyperAppProjects>;
+  files: ReturnType<typeof useHyperAppFiles>;
   data: Record<string, unknown>;
   change: (key: string, value: unknown) => void;
 }
@@ -44,4 +44,4 @@ export function HyperAppPanel({ title, children, wide }: { title: string; childr
   </section>;
 }
 
-export type WidgetProps<K extends keyof typeof widgets> = ComponentRenderProps<z.infer<typeof widgets[K]>>;
+export type WidgetProps<K extends HyperWidget> = { props: HyperWidgetProps<K>; statementId: string };

@@ -1,11 +1,8 @@
-import { Fragment, useEffect, useState } from 'react';
-import { createLibrary, defineComponent, Renderer } from '@openuidev/react-lang';
+import { Component, useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { Minus, Pause, Play, Plus, RotateCcw, X } from 'lucide-react';
-import { z } from 'zod';
-import { HyperAppHeader, HyperAppWidgets as widgets, hyperCalculate, type HyperAppProgram } from '@shared/HyperAppProgram';
-import { HyperOpenUiErrorBoundary } from '@/features/hyper-openui/HyperOpenUiRenderer';
-import { HyperOpenUiNodeSchema } from '@shared/HyperOpenUiSpec';
-import { useTr } from '@/i18n';
+import { type HyperWidget, hyperCalculate, type HyperAppProgram } from '@shared/HyperAppProgram';
+import { hyperAppLabel, useAppTr } from './HyperAppLocale';
+import { HyperAppResources } from './HyperAppResources';
 import { HyperAgenda, HyperActions, HyperReview } from './HyperAppMeeting';
 import { HyperMatrix, HyperRaci, HyperStatus, HyperRisks } from './HyperAppPlanning';
 import { HyperWriting, HyperBrief } from './HyperAppDocuments';
@@ -13,7 +10,7 @@ import { HyperAppLog, HyperAppTasks } from './HyperAppTables';
 import { HyperAppContext, HyperAppPanel, useHyperValue, useToday, type HyperAppSession, type WidgetProps } from './HyperAppSession';
 
 function HyperList({ props, statementId }: WidgetProps<'HyperList'>) {
-  const { tr } = useTr();
+  const { tr, locale } = useAppTr();
   const today = useToday();
   const [items, update] = useHyperValue('list:' + statementId, props.items.map(text => ({ text, checked: '', manual: false })));
   const [draft, setDraft] = useState('');
@@ -25,7 +22,7 @@ function HyperList({ props, statementId }: WidgetProps<'HyperList'>) {
       <label className="ha-row grow">
         <input type="checkbox" checked={checked(item)} onChange={e => update(items.map((value, j) =>
           j === i ? { ...item, checked: e.target.checked ? today : '' } : value))} />
-        <bdi className={checked(item) ? 'line-through opacity-60' : ''}>{item.text}</bdi>
+        <bdi className={checked(item) ? 'line-through opacity-60' : ''}>{item.manual === false ? hyperAppLabel(item.text, locale) : item.text}</bdi>
       </label>
       <button aria-label={tr('hyperApps.remove')} onClick={() => update(items.filter((_, j) => i !== j))}><X /></button>
     </div>)}
@@ -40,7 +37,7 @@ function HyperList({ props, statementId }: WidgetProps<'HyperList'>) {
 }
 
 function HyperCounter({ props, statementId }: WidgetProps<'HyperCounter'>) {
-  const { tr } = useTr();
+  const { tr } = useAppTr();
   const today = useToday();
   const [stored, set] = useHyperValue('counter:' + statementId, { value: 0, date: today });
   const value = props.daily && stored.date !== today ? 0 : stored.value;
@@ -59,7 +56,7 @@ function HyperCounter({ props, statementId }: WidgetProps<'HyperCounter'>) {
 }
 
 function HyperTimer({ props, statementId }: WidgetProps<'HyperTimer'>) {
-  const { tr } = useTr();
+  const { tr } = useAppTr();
   const duration = props.minutes * 60;
   const initial = { seconds: duration, end: 0 };
   const [timer, set] = useHyperValue('timer:' + statementId + ':' + duration, initial);
@@ -92,11 +89,12 @@ function HyperNote({ props, statementId }: WidgetProps<'HyperNote'>) {
 }
 
 function HyperCalc({ props, statementId }: WidgetProps<'HyperCalc'>) {
+  const { locale } = useAppTr();
   const [values, set] = useHyperValue<string[]>('calc:' + statementId, []);
   const numbers = props.inputs.map((_, i) => Number(values[i] || 0));
   const result = props.inputs.every((_, i) => values[i]) ? hyperCalculate(props.formula, numbers) : undefined;
   return <HyperAppPanel title={props.title}>
-    <output className="ha-total">{result?.toLocaleString(undefined, { maximumFractionDigits: 4 }) ?? '—'} {props.unit}</output>
+    <output className="ha-total">{result?.toLocaleString(locale, { maximumFractionDigits: 4 }) ?? '—'} {props.unit}</output>
     <div className="ha-calc">{props.inputs.map((label, i) => <label key={i}>{label}
       <input type="number" step="any" placeholder="0" value={values[i] ?? ''} onChange={e => {
         const next = [...values]; next[i] = e.target.value; set(next);
@@ -104,44 +102,39 @@ function HyperCalc({ props, statementId }: WidgetProps<'HyperCalc'>) {
   </HyperAppPanel>;
 }
 
-const library = createLibrary({
-  id: 'hypertask-apps-v1', root: 'HyperApp',
-  components: [
-    defineComponent({
-      name: 'HyperApp', description: 'HyperApp', props: HyperAppHeader.extend({ children: z.array(HyperOpenUiNodeSchema) }),
-      component: ({ props, renderNode }) => <div className="ha-widgets">
-        {props.children.map((node, i) => <Fragment key={i}>{renderNode(node)}</Fragment>)}
-      </div>,
-    }),
-    defineComponent({ name: 'HyperAgenda', description: 'HyperAgenda', props: widgets.HyperAgenda, component: HyperAgenda }),
-    defineComponent({ name: 'HyperActions', description: 'HyperActions', props: widgets.HyperActions, component: HyperActions }),
-    defineComponent({ name: 'HyperBrief', description: 'HyperBrief', props: widgets.HyperBrief, component: HyperBrief }),
-    defineComponent({ name: 'HyperReview', description: 'HyperReview', props: widgets.HyperReview, component: HyperReview }),
-    defineComponent({ name: 'HyperWriting', description: 'HyperWriting', props: widgets.HyperWriting, component: HyperWriting }),
-    defineComponent({ name: 'HyperMatrix', description: 'HyperMatrix', props: widgets.HyperMatrix, component: HyperMatrix }),
-    defineComponent({ name: 'HyperStatus', description: 'HyperStatus', props: widgets.HyperStatus, component: HyperStatus }),
-    defineComponent({ name: 'HyperRisks', description: 'HyperRisks', props: widgets.HyperRisks, component: HyperRisks }),
-    defineComponent({ name: 'HyperRaci', description: 'HyperRaci', props: widgets.HyperRaci, component: HyperRaci }),
-    defineComponent({ name: 'HyperList', description: 'HyperList', props: widgets.HyperList, component: HyperList }),
-    defineComponent({ name: 'HyperCounter', description: 'HyperCounter', props: widgets.HyperCounter, component: HyperCounter }),
-    defineComponent({ name: 'HyperTimer', description: 'HyperTimer', props: widgets.HyperTimer, component: HyperTimer }),
-    defineComponent({ name: 'HyperNote', description: 'HyperNote', props: widgets.HyperNote, component: HyperNote }),
-    defineComponent({ name: 'HyperCalc', description: 'HyperCalc', props: widgets.HyperCalc, component: HyperCalc }),
-    defineComponent({ name: 'HyperLog', description: 'HyperLog', props: widgets.HyperLog, component: HyperAppLog }),
-    defineComponent({ name: 'HyperProject', description: 'HyperProject', props: widgets.HyperProject, component: HyperAppTasks }),
-  ],
-});
+const components = {
+  HyperAgenda, HyperActions, HyperBrief, HyperReview, HyperWriting, HyperMatrix, HyperStatus, HyperRisks, HyperRaci,
+  HyperList, HyperCounter, HyperTimer, HyperNote, HyperCalc, HyperLog: HyperAppLog, HyperProject: HyperAppTasks,
+} satisfies { [K in Exclude<HyperWidget, 'HyperFiles'>]: ComponentType<WidgetProps<K>> };
+
+class HyperWidgetBoundary extends Component<{ children: ReactNode; fallback: string }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() { return this.state.failed ? <p role="alert">{this.props.fallback}</p> : this.props.children; }
+}
 
 export function HyperAppRuntime({ program, session, streaming }: {
   program: HyperAppProgram; session: HyperAppSession; streaming: boolean;
 }) {
   const [selections, setSelections] = useState<Record<string, string | number>>({});
+  const { tr } = useAppTr();
+  const library = program.widgets.find(widget => widget.name === 'HyperFiles');
   return <HyperAppContext.Provider value={{ ...session, program, selections,
     select: (id, value) => setSelections(current => ({ ...current, [id]: value })) }}>
-    <HyperOpenUiErrorBoundary resetKey={program.source} source={program.source}>
-      <div inert={streaming} data-hyper-openui="apps">
-        <Renderer library={library} response={program.source} isStreaming={streaming} toolProvider={null} publishObservability={false} />
+    <div inert={streaming} data-hyper-app="native">
+      {!library && <HyperAppResources />}
+      <div className="ha-widgets">
+        {program.widgets.map(({ name, id, title }) => {
+          if (name === 'HyperFiles') return <HyperAppResources key={id} title={title} />;
+          // Each id and its literal props come from the same validated statement.
+          const Widget = components[name] as ComponentType<WidgetProps<typeof name>>;
+          return <HyperWidgetBoundary key={id} fallback={tr('hyperApps.readFailed')}>
+            <Widget props={program.props[id]!} statementId={id} />
+          </HyperWidgetBoundary>;
+        })}
+        {!streaming && session.project.project && !program.widgets.some(widget => widget.name === 'HyperProject') &&
+          <HyperAppTasks statementId="project" props={{ title: tr('hyperApps.projectTasks'), filter: 'all' }} />}
       </div>
-    </HyperOpenUiErrorBoundary>
+    </div>
   </HyperAppContext.Provider>;
 }

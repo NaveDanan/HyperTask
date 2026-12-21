@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { HYPER_BOT_FILE_BYTES } from '@shared/HyperBotFiles';
+import { HyperBotArtifactTemplateId } from '@shared/HyperBotTemplates';
 import { hyperBotDiskDirectory, hyperBotDiskMoveFolder, hyperBotDiskRead, hyperBotDiskWrite } from './HyperBotDisk';
 
 /** Reference extensions the template-creator packages for bots, and the bot_artifact_create formats each can serve. */
@@ -30,10 +31,14 @@ export const HYPER_BOT_ARTIFACT_TEMPLATE_LIMITS = {
 } as const;
 
 /** The generator's folder name: artifact-template-<slug of the display name>, at most 64 characters. */
-export const HyperBotArtifactTemplateId = z.string().max(64).regex(/^artifact-template-[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/, 'Use a templateId returned by bot_artifact_template_list.');
+export { HyperBotArtifactTemplateId };
 
-/** The folder name the template-creator will choose for a display name (mirrors artifact_runtime safe_slug). */
+/** Mirror templates/creator.py. Keep non-ASCII names verbatim in the UI and distinct on disk. */
 export function hyperBotArtifactTemplateIdFor(name: string): string {
+  if (/[^\x00-\x7f]/u.test(name.trim())) {
+    const digest = createHash('sha256').update(name.trim().normalize('NFC').toLowerCase()).digest('hex');
+    return 'artifact-template-u-' + digest.slice(0, 16);
+  }
   const slug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '').slice(0, 64) || 'artifact';
   return 'artifact-template-' + slug.slice(0, 64 - 'artifact-template-'.length).replace(/-+$/, '');
 }
