@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { hyperEncode, type HyperModelGroup } from '@shared/HyperModels';
-import { hyperModelName, hyperModelVendor, hyperPickerEntries, hyperPickerSections, hyperSearchEntries } from './HyperModelCatalog';
+import { hyperFavoriteKey, hyperModelName, hyperModelVendor, hyperPickerEntries, hyperPickerSections, hyperSearchEntries } from './HyperModelCatalog';
 
 // The primary endpoint's real listing, in endpoint order.
 const ids = ['gpt-6.1-sol', 'claude-opus-5.5', 'claude-sonnet-5.5', 'gpt-4', 'gpt-4-o-preview', 'gpt-5.4-nano', 'gpt-5.6-sol',
@@ -72,4 +72,42 @@ it('labels other endpoints and searches older models, IDs and aliases', () => {
   const favorites = new Set([hyperEncode({ endpoint: 'primary', id: 'claude-haiku-4.5' })]);
   expect(names(hyperSearchEntries(entries, 'haiku', favorites))[0]).toBe('Claude Haiku 4.5');
   expect(hyperSearchEntries(entries, 'zzz')).toEqual([]);
+});
+
+it('keeps namespaces apart and merges only dot/dash spellings of recognised model versions', () => {
+  const mixed: HyperModelGroup[] = [{ id: 'primary', name: '', defaultModel: '', models: [
+    { id: 'vendor-a/my-model' }, { id: 'vendor-b/my-model' }, { id: 'my.model' }, { id: 'my-model' },
+    { id: 'vendor-a/claude-opus-5.5' }, { id: 'vendor-a/claude-opus-5-5' }, { id: 'vendor-b/claude-opus-5-5' },
+  ] }];
+  expect(hyperPickerEntries(mixed).map(entry => [entry.id, entry.aliases])).toEqual([
+    ['vendor-a/my-model', []], ['vendor-b/my-model', []], ['my.model', []], ['my-model', []],
+    ['vendor-a/claude-opus-5.5', ['vendor-a/claude-opus-5-5']], ['vendor-b/claude-opus-5-5', []],
+  ]);
+});
+
+it('keeps custom version suffixes and numeric namespaces intact when folding aliases', () => {
+  const distinct = ['gpt-4o-lab-1.2', 'gpt-4o-lab-1-2', 'mai-experimental-1.2', 'mai-experimental-1-2',
+    'claude-opus-5.5-lab/custom', 'claude-opus-5-5-lab/custom', 'lab-1.2/claude-sonnet-5.5', 'lab-1-2/claude-sonnet-5.5'];
+  const models = [...distinct, 'lab-1.2/claude-sonnet-5-5'].map(id => ({ id }));
+  const entries = hyperPickerEntries([{ ...groups[0], models }]);
+  expect(entries.map(entry => entry.id)).toEqual(distinct);
+  expect(new Set(entries.map(entry => entry.favorite)).size).toBe(distinct.length);
+});
+
+it('gives every spelling of one model a single favorite identity', () => {
+  expect(hyperFavoriteKey('claude-opus-5.5')).toBe(hyperFavoriteKey('claude-opus-5-5'));
+  expect(hyperFavoriteKey(hyperEncode({ endpoint: 'primary', id: 'claude-opus-5-5', effort: 'high', fast: true }))).toBe(hyperFavoriteKey('claude-opus-5.5'));
+  expect(hyperFavoriteKey('vendor-a/my-model')).not.toBe(hyperFavoriteKey('vendor-b/my-model'));
+  expect(hyperFavoriteKey('my.model')).not.toBe(hyperFavoriteKey('my-model'));
+  const lab = '00000000-0000-4000-8000-000000000000';
+  expect(hyperFavoriteKey(hyperEncode({ endpoint: lab, id: 'claude-opus-5.5' }))).not.toBe(hyperFavoriteKey('claude-opus-5.5'));
+  const entry = hyperPickerEntries(groups, 'claude-opus-5-5').find(item => item.name === 'Claude Opus 5.5')!;
+  expect(entry.favorite).toBe(hyperPickerEntries(groups).find(item => item.name === 'Claude Opus 5.5')!.favorite);
+});
+
+it('treats Object.prototype names as unknown model IDs', () => {
+  for (const id of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
+    expect(hyperModelName(id)).toBe(id);
+    expect(hyperModelVendor(id)).toBe('other');
+  }
 });

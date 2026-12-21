@@ -1,15 +1,14 @@
+import { hyperIsAppCode } from '@shared/HyperAppCode';
+import type { HyperBotUpload } from '@shared/HyperBotFiles';
+import { HyperAppCodeRuntime } from './HyperAppCodeRuntime';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Activity, ArrowLeft, FileCheck2, Users, Grid2X2, Flag, PenLine, Presentation, BookOpen, Box, ChartNoAxesCombined, CircleCheckBig,
-  Clock3, Coffee, Heart, LayoutGrid, Leaf, Link2, LoaderCircle, Moon, Music, Pencil, Plane, Plus,
-  Sun, Target, Trash2, Wallet, Zap,
-} from 'lucide-react';
+import { ArrowLeft, LayoutGrid, Link2, LoaderCircle, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { UserProfilePB } from '@shared/protobuf/hyper-user/user_profile_pb';
-import { parseHyperApp, type HyperAppInfo, type HyperAppProgram } from '@shared/HyperAppProgram';
+import { parseHyperApp, type HyperAppProgram } from '@shared/HyperAppProgram';
 import { useI18nStore, useTr } from '@/i18n';
 import { HyperAppLanguage, hyperAppCaptions, hyperDetectAppLanguage, type HyperAppLocale } from './HyperAppLocale';
 import type { HyperAppActivity } from '@shared/HyperApps';
-import type { HyperBotUpload } from '@shared/HyperBotFiles';
+import type { HyperAgentEvent } from '@shared/HyperAgent';
 import { HyperAppComposer, hyperAppPhase } from './HyperAppComposer';
 import { hyperConnectApp, hyperLocalApp } from './HyperLocalApp';
 import { useHyperAppFiles } from './useHyperAppFiles';
@@ -20,19 +19,13 @@ import { useHyperAppProjects } from './useHyperAppProjects';
 import { HyperAppRuntime } from './HyperAppRuntime';
 import { hyperTemplates, hyperTemplateSource } from './HyperAppTemplates';
 import { useHyperAppModels } from './HyperAppModels';
+import { hyperAppPreviewStore } from './HyperAppPreviewStore';
+import { HyperAppIcon } from './HyperAppIcons';
+import { HyperAppConstructionPanel, type HyperAppConstructionFile } from './HyperAppConstructionPanel';
 import './HyperApps.css';
 import './HyperAppOffice.css';
 import './HyperAppResources.css';
 import './HyperAppComposer.css';
-
-const icons = { sun: Sun, moon: Moon, pulse: Activity, book: BookOpen, leaf: Leaf, bolt: Zap, chart: ChartNoAxesCombined,
-  wallet: Wallet, check: CircleCheckBig, clock: Clock3, coffee: Coffee, target: Target, plane: Plane, music: Music, heart: Heart, box: Box,
-  doc: FileCheck2, users: Users, grid: Grid2X2, flag: Flag, pen: PenLine, meeting: Presentation };
-
-function HyperAppIcon({ icon, color }: Pick<HyperAppInfo, 'icon' | 'color'>) {
-  const Icon = icons[icon];
-  return <span className="ha-icon" data-color={color}><Icon strokeWidth={1.8} /></span>;
-}
 
 function HyperAppLauncher({ apps, open, create }: {
   apps: HyperSavedApp[]; open: (item: HyperSavedApp) => void; create: (source?: string) => void;
@@ -112,11 +105,19 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
   const [deleting, confirmDelete] = useState(false);
   const [text, setText] = useState('');
   const [pending, setPending] = useState('');
+  const [queued, setQueued] = useState<{ request: string; uploads: HyperBotUpload[] }>();
+  const [continuation, setContinuation] = useState<{ request: string; source: string }>();
+  const latestDraft = useRef<string | undefined>(undefined);
   const [error, setError] = useState('');
   const [preview, setPreview] = useState<HyperAppProgram>();
   const [activity, report] = useState<HyperAppActivity[]>([]);
+  const [constructionFiles, setConstructionFiles] = useState<HyperAppConstructionFile[]>([]);
+  const [startedAt, setStartedAt] = useState(0);
+  const [agentEvents, setAgentEvents] = useState<HyperAgentEvent[]>([]);
   const [model, setModel] = useState('');
   const run = useRef<string | undefined>(undefined);
+  const pane = useRef<HTMLElement>(null);
+  const draft = useRef(hyperAppPreviewStore(initial.data));
   const project = useHyperAppProjects(app.projectId);
   const current = useMemo(() => app.source ? parseHyperApp(app.source) : undefined, [app.source]);
   const design = preview ?? current;
@@ -136,7 +137,7 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
   function revise(next: HyperAppProgram, request?: string, details?: {
     model: string; activity: HyperAppActivity[]; duration: number;
   }) {
-    const data = current ? hyperReviseAppData(app.data, current, next) : app.data;
+    const data = current && !hyperIsAppCode(next.source) ? hyperReviseAppData(app.data, current, next) : app.data;
     if (!data) return false;
     const answer = [next.name, next.subtitle].filter(Boolean).join(' · ');
     const turn = request && { request, answer, ...details, model: details?.model ?? tr('hyperApps.localDraft') };
@@ -157,7 +158,7 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
 
   function connect(projectId: string) {
     try {
-      const next = current && hyperConnectApp(current, !!projectId, locale);
+      const next = current && (hyperIsAppCode(current.source) ? current : hyperConnectApp(current, !!projectId, locale));
       remember({ before: app, files: files.files });
       setApp({ ...app, source: next?.source ?? '', projectId: projectId || undefined });
       setError('');
@@ -173,19 +174,31 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
       setText('');
     } catch { setError(tr('hyperApps.checkFields')); }
   }
-  async function build(uploads?: HyperBotUpload[]) {
-    const request = text.trim();
+  async function build(uploads?: HyperBotUpload[], followUp?: string, previous?: string) {
+    const request = (followUp ?? text).trim();
     if (!request || run.current || !models.ready) return;
     const api = window.hypertask.hyperApps;
     const id = crypto.randomUUID();
     run.current = id;
+    latestDraft.current = previous ?? app.source;
+    setContinuation(undefined);
+    draft.current = hyperAppPreviewStore(app.data);
     const started = performance.now();
     const events: HyperAppActivity[] = [];
     setText(''); setError(''); setPending(request); setModel(models.identity); report([]);
+    setConstructionFiles([]); setAgentEvents([]); setStartedAt(Date.now());
     let off: (() => void) | undefined;
     try {
+      const assets = uploads?.length ? await files.stageUploads(uploads) : undefined;
       off = api.onProgress(update => {
         if (update.id !== run.current) return;
+        if(update.event)setAgentEvents(previous=>[...previous.slice(-49),update.event!]);
+        if(update.activity==='edit' && update.detail && /^[\w/-]+\.(?:html|css|js|json|txt)$/.test(update.detail)) {
+          const path=update.detail;
+          let content:string|undefined;
+          try { content=update.source?JSON.parse(update.source).files?.[path]:undefined; } catch { /* A file row can arrive before a valid document. */ }
+          setConstructionFiles(previous=>[...previous.filter(file=>file.path!==path),{path,content,bytes:content!==undefined?new TextEncoder().encode(content).length:undefined}]);
+        }
         const step = update.activity ?? (update.repairing ? 'repair' : update.source ? 'generate' : undefined);
         if (step && step !== events.at(-1)) {
           events.push(step);
@@ -196,30 +209,50 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
         try {
           const next = parseHyperApp(update.source, true);
           // A header alone would replace the loader (or the last usable preview) with an empty app.
-          if (next.widgets.length) setPreview(previous => previous?.source === next.source ? previous : next);
+          if (next.widgets.length || hyperIsAppCode(next.source)) { latestDraft.current = next.source; setPreview(previous => previous?.source === next.source ? previous : next); }
         } catch { /* Hold the last complete widget while the next one streams. */ }
       });
-      const result = await api.build({ request, id, transport: models.transport, linked: !!app.projectId, previous: app.source || undefined,
-        locale: app.locale, uploads });
+      const input = { request, id, transport: models.transport, linked: !!app.projectId, previous: previous || app.source || undefined,
+        locale, uploads, assets, history: app.history.slice(-5).map(turn=>turn.request),
+        viewport: pane.current ? { width: pane.current.clientWidth, height: pane.current.clientHeight } : undefined };
+      const result = api.buildRun ? await api.buildRun(input) : await api.build(input);
       if (run.current !== id) return;
-      if (!result.ok) throw new Error(tr('hyperSettings.models.buildFailed'));
-      const next = parseHyperApp(result.value);
+      if (!result.ok) throw new Error(result.message || tr('hyperSettings.models.buildFailed'));
+      const detailed = typeof result.value === 'string' ? undefined : result.value;
+      const source = typeof result.value === 'string' ? result.value : result.value.app;
+      if (detailed?.canContinue && (detailed.draft || source)) setContinuation({ request, source: detailed.draft || source! });
+      if (!source) {
+        if (detailed?.draft) { const next = parseHyperApp(detailed.draft); latestDraft.current = next.source; setPreview(next); }
+        setError(tr('hyperApps.buildIncomplete')); return;
+      }
+      const next = parseHyperApp(source);
       if (!revise(next, request, { model: models.identity, activity: events,
         duration: Math.round((performance.now() - started) / 100) / 10 })) throw new Error(tr('hyperApps.logConflict'));
+      setPreview(undefined);
+      if (detailed?.incomplete) setError(tr('hyperApps.buildIncomplete'));
       return true;
     } catch (reason) {
-      if (run.current === id) { setText(request); setError((reason as Error).message); }
+      if (run.current === id) { setText(request); setError((reason as Error).message === 'duplicateFile' ? tr('hyperApps.duplicateFile') : (reason as Error).message); }
     } finally {
       off?.();
-      if (run.current === id) { run.current = undefined; setPending(''); setPreview(undefined); }
+      if (run.current === id) { run.current = undefined; setPending(''); }
     }
   }
+  useEffect(() => {
+    if (busy || run.current || !queued?.request.trim()) return;
+    const next = queued; setQueued(undefined);
+    void build(next.uploads, next.request, latestDraft.current);
+  }, [busy, queued]);
 
   function change(key: string, value: unknown) {
     remember(undefined);
     const next = { ...app, data: { ...app.data, [key]: value } };
     setApp(next);
-    if (!editing && persist(next)) setSaved(next);
+    if (!editing) {
+      if (!persist(next)) return false;
+      setSaved(next);
+    }
+    return true;
   }
   function cancel() {
     abort();
@@ -246,7 +279,7 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
         <span className="ha-muted">{tr('hyperApps.local')}</span>
         <button className="ha-solid" disabled={busy || !app.source} onClick={async () => {
           if (await files.save({ commit: () => persist(app), rollback: () => persist(saved, !saved.source) })) {
-            setSaved(app); edit(false); remember(undefined); setText(''); setError('');
+            setSaved(app); edit(false); remember(undefined); setText(''); setError(''); setPreview(undefined); setContinuation(undefined);
           }
         }}>{tr('hyperApps.saveApp')}</button>
       </> : deleting ? <>
@@ -264,16 +297,20 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
       {editing && <HyperAppComposer app={app} current={current} locale={locale} template={!!template && !saved.source}
         models={models} project={project} pending={pending} model={model} activity={activity} error={error}
         text={text} setText={setText} connect={connect} revise={revise} build={build} buildLocal={buildLocal}
+        queued={queued?.request} updateQueued={request => setQueued(previous => request.trim() && previous ? { ...previous, request } : undefined)}
+        queue={uploads => { if (!text.trim()) return; setQueued(previous => ({ request: [previous?.request, text.trim()].filter(Boolean).join('\n'), uploads: [...(previous?.uploads ?? []), ...(uploads ?? [])] })); setText(''); }}
+        construction={<HyperAppConstructionPanel activity={activity} files={constructionFiles} started={startedAt} events={agentEvents}/>}
+        continueBuild={continuation && !busy ? ()=>void build(undefined,continuation.request,continuation.source) : undefined}
         undo={undo && undo.files === files.files ? restore : undefined}
-        stop={() => { abort(); setText(pending); setPending(''); setPreview(undefined); }} />}
-      <main className="ha-preview" aria-busy={busy} lang={locale} dir={locale === 'he' ? 'rtl' : 'ltr'}>
-        {program ? <div className="ha-product">
-          <header className="ha-row">
+        stop={() => { abort(); setText(pending); setPending(''); setError(tr('hyperApps.buildStopped')); if(latestDraft.current)setContinuation({request:pending,source:latestDraft.current}); }} />}
+      <main ref={pane} className="ha-preview" aria-busy={busy} lang={locale} dir={locale === 'he' ? 'rtl' : 'ltr'}>
+        {program ? <div className="ha-product" data-code={hyperIsAppCode(program.source) || undefined}>
+          {!hyperIsAppCode(program.source) && <header className="ha-row">
             <HyperAppIcon {...program} />
             <div><h1 dir="auto">{program.name}</h1><p dir="auto">{program.subtitle}</p></div>
-          </header>
+          </header>}
           <HyperAppLanguage.Provider value={locale}>
-            <HyperAppRuntime key={preview ? 'preview' : program.source} program={program} session={{ project, files, data: preview ? {} : app.data, change }} streaming={busy} />
+            {hyperIsAppCode(program.source) ? <HyperAppCodeRuntime streaming={busy} writable={!busy && !preview} source={program.source} locale={locale} session={{ project, files, data: busy || preview ? draft.current.data : app.data, change }} /> : <HyperAppRuntime key={preview ? 'preview' : program.source} program={program} session={{ project, files, data: busy || preview ? draft.current.data : app.data, change: busy || preview ? draft.current.change : change }} streaming={busy} />}
           </HyperAppLanguage.Provider>
         </div> : <div className="ha-placeholder">
           {busy ? <LoaderCircle className="animate-spin" /> : <LayoutGrid />}

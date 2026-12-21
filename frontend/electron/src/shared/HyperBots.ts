@@ -540,6 +540,8 @@ export interface HyperBotsMessage {
 }
 export type HyperBotsRunStatus = 'queued' | 'running' | 'waiting_approval' | 'done' | 'failed';
 export interface HyperBotsRunSummary {
+  workPlan?: import('./HyperAgent').HyperAgentPlan;
+  stopReason?: 'owner';
   templatePicker?: HyperBotTemplatePicker;
   id: string; roomId: string; botId: string; triggerMessageId: string; model: string;
   status: HyperBotsRunStatus; steps: number; error: string | null; createdAt: string; updatedAt: string;
@@ -624,6 +626,7 @@ export const HYPER_BOTS_EDIT_CHANGED = 'The chat changed after you started editi
 export type HyperBotsRoomReset = { roomId: string; remembered: Array<{ botId: string; summary: string }>; failed: string[]; skipped: string[]; cleared: boolean };
 
 export type HyperBotsEvent =
+  | { type: 'agent'; roomId: string; runId: string; event: import('./HyperAgent').HyperAgentEvent }
   | { type: 'message'; roomId: string; messageId: string }
   | { type: 'run'; roomId: string; runId: string; status: HyperBotsRunStatus }
   | { type: 'approval'; roomId: string; approvalId: string; status: HyperBotsApprovalStatus }
@@ -638,6 +641,7 @@ export type HyperBotsEvent =
 
 /** Renderer API. Every call is refused unless it comes from the main window's top frame. */
 export interface HyperBotsApi {
+  stopRun?(args: { runId: string }): Promise<import('./api').IpcResult<void>>;
   /** Main reads the signed-in user from the core (never from the renderer) and returns that user's room. */
   open(args: { roomId?: string; limit?: number }): Promise<import('./api').IpcResult<HyperBotsSnapshot>>;
   snapshot(args: { roomId: string; limit?: number; fromMessageId?: string }): Promise<import('./api').IpcResult<HyperBotsSnapshot>>;
@@ -702,6 +706,7 @@ export interface HyperBotsApi {
 }
 
 export const HyperBotsChannel = {
+  StopRun: 'hyper-agent:stop',
   Open: 'hyper-bots:open',
   Snapshot: 'hyper-bots:snapshot',
   Post: 'hyper-bots:post',

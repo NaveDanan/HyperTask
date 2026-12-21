@@ -191,6 +191,18 @@ it('composer sends the text with the selected model, or null for the bot default
   view.submit();
   expect(onSend).not.toHaveBeenCalled();
 });
+it('turns the composer send action into an enabled Stop control while a run is active', () => {
+  const onSend = vi.fn(), onStop = vi.fn();
+  const view = mount(<HyperBotsComposer text="unsent draft" model="" models={[]} sending hint="" onText={vi.fn()} onModel={vi.fn()} onSend={onSend} onStop={onStop} />);
+  const stop = view.container.querySelector<HTMLButtonElement>('button[aria-label="Stop"]')!;
+  expect(stop.disabled).toBe(false);
+  expect(stop.type).toBe('button');
+  act(() => stop.click());
+  view.submit(); view.key({});
+  expect(onStop).toHaveBeenCalledTimes(1);
+  expect(onSend).not.toHaveBeenCalled();
+  expect(view.container.querySelector('[aria-label="Send message"]')).toBeNull();
+});
 it('settings edit instructions and model, and update approval switches when permissions change', async () => {
   const onChange = vi.fn(), bot = HYPER_BOTS_DEFAULT_SETTINGS.bots[0]!;
   const form = HyperBotToolsForm({ settings: HYPER_BOTS_DEFAULT_SETTINGS, bot, onChange });

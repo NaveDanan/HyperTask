@@ -1,5 +1,6 @@
 // Ported from bot-hq (web/src/components/DetailsPanel.tsx), Copyright (c) 2026 Nick Vasilescu, MIT License. See features/hyper-bots/NOTICE.md.
 import { hyperDecode } from '@shared/HyperModels';
+import { hyperModelName } from '@/components/HyperModelCatalog';
 import { useI18nStore, useTr } from '@/i18n';
 import { useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, FolderOpen, Settings, X } from 'lucide-react';
@@ -30,6 +31,13 @@ function HyperBotActivitySection({ title, children, lazy = false }: { title: str
   </details>;
 }
 
+/** The bot's model by name, its raw ID as the tooltip. */
+export function HyperBotModelChip({ model, fallback }: { model: string; fallback?: string }) {
+  const { tr } = useTr();
+  const id = hyperDecode(model).id || (fallback ? hyperDecode(fallback).id : '');
+  return <span className="details__model" title={id || tr('hyperBots.common.endpointDefault')}>{id ? hyperModelName(id) : tr('hyperBots.details.default')}</span>;
+}
+
 export function HyperBotDetails({ state, actions, bot, name, members, onClose, onSettings, onPersonalization, onFiles }: {
   state: HyperBotsViewState & { snapshot: HyperBotsSnapshot };
   actions: HyperBotActions;
@@ -47,7 +55,7 @@ export function HyperBotDetails({ state, actions, bot, name, members, onClose, o
   const room = snapshot.settings.rooms.find(row => row.id === snapshot.roomId)!;
   const decided = snapshot.approvals.filter(row => row.status !== 'pending').slice(-20);
   return <aside className="details" style={botVars(bot && hyperBotAvatarOf(bot).color)} aria-label={tr('hyperBots.details.label')}><div className="details__top"><button type="button" className="icon-btn icon-btn--bordered details__gear" onClick={onSettings} aria-label={bot ? tr('hyperBots.common.botSettings') : tr('hyperBots.common.groupSettings')}><Settings size={16} /></button><button type="button" className="icon-btn icon-btn--bordered" onClick={onClose} aria-label={tr('hyperBots.details.close')}><X size={16} /></button></div>
-  <div className="details__scroll"><div className="details__hero"><div className="details__who">{bot ? <HyperBotAvatarFor bot={bot} size={36} /> : <HyperBotMembersAvatar bots={members} size={36} />}<div className="details__who-text"><div className="details__who-head"><span className="details__who-name" dir="auto" title={name}>{name}</span>{bot && <span className="details__model" title={hyperDecode(bot.model).id || snapshot.connections.model.defaultModel || tr('hyperBots.common.endpointDefault')}>{hyperDecode(bot.model).id || snapshot.connections.model.defaultModel || tr('hyperBots.details.default')}</span>}</div><div className="details__who-sub">{bot ? hyperBotType(bot) : plural('hyperBots.details.memberCount', members.length)}</div></div></div>
+  <div className="details__scroll"><div className="details__hero"><div className="details__who">{bot ? <HyperBotAvatarFor bot={bot} size={36} /> : <HyperBotMembersAvatar bots={members} size={36} />}<div className="details__who-text"><div className="details__who-head"><span className="details__who-name" dir="auto" title={name}>{name}</span>{bot && <HyperBotModelChip model={bot.model} fallback={snapshot.connections.model.defaultModel} />}</div><div className="details__who-sub">{bot ? hyperBotType(bot) : plural('hyperBots.details.memberCount', members.length)}</div></div></div>
     {bot && onFiles && <Button type="button" variant="outline" size="sm" className="w-full justify-start" onClick={onFiles}><FolderOpen aria-hidden="true" />{tr('hyperBots.common.files')}<ChevronRight className="ms-auto hyper-mirror-icon" aria-hidden="true" /></Button>}
   </div>
     {bot && <div className="details__tabs"><div className="segmented" role="tablist" aria-label={tr('hyperBots.details.sections')}><button type="button" role="tab" aria-selected={tab === 'activity'} className={cn(tab === 'activity' && 'is-active')} onClick={() => setTab('activity')}>{tr('hyperBots.details.activity')}</button>{bot && <button type="button" role="tab" aria-selected={tab === 'tools'} className={cn(tab === 'tools' && 'is-active')} onClick={() => setTab('tools')}>{tr('hyperBots.details.tools')}</button>}</div></div>}

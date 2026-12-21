@@ -113,7 +113,9 @@
       "newConversationMemoryFailed": "New conversation started, but memory could not be updated for {names}.",
       "newConversationBusy": "Wait for the bot to finish, or answer its request, before starting a new conversation.",
       "newConversationKept": "The chat was kept: {names} could not save what matters from it to memory. Try again later, or clear it anyway.",
-      "newConversationClearAnyway": "Clear anyway"
+      "newConversationClearAnyway": "Clear anyway",
+      "stop": "Stop",
+      "stopped": "Stopped"
     },
     "composer": {
       "dropFiles": "Drop files to attach",

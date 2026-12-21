@@ -1,5 +1,6 @@
 import { HYPER_BOTS_CORE_DOMAINS, HYPER_BOTS_CORE_LOADER, hyperBotIsCoreGroup, type HyperBotsCoreToolGroup } from '@shared/HyperBotsCoreTools';
-import type { HyperBotsChatMessage, HyperBotsToolSpec } from './HyperBotsStore';
+import type { HyperBotsToolSpec } from './HyperBotsStore';
+import type { HyperAgentFullHistory } from './HyperAgentTypes';
 
 /*
  * How the model learns about core tools: a compact catalog, loaded per domain.
@@ -33,7 +34,7 @@ export const hyperBotsCorePrompt = (groups: readonly HyperBotsCoreToolGroup[]) =
   : '';
 
 /** Domains this run loaded: a successful hypertask_core_tools result in the transcript. */
-export function hyperBotsCoreLoaded(transcript: readonly HyperBotsChatMessage[]): Set<HyperBotsCoreToolGroup> {
+export function hyperBotsCoreLoaded(transcript: HyperAgentFullHistory): Set<HyperBotsCoreToolGroup> {
   const loaded = new Set<HyperBotsCoreToolGroup>();
   const calls = new Set<string>();
   for (const message of transcript) {

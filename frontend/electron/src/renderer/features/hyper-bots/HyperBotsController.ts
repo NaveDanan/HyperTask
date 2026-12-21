@@ -289,6 +289,8 @@ export class HyperBotsController {
   }
   private receive(event: HyperBotsEvent) {
     if (this.disposed) return;
+    // Live agent events have their own bounded UI state; never refresh a full snapshot per plan/note.
+    if (event.type === 'agent') return;
     if (event.type === 'skills' || event.type === 'templates' || event.type === 'personalization') return;
     const snapshot = this.state.snapshot;
     if (this.state.phase !== 'ready' || !snapshot) { this.missed = true; return; }

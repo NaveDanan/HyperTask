@@ -12,10 +12,10 @@ import './HyperFileDropOverlay.css';
 export const hyperDropZone = 'data-hyper-drop-zone';
 type Box = { top: number; left: number; width: number; height: number };
 
-/** Tracks native file drags across nested elements, including outside the composer. */
+/** Only the marked page owns file drops. Dialogs such as Settings handle their own imports. */
 export function HyperFileDropOverlay({ onFiles, enabled: available = true }: { onFiles: (files: File[]) => void; enabled?: boolean }) {
   const { tr } = useTr();
-  // Inactive tabs stay mounted. Only the visible tab can own a window-wide drop.
+  // Inactive tabs stay mounted. Only the visible tab should handle drops.
   const tabKey = useContext(HyperTabKeyContext);
   const active = useTabsStore(state => tabKey === undefined || state.tabs[state.currentIndex]?.key === tabKey);
   const enabled = available && active;
@@ -26,6 +26,8 @@ export function HyperFileDropOverlay({ onFiles, enabled: available = true }: { o
   callback.current = onFiles;
   useEffect(() => {
     if (!enabled) return;
+    const target = anchor.current?.closest<HTMLElement>(`[${hyperDropZone}]`);
+    if (!target) return;
     let depth = 0;
     const files = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes('Files');
     const clear = () => { depth = 0; setDragging(false); };
@@ -47,23 +49,25 @@ export function HyperFileDropOverlay({ onFiles, enabled: available = true }: { o
       if (!depth) setDragging(false);
     };
     const drop = (event: DragEvent) => {
-      clear();
       if (!files(event)) return;
       event.preventDefault(); event.stopPropagation();
       const picked = Array.from(event.dataTransfer?.files ?? []);
       if (picked.length) callback.current(picked);
     };
-    window.addEventListener('dragenter', enter, true);
-    window.addEventListener('dragover', over, true);
-    window.addEventListener('dragleave', leave, true);
-    window.addEventListener('drop', drop, true);
+    target.addEventListener('dragenter', enter, true);
+    target.addEventListener('dragover', over, true);
+    target.addEventListener('dragleave', leave, true);
+    target.addEventListener('drop', drop, true);
+    // End the visual feedback even when the drag finishes outside the page.
+    window.addEventListener('drop', clear, true);
     window.addEventListener('dragend', clear, true);
     window.addEventListener('blur', clear);
     return () => {
-      window.removeEventListener('dragenter', enter, true);
-      window.removeEventListener('dragover', over, true);
-      window.removeEventListener('dragleave', leave, true);
-      window.removeEventListener('drop', drop, true);
+      target.removeEventListener('dragenter', enter, true);
+      target.removeEventListener('dragover', over, true);
+      target.removeEventListener('dragleave', leave, true);
+      target.removeEventListener('drop', drop, true);
+      window.removeEventListener('drop', clear, true);
       window.removeEventListener('dragend', clear, true);
       window.removeEventListener('blur', clear);
       clear();

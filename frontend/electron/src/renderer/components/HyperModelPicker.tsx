@@ -2,14 +2,14 @@
 // separate effort control follow t3code's ModelPickerContent, ModelListRow, ModelPickerSidebar and
 // EffortGlyph (apps/web/src/components/chat), Copyright (c) 2026 T3 Tools Inc., MIT License.
 // See features/settings/appearance/NOTICE.md.
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type RefObject } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type RefObject } from 'react';
 import { Brain, Check, ChevronDown, Image, Search, Star, Wrench, Zap } from 'lucide-react';
 import { hyperDecode, hyperEncode, hyperResolveModel, type HyperEffort, type HyperModel, type HyperModelGroup } from '@shared/HyperModels';
 import { useTr } from '@/i18n';
 import { useHomeStore } from '@/features/home/home-store';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from './ui/select';
-import { hyperModelName, hyperModelVendor, hyperPickerEntries, hyperPickerSections, hyperSearchEntries, hyperVendorLabels,
+import { hyperFavoriteKey, hyperModelName, hyperModelVendor, hyperPickerEntries, hyperPickerSections, hyperSearchEntries, hyperVendorLabels,
   type HyperModelVendor, type HyperPickerEntry, type HyperPickerSection } from './HyperModelCatalog';
 import { HyperModelLogo } from './HyperModelLogos';
 import './HyperModelPicker.css';
@@ -87,6 +87,7 @@ export function HyperModelBadges({ model, compact }: { model: HyperModel; compac
 
 // Favorites are per signed-in user and shared by every picker in the window.
 const favoritesEvent = 'hyper-model-favorites';
+const favoriteShortcut = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘D' : 'Ctrl+D';
 const favoritesKey = (user: string) => 'hypertask.hyperModels.favorites.v1.' + user;
 const favoriteSnapshots = new Map<string, { raw: string | null; value: ReadonlySet<string> }>();
 function readFavorites(key: string): ReadonlySet<string> {
@@ -110,12 +111,17 @@ function useHyperModelFavorites() {
     window.addEventListener('storage', listener);
     return () => { window.removeEventListener(favoritesEvent, listener); window.removeEventListener('storage', listener); };
   };
-  const favorites = useSyncExternalStore(subscribe, () => readFavorites(key), () => readFavorites(key));
-  const toggle = (model: string) => {
-    const next = new Set(readFavorites(key));
-    if (!next.delete(model)) next.add(model);
-    try { localStorage.setItem(key, JSON.stringify([...next])); } catch { /* Keep the current list. */ }
+  const stored = useSyncExternalStore(subscribe, () => readFavorites(key), () => readFavorites(key));
+  // Compared by alias identity, so a star survives the row switching between dot and dash spellings.
+  const favorites = useMemo(() => new Set([...stored].map(hyperFavoriteKey)), [stored]);
+  /** Stars or unstars the entry's model under any spelling; returns whether it is now a favorite. */
+  const toggle = (entry: HyperPickerEntry) => {
+    const list = [...readFavorites(key)];
+    const kept = list.filter(item => hyperFavoriteKey(item) !== entry.favorite);
+    const added = kept.length === list.length;
+    try { localStorage.setItem(key, JSON.stringify(added ? [...kept, entry.key] : kept)); } catch { /* Keep the current list. */ }
     window.dispatchEvent(new Event(favoritesEvent));
+    return added;
   };
   return { favorites, toggle };
 }
@@ -158,7 +164,13 @@ export function HyperModelPicker({ model, onModel, label, defaultLabel, fallback
   const [highlight, setHighlight] = useState('');
   const remembered = useRef(new Map<string, HyperEffort | undefined>());
   const opening = useRef(false);
+  const [announcement, setAnnouncement] = useState('');
   const { favorites, toggle: toggleFavorite } = useHyperModelFavorites();
+  const isFavorite = (entry: HyperPickerEntry) => favorites.has(entry.favorite);
+  const star = (entry: HyperPickerEntry) => {
+    const added = toggleFavorite(entry);
+    setAnnouncement(tr('hyperSettings.models.' + (added ? 'favoriteAdded' : 'favoriteRemoved'), { namedArgs: { name: entry.name } }));
+  };
 
   const options: HyperModelGroup[] = groups ?? [{ id: 'primary', name: '', defaultModel: '', models: models.map(id => hyperResolveModel(id)) }];
   const explicit = model ? hyperDecode(model) : undefined;
@@ -182,15 +194,16 @@ export function HyperModelPicker({ model, onModel, label, defaultLabel, fallback
   const tabs = [...new Map(sections.map(section => [section.tab, section])).values()];
   const showRail = tabs.length > 1;
   const searching = !!query.trim();
-  const favoriteEntries = sections.flatMap(section => [...section.current, ...section.older]).filter(entry => favorites.has(entry.key));
+  const favoriteEntries = sections.flatMap(section => [...section.current, ...section.older]).filter(isFavorite);
   const matches = (text?: string) => !!text && text.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
 
   const rows: Row[] = [];
+  // Row ids carry a kind prefix, so a model listed as "default" or "missing" never collides with the fixed rows.
   const header = (id: string, label: string, hint?: string, vendor?: HyperModelVendor | 'favorites') => rows.push({ kind: 'header', id: 'h:' + id, label, hint, vendor });
-  const modelRow = (entry: HyperPickerEntry, hint?: string) => rows.push({ kind: 'model', id: entry.key, entry, hint });
+  const modelRow = (entry: HyperPickerEntry, hint?: string) => rows.push({ kind: 'model', id: 'm:' + entry.key, entry, hint });
   const sectionRows = (section: HyperPickerSection, skipFavorites: boolean) => {
-    const keep = (entry: HyperPickerEntry) => !skipFavorites || !favorites.has(entry.key);
-    const pinned = skipFavorites ? [] : [...section.current, ...section.older].filter(entry => favorites.has(entry.key));
+    const keep = (entry: HyperPickerEntry) => !skipFavorites || !isFavorite(entry);
+    const pinned = skipFavorites ? [] : [...section.current, ...section.older].filter(isFavorite);
     const current = section.current.filter(entry => keep(entry) && !pinned.includes(entry));
     const older = section.older.filter(entry => keep(entry) && !pinned.includes(entry));
     for (const entry of [...pinned, ...current]) modelRow(entry);
@@ -200,8 +213,8 @@ export function HyperModelPicker({ model, onModel, label, defaultLabel, fallback
     if (isExpanded) for (const entry of older) modelRow(entry);
   };
   const leading = () => {
-    if (defaultLabel !== undefined && (!searching || matches(defaultLabel) || matches(defaultName))) rows.push({ kind: 'default', id: 'default' });
-    if (explicit && !selectedEntry && (!searching || matches(explicit.id) || matches(shownName))) rows.push({ kind: 'missing', id: 'missing' });
+    if (defaultLabel !== undefined && (!searching || matches(defaultLabel) || matches(defaultName))) rows.push({ kind: 'default', id: 'x:default' });
+    if (explicit && !selectedEntry && (!searching || matches(explicit.id) || matches(shownName))) rows.push({ kind: 'missing', id: 'x:missing' });
   };
   const endpointHint = (entry: HyperPickerEntry) => new Set(entries.map(e => e.endpoint)).size > 1 ? entry.endpointName : undefined;
   if (searching) {
@@ -217,7 +230,7 @@ export function HyperModelPicker({ model, onModel, label, defaultLabel, fallback
     }
     for (const section of sections) {
       // A section whose models are all favorites has nothing left to show here.
-      if (![...section.current, ...section.older].some(entry => !favorites.has(entry.key))) continue;
+      if (![...section.current, ...section.older].some(entry => !isFavorite(entry))) continue;
       if (sections.length > 1 || favoriteEntries.length) header(section.id, section.label, section.hint, section.vendor);
       sectionRows(section, true);
     }
@@ -229,7 +242,7 @@ export function HyperModelPicker({ model, onModel, label, defaultLabel, fallback
     }
   }
   const active = rows.filter(row => row.kind !== 'header');
-  const selectedRow = explicit ? (selectedEntry ? selectedKey : 'missing') : 'default';
+  const selectedRow = explicit ? (selectedEntry ? 'm:' + selectedKey : 'x:missing') : 'x:default';
   const highlighted = active.some(row => row.id === highlight) ? highlight : active.find(row => row.id === selectedRow)?.id ?? active[0]?.id ?? '';
   const optionId = (id: string) => listId + '-' + active.findIndex(row => row.id === id);
 
@@ -245,12 +258,12 @@ export function HyperModelPicker({ model, onModel, label, defaultLabel, fallback
     };
     reveal();
     return () => cancelAnimationFrame(frame);
-  }, [open, highlighted, tab, query]);
+  }, [open, highlighted, tab, query, favorites]);
 
   const openPicker = (next: boolean) => {
     if (next) {
-      setQuery(''); setTab('all'); setHighlight(selectedRow); opening.current = true;
-      const section = selectedEntry?.legacy && !favorites.has(selectedEntry.key) ? sections.find(s => s.older.includes(selectedEntry)) : undefined;
+      setQuery(''); setTab('all'); setHighlight(selectedRow); setAnnouncement(''); opening.current = true;
+      const section = selectedEntry?.legacy && !isFavorite(selectedEntry) ? sections.find(s => s.older.includes(selectedEntry)) : undefined;
       setExpanded(new Set(section ? [section.id] : []));
     }
     setOpen(next);
@@ -284,13 +297,21 @@ export function HyperModelPicker({ model, onModel, label, defaultLabel, fallback
   };
   const onSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return;
+    // Ctrl+D (Cmd+D on macOS) stars the highlighted model, as the row's star button does.
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'd') {
+      event.preventDefault();
+      event.stopPropagation();
+      const row = active.find(item => item.id === highlighted);
+      if (row?.kind === 'model') star(row.entry);
+      return;
+    }
     const keys: Record<string, () => void> = {
       ArrowDown: () => move(1), ArrowUp: () => move(-1), PageDown: () => move(8), PageUp: () => move(-8),
       Enter: () => activate(active.find(row => row.id === highlighted)),
       Escape: () => setOpen(false),
       ...(!query && { Home: () => move(0, 'first'), End: () => move(0, 'last') }),
     };
-    const action = keys[event.key];
+    const action = Object.hasOwn(keys, event.key) ? keys[event.key] : undefined;
     if (!action) return;
     event.preventDefault();
     event.stopPropagation();
@@ -342,24 +363,26 @@ export function HyperModelPicker({ model, onModel, label, defaultLabel, fallback
         {row.kind === 'default' && defaultName && <span className="hyper-model-hint"><bdi>{defaultName}</bdi></span>}
       </div>;
     }
-    const favorite = favorites.has(row.entry.key);
+    const favorite = isFavorite(row.entry);
     const favoriteLabel = t(favorite ? 'removeFavorite' : 'addFavorite');
+    const entry = row.entry;
     return <div {...common} className="hyper-model-row" aria-selected={isSelected} title={row.entry.id}>
       <span className="hyper-model-row-logo"><HyperModelLogo vendor={row.entry.vendor} /></span>
       <span className="hyper-model-name"><bdi>{row.entry.name}</bdi></span>
       {isSelected && <Check aria-hidden="true" className="hyper-model-check" />}
       {row.hint && <span className="hyper-model-hint"><bdi>{row.hint}</bdi></span>}
       <button type="button" tabIndex={-1} className="hyper-model-star" data-favorite={favorite || undefined}
-        aria-label={favoriteLabel} title={favoriteLabel}
+        aria-label={favoriteLabel} title={favoriteLabel + ' (' + favoriteShortcut + ')'}
         onMouseDown={event => { event.preventDefault(); event.stopPropagation(); }}
-        onClick={event => { event.stopPropagation(); toggleFavorite(row.entry.key); }}>
+        onClick={event => { event.stopPropagation(); star(entry); }}>
         <Star aria-hidden="true" />
       </button>
     </div>;
   };
 
-  const explicitEffort = explicit?.effort && current?.efforts?.includes(explicit.effort) ? explicit.effort : undefined;
-  const fast = !!current?.fast && !!explicit?.fast;
+  // Both controls read the effective choice: the explicit pick, else the inherited one.
+  const effort = choice.effort && current?.efforts?.includes(choice.effort) ? choice.effort : undefined;
+  const fast = !!current?.fast && !!choice.fast;
   return <div className="hyper-model-picker">
     <Popover open={open} onOpenChange={openPicker} modal={false}>
       <PopoverTrigger ref={modelRef} disabled={disabled} className="hyper-model-trigger" aria-label={label ?? tr('hyperBots.composer.messageModel')} title={triggerTitle}>
@@ -382,7 +405,7 @@ export function HyperModelPicker({ model, onModel, label, defaultLabel, fallback
             <label className="hyper-model-search">
               <Search aria-hidden="true" />
               <input ref={search} value={query} placeholder={t('searchModels')} aria-label={t('searchModels')} autoComplete="off" spellCheck={false}
-                role="combobox" aria-expanded={open} aria-controls={listId} aria-autocomplete="list"
+                role="combobox" aria-expanded={open} aria-controls={listId} aria-autocomplete="list" aria-keyshortcuts="Control+D Meta+D"
                 aria-activedescendant={highlighted ? optionId(highlighted) : undefined}
                 onChange={event => { setQuery(event.target.value); setHighlight(''); }} onKeyDown={onSearchKey} />
             </label>
@@ -390,17 +413,18 @@ export function HyperModelPicker({ model, onModel, label, defaultLabel, fallback
               {rows.map(renderRow)}
               {!active.length && <p className="hyper-model-empty" role="status">{t(!searching && tab === 'favorites' ? 'noFavorites' : 'noMatches')}</p>}
             </div>
+            <p className="hyper-model-announce sr-only" role="status" aria-live="polite">{announcement}</p>
           </div>
         </div>
       </PopoverContent>
     </Popover>
-    {!!current?.efforts?.length && <HyperEffortControl model={current} effort={explicitEffort} disabled={disabled}
-      onEffort={effort => {
-        if (selectedKey) remembered.current.set(selectedKey, effort);
-        onModel(hyperEncode({ ...choice, effort, fast }));
+    {!!current?.efforts?.length && <HyperEffortControl model={current} effort={effort} disabled={disabled}
+      onEffort={next => {
+        if (selectedKey) remembered.current.set(selectedKey, next);
+        onModel(hyperEncode({ ...choice, effort: next, fast }));
       }} />}
     {current?.fast && <button type="button" className="hyper-model-fast" aria-label={t('fast')} title={t('fast')} aria-pressed={fast} disabled={disabled}
-      onClick={() => onModel(hyperEncode({ ...choice, effort: explicitEffort, fast: !fast }))}><Zap aria-hidden="true" /></button>}
+      onClick={() => onModel(hyperEncode({ ...choice, effort, fast: !fast }))}><Zap aria-hidden="true" /></button>}
   </div>;
 }
 

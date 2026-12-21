@@ -114,7 +114,9 @@
       "newConversationMemoryFailed": "התחילה שיחה חדשה, אבל לא ניתן היה לעדכן את הזיכרון של {names}.",
       "newConversationBusy": "יש להמתין שהבוט יסיים, או לענות לבקשה שלו, לפני שמתחילים שיחה חדשה.",
       "newConversationKept": "הצ׳אט נשמר: {names} לא הצליח לשמור בזיכרון את מה שחשוב ממנו. אפשר לנסות שוב מאוחר יותר, או לנקות בכל זאת.",
-      "newConversationClearAnyway": "ניקוי בכל זאת"
+      "newConversationClearAnyway": "ניקוי בכל זאת",
+      "stop": "עצירה",
+      "stopped": "נעצר"
     },
     "composer": {
       "dropFiles": "שחרור קבצים לצירוף",

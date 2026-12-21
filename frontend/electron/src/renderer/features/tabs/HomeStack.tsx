@@ -16,6 +16,7 @@ import { SecondaryView } from './SecondaryView';
 import { TabsManager } from './TabsManager';
 import { tabsActions, useTabsStore, type Tab } from './tabs-store';
 import { HyperTabKeyContext } from './HyperTabGuards';
+import { QuestionBubble } from '@/features/home/QuestionBubble';
 
 const onDeleted = (view: ViewPB, index?: number) => void didDeleteStackWidget(view, index);
 
@@ -86,7 +87,7 @@ export function HomeStack() {
 
   return (
     <div className="flex h-full flex-col">
-      <TitleBar>
+      <TitleBar help={<QuestionBubble />}>
         <div className="flex min-w-0 ms-2" style={{ paddingInlineStart: menuSpacing }}>
           <TabsManager onIndexChanged={(index) => tabsActions.selectTab(index)} />
         </div>

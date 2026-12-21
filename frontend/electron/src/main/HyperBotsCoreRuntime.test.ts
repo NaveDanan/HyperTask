@@ -65,9 +65,9 @@ describe('core tools in the bots runtime', () => {
   test('offers the catalog to a bot without core tools in its settings, and adds a domain’s specs once loaded', async () => {
     const t = setup(loadThen('hypertask_list_pages'), 'elevated');
     await t.post('What pages do I have?');
-    expect(names(t.calls[0]!)).toEqual(['outlook_list_events', HYPER_BOTS_CORE_LOADER]);
+    expect(names(t.calls[0]!)).toEqual(['update_plan', 'outlook_list_events', HYPER_BOTS_CORE_LOADER]);
     expect(t.calls[0]!.messages[0]!.content).toContain(HYPER_BOTS_CORE_LOADER);
-    expect(names(t.calls[1]!)).toEqual(['outlook_list_events', 'hypertask_list_pages', 'hypertask_create_page', 'hypertask_trash_page', HYPER_BOTS_CORE_LOADER]);
+    expect(names(t.calls[1]!)).toEqual(['update_plan', 'outlook_list_events', 'hypertask_list_pages', 'hypertask_create_page', 'hypertask_trash_page', HYPER_BOTS_CORE_LOADER]);
     expect(JSON.parse(results(t.calls[1]!)[0]!)).toMatchObject({ loaded: 'core-workspace' });
     // An Elevated bot reads app data without an approval prompt.
     expect(t.list.runs).toBe(1);
@@ -224,7 +224,7 @@ describe('core tools in the bots runtime', () => {
     t.runtime.decide(t.runtime.cloudApprovals()[0]!.id, true);
     t.runtime.resumeCloudRun(id, { signal: new AbortController().signal, capabilities: null, requestedByOwner: true, beforeEffect: async () => {} });
     await vi.waitFor(() => expect(t.runtime.cloudRunState(id)?.status).toBe('awaiting_owner_approval'));
-    expect(names(t.calls[0]!)).toEqual(['outlook_list_events']);
+    expect(names(t.calls[0]!)).toEqual(['update_plan', 'outlook_list_events']);
     expect(t.calls[0]!.messages[0]!.content).not.toContain(HYPER_BOTS_CORE_LOADER);
     expect(results(t.calls[1]!)).toHaveLength(2);
     expect(results(t.calls[1]!).every(result => /no longer has this tool|not available|not loaded/.test(result))).toBe(true);
@@ -235,6 +235,6 @@ describe('core tools in the bots runtime', () => {
     const t = setup((_input, n) => n === 1 ? tools(call('load', HYPER_BOTS_CORE_LOADER, { domain: 'core-billing' })) : say('No.'), 'full');
     await t.post('Pay my bill');
     expect(JSON.parse(results(t.calls[1]!)[0]!).error).toBeDefined();
-    expect(names(t.calls[1]!)).toEqual(['outlook_list_events', HYPER_BOTS_CORE_LOADER]);
+    expect(names(t.calls[1]!)).toEqual(['update_plan', 'outlook_list_events', HYPER_BOTS_CORE_LOADER]);
   });
 });

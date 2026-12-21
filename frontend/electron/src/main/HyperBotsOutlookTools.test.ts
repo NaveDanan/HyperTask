@@ -931,7 +931,7 @@ it('keeps the id and the cursor of a single message too long for a page on its o
   const list = organizing({ 'mail.list': () => listPage({ items: [huge], more: true, capped: false, scan: null }) }).tool('outlook_list_messages');
   const page = await list.run(list.parse({}), signal) as { messages: any[]; nextCursor: string };
   // Stored whole, as the runtime stores a finished call.
-  expect(hyperBotsStoredResult('outlook_list_messages', page)).toBe(JSON.stringify(page));
+  expect(hyperBotsStoredResult('outlook_list_messages', page)).toBe(JSON.stringify(page).replaceAll('<', '\\u003c'));
   expect(page.messages).toHaveLength(1);
   expect(page.messages[0].id).toBe(id);
   expect(page.messages[0].trimmed).toMatch(/shortened.*outlook_read_message/);

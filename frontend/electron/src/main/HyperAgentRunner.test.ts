@@ -1,0 +1,133 @@
+import { expect, it, vi } from 'vitest';
+import { runHyperAgent } from './HyperAgentRunner';
+import { HyperAgentMemoryCheckpoint, hyperAgentInitialState } from './HyperAgentCheckpoint';
+import type { HyperAgentModel, HyperAgentSample, HyperAgentSampleInput } from './HyperAgentModel';
+import { hyperAgentEstimate } from './HyperAgentModel';
+import type { HyperAgentProfile } from './HyperAgentProfile';
+import type { HyperAgentMessage } from './HyperAgentTypes';
+import type { HyperBotsToolCall } from './HyperBotsStore';
+
+const call = (id: string, name = 'read'): HyperBotsToolCall => ({ id, type: 'function', function: { name, arguments: '{}' } });
+const tools = (calls: HyperBotsToolCall[]): HyperAgentSample => ({ message: { role: 'assistant', content: null, tool_calls: calls }, finish: 'tool_calls', incomplete: [] });
+const say = (content = 'Finished'): HyperAgentSample => ({ message: { role: 'assistant', content }, finish: 'stop', incomplete: [] });
+function fixture(script: (request: HyperAgentSampleInput, n: number) => HyperAgentSample, options: {
+  apps?: boolean; steps?: number; seed?: HyperAgentMessage[]; injections?: boolean;
+} = {}) {
+  const initial = hyperAgentInitialState();
+  if (options.injections) initial.injections.push({ kind: 'notice', key: 'restart', text: 'Resume recorded work' });
+  const checkpoint = new HyperAgentMemoryCheckpoint(options.seed ?? [{ role: 'system', content: 'System' }, { role: 'user', content: 'Owner task' }], initial);
+  let turn = 0;
+  const sample = vi.fn(async (request: HyperAgentSampleInput) => script(request, ++turn));
+  const model: HyperAgentModel = { sample, sideTurn: sample };
+  const dispatched: HyperBotsToolCall[] = [], ctx = { finished: false };
+  const profile: HyperAgentProfile<typeof ctx> = {
+    id: options.apps ? 'hyper-apps' : 'hyper-bot',
+    budgets: () => ({ steps: options.steps ?? 10, callsPerStep: 16, activeMs: 1000000, inputTokens: 1000000, maxCompactions: 2, stopBlocks: 2 }),
+    system: async () => 'System', tools: async () => [{ type: 'function', function: { name: 'read', description: 'Read', parameters: {} } }],
+    toolChoice: kind => kind === 'wrapUp' ? options.apps ? 'auto' : 'none' : 'auto', endsTurnTool: options.apps ? 'app_finish' : undefined,
+    dispatch: async calls => { dispatched.push(...calls); return { outputs: calls.map(c => ({ role: 'tool', tool_call_id: c.id, content: '{"ok":true}' })) }; },
+    stateToken: () => 'unchanged', onStop: async () => ({ accept: true }), report: () => 'Recorded work remains.', finished: () => ctx.finished,
+  };
+  const events = vi.fn();
+  const run = (signal = new AbortController().signal) => runHyperAgent({ profile, ctx, scope: { kind: 'app-build', id: 'build' }, checkpoint, model, modelId: 'm', events, signal });
+  return { checkpoint, profile, model, sample, dispatched, run, events, ctx };
+}
+
+it('continues after tools and accepts text only through the verifier', async () => {
+  const f = fixture((_r, n) => n === 1 ? tools([call('a')]) : say());
+  expect(await f.run()).toEqual({ kind: 'final', text: 'Finished' });
+  expect(f.dispatched.map(c => c.id)).toEqual(['a']); expect(f.checkpoint.state().steps).toBe(2);
+});
+
+it('answers excess calls and rewrites reused identities across steps and within a batch', async () => {
+  const f = fixture((_r, n) => n === 1 ? tools(Array.from({ length: 17 }, (_, index) => ({ ...call('same'), function: { name: 'read', arguments: JSON.stringify({ index }) } }))) : n === 2 ? tools([call('same')]) : say());
+  await f.run();
+  const assistants = f.checkpoint.items().filter(m => m.role === 'assistant').flatMap(m => m.tool_calls ?? []);
+  expect(new Set(assistants.map(c => c.id)).size).toBe(18);
+  expect(f.dispatched).toHaveLength(17);
+  expect(f.checkpoint.items().filter(m => m.role === 'tool').map(m => m.content).filter(text => text.includes('at most 16'))).toHaveLength(1);
+});
+
+it.each(['restart', 'budget', 'owner-note'])('dispatches pending calls before a queued %s notice', async kind => {
+  const f = fixture(() => say(), { seed: [{ role: 'system', content: 'System' }, { role: 'user', content: 'Owner task' }, { role: 'assistant', content: null, tool_calls: [call('approved')] }], injections: true });
+  const state = f.checkpoint.state();
+  if (kind === 'owner-note') state.injections = [{ kind: 'owner-note', title: 'write', text: 'Owner direction' }];
+  await f.checkpoint.setState(state);
+  await f.run();
+  const sent = f.sample.mock.calls[0]![0].messages;
+  expect(sent[2]).toMatchObject({ role: 'assistant' }); expect(sent[3]).toMatchObject({ role: 'tool', tool_call_id: 'approved' });
+  expect(sent[4]).toMatchObject({ role: 'user' }); expect(f.dispatched).toHaveLength(1);
+});
+
+it.each([false, true])('wraps with the same tool schemas and refuses ineligible last-step calls (apps=%s)', async apps => {
+  const f = fixture((_r, n) => n === 1 ? tools([call('a')]) : tools([call('b', 'write')]), { apps, steps: 1 });
+  expect(await f.run()).toMatchObject({ kind: 'budget', limit: 'steps', text: 'Recorded work remains.' });
+  expect(f.dispatched.map(c => c.id)).toEqual(['a']);
+  expect(f.sample.mock.calls[1]![0].toolChoice).toBe(apps ? 'auto' : 'none');
+  expect(f.sample.mock.calls.map(([r]) => JSON.stringify(r.tools))).toEqual(Array(2).fill(JSON.stringify(f.sample.mock.calls[0]![0].tools)));
+});
+
+it('uses the profile report when the wrap-up response is empty', async () => {
+  const f = fixture((_r, n) => n === 1 ? tools([call('a')]) : { ...say(''), finish: 'empty' }, { steps: 1 });
+  expect(await f.run()).toMatchObject({ kind: 'budget', text: 'Recorded work remains.' }); expect(f.sample).toHaveBeenCalledTimes(2);
+});
+
+it.each(['length', 'empty'] as const)('continues %s twice, then fails without counting continuation samples as steps', async finish => {
+  const f = fixture(() => ({ ...say(''), finish }));
+  expect(await f.run()).toMatchObject({ kind: 'failed' });
+  expect(f.sample).toHaveBeenCalledTimes(3); expect(f.checkpoint.state().steps).toBe(0);
+});
+
+it('quarantines truncated tool inputs and sends one matching output for each', async () => {
+  const f = fixture((_r, n) => n === 1 ? { ...tools([call('cut')]), finish: 'length', incomplete: ['cut'] } : say());
+  await f.run(); expect(f.dispatched).toHaveLength(0);
+  expect(f.checkpoint.items().find(m => m.role === 'tool')).toMatchObject({ tool_call_id: 'cut', content: expect.stringContaining('input was incomplete') });
+});
+
+it('resamples a filtered response once, without executing its calls or counting a step', async () => {
+  const f = fixture((_r, n) => n === 1 ? { ...tools([call('blocked')]), finish: 'content_filter' } : say());
+  expect(await f.run()).toMatchObject({ kind: 'final' }); expect(f.dispatched).toHaveLength(0); expect(f.checkpoint.state().steps).toBe(1);
+  const g = fixture(() => ({ ...say(), finish: 'content_filter' }));
+  expect(await g.run()).toMatchObject({ kind: 'failed' }); expect(g.sample).toHaveBeenCalledTimes(2);
+});
+
+it('bounds verifier blocks and never treats a proposal as completed work', async () => {
+  const f = fixture(() => say('proposal'));
+  f.profile.onStop = async () => ({ accept: false, update: { kind: 'notice', key: 'unfinished', text: 'Complete the work' } });
+  expect(await f.run()).toMatchObject({ kind: 'failed' }); expect(f.sample).toHaveBeenCalledTimes(3);
+});
+
+it('runs afterTools only after all outputs, supports a fresh sideTurn and keeps the durable history intact', async () => {
+  const f = fixture((_r, n) => n === 1 ? tools([call('a'), call('b')]) : say());
+  f.profile.afterTools = async (_ctx, step) => {
+    expect(step.view.slice(-2).map(m => m.role)).toEqual(['tool', 'tool']);
+    await step.model.sideTurn({ model: 'reviewer', messages: [{ role: 'user', content: 'Review' }], tools: [], toolChoice: 'none', maxOutputTokens: 4000, reasoning: true, stream: false }, step.signal);
+    return { view: step.view.map(m => m.role === 'user' ? { ...m, content: 'model-only projection' } : m) };
+  };
+  await f.run(); expect(f.checkpoint.items()[1]!.content).toBe('Owner task'); expect(f.checkpoint.view()[1]!.content).toBe('model-only projection');
+});
+
+it('returns stopped on abort and supports independent phase step budgets', async () => {
+  const f = fixture(() => tools([call(crypto.randomUUID())]));
+  f.profile.phase = () => ({ id: 'quick-edit', budgets: { steps: 1, calls: 2 } });
+  expect(await f.run()).toMatchObject({ kind: 'budget', limit: 'steps' }); expect(f.checkpoint.state().phases?.['quick-edit'].steps).toBe(2);
+  const abort = new AbortController(); abort.abort(); expect(await fixture(() => say()).run(abort.signal)).toEqual({ kind: 'stopped' });
+});
+
+it('reminds about a missing plan once and checks an open plan once before accepting a final', async () => {
+  const f = fixture((_r, n) => n <= 4 ? tools([{ ...call('c' + n), function: { name: 'read', arguments: JSON.stringify({ page: n }) } }]) : say());
+  await f.run();
+  expect(f.checkpoint.items().filter(m => m.role === 'user' && m.content.includes('This task has several steps'))).toHaveLength(1);
+  const g = fixture(() => say());
+  await g.checkpoint.setState({ workPlan: { updatedAt: new Date().toISOString(), plan: [{ step: 'Read', status: 'in_progress' }] } });
+  expect(await g.run()).toMatchObject({ kind: 'final' }); expect(g.sample).toHaveBeenCalledTimes(2);
+  expect(g.checkpoint.items().filter(m => m.role === 'user' && m.content.includes('still has open steps'))).toHaveLength(1);
+});
+
+it('never sends an over-cap request when compaction cannot leave safe room', async () => {
+  const f = fixture(() => say(), { seed: [{ role: 'system', content: 'System' }, { role: 'user', content: 'owner words '.repeat(10000) }] });
+  f.model.limits = async () => ({ contextWindow: 4096, maxOutputTokens: 1024 });
+  expect(await f.run()).toMatchObject({ kind: 'budget', limit: 'context' });
+  expect(f.sample.mock.calls.every(([request]) => request.toolChoice === 'none' && hyperAgentEstimate(request) * 1.2 < 4096 * 0.95)).toBe(true);
+  expect(f.checkpoint.items()[1]!.content).toContain('owner words');
+});

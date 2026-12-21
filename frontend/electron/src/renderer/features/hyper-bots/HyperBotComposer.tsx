@@ -1,7 +1,7 @@
 // Ported from bot-hq (web/src/components/Composer.tsx), Copyright (c) 2026 Nick Vasilescu, MIT License. See features/hyper-bots/NOTICE.md.
 import { useTr, useI18nStore, tr } from '@/i18n';
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type RefObject } from 'react';
-import { ArrowUp, LoaderCircle, Plus, X } from 'lucide-react';
+import { ArrowUp, LoaderCircle, Plus, Square, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { textDirection } from '@/lib/HyperTextDirection';
 import { HyperFileDropOverlay } from '@/components/HyperFileDropOverlay';
@@ -51,6 +51,7 @@ export interface HyperBotComposerMention {
 export interface HyperBotComposerProps {
   fallback?: string; text: string; model: string; models: string[]; sending: boolean; hint: string; name?: string;
   onText: (text: string) => void; onModel: (model: string) => void; onSend: (text: string, model: string | null) => void;
+  onStop?: () => void;
   onGroup?: () => void; onSettings?: () => void; group?: boolean; permissionsDisabled?: boolean; permissionBotId?: string;
   /** HyperBotsComposerBox supplies the room's prompt completions. */
   mention?: HyperBotComposerMention;
@@ -80,12 +81,12 @@ function HyperBotComposerActions({ onGroup, onSettings, group, pickerRef }: Pick
 }
 
 /** Controlled composer; the outbox owns the draft and the per-message model, including unlisted model IDs. */
-export function HyperBotsComposer({ text, fallback, model, models, sending, hint, name, onText, onModel, onSend, onGroup, onSettings, group, mention, dictation, permissionsDisabled, permissionBotId, editorRef, pickerRef, modelRef, skills, onFiles, fileNotice, uploads, preparingFiles, onRemoveFile }: HyperBotComposerProps) {
+export function HyperBotsComposer({ text, fallback, model, models, sending, hint, name, onText, onModel, onSend, onStop, onGroup, onSettings, group, mention, dictation, permissionsDisabled, permissionBotId, editorRef, pickerRef, modelRef, skills, onFiles, fileNotice, uploads, preparingFiles, onRemoveFile }: HyperBotComposerProps) {
   const { tr } = useTr();
   const messageLabel = name === undefined ? tr('hyperBots.composer.messageBots') : tr('hyperBots.composer.message', { namedArgs: { name } });
   // Send while recording finishes dictation, then sends the transcript (t3code's submitAfterDictation).
   const dictating = dictation?.speech.blocksSubmission ?? false;
-  const blocked = sending || preparingFiles || (dictation?.speech.preparing ?? false) || (!text.trim() && !uploads?.length && !dictating);
+  const blocked = !!onStop || sending || preparingFiles || (dictation?.speech.preparing ?? false) || (!text.trim() && !uploads?.length && !dictating);
   const submit = () => { if (blocked) return; if (dictation) dictation.submit(text); else onSend(text, model || null); };
   const mentionQuery = mention?.open && !dictation?.speech.freezesEditor ? mention.query : null;
   const mentionOffset = mentionQuery?.start ?? 0;
@@ -145,7 +146,8 @@ export function HyperBotsComposer({ text, fallback, model, models, sending, hint
           }} />
       </div><div className="composer__right"><HyperBotModelPicker fallback={fallback} defaultLabel={tr('hyperBots.composer.botDefault')} model={model} models={models} onModel={onModel} modelRef={modelRef} />
         {dictation && <HyperComposerDictationControls dictation={dictation} />}
-        <Button type="submit" size="icon-sm" className="composer__cta" aria-label={tr('hyperBots.composer.send')} disabled={blocked}>{sending ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <ArrowUp />}</Button>
+        {onStop ? <Button type="button" size="icon-sm" className="composer__cta" aria-label={tr('hyperBots.chat.stop')} onClick={onStop}><Square fill="currentColor" /></Button>
+          : <Button type="submit" size="icon-sm" className="composer__cta" aria-label={tr('hyperBots.composer.send')} disabled={blocked}>{sending ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <ArrowUp />}</Button>}
       </div></div>
     </div>
     <div className="composer__footer">
@@ -158,7 +160,7 @@ export function HyperBotsComposerBox({ outbox, roomId, models, sending, hint, on
   outbox: HyperBotsOutbox; roomId: string; models: string[]; sending: boolean; hint: string;
   onSend: (text: string, model: string | null, uploads?: HyperBotUpload[]) => Promise<boolean>;
   bots?: readonly HyperBotMentionBot[];
-} & Pick<HyperBotComposerProps, 'fallback' | 'name' | 'onGroup' | 'onSettings' | 'group' | 'permissionsDisabled' | 'permissionBotId'>) {
+} & Pick<HyperBotComposerProps, 'fallback' | 'name' | 'onGroup' | 'onSettings' | 'group' | 'permissionsDisabled' | 'permissionBotId' | 'onStop'>) {
   const locale = useI18nStore(state => state.locale);
   const draft = () => outbox.draft(roomId);
   const text = useSyncExternalStore(outbox.subscribe, draft, draft);

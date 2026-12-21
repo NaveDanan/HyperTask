@@ -9,76 +9,58 @@ const handlers = vi.hoisted(() => new Map<string, (event: unknown, args: unknown
 vi.mock('electron', () => ({ ipcMain: {
   handle: (name: string, handler: (event: unknown, args: unknown) => Promise<unknown>) => handlers.set(name, handler),
 } }));
-
-const source = 'root = HyperApp("Focus","clock","mint","",[work])\nwork = HyperTimer("Focus",25)';
-const input = { id: randomUUID(), request: 'Build a timer', linked: false, transport: { kind: 'endpoint', model: 'local-app' } };
-
+vi.mock('./HyperAppCheck', async original => ({ ...await original<typeof import('./HyperAppCheck')>(),
+  hyperAppChecker: () => async () => ({ errors: [], summary: { text: 'Budget' } }),
+}));
+const input = { id: randomUUID(), request: 'Build a budget', linked: false, transport: { kind: 'endpoint', model: 'local-app' } };
 function setup(fetch: typeof globalThis.fetch) {
   const sender = Object.assign(new EventEmitter(), { send: vi.fn() });
   const event = { sender };
-  const engine = new HyperBotsOpenAIEngine({ endpoint: async () => ({
-    baseUrl: 'http://127.0.0.1:9999/v1', defaultModel: 'local-app', apiKey: '',
-  }), fetch });
+  const engine = new HyperBotsOpenAIEngine({ endpoint: async () => ({ baseUrl: 'http://127.0.0.1:9999/v1', defaultModel: 'local-app', apiKey: '' }), fetch });
   registerHyperAppsIpc({ isTrustedSender: value => Object.is(value, event), broadcast: vi.fn(), webContents: () => [] }, engine);
   return { sender, build: (args: unknown = input) => handlers.get(channels.build)!(event, args) };
 }
-
-it.each(['chat', 'responses'])('drives a real %s tool exchange for an endpoint with unknown capabilities', async route => {
+it.each(['chat', 'responses'])('uses the shared engine for a %s tool exchange and validates uploads', async route => {
   let turn = 0;
   const h = setup(async (url, init) => {
     const responses = String(url).endsWith('/responses');
     if (route === 'responses' && !responses) return new Response('', { status: 404 });
     const body = JSON.parse(String(init!.body));
-    expect(body).toMatchObject({ model: 'local-app', stream: false, tool_choice: 'auto' });
-    expect(body.tools).toHaveLength(4);
-    turn++;
-    if (turn === 2) {
-      const output = (responses ? body.input : body.messages).at(-1);
-      expect(output).toMatchObject(responses
-        ? { type: 'function_call_output', call_id: 'inspect' }
-        : { role: 'tool', tool_call_id: 'inspect' });
-      expect(JSON.parse(responses ? output.output : output.content)).toEqual({ source: '', revision: 0, linked: false });
-    }
-    const id = turn === 1 ? 'inspect' : 'finish';
-    const fn = { name: 'app_' + id, arguments: JSON.stringify(turn === 1 ? {} : { revision: 0, source }) };
+    expect(body).toMatchObject({ model: 'local-app', stream: false, tool_choice: 'required' });
+    expect(body.tools).toHaveLength(9);
+    const calls = [
+      { name: 'update_plan', args: { plan: [{ step: 'Build budget app', status: 'in_progress' }] } },
+      { name: 'app_write', args: { path: 'index.html', expectedHash: null, content: '<main>Budget</main>' } },
+      { name: 'app_check', args: {} },
+      { name: 'update_plan', args: { plan: [{ step: 'Build budget app', status: 'completed' }] } },
+      { name: 'app_finish', args: { name: 'Budget', subtitle: '' } },
+    ];
+    const fn = calls[turn++], id = 'call-' + turn;
     return Response.json(responses
-      ? { output: [{ type: 'function_call', call_id: id, ...fn }] }
-      : { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id, type: 'function', function: fn }] } }] });
+      ? { output: [{ type: 'function_call', call_id: id, name: fn.name, arguments: JSON.stringify(fn.args) }] }
+      : { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id, type: 'function', function: { name: fn.name, arguments: JSON.stringify(fn.args) } }] } }] });
   });
-  expect(await h.build()).toEqual({ ok: true, value: source });
-  expect(turn).toBe(2);
-  expect(h.sender.send.mock.calls.map(([channel, progress]) => [channel, progress.id, progress.activity])).toEqual(
-    ['generate', 'inspect', 'finish'].map(step => [channels.progress, input.id, step]));
-  expect(h.sender.listenerCount('destroyed')).toBe(0);
-});
-
-it('honors an explicitly text-only provider and keeps foreign payloads out of model requests', async () => {
-  const fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
-    const body = JSON.parse(String(init!.body));
-    expect(body.stream).toBe(true);
-    expect(body.tools).toBeUndefined();
-    return new Response('data: ' + JSON.stringify({ choices: [{ delta: { content: source } }] }) + '\n\ndata: [DONE]\n\n');
-  });
-  const h = setup(fetch);
   expect(await handlers.get(channels.build)!({}, input)).toMatchObject({ ok: false });
-  expect(await h.build({ ...input, files: ['secret-record'] })).toMatchObject({ ok: false });
-  expect(await h.build({ ...input, transport: { ...input.transport, tools: 'true' } })).toMatchObject({ ok: false });
-  expect(await h.build({ ...input, previous: 'invalid' })).toMatchObject({ ok: false });
-  expect(fetch).not.toHaveBeenCalled();
-  expect(await h.build({ ...input, transport: { ...input.transport, tools: false } })).toEqual({ ok: true, value: source });
-  expect(fetch).toHaveBeenCalledOnce();
-  expect(h.sender.send.mock.calls.at(-1)?.[1]).toMatchObject({ source, activity: 'finish' });
+  expect(await h.build({ ...input, uploads: [{ name: '../outside.png', data: new Uint8Array([1]) }] })).toMatchObject({ ok: false });
+  expect(await h.build()).toMatchObject({ ok: true, value: expect.stringContaining('hyper-app-code') });
+  expect(turn).toBe(5); expect(h.sender.listenerCount('destroyed')).toBe(0);
 });
-
-it('drops late results when the app window navigates away and releases the run slot', async () => {
-  const fetch = vi.fn(async () => {
+it('drops late results after navigation and releases the build slot', async () => {
+  const h = setup(async () => { h.sender.emit('did-start-navigation', { isMainFrame: true, isInPlace: false }); return Response.json({ choices: [{ message: { role: 'assistant', content: 'late' } }] }); });
+  expect(await h.build()).toMatchObject({ ok: false });
+  expect(await h.build()).toMatchObject({ ok: false });
+  expect(h.sender.send.mock.calls.every(([, update]) => !update.source)).toBe(true);
+  expect(h.sender.listenerCount('did-start-navigation')).toBe(0);
+});
+it('keeps building when a preview subframe loads', async () => {
+  let turn=0;
+  const calls=[{name:'update_plan',args:{plan:[{step:'Build app',status:'in_progress'}]}}, {name:'app_write',args:{path:'index.html',expectedHash:null,content:'<main>Budget</main>'}}, {name:'app_check',args:{}}, {name:'update_plan',args:{plan:[{step:'Build app',status:'completed'}]}}, {name:'app_finish',args:{name:'Budget',subtitle:''}}];
+  const h=setup(async()=>{
     h.sender.emit('did-start-loading');
-    return Response.json({ choices: [{ message: { role: 'assistant', content: source } }] });
+    h.sender.emit('did-start-navigation',{isMainFrame:false,isInPlace:false});
+    const fn=calls[turn++];
+    return Response.json({choices:[{message:{role:'assistant',content:null,tool_calls:[{id:'call-'+turn,type:'function',function:{name:fn.name,arguments:JSON.stringify(fn.args)}}]}}]});
   });
-  const h = setup(fetch);
-  expect(await h.build()).toMatchObject({ ok: false });
-  expect(await h.build()).toMatchObject({ ok: false });
-  expect(fetch).toHaveBeenCalledTimes(2);
-  expect(h.sender.send.mock.calls.every(([, update]) => update.activity === 'generate' && !update.source)).toBe(true);
-  expect(h.sender.listenerCount('did-start-loading')).toBe(0);
+  expect(await h.build()).toMatchObject({ok:true});
+  expect(turn).toBe(5);expect(h.sender.listenerCount('did-start-navigation')).toBe(0);
 });

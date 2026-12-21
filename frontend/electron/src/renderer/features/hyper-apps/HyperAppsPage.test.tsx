@@ -42,11 +42,11 @@ function mountBuilder(groups: HyperModelGroup[] = [{
   });
   let progress!: Parameters<HyperAppsApi['onProgress']>[0];
   let buildId!: string;
-  let finish!: () => void;
+  let finish!: (result?: Awaited<ReturnType<HyperAppsApi['build']>>) => void;
   const api: HyperAppsApi = {
     build: ({ id }) => new Promise(resolve => {
       buildId = id;
-      finish = () => resolve({ ok: true, value: source });
+      finish = (result = { ok: true, value: source }) => resolve(result);
     }),
     cancel: async () => {},
     onProgress: callback => { progress = callback; return vi.fn(); },
@@ -79,8 +79,93 @@ function mountBuilder(groups: HyperModelGroup[] = [{
     field.dispatchEvent(new Event('change', { bubbles: true }));
   });
   return { root, container, workspace, click, build, send, select, catalog, listProjectFiles, openProjectFile,
-    finish: () => act(async () => finish()) };
+    finish: (result?: Awaited<ReturnType<HyperAppsApi['build']>>) => act(async () => finish(result)) };
 }
+
+it('keeps the composer enabled and queues Enter as a revision after the active build', async () => {
+  const {root,container,workspace,click,build,finish}=mountBuilder();
+  try {
+    workspace('A');await click('New app');
+    const calls=vi.spyOn(window.hypertask.hyperApps,'build');
+    await build();
+    const textarea=container.querySelector<HTMLTextAreaElement>('.ha-composer textarea')!;
+    expect(textarea.disabled).toBe(false);
+    await act(async()=>{
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(textarea,'Add a weekly summary');
+      textarea.dispatchEvent(new Event('input',{bubbles:true}));
+    });
+    await act(async()=>{textarea.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));});
+    expect(calls).toHaveBeenCalledOnce();
+    expect(container.querySelector<HTMLTextAreaElement>('.ha-queued textarea')?.value).toBe('Add a weekly summary');
+    await finish();
+    expect(calls).toHaveBeenCalledTimes(2);
+    expect(calls.mock.calls[1][0]).toMatchObject({request:'Add a weekly summary',previous:source});
+    await finish();
+  } finally {act(()=>root.unmount());container.remove();}
+});
+
+it('keeps an incomplete draft private and continues through buildRun with its existing files', async()=>{
+  const {root,container,workspace,click,build}=mountBuilder();
+  const draft=JSON.stringify({format:'hyper-app-code',version:1,name:'Reading shelf',subtitle:'',files:{'index.html':'<main>Reading shelf</main>'}});
+  const detailed=vi.fn<NonNullable<HyperAppsApi['buildRun']>>()
+    .mockResolvedValueOnce({ok:true,value:{buildId:'first',app:null,draft,canContinue:true,incomplete:{reason:'steps'}}})
+    .mockResolvedValueOnce({ok:true,value:{buildId:'second',app:draft,draft,canContinue:false}});
+  window.hypertask.hyperApps.buildRun=detailed;
+  window.hypertask.hyperApps.openSandbox=vi.fn(async()=>({ok:true as const,value:{channel:crypto.randomUUID(),url:'hyper-app://sandbox/reading'}}));
+  const legacy=vi.spyOn(window.hypertask.hyperApps,'build');
+  try {
+    workspace('A');await click('New app');await build();
+    expect(legacy).not.toHaveBeenCalled();
+    expect(container.querySelector('.ha-code-app')).not.toBeNull();
+    expect(container.querySelector('.ha-chat [role=alert]')?.textContent).toContain('last working preview');
+    expect([...container.querySelectorAll('button')].find(b=>b.textContent==='Save app')?.disabled).toBe(true);
+    await click('Continue building');
+    expect(detailed).toHaveBeenCalledTimes(2);
+    expect(detailed.mock.calls[1][0].previous).toBe(draft);
+    await click('Save app');
+    expect(localStorage.length).toBeGreaterThan(0);
+  }finally{act(()=>root.unmount());container.remove();}
+});
+
+it.each(['success', 'stop', 'failure'] as const)('preserves saved album data and Undo through preview writes on %s', async outcome => {
+  const albums = [{ id: 'a', name: 'North' }, { id: 'b', name: 'Coast' }, { id: 'c', name: 'Home' }];
+  const data = { hyperCodeStorage: { albums, captions: { photo: 'Family trip' } } };
+  const before = JSON.stringify(data), id = crypto.randomUUID();
+  const code = JSON.stringify({ format: 'hyper-app-code', version: 1, name: 'Family albums', subtitle: '',
+    files: { 'index.html': '<main>Family albums</main>' } });
+  const profile = create(UserProfilePBSchema, { id: 1n });
+  const key = 'hypertask.apps.v1.' + JSON.stringify([profile.userAuthType, '1', 'A']) + '.' + id;
+  localStorage.setItem(key, JSON.stringify({ id, source: code, data, createdAt: Date.now(), history: [], locale: 'en-US' }));
+  const { root, container, workspace, click, build, send, finish } = mountBuilder();
+  const channel = crypto.randomUUID();
+  window.hypertask.hyperApps.openSandbox = vi.fn(async () => ({ ok: true as const, value: { channel, url: 'hyper-app://sandbox/albums' } }));
+  try {
+    workspace('A'); await click('Family albums'); await click('Edit app');
+    // A completed revision gives us an Undo snapshot before the next build.
+    await build(); await finish({ ok: true, value: code });
+    expect(container.querySelector('[aria-label="Undo last edit"]'), 'Undo exists before build').not.toBeNull();
+    await build(); send(code, false, 'validate');
+    const frame = container.querySelector('iframe')!, postMessage = vi.fn();
+    Object.defineProperty(frame, 'contentWindow', { value: { postMessage }, configurable: true });
+    const bridge = async (method: string, args: object) => act(async () => {
+      dispatchEvent(new MessageEvent('message', { origin: 'null', source: frame.contentWindow,
+        data: { version: 1, channel, id: crypto.randomUUID(), method, args } }));
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    await bridge('storage.get', { key: 'albums' });
+    expect(postMessage.mock.calls.at(-1)?.[0]).toMatchObject({ ok: true, value: albums });
+    await bridge('storage.set', { key: 'albums', value: [] });
+    await bridge('storage.delete', { key: 'captions' });
+    if (outcome === 'stop') { await click('Stop building'); await finish(); }
+    else await finish(outcome === 'failure' ? { ok: false, kind: 'other', message: 'Build failed' } : { ok: true, value: code });
+    expect(container.querySelector('[aria-label="Undo last edit"]')).not.toBeNull();
+    expect(JSON.stringify(JSON.parse(localStorage.getItem(key)!).data)).toBe(before);
+    await click('Save app');
+    expect(JSON.stringify(JSON.parse(localStorage.getItem(key)!).data)).toBe(before);
+    workspace('B'); workspace('A'); await click('Family albums');
+    expect(JSON.stringify(JSON.parse(localStorage.getItem(key)!).data)).toBe(before);
+  } finally { act(() => root.unmount()); container.remove(); }
+});
 
 it('starts with the configured LAN model, reports real activity and safely undoes draft changes', async () => {
   const { root, workspace, container, click, build, send, finish, catalog } = mountBuilder();
@@ -132,12 +217,14 @@ it('stages dropped files, passes bytes to the build and clears chips after succe
     await act(async () => {
       const event = new Event('drop', { bubbles: true, cancelable: true });
       Object.defineProperty(event, 'dataTransfer', { value: { types: ['Files'], files: [file] } });
-      window.dispatchEvent(event);
+      // Dropped anywhere on the Apps page, which is the marked drop zone.
+      container.querySelector('[data-hyper-drop-zone]')!.dispatchEvent(event);
     });
     expect(container.querySelector('.hyper-upload-chip')?.textContent).toContain('brief.txt');
     const request = vi.spyOn(window.hypertask.hyperApps, 'build');
     await build();
     expect(request.mock.calls[0]![0].uploads).toEqual([{ name: 'brief.txt', data }]);
+    expect(request.mock.calls[0]![0].assets).toEqual([{ id: expect.any(String), name: 'brief.txt', type: 'text/plain', size: data.byteLength }]);
     await finish();
     expect(container.querySelector('.hyper-upload-chip')).toBeNull();
   } finally { act(() => root.unmount()); }

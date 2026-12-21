@@ -8,7 +8,7 @@ export interface HyperAppSession {
   project: ReturnType<typeof useHyperAppProjects>;
   files: ReturnType<typeof useHyperAppFiles>;
   data: Record<string, unknown>;
-  change: (key: string, value: unknown) => void;
+  change: (key: string, value: unknown) => void | boolean;
 }
 interface HyperRuntimeSession extends HyperAppSession {
   program: HyperAppProgram;

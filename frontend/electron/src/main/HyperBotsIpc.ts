@@ -86,7 +86,7 @@ export function hyperBotsFailure(error: unknown): SettingsError {
 }
 
 const CONNECTIONS_TTL_MS = 15_000;
-const CHANNELS = [B.Open, B.Snapshot, B.Post, B.Act, B.Edit, B.Decide, B.SaveSettings, B.Permissions, B.Skills, B.SaveSkill,
+const CHANNELS = [B.StopRun, B.Open, B.Snapshot, B.Post, B.Act, B.Edit, B.Decide, B.SaveSettings, B.Permissions, B.Skills, B.SaveSkill,
   B.Personalization, B.SavePersonalization, B.ListVault, B.AddVault, B.RemoveVault, B.CopyVault, B.SetVaultBotAccess, B.AnswerSecretRequest, B.OpenSecretSite,
   B.ListFiles, B.OpenFolder, B.ListProjectFolders, B.DeleteFile, B.SaveFile, B.OpenFile,
   B.ListTemplates, B.OpenTemplate, B.ExportTemplate, B.AnswerTemplate, B.ChooseTemplate,
@@ -159,6 +159,7 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
   handle(B.Act, HyperBotsArgs.act, (args, { runtime }) => runtime.act(args));
   handle(B.Edit, HyperBotsArgs.edit, (args, { runtime }) => runtime.edit(args));
   handle(B.Decide, HyperBotsArgs.decide, (args, { runtime }) => runtime.decide(args.approvalId, args.approved, args.delivery));
+  handle(B.StopRun, z.strictObject({ runId: uuid }), (args, { runtime }) => runtime.stopRun(args.runId));
   handle(B.SaveSettings, HyperBotsArgs.settings, (args, { runtime }) => {
     const saved = runtime.saveSettings(args);
     // A bot saved with the live Excel switch on gets the Artifact Runtime installed now, not at its first Excel request,

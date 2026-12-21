@@ -14,7 +14,11 @@ interface BubbleAction {
 
 const open = (url: string) => void window.hypertask.shell.openExternal(url).catch(() => {});
 
-/** QuestionBubble (workspace/presentation/widgets/float_bubble/question_bubble.dart). */
+/**
+ * QuestionBubble (workspace/presentation/widgets/float_bubble/question_bubble.dart). It sits in the
+ * title bar beside the update pill rather than floating in the window corner, where it covered
+ * composer footers and app previews.
+ */
 export function QuestionBubble() {
   const { tr } = useTr();
   const controller = useRef<PopoverController>(null);
@@ -46,11 +50,11 @@ export function QuestionBubble() {
   ];
 
   return (
-    <div className="absolute end-6 bottom-6 z-1">
+    <div data-hyper-help className="no-drag flex shrink-0 items-center pe-1">
       <HypertaskPopover
         controllerRef={controller}
-        direction="topWithRightAligned"
-        offset={{ x: 0, y: -8 }}
+        direction="bottomWithRightAligned"
+        offset={{ x: 0, y: 6 }}
         constraints={{ minWidth: 224, maxWidth: 224, maxHeight: 400 }}
         popup={(close) => (
           <div className="flex flex-col">
@@ -64,7 +68,7 @@ export function QuestionBubble() {
         )}
       >
         <Tooltip message={tr('hyperWorkspace.home.getSupport')}>
-          <Button variant="outline" size="icon-sm" className="rounded-full bg-background shadow-sm" aria-label={tr('hyperWorkspace.home.getSupport')}>
+          <Button variant="ghost" size="icon-sm" className="size-7 rounded-full text-muted-foreground hover:text-foreground" aria-label={tr('hyperWorkspace.home.getSupport')}>
             <CircleHelp className="size-4" />
           </Button>
         </Tooltip>

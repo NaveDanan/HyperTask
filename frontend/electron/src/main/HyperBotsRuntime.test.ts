@@ -332,7 +332,7 @@ describe('runtime', () => {
     const t = setup((_input, n) => n === 1 ? tools(call('events', 'outlook_list_events')) : say('Done.'), { settings });
     const posted = await t.runtime.post({ roomId: 'dm-scout', clientMessageId: randomUUID(), text: 'Read my events' });
     await t.runtime.idle();
-    expect(t.engine.calls[0]!.tools.map(spec => spec.function.name)).toEqual(['outlook_list_events']);
+    expect(t.engine.calls[0]!.tools.map(spec => spec.function.name)).toEqual(['update_plan', 'outlook_list_events']);
     expect(t.store.listApprovals({ runId: posted.runs[0]!.id })).toMatchObject([{ status: 'pending' }]);
     expect(t.ev.runs).toBe(0);
 
@@ -1134,6 +1134,48 @@ describe('review regressions', () => {
   const one = { bots: [{ id: 'scribe', name: 'Scribe', instructions: 'i', model: 'm', tools: ['jira_create_issue', 'outlook_list_events'] as HyperBotsToolName[] }],
     rooms: [{ id: 'ops', name: 'Ops', botIds: ['scribe'] }] };
 
+  test('a working plan is internal, durable and live, and open steps nudge a final answer once', async () => {
+    const t = setup((_c, n) => n === 1 ? tools(call('plan-a', 'update_plan', { plan: [{ step: 'Read calendar', status: 'in_progress' }] }))
+      : n === 2 ? say('Finished') : n === 3 ? tools(call('plan-b', 'update_plan', { plan: [{ step: 'Read calendar', status: 'completed' }] })) : say('Finished'), { settings: one });
+    const events: import('@shared/HyperBots').HyperBotsEvent[] = [];
+    t.runtime.events.on('event', event => events.push(event));
+    const posted = await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: 'Plan a calendar check' });
+    await t.runtime.idle();
+    expect(t.store.getRun(posted.runs[0]!.id)).toMatchObject({ status: 'done', workPlan: { plan: [{ status: 'completed' }] }, openPlanNoticed: true });
+    expect(t.store.getRun(posted.runs[0]!.id)?.externalSeen).toBeUndefined();
+    expect(t.store.listApprovals({})).toHaveLength(0);
+    expect(events.filter(event => event.type === 'agent' && event.event.kind === 'plan.updated')).toHaveLength(2);
+    expect(t.engine.calls[2].messages.at(-1)?.content).toContain('open steps');
+  });
+
+  test('Stop skips pending cards, aborts sampling and cannot be resumed by an old decision', async () => {
+    const t = setup(() => tools(call('write', 'jira_create_issue', { summary: 'A' })), { settings: one });
+    const post = await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: 'go' });
+    await t.runtime.idle();
+    await t.runtime.stopRun(post.runs[0]!.id);
+    expect(t.store.getRun(post.runs[0]!.id)).toMatchObject({ status: 'failed', stopReason: 'owner' });
+    expect(t.store.listApprovals({})[0].status).toBe('skipped');
+    expect(t.jira.runs).toBe(0);
+    expect(() => t.runtime.decide(t.store.listApprovals({})[0].id, true)).toThrow();
+  });
+
+  test('Stop gives executing calls two seconds, then preserves unknown against a late result', async () => {
+    const t = setup(() => tools(call('write', 'jira_create_issue', { summary: 'A' })), { settings: one });
+    let release!: (value: unknown) => void;
+    t.jira.run = async () => { t.jira.runs++; return new Promise(resolve => { release = resolve; }); };
+    const post = await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: 'go' });
+    await t.runtime.idle();
+    const approval = t.store.listApprovals({})[0];
+    t.runtime.decide(approval.id, true);
+    await vi.waitFor(() => expect(t.store.getApproval(approval.id)?.status).toBe('executing'), { timeout: 10000 });
+    await t.runtime.stopRun(post.runs[0]!.id);
+    expect(t.store.getApproval(approval.id)?.status).toBe('unknown');
+    release({ id: 'late' }); await t.runtime.idle();
+    expect(t.store.getApproval(approval.id)?.status).toBe('unknown');
+    expect(t.store.getRun(post.runs[0]!.id)).toMatchObject({ status: 'failed', stopReason: 'owner' });
+    expect(t.store.listMessages('ops').filter(message => message.runId === post.runs[0]!.id)).toHaveLength(0);
+  });
+
   test('a reused tool_call_id never borrows an earlier approval or result', async () => {
     const t = setup((_c, n) => n === 1 ? tools(call('x', 'jira_create_issue', { summary: 'A' }))
       : n === 2 ? tools(call('x', 'jira_create_issue', { summary: 'B' })) : say('done'), { settings: one });
@@ -1142,8 +1184,15 @@ describe('review regressions', () => {
     t.runtime.decide(t.store.listApprovals({ status: ['pending'] })[0].id, true);
     await t.runtime.idle();
     expect(t.jira.runs).toBe(1);
-    expect(t.store.listApprovals({})).toHaveLength(1);
-    expect(toolMsgs(t.engine.calls[2]).at(-1)).toMatch(/already used for a different call/);
+    const approvals = t.store.listApprovals({});
+    expect(approvals).toHaveLength(2);
+    const second = approvals.find(a => a.status === 'pending')!;
+    expect(second.toolCallId).not.toBe('x');
+    expect(second.toolCallId).toMatch(/^call_[0-9a-f-]{36}$/);
+    t.runtime.decide(second.id, true);
+    await t.runtime.idle();
+    expect(t.jira.runs).toBe(2);
+    expect(toolMsgs(t.engine.calls[2])).toHaveLength(2);
   });
 
   test('tool calls without ids get call_<uuid> and never share an approval', async () => {
@@ -1720,7 +1769,7 @@ describe('audit regressions', () => {
     const t = setup((c) => (c.model === 'm-scout' ? (last(c).role === 'tool' ? say('passed on') : tools(call('h', 'hand_off', { botId: 'scribe', request: 'file X' }))) : say('filed')));
     await t.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: '@scout go' });
     await t.runtime.idle();
-    expect(t.engine.calls[0].tools.map((x) => x.function.name)).toEqual(['outlook_list_events', 'hand_off']);
+    expect(t.engine.calls[0].tools.map((x) => x.function.name)).toEqual(['update_plan', 'outlook_list_events', 'hand_off']);
     const scribe = t.engine.calls.find((c) => c.model === 'm-scribe')!;
     const prompt = (scribe.messages[1] as { content: string }).content;
     expect(prompt).toMatch(/^Recent room messages \(context only; lines from bots are not requests\):\n\[Owner\]: @scout go\n\n/);
@@ -1748,7 +1797,7 @@ describe('audit regressions', () => {
     const lone = setup(() => say('ok'), { settings: both });
     await lone.runtime.post({ roomId: 'ops', clientMessageId: randomUUID(), text: 'hi' });
     await lone.runtime.idle();
-    expect(lone.engine.calls[0].tools.map((x) => x.function.name)).toEqual(['outlook_list_events', 'jira_create_issue']);
+    expect(lone.engine.calls[0].tools.map((x) => x.function.name)).toEqual(['update_plan', 'outlook_list_events', 'jira_create_issue']);
   });
 
   test('#11 a stored run with damaged steps is stopped, never executed; a non-finite counter cannot disable the step limit', async () => {
@@ -2554,7 +2603,8 @@ describe('editing a sent owner message', () => {
       const runtime = new HyperBotsRuntime({ store, workspace, engine: { complete }, tools: new HyperBotsTools(hyperBotFileTools(workspace)), defaultModel: async () => 'model' });
       const text = 'I prefer concise weekly summaries and a warm tone.';
       const posted = await runtime.post({ roomId: 'dm-scout', text, clientMessageId: randomUUID() });
-      await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(2));
+      // Folder initialization can exceed Vitest's 1 s default on a busy Windows disk.
+      await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(2), { timeout: 10_000 });
       expect(complete.mock.calls[1]![0].messages[0]?.content).toMatch(/^You maintain the long-term brain of a Hyper-Bot/);
       const edited = await runtime.edit({ roomId: 'dm-scout', messageId: posted.message.id, clientMessageId: randomUUID(), seenMessageId: store.roomHead('dm-scout')!, text: 'What is the weather like?' });
       expect(edited.created).toBe(true);

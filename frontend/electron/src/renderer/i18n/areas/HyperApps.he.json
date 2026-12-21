@@ -1,5 +1,19 @@
 {
   "hyperApps": {
+    "previewReadOnly": "לא זמין בזמן שהיישום נבנה.",
+    "heicUnsupported": "תמונות HEIC עדיין לא נתמכות. אפשר לייצא אותן כ-JPG ולצרף שוב.",
+    "attachmentCount": "אפשר לצרף עד 24 קבצים לבנייה.",
+    "queuedFollowUp": "בקשת המשך בתור",
+    "phaseBuild": "בנייה",
+    "continueBuild": "המשך בנייה",
+    "retryingIn": "ניסיון נוסף בעוד {seconds} שניות",
+    "buildIncomplete": "הבנייה נעצרה לפני שהכול הושלם. התצוגה העובדת האחרונה נשמרה.",
+    "buildStopped": "הבנייה נעצרה. זה היישום עד עכשיו.",
+    "phaseCheck": "בדיקה",
+    "phaseReady": "מוכן",
+    "elapsedBuild": "הבנייה נמשכת {seconds} שניות",
+    "removeQueued": "הסרת בקשת ההמשך",
+    "attachmentTotal": "אפשר לצרף קבצים בנפח כולל של עד 24 MB.",
     "language": "שפת היישום",
     "autoLanguage": "זיהוי אוטומטי",
     "components": "רכיבים",
@@ -119,7 +133,10 @@
     "start": "התחלה",
     "stop": "עצירת הבנייה",
     "addItem": "הוספת פריט",
-    "entries": { "one": "רשומה", "other": "רשומות" },
+    "entries": {
+      "one": "רשומה",
+      "other": "רשומות"
+    },
     "search": "חיפוש ברשומות",
     "searchTasks": "חיפוש משימות או מצבים",
     "filter": "סינון משימות",
@@ -333,6 +350,7 @@
     "fillers": "מילות מילוי באנגלית",
     "repeats": "חזרות סמוכות",
     "firstHundred": "מוצגות 100 התוצאות הראשונות.",
-    "none": "לא נמצאו"
+    "none": "לא נמצאו",
+    "addAppFiles": "הוספת קבצים"
   }
 }

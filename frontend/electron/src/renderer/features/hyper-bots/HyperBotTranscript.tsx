@@ -4,6 +4,7 @@ import { useI18nStore, useTr } from '@/i18n';
 import { HyperBotFileCard } from './HyperBotFileCard';
 import { HyperBotSecretRequestCard } from './HyperBotSecretRequestCard';
 import { HyperBotTemplatePickerCard, HyperBotTemplateSaveCard } from './HyperBotTemplateCards';
+import { HyperAgentPlanCard } from '@/features/hyper-agent/HyperAgentPlanCard';
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import type { HyperBotConfig, HyperBotsApi, HyperBotsDelivery, HyperBotsMessage, HyperBotsRunSummary, HyperBotsSnapshot } from '@shared/HyperBots';
@@ -125,7 +126,9 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
     return approvals && <HyperBotTurnTools approvals={approvals} settings={snapshot.settings} deciding={deciding} onDecide={onDecide} />;
   };
   // Only the latest failures announce themselves; earlier ones are history.
-  const failure = (run: HyperBotsRunSummary, latest: boolean) => <p key={run.id} role={latest ? 'alert' : undefined} className="notice is-error"><bdi>{botName(run.botId)}</bdi> {tr('hyperBots.chat.runFailed')}{run.error ? <>: <bdi>{run.error === hyperEndpointUnavailable ? tr('hyperSettings.models.chooseEndpoint') : run.error}</bdi></> : '.'}</p>;
+  const failure = (run: HyperBotsRunSummary, latest: boolean) => run.stopReason === 'owner' || /^Stopped by the owner\.?$/.test(run.error ?? '')
+    ? <p key={run.id} role="status" className="notice hb-run-stopped"><bdi>{botName(run.botId)}</bdi> · {tr('hyperBots.chat.stopped')}</p>
+    : <p key={run.id} role={latest ? 'alert' : undefined} className="notice is-error"><bdi>{botName(run.botId)}</bdi> {tr('hyperBots.chat.runFailed')}{run.error ? <>: <bdi>{run.error === hyperEndpointUnavailable ? tr('hyperSettings.models.chooseEndpoint') : run.error}</bdi></> : '.'}</p>;
   return <div className="transcript-wrap"><div className="transcript" ref={scroll} role="log" aria-label={tr('hyperBots.chat.conversation', { namedArgs: { name } })} onScroll={() => { const element = scroll.current; if (element) nearBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 100; }}><div className="transcript__col" ref={column}>
     {snapshot.hasEarlier && <button className="hb-history-link" type="button" onClick={earlier} disabled={loadingEarlier}>{loadingEarlier ? tr('hyperBots.common.loading') : tr('hyperBots.message.loadEarlier')}</button>}
     {!snapshot.messages.length && <div className="empty-chat">{bot ? <HyperBotAvatarFor bot={bot} size={64} /> : <HyperBotMembersAvatar bots={members} size={64} />}<h2 className="empty-chat__title" dir="auto">{name}</h2><p className="empty-chat__sub" dir="auto">{bot ? hyperBotDescription(bot) : tr('hyperBots.chat.sharedConversation', { namedArgs: { members: members.map(member => member.name).join(', ') } })}</p></div>}
@@ -162,12 +165,14 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
       </div>{failures.get(group.key)?.map(run => failure(run, false))}</div>;
     })}
     {failures.get('')?.map(run => failure(run, true))}
+    {snapshot.runs.filter(run => run.workPlan || ['queued', 'running', 'waiting_approval'].includes(run.status)).slice(-8).map(run => <HyperAgentPlanCard key={'plan:' + run.id} plan={run.workPlan} scope={{ kind: 'bot-run', id: run.id, roomId: run.roomId, botId: run.botId }} />)}
     {snapshot.runs.filter(run => ['queued', 'running', 'waiting_approval'].includes(run.status)).map(run => {
       if (run.templatePicker && run.status === 'waiting_approval') return <HyperBotTemplatePickerCard key={run.templatePicker.id}
         picker={run.templatePicker} botId={run.botId} botName={botName(run.botId)} runId={run.id} />;
       const request = pending.find(row => row.runId === run.id);
       const asking = !request && snapshot.messages.some(row => row.runId === run.id && row.secretRequest?.status === 'pending');
       return <div key={run.id} className="run-status"><span role="status">{run.status !== 'waiting_approval' && !asking && <LoaderCircle size={14} className="inline animate-spin motion-reduce:animate-none" />}<bdi>{botName(run.botId)}</bdi> {asking ? tr('hyperBots.chat.awaitsAnswer') : run.status === 'waiting_approval' ? tr('hyperBots.chat.awaitsApproval') : tr('hyperBots.chat.working')}</span>
+        {typeof window !== 'undefined' && window.hypertask?.hyperBots?.stopRun && <button type="button" className="link-btn underline" onClick={() => void window.hypertask.hyperBots.stopRun!({ runId: run.id })}>{tr('hyperBots.chat.stop')}</button>}
         {request && <button type="button" className="link-btn underline" onClick={() => {
           const card = scroll.current?.querySelector<HTMLElement>(`#hyper-bot-request-${CSS.escape(request.id)}`);
           card?.focus({ preventScroll: true }); card?.scrollIntoView({ block: 'center' });

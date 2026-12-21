@@ -236,6 +236,7 @@
   background: var(--hb-bg-tertiary); color: var(--hb-text-secondary); }
 [data-hyper-bot] .notice.is-warn { background: var(--hb-warn-bg); color: var(--hb-warn-text); }
 [data-hyper-bot] .notice.is-error { background: var(--hb-danger-bg); color: var(--hb-danger-text); }
+[data-hyper-bot] .notice.hb-run-stopped { width: fit-content; max-width: 100%; margin-inline: auto; justify-self: center; border-radius: 999px; }
 [data-hyper-bot] .empty-chat { display: flex; flex-direction: column; align-items: center; gap: 10px; margin: auto; padding: 40px 24px; text-align: center; align-self: center; }
 [data-hyper-bot] .empty-chat__title { font-size: calc(1.0625rem * var(--text-scale, 1)); font-weight: 500; line-height: 24px; letter-spacing: 0.17px; margin-top: 12px; }
 [data-hyper-bot] .empty-chat__sub { max-width: 380px; font-size: calc(0.875rem * var(--text-scale, 1)); line-height: 20px; color: var(--hb-text-secondary); }

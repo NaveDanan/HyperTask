@@ -24,7 +24,6 @@ import { startHome, useHomeStore } from './home-store';
 import { useHomeHotKeys } from './hotkeys';
 import { openSettings, useSwitchToSpace } from './notifiers';
 import { hyperBotRememberRoom } from '@/features/hyper-bots/HyperBotSettings';
-import { QuestionBubble } from './QuestionBubble';
 import { SidebarResizer } from './SidebarResizer';
 import { isSpace } from '../view/view-ext';
 import { HyperRemindersHost } from '@/features/hyper-reminders/HyperRemindersHost';
@@ -166,7 +165,6 @@ function HomeBody({ user, setting }: { user: UserProfilePB; setting: WorkspaceLa
       >
         <HomeStack />
       </div>
-      <QuestionBubble />
       <HyperRemindersHost initialWorkspaceId={setting.workspaceId} />
       <HyperOutlookPresenceNotice />
       {layout.showNotificationPanel && (

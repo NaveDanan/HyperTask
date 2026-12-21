@@ -2,7 +2,16 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { useHyperAppFiles, type HyperLocalFile } from './useHyperAppFiles';
+import { hyperAppUploadAdditions, useHyperAppFiles, type HyperLocalFile } from './useHyperAppFiles';
+
+it('reuses identical attachment snapshots on a build retry while refusing changed bytes with the same name', async () => {
+  const existing = [{ id: 'photo', name: 'family.jpg', blob: new Blob([new Uint8Array([1, 2, 3])]) }];
+  expect(await hyperAppUploadAdditions(existing, [{ name: 'FAMILY.JPG', data: new Uint8Array([1, 2, 3]) }])).toEqual([]);
+  await expect(hyperAppUploadAdditions(existing, [{ name: 'family.jpg', data: new Uint8Array([4, 5, 6]) }])).rejects.toThrow('duplicateFile');
+  const additions = await hyperAppUploadAdditions(existing, [{ name: 'second.jpg', data: new Uint8Array([7, 8]) }]);
+  expect(additions.map(file => file.name)).toEqual(['second.jpg']);
+  expect(new Uint8Array(await additions[0].arrayBuffer())).toEqual(new Uint8Array([7, 8]));
+});
 
 // happy-dom has no IndexedDB. Deliver request success before transaction completion, including
 // the abort window used by a failed shelf write. Only completed transactions become visible.

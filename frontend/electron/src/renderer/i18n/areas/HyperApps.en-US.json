@@ -1,5 +1,19 @@
 {
   "hyperApps": {
+    "previewReadOnly": "Not available while the app is being built.",
+    "heicUnsupported": "HEIC photos aren’t supported yet. Export them as JPG and attach again.",
+    "attachmentCount": "Attach up to 24 files per build.",
+    "queuedFollowUp": "Queued follow-up",
+    "phaseBuild": "Build",
+    "continueBuild": "Continue building",
+    "retryingIn": "Trying again in {seconds}s",
+    "buildIncomplete": "The build stopped before everything was finished. The last working preview is kept.",
+    "buildStopped": "Build stopped. This is the app so far.",
+    "phaseCheck": "Check",
+    "phaseReady": "Ready",
+    "elapsedBuild": "Building for {seconds}s",
+    "removeQueued": "Remove follow-up",
+    "attachmentTotal": "Attachments can total up to 24 MB.",
     "language": "App language",
     "autoLanguage": "Automatic",
     "components": "Components",
@@ -119,7 +133,10 @@
     "start": "Start",
     "stop": "Stop building",
     "addItem": "Add an item",
-    "entries": { "one": "entry", "other": "entries" },
+    "entries": {
+      "one": "entry",
+      "other": "entries"
+    },
     "search": "Search entries",
     "searchTasks": "Search tasks or statuses",
     "filter": "Filter tasks",
@@ -333,6 +350,7 @@
     "fillers": "Filler words",
     "repeats": "Nearby repetitions",
     "firstHundred": "Showing the first 100 matches.",
-    "none": "None found"
+    "none": "None found",
+    "addAppFiles": "Add files"
   }
 }

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { hyperDecode, hyperEfforts, hyperEndpointUnavailable, hyperModels, hyperOptions, hyperRegistry, hyperResolveModel, type HyperModelGroup, type HyperProvider } from '@shared/HyperModels';
 import { validateEndpointUrl, type HyperModelDiscovery } from '@shared/openai-endpoint';
 import { HyperBotsEngineError, hyperBotsReadEndpoint, hyperUnlockEndpoint, type HyperBotsEndpoint } from './HyperBotsEngine';
+import { hyperKnownModelLimits } from '@shared/HyperModelLimits';
 
 function registryFile(directory: string) {
   return path.join(directory, 'local_ai', 'hyper-models.json');
@@ -109,7 +110,8 @@ export async function hyperRouteModel(directory: string, unprotect: (key: string
   const endpoint = extra ? await unlock(extra, unprotect) : await hyperBotsReadEndpoint(directory, unprotect);
   const { overrides, reported } = extra ?? registry.primary;
   const model = hyperResolveModel(choice.id, overrides.find(m => m.id === choice.id), reported?.find(m => m.id === choice.id));
-  return { ...endpoint, selection: { id: choice.id, ...hyperOptions(model, choice) } };
+  const limits = { ...hyperKnownModelLimits(choice.id), ...model };
+  return { ...endpoint, selection: { id: choice.id, ...hyperOptions(model, choice), contextWindow: limits.contextWindow, maxOutputTokens: limits.maxOutputTokens } };
 }
 
 async function unlock(ep: HyperProvider, unprotect: (key: string) => Promise<string>) {

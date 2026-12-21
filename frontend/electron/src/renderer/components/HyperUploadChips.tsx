@@ -9,7 +9,7 @@ function HyperUploadChip({ file, remove, disabled }: { file: HyperBotUpload; rem
   const [preview, setPreview] = useState('');
   useEffect(() => {
     const ext = /\.(png|jpe?g|gif|webp)$/i.exec(file.name)?.[1].toLowerCase();
-    if (!ext) return;
+    if (!ext) { setPreview(''); return; }
     const url = URL.createObjectURL(new Blob([new Uint8Array(file.data)], { type: 'image/' + (ext === 'jpg' ? 'jpeg' : ext) }));
     setPreview(url);
     return () => URL.revokeObjectURL(url);
@@ -22,9 +22,18 @@ function HyperUploadChip({ file, remove, disabled }: { file: HyperBotUpload; rem
   </div>;
 }
 
+// Staged uploads are replaced, never mutated, so object identity is a stable chip key.
+const chipIds = new WeakMap<HyperBotUpload, number>();
+let nextChipId = 0;
+const chipId = (file: HyperBotUpload) => {
+  let id = chipIds.get(file);
+  if (id === undefined) chipIds.set(file, id = ++nextChipId);
+  return id;
+};
+
 export function HyperUploadChips({ files, remove, disabled }: { files: HyperBotUpload[]; remove: (file: HyperBotUpload) => void; disabled?: boolean }) {
   const { tr } = useTr();
   return files.length > 0 && <div className="hyper-upload-chips" role="group" aria-label={tr('hyperBots.composer.files')}>
-    {files.map((file, i) => <HyperUploadChip key={i} file={file} remove={() => remove(file)} disabled={disabled} />)}
+    {files.map(file => <HyperUploadChip key={chipId(file)} file={file} remove={() => remove(file)} disabled={disabled} />)}
   </div>;
 }

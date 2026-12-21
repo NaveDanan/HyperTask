@@ -1,6 +1,6 @@
 // Presentation-only model catalogue for HyperModelPicker. IDs stay exactly as the endpoint lists them;
 // this module only decides names, grouping, order and which aliases are shown.
-import { hyperEncode, type HyperModel, type HyperModelGroup } from '@shared/HyperModels';
+import { hyperDecode, hyperEncode, type HyperModel, type HyperModelGroup } from '@shared/HyperModels';
 
 export type HyperModelVendor = 'openai' | 'anthropic' | 'microsoft' | 'google' | 'other';
 export const hyperModelVendors: readonly HyperModelVendor[] = ['openai', 'anthropic', 'microsoft', 'google', 'other'];
@@ -8,11 +8,11 @@ export const hyperVendorLabels: Record<Exclude<HyperModelVendor, 'other'>, strin
   openai: 'OpenAI', anthropic: 'Anthropic', microsoft: 'Microsoft', google: 'Google',
 };
 
-/** A few IDs whose names can't be derived from their parts. */
-const overrides: Record<string, string> = {
-  'gpt-4-o-preview': 'GPT-4o (preview)',
-  'chatgpt-4o-latest': 'ChatGPT-4o',
-};
+/** IDs whose names can't be derived from their parts. */
+const overrides = new Map([
+  ['gpt-4-o-preview', 'GPT-4o (preview)'],
+  ['chatgpt-4o-latest', 'ChatGPT-4o'],
+]);
 
 const bare = (id: string) => id.replace(/^[^/]+\//, '').toLowerCase();
 
@@ -68,7 +68,7 @@ function hyperFamilyName(base: string): string | undefined {
 
 /** Human name for a model ID. Unknown IDs keep their raw spelling. */
 export function hyperModelName(id: string): string {
-  const known = overrides[bare(id)];
+  const known = overrides.get(bare(id));
   if (known) return known;
   const { base, snapshot, preview } = hyperModelParts(id);
   const family = hyperFamilyName(base);
@@ -89,11 +89,32 @@ export function hyperModelVersion(id: string): number[] {
   return match ? [Number(match[1]), Number(match[2] ?? 0)] : [];
 }
 
-const aliasKey = (endpoint: string, id: string) => endpoint + '\n' + bare(id).replace(/\./g, '-');
+/**
+ * Only the version separator in known Claude aliases varies (claude-opus-5.5 vs claude-opus-5-5).
+ * Namespaces, deployment suffixes and other providers' IDs stay literal.
+ */
+function hyperAliasId(id: string) {
+  const start = id.lastIndexOf('/') + 1;
+  const model = id.slice(start);
+  const alias = model.replace(/^(claude-(?:opus|sonnet|haiku)-\d+)\.(\d+)(?=-|$)/i, '$1-$2')
+    .replace(/^(claude-\d+)\.(\d+)(?=-(?:opus|sonnet|haiku)(?:-|$))/i, '$1-$2');
+  return id.slice(0, start) + alias;
+}
+
+/**
+ * Stable favorite identity for an encoded selection: endpoint plus alias spelling, without effort
+ * or Fast. Every spelling of one model shares it; requests still use the exact listed ID.
+ */
+export function hyperFavoriteKey(key: string) {
+  const { endpoint, id } = hyperDecode(key);
+  return hyperEncode({ endpoint, id: hyperAliasId(id) });
+}
 
 export type HyperPickerEntry = {
   /** Encoded endpoint and ID: the value the picker sends. */
   key: string; endpoint: string; endpointName: string; id: string; name: string;
+  /** Favorite identity shared by this model's alias spellings. */
+  favorite: string;
   vendor: HyperModelVendor; legacy: boolean; aliases: string[]; model: HyperModel;
 };
 
@@ -143,16 +164,16 @@ export function hyperPickerEntries(groups: HyperModelGroup[], selected?: string,
     for (const model of group.models) {
       const key = hyperEncode({ endpoint: group.id, id: model.id });
       if (model.hidden && key !== selected) continue;
-      const alias = aliasKey(group.id, model.id);
-      const existing = byAlias.get(alias);
+      const favorite = hyperEncode({ endpoint: group.id, id: hyperAliasId(model.id) });
+      const existing = byAlias.get(favorite);
       const entry: HyperPickerEntry = {
-        key, endpoint: group.id, endpointName: group.name || primaryName, id: model.id,
+        key, favorite, endpoint: group.id, endpointName: group.name || primaryName, id: model.id,
         name: model.name || hyperModelName(model.id), vendor: hyperModelVendor(model.id), legacy: false,
         aliases: existing ? [...existing.aliases, existing.id] : [], model,
       };
-      if (!existing) { byAlias.set(alias, entry); entries.push(entry); continue; }
-      const prefer = key === selected || (existing.key !== selected && model.id.includes('.') && !existing.id.includes('.'));
-      if (prefer) { entries[entries.indexOf(existing)] = entry; byAlias.set(alias, entry); }
+      if (!existing) { byAlias.set(favorite, entry); entries.push(entry); continue; }
+      const prefer = key === selected || (existing.key !== selected && key !== favorite);
+      if (prefer) { entries[entries.indexOf(existing)] = entry; byAlias.set(favorite, entry); }
       else existing.aliases.push(model.id);
     }
   }
@@ -211,6 +232,7 @@ export function hyperPickerSections(entries: HyperPickerEntry[], otherLabel = 'O
 export function hyperSearchEntries(entries: HyperPickerEntry[], query: string, favorites: ReadonlySet<string> = new Set()) {
   const needle = query.trim().toLocaleLowerCase();
   if (!needle) return entries;
+  const starred = new Set([...favorites].map(hyperFavoriteKey));
   const score = (entry: HyperPickerEntry) => {
     const name = entry.name.toLocaleLowerCase();
     if (name.startsWith(needle)) return 0;
@@ -221,7 +243,7 @@ export function hyperSearchEntries(entries: HyperPickerEntry[], query: string, f
     return [vendor, entry.endpointName].some(text => text.toLocaleLowerCase().includes(needle)) ? 4 : -1;
   };
   return entries.map(entry => ({ entry, rank: score(entry) })).filter(({ rank }) => rank >= 0)
-    .sort((a, b) => a.rank - b.rank || Number(favorites.has(b.entry.key)) - Number(favorites.has(a.entry.key))
+    .sort((a, b) => a.rank - b.rank || Number(starred.has(b.entry.favorite)) - Number(starred.has(a.entry.favorite))
       || Number(a.entry.legacy) - Number(b.entry.legacy) || hyperCompareEntries(a.entry, b.entry))
     .map(({ entry }) => entry);
 }

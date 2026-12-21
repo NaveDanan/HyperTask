@@ -11,6 +11,8 @@ const model = z.object({
   id, name: z.string().max(100).optional(), custom: z.boolean().optional(), hidden: z.boolean().optional(),
   efforts: reasoning.shape.efforts.optional(), defaultEffort: reasoning.shape.defaultEffort,
   fast: z.boolean().optional(), images: z.boolean().optional(), tools: z.boolean().optional(),
+  contextWindow: z.number().int().min(4096).max(10000000).optional(),
+  maxOutputTokens: z.number().int().min(1024).max(1000000).optional(),
 });
 export type HyperModel = z.infer<typeof model>;
 const preferences = z.object({

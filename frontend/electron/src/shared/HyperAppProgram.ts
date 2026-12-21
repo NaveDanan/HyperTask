@@ -1,11 +1,13 @@
+import { hyperIsAppCode, hyperParseAppCode } from './HyperAppCode';
 import { evaluate, parseExpression, tokenize, walkAST } from '@openuidev/lang-core';
 import { z } from 'zod';
+import { HYPER_APP_ICONS_APP } from './HyperAppKitManifest';
 
 const title = z.string().trim().min(1).max(70);
 const unit = z.string().max(24);
 export const HyperAppHeader = z.object({
   name: z.string().trim().min(1).max(36),
-  icon: z.enum(['sun', 'moon', 'pulse', 'book', 'leaf', 'bolt', 'chart', 'wallet', 'check', 'clock', 'coffee', 'target', 'plane', 'music', 'heart', 'box', 'doc', 'users', 'grid', 'flag', 'pen', 'meeting']),
+  icon: z.enum(HYPER_APP_ICONS_APP),
   color: z.enum(['ocean', 'mint', 'berry', 'iris', 'amber', 'slate']),
   subtitle: z.string().trim().max(140),
 });
@@ -88,6 +90,10 @@ const positional = (props: Record<string, unknown>) => JSON.stringify(Object.val
  * validated values so incomplete streams, actions, unreferenced calls and cycles never execute.
  */
 export function parseHyperApp(raw: string, partial = false): HyperAppProgram {
+  if (hyperIsAppCode(raw)) {
+    const code = hyperParseAppCode(raw);
+    return { ...code, source: JSON.stringify(code), props: {}, widgets: [] };
+  }
   if (raw.length > HYPER_APP_LIMIT) throw new Error('Shorten the app.');
   const lines = raw.split(/\r?\n/).map(line => line.trim()).filter(line => line && !line.startsWith('\x60\x60\x60'));
   const root = lines.shift()?.match(/^root\s*=\s*HyperApp\((.*),\s*\[([a-zA-Z0-9_,\s]+)\]\s*\)$/);

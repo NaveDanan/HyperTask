@@ -76,10 +76,12 @@ it('snapshots bytes, restricts formats and rejects collisions or oversize batche
   expect(files[0]?.blob.type).toBe('image/jpeg');
   expect(await files[1]?.blob.text()).toBe('abc');
   await expect(hyperAttachFiles(files, [new File(['x'], 'NOTES.TXT')])).rejects.toThrow('duplicateFile');
-  for (const name of ['image.svg', 'web.html', 'script.exe', 'CON.txt', '../x.png', 'test.__proto__']) {
+  for (const name of ['image.svg', 'script.exe', 'CON.txt', '../x.png', 'test.__proto__']) {
     await expect(hyperAttachFiles(files, [new File(['x'], name)])).rejects.toThrow('unsupportedFile');
   }
   await expect(hyperAttachFiles(files, [new File([], 'empty.txt')])).rejects.toThrow('unsupportedFile');
   await expect(hyperAttachFiles(files, Array(39).fill(new File(['x'], 'new.txt')))).rejects.toThrow('filesFull');
   expect(files).toHaveLength(2);
+  const text = await hyperAttachFiles([], [new File(['plain text'], 'web.html')]);
+  expect(text[0].blob.type).toBe('text/plain');
 });

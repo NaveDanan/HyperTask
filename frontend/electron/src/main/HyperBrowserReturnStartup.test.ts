@@ -22,6 +22,7 @@ vi.mock('electron', async () => {
     powerMonitor: { on: vi.fn(), off: vi.fn() },
     systemPreferences: { getMediaAccessStatus: () => 'granted', askForMediaAccess: vi.fn(async () => true) },
     ipcMain: { handle: (name: string, callback: (...args: any[]) => any) => f.handlers.set(name, callback), removeHandler: (name: string) => f.handlers.delete(name), on: vi.fn() },
+    protocol: { registerSchemesAsPrivileged: vi.fn(), handle: vi.fn() },
     session: { defaultSession: { webRequest: { onBeforeRequest: vi.fn() }, setPermissionCheckHandler: vi.fn(), setPermissionRequestHandler: vi.fn() } },
     dialog: { showMessageBox: f.dialog }, clipboard: {}, net: {}, shell: {},
   };

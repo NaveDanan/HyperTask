@@ -95,6 +95,8 @@
       "hideOlder": "הסתרת מודלים ישנים",
       "addFavorite": "הוספה למועדפים",
       "removeFavorite": "הסרה מהמועדפים",
+      "favoriteAdded": "{name} נוסף למועדפים",
+      "favoriteRemoved": "{name} הוסר מהמועדפים",
       "providers": "ספקים",
       "noFavorites": "סמנו מודל בכוכב כדי שיופיע כאן.",
       "effort": "מאמץ חשיבה",

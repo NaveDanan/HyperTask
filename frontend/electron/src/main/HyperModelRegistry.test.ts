@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { hyperEditedOverride, hyperEncode, hyperOverride, hyperRegistry, hyperResolveModel, type HyperModel } from '@shared/HyperModels';
 import { hyperCatalog, hyperRouteModel, readHyperRegistry, saveHyperRegistry } from './HyperModelRegistry';
 import { HyperBotsOpenAIEngine } from './HyperBotsEngine';
-import { buildHyperApp } from './HyperAppBuilder';
+import { hyperAgentTurn } from './HyperAgentHarness';
 
 let directory: string;
 const primary = { base_url: 'https://primary.test/v1', model: 'same', protected_key: 'first',
@@ -117,7 +117,7 @@ it('uses endpoint-specific reported levels in picker, runtime and offline retrie
   const offline = await hyperCatalog(directory, async () => { throw new Error('offline'); });
   expect(offline[1].models.find(m => m.id === model)?.efforts).toEqual(['max']);
   const selected = hyperEncode({ endpoint: extra.id, id: model, effort: 'max' });
-  expect((await route(selected)).selection).toEqual({ id: model, effort: 'max', fast: false });
+  expect((await route(selected)).selection).toEqual({ id: model, effort: 'max', fast: false, contextWindow: 500000, maxOutputTokens: 128000 });
   expect((await route(hyperEncode({ endpoint: 'primary', id: model, effort: 'max' }))).selection?.effort).toBeUndefined();
   expect((await route(hyperEncode({ endpoint: extra.id, id: model, effort: 'low' }))).selection?.effort).toBeUndefined();
 });
@@ -185,7 +185,7 @@ it('does not overwrite a settings change during discovery', async () => {
   expect(registry.primary.reported).toBeUndefined();
 });
 
-it('routes two configured OpenCode models and their selected efforts through a streamed build and bot chat', async () => {
+it('routes two configured OpenCode models and their selected efforts through shared agent turns and bot chat', async () => {
   const baseUrl = 'https://opencode.ai/inference/openai/v1';
   const model = 'gpt-6.1-sol';
   const other = 'qwen3.8-max';
@@ -198,17 +198,15 @@ it('routes two configured OpenCode models and their selected efforts through a s
   const engine = new HyperBotsOpenAIEngine({ endpoint: route, fetch: async (url, init) => {
     expect(new Headers(init?.headers).get('authorization')).toBe('Bearer second-secret');
     requests.push({ url: String(url), body: JSON.parse(String(init?.body)) });
-    if (String(url).endsWith('/responses')) return new Response([
-      { type: 'response.output_text.delta', delta: source }, { type: 'response.completed' },
-    ].map(event => 'data: ' + JSON.stringify(event) + '\n\n').join(''));
+    if (String(url).endsWith('/responses')) return Response.json({output:[{type:'message',role:'assistant',content:[{type:'output_text',text:source}]}]});
     return Response.json({ choices: [{ message: { role: 'assistant', content: 'ok' } }] });
   } });
   const signal = new AbortController().signal;
   const transport = { kind: 'endpoint' as const, model: hyperEncode({ endpoint: extra.id, id: model, effort: 'max' }) };
-  expect(await buildHyperApp({ id: 'test', linked: false, request: 'Timer', transport }, vi.fn(), signal, engine)).toBe(source);
+  expect(await hyperAgentTurn(engine, { model: transport.model, messages: [{role:'user',content:'Timer'}], tools: [] }, signal)).toMatchObject({message: {content: source}});
   await engine.complete({ model: hyperEncode({ endpoint: extra.id, id: other, effort: 'low' }), tools: [], messages: [] }, signal);
   expect(requests).toMatchObject([
-    { url: baseUrl + '/responses', body: { model, stream: true, reasoning: { effort: 'max' } } },
+    { url: baseUrl + '/responses', body: { model, stream: false, reasoning: { effort: 'max' } } },
     { url: baseUrl + '/chat/completions', body: { model: other, stream: false, reasoning_effort: 'low' } },
   ]);
   expect(requests[0].body).not.toHaveProperty('reasoning_effort');

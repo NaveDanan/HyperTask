@@ -1,3 +1,4 @@
+import { registerHyperAppScheme, registerHyperAppSandboxHost } from './HyperAppSandboxHost';
 import { HyperCloudClient } from './HyperCloudClient';
 import { HyperCloudJournal } from './HyperCloudJournal';
 import { HyperCloudWorker } from './HyperCloudWorker';
@@ -758,7 +759,9 @@ if (!app.requestSingleInstanceLock()) {
     else focusWindow();
   });
 
+  registerHyperAppScheme();
   app.whenReady().then(async () => {
+    registerHyperAppSandboxHost(trustedWindows);
     // SelfHostedPolicy.installNetworkPolicy: no request may reach Hypertask hosted services.
     session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
       callback({ cancel: isVendorUrl(details.url) });

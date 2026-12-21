@@ -95,6 +95,8 @@
       "hideOlder": "Hide older models",
       "addFavorite": "Add to favorites",
       "removeFavorite": "Remove from favorites",
+      "favoriteAdded": "{name} added to favorites",
+      "favoriteRemoved": "{name} removed from favorites",
       "providers": "Providers",
       "noFavorites": "Star a model to keep it here.",
       "effort": "Reasoning effort",

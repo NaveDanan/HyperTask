@@ -37,14 +37,15 @@ const catalog: HyperModelGroup[] = [{ id: 'primary', name: '', defaultModel: 'gp
   { id: 'gpt-4-0613' }, { id: 'gpt-4o-2024-08-06' }, { id: 'mai-code-2-flash' },
 ] }];
 
-async function mount(model: string) {
+async function mount(model: string, { groups: list = catalog, fallback = 'gpt-6.1-sol' }: { groups?: HyperModelGroup[]; fallback?: string } = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const onModel = vi.fn();
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
-  await act(async () => root.render(<HyperModelPicker model={model} groups={catalog} onModel={onModel} defaultLabel="Bot default" fallback="gpt-6.1-sol" />));
+  const rerender = async (next: string) => act(async () => root.render(<HyperModelPicker model={next} groups={list} onModel={onModel} defaultLabel="Bot default" fallback={fallback} />));
+  await rerender(model);
   const input = () => document.querySelector<HTMLInputElement>('.hyper-model-search input')!;
-  const key = async (name: string) => act(async () => { input().dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true })); });
+  const key = async (name: string, init: KeyboardEventInit = {}) => act(async () => { input().dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init })); });
   const type = async (text: string) => act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input(), text);
     input().dispatchEvent(new Event('input', { bubbles: true }));
@@ -52,7 +53,7 @@ async function mount(model: string) {
   const open = async () => act(async () => host.querySelector<HTMLButtonElement>('.hyper-model-trigger')!.click());
   const rows = () => [...document.querySelectorAll<HTMLElement>('.hyper-model-list [role=option]')];
   const highlighted = () => document.querySelector<HTMLElement>('.hyper-model-list [data-highlighted]');
-  return { host, onModel, input, key, type, open, rows, highlighted, unmount: () => act(() => root.unmount()) };
+  return { host, onModel, input, key, type, open, rows, highlighted, rerender, unmount: () => act(() => root.unmount()) };
 }
 
 it('names the bot default, dedupes aliases, folds older models and navigates by keyboard', async () => {
@@ -120,5 +121,75 @@ it('keeps a selected dashed alias, stars favorites into their own section and sw
     await act(async () => tabs[0].click());
     await ui.type('mai'); await ui.key('Enter');
     expect(ui.onModel).toHaveBeenLastCalledWith('mai-code-2-flash');
+  } finally { await ui.unmount(); }
+});
+
+it('keeps a model starred under its dashed alias after switching to another model', async () => {
+  const ui = await mount(hyperEncode({ endpoint: 'primary', id: 'claude-opus-5-5' }));
+  try {
+    await ui.open();
+    await act(async () => ui.rows().find(row => row.title === 'claude-opus-5-5')!.querySelector<HTMLButtonElement>('.hyper-model-star')!.click());
+    // The row reverts to the dotted spelling once the dashed one is no longer selected.
+    await ui.rerender('gpt-6.1-sol');
+    const opus = ui.rows().find(row => row.title === 'claude-opus-5.5')!;
+    expect(opus.querySelector('.hyper-model-star')?.getAttribute('data-favorite')).toBe('true');
+    expect([...document.querySelectorAll('.hyper-model-heading')].map(node => node.textContent)).toContain('Favorites');
+    await act(async () => opus.click());
+    // Requests keep the exact listed ID.
+    expect(ui.onModel).toHaveBeenLastCalledWith('claude-opus-5.5');
+  } finally { await ui.unmount(); }
+});
+
+it('shows an inherited effort and Fast and keeps Fast when the effort changes', async () => {
+  const inherited = hyperEncode({ endpoint: 'primary', id: 'pro', effort: 'low', fast: true });
+  const ui = await mount('', { groups, fallback: inherited });
+  try {
+    expect(ui.host.querySelector('[aria-label="Reasoning effort"] [data-slot=select-value]')?.textContent).toBe('Low');
+    expect(ui.host.querySelector('[aria-label="Fast mode"]')?.getAttribute('aria-pressed')).toBe('true');
+    await act(async () => {
+      const trigger = ui.host.querySelector<HTMLButtonElement>('[aria-label="Reasoning effort"]')!;
+      trigger.focus();
+      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    await act(async () => [...document.querySelectorAll<HTMLElement>('.hyper-effort-menu [role=option]')].find(item => item.textContent === 'High')!.click());
+    expect(ui.onModel).toHaveBeenLastCalledWith(hyperEncode({ endpoint: 'primary', id: 'pro', effort: 'high', fast: true }));
+    await act(async () => ui.host.querySelector<HTMLButtonElement>('[aria-label="Fast mode"]')!.click());
+    expect(ui.onModel).toHaveBeenLastCalledWith(hyperEncode({ endpoint: 'primary', id: 'pro', effort: 'low' }));
+  } finally { await ui.unmount(); }
+});
+
+it('toggles the highlighted model as a favorite with Ctrl+D or Cmd+D and announces it', async () => {
+  const ui = await mount('');
+  try {
+    await ui.open();
+    expect(ui.input().getAttribute('aria-keyshortcuts')).toBe('Control+D Meta+D');
+    const status = () => document.querySelector('.hyper-model-announce')?.textContent;
+    // The inherited default row has no star; the shortcut does nothing there.
+    await ui.key('d', { ctrlKey: true });
+    expect(localStorage.getItem('hypertask.hyperModels.favorites.v1.local')).toBeNull();
+    await ui.key('ArrowDown');
+    expect(ui.highlighted()?.title).toBe('gpt-6.1-sol');
+    await ui.key('d', { ctrlKey: true });
+    expect(JSON.parse(localStorage.getItem('hypertask.hyperModels.favorites.v1.local')!)).toEqual(['gpt-6.1-sol']);
+    expect(status()).toBe('GPT-6.1 Sol added to favorites');
+    expect(ui.highlighted()?.title).toBe('gpt-6.1-sol');
+    await ui.key('D', { metaKey: true });
+    expect(JSON.parse(localStorage.getItem('hypertask.hyperModels.favorites.v1.local')!)).toEqual([]);
+    expect(status()).toBe('GPT-6.1 Sol removed from favorites');
+    expect(ui.onModel).not.toHaveBeenCalled();
+    expect(document.querySelector('.hyper-model-search')).not.toBeNull();
+  } finally { await ui.unmount(); }
+});
+
+it('keeps a model whose ID is "default" apart from the inherited default row', async () => {
+  const ui = await mount('', { groups: [{ id: 'primary', name: '', defaultModel: 'basic', models: [{ id: 'basic' }, { id: 'default' }] }], fallback: 'basic' });
+  try {
+    await ui.open();
+    const ids = ui.rows().map(row => row.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ui.rows().filter(row => row.getAttribute('aria-selected') === 'true').map(row => row.textContent)).toEqual(['Bot default' + 'basic']);
+    expect(document.querySelectorAll('.hyper-model-list [data-highlighted]')).toHaveLength(1);
+    await ui.key('End'); await ui.key('Enter');
+    expect(ui.onModel).toHaveBeenLastCalledWith('default');
   } finally { await ui.unmount(); }
 });

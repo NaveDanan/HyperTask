@@ -172,11 +172,14 @@ const api: HypertaskApi = {
     onEvent: listener => on(C.NodEvent, listener),
   },
   hyperApps: {
+    buildRun: input => ipcRenderer.invoke(Apps.buildRun, input),
+    openSandbox: (input) => ipcRenderer.invoke(Apps.openSandbox, input),
     build: input => ipcRenderer.invoke(Apps.build, input),
     cancel: id => ipcRenderer.invoke(Apps.cancel, id),
     onProgress: listener => on(Apps.progress, listener),
   },
   hyperBots: {
+    stopRun: args => ipcRenderer.invoke(B.StopRun, args),
     // Only the room travels: main reads who is signed in from the core.
     open: args => ipcRenderer.invoke(B.Open, args?.roomId === undefined ? {} : { roomId: args.roomId }),
     snapshot: args => ipcRenderer.invoke(B.Snapshot, args),

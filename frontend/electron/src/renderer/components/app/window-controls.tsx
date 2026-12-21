@@ -78,8 +78,9 @@ export function WindowControls({ className }: { className?: string }) {
  * carry `no-drag` (Buttons inside `children` get it automatically through the wrapper).
  * The children sit at the inline start and the update pill and caption buttons at the inline
  * end, so Hebrew puts the caption buttons at the window's left edge without any reordering.
+ * `help` (the home screen's help menu) sits just before the update pill.
  */
-export function TitleBar({ children, className, controls = true }: { children?: ReactNode; className?: string; controls?: boolean }) {
+export function TitleBar({ children, className, controls = true, help }: { children?: ReactNode; className?: string; controls?: boolean; help?: ReactNode }) {
   return (
     <div
       className={cn('drag-region flex h-10 shrink-0 items-center', className)}
@@ -89,6 +90,7 @@ export function TitleBar({ children, className, controls = true }: { children?: 
     >
       <div className="no-drag flex min-w-0 items-center gap-1">{children}</div>
       <div className="h-full flex-1" onDoubleClick={() => window.hypertask.window.toggleMaximize()} />
+      {help}
       {controls && <HyperUpdateControl />}
       {controls && <WindowControls />}
     </div>
