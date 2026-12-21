@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { HyperAppRequest } from '@shared/HyperApps';
 import { hyperDecode, hyperEncode, hyperOptions, type HyperModelGroup } from '@shared/HyperModels';
 import { HyperModelPicker, useHyperCatalogState } from '@/components/HyperModelPicker';
+import { hyperModelName } from '@/components/HyperModelCatalog';
 import { useTr } from '@/i18n';
 
 const storageKey = 'hypertask.hyperApps.model.v1';
@@ -38,6 +39,8 @@ export function useHyperAppModels(busy: boolean, enabled = true) {
   const current = owner?.models.find(m => m.id === choice.id);
   const options = hyperOptions(current, choice);
   const model = current ? hyperEncode({ ...choice, ...options }) : saved;
+  // The picker shows an unchosen effort as "Default"; the request still carries the model's default level.
+  const shown = current ? hyperEncode({ ...choice, effort: choice.effort && current.efforts?.includes(choice.effort) ? choice.effort : undefined, fast: options.fast }) : saved;
   const transport: HyperAppRequest['transport'] = {
     kind: 'endpoint', model: owner ? model : '',
     ...(typeof current?.tools === 'boolean' && { tools: current.tools }),
@@ -49,12 +52,12 @@ export function useHyperAppModels(busy: boolean, enabled = true) {
   const loading = enabled && !catalog && !failed;
   const provider = owner && (owner.name || tr('hyperSettings.models.primary'));
   const effort = current?.efforts?.length ? tr('hyperSettings.models.' + (options.effort ?? 'auto')) : undefined;
-  const identity = [provider, current?.name || choice.id, effort, options.fast && tr('hyperSettings.models.fast')].filter(Boolean).join(' · ');
+  const identity = [provider, current?.name || hyperModelName(choice.id), effort, options.fast && tr('hyperSettings.models.fast')].filter(Boolean).join(' · ');
   const privacy = owner
     ? tr('hyperSettings.models.privacy', { namedArgs: { name: owner.name || tr('hyperSettings.models.primary') } })
     : tr(loading ? 'hyperApps.loading' : fallback ? 'hyperSettings.models.unavailable' : 'hyperSettings.models.setup');
   return {
     transport, privacy, provider, identity, effort, ready: !!owner, refresh, refreshing, loading, failed,
-    picker: <HyperModelPicker model={model} groups={groups} onModel={select} label={tr('hyperBots.common.model')} disabled={busy || !fallback} />,
+    picker: <HyperModelPicker model={shown} groups={groups} onModel={select} label={tr('hyperBots.common.model')} disabled={busy || !fallback} />,
   };
 }

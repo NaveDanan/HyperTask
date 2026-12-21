@@ -91,7 +91,7 @@ it('starts with the configured LAN model, reports real activity and safely undoe
     expect(local.textContent).toBe('Local draft');
     expect(local.hasAttribute('aria-label')).toBe(false);
     expect(container.querySelector('.ha-composer-footer')?.textContent).toContain('Studio');
-    expect(container.querySelector('[aria-label="Thinking"]')?.textContent).toContain('High');
+    expect(container.querySelector('[aria-label="Reasoning effort"]')?.textContent).toContain('Default');
     expect(catalog).not.toHaveBeenCalledWith(true);
     await click('Refresh models');
     expect(catalog).toHaveBeenCalledWith(true);
@@ -173,7 +173,7 @@ it('keeps the submitted model visible through catalog changes, cancels and ignor
     catalog.mockResolvedValue({ ok: true, value: [] });
     await act(async () => { window.dispatchEvent(new Event(hyperModelsChanged)); });
     expect(container.querySelector('.ha-composer-footer')?.textContent).toContain('Studio');
-    expect(container.querySelector('.ha-composer-footer')?.textContent).toContain('High');
+    expect(container.querySelector('.ha-composer-footer')?.textContent).toContain('Default');
     await click('Stop building');
     expect(cancel).toHaveBeenCalledOnce();
     send(source, false, 'finish');

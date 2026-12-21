@@ -78,7 +78,7 @@ export function HyperBotsView({ state, outbox, actions, userId }: { state: Hyper
   const bot = room?.kind === 'direct' ? members[0] : undefined, name = bot?.name ?? room?.name ?? 'Hyper-Bot';
   const readyState = { ...state, snapshot };
   const sidebar = <HyperBotSidebar settings={settings} roomId={snapshot.roomId} summaries={state.summaries} connections={snapshot.connections} busy={state.saving} onSelect={id => { setModal(null); actions.select(id); }} onCreate={() => setModal('create')} onGroup={() => setModal('group')} onVault={() => setModal('vault')} />;
-  return <div data-hyper-bot className="hyper-bot-screen app" ref={root}>
+  return <div data-hyper-bot data-hyper-drop-zone className="hyper-bot-screen app" ref={root}>
     {chromePanel ? createPortal(<div data-hyper-bot className="hb-chrome-panel">{sidebar}</div>, chromePanel) : sidebar}
     <HyperBotChat key={snapshot.roomId} state={readyState} outbox={outbox} actions={actions} bot={bot} name={name} members={members} detailsOpen={detailsOpen} onDetails={() => toggleDetails(!detailsOpen)} onSettings={() => setModal('settings')} onGroup={() => setModal('group')} />
     {detailsOpen && <>

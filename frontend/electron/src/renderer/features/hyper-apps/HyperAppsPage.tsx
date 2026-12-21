@@ -91,7 +91,7 @@ function HyperAppWorkspace({ prefix }: { prefix: string }) {
     } catch { setFailed(true); return false; }
   }
   function home() { select(undefined); setFailed(false); setShelf(hyperReadShelf(prefix)); }
-  return <div className="hyper-apps">
+  return <div className="hyper-apps" data-hyper-drop-zone>
     {(failed || shelf.failed) && <div role="alert">{tr(failed ? 'hyperApps.storageFailed' : 'hyperApps.readFailed')}</div>}
     {active ? <HyperAppStudio scope={prefix + active.app.id} initial={active.app} template={active.template} home={home} persist={persist} /> :
       <HyperAppLauncher apps={shelf.apps} open={app => select({ app })}

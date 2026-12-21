@@ -19,6 +19,7 @@ import { HyperDirectionalLines } from '@/lib/HyperDirectionalLines';
 import { HyperBotOpenUi } from './HyperBotOpenUi';
 import { HyperBotMessageActions, HyperBotMessageEditor, hyperBotWriteClipboard } from './HyperBotMessageActions';
 import { HyperBotsOutbox, hyperBotsEditable, type HyperBotsEditOutcome, type HyperBotsEditSession } from './HyperBotsController';
+import { hyperModelName } from '@/components/HyperModelCatalog';
 const clock = (iso: string, timeFormat: Intl.DateTimeFormat) => { const date = new Date(iso); return isNaN(date.getTime()) ? '' : timeFormat.format(date); };
 const MessageMarkdown = memo(HyperMarkdown);
 const HyperBotMessageFiles = memo(function HyperBotMessageFiles({ message, bots }: { message: HyperBotsMessage; bots: HyperBotConfig[] }) {
@@ -147,7 +148,7 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
           const direction = textDirection(message.text);
           return <Fragment key={message.id}><article data-message-id={message.id} className={cn('bubble-wrap', user ? 'is-right' : 'is-left', !user && message.openui && 'has-openui')} aria-label={user ? tr('hyperBots.message.you') : botName(message.author.kind === 'bot' ? message.author.botId : '')} tabIndex={0}>
           <div className={cn('bubble', user ? 'is-user' : 'is-agent', group.messages.length > 1 && (index === 0 ? 'is-first' : index === group.messages.length - 1 ? 'is-last' : 'is-mid'))}>
-            {message.model && !message.interaction && <span className="bubble__model"><bdi dir="ltr">{hyperDecode(message.model).id}</bdi></span>}
+            {message.model && !message.interaction && <span className="bubble__model" title={hyperDecode(message.model).id}><bdi dir="ltr">{hyperModelName(hyperDecode(message.model).id)}</bdi></span>}
             {message.secretRequest && message.runId && message.author.kind === 'bot' && <HyperBotSecretRequestCard
               request={message.secretRequest} requestId={message.id} runId={message.runId} botId={message.author.botId} />}
             {!!message.text && (user ? <p className="bubble__plain" dir={direction ?? 'auto'}><HyperDirectionalLines text={message.text} render={message.interaction ? undefined : line => <HyperBotRichText text={line} bots={snapshot.settings.bots} />} /></p> : <MessageMarkdown content={message.text} className="md" directional />)}

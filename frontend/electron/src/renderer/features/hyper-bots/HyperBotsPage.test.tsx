@@ -102,8 +102,8 @@ it('shows the room, one closed Connections dropdown, transcript, run status and 
   expect(html).toContain('<bdi>Scribe</bdi> could not finish: <bdi>Jira returned 401.</bdi>');
   expect(html).toContain('Mention @scout or @scribe to pick a bot; no mention = all bots in the room.');
   expect(html).toContain('aria-label="Refresh"');
-  expect(html).toMatch(/<button(?=[^>]*role="combobox")(?=[^>]*aria-label="Model for this message")[^>]*>/);
-  expect(html).toMatch(/<span[^>]*data-slot="select-value"[^>]*>Bot default<\/span>/);
+  expect(html).toMatch(/<button(?=[^>]*class="hyper-model-trigger")(?=[^>]*aria-label="Model for this message")[^>]*>/);
+  expect(html).toMatch(/<span class="hyper-model-trigger-name"[^>]*>Bot default<\/span>/);
   expect(render({ snapshot: null, phase: 'unavailable', syncError: 'Refused.' })).toContain('Bots could not be opened. Refused.');
   expect(render({ error: 'The room did not answer.' })).toContain('The room did not answer.');
 });
@@ -159,7 +159,7 @@ it('audit #2: the composer reads the draft from the outbox, so a remount after s
   outbox.setDraft('ops', 'File OPS-1');
   outbox.setModel('gpt-y');
   const textarea = (html: string) => html.match(/<textarea[^>]*>([^<]*)<\/textarea>/)?.[1];
-  const selectedModel = (html: string) => html.match(/<span[^>]*data-slot="select-value"[^>]*>([^<]*)<\/span>/)?.[1];
+  const selectedModel = (html: string) => html.match(/<span class="hyper-model-trigger-name"[^>]*>([^<]*)<\/span>/)?.[1];
   const before = render({}, outbox);
   expect(textarea(before)).toBe('File OPS-1');
   expect(selectedModel(before)).toBe('gpt-y');
@@ -208,11 +208,11 @@ it('settings edit instructions and model, and update approval switches when perm
   });
   expect(onChange.mock.calls[0][0]).toMatchObject({ id: 'scribe', instructions: 'Be brief.' });
   const model = <HyperBotModelSelect id="scout" model="" models={['gpt-y']} defaultModel="gpt-x" onChange={onChange} />;
-  expect(renderToStaticMarkup(model)).toContain('Endpoint default (gpt-x)');
+  expect(renderToStaticMarkup(model)).toContain('title="Endpoint default · gpt-x"');
   view.draw(model);
-  const select = view.container.querySelector<HTMLButtonElement>('[role=combobox]')!;
-  await act(async () => { select.focus(); select.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); });
-  const option = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(el => el.textContent === 'gpt-y');
+  const select = view.container.querySelector<HTMLButtonElement>('.hyper-model-trigger')!;
+  await act(async () => select.click());
+  const option = [...document.querySelectorAll<HTMLElement>('.hyper-model-list [role=option]')].find(el => el.title === 'gpt-y');
   await act(async () => option!.click());
   expect(onChange.mock.calls[1][0]).toBe('gpt-y');
   const tool = all(form, element => element.props.label === 'Ask before: Read Outlook calendar')[0];

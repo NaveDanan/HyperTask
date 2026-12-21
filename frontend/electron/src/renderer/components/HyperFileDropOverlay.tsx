@@ -1,12 +1,16 @@
 // Adapted from t3code's WorkspaceFileDropOverlay, Copyright (c) 2026 T3 Tools Inc., MIT License.
 // See features/settings/appearance/NOTICE.md.
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Paperclip } from 'lucide-react';
 import { useTr } from '@/i18n';
 import { HyperTabKeyContext } from '@/features/tabs/HyperTabGuards';
 import { useTabsStore } from '@/features/tabs/tabs-store';
 import './HyperFileDropOverlay.css';
+
+/** Pages mark their content area with this attribute; the overlay covers it, not the window chrome. */
+export const hyperDropZone = 'data-hyper-drop-zone';
+type Box = { top: number; left: number; width: number; height: number };
 
 /** Tracks native file drags across nested elements, including outside the composer. */
 export function HyperFileDropOverlay({ onFiles, enabled: available = true }: { onFiles: (files: File[]) => void; enabled?: boolean }) {
@@ -16,6 +20,8 @@ export function HyperFileDropOverlay({ onFiles, enabled: available = true }: { o
   const active = useTabsStore(state => tabKey === undefined || state.tabs[state.currentIndex]?.key === tabKey);
   const enabled = available && active;
   const [dragging, setDragging] = useState(false);
+  const [box, setBox] = useState<Box>();
+  const anchor = useRef<HTMLSpanElement>(null);
   const callback = useRef(onFiles);
   callback.current = onFiles;
   useEffect(() => {
@@ -63,7 +69,31 @@ export function HyperFileDropOverlay({ onFiles, enabled: available = true }: { o
       clear();
     };
   }, [enabled]);
-  return dragging && enabled ? createPortal(<div className="hyper-file-drop-overlay" data-hyper-file-drop-overlay="true">
-    <div role="status"><Paperclip aria-hidden="true" />{tr('hyperBots.composer.dropFiles')}</div>
-  </div>, document.body) : null;
+  const show = dragging && enabled;
+  // Follow the page's content area while a drag is in progress.
+  useLayoutEffect(() => {
+    if (!show) return;
+    const zone = anchor.current?.closest<HTMLElement>(`[${hyperDropZone}]`);
+    if (!zone) return setBox(undefined);
+    const measure = () => {
+      const rect = zone.getBoundingClientRect();
+      setBox({ top: rect.top, left: rect.left, width: rect.width, height: rect.height });
+    };
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+    observer?.observe(zone);
+    window.addEventListener('resize', measure);
+    return () => { observer?.disconnect(); window.removeEventListener('resize', measure); };
+  }, [show]);
+  return <>
+    <span ref={anchor} hidden />
+    {show && createPortal(<div className="hyper-file-drop-overlay" data-hyper-file-drop-overlay="true" data-scoped={box ? true : undefined}
+      style={box && { top: box.top, left: box.left, width: box.width, height: box.height }}>
+      <div className="hyper-file-drop-card" role="status">
+        <span className="hyper-file-drop-icon"><Paperclip aria-hidden="true" /></span>
+        <strong>{tr('hyperBots.composer.dropFiles')}</strong>
+        <span className="hyper-file-drop-hint">{tr('hyperBots.composer.dropHint')}</span>
+      </div>
+    </div>, document.body)}
+  </>;
 }

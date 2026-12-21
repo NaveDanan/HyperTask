@@ -17,7 +17,7 @@ function useHyperBotModel({ id, model, models, defaultModel, onChange }: HyperBo
   const choice = hyperDecode(model || defaultModel || '');
   const owner = groups?.find(group => group.id === choice.endpoint);
   const picker = <HyperModelPicker groups={groups} label={tr('hyperBots.engine.modelOf', { namedArgs: { id } })} model={model} models={models}
-    defaultLabel={defaultModel ? tr('hyperBots.engine.endpointModel', { namedArgs: { model: defaultModel } }) : tr('hyperBots.common.endpointDefault')}
+    defaultLabel={tr('hyperBots.common.endpointDefault')}
     fallback={defaultModel} onModel={onChange} />;
   return { picker, owner, choice, loading: !groups };
 }

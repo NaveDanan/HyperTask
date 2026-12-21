@@ -41,7 +41,7 @@ it('renders direct chats with native details, tool-derived empty text, exact com
   expect(html).toContain('data-hyper-bot'); expect(html).toContain('Hyper-Bot');
   expect(html).toContain('Reads your Outlook calendar and mail'); expect(html).toContain('aria-label="Message Scout"');
   expect(html).toContain('<p class="notice is-warn">Endpoint disabled.</p>');
-  expect(html).toContain('HyperTask AI endpoint'); expect(html).toContain('Endpoint default (model-a)');
+  expect(html).toContain('HyperTask AI endpoint'); expect(html).toContain('title="Endpoint default · model-a"');
   expect(html).toContain('Endpoint disabled.');
   expect(html).toContain('>Tools</button>'); expect(html).toContain('>Activity</button>');
   expect(html).not.toContain('Mention @'); expect(html).not.toMatch(/microphone|voice chat|>Share</i);

@@ -36,7 +36,8 @@ async function mount(data: HyperModelGroup[], enabled = true) {
       trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     });
   };
-  return { container, catalog, render, open, unmount: () => act(() => { root.unmount(); container.remove(); }) };
+  const pick = async () => act(async () => container.querySelector<HTMLButtonElement>('.hyper-model-trigger')!.click());
+  return { container, catalog, render, open, pick, unmount: () => act(() => { root.unmount(); container.remove(); }) };
 }
 const buttons = (selector: string) => [...document.querySelectorAll<HTMLElement>(selector)];
 const click = async (element: HTMLElement) => act(async () => element.click());
@@ -64,23 +65,23 @@ it('replaces the retired testing choice, groups visible models and remembers end
     expect(result.transport.model).toBe('basic');
     expect(result.privacy).toContain('Work');
     expect(localStorage.getItem(key)).toBeNull();
-    expect(ui.container.querySelector('[aria-label="Thinking"]')).toBeNull();
-    await ui.open('[data-slot=combobox-trigger]');
-    expect(buttons('[data-slot=combobox-item]')).toHaveLength(3);
-    expect(document.querySelector('[data-slot=combobox-list]')?.textContent).not.toContain('hidden');
-    const matches = buttons('[data-slot=combobox-item]');
+    expect(ui.container.querySelector('[aria-label="Reasoning effort"]')).toBeNull();
+    await ui.pick();
+    expect(buttons('.hyper-model-list [role=option]')).toHaveLength(3);
+    expect(document.querySelector('.hyper-model-list')?.textContent).not.toContain('hidden');
+    const matches = buttons('.hyper-model-list [role=option]');
     await click(matches.at(-1)!);
     expect(result.privacy).toContain('OpenCode');
     expect(hyperDecode(result.transport.model)).toMatchObject({ endpoint: groups[1].id, id: 'custom' });
-    await ui.open('[aria-label="Thinking"]');
+    await ui.open('[aria-label="Reasoning effort"]');
     const levels = buttons('.hyper-effort-menu [role=option]');
-    expect(levels.map(item => item.textContent)).toEqual(['Model default', 'Low', 'Maximum']);
+    expect(levels.map(item => item.textContent)).toEqual(['Default', 'Low', 'Maximum']);
     await click(levels[1]);
     const selected = hyperEncode({ endpoint: groups[1].id, id: 'custom', effort: 'low' });
     expect(localStorage.getItem(key)).toBe(selected);
     await ui.render(true, 'second');
     expect(result.transport.model).toBe(selected);
-    expect(ui.container.querySelector('[aria-label="Thinking"] [data-slot=select-value]')?.textContent).toBe('Low');
+    expect(ui.container.querySelector('[aria-label="Reasoning effort"] [data-slot=select-value]')?.textContent).toBe('Low');
   } finally { ui.unmount(); }
 });
 
@@ -113,24 +114,24 @@ it('searches endpoints, changes the current effort and preserves Fast', async ()
   localStorage.setItem(key, hyperEncode({ endpoint: 'primary', id: 'custom', effort: 'high', fast: true }));
   const ui = await mount(groups);
   try {
-    await ui.open('[data-slot=combobox-trigger]');
+    await ui.pick();
     const input = document.querySelector<HTMLInputElement>('[aria-label="Search models or endpoints"]')!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'work');
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    const matches = buttons('[data-slot=combobox-item]');
+    const matches = buttons('.hyper-model-list [role=option]');
     expect(matches).toHaveLength(2);
     await click(matches[1]);
-    await ui.open('[aria-label="Thinking"]');
+    await ui.open('[aria-label="Reasoning effort"]');
     await click(buttons('.hyper-effort-menu [role=option]').find(item => item.textContent === 'Low')!);
     expect(hyperDecode(result.transport.model)).toEqual({ endpoint: 'primary', id: 'custom', effort: 'low', fast: true });
-    await ui.open('[data-slot=combobox-trigger]');
-    await click(buttons('[data-slot=combobox-item]').find(item => item.querySelector('.hyper-model-row-name')?.textContent === 'basic')!);
+    await ui.pick();
+    await click(buttons('.hyper-model-list [role=option]').find(item => item.querySelector('.hyper-model-name')?.textContent === 'basic')!);
     expect(result.transport.model).toBe('basic');
-    expect(ui.container.querySelector('[aria-label="Thinking"]')).toBeNull();
-    await ui.open('[data-slot=combobox-trigger]');
-    await click(buttons('[data-slot=combobox-item]').find(item => item.title === 'custom')!);
+    expect(ui.container.querySelector('[aria-label="Reasoning effort"]')).toBeNull();
+    await ui.pick();
+    await click(buttons('.hyper-model-list [role=option]').find(item => item.title === 'custom')!);
     expect(hyperDecode(result.transport.model).effort).toBe('low');
   } finally { ui.unmount(); }
 });

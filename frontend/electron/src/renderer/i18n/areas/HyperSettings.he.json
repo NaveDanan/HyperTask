@@ -88,7 +88,18 @@
       "filterLevel": "סינון מודלים לפי רמת חשיבה",
       "searchModels": "חיפוש מודלים או נקודות קצה",
       "noMatches": "לא נמצאו מודלים מתאימים",
-      "allLevels": "כל המודלים"
+      "allLevels": "כל המודלים",
+      "allModels": "כל המודלים",
+      "favorites": "מועדפים",
+      "older": "מודלים ישנים",
+      "hideOlder": "הסתרת מודלים ישנים",
+      "addFavorite": "הוספה למועדפים",
+      "removeFavorite": "הסרה מהמועדפים",
+      "providers": "ספקים",
+      "noFavorites": "סמנו מודל בכוכב כדי שיופיע כאן.",
+      "effort": "מאמץ חשיבה",
+      "defaultEffort": "ברירת מחדל",
+      "otherModels": "מודלים אחרים"
     },
     "aiPage": {
       "couldNotLoadAiSettingsEnter": "לא הצלחנו לטעון את הגדרות ה-AI. יש להזין מחדש את פרטי נקודת הקצה.",

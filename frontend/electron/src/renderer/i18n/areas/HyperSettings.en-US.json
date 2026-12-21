@@ -88,7 +88,18 @@
       "filterLevel": "Filter models by thinking level",
       "searchModels": "Search models or endpoints",
       "noMatches": "No matching models",
-      "allLevels": "All models"
+      "allLevels": "All models",
+      "allModels": "All models",
+      "favorites": "Favorites",
+      "older": "Older models",
+      "hideOlder": "Hide older models",
+      "addFavorite": "Add to favorites",
+      "removeFavorite": "Remove from favorites",
+      "providers": "Providers",
+      "noFavorites": "Star a model to keep it here.",
+      "effort": "Reasoning effort",
+      "defaultEffort": "Default",
+      "otherModels": "Other models"
     },
     "aiPage": {
       "couldNotLoadAiSettingsEnter": "Could not load AI settings. Enter the endpoint settings again.",

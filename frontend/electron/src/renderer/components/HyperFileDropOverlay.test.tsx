@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { HyperFileDropOverlay } from './HyperFileDropOverlay';
+import { HyperFileDropOverlay, hyperDropZone } from './HyperFileDropOverlay';
 import { HyperTabKeyContext } from '@/features/tabs/HyperTabGuards';
 
 it('tracks nested native drags, attaches once on drop and ignores element drags', async () => {
@@ -35,4 +35,25 @@ it('tracks nested native drags, attaches once on drop and ignores element drags'
     await act(() => root.render(<HyperFileDropOverlay onFiles={onFiles} enabled={false} />));
     await drag('dragenter'); expect(visible()).toBe(false);
   } finally { await act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+});
+
+it('covers the marked page content area with a hint instead of the whole window', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const zone = document.body.appendChild(document.createElement('main'));
+  zone.setAttribute(hyperDropZone, '');
+  zone.getBoundingClientRect = () => ({ top: 50, left: 490, width: 1400, height: 940 }) as DOMRect;
+  const host = zone.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  try {
+    await act(() => root.render(<HyperFileDropOverlay onFiles={vi.fn()} />));
+    await act(() => {
+      const event = new Event('dragenter', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: { types: ['Files'], files: [] } });
+      host.dispatchEvent(event);
+    });
+    const overlay = document.querySelector<HTMLElement>('[data-hyper-file-drop-overlay]')!;
+    expect(overlay.dataset.scoped).toBe('true');
+    expect([overlay.style.top, overlay.style.left, overlay.style.width, overlay.style.height]).toEqual(['50px', '490px', '1400px', '940px']);
+    expect(overlay.textContent).toBe('Drop files to attach' + 'Images and documents, up to 16 MB each');
+  } finally { await act(() => root.unmount()); zone.remove(); vi.unstubAllGlobals(); }
 });
