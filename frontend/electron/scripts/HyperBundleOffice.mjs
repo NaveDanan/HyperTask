@@ -79,7 +79,8 @@ export default async function bundleOffice({ electronPlatformName, appOutDir }) 
     await writeFile(path.join(interpreter, 'python313._pth'), 'python313.zip\n.\n../src\nLib/site-packages\nimport site\n');
     const requirements = path.join(temp, 'requirements.txt');
     run('uv', ['export', '--project', runtime, '--locked', '--no-dev', '--no-emit-project', '--output-file', requirements, '--quiet']);
-    run('uv', ['pip', 'install', '--target', path.join(interpreter, 'Lib', 'site-packages'), '--python-version', '3.13',
+    // System certificates let uv download through a TLS-inspecting proxy; --require-hashes still pins every wheel.
+    run('uv', ['pip', 'install', '--system-certs', '--target', path.join(interpreter, 'Lib', 'site-packages'), '--python-version', '3.13',
       '--require-hashes', '--only-binary', ':all:', '--no-deps', '--link-mode', 'copy', '-r', requirements]);
     // An administrative image extracts the vendor MSI without registering Office or touching user settings.
     // msiexec requires the quotes around the property value, not the whole TARGETDIR argument.
