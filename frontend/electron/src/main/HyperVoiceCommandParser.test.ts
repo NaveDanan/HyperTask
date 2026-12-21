@@ -3,7 +3,7 @@ import type { HyperAssistantPerson } from '@shared/HyperAssistant';
 import { hyperBotsWithDirectRooms, type HyperBotsSettings } from '@shared/HyperBots';
 import { DEFAULT_HYPER_VOICE_REPLACEMENTS } from '@shared/HyperVoiceReplacements';
 import { HyperPeopleResolver } from './HyperPeopleResolver';
-import { HyperVoiceCommandParser } from './HyperVoiceCommandParser';
+import { HyperVoiceCommandParser, hyperOutlookPersonArguments } from './HyperVoiceCommandParser';
 
 const AARON: HyperAssistantPerson = {
   name: 'Aaron Mitchell',
@@ -178,6 +178,101 @@ describe('HyperVoiceCommandParser', () => {
     expect(plan.people).toMatchObject([{ query: 'ערן בזל', selected: sender, role: 'from' }]);
     expect(plan.missingTools).not.toContain('outlook_send_message');
   });
+
+  it.each([
+    'בשלושת הימים האחרונים', 'משני השבועות האחרונים', 'בשתי השעות האחרונות',
+    'בארבעת החודשים האחרונים', 'במהלך השבוע שעבר', 'מאתמול', 'בשבועיים האחרונים',
+    'ב-30 הימים האחרונים', 'בחצי השעה האחרונה', 'שבוע הבא', 'ובנושא התקציב',
+  ])('keeps "%s" outside the spoken sender and preserves typed mail filters', async tail => {
+    const sender = { ...DANA_HE, name: 'ערן בזל' };
+    const text = `חפש מיילים מערן בזל ${tail}`;
+    const plan = await makeParser({ directory: [sender] }).parse({ text, settings: SETTINGS, signedIn: true });
+    expect(plan.people).toMatchObject([{ query: sender.name, selected: sender, role: 'from', sourceSpan: { text: sender.name } }]);
+    expect(plan.canonicalText).toContain(`(mailto:${sender.email}) ${tail}`);
+
+    const filters = { since: '2026-12-18', before: '2026-12-21', subject: 'תקציב', unreadOnly: true, max: 10 };
+    for (const args of [filters, { ...filters, from: `מערן בזל ${tail}` }]) {
+      expect(hyperOutlookPersonArguments('outlook_list_messages', args, text)).toEqual({ ...filters, from: sender.name });
+    }
+    expect(hyperOutlookPersonArguments('outlook_search_people', { query: `ערן בזל ${tail}` }, text)).toEqual({ query: sender.name });
+  });
+
+  it.each([
+    ['שלח מייל לנווה דנן וייס על הפגישה', 'נווה דנן וייס', 'נווה דנן וייס', 'to'],
+    ['שלח מייל לדנן וייס נווה על הפגישה', 'דנן וייס נווה', 'נווה דנן וייס', 'to'],
+    ['שלח מייל לדנן וייס נווה על הפגישה', 'דנן וייס נווה', 'Nave Danan Weiss', 'to'],
+    ['שלח מייל לשני ורדי כהן בנושא הדוח', 'שני ורדי כהן', 'שני ורדי כהן', 'to'],
+    ['חפש מיילים מיעל כהן וינר בשלושת הימים האחרונים', 'יעל כהן וינר', 'יעל כהן וינר', 'from'],
+  ])('preserves a ו in a compound name in %s', async (text, query, name, role) => {
+    const person = { ...DANA_HE, name };
+    const plan = await makeParser({ directory: [person] }).parse({ text, settings: SETTINGS, signedIn: true });
+    expect(plan.people).toMatchObject([{ query, role, selected: person, sourceSpan: { text: query } }]);
+    expect(hyperOutlookPersonArguments('outlook_search_people', {}, text)).toEqual({ query });
+    if (role === 'from') expect(hyperOutlookPersonArguments('outlook_list_messages', {}, text)).toEqual({ from: query });
+  });
+
+  it('resolves the entire name before a possible list and keeps duplicate matches unselected', async () => {
+    const name = 'יעל כהן וולף לוי';
+    const matches = ['one', 'two'].map(id => ({ ...DANA_HE, name, email: `${id}@corp.example` }));
+    const request = vi.fn(async (_op: string, { queries }: { queries: string[] }) => ({
+      people: queries[0] === name ? matches : [], cutShort: false,
+    }));
+    const plan = await new HyperVoiceCommandParser({ peopleResolver: new HyperPeopleResolver({ request } as never) })
+      .parse({ text: `שלח מייל ל${name} על התקציב`, settings: SETTINGS, signedIn: true });
+    expect(request.mock.calls.map(([, args]) => args.queries[0])).toEqual([name]);
+    expect(plan.people).toMatchObject([{ query: name, status: 'ambiguous', selected: null }]);
+    expect(plan.canonicalText).not.toContain('mailto:');
+  });
+
+  it('does not select a shorter contact when the compound surname is unknown', async () => {
+    const plan = await makeParser({ directory: [{ ...DANA_HE, name: 'נווה דנן' }] })
+      .parse({ text: 'שלח מייל לנווה דנן וייס על הפגישה', settings: SETTINGS, signedIn: true });
+    expect(plan.people).toMatchObject([{ query: 'נווה דנן וייס', status: 'unresolved', selected: null }]);
+  });
+
+  it('does not split an inconclusive directory lookup into separate recipients', async () => {
+    const request = vi.fn(async () => ({ people: [], cutShort: true }));
+    const plan = await new HyperVoiceCommandParser({ peopleResolver: new HyperPeopleResolver({ request } as never) })
+      .parse({ text: 'שלח מייל לנווה דנן וייס על הפגישה', settings: SETTINGS, signedIn: true });
+    expect(request).toHaveBeenCalledOnce();
+    expect(plan.people).toMatchObject([{ query: 'נווה דנן וייס', cutShort: true, selected: null }]);
+  });
+
+  it('keeps a compound surname intact inside a list with a plain mention', async () => {
+    const person = { ...DANA_HE, name: 'נווה דנן וייס', email: 'nave@corp.example' };
+    const plan = await makeParser({ directory: [person, DANA_HE] }).parse({
+      text: 'קבע פגישה עם @נווה דנן וייס ודנה כהן בשבוע הבא', settings: SETTINGS, signedIn: true,
+    });
+    expect(plan.people).toMatchObject([
+      { id: 'person-1', selected: person, sourceSpan: { text: '@נווה דנן וייס' } },
+      { id: 'person-2', selected: DANA_HE, sourceSpan: { text: 'דנה כהן' } },
+    ]);
+    expect(plan.normalizedText).toBe('@abby קבע פגישה עם @נווה דנן וייס ו @דנה כהן בשבוע הבא');
+  });
+
+  it('keeps an ambiguous short second recipient for confirmation', async () => {
+    const plan = await makeParser().parse({ text: 'שלח מייל לישראל ישראלי ודנה על הפגישה', settings: SETTINGS, signedIn: true });
+    expect(plan.people).toMatchObject([{ selected: ISRAEL }, { query: 'דנה', status: 'ambiguous', selected: null }]);
+  });
+
+  it('distinguishes two given names from a two-word name using the directory', async () => {
+    const parser = makeParser({ directory: [ISRAEL, DANA_HE, { ...AARON, name: 'ישראל וייס' }] });
+    const parse = (names: string) => parser.parse({ text: `שלח מייל ל${names} על הפגישה`, settings: SETTINGS, signedIn: true });
+    expect((await parse('ישראל וייס')).people).toMatchObject([{ query: 'ישראל וייס', status: 'exact' }]);
+    expect((await parse('ישראל ודנה')).people).toMatchObject([{ query: 'ישראל' }, { query: 'דנה', selected: DANA_HE }]);
+  });
+
+  it.each([
+    ['שלח מייל לישראל ישראלי ודנה כהן על התקציב', 'to'],
+    ['שלח מייל לישראל ישראלי ולדנה כהן על התקציב', 'to'],
+    ['חפש מיילים מישראל ישראלי ומדנה כהן בשלושת הימים האחרונים', 'from'],
+  ])('keeps distinct people in %s', async (text, role) => {
+    const plan = await makeParser().parse({ text, settings: SETTINGS, signedIn: true });
+    expect(plan.people).toMatchObject([{ selected: ISRAEL, role }, { selected: DANA_HE, role }]);
+    expect(hyperOutlookPersonArguments('outlook_search_people', {}, text)).toEqual({});
+    expect(hyperOutlookPersonArguments('outlook_list_messages', {}, text)).toEqual({});
+  });
+
   it('parses the signature English meeting command, resolves Abby + Aaron Mitchel, and flags missing write tools', async () => {
     const parser = makeParser();
     const plan = await parser.parse({

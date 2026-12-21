@@ -27,15 +27,16 @@ it('uses OpenUI arithmetic with numeric inputs', () => {
   expect(hyperCalculate('a / (b - 2) + 3', [500, 2])).toBeUndefined();
 });
 
-it('requests one repair for a missing project widget and streams the replacement', async () => {
-  const fixed = source.replace(timer, 'work = HyperProject("This week","upcoming")');
+it('requests one repair for a missing project widget and preserves the existing widgets', async () => {
+  const updatedHeader = header.replace('[work,list]', '[work,list,project]');
+  const fixed = [updatedHeader, timer, list, 'project = HyperProject("This week","upcoming")'].join('\n');
   const stream = vi.fn<HyperBotsOpenAIEngine['stream']>();
   stream.mockImplementationOnce(async (_, __, emit) => emit(source))
-    .mockImplementationOnce(async (_, __, emit) => { emit(header + '\n'); emit(fixed.slice(header.length + 1)); });
+    .mockImplementationOnce(async (_, __, emit) => { emit(updatedHeader + '\n'); emit(fixed.slice(updatedHeader.length + 1)); });
   const updates = vi.fn();
   expect(await buildHyperApp({ ...endpointInput, request: 'Add my project', linked: true, previous: source }, updates, new AbortController().signal, { stream })).toEqual(fixed);
   expect(stream.mock.calls[1]![1]).toContain('Include a HyperProject');
-  expect(updates).toHaveBeenLastCalledWith(fixed, true);
+  expect(updates).toHaveBeenLastCalledWith(fixed, true, 'finish');
 });
 
 it('repairs a program that only exceeds the size limit after serialization', async () => {
@@ -88,7 +89,7 @@ it('streams an endpoint build across arbitrary chunk boundaries and repairs inva
   expect(requests[1]).toContain(requests[0] + '\nYour last output was rejected.');
   expect(update).toHaveBeenCalledWith('', true);
   expect(update).toHaveBeenCalledWith(header + '\n', true);
-  expect(update).toHaveBeenLastCalledWith(source, true);
+  expect(update).toHaveBeenLastCalledWith(source, true, 'finish');
 });
 it('cancels a pending endpoint reader without retrying', async () => {
   const abort = new AbortController();

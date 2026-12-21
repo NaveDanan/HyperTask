@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity, ArrowLeft, ArrowUp, FileCheck2, Users, Grid2X2, Flag, PenLine, Presentation, BookOpen, Box, ChartNoAxesCombined, CircleCheckBig,
+  Activity, ArrowLeft, FileCheck2, Users, Grid2X2, Flag, PenLine, Presentation, BookOpen, Box, ChartNoAxesCombined, CircleCheckBig,
   Clock3, Coffee, Heart, LayoutGrid, Leaf, Link2, LoaderCircle, Moon, Music, Pencil, Plane, Plus,
-  Sparkles, Square, Sun, Target, Trash2, Wallet, Zap,
+  Sun, Target, Trash2, Wallet, Zap,
 } from 'lucide-react';
 import type { UserProfilePB } from '@shared/protobuf/hyper-user/user_profile_pb';
 import { parseHyperApp, type HyperAppInfo, type HyperAppProgram } from '@shared/HyperAppProgram';
 import { useI18nStore, useTr } from '@/i18n';
 import { HyperAppLanguage, hyperAppCaptions, hyperDetectAppLanguage, type HyperAppLocale } from './HyperAppLocale';
-import { HyperAppEditor } from './HyperAppEditor';
+import type { HyperAppActivity } from '@shared/HyperApps';
+import { HyperAppComposer, hyperAppPhase } from './HyperAppComposer';
 import { hyperConnectApp, hyperLocalApp } from './HyperLocalApp';
 import { useHyperAppFiles } from './useHyperAppFiles';
 import { useHomeStore } from '@/features/home/home-store';
@@ -21,6 +22,7 @@ import { useHyperAppModels } from './HyperAppModels';
 import './HyperApps.css';
 import './HyperAppOffice.css';
 import './HyperAppResources.css';
+import './HyperAppComposer.css';
 
 const icons = { sun: Sun, moon: Moon, pulse: Activity, book: BookOpen, leaf: Leaf, bolt: Zap, chart: ChartNoAxesCombined,
   wallet: Wallet, check: CircleCheckBig, clock: Clock3, coffee: Coffee, target: Target, plane: Plane, music: Music, heart: Heart, box: Box,
@@ -105,15 +107,15 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
   const [editing, edit] = useState(!!template || !initial.source);
   const files = useHyperAppFiles(scope, editing, !!initial.source && !template);
   const desktop = useI18nStore(s => s.locale);
-  const [local, setLocal] = useState(true);
+  const [undo, remember] = useState<{ before: HyperSavedApp; request?: string; files: typeof files.files }>();
   const [deleting, confirmDelete] = useState(false);
   const [text, setText] = useState('');
   const [pending, setPending] = useState('');
   const [error, setError] = useState('');
   const [preview, setPreview] = useState<HyperAppProgram>();
-  const [repairing, setRepairing] = useState(false);
+  const [activity, report] = useState<HyperAppActivity[]>([]);
+  const [model, setModel] = useState('');
   const run = useRef<string | undefined>(undefined);
-  const transcript = useRef<HTMLDivElement>(null);
   const project = useHyperAppProjects(app.projectId);
   const current = useMemo(() => app.source ? parseHyperApp(app.source) : undefined, [app.source]);
   const design = preview ?? current;
@@ -121,7 +123,7 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
     ? [design.name, design.subtitle, ...design.widgets.map(widget => widget.title)].join(' ') : text, desktop);
   const program = useMemo(() => design && hyperAppCaptions(design, locale), [design, locale]);
   const busy = !!pending;
-  const models = useHyperAppModels(busy, !local && editing);
+  const models = useHyperAppModels(busy, editing);
   useHyperUnsavedGuard(busy || app !== saved || !!text || files.dirty || files.working);
 
   function abort() {
@@ -130,22 +132,32 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
     if (id) void window.hypertask.hyperApps.cancel(id).catch(() => {});
   }
   useEffect(() => abort, []);
-  useEffect(() => {
-    if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
-  }, [pending, error, editing, app.history]);
-
-  function revise(next: HyperAppProgram, request?: string, onDevice = local) {
+  function revise(next: HyperAppProgram, request?: string, details?: {
+    model: string; activity: HyperAppActivity[]; duration: number;
+  }) {
     const data = current ? hyperReviseAppData(app.data, current, next) : app.data;
     if (!data) return false;
-    const answer = [onDevice && tr('hyperApps.localDraft'), next.name, next.subtitle].filter(Boolean).join(' · ');
+    const answer = [next.name, next.subtitle].filter(Boolean).join(' · ');
+    const turn = request && { request, answer, ...details, model: details?.model ?? tr('hyperApps.localDraft') };
+    remember({ before: app, request, files: files.files });
     setApp({ ...app, data, source: next.source,
-      history: request ? [...app.history, { request, answer }].slice(-20) : app.history });
+      history: turn ? [...app.history, turn].slice(-20) : app.history });
     setError('');
     return true;
   }
+
+  function restore() {
+    if (!undo || busy || undo.files !== files.files) return;
+    setApp(undo.before);
+    setText(text || undo.request || '');
+    remember(undefined);
+    setError('');
+  }
+
   function connect(projectId: string) {
     try {
       const next = current && hyperConnectApp(current, !!projectId, locale);
+      remember({ before: app, files: files.files });
       setApp({ ...app, source: next?.source ?? '', projectId: projectId || undefined });
       setError('');
     } catch { setError(tr('hyperApps.checkFields')); }
@@ -156,23 +168,30 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
     try {
       const next = hyperLocalApp(request, locale, !!app.projectId, current);
       if (next.source === current?.source) return setError(tr('hyperApps.unchanged'));
-      if (!revise(next, request, true)) return setError(tr('hyperApps.logConflict'));
+      if (!revise(next, request)) return setError(tr('hyperApps.logConflict'));
       setText('');
     } catch { setError(tr('hyperApps.checkFields')); }
   }
   async function build() {
-    if (local) return buildLocal();
     const request = text.trim();
     if (!request || run.current || !models.ready) return;
     const api = window.hypertask.hyperApps;
     const id = crypto.randomUUID();
     run.current = id;
-    setText(''); setError(''); setPending(request); setRepairing(false);
+    const started = performance.now();
+    const events: HyperAppActivity[] = [];
+    setText(''); setError(''); setPending(request); setModel(models.identity); report([]);
     let off: (() => void) | undefined;
     try {
       off = api.onProgress(update => {
         if (update.id !== run.current) return;
-        setRepairing(update.repairing);
+        const step = update.activity ?? (update.repairing ? 'repair' : update.source ? 'generate' : undefined);
+        if (step && step !== events.at(-1)) {
+          events.push(step);
+          if (events.length > 32) events.shift();
+          report([...events]);
+        }
+        if (!update.source) return;
         try {
           const next = parseHyperApp(update.source, true);
           // A header alone would replace the loader (or the last usable preview) with an empty app.
@@ -184,7 +203,8 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
       if (run.current !== id) return;
       if (!result.ok) throw new Error(tr('hyperSettings.models.buildFailed'));
       const next = parseHyperApp(result.value);
-      if (!revise(next, request)) throw new Error(tr('hyperApps.logConflict'));
+      if (!revise(next, request, { model: models.identity, activity: events,
+        duration: Math.round((performance.now() - started) / 100) / 10 })) throw new Error(tr('hyperApps.logConflict'));
     } catch (reason) {
       if (run.current === id) { setText(request); setError((reason as Error).message); }
     } finally {
@@ -194,23 +214,25 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
   }
 
   function change(key: string, value: unknown) {
+    remember(undefined);
     const next = { ...app, data: { ...app.data, [key]: value } };
     setApp(next);
     if (!editing && persist(next)) setSaved(next);
   }
   function cancel() {
     abort();
-    files.reset();
+    files.reset(); remember(undefined);
     if (!saved.source) return home();
     setApp(saved); edit(false); setText(''); setError(''); setPending(''); setPreview(undefined);
   }
-  const phase = tr(repairing ? 'hyperApps.repair' : 'hyperApps.building');
+  const phase = tr(hyperAppPhase(activity.at(-1)));
   return <div className="ha-studio" data-color={program?.color ?? 'ocean'} inert={files.working}>
     <header className="ha-row ha-toolbar">
       <button onClick={editing ? cancel : home}><ArrowLeft className="rtl:rotate-180" />{editing && saved.source ? tr('hyperApps.cancel') : tr('hyperWorkspace.sidebar.apps')}</button>
       <span className="grow" />
       {!deleting && <select aria-label={tr('hyperApps.language')} disabled={busy} value={app.locale ?? ''}
         onChange={event => {
+          remember(undefined);
           const next = { ...app, locale: (event.target.value || undefined) as HyperAppLocale | undefined };
           setApp(next);
           if (!editing && persist(next)) setSaved(next);
@@ -222,7 +244,7 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
         <span className="ha-muted">{tr('hyperApps.local')}</span>
         <button className="ha-solid" disabled={busy || !app.source} onClick={async () => {
           if (await files.save({ commit: () => persist(app), rollback: () => persist(saved, !saved.source) })) {
-            setSaved(app); edit(false); setText(''); setError('');
+            setSaved(app); edit(false); remember(undefined); setText(''); setError('');
           }
         }}>{tr('hyperApps.saveApp')}</button>
       </> : deleting ? <>
@@ -237,51 +259,11 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
       </>}
     </header>
     <div className="ha-body">
-      {editing && <aside className="ha-chat">
-        <h2 className="ha-row"><Sparkles />{tr('hyperApps.builder')}</h2>
-        <div className="ha-mode">
-          <button disabled={busy} aria-pressed={local} onClick={() => setLocal(true)}>{tr('hyperApps.offline')}</button>
-          <button disabled={busy} aria-pressed={!local} onClick={() => setLocal(false)}>{tr('hyperApps.model')}</button>
-        </div>
-        <div className="ha-thread" ref={transcript} role="log">
-          <p>{tr(template && !saved.source ? 'hyperApps.templateIntro' : 'hyperApps.intro')}</p>
-          {app.history.map(({ request, answer }, i) => <div key={i}>
-            <p className="ha-bubble" dir="auto">{request}</p><p dir="auto">{answer}</p>
-          </div>)}
-          {busy && <><p className="ha-bubble" dir="auto">{pending}</p><p className="ha-row" role="status"><LoaderCircle aria-hidden="true" className="animate-spin" />{phase}</p></>}
-          {error && <p role="alert">{error}</p>}
-          {error && !local && text && <button onClick={() => { setLocal(true); buildLocal(); }}>{tr('hyperApps.offlineRetry')}</button>}
-        </div>
-        {!busy && <details className="ha-customize">
-          <summary>{tr('hyperApps.localEdit')}</summary>
-          <HyperAppLanguage.Provider value={locale}>
-            <HyperAppEditor key={locale + current?.source} program={current} linked={!!app.projectId} apply={revise} />
-          </HyperAppLanguage.Provider>
-        </details>}
-        <label className="ha-row"><Link2 />
-          <select className="grow" aria-label={tr('hyperApps.chooseProject')} disabled={busy} value={app.projectId ?? ''}
-            onChange={e => connect(e.target.value)}>
-            <option value="">{tr('hyperApps.standalone')}</option>
-            {app.projectId && !project.project && <option value={app.projectId}>{tr('hyperApps.unavailable')}</option>}
-            {project.projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
-        </label>
-        {project.error && <small role="alert">{project.error}</small>}
-        <div className="ha-composer">
-          <textarea autoFocus dir="auto" rows={3} value={text} maxLength={4000} disabled={busy}
-            placeholder={tr(template && !saved.source ? 'hyperApps.adapt' : app.source ? 'hyperApps.revise' : 'hyperApps.describe')} aria-label={tr('hyperApps.describe')}
-            onChange={e => setText(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void build(); } }} />
-          <div className="ha-row justify-end">
-            {!local && models.picker}
-            {busy ? <button aria-label={tr('hyperApps.stop')} onClick={() => {
-              abort(); setText(pending); setPending(''); setPreview(undefined);
-            }}><Square /></button> :
-              <button className="ha-solid" aria-label={tr('hyperApps.send')} disabled={!text.trim() || (!local && !models.ready)} onClick={build}><ArrowUp /></button>}
-          </div>
-        </div>
-        <small className="ha-muted">{local ? tr('hyperApps.offlineHint') : models.privacy}</small>
-      </aside>}
+      {editing && <HyperAppComposer app={app} current={current} locale={locale} template={!!template && !saved.source}
+        models={models} project={project} pending={pending} model={model} activity={activity} error={error}
+        text={text} setText={setText} connect={connect} revise={revise} build={build} buildLocal={buildLocal}
+        undo={undo && undo.files === files.files ? restore : undefined}
+        stop={() => { abort(); setText(pending); setPending(''); setPreview(undefined); }} />}
       <main className="ha-preview" aria-busy={busy} lang={locale} dir={locale === 'he' ? 'rtl' : 'ltr'}>
         {program ? <div className="ha-product">
           <header className="ha-row">

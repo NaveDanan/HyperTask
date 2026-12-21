@@ -12,11 +12,13 @@ export interface HyperAppRequest {
   linked: boolean;
   locale?: 'he' | 'en-US';
   previous?: string;
-  transport: { kind: 'endpoint'; model: string };
+  transport: { kind: 'endpoint'; model: string; tools?: boolean };
 }
+
+export type HyperAppActivity = 'inspect' | 'edit' | 'validate' | 'repair' | 'finish' | 'generate';
 
 export interface HyperAppsApi {
   build(input: HyperAppRequest): Promise<IpcResult<string>>;
-  onProgress(listen: (update: { id: string; source: string; repairing: boolean }) => void): () => void;
+  onProgress(listen: (update: { id: string; source: string; repairing: boolean; activity?: HyperAppActivity }) => void): () => void;
   cancel(id: string): Promise<void>;
 }

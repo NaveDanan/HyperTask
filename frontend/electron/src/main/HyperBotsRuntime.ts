@@ -27,7 +27,7 @@ import type { HyperBotWorkspace } from './HyperBotWorkspace';
 import { hyperBotReplyArtifacts } from './HyperBotArtifacts';
 import { hyperBotArtifactTemplateIdFor, type HyperBotArtifactTemplates } from './HyperBotArtifactTemplates';
 import { HyperBotArtifactTemplateId, HyperBotTemplateAnswer, HyperBotTemplateChoice, HyperBotTemplateFormat } from '@shared/HyperBotTemplates';
-import { hyperBotApplyTemplate, hyperBotTemplateCandidate, hyperBotTemplateItems, hyperBotTemplateOffers } from './HyperBotTemplateChat';
+import { hyperBotApplyTemplate, hyperBotTemplateCandidate, hyperBotTemplateDraft, hyperBotTemplateItems, hyperBotTemplateOffers } from './HyperBotTemplateChat';
 import { HyperBotBrain, hyperBotBrainPrivate } from './HyperBotBrain';
 import { SettingsError } from './settings-error';
 import {
@@ -1860,7 +1860,8 @@ export class HyperBotsRuntime {
         const calls = this.templateCalls(run, last.tool_calls);
         if (!calls) return;
         if (calls.some((call, index) => call !== last.tool_calls![index])) {
-          run = this.setRun(run, { transcript: [...run.transcript.slice(0, -1), { ...last, tool_calls: calls }] });
+          const templateDrafts = calls.flatMap((call, i) => hyperBotTemplateDraft(last.tool_calls![i]!, call));
+          run = this.setRun(run, { transcript: [...run.transcript.slice(0, -1), { ...last, tool_calls: calls }], templateDrafts });
         }
         const results = await this.step(run, calls, interactive, signal);
         if (signal.aborted || !this.currentRun(run)) return;
@@ -2351,9 +2352,24 @@ export class HyperBotsRuntime {
     const runSignal = excel ? AbortSignal.any([signal, excel.signal]) : signal;
     let done: HyperBotsApprovalRecord | null;
     try {
-      const operation = cur.args && typeof cur.args === 'object' ? cur.args as {format?:unknown;action?:unknown} : {};
-      if (cur.tool==='bot_artifact_edit' && operation.action==='rewrite' && this.store.listApprovals({runId:run.id,status:['failed']}).filter(a=>a.tool==='bot_artifact_edit' && a.args && typeof a.args==='object' && 'action' in a.args && a.args.action==='rewrite').length>=2) {
-        throw new HyperBotsToolError('refused','Managed Office validation failed twice in this request. No validated file was published; do not bypass the validation gate.');
+      const operation = cur.args && typeof cur.args === 'object' ? cur.args as Record<string, unknown> : {};
+      let composition = run.templateDrafts?.find(draft => draft.callId === cur.toolCallId)?.content;
+      if (cur.tool === 'bot_artifact_edit' && operation.action === 'rewrite') {
+        const failed = this.store.listApprovals({ runId: run.id, status: ['failed'] }).filter(a =>
+          a.tool === 'bot_artifact_edit' && a.args && typeof a.args === 'object' && 'action' in a.args && a.args.action === 'rewrite');
+        if (failed.length >= 2) {
+          throw new HyperBotsToolError('refused','Managed Office validation failed twice in this request. No validated file was published; do not bypass the validation gate.');
+        }
+        if (!composition && operation.templateId && failed.length) {
+          const previous = failed[0].args as Record<string, unknown>;
+          const draft = run.templateDrafts?.find(d => d.callId === failed[0].toolCallId);
+          if (draft && previous.templateId === operation.templateId) {
+            if (['format', 'destination', 'projectId', 'outputName'].some(key => previous[key] !== operation[key])) {
+              throw new HyperBotsToolError('refused', 'Retry the original template destination or compose a separate file.');
+            }
+            composition = draft.content;
+          }
+        }
       }
       if (['bot_artifact_edit','bot_artifact_create','bot_create_file'].includes(cur.tool) && ['docx','pptx'].includes(String(operation.format)) && operation.action !== 'rewrite' &&
           this.store.listApprovals({runId:run.id}).some(a=>a.tool==='bot_artifact_edit' && a.args && typeof a.args==='object' && 'action' in a.args && a.args.action==='rewrite')) {
@@ -2363,6 +2379,7 @@ export class HyperBotsRuntime {
         // Core tools may save into the bot's files folder (a database CSV export): they get the bot and the file-write check too.
         ...(cur.tool === 'bot_artifact_edit' && !cloud && !run.authoring && !this.interactive(run) ? { officeRewrite: {
           request: this.store.getMessage(run.triggerMessageId)?.text ?? '',
+          composition,
           model: run.model,
           complete: async (system: string, user: string, rewriteSignal: AbortSignal) => {
             if (!this.currentRun(run) || !this.hasApprovalTool(this.settings(), cur)) throw new HyperBotsToolError('refused', 'This rewrite is no longer available.');

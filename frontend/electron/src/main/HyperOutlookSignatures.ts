@@ -20,6 +20,7 @@ const logo = z.strictObject({
   } catch { return false; }
 });
 const image = z.strictObject({ offset: z.int().min(0).max(HYPER_SIGNATURE_LENGTH), original: z.int().min(0).max(511).optional(), logo });
+const style = z.strictObject({ from: z.int().min(0), to: z.int().min(1), original: z.int().min(0).max(511) });
 const part = z.strictObject({
   text, bold: z.boolean().optional(), italic: z.boolean().optional(), underline: z.boolean().optional(),
   color: z.string().regex(/^#[\da-f]{6}$/i).optional(), href: z.string().refine(value => hyperSignatureLink(value) === value).optional(),
@@ -38,8 +39,11 @@ export const HyperSignatureChangeSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('select'), id: z.uuid(), revision }),
   z.strictObject({ action: z.literal('delete'), id: z.uuid(), revision }),
   z.strictObject({ action: z.literal('save'), id: z.uuid().optional(), name, text, plain: z.boolean().optional(), revision,
-    images: z.array(image).max(HYPER_SIGNATURE_IMAGES).optional() }).refine(update =>
-      update.images?.every(({ offset }) => offset <= update.text.length && !/[\uDC00-\uDFFF]/.test(update.text.charAt(offset))) ?? true),
+    images: z.array(image).max(HYPER_SIGNATURE_IMAGES).optional(), styles: z.array(style).max(512).optional() }).refine(update => {
+    const boundary = (position: number) => position <= update.text.length && !/[\uDC00-\uDFFF]/.test(update.text.charAt(position));
+    return (update.images ?? []).every(({ offset }) => boundary(offset)) && (update.styles ?? []).every(({ from, to }, i, list) =>
+      from >= (list[i - 1]?.to ?? 0) && to > from && boundary(from) && boundary(to));
+  }),
 ]);
 const conflict = () => new SettingsError('state', 'The mailbox or signatures changed. Reload before editing.');
 const MAX_BYTES = 16 * 1024 * 1024;
@@ -111,7 +115,7 @@ export class HyperOutlookSignatures {
         if (state.items.some(item => item.id !== update.id && item.name.toLowerCase() === update.name.toLowerCase())) {
           throw new SettingsError('format', 'This signature name is already in use.');
         }
-        const parts = hyperEditSignature(current?.parts ?? [], update.text, update.plain, update.images);
+        const parts = hyperEditSignature(current?.parts ?? [], update.text, update.plain, update.images, update.styles);
         if (!hyperSignatureText(parts).trim() && !parts.some(p => p.logo)) throw new SettingsError('format', 'Empty signature.');
         if (current) Object.assign(current, { name: update.name, parts });
         else {

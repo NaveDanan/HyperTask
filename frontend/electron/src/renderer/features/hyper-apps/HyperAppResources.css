@@ -1,14 +1,7 @@
 .hyper-apps {
   .ha-toolbar { flex-wrap: wrap }
   .ha-toolbar select { font-size: 13px; padding-block: 6px }
-  .ha-mode { display: flex; padding: 3px; background: var(--muted); border-radius: 12px }
-  .ha-mode button { flex: 1; color: var(--muted-foreground); padding-block: 6px }
-  .ha-mode [aria-pressed=true] { background: var(--card); color: var(--foreground); box-shadow: 0 1px 3px #0001 }
-  .ha-customize { border-top: 1px solid var(--border); font-size: 13px; padding-block-start: 6px }
-  .ha-customize summary { cursor: pointer; padding-block: 5px; font-weight: 550 }
-  .ha-chat:has(.ha-customize[open]) .ha-thread:not(:has([role=alert])) { display: none }
-  .ha-customize[open] { overflow-y: auto; min-height: 144px; flex: 1; padding: 0 3px }
-  .ha-customize[open] summary { position: sticky; inset-block-start: 0; background: var(--background); z-index: 1 }
+  .ha-customize { overflow-y: auto; min-height: 0; flex: 1; padding: 0 3px; font-size: 13px }
   .ha-design, .ha-fields, .ha-columns { display: grid; gap: 8px; min-width: 0 }
   .ha-design { margin-block: 8px; grid-template-columns: minmax(0, 1fr) }
   .ha-design .ha-row { gap: 4px }
@@ -54,7 +47,4 @@
     a { display: flex; align-items: center; gap: 7px; font-size: 13px; text-decoration: underline; overflow-wrap: anywhere }
   }
   .ha-design button[aria-pressed=true] { background: var(--wash) }
-  @container apps (max-width: 700px) {
-    .ha-chat:has(.ha-customize[open]) { max-height: 65% }
-  }
 }

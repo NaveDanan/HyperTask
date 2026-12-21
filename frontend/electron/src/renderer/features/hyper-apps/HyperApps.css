@@ -101,18 +101,6 @@
   .ha-studio { --wash: color-mix(in srgb, var(--ink) 12%, var(--background)); display: flex; flex: 1; min-height: 0; flex-direction: column }
   .ha-toolbar { padding: 10px 16px; border-bottom: 1px solid var(--border) }
   .ha-body { flex: 1; display: flex; min-height: 0 }
-  .ha-chat { display: flex; flex-direction: column; width: clamp(290px, 34%, 425px); gap: 12px; padding: 22px 18px 16px; border-inline-end: 1px solid var(--border); overflow-y: auto }
-  .ha-thread {
-    overflow-y: auto; min-height: 110px; flex: 1; padding-inline-end: 4px;
-    p { line-height: 1.6; margin-block: 10px; white-space: pre-wrap }
-    .ha-bubble { width: fit-content; max-width: 94%; margin-inline-start: auto; border-radius: 18px; padding: 10px 14px; background: var(--wash) }
-  }
-  .ha-composer {
-    box-shadow: 0 3px 14px #132e5510; border: 1px solid var(--border); border-radius: 16px; padding: 10px;
-    textarea { display: block; border: none; resize: none; padding: 2px 4px; outline: none }
-    button { padding: 9px; border-radius: 50% }
-  }
-  .ha-composer:focus-within { border-color: var(--ink) }
   .ha-preview {
     flex: 1; min-width: 0; overflow-y: auto; container-type: inline-size;
     background: linear-gradient(var(--wash), transparent 330px), color-mix(in srgb, var(--muted) 55%, var(--background));
@@ -169,10 +157,6 @@
   }
   @container apps (max-width: 700px) {
     .ha-body { flex-direction: column }
-    .ha-chat { width: 100%; max-height: 47%; padding: 10px 14px; gap: 6px; border-bottom: 1px solid var(--border) }
-    .ha-chat h2 { display: none }
-    .ha-thread { min-height: 52px }
-    .ha-composer textarea { height: 42px }
 
   }
 }

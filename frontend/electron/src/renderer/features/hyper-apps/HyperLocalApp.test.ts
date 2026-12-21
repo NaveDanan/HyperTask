@@ -46,6 +46,10 @@ it('detects mixed Hebrew/English labels, honors a fallback and recognizes Hebrew
   expect(hyperAppCaptions(app, 'en-US').props.counter).toMatchObject({ unit: 'ml' });
   expect(hyperLocalApp('Water goal 2 L in 200 ml steps', 'en-US', false).props.counter)
     .toMatchObject({ goal: 2000, step: 200, daily: true, unit: 'ml' });
+  expect(hyperLocalApp('daily water tracker with 250 ml increments and a goal of 2000 ml', 'en-US', false).props.counter)
+    .toMatchObject({ goal: 2000, step: 250, daily: true, unit: 'ml' });
+  expect(hyperLocalApp('daily water tracker with 175 ml increments and a goal of 2300 ml', 'en-US', false).props.counter)
+    .toMatchObject({ goal: 2300, step: 175, daily: true, unit: 'ml' });
 });
 
 it('supports additive revisions, timer duration changes and refuses to orphan populated notes', () => {
@@ -57,6 +61,7 @@ it('supports additive revisions, timer duration changes and refuses to orphan po
   const data = { 'note:note': 'user text' };
   expect(hyperReviseAppData(data, original, next)).toEqual(data);
   expect(hyperReviseAppData(data, original, hyperLocalApp('timer', 'en-US', false))).toBeUndefined();
+  expect(hyperReviseAppData({ 'note:note': '' }, original, hyperLocalApp('timer', 'en-US', false))).toEqual({});
 });
 
 it('keeps all eight components intact when linking a full app and rejects duplicate libraries', () => {

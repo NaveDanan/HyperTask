@@ -1,5 +1,7 @@
 export type HyperSignatureLogo = { mime: 'image/png' | 'image/jpeg'; data: string; width?: number };
 export type HyperSignatureImage = { offset: number; logo: HyperSignatureLogo; original?: number };
+/** A range may reuse an imported style. No HTML, URLs or CSS cross the editor boundary. */
+export type HyperSignatureStyle = { from: number; to: number; original: number };
 /** Only inert, bounded formatting can travel from a classic Outlook file to a preview or message. */
 export type HyperSignaturePart = {
   text: string;
@@ -21,7 +23,7 @@ export type HyperSignatureSettings = {
 export type HyperSignatureChange = { revision: string } & (
   | { action: 'enable'; enabled: boolean }
   | { action: 'select' | 'delete'; id: string }
-  | { action: 'save'; id?: string; name: string; text: string; plain?: boolean; images?: HyperSignatureImage[] }
+  | { action: 'save'; id?: string; name: string; text: string; plain?: boolean; images?: HyperSignatureImage[]; styles?: HyperSignatureStyle[] }
 );
 export const HYPER_SIGNATURE_LENGTH = 5000;
 export const HYPER_SIGNATURE_CAPACITY = 50;
@@ -56,32 +58,44 @@ export function hyperShiftSignatureImages(images: HyperSignatureImage[], current
   });
 }
 
-/** Keep imported styles on either side of an edit. Changing link text drops its target. */
-function editText(parts: HyperSignaturePart[], text: string): HyperSignaturePart[] {
-  const current = hyperSignatureText(parts);
-  if (current === text) return parts;
-  const { start, suffix, end } = editRange(current, text);
-  const before: HyperSignaturePart[] = [], after: HyperSignaturePart[] = [];
-  let offset = 0, style: HyperSignaturePart | undefined;
-  for (const part of parts) {
-    const next = offset + part.text.length;
-    if (next <= start) before.push(part);
-    else if (offset >= end) after.push(part);
-    else {
-      const changed = { ...part, href: undefined };
-      style ??= changed;
-      if (offset < start) before.push({ ...changed, text: part.text.slice(0, start - offset) });
-      if (next > end) after.push({ ...changed, text: part.text.slice(end - offset) });
-    }
-    offset = next;
+export const hyperSignatureStyled = (part: HyperSignaturePart) => !!(part.bold || part.italic || part.underline || part.color || part.href);
+
+// Older callers send the finished text only. Match intact runs independently so separate edits on either
+// side of a contact block do not flatten its name and links into a single replacement.
+function matchedStyles(original: HyperSignaturePart[], text: string): HyperSignatureStyle[] {
+  const styles: HyperSignatureStyle[] = [];
+  let cursor = 0;
+  original.forEach((part, index) => {
+    if (!part.text.trim() || !hyperSignatureStyled(part)) return;
+    const from = text.indexOf(part.text, cursor);
+    if (from < 0) return;
+    cursor = from + part.text.length;
+    styles.push({ from, to: cursor, original: index });
+  });
+  return styles;
+}
+
+function editText(original: HyperSignaturePart[], text: string, styles: HyperSignatureStyle[]): HyperSignaturePart[] {
+  let cursor = 0;
+  const result: HyperSignaturePart[] = [];
+  for (const { from, to, original: index } of styles) {
+    const source = original[index];
+    if (!source || source.logo || !hyperSignatureStyled(source) || from < cursor || to > text.length || to <= from) continue;
+    if (cursor < from) result.push({ text: text.slice(cursor, from) });
+    const value = text.slice(from, to);
+    // A changed caption must never keep an invisible mailto or web target.
+    result.push({ ...source, text: value, href: source.text === value ? source.href : undefined });
+    cursor = to;
   }
-  if (text.length - suffix > start) before.push({ ...style, text: text.slice(start, text.length - suffix) });
-  return [...before, ...after];
+  if (cursor < text.length) result.push({ text: text.slice(cursor) });
+  return result;
 }
 
 /** Main and the live preview use the same text and image layout. Links only come from the original signature. */
-export function hyperEditSignature(original: HyperSignaturePart[], text: string, plain = false, images?: HyperSignatureImage[]): HyperSignaturePart[] {
-  const parts = plain || !original.length ? [{ text }] : editText(original.filter(p => !p.logo), text);
+export function hyperEditSignature(original: HyperSignaturePart[], text: string, plain = false, images?: HyperSignatureImage[], styles?: HyperSignatureStyle[]): HyperSignaturePart[] {
+  const parts = plain || !original.length ? [{ text }] :
+    !styles && hyperSignatureText(original) === text ? original.filter(part => !part.logo) :
+      editText(original, text, styles ?? matchedStyles(original, text));
   const placements = images ?? hyperShiftSignatureImages(hyperSignatureImages(original), hyperSignatureText(original), text);
   if (!placements.length) return parts;
   if (!parts.length) parts.push({ text: '' });

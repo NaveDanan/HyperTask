@@ -29,7 +29,8 @@ export type HyperBotsChatMessage =
   | { role: 'tool'; tool_call_id: string; content: string };
 export type HyperBotsToolSpec = { type: 'function'; function: { name: string; description: string; parameters: Record<string, unknown> } };
 export type HyperBotsRun = HyperBotsRunSummary & { transcript: HyperBotsChatMessage[]; authoring?: HyperBotAssetKind; assetSaved?: boolean; personalizationRevision?: number; botInstance?: string; notesRevision?: string; stepLimit?: number;
-  templateChat?: boolean; templateSave?: string; templateDecisions?: HyperBotTemplateDecision[] };
+  templateChat?: boolean; templateSave?: string; templateDecisions?: HyperBotTemplateDecision[];
+  templateDrafts?: { callId: string; content: string }[] };
 /** The approval as stored: `fingerprint` binds the call to its destination and never leaves main. */
 export type HyperBotsApprovalRecord = HyperBotsApproval & { fingerprint: string | null; customToolId?: string };
 /** One planned run of a message: the bot and the model captured when the message was stored. */
@@ -89,6 +90,7 @@ const RunRow = z.object({
   botInstance: z.uuid().optional(), notesRevision: z.string().optional(),
   templateChat: z.boolean().optional(), templateSave: z.uuid().optional(),
   templatePicker: HyperBotTemplatePicker.optional(), templateDecisions: z.array(HyperBotTemplateDecision).max(4).optional(),
+  templateDrafts: z.array(z.strictObject({ callId: z.string(), content: z.string() })).optional(),
   // The step limit read when the run started. A damaged value is dropped, so the run reads the setting again.
   stepLimit: z.int().min(HYPER_BOTS_STEP_LIMIT.min).max(HYPER_BOTS_STEP_LIMIT.max).optional().catch(undefined),
 });
@@ -152,7 +154,7 @@ const copy = <T>(value: T): T => structuredClone(value);
 const finished = (s: HyperBotsRunStatus) => s === 'done' || s === 'failed';
 const strip = ({ localReplyBy: _local, seq: _seq, plan: _plan, turnDecision: _decision, turnDecisions: _decisions, uploadKey: _uploadKey, a2ui: _a2ui, ...m }: Stored): HyperBotsMessage => copy(m);
 export const hyperBotsRunSummary = ({ transcript: _t, authoring: _a, assetSaved: _s, personalizationRevision: _p, botInstance: _b, notesRevision: _n, stepLimit: _l,
-  templateChat: _chat, templateSave: _save, templateDecisions: _choices, ...run }: HyperBotsRun): HyperBotsRunSummary => run;
+  templateChat: _chat, templateSave: _save, templateDecisions: _choices, templateDrafts: _drafts, ...run }: HyperBotsRun): HyperBotsRunSummary => run;
 /** The renderer's view of an approval: the destination fingerprint stays in main. */
 export const hyperBotsPublicApproval = ({ fingerprint: _f, customToolId: _c, ...a }: HyperBotsApprovalRecord): HyperBotsApproval => a;
 const hash = (text: string) => createHash('sha256').update(text, 'utf8').digest('base64url').slice(0, 22); // 132 bits: plenty to tell two texts apart
@@ -794,7 +796,7 @@ export class HyperBotsStore {
   runsForMessage(messageId: string): HyperBotsRun[] { return this.state.runs.filter((r) => r.triggerMessageId === messageId).map(copy); }
 
   /** The model is fixed at creation and cannot be patched. */
-  updateRun(id: string, patch: Partial<Pick<HyperBotsRun, 'status' | 'transcript' | 'steps' | 'error' | 'personalizationRevision' | 'notesRevision' | 'stepLimit' | 'templatePicker' | 'templateDecisions'>>): HyperBotsRun {
+  updateRun(id: string, patch: Partial<Pick<HyperBotsRun, 'status' | 'transcript' | 'steps' | 'error' | 'personalizationRevision' | 'notesRevision' | 'stepLimit' | 'templatePicker' | 'templateDecisions' | 'templateDrafts'>>): HyperBotsRun {
     if (!this.state.runs.some((r) => r.id === id)) throw new Error(`Run not found: ${id}`);
     if (patch.steps !== undefined && !isCount(patch.steps)) throw new Error(`Invalid step count: ${patch.steps}`);
     return this.mutate((st) => {
@@ -808,6 +810,14 @@ export class HyperBotsStore {
       if (patch.stepLimit !== undefined) run.stepLimit = patch.stepLimit;
       if ('templatePicker' in patch) run.templatePicker = copy(patch.templatePicker);
       if (patch.templateDecisions) run.templateDecisions = copy(patch.templateDecisions);
+      if (patch.templateDrafts?.length) run.templateDrafts = [...run.templateDrafts ?? [], ...copy(patch.templateDrafts)];
+      if (run.templateDrafts && patch.transcript?.at(-1)?.role === 'tool') {
+        // Hold only failed compositions for the existing single automatic retry. A provider
+        // can see the rewritten call in its history but cannot reconstruct its original draft.
+        run.templateDrafts = run.templateDrafts.filter(draft => st.approvals.some(a =>
+          a.runId === id && a.toolCallId === draft.callId && a.status === 'failed'));
+      }
+      if (!run.templateDrafts?.length || (patch.status && finished(patch.status))) delete run.templateDrafts;
       if (patch.status && finished(patch.status)) delete run.templatePicker;
       run.updatedAt = now();
       const out = copy(run);

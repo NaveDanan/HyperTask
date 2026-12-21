@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Brain, Cpu, Image, Wrench, Zap } from 'lucide-react';
 import { hyperDecode, hyperEfforts, hyperEncode, hyperOptions, hyperResolveModel, type HyperEffort, type HyperModel, type HyperModelGroup } from '@shared/HyperModels';
 import { useTr } from '@/i18n';
@@ -9,29 +9,57 @@ import './HyperModelPicker.css';
 export const hyperModelsChanged = 'hyper-models-changed';
 
 export function useHyperCatalog(enabled = true) {
+  return useHyperCatalogState(enabled).catalog;
+}
+
+// Apps can start with the saved registry, including LAN models, without contacting every provider.
+// A user-requested refresh uses the same discovery path as the other model pickers.
+export function useHyperCatalogState(enabled = true, autoDiscover = true) {
   const [catalog, setCatalog] = useState<HyperModelGroup[]>();
+  const [refreshing, setRefreshing] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const refresh = useRef<() => void>(() => {});
   useEffect(() => {
+    setFailed(false);
+    setRefreshing(false);
     if (!enabled) return setCatalog(undefined);
     let generation = 0;
-    const reload = async () => {
+    const reload = async (discover: boolean) => {
       const current = ++generation;
-      if (!window.hypertask?.aiEndpoint?.catalog) return;
-      const result = await window.hypertask.aiEndpoint.catalog().catch(() => undefined);
-      if (current !== generation) return;
-      setCatalog(result?.ok ? result.value : []);
-      if (!result?.ok || !result.value.length) return;
-      const fresh = await window.hypertask.aiEndpoint.catalog(true).catch(() => undefined);
-      if (current === generation && fresh?.ok) setCatalog(fresh.value);
+      const api = window.hypertask?.aiEndpoint;
+      // An older bridge can supply a primary model list without implementing the catalog.
+      // Keep that list usable. A successful, empty catalog still means no configured models.
+      if (!api?.catalog) { setCatalog(undefined); setFailed(true); return; }
+      setRefreshing(discover);
+      setFailed(false);
+      try {
+        const result = await api.catalog();
+        if (current !== generation) return;
+        if (!result.ok) throw new Error();
+        setCatalog(result.value);
+        if (!discover || !result.value.length) return;
+        const fresh = await api.catalog(true).catch(() => undefined);
+        if (current !== generation) return;
+        if (fresh?.ok) setCatalog(fresh.value);
+        else setFailed(true);
+      } catch {
+        if (current === generation) { setCatalog([]); setFailed(true); }
+      } finally { if (current === generation) setRefreshing(false); }
     };
-    void reload();
-    window.addEventListener(hyperModelsChanged, reload);
+    const load = () => { void reload(autoDiscover); };
+    refresh.current = () => { void reload(true); };
+    load();
+    window.addEventListener(hyperModelsChanged, load);
     return () => {
       generation++;
-      window.removeEventListener(hyperModelsChanged, reload);
+      refresh.current = () => {};
+      window.removeEventListener(hyperModelsChanged, load);
     };
-  }, [enabled]);
-  return enabled ? catalog : [];
+  }, [enabled, autoDiscover]);
+  return { catalog: enabled ? catalog : emptyCatalog, refresh: () => refresh.current(), refreshing, failed };
 }
+
+const emptyCatalog: HyperModelGroup[] = [];
 
 export function HyperModelBadges({ model, compact }: { model: HyperModel; compact?: boolean }) {
   const { tr } = useTr();

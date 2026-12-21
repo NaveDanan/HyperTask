@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { HyperAppRequest } from '@shared/HyperApps';
 import { hyperDecode, hyperEncode, hyperOptions, type HyperModelGroup } from '@shared/HyperModels';
-import { HyperModelPicker, useHyperCatalog } from '@/components/HyperModelPicker';
+import { HyperModelPicker, useHyperCatalogState } from '@/components/HyperModelPicker';
 import { useTr } from '@/i18n';
 
 const storageKey = 'hypertask.hyperApps.model.v1';
@@ -26,25 +26,35 @@ function firstModel(groups: HyperModelGroup[]) {
 
 export function useHyperAppModels(busy: boolean, enabled = true) {
   const { tr } = useTr();
-  const catalog = useHyperCatalog(enabled);
+  const { catalog, refresh, refreshing, failed } = useHyperCatalogState(enabled, false);
   const [saved, setModel] = useState(initialModel);
-  const groups = catalog ?? [];
+  // Refresh events may arrive from Settings mid-build. Keep the submitted model visible until that build settles.
+  const [lastIdle, remember] = useState(catalog);
+  useEffect(() => { if (!busy) remember(catalog); }, [busy, catalog]);
+  const groups = (busy ? lastIdle : catalog) ?? [];
   const fallback = firstModel(groups);
   const choice = hyperDecode(saved || fallback);
   const owner = groups.find(g => g.id === choice.endpoint && g.models.some(m => !m.hidden && m.id === choice.id));
   const current = owner?.models.find(m => m.id === choice.id);
-  const model = current ? hyperEncode({ ...choice, ...hyperOptions(current, choice) }) : saved;
-  const transport: HyperAppRequest['transport'] = { kind: 'endpoint', model: owner ? model : '' };
+  const options = hyperOptions(current, choice);
+  const model = current ? hyperEncode({ ...choice, ...options }) : saved;
+  const transport: HyperAppRequest['transport'] = {
+    kind: 'endpoint', model: owner ? model : '',
+    ...(typeof current?.tools === 'boolean' && { tools: current.tools }),
+  };
   const select = (value: string) => {
     setModel(value);
     try { localStorage.setItem(storageKey, value); } catch { /* Keep the choice for this session. */ }
   };
-  const loading = !catalog && typeof window !== 'undefined' && typeof window.hypertask?.aiEndpoint?.catalog === 'function';
+  const loading = enabled && !catalog && !failed;
+  const provider = owner && (owner.name || tr('hyperSettings.models.primary'));
+  const effort = current?.efforts?.length ? tr('hyperSettings.models.' + (options.effort ?? 'auto')) : undefined;
+  const identity = [provider, current?.name || choice.id, effort, options.fast && tr('hyperSettings.models.fast')].filter(Boolean).join(' · ');
   const privacy = owner
     ? tr('hyperSettings.models.privacy', { namedArgs: { name: owner.name || tr('hyperSettings.models.primary') } })
     : tr(loading ? 'hyperApps.loading' : fallback ? 'hyperSettings.models.unavailable' : 'hyperSettings.models.setup');
   return {
-    transport, privacy, ready: !!owner,
+    transport, privacy, provider, identity, effort, ready: !!owner, refresh, refreshing, loading, failed,
     picker: <HyperModelPicker model={model} groups={groups} onModel={select} label={tr('hyperBots.common.model')} disabled={busy || !fallback} />,
   };
 }

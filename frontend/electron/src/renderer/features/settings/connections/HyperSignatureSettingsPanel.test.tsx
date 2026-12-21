@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import type { Editor } from '@tiptap/core';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import type { HyperSignatureChange, HyperSignatureSettings } from '@shared/HyperOutlookSignatures';
+import { hyperEditSignature } from '@shared/HyperOutlookSignatures';
 import { HyperSignatureSettingsPanel } from './HyperSignatureSettingsPanel';
 
 beforeAll(() => {
@@ -20,6 +22,7 @@ const initial: HyperSignatureSettings = {
   ],
 };
 const button = (name: string) => [...container.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') || b.textContent) === name)!;
+const editor = () => (container.querySelector('.ProseMirror') as HTMLElement & { editor: Editor }).editor;
 async function mount(signatures: (change?: HyperSignatureChange) => Promise<unknown>, connected = true) {
   Object.assign(window, { hypertask: { outlook: { signatures } } });
   document.body.appendChild(container);
@@ -58,15 +61,11 @@ it('keeps the edit and reports stale saves, and asks for confirmation before rem
   expect(container.textContent).toContain('Delete this signature');
   await act(async () => button('Cancel').click());
   await act(async () => button('Edit Work').click());
-  const text = container.querySelector('textarea')!;
-  expect(text.value).toBe('תודה,\nדנה');
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text, 'Thanks again');
-    text.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  expect(editor().getText({ blockSeparator: '\n' })).toBe('תודה,\nדנה');
+  await act(async () => { editor().commands.setContent('<p>Thanks again</p>'); });
   await act(async () => button('Save signature').click());
-  expect(signatures).toHaveBeenLastCalledWith({ action: 'save', id: 'work', name: 'Work', text: 'Thanks again', images: [], plain: false, revision: '1' });
-  expect(container.querySelector('textarea')?.value).toBe('Thanks again');
+  expect(signatures).toHaveBeenLastCalledWith({ action: 'save', id: 'work', name: 'Work', text: 'Thanks again', images: [], styles: [], plain: false, revision: '1' });
+  expect(editor().getText()).toBe('Thanks again');
   expect(container.querySelector('[role=alert]')?.textContent).toContain('Reload');
 });
 
@@ -117,8 +116,7 @@ it('adds a local image at the caret, previews it, replaces it in place and suppo
   const signatures = vi.fn(async (change?: HyperSignatureChange) => change ? { ok: false, kind: 'format' } : { ok: true, value: initial });
   await mount(signatures);
   await act(async () => button('Edit Work').click());
-  const textarea = container.querySelector('textarea')!;
-  textarea.setSelectionRange(3, 3);
+  await act(async () => { editor().commands.setTextSelection(4); });
   const upload = async (name: string) => {
     await act(async () => button(name).click());
     const file = new File([Uint8Array.from(atob(image), c => c.charCodeAt(0))], 'local.png', { type: 'image/png' });
@@ -129,17 +127,96 @@ it('adds a local image at the caret, previews it, replaces it in place and suppo
   await upload('Add image');
   expect(drawImage).toHaveBeenCalledOnce();
   expect(bitmap.close).toHaveBeenCalledOnce();
-  expect(container.querySelectorAll('img')).toHaveLength(2);
+  expect(container.querySelectorAll('img')).toHaveLength(1);
   expect(container.querySelector('img')?.src).toBe('data:image/png;base64,' + image);
-  textarea.setSelectionRange(1, 1);
+  expect(container.querySelectorAll('[data-signature-corner]')).toHaveLength(4);
+  expect(container.querySelector('input[type=range]')).toBeNull();
   raster.mockReturnValue('data:image/png;base64,' + replacement);
   await upload('Replace');
   await act(async () => button('Save signature').click());
   expect(signatures).toHaveBeenLastCalledWith(expect.objectContaining({ images: [
     { offset: 3, logo: { mime: 'image/png', width: 220, data: replacement } },
   ] }));
-  await act(async () => button('Remove image 1').click());
+  await act(async () => button('Remove image').click());
   expect(container.querySelectorAll('img')).toHaveLength(0);
   await act(async () => button('Save signature').click());
   expect(signatures).toHaveBeenLastCalledWith(expect.objectContaining({ images: [] }));
+});
+
+it('retains the name and contact link across separate edits in one save', async () => {
+  const parts = [{ text: 'Hello\n' }, { text: 'Dana Lee', bold: true }, { text: '\n' },
+    { text: 'Email', href: 'mailto:dana@example.com' }, { text: '\n123' }];
+  const signatures = vi.fn(async (_change?: HyperSignatureChange) => ({ ok: true, value: { ...initial, items: [{ ...initial.items[0]!, parts }] } }));
+  await mount(signatures);
+  await act(async () => button('Edit Work').click());
+  await act(async () => {
+    const view = editor().view;
+    view.dispatch(view.state.tr.insertText('Thanks', 1, 6));
+    const end = view.state.doc.content.size - 1;
+    view.dispatch(view.state.tr.insertText('456', end - 3, end));
+  });
+  expect(container.querySelector('[title="mailto:dana@example.com"]')?.textContent).toBe('Email');
+  await act(async () => button('Save signature').click());
+  const saved = signatures.mock.calls.at(-1)![0]!;
+  if (saved.action !== 'save') throw Error('Did not save');
+  expect(saved.text).toBe('Thanks\nDana Lee\nEmail\n456');
+  const updated = hyperEditSignature(parts, saved.text, saved.plain, saved.images, saved.styles);
+  expect(updated).toContainEqual({ text: 'Dana Lee', bold: true });
+  expect(updated).toContainEqual({ text: 'Email', href: 'mailto:dana@example.com' });
+});
+
+it('resizes the inline object at every corner in RTL, supports keyboard changes and moves without deleting its neighbor', async () => {
+  const logo = { mime: 'image/png', data: image, width: 200 } as const;
+  const parts = [{ text: 'שלום' }, { text: '', logo }, { text: 'עולם' }];
+  const signatures = vi.fn(async (_change?: HyperSignatureChange) => ({ ok: true, value: { ...initial, items: [{ ...initial.items[0]!, parts }] } }));
+  await mount(signatures);
+  await act(async () => button('Edit Work').click());
+  const picture = () => container.querySelector<HTMLButtonElement>('.ProseMirror button[aria-pressed]')!;
+  await act(async () => picture().click());
+  expect(picture().getAttribute('aria-pressed')).toBe('true');
+  expect(container.querySelectorAll('[data-signature-corner]')).toHaveLength(4);
+  let width = 200;
+  const readWidth = () => editor().state.doc.nodeAt(5)!.attrs.logo.width;
+  for (const handle of container.querySelectorAll<HTMLElement>('[data-signature-corner]')) {
+    const [x, y] = handle.dataset.signatureCorner!.split(',').map(Number);
+    const pointer = (type: string, dx = 0, dy = 0) => handle.dispatchEvent(new PointerEvent(type,
+      { bubbles: true, cancelable: true, button: 0, pointerId: 1, clientX: 100 + dx, clientY: 100 + dy }));
+    await act(async () => { pointer('pointerdown'); pointer('pointermove', 20 * x!, 20 * y!); pointer('pointerup', 20 * x!, 20 * y!); });
+    width += 20;
+    expect(readWidth()).toBe(width);
+  }
+  await act(async () => { picture().dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowUp', shiftKey: true })); });
+  expect(readWidth()).toBe(290);
+  await act(async () => button('Move').click());
+  await act(async () => { editor().commands.setTextSelection(1); });
+  await act(async () => button('Place here').click());
+  await act(async () => button('Save signature').click());
+  expect(signatures).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'שלוםעולם', images: [{ offset: 0, original: 1, logo: { ...logo, width: 290 } }] }));
+});
+
+it('pastes local pictures at the caret and discards web markup and tracking URLs', async () => {
+  const bitmap = { width: 120, height: 48, close: vi.fn() };
+  vi.stubGlobal('createImageBitmap', vi.fn(async () => bitmap));
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn() } as never);
+  vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,' + image);
+  const signatures = vi.fn(async (_change?: HyperSignatureChange) => ({ ok: true, value: initial }));
+  await mount(signatures);
+  await act(async () => button('Edit Short').click());
+  const paste = async (file?: File) => {
+    const event = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'clipboardData', { value: {
+      files: file ? [file] : [],
+      getData: (type: string) => type === 'text/html' ? '<img src="https://tracker.invalid"><a href="https://tracker.invalid">Hello</a>' : 'Hello',
+    } });
+    await act(async () => { editor().view.dom.dispatchEvent(event); });
+  };
+  await act(async () => { editor().commands.setTextSelection(1); });
+  await paste();
+  expect(editor().getText()).toBe('HelloThanks!');
+  expect(container.querySelector('.ProseMirror img, .ProseMirror a')).toBeNull();
+  await paste(new File([Uint8Array.from(atob(image), c => c.charCodeAt(0))], 'paste.png', { type: 'image/png' }));
+  expect(container.querySelector('.ProseMirror img')?.getAttribute('src')).toBe('data:image/png;base64,' + image);
+  await act(async () => button('Save signature').click());
+  expect(signatures).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'HelloThanks!', styles: [],
+    images: [{ offset: 5, logo: { mime: 'image/png', width: 120, data: image } }] }));
 });

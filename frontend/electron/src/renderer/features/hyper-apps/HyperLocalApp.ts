@@ -55,11 +55,12 @@ function tracker(request: string, daily: boolean, locale: HyperAppLocale) {
   const explicitStep = /(?:increments? of|step size|בכל פעם|בקפיצות של)\s*(\d+)/i.exec(request)?.[1];
   if (hydration) {
     const step = explicitStep ?? /(\d+)\s*(?:ml|מ[״"]?ל)?\s*(?:steps?|increments?|בכל פעם)/i.exec(request)?.[1];
-    const ml = Number(/(\d+)\s*(?:ml|מ[״"]?ל)/i.exec(request)?.[1]);
+    const amounts = request.replace(/(?:increments? of|step size|בכל פעם|בקפיצות של)\s*\d+\s*(?:ml|מ[״"]?ל)?|\d+\s*(?:ml|מ[״"]?ל)?\s*(?:steps?|increments?|בכל פעם)/gi, '');
+    const ml = Number(/(\d+)\s*(?:ml|מ[״"]?ל)/i.exec(amounts)?.[1]);
     const litres = Number(/(\d+(?:\.\d+)?)\s*(?:l\b|lit(?:er|re)|ליטר)/i.exec(request)?.[1]);
     const glasses = Number(/(\d+)\s*(?:cups?|glasses|כוסות)/i.exec(request)?.[1]);
     if (glasses) return [glasses, Number(step) || 1, unit('cups'), true];
-    return [litres * 1000 || ml || Number(goal) || 2000, Number(step) || 250, unit('water'), true];
+    return [litres * 1000 || Number(goal) || ml || 2000, Number(step) || 250, unit('water'), true];
   }
   if (walking) return [Number(/(\d+)\s*(?:steps|צעדים)/i.exec(request)?.[1] ?? goal) || 10000,
     Number(explicitStep) || 100, unit('steps'), true];
@@ -137,8 +138,11 @@ export function hyperLocalApp(request: string, locale: HyperAppLocale, linked: b
       line.startsWith(timer.id + ' =') ? hyperWidgetLine(timer.id, timer.name, [timer.title, minutes]) : line));
   }
   if (!previous && !design) {
-    const name = request.replace(/^(?:build|create|make|design|צור|בנה|תבנה|תכין)\s+(?:me\s+|לי\s+)?(?:an?\s+)?/i, '')
-      .replace(/^(?:app for|אפליקציה ל|יישום ל)\s*/i, '').trim().replace(/\s+/g, ' ').slice(0, 36).trim().toWellFormed();
+    const brief = request.replace(/^(?:build|create|make|design|צור|בנה|תבנה|תכין)\s+(?:me\s+|לי\s+)?(?:an?\s+)?/i, '')
+      .replace(/^(?:app for|אפליקציה ל|יישום ל)\s*/i, '').trim().replace(/\s+/g, ' ');
+    const title = brief.length > 36 ? brief.split(/\s+(?:with|and|for|כולל|עם|עבור)\s+/i)[0]! : brief;
+    const split = title.length > 36 ? title.lastIndexOf(' ', 36) : title.length;
+    const name = title.slice(0, split > 0 ? split : 36).trim().toWellFormed();
     app = hyperComposeApp({ ...app, name: name || app.name }, app.source.split('\n').slice(1));
   }
   return hyperConnectApp(app, linked, locale);

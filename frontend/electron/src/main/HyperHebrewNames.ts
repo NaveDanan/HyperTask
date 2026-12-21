@@ -9,6 +9,7 @@ const commonSpellings: Record<string, readonly string[]> = {
   בזל: ['Bazel', 'Basel', 'Bezel'], בן: ['Ben'], ברק: ['Barak', 'Barack'], גל: ['Gal'], דן: ['Dan'],
   דנה: ['Dana', 'Danah'], דנן: ['Danan', 'Dannan'], דוד: ['David', 'Dvid', 'Dovid'],
   דויד: ['David', 'Dovid'], דרור: ['Dror'], הדס: ['Hadas'], זיו: ['Ziv'],
+  וייס: ['Weiss', 'Weis', 'Vais'], ויס: ['Weiss', 'Weis', 'Vis'],
   חן: ['Chen', 'Hen'], חנה: ['Hana', 'Hanna', 'Chana'],
   טל: ['Tal'], יאיר: ['Yair', 'Yaer'], יובל: ['Yuval', 'Youval'],
   יוסי: ['Yossi', 'Yosi'], יוסף: ['Yosef', 'Joseph'], יעל: ['Yael'],

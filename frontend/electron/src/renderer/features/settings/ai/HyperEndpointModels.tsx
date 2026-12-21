@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { Eye, EyeOff, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
-import { hyperEfforts, hyperOverride, type HyperEffort, type HyperModel, type HyperRegistry } from '@shared/HyperModels';
+import { hyperEditedOverride, hyperEfforts, hyperOverride, type HyperEffort, type HyperModel, type HyperRegistry } from '@shared/HyperModels';
 import { hyperKnownEfforts } from '@shared/HyperReasoning';
 import { HyperModelBadges } from '@/components/HyperModelPicker';
 import { Button } from '@/components/ui/button';
@@ -108,6 +108,10 @@ export function HyperEndpointModels({ models, overrides, reported, disabled, ref
         </div>)}
       </div>}
     {editing && <HyperModelDialog initial={editing} models={models} reported={reported?.find(m => m.id === editing.id)?.efforts} close={() => edit(undefined)}
-      apply={model => { change(hyperOverride(overrides, model), model.id); edit(undefined); }} />}
+      apply={model => {
+        const next = hyperEditedOverride(editing, model, overrides.find(previous => previous.id === editing.id));
+        change(hyperOverride(overrides, next), model.id);
+        edit(undefined);
+      }} />}
   </div>;
 }

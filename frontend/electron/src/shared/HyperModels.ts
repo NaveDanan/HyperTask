@@ -52,6 +52,22 @@ export function hyperOverride(models: HyperModel[], next: HyperModel) {
   return [...models.filter(m => m.id !== next.id), next];
 }
 
+/** The edit dialog shows resolved values. Persist only deliberate changes to provider-owned capabilities. */
+export function hyperEditedOverride(initial: HyperModel, edited: HyperModel, previous?: HyperModel): HyperModel {
+  const next = { ...edited };
+  const sameLevels = initial.efforts?.join(',') === edited.efforts?.join(',');
+  if (sameLevels) {
+    if (previous?.efforts) next.efforts = previous.efforts;
+    else delete next.efforts;
+  }
+  if (initial.defaultEffort === edited.defaultEffort) {
+    if (previous?.defaultEffort && (sameLevels || next.efforts?.includes(previous.defaultEffort))) {
+      next.defaultEffort = previous.defaultEffort;
+    } else delete next.defaultEffort;
+  }
+  return next;
+}
+
 // Outbox retries, scheduled jobs, settings and run plans already snapshot a model string.
 // Keep legacy IDs literal on the primary and qualify choices which need extra routing data.
 export type HyperChoice = { endpoint: string; id: string; effort?: HyperEffort; fast?: boolean };

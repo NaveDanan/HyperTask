@@ -2,9 +2,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { HyperArtifactBridge } from './HyperArtifactBridge';
+import { hyperFitOfficeComposition } from './HyperOfficeComposition';
 
 export type HyperOfficeRewriteContext = {
   request: string;
+  /** A validated creation proposal from the same call before the owner picked an exact template. */
+  composition?: string;
   model: string;
   complete(system: string, user: string, signal: AbortSignal): Promise<string>;
 };
@@ -220,7 +223,13 @@ export async function hyperRewriteOffice(input: {
   const complete = async (system: string, user: unknown) => {
     signal.throwIfAborted();
     if (++calls > MAX_CALLS) throw new Error('The managed rewrite reached its bounded correction limit; no file was published.');
-    return json(await context.complete(system, typeof user === 'string' ? user : JSON.stringify(user), signal));
+    const response = await context.complete(system, typeof user === 'string' ? user : JSON.stringify(user), signal);
+    try { return json(response); }
+    catch (error) {
+      // Treat invalid model syntax as a rejected proposal. Network failures and cancellation still propagate.
+      if (context.composition) return undefined;
+      throw error;
+    }
   };
   const cli = async <T extends Record<string, unknown>>(args: string[]): Promise<T> => {
     const result = await bridge.runArtifactCli<T>(args, { cwd: directory, signal, timeoutMs: 300_000 });
@@ -233,6 +242,18 @@ export async function hyperRewriteOffice(input: {
   const read = await cli<HyperBlockRead>([format, 'blocks', '--input', source]);
   if (!read.render_backends?.length) throw new Error('Managed Office rewrite requires Microsoft Office or LibreOffice for automatic layout validation. No file was published.');
   const selection = hyperOfficeRewriteSelection(context.request, read.blocks);
+  if (context.composition && !selection.structured) {
+    const required = selection.quotes.filter(q => selection.requiredQuotes.includes(q.id)).map(q => q.text);
+    const planPath = path.join(directory, 'managed-block-edits.json');
+    const result = await hyperFitOfficeComposition(context.request, context.composition, read.blocks, required, complete,
+      async edits => {
+        fs.writeFileSync(planPath, JSON.stringify({ source_sha256: read.source_sha256, edits }), { mode: 0o600 });
+        await cli([format, 'apply-blocks', '--input', source, '--plan', planPath, '--out', output]);
+        return cli<HyperLayout>([format, 'check-layout', '--input', source, '--candidate', output, '--plan', planPath,
+          '--outdir', path.join(directory, 'managed-layout')]);
+      }, signal);
+    return { ...result, ok: true, mode: 'managed-template-rewrite', model: context.model, model_calls: calls, source_sha256: read.source_sha256 };
+  }
   const body = read.blocks.filter(b => b.body && /\p{L}/u.test(b.text));
   if (!selection.targets.length && selection.structured) throw new Error('The requested rewrite contains no editable text.');
   if (!selection.structured || selection.requiredQuotes.some(id=>![...selection.literal.values()].some(value=>value.includes(selection.quotes.find(q=>q.id===id)!.text)))) {

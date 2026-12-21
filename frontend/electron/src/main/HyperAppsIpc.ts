@@ -3,7 +3,7 @@ import type { HyperBotsOpenAIEngine } from './HyperBotsEngine';
 import { ipcMain } from 'electron';
 import { z } from 'zod';
 import { HyperAppsChannel as channel } from '@shared/HyperApps';
-import { HYPER_APP_LIMIT, parseHyperApp } from '@shared/HyperAppProgram';
+import { HYPER_APP_LIMIT } from '@shared/HyperAppProgram';
 import { buildHyperApp } from './HyperAppBuilder';
 import { toIpcResult } from './settings-error';
 import { hyperTrustedWindowAdapter, type HyperWindowSource } from './HyperTrustedWindows';
@@ -11,7 +11,11 @@ import { hyperTrustedWindowAdapter, type HyperWindowSource } from './HyperTruste
 const request = z.strictObject({
   id: z.uuid(), linked: z.boolean(), request: z.string().trim().min(1).max(4000),
   locale: z.enum(['he', 'en-US']).optional(),
-  transport: z.strictObject({ kind: z.literal('endpoint'), model: z.string().trim().min(1).refine(hyperValidChoice) }),
+  transport: z.strictObject({
+    kind: z.literal('endpoint'), model: z.string().trim().min(1).refine(hyperValidChoice),
+    // Unknown endpoints get a chance to use native tools. Explicitly text-only models skip the probe.
+    tools: z.boolean().default(true),
+  }),
   previous: z.string().max(HYPER_APP_LIMIT).optional(),
 });
 
@@ -25,7 +29,6 @@ export function registerHyperAppsIpc(window: HyperWindowSource, engine: HyperBot
   ipcMain.handle(channel.build, (event, raw) => toIpcResult(async () => {
     if (!trusted.isTrustedSender(event)) throw new Error('Untrusted window.');
     const input = request.parse(raw);
-    if (input.previous) input.previous = parseHyperApp(input.previous).source;
     if (runs.has(input.id) || runs.size >= 3) throw new Error('Another app is building. Try again shortly.');
     const controller = new AbortController();
     const stop = () => controller.abort();
@@ -33,9 +36,12 @@ export function registerHyperAppsIpc(window: HyperWindowSource, engine: HyperBot
     event.sender.once('destroyed', stop);
     event.sender.once('did-start-loading', stop);
     try {
-      return await buildHyperApp(input, (source, repairing) => {
-        if (!controller.signal.aborted) event.sender.send(channel.progress, { id: input.id, source, repairing });
-      }, AbortSignal.any([controller.signal, AbortSignal.timeout(180_000)]), engine);
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(180_000)]);
+      return await buildHyperApp(input, (source, repairing, activity) => {
+        if (!signal.aborted) event.sender.send(channel.progress, {
+          id: input.id, source, repairing, activity: activity ?? (repairing ? 'repair' : 'generate'),
+        });
+      }, signal, engine);
     } finally {
       controller.abort();
       runs.delete(input.id);

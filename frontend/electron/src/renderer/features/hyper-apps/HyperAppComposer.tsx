@@ -1,0 +1,156 @@
+import { useEffect, useId, useRef, useState } from 'react';
+import {
+  AlertCircle, ArrowUp, Blocks, Check, ChevronDown, Folder, Info, LoaderCircle, RefreshCw, Settings2,
+  Sparkles, Square, Undo2, WandSparkles, Wrench,
+} from 'lucide-react';
+import type { HyperAppActivity } from '@shared/HyperApps';
+import type { HyperAppProgram } from '@shared/HyperAppProgram';
+import { useTr } from '@/i18n';
+import { openSettings } from '@/features/home/notifiers';
+import { HyperAppLanguage, type HyperAppLocale } from './HyperAppLocale';
+import { HyperAppEditor } from './HyperAppEditor';
+import type { HyperSavedApp } from './HyperAppShelf';
+import type { useHyperAppModels } from './HyperAppModels';
+import type { useHyperAppProjects } from './useHyperAppProjects';
+
+type History = HyperSavedApp['history'][number];
+type Props = {
+  app: HyperSavedApp; template: boolean; current?: HyperAppProgram; locale: HyperAppLocale;
+  models: ReturnType<typeof useHyperAppModels>; project: ReturnType<typeof useHyperAppProjects>;
+  pending: string; model: string; activity: HyperAppActivity[]; error: string;
+  text: string; setText: (text: string) => void;
+  undo?: () => void; stop: () => void; build: () => void; buildLocal: () => void;
+  connect: (id: string) => void; revise: (program: HyperAppProgram) => boolean;
+};
+
+const phases = {
+  inspect: 'inspect', edit: 'editDesign', validate: 'validate', repair: 'repair', finish: 'finish', generate: 'generate',
+} satisfies Record<HyperAppActivity, string>;
+export const hyperAppPhase = (step?: HyperAppActivity) => 'hyperApps.' + (step ? phases[step] : 'building');
+
+function HyperAppProgress({ model, activity = [], duration, live }: Partial<History> & { live?: boolean }) {
+  const { tr } = useTr();
+  if (!live && !model && !activity.length) return null;
+  return <div className="ha-build">
+    {model && <small dir="auto">{model}</small>}
+    {activity.length ? <details>
+      <summary>
+        {live ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <Check aria-hidden="true" />}
+        <span role={live ? 'status' : undefined}>
+          {live ? tr(hyperAppPhase(activity.at(-1))) : tr('hyperApps.previewReady')}
+        </span>
+        {!!duration && <small>{duration}{tr('hyperApps.secondsUnit')}</small>}
+        <ChevronDown className="ha-disclosure" aria-hidden="true" />
+      </summary>
+      <ol aria-label={tr('hyperApps.activity')}>
+        {activity.map((step, index) => <li key={index}>{tr(hyperAppPhase(step))}</li>)}
+      </ol>
+    </details> : live ? <p className="ha-row" role="status">
+      <LoaderCircle aria-hidden="true" className="animate-spin" />{tr('hyperApps.building')}
+    </p> : null}
+  </div>;
+}
+
+export function HyperAppComposer({ app, template, current, locale, models, project, pending, model, activity, error,
+  text, setText, undo, stop, build, buildLocal, connect, revise }: Props) {
+  const { tr } = useTr();
+  const t = (key: string) => tr('hyperApps.' + key);
+  const [customizing, customize] = useState(false);
+  const editorId = useId();
+  const transcript = useRef<HTMLDivElement>(null);
+  const prompt = useRef<HTMLTextAreaElement>(null);
+  const localAction = useRef<HTMLButtonElement>(null);
+  const busy = !!pending;
+  const showEditor = customizing && !busy;
+  useEffect(() => {
+    if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
+  }, [pending, error, app.history, activity, showEditor]);
+  useEffect(() => { if (!busy) prompt.current?.focus(); }, [busy]);
+  const send = () => { if (models.ready && text.trim() && !busy) { customize(false); build(); } };
+  const settings = () => openSettings.emit('connections/ai');
+  const unavailable = !models.ready && !models.loading;
+  const hasDraft = !!text.trim();
+  return <aside className="ha-chat" aria-label={t('builder')}>
+    <header className="ha-row ha-chat-heading">
+      <h2 className="ha-row grow"><Sparkles />{t('builder')}</h2>
+      {undo && <button type="button" aria-label={t('undoApp')} title={t('undoApp')} disabled={busy}
+        onClick={undo}><Undo2 className="rtl:scale-x-[-1]" /></button>}
+      <button type="button" aria-label={t('reloadModels')} title={t('reloadModels')}
+        disabled={busy || models.refreshing} onClick={models.refresh}>
+        <RefreshCw className={models.refreshing ? 'animate-spin' : undefined} />
+      </button>
+      <button type="button" aria-label={t('settings')} title={t('settings')} onClick={settings}><Settings2 /></button>
+    </header>
+    {showEditor ? <div className="ha-customize" id={editorId} onKeyDown={event => {
+      if (event.key === 'Escape') { customize(false); prompt.current?.focus(); }
+    }}>
+      <HyperAppLanguage.Provider value={locale}>
+        <HyperAppEditor key={locale + current?.source} program={current} linked={!!app.projectId} apply={revise} />
+      </HyperAppLanguage.Provider>
+    </div> : <div className="ha-thread" ref={transcript} role="log">
+      {!app.history.length && !busy && <div className="ha-intro">
+        <p>{t(template ? 'templateIntro' : 'intro')}</p>
+        {!template && <p className="ha-muted">{t('promptHint')}</p>}
+      </div>}
+      {app.history.map((entry, i) => <div className="ha-turn" key={i}>
+        <p className="ha-bubble" dir="auto">{entry.request}</p>
+        <HyperAppProgress {...entry} />
+        <p dir="auto">{entry.answer}</p>
+      </div>)}
+      {busy && <><p className="ha-bubble" dir="auto">{pending}</p>
+        <HyperAppProgress model={model} activity={activity} live /></>}
+      {error && <p role="alert">{error}</p>}
+    </div>}
+    {project.error && <small role="alert">{project.error}</small>}
+    <div className="ha-dock">
+      {(models.failed || unavailable) && <div className="ha-unavailable">
+        <AlertCircle aria-hidden="true" /><span>{models.failed ? t('catalogFailed') : models.privacy}</span>
+        <button type="button" onClick={settings}>{t('settings')}</button>
+      </div>}
+      <div className="ha-context">
+        <label className="ha-project"><Folder aria-hidden="true" />
+          <select aria-label={t('chooseProject')} disabled={busy} value={app.projectId ?? ''}
+            title={project.project?.name || t('chooseProject')} onChange={event => connect(event.target.value)}>
+            <option value="">{t(app.projectId ? 'standalone' : 'useProject')}</option>
+            {app.projectId && !project.project && <option value={app.projectId}>{t('unavailable')}</option>}
+            {project.projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </label>
+        <button type="button" disabled={busy} aria-label={t('localEdit')} title={t('localEdit')} aria-controls={editorId}
+          aria-expanded={showEditor} onClick={() => customize(!customizing)}>
+          <Blocks aria-hidden="true" />{t('components')}
+        </button>
+        <button type="button" ref={localAction} aria-label={t('offlineRetry')} title={t('localHint')} disabled={busy || !hasDraft}
+          onClick={() => { customize(false); buildLocal(); }}>
+          <WandSparkles aria-hidden="true" />{t(unavailable || error ? 'offlineRetry' : 'localDraft')}
+        </button>
+      </div>
+      <div className="ha-composer">
+        <textarea ref={prompt} dir="auto" rows={3} value={text} maxLength={4000} disabled={busy}
+          placeholder={t(template ? 'adapt' : app.source ? 'revise' : 'describe')} aria-label={t('describe')}
+          title={t(unavailable ? 'localHint' : 'sendHint')}
+          onChange={event => setText(event.target.value)}
+          onKeyDown={event => {
+            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              if (unavailable && hasDraft) localAction.current?.focus();
+              else send();
+            }
+          }} />
+        <div className="ha-composer-footer">
+          {models.picker}
+          {busy ? <button className="ha-send ha-solid" aria-label={t('stop')} title={t('stop')} onClick={stop}>
+            <Square fill="currentColor" /></button> :
+            <button className="ha-send ha-solid" aria-label={t('send')} title={t('sendHint')}
+              disabled={!hasDraft || !models.ready} onClick={send}><ArrowUp /></button>}
+        </div>
+      </div>
+      <div className="ha-model-state" title={models.privacy}>
+        <Info aria-hidden="true" />
+        <span>{models.refreshing ? t('refreshingModels') : models.loading ? t('loading') :
+          unavailable ? t('noModels') : models.privacy}</span>
+        {models.transport.tools && <span className="ha-tool-status" title={t('tools')}><Wrench role="img" aria-label={t('tools')} /></span>}
+      </div>
+    </div>
+  </aside>;
+}

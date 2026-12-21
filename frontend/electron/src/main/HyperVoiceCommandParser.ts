@@ -42,6 +42,8 @@ interface ExtractedSpan {
   explicitMention?: boolean;
   /** True when a Hebrew proclitic like `ל` was glued to the start of rawName (e.g. `לישראל ישראלי`). */
   hadGluedPrefix?: string;
+  /** Alternative reading of an attached ו, considered only after a complete name misses. */
+  possibleList?: [ExtractedSpan, ExtractedSpan];
 }
 
 const HEBREW_RE = /[\u0590-\u05FF]/g;
@@ -118,6 +120,17 @@ const NON_PERSON_SINGLE = new Set([
 
 const PERSON_CLAUSE = /^(?:ו?(?:תראה|תראי|בדוק|תבדוק|תבדקי|תגיד|תגידי|תמצא|תמצאי|תסכם|תסכמי|הצג|אם|האם|יש|לגבי|תכתוב|תכתבי|תעדכן|תעדכני)|שהוא|שהיא|שצריך|שאני|שעליו|שעליה|שיש|שיביא|שישלח|שתשלח|שיזכור|שיזכיר|שהם|בעניין|בנדון|בקשר|ביחס|מתאריך|מאז|מהשבוע|מהחודש|משבוע|מיום|עכשיו|find|check|show|since|where|whose|who|ask|then)$/iu;
 
+const HE_TIME_UNIT = /^(?:דקה|דקות|שעה|שעתיים|שעות|יום|יומיים|ימים|שבוע(?:יים|ות)?|חודש(?:יים|ים)?|רבעון|רבעונים|שנה|שנתיים|שנים)$/u;
+const HE_TIME_COUNT = /^(?:[במל][-־–—]?)?(?:חצי|רבע|שני|שתי|שלו?ש|ארבע|חמי?ש|שי?ש|שבע|שמונ|תשע|עשר|עשרים|שלושים|ארבעים|חמישים|שישים|שבעים|שמונים|תשעים|מאה|כמה|מספר)(?:ה|ת)?$/u;
+const HE_TIME_CUE = /^(?:במהלך|במשך|מלפני|לפני|החל|עד|בתאריך|מתחילת|מסוף|מ?אתמול|מ?שלשום|מ?אמש|מהבוקר|מהערב|לאחרונה)$/u;
+
+function startsHebrewTime(word: string, next: string): boolean {
+  // Count words can be names too (שני כהן). Require the unit in שני השבועות, בשלושת הימים, etc.
+  const token = word.replace(/^ו/u, '');
+  return HE_TIME_CUE.test(token) || HE_TIME_UNIT.test(token.replace(/^[במל]?ה?/u, '')) ||
+    (HE_TIME_COUNT.test(token) && HE_TIME_UNIT.test(hyperStripDiacritics(next).replace(/^ה/u, '')));
+}
+
 function isStopToken(token: string): boolean {
   const clean = hyperStripDiacritics(token).toLowerCase().replace(/^['".,!?;:()[\]-]+|['".,!?;:()[\]-]+$/g, '');
   if (!clean) return true;
@@ -177,7 +190,9 @@ function extractPeopleFromPhrase(
     const tok = rawTokens[i]!;
     const stripped = hyperStripDiacritics(tok.text);
     const lower = stripped.toLowerCase();
-    if (PERSON_CLAUSE.test(stripped)) break;
+    if (PERSON_CLAUSE.test(stripped) || startsHebrewTime(stripped, rawTokens[i + 1]?.text ?? '')) break;
+    const afterVav = /^ו[א-ת]{2,}$/u.test(stripped) ? stripped.slice(1) : '';
+    if (afterVav && afterVav !== 'שני' && (HE_STOP_WORDS.has(stripped) || isStopToken(afterVav) || PERSON_CLAUSE.test(afterVav))) break;
     if (current.length && tok.text.startsWith('@')) break;
     if (current.length && EMAIL_RE.test(current[0]!.text.replace(/^@/u, ''))) {
       flush();
@@ -191,25 +206,18 @@ function extractPeopleFromPhrase(
       continue;
     }
 
-    // Hebrew attached conjunction "ו" starting a second person (e.g. "ישראל ישראלי ודנה כהן" or "ישראל ישראלי ולדנה כהן")
-    if (
-      current.length >= 1 &&
-      /^ו[\u0590-\u05FF]{2,}$/u.test(stripped) &&
-      !isStopToken(stripped.slice(1))
-    ) {
-      // Split if we already have a full 2-word name OR if next token is also a Hebrew name word (making a 2-word second name)
-      const nextTok = rawTokens[i + 1];
-      const nextLooksLikeName = nextTok && /^[\u0590-\u05FF]{2,}$/u.test(hyperStripDiacritics(nextTok.text)) && !isStopToken(nextTok.text);
-      if (current.length >= 2 || nextLooksLikeName) {
-        flush();
-        // Strip leading "ו" (or "ול") from the token's offset when constructing the new span
-        const repeatedPrefix = role === 'to' ? 'ל' : role === 'from' ? 'מ' : '';
-        const dropLen = repeatedPrefix && stripped.startsWith('ו' + repeatedPrefix) && stripped.length >= 4 ? 2 : 1;
-        const glue = tok.text.slice(0, dropLen);
-        currentGlued = glue;
-        current.push({ text: tok.text.slice(dropLen), start: tok.start + dropLen, end: tok.end });
-        continue;
-      }
+    // Keep a possible boundary even for two single names. A ו can also
+    // belong to the surname, so both readings will be considered together.
+    if (afterVav && current.length && (current.length > 1 || isValidPersonCandidate(current[0]!.text, explicitMention))) {
+      flush();
+      const repeatedPrefix = role === 'to' ? 'ל' : role === 'from' ? 'מ' : '';
+      const repeated = repeatedPrefix && afterVav.startsWith(repeatedPrefix) && afterVav.length >= 3;
+      // Preserve the original offset through any niqqud on ו, ול or ומ.
+      const prefix = repeated ? /^ו\p{M}*[למ]\p{M}*/u : /^ו\p{M}*/u;
+      currentGlued = prefix.exec(tok.text)?.[0] ?? stripped.slice(0, repeated ? 2 : 1);
+      const start = tok.start + currentGlued.length;
+      current.push({ text: tok.text.slice(currentGlued.length), start, end: tok.end });
+      continue;
     }
 
     // Check stop word (e.g. "tomorrow", "at", "about", "מחר", "בשש", "על", "לגבי")
@@ -250,6 +258,46 @@ function extractPeopleFromPhrase(
       role,
       ...(seg.gluedPrefix ? { hadGluedPrefix: seg.gluedPrefix } : {}),
     });
+  }
+  return spans;
+}
+
+function hasListCue(left: ExtractedSpan, right: ExtractedSpan): boolean {
+  return hyperStripDiacritics(right.hadGluedPrefix ?? '').length > 1 || (left.query.includes(' ') && right.query.includes(' '));
+}
+
+// A fragment left after removing ו can fuzzy-match an unrelated name. For a
+// weak list cue, accept only confirmed aliases or words actually in a name.
+function hasNameEvidence(slot: HyperAssistantPersonSlot): boolean {
+  if (slot.cutShort || slot.error || slot.status === 'unresolved') return false;
+  if (slot.status === 'exact') return true;
+  const candidates = slot.selected ? [slot.selected] : slot.candidates;
+  const words = slot.query.toLowerCase().split(' ');
+  return candidates.some(person => {
+    const tokens = hyperCleanPersonQuery(person.name).toLowerCase().split(' ');
+    return words.every(word => tokens.includes(word));
+  });
+}
+
+/** Preserve possible surnames first, then let voice lookup also try the complete
+ * phrase across stronger list cues. Typed calls have no directory to disambiguate them. */
+function joinAttachedNames(text: string, parts: ExtractedSpan[], includeLists = false): ExtractedSpan[] {
+  const spans: ExtractedSpan[] = [];
+  for (const right of parts) {
+    const left = spans.at(-1);
+    const prefix = right.hadGluedPrefix;
+    if (left && !left.presetEmail && left.role === right.role && prefix?.startsWith('ו') &&
+      text.slice(left.end, right.start).trim() === prefix && (includeLists || !hasListCue(left, right))) {
+      // Retain the original spelling and offsets, including the ו but excluding a leading @.
+      const rawName = text.slice(left.end - left.rawName.length, right.end);
+      if (isValidPersonCandidate(rawName, left.explicitMention)) {
+        spans[spans.length - 1] = {
+          ...left, rawName, query: hyperCleanPersonQuery(rawName), end: right.end, possibleList: [left, right],
+        };
+        continue;
+      }
+    }
+    spans.push(right);
   }
   return spans;
 }
@@ -323,6 +371,12 @@ export function extractPersonSpans(
     if (!overlaps(fullStart, fullEnd)) {
       spans.push({ ...first, start: fullStart, end: fullEnd, explicitMention: true });
       if (spans.length > HYPER_ASSISTANT_MAX_PEOPLE) return spans;
+      for (const part of extracted.slice(1)) {
+        if (!part.hadGluedPrefix?.startsWith('ו') || overlaps(part.start, part.end) ||
+          excludeBotHandles.has(('@' + part.query).toLowerCase())) break;
+        spans.push(part);
+        if (spans.length > HYPER_ASSISTANT_MAX_PEOPLE) return spans;
+      }
     }
   }
 
@@ -348,7 +402,7 @@ export function extractPersonSpans(
     }
   }
 
-  return spans.sort((a, b) => a.start - b.start);
+  return joinAttachedNames(commandText, spans.sort((a, b) => a.start - b.start));
 }
 
 /** Use the same person boundaries in typed chat and confirmed voice commands.
@@ -609,45 +663,41 @@ export class HyperVoiceCommandParser {
       throw new SettingsError('format', 'A voice command can contain at most ' + HYPER_ASSISTANT_MAX_PEOPLE + ' recipients.');
     }
     const directoryDeadline = this.peopleResolver.commandDirectoryDeadline(spans.length);
-    const people: HyperAssistantPersonSlot[] = await Promise.all(
-      spans.map(async (span, idx): Promise<HyperAssistantPersonSlot> => {
-        const slotId = `person-${idx + 1}`;
-        const budget = this.peopleResolver.directoryBudget(directoryDeadline);
-        const sourceSpan = () => span.start < 0 ? undefined : {
-          start: span.start,
-          end: span.end,
-          text: cleanedCommand.slice(span.start, span.end),
+    type ResolvedSpan = { span: ExtractedSpan; slot: HyperAssistantPersonSlot };
+    const resolve = async (span: ExtractedSpan): Promise<ResolvedSpan[]> => {
+      const budget = this.peopleResolver.directoryBudget(directoryDeadline);
+      const id = `person-${span.start}`;
+      if (span.presetEmail) {
+        const person = await this.peopleResolver.lookupEmail(span.presetEmail, budget) ?? {
+          name: span.rawName, email: span.presetEmail, title: '', department: '', phone: '', office: '', company: '',
+          source: 'ad' as const,
         };
-        if (span.presetEmail) {
-          const lookedUp = await this.peopleResolver.lookupEmail(span.presetEmail, budget);
-          const person = lookedUp ?? {
-            name: span.rawName,
-            email: span.presetEmail,
-            title: '',
-            department: '',
-            phone: '',
-            office: '',
-            company: '',
-            source: 'ad' as const,
-          };
-          return {
-            id: slotId,
-            sourceSpan: sourceSpan(),
-            rawName: span.rawName,
-            query: span.query,
-            role: span.role,
-            status: 'exact',
-            selected: person,
-            candidates: [person],
-          };
-        }
-        const slot = span.explicitMention
-          ? await this.peopleResolver.resolveMention(slotId, span.rawName, span.role, input.aliases, budget)
-          : await this.peopleResolver.resolveSlot(slotId, span.rawName, span.role, input.aliases, budget);
-        span.end -= span.rawName.length - slot.rawName.length;
-        return { ...slot, sourceSpan: sourceSpan() };
-      }),
-    );
+        return [{ span, slot: {
+          id, rawName: span.rawName, query: span.query, role: span.role,
+          status: 'exact', selected: person, candidates: [person],
+        } }];
+      }
+
+      // resolveMention can shorten a name. Never let it select just the first
+      // person before checking the complete candidate, including any learned alias.
+      const slot = span.explicitMention && !span.possibleList
+        ? await this.peopleResolver.resolveMention(id, span.rawName, span.role, input.aliases, budget)
+        : await this.peopleResolver.resolveSlot(id, span.rawName, span.role, input.aliases, budget);
+      if (span.possibleList && slot.status === 'unresolved' && !slot.error && !slot.cutShort) {
+        const [left, right] = span.possibleList;
+        const parts = (await Promise.all([resolve(left), resolve(right)])).flat();
+        if (hasListCue(left, right) || parts.every(part => hasNameEvidence(part.slot))) return parts;
+      }
+      return [{ span, slot }];
+    };
+    const resolved = (await Promise.all(joinAttachedNames(cleanedCommand, spans, true).map(resolve))).flat();
+    // Assign stable IDs and offsets only after deciding how many people were spoken.
+    const positioned = resolved.map(({ span, slot }, index) => {
+      const end = span.end - span.rawName.length + slot.rawName.length;
+      const sourceSpan = { start: span.start, end, text: cleanedCommand.slice(span.start, end) };
+      return { span: { ...span, end }, slot: { ...slot, id: `person-${index + 1}`, sourceSpan } };
+    });
+    const people = positioned.map(({ slot }) => slot);
 
     const directoryErrors = [...new Set(people.map((p) => p.error).filter((e): e is string => Boolean(e)))];
     warnings.push(...directoryErrors);
@@ -655,12 +705,7 @@ export class HyperVoiceCommandParser {
     // 6. Construct normalizedText (human-readable @bot + @Person) and canonicalText (@[Name](mailto:email))
     let normalizedBody = cleanedCommand;
     let canonicalBody = cleanedCommand;
-    const positioned = spans
-      .map((span, idx) => ({ span, slot: people[idx]! }))
-      .filter(({ span }) => span.start >= 0 && span.end > span.start)
-      .sort((a, b) => b.span.start - a.span.start);
-
-    for (const { span, slot } of positioned) {
+    for (const { span, slot } of positioned.reverse()) {
       const displayName = slot.selected?.name ?? slot.query;
       const needsLeadingSpace = Boolean(span.hadGluedPrefix) && span.start > 0 && !/\s/.test(cleanedCommand[span.start - 1]!);
       const pad = needsLeadingSpace ? ' ' : '';

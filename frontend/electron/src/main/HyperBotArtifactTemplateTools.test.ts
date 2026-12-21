@@ -12,8 +12,9 @@ import { HyperBotWorkspace } from './HyperBotWorkspace';
 import { hyperBotFileTools } from './HyperBotFileTools';
 import { HyperBotsTools } from './HyperBotsConnectors';
 import type { HyperBotsEngine } from './HyperBotsEngine';
-import { HYPER_BOTS_MAX_RESULT, HyperBotsRuntime, hyperBotsStoredResult } from './HyperBotsRuntime';
+import { HYPER_BOTS_MAX_RESULT, HyperBotsRuntime, HyperBotsToolError, hyperBotsStoredResult } from './HyperBotsRuntime';
 import { HyperBotsStore } from './HyperBotsStore';
+import { hyperBotTemplateOffers } from './HyperBotTemplateChat';
 
 const dirs: string[] = [];
 const signal = new AbortController().signal;
@@ -585,6 +586,59 @@ describe('Hyper-Bot template chat', () => {
     await runtime.idle();
     expect(f.runArtifactCli).not.toHaveBeenCalled();
     await runtime.stop();
+  });
+
+  it('retains the original composed report through template selection, approval and restart', async () => {
+    const f = await chat();
+    await (await f.create(input)).run();
+    const spec = { title: 'Q3', blocks: [{ type: 'paragraph', text: 'Sales were $9,132.00.' }] };
+    const run = (await f.post({ ...plain, spec })).runs[0]!;
+    f.runtime.chooseTemplate({ runId: run.id, pickerId: run.templatePicker!.id, templateId: 'artifact-template-brand-report' });
+    await f.runtime.idle();
+    const approval = f.runtime.snapshot(roomId).approvals.find(a => a.status === 'pending')!;
+    expect(approval.args).not.toHaveProperty('spec');
+    expect(f.runtime.snapshot(roomId).runs[0]).not.toHaveProperty('templateDrafts');
+    await f.runtime.stop();
+    const edit = vi.spyOn(f.tools.get('bot_artifact_edit')!, 'run').mockResolvedValueOnce({ ok: true });
+    const resumed = f.start();
+    await resumed.idle();
+    resumed.decide(approval.id, true);
+    await resumed.idle();
+    expect(edit).toHaveBeenCalledOnce();
+    const context = edit.mock.calls[0]![3]?.officeRewrite!;
+    expect(context.request).toBe('Make a file');
+    expect(JSON.parse(context.composition!)).toEqual(spec);
+    await resumed.stop();
+  });
+
+  it('keeps the same draft when the model retries the transformed call after failed validation', async () => {
+    const f = await chat();
+    await (await f.create(input)).run();
+    const spec = { title: 'Revenue', blocks: [{ type: 'paragraph', text: 'Sales were $9,132.00.' }] };
+    const run = (await f.post({ ...plain, spec })).runs[0]!;
+    f.runtime.chooseTemplate({ runId: run.id, pickerId: run.templatePicker!.id, templateId: 'artifact-template-brand-report' });
+    await f.runtime.idle();
+    const approval = f.runtime.snapshot(roomId).approvals.find(a => a.status === 'pending')!;
+    const edit = vi.spyOn(f.tools.get('bot_artifact_edit')!, 'run')
+      .mockRejectedValueOnce(new HyperBotsToolError('refused', 'Layout failed'))
+      .mockResolvedValueOnce({ ok: true });
+    f.complete.mockResolvedValueOnce(call('bot_artifact_edit', approval.args));
+    f.runtime.decide(approval.id, true);
+    await f.runtime.idle();
+    const second = f.runtime.snapshot(roomId).approvals.find(a => a.status === 'pending')!;
+    f.runtime.decide(second.id, true);
+    await f.runtime.idle();
+    expect(edit.mock.calls.map(c => c[3]?.officeRewrite?.composition)).toEqual([JSON.stringify(spec), JSON.stringify(spec)]);
+    expect(fs.readFileSync(path.join(f.root, 'chat.json'), 'utf8')).not.toContain('$9,132.00');
+    await f.runtime.stop();
+  });
+
+  it.each([['xlsx', 'xlsx_ops'], ['pdf', 'fill']] as const)('offers a template after a successful %s reference copy', (type, action) => {
+    const file = { type, name: 'copy.' + type, digest: 'a'.repeat(64), size: 100, botId: 'scout' };
+    const approval = { tool: 'bot_artifact_edit', args: { inputName: 'source.' + type, action }, id: randomUUID(),
+      status: 'done', botId: 'scout', result: JSON.stringify({ file }) } as Parameters<typeof hyperBotTemplateOffers>[0][number];
+    expect(hyperBotTemplateOffers([approval], [file], [])).toEqual([{ id: approval.id, file }]);
+    expect(hyperBotTemplateOffers([approval], [], [])).toEqual([]);
   });
 
   it('uses the original typed request for a managed Office copy and offers to save only validated, attached results', async () => {

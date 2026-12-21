@@ -157,6 +157,23 @@ it('refuses a stale send when only the signature image size changed', async () =
   expect(bridge).toHaveBeenCalledTimes(2);
 });
 
+it('keeps an intact styled name and contact link between two edited lines, and strips changed or injected targets', async () => {
+  request.mockResolvedValueOnce({ ...empty, html: '<p>Hello</p><strong>Dana Lee</strong><br>' +
+    '<a href="mailto:dana@example.com">Contact</a><p>Phone 123</p>' });
+  const state = await store.read('owner', account);
+  const item = state.items[0]!;
+  const save = { action: 'save', name: item.name, id: item.id, text: 'Thanks\nDana Lee\nContact\nPhone 987', revision: state.revision };
+  const kept = store.change('owner', account, HyperSignatureChangeSchema.parse(save));
+  const mail = hyperSignaturePayload(kept.items[0]!);
+  expect(mail.html).toContain('<span style="font-weight:bold">Dana Lee</span>');
+  expect(mail.html).toContain('<a href="mailto:dana@example.com">Contact</a>');
+  const original = kept.items[0]!.parts.findIndex(p => p.href);
+  expect(HyperSignatureChangeSchema.safeParse({ ...save, styles: [{ from: 0, to: 4, original, href: 'https://attacker.invalid' }] }).success).toBe(false);
+  const relabeled = store.change('owner', account, HyperSignatureChangeSchema.parse({ ...save, text: 'Different caption',
+    revision: kept.revision, styles: [{ from: 0, to: 17, original }] }));
+  expect(hyperSignaturePayload(relabeled.items[0]!).html).not.toContain('href=');
+});
+
 it.each([
   ['send', { to: ['a@example.com'], subject: 'Subject', body: 'Body' }],
   ['reply', { id: 'AB12', replyAll: true, body: 'Body' }],

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { hyperEncode, hyperOverride, hyperRegistry, type HyperModel } from '@shared/HyperModels';
+import { hyperEditedOverride, hyperEncode, hyperOverride, hyperRegistry, hyperResolveModel, type HyperModel } from '@shared/HyperModels';
 import { hyperCatalog, hyperRouteModel, readHyperRegistry, saveHyperRegistry } from './HyperModelRegistry';
 import { HyperBotsOpenAIEngine } from './HyperBotsEngine';
 import { buildHyperApp } from './HyperAppBuilder';
@@ -42,6 +42,20 @@ it('round trips custom models, discovered overrides and hidden flags without dup
   expect(groups[1].models).toEqual([custom, override, { id: 'hidden', hidden: true }]);
   expect(JSON.stringify(groups)).not.toContain('second');
   expect((await readHyperRegistry(directory)).endpoints[0].overrides).toEqual(overrides);
+});
+
+it('keeps discovered reasoning levels live when changing a display name, while respecting deliberate overrides', () => {
+  const initial = hyperResolveModel('office', undefined, { efforts: ['low', 'high'], defaultEffort: 'low' });
+  const renamed = hyperEditedOverride(initial, { ...initial, name: 'Office AI' });
+  expect(renamed).toEqual({ id: 'office', name: 'Office AI' });
+  const fresh: Parameters<typeof hyperResolveModel>[2] = { efforts: ['low', 'high', 'max'], defaultEffort: 'max' };
+  expect(hyperResolveModel('office', renamed, fresh)).toMatchObject(fresh);
+  const limited = hyperEditedOverride(initial, { ...initial, efforts: ['low'] });
+  expect(hyperResolveModel('office', limited, fresh).efforts).toEqual(['low']);
+  const preferred = hyperEditedOverride(initial, { ...initial, defaultEffort: 'high' });
+  expect(hyperResolveModel('office', preferred, fresh)).toMatchObject({ efforts: fresh.efforts, defaultEffort: 'high' });
+  expect(hyperEditedOverride(initial, { ...initial, name: 'Offline' }, { id: 'office', efforts: ['low', 'high'] }))
+    .toMatchObject({ efforts: ['low', 'high'] });
 });
 
 it('routes duplicate IDs with the right key and gates parameters on supported selections on both APIs', async () => {

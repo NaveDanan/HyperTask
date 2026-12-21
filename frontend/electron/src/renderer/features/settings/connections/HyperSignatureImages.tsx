@@ -1,8 +1,8 @@
-import { useRef, useState } from 'react';
-import { ImagePlus, Trash2 } from 'lucide-react';
-import { HYPER_SIGNATURE_IMAGES, HYPER_SIGNATURE_PICTURE_BYTES, type HyperSignatureImage, type HyperSignatureLogo } from '@shared/HyperOutlookSignatures';
+import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
+import { NodeSelection } from '@tiptap/pm/state';
+import { HYPER_SIGNATURE_PICTURE_BYTES, type HyperSignatureLogo } from '@shared/HyperOutlookSignatures';
 import { useTr } from '@/i18n';
-import { Button } from '@/components/ui/button';
 
 /** Decode locally and re-encode the pixels only. The file path and EXIF data never leave the editor. */
 export async function hyperSignaturePicture(file: File): Promise<HyperSignatureLogo> {
@@ -32,72 +32,97 @@ export async function hyperSignaturePicture(file: File): Promise<HyperSignatureL
   } finally { bitmap.close(); }
 }
 
-type Props = {
-  disabled: boolean;
-  images: HyperSignatureImage[];
-  onChange(images: HyperSignatureImage[]): void;
-  onProcessing(value: boolean): void;
-  cursor(): number;
-};
+type Drag = { id: number; x: number; y: number; width: number; aspect: number; horizontal: number; vertical: number };
+const clamp = (width: number) => Math.min(600, Math.max(1, Math.round(width)));
+const corners = [
+  [-1, -1, 'top-0 left-0 -translate-x-1/2 -translate-y-1/2 cursor-nwse-resize'],
+  [1, -1, 'top-0 right-0 translate-x-1/2 -translate-y-1/2 cursor-nesw-resize'],
+  [-1, 1, 'bottom-0 left-0 -translate-x-1/2 translate-y-1/2 cursor-nesw-resize'],
+  [1, 1, 'bottom-0 right-0 translate-x-1/2 translate-y-1/2 cursor-nwse-resize'],
+] as const;
 
-export function HyperSignatureImages({ disabled, images, onChange, onProcessing, cursor }: Props) {
+export function hyperSignatureResize(drag: Drag, x: number, y: number) {
+  const dx = (x - drag.x) * drag.horizontal;
+  const dy = (y - drag.y) * drag.vertical;
+  // Project the pointer onto the aspect-locked diagonal, independent of paragraph direction.
+  return clamp(drag.width + (dx + dy / drag.aspect) / (1 + 1 / drag.aspect ** 2));
+}
+
+export function HyperSignatureObject({ node, editor, getPos, selected }: NodeViewProps) {
   const { tr } = useTr();
-  const input = useRef<HTMLInputElement>(null);
-  const target = useRef<number | undefined>(undefined);
-  const [invalid, setInvalid] = useState(false);
-  function choose(index?: number) {
-    target.current = index;
-    input.current?.click();
+  const picture = useRef<HTMLImageElement>(null);
+  const handle = useRef<HTMLButtonElement>(null);
+  const drag = useRef<Drag | null>(null);
+  const [preview, setPreview] = useState<number>();
+  const [natural, setNatural] = useState({ width: 0, height: 0 });
+  const logo = node.attrs.logo as HyperSignatureLogo;
+  const width = preview ?? logo.width ?? natural.width;
+  const dimensions = width ? width + (natural.width ? ' × ' + Math.round(width * natural.height / natural.width) : '') + ' px' : '';
+  function select() {
+    const pos = getPos();
+    if (editor.isEditable && typeof pos === 'number' && !selected) editor.commands.setNodeSelection(pos);
   }
-  function update(index: number, next: HyperSignatureImage) {
-    onChange(images.map((image, i) => i === index ? next : image));
+  function resize(value: number) {
+    const pos = getPos();
+    if (!editor.isEditable || typeof pos !== 'number') return;
+    const transaction = editor.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, logo: { ...logo, width: clamp(value) } });
+    editor.view.dispatch(transaction.setSelection(NodeSelection.create(transaction.doc, pos)));
   }
-  async function load(file: File) {
-    onProcessing(true);
-    setInvalid(false);
-    try {
-      const index = target.current;
-      const offset = cursor();
-      const logo = await hyperSignaturePicture(file);
-      if (index === undefined) onChange([...images, { offset, logo }]);
-      else {
-        const current = images[index]!;
-        update(index, { offset: current.offset, logo: { ...logo, width: current.logo.width ?? logo.width } });
-      }
-    } catch { setInvalid(true); }
-    finally { onProcessing(false); }
+  function start(event: PointerEvent<HTMLSpanElement>, horizontal: number, vertical: number) {
+    if (!editor.isEditable || event.button !== 0 || drag.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = picture.current!.getBoundingClientRect();
+    drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, horizontal, vertical,
+      width: rect.width || width || 320, aspect: rect.width && rect.height ? rect.width / rect.height : 1 };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    handle.current?.focus({ preventScroll: true });
   }
-  return <div className="flex min-w-0 flex-col gap-2">
-    <input hidden ref={input} type="file" accept="image/jpeg,image/png" disabled={disabled} onChange={event => {
-      const file = event.currentTarget.files?.[0];
-      event.currentTarget.value = '';
-      if (file) void load(file);
-    }} />
-    <div className="flex flex-wrap items-center gap-2">
-      <Button type="button" variant="outline" size="sm" disabled={disabled || images.length >= HYPER_SIGNATURE_IMAGES}
-        onClick={() => choose()}><ImagePlus />{tr('hyperSettings.signatures.addImage')}</Button>
-      <span className="min-w-32 flex-1 text-xs text-muted-foreground">{tr('hyperSettings.signatures.imageHelp')}</span>
-    </div>
-    {invalid && <p role="alert" className="text-xs text-destructive">{tr('hyperSettings.signatures.invalidImage')}</p>}
-    {images.map(({ logo, ...placement }, index) => {
-      const number = ' ' + (index + 1);
-      const label = tr('hyperSettings.signatures.logo') + number;
-      return <div key={index} role="group" aria-label={label} className="flex flex-wrap items-center gap-2 rounded-md border p-2">
-        <img className="h-10 w-14 rounded-sm bg-white object-contain" alt={label} src={'data:' + logo.mime + ';base64,' + logo.data} />
-        <label className="flex min-w-32 flex-1 flex-col gap-1 text-xs">
-          <span>{tr('hyperSettings.signatures.width')} <bdi>{logo.width ? logo.width + ' px' : tr('hyperSettings.signatures.original')}</bdi></span>
-          <input type="range" min="1" max="600" className="w-full accent-primary" disabled={disabled} value={logo.width ?? 320}
-            aria-label={tr('hyperSettings.signatures.width') + number}
-            onChange={event => update(index, { ...placement, logo: { ...logo, width: event.currentTarget.valueAsNumber } })} />
-        </label>
-        <div className="flex flex-wrap gap-1">
-          <Button type="button" size="xs" variant="ghost" disabled={disabled}
-            onClick={() => update(index, { ...placement, logo, offset: cursor() })}>{tr('hyperSettings.signatures.moveImage')}</Button>
-          <Button type="button" size="xs" variant="ghost" disabled={disabled} onClick={() => choose(index)}>{tr('hyperSettings.signatures.replaceImage')}</Button>
-          <Button type="button" size="icon-sm" variant="ghost" disabled={disabled} aria-label={tr('hyperSettings.signatures.removeImage') + number}
-            title={tr('hyperSettings.signatures.removeImage')} onClick={() => onChange(images.filter((_, i) => i !== index))}><Trash2 /></Button>
-        </div>
-      </div>;
-    })}
-  </div>;
+  function finish() { drag.current = null; setPreview(undefined); }
+  function keyDown(event: KeyboardEvent<HTMLButtonElement>) {
+    if (!editor.isEditable) return;
+    const pos = getPos();
+    if (typeof pos !== 'number') return;
+    if (event.key === 'Escape') {
+      if (drag.current) finish();
+      else editor.chain().setTextSelection(pos + 1).focus().run();
+    } else if (event.key === 'Delete' || event.key === 'Backspace') {
+      editor.chain().deleteRange({ from: pos, to: pos + 1 }).focus().run();
+    } else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+      const sign = event.key === 'ArrowUp' || event.key === 'ArrowRight' ? 1 : -1;
+      resize((width || picture.current?.clientWidth || 320) + sign * (event.shiftKey ? 10 : 1));
+    } else return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+  return <NodeViewWrapper as="span" contentEditable={false} className="inline">
+    <span className="relative inline-block max-w-full align-middle" style={{ width: width || undefined }}>
+      <button type="button" ref={handle} aria-label={tr('hyperSettings.signatures.logo') + ' ' + dimensions}
+        aria-description={tr('hyperSettings.signatures.resizeHelp')} aria-pressed={selected} onKeyDown={keyDown}
+        onFocus={select} onClick={select} className={'block w-full cursor-pointer rounded-sm outline-offset-2 focus-visible:outline-2 focus-visible:outline-blue-700 ' +
+          (selected ? 'ring-2 ring-blue-600' : 'hover:ring-1 hover:ring-blue-400')}>
+        <img ref={picture} className="block h-auto w-full" draggable={false} alt="" src={'data:' + logo.mime + ';base64,' + logo.data}
+          onLoad={event => setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })} />
+      </button>
+      {selected && <>
+        {corners.map(([horizontal, vertical, position]) => <span key={position} aria-hidden="true" data-signature-corner={horizontal + ',' + vertical}
+          className={'absolute z-10 grid size-5 touch-none place-items-center select-none ' + position}
+          onPointerDown={event => start(event, horizontal, vertical)}
+          onPointerMove={event => {
+            const active = drag.current;
+            if (active?.id === event.pointerId) setPreview(hyperSignatureResize(active, event.clientX, event.clientY));
+          }}
+          onPointerUp={event => {
+            const active = drag.current;
+            if (active?.id !== event.pointerId) return;
+            if (active.x !== event.clientX || active.y !== event.clientY) resize(hyperSignatureResize(active, event.clientX, event.clientY));
+            finish();
+          }} onPointerCancel={finish} onLostPointerCapture={finish}>
+          <span className="pointer-events-none size-2.5 rounded-full border-2 border-blue-600 bg-white shadow-xs" />
+        </span>)}
+        <span className={'pointer-events-none absolute left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded bg-blue-700 px-1.5 py-0.5 text-[11px] leading-4 text-white shadow-sm ' +
+          (preview ? 'bottom-2' : 'sr-only')} role="status" dir="ltr">{dimensions}</span>
+      </>}
+    </span>
+  </NodeViewWrapper>;
 }

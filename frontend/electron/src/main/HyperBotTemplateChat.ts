@@ -22,7 +22,8 @@ export function hyperBotTemplateOffers(completed: HyperBotsApprovalRecord[], sho
     if (a.status !== 'done' || !a.result) return [];
     const args = fields(a.args);
     if (args.templateId) return [];
-    const copy = a.tool === 'bot_artifact_edit' && args.inputName && ['rewrite', 'replace'].includes(String(args.action));
+    const copy = a.tool === 'bot_artifact_edit' && args.inputName &&
+      ['rewrite', 'replace', 'fill', 'xlsx_ops'].includes(String(args.action));
     const create = a.tool === 'bot_artifact_create' || a.tool === 'bot_create_file';
     if (!copy && !(create && (args.templateName || uploads.some(file => file.type === args.format)))) return [];
     let file: HyperBotAttachment;
@@ -68,6 +69,15 @@ function workbook(name: string, sheets: unknown) {
     }));
     return { name: sheet.name, columns, header, rows };
   }) };
+}
+
+/** Keep the composed content separate from owner instructions and from public approval arguments. */
+export function hyperBotTemplateDraft(before: HyperBotsToolCall, after: HyperBotsToolCall) {
+  if (before === after || after.function.name !== 'bot_artifact_edit' ||
+      !['bot_create_file', 'bot_artifact_create'].includes(before.function.name)) return [];
+  const args = fields(JSON.parse(before.function.arguments));
+  const draft = args.spec ?? (args.format === 'docx' ? { blocks: args.blocks } : { slides: args.slides });
+  return [{ callId: before.id, content: JSON.stringify(draft) }];
 }
 
 /** Only the call source changes. Authorization, binding and execution use the resulting tool's ordinary pipeline. */

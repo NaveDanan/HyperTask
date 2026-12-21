@@ -3,7 +3,10 @@ import { create } from '@bufbuild/protobuf';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { HyperAppsApi } from '@shared/HyperApps';
+import type { HyperAppActivity, HyperAppsApi } from '@shared/HyperApps';
+import { hyperDecode, type HyperModelGroup } from '@shared/HyperModels';
+import { openSettings } from '@/features/home/notifiers';
+import { hyperModelsChanged } from '@/components/HyperModelPicker';
 import { UserProfilePBSchema } from '@shared/protobuf/hyper-user/user_profile_pb';
 import { WorkspaceLatestPBSchema } from '@shared/protobuf/hyper-folder/workspace_pb';
 import { useHomeStore } from '@/features/home/home-store';
@@ -25,7 +28,10 @@ afterEach(() => {
   localStorage.clear();
 });
 
-function mountBuilder() {
+function mountBuilder(groups: HyperModelGroup[] = [{
+  id: 'primary', name: 'Office LAN', defaultModel: 'test',
+  models: [{ id: 'test', name: 'Studio', tools: true, efforts: ['low', 'high'], defaultEffort: 'high' }],
+}]) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const container = document.createElement('div');
   const root = createRoot(container);
@@ -45,7 +51,7 @@ function mountBuilder() {
     cancel: async () => {},
     onProgress: callback => { progress = callback; return vi.fn(); },
   };
-  const catalog = vi.fn(async () => ({ ok: true, value: [{ id: 'primary', defaultModel: 'test', models: [{ id: 'test' }] }] }));
+  const catalog = vi.fn(async () => ({ ok: true, value: groups }));
   const listProjectFiles = vi.fn(async () => ({ ok: true, value: [{ name: 'project.txt', size: 120 }] }));
   const openProjectFile = vi.fn(async () => ({ ok: true, value: 'Project notes' }));
   vi.stubGlobal('hypertask', {
@@ -58,15 +64,15 @@ function mountBuilder() {
     await act(async () => button!.click());
   };
   const build = async (localRequest?: string) => {
-    if (!localRequest) await click('Use a model');
     await act(async () => {
       const textarea = container.querySelector<HTMLTextAreaElement>('.ha-composer textarea')!;
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, localRequest ?? 'Make a hydration app');
       textarea.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    await click('Build app');
+    await click(localRequest ? 'Build on device' : 'Build app');
   };
-  const send = (text: string, repairing = false) => act(() => progress({ id: buildId, source: text, repairing }));
+  const send = (text: string, repairing = false, activity?: HyperAppActivity) =>
+    act(() => progress({ id: buildId, source: text, repairing, activity }));
   const select = (selector: string, value: string) => act(async () => {
     const field = container.querySelector<HTMLSelectElement>(selector)!;
     field.value = value;
@@ -76,8 +82,84 @@ function mountBuilder() {
     finish: () => act(async () => finish()) };
 }
 
+it('starts with the configured LAN model, reports real activity and safely undoes draft changes', async () => {
+  const { root, workspace, container, click, build, send, finish, catalog } = mountBuilder();
+  try {
+    workspace('A');
+    await click('New app');
+    expect(container.querySelector('.ha-composer-footer')?.textContent).toContain('Studio');
+    expect(container.querySelector('[aria-label="Thinking"]')?.textContent).toContain('High');
+    expect(catalog).not.toHaveBeenCalledWith(true);
+    await click('Refresh models');
+    expect(catalog).toHaveBeenCalledWith(true);
+    const request = vi.spyOn(window.hypertask.hyperApps, 'build');
+    await build();
+    const { transport } = request.mock.calls[0]![0];
+    expect(transport.tools).toBe(true);
+    expect(hyperDecode(transport.model)).toMatchObject({ id: 'test', effort: 'high' });
+    send('', false, 'inspect');
+    send(source, false, 'edit');
+    send(source, false, 'edit');
+    send('', false, 'validate');
+    expect(container.querySelector('.ha-build')?.textContent).toContain('Office LAN · Studio · High');
+    expect(container.querySelector('.ha-composer-footer')?.textContent).toContain('Studio');
+    expect(container.querySelectorAll('.ha-build li')).toHaveLength(3);
+    await finish();
+    expect(container.querySelector('.ha-build')?.textContent).toContain('Preview ready');
+    await click('Undo last edit');
+    expect(container.querySelector('.ha-build')).toBeNull();
+    expect(container.querySelector('textarea')?.value).toBe('Make a hydration app');
+    expect(container.querySelector('.ha-product')).toBeNull();
+    await build();
+    await finish();
+    await click('Increase');
+    expect(container.querySelector('[aria-label="Undo last edit"]')).toBeNull();
+    await click('Save app');
+    workspace('B'); workspace('A'); await click('Water break'); await click('Edit app');
+    expect(container.querySelector('.ha-build')?.textContent).toContain('Office LAN · Studio · High');
+  } finally { act(() => root.unmount()); }
+});
+
+it('opens model settings when no endpoint is configured and keeps local drafting separate', async () => {
+  const { root, container, workspace, click, build } = mountBuilder([]);
+  const open = vi.fn();
+  const off = openSettings.on(open);
+  try {
+    workspace('A');
+    await click('New app');
+    expect(container.querySelector('.ha-unavailable')?.textContent).toContain('Settings');
+    await click('Model settings');
+    expect(open).toHaveBeenCalledWith('connections/ai');
+    const send = vi.spyOn(window.hypertask.hyperApps, 'build');
+    await build('make a timer');
+    expect(container.querySelector('.ha-time')?.textContent).toBe('25:00');
+    expect(send).not.toHaveBeenCalled();
+  } finally { off(); act(() => root.unmount()); }
+});
+
+it('keeps the submitted model visible through catalog changes, cancels and ignores late output', async () => {
+  const { root, workspace, container, click, build, send, finish, catalog } = mountBuilder();
+  try {
+    workspace('A');
+    await click('New app');
+    const cancel = vi.spyOn(window.hypertask.hyperApps, 'cancel');
+    await build();
+    catalog.mockResolvedValue({ ok: true, value: [] });
+    await act(async () => { window.dispatchEvent(new Event(hyperModelsChanged)); });
+    expect(container.querySelector('.ha-composer-footer')?.textContent).toContain('Studio');
+    expect(container.querySelector('.ha-composer-footer')?.textContent).toContain('High');
+    await click('Stop building');
+    expect(cancel).toHaveBeenCalledOnce();
+    send(source, false, 'finish');
+    await finish();
+    expect(container.querySelector('.ha-unavailable')).not.toBeNull();
+    expect(container.querySelector('textarea')?.value).toBe('Make a hydration app');
+    expect(container.querySelector('.ha-product')).toBeNull();
+  } finally { act(() => root.unmount()); }
+});
+
 it('creates and customizes a Hebrew app offline, switches language and keeps the override across launches', async () => {
-  const { root, container, workspace, click, build, select, catalog } = mountBuilder();
+  const { root, container, workspace, click, build, select, catalog } = mountBuilder([]);
   try {
     workspace('A');
     await click('New app');
@@ -90,7 +172,7 @@ it('creates and customizes a Hebrew app offline, switches language and keeps the
     expect(preview().dir).toBe('ltr');
     expect(preview().textContent).toContain('Goal tracker');
     await click('Increase');
-    await act(async () => container.querySelector('summary')!.click());
+    await click('Customize components');
     await select('.ha-design select', 'HyperNote');
     await click('Add');
     expect(preview().querySelector('textarea')?.placeholder).toBe('Write a note…');
@@ -101,7 +183,8 @@ it('creates and customizes a Hebrew app offline, switches language and keeps the
     await click(name);
     expect(preview().lang).toBe('en-US');
     expect(preview().querySelector('.ha-dial strong')?.textContent).toBe('1');
-    expect(catalog).not.toHaveBeenCalled();
+    expect(catalog).toHaveBeenCalledOnce();
+    expect(catalog).not.toHaveBeenCalledWith(true);
   } finally { act(() => root.unmount()); }
 });
 
@@ -126,7 +209,7 @@ it('reads project files only on demand and can append selected content to a note
     expect(container.querySelector('pre')).toBeNull();
     expect(container.querySelector('.ha-resources')?.textContent).not.toContain('Knowledge');
     expect(container.textContent).not.toContain('project.txt');
-    expect(catalog).not.toHaveBeenCalled();
+    expect(catalog).not.toHaveBeenCalledWith(true);
   } finally { act(() => root.unmount()); }
 });
 

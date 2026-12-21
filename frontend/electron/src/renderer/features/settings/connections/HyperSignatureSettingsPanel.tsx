@@ -1,16 +1,16 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Check, PenLine, Plus, Signature, Trash2 } from 'lucide-react';
-import { HYPER_SIGNATURE_CAPACITY, HYPER_SIGNATURE_LENGTH, hyperEditSignature, hyperSignatureImages, hyperSignatureText, hyperShiftSignatureImages,
-  type HyperSignature, type HyperSignatureChange, type HyperSignatureImage, type HyperSignaturePart, type HyperSignatureSettings } from '@shared/HyperOutlookSignatures';
+import { HYPER_SIGNATURE_CAPACITY, HYPER_SIGNATURE_LENGTH, hyperSignatureImages, hyperSignatureText, hyperSignatureStyled,
+  type HyperSignature, type HyperSignatureChange, type HyperSignatureImage, type HyperSignaturePart, type HyperSignatureSettings,
+  type HyperSignatureStyle } from '@shared/HyperOutlookSignatures';
 import { useTr } from '@/i18n';
 import { SettingsGroup, SettingsRow, SettingsSection } from '@/components/app/settings-layout';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
-import { Textarea } from '@/components/ui/textarea';
-import { HyperSignatureImages } from './HyperSignatureImages';
+import { HyperSignatureEditor } from './HyperSignatureEditor';
 
-function SignaturePreview({ parts }: { parts: HyperSignaturePart[] }) {
+function HyperSignaturePreview({ parts }: { parts: HyperSignaturePart[] }) {
   const { tr } = useTr();
   return <div dir="auto" className="max-h-56 select-text overflow-auto rounded-md border bg-white px-3 py-2 text-sm whitespace-pre-wrap text-black [overflow-wrap:anywhere] [unicode-bidi:plaintext]">
     {parts.map(({ text, href, bold, italic, underline, color, logo }, index) =>
@@ -23,7 +23,7 @@ function SignaturePreview({ parts }: { parts: HyperSignaturePart[] }) {
   </div>;
 }
 
-type Draft = { item?: HyperSignature; name: string; text: string; plain: boolean; images: HyperSignatureImage[] };
+type Draft = { item?: HyperSignature; name: string; text: string; plain: boolean; images: HyperSignatureImage[]; styles?: HyperSignatureStyle[] };
 export function HyperSignatureSettingsPanel({ connected, checking }: { connected: boolean; checking: boolean }) {
   const { tr } = useTr();
   const [settings, setSettings] = useState<HyperSignatureSettings>();
@@ -31,7 +31,6 @@ export function HyperSignatureSettingsPanel({ connected, checking }: { connected
   const [removing, setRemoving] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [processing, setProcessing] = useState(false);
-  const textarea = useRef<HTMLTextAreaElement>(null);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
   const generation = useRef(0);
@@ -68,30 +67,23 @@ export function HyperSignatureSettingsPanel({ connected, checking }: { connected
   }
 
   const locked = busy || !!draft || !!removing;
-  const preview = draft ? hyperEditSignature(draft.item?.parts ?? [], draft.text, draft.plain, draft.images) : [];
   const duplicate = draft && settings?.items.some(s => s.id !== draft.item?.id && s.name.toLowerCase() === draft.name.trim().toLowerCase());
-  const canSave = draft?.name.trim() && !duplicate && (draft.text.trim() || preview.some(p => p.logo));
+  const canSave = draft?.name.trim() && !duplicate && draft.text.length <= HYPER_SIGNATURE_LENGTH && (draft.text.trim() || draft.images.length);
   const editor = settings && draft && <form className="flex flex-col gap-3" onSubmit={event => {
     event.preventDefault();
     if (canSave && !processing) void change({ action: 'save', revision: settings.revision, id: draft.item?.id, name: draft.name.trim(), text: draft.text,
-      plain: draft.plain, images: draft.images });
+      plain: draft.plain, images: draft.images, styles: draft.styles });
   }}>
     <label htmlFor={id + '-name'} className="text-sm font-medium">{tr('hyperSettings.signatures.name')}</label>
     <Input id={id + '-name'} required maxLength={100} autoFocus dir="auto" value={draft.name} aria-invalid={!!duplicate} disabled={busy || processing}
       onChange={event => setDraft({ ...draft, name: event.currentTarget.value })} />
     {duplicate && <p role="alert" className="text-xs text-destructive">{tr('hyperSettings.signatures.duplicate')}</p>}
     <label htmlFor={id + '-text'} className="text-sm font-medium">{tr('hyperSettings.signatures.text')}</label>
-    <Textarea ref={textarea} id={id + '-text'} maxLength={HYPER_SIGNATURE_LENGTH} rows={4} className="max-h-64" value={draft.text}
-      dir="auto" disabled={busy || processing} onChange={event => {
-        const text = event.currentTarget.value;
-        setDraft({ ...draft, text, images: hyperShiftSignatureImages(draft.images, draft.text, text) });
-      }} />
-    <HyperSignatureImages images={draft.images} disabled={busy || processing} cursor={() => textarea.current?.selectionStart ?? draft.text.length}
-      onProcessing={setProcessing} onChange={images => setDraft({ ...draft, images })} />
-    {draft.item?.parts.some(part => part.bold || part.italic || part.underline || part.color || part.href) &&
+    <HyperSignatureEditor id={id + '-text'} parts={draft.item?.parts ?? []} disabled={busy || processing} plain={draft.plain}
+      onProcessing={setProcessing} onChange={contents => setDraft(current => current && { ...current, ...contents })} />
+    {draft.item?.parts.some(hyperSignatureStyled) &&
       <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={draft.plain} disabled={busy || processing}
         onChange={event => setDraft({ ...draft, plain: event.currentTarget.checked })} />{tr('hyperSettings.signatures.plain')}</label>}
-    {(draft.text || draft.images.length > 0) && <><span className="text-xs text-muted-foreground">{tr('hyperSettings.signatures.preview')}</span><SignaturePreview parts={preview} /></>}
     <div className="flex justify-end gap-2">
       <Button type="button" size="sm" variant="ghost" disabled={busy || processing} onClick={() => setDraft(undefined)}>{tr('hyperSettings.signatures.cancel')}</Button>
       <Button type="submit" size="sm" disabled={busy || processing || !canSave}>{tr('hyperSettings.signatures.save')}</Button>
@@ -133,7 +125,7 @@ export function HyperSignatureSettingsPanel({ connected, checking }: { connected
             <Button size="icon-sm" variant="ghost" disabled={locked} aria-label={tr('hyperSettings.signatures.delete') + ' ' + item.name} title={tr('hyperSettings.signatures.delete')}
               onClick={() => setRemoving(item.id)}><Trash2 /></Button>
           </div>
-          {draft?.item?.id === item.id ? editor : <SignaturePreview parts={item.parts} />}
+          {draft?.item?.id === item.id ? editor : <HyperSignaturePreview parts={item.parts} />}
           {removing === item.id && <div className="flex flex-wrap items-center gap-2">
             <span className="min-w-0 flex-1 text-sm">{tr('hyperSettings.signatures.confirm')}</span>
             <Button variant="ghost" size="sm" disabled={busy} onClick={() => setRemoving(undefined)}>{tr('hyperSettings.signatures.cancel')}</Button>

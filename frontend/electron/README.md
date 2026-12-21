@@ -42,10 +42,24 @@ See [STATUS.md](docs/STATUS.md) for implemented features and known gaps.
 
 Run `npm run dev:jwt` for the explicitly opted-in mems01 development authentication helper, or `npm run dev:jwt -- --jwt-file C:\path\to\development.jwt` for another token. It uses isolated desktop data and a real GoTrue session; arbitrary JWTs are not accepted by the normal API. See [development JWT instructions](../../doc/hyper-dev-jwt.md).
 
+## Reusing a file in Hyper-Bot
+
+After a bot creates a copy from a reference file, open the result and choose **Review and save** in the chat or dismiss the offer. The template includes the whole file, including hidden content. All bots on the same local account can use it. Open **Bot files → Templates** to inspect saved files. When memory settings allow, the bot records the template identifier in its notes.
+
+On the next compatible creation request, select a template in chat or choose **Continue without a template**. Word and PowerPoint reuse the original package and check the rewritten text and rendered layout before saving a new file. Excel and PDF creation use the saved design. A template choice applies to that request and format.
+
+## Building an app on an isolated PC
+
+Connect a model endpoint reachable from the PC, such as a server on your local network. In **Apps**, choose the model and, if supported, its reasoning effort beside the send button. The model receives the request and current app design. It can inspect, edit and validate the design. Endpoints without tool support can return a complete design for local validation. If the endpoint is unavailable, choose **Local draft** to start with built-in components.
+
+Use **Link project** to work with project tasks, files and knowledge. **Upload files** keeps attachments on this device, with a limit of 16 MB per file, 40 files and 64 MB per app. The language selector changes the interface and reading direction. Your own labels, files and saved entries keep their original text.
+
 ## Outlook email signatures
 
 Open **Settings → Connections → Microsoft Outlook** with classic Outlook running. **Send email with signatures** is on by default. HyperTask imports signatures once per HyperTask user and sending mailbox, when you first visit the panel or prepare bot mail. It reads local Outlook HTML and text signatures plus the active default when Outlook supplies it. Cloud-only alternatives can be missing. If the default is unclear, choose **Set as default**. Edits stay on this PC and leave Outlook's own signatures unchanged.
 
-Place the cursor in the signature text and use **Add image** to insert a PNG or JPEG. Each signature can contain up to four images. You can move, resize, replace or remove each one. HyperTask resizes local uploads of up to 8 MB and 16 megapixels and embeds them in outgoing HTML mail. Imported signatures keep basic formatting, supported links and small local or embedded PNG and JPEG images. HyperTask skips remote images, scripts and complex Office layout.
+Place the cursor in the signature and use **Add image** or paste a PNG or JPEG. Select the picture and drag any corner to resize it while keeping its proportions. With the picture focused, the arrow keys adjust its width. Hold Shift for larger steps. To reposition it, choose **Move**, put the cursor where the picture should go and choose **Place here**. The selection also offers **Replace** and **Remove image**.
+
+Each signature can contain up to four images. HyperTask resizes local uploads of up to 8 MB and 16 megapixels and embeds them in outgoing HTML mail. Imported signatures keep basic formatting, supported links and small local or embedded PNG and JPEG images. HyperTask skips remote images, scripts and complex Office layout.
 
 Bot mail uses your default signature for new messages, replies, forwards and drafts. Review the signature text, link destinations and image count on the approval card. If the signature changes before delivery, the request needs fresh approval.
