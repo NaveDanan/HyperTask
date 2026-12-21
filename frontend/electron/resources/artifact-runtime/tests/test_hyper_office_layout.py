@@ -274,3 +274,102 @@ def test_repeated_table_label_owns_its_glyphs_and_unedited_footer_stays_checked(
         result = hyper_check_office_layout(source, candidate, plan_path, tmp_path / footer, kind="docx")
         assert not result["ok"]
         assert any(i["type"] == "unchanged_text_position" and i["source_only"] for i in result["issues"])
+
+
+def _paragraph_layout_fixture(tmp_path, monkeypatch, texts, replacements, draw):
+    source, candidate = tmp_path / "source.docx", tmp_path / "candidate.docx"
+    doc = Document()
+    for text in texts:
+        doc.add_paragraph(text)
+    doc.save(source)
+    blocks = hyper_office_blocks(source, kind="docx")
+    plan = {
+        "source_sha256": blocks["source_sha256"],
+        "edits": [{"id": blocks["blocks"][i]["id"], "text": text} for i, text in replacements.items()],
+    }
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text(json.dumps(plan))
+    hyper_apply_office_blocks(source, plan, candidate, kind="docx")
+
+    def convert(path, outdir):
+        target = outdir / (path.stem + ".pdf")
+        c = canvas.Canvas(str(target), pagesize=(600, 800))
+        draw(c, path == source)
+        c.save()
+        return target, "test-pdf-fixture"
+
+    monkeypatch.setattr("artifact_runtime.common.hyper_office_layout.convert_to_pdf", convert)
+    return hyper_check_office_layout(source, candidate, plan_path, tmp_path / "check", kind="docx")
+
+
+def test_edited_glyphs_cannot_mask_a_missing_unedited_duplicate(tmp_path, monkeypatch):
+    def draw(c, original):
+        if original:
+            c.drawString(50, 740, "Original label")
+            c.drawString(50, 650, "Original label")
+        else:
+            # The edited label occupies the missing unedited label's position.
+            c.drawString(50, 650, "Revised label")
+
+    result = _paragraph_layout_fixture(
+        tmp_path, monkeypatch, ["Original label", "Original label"], {0: "Revised label"}, draw
+    )
+    assert not result["ok"]
+    assert any(i["type"] == "unchanged_text_position" and i["source_only"] for i in result["issues"])
+
+
+def test_wrapped_duplicate_is_claimed_before_a_later_compact_block(tmp_path, monkeypatch):
+    def draw(c, original):
+        c.drawString(50, 740, "Heading")
+        c.drawString(50, 720, "AI")
+        # Mixed-direction extraction offers the compact occurrence first in
+        # reverse PDF stream order, even though it is the second document block.
+        c.drawString(50, 650, "AI")
+        c.drawString(90, 650, "Heading" if original else "Final")
+
+    result = _paragraph_layout_fixture(
+        tmp_path, monkeypatch, ["Heading AI", "Heading AI"], {1: "Final AI"}, draw
+    )
+    assert result["ok"], result["issues"]
+    metric = result["metrics"][0]
+    assert metric["original"]["lines"] == metric["generated"]["lines"] == 1
+    assert metric["original"]["top"] > 100
+
+
+def test_fourth_page_duplicate_is_ranked_after_claimed_glyphs_are_removed(tmp_path, monkeypatch):
+    def draw(c, original):
+        for page in range(4):
+            c.drawString(50, 740, "Updated label" if page == 3 and not original else "Repeated label")
+            c.showPage()
+
+    result = _paragraph_layout_fixture(
+        tmp_path, monkeypatch, ["Repeated label"] * 4, {3: "Updated label"}, draw
+    )
+    metric = result["metrics"][0]
+    assert metric["original"] and metric["original"]["page"] == 4
+    assert metric["generated"] and metric["generated"]["page"] == 4
+    assert result["ok"], result["issues"]
+
+
+def test_split_punctuation_keeps_the_same_word_glyph_owner_in_both_pools(tmp_path, monkeypatch):
+    def draw(c, original):
+        c.drawString(180, 650, "Original" if original else "Revised")
+        x = 50 if original else 60
+        # Like Word, a space overlaps the period in geometric order, splitting
+        # it from its word; PDF stream order still extracts the complete word.
+        c.drawString(x + 0.12, 650, " ")
+        c.drawString(x, 650, ".")
+        c.drawString(x + 3.336, 650, "result" if original else "sample")
+        # A terminal period can also follow the last word in stream order,
+        # while appearing on its other side visually in an RTL paragraph.
+        c.drawString(180, 500, "Other" if original else "Next")
+        c.drawString(x + 3.336, 500, "label" if original else "part")
+        c.drawString(x + 0.12, 500, " ")
+        c.drawString(x, 500, ".")
+        c.drawString(50, 100, ".")
+
+    result = _paragraph_layout_fixture(
+        tmp_path, monkeypatch, ["Original result.", "Other label.", "."],
+        {0: "Revised sample.", 1: "Next part."}, draw,
+    )
+    assert result["ok"], result["issues"]

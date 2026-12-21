@@ -49,6 +49,16 @@ def _pdf_data(path):
     with pdfplumber.open(path) as pdf:
         for number, page in enumerate(pdf.pages, 1):
             words, flow_words = _pdf_words(page), _pdf_words(page, True)
+            # Word can emit an overlapping space which splits a closing period
+            # from its word only in geometric order. Reconcile the two pools
+            # by identical alphanumeric glyph IDs, never by text or proximity.
+            word_glyphs = defaultdict(set)
+            for word in words + flow_words:
+                core = tuple(sorted(i for i in word["char_indices"] if _norm(page.chars[i]["text"])))
+                word["glyph_core"] = core
+                word_glyphs[core].update(word["char_indices"])
+            for word in words + flow_words:
+                word["char_indices"] = sorted(word_glyphs[word.pop("glyph_core")])
             images = [
                 {
                     "digest": hashlib.sha256(i["stream"].get_data()).hexdigest(),
@@ -183,7 +193,17 @@ def _locate(text, pages, page_index=None, occurrence=0, frame=None, claimed=None
     tokens = set(pattern)
     scores = []
     for page in candidates:
-        visible = {v for w in page["words"] for v in (w["norm"], w["norm"][::-1])}
+        # Consumed occurrences must not crowd later pages out of the shortlist.
+        used = (claimed or {}).get(page["page"], set())
+        visible = {
+            v
+            for pool in ("words", "flow_words")
+            for w in page.get(pool, [])
+            if not used.intersection(w.get("char_indices", []))
+            for v in (w["norm"], w["norm"][::-1])
+        }
+        if not visible:
+            continue
         scores.append((len(tokens & visible) / max(1, len(tokens)), page))
     maximum = max((score for score, _ in scores), default=0)
     candidates = [
@@ -192,6 +212,7 @@ def _locate(text, pages, page_index=None, occurrence=0, frame=None, claimed=None
         if score >= maximum * 0.85
     ][:3]
     best = None
+    best_order = None
     for p in candidates:
         if page_index is not None and p["page"] != page_index:
             continue
@@ -256,10 +277,21 @@ def _locate(text, pages, page_index=None, occurrence=0, frame=None, claimed=None
                 score, selected = found
                 rows = _word_lines(selected)
                 height = max(w["bottom"] for w in selected) - min(w["top"] for w in selected)
+                indices = sorted({i for w in selected for i in w.get("char_indices", [])})
+                # Resolve separate occurrences in PDF stream/document order
+                # before preferring a more compact alignment of that occurrence.
+                order = (p["page"], min(indices)) if claimed is not None and indices else None
                 if best is None or score > best["score"] or (
                     score == best["score"]
-                    and (len(rows), height) < (best["lines"], best["bottom"] - best["top"])
+                    and (
+                        (order is not None and best_order is not None and order < best_order)
+                        or (
+                            order == best_order
+                            and (len(rows), height) < (best["lines"], best["bottom"] - best["top"])
+                        )
+                    )
                 ):
+                    best_order = order
                     best = {
                         "page": p["page"],
                         "top": min(w["top"] for w in selected),
@@ -269,9 +301,9 @@ def _locate(text, pages, page_index=None, occurrence=0, frame=None, claimed=None
                         "left": min(w["x0"] for w in selected),
                         "right": max(w["x1"] for w in selected),
                         "baseline": min(w.get("baseline", w["bottom"]) for w in selected),
-                        "char_indices": sorted({i for w in selected for i in w.get("char_indices", [])}),
+                        "char_indices": indices,
                     }
-                    if score == 1 and len(rows) == 1:
+                    if score == 1 and len(rows) == 1 and claimed is None:
                         return best
     if best is None and frame is not None:
         return _locate(text, pages, page_index, occurrence, claimed=claimed)
@@ -286,13 +318,37 @@ def _block_locations(blocks, pages, page_map, edits):
     # differently; page character indices identify the same glyph in both.
     claimed = defaultdict(set)
     locations = {}
+    page_characters = {p["page"]: p.get("characters", []) for p in pages}
     for block in blocks:
+        text = edits.get(block["id"], block["text"])
         box = _locate(
-            edits.get(block["id"], block["text"]), pages, page_map.get(block["part"]),
+            text, pages, page_map.get(block["part"]),
             frame=block.get("frame"), claimed=claimed,
         )
         if box:
-            claimed[box["page"]].update(box.pop("char_indices"))
+            chars = page_characters[box["page"]]
+            indices = box["char_indices"]
+            terminal = re.search(r"[^\w\s]+$", text)
+            if chars and indices and terminal:
+                # A bidi closing mark can follow the last word in stream order
+                # yet be separate in both word pools. Claim only the missing
+                # literal suffix, immediately after this block on the same line.
+                missing = Counter(text) - Counter("".join(chars[i][0] for i in indices))
+                end = max(indices)
+                for i in range(end + 1, len(chars)):
+                    char = chars[i]
+                    if not char[0].strip():
+                        continue
+                    if (
+                        i in claimed[box["page"]]
+                        or char[0] not in terminal[0]
+                        or not missing[char[0]]
+                        or abs(char[2] - chars[end][2]) >= 0.4
+                    ):
+                        break
+                    indices.append(i)
+                    missing[char[0]] -= 1
+            claimed[box["page"]].update(box["char_indices"])
         locations[block["id"]] = box
     return locations
 
@@ -400,7 +456,7 @@ def hyper_check_office_layout(
     baseline = outdir / ("baseline-" + original["source_sha256"][:16])
     baseline.mkdir(exist_ok=True)
     original_pdf = baseline / (source.stem + ".pdf")
-    cache = baseline / "layout-v4.json"
+    cache = baseline / "layout-v5.json"
     if not original_pdf.exists():
         convert_to_pdf(source, baseline)
     if cache.exists():
@@ -515,32 +571,28 @@ def hyper_check_office_layout(
         if new_images:
             issues.append({"type": "image_added", "page": old_page["page"]})
     unchanged_characters_match = True
-    masks = defaultdict(list)
+    # A rectangle from either render could hide unedited text in the other.
+    # Exclude only the edited block's attributed glyphs in its own render.
+    edited_characters = {label: defaultdict(set) for label in ("original", "generated")}
     for metric in metrics:
         for label in ("original", "generated"):
             box = metric[label]
             if box:
-                frame = blocks[metric["id"]].get("frame")
-                left = min(box["left"], frame[0]) if frame else box["left"]
-                right = max(box["right"], frame[2]) if frame else box["right"]
-                masks[box["page"]].append((left - 3, box["top"] - 3, right + 3, box["bottom"] + 3))
+                edited_characters[label][box["page"]].update(box.pop("char_indices", []))
     for old_page, new_page in zip(before, after, strict=False):
 
-        def unedited(page):
+        def unedited(page, edited):
             signatures = []
-            for char in page.get("characters", []):
-                if not str(char[0]).strip():
-                    continue
-                x = (char[1] + char[3]) / 2
-                y = (char[2] + char[4]) / 2
-                if any(a <= x <= c and b <= y <= d for a, b, c, d in masks[page["page"]]):
+            for i, char in enumerate(page.get("characters", [])):
+                if i in edited or not str(char[0]).strip():
                     continue
                 signatures.append(
                     (char[0], *(round(v, 1) for v in char[1:5]), char[5], round(char[6], 2))
                 )
             return Counter(signatures)
 
-        a, b = unedited(old_page), unedited(new_page)
+        a = unedited(old_page, edited_characters["original"][old_page["page"]])
+        b = unedited(new_page, edited_characters["generated"][new_page["page"]])
         if a != b:
             unchanged_characters_match = False
             issues.append(
