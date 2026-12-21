@@ -50,7 +50,7 @@ export function createHyperAgentModel(engine: HyperBotsEngine, options: {
         let result: HyperAgentSample;
         if (engine.sample) result = await engine.sample(input, signal);
         else {
-          const r = await engine.complete(input, signal);
+          const r = await engine.complete({ model: input.model, messages: input.messages, tools: input.tools }, signal);
           result = { message: r.message, finish: r.message.tool_calls?.length ? 'tool_calls' : r.message.content ? 'stop' : 'empty', incomplete: [] };
         }
         signal.throwIfAborted();

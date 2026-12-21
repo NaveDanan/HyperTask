@@ -11,6 +11,8 @@ export interface HyperAgentProfile<C> {
   system(ctx: C, state: HyperAgentRunState): Promise<string>;
   /** Keep schema order stable within a phase. Eligibility is also checked at dispatch. */
   tools(ctx: C, state: HyperAgentRunState): Promise<HyperBotsToolSpec[]>;
+  /** Ephemeral attachments/preferences enter model requests and token estimates, never durable history. */
+  projectView?(ctx: C, view: readonly HyperAgentMessage[]): HyperAgentMessage[];
   toolChoice(kind: 'normal' | 'wrapUp', ctx: C): HyperAgentSampleInput['toolChoice'];
   endsTurnTool?: string;
   dispatch(calls: HyperBotsToolCall[], ctx: C, step: { wrapUp: boolean; signal: AbortSignal; events: HyperAgentEventSink; state: HyperAgentRunState }):

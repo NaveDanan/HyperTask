@@ -1337,9 +1337,10 @@ describe('adversarial review regressions', () => {
     expect(t.store.listApprovals({})).toEqual([]);
     expect(t.jira.runs).toBe(0);
     const stored = t.engine.calls[1].messages.find((m) => m.role === 'assistant') as HyperBotsAssistantMessage;
-    expect(stored.content!.length).toBe(20000);
+    expect(stored.content!.length).toBeLessThanOrEqual(20000);
+    expect(stored.content).toContain('characters cut');
     expect(stored.tool_calls![0].function.arguments.length).toBeLessThan(100);
-    expect(toolMsgs(t.engine.calls[1])[0]).toMatch(/Invalid arguments/);
+    expect(toolMsgs(t.engine.calls[1])[0]).toMatch(/not executed.*incomplete|Invalid arguments/);
   });
 });
 

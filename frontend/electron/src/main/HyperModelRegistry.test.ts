@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { hyperEditedOverride, hyperEncode, hyperOverride, hyperRegistry, hyperResolveModel, type HyperModel } from '@shared/HyperModels';
 import { hyperCatalog, hyperRouteModel, readHyperRegistry, saveHyperRegistry } from './HyperModelRegistry';
 import { HyperBotsOpenAIEngine } from './HyperBotsEngine';
-import { hyperAgentTurn } from './HyperAgentHarness';
+import { createHyperAgentModel } from './HyperAgentModel';
 
 let directory: string;
 const primary = { base_url: 'https://primary.test/v1', model: 'same', protected_key: 'first',
@@ -203,7 +203,7 @@ it('routes two configured OpenCode models and their selected efforts through sha
   } });
   const signal = new AbortController().signal;
   const transport = { kind: 'endpoint' as const, model: hyperEncode({ endpoint: extra.id, id: model, effort: 'max' }) };
-  expect(await hyperAgentTurn(engine, { model: transport.model, messages: [{role:'user',content:'Timer'}], tools: [] }, signal)).toMatchObject({message: {content: source}});
+  expect(await createHyperAgentModel(engine).sample({ model: transport.model, messages: [{role:'user',content:'Timer'}], tools: [], toolChoice: 'auto', maxOutputTokens: 16000, reasoning: true, stream: false }, signal)).toMatchObject({message: {content: source}});
   await engine.complete({ model: hyperEncode({ endpoint: extra.id, id: other, effort: 'low' }), tools: [], messages: [] }, signal);
   expect(requests).toMatchObject([
     { url: baseUrl + '/responses', body: { model, stream: false, reasoning: { effort: 'max' } } },

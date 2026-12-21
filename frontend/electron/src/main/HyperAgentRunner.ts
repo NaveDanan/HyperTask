@@ -140,8 +140,8 @@ export async function runHyperAgent<C>(input: {
         resolvedWindow = true;
       }
       const beforeSystem = await profile.system(ctx, state), beforeTools = await profile.tools(ctx, state);
-      if (meter.status(meter.estimateRequest(beforeSystem, beforeTools, checkpoint.view())).due) await compact('auto');
-      if (meter.status(meter.estimateRequest(beforeSystem, beforeTools, checkpoint.view())).over) {
+      if (meter.status(meter.estimateRequest(beforeSystem, beforeTools, profile.projectView?.(ctx, checkpoint.view()) ?? checkpoint.view())).due) await compact('auto');
+      if (meter.status(meter.estimateRequest(beforeSystem, beforeTools, profile.projectView?.(ctx, checkpoint.view()) ?? checkpoint.view())).over) {
         wrap('context'); finish({ kind: 'budget', limit: 'context', text: profile.report(ctx, state) }); return;
       }
       // Only this branch drains notices: all pending calls already have their outputs.
@@ -151,7 +151,7 @@ export async function runHyperAgent<C>(input: {
       for (const n of injections) if (n.kind === 'owner-note') messages.push({ role: 'user', content: `[Owner note on the declined call "${n.title}"]: ${n.text}` });
       await checkpoint.append(messages, state);
       const view = checkpoint.view(), system = await profile.system(ctx, state), tools = await profile.tools(ctx, state);
-      const projected = normalizeForPrompt(view.map((m, i) => i === 0 && m.role === 'system' ? { role: 'system', content: system } : m), modelId);
+      const projected = normalizeForPrompt((profile.projectView?.(ctx, view) ?? view).map((m, i) => i === 0 && m.role === 'system' ? { role: 'system', content: system } : m), modelId);
       const request = { model: modelId, messages: projected, tools };
       const estimate = meter.estimateRequest(system, tools, projected);
       if (meter.status(estimate).over) {

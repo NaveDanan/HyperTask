@@ -1,4 +1,6 @@
 import { HyperAgentPlanSchema } from './HyperAgentPlan';
+import { HyperAgentStateSchema } from './HyperAgentState';
+import type { HyperAgentRunState } from './HyperAgentTypes';
 import type { HyperBotsProjectDeliveryState } from './HyperBotsProjectManagement';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -26,10 +28,10 @@ export type HyperBotsToolCall = { id: string; type: 'function'; function: { name
 export type HyperBotsChatMessage =
   | { role: 'system'; content: string }
   | { role: 'user'; content: string; images?: string[] }
-  | { role: 'assistant'; content: string | null; tool_calls?: HyperBotsToolCall[] }
+  | { role: 'assistant'; content: string | null; tool_calls?: HyperBotsToolCall[]; incomplete?: string[] }
   | { role: 'tool'; tool_call_id: string; content: string };
 export type HyperBotsToolSpec = { type: 'function'; function: { name: string; description: string; parameters: Record<string, unknown> } };
-export type HyperBotsRun = HyperBotsRunSummary & { transcript: HyperBotsChatMessage[]; externalSeen?: true; planReminder?: true; openPlanNoticed?: true; planToolSteps?: number; authoring?: HyperBotAssetKind; assetSaved?: boolean; personalizationRevision?: number; botInstance?: string; notesRevision?: string; stepLimit?: number;
+export type HyperBotsRun = HyperBotsRunSummary & { agentState?: HyperAgentRunState; transcript: HyperBotsChatMessage[]; externalSeen?: true; planReminder?: true; openPlanNoticed?: true; planToolSteps?: number; authoring?: HyperBotAssetKind; assetSaved?: boolean; personalizationRevision?: number; botInstance?: string; notesRevision?: string; stepLimit?: number;
   templateChat?: boolean; templateSave?: string; templateDecisions?: HyperBotTemplateDecision[];
   templateDrafts?: { callId: string; content: string }[] };
 /** The approval as stored: `fingerprint` binds the call to its destination and never leaves main. */
@@ -59,7 +61,7 @@ const ToolCall = z.object({ id: z.string(), type: z.literal('function'), functio
 const ChatMessage = z.discriminatedUnion('role', [
   z.object({ role: z.literal('system'), content: z.string() }),
   z.object({ role: z.literal('user'), content: z.string() }),
-  z.object({ role: z.literal('assistant'), content: z.string().nullable(), tool_calls: z.array(ToolCall).optional() }),
+  z.object({ role: z.literal('assistant'), content: z.string().nullable(), tool_calls: z.array(ToolCall).optional(), incomplete: z.array(z.string()).optional() }),
   z.object({ role: z.literal('tool'), tool_call_id: z.string(), content: z.string() }),
 ]);
 const PlanEntry = z.object({ botId: z.string(), model: z.string(), authoring: HyperBotAssetKind.optional(), botInstance: z.uuid().optional(), templateChat: z.boolean().optional() });
@@ -87,6 +89,7 @@ const RunRow = z.object({
   id: z.string().min(1), roomId: z.string(), botId: z.string(), triggerMessageId: z.string(), model: z.string(),
   status: z.enum(['queued', 'running', 'waiting_approval', 'done', 'failed']), stopReason: z.literal('owner').optional(), steps: Count, error: z.string().nullable(),
   createdAt: Iso, updatedAt: Iso, transcript: z.array(ChatMessage), externalSeen: z.literal(true).optional(), workPlan: HyperAgentPlanSchema.optional().catch(undefined), planReminder: z.literal(true).optional(), openPlanNoticed: z.literal(true).optional(), planToolSteps: Count.optional(),
+  agentState: HyperAgentStateSchema.optional().catch(undefined),
   authoring: HyperBotAssetKind.optional(), assetSaved: z.boolean().optional(), personalizationRevision: Count.optional(),
   botInstance: z.uuid().optional(), notesRevision: z.string().optional(),
   templateChat: z.boolean().optional(), templateSave: z.uuid().optional(),
@@ -154,7 +157,7 @@ const now = () => new Date().toISOString();
 const copy = <T>(value: T): T => structuredClone(value);
 const finished = (s: HyperBotsRunStatus) => s === 'done' || s === 'failed';
 const strip = ({ localReplyBy: _local, seq: _seq, plan: _plan, turnDecision: _decision, turnDecisions: _decisions, uploadKey: _uploadKey, a2ui: _a2ui, ...m }: Stored): HyperBotsMessage => copy(m);
-export const hyperBotsRunSummary = ({ transcript: _t, externalSeen: _external, planReminder: _planReminder, openPlanNoticed: _openPlan, planToolSteps: _planSteps, authoring: _a, assetSaved: _s, personalizationRevision: _p, botInstance: _b, notesRevision: _n, stepLimit: _l,
+export const hyperBotsRunSummary = ({ agentState: _agent, transcript: _t, externalSeen: _external, planReminder: _planReminder, openPlanNoticed: _openPlan, planToolSteps: _planSteps, authoring: _a, assetSaved: _s, personalizationRevision: _p, botInstance: _b, notesRevision: _n, stepLimit: _l,
   templateChat: _chat, templateSave: _save, templateDecisions: _choices, templateDrafts: _drafts, ...run }: HyperBotsRun): HyperBotsRunSummary => run;
 /** The renderer's view of an approval: the destination fingerprint stays in main. */
 export const hyperBotsPublicApproval = ({ fingerprint: _f, customToolId: _c, ...a }: HyperBotsApprovalRecord): HyperBotsApproval => a;
@@ -797,7 +800,7 @@ export class HyperBotsStore {
   runsForMessage(messageId: string): HyperBotsRun[] { return this.state.runs.filter((r) => r.triggerMessageId === messageId).map(copy); }
 
   /** The model is fixed at creation and cannot be patched. */
-  updateRun(id: string, patch: Partial<Pick<HyperBotsRun, 'status' | 'transcript' | 'steps' | 'error' | 'personalizationRevision' | 'notesRevision' | 'stepLimit' | 'templatePicker' | 'templateDecisions' | 'templateDrafts' | 'externalSeen' | 'stopReason' | 'workPlan' | 'planReminder' | 'openPlanNoticed' | 'planToolSteps'>>): HyperBotsRun {
+  updateRun(id: string, patch: Partial<Pick<HyperBotsRun, 'status' | 'transcript' | 'steps' | 'error' | 'personalizationRevision' | 'notesRevision' | 'stepLimit' | 'templatePicker' | 'templateDecisions' | 'templateDrafts' | 'externalSeen' | 'stopReason' | 'workPlan' | 'planReminder' | 'openPlanNoticed' | 'planToolSteps' | 'agentState'>>): HyperBotsRun {
     if (!this.state.runs.some((r) => r.id === id)) throw new Error(`Run not found: ${id}`);
     if (patch.steps !== undefined && !isCount(patch.steps)) throw new Error(`Invalid step count: ${patch.steps}`);
     return this.mutate((st) => {
@@ -805,6 +808,7 @@ export class HyperBotsStore {
       if (patch.status !== undefined) run.status = patch.status;
       if (patch.transcript !== undefined) run.transcript = copy(patch.transcript);
       if (patch.steps !== undefined) run.steps = patch.steps;
+      if (patch.agentState) run.agentState = HyperAgentStateSchema.parse(patch.agentState);
       if (patch.externalSeen) run.externalSeen = true;
       if (patch.stopReason) run.stopReason = patch.stopReason;
       if (patch.workPlan) run.workPlan = HyperAgentPlanSchema.parse(patch.workPlan);
