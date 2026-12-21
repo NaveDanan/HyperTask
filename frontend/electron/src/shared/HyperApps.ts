@@ -1,4 +1,5 @@
 import type { IpcResult } from './api';
+import type { HyperBotUpload } from './HyperBotFiles';
 
 export const HyperAppsChannel = {
   build: 'hyper-apps:build',
@@ -13,6 +14,8 @@ export interface HyperAppRequest {
   locale?: 'he' | 'en-US';
   previous?: string;
   transport: { kind: 'endpoint'; model: string; tools?: boolean };
+  /** Files and images attached in the Apps composer. Same limits as Hyper-Bot uploads. */
+  uploads?: HyperBotUpload[];
 }
 
 export type HyperAppActivity = 'inspect' | 'edit' | 'validate' | 'repair' | 'finish' | 'generate';
