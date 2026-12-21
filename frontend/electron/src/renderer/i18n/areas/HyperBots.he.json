@@ -117,6 +117,7 @@
       "newConversationClearAnyway": "ניקוי בכל זאת"
     },
     "composer": {
+      "dropFiles": "שחרור קבצים לצירוף",
       "addFiles": "הוספת קבצים…",
       "actions": "פעולות נוספות",
       "botDefault": "ברירת מחדל",

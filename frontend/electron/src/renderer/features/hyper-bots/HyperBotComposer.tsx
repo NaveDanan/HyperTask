@@ -4,6 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type
 import { ArrowUp, LoaderCircle, Plus, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { textDirection } from '@/lib/HyperTextDirection';
+import { HyperFileDropOverlay } from '@/components/HyperFileDropOverlay';
 import { HyperFileTypeIcon } from '@/components/HyperFileTypeIcon';
 import { HyperBotModelPicker } from '@/components/HyperModelPicker';
 import { HYPER_BOT_FILE_ACCEPT, type HyperBotUpload } from '@shared/HyperBotFiles';
@@ -99,6 +100,7 @@ export function HyperBotsComposer({ text, fallback, model, models, sending, hint
       event.preventDefault();
       onFiles(Array.from(event.dataTransfer.files));
     }}>
+    {onFiles && <HyperFileDropOverlay onFiles={onFiles} enabled={!sending && !preparingFiles} />}
     {pickerRef && <input ref={pickerRef} type="file" accept={HYPER_BOT_FILE_ACCEPT} multiple hidden onChange={event => {
       const files = Array.from(event.currentTarget.files ?? []);
       event.currentTarget.value = '';

@@ -23,17 +23,6 @@
 .hyper-model-menu [data-slot=combobox-item] { font-size: 13px; padding-block: 7px; }
 .hyper-model-menu [data-slot=combobox-item][data-selected] { font-weight: 600; }
 .hyper-model-menu bdi { overflow-wrap: anywhere; }
-.hyper-model-filters {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 3px;
-  padding: 8px 4px; border-bottom: 1px solid var(--border); color: var(--muted-foreground);
-}
-.hyper-model-filters svg { margin-inline: 3px; }
-.hyper-model-filters button {
-  padding: 4px 7px; font-size: 11px; font-weight: 500; line-height: 1.35; border-radius: 6px;
-}
-.hyper-model-filters button:hover { background: var(--accent); color: var(--accent-foreground); }
-.hyper-model-filters button[aria-pressed=true] { background: var(--primary); color: var(--primary-foreground); }
-.hyper-model-filters button:focus-visible { outline: 2px solid var(--ring); }
 .hyper-effort-menu[data-slot=select-content] { width: max-content; max-width: 90vw; }
 .hyper-effort-menu [data-slot=select-item] { font-size: 13px; padding-block: 6px; }
 .hyper-model-badges { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; color: var(--muted-foreground); }
@@ -43,3 +32,11 @@
 .hyper-apps .ha-composer .hyper-model-picker { flex: 1; }
 .hyper-apps .ha-composer .hyper-model-picker button { border-radius: 7px; padding: 4px 6px; }
 [data-hyper-bot] .composer__right { min-width: 0; }
+
+.hyper-model-menu [data-slot=combobox-label] { display: flex; gap: 8px; align-items: center; font-size: 11px; font-weight: 600; padding-block: 10px 5px; }
+.hyper-model-endpoint { margin-inline-start: auto; font-size: 10px; font-weight: 400; opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hyper-model-menu [data-slot=combobox-item] { gap: 12px; min-height: 36px; padding-inline-start: 9px; }
+.hyper-model-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+.hyper-model-row-effort { display: inline-flex; gap: 5px; align-items: center; color: var(--muted-foreground); font-size: 10px; flex-shrink: 0; }
+.hyper-model-menu [data-selected] { background: color-mix(in srgb, var(--primary) 9%, transparent); }
+.hyper-effort-glyph { width: 18px !important; height: 14px !important; flex-shrink: 0; }

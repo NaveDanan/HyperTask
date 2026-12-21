@@ -116,6 +116,7 @@
       "newConversationClearAnyway": "Clear anyway"
     },
     "composer": {
+      "dropFiles": "Drop files to attach",
       "addFiles": "Add files…",
       "actions": "More actions",
       "botDefault": "Bot default",

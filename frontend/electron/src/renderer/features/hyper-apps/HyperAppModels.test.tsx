@@ -57,7 +57,7 @@ it('does not query models in local mode and keeps a disabled picker and empty tr
   } finally { ui.unmount(); }
 });
 
-it('replaces the retired testing choice, filters visible models and remembers endpoint and effort after remount', async () => {
+it('replaces the retired testing choice, groups visible models and remembers endpoint and effort after remount', async () => {
   localStorage.setItem(key, hyperEncode({ endpoint: 'opencode', id: 'retired-model', effort: 'xhigh' }));
   const ui = await mount(groups);
   try {
@@ -66,15 +66,12 @@ it('replaces the retired testing choice, filters visible models and remembers en
     expect(localStorage.getItem(key)).toBeNull();
     expect(ui.container.querySelector('[aria-label="Thinking"]')).toBeNull();
     await ui.open('[data-slot=combobox-trigger]');
-    const filters = buttons('.hyper-model-filters button');
-    expect(filters.map(b => b.textContent)).toEqual(['All models', 'Low', 'High', 'Maximum']);
-    await click(filters.at(-1)!);
+    expect(buttons('[data-slot=combobox-item]')).toHaveLength(3);
+    expect(document.querySelector('[data-slot=combobox-list]')?.textContent).not.toContain('hidden');
     const matches = buttons('[data-slot=combobox-item]');
-    expect(matches).toHaveLength(1);
-    expect(matches[0].textContent).toContain('Studio');
-    await click(matches[0]);
+    await click(matches.at(-1)!);
     expect(result.privacy).toContain('OpenCode');
-    expect(hyperDecode(result.transport.model)).toMatchObject({ endpoint: groups[1].id, id: 'custom', effort: 'max' });
+    expect(hyperDecode(result.transport.model)).toMatchObject({ endpoint: groups[1].id, id: 'custom' });
     await ui.open('[aria-label="Thinking"]');
     const levels = buttons('.hyper-effort-menu [role=option]');
     expect(levels.map(item => item.textContent)).toEqual(['Model default', 'Low', 'Maximum']);
@@ -112,7 +109,7 @@ it('drops unsupported saved settings before building and clears the route on swi
   } finally { ui.unmount(); }
 });
 
-it('combines a search with the level filter, supports changing the current model’s effort and preserves Fast', async () => {
+it('searches endpoints, changes the current effort and preserves Fast', async () => {
   localStorage.setItem(key, hyperEncode({ endpoint: 'primary', id: 'custom', effort: 'high', fast: true }));
   const ui = await mount(groups);
   try {
@@ -122,14 +119,18 @@ it('combines a search with the level filter, supports changing the current model
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'work');
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    await click(buttons('.hyper-model-filters button').find(item => item.textContent === 'Low')!);
     const matches = buttons('[data-slot=combobox-item]');
-    expect(matches).toHaveLength(1);
-    await click(matches[0]);
+    expect(matches).toHaveLength(2);
+    await click(matches[1]);
+    await ui.open('[aria-label="Thinking"]');
+    await click(buttons('.hyper-effort-menu [role=option]').find(item => item.textContent === 'Low')!);
     expect(hyperDecode(result.transport.model)).toEqual({ endpoint: 'primary', id: 'custom', effort: 'low', fast: true });
     await ui.open('[data-slot=combobox-trigger]');
-    await click(buttons('[data-slot=combobox-item]').find(item => item.textContent === 'basic')!);
+    await click(buttons('[data-slot=combobox-item]').find(item => item.querySelector('.hyper-model-row-name')?.textContent === 'basic')!);
     expect(result.transport.model).toBe('basic');
     expect(ui.container.querySelector('[aria-label="Thinking"]')).toBeNull();
+    await ui.open('[data-slot=combobox-trigger]');
+    await click(buttons('[data-slot=combobox-item]').find(item => item.title === 'custom')!);
+    expect(hyperDecode(result.transport.model).effort).toBe('low');
   } finally { ui.unmount(); }
 });

@@ -123,6 +123,26 @@ it('starts with the configured LAN model, reports real activity and safely undoe
   } finally { act(() => root.unmount()); }
 });
 
+it('stages dropped files, passes bytes to the build and clears chips after success', async () => {
+  const { root, container, workspace, click, build, finish } = mountBuilder();
+  try {
+    workspace('A'); await click('New app');
+    const data = new TextEncoder().encode('project notes');
+    const file = new File([data], 'brief.txt');
+    await act(async () => {
+      const event = new Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: { types: ['Files'], files: [file] } });
+      window.dispatchEvent(event);
+    });
+    expect(container.querySelector('.hyper-upload-chip')?.textContent).toContain('brief.txt');
+    const request = vi.spyOn(window.hypertask.hyperApps, 'build');
+    await build();
+    expect(request.mock.calls[0]![0].uploads).toEqual([{ name: 'brief.txt', data }]);
+    await finish();
+    expect(container.querySelector('.hyper-upload-chip')).toBeNull();
+  } finally { act(() => root.unmount()); }
+});
+
 it('opens model settings when no endpoint is configured and keeps local drafting separate', async () => {
   const { root, container, workspace, click, build } = mountBuilder([]);
   const open = vi.fn();

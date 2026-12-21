@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { hyperEfforts, hyperKnownEfforts, type HyperEffort, type HyperReasoning } from './HyperReasoning';
+import { hyperEfforts, hyperKnownEfforts, hyperKnownDefaultEffort, type HyperEffort, type HyperReasoning } from './HyperReasoning';
 
 export { hyperEfforts, type HyperEffort };
 export const hyperEndpointUnavailable = 'The selected endpoint is unavailable.';
@@ -37,7 +37,7 @@ export function hyperResolveModel(id: string, override?: HyperModel, reported?: 
   const levels = override?.efforts ?? supported;
   if (!levels) return override ?? { id };
   const efforts = hyperEfforts.filter(level => levels.includes(level) && (!supported || supported.includes(level)));
-  const defaultEffort = [override?.defaultEffort, reported?.defaultEffort].find(level => level && efforts.includes(level));
+  const defaultEffort = [override?.defaultEffort, reported?.defaultEffort, hyperKnownDefaultEffort(id)].find(level => level && efforts.includes(level));
   return { id, ...override, efforts, defaultEffort };
 }
 

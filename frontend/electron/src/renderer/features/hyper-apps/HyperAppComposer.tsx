@@ -1,9 +1,14 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import {
-  AlertCircle, ArrowUp, Blocks, Check, ChevronDown, Folder, Info, LoaderCircle, RefreshCw, Settings2,
+  AlertCircle, ArrowUp, Blocks, Check, ChevronDown, Folder, Info, LoaderCircle, Paperclip, RefreshCw, Settings2,
   Sparkles, Square, Undo2, WandSparkles, Wrench,
 } from 'lucide-react';
 import type { HyperAppActivity } from '@shared/HyperApps';
+import { HYPER_BOT_FILE_ACCEPT, type HyperBotUpload } from '@shared/HyperBotFiles';
+import { HyperFileDropOverlay } from '@/components/HyperFileDropOverlay';
+import { HyperUploadChips } from '@/components/HyperUploadChips';
+import { readHyperPromptUploads } from '@/features/hyper-bots/prompt/HyperPromptFiles';
+import { useHyperUnsavedGuard } from '@/features/tabs/HyperTabGuards';
 import type { HyperAppProgram } from '@shared/HyperAppProgram';
 import { useTr } from '@/i18n';
 import { openSettings } from '@/features/home/notifiers';
@@ -19,7 +24,7 @@ type Props = {
   models: ReturnType<typeof useHyperAppModels>; project: ReturnType<typeof useHyperAppProjects>;
   pending: string; model: string; activity: HyperAppActivity[]; error: string;
   text: string; setText: (text: string) => void;
-  undo?: () => void; stop: () => void; build: () => void; buildLocal: () => void;
+  undo?: () => void; stop: () => void; build: (uploads?: HyperBotUpload[]) => Promise<boolean | undefined>; buildLocal: () => void;
   connect: (id: string) => void; revise: (program: HyperAppProgram) => boolean;
 };
 
@@ -59,6 +64,22 @@ export function HyperAppComposer({ app, template, current, locale, models, proje
   const editorId = useId();
   const transcript = useRef<HTMLDivElement>(null);
   const prompt = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const [uploads, setUploads] = useState<HyperBotUpload[]>([]);
+  const [fileNotice, setFileNotice] = useState('');
+  const [preparing, setPreparing] = useState(false);
+  useHyperUnsavedGuard(preparing || uploads.length > 0);
+  const reading = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const addFiles = async (files: File[]) => {
+    if (pending || reading.current) return;
+    reading.current = true; setPreparing(true);
+    try {
+      const next = await readHyperPromptUploads(uploads, files);
+      if (mounted.current) { setUploads(next.files); setFileNotice(next.notice); }
+    } finally { reading.current = false; if (mounted.current) setPreparing(false); }
+  };
   const localAction = useRef<HTMLButtonElement>(null);
   const busy = !!pending;
   const showEditor = customizing && !busy;
@@ -66,11 +87,20 @@ export function HyperAppComposer({ app, template, current, locale, models, proje
     if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
   }, [pending, error, app.history, activity, showEditor]);
   useEffect(() => { if (!busy) prompt.current?.focus(); }, [busy]);
-  const send = () => { if (models.ready && text.trim() && !busy) { customize(false); build(); } };
+  const send = () => {
+    if (models.ready && text.trim() && !busy && !reading.current) {
+      customize(false);
+      void build(uploads).then(success => { if (success && mounted.current) { setUploads([]); setFileNotice(''); } });
+    }
+  };
   const settings = () => openSettings.emit('connections/ai');
   const unavailable = !models.ready && !models.loading;
   const hasDraft = !!text.trim();
   return <aside className="ha-chat" aria-label={t('builder')}>
+    <HyperFileDropOverlay onFiles={files => void addFiles(files)} enabled={!busy && !preparing} />
+    <input ref={picker} type="file" multiple hidden accept={HYPER_BOT_FILE_ACCEPT} onChange={event => {
+      void addFiles(Array.from(event.target.files ?? [])); event.target.value = '';
+    }} />
     <header className="ha-row ha-chat-heading">
       <h2 className="ha-row grow"><Sparkles />{t('builder')}</h2>
       {undo && <button type="button" aria-label={t('undoApp')} title={t('undoApp')} disabled={busy}
@@ -126,10 +156,19 @@ export function HyperAppComposer({ app, template, current, locale, models, proje
         </button>
       </div>
       <div className="ha-composer">
+        <HyperUploadChips files={uploads} disabled={busy || preparing} remove={file => {
+          if (reading.current) return;
+          setUploads(uploads.filter(entry => entry !== file)); setFileNotice('');
+        }} />
+        {fileNotice && <small className="px-3 text-destructive" role="alert">{fileNotice}</small>}
         <textarea ref={prompt} dir="auto" rows={3} value={text} maxLength={4000} disabled={busy}
           placeholder={t(template ? 'adapt' : app.source ? 'revise' : 'describe')} aria-label={t('describe')}
           title={t(unavailable ? 'localHint' : 'sendHint')}
           onChange={event => setText(event.target.value)}
+          onPaste={event => {
+            const files = Array.from(event.clipboardData.files);
+            if (files.length) { event.preventDefault(); void addFiles(files); }
+          }}
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
@@ -138,11 +177,13 @@ export function HyperAppComposer({ app, template, current, locale, models, proje
             }
           }} />
         <div className="ha-composer-footer">
+          <button type="button" aria-label={tr('hyperBots.composer.addFiles')} title={tr('hyperBots.composer.addFiles')}
+            disabled={busy || preparing} onClick={() => picker.current?.click()}><Paperclip aria-hidden="true" /></button>
           {models.picker}
           {busy ? <button className="ha-send ha-solid" aria-label={t('stop')} title={t('stop')} onClick={stop}>
             <Square fill="currentColor" /></button> :
             <button className="ha-send ha-solid" aria-label={t('send')} title={t('sendHint')}
-              disabled={!hasDraft || !models.ready} onClick={send}><ArrowUp /></button>}
+              disabled={!hasDraft || !models.ready || preparing} onClick={send}><ArrowUp /></button>}
         </div>
       </div>
       <div className="ha-model-state" title={models.privacy}>

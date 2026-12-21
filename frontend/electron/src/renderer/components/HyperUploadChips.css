@@ -1,0 +1,10 @@
+.hyper-upload-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px 0; }
+.hyper-upload-chip { display: flex; align-items: center; gap: 7px; padding: 5px 6px; max-width: 100%; min-width: 0; border: 1px solid var(--border); border-radius: 9px; background: var(--background); font-size: 12px; }
+.hyper-upload-chip > img { width: 32px; height: 32px; object-fit: cover; border-radius: 5px; }
+.hyper-upload-chip > svg { width: 22px; height: 22px; color: var(--muted-foreground); }
+.hyper-upload-chip > span { display: flex; flex-direction: column; min-width: 0; max-width: 160px; }
+.hyper-upload-chip bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hyper-upload-chip small { color: var(--muted-foreground); font-size: 10px; }
+.hyper-upload-chip button { padding: 3px; border-radius: 5px; color: var(--muted-foreground); }
+.hyper-upload-chip button:hover { background: var(--accent); color: var(--foreground); }
+.hyper-upload-chip button svg { width: 13px; height: 13px; }

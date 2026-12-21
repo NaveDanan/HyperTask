@@ -1,4 +1,5 @@
 import { hyperValidChoice } from '@shared/HyperModels';
+import { HyperBotUploads } from '@shared/HyperBotFiles';
 import type { HyperBotsOpenAIEngine } from './HyperBotsEngine';
 import { ipcMain } from 'electron';
 import { z } from 'zod';
@@ -17,6 +18,7 @@ const request = z.strictObject({
     tools: z.boolean().default(true),
   }),
   previous: z.string().max(HYPER_APP_LIMIT).optional(),
+  uploads: HyperBotUploads.optional(),
 });
 
 export function registerHyperAppsIpc(window: HyperWindowSource, engine: HyperBotsOpenAIEngine) {

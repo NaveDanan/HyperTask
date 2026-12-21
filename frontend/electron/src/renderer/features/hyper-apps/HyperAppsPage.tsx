@@ -9,6 +9,7 @@ import { parseHyperApp, type HyperAppInfo, type HyperAppProgram } from '@shared/
 import { useI18nStore, useTr } from '@/i18n';
 import { HyperAppLanguage, hyperAppCaptions, hyperDetectAppLanguage, type HyperAppLocale } from './HyperAppLocale';
 import type { HyperAppActivity } from '@shared/HyperApps';
+import type { HyperBotUpload } from '@shared/HyperBotFiles';
 import { HyperAppComposer, hyperAppPhase } from './HyperAppComposer';
 import { hyperConnectApp, hyperLocalApp } from './HyperLocalApp';
 import { useHyperAppFiles } from './useHyperAppFiles';
@@ -172,7 +173,7 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
       setText('');
     } catch { setError(tr('hyperApps.checkFields')); }
   }
-  async function build() {
+  async function build(uploads?: HyperBotUpload[]) {
     const request = text.trim();
     if (!request || run.current || !models.ready) return;
     const api = window.hypertask.hyperApps;
@@ -199,12 +200,13 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
         } catch { /* Hold the last complete widget while the next one streams. */ }
       });
       const result = await api.build({ request, id, transport: models.transport, linked: !!app.projectId, previous: app.source || undefined,
-        locale: app.locale });
+        locale: app.locale, uploads });
       if (run.current !== id) return;
       if (!result.ok) throw new Error(tr('hyperSettings.models.buildFailed'));
       const next = parseHyperApp(result.value);
       if (!revise(next, request, { model: models.identity, activity: events,
         duration: Math.round((performance.now() - started) / 100) / 10 })) throw new Error(tr('hyperApps.logConflict'));
+      return true;
     } catch (reason) {
       if (run.current === id) { setText(request); setError((reason as Error).message); }
     } finally {

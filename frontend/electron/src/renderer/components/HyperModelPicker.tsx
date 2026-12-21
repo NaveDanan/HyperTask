@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Brain, Cpu, Image, Wrench, Zap } from 'lucide-react';
-import { hyperDecode, hyperEfforts, hyperEncode, hyperOptions, hyperResolveModel, type HyperEffort, type HyperModel, type HyperModelGroup } from '@shared/HyperModels';
+import { hyperDecode, hyperEncode, hyperOptions, hyperResolveModel, type HyperEffort, type HyperModel, type HyperModelGroup } from '@shared/HyperModels';
 import { useTr } from '@/i18n';
 import { Combobox, ComboboxContent, ComboboxGroup, ComboboxInput, ComboboxItem, ComboboxLabel, ComboboxList, ComboboxTrigger } from './ui/combobox';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from './ui/select';
@@ -98,7 +98,7 @@ export function HyperModelPicker({ model, onModel, label, defaultLabel, fallback
   const { tr } = useTr();
   const t = (key: string) => tr('hyperSettings.models.' + key);
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<HyperEffort>();
+  const remembered = useRef(new Map<string, HyperEffort | undefined>());
   const options: HyperModelGroup[] = groups ?? [{ id: 'primary', name: '', defaultModel: '', models: models.map(id => hyperResolveModel(id)) }];
   const choice = hyperDecode(model || fallback || '');
   const group = options.find(g => g.id === choice.endpoint);
@@ -107,47 +107,53 @@ export function HyperModelPicker({ model, onModel, label, defaultLabel, fallback
   const { effort, fast } = hyperOptions(current, choice);
   const title = current?.name || choice.id;
   const groupName = (g: HyperModelGroup) => g.name || t('primary');
-  const levels = hyperEfforts.filter(level => options.some(g => g.models.some(m => !m.hidden && m.efforts?.includes(level))));
-  const active = filter && levels.includes(filter) ? filter : undefined;
-  const value = model ? hyperEncode({ endpoint: choice.endpoint, id: choice.id, effort: active && effort }) : '';
+  const value = model ? hyperEncode({ endpoint: choice.endpoint, id: choice.id }) : '';
   const changeModel = (selected: string | null) => {
     if (selected === null) return;
     if (!selected) return onModel('');
     const next = hyperDecode(selected);
     const entry = options.find(g => g.id === next.endpoint)?.models.find(m => m.id === next.id);
     const same = choice.endpoint === next.endpoint && choice.id === next.id;
-    onModel(hyperEncode({ ...next, ...hyperOptions(entry, same ? { ...choice, effort: next.effort ?? effort } : next) }));
+    remembered.current.set(value, effort);
+    onModel(hyperEncode({ ...next, ...hyperOptions(entry, same ? { ...choice, effort } : { ...next, effort: remembered.current.get(selected) }) }));
   };
   const search = query.trim().toLocaleLowerCase();
   const matches = (text: string) => !search || text.toLocaleLowerCase().includes(search);
-  const visible = options.map(g => ({ ...g, models: g.models.filter(m => !m.hidden && (!active || m.efforts?.includes(active))
-    && matches([groupName(g), m.name, m.id].join(' '))) })).filter(g => g.models.length);
-  const showDefault = defaultLabel !== undefined && !active && matches(defaultLabel);
-  const showLegacy = !!model && !listed && defaultLabel !== undefined && !active && matches(title);
+  const visible = options.flatMap(g => {
+    const providers = new Map<string, HyperModel[]>();
+    for (const m of g.models) {
+      if (m.hidden || !matches([groupName(g), hyperModelProvider(m.id), m.name, m.id].join(' '))) continue;
+      const provider = hyperModelProvider(m.id) || groupName(g);
+      providers.set(provider, [...(providers.get(provider) ?? []), m]);
+    }
+    return [...providers].map(([provider, models]) => ({ ...g, provider, models }));
+  });
+  const showDefault = defaultLabel !== undefined && matches(defaultLabel);
+  const showLegacy = !!model && !listed && defaultLabel !== undefined && matches(title);
   const selected = model ? title : defaultLabel ?? t('chooseModel');
   const detail = group && title ? groupName(group) + ' · ' + title : selected;
+  const rowEffort = (endpoint: string, entry: HyperModel) => hyperOptions(entry, {
+    endpoint, id: entry.id, effort: endpoint === choice.endpoint && entry.id === choice.id
+      ? effort : remembered.current.get(hyperEncode({ endpoint, id: entry.id })),
+  }).effort;
   return <div className="hyper-model-picker">
     <Combobox value={value} onValueChange={changeModel} filter={null} modal={false} disabled={disabled} autoHighlight
       inputValue={query} onInputValueChange={(text, details) => { if (details.reason === 'input-change') setQuery(text); }}
-      onOpenChange={open => { if (open) { setQuery(''); setFilter(undefined); } }}>
+      onOpenChange={open => { if (open) setQuery(''); }}>
       <ComboboxTrigger ref={modelRef} type="button" aria-label={label ?? tr('hyperBots.composer.messageModel')} title={detail}>
         <Cpu aria-hidden="true" /><span data-slot="select-value" dir="auto">{selected}</span>
       </ComboboxTrigger>
       <ComboboxContent side="top" align="end" sideOffset={8} className="hyper-model-menu">
         <ComboboxInput aria-label={t('searchModels')} placeholder={t('searchModels')} showTrigger={false} autoComplete="off" />
-        {levels.length > 0 && <div className="hyper-model-filters" role="group" aria-label={t('filterLevel')}>
-          <Brain size={14} aria-hidden="true" />
-          <button type="button" aria-pressed={!active} onClick={() => setFilter(undefined)}>{t('allLevels')}</button>
-          {levels.map(level => <button key={level} type="button" aria-pressed={active === level}
-            onClick={() => setFilter(active === level ? undefined : level)}>{t(level)}</button>)}
-        </div>}
         <ComboboxList>
           {showDefault && <ComboboxItem value="">{defaultLabel}</ComboboxItem>}
           {showLegacy && <ComboboxItem value={value}><bdi>{title}</bdi></ComboboxItem>}
-          {visible.map(g => <ComboboxGroup key={g.id}>
-            <ComboboxLabel><bdi>{groupName(g)}</bdi></ComboboxLabel>
-            {g.models.map(m => <ComboboxItem key={m.id} value={hyperEncode({ endpoint: g.id, id: m.id, effort: active })}>
-              <bdi>{m.name || m.id}</bdi><HyperModelBadges model={m} compact />
+          {visible.map(g => <ComboboxGroup key={g.id + g.provider}>
+            <ComboboxLabel><bdi>{g.provider}</bdi>{g.provider !== groupName(g) && <span className="hyper-model-endpoint"><bdi>{groupName(g)}</bdi></span>}</ComboboxLabel>
+            {g.models.map(m => <ComboboxItem key={m.id} value={hyperEncode({ endpoint: g.id, id: m.id })} title={m.id}>
+              <span className="hyper-model-row-name"><bdi>{m.name || m.id}</bdi></span>
+              {!!m.efforts?.length && <span className="hyper-model-row-effort" title={m.efforts.map(level => t(level)).join(' · ')}>
+                <HyperEffortGlyph effort={rowEffort(g.id, m)} />{t(rowEffort(g.id, m) ?? 'auto')}</span>}
             </ComboboxItem>)}
           </ComboboxGroup>)}
         </ComboboxList>
@@ -155,17 +161,21 @@ export function HyperModelPicker({ model, onModel, label, defaultLabel, fallback
       </ComboboxContent>
     </Combobox>
     {!!current?.efforts?.length && <Select value={effort ?? ''} onValueChange={next => {
-      if (next !== null) onModel(hyperEncode({ ...choice, effort: current.efforts?.find(level => level === next), fast }));
+      if (next !== null) {
+        const selected = current.efforts?.find(level => level === next);
+        remembered.current.set(value, selected);
+        onModel(hyperEncode({ ...choice, effort: selected, fast }));
+      }
     }} modal={false} disabled={disabled}>
       <SelectTrigger type="button" size="sm" aria-label={t('thinking')} title={t('thinking') + ' · ' + t(effort ?? 'auto')}>
-        <Brain aria-hidden="true" /><SelectValue>{t(effort ?? 'auto')}</SelectValue>
+        <HyperEffortGlyph effort={effort} /><SelectValue>{t(effort ?? 'auto')}</SelectValue>
       </SelectTrigger>
       <SelectContent side="top" align="end" alignItemWithTrigger={false} className="hyper-effort-menu">
         <SelectGroup>
           <SelectLabel>{t('thinking')}</SelectLabel>
           {!current.defaultEffort && <SelectItem value="">{t('auto')}</SelectItem>}
           {current.efforts.map(level => <SelectItem key={level} value={level} label={t(level)}>
-            {t(level)}
+            <HyperEffortGlyph effort={level} />{t(level)}
             {level === current.defaultEffort && <span className="text-xs text-muted-foreground">{t('default')}</span>}
           </SelectItem>)}
         </SelectGroup>
@@ -174,4 +184,23 @@ export function HyperModelPicker({ model, onModel, label, defaultLabel, fallback
     {current?.fast && <button type="button" aria-label={t('fast')} title={t('fast')} aria-pressed={fast} disabled={disabled}
       onClick={() => onModel(hyperEncode({ ...choice, effort, fast: !fast }))}><Zap aria-hidden="true" /></button>}
   </div>;
+}
+
+// IDs determine presentation only; effort support stays in the exact catalogue.
+function hyperModelProvider(id: string) {
+  const name = id.replace(/^[^/]+\//, '').toLowerCase();
+  if (name.startsWith('claude-')) return 'Anthropic';
+  if (name.startsWith('mai-')) return 'Microsoft';
+  if (/^(gpt-|o[134](?:-|$))/.test(name)) return 'OpenAI';
+  if (name.startsWith('gemini-')) return 'Google';
+  return '';
+}
+
+/** Rising bars, following T3 Code's compact composer effort display. */
+export function HyperEffortGlyph({ effort }: { effort?: HyperEffort }) {
+  const filled = effort === 'max' ? 5 : ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'].indexOf(effort ?? '');
+  return <svg aria-hidden="true" className="hyper-effort-glyph" width="18" height="14" viewBox="0 0 18 14">
+    {[4, 6, 8, 10, 12].map((height, index) => <rect key={height} x={index * 3.5} y={13 - height} width="2" height={height}
+      fill="currentColor" opacity={index < filled ? 1 : .22} />)}
+  </svg>;
 }
