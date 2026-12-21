@@ -134,6 +134,74 @@ describe('HyperVoiceCommandParser', () => {
   const similar = { ...DANA_HE, name: 'יעל בן דוד', email: 'yael.david@corp.example' };
   const nave = { ...DANA_HE, name: 'נווה דנן', email: 'nave@corp.example' };
 
+  it.each([
+    ['יעל בן שבת', 'בבוקר של יום ראשון', yael, similar],
+    ['יעל בן שבת', 'בבוקר יום ראשון', yael, similar],
+    ['אבי בקשי', 'על הדוח', { ...DANA_HE, name: 'אבי בקשי' }, { ...similar, name: 'אבי כהן' }],
+    ['דני מסורי', 'על הפגישה', { ...DANA_HE, name: 'דני מסורי' }, { ...similar, name: 'דני לוי' }],
+    ['יעל בן שבת', 'בערב', yael, similar],
+    ['דנה שבת', 'על המצגת', { ...DANA_HE, name: 'דנה שבת' }, { ...similar, name: 'דנה כהן' }],
+    ['שבת דנה', 'בבוקר יום ראשון', { ...DANA_HE, name: 'דנה שבת' }, { ...similar, name: 'דנה כהן' }],
+    ['דנה שבת', 'בבוקר יום ראשון', { ...DANA_HE, name: 'דנה שבת' }, { ...similar, name: 'דנה כהן' }],
+  ] as const)('protects the complete surname in %s %s even when only a shorter match exists', async (query, tail, target, other) => {
+    const search = 'חפש מיילים מ' + query + ' ' + tail + ' שלא נקראו';
+    const unread = tail.startsWith('על') ? {} : { unreadOnly: true };
+    for (const filter of [{}, { from: query }]) {
+      expect(hyperOutlookPersonArguments('outlook_list_messages', filter, search)).toEqual({ from: query, ...unread });
+    }
+    for (const text of [search, 'שלח מייל ל' + query + ' ' + tail, 'שלח מייל אל @' + query + ' ' + tail]) {
+      const parse = (directory: HyperAssistantPerson[]) => makeParser({ directory }).parse({ text, settings: SETTINGS, signedIn: true });
+      const missing = await parse([other]);
+      expect(missing.people).toMatchObject([{ query, selected: null }]);
+      expect(missing.canonicalText).not.toContain('mailto:');
+      const found = await parse([other, target]);
+      expect(found.people).toMatchObject([{ query, selected: target }]);
+      expect(found.canonicalText).toContain('(mailto:' + target.email + ') ' + tail);
+    }
+  });
+
+  it.each(['אבי בקשי', 'דני מסורי'])('keeps %s as a sender before an unread filter', name => {
+    expect(hyperOutlookPersonArguments('outlook_list_messages', {}, 'חפש מיילים מ' + name + ' שלא נקראו'))
+      .toEqual({ from: name, unreadOnly: true });
+  });
+
+  it.each(['בבוקר', 'בערב', 'בצהריים', 'בלילה'])('retains a compound meeting surname before %s', async time => {
+    const text = 'קבע פגישה עם יעל בן שבת ' + time;
+    const parse = (directory: HyperAssistantPerson[]) => makeParser({ directory }).parse({ text, settings: SETTINGS, signedIn: true });
+    expect((await parse([similar])).people).toMatchObject([{ query: yael.name, selected: null }]);
+    expect((await parse([similar, yael])).canonicalText).toContain('(mailto:' + yael.email + ') ' + time);
+  });
+
+  it.each(['בקשי ממנו לאשר', 'מסור לו תודה'])('recognizes a bare instruction after a comma (%s)', async action => {
+    const text = 'שלח מייל לדנן נווה, ' + action;
+    const plan = await makeParser({ directory: [nave] }).parse({ text, settings: SETTINGS, signedIn: true });
+    expect(plan.people).toMatchObject([{ query: 'דנן נווה', selected: nave }]);
+    expect(plan.canonicalText).toContain('(mailto:' + nave.email + '), ' + action);
+  });
+
+  it.each(['שלח מייל לדנה שבת בבוקר', 'חפש מיילים מדנה שבת בערב', 'שלח מייל לדנה שני בלילה'])(
+    'requires clarification for a plausible surname or weekday in %s', async text => {
+      const name = text.includes('שבת') ? 'דנה שבת' : 'דנה שני';
+      const person = { ...DANA_HE, name };
+      const directory = [person, { ...similar, name: 'דנה כהן' }];
+      const plan = await makeParser({ directory }).parse({ text, settings: SETTINGS, signedIn: true });
+      expect(plan.people).toMatchObject([{ query: name, status: 'ambiguous', selected: null, candidates: [person] }]);
+      expect(plan.canonicalText).not.toContain('mailto:');
+      expect(plan.requiresConfirmation).toBe(true);
+    });
+
+  it('checks a spoken בין against the complete compound surname, without silently changing the transcript', async () => {
+    const text = 'חפש מיילים מבין שבת יעל שלא נקראו';
+    const parse = (directory: HyperAssistantPerson[]) => makeParser({ directory }).parse({ text, settings: SETTINGS, signedIn: true });
+    const plan = await parse([similar, yael]);
+    expect(plan.people).toMatchObject([{ query: 'בין שבת יעל', status: 'fuzzy', selected: yael, sourceSpan: { text: 'בין שבת יעל' } }]);
+    expect(plan.requiresConfirmation).toBe(true);
+    expect(hyperOutlookPersonArguments('outlook_list_messages', {}, plan.canonicalText)).toEqual({ from: yael.email, unreadOnly: true });
+    expect((await parse([similar])).people).toMatchObject([{ selected: null }]);
+    const both = await parse([yael, { ...similar, name: 'יעל בין שבת' }]);
+    expect(both.people).toMatchObject([{ status: 'ambiguous', selected: null }]);
+  });
+
   it.each(['בן שבת יעל', 'יעל בן שבת'])('keeps the complete surname in typed and spoken unread searches for %s', async query => {
     const text = 'חפש מיילים מ' + query + ' שלא נקראו';
     const filters = { folder: 'inbox', max: 12, subject: 'דוח', since: '2026-12-01' };

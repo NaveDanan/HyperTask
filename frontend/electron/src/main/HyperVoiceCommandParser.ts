@@ -44,6 +44,8 @@ interface ExtractedSpan {
   hadGluedPrefix?: string;
   /** Alternative reading of an attached ו, considered only after a complete name misses. */
   possibleList?: [ExtractedSpan, ExtractedSpan];
+  /** A bare weekday before a time of day could also be a surname. */
+  possibleWeekday?: boolean;
 }
 
 const HEBREW_RE = /[\u0590-\u05FF]/g;
@@ -135,19 +137,21 @@ const HE_WEEKDAY = /^(?:ראשון|שני|שלישי|רביעי|חמישי|שי�
 // Keep this lexical so actual names such as ותיק or ותד are not treated as commands.
 const HE_FOLLOW_UP = /^ו?(?:ת(?:זכיר|אמר|וודא|סביר|ודיע|ציע|וסיף|אשר|שלח|צרף)|ת?(?:בקש|שאל|מסור|ציין|פרט|ברר|דרוש|כתוב)|הזכר|הודע|הוסף|הצע|ודא)(?:י|ו)?$/u;
 
+const HE_SURNAME_PREFIX = /^(?:בי?ן|בת|בר|אבן)$/u;
+const HE_TIME_OF_DAY = /^(?:בבוקר|בצהריים|בערב|בלילה)$/u;
+
 function isHebrewNamePart(previous: string, word: string): boolean {
-  // An unhyphenated compound has the same meaning as בת־שבע or בן־שבת.
+  // שבת can also be a standalone surname, as in דנה שבת.
   return word === 'שני' || (word === 'שבע' && previous === 'בת') ||
-    (word === 'שבת' && /^(?:בן|בת|בר|אבן)$/u.test(previous));
+    (word === 'שבת' && /[א-ת]/u.test(previous));
 }
 
-function startsHebrewTime(word: string, next: string): boolean {
+function startsHebrewTime(word: string, following: string): boolean {
   // Count words can be names too (שני כהן). Require the unit in שני השבועות, בשלושת הימים, etc.
   const token = word.replace(/^ו/u, '');
-  const following = hyperStripDiacritics(next);
   return HE_TIME_CUE.test(token) || HE_TIME_UNIT.test(token.replace(/^[במל]?ה?/u, '')) ||
     (token.startsWith('ב') && HE_WEEKDAY.test(token.slice(1))) ||
-    (HE_WEEKDAY.test(token) && /^(?:הבאה?|הקרובה?|האחרונה?|שעברה?|בבוקר|בצהריים|בערב|בלילה|ה[-־]?\d+)$/u.test(following)) ||
+    (HE_WEEKDAY.test(token) && /^(?:הבאה?|הקרובה?|האחרונה?|שעברה?|ה[-־]?\d+)$/u.test(following)) ||
     (HE_TIME_COUNT.test(token) && HE_TIME_UNIT.test(following.replace(/^ה/u, '')));
 }
 
@@ -188,15 +192,16 @@ function extractPeopleFromPhrase(
   const tail = fullText.slice(phraseStart);
   // Match a complete email first so its dots and digits stay inside the recipient.
   const tokenRe = /[A-Za-z0-9_+%'!-]+(?:\.[A-Za-z0-9_+%'!-]+)*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+|[.!?\n\r;:()[\]{}<>]|[^\s,.!?;:()[\]{}<>]+|,/gu;
-  const rawTokens: Array<{ text: string; start: number; end: number }> = [];
+  type PersonToken = { text: string; start: number; end: number; possibleWeekday?: boolean };
+  const rawTokens: PersonToken[] = [];
   for (const m of tail.matchAll(tokenRe)) {
     if (/^[.!?\n\r;:()[\]{}<>]$/u.test(m[0])) break;
     rawTokens.push({ text: m[0], start: m.index, end: m.index + m[0].length });
   }
 
   // Group into segments separated by commas, "and", "&", or Hebrew "ו"
-  const segments: Array<{ tokens: Array<{ text: string; start: number; end: number }>; gluedPrefix?: string }> = [];
-  let current: Array<{ text: string; start: number; end: number }> = [];
+  const segments: Array<{ tokens: PersonToken[]; gluedPrefix?: string }> = [];
+  let current: PersonToken[] = [];
   let currentGlued = gluedPrefixChar;
 
   const flush = () => {
@@ -213,8 +218,21 @@ function extractPeopleFromPhrase(
     const lower = stripped.toLowerCase();
     if (role === 'from' && STARTS_UNREAD.test(hyperStripDiacritics(tail.slice(tok.start, tok.start + 80)))) break;
     if (role === 'from' && /^(?:ו?רק|ו?שלא|שטרם|שעדיין)$/u.test(stripped)) break;
-    if ((current.length || segments.length) && HE_FOLLOW_UP.test(stripped)) break;
-    if (PERSON_CLAUSE.test(stripped) || startsHebrewTime(stripped, rawTokens[i + 1]?.text ?? '')) break;
+    // Bare imperatives (בקשי, מסורי) are surnames too. Inside an uninterrupted
+    // name require a conjunction or future-tense verb before ending the phrase.
+    if ((current.length ? /^[ות]/u.test(stripped) : segments.length) && HE_FOLLOW_UP.test(stripped)) break;
+    const next = hyperStripDiacritics(rawTokens[i + 1]?.text ?? '');
+    const previous = hyperStripDiacritics(current.at(-1)?.text ?? '');
+    if (PERSON_CLAUSE.test(stripped) || startsHebrewTime(stripped, next)) break;
+    if (HE_WEEKDAY.test(stripped) && HE_TIME_OF_DAY.test(next)) {
+      // A second date clarifies שבת בבוקר של יום ראשון. Without that context,
+      // דנה שבת בבוקר needs a choice, while יעל בן שבת is a compound name.
+      const compound = stripped === 'שבת' && HE_SURNAME_PREFIX.test(previous);
+      const dateIndex = i + (hyperStripDiacritics(rawTokens[i + 2]?.text ?? '') === 'של' ? 3 : 2);
+      const separateDate = /^(?:ביום|יום|מחר|מחרתיים|היום|אתמול)$/u.test(hyperStripDiacritics(rawTokens[dateIndex]?.text ?? ''));
+      if (!isHebrewNamePart(previous, stripped) || (!compound && !separateDate && current.length !== 1)) break;
+      tok.possibleWeekday = !compound && !separateDate;
+    }
     const afterVav = /^ו[א-ת]{2,}$/u.test(stripped) ? stripped.slice(1) : '';
     if (afterVav && afterVav !== 'שני' && (HE_STOP_WORDS.has(stripped) || isStopToken(afterVav) || PERSON_CLAUSE.test(afterVav))) break;
     if (current.length && tok.text.startsWith('@')) break;
@@ -245,8 +263,9 @@ function extractPeopleFromPhrase(
     }
 
     // Check stop word (e.g. "tomorrow", "at", "about", "מחר", "בשש", "על", "לגבי")
-    const possibleName = (current.length === 0 && (explicitMention || lower === 'may')) ||
-      isHebrewNamePart(hyperStripDiacritics(current.at(-1)?.text ?? ''), stripped);
+    const possibleName = (current.length === 0 && (explicitMention || lower === 'may' ||
+      (stripped === 'שבת' && /^[א-ת]{2,}$/u.test(next) && !isStopToken(next)))) ||
+      isHebrewNamePart(previous, stripped);
     if (!possibleName && !EMAIL_RE.test(tok.text) && isStopToken(tok.text)) {
       break;
     }
@@ -280,6 +299,7 @@ function extractPeopleFromPhrase(
       start,
       end,
       role,
+      ...(last.possibleWeekday && { possibleWeekday: true }),
       ...(seg.gluedPrefix ? { hadGluedPrefix: seg.gluedPrefix } : {}),
     });
   }
@@ -567,8 +587,8 @@ export class HyperVoiceCommandParser {
     // Keep replacement mentions marked while bot routing trims or rewrites the command.
     const { text, voiceReplacements } = input;
     let peopleMentionMarker: string | undefined;
-    if (voiceReplacements?.length) {
-      const literals = [text, ...voiceReplacements.flatMap(rule => rule.kind === 'text' ? [rule.text] : [])];
+    if (voiceReplacements?.length || text.includes('@')) {
+      const literals = [text, ...(voiceReplacements ?? []).flatMap(rule => rule.kind === 'text' ? [rule.text] : [])];
       peopleMentionMarker = '\uE000';
       while (literals.some(literal => literal.includes(peopleMentionMarker!))) peopleMentionMarker += '\uE001';
     }
@@ -576,7 +596,20 @@ export class HyperVoiceCommandParser {
     const command = voiceReplacements ? hyperApplyVoiceReplacements(text, voiceReplacements, peopleMentionMarker) : text;
     const restoredCommand = restoreMentions(command);
     if (restoredCommand.length > 20000) throw new SettingsError('format', 'The voice command is too long after replacements.');
-    const routingText = command.trim();
+    let routingText = command.trim();
+    // After an explicit address cue ("email to @Name"), even a near match to a
+    // bot handle belongs to the directory. Keep it out of fuzzy bot routing.
+    if (peopleMentionMarker && routingText.includes('@')) {
+      const intent = detectCommandIntent(routingText);
+      const positions = new Set<number>();
+      for (const rule of CUE_RULES) {
+        if (rule.intentOnly && rule.intentOnly !== intent) continue;
+        rule.pattern.lastIndex = 0;
+        for (const cue of routingText.matchAll(rule.pattern)) positions.add(cue.index + cue[0].length);
+      }
+      const marker = peopleMentionMarker;
+      routingText = routingText.replace(/@/gu, (sign, offset: number) => positions.has(offset) ? marker : sign);
+    }
     const rawText = restoredCommand.trim();
     const language = detectCommandLanguage(rawText);
     const warnings: string[] = [];
@@ -741,10 +774,13 @@ export class HyperVoiceCommandParser {
 
       // resolveMention can shorten a name. Never let it select just the first
       // person before checking the complete candidate, including any learned alias.
-      const slot = span.explicitMention && !span.possibleList
+      // A general lookup can fall back to a given name. Never shorten an
+      // addressed Hebrew recipient to a different contact on a mail action.
+      const protectedName = span.possibleWeekday || (intent !== 'general' && /[א-ת]/u.test(span.query));
+      const slot = span.explicitMention && !span.possibleList && !protectedName
         ? await this.peopleResolver.resolveMention(id, span.rawName, span.role, input.aliases, budget)
         : await this.peopleResolver.resolveSlot(id, span.rawName, span.role, input.aliases, budget);
-      if (slot.cutShort && slot.status === 'fuzzy') {
+      if (span.possibleWeekday || (slot.cutShort && slot.status === 'fuzzy')) {
         return [{ span, slot: { ...slot, status: 'ambiguous', selected: null } }];
       }
       if (span.possibleList && slot.status === 'unresolved' && !slot.error && !slot.cutShort) {

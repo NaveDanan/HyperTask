@@ -4,7 +4,7 @@ import type { SpeechTranscriptionOptions } from './speech';
 // Short fragments help multilingual speech engines distinguish מיילים from מילים.
 // These are decoding hints only. They never rewrite a transcript or authorize a recipient.
 const commands = ['שלח מייל תזכורת', 'כתוב הודעה', 'חפש מיילים מאת איש קשר',
-  'תראה אם יש לי משימות', 'קבע פגישה ביומן', 'מה יש לי השבוע'];
+  'מיילים שלא נקראו', 'תראה אם יש לי משימות', 'קבע פגישה ביומן', 'מה יש לי השבוע'];
 const hebrew = (s: string) => /[\u05d0-\u05ea]/u.test(s);
 const heLocale = (s: string) => /^(?:he|iw)(?:[-_]|$)/i.test(s);
 

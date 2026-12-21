@@ -28,6 +28,7 @@ describe('Hebrew assistant speech context', () => {
     expect(await hyperLocalVoiceOptions(defaults, 'en-US')).toBe(defaults);
     const hints = await hyperLocalVoiceOptions(defaults, 'he-IL', async () => { throw Error('unavailable'); });
     expect(hints.speechLocalVocabulary).toContain('חפש מיילים מאת איש קשר');
+    expect(hints.speechLocalVocabulary).toContain('מיילים שלא נקראו');
     const full = Array.from({ length: 100 }, (_, i) => 'term' + i);
     expect(hyperSpeechVocabulary(full, hints)).toEqual(full);
   });

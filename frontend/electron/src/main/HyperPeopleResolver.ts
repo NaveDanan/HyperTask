@@ -290,14 +290,15 @@ function preparePersonSearch(variants: string[]) {
     ...hyperPersonNameOrders(variant),
     ...(spellings ? hyperHebrewNameCombinations(spellings).flatMap(hyperPersonNameOrders) : []),
   ].map(query => query.slice(0, 128)).filter(query => query.length >= 2);
-  // Initial alef and ayin often sound alike. Query whole names, changing only one
-  // initial at a time. A result is still ranked against the actual transcript.
+  // Initial alef and ayin sound alike, and speech recognition may hear בן as בין.
+  // Query whole names, changing one token at a time. Keep the original for ranking.
   const words = variants[0]!.split(' ');
   const alternatives = words.length > 1 && words.length <= HYPER_PERSON_NAME_WORD_LIMIT
     ? words.flatMap((word, i) => {
-      if (!/^[אע][א-ת]{2,}$/u.test(word)) return [];
       const changed = [...words];
-      changed[i] = (word.startsWith('א') ? 'ע' : 'א') + word.slice(1);
+      if (word === 'בין' && words.length >= 3) changed[i] = 'בן';
+      else if (/^[אע][א-ת]{2,}$/u.test(word)) changed[i] = (word.startsWith('א') ? 'ע' : 'א') + word.slice(1);
+      else return [];
       return hyperPersonNameOrders(changed.join(' '));
     }) : [];
   const alternateNames = new Set(alternatives.filter(name => name.length <= 128));
@@ -467,7 +468,7 @@ export class HyperPeopleResolver {
     const ranked = [...byEmail.values()].map(person => {
       const direct = scorePersonAgainstVariants(variants, person);
       const latin = transliteratedScore(transliterations, person);
-      // A whole display name differing in one initial is a strong phonetic candidate.
+      // A whole display name differing in one known spelling is a strong candidate.
       // If both spellings exist the close runner-up rule must ask the owner to choose.
       const phonetic = alternateNames.has(hyperNormalizeBotToken(person.name)) ? 0.94 : 0;
       return {
