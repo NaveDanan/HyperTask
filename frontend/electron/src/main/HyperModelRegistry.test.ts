@@ -138,6 +138,43 @@ it('matches ID-only models exactly, leaves the provider default unset and respec
   expect((await pick('gpt-6.1-sol', 'max')).selection?.effort).toBeUndefined();
 });
 
+it('saves ID-only discovery for offline pickers and retries without introducing a provider default', async () => {
+  await saveHyperRegistry(directory, { ...hyperRegistry(), endpoints: [extra] });
+  const id = 'gpt-oss-20b';
+  const live = await hyperCatalog(directory, async ({ baseUrl }) => baseUrl === extra.baseUrl
+    ? { discovered: [id, 'hidden', id, '', '   ', 'x'.repeat(201)], reported: [] } : [id, id]);
+  const saved = await readHyperRegistry(directory);
+  expect(saved.primary.discovered).toEqual([id]);
+  expect(saved.endpoints[0].discovered).toEqual([...extra.discovered, id]);
+  expect(await hyperCatalog(directory)).toEqual(live);
+  const offline = await hyperCatalog(directory, async () => { throw new Error('offline'); });
+  expect(offline).toEqual(live);
+  expect(offline[1].models.find(m => m.id === id)?.efforts).toEqual(['low', 'medium', 'high']);
+  expect((await route(hyperEncode({ endpoint: extra.id, id }))).selection?.effort).toBeUndefined();
+  expect((await route(hyperEncode({ endpoint: extra.id, id, effort: 'high' }))).selection?.effort).toBe('high');
+});
+
+it('retains endpoint capabilities across partial and ID-only reports, respecting explicit opt-out', async () => {
+  const id = 'local';
+  await hyperCatalog(directory, async () => ({ discovered: [id], reported: [{ id, efforts: ['medium', 'high'], defaultEffort: 'medium' }] }));
+  await hyperCatalog(directory, async () => ({ discovered: [id, 'other'], reported: [] }));
+  await hyperCatalog(directory, async () => ({ discovered: ['other'], reported: [{ id: 'other', efforts: ['low'] }] }));
+  expect((await route(id)).selection?.effort).toBe('medium');
+  expect((await hyperCatalog(directory))[0].models.find(m => m.id === id)?.efforts).toEqual(['medium', 'high']);
+  await hyperCatalog(directory, async () => ({ discovered: [id], reported: [{ id, efforts: [] }] }));
+  expect((await route(id)).selection?.effort).toBeUndefined();
+  expect((await hyperCatalog(directory))[0].models.find(m => m.id === id)?.efforts).toEqual([]);
+});
+
+it('discards stale ID-only discovery when settings change during the request', async () => {
+  const groups = await hyperCatalog(directory, async () => {
+    await saveHyperRegistry(directory, { ...hyperRegistry(), endpoints: [extra] });
+    return ['stale-id'];
+  });
+  expect(groups).toEqual(await hyperCatalog(directory));
+  expect((await readHyperRegistry(directory)).primary.discovered).toEqual([]);
+});
+
 it('does not overwrite a settings change during discovery', async () => {
   await hyperCatalog(directory, async () => {
     await saveHyperRegistry(directory, { ...hyperRegistry(), endpoints: [extra] });

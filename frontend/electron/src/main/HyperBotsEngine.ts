@@ -194,10 +194,29 @@ export function hyperBotsResponsesBody(input: { model: string; messages: HyperBo
   return body;
 }
 
+// A syntactically complete tool call can still be part of an interrupted answer.
+// Enforce the provider's terminal status before exposing any calls to consumers.
+function requireCompletedResponse(response: {
+  error?: unknown; status?: unknown; incomplete_details?: unknown; output?: Array<{ status?: unknown }>;
+} | undefined, status: number) {
+  if (response?.error || response?.incomplete_details != null ||
+      (response?.status != null && response.status !== 'completed') ||
+      (Array.isArray(response?.output) && response.output.some(item => item?.status != null && item.status !== 'completed'))) {
+    throw new HyperBotsEngineError('The model response was incomplete.', status);
+  }
+}
+
+function checkFinishReason(reason: unknown, status: number) {
+  if (typeof reason === 'string' && /^(length|content_filter|max_tokens|max_output_tokens|context_length_exceeded|incomplete|cancelled|canceled|failed|error)$/i.test(reason)) {
+    throw new HyperBotsEngineError('The model response was incomplete.', status);
+  }
+}
+
 function parseResponses(text: string, status: number): { message: HyperBotsAssistantMessage; finishReason: string | null } {
   let json: any;
   try { json = JSON.parse(text); } catch { throw shapeError('the body is not JSON', status); }
   if (json?.error || json?.status === 'failed') throw new HyperBotsEngineError('The model endpoint could not complete the response.', status);
+  requireCompletedResponse(json, status);
   if (!Array.isArray(json?.output)) throw shapeError('missing output', status);
   const parts: string[] = [];
   const calls: HyperBotsToolCall[] = [];
@@ -215,7 +234,7 @@ function parseResponses(text: string, status: number): { message: HyperBotsAssis
   });
   const message: HyperBotsAssistantMessage = { role: 'assistant', content: parts.length ? parts.join('') : null };
   if (calls.length) message.tool_calls = calls;
-  return { message, finishReason: calls.length ? 'tool_calls' : json.status === 'incomplete' ? 'length' : 'stop' };
+  return { message, finishReason: calls.length ? 'tool_calls' : 'stop' };
 }
 
 function parseCompletion(text: string, status: number): { message: HyperBotsAssistantMessage; finishReason: string | null } {
@@ -223,6 +242,7 @@ function parseCompletion(text: string, status: number): { message: HyperBotsAssi
   let json: any;
   try { json = JSON.parse(text); } catch { throw shapeError('the body is not JSON', status); }
   const choice = Array.isArray(json?.choices) ? json.choices[0] : undefined;
+  checkFinishReason(choice?.finish_reason, status);
   const m = choice?.message;
   if (!m || typeof m !== 'object') throw shapeError('missing choices[0].message', status);
   if (m.role !== 'assistant') throw shapeError('choices[0].message.role must be "assistant"', status);
@@ -288,6 +308,7 @@ async function hyperReadStream(res: Response, emit: (delta: string) => void, sig
   signal.addEventListener('abort', cancel, { once: true });
   const decoder = new TextDecoder();
   let pending = '', bytes = 0;
+  let sawEvent = false, stopped = false;
   try {
     for (;;) {
       signal.throwIfAborted();
@@ -302,15 +323,29 @@ async function hyperReadStream(res: Response, emit: (delta: string) => void, sig
         const data = line.slice(5).trim();
         if (!data) continue;
         if (data === '[DONE]') return;
+        sawEvent = true;
         let event;
         try { event = JSON.parse(data); } catch { throw new HyperBotsEngineError('Invalid model stream.'); }
-        if (event.error || ['error', 'response.failed', 'response.incomplete'].includes(event.type)) throw new HyperBotsEngineError('Model stream failed.');
-        if (event.type === 'response.completed') return;
+        if (event.error || ['error', 'response.failed', 'response.incomplete', 'response.cancelled'].includes(event.type)) {
+          throw new HyperBotsEngineError('The model stream was incomplete.', res.status);
+        }
+        if (event.type === 'response.output_item.done') requireCompletedResponse(event.item, res.status);
+        if (event.type === 'response.completed') {
+          requireCompletedResponse(event.response, res.status);
+          return;
+        }
+        checkFinishReason(event.choices?.[0]?.finish_reason, res.status);
+        if (event.choices?.[0]?.finish_reason === 'stop') stopped = true;
         const delta = event.type === 'response.output_text.delta' ? event.delta : event.choices?.[0]?.delta?.content;
         if (typeof delta === 'string') emit(delta);
         signal.throwIfAborted();
       }
-      if (done) return;
+      if (done) {
+        // A JSON-only endpoint can legitimately emit no SSE events. Once streaming starts,
+        // a disconnected reader must never turn a partial but parseable app into a final result.
+        if (sawEvent && !stopped) throw new HyperBotsEngineError('The model stream was incomplete.', res.status);
+        return;
+      }
     }
   } finally {
     signal.removeEventListener('abort', cancel);

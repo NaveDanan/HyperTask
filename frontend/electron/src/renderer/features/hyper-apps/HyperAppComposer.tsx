@@ -120,7 +120,7 @@ export function HyperAppComposer({ app, template, current, locale, models, proje
           aria-expanded={showEditor} onClick={() => customize(!customizing)}>
           <Blocks aria-hidden="true" />{t('components')}
         </button>
-        <button type="button" ref={localAction} aria-label={t('offlineRetry')} title={t('localHint')} disabled={busy || !hasDraft}
+        <button type="button" ref={localAction} title={t('localHint')} disabled={busy || !hasDraft}
           onClick={() => { customize(false); buildLocal(); }}>
           <WandSparkles aria-hidden="true" />{t(unavailable || error ? 'offlineRetry' : 'localDraft')}
         </button>

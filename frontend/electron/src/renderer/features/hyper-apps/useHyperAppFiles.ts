@@ -92,8 +92,11 @@ export function useHyperAppFiles(scope: string, editing: boolean, savedApp: bool
     setWorking(true);
     try {
       const values = await next();
-      if (shelf || !editing) setSaved(await library(scope, { expected: saved.version, files: values, shelf }));
-      setFiles(values);
+      if (shelf || !editing) {
+        const committed = await library(scope, { expected: saved.version, files: values, shelf });
+        setSaved(committed);
+        setFiles(committed.files);
+      } else setFiles(values);
       return true;
     } catch (reason) {
       const key = reason instanceof Error ? reason.message : '';

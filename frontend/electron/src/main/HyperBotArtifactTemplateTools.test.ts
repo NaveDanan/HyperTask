@@ -678,6 +678,36 @@ describe('Hyper-Bot template chat', () => {
     await f.runtime.stop();
   });
 
+  it('creates an independent plain presentation after choosing a Word template in the same request', async () => {
+    const f = await chat();
+    await (await f.create(input)).run();
+    const deck = await pptx();
+    f.workspace.createInScope({ kind: 'bot', botId: 'scout' }, 'deck.pptx', deck, 'pptx');
+    await (await f.create({ ...input, templateName: 'Slides', name: 'deck.pptx' })).run();
+    const edit = vi.spyOn(f.tools.get('bot_artifact_edit')!, 'run').mockResolvedValueOnce({ ok: true });
+    const run = (await f.post(plain)).runs[0]!;
+    f.runtime.chooseTemplate({ runId: run.id, pickerId: run.templatePicker!.id, templateId: 'artifact-template-brand-report' });
+    await f.runtime.idle();
+    const approval = f.runtime.snapshot(roomId).approvals.find(a => a.status === 'pending')!;
+    f.complete.mockResolvedValueOnce(call('bot_artifact_create', { ...plain, name: 'Q3.pptx', format: 'pptx' }));
+    f.runtime.decide(approval.id, true);
+    await f.runtime.idle();
+    const picker = f.runtime.snapshot(roomId).runs[0]!.templatePicker!;
+    expect(picker.format).toBe('pptx');
+    f.runArtifactCli.mockImplementationOnce(async args => {
+      fs.writeFileSync(args[args.indexOf('--out') + 1]!, deck);
+      return { ok: true as const, data: {} };
+    });
+    f.runtime.chooseTemplate({ runId: run.id, pickerId: picker.id, templateId: null });
+    await f.runtime.idle();
+    const result = f.runtime.snapshot(roomId);
+    expect(edit).toHaveBeenCalledOnce();
+    expect(result.approvals.find(a => a.tool === 'bot_artifact_create')).toMatchObject({ status: 'done' });
+    expect(result.messages.at(-1)?.attachments?.[0]?.name).toBe('Q3.pptx');
+    expect(f.runArtifactCli.mock.calls[0]![0]).not.toContain('--template');
+    await f.runtime.stop();
+  });
+
   it('continues without a template even when the model proposed one, and never offers a plain file for saving', async () => {
     const f = await chat();
     await (await f.create(input)).run();

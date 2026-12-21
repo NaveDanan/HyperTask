@@ -14,6 +14,31 @@ describe('Office composition with a selected template', () => {
   const draft = JSON.stringify({ title: 'Revenue', blocks: [{ text: 'Sales were $9,132.00' }] });
   const signal = new AbortController().signal;
   const edits = [{ id: blocks[1].id, text: 'Sales were $9,132.00' }];
+  it.each([
+    { title: 'Revenue', blocks: [
+      { type: 'table', header: ['Amount'], rows: [[9132]], header_fill: '#1F2937', header_color: '#123456', widths_in: [4] },
+      { type: 'code', language: 'python3', text: 'sales' },
+    ] },
+    { title: 'Revenue', slides: [
+      { layout: 'table', title: 'Revenue', background: '#0F172A',
+        table: { header: ['Amount'], rows: [[9132]], header_color: '#123456', header_fill: '#1F2937' } },
+      { layout: 'chart', chart: { categories: ['Revenue'], series: [{ name: 'Sales', values: [9132] }], number_format: '$#,##0.00' } },
+    ] },
+  ])('ignores style metadata and accepts formatted numeric cells for $title', async spec => {
+    const complete = vi.fn().mockResolvedValueOnce({ edits }).mockResolvedValueOnce({ complete: true, issues: [] });
+    const render = vi.fn().mockResolvedValue({ ok: true, issues: [] });
+    await hyperFitOfficeComposition('Prepare my report', JSON.stringify(spec), blocks, [], complete, render, signal);
+    expect(render).toHaveBeenCalledOnce();
+    expect(complete).toHaveBeenCalledTimes(2);
+  });
+  it('rejects changed numeric cells, dates used as amounts, and dropped digits in visible hex codes', async () => {
+    for (const [cell, text] of [[9132, '$9,123.00'], [2026, '2026-03-07'], ['ID #123456', 'No identifier']]) {
+      const render = vi.fn();
+      await expect(hyperFitOfficeComposition('Prepare my report', JSON.stringify({ rows: [[cell]] }), blocks, [],
+        async () => ({ edits: [{ id: blocks[1].id, text }] }), render, signal)).rejects.toThrow('No file was saved');
+      expect(render).not.toHaveBeenCalled();
+    }
+  });
   it('recovers malformed composition responses without retrying transport errors', async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hyper-composition-'));
     try {

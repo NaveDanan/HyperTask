@@ -16,7 +16,7 @@ import {
 import { hyperFindPlainPersonSpan, hyperParseMentions, hyperSerializeMention } from '@shared/HyperPeopleMentions';
 import { hyperApplyVoiceReplacements, type HyperVoiceReplacementRules } from '@shared/HyperVoiceReplacements';
 import { SettingsError } from './settings-error';
-import { HYPER_PERSON_NAME_WORD_LIMIT, hyperCleanPersonQuery, type HyperPeopleResolver } from './HyperPeopleResolver';
+import { HYPER_PERSON_NAME_WORD_LIMIT, hyperCleanPersonQuery, hyperMatchesNamePair, type HyperPeopleResolver } from './HyperPeopleResolver';
 
 // Hybrid bilingual (English + Hebrew + mixed) voice command parser.
 // Deterministic-first extraction of bot triggers, intent, and co-worker spans,
@@ -71,9 +71,16 @@ const EN_EMAIL_SEND =
 const HE_EMAIL_SEND =
   /(?:(?:תשלח|תשלחי|לשלוח|שלח|שלחי|תכתוב|תכתבי|לכתוב|כתוב|תנסח|לנסח|שישלח|שתשלח|תעביר|להעביר|העבר|תענה|לענות|תשיב|להשיב)[^.!?\n]*(?:מייל|אימייל|דוא"ל|דואל|דואר|הודעה)|(?:מייל|אימייל|דוא"ל|דואל)\s+(?:ל|אל\s))/u;
 
+// A read-state modifier can precede the sender or follow the name. Keep the same
+// grammar for finding the sender boundary and applying the Outlook filter.
+const HE_UNREAD = String.raw`ו?ש?(?:(?:עדיין|עוד|רק)\s+)?(?:(?:טרם|לא)\s+(?:נקרא(?:ו|ה|ות|ים)?|קראתי|קראנו)|(?:לא|בלתי)\s+קרוא(?:ים|ות|ה)?)(?:\s+עדיין)?`;
+const UNREAD_PATTERN = String.raw`(?:${HE_UNREAD}|unread|(?:that\s+)?I\s+haven['’]?t\s+read)(?=$|[\s,;.!?])`;
+const STARTS_UNREAD = new RegExp('^' + UNREAD_PATTERN, 'iu');
+const UNREAD_MODIFIER = new RegExp(String.raw`(?:^|[\s,])${UNREAD_PATTERN}`, 'iu');
+
 // Match a sender only after a mail noun. In particular the first mem of a standalone
 // name such as משה is never treated as the Hebrew preposition "from".
-const SENDER_CUE = /(?:\b(?:e-?mails?|mail|messages?)\s+from\s+|(?:א?י?מייל(?:ים)?|דוא["״]?ל|דואר|הודעות|הודעה)(?:\s+(?:חדשים|אחרונים|חדשות|אחרונות|שקיבלתי|שהגיעו|שהגיע)){0,2}\s+(?:מאת\s+|מ[-־–—]?\s+|(מ)[-־–—]?(?!חר(?:תיים)?(?:\s|$)|אתמול|השבוע|החודש|שבוע|חודש|היום|שלי|מנו|מנה)(?=[\p{L}@])))/iu;
+const SENDER_CUE = new RegExp(String.raw`(?:\b(?:unread\s+)?(?:e-?mails?|mail|messages?)\s+from\s+|(?:א?י?מייל(?:ים)?|דוא["״]?ל|דואר|הודעות|הודעה)(?:\s+(?:חדשים|אחרונים|חדשות|אחרונות|שקיבלתי|שהגיעו|שהגיע|${HE_UNREAD})){0,3}\s+(?:מאת\s+|מ[-־–—]?\s+|(מ)[-־–—]?(?!חר(?:תיים)?(?:\s|$)|אתמול|השבוע|החודש|שבוע|חודש|היום|שלי|מנו|מנה)(?=[\p{L}@])))`, 'iu');
 const MAIL_WRITE_VERB = /(?:\b(?:send|compose|forward|write|draft|reply)\b|(?:^|\s)(?:שלח|שלחי|תשלח|תשלחי|לשלוח|כתוב|העבר|השב|הגב)(?=\s|$))/iu;
 
 export function detectCommandIntent(text: string): HyperAssistantIntent {
@@ -122,13 +129,15 @@ const PERSON_CLAUSE = /^(?:ו?(?:תראה|תראי|בדוק|תבדוק|תבדק�
 
 const HE_TIME_UNIT = /^(?:דקה|דקות|שעה|שעתיים|שעות|יום|יומיים|ימים|שבוע(?:יים|ות)?|חודש(?:יים|ים)?|רבעון|רבעונים|שנה|שנתיים|שנים)$/u;
 const HE_TIME_COUNT = /^(?:[במל][-־–—]?)?(?:חצי|רבע|שני|שתי|שלו?ש|ארבע|חמי?ש|שי?ש|שבע|שמונ|תשע|עשר|עשרים|שלושים|ארבעים|חמישים|שישים|שבעים|שמונים|תשעים|מאה|כמה|מספר)(?:ה|ת)?$/u;
-const HE_TIME_CUE = /^(?:במהלך|במשך|מלפני|לפני|החל|עד|בתאריך|מתחילת|מסוף|מ?אתמול|מ?שלשום|מ?אמש|מהבוקר|מהערב|לאחרונה)$/u;
+const HE_TIME_CUE = /^(?:במהלך|במשך|בעוד|מלפני|לפני|החל|עד|בתאריך|מתחילת|מסוף|מ?אתמול|מ?שלשום|מ?אמש|מהבוקר|מהערב|לאחרונה)$/u;
 
 function startsHebrewTime(word: string, next: string): boolean {
   // Count words can be names too (שני כהן). Require the unit in שני השבועות, בשלושת הימים, etc.
   const token = word.replace(/^ו/u, '');
+  const following = hyperStripDiacritics(next);
   return HE_TIME_CUE.test(token) || HE_TIME_UNIT.test(token.replace(/^[במל]?ה?/u, '')) ||
-    (HE_TIME_COUNT.test(token) && HE_TIME_UNIT.test(hyperStripDiacritics(next).replace(/^ה/u, '')));
+    (token === 'שני' && /^(?:הבא|הקרוב|האחרון|שעבר|בבוקר|בצהריים|בערב|בלילה|ה[-־]?\d+)$/u.test(following)) ||
+    (HE_TIME_COUNT.test(token) && HE_TIME_UNIT.test(following.replace(/^ה/u, '')));
 }
 
 function isStopToken(token: string): boolean {
@@ -148,6 +157,7 @@ function isValidPersonCandidate(phrase: string, explicitMention = false): boolea
   const words = q.split(/\s+/u).filter(Boolean);
   if (!words.length || words.length > HYPER_PERSON_NAME_WORD_LIMIT) return false;
   if (explicitMention) return /\p{L}/u.test(q);
+  if (q === 'שני') return true;
   if (words.length === 1 && NON_PERSON_SINGLE.has(words[0]!.toLowerCase())) return false;
   if (words.every((w) => isStopToken(w) || NON_PERSON_SINGLE.has(w.toLowerCase()))) return false;
   return true;
@@ -190,6 +200,8 @@ function extractPeopleFromPhrase(
     const tok = rawTokens[i]!;
     const stripped = hyperStripDiacritics(tok.text);
     const lower = stripped.toLowerCase();
+    if (role === 'from' && STARTS_UNREAD.test(hyperStripDiacritics(tail.slice(tok.start, tok.start + 80)))) break;
+    if (role === 'from' && /^(?:ו?רק|ו?שלא|שטרם|שעדיין)$/u.test(stripped)) break;
     if (PERSON_CLAUSE.test(stripped) || startsHebrewTime(stripped, rawTokens[i + 1]?.text ?? '')) break;
     const afterVav = /^ו[א-ת]{2,}$/u.test(stripped) ? stripped.slice(1) : '';
     if (afterVav && afterVav !== 'שני' && (HE_STOP_WORDS.has(stripped) || isStopToken(afterVav) || PERSON_CLAUSE.test(afterVav))) break;
@@ -221,8 +233,8 @@ function extractPeopleFromPhrase(
     }
 
     // Check stop word (e.g. "tomorrow", "at", "about", "מחר", "בשש", "על", "לגבי")
-    const possibleName = (current.length === 0 && (explicitMention || stripped === 'שני' || lower === 'may')) ||
-      (current.length === 1 && current[0]!.text === 'בת' && stripped === 'שבע');
+    const possibleName = (current.length === 0 && (explicitMention || lower === 'may')) ||
+      stripped === 'שני' || (stripped === 'שבע' && hyperStripDiacritics(current.at(-1)?.text ?? '') === 'בת');
     if (!possibleName && !EMAIL_RE.test(tok.text) && isStopToken(tok.text)) {
       break;
     }
@@ -300,6 +312,34 @@ function joinAttachedNames(text: string, parts: ExtractedSpan[], includeLists = 
     spans.push(right);
   }
   return spans;
+}
+
+type ResolvedSpan = { span: ExtractedSpan; slot: HyperAssistantPersonSlot };
+
+/** Dictation sometimes inserts a comma at a surname-first pause. Only combine two
+ * bare Hebrew tokens if both independent lookups identify the same full name.
+ * Never join mentions, repeated recipient cues, conjunctions or longer lists. */
+function reconcileSpokenComma(text: string, resolved: ResolvedSpan[]): ResolvedSpan[] {
+  if (resolved.length !== 2) return resolved;
+  const [first, second] = resolved as [ResolvedSpan, ResolvedSpan];
+  const { span: left } = first, { span: right } = second;
+  if (left.role !== right.role || right.hadGluedPrefix || !/^\s*,\s*$/u.test(text.slice(left.end, right.start)) ||
+      resolved.some(({ span }) => span.presetEmail || span.explicitMention || span.possibleList || !/^[א-ת]{2,}$/u.test(span.query))) return resolved;
+  const email = (address: string) => address.trim().toLowerCase();
+  const rightAddresses = new Set(second.slot.candidates.map(person => email(person.email)));
+  const common = first.slot.candidates.filter(person => rightAddresses.has(email(person.email)) &&
+    hyperMatchesNamePair(left.query, right.query, person));
+  if (!common.length) return resolved;
+  const onlyShared = resolved.every(({ slot }) => slot.candidates.every(person => common.some(candidate => email(candidate.email) === email(person.email))));
+  if (!onlyShared) return resolved;
+  const rawName = text.slice(left.start, right.end);
+  const query = left.query + ' ' + right.query;
+  const span = { ...left, rawName, query, end: right.end };
+  const cutShort = resolved.some(({ slot }) => slot.cutShort);
+  const error = first.slot.error || second.slot.error;
+  const selected = common.length === 1 && !cutShort && !error && first.slot.selected && second.slot.selected ? common[0]! : null;
+  return [{ span, slot: { id: first.slot.id, role: left.role, query, rawName, selected, candidates: common,
+    status: selected ? 'fuzzy' : 'ambiguous', ...(cutShort && { cutShort }), ...(error && { error }) } }];
 }
 
 interface CueRule {
@@ -426,18 +466,25 @@ export function hyperOutlookPersonArguments(tool: 'outlook_list_messages' | 'out
   if (cue && person.start !== cue[0].length) return args;
   const value = person.presetEmail || person.query;
   if (!value || value.length > (listing ? 100 : 128)) return args;
-  if (listing && EMAIL_RE.test(value)) return { ...input, from: value };
+  // Do not take words from a subject, quoted message or follow-up task as read-state instructions.
+  const tail = command.slice(person.end).split(/(?:^|[\s,])(?:ו?(?:על|בנושא|לגבי|תראה|תראי|תבדוק|תבדקי|בדוק)|subject|about|regarding|and\s+check)(?=\s|$)|[.!?;\n]/iu, 1)[0]!;
+  const unread = listing && cue && (UNREAD_MODIFIER.test(hyperStripDiacritics(cue[0])) || UNREAD_MODIFIER.test(hyperStripDiacritics(tail)));
+  const filters = unread && (input.unreadOnly === false || input.unreadOnly === undefined) ? { ...input, unreadOnly: true } : input;
+  if (listing && EMAIL_RE.test(value)) return { ...filters, from: value };
+  if (listing && EMAIL_RE.test(requested)) return filters;
   if (requested) {
     // Repair a copied prefix or trailing clause only when it came from this exact request.
-    const normalized = hyperCleanPersonQuery(requested).toLowerCase();
+    const words = (value: string) => hyperCleanPersonQuery(value).toLowerCase().replace(/\s*,\s*/gu, ' ');
+    const normalized = words(requested);
     const name = person.query.toLowerCase();
     const stripped = person.hadGluedPrefix && normalized.startsWith(person.hadGluedPrefix)
       ? normalized.slice(person.hadGluedPrefix.length) : normalized;
     const samePerson = [normalized, stripped].some(q => q === name ||
-      (q.startsWith(name + ' ') && hyperCleanPersonQuery(command.slice(person.start)).toLowerCase().startsWith(q)));
+      (q.startsWith(name + ' ') && words(command.slice(person.start)).startsWith(q)) ||
+      (name.startsWith(q + ' ') && /^(?:שני|שבע)$/u.test(name.slice(q.length + 1))));
     if (!samePerson) return args;
   }
-  return { ...input, [key]: value };
+  return { ...filters, [key]: value };
 }
 
 const LlmRefinementSchema = z.object({
@@ -663,7 +710,6 @@ export class HyperVoiceCommandParser {
       throw new SettingsError('format', 'A voice command can contain at most ' + HYPER_ASSISTANT_MAX_PEOPLE + ' recipients.');
     }
     const directoryDeadline = this.peopleResolver.commandDirectoryDeadline(spans.length);
-    type ResolvedSpan = { span: ExtractedSpan; slot: HyperAssistantPersonSlot };
     const resolve = async (span: ExtractedSpan): Promise<ResolvedSpan[]> => {
       const budget = this.peopleResolver.directoryBudget(directoryDeadline);
       const id = `person-${span.start}`;
@@ -683,6 +729,9 @@ export class HyperVoiceCommandParser {
       const slot = span.explicitMention && !span.possibleList
         ? await this.peopleResolver.resolveMention(id, span.rawName, span.role, input.aliases, budget)
         : await this.peopleResolver.resolveSlot(id, span.rawName, span.role, input.aliases, budget);
+      if (slot.cutShort && slot.status === 'fuzzy') {
+        return [{ span, slot: { ...slot, status: 'ambiguous', selected: null } }];
+      }
       if (span.possibleList && slot.status === 'unresolved' && !slot.error && !slot.cutShort) {
         const [left, right] = span.possibleList;
         const parts = (await Promise.all([resolve(left), resolve(right)])).flat();
@@ -690,7 +739,7 @@ export class HyperVoiceCommandParser {
       }
       return [{ span, slot }];
     };
-    const resolved = (await Promise.all(joinAttachedNames(cleanedCommand, spans, true).map(resolve))).flat();
+    const resolved = reconcileSpokenComma(cleanedCommand, (await Promise.all(joinAttachedNames(cleanedCommand, spans, true).map(resolve))).flat());
     // Assign stable IDs and offsets only after deciding how many people were spoken.
     const positioned = resolved.map(({ span, slot }, index) => {
       const end = span.end - span.rawName.length + slot.rawName.length;

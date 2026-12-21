@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { hyperDecode, hyperEndpointUnavailable, hyperModels, hyperOptions, hyperRegistry, hyperResolveModel, type HyperModelGroup, type HyperProvider } from '@shared/HyperModels';
+import { hyperDecode, hyperEfforts, hyperEndpointUnavailable, hyperModels, hyperOptions, hyperRegistry, hyperResolveModel, type HyperModelGroup, type HyperProvider } from '@shared/HyperModels';
 import { validateEndpointUrl, type HyperModelDiscovery } from '@shared/openai-endpoint';
 import { HyperBotsEngineError, hyperBotsReadEndpoint, hyperUnlockEndpoint, type HyperBotsEndpoint } from './HyperBotsEngine';
 
@@ -54,17 +54,32 @@ export async function hyperCatalog(directory: string, discover?: (request: Pick<
   const primary = await hyperPrimarySettings(directory).catch(() => null);
   const enabled = registry.endpoints.filter(ep => ep.enabled);
   if (primary) enabled.unshift({ ...registry.primary, ...primary, id: 'primary', enabled: true });
-  const changes = new Map<string, HyperModelDiscovery['reported']>();
+  const changes = new Map<string, Pick<HyperProvider, 'discovered' | 'reported'>>();
   const groups = await Promise.all(enabled.map(async ep => {
     // Saved custom and discovered entries stay usable even while a server is offline.
     const live = await discover?.({ baseUrl: ep.baseUrl, protectedKey: ep.protectedKey }).catch(() => undefined);
-    const ids = Array.isArray(live) ? live : live?.discovered ?? [];
-    const reported = !live || Array.isArray(live) ? ep.reported : live.reported;
-    if (reported && JSON.stringify(reported) !== JSON.stringify(ep.reported ?? [])) changes.set(ep.id, reported);
-    const discovered = [...ep.discovered, ...ids.filter(id => id.length <= 200)];
+    const ids = new Set(ep.discovered);
+    const capabilities = new Map(ep.reported?.map(model => [model.id, model]));
+    for (const raw of Array.isArray(live) ? live : live?.discovered ?? []) {
+      const id = raw.trim();
+      if (id && id.length <= 200) ids.add(id);
+    }
+    // No report for an ID means unknown. An explicit empty effort list disables reasoning.
+    const reports = live && !Array.isArray(live) ? live.reported : [];
+    for (const entry of reports) {
+      const id = entry.id.trim();
+      if (!id || id.length > 200) continue;
+      const efforts = hyperEfforts.filter(level => entry.efforts.includes(level));
+      const defaultEffort = efforts.find(level => level === entry.defaultEffort);
+      capabilities.set(id, defaultEffort ? { id, efforts, defaultEffort } : { id, efforts });
+    }
+    const discovered = [...ids];
+    const reported = capabilities.size ? [...capabilities.values()] : ep.reported;
+    if (live && (JSON.stringify(discovered) !== JSON.stringify(ep.discovered) ||
+        JSON.stringify(reported) !== JSON.stringify(ep.reported))) changes.set(ep.id, { discovered, reported });
     return { id: ep.id, name: ep.name, defaultModel: ep.model, models: hyperModels({ ...ep, discovered, reported }) };
   }));
-  // Persist only the allowlisted levels, so jobs and retries resolve the same
+  // Persist IDs and allowlisted levels together so jobs and retries resolve the same
   // options after restart. Never replace a newer settings edit with a stale fetch.
   if (changes.size) {
     let stale = false;
@@ -75,9 +90,9 @@ export async function hyperCatalog(directory: string, discover?: (request: Pick<
         stale = true;
         return;
       }
-      for (const [id, reported] of changes) {
+      for (const [id, updates] of changes) {
         const target = id === 'primary' ? current.primary : current.endpoints.find(ep => ep.id === id);
-        if (target) target.reported = reported;
+        if (target) Object.assign(target, updates);
       }
       await writeRegistry(directory, current);
     });

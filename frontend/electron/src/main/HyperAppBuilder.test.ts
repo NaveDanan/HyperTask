@@ -106,6 +106,51 @@ it('enforces the same app size limit on streamed endpoint output', async () => {
   await expect(buildHyperApp(endpointInput, vi.fn(), new AbortController().signal, engine)).rejects.toThrow('too large');
 });
 
+it('requires a terminal event after streamed text even when an interrupted design parses', async () => {
+  const incomplete = endpointEngine(async () => new Response(event(source)));
+  await expect(buildHyperApp(endpointInput, vi.fn(), new AbortController().signal, incomplete)).rejects.toThrow(/incomplete/);
+  const stopped = endpointEngine(async () => new Response(event(source) +
+    'data: ' + JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] }) + '\n\n'));
+  expect(await buildHyperApp(endpointInput, vi.fn(), new AbortController().signal, stopped)).toBe(source);
+});
+
+it('checks the nested response status before accepting a completed event', async () => {
+  const endpoint = endpointEngine(async url => String(url).endsWith('/responses')
+    ? new Response([
+      { type: 'response.output_text.delta', delta: source },
+      { type: 'response.completed', response: { status: 'incomplete' } },
+    ].map(value => 'data: ' + JSON.stringify(value) + '\n\n').join('')) : new Response('', { status: 404 }));
+  await expect(buildHyperApp(endpointInput, vi.fn(), new AbortController().signal, endpoint)).rejects.toThrow(/incomplete/);
+});
+
+it.each(['length', 'content_filter'])('never accepts a parseable app from a Chat stream stopped for %s', async finish_reason => {
+  const progress = vi.fn();
+  const endpoint = endpointEngine(async () => new Response(event(source) +
+    'data: ' + JSON.stringify({ choices: [{ delta: {}, finish_reason }] }) + '\n\ndata: [DONE]\n\n'));
+  await expect(buildHyperApp(endpointInput, progress, new AbortController().signal, endpoint)).rejects.toThrow(/incomplete/);
+  expect(progress.mock.calls.some(([, , activity]) => activity === 'finish')).toBe(false);
+});
+
+it('never finishes a valid-looking app_finish function call from an incomplete Responses payload', async () => {
+  const progress = vi.fn();
+  const endpoint = endpointEngine(async url => String(url).endsWith('/responses')
+    ? Response.json({ status: 'incomplete', output: [{ type: 'function_call', name: 'app_finish', call_id: 'a',
+      arguments: JSON.stringify({ revision: 0, source }) }] }) : new Response('', { status: 404 }));
+  await expect(buildHyperApp({ ...endpointInput, transport: { ...endpointInput.transport, tools: true } },
+    progress, new AbortController().signal, endpoint)).rejects.toThrow(/incomplete/);
+  expect(progress.mock.calls.some(([, , activity]) => activity === 'finish')).toBe(false);
+});
+
+it('rejects an incomplete Responses item even when a completion event follows', async () => {
+  const endpoint = endpointEngine(async url => String(url).endsWith('/responses')
+    ? new Response([
+      { type: 'response.output_text.delta', delta: source },
+      { type: 'response.output_item.done', item: { type: 'message', status: 'incomplete' } },
+      { type: 'response.completed' },
+    ].map(value => 'data: ' + JSON.stringify(value) + '\n\n').join('')) : new Response('', { status: 404 }));
+  await expect(buildHyperApp(endpointInput, vi.fn(), new AbortController().signal, endpoint)).rejects.toThrow(/incomplete/);
+});
+
 it('streams Responses output text after a refused chat route, ignoring reasoning events', async () => {
   const engine = endpointEngine(async (url, init) => {
     if (String(url).endsWith('/chat/completions')) return new Response('', { status: 404 });

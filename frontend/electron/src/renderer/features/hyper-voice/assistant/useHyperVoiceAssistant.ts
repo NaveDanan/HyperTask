@@ -1,4 +1,5 @@
-import { tr, useTr } from '@/i18n';
+import { tr, useI18nStore, useTr } from '@/i18n';
+import { hyperLocalVoiceOptions } from '@shared/hyper-voice/HyperAssistantVocabulary';
 import type { TrOptions } from '@/i18n/translator';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
@@ -657,6 +658,7 @@ export function useHyperVoiceAssistant() {
       speechSilenceFiltering: settings.speechSilenceFiltering,
     };
 
+    let localOptions = recordingOptions;
     let streamingSession: (VoiceStreamingSession & { readonly feed: (pcm: Float32Array) => void }) | undefined;
     let recordingUriToDelete: string | null = null;
     let vadTracker: ReturnType<typeof createHyperVoiceVadTracker> | null = null;
@@ -701,7 +703,7 @@ export function useHyperVoiceAssistant() {
           const result = await runEnvironmentSpeech(
             provider
               ? transcribeCloudPcm(provider, pcm, recordingOptions, hasAudioConsent, model)
-              : transcribeEnvironmentPcm(pcm, recordingOptions, hasAudioConsent),
+              : transcribeEnvironmentPcm(pcm, localOptions, hasAudioConsent),
             { signal },
           );
           throwIfVoiceTranscriptionAborted(signal);
@@ -739,6 +741,12 @@ export function useHyperVoiceAssistant() {
               recordingOptions.speechLanguage,
             )
           : 'auto';
+        if (!status.languages || status.languages.includes('he')) {
+          const assistant = window.hypertask?.assistant;
+          localOptions = await hyperLocalVoiceOptions(recordingOptions, useI18nStore.getState().locale,
+            assistant?.listVoiceNames ? () => assistant.listVoiceNames() : undefined);
+          throwIfVoiceTranscriptionAborted(options.signal);
+        }
         const nativeStreaming = status.supportsStreaming && settings.speechStreaming;
         const locale =
           !nativeStreaming && status.supportsTranslation && recordingOptions.speechTranslateToEnglish
@@ -751,7 +759,7 @@ export function useHyperVoiceAssistant() {
 
         const stream = openSpeechStream({
           canSend: hasAudioConsent,
-          options: recordingOptions,
+          options: localOptions,
           signal: options.signal,
           onText: (text) => {
             if (gen === generationRef.current) setPreview(text);

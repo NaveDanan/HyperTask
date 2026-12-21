@@ -2354,9 +2354,21 @@ export class HyperBotsRuntime {
     try {
       const operation = cur.args && typeof cur.args === 'object' ? cur.args as Record<string, unknown> : {};
       let composition = run.templateDrafts?.find(draft => draft.callId === cur.toolCallId)?.content;
+      // A chat can request a templated report and a plain deck together. Protect the
+      // output being rewritten, without carrying a Word decision over to PowerPoint.
+      const relatedRewrites = ['bot_artifact_edit', 'bot_artifact_create', 'bot_create_file'].includes(cur.tool) &&
+          ['docx', 'pptx'].includes(String(operation.format))
+        ? this.store.listApprovals({ runId: run.id }).filter(a => {
+          if (a.tool !== 'bot_artifact_edit' || !a.args || typeof a.args !== 'object') return false;
+          const prior = a.args as Record<string, unknown>;
+          if (prior.action !== 'rewrite' || prior.format !== operation.format) return false;
+          const name = operation.outputName ?? operation.name;
+          // Renaming an unvalidated copy cannot be used to escape the layout check.
+          return a.status !== 'done' || !name || !prior.outputName ||
+            String(prior.outputName).normalize().toLowerCase() === String(name).normalize().toLowerCase();
+        }) : [];
       if (cur.tool === 'bot_artifact_edit' && operation.action === 'rewrite') {
-        const failed = this.store.listApprovals({ runId: run.id, status: ['failed'] }).filter(a =>
-          a.tool === 'bot_artifact_edit' && a.args && typeof a.args === 'object' && 'action' in a.args && a.args.action === 'rewrite');
+        const failed = relatedRewrites.filter(a => a.status === 'failed');
         if (failed.length >= 2) {
           throw new HyperBotsToolError('refused','Managed Office validation failed twice in this request. No validated file was published; do not bypass the validation gate.');
         }
@@ -2371,8 +2383,7 @@ export class HyperBotsRuntime {
           }
         }
       }
-      if (['bot_artifact_edit','bot_artifact_create','bot_create_file'].includes(cur.tool) && ['docx','pptx'].includes(String(operation.format)) && operation.action !== 'rewrite' &&
-          this.store.listApprovals({runId:run.id}).some(a=>a.tool==='bot_artifact_edit' && a.args && typeof a.args==='object' && 'action' in a.args && a.args.action==='rewrite')) {
+      if (operation.action !== 'rewrite' && relatedRewrites.length) {
         throw new HyperBotsToolError('refused','This reference-copy task requires managed rewrite validation. Legacy replace/create cannot bypass a failed or pending managed rewrite. No file was saved.');
       }
       const value = await tool.run(cur.args, runSignal, cur.fingerprint, {

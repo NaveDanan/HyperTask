@@ -52,6 +52,15 @@ export function hyperPersonNameOrders(query: string): string[] {
   return [...orders];
 }
 
+/** A spoken comma can separate a surname from a given name. Require complete display-name
+ * tokens, in either order, not approximate spelling, a prefix hit or an address fragment. */
+export function hyperMatchesNamePair(left: string, right: string, person: HyperAssistantPerson): boolean {
+  const words = hyperNormalizeBotToken(person.name).split(' ');
+  if (words.length !== 2) return false;
+  const matches = (word: string, target: string) => word === target || hyperHebrewNameSpellings(word).includes(target);
+  return (matches(left, words[0]!) && matches(right, words[1]!)) || (matches(left, words[1]!) && matches(right, words[0]!));
+}
+
 /** Cleans a raw extracted person name into a lookup query while stripping explicit prepositions. */
 export function hyperCleanPersonQuery(raw: string): string {
   let q = hyperStripDiacritics(raw.replace(/(?<=[א-ת])[-־–—](?=[א-ת])/gu, ' '))
@@ -281,7 +290,18 @@ function preparePersonSearch(variants: string[]) {
     ...hyperPersonNameOrders(variant),
     ...(spellings ? hyperHebrewNameCombinations(spellings).flatMap(hyperPersonNameOrders) : []),
   ].map(query => query.slice(0, 128)).filter(query => query.length >= 2);
-  const queries = [...new Set(variantQueries(variants[0]!, transliterations[0]!))].slice(0, 80);
+  // Initial alef and ayin often sound alike. Query whole names, changing only one
+  // initial at a time. A result is still ranked against the actual transcript.
+  const words = variants[0]!.split(' ');
+  const alternatives = words.length > 1 && words.length <= HYPER_PERSON_NAME_WORD_LIMIT
+    ? words.flatMap((word, i) => {
+      if (!/^[אע][א-ת]{2,}$/u.test(word)) return [];
+      const changed = [...words];
+      changed[i] = (word.startsWith('א') ? 'ע' : 'א') + word.slice(1);
+      return hyperPersonNameOrders(changed.join(' '));
+    }) : [];
+  const alternateNames = new Set(alternatives.filter(name => name.length <= 128));
+  const queries = [...new Set([...variantQueries(variants[0]!, transliterations[0]!), ...alternateNames])].slice(0, 80);
   const supplementaryQueries = [...new Set(variants.slice(1).flatMap((variant, index) =>
     variantQueries(variant, transliterations[index + 1]!)))].filter(query => !queries.includes(query)).slice(0, 80 - queries.length);
   const tokens = [...new Set(variants[0]!.split(' ').filter(token => token.length >= 2))];
@@ -306,6 +326,7 @@ function preparePersonSearch(variants: string[]) {
   }
   return {
     transliterations,
+    alternateNames,
     queries,
     supplementaryQueries,
     fallbackQueries,
@@ -398,7 +419,7 @@ export class HyperPeopleResolver {
       }
     }
 
-    const { transliterations, queries, supplementaryQueries, fallbackQueries, surnamePrefixes } = preparePersonSearch(variants);
+    const { transliterations, alternateNames, queries, supplementaryQueries, fallbackQueries, surnamePrefixes } = preparePersonSearch(variants);
     if (!queries.length) return { ranked: [] };
     const byEmail = new Map<string, HyperAssistantPerson>();
     const ingest = (people: HyperAssistantPerson[]) => {
@@ -446,9 +467,12 @@ export class HyperPeopleResolver {
     const ranked = [...byEmail.values()].map(person => {
       const direct = scorePersonAgainstVariants(variants, person);
       const latin = transliteratedScore(transliterations, person);
+      // A whole display name differing in one initial is a strong phonetic candidate.
+      // If both spellings exist the close runner-up rule must ask the owner to choose.
+      const phonetic = alternateNames.has(hyperNormalizeBotToken(person.name)) ? 0.94 : 0;
       return {
         person,
-        score: Math.max(direct.score, latin.score),
+        score: Math.max(direct.score, latin.score, phonetic),
         exact: direct.exact && direct.score >= latin.score,
         transliterated: latin.score > direct.score,
         unstrippedExact: direct.unstrippedExact || latin.unstrippedExact,

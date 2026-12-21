@@ -69,7 +69,7 @@ function mountBuilder(groups: HyperModelGroup[] = [{
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, localRequest ?? 'Make a hydration app');
       textarea.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    await click(localRequest ? 'Build on device' : 'Build app');
+    await click(localRequest ? groups.length ? 'Local draft' : 'Build on device' : 'Build app');
   };
   const send = (text: string, repairing = false, activity?: HyperAppActivity) =>
     act(() => progress({ id: buildId, source: text, repairing, activity }));
@@ -87,6 +87,9 @@ it('starts with the configured LAN model, reports real activity and safely undoe
   try {
     workspace('A');
     await click('New app');
+    const local = container.querySelector('.ha-context button:last-child')!;
+    expect(local.textContent).toBe('Local draft');
+    expect(local.hasAttribute('aria-label')).toBe(false);
     expect(container.querySelector('.ha-composer-footer')?.textContent).toContain('Studio');
     expect(container.querySelector('[aria-label="Thinking"]')?.textContent).toContain('High');
     expect(catalog).not.toHaveBeenCalledWith(true);
@@ -128,6 +131,9 @@ it('opens model settings when no endpoint is configured and keeps local drafting
     workspace('A');
     await click('New app');
     expect(container.querySelector('.ha-unavailable')?.textContent).toContain('Settings');
+    const local = container.querySelector('.ha-context button:last-child')!;
+    expect(local.textContent).toBe('Build on device');
+    expect(local.hasAttribute('aria-label')).toBe(false);
     await click('Model settings');
     expect(open).toHaveBeenCalledWith('connections/ai');
     const send = vi.spyOn(window.hypertask.hyperApps, 'build');
@@ -221,6 +227,9 @@ it('restores a failed model request and builds the draft locally without issuing
     const request = vi.spyOn(window.hypertask.hyperApps, 'build').mockResolvedValue({ ok: false, kind: 'other', message: 'offline' });
     await build();
     expect(container.querySelector<HTMLTextAreaElement>('.ha-composer textarea')?.value).toBe('Make a hydration app');
+    const retry = container.querySelector('.ha-context button:last-child')!;
+    expect(retry.textContent).toBe('Build on device');
+    expect(retry.hasAttribute('aria-label')).toBe(false);
     await click('Build on device');
     expect(container.querySelector('.ha-preview')?.textContent).toContain('Goal tracker');
     expect(container.querySelector('[role=alert]')).toBeNull();
