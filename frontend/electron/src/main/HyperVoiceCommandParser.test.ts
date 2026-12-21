@@ -453,6 +453,8 @@ describe('HyperVoiceCommandParser', () => {
   it('keeps senders whose names start like the pronouns ממנו and ממנה', () => {
     expect(hyperOutlookPersonArguments('outlook_list_messages', {}, 'חפש מיילים ממנור כהן')).toEqual({ from: 'מנור כהן' });
     expect(hyperOutlookPersonArguments('outlook_list_messages', {}, 'חפש מיילים ממנו')).toEqual({});
+    expect(hyperOutlookPersonArguments('outlook_list_messages', {}, 'חפש מיילים ממנו.')).toEqual({});
+    expect(hyperOutlookPersonArguments('outlook_list_messages', {}, 'חפש מיילים ממנה, מהשבוע')).toEqual({});
   });
 
   it('uses actual directory addresses for alef/ayin variants while keeping uncertainty visible', async () => {
