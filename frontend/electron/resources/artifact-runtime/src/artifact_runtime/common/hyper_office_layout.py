@@ -28,11 +28,13 @@ def _norm(text):
 
 def _pdf_words(page, flow=False):
     words = page.extract_words(x_tolerance=2, y_tolerance=2, use_text_flow=flow, return_chars=True)
+    indices = {id(char): i for i, char in enumerate(page.chars)}
     result = []
     for word in words:
         if not _norm(word["text"]):
             continue
         chars = word.pop("chars")
+        word["char_indices"] = [indices[id(char)] for char in chars]
         char = max(chars, key=lambda c: c["size"], default=None)
         word["norm"] = _norm(word["text"])
         word["baseline"] = (
@@ -173,7 +175,7 @@ def _word_lines(words):
     return lines
 
 
-def _locate(text, pages, page_index=None, occurrence=0, frame=None):
+def _locate(text, pages, page_index=None, occurrence=0, frame=None, claimed=None):
     pattern = [_norm(w) for w in text.split() if _norm(w)]
     if not pattern:
         return None
@@ -195,6 +197,9 @@ def _locate(text, pages, page_index=None, occurrence=0, frame=None):
             continue
         for pool_name in ("words", "flow_words"):
             pool = p.get(pool_name, [])
+            if claimed:
+                used = claimed.get(p["page"], set())
+                pool = [w for w in pool if not used.intersection(w.get("char_indices", []))]
             if frame is not None:
                 left, top, right, bottom = frame
                 # PowerPoint can render an overflowing paragraph below its original
@@ -264,12 +269,32 @@ def _locate(text, pages, page_index=None, occurrence=0, frame=None):
                         "left": min(w["x0"] for w in selected),
                         "right": max(w["x1"] for w in selected),
                         "baseline": min(w.get("baseline", w["bottom"]) for w in selected),
+                        "char_indices": sorted({i for w in selected for i in w.get("char_indices", [])}),
                     }
                     if score == 1 and len(rows) == 1:
                         return best
     if best is None and frame is not None:
-        return _locate(text, pages, page_index, occurrence)
+        return _locate(text, pages, page_index, occurrence, claimed=claimed)
     return best
+
+
+def _block_locations(blocks, pages, page_map, edits):
+    # A table label can also occur inside an earlier subtitle or paragraph.
+    # Attribute PDF glyphs in package block order, including unedited blocks,
+    # so a later label cannot reuse an earlier block's matching substring.
+    # Word's geometric and stream word lists partition bidi/font runs
+    # differently; page character indices identify the same glyph in both.
+    claimed = defaultdict(set)
+    locations = {}
+    for block in blocks:
+        box = _locate(
+            edits.get(block["id"], block["text"]), pages, page_map.get(block["part"]),
+            frame=block.get("frame"), claimed=claimed,
+        )
+        if box:
+            claimed[box["page"]].update(box.pop("char_indices"))
+        locations[block["id"]] = box
+    return locations
 
 
 @lru_cache(maxsize=12)
@@ -375,7 +400,7 @@ def hyper_check_office_layout(
     baseline = outdir / ("baseline-" + original["source_sha256"][:16])
     baseline.mkdir(exist_ok=True)
     original_pdf = baseline / (source.stem + ".pdf")
-    cache = baseline / "layout-v3.json"
+    cache = baseline / "layout-v4.json"
     if not original_pdf.exists():
         convert_to_pdf(source, baseline)
     if cache.exists():
@@ -390,12 +415,14 @@ def hyper_check_office_layout(
     if len(before) != len(after):
         issues.append({"type": "page_count", "original": len(before), "generated": len(after)})
     page_map = _slide_pages(source) if kind == "pptx" else {}
+    original_locations = _block_locations(original["blocks"], before, page_map, {})
+    generated_locations = _block_locations(original["blocks"], after, page_map, edits)
     metrics = []
     for block_id, new in edits.items():
         block = blocks[block_id]
         page = page_map.get(block["part"])
-        old_box = _locate(block["text"], before, page, frame=block.get("frame"))
-        new_box = _locate(new, after, page, frame=block.get("frame"))
+        old_box = original_locations[block_id]
+        new_box = generated_locations[block_id]
         metric = {
             "id": block_id,
             "source_characters": len(block["text"]),

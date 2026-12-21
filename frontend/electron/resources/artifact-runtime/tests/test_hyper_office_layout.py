@@ -228,3 +228,49 @@ def test_exact_match_prefers_one_compact_line_over_a_distant_duplicate_word():
     page={"page":1,"words":[word("AI",10,20),word("Heading",50,20),word("AI",100,100)]}
     box=_locate("Heading AI",[page])
     assert box and box["score"]==1 and box["lines"]==1 and box["bottom"]==32
+
+
+def test_repeated_table_label_owns_its_glyphs_and_unedited_footer_stays_checked(tmp_path, monkeypatch):
+    source, candidate = tmp_path / "source.docx", tmp_path / "candidate.docx"
+    doc = Document()
+    doc.add_paragraph("Shared local workspace")
+    doc.add_table(rows=1, cols=1).cell(0, 0).text = "local workspace"
+    doc.add_paragraph("Unedited footer")
+    doc.save(source)
+    blocks = hyper_office_blocks(source, kind="docx")
+    plan = {
+        "source_sha256": blocks["source_sha256"],
+        "edits": [
+            {"id": blocks["blocks"][0]["id"], "text": "Shared MEMS laboratory"},
+            {"id": blocks["blocks"][1]["id"], "text": "MEMS laboratory"},
+        ],
+    }
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text(json.dumps(plan))
+    hyper_apply_office_blocks(source, plan, candidate, kind="docx")
+    footer = "unchanged"
+
+    def convert(path: Path, outdir: Path):
+        target = outdir / (path.stem + ".pdf")
+        c = canvas.Canvas(str(target), pagesize=(600, 800))
+        original = path == source
+        c.drawString(50, 740, "Shared local workspace" if original else "Shared MEMS laboratory")
+        # Word's table label and subtitle have different font runs/geometry.
+        c.drawString(320, 650, "local " if original else "MEMS ")
+        c.setFont("Helvetica-Bold", 12)
+        c.drawString(360, 650, "workspace" if original else "laboratory")
+        c.setFont("Helvetica", 12)
+        if original or footer != "missing":
+            c.drawString(50, 100 if original or footer == "unchanged" else 80, "Unedited footer")
+        c.save()
+        return target, "test-word-like-pdf"
+
+    monkeypatch.setattr("artifact_runtime.common.hyper_office_layout.convert_to_pdf", convert)
+    result = hyper_check_office_layout(source, candidate, plan_path, tmp_path / "check", kind="docx")
+    assert result["ok"], result["issues"]
+    assert result["metrics"][1]["original"]["top"] > 100
+    assert result["metrics"][1]["generated"]["top"] > 100
+    for footer in ("moved", "missing"):
+        result = hyper_check_office_layout(source, candidate, plan_path, tmp_path / footer, kind="docx")
+        assert not result["ok"]
+        assert any(i["type"] == "unchanged_text_position" and i["source_only"] for i in result["issues"])
