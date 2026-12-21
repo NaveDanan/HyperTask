@@ -130,13 +130,24 @@ const PERSON_CLAUSE = /^(?:ו?(?:תראה|תראי|בדוק|תבדוק|תבדק�
 const HE_TIME_UNIT = /^(?:דקה|דקות|שעה|שעתיים|שעות|יום|יומיים|ימים|שבוע(?:יים|ות)?|חודש(?:יים|ים)?|רבעון|רבעונים|שנה|שנתיים|שנים)$/u;
 const HE_TIME_COUNT = /^(?:[במל][-־–—]?)?(?:חצי|רבע|שני|שתי|שלו?ש|ארבע|חמי?ש|שי?ש|שבע|שמונ|תשע|עשר|עשרים|שלושים|ארבעים|חמישים|שישים|שבעים|שמונים|תשעים|מאה|כמה|מספר)(?:ה|ת)?$/u;
 const HE_TIME_CUE = /^(?:במהלך|במשך|בעוד|מלפני|לפני|החל|עד|בתאריך|מתחילת|מסוף|מ?אתמול|מ?שלשום|מ?אמש|מהבוקר|מהערב|לאחרונה)$/u;
+const HE_WEEKDAY = /^(?:ראשון|שני|שלישי|רביעי|חמישי|שישי|שבת)$/u;
+// Recognize a second instruction before interpreting a prefixed ו as a list separator.
+// Keep this lexical so actual names such as ותיק or ותד are not treated as commands.
+const HE_FOLLOW_UP = /^ו?(?:ת(?:זכיר|אמר|וודא|סביר|ודיע|ציע|וסיף|אשר|שלח|צרף)|ת?(?:בקש|שאל|מסור|ציין|פרט|ברר|דרוש|כתוב)|הזכר|הודע|הוסף|הצע|ודא)(?:י|ו)?$/u;
+
+function isHebrewNamePart(previous: string, word: string): boolean {
+  // An unhyphenated compound has the same meaning as בת־שבע or בן־שבת.
+  return word === 'שני' || (word === 'שבע' && previous === 'בת') ||
+    (word === 'שבת' && /^(?:בן|בת|בר|אבן)$/u.test(previous));
+}
 
 function startsHebrewTime(word: string, next: string): boolean {
   // Count words can be names too (שני כהן). Require the unit in שני השבועות, בשלושת הימים, etc.
   const token = word.replace(/^ו/u, '');
   const following = hyperStripDiacritics(next);
   return HE_TIME_CUE.test(token) || HE_TIME_UNIT.test(token.replace(/^[במל]?ה?/u, '')) ||
-    (token === 'שני' && /^(?:הבא|הקרוב|האחרון|שעבר|בבוקר|בצהריים|בערב|בלילה|ה[-־]?\d+)$/u.test(following)) ||
+    (token.startsWith('ב') && HE_WEEKDAY.test(token.slice(1))) ||
+    (HE_WEEKDAY.test(token) && /^(?:הבאה?|הקרובה?|האחרונה?|שעברה?|בבוקר|בצהריים|בערב|בלילה|ה[-־]?\d+)$/u.test(following)) ||
     (HE_TIME_COUNT.test(token) && HE_TIME_UNIT.test(following.replace(/^ה/u, '')));
 }
 
@@ -202,6 +213,7 @@ function extractPeopleFromPhrase(
     const lower = stripped.toLowerCase();
     if (role === 'from' && STARTS_UNREAD.test(hyperStripDiacritics(tail.slice(tok.start, tok.start + 80)))) break;
     if (role === 'from' && /^(?:ו?רק|ו?שלא|שטרם|שעדיין)$/u.test(stripped)) break;
+    if ((current.length || segments.length) && HE_FOLLOW_UP.test(stripped)) break;
     if (PERSON_CLAUSE.test(stripped) || startsHebrewTime(stripped, rawTokens[i + 1]?.text ?? '')) break;
     const afterVav = /^ו[א-ת]{2,}$/u.test(stripped) ? stripped.slice(1) : '';
     if (afterVav && afterVav !== 'שני' && (HE_STOP_WORDS.has(stripped) || isStopToken(afterVav) || PERSON_CLAUSE.test(afterVav))) break;
@@ -234,7 +246,7 @@ function extractPeopleFromPhrase(
 
     // Check stop word (e.g. "tomorrow", "at", "about", "מחר", "בשש", "על", "לגבי")
     const possibleName = (current.length === 0 && (explicitMention || lower === 'may')) ||
-      stripped === 'שני' || (stripped === 'שבע' && hyperStripDiacritics(current.at(-1)?.text ?? '') === 'בת');
+      isHebrewNamePart(hyperStripDiacritics(current.at(-1)?.text ?? ''), stripped);
     if (!possibleName && !EMAIL_RE.test(tok.text) && isStopToken(tok.text)) {
       break;
     }
@@ -479,9 +491,12 @@ export function hyperOutlookPersonArguments(tool: 'outlook_list_messages' | 'out
     const name = person.query.toLowerCase();
     const stripped = person.hadGluedPrefix && normalized.startsWith(person.hadGluedPrefix)
       ? normalized.slice(person.hadGluedPrefix.length) : normalized;
-    const samePerson = [normalized, stripped].some(q => q === name ||
-      (q.startsWith(name + ' ') && words(command.slice(person.start)).startsWith(q)) ||
-      (name.startsWith(q + ' ') && /^(?:שני|שבע)$/u.test(name.slice(q.length + 1))));
+    const samePerson = [normalized, stripped].some(q => {
+      if (q === name || (q.startsWith(name + ' ') && words(command.slice(person.start)).startsWith(q))) return true;
+      // A model can end its filter early at a word it took for a weekday or time.
+      if (!name.startsWith(q + ' ')) return false;
+      return isHebrewNamePart(q.split(' ').at(-1)!, name.slice(q.length + 1).split(' ')[0]!);
+    });
     if (!samePerson) return args;
   }
   return { ...filters, [key]: value };

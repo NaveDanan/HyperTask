@@ -130,6 +130,94 @@ function makeParser(opts: { directory?: HyperAssistantPerson[]; refineWithLlm?: 
 }
 
 describe('HyperVoiceCommandParser', () => {
+  const yael = { ...DANA_HE, name: 'יעל בן שבת', email: 'yael.shabbat@corp.example' };
+  const similar = { ...DANA_HE, name: 'יעל בן דוד', email: 'yael.david@corp.example' };
+  const nave = { ...DANA_HE, name: 'נווה דנן', email: 'nave@corp.example' };
+
+  it.each(['בן שבת יעל', 'יעל בן שבת'])('keeps the complete surname in typed and spoken unread searches for %s', async query => {
+    const text = 'חפש מיילים מ' + query + ' שלא נקראו';
+    const filters = { folder: 'inbox', max: 12, subject: 'דוח', since: '2026-12-01' };
+    expect(hyperOutlookPersonArguments('outlook_list_messages', filters, text)).toEqual({ ...filters, from: query, unreadOnly: true });
+    const shortened = query.split(' שבת')[0]!;
+    expect(hyperOutlookPersonArguments('outlook_list_messages', { from: shortened }, text)).toEqual({ from: query, unreadOnly: true });
+    expect(hyperOutlookPersonArguments('outlook_search_people', {}, text)).toEqual({ query });
+    const plan = await makeParser({ directory: [similar, yael] }).parse({ text, settings: SETTINGS, signedIn: true });
+    expect(plan.people).toMatchObject([{ id: 'person-1', role: 'from', query, selected: yael, sourceSpan: { text: query } }]);
+    expect(plan.canonicalText).toContain('(mailto:' + yael.email + ') שלא נקראו');
+    expect(hyperOutlookPersonArguments('outlook_list_messages', filters, plan.canonicalText)).toEqual({
+      ...filters, from: yael.email, unreadOnly: true,
+    });
+  });
+
+  it.each(['בן שבת יעל', 'יעל בן שבת'])('never substitutes the shorter name or a different surname when sending to %s', async query => {
+    const text = 'שלח מייל ל' + query + ' על הפגישה';
+    const parse = (directory: HyperAssistantPerson[]) => makeParser({ directory }).parse({ text, settings: SETTINGS, signedIn: true });
+    const plan = await parse([similar, yael]);
+    expect(plan.people).toMatchObject([{ id: 'person-1', role: 'to', query, selected: yael, sourceSpan: { text: query } }]);
+    expect(plan.requiresConfirmation).toBe(true);
+    expect(plan.canonicalText).toContain('(mailto:' + yael.email + ') על הפגישה');
+    expect(hyperOutlookPersonArguments('outlook_search_people', {}, text)).toEqual({ query });
+    const missing = await parse([similar]);
+    expect(missing.people).toMatchObject([{ query, selected: null }]);
+    expect(missing.canonicalText).not.toContain('mailto:');
+  });
+
+  it('uses the complete name with English directories and preserves uncertainty between matching spellings', async () => {
+    const text = 'שלח מייל לבן שבת יעל ותבקש ממנה לעדכן אותי';
+    const latin = { ...yael, name: 'Yael Ben Shabbat' };
+    const other = { ...similar, name: 'Yael Ben David' };
+    const plan = await makeParser({ directory: [other, latin] }).parse({ text, settings: SETTINGS, signedIn: true });
+    expect(plan.people).toMatchObject([{ query: 'בן שבת יעל', selected: latin }]);
+    const ambiguous = await makeParser({ directory: [latin, { ...other, name: 'Yael Ben Shabat' }] })
+      .parse({ text, settings: SETTINGS, signedIn: true });
+    expect(ambiguous.people).toMatchObject([{ selected: null, status: 'ambiguous' }]);
+    expect(ambiguous.canonicalText).not.toContain('mailto:');
+  });
+
+  it('keeps a repeated preposition before a recipient named Shani distinct from a weekday', async () => {
+    const shani = { ...DANA_HE, name: 'שני כהן' };
+    const plan = await makeParser({ directory: [nave, shani] }).parse({
+      text: 'שלח מייל לנווה דנן ולשני כהן ותבקש מהם לשלוח את המצגת', settings: SETTINGS, signedIn: true,
+    });
+    expect(plan.people).toMatchObject([{ selected: nave }, { selected: shani }]);
+  });
+
+  it.each([
+    [similar, 'ביום שבת בשבע'], [similar, 'בשבת בבוקר'], [similar, 'שבת הבאה'],
+    [yael, 'ביום שבת בשבע'], [yael, 'מחר בשעה תשע'],
+  ] as const)('separates the meeting date from a compound surname (%s, %s)', async (person, tail) => {
+    const text = 'קבע פגישה עם ' + person.name + ' ' + tail;
+    const plan = await makeParser({ directory: [similar, yael] }).parse({ text, settings: SETTINGS, signedIn: true });
+    expect(plan.people).toMatchObject([{ role: 'attendee', query: person.name, selected: person, sourceSpan: { text: person.name } }]);
+    expect(plan.canonicalText).toContain('(mailto:' + person.email + ') ' + tail);
+  });
+
+  it.each([
+    'ותבקש ממנו לשלוח לי את המצגת שבוע הבא', 'ותבקשי ממנו לשלוח לי את הדוח',
+    'ותזכיר לו לשלוח את הקובץ', 'ותשאל אותו אם יש עדכון', 'ובקש ממנו לאשר',
+    'ותעדכן אותו לגבי הפגישה', 'ותגיד לו תודה', 'ותצרף את המצגת', 'ותשלח לו את הדוח',
+  ])('keeps a follow-up instruction out of the recipient list (%s)', async tail => {
+    const text = 'שלח מייל תזכורת לדנן נווה ' + tail;
+    const plan = await makeParser({ directory: [nave, DANA_HE] }).parse({ text, settings: SETTINGS, signedIn: true });
+    expect(plan.people).toMatchObject([{ id: 'person-1', role: 'to', query: 'דנן נווה', selected: nave, sourceSpan: { text: 'דנן נווה' } }]);
+    expect(plan.requiresConfirmation).toBe(true);
+    expect(plan.canonicalText.match(/mailto:/g)).toHaveLength(1);
+    expect(plan.canonicalText).toContain('(mailto:' + nave.email + ') ' + tail);
+    expect(hyperOutlookPersonArguments('outlook_search_people', {}, text)).toEqual({ query: 'דנן נווה' });
+  });
+
+  it.each(['ודנה כהן', 'ולדנה כהן'])('keeps an actual second recipient before a follow-up (%s)', async second => {
+    const text = 'שלח מייל לדנן נווה ' + second + ' ותבקש מהם לשלוח לי את המצגת';
+    const plan = await makeParser({ directory: [nave, DANA_HE] }).parse({ text, settings: SETTINGS, signedIn: true });
+    expect(plan.people).toMatchObject([
+      { id: 'person-1', role: 'to', selected: nave, sourceSpan: { text: 'דנן נווה' } },
+      { id: 'person-2', role: 'to', selected: DANA_HE, sourceSpan: { text: 'דנה כהן' } },
+    ]);
+    expect(plan.canonicalText.match(/mailto:/g)).toHaveLength(2);
+    expect(plan.canonicalText).toContain('ותבקש מהם לשלוח לי את המצגת');
+    expect(hyperOutlookPersonArguments('outlook_search_people', {}, text)).toEqual({});
+  });
+
   it.each([
     ['כהן בת שבע', 'בת שבע כהן', 'בת כהן'],
     ['כהן שני', 'שני כהן', 'כהן'],

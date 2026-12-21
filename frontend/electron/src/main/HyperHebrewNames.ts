@@ -25,6 +25,7 @@ const commonSpellings: Record<string, readonly string[]> = {
   עידו: ['Ido', 'Edo'], עמית: ['Amit', 'Amith'], ערן: ['Eran', 'Iran'],
   פרץ: ['Peretz', 'Perez'], צבי: ['Tzvi', 'Zvi', 'Tsvi'], רון: ['Ron', 'Ronn'],
   רות: ['Ruth', 'Rut'], רועי: ['Roi', 'Roy', 'Roey'], רחל: ['Rachel', 'Rahel'],
+  שבת: ['Shabat', 'Shabbat', 'Sabat', 'Sabbath'], שבע: ['Sheva', 'Sheba'], בת: ['Bat', 'Bath'],
   שרון: ['Sharon', 'Sharron'], שירה: ['Shira', 'Shirah'], שלום: ['Shalom', 'Sholom'],
   שמעון: ['Shimon', 'Simon'], שפירא: ['Shapira', 'Shapiro', 'Shapirah'],
   שפירו: ['Shapiro', 'Shapira'], תמר: ['Tamar', 'Thamar'],
