@@ -95,7 +95,7 @@ it('stops immediately after publication, answers remaining calls and does not sa
   expect(complete).toHaveBeenCalledTimes(1);
 });
 
-it('keeps a draft on Stop and returns an honest incomplete checked app at the budget', async () => {
+it('keeps checked but unfinished code private on budget exhaustion and Stop', async () => {
   const complete = vi.fn<HyperBotsEngine['complete']>(async () => ({ message: { role: 'assistant', content: null, tool_calls: [
     planCall(),
     call('app_write', { path: 'index.html', expectedHash: null, content: '<main>Draft</main>' }), call('app_check', {}),
@@ -103,11 +103,11 @@ it('keeps a draft on Stop and returns an honest incomplete checked app at the bu
   const result = await buildHyperAppDetailed(input, vi.fn(), signal, { complete }, checker, {
     profile: { budgets: () => ({ steps: 1, callsPerStep: 16, activeMs: 100000, inputTokens: 1000000, maxCompactions: 1, stopBlocks: 2 }) },
   });
-  expect(result).toMatchObject({ incomplete: { reason: 'steps' }, canContinue: true });
-  expect(hyperParseAppCode(result.app!).files['index.html']).toContain('Draft');
+  expect(result).toMatchObject({ app: null, incomplete: { reason: 'steps' }, canContinue: true });
+  expect(hyperParseAppCode(result.draft!).files['index.html']).toContain('Draft');
   const stopped = new AbortController(); stopped.abort();
-  const cancelled = await buildHyperAppDetailed({ ...input, previous: result.app! }, vi.fn(), stopped.signal, { complete }, checker);
-  expect(cancelled).toMatchObject({ app: null, draft: result.app, incomplete: { reason: 'cancelled' }, canContinue: true });
+  const cancelled = await buildHyperAppDetailed({ ...input, previous: result.draft! }, vi.fn(), stopped.signal, { complete }, checker);
+  expect(cancelled).toMatchObject({ app: null, draft: result.draft, incomplete: { reason: 'cancelled' }, canContinue: true });
 });
 
 it('requires a plan before a new app write, while a revision can edit without replanning', async () => {

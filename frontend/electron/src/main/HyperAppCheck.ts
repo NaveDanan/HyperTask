@@ -170,13 +170,13 @@ window.hyperInspect=(id,step)=>frame.contentWindow.postMessage({type:'hyper-app-
             while (!await execute('window.hyperLoaded') && Date.now() < reloadBy) await delay(40, undefined, { signal });
             await delay(150, undefined, { signal }); await trusted.bind();
             if (!(await trusted.summary()).text.trim()) add('empty-render', 'No visible content after reloading saved data.');
-            if (hyperAppStorageLost(saved, await execute('structuredClone(storage)'))) add('saved-data-lost', 'Saved data was cleared when the app reloaded.');
+            if (hyperAppStorageLost(saved, await execute('structuredClone(storage)'))) add('saved-data-lost', 'Saved data was lost or changed when the app reloaded.');
             await inspect();
           }
           await delay(150, undefined, { signal }); await inspect();
           window.setContentSize(1440, 900); await inspect();
         }
-        if (trusted) { const issues = trusted.issues(); for (const issue of issues.errors) { const error = 'runtime [' + variantId + '] ' + (issue.control || '') + ': ' + issue.detail; if (!blocking.some(item => item.error === error)) blocking.push({ error, phase: issue.phase, control: issue.control }); } warnings.push(...issues.warnings); }
+        if (trusted) { const issues = trusted.issues(); for (const issue of issues.errors) { const error = 'runtime [' + variantId + '] ' + (issue.control || '') + ': ' + issue.detail; if (!blocking.some(item => item.error === error && item.phase === issue.phase)) blocking.push({ error, phase: issue.phase, control: issue.control }); } warnings.push(...issues.warnings); }
         bridge.push(...await execute('window.hyperBridge'));
         ms[variant.id] = Date.now() - before;
         variants.push({ id: variant.id, errors:findings.filter(f=>f.variant===variant.id&&f.tier==='A').length, warnings:findings.filter(f=>f.variant===variant.id&&f.tier==='B').length });
@@ -188,7 +188,7 @@ window.hyperInspect=(id,step)=>frame.contentWindow.postMessage({type:'hyper-app-
     } finally { trusted?.close(); signal.removeEventListener('abort', stop); stop(); await isolated.clearStorageData().catch(()=>{}); }
     ms.total = Date.now() - started;
     const findingErrors = findings.filter(f=>f.tier==='A').map(f=>`${f.code} [${f.variant}] ${f.where}: ${f.detail} Fix: ${f.fix}`);
-    const result: HyperAppCheckResult = { mode, errors: [...new Set([...findingErrors, ...blocking.map(item => item.error)])].slice(0, 20).map(error => error.slice(0, 1000)),
+    const result: HyperAppCheckResult = { mode, errors: [...new Set([...findingErrors, ...blocking.map(item => item.error)])],
       warnings: [...new Set([...warnings, ...findings.filter(f => f.tier === 'B').map(f => f.detail)])].slice(0, 20).map(warning => warning.slice(0, 1000)),
       interactions, blocking, summary:summaries, variants, findings, ms, bridge, smoke };
     if (!findings.some(f=>f.code==='check-timeout')) { if(cache.size>=8)cache.delete(cache.keys().next().value!);cache.set(key, structuredClone(result)); }

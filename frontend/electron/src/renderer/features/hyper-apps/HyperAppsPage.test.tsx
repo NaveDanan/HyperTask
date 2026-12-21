@@ -12,6 +12,7 @@ import { UserProfilePBSchema } from '@shared/protobuf/hyper-user/user_profile_pb
 import { WorkspaceLatestPBSchema } from '@shared/protobuf/hyper-folder/workspace_pb';
 import { useHomeStore } from '@/features/home/home-store';
 import { HyperAppsPage } from './HyperAppsPage';
+import { mockLibrary } from './HyperAppFileTestStore';
 
 vi.mock('./useHyperAppProjects', () => ({
   useHyperAppProjects: (id: string) => ({ projects: [sample], project: id === sample.id ? sample : undefined, tasks: [] }),
@@ -122,6 +123,7 @@ it('keeps the composer enabled and queues Enter as a revision after the active b
 });
 
 it('keeps an incomplete draft private and continues through buildRun with its existing files', async()=>{
+  const library = mockLibrary();
   const {root,container,workspace,click,build}=mountBuilder();
   const draft=JSON.stringify({format:'hyper-app-code',version:1,name:'Reading shelf',subtitle:'',files:{'index.html':'<main>Reading shelf</main>'}});
   const detailed=vi.fn<NonNullable<HyperAppsApi['buildRun']>>()
@@ -131,7 +133,14 @@ it('keeps an incomplete draft private and continues through buildRun with its ex
   window.hypertask.hyperApps.openSandbox=vi.fn(async()=>({ok:true as const,value:{channel:crypto.randomUUID(),url:'hyper-app://sandbox/reading'}}));
   const legacy=vi.spyOn(window.hypertask.hyperApps,'build');
   try {
-    workspace('A');await click('New app');await build();
+    workspace('A');await click('New app');
+    const file = new File(['reading list'], 'books.txt');
+    await act(async () => {
+      const event = new Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: { types: ['Files'], files: [file] } });
+      container.querySelector('[data-hyper-drop-zone]')!.dispatchEvent(event);
+    });
+    await build();
     expect(legacy).not.toHaveBeenCalled();
     expect(container.querySelector('.ha-code-app')).not.toBeNull();
     expect(container.querySelector('.ha-chat [role=alert]')?.textContent).toContain('last working preview');
@@ -139,7 +148,13 @@ it('keeps an incomplete draft private and continues through buildRun with its ex
     await click('Continue building');
     expect(detailed).toHaveBeenCalledTimes(2);
     expect(detailed.mock.calls[1][0].previous).toBe(draft);
+    const first = detailed.mock.calls[0][0];
+    expect(first.uploads?.[0]?.name).toBe('books.txt');
+    expect(first.assets?.[0]?.id).toBeTruthy();
+    expect(detailed.mock.calls[1][0].uploads).toEqual(first.uploads);
+    expect(detailed.mock.calls[1][0].assets).toEqual(first.assets);
     await click('Save app');
+    expect(library.read()?.files.map(file => file.id)).toEqual([first.assets![0]!.id]);
     expect(localStorage.length).toBeGreaterThan(0);
   }finally{act(()=>root.unmount());container.remove();}
 });

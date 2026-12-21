@@ -45,13 +45,10 @@ export class HyperAppDraft implements HyperAgentToolRegistry {
   app: HyperAppCode;
   revision = 0;
   final?: string;
-  private checked = -1;
   private checkResult?: HyperAppCheckResult;
   requirements?: z.infer<typeof schemas.app_finish>['requirements'];
   acknowledged?: z.infer<typeof schemas.app_finish>['acknowledged'];
   private lastCheck?: { revision: number; clean: boolean; errors: string[]; warnings: number };
-  /** Only a clean check of this exact revision can be published, including budget wrap-up. */
-  get isChecked() { return this.checked === this.revision; }
   source() { return JSON.stringify(this.app); }
   constructor(private readonly input: HyperAppRequest, private readonly check: HyperAppChecker, private readonly progress: HyperAppProgress) {
     this.app = input.previous && hyperIsAppCode(input.previous) ? hyperParseAppCode(input.previous) : {
@@ -127,15 +124,20 @@ export class HyperAppDraft implements HyperAgentToolRegistry {
       signal.throwIfAborted();
       this.progress('', Boolean(result.errors.length), result.errors.length ? 'repair' : 'validate', result.errors.length ? result.errors.join('; ').slice(0, 1000) : 'Runtime check passed');
       this.checkResult = { ...result, mode: result.mode ?? HyperAppCheckInput.parse(args).mode };
-      this.checked = result.errors.length || this.checkResult.mode !== 'interact' ? -1 : this.revision;
       this.lastCheck = { revision: this.revision, clean: !result.errors.length, errors: result.errors.slice(0, 20).map(error => error.slice(0, 1000)), warnings: result.findings?.filter(item => item.tier === 'B').length ?? 0 };
-      return { ...result, revision: this.revision, clean: !result.errors.length };
+      return { ...result, errors: this.lastCheck.errors, blocking: result.blocking?.slice(0, 20), revision: this.revision, clean: this.lastCheck.clean };
     }
     if (name === 'app_finish' && 'name' in args) {
       const { appIcon, color, requirements, acknowledged, ...metadata } = schemas.app_finish.parse(args);
       if (this.lastCheck?.revision !== this.revision || this.checkResult?.mode !== 'interact') throw new Error('Run app_check with mode:interact after the last edit before finishing.');
-      const uncleared = this.checkResult.errors.filter(error => !this.checkResult!.blocking?.some(issue => issue.error === error && issue.phase === 'interact' && issue.control && acknowledged?.some(item => item.control === issue.control)));
-      if (uncleared.length) throw new Error('Run app_check and fix all blocking errors before finishing.');
+      // Only named interaction failures can be acknowledged. Check the full report, including issues beyond the model's excerpt.
+      const { blocking = [], findings = [], errors } = this.checkResult;
+      const acknowledgedControls = new Set(acknowledged?.map(item => item.control));
+      const uncleared = blocking.some(issue => issue.phase !== 'interact' || !issue.control || !acknowledgedControls.has(issue.control));
+      const runtimeErrors = new Set(blocking.map(issue => issue.error));
+      if (uncleared || findings.some(item => item.tier === 'A') || errors.some(error => !runtimeErrors.has(error))) {
+        throw new Error('Run app_check and fix all blocking errors before finishing.');
+      }
       for (const item of requirements) if ((item.where || item.status !== 'not_done') && !Object.hasOwn(this.app.files, item.where.split(':')[0]!)) throw new Error('Requirement locations must name an existing app file followed by :symbol.');
       if (requirements.some(item => item.where && !item.where.includes(':'))) throw new Error('Use file:symbol for requirement locations.');
       this.requirements = requirements; this.acknowledged = acknowledged;

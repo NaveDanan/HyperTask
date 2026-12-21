@@ -113,7 +113,7 @@ export async function buildHyperAppDetailed(input: HyperAppRequest, progress: Hy
   const outcome = await runHyperAgent({ profile, ctx, scope: { kind: 'app-build', id: input.id }, checkpoint, model, modelId: input.transport.model, events, signal });
   let source: string | undefined;
   try { hyperParseAppCode(draft.source()); source = draft.source(); } catch { /* An entry point is not yet complete. */ }
-  return { buildId: input.id, app: draft.final ?? (draft.isChecked ? source ?? null : null), draft: source,
+  return { buildId: input.id, app: draft.final ?? null, draft: source,
     requirements: draft.requirements, acknowledged: draft.acknowledged,
     canContinue: outcome.kind !== 'final',
     ...(outcome.kind !== 'final' && { incomplete: { reason: outcome.kind === 'budget' ? outcome.limit : outcome.kind === 'stopped' ? 'cancelled' : 'failed',

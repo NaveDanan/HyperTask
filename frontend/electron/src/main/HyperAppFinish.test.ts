@@ -31,6 +31,13 @@ it('only acknowledges named interaction errors; startup errors and data loss sti
     await expect(blocked.run(call('app_finish', { ...finish, acknowledged: [{ control: 'Save', reason: 'Ignore' }] }), signal)).rejects.toThrow('blocking errors');
   }
 });
+it('keeps reload failures blocking beyond the model diagnostic limit', async () => {
+  const issues = Array.from({ length: 20 }, (_, i) => ({ phase: 'interact' as const, control: 'Test', error: 'Test ' + i }));
+  const draft = await checked({ mode: 'interact', summary: {}, errors: issues.map(item => item.error),
+    blocking: [...issues, { phase: 'reload', error: 'Saved entries disappeared' }] });
+  await expect(draft.run(call('app_finish', { ...finish, acknowledged: [{ control: 'Test', reason: 'Diagnostics' }] }), signal)).rejects.toThrow('blocking errors');
+  expect(draft.final).toBeUndefined();
+});
 it('makes the twelve-step bound visible to the model', () => {
   expect(hyperAppToolSpecs.find(tool => tool.function.name === 'app_check')!.function.description).toContain('at most 12');
 });

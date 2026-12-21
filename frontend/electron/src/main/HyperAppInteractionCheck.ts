@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 /** Trusted interaction checks share the checker's disposable window and mock bridge.
  * DOM probes run in a CDP isolated world; clicks use Chromium input, not app handlers. */
 export interface HyperAppCheckDebugger {
@@ -180,8 +182,8 @@ export class HyperAppInteractionCheck {
   }
 }
 
-/** Persisted keys may gain data during startup, but cannot be removed or blanked. */
+/** Startup may add keys or initialize empty values. Existing records must survive intact. */
 export function hyperAppStorageLost(before: Record<string, unknown>, after: Record<string, unknown>) {
   const empty = (value: unknown) => value == null || value === '' || (Array.isArray(value) && !value.length) || (typeof value === 'object' && !Object.keys(value as object).length);
-  return Object.keys(before).some(key => !Object.hasOwn(after, key) || (!empty(before[key]) && empty(after[key])));
+  return Object.keys(before).some(key => !Object.hasOwn(after, key) || (!empty(before[key]) && !isDeepStrictEqual(before[key], after[key])));
 }

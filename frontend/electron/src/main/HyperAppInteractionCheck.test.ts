@@ -68,6 +68,10 @@ describe('trusted app interaction checks', () => {
   });
   it('detects lost saved data while allowing additions and empty first-use state', () => {
     expect(hyperAppStorageLost({ expenses: [{ amount: 12 }] }, { expenses: [] })).toBe(true);
+    expect(hyperAppStorageLost({ entries: [1, 2, 3] }, { entries: [1] })).toBe(true);
+    expect(hyperAppStorageLost({ records: { a: 1, b: 2 } }, { records: { a: 1 } })).toBe(true);
+    expect(hyperAppStorageLost({ entries: [{ id: 1, title: 'Book' }] }, { entries: [{ id: 1 }] })).toBe(true);
+    expect(hyperAppStorageLost({ entries: [1] }, { entries: [1], newKey: 42 })).toBe(false);
     expect(hyperAppStorageLost({ caption: 'Trip' }, {})).toBe(true);
     expect(hyperAppStorageLost({ expenses: [] }, { expenses: [{ amount: 12 }], categories: ['Food'] })).toBe(false);
     expect(hyperAppStorageLost({}, {})).toBe(false);

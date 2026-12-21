@@ -2,7 +2,8 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { hyperAppUploadAdditions, useHyperAppFiles, type HyperLocalFile } from './useHyperAppFiles';
+import { hyperAppUploadAdditions, useHyperAppFiles } from './useHyperAppFiles';
+import { mockLibrary } from './HyperAppFileTestStore';
 
 it('reuses identical attachment snapshots on a build retry while refusing changed bytes with the same name', async () => {
   const existing = [{ id: 'photo', name: 'family.jpg', blob: new Blob([new Uint8Array([1, 2, 3])]) }];
@@ -12,32 +13,6 @@ it('reuses identical attachment snapshots on a build retry while refusing change
   expect(additions.map(file => file.name)).toEqual(['second.jpg']);
   expect(new Uint8Array(await additions[0].arrayBuffer())).toEqual(new Uint8Array([7, 8]));
 });
-
-// happy-dom has no IndexedDB. Deliver request success before transaction completion, including
-// the abort window used by a failed shelf write. Only completed transactions become visible.
-function mockLibrary() {
-  type Record = { version: string; files: HyperLocalFile[] };
-  let current: Record | undefined;
-  function request<T>(result: T, complete?: () => void) {
-    const item = { result, onsuccess: () => {} };
-    queueMicrotask(() => { item.onsuccess(); complete?.(); });
-    return item;
-  }
-  function transaction() {
-    let aborted = false;
-    const mutate = (next?: Record) => request(undefined, () => {
-      if (!aborted) { current = next; tx.oncomplete(); }
-    });
-    const tx = {
-      oncomplete: () => {}, onabort: () => {},
-      abort() { aborted = true; tx.onabort(); },
-      objectStore: () => ({ get: () => request(current), put: mutate, delete: () => mutate() }),
-    };
-    return tx;
-  }
-  vi.stubGlobal('indexedDB', { open: () => request({ transaction, close: () => {} }) });
-  return { read: () => current, replace: (value: Record) => { current = value; } };
-}
 
 afterEach(() => vi.unstubAllGlobals());
 

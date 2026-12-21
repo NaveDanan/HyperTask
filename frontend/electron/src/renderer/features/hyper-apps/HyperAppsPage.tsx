@@ -7,7 +7,7 @@ import type { UserProfilePB } from '@shared/protobuf/hyper-user/user_profile_pb'
 import { parseHyperApp, type HyperAppProgram } from '@shared/HyperAppProgram';
 import { useI18nStore, useTr } from '@/i18n';
 import { HyperAppLanguage, hyperAppCaptions, hyperDetectAppLanguage, type HyperAppLocale } from './HyperAppLocale';
-import type { HyperAppActivity } from '@shared/HyperApps';
+import type { HyperAppActivity, HyperAppRequest } from '@shared/HyperApps';
 import type { HyperAgentEvent, HyperAgentPlan } from '@shared/HyperAgent';
 import { HyperAppComposer, hyperAppPhase } from './HyperAppComposer';
 import { hyperConnectApp, hyperLocalApp } from './HyperLocalApp';
@@ -106,7 +106,9 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
   const [text, setText] = useState('');
   const [pending, setPending] = useState('');
   const [queued, setQueued] = useState<{ request: string; uploads: HyperBotUpload[] }>();
-  const [continuation, setContinuation] = useState<{ request: string; source: string }>();
+  type BuildFiles = Pick<HyperAppRequest, 'uploads' | 'assets'>;
+  const [continuation, setContinuation] = useState<{ request: string; source: string } & BuildFiles>();
+  const activeFiles = useRef<BuildFiles>({});
   const latestDraft = useRef<string | undefined>(undefined);
   const [error, setError] = useState('');
   const [preview, setPreview] = useState<HyperAppProgram>();
@@ -175,12 +177,13 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
       setText('');
     } catch { setError(tr('hyperApps.checkFields')); }
   }
-  async function build(uploads?: HyperBotUpload[], followUp?: string, previous?: string) {
+  async function build(uploads?: HyperBotUpload[], followUp?: string, previous?: string, stagedAssets?: HyperAppRequest['assets']) {
     const request = (followUp ?? text).trim();
     if (!request || run.current || !models.ready) return;
     const api = window.hypertask.hyperApps;
     const id = crypto.randomUUID();
     run.current = id;
+    activeFiles.current = { uploads, assets: stagedAssets };
     latestDraft.current = previous ?? app.source;
     setContinuation(undefined);
     draft.current = hyperAppPreviewStore(app.data);
@@ -190,7 +193,9 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
     setConstructionFiles([]); setAgentEvents([]); setBuildPlan(undefined); setStartedAt(Date.now());
     let off: (() => void) | undefined;
     try {
-      const assets = uploads?.length ? await files.stageUploads(uploads) : undefined;
+      const assets = stagedAssets ?? (uploads?.length ? await files.stageUploads(uploads) : undefined);
+      if (run.current !== id) return;
+      activeFiles.current = { uploads, assets };
       off = api.onProgress(update => {
         if (update.id !== run.current) return;
         if(update.event)setAgentEvents(previous=>[...previous.slice(-49),update.event!]);
@@ -222,7 +227,7 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
       if (!result.ok) throw new Error(result.message || tr('hyperSettings.models.buildFailed'));
       const detailed = typeof result.value === 'string' ? undefined : result.value;
       const source = typeof result.value === 'string' ? result.value : result.value.app;
-      if (detailed?.canContinue && (detailed.draft || source)) setContinuation({ request, source: detailed.draft || source! });
+      if (detailed?.canContinue && (detailed.draft || source)) setContinuation({ request, source: detailed.draft || source!, uploads, assets });
       if (!source) {
         if (detailed?.draft) { const next = parseHyperApp(detailed.draft); latestDraft.current = next.source; setPreview(next); }
         setError(tr('hyperApps.buildIncomplete')); return;
@@ -237,7 +242,7 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
       if (run.current === id) { setText(request); setError((reason as Error).message === 'duplicateFile' ? tr('hyperApps.duplicateFile') : (reason as Error).message); }
     } finally {
       off?.();
-      if (run.current === id) { run.current = undefined; setPending(''); }
+      if (run.current === id) { run.current = undefined; activeFiles.current = {}; setPending(''); }
     }
   }
   useEffect(() => {
@@ -302,9 +307,13 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
         queued={queued?.request} updateQueued={request => setQueued(previous => request.trim() && previous ? { ...previous, request } : undefined)}
         queue={uploads => { if (!text.trim()) return; setQueued(previous => ({ request: [previous?.request, text.trim()].filter(Boolean).join('\n'), uploads: [...(previous?.uploads ?? []), ...(uploads ?? [])] })); setText(''); }}
         construction={<HyperAppConstructionPanel activity={activity} files={constructionFiles} started={startedAt} events={agentEvents} plan={buildPlan}/>}
-        continueBuild={continuation && !busy ? ()=>void build(undefined,continuation.request,continuation.source) : undefined}
+        continueBuild={continuation && !busy ? () => void build(continuation.uploads, continuation.request, continuation.source, continuation.assets) : undefined}
         undo={undo && undo.files === files.files ? restore : undefined}
-        stop={() => { abort(); setText(pending); setPending(''); setError(tr('hyperApps.buildStopped')); if(latestDraft.current)setContinuation({request:pending,source:latestDraft.current}); }} />}
+        stop={() => {
+          abort(); setText(pending); setPending(''); setError(tr('hyperApps.buildStopped'));
+          if (latestDraft.current) setContinuation({ request: pending, source: latestDraft.current, ...activeFiles.current });
+          activeFiles.current = {};
+        }} />}
       <main ref={pane} className="ha-preview" aria-busy={busy} lang={locale} dir={locale === 'he' ? 'rtl' : 'ltr'}>
         {program ? <div className="ha-product" data-code={hyperIsAppCode(program.source) || undefined}>
           {!hyperIsAppCode(program.source) && <header className="ha-row">
