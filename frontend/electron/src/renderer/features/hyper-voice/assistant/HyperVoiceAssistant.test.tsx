@@ -47,6 +47,42 @@ const baseHudProps = (patch: Partial<HyperVoiceHudProps> = {}): HyperVoiceHudPro
 });
 
 describe('HyperVoiceSphere & HyperVoiceHud', () => {
+  it('offers even a single unconfirmed candidate and opens search when none can be shown', async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    try {
+      const text = 'שלח מייל לדנה שבת בבוקר';
+      const candidate = { name: 'דנה שבת', email: 'dana@example.com', source: 'ad' as const, title: '', phone: '', department: '', office: '', company: '' };
+      const onSelectCandidate = vi.fn();
+      const plan: HyperVoiceCommandPlan = {
+        rawText: text, cleanedCommand: text, normalizedText: text, canonicalText: text, language: 'he', intent: 'email',
+        resolvedBot: null, availableBots: [], targetRoomId: null, people: [], missingTools: [], requiresConfirmation: true, warnings: [], signedIn: true,
+      };
+      const show = (candidates: typeof candidate[]) => {
+        const id = 'choice';
+        return act(async () => root.render(<HyperVoiceHud {...baseHudProps({
+          phase: 'confirming', plan, commandText: text, onSelectCandidate, unresolvedCount: 1,
+          peopleSlots: [{ id, query: 'דנה שבת', rawName: 'דנה שבת', status: 'ambiguous', selected: null, candidates }],
+        })} />));
+      };
+      await show([candidate]);
+      const card = container.querySelector('[data-testid="person-slot-choice"]')!;
+      const pick = [...card.querySelectorAll('button')].find(button => button.textContent?.includes(candidate.email));
+      expect(pick).toBeDefined();
+      expect(card.textContent).toContain('Choose the person you meant');
+      await act(async () => pick!.click());
+      expect(onSelectCandidate).toHaveBeenCalledWith('choice', candidate);
+      await show([]);
+      expect(container.querySelector('[data-testid="person-slot-choice"] input')).not.toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('renders the overlay error controls in Hebrew under the RTL provider', async () => {
     const container = document.createElement('div');
     document.body.append(container);

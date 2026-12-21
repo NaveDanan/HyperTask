@@ -45,7 +45,7 @@ interface ExtractedSpan {
   /** Alternative reading of an attached ו, considered only after a complete name misses. */
   possibleList?: [ExtractedSpan, ExtractedSpan];
   /** A bare weekday before a time of day could also be a surname. */
-  possibleWeekday?: boolean;
+  possibleWeekday?: string;
 }
 
 const HEBREW_RE = /[\u0590-\u05FF]/g;
@@ -192,7 +192,7 @@ function extractPeopleFromPhrase(
   const tail = fullText.slice(phraseStart);
   // Match a complete email first so its dots and digits stay inside the recipient.
   const tokenRe = /[A-Za-z0-9_+%'!-]+(?:\.[A-Za-z0-9_+%'!-]+)*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+|[.!?\n\r;:()[\]{}<>]|[^\s,.!?;:()[\]{}<>]+|,/gu;
-  type PersonToken = { text: string; start: number; end: number; possibleWeekday?: boolean };
+  type PersonToken = { text: string; start: number; end: number; possibleWeekday?: string };
   const rawTokens: PersonToken[] = [];
   for (const m of tail.matchAll(tokenRe)) {
     if (/^[.!?\n\r;:()[\]{}<>]$/u.test(m[0])) break;
@@ -231,7 +231,7 @@ function extractPeopleFromPhrase(
       const dateIndex = i + (hyperStripDiacritics(rawTokens[i + 2]?.text ?? '') === 'של' ? 3 : 2);
       const separateDate = /^(?:ביום|יום|מחר|מחרתיים|היום|אתמול)$/u.test(hyperStripDiacritics(rawTokens[dateIndex]?.text ?? ''));
       if (!isHebrewNamePart(previous, stripped) || (!compound && !separateDate && current.length !== 1)) break;
-      tok.possibleWeekday = !compound && !separateDate;
+      if (!compound && !separateDate) tok.possibleWeekday = next;
     }
     const afterVav = /^ו[א-ת]{2,}$/u.test(stripped) ? stripped.slice(1) : '';
     if (afterVav && afterVav !== 'שני' && (HE_STOP_WORDS.has(stripped) || isStopToken(afterVav) || PERSON_CLAUSE.test(afterVav))) break;
@@ -299,7 +299,7 @@ function extractPeopleFromPhrase(
       start,
       end,
       role,
-      ...(last.possibleWeekday && { possibleWeekday: true }),
+      ...(last.possibleWeekday && { possibleWeekday: last.possibleWeekday }),
       ...(seg.gluedPrefix ? { hadGluedPrefix: seg.gluedPrefix } : {}),
     });
   }
@@ -496,7 +496,10 @@ export function hyperOutlookPersonArguments(tool: 'outlook_list_messages' | 'out
   if (spans.length !== 1) return args;
   const person = spans[0]!;
   if (cue && person.start !== cue[0].length) return args;
-  const value = person.presetEmail || person.query;
+  // Without a directory choice, treat a bare weekday before a time as a date.
+  // Keep explicit full filters and confirmed email addresses intact.
+  const nameOnly = person.possibleWeekday ? person.query.split(' ')[0]! : person.query;
+  const value = person.presetEmail || nameOnly;
   if (!value || value.length > (listing ? 100 : 128)) return args;
   // Do not take words from a subject, quoted message or follow-up task as read-state instructions.
   const tail = command.slice(person.end).split(/(?:^|[\s,])(?:ו?(?:על|בנושא|לגבי|תראה|תראי|תבדוק|תבדקי|בדוק)|subject|about|regarding|and\s+check)(?=\s|$)|[.!?;\n]/iu, 1)[0]!;
@@ -508,14 +511,18 @@ export function hyperOutlookPersonArguments(tool: 'outlook_list_messages' | 'out
     // Repair a copied prefix or trailing clause only when it came from this exact request.
     const words = (value: string) => hyperCleanPersonQuery(value).toLowerCase().replace(/\s*,\s*/gu, ' ');
     const normalized = words(requested);
-    const name = person.query.toLowerCase();
+    const name = nameOnly.toLowerCase();
     const stripped = person.hadGluedPrefix && normalized.startsWith(person.hadGluedPrefix)
       ? normalized.slice(person.hadGluedPrefix.length) : normalized;
+    if (person.possibleWeekday && [normalized, stripped].includes(person.query.toLowerCase())) {
+      return { ...filters, [key]: person.query };
+    }
     const samePerson = [normalized, stripped].some(q => {
       if (q === name || (q.startsWith(name + ' ') && words(command.slice(person.start)).startsWith(q))) return true;
-      // A model can end its filter early at a word it took for a weekday or time.
-      if (!name.startsWith(q + ' ')) return false;
-      return isHebrewNamePart(q.split(' ').at(-1)!, name.slice(q.length + 1).split(' ')[0]!);
+      // Restore whole missing name tokens from one clear Hebrew addressee only.
+      // A partial word, a possible list or a weekday reading isn't enough evidence.
+      return !person.possibleList && !person.possibleWeekday && name.startsWith(q + ' ') &&
+        /^[א-ת][א-ת'’״׳]*(?: [א-ת][א-ת'’״׳]*)+$/u.test(name);
     });
     if (!samePerson) return args;
   }
@@ -605,7 +612,15 @@ export class HyperVoiceCommandParser {
       for (const rule of CUE_RULES) {
         if (rule.intentOnly && rule.intentOnly !== intent) continue;
         rule.pattern.lastIndex = 0;
-        for (const cue of routingText.matchAll(rule.pattern)) positions.add(cue.index + cue[0].length);
+        for (const cue of routingText.matchAll(rule.pattern)) {
+          const start = cue.index + cue[0].length;
+          if (routingText[start] !== '@') continue;
+          positions.add(start);
+          // Keep consecutive explicit addressees on the same list out of bot routing.
+          const list = /@[\p{L}\p{M}'’״׳־-]+(?:\s+[\p{L}\p{M}'’״׳־-]+){0,4}\s*,\s*(?=@)/uy;
+          list.lastIndex = start;
+          while (list.test(routingText)) positions.add(list.lastIndex);
+        }
       }
       const marker = peopleMentionMarker;
       routingText = routingText.replace(/@/gu, (sign, offset: number) => positions.has(offset) ? marker : sign);
@@ -780,7 +795,26 @@ export class HyperVoiceCommandParser {
       const slot = span.explicitMention && !span.possibleList && !protectedName
         ? await this.peopleResolver.resolveMention(id, span.rawName, span.role, input.aliases, budget)
         : await this.peopleResolver.resolveSlot(id, span.rawName, span.role, input.aliases, budget);
-      if (span.possibleWeekday || (slot.cutShort && slot.status === 'fuzzy')) {
+      if (span.possibleWeekday) {
+        // Both readings share the original lookup deadline. Never preselect a
+        // different person just because only the shorter name was found.
+        const shortName = span.rawName.replace(/\s+\S+$/u, '');
+        const short = await this.peopleResolver.resolveSlot(id, shortName, span.role, input.aliases, budget);
+        if (!slot.candidates.length) {
+          return [{ span, slot: {
+            ...short, selected: null, status: short.candidates.length ? 'ambiguous' : 'unresolved',
+            cutShort: slot.cutShort || short.cutShort, error: slot.error || short.error,
+          } }];
+        }
+        const surnameEmails = slot.candidates.map(person => person.email.toLowerCase());
+        const others = short.candidates.filter(person => !surnameEmails.includes(person.email.toLowerCase()));
+        return [{ span, slot: {
+          ...slot, status: 'ambiguous', selected: null, candidates: [...slot.candidates, ...others],
+          weekday: { suffix: span.rawName.slice(shortName.length), time: span.possibleWeekday, surnameEmails },
+          cutShort: slot.cutShort || short.cutShort, error: slot.error || short.error,
+        } }];
+      }
+      if (slot.cutShort && slot.status === 'fuzzy') {
         return [{ span, slot: { ...slot, status: 'ambiguous', selected: null } }];
       }
       if (span.possibleList && slot.status === 'unresolved' && !slot.error && !slot.cutShort) {

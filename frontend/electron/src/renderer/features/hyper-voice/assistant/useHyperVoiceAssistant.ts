@@ -4,14 +4,13 @@ import type { TrOptions } from '@/i18n/translator';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   HyperAssistantBotCandidate,
-  HyperAssistantConfirmedPerson,
   HyperAssistantDispatchInput,
   HyperAssistantPerson,
   HyperAssistantPersonSlot,
   HyperVoiceCommandPlan,
 } from '@shared/HyperAssistant';
 import { hyperAssistantMissingTools } from '@shared/HyperAssistant';
-import { hyperRemoveAssistantPerson } from '@shared/HyperAssistantPeople';
+import { hyperConfirmedVoicePeople, hyperRemoveAssistantPerson } from '@shared/HyperAssistantPeople';
 import { hyperApplyVoiceReplacements, type HyperVoiceReplacementRules } from '@shared/HyperVoiceReplacements';
 import type {
   HyperBotsApproval,
@@ -899,7 +898,7 @@ export function useHyperVoiceAssistant() {
   const selectCandidateForSlot = useCallback((slotId: string, person: HyperAssistantPerson) => {
     const context = plan?.voiceAliasContext;
     const slot = plan?.people.find(value => value.id === slotId);
-    if (context && slot && /[\u05d0-\u05ea]/u.test(slot.query)) {
+    if (context && slot && !slot.weekday && /[\u05d0-\u05ea]/u.test(slot.query)) {
       const { name, email, source } = person;
       void window.hypertask?.assistant?.learnVoiceName({ context, slotId, person: { name, email, source } })
         .catch(error => setStatusNotice(normalizeError(error)));
@@ -1075,19 +1074,7 @@ export function useHyperVoiceAssistant() {
     const target = groupBotIds ? { botIds: groupBotIds } : selectedBot ? { botId: selectedBot.id } : null;
     if (!target) return;
 
-    const confirmedPeople: HyperAssistantConfirmedPerson[] = peopleSlots.flatMap((slot) =>
-      slot.selected
-        ? [
-            {
-              slotId: slot.id,
-              rawName: slot.rawName,
-              sourceSpan: slot.sourceSpan,
-              name: slot.selected.name,
-              email: slot.selected.email,
-            },
-          ]
-        : [],
-    );
+    const confirmedPeople = hyperConfirmedVoicePeople(peopleSlots);
 
     try {
       const result = await api.dispatch({

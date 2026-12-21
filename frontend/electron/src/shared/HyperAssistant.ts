@@ -83,6 +83,8 @@ export interface HyperAssistantPersonSlot {
   status: HyperAssistantPersonStatus;
   selected: HyperAssistantPerson | null;
   candidates: HyperAssistantPerson[];
+  /** A name like דנה שבת followed by בבוקר can also mean Dana on Saturday morning. */
+  weekday?: { suffix: string; time: string; surnameEmails: string[] };
   error?: string;
   cutShort?: boolean;
 }

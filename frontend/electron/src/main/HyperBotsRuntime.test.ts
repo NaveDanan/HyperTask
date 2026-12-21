@@ -97,6 +97,16 @@ function setup(script: (c: Call, n: number) => Reply, o: Options = {}) {
 describe('Outlook people in the current owner request', () => {
   test.each([
     ['חפש מיילים מערן בזל, ותראה אם יש לי משימות ממנו', 'outlook_list_messages', { max: 15 }, { max: 15, from: 'ערן בזל' }],
+    ['חפש מיילים מערן בזל, ותראה אם יש לי משימות ממנו', 'outlook_list_messages', { from: 'ערן', max: 15 }, { from: 'ערן בזל', max: 15 }],
+    ['חפש מיילים מאבי בקשי שלא נקראו', 'outlook_list_messages', { from: 'אבי', subject: 'דוח', unreadOnly: false }, { from: 'אבי בקשי', subject: 'דוח', unreadOnly: true }],
+    ['חפש מיילים מיעל בן דוד שלא נקראו', 'outlook_list_messages', { from: 'מיעל בן', cursor: 'next' }, { from: 'יעל בן דוד', cursor: 'next', unreadOnly: true }],
+    ['חפש מיילים מאבי בקשי שלא נקראו', 'outlook_list_messages', { from: 'avi@example.com' }, { from: 'avi@example.com', unreadOnly: true }],
+    ['חפש מיילים מערן בזל', 'outlook_list_messages', { from: 'ער' }, { from: 'ער' }],
+    ['חפש מיילים מערן בזל', 'outlook_list_messages', { from: 'ערן אחר' }, { from: 'ערן אחר' }],
+    ['חפש מיילים מערן בזל או מדנה כהן', 'outlook_list_messages', { from: 'ערן' }, { from: 'ערן' }],
+    ['חפש מיילים מערן ודנה', 'outlook_list_messages', { from: 'ערן' }, { from: 'ערן' }],
+    ['חפש מיילים מערן בזל', 'outlook_search_people', { query: 'מערן' }, { query: 'ערן בזל' }],
+    ['שלח מייל תזכורת לדנן נווה על המצגת', 'outlook_search_people', { query: 'דנן' }, { query: 'דנן נווה' }],
     ['@Scout חפש מיילים מערן בזל ותראה אם יש לי משימות ממנו', 'outlook_list_messages', { from: 'מערן בזל', subject: 'תכנון' }, { from: 'ערן בזל', subject: 'תכנון' }],
     ['@Scout חפש מיילים מ @[ערן בזל](mailto:eeran@corp.example), ותראה אם יש לי משימות ממנו', 'outlook_list_messages', { from: 'ערן בזל' }, { from: 'eeran@corp.example' }],
     ['@Scout חפש מיילים מ @[ערן בזל](mailto:eeran@corp.example)', 'outlook_list_messages', { from: 'guessed@corp.example' }, { from: 'eeran@corp.example' }],
