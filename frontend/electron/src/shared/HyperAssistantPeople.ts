@@ -1,7 +1,9 @@
 import type { HyperAssistantConfirmedPerson, HyperAssistantPerson, HyperAssistantPersonSlot } from './HyperAssistant';
 import { hyperFindPlainPersonSpan, hyperParseMentions, hyperSerializeMention } from './HyperPeopleMentions';
 
-const personSeparator = /^(?:\s*,(?:\s*(?:and|&|ו[למב]?))?|\s+(?:and|&|ו[למב]?))\s*$/iu;
+// Routing and the confirmation editor must agree on which words join addresses.
+export const HYPER_PERSON_SEPARATOR = String.raw`(?:\s*,(?:\s*(?:and|&|ו(?:גם|[למב])?))?|\s+(?:and|&|ו(?:גם|[למב])?))\s*`;
+const personSeparator = new RegExp('^' + HYPER_PERSON_SEPARATOR + '$', 'iu');
 
 export function hyperCandidateUsesWeekday(slot: HyperAssistantPersonSlot, person: HyperAssistantPerson): boolean {
   return !!slot.weekday && !slot.weekday.surnameEmails.includes(person.email.toLowerCase()) &&

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { HyperAssistantPerson } from '@shared/HyperAssistant';
-import { hyperApplyConfirmedPeople, hyperConfirmedVoicePeople } from '@shared/HyperAssistantPeople';
+import { hyperApplyConfirmedPeople, hyperConfirmedVoicePeople, hyperRemoveAssistantPerson } from '@shared/HyperAssistantPeople';
 import { hyperBotsWithDirectRooms, type HyperBotsSettings } from '@shared/HyperBots';
 import { DEFAULT_HYPER_VOICE_REPLACEMENTS } from '@shared/HyperVoiceReplacements';
 import { HyperPeopleResolver } from './HyperPeopleResolver';
@@ -219,9 +219,44 @@ describe('HyperVoiceCommandParser', () => {
     expect(hyperOutlookPersonArguments('outlook_search_people', { query: 'דנה' }, text)).toEqual({ query: 'דנה' });
   });
 
-  it('protects a second explicit recipient whose first name matches a bot', async () => {
+  it.each(['דנה שניר', 'דנה שבתי'])('keeps a weekday that is only a fuzzy match for %s', async name => {
+    const day = name.endsWith('שניר') ? 'שני' : 'שבת';
+    const text = 'חפש מיילים מדנה ' + day + ' בבוקר שלא נקראו';
+    const candidate = { ...DANA_HE, name };
+    const literal = { ...similar, name: 'דנה ' + day };
+    for (const directory of [[candidate], [candidate, literal]]) {
+      const plan = await makeParser({ directory }).parse({ text, settings: SETTINGS, signedIn: true });
+      expect(plan.people).toHaveLength(1);
+      const slot = plan.people[0]!;
+      expect(slot.selected).toBeNull();
+      expect(slot.candidates).toHaveLength(directory.length);
+      for (const selected of directory) {
+        expect(slot.candidates).toContainEqual(selected);
+        const people = hyperConfirmedVoicePeople([{ ...slot, selected }]);
+        const expected = '(mailto:' + selected.email + ') ' + (selected === literal ? '' : day + ' ') + 'בבוקר שלא נקראו';
+        for (const preview of [false, true]) {
+          const command = hyperApplyConfirmedPeople(plan.cleanedCommand, people, preview);
+          expect(command).toContain(expected);
+          expect(hyperOutlookPersonArguments('outlook_list_messages', {}, command)).toEqual({ from: selected.email, unreadOnly: true });
+        }
+      }
+    }
+  });
+
+  it.each([', ', ' ו ', ' and ', ' & ', ', ו ', ', and ', ' ו', ' ול', ' ול ', ' וגם '])(
+    'protects a second explicit recipient after "%s" when their first name matches a bot', async separator => {
+      const avi = { ...similar, name: 'אבי בקשי' };
+      const text = 'שלח מייל אל @דנה כהן' + separator + '@אבי בקשי על הדוח';
+      const plan = await makeParser({ directory: [DANA_HE, avi] }).parse({ text, settings: SETTINGS, signedIn: true });
+      expect(plan.people).toMatchObject([{ selected: DANA_HE }, { selected: avi }]);
+      expect(plan.resolvedBot?.confidence).toBe('default');
+      expect(plan.canonicalText).toContain('(mailto:' + avi.email + ') על הדוח');
+      expect(hyperRemoveAssistantPerson(text, plan.people, plan.people[1]!.id).text).toBe('שלח מייל אל @דנה כהן על הדוח');
+    });
+
+  it('resolves both names with attached Hebrew prepositions and explicit mentions', async () => {
     const avi = { ...similar, name: 'אבי בקשי' };
-    const text = 'שלח מייל אל @דנה כהן, @אבי בקשי על הדוח';
+    const text = 'שלח מייל ל@דנה כהן ו@אבי בקשי על הדוח';
     const plan = await makeParser({ directory: [DANA_HE, avi] }).parse({ text, settings: SETTINGS, signedIn: true });
     expect(plan.people).toMatchObject([{ selected: DANA_HE }, { selected: avi }]);
     expect(plan.resolvedBot?.confidence).toBe('default');

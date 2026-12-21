@@ -14,6 +14,7 @@ import {
   hyperStripDiacritics,
 } from '@shared/HyperBotResolver';
 import { hyperFindPlainPersonSpan, hyperParseMentions, hyperSerializeMention } from '@shared/HyperPeopleMentions';
+import { HYPER_PERSON_SEPARATOR } from '@shared/HyperAssistantPeople';
 import { hyperApplyVoiceReplacements, type HyperVoiceReplacementRules } from '@shared/HyperVoiceReplacements';
 import { SettingsError } from './settings-error';
 import { HYPER_PERSON_NAME_WORD_LIMIT, hyperCleanPersonQuery, hyperMatchesNamePair, type HyperPeopleResolver } from './HyperPeopleResolver';
@@ -235,7 +236,10 @@ function extractPeopleFromPhrase(
     }
     const afterVav = /^ו[א-ת]{2,}$/u.test(stripped) ? stripped.slice(1) : '';
     if (afterVav && afterVav !== 'שני' && (HE_STOP_WORDS.has(stripped) || isStopToken(afterVav) || PERSON_CLAUSE.test(afterVav))) break;
-    if (current.length && tok.text.startsWith('@')) break;
+    // A following explicit address owns its own span, even with an attached
+    // Hebrew conjunction or repeated preposition (ו@ or ול @).
+    if (current.length && (/^(?:ו(?:גם|[למב])?)?@/u.test(stripped) ||
+        (/^ו(?:גם|[למב])?$/u.test(stripped) && next.startsWith('@')))) break;
     if (current.length && EMAIL_RE.test(current[0]!.text.replace(/^@/u, ''))) {
       flush();
       if (tok.text !== ',' && lower !== 'and' && tok.text !== '&' && stripped !== 'ו') break;
@@ -398,8 +402,8 @@ const CUE_RULES: CueRule[] = [
   { pattern: /(?:פגישה|ישיבה|שיחה|אירוע|זימון|להיפגש|ניפגש)\s+עם\s+/gu, role: 'attendee' },
   { pattern: /(?:להזמין|תזמין|תזמיני|הזמן|הזמיני|לזמן|תזמן|תזמני|זמן)\s+(?:את\s+)?/gu, role: 'attendee' },
   // Hebrew email cues: standalone "אל " / "ל- " / attached "ל" (e.g. "מייל לישראל ישראלי" or "מייל ל-Aaron")
-  { pattern: /(?:מייל|אימייל|דוא["״]?ל|הודעה|דואר|תזכורת)(?:\s+(?:תזכורת|קצרה?|עדכון|דחופה?|בקשה|תודה|מעקב|נוסף|אישית?)){0,3}\s+(?:אל\s+|ל[-־–—]\s*|ל\s+|(ל)(?!גבי|שלוח|בקש|הזכיר|עדכן)(?=[\p{L}]{2,}))/gu, role: 'to', gluedPrefixGroup: 1 },
-  { pattern: /(?:^|\s)(?:שלח|שלחי|תשלח|תשלחי|לשלוח|כתוב|כתבי|תכתוב|תכתבי)\s+(?:אל\s+|ל[-־–—]\s*|ל\s+|(ל)(?!י(?:\s|$)|נו(?:\s|$))(?=[\p{L}]{2,}))/gu, role: 'to', gluedPrefixGroup: 1, intentOnly: 'email' },
+  { pattern: /(?:מייל|אימייל|דוא["״]?ל|הודעה|דואר|תזכורת)(?:\s+(?:תזכורת|קצרה?|עדכון|דחופה?|בקשה|תודה|מעקב|נוסף|אישית?)){0,3}\s+(?:אל\s+|ל[-־–—]\s*|ל\s+|(ל)(?!גבי|שלוח|בקש|הזכיר|עדכן)(?=[\p{L}]{2,}|@))/gu, role: 'to', gluedPrefixGroup: 1 },
+  { pattern: /(?:^|\s)(?:שלח|שלחי|תשלח|תשלחי|לשלוח|כתוב|כתבי|תכתוב|תכתבי)\s+(?:אל\s+|ל[-־–—]\s*|ל\s+|(ל)(?!י(?:\s|$)|נו(?:\s|$))(?=[\p{L}]{2,}|@))/gu, role: 'to', gluedPrefixGroup: 1, intentOnly: 'email' },
   // Hebrew send/forward/reply cues with "אל " / "ל- " / attached "ל"
   { pattern: /(?:להעביר|תעביר|תעבירי|העבר|לענות|תענה|תעני|ענה|להשיב|תשיב)\s+(?:אל\s+|ל[-–—]\s*)/gu, role: 'to' },
   { pattern: /(?:להעביר|תעביר|תעבירי|העבר|לענות|תענה|תעני|ענה|להשיב|תשיב)\s+(ל)(?=[\u0590-\u05FFA-Za-z]{2,})/gu, role: 'to', gluedPrefixGroup: 1 },
@@ -431,7 +435,7 @@ export function extractPersonSpans(
   // 2. Explicit `@Name` mentions in commandText (skipping emails and bot handles)
   for (let i = 0; i < commandText.length; i++) {
     if (commandText[i] !== '@') continue;
-    if (i > 0 && !/[\s([{"'׳״,;:]/.test(commandText[i - 1]!)) continue;
+    if (i > 0 && !/[\s([{"'׳״,;:]/.test(commandText[i - 1]!) && !peopleMentions?.has(i)) continue;
     if (overlaps(i, i + 1)) continue;
     const extracted = extractPeopleFromPhrase(commandText, i + 1, defaultRole, undefined, true);
     const first = extracted[0];
@@ -609,15 +613,16 @@ export class HyperVoiceCommandParser {
     if (peopleMentionMarker && routingText.includes('@')) {
       const intent = detectCommandIntent(routingText);
       const positions = new Set<number>();
+      // Scan one bounded name at a time, using the same list separators as the editor.
+      const word = String.raw`[\p{L}\p{M}'’״׳־-]+`;
+      const list = new RegExp('@?' + word + '(?:\\s+' + word + '){0,' + (HYPER_PERSON_NAME_WORD_LIMIT - 1) +
+        '}?' + HYPER_PERSON_SEPARATOR + '(?=@)', 'iuy');
       for (const rule of CUE_RULES) {
         if (rule.intentOnly && rule.intentOnly !== intent) continue;
         rule.pattern.lastIndex = 0;
         for (const cue of routingText.matchAll(rule.pattern)) {
           const start = cue.index + cue[0].length;
-          if (routingText[start] !== '@') continue;
-          positions.add(start);
-          // Keep consecutive explicit addressees on the same list out of bot routing.
-          const list = /@[\p{L}\p{M}'’״׳־-]+(?:\s+[\p{L}\p{M}'’״׳־-]+){0,4}\s*,\s*(?=@)/uy;
+          if (routingText[start] === '@') positions.add(start);
           list.lastIndex = start;
           while (list.test(routingText)) positions.add(list.lastIndex);
         }
@@ -806,8 +811,13 @@ export class HyperVoiceCommandParser {
             cutShort: slot.cutShort || short.cutShort, error: slot.error || short.error,
           } }];
         }
-        const surnameEmails = slot.candidates.map(person => person.email.toLowerCase());
-        const others = short.candidates.filter(person => !surnameEmails.includes(person.email.toLowerCase()));
+        // A prefix hit such as שניר for שני can suggest a person, but cannot
+        // consume the day. Deduplicate addresses separately from name evidence.
+        const day = span.query.split(' ').at(-1)!;
+        const surnameEmails = slot.candidates.filter(person => hyperMatchesNamePair(short.query, day, person))
+          .map(person => person.email.toLowerCase());
+        const shown = new Set(slot.candidates.map(person => person.email.toLowerCase()));
+        const others = short.candidates.filter(person => !shown.has(person.email.toLowerCase()));
         return [{ span, slot: {
           ...slot, status: 'ambiguous', selected: null, candidates: [...slot.candidates, ...others],
           weekday: { suffix: span.rawName.slice(shortName.length), time: span.possibleWeekday, surnameEmails },
