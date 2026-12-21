@@ -33,7 +33,7 @@ it.each(['chat', 'responses'])('uses the shared engine for a %s tool exchange an
       { name: 'app_write', args: { path: 'index.html', expectedHash: null, content: '<main>Budget</main>' } },
       { name: 'app_check', args: {} },
       { name: 'update_plan', args: { plan: [{ step: 'Build budget app', status: 'completed' }] } },
-      { name: 'app_finish', args: { name: 'Budget', subtitle: '' } },
+      { name: 'app_finish', args: { name: 'Budget', subtitle: '', requirements: [{ requirement: 'Budget workflow', status: 'met', where: 'index.html:main' }] } },
     ];
     const fn = calls[turn++], id = 'call-' + turn;
     return Response.json(responses
@@ -54,7 +54,7 @@ it('drops late results after navigation and releases the build slot', async () =
 });
 it('keeps building when a preview subframe loads', async () => {
   let turn=0;
-  const calls=[{name:'update_plan',args:{plan:[{step:'Build app',status:'in_progress'}]}}, {name:'app_write',args:{path:'index.html',expectedHash:null,content:'<main>Budget</main>'}}, {name:'app_check',args:{}}, {name:'update_plan',args:{plan:[{step:'Build app',status:'completed'}]}}, {name:'app_finish',args:{name:'Budget',subtitle:''}}];
+  const calls=[{name:'update_plan',args:{plan:[{step:'Build app',status:'in_progress'}]}}, {name:'app_write',args:{path:'index.html',expectedHash:null,content:'<main>Budget</main>'}}, {name:'app_check',args:{}}, {name:'update_plan',args:{plan:[{step:'Build app',status:'completed'}]}}, {name:'app_finish',args:{name:'Budget',subtitle:'',requirements:[{requirement:'Budget workflow',status:'met',where:'index.html:main'}]}}];
   const h=setup(async()=>{
     h.sender.emit('did-start-loading');
     h.sender.emit('did-start-navigation',{isMainFrame:false,isInPlace:false});

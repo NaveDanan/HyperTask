@@ -9,7 +9,7 @@ import {hyperAppReadingShelf} from '@shared/HyperAppStarters/HyperAppStarters';
 const input = { id: crypto.randomUUID(), request: 'Expense tracker', linked: false, transport: { kind: 'endpoint' as const, model: 'local' } };
 const signal = new AbortController().signal;
 const checker = vi.fn(async () => ({ errors: [] as string[], summary: { text: 'Expense tracker' } }));
-const call = (name: string, args: unknown, id = crypto.randomUUID()) => ({ id, type: 'function' as const, function: { name, arguments: JSON.stringify(args) } });
+const call = (name: string, args: unknown, id = crypto.randomUUID()) => ({ id, type: 'function' as const, function: { name, arguments: JSON.stringify(name === 'app_finish' ? { requirements: [{ requirement: 'Owner workflow', status: 'met', where: 'index.html:main' }], ...(args as object) } : args) } });
 const planCall = (status: 'in_progress' | 'completed' = 'in_progress') => call('update_plan', { plan: [{ step: 'Build the app', status }] });
 
 it('keeps the system prefix static across requests, revisions and linked project data', () => {

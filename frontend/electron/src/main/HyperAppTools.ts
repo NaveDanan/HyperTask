@@ -4,7 +4,7 @@ import { hyperAppSandboxDocument } from '@shared/HyperAppSandbox';
 import type { HyperAppRequest, HyperAppActivity } from '@shared/HyperApps';
 import { HYPER_APP_CODE_LIMIT, HyperAppCodePath, hyperIsAppCode, hyperParseAppCode, type HyperAppCode } from '@shared/HyperAppCode';
 import type { HyperBotsToolCall, HyperBotsToolSpec } from './HyperBotsStore';
-import { HyperAppCheckInput, type HyperAppChecker } from './HyperAppCheck';
+import { HyperAppCheckInput, type HyperAppChecker, type HyperAppCheckResult } from './HyperAppCheck';
 import { HYPER_APP_ICONS_APP, HYPER_APP_COLORS } from '@shared/HyperAppKitManifest';
 import { hyperBotIsTextFile } from '@shared/HyperBotFiles';
 import { neutralizeHyperAgentTags } from './HyperAgentContext';
@@ -23,7 +23,9 @@ const schemas = {
   app_append: z.strictObject({ path, expectedHash: z.string().length(64), content: z.string().max(HYPER_APP_CODE_LIMIT) }),
   app_edit: z.strictObject({ path, expectedHash: z.string().length(64), find: z.string().min(1), replace: z.string() }),
   app_check: HyperAppCheckInput,
-  app_finish: z.strictObject({ name: z.string().min(1).max(36), subtitle: z.string().max(140), appIcon: z.enum(HYPER_APP_ICONS_APP).optional(), color: z.enum(HYPER_APP_COLORS).optional() }),
+  app_finish: z.strictObject({ name: z.string().min(1).max(36), subtitle: z.string().max(140), appIcon: z.enum(HYPER_APP_ICONS_APP).optional(), color: z.enum(HYPER_APP_COLORS).optional(),
+    requirements: z.array(z.strictObject({ requirement: z.string().min(1).max(500), status: z.enum(['met', 'partial', 'not_done']), where: z.string().max(240) })).min(1).max(30),
+    acknowledged: z.array(z.strictObject({ control: z.string().min(1).max(160), reason: z.string().min(1).max(500) })).max(20).optional() }),
 };
 const descriptions: Record<keyof typeof schemas, string> = {
   app_list: 'List app code files with SHA-256 hashes, current revision and app metadata. Always inspect before revising.',
@@ -32,8 +34,8 @@ const descriptions: Record<keyof typeof schemas, string> = {
   app_write: 'Create or replace a local HTML/CSS/JS/JSON/text code file. expectedHash is null ONLY for new files; existing files require their latest hash.',
   app_append: 'Append a small complete code chunk to an existing file with its current whole-file expectedHash. Use for payloads too large for one response.',
   app_edit: 'Exactly replace ONE unique occurrence with latest expectedHash. Prefer small edits for revisions. Keep existing storage keys compatible.',
-  app_check: 'Run the current app in the real offline Chromium sandbox. Returns runtime/console errors, unhandled rejections, DOM and accessibility summary. Fix errors before finishing.',
-  app_finish: 'Publish checked current files with a short original name and subtitle. Requires a clean app_check after the final edit.',
+  app_check: 'Run the current app in the real offline Chromium sandbox. mode defaults to interact (trusted safe clicks and reload); load only is diagnostic. Optional fixtures and at most 12 smoke steps per call. Returns runtime errors, warnings and a DOM/accessibility summary. Fix errors before finishing.',
+  app_finish: 'Publish current files after an interact app_check of the final revision. Report 1–30 requirements honestly with status and an existing file:symbol location (empty only for not_done). Only interaction-phase exceptions with a named control may be acknowledged with a reason; load errors, hangs, empty screens and lost data always block.',
 };
 export const hyperAppToolSpecs: HyperBotsToolSpec[] = Object.entries(schemas).map(([name, schema]) => ({
   type: 'function', function: { name, description: descriptions[name as keyof typeof schemas], parameters: z.toJSONSchema(schema) },
@@ -44,6 +46,9 @@ export class HyperAppDraft implements HyperAgentToolRegistry {
   revision = 0;
   final?: string;
   private checked = -1;
+  private checkResult?: HyperAppCheckResult;
+  requirements?: z.infer<typeof schemas.app_finish>['requirements'];
+  acknowledged?: z.infer<typeof schemas.app_finish>['acknowledged'];
   private lastCheck?: { revision: number; clean: boolean; errors: string[]; warnings: number };
   /** Only a clean check of this exact revision can be published, including budget wrap-up. */
   get isChecked() { return this.checked === this.revision; }
@@ -121,13 +126,19 @@ export class HyperAppDraft implements HyperAgentToolRegistry {
       const result = await this.check(this.app, signal, HyperAppCheckInput.parse(args));
       signal.throwIfAborted();
       this.progress('', Boolean(result.errors.length), result.errors.length ? 'repair' : 'validate', result.errors.length ? result.errors.join('; ').slice(0, 1000) : 'Runtime check passed');
-      this.checked = result.errors.length ? -1 : this.revision;
+      this.checkResult = { ...result, mode: result.mode ?? HyperAppCheckInput.parse(args).mode };
+      this.checked = result.errors.length || this.checkResult.mode !== 'interact' ? -1 : this.revision;
       this.lastCheck = { revision: this.revision, clean: !result.errors.length, errors: result.errors.slice(0, 20).map(error => error.slice(0, 1000)), warnings: result.findings?.filter(item => item.tier === 'B').length ?? 0 };
       return { ...result, revision: this.revision, clean: !result.errors.length };
     }
     if (name === 'app_finish' && 'name' in args) {
-      if (this.checked !== this.revision) throw new Error('Run app_check and fix all errors after the last edit before finishing.');
-      const { appIcon, color, ...metadata } = schemas.app_finish.parse(args);
+      const { appIcon, color, requirements, acknowledged, ...metadata } = schemas.app_finish.parse(args);
+      if (this.lastCheck?.revision !== this.revision || this.checkResult?.mode !== 'interact') throw new Error('Run app_check with mode:interact after the last edit before finishing.');
+      const uncleared = this.checkResult.errors.filter(error => !this.checkResult!.blocking?.some(issue => issue.error === error && issue.phase === 'interact' && issue.control && acknowledged?.some(item => item.control === issue.control)));
+      if (uncleared.length) throw new Error('Run app_check and fix all blocking errors before finishing.');
+      for (const item of requirements) if ((item.where || item.status !== 'not_done') && !Object.hasOwn(this.app.files, item.where.split(':')[0]!)) throw new Error('Requirement locations must name an existing app file followed by :symbol.');
+      if (requirements.some(item => item.where && !item.where.includes(':'))) throw new Error('Use file:symbol for requirement locations.');
+      this.requirements = requirements; this.acknowledged = acknowledged;
       this.app = hyperParseAppCode(JSON.stringify({ ...this.app, ...metadata, icon: appIcon ?? this.app.icon, color: color ?? this.app.color }));
       this.final = JSON.stringify(this.app);
       this.progress(this.final, false, 'finish');

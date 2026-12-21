@@ -19,7 +19,11 @@ export function hyperAppKitTokens(host:Record<string,string>={},mode:HyperAppKit
   const base:Record<string,string>={...HYPER_APP_KIT_PALETTES[mode]}, index=Math.max(0,HYPER_APP_COLORS.indexOf(color));
   base.accent=accents[mode][index];
   base.bg=look==='paper'?(mode==='light'?'#f8f7f4':'#19181a'):look==='photo'?(mode==='light'?'#f5f5f4':'#0e0f11'):mix(base.bg,base.accent,look==='vivid'?.06:.03);
+  // A tinted canvas can reduce the original ink's contrast (notably amber).
+  // Keep the hue and strengthen the default before accepting host overrides.
+  for(let step=0;step<8&&hyperAppContrast(base.accent,base.bg)<4.6;step++)base.accent=mix(base.accent,mode==='light'?'#000000':'#ffffff',.03);
   for(let i=0;i<6;i++)base['series-'+(i+1)]=accents[mode][(index+i)%6];
+  base['series-1']=base.accent;
   const values:Record<string,string>=Object.fromEntries(Object.entries(base).map(([k,v])=>['--hyper-'+k,v]));
   const defaults={...values},fallbacks:string[]=[];
   for(const [key,value] of Object.entries(host))if(Object.hasOwn(values,key)&&/^#[\da-f]{6}$/i.test(value))values[key]=value.toLowerCase();

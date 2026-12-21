@@ -12,6 +12,9 @@ it('bounds ephemeral fixtures and validates exactly one smoke action per step', 
   expect(HyperAppCheckInput.parse({ fixtures:{ expenses:[{amount:12}] },steps:[{click:'#add'},{fill:'[name=amount]',value:'15'},{expectBridge:'storage.set'}] }).steps).toHaveLength(3);
   expect(HyperAppCheckInput.safeParse({fixtures:{large:'a'.repeat(256*1024)}}).success).toBe(false);
   expect(HyperAppCheckInput.safeParse({steps:[{click:'#add',expectText:'Added'}]}).success).toBe(false);
+  expect(HyperAppCheckInput.parse({}).mode).toBe('interact');
+  expect(HyperAppCheckInput.safeParse({steps:Array.from({length:13},()=>({click:'#add'}))}).success).toBe(false);
+  expect(HyperAppCheckInput.safeParse({steps:Array.from({length:12},()=>({click:'#add'}))}).success).toBe(true);
 });
 it('uses the library ids for sent attachments rather than manufacturing check-only ids', () => {
   const id=crypto.randomUUID();

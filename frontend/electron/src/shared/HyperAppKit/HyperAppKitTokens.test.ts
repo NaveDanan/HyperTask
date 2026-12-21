@@ -8,7 +8,11 @@ it('meets text, accent, border and data contrast floors across every look, mode 
     expect(hyperAppContrast(v['--hyper-text'],v['--hyper-surface'])).toBeGreaterThanOrEqual(7);
     for(const surface of ['surface','surface-2','surface-sunken'])expect(hyperAppContrast(v['--hyper-text-muted'],v['--hyper-'+surface])).toBeGreaterThanOrEqual(4.5);
     expect(hyperAppContrast(v['--hyper-accent-text'],v['--hyper-accent'])).toBeGreaterThanOrEqual(4.5);
-    expect(hyperAppContrast(v['--hyper-border-strong'],v['--hyper-surface'])).toBeGreaterThanOrEqual(3);
+    expect(hyperAppContrast(v['--hyper-accent'],v['--hyper-bg'])).toBeGreaterThanOrEqual(4.5);
+    expect(hyperAppContrast(v['--hyper-text-subtle'],v['--hyper-surface-sunken'])).toBeGreaterThanOrEqual(4.5);
+    for(const surface of ['surface','surface-2','surface-sunken','bg'])expect(hyperAppContrast(v['--hyper-border-strong'],v['--hyper-'+surface])).toBeGreaterThanOrEqual(3);
+    for(const state of ['success','warning','danger','info'])expect(hyperAppContrast(v['--hyper-'+state],v['--hyper-surface'])).toBeGreaterThanOrEqual(4.5);
+    for(let i=1;i<=6;i++)expect(hyperAppContrast(v['--hyper-series-'+i],v['--hyper-surface'])).toBeGreaterThanOrEqual(3);
     expect(Object.values(v).every(value=>/^#[\da-f]{6}$/.test(value))).toBe(true);
   }
 });

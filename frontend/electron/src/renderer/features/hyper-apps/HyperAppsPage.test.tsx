@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { HyperAppActivity, HyperAppsApi } from '@shared/HyperApps';
+import type {HyperAgentEventPayload} from '@shared/HyperAgent';
 import { hyperDecode, type HyperModelGroup } from '@shared/HyperModels';
 import { openSettings } from '@/features/home/notifiers';
 import { hyperModelsChanged } from '@/components/HyperModelPicker';
@@ -73,14 +74,30 @@ function mountBuilder(groups: HyperModelGroup[] = [{
   };
   const send = (text: string, repairing = false, activity?: HyperAppActivity) =>
     act(() => progress({ id: buildId, source: text, repairing, activity }));
+  const sendAgent=(event:HyperAgentEventPayload)=>act(()=>progress({id:buildId,source:'',repairing:false,event:{...event,scope:{kind:'app-build',id:buildId},seq:1,at:Date.now()}}));
   const select = (selector: string, value: string) => act(async () => {
     const field = container.querySelector<HTMLSelectElement>(selector)!;
     field.value = value;
     field.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  return { root, container, workspace, click, build, send, select, catalog, listProjectFiles, openProjectFile,
+  return { root, container, workspace, click, build, send, sendAgent, select, catalog, listProjectFiles, openProjectFile,
     finish: (result?: Awaited<ReturnType<HyperAppsApi['build']>>) => act(async () => finish(result)) };
 }
+
+it('shows the shared live build plan, ignores older plans and clears it for the next build',async()=>{
+  const {root,container,workspace,click,build,sendAgent,finish}=mountBuilder();
+  try{
+    workspace('A');await click('New app');await build();
+    const plan={updatedAt:'2026-12-21T12:00:00.000Z',plan:[{step:'Build the primary workflow',status:'in_progress' as const},{step:'Check the main interaction',status:'pending' as const}]};
+    sendAgent({kind:'plan.updated',plan});
+    const card=container.querySelector<HTMLDetailsElement>('.hyper-agent-plan')!;
+    expect(card.open).toBe(true);expect(card.textContent).toContain('Build the primary workflow');expect(card.querySelectorAll('li')).toHaveLength(2);
+    sendAgent({kind:'plan.updated',plan:{updatedAt:'2026-12-21T12:01:00.000Z',plan:plan.plan.map(item=>({...item,status:'completed' as const}))}});
+    expect(card.open).toBe(false);
+    sendAgent({kind:'plan.updated',plan});expect(card.open).toBe(false);
+    await finish();await build();expect(container.querySelector('.hyper-agent-plan')).toBeNull();await finish();
+  }finally{act(()=>root.unmount());container.remove();}
+});
 
 it('keeps the composer enabled and queues Enter as a revision after the active build', async () => {
   const {root,container,workspace,click,build,finish}=mountBuilder();

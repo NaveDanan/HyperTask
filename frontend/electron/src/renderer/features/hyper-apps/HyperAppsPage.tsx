@@ -8,7 +8,7 @@ import { parseHyperApp, type HyperAppProgram } from '@shared/HyperAppProgram';
 import { useI18nStore, useTr } from '@/i18n';
 import { HyperAppLanguage, hyperAppCaptions, hyperDetectAppLanguage, type HyperAppLocale } from './HyperAppLocale';
 import type { HyperAppActivity } from '@shared/HyperApps';
-import type { HyperAgentEvent } from '@shared/HyperAgent';
+import type { HyperAgentEvent, HyperAgentPlan } from '@shared/HyperAgent';
 import { HyperAppComposer, hyperAppPhase } from './HyperAppComposer';
 import { hyperConnectApp, hyperLocalApp } from './HyperLocalApp';
 import { useHyperAppFiles } from './useHyperAppFiles';
@@ -114,6 +114,7 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
   const [constructionFiles, setConstructionFiles] = useState<HyperAppConstructionFile[]>([]);
   const [startedAt, setStartedAt] = useState(0);
   const [agentEvents, setAgentEvents] = useState<HyperAgentEvent[]>([]);
+  const [buildPlan,setBuildPlan]=useState<HyperAgentPlan>();
   const [model, setModel] = useState('');
   const run = useRef<string | undefined>(undefined);
   const pane = useRef<HTMLElement>(null);
@@ -186,13 +187,14 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
     const started = performance.now();
     const events: HyperAppActivity[] = [];
     setText(''); setError(''); setPending(request); setModel(models.identity); report([]);
-    setConstructionFiles([]); setAgentEvents([]); setStartedAt(Date.now());
+    setConstructionFiles([]); setAgentEvents([]); setBuildPlan(undefined); setStartedAt(Date.now());
     let off: (() => void) | undefined;
     try {
       const assets = uploads?.length ? await files.stageUploads(uploads) : undefined;
       off = api.onProgress(update => {
         if (update.id !== run.current) return;
         if(update.event)setAgentEvents(previous=>[...previous.slice(-49),update.event!]);
+        if(update.event?.kind==='plan.updated'){const plan=update.event.plan;setBuildPlan(previous=>!previous||plan.updatedAt>=previous.updatedAt?plan:previous);}
         if(update.activity==='edit' && update.detail && /^[\w/-]+\.(?:html|css|js|json|txt)$/.test(update.detail)) {
           const path=update.detail;
           let content:string|undefined;
@@ -299,7 +301,7 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
         text={text} setText={setText} connect={connect} revise={revise} build={build} buildLocal={buildLocal}
         queued={queued?.request} updateQueued={request => setQueued(previous => request.trim() && previous ? { ...previous, request } : undefined)}
         queue={uploads => { if (!text.trim()) return; setQueued(previous => ({ request: [previous?.request, text.trim()].filter(Boolean).join('\n'), uploads: [...(previous?.uploads ?? []), ...(uploads ?? [])] })); setText(''); }}
-        construction={<HyperAppConstructionPanel activity={activity} files={constructionFiles} started={startedAt} events={agentEvents}/>}
+        construction={<HyperAppConstructionPanel activity={activity} files={constructionFiles} started={startedAt} events={agentEvents} plan={buildPlan}/>}
         continueBuild={continuation && !busy ? ()=>void build(undefined,continuation.request,continuation.source) : undefined}
         undo={undo && undo.files === files.files ? restore : undefined}
         stop={() => { abort(); setText(pending); setPending(''); setError(tr('hyperApps.buildStopped')); if(latestDraft.current)setContinuation({request:pending,source:latestDraft.current}); }} />}

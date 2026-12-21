@@ -1,0 +1,76 @@
+import { describe, expect, it, vi } from 'vitest';
+import { HyperAppInteractionCheck, HyperAppCheckTimeout, hyperAppCheckCall, hyperAppDestructiveControl, hyperAppStorageLost, type HyperAppCheckDebugger } from './HyperAppInteractionCheck';
+
+function debuggerFixture(oopif = false) {
+  let listener: (...args: any[]) => void = () => {};
+  let attached = false;
+  const emit = (method: string, params: unknown, session = '') => listener({}, method, params, session);
+  const command = vi.fn(async (method: string, params?: Record<string, any>, session?: string): Promise<any> => {
+    if (method === 'Page.getFrameTree') {
+      const app = { frame: { id: 'app', url: 'about:srcdoc', parentId: 'host' } };
+      if (session === 'child-session') return { frameTree: app };
+      return { frameTree: { frame: { id: 'host' }, childFrames: oopif ? undefined : [app] } };
+    }
+    if (method === 'Runtime.enable') emit('Runtime.executionContextCreated', { context: { id: 7, auxData: { frameId: 'app' } } }, session);
+    if (method === 'Page.createIsolatedWorld') return { executionContextId: 42 };
+    if (method === 'Runtime.evaluate') {
+      if (params?.expression.endsWith('("controls",null)')) return { result: { value: [{ token: 1, control: 'Add expense' }, { token: 2, control: 'Delete all' }] } };
+      if (params?.expression.endsWith('("point",1)')) return { result: { value: { x: 30, y: 45, dialog: false } } };
+      return { result: { value: { text: 'Expenses', controls: [], dir: 'ltr', lang: 'en' } } };
+    }
+    return {};
+  });
+  const cdp: HyperAppCheckDebugger = {
+    isAttached: () => attached, attach: () => { attached = true; }, detach: () => { attached = false; }, sendCommand: command,
+    on: (_event, next) => { listener = next; if (oopif) emit('Target.attachedToTarget', { targetInfo: { targetId: 'app', type: 'iframe' }, sessionId: 'child-session' }); }, removeListener: () => {},
+  };
+  return { cdp, command, emit };
+}
+
+describe('trusted app interaction checks', () => {
+  it('uses a separate world and native input in an opaque out-of-process frame', async () => {
+    vi.useFakeTimers();
+    try {
+      const fixture = debuggerFixture(true), stop = vi.fn();
+      const checker = await HyperAppInteractionCheck.open(fixture.cdp, new AbortController().signal, stop);
+      await checker!.bind();
+      const work = checker!.interact(); await vi.runAllTimersAsync(); await work;
+      expect(fixture.command).toHaveBeenCalledWith('Page.createIsolatedWorld', expect.objectContaining({ frameId: 'app', worldName: 'hyper-check', grantUniveralAccess: false }), 'child-session');
+      expect(fixture.command).toHaveBeenCalledWith('Runtime.evaluate', expect.objectContaining({ contextId: 42, returnByValue: true, awaitPromise: true, timeout: 1200 }), 'child-session');
+      expect(fixture.command.mock.calls.filter(([method]) => method === 'Input.dispatchMouseEvent').map(([, params]) => params!.type)).toEqual(['mousePressed', 'mouseReleased']);
+      expect(checker!.interactions).toEqual([{ control: 'Add expense', ok: true }]);
+      checker!.close(); expect(fixture.cdp.isAttached()).toBe(false); expect(stop).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+  it('captures native exceptions and console errors only from the app frame', async () => {
+    const fixture = debuggerFixture(), checker = await HyperAppInteractionCheck.open(fixture.cdp, new AbortController().signal, vi.fn());
+    await checker!.bind();
+    fixture.emit('Runtime.exceptionThrown', { exceptionDetails: { executionContextId: 7, text: 'Uncaught', exception: { description: 'TypeError: bad input' } } });
+    fixture.emit('Runtime.exceptionThrown', { exceptionDetails: { executionContextId: 999, text: 'Host only' } });
+    fixture.emit('Runtime.consoleAPICalled', { executionContextId: 7, type: 'error', args: [{ value: 'Could not save' }] });
+    expect(checker!.issues()).toEqual({ errors: [{ phase: 'load', control: undefined, detail: 'TypeError: bad input' }], warnings: ['Could not save'] });
+    checker!.close();
+  });
+  it('falls back without taking over an existing debugger session', async () => {
+    const fixture = debuggerFixture(); fixture.cdp.attach('1.3');
+    const detach = vi.spyOn(fixture.cdp, 'detach');
+    expect(await HyperAppInteractionCheck.open(fixture.cdp, new AbortController().signal, vi.fn())).toBeNull();
+    expect(detach).not.toHaveBeenCalled();
+  });
+  it('destroys an unresponsive sandbox and reports an actionable app error', async () => {
+    vi.useFakeTimers();
+    try {
+      const stop = vi.fn(), check = hyperAppCheckCall(new Promise<never>(() => {}), 'Save', new AbortController().signal, stop);
+      const assertion = expect(check).rejects.toThrow(HyperAppCheckTimeout);
+      await vi.advanceTimersByTimeAsync(1500); await assertion;
+      expect(stop).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+  it('detects lost saved data while allowing additions and empty first-use state', () => {
+    expect(hyperAppStorageLost({ expenses: [{ amount: 12 }] }, { expenses: [] })).toBe(true);
+    expect(hyperAppStorageLost({ caption: 'Trip' }, {})).toBe(true);
+    expect(hyperAppStorageLost({ expenses: [] }, { expenses: [{ amount: 12 }], categories: ['Food'] })).toBe(false);
+    expect(hyperAppStorageLost({}, {})).toBe(false);
+  });
+  it.each(['Delete photo', 'Remove item', 'Clear all', 'Reset', 'מחק', 'הסר', 'נקה', 'אפס'])('skips destructive control %s', name => expect(hyperAppDestructiveControl(name)).toBe(true));
+});
