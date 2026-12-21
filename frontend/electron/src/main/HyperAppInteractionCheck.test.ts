@@ -72,6 +72,10 @@ describe('trusted app interaction checks', () => {
     expect(hyperAppStorageLost({ records: { a: 1, b: 2 } }, { records: { a: 1 } })).toBe(true);
     expect(hyperAppStorageLost({ entries: [{ id: 1, title: 'Book' }] }, { entries: [{ id: 1 }] })).toBe(true);
     expect(hyperAppStorageLost({ entries: [1] }, { entries: [1], newKey: 42 })).toBe(false);
+    expect(hyperAppStorageLost({ records: { a: 1 } }, { records: { a: 1, b: 2 } })).toBe(false);
+    expect(hyperAppStorageLost({ records: { a: 1 } }, { records: { a: 2, b: 1 } })).toBe(true);
+    expect(hyperAppStorageLost({ entries: [{ id: 1 }] }, { entries: [{ id: 2 }, { id: 1, title: 'Book' }] })).toBe(false);
+    expect(hyperAppStorageLost({ entries: [1, 1] }, { entries: [1, 2] })).toBe(true);
     expect(hyperAppStorageLost({ caption: 'Trip' }, {})).toBe(true);
     expect(hyperAppStorageLost({ expenses: [] }, { expenses: [{ amount: 12 }], categories: ['Food'] })).toBe(false);
     expect(hyperAppStorageLost({}, {})).toBe(false);

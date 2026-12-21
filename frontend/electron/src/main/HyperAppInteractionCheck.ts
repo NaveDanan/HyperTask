@@ -1,5 +1,3 @@
-import { isDeepStrictEqual } from 'node:util';
-
 /** Trusted interaction checks share the checker's disposable window and mock bridge.
  * DOM probes run in a CDP isolated world; clicks use Chromium input, not app handlers. */
 export interface HyperAppCheckDebugger {
@@ -182,8 +180,24 @@ export class HyperAppInteractionCheck {
   }
 }
 
-/** Startup may add keys or initialize empty values. Existing records must survive intact. */
+/** New keys and rows are allowed. Match saved rows in order, consuming each occurrence once. */
+function retainsSavedValue(before: unknown, after: unknown): boolean {
+  if (Object.is(before, after)) return true;
+  if (Array.isArray(before)) {
+    if (!Array.isArray(after) || before.length > after.length) return false;
+    let next = 0;
+    for (const row of after) {
+      if (next === before.length) break;
+      if (retainsSavedValue(before[next], row)) next++;
+    }
+    return next === before.length;
+  }
+  if (!before || typeof before !== 'object' || !after || typeof after !== 'object' || Array.isArray(after)) return false;
+  const current = after as Record<string, unknown>;
+  return Object.entries(before).every(([key, value]) => Object.hasOwn(current, key) && retainsSavedValue(value, current[key]));
+}
+
 export function hyperAppStorageLost(before: Record<string, unknown>, after: Record<string, unknown>) {
   const empty = (value: unknown) => value == null || value === '' || (Array.isArray(value) && !value.length) || (typeof value === 'object' && !Object.keys(value as object).length);
-  return Object.keys(before).some(key => !Object.hasOwn(after, key) || (!empty(before[key]) && !isDeepStrictEqual(before[key], after[key])));
+  return Object.keys(before).some(key => !Object.hasOwn(after, key) || (!empty(before[key]) && !retainsSavedValue(before[key], after[key])));
 }
