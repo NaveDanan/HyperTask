@@ -2,7 +2,6 @@ import { useContext, useEffect, useMemo, useState } from 'react';
 import { Copy } from 'lucide-react';
 import { hyperBrief } from '@shared/HyperAppBrief';
 import { hyperWriting } from '@shared/HyperAppWriting';
-import { useHyperDirection } from '@/i18n';
 import { HyperAppContext, HyperAppPanel, useHyperValue, useToday, type WidgetProps } from './HyperAppSession';
 import { HyperNumber, useOffice } from './HyperAppOfficeControls';
 
@@ -17,9 +16,8 @@ export function HyperBrief({ props }: WidgetProps<'HyperBrief'>) {
     const id = setInterval(() => refresh(value => value + 1), 1000);
     return () => clearInterval(id);
   }, [running]);
-  const direction = useHyperDirection();
   const today = useToday();
-  const compose = () => hyperBrief(program, data, props.kind, t, locale, direction === 'rtl', today, Date.now(), selections);
+  const compose = () => hyperBrief(program, data, props.kind, t, locale, locale === 'he', today, Date.now(), selections);
   async function copy() {
     const { html, text } = compose();
     try {

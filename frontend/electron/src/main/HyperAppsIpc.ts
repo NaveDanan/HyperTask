@@ -1,20 +1,27 @@
-import { hyperEfforts, hyperValidChoice } from '@shared/HyperModels';
+import { hyperValidChoice } from '@shared/HyperModels';
+import { HyperAppUploads, HyperAppAsset } from '@shared/HyperAppUploads';
 import type { HyperBotsOpenAIEngine } from './HyperBotsEngine';
 import { ipcMain } from 'electron';
 import { z } from 'zod';
 import { HyperAppsChannel as channel } from '@shared/HyperApps';
-import { HYPER_APP_LIMIT, parseHyperApp } from '@shared/HyperAppProgram';
-import { buildHyperApp } from './HyperAppBuilder';
+import { HYPER_APP_CODE_LIMIT } from '@shared/HyperAppCode';
+import { buildHyperApp, buildHyperAppDetailed } from './HyperAppProfile';
 import { toIpcResult } from './settings-error';
 import { hyperTrustedWindowAdapter, type HyperWindowSource } from './HyperTrustedWindows';
 
 const request = z.strictObject({
   id: z.uuid(), linked: z.boolean(), request: z.string().trim().min(1).max(4000),
-  transport: z.discriminatedUnion('kind', [
-    z.strictObject({ kind: z.literal('opencode'), effort: z.enum(hyperEfforts) }),
-    z.strictObject({ kind: z.literal('endpoint'), model: z.string().min(1).refine(hyperValidChoice) }),
-  ]).optional(),
-  previous: z.string().max(HYPER_APP_LIMIT).optional(),
+  locale: z.enum(['he', 'en-US']).optional(),
+  transport: z.strictObject({
+    kind: z.literal('endpoint'), model: z.string().trim().min(1).refine(hyperValidChoice),
+    // Unknown endpoints get a chance to use native tools. Explicitly text-only models skip the probe.
+    tools: z.boolean().default(true),
+  }),
+  uploads: HyperAppUploads.optional(),
+  assets: z.array(HyperAppAsset).max(24).optional(),
+  history: z.array(z.string().max(4000)).max(5).optional(),
+  viewport: z.strictObject({ width: z.number().min(1).max(10000), height: z.number().min(1).max(10000) }).optional(),
+  previous: z.string().max(HYPER_APP_CODE_LIMIT).optional(),
 });
 
 export function registerHyperAppsIpc(window: HyperWindowSource, engine: HyperBotsOpenAIEngine) {
@@ -24,25 +31,34 @@ export function registerHyperAppsIpc(window: HyperWindowSource, engine: HyperBot
   ipcMain.handle(channel.cancel, (event, id) => {
     if (trusted.isTrustedSender(event)) runs.get(id)?.abort();
   });
-  ipcMain.handle(channel.build, (event, raw) => toIpcResult(async () => {
+  for (const [name, detailed] of [[channel.build, false], [channel.buildRun, true]] as const) ipcMain.handle(name, (event, raw) => toIpcResult(async () => {
     if (!trusted.isTrustedSender(event)) throw new Error('Untrusted window.');
     const input = request.parse(raw);
-    if (input.previous) input.previous = parseHyperApp(input.previous).source;
     if (runs.has(input.id) || runs.size >= 3) throw new Error('Another app is building. Try again shortly.');
     const controller = new AbortController();
     const stop = () => controller.abort();
+    const navigate = (details: { isMainFrame?: boolean; isInPlace?: boolean }, _url?: string, isInPlace?: boolean, isMainFrame?: boolean) => {
+      if ((details.isMainFrame ?? isMainFrame) && !(details.isInPlace ?? isInPlace)) stop();
+    };
     runs.set(input.id, controller);
     event.sender.once('destroyed', stop);
-    event.sender.once('did-start-loading', stop);
+    event.sender.on('did-start-navigation', navigate);
     try {
-      return await buildHyperApp(input, (source, repairing) => {
-        if (!controller.signal.aborted) event.sender.send(channel.progress, { id: input.id, source, repairing });
-      }, AbortSignal.any([controller.signal, AbortSignal.timeout(180_000)]), engine);
+      const signal = controller.signal;
+      const progress: Parameters<typeof buildHyperApp>[1] = (source, repairing, activity, detail) => {
+        if (!signal.aborted) event.sender.send(channel.progress, {
+          id: input.id, source, repairing, detail, activity: activity ?? (repairing ? 'repair' : 'generate'),
+        });
+      };
+      const options = { events: (agentEvent: import('@shared/HyperAgent').HyperAgentEvent) => {
+        if (!signal.aborted) event.sender.send(channel.progress, { id: input.id, source: '', repairing: false, event: agentEvent });
+      } };
+      return detailed ? await buildHyperAppDetailed(input, progress, signal, engine, undefined, options) : await buildHyperApp(input, progress, signal, engine, undefined, options);
     } finally {
       controller.abort();
       runs.delete(input.id);
       event.sender.off('destroyed', stop);
-      event.sender.off('did-start-loading', stop);
+      event.sender.off('did-start-navigation', navigate);
     }
   }));
   return cancelAll;

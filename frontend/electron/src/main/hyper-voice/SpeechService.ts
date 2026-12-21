@@ -9,6 +9,7 @@ import {
   type SpeechTranscriptionOptions,
 } from "@shared/hyper-voice/speech";
 import * as HostProcess from "./HostProcess";
+import { hyperSpeechVocabulary } from "@shared/hyper-voice/HyperAssistantVocabulary";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -636,8 +637,9 @@ const make = Effect.gen(function* () {
             const dictionary = normalizeSpeechCustomWords(options.speechCustomWords);
             const customWords = dictionary.map(({ term }) => term);
             // The vocabulary capability guarantees plain transcription, not translation.
+            const hints = hyperSpeechVocabulary(customWords, options);
             const vocabularyFor = (inference: LoadedModel) =>
-              inference.supportsVocabulary && !translateToEnglish ? customWords : [];
+              inference.supportsVocabulary && !translateToEnglish ? hints : [];
             const transcribeWith = (inference: LoadedModel) =>
               Effect.tryPromise({
                 try: (signal) => {
@@ -652,7 +654,7 @@ const make = Effect.gen(function* () {
                       ...(translateToEnglish
                         ? { task: "translate" as const, targetLanguage: "en" as const }
                         : {}),
-                      ...(vocabularyFor(inference).length > 0 ? { vocabulary: customWords } : {}),
+                      ...(vocabularyFor(inference).length > 0 ? { vocabulary: hints } : {}),
                     },
                     options.speechSilenceFiltering,
                     vadPath,
@@ -776,9 +778,10 @@ const make = Effect.gen(function* () {
         !streamModel.supportsStreaming &&
         streamModel.supportsTranslation &&
         language !== "en";
+      const hints = hyperSpeechVocabulary(customWords, options);
       const vocabulary =
-        streamModel.supportsVocabulary && !translateToEnglish && customWords.length
-          ? customWords
+        streamModel.supportsVocabulary && !translateToEnglish && hints.length
+          ? hints
           : undefined;
       const hint = nativeSpeechLanguage(streamModel.languages, language);
       await streamModel.begin(

@@ -76,7 +76,7 @@ function OpenBotConnection({ title, children }: { title: string; children: React
 function ConnectionDetails({ id, props }: { id: HyperConnectionPage; props: SettingsPageProps }) {
   const { tr } = useTr();
   switch (id) {
-    case 'outlook': return <HyperOutlookSettings />;
+    case 'outlook': return <HyperOutlookSettings key={String(props.user.id)} />;
     case 'jira': return <HyperJiraSettingsPage userId={String(props.user.id)} />;
     case 'newsletter': return <HyperNewsletterSettings />;
     case 'ai': return <AIPage key={props.workspace?.workspaceId ?? ''} {...props} />;

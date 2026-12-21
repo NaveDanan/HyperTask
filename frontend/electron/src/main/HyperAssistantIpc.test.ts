@@ -41,7 +41,7 @@ const ISRAEL: HyperAssistantPerson = {
   source: 'outlook',
 };
 
-function setup(opts: { signedIn?: boolean; modelReply?: 'create-meeting' | 'hand-off' | 'text'; defaultModel?: string | null | (() => Promise<string | null>) } = {}) {
+function setup(opts: { signedIn?: boolean; modelReply?: 'create-meeting' | 'hand-off' | 'text' | 'find-mail'; directory?: HyperAssistantPerson[]; defaultModel?: string | null | (() => Promise<string | null>) } = {}) {
   const signedIn = opts.signedIn ?? true;
   const outlookRequests: Array<{ op: string; args: unknown }> = [];
   const cached = new Map<string, HyperAssistantPerson>();
@@ -51,7 +51,7 @@ function setup(opts: { signedIn?: boolean; modelReply?: 'create-meeting' | 'hand
       outlookRequests.push({ op, args });
       if (op === 'people.searchBatch') {
         const queries = (args.queries as string[]).map(query => query.toLowerCase());
-        const found = [AARON, ISRAEL].filter(person => queries.some(query =>
+        const found = (opts.directory ?? [AARON, ISRAEL]).filter(person => queries.some(query =>
           (person.name + ' ' + person.email).toLowerCase().includes(query.split(' ')[0]!)));
         for (const person of found) cached.set(person.email, person);
         return { people: found, cutShort: false };
@@ -60,6 +60,7 @@ function setup(opts: { signedIn?: boolean; modelReply?: 'create-meeting' | 'hand
         return [AARON, ISRAEL].find((p) => p.email.toLowerCase() === String(args.email).toLowerCase()) ?? null;
       }
       if (op === 'mail.account') return { address: 'owner@corp.example', name: 'Owner' };
+      if (op === 'mail.list') return { items: [], more: false, capped: false, scan: null };
       if (op === 'create') {
         return {
           id: 'EV1', subject: args.subject, start: args.start, end: args.end, allDay: false, location: '', body: '',
@@ -77,6 +78,15 @@ function setup(opts: { signedIn?: boolean; modelReply?: 'create-meeting' | 'hand
   const engine = {
     complete: vi.fn(async ({ model }: { model: string }) => {
       engineStep++;
+      if (opts.modelReply === 'find-mail' && engineStep === 1) {
+        return {
+          message: {
+            role: 'assistant' as const, content: null,
+            tool_calls: [{ id: 'list-mail', type: 'function' as const, function: { name: 'outlook_list_messages', arguments: '{}' } }],
+          },
+          finishReason: 'tool_calls',
+        };
+      }
       if (opts.modelReply === 'hand-off' && engineStep === 1) {
         return {
           message: {
@@ -176,6 +186,32 @@ function setup(opts: { signedIn?: boolean; modelReply?: 'create-meeting' | 'hand
 
 beforeEach(() => {
   ipc.handlers.clear();
+});
+
+it.each([true, false])('routes the spoken sender to the approved Inbox lookup, directory match = %s', async found => {
+  const sender = { ...ISRAEL, name: 'Eran Bazel', email: 'eran@corp.example' };
+  const h = setup({ modelReply: 'find-mail', directory: found ? [sender] : [] });
+  try {
+    const text = 'חפש מיילים מערן בזל, ותראה אם יש לי משימות ממנו';
+    const plan = await h.invoke(A.ParseCommand, { text, voiceReplacements: DEFAULT_HYPER_VOICE_REPLACEMENTS });
+    expect(plan).toMatchObject({ intent: 'mail-search', missingTools: ['outlook_list_messages', 'outlook_read_message'],
+      people: [{ query: 'ערן בזל', role: 'from', selected: found ? sender : null }] });
+    const slot = plan.people[0];
+    const dispatched = await h.invoke(A.Dispatch, {
+      botId: plan.resolvedBot.id, targetRoomId: plan.targetRoomId, text: plan.cleanedCommand,
+      confirmedPeople: found ? [{ rawName: slot.rawName, sourceSpan: slot.sourceSpan, name: sender.name, email: sender.email }] : [],
+      enableMissingTools: plan.missingTools,
+    });
+    expect(dispatched.ok).toBe(true);
+    await h.runtime.idle();
+    const pending = h.store.listApprovals({ status: ['pending'] });
+    const from = found ? sender.email : 'ערן בזל';
+    expect(pending).toMatchObject([{ tool: 'outlook_list_messages', args: { from } }]);
+    expect(h.outlookRequests.some(request => request.op === 'mail.list')).toBe(false);
+    expect(await h.invoke(A.DecideApproval, { approvalId: pending[0]!.id, approved: true })).toEqual({ ok: true });
+    await h.runtime.idle();
+    expect(h.outlookRequests.filter(request => request.op === 'mail.list')).toMatchObject([{ args: { folder: 'inbox', from } }]);
+  } finally { h.unregister(); }
 });
 
 it('learns an explicitly chosen Hebrew voice match for the current account and reuses it without Outlook', async () => {

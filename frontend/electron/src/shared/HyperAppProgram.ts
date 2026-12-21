@@ -1,11 +1,13 @@
+import { hyperIsAppCode, hyperParseAppCode } from './HyperAppCode';
 import { evaluate, parseExpression, tokenize, walkAST } from '@openuidev/lang-core';
 import { z } from 'zod';
+import { HYPER_APP_ICONS_APP } from './HyperAppKitManifest';
 
 const title = z.string().trim().min(1).max(70);
 const unit = z.string().max(24);
 export const HyperAppHeader = z.object({
   name: z.string().trim().min(1).max(36),
-  icon: z.enum(['sun', 'moon', 'pulse', 'book', 'leaf', 'bolt', 'chart', 'wallet', 'check', 'clock', 'coffee', 'target', 'plane', 'music', 'heart', 'box', 'doc', 'users', 'grid', 'flag', 'pen', 'meeting']),
+  icon: z.enum(HYPER_APP_ICONS_APP),
   color: z.enum(['ocean', 'mint', 'berry', 'iris', 'amber', 'slate']),
   subtitle: z.string().trim().max(140),
 });
@@ -28,8 +30,10 @@ export const HyperAppWidgets = {
   HyperLog: z.object({ title, fields: z.array(title.regex(/^.+:(?:text|number|date|category)$/)).min(1).max(6), addLabel: title, unit }),
   HyperCalc: z.object({ title, inputs: z.array(title).min(1).max(5), formula: z.string().min(1).max(120), unit }),
   HyperProject: z.object({ title, filter: z.enum(['all', 'open', 'done', 'overdue', 'upcoming']) }),
+  HyperFiles: z.object({ title }),
 };
 export type HyperWidget = keyof typeof HyperAppWidgets;
+export type HyperWidgetProps<K extends HyperWidget> = z.infer<(typeof HyperAppWidgets)[K]>;
 export const HYPER_APP_LIMIT = 12_000;
 
 // The formula is an arithmetic OpenUI expression. Only single-letter references can read an input.
@@ -65,6 +69,8 @@ function validFormula(formula: string, count: number) {
 
 export interface HyperAppProgram extends HyperAppInfo {
   source: string;
+  /** The validated literals drive native components directly. No second interpretation of model output. */
+  props: Record<string, HyperWidgetProps<HyperWidget>>;
   widgets: { title: string; topics?: string[]; id: string; name: HyperWidget; fields?: string[]; items?: string[]; inputs?: string[] }[];
 }
 
@@ -84,6 +90,10 @@ const positional = (props: Record<string, unknown>) => JSON.stringify(Object.val
  * validated values so incomplete streams, actions, unreferenced calls and cycles never execute.
  */
 export function parseHyperApp(raw: string, partial = false): HyperAppProgram {
+  if (hyperIsAppCode(raw)) {
+    const code = hyperParseAppCode(raw);
+    return { ...code, source: JSON.stringify(code), props: {}, widgets: [] };
+  }
   if (raw.length > HYPER_APP_LIMIT) throw new Error('Shorten the app.');
   const lines = raw.split(/\r?\n/).map(line => line.trim()).filter(line => line && !line.startsWith('\x60\x60\x60'));
   const root = lines.shift()?.match(/^root\s*=\s*HyperApp\((.*),\s*\[([a-zA-Z0-9_,\s]+)\]\s*\)$/);
@@ -94,6 +104,7 @@ export function parseHyperApp(raw: string, partial = false): HyperAppProgram {
     throw new Error('Use 1 to 8 distinct short lowercase widget ids.');
   }
   const statements = new Map<string, { widget: HyperAppProgram['widgets'][number]; line: string }>();
+  const literals: HyperAppProgram['props'] = {};
   for (const line of lines) {
     const match = line.match(/^(\w+)\s*=\s*(\w+)\((.*)\)$/);
     if (!match && partial) continue;
@@ -101,6 +112,7 @@ export function parseHyperApp(raw: string, partial = false): HyperAppProgram {
     const id = match[1]!, name = match[2]! as HyperWidget;
     if (!ids.includes(id) || statements.has(id)) throw new Error('Match the root widget ids exactly.');
     const props = decode(HyperAppWidgets[name], match[3]!, name);
+    literals[id] = props as HyperWidgetProps<HyperWidget>;
     const widget: HyperAppProgram['widgets'][number] = { id, name, title: props.title as string };
     if (name === 'HyperAgenda') widget.topics = HyperAppWidgets.HyperAgenda.parse(props).topics;
     if (name === 'HyperCalc') {
@@ -117,7 +129,10 @@ export function parseHyperApp(raw: string, partial = false): HyperAppProgram {
   }
   if (!partial && statements.size !== ids.length) throw new Error('Define every referenced widget.');
   const ready = ids.filter(id => statements.has(id));
+  if (ready.filter(id => statements.get(id)!.widget.name === 'HyperFiles').length > 1) {
+    throw new Error('Include only one HyperFiles library.');
+  }
   const source = ['root = HyperApp(' + positional(header) + ',[' + ready.join(',') + '])', ...ready.map(id => statements.get(id)!.line)].join('\n');
   if (source.length > HYPER_APP_LIMIT) throw new Error('Shorten the app.');
-  return { ...header, widgets: ready.map(id => statements.get(id)!.widget), source };
+  return { ...header, widgets: ready.map(id => statements.get(id)!.widget), props: literals, source };
 }

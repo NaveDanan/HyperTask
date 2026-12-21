@@ -38,6 +38,9 @@ let brainFiles: HyperBotBrainFile[];
 let projectFiles: Record<string, HyperBotFileInfo[]>;
 const ok = <T,>(value: T) => ({ ok: true as const, value });
 const api = {
+  listTemplates: vi.fn(async () => ok<import('@shared/HyperBotTemplates').HyperBotTemplateItem[]>([])),
+  openTemplate: vi.fn(async () => ok(null)),
+  exportTemplate: vi.fn(async () => ok(true)),
   listFiles: vi.fn(async ({ projectId }: { botId: string; projectId?: string }) => ok(projectId ? projectFiles[projectId] ?? [] : botFiles)),
   listProjectFolders: vi.fn(async () => ok(Object.entries(projectFiles).map(([projectId, files]) => ({ projectId, files: files.length, size: 1 })))),
   openFolder: vi.fn(async (_: { botId: string; projectId?: string }) => ok(undefined)),
@@ -114,6 +117,24 @@ describe('HyperBotFilesView project folders', () => {
     await click(byLabel(container, 'Confirm delete brief.md'));
     expect(api.deleteFile).toHaveBeenCalledWith({ botId: 'scout', name: 'brief.md', projectId: P1 });
     expect(container.textContent).not.toContain('brief.md');
+  });
+
+  it('shows account templates as read-only copies and keeps a project named Templates separate', async () => {
+    projectNames.set(P2, 'Templates');
+    projectFiles[P2] = [{ name: 'Brief.docx', size: 25 }];
+    api.listTemplates.mockResolvedValueOnce(ok([{ templateId: 'artifact-template-brief', name: 'Brief', description: 'Sales', extension: 'docx', size: 90 }]));
+    const container = await mount();
+    expect(byLabel(container, 'Open folder Templates (' + P2.slice(0, 8) + ')')).toBeTruthy();
+    await click(byLabel(container, 'Open folder Templates'));
+    expect(container.textContent).not.toContain('Open bot folder');
+    expect(container.querySelector('[data-folder-action="delete"]')).toBeNull();
+    await click(byLabel(container, 'Open Brief.docx'));
+    await click(byLabel(container, 'Download Brief.docx'));
+    for (const action of [api.openTemplate, api.exportTemplate]) {
+      expect(action).toHaveBeenCalledWith({ botId: 'scout', templateId: 'artifact-template-brief' });
+    }
+    expect(api.openFile).not.toHaveBeenCalled();
+    expect(api.saveFile).not.toHaveBeenCalled();
   });
 
   it('keeps bot-file actions in the bot scope', async () => {

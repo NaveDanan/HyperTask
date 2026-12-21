@@ -1,0 +1,1 @@
+{ "hyperAgent": { "plan": { "title": "תוכנית עבודה", "pending": "ממתין", "in_progress": "בביצוע", "completed": "הושלם", "cancelled": "בוטל" } } }

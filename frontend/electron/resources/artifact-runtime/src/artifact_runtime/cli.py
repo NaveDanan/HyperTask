@@ -283,7 +283,10 @@ def _pdf(args: argparse.Namespace) -> dict[str, Any]:
             template = args.template.expanduser().resolve()
             if not template.exists():
                 raise ArtifactError(f"Template not found: {template}", code="file_not_found")
-            inherited = theme_fields(extract_theme(template))
+            # A presentation can supply typography and colors, but slide dimensions
+            # belong to DeckTheme and cannot be applied to a PDF page.
+            extracted = theme_fields(extract_theme(template))
+            inherited = {key: value for key, value in extracted.items() if key in Theme.model_fields}
             inherited.update(spec.theme.model_dump(exclude_unset=True, exclude_none=True))
             spec.theme = Theme.model_validate(inherited)
         result = build_pdf(spec, args.out, base_dir=args.spec.resolve().parent)

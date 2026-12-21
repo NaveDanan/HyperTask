@@ -1,11 +1,11 @@
 import { z } from 'zod';
-import { HYPER_ASSISTANT_MAX_PEOPLE, type HyperAssistantBotCandidate,
+import { HYPER_ASSISTANT_MAX_PEOPLE, hyperAssistantMissingTools, type HyperAssistantBotCandidate,
   type HyperAssistantIntent,
   type HyperAssistantLanguage,
   type HyperAssistantPersonSlot,
   type HyperVoiceCommandPlan,
 } from '@shared/HyperAssistant';
-import { hyperBotFindGroup, type HyperBotConfig, type HyperBotsRoom, type HyperBotsSettings, type HyperBotsToolName } from '@shared/HyperBots';
+import { hyperBotFindGroup, type HyperBotConfig, type HyperBotsRoom, type HyperBotsSettings } from '@shared/HyperBots';
 import {
   extractVoiceBotConversation,
   extractVoiceBotGroupTask,
@@ -14,9 +14,10 @@ import {
   hyperStripDiacritics,
 } from '@shared/HyperBotResolver';
 import { hyperFindPlainPersonSpan, hyperParseMentions, hyperSerializeMention } from '@shared/HyperPeopleMentions';
+import { HYPER_PERSON_SEPARATOR } from '@shared/HyperAssistantPeople';
 import { hyperApplyVoiceReplacements, type HyperVoiceReplacementRules } from '@shared/HyperVoiceReplacements';
 import { SettingsError } from './settings-error';
-import { HYPER_PERSON_NAME_WORD_LIMIT, hyperCleanPersonQuery, type HyperPeopleResolver } from './HyperPeopleResolver';
+import { HYPER_PERSON_NAME_WORD_LIMIT, hyperCleanPersonQuery, hyperMatchesNamePair, type HyperPeopleResolver } from './HyperPeopleResolver';
 
 // Hybrid bilingual (English + Hebrew + mixed) voice command parser.
 // Deterministic-first extraction of bot triggers, intent, and co-worker spans,
@@ -42,6 +43,10 @@ interface ExtractedSpan {
   explicitMention?: boolean;
   /** True when a Hebrew proclitic like `ל` was glued to the start of rawName (e.g. `לישראל ישראלי`). */
   hadGluedPrefix?: string;
+  /** Alternative reading of an attached ו, considered only after a complete name misses. */
+  possibleList?: [ExtractedSpan, ExtractedSpan];
+  /** A bare weekday before a time of day could also be a surname. */
+  possibleWeekday?: string;
 }
 
 const HEBREW_RE = /[\u0590-\u05FF]/g;
@@ -69,8 +74,22 @@ const EN_EMAIL_SEND =
 const HE_EMAIL_SEND =
   /(?:(?:תשלח|תשלחי|לשלוח|שלח|שלחי|תכתוב|תכתבי|לכתוב|כתוב|תנסח|לנסח|שישלח|שתשלח|תעביר|להעביר|העבר|תענה|לענות|תשיב|להשיב)[^.!?\n]*(?:מייל|אימייל|דוא"ל|דואל|דואר|הודעה)|(?:מייל|אימייל|דוא"ל|דואל)\s+(?:ל|אל\s))/u;
 
+// A read-state modifier can precede the sender or follow the name. Keep the same
+// grammar for finding the sender boundary and applying the Outlook filter.
+const HE_UNREAD = String.raw`ו?ש?(?:(?:עדיין|עוד|רק)\s+)?(?:(?:טרם|לא)\s+(?:נקרא(?:ו|ה|ות|ים)?|קראתי|קראנו)|(?:לא|בלתי)\s+קרוא(?:ים|ות|ה)?)(?:\s+עדיין)?`;
+const UNREAD_PATTERN = String.raw`(?:${HE_UNREAD}|unread|(?:that\s+)?I\s+haven['’]?t\s+read)(?=$|[\s,;.!?])`;
+const STARTS_UNREAD = new RegExp('^' + UNREAD_PATTERN, 'iu');
+const UNREAD_MODIFIER = new RegExp(String.raw`(?:^|[\s,])${UNREAD_PATTERN}`, 'iu');
+
+// Match a sender only after a mail noun. In particular the first mem of a standalone
+// name such as משה is never treated as the Hebrew preposition "from".
+const SENDER_CUE = new RegExp(String.raw`(?:\b(?:unread\s+)?(?:e-?mails?|mail|messages?)\s+from\s+|(?:א?י?מייל(?:ים)?|דוא["״]?ל|דואר|הודעות|הודעה)(?:\s+(?:חדשים|אחרונים|חדשות|אחרונות|שקיבלתי|שהגיעו|שהגיע|${HE_UNREAD})){0,3}\s+(?:מאת\s+|מ[-־–—]?\s+|(מ)[-־–—]?(?!חר(?:תיים)?(?:\s|$)|אתמול|השבוע|החודש|שבוע|חודש|היום|שלי|מנ[וה](?!\p{L}))(?=[\p{L}@])))`, 'iu');
+const MAIL_WRITE_VERB = /(?:\b(?:send|compose|forward|write|draft|reply)\b|(?:^|\s)(?:שלח|שלחי|תשלח|תשלחי|לשלוח|כתוב|העבר|השב|הגב)(?=\s|$))/iu;
+
 export function detectCommandIntent(text: string): HyperAssistantIntent {
   const clean = hyperStripDiacritics(text);
+  const sender = SENDER_CUE.exec(clean);
+  if (sender && !MAIL_WRITE_VERB.test(clean.slice(0, sender.index))) return 'mail-search';
   if (EN_MEETING_CREATE.test(clean) || HE_MEETING_CREATE.test(clean)) return 'meeting';
   if (EN_EMAIL_SEND.test(clean) || HE_EMAIL_SEND.test(clean)) return 'email';
   return 'general';
@@ -109,6 +128,34 @@ const NON_PERSON_SINGLE = new Set([
   'פגישה', 'מייל', 'אימייל', 'הודעה', 'יומן', 'טיוטה', 'שיחה', 'ישיבה', 'דוח', 'הדוח',
 ]);
 
+const PERSON_CLAUSE = /^(?:ו?(?:תראה|תראי|בדוק|תבדוק|תבדקי|תגיד|תגידי|תמצא|תמצאי|תסכם|תסכמי|הצג|אם|האם|יש|לגבי|תכתוב|תכתבי|תעדכן|תעדכני)|שהוא|שהיא|שצריך|שאני|שעליו|שעליה|שיש|שיביא|שישלח|שתשלח|שיזכור|שיזכיר|שהם|בעניין|בנדון|בקשר|ביחס|מתאריך|מאז|מהשבוע|מהחודש|משבוע|מיום|עכשיו|find|check|show|since|where|whose|who|ask|then)$/iu;
+
+const HE_TIME_UNIT = /^(?:דקה|דקות|שעה|שעתיים|שעות|יום|יומיים|ימים|שבוע(?:יים|ות)?|חודש(?:יים|ים)?|רבעון|רבעונים|שנה|שנתיים|שנים)$/u;
+const HE_TIME_COUNT = /^(?:[במל][-־–—]?)?(?:חצי|רבע|שני|שתי|שלו?ש|ארבע|חמי?ש|שי?ש|שבע|שמונ|תשע|עשר|עשרים|שלושים|ארבעים|חמישים|שישים|שבעים|שמונים|תשעים|מאה|כמה|מספר)(?:ה|ת)?$/u;
+const HE_TIME_CUE = /^(?:במהלך|במשך|בעוד|מלפני|לפני|החל|עד|בתאריך|מתחילת|מסוף|מ?אתמול|מ?שלשום|מ?אמש|מהבוקר|מהערב|לאחרונה)$/u;
+const HE_WEEKDAY = /^(?:ראשון|שני|שלישי|רביעי|חמישי|שישי|שבת)$/u;
+// Recognize a second instruction before interpreting a prefixed ו as a list separator.
+// Keep this lexical so actual names such as ותיק or ותד are not treated as commands.
+const HE_FOLLOW_UP = /^ו?(?:ת(?:זכיר|אמר|וודא|סביר|ודיע|ציע|וסיף|אשר|שלח|צרף)|ת?(?:בקש|שאל|מסור|ציין|פרט|ברר|דרוש|כתוב)|הזכר|הודע|הוסף|הצע|ודא)(?:י|ו)?$/u;
+
+const HE_SURNAME_PREFIX = /^(?:בי?ן|בת|בר|אבן)$/u;
+const HE_TIME_OF_DAY = /^(?:בבוקר|בצהריים|בערב|בלילה)$/u;
+
+function isHebrewNamePart(previous: string, word: string): boolean {
+  // שבת can also be a standalone surname, as in דנה שבת.
+  return word === 'שני' || (word === 'שבע' && previous === 'בת') ||
+    (word === 'שבת' && /[א-ת]/u.test(previous));
+}
+
+function startsHebrewTime(word: string, following: string): boolean {
+  // Count words can be names too (שני כהן). Require the unit in שני השבועות, בשלושת הימים, etc.
+  const token = word.replace(/^ו/u, '');
+  return HE_TIME_CUE.test(token) || HE_TIME_UNIT.test(token.replace(/^[במל]?ה?/u, '')) ||
+    (token.startsWith('ב') && HE_WEEKDAY.test(token.slice(1))) ||
+    (HE_WEEKDAY.test(token) && /^(?:הבאה?|הקרובה?|האחרונה?|שעברה?|ה[-־]?\d+)$/u.test(following)) ||
+    (HE_TIME_COUNT.test(token) && HE_TIME_UNIT.test(following.replace(/^ה/u, '')));
+}
+
 function isStopToken(token: string): boolean {
   const clean = hyperStripDiacritics(token).toLowerCase().replace(/^['".,!?;:()[\]-]+|['".,!?;:()[\]-]+$/g, '');
   if (!clean) return true;
@@ -124,8 +171,9 @@ function isValidPersonCandidate(phrase: string, explicitMention = false): boolea
   if (q.length < 2) return false;
   if (EMAIL_RE.test(q)) return true;
   const words = q.split(/\s+/u).filter(Boolean);
-  if (!words.length || words.length > 4) return false;
+  if (!words.length || words.length > HYPER_PERSON_NAME_WORD_LIMIT) return false;
   if (explicitMention) return /\p{L}/u.test(q);
+  if (q === 'שני') return true;
   if (words.length === 1 && NON_PERSON_SINGLE.has(words[0]!.toLowerCase())) return false;
   if (words.every((w) => isStopToken(w) || NON_PERSON_SINGLE.has(w.toLowerCase()))) return false;
   return true;
@@ -145,15 +193,16 @@ function extractPeopleFromPhrase(
   const tail = fullText.slice(phraseStart);
   // Match a complete email first so its dots and digits stay inside the recipient.
   const tokenRe = /[A-Za-z0-9_+%'!-]+(?:\.[A-Za-z0-9_+%'!-]+)*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+|[.!?\n\r;:()[\]{}<>]|[^\s,.!?;:()[\]{}<>]+|,/gu;
-  const rawTokens: Array<{ text: string; start: number; end: number }> = [];
+  type PersonToken = { text: string; start: number; end: number; possibleWeekday?: string };
+  const rawTokens: PersonToken[] = [];
   for (const m of tail.matchAll(tokenRe)) {
     if (/^[.!?\n\r;:()[\]{}<>]$/u.test(m[0])) break;
     rawTokens.push({ text: m[0], start: m.index, end: m.index + m[0].length });
   }
 
   // Group into segments separated by commas, "and", "&", or Hebrew "ו"
-  const segments: Array<{ tokens: Array<{ text: string; start: number; end: number }>; gluedPrefix?: string }> = [];
-  let current: Array<{ text: string; start: number; end: number }> = [];
+  const segments: Array<{ tokens: PersonToken[]; gluedPrefix?: string }> = [];
+  let current: PersonToken[] = [];
   let currentGlued = gluedPrefixChar;
 
   const flush = () => {
@@ -168,40 +217,60 @@ function extractPeopleFromPhrase(
     const tok = rawTokens[i]!;
     const stripped = hyperStripDiacritics(tok.text);
     const lower = stripped.toLowerCase();
-    if (current.length && tok.text.startsWith('@')) break;
+    if (role === 'from' && STARTS_UNREAD.test(hyperStripDiacritics(tail.slice(tok.start, tok.start + 80)))) break;
+    if (role === 'from' && /^(?:ו?רק|ו?שלא|שטרם|שעדיין)$/u.test(stripped)) break;
+    // Bare imperatives (בקשי, מסורי) are surnames too. Inside an uninterrupted
+    // name require a conjunction or future-tense verb before ending the phrase.
+    if ((current.length ? /^[ות]/u.test(stripped) : segments.length) && HE_FOLLOW_UP.test(stripped)) break;
+    const next = hyperStripDiacritics(rawTokens[i + 1]?.text ?? '');
+    const previous = hyperStripDiacritics(current.at(-1)?.text ?? '');
+    if (PERSON_CLAUSE.test(stripped) || startsHebrewTime(stripped, next)) break;
+    if (HE_WEEKDAY.test(stripped) && HE_TIME_OF_DAY.test(next)) {
+      // A second date clarifies שבת בבוקר של יום ראשון. Without that context,
+      // דנה שבת בבוקר needs a choice, while יעל בן שבת is a compound name.
+      const compound = stripped === 'שבת' && HE_SURNAME_PREFIX.test(previous);
+      const dateIndex = i + (hyperStripDiacritics(rawTokens[i + 2]?.text ?? '') === 'של' ? 3 : 2);
+      const separateDate = /^(?:ביום|יום|מחר|מחרתיים|היום|אתמול)$/u.test(hyperStripDiacritics(rawTokens[dateIndex]?.text ?? ''));
+      if (!isHebrewNamePart(previous, stripped) || (!compound && !separateDate && current.length !== 1)) break;
+      if (!compound && !separateDate) tok.possibleWeekday = next;
+    }
+    const afterVav = /^ו[א-ת]{2,}$/u.test(stripped) ? stripped.slice(1) : '';
+    if (afterVav && afterVav !== 'שני' && (HE_STOP_WORDS.has(stripped) || isStopToken(afterVav) || PERSON_CLAUSE.test(afterVav))) break;
+    // A following explicit address owns its own span, even with an attached
+    // Hebrew conjunction or repeated preposition (ו@ or ול @).
+    if (current.length && (/^(?:ו(?:גם|[למב])?)?@/u.test(stripped) ||
+        (/^ו(?:גם|[למב])?$/u.test(stripped) && next.startsWith('@')))) break;
     if (current.length && EMAIL_RE.test(current[0]!.text.replace(/^@/u, ''))) {
       flush();
       if (tok.text !== ',' && lower !== 'and' && tok.text !== '&' && stripped !== 'ו') break;
     }
 
     // Comma / conjunction separators between multiple people
-    if (tok.text === ',' || lower === 'and' || tok.text === '&' || stripped === 'ו') {
+    if (tok.text === ',' || lower === 'and' || tok.text === '&' || stripped === 'ו' ||
+      (role === 'from' && (lower === 'or' || stripped === 'או'))) {
       flush();
       continue;
     }
 
-    // Hebrew attached conjunction "ו" starting a second person (e.g. "ישראל ישראלי ודנה כהן" or "ישראל ישראלי ולדנה כהן")
-    if (
-      current.length >= 1 &&
-      /^ו[\u0590-\u05FF]{2,}$/u.test(stripped) &&
-      !isStopToken(stripped.slice(1))
-    ) {
-      // Split if we already have a full 2-word name OR if next token is also a Hebrew name word (making a 2-word second name)
-      const nextTok = rawTokens[i + 1];
-      const nextLooksLikeName = nextTok && /^[\u0590-\u05FF]{2,}$/u.test(hyperStripDiacritics(nextTok.text)) && !isStopToken(nextTok.text);
-      if (current.length >= 2 || nextLooksLikeName) {
-        flush();
-        // Strip leading "ו" (or "ול") from the token's offset when constructing the new span
-        const dropLen = /^ו[למב][\u0590-\u05FF]{2,}$/u.test(stripped) ? 2 : 1;
-        const glue = tok.text.slice(0, dropLen);
-        currentGlued = glue;
-        current.push({ text: tok.text.slice(dropLen), start: tok.start + dropLen, end: tok.end });
-        continue;
-      }
+    // Keep a possible boundary even for two single names. A ו can also
+    // belong to the surname, so both readings will be considered together.
+    if (afterVav && current.length && (current.length > 1 || isValidPersonCandidate(current[0]!.text, explicitMention))) {
+      flush();
+      const repeatedPrefix = role === 'to' ? 'ל' : role === 'from' ? 'מ' : '';
+      const repeated = repeatedPrefix && afterVav.startsWith(repeatedPrefix) && afterVav.length >= 3;
+      // Preserve the original offset through any niqqud on ו, ול or ומ.
+      const prefix = repeated ? /^ו\p{M}*[למ]\p{M}*/u : /^ו\p{M}*/u;
+      currentGlued = prefix.exec(tok.text)?.[0] ?? stripped.slice(0, repeated ? 2 : 1);
+      const start = tok.start + currentGlued.length;
+      current.push({ text: tok.text.slice(currentGlued.length), start, end: tok.end });
+      continue;
     }
 
     // Check stop word (e.g. "tomorrow", "at", "about", "מחר", "בשש", "על", "לגבי")
-    if (!(explicitMention && current.length === 0) && !EMAIL_RE.test(tok.text) && isStopToken(tok.text)) {
+    const possibleName = (current.length === 0 && (explicitMention || lower === 'may' ||
+      (stripped === 'שבת' && /^[א-ת]{2,}$/u.test(next) && !isStopToken(next)))) ||
+      isHebrewNamePart(previous, stripped);
+    if (!possibleName && !EMAIL_RE.test(tok.text) && isStopToken(tok.text)) {
       break;
     }
 
@@ -234,10 +303,79 @@ function extractPeopleFromPhrase(
       start,
       end,
       role,
+      ...(last.possibleWeekday && { possibleWeekday: last.possibleWeekday }),
       ...(seg.gluedPrefix ? { hadGluedPrefix: seg.gluedPrefix } : {}),
     });
   }
   return spans;
+}
+
+function hasListCue(left: ExtractedSpan, right: ExtractedSpan): boolean {
+  return hyperStripDiacritics(right.hadGluedPrefix ?? '').length > 1 || (left.query.includes(' ') && right.query.includes(' '));
+}
+
+// A fragment left after removing ו can fuzzy-match an unrelated name. For a
+// weak list cue, accept only confirmed aliases or words actually in a name.
+function hasNameEvidence(slot: HyperAssistantPersonSlot): boolean {
+  if (slot.cutShort || slot.error || slot.status === 'unresolved') return false;
+  if (slot.status === 'exact') return true;
+  const candidates = slot.selected ? [slot.selected] : slot.candidates;
+  const words = slot.query.toLowerCase().split(' ');
+  return candidates.some(person => {
+    const tokens = hyperCleanPersonQuery(person.name).toLowerCase().split(' ');
+    return words.every(word => tokens.includes(word));
+  });
+}
+
+/** Preserve possible surnames first, then let voice lookup also try the complete
+ * phrase across stronger list cues. Typed calls have no directory to disambiguate them. */
+function joinAttachedNames(text: string, parts: ExtractedSpan[], includeLists = false): ExtractedSpan[] {
+  const spans: ExtractedSpan[] = [];
+  for (const right of parts) {
+    const left = spans.at(-1);
+    const prefix = right.hadGluedPrefix;
+    if (left && !left.presetEmail && left.role === right.role && prefix?.startsWith('ו') &&
+      text.slice(left.end, right.start).trim() === prefix && (includeLists || !hasListCue(left, right))) {
+      // Retain the original spelling and offsets, including the ו but excluding a leading @.
+      const rawName = text.slice(left.end - left.rawName.length, right.end);
+      if (isValidPersonCandidate(rawName, left.explicitMention)) {
+        spans[spans.length - 1] = {
+          ...left, rawName, query: hyperCleanPersonQuery(rawName), end: right.end, possibleList: [left, right],
+        };
+        continue;
+      }
+    }
+    spans.push(right);
+  }
+  return spans;
+}
+
+type ResolvedSpan = { span: ExtractedSpan; slot: HyperAssistantPersonSlot };
+
+/** Dictation sometimes inserts a comma at a surname-first pause. Only combine two
+ * bare Hebrew tokens if both independent lookups identify the same full name.
+ * Never join mentions, repeated recipient cues, conjunctions or longer lists. */
+function reconcileSpokenComma(text: string, resolved: ResolvedSpan[]): ResolvedSpan[] {
+  if (resolved.length !== 2) return resolved;
+  const [first, second] = resolved as [ResolvedSpan, ResolvedSpan];
+  const { span: left } = first, { span: right } = second;
+  if (left.role !== right.role || right.hadGluedPrefix || !/^\s*,\s*$/u.test(text.slice(left.end, right.start)) ||
+      resolved.some(({ span }) => span.presetEmail || span.explicitMention || span.possibleList || !/^[א-ת]{2,}$/u.test(span.query))) return resolved;
+  const email = (address: string) => address.trim().toLowerCase();
+  const rightAddresses = new Set(second.slot.candidates.map(person => email(person.email)));
+  const common = first.slot.candidates.filter(person => rightAddresses.has(email(person.email)) &&
+    hyperMatchesNamePair(left.query, right.query, person));
+  if (!common.length) return resolved;
+  const onlyShared = resolved.every(({ slot }) => slot.candidates.every(person => common.some(candidate => email(candidate.email) === email(person.email))));
+  if (!onlyShared) return resolved;
+  const rawName = text.slice(left.start, right.end);
+  const query = left.query + ' ' + right.query;
+  const span = { ...left, rawName, query, end: right.end };
+  const cutShort = resolved.some(({ slot }) => slot.cutShort);
+  const error = first.slot.error || second.slot.error;
+  const selected = common.length === 1 && !cutShort && !error && first.slot.selected && second.slot.selected ? common[0]! : null;
+  return [{ span, slot: { id: first.slot.id, role: left.role, query, rawName, selected, candidates: common,
+    status: selected ? 'fuzzy' : 'ambiguous', ...(cutShort && { cutShort }), ...(error && { error }) } }];
 }
 
 interface CueRule {
@@ -249,6 +387,7 @@ interface CueRule {
 }
 
 const CUE_RULES: CueRule[] = [
+  { pattern: new RegExp(SENDER_CUE.source, 'giu'), role: 'from', intentOnly: 'mail-search', gluedPrefixGroup: 1 },
   // English meeting & invite cues
   { pattern: /\b(?:meeting|meet|sync|call|chat|appointment|session|catch[\s-]?up|1:1|one[\s-]on[\s-]one)\s+with\s+/giu, role: 'attendee' },
   { pattern: /\b(?:invite|inviting)\s+/giu, role: 'attendee' },
@@ -263,8 +402,8 @@ const CUE_RULES: CueRule[] = [
   { pattern: /(?:פגישה|ישיבה|שיחה|אירוע|זימון|להיפגש|ניפגש)\s+עם\s+/gu, role: 'attendee' },
   { pattern: /(?:להזמין|תזמין|תזמיני|הזמן|הזמיני|לזמן|תזמן|תזמני|זמן)\s+(?:את\s+)?/gu, role: 'attendee' },
   // Hebrew email cues: standalone "אל " / "ל- " / attached "ל" (e.g. "מייל לישראל ישראלי" or "מייל ל-Aaron")
-  { pattern: /(?:מייל|אימייל|דוא"ל|דואל|הודעה|דואר)\s+(?:אל\s+|ל[-–—]\s*)/gu, role: 'to' },
-  { pattern: /(?:מייל|אימייל|דוא"ל|דואל|הודעה|דואר)\s+(ל)(?=[\u0590-\u05FFA-Za-z]{2,})/gu, role: 'to', gluedPrefixGroup: 1 },
+  { pattern: /(?:מייל|אימייל|דוא["״]?ל|הודעה|דואר|תזכורת)(?:\s+(?:תזכורת|קצרה?|עדכון|דחופה?|בקשה|תודה|מעקב|נוסף|אישית?)){0,3}\s+(?:אל\s+|ל[-־–—]\s*|ל\s+|(ל)(?!גבי|שלוח|בקש|הזכיר|עדכן)(?=[\p{L}]{2,}|@))/gu, role: 'to', gluedPrefixGroup: 1 },
+  { pattern: /(?:^|\s)(?:שלח|שלחי|תשלח|תשלחי|לשלוח|כתוב|כתבי|תכתוב|תכתבי)\s+(?:אל\s+|ל[-־–—]\s*|ל\s+|(ל)(?!י(?:\s|$)|נו(?:\s|$))(?=[\p{L}]{2,}|@))/gu, role: 'to', gluedPrefixGroup: 1, intentOnly: 'email' },
   // Hebrew send/forward/reply cues with "אל " / "ל- " / attached "ל"
   { pattern: /(?:להעביר|תעביר|תעבירי|העבר|לענות|תענה|תעני|ענה|להשיב|תשיב)\s+(?:אל\s+|ל[-–—]\s*)/gu, role: 'to' },
   { pattern: /(?:להעביר|תעביר|תעבירי|העבר|לענות|תענה|תעני|ענה|להשיב|תשיב)\s+(ל)(?=[\u0590-\u05FFA-Za-z]{2,})/gu, role: 'to', gluedPrefixGroup: 1 },
@@ -284,20 +423,21 @@ export function extractPersonSpans(
   const spans: ExtractedSpan[] = [];
   const overlaps = (start: number, end: number) => spans.some((s) => start < s.end && end > s.start);
 
+  const defaultRole = intent === 'mail-search' ? 'from' : intent === 'email' ? 'to' : 'attendee';
   // 1. Existing serialized @[Name](mailto:email) tokens
   for (const part of hyperParseMentions(commandText)) {
     if (part.kind !== 'mention') continue;
     const { name, email } = part.person;
-    spans.push({ rawName: name, query: name, start: part.start, end: part.end, role: intent === 'email' ? 'to' : 'attendee', presetEmail: email });
+    spans.push({ rawName: name, query: name, start: part.start, end: part.end, role: defaultRole, presetEmail: email });
     if (spans.length > HYPER_ASSISTANT_MAX_PEOPLE) return spans;
   }
 
   // 2. Explicit `@Name` mentions in commandText (skipping emails and bot handles)
   for (let i = 0; i < commandText.length; i++) {
     if (commandText[i] !== '@') continue;
-    if (i > 0 && !/[\s([{"'׳״,;:]/.test(commandText[i - 1]!)) continue;
+    if (i > 0 && !/[\s([{"'׳״,;:]/.test(commandText[i - 1]!) && !peopleMentions?.has(i)) continue;
     if (overlaps(i, i + 1)) continue;
-    const extracted = extractPeopleFromPhrase(commandText, i + 1, intent === 'email' ? 'to' : 'attendee', undefined, true);
+    const extracted = extractPeopleFromPhrase(commandText, i + 1, defaultRole, undefined, true);
     const first = extracted[0];
     if (!first) continue;
     const fullStart = i;
@@ -307,11 +447,18 @@ export function extractPersonSpans(
     if (!overlaps(fullStart, fullEnd)) {
       spans.push({ ...first, start: fullStart, end: fullEnd, explicitMention: true });
       if (spans.length > HYPER_ASSISTANT_MAX_PEOPLE) return spans;
+      for (const part of extracted.slice(1)) {
+        if (!part.hadGluedPrefix?.startsWith('ו') || overlaps(part.start, part.end) ||
+          excludeBotHandles.has(('@' + part.query).toLowerCase())) break;
+        spans.push(part);
+        if (spans.length > HYPER_ASSISTANT_MAX_PEOPLE) return spans;
+      }
     }
   }
 
   // 3. Conversational EN & HE preposition / verb cues
   for (const rule of CUE_RULES) {
+    if (intent === 'mail-search' && rule.role !== 'from') continue;
     if (rule.intentOnly && rule.intentOnly !== intent) continue;
     rule.pattern.lastIndex = 0;
     let m: RegExpExecArray | null;
@@ -331,7 +478,59 @@ export function extractPersonSpans(
     }
   }
 
-  return spans.sort((a, b) => a.start - b.start);
+  return joinAttachedNames(commandText, spans.sort((a, b) => a.start - b.start));
+}
+
+/** Use the same person boundaries in typed chat and confirmed voice commands.
+ * A resolved directory address and unrelated filters from the model remain intact. */
+export function hyperOutlookPersonArguments(tool: 'outlook_list_messages' | 'outlook_search_people', args: unknown, text: string): unknown {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return args;
+  const input = args as Record<string, unknown>;
+  const listing = tool === 'outlook_list_messages';
+  if (listing && (input.folder === 'sent' || input.folder === 'drafts')) return args;
+  const key = listing ? 'from' : 'query';
+  const supplied = input[key];
+  if (supplied != null && typeof supplied !== 'string') return args;
+  const requested = typeof supplied === 'string' ? supplied.trim() : '';
+  const intent = detectCommandIntent(text);
+  if (intent !== 'mail-search' && (listing || intent !== 'email')) return args;
+  const cue = intent === 'mail-search' ? SENDER_CUE.exec(text) : null;
+  const command = cue ? text.slice(cue.index) : text.replace(/^@\S+\s+/u, '');
+  const spans = extractPersonSpans(command, intent, new Set());
+  if (spans.length !== 1) return args;
+  const person = spans[0]!;
+  if (cue && person.start !== cue[0].length) return args;
+  // Without a directory choice, treat a bare weekday before a time as a date.
+  // Keep explicit full filters and confirmed email addresses intact.
+  const nameOnly = person.possibleWeekday ? person.query.split(' ')[0]! : person.query;
+  const value = person.presetEmail || nameOnly;
+  if (!value || value.length > (listing ? 100 : 128)) return args;
+  // Do not take words from a subject, quoted message or follow-up task as read-state instructions.
+  const tail = command.slice(person.end).split(/(?:^|[\s,])(?:ו?(?:על|בנושא|לגבי|תראה|תראי|תבדוק|תבדקי|בדוק)|subject|about|regarding|and\s+check)(?=\s|$)|[.!?;\n]/iu, 1)[0]!;
+  const unread = listing && cue && (UNREAD_MODIFIER.test(hyperStripDiacritics(cue[0])) || UNREAD_MODIFIER.test(hyperStripDiacritics(tail)));
+  const filters = unread && (input.unreadOnly === false || input.unreadOnly === undefined) ? { ...input, unreadOnly: true } : input;
+  if (listing && EMAIL_RE.test(value)) return { ...filters, from: value };
+  if (listing && EMAIL_RE.test(requested)) return filters;
+  if (requested) {
+    // Repair a copied prefix or trailing clause only when it came from this exact request.
+    const words = (value: string) => hyperCleanPersonQuery(value).toLowerCase().replace(/\s*,\s*/gu, ' ');
+    const normalized = words(requested);
+    const name = nameOnly.toLowerCase();
+    const stripped = person.hadGluedPrefix && normalized.startsWith(person.hadGluedPrefix)
+      ? normalized.slice(person.hadGluedPrefix.length) : normalized;
+    if (person.possibleWeekday && [normalized, stripped].includes(person.query.toLowerCase())) {
+      return { ...filters, [key]: person.query };
+    }
+    const samePerson = [normalized, stripped].some(q => {
+      if (q === name || (q.startsWith(name + ' ') && words(command.slice(person.start)).startsWith(q))) return true;
+      // Restore whole missing name tokens from one clear Hebrew addressee only.
+      // A partial word, a possible list or a weekday reading isn't enough evidence.
+      return !person.possibleList && !person.possibleWeekday && name.startsWith(q + ' ') &&
+        /^[א-ת][א-ת'’״׳]*(?: [א-ת][א-ת'’״׳]*)+$/u.test(name);
+    });
+    if (!samePerson) return args;
+  }
+  return { ...filters, [key]: value };
 }
 
 const LlmRefinementSchema = z.object({
@@ -375,20 +574,7 @@ export function buildBotCandidate(
   };
 }
 
-export function computeMissingTools(
-  bot: Pick<HyperBotConfig, 'tools'> | null,
-  intent: HyperAssistantIntent,
-  hasPeople: boolean,
-): HyperBotsToolName[] {
-  if (!bot) return [];
-  const needed: HyperBotsToolName[] = [];
-  if (intent === 'meeting') needed.push('outlook_create_event');
-  if (intent === 'email') needed.push('outlook_send_message');
-  if ((intent === 'meeting' || intent === 'email' || hasPeople) && !bot.tools.includes('outlook_search_people')) {
-    needed.push('outlook_search_people');
-  }
-  return [...new Set(needed)].filter((t) => !bot.tools.includes(t));
-}
+export const computeMissingTools = hyperAssistantMissingTools;
 
 export class HyperVoiceCommandParser {
   private readonly peopleResolver: HyperPeopleResolver;
@@ -412,8 +598,8 @@ export class HyperVoiceCommandParser {
     // Keep replacement mentions marked while bot routing trims or rewrites the command.
     const { text, voiceReplacements } = input;
     let peopleMentionMarker: string | undefined;
-    if (voiceReplacements?.length) {
-      const literals = [text, ...voiceReplacements.flatMap(rule => rule.kind === 'text' ? [rule.text] : [])];
+    if (voiceReplacements?.length || text.includes('@')) {
+      const literals = [text, ...(voiceReplacements ?? []).flatMap(rule => rule.kind === 'text' ? [rule.text] : [])];
       peopleMentionMarker = '\uE000';
       while (literals.some(literal => literal.includes(peopleMentionMarker!))) peopleMentionMarker += '\uE001';
     }
@@ -421,7 +607,29 @@ export class HyperVoiceCommandParser {
     const command = voiceReplacements ? hyperApplyVoiceReplacements(text, voiceReplacements, peopleMentionMarker) : text;
     const restoredCommand = restoreMentions(command);
     if (restoredCommand.length > 20000) throw new SettingsError('format', 'The voice command is too long after replacements.');
-    const routingText = command.trim();
+    let routingText = command.trim();
+    // After an explicit address cue ("email to @Name"), even a near match to a
+    // bot handle belongs to the directory. Keep it out of fuzzy bot routing.
+    if (peopleMentionMarker && routingText.includes('@')) {
+      const intent = detectCommandIntent(routingText);
+      const positions = new Set<number>();
+      // Scan one bounded name at a time, using the same list separators as the editor.
+      const word = String.raw`[\p{L}\p{M}'’״׳־-]+`;
+      const list = new RegExp('@?' + word + '(?:\\s+' + word + '){0,' + (HYPER_PERSON_NAME_WORD_LIMIT - 1) +
+        '}?' + HYPER_PERSON_SEPARATOR + '(?=@)', 'iuy');
+      for (const rule of CUE_RULES) {
+        if (rule.intentOnly && rule.intentOnly !== intent) continue;
+        rule.pattern.lastIndex = 0;
+        for (const cue of routingText.matchAll(rule.pattern)) {
+          const start = cue.index + cue[0].length;
+          if (routingText[start] === '@') positions.add(start);
+          list.lastIndex = start;
+          while (list.test(routingText)) positions.add(list.lastIndex);
+        }
+      }
+      const marker = peopleMentionMarker;
+      routingText = routingText.replace(/@/gu, (sign, offset: number) => positions.has(offset) ? marker : sign);
+    }
     const rawText = restoredCommand.trim();
     const language = detectCommandLanguage(rawText);
     const warnings: string[] = [];
@@ -527,7 +735,7 @@ export class HyperVoiceCommandParser {
     // 4. Optional fast LLM refinement when deterministic extraction found no people on an action command
     //    or when the phrasing is complex and non-standard. Strictly bounded & failure-isolated.
     if (
-      this.refineWithLlm &&
+      this.refineWithLlm && intent !== 'mail-search' &&
       cleanedCommand.length >= 6 &&
       spans.length === 0 &&
       (intent === 'meeting' || intent === 'email' || cleanedCommand.split(/\s+/u).length >= 5)
@@ -545,12 +753,12 @@ export class HyperVoiceCommandParser {
               if (botHandleSet.has(('@' + llmName).toLowerCase())) continue;
               const loc = findSpanForLlmName(cleanedCommand, llmName);
               const query = hyperCleanPersonQuery(llmName);
-              if (!query || !isValidPersonCandidate(query)) continue;
-              const start = loc?.start ?? -1;
-              const end = loc?.end ?? -1;
-              if (start >= 0 && spans.some((s) => start < s.end && end > s.start)) continue;
+              // Never add a recipient unless the user actually spoke that name.
+              if (!loc || !query || !isValidPersonCandidate(query)) continue;
+              const { start, end } = loc;
+              if (spans.some((s) => start < s.end && end > s.start)) continue;
               spans.push({
-                rawName: loc?.rawName ?? llmName,
+                rawName: loc.rawName,
                 query,
                 start,
                 end,
@@ -570,45 +778,70 @@ export class HyperVoiceCommandParser {
       throw new SettingsError('format', 'A voice command can contain at most ' + HYPER_ASSISTANT_MAX_PEOPLE + ' recipients.');
     }
     const directoryDeadline = this.peopleResolver.commandDirectoryDeadline(spans.length);
-    const people: HyperAssistantPersonSlot[] = await Promise.all(
-      spans.map(async (span, idx): Promise<HyperAssistantPersonSlot> => {
-        const slotId = `person-${idx + 1}`;
-        const budget = this.peopleResolver.directoryBudget(directoryDeadline);
-        const sourceSpan = () => span.start < 0 ? undefined : {
-          start: span.start,
-          end: span.end,
-          text: cleanedCommand.slice(span.start, span.end),
+    const resolve = async (span: ExtractedSpan): Promise<ResolvedSpan[]> => {
+      const budget = this.peopleResolver.directoryBudget(directoryDeadline);
+      const id = `person-${span.start}`;
+      if (span.presetEmail) {
+        const person = await this.peopleResolver.lookupEmail(span.presetEmail, budget) ?? {
+          name: span.rawName, email: span.presetEmail, title: '', department: '', phone: '', office: '', company: '',
+          source: 'ad' as const,
         };
-        if (span.presetEmail) {
-          const lookedUp = await this.peopleResolver.lookupEmail(span.presetEmail, budget);
-          const person = lookedUp ?? {
-            name: span.rawName,
-            email: span.presetEmail,
-            title: '',
-            department: '',
-            phone: '',
-            office: '',
-            company: '',
-            source: 'ad' as const,
-          };
-          return {
-            id: slotId,
-            sourceSpan: sourceSpan(),
-            rawName: span.rawName,
-            query: span.query,
-            role: span.role,
-            status: 'exact',
-            selected: person,
-            candidates: [person],
-          };
+        return [{ span, slot: {
+          id, rawName: span.rawName, query: span.query, role: span.role,
+          status: 'exact', selected: person, candidates: [person],
+        } }];
+      }
+
+      // resolveMention can shorten a name. Never let it select just the first
+      // person before checking the complete candidate, including any learned alias.
+      // A general lookup can fall back to a given name. Never shorten an
+      // addressed Hebrew recipient to a different contact on a mail action.
+      const protectedName = span.possibleWeekday || (intent !== 'general' && /[א-ת]/u.test(span.query));
+      const slot = span.explicitMention && !span.possibleList && !protectedName
+        ? await this.peopleResolver.resolveMention(id, span.rawName, span.role, input.aliases, budget)
+        : await this.peopleResolver.resolveSlot(id, span.rawName, span.role, input.aliases, budget);
+      if (span.possibleWeekday) {
+        // Both readings share the original lookup deadline. Never preselect a
+        // different person just because only the shorter name was found.
+        const shortName = span.rawName.replace(/\s+\S+$/u, '');
+        const short = await this.peopleResolver.resolveSlot(id, shortName, span.role, input.aliases, budget);
+        if (!slot.candidates.length) {
+          return [{ span, slot: {
+            ...short, selected: null, status: short.candidates.length ? 'ambiguous' : 'unresolved',
+            cutShort: slot.cutShort || short.cutShort, error: slot.error || short.error,
+          } }];
         }
-        const slot = span.explicitMention
-          ? await this.peopleResolver.resolveMention(slotId, span.rawName, span.role, input.aliases, budget)
-          : await this.peopleResolver.resolveSlot(slotId, span.rawName, span.role, input.aliases, budget);
-        span.end -= span.rawName.length - slot.rawName.length;
-        return { ...slot, sourceSpan: sourceSpan() };
-      }),
-    );
+        // A prefix hit such as שניר for שני can suggest a person, but cannot
+        // consume the day. Deduplicate addresses separately from name evidence.
+        const day = span.query.split(' ').at(-1)!;
+        const surnameEmails = slot.candidates.filter(person => hyperMatchesNamePair(short.query, day, person))
+          .map(person => person.email.toLowerCase());
+        const shown = new Set(slot.candidates.map(person => person.email.toLowerCase()));
+        const others = short.candidates.filter(person => !shown.has(person.email.toLowerCase()));
+        return [{ span, slot: {
+          ...slot, status: 'ambiguous', selected: null, candidates: [...slot.candidates, ...others],
+          weekday: { suffix: span.rawName.slice(shortName.length), time: span.possibleWeekday, surnameEmails },
+          cutShort: slot.cutShort || short.cutShort, error: slot.error || short.error,
+        } }];
+      }
+      if (slot.cutShort && slot.status === 'fuzzy') {
+        return [{ span, slot: { ...slot, status: 'ambiguous', selected: null } }];
+      }
+      if (span.possibleList && slot.status === 'unresolved' && !slot.error && !slot.cutShort) {
+        const [left, right] = span.possibleList;
+        const parts = (await Promise.all([resolve(left), resolve(right)])).flat();
+        if (hasListCue(left, right) || parts.every(part => hasNameEvidence(part.slot))) return parts;
+      }
+      return [{ span, slot }];
+    };
+    const resolved = reconcileSpokenComma(cleanedCommand, (await Promise.all(joinAttachedNames(cleanedCommand, spans, true).map(resolve))).flat());
+    // Assign stable IDs and offsets only after deciding how many people were spoken.
+    const positioned = resolved.map(({ span, slot }, index) => {
+      const end = span.end - span.rawName.length + slot.rawName.length;
+      const sourceSpan = { start: span.start, end, text: cleanedCommand.slice(span.start, end) };
+      return { span: { ...span, end }, slot: { ...slot, id: `person-${index + 1}`, sourceSpan } };
+    });
+    const people = positioned.map(({ slot }) => slot);
 
     const directoryErrors = [...new Set(people.map((p) => p.error).filter((e): e is string => Boolean(e)))];
     warnings.push(...directoryErrors);
@@ -616,12 +849,7 @@ export class HyperVoiceCommandParser {
     // 6. Construct normalizedText (human-readable @bot + @Person) and canonicalText (@[Name](mailto:email))
     let normalizedBody = cleanedCommand;
     let canonicalBody = cleanedCommand;
-    const positioned = spans
-      .map((span, idx) => ({ span, slot: people[idx]! }))
-      .filter(({ span }) => span.start >= 0 && span.end > span.start)
-      .sort((a, b) => b.span.start - a.span.start);
-
-    for (const { span, slot } of positioned) {
+    for (const { span, slot } of positioned.reverse()) {
       const displayName = slot.selected?.name ?? slot.query;
       const needsLeadingSpace = Boolean(span.hadGluedPrefix) && span.start > 0 && !/\s/.test(cleanedCommand[span.start - 1]!);
       const pad = needsLeadingSpace ? ' ' : '';
@@ -633,19 +861,6 @@ export class HyperVoiceCommandParser {
       canonicalBody = canonicalBody.slice(0, span.start) + canonReplacement + canonicalBody.slice(span.end);
     }
 
-    // Append any LLM-extracted people whose span wasn't located verbatim in cleanedCommand
-    const unpositioned = spans
-      .map((span, idx) => ({ span, slot: people[idx]! }))
-      .filter(({ span }) => span.start < 0);
-    if (unpositioned.length) {
-      const normExtras = unpositioned.map(({ slot }) => `@${slot.selected?.name ?? slot.query}`).join(', ');
-      const canonExtras = unpositioned
-        .map(({ slot }) => (slot.selected ? hyperSerializeMention(slot.selected) : `@${slot.query}`))
-        .join(', ');
-      normalizedBody = `${normalizedBody} (${normExtras})`.trim();
-      canonicalBody = `${canonicalBody} (${canonExtras})`.trim();
-    }
-
     const handles = groupTask
       ? groupTask.botIds.map(id => availableBots.find(bot => bot.id === id)!.handle)
       : resolvedBot ? [resolvedBot.handle] : [];
@@ -653,7 +868,7 @@ export class HyperVoiceCommandParser {
     const canonicalText = [...handles, canonicalBody].join(' ').trim();
 
     // 7. Missing tools & confirmation requirement (User Decision A1: confirm people/bot/tools before dispatching)
-    const missingTools = computeMissingTools(resolvedBot, intent, people.length > 0);
+    const missingTools = computeMissingTools(resolvedBot, intent, people.length > 0, cleanedCommand);
     const requiresConfirmation =
       groupTask !== null ||
       people.length > 0 ||

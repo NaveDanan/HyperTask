@@ -1,11 +1,10 @@
 import { Check, Pencil, Plus, X } from 'lucide-react';
 import { useRef, useState, type InputHTMLAttributes } from 'react';
 import type { HyperRow } from '@shared/HyperAppOffice';
-import { useI18nStore, useTr } from '@/i18n';
+import { useAppTr } from './HyperAppLocale';
 
 export function useOffice() {
-  const { tr } = useTr();
-  const locale = useI18nStore(s => s.locale);
+  const { tr, locale } = useAppTr();
   const n = (value: number) => value.toLocaleString(locale, { maximumFractionDigits: 2 });
   const t = (key: string) => tr('hyperApps.' + key);
   const day = (date: string) => date && new Date(date + 'T12:00:00').toLocaleDateString(locale);

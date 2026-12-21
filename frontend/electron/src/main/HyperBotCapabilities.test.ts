@@ -841,12 +841,14 @@ it('lets the bot read and write its brain with its own tools: no approval, activ
   expect(brainFile(view, 'soul/words-he.md')).toContain('## Preferred words\n- "משימה", not "טאסק".');
   expect(brainFile(view, 'MEMORY.md')).toContain('- [Work](memory/work.md): projects and deadlines');
   expect(view.canUndo).toBe(true);
-  expect(complete.mock.calls[3]![0].messages.at(-1)!.content).toContain('The quote must be copied exactly from one of the owner');
-  expect(complete.mock.calls[4]![0].messages.at(-1)!.content).toContain('The quote must be about this change');
-  expect(complete.mock.calls[5]![0].messages.at(-1)!.content).toContain('Give quote');
+  // A planning reminder can follow the brain tool's result.
+  const lastToolResult = (turn: number) => complete.mock.calls[turn]![0].messages.findLast(message => message.role === 'tool')!.content;
+  expect(lastToolResult(3)).toContain('The quote must be copied exactly from one of the owner');
+  expect(lastToolResult(4)).toContain('The quote must be about this change');
+  expect(lastToolResult(5)).toContain('Give quote');
   expect(brainFile(view, 'memory/work.md')).not.toContain('invoice');
   expect(brainFile(view, 'memory/work.md')).not.toContain('external replies');
-  const read = JSON.parse(complete.mock.calls[6]![0].messages.at(-1)!.content as string);
+  const read = JSON.parse(lastToolResult(6) as string);
   expect(read.result.areas).toEqual(expect.arrayContaining([expect.objectContaining({ path: 'memory/work.md', summary: 'projects and deadlines' })]));
   expect(runtime.snapshot('dm-scout').memoryActivity?.map(row => row.summary)).toEqual(expect.arrayContaining(['Hyper-Bot: Created memory/work.md.']));
   // Manual: only a message that asks to remember, forget or change something supports a write.
@@ -878,13 +880,18 @@ it('reviews the thread after the reply, records activity, and loads the brain in
   const workspace = new HyperBotWorkspace(dir);
   let settle: (output: ReturnType<typeof reply>) => void = () => {};
   const reflected = new Promise<ReturnType<typeof reply>>(resolve => { settle = resolve; });
+  let signalReviewStarted!: () => void;
+  const reviewStarted = new Promise<void>(resolve => { signalReviewStarted = resolve; });
   const complete = vi.fn<HyperBotsEngine['complete']>()
-    .mockResolvedValueOnce(reply('Understood.')).mockReturnValueOnce(reflected).mockResolvedValue(reply('Done.'));
+    .mockResolvedValueOnce(reply('Understood.'))
+    .mockImplementationOnce(() => { signalReviewStarted(); return reflected; })
+    .mockResolvedValue(reply('Done.'));
   const runtime = new HyperBotsRuntime({ store, workspace, engine: { complete }, tools: new HyperBotsTools(hyperBotFileTools(workspace)), defaultModel: async () => 'model' });
   const roomId = 'dm-scout';
   const text = 'I prefer concise weekly summaries and a warm tone.';
   await runtime.post({ roomId, text, clientMessageId: randomUUID() });
-  await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(2));
+  await reviewStarted;
+  expect(complete).toHaveBeenCalledTimes(2);
   expect(runtime.snapshot(roomId).messages.at(-1)?.text).toBe('Understood.');
   expect(runtime.snapshot(roomId).runs.at(-1)?.status).toBe('done');
   expect(runtime.snapshot(roomId).memoryActivity).toBeUndefined();

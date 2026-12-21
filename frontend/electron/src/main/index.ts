@@ -1,3 +1,4 @@
+import { registerHyperAppScheme, registerHyperAppSandboxHost } from './HyperAppSandboxHost';
 import { HyperCloudClient } from './HyperCloudClient';
 import { HyperCloudJournal } from './HyperCloudJournal';
 import { HyperCloudWorker } from './HyperCloudWorker';
@@ -19,6 +20,7 @@ import { HyperOutlookPresence } from './HyperOutlookPresence';
 import { HyperOutlookWindows } from './HyperOutlookPresenceWindows';
 import { registerHyperOutlookPresenceIpc } from './HyperOutlookPresenceIpc';
 import { registerHyperOutlookIpc } from './HyperOutlookIpc';
+import { HyperOutlookSignatures } from './HyperOutlookSignatures';
 import { hyperHubSummaryTransport } from './hyper-task-hub/HyperHubSummaryTransport';
 import { HyperHubJiraCredentials, HyperHubNewsletterConnection, registerHyperTaskHubIpc } from './hyper-task-hub/HyperTaskHubIpc';
 import { hyperClassifyBrowserReturn } from './HyperBrowserReturn';
@@ -131,6 +133,8 @@ const core = new CoreProcess(coreBinaryPath(appRoot, app.isPackaged));
 // Document pages and Hyper-Bot save HyperDocuments through one serialized, version-checked writer in this process.
 const requestCore = hyperCoreWithDocumentWrites(hyperCoreWithGeneralKanban(core.request.bind(core), () => prefs.get('lastOpenedSpaceId')));
 const hyperOutlook = new HyperOutlookBridge();
+const hyperSignatures = new HyperOutlookSignatures(path.join(supportDirectory(), 'outlook-signatures'),
+  path.join(app.getPath('appData'), 'Microsoft', 'Signatures'), hyperOutlook);
 const hyperNodTunnel = new HyperNodTunnel();
 const hyperDevJwt = new HyperDevJwtBootstrap({ packaged: app.isPackaged, rendererUrl: process.env.ELECTRON_RENDERER_URL, enabled: process.env.HYPER_DEV_JWT_ENABLED, sessionFile: process.env.HYPER_DEV_JWT_SESSION_FILE });
 const hyperKeycloak = new HyperKeycloak(url => shell.openExternal(url), (url, init) => net.fetch(url, init));
@@ -346,7 +350,7 @@ async function openMainTarget(target?: HyperDesktopOpenMainTarget): Promise<void
 }
 
 let artifactBridge: HyperArtifactBridge | undefined;
-/** Artifact Runtime (Python) for styled Office/PDF files; its virtual environment lives in userData when packaged. */
+/** Windows ships an isolated interpreter. Other platforms keep the writable environment in userData. */
 function hyperArtifactBridge() {
   artifactBridge ??= new HyperArtifactBridge({
     isPackaged: app.isPackaged,
@@ -354,6 +358,11 @@ function hyperArtifactBridge() {
     environmentDir: path.join(app.getPath('userData'), 'artifact-runtime', '.venv'),
   });
   return artifactBridge;
+}
+
+async function botIdentity() {
+  await startCore();
+  return hyperBotsReadIdentity((event, payload) => core.request(event, payload));
 }
 
 /**
@@ -374,7 +383,7 @@ function createHyperBots(newsletter: HyperNewsletterConnection) {
   };
   hyperBots = new HyperBotsHub({
     directory: path.join(supportDirectory(), 'hyper_bots', 'users'),
-    identity: async () => { await startCore(); return hyperBotsReadIdentity((event, payload) => core.request(event, payload)); },
+    identity: botIdentity,
     // Jira and native task tools are bound to the account that owns the bot runtime.
     create: (user, stateFile) => {
       const store = new HyperBotsStore(stateFile); store.seedHyperDistributionSkill();
@@ -390,7 +399,7 @@ function createHyperBots(newsletter: HyperNewsletterConnection) {
       // Saved artifact templates live in <account>/artifact-templates (new folder; existing data paths are unchanged).
       const artifactTemplates = new HyperBotArtifactTemplates(directory);
       const projectDocuments = new HyperBotsProjectDocuments(requestCore, user.key, HYPER_BOTS_PROJECT_DOCUMENT_OPENUI);
-      return new HyperBotsRuntime({ store, engine, defaultModel, workspace, vault, resolveProject,
+      return new HyperBotsRuntime({ store, engine, defaultModel, workspace, vault, resolveProject, artifactTemplates,
         liveExcel: signal => hyperBotExcelLivePrepare(hyperArtifactBridge(), { signal }),
         // Task Hub's working week (days, hours, breaks, days off, zone) for every bot's planning and scheduling.
         workWeek: () => hyperCoreHost.taskHub?.workWeek?.(user.key) ?? null,
@@ -400,7 +409,7 @@ function createHyperBots(newsletter: HyperNewsletterConnection) {
           ...hyperBotArtifactTemplateTools(workspace, hyperArtifactBridge(), artifactTemplates, resolveProject),
           ...hyperBotExcelLiveTools(hyperArtifactBridge()),
           ...hyperBotVaultTools(vault, netFetch),
-          ...hyperBotsOutlookTools(hyperOutlook),
+          ...hyperBotsOutlookTools(hyperOutlook, address => hyperSignatures.selected(user.key, address)),
           ...hyperBotsJiraTools({ access: () => jira(user), fetch: netFetch }),
           ...hyperBotsNewsletterTools({ access: () => newsletter.access(user.key), fetch: netFetch }),
           ...hyperBotsProjectTools(projectTasks, { documents: projectDocuments, workspace }),
@@ -447,7 +456,9 @@ function registerIpc() {
   newsletter.changed = taskHub.newsletterChanged;
   core.on('exit', taskHub.invalidate);
   calendar.meetings = taskHub.meetingIds;
-  registerHyperOutlookIpc(hyperOutlook, trustedWindows, calendar);
+  registerHyperOutlookIpc(hyperOutlook, trustedWindows, calendar, {
+    store: hyperSignatures, owner: async () => (await botIdentity())?.key,
+  });
   registerHyperOutlookPresenceIpc(hyperOutlookPresence, trustedWindows);
   registerHyperEntraIpc(() => mainWindow);
   app.once('before-quit', registerHyperAppsIpc(() => mainWindow, new HyperBotsOpenAIEngine({
@@ -748,7 +759,9 @@ if (!app.requestSingleInstanceLock()) {
     else focusWindow();
   });
 
+  registerHyperAppScheme();
   app.whenReady().then(async () => {
+    registerHyperAppSandboxHost(trustedWindows);
     // SelfHostedPolicy.installNetworkPolicy: no request may reach Hypertask hosted services.
     session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
       callback({ cancel: isVendorUrl(details.url) });

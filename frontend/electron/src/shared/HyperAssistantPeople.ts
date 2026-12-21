@@ -1,7 +1,29 @@
-import type { HyperAssistantConfirmedPerson, HyperAssistantPersonSlot } from './HyperAssistant';
+import type { HyperAssistantConfirmedPerson, HyperAssistantPerson, HyperAssistantPersonSlot } from './HyperAssistant';
 import { hyperFindPlainPersonSpan, hyperParseMentions, hyperSerializeMention } from './HyperPeopleMentions';
 
-const personSeparator = /^(?:\s*,(?:\s*(?:and|&|ו[למב]?))?|\s+(?:and|&|ו[למב]?))\s*$/iu;
+// Routing and the confirmation editor must agree on which words join addresses.
+export const HYPER_PERSON_SEPARATOR = String.raw`(?:\s*,(?:\s*(?:and|&|ו(?:גם|[למב])?))?|\s+(?:and|&|ו(?:גם|[למב])?))\s*`;
+const personSeparator = new RegExp('^' + HYPER_PERSON_SEPARATOR + '$', 'iu');
+
+export function hyperCandidateUsesWeekday(slot: HyperAssistantPersonSlot, person: HyperAssistantPerson): boolean {
+  return !!slot.weekday && !slot.weekday.surnameEmails.includes(person.email.toLowerCase()) &&
+    !person.name.split(/\s+/u).includes(slot.weekday.suffix.trim());
+}
+
+/** Preview and dispatch must replace exactly the same portion of the command. */
+export function hyperConfirmedVoicePeople(slots: readonly HyperAssistantPersonSlot[]): HyperAssistantConfirmedPerson[] {
+  return slots.flatMap(slot => {
+    if (!slot.selected) return [];
+    const { name, email } = slot.selected;
+    let { rawName, sourceSpan } = slot;
+    if (slot.weekday && hyperCandidateUsesWeekday(slot, slot.selected)) {
+      const length = slot.weekday.suffix.length;
+      rawName = rawName.slice(0, -length);
+      if (sourceSpan) sourceSpan = { ...sourceSpan, end: sourceSpan.end - length, text: sourceSpan.text.slice(0, -length) };
+    }
+    return [{ slotId: slot.id, name, email, rawName, sourceSpan }];
+  });
+}
 
 export function hyperRemoveAssistantPerson(text: string, slots: readonly HyperAssistantPersonSlot[], slotId: string) {
   const span = slots.find((slot) => slot.id === slotId)?.sourceSpan;

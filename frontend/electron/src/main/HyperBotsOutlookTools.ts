@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { HyperBotsCardRow, HyperBotsDelivery, HyperBotsToolName } from '@shared/HyperBots';
 import { HyperPeopleResolver } from './HyperPeopleResolver';
+import type { HyperSignature } from '@shared/HyperOutlookSignatures';
+import { hyperSignaturePayload, hyperSignaturePreview } from './HyperOutlookSignatures';
 import { HyperBotsToolError, HYPER_BOTS_MAX_RESULT, type HyperBotsBinding, type HyperBotsTool } from './HyperBotsRuntime';
 import { HyperOutlookLost, type HyperOutlookBridge } from './HyperOutlookBridge';
 import { HyperOutlookMailCursor, type HyperOutlookArgs, type HyperOutlookOp, type HyperOutlookValues } from './HyperOutlookSchema';
@@ -440,7 +442,16 @@ const shownTargets = (targets: MailTarget[]) => targets.map(t => [t.id, t.folder
 const shownFolder = (f: { id: string; name: string; path: string }) => [f.id, f.name, f.path];
 
 /** Every Outlook tool HyperBots offers. Bots get only the ones ticked for them in Bot settings. */
-export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundTool[] {
+export function hyperBotsOutlookTools(bridge: HyperBotsOutlook, selectedSignature?: (address: string) => Promise<HyperSignature | undefined>): HyperBotsBoundTool[] {
+  async function signMail(from: Account, card: HyperBotsCardRow[], binding: unknown[]) {
+    const selected = await selectedSignature?.(from.address);
+    if (!selected) return { fingerprint: fingerprint(binding), signature: undefined };
+    checkOutlookText(selected);
+    const signature = hyperSignaturePayload(selected);
+    const preview = hyperSignaturePreview(selected);
+    card.push(row('Signature', preview, { long: true }));
+    return { fingerprint: fingerprint([...binding, preview, signature]), signature };
+  }
   const peopleResolver = new HyperPeopleResolver(bridge);
   const header = (id: string) => outlook(bridge, 'mail.read', { id, maxChars: 0 });
   const event = (id: string) => outlook(bridge, 'event.get', { id });
@@ -636,7 +647,7 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
           unreadOnly: { type: 'boolean', description: 'Only unread messages (default false)' },
           since: { type: 'string', description: 'Only messages received (drafts: created) at or after this ISO datetime, in whole seconds' },
           before: { type: 'string', description: 'Only messages received (drafts: created) before this ISO datetime, in whole seconds' },
-          from: { type: 'string', maxLength: 100, description: 'Sender name or address contains this text' },
+          from: { type: 'string', maxLength: 100, description: 'Filter in Outlook by exact SMTP address or sender name. Multiple name words match in either order. In Hebrew remove the attached from prefix מ, keeping the full name.' },
           subject: { type: 'string', maxLength: 100, description: 'Subject contains this text' },
           cursor: { type: 'string', maxLength: 4096, description: 'The nextCursor of the previous page, unchanged; leave out for the newest messages' },
           max: { type: 'integer', minimum: 1, maximum: 50, description: 'Maximum messages (default 10)' },
@@ -662,7 +673,8 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
         const page = await outlook(bridge, 'mail.list', { folder: a.folder ?? 'inbox', unreadOnly: a.unreadOnly ?? false, since: a.since ?? null, before: a.before ?? null,
           from: a.from ?? '', subject: a.subject ?? '', after: a.cursor ?? null, max: a.max ?? 10, preview: a.preview ?? true });
         // A page capped before it got past the cursor has nothing to continue from: an error, never an empty result.
-        if (page.capped && !page.scan) throw new HyperBotsToolError('refused', MAIL_STUCK);
+        if (page.capped && !page.scan) throw new HyperBotsToolError('refused', page.cappedBy === 'time'
+          ? 'Outlook could not finish a first result within this page’s time limit. Narrow the sender, subject or date range and retry. No result was established.' : MAIL_STUCK);
         // A page continues right after the last message it returns: pages follow newest second first and, within a
         // second, the message key, so the cursor is that message's second and the key the script sorted it by. A page too
         // long to store is shortened here, never by dropping mail the cursor would then pass over; a single message too
@@ -678,7 +690,10 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
             else if (page.busy) notes.push(MAIL_BUSY);
           } else if (page.capped) {
             next = page.scan;
-            notes.push(page.cappedBy === 'check' ? MAIL_CHECKED : MAIL_LOOKED);
+            notes.push(page.cappedBy === 'time' ? 'Outlook stopped this page before timing out. Continue with nextCursor and the same filters, even if this page is empty.' : page.cappedBy === 'check' ? MAIL_CHECKED : MAIL_LOOKED);
+          }
+          if (!items.length && !next && !a.cursor && a.from && !a.from.includes('@')) {
+            notes.push('No sender name matched these filters. A directory may list this person in another language. If available, use outlook_search_people and retry with the verified email address. Ask the owner to choose if several people match.');
           }
           if (page.unreadable) {
             notes.push(`Outlook gave no ${page.byCreation ? 'creation' : 'received'} time for ${plural(page.unreadable, 'message')} in this stretch of the folder, so ${page.unreadable === 1 ? 'it was' : 'they were'} left out; the owner can find ${page.unreadable === 1 ? 'it' : 'them'} in Outlook.`);
@@ -931,7 +946,7 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
     }),
     writeTool({
       name: 'outlook_send_message', schema: SendArgs, delivery: true,
-      description: 'Write a new plain-text email from the owner\'s Outlook account. Use draftOnly for drafts. Email addresses only; no attachments.',
+      description: 'Write a new plain-text email from the owner\'s Outlook account. Omit signatures, which HyperTask handles. Use draftOnly for drafts. Email addresses only; no attachments.',
       parameters: {
         type: 'object', additionalProperties: false, required: ['to', 'subject', 'body'],
         properties: {
@@ -946,17 +961,18 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
         const from = await account(bridge);
         const display = enrichRecipients(bridge, [...a.to, ...a.cc]);
         const card = [fromRow(from), ...recipientRows(a.to, a.cc, from.address, 'To', 'Cc', display), row('Subject', a.subject), row('Message', a.body, { long: true })];
-        return { ...acting('outlookMailAs', from.address), fingerprint: fingerprint(['send', identity(from)]), card, account: from, extra: null };
+        const { fingerprint, signature } = await signMail(from, card, ['send', identity(from)]);
+        return { ...acting('outlookMailAs', from.address), fingerprint, card, account: from, extra: { signature } };
       },
       async perform(a, p, delivery) {
-        const done = await outlook(bridge, 'mail.send', { to: a.to, cc: a.cc, subject: a.subject, body: a.body, delivery, account: p.account.address });
+        const done = await outlook(bridge, 'mail.send', { to: a.to, cc: a.cc, subject: a.subject, body: a.body, delivery, account: p.account.address, ...p.extra });
         return { result: delivery === 'draft' ? 'Saved in Outlook Drafts; the owner will send it from Outlook.' : 'Sent.', ...done };
       },
     }),
     writeTool({
       name: 'outlook_reply_message', schema: ReplyArgs, delivery: true,
       targets: a => [a.id],
-      description: 'Reply (or reply all) to an Outlook message. Your plain text goes above the quoted original.',
+      description: 'Reply (or reply all) to an Outlook message. Your plain text goes above the quoted original. Omit signatures, which HyperTask handles.',
       parameters: {
         type: 'object', additionalProperties: false, required: ['id', 'body'],
         properties: { id: { type: 'string', description: 'Message id from outlook_list_messages' }, body: { type: 'string', maxLength: 20000, description: 'Plain-text reply' }, replyAll: { type: 'boolean', description: 'Reply to everyone (default false)' } },
@@ -969,17 +985,18 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
         const display = enrichRecipients(bridge, [...to.to, ...to.cc]);
         const card = [fromRow(from), row(a.replyAll ? 'Reply all to' : 'Reply to', target(m)), ...recipientRows(to.to, to.cc, from.address, 'To', 'Cc', display), row('Message', a.body, { long: true })];
         const recipients = [...to.to, ...to.cc].map(x => x.toLowerCase()).sort();
-        return { ...acting('outlookMailAs', from.address), fingerprint: fingerprint(['reply', identity(from), m.id, m.version, a.replyAll, recipients]), card, account: from, extra: { expect: [...to.to, ...to.cc], version: m.version } };
+        const { fingerprint, signature } = await signMail(from, card, ['reply', identity(from), m.id, m.version, a.replyAll, recipients]);
+        return { ...acting('outlookMailAs', from.address), fingerprint, card, account: from, extra: { expect: [...to.to, ...to.cc], version: m.version, signature } };
       },
       async perform(a, p, delivery) {
-        const done = await outlook(bridge, 'mail.reply', { id: a.id, replyAll: a.replyAll, body: a.body, delivery, account: p.account.address, expect: p.extra.expect, version: p.extra.version });
+        const done = await outlook(bridge, 'mail.reply', { id: a.id, replyAll: a.replyAll, body: a.body, delivery, account: p.account.address, ...p.extra });
         return { result: delivery === 'draft' ? 'Saved in Outlook Drafts; the owner will send it from Outlook.' : 'Sent.', ...done };
       },
     }),
     writeTool({
       name: 'outlook_forward_message', schema: ForwardArgs, delivery: true,
       targets: a => [a.id],
-      description: 'Forward an Outlook message (with its attachments) to new recipients, with an optional note above it. Forwarding an invitation forwards the meeting.',
+      description: 'Forward an Outlook message (with its attachments) to new recipients, with an optional note above it. Omit signatures, which HyperTask handles. Forwarding an invitation forwards the meeting.',
       parameters: {
         type: 'object', additionalProperties: false, required: ['id', 'to'],
         properties: {
@@ -997,10 +1014,11 @@ export function hyperBotsOutlookTools(bridge: HyperBotsOutlook): HyperBotsBoundT
         const card = [fromRow(from), row(m.kind === 'meeting_request' ? 'Forwarding invitation' : 'Forwarding', target(m)), ...recipientRows(a.to, a.cc, from.address, 'To', 'Cc', display)];
         if (m.hasAttachments) card.push(row('Attachments', 'Its attachments are forwarded too', { tone: 'warning' }));
         if (a.body) card.push(row('Note', a.body, { long: true }));
-        return { ...acting('outlookMailAs', from.address), fingerprint: fingerprint(['forward', identity(from), m.id, m.version]), card, account: from, extra: m.version };
+        const { fingerprint, signature } = await signMail(from, card, ['forward', identity(from), m.id, m.version]);
+        return { ...acting('outlookMailAs', from.address), fingerprint, card, account: from, extra: { version: m.version, signature } };
       },
       async perform(a, p, delivery) {
-        const done = await outlook(bridge, 'mail.forward', { id: a.id, to: a.to, cc: a.cc, body: a.body, delivery, account: p.account.address, version: p.extra });
+        const done = await outlook(bridge, 'mail.forward', { id: a.id, to: a.to, cc: a.cc, body: a.body, delivery, account: p.account.address, ...p.extra });
         return { result: delivery === 'draft' ? 'Saved in Outlook Drafts; the owner will send it from Outlook.' : 'Sent.', ...done };
       },
     }),

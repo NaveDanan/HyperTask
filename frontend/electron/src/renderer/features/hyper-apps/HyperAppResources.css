@@ -1,0 +1,50 @@
+.hyper-apps {
+  .ha-toolbar { flex-wrap: wrap }
+  .ha-toolbar select { font-size: 13px; padding-block: 6px }
+  .ha-customize { overflow-y: auto; min-height: 0; flex: 1; padding: 0 3px; font-size: 13px }
+  .ha-design, .ha-fields, .ha-columns { display: grid; gap: 8px; min-width: 0 }
+  .ha-design { margin-block: 8px; grid-template-columns: minmax(0, 1fr) }
+  .ha-design .ha-row { gap: 4px }
+  .ha-design button { padding: 6px 7px }
+  .ha-design select { max-width: 70% }
+  .ha-columns select { max-width: 42% }
+  .ha-fields { background: var(--muted); padding: 10px; border-radius: 12px }
+  .ha-fields label { display: grid; gap: 4px }
+  .ha-fields label:has(input[type=checkbox]) { display: flex; gap: 10px }
+  .ha-fields input, .ha-fields textarea, .ha-fields select { color: var(--foreground) }
+  .ha-widgets .ha-resources { min-width: 0; flex: 1 1 100%; margin-block: 0 }
+  .ha-resources {
+    border-block: 1px solid color-mix(in srgb, var(--foreground) 14%, transparent);
+    padding-block: 8px; margin-block: -6px 20px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px;
+    .ha-scroll { max-height: 245px }
+    .ha-scroll + .ha-file-preview { margin-block-start: 4px }
+    .ha-line { padding-block: 4px; font-size: 13px }
+    .ha-line:first-child { border-top: none }
+    p { font-size: 13px; margin: 0 }
+    p[role=alert] { color: var(--destructive) }
+    pre {
+      overflow: auto; max-height: 290px; white-space: pre-wrap; overflow-wrap: anywhere;
+      font: inherit; line-height: 1.55; padding: 16px; border: 1px solid var(--border);
+      background: var(--card); border-radius: 12px; user-select: text;
+    }
+    button[aria-expanded=true], button[aria-pressed=true] { background: var(--wash); color: color-mix(in srgb, var(--ink) 56%, var(--foreground)) }
+    .ha-upload { margin-inline-start: auto; background: var(--card); border: 1px solid var(--border) }
+    .ha-upload:hover { border-color: var(--ink) }
+    .ha-thumb { width: 38px; height: 38px; flex: none; object-fit: cover; border-radius: 8px; background: var(--wash) }
+    input[hidden] { display: none }
+  }
+  .ha-source, .ha-file-preview { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) }
+  .ha-source-item {
+    flex: 1 1 0; justify-content: start; text-align: start; overflow-wrap: anywhere; min-width: 0;
+    span { min-width: 0 }
+    small { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-weight: 400 }
+  }
+  .ha-row > .ha-source-item { flex-shrink: 1 }
+  .ha-resource-bar { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: 13px }
+  .ha-resource-bar button { overflow-wrap: anywhere; text-align: start }
+  .ha-file-preview {
+    img { display: block; width: 100%; height: auto; object-fit: contain; max-height: 350px; border-radius: 12px }
+    a { display: flex; align-items: center; gap: 7px; font-size: 13px; text-decoration: underline; overflow-wrap: anywhere }
+  }
+  .ha-design button[aria-pressed=true] { background: var(--wash) }
+}

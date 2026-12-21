@@ -1,12 +1,17 @@
 import { z } from 'zod';
 import { parseHyperApp, type HyperAppProgram } from '@shared/HyperAppProgram';
 
+const activity = z.enum(['inspect', 'edit', 'validate', 'repair', 'finish', 'generate']);
 const record = z.object({
   id: z.uuid(),
   createdAt: z.number().default(0),
   source: z.string(),
   projectId: z.string().optional(),
-  history: z.array(z.object({ request: z.string(), answer: z.string() })),
+  locale: z.enum(['he', 'en-US']).optional(),
+  history: z.array(z.object({
+    request: z.string(), answer: z.string(), model: z.string().optional(),
+    activity: z.array(activity).optional(), duration: z.number().optional(),
+  })),
   data: z.record(z.string(), z.unknown()),
 });
 
@@ -24,10 +29,18 @@ export function hyperReviseAppData(data: HyperSavedApp['data'], current: HyperAp
   const revised = { ...data };
   for (const before of current.widgets) {
     const after = next.widgets.find(w => w.id === before.id && w.name === before.name);
-    // Reject revisions that orphan populated office widgets, even if the model changed just the id.
+    // Reject revisions that orphan populated widgets, even if the model changed just the id.
     const key = before.name.slice(5).toLowerCase() + ':' + before.id;
     if (!after && ['HyperAgenda', 'HyperActions', 'HyperReview', 'HyperWriting', 'HyperMatrix',
-      'HyperStatus', 'HyperRisks', 'HyperRaci'].includes(before.name) && Object.hasOwn(data, key)) return undefined;
+      'HyperStatus', 'HyperRisks', 'HyperRaci', 'HyperNote', 'HyperList', 'HyperCounter'].includes(before.name) &&
+      Object.hasOwn(data, key)) {
+      const value = data[key];
+      if ((before.name === 'HyperNote' && value === '') || (Array.isArray(value) && !value.length)) delete revised[key];
+      else return undefined;
+    }
+    if (!after && before.name === 'HyperTimer') {
+      for (const stored of Object.keys(data)) if (stored.startsWith(key + ':')) delete revised[stored];
+    }
     const calc = 'calc:' + before.id;
     const values = data[calc];
     const inputs = before.inputs;

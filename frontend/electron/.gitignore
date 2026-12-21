@@ -1,4 +1,6 @@
 .cache/
+.qa-baseline/
+.qa-check/
 node_modules/
 out/
 dist/

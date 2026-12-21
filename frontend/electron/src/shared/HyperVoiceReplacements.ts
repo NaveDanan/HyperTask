@@ -49,6 +49,11 @@ export function hyperApplyVoiceReplacements(
     for (const match of transcript.matchAll(pattern)) {
       const start = match.index;
       const end = start + match[1]!.length;
+      // The default "look for" and "חפש את" shortcuts normally introduce a person.
+      // Leave an actual mail search intact so neither the preview nor dispatch calls it @emails.
+      const searchShortcut = (phrase === 'חפש את' && replacement === 'חפש @') ||
+        (phrase.toLowerCase() === 'look for' && replacement === 'look @');
+      if (searchShortcut && /^(?:e-?mails?|mail|messages?|ה?(?:אי?מיילים|מיילים|מייל|אימייל|דוא["״]?ל|דואר|הודעות|הודעה))(?=\s|$)/iu.test(transcript.slice(end))) continue;
       if (occupied.subarray(start, end).includes(1)) continue;
       occupied.fill(1, start, end);
       matches.push({ start, end, replacement });

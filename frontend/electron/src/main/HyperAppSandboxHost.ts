@@ -1,0 +1,45 @@
+import { ipcMain, protocol } from 'electron';
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { HyperAppsChannel } from '@shared/HyperApps';
+import { HYPER_APP_CODE_LIMIT, hyperParseAppCode } from '@shared/HyperAppCode';
+import { hyperAppSandboxDocument } from '@shared/HyperAppSandbox';
+import type { HyperTrustedWindowRegistry } from './HyperTrustedWindows';
+import { toIpcResult } from './settings-error';
+
+export function registerHyperAppScheme() {
+  protocol.registerSchemesAsPrivileged([{ scheme: 'hyper-app', privileges: { standard: true, secure: true } }]);
+}
+/** A separate response policy avoids weakening the desktop renderer's CSP to
+ * execute app scripts. Source documents are memory-only and bound to their owner. */
+export function registerHyperAppSandboxHost(trusted: HyperTrustedWindowRegistry) {
+  const pages = new Map<string, { html: string; owner: number }>();
+  const guarded = new WeakSet<object>();
+  protocol.handle('hyper-app', request => {
+    const url = new URL(request.url);
+    const page = url.hostname === 'sandbox' ? pages.get(url.pathname.slice(1)) : undefined;
+    return new Response(page?.html ?? '', { status: page ? 200 : 404, headers: {
+      'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
+    } });
+  });
+  const schema = z.strictObject({ source: z.string().max(HYPER_APP_CODE_LIMIT), locale: z.enum(['he', 'en-US']), theme: z.enum(['light', 'dark']) });
+  ipcMain.handle(HyperAppsChannel.openSandbox, (event, raw) => toIpcResult(async () => {
+    if (!trusted.isTrustedSender(event)) throw new Error('Untrusted window.');
+    const input = schema.parse(raw), channel = randomUUID(), key = randomUUID();
+    const owner = event.sender.id;
+    if (!guarded.has(event.sender)) {
+      guarded.add(event.sender);
+      const clean = () => { for (const [id, page] of pages) if (page.owner === owner) pages.delete(id); };
+      event.sender.once('destroyed', clean); event.sender.on('did-navigate', clean);
+      event.sender.on('will-frame-navigate', navigation => {
+        if (!navigation.isMainFrame && !(navigation.url.startsWith('hyper-app://sandbox/') && pages.has(new URL(navigation.url).pathname.slice(1)))) navigation.preventDefault();
+      });
+    }
+    const own = [...pages.entries()].filter(([, page]) => page.owner === owner);
+    for (const [id] of own.slice(0, Math.max(0, own.length - 7))) pages.delete(id);
+    // file: message events serialize their origin as null, unlike WebFrameMain.origin.
+    const hostOrigin = new URL(event.sender.getURL()).origin;
+    pages.set(key, { owner, html: hyperAppSandboxDocument(hyperParseAppCode(input.source), { channel, hostOrigin, locale: input.locale, theme: input.theme }) });
+    return { url: 'hyper-app://sandbox/' + key, channel };
+  }));
+}

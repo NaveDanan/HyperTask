@@ -9,6 +9,11 @@ const entry = z.string().regex(/^[A-Fa-f0-9]{2,2048}$/);
 const email = z.email().max(320);
 const recipients = z.array(email).max(20);
 const delivery = z.enum(['send', 'draft']);
+// Constructed from a local, account-bound signature in main. Never a renderer or model argument.
+const signature = z.strictObject({
+  text: z.string().max(5000), html: z.string().max(1024 * 1024),
+  images: z.array(z.strictObject({ cid: z.string().regex(/^hyper-[0-9a-f-]+-\d@signature$/), mime: z.enum(['image/png', 'image/jpeg']), data: z.base64().max(350000) })).max(4),
+}).optional();
 // A message's content hash (HyperOutlookScript Hyper-MailVersion): a reply or forward is approved for this content only.
 const version = z.string().regex(/^[0-9A-F]{64}$/);
 const content = z.strictObject({ subject: z.string().trim().min(1).max(255), start: dateTime, end: dateTime, allDay: z.boolean(), location: z.string().max(2048), body: z.string().max(8192) });
@@ -78,6 +83,7 @@ export const HyperOutlookArgs = {
   'event.delete': z.strictObject({ id, send: z.boolean(), account: email, expect: instant }),
   'event.forward': z.strictObject({ id, to: recipients.min(1), comment: z.string().max(8192), account: email, expect: instant }),
   'mail.account': z.undefined(),
+  'mail.signatureDefault': z.strictObject({ account: email }),
   // Filters are dates and booleans only; from/subject are matched in PowerShell, never put into an Outlook filter string.
   // after continues from a cursor (newest first); preview false skips reading each message's text.
   'mail.list': z.strictObject({ folder: mailFolder, unreadOnly: z.boolean(), since: instant.nullable(), before: instant.nullable(), from: z.string().max(200), subject: z.string().max(200),
@@ -103,12 +109,12 @@ export const HyperOutlookArgs = {
   'mail.read': z.strictObject({ id: entry, maxChars: z.number().int().min(0).max(20000) }),
   'mail.deleteTarget': z.strictObject({ id: entry }),
   'mail.delete': z.strictObject({ id: entry, folder: entry, account: email, expect: instant }),
-  'mail.send': z.strictObject({ to: recipients.min(1), cc: recipients, subject: z.string().trim().min(1).max(255).refine(value => !/[\r\n]/.test(value), 'The subject must be one line.'), body: z.string().max(20000), delivery, account: email }).refine(fewRecipients, 'At most 20 recipients.'),
+  'mail.send': z.strictObject({ to: recipients.min(1), cc: recipients, subject: z.string().trim().min(1).max(255).refine(value => !/[\r\n]/.test(value), 'The subject must be one line.'), body: z.string().max(20000), signature, delivery, account: email }).refine(fewRecipients, 'At most 20 recipients.'),
   // The exact recipients Outlook's Reply / Reply All gives (Reply-To included): an unsaved reply, discarded at once.
   'mail.recipients': z.strictObject({ id: entry, replyAll: z.boolean() }),
   // expect: the recipients the owner approved; any other reply is discarded unsent.
-  'mail.reply': z.strictObject({ id: entry, replyAll: z.boolean(), body: z.string().trim().min(1).max(20000), delivery, account: email, expect: z.array(z.string().max(1024)).max(50), version }),
-  'mail.forward': z.strictObject({ id: entry, to: recipients.min(1), cc: recipients, body: z.string().max(20000), delivery, account: email, version }).refine(fewRecipients, 'At most 20 recipients.'),
+  'mail.reply': z.strictObject({ id: entry, replyAll: z.boolean(), body: z.string().trim().min(1).max(20000), signature, delivery, account: email, expect: z.array(z.string().max(1024)).max(50), version }),
+  'mail.forward': z.strictObject({ id: entry, to: recipients.min(1), cc: recipients, body: z.string().max(20000), signature, delivery, account: email, version }).refine(fewRecipients, 'At most 20 recipients.'),
   // id: a calendar event (from list/event.get) or an invitation message (from mail.list/mail.read).
   'meeting.respond': z.strictObject({ id, response: z.enum(['accept', 'tentative', 'decline']), comment: z.string().max(8192), proposed: z.strictObject({ start: instant, end: instant }).nullable(), delivery, account: email, expect: instant })
     .refine(value => !value.proposed || value.response !== 'accept', 'A new time can be proposed only with tentative or decline.')
@@ -179,6 +185,10 @@ export const HyperOutlookValues = {
   'event.delete': z.null(),
   'event.forward': z.strictObject({ mode: z.enum(['organizer', 'invitation']), to: z.array(z.string().max(1024)).max(200) }),
   'mail.account': z.strictObject({ address: z.string().max(320), name: z.string().max(1024) }),
+  'mail.signatureDefault': z.strictObject({
+    name: z.string().max(255), text: z.string().max(10000), html: z.string().max(524288),
+    images: z.array(z.strictObject({ cid: z.string().max(512), data: z.base64().max(350000) })).max(4),
+  }),
   // Each item's at and key are its place in the order pages follow (its sort time in UTC, to the second, and the key made
   // from the id the scan read), which is what a cursor after it holds; scan is where a capped scan stopped (null when it
   // got no further than the cursor); cappedBy says which limit stopped it (look: items looked at, check: messages
@@ -187,7 +197,7 @@ export const HyperOutlookValues = {
   // is longer than the 2,048 characters an id may hold, as read or when opened again for the page); busy says the page stopped right before a message Outlook could not open, or an
   // item it could not read (more is then true).
   'mail.list': z.strictObject({ items: z.array(HyperOutlookMailSummarySchema.extend({ at: instant, key: HyperOutlookMailCursor.shape.key })).max(50), more: z.boolean(), capped: z.boolean(),
-    cappedBy: z.enum(['look', 'check']).nullable().default(null), scan: HyperOutlookMailCursor.nullable(),
+    cappedBy: z.enum(['look', 'check', 'time']).nullable().default(null), scan: HyperOutlookMailCursor.nullable(),
     unreadable: z.number().int().nonnegative().default(0), unusable: z.number().int().nonnegative().default(0), byCreation: z.boolean().default(false), busy: z.boolean().default(false) })
     .refine(page => !page.busy || (page.more && page.items.length > 0), 'A busy page holds the messages before the one Outlook could not open.'),
   'mail.folders': z.strictObject({ folders: z.array(HyperOutlookMailFolderSchema).max(300), truncated: z.boolean() }),

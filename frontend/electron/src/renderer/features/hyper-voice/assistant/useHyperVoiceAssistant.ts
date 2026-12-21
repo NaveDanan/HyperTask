@@ -1,16 +1,16 @@
-import { tr, useTr } from '@/i18n';
+import { tr, useI18nStore, useTr } from '@/i18n';
+import { hyperLocalVoiceOptions } from '@shared/hyper-voice/HyperAssistantVocabulary';
 import type { TrOptions } from '@/i18n/translator';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   HyperAssistantBotCandidate,
-  HyperAssistantConfirmedPerson,
   HyperAssistantDispatchInput,
-  HyperAssistantIntent,
   HyperAssistantPerson,
   HyperAssistantPersonSlot,
   HyperVoiceCommandPlan,
 } from '@shared/HyperAssistant';
-import { hyperRemoveAssistantPerson } from '@shared/HyperAssistantPeople';
+import { hyperAssistantMissingTools } from '@shared/HyperAssistant';
+import { hyperConfirmedVoicePeople, hyperRemoveAssistantPerson } from '@shared/HyperAssistantPeople';
 import { hyperApplyVoiceReplacements, type HyperVoiceReplacementRules } from '@shared/HyperVoiceReplacements';
 import type {
   HyperBotsApproval,
@@ -115,21 +115,7 @@ export function createHyperVoiceVadTracker(startedAt: number, config: HyperVoice
 }
 
 /** Computes Outlook tools missing on a chosen bot for the parsed intent & people slots. */
-export function computeMissingToolsForBot(
-  bot: HyperAssistantBotCandidate | null,
-  intent: HyperAssistantIntent,
-  hasPeople: boolean,
-): HyperBotsToolName[] {
-  if (!bot) return [];
-  const missing: HyperBotsToolName[] = [];
-  const has = (tool: HyperBotsToolName) => bot.tools.includes(tool);
-  if (intent === 'meeting' && !has('outlook_create_event')) missing.push('outlook_create_event');
-  if (intent === 'email' && !has('outlook_send_message')) missing.push('outlook_send_message');
-  if ((intent === 'meeting' || intent === 'email' || hasPeople) && !has('outlook_search_people')) {
-    missing.push('outlook_search_people');
-  }
-  return missing;
-}
+export const computeMissingToolsForBot = hyperAssistantMissingTools;
 
 /** Determines whether the overlay should resist auto-dismiss on window blur. */
 export function isVoiceAssistantPinned(phase: HyperVoiceAssistantPhase): boolean {
@@ -671,6 +657,7 @@ export function useHyperVoiceAssistant() {
       speechSilenceFiltering: settings.speechSilenceFiltering,
     };
 
+    let localOptions = recordingOptions;
     let streamingSession: (VoiceStreamingSession & { readonly feed: (pcm: Float32Array) => void }) | undefined;
     let recordingUriToDelete: string | null = null;
     let vadTracker: ReturnType<typeof createHyperVoiceVadTracker> | null = null;
@@ -715,7 +702,7 @@ export function useHyperVoiceAssistant() {
           const result = await runEnvironmentSpeech(
             provider
               ? transcribeCloudPcm(provider, pcm, recordingOptions, hasAudioConsent, model)
-              : transcribeEnvironmentPcm(pcm, recordingOptions, hasAudioConsent),
+              : transcribeEnvironmentPcm(pcm, localOptions, hasAudioConsent),
             { signal },
           );
           throwIfVoiceTranscriptionAborted(signal);
@@ -753,6 +740,12 @@ export function useHyperVoiceAssistant() {
               recordingOptions.speechLanguage,
             )
           : 'auto';
+        if (!status.languages || status.languages.includes('he')) {
+          const assistant = window.hypertask?.assistant;
+          localOptions = await hyperLocalVoiceOptions(recordingOptions, useI18nStore.getState().locale,
+            assistant?.listVoiceNames ? () => assistant.listVoiceNames() : undefined);
+          throwIfVoiceTranscriptionAborted(options.signal);
+        }
         const nativeStreaming = status.supportsStreaming && settings.speechStreaming;
         const locale =
           !nativeStreaming && status.supportsTranslation && recordingOptions.speechTranslateToEnglish
@@ -765,7 +758,7 @@ export function useHyperVoiceAssistant() {
 
         const stream = openSpeechStream({
           canSend: hasAudioConsent,
-          options: recordingOptions,
+          options: localOptions,
           signal: options.signal,
           onText: (text) => {
             if (gen === generationRef.current) setPreview(text);
@@ -905,7 +898,7 @@ export function useHyperVoiceAssistant() {
   const selectCandidateForSlot = useCallback((slotId: string, person: HyperAssistantPerson) => {
     const context = plan?.voiceAliasContext;
     const slot = plan?.people.find(value => value.id === slotId);
-    if (context && slot && /[\u05d0-\u05ea]/u.test(slot.query)) {
+    if (context && slot && !slot.weekday && /[\u05d0-\u05ea]/u.test(slot.query)) {
       const { name, email, source } = person;
       void window.hypertask?.assistant?.learnVoiceName({ context, slotId, person: { name, email, source } })
         .catch(error => setStatusNotice(normalizeError(error)));
@@ -972,10 +965,11 @@ export function useHyperVoiceAssistant() {
     null;
 
   const missingTools: HyperBotsToolName[] = plan
-    ? computeMissingToolsForBot(selectedBot, plan.intent, peopleSlots.length > 0)
+    ? computeMissingToolsForBot(selectedBot, plan.intent, peopleSlots.length > 0, plan.cleanedCommand)
     : [];
 
-  const unresolvedCount = peopleSlots.filter((slot) => !slot.selected).length;
+  // A sender can be found directly in cached Outlook mail even if the directory is offline.
+  const unresolvedCount = peopleSlots.filter((slot) => !slot.selected && !(slot.role === 'from' && slot.status === 'unresolved')).length;
 
   // Step 2: dispatch confirmed plan to Hyper-Bot and track live run & Outlook approvals
   const syncExecutionSnapshot = useCallback(
@@ -1080,19 +1074,7 @@ export function useHyperVoiceAssistant() {
     const target = groupBotIds ? { botIds: groupBotIds } : selectedBot ? { botId: selectedBot.id } : null;
     if (!target) return;
 
-    const confirmedPeople: HyperAssistantConfirmedPerson[] = peopleSlots.flatMap((slot) =>
-      slot.selected
-        ? [
-            {
-              slotId: slot.id,
-              rawName: slot.rawName,
-              sourceSpan: slot.sourceSpan,
-              name: slot.selected.name,
-              email: slot.selected.email,
-            },
-          ]
-        : [],
-    );
+    const confirmedPeople = hyperConfirmedVoicePeople(peopleSlots);
 
     try {
       const result = await api.dispatch({

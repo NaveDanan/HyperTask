@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import { Eye, EyeOff, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
-import { hyperEfforts, hyperOverride, type HyperEffort, type HyperModel } from '@shared/HyperModels';
+import { hyperEditedOverride, hyperEfforts, hyperOverride, type HyperEffort, type HyperModel, type HyperRegistry } from '@shared/HyperModels';
+import { hyperKnownEfforts } from '@shared/HyperReasoning';
 import { HyperModelBadges } from '@/components/HyperModelPicker';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -8,7 +9,8 @@ import { Switch } from '@/components/ui/switch';
 import { Input } from '@/components/ui/input';
 import { useTr } from '@/i18n';
 
-function HyperModelDialog({ initial, models, close, apply }: {
+function HyperModelDialog({ initial, models, reported, close, apply }: {
+  reported?: HyperEffort[];
   initial: HyperModel; models: HyperModel[]; close: () => void; apply: (model: HyperModel) => void;
 }) {
   const { tr } = useTr();
@@ -16,10 +18,11 @@ function HyperModelDialog({ initial, models, close, apply }: {
   const [model, set] = useState(initial);
   const id = useId();
   const duplicate = !initial.id && models.some(m => m.id === model.id.trim());
+  const supported = reported ?? hyperKnownEfforts(model.id.trim()) ?? hyperEfforts;
   const levels = model.efforts ?? [];
   function toggle(level: HyperEffort) {
-    const efforts = hyperEfforts.filter(v => v === level ? !levels.includes(v) : levels.includes(v));
-    set({ ...model, efforts, defaultEffort: model.defaultEffort && efforts.includes(model.defaultEffort) ? model.defaultEffort : efforts[0] });
+    const efforts = supported.filter(v => v === level ? !levels.includes(v) : levels.includes(v));
+    set({ ...model, efforts, defaultEffort: model.defaultEffort && efforts.includes(model.defaultEffort) ? model.defaultEffort : undefined });
   }
   return <Dialog open onOpenChange={open => !open && close()}>
     <DialogContent className="max-h-[90vh] overflow-auto sm:max-w-lg">
@@ -34,26 +37,27 @@ function HyperModelDialog({ initial, models, close, apply }: {
         <div className="grid grid-cols-2 gap-3">
           <label className="flex flex-col gap-1.5">{t('id')}
             <Input required dir="ltr" spellCheck={false} autoFocus={!initial.id} maxLength={200} readOnly={!!initial.id}
-              value={model.id} onChange={e => set({ ...model, id: e.target.value })} />
+              value={model.id} onChange={e => set({ ...model, id: e.target.value, efforts: hyperKnownEfforts(e.target.value.trim()), defaultEffort: undefined })} />
           </label>
           <label className="flex flex-col gap-1.5">{t('display')}
             <Input dir="auto" maxLength={100} value={model.name ?? ''} placeholder={model.id} onChange={e => set({ ...model, name: e.target.value })} />
           </label>
         </div>
         {duplicate && <p role="alert" className="text-destructive">{t('duplicate')}</p>}
-        <fieldset className="space-y-3">
+        {supported.length > 0 && <fieldset className="space-y-3">
           <legend className="font-medium">{t('levels')}</legend>
           <div className="flex flex-wrap gap-1.5">
-            {hyperEfforts.map(level => <Button key={level} type="button" size="sm" variant={levels.includes(level) ? 'default' : 'outline'}
+            {supported.map(level => <Button key={level} type="button" size="sm" variant={levels.includes(level) ? 'default' : 'outline'}
               aria-pressed={levels.includes(level)} onClick={() => toggle(level)}>{t(level)}</Button>)}
           </div>
           {levels.length > 0 && <label className="flex items-center justify-between">{t('default')}
-            <select className="rounded-md border bg-background px-2 py-1" value={model.defaultEffort ?? levels[0]}
-              onChange={e => set({ ...model, defaultEffort: e.target.value as HyperEffort })}>
+            <select className="rounded-md border bg-background px-2 py-1" value={model.defaultEffort ?? ''}
+              onChange={e => set({ ...model, defaultEffort: levels.find(level => level === e.target.value) })}>
+              <option value="">{t('auto')}</option>
               {levels.map(level => <option key={level} value={level}>{t(level)}</option>)}
             </select>
           </label>}
-        </fieldset>
+        </fieldset>}
         <div className="divide-y border-t">
           {(['fast', 'images', 'tools'] as const).map(key => <div key={key} className="flex items-center justify-between gap-3 py-2.5">
             <label htmlFor={id + key} className="grow">{t(key)}
@@ -71,7 +75,8 @@ function HyperModelDialog({ initial, models, close, apply }: {
   </Dialog>;
 }
 
-export function HyperEndpointModels({ models, overrides, disabled, refresh, change }: {
+export function HyperEndpointModels({ models, overrides, reported, disabled, refresh, change }: {
+  reported?: HyperRegistry['primary']['reported'];
   models: HyperModel[]; overrides: HyperModel[]; disabled: boolean; refresh: () => void;
   change: (overrides: HyperModel[], added?: string, removed?: string) => void;
 }) {
@@ -96,13 +101,17 @@ export function HyperEndpointModels({ models, overrides, disabled, refresh, chan
           <div className="flex items-center">
             <Button size="icon-sm" variant="ghost" disabled={disabled} title={t('edit')} aria-label={t('edit') + ' ' + m.id} onClick={() => edit(m)}><Pencil /></Button>
             <Button size="icon-sm" variant="ghost" disabled={disabled} title={t(m.hidden ? 'show' : 'hide')} aria-label={t(m.hidden ? 'show' : 'hide') + ' ' + m.id}
-              onClick={() => change(hyperOverride(overrides, { ...m, hidden: !m.hidden }))}>{m.hidden ? <EyeOff /> : <Eye />}</Button>
+              onClick={() => change(hyperOverride(overrides, { id: m.id, ...overrides.find(o => o.id === m.id), hidden: !m.hidden }))}>{m.hidden ? <EyeOff /> : <Eye />}</Button>
             {m.custom && <Button size="icon-sm" variant="ghost" disabled={disabled} title={t('removeModel')} aria-label={t('removeModel') + ' ' + m.id}
               onClick={() => change(overrides.filter(o => o.id !== m.id), undefined, m.id)}><Trash2 /></Button>}
           </div>
         </div>)}
       </div>}
-    {editing && <HyperModelDialog initial={editing} models={models} close={() => edit(undefined)}
-      apply={model => { change(hyperOverride(overrides, model), model.id); edit(undefined); }} />}
+    {editing && <HyperModelDialog initial={editing} models={models} reported={reported?.find(m => m.id === editing.id)?.efforts} close={() => edit(undefined)}
+      apply={model => {
+        const next = hyperEditedOverride(editing, model, overrides.find(previous => previous.id === editing.id));
+        change(hyperOverride(overrides, next), model.id);
+        edit(undefined);
+      }} />}
   </div>;
 }

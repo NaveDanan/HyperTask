@@ -1,6 +1,10 @@
+import subprocess
+from pathlib import Path
+
 import pytest
 from PIL import Image
 
+from artifact_runtime.common import render
 from artifact_runtime.common.colors import contrast_text, mix, normalize_hex
 from artifact_runtime.common.files import (
     atomic_write_bytes,
@@ -16,7 +20,34 @@ from artifact_runtime.common.files import (
 from artifact_runtime.common.image import image_stats, is_blank
 from artifact_runtime.common.markdown import markdown_to_blocks
 from artifact_runtime.common.textfit import wrap_lines
-from artifact_runtime.errors import ArtifactError
+from artifact_runtime.errors import ArtifactError, RenderError
+
+
+def test_offline_converter_isolates_its_profile_and_rejects_stale_output(tmp_path, monkeypatch):
+    source = tmp_path / "עבודה.docx"
+    destination = tmp_path / ("long-path-" * 7)
+    destination.mkdir()
+    old = destination / "עבודה.pdf"
+    old.write_bytes(b"previous")
+    sessions = []
+
+    def run(command, **options):
+        root = Path(command[command.index("--outdir") + 1])
+        assert root != destination and root.is_dir()
+        assert f"-env:UserInstallation={(root / 'p').as_uri()}" in command
+        assert options["env"]["TEMP"] == str(root)
+        if sessions:
+            (root / old.name).write_bytes(b"fresh")
+        sessions.append(root)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(render, "find_libreoffice", lambda: Path("soffice.com"))
+    monkeypatch.setattr(render.subprocess, "run", run)
+    with pytest.raises(RenderError):
+        render._run_libreoffice(source, destination)
+    assert old.read_bytes() == b"previous"
+    assert render._run_libreoffice(source, destination).read_bytes() == b"fresh"
+    assert len(set(sessions)) == 2 and not any(path.exists() for path in sessions)
 
 
 @pytest.mark.parametrize(

@@ -501,6 +501,14 @@ it('pages continue right after the last message returned, however many messages 
   }
 });
 
+it('suggests a verified address only after an initial sender-name search returned no matches', async () => {
+  const list = organizing({ 'mail.list': () => listPage({ items: [], more: false, capped: false, scan: null }) }).tool('outlook_list_messages');
+  await expect(list.run(list.parse({ from: 'ערן בזל' }), signal)).resolves.toMatchObject({
+    messages: [], note: expect.stringContaining('outlook_search_people'),
+  });
+  await expect(list.run(list.parse({ from: 'eran@example.com' }), signal)).resolves.toEqual({ messages: [] });
+});
+
 it('says which limit stopped a page, and says plainly when a listing could not make progress', async () => {
   const run = async (page: Record<string, unknown>) => {
     const list = organizing({ 'mail.list': () => listPage({ items: [], more: false, capped: true, scan: null, ...page }) }).tool('outlook_list_messages');
@@ -514,6 +522,10 @@ it('says which limit stopped a page, and says plainly when a listing could not m
   const checked = await run({ cappedBy: 'check', scan });
   expect(checked.note).toMatch(/stopped after checking 3,000 messages/);
   expect(checked.note).not.toMatch(/8,000/);
+  const timed = await run({ cappedBy: 'time', scan });
+  expect(timed.note).toMatch(/before timing out.*nextCursor/);
+  expect(timed.nextCursor).toEqual(hyperBotsMailCursorText(scan));
+  await expect(run({ cappedBy: 'time' })).rejects.toThrow(/Narrow the sender/);
   // The look limit reached before getting past the cursor: a tool error, never a result that reads as an empty page. It
   // names each cause: a crowded second, a stretch without times around the search, the hour repeated when clocks go back,
   // and a folder that kept changing during the call (try again once it settles).
@@ -919,7 +931,7 @@ it('keeps the id and the cursor of a single message too long for a page on its o
   const list = organizing({ 'mail.list': () => listPage({ items: [huge], more: true, capped: false, scan: null }) }).tool('outlook_list_messages');
   const page = await list.run(list.parse({}), signal) as { messages: any[]; nextCursor: string };
   // Stored whole, as the runtime stores a finished call.
-  expect(hyperBotsStoredResult('outlook_list_messages', page)).toBe(JSON.stringify(page));
+  expect(hyperBotsStoredResult('outlook_list_messages', page)).toBe(JSON.stringify(page).replaceAll('<', '\\u003c'));
   expect(page.messages).toHaveLength(1);
   expect(page.messages[0].id).toBe(id);
   expect(page.messages[0].trimmed).toMatch(/shortened.*outlook_read_message/);

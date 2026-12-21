@@ -137,13 +137,20 @@
   --radius-3xl: calc(var(--radius) + 12px);
 }
 
-/* Suppress all transitions during theme changes (appearance-store render()). */
+/* Suppress palette transitions without interrupting running loading indicators. */
 .no-transitions,
 .no-transitions *,
 .no-transitions *::before,
 .no-transitions *::after {
   transition-duration: 0s !important;
-  animation-duration: 0s !important;
+}
+
+/* Cover both shared loaders and icons that use Tailwind's animation utilities directly. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --animate-spin: none;
+    --animate-pulse: none;
+  }
 }
 
 /* t3code's standard "T3 Code" palette, followed by the HyperTask-only tokens (focus, invert, charts, the shadcn

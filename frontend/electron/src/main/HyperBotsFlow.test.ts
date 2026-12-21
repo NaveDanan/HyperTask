@@ -101,8 +101,8 @@ test('an Outlook read and a handed-off Jira write each need approval, with no re
   expect(read).not.toHaveProperty('fingerprint');
   expect(snap.runs.find((r) => r.botId === 'scout')?.status).toBe('waiting_approval');
   expect(w.outlookCalls).toHaveLength(0);
-  // Scout is offered its own tool and hand_off, nothing else.
-  expect(w.modelCalls[0]!.tools).toEqual(['outlook_list_events', 'hand_off']);
+  // Scout can plan, read its calendar and hand off work. Only Scribe can write to Jira.
+  expect(w.modelCalls[0]!.tools).toEqual(['update_plan', 'outlook_list_events', 'hand_off']);
 
   expect(rt.decide(read.id, true)).toMatchObject({ status: 'approved', decidedBy: 'owner' });
   await rt.idle();

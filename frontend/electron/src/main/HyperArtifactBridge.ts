@@ -107,8 +107,7 @@ export interface HyperArtifactRunner {
 export interface HyperArtifactBridgeOptions {
   runtimeDir?: string;
   /**
-   * Writable virtual environment for the uv runner (UV_PROJECT_ENVIRONMENT). A packaged build sets it under userData so uv
-   * never writes into the read-only, update-replaced resources folder. A Python found there is used directly.
+   * Writable virtual environment for the uv runner outside Windows packages.
    */
   environmentDir?: string;
   appRoot?: string;
@@ -138,6 +137,7 @@ const MAX_STDERR_BYTES = 256 * 1024;
 // -P (Python 3.11+, the runtime's minimum) keeps the working directory off sys.path, so a file in a staging or temp
 // folder can never shadow a runtime module. PYTHONPATH still points at the bundled sources.
 const PYTHON_MODULE_ARGS = ['-P', '-m', 'artifact_runtime.cli'] as const;
+const BUNDLED_RUNTIME_HELP = 'The offline document tools are missing or damaged. Reinstall HyperTask from the full Windows installer or extract the complete portable ZIP.';
 export const HYPER_ARTIFACT_PYTHON_HELP =
   'Hyper-Bot styled Word, PDF, PowerPoint and Excel files need Python 3.11+ with the Artifact Runtime packages. ' +
   'Install uv (https://docs.astral.sh/uv/) and restart HyperTask so it can set them up automatically, ' +
@@ -341,6 +341,16 @@ export function resolveHyperArtifactRunner(
   const read = options.readFileSync ?? fs.readFileSync;
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
+  // Never bootstrap software, consult PATH, or reuse a stale profile environment on a packaged Windows PC.
+  if (options.isPackaged && platform === 'win32') {
+    const command = path.join(runtimeDir, 'python', 'python.exe');
+    if (!exists(command) || !exists(path.join(runtimeDir, 'python', 'python313._pth'))) return null;
+    return {
+      label: 'HyperTask offline document tools',
+      command,
+      argsPrefix: ['-I', '-B', '-X', 'utf8', '-m', 'artifact_runtime.cli'],
+    };
+  }
   // Only the bundled sources: an inherited PYTHONPATH could shadow runtime modules.
   const pythonPath = path.join(runtimeDir, 'src');
 
@@ -423,6 +433,10 @@ export class HyperArtifactBridge {
     return this.options.platform ?? process.platform;
   }
 
+  private pythonHelp(): string {
+    return this.options.isPackaged && this.platform() === 'win32' ? BUNDLED_RUNTIME_HELP : HYPER_ARTIFACT_PYTHON_HELP;
+  }
+
   private spawnProc(): typeof spawn {
     return this.options.spawnProcess ?? spawn;
   }
@@ -471,7 +485,7 @@ export class HyperArtifactBridge {
         return {
           ok: false,
           code: 'python_unavailable',
-          error: HYPER_ARTIFACT_PYTHON_HELP,
+          error: this.pythonHelp(),
           unavailable: true,
         };
       }
@@ -634,8 +648,8 @@ export class HyperArtifactBridge {
             ok: false,
             code: missingModule ? 'dependencies_missing' : tooOld ? 'python_too_old' : exitCode === 0 ? 'invalid_json' : 'cli_failed',
             error: missingModule
-              ? `Artifact Runtime Python packages are missing. ${HYPER_ARTIFACT_PYTHON_HELP} (${detail})`
-              : tooOld ? `The Python found is older than 3.11. ${HYPER_ARTIFACT_PYTHON_HELP} (${detail})`
+              ? `Artifact Runtime Python packages are missing. ${this.pythonHelp()} (${detail})`
+              : tooOld ? `The Python found is older than 3.11. ${this.pythonHelp()} (${detail})`
               : detail || `Artifact Runtime exited with code ${exitCode ?? 'unknown'}.`,
             unavailable: missingModule || tooOld || exitCode === 9009,
             exitCode,
@@ -739,7 +753,7 @@ export class HyperArtifactBridge {
           ok: false,
           available: false,
           runtimeDir,
-          reason: HYPER_ARTIFACT_PYTHON_HELP,
+          reason: this.pythonHelp(),
         };
         this.doctorCache = { at: this.now(), value: result };
         return structuredClone(result);

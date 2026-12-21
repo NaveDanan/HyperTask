@@ -1,26 +1,131 @@
+/* Composer controls: model trigger, effort and fast. Plain-CSS classes carry the hyper- prefix so
+   they never collide with Tailwind v4 utilities. */
 .hyper-model-picker {
   display: flex; align-items: center; gap: 2px; min-width: 0; flex-wrap: wrap;
 }
-.hyper-model-picker button:is([data-slot=select-trigger], [aria-pressed]) {
-  display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: min(100%, 14rem);
-  border-radius: 7px; padding: 4px 6px; height: 28px; line-height: 1.3; font-size: 12px;
-  font-weight: 500; color: var(--muted-foreground); background: transparent; border: 1px solid transparent;
+.hyper-model-picker :is(.hyper-model-trigger, button[data-slot=select-trigger], .hyper-model-fast) {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: min(100%, 15rem);
+  height: 28px; padding: 0 8px; border-radius: 8px; border: 1px solid transparent;
+  font-size: 12.5px; font-weight: 500; line-height: 1; white-space: nowrap;
+  color: var(--muted-foreground); background: transparent; box-shadow: none;
+  transition: background-color 120ms ease, color 120ms ease;
 }
-.hyper-model-picker button:is(:hover, [data-popup-open], [aria-pressed=true]) {
-  color: var(--foreground); background: var(--accent);
+.hyper-model-picker :is(.hyper-model-trigger, button[data-slot=select-trigger], .hyper-model-fast):is(:hover, [data-popup-open], [aria-pressed=true]) {
+  color: var(--foreground); background: color-mix(in srgb, var(--foreground) 8%, transparent);
 }
-.hyper-model-picker button:focus-visible { outline: 2px solid var(--ring); }
-.hyper-model-picker button[aria-pressed=true] svg { fill: currentColor; }
-.hyper-model-picker svg { width: 14px; height: 14px; flex-shrink: 0; }
-.hyper-model-picker [data-slot=select-value] { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.hyper-model-menu[data-slot=select-content] { width: max-content; min-width: 260px; max-width: min(380px, 90vw); max-height: min(420px, var(--available-height)); padding: 4px; }
-.hyper-model-menu [data-slot=select-item] { font-size: 13px; padding-block: 7px; }
-.hyper-model-menu [data-slot=select-item] > span:first-child { min-width: 0; display: flex; align-items: center; gap: 10px; flex: 1; white-space: normal; }
-.hyper-model-menu bdi { overflow-wrap: anywhere; }
+.hyper-model-picker button:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.hyper-model-picker button:disabled { opacity: .55; cursor: not-allowed; }
+.hyper-model-picker .hyper-model-fast { width: 28px; padding: 0; justify-content: center; }
+.hyper-model-picker .hyper-model-fast svg { width: 14px; height: 14px; }
+.hyper-model-picker .hyper-model-fast[aria-pressed=true] svg { fill: currentColor; color: var(--warning, currentColor); }
+.hyper-model-trigger .hyper-model-logo { flex-shrink: 0; }
+.hyper-model-trigger-name { overflow: hidden; text-overflow: ellipsis; }
+.hyper-model-picker :is(.hyper-model-trigger-chevron, [data-slot=select-trigger] > svg:last-child) { width: 12px !important; height: 12px !important; flex-shrink: 0; opacity: .7; }
+.hyper-model-picker [data-slot=select-trigger] [data-slot=select-value] { display: block; overflow: hidden; text-overflow: ellipsis; }
+.hyper-apps .ha-composer .hyper-model-picker { flex: 1; }
+[data-hyper-bot] .composer__right { min-width: 0; }
+
+/* Popover: opaque surface, fixed height so switching providers never moves the rail. */
+.hyper-model-popover[data-slot=popover-content] {
+  width: min(25rem, calc(100vw - 2rem)); height: min(24.5rem, calc(var(--available-height) - 4px));
+  padding: 0; gap: 0; overflow: hidden; border-radius: 12px;
+  background: var(--popover); -webkit-backdrop-filter: none; backdrop-filter: none;
+  border: 1px solid color-mix(in srgb, var(--foreground) 12%, transparent);
+}
+.hyper-model-body { display: flex; flex: 1; min-height: 0; }
+.hyper-model-rail {
+  display: flex; flex-direction: column; gap: 2px; width: 46px; flex-shrink: 0; padding: 6px 5px; overflow-y: auto;
+  background: color-mix(in srgb, var(--muted) 55%, transparent);
+  border-inline-end: 1px solid color-mix(in srgb, var(--foreground) 9%, transparent);
+  scrollbar-width: none;
+}
+.hyper-model-rail-button {
+  position: relative; display: grid; place-items: center; width: 36px; height: 36px; flex-shrink: 0;
+  border-radius: 8px; color: var(--muted-foreground); cursor: pointer; transition: background-color 120ms ease, color 120ms ease;
+}
+.hyper-model-rail-button:hover { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 7%, transparent); }
+.hyper-model-rail-button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.hyper-model-rail-button[aria-pressed=true] { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 10%, transparent); }
+.hyper-model-rail-button[aria-pressed=true]::after {
+  content: ''; position: absolute; inset-inline-end: -5px; top: 9px; bottom: 9px; width: 3px; border-radius: 3px; background: var(--primary);
+}
+.hyper-model-rail-button .lucide-star { fill: currentColor; }
+.hyper-model-rail-divider { height: 1px; margin: 3px 4px; flex-shrink: 0; background: color-mix(in srgb, var(--foreground) 10%, transparent); }
+
+.hyper-model-main { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.hyper-model-search {
+  display: flex; align-items: center; gap: 8px; flex-shrink: 0; height: 34px; margin: 8px 8px 4px; padding-inline: 10px;
+  border-radius: 8px; border: 1px solid color-mix(in srgb, var(--foreground) 12%, transparent);
+  background: color-mix(in srgb, var(--muted) 45%, transparent); color: var(--muted-foreground); cursor: text;
+  transition: border-color 120ms ease;
+}
+.hyper-model-search:focus-within { border-color: color-mix(in srgb, var(--ring) 40%, transparent); }
+.hyper-model-search svg { width: 15px; height: 15px; flex-shrink: 0; }
+.hyper-model-search input {
+  flex: 1; min-width: 0; height: 100%; border: 0; outline: none; box-shadow: none; background: transparent;
+  font-size: 13px; color: var(--foreground);
+}
+.hyper-model-search input::placeholder { color: var(--muted-foreground); opacity: .85; }
+
+.hyper-model-list {
+  flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px 6px 8px;
+  scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--foreground) 22%, transparent) transparent;
+}
+.hyper-model-heading {
+  display: flex; align-items: baseline; gap: 8px; padding: 12px 8px 4px; font-size: 11px; font-weight: 600;
+  letter-spacing: .02em; color: var(--muted-foreground); user-select: none;
+}
+.hyper-model-heading:first-child { padding-top: 6px; }
+.hyper-model-heading > span { margin-inline-start: auto; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hyper-model-row {
+  display: flex; align-items: center; gap: 8px; height: 32px; padding-inline: 8px 4px; border-radius: 7px;
+  font-size: 13px; color: var(--foreground); cursor: pointer; user-select: none;
+}
+.hyper-model-row[data-highlighted] { background: color-mix(in srgb, var(--foreground) 8%, transparent); }
+.hyper-model-row[aria-selected=true] { font-weight: 500; }
+.hyper-model-row-logo { display: grid; place-items: center; width: 16px; height: 16px; flex-shrink: 0; opacity: .9; }
+.hyper-model-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hyper-model-check { width: 14px; height: 14px; flex-shrink: 0; color: var(--primary); }
+.hyper-model-hint {
+  margin-inline-start: auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 11.5px; font-weight: 400; color: var(--muted-foreground);
+}
+.hyper-model-star {
+  display: grid; place-items: center; width: 24px; height: 24px; flex-shrink: 0; margin-inline-start: auto;
+  border-radius: 6px; color: var(--muted-foreground); opacity: 0; cursor: pointer; transition: opacity 100ms ease;
+}
+.hyper-model-hint + .hyper-model-star { margin-inline-start: 0; }
+.hyper-model-star svg { width: 14px; height: 14px; }
+.hyper-model-row:is(:hover, [data-highlighted]) .hyper-model-star, .hyper-model-star[data-favorite] { opacity: 1; }
+.hyper-model-star:hover { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 10%, transparent); }
+.hyper-model-star[data-favorite] { color: #e5a50a; }
+.hyper-model-star[data-favorite] svg { fill: currentColor; }
+.hyper-model-older { color: var(--muted-foreground); font-size: 12.5px; }
+.hyper-model-older[data-highlighted] { color: var(--foreground); }
+.hyper-model-older-chevron { width: 14px; height: 14px; flex-shrink: 0; transform: rotate(-90deg); transition: transform 150ms ease; }
+[dir=rtl] .hyper-model-older-chevron, .hyper-model-older-chevron:dir(rtl) { transform: rotate(90deg); }
+.hyper-model-older-chevron[data-expanded] { transform: none !important; }
+.hyper-model-count {
+  margin-inline-start: auto; margin-inline-end: 6px; min-width: 20px; padding: 1px 6px; border-radius: 999px; text-align: center;
+  font-size: 11px; font-variant-numeric: tabular-nums; background: color-mix(in srgb, var(--foreground) 7%, transparent);
+}
+.hyper-model-empty { padding: 28px 16px; text-align: center; font-size: 12.5px; color: var(--muted-foreground); }
+
+/* Effort menu */
+.hyper-effort-menu[data-slot=select-content] {
+  width: max-content; min-width: 11rem; max-width: 90vw;
+  background: var(--popover); -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+.hyper-effort-menu [data-slot=select-label] { font-size: 11px; font-weight: 600; }
+.hyper-effort-menu [data-slot=select-item] { font-size: 13px; padding-block: 6px; }
+.hyper-effort-menu [data-slot=select-item] .hyper-effort-glyph { margin-inline-end: 2px; }
+.hyper-effort-hint { margin-inline-start: 4px; font-size: 11.5px; color: var(--muted-foreground); }
+.hyper-effort-glyph { flex-shrink: 0; }
+.hyper-effort-glyph[data-muted] { opacity: .7; }
+@media (prefers-reduced-motion: reduce) {
+  .hyper-model-older-chevron, .hyper-model-star, .hyper-model-rail-button { transition: none; }
+}
+
+/* Settings badges */
 .hyper-model-badges { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; color: var(--muted-foreground); }
 .hyper-model-badges > span { display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px; border-radius: 5px; background: var(--muted); font-size: 11px; }
-.hyper-model-menu .hyper-model-badges { margin-inline-start: auto; flex-shrink: 0; }
-.hyper-model-menu .hyper-model-badges > span { background: none; padding: 0; }
-.hyper-apps .ha-composer .hyper-model-picker { flex: 1; }
-.hyper-apps .ha-composer .hyper-model-picker button { border-radius: 7px; padding: 4px 6px; }
-[data-hyper-bot] .composer__right { min-width: 0; }

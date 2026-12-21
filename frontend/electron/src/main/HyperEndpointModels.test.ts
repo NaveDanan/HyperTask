@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { listEndpointModels, testEndpoint } from './openai-endpoint';
+import { discoverHyperModels, listEndpointModels, testEndpoint } from './openai-endpoint';
 
 const mock = vi.hoisted(() => ({ request: vi.fn(), unprotect: vi.fn() }));
 vi.mock('electron', () => ({ net: { request: mock.request } }));
@@ -22,6 +22,25 @@ beforeEach(() => { vi.clearAllMocks(); mock.request.mockReset(); mock.unprotect.
 const endpoint = { baseUrl: 'https://ai.internal/prefix/v1///', protectedKey: 'encrypted-test-key' };
 
 describe('endpoint model discovery', () => {
+  it('extracts only valid, unique advertised levels and supported defaults without copying provider data', async () => {
+    respond(200, { data: [
+      { id: 'private', supported_reasoning_levels: [{ effort: 'max' }, { effort: 'low' }, { effort: 'low' }, { effort: 'really-fast' }], default_reasoning_level: 'max', secret: 'ignored' },
+      { id: 'other', capabilities: { reasoning: { efforts: ['medium', 'none'], default: 'unsupported' } } },
+      { id: 'gpt-5.4', reasoning: false },
+      { id: 'generic', reasoning: true },
+    ] });
+    expect(await discoverHyperModels(endpoint)).toEqual({
+      discovered: ['private', 'other', 'gpt-5.4', 'generic'],
+      reported: [{ id: 'private', efforts: ['low', 'max'], defaultEffort: 'max' },
+        { id: 'other', efforts: ['none', 'medium'] }, { id: 'gpt-5.4', efforts: [] }],
+    });
+  });
+  it('tests configured OpenCode GPT models directly on the documented Responses route', async () => {
+    const baseUrl = 'https://opencode.ai/inference/openai/v1';
+    respond(200, { output: [{ content: [{ type: 'output_text', text: 'OK' }] }] });
+    await testEndpoint({ ...endpoint, baseUrl, model: 'gpt-6.1-sol' });
+    expect(mock.request).toHaveBeenCalledExactlyOnceWith({ method: 'POST', url: baseUrl + '/responses', redirect: 'manual' });
+  });
   it('gets every unique model ID using the exact API prefix and saved credential, without requiring a chat model', async () => {
     const request = respond(200, { data: [{ id: 'claude-haiku-5-5' }, { id: 'embed-v1' }, { id: 'image-v1' }, { id: 'claude-haiku-5-5' }, { id: '' }, {}] });
     expect(await listEndpointModels(endpoint)).toEqual(['claude-haiku-5-5', 'embed-v1', 'image-v1']);

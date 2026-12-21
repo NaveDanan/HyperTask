@@ -18,7 +18,7 @@ import * as VoiceSettings from './VoiceSettings';
 export interface HyperVoiceRuntimeOptions {
   /** `<userData>/hyper-voice`: settings.json and models/ live here. */
   directory: string;
-  /** `<resources>/models` in packaged builds; the setup includes only Silero there. */
+  /** `<resources>/models` includes Silero and the default Whisper model on Windows. */
   bundledModelsDirectory?: string | undefined;
   /** Network access for model downloads and cloud speech (Electron's net.fetch in the app). */
   fetch: typeof globalThis.fetch;
@@ -33,8 +33,7 @@ export function hyperVoiceLayer(options: HyperVoiceRuntimeOptions) {
     SecureRandom.layerWebCrypto,
     FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, options.fetch))),
   );
-  // Packaged builds default to the Whisper model setups used to include: an upgrade moves the included file into the
-  // profile (resources/HyperInstaller.nsh), and a new install downloads it in Settings → Voice.
+  // Prefer an existing profile model, with the same bundled default available on fresh installs.
   const releaseWhisper = options.bundledModelsDirectory === undefined ? undefined : getSpeechModel(bundledModels.whisperId);
   const settings = VoiceSettings.layer(NodePath.join(options.directory, 'settings.json'), releaseWhisper?.id);
   const store = SpeechModelStore.layer(NodePath.join(options.directory, 'models'), options.bundledModelsDirectory)

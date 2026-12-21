@@ -36,7 +36,7 @@ import { HyperBotTurnApproval, hyperBotApprovalGroups } from '@/features/hyper-b
 import { HyperBotPermissions } from '@/features/hyper-bots/HyperBotPermissions';
 import { HyperBotRichText } from '@/features/hyper-bots/HyperBotMentionPopover';
 import { HyperMarkdown } from '@/features/hyper-openbot/transcript/HyperMarkdown';
-import { hyperApplyConfirmedPeople } from '@shared/HyperAssistantPeople';
+import { hyperApplyConfirmedPeople, hyperCandidateUsesWeekday, hyperConfirmedVoicePeople } from '@shared/HyperAssistantPeople';
 import { HyperPersonAvatar } from '@/features/hyper-people/HyperPersonCard';
 import { cn } from '@/lib/utils';
 import type { HyperVoiceAssistantPhase, HyperVoiceConversation, HyperVoiceExecutionState } from './useHyperVoiceAssistant';
@@ -70,9 +70,7 @@ export function buildStep1CommandPreview(
     }
   }
 
-  body = hyperApplyConfirmedPeople(body, peopleSlots.flatMap((slot) =>
-    slot.selected ? [{ ...slot.selected, rawName: slot.rawName, sourceSpan: slot.sourceSpan }] : [],
-  ), true);
+  body = hyperApplyConfirmedPeople(body, hyperConfirmedVoicePeople(peopleSlots), true);
 
   return { previewText: body, hasLeadingBotChip };
 }
@@ -85,9 +83,10 @@ function intentBadge(intent: HyperAssistantIntent, tr: ReturnType<typeof useTr>[
         label: tr('hyperVoiceAssistant.intent.meeting'),
       };
     case 'email':
+    case 'mail-search':
       return {
         icon: <Mail className="size-3.5" aria-hidden="true" />,
-        label: tr('hyperVoiceAssistant.intent.email'),
+        label: intent === 'mail-search' ? tr('hyperVoiceAssistant.intent.mailSearch') : tr('hyperVoiceAssistant.intent.email'),
       };
     default:
       return {
@@ -244,11 +243,14 @@ function PersonConfirmationSlot({
   readonly onRemove: (slotId: string) => void;
 }) {
   const { tr } = useTr();
-  const [searching, setSearching] = useState(slot.status === 'unresolved');
-  const badge = slotStatusBadge(slot.status, tr);
+  const byName = slot.role === 'from' && slot.status === 'unresolved';
+  const [searching, setSearching] = useState(!slot.selected && !slot.candidates.length && !byName);
+  const badge = byName
+    ? { label: tr('hyperVoiceAssistant.senderByName'), className: 'bg-sky-500/15 text-sky-700 dark:text-sky-300' }
+    : slotStatusBadge(slot.status, tr);
 
   return (
-    <div className="hva-person-card" data-status={slot.status} data-testid={`person-slot-${slot.id}`}>
+    <div className="hva-person-card" data-status={byName ? 'by-name' : slot.status} data-testid={`person-slot-${slot.id}`}>
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
           <UserCheck className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -302,9 +304,11 @@ function PersonConfirmationSlot({
             </p>
           </div>
         </div>
+      ) : byName ? (
+        <p dir="auto" className="text-start text-xs text-muted-foreground">{tr('hyperVoiceAssistant.searchSenderByName')}</p>
       ) : (
-        <p dir="auto" className="text-start text-xs text-destructive">
-          {slot.error || (slot.candidates.length > 1
+        <p dir="auto" className={cn('text-start text-xs', slot.candidates.length ? 'text-muted-foreground' : 'text-destructive')}>
+          {slot.error || (slot.candidates.length > 0
             ? tr('hyperVoiceAssistant.chooseDirectoryMatch')
             : tr('hyperVoiceAssistant.personUnresolvedHint'))}
         </p>
@@ -316,7 +320,7 @@ function PersonConfirmationSlot({
         </p>
       )}
 
-      {slot.candidates.length > 1 && (
+      {slot.candidates.length > (slot.selected ? 1 : 0) && (
         <div className="space-y-1">
           <p dir="auto" className="text-start text-[11px] font-medium text-muted-foreground">
             {tr('hyperVoiceAssistant.possibleMatches')}{' '}
@@ -347,7 +351,14 @@ function PersonConfirmationSlot({
                     {isSelected && <Check className="size-2.5" />}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <bdi className="block truncate font-medium" title={candidate.name}>{candidate.name}</bdi>
+                    <span className="flex items-center gap-2">
+                      <bdi className="truncate font-medium" title={candidate.name}>{candidate.name}</bdi>
+                      {slot.weekday && (
+                        <bdi className="shrink-0 text-[11px] text-muted-foreground">
+                          {hyperCandidateUsesWeekday(slot, candidate) ? slot.weekday.suffix.trim() + ' ' : ''}{slot.weekday.time}
+                        </bdi>
+                      )}
+                    </span>
                     <span className="flex flex-wrap gap-x-2 text-[11px] text-muted-foreground">
                       <bdi dir="ltr" className="max-w-full break-all">{candidate.email}</bdi>
                       {(candidate.title || candidate.department) && (
@@ -626,7 +637,7 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
               <div className="space-y-2">
                 {peopleSlots.map((slot) => (
                   <PersonConfirmationSlot
-                    key={slot.id}
+                    key={JSON.stringify([slot.id, slot.query, slot.candidates.length === 0])}
                     slot={slot}
                     searchPeople={props.onSearchPeople}
                     onSelectCandidate={props.onSelectCandidate}

@@ -11,6 +11,15 @@ from artifact_runtime.templates import preview
 from artifact_runtime.templates.creator import create_template, inspect_template
 
 
+def test_templates_preserve_hebrew_display_names_and_distinguish_shared_digits(tmp_path):
+    reference = tmp_path / "source.md"
+    reference.write_text("# Report", encoding="utf-8")
+    for name, key in [("מכירות", "12084e7c30dd30d5"), ("תכנית 2026", "cfb83ba0f7b9b03f"), ("תבנית 2026", "3023e33ca16a5066")]:
+        result = create_template(reference, tmp_path / "templates", name=name)
+        assert result["manifest"]["name"] == name
+        assert Path(result["path"]).name == f"artifact-template-u-{key}"
+
+
 @pytest.mark.parametrize(
     ("suffix", "kind", "command"),
     [(".docx", "document", "docx"), (".md", "writing", "writing")],

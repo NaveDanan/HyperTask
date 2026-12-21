@@ -2257,6 +2257,7 @@
     "cancel": "ביטול",
     "intent": {
       "meeting": "פגישה",
+      "mailSearch": "חיפוש בדואר",
       "email": "אימייל",
       "general": "פקודה"
     },
@@ -2274,6 +2275,8 @@
     "changeOrSearch": "החלף / חפש",
     "removePerson": "הסר איש קשר",
     "personUnresolvedHint": "לא ניתן להתאים איש קשר זה אוטומטית. חפש ב-Outlook למטה או הסר.",
+    "searchSenderByName": "אפשר לחפש ב-Outlook לפי השם שנאמר. לסינון לפי כתובת דוא״ל, בחרו איש קשר.",
+    "senderByName": "חיפוש לפי שם",
     "possibleMatches": "התאמות אפשריות:",
     "searchPeoplePlaceholder": "חפש לפי שם או אימייל…",
     "setupTitle": "הפעלת קול עבור Hyper-Bot",

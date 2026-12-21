@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import shutil
 import stat
+import unicodedata
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
@@ -207,6 +209,10 @@ def create_template(
     display_name = (name or "").strip() or reference.stem.replace("_", " ").replace("-", " ").strip()
     display_name = display_name or "Artifact template"
     slug = safe_slug(display_name)[: 64 - len(_PREFIX)].rstrip("-")
+    # Match hyperBotArtifactTemplateIdFor even when the ASCII slug drops the entire name.
+    if not display_name.isascii():
+        key = unicodedata.normalize("NFC", display_name).lower().encode("utf-8")
+        slug = "u-" + hashlib.sha256(key).hexdigest()[:16]
     folder = f"{_PREFIX}{slug}"
     skill = safe_slug(skill_name, fallback=folder).rstrip("-") if skill_name else folder
     summary = (description or "").strip() or f"Create a new {kind} using the structure and style of the reference."

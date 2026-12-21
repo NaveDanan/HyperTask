@@ -88,11 +88,15 @@ describe('HyperPeopleResolver helpers', () => {
       'Mary Ann Lee', 'Mary Lee Ann', 'Ann Mary Lee', 'Ann Lee Mary', 'Lee Mary Ann', 'Lee Ann Mary',
     ]);
     expect(hyperPersonNameOrders('Mary Ann Ann')).toEqual(['Mary Ann Ann', 'Ann Mary Ann', 'Ann Ann Mary']);
-    expect(hyperPersonNameOrders('Mary Ann Van Lee')).toEqual(['Mary Ann Van Lee']);
+    expect(hyperPersonNameOrders('Mary Ann Van Lee')).toEqual(['Mary Ann Van Lee', 'Ann Van Lee Mary', 'Van Lee Mary Ann', 'Lee Mary Ann Van']);
+    expect(hyperPersonNameOrders('בן דוד כהן נווה דנן')).toContain('נווה דנן בן דוד כהן');
     expect(hyperPersonNameOrders(AARON.email)).toEqual([AARON.email]);
   });
 
   it('scores phonetic English & Hebrew typos accurately', () => {
+    expect(scorePersonAgainstQuery('בן דוד נווה', { ...MOSHE, name: 'נווה בן־דוד' })).toMatchObject({ exact: true, score: 1 });
+    expect(scorePersonAgainstQuery('בן בן דוד', { ...MOSHE, name: 'דוד בן בן' })).toMatchObject({ exact: true, score: 1 });
+    expect(scorePersonAgainstQuery('Aaron Mitchell', { ...AARON, name: 'Aaron Miller' }).exact).toBe(false);
     expect(scorePersonAgainstQuery('Aaron Mitchell', AARON)).toMatchObject({ exact: true, score: 1 });
     expect(scorePersonAgainstQuery('Aaron Mitchel', AARON).score).toBeGreaterThan(0.9);
     expect(scorePersonAgainstQuery('Aron Mitchell', AARON).score).toBeGreaterThan(0.8);
@@ -102,6 +106,18 @@ describe('HyperPeopleResolver helpers', () => {
 });
 
 describe('HyperPeopleResolver.resolveSlot', () => {
+  it('requests a bounded whole-name alef/ayin variant in the existing batch and never fabricates an address', async () => {
+    const contact = { ...MOSHE, name: 'עדי לוי' };
+    const request = vi.fn(async (_op: string, { queries }: { queries: string[] }) => ({
+      people: queries.includes(contact.name) ? [contact] : [], cutShort: false,
+    }));
+    const slot = await new HyperPeopleResolver({ request } as never).resolveSlot('stable-id', 'אדי לוי', 'from');
+    expect(slot).toMatchObject({ id: 'stable-id', query: 'אדי לוי', status: 'fuzzy', selected: contact });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0]![1].queries.length).toBeLessThanOrEqual(80);
+    expect(request.mock.calls[0]![1].queries).toContain('לוי עדי');
+  });
+
   it('resolves exact English and Hebrew names', async () => {
     const { resolver } = makeResolver([AARON, ISRAEL]);
     expect(await resolver.resolveSlot('p1', 'Aaron Mitchell', 'attendee')).toMatchObject({

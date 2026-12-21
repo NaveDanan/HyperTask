@@ -20,9 +20,32 @@ export const HyperAssistantChannel = {
   OpenGroup: 'hyper-assistant:open-group',
 } as const;
 
-export type HyperAssistantIntent = 'meeting' | 'email' | 'general';
+export type HyperAssistantIntent = 'meeting' | 'email' | 'mail-search' | 'general';
 export type HyperAssistantLanguage = 'en' | 'he' | 'mixed';
 export type HyperAssistantPersonStatus = 'exact' | 'fuzzy' | 'ambiguous' | 'unresolved';
+
+/** Keep the permissions shown before confirmation identical to those requested by the parser. */
+export function hyperAssistantMissingTools(
+  bot: Pick<HyperBotConfig, 'tools'> | null,
+  intent: HyperAssistantIntent,
+  hasPeople: boolean,
+  command = '',
+): HyperBotsToolName[] {
+  if (!bot) return [];
+  const needed: HyperBotsToolName[] = [];
+  if (intent === 'mail-search') {
+    needed.push('outlook_list_messages');
+    // Task extraction and summaries can need text beyond the first 300 characters.
+    if (/משימ(?:ה|ות)|מטל(?:ה|ות)|סיכום|(?:ת|ל)?סכם|(?:ת|ל)?קרא|\b(?:tasks?|action items?|to-?dos?|summari[sz]e|summary|read)\b/iu.test(command)) {
+      needed.push('outlook_read_message');
+    }
+  } else {
+    if (intent === 'meeting') needed.push('outlook_create_event');
+    if (intent === 'email') needed.push('outlook_send_message');
+    if (intent === 'meeting' || intent === 'email' || hasPeople) needed.push('outlook_search_people');
+  }
+  return needed.filter(tool => !bot.tools.includes(tool));
+}
 
 export interface HyperAssistantBotCandidate {
   id: string;
@@ -56,10 +79,12 @@ export interface HyperAssistantPersonSlot {
   /** Normalized lookup query (e.g., "Aaron Mitchel" or "ישראל ישראלי"). */
   query: string;
   sourceSpan?: HyperAssistantSourceSpan;
-  role?: 'to' | 'cc' | 'attendee' | 'person';
+  role?: 'to' | 'cc' | 'from' | 'attendee' | 'person';
   status: HyperAssistantPersonStatus;
   selected: HyperAssistantPerson | null;
   candidates: HyperAssistantPerson[];
+  /** A name like דנה שבת followed by בבוקר can also mean Dana on Saturday morning. */
+  weekday?: { suffix: string; time: string; surnameEmails: string[] };
   error?: string;
   cutShort?: boolean;
 }

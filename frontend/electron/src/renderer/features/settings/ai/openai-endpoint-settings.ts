@@ -118,8 +118,8 @@ export async function testEndpointConnection(settings: OpenAIEndpointSettings): 
 }
 
 /** Discovery works before selecting a model and never persists a plaintext key. */
-export async function discoverEndpointModels(request: HyperEndpointModelsRequest): Promise<string[]> {
-  return unwrapIpc(await window.hypertask.aiEndpoint.listModels(request));
+export async function discoverEndpointModels(request: HyperEndpointModelsRequest) {
+  return unwrapIpc(await window.hypertask.aiEndpoint.discoverModels(request));
 }
 
 /** The page's catch: FormatException/StateError → message, else the generic text. */

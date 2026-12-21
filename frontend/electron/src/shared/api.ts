@@ -139,6 +139,7 @@ export interface HyperOutlookDelete { id: string; send: boolean }
 export interface HyperOutlookRespond extends HyperOutlookDelete { response: 'accept' | 'tentative' | 'decline' }
 export interface HyperPerson { name: string; email: string; title: string; department: string; phone: string; office: string; company: string; personalPhone?: string; personalEmail?: string; birthday?: string; website?: string; photo?: string; source: 'ad' | 'outlook' }
 export interface HyperOutlookApi {
+  signatures(change?: import('./HyperOutlookSignatures').HyperSignatureChange): Promise<IpcResult<import('./HyperOutlookSignatures').HyperSignatureSettings>>;
   people: { search(args: { query: string; limit?: number }): Promise<IpcResult<HyperPerson[]>>; lookup(args: { email: string }): Promise<IpcResult<HyperPerson | null>> };
   status(): Promise<IpcResult<HyperOutlookStatus>>;
   presence(): Promise<IpcResult<import('./HyperOutlookPresence').HyperOutlookPresenceState>>;
@@ -318,6 +319,7 @@ export interface HypertaskApi {
     test(request: OpenAIEndpointTestRequest): Promise<IpcResult<void>>;
     /** GET <base>/models, with the same credential and redirect policy as testing. */
     listModels(request: HyperEndpointModelsRequest): Promise<IpcResult<string[]>>;
+    discoverModels(request: HyperEndpointModelsRequest): Promise<IpcResult<import('./openai-endpoint').HyperModelDiscovery>>;
   };
   /** CompanyCertificateStore over the Windows CurrentUser Root store (C.9). */
   certificates: {
@@ -354,6 +356,7 @@ export const IpcChannel = {
   OutlookPresenceRead: 'hyper-outlook:presence-read',
   OutlookLaunch: 'hyper-outlook:launch',
   OutlookStatus: 'outlook:status',
+  OutlookSignatures: 'outlook:signatures',
   OutlookSubscribeRange: 'outlook:subscribe-range', OutlookUnsubscribeRange: 'outlook:unsubscribe-range',
   OutlookRangeChanged: 'outlook:range-changed', OutlookResolveOccurrence: 'outlook:resolve-occurrence',
   OutlookList: 'outlook:list',

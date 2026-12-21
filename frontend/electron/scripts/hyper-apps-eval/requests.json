@@ -1,0 +1,19 @@
+[
+  {"id":"he-gallery","locale":"he","request":"גלריית תמונות לטיול משפחתי עם התמונות המצורפות. רשת תמונות, אלבומים שאפשר ליצור ולשייך, חיפוש, כיתובים שנשמרים לכל תמונה ותצוגה מוגדלת עם ניווט מקלדת.","attachment":"photos","labels":["אלבום","חיפוש"]},
+  {"id":"he-habits","locale":"he","request":"מעקב הרגלים בעברית עם הוספת הרגל, סימון ביצוע יומי ותרשים שבועי. בלי נתוני דוגמה.","labels":["הרגל"]},
+  {"id":"he-decisions","locale":"he","request":"יומן החלטות מפגישות בעברית עם הוספה, עריכה ומחיקה, אחראי, תאריך יעד, סטטוס וחיפוש. בלי החלטות מומצאות.","labels":["החלט"]},
+  {"id":"he-project","locale":"he","request":"לוח בקרה לפרויקט המקושר עם סינון לפי סטטוס, משימות באיחור והתקדמות. יש להציג משימות אמיתיות בלבד.","linked":true,"labels":["סטטוס","משימ"]},
+  {"id":"he-planner","locale":"he","request":"לוח תכנון שבועי בעברית עם משימות שאפשר להוסיף, לערוך, להעביר בין ימים ולמחוק. בלי משימות לדוגמה.","labels":["שבוע"]},
+  {"id":"he-recipes","locale":"he","request":"אוסף מתכונים בעברית עם תמונות מצורפות, מצרכים, שלבי הכנה, חיפוש והוספת מתכון. בלי מתכונים מומצאים.","attachment":"photos","labels":["מתכון"]},
+  {"id":"he-packing","locale":"he","request":"רשימת ציוד לטיול בעברית עם קטגוריות, הוספה ועריכה, סימון פריטים שנארזו וסיכום התקדמות. הרשימה מתחילה ריקה.","labels":["ציוד"]},
+  {"id":"he-oncall","locale":"he","request":"יומן תורנויות לצוות בעברית עם תצוגת חודש ושבוע, הוספת תורנות, עריכה ומחיקה וסינון לפי איש צוות. ללא דוגמאות.","labels":["תורנו"]},
+  {"id":"he-reading","locale":"he","request":"רשימת קריאה בעברית מתוך מסמך ה-Word המצורף, עם סטטוס קריאה, הערות וחיפוש.","attachment":"docx","labels":["קריאה"]},
+  {"id":"he-reference","locale":"he","request":"יישום לניהול רשימות כמו בתמונה המצורפת. התמונה היא השראה לעיצוב בלבד ואין להציג אותה כתוכן. אפשר להוסיף, לערוך ולמחוק רשימות.","attachment":"reference","labels":["רשימ"]},
+  {"id":"he-gallery-revision","locale":"he","request":"הוסיפו סימון מועדפים וסינון למועדפים. שמרו את התמונות, הכיתובים והאלבומים ואת כל מה שכבר עובד.","revisionOf":"he-gallery","labels":["מועדפ"]},
+  {"id":"en-expenses","locale":"en-US","request":"Build a personal expense tracker with categories, add/edit/delete, date and category filters, totals and charts. Use dollars. No sample expenses.","labels":["expense","categor"]},
+  {"id":"en-inventory","locale":"en-US","request":"Build an inventory app from the attached spreadsheet with item search, stock quantities, low-stock indicators and add/edit/delete. Use the actual attached data.","attachment":"xlsx","labels":["stock"]},
+  {"id":"en-workouts","locale":"en-US","request":"Build a workout log with exercise, date, sets, reps, weight, add/edit/delete and a weekly progress chart. No sample workouts.","labels":["workout"]},
+  {"id":"en-course","locale":"en-US","request":"Build a course notes reader using the attached PDF, with readable sections, search and saved personal notes.","attachment":"pdf","labels":["note"]},
+  {"id":"en-contacts","locale":"en-US","request":"Build a client contacts app with name, company, email, phone, notes, search and add/edit/delete. Start empty.","labels":["contact"]},
+  {"id":"en-expenses-revision","locale":"en-US","request":"Add a monthly budget per category with a progress bar and a warning when over budget. Keep existing expenses and all working controls.","revisionOf":"en-expenses","labels":["budget"]}
+]

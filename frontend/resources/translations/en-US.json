@@ -3642,6 +3642,7 @@
     "cancel": "Cancel",
     "intent": {
       "meeting": "Meeting",
+      "mailSearch": "Find email",
       "email": "Email",
       "general": "Command"
     },
@@ -3659,6 +3660,8 @@
     "changeOrSearch": "Change / Search",
     "removePerson": "Remove person",
     "personUnresolvedHint": "Could not match this person automatically. Search Outlook below or remove.",
+    "searchSenderByName": "Outlook can search mail by the spoken name. Choose a contact to filter by email address instead.",
+    "senderByName": "Search by name",
     "possibleMatches": "Possible matches:",
     "searchPeoplePlaceholder": "Search by name or email…",
     "setupTitle": "Enable Hyper-Bot Voice",

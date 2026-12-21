@@ -1,4 +1,5 @@
 import { tr } from '@/i18n';
+import { hyperValidChoice } from '@shared/HyperModels';
 import type { HyperBotUpload } from '@shared/HyperBotFiles';
 import { hyperBotSafeChatCredential } from '@shared/HyperBotSecrets';
 import type { IpcResult } from '@shared/api';
@@ -40,7 +41,8 @@ export const hyperBotsPreviewText = (text: string) => text.replace(/```[\s\S]*?`
 export function hyperBotsRoomSummary(snapshot: HyperBotsSnapshot, unread = false): HyperBotsRoomSummary {
   const last = snapshot.messages.at(-1);
   return { preview: last ? hyperBotsPreviewText(last.text) : '',
-    pendingApprovals: new Set(snapshot.approvals.filter(row => row.status === 'pending').map(hyperBotApprovalGroupKey)).size,
+    pendingApprovals: new Set(snapshot.approvals.filter(row => row.status === 'pending').map(hyperBotApprovalGroupKey)).size
+      + snapshot.runs.filter(run => run.status === 'waiting_approval' && run.templatePicker).length,
     activeRun: snapshot.runs.some(row => row.status === 'queued' || row.status === 'running'), unread };
 }
 export interface HyperBotsViewState {
@@ -84,6 +86,15 @@ export class HyperBotsOutbox {
   private fileSequence = 0;
   private readonly emptyUploads: HyperBotUpload[] = [];
   private model = '';
+  private readonly modelKey?: string;
+  constructor(userId?: string) {
+    if (!userId || typeof window === 'undefined') return;
+    this.modelKey = 'hypertask.hyperBots.model.v1.' + userId;
+    try {
+      const saved = localStorage.getItem(this.modelKey);
+      if (saved && hyperValidChoice(saved)) this.model = saved;
+    } catch { /* Storage may be disabled. */ }
+  }
   private readonly listeners = new Set<() => void>();
   readonly subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   private changed() { for (const listener of this.listeners) listener(); }
@@ -105,7 +116,17 @@ export class HyperBotsOutbox {
   };
   /** The composer's model choice; '' means each bot's own model. */
   readonly getModel = () => this.model;
-  readonly setModel = (model: string) => { if (this.model !== model) { this.model = model; this.changed(); } };
+  readonly setModel = (model: string) => {
+    if (this.model === model) return;
+    this.model = model;
+    if (this.modelKey) {
+      try {
+        if (model) localStorage.setItem(this.modelKey, model);
+        else localStorage.removeItem(this.modelKey);
+      } catch { /* The outbox still owns this session's selection. */ }
+    }
+    this.changed();
+  };
   readonly list = (roomId: string) => this.entries.filter(entry => entry.roomId === roomId).map(entry => ({ ...entry }));
   /** Starts an attempt and returns the entry whose ID it must carry. */
   begin(roomId: string, text: string, model: string | null, uuid: () => string, uploads?: HyperBotUpload[], typed = text): HyperBotsOutboxEntry {
@@ -140,7 +161,7 @@ const OUTBOXES = new Map<string, HyperBotsOutbox>();
 /** One outbox per signed-in user for the life of the window, so one user's drafts never show for another. */
 export function hyperBotsOutbox(userId: string) {
   let outbox = OUTBOXES.get(userId);
-  if (!outbox) OUTBOXES.set(userId, outbox = new HyperBotsOutbox());
+  if (!outbox) OUTBOXES.set(userId, outbox = new HyperBotsOutbox(userId));
   return outbox;
 }
 const IDLE: Pick<HyperBotsViewState, 'sending' | 'saving' | 'deciding'> = { sending: false, saving: false, deciding: [] };
@@ -268,7 +289,9 @@ export class HyperBotsController {
   }
   private receive(event: HyperBotsEvent) {
     if (this.disposed) return;
-    if (event.type === 'skills' || event.type === 'personalization') return;
+    // Live agent events have their own bounded UI state; never refresh a full snapshot per plan/note.
+    if (event.type === 'agent') return;
+    if (event.type === 'skills' || event.type === 'templates' || event.type === 'personalization') return;
     const snapshot = this.state.snapshot;
     if (this.state.phase !== 'ready' || !snapshot) { this.missed = true; return; }
     if (event.type === 'connections') { void this.refresh(); return; }

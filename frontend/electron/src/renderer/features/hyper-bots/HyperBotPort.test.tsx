@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -40,7 +41,7 @@ it('renders direct chats with native details, tool-derived empty text, exact com
   expect(html).toContain('data-hyper-bot'); expect(html).toContain('Hyper-Bot');
   expect(html).toContain('Reads your Outlook calendar and mail'); expect(html).toContain('aria-label="Message Scout"');
   expect(html).toContain('<p class="notice is-warn">Endpoint disabled.</p>');
-  expect(html).toContain('HyperTask AI endpoint'); expect(html).toContain('Endpoint default (model-a)');
+  expect(html).toContain('HyperTask AI endpoint'); expect(html).toContain('title="Endpoint default · model-a"');
   expect(html).toContain('Endpoint disabled.');
   expect(html).toContain('>Tools</button>'); expect(html).toContain('>Activity</button>');
   expect(html).not.toContain('Mention @'); expect(html).not.toMatch(/microphone|voice chat|>Share</i);
@@ -92,6 +93,25 @@ it('bot settings retain instruction limits and errors; the last bot cannot be de
   expect(personalization).not.toContain('aria-label="Bot name"');
   const engine = renderToStaticMarkup(<HyperBotEngine bot={settings.bots[0]!} settings={settings} connection={snapshot.connections.model} models={[]} saving={false} onSave={actions.saveSettings} error="Model save failed." />);
   expect(engine).toContain('Undo'); expect(engine).toContain('Model save failed.');
+});
+it('uses a defined animation for the engine dot while checking a connection', () => {
+  const container = document.createElement('div');
+  container.setAttribute('data-hyper-bot', '');
+  const style = document.createElement('style');
+  style.textContent = readFileSync('src/renderer/features/hyper-bots/HyperBot.css', 'utf8');
+  container.innerHTML = renderToStaticMarkup(<HyperBotEngine bot={settings.bots[0]!} settings={settings}
+    connection={{ ready: false, checking: true, problem: '', defaultModel: 'model-a' }} models={[]} saving={false} onSave={actions.saveSettings} />);
+  document.head.append(style);
+  document.body.append(container);
+  try {
+    const dot = container.querySelector('.engine__state i')!;
+    const animation = getComputedStyle(dot).animation;
+    expect(animation).toContain('infinite');
+    expect([...style.sheet!.cssRules].some(rule => rule instanceof CSSKeyframesRule && animation.includes(rule.name))).toBe(true);
+  } finally {
+    container.remove();
+    style.remove();
+  }
 });
 it('sidebar selects direct rooms, shows previews, overlaps group members and labels status priority', () => {
   const select = vi.fn();

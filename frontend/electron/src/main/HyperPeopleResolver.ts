@@ -30,16 +30,20 @@ const EMAIL_RE = /^[^\s@<>()[\]\\]+@[^\s@<>()[\]\\]+\.[^\s@<>()[\]\\]+$/u;
 const EXPLICIT_PREFIX_RE = /^(?:(?:את|אל|עם|עבור|בשביל|ל|מ|ב)\s+|[למבהושכ][-–—])/u;
 const HEBREW_CHAR = /[\u0590-\u05FF]/;
 const MISS_TTL_MS = 5 * 60_000;
-export const HYPER_PERSON_NAME_WORD_LIMIT = 3;
+export const HYPER_PERSON_NAME_WORD_LIMIT = 5;
 export const HYPER_PERSON_SEARCH_BUDGET_MS = 4000;
 const VOICE_DIRECTORY_BUDGET_CAP_MS = 10_000;
 
-/** Original order first, then every distinct order for up to three words (six queries). */
+/** Up to six queries. For long names swap given/family groups at each possible boundary. */
 export function hyperPersonNameOrders(query: string): string[] {
   const words = query.split(/\s+/u);
   if (words.length < 2 || words.length > HYPER_PERSON_NAME_WORD_LIMIT) return [query];
 
   const orders = new Set<string>();
+  if (words.length > 3) {
+    for (let i = 0; i < words.length; i++) orders.add([...words.slice(i), ...words.slice(0, i)].join(' '));
+    return [...orders];
+  }
   for (const [index, first] of words.entries()) {
     const rest = words.filter((_, position) => position !== index);
     orders.add([first, ...rest].join(' '));
@@ -48,9 +52,18 @@ export function hyperPersonNameOrders(query: string): string[] {
   return [...orders];
 }
 
+/** A spoken comma can separate a surname from a given name. Require complete display-name
+ * tokens, in either order, not approximate spelling, a prefix hit or an address fragment. */
+export function hyperMatchesNamePair(left: string, right: string, person: HyperAssistantPerson): boolean {
+  const words = hyperNormalizeBotToken(person.name).split(' ');
+  if (words.length !== 2) return false;
+  const matches = (word: string, target: string) => word === target || hyperHebrewNameSpellings(word).includes(target);
+  return (matches(left, words[0]!) && matches(right, words[1]!)) || (matches(left, words[1]!) && matches(right, words[0]!));
+}
+
 /** Cleans a raw extracted person name into a lookup query while stripping explicit prepositions. */
 export function hyperCleanPersonQuery(raw: string): string {
-  let q = hyperStripDiacritics(raw)
+  let q = hyperStripDiacritics(raw.replace(/(?<=[א-ת])[-־–—](?=[א-ת])/gu, ' '))
     .trim()
     .replace(/^@+/, '')
     .replace(/^[\s,.;:!?'"()[\]{}<>–—-]+|[\s,.;:!?'"()[\]{}<>–—-]+$/g, '')
@@ -124,7 +137,7 @@ export function scorePersonAgainstQuery(rawQuery: string, person: HyperAssistant
 function scorePersonAgainstVariants(variants: readonly string[], person: HyperAssistantPerson) {
   const emailLower = person.email.trim().toLowerCase();
   const emailLocal = emailLower.split('@')[0] ?? '';
-  const nameNorm = hyperNormalizeBotToken(person.name);
+  const nameNorm = hyperNormalizeBotToken(person.name.replace(/־/g, ' '));
   const nameTokens = nameNorm.split(' ').filter(Boolean);
   const localTokens = emailLocal.split(/[._-]+/).filter((t) => t.length >= 2);
   const allTargetTokens = [...new Set([...nameTokens, ...localTokens])];
@@ -146,8 +159,11 @@ function scorePersonAgainstVariants(variants: readonly string[], person: HyperAs
     const qNorm = hyperNormalizeBotToken(q);
     if (!qNorm) continue;
 
-    // 2. Exact full display name match
-    if (nameNorm && qNorm === nameNorm) {
+    // 2. Exact full display name, including surname-first and repeated name components.
+    // A coincidental email local part can help ranking but never proves an exact name.
+    const qTokens = qNorm.split(' ').filter(Boolean);
+    if (nameNorm && (qNorm === nameNorm || (qTokens.length === nameTokens.length &&
+        [...qTokens].sort().join(' ') === [...nameTokens].sort().join(' ')))) {
       unstrippedExact ||= vi === 0;
       const score = 1 - prefixPenalty;
       if (score > bestScore) { bestScore = score; bestExact = true; }
@@ -162,7 +178,6 @@ function scorePersonAgainstVariants(variants: readonly string[], person: HyperAs
     }
 
     // 4. Multi-token or single-token matching against name tokens + email local-part tokens
-    const qTokens = qNorm.split(' ').filter(Boolean);
     if (!qTokens.length || !allTargetTokens.length) continue;
 
     let sum = 0;
@@ -206,23 +221,16 @@ function scorePersonAgainstVariants(variants: readonly string[], person: HyperAs
       score *= 0.72;
     }
 
-    // Single-token query matching one of 2+ name tokens (e.g. "Aaron" -> "Aaron Mitchell") is good but not full-name exact
-    const exactTokenSet =
-      allTokensExact &&
-      matchedCount === qTokens.length &&
-      nameTokens.length > 0 &&
-      qTokens.length === nameTokens.length;
-
-    if (exactTokenSet) {
-      score = Math.max(score, 0.98);
-    } else if (qTokens.length === 1 && matchedCount === 1 && nameTokens.length > 1) {
+    if (qTokens.length === 1 && matchedCount === 1 && nameTokens.length > 1) {
       score = Math.min(score, 0.89);
+    } else if (nameTokens.length > qTokens.length || allTokensExact) {
+      score = Math.min(score, 0.85);
     }
 
     score = Math.max(0, score - prefixPenalty);
     if (score > bestScore) {
       bestScore = score;
-      bestExact = exactTokenSet;
+      bestExact = false;
     }
   }
 
@@ -242,26 +250,30 @@ function transliteratedScore(names: readonly (NameSpellings | null)[], person: H
   for (const [variant, words] of names.entries()) {
     if (!words) continue;
     for (const tokens of tokenLists) {
-      // Assign distinct name tokens so a matching surname alone cannot resolve a full name.
-      const match = (word: number, used: number[]): { score: number; exact: boolean } => {
-        if (word === words.length) return { score: 0, exact: true };
-        let bestAssignment = -Infinity;
-        let exact = false;
-        for (const [index, token] of tokens.entries()) {
-          if (used.includes(index)) continue;
-          const score = Math.max(...words[word]!.map((spelling, rank) =>
-            tokenSimilarity(spelling, token).score - rank * 0.012));
-          if (score >= 0.65) {
-            const remaining = match(word + 1, [...used, index]);
-            bestAssignment = Math.max(bestAssignment, score + remaining.score);
-            exact ||= remaining.exact && words[word]!.includes(token);
+      if (tokens.length < words.length) continue;
+      // A bit per spoken word limits assignments to 32 states even for compound names.
+      // Descending masks ensure a directory token can satisfy at most one spoken word.
+      const full = (1 << words.length) - 1;
+      const scores = new Float64Array(full + 1).fill(-Infinity);
+      const exact = new Uint8Array(full + 1);
+      scores[0] = 0;
+      exact[0] = 1;
+      for (const token of tokens) {
+        const matches = words.map(spellings => Math.max(...spellings.map((spelling, rank) =>
+          tokenSimilarity(spelling, token).score - rank * 0.012)));
+        for (let mask = full - 1; mask >= 0; mask--) {
+          if (scores[mask] === -Infinity) continue;
+          for (let word = 0; word < words.length; word++) {
+            const bit = 1 << word;
+            if ((mask & bit) || matches[word]! < 0.65) continue;
+            const next = mask | bit;
+            scores[next] = Math.max(scores[next]!, scores[mask]! + matches[word]!);
+            if (exact[mask] && words[word]!.includes(token)) exact[next] = 1;
           }
         }
-        return { score: bestAssignment, exact };
-      };
-      const { score, exact } = match(0, []);
-      unstrippedExact ||= variant === 0 && exact;
-      best = Math.max(best, score / words.length * 0.91 - variant * 0.012);
+      }
+      unstrippedExact ||= variant === 0 && Boolean(exact[full]);
+      best = Math.max(best, scores[full]! / words.length * 0.91 - variant * 0.012);
     }
   }
   return { score: best, unstrippedExact };
@@ -278,7 +290,19 @@ function preparePersonSearch(variants: string[]) {
     ...hyperPersonNameOrders(variant),
     ...(spellings ? hyperHebrewNameCombinations(spellings).flatMap(hyperPersonNameOrders) : []),
   ].map(query => query.slice(0, 128)).filter(query => query.length >= 2);
-  const queries = [...new Set(variantQueries(variants[0]!, transliterations[0]!))].slice(0, 80);
+  // Initial alef and ayin sound alike, and speech recognition may hear בן as בין.
+  // Query whole names, changing one token at a time. Keep the original for ranking.
+  const words = variants[0]!.split(' ');
+  const alternatives = words.length > 1 && words.length <= HYPER_PERSON_NAME_WORD_LIMIT
+    ? words.flatMap((word, i) => {
+      const changed = [...words];
+      if (word === 'בין' && words.length >= 3) changed[i] = 'בן';
+      else if (/^[אע][א-ת]{2,}$/u.test(word)) changed[i] = (word.startsWith('א') ? 'ע' : 'א') + word.slice(1);
+      else return [];
+      return hyperPersonNameOrders(changed.join(' '));
+    }) : [];
+  const alternateNames = new Set(alternatives.filter(name => name.length <= 128));
+  const queries = [...new Set([...variantQueries(variants[0]!, transliterations[0]!), ...alternateNames])].slice(0, 80);
   const supplementaryQueries = [...new Set(variants.slice(1).flatMap((variant, index) =>
     variantQueries(variant, transliterations[index + 1]!)))].filter(query => !queries.includes(query)).slice(0, 80 - queries.length);
   const tokens = [...new Set(variants[0]!.split(' ').filter(token => token.length >= 2))];
@@ -303,6 +327,7 @@ function preparePersonSearch(variants: string[]) {
   }
   return {
     transliterations,
+    alternateNames,
     queries,
     supplementaryQueries,
     fallbackQueries,
@@ -395,7 +420,7 @@ export class HyperPeopleResolver {
       }
     }
 
-    const { transliterations, queries, supplementaryQueries, fallbackQueries, surnamePrefixes } = preparePersonSearch(variants);
+    const { transliterations, alternateNames, queries, supplementaryQueries, fallbackQueries, surnamePrefixes } = preparePersonSearch(variants);
     if (!queries.length) return { ranked: [] };
     const byEmail = new Map<string, HyperAssistantPerson>();
     const ingest = (people: HyperAssistantPerson[]) => {
@@ -443,9 +468,12 @@ export class HyperPeopleResolver {
     const ranked = [...byEmail.values()].map(person => {
       const direct = scorePersonAgainstVariants(variants, person);
       const latin = transliteratedScore(transliterations, person);
+      // A whole display name differing in one known spelling is a strong candidate.
+      // If both spellings exist the close runner-up rule must ask the owner to choose.
+      const phonetic = alternateNames.has(hyperNormalizeBotToken(person.name)) ? 0.94 : 0;
       return {
         person,
-        score: Math.max(direct.score, latin.score),
+        score: Math.max(direct.score, latin.score, phonetic),
         exact: direct.exact && direct.score >= latin.score,
         transliterated: latin.score > direct.score,
         unstrippedExact: direct.unstrippedExact || latin.unstrippedExact,

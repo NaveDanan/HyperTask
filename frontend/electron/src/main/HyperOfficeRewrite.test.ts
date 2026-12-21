@@ -3,12 +3,82 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { HyperArtifactBridge } from './HyperArtifactBridge';
+import { hyperFitOfficeComposition } from './HyperOfficeComposition';
 import { hyperOfficeRewriteSelection, hyperOfficeProtectedPrefix, hyperOfficeTechnicalTerms, hyperOfficeWritingBrief, hyperOfficeManagedArguments, hyperOfficeCandidateValue, hyperOfficeSourceVocabulary, hyperOfficeVocabularyTokens, hyperOfficeFrequentVocabulary, hyperOfficeRestorePrefix, hyperRewriteOffice, type HyperOfficeBlock } from './HyperOfficeRewrite';
 const blocks: HyperOfficeBlock[] = [
   {id:'word/document.xml#0:aaa',part:'word/document.xml',index:0,text:'Shared title',characters:12,body:true},
   {id:'word/document.xml#1:bbb',part:'word/document.xml',index:1,text:'A paragraph about Shared title.',characters:31,body:true},
   {id:'word/header1.xml#0:ccc',part:'word/header1.xml',index:0,text:'Shared title',characters:12,body:false},
 ];
+describe('Office composition with a selected template', () => {
+  const draft = JSON.stringify({ title: 'Revenue', blocks: [{ text: 'Sales were $9,132.00' }] });
+  const signal = new AbortController().signal;
+  const edits = [{ id: blocks[1].id, text: 'Sales were $9,132.00' }];
+  it.each([
+    { title: 'Revenue', blocks: [
+      { type: 'table', header: ['Amount'], rows: [[9132]], header_fill: '#1F2937', header_color: '#123456', widths_in: [4] },
+      { type: 'code', language: 'python3', text: 'sales' },
+    ] },
+    { title: 'Revenue', slides: [
+      { layout: 'table', title: 'Revenue', background: '#0F172A',
+        table: { header: ['Amount'], rows: [[9132]], header_color: '#123456', header_fill: '#1F2937' } },
+      { layout: 'chart', chart: { categories: ['Revenue'], series: [{ name: 'Sales', values: [9132] }], number_format: '$#,##0.00' } },
+    ] },
+  ])('ignores style metadata and accepts formatted numeric cells for $title', async spec => {
+    const complete = vi.fn().mockResolvedValueOnce({ edits }).mockResolvedValueOnce({ complete: true, issues: [] });
+    const render = vi.fn().mockResolvedValue({ ok: true, issues: [] });
+    await hyperFitOfficeComposition('Prepare my report', JSON.stringify(spec), blocks, [], complete, render, signal);
+    expect(render).toHaveBeenCalledOnce();
+    expect(complete).toHaveBeenCalledTimes(2);
+  });
+  it('rejects changed numeric cells, dates used as amounts, and dropped digits in visible hex codes', async () => {
+    for (const [cell, text] of [[9132, '$9,123.00'], [2026, '2026-03-07'], ['ID #123456', 'No identifier']]) {
+      const render = vi.fn();
+      await expect(hyperFitOfficeComposition('Prepare my report', JSON.stringify({ rows: [[cell]] }), blocks, [],
+        async () => ({ edits: [{ id: blocks[1].id, text }] }), render, signal)).rejects.toThrow('No file was saved');
+      expect(render).not.toHaveBeenCalled();
+    }
+  });
+  it('recovers malformed composition responses without retrying transport errors', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hyper-composition-'));
+    try {
+      const bridge = new HyperArtifactBridge();
+      vi.spyOn(bridge, 'runArtifactCli').mockImplementation(async <T extends Record<string, unknown>>(args: readonly string[]) => {
+        const data: Record<string, unknown> = args[1] === 'blocks'
+          ? { source_sha256: 'source', render_backends: ['test'], blocks }
+          : { ok: true, issues: [] };
+        return { ok: true as const, data: data as T, stdout: '', stderr: '', exitCode: 0 };
+      });
+      const complete = vi.fn().mockResolvedValueOnce('Invalid response').mockResolvedValueOnce(JSON.stringify({ edits }))
+        .mockResolvedValueOnce('{"complete":true,"issues":[]}').mockRejectedValueOnce(Error('Transport unavailable'));
+      const run = () => hyperRewriteOffice({ bridge, source: 'original.docx', output: path.join(directory, 'copy.docx'),
+        directory, format: 'docx', signal, context: { composition: draft, request: 'Prepare my report', model: 'test', complete } });
+      await expect(run()).resolves.toMatchObject({ ok: true, model_calls: 3 });
+      await expect(run()).rejects.toThrow('Transport unavailable');
+      expect(complete).toHaveBeenCalledTimes(4);
+    } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+  });
+  it('repairs missing facts, rejected content and overflow before accepting a rendered copy', async () => {
+    const complete = vi.fn().mockResolvedValueOnce({ edits: [{ id: blocks[1].id, text: 'Sales were $9,132' }] })
+      .mockResolvedValueOnce({ edits }).mockResolvedValueOnce({ complete: false, issues: ['Stale title'] })
+      .mockResolvedValueOnce({ edits }).mockResolvedValueOnce({ complete: true, issues: [] })
+      .mockResolvedValueOnce({ edits }).mockResolvedValueOnce({ complete: true, issues: [] });
+    const render = vi.fn().mockResolvedValueOnce({ ok: false, issues: [{ type: 'text_fit' }] }).mockResolvedValueOnce({ ok: true, issues: [] });
+    const result = await hyperFitOfficeComposition('Prepare my report', draft, blocks, [], complete, render, signal);
+    expect(result).toMatchObject({ layout_corrections: 1, rejected_reviews: 1, validation: { ok: true } });
+    expect(complete.mock.calls[1][1].feedback.missing).toEqual(['$9,132.00']);
+    expect(render).toHaveBeenCalledTimes(2);
+  });
+  it('refuses to publish when the worker loses a composed amount, a required phrase, or targets the header', async () => {
+    for (const change of [{ id: blocks[1].id, text: 'No amount' }, ...edits, { id: blocks[2].id, text: 'Team $9,132.00' }]) {
+      const render = vi.fn();
+      await expect(hyperFitOfficeComposition('Make a report', draft, blocks, ['Team'], async () => ({ edits: [change] }), render, signal))
+        .rejects.toThrow('No file was saved');
+      expect(render).not.toHaveBeenCalled();
+    }
+  });
+});
+
 describe('authoritative Office rewrite selections',()=>{
   it('uses exact paragraph targets and keeps headers and substring references outside the selection',()=>{
     const result=hyperOfficeRewriteSelection('Rewrite these paragraphs: '+JSON.stringify({'word/document.xml':['Shared title']}),blocks);

@@ -309,6 +309,8 @@ export const SpeechTranscriptionOptions = Schema.Struct({
   speechLanguage: SpeechLanguage,
   speechTranslateToEnglish: Schema.Boolean,
   speechCustomWords: SpeechCustomWords,
+  /** Local assistant decoding only. Never part of the cloud or cleanup dictionary. */
+  speechLocalVocabulary: Schema.optionalKey(Schema.Array(SpeechCustomWord).check(Schema.isMaxLength(32))),
   speechRemoveFillerWords: Schema.Boolean,
   /** Preserve this cue for separately consented transcript cleanup. */
   speechCorrectionWord: Schema.optionalKey(SpeechCorrectionCue),

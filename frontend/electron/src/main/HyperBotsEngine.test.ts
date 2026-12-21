@@ -31,6 +31,22 @@ const engine = (baseUrl: string, apiKey = '', opts: { timeoutMs?: number; fetch?
 };
 const none = { model: 'm', messages: [], tools: [] };
 
+test.each(['incomplete', 'cancelled', 'in_progress'])('rejects a %s Responses result before returning any tool call', async status => {
+  const item = { type: 'function_call', name: 'x_tool', arguments: '{}', call_id: 'callA' };
+  for (const result of [{ status, output: [item] }, { status: 'completed', output: [{ ...item, status }] }]) {
+    const endpoint = engine('https://example.test/v1', '', { fetch: async url => String(url).endsWith('/responses')
+      ? Response.json(result) : new Response('', { status: 404 }) });
+    await expect(endpoint.complete({ ...none, tools: [tool] }, sig())).rejects.toThrow(/incomplete/);
+  }
+});
+
+test.each(['length', 'content_filter'])('rejects Chat tool calls when the provider reports %s', async finish_reason => {
+  const endpoint = engine('https://example.test/v1', '', { fetch: async () => Response.json({
+    choices: [{ finish_reason, message: { role: 'assistant', content: null, tool_calls: [{ id: 'callA', function: { name: 'x_tool', arguments: '{}' } }] } }],
+  }) });
+  await expect(endpoint.complete({ ...none, tools: [tool] }, sig())).rejects.toThrow(/incomplete/);
+});
+
 test('engine posts the expected request and returns plain content', async () => {
   const s = await fake((_r, res) => json(res, 200, { choices: [{ message: { role: 'assistant', content: 'hi' }, finish_reason: 'stop' }] }));
   try {

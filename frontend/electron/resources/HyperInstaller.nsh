@@ -1,10 +1,7 @@
 ; HyperTask Windows setup additions (electron-builder nsis.include), developed by NaveDanan.
 ;
-; Setups up to 0.12.1 included the Whisper voice model in resources\models. Later setups leave it out, and an upgrade
-; removes the old install folder, so before that happens this moves every voice model the installed version included
-; into the profile's model folder (<userData>\hyper-voice\models). HyperTask keeps downloaded models there too and
-; verifies a file before its first use. A model the profile already has is left as it is. The setup installs per user,
-; so $APPDATA is the roaming folder Electron's userData lives in.
+; Preserve models from an earlier setup when the new installer no longer includes them.
+; Skip files supplied by this installer to avoid a second copy in the roaming profile.
 
 !macro customInit
   Push $0
@@ -16,7 +13,9 @@
   ClearErrors
   FindFirst $0 $1 "$2\*.gguf"
   ${DoWhile} $1 != ""
-    ${IfNot} ${FileExists} "$3\$1"
+    ${If} $1 != "whisper-large-v3-turbo-Q8_0.gguf"
+    ${AndIf} $1 != "silero-vad-v6.2-F32.gguf"
+    ${AndIfNot} ${FileExists} "$3\$1"
       CreateDirectory "$3"
       ClearErrors
       Rename "$2\$1" "$3\$1"

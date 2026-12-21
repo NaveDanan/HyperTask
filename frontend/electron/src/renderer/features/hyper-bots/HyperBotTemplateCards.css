@@ -1,0 +1,49 @@
+[data-hyper-bot] .hb-template {
+  display: grid;
+  gap: .625rem;
+  inline-size: min(100%, 27rem);
+  grid-template-columns: minmax(0, 1fr);
+  padding: .875rem;
+  background: var(--hb-bg-pane);
+  border: 1px solid var(--hb-border-secondary);
+  border-radius: var(--hb-radius-card);
+  box-shadow: var(--hb-shadow-card);
+  font-size: calc(.8125rem * var(--text-scale, 1));
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+[data-hyper-bot] .hb-template__title, [data-hyper-bot] .hb-template-saved {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  color: var(--hb-ink);
+  font-size: var(--hb-text-message);
+}
+[data-hyper-bot] .hb-template__title svg, [data-hyper-bot] .hb-template-saved svg { color: var(--hb-primary); flex-shrink: 0; }
+[data-hyper-bot] .hb-template__note { display: block; color: var(--hb-text-secondary); font-weight: 400; }
+[data-hyper-bot] .hb-template__name { display: grid; gap: .25rem; font-weight: 500; }
+[data-hyper-bot] .hb-template__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .375rem; }
+[data-hyper-bot] .hb-template__options { overflow-y: auto; max-block-size: min(18rem, 36vh); overscroll-behavior: contain; }
+[data-hyper-bot] .hb-template__options li {
+  display: flex;
+  align-items: center;
+  gap: .25rem;
+  border-block-start: 1px solid var(--hb-border-tertiary);
+  padding-block: .25rem;
+}
+[data-hyper-bot] .hb-template__option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  flex: 1;
+  gap: .625rem;
+  min-inline-size: 0;
+  padding: .5rem;
+  text-align: start;
+  font-weight: 600;
+  border-radius: var(--hb-radius-sm);
+}
+[data-hyper-bot] .hb-template__option small { color: var(--hb-text-secondary); font-weight: 500; }
+[data-hyper-bot] .hb-template__option:hover:enabled { background: var(--hb-bg-hover); }
+[data-hyper-bot] .hb-template :is(input,button):focus-visible { outline: 2px solid var(--hb-border-focus); outline-offset: -2px; }
+[data-hyper-bot] .hb-template button { white-space: normal; min-block-size: 2rem; block-size: auto; }

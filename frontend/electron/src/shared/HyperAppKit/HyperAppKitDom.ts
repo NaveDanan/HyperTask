@@ -1,0 +1,15 @@
+export function hyperAppKitEl<K extends keyof HTMLElementTagNameMap>(tag:K,text?:unknown,className?:string):HTMLElementTagNameMap[K];
+export function hyperAppKitEl(tag:string,text?:unknown,className?:string):HTMLElement;
+export function hyperAppKitEl(tag:string,text?:unknown,className?:string){const el=document.createElement(tag);if(text!==undefined)el.textContent=String(text);if(className)el.className=className;return el;}
+export class HyperAppKitElement extends HTMLElement {
+  protected values:Record<string,any>={};
+  get items():any[]{return this.values.items||[];}set items(value:any[]){this.values.items=value;if(this.isConnected)this.render();}
+  declare value:any;declare fields:any[];declare options:any[];declare columns:any[];declare rows:any[];declare filters:any[];declare data:any;
+  connectedCallback(){this.render();}
+  attributeChangedCallback(){if(this.isConnected)this.render();}
+  render(){}
+  emit(name:string,detail:unknown={},cancelable=false){return this.dispatchEvent(new CustomEvent(name,{detail,bubbles:true,composed:true,cancelable}));}
+}
+for(const key of ['value','fields','options','columns','rows','filters','data'])Object.defineProperty(HyperAppKitElement.prototype,key,{get(){return this.values[key];},set(value){this.values[key]=value;if(this.isConnected)this.render();}});
+export const hyperAppKitShadowCss=`:host{display:block;min-inline-size:0;color:var(--hyper-text);font:inherit}*{box-sizing:border-box}button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer;min-block-size:36px;border:1px solid var(--hyper-border-strong);border-radius:var(--hyper-radius-sm,6px);padding:7px 12px;background:var(--hyper-surface)}button:hover{background:var(--hyper-surface-2)}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--hyper-accent);outline-offset:2px}button:disabled{opacity:.5;cursor:default}input,select,textarea{min-block-size:36px;max-inline-size:100%;border:1px solid var(--hyper-border-strong);border-radius:6px;background:var(--hyper-surface-sunken);padding:8px 10px}label{display:grid;gap:6px;font-size:13px}small{color:var(--hyper-text-muted)}.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.muted{color:var(--hyper-text-muted)}.empty{text-align:center;padding:40px 20px}.empty h3{font-size:20px;margin-block:12px 8px}.empty p{color:var(--hyper-text-muted)}[hidden]{display:none!important}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{text-align:start;padding:12px;border-block-end:1px solid var(--hyper-border)}th{font-size:13px;color:var(--hyper-text-muted);background:var(--hyper-surface-2)}svg{display:block;max-inline-size:100%}img{max-inline-size:100%}bdi{overflow-wrap:anywhere}@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}`;
+export function hyperAppKitShadow(host:HTMLElement){const root=host.shadowRoot||host.attachShadow({mode:'open'});root.replaceChildren(hyperAppKitEl('style',hyperAppKitShadowCss+':host-context([dir=rtl]) [data-directional]{transform:scaleX(-1)}'));return root;}

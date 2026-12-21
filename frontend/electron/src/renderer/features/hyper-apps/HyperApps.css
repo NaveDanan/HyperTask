@@ -101,18 +101,6 @@
   .ha-studio { --wash: color-mix(in srgb, var(--ink) 12%, var(--background)); display: flex; flex: 1; min-height: 0; flex-direction: column }
   .ha-toolbar { padding: 10px 16px; border-bottom: 1px solid var(--border) }
   .ha-body { flex: 1; display: flex; min-height: 0 }
-  .ha-chat { display: flex; flex-direction: column; width: clamp(290px, 34%, 425px); gap: 12px; padding: 22px 18px 16px; border-inline-end: 1px solid var(--border); overflow-y: auto }
-  .ha-thread {
-    overflow-y: auto; min-height: 110px; flex: 1; padding-inline-end: 4px;
-    p { line-height: 1.6; margin-block: 10px; white-space: pre-wrap }
-    .ha-bubble { width: fit-content; max-width: 94%; margin-inline-start: auto; border-radius: 18px; padding: 10px 14px; background: var(--wash) }
-  }
-  .ha-composer {
-    box-shadow: 0 3px 14px #132e5510; border: 1px solid var(--border); border-radius: 16px; padding: 10px;
-    textarea { display: block; border: none; resize: none; padding: 2px 4px; outline: none }
-    button { padding: 9px; border-radius: 50% }
-  }
-  .ha-composer:focus-within { border-color: var(--ink) }
   .ha-preview {
     flex: 1; min-width: 0; overflow-y: auto; container-type: inline-size;
     background: linear-gradient(var(--wash), transparent 330px), color-mix(in srgb, var(--muted) 55%, var(--background));
@@ -123,6 +111,25 @@
     p { color: var(--muted-foreground) }
   }
   .ha-product { max-width: 960px; margin: auto; padding: clamp(16px, 5cqw, 52px) }
+  .ha-product[data-code] { max-width: none; height: 100%; min-height: 0; margin: 0; padding: 0; display: flex; flex-direction: column }
+  .ha-code-app { flex: 1; min-height: 0; display: flex; flex-direction: column }
+  .ha-code-app > .ha-row:empty { display: none }
+  .ha-code-app > .ha-row:not(:empty) { padding: 8px 16px }
+  .ha-code-app > iframe { flex: 1; display: block }
+  .ha-phases { display: flex; gap: 16px; padding: 0; margin-block: 12px 4px; list-style: none }
+  .ha-phases li { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted-foreground) }
+  .ha-phases li[data-state=active] { color: var(--foreground); font-weight: 600 }
+  .ha-phases svg { inline-size: 14px; block-size: 14px }
+  .ha-phases li > span { inline-size: 6px; block-size: 6px; border: 1px solid currentColor; border-radius: 50% }
+  .ha-phases li[data-state=active] > span { background: currentColor }
+  .ha-file-rows { list-style: none; margin-block: 12px; padding: 0 }
+  .ha-file-rows summary { display: flex; align-items: center; gap: 7px; padding-block: 6px; cursor: pointer }
+  .ha-file-rows summary svg { inline-size: 14px; block-size: 14px; flex: none }
+  .ha-file-rows summary small { margin-inline-start: auto }
+  .ha-file-rows pre { max-block-size: 240px; overflow: auto; white-space: pre-wrap; font-size: 11px; padding: 8px; background: var(--muted); border-radius: 6px }
+  .ha-queued { padding: 10px; border: 1px solid var(--border); border-radius: 8px; margin-block-end: 8px }
+  .ha-queued label { display: grid; gap: 6px; font-size: 12px }
+  .ha-queued textarea { inline-size: 100%; resize: vertical }
   .ha-product > header { gap: 18px; margin-bottom: 26px }
   .ha-product header p { margin-top: 5px; font-size: 14px }
   .ha-widgets { display: flex; flex-wrap: wrap; gap: 16px }
@@ -169,10 +176,6 @@
   }
   @container apps (max-width: 700px) {
     .ha-body { flex-direction: column }
-    .ha-chat { width: 100%; max-height: 47%; padding: 10px 14px; gap: 6px; border-bottom: 1px solid var(--border) }
-    .ha-chat h2 { display: none }
-    .ha-thread { min-height: 52px }
-    .ha-composer textarea { height: 42px }
 
   }
 }
