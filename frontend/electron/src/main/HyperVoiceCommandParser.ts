@@ -83,7 +83,7 @@ const UNREAD_MODIFIER = new RegExp(String.raw`(?:^|[\s,])${UNREAD_PATTERN}`, 'iu
 
 // Match a sender only after a mail noun. In particular the first mem of a standalone
 // name such as משה is never treated as the Hebrew preposition "from".
-const SENDER_CUE = new RegExp(String.raw`(?:\b(?:unread\s+)?(?:e-?mails?|mail|messages?)\s+from\s+|(?:א?י?מייל(?:ים)?|דוא["״]?ל|דואר|הודעות|הודעה)(?:\s+(?:חדשים|אחרונים|חדשות|אחרונות|שקיבלתי|שהגיעו|שהגיע|${HE_UNREAD})){0,3}\s+(?:מאת\s+|מ[-־–—]?\s+|(מ)[-־–—]?(?!חר(?:תיים)?(?:\s|$)|אתמול|השבוע|החודש|שבוע|חודש|היום|שלי|מנו|מנה)(?=[\p{L}@])))`, 'iu');
+const SENDER_CUE = new RegExp(String.raw`(?:\b(?:unread\s+)?(?:e-?mails?|mail|messages?)\s+from\s+|(?:א?י?מייל(?:ים)?|דוא["״]?ל|דואר|הודעות|הודעה)(?:\s+(?:חדשים|אחרונים|חדשות|אחרונות|שקיבלתי|שהגיעו|שהגיע|${HE_UNREAD})){0,3}\s+(?:מאת\s+|מ[-־–—]?\s+|(מ)[-־–—]?(?!חר(?:תיים)?(?:\s|$)|אתמול|השבוע|החודש|שבוע|חודש|היום|שלי|מנ[וה](?:\s|$))(?=[\p{L}@])))`, 'iu');
 const MAIL_WRITE_VERB = /(?:\b(?:send|compose|forward|write|draft|reply)\b|(?:^|\s)(?:שלח|שלחי|תשלח|תשלחי|לשלוח|כתוב|העבר|השב|הגב)(?=\s|$))/iu;
 
 export function detectCommandIntent(text: string): HyperAssistantIntent {

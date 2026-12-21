@@ -450,6 +450,11 @@ describe('HyperVoiceCommandParser', () => {
     expect(hyperOutlookPersonArguments('outlook_list_messages', {}, 'חפש מיילים מערן בזל בנושא מיילים שלא נקראו')).toEqual({ from: 'ערן בזל' });
   });
 
+  it('keeps senders whose names start like the pronouns ממנו and ממנה', () => {
+    expect(hyperOutlookPersonArguments('outlook_list_messages', {}, 'חפש מיילים ממנור כהן')).toEqual({ from: 'מנור כהן' });
+    expect(hyperOutlookPersonArguments('outlook_list_messages', {}, 'חפש מיילים ממנו')).toEqual({});
+  });
+
   it('uses actual directory addresses for alef/ayin variants while keeping uncertainty visible', async () => {
     const text = 'חפש מיילים מארן בזל ותראה אם יש לי משימות ממנו';
     const sender = { ...DANA_HE, name: 'ערן בזל' };

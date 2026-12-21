@@ -73,7 +73,8 @@ export default async function bundleOffice({ electronPlatformName, appOutDir }) 
   try {
     const crt = await crtDirectory();
     await mkdir(interpreter);
-    run('tar.exe', ['-xf', zip, '-C', interpreter]);
+    // Windows bsdtar reads ZIP files. Git Bash's GNU tar would read "D:\..." as a remote host.
+    run(path.join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-xf', zip, '-C', interpreter]);
     // The embedded distribution ignores registry/PYTHONPATH, and imports site only for pywin32's DLL bootstrap.
     await writeFile(path.join(interpreter, 'python313._pth'), 'python313.zip\n.\n../src\nLib/site-packages\nimport site\n');
     const requirements = path.join(temp, 'requirements.txt');
