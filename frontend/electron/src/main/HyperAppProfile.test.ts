@@ -4,6 +4,7 @@ import { HyperAgentInfrastructureError } from './HyperAgentHarness';
 import { HyperAppDraft } from './HyperAppTools';
 import { hyperParseAppCode } from '@shared/HyperAppCode';
 import type { HyperBotsEngine } from './HyperBotsEngine';
+import {hyperAppReadingShelf} from '@shared/HyperAppStarters/HyperAppStarters';
 
 const input = { id: crypto.randomUUID(), request: 'Expense tracker', linked: false, transport: { kind: 'endpoint' as const, model: 'local' } };
 const signal = new AbortController().signal;
@@ -12,7 +13,9 @@ const call = (name: string, args: unknown, id = crypto.randomUUID()) => ({ id, t
 const planCall = (status: 'in_progress' | 'completed' = 'in_progress') => call('update_plan', { plan: [{ step: 'Build the app', status }] });
 
 it('keeps the system prefix static across requests, revisions and linked project data', () => {
-  expect(hyperAppPrompt({ ...input, locale: 'en-US' })).toBe(hyperAppPrompt({ ...input, request: 'Different workflow', previous: 'existing source', linked: true, locale: 'en-US' }));
+  const previous=JSON.stringify(hyperAppReadingShelf('en-US'));
+  expect(hyperAppPrompt({ ...input, locale: 'en-US' })).toBe(hyperAppPrompt({ ...input, request: 'Different workflow', previous, linked: true, locale: 'en-US' }));
+  expect(hyperAppPrompt({...input,previous:'existing source',locale:'en-US'})).toBe(hyperAppPrompt({...input,previous:'other legacy source',request:'Different request',linked:true,locale:'en-US'}));
   expect(hyperAppPrompt({ ...input, request: 'Private owner words' })).not.toContain('Private owner words');
 });
 

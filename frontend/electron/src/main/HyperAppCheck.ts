@@ -99,7 +99,7 @@ frame.addEventListener('load',()=>window.hyperLoaded=true);
 addEventListener('message',e=>{const m=e.data;if(e.source!==frame.contentWindow||e.origin!=='null'||!m||m.channel!==channel)return;
 if(m.type==='hyper-app-inspection'){window.hyperReports[m.id]=m;return;}if(m.version!==1)return;
 window.hyperBridge.push({method:m.method,args:m.args});let result=null;
-if(m.method==='context')result={locale:${literal(locale)},dir:${literal(locale.startsWith('he')?'rtl':'ltr')},theme:${literal(variant.theme)},project:null};
+if(m.method==='context')result={locale:${literal(locale)},dir:${literal(locale.startsWith('he')?'rtl':'ltr')},theme:${literal(variant.theme)},writable:false,project:null};
 if(m.method==='storage.get')result=Object.hasOwn(storage,m.args.key)?storage[m.args.key]:null;
 if(m.method==='storage.set')storage[m.args.key]=m.args.value;if(m.method==='storage.delete')delete storage[m.args.key];
 if(m.method==='files.list'||m.method==='files.pick')result=assets.map(({dataUrl,...info})=>info);

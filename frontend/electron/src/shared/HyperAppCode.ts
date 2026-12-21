@@ -1,10 +1,10 @@
 import { z } from 'zod';
-import { HYPER_APP_ICONS_APP, HYPER_APP_COLORS } from './HyperAppKitManifest';
+import { HYPER_APP_ICONS_APP, HYPER_APP_COLORS, hyperAppKitManifest } from './HyperAppKitManifest';
 
 export const HYPER_APP_CODE_LIMIT = 1024 * 1024;
 export const HyperAppCodePath = z.string().regex(/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*\.(?:html|css|js|json|txt)$/).max(120);
 const code = z.strictObject({
-  format: z.literal('hyper-app-code'), version: z.literal(1),
+  format: z.literal('hyper-app-code'), version: z.union([z.literal(1),z.literal(2)]),
   name: z.string().trim().min(1).max(36), subtitle: z.string().max(140),
   icon: z.enum(HYPER_APP_ICONS_APP).default('grid'),
   color: z.enum(HYPER_APP_COLORS).default('ocean'),
@@ -13,7 +13,9 @@ const code = z.strictObject({
 export type HyperAppCode = z.infer<typeof code>;
 export function hyperParseAppCode(source: string): HyperAppCode {
   if (new TextEncoder().encode(source).length > HYPER_APP_CODE_LIMIT) throw new Error('App code exceeds 1 MB.');
-  return code.parse(JSON.parse(source));
+  const result=code.parse(JSON.parse(source));
+  hyperAppKitManifest(result.files['app.json'],result.version===2);
+  return result;
 }
 export function hyperIsAppCode(source: string) { return source.trimStart().startsWith('{'); }
 
@@ -28,7 +30,7 @@ export const HyperAppBridgeRequest = z.discriminatedUnion('method', [
   z.strictObject({ ...base, method: z.literal('storage.set'), args: z.strictObject({ key, value: z.json() }) }),
   z.strictObject({ ...base, method: z.literal('storage.delete'), args: z.strictObject({ key }) }),
   z.strictObject({ ...base, method: z.literal('files.list'), args: z.strictObject({}) }),
-  z.strictObject({ ...base, method: z.literal('files.read'), args: z.strictObject({ id: z.string().min(1).max(200) }) }),
+  z.strictObject({ ...base, method: z.literal('files.read'), args: z.strictObject({ id: z.string().min(1).max(200), maxSize:z.number().int().min(160).max(2048).optional() }) }),
   z.strictObject({ ...base, method: z.literal('files.pick'), args: z.strictObject({}) }),
   z.strictObject({ ...base, method: z.literal('project.tasks'), args: z.strictObject({}) }),
   z.strictObject({ ...base, method: z.literal('project.files'), args: z.strictObject({}) }),

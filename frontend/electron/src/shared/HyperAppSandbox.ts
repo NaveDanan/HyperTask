@@ -2,6 +2,10 @@ import { parse, serialize } from 'parse5';
 import type { HyperAppCode } from './HyperAppCode';
 import { HYPER_APP_KIT_CSS as HYPER_APP_KIT_LEGACY_CSS, HYPER_APP_KIT_V1_FIX_CSS, hyperAppClient } from './HyperAppKit';
 import { hyperAppKitProbe } from './HyperAppKitProbe';
+import { hyperAppKitManifest } from './HyperAppKitManifest';
+import { HYPER_APP_KIT_RUNTIME } from './HyperAppKit/generated/HyperAppKitRuntime';
+import { HYPER_APP_KIT_V2_CSS } from './HyperAppKit/HyperAppKitCss';
+import { hyperAppKitTokenCss } from './HyperAppKit/HyperAppKitTokens';
 
 const HYPER_APP_KIT_CSS = HYPER_APP_KIT_LEGACY_CSS + HYPER_APP_KIT_V1_FIX_CSS;
 
@@ -29,7 +33,7 @@ export function hyperAppSandboxDocument(app: HyperAppCode, options: {
         if (src) {
           const name = src.replace(/^\.\//, '');
           if (!Object.hasOwn(app.files, name) || !name.endsWith('.js')) throw new Error('Use local JavaScript files: ' + src);
-          child.childNodes = [{ nodeName: '#text', value: app.files[name].replace(/<\/script/gi, '<\\/script'), parentNode: child }];
+          child.childNodes = [{ nodeName: '#text', value: app.files[name].replace(/<\/script/gi, '<\\/script')+'\n//# sourceURL=hyper-app://code/'+name, parentNode: child }];
         }
         child.attrs = [{ name: 'nonce', value: nonce }, ...(attr('type') === 'module' ? [{ name: 'type', value: 'module' }] : [])];
       }
@@ -44,7 +48,13 @@ export function hyperAppSandboxDocument(app: HyperAppCode, options: {
   }
   walk(doc);
   const html = serialize(doc);
-  const setup = `<meta http-equiv="Content-Security-Policy" content="${hyperAppCsp(nonce)}"><meta name="referrer" content="no-referrer"><style>${HYPER_APP_KIT_CSS}</style><script nonce="${nonce}">(${hyperAppClient.toString()})(${literal(options.channel)},${literal(options.hostOrigin)});document.documentElement.lang=${literal(options.locale)};document.documentElement.dir=${literal(options.locale.startsWith('he') ? 'rtl' : 'ltr')};document.documentElement.dataset.theme=${literal(options.theme)};document.documentElement.dataset.color=${literal(app.color)};</script>`;
+  const manifest=hyperAppKitManifest(app.files['app.json'],app.version===2),look=manifest?.spec?.look||'calm';
+  if(manifest)manifest.spec={...manifest.spec,language:options.locale.startsWith('he')?'he':'en-US'};
+  const kit=manifest?2:1,css=manifest?HYPER_APP_KIT_V2_CSS:HYPER_APP_KIT_CSS;
+  const tokens=manifest?`<style id="hyper-tokens">${hyperAppKitTokenCss(options.theme,look,app.color)}</style>`:'';
+  const runtime=manifest?HYPER_APP_KIT_RUNTIME.replace(/<\/script/gi,'<\\/script'):'';
+  const extension=manifest?`,(api)=>HyperAppKit.initialize(api,${literal(manifest)})`:'';
+  const setup = `<meta http-equiv="Content-Security-Policy" content="${hyperAppCsp(nonce)}"><meta name="referrer" content="no-referrer"><style>${css}</style>${tokens}<script nonce="${nonce}">${runtime}\n(${hyperAppClient.toString()})(${literal(options.channel)},${literal(options.hostOrigin)}${extension});document.documentElement.lang=${literal(options.locale)};document.documentElement.dir=${literal(options.locale.startsWith('he') ? 'rtl' : 'ltr')};document.documentElement.dataset.theme=${literal(options.theme)};document.documentElement.dataset.color=${literal(app.color)};document.documentElement.dataset.kit=${literal(String(kit))};document.documentElement.dataset.look=${literal(look)};</script>`;
   const probe = options.probe ? `<script nonce="${nonce}">(${hyperAppKitProbe.toString()})(${literal(options.channel)},${literal(options.hostOrigin)});</script>` : '';
   return html.replace(/<head>/, '<head>' + setup + probe);
 }

@@ -1,4 +1,4 @@
-import { hyperAppSystemPromptV1, hyperAppInputMessage } from './HyperAppPrompts';
+import { hyperAppSystemPrompt, hyperAppInputMessage } from './HyperAppPrompts';
 import { neutralizeHyperAgentTags } from './HyperAgentContext';
 import type { HyperAppRequest } from '@shared/HyperApps';
 import { hyperBotIsTextFile } from '@shared/HyperBotFiles';
@@ -25,7 +25,7 @@ import { hyperAgentNotice } from './HyperAgentPrompts';
 import { hyperAppChecker, hyperAppUploadAssets, type HyperAppChecker } from './HyperAppCheck';
 
 export function hyperAppPrompt(input: HyperAppRequest) {
-  return hyperAppSystemPromptV1(input.locale ?? (/[\u0590-\u05ff]/.test(input.request) ? 'he' : 'en-US'));
+  return hyperAppSystemPrompt(input);
 }
 
 export async function buildHyperAppDetailed(input: HyperAppRequest, progress: HyperAppProgress, signal: AbortSignal,

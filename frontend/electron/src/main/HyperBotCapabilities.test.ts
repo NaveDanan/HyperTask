@@ -880,13 +880,18 @@ it('reviews the thread after the reply, records activity, and loads the brain in
   const workspace = new HyperBotWorkspace(dir);
   let settle: (output: ReturnType<typeof reply>) => void = () => {};
   const reflected = new Promise<ReturnType<typeof reply>>(resolve => { settle = resolve; });
+  let signalReviewStarted!: () => void;
+  const reviewStarted = new Promise<void>(resolve => { signalReviewStarted = resolve; });
   const complete = vi.fn<HyperBotsEngine['complete']>()
-    .mockResolvedValueOnce(reply('Understood.')).mockReturnValueOnce(reflected).mockResolvedValue(reply('Done.'));
+    .mockResolvedValueOnce(reply('Understood.'))
+    .mockImplementationOnce(() => { signalReviewStarted(); return reflected; })
+    .mockResolvedValue(reply('Done.'));
   const runtime = new HyperBotsRuntime({ store, workspace, engine: { complete }, tools: new HyperBotsTools(hyperBotFileTools(workspace)), defaultModel: async () => 'model' });
   const roomId = 'dm-scout';
   const text = 'I prefer concise weekly summaries and a warm tone.';
   await runtime.post({ roomId, text, clientMessageId: randomUUID() });
-  await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(2));
+  await reviewStarted;
+  expect(complete).toHaveBeenCalledTimes(2);
   expect(runtime.snapshot(roomId).messages.at(-1)?.text).toBe('Understood.');
   expect(runtime.snapshot(roomId).runs.at(-1)?.status).toBe('done');
   expect(runtime.snapshot(roomId).memoryActivity).toBeUndefined();

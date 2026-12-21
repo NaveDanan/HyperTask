@@ -15,7 +15,7 @@ input:is([type=checkbox],[type=radio]){inline-size:auto;flex:none}
 .hyper-dialog{inline-size:min(440px,calc(100vw - 32px))}.hyper-dialog h2{margin-block:0 16px}.hyper-dialog .hyper-row{justify-content:flex-end;margin-block-start:24px}.hyper-dialog [data-tone=danger]{background:var(--danger);color:var(--primary-foreground)}
 `;
 
-export function hyperAppClient(channel: string, hostOrigin: string) {
+export function hyperAppClient(channel: string, hostOrigin: string, extend?: (api:any)=>any) {
   const diagnostics: string[] = [];
   const report = (kind: string, message: unknown) => { diagnostics.push(kind + ': ' + String(message).slice(0, 1000)); };
   addEventListener('error', event => report('runtime', event.message));
@@ -91,7 +91,7 @@ export function hyperAppClient(channel: string, hostOrigin: string) {
       list: async (key: string) => (await call('storage.get', { key })) ?? [],
       save: (key: string, rows: unknown[]) => { if (!Array.isArray(rows) || rows.length > 5000) throw new Error('Invalid collection.'); return call('storage.set', { key, value: rows }); },
     },
-    files: { list: () => call('files.list'), read: (id: string) => call('files.read', { id }), pick: () => call('files.pick') },
+    files: { list: () => call('files.list'), read: (id: string, options?:{maxSize?:number}) => call('files.read', { id, ...options }), pick: () => call('files.pick') },
     project: { tasks: () => call('project.tasks'), files: () => call('project.files'), read: (name: string) => call('project.read', { name }) },
     ui: { toast, confirm: (options: Parameters<typeof ask>[0]) => ask(options, false) as Promise<boolean>,
       prompt: (options: Parameters<typeof ask>[0]) => ask(options, true) as Promise<string | null>,
@@ -107,7 +107,7 @@ export function hyperAppClient(channel: string, hostOrigin: string) {
       },
     },
   };
-  Object.defineProperty(window, 'hyper', { value: Object.freeze(api), writable: false });
+  Object.defineProperty(window, 'hyper', { value: Object.freeze(extend ? extend(api) : api), writable: false });
   // No link or form can navigate the frame. The main process also denies frame navigations.
   document.addEventListener('click', event => { if ((event.target as Element)?.closest?.('a[href]')) event.preventDefault(); }, true);
   const synthetic = new WeakSet<Event>();

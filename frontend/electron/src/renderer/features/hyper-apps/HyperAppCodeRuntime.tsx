@@ -5,6 +5,7 @@ import type { HyperAppSession } from './HyperAppSession';
 import { hyperAppAccept } from './useHyperAppFiles';
 import { hyperAppCatalog } from './HyperAppLocale';
 import { hyperAppPreviewStore } from './HyperAppPreviewStore';
+import { hyperAppKitManifest } from '@shared/HyperAppKitManifest';
 
 const hyperAppHostTheme = (): 'light' | 'dark' => document.documentElement.dataset.theme === 'dark' || document.documentElement.classList.contains('dark') ? 'dark' : 'light';
 
@@ -13,6 +14,11 @@ function dataUrl(blob: Blob) {
     const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error); reader.readAsDataURL(blob);
   });
 }
+async function hyperAppImageDataUrl(blob:Blob,maxSize?:number){
+  if(!maxSize||!blob.type.startsWith('image/')||typeof createImageBitmap==='undefined')return dataUrl(blob);
+  const bitmap=await createImageBitmap(blob);
+  try{const scale=Math.min(1,maxSize/Math.max(bitmap.width,bitmap.height));if(scale===1)return dataUrl(blob);const canvas=new OffscreenCanvas(Math.round(bitmap.width*scale),Math.round(bitmap.height*scale)),context=canvas.getContext('2d');if(!context)throw Error('Image canvas unavailable');context.drawImage(bitmap,0,0,canvas.width,canvas.height);return dataUrl(await canvas.convertToBlob({type:'image/webp',quality:.85}));}finally{bitmap.close();}
+}
 export function HyperAppCodeRuntime({ source, session, locale, streaming, writable = !streaming }: { source: string; session: HyperAppSession; locale: string; streaming?: boolean; writable?: boolean }) {
   const { tr } = hyperAppCatalog(locale === 'he' ? 'he' : 'en-US');
   const frame = useRef<HTMLIFrameElement>(null);
@@ -20,6 +26,7 @@ export function HyperAppCodeRuntime({ source, session, locale, streaming, writab
   const picked = useRef<(() => void) | undefined>(undefined);
   const current = useRef(session); current.current = session;
   const permission = useRef(writable); permission.current = writable;
+  const imageCache=useRef(new Map<string,Promise<string>>());
   const [error, fail] = useState('');
   const [theme, setTheme] = useState<'light' | 'dark'>(hyperAppHostTheme);
   useEffect(() => {
@@ -33,6 +40,7 @@ export function HyperAppCodeRuntime({ source, session, locale, streaming, writab
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme'] }); return () => observer.disconnect();
   }, []);
   const color = useMemo(() => hyperParseAppCode(source).color, [source]);
+  const kit=useMemo(()=>hyperAppKitManifest(hyperParseAppCode(source).files['app.json'])?2:1,[source]);
   const identity = useMemo(() => ({}), [source, locale, writable]);
   const draft = useMemo(() => hyperAppPreviewStore(session.data), [identity]);
   const storage = useRef(session.data); storage.current = writable ? session.data : draft.data;
@@ -60,7 +68,7 @@ export function HyperAppCodeRuntime({ source, session, locale, streaming, writab
       const { project, files } = current.current;
       if (!permission.current && ['files.pick', 'project.read'].includes(request.method)) throw new Error(tr('hyperApps.previewReadOnly'));
       switch (request.method) {
-        case 'context': return { locale, dir: locale === 'he' ? 'rtl' : 'ltr', theme, project: project.project ?? null, projectLoading: project.loading, projectError: project.error ?? null };
+        case 'context': return { locale, dir: locale === 'he' ? 'rtl' : 'ltr', theme, writable:permission.current, project: project.project ?? null, projectLoading: project.loading, projectError: project.error ?? null };
         case 'storage.get': {
           const value = storage.current.hyperCodeStorage as Record<string, unknown> | undefined;
           return value && Object.hasOwn(value, request.args.key) ? value[request.args.key] : null;
@@ -76,7 +84,9 @@ export function HyperAppCodeRuntime({ source, session, locale, streaming, writab
         case 'files.read': {
           const file = files.files.find(item => item.id === request.args.id);
           if (!file) throw new Error(tr('hyperApps.readFailed'));
-          return { id: file.id, name: file.name, type: file.blob.type, size: file.blob.size, dataUrl: await dataUrl(file.blob) };
+          const key=file.id+':'+(request.args.maxSize||'full'),cache=imageCache.current;
+          if(!cache.has(key)){if(cache.size>=32)cache.delete(cache.keys().next().value!);const image=hyperAppImageDataUrl(file.blob,request.args.maxSize);cache.set(key,image);void image.catch(()=>{if(cache.get(key)===image)cache.delete(key);});}
+          return { id: file.id, name: file.name, type: file.blob.type, size: file.blob.size, dataUrl: await cache.get(key)! };
         }
         case 'files.pick':
           await new Promise<void>(resolve => { picked.current = resolve; picker.current?.click(); });
@@ -118,7 +128,7 @@ export function HyperAppCodeRuntime({ source, session, locale, streaming, writab
     return () => { live = false; clearInterval(timer); removeEventListener('message', receive); };
   }, [channel, locale, theme, tr, draft]);
   return <div className="ha-code-app" inert={streaming}>
-    <div className="ha-row">{/\bhyper\s*\.\s*files\b/.test(source) && <button onClick={() => picker.current?.click()} disabled={!writable || session.files.working}>{tr('hyperApps.addAppFiles')}</button>}
+    <div className="ha-row">{kit===1&&/\bhyper\s*\.\s*files\b/.test(source) && <button onClick={() => picker.current?.click()} disabled={!writable || session.files.working}>{tr('hyperApps.addAppFiles')}</button>}
       {(error || session.files.error) && <span role="alert">{error || tr('hyperApps.' + session.files.error)}</span>}</div>
     <input ref={picker} type="file" multiple accept={hyperAppAccept} hidden onChange={async event => {
       const input = event.target; fail('');

@@ -10,3 +10,10 @@ it('finds external resources and inline event attributes in parsed markup',()=>{
   const findings=hyperAppLint(app({'index.html':'<img src="https://example.invalid/photo.jpg"><button onclick="save()">Save</button>'}));
   expect(findings.map(f=>f.code)).toEqual(['external-url','banned-api']);
 });
+it('enforces token styling for kit2 while retaining legacy styling compatibility',()=>{
+  const legacy=app({'index.html':'<main>Reading</main>','styles.css':'main { color: rebeccapurple; margin-left: 12px; font-family: Arial; }'});
+  expect(hyperAppLint(legacy)).toEqual([]);
+  const modern={...legacy,files:{...legacy.files,'app.json':JSON.stringify({kit:2,spec:{language:'he'},storage:{keys:{}}})}};
+  expect(hyperAppLint(modern).map(f=>f.code)).toEqual(['raw-color','physical-css','raw-font']);
+  expect(hyperAppLint({...modern,files:{...modern.files,'styles.css':'main {color:var(--hyper-text); margin-inline-start:var(--hyper-space-3)}'}})).toEqual([]);
+});
