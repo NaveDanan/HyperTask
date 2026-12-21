@@ -48,7 +48,11 @@ from artifact_runtime.specs import (
 )
 
 PAGE_SIZES = {"letter": LETTER, "a4": A4, "legal": LEGAL}
-BASE_FONTS = {"helvetica", "times", "courier"}
+BASE_FONTS = {
+    "helvetica": ("Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique"),
+    "times": ("Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic"),
+    "courier": ("Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique"),
+}
 ALIGNMENTS = {"left": TA_LEFT, "center": TA_CENTER, "right": TA_RIGHT, "justify": TA_JUSTIFY}
 _registered: dict[str, tuple[str, str, str, str]] = {}
 
@@ -63,9 +67,11 @@ def _variant(path: Path, suffixes: list[str]) -> Path | None:
 
 
 def _register_family(name: str | None) -> tuple[str, str, str, str]:
-    if not name or name.strip().lower() in BASE_FONTS:
-        return ("Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique")
+    if not name:
+        return BASE_FONTS["helvetica"]
     key = name.strip().lower()
+    if key in BASE_FONTS:
+        return BASE_FONTS[key]
     if key in _registered:
         return _registered[key]
     path = font_path(name)

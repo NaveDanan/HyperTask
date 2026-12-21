@@ -10,6 +10,37 @@ from artifact_runtime.pdf.build import build_pdf
 from artifact_runtime.pdf.inspect import inspect_pdf, verify_pdf
 from artifact_runtime.pdf.ops import extract_text, fill_form, merge_pdfs, rotate_pdf, split_pdf
 from artifact_runtime.specs import PdfSpec
+from artifact_runtime.theme import extract_pdf_theme
+
+
+def test_pdf_template_uses_reference_typography_and_accent(tmp_path):
+    source = tmp_path / "reference.pdf"
+    pdf = canvas.Canvas(str(source))
+    pdf.setFont("Times-Bold", 18)
+    pdf.setFillColorRGB(124 / 255, 32 / 255, 86 / 255)
+    pdf.drawString(72, 700, "Regional overview")
+    pdf.setFont("Courier", 12)
+    pdf.setFillColorRGB(0, 0, 0)
+    pdf.drawString(72, 650, "Longer body copy for the local report.")
+    pdf.save()
+
+    theme = extract_pdf_theme(source)
+    assert theme["font"] == "Courier"
+    assert theme["heading_font"] == "Times"
+    assert theme["body_size_pt"] == 12
+    assert theme["accent"] == "#7C2056"
+    output = tmp_path / "generated.pdf"
+    spec = PdfSpec.model_validate({
+        "title": "Revised",
+        "cover": False,
+        "theme": {"font": theme["font"], "heading_font": theme["heading_font"]},
+        "blocks": [{"type": "heading", "level": 1, "text": "Revised"},
+                   {"type": "paragraph", "text": "Different text"}],
+    })
+    build_pdf(spec, output)
+    fonts = PdfReader(output).pages[0]["/Resources"]["/Font"]
+    names = {font.get_object()["/BaseFont"] for font in fonts.values()}
+    assert {"/Courier", "/Times-Bold"} <= names
 
 
 @pytest.fixture

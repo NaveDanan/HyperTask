@@ -4,7 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HyperArtifactBridge, hyperArtifactTemplateCreateArgs, type HyperArtifactTemplateCreateInput } from './HyperArtifactBridge';
-import { HyperBotArtifactTemplates, HYPER_BOT_ARTIFACT_TEMPLATE_LIMITS, hyperBotArtifactTemplateIdFor } from './HyperBotArtifactTemplates';
+import { HyperBotArtifactTemplates, HYPER_BOT_ARTIFACT_TEMPLATE_EXTENSIONS, HYPER_BOT_ARTIFACT_TEMPLATE_FORMATS, HYPER_BOT_ARTIFACT_TEMPLATE_LIMITS, hyperBotArtifactTemplateIdFor } from './HyperBotArtifactTemplates';
 import { hyperBotArtifactTemplateTools } from './HyperBotArtifactTemplateTools';
 import { hyperBotArtifactTools } from './HyperBotArtifactTools';
 import { hyperBotGenerateFile } from './HyperBotGenerateFiles';
@@ -245,6 +245,52 @@ describe('bot_artifact_template_list', () => {
     // The full description, theme and warnings of one template are read by its templateId.
     vi.spyOn(templates, 'get').mockReturnValue(saved[7]!);
     expect(await list.run({ templateId: saved[7]!.templateId }, signal, null)).toMatchObject({ templates: [{ description: saved[7]!.description }] });
+  });
+});
+
+describe('saved templates with the real artifact runtime', () => {
+  it.each(HYPER_BOT_ARTIFACT_TEMPLATE_EXTENSIONS)('generates new content from a saved .%s without changing its reference', async extension => {
+    const root = tempDir();
+    const workspace = new HyperBotWorkspace(root);
+    const templates = new HyperBotArtifactTemplates(root);
+    const bridge = new HyperArtifactBridge();
+    const tools = [...hyperBotArtifactTools(workspace, bridge, undefined, templates),
+      ...hyperBotArtifactTemplateTools(workspace, bridge, templates)];
+    const run = async (name: string, input: Record<string, unknown>) => {
+      const tool = tools.find(item => item.name === name)!;
+      const args = tool.parse(input);
+      const binding = await tool.bind!(args, signal, 'scout', { uploads: [] });
+      return tool.run(args, signal, binding.fingerprint, { botId: 'scout', delivery: null });
+    };
+    const scope = { kind: 'bot', botId: 'scout' } as const;
+    const spec = (format: string, text: string) => {
+      const title = 'Quarterly review';
+      if (format === 'xlsx') return { title, sheets: [{ name: 'Summary', columns: [{ header: 'Region' }], rows: [[text]] }] };
+      if (format === 'pptx') return { title, slides: [{ layout: 'title', title: text, subtitle: title }] };
+      return { title, cover: false, blocks: [{ type: 'heading', level: 1, text: title }, { type: 'paragraph', text }] };
+    };
+    const name = `reference.${extension}`;
+    await run('bot_artifact_create', { name, format: extension, destination: 'bot', verify: false, spec: spec(extension, 'Northwind') });
+    const original = workspace.readInScope(scope, name);
+    const saved = await run('bot_artifact_template_create', { name, templateName: 'Quarterly', description: 'Regional report' }) as { template: { templateId: string } };
+    const { templateId } = saved.template;
+    for (const format of HYPER_BOT_ARTIFACT_TEMPLATE_FORMATS[extension]) {
+      const output = `new-report.${format}`;
+      await run('bot_artifact_create', { name: output, format, templateId, destination: 'bot', verify: true, spec: spec(format, 'Southport') });
+      const { text } = await workspace.extract({ botId: scope.botId, name: output }, signal);
+      expect(text).toContain('Southport');
+      expect(text).not.toContain('Northwind');
+    }
+    if (extension === 'docx' || extension === 'pptx') {
+      const outputName = `edited.${extension}`;
+      await run('bot_artifact_edit', { action: 'replace', format: extension, templateId, destination: 'bot', outputName, replacements: { Northwind: 'Eastfield' } });
+      const { text } = await workspace.extract({ botId: scope.botId, name: outputName }, signal);
+      expect(text).toContain('Eastfield');
+      expect(text).toContain('Quarterly review');
+      expect(text).not.toContain('Northwind');
+    }
+    expect(templates.reference(templateId).bytes.equals(original)).toBe(true);
+    expect(workspace.readInScope(scope, name).equals(original)).toBe(true);
   });
 });
 
