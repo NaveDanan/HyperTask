@@ -259,7 +259,7 @@ describe('hyperTheatreCompile', () => {
 
   it('compiles Tailwind with world tokens, the dark variant and the app stylesheets', async () => {
     const result = await compile({
-      'App.tsx': 'export default function App() {\n  return <div className="[&>svg]:size-4 bg-surface text-muted dark:bg-raised bg-gray-900 text-indigo-600 font-display rounded-card bg-accent/40 md:grid-cols-2 hover:bg-accent-2">x</div>;\n}\n',
+      'App.tsx': 'export default function App() {\n  return <div className="[&>svg]:size-4 before:content-[\'*\'] bg-surface text-muted dark:bg-raised bg-gray-900 text-indigo-600 font-display rounded-card bg-accent/40 md:grid-cols-2 hover:bg-accent-2">x</div>;\n}\n',
       'theme.css': '@import "https://fonts.example/x.css"; .kept { color: red }\n@tailwind utilities;\n.card { color: var(--hy-ink); content: "</style><script>"; }\n',
       'broken.css': '.a { color: red; }\n\n.x { @apply not-a-real-utility; }\n',
     });
@@ -270,6 +270,7 @@ describe('hyperTheatreCompile', () => {
     for (const rule of ['background-color: var(--hy-surface)', 'color: var(--hy-muted)', 'background-color: var(--hy-n-900)', 'color: var(--hy-a-600)', 'font-family: var(--hy-font-display)', 'border-radius: var(--hy-radius)'])
       expect(css).toContain(rule);
     expect(css).toContain('size-4');
+    expect(css).toContain("--tw-content: '*'");
     expect(css).toContain('.dark\\:bg-raised:where([data-theme=dark], [data-theme=dark] *)');
     expect(css).toContain('.card');
     expect(css).toContain('.kept');

@@ -736,7 +736,9 @@ async function compileFiles(entries: (readonly [string, string])[]): Promise<Hyp
   const iconMap: Record<string, HyperTheatreIconNode> = {};
   for (const [name, icon] of iconRequests) if (icon && Object.hasOwn(HYPER_THEATRE_ICONS, icon)) iconMap[name] = HYPER_THEATRE_ICONS[icon];
 
-  const words = candidates.join('\n').split(/[\s"'`;{}]+/).map(word => word.replace(/,+$/, '')).filter(Boolean);
+  // Splitting on one quote kind at a time also keeps quoted arbitrary values such as content-['*'] inside a "..." string.
+  const source = candidates.join('\n');
+  const words = [/[\s"'`;{}]+/, /[\s"`;{}]+/, /[\s'`;{}]+/].flatMap(separator => source.split(separator)).map(word => word.replace(/,+$/, '')).filter(Boolean);
   const unique = [...new Set(words)];
   let compiledCss = '';
   try {
