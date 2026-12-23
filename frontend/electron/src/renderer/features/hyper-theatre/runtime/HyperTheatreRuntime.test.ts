@@ -289,3 +289,35 @@ it('shows a saved attachment whose first read failed while the files were still 
   await win.__hyperMount();
   await vi.waitFor(() => expect(document.getElementById('out')!.textContent).toBe('data:image/png;base64,AAAA'), { timeout: 3000 });
 });
+
+it('submits once through requestSubmit and shows a zero total on an all-zero donut', async () => {
+  bridge({});
+  const submitted = vi.fn();
+  app((_require, _React, jsx, hyper) => function App() {
+    return jsx('div', { children: [
+      jsx('form', { id: 'f', onSubmit: (event: Event) => { event.preventDefault(); submitted(); }, children: jsx('input', { defaultValue: 'x' }) }),
+      jsx(hyper.Chart, { type: 'donut', data: [{ label: 'A', value: 0 }, { label: 'B', value: 0 }], label: 'Split' }),
+    ] });
+  });
+  win.__hyperBoot(boot());
+  await win.__hyperMount();
+  await settle();
+  (document.getElementById('f') as HTMLFormElement).requestSubmit();
+  await settle(2);
+  expect(submitted).toHaveBeenCalledTimes(1);
+  expect(host().querySelector('.hy-chart__total')!.textContent).toBe('0');
+});
+
+it('saves a collection under a long key without a backup key past the bridge limit', async () => {
+  const key = 'k'.repeat(115);
+  const { writes } = bridge({ [key]: { legacy: true } });
+  app((_require, _React, jsx, hyper) => function App() {
+    win.long = hyper.useCollection(key);
+    return jsx('p', { children: 'ok' });
+  });
+  win.__hyperBoot(boot([key]));
+  await win.__hyperMount();
+  win.long.add({ text: 'hi' });
+  await settle();
+  expect(writes.map(([name]) => name)).toEqual([key]);
+});

@@ -171,7 +171,8 @@ function persist(entry: Entry) {
       while (entry.dirty) {
         entry.dirty = false;
         try {
-          if (entry.collection && !entry.backedUp && entry.raw !== null && entry.raw !== undefined && !Array.isArray(entry.raw)) {
+          // A backup key past the bridge's 120-character limit would block the write itself, so long keys skip it.
+          if (entry.collection && !entry.backedUp && entry.key.length <= 112 && entry.raw !== null && entry.raw !== undefined && !Array.isArray(entry.raw)) {
             await bridge().set('_backup:' + entry.key, jsonSafe(entry.raw));
           }
           entry.backedUp = true;

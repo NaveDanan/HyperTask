@@ -40,6 +40,11 @@ export function installShims(signal: AbortSignal) {
     submit(submitter.form, submitter);
   }, { signal });
 
+  // requestSubmit() fires no submit event here either: send it through the same path.
+  const forms = HTMLFormElement.prototype, requestSubmit = forms.requestSubmit;
+  forms.requestSubmit = function (this: HTMLFormElement, submitter?: HTMLElement | null) { submit(this, (submitter ?? null) as HTMLButtonElement | null); };
+  signal.addEventListener('abort', () => { forms.requestSubmit = requestSubmit; });
+
   window.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.key !== 'Enter' || event.isComposing || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
     const input = event.target as HTMLInputElement | null;

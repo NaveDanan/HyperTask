@@ -67,7 +67,7 @@ export function Chart({ type = 'bar', data, height = 220, label, className, ...r
   if (!rows.length) {
     body = <text x={width / 2} y={chartHeight / 2} textAnchor="middle" className="hy-chart__empty">{hyperHebrew() ? 'אין עדיין נתונים' : 'No data yet'}</text>;
   } else if (kind === 'donut') {
-    const total = rows.reduce((sum, row) => sum + Math.max(0, row.value), 0) || 1;
+    const total = rows.reduce((sum, row) => sum + Math.max(0, row.value), 0);
     const size = Math.min(chartHeight, width < 420 ? width : width * 0.5);
     const cx = width < 420 ? width / 2 : size / 2 + 4, cy = chartHeight / 2;
     const thickness = Math.max(12, size * 0.13), radius = size / 2 - thickness / 2 - 4;
@@ -79,7 +79,7 @@ export function Chart({ type = 'bar', data, height = 220, label, className, ...r
         <g transform={`translate(${cx} ${cy}) rotate(-90) ${rtl ? 'scale(1 -1)' : ''}`}>
           <circle r={radius} fill="none" className="hy-chart__track" strokeWidth={thickness} />
           {rows.map((row, index) => {
-            const length = (Math.max(0, row.value) / total) * circumference;
+            const length = (Math.max(0, row.value) / (total || 1)) * circumference;
             const visible = Math.max(0.001, length - gap);
             const start = offset;
             offset += length;
