@@ -10,13 +10,18 @@ import { hyperDecode } from '@shared/HyperModels';
 export interface HyperAgentSampleInput {
   model: string; messages: HyperBotsChatMessage[]; tools: HyperBotsToolSpec[];
   toolChoice: 'auto' | 'required' | 'none' | { name: string }; maxOutputTokens: number;
-  reasoning: boolean; stream: boolean; effort?: string; timeoutMs?: number; onDelta?(text: string): void;
+  reasoning: boolean; stream: boolean; effort?: string; timeoutMs?: number;
+  onDelta?(text: string): void;
+  onThoughtDelta?(text: string): void;
 }
 export interface HyperAgentSample {
   message: HyperBotsAssistantMessage;
   finish: 'stop' | 'tool_calls' | 'length' | 'content_filter' | 'empty'; incomplete: string[];
   usage?: { input: number; cachedInput?: number; output: number; images?: number };
-  reasoning?: HyperAgentReasoning; vision?: boolean;
+  reasoning?: HyperAgentReasoning;
+  /** Visible provider reasoning summary (Responses reasoning.summary / Chat reasoning_content), never encrypted state. */
+  thought?: string;
+  vision?: boolean;
   activeMs?: number;
 }
 export interface HyperAgentModel {

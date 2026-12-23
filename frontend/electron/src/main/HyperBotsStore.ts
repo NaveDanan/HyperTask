@@ -1,6 +1,7 @@
 import { HyperAgentPlanSchema } from './HyperAgentPlan';
 import { HyperAgentStateSchema } from './HyperAgentState';
 import type { HyperAgentRunState } from './HyperAgentTypes';
+import type { HyperAgentTraceEntry } from '@shared/HyperAgent';
 import type { HyperBotsProjectDeliveryState } from './HyperBotsProjectManagement';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -52,7 +53,136 @@ export const HYPER_BOTS_ROOM_MESSAGES = 2000;
 export const HYPER_BOTS_TOMBSTONES = 100_000;
 /** How many deleted room IDs are remembered so a new room never takes one. */
 export const HYPER_BOTS_RETIRED_ROOMS = 1000;
+export const HYPER_BOTS_MAX_TRACE_ENTRIES = 120;
+const HYPER_BOTS_MAX_TRACE_TEXT = 2000;
+const HYPER_BOTS_MAX_TRACE_ERROR = 500;
+const HYPER_BOTS_MAX_TRACE_TARGET = 160;
+const HYPER_BOTS_MAX_TRACE_ARGS_BYTES = 1024;
 const KEEP_TRANSCRIPTS = 50; // finished runs beyond the newest 50 drop their transcript
+
+const TRACE_SENSITIVE_KEY = /pass|secret|token|key|auth|cred|cookie|header|bearer|private|signature|pwd/i;
+const TRACE_BULKY_KEY = /^(?:content|body|blocks|sheets|slides|html|markdown|data|bytes|base64|image|images|values|rows|text|messages|items)$/i;
+const TRACE_SECRET_VALUE = /(?:\b(?:password|passphrase|access token|api[ _-]?(?:key|token)|pin|otp)\b)\s*(?:is\s+|[=:]\s*)\S+|\b(?:Bearer\s+\S+|Basic\s+[A-Za-z0-9+/=]{8,}|(?:sk[-_]|gh[pousr]_|xox[baprs]-)[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{16,})\b/gi;
+
+/** Redacts credential patterns and clips trace text to a safe length. */
+export function hyperBotsSanitizeTraceText(value: string, maxLen = HYPER_BOTS_MAX_TRACE_TEXT): string {
+  const cleaned = value
+    .replaceAll('\0', '')
+    .replace(TRACE_SECRET_VALUE, '[redacted]')
+    .trim();
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
+}
+
+function patchFilesFromText(patch: string): { files: string[]; addedLines: number; removedLines: number } {
+  const files: string[] = [];
+  let addedLines = 0, removedLines = 0;
+  for (const line of patch.split(/\r?\n/)) {
+    const header = /^\*\*\* (?:Update|Add|Delete) File:\s*(.+)$/.exec(line);
+    if (header?.[1]) {
+      const name = header[1].trim();
+      if (name && !files.includes(name)) files.push(name);
+      continue;
+    }
+    if (line.startsWith('+') && !line.startsWith('+++')) addedLines++;
+    else if (line.startsWith('-') && !line.startsWith('---')) removedLines++;
+  }
+  return { files, addedLines, removedLines };
+}
+
+/** Extracts a concise, safe primary target (filename, query, workbook, issue, etc.) for a tool call. */
+export function hyperBotsToolTarget(
+  tool: string,
+  args: unknown,
+  _summary?: string,
+  card?: readonly HyperBotsCardRow[] | null,
+): string | undefined {
+  if (tool === 'vault_request_secret') return undefined;
+  const record = args && typeof args === 'object' && !Array.isArray(args) ? args as Record<string, unknown> : null;
+  if (tool === 'bot_apply_patch') {
+    const fromCard = (card ?? [])
+      .filter(row => row.id && /^file-(?:add|update|delete|move-from)$/.test(row.id) && typeof row.value === 'string')
+      .map(row => row.value.replace(/^files\//, '').trim())
+      .filter(Boolean);
+    const files = fromCard.length ? fromCard : (typeof record?.patch === 'string' ? patchFilesFromText(record.patch).files : []);
+    if (files.length) return hyperBotsSanitizeTraceText(files.slice(0, 3).join(', '), HYPER_BOTS_MAX_TRACE_TARGET);
+  }
+  if (tool === 'bot_search_files' && record) {
+    const name = typeof record.name === 'string' ? record.name.trim() : '';
+    const query = typeof record.query === 'string' ? record.query.trim() : '';
+    const combined = name && query ? `${name} (${query})` : (query || name);
+    if (combined) return hyperBotsSanitizeTraceText(combined, HYPER_BOTS_MAX_TRACE_TARGET);
+  }
+  if (record) {
+    const fields = ['outputName', 'inputName', 'name', 'path', 'file', 'workbook', 'title', 'subject', 'issueKey', 'key', 'query', 'search', 'folder', 'site', 'url', 'projectName', 'templateName', 'templateId'];
+    for (const field of fields) {
+      const value = record[field];
+      if (typeof value === 'string' && value.trim()) {
+        return hyperBotsSanitizeTraceText(value, HYPER_BOTS_MAX_TRACE_TARGET);
+      }
+    }
+  }
+  if (tool === 'bot_list_files') return record?.projectId ? 'Project files' : 'Bot files';
+  return undefined;
+}
+
+/** Strips secrets and bulky payloads from tool arguments so persisted trace entries stay compact and safe. */
+export function hyperBotsSanitizeTraceArgs(tool: string, args: unknown): Record<string, unknown> | undefined {
+  if (tool === 'vault_request_secret') return undefined;
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return undefined;
+  const record = args as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  if (tool === 'bot_apply_patch' && typeof record.patch === 'string') {
+    const stats = patchFilesFromText(record.patch);
+    if (stats.files.length) out.files = stats.files.slice(0, 6).map(f => hyperBotsSanitizeTraceText(f, 80));
+    out.addedLines = stats.addedLines;
+    out.removedLines = stats.removedLines;
+  }
+  let count = Object.keys(out).length;
+  for (const [k, v] of Object.entries(record)) {
+    if (count >= 8) break;
+    if (k === 'patch' || TRACE_SENSITIVE_KEY.test(k) || TRACE_BULKY_KEY.test(k)) continue;
+    if (tool === 'vault_http_request' && k !== 'method' && k !== 'path' && k !== 'site') continue;
+    let safe: unknown;
+    if (typeof v === 'string') {
+      const clean = hyperBotsSanitizeTraceText(v, 200);
+      if (clean) safe = clean;
+    } else if (typeof v === 'number' && Number.isFinite(v)) {
+      safe = v;
+    } else if (typeof v === 'boolean') {
+      safe = v;
+    } else if (Array.isArray(v) && v.length > 0 && v.every(item => typeof item === 'string')) {
+      safe = v.slice(0, 6).map(item => hyperBotsSanitizeTraceText(item, 80)).filter(Boolean);
+    }
+    if (safe === undefined) continue;
+    const candidate = { ...out, [k]: safe };
+    if (JSON.stringify(candidate).length > HYPER_BOTS_MAX_TRACE_ARGS_BYTES) break;
+    out[k] = safe;
+    count++;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+export function hyperBotsSanitizeTraceEntry(entry: HyperAgentTraceEntry): HyperAgentTraceEntry {
+  switch (entry.kind) {
+    case 'thought':
+      return { ...entry, text: hyperBotsSanitizeTraceText(entry.text, HYPER_BOTS_MAX_TRACE_TEXT) };
+    case 'tool': {
+      const { args: rawArgs, ...rest } = entry;
+      const safeArgs = rawArgs ? hyperBotsSanitizeTraceArgs(entry.tool, rawArgs) : undefined;
+      return {
+        ...rest,
+        ...(entry.title !== undefined && { title: hyperBotsSanitizeTraceText(entry.title, 200) }),
+        ...(entry.target !== undefined && { target: hyperBotsSanitizeTraceText(entry.target, HYPER_BOTS_MAX_TRACE_TARGET) }),
+        ...(safeArgs && { args: safeArgs }),
+        ...(entry.error !== undefined && { error: hyperBotsSanitizeTraceText(entry.error, HYPER_BOTS_MAX_TRACE_ERROR) }),
+      };
+    }
+    case 'status':
+      return { ...entry, message: hyperBotsSanitizeTraceText(entry.message, HYPER_BOTS_MAX_TRACE_ERROR) };
+    case 'plan':
+      return copy(entry);
+  }
+}
 
 const ACTIVE: HyperBotsApprovalStatus[] = ['pending', 'approved', 'executing'];
 const Count = z.int().min(0);
@@ -85,10 +215,32 @@ const MessageRow = z.object({
   uploadKey: z.string().optional(),
   localReplyBy: z.uuid().optional().catch(undefined),
 });
+const TimestampMs = z.number().finite().nonnegative();
+const TraceEntrySchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('thought'), id: z.string().min(1).max(128), step: Count, text: z.string().max(HYPER_BOTS_MAX_TRACE_TEXT),
+    startedAt: TimestampMs, finishedAt: TimestampMs.optional(), durationMs: TimestampMs.optional(),
+  }),
+  z.object({
+    kind: z.literal('tool'), id: z.string().min(1).max(128), step: Count, callId: z.string().max(128).optional(),
+    approvalId: z.string().max(128).optional(), tool: z.string().max(128), title: z.string().max(256).optional(),
+    target: z.string().max(256).optional(), args: z.record(z.string(), z.unknown()).optional(),
+    status: z.enum(['running', 'done', 'failed', 'denied']), error: z.string().max(HYPER_BOTS_MAX_TRACE_ERROR).optional(),
+    startedAt: TimestampMs, finishedAt: TimestampMs.optional(), durationMs: TimestampMs.optional(),
+  }),
+  z.object({
+    kind: z.literal('plan'), id: z.string().min(1).max(128), step: Count, plan: HyperAgentPlanSchema, at: TimestampMs,
+  }),
+  z.object({
+    kind: z.literal('status'), id: z.string().min(1).max(128), step: Count.optional(), message: z.string().max(HYPER_BOTS_MAX_TRACE_ERROR), at: TimestampMs,
+  }),
+]);
 const RunRow = z.object({
   id: z.string().min(1), roomId: z.string(), botId: z.string(), triggerMessageId: z.string(), model: z.string(),
   status: z.enum(['queued', 'running', 'waiting_approval', 'done', 'failed']), stopReason: z.literal('owner').optional(), steps: Count, error: z.string().nullable(),
   createdAt: Iso, updatedAt: Iso, transcript: z.array(ChatMessage), externalSeen: z.literal(true).optional(), workPlan: HyperAgentPlanSchema.optional().catch(undefined), planReminder: z.literal(true).optional(), openPlanNoticed: z.literal(true).optional(), planToolSteps: Count.optional(),
+  startedAt: TimestampMs.optional().catch(undefined), finishedAt: TimestampMs.optional().catch(undefined), durationMs: TimestampMs.optional().catch(undefined),
+  trace: z.array(TraceEntrySchema).max(HYPER_BOTS_MAX_TRACE_ENTRIES).optional().catch(undefined),
   agentState: HyperAgentStateSchema.optional().catch(undefined),
   authoring: HyperBotAssetKind.optional(), assetSaved: z.boolean().optional(), personalizationRevision: Count.optional(),
   botInstance: z.uuid().optional(), notesRevision: z.string().optional(),
@@ -158,7 +310,7 @@ const copy = <T>(value: T): T => structuredClone(value);
 const finished = (s: HyperBotsRunStatus) => s === 'done' || s === 'failed';
 const strip = ({ localReplyBy: _local, seq: _seq, plan: _plan, turnDecision: _decision, turnDecisions: _decisions, uploadKey: _uploadKey, a2ui: _a2ui, ...m }: Stored): HyperBotsMessage => copy(m);
 export const hyperBotsRunSummary = ({ agentState: _agent, transcript: _t, externalSeen: _external, planReminder: _planReminder, openPlanNoticed: _openPlan, planToolSteps: _planSteps, authoring: _a, assetSaved: _s, personalizationRevision: _p, botInstance: _b, notesRevision: _n, stepLimit: _l,
-  templateChat: _chat, templateSave: _save, templateDecisions: _choices, templateDrafts: _drafts, ...run }: HyperBotsRun): HyperBotsRunSummary => run;
+  templateChat: _chat, templateSave: _save, templateDecisions: _choices, templateDrafts: _drafts, ...run }: HyperBotsRun): HyperBotsRunSummary => copy(run);
 /** The renderer's view of an approval: the destination fingerprint stays in main. */
 export const hyperBotsPublicApproval = ({ fingerprint: _f, customToolId: _c, ...a }: HyperBotsApprovalRecord): HyperBotsApproval => a;
 const hash = (text: string) => createHash('sha256').update(text, 'utf8').digest('base64url').slice(0, 22); // 132 bits: plenty to tell two texts apart
@@ -800,7 +952,7 @@ export class HyperBotsStore {
   runsForMessage(messageId: string): HyperBotsRun[] { return this.state.runs.filter((r) => r.triggerMessageId === messageId).map(copy); }
 
   /** The model is fixed at creation and cannot be patched. */
-  updateRun(id: string, patch: Partial<Pick<HyperBotsRun, 'status' | 'transcript' | 'steps' | 'error' | 'personalizationRevision' | 'notesRevision' | 'stepLimit' | 'templatePicker' | 'templateDecisions' | 'templateDrafts' | 'externalSeen' | 'stopReason' | 'workPlan' | 'planReminder' | 'openPlanNoticed' | 'planToolSteps' | 'agentState'>>): HyperBotsRun {
+  updateRun(id: string, patch: Partial<Pick<HyperBotsRun, 'status' | 'transcript' | 'steps' | 'error' | 'personalizationRevision' | 'notesRevision' | 'stepLimit' | 'templatePicker' | 'templateDecisions' | 'templateDrafts' | 'externalSeen' | 'stopReason' | 'workPlan' | 'planReminder' | 'openPlanNoticed' | 'planToolSteps' | 'agentState' | 'startedAt' | 'finishedAt' | 'durationMs' | 'trace'>>): HyperBotsRun {
     if (!this.state.runs.some((r) => r.id === id)) throw new Error(`Run not found: ${id}`);
     if (patch.steps !== undefined && !isCount(patch.steps)) throw new Error(`Invalid step count: ${patch.steps}`);
     return this.mutate((st) => {
@@ -815,6 +967,13 @@ export class HyperBotsStore {
       if (patch.planReminder) run.planReminder = true;
       if (patch.openPlanNoticed) run.openPlanNoticed = true;
       if (patch.planToolSteps !== undefined) run.planToolSteps = patch.planToolSteps;
+      if (patch.startedAt !== undefined && Number.isFinite(patch.startedAt) && patch.startedAt >= 0) run.startedAt = patch.startedAt;
+      if (patch.status === 'running' && run.startedAt === undefined) run.startedAt = Date.now();
+      if (patch.trace !== undefined) {
+        const sanitized = patch.trace.slice(-HYPER_BOTS_MAX_TRACE_ENTRIES).map(hyperBotsSanitizeTraceEntry);
+        if (sanitized.length) run.trace = sanitized;
+        else delete run.trace;
+      }
       if (patch.error !== undefined) run.error = patch.error;
       if ('personalizationRevision' in patch) run.personalizationRevision = patch.personalizationRevision;
       if ('notesRevision' in patch) run.notesRevision = patch.notesRevision;
@@ -829,12 +988,38 @@ export class HyperBotsStore {
           a.runId === id && a.toolCallId === draft.callId && a.status === 'failed'));
       }
       if (!run.templateDrafts?.length || (patch.status && finished(patch.status))) delete run.templateDrafts;
-      if (patch.status && finished(patch.status)) delete run.templatePicker;
+      if (patch.status && finished(patch.status)) {
+        delete run.templatePicker;
+        const end = patch.finishedAt ?? Date.now();
+        run.finishedAt = end;
+        const start = run.startedAt ?? Date.parse(run.createdAt);
+        run.durationMs = patch.durationMs ?? (Number.isFinite(start) ? Math.max(0, end - start) : 0);
+        if (run.trace?.length) {
+          const toolError = patch.error ? hyperBotsSanitizeTraceText(patch.error, HYPER_BOTS_MAX_TRACE_ERROR) : undefined;
+          run.trace = run.trace.map(entry =>
+            entry.kind === 'tool' && entry.status === 'running'
+              ? {
+                ...entry,
+                status: patch.status === 'done' ? 'done' : 'failed',
+                finishedAt: end,
+                durationMs: Math.max(0, end - entry.startedAt),
+                ...(patch.status !== 'done' && toolError && !entry.error ? { error: toolError } : {}),
+              }
+              : entry,
+          );
+        }
+      } else {
+        if (patch.finishedAt !== undefined && Number.isFinite(patch.finishedAt) && patch.finishedAt >= 0) run.finishedAt = patch.finishedAt;
+        if (patch.durationMs !== undefined && Number.isFinite(patch.durationMs) && patch.durationMs >= 0) run.durationMs = patch.durationMs;
+      }
       run.updatedAt = now();
       const out = copy(run);
       if (patch.status !== undefined && finished(patch.status)) {
         const done = st.runs.filter((r) => finished(r.status));
-        for (const r of done.slice(0, Math.max(0, done.length - KEEP_TRANSCRIPTS))) r.transcript = [];
+        for (const r of done.slice(0, Math.max(0, done.length - KEEP_TRANSCRIPTS))) {
+          r.transcript = [];
+          delete r.trace;
+        }
       }
       return out;
     });
@@ -954,7 +1139,20 @@ export class HyperBotsStore {
         if (x.status === 'executing') Object.assign(x, { status: 'unknown', error: HYPER_BOTS_RECOVER_ERROR, updatedAt: t });
         else if (orphan(x)) Object.assign(x, { status: 'skipped', result: HYPER_BOTS_ORPHAN, updatedAt: t });
       }
-      for (const x of st.runs) if (x.status === 'running') Object.assign(x, { status: 'queued', updatedAt: t });
+      for (const x of st.runs) {
+        if (x.status === 'running') {
+          x.status = 'queued';
+          x.updatedAt = t;
+          if (x.trace?.length) {
+            const end = Date.now();
+            x.trace = x.trace.map(entry =>
+              entry.kind === 'tool' && entry.status === 'running'
+                ? { ...entry, status: 'failed', finishedAt: end, durationMs: Math.max(0, end - entry.startedAt), error: HYPER_BOTS_RECOVER_ERROR }
+                : entry,
+            );
+          }
+        }
+      }
       return { runs: r, approvals: a };
     });
   }
