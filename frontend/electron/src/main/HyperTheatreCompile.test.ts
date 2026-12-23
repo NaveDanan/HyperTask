@@ -214,6 +214,11 @@ describe('hyperTheatreCompile', () => {
     expect(Object.keys(result.icons)).toEqual(['Plus']);
   });
 
+  it('rejects a star re-export of lucide-react', async () => {
+    const result = await compile({ 'App.tsx': "import { Plus } from './icons';\nexport default function App() { return <Plus />; }\n", 'icons.ts': "export * from 'lucide-react';\n" });
+    expect(result.diagnostics.map(item => [item.file, item.line, item.code, item.severity])).toEqual([['icons.ts', 1, 'export', 'error']]);
+  });
+
   it('checks named re-exports against the file they come from', async () => {
     const result = await compile({
       'App.tsx': "import { Widget, Other } from './barrel';\nexport default function App() { return <><Widget /><Other /></>; }\n",

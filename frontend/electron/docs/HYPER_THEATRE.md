@@ -130,7 +130,7 @@ Babel.transform(code, { filename:'/'+path, retainLines:true, comments:false, bab
 2. Collect string-literal first arguments of `useCollection` and `useStored` into `keys` (skip keys starting `_`).
 3. Allowed specifiers: `hyper`, `react`, `motion/react`, `framer-motion`, `lucide-react`, relative paths, relative `.css`. Anything else is an `import` error naming the allowed ones. A relative import that resolves to no file (try X, X.tsx, X.ts, X.json, X/index.tsx) is an `import` error.
 4. A named import from `hyper` not in the manifest is an `export` error with the closest name.
-5. Icons: collect `lucide-react` named imports, plus any string literal that exactly matches an icon name. Return each under the requested name; unknown imports get the closest icon by edit distance.
+5. Icons: collect `lucide-react` named imports, plus any string literal that exactly matches an icon name. Return each under the requested name; unknown imports get the closest icon by edit distance. Named re-exports from `lucide-react` count as imports; `export * from 'lucide-react'` is an `export` error, since icons are made by name on demand.
 6. Class fixes on every StringLiteral and TemplateElement, token by token, keeping variant prefixes:
    - `ml/mr/pl/pr-X` to `ms/me/ps/pe-X`, where X matches `^(\d[\d./]*|px|auto|\[.+\])$`;
    - `text-left/right` to `text-start/end`; `rounded-l/r` to `rounded-s/e`; `border-l/r` to `border-s/e` (keep suffixes);

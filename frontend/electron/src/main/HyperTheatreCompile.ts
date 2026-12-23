@@ -475,6 +475,8 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
           protectedStrings.add(node.source);
           if (node.exportKind !== 'type') {
             const target = checkSpecifier(node.source.value, lineAt(node), node.source);
+            // Icons are made on demand by name, so a star re-export has nothing to copy.
+            if (target === 'lucide-react' && path.isExportAllDeclaration()) diagnostic('export', lineAt(node), "export * from 'lucide-react' is not supported. Import icons by name from 'lucide-react', or re-export them by name: export { Plus } from 'lucide-react'.");
             if (target && path.isExportAllDeclaration()) facts.exportsAll = true;
             // `export { Plus as Add } from 'lucide-react'` renders Plus wherever Add is used.
             if (target === 'lucide-react') for (const s of node.specifiers ?? []) if (t.isExportSpecifier(s) && s.exportKind !== 'type') addIcon(s.local.name ?? s.local.value, lineAt(node));
