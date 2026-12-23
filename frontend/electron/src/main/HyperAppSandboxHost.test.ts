@@ -83,7 +83,7 @@ it('opens a version 3 app through the theatre document', async () => {
   expect(html).toMatch(/^<!doctype html><html lang="he" dir="rtl" data-theme="dark" data-world="garden">/);
   expect(html).toContain('__hyperDefine("App.tsx",function(require,module,exports){');
   expect(html).toContain('__hyperMount();');
-  expect(html).toContain(JSON.stringify(result.value.channel) + ',"null");__hyperBoot(');
+  expect(html).toContain(JSON.stringify(result.value.channel) + ',"null",undefined,false);__hyperBoot(');
 });
 
 it('keeps no page when the window closes while a version 3 app compiles', async () => {

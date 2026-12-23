@@ -26,8 +26,8 @@ function submit(form: HTMLFormElement, submitter: HTMLButtonElement | HTMLInputE
 
 /**
  * Sandbox shims (docs/HYPER_THEATRE.md 8.4): a scripts-only frame never fires form submit events,
- * native dialogs are blocked and storage throws. Listeners run in the bubble phase so an earlier
- * handler (or the legacy client) that already handled the event wins.
+ * native dialogs are blocked and storage throws. Listeners run in the bubble phase so an app handler
+ * that cancels the click or key wins. The document starts the bridge without its own form handling.
  */
 export function installShims(signal: AbortSignal) {
   installStorageShims();

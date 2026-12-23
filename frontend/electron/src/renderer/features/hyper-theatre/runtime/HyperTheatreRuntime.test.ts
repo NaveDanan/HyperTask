@@ -224,3 +224,51 @@ it('saves files through the bridge and stays calm when saving is unavailable', a
   expect(await hyperDataUrlToBlob('data:text/plain;base64,aGVsbG8=').text()).toBe('hello');
   expect(await (await hyperReadBlob('f')).text()).toBe('hi');
 });
+
+it('never writes a key that was still loading when the first render stopped waiting for it', async () => {
+  const { writes, release } = bridge({ note: 'Saved text' }, { hold: ['note'] });
+  const { storePreload, storeMutate, storeSnapshot } = await import('./HyperTheatreStore');
+  await storePreload(['note'], 10);
+  // An edit made over the initial value while the saved text was still on its way.
+  storeMutate('note', () => 'Typed over the initial value');
+  release();
+  await settle();
+  expect(storeSnapshot('note').value).toBe('Typed over the initial value');
+  expect(writes).toEqual([]);
+});
+
+it('keeps asking for attachments and project tasks while the host is still loading them', async () => {
+  bridge({});
+  let listCalls = 0, contextCalls = 0;
+  win.hyper.files = { list: async () => { if (++listCalls === 1) throw new Error('Loading…'); return [{ id: 'f1', name: 'a.png', type: 'image/png', size: 3 }]; }, read: async () => null, pick: async () => [] };
+  win.hyper.context = async () => (++contextCalls === 1 ? { project: { id: 'p' }, projectLoading: true } : { project: { id: 'p' }, projectLoading: false });
+  win.hyper.project = { tasks: async () => [{ id: 't1' }] };
+  app((_require, _React, jsx, hyper) => function App() {
+    const { files } = hyper.useAttachments();
+    const project = hyper.useProjectTasks();
+    return jsx('p', { id: 'out', children: `${files.length} ${project.linked} ${project.tasks.length} ${project.loading}` });
+  });
+  win.__hyperBoot(boot());
+  await win.__hyperMount();
+  await vi.waitFor(() => expect(document.getElementById('out')!.textContent).toBe('1 true 1 false'), { timeout: 3000 });
+});
+
+it('draws a chart whose data shrank under the pointer', async () => {
+  bridge({});
+  app((_require, React, jsx, hyper) => function App() {
+    const [rows, setRows] = React.useState([{ label: 'A', value: 1 }, { label: 'B', value: 2 }, { label: 'C', value: 3 }]);
+    win.setRows = setRows;
+    return jsx(hyper.Chart, { type: 'donut', data: rows, label: 'Split' });
+  });
+  win.__hyperBoot(boot());
+  await win.__hyperMount();
+  await settle();
+  const last = host().querySelectorAll('.hy-chart__legend li')[2]!;
+  last.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+  await settle(2);
+  expect(last.hasAttribute('data-active')).toBe(true);
+  win.setRows([{ label: 'A', value: 1 }]);
+  await settle(2);
+  expect(host().querySelectorAll('.hy-chart__legend li')).toHaveLength(1);
+  expect(win.__hyperReport().errors).toEqual([]);
+});

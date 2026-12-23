@@ -54,7 +54,9 @@ const short = (text: string, room: number) => { const max = Math.max(2, Math.flo
 export function Chart({ type = 'bar', data, height = 220, label, className, ...rest }: ChartProps) {
   const rows: Row[] = (Array.isArray(data) ? data : []).filter(Boolean).map(row => ({ label: String(row.label ?? ''), value: Number(row.value) || 0 }));
   const [ref, width] = useWidth<HTMLElement>(480);
-  const [hover, setHover] = React.useState<number | null>(null);
+  const [hovered, setHover] = React.useState<number | null>(null);
+  // The data can shrink under the pointer: a row that is gone is not hovered.
+  const hover = hovered !== null && hovered < rows.length ? hovered : null;
   const id = React.useId().replace(/:/g, '');
   const rtl = hyperRtl();
   const chartHeight = Math.max(120, Math.min(640, Number(height) || 220));

@@ -135,6 +135,16 @@ export interface HyperAttachment { id: string; name: string; type: string; size:
 const urlCache = new Map<string, string | null>();
 const urlListeners = new Set<() => void>();
 
+/** The host answers "loading" until its files and project are ready: ask again for a while (about 20 s). */
+async function whenReady<T>(run: () => Promise<T>, live: () => boolean): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await run(); } catch (error) {
+      if (attempt >= 40 || !live()) throw error;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  }
+}
+
 /** Attached files: `files`, `pick()`, a synchronous `url(id, maxSize?)` that loads then re-renders, and `blob(id)`. */
 export function useAttachments() {
   const [files, setFiles] = React.useState<HyperAttachment[]>([]);
@@ -142,7 +152,7 @@ export function useAttachments() {
   const normalize = (value: unknown) => (Array.isArray(value) ? value.filter(file => file && typeof file === 'object' && typeof (file as HyperAttachment).id === 'string') as HyperAttachment[] : []);
   React.useEffect(() => {
     let live = true;
-    void bridge()?.files?.list().then(value => { if (live) setFiles(normalize(value)); }).catch(() => undefined);
+    void whenReady(async () => bridge()?.files?.list(), () => live).then(value => { if (live) setFiles(normalize(value)); }).catch(() => undefined);
     urlListeners.add(rerender);
     return () => { live = false; urlListeners.delete(rerender); };
   }, []);
@@ -163,7 +173,10 @@ export function useAttachments() {
       const dataUrl = (value as { dataUrl?: unknown } | null)?.dataUrl;
       urlCache.set(key, typeof dataUrl === 'string' && dataUrl.startsWith('data:') ? dataUrl : null);
       for (const listener of urlListeners) listener();
-    }).catch(() => undefined);
+    }).catch(() => {
+      // Not readable yet (files still loading): a later render asks again.
+      setTimeout(() => { if (urlCache.get(key) === null) urlCache.delete(key); }, 1000);
+    });
     return undefined;
   }, []);
   return { files, pick, url, blob: hyperReadBlob };
@@ -176,7 +189,11 @@ export function useProjectTasks() {
     let live = true;
     void (async () => {
       try {
-        const context = await bridge()?.context?.() as { project?: unknown } | undefined;
+        const context = await whenReady(async () => {
+          const context = await bridge()?.context?.() as { project?: unknown; projectLoading?: unknown } | undefined;
+          if (context?.projectLoading) throw new Error('The project is still loading.');
+          return context;
+        }, () => live);
         const linked = Boolean(context?.project);
         const tasks = linked ? await bridge()?.project?.tasks() : [];
         if (live) setState({ linked, loading: false, tasks: Array.isArray(tasks) ? tasks : [] });

@@ -94,10 +94,20 @@ export function storeLoad(key: string): Promise<void> {
   return entry.loaded;
 }
 
-/** Load keys before the first render, so it has data. Gives up waiting (keys stay loading) after `timeoutMs`. */
+/**
+ * Load keys before the first render, so it has data. Gives up waiting after `timeoutMs`; a key still
+ * loading then is never written: an edit made over its initial value would replace the saved data.
+ */
 export function storePreload(keys: readonly string[], timeoutMs = 4000): Promise<void> {
-  const all = Promise.all([...new Set(keys)].filter(validKey).map(key => storeLoad(key))).then(() => undefined);
-  return Promise.race([all, new Promise<void>(resolve => setTimeout(resolve, timeoutMs))]);
+  const valid = [...new Set(keys)].filter(validKey);
+  const all = Promise.all(valid.map(key => storeLoad(key))).then(() => undefined);
+  const late = new Promise<void>(resolve => setTimeout(() => {
+    const slow = valid.map(key => storeEntry(key)).filter(entry => entry.status === 'loading');
+    for (const entry of slow) entry.failed = true;
+    if (slow.length && !loadToastShown) { loadToastShown = true; hyperToast(hyperText('loadFailed'), { tone: 'danger' }); }
+    resolve();
+  }, timeoutMs));
+  return Promise.race([all, late]);
 }
 
 export function storeSubscribe(key: string, listener: () => void) {
