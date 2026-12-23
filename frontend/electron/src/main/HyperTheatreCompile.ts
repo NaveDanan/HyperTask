@@ -478,6 +478,11 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
             if (target && path.isExportAllDeclaration()) facts.exportsAll = true;
             // `export { Plus as Add } from 'lucide-react'` renders Plus wherever Add is used.
             if (target === 'lucide-react') for (const s of node.specifiers ?? []) if (t.isExportSpecifier(s) && s.exportKind !== 'type') addIcon(s.local.name ?? s.local.value, lineAt(node));
+            // `export { Widget } from './parts'` needs Widget in parts, like an import does.
+            if (target && !ALLOWED.has(target) && !target.endsWith('.css') && path.isExportNamedDeclaration()) {
+              const names = node.specifiers.filter((s: any) => t.isExportSpecifier(s) && s.exportKind !== 'type').map((s: any) => s.local.name ?? s.local.value);
+              if (names.length) facts.relative.push({ target, line: lineAt(node), names, specifier: node.source.value });
+            }
           }
         }
         if (path.isExportNamedDeclaration()) {

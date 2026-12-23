@@ -214,6 +214,15 @@ describe('hyperTheatreCompile', () => {
     expect(Object.keys(result.icons)).toEqual(['Plus']);
   });
 
+  it('checks named re-exports against the file they come from', async () => {
+    const result = await compile({
+      'App.tsx': "import { Widget, Other } from './barrel';\nexport default function App() { return <><Widget /><Other /></>; }\n",
+      'barrel.ts': "export { Widget, Other as Other } from './parts';\n",
+      'parts.tsx': 'export function Other() { return null; }\n',
+    });
+    expect(result.diagnostics.map(item => [item.file, item.line, item.message])).toEqual([['barrel.ts', 1, 'parts.tsx has no export "Widget". It exports: Other.']]);
+  });
+
   it('requires App.tsx to default-export a component', async () => {
     const result = await compile({ 'App.tsx': 'export function App() { return <div />; }\n' });
     expect(result.diagnostics).toEqual([expect.objectContaining({ code: 'export', file: 'App.tsx', line: 1, severity: 'error' })]);
