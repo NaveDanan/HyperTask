@@ -103,9 +103,9 @@ import { exportLogs } from './logs';
 import { SharedPreferences, hyperPrefsChanges } from './prefs';
 import { restoreWindowBounds, trackWindowBounds } from './window-state';
 import { registerSettingsIpc } from './settings-ipc';
+import { registerHyperWebPermissions } from './HyperWebPermissions';
 
 const DEEP_LINK_SCHEME = 'hypertask-flutter';
-const TRUSTED_WEB_PERMISSIONS = new Set(['media', 'audioCapture', 'clipboard-read', 'clipboard-sanitized-write', 'fullscreen', 'notifications']);
 
 // Match electron-builder's appId so Windows associates the taskbar window with HyperTask.exe.
 if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? 'io.hypertask.hypertask' : process.execPath);
@@ -766,11 +766,9 @@ if (!app.requestSingleInstanceLock()) {
     session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
       callback({ cancel: isVendorUrl(details.url) });
     });
-    session.defaultSession.setPermissionCheckHandler?.((webContents, permission) => {
-      return TRUSTED_WEB_PERMISSIONS.has(permission) && trustedWindows.hasWebContents(webContents) && (permission !== 'clipboard-read' || !hyperBotClipboardOwned(clipboard));
-    });
-    session.defaultSession.setPermissionRequestHandler?.((webContents, permission, callback) => {
-      callback(TRUSTED_WEB_PERMISSIONS.has(permission) && trustedWindows.hasWebContents(webContents) && (permission !== 'clipboard-read' || !hyperBotClipboardOwned(clipboard)));
+    registerHyperWebPermissions(session.defaultSession, {
+      isTrusted: contents => trustedWindows.hasWebContents(contents),
+      clipboardOwned: () => hyperBotClipboardOwned(clipboard),
     });
     await desktopSettings.init();
     const updateCacheDir = path.join(app.getPath('userData'), 'updates');
