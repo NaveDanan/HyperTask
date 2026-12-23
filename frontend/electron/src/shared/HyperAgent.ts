@@ -30,6 +30,8 @@ export type HyperAgentEventPayload =
   | { kind: 'thought.delta'; step: number; thoughtId: string; text: string }
   | { kind: 'thought.completed'; step: number; thoughtId: string; text: string; durationMs: number }
   | { kind: 'plan.updated'; plan: HyperAgentPlan }
+  /** A live one-line description of the current activity, written by the run's own model (or a local fallback). */
+  | { kind: 'status.updated'; text: string; step?: number; source?: 'model' | 'fallback' }
   | {
       kind: 'tool.started';
       callId: string;

@@ -75,7 +75,7 @@ function world(opts: { hangJira?: boolean } = {}) {
     create: (user, stateFile) => {
       const tools = new HyperBotsTools([hyperBotsOutlookTool(bridge), hyperBotsJiraTool({ access: () => hyperBotsReadJira(prefs, credentials, user.userId), fetch: jiraFetch })]);
       const defaultModel = async () => { try { return (await endpoint()).defaultModel; } catch { return null; } };
-      return new HyperBotsRuntime({ store: new HyperBotsStore(stateFile), engine: new HyperBotsOpenAIEngine({ endpoint, fetch: modelFetch }), tools, defaultModel });
+      return new HyperBotsRuntime({ store: new HyperBotsStore(stateFile), engine: new HyperBotsOpenAIEngine({ endpoint, fetch: modelFetch }), tools, defaultModel, statusSummarizer: false });
     },
   });
   return { hub, signIn: (user: HyperBotsUser | null) => { signedIn = user; }, modelCalls, outlookCalls, jiraPosts };

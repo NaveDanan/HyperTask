@@ -45,7 +45,8 @@ import {
   hyperBotBrainOwnerAsked, hyperBotBrainReflectionValid, hyperBotIsBrainTool, type HyperBotBrainThreadEntry,
 } from './HyperBotBrainPrompts';
 import { hyperBotsClock, hyperBotsHubPrompt, hyperBotsWorkWeekPrompt, type HyperBotsWorkWeek } from './HyperBotsWorkWeek';
-import type { HyperBotsEngine } from './HyperBotsEngine';
+import { HyperBotsOpenAIEngine, type HyperBotsEngine } from './HyperBotsEngine';
+import { HyperAgentStatusSummarizer } from './HyperAgentStatusSummarizer';
 import type { HyperBotsApprovalRecord, HyperBotsChatMessage, HyperBotsRun, HyperBotsStore, HyperBotsToolCall, HyperBotsToolSpec } from './HyperBotsStore';
 import {
   hyperBotsPublicApproval as pub,
@@ -147,6 +148,8 @@ export type HyperBotsRuntimeDeps = {
   workWeek?: () => HyperBotsWorkWeek | null | Promise<HyperBotsWorkWeek | null>;
   /** maxSteps overrides the owner's step limit setting (settings.stepLimit); used by tests. */
   now?: () => Date; maxSteps?: number; maxHops?: number;
+  /** Live 1-line status updates summarised by the run's selected model. Defaults to true for HyperBotsOpenAIEngine. */
+  statusSummarizer?: boolean;
 };
 
 /** Internal routing between bots in a room: not a connector, so no approval and no external call. */
@@ -2004,7 +2007,8 @@ export class HyperBotsRuntime {
     let prepared: ReturnType<typeof prepare> | undefined;
     const ready = () => prepared ??= prepare();
     const scope = { kind: 'bot-run' as const, id: run.id, roomId: run.roomId, botId: run.botId };
-    const events = (event: HyperAgentEventPayload) => this.emitAgent(this.store.getRun(runId) ?? run, event);
+    // Event routing uses the run identity only. Avoid copying the entire transcript for each streamed token.
+    const events: HyperAgentEventSink = event => this.emitAgent(run, event);
     const baseModel = createHyperAgentModel(this.deps.engine, { retry: update => events({ kind: 'retry.scheduled', ...update }) });
     const model: HyperAgentModel = { ...baseModel, sample: async (request, samplingSignal) => {
       const sample = await baseModel.sample(request, samplingSignal);
@@ -2040,7 +2044,7 @@ export class HyperBotsRuntime {
         this.dispatchSinks.set(run.id, step.events);
         let outputs: HyperBotsChatMessage[] | null;
         try {
-          outputs = await this.step(run, calls, interactive, step.signal);
+          outputs = await this.step(run, calls, interactive, step.signal, step.events);
         } finally {
           this.dispatchSinks.delete(run.id);
         }
@@ -2060,7 +2064,16 @@ export class HyperBotsRuntime {
         pinned: () => ['Action records (host data): ' + JSON.stringify(this.store.listApprovals({ runId }).map(approval => ({ title: approval.summary, status: approval.status }))).replaceAll('<', '\\u003c')],
         ownerItems: items => items.filter(item => item.role === 'user').slice(0, 1).map(item => ({ ...item })) },
     });
-    const outcome = await runHyperAgent({ profile, ctx: undefined, scope, checkpoint, model, modelId: run.model, signal, events });
+    const { engine } = this.deps;
+    const shouldSummarize = this.deps.statusSummarizer ?? (engine instanceof HyperBotsOpenAIEngine);
+    const status = shouldSummarize && engine.sample ? new HyperAgentStatusSummarizer({
+      engine, modelId: run.model, signal, emit: events,
+      userPrompt: (trigger?.author.kind === 'user' && trigger.text) || run.transcript.find(entry => entry.role === 'user')?.content || '',
+    }) : undefined;
+    const outcome = await runHyperAgent({
+      profile, ctx: undefined, scope, checkpoint, model, modelId: run.model, signal,
+      events: event => { events(event); status?.onEvent(event); },
+    }).finally(() => status?.dispose());
     run = this.store.getRun(runId) ?? run;
     if (signal.aborted || !this.currentRun(run) || finished(run.status)) return;
     if (outcome.kind === 'final') await this.reply(run, outcome.text);
@@ -2149,7 +2162,7 @@ export class HyperBotsRuntime {
   }
 
   /** Tool messages for every call, or null while any approval is pending. */
-  private async step(run: HyperBotsRun, calls: HyperBotsToolCall[], interactive: boolean, signal: AbortSignal): Promise<HyperBotsChatMessage[] | null> {
+  private async step(run: HyperBotsRun, calls: HyperBotsToolCall[], interactive: boolean, signal: AbortSignal, events: HyperAgentEventSink): Promise<HyperBotsChatMessage[] | null> {
     const plan: Step[] = [];
     const cloudRun = isCloudRoom(run.roomId);
     const shared = this.sharedCloudRun(run);
@@ -2166,7 +2179,7 @@ export class HyperBotsRuntime {
           if (updated instanceof HyperAgentToolError) throw updated;
           run.workPlan = updated.plan;
           this.store.updateRun(run.id, { workPlan: updated.plan });
-          this.emitAgent(run, { kind: 'plan.updated', plan: updated.plan });
+          events({ kind: 'plan.updated', plan: updated.plan });
           content = JSON.stringify(hyperAgentPlanSummary(updated.plan, updated.note));
         } catch (error) { content = errJson(errText(error)); }
         plan.push({ id: call.id, content }); continue;

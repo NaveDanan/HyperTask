@@ -93,9 +93,11 @@
 /* Level 0 header: 0px indent, monochrome muted #87888F, 13px, tabular-nums */
 [data-hyper-bot] .hb-cot-l0 {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 8px 13px;
+  min-width: 0;
+  max-width: 100%;
   min-height: 26px;
 }
 
@@ -103,6 +105,9 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  flex: 0 1 auto;
+  max-width: 100%;
   color: var(--hb-cot-muted);
   font-size: calc(0.8125rem * var(--text-scale, 1));
   line-height: 20px;
@@ -124,6 +129,20 @@
   transition: color 120ms ease;
 }
 
+[data-hyper-bot] .hb-cot-toggle--l0 {
+  min-width: 0;
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+
+[data-hyper-bot] .hb-cot-label,
+[data-hyper-bot] .hb-cot-status-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 [data-hyper-bot] .hb-cot-toggle:hover {
   color: var(--hb-cot-muted-hover);
 }
@@ -135,13 +154,19 @@
 }
 
 [data-hyper-bot] .hb-cot-actor {
+  max-inline-size: 30%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--hb-cot-muted-hover);
   font-weight: 500;
+  white-space: nowrap;
 }
 
 [data-hyper-bot] .hb-cot-dur {
+  flex: none;
   font-variant-numeric: tabular-nums;
   color: var(--hb-cot-muted);
+  white-space: nowrap;
 }
 
 [data-hyper-bot] .hb-cot-chevron {
@@ -172,6 +197,7 @@
 
 /* Inline 12px circular step progress ring + "3/4 steps" */
 [data-hyper-bot] .hb-cot-steps-pill {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -183,6 +209,7 @@
   font-size: calc(0.8125rem * var(--text-scale, 1));
   line-height: 20px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   cursor: pointer;
   transition: color 120ms ease, background-color 120ms ease;
 }
@@ -212,12 +239,18 @@
   line-height: 18px;
 }
 
+[data-hyper-bot] .hb-cot-retry {
+  flex: none;
+  white-space: nowrap;
+}
+
 [data-hyper-bot] .hb-cot-status-note {
   margin-block: 4px;
   margin-inline-start: 12px;
 }
 
 [data-hyper-bot] .hb-cot-stop {
+  flex: none;
   padding: 2px 6px;
   border: 0;
   border-radius: 5px;
@@ -225,6 +258,7 @@
   color: var(--hb-cot-subtle);
   font-size: calc(0.75rem * var(--text-scale, 1));
   line-height: 18px;
+  white-space: nowrap;
   cursor: pointer;
   transition: color 120ms ease, background-color 120ms ease;
 }
@@ -268,6 +302,15 @@
   margin: 0;
   white-space: pre-wrap;
   text-align: start;
+}
+
+[data-hyper-bot] .hb-cot-thought__text + .hb-cot-thought__text {
+  margin-block-start: 6px;
+}
+
+[data-hyper-bot] .hb-cot-thought__strong {
+  font-weight: 600;
+  color: var(--hb-cot-muted-hover);
 }
 
 /* Level 1 Grouped Tool Section (+12px indent) */

@@ -1,6 +1,6 @@
 export type HyperAgentErrorClass = { kind: 'never' } | { kind: 'overflow'; window?: number }
   | { kind: 'serverDirected'; delayMs: number } | { kind: 'backoff' } | { kind: 'timeout' } | { kind: 'connection' }
-  | { kind: 'downgrade'; capability: 'toolChoice' | 'maxTokens' | 'stream' | 'reasoning' | 'mergeUserMessages' | 'noVision' };
+  | { kind: 'downgrade'; capability: 'toolChoice' | 'maxTokens' | 'stream' | 'reasoningSummary' | 'reasoning' | 'mergeUserMessages' | 'noVision' };
 
 export function hyperAgentRetryAfter(headers: Headers, now = Date.now()): number | null {
   const ms = headers.get('retry-after-ms');
@@ -26,7 +26,11 @@ export function classifyHyperAgentError(error: unknown): HyperAgentErrorClass {
     if (/image|vision/i.test(text) && /unsupported|not support|not allowed|does not|cannot/i.test(text)) return { kind: 'downgrade', capability: 'noVision' };
     if (/tool_choice|tool choice/i.test(text)) return { kind: 'downgrade', capability: 'toolChoice' };
     if (/max_completion_tokens|max_tokens|max_output_tokens/i.test(text)) return { kind: 'downgrade', capability: 'maxTokens' };
-    if (/stream/i.test(text)) return { kind: 'downgrade', capability: 'stream' };
+    // A refused reasoning summary drops only the summary; effort and encrypted reasoning state stay.
+    if (/reasoning\.summary|reasoning[^\n]*summar(?:y|ies)|\bsummary\b/i.test(text) && !/encrypted_content/i.test(text)) {
+      return { kind: 'downgrade', capability: 'reasoningSummary' };
+    }
+    if (/\bstream(?:ing)?\b/i.test(text)) return { kind: 'downgrade', capability: 'stream' };
     if (/encrypted_content|reasoning|include/i.test(text)) return { kind: 'downgrade', capability: 'reasoning' };
     if (/alternat|consecutive.*user|user.*consecutive/i.test(text)) return { kind: 'downgrade', capability: 'mergeUserMessages' };
     return { kind: 'never' };

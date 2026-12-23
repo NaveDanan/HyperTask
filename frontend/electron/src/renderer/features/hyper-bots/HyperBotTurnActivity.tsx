@@ -40,7 +40,7 @@ function segmentTimeline(items: readonly HyperAgentTimelineItem[]): TimelineSegm
   const segments: TimelineSegment[] = [];
   for (const item of items) {
     if (item.kind === 'thought') {
-      if (item.thought.text.trim() || item.thought.streaming) {
+      if (item.thought.text.trim()) {
         segments.push({ kind: 'thought', id: item.id, thought: item.thought });
       }
     } else if (item.kind === 'tool') {
@@ -167,8 +167,10 @@ export function HyperBotTurnActivity({
     return null;
   }
 
+  const liveStatusText = live.active ? live.liveStatus?.trim() || undefined : undefined;
   const headerLabel = (() => {
     if (live.active) {
+      if (liveStatusText) return liveStatusText;
       if (live.thinking && !hasTools) return tr('hyperBots.cot.thinking');
       return tr('hyperBots.cot.working');
     }
@@ -194,14 +196,28 @@ export function HyperBotTurnActivity({
         {isBareStatus ? (
           <span role="status" className="hb-cot-status">
             {live.active && <HyperBotSpinner size={14} tone="accent" />}
-            <span className={cn(live.active && live.thinking && 'hb-cot-shimmer')}>
-              <bdi>{botName}</bdi>{' '}
-              {askingSecret
-                ? tr('hyperBots.chat.awaitsAnswer')
-                : live.waiting
-                  ? tr('hyperBots.chat.awaitsApproval')
-                  : tr('hyperBots.chat.working')}
-            </span>
+            {liveStatusText ? (
+              <>
+                {showBotName && <bdi className="hb-cot-actor">{botName}</bdi>}
+                <span
+                  className={cn('hb-cot-status-text', live.thinking && 'hb-cot-shimmer')}
+                  dir="auto"
+                  title={liveStatusText}
+                >
+                  {liveStatusText}
+                </span>
+                <span className="hb-cot-dur">{hyperAgentFormatDuration(elapsedMs, true)}</span>
+              </>
+            ) : (
+              <span className={cn('hb-cot-status-text', live.active && live.thinking && 'hb-cot-shimmer')}>
+                <bdi>{botName}</bdi>{' '}
+                {askingSecret
+                  ? tr('hyperBots.chat.awaitsAnswer')
+                  : live.waiting
+                    ? tr('hyperBots.chat.awaitsApproval')
+                    : tr('hyperBots.chat.working')}
+              </span>
+            )}
           </span>
         ) : (
           <button
@@ -213,7 +229,13 @@ export function HyperBotTurnActivity({
           >
             {live.active && <HyperBotSpinner size={14} tone="accent" />}
             {showBotName && <bdi className="hb-cot-actor">{botName}</bdi>}
-            <span className={cn(live.active && live.thinking && 'hb-cot-shimmer')}>{headerLabel}</span>
+            <span
+              className={cn('hb-cot-label', live.active && live.thinking && 'hb-cot-shimmer')}
+              dir={liveStatusText ? 'auto' : undefined}
+              title={liveStatusText}
+            >
+              {headerLabel}
+            </span>
             {live.active && (
               <span className="hb-cot-dur">{hyperAgentFormatDuration(elapsedMs, true)}</span>
             )}

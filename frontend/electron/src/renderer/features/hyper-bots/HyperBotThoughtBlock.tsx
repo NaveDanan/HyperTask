@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { useTr } from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -13,9 +13,26 @@ export interface HyperBotThoughtBlockProps {
   now?: number;
 }
 
+/** Renders calm inline **bold** lead-ins/headings without heavy markdown chrome. */
+function renderThoughtInline(text: string) {
+  const parts = text.split(/(\*\*[^*\n]+\*\*)/g);
+  if (parts.length === 1) return text;
+  return parts.map((part, index) => {
+    if (part.length > 4 && part.startsWith('**') && part.endsWith('**')) {
+      return (
+        <strong key={index} className="hb-cot-thought__strong">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return part ? <Fragment key={index}>{part}</Fragment> : null;
+  });
+}
+
 /**
  * Antigravity Level 1 reasoning block (+12px indent, muted #87888F prose, subtle 1px vertical hairline).
- * Auto-scrolls smoothly while tokens stream; supports RTL via dir="auto".
+ * Splits multi-paragraph reasoning cleanly, renders **bold** lead-ins, auto-scrolls while streaming,
+ * and supports RTL via dir="auto".
  */
 export function HyperBotThoughtBlock({ thought, standalone = false, now }: HyperBotThoughtBlockProps) {
   const { tr } = useTr();
@@ -33,8 +50,12 @@ export function HyperBotThoughtBlock({ thought, standalone = false, now }: Hyper
   }, [thought.streaming, thought.text]);
 
   const trimmed = thought.text.trim();
-  if (!trimmed && !thought.streaming) return null;
+  if (!trimmed) return null;
 
+  const paragraphs = trimmed
+    .split(/\r?\n\s*\r?\n+/)
+    .map(p => p.trim())
+    .filter(Boolean);
   const elapsedMs = thought.durationMs ?? (now !== undefined ? Math.max(0, now - thought.startedAt) : undefined);
   const direction = textDirection(trimmed);
 
@@ -44,7 +65,11 @@ export function HyperBotThoughtBlock({ thought, standalone = false, now }: Hyper
       className={cn('hb-cot-thought__body', thought.streaming && 'is-streaming')}
       dir={direction ?? 'auto'}
     >
-      <p className="hb-cot-thought__text">{trimmed}</p>
+      {paragraphs.map((paragraph, index) => (
+        <p key={index} className="hb-cot-thought__text" dir={textDirection(paragraph) ?? 'auto'}>
+          {renderThoughtInline(paragraph)}
+        </p>
+      ))}
     </div>
   );
 

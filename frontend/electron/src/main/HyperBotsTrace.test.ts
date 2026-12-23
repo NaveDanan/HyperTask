@@ -1,11 +1,11 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { HYPER_BOTS_DEFAULT_SETTINGS, type HyperBotsEvent } from '@shared/HyperBots';
 import type { HyperAgentEvent, HyperAgentTraceEntry } from '@shared/HyperAgent';
 import type { HyperAgentSample } from './HyperAgentModel';
-import type { HyperBotsEngine } from './HyperBotsEngine';
+import { HyperBotsOpenAIEngine, type HyperBotsEngine } from './HyperBotsEngine';
 import { HyperBotsRuntime, type HyperBotsTool, type HyperBotsToolRegistry } from './HyperBotsRuntime';
 import {
   HYPER_BOTS_RECOVER_ERROR,
@@ -140,6 +140,61 @@ describe('HyperBotsStore trace persistence and backward compatibility', () => {
 });
 
 describe('HyperBotsRuntime live agent events and persisted CoT trace', () => {
+  it('streams thinking and generates a temporary status with the same model before the final reply', async () => {
+    const store = new HyperBotsStore(null);
+    store.saveSettings(structuredClone(HYPER_BOTS_DEFAULT_SETTINGS));
+    const events: HyperAgentEvent[] = [];
+    const requests: Record<string, unknown>[] = [];
+    const selected: string[] = [];
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    const send = (delta: object, finish_reason?: string) => stream.enqueue(new TextEncoder().encode(
+      'data: ' + JSON.stringify({ choices: [{ delta, finish_reason }] }) + '\n\n',
+    ));
+    const engine = new HyperBotsOpenAIEngine({
+      endpoint: async model => {
+        selected.push(model);
+        return { baseUrl: 'https://chat.test/v1', apiKey: '', defaultModel: 'fallback', selection: { id: 'chosen', fast: false, effort: 'high' } };
+      },
+      fetch: async (_url, init) => {
+        const body = JSON.parse(String(init?.body));
+        if (body.messages[0].content.startsWith('Extract durable preferences')) {
+          return Response.json({ choices: [{ message: { role: 'assistant', content: '{"suggestions":[]}' } }] });
+        }
+        requests.push(body);
+        if (!body.stream) return Response.json({ choices: [{ message: { role: 'assistant', content: 'Comparing budget totals.' } }] });
+        return new Response(new ReadableStream({ start(controller) {
+          stream = controller;
+          send({ reasoning_content: '**Checking totals**\n\nInspecting Q4.' });
+        } }), { headers: { 'content-type': 'text/event-stream' } });
+      },
+    });
+    const runtime = new HyperBotsRuntime({ store, engine, tools: { get: () => undefined, specs: () => [] }, defaultModel: async () => 'fallback' });
+    runtime.events.on('event', (event: HyperBotsEvent) => { if (event.type === 'agent') events.push(event.event); });
+    const posted = await runtime.post({ roomId: 'dm-scout', clientMessageId: '00000000-0000-4000-8000-000000000919',
+      model: 'selected-route', text: 'Compare the budget' });
+    try {
+      await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ kind: 'status.updated', text: 'Comparing budget totals' })), { timeout: 5000 });
+      expect(events.some(e => e.kind === 'thought.delta')).toBe(true);
+      expect(events.some(e => e.kind === 'run.finished')).toBe(false);
+      expect(selected.every(id => id === 'selected-route')).toBe(true);
+      expect(requests).toMatchObject([
+        { model: 'chosen', stream: true, reasoning_effort: 'high' },
+        { model: 'chosen', stream: false, max_completion_tokens: 48 },
+      ]);
+      expect(requests[1]).not.toHaveProperty('reasoning_effort');
+      expect(requests[1]).not.toHaveProperty('tools');
+    } finally {
+      send({ content: 'Final answer' }, 'stop');
+      stream.close();
+      await runtime.idle();
+    }
+    const run = store.getRun(posted.runs[0]!.id)!;
+    expect(run.status).toBe('done');
+    expect(run.trace).toMatchObject([{ kind: 'thought', text: '**Checking totals**\n\nInspecting Q4.' }]);
+    expect(JSON.stringify(run.transcript)).not.toContain('Comparing budget totals');
+    expect(run.transcript.at(-1)?.content).toBe('Final answer');
+  });
+
   it('emits thought.*, plan.updated, tool.started, and single tool.completed events and exposes persisted trace in snapshot', async () => {
     const store = new HyperBotsStore(null);
     const settings = structuredClone(HYPER_BOTS_DEFAULT_SETTINGS);

@@ -44,6 +44,7 @@ export interface HyperAgentLiveRun {
   active: boolean;
   waiting: boolean;
   thinking: boolean;
+  liveStatus?: string;
   livePhase?: 'active' | 'waiting' | 'finished';
   step: number;
   maxSteps?: number;
@@ -162,6 +163,7 @@ function applyAgentEvent(state: HyperAgentLiveRun, event: HyperAgentEvent): Hype
         ...state,
         active: true,
         waiting: false,
+        liveStatus: undefined,
         livePhase: 'active',
         maxSteps: event.maxSteps,
         startedAt: state.startedAt ?? at,
@@ -265,6 +267,11 @@ function applyAgentEvent(state: HyperAgentLiveRun, event: HyperAgentEvent): Hype
       );
       return { ...state, plan, thinking: false, items };
     }
+    case 'status.updated': {
+      const text = event.text.trim();
+      if (!text || !state.active || state.waiting) return state;
+      return { ...state, liveStatus: text };
+    }
     case 'tool.started': {
       const items = state.items.map(item =>
         item.kind === 'thought' && item.thought.streaming
@@ -331,7 +338,7 @@ function applyAgentEvent(state: HyperAgentLiveRun, event: HyperAgentEvent): Hype
         ],
       };
     case 'run.waiting':
-      return { ...state, active: false, waiting: true, livePhase: 'waiting', thinking: false };
+      return { ...state, active: false, waiting: true, liveStatus: undefined, livePhase: 'waiting', thinking: false };
     case 'run.resumed':
       return { ...state, active: true, waiting: false, livePhase: 'active' };
     case 'run.finished': {
@@ -360,6 +367,7 @@ function applyAgentEvent(state: HyperAgentLiveRun, event: HyperAgentEvent): Hype
         ...state,
         active: false,
         waiting: event.outcome === 'waiting',
+        liveStatus: undefined,
         livePhase: event.outcome === 'waiting' ? 'waiting' : 'finished',
         thinking: false,
         finishedAt,
@@ -503,6 +511,7 @@ function mergeWithSnapshot(
     active,
     waiting,
     thinking,
+    liveStatus: active ? live.liveStatus : undefined,
     step: Math.max(live.step, run?.steps ?? 0),
     startedAt,
     finishedAt,

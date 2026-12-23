@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { HyperBotsOpenAIEngine } from './HyperBotsEngine';
+import { HyperBotsOpenAIEngine, hyperSplitThink } from './HyperBotsEngine';
 import { normalizeForPrompt } from './HyperAgentContext';
 import type { HyperAgentMessage } from './HyperAgentTypes';
 import type { HyperAgentSampleInput } from './HyperAgentModel';
@@ -134,4 +134,160 @@ it('streams reasoning deltas and output deltas over Responses and Chat SSE', asy
   expect(streamedChat.message.tool_calls).toEqual([
     { id: 'call_1', type: 'function', function: { name: 'bot_read_file', arguments: '{"name":"a.md"}' } },
   ]);
+});
+
+it('requests reasoning.summary="auto" on /responses and downgrades only summary when rejected', async () => {
+  const bodies: Record<string, any>[] = [];
+  const engine = new HyperBotsOpenAIEngine({
+    endpoint: async () => ({
+      baseUrl: 'https://openai.test/v1',
+      defaultModel: 'gpt-6.1-sol',
+      apiKey: '',
+      selection: { id: 'gpt-6.1-sol', effort: 'high', fast: false },
+    }),
+    fetch: async (url, init) => {
+      if (!String(url).endsWith('/responses')) return new Response('', { status: 404 });
+      const body = JSON.parse(String(init?.body));
+      bodies.push(body);
+      if (body.reasoning?.summary) {
+        return new Response("Unknown parameter: 'reasoning.summary' is not supported for this organization", { status: 400 });
+      }
+      return Response.json({
+        status: 'completed',
+        output: [
+          { type: 'reasoning', id: 'r1', encrypted_content: 'enc-state', content: [{ type: 'reasoning_text', text: 'Raw reasoning fallback.' }] },
+          { type: 'message', content: [{ type: 'output_text', text: 'Done' }] },
+        ],
+      });
+    },
+  });
+
+  const sample = await engine.sample(input, signal);
+  expect(bodies).toHaveLength(2);
+  expect(bodies[0]!.reasoning).toEqual({ effort: 'high', summary: 'auto' });
+  expect(bodies[0]!.include).toEqual(['reasoning.encrypted_content']);
+  expect(bodies[1]!.reasoning).toEqual({ effort: 'high' });
+  expect(bodies[1]!.include).toEqual(['reasoning.encrypted_content']);
+  expect(sample.thought).toBe('Raw reasoning fallback.');
+  expect(sample.reasoning).toMatchObject({ kind: 'responses' });
+});
+
+it('falls back cleanly to JSON when stream:true receives application/json', async () => {
+  const deltas: string[] = [];
+  const engine = new HyperBotsOpenAIEngine({
+    endpoint: async () => ({ baseUrl: 'https://chat.test/v1', defaultModel: 'deepseek-r1', apiKey: '' }),
+    fetch: async () => Response.json({
+      choices: [{
+        finish_reason: 'stop',
+        message: {
+          role: 'assistant',
+          content: 'Final result',
+          reasoning_details: [
+            { type: 'reasoning.summary', summary: 'Checked budget totals.' },
+            { type: 'reasoning.encrypted', data: 'opaque-blob', text: 'opaque-blob' },
+          ],
+        },
+      }],
+    }),
+  });
+  const sample = await engine.sample({
+    ...input,
+    model: 'deepseek-r1',
+    stream: true,
+    onThoughtDelta: chunk => deltas.push(chunk),
+  }, signal);
+  expect(sample.message.content).toBe('Final result');
+  expect(sample.thought).toBe('Checked budget totals.');
+  expect(sample.thought).not.toContain('opaque-blob');
+  expect(deltas).toEqual([]);
+});
+
+it.each([false, true])('rejects a disconnected stream even with complete-looking tool arguments (responses=%s)', async responses => {
+  const call = { name: 'bot_apply_patch', arguments: '{}' };
+  const event = responses
+    ? { type: 'response.output_item.done', item: { type: 'function_call', call_id: 'c1', ...call } }
+    : { choices: [{ delta: { tool_calls: [{ index: 0, id: 'c1', function: call }] } }] };
+  const engine = new HyperBotsOpenAIEngine({
+    endpoint: async () => ({ baseUrl: 'https://chat.test/v1', defaultModel: 'm', apiKey: '' }),
+    fetch: async url => responses && !String(url).endsWith('/responses') ? new Response('', { status: 404 })
+      : new Response('data: ' + JSON.stringify(event) + '\n\n', { headers: { 'content-type': 'text/event-stream' } }),
+  });
+  await expect(engine.sample({ ...input, model: 'm', stream: true, onThoughtDelta() {} }, signal))
+    .rejects.toMatchObject({ kind: 'stream-cut' });
+});
+
+it('remembers a stream refusal and still extracts reasoning from the JSON reply', async () => {
+  const streams: boolean[] = [];
+  const engine = new HyperBotsOpenAIEngine({
+    endpoint: async () => ({ baseUrl: 'https://chat.test/v1', defaultModel: 'm', apiKey: '' }),
+    fetch: async (_url, init) => {
+      const { stream } = JSON.parse(String(init?.body));
+      streams.push(stream);
+      if (stream) return new Response('Streaming is not supported', { status: 400 });
+      return Response.json({ choices: [{ message: { role: 'assistant', content: 'Done', thinking: 'Checked the totals.' } }] });
+    },
+  });
+  for (let i = 0; i < 2; i++) {
+    const result = await engine.sample({ ...input, model: 'm', stream: true, onThoughtDelta() {} }, signal);
+    expect(result.thought).toBe('Checked the totals.');
+    expect(result.message.content).toBe('Done');
+  }
+  expect(streams).toEqual([true, false, false]);
+});
+
+it('removes empty thinking blocks without stripping literal examples from the reply', () => {
+  const reply = 'Use <think>example</think> to illustrate the syntax.';
+  expect(hyperSplitThink('<think> </think>\n' + reply)).toEqual({ content: reply, thought: '' });
+  expect(hyperSplitThink('<think>First.</think>\n<think>Second.</think>\nDone')).toEqual({ content: 'Done', thought: 'First.\n\nSecond.' });
+});
+
+it('strips <think>...</think> blocks into thought in both non-streaming and chunked SSE responses', async () => {
+  const nonStreamEngine = new HyperBotsOpenAIEngine({
+    endpoint: async () => ({ baseUrl: 'https://ollama.test/v1', defaultModel: 'qwen3', apiKey: '' }),
+    fetch: async () => Response.json({
+      choices: [{
+        finish_reason: 'stop',
+        message: { role: 'assistant', content: '<think>First check Q4.\n\nThen reply.</think>\n\nRevenue grew 12%.' },
+      }],
+    }),
+  });
+  const nonStream = await nonStreamEngine.sample({ ...input, model: 'qwen3', stream: false }, signal);
+  expect(nonStream.thought).toBe('First check Q4.\n\nThen reply.');
+  expect(nonStream.message.content).toBe('Revenue grew 12%.');
+  expect(nonStream.message.content).not.toContain('<think>');
+
+  const sseResponse = (events: string[]) => new Response(
+    new ReadableStream({
+      start(controller) {
+        const enc = new TextEncoder();
+        for (const chunk of events) controller.enqueue(enc.encode(chunk));
+        controller.close();
+      },
+    }),
+    { status: 200, headers: { 'content-type': 'text/event-stream' } },
+  );
+  const thoughtChunks: string[] = [];
+  const textChunks: string[] = [];
+  const streamEngine = new HyperBotsOpenAIEngine({
+    endpoint: async () => ({ baseUrl: 'https://openrouter.test/v1', defaultModel: 'qwen3', apiKey: '' }),
+    fetch: async () => sseResponse([
+      'data: {"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.summary","summary":"Plan: "}]}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"<thi"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"nk>inspecting rows</thi"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"nk>\\n\\nAll clear."}}]}\n\n',
+      'data: {"choices":[{"finish_reason":"stop","delta":{}}]}\n\n',
+      'data: [DONE]\n\n',
+    ]),
+  });
+  const streamed = await streamEngine.sample({
+    ...input,
+    model: 'qwen3',
+    stream: true,
+    onThoughtDelta: chunk => thoughtChunks.push(chunk),
+    onDelta: chunk => textChunks.push(chunk),
+  }, signal);
+  expect(thoughtChunks.join('')).toBe('Plan: inspecting rows');
+  expect(textChunks.join('')).toBe('All clear.');
+  expect(streamed.message.content).toBe('All clear.');
+  expect(streamed.thought).toBe('Plan:\n\ninspecting rows');
 });

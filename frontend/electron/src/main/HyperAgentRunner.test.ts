@@ -191,3 +191,22 @@ it('closes thought.started cleanly on sample error and avoids duplicate tool.com
   expect(failEvents.filter(e => e.kind === 'thought.started')).toHaveLength(1);
   expect(failEvents.filter(e => e.kind === 'thought.completed')).toHaveLength(1);
 });
+
+it('streams model calls with onThoughtDelta without wiring onDelta to spam note events for the final answer', async () => {
+  const seenRequests: HyperAgentSampleInput[] = [];
+  const f = fixture(request => {
+    seenRequests.push(request);
+    request.onThoughtDelta?.('Analyzing ');
+    request.onThoughtDelta?.('totals.');
+    request.onDelta?.('Final ');
+    request.onDelta?.('answer');
+    return { ...say('Final answer'), thought: 'Analyzing totals.' };
+  });
+  expect(await f.run()).toEqual({ kind: 'final', text: 'Final answer' });
+  expect(seenRequests[0]!.stream).toBe(true);
+  expect(seenRequests[0]!.onThoughtDelta).toBeTypeOf('function');
+  expect(seenRequests[0]!.onDelta).toBeUndefined();
+  const emitted = f.events.mock.calls.map(([ev]) => ev);
+  expect(emitted.filter(e => e.kind === 'thought.delta').map(e => e.text)).toEqual(['Analyzing ', 'totals.']);
+  expect(emitted.filter(e => e.kind === 'note')).toHaveLength(0);
+});

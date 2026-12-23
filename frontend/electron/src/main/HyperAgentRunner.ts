@@ -181,7 +181,7 @@ export async function runHyperAgent<C>(input: {
       let sample;
       try {
         sample = await model.sample({ ...request, toolChoice: filters ? 'auto' : profile.toolChoice(state.wrapUp ? 'wrapUp' : 'normal', ctx), maxOutputTokens: profile.outputTokens ?? hyperAgentOutputCap(estimate),
-          reasoning: true, stream: false, timeoutMs: profile.timeoutMs ?? (profile.id === 'hyper-apps' ? 900000 : 300000), onDelta: text => emit({ kind: 'note', text }), onThoughtDelta }, signal);
+          reasoning: true, stream: profile.id === 'hyper-bot', timeoutMs: profile.timeoutMs ?? (profile.id === 'hyper-apps' ? 900000 : 300000), onThoughtDelta }, signal);
       } catch (error) {
         emit({ kind: 'thought.completed', step: stepNumber, thoughtId, text: streamedThought.trim(), durationMs: Math.max(0, Math.round(performance.now() - started)) });
         signal.throwIfAborted();

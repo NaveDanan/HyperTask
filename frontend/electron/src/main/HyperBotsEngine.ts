@@ -112,7 +112,11 @@ export class HyperBotsOpenAIEngine implements HyperBotsEngine {
   async complete(input: { model: string; messages: HyperBotsChatMessage[]; tools: HyperBotsToolSpec[] }, signal: AbortSignal):
     Promise<{ message: HyperBotsAssistantMessage; finishReason: string | null }> {
     const { res, text, responses } = await this.request(input, signal);
-    return responses ? parseResponses(text, res.status) : parseCompletion(text, res.status);
+    const parsed = responses ? parseResponses(text, res.status) : parseCompletion(text, res.status);
+    // Inline <think> reasoning (DeepSeek, Qwen, Ollama) is never part of a visible answer.
+    const think = hyperSplitThink(parsed.message.content);
+    parsed.message.content = think.content;
+    return parsed;
   }
 
   async stream(model: string, prompt: string, emit: (delta: string) => void, signal: AbortSignal) {
@@ -180,14 +184,9 @@ export class HyperBotsOpenAIEngine implements HyperBotsEngine {
     if (emit) signal.throwIfAborted();
     const selection = ep.selection;
     if (selection) input = { ...input, model: selection.id };
-    const options = (responses: boolean, streaming: boolean) => ({
-      stream: streaming,
-      ...((sample?.effort ?? selection?.effort) && (responses ? { reasoning: { effort: sample?.effort ?? selection?.effort } } : { reasoning_effort: sample?.effort ?? selection?.effort })),
-      ...(selection?.fast && { service_tier: 'priority' }),
-    });
     const secretsBase = ep.apiKey ? [ep.apiKey, `Bearer ${ep.apiKey}`] : [];
     const route = `${ep.baseUrl}\n${input.model}`;
-    const caps = this.caps.get(route) ?? { maxTokens: 'max_completion_tokens' as 'max_completion_tokens' | 'max_tokens' | 'omit', choice: new Set<string>(), noVision: false, noReasoning: false, noStream: false, merge: false,
+    const caps = this.caps.get(route) ?? { maxTokens: 'max_completion_tokens' as 'max_completion_tokens' | 'max_tokens' | 'omit', choice: new Set<string>(), noVision: false, noReasoning: false, noReasoningSummary: false, noStream: false, merge: false,
       window: selection?.contextWindow ?? hyperKnownModelLimits(input.model).contextWindow, output: selection?.maxOutputTokens ?? hyperKnownModelLimits(input.model).maxOutputTokens };
     if (sample) this.caps.set(route, caps);
     const downgraded = new Set<string>();
@@ -203,8 +202,8 @@ export class HyperBotsOpenAIEngine implements HyperBotsEngine {
       return { ...(input.tools.length && { tool_choice: caps.choice.has(JSON.stringify(sample.toolChoice)) ? 'auto' : choice }),
         ...(caps.maxTokens !== 'omit' && { [responses ? 'max_output_tokens' : caps.maxTokens]: Math.min(sample.maxOutputTokens, hyperAgentOutputCap(hyperAgentEstimate({ ...input, messages: projected }), caps.window, caps.output)) }) };
     };
-    const retry = (res: Response, text: string) => {
-      if (!sample) return false;
+    const retry = (res: Response, text: string, responses = false) => {
+      if (!sample || res.ok) return false;
       const e = httpError(res, text, secrets), c = classifyHyperAgentError(e);
       if (c.kind === 'overflow' && c.window) caps.window = c.window;
       if (c.kind !== 'downgrade') return false;
@@ -215,16 +214,25 @@ export class HyperBotsOpenAIEngine implements HyperBotsEngine {
         case 'maxTokens': if (caps.maxTokens === 'omit') return false; caps.maxTokens = caps.maxTokens === 'max_completion_tokens' ? 'max_tokens' : 'omit'; break;
         case 'toolChoice': if (sample.toolChoice === 'auto') return false; caps.choice.add(JSON.stringify(sample.toolChoice)); break;
         case 'noVision': if (caps.noVision) return false; caps.noVision = true; break;
-        case 'reasoning': if (caps.noReasoning) return false; caps.noReasoning = true; break;
-        case 'stream': if (caps.noStream) return false; caps.noStream = true; break;
+        case 'reasoningSummary':
+          // Only the summary request is dropped first while effort and encrypted reasoning state stay intact.
+          if (!responses || !sample.reasoning || caps.noReasoning || caps.noReasoningSummary) return false;
+          caps.noReasoningSummary = true;
+          break;
+        case 'reasoning': if (!sample.reasoning || caps.noReasoning) return false; caps.noReasoning = true; break;
+        case 'stream': if (!activeStream || caps.noStream) return false; caps.noStream = true; break;
         case 'mergeUserMessages': if (caps.merge) return false; caps.merge = true; break;
         default: return false;
       }
       return true;
     };
     const opts = (responses: boolean) => {
-      const value: Record<string, unknown> = options(responses, activeStream);
-      if (sample && caps.noReasoning) { delete value.reasoning; delete value.reasoning_effort; }
+      const value: Record<string, unknown> = { stream: activeStream, ...(selection?.fast && { service_tier: 'priority' }) };
+      if (sample && (!sample.reasoning || caps.noReasoning)) return value;
+      const effort = sample?.effort ?? selection?.effort;
+      const summary = sample?.reasoning && !caps.noReasoningSummary;
+      if (responses && (effort || summary)) value.reasoning = { ...(effort && { effort }), ...(summary && { summary: 'auto' }) };
+      if (!responses && effort) value.reasoning_effort = effort;
       return value;
     };
     const streamHandler = !emit && sampleStream && !caps.noStream ? sampleStream : undefined;
@@ -250,13 +258,13 @@ export class HyperBotsOpenAIEngine implements HyperBotsEngine {
       if (!sample?.reasoning || caps.noReasoning) { const { reasoning: _, ...plain } = message as HyperAgentMessage; return plain; } return message;
     }) }), ...opts(true), ...extras(true), ...(sample?.reasoning && !caps.noReasoning && { include: ['reasoning.encrypted_content'] }) };
     const { res, text } = await this.post(ep.baseUrl, 'responses', headers, body, secrets, signal, emit, sample?.timeoutMs, sample ? 4 * 1024 * 1024 : undefined, streamHandler, true);
-    if (retry(res, text)) continue;
+    if (retry(res, text, true)) continue;
     if (!res.ok) throw httpError(res, text, secrets);
     return { res, text, responses: true, vision: !caps.noVision, model: input.model, bytes: Buffer.byteLength(JSON.stringify(body)), route };
     }
   }
 
-  private readonly caps = new Map<string, { maxTokens: 'max_completion_tokens' | 'max_tokens' | 'omit'; choice: Set<string>; noVision: boolean; noReasoning: boolean; noStream: boolean; merge: boolean; window: number; output: number }>();
+  private readonly caps = new Map<string, { maxTokens: 'max_completion_tokens' | 'max_tokens' | 'omit'; choice: Set<string>; noVision: boolean; noReasoning: boolean; noReasoningSummary: boolean; noStream: boolean; merge: boolean; window: number; output: number }>();
 
   /** Models (per base URL) that the endpoint serves only through /responses, learned from its own refusal. */
   private readonly responsesOnly = new Set<string>();
@@ -291,6 +299,7 @@ export class HyperBotsOpenAIEngine implements HyperBotsEngine {
         await hyperReadStream(res, emit, requestSignal);
         return { res, text: '' };
       }
+      // A gateway (or test double) may answer a streaming request with plain JSON: read it as one body instead of failing SSE.
       if (sampleStream && res.ok && /text\/event-stream/i.test(res.headers.get('content-type') ?? '')) {
         const text = await hyperReadAgentStream(res, sampleStream, responses, requestSignal, maxBody);
         return { res, text };
@@ -332,6 +341,7 @@ function collectReasoningTexts(value: unknown, out: string[]): void {
   }
   if (!value || typeof value !== 'object') return;
   const record = value as Record<string, unknown>;
+  if (record.type === 'reasoning.encrypted') return;
   if (typeof record.text === 'string' && record.text.trim()) out.push(record.text.trim());
   else if (typeof record.thinking === 'string' && record.thinking.trim()) out.push(record.thinking.trim());
   else if (record.summary !== undefined) collectReasoningTexts(record.summary, out);
@@ -348,29 +358,112 @@ export function hyperExtractReasoningSummary(body: unknown, responses: boolean):
       for (const item of output) {
         if (!item || typeof item !== 'object' || (item as { type?: unknown }).type !== 'reasoning') continue;
         const reasoningItem = item as { summary?: unknown; content?: unknown; text?: unknown };
-        if (reasoningItem.summary !== undefined) collectReasoningTexts(reasoningItem.summary, parts);
-        if (reasoningItem.content !== undefined) collectReasoningTexts(reasoningItem.content, parts);
-        if (typeof reasoningItem.text === 'string' && reasoningItem.text.trim()) parts.push(reasoningItem.text.trim());
+        // Prefer the readable summary; raw reasoning_text content is the fallback for providers that send only that.
+        const summary: string[] = [];
+        if (reasoningItem.summary !== undefined) collectReasoningTexts(reasoningItem.summary, summary);
+        if (!summary.length && reasoningItem.content !== undefined) collectReasoningTexts(reasoningItem.content, summary);
+        if (!summary.length && typeof reasoningItem.text === 'string' && reasoningItem.text.trim()) summary.push(reasoningItem.text.trim());
+        parts.push(...summary);
       }
     }
   } else {
     const message = (body as { choices?: Array<{ message?: Record<string, unknown> }> }).choices?.[0]?.message;
-    if (message && typeof message === 'object') {
-      if (message.reasoning_content !== undefined) collectReasoningTexts(message.reasoning_content, parts);
-      else if (message.reasoning !== undefined) collectReasoningTexts(message.reasoning, parts);
-      else if (message.thinking !== undefined) collectReasoningTexts(message.thinking, parts);
-    }
+    if (message && typeof message === 'object') collectReasoningTexts(hyperChatReasoningField(message), parts);
   }
   const joined = parts.join('\n\n').trim();
   if (!joined) return undefined;
   return joined.length > HYPER_THOUGHT_MAX_CHARS ? joined.slice(0, HYPER_THOUGHT_MAX_CHARS) : joined;
 }
 
+/** The first reasoning field a Chat Completions message (or stream delta) carries: DeepSeek, vLLM, Anthropic-compatible and OpenRouter shapes. */
+function hyperChatReasoningField(message: Record<string, unknown>): unknown {
+  for (const key of ['reasoning_content', 'reasoning', 'thinking', 'reasoning_details']) {
+    const value = message[key];
+    if (value === undefined || value === null || value === '') continue;
+    if (Array.isArray(value) && !value.length) continue;
+    return value;
+  }
+  return undefined;
+}
+
+/** Text of a streamed Chat reasoning delta, with whitespace kept so chunks join exactly. */
+function hyperChatReasoningDelta(delta: Record<string, unknown>): string {
+  const value = hyperChatReasoningField(delta);
+  if (typeof value === 'string') return value;
+  if (!Array.isArray(value)) return '';
+  let text = '';
+  for (const part of value) {
+    if (typeof part === 'string') text += part;
+    else if (part && typeof part === 'object') {
+      const record = part as Record<string, unknown>;
+      if (record.type === 'reasoning.encrypted') continue;
+      if (typeof record.text === 'string' && record.text) text += record.text;
+      else if (typeof record.summary === 'string' && record.summary) text += record.summary;
+    }
+  }
+  return text;
+}
+
+/** A provider can split even the opening and closing delimiters between SSE events.
+ * Only interpret leading blocks so examples of these tags in a normal reply remain intact. */
+class HyperThinkStreamSplitter {
+  private phase: 'prefix' | 'thinking' | 'answer' = 'prefix';
+  private pending = '';
+  private sawThink = false;
+
+  push(chunk: string): { content: string; thought: string } {
+    if (this.phase === 'answer') return { content: chunk, thought: '' };
+    let text = this.pending + chunk, thought = '';
+    this.pending = '';
+    while (text) {
+      if (this.phase === 'prefix') {
+        const prefix = text.trimStart();
+        if (prefix.length < '<think>'.length && '<think>'.startsWith(prefix.toLowerCase())) break;
+        if (!/^<think>/i.test(prefix)) {
+          this.phase = 'answer';
+          return { content: this.sawThink ? prefix : text, thought };
+        }
+        if (this.sawThink) thought += '\n\n';
+        this.sawThink = true;
+        this.phase = 'thinking';
+        text = prefix.slice('<think>'.length);
+      } else {
+        const end = text.search(/<\/think>/i);
+        if (end < 0) {
+          const start = text.lastIndexOf('<');
+          const keep = start >= 0 && '</think>'.startsWith(text.slice(start).toLowerCase()) ? start : text.length;
+          thought += text.slice(0, keep);
+          text = text.slice(keep);
+          break;
+        }
+        thought += text.slice(0, end);
+        text = text.slice(end + '</think>'.length);
+        this.phase = 'prefix';
+      }
+    }
+    this.pending = text;
+    return { content: '', thought };
+  }
+
+  flush(): { content: string; thought: string } {
+    const rest = this.pending;
+    this.pending = '';
+    return this.phase === 'thinking' ? { content: '', thought: rest } : { content: this.sawThink ? rest.trimStart() : rest, thought: '' };
+  }
+}
+
+export function hyperSplitThink(content: string | null): { content: string | null; thought: string } {
+  if (!content || !/^\s*<think>/i.test(content)) return { content, thought: '' };
+  const splitter = new HyperThinkStreamSplitter();
+  const body = splitter.push(content), tail = splitter.flush();
+  return { content: (body.content + tail.content) || null, thought: (body.thought + tail.thought).trim() };
+}
+
 /** Agent parser keeps the partial turn, but quarantines every call from a length-limited response. */
 export function hyperParseAgentSample(text: string, status: number, responses: boolean): HyperAgentSample {
   let body: any;
   try { body = JSON.parse(text); } catch { throw shapeError('the body is not JSON', status); }
-  const thought = hyperExtractReasoningSummary(body, responses);
+  let thought = hyperExtractReasoningSummary(body, responses);
   const reason = responses ? body?.incomplete_details?.reason ?? (body?.status === 'incomplete' ? 'length' : '') : body?.choices?.[0]?.finish_reason;
   const filter = reason === 'content_filter';
   const length = /^(length|max_tokens|max_output_tokens)$/.test(reason ?? '');
@@ -387,6 +480,12 @@ export function hyperParseAgentSample(text: string, status: number, responses: b
     }
   }
   const parsed = responses ? parseResponses(JSON.stringify(parsedBody), status) : parseCompletion(JSON.stringify(parsedBody), status);
+  const think = hyperSplitThink(parsed.message.content);
+  parsed.message.content = think.content;
+  if (think.thought) {
+    const joined = [thought, think.thought].filter(Boolean).join('\n\n');
+    thought = joined.length > HYPER_THOUGHT_MAX_CHARS ? joined.slice(0, HYPER_THOUGHT_MAX_CHARS) : joined;
+  }
   const calls = parsed.message.tool_calls ?? [];
   const incomplete = calls.filter(c => {
     if (length) return true;
@@ -602,14 +701,28 @@ async function hyperReadAgentStream(
   const cancel = () => { void reader.cancel().catch(() => {}); };
   signal.addEventListener('abort', cancel, { once: true });
   const decoder = new TextDecoder();
-  let pending = '', bytes = 0;
+  let pending = '', bytes = 0, rawBody = '';
   let completedResponse: unknown = null;
-  let content = '', reasoning = '';
+  let content = '', providerReasoning = '';
   let finishReason: string | null = null;
   let usage: unknown;
   const toolCalls = new Map<number, { id: string; type: 'function'; function: { name: string; arguments: string } }>();
   const responseItems: unknown[] = [];
-  let sawEvent = false;
+  let sawEvent = false, sawDone = false;
+  let thoughtChars = 0;
+  const thoughtDelta = (chunk: string) => {
+    const text = chunk.slice(0, HYPER_THOUGHT_MAX_CHARS - thoughtChars);
+    thoughtChars += text.length;
+    if (text) callbacks.onThoughtDelta?.(text);
+  };
+  const splitter = new HyperThinkStreamSplitter();
+  const outputDelta = (chunk: string, final = false) => {
+    // Keep the original for the same final parsing as plain JSON, including whitespace and paragraph breaks.
+    content += chunk;
+    const part = final ? splitter.flush() : splitter.push(chunk);
+    if (part.thought) thoughtDelta(part.thought);
+    if (part.content) callbacks.onDelta?.(part.content);
+  };
   try {
     for (;;) {
       signal.throwIfAborted();
@@ -617,25 +730,33 @@ async function hyperReadAgentStream(
       signal.throwIfAborted();
       bytes += value?.byteLength ?? 0;
       if (bytes > maxBytes) throw new HyperBotsEngineError(`response body exceeds ${maxBytes} bytes`, res.status, { kind: 'body-cap' });
-      const lines = (pending + decoder.decode(value, { stream: !done })).split('\n');
+      const decoded = decoder.decode(value, { stream: !done });
+      if (!sawEvent) rawBody += decoded;
+      const lines = (pending + decoded).split('\n');
       pending = done ? '' : lines.pop()!;
       for (const line of lines) {
         if (!line.startsWith('data:')) continue;
         const data = line.slice(5).trim();
-        if (!data || data === '[DONE]') continue;
+        if (!data) continue;
+        if (data === '[DONE]') { sawDone = true; continue; }
         sawEvent = true;
+        rawBody = '';
         let event: any;
         try { event = JSON.parse(data); } catch { throw new HyperBotsEngineError('Invalid model stream.', res.status, { kind: 'stream-cut' }); }
         if (event.error || event.type === 'error' || event.type === 'response.failed' || event.type === 'response.cancelled') {
           throw new HyperBotsEngineError('The model stream was incomplete.', res.status, { kind: 'stream-cut' });
         }
-        if (responses || typeof event.type === 'string') {
-          if ((event.type === 'response.reasoning_summary_text.delta' || event.type === 'response.reasoning_text.delta') && typeof event.delta === 'string') {
-            reasoning += event.delta;
-            callbacks.onThoughtDelta?.(event.delta);
+        if (responses) {
+          if (event.type === 'response.reasoning_summary_part.added') {
+            if (providerReasoning.trim() && !providerReasoning.endsWith('\n\n')) {
+              providerReasoning += '\n\n';
+              thoughtDelta('\n\n');
+            }
+          } else if ((event.type === 'response.reasoning_summary_text.delta' || event.type === 'response.reasoning_text.delta') && typeof event.delta === 'string') {
+            providerReasoning += event.delta;
+            thoughtDelta(event.delta);
           } else if (event.type === 'response.output_text.delta' && typeof event.delta === 'string') {
-            content += event.delta;
-            callbacks.onDelta?.(event.delta);
+            outputDelta(event.delta);
           } else if (event.type === 'response.output_item.done' && event.item) {
             responseItems.push(event.item);
           } else if ((event.type === 'response.completed' || event.type === 'response.incomplete') && event.response) {
@@ -649,17 +770,12 @@ async function hyperReadAgentStream(
         if (typeof choice.finish_reason === 'string') finishReason = choice.finish_reason;
         const delta = choice.delta;
         if (delta && typeof delta === 'object') {
-          const thoughtChunk = typeof delta.reasoning_content === 'string' ? delta.reasoning_content
-            : typeof delta.reasoning === 'string' ? delta.reasoning
-            : typeof delta.thinking === 'string' ? delta.thinking : '';
+          const thoughtChunk = hyperChatReasoningDelta(delta as Record<string, unknown>);
           if (thoughtChunk) {
-            reasoning += thoughtChunk;
-            callbacks.onThoughtDelta?.(thoughtChunk);
+            providerReasoning += thoughtChunk;
+            thoughtDelta(thoughtChunk);
           }
-          if (typeof delta.content === 'string' && delta.content) {
-            content += delta.content;
-            callbacks.onDelta?.(delta.content);
-          }
+          if (typeof delta.content === 'string' && delta.content) outputDelta(delta.content);
           if (Array.isArray(delta.tool_calls)) {
             for (const part of delta.tool_calls) {
               const index = typeof part?.index === 'number' ? part.index : toolCalls.size;
@@ -674,30 +790,31 @@ async function hyperReadAgentStream(
       }
       if (done) break;
     }
-    if (!sawEvent) throw new HyperBotsEngineError('Empty model stream.', res.status, { kind: 'stream-cut' });
+    outputDelta('', true);
+    if (!sawEvent) {
+      if (rawBody.trim().startsWith('{')) return rawBody;
+      throw new HyperBotsEngineError('Empty model stream.', res.status, { kind: 'stream-cut' });
+    }
+    // A disconnected stream can contain valid-looking tool arguments. Never dispatch an unfinished turn.
+    if (!sawDone && !(responses ? completedResponse : finishReason)) {
+      throw new HyperBotsEngineError('The model stream was incomplete.', res.status, { kind: 'stream-cut' });
+    }
     if (responses) {
-      if (completedResponse) {
-        const finalResp = structuredClone(completedResponse) as Record<string, unknown>;
-        if (reasoning && !hyperExtractReasoningSummary(finalResp, true)) {
-          const output = Array.isArray(finalResp.output) ? finalResp.output : [];
-          finalResp.output = [{ type: 'reasoning', summary: [{ type: 'summary_text', text: reasoning }] }, ...output];
-        }
-        return JSON.stringify(finalResp);
+      const result = (completedResponse ?? { status: 'completed', output: responseItems }) as Record<string, unknown>;
+      const output = Array.isArray(result.output) ? result.output : responseItems;
+      if (providerReasoning && !hyperExtractReasoningSummary({ output }, true)) {
+        output.unshift({ type: 'reasoning', summary: [{ type: 'summary_text', text: providerReasoning }] });
       }
-      const output: unknown[] = [...responseItems];
-      if (reasoning && !output.some(item => (item as { type?: unknown })?.type === 'reasoning')) {
-        output.unshift({ type: 'reasoning', summary: [{ type: 'summary_text', text: reasoning }] });
-      }
-      if (content && !output.some(item => (item as { type?: unknown })?.type === 'message')) {
+      if (!completedResponse && content && !output.some(item => item?.type === 'message')) {
         output.push({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: content }] });
       }
-      return JSON.stringify({ status: 'completed', output });
+      return JSON.stringify({ ...result, output });
     }
     const calls = [...toolCalls.entries()].sort((a, b) => a[0] - b[0]).map(([, call]) => call);
     const message: Record<string, unknown> = {
       role: 'assistant',
       content: content || null,
-      ...(reasoning && { reasoning_content: reasoning }),
+      ...(providerReasoning && { reasoning_content: providerReasoning }),
       ...(calls.length && { tool_calls: calls }),
     };
     return JSON.stringify({

@@ -474,4 +474,141 @@ describe('HyperBotTurnActivity (Antigravity CoT UI)', () => {
       'Checking Staffing!E18 variance before patching.',
     );
   });
+
+  it('replaces static Working with live status.updated 1-liners (with dir="auto") and clears cleanly on finish', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-23T14:00:00.000Z'));
+    const bus = stubEvents();
+    const run = makeRun({ startedAt: Date.now() });
+    const scope = { kind: 'bot-run' as const, id: run.id, roomId: run.roomId, botId: run.botId };
+    const { container } = mountActivity({ run });
+
+    // Bare status bar before any tools/thoughts: receives model-summarised 1-liner
+    bus.emit({
+      type: 'agent',
+      roomId: run.roomId,
+      runId: run.id,
+      event: {
+        kind: 'status.updated',
+        text: 'בודק את גיליון התקציב',
+        step: 1,
+        source: 'model',
+        seq: 1,
+        at: Date.now(),
+        scope,
+      },
+    });
+    const bareText = container.querySelector('.hb-cot-status-text');
+    expect(bareText?.textContent).toBe('בודק את גיליון התקציב');
+    expect(bareText?.getAttribute('dir')).toBe('auto');
+    expect(container.querySelector('svg[data-slot="spinner"]')).not.toBeNull();
+    expect(container.querySelector('.hb-cot-dur')?.textContent).toBe('1s');
+
+    // Once tools start, Level 0 disclosure button shows the live 1-liner instead of "Working"
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    bus.emit({
+      type: 'agent',
+      roomId: run.roomId,
+      runId: run.id,
+      event: {
+        kind: 'tool.started',
+        step: 1,
+        callId: 'c1',
+        tool: 'bot_read_file',
+        title: 'Read budget.xlsx',
+        target: 'budget.xlsx',
+        seq: 2,
+        at: Date.now(),
+        scope,
+      },
+    });
+    bus.emit({
+      type: 'agent',
+      roomId: run.roomId,
+      runId: run.id,
+      event: {
+        kind: 'status.updated',
+        text: 'Inspecting Q4 budget sheet',
+        step: 1,
+        source: 'model',
+        seq: 3,
+        at: Date.now(),
+        scope,
+      },
+    });
+
+    const label = container.querySelector('.hb-cot-toggle--l0 .hb-cot-label');
+    expect(label?.textContent).toBe('Inspecting Q4 budget sheet');
+    expect(label?.getAttribute('dir')).toBe('auto');
+    expect(container.querySelector('.hb-cot-toggle--l0')?.textContent).not.toContain('Working');
+    expect(container.querySelector('.hb-cot-dur')?.textContent).toBe('3s');
+
+    // Finish clears live status and restores clean "Worked for 3s"
+    bus.emit({
+      type: 'agent',
+      roomId: run.roomId,
+      runId: run.id,
+      event: { kind: 'tool.completed', step: 1, callId: 'c1', ok: true, durationMs: 250, seq: 4, at: Date.now(), scope },
+    });
+    bus.emit({
+      type: 'agent',
+      roomId: run.roomId,
+      runId: run.id,
+      event: { kind: 'run.finished', outcome: 'final', seq: 5, at: Date.now(), scope },
+    });
+
+    const l0 = container.querySelector('.hb-cot-toggle--l0');
+    expect(l0?.textContent).toContain('Worked for 3s');
+    expect(l0?.textContent).not.toContain('Inspecting Q4 budget sheet');
+  });
+
+  it('renders multi-paragraph thinking with bold lead-ins both live and in expanded finished turns', () => {
+    const trace: HyperAgentTraceEntry[] = [
+      {
+        kind: 'thought',
+        id: 'thought-mp',
+        step: 1,
+        text: '**Inspecting workbook**\nChecking Q4 variance rows.\n\n**Drafting summary**\nComparing totals against target.',
+        startedAt: 1_000,
+        finishedAt: 4_000,
+        durationMs: 3_000,
+      },
+      {
+        kind: 'tool',
+        id: 'tool-mp',
+        step: 1,
+        tool: 'bot_read_file',
+        title: 'Read budget.xlsx',
+        target: 'budget.xlsx',
+        status: 'done',
+        startedAt: 4_100,
+        finishedAt: 4_500,
+        durationMs: 400,
+      },
+    ];
+    const run = makeRun({
+      status: 'done',
+      startedAt: 1_000,
+      finishedAt: 5_000,
+      durationMs: 4_000,
+      trace,
+    });
+    const { container } = mountActivity({ run });
+    const l0 = container.querySelector<HTMLButtonElement>('.hb-cot-toggle--l0')!;
+    act(() => l0.click());
+
+    const paragraphs = [...container.querySelectorAll('.hb-cot-thought__text')];
+    expect(paragraphs).toHaveLength(2);
+    const strongs = [...container.querySelectorAll('.hb-cot-thought__strong')];
+    expect(strongs.map(el => el.textContent)).toEqual(['Inspecting workbook', 'Drafting summary']);
+    expect(paragraphs[0]!.textContent).toContain('Checking Q4 variance rows.');
+    expect(paragraphs[1]!.textContent).toContain('Comparing totals against target.');
+    expect(container.querySelector('.hb-cot-row')?.textContent).toContain('budget.xlsx');
+
+    const cotCss = readFileSync('src/renderer/features/hyper-bots/HyperBotCoT.css', 'utf8');
+    expect(cotCss).toContain('.hb-cot-label');
+    expect(cotCss).toContain('text-overflow: ellipsis');
+  });
 });
