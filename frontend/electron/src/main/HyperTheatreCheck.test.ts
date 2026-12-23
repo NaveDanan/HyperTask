@@ -123,6 +123,29 @@ describe('hyperTheatreRehearse', () => {
     expect(lost[0].detail).toMatch(/^Saved "habits" changed or disappeared when the app opened/);
   });
 
+  it('accepts a saved counter the app updates on every mount and reload', async () => {
+    const bump = (storage: Record<string, unknown>) => ({ ...storage, opens: Number(storage.opens ?? 0) + 1 });
+    const stage = new FakeStage({ afterLoad: bump, afterReload: bump });
+    const result = await hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(stage));
+    expect(stage.storageNow.opens).toBeGreaterThan(1);
+    expect(codes(result.blocking)).not.toContain('data-lost');
+  });
+
+  it('reports a reload that never mounts even after an earlier blocking finding', async () => {
+    let stage: FakeStage = undefined as unknown as FakeStage;
+    stage = new FakeStage({ afterLoad: storage => ({ ...storage, habits: [] }), ready: pass => !(pass === 1 && stage.reloads > 0) });
+    const result = await hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(stage));
+    expect(result.blocking).toContainEqual({ code: 'timeout', detail: 'The app did not finish mounting within 8 s. (after reload)' });
+  }, 15000);
+
+  it('rethrows a cancel that arrives while the window closes', async () => {
+    const owner = new AbortController();
+    const stage = new FakeStage();
+    stage.close = async () => { stage.closed++; owner.abort(); };
+    await expect(hyperTheatreRehearse(app, compiled, owner.signal, deps(stage))).rejects.toThrow();
+    expect(stage.closed).toBe(1);
+  });
+
   it('accepts an app that adds to saved data when it opens', async () => {
     const stage = new FakeStage({ afterLoad: storage => ({ ...storage, habits: [...(storage.habits as unknown[] ?? []), { id: 'seed', title: 'Water' }] }) });
     const result = await hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(stage));

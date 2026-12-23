@@ -110,6 +110,13 @@ export function hyperTheatreFixtures(schema: HyperTheatreSchema, storage: Record
 }
 
 /** Saved-schema key rules (HyperAppCode): the report comes from app code, so reserved names never reach an object here. */
+/**
+ * Saved keys whose data went missing. Collection rows must survive (new rows may be added); a scalar may legitimately
+ * change on mount (a visit counter), so only its disappearance counts. A scalar reset to its default therefore passes.
+ */
+const lostKeys = (before: Record<string, unknown>, after: Record<string, unknown>, skip: string[] = []) => Object.keys(before).filter(key => !skip.includes(key)
+  && (Array.isArray(before[key]) ? hyperAppStorageLost({ [key]: before[key] }, after) : !Object.hasOwn(after, key)));
+
 const schemaKey = (key: string) => key.length >= 1 && key.length <= 120 && !['__proto__', 'prototype', 'constructor'].includes(key);
 function mergeSchema(into: HyperTheatreSchema, from: unknown) {
   if (!from || typeof from !== 'object') return;
@@ -263,7 +270,7 @@ export async function hyperTheatreRehearse(app: HyperAppCode, compiled: HyperThe
     await open('with sample data', 'light', pane, fixtures);
     // An app that wipes saved data on mount would leave nothing for the reload check to compare.
     const opened = await run(stage.storage());
-    const wiped = Object.keys(fixtures).filter(key => hyperAppStorageLost({ [key]: fixtures[key] }, opened));
+    const wiped = lostKeys(fixtures, opened);
     for (const key of wiped.slice(0, 3)) findings.add('data-lost', `Saved "${key}" changed or disappeared when the app opened; read it with useCollection/useStored and never overwrite it on mount.`);
     context = 'while clicking through the app';
     await run(stage.interact());
@@ -271,10 +278,11 @@ export async function hyperTheatreRehearse(app: HyperAppCode, compiled: HyperThe
     const saved = await run(stage.storage());
     context = 'after reload';
     await run(stage.reload());
-    if (!await awaitReady() && !findings.has()) findings.add('timeout', `The app did not finish mounting within ${READY_MS / 1000} s.`, undefined, context);
+    const reloaded = await awaitReady(), beforeReload = findings.blocking.length;
     const after = await inspect(context);
+    if (!reloaded && findings.blocking.length === beforeReload) findings.add('timeout', `The app did not finish mounting within ${READY_MS / 1000} s.`, undefined, context);
     const kept = await run(stage.storage());
-    const lost = Object.keys(saved).filter(key => !wiped.includes(key) && hyperAppStorageLost({ [key]: saved[key] }, kept));
+    const lost = lostKeys(saved, kept, wiped);
     for (const key of lost.slice(0, 3)) findings.add('data-lost', `Saved "${key}" changed or disappeared after reload; read it with useCollection/useStored and never overwrite it on mount.`);
     if (after) { const shot = await run(stage.capture()); if (shot) shots.push({ id: 'light', dataUrl: shot }); }
     // 3. Dark, fixtures.
@@ -291,6 +299,8 @@ export async function hyperTheatreRehearse(app: HyperAppCode, compiled: HyperThe
     else findings.add('timeout', 'Rehearsal could not finish: ' + clip(String(error instanceof Error ? error.message : error), 160), undefined, context);
   } finally {
     await Promise.race([stage.close().catch(() => {}), delay(3000, undefined, { ref: false })]);
+    // A cancel that arrived during cleanup still reaches the caller, after the window is gone.
+    owner.throwIfAborted();
   }
   return result();
 }

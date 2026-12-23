@@ -147,6 +147,8 @@ void app.whenReady().then(async () => {
   const only = process.argv.find(arg => arg.startsWith('--only='))?.slice(7), shotDir = process.argv.find(arg => arg.startsWith('--shots='))?.slice(8);
   if (shotDir) mkdirSync(shotDir, { recursive: true });
   let failed = 0;
+  const unknown = only?.split(',').filter(name => !controls.some(control => control.name === name)) ?? [];
+  if (unknown.length) throw new Error(`Unknown control: ${unknown.join(', ')}`);
   for (const control of controls.filter(item => !only || only.split(',').includes(item.name))) {
     const source = control.app(ports), compiled = await hyperTheatreCompile(source);
     const before = received.length, opened = windows.length, started = Date.now();
@@ -182,4 +184,8 @@ void app.whenReady().then(async () => {
   if (received.length) failed++;
   http.close(); udp.close();
   app.exit(failed ? 1 : 0);
+}).catch(error => {
+  // Anything thrown here would otherwise leave Electron running with no window.
+  console.error(error);
+  app.exit(1);
 });
