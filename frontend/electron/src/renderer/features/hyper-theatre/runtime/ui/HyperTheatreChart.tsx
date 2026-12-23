@@ -61,6 +61,8 @@ export function Chart({ type = 'bar', data, height = 220, label, className, ...r
   const rtl = hyperRtl();
   const chartHeight = Math.max(120, Math.min(640, Number(height) || 220));
   const kind = (['bar', 'line', 'area', 'donut'] as const).includes(type) ? type : 'bar';
+  // A wide donut sits in half the figure (the legend takes the rest), so its drawing space is that half.
+  const plotWidth = kind === 'donut' && rows.length && width >= 420 ? Math.round(width / 2) : width;
   let body: React.ReactNode = null;
   let tip: { x: number; y: number; row: Row } | null = null;
 
@@ -210,7 +212,7 @@ export function Chart({ type = 'bar', data, height = 220, label, className, ...r
   return (
     <figure ref={ref as React.RefObject<HTMLElement>} className={cn('hy-chart', className)} data-type={kind} data-wide={kind === 'donut' && width >= 420 ? '' : undefined} data-hyper-kind="Chart" {...rest}>
       <div className="hy-chart__plot">
-        <svg role="img" aria-label={label} width="100%" height={chartHeight} viewBox={`0 0 ${width} ${chartHeight}`} preserveAspectRatio="none" style={{ overflow: 'visible' }}>{body}</svg>
+        <svg role="img" aria-label={label} width="100%" height={chartHeight} viewBox={`0 0 ${plotWidth} ${chartHeight}`} preserveAspectRatio="none" style={{ overflow: 'visible' }}>{body}</svg>
         {tip ? (
           <div className="hy-chart__tip" style={{ left: tip.x, top: tip.y }} role="presentation">
             <span dir="auto">{tip.row.label}</span><b>{format.number(tip.row.value)}</b>
