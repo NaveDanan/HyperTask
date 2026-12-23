@@ -66,7 +66,9 @@ describe('host setup insertion into the parsed head', () => {
     const text = (node: Node) => (node.childNodes?.[0] as unknown as { value: string }).value;
     if (probe) expect(text(nodes.filter(node => node.tagName === 'script')[1])).toContain(hyperAppKitProbe.toString());
     // Every script runs with the host nonce; the model's own script follows the bridge.
-    for (const script of nodes.filter(node => node.tagName === 'script')) expect(attr(script, 'nonce')).toBe(hyperAppNonce(channel));
+    const scripts = nodes.filter(node => node.tagName === 'script');
+    expect(scripts).toHaveLength(probe ? 3 : 2);
+    for (const script of scripts) expect(attr(script, 'nonce')).toBe(hyperAppNonce(channel));
   }
 
   it.each([

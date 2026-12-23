@@ -72,7 +72,7 @@ export function hyperAppSandboxDocument(app: HyperAppCode, options: {
     ...(options.probe ? [hyperElement('script', { nonce }, `(${hyperAppKitProbe.toString()})(${literal(options.channel)},${literal(options.hostOrigin)});`)] : []),
   ];
   // Insert as nodes at the start of the parsed head element, never by matching text: with
-  // `<head lang="en">`, `<HEAD>` or a commented `<!-- <head> -->` a text match drops the CSP and
+  // `<head lang="en">` or a commented `<!-- <head> -->` a text match drops the CSP and
   // bridge or puts them after model content. The parser always creates html > head.
   const head = hyperDocumentHead(doc);
   head.childNodes.unshift(...setup);
