@@ -1,23 +1,58 @@
 import { z } from 'zod';
 import { HYPER_APP_ICONS_APP, HYPER_APP_COLORS, hyperAppKitManifest } from './HyperAppKitManifest';
+import { HYPER_THEATRE_FIELD_TYPES, HYPER_THEATRE_WORLDS } from './HyperTheatre/HyperTheatreContract';
 
 export const HYPER_APP_CODE_LIMIT = 1024 * 1024;
+export const HYPER_APP_CODE_FILE_LIMIT = 32;
+/** Classic (version 1/2) file paths; the classic builder's agent tools use this. */
 export const HyperAppCodePath = z.string().regex(/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*\.(?:html|css|js|json|txt)$/).max(120);
+/** Any saved file path: the classic extensions plus the TypeScript sources of version 3 (HyperTheatre). */
+export const HyperAppFilePath = z.string().regex(/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*\.(?:html|css|js|json|txt|tsx|ts)$/).max(120);
+const classicExtension = /\.(?:html|css|js|json|txt)$/;
+const theatreExtension = /\.(?:tsx|ts|css|json|txt)$/;
+const schemaKey = z.string().min(1).max(120).refine(value => !['__proto__', 'prototype', 'constructor'].includes(value));
+const theatreOnly = ['world', 'hue', 'schema'] as const;
 const code = z.strictObject({
-  format: z.literal('hyper-app-code'), version: z.union([z.literal(1),z.literal(2)]),
+  format: z.literal('hyper-app-code'), version: z.union([z.literal(1), z.literal(2), z.literal(3)]),
   name: z.string().trim().min(1).max(36), subtitle: z.string().max(140),
   icon: z.enum(HYPER_APP_ICONS_APP).default('grid'),
   color: z.enum(HYPER_APP_COLORS).default('ocean'),
-  files: z.record(HyperAppCodePath, z.string()).refine(files => Object.hasOwn(files, 'index.html') && Object.keys(files).length <= 32),
+  files: z.record(HyperAppFilePath, z.string()),
+  /** Version 3 only. Readers treat a missing world as 'paper'. */
+  world: z.enum(HYPER_THEATRE_WORLDS).optional(),
+  /** Version 3 only. Replaces the world's accent hue. */
+  hue: z.number().int().min(0).max(359).optional(),
+  /** Version 3 only. Declared fields per collection key (HyperTheatreSchema). */
+  schema: z.record(schemaKey, z.record(schemaKey, z.enum(HYPER_THEATRE_FIELD_TYPES))).optional(),
+}).superRefine((app, context) => {
+  const paths = Object.keys(app.files);
+  if (app.version === 3) {
+    if (!Object.hasOwn(app.files, 'App.tsx') || paths.length > HYPER_APP_CODE_FILE_LIMIT) context.addIssue({ code: 'custom', path: ['files'], message: 'A version 3 app needs App.tsx and at most 32 files.' });
+    for (const path of paths) if (!theatreExtension.test(path)) context.addIssue({ code: 'custom', path: ['files', path], message: 'A version 3 app allows only tsx, ts, css, json and txt files.' });
+    return;
+  }
+  // Versions 1 and 2 accept exactly what they accepted before version 3 existed.
+  if (!Object.hasOwn(app.files, 'index.html') || paths.length > HYPER_APP_CODE_FILE_LIMIT) context.addIssue({ code: 'custom', path: ['files'], message: 'Invalid input' });
+  for (const path of paths) if (!classicExtension.test(path)) context.addIssue({ code: 'custom', path: ['files', path], message: 'Version 1 and 2 apps allow only html, css, js, json and txt files.' });
+  for (const field of theatreOnly) if (app[field] !== undefined) context.addIssue({ code: 'custom', path: [field], message: `${field} needs version 3.` });
 });
 export type HyperAppCode = z.infer<typeof code>;
 export function hyperParseAppCode(source: string): HyperAppCode {
   if (new TextEncoder().encode(source).length > HYPER_APP_CODE_LIMIT) throw new Error('App code exceeds 1 MB.');
   const result=code.parse(JSON.parse(source));
-  hyperAppKitManifest(result.files['app.json'],result.version===2);
+  if (result.version !== 3) hyperAppKitManifest(result.files['app.json'],result.version===2);
   return result;
 }
 export function hyperIsAppCode(source: string) { return source.trimStart().startsWith('{'); }
+/** True when the source is a HyperTheatre (version 3) app. Reads only the header; never throws. */
+export function hyperIsTheatreSource(source: string): boolean {
+  try {
+    const value: unknown = JSON.parse(source);
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const header = value as { format?: unknown; version?: unknown };
+    return header.format === 'hyper-app-code' && header.version === 3;
+  } catch { return false; }
+}
 
 export const HYPER_APP_BRIDGE_VERSION = 1;
 export const HYPER_APP_STORAGE_QUOTA = 512 * 1024;
