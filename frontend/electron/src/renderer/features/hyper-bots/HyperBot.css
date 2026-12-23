@@ -214,7 +214,7 @@
 [data-hyper-bot] .md :is(h1, h2, h3, h4):not(:first-child) { margin-block-start: 18px; }
 [data-hyper-bot] .md h1 { font-size: calc(1.0625rem * var(--text-scale, 1)); line-height: 24px; }
 [data-hyper-bot] .chat .hyper-markdown blockquote { padding-inline: 10px 0; border-inline: 1px solid var(--hb-border-primary); border-inline-end-width: 0; color: var(--hb-text-secondary); }
-[data-hyper-bot] .md code { font-family: var(--hb-font-mono-stack); font-size: calc(0.78125rem * var(--text-scale, 1)); background: var(--hb-cot-code-bg, var(--hb-bg-tertiary)); color: var(--hb-cot-code-fg, var(--hb-ink)); padding: 2px 6px; border-radius: 4px; }
+[data-hyper-bot] .md code { font-family: var(--hb-font-mono-stack); font-size: calc(0.78125rem * var(--text-scale, 1)); border: 0; background: var(--hb-cot-code-bg, var(--hb-bg-tertiary)); color: var(--hb-cot-code-fg, var(--hb-ink)); padding: 2px 6px; border-radius: 4px; }
 [data-hyper-bot] .md pre { background: var(--hb-cot-card-bg, var(--hb-bg-subtle)); border: 1px solid var(--hb-cot-card-border, var(--hb-border-tertiary)); border-radius: 6px; padding: 10px 12px; overflow-x: auto;
   font-family: var(--hb-font-mono-stack); font-size: calc(0.78125rem * var(--text-scale, 1)); line-height: 1.5; color: var(--hb-ink);
   white-space: pre; scrollbar-width: thin; }

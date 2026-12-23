@@ -86,7 +86,7 @@ function HyperBotToolRow({
       : undefined;
   const hasDiff = formatted.addedLines !== undefined || formatted.removedLines !== undefined;
   const isCommandStyle = formatted.category === 'action' || formatted.category === 'command';
-  const showExpandChevron = isCommandStyle || formatted.isError || Boolean(patchText);
+  const showExpandChevron = formatted.category !== 'edit' && (isCommandStyle || formatted.isError || Boolean(patchText));
   const botDisplay = settings.bots.find(b => b.id === approval?.botId)?.name;
 
   const targetText = formatted.target ?? '';

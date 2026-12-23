@@ -356,8 +356,12 @@ describe('HyperBotTurnActivity (Antigravity CoT UI)', () => {
     act(() => l0.click());
     expect(l0.getAttribute('aria-expanded')).toBe('true');
     expect(container.querySelector('.hb-cot-thought__text')?.textContent).toContain('inspect notes.md');
-    expect(container.querySelectorAll('.hb-cot-row')).toHaveLength(2);
-    expect(container.querySelector('.hb-cot-row__range')?.textContent).toBe('#1-41');
+    const rows = [...container.querySelectorAll('.hb-cot-row')];
+    expect(rows).toHaveLength(2);
+    expect(container.querySelector('.hb-cot-row__range')?.textContent).toBe('#L1-41');
+    // Edited rows render the Antigravity eye icon without a redundant trailing chevron.
+    expect(rows[1]!.querySelector('.hb-cot-row__eye')).not.toBeNull();
+    expect(rows[1]!.querySelector('.hb-cot-row__chevron')).toBeNull();
 
     // Click Level 2 tool row to open Level 3 inline detail card
     const firstRow = container.querySelector<HTMLElement>('.hb-cot-row')!;
@@ -429,5 +433,45 @@ describe('HyperBotTurnActivity (Antigravity CoT UI)', () => {
     expect(cotCss).toContain('@keyframes hyper-cot-spin');
     expect(cotCss).not.toMatch(/(?:^|[;\s])(?:margin|padding|border)-(?:left|right)\s*:/m);
     expect(cotCss).not.toMatch(/text-align:\s*(?:left|right)\b/);
+  });
+
+  it('deduplicates a trailing note event that repeats the just-completed thought text', () => {
+    const bus = stubEvents();
+    const run = makeRun({ startedAt: Date.now() });
+    const scope = { kind: 'bot-run' as const, id: run.id, roomId: run.roomId, botId: run.botId };
+    const { container } = mountActivity({ run });
+
+    bus.emit({
+      type: 'agent',
+      roomId: run.roomId,
+      runId: run.id,
+      event: {
+        kind: 'thought.completed',
+        step: 1,
+        thoughtId: 't-dup',
+        text: 'Checking Staffing!E18 variance before patching.',
+        durationMs: 1200,
+        seq: 1,
+        at: Date.now(),
+        scope,
+      },
+    });
+    bus.emit({
+      type: 'agent',
+      roomId: run.roomId,
+      runId: run.id,
+      event: {
+        kind: 'note',
+        text: 'Checking Staffing!E18 variance before patching.',
+        seq: 2,
+        at: Date.now(),
+        scope,
+      },
+    });
+
+    expect(container.querySelectorAll('.hb-cot-thought')).toHaveLength(1);
+    expect(container.querySelector('.hb-cot-thought__text')?.textContent).toBe(
+      'Checking Staffing!E18 variance before patching.',
+    );
   });
 });

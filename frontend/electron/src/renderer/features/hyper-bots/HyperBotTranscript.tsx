@@ -99,12 +99,15 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
     }
   }, [loadingEarlier, snapshot.messages]);
   const last = snapshot.messages.at(-1)?.id, waiting = [...pending.map(row => row.id), ...snapshot.runs.flatMap(run => run.templatePicker?.id ?? [])].join();
+  const hasActiveRun = snapshot.runs.some(run => run.status === 'queued' || run.status === 'running' || run.status === 'waiting_approval');
+  const activeRunRef = useRef(hasActiveRun);
+  activeRunRef.current = hasActiveRun;
   useEffect(() => { nearBottom.current = true; end.current?.scrollIntoView?.({ block: 'end' }); }, [snapshot.roomId]);
   useEffect(() => { if (nearBottom.current) end.current?.scrollIntoView?.({ block: 'end' }); }, [last, waiting]);
   useEffect(() => {
     if (!column.current || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
-      if (nearBottom.current) end.current?.scrollIntoView({ block: 'end' });
+      if (activeRunRef.current && nearBottom.current) end.current?.scrollIntoView({ block: 'end' });
     });
     observer.observe(column.current);
     return () => observer.disconnect();

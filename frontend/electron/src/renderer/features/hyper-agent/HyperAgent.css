@@ -108,7 +108,11 @@
 }
 
 .hyper-agent-plan li[data-status='completed'] .hyper-agent-plan__icon {
-  color: #7aae66;
+  color: var(--hb-cot-success, #2f855a);
+}
+
+[data-theme='dark'] .hyper-agent-plan li[data-status='completed'] .hyper-agent-plan__icon {
+  color: var(--hb-cot-success, #7aae66);
 }
 
 .hyper-agent-plan li[data-status='pending'] {

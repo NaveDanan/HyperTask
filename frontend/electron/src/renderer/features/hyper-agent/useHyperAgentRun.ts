@@ -237,6 +237,10 @@ function applyAgentEvent(state: HyperAgentLiveRun, event: HyperAgentEvent): Hype
       if (!trimmed) return state;
       const items = [...state.items];
       const last = items.at(-1);
+      if (last?.kind === 'thought') {
+        const existingText = last.thought.text.trim();
+        if (existingText === trimmed || existingText.endsWith(trimmed)) return state;
+      }
       if (last?.kind === 'thought' && last.thought.streaming) {
         items[items.length - 1] = {
           ...last,
