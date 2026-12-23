@@ -23,6 +23,10 @@ export interface HyperAppRequest {
   assets?: HyperAppAsset[];
   history?: string[];
   viewport?: { width: number; height: number };
+  /** HyperTheatre "Point": the element the person picked in the preview ("App.tsx:31", tag, visible text). */
+  focus?: { at: string; tag: string; text: string };
+  /** HyperTheatre "Fix it": runtime errors from the running app (at most 5, 500 characters each). */
+  errors?: string[];
 }
 
 export type HyperAppActivity = 'inspect' | 'edit' | 'validate' | 'repair' | 'finish' | 'generate';

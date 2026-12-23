@@ -19,7 +19,6 @@
     "components": "Components",
     "useProject": "Link project",
     "localHint": "Make a starting layout from this request using built-in components.",
-    "codeAppLocked": "This app is built from code, so built-in components can’t change it. Describe the change to a model instead.",
     "settings": "Model settings",
     "reloadModels": "Refresh models",
     "refreshingModels": "Refreshing models…",
@@ -352,6 +351,29 @@
     "repeats": "Nearby repetitions",
     "firstHundred": "Showing the first 100 matches.",
     "none": "None found",
-    "addAppFiles": "Add files"
+    "addAppFiles": "Add files",
+    "theatre": {
+      "styleControls": "App style",
+      "world": "World",
+      "hue": "Color",
+      "hueValue": "{degrees} degrees",
+      "hueReset": "Use the world’s own color",
+      "point": "Point",
+      "pointHint": "Click an element in the preview, then describe what to change there.",
+      "pickStatus": "Click any part of the app to point at it. Press Esc to cancel.",
+      "cancelPick": "Cancel",
+      "attached": "Attached to the next request",
+      "pointedAt": "Pointed at",
+      "removeFocus": "Remove pointed element",
+      "errorsAttached": "App errors: {count}",
+      "removeErrors": "Remove attached errors",
+      "errorTitle": "The app ran into an error",
+      "moreErrors": "and {count} more",
+      "fixIt": "Fix it",
+      "dismiss": "Dismiss",
+      "fixRequest": "Fix this error: {message}",
+      "styleIntro": "Pick a world and a color above the app, then save.",
+      "reviseSoon": "Changing this app by describing it is coming in a later update. You can already change its world and color and save it."
+    }
   }
 }

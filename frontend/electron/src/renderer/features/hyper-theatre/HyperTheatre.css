@@ -1,0 +1,133 @@
+/* HyperTheatre studio controls. Logical properties only, so every rule mirrors in RTL. */
+.hyper-apps {
+  .ht-stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column }
+  .ht-frames { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column }
+  .ht-layer { flex: 1; min-height: 0; display: flex; flex-direction: column }
+  /* The next streaming take loads underneath and replaces the visible one when it reports ready. */
+  .ht-layer[data-pending] { position: absolute; inset: 0; visibility: hidden; pointer-events: none }
+  .ht-stage[data-picking] .ht-frames {
+    outline: 2px dashed color-mix(in srgb, var(--ht-accent, var(--ink)) 70%, transparent); outline-offset: -6px; border-radius: 4px;
+  }
+
+  /* Toolbar: world swatches, hue, Point. */
+  .ht-toolbar {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 7px 14px; min-height: 46px;
+    background: color-mix(in srgb, var(--background) 88%, transparent); backdrop-filter: blur(14px);
+    border-block-end: 1px solid var(--border); font-size: 12px;
+  }
+  .ht-label { color: var(--muted-foreground); font-size: 12px; font-weight: 500; white-space: nowrap }
+  .ht-worlds { display: flex; align-items: center; gap: 4px }
+  .ht-swatch {
+    position: relative; inline-size: 26px; block-size: 26px; padding: 0; border-radius: var(--ht-shape, 50%);
+    background: var(--ht-ground); border: 1px solid color-mix(in srgb, var(--foreground) 16%, transparent);
+    box-shadow: inset 0 1px 1px #ffffff80; transition: transform .16s, box-shadow .16s;
+    > span {
+      position: absolute; inset: 5px; border-radius: inherit;
+      background: linear-gradient(135deg, var(--ht-accent) 0 58%, var(--ht-accent-2) 58%);
+    }
+    svg { position: relative; inline-size: 13px; block-size: 13px; color: white; filter: drop-shadow(0 1px 1px #0006) }
+    &:hover { background: var(--ht-ground); transform: translateY(-1px) }
+    &[aria-checked=true] { box-shadow: 0 0 0 2px var(--background), 0 0 0 4px var(--ht-accent) }
+    &:focus-visible { outline-color: var(--ht-accent); outline-offset: 4px }
+  }
+  .ht-world-name { font-weight: 600; font-size: 12px; min-inline-size: 4.5em }
+  .ht-divider { inline-size: 1px; block-size: 20px; background: var(--border) }
+  .ht-hue {
+    display: flex; align-items: center; gap: 8px;
+    input[type=range] {
+      inline-size: clamp(96px, 14cqw, 160px); block-size: 18px; padding: 0; border: 0; background: transparent;
+      appearance: none; cursor: pointer;
+      &::-webkit-slider-runnable-track { block-size: 8px; border-radius: 99px; background: var(--ht-track); box-shadow: inset 0 0 0 1px #0000001a }
+      &::-webkit-slider-thumb {
+        appearance: none; inline-size: 16px; block-size: 16px; margin-block-start: -4px; border-radius: 50%;
+        background: var(--ht-accent); border: 2px solid white; box-shadow: 0 1px 4px #0005;
+      }
+      &:focus-visible { outline: 2px solid var(--ht-accent); outline-offset: 3px; border-radius: 99px }
+    }
+  }
+  .ht-icon-button { inline-size: 28px; block-size: 28px; padding: 0; color: var(--muted-foreground); border-radius: 8px }
+  .ht-point {
+    gap: 6px; padding: 5px 11px; border-radius: 99px; font-size: 12px; border: 1px solid var(--border);
+    background: var(--background);
+    &[aria-pressed=true] {
+      background: var(--ht-accent); border-color: var(--ht-accent); color: white;
+      box-shadow: 0 0 0 4px color-mix(in srgb, var(--ht-accent) 22%, transparent);
+    }
+    &[aria-pressed=true]:hover { background: var(--ht-accent); filter: brightness(1.08) }
+    svg { inline-size: 14px; block-size: 14px }
+  }
+
+  /* Point mode banner. */
+  .ht-pick-hint {
+    position: absolute; z-index: 3; inset-block-start: 56px; inset-inline: 16px; margin-inline: auto; inline-size: fit-content;
+    display: flex; align-items: center; gap: 8px;
+    padding-block: 6px; padding-inline: 12px 6px; border-radius: 99px; font-size: 12px; font-weight: 550;
+    background: var(--foreground); color: var(--background); box-shadow: 0 8px 24px #0003;
+    animation: ht-rise .22s ease-out;
+    svg { inline-size: 14px; block-size: 14px }
+    button { padding: 3px 10px; border-radius: 99px; font-size: 12px; background: color-mix(in srgb, var(--background) 18%, transparent) }
+    button:hover { background: color-mix(in srgb, var(--background) 30%, transparent) }
+    :focus-visible { outline-color: var(--background) }
+  }
+
+  /* Fix it bar. */
+  .ht-fix {
+    position: absolute; z-index: 3; inset-inline: 16px; inset-block-end: 16px; margin-inline: auto; max-inline-size: 640px;
+    display: flex; align-items: center; gap: 12px; padding-block: 10px; padding-inline: 12px 10px; border-radius: 14px;
+    background: color-mix(in srgb, var(--destructive) 7%, var(--background));
+    border: 1px solid color-mix(in srgb, var(--destructive) 32%, var(--border));
+    box-shadow: 0 12px 32px -8px #0004; animation: ht-rise .24s ease-out;
+    [role=alert] { padding: 0; color: var(--foreground); font-size: 12px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+    code { margin-inline: 2px; font-size: 11px; color: var(--muted-foreground) }
+    strong { font-size: 13px; font-weight: 600 }
+    small { font-size: 11px }
+    .ha-solid { --ink: var(--destructive); flex: none; padding-block: 7px }
+  }
+  .ht-fix-icon {
+    display: grid; place-items: center; flex: none; inline-size: 32px; block-size: 32px; border-radius: 10px;
+    background: color-mix(in srgb, var(--destructive) 14%, transparent); color: var(--destructive);
+  }
+  .ht-fix-text { flex: 1; min-inline-size: 0; display: grid; gap: 2px }
+  .ht-fix-close { flex: none; inline-size: 28px; block-size: 28px; padding: 0; color: var(--muted-foreground); border-radius: 8px }
+
+  /* Composer chips. */
+  .ht-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px 0; margin: 0; list-style: none }
+  .ht-chip {
+    display: inline-flex; align-items: center; gap: 6px; max-inline-size: 100%; min-block-size: 28px;
+    padding-block: 2px; padding-inline: 9px 2px; border-radius: 99px; font-size: 12px;
+    background: var(--wash); border: 1px solid color-mix(in srgb, var(--ink) 26%, var(--border));
+    animation: ht-rise .2s ease-out;
+    > svg { inline-size: 13px; block-size: 13px; color: var(--ink) }
+    button { inline-size: 24px; block-size: 24px; padding: 0; border-radius: 50%; color: var(--muted-foreground) }
+    button svg { inline-size: 13px; block-size: 13px }
+  }
+  .ht-chip[data-kind=errors] {
+    background: color-mix(in srgb, var(--destructive) 7%, var(--background));
+    border-color: color-mix(in srgb, var(--destructive) 30%, var(--border));
+    > svg { color: var(--destructive) }
+  }
+  .ht-chip-text { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums }
+
+  /* Composer note while a prompt cannot change a version 3 app. */
+  .ht-closed {
+    display: flex; align-items: start; gap: 8px; margin: 0; padding: 11px 12px; border-radius: 14px;
+    font-size: 12px; line-height: 1.5; color: var(--foreground);
+    background: color-mix(in srgb, var(--ink) 7%, var(--background)); border: 1px solid color-mix(in srgb, var(--ink) 22%, var(--border));
+    svg { flex: none; inline-size: 15px; block-size: 15px; margin-block-start: 1px; color: var(--ink) }
+  }
+  @container apps (max-width: 700px) { .ha-chat:has(.ht-closed) { block-size: auto; max-block-size: 42% } }
+
+  @container (max-width: 720px) {
+    .ht-world-name, .ht-divider, .ht-hue .ht-label { display: none }
+    .ht-toolbar { padding-inline: 10px; gap: 6px }
+    .ht-swatch { inline-size: 24px; block-size: 24px }
+  }
+}
+[data-theme=dark] .hyper-apps {
+  .ht-swatch { background: var(--ht-ground-dark); box-shadow: inset 0 1px 1px #ffffff1a; &:hover { background: var(--ht-ground-dark) } }
+}
+@keyframes ht-rise { from { opacity: 0; transform: translateY(6px) } }
+@media (prefers-reduced-motion: reduce) {
+  .hyper-apps :is(.ht-pick-hint, .ht-fix, .ht-chip) { animation: none }
+  .hyper-apps .ht-swatch { transition: none }
+}

@@ -64,3 +64,19 @@ it('keeps building when a preview subframe loads', async () => {
   expect(await h.build()).toMatchObject({ok:true});
   expect(turn).toBe(5);expect(h.sender.listenerCount('did-start-navigation')).toBe(0);
 });
+it('accepts the Point and Fix it fields within their limits and nothing else', async () => {
+  let turn = 0;
+  const calls = [{ name: 'update_plan', args: { plan: [{ step: 'Build app', status: 'in_progress' }] } }, { name: 'app_write', args: { path: 'index.html', expectedHash: null, content: '<main>Budget</main>' } }, { name: 'app_check', args: {} }, { name: 'update_plan', args: { plan: [{ step: 'Build app', status: 'completed' }] } }, { name: 'app_finish', args: { name: 'Budget', subtitle: '', requirements: [{ requirement: 'Budget workflow', status: 'met', where: 'index.html:main' }] } }];
+  const h = setup(async () => {
+    const fn = calls[turn++];
+    return Response.json({ choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'call-' + turn, type: 'function', function: { name: fn.name, arguments: JSON.stringify(fn.args) } }] } }] });
+  });
+  const focus = { at: 'App.tsx:31', tag: 'button', text: 'Add' };
+  expect(await h.build({ ...input, id: randomUUID(), focus: { ...focus, at: 'x'.repeat(161) } })).toMatchObject({ ok: false });
+  expect(await h.build({ ...input, id: randomUUID(), focus: { ...focus, data: {} } })).toMatchObject({ ok: false });
+  expect(await h.build({ ...input, id: randomUUID(), errors: Array.from({ length: 6 }, () => 'Boom') })).toMatchObject({ ok: false });
+  expect(await h.build({ ...input, id: randomUUID(), errors: ['x'.repeat(501)] })).toMatchObject({ ok: false });
+  expect(turn).toBe(0);
+  expect(await h.build({ ...input, id: randomUUID(), focus, errors: ['x is not defined (App.tsx:3)'] })).toMatchObject({ ok: true });
+  expect(turn).toBe(5);
+});

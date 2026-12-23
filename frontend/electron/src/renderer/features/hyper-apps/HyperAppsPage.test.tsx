@@ -18,6 +18,12 @@ vi.mock('./useHyperAppProjects', () => ({
   useHyperAppProjects: (id: string) => ({ projects: [sample], project: id === sample.id ? sample : undefined, tasks: [] }),
 }));
 const sample = { id: 'a', name: 'Release planning' };
+// Whether a prompt can change a version 3 app (the theatre director). Tests switch it on to cover Point and Fix it.
+const director = vi.hoisted(() => ({ revises: false }));
+vi.mock('@/features/hyper-theatre/HyperTheatreStudio', async original => ({
+  ...await original<typeof import('@/features/hyper-theatre/HyperTheatreStudio')>(),
+  get HYPER_THEATRE_REVISES() { return director.revises; },
+}));
 
 const source = [
   'root = HyperApp("Water break","pulse","ocean","Take a break",[cups,steps])',
@@ -435,38 +441,162 @@ it('previews a stream, saves only on request, and restores independent app data 
   } finally { act(() => root.unmount()); }
 });
 
-it.each([{ offline: false, groups: undefined }, { offline: true, groups: [] as HyperModelGroup[] }])('never turns a saved code app into a widget app with local tools (offline: $offline)', async ({ offline, groups }) => {
-  const code = JSON.stringify({ format: 'hyper-app-code', version: 1, name: 'Family albums', subtitle: '', files: { 'index.html': '<main>Albums</main>' } });
-  const profile = create(UserProfilePBSchema, { id: 1n }), id = crypto.randomUUID();
+function savedApp(source: string, data: Record<string, unknown> = {}) {
+  const id = crypto.randomUUID(), profile = create(UserProfilePBSchema, { id: 1n });
   const key = 'hypertask.apps.v1.' + JSON.stringify([profile.userAuthType, '1', 'A']) + '.' + id;
-  localStorage.setItem(key, JSON.stringify({ id, source: code, data: { hyperCodeStorage: { albums: [{ id: 'a' }] } }, createdAt: Date.now(), history: [], locale: 'en-US' }));
+  localStorage.setItem(key, JSON.stringify({ id, source, data, createdAt: Date.now(), history: [], locale: 'en-US' }));
+  return key;
+}
+async function type(container: HTMLElement, text: string) {
+  await act(async () => {
+    const textarea = container.querySelector<HTMLTextAreaElement>('.ha-composer textarea')!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, text);
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+function sandboxes() {
+  const channels: string[] = [];
+  window.hypertask.hyperApps.openSandbox = vi.fn(async () => {
+    const channel = crypto.randomUUID(); channels.push(channel);
+    return { ok: true as const, value: { channel, url: 'hyper-app://sandbox/' + channel } };
+  });
+  return channels;
+}
+const theatreSource = (world?: string) => JSON.stringify({ format: 'hyper-app-code', version: 3, name: 'Habit garden', subtitle: '', ...(world && { world }),
+  files: { 'App.tsx': "export default function App() { return <button>Add</button>; }\n" } });
+const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+
+it.each([{ offline: false, groups: undefined }, { offline: true, groups: [] as HyperModelGroup[] }])('never offers widget tools for a saved code app (offline: $offline)', async ({ offline, groups }) => {
+  const code = JSON.stringify({ format: 'hyper-app-code', version: 1, name: 'Family albums', subtitle: '', files: { 'index.html': '<main>Albums</main>' } });
+  const key = savedApp(code, { hyperCodeStorage: { albums: [{ id: 'a' }] } });
   const { root, container, workspace, click } = mountBuilder(groups);
-  window.hypertask.hyperApps.openSandbox = vi.fn(async () => ({ ok: true as const, value: { channel: crypto.randomUUID(), url: 'hyper-app://sandbox/albums' } }));
+  sandboxes();
   try {
     workspace('A'); await click('Family albums'); await click('Edit app');
+    await type(container, 'add a timer');
+    // Built-in components and local drafts would replace the code app with a widget app, so they are not shown.
+    expect(container.querySelector('[aria-label="Customize components"]')).toBeNull();
+    expect([...container.querySelectorAll('.ha-context button')].map(button => button.textContent)).toEqual([]);
+    expect(container.querySelector('.ha-context .ha-project')).not.toBeNull();
     const textarea = container.querySelector<HTMLTextAreaElement>('.ha-composer textarea')!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, 'add a timer');
-      textarea.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    const local = container.querySelector<HTMLButtonElement>('.ha-context button:last-child')!;
-    const components = container.querySelector<HTMLButtonElement>('[aria-label="Customize components"]')!;
-    const reason = 'This app is built from code, so built-in components can’t change it. Describe the change to a model instead.';
-    expect(local.textContent).toBe(offline ? 'Build on device' : 'Local draft');
-    expect([local.disabled, components.disabled]).toEqual([true, true]);
-    expect([local.title, components.title]).toEqual([reason, reason]);
-    // With no model, the prompt's hint and Enter used to point at the local draft.
-    if (offline) {
-      expect(textarea.title).toBe(reason);
-      const focus = vi.spyOn(local, 'focus');
-      await act(async () => { textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
-      expect(focus).not.toHaveBeenCalled();
-    }
-    await act(async () => { local.click(); components.click(); });
+    expect(textarea.title).toBe(offline ? 'No available model' : 'Enter to build, Shift+Enter for a new line');
+    if (offline) await act(async () => { textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
     expect(container.querySelector('.ha-customize')).toBeNull();
     expect(container.querySelector('.ha-thread [role=alert]')).toBeNull();
     expect(container.querySelector('.ha-code-app')).not.toBeNull();
     await click('Save app');
     expect(JSON.parse(localStorage.getItem(key)!).source).toBe(code);
   } finally { act(() => root.unmount()); }
+});
+
+it('keeps widget tools for widget apps', async () => {
+  const { root, container, workspace, click } = mountBuilder();
+  try {
+    workspace('A'); await click('New app');
+    expect([...container.querySelectorAll('.ha-context button')].map(button => button.textContent)).toEqual(['Components', 'Local draft']);
+  } finally { act(() => root.unmount()); }
+});
+
+it('plays a version 3 app on the theatre stage and restyles it without a prompt', async () => {
+  const key = savedApp(theatreSource());
+  const { root, container, workspace, click, select, catalog } = mountBuilder();
+  document.body.append(container);
+  const channels = sandboxes();
+  const frameWindow = { postMessage: vi.fn() };
+  const post = (data: object) => act(async () => {
+    const element = container.querySelector<HTMLIFrameElement>('.ht-stage iframe')!;
+    if (element.contentWindow !== (frameWindow as unknown)) Object.defineProperty(element, 'contentWindow', { value: frameWindow, configurable: true });
+    dispatchEvent(new MessageEvent('message', { origin: 'null', source: frameWindow as unknown as MessageEventSource, data: { channel: channels.at(-1), ...data } }));
+  });
+  const radio = (name: string) => container.querySelector<HTMLButtonElement>(`.ht-worlds [aria-label="${name}"]`)!;
+  const build = vi.spyOn(window.hypertask.hyperApps, 'build');
+  try {
+    workspace('A'); await click('Habit garden'); await settle();
+    expect(container.querySelector('.ht-stage')).not.toBeNull();
+    expect(container.querySelector('.ht-toolbar')).toBeNull();
+    // Until a prompt can change a version 3 app, a runtime error offers no repair that would fail.
+    await post({ type: 'hyper-theatre-error', message: 'habits.map is not a function', at: 'App.tsx:4' });
+    expect(container.querySelector('.ht-fix')).toBeNull();
+
+    await click('Edit app');
+    expect(container.querySelector('.ha-composer textarea')).toBeNull();
+    expect(container.querySelector('.ht-closed')?.textContent).toContain('coming in a later update');
+    expect(container.querySelector('.ha-intro')?.textContent).toBe('Pick a world and a color above the app, then save.');
+    expect(container.querySelector('.ht-point')).toBeNull();
+    // A closed prompt asks no model endpoint for its catalog and offers no model controls.
+    expect(catalog).not.toHaveBeenCalled();
+    expect(container.querySelector('[aria-label="Refresh models"]')).toBeNull();
+    // Linking a project needs no prompt, so the project picker stays.
+    await select('.ha-project select', sample.id);
+
+    // Worlds: a radio group with the saved world checked and one tab stop.
+    const radios = [...container.querySelectorAll<HTMLButtonElement>('.ht-worlds [role=radio]')];
+    expect(radios).toHaveLength(8);
+    expect(radios.filter(item => item.tabIndex === 0)).toEqual([radio('Paper')]);
+    expect(radio('Paper').getAttribute('aria-checked')).toBe('true');
+    await click('Midnight'); await settle();
+    expect(radio('Midnight').getAttribute('aria-checked')).toBe('true');
+    expect(container.querySelector('[aria-label="Undo last edit"]')).not.toBeNull();
+    await act(async () => { radio('Midnight').focus(); radio('Midnight').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); });
+    await settle();
+    expect(radio('Garden').getAttribute('aria-checked')).toBe('true');
+    expect(document.activeElement).toBe(radio('Garden'));
+    // Leaving the hue slider right away (here for Save) still saves the new hue.
+    const slider = container.querySelector<HTMLInputElement>('.ht-hue input')!;
+    expect(slider.getAttribute('aria-label')).toBe('Color');
+    await act(async () => {
+      slider.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider, '200');
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => slider.blur());
+    await click('Save app');
+    expect(JSON.parse(JSON.parse(localStorage.getItem(key)!).source)).toMatchObject({ world: 'garden', hue: 200 });
+    expect(JSON.parse(localStorage.getItem(key)!).projectId).toBe(sample.id);
+    expect(build).not.toHaveBeenCalled();
+  } finally { act(() => root.unmount()); container.remove(); }
+});
+
+it('sends Point and Fix it with the next request once a prompt can change a version 3 app', async () => {
+  director.revises = true;
+  const key = savedApp(theatreSource());
+  const { root, container, workspace, click, finish } = mountBuilder();
+  document.body.append(container);
+  const channels = sandboxes();
+  const frameWindow = { postMessage: vi.fn() };
+  const post = (data: object) => act(async () => {
+    const element = container.querySelector<HTMLIFrameElement>('.ht-stage iframe')!;
+    if (element.contentWindow !== (frameWindow as unknown)) Object.defineProperty(element, 'contentWindow', { value: frameWindow, configurable: true });
+    dispatchEvent(new MessageEvent('message', { origin: 'null', source: frameWindow as unknown as MessageEventSource, data: { channel: channels.at(-1), ...data } }));
+  });
+  try {
+    workspace('A'); await click('Habit garden'); await settle();
+    // A runtime error in the running app becomes a repair request the person can read before sending.
+    await post({ type: 'hyper-theatre-error', message: 'habits.map is not a function', at: 'App.tsx:4' });
+    expect(container.querySelector('.ht-fix [role=alert]')?.textContent).toContain('habits.map is not a function');
+    await click('Fix it');
+    expect(container.querySelector('.ht-closed')).toBeNull();
+    const textarea = container.querySelector<HTMLTextAreaElement>('.ha-composer textarea')!;
+    expect(textarea.value).toBe('Fix this error: habits.map is not a function (App.tsx:4)');
+    expect(document.activeElement).toBe(textarea);
+    expect(container.querySelector('.ht-chip[data-kind=errors]')?.textContent).toContain('App errors: 1');
+
+    // Point: pick mode reaches the frame after ready; the picked element becomes a composer chip.
+    await post({ type: 'hyper-theatre-ready' });
+    await click('Point');
+    expect(container.querySelector('.ht-point')?.getAttribute('aria-pressed')).toBe('true');
+    expect(frameWindow.postMessage).toHaveBeenLastCalledWith({ type: 'hyper-theatre-pick', channel: channels.at(-1), on: true }, '*');
+    await post({ type: 'hyper-theatre-picked', at: 'App.tsx:31', tag: 'button', text: 'Add' });
+    expect(container.querySelector('.ht-point')?.getAttribute('aria-pressed')).toBe('false');
+    expect(container.querySelector('.ht-chip[data-kind=focus]')?.textContent).toContain('App.tsx:31 · button "Add"');
+
+    const request = vi.spyOn(window.hypertask.hyperApps, 'build');
+    await click('Build app');
+    expect(request.mock.calls[0]![0]).toMatchObject({ focus: { at: 'App.tsx:31', tag: 'button', text: 'Add' },
+      errors: ['habits.map is not a function (App.tsx:4)'], request: 'Fix this error: habits.map is not a function (App.tsx:4)' });
+    await finish({ ok: true, value: theatreSource('garden') });
+    expect(container.querySelector('.ht-chip')).toBeNull();
+    await click('Save app');
+    expect(JSON.parse(JSON.parse(localStorage.getItem(key)!).source).world).toBe('garden');
+  } finally { director.revises = false; act(() => root.unmount()); container.remove(); }
 });
