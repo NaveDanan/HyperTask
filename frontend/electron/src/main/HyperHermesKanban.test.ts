@@ -114,22 +114,24 @@ describe('Hermes snapshot board', () => {
     expect(rows).toHaveLength(4);
   });
 
-  it('resumes partial unblock on restart but leaves later operator blocks in place', async () => {
+  it.each(['blocked', 'scheduled'])('resumes partial unblock without changing a released %s worker', async status => {
     const { run, client, commands, rows } = fixture();
     const receipt = await client.stage(plan);
     const ids = receipt.cards.map(c => c.id).reverse();
     const interrupted = createHyperHermesKanban(async (args, input) => {
       if (args[3] !== 'unblock') return run(args, input);
-      await run(args.slice(0, 6));
+      await run(args.slice(0, 7));
       throw new Error('interrupted');
     }, 'default');
     await expect(interrupted.dispatch(receipt)).rejects.toThrow(/unknown/);
+    rows[1].task.status = status;
     await client.dispatch(JSON.parse(JSON.stringify(receipt)));
+    expect(rows[1].task.status).toBe(status);
     rows[0].task.status = 'running';
     await client.dispatch(receipt);
-    expect(commands('unblock')).toEqual([ids.slice(0, 2), ids.slice(2)]);
+    expect(commands('unblock')).toEqual([ids.slice(0, 3), ids.slice(3)]);
     rows[0].task.status = 'blocked';
-    await expect(client.dispatch(receipt)).rejects.toThrow(/cannot resume/);
+    await client.dispatch(receipt);
     expect(commands('unblock')).toHaveLength(2);
   });
 
@@ -179,11 +181,32 @@ describe('Hermes snapshot board', () => {
     rows[0].task.status = 'done';
     rows[0].runs[0].id = 5;
     rows[0].events.at(-1)!.run_id = 5;
-    await expect(client.reconcile(receipt)).rejects.toThrow(/order/);
+    expect((await client.reconcile(receipt)).results).toBeNull();
+    rows[0].runs[0].id = 1;
+    rows[0].events.at(-1)!.run_id = 1;
     rows[0].runs[0].summary = null;
-    await expect(client.reconcile(receipt)).rejects.toThrow(/handoff/);
+    const missing = await client.reconcile(receipt);
+    expect(missing.results).toBeNull();
+    expect(missing.cards.map(c => c.status)).toEqual(Array(4).fill('done'));
+    rows[0].runs[0].summary = rows[0].latest_summary;
     rows[0].runs[0].ended_at = null;
-    await expect(client.reconcile(receipt)).rejects.toThrow(/completion/);
+    expect((await client.reconcile(receipt)).results).toBeNull();
+  });
+
+  it('only caps upstream handoffs, and withholds ambiguous same-second parent attempts', async () => {
+    const { rows, client, receipt } = await complete();
+    const writer = 'w'.repeat(8193);
+    rows[3].runs[0].summary = rows[3].latest_summary = writer;
+    expect((await client.reconcile(receipt)).results?.writer).toBe(writer);
+    rows[1].runs[0].summary = rows[1].latest_summary = 'א'.repeat(4097);
+    expect((await client.reconcile(receipt)).results).toBeNull();
+    rows[1].runs[0].summary = rows[1].latest_summary = 'א'.repeat(4096);
+    expect((await client.reconcile(receipt)).results?.workers).toHaveLength(2);
+    rows[3].runs[0].id = rows[3].events.at(-1)!.run_id = 5;
+    rows[2].runs[0].id = rows[2].events.at(-1)!.run_id = 4;
+    rows[1].runs[0].id = rows[1].events.at(-1)!.run_id = 3;
+    rows[1].runs.unshift({ ...rows[1].runs[0], id: 2, summary: 'previous choice' });
+    expect((await client.reconcile(receipt)).results).toBeNull();
   });
 
   it('archives descendants and scheduled work first, keeps tombstones and checks termination evidence', async () => {

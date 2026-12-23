@@ -97,19 +97,21 @@ function completedOutput(detail: Detail, parentDetails: Detail[]) {
   const { runs, task, events } = detail;
   const run = runs.at(-1);
   // latest_summary can come from an earlier attempt if the latest one had no output.
-  check(run && run.outcome === 'completed' && (run.status === 'done' || run.status === 'completed')
-    && run.profile === task.assignee && run.error === null && run.ended_at !== null
-    && run.ended_at >= run.started_at && runs.every(r => r.ended_at !== null && r.id <= run.id)
-    && unique(runs.map(r => r.id))
-    && events.findLast(e => e.kind === 'completed')?.run_id === run.id, 'missing or stale completion');
+  if (!run || run.outcome !== 'completed' || (run.status !== 'done' && run.status !== 'completed')
+    || run.profile !== task.assignee || run.error !== null || run.ended_at === null
+    || run.ended_at < run.started_at || runs.some(r => r.ended_at === null || r.id > run.id)
+    || !unique(runs.map(r => r.id)) || !events.some(e => e.kind === 'unblocked')
+    || events.findLast(e => e.kind === 'completed')?.run_id !== run.id) return null;
   for (const parent of parentDetails) {
     const prior = parent.runs.at(-1);
-    check(prior && prior.id < run.id && prior.ended_at !== null && prior.ended_at <= run.started_at,
-      'out-of-order completion');
+    if (!prior || prior.id >= run.id || prior.ended_at === null || prior.ended_at > run.started_at) return null;
   }
   const output = run.summary;
-  check(output && output.trim() && detail.latest_summary === output && output.isWellFormed()
-    && [...output].length <= (detail.children.length ? 4096 : 8192), 'missing or truncated handoff');
+  if (!output?.trim() || detail.latest_summary !== output || !output.isWellFormed()) return null;
+  // Hermes sorts parent completions by start second. On a tie the child
+  // receives the older attempt, even though show reports the newer summary.
+  if (detail.children.length && ([...output.trim()].length > 4096 || runs.some(r =>
+    r !== run && r.outcome === 'completed' && r.started_at === run.started_at))) return null;
   return output;
 }
 
@@ -132,6 +134,7 @@ function serialized<T>(board: string, operation: () => Promise<T>) {
  * then on use the receipt, including on restart. Fence delivery before cancel.
  * Re-read immediately before release. Results are untrusted handoffs for the
  * host's report validator, never authority to publish or execute an action.
+ * A done graph with null results has unusable evidence and needs review.
  */
 export function createHyperHermesKanban(run: (args: string[], input?: string) => Promise<string>, board: string) {
   parse(slug, board);
@@ -242,13 +245,14 @@ export function createHyperHermesKanban(run: (args: string[], input?: string) =>
     const copy = validate(receipt);
     return serialized(board, async () => {
       const details = await inspect(copy);
-      check(details.every(d => staged(d) || (['todo', 'ready', 'running', 'done'].includes(d.task.status)
+      check(details.every(d => staged(d) || (d.task.status !== 'archived'
         && d.events.some(e => e.kind === 'unblocked'))), 'cannot resume blocked or retired work');
       const ids = details.filter(staged).map(d => d.task.id).reverse();
       // unblock and archive have no JSON mode. Never interpret their display text.
       if (ids.length) {
         await command(['unblock', ...ids]);
-        check((await confirmedTasks(copy)).every(t => ['todo', 'ready', 'running', 'done'].includes(t.status)),
+        check((await confirmedTasks(copy)).every(t => t.status !== 'archived'
+          && (!ids.includes(t.id) || t.status !== 'blocked')),
           'unblock not confirmed');
       }
     });
@@ -262,10 +266,8 @@ export function createHyperHermesKanban(run: (args: string[], input?: string) =>
         ...card, status: details[i].task.status, attemptId: details[i].runs.at(-1)?.id ?? null,
       }));
       if (!cards.every(c => c.status === 'done')) return { cards, results: null };
-      const outputs = details.map(d => {
-        check(d.events.some(e => e.kind === 'unblocked'), 'completion before dispatch');
-        return completedOutput(d, d.parents.map(id => details.find(p => p.task.id === id)!));
-      });
+      const outputs = details.map(d => completedOutput(d, d.parents.map(id => details.find(p => p.task.id === id)!)));
+      if (!outputs.every(output => output !== null)) return { cards, results: null };
       return { cards, results: { workers: outputs.slice(0, -2), verifier: outputs.at(-2)!, writer: outputs.at(-1)! } };
     });
   }
