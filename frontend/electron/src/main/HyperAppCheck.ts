@@ -78,7 +78,9 @@ export function hyperAppChecker(locale: string, uploads?: HyperBotUpload[], opti
     isolated.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !/^(?:data:|blob:|about:|hyper-app:)/.test(details.url) }));
     isolated.setPermissionRequestHandler((_contents, _permission, callback) => callback(false)); isolated.setPermissionCheckHandler(() => false);
     let host = '';
-    isolated.protocol.handle('hyper-app', () => new Response(host, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } }));
+    // Connection-Allowlist stops WebRTC in the app frame, which inherits it through srcdoc.
+    // A page that embeds a frame by URL must not send it: Chromium then blocks the frame load.
+    isolated.protocol.handle('hyper-app', () => new Response(host, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'connection-allowlist': '()' } }));
     const window = new BrowserWindow({ show: false, width: 720, height: 800, useContentSize: true, webPreferences: { session: isolated, sandbox: true, nodeIntegration: false, contextIsolation: true, backgroundThrottling: false } });
     const stop = () => { if (!window.isDestroyed()) window.destroy(); };
     const execute = (code: string) => hyperAppCheckCall(window.webContents.executeJavaScript(code), 'sandbox inspection', signal, stop);
