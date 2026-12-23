@@ -170,7 +170,11 @@ export function useAttachments() {
       const next = normalize(value);
       setFiles(next);
       return next;
-    } catch { return []; }
+    } catch (error) {
+      // The host refused (for example while the app is still being built): say why, once.
+      hyperToast(error instanceof Error && error.message ? error.message : hyperText('pickFailed'));
+      return [];
+    }
   }, []);
   const url = React.useCallback((id: string, maxSize?: number) => {
     const size = typeof maxSize === 'number' ? Math.max(160, Math.min(2048, Math.round(maxSize))) : undefined;

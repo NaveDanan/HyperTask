@@ -207,13 +207,15 @@ it('keeps its copies of shared constants in step', async () => {
 });
 
 it('saves files through the bridge and stays calm when saving is unavailable', async () => {
-  const { hyperSaveFile, hyperRemoveBackground, hyperDataUrlToBlob, hyperReadBlob } = await import('./HyperTheatreFiles');
+  const { hyperCan, hyperSaveFile, hyperRemoveBackground, hyperDataUrlToBlob, hyperReadBlob } = await import('./HyperTheatreFiles');
+  expect(hyperCan).toEqual({ saveFile: false, removeBackground: false });
   expect(await hyperSaveFile('notes.txt', 'hello')).toBe(false);
   await expect(hyperRemoveBackground('data:image/png;base64,AA==')).rejects.toThrow();
 
   const save = vi.fn(async () => ({ saved: true, name: 'report.csv' }));
   const cutout = vi.fn(async ({ data }: { data: Blob }) => ({ data: new Blob([await data.arrayBuffer()], { type: 'image/png' }) }));
   win.hyper = { files: { save, read: async () => ({ id: 'f', type: 'text/plain', dataUrl: 'data:text/plain;base64,aGk=' }) }, vision: { cutout } };
+  expect(hyperCan).toEqual({ saveFile: true, removeBackground: true });
   expect(await hyperSaveFile('report.csv', 'a,b')).toBe(true);
   const sent = (save.mock.calls[0] as unknown as [{ name: string; data: Blob }])[0];
   expect(sent.name).toBe('report.csv');
@@ -251,6 +253,20 @@ it('keeps asking for attachments and project tasks while the host is still loadi
   win.__hyperBoot(boot());
   await win.__hyperMount();
   await vi.waitFor(() => expect(document.getElementById('out')!.textContent).toBe('1 true 1 false'), { timeout: 3000 });
+});
+
+it('says why the host refused to add files instead of failing silently', async () => {
+  bridge({});
+  win.hyper.files = { list: async () => [], read: async () => null, pick: async () => { throw new Error('Not available while the app is being built.'); } };
+  // The hook alone, without the overlay, so the toast starts no animation after the test.
+  const [React, { createRoot }, { useAttachments }, { overlay }] = await Promise.all([import('react'), import('react-dom/client'), import('./HyperTheatreData'), import('./HyperTheatreOverlayStore')]);
+  let pick: () => Promise<unknown[]> = async () => [];
+  const root = createRoot(document.body.appendChild(document.createElement('div')));
+  React.act(() => root.render(React.createElement(function Probe() { pick = useAttachments().pick; return null; })));
+  await settle();
+  expect(await pick()).toEqual([]);
+  root.unmount();
+  expect(overlay.toasts.map(toast => toast.text)).toContain('Not available while the app is being built.');
 });
 
 it('draws a chart whose data shrank under the pointer', async () => {
