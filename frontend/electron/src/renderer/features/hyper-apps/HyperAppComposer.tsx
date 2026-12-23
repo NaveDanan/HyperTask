@@ -10,6 +10,7 @@ import { HyperUploadChips } from '@/components/HyperUploadChips';
 import { readHyperAppUploads } from './HyperAppAttachments';
 import { useHyperUnsavedGuard } from '@/features/tabs/HyperTabGuards';
 import type { HyperAppProgram } from '@shared/HyperAppProgram';
+import { hyperIsAppCode } from '@shared/HyperAppCode';
 import { useTr } from '@/i18n';
 import { openSettings } from '@/features/home/notifiers';
 import { HyperAppLanguage, type HyperAppLocale } from './HyperAppLocale';
@@ -85,7 +86,9 @@ export function HyperAppComposer({ app, template, current, locale, models, proje
   };
   const localAction = useRef<HTMLButtonElement>(null);
   const busy = !!pending;
-  const showEditor = customizing && !busy;
+  // Built-in components only make widget apps, so they would replace a code app.
+  const codeApp = !!current && hyperIsAppCode(current.source);
+  const showEditor = customizing && !busy && !codeApp;
   useEffect(() => {
     if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
   }, [pending, error, app.history, activity, showEditor]);
@@ -156,11 +159,11 @@ export function HyperAppComposer({ app, template, current, locale, models, proje
             {project.projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
         </label>
-        <button type="button" disabled={busy} aria-label={t('localEdit')} title={t('localEdit')} aria-controls={editorId}
+        <button type="button" disabled={busy || codeApp} aria-label={t('localEdit')} title={t(codeApp ? 'codeAppLocked' : 'localEdit')} aria-controls={editorId}
           aria-expanded={showEditor} onClick={() => customize(!customizing)}>
           <Blocks aria-hidden="true" />{t('components')}
         </button>
-        <button type="button" ref={localAction} title={t('localHint')} disabled={busy || !hasDraft}
+        <button type="button" ref={localAction} title={t(codeApp ? 'codeAppLocked' : 'localHint')} disabled={busy || !hasDraft || codeApp}
           onClick={() => { customize(false); buildLocal(); }}>
           <WandSparkles aria-hidden="true" />{t(unavailable || error ? 'offlineRetry' : 'localDraft')}
         </button>
@@ -173,7 +176,7 @@ export function HyperAppComposer({ app, template, current, locale, models, proje
         {fileNotice && <small className="px-3 text-destructive" role="alert">{fileNotice}</small>}
         <textarea ref={prompt} dir="auto" rows={3} value={text} maxLength={4000}
           placeholder={t(template ? 'adapt' : app.source ? 'revise' : 'describe')} aria-label={t('describe')}
-          title={t(unavailable ? 'localHint' : 'sendHint')}
+          title={t(!unavailable ? 'sendHint' : codeApp ? 'codeAppLocked' : 'localHint')}
           onChange={event => setText(event.target.value)}
           onPaste={event => {
             const files = Array.from(event.clipboardData.files);
@@ -182,7 +185,7 @@ export function HyperAppComposer({ app, template, current, locale, models, proje
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
-              if (unavailable && hasDraft) localAction.current?.focus();
+              if (unavailable && hasDraft && !codeApp) localAction.current?.focus();
               else send();
             }
           }} />

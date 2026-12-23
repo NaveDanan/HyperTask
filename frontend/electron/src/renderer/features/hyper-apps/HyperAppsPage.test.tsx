@@ -434,3 +434,39 @@ it('previews a stream, saves only on request, and restores independent app data 
     expect(container.textContent).not.toContain('Water break');
   } finally { act(() => root.unmount()); }
 });
+
+it.each([{ offline: false, groups: undefined }, { offline: true, groups: [] as HyperModelGroup[] }])('never turns a saved code app into a widget app with local tools (offline: $offline)', async ({ offline, groups }) => {
+  const code = JSON.stringify({ format: 'hyper-app-code', version: 1, name: 'Family albums', subtitle: '', files: { 'index.html': '<main>Albums</main>' } });
+  const profile = create(UserProfilePBSchema, { id: 1n }), id = crypto.randomUUID();
+  const key = 'hypertask.apps.v1.' + JSON.stringify([profile.userAuthType, '1', 'A']) + '.' + id;
+  localStorage.setItem(key, JSON.stringify({ id, source: code, data: { hyperCodeStorage: { albums: [{ id: 'a' }] } }, createdAt: Date.now(), history: [], locale: 'en-US' }));
+  const { root, container, workspace, click } = mountBuilder(groups);
+  window.hypertask.hyperApps.openSandbox = vi.fn(async () => ({ ok: true as const, value: { channel: crypto.randomUUID(), url: 'hyper-app://sandbox/albums' } }));
+  try {
+    workspace('A'); await click('Family albums'); await click('Edit app');
+    const textarea = container.querySelector<HTMLTextAreaElement>('.ha-composer textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, 'add a timer');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const local = container.querySelector<HTMLButtonElement>('.ha-context button:last-child')!;
+    const components = container.querySelector<HTMLButtonElement>('[aria-label="Customize components"]')!;
+    const reason = 'This app is built from code, so built-in components can’t change it. Describe the change to a model instead.';
+    expect(local.textContent).toBe(offline ? 'Build on device' : 'Local draft');
+    expect([local.disabled, components.disabled]).toEqual([true, true]);
+    expect([local.title, components.title]).toEqual([reason, reason]);
+    // With no model, the prompt's hint and Enter used to point at the local draft.
+    if (offline) {
+      expect(textarea.title).toBe(reason);
+      const focus = vi.spyOn(local, 'focus');
+      await act(async () => { textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+      expect(focus).not.toHaveBeenCalled();
+    }
+    await act(async () => { local.click(); components.click(); });
+    expect(container.querySelector('.ha-customize')).toBeNull();
+    expect(container.querySelector('.ha-thread [role=alert]')).toBeNull();
+    expect(container.querySelector('.ha-code-app')).not.toBeNull();
+    await click('Save app');
+    expect(JSON.parse(localStorage.getItem(key)!).source).toBe(code);
+  } finally { act(() => root.unmount()); }
+});

@@ -169,7 +169,8 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
   }
   function buildLocal() {
     const request = text.trim();
-    if (!request || busy) return;
+    // A local draft is a widget app and would replace a code app.
+    if (!request || busy || (current && hyperIsAppCode(current.source))) return;
     try {
       const next = hyperLocalApp(request, locale, !!app.projectId, current);
       if (next.source === current?.source) return setError(tr('hyperApps.unchanged'));
