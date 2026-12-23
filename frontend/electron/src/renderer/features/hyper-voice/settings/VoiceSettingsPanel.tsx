@@ -1243,16 +1243,23 @@ export function VoiceSettingsPanel({ connectionsOnly = false }: { connectionsOnl
   const local = grant?.destination.kind === "environment";
   const [pendingCloud, setPendingCloud] = useState<CloudSpeechProvider | null>(null);
   const [microphones, setMicrophones] = useState<BrowserMicrophone[]>([]);
+  const [refreshingMicrophones, setRefreshingMicrophones] = useState(false);
+  const microphoneRefreshSeq = useRef(0);
   const catalog = useVoiceModels(local && !connectionsOnly);
 
   const refreshMicrophones = useStableCallback(async () => {
     if (!navigator.mediaDevices?.enumerateDevices) return;
+    const seq = ++microphoneRefreshSeq.current;
+    setRefreshingMicrophones(true);
     try {
       const devices = await listAudioInputs();
+      if (seq !== microphoneRefreshSeq.current) return;
       setMicrophones(devices);
       updateMicrophoneOrder((order) => rememberMicrophones(order, devices));
     } catch {
-      setMicrophones([]);
+      if (seq === microphoneRefreshSeq.current) setMicrophones([]);
+    } finally {
+      if (seq === microphoneRefreshSeq.current) setRefreshingMicrophones(false);
     }
   });
   // Follows microphone device changes while settings are open.
@@ -1299,10 +1306,11 @@ export function VoiceSettingsPanel({ connectionsOnly = false }: { connectionsOnl
                     type="button"
                     variant="outline"
                     size="icon-sm"
+                    disabled={refreshingMicrophones}
                     aria-label={tr('hyperVoice.settingsPanel.refreshMicrophones')}
                     onClick={() => void refreshMicrophones()}
                   >
-                    <RefreshCwIcon />
+                    <RefreshCwIcon className={cn(refreshingMicrophones && "animate-spin")} />
                   </Button>
                 }
               />

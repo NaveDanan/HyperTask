@@ -749,7 +749,7 @@ export function HyperVoiceHud(props: HyperVoiceHudProps) {
             ) : isDone ? (
               <CheckCircle2 className="size-4 shrink-0 text-emerald-500" aria-hidden="true" />
             ) : (
-              <LoaderCircle className="size-4 shrink-0 animate-spin text-primary motion-reduce:animate-none" aria-hidden="true" />
+              <LoaderCircle className="size-4 shrink-0 animate-spin text-primary" aria-hidden="true" />
             )}
             <span dir="auto" className="truncate text-xs font-semibold text-foreground">
               {isError

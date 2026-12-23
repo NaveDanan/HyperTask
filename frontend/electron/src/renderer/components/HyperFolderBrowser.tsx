@@ -802,7 +802,7 @@ export function HyperFolderBrowser({
           aria-label={named(isPreviewing ? 'closePreviewOf' : 'openFile', { name: file.name })}
           onClick={() => void handleOpenFile(file)}
         >
-          {busy ? <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <ExternalLink aria-hidden="true" />}
+          {busy ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <ExternalLink aria-hidden="true" />}
           {!compact && <span>{tr(isPreviewing ? 'hyperFolderBrowser.close' : 'hyperFolderBrowser.open')}</span>}
         </Button>
         {onDeleteFile && !file.readOnly && (
@@ -891,7 +891,7 @@ export function HyperFolderBrowser({
     if (loading && files.length === 0) {
       return (
         <div role="status" className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
-          <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+          <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
           {tr('hyperFolderBrowser.loading')}
         </div>
       );
@@ -1277,13 +1277,13 @@ export function HyperFolderBrowser({
         )}
         {onUpload && (
           <Button type="button" size="sm" variant="outline" disabled={uploading} onClick={() => void onUpload()}>
-            {uploading ? <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Upload aria-hidden="true" />}
+            {uploading ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Upload aria-hidden="true" />}
             {tr(uploading ? 'hyperFolderBrowser.uploading' : 'hyperFolderBrowser.upload')}
           </Button>
         )}
         {onRefresh && (
           <Button type="button" size="sm" variant="ghost" disabled={refreshing} onClick={handleRefresh}>
-            <RotateCw className={cn(refreshing && 'animate-spin motion-reduce:animate-none')} aria-hidden="true" />
+            <RotateCw className={cn(refreshing && 'animate-spin')} aria-hidden="true" />
             {tr('hyperFolderBrowser.refresh')}
           </Button>
         )}

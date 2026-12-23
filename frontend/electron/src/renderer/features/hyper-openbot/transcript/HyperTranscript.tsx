@@ -26,7 +26,7 @@ export function HyperToolMessage({ id, label, attempted, detail, status, argumen
   const { tr } = useTr();
   const text = status === 'refused' ? tr('hyperOpenBot.transcript.blockedAction', { namedArgs: { action: attempted ?? label } }) : status === 'failed' ? tr('hyperOpenBot.transcript.toolFailed', { namedArgs: { label } }) : status === 'not-yet' ? tr('hyperOpenBot.transcript.toolNotYet', { namedArgs: { label } }) : status === 'by-you' ? tr('hyperOpenBot.transcript.toolByYou', { namedArgs: { label } }) : label;
   const summary = <span className={cn('inline-flex min-w-0 items-center gap-1.5 text-sm', status === 'refused' ? 'text-destructive' : status === 'failed' ? 'text-warning' : 'text-muted-foreground')}>
-    {status === 'running' ? <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" /> : <Wrench aria-hidden="true" className="size-3.5 shrink-0" />}
+    {status === 'running' ? <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 animate-spin" /> : <Wrench aria-hidden="true" className="size-3.5 shrink-0" />}
     <span>{text}</span>{status === 'running' && <span className="sr-only">{tr('hyperOpenBot.transcript.running')}</span>}
     {detail && <span className="min-w-0 truncate">{detail}</span>}
   </span>;
@@ -100,7 +100,7 @@ export function HyperTranscript({ messages, busy = false, restoring = false, sto
       <div ref={body} className="mx-auto flex w-full max-w-[var(--chat-content-max-width,46rem)] flex-col gap-5 p-4" aria-busy={busy}>
         {intro}
         {restoring && !messages.length ? <div role="status" aria-label={tr('hyperOpenBot.transcript.loadingThisConversation')} className="space-y-3">{[0, 1, 2].map(n => <Skeleton aria-hidden="true" key={n} className="h-4 w-full motion-reduce:animate-none" />)}</div> : messages.map(message => <HyperTranscriptRow key={message.id} message={message} onOpenLink={onOpenLink} renderTool={renderTool} />)}
-        {busy && <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">{working ?? <><LoaderCircle aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />{messages.some(message => message.streaming) ? tr('hyperOpenBot.transcript.responding') : tr('hyperOpenBot.transcript.thinking')}</>}</div>}
+        {busy && <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">{working ?? <><LoaderCircle aria-hidden="true" className="size-4 animate-spin" />{messages.some(message => message.streaming) ? tr('hyperOpenBot.transcript.responding') : tr('hyperOpenBot.transcript.thinking')}</>}</div>}
         {!busy && stopped && <p role="alert" data-testid="transcript-stopped" className="text-sm text-destructive">{stopped}</p>}
       </div>
     </div>

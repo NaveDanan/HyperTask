@@ -51,7 +51,7 @@ export function HyperOutlookPresenceNotice() {
       {state.error && <p role="alert" className="mt-3 text-sm text-destructive">{hyperOutlookReasonText(state.error, tr)}</p>}
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <Button type="button" disabled={opening} aria-busy={opening} onClick={() => void hyperOutlookNoticeLaunch()}>
-          {opening && <LoaderCircle aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />}
+          {opening && <LoaderCircle aria-hidden="true" className="size-4 animate-spin" />}
           {opening ? tr('hyperOutlook.presenceNotice.openingOutlook') : tr('hyperOutlook.presenceNotice.openOutlook')}
         </Button>
         <Button type="button" variant="ghost" onClick={() => hyperOutlookNoticeDispatch({ type: 'dismiss', now: Date.now() })}>{tr('hyperOutlook.presenceNotice.notNow')}</Button>

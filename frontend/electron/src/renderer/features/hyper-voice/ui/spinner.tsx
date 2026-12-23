@@ -7,7 +7,7 @@ import { observeVisibleAnimation } from "./visibleAnimation";
 import { cn } from "./lib";
 
 // No default size: inside a Button the parent's svg rule sizes the glyph.
-const spinnerVariants = cva("motion-safe:visible-animate-spin", {
+const spinnerVariants = cva("visible-animate-spin", {
   variants: {
     size: {
       xs: "size-3",
@@ -32,6 +32,7 @@ function Spinner({
   const { tr } = useTr();
   return (
     <LoaderCircleIcon
+      data-slot="spinner"
       aria-label={tr('hyperVoice.spinner.loading')}
       ref={observeVisibleAnimation}
       className={cn(spinnerVariants({ size, tone }), className)}

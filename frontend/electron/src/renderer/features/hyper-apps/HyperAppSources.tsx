@@ -114,7 +114,7 @@ export function HyperAppSources({ project, knowledge, preview }: {
     <div className="ha-row">
       <input type="search" value={query} placeholder={t(knowledge ? 'findPage' : 'findFile')} aria-label={t(knowledge ? 'findPage' : 'findFile')}
         onChange={event => { search(event.target.value); show(undefined); select(undefined); wait(false); }} />
-      <button aria-label={t('refresh')} onClick={() => { reload(revision + 1); show(undefined); wait(false); }}><RefreshCw /></button>
+      <button aria-label={t('refresh')} onClick={() => { reload(revision + 1); show(undefined); wait(false); }}><RefreshCw className={!rows && !error ? 'animate-spin' : undefined} /></button>
     </div>
     {error && <p role="alert">{t('sourceFailed')}</p>}
     {(!rows || waiting) && !error && <p role="status">{t('loading')}</p>}

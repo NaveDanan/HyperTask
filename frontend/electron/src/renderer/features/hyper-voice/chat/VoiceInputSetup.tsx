@@ -22,6 +22,7 @@ import {
 import { openVoiceSettings } from "../speech/openVoiceSettings";
 import { languageLabel } from "../settings/SpeechLanguageSelect";
 import { Button } from "../ui/button";
+import { cn } from "../ui/lib";
 import { Dialog } from "../ui/dialog";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup } from "../ui/wizard";
@@ -213,7 +214,7 @@ export function VoiceInputSetup(props: {
                   aria-label={tr('hyperVoice.inputSetup.refreshMicrophones')}
                   onClick={() => void refreshMicrophones()}
                 >
-                  <RefreshCwIcon className="size-3.5" />
+                  <RefreshCwIcon className={cn("size-3.5", loadingMicrophones && "animate-spin")} />
                 </Button>
               </div>
               {selectedIsUnavailable ? (

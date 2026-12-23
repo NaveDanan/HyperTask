@@ -54,7 +54,7 @@ export function HyperNodView({ state, actions }: { state: HyperNodViewState; act
         messages={snapshot ? hyperNodTranscript(snapshot, state.older, state.streams) : []}
         restoring={!snapshot && !state.syncError}
         busy={work === 'running'}
-        working={<><LoaderCircle aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />{step?.step || step?.title || tr('hyperNod.page.working')}</>}
+        working={<><LoaderCircle aria-hidden="true" className="size-4 animate-spin" />{step?.step || step?.title || tr('hyperNod.page.working')}</>}
         stopped={snapshot ? hyperNodFailure(snapshot) : undefined}
         onOpenLink={openLink}
         intro={hasOlder && <Button variant="ghost" size="sm" className="self-center" disabled={state.loadingOlder} onClick={actions.loadOlder}>{state.loadingOlder ? tr('hyperNod.page.loadingEarlier') : tr('hyperNod.page.loadEarlier')}</Button>}
@@ -73,7 +73,7 @@ function HyperNodUnavailable({ state, onRetry }: { state: HyperNodViewState; onR
   const { tr } = useTr();
   const status = state.status;
   return <div className="mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-    {state.phase === 'checking' ? <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />{tr('hyperNod.page.connectingToNod')}</p> : <>
+    {state.phase === 'checking' ? <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="size-4 animate-spin" />{tr('hyperNod.page.connectingToNod')}</p> : <>
       <p role="alert" className="text-sm">{tr(`hyperNod.problems.${status?.problem ?? 'operation_failed'}`)}</p>
       {status?.detail && <p className="text-xs break-words text-muted-foreground">{status.detail}</p>}
       {state.retrying && <p role="status" className="text-xs text-muted-foreground">{tr('hyperNod.page.retryingAutomatically2')}</p>}
@@ -141,7 +141,7 @@ function HyperNodComposer({ disabled, sending, running, stopping, onSend, onStop
     <div className="flex min-w-0 items-center justify-end gap-2">
       {running && <Button type="button" variant="outline" size="icon-sm" aria-label={tr('hyperNod.page.stopNodSWork')} title={tr('hyperNod.page.stopsEveryTaskNodIsRunning')} disabled={stopping} onClick={onStop}><Square /></Button>}
       <HyperComposerDictationControls dictation={dictation} disabled={disabled} />
-      <Button type="submit" size="icon-sm" aria-label={tr('hyperNod.page.send')} disabled={blocked}>{sending ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <ArrowUp />}</Button>
+      <Button type="submit" size="icon-sm" aria-label={tr('hyperNod.page.send')} disabled={blocked}>{sending ? <LoaderCircle className="animate-spin" /> : <ArrowUp />}</Button>
     </div>
   </form>;
 }

@@ -729,7 +729,7 @@ function InputGroupInput({ className, size = 'default', ...props }: InputGroupIn
 // Spinner and refresh icon
 
 // No default size: inside a Button the parent's svg rule sizes the glyph.
-const spinnerVariants = cva('motion-safe:animate-spin', {
+const spinnerVariants = cva('animate-spin', {
   variants: {
     size: {
       xs: 'size-3',
@@ -784,7 +784,7 @@ function RefreshIcon({
   return (
     <RefreshCwIcon
       aria-hidden
-      className={cn(refreshIconVariants({ size }), refreshing && 'motion-safe:animate-spin', className)}
+      className={cn(refreshIconVariants({ size }), refreshing && 'animate-spin', className)}
       {...props}
     />
   );

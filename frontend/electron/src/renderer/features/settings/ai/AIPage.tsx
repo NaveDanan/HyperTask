@@ -89,10 +89,10 @@ function HyperEndpointCard({ initial, expanded, toggle, locked, save, cancel }: 
   const [visible, reveal] = useState(false);
   const [removeKey, remove] = useState(false);
   const [confirm, ask] = useState(false);
-  const [pending, wait] = useState(false);
+  const [pending, wait] = useState<'save' | 'test' | 'discover' | 'remove' | null>(null);
   const [notice, notify] = useState<{ error?: boolean; text: string }>();
   const primary = card.id === 'primary';
-  const busy = locked || pending;
+  const busy = locked || pending !== null;
   const prefix = 'hyper-ai-' + card.id + '-';
   const models = hyperModels({ ...card, model: card.model.trim() });
   const ids = models.map(m => m.id);
@@ -103,7 +103,7 @@ function HyperEndpointCard({ initial, expanded, toggle, locked, save, cancel }: 
     notify(undefined);
   }
   async function act(action: 'save' | 'test' | 'discover' | 'remove') {
-    wait(true);
+    wait(action);
     notify(undefined);
     try {
       if (action === 'remove') return await save(card, true);
@@ -135,7 +135,7 @@ function HyperEndpointCard({ initial, expanded, toggle, locked, save, cancel }: 
       }
     } catch {
       notify({ error: true, text: action === 'discover' ? ai('loadModelsFailed') : t(action === 'test' ? 'testFailed' : 'saveFailed') });
-    } finally { wait(false); }
+    } finally { wait(null); }
   }
   const field = (key: 'model' | 'embeddingModel' | 'imageModel', label: string, help?: string) =>
     <div className="min-w-0 space-y-1.5">
@@ -190,7 +190,7 @@ function HyperEndpointCard({ initial, expanded, toggle, locked, save, cancel }: 
           </div>
         </details>}
       </div>
-      <HyperEndpointModels models={models} overrides={card.overrides} reported={card.reported} disabled={busy} refresh={() => void act('discover')}
+      <HyperEndpointModels models={models} overrides={card.overrides} reported={card.reported} disabled={busy} refreshing={pending === 'discover'} refresh={() => void act('discover')}
         change={(overrides, added, removed) => change({ overrides, model: removed === card.model ? ids.find(id => id !== removed) ?? '' : card.model || added || '' })} />
       <div className="space-y-2 p-4">
         <div className="flex flex-wrap items-center gap-2">

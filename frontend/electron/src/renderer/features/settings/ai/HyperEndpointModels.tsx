@@ -75,9 +75,9 @@ function HyperModelDialog({ initial, models, reported, close, apply }: {
   </Dialog>;
 }
 
-export function HyperEndpointModels({ models, overrides, reported, disabled, refresh, change }: {
+export function HyperEndpointModels({ models, overrides, reported, disabled, refreshing, refresh, change }: {
   reported?: HyperRegistry['primary']['reported'];
-  models: HyperModel[]; overrides: HyperModel[]; disabled: boolean; refresh: () => void;
+  models: HyperModel[]; overrides: HyperModel[]; disabled: boolean; refreshing?: boolean; refresh: () => void;
   change: (overrides: HyperModel[], added?: string, removed?: string) => void;
 }) {
   const { tr } = useTr();
@@ -86,7 +86,7 @@ export function HyperEndpointModels({ models, overrides, reported, disabled, ref
   return <div className="space-y-2 p-4">
     <div className="flex flex-wrap items-center gap-2">
       <h4 className="grow text-sm font-semibold">{t('models')} <span className="text-muted-foreground">{models.length}</span></h4>
-      <Button variant="ghost" size="sm" disabled={disabled} onClick={refresh}><RefreshCw />{t('discover')}</Button>
+      <Button variant="ghost" size="sm" disabled={disabled} onClick={refresh}><RefreshCw className={refreshing ? 'animate-spin' : undefined} />{t('discover')}</Button>
       <Button variant="outline" size="sm" disabled={disabled} onClick={() => edit({ id: '', custom: true })}><Plus />{t('addModel')}</Button>
     </div>
     {models.length === 0 ? <p className="text-xs text-muted-foreground">{t('empty')}</p> :

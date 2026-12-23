@@ -145,10 +145,9 @@
   transition-duration: 0s !important;
 }
 
-/* Cover both shared loaders and icons that use Tailwind's animation utilities directly. */
+/* Keep functional rotating loaders spinning under reduced motion while still suppressing decorative pulses. */
 @media (prefers-reduced-motion: reduce) {
   :root {
-    --animate-spin: none;
     --animate-pulse: none;
   }
 }
@@ -413,6 +412,13 @@ html[data-theme-id]:not([data-theme-id='']) {
 }
 @utility no-drag {
   -webkit-app-region: no-drag;
+}
+
+/* Spin only while visible (driven by features/hyper-voice/ui/visibleAnimation.ts). */
+@utility visible-animate-spin {
+  animation: var(--animate-spin);
+  animation-play-state: var(--visible-animation-state, running);
+  will-change: var(--visible-animation-will-change, auto);
 }
 
 /* Sidebar toolbar ink sampled from the Projects reference; sizes match the account row's icon buttons. */
