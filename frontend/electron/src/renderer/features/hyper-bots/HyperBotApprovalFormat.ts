@@ -313,3 +313,266 @@ export function hyperBotFormatApprovalSummary(approval: ApprovalShape & Pick<Hyp
   }
   return summary;
 }
+
+export type HyperBotToolRowCategory = 'explore' | 'edit' | 'command' | 'action';
+
+export interface HyperBotFormattedToolRow {
+  category: HyperBotToolRowCategory;
+  verb: string;
+  target?: string;
+  fileName?: string;
+  range?: string;
+  addedLines?: number;
+  removedLines?: number;
+  commandLabel?: string;
+  isError?: boolean;
+  errorText?: string;
+}
+
+function fileBasename(raw: string): string {
+  const cleaned = raw.trim().replace(/^files[\\/]/i, '');
+  const parts = cleaned.split(/[\\/]/).filter(Boolean);
+  return parts.at(-1) ?? cleaned;
+}
+
+function firstStringArg(args: Record<string, unknown> | undefined, keys: readonly string[]): string | undefined {
+  if (!args) return undefined;
+  for (const key of keys) {
+    const val = args[key];
+    if (typeof val === 'string' && val.trim()) return val.trim();
+  }
+  return undefined;
+}
+
+function patchStatsFromArgs(args: Record<string, unknown> | undefined): { fileName?: string; addedLines?: number; removedLines?: number; verbKey?: 'edited' | 'created' | 'deleted' | 'moved' } {
+  if (!args) return {};
+  const added = typeof args.addedLines === 'number' && Number.isFinite(args.addedLines) ? args.addedLines : undefined;
+  const removed = typeof args.removedLines === 'number' && Number.isFinite(args.removedLines) ? args.removedLines : undefined;
+  const files = Array.isArray(args.files) ? args.files.filter((f): f is string => typeof f === 'string' && !!f.trim()) : [];
+  if (added !== undefined || removed !== undefined || files.length) {
+    return { fileName: files[0] ? fileBasename(files[0]) : undefined, addedLines: added, removedLines: removed, verbKey: 'edited' };
+  }
+  if (typeof args.patch !== 'string') return {};
+  const lines = args.patch.split(/\r?\n/);
+  let plus = 0;
+  let minus = 0;
+  let fileName: string | undefined;
+  let verbKey: 'edited' | 'created' | 'deleted' | 'moved' = 'edited';
+  for (const line of lines) {
+    const op = /^\*\*\*\s+(Add|Update|Delete)\s+File:\s+(.+)$/.exec(line);
+    if (op && !fileName) {
+      fileName = fileBasename(op[2]!);
+      verbKey = op[1] === 'Add' ? 'created' : op[1] === 'Delete' ? 'deleted' : 'edited';
+      continue;
+    }
+    if (/^\*\*\*\s+Move to:\s+/.test(line)) {
+      verbKey = 'moved';
+      continue;
+    }
+    if (line.startsWith('+') && !line.startsWith('+++')) plus++;
+    else if (line.startsWith('-') && !line.startsWith('---')) minus++;
+  }
+  return {
+    fileName,
+    ...(plus > 0 || minus > 0 ? { addedLines: plus, removedLines: minus } : {}),
+    verbKey,
+  };
+}
+
+/** Strips redundant leading "<Tool Label> · " prefixes that Hyper-Bot file/artifact tools emit in summary strings. */
+function cleanSummaryTarget(tool: string, summary: string | undefined, translate: typeof tr): string | undefined {
+  if (!summary?.trim()) return undefined;
+  let text = summary.trim();
+  const labels = [
+    hyperBotToolLabel(tool, translate),
+    HYPER_BOTS_TOOLS[tool as keyof typeof HYPER_BOTS_TOOLS]?.label,
+  ].filter((v): v is string => Boolean(v));
+  for (const label of labels) {
+    if (text.toLowerCase() === label.toLowerCase()) return undefined;
+    const prefix = label + ' · ';
+    if (text.toLowerCase().startsWith(prefix.toLowerCase())) {
+      text = text.slice(prefix.length).trim();
+    }
+  }
+  return text || undefined;
+}
+
+/**
+ * Formats a tool step into Antigravity's clean borderless row anatomy:
+ * - File reads/inspections: `Analyzed [icon] basename`
+ * - File edits/creates: `Edited [icon] basename +N -M`
+ * - Searches/listings: `Searched "query"` / `Listed workspace files`
+ * - Actions/commands: `Ran <concise summary>`
+ * Never duplicates tool labels or appends "(allowed by policy)".
+ */
+export function hyperBotFormatToolRow(
+  input: {
+    tool: string;
+    title?: string;
+    target?: string;
+    args?: Record<string, unknown>;
+    status: 'running' | 'done' | 'failed' | 'denied';
+    error?: string;
+  },
+  translate: typeof tr = tr,
+): HyperBotFormattedToolRow {
+  const { tool, title, target, args, status, error } = input;
+  const isError = status === 'failed';
+  const cleanedTarget = target?.trim() || cleanSummaryTarget(tool, title, translate);
+  const rawFile = firstStringArg(args, ['name', 'outputName', 'inputName', 'path', 'file']);
+
+  if (tool === 'bot_read_file') {
+    const file = rawFile ? fileBasename(rawFile) : cleanedTarget ? fileBasename(cleanedTarget) : undefined;
+    const offset = typeof args?.offset === 'number' ? args.offset : undefined;
+    const limit = typeof args?.limit === 'number' ? args.limit : undefined;
+    const range = offset !== undefined && offset > 0 && limit ? `#${offset}-${offset + limit}` : undefined;
+    return {
+      category: 'explore',
+      verb: translate('hyperBots.cot.verb.analyzed'),
+      fileName: file,
+      target: file ?? cleanedTarget,
+      range,
+      isError,
+      errorText: error,
+    };
+  }
+
+  if (tool === 'bot_artifact_inspect') {
+    const file = rawFile ? fileBasename(rawFile) : cleanedTarget ? fileBasename(cleanedTarget) : undefined;
+    const pages = typeof args?.pages === 'string' && args.pages.trim() ? `p.${args.pages.trim()}` : undefined;
+    return {
+      category: 'explore',
+      verb: translate('hyperBots.cot.verb.inspected'),
+      fileName: file,
+      target: file ?? cleanedTarget,
+      range: pages,
+      isError,
+      errorText: error,
+    };
+  }
+
+  if (tool === 'bot_list_files' || tool === 'bot_artifact_template_list') {
+    return {
+      category: 'explore',
+      verb: translate('hyperBots.cot.verb.listed'),
+      target: cleanedTarget ?? translate('hyperBots.cot.workspaceFiles'),
+      isError,
+      errorText: error,
+    };
+  }
+
+  if (tool === 'bot_search_files') {
+    const query = firstStringArg(args, ['query']);
+    const file = rawFile ? fileBasename(rawFile) : undefined;
+    return {
+      category: 'explore',
+      verb: translate('hyperBots.cot.verb.searched'),
+      fileName: file,
+      target: query ? `"${query}"` : cleanedTarget,
+      isError,
+      errorText: error,
+    };
+  }
+
+  if (tool === 'bot_apply_patch') {
+    const stats = patchStatsFromArgs(args);
+    let file = stats.fileName ?? (rawFile ? fileBasename(rawFile) : undefined);
+    if (!file && cleanedTarget) {
+      const m = /^(?:Update|Add|Delete|Move)\s+(.+)$/i.exec(cleanedTarget);
+      file = fileBasename(m ? m[1]!.split(',')[0]! : cleanedTarget);
+    }
+    const verbKey = stats.verbKey ?? 'edited';
+    return {
+      category: 'edit',
+      verb: translate('hyperBots.cot.verb.' + verbKey),
+      fileName: file,
+      target: file ?? cleanedTarget,
+      addedLines: stats.addedLines,
+      removedLines: stats.removedLines,
+      isError,
+      errorText: error,
+    };
+  }
+
+  if (tool === 'bot_create_file' || tool === 'bot_artifact_create') {
+    const file = rawFile ? fileBasename(rawFile) : cleanedTarget ? fileBasename(cleanedTarget) : undefined;
+    return {
+      category: 'edit',
+      verb: translate('hyperBots.cot.verb.created'),
+      fileName: file,
+      target: file ?? cleanedTarget,
+      isError,
+      errorText: error,
+    };
+  }
+
+  if (tool === 'bot_artifact_edit' || tool === 'bot_artifact_template_create') {
+    const file = rawFile ? fileBasename(rawFile) : cleanedTarget ? fileBasename(cleanedTarget) : undefined;
+    return {
+      category: 'edit',
+      verb: translate('hyperBots.cot.verb.edited'),
+      fileName: file,
+      target: file ?? cleanedTarget,
+      isError,
+      errorText: error,
+    };
+  }
+
+  const meta = HYPER_BOTS_TOOLS[tool as keyof typeof HYPER_BOTS_TOOLS];
+  const isRead = meta?.access === 'read' || /^(?:.*_)?(?:list|read|get|search|find|inspect)_/.test(tool);
+  if (isRead) {
+    const summaryText = cleanedTarget ?? hyperBotToolLabel(tool, translate);
+    return {
+      category: tool.includes('document') || tool.includes('excel') ? 'explore' : 'action',
+      verb: translate('hyperBots.cot.verb.read'),
+      target: summaryText,
+      isError,
+      errorText: error,
+    };
+  }
+
+  const commandLabel = title?.trim() || cleanedTarget || hyperBotToolLabel(tool, translate);
+  return {
+    category: 'action',
+    verb: status === 'running' ? translate('hyperBots.cot.verb.running') : translate('hyperBots.cot.verb.ran'),
+    target: commandLabel,
+    commandLabel,
+    isError,
+    errorText: error,
+  };
+}
+
+/** Builds Antigravity's natural comma-joined group headline: e.g. "Explored files, edited files". */
+export function hyperBotToolGroupHeadline(
+  categories: readonly HyperBotToolRowCategory[],
+  running: boolean,
+  translate: typeof tr = tr,
+): string {
+  const unique: HyperBotToolRowCategory[] = [];
+  for (const cat of categories) if (!unique.includes(cat)) unique.push(cat);
+  if (!unique.length) return translate(running ? 'hyperBots.cot.group.acting' : 'hyperBots.cot.group.action');
+  if (unique.length === 1) {
+    const only = unique[0]!;
+    if (running) {
+      const activeKey =
+        only === 'explore' ? 'exploring' : only === 'edit' ? 'editing' : only === 'command' ? 'running' : 'acting';
+      return translate('hyperBots.cot.group.' + activeKey);
+    }
+    return translate('hyperBots.cot.group.' + only);
+  }
+  const firstKey = unique[0]!;
+  const head = translate('hyperBots.cot.group.' + firstKey);
+  const rest = unique.slice(1).map(cat => {
+    const clause =
+      cat === 'explore'
+        ? 'clauseExplore'
+        : cat === 'edit'
+          ? 'clauseEdit'
+          : cat === 'command'
+            ? 'clauseCommand'
+            : 'clauseAction';
+    return translate('hyperBots.cot.group.' + clause);
+  });
+  return [head, ...rest].join(', ');
+}
+

@@ -1,1 +1,12 @@
-{ "hyperAgent": { "plan": { "title": "Working plan", "pending": "Pending", "in_progress": "In progress", "completed": "Completed", "cancelled": "Cancelled" } } }
+{
+  "hyperAgent": {
+    "plan": {
+      "title": "Working plan",
+      "pending": "Pending",
+      "in_progress": "In progress",
+      "completed": "Completed",
+      "cancelled": "Cancelled",
+      "stepsProgress": "{done}/{total} steps"
+    }
+  }
+}

@@ -2,8 +2,9 @@
 import { useTr, tr } from '@/i18n';
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { hyperDecode } from '@shared/HyperModels';
-import { LoaderCircle, PanelRight, RefreshCw } from 'lucide-react';
+import { PanelRight, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import type { HyperBotConfig, HyperBotsSnapshot } from '@shared/HyperBots';
 import { hyperBotsRoomBusy, type HyperBotsOutbox, type HyperBotsViewState } from './HyperBotsController';
 import type { HyperBotActions } from './HyperBotScreen';
@@ -11,7 +12,9 @@ import { HyperBotAvatarFor, HyperBotMembersAvatar, hyperBotAvatarOf } from './Hy
 import { HyperBotTranscript } from './HyperBotTranscript';
 import { HyperBotsComposerBox } from './HyperBotComposer';
 import { HyperBotMenu } from './HyperBotMenu';
+import { HyperBotSpinner } from './HyperBotSpinner';
 import { botVars } from './HyperBotColors';
+
 export function hyperBotsMentionHint(snapshot: HyperBotsSnapshot) {
   const room = snapshot.settings.rooms.find(row => row.id === snapshot.roomId);
   const ids = (room?.botIds ?? snapshot.settings.bots.map(bot => bot.id)).map(id =>
@@ -47,7 +50,7 @@ function HyperBotNewConversation({ blocked, resetting, onConfirm }: { blocked?: 
   return <div ref={ref} className="hb-reset">
     <button type="button" className="icon-btn icon-btn--bordered" aria-label={tr('hyperBots.chat.newConversation')} title={blocked ?? tr('hyperBots.chat.newConversation')}
       aria-haspopup="dialog" aria-expanded={open} disabled={resetting || Boolean(blocked)} onClick={() => setOpen(value => !value)}>
-      {resetting ? <LoaderCircle size={15} className="animate-spin motion-reduce:animate-none" /> : <RefreshCw size={15} />}
+      {resetting ? <HyperBotSpinner size={14} tone="muted" /> : <RefreshCw size={15} />}
     </button>
     {open && <div role="dialog" aria-labelledby={title} className="hb-reset__panel" onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); close(); } }}>
       <p id={title} className="hb-reset__title">{tr('hyperBots.chat.newConversationTitle')}</p>
@@ -66,17 +69,17 @@ export function HyperBotChat({ state, outbox, actions, bot, name, members, detai
   const usesPrimary = requestedModel ? hyperDecode(requestedModel).endpoint === 'primary'
     : members.some(member => hyperDecode(member.model).endpoint === 'primary');
   return <main className="chat" style={botVars(bot && hyperBotAvatarOf(bot).color)} aria-busy={state.phase === 'opening'}>
+    <header className="chat__header"><span className="chat__pill-anchor"><button type="button" className="chat__pill" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(value => !value)}>{bot ? <HyperBotAvatarFor bot={bot} size={20} /> : <HyperBotMembersAvatar bots={members} size={20} />}<span className="chat__pill-name" dir="auto">{name}</span></button>
+      {menu && <HyperBotMenu center onClose={() => setMenu(false)} items={[{ id: 'details', label: detailsOpen ? tr('hyperBots.chat.hideDetails') : tr('hyperBots.chat.showDetails'), onSelect: onDetails }, { id: 'settings', label: bot ? tr('hyperBots.common.botSettings') : tr('hyperBots.common.groupSettings'), onSelect: onSettings }, { id: 'new-group', label: tr('hyperBots.common.newGroup'), onSelect: onGroup }]} />}
+    </span><div className="chat__header-right">{actions.newConversation
+      ? <HyperBotNewConversation resetting={Boolean(state.resetting)} onConfirm={() => void actions.newConversation?.()}
+        blocked={state.phase !== 'ready' ? tr('hyperBots.chat.editOpening') : hyperBotsRoomBusy(snapshot) ? tr('hyperBots.chat.newConversationBusy') : state.sending ? tr('hyperBots.chat.editSending') : undefined} />
+      : <button type="button" className="icon-btn icon-btn--bordered" aria-label={tr('hyperBots.common.refresh')} title={tr('hyperBots.chat.refreshRoom')} disabled={state.phase === 'opening'} onClick={actions.reload}><RefreshCw size={15} className={cn(state.phase === 'opening' && 'animate-spin')} /></button>}<button type="button" className="icon-btn icon-btn--bordered" aria-label={detailsOpen ? tr('hyperBots.chat.hideDetails') : tr('hyperBots.chat.showDetails')} aria-expanded={detailsOpen} onClick={onDetails}><PanelRight size={16} className="chat__details-icon hyper-mirror-icon" /></button></div></header>
     <HyperBotTranscript snapshot={snapshot} bot={bot} name={name} members={members} deciding={state.deciding} onDecide={actions.decide} onAction={actions.act} loadEarlier={actions.loadEarlier} loadingEarlier={state.loadingEarlier} onEdit={actions.edit} editBlocked={hyperBotsEditBlocked(state)} editStore={outbox} />
     <div className="chat__notices">{usesPrimary && !snapshot.connections.model.ready && !snapshot.connections.model.checking && snapshot.connections.model.problem !== state.error && <p className="notice is-warn">{snapshot.connections.model.problem || tr('hyperBots.chat.setUpEndpoint')}</p>}{state.error && <p role="alert" className="notice is-error">{state.error}</p>}{state.notice && <p role="status" className="notice is-warn">{state.notice}</p>}{state.resetting && <p role="status" className="notice">{tr('hyperBots.chat.newConversationSaving')}</p>}{state.info && !state.resetting && <p role="status" className={state.resetKept ? 'notice is-warn hb-reset-kept' : 'notice'}>{state.info}{state.resetKept && actions.newConversation && <Button type="button" size="sm" variant="outline" className="hb-reset-kept__action" onClick={() => void actions.newConversation?.(true)}>{tr('hyperBots.chat.newConversationClearAnyway')}</Button>}</p>}{state.syncError && <p role="alert" className="notice is-error">{tr('hyperBots.chat.reloadError', { namedArgs: { error: state.syncError } })}</p>}</div>
     <HyperBotsComposerBox key={snapshot.roomId} outbox={outbox} roomId={snapshot.roomId} bots={members} fallback={bot ? bot.model || snapshot.connections.model.defaultModel : undefined} models={state.models} sending={state.sending || state.phase === 'opening' || Boolean(state.resetting)} name={name} hint={bot ? tr('hyperBots.chat.sendHint') : hyperBotsMentionHint(snapshot)} onSend={actions.send}
       onStop={typeof window !== 'undefined' && window.hypertask?.hyperBots?.stopRun && snapshot.runs.some(run => ['queued', 'running', 'waiting_approval'].includes(run.status))
         ? () => { for (const run of snapshot.runs.filter(run => ['queued', 'running', 'waiting_approval'].includes(run.status))) void window.hypertask.hyperBots.stopRun!({ runId: run.id }); } : undefined}
       onGroup={onGroup} onSettings={onSettings} group={!bot} permissionBotId={bot?.id} permissionsDisabled={state.saving} />
-    <header className="chat__header"><span className="chat__pill-anchor"><button type="button" className="chat__pill" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(value => !value)}>{bot ? <HyperBotAvatarFor bot={bot} size={24} /> : <HyperBotMembersAvatar bots={members} size={24} />}<span className="chat__pill-name" dir="auto">{name}</span></button>
-      {menu && <HyperBotMenu center onClose={() => setMenu(false)} items={[{ id: 'details', label: detailsOpen ? tr('hyperBots.chat.hideDetails') : tr('hyperBots.chat.showDetails'), onSelect: onDetails }, { id: 'settings', label: bot ? tr('hyperBots.common.botSettings') : tr('hyperBots.common.groupSettings'), onSelect: onSettings }, { id: 'new-group', label: tr('hyperBots.common.newGroup'), onSelect: onGroup }]} />}
-    </span><div className="chat__header-right">{actions.newConversation
-      ? <HyperBotNewConversation resetting={Boolean(state.resetting)} onConfirm={() => void actions.newConversation?.()}
-        blocked={state.phase !== 'ready' ? tr('hyperBots.chat.editOpening') : hyperBotsRoomBusy(snapshot) ? tr('hyperBots.chat.newConversationBusy') : state.sending ? tr('hyperBots.chat.editSending') : undefined} />
-      : <button type="button" className="icon-btn icon-btn--bordered" aria-label={tr('hyperBots.common.refresh')} title={tr('hyperBots.chat.refreshRoom')} disabled={state.phase === 'opening'} onClick={actions.reload}><RefreshCw size={15} /></button>}<button type="button" className="icon-btn icon-btn--bordered" aria-label={detailsOpen ? tr('hyperBots.chat.hideDetails') : tr('hyperBots.chat.showDetails')} aria-expanded={detailsOpen} onClick={onDetails}><PanelRight size={16} className="chat__details-icon hyper-mirror-icon" /></button></div></header>
   </main>;
 }

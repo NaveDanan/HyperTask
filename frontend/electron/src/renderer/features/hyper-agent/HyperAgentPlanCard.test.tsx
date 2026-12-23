@@ -10,10 +10,13 @@ import type { HyperBotsEvent } from '@shared/HyperBots';
 const initial: HyperAgentPlan = { plan: [{ step: 'בדיקת קבצים', status: 'in_progress' }, { step: 'בדיקת התוצאה', status: 'pending' }], updatedAt: '2026-12-21T12:00:00Z' };
 let clean: (() => void) | undefined;
 afterEach(() => { clean?.(); clean = undefined; });
-it('renders a keyboard-accessible checklist with mixed-direction text and explicit statuses', () => {
+it('renders a keyboard-accessible checklist with mixed-direction text, explicit statuses, and a rotating active spinner', () => {
   const html = renderToStaticMarkup(<HyperAgentPlanCard plan={initial} />);
   expect(html).toContain('<summary>'); expect(html).toContain('בדיקת קבצים'); expect(html).toContain('dir="auto"');
   expect(html).toContain('data-status="in_progress"'); expect(html).toContain('0 / 2');
+  expect(html).toContain('data-slot="spinner"');
+  expect(html).toContain('animate-spin');
+  expect(html).not.toContain('motion-reduce:animate-none');
 });
 it('accepts only matching run events and unsubscribes on unmount', () => {
   let receive!: (event: HyperBotsEvent) => void;

@@ -1335,6 +1335,46 @@
     "controller": {
       "removedCredential": "סיסמה או קוד הוסרו לפני השליחה. אפשר לשמור אותם בכרטיס המאובטח.",
       "openRoomForReply": "כדי להשתמש בתשובה האינטראקטיבית, יש לפתוח את החדר."
+    },
+    "cot": {
+      "thinking": "חושב",
+      "working": "עובד",
+      "thoughtFor": "חשב במשך {duration}",
+      "workedFor": "עבד במשך {duration}",
+      "activityRegion": "שרשרת חשיבה ופעולות של הבוט",
+      "togglePlan": "הצגה או הסתרה של תוכנית העבודה",
+      "toggleDiff": "הצגה או הסתרה של פרטים",
+      "group": {
+        "explore": "חקר קבצים",
+        "exploring": "חוקר קבצים…",
+        "edit": "ערך קבצים",
+        "editing": "עורך קבצים…",
+        "command": "הריץ פקודות",
+        "running": "מריץ פקודות…",
+        "action": "ביצע פעולות",
+        "acting": "מבצע פעולות…",
+        "clauseExplore": "חקר קבצים",
+        "clauseEdit": "ערך קבצים",
+        "clauseCommand": "הריץ פקודות",
+        "clauseAction": "ביצע פעולות"
+      },
+      "verb": {
+        "analyzed": "ניתח",
+        "inspected": "בדק",
+        "listed": "סרק",
+        "searched": "חיפש",
+        "edited": "ערך",
+        "created": "יצר",
+        "deleted": "מחק",
+        "moved": "העביר",
+        "ran": "הריץ",
+        "running": "מריץ",
+        "read": "קרא"
+      },
+      "failed": "נכשל",
+      "denied": "נדחה",
+      "retrying": "מנסה שוב ({attempt}/{max})…",
+      "workspaceFiles": "קובצי סביבת העבודה"
     }
   }
 }

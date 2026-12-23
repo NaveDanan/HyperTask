@@ -52,7 +52,7 @@ export function HyperBotFileCard({ file, onDelete }: { file: HyperBotFileTarget 
   const direction = textDirection(file.label || file.name) === 'rtl' ? 'rtl' : undefined;
   return <div className="hb-file-card" dir={direction}>
     <div className="hb-file-row">
-      <HyperFileTypeIcon name={file.name} size={17} variant="inline" className="hb-file-icon" />
+      <HyperFileTypeIcon name={file.name} size={15} variant="inline" className="hb-file-icon" />
       <div className="hb-file-label">
         {file.label ? <bdi dir="auto" title={file.name}>{file.label}</bdi> : <HyperBotFileNameText name={file.name} />}
         <span>{file.label && <><HyperBotFileNameText name={file.name} /> · </>}<bdi dir="ltr">{sizeLabel(file.size, locale)}</bdi>
@@ -65,10 +65,10 @@ export function HyperBotFileCard({ file, onDelete }: { file: HyperBotFileTarget 
           <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>{tr('hyperBots.common.keep')}</Button>
           <Button size="sm" variant="destructive" disabled={working} onClick={() => void act(() => api.deleteFile(target), onDelete)}>{tr('hyperBots.files.deleteFile')}</Button>
         </> : <>
-          <Button size="sm" variant="ghost" disabled={working} aria-label={tr('hyperBots.files.downloadNamed', { namedArgs: { name: file.name } })} onClick={() => void act(() => api.saveFile(target), setSaved)}><Download aria-hidden="true" />{tr('hyperBots.files.download')}</Button>
-          <Button size="sm" variant="ghost" disabled={working} aria-label={preview === null ? tr('hyperBots.files.openNamed', { namedArgs: { name: file.name } }) : tr('hyperBots.files.closePreview', { namedArgs: { name: file.name } })}
-            onClick={() => preview === null ? void act(() => api.openFile(target), setPreview) : setPreview(null)}><ExternalLink aria-hidden="true" />{preview === null ? tr('hyperBots.files.open') : tr('hyperBots.common.close')}</Button>
-          {onDelete && <Button size="icon-sm" variant="ghost" disabled={working} aria-label={tr('hyperBots.files.deleteNamed', { namedArgs: { name: file.name } })} onClick={() => setConfirm(true)}><Trash2 aria-hidden="true" /></Button>}
+          <Button size="sm" variant="ghost" className="hb-file-action-btn" disabled={working} aria-label={tr('hyperBots.files.downloadNamed', { namedArgs: { name: file.name } })} onClick={() => void act(() => api.saveFile(target), setSaved)}><Download size={13} aria-hidden="true" /><span>{tr('hyperBots.files.download')}</span></Button>
+          <Button size="sm" variant="ghost" className="hb-file-action-btn" disabled={working} aria-label={preview === null ? tr('hyperBots.files.openNamed', { namedArgs: { name: file.name } }) : tr('hyperBots.files.closePreview', { namedArgs: { name: file.name } })}
+            onClick={() => preview === null ? void act(() => api.openFile(target), setPreview) : setPreview(null)}><ExternalLink size={13} aria-hidden="true" /><span>{preview === null ? tr('hyperBots.files.open') : tr('hyperBots.common.close')}</span></Button>
+          {onDelete && <Button size="icon-sm" variant="ghost" className="hb-file-action-btn" disabled={working} aria-label={tr('hyperBots.files.deleteNamed', { namedArgs: { name: file.name } })} onClick={() => setConfirm(true)}><Trash2 size={13} aria-hidden="true" /></Button>}
         </>}
       </div>}
     </div>

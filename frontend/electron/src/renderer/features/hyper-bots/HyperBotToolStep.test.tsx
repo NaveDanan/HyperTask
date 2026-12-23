@@ -41,12 +41,13 @@ function mountTools(approvals: HyperBotsApproval[], onDecide = vi.fn()) {
 const press = (element: HTMLElement, key: string) => act(() => { element.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); });
 
 describe('HyperBotTurnTools compact steps', () => {
-  it('spins only for active calls and respects reduced motion', () => {
+  it('spins only for active calls with unconditional animate-spin', () => {
     const statuses = ['approved', 'executing', 'done', 'failed', 'denied', 'skipped', 'unknown'] as const;
     const { row } = mountTools(statuses.map((status, i) => approval(i + 1, { status })));
     statuses.forEach((status, i) => {
       const icon = row(i + 1).querySelector('.hb-tool-step__status svg')!;
-      expect(icon.classList.contains('motion-safe:animate-spin'), status).toBe(status === 'approved' || status === 'executing');
+      expect(icon.classList.contains('animate-spin'), status).toBe(status === 'approved' || status === 'executing');
+      expect(icon.classList.contains('motion-reduce:animate-none'), status).toBe(false);
     });
   });
 

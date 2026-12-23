@@ -3,16 +3,15 @@ import { hyperDecode, hyperEndpointUnavailable } from '@shared/HyperModels';
 import { useI18nStore, useTr } from '@/i18n';
 import { HyperBotFileCard } from './HyperBotFileCard';
 import { HyperBotSecretRequestCard } from './HyperBotSecretRequestCard';
-import { HyperBotTemplatePickerCard, HyperBotTemplateSaveCard } from './HyperBotTemplateCards';
-import { HyperAgentPlanCard } from '@/features/hyper-agent/HyperAgentPlanCard';
+import { HyperBotTemplateSaveCard } from './HyperBotTemplateCards';
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { LoaderCircle } from 'lucide-react';
 import type { HyperBotConfig, HyperBotsApi, HyperBotsDelivery, HyperBotsMessage, HyperBotsRunSummary, HyperBotsSnapshot } from '@shared/HyperBots';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { HyperMarkdown } from '@/features/hyper-openbot/transcript/HyperMarkdown';
 import { HyperBotAvatarFor, HyperBotMembersAvatar } from './HyperBotAvatar';
 import { HyperBotTurnTools } from './HyperBotApproval';
+import { HyperBotTurnActivity } from './HyperBotTurnActivity';
 import { HyperBotRichText } from './HyperBotMentionPopover';
 import { hyperBotDescription } from './HyperBotSettings';
 import { textDirection } from '@/lib/HyperTextDirection';
@@ -21,6 +20,8 @@ import { HyperBotOpenUi } from './HyperBotOpenUi';
 import { HyperBotMessageActions, HyperBotMessageEditor, hyperBotWriteClipboard } from './HyperBotMessageActions';
 import { HyperBotsOutbox, hyperBotsEditable, type HyperBotsEditOutcome, type HyperBotsEditSession } from './HyperBotsController';
 import { hyperModelName } from '@/components/HyperModelCatalog';
+import './HyperBotCoT.css';
+
 const clock = (iso: string, timeFormat: Intl.DateTimeFormat) => { const date = new Date(iso); return isNaN(date.getTime()) ? '' : timeFormat.format(date); };
 const MessageMarkdown = memo(HyperMarkdown);
 const HyperBotMessageFiles = memo(function HyperBotMessageFiles({ message, bots }: { message: HyperBotsMessage; bots: HyperBotConfig[] }) {
@@ -113,18 +114,62 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
   const timeFormat = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' });
   const groups = hyperBotMessageGroups(snapshot.messages, locale), failures = hyperBotFailuresByGroup(groups, snapshot.runs);
   const visible = new Set(snapshot.messages.map(message => message.id));
-  const replies = new Map(snapshot.messages.filter(message => message.runId).map(message => [message.runId, message.id]));
-  const anchors = new Map(snapshot.runs.map(run => [run.id, visible.has(run.triggerMessageId) ? run.triggerMessageId : replies.get(run.id)]));
-  const byMessage = new Map<string | undefined, typeof snapshot.approvals>();
-  for (const approval of snapshot.approvals) {
-    const key = approval.turnId ? (visible.has(approval.turnId) ? approval.turnId : undefined) : anchors.get(approval.runId);
-    const list = byMessage.get(key);
-    if (list) list.push(approval); else byMessage.set(key, [approval]);
+  const runIds = new Set(snapshot.runs.map(run => run.id));
+
+  // Anchor each run chronologically right after its triggering user message (or at undefined if the trigger was pruned).
+  const runsByAnchor = new Map<string | undefined, HyperBotsRunSummary[]>();
+  for (const run of snapshot.runs) {
+    const key = visible.has(run.triggerMessageId) ? run.triggerMessageId : undefined;
+    const list = runsByAnchor.get(key);
+    if (list) list.push(run); else runsByAnchor.set(key, [run]);
   }
-  const toolsAt = (id?: string) => {
-    const approvals = byMessage.get(id);
-    return approvals && <HyperBotTurnTools approvals={approvals} settings={snapshot.settings} deciding={deciding} onDecide={onDecide} />;
+
+  // Group approvals by owning run; orphan approvals (without a matching run in snapshot.runs) fall back to message anchoring.
+  const approvalsByRun = new Map<string, typeof snapshot.approvals>();
+  const orphanApprovalsByMessage = new Map<string | undefined, typeof snapshot.approvals>();
+  for (const approval of snapshot.approvals) {
+    if (runIds.has(approval.runId)) {
+      const list = approvalsByRun.get(approval.runId);
+      if (list) list.push(approval); else approvalsByRun.set(approval.runId, [approval]);
+    } else {
+      const key = approval.turnId && visible.has(approval.turnId) ? approval.turnId : undefined;
+      const list = orphanApprovalsByMessage.get(key);
+      if (list) list.push(approval); else orphanApprovalsByMessage.set(key, [approval]);
+    }
+  }
+
+  const reviewPending = (approvalId: string) => {
+    const card = scroll.current?.querySelector<HTMLElement>(`#hyper-bot-request-${CSS.escape(approvalId)}`);
+    card?.focus({ preventScroll: true });
+    card?.scrollIntoView({ block: 'center' });
   };
+
+  const turnActivityAt = (id?: string) => {
+    const anchoredRuns = runsByAnchor.get(id);
+    const orphans = orphanApprovalsByMessage.get(id);
+    if (!anchoredRuns?.length && !orphans?.length) return null;
+    return <>
+      {anchoredRuns?.map(run => {
+        const runApprovals = approvalsByRun.get(run.id) ?? [];
+        const hasPending = runApprovals.some(row => row.status === 'pending');
+        const asking = !hasPending && snapshot.messages.some(row => row.runId === run.id && row.secretRequest?.status === 'pending');
+        return <HyperBotTurnActivity
+          key={'turn:' + run.id}
+          run={run}
+          botName={botName(run.botId)}
+          showBotName={!bot}
+          approvals={runApprovals}
+          settings={snapshot.settings}
+          deciding={deciding}
+          onDecide={onDecide}
+          askingSecret={asking}
+          onReviewPending={reviewPending}
+        />;
+      })}
+      {orphans && <HyperBotTurnTools approvals={orphans} settings={snapshot.settings} deciding={deciding} onDecide={onDecide} />}
+    </>;
+  };
+
   // Only the latest failures announce themselves; earlier ones are history.
   const failure = (run: HyperBotsRunSummary, latest: boolean) => run.stopReason === 'owner' || /^Stopped by the owner\.?$/.test(run.error ?? '')
     ? <p key={run.id} role="status" className="notice hb-run-stopped"><bdi>{botName(run.botId)}</bdi> · {tr('hyperBots.chat.stopped')}</p>
@@ -147,38 +192,32 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
               if (next) updateEditingOf(message.id, current => ({ ...current, seen: next, notice: outcome.message }));
               return false;
             }} />
-          </article>{toolsAt(message.id)}</Fragment>; }
+          </article>{turnActivityAt(message.id)}</Fragment>; }
           const direction = textDirection(message.text);
+          const modelId = !user && message.model && !message.interaction ? hyperDecode(message.model).id : '';
           return <Fragment key={message.id}><article data-message-id={message.id} className={cn('bubble-wrap', user ? 'is-right' : 'is-left', !user && message.openui && 'has-openui')} aria-label={user ? tr('hyperBots.message.you') : botName(message.author.kind === 'bot' ? message.author.botId : '')} tabIndex={0}>
           <div className={cn('bubble', user ? 'is-user' : 'is-agent', group.messages.length > 1 && (index === 0 ? 'is-first' : index === group.messages.length - 1 ? 'is-last' : 'is-mid'))}>
-            {message.model && !message.interaction && <span className="bubble__model" title={hyperDecode(message.model).id}><bdi dir="ltr">{hyperModelName(hyperDecode(message.model).id)}</bdi></span>}
             {message.secretRequest && message.runId && message.author.kind === 'bot' && <HyperBotSecretRequestCard
               request={message.secretRequest} requestId={message.id} runId={message.runId} botId={message.author.botId} />}
             {!!message.text && (user ? <p className="bubble__plain" dir={direction ?? 'auto'}><HyperDirectionalLines text={message.text} render={message.interaction ? undefined : line => <HyperBotRichText text={line} bots={snapshot.settings.bots} />} /></p> : <MessageMarkdown content={message.text} className="md" directional />)}
             {(!!message.attachments?.length || !!message.artifacts?.length) && <HyperBotMessageFiles message={message} bots={snapshot.settings.bots} />}
-          </div>{!!message.text && <HyperBotMessageActions message={message} direction={direction === 'rtl' ? direction : undefined} editBlocked={editing ? tr('hyperBots.message.otherEdit') : editBlocked} onEdit={edit ? () => updateEditing(current => current ?? { messageId: message.id, seen: snapshot.messages.at(-1)?.id ?? message.id, draft: message.text }) : undefined} />}<time dateTime={message.createdAt} className="bubble__time"><bdi dir="ltr">{clock(message.createdAt, timeFormat)}</bdi></time>
+          </div>
+          {user ? <>
+            {!!message.text && <HyperBotMessageActions message={message} direction={direction === 'rtl' ? direction : undefined} editBlocked={editing ? tr('hyperBots.message.otherEdit') : editBlocked} onEdit={edit ? () => updateEditing(current => current ?? { messageId: message.id, seen: snapshot.messages.at(-1)?.id ?? message.id, draft: message.text }) : undefined} />}
+            <time dateTime={message.createdAt} className="bubble__time"><bdi dir="ltr">{clock(message.createdAt, timeFormat)}</bdi></time>
+          </> : <div className="hb-turn-footer">
+            {!!message.text && <HyperBotMessageActions message={message} direction={direction === 'rtl' ? direction : undefined} />}
+            <time dateTime={message.createdAt} className="hb-turn-footer__time"><bdi dir="ltr">{clock(message.createdAt, timeFormat)}</bdi></time>
+            {modelId && <span className="hb-turn-footer__model" title={modelId}><bdi dir="ltr">{hyperModelName(modelId)}</bdi></span>}
+          </div>}
           {!user && message.openui && <HyperBotOpenUi roomId={message.roomId} messageId={message.id} code={message.openui} onAction={onAction} />}
         </article>
         {!user && message.templateOffers?.map(offer => <HyperBotTemplateSaveCard key={offer.id} messageId={message.id} offer={offer}
           status={offer.saveRunId ? snapshot.approvals.find(row => row.runId === offer.saveRunId)?.status : undefined} />)}
-        {toolsAt(message.id)}</Fragment>; })}
+        {turnActivityAt(message.id)}</Fragment>; })}
       </div>{failures.get(group.key)?.map(run => failure(run, false))}</div>;
     })}
     {failures.get('')?.map(run => failure(run, true))}
-    {snapshot.runs.filter(run => run.workPlan || ['queued', 'running', 'waiting_approval'].includes(run.status)).slice(-8).map(run => <HyperAgentPlanCard key={'plan:' + run.id} plan={run.workPlan} scope={{ kind: 'bot-run', id: run.id, roomId: run.roomId, botId: run.botId }} />)}
-    {snapshot.runs.filter(run => ['queued', 'running', 'waiting_approval'].includes(run.status)).map(run => {
-      if (run.templatePicker && run.status === 'waiting_approval') return <HyperBotTemplatePickerCard key={run.templatePicker.id}
-        picker={run.templatePicker} botId={run.botId} botName={botName(run.botId)} runId={run.id} />;
-      const request = pending.find(row => row.runId === run.id);
-      const asking = !request && snapshot.messages.some(row => row.runId === run.id && row.secretRequest?.status === 'pending');
-      return <div key={run.id} className="run-status"><span role="status">{run.status !== 'waiting_approval' && !asking && <LoaderCircle size={14} className="inline animate-spin motion-reduce:animate-none" />}<bdi>{botName(run.botId)}</bdi> {asking ? tr('hyperBots.chat.awaitsAnswer') : run.status === 'waiting_approval' ? tr('hyperBots.chat.awaitsApproval') : tr('hyperBots.chat.working')}</span>
-        {typeof window !== 'undefined' && window.hypertask?.hyperBots?.stopRun && <button type="button" className="link-btn underline" onClick={() => void window.hypertask.hyperBots.stopRun!({ runId: run.id })}>{tr('hyperBots.chat.stop')}</button>}
-        {request && <button type="button" className="link-btn underline" onClick={() => {
-          const card = scroll.current?.querySelector<HTMLElement>(`#hyper-bot-request-${CSS.escape(request.id)}`);
-          card?.focus({ preventScroll: true }); card?.scrollIntoView({ block: 'center' });
-        }}>{tr('hyperBots.message.review')}</button>}
-      </div>;
-    })}
     {onEdit && editing && !visible.has(editing.messageId) && <div className="notice hb-edit-orphan" role="alert" aria-label={tr('hyperBots.message.unsaved')}>
       <p>{tr('hyperBots.message.unsavedExplanation')}</p>
       <textarea readOnly dir="auto" className="hb-msg-editor__input" aria-label={tr('hyperBots.message.yourUnsaved')} value={editing.draft} rows={3} />
@@ -187,6 +226,6 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
         <Button size="sm" onClick={() => void hyperBotWriteClipboard(editing.draft)}>{tr('hyperBots.message.copyDraft')}</Button>
       </div>
     </div>}
-    {toolsAt()}<div ref={end} />
+    {turnActivityAt()}<div ref={end} />
   </div></div></div>;
 }

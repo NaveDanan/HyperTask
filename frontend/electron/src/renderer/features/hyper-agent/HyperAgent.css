@@ -1,10 +1,141 @@
-.hyper-agent-plan { width: 100%; max-width: 40rem; align-self: center; margin-block: .5rem; padding: .75rem 1rem; border: 1px solid var(--border); border-radius: .75rem; background: var(--card); color: var(--foreground); font-size: .8125rem; }
-.hyper-agent-plan summary { display: flex; align-items: center; justify-content: space-between; gap: 1rem; cursor: pointer; font-weight: 600; }
-.hyper-agent-plan summary bdi { color: var(--muted-foreground); font-variant-numeric: tabular-nums; font-weight: 400; }
-.hyper-agent-plan p { margin-block: .5rem; color: var(--muted-foreground); }
-.hyper-agent-plan ol { display: grid; gap: .5rem; list-style: none; padding: 0; margin-block: .75rem 0; }
-.hyper-agent-plan li { display: flex; align-items: start; gap: .6rem; overflow-wrap: anywhere; }
-.hyper-agent-plan li svg { flex: none; margin-block-start: .1rem; }
-.hyper-agent-plan li[data-status="in_progress"] { font-weight: 600; }
-.hyper-agent-plan li[data-status="completed"], .hyper-agent-plan li[data-status="cancelled"] { color: var(--muted-foreground); }
-.hyper-agent-sr-only { position: absolute; inline-size: 1px; block-size: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.hyper-agent-plan {
+  width: 100%;
+  max-width: 766px;
+  align-self: flex-start;
+  margin-block: 8px 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--card) 55%, var(--background));
+  color: var(--foreground);
+  font-size: calc(0.8125rem * var(--text-scale, 1));
+  line-height: 1.45;
+  text-align: start;
+}
+
+[data-theme='dark'] .hyper-agent-plan {
+  background: color-mix(in srgb, var(--surface-raised, var(--card)) 42%, var(--background));
+  border-color: color-mix(in srgb, var(--border) 68%, var(--background));
+}
+
+.hyper-agent-plan--inline {
+  margin-block: 8px 10px;
+}
+
+.hyper-agent-plan summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  list-style: none;
+  font-weight: 500;
+  color: var(--secondary-foreground, var(--foreground));
+  user-select: none;
+}
+
+.hyper-agent-plan summary::-webkit-details-marker {
+  display: none;
+}
+
+.hyper-agent-plan__heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.hyper-agent-plan__chevron {
+  flex: none;
+  color: var(--muted-foreground);
+  transition: rotate 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+.hyper-agent-plan[open] > summary .hyper-agent-plan__chevron {
+  rotate: calc(90deg * var(--hyper-inline-sign, 1));
+}
+
+.hyper-agent-plan summary bdi {
+  color: var(--muted-foreground);
+  font-size: calc(0.75rem * var(--text-scale, 1));
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+
+.hyper-agent-plan p {
+  margin-block: 6px 0;
+  color: var(--muted-foreground);
+  font-size: calc(0.78125rem * var(--text-scale, 1));
+}
+
+.hyper-agent-plan ol {
+  display: grid;
+  gap: 6px;
+  list-style: none;
+  padding: 0;
+  margin-block: 10px 0;
+}
+
+.hyper-agent-plan li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 22px;
+  overflow-wrap: anywhere;
+}
+
+.hyper-agent-plan__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 19px;
+  flex: none;
+}
+
+.hyper-agent-plan__step {
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.hyper-agent-plan li[data-status='in_progress'] {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.hyper-agent-plan li[data-status='completed'] {
+  color: var(--muted-foreground);
+}
+
+.hyper-agent-plan li[data-status='completed'] .hyper-agent-plan__icon {
+  color: #7aae66;
+}
+
+.hyper-agent-plan li[data-status='pending'] {
+  color: var(--secondary-label, var(--muted-foreground));
+}
+
+.hyper-agent-plan li[data-status='pending'] .hyper-agent-plan__icon {
+  color: color-mix(in srgb, var(--muted-foreground) 48%, transparent);
+}
+
+.hyper-agent-plan li[data-status='cancelled'] {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
+}
+
+.hyper-agent-plan li[data-status='cancelled'] .hyper-agent-plan__icon {
+  color: var(--muted-foreground);
+}
+
+.hyper-agent-sr-only {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}

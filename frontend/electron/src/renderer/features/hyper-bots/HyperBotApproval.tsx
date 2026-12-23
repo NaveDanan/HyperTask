@@ -62,7 +62,7 @@ export function HyperBotsApprovalCard({ approval, botName, busy, onDecide }: { a
   const destination = hyperBotApprovalDestination(approval, locale);
   const rows = approval.card ?? [];
   const isCloud = approval.tool === HYPER_CLOUD_RUN_APPROVAL || approval.tool === HYPER_CLOUD_REPLY_APPROVAL;
-  const spinner = busy && <LoaderCircle className="animate-spin motion-reduce:animate-none" />;
+  const spinner = busy && <LoaderCircle className="animate-spin" />;
   return <section aria-label={`${botName} ${action}`} data-risk={risk.level} className="card approval-card hb-approval">
     <div className="hb-approval__head">
       <div className="hb-approval__head-top">
@@ -164,7 +164,7 @@ export function HyperBotTurnApproval({ approvals, settings, deciding, onDecide }
     </div>
     <div className="hb-approval__actions">
       <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => onDecide(first.id, false)}>{buttons.decline}</Button>
-      <Button type="button" size="sm" disabled={busy} onClick={() => onDecide(first.id, true)}>{busy && <LoaderCircle className="animate-spin motion-reduce:animate-none" />}{buttons.approve}</Button>
+      <Button type="button" size="sm" disabled={busy} onClick={() => onDecide(first.id, true)}>{busy && <LoaderCircle className="animate-spin" />}{buttons.approve}</Button>
     </div>
   </section>;
 }
@@ -236,7 +236,7 @@ export function HyperBotToolStep({ approval, settings }: { approval: HyperBotsAp
       <HyperBotToolLogo tool={approval.tool} />
       <strong className="hb-tool-step__title" dir="auto">{title}</strong>
       {!open && <span className={cn('hb-tool-step__snippet', errorLine && 'hb-tool-step__snippet--error')} dir={direction ?? 'auto'}>{snippet}</span>}
-      <span className="hb-tool-step__status"><Status size={13} aria-hidden="true" className={Status === LoaderCircle ? 'motion-safe:animate-spin' : undefined} /><bdi>{status}</bdi></span>
+      <span className="hb-tool-step__status"><Status size={13} aria-hidden="true" className={Status === LoaderCircle ? 'animate-spin' : undefined} /><bdi>{status}</bdi></span>
     </div>
     <div id={detailsId} className="hb-tool-step__details" hidden={!open}>
       {open && <>

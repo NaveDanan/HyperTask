@@ -1317,6 +1317,46 @@
     "controller": {
       "removedCredential": "A password or code was removed before sending. Use the secure card to save it.",
       "openRoomForReply": "Open the room to use this interactive reply."
+    },
+    "cot": {
+      "thinking": "Thinking",
+      "working": "Working",
+      "thoughtFor": "Thought for {duration}",
+      "workedFor": "Worked for {duration}",
+      "activityRegion": "Agent reasoning and steps",
+      "togglePlan": "Toggle working plan",
+      "toggleDiff": "Toggle details",
+      "group": {
+        "explore": "Explored files",
+        "exploring": "Exploring files…",
+        "edit": "Edited files",
+        "editing": "Editing files…",
+        "command": "Ran commands",
+        "running": "Running commands…",
+        "action": "Ran actions",
+        "acting": "Running actions…",
+        "clauseExplore": "explored files",
+        "clauseEdit": "edited files",
+        "clauseCommand": "ran commands",
+        "clauseAction": "ran actions"
+      },
+      "verb": {
+        "analyzed": "Analyzed",
+        "inspected": "Inspected",
+        "listed": "Listed",
+        "searched": "Searched",
+        "edited": "Edited",
+        "created": "Created",
+        "deleted": "Deleted",
+        "moved": "Moved",
+        "ran": "Ran",
+        "running": "Running",
+        "read": "Read"
+      },
+      "failed": "Failed",
+      "denied": "Declined",
+      "retrying": "Retrying ({attempt}/{max})…",
+      "workspaceFiles": "workspace files"
     }
   }
 }
