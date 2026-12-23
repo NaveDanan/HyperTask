@@ -1,0 +1,98 @@
+import { app, dialog, type BrowserWindow } from 'electron';
+import { randomUUID } from 'node:crypto';
+import { createReadStream, createWriteStream } from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { HyperAppError, type HyperAppBytes } from '@shared/HyperAppCapabilities/HyperAppCapability';
+import { HYPER_APP_SAVE_GESTURE_MS, HYPER_APP_SAVE_TYPES, hyperAppFiles } from '@shared/HyperAppCapabilities/HyperAppFilesContract';
+import { hyperBotSafeCsv } from '../HyperBotSpreadsheetSafety';
+import { hyperAppRetry } from './HyperAppGrants';
+import { hyperAppMain } from './HyperAppMain';
+
+/** CSV and TSV are rewritten so no cell starts a formula; larger text files are refused. */
+const TEXT_TABLE_BYTES = 128 * 1024 * 1024;
+const FORMULA = /^[\s\uFEFF]*[=+@-]|^[\t\r\n]|^sep\s*=/i, NUMBER = /^-(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+/** TSV cells that would start a formula get a leading apostrophe (hyperBotSafeCsv does the same for CSV). */
+export function hyperAppSafeTsv(source: string) {
+  return source.split(/(\r?\n)/).map((part, index) => index % 2 ? part : part.split('\t').map(cell => FORMULA.test(cell) && !NUMBER.test(cell) ? "'" + cell : cell).join('\t')).join('');
+}
+
+const inside = (parent: string, child: string) => {
+  const relative = path.relative(parent.toLowerCase(), child.toLowerCase());
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+};
+async function realDirectory(target: string) {
+  const real = await fsp.realpath(target).catch(() => undefined);
+  return real ?? path.join(await fsp.realpath(path.dirname(target)), path.basename(target));
+}
+
+/**
+ * Copies staged bytes to the path the person chose: an allowed type (checked on the final path), never inside
+ * HyperTask's own data, formulas neutralised in CSV/TSV, written through a temporary file, marked as coming from
+ * outside this computer on Windows, and never opened.
+ */
+export async function hyperAppSaveCopy(source: HyperAppBytes, target: string, support: string, signal: AbortSignal) {
+  const extension = path.extname(target).slice(1).toLowerCase();
+  if (!(HYPER_APP_SAVE_TYPES as readonly string[]).includes(extension)) throw new HyperAppError('unsupportedType');
+  const real = await realDirectory(target);
+  const supportReal = await fsp.realpath(support).catch(() => path.resolve(support));
+  if (inside(supportReal, real) || inside(path.resolve(support), path.resolve(target))) throw new HyperAppError('notHere');
+  signal.throwIfAborted();
+  const partial = path.join(path.dirname(target), `.${path.basename(target)}.${randomUUID()}.part`);
+  try {
+    if (extension === 'csv' || extension === 'tsv') {
+      if (source.size > TEXT_TABLE_BYTES) throw new HyperAppError('fileTooLarge');
+      const text = await fsp.readFile(source.path, 'utf8');
+      let safe: string;
+      try { safe = extension === 'csv' ? hyperBotSafeCsv(text) : hyperAppSafeTsv(text); } catch { throw new HyperAppError('unsupportedType'); }
+      signal.throwIfAborted();
+      await fsp.writeFile(partial, safe, { flag: 'wx', signal });
+    } else {
+      await pipeline(createReadStream(source.path), createWriteStream(partial, { flags: 'wx' }), { signal });
+    }
+    signal.throwIfAborted();
+    await hyperAppRetry(() => fsp.rename(partial, target));
+  } catch (error) {
+    await fsp.rm(partial, { force: true }).catch(() => {});
+    throw error;
+  }
+  if (process.platform === 'win32') await fsp.writeFile(target + ':Zone.Identifier', '[ZoneTransfer]\r\nZoneId=3\r\n').catch(() => {});
+}
+
+/** The files capability in main. This version: `files.save`, a copy through the system Save dialog. */
+export const hyperAppFilesMain = hyperAppMain(hyperAppFiles, services => {
+  const open = new WeakSet<BrowserWindow>();
+  return {
+    handlers: {
+      'files.save': {
+        // The Save dialog is the person's own choice: no card, but only right after a click in the app.
+        permission: () => ({ ask: 'never', gesture: { ms: HYPER_APP_SAVE_GESTURE_MS, on: 'call' } }),
+        draft: 'run',
+        preview: 'refuse',
+        async run({ name, data }, call) {
+          const window = services.window();
+          if (!window || window.isDestroyed()) throw new HyperAppError('unavailable');
+          if (open.has(window)) throw new HyperAppError('busy');
+          open.add(window);
+          let chosen: Electron.SaveDialogReturnValue;
+          try {
+            const extension = path.extname(name).slice(1).toLowerCase();
+            const known = (HYPER_APP_SAVE_TYPES as readonly string[]).includes(extension);
+            chosen = await dialog.showSaveDialog(window, {
+              defaultPath: path.join(app.getPath('downloads'), name),
+              filters: known ? [{ name: extension.toUpperCase(), extensions: [extension] }] : [],
+              properties: ['createDirectory', 'showOverwriteConfirmation'],
+            });
+          } finally { open.delete(window); }
+          // The app may have been closed or the call cancelled while the dialog was open: write nothing then.
+          call.signal.throwIfAborted();
+          if (chosen.canceled || !chosen.filePath) return { saved: false };
+          await hyperAppSaveCopy(data, chosen.filePath, services.supportDirectory, call.signal);
+          return { saved: true, name: path.basename(chosen.filePath) };
+        },
+      },
+    },
+  };
+});

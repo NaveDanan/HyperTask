@@ -45,8 +45,11 @@ export type HyperDesktopOverlayEvent =
   | { type: 'trigger'; source: 'hotkey' | 'tray' | 'ipc' }
   | { type: 'hidden' };
 
-/** `view`: open a workspace page (viewId) in the main window, e.g. when a bot opens a page for the owner. */
-export type HyperDesktopMainRoute = 'hyper-bots' | 'settings' | 'view';
+/**
+ * `view`: open a workspace page (viewId) in the main window, e.g. when a bot opens a page for the owner.
+ * `hyper-apps`: open an app (appId in workspaceId), e.g. from an app's notification.
+ */
+export type HyperDesktopMainRoute = 'hyper-bots' | 'settings' | 'view' | 'hyper-apps';
 
 /** Owner settings a bot changed in the core: the main window re-reads them (it caches them). The event carries no values. */
 export type HyperDesktopSettingsScope = 'appearance' | 'notifications';
@@ -57,6 +60,8 @@ export type HyperDesktopMainEvent = {
   roomId?: string;
   settingsPage?: string;
   viewId?: string;
+  appId?: string;
+  workspaceId?: string;
 } | { type: 'reload-settings'; scope: HyperDesktopSettingsScope };
 
 export interface HyperDesktopOpenMainTarget {
@@ -64,6 +69,8 @@ export interface HyperDesktopOpenMainTarget {
   roomId?: string;
   settingsPage?: string;
   viewId?: string;
+  appId?: string;
+  workspaceId?: string;
 }
 
 export interface HyperDesktopOverlayBounds {

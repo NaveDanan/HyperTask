@@ -2,13 +2,14 @@ import { hyperText } from './HyperTheatreState';
 import { hyperToast } from './HyperTheatreOverlayStore';
 
 /**
- * File helpers over the bridge: `saveFile`, `removeBackground` and `useAttachments().blob`.
- * The host methods (`hyper.files.save`, `hyper.vision.cutout`) may be absent; then the helpers
- * show a calm toast and resolve false / reject, and the app keeps working.
+ * File helpers over the bridge: `removeBackground`, `useAttachments().blob` and Blob conversion
+ * (`saveFile` lives with the files capability, capabilities/HyperAppSdkFiles.tsx).
+ * The host method `hyper.vision.cutout` may be absent or unavailable; then the helper
+ * shows a calm toast and rejects, and the app keeps working.
  * connect-src is 'none', so data: and blob: URLs are decoded here instead of fetched.
  */
 interface FilesBridge {
-  files?: { read?(id: string, options?: { maxSize?: number }): Promise<unknown>; save?(args: { name: string; data: Blob }): Promise<unknown> };
+  files?: { read?(id: string, options?: { maxSize?: number }): Promise<unknown>; save?: unknown };
   vision?: { cutout?(args: { data: Blob }): Promise<unknown> };
 }
 const bridge = () => (window as unknown as { hyper?: FilesBridge }).hyper;
@@ -80,25 +81,6 @@ export async function hyperToBlob(data: unknown, name = ''): Promise<Blob> {
   throw new Error('Use a Blob, a canvas, a Uint8Array or a string.');
 }
 
-const cleanName = (name: unknown) => String(name ?? '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').trim().slice(0, 120) || 'file';
-
-/** Opens the system Save dialog. Resolves false when the person cancels or saving is unavailable. */
-export async function hyperSaveFile(name: unknown, data: unknown): Promise<boolean> {
-  const fileName = cleanName(name);
-  const save = bridge()?.files?.save;
-  if (typeof save !== 'function') { hyperToast(hyperText('saveUnavailable')); return false; }
-  try {
-    const blob = await hyperToBlob(data, fileName);
-    const result = await save.call(bridge()!.files, { name: fileName, data: blob }) as { saved?: unknown; name?: unknown } | null;
-    if (!result?.saved) return false;
-    hyperToast(`${hyperText('savedFile')} ${typeof result.name === 'string' && result.name ? result.name : fileName}`);
-    return true;
-  } catch {
-    hyperToast(hyperText('saveFileFailed'), { tone: 'danger' });
-    return false;
-  }
-}
-
 /** Background removal on this device. Resolves a PNG with a transparent background, or rejects after a toast. */
 export async function hyperRemoveBackground(source: unknown): Promise<Blob> {
   const cutout = bridge()?.vision?.cutout;
@@ -112,7 +94,7 @@ export async function hyperRemoveBackground(source: unknown): Promise<Blob> {
     if (!(result?.data instanceof Blob)) throw new Error('No image came back.');
     return result.data;
   } catch (error) {
-    hyperToast(hyperText('cutoutFailed'));
+    hyperToast(hyperText((error as { code?: unknown } | null)?.code === 'unavailable' ? 'cutoutUnavailable' : 'cutoutFailed'));
     throw error instanceof Error ? error : new Error('Background removal failed.');
   }
 }

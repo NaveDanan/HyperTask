@@ -177,6 +177,8 @@ const api: HypertaskApi = {
     build: input => ipcRenderer.invoke(Apps.build, input),
     cancel: id => ipcRenderer.invoke(Apps.cancel, id),
     onProgress: listener => on(Apps.progress, listener),
+    capability: op => ipcRenderer.invoke(Apps.capability, op),
+    onCapability: listener => on(Apps.capabilityEvent, listener),
   },
   hyperBots: {
     stopRun: args => ipcRenderer.invoke(B.StopRun, args),

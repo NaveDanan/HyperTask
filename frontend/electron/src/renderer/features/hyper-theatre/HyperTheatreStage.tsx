@@ -4,6 +4,7 @@ import { useHyperDirection, useTr } from '@/i18n';
 import { HYPER_THEATRE_ERROR_LIMIT, hyperTheatreMessage, type HyperTheatrePickMessage } from '@shared/HyperTheatre/HyperTheatreMessages';
 import { HyperAppCodeRuntime } from '@/features/hyper-apps/HyperAppCodeRuntime';
 import type { HyperAppSession } from '@/features/hyper-apps/HyperAppSession';
+import type { HyperAppIdentity } from '@/features/hyper-apps/capabilities/HyperAppForwarder';
 import { hyperTheatreErrors, hyperTheatrePromote, hyperTheatreStack, hyperTheatreStackStart, type HyperTheatreFocus } from './HyperTheatreStudio';
 import './HyperTheatre.css';
 
@@ -13,8 +14,10 @@ export const HYPER_THEATRE_SWAP_MS = 5000;
 interface Frame { frame: HTMLIFrameElement; channel: string; received: number; ready: boolean; errors: { message: string; at?: string }[] }
 
 export function HyperTheatreStage({ source, session, locale, streaming = false, writable = !streaming, picking = false,
-  onPicked, onPickEnd, onFix, toolbar }: {
+  onPicked, onPickEnd, onFix, toolbar, app }: {
   source: string; session: HyperAppSession; locale: string; streaming?: boolean; writable?: boolean;
+  /** The app, for capability calls (docs/HYPER_CAPABILITIES.md); every layer serves them for the same app. */
+  app?: HyperAppIdentity;
   /** Point mode: the visible app outlines what is hovered and reports the next click. */
   picking?: boolean; onPicked?: (focus: HyperTheatreFocus) => void; onPickEnd?: () => void;
   /** Shows the "Fix it" bar for runtime errors of the visible app. Omit to hide it. */
@@ -104,7 +107,7 @@ export function HyperTheatreStage({ source, session, locale, streaming = false, 
       {layers.map(layer => {
         const pending = layer.id !== shownId;
         return <div key={layer.id} className="ht-layer" data-pending={pending || undefined} aria-hidden={pending || undefined} inert={pending}>
-          <HyperAppCodeRuntime source={layer.source} session={session} locale={locale} streaming={streaming} writable={writable}
+          <HyperAppCodeRuntime source={layer.source} session={session} locale={locale} streaming={streaming} writable={writable} app={app}
             onFrame={(frame, channel) => attach(layer.id, frame, channel)} />
         </div>;
       })}

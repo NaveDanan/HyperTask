@@ -5,7 +5,7 @@ import { HYPER_THEATRE_FONTS } from './HyperTheatreGenerated/HyperTheatreFonts';
 import { HYPER_THEATRE_ICONS } from './HyperTheatreGenerated/HyperTheatreIcons';
 import { HYPER_THEATRE_RUNTIME, HYPER_THEATRE_RUNTIME_CSS } from './HyperTheatreGenerated/HyperTheatreRuntime';
 
-it('generated assets match their sources (node scripts/HyperTheatreAssets.mjs --check)', () => {
+it('committed icons and fonts match their sources (node scripts/HyperTheatreAssets.mjs --check)', () => {
   const script = path.resolve(__dirname, '../../scripts/HyperTheatreAssets.mjs');
   expect(() => execFileSync(process.execPath, [script, '--check'], { cwd: path.resolve(__dirname, '../..'), stdio: 'pipe' })).not.toThrow();
 }, 180_000);

@@ -1,0 +1,235 @@
+# HyperTheatre app capabilities
+
+Version 3 apps (HyperTheatre) run in a sandboxed frame with no network and no file system. Everything outside the
+frame that an app may do goes through a **capability**: a small, self-contained module that declares its methods in a
+contract, implements them in the main process, and exposes them to app code through the `hyper` SDK. A shared core,
+the **capability host**, does everything a capability should not repeat: sessions, permission questions, stored
+answers, recent-click checks, draft and preview rules, time limits, cancellation, moving bytes, Save app / Cancel /
+Delete, and account changes.
+
+This document is the contract for writing a capability. Paths are under `frontend/electron/`.
+
+## 1. Files
+
+Each capability `<N>` (`Files`, `Database`, `Documents`, `Vision`, `Ai`, `Reminders`, `Data`, `Internet`; ids
+`files database documents vision ai reminders data internet`) owns exactly these files:
+
+| File | Holds |
+|---|---|
+| `src/shared/HyperAppCapabilities/HyperApp<N>Contract.ts` | the contract (section 2) |
+| `src/main/HyperAppCapabilities/HyperApp<N>.ts` | the main-process module (section 3) |
+| `src/renderer/features/hyper-theatre/runtime/capabilities/HyperAppSdk<N>.tsx` | the SDK exports (section 7) |
+| `src/renderer/i18n/areas/HyperAppsCap<N>.{en-US,he}.json` | host strings, keys `hyperApps.cap.<id>.*` |
+| `src/shared/HyperAppCapabilities/notices/<id>.txt` | third-party notices, when the capability bundles a dependency |
+
+`HyperApp{Database,Document,Vision}Worker.ts` exist as empty worker entries already listed in `electron.vite.config.ts`.
+
+The core files (`HyperAppCapability.ts`, `HyperAppCapabilityIndex.ts`, `HyperAppHost.ts`, `HyperAppGrants.ts`,
+`HyperAppTransfer.ts`, `HyperAppMain.ts`, `HyperAppMainIndex.ts`, `HyperAppSdkIndex.ts`, `HyperAppInvoke.ts`, the
+forwarder, consent bar and access panel) list every capability already. A capability edits none of them. If it
+needs something the core lacks, that is a separate core change that lands first.
+
+## 2. Contract
+
+```ts
+export const hyperAppReminders = hyperAppContract({
+  id: 'reminders',
+  methods: {
+    'remind.set': { args: z.strictObject({ key: z.string().max(80), at: z.number(), title: z.string().max(80) }) },
+  },
+  concurrency: 4,          // optional: calls of this capability running at once, across all apps
+  manifest: [{ name: 'useReminders', signature: 'useReminders(): {items, set(key, {at, title}), remove(key)}' }],
+  prompt: 'Reminders: ...',  // model rules, one block
+  aliases: { notify: 'useReminders' },            // optional: names the model may guess -> the real export
+  packageHints: [[/^node-cron$/, "Use useReminders() from 'hyper'."]],  // optional
+  keys: { useTable: 'db:' },                       // optional: saved-data hooks and their key prefix
+  mock: { 'remind.set': (args, state) => true },   // checker stand-in, see below
+});
+```
+
+- **Method names** are `<area>.<verb>` (`/^[a-z]+\.[a-zA-Z]+$/`), unique across capabilities, and never one of the
+  ten version 1 bridge methods (`context`, `storage.get|set|delete`, `files.list|read|pick`, `project.tasks|files|read`)
+  or the reserved `host.*`.
+- **`args`** is a zod schema; the host parses every call with it. Use `z.strictObject`. A Blob argument is
+  `hyperAppBytes(maxBytes)`; an oversized Blob answers `tooLarge`.
+- **`timeoutMs`** limits running time (default 30 s, `0` = none). Waiting for the person or for a concurrency lane
+  does not count. **`jsonBytes`** limits the JSON part of the arguments (default 2 MiB, at most 16 MiB; Blobs do not count).
+- **`manifest`** entries become exports of the `hyper` module. `hidden: true` keeps an export working but out of the
+  model's list.
+- **`mock`** is turned into source text for the checkers' host page, so it must be a self-contained arrow function:
+  no imports, no outer variables. `state` is one object per capability that lives as long as the checker page.
+  Returning `undefined` answers `null`.
+- A method declared in a contract is **served**: the host requires a handler for it, and the app client builds
+  `hyper.<area>.<verb>` for it. Declaring a method is what switches it on in apps (section 6).
+
+## 3. Main module
+
+```ts
+export const hyperAppRemindersMain = hyperAppMain(hyperAppReminders, services => ({
+  handlers: {
+    'remind.set': {
+      permission: () => ({ ask: 'once', grant: 'notify', label: { key: 'hyperApps.cap.reminders.grant' },
+        card: { title: { key: 'hyperApps.cap.reminders.ask', values: {} } }, gesture: { ms: 300_000, on: 'prompt' } }),
+      draft: (args, call) => { call.memory.set(args.key, args); return true; },
+      preview: 'refuse',
+      async run(args, call, prepared) { /* ... */ return true; },
+    },
+  },
+  start({ dir }) {}, stop() {}, forget: async app => {}, revoked: async (app, grant) => {},
+  panel: async app => [], act: async (app, row, action, value) => {},
+}));
+```
+
+### Handler
+
+| Field | Meaning |
+|---|---|
+| `permission` | `'silent'`, or a function of `(args, call)` returning a **need** or `null` (nothing needed) |
+| `draft` | while the app is being edited: `'run'`, `'refuse'` (answers `notInPreview`), or a function that simulates the effect and whose result is the reply |
+| `preview` | while a build streams or the app is unpublished: same choices; preview never asks |
+| `run(args, call, prepared)` | does the work; may return `HyperAppBytes` anywhere in its value |
+
+A handler declares what it needs and never checks permission itself. It checks `call.signal` after every wait (a
+dialog, the network, a worker) and before every side effect.
+
+### Needs
+
+| Need | The host |
+|---|---|
+| `{ask:'never', gesture:{ms, on:'call'}}` | asks nothing; refuses with `needsClick` unless the person clicked in the app within `ms` |
+| `{ask:'once', grant, label, card, gesture?}` | asks once per app with `card`; stores the answer under `grant` (`label` names it in the access panel) |
+| `{ask:'every', card, gesture?}` | asks with `card` for every call |
+
+`gesture.on: 'call'` requires the recent click for every call; `'prompt'` only when a question would be shown.
+`prepared` is passed to `run` unchanged (for example, what the card showed). The card's third button
+(`card.other`) runs the call with `call.answer === 'other'`.
+
+Calls waiting on the same grant share one card. Closing the card refuses the call without storing anything.
+
+### Call context (`HyperAppCall`)
+
+`appId`, `key`, `dir` (the app's folder), `draft` (the draft's staging folder), `accountDir`, `sessionId`, `name`
+(the method), `appName`, `locale`, `mode`, `workspaceId`, `tmp` (a scratch folder removed with the session),
+`signal`, `answer`, `memory` (per-app memory of the current draft), `progress({fraction?, label?, data?})`,
+`emit(event, data)` (to every open session of the app), `granted(prefix)` (allowed grants starting with `prefix`),
+`usage()` (bytes used by the app across capabilities).
+
+`signal` aborts on cancel, session close, timeout, revoke of the grant the call used, Save app / Cancel / Delete
+(after a 5 s grace), account switch and quit.
+
+### Lifecycle hooks
+
+| Hook | When |
+|---|---|
+| `commit(app)` | Save app: make the draft's state the app's. Safe to retry |
+| `discard(app)` | Cancel, reload or close of an unsaved draft |
+| `dirty(app)` | whether the draft holds unsaved changes (drives the unsaved-changes guard) |
+| `forget(app)` | the app was deleted: remove state kept outside `app.dir` |
+| `usage(app)` | bytes on disk |
+| `revoked(app, grant)` | a stored answer was removed in the access panel |
+| `panel(app)` / `act(app, row, action, value?)` | rows and actions in the access panel |
+| `start({dir})` / `stop()` | an account is signed in / quit or account switch |
+
+### Services (`HyperAppServices`)
+
+`supportDirectory`, `request` (the core), `botIdentity`, `currentSpace`, `contacts`, `unprotect`, `fetch`,
+`reservedHosts` (hosts an app may never reach), `window`, `openApp(workspaceId, appId)`.
+
+## 4. Storage
+
+```
+<support>/hyper_apps/<account>/<workspace>/<appId>/   the app's folder (app.dir); grants.json lives here
+<support>/hyper_apps/.staging/<account>/<workspace>/<appId>/   the draft (app.draft); wiped at start
+<support>/hyper_apps/.staging/sessions/<id>/{tmp,up}/   per-session scratch and uploads
+<support>/hyper_apps/.trash/                           folders of deleted apps, removed in the background
+```
+
+`<account>` and `<workspace>` are the first 32 hex digits of a SHA-256 of the signed-in account and the workspace id.
+Delete writes a `.deleted` marker before anything else, so an interrupted delete is finished at the next start.
+
+## 5. Modes
+
+| Mode | When | Asks | Writes |
+|---|---|---|---|
+| `saved` | the published app | yes | the app's own state |
+| `draft` | being edited, not saved | yes; a new answer lasts for the draft and is stored on Save app; stored answers count | staged, made real by `commit` |
+| `preview` | a build is streaming or the app is unpublished | never (`notInPreview`) | a throwaway place |
+
+## 6. Bridge and bytes
+
+The frame and the host renderer talk over `postMessage` (bridge version 1, additive). A version 3 app's client gets
+`hyper.invoke(method, args, {signal?, onEvent?})` and one function per served method, `hyper.<area>.<verb>(args, options)`.
+Versions 1 and 2 keep their ten methods and get nothing new; any other method answers `unavailable`.
+
+The SDK's `can` booleans (for example `can.saveFile`) read whether these functions exist, so a control appears only
+when this HyperTask serves its method.
+
+- No client timer: the host answers every call, including a cancel. Aborting `signal` sends `host.cancel`.
+- `onEvent` receives `progress({data})`; `hyper.on(event, listener)` receives `emit` events.
+- Blobs travel as Blobs: the host renderer uploads them to main in 8 MiB slices before the call and reads result
+  bytes back the same way. A Blob may be up to 1 GiB; a session may stage up to 2 GiB and needs 1 GiB of free disk
+  beyond that. Main only ever sees `HyperAppBytes` it staged itself; app data cannot name a file.
+- The JSON part of a message is capped at 16 MiB.
+- Before app code runs, the client hands the host a MessagePort that reports trusted pointer presses and Enter/Space,
+  so the host knows when the person last acted in the app. App code cannot reach it.
+
+## 7. SDK
+
+`HyperAppSdk<N>.tsx` exports `export const sdk = { ... }`; `HyperAppSdkIndex.ts` merges every capability into the
+`hyper` module. SDK files must not import a contract (that would pull zod into the frame bundle).
+
+- Call methods with `hyperInvoke(method, args, options)` from `HyperAppInvoke.ts`; listen with `hyperOn(event, listener)`.
+- `hyperInvokeToast(error)` shows localized text for core error codes; a capability shows its own codes itself.
+- In-frame strings live in a local `{en, he}` object in the SDK file. In-frame styles go in a `.css` next to it,
+  using `--hy-*` tokens.
+- `hyperFileBlob(source, name)` (from `HyperAppSdkFiles.tsx`) turns a file, an attachment, a canvas, bytes or text
+  into a Blob for a method argument.
+
+## 8. Errors
+
+A failed call answers `{ok:false, error:<code>}` and the SDK rejects with an Error whose `code` is that code. Core codes:
+
+| Code | Meaning |
+|---|---|
+| `unavailable` | method not served here, session gone, or signed out / workspace changed |
+| `badRequest` | the arguments failed the schema or the message was malformed |
+| `denied` | the person refused, or a stored refusal |
+| `needsClick` | the method needs a recent click in the app |
+| `notInPreview` | not available while the app is being built or edited |
+| `busy` | too many calls at once |
+| `tooLarge` | a Blob or the JSON is over the limit |
+| `diskFull` | not enough free disk to stage the bytes |
+| `cancelled` | the call was cancelled or the app closed |
+| `timeout` | the method ran past its time limit |
+| `failed` | anything unexpected (details go to the log, not to the app) |
+
+A capability adds its own codes freely (`throw new HyperAppError('dbFull')`).
+
+## 9. Checkers and the model
+
+- `hyperAppMockScript()` answers every capability method from the contracts' mocks in the checkers' host page.
+  Checkers never run main handlers.
+- `hyperAppPromptRules()` joins every contract's `prompt`; hidden manifest entries are left out of the model's list.
+- The compiler merges `aliases`, `packageHints` and `keys`. A literal first argument of a `keys` hook joins the app's
+  saved keys as prefix + name, like `useCollection`.
+
+## 10. Host interface
+
+The access panel (the shield button on an app) lists what the app may do, the disk it uses, the answers it was given
+with Remove access / Ask again, and each capability's `panel` rows. The consent bar above the frame shows one question
+at a time per app, with buttons that ignore clicks for the first 600 ms.
+
+## 11. Capabilities
+
+| Capability | Adds |
+|---|---|
+| files | `files.save {name, data}` -> `{saved, name?}`: the system Save dialog, needs a recent click, refused in preview. Allowed types are checked on the final chosen path: `pdf xlsx docx pptx csv tsv txt md json xml ics vcf png jpg jpeg webp gif mp3 wav mp4 webm zip`. CSV and TSV cells that would start a formula are neutralised. Never inside HyperTask's own data. The file is marked as downloaded on Windows and never opened. Errors `unsupportedType notHere fileTooLarge`. Next: the app's file library (`library.*`, `useFiles`, `FileDrop`) |
+| database | a per-app SQLite database: `db.query`, `db.write`, `db.schema`, `useTable` |
+| documents | Excel, Word, CSV and PDF: read, make and edit documents |
+| vision | `vision.cutout {data}` -> `{data}` for `removeBackground` |
+| ai | `ai.run`, `useAI` through the configured model, asked once per app |
+| reminders | `remind.set`, `remind.list`, `remind.cancel`, `useReminders`; notifications while HyperTask runs (none after Quit; missed ones are reported at the next start) |
+| data | `data.read`, `data.write` over HyperTask tasks, events, projects and contacts; each write is confirmed |
+| internet | `net.fetch` through a broker: one origin at a time, asked once per origin |
+
+Each capability states its limits, error codes and panel rows in its contract and SDK file.

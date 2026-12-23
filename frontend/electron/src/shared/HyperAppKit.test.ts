@@ -10,6 +10,12 @@ it('validates parent replies and delivers local form actions without navigation'
   hyperAppClient(channel, 'null');
   try {
     const api = (window as unknown as { hyper: { context(): Promise<unknown> } }).hyper;
+    // Versions 1 and 2 (no capabilities flag): no capability methods and no gesture port.
+    const surface = api as unknown as { invoke?: unknown; files: Record<string, unknown>; vision?: unknown };
+    expect(surface.invoke).toBeUndefined();
+    expect(surface.vision).toBeUndefined();
+    expect(Object.keys(surface.files).sort()).toEqual(['list', 'pick', 'read']);
+    expect(vi.mocked(parentWindow.postMessage)).not.toHaveBeenCalled();
     let replied = false;
     const result = api.context().then(value => { replied = true; return value; });
     const request = vi.mocked(parentWindow.postMessage).mock.calls[0][0];

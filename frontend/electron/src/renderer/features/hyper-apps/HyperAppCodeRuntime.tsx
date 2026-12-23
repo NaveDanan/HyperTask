@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { hyperAppBridgeMessage, hyperAppStorageMutation, hyperParseAppCode, type HyperAppBridgeRequest } from '@shared/HyperAppCode';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { hyperAppBridgeRead, hyperAppStorageMutation, hyperParseAppCode, type HyperAppBridgeRequest } from '@shared/HyperAppCode';
+import { HyperAppConsent } from './capabilities/HyperAppConsent';
+import { HyperAppForwarder, type HyperAppForwarderState, type HyperAppIdentity } from './capabilities/HyperAppForwarder';
 import { HYPER_APP_SANDBOX } from '@shared/HyperAppSandbox';
 import type { HyperAppSession } from './HyperAppSession';
 import { hyperAppAccept } from './useHyperAppFiles';
@@ -19,12 +21,21 @@ async function hyperAppImageDataUrl(blob:Blob,maxSize?:number){
   const bitmap=await createImageBitmap(blob);
   try{const scale=Math.min(1,maxSize/Math.max(bitmap.width,bitmap.height));if(scale===1)return dataUrl(blob);const canvas=new OffscreenCanvas(Math.round(bitmap.width*scale),Math.round(bitmap.height*scale)),context=canvas.getContext('2d');if(!context)throw Error('Image canvas unavailable');context.drawImage(bitmap,0,0,canvas.width,canvas.height);return dataUrl(await canvas.convertToBlob({type:'image/webp',quality:.85}));}finally{bitmap.close();}
 }
-export function HyperAppCodeRuntime({ source, session, locale, streaming, writable = !streaming, onFrame }: {
-  source: string; session: HyperAppSession; locale: string; streaming?: boolean; writable?: boolean;
+/**
+ * Runs a code app in its sandboxed frame and serves its bridge. `app` identifies the app for capability calls
+ * (docs/HYPER_CAPABILITIES.md); without it, and for versions 1 and 2, capability methods answer `unavailable`.
+ */
+export function HyperAppCodeRuntime({ source, session, locale, streaming, writable = !streaming, app, onFrame }: {
+  source: string; session: HyperAppSession; locale: string; streaming?: boolean; writable?: boolean; app?: HyperAppIdentity;
   /** Called with the frame element and its channel each time a sandbox page is assigned (HyperTheatre stage). */
   onFrame?: (frame: HTMLIFrameElement, channel: string) => void;
 }) {
   const { tr } = hyperAppCatalog(locale === 'he' ? 'he' : 'en-US');
+  // The bridge listener lives as long as the channel; everything it reads that can change sits in refs,
+  // so a theme or language switch never drops a reply the app is waiting for.
+  const translate = useRef(tr); translate.current = tr;
+  const language = useRef(locale); language.current = locale;
+  const identityRef = useRef(app); identityRef.current = app;
   const frame = useRef<HTMLIFrameElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const picked = useRef<(() => void) | undefined>(undefined);
@@ -33,6 +44,9 @@ export function HyperAppCodeRuntime({ source, session, locale, streaming, writab
   const imageCache=useRef(new Map<string,Promise<string>>());
   const [error, fail] = useState('');
   const [theme, setTheme] = useState<'light' | 'dark'>(hyperAppHostTheme);
+  const themeRef = useRef(theme); themeRef.current = theme;
+  const [capability, setCapability] = useState<HyperAppForwarderState>({});
+  const forwarder = useRef<HyperAppForwarder | undefined>(undefined);
   useEffect(() => {
     const input = picker.current;
     const cancel = () => { picked.current?.(); picked.current = undefined; };
@@ -48,6 +62,8 @@ export function HyperAppCodeRuntime({ source, session, locale, streaming, writab
   const kit=useMemo(()=>{const app=hyperParseAppCode(source);return app.version===3?3:hyperAppKitManifest(app.files['app.json'])?2:1;},[source]);
   const identity = useMemo(() => ({}), [source, locale, writable]);
   const draft = useMemo(() => hyperAppPreviewStore(session.data), [identity]);
+  const draftRef = useRef(draft); draftRef.current = draft;
+  const kitRef = useRef(kit); kitRef.current = kit;
   const storage = useRef(session.data); storage.current = writable ? session.data : draft.data;
   const [sandbox, setSandbox] = useState<{ identity: object; url: string; channel: string }>();
   const active = sandbox?.identity === identity ? sandbox : undefined;
@@ -66,13 +82,26 @@ export function HyperAppCodeRuntime({ source, session, locale, streaming, writab
   }, [source, locale, identity, tr]);
   const pushTheme = () => frame.current?.contentWindow?.postMessage({ type: 'hyper-event', channel, event: 'theme', mode: theme, color }, '*');
   useEffect(() => { pushTheme(); }, [channel, theme, color]);
-  useEffect(() => {
-    let live = true, queued = Promise.resolve();
+  useLayoutEffect(() => {
+    if (!channel) return;
+    let live = true, queued = Promise.resolve(), picking = false;
     const used = new Set<string>();
     let count = 0;
+    const post = (message: unknown) => { if (live) frame.current?.contentWindow?.postMessage(message, '*'); };
+    const answer = (id: string, reply: { ok: true; value: unknown } | { ok: false; error: string }) => post({ version: 1, channel, id, ...reply });
+    // Version 3 apps reach capabilities; the host session lives as long as this channel.
+    const gesture: { at?: number; port?: MessagePort } = {};
+    const forward = kitRef.current === 3 && window.hypertask.hyperApps.capability ? new HyperAppForwarder({
+      api: window.hypertask.hyperApps, channel, post, app: () => identityRef.current,
+      locale: () => language.current === 'he' ? 'he' : 'en-US',
+      gestureAge: () => gesture.at === undefined ? undefined : Math.max(0, Date.now() - gesture.at),
+      onState: state => { if (live) setCapability(state); },
+    }) : undefined;
+    forwarder.current = forward;
+    if (identityRef.current) forward?.start();
     const fileInfo = () => current.current.files.files.map(file => ({ id: file.id, name: file.name, type: file.blob.type, size: file.blob.size }));
     async function dispatch(request: HyperAppBridgeRequest) {
-      const { project, files } = current.current;
+      const { project, files } = current.current, tr = translate.current, locale = language.current, theme = themeRef.current;
       if (!permission.current && ['files.pick', 'project.read'].includes(request.method)) throw new Error(tr('hyperApps.previewReadOnly'));
       switch (request.method) {
         case 'context': return { locale, dir: locale === 'he' ? 'rtl' : 'ltr', theme, writable:permission.current, project: project.project ?? null, projectLoading: project.loading, projectError: project.error ?? null };
@@ -82,7 +111,7 @@ export function HyperAppCodeRuntime({ source, session, locale, streaming, writab
         }
         case 'storage.set': case 'storage.delete': {
           const value = hyperAppStorageMutation(storage.current, request);
-          const change = permission.current ? current.current.change : draft.change;
+          const change = permission.current ? current.current.change : draftRef.current.change;
           if (change('hyperCodeStorage', value) === false) throw new Error(tr('hyperApps.storageFailed'));
           storage.current = { ...storage.current, hyperCodeStorage: value };
           return true;
@@ -119,24 +148,51 @@ export function HyperAppCodeRuntime({ source, session, locale, streaming, writab
       }
     }
     const receive = (event: MessageEvent) => {
-      const request = hyperAppBridgeMessage(event, frame.current?.contentWindow ?? null, channel);
-      if (!request || used.has(request.id) || ++count > 200) return;
-      used.add(request.id); if (used.size > 500) used.delete(used.values().next().value!);
-      queued = queued.then(async () => {
-        if (!live) return;
-        let reply;
+      const source = frame.current?.contentWindow ?? null;
+      // The frame's first script hands over a port that reports the person's presses in the app; only the first counts.
+      if (forward && source && event.source === source && event.origin === 'null' && event.data?.type === 'hyper-app-gesture-port' && event.data.channel === channel) {
+        if (!gesture.port && event.ports[0]) { gesture.port = event.ports[0]; gesture.port.onmessage = () => { gesture.at = Date.now(); }; }
+        return;
+      }
+      const read = hyperAppBridgeRead(event, source, channel);
+      if (!read) return;
+      const id = read.kind === 'refuse' ? read.id : read.request.id;
+      if (used.has(id)) return;
+      used.add(id); if (used.size > 500) used.delete(used.values().next().value!);
+      if (++count > 200) return answer(id, { ok: false, error: 'busy' });
+      if (read.kind === 'refuse') return answer(id, { ok: false, error: read.error });
+      if (read.kind === 'generic') {
+        if (!forward) return answer(id, { ok: false, error: 'unavailable' });
+        void forward.call(read.request);
+        return;
+      }
+      const request = read.request;
+      const run = async () => {
+        let reply: { ok: true; value: unknown } | { ok: false; error: string };
         try { reply = { ok: true, value: await dispatch(request) }; }
-        catch (reason) { reply = { ok: false, error: reason instanceof Error ? reason.message : tr('hyperApps.readFailed') }; }
-        if (live) frame.current?.contentWindow?.postMessage({ version: 1, channel, id: request.id, ...reply }, '*');
-      });
+        catch (reason) { reply = { ok: false, error: reason instanceof Error ? reason.message : translate.current('hyperApps.readFailed') }; }
+        answer(request.id, reply);
+      };
+      // Only saved data is serialised; a picker or a slow read never holds it up.
+      if (request.method.startsWith('storage.')) { queued = queued.then(() => (live ? run() : undefined)); return; }
+      if (request.method === 'files.pick') {
+        if (picking) return answer(request.id, { ok: false, error: 'busy' });
+        picking = true; void run().finally(() => { picking = false; });
+        return;
+      }
+      void run();
     };
     const timer = setInterval(() => { count = 0; }, 1000);
     addEventListener('message', receive);
-    return () => { live = false; clearInterval(timer); removeEventListener('message', receive); };
-  }, [channel, locale, theme, tr, draft]);
+    return () => {
+      live = false; clearInterval(timer); removeEventListener('message', receive);
+      forward?.close(); gesture.port?.close(); forwarder.current = undefined; setCapability({});
+    };
+  }, [channel]);
   return <div className="ha-code-app" inert={streaming}>
     <div className="ha-row">{kit===1&&/\bhyper\s*\.\s*files\b/.test(source) && <button onClick={() => picker.current?.click()} disabled={!writable || session.files.working}>{tr('hyperApps.addAppFiles')}</button>}
       {(error || session.files.error) && <span role="alert">{error || tr('hyperApps.' + session.files.error)}</span>}</div>
+    {app && <HyperAppConsent appName={app.name} state={capability} answer={value => forwarder.current?.answer(value)} />}
     <input ref={picker} type="file" multiple accept={hyperAppAccept} hidden onChange={async event => {
       const input = event.target; fail('');
       if (input.files && !await current.current.files.add(Array.from(input.files))) fail(tr('hyperApps.storageFailed'));

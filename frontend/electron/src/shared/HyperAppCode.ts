@@ -72,6 +72,8 @@ export const HyperAppBridgeRequest = z.discriminatedUnion('method', [
   z.strictObject({ ...base, method: z.literal('project.read'), args: z.strictObject({ name: z.string().min(1).max(160) }) }),
 ]);
 export type HyperAppBridgeRequest = z.infer<typeof HyperAppBridgeRequest>;
+/** The ten methods of the original bridge, served by the host renderer without grants. */
+export const HYPER_APP_LEGACY_METHODS: readonly string[] = HyperAppBridgeRequest.options.map(option => option.shape.method.value);
 export function hyperAppBridgeMessage(event: Pick<MessageEvent, 'source' | 'origin' | 'data'>, source: MessageEventSource | null, channel: string) {
   if (!source || event.source !== source || event.origin !== 'null') return;
   try {
@@ -79,6 +81,40 @@ export function hyperAppBridgeMessage(event: Pick<MessageEvent, 'source' | 'orig
     const parsed = HyperAppBridgeRequest.safeParse(event.data);
     if (parsed.success && parsed.data.channel === channel) return parsed.data;
   } catch { /* invalid, non-JSON or oversized messages have no authority */ }
+}
+
+/** A call of a capability method (any `<area>.<verb>` that is not a legacy method), forwarded to main by the host. */
+export interface HyperAppGenericRequest { id: string; method: string; args: unknown }
+export type HyperAppBridgeRead =
+  | { kind: 'legacy'; request: HyperAppBridgeRequest }
+  | { kind: 'generic'; request: HyperAppGenericRequest }
+  /** Not a valid request, but it names this channel and an id: answer it, or the app waits forever. */
+  | { kind: 'refuse'; id: string; error: 'tooLarge' | 'badRequest' };
+const GENERIC_METHOD = /^[a-z]+\.[a-zA-Z]+$/;
+const GENERIC_JSON_BYTES = 16 * 1024 * 1024, GENERIC_BLOB_BYTES = 1024 * 1024 * 1024;
+/**
+ * Reads one message from the app frame. Legacy methods keep their exact schema and size guard. Any other method
+ * name travels generically; its JSON (Blobs excluded) may be 16 MiB and its Blobs 1 GiB in all. A Blob
+ * stringifies to `{}`, so it is measured by its size.
+ */
+export function hyperAppBridgeRead(event: Pick<MessageEvent, 'source' | 'origin' | 'data'>, source: MessageEventSource | null, channel: string): HyperAppBridgeRead | undefined {
+  if (!source || event.source !== source || event.origin !== 'null') return;
+  const data = event.data as { version?: unknown; channel?: unknown; id?: unknown; method?: unknown; args?: unknown } | null;
+  if (!data || typeof data !== 'object' || data.version !== 1 || data.channel !== channel || typeof data.id !== 'string' || !z.uuid().safeParse(data.id).success) return;
+  const id = data.id, method = data.method;
+  if (typeof method === 'string' && HYPER_APP_LEGACY_METHODS.includes(method)) {
+    let size: number;
+    try { size = JSON.stringify(data).length; } catch { return { kind: 'refuse', id, error: 'badRequest' }; }
+    if (size > HYPER_APP_STORAGE_QUOTA + 2048) return { kind: 'refuse', id, error: 'tooLarge' };
+    const parsed = HyperAppBridgeRequest.safeParse(data);
+    return parsed.success ? { kind: 'legacy', request: parsed.data } : { kind: 'refuse', id, error: 'badRequest' };
+  }
+  if (typeof method !== 'string' || !GENERIC_METHOD.test(method) || Object.keys(data).some(key => !['version', 'channel', 'id', 'method', 'args'].includes(key))) return { kind: 'refuse', id, error: 'badRequest' };
+  let bytes = 0, json: string | undefined;
+  try { json = JSON.stringify(data.args ?? {}, (_, value) => typeof Blob !== 'undefined' && value instanceof Blob ? (bytes += value.size, null) : value); }
+  catch { return { kind: 'refuse', id, error: 'badRequest' }; }
+  if ((json?.length ?? 0) > GENERIC_JSON_BYTES || bytes > GENERIC_BLOB_BYTES) return { kind: 'refuse', id, error: 'tooLarge' };
+  return { kind: 'generic', request: { id, method, args: data.args ?? {} } };
 }
 
 export function hyperAppStorageMutation(data: Record<string, unknown>, request: HyperAppBridgeRequest) {

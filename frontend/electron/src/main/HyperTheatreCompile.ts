@@ -6,6 +6,7 @@ import tailwindUtilities from 'tailwindcss/utilities.css?raw';
 import type { HyperAppCode } from '@shared/HyperAppCode';
 import type { HyperTheatreCompiled, HyperTheatreDiagnostic, HyperTheatreIconNode } from '@shared/HyperTheatre/HyperTheatreContract';
 import { HYPER_THEATRE_MANIFEST_NAMES } from '@shared/HyperTheatre/HyperTheatreManifest';
+import { hyperAppCapabilityAliases, hyperAppCapabilityKeys, hyperAppCapabilityPackageHints } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
 import { HYPER_THEATRE_ICONS } from './HyperTheatreGenerated/HyperTheatreIcons';
 
 /*
@@ -27,7 +28,7 @@ const REACT_NAMES = new Set(['useState', 'useEffect', 'useLayoutEffect', 'useIns
   'createRef', 'Component', 'PureComponent']);
 /** lucide-react exports that are not icons (types, helpers). */
 const LUCIDE_NOT_ICONS = new Set(['LucideIcon', 'LucideProps', 'IconNode', 'Icon', 'icons', 'createLucideIcon', 'DynamicIcon', 'LucideProvider', 'IconProps', 'default']);
-/** Hints for packages a model reaches for out of habit. */
+/** Hints for packages a model reaches for out of habit (the core list, then each capability's). */
 const PACKAGE_HINTS: [RegExp, string][] = [
   [/^(@\/|~\/|src\/)?components\/ui\/|^@radix-ui\/|^@headlessui\/|^@mui\/|^antd$|^@chakra-ui\//, "Use the components of 'hyper' (Button, Card, Dialog, Input, Select, Tabs...)."],
   [/^recharts$|^chart\.js|^react-chartjs|^@nivo\/|^victory$|^d3/, "Use Chart (bar, line, area, donut) or Canvas from 'hyper'."],
@@ -39,7 +40,8 @@ const PACKAGE_HINTS: [RegExp, string][] = [
   [/^canvas-confetti$|^react-confetti/, "Use celebrate() from 'hyper'."],
   [/^react-dom(\/client)?$/, "Do not mount the app: App.tsx only needs `export default function App()`; the host renders it."],
   [/^zustand$|^jotai$|^redux|^@reduxjs\//, "Keep state in React, and saved data in useCollection or useStored from 'hyper'."],
-  [/^axios$|^swr$|^@tanstack\//, 'Apps have no network access. Keep data in useCollection or useStored.'],
+  [/^axios$|^swr$|^@tanstack\//, 'Apps cannot fetch directly. Keep data in useCollection or useStored.'],
+  ...hyperAppCapabilityPackageHints(),
 ];
 /** Common invented hyper names mapped to the real export (edit distance cannot find these). */
 const HYPER_ALIASES: Record<string, string> = {
@@ -50,7 +52,10 @@ const HYPER_ALIASES: Record<string, string> = {
   EmptyState: 'Empty', Placeholder: 'Empty', FadeIn: 'Reveal', Animate: 'Reveal', BarChart: 'Chart', LineChart: 'Chart', PieChart: 'Chart', DonutChart: 'Chart', AreaChart: 'Chart',
   useStorage: 'useStored', useLocalStorage: 'useStored', usePersistentState: 'useStored', useStore: 'useCollection', useList: 'useCollection', useRecords: 'useCollection',
   useClock: 'useNow', useTime: 'useNow', notify: 'toast', showToast: 'toast', confirm: 'confirmAction', confetti: 'celebrate', playSound: 'play', clsx: 'cn', classNames: 'cn',
+  ...hyperAppCapabilityAliases(),
 };
+/** Saved-data hooks whose literal first argument names a storage key: hook -> key prefix. */
+const KEY_HOOKS: Record<string, string> = { useCollection: '', useStored: '', ...hyperAppCapabilityKeys() };
 
 let babelModule: Promise<Babel> | undefined;
 async function loadBabel(): Promise<Babel> {
@@ -516,10 +521,10 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
         // `import { useStored as useSaved } from 'hyper'` still names a storage key.
         const binding = t.isIdentifier(callee) ? path.scope.getBinding(callee.name) : undefined;
         if (binding?.path.isImportSpecifier() && binding.path.parent.source.value === 'hyper') name = binding.path.node.imported.name ?? binding.path.node.imported.value;
-        if (name !== 'useCollection' && name !== 'useStored') return;
+        if (!Object.hasOwn(KEY_HOOKS, name)) return;
         const key = t.isStringLiteral(first) ? first.value : t.isTemplateLiteral(first) && first.expressions.length === 0 ? first.quasis[0].value.cooked : undefined;
         if (first) protectedStrings.add(first);
-        if (typeof key === 'string' && key && !key.startsWith('_') && !facts.keys.includes(key)) facts.keys.push(key);
+        if (typeof key === 'string' && key && !key.startsWith('_') && !facts.keys.includes(KEY_HOOKS[name] + key)) facts.keys.push(KEY_HOOKS[name] + key);
       },
       ImportExpression(path: Path) { dynamicImport(path.node); },
       TSImportEqualsDeclaration(path: Path) {

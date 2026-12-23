@@ -1,7 +1,8 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { cn, format, locale, today } from './HyperTheatreFormat';
 import { useAttachments, useCollection, useNow, useProjectTasks, useStored } from './HyperTheatreData';
-import { hyperCan, hyperRemoveBackground, hyperSaveFile } from './HyperTheatreFiles';
+import { hyperCan, hyperRemoveBackground } from './HyperTheatreFiles';
+import { hyperCapabilitySdk } from './capabilities/HyperAppSdkIndex';
 import { hyperConfirm, hyperToast } from './HyperTheatreOverlayStore';
 import { hyperPlay } from './HyperTheatreSound';
 import { Canvas } from './ui/HyperTheatreCanvas';
@@ -12,7 +13,7 @@ import { Card, Grid, Hero, Opening, Row, Stack, Stage, Tabs } from './ui/HyperTh
 import { celebrate } from './ui/HyperTheatreOverlay';
 import { Icon } from './ui/HyperTheatreSlots';
 
-/** The `hyper` module. Its keys are exactly HYPER_THEATRE_MANIFEST (a test checks this). */
+/** The `hyper` module: the core exports, then each capability's. Its keys are exactly HYPER_THEATRE_MANIFEST (a test checks this). */
 export const hyperSdk: Record<string, unknown> = {
   Stage, Hero, Tabs, Card, Stack, Row, Grid, Opening,
   Button, Input, Textarea, Select, Segmented, Switch, Checkbox, Slider, Dialog,
@@ -22,8 +23,8 @@ export const hyperSdk: Record<string, unknown> = {
   confirmAction: (text: unknown) => hyperConfirm(text),
   celebrate,
   play: hyperPlay,
-  saveFile: (name: string, data: Blob | HTMLCanvasElement | Uint8Array | string) => hyperSaveFile(name, data),
   removeBackground: (source: Blob | HTMLCanvasElement | string) => hyperRemoveBackground(source),
   can: hyperCan,
   format, today, locale, cn, motion, AnimatePresence,
+  ...hyperCapabilitySdk,
 };
