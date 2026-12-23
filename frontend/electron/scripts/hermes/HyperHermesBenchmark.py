@@ -1,13 +1,13 @@
-"""Measure concurrent, single-request Hermes workers on keyless OpenCode."""
+"""Measure concurrent, single-request Hermes workers on a qualified route."""
 
 import argparse
 import asyncio
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import signal
 from statistics import median
 import subprocess
@@ -16,6 +16,8 @@ from time import perf_counter
 
 
 MODEL = "nemotron-3.5-super-vl-free"
+LOCAL = "gpt-4.1-2025-04-14"
+WINDOWS = sys.platform == "win32"
 ERRORS = {"rate_limit", "unavailable", "invalid", "timeout", "context", "sandbox", "protocol"}
 METRICS = {"contextWindow", "inferenceMs", "inputTokens", "outputTokens"}
 
@@ -27,7 +29,7 @@ def unique_fields(pairs):
     return fields
 
 
-def validate(status, output, expected):
+def validate(status, output, expected, model):
     invalid = {"error": "protocol"}
     try:
         data = json.loads(output.decode("utf-8"), object_pairs_hook=unique_fields)
@@ -45,7 +47,7 @@ def validate(status, output, expected):
             or not isinstance(data["text"], str)
             or any(type(data[key]) is not int or data[key] < 0 for key in METRICS)):
         return invalid
-    if data["model"] != MODEL:
+    if data["model"] != model:
         return {"error": "model"}
     if data["contextWindow"] < 120_000:
         return {"error": "context"}
@@ -54,32 +56,58 @@ def validate(status, output, expected):
     return {key: data[key] for key in METRICS}
 
 
+@contextmanager
+def worker_tree(worker):
+    if not WINDOWS:
+        try:
+            yield
+        except BaseException:
+            with suppress(ProcessLookupError):
+                os.killpg(worker.pid, signal.SIGKILL)
+            raise
+        return
+
+    # The trusted host waits for stdin before spawning WSL. Group it first so
+    # even a child holding stdout after the host exits cannot stall pipe cleanup.
+    import ctypes
+    from ctypes.wintypes import HANDLE
+
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.CreateJobObjectW.restype = HANDLE
+    job = HANDLE(kernel.CreateJobObjectW(None, None))
+    try:
+        if not job or not kernel.AssignProcessToJobObject(job, HANDLE(worker._handle)):
+            worker.kill()
+            raise OSError("Cannot group worker")
+        yield
+    finally:
+        if job:
+            kernel.TerminateJobObject(job, 1)
+            kernel.CloseHandle(job)
+
+
 async def agent(args, level, index):
     expected = f"HT-{level:02}-{index:02}"
-    request = {"model": MODEL, "text": f"Reply with only this exact code: {expected}"}
+    request = {"model": args.model, "text": f"Reply with only this exact code: {expected}"}
+    command = [sys.executable, "-I", "-B", str(args.worker), "--bundle", str(args.bundle)]
+    if args.loopback_key_file is not None:
+        command.extend(["--loopback-key-file", str(args.loopback_key_file)])
     start = perf_counter()
     try:
         with subprocess.Popen(
-            [sys.executable, "-I", "-B", str(args.worker), "--bundle", str(args.bundle)],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, start_new_session=True,
-            env={"PATH": os.defpath, "LANG": "C.UTF-8"},
-        ) as worker:
-            try:
-                output, _ = await asyncio.to_thread(
-                    worker.communicate, json.dumps(request).encode("utf-8"), timeout=args.timeout,
-                )
-            except BaseException:
-                # Close pipes on exit instead of waiting for EOF from detached descendants.
-                with suppress(ProcessLookupError):
-                    os.killpg(worker.pid, signal.SIGKILL)
-                raise
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            start_new_session=not WINDOWS, creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0,
+            env={"SystemRoot": os.environ["SystemRoot"]} if WINDOWS else {"PATH": os.defpath, "LANG": "C.UTF-8"},
+        ) as worker, worker_tree(worker):
+            output, _ = await asyncio.to_thread(
+                worker.communicate, json.dumps(request).encode("utf-8"), timeout=args.timeout,
+            )
     except subprocess.TimeoutExpired:
         return {"error": "timeout"}
     except OSError:
         return {"error": "launch"}
     latency = (perf_counter() - start) * 1000
-    result = validate(worker.returncode, output, expected)
+    result = validate(worker.returncode, output, expected, args.model)
     return {**result, "latencyMs": latency}
 
 
@@ -94,7 +122,7 @@ async def run(args):
         good = [r for r in results if "error" not in r]
         failures = Counter(r["error"] for r in results if "error" in r)
         report = {
-            "model": MODEL, "level": level, "wallMs": round(elapsed * 1000, 3),
+            "model": args.model, "level": level, "wallMs": round(elapsed * 1000, 3),
             "succeeded": len(good), "failures": failures,
             "requestsPerSecond": None if failures else round(level / elapsed, 6),
             "minContextWindow": min((r["contextWindow"] for r in good), default=None),
@@ -117,16 +145,25 @@ async def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--worker", type=Path, required=True, help="absolute path to HyperHermesWorker.py")
-    parser.add_argument("--bundle", type=Path, required=True, help="absolute prepared assets directory")
+    parser.add_argument("--bundle", type=PurePosixPath, required=True, help="absolute Linux bundle directory")
+    parser.add_argument("--loopback-key-file", type=Path, help=f"absolute native key file for loopback {LOCAL}")
     parser.add_argument("--levels", default="1,2", help="increasing concurrency levels, 1 to 8 (default: 1,2)")
     parser.add_argument("--timeout", type=int, default=180, help="seconds per worker (default: 180)")
     args = parser.parse_args()
-    if not sys.platform.startswith("linux"):
-        parser.error("use Linux or WSL")
+    if WINDOWS:
+        if args.loopback_key_file is None or not os.environ.get("SystemRoot"):
+            parser.error("native Windows requires --loopback-key-file and SystemRoot")
+    elif sys.platform != "linux":
+        parser.error("use Linux, WSL or native Windows")
     if not args.worker.is_absolute() or not args.worker.is_file():
         parser.error("--worker must be an absolute file path")
-    if not args.bundle.is_absolute() or not args.bundle.is_dir():
-        parser.error("--bundle must be an absolute directory path")
+    if (not args.bundle.is_absolute() or ".." in args.bundle.parts
+            or (not WINDOWS and not Path(args.bundle).is_dir())):
+        parser.error("--bundle must be an absolute Linux directory path")
+    key = args.loopback_key_file
+    if key is not None and (not key.is_absolute() or not os.path.isfile(key)):
+        parser.error("--loopback-key-file must be an absolute file path")
+    args.model = LOCAL if key is not None else MODEL
     if not 1 <= args.timeout <= 600:
         parser.error("--timeout must be between 1 and 600 seconds")
     try:
