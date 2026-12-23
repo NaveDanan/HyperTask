@@ -15,7 +15,7 @@ const projects = (count: number): HyperHermesProject[] => Array.from({ length: c
 function evidenceFor({ packets, revision, digest }: HyperHermesReportPlan) {
   const workers = packets.map((packet, index) => ({
     revision, digest, packetId: packet.id, items: packet.projects.map(({ summary }, offset) => ({
-      id: index * 10 + offset + 1, line: 2, text: summary.split('\n')[1],
+      id: index * 10 + offset + 1, line: 2, text: summary.split(/\r?\n/)[1],
     })),
   }));
   const items = workers.flatMap(worker => worker.items.map(({ id, line }) => [id, line]));
@@ -36,7 +36,8 @@ it.each([11, 100, 103, 500])('plans stable, isolated packets for %i approved pro
   expect(plan.packets[0].body).not.toContain('"Project 11"');
   expect(plan.packets[1].body).toContain('"Project 11"');
   expect(plan.verifierBody).toContain('accepted');
-  expect(plan.writerBody).toContain('verifier');
+  expect(plan.writerBody).toContain("verifier's priority order");
+  expect(plan.writerBody).toContain('project names');
   for (const body of [...plan.packets.map(packet => packet.body), plan.verifierBody, plan.writerBody]) {
     expect(Buffer.byteLength(body)).toBeLessThanOrEqual(8192);
     expect(body).toContain(plan.digest);
@@ -49,6 +50,16 @@ it.each([11, 100, 103, 500])('plans stable, isolated packets for %i approved pro
   expect(result).toEqual(projects(count).reverse().map(project => ({
     ...project, summary: project.summary.split('\r\n')[1],
   })));
+});
+
+it('preserves blank paragraph positions without accepting them as updates', () => {
+  const project = { id: 'p', name: 'Project', summary: 'First paragraph.\r\n\r\nSecond paragraph.\n' };
+  const plan = planHyperHermesReport([project], 'r1');
+  const evidence = evidenceFor(plan);
+  expect(() => validateHyperHermesReport(plan, evidence)).toThrow();
+  evidence.workers[0].items[0] = { id: 1, line: 3, text: 'Second paragraph.' };
+  evidence.verifier.items = evidence.writer.items = [[1, 3]];
+  expect(validateHyperHermesReport(plan, evidence)).toEqual([{ ...project, summary: 'Second paragraph.' }]);
 });
 
 it('keeps UUIDs local and refuses packet or summary truncation before dispatch', () => {
@@ -128,6 +139,7 @@ it.each(['en', 'he'] as const)('reads back every selected project in the real %s
     id, name: `פרויקט ${index + 1}`, summary: `עדכון קודם\nהושלם שלב ${index + 1} בהצלחה.`,
   }));
   snapshot[0].summary = 'Previous update\nR&D <QA> "v2" — 98%';
+  if (language === 'he') snapshot[0].name = 'פרויקט — פיתוח & בדיקה';
   const plan = planHyperHermesReport(snapshot, 'r1', language);
   const bytes = await renderHyperHermesReport(plan, evidenceFor(plan));
   expect(Buffer.isBuffer(bytes)).toBe(true);

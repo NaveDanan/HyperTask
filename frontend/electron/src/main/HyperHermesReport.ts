@@ -23,7 +23,8 @@ const singleLine = (limit: number) => z.string().min(1).max(limit).refine(value 
 const sourceLine = singleLine(180);
 const snapshot = z.array(z.strictObject({
   id: singleLine(128), name: singleLine(80),
-  summary: z.string().max(2_000).refine(value => lines(value).every(line => sourceLine.safeParse(line).success)),
+  summary: z.string().max(2_000).refine(value =>
+    value.trim() !== '' && lines(value).every(line => /^[ \t]*$/.test(line) || sourceLine.safeParse(line).success)),
 })).min(1).max(maxProjects);
 
 function digestOf(revision: string, language: string, packets: Packet[]) {
@@ -76,7 +77,7 @@ export function planHyperHermesReport(
     });
     bounded(JSON.stringify({ ...header, packetId: packet.id, items }), 4096);
     const body = instructions(
-      'Collect the most significant weekly update for each project. Select one complete line verbatim. ' +
+      'Collect the most significant weekly update for each project. Select one complete nonblank line verbatim. ' +
       'Return {revision,digest,packetId,items:[{id,line,text}]} once per packet. Include each numeric id exactly once. ' +
       'line is the 1-based index in lines and text is that exact string.',
       { ...header, packetId: packet.id, sources });
@@ -90,8 +91,8 @@ export function planHyperHermesReport(
     'Review the quoted updates for relevance and conflicts. Check contiguous IDs, ten per packet except the last. ' +
     'Return {revision,digest,accepted,items} in priority order. Set accepted to false on any gap or doubt. ' + coverage, manifest);
   const writerBody = instructions(
-    'Only proceed if the verifier accepted this revision and digest. Arrange the verified updates in reading order, ' +
-    'grouping related projects and leading with high priorities. Return {revision,digest,items}. ' + coverage, manifest);
+    "Only proceed if the verifier accepted this revision and digest. Use the verifier's priority order " +
+    'and group related project names together. Return {revision,digest,items}. ' + coverage, manifest);
   return { ...header, language, packets, verifierBody, writerBody };
 }
 
@@ -142,6 +143,9 @@ export function validateHyperHermesReport(plan: HyperHermesReportPlan, evidence:
   });
 }
 
+// U+2028 is excluded from source fields, so even names containing dashes split unambiguously.
+const runBoundary = '\u2028';
+
 // The shared generator emits unnamed, left-to-right text boxes. Only adjust its
 // generated slide XML. English updates need their own run or PowerPoint reorders
 // punctuation and version numbers inside Hebrew paragraphs.
@@ -159,8 +163,8 @@ async function formatSlides(bytes: Buffer, hebrew: boolean) {
             : style.replace('</a:rPr>', '<a:rtl val="0"/></a:rPr>');
           return `<a:r>${properties}<a:t>${part}</a:t></a:r>`;
         };
-        const boundary = text.indexOf(' — ');
-        return boundary < 0 ? run(text) : run(text.slice(0, boundary + 3)) + run(text.slice(boundary + 3));
+        const [name, update] = text.split(runBoundary);
+        return update === undefined ? run(text) : run(name + ' — ') + run(update);
       });
     }
     zip.file(slide.name, xml);
@@ -182,7 +186,7 @@ export async function renderHyperHermesReport(
     const page = projects.slice(i, i + perSlide);
     slides.push({
       title: hebrew ? `דוח שבועי   עמוד ${slides.length + 1} מתוך ${pages}` : `Weekly report   ${slides.length + 1} / ${pages}`,
-      bullets: page.map(project => `${project.name} — ${project.summary}`),
+      bullets: page.map(project => project.name + (hebrew ? runBoundary : ' — ') + project.summary),
       notes: JSON.stringify(page.map(project => project.id)),
     });
   }
@@ -195,7 +199,7 @@ export async function renderHyperHermesReport(
   const actual = await hyperBotExtractDocument(bytes, 'pptx', signal);
   const expected = slides.map(({ title, bullets, notes }, i) =>
     [`Slide ${i + 1}`, title, ...bullets, 'Speaker notes', notes, i + 1].join('\n')).join('\n\n');
-  if (actual.truncated || actual.slides !== slides.length || actual.text !== expected) {
+  if (actual.truncated || actual.slides !== slides.length || actual.text !== expected.replaceAll(runBoundary, ' — ')) {
     throw new Error('Generated weekly report did not match the verified projects.');
   }
   signal.throwIfAborted();
