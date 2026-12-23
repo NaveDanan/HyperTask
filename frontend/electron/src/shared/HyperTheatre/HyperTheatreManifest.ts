@@ -48,6 +48,7 @@ export const HYPER_THEATRE_MANIFEST: HyperTheatreManifestEntry[] = [
   { name: 'play', signature: "play('tap'|'success'|'error'|'pop')" },
   { name: 'saveFile', signature: 'saveFile(name, data:Blob|HTMLCanvasElement|Uint8Array|string): Promise<boolean> (system Save dialog; false if cancelled; the type follows the name, e.g. .png, .jpg, .csv)' },
   { name: 'removeBackground', signature: 'removeBackground(source:Blob|HTMLCanvasElement|string data: or blob: URL): Promise<Blob> (PNG with transparent background, same size, on this device; rejects when unavailable, so catch it)' },
+  { name: 'can', signature: 'can {saveFile, removeBackground} (booleans: whether this HyperTask can do it now; show a control that needs one only when it is true)' },
   { name: 'format', signature: 'format.{number, currency(n, code?), percent(0..1), date, time, relative}' },
   { name: 'today', signature: 'today() (local YYYY-MM-DD)' },
   { name: 'locale', signature: "locale {language, dir}" },

@@ -110,7 +110,7 @@ const STRINGS = {
     loadFailed: 'Could not load saved data. Changes will not be saved.', confirm: 'Confirm', cancel: 'Cancel', close: 'Close',
     stopped: 'This part stopped working', retry: 'Try again', missing: 'Missing component', cannotStart: 'This app could not start',
     opening: 'Setting the stage', mute: 'Mute sounds', unmute: 'Turn sounds on', canvasFailed: 'This drawing stopped',
-    saveUnavailable: 'Saving files is not available here yet.', savedFile: 'Saved', saveFileFailed: 'Could not save the file.',
+    saveUnavailable: 'Saving files is not available here yet.', savedFile: 'Saved', saveFileFailed: 'Could not save the file.', pickFailed: 'Could not add files.',
     cutoutUnavailable: 'Background removal is not available here yet.', cutoutFailed: 'Could not remove the background.',
   },
   he: {
@@ -118,7 +118,7 @@ const STRINGS = {
     loadFailed: 'לא ניתן לטעון את הנתונים השמורים. שינויים לא יישמרו.', confirm: 'אישור', cancel: 'ביטול', close: 'סגירה',
     stopped: 'החלק הזה הפסיק לעבוד', retry: 'נסו שוב', missing: 'רכיב חסר', cannotStart: 'לא ניתן להפעיל את האפליקציה',
     opening: 'מכינים את הבמה', mute: 'השתקת צלילים', unmute: 'הפעלת צלילים', canvasFailed: 'הציור הזה נעצר',
-    saveUnavailable: 'שמירת קבצים עדיין לא זמינה כאן.', savedFile: 'נשמר:', saveFileFailed: 'לא ניתן לשמור את הקובץ.',
+    saveUnavailable: 'שמירת קבצים עדיין לא זמינה כאן.', savedFile: 'נשמר:', saveFileFailed: 'לא ניתן לשמור את הקובץ.', pickFailed: 'לא ניתן להוסיף קבצים.',
     cutoutUnavailable: 'הסרת רקע עדיין לא זמינה כאן.', cutoutFailed: 'לא ניתן להסיר את הרקע.',
   },
 } as const;

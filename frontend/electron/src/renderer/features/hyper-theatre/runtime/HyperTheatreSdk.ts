@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { cn, format, locale, today } from './HyperTheatreFormat';
 import { useAttachments, useCollection, useNow, useProjectTasks, useStored } from './HyperTheatreData';
-import { hyperRemoveBackground, hyperSaveFile } from './HyperTheatreFiles';
+import { hyperCan, hyperRemoveBackground, hyperSaveFile } from './HyperTheatreFiles';
 import { hyperConfirm, hyperToast } from './HyperTheatreOverlayStore';
 import { hyperPlay } from './HyperTheatreSound';
 import { Canvas } from './ui/HyperTheatreCanvas';
@@ -24,5 +24,6 @@ export const hyperSdk: Record<string, unknown> = {
   play: hyperPlay,
   saveFile: (name: string, data: Blob | HTMLCanvasElement | Uint8Array | string) => hyperSaveFile(name, data),
   removeBackground: (source: Blob | HTMLCanvasElement | string) => hyperRemoveBackground(source),
+  can: hyperCan,
   format, today, locale, cn, motion, AnimatePresence,
 };
