@@ -221,8 +221,14 @@ def main():
     if json.loads((root / "staged.json").read_text("utf-8")) != pin:
         raise ValueError("Missing or outdated staging receipt")
     verify_files(home, args.name, pin)
-    print(json.dumps({"plugin": args.name, "sha": pin["sha"], "version": pin["version"],
-                      "home": str(home), "status": "disabled"}))
+    result = {"plugin": args.name, "sha": pin["sha"], "version": pin["version"],
+              "home": str(home), "status": "disabled"}
+    if args.name == "hermes-workflows" and sys.platform == "win32":
+        result["activation_warning"] = (
+            "This version imports fcntl, which is unavailable on native Windows. "
+            "Use an isolated Linux worker for activation."
+        )
+    print(json.dumps(result))
 
 
 if __name__ == "__main__":

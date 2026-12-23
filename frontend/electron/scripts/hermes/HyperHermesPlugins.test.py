@@ -2,6 +2,7 @@
 
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -94,6 +95,27 @@ class PluginTests(unittest.TestCase):
             plugins.main()
         self.assertEqual(error.exception.code, 2)
         self.assertFalse(self.root.exists())
+
+    def test_windows_workflow_activation_warning(self):
+        self.root.mkdir()
+        for platform, name in [("win32", "hermes-workflows"), ("linux", "hermes-workflows"), ("win32", self.name)]:
+            (self.root / "staged.json").write_text(json.dumps(plugins.PINS[name]))
+            for action in ("stage", "verify"):
+                args = [str(CLI), action, name, "--root", str(self.root)]
+                if action == "stage":
+                    args.extend(["--git", str(self.git), "--prepare-pm"])
+                with (self.subTest(platform=platform, name=name, action=action),
+                      patch.object(plugins.sys, "platform", platform), patch.object(plugins.sys, "argv", args),
+                      patch.object(plugins, "stage"), patch.object(plugins, "verify_files"),
+                      patch.object(plugins.sys, "stdout", io.StringIO()) as output):
+                    plugins.main()
+                    result = json.loads(output.getvalue())
+                    self.assertEqual(result["status"], "disabled")
+                    if platform == "win32" and name == "hermes-workflows":
+                        self.assertIn("fcntl", result["activation_warning"])
+                        self.assertIn("isolated Linux worker", result["activation_warning"])
+                    else:
+                        self.assertNotIn("activation_warning", result)
 
     def install(self, **status):
         # Model a sparse catalog install with no .git. A newer catalog SHA must never win.
