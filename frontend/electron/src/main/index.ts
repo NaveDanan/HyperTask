@@ -50,6 +50,7 @@ import type { HyperBotProjectResolver } from '@shared/HyperBotFiles';
 import { HyperBotsStore } from './HyperBotsStore';
 import { HYPER_BOTS_KEY_UNREADABLE, HyperBotsOpenAIEngine, hyperBotsReadEndpoint } from './HyperBotsEngine';
 import { HyperBotsRuntime, HyperBotsRuntimeError } from './HyperBotsRuntime';
+import { createHyperHermesDesktop, HYPER_HERMES_LOOPBACK_MODEL } from './HyperHermesDesktop';
 import { HyperBotsTools, hyperBotsConnections, hyperBotsOutlookTools, hyperBotsReadJira } from './HyperBotsConnectors';
 import { hyperBotsJiraTools } from './HyperBotsJiraTools';
 import { hyperBotsNewsletterTools } from './HyperBotsNewsletterTools';
@@ -369,7 +370,7 @@ async function botIdentity() {
  * HyperBots runs in main: one runtime for the HyperTask account the core says is signed in, with its own state file
  * under <support>/hyper_bots/users and that account's configured connections.
  */
-function createHyperBots(newsletter: HyperNewsletterConnection) {
+function createHyperBots(newsletter: HyperNewsletterConnection, hermes: ReturnType<typeof createHyperHermesDesktop>) {
   const endpoint = () => hyperBotsReadEndpoint(supportDirectory(), unprotect);
   const jira = (user: HyperBotsUser) => hyperBotsReadJira(prefs, jiraCredentials, user.userId);
   const netFetch = ((input, init) => net.fetch(input as string, init)) as typeof fetch;
@@ -400,6 +401,7 @@ function createHyperBots(newsletter: HyperNewsletterConnection) {
       const artifactTemplates = new HyperBotArtifactTemplates(directory);
       const projectDocuments = new HyperBotsProjectDocuments(requestCore, user.key, HYPER_BOTS_PROJECT_DOCUMENT_OPENUI);
       return new HyperBotsRuntime({ store, engine, defaultModel, workspace, vault, resolveProject, artifactTemplates,
+        ...hermes?.forOwner(user.key),
         liveExcel: signal => hyperBotExcelLivePrepare(hyperArtifactBridge(), { signal }),
         // Task Hub's working week (days, hours, breaks, days off, zone) for every bot's planning and scheduling.
         workWeek: () => hyperCoreHost.taskHub?.workWeek?.(user.key) ?? null,
@@ -421,6 +423,7 @@ function createHyperBots(newsletter: HyperNewsletterConnection) {
       });
     },
   });
+  if (hermes) hyperBots.onSwitch(runtime => { if (!runtime) hermes.invalidate(); });
   return {
     hub: hyperBots,
     newsletter,
@@ -481,8 +484,27 @@ function registerIpc() {
   const openBotBridge = registerHyperOpenBotIpc(() => mainWindow, openBotSessions, () => openBotService?.snapshot().ready === true);
   openBotService = createHyperOpenBotService(app.getPath('userData'), openBotSessions, openBotBridge.disconnect);
   registerHyperOpenBotServiceIpc(() => mainWindow, openBotService);
+  const hermes = createHyperHermesDesktop(botIdentity, async (signal, model) => {
+    const owner = mainWindow;
+    if (isQuitting || !owner || owner.isDestroyed() || !owner.isFocused()) return false;
+    const loopback = model === HYPER_HERMES_LOOPBACK_MODEL;
+    const { response } = await dialog.showMessageBox(owner, {
+      type: 'warning', title: 'HyperTask · Hermes trial',
+      message: loopback ? 'Send the text after /hermes to the local proxy?' : 'Send the text after /hermes to OpenCode?',
+      detail: (loopback
+        ? 'The proxy at 127.0.0.1:8317 may forward the request to a provider for gpt-4.1-2025-04-14.'
+        : 'Nemotron 3.5 Super VL Free is for trial use only. NVIDIA logs use for security and product improvement.')
+        + ' Send only synthetic examples. Never send personal data, secrets or confidential work.',
+      buttons: ['Cancel', 'Send synthetic text'], defaultId: 0, cancelId: 0, signal,
+    });
+    return response === 1 && !signal.aborted && !isQuitting && mainWindow === owner && !owner.isDestroyed();
+  });
+  if (hermes) {
+    app.once('before-quit', hermes.stop);
+    core.on('exit', hermes.invalidate);
+  }
   // HyperBots state that cannot be opened must not stop the app from starting: the hub reports it per account from current().
-  try { registerHyperBotsIpc(trustedWindows, createHyperBots(newsletter)); } catch (error) {
+  try { registerHyperBotsIpc(trustedWindows, createHyperBots(newsletter, hermes)); } catch (error) {
     hyperBots = null;
     console.error('[hyper-bots] unavailable', error);
     registerHyperBotsUnavailable(error instanceof Error ? error.message : String(error));
@@ -570,10 +592,14 @@ function registerIpc() {
     hyperCloud?.setServer(null);
     const transition = openBotSessions.beginNativeTransition(false);
     const nodTransition = nodSessions.beginNativeTransition();
-    await startCore();
-    await transition.cleared;
-    const finishHubTransition = taskHub.begin('CoreInit');
-    const result = await core.init(config).finally(finishHubTransition);
+    const finishHermesTransition = hermes?.beginTransition();
+    let result: number;
+    try {
+      await startCore();
+      await transition.cleared;
+      const finishHubTransition = taskHub.begin('CoreInit');
+      result = await core.init(config).finally(finishHubTransition);
+    } finally { finishHermesTransition?.(); }
     openBotSessions.completeNativeTransition(transition.version, result === 0);
     if (result === 0) hyperCoreInitDone();
     nodSessions.completeNativeTransition(nodTransition, result === 0);
@@ -591,10 +617,11 @@ function registerIpc() {
     const finishCloudTransition = accountChanging ? hyperCloud?.beginSessionTransition() : undefined;
     const finishReminderTransition = accountChanging ? reminders.beginTransition() : undefined;
     const finishHubTransition = taskHub.begin(event);
+    const finishHermesTransition = accountChanging || event === 'InitUser' ? hermes?.beginTransition() : undefined;
     const reply = await hyperNodNativeCoreRequest(nodSessions, event, () => hyperNativeCoreRequest(openBotSessions, event, async () => {
       await startCore();
       return requestCore(event, payload);
-    })).finally(() => { finishHubTransition(); finishCloudTransition?.(); finishReminderTransition?.(); });
+    })).finally(() => { finishHubTransition(); finishCloudTransition?.(); finishReminderTransition?.(); finishHermesTransition?.(); });
     if (accountChanging || event === 'InitUser') {
       projectCollab.invalidate();
       reconcileBots();
