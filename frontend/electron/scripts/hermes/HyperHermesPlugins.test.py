@@ -51,6 +51,7 @@ class PluginTests(unittest.TestCase):
         routes = config["delegation"]["backends"]["model_map"]
         self.assertEqual(routes["default"], "fast")
         self.assertEqual(routes["options"][0]["model"], "Approved-A")
+        self.assertEqual([option["fallback_providers"] for option in routes["options"]], [[], []])
         self.assertEqual(config["model_overrides"]["custom:private"]["approved-a"]["context_window"], 120000)
         for invalid in [fast, deep[:3] + ["119999"], deep[:3] + ["unknown"], ["deep", "auto", "b", "128000"]]:
             with self.assertRaises(ValueError):
@@ -81,11 +82,28 @@ class PluginTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "checkout .env"):
                 plugins.check_runtime(self.git, Mock())
 
+    def test_managed_environment_is_rejected(self):
+        with patch.dict(os.environ, HERMES_MANAGED_DIR="managed"), self.assertRaisesRegex(ValueError, "managed"):
+            self.install()
+        self.assertFalse(self.root.exists())
+
+    def test_pm_requires_explicit_consent(self):
+        args = [str(CLI), "stage", self.name, "--git", str(self.git), "--root", str(self.root)]
+        with (patch.object(plugins.sys, "argv", args), patch.object(plugins.sys, "stderr", Mock()),
+              self.assertRaises(SystemExit) as error):
+            plugins.main()
+        self.assertEqual(error.exception.code, 2)
+        self.assertFalse(self.root.exists())
+
     def install(self, **status):
         # Model a sparse catalog install with no .git. A newer catalog SHA must never win.
+        pm_prepared = False
+
         def run(args, *, cwd, env, stdin, **kwargs):
+            nonlocal pm_prepared
             self.assertEqual(cwd, self.root)
             self.assertEqual(env["HERMES_HOME"], str(self.home))
+            self.assertEqual(env["HERMES_RUNTIME_DIR"], str(self.root / ".hermes/tools"))
             self.assertEqual(env["HOME"], str(self.root))
             self.assertEqual(env["HERMES_DISABLE_LAZY_INSTALLS"], "1")
             self.assertEqual(env["HERMES_ENABLE_PROJECT_PLUGINS"], "0")
@@ -98,6 +116,9 @@ class PluginTests(unittest.TestCase):
             self.assertFalse(config["auth"]["adopt_external_logins"])
             self.assertEqual(config["plugins"]["disabled"], [self.name])
             self.assertFalse(config["plugins"]["enabled"] or config["plugins"]["auto_apply"])
+            if args[-2:] == ("pm", "status"):
+                pm_prepared = True
+                return subprocess.CompletedProcess(args, 0, b"")
             command = args[args.index("plugins") + 1:]
             if command == ("search", self.name, "--json"):
                 output = {"results": [dict(self.pin, name=self.name, needs_newer_hermes=None, sha="a" * 40)]}
@@ -105,6 +126,7 @@ class PluginTests(unittest.TestCase):
                 output = [{"name": self.name, "status": "disabled", "version": self.pin["version"],
                            "removed": None, **status}]
             else:
+                self.assertTrue(pm_prepared)
                 self.assertEqual(command, ("install", self.name, "--ref", self.pin["sha"], "--no-deps", "--no-enable"))
                 self.folder.mkdir(parents=True)
                 (self.folder / "plugin.yaml").write_bytes(b"fixture")
@@ -125,6 +147,11 @@ class PluginTests(unittest.TestCase):
         plugins.verify_files(self.home, self.name, self.pin)
         with self.assertRaises(FileExistsError):
             self.install()
+        for path in [self.home / ".op.env", self.root / ".hermes/auth.json"]:
+            path.touch()
+            with self.assertRaises(ValueError):
+                plugins.verify_files(self.home, self.name, self.pin)
+            path.unlink()
         for path, change in [
             (self.metadata, self.metadata.read_text().replace(self.pin["sha"], "0" * 40)),
             (self.metadata, self.metadata.read_text().replace("#advanced-delegation", "")),

@@ -9,12 +9,14 @@ $py = 'D:\worker\hermes-agent\.venv\Scripts\python.exe'
 $git = 'C:\Program Files\Git\cmd\git.exe'
 $root = 'D:\worker\trials\account-a-trace-1'
 & $py -I -B ./HyperHermesPlugins.py list
-& $py -I -B ./HyperHermesPlugins.py stage hermes_otel --root $root --git $git
+& $py -I -B ./HyperHermesPlugins.py stage hermes_otel --root $root --git $git --prepare-pm
 & $py -I -B ./HyperHermesPlugins.py verify hermes_otel --root $root
 & $py -I -B ./HyperHermesPlugins.test.py
 ```
 
-Only `stage` needs the runtime and network. It checks the source from `hermes plugins search NAME --json`, runs `hermes plugins install NAME --ref FULL_SHA --no-deps --no-enable` and checks `hermes plugins list --user --json`. A catalog entry resolves to `repo#subdir` for a nested plugin. This retains Hermes's scanner and removal policy. The lock wins over newer catalog commits. If Hermes refuses a pin, review the cause and use a fresh root. Never force or bypass a removal. Require exit code zero.
+Only `stage` needs the runtime and network. Use a worker without an administrator-managed Hermes layer (`/etc/hermes` on POSIX or `HERMES_MANAGED_DIR`) for staging and activation. The required `--prepare-pm` flag authorizes downloads of Hermes's own pinned Python, uv and package manager dependencies into the trial root. Every fresh root needs them. In v1.0.8 even `hermes pm status` provisions and launches that interpreter. Staging runs it before the plugin install and stops on failure. Plugin dependencies and activation remain separate approvals.
+
+The CLI checks the source from `hermes plugins search NAME --json`, runs `hermes plugins install NAME --ref FULL_SHA --no-deps --no-enable` and checks `hermes plugins list --user --json`. A catalog entry resolves to `repo#subdir` for a nested plugin. This retains Hermes's scanner and removal policy. The lock wins over newer catalog commits. If Hermes refuses a pin, review the cause and use a fresh root. Never force or bypass a removal. Require exit code zero.
 
 `verify` is an offline check of the **pre-activation** stage, including its receipt, settings, source, full revision, detached HEAD where present, and every plugin file. It cannot check new catalog withdrawals. Recheck the catalog before any trial. For lock updates, review upstream code, license, manifest name/version, dependencies and permissions. Hash the pinned plugin directory by sorted POSIX relative path, feeding SHA-256 each UTF-8 path, NUL and raw SHA-256 of its bytes. Exclude the root `.git` and generated `.hermes-catalog.json`. No link entries. The lock covers plugin sources only.
 
@@ -33,7 +35,7 @@ After review, apply the role settings below **before** any session. Where allowe
 | Observer · `hermes_otel` | Keep the staged `hermes_otel.yaml` with `content_capture: "off"`, no backends, commands, targets, errors or logs. Inspect local records for leakage. |
 | Office · `office-desk` | Set `plugins.entries.office-desk.settings.folders` to a list of absolute scratch folders. Mount copies only. Enforce read boundaries outside the plugin. Test backup and revert. |
 | Conversion · `tabella` | Leave the portable plugin disabled. Its `mcp.json` also advertises HTTP. Register only a manual `mcp_servers.tabella` with `command` set to a dedicated Python, `args` containing the absolute staged `mcp_server.py` and `env.DOCS_VENV_PYTHON` pointing to an existing prebuilt interpreter to avoid bootstrap. Isolate Pandoc, TeX and OCR. |
-| Team · `crew` | Keep `install.py` and remote lineups off. Inspect `/crew-status` first. Before any team run require a local lineup with `"inherit":{"env":false,"hooks":false,"skills":false,"mcp":false}`, no role overrides, and reviewed proof commands in a disposable sandbox. |
+| Team · `crew` | Limit this trial to `/crew-status`. Selecting a lineup can launch `install.py` in the background and clone credentials. Defer team runs until separately provisioning and verifying every role with inheritance off and approving proof commands in a disposable sandbox. |
 | Guard · `airlock` | Keep the default in-process enforce policy. Check `hermes airlock status` and `hermes airlock demo`, then test synthetic untrusted input and delegation with a human approver. |
 | Workflow · `hermes-workflows` | Begin with `workflow {"action":"list"}`. Require operator gates only, no machine commands. Before disable, call `workflow {"action":"stop","run_id":"<id>"}` per run and verify detached runners and the cron watchdog have stopped. |
 

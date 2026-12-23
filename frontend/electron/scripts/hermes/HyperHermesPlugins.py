@@ -35,7 +35,7 @@ def routes(rows):
             raise ValueError("Duplicate provider/model")
         models[model.lower()] = {"context_window": int(window)}
         options.append({"name": name, "description": f"Use the {name} route",
-                        "provider": provider, "model": model})
+                        "provider": provider, "model": model, "fallback_providers": []})
     return {
         "model_overrides": overrides,
         "delegation": {"backend": "model_map", "backends": {
@@ -66,6 +66,7 @@ def environment(root, home, git):
     # No inherited PATH, user login, proxies, Git helpers, Python paths, exporters or plugin flags.
     env = {
         "HOME": str(root), "USERPROFILE": str(root), "HERMES_HOME": str(home),
+        "HERMES_RUNTIME_DIR": str(root / ".hermes/tools"),
         "APPDATA": str(root / "roaming"), "LOCALAPPDATA": str(root / "local"),
         "TEMP": str(root), "TMP": str(root), "TMPDIR": str(root),
         "HERMES_DISABLE_LAZY_INSTALLS": "1", "HERMES_ENABLE_PROJECT_PLUGINS": "0",
@@ -136,7 +137,7 @@ def verify_files(home, name, pin):
     if folder.resolve(strict=True) != folder:
         raise ValueError("Linked plugin path")
     config = settings(name)
-    for filename in ("config.yaml", ".env", "auth.json", "hermes_otel.yaml"):
+    for filename in ("config.yaml", ".env", ".op.env", "auth.json", "../../auth.json", "hermes_otel.yaml"):
         path = home / filename
         if (path.is_symlink() or path.exists() != (filename in config)
                 or filename in config and path.read_text("utf-8") != config[filename]):
@@ -158,6 +159,8 @@ def verify_files(home, name, pin):
 
 
 def stage(root, home, git, name, pin):
+    if os.environ.get("HERMES_MANAGED_DIR") or (os.name != "nt" and Path("/etc/hermes").is_dir()):
+        raise ValueError("Use a dedicated worker without a managed Hermes configuration")
     if not git.is_absolute() or git.name.lower() not in {"git", "git.exe"} or not git.is_file():
         raise ValueError("Provide the absolute path of a trusted Git executable")
     root.mkdir(mode=0o700)  # Fail on existing roots, even empty ones. Never update in place.
@@ -172,14 +175,17 @@ def stage(root, home, git, name, pin):
         return result.stdout.decode("utf-8")
 
     check_runtime(git, run)
-    hermes = [sys.executable, "-I", "-B", "-X", "utf8", "-m", "hermes_cli.main", "plugins"]
+    hermes = [sys.executable, "-I", "-B", "-X", "utf8", "-m", "hermes_cli.main"]
     # Catalog resolution retains Hermes's removal checks and reviewed scan findings.
     # --ref always wins over the refreshable catalog revision.
-    catalog = json.loads(run(*hermes, "search", name, "--json"))
+    catalog = json.loads(run(*hermes, "plugins", "search", name, "--json"))
     check_catalog(name, pin, catalog["results"])
-    run(*hermes, "install", name, "--ref", pin["sha"], "--no-deps", "--no-enable")
+    # In v1.0.8 even a disabled install needs PM. Its status command prepares and
+    # starts the locked PM interpreter first, only with explicit --prepare-pm consent.
+    run(*hermes, "pm", "status")
+    run(*hermes, "plugins", "install", name, "--ref", pin["sha"], "--no-deps", "--no-enable")
     verify_files(home, name, pin)
-    rows = json.loads(run(*hermes, "list", "--user", "--json"))
+    rows = json.loads(run(*hermes, "plugins", "list", "--user", "--json"))
     if (len(rows) != 1 or rows[0]["name"] != name or rows[0]["version"] != pin["version"]
             or rows[0]["status"] != "disabled" or rows[0]["removed"] is not None):
         raise ValueError(f"{name}: expected exactly one disabled, matching plugin")
@@ -199,6 +205,8 @@ def main():
         command.add_argument("--root", required=True, type=Path)
         if action == "stage":
             command.add_argument("--git", required=True, type=Path)
+            command.add_argument("--prepare-pm", action="store_true", required=True,
+                                 help="allow Hermes to provision its pinned Python, uv and PM in this trial root")
     args = parser.parse_args()
     if args.action in ("list", "routes"):
         print(json.dumps(PINS if args.action == "list" else routes(args.route), indent=2))
