@@ -93,6 +93,18 @@ function staged(detail: Detail) {
     && created.kind === 'created' && blocked.kind === 'blocked' && blocked.payload?.reason === 'initial_status';
 }
 
+function released(detail: Detail) {
+  return detail.task.status !== 'archived' && detail.events.some(e => e.kind === 'unblocked');
+}
+
+// Match Python str.strip() in Hermes's _ctx_cap. JS trim() strips a BOM but leaves U+0085.
+function parentLength(summary: string) {
+  const chars = [...summary];
+  const content = (c: string) => !/[\p{White_Space}\u001c-\u001f]/u.test(c);
+  const first = chars.findIndex(content);
+  return first < 0 ? 0 : chars.findLastIndex(content) - first + 1;
+}
+
 function completedOutput(detail: Detail, parentDetails: Detail[]) {
   const { runs, task, events } = detail;
   const run = runs.at(-1);
@@ -100,7 +112,7 @@ function completedOutput(detail: Detail, parentDetails: Detail[]) {
   if (!run || run.outcome !== 'completed' || (run.status !== 'done' && run.status !== 'completed')
     || run.profile !== task.assignee || run.error !== null || run.ended_at === null
     || run.ended_at < run.started_at || runs.some(r => r.ended_at === null || r.id > run.id)
-    || !unique(runs.map(r => r.id)) || !events.some(e => e.kind === 'unblocked')
+    || !unique(runs.map(r => r.id)) || !released(detail)
     || events.findLast(e => e.kind === 'completed')?.run_id !== run.id) return null;
   for (const parent of parentDetails) {
     const prior = parent.runs.at(-1);
@@ -110,8 +122,11 @@ function completedOutput(detail: Detail, parentDetails: Detail[]) {
   if (!output?.trim() || detail.latest_summary !== output || !output.isWellFormed()) return null;
   // Hermes sorts parent completions by start second. On a tie the child
   // receives the older attempt, even though show reports the newer summary.
-  if (detail.children.length && ([...output.trim()].length > 4096 || runs.some(r =>
-    r !== run && r.outcome === 'completed' && r.started_at === run.started_at))) return null;
+  if (detail.children.length) {
+    const length = parentLength(output);
+    if (!length || length > 4096 || runs.some(r =>
+      r !== run && r.outcome === 'completed' && r.started_at === run.started_at)) return null;
+  }
   return output;
 }
 
@@ -162,16 +177,6 @@ export function createHyperHermesKanban(run: (args: string[], input?: string) =>
     return copy;
   }
 
-  async function confirmedTasks(receipt: HyperHermesKanbanReceipt) {
-    const tasks = await list(receipt.tenant);
-    check(sameIds(tasks.map(t => t.id), receipt.cards.map(c => c.id)), 'missing or duplicate cards');
-    return receipt.cards.map((card, i) => {
-      const task = tasks.find(t => t.id === card.id)!;
-      match(task, receipt, card, i);
-      return task;
-    });
-  }
-
   async function inspect(receipt: HyperHermesKanbanReceipt) {
     const { cards } = receipt;
     const details: Detail[] = [];
@@ -186,9 +191,12 @@ export function createHyperHermesKanban(run: (args: string[], input?: string) =>
         && sameIds(detail.children, children.map(c => c.id)), 'unexpected dependency graph');
       details[i] = detail;
     }
-    const tasks = await confirmedTasks(receipt);
+    const tasks = await list(receipt.tenant);
+    check(sameIds(tasks.map(t => t.id), cards.map(c => c.id)), 'missing or duplicate cards');
     for (const [i, detail] of details.entries()) {
-      const task = tasks[i];
+      const task = tasks.find(t => t.id === cards[i].id)!;
+      match(task, receipt, cards[i], i);
+      check((task.status === 'archived') === (detail.task.status === 'archived'), 'archive status changed');
       if (staged(detail)) check(task.status === 'blocked', 'staging status changed');
       if (detail.task.status === 'done') {
         check(task.status === 'done' && task.completed_at === detail.task.completed_at, 'completion changed');
@@ -245,15 +253,12 @@ export function createHyperHermesKanban(run: (args: string[], input?: string) =>
     const copy = validate(receipt);
     return serialized(board, async () => {
       const details = await inspect(copy);
-      check(details.every(d => staged(d) || (d.task.status !== 'archived'
-        && d.events.some(e => e.kind === 'unblocked'))), 'cannot resume blocked or retired work');
+      check(details.every(d => staged(d) || released(d)), 'cannot resume blocked or retired work');
       const ids = details.filter(staged).map(d => d.task.id).reverse();
       // unblock and archive have no JSON mode. Never interpret their display text.
       if (ids.length) {
         await command(['unblock', ...ids]);
-        check((await confirmedTasks(copy)).every(t => t.status !== 'archived'
-          && (!ids.includes(t.id) || t.status !== 'blocked')),
-          'unblock not confirmed');
+        check((await inspect(copy)).every(released), 'unblock not confirmed');
       }
     });
   }

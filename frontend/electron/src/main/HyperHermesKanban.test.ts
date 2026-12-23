@@ -135,6 +135,23 @@ describe('Hermes snapshot board', () => {
     expect(commands('unblock')).toHaveLength(2);
   });
 
+  it('confirms release by event if a worker immediately blocks again', async () => {
+    const { run, rows, commands } = fixture();
+    const client = createHyperHermesKanban(async (args, input) => {
+      const result = await run(args, input);
+      if (args[3] === 'unblock') {
+        rows[0].task.status = 'blocked';
+        rows[0].events.push({ kind: 'blocked', run_id: null, payload: { reason: 'needs_input' } });
+      }
+      return result;
+    }, 'default');
+    const receipt = await client.stage(plan);
+    await client.dispatch(receipt);
+    await client.dispatch(receipt);
+    expect(commands('unblock')).toHaveLength(1);
+    expect(rows[0].task.status).toBe('blocked');
+  });
+
   it('rejects unsafe input, excessive context, duplicate packets and aliased roles before running Hermes', async () => {
     const { client, run } = fixture();
     expect(() => createHyperHermesKanban(run, '../other')).toThrow();
@@ -200,7 +217,9 @@ describe('Hermes snapshot board', () => {
     expect((await client.reconcile(receipt)).results?.writer).toBe(writer);
     rows[1].runs[0].summary = rows[1].latest_summary = 'א'.repeat(4097);
     expect((await client.reconcile(receipt)).results).toBeNull();
-    rows[1].runs[0].summary = rows[1].latest_summary = 'א'.repeat(4096);
+    rows[1].runs[0].summary = rows[1].latest_summary = '\uFEFF' + 'א'.repeat(4096);
+    expect((await client.reconcile(receipt)).results).toBeNull();
+    rows[1].runs[0].summary = rows[1].latest_summary = '\u0085' + 'א'.repeat(4096) + '\n';
     expect((await client.reconcile(receipt)).results?.workers).toHaveLength(2);
     rows[3].runs[0].id = rows[3].events.at(-1)!.run_id = 5;
     rows[2].runs[0].id = rows[2].events.at(-1)!.run_id = 4;
