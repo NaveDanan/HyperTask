@@ -161,6 +161,7 @@ describe('Hermes owner command', () => {
       post('/hermes Bearer synthetic'), post('/hermes token=synthetic'), post('/hermes {"token":"synthetic-value"}'), post('/hermes [credential removed]'),
       post('/hermes {"passwd":"synthetic"}'), post('/hermes {"auth":"synthetic"}'), post('/hermes GITHUB_TOKEN=synthetic'),
       post('/hermes Check postgresql://tester:synthetic@localhost:5432/example'),
+      post('/hermes My cookie is sid=synthetic'),
     ]) await expect(runtime.post(input)).rejects.toThrow(/Hermes/i);
     await rejectsWith(runtime.post(post(), { botIds: ['scout'], enableTools: [], onToolsEnabled: vi.fn() }), 'invalid');
     await rejectsWith(runtime.post({ ...post('@scout @scribe /hermes dispatch'), roomId: 'ops', templateChat: false },
