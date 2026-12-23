@@ -297,7 +297,7 @@ Own hidden window following `HyperAppCheck` isolation (throwaway partition, requ
 4. 390×844, fixtures: inspect; capture `narrow`.
 
 Screenshots: resize to <=720 px wide, JPEG 75, data URL.
-Probe: replies to `{type:'hyper-theatre-inspect',channel,id}` with `hyper-theatre-inspection`. Settle = 300 ms without childList/characterData changes (ignore attribute changes, so animation never blocks), cap 2 s. Report = `__hyperReport()` plus visible text length, horizontal overflow, contrast below 3:1 on solid backgrounds (first 80 text nodes), large near-white surfaces in dark, targets under 28 px, text under 11 px.
+Probe: replies to `{type:'hyper-theatre-inspect',channel,id}` with `hyper-theatre-inspection`. Settle = 300 ms without childList/characterData changes, then entrance motion finished (200 ms without inline-style writes, no finite animation running; waited for at most 2 s, so an endless animation never blocks), cap 3 s. Report = `__hyperReport()` plus visible text length, horizontal overflow, contrast below 3:1 on solid backgrounds (first 80 text nodes), large near-white surfaces and near-white borders or dividers in dark, targets under 28 px, text under 11 px. The app frame cannot be stopped from navigating (Electron does not emit `will-frame-navigate` for it); the stage records such navigations, which never reach the network, as `csp-violation`.
 Blocking: compile, runtime-error, unhandled-rejection, crash, missing-module, missing-component, empty-render, data-lost, dropped-key, csp-violation, native-dialog, timeout. Warnings: overflow-x, contrast, light-in-dark, small-target, tiny-text, console-error.
 
 ## 12. Studio

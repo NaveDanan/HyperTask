@@ -1,0 +1,272 @@
+import type { HyperTheatreReport } from '@shared/HyperTheatre/HyperTheatreContract';
+
+/** One element the probe points at: `at` is the nearest `data-hyper-at` ("App.tsx:31"). */
+export interface HyperTheatreProbeSpot { at?: string; what: string }
+/** Reply to `{type:'hyper-theatre-inspect', channel, id}` (docs/HYPER_THEATRE.md section 11). */
+export interface HyperTheatreInspection {
+  type: 'hyper-theatre-inspection'; channel: string; id: string;
+  /** False when the DOM kept changing for the whole 2 s cap. */
+  settled: boolean;
+  /** `__hyperReport()`, or null when the runtime never defined it or it threw. */
+  report: HyperTheatreReport | null;
+  theme: string; width: number; height: number;
+  /** Visible text characters, and visible canvas/svg/img/video of at least 48 px a side. */
+  text: number; media: number;
+  /** Set when the page scrolls sideways; culprits are the outermost elements past the edge. */
+  overflow: { width: number; culprits: (HyperTheatreProbeSpot & { width: number })[] } | null;
+  contrast: (HyperTheatreProbeSpot & { ratio: number })[];
+  /** Large near-white surfaces; only measured when the document theme is dark. */
+  light: (HyperTheatreProbeSpot & { width: number; height: number })[];
+  /** Near-white borders and dividers (`divide-gray-200` and friends); only measured in dark. */
+  lines: HyperTheatreProbeSpot[];
+  targets: (HyperTheatreProbeSpot & { width: number; height: number })[];
+  tiny: (HyperTheatreProbeSpot & { size: number })[];
+  console: string[];
+  /** The probe itself failed while measuring; the other fields hold what it had. */
+  error?: string;
+}
+
+/**
+ * In-frame rehearsal probe. Self-contained: it is serialized with toString() and inlined by the
+ * document, so it must not reference imports or outer scope.
+ */
+export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
+  const root = window as any;
+  if (root.__hyperTheatreProbe) return;
+  root.__hyperTheatreProbe = true;
+  let changed = performance.now(), moved = changed;
+  try {
+    // Structure (nodes, text) and motion (inline styles that motion/react writes each frame) apart:
+    // only motion may be cut short, so an endless animation never holds the settle open for long.
+    new MutationObserver(records => {
+      const now = performance.now();
+      for (const record of records) if (record.type === 'attributes') moved = now; else changed = now;
+    }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['style'] });
+  } catch { /* settle falls back to its time cap */ }
+  const consoleErrors: string[] = [];
+  try {
+    const original = console.error;
+    console.error = function (...args: unknown[]) {
+      if (consoleErrors.length < 5) consoleErrors.push(args.map(arg => arg instanceof Error ? arg.message : typeof arg === 'string' ? arg : (() => { try { return JSON.stringify(arg); } catch { return String(arg); } })()).join(' ').slice(0, 300));
+      return original.apply(console, args as []);
+    };
+  } catch { /* console is optional */ }
+  const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  /** A finite CSS or Web Animations animation still playing (entrances); endless ones do not count. */
+  const animating = () => {
+    try { return document.getAnimations().some(animation => animation.playState === 'running' && Number.isFinite(Number(animation.effect?.getComputedTiming().endTime))); } catch { return false; }
+  };
+  /**
+   * Settled = 300 ms without structural changes, fonts loaded, no bridge call pending, and entrance
+   * motion finished (200 ms without inline-style writes and no finite animation running). Motion is
+   * waited for at most 2 s, the whole settle at most 3 s; measurements and screenshots then show the
+   * page at rest rather than half faded in.
+   */
+  const settle = async () => {
+    const start = performance.now();
+    while (performance.now() - start < 3000) {
+      const now = performance.now(), fonts = !document.fonts || document.fonts.status === 'loaded';
+      const still = (now - moved >= 200 && !animating()) || now - start >= 2000;
+      if (fonts && !root.__hyperPendingCalls && now - changed >= 300 && still) return true;
+      await pause(40);
+    }
+    return false;
+  };
+
+  // Colours: computed styles in Chromium keep oklch/oklab/color(srgb); convert to gamma sRGB 0..1.
+  type Rgba = [number, number, number, number];
+  const unit = (value: string, scale: number) => value === 'none' || !value ? 0 : value.endsWith('%') ? parseFloat(value) / 100 * scale : parseFloat(value);
+  const gamma = (x: number) => { const c = Math.min(1, Math.max(0, x)); return c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055; };
+  const linear = (x: number) => x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+  const parse = (value: string): Rgba | null => {
+    const text = String(value || '').trim().toLowerCase();
+    if (text === 'transparent' || !text) return [0, 0, 0, 0];
+    const match = /^(rgba?|oklch|oklab|color)\(([^()]*)\)$/.exec(text);
+    if (!match) return null;
+    let body = match[2].replace(/,/g, ' '), alpha = 1;
+    const slash = body.indexOf('/');
+    if (slash >= 0) { alpha = unit(body.slice(slash + 1).trim(), 1); body = body.slice(0, slash); }
+    let parts = body.trim().split(/\s+/);
+    const kind = match[1];
+    if (kind === 'rgb' || kind === 'rgba') {
+      if (parts.length === 4) alpha = unit(parts[3], 1);
+      return [unit(parts[0], 255) / 255, unit(parts[1], 255) / 255, unit(parts[2], 255) / 255, alpha];
+    }
+    if (kind === 'color') {
+      if (parts[0] !== 'srgb') return null;
+      parts = parts.slice(1);
+      return [unit(parts[0], 1), unit(parts[1], 1), unit(parts[2], 1), alpha];
+    }
+    const l = unit(parts[0], 1);
+    let a = unit(parts[1], 0.4), b = unit(parts[2], 0.4);
+    if (kind === 'oklch') { const hue = unit(parts[2], 1) * Math.PI / 180; b = a * Math.sin(hue); a = a * Math.cos(hue); }
+    const l3 = Math.pow(l + 0.3963377774 * a + 0.2158037573 * b, 3), m3 = Math.pow(l - 0.1055613458 * a - 0.0638541728 * b, 3), s3 = Math.pow(l - 0.0894841775 * a - 1.2914855480 * b, 3);
+    return [gamma(4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3), gamma(-1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3), gamma(-0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3), alpha];
+  };
+  const over = (top: Rgba, bottom: Rgba): Rgba => [top[0] * top[3] + bottom[0] * (1 - top[3]), top[1] * top[3] + bottom[1] * (1 - top[3]), top[2] * top[3] + bottom[2] * (1 - top[3]), 1];
+  const luminance = (c: Rgba) => 0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2]);
+
+  const at = (element: Element) => element.closest('[data-hyper-at]')?.getAttribute('data-hyper-at') || undefined;
+  const words = (value: string | null | undefined, max = 40) => { const text = String(value || '').replace(/\s+/g, ' ').trim(); return text.length > max ? text.slice(0, max - 1) + '…' : text; };
+  const what = (element: Element) => {
+    const name = words(element.getAttribute('aria-label') || (element as HTMLElement).innerText || element.getAttribute('title') || (element as HTMLInputElement).value || '');
+    return element.tagName.toLowerCase() + (name ? ` "${name}"` : '');
+  };
+  const shown = (element: Element, min = 0) => {
+    const rect = element.getBoundingClientRect(), css = getComputedStyle(element);
+    return rect.width > min && rect.height > min && css.display !== 'none' && css.visibility !== 'hidden' && !element.closest('[hidden]');
+  };
+  /** Effective opacity (the element and all its ancestors) above 5%. */
+  const opaque = (element: Element) => {
+    let alpha = 1;
+    for (let node: Element | null = element; node && alpha > 0.05; node = node.parentElement) { const value = parseFloat(getComputedStyle(node).opacity); if (value >= 0) alpha *= value; }
+    return alpha > 0.05;
+  };
+  const contrast = (element: Element): number | null => {
+    const fg = parse(getComputedStyle(element).color);
+    if (!fg || fg[3] < 0.1) return null;
+    const layers: Rgba[] = [];
+    let fade = 1;
+    for (let node: Element | null = element; node; node = node.parentElement) {
+      const css = getComputedStyle(node);
+      if (css.backgroundImage && css.backgroundImage !== 'none') return null;
+      const bg = parse(css.backgroundColor);
+      if (!bg) return null;
+      if (bg[3] >= 0.99) {
+        let base: Rgba = bg;
+        for (let index = layers.length - 1; index >= 0; index--) base = over(layers[index], base);
+        const text = over([fg[0], fg[1], fg[2], fg[3] * fade], base);
+        const [hi, lo] = [luminance(text), luminance(base)].sort((x, y) => y - x);
+        return (hi + 0.05) / (lo + 0.05);
+      }
+      const opacity = parseFloat(css.opacity);
+      if (opacity < 0.98) {
+        // An inline opacity is usually a motion value mid-flight; measuring it would be noise.
+        if (/opacity/.test(node.getAttribute('style') || '')) return null;
+        fade *= opacity;
+      }
+      if (bg[3] > 0.01) layers.push(bg);
+    }
+    return null;
+  };
+
+  const measure = () => {
+    const body = document.body, html = document.documentElement;
+    const width = html.clientWidth || innerWidth, height = innerHeight;
+    const dark = html.getAttribute('data-theme') === 'dark';
+    const elements = body ? Array.from(body.querySelectorAll('*')).slice(0, 4000) : [];
+    const texts: { element: Element; value: string }[] = [];
+    if (body) {
+      const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      // Only text the person can see; an entrance stuck at opacity 0 leaves a blank page, not content.
+      let visited = 0;
+      for (let node = walker.nextNode(); node && texts.length < 200 && visited++ < 4000; node = walker.nextNode()) {
+        const value = (node.textContent || '').trim(), element = node.parentElement;
+        if (!value || !element || element.closest('script,style,noscript,template,svg') || !shown(element, 1) || !opaque(element)) continue;
+        texts.push({ element, value });
+      }
+    }
+    const media = elements.filter(element => element.matches('canvas,svg,img,video') && !element.closest('[aria-hidden=true]') &&
+      getComputedStyle(element).position !== 'fixed' && (() => { const rect = element.getBoundingClientRect(); return rect.width >= 48 && rect.height >= 48; })() && shown(element) && opaque(element)).length;
+
+    let overflow: HyperTheatreInspection['overflow'] = null;
+    if (html.scrollWidth > width + 1) {
+      const past = (element: Element) => { const rect = element.getBoundingClientRect(); return rect.width > 1 && (rect.right > width + 1 || rect.left < -1); };
+      const clipped = (element: Element) => {
+        for (let node = element.parentElement; node && node !== body; node = node.parentElement) if (getComputedStyle(node).overflowX !== 'visible') return true;
+        return false;
+      };
+      const culprits: NonNullable<HyperTheatreInspection['overflow']>['culprits'] = [];
+      for (const element of elements) {
+        if (culprits.length >= 3) break;
+        if (!past(element) || (element.parentElement && element.parentElement !== body && past(element.parentElement))) continue;
+        if (getComputedStyle(element).position === 'fixed' || clipped(element) || !shown(element)) continue;
+        culprits.push({ at: at(element), what: what(element), width: Math.round(element.getBoundingClientRect().width) });
+      }
+      overflow = { width: html.scrollWidth, culprits };
+    }
+
+    const low: HyperTheatreInspection['contrast'] = [];
+    for (const { element, value } of texts.slice(0, 80)) {
+      if (low.length >= 5) break;
+      if (element.closest(':disabled,[aria-disabled=true]')) continue;
+      const ratio = contrast(element);
+      if (ratio !== null && ratio < 3 && !low.some(item => item.at && item.at === at(element))) low.push({ at: at(element), what: `"${words(value)}"`, ratio: Math.round(ratio * 10) / 10 });
+    }
+
+    const light: HyperTheatreInspection['light'] = [], lines: HyperTheatreInspection['lines'] = [];
+    if (dark) {
+      const flagged: Element[] = [];
+      for (const element of elements) {
+        if (light.length >= 3) break;
+        if (element.matches('img,video,canvas,svg') || flagged.some(item => item.contains(element))) continue;
+        const bg = parse(getComputedStyle(element).backgroundColor);
+        if (!bg || bg[3] < 0.9 || luminance(bg) < 0.6) continue;
+        const rect = element.getBoundingClientRect();
+        if (Math.min(rect.width, rect.height) < 32 || rect.width * rect.height < 0.04 * width * height || !shown(element)) continue;
+        flagged.push(element);
+        light.push({ at: at(element), what: what(element), width: Math.round(rect.width), height: Math.round(rect.height) });
+      }
+      // Dividers and borders: a raw `divide-gray-200` keeps its light colour in dark mode.
+      for (const element of elements) {
+        if (lines.length >= 3) break;
+        const css = getComputedStyle(element) as unknown as Record<string, string>;
+        const bright = ['Top', 'Right', 'Bottom', 'Left'].some(side => {
+          if (!(parseFloat(css[`border${side}Width`]) >= 1) || /^(?:none|hidden)$/.test(css[`border${side}Style`])) return false;
+          const color = parse(css[`border${side}Color`]);
+          return !!color && color[3] >= 0.5 && luminance(color) >= 0.6;
+        });
+        if (!bright || !shown(element) || lines.some(item => item.at && item.at === at(element))) continue;
+        lines.push({ at: at(element), what: what(element) });
+      }
+    }
+
+    const targets: HyperTheatreInspection['targets'] = [];
+    for (const element of elements) {
+      if (targets.length >= 8) break;
+      if (!element.matches('button,a[href],input:not([type=hidden]):not([type=range]),select,textarea,summary,[role=button],[role=tab],[role=switch],[role=checkbox],[role=radio],[role=menuitem]')) continue;
+      if (element.matches(':disabled,[aria-disabled=true]') || element.closest('[aria-hidden=true],[inert]') || !shown(element)) continue;
+      if (element.matches('a') && getComputedStyle(element).display === 'inline') continue;
+      let rect = element.getBoundingClientRect();
+      const label = element.matches('input[type=checkbox],input[type=radio]') ? element.closest('label') : null;
+      if (label) rect = label.getBoundingClientRect();
+      if (Math.min(rect.width, rect.height) >= 27.5) continue;
+      targets.push({ at: at(element), what: what(element), width: Math.round(rect.width), height: Math.round(rect.height) });
+    }
+
+    const tiny: HyperTheatreInspection['tiny'] = [];
+    for (const { element, value } of texts) {
+      if (tiny.length >= 5) break;
+      const size = parseFloat(getComputedStyle(element).fontSize);
+      if (size > 0 && size < 10.5 && !tiny.some(item => item.at && item.at === at(element))) tiny.push({ at: at(element), what: `"${words(value)}"`, size: Math.round(size * 10) / 10 });
+    }
+    const text = texts.reduce((sum, item) => sum + item.value.length, 0);
+    return { theme: html.getAttribute('data-theme') || 'light', width, height, text, media, overflow, contrast: low, light, lines, targets, tiny };
+  };
+  const report = () => {
+    try {
+      const value = typeof root.__hyperReport === 'function' ? root.__hyperReport() : null;
+      return value ? JSON.parse(JSON.stringify(value)) : null;
+    } catch { return null; }
+  };
+
+  addEventListener('message', async event => {
+    const message = event.data;
+    if (event.source !== parent || event.origin !== hostOrigin || !message || message.type !== 'hyper-theatre-inspect' || message.channel !== channel) return;
+    const empty = { theme: '', width: innerWidth, height: innerHeight, text: 0, media: 0, overflow: null, contrast: [], light: [], lines: [], targets: [], tiny: [] };
+    let reply: Record<string, unknown>;
+    try {
+      const settled = await settle();
+      reply = { ...measure(), settled, report: report() };
+    } catch (error) {
+      reply = { ...empty, settled: true, report: report(), error: String(error).slice(0, 300) };
+    }
+    parent.postMessage({ ...reply, type: 'hyper-theatre-inspection', channel, id: String(message.id), console: consoleErrors.slice() }, '*');
+  });
+}
+
+/** The probe as a script body for `hyperTheatreDocument({probe})`. */
+export function hyperTheatreProbeScript(channel: string, hostOrigin: string): string {
+  const literal = (value: string) => JSON.stringify(value).replaceAll('<', '\\u003c');
+  return `(${hyperTheatreProbe.toString()})(${literal(channel)},${literal(hostOrigin)});`;
+}
