@@ -314,8 +314,11 @@ describe('HyperAppForwarder', () => {
     await t.forwarder.call(req);
     expect(t.replies()).toEqual([{ version: 1, channel: t.channel, id: req.id, ok: false, error: 'tooLarge' }]);
     expect(t.ops('release')).toEqual([{ op: 'release', session: 's1', uploads: ['u1'] }]);
-    // A call that named its uploads leaves them to main.
+    // A call main ran leaves its uploads to main; one main turned away releases them.
     await t.forwarder.call(request('files.save', { data: new Blob(['ab']) }));
     expect(t.ops('release')).toHaveLength(1);
+    const refused = setup({ handle: op => op.op === 'call' ? { ok: false, error: 'badRequest' } : undefined });
+    await refused.forwarder.call(request('files.save', new Blob(['ab'])));
+    expect(refused.ops('release')).toEqual([{ op: 'release', session: 's1', uploads: ['u1'] }]);
   });
 });

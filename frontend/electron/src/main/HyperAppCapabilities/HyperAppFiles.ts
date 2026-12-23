@@ -19,12 +19,13 @@ const FORMULA = /^[\s\uFEFF]*[=+@-]|^[\t\r\n]|^sep\s*=/i, NUMBER = /^-(?:\d+(?:\
  * quoted cell it goes inside the quote. Rows end at CRLF, LF or a lone CR, as spreadsheets read them.
  */
 export function hyperAppSafeTsv(source: string) {
+  const bom = source.startsWith('\uFEFF') ? '\uFEFF' : '';
   const guard = (cell: string) => {
     const quoted = cell.startsWith('"'), body = quoted ? cell.slice(1) : cell;
     if (!FORMULA.test(body) || NUMBER.test(quoted ? body.replace(/"$/, '') : body)) return cell;
     return quoted ? '"\'' + body : "'" + cell;
   };
-  return source.split(/(\r\n|\r|\n)/).map((part, index) => index % 2 ? part : part.split('\t').map(guard).join('\t')).join('');
+  return bom + source.slice(bom.length).split(/(\r\n|\r|\n)/).map((part, index) => index % 2 ? part : part.split('\t').map(guard).join('\t')).join('');
 }
 
 const inside = (parent: string, child: string) => {

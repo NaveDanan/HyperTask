@@ -126,6 +126,7 @@ function HyperAppStudio({ scope, workspaceId, initial, template, home, persist, 
   const desktop = useI18nStore(s => s.locale);
   const [undo, remember] = useState<{ before: HyperSavedApp; request?: string; files: typeof files.files }>();
   const [deleting, confirmDelete] = useState(false);
+  const removing = useRef(false);
   const [text, setText] = useState('');
   const [pending, setPending] = useState('');
   const [queued, setQueued] = useState<{ request: string; uploads: HyperBotUpload[] }>();
@@ -303,6 +304,8 @@ function HyperAppStudio({ scope, workspaceId, initial, template, home, persist, 
   }, [busy, queued]);
 
   function change(key: string, value: unknown) {
+    // Once Delete is confirmed, the app's frame cannot write the app back while it is being removed.
+    if (removing.current) return false;
     remember(undefined);
     const next = { ...app, data: { ...app.data, [key]: value } };
     setApp(next);
@@ -368,7 +371,9 @@ function HyperAppStudio({ scope, workspaceId, initial, template, home, persist, 
         <button className="text-destructive" disabled={files.loading || files.failed} onClick={async () => {
           // Leave first, so the app's frame is gone and cannot write the deleted app back; main finishes the cleanup
           // (an interrupted one resumes at the next start).
+          removing.current = true;
           if (await files.clear({ commit: () => persist(app, true), rollback: () => persist(saved) })) { void lifecycle('forget'); home(); }
+          else removing.current = false;
         }}>{tr('hyperApps.delete')}</button>
       </> : <>
         {capabilities && capability && <button onClick={() => showAccess(true)}><ShieldCheck />{tr('hyperApps.access.button')}</button>}

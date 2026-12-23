@@ -59,6 +59,7 @@ describe('hyperAppSaveCopy', () => {
     expect(hyperAppSafeTsv('-x\t-1.5e3\r\n+1')).toBe("'-x\t-1.5e3\r\n'+1");
     // Quoted cells and rows that end at a lone CR are guarded too.
     expect(hyperAppSafeTsv('"=1+2"\t"-4"\ra\r=HYPERLINK(1)')).toBe('"\'=1+2"\t"-4"\ra\r\'=HYPERLINK(1)');
+    expect(hyperAppSafeTsv('\uFEFF"=1+2"\tb')).toBe('\uFEFF"\'=1+2"\tb');
   });
 
   it('writes nothing once the call was cancelled', async () => {

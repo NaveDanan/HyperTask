@@ -133,7 +133,7 @@ export class HyperAppForwarder {
     const controller = new AbortController();
     this.calls.set(request.id, controller);
     const transfer = { label: { key: 'hyperApps.access.sending' }, fraction: 0 };
-    // Uploads that no call has named yet; main deletes them if this call gives up before naming them.
+    // Uploads main may still hold: released if this call gives up before main runs it.
     let session: string | null = null, staged: string[] = [];
     try {
       const { json, blobs } = hyperAppSplitBlobs(request.args);
@@ -161,11 +161,11 @@ export class HyperAppForwarder {
       this.progress.delete(request.id); this.emit();
       if (controller.signal.aborted) throw new Refusal('cancelled');
       this.hostCalls.add(request.id);
-      // From here main owns the uploads and deletes them when the call ends.
-      staged = [];
       const result = await api.capability({ op: 'call', session, id: request.id, mode: app.mode, method: request.method, args: json, blobs: uploads, gestureAgeMs });
       this.hostCalls.delete(request.id);
+      // A call main ran has deleted its uploads; one it turned away (a bad message) has not, so they are released below.
       if (!result.ok) throw new Refusal(result.error);
+      staged = [];
       let value = result.value;
       const refs = 'blobs' in result ? result.blobs : [];
       for (const ref of refs) value = place(value, ref.path, await this.download(session, ref, request.id, controller.signal));
