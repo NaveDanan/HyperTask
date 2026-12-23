@@ -5,8 +5,8 @@ import { hyperReadFixture, list, search } from './HyperBotToolBroker.test-suppor
 
 const query = { name: search, arguments: { query: 'budget' } };
 
-async function active() {
-  const fixture = await hyperReadFixture();
+async function active(unreadable = false) {
+  const fixture = await hyperReadFixture(unreadable);
   const controller = new AbortController();
   const broker = new HyperBotToolBroker(fixture.host, controller.signal);
   fixture.attest(broker.list());
@@ -24,6 +24,12 @@ it('runs real project and core search tools strictly inside the selected project
   expect(reads).toEqual(['child']);
   expect(docs + result).not.toMatch(/Private parent|secret|authoringGuide|cursor/i);
   expect(core.state.events.every(e => /^(Get|Read)/.test(e))).toBe(true);
+});
+
+it('distinguishes an unreadable page from a complete search with no matches', async () => {
+  const { broker } = await active(true);
+  const result = (await broker.call(query)).content[0]!.text;
+  expect(JSON.parse(result)).toMatchObject({ total: 0, items: [], scanned: { unreadable: 1 } });
 });
 
 it('keeps discovery read-free and rejects ungranted tools, scope overrides and invalid registry arguments', async () => {

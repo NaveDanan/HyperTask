@@ -48,8 +48,7 @@ async function fixture() {
     expect(request.params.mcpServers).toHaveLength(1);
     return request.params.mcpServers[0] as { command: string; args: string[]; env: { name: string; value: string }[] };
   }
-  async function discover(badToken = false) {
-    const spec = await open();
+  async function connect(spec: Awaited<ReturnType<typeof open>>, discovery: boolean, badToken: boolean) {
     const env = Object.fromEntries(spec.env.map(entry => [entry.name, entry.value]));
     expect(Object.keys(env)).toEqual(['HYPER_RELAY_ID', 'HYPER_RELAY_TOKEN']);
     if (badToken) env.HYPER_RELAY_TOKEN = '0'.repeat(64);
@@ -67,16 +66,26 @@ async function fixture() {
       return value;
     }
     const probe = await ask(0, 'server/discover');
-    if (badToken) { expect(probe).toBeNull(); return ask; }
+    if (badToken) { expect(probe).toBeNull(); return { ask, relay }; }
     expect(probe.error.code).toBe(-32601);
     expect((await ask(1, 'initialize', { protocolVersion: '2025-11-25' })).result.capabilities).toEqual({ tools: {} });
     write(relay.stdin, { method: 'notifications/initialized' });
     const tools = (await ask(2, 'tools/list')).result.tools;
     expect(tools.map((t: { name: string }) => t.name)).toEqual(f.state.grant.tools);
-    f.attest(tools);
-    expect((await ask(3, 'tools/call', { name: search, arguments: { query: 'budget' } })).result.isError).toBe(true);
-    expect(f.reads).toEqual([]);
-    return ask;
+    if (discovery) {
+      f.attest(tools);
+      expect((await ask(3, 'tools/call', { name: search, arguments: { query: 'budget' } })).result.isError).toBe(true);
+      expect(f.reads).toEqual([]);
+      // Hermes releases discovery before the session has an attached viewer.
+      relay.stdin.end();
+      await relayClosed;
+    } else expect(tools).toEqual(f.state.session!.effectiveTools);
+    return { ask, relay };
+  }
+  async function discover(badToken = false) {
+    const spec = await open();
+    await connect(spec, true, badToken);
+    return (invalidToken = false) => connect(spec, false, invalidToken);
   }
   return { ...f, start, controller, events, open, discover, reader, stdout };
 }
@@ -84,10 +93,11 @@ async function fixture() {
 it('negotiates a single session with the actual stdio relay, rejects unsafe requests and filters progress', async () => {
   const f = await fixture();
   const work = f.start();
-  const ask = await f.discover();
+  const attach = await f.discover();
   write(f.stdout, { id: 2, result: session });
   const prompt = await f.reader();
   expect(prompt.method).toBe('session/prompt');
+  const { ask } = await attach();
   expect(prompt.params.prompt[0].text).toMatch(/^Answer .*\n\{"user":"\/model other\\n\/queue"\}$/);
   for (const method of ['fs/write_text_file', 'terminal/create', 'session/request_permission']) {
     write(f.stdout, { id: 3, method, params: {} });
@@ -146,12 +156,14 @@ it.each(['missing discovery', 'bad token', 'model', 'no attestation', 'extra too
     expect(f.events).toEqual([{ kind: 'opening' }]);
   });
 
-it.each(['cancel', 'disconnect', 'account change', 'small context'])('fences the turn on %s and never retries', async reason => {
+it.each(['cancel', 'disconnect', 'lost relay', 'bad second token', 'account change', 'small context'])('fences the turn on %s and never retries', async reason => {
   const f = await fixture();
   const work = f.start();
-  const ask = await f.discover();
+  const attach = await f.discover();
   write(f.stdout, { id: 2, result: session });
   expect((await f.reader()).method).toBe('session/prompt');
+  const { ask, relay } = await attach(reason === 'bad second token');
+  if (reason === 'lost relay') relay.stdin.end();
   if (reason === 'cancel') f.controller.abort();
   if (reason === 'disconnect') f.stdout.end();
   if (reason === 'small context') write(f.stdout, { method: 'session/update', params: { sessionId: 'turn', update: { sessionUpdate: 'usage_update', size: 8192 } } });

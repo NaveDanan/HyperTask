@@ -50,7 +50,7 @@ const documents = z.object({ projectId: id, documents: z.array(z.object({
 })) });
 const hits = z.object({ total: z.int(), items: z.array(z.object({
   type: z.literal('page'), id, title: z.string(), snippet: z.string().optional(),
-})), incomplete: z.string().optional() });
+})), scanned: z.object({ documents: z.int(), unreadable: z.int().optional() }), incomplete: z.string().optional() });
 
 /** One local, owner-initiated turn. The relay never receives a grant, a registry or an account identifier. */
 export class HyperBotToolBroker {

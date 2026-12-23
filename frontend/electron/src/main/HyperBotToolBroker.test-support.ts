@@ -14,7 +14,7 @@ import type { HyperBotReadHost, HyperBotReadSpec } from './HyperBotToolBroker';
 export const list = 'hypertask_list_project_documents';
 export const search = 'hypertask_search_workspace';
 
-export async function hyperReadFixture() {
+export async function hyperReadFixture(unreadable = false) {
   const page = (id: string, name: string, parentViewId: string, extra = { hyper_doc_mode: 'markdown' } as object) =>
     hyperCoreView(id, name, { parentViewId, layout: ViewLayoutPB.Document, oneOfExtra: { case: 'extra', value: JSON.stringify(extra) } });
   const items = [
@@ -29,6 +29,7 @@ export async function hyperReadFixture() {
     if (event === 'GetView') return ok(ViewPBSchema, items.find(v => v.id === fromBinary(ViewIdPBSchema, payload).value)!);
     if (event === 'GetDocumentData') {
       reads.push(fromBinary(OpenDocumentPayloadPBSchema, payload).documentId);
+      if (unreadable) throw new Error('Page unavailable.');
       return ok(DocumentDataPBSchema, buildHyperDocumentInitialData(hyperDocumentDefaultPayload('markdown', { markdown: 'Budget meeting' })));
     }
   });

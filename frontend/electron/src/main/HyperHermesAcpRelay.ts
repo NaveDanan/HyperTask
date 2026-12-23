@@ -37,12 +37,14 @@ export async function* frames(input: Readable): AsyncGenerator<unknown> {
 
 const protocolVersion = '2025-11-25';
 
-/** One authenticated local connection. Do not let a fork, reconnect or replacement relay inherit this grant. */
+/** Hermes 1.0.8 drops the discovery process before attaching the viewer. At prompt admission
+ * it starts a second relay with the frozen spec. Neither process can be replaced in its phase. */
 export async function openHyperHermesRelay(broker: HyperBotToolBroker, lifetime: AbortController) {
   const id = randomBytes(16).toString('hex');
   const token = randomBytes(32).toString('hex');
   const name = 'HyperTask-' + id;
   const path = process.platform === 'win32' ? '\\\\.\\pipe\\' + name : join(tmpdir(), name);
+  let executing = false;
   let listed = false;
   let peer: Socket | undefined;
   const stop = () => lifetime.abort();
@@ -50,6 +52,7 @@ export async function openHyperHermesRelay(broker: HyperBotToolBroker, lifetime:
   async function serve(socket: Socket) {
     let phase: 'auth' | 'initialize' | 'initialized' | 'ready' = 'auth';
     for await (const frame of frames(socket)) {
+      if (socket !== peer) return;
       if (phase === 'auth') {
         if (frame !== token) return;
         phase = 'initialize';
@@ -86,10 +89,13 @@ export async function openHyperHermesRelay(broker: HyperBotToolBroker, lifetime:
   const server = createServer(socket => {
     if (peer || lifetime.signal.aborted) return socket.destroy();
     peer = socket;
-    server.close();
-    socket.once('close', stop);
-    socket.on('error', stop);
-    void serve(socket).then(stop, stop);
+    if (executing) server.close();
+    const disconnected = () => {
+      if (socket === peer && (executing || !listed)) stop();
+    };
+    socket.once('close', disconnected);
+    socket.on('error', disconnected);
+    void serve(socket).then(disconnected, disconnected);
   });
   lifetime.signal.throwIfAborted();
   lifetime.signal.addEventListener('abort', () => {
@@ -99,7 +105,16 @@ export async function openHyperHermesRelay(broker: HyperBotToolBroker, lifetime:
   server.listen(path);
   await once(server, 'listening', { signal: lifetime.signal });
   return {
-    discovered: () => listed && !!peer?.writable,
+    start(sessionId: string) {
+      if (executing || !listed) throw new Error('Missing MCP discovery.');
+      broker.start(sessionId);
+      const discovery = peer;
+      peer = undefined;
+      listed = false;
+      executing = true;
+      discovery?.destroy();
+    },
+    ready: () => executing && listed && !!peer?.writable,
     env: [{ name: 'HYPER_RELAY_ID', value: id }, { name: 'HYPER_RELAY_TOKEN', value: token }],
   };
 }
