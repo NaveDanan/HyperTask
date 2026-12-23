@@ -154,7 +154,8 @@ describe('hyperTheatreCompile', () => {
     ]);
     // A .js suffix and wrong letter case still load: the import names the exact file.
     expect(load(result.modules[0].code).required).toContain('./parts/Row.tsx');
-    expect(result.modules.find(module => module.path === 'data.json')!.code).toBe('module.exports = {"a":"\\u003cb>"};');
+    expect(result.modules.find(module => module.path === 'data.json')!.code).toBe('module.exports = JSON.parse("{\\"a\\":\\"\\u003cb>\\"}");');
+    expect(load(result.modules.find(module => module.path === 'data.json')!.code).exports).toEqual({ a: '<b>' });
   });
 
   it('rejects import() with a static-import hint, or the package diagnostic when the package is not allowed', async () => {
@@ -198,6 +199,19 @@ describe('hyperTheatreCompile', () => {
     ]);
     expect(result.modules.map(module => module.path)).toEqual(['App.tsx']);
     expect(load(result.modules[0].code).required).not.toEqual(expect.arrayContaining([expect.stringMatching(/^(some-types|config)$/)]));
+  });
+
+  it('keeps JSON keys such as __proto__ as data', async () => {
+    const result = await compile({ 'App.tsx': 'export default function App() { return null; }\n', 'data.json': '{"__proto__": {"label": "x"}, "name": "n"}' });
+    const data = load(result.modules.find(module => module.path === 'data.json')!.code).exports;
+    expect(Object.keys(data)).toEqual(['__proto__', 'name']);
+    expect((data as { label?: string }).label).toBeUndefined();
+  });
+
+  it('collects icons re-exported from lucide-react', async () => {
+    const result = await compile({ 'App.tsx': "import { Add } from './icons';\nexport default function App() { return <Add />; }\n", 'icons.ts': "export { Plus as Add } from 'lucide-react';\n" });
+    expect(result.diagnostics).toEqual([]);
+    expect(Object.keys(result.icons)).toEqual(['Plus']);
   });
 
   it('requires App.tsx to default-export a component', async () => {
@@ -245,8 +259,8 @@ describe('hyperTheatreCompile', () => {
 
   it('compiles Tailwind with world tokens, the dark variant and the app stylesheets', async () => {
     const result = await compile({
-      'App.tsx': 'export default function App() {\n  return <div className="bg-surface text-muted dark:bg-raised bg-gray-900 text-indigo-600 font-display rounded-card bg-accent/40 md:grid-cols-2 hover:bg-accent-2">x</div>;\n}\n',
-      'theme.css': '@import "https://fonts.example/x.css";\n@tailwind utilities;\n.card { color: var(--hy-ink); content: "</style><script>"; }\n',
+      'App.tsx': 'export default function App() {\n  return <div className="[&>svg]:size-4 bg-surface text-muted dark:bg-raised bg-gray-900 text-indigo-600 font-display rounded-card bg-accent/40 md:grid-cols-2 hover:bg-accent-2">x</div>;\n}\n',
+      'theme.css': '@import "https://fonts.example/x.css"; .kept { color: red }\n@tailwind utilities;\n.card { color: var(--hy-ink); content: "</style><script>"; }\n',
       'broken.css': '.a { color: red; }\n\n.x { @apply not-a-real-utility; }\n',
     });
     expect(result.ok).toBe(true);
@@ -255,8 +269,10 @@ describe('hyperTheatreCompile', () => {
     expect(css.startsWith('/*') || css.startsWith('@layer theme, base, components, utilities;')).toBe(true);
     for (const rule of ['background-color: var(--hy-surface)', 'color: var(--hy-muted)', 'background-color: var(--hy-n-900)', 'color: var(--hy-a-600)', 'font-family: var(--hy-font-display)', 'border-radius: var(--hy-radius)'])
       expect(css).toContain(rule);
+    expect(css).toContain('size-4');
     expect(css).toContain('.dark\\:bg-raised:where([data-theme=dark], [data-theme=dark] *)');
     expect(css).toContain('.card');
+    expect(css).toContain('.kept');
     expect(css).not.toContain('fonts.example');
     expect(css).not.toContain('not-a-real-utility');
   });

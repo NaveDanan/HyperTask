@@ -476,6 +476,8 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
           if (node.exportKind !== 'type') {
             const target = checkSpecifier(node.source.value, lineAt(node), node.source);
             if (target && path.isExportAllDeclaration()) facts.exportsAll = true;
+            // `export { Plus as Add } from 'lucide-react'` renders Plus wherever Add is used.
+            if (target === 'lucide-react') for (const s of node.specifiers ?? []) if (t.isExportSpecifier(s) && s.exportKind !== 'type') addIcon(s.local.name ?? s.local.value, lineAt(node));
           }
         }
         if (path.isExportNamedDeclaration()) {
@@ -645,8 +647,8 @@ async function buildCss(appCss: string, candidates: string[]): Promise<string> {
   } as Parameters<typeof compileTailwind>[1]);
   return compiler.build(candidates);
 }
-/** Model CSS minus lines that would reach outside the app (@import, Tailwind entry points and plugins). */
-const appStylesheet = (css: string) => css.replace(/^[ \t]*@(?:import|tailwind|config|plugin|source|reference)\b[^\n]*$/gm, '');
+/** Model CSS minus directives that would reach outside the app (@import, Tailwind entry points and plugins), up to their `;` or line end. */
+const appStylesheet = (css: string) => css.replace(/@(?:import|tailwind|config|plugin|source|reference)\b[^;\n]*;?/g, '');
 
 // ---------------------------------------------------------------- entry point
 
@@ -705,7 +707,8 @@ async function compileFiles(entries: (readonly [string, string])[]): Promise<Hyp
         candidates.push(source);
       }
     } else if (path.endsWith('.json')) {
-      try { modules.push({ path, code: `module.exports = ${JSON.stringify(JSON.parse(source)).replaceAll('<', '\\u003c')};` }); }
+      // Parsed at run time: as an object literal, a "__proto__" key would set the prototype instead of a property.
+      try { modules.push({ path, code: `module.exports = JSON.parse(${JSON.stringify(JSON.stringify(JSON.parse(source))).replaceAll('<', '\\u003c')});` }); }
       catch (error) { diagnostics.push(jsonDiagnostic(Babel, path, source, error)); }
     } else if (path.endsWith('.txt')) {
       modules.push({ path, code: `module.exports = ${JSON.stringify(source).replaceAll('<', '\\u003c')};` });
@@ -733,7 +736,7 @@ async function compileFiles(entries: (readonly [string, string])[]): Promise<Hyp
   const iconMap: Record<string, HyperTheatreIconNode> = {};
   for (const [name, icon] of iconRequests) if (icon && Object.hasOwn(HYPER_THEATRE_ICONS, icon)) iconMap[name] = HYPER_THEATRE_ICONS[icon];
 
-  const words = candidates.join('\n').split(/[\s"'`<>;{}]+/).map(word => word.replace(/,+$/, '')).filter(Boolean);
+  const words = candidates.join('\n').split(/[\s"'`;{}]+/).map(word => word.replace(/,+$/, '')).filter(Boolean);
   const unique = [...new Set(words)];
   let compiledCss = '';
   try {

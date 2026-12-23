@@ -123,7 +123,7 @@ Babel.transform(code, { filename:'/'+path, retainLines:true, comments:false, bab
   presets:['typescript', ['react',{runtime:'automatic',development:false}]],
   plugins:[hyperPlugin(path, collect), 'transform-modules-commonjs'] })
 ```
-`.json` becomes `module.exports = <validated JSON>`. A file that fails is omitted from `modules` and adds a `syntax` diagnostic with Babel's line and code frame.
+`.json` becomes `module.exports = JSON.parse(<validated JSON as a string>)`, so keys such as `__proto__` stay data. A file that fails is omitted from `modules` and adds a `syntax` diagnostic with Babel's line and code frame.
 
 `hyperPlugin`:
 1. Add `data-hyper-at="path:line"` to every JSX element except Fragment / React.Fragment.
@@ -153,7 +153,7 @@ CSS: `tailwindcss` `compile()` with `theme.css`, `preflight.css`, `utilities.css
 @theme inline { ...mapping... }
 ```
 Mapping: `--color-{bg,surface,raised,ink,muted,line,accent,accent-ink,accent-2,success,warning,danger}: var(--hy-...)`; `--color-{gray,slate,zinc,neutral,stone}-{50..950}: var(--hy-n-N)`; `--color-{blue,indigo}-{50..950}: var(--hy-a-N)`; `--font-sans` and `--font-body: var(--hy-font-body)`; `--font-display: var(--hy-font-display)`; `--radius-card: var(--hy-radius)`. Compiled CSS is world-independent.
-Candidates: all ts/tsx sources after fixes, split on ``/[\s"'`<>;{}]+/``, trailing commas trimmed. Append app `.css` files with `@import` lines removed; if that fails, drop them and add a `css` warning.
+Candidates: all ts/tsx sources after fixes, split on ``/[\s"'`;{}]+/`` (keeping `<` and `>` so arbitrary variants such as `[&>svg]:size-4` survive), trailing commas trimmed. Append app `.css` files with `@import`, `@tailwind`, `@config`, `@plugin`, `@source` and `@reference` directives removed (each up to its `;`); if that fails, drop them and add a `css` warning.
 
 `ok` = no error diagnostics. LRU cache of 16 by sha256 of the files.
 
