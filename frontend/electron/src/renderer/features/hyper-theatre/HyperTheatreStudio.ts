@@ -9,10 +9,10 @@ import { HYPER_THEATRE_WORLD } from '@shared/HyperTheatre/HyperTheatreWorlds';
 export type HyperTheatreFocus = NonNullable<HyperAppRequest['focus']>;
 
 /**
- * Whether a prompt can change a version 3 app. The app builder refuses them until the theatre director lands, so
- * until then the studio hides Point and Fix it and explains why the prompt is closed. The director sets this to true.
+ * Whether a prompt can change a version 3 app (the theatre director revises them). Switched off, the studio hides
+ * Point and Fix it and explains that the prompt is closed while world and color still change.
  */
-export const HYPER_THEATRE_REVISES: boolean = false;
+export const HYPER_THEATRE_REVISES: boolean = true;
 export interface HyperTheatreStyle { world: HyperTheatreWorldId; hue?: number }
 
 /** The art direction saved in a version 3 source. A missing world reads as 'paper'. */

@@ -373,7 +373,7 @@
       "dismiss": "Dismiss",
       "fixRequest": "Fix this error: {message}",
       "styleIntro": "Pick a world and a color above the app, then save.",
-      "reviseSoon": "Changing this app by describing it is coming in a later update. You can already change its world and color and save it."
+      "reviseSoon": "Changing this app by describing it is turned off in this version of HyperTask. You can still change its world and color and save it."
     }
   }
 }

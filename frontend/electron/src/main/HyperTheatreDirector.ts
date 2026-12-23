@@ -1,4 +1,4 @@
-import type { HyperAppBuildResult } from '@shared/HyperApps';
+import type { HyperAppBuildResult, HyperAppRequest } from '@shared/HyperApps';
 import type { HyperAgentEvent, HyperAgentEventPayload, HyperAgentPlanStatus } from '@shared/HyperAgent';
 import { hyperBotIsTextFile } from '@shared/HyperBotFiles';
 import { hyperIsTheatreSource, hyperParseAppCode, type HyperAppCode } from '@shared/HyperAppCode';
@@ -21,7 +21,7 @@ import {
 } from './HyperTheatreProtocol';
 import {
   hyperTheatreContinueMessage, hyperTheatreLanguage, hyperTheatrePolishMessage, hyperTheatreRepairMessage, hyperTheatreReplySoFar,
-  hyperTheatreSystemPrompt, hyperTheatreUserMessage, type HyperTheatreLanguage, type HyperTheatreRequest,
+  hyperTheatreSystemPrompt, hyperTheatreUserMessage, type HyperTheatreLanguage,
 } from './HyperTheatrePrompts';
 
 export interface HyperTheatreBuildOptions {
@@ -88,7 +88,7 @@ function mergeSchema(...schemas: (HyperTheatreSchema | undefined)[]): HyperTheat
 }
 
 /** Build or revise a version 3 app: draft, compile, rehearse, repair, polish, publish (docs/HYPER_THEATRE.md section 10). */
-export async function buildHyperTheatre(input: HyperTheatreRequest, progress: HyperAppProgress, signal: AbortSignal, engine: HyperBotsEngine,
+export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperAppProgress, signal: AbortSignal, engine: HyperBotsEngine,
   checker?: HyperTheatreChecker, options: HyperTheatreBuildOptions = {}): Promise<HyperAppBuildResult> {
   if (!input.transport?.model) throw new Error('Model endpoint unavailable.');
   const language = hyperTheatreLanguage(input);

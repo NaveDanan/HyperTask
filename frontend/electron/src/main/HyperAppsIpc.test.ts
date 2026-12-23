@@ -124,6 +124,14 @@ it('routes a version 3 revision to HyperTheatre even when new apps use the class
   expect(h.bodies).toHaveLength(1);
   expect(h.bodies[0]).not.toHaveProperty('tools');
 });
+it('passes Point and Fix it to the director with a version 3 revision', async () => {
+  const previous = JSON.stringify({ format: 'hyper-app-code', version: 3, name: 'Budget', subtitle: '', icon: 'wallet', color: 'mint', files: { 'App.tsx': 'export default function App() { return null; }\n' } });
+  const h = routed();
+  expect(await h.build({ ...input, previous, request: 'Fix this error', focus: { at: 'App.tsx:31', tag: 'button', text: 'Add' }, errors: ['x is not defined (App.tsx:3)'] })).toMatchObject({ ok: true });
+  const prompt = JSON.stringify(h.bodies[0]!.messages);
+  expect(prompt).toContain('The person pointed at <button>');
+  expect(prompt).toContain('x is not defined (App.tsx:3)');
+});
 it('keeps classic sources on the classic builder', async () => {
   vi.stubEnv('HYPER_APP_THEATRE', '');
   const h = routed();

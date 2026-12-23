@@ -6,7 +6,6 @@ import type { HyperTheatreBlock, HyperTheatreHeader } from './HyperTheatreProtoc
 
 export type HyperTheatreLanguage = 'he' | 'en-US';
 /** A build request plus the studio's "Point" and "Fix it" context, when the studio sends them. */
-export type HyperTheatreRequest = HyperAppRequest & { focus?: { at: string; tag: string; text: string }; errors?: string[] };
 
 export const hyperTheatreLanguage = (input: Pick<HyperAppRequest, 'locale' | 'request'>): HyperTheatreLanguage =>
   input.locale ?? (/[\u0590-\u05ff]/.test(input.request) ? 'he' : 'en-US');
@@ -218,7 +217,7 @@ export interface HyperTheatreInputData {
 }
 
 /** First user message of a draft: mode line, input JSON, then (revisions) the current files as data. */
-export function hyperTheatreUserMessage(input: HyperTheatreRequest, data: HyperTheatreInputData, previous?: { files: Record<string, string>; world?: HyperTheatreWorldId; keys?: string[] }) {
+export function hyperTheatreUserMessage(input: HyperAppRequest, data: HyperTheatreInputData, previous?: { files: Record<string, string>; world?: HyperTheatreWorldId; keys?: string[] }) {
   const language = hyperTheatreLanguage(input);
   const mode = previous
     ? 'REVISION: change what the request asks and keep everything else: features, storage keys and fields, the world and the look. Reply with <edit> blocks or whole <file> blocks for the files you change; files you do not send stay as they are.'
