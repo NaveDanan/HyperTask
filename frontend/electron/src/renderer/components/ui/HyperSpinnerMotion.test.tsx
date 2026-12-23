@@ -16,6 +16,9 @@ import {
 } from '@/features/settings/appearance/HyperThemeImportControls';
 import { HyperToolMessage, HyperTranscript } from '@/features/hyper-openbot/transcript/HyperTranscript';
 import { HyperEndpointModels } from '@/features/settings/ai/HyperEndpointModels';
+import { HyperCloudNotice } from '@/features/hyper-bots/HyperCloudControls';
+import { HyperBotsOutbox } from '@/features/hyper-bots/HyperBotsController';
+import { HyperBotsView } from '@/features/hyper-bots/HyperBotScreen';
 import { HYPER_APP_KIT_V2_CSS } from '@shared/HyperAppKit/HyperAppKitCss';
 import { hyperAppKitShadowCss } from '@shared/HyperAppKit/HyperAppKitDom';
 
@@ -164,5 +167,27 @@ describe('Spinner and refresh icon classes across non-bot UI components', () => 
     } finally {
       act(() => root.unmount());
     }
+  });
+
+  it('renders HyperCloudNotice and opening HyperBotsView loaders with animate-spin and no reduced-motion kill', () => {
+    const notice = renderToStaticMarkup(<HyperCloudNotice loading />);
+    expect(notice).toContain('animate-spin');
+    expect(notice).not.toContain('motion-reduce:animate-none');
+
+    const opening = renderToStaticMarkup(
+      <HyperBotsView
+        state={{ phase: 'opening', snapshot: null, models: [], sending: false, saving: false, deciding: [] }}
+        outbox={new HyperBotsOutbox()}
+        actions={{
+          reload: vi.fn(),
+          select: vi.fn(),
+          send: vi.fn(),
+          decide: vi.fn(),
+          saveSettings: vi.fn(async () => true),
+        }}
+      />,
+    );
+    expect(opening.match(/animate-spin/g)).toHaveLength(2);
+    expect(opening).not.toContain('motion-reduce:animate-none');
   });
 });

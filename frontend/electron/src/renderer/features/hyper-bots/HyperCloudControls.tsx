@@ -22,7 +22,7 @@ export function HyperCloudNotice({ loading, error, retry }: { loading?: boolean;
   if (error) return <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
     {tr(error)}{retry && <Button variant="outline" type="button" size="sm" onClick={retry}>{tr('hyperBots.common.retry')}</Button>}
   </div>;
-  if (loading) return <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />{tr('hyperBots.common.loading')}</p>;
+  if (loading) return <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle className="size-4 animate-spin" />{tr('hyperBots.common.loading')}</p>;
   return null;
 }
 

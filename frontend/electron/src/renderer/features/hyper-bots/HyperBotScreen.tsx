@@ -72,7 +72,7 @@ export function HyperBotsView({ state, outbox, actions, userId }: { state: Hyper
   }, []);
   const toggleDetails = (open: boolean) => { sessionDetailsOpen = open; setDetailsOpen(open); };
   const snapshot = state.snapshot;
-  if (!snapshot) return <div data-hyper-bot className="hyper-bot-screen" ref={root}><div className="screen-status"><h1>Hyper-Bot</h1>{state.syncError ? <p role="alert">{tr('hyperBots.screen.openError', { namedArgs: { error: state.syncError } })}</p> : <p role="status"><LoaderCircle size={16} className="animate-spin motion-reduce:animate-none" />{tr('hyperBots.screen.opening')}</p>}<Button variant="ghost" size="sm" disabled={state.phase === 'opening'} onClick={actions.reload}><RefreshCw />{tr('hyperBots.common.refresh')}</Button></div></div>;
+  if (!snapshot) return <div data-hyper-bot className="hyper-bot-screen" ref={root}><div className="screen-status"><h1>Hyper-Bot</h1>{state.syncError ? <p role="alert">{tr('hyperBots.screen.openError', { namedArgs: { error: state.syncError } })}</p> : <p role="status"><LoaderCircle size={16} className="animate-spin" />{tr('hyperBots.screen.opening')}</p>}<Button variant="ghost" size="sm" disabled={state.phase === 'opening'} onClick={actions.reload}><RefreshCw className={state.phase === 'opening' ? 'animate-spin' : undefined} />{tr('hyperBots.common.refresh')}</Button></div></div>;
   const settings = snapshot.settings, room = settings.rooms.find(row => row.id === snapshot.roomId);
   const members = settings.bots.filter(bot => room?.botIds.includes(bot.id));
   const bot = room?.kind === 'direct' ? members[0] : undefined, name = bot?.name ?? room?.name ?? 'Hyper-Bot';

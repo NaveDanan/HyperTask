@@ -147,7 +147,7 @@ export function HyperBotsComposer({ text, fallback, model, models, sending, hint
       </div><div className="composer__right"><HyperBotModelPicker fallback={fallback} defaultLabel={tr('hyperBots.composer.botDefault')} model={model} models={models} onModel={onModel} modelRef={modelRef} />
         {dictation && <HyperComposerDictationControls dictation={dictation} />}
         {onStop ? <Button type="button" size="icon-sm" className="composer__cta" aria-label={tr('hyperBots.chat.stop')} onClick={onStop}><Square fill="currentColor" /></Button>
-          : <Button type="submit" size="icon-sm" className="composer__cta" aria-label={tr('hyperBots.composer.send')} disabled={blocked}>{sending ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <ArrowUp />}</Button>}
+          : <Button type="submit" size="icon-sm" className="composer__cta" aria-label={tr('hyperBots.composer.send')} disabled={blocked}>{sending ? <LoaderCircle className="animate-spin" /> : <ArrowUp />}</Button>}
       </div></div>
     </div>
     <div className="composer__footer">

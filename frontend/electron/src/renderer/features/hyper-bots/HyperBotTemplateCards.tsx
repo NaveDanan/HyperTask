@@ -50,7 +50,7 @@ export function HyperBotTemplateSaveCard({ messageId, offer, status }: {
     </label>
     <div className="hb-template__actions">
       <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => answer(null)}>{tr('hyperBots.templates.dismiss')}</Button>
-      <Button type="submit" size="sm" disabled={busy || !valid}>{busy && <LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}{tr('hyperBots.templates.save')}</Button>
+      <Button type="submit" size="sm" disabled={busy || !valid}>{busy && <LoaderCircle aria-hidden="true" className="animate-spin" />}{tr('hyperBots.templates.save')}</Button>
     </div>
     {failed && <p role="alert" className="text-destructive">{tr('hyperBots.templates.saveError')}</p>}
   </form>;
