@@ -321,3 +321,20 @@ it('saves a collection under a long key without a backup key past the bridge lim
   await settle();
   expect(writes.map(([name]) => name)).toEqual([key]);
 });
+
+it('repaints a finished count when only its formatter changes', async () => {
+  bridge({});
+  app((_require, React, jsx, hyper) => function App() {
+    const [unit, setUnit] = React.useState('USD');
+    win.setUnit = setUnit;
+    return jsx(hyper.CountUp, { id: 'count', value: 5, format: (n: number) => `${n} ${unit}` });
+  });
+  win.__hyperBoot(boot());
+  await win.__hyperMount();
+  await vi.waitFor(() => expect(document.getElementById('count')!.textContent).toBe('5 USD'), { timeout: 3000 });
+  // Past the longest count (1.4 s), so no running frame can pick up the new formatter.
+  await new Promise(resolve => setTimeout(resolve, 1600));
+  win.setUnit('EUR');
+  await settle(2);
+  expect(document.getElementById('count')!.textContent).toBe('5 EUR');
+});

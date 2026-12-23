@@ -27,6 +27,7 @@ export function CountUp({ value, format, className, ...rest }: { value: number; 
   const decimals = decimalsOf(target);
   const formatRef = React.useRef(format);
   formatRef.current = format;
+  const running = React.useRef(false);
   React.useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
@@ -35,9 +36,14 @@ export function CountUp({ value, format, className, ...rest }: { value: number; 
     const paint = (current: number) => { element.textContent = formatWith(formatRef.current, decimals ? current : Math.round(current), decimals); };
     if (reduced || from === target || typeof requestAnimationFrame !== 'function') { paint(target); return; }
     paint(from);
-    const controls = animate(from, target, { duration: Math.min(1.4, 0.6 + Math.log10(1 + Math.abs(target - from)) * 0.2), ease: [0.16, 1, 0.3, 1], onUpdate: paint, onComplete: () => paint(target) });
-    return () => controls.stop();
+    running.current = true;
+    const controls = animate(from, target, { duration: Math.min(1.4, 0.6 + Math.log10(1 + Math.abs(target - from)) * 0.2), ease: [0.16, 1, 0.3, 1], onUpdate: paint, onComplete: () => { running.current = false; paint(target); } });
+    return () => { running.current = false; controls.stop(); };
   }, [target, decimals, reduced]);
+  // A new formatter with the same value (say, another currency) repaints; a running count uses it on its next frame.
+  React.useLayoutEffect(() => {
+    if (!running.current && ref.current) ref.current.textContent = formatWith(format, decimals ? target : Math.round(target), decimals);
+  }, [format]);
   return <span ref={ref} className={cn('hy-count', className)} {...rest} />;
 }
 
