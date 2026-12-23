@@ -131,3 +131,63 @@ it('never sends an over-cap request when compaction cannot leave safe room', asy
   expect(f.sample.mock.calls.every(([request]) => request.toolChoice === 'none' && hyperAgentEstimate(request) * 1.2 < 4096 * 0.95)).toBe(true);
   expect(f.checkpoint.items()[1]!.content).toContain('owner words');
 });
+
+it('emits structured thought events with reasoning summary, intermediate commentary, and duration', async () => {
+  const f = fixture((request, n) => {
+    if (n === 1) {
+      request.onThoughtDelta?.('Checking ');
+      request.onThoughtDelta?.('budget.xlsx');
+      return {
+        message: { role: 'assistant', content: 'Reading budget.xlsx first.', tool_calls: [call('c1')] },
+        finish: 'tool_calls',
+        incomplete: [],
+        thought: 'Checking budget.xlsx',
+        activeMs: 420,
+      };
+    }
+    return { ...say('Final answer'), thought: 'Synthesizing findings.', activeMs: 180 };
+  });
+  expect(await f.run()).toEqual({ kind: 'final', text: 'Final answer' });
+  const emitted = f.events.mock.calls.map(([ev]) => ev);
+  const started = emitted.filter(e => e.kind === 'thought.started');
+  const deltas = emitted.filter(e => e.kind === 'thought.delta');
+  const completed = emitted.filter(e => e.kind === 'thought.completed');
+  expect(started).toHaveLength(2);
+  expect(deltas.map(d => d.text)).toEqual(['Checking ', 'budget.xlsx']);
+  expect(completed[0]).toMatchObject({
+    kind: 'thought.completed',
+    step: 1,
+    thoughtId: started[0]!.thoughtId,
+    text: 'Checking budget.xlsx\n\nReading budget.xlsx first.',
+    durationMs: 420,
+  });
+  expect(completed[1]).toMatchObject({
+    kind: 'thought.completed',
+    step: 2,
+    thoughtId: started[1]!.thoughtId,
+    text: 'Synthesizing findings.',
+    durationMs: 180,
+  });
+  expect(emitted.filter(e => e.kind === 'note').map(e => e.text)).toContain('Reading budget.xlsx first.');
+});
+
+it('closes thought.started cleanly on sample error and avoids duplicate tool.completed events', async () => {
+  const f = fixture((_r, n) => n === 1 ? tools([call('t1')]) : say());
+  f.profile.dispatch = async (calls, _ctx, step) => {
+    for (const c of calls) {
+      step.events({ kind: 'tool.started', callId: c.id, tool: c.function.name, title: 'Read file', target: 'notes.md' });
+      step.events({ kind: 'tool.completed', callId: c.id, ok: true, target: 'notes.md', durationMs: 35 });
+    }
+    return { outputs: calls.map(c => ({ role: 'tool', tool_call_id: c.id, content: '{"ok":true}' })) };
+  };
+  expect(await f.run()).toEqual({ kind: 'final', text: 'Finished' });
+  const toolDone = f.events.mock.calls.map(([e]) => e).filter(e => e.kind === 'tool.completed');
+  expect(toolDone).toHaveLength(1);
+  expect(toolDone[0]).toMatchObject({ callId: 't1', ok: true, target: 'notes.md', durationMs: 35 });
+
+  const failing = fixture(() => { throw new Error('network down'); });
+  expect(await failing.run()).toMatchObject({ kind: 'failed', error: 'network down' });
+  const failEvents = failing.events.mock.calls.map(([e]) => e);
+  expect(failEvents.filter(e => e.kind === 'thought.started')).toHaveLength(1);
+  expect(failEvents.filter(e => e.kind === 'thought.completed')).toHaveLength(1);
+});

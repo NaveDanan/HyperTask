@@ -543,6 +543,10 @@ export interface HyperBotsRunSummary {
   workPlan?: import('./HyperAgent').HyperAgentPlan;
   stopReason?: 'owner';
   templatePicker?: HyperBotTemplatePicker;
+  startedAt?: number;
+  finishedAt?: number;
+  durationMs?: number;
+  trace?: import('./HyperAgent').HyperAgentTraceEntry[];
   id: string; roomId: string; botId: string; triggerMessageId: string; model: string;
   status: HyperBotsRunStatus; steps: number; error: string | null; createdAt: string; updatedAt: string;
 }

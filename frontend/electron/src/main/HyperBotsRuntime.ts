@@ -7,7 +7,7 @@ import { runHyperAgent } from './HyperAgentRunner';
 import { HyperBotCheckpoint, createHyperBotProfile } from './HyperBotProfile';
 import { createHyperAgentModel, type HyperAgentModel } from './HyperAgentModel';
 import type { HyperAgentMessage } from './HyperAgentTypes';
-import type { HyperAgentEventPayload } from '@shared/HyperAgent';
+import type { HyperAgentEventPayload, HyperAgentEventSink, HyperAgentTraceEntry } from '@shared/HyperAgent';
 import { hyperValidChoice } from '@shared/HyperModels';
 import { hyperBotSuspectContent, HYPER_BOT_UNTRUSTED_STOP } from './HyperBotContentGuard';
 import { hyperOfficeManagedArguments } from './HyperOfficeRewrite';
@@ -47,7 +47,13 @@ import {
 import { hyperBotsClock, hyperBotsHubPrompt, hyperBotsWorkWeekPrompt, type HyperBotsWorkWeek } from './HyperBotsWorkWeek';
 import type { HyperBotsEngine } from './HyperBotsEngine';
 import type { HyperBotsApprovalRecord, HyperBotsChatMessage, HyperBotsRun, HyperBotsStore, HyperBotsToolCall, HyperBotsToolSpec } from './HyperBotsStore';
-import { hyperBotsPublicApproval as pub, hyperBotsRunSummary as summary } from './HyperBotsStore';
+import {
+  hyperBotsPublicApproval as pub,
+  hyperBotsRunSummary as summary,
+  hyperBotsSanitizeTraceArgs,
+  hyperBotsSanitizeTraceText,
+  hyperBotsToolTarget,
+} from './HyperBotsStore';
 import { hyperBotHasTool, hyperBotIsCoreTool, hyperBotWithoutCoreTools, hyperBotsStepLimit, HYPER_BOTS_STEP_LIMIT } from '@shared/HyperBots';
 import { HYPER_BOTS_CORE_DOMAINS, HYPER_BOTS_CORE_LOADER, hyperBotsCoreDomainTools, type HyperBotsCoreToolGroup } from '@shared/HyperBotsCoreTools';
 import { hyperBotsCoreLoad, hyperBotsCoreLoaded, hyperBotsCoreLoaderSpec, hyperBotsCorePrompt } from './HyperBotsCoreLoader';
@@ -355,6 +361,10 @@ export class HyperBotsRuntime {
   private readonly maxHops: number;
   private readonly active = new Map<string, Promise<void>>();
   private readonly agentSequences = new Map<string, number>();
+  private readonly runSteps = new Map<string, number>();
+  private readonly thoughtStarts = new Map<string, number>();
+  private readonly toolTimings = new Map<string, { startedAt: number; target?: string; step: number }>();
+  private readonly dispatchSinks = new Map<string, HyperAgentEventSink>();
   private readonly secretRequests = new Map<string, { runId: string; botId: string; instance: string; timer: NodeJS.Timeout }>();
   private readonly rerun = new Set<string>();
   /** In-flight live Excel work per bot: aborted as soon as the owner turns the bot's live Excel switch off. */
@@ -407,8 +417,112 @@ export class HyperBotsRuntime {
   private emitAgent(run: HyperBotsRun, event: HyperAgentEventPayload) {
     const seq = (this.agentSequences.get(run.id) ?? 0) + 1; this.agentSequences.set(run.id, seq);
     for (const id of Array.from(this.agentSequences.keys()).slice(0, -500)) if (!this.active.has(id)) this.agentSequences.delete(id);
-    this.emit({ type: 'agent', roomId: run.roomId, runId: run.id, event: { ...event, seq, at: Date.now(),
+    const at = Date.now();
+    this.recordAgentTrace(run.id, event, seq, at);
+    this.emit({ type: 'agent', roomId: run.roomId, runId: run.id, event: { ...event, seq, at,
       scope: { kind: 'bot-run', id: run.id, roomId: run.roomId, botId: run.botId } } });
+  }
+
+  private updateRunTrace(runId: string, mutate: (current: HyperAgentTraceEntry[]) => HyperAgentTraceEntry[] | null) {
+    const latest = this.store.getRun(runId);
+    if (!latest) return;
+    const next = mutate(latest.trace ? [...latest.trace] : []);
+    if (next) this.store.updateRun(runId, { trace: next });
+  }
+
+  private recordAgentTrace(runId: string, event: HyperAgentEventPayload, seq: number, at: number) {
+    switch (event.kind) {
+      case 'step.started':
+        this.runSteps.set(runId, event.step);
+        return;
+      case 'thought.started':
+        this.thoughtStarts.set(`${runId}:${event.thoughtId}`, at);
+        return;
+      case 'thought.completed': {
+        const key = `${runId}:${event.thoughtId}`;
+        const startedAt = this.thoughtStarts.get(key) ?? Math.max(0, at - event.durationMs);
+        this.thoughtStarts.delete(key);
+        const text = hyperBotsSanitizeTraceText(event.text);
+        if (!text && event.durationMs <= 0) return;
+        this.updateRunTrace(runId, current => {
+          const entry: HyperAgentTraceEntry = {
+            kind: 'thought', id: event.thoughtId, step: event.step, text, startedAt, finishedAt: at, durationMs: event.durationMs,
+          };
+          const idx = current.findIndex(item => item.kind === 'thought' && item.id === event.thoughtId);
+          if (idx >= 0) current[idx] = entry;
+          else current.push(entry);
+          return current;
+        });
+        return;
+      }
+      case 'plan.updated': {
+        const step = this.runSteps.get(runId) ?? 1;
+        this.updateRunTrace(runId, current => {
+          current.push({ kind: 'plan', id: `plan-${seq}`, step, plan: event.plan, at });
+          return current;
+        });
+        return;
+      }
+      case 'tool.started': {
+        const step = event.step ?? this.runSteps.get(runId) ?? 1;
+        const id = event.approvalId ?? event.callId;
+        this.updateRunTrace(runId, current => {
+          const entry: HyperAgentTraceEntry = {
+            kind: 'tool',
+            id,
+            step,
+            callId: event.callId,
+            ...(event.approvalId && { approvalId: event.approvalId }),
+            tool: event.tool,
+            title: event.title,
+            ...(event.target && { target: event.target }),
+            ...(event.args && { args: event.args }),
+            status: 'running',
+            startedAt: at,
+          };
+          const idx = current.findIndex(item => item.kind === 'tool' && (item.id === id || (event.callId && item.callId === event.callId)));
+          if (idx >= 0) current[idx] = entry;
+          else current.push(entry);
+          return current;
+        });
+        return;
+      }
+      case 'tool.completed': {
+        this.updateRunTrace(runId, current => {
+          const idx = current.findIndex(item => item.kind === 'tool' && ((event.approvalId && item.approvalId === event.approvalId) || (event.callId && item.callId === event.callId)));
+          if (idx < 0) return null;
+          const prev = current[idx]!;
+          if (prev.kind !== 'tool') return null;
+          const durationMs = event.durationMs ?? Math.max(0, at - prev.startedAt);
+          current[idx] = {
+            ...prev,
+            status: prev.status === 'denied' ? 'denied' : event.ok ? 'done' : 'failed',
+            finishedAt: at,
+            durationMs,
+            ...(event.target && !prev.target && { target: event.target }),
+            ...(event.error && { error: hyperBotsSanitizeTraceText(event.error, 500) }),
+          };
+          return current;
+        });
+        return;
+      }
+      case 'context.compacted':
+        this.updateRunTrace(runId, current => {
+          current.push({ kind: 'status', id: `compact-${seq}`, step: this.runSteps.get(runId), message: `Compacted context (${event.beforeTokens} → ${event.afterTokens} tokens)`, at });
+          return current;
+        });
+        return;
+      case 'retry.scheduled':
+        this.updateRunTrace(runId, current => {
+          current.push({ kind: 'status', id: `retry-${seq}`, step: this.runSteps.get(runId), message: `Retrying (${event.reason}, attempt ${event.attempt}${event.max ? '/' + event.max : ''})`, at });
+          return current;
+        });
+        return;
+      case 'run.finished':
+        this.runSteps.delete(runId);
+        for (const key of this.thoughtStarts.keys()) if (key.startsWith(`${runId}:`)) this.thoughtStarts.delete(key);
+        return;
+    }
   }
   private emitApproval(a: HyperBotsApprovalRecord) { this.emit({ type: 'approval', roomId: a.roomId, approvalId: a.id, status: a.status }); }
   private bot(id: string) { return this.settings().bots.find((b) => b.id === id); }
@@ -1890,7 +2004,7 @@ export class HyperBotsRuntime {
     let prepared: ReturnType<typeof prepare> | undefined;
     const ready = () => prepared ??= prepare();
     const scope = { kind: 'bot-run' as const, id: run.id, roomId: run.roomId, botId: run.botId };
-    const events = (event: HyperAgentEventPayload) => this.emitAgent(run, event);
+    const events = (event: HyperAgentEventPayload) => this.emitAgent(this.store.getRun(runId) ?? run, event);
     const baseModel = createHyperAgentModel(this.deps.engine, { retry: update => events({ kind: 'retry.scheduled', ...update }) });
     const model: HyperAgentModel = { ...baseModel, sample: async (request, samplingSignal) => {
       const sample = await baseModel.sample(request, samplingSignal);
@@ -1923,7 +2037,13 @@ export class HyperBotsRuntime {
           const templateDrafts = calls.flatMap((call, index) => hyperBotTemplateDraft(pending[index]!, call));
           run = this.setRun(run, { transcript: [...run.transcript.slice(0, -1), { ...last, tool_calls: last.tool_calls!.map(call => calls.find(updated => updated.id === call.id) ?? call) }], templateDrafts });
         }
-        const outputs = await this.step(run, calls, interactive, step.signal);
+        this.dispatchSinks.set(run.id, step.events);
+        let outputs: HyperBotsChatMessage[] | null;
+        try {
+          outputs = await this.step(run, calls, interactive, step.signal);
+        } finally {
+          this.dispatchSinks.delete(run.id);
+        }
         step.signal.throwIfAborted();
         if (!this.currentRun(run) || this.stopIfPersonalizationChanged(run)) throw new Error(PERSONALIZATION_CHANGED);
         // step() may have persisted a plan or sticky provenance while resolving approvals.
@@ -2214,7 +2334,21 @@ export class HyperBotsRuntime {
     switch (a.status) {
       case 'approved': return this.runApproved(a);
       case 'pending': return null;
-      case 'denied': return DECLINED;
+      case 'denied': {
+        this.updateRunTrace(a.runId, current => {
+          if (current.some(item => item.kind === 'tool' && (item.approvalId === a.id || item.callId === a.toolCallId))) return null;
+          const target = hyperBotsToolTarget(a.tool, a.args, a.summary, a.card);
+          const safeArgs = hyperBotsSanitizeTraceArgs(a.tool, a.args);
+          const at = Date.now();
+          current.push({
+            kind: 'tool', id: a.id, step: this.runSteps.get(a.runId) ?? 1, callId: a.toolCallId, approvalId: a.id,
+            tool: a.tool, title: a.summary || a.tool, ...(target && { target }), ...(safeArgs && { args: safeArgs }),
+            status: 'denied', startedAt: at, finishedAt: at, durationMs: 0,
+          });
+          return current;
+        });
+        return DECLINED;
+      }
       // Connector output is data from outside: it reaches the model wrapped with its provenance.
       case 'done': return hyperAgentEscapeJson(JSON.stringify({ source: a.tool, untrusted_data: json(a.result) }));
       case 'failed': return hyperAgentEscapeJson(JSON.stringify({ source: a.tool, error: a.error ?? 'failed' }));
@@ -2327,6 +2461,26 @@ export class HyperBotsRuntime {
     const claimed = this.store.transitionApproval(cur.id, ['approved'], 'executing');
     if (!claimed) return this.resolve(cur.id);
     this.emitApproval(claimed);
+    const emitToolEvent = (payload: HyperAgentEventPayload) => {
+      const sink = this.dispatchSinks.get(run.id);
+      if (sink) sink(payload);
+      else this.emitAgent(run, payload);
+    };
+    const stepNumber = this.runSteps.get(run.id) ?? Math.max(1, run.steps + 1);
+    const toolStartedAt = Date.now();
+    const target = hyperBotsToolTarget(cur.tool, cur.args, cur.summary, cur.card);
+    const safeArgs = hyperBotsSanitizeTraceArgs(cur.tool, cur.args);
+    this.toolTimings.set(cur.id, { startedAt: toolStartedAt, target, step: stepNumber });
+    emitToolEvent({
+      kind: 'tool.started',
+      callId: cur.toolCallId,
+      approvalId: cur.id,
+      tool: cur.tool,
+      title: cur.summary || cur.tool,
+      step: stepNumber,
+      ...(target && { target }),
+      ...(safeArgs && { args: safeArgs }),
+    });
     // Live Excel work stops as soon as the owner turns the switch off (saveSettings aborts it), and the tool checks the
     // switch again right before it launches the Excel helper that changes the workbook.
     const excel = hyperBotIsExcelLiveTool(cur.tool) ? this.liveExcelControl(cur.botId) : undefined;
@@ -2404,7 +2558,24 @@ export class HyperBotsRuntime {
         ? this.store.transitionApproval(cur.id, ['executing'], 'unknown', { error: msg, result: unknownResult(cur.tool, msg, e) })
         : this.store.transitionApproval(cur.id, ['executing'], 'failed', { error: msg, result: errJson(msg) });
     }
-    if (done) this.emitApproval(done);
+    if (done) {
+      this.emitApproval(done);
+      const timing = this.toolTimings.get(cur.id);
+      this.toolTimings.delete(cur.id);
+      const durationMs = timing ? Math.max(0, Date.now() - timing.startedAt) : 0;
+      emitToolEvent({
+        kind: 'tool.completed',
+        callId: cur.toolCallId,
+        approvalId: cur.id,
+        ok: done.status === 'done',
+        step: timing?.step ?? stepNumber,
+        ...(timing?.target && { target: timing.target }),
+        durationMs,
+        ...(done.error && { error: done.error }),
+      });
+    } else {
+      this.toolTimings.delete(cur.id);
+    }
     return this.resolve(cur.id);
   }
 

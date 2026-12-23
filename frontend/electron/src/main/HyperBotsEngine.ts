@@ -121,7 +121,14 @@ export class HyperBotsOpenAIEngine implements HyperBotsEngine {
 
   async sample(input: HyperAgentSampleInput, signal: AbortSignal): Promise<HyperAgentSample> {
     const started = Date.now();
-    const result = await this.request(input, signal, undefined, input);
+    const wantsStream = Boolean(input.stream && (input.onDelta || input.onThoughtDelta));
+    const result = await this.request(
+      input,
+      signal,
+      undefined,
+      input,
+      wantsStream ? { onDelta: input.onDelta, onThoughtDelta: input.onThoughtDelta } : undefined,
+    );
     const sample = hyperParseAgentSample(result.text, result.res.status, result.responses);
     sample.vision = result.vision;
     if (result.responses && input.reasoning) {
@@ -159,7 +166,13 @@ export class HyperBotsOpenAIEngine implements HyperBotsEngine {
     return probe;
   }
 
-  private async request(input: Parameters<HyperBotsEngine['complete']>[0], signal: AbortSignal, emit?: (delta: string) => void, sample?: HyperAgentSampleInput): Promise<{
+  private async request(
+    input: Parameters<HyperBotsEngine['complete']>[0],
+    signal: AbortSignal,
+    emit?: (delta: string) => void,
+    sample?: HyperAgentSampleInput,
+    sampleStream?: HyperSampleStreamCallbacks,
+  ): Promise<{
     res: Response; text: string; responses: boolean; vision: boolean; model: string; bytes: number; route: string;
   }> {
     if (emit) signal.throwIfAborted();
@@ -167,20 +180,22 @@ export class HyperBotsOpenAIEngine implements HyperBotsEngine {
     if (emit) signal.throwIfAborted();
     const selection = ep.selection;
     if (selection) input = { ...input, model: selection.id };
-    const options = (responses: boolean) => ({
-      stream: !!emit,
+    const options = (responses: boolean, streaming: boolean) => ({
+      stream: streaming,
       ...((sample?.effort ?? selection?.effort) && (responses ? { reasoning: { effort: sample?.effort ?? selection?.effort } } : { reasoning_effort: sample?.effort ?? selection?.effort })),
       ...(selection?.fast && { service_tier: 'priority' }),
     });
-    const headers: Record<string, string> = { 'content-type': 'application/json', accept: emit ? 'text/event-stream' : 'application/json' };
-    if (ep.apiKey) headers.authorization = `Bearer ${ep.apiKey}`;
-    const secrets = [ep.apiKey, headers.authorization];
+    const secretsBase = ep.apiKey ? [ep.apiKey, `Bearer ${ep.apiKey}`] : [];
     const route = `${ep.baseUrl}\n${input.model}`;
-    const caps = this.caps.get(route) ?? { maxTokens: 'max_completion_tokens' as 'max_completion_tokens' | 'max_tokens' | 'omit', choice: new Set<string>(), noVision: false, noReasoning: false, merge: false,
+    const caps = this.caps.get(route) ?? { maxTokens: 'max_completion_tokens' as 'max_completion_tokens' | 'max_tokens' | 'omit', choice: new Set<string>(), noVision: false, noReasoning: false, noStream: false, merge: false,
       window: selection?.contextWindow ?? hyperKnownModelLimits(input.model).contextWindow, output: selection?.maxOutputTokens ?? hyperKnownModelLimits(input.model).maxOutputTokens };
     if (sample) this.caps.set(route, caps);
     const downgraded = new Set<string>();
     for (;;) {
+    const activeStream = Boolean(emit || (sampleStream && !caps.noStream));
+    const headers: Record<string, string> = { 'content-type': 'application/json', accept: activeStream ? 'text/event-stream' : 'application/json' };
+    if (ep.apiKey) headers.authorization = `Bearer ${ep.apiKey}`;
+    const secrets = secretsBase;
     const projected = sample ? normalizeForPrompt(input.messages.map(m => caps.noVision && m.role === 'user' ? { ...m, images: undefined } : m), input.model, { mergeUserMessages: caps.merge }) : input.messages;
     const extras = (responses: boolean) => {
       if (!sample) return {};
@@ -201,16 +216,18 @@ export class HyperBotsOpenAIEngine implements HyperBotsEngine {
         case 'toolChoice': if (sample.toolChoice === 'auto') return false; caps.choice.add(JSON.stringify(sample.toolChoice)); break;
         case 'noVision': if (caps.noVision) return false; caps.noVision = true; break;
         case 'reasoning': if (caps.noReasoning) return false; caps.noReasoning = true; break;
+        case 'stream': if (caps.noStream) return false; caps.noStream = true; break;
         case 'mergeUserMessages': if (caps.merge) return false; caps.merge = true; break;
         default: return false;
       }
       return true;
     };
     const opts = (responses: boolean) => {
-      const value: Record<string, unknown> = options(responses);
+      const value: Record<string, unknown> = options(responses, activeStream);
       if (sample && caps.noReasoning) { delete value.reasoning; delete value.reasoning_effort; }
       return value;
     };
+    const streamHandler = !emit && sampleStream && !caps.noStream ? sampleStream : undefined;
     if (!this.responsesOnly.has(route) && !hyperUsesResponses(ep.baseUrl, input.model)) {
       const messages = projected.map(message => message.role === 'user' && message.images?.length
         ? { role: 'user', content: [
@@ -221,7 +238,7 @@ export class HyperBotsOpenAIEngine implements HyperBotsEngine {
       const body: Record<string, unknown> = { model: input.model, messages, ...opts(false) };
       if (input.tools.length) { body.tools = input.tools; body.tool_choice = 'auto'; }
       Object.assign(body, extras(false));
-      const { res, text } = await this.post(ep.baseUrl, 'chat/completions', headers, body, secrets, signal, emit, sample?.timeoutMs, sample ? 4 * 1024 * 1024 : undefined);
+      const { res, text } = await this.post(ep.baseUrl, 'chat/completions', headers, body, secrets, signal, emit, sample?.timeoutMs, sample ? 4 * 1024 * 1024 : undefined, streamHandler, false);
       if (res.ok) return { res, text, responses: false, vision: !caps.noVision, model: input.model, bytes: Buffer.byteLength(JSON.stringify(body)), route };
       if (retry(res, text)) continue;
       // Same rule as Settings → Connections → AI endpoint's test: some endpoints serve a model only through the Responses API.
@@ -232,19 +249,31 @@ export class HyperBotsOpenAIEngine implements HyperBotsEngine {
     const body = { ...hyperBotsResponsesBody({ ...input, messages: projected.map(message => {
       if (!sample?.reasoning || caps.noReasoning) { const { reasoning: _, ...plain } = message as HyperAgentMessage; return plain; } return message;
     }) }), ...opts(true), ...extras(true), ...(sample?.reasoning && !caps.noReasoning && { include: ['reasoning.encrypted_content'] }) };
-    const { res, text } = await this.post(ep.baseUrl, 'responses', headers, body, secrets, signal, emit, sample?.timeoutMs, sample ? 4 * 1024 * 1024 : undefined);
+    const { res, text } = await this.post(ep.baseUrl, 'responses', headers, body, secrets, signal, emit, sample?.timeoutMs, sample ? 4 * 1024 * 1024 : undefined, streamHandler, true);
     if (retry(res, text)) continue;
     if (!res.ok) throw httpError(res, text, secrets);
     return { res, text, responses: true, vision: !caps.noVision, model: input.model, bytes: Buffer.byteLength(JSON.stringify(body)), route };
     }
   }
 
-  private readonly caps = new Map<string, { maxTokens: 'max_completion_tokens' | 'max_tokens' | 'omit'; choice: Set<string>; noVision: boolean; noReasoning: boolean; merge: boolean; window: number; output: number }>();
+  private readonly caps = new Map<string, { maxTokens: 'max_completion_tokens' | 'max_tokens' | 'omit'; choice: Set<string>; noVision: boolean; noReasoning: boolean; noStream: boolean; merge: boolean; window: number; output: number }>();
 
   /** Models (per base URL) that the endpoint serves only through /responses, learned from its own refusal. */
   private readonly responsesOnly = new Set<string>();
 
-  private async post(baseUrl: string, api: string, headers: Record<string, string>, body: unknown, secrets: string[], signal: AbortSignal, emit?: (delta: string) => void, timeoutMs = this.timeoutMs, maxBody = HYPER_BOTS_MAX_BODY): Promise<{ res: Response; text: string }> {
+  private async post(
+    baseUrl: string,
+    api: string,
+    headers: Record<string, string>,
+    body: unknown,
+    secrets: string[],
+    signal: AbortSignal,
+    emit?: (delta: string) => void,
+    timeoutMs = this.timeoutMs,
+    maxBody = HYPER_BOTS_MAX_BODY,
+    sampleStream?: HyperSampleStreamCallbacks,
+    responses = false,
+  ): Promise<{ res: Response; text: string }> {
     try {
       // A credential must never follow a redirect: 'manual' surfaces it and it is refused below.
       const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
@@ -261,6 +290,10 @@ export class HyperBotsOpenAIEngine implements HyperBotsEngine {
       if (emit && res.ok) {
         await hyperReadStream(res, emit, requestSignal);
         return { res, text: '' };
+      }
+      if (sampleStream && res.ok && /text\/event-stream/i.test(res.headers.get('content-type') ?? '')) {
+        const text = await hyperReadAgentStream(res, sampleStream, responses, requestSignal, maxBody);
+        return { res, text };
       }
       return { res, text: await hyperBotsReadCapped(res, maxBody) };
     } catch (err) {
@@ -280,14 +313,68 @@ const httpError = (res: Response, text: string, secrets: string[]) =>
   new HyperBotsEngineError(`The model endpoint returned HTTP ${res.status}: ${hyperBotsSafeError(text.trim() || res.statusText, secrets)}`, res.status,
     { kind: 'http', body: hyperBotsSafeError(text.trim() || res.statusText, secrets, 2000), retryAfterMs: hyperAgentRetryAfter(res.headers) ?? undefined });
 
+type HyperSampleStreamCallbacks = {
+  onDelta?(text: string): void;
+  onThoughtDelta?(text: string): void;
+};
+
+const HYPER_THOUGHT_MAX_CHARS = 16_000;
+
+function collectReasoningTexts(value: unknown, out: string[]): void {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed) out.push(trimmed);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const part of value) collectReasoningTexts(part, out);
+    return;
+  }
+  if (!value || typeof value !== 'object') return;
+  const record = value as Record<string, unknown>;
+  if (typeof record.text === 'string' && record.text.trim()) out.push(record.text.trim());
+  else if (typeof record.thinking === 'string' && record.thinking.trim()) out.push(record.thinking.trim());
+  else if (record.summary !== undefined) collectReasoningTexts(record.summary, out);
+  else if (record.content !== undefined) collectReasoningTexts(record.content, out);
+}
+
+/** Extracts visible provider reasoning summary text (never encrypted_content). */
+export function hyperExtractReasoningSummary(body: unknown, responses: boolean): string | undefined {
+  if (!body || typeof body !== 'object') return undefined;
+  const parts: string[] = [];
+  if (responses) {
+    const output = (body as { output?: unknown }).output;
+    if (Array.isArray(output)) {
+      for (const item of output) {
+        if (!item || typeof item !== 'object' || (item as { type?: unknown }).type !== 'reasoning') continue;
+        const reasoningItem = item as { summary?: unknown; content?: unknown; text?: unknown };
+        if (reasoningItem.summary !== undefined) collectReasoningTexts(reasoningItem.summary, parts);
+        if (reasoningItem.content !== undefined) collectReasoningTexts(reasoningItem.content, parts);
+        if (typeof reasoningItem.text === 'string' && reasoningItem.text.trim()) parts.push(reasoningItem.text.trim());
+      }
+    }
+  } else {
+    const message = (body as { choices?: Array<{ message?: Record<string, unknown> }> }).choices?.[0]?.message;
+    if (message && typeof message === 'object') {
+      if (message.reasoning_content !== undefined) collectReasoningTexts(message.reasoning_content, parts);
+      else if (message.reasoning !== undefined) collectReasoningTexts(message.reasoning, parts);
+      else if (message.thinking !== undefined) collectReasoningTexts(message.thinking, parts);
+    }
+  }
+  const joined = parts.join('\n\n').trim();
+  if (!joined) return undefined;
+  return joined.length > HYPER_THOUGHT_MAX_CHARS ? joined.slice(0, HYPER_THOUGHT_MAX_CHARS) : joined;
+}
+
 /** Agent parser keeps the partial turn, but quarantines every call from a length-limited response. */
 export function hyperParseAgentSample(text: string, status: number, responses: boolean): HyperAgentSample {
   let body: any;
   try { body = JSON.parse(text); } catch { throw shapeError('the body is not JSON', status); }
+  const thought = hyperExtractReasoningSummary(body, responses);
   const reason = responses ? body?.incomplete_details?.reason ?? (body?.status === 'incomplete' ? 'length' : '') : body?.choices?.[0]?.finish_reason;
   const filter = reason === 'content_filter';
   const length = /^(length|max_tokens|max_output_tokens)$/.test(reason ?? '');
-  if (filter) return { message: { role: 'assistant', content: null }, finish: 'content_filter', incomplete: [] };
+  if (filter) return { message: { role: 'assistant', content: null }, finish: 'content_filter', incomplete: [], ...(thought && { thought }) };
   const parsedBody = structuredClone(body);
   if (length) {
     if (responses) {
@@ -310,6 +397,7 @@ export function hyperParseAgentSample(text: string, status: number, responses: b
   const output = responses ? usage?.output_tokens : usage?.completion_tokens;
   const cachedInput = responses ? usage?.input_tokens_details?.cached_tokens : usage?.prompt_tokens_details?.cached_tokens;
   return { message: parsed.message, finish: length ? 'length' : calls.length ? 'tool_calls' : parsed.message.content?.trim() ? 'stop' : 'empty', incomplete,
+    ...(thought && { thought }),
     ...(Number.isFinite(input) && input >= 0 && Number.isFinite(output) && output >= 0 && { usage: { input, output, ...(Number.isFinite(cachedInput) && cachedInput >= 0 && { cachedInput }) } }) };
 }
 
@@ -495,6 +583,127 @@ async function hyperReadStream(res: Response, emit: (delta: string) => void, sig
         return;
       }
     }
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    cancel();
+  }
+}
+
+/** Reads an SSE agent stream (Responses or Chat Completions), emitting reasoning & text deltas while reconstructing the final response JSON. */
+async function hyperReadAgentStream(
+  res: Response,
+  callbacks: HyperSampleStreamCallbacks,
+  responses: boolean,
+  signal: AbortSignal,
+  maxBytes = 4 * 1024 * 1024,
+): Promise<string> {
+  if (!res.body) throw new HyperBotsEngineError('Empty model stream.', res.status, { kind: 'stream-cut' });
+  const reader = res.body.getReader();
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener('abort', cancel, { once: true });
+  const decoder = new TextDecoder();
+  let pending = '', bytes = 0;
+  let completedResponse: unknown = null;
+  let content = '', reasoning = '';
+  let finishReason: string | null = null;
+  let usage: unknown;
+  const toolCalls = new Map<number, { id: string; type: 'function'; function: { name: string; arguments: string } }>();
+  const responseItems: unknown[] = [];
+  let sawEvent = false;
+  try {
+    for (;;) {
+      signal.throwIfAborted();
+      const { done, value } = await reader.read();
+      signal.throwIfAborted();
+      bytes += value?.byteLength ?? 0;
+      if (bytes > maxBytes) throw new HyperBotsEngineError(`response body exceeds ${maxBytes} bytes`, res.status, { kind: 'body-cap' });
+      const lines = (pending + decoder.decode(value, { stream: !done })).split('\n');
+      pending = done ? '' : lines.pop()!;
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue;
+        const data = line.slice(5).trim();
+        if (!data || data === '[DONE]') continue;
+        sawEvent = true;
+        let event: any;
+        try { event = JSON.parse(data); } catch { throw new HyperBotsEngineError('Invalid model stream.', res.status, { kind: 'stream-cut' }); }
+        if (event.error || event.type === 'error' || event.type === 'response.failed' || event.type === 'response.cancelled') {
+          throw new HyperBotsEngineError('The model stream was incomplete.', res.status, { kind: 'stream-cut' });
+        }
+        if (responses || typeof event.type === 'string') {
+          if ((event.type === 'response.reasoning_summary_text.delta' || event.type === 'response.reasoning_text.delta') && typeof event.delta === 'string') {
+            reasoning += event.delta;
+            callbacks.onThoughtDelta?.(event.delta);
+          } else if (event.type === 'response.output_text.delta' && typeof event.delta === 'string') {
+            content += event.delta;
+            callbacks.onDelta?.(event.delta);
+          } else if (event.type === 'response.output_item.done' && event.item) {
+            responseItems.push(event.item);
+          } else if ((event.type === 'response.completed' || event.type === 'response.incomplete') && event.response) {
+            completedResponse = event.response;
+          }
+          continue;
+        }
+        if (event.usage) usage = event.usage;
+        const choice = Array.isArray(event.choices) ? event.choices[0] : undefined;
+        if (!choice) continue;
+        if (typeof choice.finish_reason === 'string') finishReason = choice.finish_reason;
+        const delta = choice.delta;
+        if (delta && typeof delta === 'object') {
+          const thoughtChunk = typeof delta.reasoning_content === 'string' ? delta.reasoning_content
+            : typeof delta.reasoning === 'string' ? delta.reasoning
+            : typeof delta.thinking === 'string' ? delta.thinking : '';
+          if (thoughtChunk) {
+            reasoning += thoughtChunk;
+            callbacks.onThoughtDelta?.(thoughtChunk);
+          }
+          if (typeof delta.content === 'string' && delta.content) {
+            content += delta.content;
+            callbacks.onDelta?.(delta.content);
+          }
+          if (Array.isArray(delta.tool_calls)) {
+            for (const part of delta.tool_calls) {
+              const index = typeof part?.index === 'number' ? part.index : toolCalls.size;
+              const entry = toolCalls.get(index) ?? { id: '', type: 'function' as const, function: { name: '', arguments: '' } };
+              if (typeof part?.id === 'string' && part.id) entry.id = part.id;
+              if (typeof part?.function?.name === 'string') entry.function.name += part.function.name;
+              if (typeof part?.function?.arguments === 'string') entry.function.arguments += part.function.arguments;
+              toolCalls.set(index, entry);
+            }
+          }
+        }
+      }
+      if (done) break;
+    }
+    if (!sawEvent) throw new HyperBotsEngineError('Empty model stream.', res.status, { kind: 'stream-cut' });
+    if (responses) {
+      if (completedResponse) {
+        const finalResp = structuredClone(completedResponse) as Record<string, unknown>;
+        if (reasoning && !hyperExtractReasoningSummary(finalResp, true)) {
+          const output = Array.isArray(finalResp.output) ? finalResp.output : [];
+          finalResp.output = [{ type: 'reasoning', summary: [{ type: 'summary_text', text: reasoning }] }, ...output];
+        }
+        return JSON.stringify(finalResp);
+      }
+      const output: unknown[] = [...responseItems];
+      if (reasoning && !output.some(item => (item as { type?: unknown })?.type === 'reasoning')) {
+        output.unshift({ type: 'reasoning', summary: [{ type: 'summary_text', text: reasoning }] });
+      }
+      if (content && !output.some(item => (item as { type?: unknown })?.type === 'message')) {
+        output.push({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: content }] });
+      }
+      return JSON.stringify({ status: 'completed', output });
+    }
+    const calls = [...toolCalls.entries()].sort((a, b) => a[0] - b[0]).map(([, call]) => call);
+    const message: Record<string, unknown> = {
+      role: 'assistant',
+      content: content || null,
+      ...(reasoning && { reasoning_content: reasoning }),
+      ...(calls.length && { tool_calls: calls }),
+    };
+    return JSON.stringify({
+      choices: [{ finish_reason: finishReason ?? (calls.length ? 'tool_calls' : 'stop'), message }],
+      ...(usage !== undefined && { usage }),
+    });
   } finally {
     signal.removeEventListener('abort', cancel);
     cancel();

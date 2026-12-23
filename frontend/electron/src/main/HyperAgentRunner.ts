@@ -32,7 +32,7 @@ export async function runHyperAgent<C>(input: {
   };
   const guards = new HyperAgentGuards(state.guards, n => state.injections.push(n), wrap);
   const meter = new HyperAgentTokenMeter(state.usage, resolveHyperAgentWindow(modelId, undefined, profile.id === 'hyper-apps' ? 150000 : 240000));
-  let outcome: HyperAgentOutcome | undefined, filters = 0, resolvedWindow = false, overflowStep = -1;
+  let outcome: HyperAgentOutcome | undefined, filters = 0, resolvedWindow = false, overflowStep = -1, thoughtSeq = 0;
   const compact = async (reason: 'auto' | 'overflow') => {
     if (state.compactions >= budget.maxCompactions) { wrap('context'); return; }
     await checkpoint.setState(state);
@@ -74,7 +74,12 @@ export async function runHyperAgent<C>(input: {
             else allowed.push(call);
           }
           const started = performance.now(), phase = profile.phase?.(ctx);
-          const dispatched = allowed.length ? await profile.dispatch(allowed, ctx, { wrapUp: wrapping, signal, events: emit, state }) : { outputs: [] };
+          const completedCalls = new Set<string>();
+          const dispatchEvents: HyperAgentEventSink = event => {
+            if (event.kind === 'tool.completed') completedCalls.add(event.callId);
+            emit(event);
+          };
+          const dispatched = allowed.length ? await profile.dispatch(allowed, ctx, { wrapUp: wrapping, signal, events: dispatchEvents, state }) : { outputs: [] };
           signal.throwIfAborted();
           state.activeMs += performance.now() - started;
           if ('waiting' in dispatched) { await checkpoint.setState(state); finish({ kind: 'waiting', reason: dispatched.waiting }); emit({ kind: 'run.waiting', reason: dispatched.waiting }); return; }
@@ -92,7 +97,11 @@ export async function runHyperAgent<C>(input: {
             count.calls += allowed.length; count.activeMs += performance.now() - started;
           }
           await checkpoint.append(outputs, state);
-          for (const call of pending) emit({ kind: 'tool.completed', callId: call.id, ok: !hyperAgentFailedOutput((outputs.find(m => m.role === 'tool' && m.tool_call_id === call.id) as Extract<HyperAgentMessage, { role: 'tool' }>).content) });
+          for (const call of pending) {
+            if (completedCalls.has(call.id)) continue;
+            const output = outputs.find(m => m.role === 'tool' && m.tool_call_id === call.id) as Extract<HyperAgentMessage, { role: 'tool' }>;
+            emit({ kind: 'tool.completed', callId: call.id, ok: !hyperAgentFailedOutput(output.content), step: state.steps });
+          }
           const meteredModel: HyperAgentModel = { sample: model.sample.bind(model), limits: model.limits?.bind(model), sideTurn: async (request, sideSignal) => {
             const started = performance.now(), sample = await model.sideTurn(request, sideSignal);
             state.activeMs += sample.activeMs ?? performance.now() - started;
@@ -158,13 +167,23 @@ export async function runHyperAgent<C>(input: {
         if (state.wrapUp) { finish({ kind: 'budget', limit: 'context', text: profile.report(ctx, state) }); return; }
         wrap('context'); await checkpoint.setState(state); return true;
       }
-      emit({ kind: 'step.started', step: state.steps + 1, maxSteps: budget.steps, inputTokens: state.inputTokens, tokenBudget: budget.inputTokens });
+      const stepNumber = state.steps + 1;
+      const thoughtId = `thought-${stepNumber}-${++thoughtSeq}`;
+      emit({ kind: 'step.started', step: stepNumber, maxSteps: budget.steps, inputTokens: state.inputTokens, tokenBudget: budget.inputTokens });
+      emit({ kind: 'thought.started', step: stepNumber, thoughtId });
       const started = performance.now();
+      let streamedThought = '';
+      const onThoughtDelta = (text: string) => {
+        if (!text) return;
+        streamedThought += text;
+        emit({ kind: 'thought.delta', step: stepNumber, thoughtId, text });
+      };
       let sample;
       try {
         sample = await model.sample({ ...request, toolChoice: filters ? 'auto' : profile.toolChoice(state.wrapUp ? 'wrapUp' : 'normal', ctx), maxOutputTokens: profile.outputTokens ?? hyperAgentOutputCap(estimate),
-          reasoning: true, stream: false, timeoutMs: profile.timeoutMs ?? (profile.id === 'hyper-apps' ? 900000 : 300000), onDelta: text => emit({ kind: 'note', text }) }, signal);
+          reasoning: true, stream: false, timeoutMs: profile.timeoutMs ?? (profile.id === 'hyper-apps' ? 900000 : 300000), onDelta: text => emit({ kind: 'note', text }), onThoughtDelta }, signal);
       } catch (error) {
+        emit({ kind: 'thought.completed', step: stepNumber, thoughtId, text: streamedThought.trim(), durationMs: Math.max(0, Math.round(performance.now() - started)) });
         signal.throwIfAborted();
         const category = classifyHyperAgentError(error);
         if (category.kind === 'overflow') {
@@ -180,6 +199,13 @@ export async function runHyperAgent<C>(input: {
       signal.throwIfAborted();
       const reportedInput = sample.usage?.input;
       const activeMs = sample.activeMs ?? performance.now() - started, tokens = reportedInput !== undefined && Number.isFinite(reportedInput) && reportedInput >= 0 ? reportedInput : meter.current(estimate);
+      const reasoningSummary = (sample.thought ?? streamedThought).trim();
+      const commentary = sample.message.tool_calls?.length ? (sample.message.content ?? '').trim() : '';
+      const thoughtText = reasoningSummary && commentary && reasoningSummary !== commentary
+        ? `${reasoningSummary}\n\n${commentary}`
+        : (reasoningSummary || commentary);
+      emit({ kind: 'thought.completed', step: stepNumber, thoughtId, text: thoughtText, durationMs: Math.max(0, Math.round(activeMs)) });
+      if (commentary) emit({ kind: 'note', text: commentary });
       meter.record(sample.usage?.input, estimate); state.usage = meter.snapshot();
       state.activeMs += activeMs; state.inputTokens += Math.ceil(tokens);
       if (phase) { const count = state.phases![phase.id]!; count.activeMs += activeMs; count.inputTokens += Math.ceil(tokens); }
