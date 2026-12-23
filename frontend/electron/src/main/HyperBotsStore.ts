@@ -885,7 +885,7 @@ export class HyperBotsStore {
   }
 
   /** Recent, complete messages preceding this turn. Bound prompt size even when individual replies are long. */
-  promptHistory(trigger: HyperBotsMessage, maxCharacters: number, botId: string): string[] {
+  promptHistory(trigger: HyperBotsMessage, maxCharacters: number, botId: string, exclude?: (message: HyperBotsMessage) => boolean): string[] {
     const messages = this.state.messages;
     const before = messages.findIndex(message => message.id === trigger.id);
     const history: string[] = [];
@@ -893,7 +893,7 @@ export class HyperBotsStore {
     let remaining = maxCharacters;
     for (let index = before - 1; index >= 0; index--) {
       const message = messages[index]!;
-      if (message.roomId !== trigger.roomId || message.secretRequest) continue;
+      if (message.roomId !== trigger.roomId || message.secretRequest || exclude?.(message)) continue;
       const author = message.author.kind === 'user' ? (message.interaction ? 'Owner interaction' : 'Owner')
         : instance && message.localReplyBy === instance ? `Local bot @${botId}` : `Bot @${message.author.botId}`;
       const names = [...new Set([...(message.attachments ?? []), ...(message.artifacts ?? [])].map(file => file.name))].slice(0, 8);
