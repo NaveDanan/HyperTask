@@ -272,3 +272,20 @@ it('draws a chart whose data shrank under the pointer', async () => {
   expect(host().querySelectorAll('.hy-chart__legend li')).toHaveLength(1);
   expect(win.__hyperReport().errors).toEqual([]);
 });
+
+it('shows a saved attachment whose first read failed while the files were still loading', async () => {
+  bridge({});
+  let listCalls = 0, readCalls = 0;
+  win.hyper.files = {
+    list: async () => { if (++listCalls === 1) throw new Error('Loading…'); return [{ id: 'f1', name: 'a.png', type: 'image/png', size: 3 }]; },
+    read: async () => { if (++readCalls === 1) throw new Error('Loading…'); return { dataUrl: 'data:image/png;base64,AAAA' }; },
+    pick: async () => [],
+  };
+  app((_require, _React, jsx, hyper) => function App() {
+    const { url } = hyper.useAttachments();
+    return jsx('p', { id: 'out', children: url('f1') ?? 'blank' });
+  });
+  win.__hyperBoot(boot());
+  await win.__hyperMount();
+  await vi.waitFor(() => expect(document.getElementById('out')!.textContent).toBe('data:image/png;base64,AAAA'), { timeout: 3000 });
+});

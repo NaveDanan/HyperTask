@@ -141,6 +141,7 @@ async function whenReady<T>(run: () => Promise<T>, live: () => boolean): Promise
     try { return await run(); } catch (error) {
       if (attempt >= 40 || !live()) throw error;
       await new Promise(resolve => setTimeout(resolve, 500));
+      if (!live()) throw error;
     }
   }
 }
@@ -152,7 +153,14 @@ export function useAttachments() {
   const normalize = (value: unknown) => (Array.isArray(value) ? value.filter(file => file && typeof file === 'object' && typeof (file as HyperAttachment).id === 'string') as HyperAttachment[] : []);
   React.useEffect(() => {
     let live = true;
-    void whenReady(async () => bridge()?.files?.list(), () => live).then(value => { if (live) setFiles(normalize(value)); }).catch(() => undefined);
+    void whenReady(async () => bridge()?.files?.list(), () => live).then(value => {
+      if (!live) return;
+      const listed = normalize(value);
+      // Reads that failed while the files were loading: the render below asks for them again.
+      const ids = new Set(listed.map(file => file.id));
+      for (const [key, url] of urlCache) if (url === null && ids.has(key.slice(0, key.lastIndexOf(':')))) urlCache.delete(key);
+      setFiles(listed);
+    }).catch(() => undefined);
     urlListeners.add(rerender);
     return () => { live = false; urlListeners.delete(rerender); };
   }, []);
@@ -194,6 +202,7 @@ export function useProjectTasks() {
           if (context?.projectLoading) throw new Error('The project is still loading.');
           return context;
         }, () => live);
+        if (!live) return;
         const linked = Boolean(context?.project);
         const tasks = linked ? await bridge()?.project?.tasks() : [];
         if (live) setState({ linked, loading: false, tasks: Array.isArray(tasks) ? tasks : [] });
