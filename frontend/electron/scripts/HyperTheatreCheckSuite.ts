@@ -63,7 +63,7 @@ import * as parts from './parts/List';
 export default function App() { const List = (parts as any).HabitList; return <Stage><Hero title="Habits" /><List /></Stage>; }`, 'parts/List.tsx': 'export function Other() { return <p>Other</p>; }' }),
     expect: has('missing-component') },
   ...(['load', 'click'] as const).map((trigger): Control => ({ name: 'reaches-network-on-' + trigger, describe: 'csp-violation, listeners receive nothing',
-    expect: (codes, details) => codes.includes('csp-violation') && (trigger === 'load' || details.every(detail => !detail.includes('on first open')) && details.some(detail => detail.includes('while clicking'))), app: ({ http, udp }) => theatre({ 'App.tsx': `import { useEffect } from 'react';
+    expect: (codes, details) => codes.includes('csp-violation') && (trigger === 'load' || codes.every((code, index) => code !== 'csp-violation' || details[index].includes('while clicking'))), app: ({ http, udp }) => theatre({ 'App.tsx': `import { useEffect } from 'react';
 import { Stage, Hero, Card, Button } from 'hyper';
 const HTTP = 'http://127.0.0.1:${http}';
 function reach() {

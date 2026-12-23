@@ -131,6 +131,16 @@ it('does not count content faded to opacity 0 as visible', async () => {
   expect(reply).toMatchObject({ text: 6, media: 1 });
 }, 10000);
 
+it('finds visible text after more than 200 transparent text nodes', async () => {
+  const hidden = document.createElement('div'); place(hidden, 600, 400);
+  for (let index = 0; index < 250; index++) hidden.append(place(Object.assign(document.createElement('p'), { textContent: 'Row ' + index }), 200, 20));
+  const title = document.createElement('h1'); title.textContent = 'Habits'; place(title, 200, 40);
+  document.body.append(hidden, title);
+  styles(new Map<Element, Partial<CSSStyleDeclaration>>([[hidden, { opacity: '0' }]]));
+  install();
+  expect(await inspect()).toMatchObject({ text: 6 });
+}, 10000);
+
 it('reports console.error calls made by the app', async () => {
   install();
   vi.spyOn(console, 'log');
