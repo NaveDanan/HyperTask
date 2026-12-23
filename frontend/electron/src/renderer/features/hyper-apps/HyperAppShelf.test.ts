@@ -1,6 +1,6 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { parseHyperApp } from '@shared/HyperAppProgram';
-import { hyperLogSummary, hyperReviseAppData } from './HyperAppShelf';
+import { hyperLogSummary, hyperReadShelf, hyperReviseAppData } from './HyperAppShelf';
 
 const source = [
   'root = HyperApp("Trip","plane","ocean","Pack and track expenses",[costs,pack])',
@@ -91,4 +91,23 @@ it('resets stale summaries when an empty log is redesigned or removed', () => {
   expect(hyperLogSummary(both.widgets[0]!.fields!, restored['summary:costs']).amount).toBe('Budget:number');
   const listOnly = parseHyperApp(source.replace('costs,pack', 'pack').replace(/costs = .+\n/, ''));
   expect(hyperReviseAppData(cleared, current, listOnly)).not.toHaveProperty('summary:costs');
+});
+
+it('leaves version 3 (HyperTheatre) apps out of the shelf until a runtime can open them', () => {
+  const theatre = JSON.stringify({ format: 'hyper-app-code', version: 3, name: 'Habits', subtitle: '', files: { 'App.tsx': 'export default function App() { return <main />; }\n' } });
+  const classic = JSON.stringify({ format: 'hyper-app-code', version: 1, name: 'Notes', subtitle: '', files: { 'index.html': '<main>Notes</main>' } });
+  expect(() => parseHyperApp(theatre)).toThrow('newer HyperTask');
+  expect(parseHyperApp(classic).name).toBe('Notes');
+  const prefix = 'hypertask.hyperApps.app.';
+  const ids = ['00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002'];
+  const storage: Record<string, unknown> = {
+    [prefix + ids[0]]: JSON.stringify({ id: ids[0], createdAt: 1, source: classic, history: [], data: {} }),
+    [prefix + ids[1]]: JSON.stringify({ id: ids[1], createdAt: 2, source: theatre, history: [], data: {} }),
+  };
+  vi.stubGlobal('localStorage', Object.assign(Object.create({ getItem: (key: string) => storage[key] ?? null }), storage));
+  try {
+    const shelf = hyperReadShelf(prefix);
+    expect(shelf.apps.map(app => app.id)).toEqual([ids[0]]);
+    expect(shelf.failed).toBe(true);
+  } finally { vi.unstubAllGlobals(); }
 });
