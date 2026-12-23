@@ -16,16 +16,22 @@ const FORMULA = /^[\s\uFEFF]*[=+@-]|^[\t\r\n]|^sep\s*=/i, NUMBER = /^-(?:\d+(?:\
 
 /**
  * TSV cells that would start a formula get a leading apostrophe (hyperBotSafeCsv does the same for CSV); in a
- * quoted cell it goes inside the quote. Rows end at CRLF, LF or a lone CR, as spreadsheets read them.
+ * quoted cell it goes inside the quote, and tabs or line breaks inside quotes stay part of the cell. Rows end at
+ * CRLF, LF or a lone CR, as spreadsheets read them. Everything else is kept byte for byte.
  */
 export function hyperAppSafeTsv(source: string) {
   const bom = source.startsWith('\uFEFF') ? '\uFEFF' : '';
-  const guard = (cell: string) => {
-    const quoted = cell.startsWith('"'), body = quoted ? cell.slice(1) : cell;
-    if (!FORMULA.test(body) || NUMBER.test(quoted ? body.replace(/"$/, '') : body)) return cell;
-    return quoted ? '"\'' + body : "'" + cell;
-  };
-  return bom + source.slice(bom.length).split(/(\r\n|\r|\n)/).map((part, index) => index % 2 ? part : part.split('\t').map(guard).join('\t')).join('');
+  const cells = /(?:"((?:[^"]|"")*)"(?=[\t\r\n]|$)|([^\t\r\n]*))(\r\n|[\t\r\n]|$)/y;
+  const output = [bom];
+  for (let at = bom.length; at < source.length;) {
+    cells.lastIndex = at;
+    const match = cells.exec(source)!;
+    const quoted = match[1] !== undefined, value = quoted ? match[1]!.replaceAll('""', '"') : match[2]!;
+    const raw = match[0].slice(0, match[0].length - match[3]!.length);
+    output.push(FORMULA.test(value) && !NUMBER.test(value) ? (quoted ? '"\'' + raw.slice(1) : "'" + raw) : raw, match[3]!);
+    at = cells.lastIndex;
+  }
+  return output.join('');
 }
 
 const inside = (parent: string, child: string) => {
@@ -42,12 +48,14 @@ async function realDirectory(target: string) {
  * HyperTask's own data, formulas neutralised in CSV/TSV, written through a temporary file, marked as coming from
  * outside this computer on Windows, and never opened.
  */
-export async function hyperAppSaveCopy(source: HyperAppBytes, target: string, support: string, signal: AbortSignal) {
+export async function hyperAppSaveCopy(source: HyperAppBytes, target: string, protectedDirs: string[], signal: AbortSignal) {
   const extension = path.extname(target).slice(1).toLowerCase();
   if (!(HYPER_APP_SAVE_TYPES as readonly string[]).includes(extension)) throw new HyperAppError('unsupportedType');
   const real = await realDirectory(target);
-  const supportReal = await fsp.realpath(support).catch(() => path.resolve(support));
-  if (inside(supportReal, real) || inside(path.resolve(support), path.resolve(target))) throw new HyperAppError('notHere');
+  for (const dir of protectedDirs) {
+    const dirReal = await fsp.realpath(dir).catch(() => path.resolve(dir));
+    if (inside(dirReal, real) || inside(path.resolve(dir), path.resolve(target))) throw new HyperAppError('notHere');
+  }
   signal.throwIfAborted();
   const partial = path.join(path.dirname(target), `.${path.basename(target)}.${randomUUID()}.part`);
   try {
@@ -62,7 +70,8 @@ export async function hyperAppSaveCopy(source: HyperAppBytes, target: string, su
       await pipeline(createReadStream(source.path), createWriteStream(partial, { flags: 'wx' }), { signal });
     }
     signal.throwIfAborted();
-    await hyperAppRetry(() => fsp.rename(partial, target));
+    // A cancel during a retry's wait stops it, so nothing is written after the app was told `cancelled`.
+    await hyperAppRetry(() => { signal.throwIfAborted(); return fsp.rename(partial, target); });
   } catch (error) {
     await fsp.rm(partial, { force: true }).catch(() => {});
     throw error;
@@ -98,7 +107,8 @@ export const hyperAppFilesMain = hyperAppMain(hyperAppFiles, services => {
           // The app may have been closed or the call cancelled while the dialog was open: write nothing then.
           call.signal.throwIfAborted();
           if (chosen.canceled || !chosen.filePath) return { saved: false };
-          await hyperAppSaveCopy(data, chosen.filePath, services.supportDirectory, call.signal);
+          // HyperTask's data: the core's support folder and Electron's own (settings such as HyperVoice's).
+          await hyperAppSaveCopy(data, chosen.filePath, [services.supportDirectory, app.getPath('userData')], call.signal);
           return { saved: true, name: path.basename(chosen.filePath) };
         },
       },

@@ -1,7 +1,8 @@
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { HyperAppTransfer } from './HyperAppTransfer';
 
 let dir: string;
@@ -81,4 +82,33 @@ it('discards uploads no call took and frees their room', async () => {
   expect((await fsp.stat(taken.path)).size).toBe(4);
   expect((await fsp.readdir(path.join(dir, 'up'))).length).toBe(1);
   expect((await transfer.put({ type: '', bytes: bytes(4) })).size).toBe(4);
+});
+
+it('finishes a short write before counting the slice', async () => {
+  const open = fsp.open.bind(fsp);
+  const spy = vi.spyOn(fsp, 'open').mockImplementation(async (...args: Parameters<typeof fsp.open>) => {
+    const handle = await open(...args);
+    const write = handle.write.bind(handle) as (buffer: Uint8Array, offset: number, length: number, position: number) => Promise<{ bytesWritten: number }>;
+    // At most two bytes per write, as a disk under pressure may do.
+    (handle as unknown as { write: typeof write }).write = (buffer, offset, length, position) => write(buffer, offset, Math.min(2, length), position);
+    return handle;
+  });
+  try {
+    const transfer = new HyperAppTransfer(path.join(dir, 'up'), limits, async () => 1000);
+    const { upload } = await transfer.put({ type: '', bytes: Uint8Array.of(1, 2, 3, 4) });
+    await transfer.put({ upload, type: '', bytes: Uint8Array.of(5, 6, 7, 8) });
+    expect([...await fsp.readFile((await transfer.take(upload)).path)]).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(spy).toHaveBeenCalled();
+  } finally { spy.mockRestore(); }
+});
+
+it('leaves nothing behind when the session closes while an upload is being set up', async () => {
+  let free!: (value: number) => void;
+  const transfer = new HyperAppTransfer(path.join(dir, 'up'), limits, () => new Promise(resolve => { free = resolve; }));
+  const pending = transfer.put({ type: '', bytes: bytes(4) });
+  await vi.waitFor(() => expect(free).toBeDefined());
+  await transfer.close();
+  free(1000);
+  await expect(pending).rejects.toMatchObject({ code: 'cancelled' });
+  expect(fs.existsSync(path.join(dir, 'up'))).toBe(false);
 });

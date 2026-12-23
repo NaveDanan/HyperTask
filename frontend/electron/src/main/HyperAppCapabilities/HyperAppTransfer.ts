@@ -46,11 +46,22 @@ export class HyperAppTransfer {
         upload = { path: path.join(this.dir, 'up-' + id), size: 0, type: input.type.slice(0, 200), handle: null, busy: false, taken: false };
         this.uploads.set(id, upload);
         upload.handle = await fsp.open(upload.path, 'wx');
+        // The session closed while this upload was being set up: remove what it just made.
+        if (this.closed) {
+          await this.release([id]);
+          await hyperAppRetry(() => fsp.rm(this.dir, { recursive: true, force: true })).catch(() => {});
+          throw new HyperAppError('cancelled');
+        }
       }
       upload.busy = true;
       try {
         if (this.closed || !upload.handle) throw new HyperAppError('cancelled');
-        await upload.handle.write(input.bytes, 0, length, upload.size);
+        // A short write is finished before the slice counts, so a stored upload is never missing bytes.
+        for (let done = 0; done < length;) {
+          const { bytesWritten } = await upload.handle.write(input.bytes, done, length - done, upload.size + done);
+          if (!bytesWritten) throw new HyperAppError('failed');
+          done += bytesWritten;
+        }
         upload.size += length; written = true;
       } finally { upload.busy = false; }
     } finally { if (!written) this.staged -= length; }
