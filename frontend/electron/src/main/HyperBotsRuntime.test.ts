@@ -110,6 +110,7 @@ describe('Hermes owner command', () => {
   test('uses only the new prompt once and keeps plain local messages and run status', async () => {
     const { runtime, engine, run, defaultModel, store } = pilot();
     store.addMessage({ roomId, clientMessageId: randomUUID(), author: { kind: 'user' }, text: 'Prior context', model: null, runId: null, hop: 0 });
+    store.addMessage({ roomId, clientMessageId: 'run:example', author: { kind: 'bot', botId: 'scout' }, text: '/hermes usage example', model: null, runId: null, hop: 1 });
     const events: HyperBotsEvent[] = [];
     runtime.events.on('event', event => events.push(event));
     const input = { ...post('  /hermes  Two lines\n@scribe with my wording.  '), model: 'ignored' };
@@ -123,7 +124,7 @@ describe('Hermes owner command', () => {
     expect(engine.calls).toEqual([]);
     expect(defaultModel).not.toHaveBeenCalled();
     const snapshot = runtime.snapshot(roomId);
-    expect(snapshot.messages.map(m => m.text)).toEqual(['Prior context', input.text, answer]);
+    expect(snapshot.messages.map(m => m.text)).toEqual(['Prior context', '/hermes usage example', input.text, answer]);
     expect(snapshot.messages.at(-1)).toMatchObject({ runId: first.runs[0]!.id, model: 'worker-model' });
     expect(snapshot.runs).toMatchObject([{ status: 'done', steps: 1, durationMs: expect.any(Number) }]);
     expect(events.flatMap(e => e.type === 'run' ? e.status : [])).toEqual(['queued', 'running', 'done']);
@@ -132,6 +133,7 @@ describe('Hermes owner command', () => {
     await runtime.idle();
     expect(run).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(engine.calls)).toContain('Prior context');
+    expect(JSON.stringify(engine.calls)).toContain('/hermes usage example');
     expect(JSON.stringify(engine.calls)).not.toMatch(/Two lines|my wording|Worker answer/);
   });
 
@@ -143,9 +145,11 @@ describe('Hermes owner command', () => {
       { ...post(), templateChat: false }, { ...post(), roomId: 'ops' }, { ...post(), roomId: 'dm-scribe' },
       { ...post(), uploads: [{ name: 'test.txt', data: Uint8Array.of(1) }] }, post('@scout /hermes indirect'),
       post('/hermes  '), post('/hermes ' + 'word '.repeat(801)), post('/hermes password=example'),
-      post('/hermes Bearer synthetic'), post('/hermes token=synthetic'), post('/hermes [credential removed]'),
+      post('/hermes Bearer synthetic'), post('/hermes token=synthetic'), post('/hermes {"token":"synthetic-value"}'), post('/hermes [credential removed]'),
     ]) await expect(runtime.post(input)).rejects.toThrow(/Hermes/i);
     await rejectsWith(runtime.post(post(), { botIds: ['scout'], enableTools: [], onToolsEnabled: vi.fn() }), 'invalid');
+    await rejectsWith(runtime.post({ ...post('@scout @scribe /hermes dispatch'), roomId: 'ops', templateChat: false },
+      { botIds: ['scout', 'scribe'], enableTools: [], onToolsEnabled: vi.fn() }), 'invalid');
     for (const audience of [null, 'shared']) {
       await expect(runtime.prepareCloudRun({ id: randomUUID(), botId: 'scout', prompt: post().text, history: '',
         audience, started: false, capabilities: null })).rejects.toThrow(/Hermes/i);
@@ -157,11 +161,11 @@ describe('Hermes owner command', () => {
 
   test('keeps a refused command out of subsequent shared context and refuses a live hand-off', async () => {
     const { runtime, store, run, engine } = pilot();
-    const history = ['keep this', '/hermes withheld\nsecond line'].map(text => JSON.stringify({ author: 'tester', text })).join('\n');
+    const history = ['truncated private text"}', ...['keep this', '/hermes withheld\nsecond line'].map(text => JSON.stringify({ author: 'tester', text }))].join('\n');
     await runtime.prepareCloudRun({ id: randomUUID(), botId: 'scout', prompt: 'ordinary', history, audience: 'shared', started: false, capabilities: [] });
     const transcript = JSON.stringify(store.listRuns()[0]!.transcript);
     expect(transcript).toContain('keep this');
-    expect(transcript).not.toMatch(/withheld|second line/);
+    expect(transcript).not.toMatch(/withheld|second line|truncated private/);
     const complete = vi.spyOn(engine, 'complete');
     complete.mockResolvedValueOnce({ message: { role: 'assistant', content: null,
       tool_calls: [call('send', 'hand_off', { botId: 'scout', request: '/hermes indirect' })] }, finishReason: 'tool_calls' });
@@ -195,9 +199,11 @@ describe('Hermes owner command', () => {
     if (mode === 'cancel') await runtime.stopRun(id);
     const shutdown = mode === 'shutdown' ? runtime.stop() : undefined;
     if (mode === 'cancel' || mode === 'shutdown') expect(run.mock.calls[0]![1].aborted).toBe(true);
-    if (mode !== 'failure') resolve(mode === 'blank' ? '  ' : 'late answer');
-    await shutdown;
-    await runtime.idle();
+    if (mode === 'blank') resolve('  ');
+    const settled = vi.fn();
+    void Promise.all([shutdown, runtime.idle()]).then(settled);
+    try { await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce()); }
+    finally { if (mode === 'cancel' || mode === 'shutdown') resolve('late answer'); }
     expect(store.getRun(id)).toMatchObject({ status: 'failed', error: expect.stringMatching(mode === 'cancel' ? /owner/ : /Hermes/) });
     expect(store.getRun(id)?.error).not.toContain('sensitive');
     expect(store.listMessages(roomId)).toHaveLength(1);
@@ -232,6 +238,13 @@ describe('Hermes owner command', () => {
       expect(second.run).not.toHaveBeenCalled();
       expect(second.engine.calls.length).toBeGreaterThan(1);
       expect(JSON.stringify(second.engine.calls)).not.toMatch(/private summaries|private too|Worker answer|interrupted|queued/);
+      // A later model cannot use a guessed excerpt of a private turn to authorize a memory write.
+      vi.spyOn(second.engine, 'complete').mockResolvedValueOnce({ message: { role: 'assistant', content: null,
+        tool_calls: [call('guess', 'bot_brain_write', { path: 'memory/work.md', topic: 'Format',
+          add: ['- Prefers private summaries.'], quote: 'I prefer private summaries' })] }, finishReason: 'tool_calls' });
+      await second.runtime.post(post('Hello again.'));
+      await second.runtime.idle();
+      expect(second.engine.calls.flatMap(toolMsgs).join('')).toContain('The quote must be copied exactly');
       await second.runtime.stop();
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });

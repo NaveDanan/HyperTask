@@ -164,10 +164,11 @@ const isCloudRoom = (id: string) => id.startsWith('hypercloud:');
 const HERMES_COMMAND = /^\s*\/hermes(?=\s|$)/i;
 const HERMES_DIRECT_ONLY = 'Send /hermes as a new text-only message in the configured bot’s direct desktop chat.';
 // Project dispatches can prepend a bot mention. Stored hand-offs also include the recipient.
-const hermesRequest = (text: string) => HERMES_COMMAND.test(text.replace(/^\s*(?:Hand-off to )?@\S+\s+/i, ''));
+const hermesRequest = (text: string) => HERMES_COMMAND.test(text.replace(/^\s*(?:Hand-off to )?(?:@\S+\s+)+/i, ''));
 // A reply can outlive the request and run after history pruning. Mark it independently.
 const HERMES_REPLY = 'hermes:run:';
-const hermesMessage = (message: HyperBotsMessage) => message.clientMessageId.startsWith(HERMES_REPLY) || hermesRequest(message.text);
+const hermesMessage = (message: HyperBotsMessage) => message.clientMessageId.startsWith(HERMES_REPLY) ||
+  ((message.author.kind === 'user' || message.clientMessageId.startsWith('handoff:')) && hermesRequest(message.text));
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ID = /^[a-z0-9-]{1,32}$/;
@@ -1296,7 +1297,7 @@ export class HyperBotsRuntime {
     const prompt = input.text.replace(HERMES_COMMAND, '').trim();
     if (!prompt || prompt.length > 4000) throw new HyperBotsRuntimeError('invalid', 'Use /hermes followed by 1–4000 characters of plain text.');
     if (hyperBotBrainPrivate(prompt) || hyperBotSafeChatCredential(prompt) !== prompt || prompt.includes('[credential removed]') ||
-        /\b(?:token|secret|authorization|cookie)\s*(?:[:=]|is\b)/i.test(prompt) ||
+        /\b(?:token|secret|authorization|cookie)["']?\s*(?:[:=]|is\b)/i.test(prompt) ||
         hyperBotsSanitizeTraceText(prompt, 4000) !== prompt || hyperBotSuspectContent(prompt)) {
       throw new HyperBotsRuntimeError('invalid', 'Remove credentials, private details and unsafe instructions before sending to Hermes.');
     }
@@ -1327,7 +1328,8 @@ export class HyperBotsRuntime {
     if (this.resetting.has(room.id)) throw new HyperBotsRuntimeError('conflict', 'A new conversation is starting in this chat. Send your message again in a moment.');
     if (typeof input.clientMessageId !== 'string' || !UUID.test(input.clientMessageId)) throw new HyperBotsRuntimeError('invalid', 'clientMessageId must be a UUID.');
     if (typeof input.text !== 'string' || (!input.text.trim() && !input.uploads?.length) || input.text.length > MAX_TEXT) throw new HyperBotsRuntimeError('invalid', `Messages must be 1..${MAX_TEXT} characters.`);
-    if (hermesRequest(input.text)) {
+    // Confirmed voice dispatches can have multiple, multi-word display handles in front of the original text.
+    if (hermesRequest(input.text) || (confirmed && /(?:^|\s)\/hermes(?=\s|$)/i.test(input.text))) {
       // Only the desktop Post IPC handler sets templateChat. Never authorize a dispatch or edit by its text.
       if (!input.templateChat || confirmed || replaces || !HERMES_COMMAND.test(input.text)) throw new HyperBotsRuntimeError('invalid', HERMES_DIRECT_ONLY);
       return this.postHermes(room, input);
@@ -1602,8 +1604,14 @@ export class HyperBotsRuntime {
     }
     if (input.started && !existing) throw new HyperBotsRuntimeError('conflict', 'This run has no execution checkpoint.');
     const model = existing?.model ?? (await this.plan([bot], null))[0]!.model;
-    // Shared history is one JSON record per line. A refused command can still be present on the server.
-    const history = input.history.split('\n').filter(line => !/\/hermes\b/i.test(line)).join('\n');
+    // The cloud worker sends JSON lines, possibly cut mid-record on the left. Only complete records
+    // can be checked for refused commands, which can still be present on the server.
+    const history = input.history.split('\n').filter(line => {
+      try {
+        const record = JSON.parse(line);
+        return typeof record?.text === 'string' && !hermesRequest(record.text);
+      } catch { return false; }
+    }).join('\n');
     const { runs, sameText } = this.store.addMessageWithRuns({
       roomId, clientMessageId: input.id, author: { kind: 'user' }, text: input.prompt, model, runId: null, hop: 0,
     }, [{ botId: bot.id, model }], () => [
@@ -1947,9 +1955,14 @@ export class HyperBotsRuntime {
     const current = () => !signal.aborted && this.currentRun(run) && this.isDirectRoom(run.roomId, run.botId);
     this.setRun(run, { status: 'running', steps: 1 });
     if (!hermes || hermes.botId !== run.botId || hermes.model !== run.model || !current()) return this.fail(run.id, 'Hermes is no longer available.');
+    // Account shutdown and Stop must release the chat even if the worker has not finished aborting.
+    let interrupt!: () => void;
+    const interrupted = new Promise<string>(resolve => { interrupt = () => resolve(''); });
+    signal.addEventListener('abort', interrupt);
     let text: string;
-    try { text = (await hermes.run(prompt, signal)).trim(); }
+    try { text = (await Promise.race([hermes.run(prompt, signal), interrupted])).trim(); }
     catch { return this.fail(run.id, 'Hermes failed to answer. Send a new request to try again.'); }
+    finally { signal.removeEventListener('abort', interrupt); }
     if (!current()) return this.fail(run.id, 'Hermes was interrupted. Send a new request to try again.');
     if (!text || text.length > MAX_TEXT) return this.fail(run.id, 'Hermes returned an empty or oversized reply.');
     // Plain text only: never interpret the worker's output as OpenUI, attachment directives or tool calls.
@@ -2227,7 +2240,7 @@ export class HyperBotsRuntime {
     const requested = tool.emails?.(args) ?? [];
     if (!requested.length) return true;
     const ownerWords = !isCloudRoom(run.roomId) || this.cloudExecutions.get(run.id)?.requestedByOwner
-      ? this.store.listMessages(run.roomId).filter(message => message.author.kind === 'user' && !message.interaction).map(message => message.text)
+      ? this.store.listMessages(run.roomId).filter(message => message.author.kind === 'user' && !message.interaction && !hermesMessage(message)).map(message => message.text)
       : [];
     const verified = hyperBotsVerifiedEmails(run.transcript, ownerWords);
     return requested.every(email => verified.has(email.toLowerCase()));
@@ -2273,7 +2286,7 @@ export class HyperBotsRuntime {
             const { mode } = this.store.personalization(run.botId);
             // A write must quote the owner's own typed words in this chat (never tool results, emails or other bots).
             const ownerMessages = this.store.listMessages(run.roomId, { limit: 200 })
-              .filter(message => message.author.kind === 'user' && !message.interaction).map(message => message.text).slice(-20);
+              .filter(message => message.author.kind === 'user' && !message.interaction && !hermesMessage(message)).map(message => message.text).slice(-20);
             const outcome = hyperBotBrainRunTool(this.notesFiles(run.botId), name!, raw,
               { canWrite: !interactive && mode !== 'off', manual: mode === 'manual', group: run.id, ownerMessages });
             content = outcome.content;
