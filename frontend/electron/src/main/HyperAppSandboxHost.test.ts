@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { expect, it, vi } from 'vitest';
+import { hyperAppServedMethods } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
 import { HyperAppsChannel } from '@shared/HyperApps';
 import { hyperAppCsp, hyperAppNonce } from '@shared/HyperAppSandbox';
 import { HYPER_THEATRE_PLACEHOLDER } from '@shared/HyperTheatre/HyperTheatreContract';
@@ -84,7 +85,7 @@ it('opens a version 3 app through the theatre document', async () => {
   expect(html).toMatch(/^<!doctype html><html lang="he" dir="rtl" data-theme="dark" data-world="garden">/);
   expect(html).toContain('__hyperDefine("App.tsx",function(require,module,exports){');
   expect(html).toContain('__hyperMount();');
-  expect(html).toContain(JSON.stringify(result.value.channel) + ',"null",undefined,false,["files.save"]);__hyperBoot(');
+  expect(html).toContain(JSON.stringify(result.value.channel) + ',"null",undefined,false,' + JSON.stringify(hyperAppServedMethods()) + ');__hyperBoot(');
 });
 
 it('keeps no page when the window closes while a version 3 app compiles', async () => {

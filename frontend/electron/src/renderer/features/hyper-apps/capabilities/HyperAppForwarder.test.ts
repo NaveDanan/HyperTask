@@ -322,6 +322,16 @@ describe('HyperAppForwarder', () => {
     expect(refused.ops('release')).toEqual([{ op: 'release', session: 's1', uploads: ['u1'] }]);
   });
 
+  it('does not run a draft call whose draft ended while its bytes were uploading', async () => {
+    const current: HyperAppIdentity = { ...app, mode: 'draft' };
+    const t = setup({ slice: 2, app: current, handle: op => { if (op.op === 'put') current.mode = 'saved'; return undefined; } });
+    const req = request('files.save', { data: new Blob(['abcd']) });
+    await t.forwarder.call(req);
+    expect(t.replies()).toEqual([{ version: 1, channel: t.channel, id: req.id, ok: false, error: 'cancelled' }]);
+    expect(t.ops('call')).toEqual([]);
+    expect(t.ops('release')).toHaveLength(1);
+  });
+
   it('refuses a Blob as the whole arguments or more Blobs than main takes, before uploading', async () => {
     const t = setup();
     const root = request('files.save', new Blob(['ab']));

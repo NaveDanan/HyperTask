@@ -24,7 +24,8 @@
       "failed": "Could not read this app’s access.",
       "button": "Access",
       "removed": "This app was removed.",
-      "openBlocked": "Save or cancel your changes before opening another app."
+      "openBlocked": "Save or cancel your changes before opening another app.",
+      "saveFilesFirst": "Save files first"
     }
   }
 }

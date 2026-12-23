@@ -1,5 +1,5 @@
 import { hyperIsAppCode, hyperIsTheatreSource } from '@shared/HyperAppCode';
-import type { HyperAppCapabilityEvent } from '@shared/HyperAppCapabilities/HyperAppCapability';
+import type { HyperAppCapabilityEvent, HyperAppPanel } from '@shared/HyperAppCapabilities/HyperAppCapability';
 import type { HyperBotUpload } from '@shared/HyperBotFiles';
 import { HyperAppCodeRuntime } from './HyperAppCodeRuntime';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -173,6 +173,17 @@ function HyperAppStudio({ scope, workspaceId, initial, template, home, persist, 
     const result = await capability({ op, appId: initial.id, workspaceId }).catch(() => undefined);
     return result?.ok === true;
   };
+  // Delete offers to save the app's files first when the files capability lists any (docs/HYPER_CAPABILITIES.md).
+  const [filesFirst, setFilesFirst] = useState(false);
+  useEffect(() => {
+    setFilesFirst(false);
+    if (!deleting || !capability || !capabilitiesRef.current) return;
+    let live = true;
+    void capability({ op: 'panel', appId: initial.id, workspaceId }).then(result => {
+      if (live && result.ok) setFilesFirst((result.value as HyperAppPanel).sections.some(section => section.capability === 'files' && section.rows.length > 0));
+    }, () => {});
+    return () => { live = false; };
+  }, [deleting]);
   useEffect(() => window.hypertask.hyperApps.onCapability?.((event: HyperAppCapabilityEvent) => {
     if (event.type === 'dirty' && event.appId === initial.id) setCapabilityDirty(event.value);
   }), [initial.id]);
@@ -368,6 +379,8 @@ function HyperAppStudio({ scope, workspaceId, initial, template, home, persist, 
       </> : deleting ? <>
         <strong>{tr('hyperApps.confirm')}</strong>
         <button onClick={() => confirmDelete(false)}>{tr('hyperApps.cancel')}</button>
+        {filesFirst && <button onClick={() => void capability?.({ op: 'act', appId: initial.id, workspaceId, capability: 'files', row: '*', action: 'saveAll' }).catch(() => {})}>
+          {tr('hyperApps.access.saveFilesFirst')}</button>}
         <button className="text-destructive" disabled={files.loading || files.failed} onClick={async () => {
           // Leave first, so the app's frame is gone and cannot write the deleted app back; main finishes the cleanup
           // (an interrupted one resumes at the next start).

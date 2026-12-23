@@ -29,9 +29,10 @@ describe('capability contracts', () => {
     expect(hyperAppCapabilityOf('storage.get')).toBeUndefined();
   });
 
-  it('serves only what is built: files.save now, background removal not yet', () => {
-    expect(hyperAppServedMethods()).toEqual(['files.save']);
-    expect(HYPER_THEATRE_MANIFEST.find(entry => entry.name === 'removeBackground')?.hidden).toBe(true);
+  it('serves what the contracts declare, and hides removeBackground until vision.cutout is served', () => {
+    const served = hyperAppServedMethods();
+    expect(served).toContain('files.save');
+    expect(HYPER_THEATRE_MANIFEST.find(entry => entry.name === 'removeBackground')?.hidden).toBe(!served.includes('vision.cutout'));
   });
 
   it('gives each SDK export one manifest entry', () => {

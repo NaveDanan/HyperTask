@@ -37,12 +37,17 @@ export function hyperAppClient(channel: string, hostOrigin: string, extend?: (ap
   if (capabilities) {
     const port = new MessageChannel();
     parent.postMessage({ type: 'hyper-app-gesture-port', channel }, '*', [port.port2]);
+    // Taken now, before app code runs: a later patch of MessagePort.prototype or KeyboardEvent cannot reach the port
+    // (as `this` of a patched postMessage) or make other keys count.
+    const send = port.port1.postMessage.bind(port.port1) as (message: unknown) => void;
+    const keyGetter = Object.getOwnPropertyDescriptor(KeyboardEvent.prototype, 'key')?.get;
+    const key = (keyGetter ? Function.prototype.call.bind(keyGetter) : (event: Event) => (event as KeyboardEvent).key) as (event: Event) => string;
     let last = 0;
-    const press = (event: Event) => {
-      if (!event.isTrusted || (event instanceof KeyboardEvent && event.key !== 'Enter' && event.key !== ' ') || Date.now() - last < 50) return;
-      last = Date.now(); port.port1.postMessage(event.type);
+    const press = (event: Event, keyboard: boolean) => {
+      if (!event.isTrusted || (keyboard && key(event) !== 'Enter' && key(event) !== ' ') || Date.now() - last < 50) return;
+      last = Date.now(); send(keyboard ? 'keydown' : 'pointerdown');
     };
-    addEventListener('pointerdown', press, true); addEventListener('keydown', press, true);
+    addEventListener('pointerdown', event => press(event, false), true); addEventListener('keydown', event => press(event, true), true);
   }
   const pending = new Map<string, { resolve: (value: any) => void; reject: (error: Error) => void; onEvent?: (data: unknown) => void }>();
   Object.defineProperty(window, '__hyperPendingCalls', { get: () => pending.size });

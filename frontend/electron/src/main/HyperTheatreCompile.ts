@@ -28,8 +28,9 @@ const REACT_NAMES = new Set(['useState', 'useEffect', 'useLayoutEffect', 'useIns
   'createRef', 'Component', 'PureComponent']);
 /** lucide-react exports that are not icons (types, helpers). */
 const LUCIDE_NOT_ICONS = new Set(['LucideIcon', 'LucideProps', 'IconNode', 'Icon', 'icons', 'createLucideIcon', 'DynamicIcon', 'LucideProvider', 'IconProps', 'default']);
-/** Hints for packages a model reaches for out of habit (the core list, then each capability's). */
+/** Hints for packages a model reaches for out of habit (each capability's first, so it can replace a core hint, then the core list). */
 const PACKAGE_HINTS: [RegExp, string][] = [
+  ...hyperAppCapabilityPackageHints(),
   [/^(@\/|~\/|src\/)?components\/ui\/|^@radix-ui\/|^@headlessui\/|^@mui\/|^antd$|^@chakra-ui\//, "Use the components of 'hyper' (Button, Card, Dialog, Input, Select, Tabs...)."],
   [/^recharts$|^chart\.js|^react-chartjs|^@nivo\/|^victory$|^d3/, "Use Chart (bar, line, area, donut) or Canvas from 'hyper'."],
   [/^react-icons|^@heroicons\/|^@tabler\/icons|^lucide$|^@phosphor-icons\//, "Import icons by name from 'lucide-react'."],
@@ -41,7 +42,6 @@ const PACKAGE_HINTS: [RegExp, string][] = [
   [/^react-dom(\/client)?$/, "Do not mount the app: App.tsx only needs `export default function App()`; the host renders it."],
   [/^zustand$|^jotai$|^redux|^@reduxjs\//, "Keep state in React, and saved data in useCollection or useStored from 'hyper'."],
   [/^axios$|^swr$|^@tanstack\//, 'Apps cannot fetch directly. Keep data in useCollection or useStored.'],
-  ...hyperAppCapabilityPackageHints(),
 ];
 /** Common invented hyper names mapped to the real export (edit distance cannot find these). */
 const HYPER_ALIASES: Record<string, string> = {

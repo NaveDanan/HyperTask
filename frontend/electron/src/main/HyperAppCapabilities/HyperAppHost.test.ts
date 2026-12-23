@@ -36,7 +36,7 @@ const handler = (permission: any, extra: object = {}) => ({ permission, draft: '
 const module = hyperAppMain(contract, () => ({
   ...lifecycle,
   handlers: {
-    'test.once': handler(() => once()),
+    'test.once': handler((args: { n?: number }) => once(args.n === 2 ? 'test:two' : 'test:one')),
     'test.every': handler(() => ({ ask: 'every', card })),
     'test.never': handler(() => ({ ask: 'never', gesture: { ms: 1000, on: 'call' } })),
     'test.silent': handler('silent'),
@@ -104,6 +104,7 @@ async function answer(session: string, value: 'allow' | 'deny' | 'other' | 'dism
 }
 const appDir = (app = appId) => path.join(dir, 'hyper_apps', hash([1, '7']), hash('w1'), app);
 const stored = async () => JSON.parse(await fsp.readFile(path.join(appDir(), 'grants.json'), 'utf8')).grants;
+const draftDir = (app = appId) => path.join(dir, 'hyper_apps', '.staging', hash([1, '7']), hash('w1'), app);
 
 describe('permission', () => {
   it('asks once, stores the answer and does not ask again', async () => {
@@ -156,6 +157,33 @@ describe('permission', () => {
     await answer(session, 'other');
     expect(await first).toMatchObject({ ok: true, value: 'other' });
     expect(existsSync(path.join(appDir(), 'grants.json'))).toBe(false);
+  });
+
+  it('lists a grant allowed on this call in call.granted', async () => {
+    behavior.run = (_args, context) => context.granted('test:');
+    const session = await open();
+    const first = call(session, 'test.once');
+    await answer(session, 'allow');
+    expect(await first).toMatchObject({ ok: true, value: ['test:one'] });
+  });
+
+  it('gives a call its own card after a queued card for the same grant was given up', async () => {
+    const session = await open();
+    const first = call(session, 'test.once');
+    await until(() => sender.asks()[0]);
+    const id = randomUUID();
+    const queued = op({ op: 'call', session, id, mode: 'saved', method: 'test.once', args: { n: 2 }, blobs: [], gestureAgeMs: 0 });
+    // Long enough for each call to reach its card, queued behind the first.
+    await new Promise(resolve => setTimeout(resolve, 60));
+    await op({ op: 'cancel', session, id });
+    expect(await queued).toEqual({ ok: false, error: 'cancelled' });
+    const again = call(session, 'test.once', { n: 2 });
+    await new Promise(resolve => setTimeout(resolve, 60));
+    await answer(session, 'allow');
+    expect(await first).toMatchObject({ ok: true });
+    await answer(session, 'allow', sender, 1);
+    expect(await again).toMatchObject({ ok: true });
+    expect(await stored()).toMatchObject({ 'test:two': { state: 'allow' } });
   });
 
   it('shows one card for calls waiting on the same grant', async () => {
@@ -427,6 +455,64 @@ describe('lifecycle', () => {
     await first;
     const panel = await op({ op: 'panel', appId, workspaceId: 'w1' });
     expect(panel).toMatchObject({ ok: true, value: { usage: 0, grants: [{ grant: 'test:one', state: 'deny', label }], sections: [] } });
+  });
+
+  it('refuses a draft call whose upload began before Save app', async () => {
+    const session = await open();
+    const put = (await op({ op: 'put', session, type: '', bytes: new Uint8Array([1]) })) as { value: { upload: string } };
+    await op({ op: 'commit', appId, workspaceId: 'w1' });
+    expect(await call(session, 'test.bytes', { data: null }, { mode: 'draft', blobs: [{ path: ['data'], upload: put.value.upload }] })).toEqual({ ok: false, error: 'cancelled' });
+    expect(ran).not.toHaveBeenCalled();
+  });
+
+  it('refuses a draft call that waited for Save app or Cancel to finish', async () => {
+    for (const step of ['commit', 'discard'] as const) {
+      let finish!: () => void;
+      lifecycle[step].mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+      const session = await open();
+      const saving = op({ op: step, appId, workspaceId: 'w1' });
+      await until(() => finish);
+      const late = call(session, 'test.silent', {}, { mode: 'draft' });
+      await tick();
+      finish();
+      await saving;
+      expect(await late).toEqual({ ok: false, error: 'cancelled' });
+    }
+    expect(ran).not.toHaveBeenCalled();
+    // The next draft call, made after them, runs.
+    expect(await call(await open(), 'test.silent', {}, { mode: 'draft' })).toMatchObject({ ok: true });
+  });
+
+  it('drops the draft when its window goes away, also through a session it already replaced', async () => {
+    const first = await open();
+    const drafted = call(first, 'test.once', {}, { mode: 'draft' });
+    await answer(first, 'allow');
+    await drafted;
+    await op({ op: 'close', session: first });
+    await open();
+    await host.closeSender(sender.id);
+    expect(lifecycle.discard).toHaveBeenCalled();
+    const again = await open();
+    const asked = call(again, 'test.once', {}, { mode: 'draft' });
+    await answer(again, 'allow', sender, 1);
+    expect(await asked).toMatchObject({ ok: true });
+  });
+
+  it('removes draft folders when stopped', async () => {
+    const session = await open();
+    await call(session, 'test.silent', {}, { mode: 'draft' });
+    await fsp.mkdir(draftDir(), { recursive: true });
+    await fsp.writeFile(path.join(draftDir(), 'staged'), 'x');
+    await host.stop();
+    expect(existsSync(draftDir())).toBe(false);
+    expect(lifecycle.discard).toHaveBeenCalled();
+  });
+
+  it('never overwrites a grants file it cannot read', async () => {
+    await fsp.mkdir(appDir(), { recursive: true });
+    await fsp.writeFile(path.join(appDir(), 'grants.json'), '{not json');
+    expect(await op({ op: 'revoke', appId, workspaceId: 'w1', grant: 'test:one' })).toMatchObject({ ok: false });
+    expect(await fsp.readFile(path.join(appDir(), 'grants.json'), 'utf8')).toBe('{not json');
   });
 
   it('closes sessions and drops drafts when stopped', async () => {

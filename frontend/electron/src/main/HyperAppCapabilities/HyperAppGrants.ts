@@ -30,24 +30,31 @@ const file = z.strictObject({ version: z.literal(1), grants: z.record(z.string()
 
 /**
  * `<app.dir>/grants.json`: the answers the person gave this app. A missing or unreadable file grants nothing.
- * Only this module writes it, one write at a time per app.
+ * Only this module writes it, one write at a time per app; a file it cannot read is never overwritten.
  */
 export class HyperAppGrants {
   private readonly queues = new Map<string, Promise<unknown>>();
 
   async read(dir: string): Promise<Record<string, HyperAppGrant>> {
-    try {
-      const parsed = file.safeParse(JSON.parse(await fsp.readFile(path.join(dir, 'grants.json'), 'utf8')));
-      return parsed.success ? Object.assign(Object.create(null), parsed.data.grants) : Object.create(null);
-    } catch { return Object.create(null); }
+    return this.load(dir).catch(() => Object.create(null));
+  }
+
+  /** The stored grants; none when the file does not exist yet. Throws when it exists but cannot be read. */
+  private async load(dir: string): Promise<Record<string, HyperAppGrant>> {
+    let raw: string;
+    try { raw = await fsp.readFile(path.join(dir, 'grants.json'), 'utf8'); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return Object.create(null);
+      throw error;
+    }
+    return Object.assign(Object.create(null), file.parse(JSON.parse(raw)).grants);
   }
 
   /** Applies `change` to the stored grants (null removes). */
   update(dir: string, change: Record<string, HyperAppGrant | null>): Promise<void> {
     const run = async () => {
-      const grants = await this.read(dir);
+      const grants = await this.load(dir);
       for (const [grant, value] of Object.entries(change)) { if (value) grants[grant] = value; else delete grants[grant]; }
-      await hyperAppWriteJson(path.join(dir, 'grants.json'), { version: 1, grants });
+      await hyperAppWriteJson(path.join(dir, 'grants.json'), file.parse({ version: 1, grants }));
     };
     const next = (this.queues.get(dir) ?? Promise.resolve()).then(run, run);
     const settled = next.catch(() => {});

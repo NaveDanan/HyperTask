@@ -16,9 +16,10 @@ async function canWith(served: readonly string[]) {
   } finally { vi.stubGlobal('window', globalThis); vi.stubGlobal('parent', parentWindow); }
 }
 
-it('reports only what the host serves: saving yes, background removal not yet', async () => {
+it('reports only what the host serves', async () => {
   const { hyperAppServedMethods } = await import('@shared/HyperAppCapabilities/HyperAppCapabilityIndex');
-  expect(await canWith(hyperAppServedMethods())).toEqual({ saveFile: true, removeBackground: false });
+  const served = hyperAppServedMethods();
+  expect(await canWith(served)).toEqual({ saveFile: served.includes('files.save'), removeBackground: served.includes('vision.cutout') });
 });
 
 it('switches background removal on once the vision contract declares vision.cutout, with no core edit', async () => {

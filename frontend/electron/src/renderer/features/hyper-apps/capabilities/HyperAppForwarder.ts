@@ -127,7 +127,7 @@ export class HyperAppForwarder {
       if (typeof target === 'string') this.cancel(target);
       return this.reply(request.id, { ok: true, value: true });
     }
-    const api = this.options.api, app = this.options.app();
+    const api = this.options.api, app = this.options.app(), mode = app?.mode;
     if (!app || !api.capability) return this.reply(request.id, { ok: false, error: 'unavailable' });
     if (this.calls.size >= MAX_CALLS || this.calls.has(request.id)) return this.reply(request.id, { ok: false, error: 'busy' });
     // The press that asked for this call, measured now: a click during a long upload must not count for it.
@@ -164,8 +164,10 @@ export class HyperAppForwarder {
       }
       this.progress.delete(request.id); this.emit();
       if (controller.signal.aborted) throw new Refusal('cancelled');
+      // A draft call whose draft ended (Save app or Cancel) while its bytes were on their way does not run.
+      if (mode === 'draft' && this.options.app()?.mode !== 'draft') throw new Refusal('cancelled');
       this.hostCalls.add(request.id);
-      const result = await api.capability({ op: 'call', session, id: request.id, mode: app.mode, method: request.method, args: json, blobs: uploads, gestureAgeMs });
+      const result = await api.capability({ op: 'call', session, id: request.id, mode: mode!, method: request.method, args: json, blobs: uploads, gestureAgeMs });
       this.hostCalls.delete(request.id);
       // A call main ran has deleted its uploads; one it turned away (a bad message) has not, so they are released below.
       if (!result.ok) throw new Refusal(result.error);

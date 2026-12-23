@@ -122,12 +122,12 @@ Calls waiting on the same grant share one card. Closing the card refuses the cal
 | Hook | When |
 |---|---|
 | `commit(app)` | Save app: make the draft's state the app's. Safe to retry |
-| `discard(app)` | Cancel, reload or close of an unsaved draft |
+| `discard(app)` | Cancel, reload or close of an unsaved draft, and quit or account switch (the core then deletes `app.draft`) |
 | `dirty(app)` | whether the draft holds unsaved changes (drives the unsaved-changes guard) |
 | `forget(app)` | the app was deleted: remove state kept outside `app.dir` |
 | `usage(app)` | bytes on disk |
 | `revoked(app, grant)` | a stored answer was removed in the access panel |
-| `panel(app)` / `act(app, row, action, value?)` | rows and actions in the access panel |
+| `panel(app)` / `act(app, row, action, value?)` | rows and actions in the access panel. When the files section has rows, Delete offers "Save files first", which calls `act(app, '*', 'saveAll')` on the files capability |
 | `start({dir})` / `stop()` | an account is signed in / quit or account switch |
 
 ### Services (`HyperAppServices`)
@@ -153,6 +153,10 @@ Delete writes a `.deleted` marker before anything else, so an interrupted delete
 |---|---|---|---|
 | `saved` | the published app | yes | the app's own state |
 | `draft` | being edited, not saved | yes; a new answer lasts for the draft and is stored on Save app; stored answers count | staged, made real by `commit` |
+
+Save app, Cancel and Delete each end the current draft. A draft call that arrived, or whose upload began, before one
+of them finished is answered `cancelled` and never reaches a handler, so a capability never sees a call from an
+ended draft. The draft is also dropped when the window that wrote it reloads or closes, and on quit or account switch.
 | `preview` | a build is streaming or the app is unpublished | never (`notInPreview`) | a throwaway place |
 
 ## 6. Bridge and bytes
@@ -171,7 +175,9 @@ when this HyperTask serves its method.
   beyond that. Main only ever sees `HyperAppBytes` it staged itself; app data cannot name a file.
 - The JSON part of a message is capped at 16 MiB.
 - Before app code runs, the client hands the host a MessagePort that reports trusted pointer presses and Enter/Space,
-  so the host knows when the person last acted in the app. App code cannot reach it.
+  so the host knows when the person last acted in the app. The client takes the port's `postMessage` and the key
+  reader before app code runs, so app code cannot reach the port or make other keys count. The host measures a
+  call's click age when the call arrives, before its upload.
 
 ## 7. SDK
 
