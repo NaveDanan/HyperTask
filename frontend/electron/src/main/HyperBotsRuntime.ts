@@ -163,7 +163,8 @@ const isCloudRoom = (id: string) => id.startsWith('hypercloud:');
 
 const HERMES_COMMAND = /^\s*\/hermes(?=\s|$)/i;
 // Also cover quoted JSON keys and prefixed assignments such as SERVICE_TOKEN.
-const HERMES_CREDENTIAL_FIELD = /(?:token|secret|pass(?:word|wd|phrase)?|pwd|auth(?:orization)?|cookie|credentials?|(?:api|private|access)[_-]?key|signature|session[_-]?id)["']?\s*(?:[:=]|is\b)/i;
+const HERMES_CREDENTIAL_FIELD = /(?:token|secret|password|passwd|passphrase|pwd|authorization|cookie|credentials?|(?:api|private|access)[_-]?key|signature|session[_-]?id|(?:\b|_)(?:auth|pass))["']?\s*[:=]|\b(?:token|secret)\s+is\s+\S/i;
+const HERMES_URI_USERINFO = /\b[a-z][a-z0-9+.-]*:\/\/[^\s/?#]*@/i;
 const HERMES_DIRECT_ONLY = 'Send /hermes as a new text-only message in the configured bot’s direct desktop chat.';
 // Project dispatches can prepend a bot mention. Stored hand-offs also include the recipient.
 const hermesRequest = (text: string) => HERMES_COMMAND.test(text.replace(/^\s*(?:Hand-off to )?(?:@\S+\s+)+/i, ''));
@@ -1297,10 +1298,10 @@ export class HyperBotsRuntime {
       throw new HyperBotsRuntimeError('invalid', HERMES_DIRECT_ONLY);
     }
     const prompt = input.text.replace(HERMES_COMMAND, '').trim();
-    if (!prompt || prompt.length > 4000) throw new HyperBotsRuntimeError('invalid', 'Use /hermes followed by 1–4000 characters of plain text.');
+    if (!prompt || [...prompt].length > 4000) throw new HyperBotsRuntimeError('invalid', 'Use /hermes followed by 1–4000 characters of plain text.');
     if (hyperBotBrainPrivate(prompt) || hyperBotSafeChatCredential(prompt) !== prompt || prompt.includes('[credential removed]') ||
-        HERMES_CREDENTIAL_FIELD.test(prompt) ||
-        hyperBotsSanitizeTraceText(prompt, 4000) !== prompt || hyperBotSuspectContent(prompt)) {
+        HERMES_CREDENTIAL_FIELD.test(prompt) || HERMES_URI_USERINFO.test(prompt) ||
+        hyperBotsSanitizeTraceText(prompt, prompt.length) !== prompt || hyperBotSuspectContent(prompt)) {
       throw new HyperBotsRuntimeError('invalid', 'Remove credentials, private details and unsafe instructions before sending to Hermes.');
     }
     const { clientMessageId, text } = input;

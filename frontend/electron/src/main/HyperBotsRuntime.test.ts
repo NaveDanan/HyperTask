@@ -138,6 +138,18 @@ describe('Hermes owner command', () => {
     expect(JSON.stringify(engine.calls)).not.toMatch(/Two lines|my wording|Worker answer/);
   });
 
+  test('counts the worker limit in Unicode code points and accepts ordinary OAuth prose', async () => {
+    const { runtime, run, engine } = pilot();
+    const limit = '🚀'.repeat(4000);
+    await expect(runtime.post(post('/hermes ' + limit + '🚀'))).rejects.toThrow(/4000/);
+    await runtime.post(post('/hermes ' + limit));
+    await runtime.idle();
+    await runtime.post(post('/hermes Explain why OAuth is useful'));
+    await runtime.idle();
+    expect(run.mock.calls.map(([text]) => text)).toEqual([limit, 'Explain why OAuth is useful']);
+    expect(engine.calls).toEqual([]);
+  });
+
   test('denies unavailable, indirect, shared, scheduled and unsafe requests before either model', async () => {
     const off = setup(() => say('unexpected'));
     await expect(off.runtime.post(post())).rejects.toThrow(/Hermes.*unavailable/i);
@@ -148,6 +160,7 @@ describe('Hermes owner command', () => {
       post('/hermes  '), post('/hermes ' + 'word '.repeat(801)), post('/hermes password=example'),
       post('/hermes Bearer synthetic'), post('/hermes token=synthetic'), post('/hermes {"token":"synthetic-value"}'), post('/hermes [credential removed]'),
       post('/hermes {"passwd":"synthetic"}'), post('/hermes {"auth":"synthetic"}'), post('/hermes GITHUB_TOKEN=synthetic'),
+      post('/hermes Check postgresql://tester:synthetic@localhost:5432/example'),
     ]) await expect(runtime.post(input)).rejects.toThrow(/Hermes/i);
     await rejectsWith(runtime.post(post(), { botIds: ['scout'], enableTools: [], onToolsEnabled: vi.fn() }), 'invalid');
     await rejectsWith(runtime.post({ ...post('@scout @scribe /hermes dispatch'), roomId: 'ops', templateChat: false },
