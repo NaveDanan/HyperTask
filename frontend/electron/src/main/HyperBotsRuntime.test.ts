@@ -129,7 +129,8 @@ describe('Hermes owner command', () => {
     expect(snapshot.runs).toMatchObject([{ status: 'done', steps: 1, durationMs: expect.any(Number) }]);
     expect(events.flatMap(e => e.type === 'run' ? e.status : [])).toEqual(['queued', 'running', 'done']);
     await rejectsWith(runtime.post({ ...input, text: '/hermes changed' }), 'conflict');
-    await runtime.post(post('ordinary follow-up'));
+    await runtime.post({ ...post('@scout Explain /hermes to me'), templateChat: false },
+      { botIds: ['scout'], enableTools: [], onToolsEnabled: vi.fn() });
     await runtime.idle();
     expect(run).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(engine.calls)).toContain('Prior context');
@@ -146,10 +147,16 @@ describe('Hermes owner command', () => {
       { ...post(), uploads: [{ name: 'test.txt', data: Uint8Array.of(1) }] }, post('@scout /hermes indirect'),
       post('/hermes  '), post('/hermes ' + 'word '.repeat(801)), post('/hermes password=example'),
       post('/hermes Bearer synthetic'), post('/hermes token=synthetic'), post('/hermes {"token":"synthetic-value"}'), post('/hermes [credential removed]'),
+      post('/hermes {"passwd":"synthetic"}'), post('/hermes {"auth":"synthetic"}'), post('/hermes GITHUB_TOKEN=synthetic'),
     ]) await expect(runtime.post(input)).rejects.toThrow(/Hermes/i);
     await rejectsWith(runtime.post(post(), { botIds: ['scout'], enableTools: [], onToolsEnabled: vi.fn() }), 'invalid');
     await rejectsWith(runtime.post({ ...post('@scout @scribe /hermes dispatch'), roomId: 'ops', templateChat: false },
       { botIds: ['scout', 'scribe'], enableTools: [], onToolsEnabled: vi.fn() }), 'invalid');
+    const settings = runtime.settings();
+    settings.bots[0]!.name = 'עוזר אישי';
+    runtime.saveSettings(settings);
+    await rejectsWith(runtime.post({ ...post('@עוזר אישי /hermes dispatch'), templateChat: false },
+      { botIds: ['scout'], enableTools: [], onToolsEnabled: vi.fn() }), 'invalid');
     for (const audience of [null, 'shared']) {
       await expect(runtime.prepareCloudRun({ id: randomUUID(), botId: 'scout', prompt: post().text, history: '',
         audience, started: false, capabilities: null })).rejects.toThrow(/Hermes/i);
