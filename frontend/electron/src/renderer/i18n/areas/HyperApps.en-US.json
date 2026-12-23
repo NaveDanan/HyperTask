@@ -19,6 +19,7 @@
     "components": "Components",
     "useProject": "Link project",
     "localHint": "Make a starting layout from this request using built-in components.",
+    "codeAppLocked": "This app is built from code, so built-in components can’t change it. Describe the change to a model instead.",
     "settings": "Model settings",
     "reloadModels": "Refresh models",
     "refreshingModels": "Refreshing models…",
