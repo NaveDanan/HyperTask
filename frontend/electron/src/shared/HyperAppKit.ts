@@ -15,7 +15,8 @@ input:is([type=checkbox],[type=radio]){inline-size:auto;flex:none}
 .hyper-dialog{inline-size:min(440px,calc(100vw - 32px))}.hyper-dialog h2{margin-block:0 16px}.hyper-dialog .hyper-row{justify-content:flex-end;margin-block-start:24px}.hyper-dialog [data-tone=danger]{background:var(--danger);color:var(--primary-foreground)}
 `;
 
-export function hyperAppClient(channel: string, hostOrigin: string, extend?: (api:any)=>any) {
+/** `forms` false: the page brings its own form handling (version 3 apps), so a cancelled click or a disabled button is respected. */
+export function hyperAppClient(channel: string, hostOrigin: string, extend?: (api:any)=>any, forms = true) {
   const diagnostics: string[] = [];
   const report = (kind: string, message: unknown) => { diagnostics.push(kind + ': ' + String(message).slice(0, 1000)); };
   addEventListener('error', event => report('runtime', event.message));
@@ -110,6 +111,7 @@ export function hyperAppClient(channel: string, hostOrigin: string, extend?: (ap
   Object.defineProperty(window, 'hyper', { value: Object.freeze(extend ? extend(api) : api), writable: false });
   // No link or form can navigate the frame. The main process also denies frame navigations.
   document.addEventListener('click', event => { if ((event.target as Element)?.closest?.('a[href]')) event.preventDefault(); }, true);
+  if (!forms) return;
   const synthetic = new WeakSet<Event>();
   document.addEventListener('submit', event => { if (!synthetic.has(event)) { event.preventDefault(); report('native-form', 'Use a submit handler or a method=dialog form.'); } }, true);
   // The scripts-only sandbox suppresses native form submission, including its

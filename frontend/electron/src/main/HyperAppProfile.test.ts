@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { buildHyperApp, buildHyperAppDetailed, hyperAppPrompt } from './HyperAppProfile';
+import { buildHyperApp, buildHyperAppDetailed, HYPER_APP_THEATRE_EDIT, hyperAppPrompt } from './HyperAppProfile';
 import { HyperAgentInfrastructureError } from './HyperAgentHarness';
 import { HyperAppDraft } from './HyperAppTools';
 import { hyperParseAppCode } from '@shared/HyperAppCode';
@@ -132,4 +132,11 @@ it('requires a plan before a new app write, while a revision can edit without re
   });
   const result = await buildHyperApp({ ...input, previous: source }, vi.fn(), signal, { complete: revision }, checker);
   expect(hyperParseAppCode(result).files['index.html']).toContain('Revised');
+});
+
+it('refuses to rebuild a version 3 (HyperTheatre) app before reading the model', async () => {
+  const previous = JSON.stringify({ format: 'hyper-app-code', version: 3, name: 'Habits', subtitle: '', files: { 'App.tsx': 'export default function App() { return <main />; }\n' } });
+  const engine = { modelLimits: vi.fn(), streamChat: vi.fn(), chat: vi.fn() } as unknown as HyperBotsEngine;
+  await expect(buildHyperAppDetailed({ ...input, previous }, vi.fn(), signal, engine, checker)).rejects.toThrow(HYPER_APP_THEATRE_EDIT);
+  expect(engine.modelLimits).not.toHaveBeenCalled();
 });

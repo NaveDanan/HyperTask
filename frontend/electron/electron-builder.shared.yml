@@ -19,6 +19,9 @@ fileOptions:
   extraResources:
     - from: ../../LICENSE
       to: LICENSE
+    # React, Motion, Lucide and the fonts inside the version 3 app runtime.
+    - from: src/shared/HyperTheatre/NOTICE.md
+      to: THIRD-PARTY-THEATRE-NOTICE.md
     - from: resources/artifact-runtime
       to: artifact-runtime
       # Windows adds its isolated interpreter, dependencies and layout renderer after packaging.

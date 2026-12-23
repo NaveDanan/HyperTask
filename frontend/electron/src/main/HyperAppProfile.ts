@@ -2,7 +2,7 @@ import { hyperAppSystemPrompt, hyperAppInputMessage } from './HyperAppPrompts';
 import { neutralizeHyperAgentTags } from './HyperAgentContext';
 import type { HyperAppRequest } from '@shared/HyperApps';
 import { hyperBotIsTextFile } from '@shared/HyperBotFiles';
-import { hyperIsAppCode, hyperParseAppCode } from '@shared/HyperAppCode';
+import { hyperIsAppCode, hyperIsTheatreSource, hyperParseAppCode } from '@shared/HyperAppCode';
 import { parseHyperApp } from '@shared/HyperAppProgram';
 import type { HyperBotsEngine } from './HyperBotsEngine';
 import type { HyperBotsChatMessage } from './HyperBotsStore';
@@ -24,6 +24,9 @@ import { hyperAppModelImage } from './HyperAppImages';
 import { hyperAgentNotice } from './HyperAgentPrompts';
 import { hyperAppChecker, hyperAppUploadAssets, type HyperAppChecker } from './HyperAppCheck';
 
+/** Shown when the classic builder is asked to change a version 3 app. */
+export const HYPER_APP_THEATRE_EDIT = 'This app was made with a newer app format, and this builder cannot change it yet. Your app is unchanged.';
+
 export function hyperAppPrompt(input: HyperAppRequest) {
   return hyperAppSystemPrompt(input);
 }
@@ -31,6 +34,8 @@ export function hyperAppPrompt(input: HyperAppRequest) {
 export async function buildHyperAppDetailed(input: HyperAppRequest, progress: HyperAppProgress, signal: AbortSignal,
   engine: HyperBotsEngine, checker: HyperAppChecker = hyperAppChecker(input.locale ?? (/[\u0590-\u05ff]/.test(input.request) ? 'he' : 'en-US'), input.uploads, { viewport: input.viewport, assets: input.assets }), options: HyperAppBuildOptions = {}): Promise<HyperAppBuildResult> {
   if (!input.transport?.model) throw new Error('Model endpoint unavailable.');
+  // A version 3 (HyperTheatre) app is written by the theatre director; this builder would replace its code.
+  if (input.previous && hyperIsTheatreSource(input.previous)) throw new Error(HYPER_APP_THEATRE_EDIT);
   if (input.previous) parseHyperApp(input.previous);
   const draft = options.draft ?? new HyperAppDraft(input, checker, progress);
   const assets = hyperAppUploadAssets(input.uploads, input.assets);
