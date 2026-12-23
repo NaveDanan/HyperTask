@@ -204,11 +204,12 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
               request={message.secretRequest} requestId={message.id} runId={message.runId} botId={message.author.botId} />}
             {!!message.text && (user ? <p className="bubble__plain" dir={direction ?? 'auto'}><HyperDirectionalLines text={message.text} render={message.interaction ? undefined : line => <HyperBotRichText text={line} bots={snapshot.settings.bots} />} /></p> : <MessageMarkdown content={message.text} className="md" directional />)}
             {(!!message.attachments?.length || !!message.artifacts?.length) && <HyperBotMessageFiles message={message} bots={snapshot.settings.bots} />}
+            {user && <div className="hb-request-footer">
+              <time dateTime={message.createdAt} className="bubble__time"><bdi dir="ltr">{clock(message.createdAt, timeFormat)}</bdi></time>
+              {!!message.text && <HyperBotMessageActions message={message} direction={direction === 'rtl' ? direction : undefined} editBlocked={editing ? tr('hyperBots.message.otherEdit') : editBlocked} onEdit={edit ? () => updateEditing(current => current ?? { messageId: message.id, seen: snapshot.messages.at(-1)?.id ?? message.id, draft: message.text }) : undefined} />}
+            </div>}
           </div>
-          {user ? <>
-            {!!message.text && <HyperBotMessageActions message={message} direction={direction === 'rtl' ? direction : undefined} editBlocked={editing ? tr('hyperBots.message.otherEdit') : editBlocked} onEdit={edit ? () => updateEditing(current => current ?? { messageId: message.id, seen: snapshot.messages.at(-1)?.id ?? message.id, draft: message.text }) : undefined} />}
-            <time dateTime={message.createdAt} className="bubble__time"><bdi dir="ltr">{clock(message.createdAt, timeFormat)}</bdi></time>
-          </> : <div className="hb-turn-footer">
+          {!user && <div className="hb-turn-footer">
             {!!message.text && <HyperBotMessageActions message={message} direction={direction === 'rtl' ? direction : undefined} />}
             <time dateTime={message.createdAt} className="hb-turn-footer__time"><bdi dir="ltr">{clock(message.createdAt, timeFormat)}</bdi></time>
             {modelId && <span className="hb-turn-footer__model" title={modelId}><bdi dir="ltr">{hyperModelName(modelId)}</bdi></span>}

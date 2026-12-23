@@ -153,9 +153,6 @@
 [data-hyper-bot] .group.is-left { align-items: flex-start; }
 [data-hyper-bot] .bubble-wrap { position: relative; display: flex; align-items: flex-end; gap: 8px; max-width: 100%; }
 [data-hyper-bot] .bubble-wrap.is-right { flex-direction: row-reverse; }
-[data-hyper-bot] .bubble__time { flex-shrink: 0; font-size: calc(0.75rem * var(--text-scale, 1)); line-height: 16px; letter-spacing: 0.12px; color: var(--hb-text-tertiary);
-  padding-block-end: 9px; opacity: 0; transition: opacity 160ms; white-space: nowrap; user-select: none; }
-[data-hyper-bot] .bubble-wrap:hover .bubble__time { opacity: 1; }
 [data-hyper-bot] .bubble { max-width: 560px; min-width: 0; padding: 7px 12px; border-radius: var(--hb-radius-bubble);
   font-size: var(--hb-text-message); line-height: 22px; letter-spacing: 0.15px;
   box-shadow: var(--hb-bubble-ring); overflow-wrap: anywhere; }
@@ -170,7 +167,6 @@
   width: min(100%, 33rem);
   row-gap: 8px;
 }
-[data-hyper-bot] .bubble-wrap.has-openui .bubble__time { grid-area: 2 / 2; }
 [data-hyper-bot] .hyper-bot-openui {
   grid-area: 2 / 1;
   width: 100%;
@@ -490,9 +486,6 @@
 [data-hyper-bot] .bubble.is-agent { width: 100%; max-width: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--hb-ink); font-size: calc(0.875rem * var(--text-scale, 1)); line-height: 1.57; letter-spacing: 0; }
 [data-hyper-bot] .bubble.is-user { max-width: min(100%, 613px); padding: 12px 16px; border-radius: 12px; background: var(--hb-user-bubble-bg, var(--message-surface)); color: var(--hb-ink); border: 1px solid var(--hb-user-bubble-border, var(--border)); border-block-start-color: var(--hb-user-bubble-rim, var(--border)); line-height: 1.55; letter-spacing: 0; }
 [data-hyper-bot] .bubble__model { display: block; text-align: start; opacity: .72; font-size: calc(.625rem * var(--text-scale, 1)); }
-[data-hyper-bot] .bubble__time { position: absolute; inset-inline-start: calc(100% + 6px); bottom: 0; font-size: calc(.625rem * var(--text-scale, 1)); }
-[data-hyper-bot] .bubble-wrap.is-right .bubble__time { inset-inline-start: auto; inset-inline-end: calc(100% + 6px); }
-[data-hyper-bot] .bubble-wrap:focus-visible .bubble__time, [data-hyper-bot] .bubble-wrap:focus-within .bubble__time { opacity: 1; }
 [data-hyper-bot] .hb-turn-footer { display: flex; align-items: center; gap: 8px; min-height: 24px; margin-block-start: 2px; color: var(--hb-cot-subtle, var(--muted-foreground)); font-size: calc(.75rem * var(--text-scale, 1)); line-height: 16px; }
 [data-hyper-bot] .hb-turn-footer .hb-msg-actions { align-self: center; }
 [data-hyper-bot] .hb-turn-footer__time { white-space: nowrap; font-variant-numeric: tabular-nums; opacity: 0.85; }
@@ -856,7 +849,19 @@
 [data-hyper-bot] .bubble :is(button, [role='button'], input, select) { user-select: none; -webkit-user-select: none; }
 [data-hyper-bot] .bubble.is-user ::selection { background: color-mix(in srgb, var(--primary) 28%, transparent); }
 
-/* Copy / Edit: beside the bubble, shown on hover or keyboard focus; the space is kept so nothing shifts. */
+/* Keep the request controls in flow so revealing them never covers text or shifts the transcript. */
+[data-hyper-bot] .hb-request-footer {
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  margin-block: 4px -6px; margin-inline-end: -4px;
+  opacity: 0; transition: opacity 120ms var(--hb-ease-out); user-select: none;
+}
+[data-hyper-bot] .bubble__time {
+  white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--hb-text-tertiary);
+  font-size: calc(.6875rem * var(--text-scale, 1)); line-height: 16px;
+}
+[data-hyper-bot] .bubble-wrap:is(:hover, :focus-within) .hb-request-footer,
+[data-hyper-bot] .hb-request-footer:has([data-copied]),
+[data-hyper-bot] .hb-request-footer .hb-msg-actions { opacity: 1; }
 [data-hyper-bot] .hb-msg-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; align-self: flex-end;
   opacity: 0; transition: opacity 120ms var(--hb-ease-out); color: var(--hb-text-secondary); }
 [data-hyper-bot] .bubble-wrap:hover .hb-msg-actions, [data-hyper-bot] .bubble-wrap:focus-within .hb-msg-actions,
@@ -866,7 +871,7 @@
 [data-hyper-bot] .hb-msg-actions .icon-btn:disabled { opacity: .45; cursor: not-allowed; }
 [data-hyper-bot] .hb-msg-actions .icon-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 [data-hyper-bot] .bubble-wrap.has-openui .hb-msg-actions { grid-area: 1 / 2; }
-@media (hover: none) { [data-hyper-bot] .hb-msg-actions { opacity: 1; } }
+@media (hover: none) { [data-hyper-bot] :is(.hb-msg-actions, .hb-request-footer) { opacity: 1; } }
 
 /* Inline editor for a sent message. */
 [data-hyper-bot] .bubble-wrap.is-editing { display: block; width: min(100%, 560px); max-width: 100%; }

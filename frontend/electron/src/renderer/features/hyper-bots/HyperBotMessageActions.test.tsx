@@ -282,6 +282,16 @@ it('disables Edit and Save while a bot is answering, waiting, or a message is se
   expect(view.buttonIn(1, 'Copy message')!.disabled).toBe(false);
 });
 
+it('keeps the timestamp, Copy and Edit inside the request and the bot footer outside the reply', () => {
+  const view = mount({ onEdit: async () => ({ ok: true }) });
+  const footer = view.article(1).querySelector('.bubble.is-user > .hb-request-footer')!;
+  expect(footer.querySelector('time')?.dateTime).toBe(at);
+  expect(footer.contains(view.buttonIn(1, 'Copy message'))).toBe(true);
+  expect(footer.contains(view.buttonIn(1, 'Edit message'))).toBe(true);
+  expect(view.article(2).querySelector('.bubble.is-agent + .hb-turn-footer time')?.getAttribute('datetime')).toBe(at);
+  expect(css).toContain('.bubble-wrap:is(:hover, :focus-within) .hb-request-footer');
+});
+
 it('lets message text be selected although the app body is unselectable, and reveals actions on focus', () => {
   expect(css).toMatch(/\[data-hyper-bot\] \.bubble \{ user-select: text;/);
   expect(css).toMatch(/\.bubble-wrap:focus-within \.hb-msg-actions/);
