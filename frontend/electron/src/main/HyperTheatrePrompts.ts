@@ -257,7 +257,7 @@ const HINTS: Partial<Record<HyperTheatreFinding['code'], string>> = {
   'missing-module': 'A relative import names a file that does not exist. Send that file or fix the path.',
   'missing-component': 'A JSX tag is undefined: a wrong import name. Use a hyper export or define and import the component.',
   'empty-render': 'The app rendered nothing visible. Render <Stage> with a Hero and an Empty state even with no data.',
-  'data-lost': 'Data did not survive a reload. Persist it with useCollection or useStored, not useState.',
+  'data-lost': 'Saved data changed when the app opened or reloaded. Keep it in useCollection or useStored, never useState, and never write it from an effect on mount (no seeding, resetting or clearing).',
   'dropped-key': 'Saved data lives under that key. Keep reading it with the same hook, key and fields.',
   'csp-violation': 'Something tried to load from outside the app. Use no URLs; draw with SVG, Canvas or Icon, and useAttachments for files.',
   'native-dialog': 'Use confirmAction(text) or toast(text) instead of confirm, alert or prompt.',
