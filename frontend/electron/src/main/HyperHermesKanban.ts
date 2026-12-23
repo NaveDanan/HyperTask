@@ -119,14 +119,14 @@ function completedOutput(detail: Detail, parentDetails: Detail[]) {
     if (!prior || prior.id >= run.id || prior.ended_at === null || prior.ended_at > run.started_at) return null;
   }
   const output = run.summary;
-  if (!output?.trim() || detail.latest_summary !== output || !output.isWellFormed()) return null;
+  if (!output || detail.latest_summary !== output || !output.isWellFormed()) return null;
   // Hermes sorts parent completions by start second. On a tie the child
   // receives the older attempt, even though show reports the newer summary.
   if (detail.children.length) {
     const length = parentLength(output);
     if (!length || length > 4096 || runs.some(r =>
       r !== run && r.outcome === 'completed' && r.started_at === run.started_at)) return null;
-  }
+  } else if (!output.trim()) return null;
   return output;
 }
 

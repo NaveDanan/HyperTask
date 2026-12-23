@@ -219,6 +219,10 @@ describe('Hermes snapshot board', () => {
     expect((await client.reconcile(receipt)).results).toBeNull();
     rows[1].runs[0].summary = rows[1].latest_summary = '\uFEFF' + 'א'.repeat(4096);
     expect((await client.reconcile(receipt)).results).toBeNull();
+    rows[1].runs[0].summary = rows[1].latest_summary = '\uFEFF';
+    expect((await client.reconcile(receipt)).results?.workers[1]).toBe('\uFEFF');
+    rows[1].runs[0].summary = rows[1].latest_summary = '\u0085';
+    expect((await client.reconcile(receipt)).results).toBeNull();
     rows[1].runs[0].summary = rows[1].latest_summary = '\u0085' + 'א'.repeat(4096) + '\n';
     expect((await client.reconcile(receipt)).results?.workers).toHaveLength(2);
     rows[3].runs[0].id = rows[3].events.at(-1)!.run_id = 5;
