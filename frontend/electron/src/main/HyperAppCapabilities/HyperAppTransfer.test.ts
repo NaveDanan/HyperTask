@@ -112,3 +112,26 @@ it('leaves nothing behind when the session closes while an upload is being set u
   await expect(pending).rejects.toMatchObject({ code: 'cancelled' });
   expect(fs.existsSync(path.join(dir, 'up'))).toBe(false);
 });
+
+it('closes the file it opened when the session closed while the file was opening', async () => {
+  let opened!: () => void;
+  const closes = vi.fn();
+  const open = fsp.open.bind(fsp);
+  const spy = vi.spyOn(fsp, 'open').mockImplementation(async (...args: Parameters<typeof fsp.open>) => {
+    const handle = await open(...args);
+    const close = handle.close.bind(handle);
+    (handle as unknown as { close: () => Promise<void> }).close = () => { closes(); return close(); };
+    await new Promise<void>(resolve => { opened = resolve; });
+    return handle;
+  });
+  try {
+    const transfer = new HyperAppTransfer(path.join(dir, 'up'), limits, async () => 1000);
+    const pending = transfer.put({ type: '', bytes: bytes(4) });
+    await vi.waitFor(() => expect(opened).toBeDefined());
+    await transfer.close();
+    opened();
+    await expect(pending).rejects.toMatchObject({ code: 'cancelled' });
+    expect(closes).toHaveBeenCalledTimes(1);
+    expect(fs.existsSync(path.join(dir, 'up'))).toBe(false);
+  } finally { spy.mockRestore(); }
+});

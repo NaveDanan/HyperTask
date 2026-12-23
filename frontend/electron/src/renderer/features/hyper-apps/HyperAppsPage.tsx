@@ -166,6 +166,8 @@ function HyperAppStudio({ scope, workspaceId, initial, template, home, persist, 
   const capabilities = hyperIsTheatreSource(app.source) || hyperIsTheatreSource(saved.source);
   const capabilitiesRef = useRef(capabilities); capabilitiesRef.current = capabilities;
   const [capabilityDirty, setCapabilityDirty] = useState(false);
+  // Counts the edits Save app or Cancel ended, so a draft call from an ended edit is told apart from a new one.
+  const [draftRound, setDraftRound] = useState(0);
   const [access, showAccess] = useState(false);
   const capability = window.hypertask.hyperApps.capability;
   const lifecycle = async (op: 'commit' | 'discard' | 'forget') => {
@@ -327,7 +329,7 @@ function HyperAppStudio({ scope, workspaceId, initial, template, home, persist, 
     return true;
   }
   function cancel() {
-    abort();
+    abort(); setDraftRound(round => round + 1);
     void lifecycle('discard').then(() => setCapabilityDirty(false));
     files.reset(); remember(undefined); setPicking(false); setFocus(undefined); setFixErrors(undefined);
     if (!saved.source) return home();
@@ -370,6 +372,7 @@ function HyperAppStudio({ scope, workspaceId, initial, template, home, persist, 
           if (await files.save({ commit: () => persist(app), rollback: () => persist(saved, !saved.source) })) {
             setSaved(app);
             // The shelf holds the app now; its capability state follows. If that fails, stay in edit mode so Save retries.
+            setDraftRound(round => round + 1);
             if (!await lifecycle('commit')) { setCapabilityDirty(true); setError(tr('hyperApps.storageFailed')); return; }
             setCapabilityDirty(false);
             edit(false); remember(undefined); setText(''); setError(''); setPreview(undefined); setContinuation(undefined);
@@ -420,7 +423,7 @@ function HyperAppStudio({ scope, workspaceId, initial, template, home, persist, 
             <div><h1 dir="auto">{program.name}</h1><p dir="auto">{program.subtitle}</p></div>
           </header>}
           <HyperAppLanguage.Provider value={locale}>
-            {theatre ? <HyperTheatreStage app={{ id: initial.id, name: program.name, workspaceId, mode: busy || preview ? 'preview' : editing ? 'draft' : 'saved' }} streaming={busy} writable={!busy && !preview} source={program.source} locale={locale}
+            {theatre ? <HyperTheatreStage app={{ id: initial.id, name: program.name, workspaceId, mode: busy || preview ? 'preview' : editing ? 'draft' : 'saved', draft: draftRound }} streaming={busy} writable={!busy && !preview} source={program.source} locale={locale}
               session={{ project, files, data: busy || preview ? draft.current.data : app.data, change }}
               picking={picking && styling} onPickEnd={() => setPicking(false)}
               onPicked={picked => { setFocus(picked); setPicking(false); setPromptFocus(value => value + 1); }}
@@ -428,7 +431,7 @@ function HyperAppStudio({ scope, workspaceId, initial, template, home, persist, 
               toolbar={style && <HyperTheatreToolbar style={style} picking={picking}
                 onWorld={world => restyle({ world })} onHue={hue => restyle({ hue })} onPick={HYPER_THEATRE_REVISES ? setPicking : undefined} />} />
             : hyperIsAppCode(program.source) ? <HyperAppCodeRuntime streaming={busy} writable={!busy && !preview} source={program.source} locale={locale} session={{ project, files, data: busy || preview ? draft.current.data : app.data, change }}
-              app={{ id: initial.id, name: program.name, workspaceId, mode: busy || preview ? 'preview' : editing ? 'draft' : 'saved' }} /> : <HyperAppRuntime key={preview ? 'preview' : program.source} program={program} session={{ project, files, data: busy || preview ? draft.current.data : app.data, change: busy || preview ? draft.current.change : change }} streaming={busy} />}
+              app={{ id: initial.id, name: program.name, workspaceId, mode: busy || preview ? 'preview' : editing ? 'draft' : 'saved', draft: draftRound }} /> : <HyperAppRuntime key={preview ? 'preview' : program.source} program={program} session={{ project, files, data: busy || preview ? draft.current.data : app.data, change: busy || preview ? draft.current.change : change }} streaming={busy} />}
           </HyperAppLanguage.Provider>
         </div> : <div className="ha-placeholder">
           {busy ? <LoaderCircle className="animate-spin" /> : <LayoutGrid />}

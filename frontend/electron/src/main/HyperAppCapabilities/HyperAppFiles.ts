@@ -36,7 +36,8 @@ export function hyperAppSafeTsv(source: string) {
 
 const inside = (parent: string, child: string) => {
   const relative = path.relative(parent.toLowerCase(), child.toLowerCase());
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+  // `..report.txt` is a name inside; only a `..` segment leads out.
+  return relative === '' || (!/^\.\.(?:[\\/]|$)/.test(relative) && !path.isAbsolute(relative));
 };
 async function realDirectory(target: string) {
   const real = await fsp.realpath(target).catch(() => undefined);

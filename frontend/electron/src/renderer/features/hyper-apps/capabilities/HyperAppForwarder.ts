@@ -5,7 +5,11 @@ import type { HyperAppGenericRequest } from '@shared/HyperAppCode';
 import type { HyperAppsApi } from '@shared/HyperApps';
 
 /** The app a frame belongs to, as the host renderer knows it. The frame never supplies any of it. */
-export interface HyperAppIdentity { id: string; name: string; mode: HyperAppMode; workspaceId: string }
+export interface HyperAppIdentity {
+  id: string; name: string; mode: HyperAppMode; workspaceId: string;
+  /** Which edit this is: the page counts up each time Save app or Cancel ends one. */
+  draft?: number;
+}
 export interface HyperAppForwarderState {
   ask?: { id: string; card: HyperAppCard };
   /** Work the person may be waiting for: a capability's label, or bytes on their way. */
@@ -127,7 +131,7 @@ export class HyperAppForwarder {
       if (typeof target === 'string') this.cancel(target);
       return this.reply(request.id, { ok: true, value: true });
     }
-    const api = this.options.api, app = this.options.app(), mode = app?.mode;
+    const api = this.options.api, app = this.options.app(), mode = app?.mode, draft = app?.draft;
     if (!app || !api.capability) return this.reply(request.id, { ok: false, error: 'unavailable' });
     if (this.calls.size >= MAX_CALLS || this.calls.has(request.id)) return this.reply(request.id, { ok: false, error: 'busy' });
     // The press that asked for this call, measured now: a click during a long upload must not count for it.
@@ -165,7 +169,8 @@ export class HyperAppForwarder {
       this.progress.delete(request.id); this.emit();
       if (controller.signal.aborted) throw new Refusal('cancelled');
       // A draft call whose draft ended (Save app or Cancel) while its bytes were on their way does not run.
-      if (mode === 'draft' && this.options.app()?.mode !== 'draft') throw new Refusal('cancelled');
+      const now = this.options.app();
+      if (mode === 'draft' && (now?.mode !== 'draft' || now.draft !== draft)) throw new Refusal('cancelled');
       this.hostCalls.add(request.id);
       const result = await api.capability({ op: 'call', session, id: request.id, mode: mode!, method: request.method, args: json, blobs: uploads, gestureAgeMs });
       this.hostCalls.delete(request.id);

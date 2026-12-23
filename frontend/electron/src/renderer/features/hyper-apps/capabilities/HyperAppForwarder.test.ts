@@ -332,6 +332,15 @@ describe('HyperAppForwarder', () => {
     expect(t.ops('release')).toHaveLength(1);
   });
 
+  it('does not run a draft call from an edit that Cancel ended, even when the next edit has begun', async () => {
+    const current: HyperAppIdentity = { ...app, mode: 'draft', draft: 1 };
+    const t = setup({ slice: 2, app: current, handle: op => { if (op.op === 'put') current.draft = 2; return undefined; } });
+    const req = request('files.save', { data: new Blob(['abcd']) });
+    await t.forwarder.call(req);
+    expect(t.replies()).toEqual([{ version: 1, channel: t.channel, id: req.id, ok: false, error: 'cancelled' }]);
+    expect(t.ops('call')).toEqual([]);
+  });
+
   it('refuses a Blob as the whole arguments or more Blobs than main takes, before uploading', async () => {
     const t = setup();
     const root = request('files.save', new Blob(['ab']));

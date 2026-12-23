@@ -48,6 +48,8 @@ describe('hyperAppSaveCopy', () => {
     await expect(hyperAppSaveCopy(await staged('x'), path.join(support, 'a.txt'), [support], signal())).rejects.toMatchObject({ code: 'notHere' });
     await fsp.mkdir(path.join(support, 'deep'));
     await expect(hyperAppSaveCopy(await staged('x'), path.join(support, 'deep', 'a.txt'), [support], signal())).rejects.toMatchObject({ code: 'notHere' });
+    // A name that starts with two dots is still inside.
+    await expect(hyperAppSaveCopy(await staged('x'), path.join(support, '..report.txt'), [support], signal())).rejects.toMatchObject({ code: 'notHere' });
     expect(existsSync(path.join(support, 'a.txt'))).toBe(false);
   });
 

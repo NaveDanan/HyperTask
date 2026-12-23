@@ -498,6 +498,78 @@ describe('lifecycle', () => {
     expect(await asked).toMatchObject({ ok: true });
   });
 
+  it('refuses a draft call that was still reading its grants when Save app ended the draft', async () => {
+    let release: (() => void) | undefined;
+    const read = fsp.readFile.bind(fsp) as (...args: unknown[]) => Promise<unknown>;
+    const spy = vi.spyOn(fsp, 'readFile').mockImplementation((async (...args: unknown[]) => {
+      if (String(args[0]).endsWith('grants.json') && !release) await new Promise<void>(resolve => { release = resolve; });
+      return read(...args);
+    }) as never);
+    try {
+      const session = await open();
+      const pending = call(session, 'test.simulate', {}, { mode: 'draft' });
+      await until(() => release);
+      await op({ op: 'commit', appId, workspaceId: 'w1' });
+      release!();
+      expect(await pending).toEqual({ ok: false, error: 'cancelled' });
+    } finally { spy.mockRestore(); }
+  });
+
+  it('keeps the windows that wrote a draft when Save app fails, so closing one still drops it', async () => {
+    const session = await open();
+    const drafted = call(session, 'test.once', {}, { mode: 'draft' });
+    await answer(session, 'allow');
+    await drafted;
+    lifecycle.commit.mockRejectedValueOnce(new Error('disk'));
+    expect(await op({ op: 'commit', appId, workspaceId: 'w1' })).toMatchObject({ ok: false });
+    await host.closeSender(sender.id);
+    expect(lifecycle.discard).toHaveBeenCalled();
+    const again = await open();
+    const asked = call(again, 'test.once', {}, { mode: 'draft' });
+    await answer(again, 'allow', sender, 1);
+    expect(await asked).toMatchObject({ ok: true });
+  });
+
+  it('lets a Cancel already running finish before stop() removes drafts', async () => {
+    let finish: (() => void) | undefined;
+    lifecycle.discard.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+    await open();
+    const cancelling = op({ op: 'discard', appId, workspaceId: 'w1' });
+    await until(() => finish);
+    let stopped = false;
+    const stopping = host.stop().then(() => { stopped = true; });
+    await tick();
+    expect(stopped).toBe(false);
+    finish!();
+    await cancelling; await stopping;
+    expect(stopped).toBe(true);
+  });
+
+  it('refuses a session that finishes opening after stop() or during Delete', async () => {
+    let release: (() => void) | undefined;
+    const mkdir = fsp.mkdir.bind(fsp) as (...args: unknown[]) => Promise<unknown>;
+    const spy = vi.spyOn(fsp, 'mkdir').mockImplementation((async (...args: unknown[]) => {
+      if (String(args[0]).includes(path.join('.staging', 'sessions')) && !release) await new Promise<void>(resolve => { release = resolve; });
+      return mkdir(...args);
+    }) as never);
+    try {
+      const opening = op({ op: 'open', appId, name: 'Test', workspaceId: 'w1', locale: 'en-US' });
+      await until(() => release);
+      const stopping = host.stop();
+      release!();
+      expect(await opening).toEqual({ ok: false, error: 'unavailable' });
+      await stopping;
+    } finally { spy.mockRestore(); }
+    let finish: (() => void) | undefined;
+    lifecycle.forget.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+    await open();
+    const deleting = op({ op: 'forget', appId, workspaceId: 'w1' });
+    await until(() => finish);
+    expect(await op({ op: 'open', appId, name: 'Test', workspaceId: 'w1', locale: 'en-US' })).toEqual({ ok: false, error: 'unavailable' });
+    finish!();
+    expect(await deleting).toEqual({ ok: true, value: true });
+  });
+
   it('removes draft folders when stopped', async () => {
     const session = await open();
     await call(session, 'test.silent', {}, { mode: 'draft' });

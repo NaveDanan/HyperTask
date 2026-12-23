@@ -48,7 +48,9 @@ export class HyperAppTransfer {
         upload.handle = await fsp.open(upload.path, 'wx');
         // The session closed while this upload was being set up: remove what it just made.
         if (this.closed) {
-          await this.release([id]);
+          // close() may already have dropped it from the map, before this handle existed.
+          await upload.handle.close().catch(() => {}); upload.handle = null;
+          if (this.uploads.get(id) === upload) this.uploads.delete(id);
           await hyperAppRetry(() => fsp.rm(this.dir, { recursive: true, force: true })).catch(() => {});
           throw new HyperAppError('cancelled');
         }
