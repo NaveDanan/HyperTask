@@ -2,7 +2,12 @@
   "hyperApps": {
     "cap": {
       "database": {
-        "name": "Database"
+        "name": "Database",
+        "summary": "{rows} records in {tables} tables",
+        "delete": "Delete data",
+        "confirm": "Delete all {rows} records? This cannot be undone.",
+        "confirmDelete": "Delete",
+        "keep": "Keep"
       }
     }
   }

@@ -1,0 +1,134 @@
+// @vitest-environment happy-dom
+import * as React from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { act } from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { hyperAppMockScript } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
+import type { HyperTable, HyperTotals } from './HyperAppSdkDatabase';
+
+/**
+ * The SDK against the checkers' stand-in (which a parity test holds to the real database), through the same
+ * `window.hyper` bridge an app frame has.
+ */
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+let root: Root, host: HTMLDivElement;
+let listeners: Map<string, Set<(data: unknown) => void>>;
+let calls: { method: string; args: any }[];
+beforeEach(() => {
+  vi.resetModules();
+  const mock = new Function(`${hyperAppMockScript()}return hyperMock;`)() as (method: string, args: unknown) => unknown;
+  listeners = new Map(); calls = [];
+  (window as any).hyper = {
+    invoke: async (method: string, args: unknown) => { calls.push({ method, args }); return mock(method, args); },
+    on: (event: string, listener: (data: unknown) => void) => {
+      if (!listeners.has(event)) listeners.set(event, new Set());
+      listeners.get(event)!.add(listener);
+      return () => listeners.get(event)!.delete(listener);
+    },
+  };
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(() => { act(() => root.unmount()); host.remove(); delete (window as any).hyper; });
+
+async function sdk() {
+  const database = await import('./HyperAppSdkDatabase');
+  const state = await import('../HyperTheatreState');
+  const overlay = await import('../HyperTheatreOverlayStore');
+  return { ...database, report: state.hyperReport, overlay: overlay.overlay };
+}
+const settle = () => act(async () => { for (let index = 0; index < 10; index++) await new Promise(resolve => setTimeout(resolve, 0)); });
+
+it('lists, adds, updates, searches and removes rows, seeding only a new table', async () => {
+  const { useTable, report, overlay } = await sdk();
+  let table!: HyperTable<{ name: string; city: string }>;
+  let search = '';
+  function App() {
+    table = useTable<{ name: string; city: string }>('clients', { fields: { name: 'text', city: 'text' }, search, orderBy: 'name', seed: [{ name: 'Seeded', city: 'Haifa' }] });
+    return null;
+  }
+  act(() => root.render(<App />));
+  await settle();
+  expect(table.ready).toBe(true);
+  expect(table.rows.map(row => row.name)).toEqual(['Seeded']);
+  expect(report().schema).toMatchObject({ 'db:clients': { name: 'text', city: 'text' } });
+
+  let id: string | null = null;
+  await act(async () => { id = await table.add({ name: 'Acme', city: 'Tel Aviv' }); });
+  await settle();
+  expect(typeof id).toBe('string');
+  expect(table.rows.map(row => row.name)).toEqual(['Acme', 'Seeded']);
+  expect(table.total).toBe(2);
+
+  await act(async () => { expect(await table.update(id!, row => ({ city: `${row.city}!` }))).toBe(true); });
+  await settle();
+  expect(table.rows.find(row => row.id === id)?.city).toBe('Tel Aviv!');
+
+  search = 'tel';
+  act(() => root.render(<App />));
+  await settle();
+  expect(table.rows.map(row => row.name)).toEqual(['Acme']);
+
+  search = '';
+  act(() => root.render(<App />));
+  await act(async () => { expect(await table.remove(id!)).toBe(true); });
+  await settle();
+  expect(table.rows.map(row => row.name)).toEqual(['Seeded']);
+  const toast = overlay.toasts.at(-1)!;
+  expect(toast.undo).toBeTypeOf('function');
+  await act(async () => { toast.undo!(); });
+  await settle();
+  expect(table.rows.map(row => row.name)).toEqual(['Acme', 'Seeded']);
+
+  // A second mount of the same table does not seed again.
+  act(() => root.unmount());
+  root = createRoot(host);
+  act(() => root.render(<App />));
+  await settle();
+  expect(table.rows).toHaveLength(2);
+  expect(calls.filter(call => call.method === 'db.write' && call.args.ops.some((op: any) => op.row?.name === 'Seeded'))).toHaveLength(1);
+});
+
+it('keeps totals over the whole table and refreshes them after changes, also from other windows', async () => {
+  const { useTable, useTotals } = await sdk();
+  let table!: HyperTable<{ amount: number; day: string }>, totals!: HyperTotals;
+  function App() {
+    table = useTable('expenses', { fields: { amount: 'number', day: 'date' }, limit: 1 });
+    totals = useTotals('expenses', { groupBy: 'day', period: 'month', sum: ['amount'] });
+    return null;
+  }
+  act(() => root.render(<App />));
+  await settle();
+  await act(async () => { await table.addMany([{ amount: 10, day: '2026-01-05' }, { amount: '2.5', day: '2026-01-20' }, { amount: 4, day: '2026-02-01' }]); });
+  await settle();
+  expect(table.rows).toHaveLength(1);
+  expect(table.total).toBe(3);
+  expect(totals).toMatchObject({ count: 3, sums: { amount: 16.5 }, groups: [{ key: '2026-01', count: 2, sums: { amount: 12.5 } }, { key: '2026-02', count: 1 }], ready: true });
+
+  // Another window wrote: the host's event makes both hooks read again.
+  await (window as any).hyper.invoke('db.write', { table: 'expenses', ops: [{ op: 'add', row: { amount: 1, day: '2026-03-01' } }] });
+  act(() => { for (const listener of listeners.get('db.changed') ?? []) listener({ table: 'expenses' }); });
+  await settle();
+  expect(totals.count).toBe(4);
+  expect(table.total).toBe(4);
+});
+
+it('reports a mistake in the app code to the checker and keeps the app running', async () => {
+  const { useTable, report } = await sdk();
+  let table!: HyperTable<{ name: string }>;
+  function App() {
+    table = useTable('clients', { fields: { name: 'text' }, where: { nmae: 'x' } });
+    return null;
+  }
+  act(() => root.render(<App />));
+  await settle();
+  expect(table.ready).toBe(true);
+  expect(table.rows).toEqual([]);
+  expect(report().errors).toContainEqual(expect.objectContaining({ code: 'runtime-error', detail: expect.stringContaining('unknownField') }));
+  // A value the person typed that does not fit is their mistake to fix, not a finding.
+  let id: string | null = 'unset';
+  await act(async () => { id = await table.add({ name: 'A', age: 3 }); await table.update(id!, { age: 'three' } as never); });
+  expect(id).toEqual(expect.any(String));
+  expect(report().errors.filter(error => error.detail.includes('badValue'))).toEqual([]);
+});

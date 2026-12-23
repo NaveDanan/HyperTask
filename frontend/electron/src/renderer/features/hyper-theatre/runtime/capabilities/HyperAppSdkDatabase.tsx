@@ -1,2 +1,304 @@
-/** SDK exports of the database capability (docs/HYPER_CAPABILITIES.md). Not built yet. */
-export const sdk: Record<string, unknown> = {};
+import * as React from 'react';
+import { hyperToast } from '../HyperTheatreOverlayStore';
+import { hyperDeclareFields, hyperHebrew, hyperRecord, hyperText } from '../HyperTheatreState';
+import { hyperErrorCode, hyperInvoke, hyperInvokeToast, hyperOn } from './HyperAppInvoke';
+
+/**
+ * SDK of the database capability (docs/HYPER_CAPABILITIES.md): `useTable` and `useTotals` over the app's own
+ * SQLite database (`db.schema`, `db.query`, `db.write`). The numbers below repeat HYPER_APP_DB_LIMITS: this file
+ * runs in the app frame and must not import the contract.
+ */
+const OPS = 1000, CHUNK_CHARS = 8 * 1024 * 1024;
+const CHANGED = 'db.changed';
+
+export type HyperDbFieldType = 'text' | 'number' | 'date' | 'boolean' | 'list';
+export type HyperDbRow<T> = T & { id: string; createdAt: number; updatedAt: number };
+export interface HyperDbQuery { where?: Record<string, unknown>; search?: string; orderBy?: string | string[]; limit?: number; offset?: number }
+export interface HyperTableOptions<T> extends HyperDbQuery { fields?: Record<string, HyperDbFieldType>; seed?: Partial<T>[] }
+export interface HyperTable<T> {
+  rows: HyperDbRow<T>[];
+  total: number;
+  ready: boolean;
+  add(row: Partial<T> & Record<string, unknown>): Promise<string | null>;
+  addMany(rows: (Partial<T> & Record<string, unknown>)[]): Promise<string[] | null>;
+  update(id: string, patch: Partial<T> | ((row: HyperDbRow<T>) => Partial<T>)): Promise<boolean>;
+  remove(id: string): Promise<boolean>;
+  clear(): Promise<boolean>;
+  find(query?: HyperDbQuery): Promise<{ rows: HyperDbRow<T>[]; total: number }>;
+}
+export interface HyperTotalsOptions { where?: Record<string, unknown>; search?: string; groupBy?: string; period?: 'day' | 'month' | 'year'; sum?: string[] }
+export interface HyperTotals { count: number; sums: Record<string, number>; groups: { key: unknown; count: number; sums: Record<string, number> }[]; more: boolean; ready: boolean }
+
+const STRINGS = {
+  en: {
+    loadFailed: 'Could not load the records.', saveFailed: 'Could not save the change.',
+    dbFull: 'This app’s database is full (100 MB). Delete some records to add more.',
+    rowTooLarge: 'This record is too large to save. Keep it under 64 KB.',
+    badValue: 'A value does not fit its field, for example text in a number field.',
+    mistake: 'This app made a mistake with its records, so nothing was changed.',
+  },
+  he: {
+    loadFailed: 'לא ניתן לטעון את הרשומות.', saveFailed: 'לא ניתן לשמור את השינוי.',
+    dbFull: 'מסד הנתונים של האפליקציה מלא (100MB). צריך למחוק רשומות כדי להוסיף עוד.',
+    rowTooLarge: 'הרשומה גדולה מדי לשמירה. הגודל המרבי הוא 64KB.',
+    badValue: 'ערך מסוים לא מתאים לשדה שלו, למשל טקסט בשדה של מספר.',
+    mistake: 'האפליקציה טעתה בטיפול ברשומות, ולכן שום דבר לא השתנה.',
+  },
+} as const;
+const text = (key: keyof typeof STRINGS.en) => STRINGS[hyperHebrew() ? 'he' : 'en'][key];
+
+/** Mistakes in the app's code: reported to the checker and the model (in English), not only to the person. */
+const MISTAKES: Record<string, string> = {
+  badName: 'a table or field name is not allowed (a letter, then letters, digits or _, at most 40 characters)',
+  badType: "a field type is not one of 'text', 'number', 'date', 'boolean', 'list'",
+  badQuery: 'where, search, orderBy or totals does not fit its field (a list field takes only {contains}; sum takes number fields; period takes a date field)',
+  unknownField: 'where, orderBy, groupBy or sum names a field the table does not have: declare it in useTable fields',
+  duplicateId: 'add() was given an id that already exists',
+  dbQueryTooLarge: 'limit is above 500, an `in` list has more than 500 values, or one page of rows is larger than 8 MB',
+  tooManyTables: 'an app may have at most 20 tables',
+  tooManyFields: 'a table may have at most 60 fields',
+  badRequest: 'the arguments were not understood',
+};
+
+const coded = (code: string) => Object.assign(new Error(code), { code });
+/** Calls a database method. The checkers' stand-in answers a refusal as `{error: code}`; treat it like the host's. */
+async function call<T>(method: string, args: unknown): Promise<T> {
+  const value = await hyperInvoke<T>(method, args);
+  if (value === null || value === undefined || typeof value !== 'object') throw coded('failed');
+  const refused = (value as { error?: unknown }).error;
+  if (typeof refused === 'string') throw coded(refused);
+  return value;
+}
+
+const shown = new Map<string, number>();
+/** Tells the person why (once in a while per message) and the checker when the app's code is at fault. */
+function report(error: unknown, table: string, writing: boolean) {
+  const code = hyperErrorCode(error);
+  if (code === 'cancelled') return;
+  const mistake = MISTAKES[code];
+  if (mistake) {
+    const detail = `Database table "${table}": ${code}: ${mistake}`;
+    hyperRecord('runtime-error', detail);
+    console.error(`[hyper] ${detail}`);
+  } else if (code === 'badValue') console.warn(`[hyper] Database table "${table}": badValue: a value does not fit its field type`);
+  const key = `${code}|${writing}`;
+  if ((shown.get(key) ?? 0) > Date.now()) return;
+  shown.set(key, Date.now() + 4000);
+  if (code === 'dbFull' || code === 'rowTooLarge' || code === 'badValue') hyperToast(text(code), { tone: 'danger' });
+  else if (mistake) hyperToast(text('mistake'), { tone: 'danger' });
+  else if (!hyperInvokeToast(error)) hyperToast(text(writing ? 'saveFailed' : 'loadFailed'), { tone: 'danger' });
+}
+
+/* ------------------------------------------------------------------ changes */
+
+const listeners = new Map<string, Set<() => void>>();
+let listening = false;
+/** Tells every hook on `table` (or on every table, for null) to read again. */
+function changed(table: string | null) {
+  if (table === null) schemas.clear();
+  for (const [name, set] of listeners) if (table === null || name === table) for (const listener of set) listener();
+}
+function subscribe(table: string, listener: () => void) {
+  if (!listening) {
+    listening = true;
+    // Changes from other windows of this app, and "Delete data" in the access panel.
+    hyperOn(CHANGED, data => {
+      const table = (data as { table?: unknown } | null)?.table;
+      changed(typeof table === 'string' ? table : null);
+    });
+  }
+  let set = listeners.get(table);
+  if (!set) listeners.set(table, set = new Set());
+  set.add(listener);
+  return () => { set.delete(listener); };
+}
+
+/* ------------------------------------------------------------------ schema and writes */
+
+/** Declared tables: `table\0fields` -> the schema call (and its seed). */
+const schemas = new Map<string, Promise<void>>();
+function ensure(table: string, fields: Record<string, unknown>, seed?: unknown[]): Promise<void> {
+  const key = `${table}\u0000${JSON.stringify(fields)}`;
+  let ready = schemas.get(key);
+  if (!ready) {
+    schemas.set(key, ready = (async () => {
+      const result = await call<{ created?: unknown }>('db.schema', { table, fields });
+      if (result.created === true && Array.isArray(seed) && seed.length) await writeRows(table, seed.filter(isRecord).map(row => ({ op: 'add', row: withId(row) })));
+    })());
+    ready.catch(() => { if (schemas.get(key) === ready) schemas.delete(key); });
+  }
+  return ready;
+}
+/** Waits for every declaration of `table` that is still running. */
+const declared = (table: string) => Promise.allSettled([...schemas].filter(([key]) => key.startsWith(`${table}\u0000`)).map(([, ready]) => ready));
+
+const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+const newId = () => {
+  try { return crypto.randomUUID(); } catch { return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`; }
+};
+const withId = (row: Record<string, unknown>) => (row.id === undefined || row.id === null ? { ...row, id: newId() } : row);
+
+/** Writes changes in batches of at most 1,000 and about 8 MB; each batch is all or nothing. Returns the added ids. */
+async function writeRows(table: string, ops: Record<string, unknown>[]): Promise<string[]> {
+  const ids: string[] = [];
+  let batch: Record<string, unknown>[] = [], size = 0;
+  const flush = async () => {
+    if (!batch.length) return;
+    const result = await call<{ ids?: unknown }>('db.write', { table, ops: batch });
+    if (Array.isArray(result.ids)) ids.push(...result.ids.map(String));
+    batch = []; size = 0;
+  };
+  try {
+    for (const op of ops) {
+      const length = JSON.stringify(op).length;
+      if (batch.length >= OPS || (batch.length && size + length > CHUNK_CHARS)) await flush();
+      batch.push(op); size += length;
+    }
+    await flush();
+  } finally { changed(table); }
+  return ids;
+}
+
+function queryArgs(table: string, query: HyperDbQuery | undefined) {
+  const args: Record<string, unknown> = { table };
+  for (const key of ['where', 'search', 'orderBy', 'limit', 'offset'] as const) if (query?.[key] !== undefined && query[key] !== '') args[key] = query[key];
+  return args;
+}
+
+/* ------------------------------------------------------------------ hooks */
+
+/** One page of a table of the app's database, with ways to change it. Declares `fields` (additive) first. */
+export function useTable<T = Record<string, unknown>>(name: string, options: HyperTableOptions<T> = {}): HyperTable<T> {
+  const table = String(name);
+  const fields = isRecord(options.fields) ? options.fields : {};
+  hyperDeclareFields(`db:${table}`, fields);
+  const fieldsKey = JSON.stringify(fields);
+  const queryKey = JSON.stringify([options.where ?? null, options.search ?? '', options.orderBy ?? null, options.limit ?? null, options.offset ?? null]);
+  const latest = React.useRef(options);
+  latest.current = options;
+  const [state, setState] = React.useState<{ rows: HyperDbRow<T>[]; total: number; ready: boolean }>({ rows: [], total: 0, ready: false });
+  const rowsRef = React.useRef(state.rows);
+  rowsRef.current = state.rows;
+
+  React.useEffect(() => {
+    let live = true, sequence = 0, queued = false;
+    const declaredFields = JSON.parse(fieldsKey) as Record<string, unknown>;
+    const load = async () => {
+      const mine = ++sequence;
+      try {
+        await ensure(table, declaredFields, latest.current.seed);
+        const result = await call<{ rows?: unknown; total?: unknown }>('db.query', queryArgs(table, latest.current));
+        if (!live || mine !== sequence) return;
+        setState({ rows: (Array.isArray(result.rows) ? result.rows : []) as HyperDbRow<T>[], total: Number(result.total) || 0, ready: true });
+      } catch (error) {
+        if (!live || mine !== sequence) return;
+        setState(previous => ({ ...previous, ready: true }));
+        report(error, table, false);
+      }
+    };
+    const refresh = () => {
+      if (queued) return;
+      queued = true;
+      queueMicrotask(() => { queued = false; if (live) void load(); });
+    };
+    void load();
+    const off = subscribe(table, refresh);
+    return () => { live = false; off(); };
+  }, [table, fieldsKey, queryKey]);
+
+  const api = React.useMemo(() => {
+    const declaredFields = JSON.parse(fieldsKey) as Record<string, unknown>;
+    const write = async (ops: Record<string, unknown>[]) => {
+      try {
+        await ensure(table, declaredFields, latest.current.seed);
+        return await writeRows(table, ops);
+      } catch (error) { report(error, table, true); return null; }
+    };
+    const find = async (query?: HyperDbQuery) => {
+      try {
+        await ensure(table, declaredFields, latest.current.seed);
+        const result = await call<{ rows?: unknown; total?: unknown }>('db.query', queryArgs(table, query));
+        return { rows: (Array.isArray(result.rows) ? result.rows : []) as HyperDbRow<T>[], total: Number(result.total) || 0 };
+      } catch (error) { report(error, table, false); return { rows: [] as HyperDbRow<T>[], total: 0 }; }
+    };
+    const current = async (id: string) => rowsRef.current.find(row => String(row.id) === String(id)) ?? (await find({ where: { id: String(id) }, limit: 1 })).rows[0];
+    return {
+      async add(row: Record<string, unknown>) {
+        const item = withId(isRecord(row) ? row : { value: row });
+        const ids = await write([{ op: 'add', row: item }]);
+        return ids ? String(item.id) : null;
+      },
+      async addMany(rows: Record<string, unknown>[]) {
+        if (!Array.isArray(rows)) return null;
+        return write(rows.map(row => ({ op: 'add', row: withId(isRecord(row) ? row : { value: row }) })));
+      },
+      async update(id: string, patch: unknown) {
+        let change = patch;
+        if (typeof patch === 'function') {
+          const row = await current(id);
+          if (!row) return false;
+          change = (patch as (row: HyperDbRow<T>) => unknown)(row);
+        }
+        if (!isRecord(change)) return false;
+        return (await write([{ op: 'update', id: String(id), set: change }])) !== null;
+      },
+      async remove(id: string) {
+        const row = await current(id);
+        if ((await write([{ op: 'remove', id: String(id) }])) === null) return false;
+        if (row) hyperToast(hyperText('removed'), { undo: () => { void write([{ op: 'add', row: { ...row } }]); } });
+        return true;
+      },
+      async clear() { return (await write([{ op: 'clear' }])) !== null; },
+      find,
+    };
+  }, [table, fieldsKey]);
+
+  return { ...state, ...api } as unknown as HyperTable<T>;
+}
+
+/** Counts and sums over a whole table (not one page), optionally grouped. Refreshes after every change. */
+export function useTotals(name: string, options: HyperTotalsOptions = {}): HyperTotals {
+  const table = String(name);
+  hyperDeclareFields(`db:${table}`, {});
+  const key = JSON.stringify([options.where ?? null, options.search ?? '', options.groupBy ?? null, options.period ?? null, options.sum ?? null]);
+  const latest = React.useRef(options);
+  latest.current = options;
+  const [state, setState] = React.useState<HyperTotals>({ count: 0, sums: {}, groups: [], more: false, ready: false });
+  React.useEffect(() => {
+    let live = true, sequence = 0, queued = false;
+    const load = async () => {
+      const mine = ++sequence;
+      // Let the useTable calls of the same render declare the table and its fields first.
+      await new Promise(resolve => setTimeout(resolve, 0));
+      await declared(table);
+      const { where, search, groupBy, period, sum } = latest.current;
+      const totals: Record<string, unknown> = {};
+      if (groupBy !== undefined) totals.groupBy = groupBy;
+      if (period !== undefined) totals.period = period;
+      if (sum !== undefined) totals.sum = sum;
+      try {
+        const result = await call<Partial<HyperTotals>>('db.query', { ...queryArgs(table, { where, search }), totals });
+        if (!live || mine !== sequence) return;
+        setState({
+          count: Number(result.count) || 0, sums: isRecord(result.sums) ? result.sums as Record<string, number> : {},
+          groups: Array.isArray(result.groups) ? result.groups : [], more: result.more === true, ready: true,
+        });
+      } catch (error) {
+        if (!live || mine !== sequence) return;
+        setState(previous => ({ ...previous, ready: true }));
+        report(error, table, false);
+      }
+    };
+    const refresh = () => {
+      if (queued) return;
+      queued = true;
+      queueMicrotask(() => { queued = false; if (live) void load(); });
+    };
+    void load();
+    const off = subscribe(table, refresh);
+    return () => { live = false; off(); };
+  }, [table, key]);
+  return state;
+}
+
+export const sdk: Record<string, unknown> = { useTable, useTotals };
