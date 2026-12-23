@@ -22,8 +22,8 @@ assert sys.flags.isolated and sys.flags.dont_write_bytecode
 assert sys.argv[1:] == ['--bundle', '/opt/test bundle'] + ${JSON.stringify(flags)}
 assert 'HYPER_HERMES_OWNER_KEY' not in os.environ
 request = json.loads(sys.stdin.buffer.read().decode('utf-8'))
-assert request == {'text': 'Count two stars ⭐⭐', 'model': '${model}'}
-print(json.dumps(dict(model=request['model'], contextWindow=120000, text='Two ⭐', inferenceMs=1, inputTokens=5, outputTokens=2)))
+assert request == {'text': '🌟' * 4000, 'model': '${model}'}
+print(json.dumps(dict(model=request['model'], contextWindow=120000, text='4000 🌟', inferenceMs=1, inputTokens=5, outputTokens=2)))
 `);
     const root = process.env.SystemRoot;
     const path = process.platform === 'win32' && !loopback ? execFileSync(join(root!, 'System32', 'wsl.exe'),
@@ -39,10 +39,10 @@ print(json.dumps(dict(model=request['model'], contextWindow=120000, text='Two �
     const runtime = new HyperBotsRuntime({ store, engine: { complete }, tools: new HyperBotsTools([]), defaultModel, ...pilot?.forOwner(user.key) });
     const roomId = 'dm-scout';
     store.addMessage({ roomId, clientMessageId: randomUUID(), author: { kind: 'user' }, text: 'Private history', model: null, runId: null, hop: 0 });
-    await runtime.post({ roomId, clientMessageId: randomUUID(), text: '/hermes Count two stars ⭐⭐', templateChat: true });
+    await runtime.post({ roomId, clientMessageId: randomUUID(), text: '/hermes ' + '🌟'.repeat(4000), templateChat: true });
     await runtime.idle();
     expect(consent).toHaveBeenCalledOnce();
-    expect(store.listMessages(roomId).at(-1)).toMatchObject({ text: 'Two ⭐', author: { kind: 'bot', botId: 'scout' }, model });
+    expect(store.listMessages(roomId).at(-1)).toMatchObject({ text: '4000 🌟', author: { kind: 'bot', botId: 'scout' }, model });
     expect(defaultModel).not.toHaveBeenCalled();
     expect(complete).not.toHaveBeenCalled();
     await runtime.stop();

@@ -648,6 +648,7 @@ function registerIpc() {
   ipcMain.handle(C.AppDeviceId, () => readDeviceId());
   ipcMain.on(C.AppRelaunch, async () => {
     isQuitting = true;
+    hermes?.stop(); // app.exit() bypasses before-quit.
     globalShortcuts.dispose();
     hyperTray.dispose();
     voiceOverlay.dispose();
