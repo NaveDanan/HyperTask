@@ -493,7 +493,10 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
         facts.hasDefault = true;
       },
       CallExpression(path: Path) {
-        const node = path.node, callee = node.callee, first = node.arguments[0];
+        const node = path.node, callee = node.callee;
+        // `useStored('key' as const)`: the key is the literal inside the type assertion.
+        let first = node.arguments[0];
+        while (t.isTSAsExpression(first) || t.isTSSatisfiesExpression(first) || t.isTSNonNullExpression(first) || t.isParenthesizedExpression(first)) first = first.expression;
         if (callee.type === 'Import') { dynamicImport(node); return; }
         if (t.isIdentifier(callee, { name: 'require' }) && !path.scope.hasBinding('require')) {
           if (t.isStringLiteral(first)) { protectedStrings.add(first); checkSpecifier(first.value, lineAt(node), first); }
@@ -512,13 +515,16 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
       ImportExpression(path: Path) { dynamicImport(path.node); },
       TSImportEqualsDeclaration(path: Path) {
         const node = path.node, reference = node.moduleReference;
-        if (node.importKind === 'type' || !t.isTSExternalModuleReference(reference)) return;
+        if (!t.isTSExternalModuleReference(reference)) return;
+        // Babel keeps the require of `import type X = require('...')`; a type has nothing to load.
+        if (node.importKind === 'type') { path.remove(); return; }
         protectedStrings.add(reference.expression);
         checkSpecifier(reference.expression.value, lineAt(node), reference.expression);
       },
       // The CommonJS module factory is a plain function in a classic script.
       AwaitExpression(path: Path) { if (!path.getFunctionParent()) diagnostic('syntax', lineAt(path.node), 'Top-level await is not supported. Move it into a function, for example inside useEffect.'); },
       ForOfStatement(path: Path) { if (path.node.await && !path.getFunctionParent()) diagnostic('syntax', lineAt(path.node), 'Top-level for await is not supported. Move it into a function, for example inside useEffect.'); },
+      VariableDeclaration(path: Path) { if (path.node.kind === 'await using' && !path.getFunctionParent()) diagnostic('syntax', lineAt(path.node), 'Top-level await using is not supported. Move it into a function.'); },
       MetaProperty(path: Path) { if (path.node.meta.name === 'import') diagnostic('syntax', lineAt(path.node), 'import.meta is not available in apps.'); },
       JSXOpeningElement(path: Path) {
         const node = path.node, name = node.name;

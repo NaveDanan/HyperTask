@@ -178,6 +178,8 @@ describe('hyperTheatreCompile', () => {
   });
 
   it('reads no file while compiling', async () => {
+    // Load Babel first: loading the module itself reads its file.
+    await compile({ 'App.tsx': 'export default function App() { return null; }\n// warm-up\n' });
     const reads = (['readFileSync', 'existsSync', 'statSync', 'lstatSync', 'readdirSync', 'openSync', 'readFile', 'stat', 'access'] as const).map(name => vi.spyOn(nodeFs, name));
     try {
       const result = await compile({ 'App.tsx': "import data from './data.json';\nexport default function App() { return <div className=\"p-3\">{data.a}</div>; }\n// fresh content: no cache hit\n", 'data.json': '{"a": 1}', 'theme.css': '.x { color: red }' });
@@ -188,14 +190,14 @@ describe('hyperTheatreCompile', () => {
 
   it('rejects what a CommonJS module cannot run and drops that file', async () => {
     const result = await compile({
-      'App.tsx': "import { type Widget } from 'some-types';\nimport fs = require('fs');\nimport { X } from './parts/X';\nexport default function App(props: Widget) { return <X />; }\n",
-      'parts/X.tsx': 'const n = await Promise.resolve(1);\nconst u = import.meta.url;\nfor await (const x of []) {}\nexport function X() { return <b>{n}</b>; }\n',
+      'App.tsx': "import { type Widget } from 'some-types';\nimport fs = require('fs');\nimport { X } from './parts/X';\nimport type Config = require('config');\nexport default function App(props: Widget & Config) { return <X />; }\n",
+      'parts/X.tsx': 'const n = await Promise.resolve(1);\nconst u = import.meta.url;\nfor await (const x of []) {}\nawait using r = { [Symbol.asyncDispose]: async () => {} };\nexport function X() { return <b>{n}</b>; }\n',
     });
     expect(result.diagnostics.map(item => [item.file, item.line, item.code])).toEqual([
-      ['App.tsx', 2, 'import'], ['parts/X.tsx', 1, 'syntax'], ['parts/X.tsx', 2, 'syntax'], ['parts/X.tsx', 3, 'syntax'],
+      ['App.tsx', 2, 'import'], ['parts/X.tsx', 1, 'syntax'], ['parts/X.tsx', 2, 'syntax'], ['parts/X.tsx', 3, 'syntax'], ['parts/X.tsx', 4, 'syntax'],
     ]);
     expect(result.modules.map(module => module.path)).toEqual(['App.tsx']);
-    expect(load(result.modules[0].code).required).not.toContain('some-types');
+    expect(load(result.modules[0].code).required).not.toEqual(expect.arrayContaining([expect.stringMatching(/^(some-types|config)$/)]));
   });
 
   it('requires App.tsx to default-export a component', async () => {
@@ -301,9 +303,10 @@ describe('hyperTheatreFixClasses', () => {
   });
 
   it('keeps storage keys from aliased hooks and template keys unrewritten', async () => {
-    const result = await compile({ 'App.tsx': "import { useStored as useSaved, useCollection as rows } from 'hyper';\nexport default function App() {\n  useSaved(`text-left`, 1);\n  rows('notes');\n  return null;\n}\n" });
-    expect(result.keys).toEqual(['text-left', 'notes']);
+    const result = await compile({ 'App.tsx': "import { useStored as useSaved, useCollection as rows } from 'hyper';\nexport default function App() {\n  useSaved(`text-left`, 1);\n  rows('notes');\n  useSaved('text-right' as const, 2);\n  return null;\n}\n" });
+    expect(result.keys).toEqual(['text-left', 'notes', 'text-right']);
     expect(result.modules[0].code).toContain('`text-left`');
+    expect(result.modules[0].code).toContain("'text-right'");
   });
 
   it('never rewrites storage keys or module specifiers', async () => {
