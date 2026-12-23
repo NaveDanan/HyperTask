@@ -1,0 +1,82 @@
+{
+  "advanced-delegation": {
+    "role": "router",
+    "repo": "https://github.com/NousResearch/hermes-official-plugins",
+    "subdir": "advanced-delegation",
+    "version": "1.3.0",
+    "sha": "efc918ec5612d89ed4ef1788556b5a130f1c10ae",
+    "treeSha256": "30c3edf915aea846a91b9597fceb0a85a93f98d983b47ebae6020760d71fe21e"
+  },
+  "cua-spaces": {
+    "role": "desktop",
+    "repo": "https://github.com/trycua/hermes-cua-spaces",
+    "subdir": "",
+    "version": "0.4.0",
+    "sha": "82bb8d31517d2d1b8f1ef7f64701558dcac8aea9",
+    "treeSha256": "26102783c0487859939179a8aa15b1b2aba3a7d1e3eeb302be74066cd19562e0"
+  },
+  "openshell": {
+    "role": "sandbox",
+    "repo": "https://github.com/NousResearch/hermes-nvidia",
+    "subdir": "openshell",
+    "version": "0.1.2",
+    "sha": "4deb6313c86bdffb53c8e4334a0a21ffb311713d",
+    "treeSha256": "633aaa7f8b5da219eafa37286fb0577d0e16ec337b5c89b8ec4e9ef0a43558ff"
+  },
+  "hermes-lcm-x": {
+    "role": "recall",
+    "repo": "https://github.com/electricsheephq/lcm-x",
+    "subdir": "plugin",
+    "version": "0.34.1",
+    "sha": "288a76a07f1f87abe1e0ce71669e921bd41d2162",
+    "treeSha256": "36df1ae4712e03ce5a3035173881ac6975901abbcc0ca0508c1a2d827a650195"
+  },
+  "hermes_otel": {
+    "role": "observer",
+    "repo": "https://github.com/briancaffey/hermes-otel",
+    "subdir": "hermes_otel",
+    "version": "2.1.1",
+    "sha": "1f01766ab64fe559c341cdc466d60d78661f8258",
+    "treeSha256": "38aab37a16a77fcbf94a9f04cf093a52e9c8298a888611b46ca187208459f56c"
+  },
+  "office-desk": {
+    "role": "office",
+    "repo": "https://github.com/DECRUX9812/hermes-office",
+    "subdir": "",
+    "version": "0.1.1",
+    "sha": "b53630cd0f0edc10645d63899a5a2515f8015fc5",
+    "treeSha256": "f7615f075fd0cf827c9a7b28d3842d94b566415d8ac910c8f5539b719d3b4e0f"
+  },
+  "tabella": {
+    "role": "conversion",
+    "repo": "https://github.com/dyiapanis/tabella",
+    "subdir": "",
+    "version": "2.0.8",
+    "sha": "b108c38b6d8db15f558c8d5ace3fb3b05bc3bc52",
+    "treeSha256": "fc1776966a475a2cf5e4d720b1ebaad6d4e5b89fba6e88668daece783f7a8e83"
+  },
+  "crew": {
+    "role": "team",
+    "repo": "https://github.com/macd2/Crew",
+    "subdir": "",
+    "version": "0.11.2",
+    "sha": "ba99c2907449da2f0ba06f701dedc41df2938356",
+    "treeSha256": "36bdeea857ff7bdc37d1019ef77a4d92406d7802fac462f3412bce2bf1c1dee6"
+  },
+  "airlock": {
+    "role": "guard",
+    "repo": "https://github.com/otsoa-dubief/airlock",
+    "subdir": "airlock",
+    "version": "0.3.0",
+    "sha": "4d3919745b97cd21d1448c04fc776b40f4552aa3",
+    "treeSha256": "e79ed9bdfcea18a48aa50ba2d00eca71eedad18a6a636576aeb660b7f1b4af2f"
+  },
+  "hermes-workflows": {
+    "role": "workflow",
+    "repo": "https://github.com/jacobhausler/hermes-workflows",
+    "subdir": "",
+    "version": "2.7.0",
+    "sha": "83860f6285b6028d5c9485281270c28624302994",
+    "treeSha256": "399dbd6ee9ec409cbea553e62106ed602ba19125faa480876dc63ca6fdf293c8"
+  }
+}
