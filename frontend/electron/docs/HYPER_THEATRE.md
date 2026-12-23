@@ -138,7 +138,8 @@ Babel.transform(code, { filename:'/'+path, retainLines:true, comments:false, bab
    - only for tokens without `dark:`, where N = gray|slate|zinc|neutral|stone: `bg-white(/a)` to `bg-surface(/a)`; `bg-N-50` to `bg-bg`; `bg-N-100` to `bg-raised`; `text-black`, `text-N-(700|800|900|950)` to `text-ink`; `text-N-(500|600)` to `text-muted`; `border-N-(100|200|300)` to `border-line`;
    - if the previous rule changed something, drop `dark:` tokens in that string of the form `(bg|text|border)-(white|black|N-x)`.
 7. `import()` is an `import` error: every file is loaded up front, so it points the model at a static import (or reports the package as not allowed).
-8. JSX pragma comments (`@jsx`, `@jsxFrag`, `@jsxImportSource`, `@jsxRuntime`) are removed before the React preset reads them; the host picks the JSX runtime.
+8. `import x = require(...)` goes through the same specifier check; an import of inline types only is removed. Top-level `await`, `for await` and `import.meta` are `syntax` errors, since a CommonJS module cannot run them, and that file is left out of `modules`.
+9. JSX pragma comments (`@jsx`, `@jsxFrag`, `@jsxImportSource`, `@jsxRuntime`) are removed before the React preset reads them; the host picks the JSX runtime.
 
 The compiler reads no Babel or Tailwind configuration and no disk path derived from the app: `@babel/standalone` has no file system access, and Tailwind's `loadStylesheet` serves only the three bundled stylesheets while `loadModule` always fails.
 

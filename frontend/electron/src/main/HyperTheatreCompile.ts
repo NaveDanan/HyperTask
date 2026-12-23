@@ -173,7 +173,11 @@ function fixColor(token: ClassToken): boolean {
  * translate-x exception and the dark: cleanup. Returns the input unchanged when nothing applies.
  */
 export function hyperTheatreFixClasses(text: string, whole = text): string {
-  if (!MAYBE_CLASS.test(text)) return text;
+  return fixTokens(text, whole, false).text;
+}
+/** `dropDark`: a colour was fixed elsewhere in the same template, so this part drops its dark overrides too. */
+function fixTokens(text: string, whole: string, dropDark: boolean): { text: string; color: boolean } {
+  if (!MAYBE_CLASS.test(text)) return { text, color: false };
   const translate = /translate-x/.test(whole);
   const parts = text.split(/(\s+)/);
   const tokens: (ClassToken | undefined)[] = [];
@@ -186,11 +190,11 @@ export function hyperTheatreFixClasses(text: string, whole = text): string {
     if (fixColor(token)) { changed = true; color = true; }
     tokens.push(token);
   }
-  if (!changed) return text;
-  if (color) for (let index = 0; index < tokens.length; index++) {
+  if (color || dropDark) for (let index = 0; index < tokens.length; index++) {
     const token = tokens[index];
-    if (token && isDark(token) && DARK_COLOR.test(token.base)) tokens[index] = null as unknown as undefined;
+    if (token && isDark(token) && DARK_COLOR.test(token.base)) { tokens[index] = null as unknown as undefined; changed = true; }
   }
+  if (!changed) return { text, color };
   let out = '';
   for (let index = 0; index < parts.length; index += 2) {
     const token = tokens[index / 2];
@@ -200,12 +204,13 @@ export function hyperTheatreFixClasses(text: string, whole = text): string {
   }
   // Keep the original edges when the first or last token was dropped.
   const lead = /^\s*/.exec(text)![0], trail = /\s*$/.exec(text)![0];
-  return lead + out.trim() + (out.trim() ? trail : '');
+  return { text: lead + out.trim() + (out.trim() ? trail : ''), color };
 }
 /** Run the fixes over every quasi of a template literal; `${}` boundaries split the string. */
 export function hyperTheatreFixTemplate(quasis: string[]): string[] {
   const whole = quasis.join(' ');
-  return quasis.map(part => hyperTheatreFixClasses(part, whole));
+  const color = quasis.some(part => fixTokens(part, whole, false).color);
+  return quasis.map(part => fixTokens(part, whole, color).text);
 }
 
 // ---------------------------------------------------------------- JSX balance hint
@@ -438,7 +443,9 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
         const node = path.node, line = lineAt(node);
         protectedStrings.add(node.source);
         const values = node.specifiers.filter((s: any) => s.importKind !== 'type');
-        if (node.importKind === 'type' || (node.specifiers.length && !values.length)) return;
+        if (node.importKind === 'type') return;
+        // Only inline type specifiers: nothing to load at run time (Babel would keep a bare require).
+        if (node.specifiers.length && !values.length) { path.remove(); return; }
         const specifier: string = node.source.value;
         const target = checkSpecifier(specifier, line, node.source);
         if (!target) return;
@@ -493,13 +500,26 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
           else diagnostic('import', lineAt(node), 'Imports must name a file or package as a plain string.');
           return;
         }
-        const name = t.isIdentifier(callee) ? callee.name : t.isMemberExpression(callee) && t.isIdentifier(callee.property) ? callee.property.name : '';
+        let name = t.isIdentifier(callee) ? callee.name : t.isMemberExpression(callee) && t.isIdentifier(callee.property) ? callee.property.name : '';
+        // `import { useStored as useSaved } from 'hyper'` still names a storage key.
+        const binding = t.isIdentifier(callee) ? path.scope.getBinding(callee.name) : undefined;
+        if (binding?.path.isImportSpecifier() && binding.path.parent.source.value === 'hyper') name = binding.path.node.imported.name ?? binding.path.node.imported.value;
         if (name !== 'useCollection' && name !== 'useStored') return;
         const key = t.isStringLiteral(first) ? first.value : t.isTemplateLiteral(first) && first.expressions.length === 0 ? first.quasis[0].value.cooked : undefined;
         if (first) protectedStrings.add(first);
         if (typeof key === 'string' && key && !key.startsWith('_') && !facts.keys.includes(key)) facts.keys.push(key);
       },
       ImportExpression(path: Path) { dynamicImport(path.node); },
+      TSImportEqualsDeclaration(path: Path) {
+        const node = path.node, reference = node.moduleReference;
+        if (node.importKind === 'type' || !t.isTSExternalModuleReference(reference)) return;
+        protectedStrings.add(reference.expression);
+        checkSpecifier(reference.expression.value, lineAt(node), reference.expression);
+      },
+      // The CommonJS module factory is a plain function in a classic script.
+      AwaitExpression(path: Path) { if (!path.getFunctionParent()) diagnostic('syntax', lineAt(path.node), 'Top-level await is not supported. Move it into a function, for example inside useEffect.'); },
+      ForOfStatement(path: Path) { if (path.node.await && !path.getFunctionParent()) diagnostic('syntax', lineAt(path.node), 'Top-level for await is not supported. Move it into a function, for example inside useEffect.'); },
+      MetaProperty(path: Path) { if (path.node.meta.name === 'import') diagnostic('syntax', lineAt(path.node), 'import.meta is not available in apps.'); },
       JSXOpeningElement(path: Path) {
         const node = path.node, name = node.name;
         const isFragment = (t.isJSXIdentifier(name) && name.name === 'Fragment')
@@ -555,7 +575,7 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
       },
       TemplateLiteral(path: Path) {
         const quasis = path.node.quasis;
-        if (path.parentPath.isTaggedTemplateExpression()) return;
+        if (protectedStrings.has(path.node) || path.parentPath.isTaggedTemplateExpression()) return;
         const cooked = hyperTheatreFixTemplate(quasis.map((q: any) => q.value.cooked ?? q.value.raw));
         const raw = hyperTheatreFixTemplate(quasis.map((q: any) => q.value.raw));
         quasis.forEach((q: any, index: number) => { if (raw[index] !== q.value.raw) q.value = { raw: raw[index], cooked: cooked[index] }; });
@@ -668,7 +688,7 @@ async function compileFiles(entries: (readonly [string, string])[]): Promise<Hyp
           plugins: [hyperPlugin(path, project, fileFacts), 'transform-modules-commonjs'],
         });
         const code = result?.code ?? '';
-        modules.push({ path, code });
+        if (!fileFacts.diagnostics.some(item => item.code === 'syntax')) modules.push({ path, code });
         candidates.push(code);
         facts.set(path, fileFacts);
         for (const item of fileFacts.keys) if (!keys.includes(item)) keys.push(item);
@@ -717,7 +737,12 @@ async function compileFiles(entries: (readonly [string, string])[]): Promise<Hyp
     const kept: string[] = [];
     for (const [path, text] of css) {
       try { await buildCss(text, []); kept.push(text); }
-      catch (error) { diagnostics.push({ code: 'css', file: path, line: 1, message: `This stylesheet was skipped: ${String((error as Error)?.message ?? error).slice(0, 300)}`, severity: 'warning' }); }
+      catch (error) {
+        const message = String((error as Error)?.message ?? error);
+        // Tailwind names the culprit in backticks or quotes but gives no position.
+        const culprit = /[`"]([^`"\n]+)[`"]/.exec(message)?.[1], at = culprit ? text.indexOf(culprit) : -1;
+        diagnostics.push({ code: 'css', file: path, line: at < 0 ? 1 : lineOf(text, at), message: `This stylesheet was skipped: ${message.slice(0, 300)}`, severity: 'warning' });
+      }
     }
     try { compiledCss = await buildCss(kept.join('\n'), unique); }
     catch { compiledCss = await buildCss('', unique); }
@@ -750,8 +775,10 @@ function jsonDiagnostic(Babel: Babel, path: string, source: string, error: unkno
   let line = 1, detail = String((error as Error)?.message ?? error).split('\n')[0];
   try {
     (Babel as unknown as { packages: { parser: { parseExpression(code: string): unknown } } }).packages.parser.parseExpression(source);
-    const suspect = /,\s*[}\]]|'|\/\/|\/\*|\bundefined\b|\bNaN\b/.exec(source);
-    if (suspect) { line = lineOf(source, suspect.index); detail = /^,/.test(suspect[0]) ? 'trailing comma' : `${suspect[0].trim()} is not allowed in JSON`; }
+    // Double-quoted strings are skipped, so a URL's // is not mistaken for a comment.
+    let suspect: RegExpMatchArray | undefined;
+    for (const match of source.matchAll(/"(?:[^"\\\n]|\\.)*"|,\s*[}\]]|'|\/\/|\/\*|\bundefined\b|\bNaN\b/g)) if (!match[0].startsWith('"')) { suspect = match; break; }
+    if (suspect) { line = lineOf(source, suspect.index ?? 0); detail = /^,/.test(suspect[0]) ? 'trailing comma' : `${suspect[0].trim()} is not allowed in JSON`; }
   } catch (parse) {
     const at = (parse as { loc?: { line?: number } })?.loc?.line;
     if (at) { line = at; detail = String((parse as Error).message).replace(/\s*\(\d+:\d+\)$/, ''); }

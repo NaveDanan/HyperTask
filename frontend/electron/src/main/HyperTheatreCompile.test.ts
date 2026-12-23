@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import nodeFs, { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import type { HyperAppCode } from '@shared/HyperAppCode';
 
@@ -177,16 +177,25 @@ describe('hyperTheatreCompile', () => {
     expect(required).toEqual(['react/jsx-runtime']);
   });
 
-  it('loads no Babel configuration from disk', async () => {
-    // A config Babel would fail on if it read it: an unknown plugin and preset.
-    const config = JSON.stringify({ plugins: ['hyper-theatre-no-such-plugin'], presets: ['hyper-theatre-no-such-preset'] });
-    const written = ['babel.config.json', '.babelrc'].filter(name => !existsSync(name));
-    for (const name of written) writeFileSync(name, config);
+  it('reads no file while compiling', async () => {
+    const reads = (['readFileSync', 'existsSync', 'statSync', 'lstatSync', 'readdirSync', 'openSync', 'readFile', 'stat', 'access'] as const).map(name => vi.spyOn(nodeFs, name));
     try {
-      const result = await compile({ 'App.tsx': 'export default function App() { return <div className="p-3" />; }\n// no cache hit: config probe\n' });
-      expect(result.diagnostics).toEqual([]);
+      const result = await compile({ 'App.tsx': "import data from './data.json';\nexport default function App() { return <div className=\"p-3\">{data.a}</div>; }\n// fresh content: no cache hit\n", 'data.json': '{"a": 1}', 'theme.css': '.x { color: red }' });
       expect(result.ok).toBe(true);
-    } finally { for (const name of written) rmSync(name, { force: true }); }
+      for (const spy of reads) expect(spy).not.toHaveBeenCalled();
+    } finally { for (const spy of reads) spy.mockRestore(); }
+  });
+
+  it('rejects what a CommonJS module cannot run and drops that file', async () => {
+    const result = await compile({
+      'App.tsx': "import { type Widget } from 'some-types';\nimport fs = require('fs');\nimport { X } from './parts/X';\nexport default function App(props: Widget) { return <X />; }\n",
+      'parts/X.tsx': 'const n = await Promise.resolve(1);\nconst u = import.meta.url;\nfor await (const x of []) {}\nexport function X() { return <b>{n}</b>; }\n',
+    });
+    expect(result.diagnostics.map(item => [item.file, item.line, item.code])).toEqual([
+      ['App.tsx', 2, 'import'], ['parts/X.tsx', 1, 'syntax'], ['parts/X.tsx', 2, 'syntax'], ['parts/X.tsx', 3, 'syntax'],
+    ]);
+    expect(result.modules.map(module => module.path)).toEqual(['App.tsx']);
+    expect(load(result.modules[0].code).required).not.toContain('some-types');
   });
 
   it('requires App.tsx to default-export a component', async () => {
@@ -228,6 +237,7 @@ describe('hyperTheatreCompile', () => {
       expect(await syntax({ 'App.tsx': "import { useState } from 'react';\n\nconst useState = 1;\nexport default function App() { return <div />; }\n" })).toMatchObject({ line: 3, message: expect.stringMatching(/^Duplicate declaration "useState"/) });
       expect(await syntax({ 'App.tsx': 'export default function App() { return <div />; }\n', 'data.json': '{\n  "a": 1,\n  "b": \n}' })).toMatchObject({ file: 'data.json', line: 4, message: expect.stringMatching(/^Invalid JSON at line 4/) });
       expect(await syntax({ 'App.tsx': 'export default function App() { return <div />; }\n', 'data.json': '{\n  "a": 1,\n  "b": 2,\n}' })).toMatchObject({ line: 3, message: expect.stringContaining('trailing comma') });
+      expect(await syntax({ 'App.tsx': 'export default function App() { return <div />; }\n', 'data.json': '{\n  "url": "https://example.com/a\\"b",\n  "b": 2,\n}' })).toMatchObject({ line: 3, message: expect.stringContaining('trailing comma') });
     });
   });
 
@@ -235,10 +245,10 @@ describe('hyperTheatreCompile', () => {
     const result = await compile({
       'App.tsx': 'export default function App() {\n  return <div className="bg-surface text-muted dark:bg-raised bg-gray-900 text-indigo-600 font-display rounded-card bg-accent/40 md:grid-cols-2 hover:bg-accent-2">x</div>;\n}\n',
       'theme.css': '@import "https://fonts.example/x.css";\n@tailwind utilities;\n.card { color: var(--hy-ink); content: "</style><script>"; }\n',
-      'broken.css': '.x { @apply not-a-real-utility; }\n',
+      'broken.css': '.a { color: red; }\n\n.x { @apply not-a-real-utility; }\n',
     });
     expect(result.ok).toBe(true);
-    expect(result.diagnostics).toEqual([expect.objectContaining({ code: 'css', file: 'broken.css', severity: 'warning' })]);
+    expect(result.diagnostics).toEqual([expect.objectContaining({ code: 'css', file: 'broken.css', line: 3, severity: 'warning' })]);
     const css = result.css;
     expect(css.startsWith('/*') || css.startsWith('@layer theme, base, components, utilities;')).toBe(true);
     for (const rule of ['background-color: var(--hy-surface)', 'color: var(--hy-muted)', 'background-color: var(--hy-n-900)', 'color: var(--hy-a-600)', 'font-family: var(--hy-font-display)', 'border-radius: var(--hy-radius)'])
@@ -280,9 +290,20 @@ describe('hyperTheatreFixClasses', () => {
     ['Turn right now', 'Turn right now'],
   ])('%s', (input, output) => expect(hyperTheatreFixClasses(input)).toBe(output));
 
+  it('drops dark overrides anywhere in a template once a colour in it was fixed', async () => {
+    const result = await compile({ 'App.tsx': 'export default function App({ on }: { on: boolean }) {\n  return <div className={`bg-white ${on ? "ring" : ""} dark:bg-gray-800 p-2`} />;\n}\n' });
+    expect(result.modules[0].code).toContain('`bg-surface ${on ? "ring" : ""} p-2`');
+  });
+
   it('applies the translate exception to the whole template literal', async () => {
     const result = await compile({ 'App.tsx': 'export default function App({ open }: { open: boolean }) {\n  return <div className={`absolute left-1/2 ${open ? "ml-2" : ""} -translate-x-1/2 text-left`} />;\n}\n' });
     expect(result.modules[0].code).toContain('`absolute left-1/2 ${open ? "ms-2" : ""} -translate-x-1/2 text-start`');
+  });
+
+  it('keeps storage keys from aliased hooks and template keys unrewritten', async () => {
+    const result = await compile({ 'App.tsx': "import { useStored as useSaved, useCollection as rows } from 'hyper';\nexport default function App() {\n  useSaved(`text-left`, 1);\n  rows('notes');\n  return null;\n}\n" });
+    expect(result.keys).toEqual(['text-left', 'notes']);
+    expect(result.modules[0].code).toContain('`text-left`');
   });
 
   it('never rewrites storage keys or module specifiers', async () => {
