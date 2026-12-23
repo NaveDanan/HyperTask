@@ -48,7 +48,7 @@ export function hyperTheatreRoute(previous?: string): boolean {
   return hyperIsTheatreSource(previous);
 }
 
-interface Take { app: HyperAppCode; result: HyperTheatreCheckResult; score: number }
+interface Take { app: HyperAppCode; result: HyperTheatreCheckResult; score: number; keys: string[] }
 /** The compiler or the checker failed: not the model's fault, so no repair is attempted. */
 class HyperTheatreInfrastructureError extends Error {}
 
@@ -77,7 +77,7 @@ export function hyperTheatreUngatedFindings(app: HyperAppCode, compiled: HyperTh
 }
 
 function mergeSchema(...schemas: (HyperTheatreSchema | undefined)[]): HyperTheatreSchema | undefined {
-  const merged: HyperTheatreSchema = {};
+  const merged: HyperTheatreSchema = Object.create(null); // a key such as "toString" is a key, not an inherited entry
   const bad = (key: string) => !key || key.length > 120 || ['__proto__', 'prototype', 'constructor'].includes(key);
   for (const schema of schemas) for (const [key, fields] of Object.entries(schema ?? {})) {
     if (bad(key) || !fields || typeof fields !== 'object') continue;
@@ -122,11 +122,12 @@ export async function buildHyperTheatre(input: HyperTheatreRequest, progress: Hy
   const system = hyperTheatreSystemPrompt(language);
   const fileBudget = Math.max(4000, (limits?.contextWindow ?? 32000) - maxOutputTokens - Math.ceil(Buffer.byteLength(system) / 3) - 3000);
 
-  // Keys the current app already stores data under: the schema and its compiled useCollection/useStored keys.
+  // Keys the person's data lives under. A published app's schema lists every key it reads (useStored keys with no
+  // fields); a source without a schema falls back to its compiled useCollection/useStored keys.
   let previousKeys: string[] = Object.keys(previous?.schema ?? {});
-  // A revision's drafts and result list every such key in the schema (useStored keys with no fields), so a Continue
-  // that starts from a failed draft still guards the person's data.
-  const keptSchema = () => previous && mergeSchema(previous.schema, Object.fromEntries(previousKeys.filter(key => !key.startsWith('_')).map(key => [key, {}])));
+  // Drafts carry only those keys, never their own, so a build continued from a draft guards the saved data and
+  // nothing the draft merely tried. An empty schema means no data is saved yet.
+  const keptSchema = () => mergeSchema(previous?.schema, keySchema(previousKeys)) ?? {};
 
   // Header state: the previous app's look survives unless a reply's header sets it.
   let header: HyperTheatreHeader = {};
@@ -139,7 +140,7 @@ export async function buildHyperTheatre(input: HyperTheatreRequest, progress: Hy
     const world = head.world ?? style?.world, hue = head.hue ?? style?.hue, schema = keptSchema();
     if (world) app.world = world;
     if (hue !== undefined) app.hue = hue;
-    if (schema) app.schema = schema;
+    app.schema = schema;
     return app;
   };
   const sourceOf = (app: HyperAppCode) => JSON.stringify(app);
@@ -198,11 +199,12 @@ export async function buildHyperTheatre(input: HyperTheatreRequest, progress: Hy
     catch (error) { blocking.push({ code: 'compile', detail: 'The app is not a valid source: ' + (error instanceof Error ? error.message : String(error)).slice(0, 400) + '. Keep to at most 6 tsx/ts/css/json files.' }); }
     if (app.files['App.tsx'] === HYPER_THEATRE_PLACEHOLDER)
       blocking.push({ code: 'compile', detail: 'App.tsx is missing. Send the whole App.tsx with export default function App().', at: 'App.tsx:1' });
-    let result: HyperTheatreCheckResult = { blocking, warnings: [], schema: {}, shots: [] };
+    let result: HyperTheatreCheckResult = { blocking, warnings: [], schema: {}, shots: [] }, keys: string[] = [];
     if (valid) {
       let compiled: HyperTheatreCompiled;
       try { compiled = await compile(valid); }
       catch (error) { run.throwIfAborted(); throw new HyperTheatreInfrastructureError('The compiler failed: ' + (error instanceof Error ? error.message : String(error))); }
+      keys = compiled.keys;
       for (const item of compiled.diagnostics) if (item.severity === 'error') blocking.push({ code: 'compile', detail: `${item.code}: ${item.message}`, at: `${item.file}:${item.line}` });
       blocking.push(...hyperTheatreUngatedFindings(valid, compiled));
       if (!blocking.length) {
@@ -218,7 +220,7 @@ export async function buildHyperTheatre(input: HyperTheatreRequest, progress: Hy
       }
     }
     emit({ kind: 'check', mode: 'interact', clean: !result.blocking.length && !result.warnings.length, errors: result.blocking.length, warnings: result.warnings.length });
-    return { app, result, score: score(result) };
+    return { app, result, score: score(result), keys };
   };
 
   let best: Take | undefined;
@@ -227,9 +229,9 @@ export async function buildHyperTheatre(input: HyperTheatreRequest, progress: Hy
   progress('', false, 'generate');
   plan(0, 'in_progress');
   try {
-    if (previous) {
-      try { previousKeys = [...new Set([...previousKeys, ...(await compile(previous)).keys])]; }
-      catch { run.throwIfAborted(); /* an uncompilable previous app still has its schema keys */ }
+    if (previous && !previous.schema) {
+      try { previousKeys = (await compile(previous)).keys; }
+      catch { run.throwIfAborted(); /* an uncompilable source without a schema has no known keys */ }
     }
     const textExtracts = input.uploads?.filter(file => hyperBotIsTextFile(file.name))
       .map(file => ({ name: neutralizeHyperAgentTags(file.name), text: neutralizeHyperAgentTags(Buffer.from(file.data).toString('utf8').slice(0, 16000)) }));
@@ -309,7 +311,7 @@ export async function buildHyperTheatre(input: HyperTheatreRequest, progress: Hy
 
   // Publish only a take that nothing blocks; never a cancelled build or a placeholder-only draft.
   if (best && !best.result.blocking.length && stopped?.reason !== 'cancelled') {
-    const schema = mergeSchema(keptSchema(), best.result.schema);
+    const schema = mergeSchema(keptSchema(), best.result.schema, keySchema(best.keys));
     const app: HyperAppCode = { ...best.app };
     if (schema) app.schema = schema; else delete app.schema;
     const source = sourceOf(hyperParseAppCode(sourceOf(app)));
@@ -341,6 +343,9 @@ function attempt(before: HyperTheatreCheckResult, after: HyperTheatreCheckResult
   return undefined;
 }
 
+function keySchema(keys: string[]): HyperTheatreSchema {
+  return Object.fromEntries(keys.filter(key => !key.startsWith('_')).map(key => [key, {}]));
+}
 function problemFindings(problems: { path: string; message: string }[]): HyperTheatreFinding[] {
   return problems.map(problem => ({ code: 'compile', detail: problem.message, at: problem.path + ':1' }));
 }

@@ -232,6 +232,9 @@ describe('buildHyperTheatre', () => {
     // The studio continues from the draft: the person's data still lives under "goal".
     const resumed = await run([edit('{g}', '{g} days'), 'I fixed it.'], { previous: failed.draft! }).result;
     expect(resumed).toMatchObject({ app: null, incomplete: { error: expect.stringContaining('"goal"') } });
+    // Restoring the saved key is enough: the key the draft tried is not guarded.
+    const restored = await run([edit("useStored('target'", "useStored('goal'")], { previous: failed.draft! }).result;
+    expect(parse(restored.app).schema).toEqual({ goal: {} });
   });
 
   it('polishes once with the rehearsal screenshots when the model has vision', async () => {
