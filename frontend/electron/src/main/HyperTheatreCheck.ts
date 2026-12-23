@@ -261,6 +261,10 @@ export async function hyperTheatreRehearse(app: HyperAppCode, compiled: HyperThe
     const fixtures = hyperTheatreFixtures(schema, await run(stage.storage()), deps.locale, deps.now);
     // 2. Light, fixtures: click through, reload, compare saved data.
     await open('with sample data', 'light', pane, fixtures);
+    // An app that wipes saved data on mount would leave nothing for the reload check to compare.
+    const opened = await run(stage.storage());
+    const wiped = Object.keys(fixtures).filter(key => hyperAppStorageLost({ [key]: fixtures[key] }, opened));
+    for (const key of wiped.slice(0, 3)) findings.add('data-lost', `Saved "${key}" changed or disappeared when the app opened; read it with useCollection/useStored and never overwrite it on mount.`);
     context = 'while clicking through the app';
     await run(stage.interact());
     await inspect(context, stage.issues());
@@ -270,7 +274,7 @@ export async function hyperTheatreRehearse(app: HyperAppCode, compiled: HyperThe
     if (!await awaitReady() && !findings.has()) findings.add('timeout', `The app did not finish mounting within ${READY_MS / 1000} s.`, undefined, context);
     const after = await inspect(context);
     const kept = await run(stage.storage());
-    const lost = Object.keys(saved).filter(key => hyperAppStorageLost({ [key]: saved[key] }, kept));
+    const lost = Object.keys(saved).filter(key => !wiped.includes(key) && hyperAppStorageLost({ [key]: saved[key] }, kept));
     for (const key of lost.slice(0, 3)) findings.add('data-lost', `Saved "${key}" changed or disappeared after reload; read it with useCollection/useStored and never overwrite it on mount.`);
     if (after) { const shot = await run(stage.capture()); if (shot) shots.push({ id: 'light', dataUrl: shot }); }
     // 3. Dark, fixtures.

@@ -120,6 +120,7 @@ export default function App() {
   { name: 'leaves-page', describe: 'csp-violation for the navigation, no timeout', app: ({ http }) => theatre({ 'App.tsx': GOOD.replace("<Stage>", "<Stage>{(() => { setTimeout(() => { location.href = 'http://127.0.0.1:" + http + "/leave'; }); return null; })()}") }),
     expect: (codes, details) => codes.includes('csp-violation') && !codes.includes('timeout') && details.some(detail => detail.includes('/leave')) },
   { name: 'hash-route', describe: 'no blocking findings', app: () => theatre({ 'App.tsx': GOOD.replace("onClick={() => habits.add({ title: 'Stretch', done: false, day: '2026-12-23' })}", "onClick={() => { location.hash = '#/list'; habits.add({ title: 'Stretch', done: false, day: '2026-12-23' }); }}") }), expect: codes => codes.length === 0 },
+  { name: 'wipes-on-open', describe: 'data-lost when the app opens', app: () => theatre({ 'App.tsx': "import { useEffect } from 'react';\n" + GOOD.replace("  return (", "  useEffect(() => { if (habits.ready && habits.items.length) habits.clear(); }, [habits.ready]);\n  return (") }), expect: (codes, details) => codes.includes('data-lost') && details.some(detail => detail.includes('when the app opened')) },
   { name: 'divide-gray-in-dark', describe: 'light-in-dark warning only (no blocking)', app: () => theatre({ 'App.tsx': GOOD.replace('<Stack>', '<Stack className="divide-y divide-gray-200">') }), expect: codes => codes.length === 0, warning: 'light-in-dark' },
 ];
 

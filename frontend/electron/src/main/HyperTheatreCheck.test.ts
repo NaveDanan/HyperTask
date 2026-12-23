@@ -23,11 +23,12 @@ class FakeStage implements HyperTheatreStage {
   constructor(private readonly script: {
     inspect?(load: HyperTheatreStageLoad, pass: number, reloaded: boolean): HyperTheatreInspection | null | Promise<HyperTheatreInspection | null>;
     ready?(pass: number): boolean; firstStorage?: Record<string, unknown>; afterReload?(storage: Record<string, unknown>): Record<string, unknown>;
+    afterLoad?(storage: Record<string, unknown>): Record<string, unknown>;
     issues?: { detail: string; control?: string }[]; start?(): Promise<void>; posted?: { message: string; at?: string }[]; left?: string[];
   } = {}) {}
   get pass() { return this.loads.length - 1; }
   async start() { await this.script.start?.(); }
-  async load(load: HyperTheatreStageLoad) { this.loads.push(load); this.storageNow = structuredClone(load.storage); if (this.pass === 0 && this.script.firstStorage) Object.assign(this.storageNow, this.script.firstStorage); }
+  async load(load: HyperTheatreStageLoad) { this.loads.push(load); this.storageNow = structuredClone(load.storage); if (this.pass === 0 && this.script.firstStorage) Object.assign(this.storageNow, this.script.firstStorage); if (this.script.afterLoad) this.storageNow = this.script.afterLoad(this.storageNow); }
   async ready() { return this.script.ready?.(this.pass) ?? true; }
   async inspect() { const load = this.loads.at(-1)!; return this.script.inspect ? this.script.inspect(load, this.pass, this.reloads > 0 && this.pass === 1) : clean(load); }
   async posted() { return this.script.posted ?? []; }
@@ -112,6 +113,20 @@ describe('hyperTheatreRehearse', () => {
     expect(result.blocking).toContainEqual({ code: 'runtime-error', detail: 'TypeError: x.toFixed is not a function (after clicking "Add habit")', at: 'parts/List.tsx:12' });
     expect(result.blocking.find(finding => finding.code === 'data-lost')?.detail).toMatch(/^Saved "habits" changed or disappeared after reload/);
     expect(stage.loads).toHaveLength(4);
+  });
+
+  it('reports saved data the app wipes when it opens, once, even though reload has nothing left to lose', async () => {
+    const stage = new FakeStage({ afterLoad: storage => ({ ...storage, habits: [] }) });
+    const result = await hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(stage));
+    const lost = result.blocking.filter(finding => finding.code === 'data-lost');
+    expect(lost).toHaveLength(1);
+    expect(lost[0].detail).toMatch(/^Saved "habits" changed or disappeared when the app opened/);
+  });
+
+  it('accepts an app that adds to saved data when it opens', async () => {
+    const stage = new FakeStage({ afterLoad: storage => ({ ...storage, habits: [...(storage.habits as unknown[] ?? []), { id: 'seed', title: 'Water' }] }) });
+    const result = await hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(stage));
+    expect(codes(result.blocking)).not.toContain('data-lost');
   });
 
   it('reports a frame that never becomes ready or never answers as a timeout with what it posted', async () => {
