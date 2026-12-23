@@ -92,9 +92,6 @@ const positional = (props: Record<string, unknown>) => JSON.stringify(Object.val
 export function parseHyperApp(raw: string, partial = false): HyperAppProgram {
   if (hyperIsAppCode(raw)) {
     const code = hyperParseAppCode(raw);
-    // Version 3 (HyperTheatre) apps validate and compile, but nothing renders or edits them yet.
-    // Refuse them here, as before version 3 existed, so the classic page and builder never receive one.
-    if (code.version === 3) throw new Error('This app needs a newer HyperTask.');
     return { ...code, source: JSON.stringify(code), props: {}, widgets: [] };
   }
   if (raw.length > HYPER_APP_LIMIT) throw new Error('Shorten the app.');

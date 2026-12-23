@@ -1,9 +1,11 @@
-// Builds the HyperTheatre generated assets (docs/HYPER_THEATRE.md section 8). Today that is every Lucide
-// icon's node data, which the compiler hands to the runtime for the icons an app uses.
+// Builds the HyperTheatre generated assets (docs/HYPER_THEATRE.md section 8): every Lucide icon's node data
+// (the compiler hands the runtime the icons an app uses), @font-face rules with embedded woff2 subsets, and
+// the runtime IIFE with its CSS.
 // `node scripts/HyperTheatreAssets.mjs` writes src/main/HyperTheatreGenerated/*; `--check` verifies them.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'vite';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dir = path.join(root, 'src/main/HyperTheatreGenerated');
@@ -48,4 +50,63 @@ export const HYPER_THEATRE_ICONS: Record<string, HyperTheatreIconNode> = { ...IC
 for (const [alias, name] of Object.entries(ALIASES)) HYPER_THEATRE_ICONS[alias] ??= ICONS[name];
 `);
 
-console.log(JSON.stringify({ icons: Object.keys(canonical).length, aliases: Object.keys(aliases).length, checked: check }));
+/* ---------------------------------------------------------------- Fonts */
+const fontsource = path.join(root, 'node_modules/@fontsource-variable');
+function face(pkg, css, subset, family) {
+  const text = fs.readFileSync(path.join(fontsource, pkg, css), 'utf8');
+  const block = new RegExp(`/\\* ${pkg}-${subset}-([a-z]+)-normal \\*/\\s*@font-face \\{([^}]*)\\}`).exec(text);
+  if (!block) throw Error(`Font subset missing: ${pkg} ${subset}`);
+  const weight = /font-weight:\s*([^;]+);/.exec(block[2])[1].trim();
+  const range = /unicode-range:\s*([^;]+);/.exec(block[2])[1].trim();
+  const file = /url\(\.\/files\/([^)]+)\)/.exec(block[2])[1];
+  const data = fs.readFileSync(path.join(fontsource, pkg, 'files', file)).toString('base64');
+  return `@font-face{font-family:'${family}';font-style:normal;font-display:block;font-weight:${weight};src:url(data:font/woff2;base64,${data}) format('woff2');unicode-range:${range};}`;
+}
+const fonts = {
+  heebo: face('heebo', 'wght.css', 'latin', 'HyperHeebo') + face('heebo', 'wght.css', 'hebrew', 'HyperHeebo'),
+  rubik: face('rubik', 'wght.css', 'latin', 'HyperRubik') + face('rubik', 'wght.css', 'hebrew', 'HyperRubik'),
+  frank: face('frank-ruhl-libre', 'wght.css', 'latin', 'HyperFrank') + face('frank-ruhl-libre', 'wght.css', 'hebrew', 'HyperFrank'),
+  // Fraunces has no Hebrew; its family falls back to Frank Ruhl Libre's Hebrew subset inside the same family.
+  fraunces: face('fraunces', 'opsz.css', 'latin', 'HyperFraunces') + face('frank-ruhl-libre', 'wght.css', 'hebrew', 'HyperFraunces'),
+};
+write('HyperTheatreFonts.ts', `${header}// Fonts: Heebo, Rubik, Frank Ruhl Libre, Fraunces (SIL OFL 1.1, via @fontsource-variable); see src/shared/HyperTheatre/NOTICE.md.
+import type { HyperTheatreFontId } from '@shared/HyperTheatre/HyperTheatreContract';
+
+/** \`@font-face\` rules (latin + hebrew woff2 subsets) per family: HyperHeebo, HyperRubik, HyperFrank, HyperFraunces. */
+export const HYPER_THEATRE_FONTS: Record<HyperTheatreFontId, string> = ${JSON.stringify(fonts, null, 1)};
+`);
+
+/* ---------------------------------------------------------------- Runtime */
+// Always the production bundle, whatever NODE_ENV the caller has (vitest sets 'test').
+process.env.NODE_ENV = 'production';
+const result = await build({
+  configFile: false, logLevel: 'error', root, mode: 'production',
+  resolve: { alias: { '@shared': path.join(root, 'src/shared') } },
+  define: { 'process.env.NODE_ENV': '"production"' },
+  oxc: { jsx: { runtime: 'automatic' } },
+  build: {
+    write: false, target: 'es2022', minify: true, cssMinify: true, sourcemap: false, reportCompressedSize: false,
+    lib: { entry: path.join(root, 'src/renderer/features/hyper-theatre/runtime/index.tsx'), name: 'HyperTheatreRuntime', formats: ['iife'], fileName: () => 'runtime.js' },
+  },
+});
+const output = (Array.isArray(result) ? result[0] : result).output;
+const chunk = output.find(item => item.type === 'chunk');
+const css = output.find(item => item.type === 'asset' && item.fileName.endsWith('.css'));
+if (!chunk) throw Error('Runtime bundle is missing');
+if (!css) throw Error('Runtime CSS is missing');
+const code = chunk.code.trim();
+const style = String(css.source).trim();
+for (const [label, pattern] of [['eval', /\beval\s*\(/], ['new Function', /new\s+Function\s*\(/], ['</script', /<\/script/i], ['<!--', /<!--/]]) {
+  if (pattern.test(code)) throw Error(`Runtime bundle contains ${label}`);
+}
+write('HyperTheatreRuntime.ts', `${header}/** The runtime IIFE (React 19, ReactDOM, motion and the hyper SDK). Defines __hyperBoot/__hyperDefine/__hyperMount/__hyperReport. */
+export const HYPER_THEATRE_RUNTIME: string = ${JSON.stringify(code)};
+/** Runtime component styles; the document places them inside @layer components. */
+export const HYPER_THEATRE_RUNTIME_CSS: string = ${JSON.stringify(style)};
+`);
+
+console.log(JSON.stringify({
+  icons: Object.keys(canonical).length, aliases: Object.keys(aliases).length,
+  fontBytes: Object.fromEntries(Object.entries(fonts).map(([key, value]) => [key, value.length])),
+  runtimeBytes: Buffer.byteLength(code), cssBytes: Buffer.byteLength(style), checked: check,
+}));

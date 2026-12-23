@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { HyperAppsChannel } from '@shared/HyperApps';
 import { HYPER_APP_CODE_LIMIT, hyperParseAppCode } from '@shared/HyperAppCode';
 import { hyperAppNonce, hyperAppSandboxDocument, hyperAppSandboxHeaders } from '@shared/HyperAppSandbox';
+import { hyperTheatreDocument } from './HyperTheatreDocument';
 import type { HyperTrustedWindowRegistry } from './HyperTrustedWindows';
 import { toIpcResult } from './settings-error';
 
@@ -43,7 +44,10 @@ export function registerHyperAppSandboxHost(trusted: HyperTrustedWindowRegistry)
     for (const [id] of own.slice(0, Math.max(0, own.length - 7))) pages.delete(id);
     // file: message events serialize their origin as null, unlike WebFrameMain.origin.
     const hostOrigin = new URL(event.sender.getURL()).origin;
-    const html = hyperAppSandboxDocument(hyperParseAppCode(input.source), { channel, hostOrigin, locale: input.locale, theme: input.theme });
+    const app = hyperParseAppCode(input.source), options = { channel, hostOrigin, locale: input.locale, theme: input.theme };
+    const html = app.version === 3 ? await hyperTheatreDocument(app, options) : hyperAppSandboxDocument(app, options);
+    // Compiling is asynchronous: a window closed meanwhile must not leave an orphan page behind.
+    if (event.sender.isDestroyed?.()) throw new Error('The window was closed.');
     pages.set(key, { owner, html, nonce: hyperAppNonce(channel) });
     return { url: 'hyper-app://sandbox/' + key, channel };
   }));

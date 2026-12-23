@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { expect, it, vi } from 'vitest';
 import { HyperAppsChannel } from '@shared/HyperApps';
 import { hyperAppCsp, hyperAppNonce } from '@shared/HyperAppSandbox';
+import { HYPER_THEATRE_PLACEHOLDER } from '@shared/HyperTheatre/HyperTheatreContract';
 import { registerHyperAppSandboxHost, registerHyperAppScheme } from './HyperAppSandboxHost';
 const calls = vi.hoisted(() => ({ handlers: new Map<string, (event: any, raw: unknown) => Promise<any>>(),
   protocol: undefined as undefined | ((request: Request) => Response), schemes: vi.fn() }));
@@ -50,6 +51,7 @@ it('sends the document CSP and Connection-Allowlist on every sandbox response, a
     // A text match on "<head>" used to drop the CSP and the bridge from this document.
     'v1 head attributes': source(1, { 'index.html': '<!-- <head> --><html><head lang="en"><script>document.title = "x"</script></head><body>B</body></html>' }),
     v2: source(2, { 'index.html': '<main id="app"></main>', 'app.json': kit }),
+    v3: source(3, { 'App.tsx': HYPER_THEATRE_PLACEHOLDER }),
   };
   for (const [name, app] of Object.entries(apps)) {
     const result = await open(event, { source: app, locale: 'en-US', theme: 'light' });
@@ -69,4 +71,28 @@ it('sends the document CSP and Connection-Allowlist on every sandbox response, a
   expect(missing.status).toBe(404);
   expect(missing.headers.get('connection-allowlist')).toBe('()');
   expect(missing.headers.get('content-security-policy')).toMatch(/^default-src 'none'; script-src 'nonce-[0-9a-f]{32}'/);
+});
+
+it('opens a version 3 app through the theatre document', async () => {
+  const sender = Object.assign(new EventEmitter(), { id: 10, getURL: () => 'file:///test/index.html' });
+  const event = { sender };
+  registerHyperAppSandboxHost({ isTrustedSender: current => current === event, broadcast: vi.fn(), webContents: () => [] });
+  const open = calls.handlers.get(HyperAppsChannel.openSandbox)!;
+  const result = await open(event, { source: JSON.stringify({ format: 'hyper-app-code', version: 3, name: 'Habits', subtitle: '', world: 'garden', files: { 'App.tsx': HYPER_THEATRE_PLACEHOLDER } }), locale: 'he', theme: 'dark' });
+  const html = await calls.protocol!(new Request(result.value.url)).text();
+  expect(html).toMatch(/^<!doctype html><html lang="he" dir="rtl" data-theme="dark" data-world="garden">/);
+  expect(html).toContain('__hyperDefine("App.tsx",function(require,module,exports){');
+  expect(html).toContain('__hyperMount();');
+  expect(html).toContain(JSON.stringify(result.value.channel) + ',"null");__hyperBoot(');
+});
+
+it('keeps no page when the window closes while a version 3 app compiles', async () => {
+  let destroyed = false;
+  const sender = Object.assign(new EventEmitter(), { id: 11, getURL: () => 'file:///test/index.html', isDestroyed: () => destroyed });
+  const event = { sender };
+  registerHyperAppSandboxHost({ isTrustedSender: current => current === event, broadcast: vi.fn(), webContents: () => [] });
+  const open = calls.handlers.get(HyperAppsChannel.openSandbox)!;
+  const pending = open(event, { source: JSON.stringify({ format: 'hyper-app-code', version: 3, name: 'Late', subtitle: '', files: { 'App.tsx': 'export default function App() { return <main>late</main>; }\n' } }), locale: 'en-US', theme: 'light' });
+  destroyed = true;
+  expect(await pending).toMatchObject({ ok: false });
 });

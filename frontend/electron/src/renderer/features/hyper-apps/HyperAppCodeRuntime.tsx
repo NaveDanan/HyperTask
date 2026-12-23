@@ -40,7 +40,8 @@ export function HyperAppCodeRuntime({ source, session, locale, streaming, writab
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme'] }); return () => observer.disconnect();
   }, []);
   const color = useMemo(() => hyperParseAppCode(source).color, [source]);
-  const kit=useMemo(()=>hyperAppKitManifest(hyperParseAppCode(source).files['app.json'])?2:1,[source]);
+  // Version 3 apps may ship their own app.json; it is not a kit manifest.
+  const kit=useMemo(()=>{const app=hyperParseAppCode(source);return app.version===3?3:hyperAppKitManifest(app.files['app.json'])?2:1;},[source]);
   const identity = useMemo(() => ({}), [source, locale, writable]);
   const draft = useMemo(() => hyperAppPreviewStore(session.data), [identity]);
   const storage = useRef(session.data); storage.current = writable ? session.data : draft.data;

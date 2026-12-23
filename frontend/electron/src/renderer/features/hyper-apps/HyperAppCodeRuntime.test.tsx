@@ -86,3 +86,19 @@ it('renders legacy interactive widgets and isolates code apps while validating b
   expect(vi.mocked(child.postMessage).mock.calls.at(-1)?.[0]).toMatchObject({ ok: false });
   await act(async () => root.unmount()); container.remove();
 });
+it('opens a version 3 app without reading its app.json as a kit manifest', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const container = document.createElement('div'); document.body.append(container);
+  const root = createRoot(container), channel = crypto.randomUUID();
+  const session = { data: {}, change: vi.fn(), project: { tasks: [], projects: [], loading: false },
+    files: { files: [], loading: false, failed: false, add: vi.fn(), working: false } } as unknown as HyperAppSession;
+  const openSandbox = vi.fn(async () => ({ ok: true, value: { url: 'hyper-app://sandbox/' + channel, channel } }));
+  vi.stubGlobal('hypertask', { hyperApps: { openSandbox } });
+  const source = JSON.stringify({ format: 'hyper-app-code', version: 3, name: 'Theatre', subtitle: '',
+    files: { 'App.tsx': 'export default function App() { return null; }\n', 'app.json': '{"kit":2,"title":"app settings, not a kit manifest"}' } });
+  try {
+    await act(async () => root.render(<HyperAppCodeRuntime source={source} session={session} locale="en-US" />));
+    expect(openSandbox).toHaveBeenCalledOnce();
+    expect(container.querySelector('iframe')?.getAttribute('src')).toBe('hyper-app://sandbox/' + channel);
+  } finally { await act(async () => root.unmount()); container.remove(); }
+});
