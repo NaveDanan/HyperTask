@@ -5,6 +5,7 @@ import { ipcMain } from 'electron';
 import { z } from 'zod';
 import { HyperAppsChannel as channel } from '@shared/HyperApps';
 import { HYPER_APP_CODE_LIMIT } from '@shared/HyperAppCode';
+import { HYPER_THEATRE_ERROR_LIMIT } from '@shared/HyperTheatre/HyperTheatreMessages';
 import { buildHyperApp, buildHyperAppDetailed } from './HyperAppProfile';
 import { toIpcResult } from './settings-error';
 import { hyperTrustedWindowAdapter, type HyperWindowSource } from './HyperTrustedWindows';
@@ -22,6 +23,9 @@ const request = z.strictObject({
   history: z.array(z.string().max(4000)).max(5).optional(),
   viewport: z.strictObject({ width: z.number().min(1).max(10000), height: z.number().min(1).max(10000) }).optional(),
   previous: z.string().max(HYPER_APP_CODE_LIMIT).optional(),
+  // HyperTheatre "Point" and "Fix it". The schema stays strict, so saved app data never travels on this channel.
+  focus: z.strictObject({ at: z.string().max(160), tag: z.string().max(40), text: z.string().max(120) }).optional(),
+  errors: z.array(z.string().max(500)).max(HYPER_THEATRE_ERROR_LIMIT).optional(),
 });
 
 export function registerHyperAppsIpc(window: HyperWindowSource, engine: HyperBotsOpenAIEngine) {

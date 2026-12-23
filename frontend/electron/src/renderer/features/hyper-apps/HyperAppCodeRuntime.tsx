@@ -19,7 +19,11 @@ async function hyperAppImageDataUrl(blob:Blob,maxSize?:number){
   const bitmap=await createImageBitmap(blob);
   try{const scale=Math.min(1,maxSize/Math.max(bitmap.width,bitmap.height));if(scale===1)return dataUrl(blob);const canvas=new OffscreenCanvas(Math.round(bitmap.width*scale),Math.round(bitmap.height*scale)),context=canvas.getContext('2d');if(!context)throw Error('Image canvas unavailable');context.drawImage(bitmap,0,0,canvas.width,canvas.height);return dataUrl(await canvas.convertToBlob({type:'image/webp',quality:.85}));}finally{bitmap.close();}
 }
-export function HyperAppCodeRuntime({ source, session, locale, streaming, writable = !streaming }: { source: string; session: HyperAppSession; locale: string; streaming?: boolean; writable?: boolean }) {
+export function HyperAppCodeRuntime({ source, session, locale, streaming, writable = !streaming, onFrame }: {
+  source: string; session: HyperAppSession; locale: string; streaming?: boolean; writable?: boolean;
+  /** Called with the frame element and its channel each time a sandbox page is assigned (HyperTheatre stage). */
+  onFrame?: (frame: HTMLIFrameElement, channel: string) => void;
+}) {
   const { tr } = hyperAppCatalog(locale === 'he' ? 'he' : 'en-US');
   const frame = useRef<HTMLIFrameElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -48,6 +52,8 @@ export function HyperAppCodeRuntime({ source, session, locale, streaming, writab
   const [sandbox, setSandbox] = useState<{ identity: object; url: string; channel: string }>();
   const active = sandbox?.identity === identity ? sandbox : undefined;
   const channel = active?.channel ?? '';
+  const frameListener = useRef(onFrame); frameListener.current = onFrame;
+  useEffect(() => { if (channel && frame.current) frameListener.current?.(frame.current, channel); }, [channel]);
   useEffect(() => {
     let live = true;
     const open = window.hypertask.hyperApps.openSandbox;

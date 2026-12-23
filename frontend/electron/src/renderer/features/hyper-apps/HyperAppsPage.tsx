@@ -1,4 +1,4 @@
-import { hyperIsAppCode } from '@shared/HyperAppCode';
+import { hyperIsAppCode, hyperIsTheatreSource } from '@shared/HyperAppCode';
 import type { HyperBotUpload } from '@shared/HyperBotFiles';
 import { HyperAppCodeRuntime } from './HyperAppCodeRuntime';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -6,7 +6,7 @@ import { ArrowLeft, LayoutGrid, Link2, LoaderCircle, Pencil, Plus, Trash2 } from
 import type { UserProfilePB } from '@shared/protobuf/hyper-user/user_profile_pb';
 import { parseHyperApp, type HyperAppProgram } from '@shared/HyperAppProgram';
 import { useI18nStore, useTr } from '@/i18n';
-import { HyperAppLanguage, hyperAppCaptions, hyperDetectAppLanguage, type HyperAppLocale } from './HyperAppLocale';
+import { HyperAppLanguage, hyperAppCaptions, hyperAppCatalog, hyperDetectAppLanguage, type HyperAppLocale } from './HyperAppLocale';
 import type { HyperAppActivity, HyperAppRequest } from '@shared/HyperApps';
 import type { HyperAgentEvent, HyperAgentPlan } from '@shared/HyperAgent';
 import { HyperAppComposer, hyperAppPhase } from './HyperAppComposer';
@@ -22,6 +22,11 @@ import { useHyperAppModels } from './HyperAppModels';
 import { hyperAppPreviewStore } from './HyperAppPreviewStore';
 import { HyperAppIcon } from './HyperAppIcons';
 import { HyperAppConstructionPanel, type HyperAppConstructionFile } from './HyperAppConstructionPanel';
+import { HyperTheatreStage } from '@/features/hyper-theatre/HyperTheatreStage';
+import { HyperTheatreToolbar } from '@/features/hyper-theatre/HyperTheatreToolbar';
+import { HyperTheatreChips } from '@/features/hyper-theatre/HyperTheatreChips';
+import { HYPER_THEATRE_REVISES, hyperTheatreRestyle, hyperTheatreStyle, type HyperTheatreFocus } from '@/features/hyper-theatre/HyperTheatreStudio';
+import type { HyperTheatreWorldId } from '@shared/HyperTheatre/HyperTheatreContract';
 import './HyperApps.css';
 import './HyperAppOffice.css';
 import './HyperAppResources.css';
@@ -118,6 +123,11 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
   const [agentEvents, setAgentEvents] = useState<HyperAgentEvent[]>([]);
   const [buildPlan,setBuildPlan]=useState<HyperAgentPlan>();
   const [model, setModel] = useState('');
+  // HyperTheatre: Point (focus), Fix it (errors) and the prompt focus request they share.
+  const [picking, setPicking] = useState(false);
+  const [focus, setFocus] = useState<HyperTheatreFocus>();
+  const [fixErrors, setFixErrors] = useState<string[]>();
+  const [promptFocus, setPromptFocus] = useState(0);
   const run = useRef<string | undefined>(undefined);
   const pane = useRef<HTMLElement>(null);
   const draft = useRef(hyperAppPreviewStore(initial.data));
@@ -128,7 +138,10 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
     ? [design.name, design.subtitle, ...design.widgets.map(widget => widget.title)].join(' ') : text, desktop);
   const program = useMemo(() => design && hyperAppCaptions(design, locale), [design, locale]);
   const busy = !!pending;
-  const models = useHyperAppModels(busy, editing);
+  // The app builder cannot change a version 3 app until the theatre director lands; the prompt explains instead,
+  // and no model catalog is asked for.
+  const closed = !HYPER_THEATRE_REVISES && !!current && hyperIsTheatreSource(current.source);
+  const models = useHyperAppModels(busy, editing && !closed);
   useHyperUnsavedGuard(busy || app !== saved || !!text || files.dirty || files.working);
 
   function abort() {
@@ -180,7 +193,7 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
   }
   async function build(uploads?: HyperBotUpload[], followUp?: string, previous?: string, stagedAssets?: HyperAppRequest['assets']) {
     const request = (followUp ?? text).trim();
-    if (!request || run.current || !models.ready) return;
+    if (!request || run.current || !models.ready || closed) return;
     const api = window.hypertask.hyperApps;
     const id = crypto.randomUUID();
     run.current = id;
@@ -201,7 +214,7 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
         if (update.id !== run.current) return;
         if(update.event)setAgentEvents(previous=>[...previous.slice(-49),update.event!]);
         if(update.event?.kind==='plan.updated'){const plan=update.event.plan;setBuildPlan(previous=>!previous||plan.updatedAt>=previous.updatedAt?plan:previous);}
-        if(update.activity==='edit' && update.detail && /^[\w/-]+\.(?:html|css|js|json|txt)$/.test(update.detail)) {
+        if(update.activity==='edit' && update.detail && /^[\w/-]+\.(?:html|css|js|json|txt|tsx|ts)$/.test(update.detail)) {
           const path=update.detail;
           let content:string|undefined;
           try { content=update.source?JSON.parse(update.source).files?.[path]:undefined; } catch { /* A file row can arrive before a valid document. */ }
@@ -221,7 +234,7 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
         } catch { /* Hold the last complete widget while the next one streams. */ }
       });
       const input = { request, id, transport: models.transport, linked: !!app.projectId, previous: previous || app.source || undefined,
-        locale, uploads, assets, history: app.history.slice(-5).map(turn=>turn.request),
+        locale, uploads, assets, history: app.history.slice(-5).map(turn=>turn.request), focus, errors: fixErrors?.length ? fixErrors : undefined,
         viewport: pane.current ? { width: pane.current.clientWidth, height: pane.current.clientHeight } : undefined };
       const result = api.buildRun ? await api.buildRun(input) : await api.build(input);
       if (run.current !== id) return;
@@ -236,7 +249,7 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
       const next = parseHyperApp(source);
       if (!revise(next, request, { model: models.identity, activity: events,
         duration: Math.round((performance.now() - started) / 100) / 10 })) throw new Error(tr('hyperApps.logConflict'));
-      setPreview(undefined);
+      setPreview(undefined); setFocus(undefined); setFixErrors(undefined);
       if (detailed?.incomplete) setError(tr('hyperApps.buildIncomplete'));
       return true;
     } catch (reason) {
@@ -264,11 +277,27 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
   }
   function cancel() {
     abort();
-    files.reset(); remember(undefined);
+    files.reset(); remember(undefined); setPicking(false); setFocus(undefined); setFixErrors(undefined);
     if (!saved.source) return home();
     setApp(saved); edit(false); setText(''); setError(''); setPending(''); setPreview(undefined);
   }
   const phase = tr(hyperAppPhase(activity.at(-1)));
+  const theatre = !!program && hyperIsTheatreSource(program.source);
+  // World and hue edit the app being edited, never a streaming or unfinished draft.
+  const styling = theatre && editing && !busy && !preview && !!current && hyperIsTheatreSource(current.source);
+  const style = useMemo(() => styling ? hyperTheatreStyle(app.source) : undefined, [styling, app.source]);
+  function restyle(change: { world?: HyperTheatreWorldId; hue?: number | null }) {
+    if (!styling) return;
+    try { if (!revise(parseHyperApp(hyperTheatreRestyle(app.source, change)))) setError(tr('hyperApps.logConflict')); }
+    catch { setError(tr('hyperApps.checkFields')); }
+  }
+  function fix(errors: string[]) {
+    edit(true); setPicking(false); setFixErrors(errors);
+    // The request is written in the app's language; the person reads and can change it before sending.
+    const request = hyperAppCatalog(locale).tr('hyperApps.theatre.fixRequest', { namedArgs: { message: errors[0] ?? '' } });
+    setText(text.trim() ? text : request);
+    setPromptFocus(value => value + 1);
+  }
   return <div className="ha-studio" data-color={program?.color ?? 'ocean'} inert={files.working}>
     <header className="ha-row ha-toolbar">
       <button onClick={editing ? cancel : home}><ArrowLeft className="rtl:rotate-180" />{editing && saved.source ? tr('hyperApps.cancel') : tr('hyperWorkspace.sidebar.apps')}</button>
@@ -288,6 +317,7 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
         <button className="ha-solid" disabled={busy || !app.source} onClick={async () => {
           if (await files.save({ commit: () => persist(app), rollback: () => persist(saved, !saved.source) })) {
             setSaved(app); edit(false); remember(undefined); setText(''); setError(''); setPreview(undefined); setContinuation(undefined);
+            setPicking(false); setFocus(undefined); setFixErrors(undefined);
           }
         }}>{tr('hyperApps.saveApp')}</button>
       </> : deleting ? <>
@@ -307,6 +337,11 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
         text={text} setText={setText} connect={connect} revise={revise} build={build} buildLocal={buildLocal}
         queued={queued?.request} updateQueued={request => setQueued(previous => request.trim() && previous ? { ...previous, request } : undefined)}
         queue={uploads => { if (!text.trim()) return; setQueued(previous => ({ request: [previous?.request, text.trim()].filter(Boolean).join('\n'), uploads: [...(previous?.uploads ?? []), ...(uploads ?? [])] })); setText(''); }}
+        chips={<HyperTheatreChips focus={focus} errors={fixErrors} disabled={busy}
+          removeFocus={() => { setFocus(undefined); setPromptFocus(value => value + 1); }}
+          removeErrors={() => { setFixErrors(undefined); setPromptFocus(value => value + 1); }} />}
+        promptFocus={promptFocus}
+        closed={closed ? { intro: tr('hyperApps.theatre.styleIntro'), note: tr('hyperApps.theatre.reviseSoon') } : undefined}
         construction={<HyperAppConstructionPanel activity={activity} files={constructionFiles} started={startedAt} events={agentEvents} plan={buildPlan}/>}
         continueBuild={continuation && !busy ? () => void build(continuation.uploads, continuation.request, continuation.source, continuation.assets) : undefined}
         undo={undo && undo.files === files.files ? restore : undefined}
@@ -322,7 +357,14 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
             <div><h1 dir="auto">{program.name}</h1><p dir="auto">{program.subtitle}</p></div>
           </header>}
           <HyperAppLanguage.Provider value={locale}>
-            {hyperIsAppCode(program.source) ? <HyperAppCodeRuntime streaming={busy} writable={!busy && !preview} source={program.source} locale={locale} session={{ project, files, data: busy || preview ? draft.current.data : app.data, change }} /> : <HyperAppRuntime key={preview ? 'preview' : program.source} program={program} session={{ project, files, data: busy || preview ? draft.current.data : app.data, change: busy || preview ? draft.current.change : change }} streaming={busy} />}
+            {theatre ? <HyperTheatreStage streaming={busy} writable={!busy && !preview} source={program.source} locale={locale}
+              session={{ project, files, data: busy || preview ? draft.current.data : app.data, change }}
+              picking={picking && styling} onPickEnd={() => setPicking(false)}
+              onPicked={picked => { setFocus(picked); setPicking(false); setPromptFocus(value => value + 1); }}
+              onFix={HYPER_THEATRE_REVISES && !busy && !preview ? fix : undefined}
+              toolbar={style && <HyperTheatreToolbar style={style} picking={picking}
+                onWorld={world => restyle({ world })} onHue={hue => restyle({ hue })} onPick={HYPER_THEATRE_REVISES ? setPicking : undefined} />} />
+            : hyperIsAppCode(program.source) ? <HyperAppCodeRuntime streaming={busy} writable={!busy && !preview} source={program.source} locale={locale} session={{ project, files, data: busy || preview ? draft.current.data : app.data, change }} /> : <HyperAppRuntime key={preview ? 'preview' : program.source} program={program} session={{ project, files, data: busy || preview ? draft.current.data : app.data, change: busy || preview ? draft.current.change : change }} streaming={busy} />}
           </HyperAppLanguage.Provider>
         </div> : <div className="ha-placeholder">
           {busy ? <LoaderCircle className="animate-spin" /> : <LayoutGrid />}

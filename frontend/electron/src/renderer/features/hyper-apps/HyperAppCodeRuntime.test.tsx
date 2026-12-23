@@ -102,3 +102,23 @@ it('opens a version 3 app without reading its app.json as a kit manifest', async
     expect(container.querySelector('iframe')?.getAttribute('src')).toBe('hyper-app://sandbox/' + channel);
   } finally { await act(async () => root.unmount()); container.remove(); }
 });
+it('reports each assigned frame and channel to the theatre stage', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const container = document.createElement('div'); document.body.append(container);
+  const root = createRoot(container), channels = [crypto.randomUUID(), crypto.randomUUID()];
+  const session = { data: {}, change: vi.fn(), project: { tasks: [], projects: [], loading: false },
+    files: { files: [], loading: false, failed: false, add: vi.fn(), working: false } } as unknown as HyperAppSession;
+  const openSandbox = vi.fn(async () => { const channel = channels[openSandbox.mock.calls.length - 1]!; return { ok: true, value: { url: 'hyper-app://sandbox/' + channel, channel } }; });
+  vi.stubGlobal('hypertask', { hyperApps: { openSandbox } });
+  const source = JSON.stringify({ format: 'hyper-app-code', version: 3, name: 'Theatre', subtitle: '',
+    files: { 'App.tsx': 'export default function App() { return null; }\n' } });
+  const onFrame = vi.fn();
+  try {
+    await act(async () => root.render(<HyperAppCodeRuntime source={source} session={session} locale="en-US" onFrame={onFrame} />));
+    const frame = container.querySelector('iframe')!;
+    expect(onFrame).toHaveBeenCalledExactlyOnceWith(frame, channels[0]);
+    await act(async () => root.render(<HyperAppCodeRuntime source={source} session={session} locale="he" onFrame={onFrame} />));
+    expect(onFrame).toHaveBeenLastCalledWith(frame, channels[1]);
+    expect(onFrame).toHaveBeenCalledTimes(2);
+  } finally { await act(async () => root.unmount()); container.remove(); }
+});
