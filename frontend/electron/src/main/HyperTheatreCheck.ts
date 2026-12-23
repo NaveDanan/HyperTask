@@ -100,7 +100,7 @@ export function hyperTheatreFixtures(schema: HyperTheatreSchema, storage: Record
     const current = fixtures[key];
     if (current != null && !(Array.isArray(current) && !current.length)) continue;
     fixtures[key] = [0, 1, 2].map(index => {
-      const row: Record<string, unknown> = { id: `rehearsal-${key}-${index + 1}`, createdAt: new Date(now.getTime() - (3 - index) * 3600000).toISOString() };
+      const row: Record<string, unknown> = { id: `rehearsal-${key}-${index + 1}`, createdAt: now.getTime() - (3 - index) * 3600000 };
       for (const [field, type] of Object.entries(fields)) if (field !== 'id' && field !== 'createdAt' && (HYPER_THEATRE_FIELD_TYPES as readonly string[]).includes(type)) row[field] = sample(field, type, index, locale, now);
       return row;
     });
@@ -108,12 +108,16 @@ export function hyperTheatreFixtures(schema: HyperTheatreSchema, storage: Record
   return fixtures;
 }
 
+/** Saved-schema key rules (HyperAppCode): the report comes from app code, so reserved names never reach an object here. */
+const schemaKey = (key: string) => key.length >= 1 && key.length <= 120 && !['__proto__', 'prototype', 'constructor'].includes(key);
 function mergeSchema(into: HyperTheatreSchema, from: unknown) {
   if (!from || typeof from !== 'object') return;
   for (const [key, fields] of Object.entries(from as Record<string, unknown>)) {
-    if (!fields || typeof fields !== 'object') continue;
-    const target = into[key] ??= {};
-    for (const [field, type] of Object.entries(fields as Record<string, unknown>)) if ((HYPER_THEATRE_FIELD_TYPES as readonly string[]).includes(type as string)) target[field] ??= type as HyperTheatreSchema[string][string];
+    if (!schemaKey(key) || !fields || typeof fields !== 'object') continue;
+    const target = Object.hasOwn(into, key) ? into[key] : (into[key] = {});
+    for (const [field, type] of Object.entries(fields as Record<string, unknown>)) {
+      if (schemaKey(field) && !Object.hasOwn(target, field) && (HYPER_THEATRE_FIELD_TYPES as readonly string[]).includes(type as string)) target[field] = type as HyperTheatreSchema[string][string];
+    }
   }
 }
 
@@ -316,6 +320,8 @@ function hyperTheatreElectronStage(signal: AbortSignal, locale: 'he' | 'en-US', 
   const window = new BrowserWindow({ show: false, width: 720, height: 800, useContentSize: true, webPreferences: { session: isolated, sandbox: true, nodeIntegration: false, contextIsolation: true, backgroundThrottling: false } });
   const stop = () => { stopped = true; if (!window.isDestroyed()) window.destroy(); };
   signal.addEventListener('abort', stop, { once: true });
+  // Trusted clicks are user gestures, so SDK sound cues could otherwise play from a window nobody sees.
+  window.webContents.setAudioMuted(true);
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-frame-navigate', event => { if (!/^about:(?:srcdoc|blank)$/.test(event.url)) event.preventDefault(); });
   // will-frame-navigate does not fire for the app's srcdoc frame (Electron 44), so a frame that sets

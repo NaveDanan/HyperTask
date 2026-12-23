@@ -57,9 +57,9 @@ describe('hyperTheatreRehearse', () => {
     expect(stage.loads.map(load => [load.theme, load.width, load.height])).toEqual([['light', 688, 780], ['light', 688, 780], ['dark', 688, 780], ['light', 390, 844]]);
     expect(stage.loads[0].storage).toEqual({});
     expect(stage.loads[1].storage.habits).toEqual([
-      { id: 'rehearsal-habits-1', createdAt: expect.any(String), title: 'Morning walk', done: true, day: '2026-12-23' },
-      { id: 'rehearsal-habits-2', createdAt: expect.any(String), title: 'Read two chapters', done: false, day: '2026-12-22' },
-      { id: 'rehearsal-habits-3', createdAt: expect.any(String), title: 'Plan the weekend trip', done: true, day: '2026-12-20' },
+      { id: 'rehearsal-habits-1', createdAt: new Date(2026, 11, 23, 7).getTime(), title: 'Morning walk', done: true, day: '2026-12-23' },
+      { id: 'rehearsal-habits-2', createdAt: new Date(2026, 11, 23, 8).getTime(), title: 'Read two chapters', done: false, day: '2026-12-22' },
+      { id: 'rehearsal-habits-3', createdAt: new Date(2026, 11, 23, 9).getTime(), title: 'Plan the weekend trip', done: true, day: '2026-12-20' },
     ]);
     // Dark and narrow see the fixtures, not what the clicks added.
     expect(stage.loads[3].storage).toEqual(stage.loads[1].storage);
@@ -189,6 +189,15 @@ describe('hyperTheatreRehearse', () => {
     ]);
   });
 
+  it('keeps only valid schema keys from the app report and never touches shared prototypes', async () => {
+    const schema = JSON.parse('{"__proto__":{"polluted":"text"},"habits":{"constructor":"text","title":"text","odd":"blob"},"":{"x":"text"}}');
+    const stage = new FakeStage({ inspect: load => clean(load, { report: { ready: true, errors: [], schema } }) });
+    const result = await hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(stage));
+    expect(result.schema).toEqual({ habits: { title: 'text' } });
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(Object.getPrototypeOf(result.schema)).toBe(Object.prototype);
+  });
+
   it('reports an empty first render', async () => {
     const stage = new FakeStage({ inspect: load => clean(load, { text: 0, media: 0 }) });
     const result = await hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(stage));
@@ -222,7 +231,7 @@ describe('helpers', () => {
       { meals: [], other: { keep: true } }, 'he', new Date(2026, 0, 1, 9)) as Record<string, any>;
     expect(rows.other).toEqual({ keep: true });
     expect(rows.meals).toHaveLength(3);
-    expect(rows.meals[0]).toEqual({ id: 'rehearsal-meals-1', createdAt: expect.stringMatching(/^2026-01-01T/), name: 'דנה לוי', kcal: 3, price: 42.5, tags: ['בית', 'שבועי'], eaten: '2026-01-01', note: 'לזכור להביא בקבוק מים' });
+    expect(rows.meals[0]).toEqual({ id: 'rehearsal-meals-1', createdAt: new Date(2026, 0, 1, 6).getTime(), name: 'דנה לוי', kcal: 3, price: 42.5, tags: ['בית', 'שבועי'], eaten: '2026-01-01', note: 'לזכור להביא בקבוק מים' });
     expect(rows.meals[2].eaten).toBe('2025-12-29');
     expect(rows.empty).toHaveLength(3);
   });

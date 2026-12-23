@@ -116,6 +116,12 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
     const rect = element.getBoundingClientRect(), css = getComputedStyle(element);
     return rect.width > min && rect.height > min && css.display !== 'none' && css.visibility !== 'hidden' && !element.closest('[hidden]');
   };
+  /** Effective opacity (the element and all its ancestors) above 5%. */
+  const opaque = (element: Element) => {
+    let alpha = 1;
+    for (let node: Element | null = element; node && alpha > 0.05; node = node.parentElement) { const value = parseFloat(getComputedStyle(node).opacity); if (value >= 0) alpha *= value; }
+    return alpha > 0.05;
+  };
   const contrast = (element: Element): number | null => {
     const fg = parse(getComputedStyle(element).color);
     if (!fg || fg[3] < 0.1) return null;
@@ -159,7 +165,7 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
       }
     }
     const media = elements.filter(element => element.matches('canvas,svg,img,video') && !element.closest('[aria-hidden=true]') &&
-      getComputedStyle(element).position !== 'fixed' && (() => { const rect = element.getBoundingClientRect(); return rect.width >= 48 && rect.height >= 48; })() && shown(element)).length;
+      getComputedStyle(element).position !== 'fixed' && (() => { const rect = element.getBoundingClientRect(); return rect.width >= 48 && rect.height >= 48; })() && shown(element) && opaque(element)).length;
 
     let overflow: HyperTheatreInspection['overflow'] = null;
     if (html.scrollWidth > width + 1) {
@@ -208,7 +214,7 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
           const color = parse(css[`border${side}Color`]);
           return !!color && color[3] >= 0.5 && luminance(color) >= 0.6;
         });
-        if (!bright || !shown(element, 1) || lines.some(item => item.at && item.at === at(element))) continue;
+        if (!bright || !shown(element) || lines.some(item => item.at && item.at === at(element))) continue;
         lines.push({ at: at(element), what: what(element) });
       }
     }
@@ -232,7 +238,8 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
       const size = parseFloat(getComputedStyle(element).fontSize);
       if (size > 0 && size < 10.5 && !tiny.some(item => item.at && item.at === at(element))) tiny.push({ at: at(element), what: `"${words(value)}"`, size: Math.round(size * 10) / 10 });
     }
-    const text = body ? String(typeof body.innerText === 'string' ? body.innerText : body.textContent || '').trim().length : 0;
+    // Text the person can see: an entrance stuck at opacity 0 leaves a blank page, not content.
+    const text = texts.filter(item => opaque(item.element)).reduce((sum, item) => sum + item.value.length, 0);
     return { theme: html.getAttribute('data-theme') || 'light', width, height, text, media, overflow, contrast: low, light, lines, targets, tiny };
   };
   const report = () => {

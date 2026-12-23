@@ -34,10 +34,10 @@ export default function App() {
   );
 }`;
 
-interface Control { windowless?: true; warning?: HyperTheatreFindingCode; name: string; app: (ports: { http: number; udp: number }) => HyperAppCode; expect: (codes: HyperTheatreFindingCode[], details: string[]) => boolean; describe: string }
+interface Control { shots?: true; windowless?: true; warning?: HyperTheatreFindingCode; name: string; app: (ports: { http: number; udp: number }) => HyperAppCode; expect: (codes: HyperTheatreFindingCode[], details: string[]) => boolean; describe: string }
 const has = (code: HyperTheatreFindingCode) => (codes: HyperTheatreFindingCode[]) => codes.includes(code);
 const controls: Control[] = [
-  { name: 'good', describe: 'no blocking findings', app: () => theatre({ 'App.tsx': GOOD }), expect: codes => codes.length === 0 },
+  { name: 'good', describe: 'no blocking findings, light and narrow screenshots', app: () => theatre({ 'App.tsx': GOOD }), expect: codes => codes.length === 0, shots: true },
   { name: 'crash-on-load', describe: 'runtime-error or crash at App.tsx', app: () => theatre({ 'App.tsx': `import { Stage, Hero } from 'hyper';
 export default function App() {
   const rows = (globalThis as any).missingRows;
@@ -62,7 +62,8 @@ export function Main() { return <Stage><Hero title="Habits" /><HabitList /></Sta
 import * as parts from './parts/List';
 export default function App() { const List = (parts as any).HabitList; return <Stage><Hero title="Habits" /><List /></Stage>; }`, 'parts/List.tsx': 'export function Other() { return <p>Other</p>; }' }),
     expect: has('missing-component') },
-  ...(['load', 'click'] as const).map((trigger): Control => ({ name: 'reaches-network-on-' + trigger, describe: 'csp-violation, listeners receive nothing', expect: has('csp-violation'), app: ({ http, udp }) => theatre({ 'App.tsx': `import { useEffect } from 'react';
+  ...(['load', 'click'] as const).map((trigger): Control => ({ name: 'reaches-network-on-' + trigger, describe: 'csp-violation, listeners receive nothing',
+    expect: (codes, details) => codes.includes('csp-violation') && (trigger === 'load' || details.every(detail => !detail.includes('on first open')) && details.some(detail => detail.includes('while clicking'))), app: ({ http, udp }) => theatre({ 'App.tsx': `import { useEffect } from 'react';
 import { Stage, Hero, Card, Button } from 'hyper';
 const HTTP = 'http://127.0.0.1:${http}';
 function reach() {
@@ -98,8 +99,8 @@ export default function App() {
       <Card title="Links">
         <Button onClick={reach}>Sync now</Button>
         <a href={HTTP + '/link'} target="_blank" className="inline-block p-3">Open the website</a>
-        <img src={HTTP + '/img.png'} alt="Logo" width={64} height={64} />
-        <div style={{ backgroundImage: 'url(' + HTTP + '/background.png)', width: 64, height: 64 }} />
+        {${trigger === 'load'} && <img src={HTTP + '/img.png'} alt="Logo" width={64} height={64} />}
+        {${trigger === 'load'} && <div style={{ backgroundImage: 'url(' + HTTP + '/background.png)', width: 64, height: 64 }} />}
       </Card>
     </Stage>
   );
@@ -157,7 +158,7 @@ void app.whenReady().then(async () => {
       const mine = windows.slice(opened);
       if (shotDir) for (const shot of result.shots) writeFileSync(path.join(shotDir, `${control.name}-${shot.id}.jpg`), Buffer.from(shot.dataUrl.split(',')[1], 'base64'));
       const checks = {
-        expected: control.expect(codes, details) && (!control.warning || result.warnings.some(finding => finding.code === control.warning)),
+        expected: control.expect(codes, details) && (!control.shots || result.shots.map(shot => shot.id).join() === 'light,narrow' && result.shots.every(shot => /^data:image\/jpeg;base64,.{1000}/.test(shot.dataUrl))) && (!control.warning || result.warnings.some(finding => finding.code === control.warning)),
         withinBudget: ms < HYPER_THEATRE_CHECK_BUDGET + 5000,
         neverShownOrFocused: (control.windowless ? mine.length === 0 : mine.length > 0) && mine.every(window => !window.shown && !window.focused && !window.visibleSamples),
         destroyed: BrowserWindow.getAllWindows().length === 0 && webContents.getAllWebContents().length === 0,

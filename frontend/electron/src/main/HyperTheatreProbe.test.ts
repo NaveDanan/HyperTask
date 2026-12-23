@@ -103,16 +103,32 @@ it('finds near-white dividers in dark mode, and none in light mode', async () =>
   const row = document.createElement('li'); row.textContent = 'Groceries'; row.setAttribute('data-hyper-at', 'App.tsx:18'); place(row, 600, 40);
   const quiet = document.createElement('li'); quiet.textContent = 'Rent'; place(quiet, 600, 40);
   const none = document.createElement('li'); none.textContent = 'Gym'; place(none, 600, 40);
-  list.append(row, quiet, none); document.body.append(list);
+  const rule = document.createElement('hr'); rule.setAttribute('data-hyper-at', 'App.tsx:30'); place(rule, 600, 1);
+  list.append(row, quiet, none); document.body.append(list, rule);
   styles(new Map<Element, Partial<CSSStyleDeclaration>>([
     [row, { borderTopWidth: '1px', borderTopStyle: 'solid', borderTopColor: 'oklch(0.928 0.012 75)' }],
     [quiet, { borderTopWidth: '1px', borderTopStyle: 'solid', borderTopColor: 'oklch(0.3 0.012 75)' }],
     [none, { borderTopWidth: '1px', borderTopStyle: 'none', borderTopColor: 'rgb(255, 255, 255)' }],
+    [rule, { borderTopWidth: '1px', borderTopStyle: 'solid', borderTopColor: 'rgb(240, 240, 240)' }],
   ]));
   install();
   expect((await inspect())!.lines).toEqual([]);
   document.documentElement.setAttribute('data-theme', 'dark');
-  expect((await inspect({ type: 'hyper-theatre-inspect', channel, id: 'i2' }))!.lines).toEqual([{ at: 'App.tsx:18', what: 'li "Groceries"' }]);
+  expect((await inspect({ type: 'hyper-theatre-inspect', channel, id: 'i2' }))!.lines).toEqual([{ at: 'App.tsx:18', what: 'li "Groceries"' }, { at: 'App.tsx:30', what: 'hr' }]);
+}, 10000);
+
+it('does not count content faded to opacity 0 as visible', async () => {
+  const stage = document.createElement('main'); place(stage, 600, 400);
+  const title = document.createElement('h1'); title.textContent = 'Habits'; place(title, 200, 40);
+  const art = document.createElement('canvas'); place(art, 200, 200);
+  stage.append(title, art); document.body.append(stage);
+  const faded = new Map<Element, Partial<CSSStyleDeclaration>>([[stage, { opacity: '0' }]]);
+  styles(faded);
+  install();
+  expect(await inspect()).toMatchObject({ text: 0, media: 0 });
+  faded.set(stage, { opacity: '0.6' });
+  const reply = (await inspect({ type: 'hyper-theatre-inspect', channel, id: 'i2' }))!;
+  expect(reply).toMatchObject({ text: 6, media: 1 });
 }, 10000);
 
 it('reports console.error calls made by the app', async () => {
