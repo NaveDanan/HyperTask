@@ -32,7 +32,8 @@ export function HyperAppAccessPanel({ appId, workspaceId, appName, linked, close
   };
   const online = panel?.grants.some(grant => grant.grant.startsWith('net:') && grant.state === 'allow');
   return <dialog ref={dialog} className="ha-cap-panel" aria-labelledby="ha-cap-panel-title" dir={locale === 'he' ? 'rtl' : 'ltr'} lang={locale}
-    onCancel={event => { event.preventDefault(); close(); }}>
+    // Chrome may close a modal without a cancelable cancel event (a repeated Escape): follow any close.
+    onCancel={event => { event.preventDefault(); close(); }} onClose={close}>
     <header className="ha-row">
       <ShieldCheck aria-hidden="true" />
       <h2 id="ha-cap-panel-title" className="grow">{tr('hyperApps.access.title')} · <bdi>{appName}</bdi></h2>
