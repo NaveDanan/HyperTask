@@ -39,7 +39,7 @@ const SDK_RULES = `# How the hyper module behaves
 - Tabs takes tabs={[{ id: 'today', label: 'Today', icon: 'sun', content: <Today /> }]} and switches by itself; pass value and onChange only to control it.
 - Card has its own padding; title and actions render in its header; tone="raised" | "accent" | "glass" lifts it.
 - Stack and Row take gap as a Tailwind step (3 = 12px). Row wraps by default. Grid min is the narrowest column in px.
-- Button renders a native button: inside a <form> it submits, elsewhere it is type="button". icon is a lucide name ("plus", "trash-2"); a Button with only an icon needs aria-label. Every action is a Button or another control, never a clickable div or Card, so keyboards and the rehearsal reach it.
+- Button renders a native button: inside a <form> it submits (Enter presses the first one), so every other Button in a form gets type="button"; elsewhere it is type="button". icon is a lucide name ("plus", "trash-2"); a Button with only an icon needs aria-label. Every action is a Button or another control, never a clickable div or Card, so keyboards and the rehearsal reach it.
 - Input and Textarea pass the native event: onChange={e => setTitle(e.target.value)}. An Input type="number" still gives a string: Number(e.target.value). label wraps the field in a label.
 - Select and Segmented: options are strings or { value, label }; onValueChange receives the value as a string. Switch and Checkbox: checked plus onCheckedChange(boolean). Slider: onValueChange(number).
 - Dialog renders its children only while open. Close it with onOpenChange(false) after saving. Give the form inside it a key, so it starts fresh for each record.
@@ -100,7 +100,7 @@ function BookForm({ book, onSave, onDelete }: { book?: Book; onSave(value: Book)
       <Stack gap={3}>
         <Input label="Title" value={title} onChange={e => setTitle(e.target.value)} dir="auto" autoFocus />
         <Input label="Pages" type="number" min={0} value={pages} onChange={e => setPages(e.target.value)} />
-        <Row justify="between">{onDelete ? <Button variant="ghost" icon="trash-2" onClick={onDelete}>Delete</Button> : <span />}<Button type="submit" icon="check">Save</Button></Row>
+        <Row justify="between">{onDelete ? <Button type="button" variant="ghost" icon="trash-2" onClick={onDelete}>Delete</Button> : <span />}<Button type="submit" icon="check">Save</Button></Row>
       </Stack>
     </form>
   );

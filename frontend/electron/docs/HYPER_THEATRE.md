@@ -275,11 +275,11 @@ Repair (fresh context each time): same system; request; current files; at most 8
 2. Emit `plan.updated` (Design, Write, Rehearse, Polish) scoped `{kind:'app-build',id}`.
 3. Draft. When the `<app>` header is parsed on a new app, emit progress with a v3 source whose only file is the placeholder. At each closed file, compile; if `App.tsx` compiles, emit progress(source, false, 'edit', path).
 4. Truncated: one continuation call: list complete files, ask for the rest as whole, smaller files.
-5. Candidate: compile; compile errors become `compile` findings, and so does a call to `saveFile` or `removeBackground` when no file reads the matching `can` flag; else run the checker (`validate`). Add `dropped-key` for each key in (previous.schema keys ∪ compiled previous keys) missing from (compiled keys ∪ report schema keys).
+5. Candidate: compile; compile errors become `compile` findings, and so does a call to `saveFile` or `removeBackground` when no file reads the matching `can` flag; else run the checker (`validate`). Add `dropped-key` for each key in (previous.schema keys ∪ compiled previous keys) missing from (compiled keys ∪ report schema keys). Edits a reply could not apply are `compile` findings too.
 6. score = blocking×1000 + warnings. Keep the candidate if score <= best, else discard it and continue from best.
 7. Repair while best has blocking findings, or has warnings and no repair has run yet; max 4; stop early when a reply changes nothing.
 8. Polish once if nothing blocks, `limits.vision`, and calls remain: attach the two screenshots, "reply OK or at most 3 edits"; accept only if nothing blocks and score <= best.
-9. Publish: if nothing blocks, `app` = source with `schema` = previous schema merged with report schema, `canContinue:false`. Otherwise `app:null, draft, canContinue:true, incomplete:{reason:'guard', error: number of remaining problems and the first finding}`. Cancel: 'cancelled'; deadline: 'time'; model failure: 'failed'. Never return a placeholder-only draft.
+9. Publish: if nothing blocks, `app` = source with `schema` = previous schema merged with report schema, `canContinue:false`. A revision's drafts and result also list every previous key in `schema` (a `useStored` key with no fields), so a build continued from a draft still guards that data. Otherwise `app:null, draft, canContinue:true, incomplete:{reason:'guard', error: number of remaining problems and the first finding}`. Cancel: 'cancelled'; deadline: 'time'; model failure: 'failed'. The draft is the best take, or the written source when no take was scored (the first rehearsal failed). Never return a placeholder-only draft.
 
 Keep the previous app's `world` and `hue` unless the reply's header sets them.
 

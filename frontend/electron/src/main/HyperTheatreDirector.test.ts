@@ -208,6 +208,32 @@ describe('buildHyperTheatre', () => {
     expect(failed).toMatchObject({ app: null, draft: undefined, incomplete: { reason: 'failed', error: expect.stringContaining('Endpoint said no') } });
   });
 
+  it('returns the written draft when the first rehearsal fails', async () => {
+    const broken: HyperTheatreChecker = async () => { throw new Error('window closed'); };
+    const result = await run([app('x')], { checker: broken }).result;
+    expect(result).toMatchObject({ app: null, canContinue: true, incomplete: { reason: 'failed', error: expect.stringContaining('window closed') } });
+    expect(parse(result.draft).files['App.tsx']).toContain('<Stage>x</Stage>');
+  });
+
+  it('does not publish a repair while one of its edits failed to apply', async () => {
+    const h = run([app('BOOM'), edit('<Stage>BOOM</Stage>', '<Stage>fine</Stage>') + '\n' + edit('NOT IN THE FILE', 'x'), edit('<Stage>fine</Stage>', '<Stage>fine!</Stage>')]);
+    const result = await h.result;
+    expect(h.engine.requests).toHaveLength(3);
+    expect(h.engine.requests[2]!.messages[1]!.content).toContain('did not match the current file');
+    expect(parse(result.app).files['App.tsx']).toContain('<Stage>fine!</Stage>');
+  });
+
+  it('keeps guarding saved keys when a failed revision is continued', async () => {
+    const stored = (key: string) => `<app name="Goal" icon="target" color="iris">\n<file path="App.tsx">\nexport default function App() { const [g] = useStored('${key}', 0); return <Stage>{g}</Stage>; }\n</file>\n</app>`;
+    const previous = (await run([stored('goal')]).result).app!;
+    const failed = await run([edit("useStored('goal'", "useStored('target'"), 'I fixed it.'], { previous }).result;
+    expect(failed).toMatchObject({ app: null, incomplete: { error: expect.stringContaining('"goal"') } });
+    expect(parse(failed.draft).schema).toEqual({ goal: {} });
+    // The studio continues from the draft: the person's data still lives under "goal".
+    const resumed = await run([edit('{g}', '{g} days'), 'I fixed it.'], { previous: failed.draft! }).result;
+    expect(resumed).toMatchObject({ app: null, incomplete: { error: expect.stringContaining('"goal"') } });
+  });
+
   it('polishes once with the rehearsal screenshots when the model has vision', async () => {
     const h = run([app('WIDE'), edit('<Stage>WIDE</Stage>', '<Stage>WIDE</Stage>{/* same */}'), { reply: input => {
       expect((input.messages[1] as { images?: string[] }).images).toEqual(['data:image/jpeg;base64,AA==', 'data:image/jpeg;base64,AB==']);

@@ -122,6 +122,12 @@ export async function buildHyperTheatre(input: HyperTheatreRequest, progress: Hy
   const system = hyperTheatreSystemPrompt(language);
   const fileBudget = Math.max(4000, (limits?.contextWindow ?? 32000) - maxOutputTokens - Math.ceil(Buffer.byteLength(system) / 3) - 3000);
 
+  // Keys the current app already stores data under: the schema and its compiled useCollection/useStored keys.
+  let previousKeys: string[] = Object.keys(previous?.schema ?? {});
+  // A revision's drafts and result list every such key in the schema (useStored keys with no fields), so a Continue
+  // that starts from a failed draft still guards the person's data.
+  const keptSchema = () => previous && mergeSchema(previous.schema, Object.fromEntries(previousKeys.filter(key => !key.startsWith('_')).map(key => [key, {}])));
+
   // Header state: the previous app's look survives unless a reply's header sets it.
   let header: HyperTheatreHeader = {};
   const fallbackName = [...input.request.replace(/\s+/g, ' ').trim()].slice(0, HYPER_THEATRE_NAME_LIMIT).join('').trim() || 'Hyper App';
@@ -130,7 +136,7 @@ export async function buildHyperTheatre(input: HyperTheatreRequest, progress: Hy
       format: 'hyper-app-code', version: 3, name: head.name ?? style?.name ?? fallbackName, subtitle: head.subtitle ?? style?.subtitle ?? '',
       icon: head.icon ?? style?.icon ?? 'grid', color: head.color ?? style?.color ?? 'ocean', files: { ...files },
     };
-    const world = head.world ?? style?.world, hue = head.hue ?? style?.hue, schema = previous?.schema;
+    const world = head.world ?? style?.world, hue = head.hue ?? style?.hue, schema = keptSchema();
     if (world) app.world = world;
     if (hue !== undefined) app.hue = hue;
     if (schema) app.schema = schema;
@@ -185,8 +191,6 @@ export async function buildHyperTheatre(input: HyperTheatreRequest, progress: Hy
     } finally { live = undefined; }
   };
 
-  // Keys the current app already stores data under: the schema and its compiled useCollection/useStored keys.
-  let previousKeys: string[] = Object.keys(previous?.schema ?? {});
   const evaluate = async (app: HyperAppCode, extra: HyperTheatreFinding[] = []): Promise<Take> => {
     const blocking = [...extra];
     let valid: HyperAppCode | undefined;
@@ -218,6 +222,7 @@ export async function buildHyperTheatre(input: HyperTheatreRequest, progress: Hy
   };
 
   let best: Take | undefined;
+  let assembled: HyperAppCode | undefined; // the latest written source, for a draft when no take was scored
   let stopped: { reason: 'cancelled' | 'time' | 'failed'; error?: string } | undefined;
   progress('', false, 'generate');
   plan(0, 'in_progress');
@@ -240,6 +245,7 @@ export async function buildHyperTheatre(input: HyperTheatreRequest, progress: Hy
     // Draft, and one continuation when it was cut off.
     const draft = await ask([{ role: 'system', content: system }, user], start, !previous);
     header = { ...header, ...defined(draft.header) };
+    assembled = compose(hyperTheatreApply(start, draft.blocks).files);
     plan(1, 'in_progress');
     const blocks: HyperTheatreBlock[] = [...draft.blocks];
     if (draft.truncated && calls < HYPER_THEATRE_MAX_CALLS) {
@@ -251,12 +257,13 @@ export async function buildHyperTheatre(input: HyperTheatreRequest, progress: Hy
       blocks.push(...more.blocks);
     }
     const applied = hyperTheatreApply(start, blocks);
-    const extra: HyperTheatreFinding[] = applied.problems.map(problem => ({ code: 'compile', detail: problem.message, at: problem.path + ':1' }));
+    const extra = problemFindings(applied.problems);
     if (!blocks.length) extra.push({ code: 'compile', detail: 'The reply contained no <file> or <edit> blocks. Reply in the block format only.' });
     else if (previous && !applied.changed.length && !applied.problems.length)
       extra.push({ code: 'compile', detail: 'The reply changed nothing. Make the change the request asks for.' });
+    assembled = compose(applied.files);
     plan(2, 'in_progress');
-    best = await evaluate(compose(applied.files), extra);
+    best = await evaluate(assembled, extra);
 
     // Repairs, each in a fresh context, keeping the best take.
     let repairs = 0, notes: string[] = [], history: string | undefined;
@@ -267,10 +274,10 @@ export async function buildHyperTheatre(input: HyperTheatreRequest, progress: Hy
         { role: 'user', content: hyperTheatreRepairMessage(input, best.app.files, findings, notes, fileBudget, history) }]);
       repairs++;
       const repaired = hyperTheatreApply(best.app.files, reply.blocks);
-      notes = repaired.problems.map(problem => problem.message);
+      notes = repaired.changed.length ? [] : repaired.problems.map(problem => problem.message);
       if (!repaired.changed.length) { history = undefined; if (notes.length) continue; break; }
       const head = { ...header, ...defined(reply.header) };
-      const candidate = await evaluate(compose(repaired.files, head));
+      const candidate = await evaluate(compose(repaired.files, head), problemFindings(repaired.problems));
       history = attempt(best.result, candidate.result);
       if (candidate.score <= best.score) { best = candidate; header = head; }
     }
@@ -302,7 +309,7 @@ export async function buildHyperTheatre(input: HyperTheatreRequest, progress: Hy
 
   // Publish only a take that nothing blocks; never a cancelled build or a placeholder-only draft.
   if (best && !best.result.blocking.length && stopped?.reason !== 'cancelled') {
-    const schema = mergeSchema(previous?.schema, best.result.schema);
+    const schema = mergeSchema(keptSchema(), best.result.schema);
     const app: HyperAppCode = { ...best.app };
     if (schema) app.schema = schema; else delete app.schema;
     const source = sourceOf(hyperParseAppCode(sourceOf(app)));
@@ -312,7 +319,8 @@ export async function buildHyperTheatre(input: HyperTheatreRequest, progress: Hy
     emit({ kind: 'run.finished', outcome: 'final' });
     return { buildId: input.id, app: source, canContinue: false };
   }
-  const draftSource = best && best.app.files['App.tsx'] !== HYPER_THEATRE_PLACEHOLDER ? safeSource(best.app) : undefined;
+  const take = best?.app ?? assembled;
+  const draftSource = take && take.files['App.tsx'] !== HYPER_THEATRE_PLACEHOLDER ? safeSource(take) : undefined;
   const reason = stopped?.reason ?? 'guard';
   const remaining = best?.result.blocking ?? [];
   const error = stopped ? stopped.error : remaining[0] ? (remaining.length > 1 ? `${remaining.length} problems remain. First: ` : '') + finding(remaining[0]) : undefined;
@@ -333,6 +341,9 @@ function attempt(before: HyperTheatreCheckResult, after: HyperTheatreCheckResult
   return undefined;
 }
 
+function problemFindings(problems: { path: string; message: string }[]): HyperTheatreFinding[] {
+  return problems.map(problem => ({ code: 'compile', detail: problem.message, at: problem.path + ':1' }));
+}
 function defined(value?: HyperTheatreHeader): HyperTheatreHeader {
   return Object.fromEntries(Object.entries(value ?? {}).filter(([, item]) => item !== undefined)) as HyperTheatreHeader;
 }
