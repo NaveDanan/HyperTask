@@ -3,10 +3,11 @@ import { HyperAppUploads, HyperAppAsset } from '@shared/HyperAppUploads';
 import type { HyperBotsOpenAIEngine } from './HyperBotsEngine';
 import { ipcMain } from 'electron';
 import { z } from 'zod';
-import { HyperAppsChannel as channel } from '@shared/HyperApps';
+import { HyperAppsChannel as channel, type HyperAppBuildResult } from '@shared/HyperApps';
 import { HYPER_APP_CODE_LIMIT } from '@shared/HyperAppCode';
 import { HYPER_THEATRE_ERROR_LIMIT } from '@shared/HyperTheatre/HyperTheatreMessages';
 import { buildHyperApp, buildHyperAppDetailed } from './HyperAppProfile';
+import { buildHyperTheatre, hyperTheatreRoute } from './HyperTheatreDirector';
 import { toIpcResult } from './settings-error';
 import { hyperTrustedWindowAdapter, type HyperWindowSource } from './HyperTrustedWindows';
 
@@ -27,6 +28,12 @@ const request = z.strictObject({
   focus: z.strictObject({ at: z.string().max(160), tag: z.string().max(40), text: z.string().max(120) }).optional(),
   errors: z.array(z.string().max(500)).max(HYPER_THEATRE_ERROR_LIMIT).optional(),
 });
+
+/** The legacy `build` channel returns only a published source. */
+function publishedSource(result: HyperAppBuildResult) {
+  if (!result.app) throw new Error(result.incomplete?.error ?? (result.incomplete?.reason === 'cancelled' ? 'Stopped by the owner.' : 'The app was not finished.'));
+  return result.app;
+}
 
 export function registerHyperAppsIpc(window: HyperWindowSource, engine: HyperBotsOpenAIEngine) {
   const trusted = hyperTrustedWindowAdapter(window);
@@ -57,6 +64,11 @@ export function registerHyperAppsIpc(window: HyperWindowSource, engine: HyperBot
       const options = { events: (agentEvent: import('@shared/HyperAgent').HyperAgentEvent) => {
         if (!signal.aborted) event.sender.send(channel.progress, { id: input.id, source: '', repairing: false, event: agentEvent });
       } };
+      // New apps and version 3 sources go to HyperTheatre; versions 1 and 2 keep the classic builder.
+      if (hyperTheatreRoute(input.previous)) {
+        const result = await buildHyperTheatre(input, progress, signal, engine, undefined, options);
+        return detailed ? result : publishedSource(result);
+      }
       return detailed ? await buildHyperAppDetailed(input, progress, signal, engine, undefined, options) : await buildHyperApp(input, progress, signal, engine, undefined, options);
     } finally {
       controller.abort();

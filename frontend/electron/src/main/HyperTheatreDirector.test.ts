@@ -1,0 +1,264 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { HyperAppCode } from '@shared/HyperAppCode';
+import type { HyperAgentEvent } from '@shared/HyperAgent';
+import { HYPER_THEATRE_PLACEHOLDER, type HyperTheatreCheckResult, type HyperTheatreChecker, type HyperTheatreCompiled } from '@shared/HyperTheatre/HyperTheatreContract';
+import { hyperTheatreCompile } from './HyperTheatreCompile';
+import { buildHyperTheatre, hyperTheatreRoute, hyperTheatreUngatedFindings, hyperTheatreScriptedEngine, HYPER_THEATRE_MAX_CALLS, type HyperTheatreScriptedTurn } from './HyperTheatreDirector';
+
+const id = '00000000-0000-4000-8000-000000000001';
+const request = { id, request: 'Track my reading', linked: false, transport: { kind: 'endpoint' as const, model: 'local' } };
+
+/** Fake compiler: `SYNTAX` on a line is a syntax error; string keys of useCollection/useStored are collected. */
+async function compile(app: HyperAppCode): Promise<HyperTheatreCompiled> {
+  const diagnostics: HyperTheatreCompiled['diagnostics'] = [], keys = new Set<string>(), modules: HyperTheatreCompiled['modules'] = [];
+  for (const [path, code] of Object.entries(app.files)) {
+    const line = code.split('\n').findIndex(text => text.includes('SYNTAX'));
+    if (line >= 0) diagnostics.push({ code: 'syntax', file: path, line: line + 1, message: 'Unexpected token', severity: 'error' });
+    else modules.push({ path, code });
+    for (const match of code.matchAll(/use(?:Collection|Stored)\('([^']+)'/g)) keys.add(match[1]!);
+  }
+  return { ok: !diagnostics.length, modules, css: '', icons: {}, keys: [...keys], diagnostics };
+}
+/** Fake checker: BOOM blocks, WIDE warns, `fields:{title}` reports a schema. */
+function checker(log: HyperAppCode[] = []): HyperTheatreChecker {
+  return async (app): Promise<HyperTheatreCheckResult> => {
+    log.push(app);
+    const code = Object.values(app.files).join('\n');
+    const count = (word: string) => code.split(word).length - 1;
+    return {
+      blocking: Array.from({ length: count('BOOM') }, () => ({ code: 'runtime-error' as const, detail: 'boom is not defined', at: 'App.tsx:2' })),
+      warnings: Array.from({ length: count('WIDE') }, () => ({ code: 'overflow-x' as const, detail: 'too wide' })),
+      schema: code.includes("useCollection('books'") ? { books: { title: 'text' } } : {},
+      shots: [{ id: 'light', dataUrl: 'data:image/jpeg;base64,AA==' }, { id: 'narrow', dataUrl: 'data:image/jpeg;base64,AB==' }],
+    };
+  };
+}
+const app = (body: string, header = '<app name="Shelf" subtitle="Books" icon="book" color="iris" world="paper">') =>
+  `${header}\n<file path="App.tsx">\nimport { Stage } from 'hyper';\nexport default function App() { const b = useCollection('books'); return <Stage>${body}</Stage>; }\n</file>\n</app>`;
+const edit = (search: string, replace: string) => `<edit path="App.tsx">\n<<<<<<< SEARCH\n${search}\n=======\n${replace}\n>>>>>>> REPLACE\n</edit>`;
+
+function run(turns: (string | HyperTheatreScriptedTurn)[], o: { previous?: string; checker?: HyperTheatreChecker; vision?: boolean; signal?: AbortSignal; deadlineMs?: number; input?: object; compile?: typeof compile } = {}) {
+  const engine = hyperTheatreScriptedEngine(turns, { contextWindow: 64000, maxOutputTokens: 32000, vision: o.vision ?? false });
+  const progress = vi.fn(), events: HyperAgentEvent[] = [];
+  const result = buildHyperTheatre({ ...request, previous: o.previous, ...o.input }, progress, o.signal ?? new AbortController().signal, engine, o.checker ?? checker(),
+    { compile: o.compile ?? compile, events: event => events.push(event), deadlineMs: o.deadlineMs });
+  return { engine, progress, events, result };
+}
+const parse = (source: string | null | undefined) => JSON.parse(source!) as HyperAppCode;
+
+describe('buildHyperTheatre', () => {
+  it('drafts, streams the opening and each file, rehearses and publishes', async () => {
+    const h = run([app('<Hero title="Shelf" />')]);
+    const result = await h.result;
+    expect(result).toMatchObject({ buildId: id, canContinue: false });
+    const published = parse(result.app);
+    expect(published).toMatchObject({ version: 3, name: 'Shelf', icon: 'book', color: 'iris', world: 'paper', schema: { books: { title: 'text' } } });
+    // Opening night: the header yields a placeholder-only source before any file.
+    const opening = h.progress.mock.calls.find(([source]) => source && parse(source).files['App.tsx'] === HYPER_THEATRE_PLACEHOLDER);
+    expect(opening?.[2]).toBe('generate');
+    expect(h.progress.mock.calls.some(([source, , activity, detail]) => activity === 'edit' && detail === 'App.tsx' && parse(source).files['App.tsx'].includes('Hero'))).toBe(true);
+    expect(h.progress.mock.calls.at(-1)).toEqual([result.app, false, 'finish']);
+    const [sample] = h.engine.requests;
+    expect(sample).toMatchObject({ model: 'local', tools: [], toolChoice: 'none', maxOutputTokens: 16000, reasoning: true, stream: true, timeoutMs: 900000 });
+    expect(sample!.messages.map(message => message.role)).toEqual(['system', 'user']);
+    expect(sample!.messages[1]!.content).toMatch(/^NEW APP:/);
+    const plans = h.events.filter(event => event.kind === 'plan.updated');
+    expect(plans[0]).toMatchObject({ scope: { kind: 'app-build', id }, plan: { plan: [{ step: 'Design', status: 'in_progress' }, { step: 'Write', status: 'pending' }, { step: 'Rehearse', status: 'pending' }, { step: 'Polish', status: 'pending' }] } });
+    expect(plans.at(-1)).toMatchObject({ plan: { plan: [{ status: 'completed' }, { status: 'completed' }, { status: 'completed' }, { status: 'cancelled' }] } });
+  });
+
+  it('repairs blocking findings in a fresh context', async () => {
+    const h = run([app('BOOM'), { reply: input => { expect(input.messages).toHaveLength(2); expect(input.messages[1]!.content).toContain('[runtime-error] boom is not defined'); return edit('<Stage>BOOM</Stage>', '<Stage>fine</Stage>'); } }]);
+    const turns = h.engine.requests;
+    const result = await h.result;
+    expect(parse(result.app).files['App.tsx']).toContain('<Stage>fine</Stage>');
+    expect(turns).toHaveLength(2);
+    expect(turns[1]!.messages[1]!.content).toMatch(/^REPAIR:/);
+    expect(h.progress.mock.calls.some(([, repairing, activity]) => repairing && activity === 'repair')).toBe(true);
+  });
+
+  it('runs one repair for warnings only, then publishes', async () => {
+    const h = run([app('WIDE'), edit('<Stage>WIDE</Stage>', '<Stage>WIDE WIDE</Stage>')]);
+    const result = await h.result;
+    expect(parse(result.app).files['App.tsx']).toContain('<Stage>WIDE</Stage>'); // the worse take was discarded
+    expect(h.engine.requests).toHaveLength(2);
+  });
+
+  it('keeps the best take and repairs from it', async () => {
+    const h = run([
+      app('BOOM'),
+      edit('<Stage>BOOM</Stage>', '<Stage>BOOM BOOM</Stage>'),
+      { reply: input => { expect(input.messages[1]!.content).toContain('<Stage>BOOM</Stage>'); return edit('<Stage>BOOM</Stage>', '<Stage>ok</Stage>'); } },
+    ]);
+    const result = await h.result;
+    expect(parse(result.app).files['App.tsx']).toContain('<Stage>ok</Stage>');
+  });
+
+  it('stops early when a repair changes nothing and returns the draft for an unpublishable app', async () => {
+    const h = run([app('BOOM'), 'I fixed it.']);
+    const result = await h.result;
+    expect(result).toMatchObject({ app: null, canContinue: true, incomplete: { reason: 'guard', error: 'App.tsx:2 [runtime-error] boom is not defined' } });
+    expect(parse(result.draft).files['App.tsx']).toContain('BOOM');
+    expect(h.engine.requests).toHaveLength(2);
+  });
+
+  it('never makes more than seven calls', async () => {
+    const turns = [app('BOOM'), ...Array.from({ length: 10 }, (_, n) => edit('<Stage>', `<Stage>${n}`))];
+    const h = run(turns);
+    const result = await h.result;
+    expect(result.app).toBeNull();
+    expect(h.engine.requests.length).toBe(5); // draft + four repairs
+    expect(h.engine.requests.length).toBeLessThanOrEqual(HYPER_THEATRE_MAX_CALLS);
+  });
+
+  it('tells the next repair when the previous change made things worse or fixed nothing', async () => {
+    const h = run([
+      app('BOOM'),
+      edit('<Stage>BOOM</Stage>', '<Stage>BOOM WIDE</Stage>'),
+      { reply: input => { expect(input.messages[1]!.content).toContain('Your previous change was discarded because it made the app worse (it caused: [overflow-x] too wide)'); return edit('<Stage>BOOM</Stage>', '<Stage>BOOM </Stage>'); } },
+      { reply: input => { expect(input.messages[1]!.content).toContain('Your previous change did not fix problem 1.'); return edit('<Stage>BOOM </Stage>', '<Stage>ok</Stage>'); } },
+    ]);
+    expect(parse((await h.result).app).files['App.tsx']).toContain('<Stage>ok</Stage>');
+    expect(h.engine.requests).toHaveLength(4);
+  });
+
+  it('says how many problems remain when it stops', async () => {
+    const result = await run([app('BOOM BOOM'), 'No.']).result;
+    expect(result.incomplete?.error).toBe('2 problems remain. First: App.tsx:2 [runtime-error] boom is not defined');
+  });
+
+  it('sends a save control that ignores can.saveFile back for repair', async () => {
+    const saving = "<Button onClick={() => saveFile('a.csv', 'x')}>Export</Button>";
+    const h = run([app(saving), edit(saving, '{can.saveFile && ' + saving + '}')], { compile: hyperTheatreCompile });
+    const result = await h.result;
+    expect(h.engine.requests[1]!.messages[1]!.content).toContain('[compile] saveFile works only where this HyperTask can do it. Render the control that calls it only when can.saveFile is true');
+    expect(parse(result.app).files['App.tsx']).toContain('{can.saveFile && <Button');
+  });
+
+  it('turns a compile error into a repair', async () => {
+    const h = run([app('SYNTAX'), edit('<Stage>SYNTAX</Stage>', '<Stage>ok</Stage>')]);
+    const result = await h.result;
+    expect(h.engine.requests[1]!.messages[1]!.content).toContain('1. App.tsx:2 [compile] syntax: Unexpected token');
+    expect(parse(result.app).files['App.tsx']).toContain('ok');
+  });
+
+  it('blocks a revision that drops a saved storage key, and accepts the restoration', async () => {
+    const previous = parse(await (async () => (await run([app('x')]).result).app)());
+    const h = run([
+      edit("const b = useCollection('books');", "const b = useCollection('library');"),
+      { reply: input => { expect(input.messages[1]!.content).toContain('[dropped-key]'); return edit("const b = useCollection('library');", "const b = useCollection('books'); const l = useCollection('library');"); } },
+    ], { previous: JSON.stringify(previous) });
+    const result = await h.result;
+    expect(h.engine.requests[0]!.messages[1]!.content).toMatch(/^REVISION:/);
+    expect(h.engine.requests[0]!.messages[1]!.content).toContain('<current-file path="App.tsx">');
+    const published = parse(result.app);
+    expect(published.files['App.tsx']).toContain("useCollection('books')");
+    expect(published).toMatchObject({ name: 'Shelf', world: 'paper', schema: { books: { title: 'text' } } });
+    expect(h.engine.requests[0]!.messages[1]!.content).toContain('saved data lives under these storage keys: "books"');
+  });
+
+  it('keeps the previous world and hue unless the header sets them', async () => {
+    const base = parse((await run([app('x')]).result).app);
+    const previous = JSON.stringify({ ...base, world: 'ink', hue: 120 });
+    expect(parse((await run([edit('<Stage>x</Stage>', '<Stage>y</Stage>')], { previous }).result).app)).toMatchObject({ world: 'ink', hue: 120 });
+    expect(parse((await run(['<app world="arcade">\n' + edit('<Stage>x</Stage>', '<Stage>y</Stage>') + '\n</app>'], { previous }).result).app)).toMatchObject({ world: 'arcade', hue: 120, name: 'Shelf' });
+  });
+
+  it('treats a placeholder-only previous source as a new app and keeps its world', async () => {
+    const previous = JSON.stringify({ format: 'hyper-app-code', version: 3, name: 'New', subtitle: '', icon: 'grid', color: 'ocean', world: 'midnight', files: { 'App.tsx': HYPER_THEATRE_PLACEHOLDER } });
+    const h = run([app('x', '<app name="Shelf">')], { previous });
+    const result = await h.result;
+    expect(h.engine.requests[0]!.messages[1]!.content).toMatch(/^NEW APP:/);
+    expect(parse(result.app)).toMatchObject({ name: 'Shelf', world: 'midnight' });
+  });
+
+  it('continues a cut-off draft once with the complete files listed', async () => {
+    const cut = `<app name="Shelf" world="garden">\n<file path="App.tsx">\nimport { List } from './parts/List';\nexport default function App() { return <Stage><List /></Stage>; }\n</file>\n<file path="parts/List.tsx">\nexport function List() { return <ul>`;
+    const h = run([
+      { reply: cut, finish: 'length' },
+      { reply: input => {
+        expect(input.messages.map(message => message.role)).toEqual(['system', 'user', 'assistant', 'user']);
+        expect(input.messages[2]!.content).toContain('<file path="App.tsx">');
+        expect(input.messages[2]!.content).not.toContain('parts/List.tsx');
+        expect(input.messages[3]!.content).toContain('These files arrived complete: App.tsx');
+        return '<file path="parts/List.tsx">\nexport function List() { return <ul />; }\n</file>\n</app>';
+      } },
+    ]);
+    const result = await h.result;
+    expect(Object.keys(parse(result.app).files).sort()).toEqual(['App.tsx', 'parts/List.tsx']);
+    expect(parse(result.app).world).toBe('garden');
+  });
+
+  it('never returns a placeholder-only draft', async () => {
+    const h = run(['Sorry, I cannot.', 'Still no.']);
+    const result = await h.result;
+    expect(result).toMatchObject({ app: null, draft: undefined, incomplete: { reason: 'guard' } });
+    expect(h.engine.requests[1]!.messages[1]!.content).toContain('no <file> or <edit> blocks');
+  });
+
+  it('reports cancel, deadline and model failure honestly', async () => {
+    const controller = new AbortController();
+    const cancelled = run([{ reply: () => { controller.abort(); return app('x'); } }], { signal: controller.signal });
+    expect(await cancelled.result).toMatchObject({ app: null, canContinue: true, incomplete: { reason: 'cancelled' } });
+
+    const slow: HyperTheatreChecker = (_app, _compiled, signal) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+    expect(await run([app('x')], { checker: slow, deadlineMs: 30 }).result).toMatchObject({ app: null, incomplete: { reason: 'time' } });
+
+    const failed = await run([{ error: Object.assign(new Error('Endpoint said no'), { status: 400 }) }]).result;
+    expect(failed).toMatchObject({ app: null, draft: undefined, incomplete: { reason: 'failed', error: expect.stringContaining('Endpoint said no') } });
+  });
+
+  it('polishes once with the rehearsal screenshots when the model has vision', async () => {
+    const h = run([app('WIDE'), edit('<Stage>WIDE</Stage>', '<Stage>WIDE</Stage>{/* same */}'), { reply: input => {
+      expect((input.messages[1] as { images?: string[] }).images).toEqual(['data:image/jpeg;base64,AA==', 'data:image/jpeg;base64,AB==']);
+      expect(input.messages[1]!.content).toMatch(/^POLISH:/);
+      return edit('<Stage>WIDE</Stage>', '<Stage>calm</Stage>');
+    } }], { vision: true });
+    const result = await h.result;
+    expect(parse(result.app).files['App.tsx']).toContain('<Stage>calm</Stage>');
+    expect(h.engine.requests).toHaveLength(3);
+  });
+
+  it('accepts an OK polish without another rehearsal', async () => {
+    const log: HyperAppCode[] = [];
+    const h = run([app('x'), 'OK'], { vision: true, checker: checker(log) });
+    expect(parse((await h.result).app).files['App.tsx']).toContain('<Stage>x</Stage>');
+    expect(log).toHaveLength(1);
+  });
+
+  it('sends Point and Fix it context, and no stored data', async () => {
+    const h = run([app('x')], { input: { focus: { at: 'App.tsx:2', tag: 'button', text: 'Add' }, errors: ['boom'] } });
+    await h.result;
+    const user = h.engine.requests[0]!.messages[1]!.content!;
+    expect(user).toContain('The person pointed at <button> "Add" at App.tsx:2. Change that.');
+    expect(user).toContain('"errors":["boom"]');
+    expect(user).not.toContain('hyperCodeStorage');
+  });
+});
+
+describe('hyperTheatreUngatedFindings', () => {
+  const source = (files: Record<string, string>): HyperAppCode => ({ format: 'hyper-app-code', version: 3, name: 'x', subtitle: '', icon: 'grid', color: 'ocean', files });
+  const check = async (app: HyperAppCode) => hyperTheatreUngatedFindings(app, await hyperTheatreCompile(app)).map(item => `${item.at} ${item.detail.split(' ')[0]}`);
+  it('finds ungated calls through the real compiler, also without an import', async () => {
+    expect(await check(source({ 'App.tsx': "import { Stage, saveFile } from 'hyper';\nexport default function App() {\n  return <Stage><button onClick={() => saveFile('a.txt', 'x')}>Save</button><button onClick={() => removeBackground('x')}>Cut</button></Stage>;\n}\n" })))
+      .toEqual(['App.tsx:3 saveFile', 'App.tsx:3 removeBackground']);
+  }, 30000);
+  it('accepts a gate anywhere in the app and ignores look-alikes', async () => {
+    expect(await check(source({ 'App.tsx': "import { Stage, can } from 'hyper';\nimport { Export } from './parts/Export';\nexport default function App() { return <Stage>{can.saveFile ? <Export /> : null}</Stage>; }\n",
+      'parts/Export.tsx': "import { Button, saveFile } from 'hyper';\nexport function Export() { return <Button onClick={() => saveFile('a.txt', 'x')}>Save</Button>; }\n" }))).toEqual([]);
+    expect(await check(source({ 'App.tsx': "import { Stage } from 'hyper';\nconst saveFile = (name: string) => name;\nexport default function App() { return <Stage>{saveFile('a')}</Stage>; }\n" }))).toEqual([]);
+  }, 30000);
+});
+
+describe('hyperTheatreRoute', () => {
+  it('sends new apps to the theatre unless disabled, and revisions by source version', () => {
+    vi.stubEnv('HYPER_APP_THEATRE', '');
+    expect(hyperTheatreRoute()).toBe(true);
+    vi.stubEnv('HYPER_APP_THEATRE', '0');
+    expect(hyperTheatreRoute()).toBe(false);
+    expect(hyperTheatreRoute(JSON.stringify({ format: 'hyper-app-code', version: 3 }))).toBe(true);
+    expect(hyperTheatreRoute(JSON.stringify({ format: 'hyper-app-code', version: 2 }))).toBe(false);
+    expect(hyperTheatreRoute('<main>legacy</main>')).toBe(false);
+    vi.unstubAllEnvs();
+  });
+});

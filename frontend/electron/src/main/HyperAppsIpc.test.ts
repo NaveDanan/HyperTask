@@ -1,9 +1,10 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { HyperAppsChannel as channels } from '@shared/HyperApps';
 import { HyperBotsOpenAIEngine } from './HyperBotsEngine';
 import { registerHyperAppsIpc } from './HyperAppsIpc';
+import { HYPER_THEATRE_PLACEHOLDER, type HyperTheatreCompiled } from '@shared/HyperTheatre/HyperTheatreContract';
 
 const handlers = vi.hoisted(() => new Map<string, (event: unknown, args: unknown) => Promise<unknown>>());
 vi.mock('electron', () => ({ ipcMain: {
@@ -12,6 +13,13 @@ vi.mock('electron', () => ({ ipcMain: {
 vi.mock('./HyperAppCheck', async original => ({ ...await original<typeof import('./HyperAppCheck')>(),
   hyperAppChecker: () => async () => ({ errors: [], summary: { text: 'Budget' } }),
 }));
+// The theatre's compiler and rehearsal belong to other packages; these fakes keep routing tests about routing.
+vi.mock('./HyperTheatreCompile', () => ({ hyperTheatreCompile: async (app: { files: Record<string, string> }): Promise<HyperTheatreCompiled> => ({
+  ok: true, modules: Object.entries(app.files).map(([path, code]) => ({ path, code })), css: '', icons: {}, keys: [], diagnostics: [] }) }));
+vi.mock('./HyperTheatreCheck', () => ({ hyperTheatreChecker: () => async () => ({ blocking: [], warnings: [], schema: {}, shots: [] }) }));
+// Existing tests exercise the classic builder; routing tests below opt back in.
+beforeEach(() => vi.stubEnv('HYPER_APP_THEATRE', '0'));
+afterEach(() => vi.unstubAllEnvs());
 const input = { id: randomUUID(), request: 'Build a budget', linked: false, transport: { kind: 'endpoint', model: 'local-app' } };
 function setup(fetch: typeof globalThis.fetch) {
   const sender = Object.assign(new EventEmitter(), { send: vi.fn() });
@@ -79,4 +87,46 @@ it('accepts the Point and Fix it fields within their limits and nothing else', a
   expect(turn).toBe(0);
   expect(await h.build({ ...input, id: randomUUID(), focus, errors: ['x is not defined (App.tsx:3)'] })).toMatchObject({ ok: true });
   expect(turn).toBe(5);
+});
+
+const theatreReply = '<app name="Budget" icon="wallet" color="mint" world="ink">\n<file path="App.tsx">\nimport { Stage } from \'hyper\';\nexport default function App() { return <Stage>Budget</Stage>; }\n</file>\n</app>';
+function routed() {
+  const bodies: Record<string, unknown>[] = [];
+  const h = setup(async (_url, init) => {
+    const body = JSON.parse(String(init!.body));
+    bodies.push(body);
+    if (body.tools?.length) return Response.json({ choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'app_list', arguments: '{}' } }] } }] });
+    if (!body.stream) return Response.json({ choices: [{ message: { role: 'assistant', content: theatreReply }, finish_reason: 'stop' }] });
+    // A streaming endpoint: the reply arrives in small deltas.
+    const chunks = theatreReply.match(/[\s\S]{1,24}/g)!.map(content => `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content } }] })}\n\n`);
+    chunks.push(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`);
+    return new Response(chunks.join(''), { headers: { 'content-type': 'text/event-stream' } });
+  });
+  return { ...h, bodies };
+}
+it('routes new apps to HyperTheatre unless HYPER_APP_THEATRE=0', async () => {
+  vi.stubEnv('HYPER_APP_THEATRE', '');
+  const h = routed();
+  const result = await h.build();
+  expect(result).toMatchObject({ ok: true });
+  const app = JSON.parse((result as { value: string }).value);
+  expect(app).toMatchObject({ version: 3, name: 'Budget', world: 'ink' });
+  expect(h.bodies[0]).not.toHaveProperty('tools');
+  expect(h.sender.send.mock.calls.some(([, update]) => update.source && JSON.parse(update.source).files['App.tsx'] === HYPER_THEATRE_PLACEHOLDER)).toBe(true);
+});
+it('routes a version 3 revision to HyperTheatre even when new apps use the classic builder', async () => {
+  const previous = JSON.stringify({ format: 'hyper-app-code', version: 3, name: 'Budget', subtitle: '', icon: 'wallet', color: 'mint', files: { 'App.tsx': 'export default function App() { return null; }\n' } });
+  const h = routed();
+  const result = await handlers.get(channels.buildRun)!({ sender: h.sender }, { ...input, previous, request: 'Rename it' });
+  expect(result).toMatchObject({ ok: false }); // untrusted event object: the sender check still applies
+  const trusted = await h.build({ ...input, previous, request: 'Rename it' });
+  expect(trusted).toMatchObject({ ok: true });
+  expect(h.bodies).toHaveLength(1);
+  expect(h.bodies[0]).not.toHaveProperty('tools');
+});
+it('keeps classic sources on the classic builder', async () => {
+  vi.stubEnv('HYPER_APP_THEATRE', '');
+  const h = routed();
+  await h.build({ ...input, previous: JSON.stringify({ format: 'hyper-app-code', version: 1, name: 'Old', subtitle: '', files: { 'index.html': '<main>Old</main>' } }) });
+  expect((h.bodies[0]!.tools as unknown[]).length).toBeGreaterThan(0);
 });
