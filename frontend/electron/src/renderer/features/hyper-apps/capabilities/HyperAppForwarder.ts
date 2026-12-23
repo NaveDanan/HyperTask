@@ -25,6 +25,8 @@ export interface HyperAppForwarderOptions {
 }
 
 const MAX_CALLS = 32;
+/** Main takes at most this many Blobs in one call, each inside the arguments (not the arguments themselves). */
+const MAX_BLOBS = 64;
 const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype']);
 const RESERVED_EVENTS = new Set(['theme', 'progress']);
 type Path = (string | number)[];
@@ -137,6 +139,8 @@ export class HyperAppForwarder {
     let session: string | null = null, staged: string[] = [];
     try {
       const { json, blobs } = hyperAppSplitBlobs(request.args);
+      // Refused before uploading: main would turn the call away anyway.
+      if (blobs.length > MAX_BLOBS || blobs.some(item => !item.path.length)) throw new Refusal('badRequest');
       session = await this.open();
       if (!session) throw new Refusal('unavailable');
       const total = blobs.reduce((sum, item) => sum + item.blob.size, 0);

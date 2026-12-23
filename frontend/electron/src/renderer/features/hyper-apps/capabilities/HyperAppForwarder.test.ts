@@ -318,7 +318,16 @@ describe('HyperAppForwarder', () => {
     await t.forwarder.call(request('files.save', { data: new Blob(['ab']) }));
     expect(t.ops('release')).toHaveLength(1);
     const refused = setup({ handle: op => op.op === 'call' ? { ok: false, error: 'badRequest' } : undefined });
-    await refused.forwarder.call(request('files.save', new Blob(['ab'])));
+    await refused.forwarder.call(request('files.save', { data: new Blob(['ab']) }));
     expect(refused.ops('release')).toEqual([{ op: 'release', session: 's1', uploads: ['u1'] }]);
+  });
+
+  it('refuses a Blob as the whole arguments or more Blobs than main takes, before uploading', async () => {
+    const t = setup();
+    const root = request('files.save', new Blob(['ab']));
+    const many = request('files.save', { list: Array.from({ length: 65 }, () => new Blob(['x'])) });
+    await t.forwarder.call(root); await t.forwarder.call(many);
+    expect(t.replies().map(reply => reply.error)).toEqual(['badRequest', 'badRequest']);
+    expect(t.ops('put')).toEqual([]);
   });
 });
