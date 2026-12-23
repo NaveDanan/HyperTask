@@ -150,12 +150,13 @@ export function HyperAppComposer({ app, template, current, locale, models, proje
       {continueBuild && <button type="button" className="ha-solid" onClick={continueBuild}>{t('continueBuild')}</button>}
     </div>}
     {project.error && <small role="alert">{project.error}</small>}
-    {closed ? <div className="ha-dock"><p className="ht-closed" role="note"><Info aria-hidden="true" /><span>{closed.note}</span></p></div> : <div className="ha-dock">
-      {queued !== undefined && <div className="ha-queued">
+    <div className="ha-dock">
+      {closed && <p className="ht-closed" role="note"><Info aria-hidden="true" /><span>{closed.note}</span></p>}
+      {!closed && queued !== undefined && <div className="ha-queued">
         <label>{t('queuedFollowUp')}<textarea rows={2} value={queued} onChange={event=>updateQueued(event.target.value)} /></label>
         <button type="button" onClick={()=>updateQueued('')}>{t('removeQueued')}</button>
       </div>}
-      {(models.failed || unavailable) && <div className="ha-unavailable">
+      {!closed && (models.failed || unavailable) && <div className="ha-unavailable">
         <AlertCircle aria-hidden="true" /><span>{models.failed ? t('catalogFailed') : models.privacy}</span>
         <button type="button" onClick={settings}>{t('settings')}</button>
       </div>}
@@ -179,6 +180,7 @@ export function HyperAppComposer({ app, template, current, locale, models, proje
           </button>
         </>}
       </div>
+      {!closed && <>
       <div className="ha-composer">
         <HyperUploadChips files={uploads} disabled={preparing} remove={file => {
           if (reading.current) return;
@@ -217,6 +219,7 @@ export function HyperAppComposer({ app, template, current, locale, models, proje
           unavailable ? t('noModels') : models.privacy}</span>
         {models.transport.tools && <span className="ha-tool-status" title={t('tools')}><Wrench role="img" aria-label={t('tools')} /></span>}
       </div>
-    </div>}
+      </>}
+    </div>
   </aside>;
 }

@@ -147,15 +147,15 @@ it('turns Point on after ready, reports the picked element and cancels with Esca
     expect(container.querySelector('.ht-pick-hint[role=status]')).not.toBeNull();
     await post(child, { type: 'hyper-theatre-ready', channel });
     expect(child.postMessage).toHaveBeenLastCalledWith({ type: 'hyper-theatre-pick', channel, on: true }, '*');
+    // Malformed picks never reach the composer, even while Point is on.
+    await post(child, { type: 'hyper-theatre-picked', channel, at: 'x'.repeat(161), tag: 'p', text: '' });
+    expect(picked).toEqual([]);
     await post(child, { type: 'hyper-theatre-picked', channel, at: 'App.tsx:31', tag: 'button', text: 'Add' });
     expect(picked).toEqual([{ at: 'App.tsx:31', tag: 'button', text: 'Add' }]);
     expect(child.postMessage).toHaveBeenLastCalledWith({ type: 'hyper-theatre-pick', channel, on: false }, '*');
     expect(container.querySelector('.ht-pick-hint')).toBeNull();
     // A pick nobody asked for (Point is off) never reaches the composer.
     await post(child, { type: 'hyper-theatre-picked', channel, at: 'App.tsx:9', tag: 'p', text: 'Unasked' });
-    expect(picked).toHaveLength(1);
-    // Malformed picks never reach the composer.
-    await post(child, { type: 'hyper-theatre-picked', channel, at: 'x'.repeat(161), tag: 'p', text: '' });
     expect(picked).toHaveLength(1);
     expect(ended).not.toHaveBeenCalled();
   } finally { done(); }

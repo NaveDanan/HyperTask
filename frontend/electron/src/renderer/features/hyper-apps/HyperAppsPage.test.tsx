@@ -499,7 +499,7 @@ it('keeps widget tools for widget apps', async () => {
 
 it('plays a version 3 app on the theatre stage and restyles it without a prompt', async () => {
   const key = savedApp(theatreSource());
-  const { root, container, workspace, click, catalog } = mountBuilder();
+  const { root, container, workspace, click, select, catalog } = mountBuilder();
   document.body.append(container);
   const channels = sandboxes();
   const frameWindow = { postMessage: vi.fn() };
@@ -526,6 +526,8 @@ it('plays a version 3 app on the theatre stage and restyles it without a prompt'
     // A closed prompt asks no model endpoint for its catalog and offers no model controls.
     expect(catalog).not.toHaveBeenCalled();
     expect(container.querySelector('[aria-label="Refresh models"]')).toBeNull();
+    // Linking a project needs no prompt, so the project picker stays.
+    await select('.ha-project select', sample.id);
 
     // Worlds: a radio group with the saved world checked and one tab stop.
     const radios = [...container.querySelectorAll<HTMLButtonElement>('.ht-worlds [role=radio]')];
@@ -550,6 +552,7 @@ it('plays a version 3 app on the theatre stage and restyles it without a prompt'
     await act(async () => slider.blur());
     await click('Save app');
     expect(JSON.parse(JSON.parse(localStorage.getItem(key)!).source)).toMatchObject({ world: 'garden', hue: 200 });
+    expect(JSON.parse(localStorage.getItem(key)!).projectId).toBe(sample.id);
     expect(build).not.toHaveBeenCalled();
   } finally { act(() => root.unmount()); container.remove(); }
 });
