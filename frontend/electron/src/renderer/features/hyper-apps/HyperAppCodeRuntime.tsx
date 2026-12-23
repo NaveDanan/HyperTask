@@ -60,8 +60,13 @@ export function HyperAppCodeRuntime({ source, session, locale, streaming, writab
   const color = useMemo(() => hyperParseAppCode(source).color, [source]);
   // Version 3 apps may ship their own app.json; it is not a kit manifest.
   const kit=useMemo(()=>{const app=hyperParseAppCode(source);return app.version===3?3:hyperAppKitManifest(app.files['app.json'])?2:1;},[source]);
-  const identity = useMemo(() => ({}), [source, locale, writable]);
-  const draft = useMemo(() => hyperAppPreviewStore(session.data), [identity]);
+  // Leaving writable (a revision starts streaming) keeps the frame and sends later writes to a fresh draft of the
+  // saved data; returning to writable reloads it, so draft writes never stay on screen.
+  const [phase, setPhase] = useState({ writable, generation: 0 });
+  if (phase.writable !== writable) setPhase({ writable, generation: phase.generation + (writable ? 1 : 0) });
+  const identity = useMemo(() => ({}), [source, locale, phase.generation]);
+  const draft = useMemo(() => hyperAppPreviewStore(session.data), [identity, writable]);
+  // Read through a ref: a new draft must not re-subscribe the bridge, or replies in flight on the kept frame are lost.
   const draftRef = useRef(draft); draftRef.current = draft;
   const kitRef = useRef(kit); kitRef.current = kit;
   const storage = useRef(session.data); storage.current = writable ? session.data : draft.data;

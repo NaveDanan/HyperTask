@@ -229,4 +229,39 @@ describe('capability calls from the frame', () => {
       expect([t.replyTo(first), t.replyTo(context), t.replyTo(second)]).toEqual([undefined, undefined, undefined]);
     } finally { await t.unmount(); }
   });
+it('keeps the frame when a revision starts streaming and reloads it when the app is writable again', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const container = document.createElement('div'); document.body.append(container);
+  const root = createRoot(container), channel = crypto.randomUUID();
+  const change = vi.fn(() => true);
+  const session = { data: { hyperCodeStorage: { habits: [{ id: 'one' }] } }, change, project: { tasks: [], projects: [], loading: false },
+    files: { files: [], loading: false, failed: false, add: vi.fn(), working: false } } as unknown as HyperAppSession;
+  const openSandbox = vi.fn(async () => ({ ok: true, value: { url: 'hyper-app://sandbox/' + channel, channel } }));
+  vi.stubGlobal('hypertask', { hyperApps: { openSandbox } });
+  const source = JSON.stringify({ format: 'hyper-app-code', version: 3, name: 'Habits', subtitle: '',
+    files: { 'App.tsx': 'export default function App() { return null; }\n' } });
+  const render = (writable: boolean) => act(async () => root.render(<HyperAppCodeRuntime source={source} session={{ ...session }} locale="en-US" streaming={!writable} writable={writable} />));
+  try {
+    await render(true);
+    const frame = container.querySelector('iframe')!, postMessage = vi.fn();
+    Object.defineProperty(frame, 'contentWindow', { value: { postMessage } });
+    const send = async (method: string, args = {}) => {
+      await act(async () => { dispatchEvent(new MessageEvent('message', { origin: 'null', source: frame.contentWindow,
+        data: { version: 1, channel, id: crypto.randomUUID(), method, args } })); await new Promise(resolve => setTimeout(resolve, 0)); });
+      return postMessage.mock.calls.at(-1)?.[0];
+    };
+    // The person saves another habit before the revision starts.
+    session.data = { hyperCodeStorage: { habits: [{ id: 'one' }, { id: 'two' }] } };
+    await render(true);
+    await render(false);
+    expect(openSandbox).toHaveBeenCalledOnce();
+    expect(container.querySelector('iframe')).toBe(frame);
+    // While the revision streams, the shown app reads the saved data and writes only to a draft.
+    expect((await send('storage.get', { key: 'habits' })).value).toEqual([{ id: 'one' }, { id: 'two' }]);
+    await send('storage.set', { key: 'habits', value: [] });
+    expect(change).not.toHaveBeenCalled();
+    expect((await send('storage.get', { key: 'habits' })).value).toEqual([]);
+    await render(true);
+    expect(openSandbox).toHaveBeenCalledTimes(2);
+  } finally { await act(async () => root.unmount()); container.remove(); }
 });
