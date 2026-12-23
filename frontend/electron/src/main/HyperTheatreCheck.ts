@@ -52,7 +52,8 @@ export class HyperTheatreFindings {
     if (!text || this.seen.has(key)) return;
     this.seen.add(key);
     const list = blocking ? this.blocking : this.warnings;
-    if (list.length >= (blocking ? 12 : 10) || list.filter(finding => finding.code === code).length >= (blocking ? 4 : 3)) return;
+    // A timeout always gets in: it also keeps an unfinished result out of the cache.
+    if ((list.length >= (blocking ? 12 : 10) && code !== 'timeout') || list.filter(finding => finding.code === code).length >= (blocking ? 4 : 3)) return;
     list.push({ code, detail: context ? `${text} (${context})` : text, ...(at ? { at } : {}) });
   }
   has(code?: HyperTheatreFindingCode) { return code ? this.blocking.some(finding => finding.code === code) : this.blocking.length > 0; }
@@ -97,7 +98,7 @@ function sample(field: string, type: string, index: number, locale: 'he' | 'en-U
 export function hyperTheatreFixtures(schema: HyperTheatreSchema, storage: Record<string, unknown>, locale: 'he' | 'en-US', now = new Date()): Record<string, unknown> {
   const fixtures: Record<string, unknown> = structuredClone(storage);
   for (const [key, fields] of Object.entries(schema)) {
-    const current = fixtures[key];
+    const current = Object.hasOwn(fixtures, key) ? fixtures[key] : undefined;
     if (current != null && !(Array.isArray(current) && !current.length)) continue;
     fixtures[key] = [0, 1, 2].map(index => {
       const row: Record<string, unknown> = { id: `rehearsal-${key}-${index + 1}`, createdAt: now.getTime() - (3 - index) * 3600000 };
@@ -196,6 +197,12 @@ export async function hyperTheatreRehearse(app: HyperAppCode, compiled: HyperThe
       const code = (KNOWN.has(error.code) ? error.code : 'runtime-error') as HyperTheatreFindingCode, text = message(error.detail);
       const control = text && clicked?.find(issue => issue.detail.includes(text))?.control;
       findings.add(code, code === 'console-error' ? 'console.error: ' + text : text, error.at, control ? `after clicking "${clip(control, 40)}"` : label);
+    }
+    // Exceptions the trusted check saw count on their own: the report lives in the app's frame and keeps at
+    // most 100 entries, so an error after a click must not depend on it. Ones the report already has stay single.
+    for (const issue of clicked ?? []) {
+      const head = message(issue.detail).replace(/^\w*Error:\s*/, '').slice(0, 80);
+      if (head && !findings.blocking.some(finding => finding.detail.includes(head))) findings.add('runtime-error', issue.detail, undefined, issue.control ? `after clicking "${clip(issue.control, 40)}"` : label);
     }
     mergeSchema(schema, report?.schema);
     // A blank page after an error is that error; only report emptiness on its own.
@@ -345,6 +352,8 @@ function hyperTheatreElectronStage(signal: AbortSignal, locale: 'he' | 'en-US', 
       // Start the renderer before attaching the debugger (see HyperAppCheck).
       await hyperAppCheckCall(window.loadURL('about:blank'), 'starting renderer', signal, stop, 10000);
       trusted = await HyperAppInteractionCheck.open(window.webContents.debugger, signal, stop);
+      // An attach that timed out destroyed the window: that is the host failing, not the app.
+      if (stopped) throw new Error('The rehearsal window stopped while the interaction check attached.');
     },
     async load(load) {
       host = hyperTheatreHostPage(load, locale, assets); left = [];
@@ -394,7 +403,7 @@ export function hyperTheatreChecker(locale: 'he' | 'en-US', options: HyperTheatr
   const cache = new Map<string, HyperTheatreCheckResult>();
   return async (app, compiled, signal) => {
     signal.throwIfAborted();
-    const key = createHash('sha256').update(JSON.stringify({ app, locale, viewport: options.viewport, uploads: options.uploads?.map(file => [file.name, file.data.byteLength]) })).digest('hex');
+    const key = createHash('sha256').update(JSON.stringify({ app, locale, viewport: options.viewport, uploads: options.uploads?.map(file => [file.name, createHash('sha256').update(file.data).digest('hex')]), assets: options.assets })).digest('hex');
     const cached = cache.get(key);
     if (cached) return structuredClone(cached);
     const assets = hyperAppUploadAssets(options.uploads, options.assets);

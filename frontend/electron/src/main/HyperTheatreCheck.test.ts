@@ -198,6 +198,27 @@ describe('hyperTheatreRehearse', () => {
     expect(Object.getPrototypeOf(result.schema)).toBe(Object.prototype);
   });
 
+  it('reports an exception the trusted check saw after a click even when the app report lacks it', async () => {
+    const stage = new FakeStage({ issues: [{ detail: 'Uncaught RangeError: Invalid array length\n    at onClick (hyper-app://code/App.tsx:22:7)', control: 'Add row' }] });
+    const result = await hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(stage));
+    expect(result.blocking).toEqual([{ code: 'runtime-error', detail: 'RangeError: Invalid array length (after clicking "Add row")', at: 'App.tsx:22' }]);
+    // One the report already has stays single, plain Error prefix included.
+    const both = new FakeStage({ issues: [{ detail: 'Uncaught (in promise) Error: export failed', control: 'Export' }],
+      inspect: (load, pass) => clean(load, pass === 1 ? { report: { ready: true, schema: {}, errors: [{ code: 'unhandled-rejection', detail: 'export failed', at: 'App.tsx:30' }] } } : {}) });
+    expect(codes((await hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(both))).blocking)).toEqual(['unhandled-rejection']);
+  });
+
+  it('keeps a timeout when the blocking list is already full', () => {
+    const findings = new HyperTheatreFindings(['App.tsx']);
+    for (const code of ['runtime-error', 'unhandled-rejection', 'csp-violation'] as const) for (let index = 0; index < 4; index++) findings.add(code, `${code} ${index}`);
+    findings.add('timeout', 'The app stopped responding.');
+    expect(findings.has('timeout')).toBe(true);
+  });
+
+  it('generates fixtures for a collection whose key is also an Object.prototype name', () => {
+    expect(hyperTheatreFixtures({ toString: { title: 'text' as const } }, {}, 'en-US').toString).toHaveLength(3);
+  });
+
   it('reports an empty first render', async () => {
     const stage = new FakeStage({ inspect: load => clean(load, { text: 0, media: 0 }) });
     const result = await hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(stage));

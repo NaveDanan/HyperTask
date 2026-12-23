@@ -16,4 +16,4 @@ mkdirSync(profile, { recursive: true }); mkdirSync(support, { recursive: true })
 const env = { ...process.env, HYPERTASK_SUPPORT_DIR: support }; delete env.ELECTRON_RUN_AS_NODE;
 const child = spawn(path.join(root, 'node_modules/electron/dist/electron.exe'), [path.join(out, 'HyperTheatreCheckSuite.cjs'), `--user-data-dir=${profile}`, ...process.argv.slice(2)], { cwd: root, env, windowsHide: true, stdio: 'inherit' });
 console.log(`electron pid ${child.pid}`);
-child.on('exit', code => { process.exitCode = code || 0; });
+child.on('exit', (code, signal) => { process.exitCode = signal ? 1 : code ?? 1; });
