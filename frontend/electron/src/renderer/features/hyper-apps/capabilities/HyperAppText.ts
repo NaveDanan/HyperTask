@@ -13,5 +13,6 @@ export function hyperAppBytesText(bytes: number, locale: string) {
   const units = ['B', 'KB', 'MB', 'GB'];
   let value = bytes, unit = 0;
   while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
-  return new Intl.NumberFormat(locale, { maximumFractionDigits: unit ? 1 : 0 }).format(value) + ' ' + units[unit];
+  // Isolated left-to-right, so Hebrew text keeps the number before its unit ("0 B", not "B 0").
+  return '\u2066' + new Intl.NumberFormat(locale, { maximumFractionDigits: unit ? 1 : 0 }).format(value) + ' ' + units[unit] + '\u2069';
 }

@@ -22,13 +22,17 @@
   .ha-cap-actions > .ha-cap-close { border: 0; background: transparent; padding: 6px }
   .ha-cap-actions[inert] > button { opacity: .6 }
 }
+/* The app-wide reset zeroes margins, so the modal is centred explicitly. */
 .ha-cap-panel {
+  position: fixed; inset: 0; margin: auto; block-size: fit-content;
   inline-size: min(560px, calc(100vw - 32px)); max-block-size: min(720px, calc(100vh - 48px)); padding: 20px 22px;
   border: 1px solid var(--border); border-radius: 16px; background: var(--background); color: var(--foreground);
   font-size: 14px; box-shadow: 0 24px 60px #0003; overflow: auto;
   &::backdrop { background: #0006 }
   svg { width: 18px; height: 18px; flex-shrink: 0 }
-  h2 { font-size: 17px; font-weight: 650; margin: 0 } h3 { font-size: 14px; font-weight: 650; margin: 18px 0 6px }
+  h2 { font-size: 17px; font-weight: 650; margin: 0 } h3 { font-size: 14px; font-weight: 650 }
+  /* Doubled class: the Apps page's own heading reset has the same specificity. */
+  &.ha-cap-panel h3 { margin-block: 18px 8px }
   p { margin: 0 }
   .ha-row { display: flex; align-items: center; gap: 9px; min-width: 0 }
   .grow { flex: 1; min-width: 0 }
@@ -36,7 +40,7 @@
   button, select { font: inherit; font-size: 13px; border-radius: 9px; border: 1px solid var(--border); background: var(--background); padding: 6px 10px; cursor: pointer }
   button:hover { background: var(--muted) } button:disabled { opacity: .5; cursor: default }
   header button { border: 0 }
-  .ha-cap-facts { margin: 14px 0; padding-inline-start: 20px; display: grid; gap: 4px }
+  .ha-cap-facts { margin-block: 14px; margin-inline: 0; padding-inline-start: 20px; display: grid; gap: 4px }
   .ha-cap-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px }
   .ha-cap-rows li { padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px }
   [role=alert] { color: var(--destructive) }
