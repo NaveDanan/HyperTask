@@ -455,8 +455,13 @@ it.each([{ offline: false, groups: undefined }, { offline: true, groups: [] as H
     expect(local.textContent).toBe(offline ? 'Build on device' : 'Local draft');
     expect([local.disabled, components.disabled]).toEqual([true, true]);
     expect([local.title, components.title]).toEqual([reason, reason]);
-    // With no model, the prompt's hint used to point at the local draft.
-    if (offline) expect(textarea.title).toBe(reason);
+    // With no model, the prompt's hint and Enter used to point at the local draft.
+    if (offline) {
+      expect(textarea.title).toBe(reason);
+      const focus = vi.spyOn(local, 'focus');
+      await act(async () => { textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+      expect(focus).not.toHaveBeenCalled();
+    }
     await act(async () => { local.click(); components.click(); });
     expect(container.querySelector('.ha-customize')).toBeNull();
     expect(container.querySelector('.ha-thread [role=alert]')).toBeNull();
