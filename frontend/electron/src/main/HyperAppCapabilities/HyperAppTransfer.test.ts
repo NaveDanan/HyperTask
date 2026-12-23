@@ -59,3 +59,26 @@ it('refuses new work and removes its folder once closed', async () => {
   await expect(fsp.stat(path.join(dir, 'up'))).rejects.toBeDefined();
   await expect(transfer.put({ type: '', bytes: bytes(1) })).rejects.toMatchObject({ code: 'cancelled' });
 });
+
+it('keeps uploads running side by side within the session limit', async () => {
+  const transfer = new HyperAppTransfer(path.join(dir, 'up'), limits, async () => 1000);
+  const first = await transfer.put({ type: '', bytes: bytes(4) });
+  const results = await Promise.allSettled([
+    transfer.put({ upload: first.upload, type: '', bytes: bytes(4) }), transfer.put({ type: '', bytes: bytes(4) }), transfer.put({ type: '', bytes: bytes(4) }),
+  ]);
+  expect(results.map(result => result.status === 'fulfilled' ? 'ok' : (result.reason as { code: string }).code).sort()).toEqual(['ok', 'ok', 'tooLarge']);
+});
+
+it('discards uploads no call took and frees their room', async () => {
+  const transfer = new HyperAppTransfer(path.join(dir, 'up'), limits, async () => 1000);
+  const kept = await transfer.put({ type: '', bytes: bytes(4) });
+  const taken = await transfer.take(kept.upload);
+  const left = await transfer.put({ type: '', bytes: bytes(4) });
+  await transfer.put({ upload: left.upload, type: '', bytes: bytes(4) });
+  await expect(transfer.put({ type: '', bytes: bytes(4) })).rejects.toMatchObject({ code: 'tooLarge' });
+  await transfer.discard([left.upload, kept.upload]);
+  // The taken upload stays for its call; the abandoned one is gone and its room is free again.
+  expect((await fsp.stat(taken.path)).size).toBe(4);
+  expect((await fsp.readdir(path.join(dir, 'up'))).length).toBe(1);
+  expect((await transfer.put({ type: '', bytes: bytes(4) })).size).toBe(4);
+});

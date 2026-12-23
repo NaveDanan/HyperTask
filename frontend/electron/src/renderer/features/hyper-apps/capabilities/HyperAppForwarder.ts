@@ -128,12 +128,16 @@ export class HyperAppForwarder {
     const api = this.options.api, app = this.options.app();
     if (!app || !api.capability) return this.reply(request.id, { ok: false, error: 'unavailable' });
     if (this.calls.size >= MAX_CALLS || this.calls.has(request.id)) return this.reply(request.id, { ok: false, error: 'busy' });
+    // The press that asked for this call, measured now: a click during a long upload must not count for it.
+    const gestureAgeMs = this.options.gestureAge();
     const controller = new AbortController();
     this.calls.set(request.id, controller);
     const transfer = { label: { key: 'hyperApps.access.sending' }, fraction: 0 };
+    // Uploads that no call has named yet; main deletes them if this call gives up before naming them.
+    let session: string | null = null, staged: string[] = [];
     try {
       const { json, blobs } = hyperAppSplitBlobs(request.args);
-      const session = await this.open();
+      session = await this.open();
       if (!session) throw new Refusal('unavailable');
       const total = blobs.reduce((sum, item) => sum + item.blob.size, 0);
       let sent = 0;
@@ -146,6 +150,7 @@ export class HyperAppForwarder {
           const put = await api.capability({ op: 'put', session, upload, type: blob.type, bytes });
           if (!put.ok) throw new Refusal(put.error);
           upload = (put.value as { upload: string }).upload;
+          if (staged.at(-1) !== upload) staged.push(upload);
           sent += bytes.byteLength;
           // Large transfers show in the bar, so a long wait is explained.
           if (total > 4 * this.slice) { transfer.fraction = sent / total; this.progress.set(request.id, transfer); this.emit(); }
@@ -156,7 +161,9 @@ export class HyperAppForwarder {
       this.progress.delete(request.id); this.emit();
       if (controller.signal.aborted) throw new Refusal('cancelled');
       this.hostCalls.add(request.id);
-      const result = await api.capability({ op: 'call', session, id: request.id, mode: app.mode, method: request.method, args: json, blobs: uploads, gestureAgeMs: this.options.gestureAge() });
+      // From here main owns the uploads and deletes them when the call ends.
+      staged = [];
+      const result = await api.capability({ op: 'call', session, id: request.id, mode: app.mode, method: request.method, args: json, blobs: uploads, gestureAgeMs });
       this.hostCalls.delete(request.id);
       if (!result.ok) throw new Refusal(result.error);
       let value = result.value;
@@ -166,6 +173,7 @@ export class HyperAppForwarder {
     } catch (error) {
       this.reply(request.id, { ok: false, error: error instanceof Refusal ? error.code : 'failed' });
     } finally {
+      if (session && staged.length) void api.capability({ op: 'release', session, uploads: staged }).catch(() => {});
       this.hostCalls.delete(request.id);
       this.calls.delete(request.id);
       if (this.progress.delete(request.id)) this.emit();

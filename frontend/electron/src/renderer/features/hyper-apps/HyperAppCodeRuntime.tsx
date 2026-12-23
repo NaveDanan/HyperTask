@@ -173,8 +173,9 @@ export function HyperAppCodeRuntime({ source, session, locale, streaming, writab
         catch (reason) { reply = { ok: false, error: reason instanceof Error ? reason.message : translate.current('hyperApps.readFailed') }; }
         answer(request.id, reply);
       };
-      // Only saved data is serialised; a picker or a slow read never holds it up.
-      if (request.method.startsWith('storage.')) { queued = queued.then(() => (live ? run() : undefined)); return; }
+      // Versions 1 and 2 keep their one-at-a-time order. Version 3 serialises only saved data, so a picker or a
+      // slow read never holds it up.
+      if (kitRef.current !== 3 || request.method.startsWith('storage.')) { queued = queued.then(() => (live ? run() : undefined)); return; }
       if (request.method === 'files.pick') {
         if (picking) return answer(request.id, { ok: false, error: 'busy' });
         picking = true; void run().finally(() => { picking = false; });

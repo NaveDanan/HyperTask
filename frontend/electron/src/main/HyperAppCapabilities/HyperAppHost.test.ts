@@ -149,6 +149,15 @@ describe('permission', () => {
     expect(sender.asks()).toHaveLength(2);
   });
 
+  it('runs the third answer on a once card without storing it', async () => {
+    behavior.run = (_args, context) => context.answer;
+    const session = await open();
+    const first = call(session, 'test.once');
+    await answer(session, 'other');
+    expect(await first).toMatchObject({ ok: true, value: 'other' });
+    expect(existsSync(path.join(appDir(), 'grants.json'))).toBe(false);
+  });
+
   it('shows one card for calls waiting on the same grant', async () => {
     const session = await open();
     const both = Promise.all([call(session, 'test.once'), call(session, 'test.once')]);

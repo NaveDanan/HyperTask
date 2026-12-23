@@ -35,20 +35,25 @@ export class HyperAppTransfer {
     if (upload?.busy) throw new HyperAppError('busy');
     const length = input.bytes.byteLength;
     if ((upload?.size ?? 0) + length > this.limits.blob || this.staged + length > this.limits.session) throw new HyperAppError('tooLarge');
-    if (length && await this.freeSpace(this.dir) < this.limits.free + length) throw new HyperAppError('diskFull');
-    if (!upload) {
-      await fsp.mkdir(this.dir, { recursive: true });
-      id = randomUUID();
-      upload = { path: path.join(this.dir, 'up-' + id), size: 0, type: input.type.slice(0, 200), handle: null, busy: false, taken: false };
-      this.uploads.set(id, upload);
-      upload.handle = await fsp.open(upload.path, 'wx');
-    }
-    upload.busy = true;
+    // Reserved before any await, so uploads running side by side cannot pass the session limit together.
+    this.staged += length;
+    let written = false;
     try {
-      if (this.closed || !upload.handle) throw new HyperAppError('cancelled');
-      await upload.handle.write(input.bytes, 0, length, upload.size);
-      upload.size += length; this.staged += length;
-    } finally { upload.busy = false; }
+      if (length && await this.freeSpace(this.dir) < this.limits.free + length) throw new HyperAppError('diskFull');
+      if (!upload) {
+        await fsp.mkdir(this.dir, { recursive: true });
+        id = randomUUID();
+        upload = { path: path.join(this.dir, 'up-' + id), size: 0, type: input.type.slice(0, 200), handle: null, busy: false, taken: false };
+        this.uploads.set(id, upload);
+        upload.handle = await fsp.open(upload.path, 'wx');
+      }
+      upload.busy = true;
+      try {
+        if (this.closed || !upload.handle) throw new HyperAppError('cancelled');
+        await upload.handle.write(input.bytes, 0, length, upload.size);
+        upload.size += length; written = true;
+      } finally { upload.busy = false; }
+    } finally { if (!written) this.staged -= length; }
     return { upload: id!, size: upload.size };
   }
 
@@ -70,6 +75,11 @@ export class HyperAppTransfer {
       await upload.handle?.close().catch(() => {});
       await hyperAppRetry(() => fsp.rm(upload.path, { force: true })).catch(() => {});
     }
+  }
+
+  /** Deletes uploads no call took: the host renderer gave up on them (cancelled, or a later slice failed). */
+  async discard(ids: Iterable<string>) {
+    await this.release([...ids].filter(id => { const upload = this.uploads.get(id); return !!upload && !upload.taken && !upload.busy; }));
   }
 
   /** Registers result bytes the renderer may read once, front to back. */

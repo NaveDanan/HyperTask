@@ -10,7 +10,7 @@ const app: HyperAppIdentity = { id: 'app-1', name: 'Budget', mode: 'draft', work
 const card: HyperAppCard = { title: { key: 'hyperApps.cap.files.name' } };
 
 /** A main process stand-in: one session, uploads kept as bytes, calls answered by `handle` or echoed. */
-function setup(options: { handle?: (op: HyperAppCapabilityOp) => Reply; app?: HyperAppIdentity | undefined; slice?: number; noApi?: boolean } = {}) {
+function setup(options: { handle?: (op: HyperAppCapabilityOp) => Reply; app?: HyperAppIdentity | undefined; slice?: number; noApi?: boolean; gestureAge?: () => number | undefined } = {}) {
   const listeners = new Set<(event: HyperAppCapabilityEvent) => void>();
   const uploads = new Map<string, number[]>();
   const capability = vi.fn(async (op: HyperAppCapabilityOp): Promise<HyperAppCapabilityResult> => {
@@ -33,7 +33,7 @@ function setup(options: { handle?: (op: HyperAppCapabilityOp) => Reply; app?: Hy
   const channel = crypto.randomUUID();
   const forwarder = new HyperAppForwarder({
     api: options.noApi ? { onCapability } : { capability, onCapability }, channel, post, onState,
-    app: () => 'app' in options ? options.app : app, locale: () => 'he', gestureAge: () => 1234, slice: options.slice,
+    app: () => 'app' in options ? options.app : app, locale: () => 'he', gestureAge: options.gestureAge ?? (() => 1234), slice: options.slice,
   });
   const ops = (name?: HyperAppCapabilityOp['op']) => capability.mock.calls.map(call => call[0]).filter(op => !name || op.op === name);
   const emit = (event: HyperAppCapabilityEvent) => { for (const listener of listeners) listener(event); };
@@ -298,5 +298,24 @@ describe('HyperAppForwarder', () => {
     opening.resolve({ ok: true, value: { session: 's7' } });
     await flush();
     expect(t.ops('close')).toEqual([{ op: 'close', session: 's7' }]);
+  });
+
+  it('sends the press age from when the app asked, not from after the upload', async () => {
+    let age = 50_000;
+    const t = setup({ slice: 2, gestureAge: () => age, handle: op => { if (op.op === 'put') age = 10; return undefined; } });
+    await t.forwarder.call(request('files.save', { data: new Blob(['abcd']) }));
+    expect(t.ops('call')[0]).toMatchObject({ gestureAgeMs: 50_000 });
+  });
+
+  it('asks main to delete uploads a call gave up on before naming them', async () => {
+    let puts = 0;
+    const t = setup({ slice: 2, handle: op => op.op === 'put' && ++puts === 3 ? { ok: false, error: 'tooLarge' } : undefined });
+    const req = request('files.save', { data: new Blob(['abcdef']) });
+    await t.forwarder.call(req);
+    expect(t.replies()).toEqual([{ version: 1, channel: t.channel, id: req.id, ok: false, error: 'tooLarge' }]);
+    expect(t.ops('release')).toEqual([{ op: 'release', session: 's1', uploads: ['u1'] }]);
+    // A call that named its uploads leaves them to main.
+    await t.forwarder.call(request('files.save', { data: new Blob(['ab']) }));
+    expect(t.ops('release')).toHaveLength(1);
   });
 });

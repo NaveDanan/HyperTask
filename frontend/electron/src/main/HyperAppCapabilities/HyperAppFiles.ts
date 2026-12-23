@@ -14,9 +14,17 @@ import { hyperAppMain } from './HyperAppMain';
 const TEXT_TABLE_BYTES = 128 * 1024 * 1024;
 const FORMULA = /^[\s\uFEFF]*[=+@-]|^[\t\r\n]|^sep\s*=/i, NUMBER = /^-(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 
-/** TSV cells that would start a formula get a leading apostrophe (hyperBotSafeCsv does the same for CSV). */
+/**
+ * TSV cells that would start a formula get a leading apostrophe (hyperBotSafeCsv does the same for CSV); in a
+ * quoted cell it goes inside the quote. Rows end at CRLF, LF or a lone CR, as spreadsheets read them.
+ */
 export function hyperAppSafeTsv(source: string) {
-  return source.split(/(\r?\n)/).map((part, index) => index % 2 ? part : part.split('\t').map(cell => FORMULA.test(cell) && !NUMBER.test(cell) ? "'" + cell : cell).join('\t')).join('');
+  const guard = (cell: string) => {
+    const quoted = cell.startsWith('"'), body = quoted ? cell.slice(1) : cell;
+    if (!FORMULA.test(body) || NUMBER.test(quoted ? body.replace(/"$/, '') : body)) return cell;
+    return quoted ? '"\'' + body : "'" + cell;
+  };
+  return source.split(/(\r\n|\r|\n)/).map((part, index) => index % 2 ? part : part.split('\t').map(guard).join('\t')).join('');
 }
 
 const inside = (parent: string, child: string) => {

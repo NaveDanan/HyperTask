@@ -366,7 +366,9 @@ function HyperAppStudio({ scope, workspaceId, initial, template, home, persist, 
         <strong>{tr('hyperApps.confirm')}</strong>
         <button onClick={() => confirmDelete(false)}>{tr('hyperApps.cancel')}</button>
         <button className="text-destructive" disabled={files.loading || files.failed} onClick={async () => {
-          if (await files.clear({ commit: () => persist(app, true), rollback: () => persist(saved) })) { await lifecycle('forget'); home(); }
+          // Leave first, so the app's frame is gone and cannot write the deleted app back; main finishes the cleanup
+          // (an interrupted one resumes at the next start).
+          if (await files.clear({ commit: () => persist(app, true), rollback: () => persist(saved) })) { void lifecycle('forget'); home(); }
         }}>{tr('hyperApps.delete')}</button>
       </> : <>
         {capabilities && capability && <button onClick={() => showAccess(true)}><ShieldCheck />{tr('hyperApps.access.button')}</button>}

@@ -68,6 +68,7 @@ const OpSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('cancel'), session: uuid, id: uuid }),
   z.strictObject({ op: z.literal('answer'), session: uuid, ask: uuid, answer: z.enum(['allow', 'deny', 'other', 'dismiss']) }),
   z.strictObject({ op: z.literal('put'), session: uuid, upload: uuid.optional(), type: z.string().max(200), bytes: z.instanceof(Uint8Array) }),
+  z.strictObject({ op: z.literal('release'), session: uuid, uploads: z.array(uuid).max(64) }),
   z.strictObject({ op: z.literal('read'), session: uuid, handle: uuid, offset: z.number().int().min(0) }),
   z.strictObject({ op: z.enum(['commit', 'discard', 'forget', 'panel']), appId: uuid, workspaceId: workspace }),
   z.strictObject({ op: z.literal('revoke'), appId: uuid, workspaceId: workspace, grant: z.string().min(1).max(300) }),
@@ -406,7 +407,8 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
           if (answer === 'deny') throw new HyperAppError('denied');
           context.answer = answer === 'other' ? 'other' : 'allow';
         }
-        if (need.ask === 'once') running.grant = need.grant;
+        // A once grant is checked again before running, unless this call ran on the card's third answer, which stores nothing.
+        if (need.ask === 'once' && context.answer !== 'other') running.grant = need.grant;
       }
       leave = await enterLane(contract, signal);
       while (app.lock) await app.lock;
@@ -464,6 +466,7 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
       case 'cancel': { sessionFor(event, op.session).calls.get(op.id)?.controller.abort(new HyperAppError('cancelled')); return true; }
       case 'answer': { sessionFor(event, op.session).asks.get(op.ask)?.resolve(op.answer); return true; }
       case 'put': return sessionFor(event, op.session).transfer.put(op);
+      case 'release': { await sessionFor(event, op.session).transfer.discard(op.uploads); return true; }
       case 'read': return sessionFor(event, op.session).transfer.read(op.handle, op.offset);
       case 'commit': {
         const app = await appFor(op);

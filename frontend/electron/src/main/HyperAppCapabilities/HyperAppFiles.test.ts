@@ -57,6 +57,8 @@ describe('hyperAppSaveCopy', () => {
     await hyperAppSaveCopy(await staged('a\tb\n=SUM(A1)\t-3\n'), path.join(out, 'a.tsv'), support, signal());
     expect(await fsp.readFile(path.join(out, 'a.tsv'), 'utf8')).toBe("a\tb\n'=SUM(A1)\t-3\n");
     expect(hyperAppSafeTsv('-x\t-1.5e3\r\n+1')).toBe("'-x\t-1.5e3\r\n'+1");
+    // Quoted cells and rows that end at a lone CR are guarded too.
+    expect(hyperAppSafeTsv('"=1+2"\t"-4"\ra\r=HYPERLINK(1)')).toBe('"\'=1+2"\t"-4"\ra\r\'=HYPERLINK(1)');
   });
 
   it('writes nothing once the call was cancelled', async () => {

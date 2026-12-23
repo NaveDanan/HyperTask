@@ -117,6 +117,7 @@ export type HyperAppCapabilityOp =
   | { op: 'cancel'; session: string; id: string }
   | { op: 'answer'; session: string; ask: string; answer: 'allow' | 'deny' | 'other' | 'dismiss' }
   | { op: 'put'; session: string; upload?: string; type: string; bytes: Uint8Array }
+  | { op: 'release'; session: string; uploads: string[] }
   | { op: 'read'; session: string; handle: string; offset: number }
   | { op: 'commit' | 'discard' | 'forget' | 'panel'; appId: string; workspaceId: string }
   | { op: 'revoke'; appId: string; workspaceId: string; grant: string }

@@ -210,13 +210,23 @@ describe('capability calls from the frame', () => {
     } finally { await t.unmount(); delete document.documentElement.dataset.theme; }
   });
 
-  it('answers a second file pick with busy while the first is open', async () => {
-    const t = await mount(v1);
+  it('answers a second file pick with busy while the first is open in a version 3 app', async () => {
+    const t = await mount(v3, { app: identity });
     try {
       const first = await t.send('files.pick');
       expect(t.replyTo(first)).toBeUndefined();
       const second = await t.send('files.pick');
       expect(t.replyTo(second)).toEqual({ version: 1, channel: t.channel, id: second, ok: false, error: 'busy' });
+    } finally { await t.unmount(); }
+  });
+
+  it('keeps version 1 requests in order behind an open file pick', async () => {
+    const t = await mount(v1);
+    try {
+      const first = await t.send('files.pick');
+      const context = await t.send('context');
+      const second = await t.send('files.pick');
+      expect([t.replyTo(first), t.replyTo(context), t.replyTo(second)]).toEqual([undefined, undefined, undefined]);
     } finally { await t.unmount(); }
   });
 });
