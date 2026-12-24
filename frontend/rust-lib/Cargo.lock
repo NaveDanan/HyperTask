@@ -3529,12 +3529,14 @@ dependencies = [
  "serde_json",
  "strum 0.25.0",
  "strum_macros 0.25.2",
+ "tempfile",
  "tokio",
  "tokio-stream",
  "tracing",
  "unicode-segmentation",
  "uuid",
  "validator 0.18.1",
+ "zip 2.2.0",
 ]
 
 [[package]]
