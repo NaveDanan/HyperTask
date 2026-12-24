@@ -222,6 +222,8 @@ export class HyperAppForwarder {
 
   private event(event: HyperAppCapabilityEvent) {
     if (this.closed || !('session' in event) || event.session !== this.sessionId) return;
+    // Main closed it (quit, account switch): the next call opens a new one instead of answering unavailable.
+    if (event.type === 'closed') { this.session = undefined; this.sessionId = undefined; if (this.ask) { this.ask = undefined; this.emit(); } return; }
     if (event.type === 'ask') { this.ask = { id: event.ask, card: event.card }; this.emit(); }
     else if (event.type === 'askClose') { if (this.ask?.id === event.ask) { this.ask = undefined; this.emit(); } }
     else if (event.type === 'progress') {

@@ -41,3 +41,10 @@ it('keeps the port out of reach of app code that patches prototypes after the cl
     expect(channel.port1.sent).toEqual(['pointerdown', 'keydown']);
   } finally { FakePort.prototype.postMessage = original; vi.stubGlobal('KeyboardEvent', RealKeyboardEvent); }
 });
+
+it('counts a trusted file drop as a press', () => {
+  channel.port1.sent = [];
+  trusted(new Event('drop'));
+  dispatchEvent(new Event('drop'));
+  expect(channel.port1.sent).toEqual(['drop']);
+});

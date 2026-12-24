@@ -47,5 +47,5 @@ export function hyperAppMockScript(): string {
     `${JSON.stringify(method)}:[${JSON.stringify(contract.id)},(${String(mock)})]`));
   return `const hyperMock=(()=>{const states=Object.create(null),mocks={${entries.join(',')}};`
     + 'return (method,args)=>{if(!Object.hasOwn(mocks,method))return undefined;const [id,mock]=mocks[method];'
-    + 'try{const value=mock(args,states[id]??=Object.create(null));return value===undefined?null:value;}catch{return null;}};})();';
+    + 'try{const value=mock(args,states[id]??=Object.create(null),method);return value===undefined?null:value;}catch{return null;}};})();';
 }

@@ -177,8 +177,9 @@ function HyperAppStudio({ scope, workspaceId, initial, template, home, persist, 
   };
   // Delete offers to save the app's files first when the files capability lists any (docs/HYPER_CAPABILITIES.md).
   const [filesFirst, setFilesFirst] = useState(false);
+  const [filesFailed, setFilesFailed] = useState(false);
   useEffect(() => {
-    setFilesFirst(false);
+    setFilesFirst(false); setFilesFailed(false);
     if (!deleting || !capability || !capabilitiesRef.current) return;
     let live = true;
     void capability({ op: 'panel', appId: initial.id, workspaceId }).then(result => {
@@ -368,6 +369,8 @@ function HyperAppStudio({ scope, workspaceId, initial, template, home, persist, 
       </select>}
       {editing ? <>
         <span className="ha-muted">{tr('hyperApps.local')}</span>
+        {/* Answers given while editing can be changed here too, before Save app. */}
+        {capabilities && capability && <button onClick={() => showAccess(true)}><ShieldCheck />{tr('hyperApps.access.button')}</button>}
         <button className="ha-solid" disabled={busy || !app.source} onClick={async () => {
           if (await files.save({ commit: () => persist(app), rollback: () => persist(saved, !saved.source) })) {
             setSaved(app);
@@ -382,8 +385,13 @@ function HyperAppStudio({ scope, workspaceId, initial, template, home, persist, 
       </> : deleting ? <>
         <strong>{tr('hyperApps.confirm')}</strong>
         <button onClick={() => confirmDelete(false)}>{tr('hyperApps.cancel')}</button>
-        {filesFirst && <button onClick={() => void capability?.({ op: 'act', appId: initial.id, workspaceId, capability: 'files', row: '*', action: 'saveAll' }).catch(() => {})}>
-          {tr('hyperApps.access.saveFilesFirst')}</button>}
+        {filesFirst && <button onClick={async () => {
+          setFilesFailed(false);
+          // A save that skipped or lost files answers an error: say so, since Delete would lose them.
+          const result = await capability?.({ op: 'act', appId: initial.id, workspaceId, capability: 'files', row: '*', action: 'saveAll' }).catch(() => undefined);
+          setFilesFailed(!result?.ok);
+        }}>{tr('hyperApps.access.saveFilesFirst')}</button>}
+        {filesFailed && <span role="alert" className="text-destructive">{tr('hyperApps.access.saveFilesFailed')}</span>}
         <button className="text-destructive" disabled={files.loading || files.failed} onClick={async () => {
           // Leave first, so the app's frame is gone and cannot write the deleted app back; main finishes the cleanup
           // (an interrupted one resumes at the next start).

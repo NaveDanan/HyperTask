@@ -48,7 +48,8 @@ export interface HyperAppMethodSpec {
  * The checkers' stand-in for a method. It is turned into source text with `toString()`, so it must be a
  * self-contained arrow function: no imports, no outer variables. `state` lives as long as the checker page.
  */
-export type HyperAppMock = (args: any, state: Record<string, any>) => unknown;
+/** A checker stand-in for one method. `method` names it, so one function can serve several methods. */
+export type HyperAppMock = (args: any, state: Record<string, any>, method: string) => unknown;
 
 export interface HyperAppContract<M extends Record<string, HyperAppMethodSpec> = Record<string, HyperAppMethodSpec>> {
   id: HyperAppCapabilityId;
@@ -98,7 +99,8 @@ export interface HyperAppPanelRow {
 }
 
 export type HyperAppMode = 'saved' | 'draft' | 'preview';
-export interface HyperAppGrantView { grant: string; state: 'allow' | 'deny'; at: number; label: HyperAppText }
+/** `draft`: given while the app is being edited; kept on Save app, dropped on Cancel. */
+export interface HyperAppGrantView { grant: string; state: 'allow' | 'deny'; at: number; label: HyperAppText; draft?: boolean }
 export interface HyperAppPanel {
   usage: number;
   grants: HyperAppGrantView[];
@@ -119,7 +121,8 @@ export type HyperAppCapabilityOp =
   | { op: 'put'; session: string; upload?: string; type: string; bytes: Uint8Array }
   | { op: 'release'; session: string; uploads: string[] }
   | { op: 'read'; session: string; handle: string; offset: number }
-  | { op: 'commit' | 'discard' | 'forget' | 'panel'; appId: string; workspaceId: string }
+  | { op: 'commit' | 'discard' | 'forget'; appId: string; workspaceId: string }
+  | { op: 'panel'; appId: string; workspaceId: string; locale?: 'he' | 'en-US' }
   | { op: 'revoke'; appId: string; workspaceId: string; grant: string }
   | { op: 'act'; appId: string; workspaceId: string; capability: HyperAppCapabilityId; row: string; action: string; value?: string };
 
@@ -129,4 +132,6 @@ export type HyperAppCapabilityEvent =
   | { type: 'askClose'; session: string; ask: string }
   | { type: 'progress'; session: string; id: string; fraction?: number; label?: HyperAppText; data?: unknown }
   | { type: 'event'; session: string; event: string; data: unknown }
+  /** Main closed this session (quit, account switch, Delete): the next call opens a new one. */
+  | { type: 'closed'; session: string }
   | { type: 'dirty'; appId: string; value: boolean };

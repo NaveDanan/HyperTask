@@ -57,7 +57,8 @@ export const hyperAppReminders = hyperAppContract({
 - **`manifest`** entries become exports of the `hyper` module. `hidden: true` keeps an export working but out of the
   model's list.
 - **`mock`** is turned into source text for the checkers' host page, so it must be a self-contained arrow function:
-  no imports, no outer variables. `state` is one object per capability that lives as long as the checker page.
+  no imports, no outer variables. It is called as `(args, state, method)`: `state` is one object per capability that lives
+  as long as the checker page, and `method` names the method, so one function can serve several.
   Returning `undefined` answers `null`.
 - A method declared in a contract is **served**: the host requires a handler for it, and the app client builds
   `hyper.<area>.<verb>` for it. Declaring a method is what switches it on in apps (section 6).
@@ -101,6 +102,7 @@ dialog, the network, a worker) and before every side effect.
 | `{ask:'every', card, gesture?}` | asks with `card` for every call |
 
 `gesture.on: 'call'` requires the recent click for every call; `'prompt'` only when a question would be shown.
+A click, Enter or Space, or a file dropped on the app counts; only events the browser marks as the person's do.
 `prepared` is passed to `run` unchanged (for example, what the card showed). The card's third button
 (`card.other`) runs the call with `call.answer === 'other'`.
 
@@ -119,6 +121,9 @@ Calls waiting on the same grant share one card. Closing the card refuses the cal
 
 ### Lifecycle hooks
 
+`commit`, `discard`, `forget`, `revoked` and `act` get the store with `emit(event, data)`, which reaches every open
+session of the app (none during Delete and quit, which close them first).
+
 | Hook | When |
 |---|---|
 | `commit(app)` | Save app: make the draft's state the app's. Safe to retry |
@@ -127,7 +132,7 @@ Calls waiting on the same grant share one card. Closing the card refuses the cal
 | `forget(app)` | the app was deleted: remove state kept outside `app.dir` |
 | `usage(app)` | bytes on disk |
 | `revoked(app, grant)` | a stored answer was removed in the access panel |
-| `panel(app)` / `act(app, row, action, value?)` | rows and actions in the access panel. When the files section has rows, Delete offers "Save files first", which calls `act(app, '*', 'saveAll')` on the files capability |
+| `panel(app, locale)` / `act(app, row, action, value?)` | rows and actions in the access panel, in the panel's language. When the files section has rows, Delete offers "Save files first", which calls `act(app, '*', 'saveAll')` on the files capability; an `act` that throws shows a failure, so `saveAll` throws when it did not save every file |
 | `start({dir})` / `stop()` | an account is signed in / quit or account switch |
 
 ### Services (`HyperAppServices`)
@@ -197,7 +202,7 @@ A failed call answers `{ok:false, error:<code>}` and the SDK rejects with an Err
 
 | Code | Meaning |
 |---|---|
-| `unavailable` | method not served here, session gone, or signed out / workspace changed |
+| `unavailable` | method not served here, session gone, or signed out / workspace changed. When main closes a session (quit, account switch) it tells the window, and the next call opens a new one |
 | `badRequest` | the arguments failed the schema or the message was malformed |
 | `denied` | the person refused, or a stored refusal |
 | `needsClick` | the method needs a recent click in the app |
@@ -223,7 +228,8 @@ A capability adds its own codes freely (`throw new HyperAppError('dbFull')`).
 ## 10. Host interface
 
 The access panel (the shield button on an app) lists what the app may do, the disk it uses, the answers it was given
-with Remove access / Ask again, and each capability's `panel` rows. The consent bar above the frame shows one question
+with Remove access / Ask again (answers given while editing are marked as not saved yet, and the panel is open while
+editing too), and each capability's `panel` rows. The consent bar above the frame shows one question
 at a time per app, with buttons that ignore clicks for the first 600 ms.
 
 ## 11. Capabilities

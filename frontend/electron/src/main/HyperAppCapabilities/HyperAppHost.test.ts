@@ -18,7 +18,8 @@ const once = (grant = 'test:one'): HyperAppNeed => ({ ask: 'once', grant, label,
 type Run = (args: any, call: HyperAppCall) => unknown;
 const behavior: { run: Run; started: number } = { run: () => 'done', started: 0 };
 const ran = vi.fn();
-const lifecycle = { commit: vi.fn(async () => {}), discard: vi.fn(async () => {}), forget: vi.fn(async () => {}), start: vi.fn(), stop: vi.fn() };
+const hook = () => vi.fn(async (..._args: any[]): Promise<void> => {});
+const lifecycle = { commit: hook(), discard: hook(), forget: hook(), revoked: hook(), act: hook(), panel: vi.fn(async (..._args: any[]): Promise<never[]> => []), start: vi.fn(), stop: vi.fn() };
 
 const contract = hyperAppContract({
   id: 'ai',
@@ -455,6 +456,33 @@ describe('lifecycle', () => {
     await first;
     const panel = await op({ op: 'panel', appId, workspaceId: 'w1' });
     expect(panel).toMatchObject({ ok: true, value: { usage: 0, grants: [{ grant: 'test:one', state: 'deny', label }], sections: [] } });
+  });
+
+  it('gives lifecycle hooks and act an emit that reaches the app', async () => {
+    const session = await open();
+    lifecycle.commit.mockImplementationOnce(async app => { app.emit('saved', 1); });
+    lifecycle.act.mockImplementationOnce(async app => { app.emit('acted', 2); });
+    expect(await op({ op: 'commit', appId, workspaceId: 'w1' })).toEqual({ ok: true, value: true });
+    expect(await op({ op: 'act', appId, workspaceId: 'w1', capability: 'ai', row: 'r', action: 'a' })).toEqual({ ok: true, value: true });
+    expect(sender.events).toContainEqual({ type: 'event', session, event: 'saved', data: 1 });
+    expect(sender.events).toContainEqual({ type: 'event', session, event: 'acted', data: 2 });
+  });
+
+  it('lists answers given while editing as not saved yet, and passes the panel its language', async () => {
+    const session = await open();
+    const drafted = call(session, 'test.once', {}, { mode: 'draft' });
+    await answer(session, 'deny');
+    await drafted;
+    expect(await op({ op: 'panel', appId, workspaceId: 'w1', locale: 'he' })).toMatchObject({ ok: true, value: { grants: [{ grant: 'test:one', state: 'deny', label, draft: true }] } });
+    expect(lifecycle.panel).toHaveBeenLastCalledWith(expect.objectContaining({ appId }), 'he');
+    expect(await op({ op: 'revoke', appId, workspaceId: 'w1', grant: 'test:one' })).toEqual({ ok: true, value: true });
+    expect(await op({ op: 'panel', appId, workspaceId: 'w1' })).toMatchObject({ ok: true, value: { grants: [] } });
+  });
+
+  it('tells the window when main closed its session', async () => {
+    const session = await open();
+    await host.stop();
+    expect(sender.events).toContainEqual({ type: 'closed', session });
   });
 
   it('refuses a draft call whose upload began before Save app', async () => {
