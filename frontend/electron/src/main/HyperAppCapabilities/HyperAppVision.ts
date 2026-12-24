@@ -342,7 +342,8 @@ export const hyperAppVisionModule = (options: { model?: HyperVisionModelSpec; ru
         filters: [{ name: 'ONNX', extensions: ['onnx'] }], properties: ['openFile', 'dontAddToRecent'],
       });
       controller.signal.throwIfAborted();
-      if (chosen.canceled || !chosen.filePaths[0]) throw new HyperAppError('denied');
+      // Closed without a choice: like a card closed without an answer.
+      if (chosen.canceled || !chosen.filePaths[0]) throw new HyperAppError('dismissed');
       return models.adopt(chosen.filePaths[0], controller.signal, report);
     })().finally(() => { if (fetching === job) fetching = undefined; });
     // Followers handle the outcome; this keeps an unfollowed failure from being reported as unhandled.

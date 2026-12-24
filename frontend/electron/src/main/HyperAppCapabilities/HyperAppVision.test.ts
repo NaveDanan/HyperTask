@@ -309,8 +309,8 @@ describe('vision.cutout through the host', () => {
     electron.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
     const first = await call(), second = await call();
     await answer((await asked()).ask, 'other');
-    expect(await first.reply).toEqual({ ok: false, error: 'denied' });
-    expect(await second.reply).toEqual({ ok: false, error: 'denied' });
+    expect(await first.reply).toEqual({ ok: false, error: 'dismissed' });
+    expect(await second.reply).toEqual({ ok: false, error: 'dismissed' });
     expect(electron.showOpenDialog).toHaveBeenCalledTimes(1);
     sender.events = [];
     const chosen = path.join(dir, 'isnet.onnx');

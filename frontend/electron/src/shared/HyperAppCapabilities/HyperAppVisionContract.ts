@@ -37,7 +37,7 @@ export const hyperAppVision = hyperAppContract({
   // One image at a time across all apps: the model needs about a gigabyte while it works.
   concurrency: 1,
   manifest: [
-    { name: 'removeBackground', signature: 'removeBackground(source:Blob|HTMLCanvasElement|string data: or blob: URL): Promise<Blob> (PNG with transparent background, same size, on this device; rejects when unavailable, so catch it)' },
+    { name: 'removeBackground', hidden: false, signature: 'removeBackground(source:Blob|HTMLCanvasElement|string data: or blob: URL): Promise<Blob> (PNG with transparent background, same size, on this device; rejects when unavailable, so catch it)' },
   ],
   prompt: [
     "Background removal (import { removeBackground, can } from 'hyper'): `await removeBackground(image)` resolves a PNG Blob of the same size with the background made transparent. It runs on this computer.",
