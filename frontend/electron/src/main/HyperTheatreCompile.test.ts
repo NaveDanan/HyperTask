@@ -138,6 +138,12 @@ describe('hyperTheatreCompile', () => {
     expect(by(8)).toEqual([expect.objectContaining({ code: 'import', severity: 'error', message: `<Chip> is not defined: import it or declare it in App.tsx. 'hyper' has "Badge".` })]);
   });
 
+  it('refuses a database table read as a plain storage key', async () => {
+    const result = await compile({ 'App.tsx': "import { Stage, useCollection, useTable } from 'hyper';\nexport default function App() {\n  const a = useCollection('db:books');\n  const b = useTable('books', { fields: { title: 'text' } });\n  return <Stage>{a.items.length + b.rows.length}</Stage>;\n}\n" });
+    expect(result.diagnostics.filter(item => item.severity === 'error').map(item => `${item.line} ${item.message}`))
+      .toEqual([`3 "db:books" is the saved name of useTable('books'). Read it with useTable('books', { fields }), not useCollection.`]);
+  });
+
   it('warns about icon names Lucide lacks and children a component does not show, and accepts hyper types', async () => {
     const result = await compile({ 'App.tsx': [
       "import { Stage, Icon, Button, Stat, Card, Tabs, type HyperFile } from 'hyper';",

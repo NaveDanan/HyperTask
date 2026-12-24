@@ -40,8 +40,8 @@ const PACKAGE_HINTS: [RegExp, string][] = [
   [/^motion$|^motion\//, "Import motion and AnimatePresence from 'motion/react' or 'hyper'."],
   [/^canvas-confetti$|^react-confetti/, "Use celebrate() from 'hyper'."],
   [/^react-dom(\/client)?$/, "Do not mount the app: App.tsx only needs `export default function App()`; the host renders it."],
-  [/^zustand$|^jotai$|^redux|^@reduxjs\//, "Keep state in React, and saved data in useCollection or useStored from 'hyper'."],
-  [/^axios$|^swr$|^@tanstack\//, 'Apps cannot fetch directly. Keep data in useCollection or useStored.'],
+  [/^zustand$|^jotai$|^redux|^@reduxjs\//, "Keep state in React, records in useTable and settings in useStored from 'hyper'."],
+  [/^axios$|^swr$|^@tanstack\//, 'Apps cannot fetch directly. Keep records in useTable and settings in useStored.'],
 ];
 /** Common invented hyper names mapped to the real export (edit distance cannot find these). */
 const HYPER_ALIASES: Record<string, string> = {
@@ -50,7 +50,7 @@ const HYPER_ALIASES: Record<string, string> = {
   HStack: 'Row', Flex: 'Row', Header: 'Hero', PageHeader: 'Hero', Title: 'Hero', Page: 'Stage', Layout: 'Stage', Screen: 'Stage', App: 'Stage', Panel: 'Card', Section: 'Card', Tile: 'Card',
   Metric: 'Stat', KPI: 'Stat', StatCard: 'Stat', Tag: 'Badge', Chip: 'Badge', Pill: 'Badge', ProgressBar: 'Progress', ProgressRing: 'Ring', Gauge: 'Ring', Counter: 'CountUp',
   EmptyState: 'Empty', Placeholder: 'Empty', FadeIn: 'Reveal', Animate: 'Reveal', BarChart: 'Chart', LineChart: 'Chart', PieChart: 'Chart', DonutChart: 'Chart', AreaChart: 'Chart',
-  useStorage: 'useStored', useLocalStorage: 'useStored', usePersistentState: 'useStored', useStore: 'useCollection', useList: 'useCollection', useRecords: 'useCollection',
+  useStorage: 'useStored', useLocalStorage: 'useStored', usePersistentState: 'useStored', useStore: 'useCollection', useList: 'useCollection', useRecords: 'useTable', useDatabase: 'useTable',
   useClock: 'useNow', useTime: 'useNow', notify: 'toast', showToast: 'toast', confirm: 'confirmAction', confetti: 'celebrate', playSound: 'play', clsx: 'cn', classNames: 'cn',
   ...hyperAppCapabilityAliases(),
 };
@@ -544,6 +544,9 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
         if (!Object.hasOwn(KEY_HOOKS, name)) return;
         const key = t.isStringLiteral(first) ? first.value : t.isTemplateLiteral(first) && first.expressions.length === 0 ? first.quasis[0].value.cooked : undefined;
         if (first) protectedStrings.add(first);
+        // 'db:books' is how useTable('books') is saved; useCollection('db:books') would read an empty list instead.
+        const owner = typeof key === 'string' && !KEY_HOOKS[name] ? Object.entries(KEY_HOOKS).find(([, prefix]) => prefix && key.startsWith(prefix)) : undefined;
+        if (owner) { diagnostic('export', lineAt(path.node), `"${key}" is the saved name of ${owner[0]}('${key!.slice(owner[1].length)}'). Read it with ${owner[0]}('${key!.slice(owner[1].length)}', { fields }), not ${name}.`); return; }
         if (typeof key === 'string' && key && !key.startsWith('_') && !facts.keys.includes(KEY_HOOKS[name] + key)) facts.keys.push(KEY_HOOKS[name] + key);
       },
       ImportExpression(path: Path) { dynamicImport(path.node); },

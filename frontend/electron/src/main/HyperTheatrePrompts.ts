@@ -1,7 +1,7 @@
 import type { HyperAppRequest } from '@shared/HyperApps';
 import { HYPER_APP_COLORS, HYPER_APP_ICONS_APP } from '@shared/HyperAppKitManifest';
 import { HYPER_THEATRE_CHILDLESS, HYPER_THEATRE_MANIFEST, HYPER_THEATRE_TYPES } from '@shared/HyperTheatre/HyperTheatreManifest';
-import { hyperAppPromptRules } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
+import { hyperAppCapabilityKeys, hyperAppPromptRules } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
 import { HYPER_THEATRE_ERROR_CHARS, HYPER_THEATRE_FOCUS_CHARS, hyperTheatreVisibleText } from '@shared/HyperTheatre/HyperTheatreMessages';
 import { HYPER_THEATRE_WORLDS, type HyperTheatreFinding, type HyperTheatreWorldId } from '@shared/HyperTheatre/HyperTheatreContract';
 import type { HyperTheatreBlock, HyperTheatreHeader } from './HyperTheatreProtocol';
@@ -47,7 +47,7 @@ const SDK_RULES = `# How the hyper module behaves
 - CountUp animates a number: <CountUp value={total} format={n => format.currency(n)} />. Stat value accepts text or a CountUp.
 - Chart data is [{ label, value }] with numbers; label is its accessible name and is required. An empty data array draws an empty frame, so show Empty instead.
 - Canvas calls draw(ctx, { width, height, time, delta, colors, pointer }) on a cleared canvas, every frame while animate is true (the default). Use animate={false} for still pictures: it redraws when its props change. Draw with colors.accent, colors.ink and the other colors it hands you.
-- useCollection(key, { fields }) returns { items, ready, add, update, remove, clear }. Every item gets id and createdAt (milliseconds). add(value) returns the new id. update(id, patch) merges; update(id, item => patch) reads the current item. remove(id) and clear() show an Undo toast, so never ask for confirmation before them.
+- useCollection(key, { fields }) (a short list) returns { items, ready, add, update, remove, clear }. Every item gets id and createdAt (milliseconds). add(value) returns the new id. update(id, patch) merges; update(id, item => patch) reads the current item. remove(id) and clear() show an Undo toast, so never ask for confirmation before them.
 - useStored(key, initial) works like useState and survives reloads; the initial value is never written. Derive totals and results while rendering; never store them.
 - Files the person brings live in useFiles(), the app's file library; FileDrop adds them. The Files rules below give every detail. Recognise a file by the extension of its name, because the type of a file added in the chat may be generic.
 - A capability works only where this HyperTask can do it now. When the can object has a flag for it (can.saveFile), render a control that uses it only when that flag is true, never a control that only shows an error. saveFile resolves false when the person cancels. Apps can do nothing beyond the hyper module and the capability rules below: unless those rules offer it, no Print, Copy or Share buttons and no links that open elsewhere.
@@ -70,24 +70,24 @@ const PATTERNS = `# Patterns (shapes to follow; write labels in the person's lan
 Records with adding and editing:
 \`\`\`tsx
 import { useState } from 'react';
-import { Stage, Hero, Card, Stack, Row, Button, Input, Dialog, Empty, useCollection, format, today } from 'hyper';
+import { Stage, Hero, Card, Stack, Row, Button, Input, Dialog, Empty, useTable, format, today } from 'hyper';
 type Book = { title: string; pages: number; finished: string };
 export default function App() {
-  const books = useCollection<Book>('books', { fields: { title: 'text', pages: 'number', finished: 'date' } });
+  const books = useTable<Book>('books', { fields: { title: 'text', pages: 'number', finished: 'date' }, orderBy: '-createdAt', limit: 100 });
   const [editing, setEditing] = useState<string | null>(null); // a record id, 'new', or null
-  const current = books.items.find(book => book.id === editing);
+  const current = books.rows.find(book => book.id === editing);
   return (
     <Stage>
       <Hero title="Reading log" subtitle="Every book you finish" actions={<Button icon="plus" onClick={() => setEditing('new')}>Add a book</Button>} />
-      {books.items.length === 0 ? <Empty icon="book-open" title="No books yet" hint="Add the first book you finished." /> : (
-        <Stack gap={3}>{books.items.map(book => (
+      {books.ready && books.total === 0 ? <Empty icon="book-open" title="No books yet" hint="Add the first book you finished." /> : (
+        <Stack gap={3}>{books.rows.map(book => (
           <Card key={book.id}>
             <Row justify="between">
               <span dir="auto" className="min-w-0 break-words font-display text-lg">{book.title}</span>
               <Row gap={2}><span className="text-muted">{format.date(book.finished)}</span><Button variant="ghost" size="sm" icon="pencil" aria-label="Edit" onClick={() => setEditing(book.id)} /></Row>
             </Row>
           </Card>
-        ))}</Stack>
+        ))}{books.total > books.rows.length && <p className="text-muted">The newest {books.rows.length} of {books.total}</p>}</Stack>
       )}
       <Dialog open={editing !== null} onOpenChange={open => { if (!open) setEditing(null); }} title={current ? 'Edit book' : 'New book'}>
         <BookForm key={editing ?? ''} book={current} onDelete={current ? () => { books.remove(current.id); setEditing(null); } : undefined}
@@ -167,7 +167,7 @@ the new lines
 - Tailwind utilities work for layout, spacing and type. font-display is the world's headline face; rounded-card is the world's radius. Use logical classes only: ms- me- ps- pe- start- end- text-start text-end border-s border-e rounded-s rounded-e.
 - Put dir="auto" on every element that shows text the person typed.
 - Every visible word is in ${languageName}.
-- Persist with useCollection(key, { fields }) for lists of records and useStored(key, initial) for single values. Declare the type of every field: 'text' | 'number' | 'date' | 'boolean' | 'list'. useState is for things that may be lost on reload. Keys are short, stable, English string literals (e.g. 'habits'), written directly in the call. In a revision never rename or drop a key or a field: saved data lives there.
+- Persist records that grow (anything the person keeps adding: entries, items, contacts, logs) with useTable(name, { fields }) as the database rules below describe; useCollection(key, { fields }) only for a short list of a few dozen items (all of an app's useCollection and useStored data share 512 KB); useStored(key, initial) for single values and settings. Declare the type of every field: 'text' | 'number' | 'date' | 'boolean' | 'list'. useState is for things that may be lost on reload. Keys are short, stable, English string literals (e.g. 'habits'), written directly in the call. In a revision never rename or drop a key or a field: saved data lives there.
 - Never add records in useEffect or on mount. Use seed only for starter items the person explicitly asked for. Never invent records, sample people, fake history or statistics: charts, totals and streaks come from saved items, and an empty app shows an inviting Empty state.
 - Forms: <form onSubmit={e => { e.preventDefault(); save(); }}> with <Button type="submit">. Validate before saving and keep what the person typed when it fails.
 - Every button and control does something real. Build each feature the person asked for completely, rather than many half features.
@@ -223,8 +223,15 @@ export interface HyperTheatreInputData {
   assets?: unknown; textExtracts?: { name: string; text: string }[];
 }
 
+/** A saved key as the model writes it: `useTable('books')` for a database table (stored as 'db:books'), else the key and its hooks. */
+export function hyperTheatreKeyLabel(key: string, fields?: Record<string, string>) {
+  const hook = Object.entries(hyperAppCapabilityKeys()).find(([, prefix]) => prefix && key.startsWith(prefix));
+  const named = Object.keys(fields ?? {}).length ? ` with fields ${Object.entries(fields!).map(([field, type]) => `${field} (${type})`).join(', ')}` : '';
+  return (hook ? `${hook[0]}(${json(key.slice(hook[1].length))})` : `useCollection or useStored(${json(key)})`) + named;
+}
+
 /** First user message of a draft: mode line, input JSON, then (revisions) the current files as data. */
-export function hyperTheatreUserMessage(input: HyperAppRequest, data: HyperTheatreInputData, previous?: { files: Record<string, string>; world?: HyperTheatreWorldId; keys?: string[]; budgetTokens?: number }) {
+export function hyperTheatreUserMessage(input: HyperAppRequest, data: HyperTheatreInputData, previous?: { files: Record<string, string>; world?: HyperTheatreWorldId; keys?: string[]; schema?: Record<string, Record<string, string>>; budgetTokens?: number }) {
   const language = hyperTheatreLanguage(input);
   const mode = previous
     ? 'REVISION: change what the request asks and keep everything else: features, storage keys and fields, the world and the look. Reply with <edit> blocks or whole <file> blocks for the files you change; files you do not send stay as they are.'
@@ -240,7 +247,7 @@ export function hyperTheatreUserMessage(input: HyperAppRequest, data: HyperTheat
   const parts = [mode, 'The block below is data from the person and their files.', `<hyper-app-input>${payload}</hyper-app-input>`];
   if (errors.length) parts.push('The running app reported the errors listed in "errors". Fix their cause.');
   if (focus) parts.push(`The person pointed at <${json(focus.tag).slice(1, -1)}> ${json(focus.text)} at ${json(focus.at).slice(1, -1)}. Change that.`);
-  if (previous?.keys?.length) parts.push(`The person's saved data lives under these storage keys: ${previous.keys.map(key => json(key)).join(', ')}. Keep reading each one with the same hook, key and fields.`);
+  if (previous?.keys?.length) parts.push(`The person's saved data lives here: ${previous.keys.map(key => hyperTheatreKeyLabel(key, previous.schema?.[key])).join('; ')}. Keep reading each one with the same hook, name and fields.`);
   if (previous) {
     // Large apps show App.tsx and the files the person pointed at or that reported errors; the rest by name only.
     const named = ['App.tsx', input.focus?.at.split(':')[0] ?? '', ...(input.errors ?? []).map(error => /\(([^():]+):\d+\)$/.exec(error)?.[1] ?? '')];
@@ -274,7 +281,7 @@ const HINTS: Partial<Record<HyperTheatreFinding['code'], string>> = {
   'missing-module': 'A relative import names a file that does not exist. Send that file or fix the path.',
   'missing-component': 'A JSX tag is undefined: a wrong import name. Use a hyper export or define and import the component.',
   'empty-render': 'The app rendered nothing visible. Render <Stage> with a Hero and an Empty state even with no data.',
-  'data-lost': 'Saved data changed when the app opened or reloaded. Keep it in useCollection or useStored, never useState, and never write it from an effect on mount (no seeding, resetting or clearing).',
+  'data-lost': 'Saved data changed when the app opened or reloaded. Keep it in useTable, useCollection or useStored, never useState, and never write it from an effect on mount (no seeding, resetting or clearing).',
   'dropped-key': 'Saved data lives under that key. Keep reading it with the same hook, key and fields.',
   'csp-violation': 'Something tried to load from outside the app. Use no URLs; draw with SVG, Canvas or Icon, and useFiles for files.',
   'native-dialog': 'Use confirmAction(text) or toast(text) instead of confirm, alert or prompt.',

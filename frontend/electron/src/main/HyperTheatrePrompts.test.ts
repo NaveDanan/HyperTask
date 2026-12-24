@@ -89,9 +89,10 @@ describe('user messages', () => {
     // Only the text the Point chip shows in full.
     expect(hyperTheatreUserMessage({ ...input, focus: { at: 'App.tsx:2', tag: 'button', text: 'Save '.padEnd(40, '.') + 'saved data' } }, {})).not.toContain('saved data');
   });
-  it('names the storage keys a revision must keep', () => {
-    const text = hyperTheatreUserMessage(input, {}, { files: { 'App.tsx': 'x\n' }, keys: ['books', 'goal'] });
-    expect(text).toContain('saved data lives under these storage keys: "books", "goal"');
+  it('names the saved data a revision must keep, a database table by the hook that reads it', () => {
+    const text = hyperTheatreUserMessage(input, {}, { files: { 'App.tsx': 'x\n' }, keys: ['db:books', 'goal'], schema: { 'db:books': { title: 'text', pages: 'number' }, goal: {} } });
+    expect(text).toContain('saved data lives here: useTable("books") with fields title (text), pages (number); useCollection or useStored("goal"). Keep reading each one with the same hook, name and fields.');
+    expect(text).not.toContain('"db:books"');
   });
   it('fits a large app into the window, keeping App.tsx and the files the request names', () => {
     const big = 'const x = 1;\n'.repeat(4000);

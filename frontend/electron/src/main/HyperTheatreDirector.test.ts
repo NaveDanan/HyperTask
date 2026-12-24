@@ -155,7 +155,7 @@ describe('buildHyperTheatre', () => {
     const published = parse(result.app);
     expect(published.files['App.tsx']).toContain("useCollection('books')");
     expect(published).toMatchObject({ name: 'Shelf', world: 'paper', schema: { books: { title: 'text' } } });
-    expect(h.engine.requests[0]!.messages[1]!.content).toContain('saved data lives under these storage keys: "books"');
+    expect(h.engine.requests[0]!.messages[1]!.content).toContain('saved data lives here: useCollection or useStored("books") with fields title (text).');
   });
 
   it('publishes a revision that only renames the app through its header', async () => {
@@ -170,7 +170,7 @@ describe('buildHyperTheatre', () => {
       schema: (Object.values(candidate.files).join('\n').includes('NAMEFIELD') ? { books: { name: 'text' } } : { books: { title: 'text' } }) as HyperTheatreCheckResult['schema'] });
     const h = run([edit('<Stage>x</Stage>', '<Stage>NAMEFIELD</Stage>'), 'The person asked for it.'], { previous, checker: renaming });
     const result = await h.result;
-    expect(h.engine.requests[1]!.messages[1]!.content).toContain('no longer reads the text field "title" of "books"');
+    expect(h.engine.requests[1]!.messages[1]!.content).toContain('no longer reads the text field "title" of useCollection or useStored("books")');
     expect(parse(result.app).schema).toEqual({ books: { name: 'text' } });
   });
 

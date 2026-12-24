@@ -21,7 +21,7 @@ import {
   type HyperTheatreBlock, type HyperTheatreHeader, type HyperTheatreReply,
 } from './HyperTheatreProtocol';
 import {
-  hyperTheatreContinueMessage, hyperTheatreLanguage, hyperTheatrePolishMessage, hyperTheatreRepairMessage, hyperTheatreReplySoFar,
+  hyperTheatreContinueMessage, hyperTheatreKeyLabel, hyperTheatreLanguage, hyperTheatrePolishMessage, hyperTheatreRepairMessage, hyperTheatreReplySoFar,
   hyperTheatreSystemPrompt, hyperTheatreUserMessage, type HyperTheatreLanguage,
 } from './HyperTheatrePrompts';
 
@@ -223,12 +223,12 @@ export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperA
         result = { blocking: [...checked.blocking], warnings: [...checked.warnings], schema: checked.schema ?? {}, shots: checked.shots ?? [] };
         const kept = new Set([...compiled.keys, ...Object.keys(result.schema)]);
         for (const key of previousKeys) if (!key.startsWith('_') && !kept.has(key))
-          result.blocking.push({ code: 'dropped-key', detail: `The app no longer reads the storage key "${key}", where the person's saved data lives. Keep reading it with the same hook, key and fields.` });
+          result.blocking.push({ code: 'dropped-key', detail: `The app no longer reads ${hyperTheatreKeyLabel(key, previous?.schema?.[key])}, where the person's saved data lives. Keep reading it with the same hook, name and fields.` });
         // A renamed field hides the values saved records keep; a warning, since the person may have asked to remove it.
         for (const [key, fields] of Object.entries(previous?.schema ?? {})) {
           const now = result.schema[key];
           if (now && !key.startsWith('_')) for (const [field, type] of Object.entries(fields)) if (now[field] !== type)
-            result.warnings.push({ code: 'dropped-key', detail: `The app no longer reads the ${type} field "${field}" of "${key}", where saved records keep their values. Keep it with the same name and type, unless the person asked to remove it.` });
+            result.warnings.push({ code: 'dropped-key', detail: `The app no longer reads the ${type} field "${field}" of ${hyperTheatreKeyLabel(key)}, where saved records keep their values. Keep it with the same name and type, unless the person asked to remove it.` });
         }
       }
     }
@@ -253,7 +253,7 @@ export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperA
     const user: HyperBotsChatMessage = {
       role: 'user', images: images.length ? images : undefined,
       content: hyperTheatreUserMessage(input, { textExtracts, assets: uploads.length ? uploads.map(({ dataUrl: _, ...info }) => ({ ...info, name: neutralizeHyperAgentTags(info.name) })) : undefined },
-        previous && { files: previous.files, world: previous.world, keys: previousKeys.filter(key => !key.startsWith('_')), budgetTokens: fileBudget }),
+        previous && { files: previous.files, world: previous.world, keys: previousKeys.filter(key => !key.startsWith('_')), schema: previous.schema, budgetTokens: fileBudget }),
     };
     const start = previous ? previous.files : { 'App.tsx': HYPER_THEATRE_PLACEHOLDER };
 
