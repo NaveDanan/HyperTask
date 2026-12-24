@@ -812,6 +812,9 @@ describe('Hyper-Bot template chat', () => {
     expect(hyperBotNamedTemplate('השתמש בתבנית "מכתב רשמי" שלי', items)?.name).toBe('מכתב רשמי');
     expect(hyperBotNamedTemplate('Write a newsletter', items)).toBeUndefined();
     expect(hyperBotNamedTemplate('Use Zephyr Letter or Brand Report', items)).toBeUndefined();
+    expect(hyperBotNamedTemplate('Use Letter, not Zephyr Letter', items)).toBeUndefined();
+    const sales = [{ name: 'Sales Report' }, { name: 'Q4 Sales – Report' }];
+    expect(hyperBotNamedTemplate('Use the Q4 Sales – Report template', sales)?.name).toBe('Q4 Sales – Report');
   });
 
   it('lists the named saved template first when the call names none, and still asks when the request names no template (N25)', async () => {

@@ -96,13 +96,17 @@ export function hyperBotApplyTemplate(call: HyperBotsToolCall, candidate: NonNul
 
 /** The one saved template the owner's words name, ignoring a name that only appears inside a longer named one. */
 export function hyperBotNamedTemplate<T extends { name: string }>(text: string, items: readonly T[]): T | undefined {
-  const fold = (value: string) => value.normalize('NFKC').toLocaleLowerCase().replace(/[\s_-]+/gu, ' ').trim();
-  const words = ' ' + fold(text).replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ') + ' ';
-  const named = items.filter(item => {
-    const name = fold(item.name).replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim();
-    return name.length >= 2 && words.includes(' ' + name + ' ');
+  const fold = (value: string) => ' ' + value.normalize('NFKC').toLocaleLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim() + ' ';
+  const words = fold(text);
+  // Where each name appears in the request, as [start, end) spans of the folded text.
+  const spans = items.map(item => {
+    const name = fold(item.name);
+    const found: [number, number][] = [];
+    if (name.trim().length < 2) return found;
+    for (let at = words.indexOf(name); at >= 0; at = words.indexOf(name, at + 1)) found.push([at, at + name.length]);
+    return found;
   });
-  const outer = named.filter(item => !named.some(other => other !== item &&
-    fold(other.name).length > fold(item.name).length && fold(other.name).includes(fold(item.name))));
-  return outer.length === 1 ? outer[0] : undefined;
+  const named = items.filter((_, i) => spans[i]!.some(([start, end]) => !spans.some((other, j) => j !== i &&
+    other.some(([from, to]) => to - from > end - start && from <= start && end <= to))));
+  return named.length === 1 ? named[0] : undefined;
 }
