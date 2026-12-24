@@ -26,6 +26,7 @@ from artifact_runtime.common.hyper_office_direction import (
     hyper_direction_patches,
     hyper_direction_styles,
 )
+from artifact_runtime.common.hyper_office_validation import hyper_drawing_markup_errors
 from artifact_runtime.errors import ArtifactError
 
 _WORD = {
@@ -190,20 +191,29 @@ def _text_payload(data: bytes, node: _HyperXmlElement, text: str) -> bytes:
 
 def _replace_xml(
     data: bytes,
-    pattern: re.Pattern[str],
-    deltas: dict,
+    pattern: re.Pattern[str] | None,
+    deltas: dict | None,
     *,
-    group_indices: set[int] | None = None,
+    group_edits: dict[int, tuple[re.Pattern[str], dict]] | None = None,
     styles=None,
+    rewrite_letters: tuple[int, int] | None = None,
 ):
     """Replace text in one part. Hebrew is written right-to-left with Hebrew proofing; `styles`
-    (HyperWordStyles) resolves inherited Word formatting for that."""
-    counts: Counter[str] = Counter()
+    (HyperWordStyles) resolves inherited Word formatting for that; `rewrite_letters` is passed to
+    hyper_direction_patches.
+
+    `group_edits` maps text group indexes to their own (pattern, deltas) and limits the edit to
+    those groups; counts are then keyed by group index. All edits of one part go through one
+    call, so direction is judged on each paragraph's finished text, not on a half-edited one.
+    """
+    counts: Counter = Counter()
     rebuilds = 0
     changed: dict[int, tuple[_HyperXmlElement, str, list[bool]]] = {}
     for group_index, nodes in enumerate(_xml_text_groups(data)):
-        if group_indices is not None and group_index not in group_indices:
-            continue
+        if group_edits is not None:
+            if group_index not in group_edits:
+                continue
+            pattern, deltas = group_edits[group_index]
         text = "".join(node.text for node in nodes)
         offsets = list(accumulate((len(node.text) for node in nodes), initial=0))
         updates = {index: node.text for index, node in enumerate(nodes)}
@@ -211,7 +221,7 @@ def _replace_xml(
         marks = {index: [False] * len(node.text) for index, node in enumerate(nodes)}
         for occurrence in reversed(list(pattern.finditer(text))):
             old = occurrence[0]
-            counts[old] += 1
+            counts[group_index if group_edits is not None else old] += 1
             match_first = bisect_right(offsets, occurrence.start()) - 1
             match_last = bisect_right(offsets, occurrence.end() - 1) - 1
             rebuilds += int(match_first != match_last and bool(deltas[old]))
@@ -242,7 +252,9 @@ def _replace_xml(
         for index, node in enumerate(nodes):
             if updates[index] != node.text:
                 changed[id(node)] = (node, updates[index], marks[index])
-    patches, handled = hyper_direction_patches(data, changed, styles, _text_payload)
+    patches, handled = hyper_direction_patches(
+        data, changed, styles, _text_payload, rewrite_letters=rewrite_letters
+    )
     for key, (node, new, _) in changed.items():
         if key in handled:
             continue
@@ -260,6 +272,14 @@ def _replace_xml(
 
 def hyper_write_office_package(source: Path, target: Path, changes: dict[str, bytes]) -> dict:
     """Publish atomically, retaining ZIP entry metadata, order and all untouched part bytes."""
+    invalid = [error for name, data in changes.items() for error in hyper_drawing_markup_errors(name, data)]
+    if invalid:
+        # Never publish a deck PowerPoint refuses to open.
+        raise ArtifactError(
+            "The edit would write slide markup PowerPoint cannot open; no file was written.",
+            code="invalid_office_xml",
+            details={"errors": invalid[:5]},
+        )
     ensure_parent(target)
     fd, filename = tempfile.mkstemp(prefix="hyper-office-", suffix=target.suffix, dir=target.parent)
     os.close(fd)

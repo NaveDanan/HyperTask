@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HyperArtifactBridge } from './HyperArtifactBridge';
 import { HYPER_BOT_ARTIFACT_TOOL_NAMES, hyperBotArtifactTools } from './HyperBotArtifactTools';
@@ -145,15 +145,15 @@ describe('bot_artifact_edit replace keeps the original and changes only the requ
     const replacements = { 'x=1': 'x=2', '--force': '-', 'a=b=c': '' };
     const docx = await run({ format: 'docx', action: 'replace', inputName: 'memo.docx', outputName: 'memo-v2.docx', replacements, metadata: { title: '-Draft' } });
     await run({ format: 'pptx', action: 'replace', inputName: 'deck.pptx', outputName: 'deck-v2.pptx', replacements, notes: [{ slide: 1, text: 'k=v' }] });
-    expect(calls.map(call => call.cli.slice(0, 2))).toEqual([['docx', 'edit'], ['pptx', 'edit']]);
-    for (const call of calls) {
+    expect(calls.map(call => call.cli.slice(0, 2))).toEqual([['docx', 'edit'], ['docx', 'review'], ['pptx', 'edit']]);
+    for (const call of calls.filter(call => call.cli[1] === 'edit')) {
       expect(call.replacements).toEqual(replacements);
       expect(call.cli).not.toContain('--replace');
       expect(call.cli.some(arg => arg.includes('x=1'))).toBe(false);
     }
     // A metadata value starting with "-" stays one option value; a notes value splits at the slide number only.
     expect(calls[0]!.cli).toContain('--title=-Draft');
-    expect(calls[1]!.cli).toEqual(expect.arrayContaining(['--notes', '1=k=v']));
+    expect(calls[2]!.cli).toEqual(expect.arrayContaining(['--notes', '1=k=v']));
     // The owner approves the exact text changes.
     expect(docx.binding.card).toContainEqual({ label: 'Replace (3)', value: '"x=1" → "x=2"\n"--force" → "-"\n"a=b=c" → ""', long: true });
     expect(docx.result.file.name).toBe('memo-v2.docx');
@@ -166,6 +166,25 @@ describe('bot_artifact_edit replace keeps the original and changes only the requ
     expect(longer.result.warnings).toEqual([expect.stringMatching(/^1 replacement is longer than the original text: lines can wrap/)]);
     await run({ format: 'pptx', action: 'replace', inputName: 'deck.pptx', outputName: 'deck-v3.pptx', notes: [{ slide: 1, text: 'Speaker' }] });
     expect(calls[1]!.cli).not.toContain('--replacements-json');
+  });
+
+  it('still saves a Word edit whose review crashes, marked "not checked"; other formats are not reviewed', async () => {
+    const { run, runArtifactCli, workspace, scope } = await officeFixture();
+    const fallback = runArtifactCli.getMockImplementation()!;
+    runArtifactCli.mockImplementation(async (cli: string[], ...rest: unknown[]) => cli[1] === 'review'
+      ? { ok: false, code: 'unexpected_error', error: 'KeyError: b9' } as never
+      : fallback(cli, ...(rest as [])));
+    const docx = await run({ format: 'docx', action: 'replace', inputName: 'memo.docx', outputName: 'memo-v2.docx', replacements: { 'x=1': 'x=2' } });
+    expect(workspace.listScope(scope).map(file => file.name)).toContain('memo-v2.docx');
+    expect((docx.result as unknown as { review: unknown }).review).toMatchObject({
+      status: 'not_checked', reason: 'The review failed: KeyError: b9', checks: { file: 'not_checked' },
+      sha256: createHash('sha256').update(workspace.readInScope(scope, 'memo-v2.docx')).digest('hex'),
+    });
+    const review = runArtifactCli.mock.calls.find(([cli]) => cli[1] === 'review')![0];
+    expect(review).toEqual(['docx', 'review', '--input', expect.stringMatching(/out-memo-v2\.docx$/), '--source', expect.stringMatching(/in-0-memo\.docx$/), '--mode', 'fill']);
+    const pptx = await run({ format: 'pptx', action: 'replace', inputName: 'deck.pptx', outputName: 'deck-v2.pptx', replacements: { 'a=b': 'a=c' } });
+    expect(pptx.result).not.toHaveProperty('review');
+    expect(runArtifactCli.mock.calls.filter(([cli]) => cli[1] === 'review')).toHaveLength(1);
   });
 
   it('saves nothing when the runtime did not find a requested text', async () => {
@@ -191,6 +210,129 @@ describe('bot_artifact_edit replace keeps the original and changes only the requ
     expect(() => edit.parse({ ...base, templateId: '../../etc', format: 'docx', action: 'replace' })).toThrow();
     // Without a source, the error names both ways to give one.
     expect(() => edit.parse({ destination: 'bot', format: 'docx', action: 'replace', replacements: { Old: 'New' } })).toThrow(/requires inputName \(or templateId for a saved template\)/);
+  });
+});
+
+describe('bot_artifact_edit sets identical lines by position (N7)', () => {
+  // A made-up letter with one placeholder line for the sender's phone and one for the recipient's.
+  const lines = ['SENDER NAME', 'PHONE NUMBER', 'RECIPIENT NAME', 'PHONE NUMBER'];
+  /** A runtime that numbers the lines like `blocks`, records each call with the files it was given, and copies --input to --out. */
+  function lineBridge(counts: Record<string, number> = {}) {
+    const calls: { cli: string[]; plan?: { source_sha256: string; edits: Array<{ id: string; text: string }> }; replacements?: unknown }[] = [];
+    const file = (cli: string[], flag: string) => cli.includes(flag) ? JSON.parse(fs.readFileSync(cli[cli.indexOf(flag) + 1]!, 'utf8')) : undefined;
+    const runArtifactCli = vi.fn(async (cli: string[]) => {
+      const call = { cli, plan: file(cli, '--plan'), replacements: file(cli, '--replacements-json') };
+      calls.push(call);
+      if (cli.includes('--out')) fs.copyFileSync(cli[cli.indexOf('--input') + 1]!, cli[cli.indexOf('--out') + 1]!);
+      const data = cli[1] === 'blocks'
+        ? { ok: true, source_sha256: 'sha-of-source', render_backends: [], blocks: lines.map((text, index) => ({ id: `b${index + 1}`, part: 'word/document.xml', index, text, characters: text.length, body: true })) }
+        : cli[1] === 'apply-blocks'
+          ? { ok: true, changed_blocks: call.plan!.edits.map((edit: { id: string }) => edit.id) }
+          : cli[1] === 'extract'
+            ? { ok: true, text: `===== word/document.xml =====\n${lines.join('\n')}`, characters: 1 }
+            : { ok: true, replacements: Object.values(counts).reduce((a, b) => a + b, 0), replacement_counts: counts };
+      return { ok: true as const, data, stdout: '', stderr: '', exitCode: 0 };
+    });
+    return { bridge: { runArtifactCli } as unknown as HyperArtifactBridge, calls };
+  }
+  async function fixture(counts?: Record<string, number>) {
+    const workspace = new HyperBotWorkspace(fixtureRoot());
+    const scope = { kind: 'bot', botId: 'scout' } as const;
+    workspace.createInScope(scope, 'letter.docx', (await hyperBotGenerateFile({ name: 'letter.docx', format: 'docx', blocks: lines.map(text => ({ type: 'paragraph' as const, text })) })).bytes, 'docx');
+    const fake = lineBridge(counts);
+    const [edit, inspect] = ['bot_artifact_edit', 'bot_artifact_inspect'].map(name => hyperBotArtifactTools(workspace, fake.bridge).find(tool => tool.name === name)!);
+    const run = async (input: Record<string, unknown>) => {
+      const args = edit!.parse({ format: 'docx', action: 'replace', inputName: 'letter.docx', outputName: 'letter-v2.docx', destination: 'bot', ...input });
+      const binding = await edit!.bind!(args, signal, 'scout', { uploads: [] });
+      return { binding, result: await edit!.run(args, signal, binding.fingerprint, { botId: 'scout', delivery: null }) as { file: { name: string }; changed: Record<string, unknown>; warnings: string[] } };
+    };
+    return { workspace, scope, edit: edit!, inspect: inspect!, run, ...fake };
+  }
+  const phones = [{ id: 'b2', text: '04-5550123' }, { id: 'b4', text: '03-5550145' }];
+
+  it('gives two identical lines two different values in one call, from the ids the runtime numbered', async () => {
+    const { run, calls } = await fixture();
+    const { binding, result } = await run({ edits: phones });
+    expect(calls.map(call => call.cli.slice(0, 2))).toEqual([['docx', 'blocks'], ['docx', 'apply-blocks'], ['docx', 'review']]);
+    // The plan names the source the ids were read from, so a changed source is refused instead of edited at the wrong line.
+    expect(calls[1]!.plan).toEqual({ source_sha256: 'sha-of-source', edits: phones });
+    expect(path.basename(calls[1]!.cli[calls[1]!.cli.indexOf('--out') + 1]!)).toBe('out-letter-v2.docx');
+    expect(binding.card).toContainEqual({ label: 'Set lines (2)', value: 'Line b2 → "04-5550123"\nLine b4 → "03-5550145"', long: true });
+    expect(result.file.name).toBe('letter-v2.docx');
+    expect(result.changed).toEqual({
+      summary: 'Set 2 lines by id exactly as given. All other text is unchanged. Describe only these changes to the owner.',
+      lines: [{ id: 'b2', before: 'PHONE NUMBER', after: '04-5550123' }, { id: 'b4', before: 'PHONE NUMBER', after: '03-5550145' }],
+    });
+  });
+
+  it('applies replacements for the other text after the line edits, in the same call', async () => {
+    const { run, calls } = await fixture({ 'SENDER NAME': 1 });
+    const { result } = await run({ edits: phones, replacements: { 'SENDER NAME': 'Noa Levin' }, metadata: { title: 'Letter to Omer' } });
+    expect(calls.map(call => call.cli.slice(0, 2))).toEqual([['docx', 'blocks'], ['docx', 'apply-blocks'], ['docx', 'edit'], ['docx', 'review']]);
+    const between = calls[1]!.cli[calls[1]!.cli.indexOf('--out') + 1]!;
+    expect(calls[2]!.cli[calls[2]!.cli.indexOf('--input') + 1]).toBe(between);
+    // The read-back compares with the owner's file, so the lines set by id are read too.
+    const original = calls[1]!.cli[calls[1]!.cli.indexOf('--input') + 1]!;
+    expect(calls[3]!.cli[calls[3]!.cli.indexOf('--source') + 1]).toBe(original);
+    expect(original).not.toBe(between);
+    expect(calls[2]!.replacements).toEqual({ 'SENDER NAME': 'Noa Levin' });
+    // The document title it also set is named, so the reply does not leave it out.
+    expect(result.changed.summary).toMatch(/^Set 2 lines by id exactly as given\. Set document properties: title\. Replaced 1 requested text exactly as given \(1 place in the file\)\./);
+    expect(result.changed).toMatchObject({ lines: [{ id: 'b2' }, { id: 'b4' }], changes: [{ before: 'SENDER NAME', after: 'Noa Levin', count: 1 }] });
+  });
+
+  it('saves nothing for a line id the file does not have', async () => {
+    const { run, calls, workspace, scope } = await fixture();
+    await expect(run({ edits: [{ id: 'b9', text: '04-5550123' }] })).rejects.toThrow(/The original has no line b9 \(its lines are b1 to b4\), so nothing was saved\./);
+    expect(calls.map(call => call.cli[1])).toEqual(['blocks']);
+    expect(workspace.listScope(scope).map(file => file.name)).toEqual(['letter.docx']);
+  });
+
+  it('saves nothing for a line outside the named parts', async () => {
+    const { run, calls, workspace, scope } = await fixture({ 'SENDER NAME': 1 });
+    await expect(run({ edits: phones, replacements: { 'SENDER NAME': 'Noa Levin' }, parts: ['word/header1.xml'] }))
+      .rejects.toThrow(/Line b2 is in word\/document\.xml; Line b4 is in word\/document\.xml, outside the parts of this edit, so nothing was saved\./);
+    expect(calls.map(call => call.cli[1])).toEqual(['blocks']);
+    expect(workspace.listScope(scope).map(file => file.name)).toEqual(['letter.docx']);
+  });
+
+  it('lists the ids of the lines one replacement key changed, so each can get its own value', async () => {
+    const { run, calls } = await fixture({ 'PHONE NUMBER': 2, 'SENDER NAME': 1 });
+    const { result } = await run({ replacements: { 'PHONE NUMBER': '04-5550123', 'SENDER NAME': 'Noa Levin' } });
+    expect(calls.map(call => call.cli[1])).toEqual(['edit', 'blocks', 'review']);
+    expect(result.changed).toMatchObject({
+      sameTextOnSeveralLines: [{ text: 'PHONE NUMBER', ids: ['b2', 'b4'] }],
+      note: expect.stringContaining('edits: [{id, text}]'),
+    });
+    // A key found once needs no ids, and the runtime is not asked for them.
+    const once = await fixture({ 'SENDER NAME': 1 });
+    expect((await once.run({ replacements: { 'SENDER NAME': 'Noa Levin' } })).result.changed).not.toHaveProperty('sameTextOnSeveralLines');
+    expect(once.calls.map(call => call.cli[1])).toEqual(['edit', 'review']);
+  });
+
+  it('shows the ids of repeated lines in an extract', async () => {
+    const { inspect, calls } = await fixture();
+    const read = await inspect.run(inspect.parse({ name: 'letter.docx', action: 'extract' }), signal, null, { botId: 'scout', delivery: null }) as { result: Record<string, unknown> };
+    expect(read.result).toMatchObject({ repeatedLines: [{ text: 'PHONE NUMBER', ids: ['b2', 'b4'] }], repeatedLinesNote: expect.stringContaining('edits: [{id, text}]') });
+    expect(calls.map(call => call.cli[1])).toEqual(['extract', 'blocks']);
+  });
+
+  it('refuses line edits that cannot be applied as given, before anything runs', () => {
+    const edit = hyperBotArtifactTools(new HyperBotWorkspace(fixtureRoot()), new HyperArtifactBridge()).find(tool => tool.name === 'bot_artifact_edit')!;
+    const base = { format: 'docx', action: 'replace', inputName: 'letter.docx', outputName: 'letter-v2.docx', destination: 'bot' };
+    expect(edit.parse({ ...base, edits: phones })).toMatchObject({ edits: phones });
+    // An empty list, as models often send for an unused field, counts as no line edits.
+    expect(edit.parse({ ...base, edits: [], replacements: { 'SENDER NAME': 'Noa Levin' } })).toMatchObject({ edits: [] });
+    expect(() => edit.parse({ ...base, edits: [] })).toThrow(/docx replace requires replacements, edits or metadata/);
+    expect(edit.parse({ ...base, format: 'pptx', inputName: 'deck.pptx', outputName: 'deck-v2.pptx', edits: phones })).toMatchObject({ edits: phones });
+    expect(() => edit.parse({ ...base, action: 'rewrite', edits: phones })).toThrow(/edits sets lines by id with action ..replace.. on docx or pptx only/);
+    expect(() => edit.parse({ format: 'xlsx', action: 'recalc', inputName: 'a.xlsx', destination: 'bot', edits: phones })).toThrow(/edits sets lines by id/);
+    expect(() => edit.parse({ ...base, edits: [phones[0], { id: 'b2', text: 'again' }] })).toThrow(/Each line id may appear once in edits: b2\./);
+    expect(() => edit.parse({ ...base, edits: [{ id: 'b2', text: '04-5550123\n03-5550145' }] })).toThrow(/one nonblank line, without line breaks or tabs/);
+    expect(() => edit.parse({ ...base, edits: [{ id: 'b2', text: '   ' }] })).toThrow(/one nonblank line/);
+    expect(() => edit.parse({ ...base, edits: [{ id: 'line 2', text: 'x' }] })).toThrow();
+    expect(() => edit.parse({ ...base, edits: [{ id: 'b2', text: 'Call PHONE NUMBER' }], replacements: { 'PHONE NUMBER': '04-5550123' } }))
+      .toThrow(/contains the replacement key ..PHONE NUMBER../);
   });
 });
 
@@ -509,6 +651,71 @@ describe('hyperBotArtifactTools live end-to-end with vendored artifact-runtime',
         signal, null, options)).rejects.toThrow();
       expect(workspace.list('scout').map(file => file.name)).not.toContain(`rates-v3.${format}`);
     }
+  });
+
+  it('gives identical Word and PowerPoint lines different texts by the ids an extract shows (N7)', async () => {
+    const workspace = new HyperBotWorkspace(fixtureRoot());
+    const tools = hyperBotArtifactTools(workspace, new HyperArtifactBridge());
+    const [create, edit, inspect] = ['bot_artifact_create', 'bot_artifact_edit', 'bot_artifact_inspect'].map(name => tools.find(tool => tool.name === name)!);
+    const options = { botId: 'scout', delivery: null };
+    await create!.run({ name: 'card.docx', format: 'docx', verify: false, destination: 'bot', spec: { title: 'Card', blocks: [
+      { type: 'paragraph', text: 'SENDER NAME' }, { type: 'paragraph', text: 'PHONE NUMBER' },
+      { type: 'paragraph', text: 'RECIPIENT NAME' }, { type: 'paragraph', text: 'PHONE NUMBER' },
+    ] } }, signal, null, options);
+    await create!.run({ name: 'card.pptx', format: 'pptx', verify: false, destination: 'bot', spec: { title: 'Card', slides: [
+      { layout: 'title', title: 'PHONE NUMBER', subtitle: 'PHONE NUMBER' },
+    ] } }, signal, null, options);
+    const extract = async (name: string) => ((await inspect!.run({ name, action: 'extract' }, signal, null, options)) as { result: { text: string; repeatedLines?: Array<{ text: string; ids: string[] }> } }).result;
+
+    for (const format of ['docx', 'pptx'] as const) {
+      const before = await extract(`card.${format}`);
+      const ids = before.repeatedLines?.find(line => line.text === 'PHONE NUMBER')?.ids ?? [];
+      expect(ids).toHaveLength(2);
+      const first = before.text.indexOf('PHONE NUMBER');
+      const edited = await edit!.run({ format, action: 'replace', inputName: `card.${format}`, outputName: `card-v2.${format}`, destination: 'bot',
+        edits: [{ id: ids[0], text: '04-5550123' }, { id: ids[1], text: '03-5550145' }] }, signal, null, options) as { changed: { lines: unknown[] } };
+      expect(edited.changed.lines).toEqual([{ id: ids[0], before: 'PHONE NUMBER', after: '04-5550123' }, { id: ids[1], before: 'PHONE NUMBER', after: '03-5550145' }]);
+      // The first copy got the first value and the second the second; every other text is unchanged.
+      const after = (await extract(`card-v2.${format}`)).text;
+      expect(after).toBe(`${before.text.slice(0, first)}04-5550123${before.text.slice(first + 12).replace('PHONE NUMBER', '03-5550145')}`);
+
+      // One key for both copies changes both, and the result names their ids.
+      const both = await edit!.run({ format, action: 'replace', inputName: `card.${format}`, outputName: `card-v3.${format}`, destination: 'bot',
+        replacements: { 'PHONE NUMBER': '04-5550123' } }, signal, null, options) as { changed: Record<string, unknown> };
+      expect(both.changed.sameTextOnSeveralLines).toEqual([{ text: 'PHONE NUMBER', ids }]);
+    }
+  });
+
+  it('reads every Word edit before saving it and returns the review receipt with the file (real runtime)', async () => {
+    const workspace = new HyperBotWorkspace(fixtureRoot());
+    const tools = hyperBotArtifactTools(workspace, new HyperArtifactBridge());
+    const [create, edit] = ['bot_artifact_create', 'bot_artifact_edit'].map(name => tools.find(tool => tool.name === name)!);
+    const options = { botId: 'scout', delivery: null };
+    await create!.run({ name: 'letter.docx', format: 'docx', verify: false, destination: 'bot', spec: { title: 'Letter', blocks: [
+      { type: 'paragraph', text: 'Town, 16, 20XX' },
+      { type: 'paragraph', text: 'Dear RECIPIENT NAME,' },
+      { type: 'paragraph', text: 'Phone: 04-0000000' },
+    ] } }, signal, null, options);
+    type Edited = { file: { name: string; digest?: string }; review: { status: string; sha256: string; checks: Record<string, string>; findings: { level: string; code: string; value?: string }[] } };
+    const replace = async (outputName: string, replacements: Record<string, string>) => await edit!.run(
+      { format: 'docx', action: 'replace', inputName: 'letter.docx', outputName, replacements, destination: 'bot' }, signal, null, options) as Edited;
+
+    // A blank left unfilled is saved, marked for the owner's review.
+    const partial = await replace('letter-partial.docx', { 'Town, 16, 20XX': 'Town, 16 March 2026' });
+    expect(partial.review).toMatchObject({ status: 'needs_review', checks: { request: 'not_checked', file: 'needs_review', pages: 'not_checked' } });
+    expect(partial.review.findings).toEqual([expect.objectContaining({ level: 'unsure', code: 'placeholder', value: 'RECIPIENT NAME' })]);
+    expect(workspace.list('scout').map(file => file.name)).toContain('letter-partial.docx');
+    // The receipt is for the bytes that were saved.
+    const saved = workspace.readInScope({ kind: 'bot', botId: 'scout' }, 'letter-partial.docx');
+    expect(partial.review.sha256).toBe(createHash('sha256').update(saved).digest('hex'));
+
+    // A complete fill, Hebrew included, reads cleanly: the writer's direction passes the review.
+    const full = await replace('letter-full.docx', { 'Town, 16, 20XX': 'תל אביב, 16 במרץ 2026', 'Dear RECIPIENT NAME,': 'שלום נועה לוי,', '04-0000000': '04-5551234' });
+    expect(full.review).toMatchObject({ status: 'checked', findings: [] });
+
+    // An edit that only rearranges text is reviewed too, without asking about blanks.
+    const accepted = await edit!.run({ format: 'docx', action: 'accept_changes', inputName: 'letter.docx', destination: 'bot' }, signal, null, options) as Edited;
+    expect(accepted.review).toMatchObject({ status: 'checked', findings: [] });
   });
 });
 

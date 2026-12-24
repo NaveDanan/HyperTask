@@ -20,6 +20,7 @@ from artifact_runtime.common.hyper_office import (
 from artifact_runtime.common.hyper_office_direction import (
     HyperWordStyles,
     hyper_direction_styles,
+    hyper_text_letters,
 )
 from artifact_runtime.common.render import available_backends
 from artifact_runtime.errors import ArtifactError
@@ -66,6 +67,38 @@ def _ppt_frames(data, groups):
     return result
 
 
+_MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+
+
+def _hyper_backup_copies(groups) -> tuple[set[int], dict[int, int]]:
+    """Word keeps each text box twice: shown in mc:Choice, a backup for older readers in mc:Fallback.
+
+    Returns the indexes of groups inside a backup, and each shown group's backup twin. Twins are
+    paired by order inside one mc:AlternateContent, only when both sides hold the same texts.
+    """
+    backups: set[int] = set()
+    sides: dict[int, dict[str, list[int]]] = {}
+    for index, group in enumerate(groups):
+        branch = None
+        node = group[0].parent
+        while node is not None:
+            if node.tag == _MC + "}Fallback":
+                backups.add(index)
+            if branch is None and node.tag in (_MC + "}Choice", _MC + "}Fallback"):
+                branch = node
+            node = node.parent
+        if branch is not None and branch.parent is not None:
+            side = "backup" if branch.tag.endswith("}Fallback") else "shown"
+            sides.setdefault(id(branch.parent), {"shown": [], "backup": []})[side].append(index)
+    twins: dict[int, int] = {}
+    text = lambda index: "".join(node.text for node in groups[index])  # noqa: E731
+    for pair in sides.values():
+        shown, backup = pair["shown"], pair["backup"]
+        if shown and len(shown) == len(backup) and all(text(a) == text(b) for a, b in zip(shown, backup)):
+            twins.update(zip(shown, backup))
+    return backups, twins
+
+
 def hyper_office_blocks(path: Path, *, kind: str) -> dict:
     source = require_file(path)
     prefix = "word/" if kind == "docx" else "ppt/"
@@ -83,6 +116,8 @@ def hyper_office_blocks(path: Path, *, kind: str) -> dict:
             data = archive.read(part)
             groups = _xml_text_groups(data)
             frames = _ppt_frames(data, groups) if kind == "pptx" else {}
+            backups, twins = _hyper_backup_copies(groups)
+            base = len(blocks)
             for index, group in enumerate(groups):
                 text = "".join(node.text for node in group)
                 blocks.append(
@@ -93,6 +128,9 @@ def hyper_office_blocks(path: Path, *, kind: str) -> dict:
                         "text": text,
                         "characters": len(text),
                         **({"frame": frames[group[0].start]} if group[0].start in frames else {}),
+                        # A hidden backup copy, and the backup a shown line's text must also go to.
+                        **({"backup": True} if index in backups else {}),
+                        **({"backup_id": f"b{base + twins[index] + 1}"} if index in twins else {}),
                         "body": part == "word/document.xml"
                         if kind == "docx"
                         else bool(re.fullmatch(r"ppt/slides/slide\d+\.xml", part)),
@@ -147,7 +185,15 @@ def hyper_apply_office_blocks(path: Path, plan: dict, out: Path, *, kind: str) -
         styles = HyperWordStyles.from_package(archive) if kind == "docx" else None
         for part, selected in grouped.items():
             original = data = archive.read(part)
-            for block, text in sorted(selected, key=lambda pair: pair[0]["index"], reverse=True):
+            # A line's direction is judged against the part as it will be once every block is
+            # written.
+            final = {block["index"]: text for block, text in selected}
+            letters = hyper_text_letters(
+                final.get(index, "".join(node.text for node in group))
+                for index, group in enumerate(_xml_text_groups(original))
+            )
+            group_edits = {}
+            for block, text in selected:
                 old = block["text"]
                 if old == text:
                     continue
@@ -160,18 +206,24 @@ def hyper_apply_office_blocks(path: Path, plan: dict, out: Path, *, kind: str) -
                         if tag != "equal"
                     ]
                 }
+                group_edits[block["index"]] = (re.compile(re.escape(old)), deltas)
+            if group_edits:
+                # One pass per part: a paragraph's direction is judged on all of its new text.
                 data, counts, _ = _replace_xml(
                     data,
-                    re.compile(re.escape(old)),
-                    deltas,
-                    group_indices={block["index"]},
+                    None,
+                    None,
+                    group_edits=group_edits,
                     styles=styles or hyper_direction_styles(archive, part, kind),
+                    rewrite_letters=letters,
                 )
-                if counts[old] != 1:
+                if any(counts[index] != 1 for index in group_edits):
                     raise ArtifactError(
                         "Text block could not be addressed exactly.", code="stale_office_blocks"
                     )
-                changed.append(block["id"])
+                changed.extend(
+                    block["id"] for block, _ in selected if block["index"] in group_edits
+                )
             if data != original:
                 changes[part] = data
     fidelity = hyper_write_office_package(source, out, changes)

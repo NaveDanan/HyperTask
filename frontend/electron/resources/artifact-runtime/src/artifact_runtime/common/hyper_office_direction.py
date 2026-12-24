@@ -6,7 +6,9 @@ Latin language (w:lang/@w:val), for example en-US. A right-to-left run also take
 italic and size from bCs, iCs and szCs. So Hebrew written into an English run gets its own
 run with w:rtl, w:lang val/bidi he-IL and matching complex-script formatting, Latin written
 over Hebrew is proofed with a Latin language again, and a mostly Hebrew paragraph becomes
-right-to-left (w:bidi). Word reads jc left/right as start/end in a right-to-left paragraph,
+right-to-left (w:bidi). A line that mixes the two ("Dear <Hebrew name>,") changes direction only
+when its text really changed language (see _paragraph_direction). Word reads jc left/right as
+start/end in a right-to-left paragraph,
 so alignment and indents mirror without being rewritten.
 
 PowerPoint proofs a run with a:rPr/@lang and lays a paragraph out right-to-left with
@@ -25,6 +27,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
+from html import unescape
 from xml.sax.saxutils import escape
 from zipfile import ZipFile
 
@@ -62,6 +65,7 @@ _PPR_ORDER = {
     )
 }
 _CONTROL = re.compile(r"\x00(?:br|tab)\x00")
+_FONT_ATTRIBUTES = ("hAnsi", "hAnsiTheme", "cs", "cstheme")
 
 
 def hyper_is_hebrew(char: str) -> bool:
@@ -105,19 +109,22 @@ _SIGNED_NUMBER = re.compile(r"[+\-\u2212]\d[\d.,:/\-]*%?|\d[\d.,:/\-]*[%\u066a\u
 
 
 def _numbers(units: list[list], start: int, end: int) -> None:
-    """A signed or percent number (+972-3-555-1234, -5, 12.5%) is one left-to-right unit: in a
-    right-to-left run Word moves its sign or percent to the other end. Plain digits become "D"
-    and join the letters before them, as when typed."""
+    """A signed number (+972-3-555-1234, -5) is one left-to-right unit: in a right-to-left run
+    Word moves its sign to the other end. Other digits, with a percent sign, become "D" and join
+    the letters before them, as when typed: Word keeps 12.5% in order in a right-to-left run.
+    A hyphen after a letter or digit, even in the run before (Word types "ב-15%" as "ב" and
+    "-15%", and a range "10-15%" may split the same way), is not a sign."""
     i = start
     while i < end:
         char = units[i][0]
         digit = len(char) == 1 and unicodedata.bidirectional(char) in ("EN", "AN")
+        previous = units[i - 1][0] if i > 0 else ""
         signed = (
             char in _SIGNS
             and i + 1 < end
             and len(units[i + 1][0]) == 1
             and units[i + 1][0].isdigit()
-            and (i == start or not (units[i - 1][2] or units[i - 1][0].isdigit()))
+            and not (_direction(previous) or previous.isdigit())
         )
         if not (digit or signed):
             i += 1
@@ -133,10 +140,9 @@ def _numbers(units: list[list], start: int, end: int) -> None:
             )
         ):
             k += 1
-        percent = k < end and units[k][0] in "%\u066a\u2030"
-        if percent:
+        if k < end and units[k][0] in "%\u066a\u2030":
             k += 1
-        if signed or percent:
+        if signed:
             # Untouched, it keeps its run (and so its direction) but still splits the text.
             value = "lat" if any(unit[5] for unit in units[i:k]) else "keep"
             for unit in units[i:k]:
@@ -155,7 +161,7 @@ def hyper_resolve_classes(
     `nodes` lists the paragraph's texts in order as (text, written marks, editable). A Hebrew or
     Latin word with written letters is "he" or "lat"; other letters, and every character of a
     text that is not editable, are "keep". Digits join the letters before them, as when typed;
-    signed and percent numbers stay left to right. Brackets pair up, and spaces and punctuation
+    signed numbers stay left to right. Brackets pair up, and spaces and punctuation
     between text of one direction join it; between directions, and at the paragraph edges, they
     follow the paragraph direction (`rtl`), as the Unicode bidirectional algorithm resolves
     them. Returns (class, text) segments per node.
@@ -278,6 +284,52 @@ def _letters(text: str) -> tuple[int, int, int]:
     return hebrew, right_to_left, sum(1 for char in letters if _is_latin(char))
 
 
+def hyper_text_letters(texts) -> tuple[int, int]:
+    """Right-to-left and Latin letters in `texts`."""
+    right_to_left = latin = 0
+    for text in texts:
+        _, rtl, lat = _letters(_CONTROL.sub(" ", text))
+        right_to_left += rtl
+        latin += lat
+    return right_to_left, latin
+
+
+def _part_letters(changed: dict) -> tuple[int, int]:
+    """Right-to-left and Latin letters of all run text in the part of the changed nodes, with
+    the changed text in place of the old."""
+    root = next(iter(changed.values()))[0]
+    while root.parent is not None:
+        root = root.parent
+    return hyper_text_letters(
+        changed[id(node)][1] if id(node) in changed else node.text
+        for node in _descendants(root)
+        if _local(node, _W | _A) == "t"
+        and node.parent is not None
+        and _local(node.parent, _W | _A) == "r"
+    )
+
+
+def _kept_word_letters(texts) -> int:
+    """Letters of the whole words that an edit left as they were (a letter the edit happened to
+    keep inside a replaced word does not count)."""
+    kept = count = 0
+    unchanged = True
+    for text, marks, _ in [*texts, (" ", [False], True)]:
+        for unit, mark in _units(text, marks):
+            if _direction(unit) and unicodedata.category(unit).startswith("L"):
+                count += 1
+                unchanged = unchanged and not mark
+            elif unit.isspace() or not unicodedata.category(unit[:1] or " ").startswith("M"):
+                kept += count if unchanged else 0
+                count, unchanged = 0, True
+    return kept
+
+
+def _first_direction(text: str) -> str | None:
+    """The direction ("r" or "l") of the first character that has one."""
+    return next((d for d in map(_direction, text) if d), None)
+
+
 # ----------------------------------------------------------------------------------------------
 # Word style resolution: run properties, run style, paragraph style (and bases), document defaults.
 
@@ -310,6 +362,11 @@ def _props_from(element) -> dict:
             props[name] = child.get(f"{{{_W_MAIN}}}val")
         elif name == "framePr":
             props[name] = True
+        elif name == "rFonts":
+            for attr in _FONT_ATTRIBUTES:
+                value = child.get(f"{{{_W_MAIN}}}{attr}")
+                if value:
+                    props["font." + attr] = value
     return props
 
 
@@ -494,6 +551,11 @@ def _direct(props: _Properties) -> dict:
                     result["lang." + attr] = value
         elif child.name in ("rStyle", "pStyle"):
             result[child.name] = _get_attr(child.data, p + b"val")
+        elif child.name == "rFonts":
+            for attr in _FONT_ATTRIBUTES:
+                value = _get_attr(child.data, p + attr.encode())
+                if value:
+                    result["font." + attr] = unescape(value)
     return result
 
 
@@ -524,6 +586,7 @@ def _word_run_properties(
         if not complex_script:
             # Right-to-left text takes bCs/iCs/szCs: carry the visible formatting across.
             _carry(props, full, (("b", "bCs"), ("i", "iCs"), ("sz", "szCs")))
+            _carry_font(props, full)
         if not _first(full, "rtl", False):
             props.put("rtl", props.element("rtl"))
         if (
@@ -561,6 +624,42 @@ def _carry(props: _Properties, full: list[dict], pairs) -> None:
                 target,
                 props.element(target, value=str(shown)) if size else props.element(target, shown),
             )
+
+
+def _font(layers: list[dict], slot: str) -> tuple[str, str] | None:
+    """The font a run uses for one rFonts slot (hAnsi or cs) as ("theme", name) or ("name",
+    name). A theme font wins over a named one on the same level; a lower level wins over both."""
+    theme = "cstheme" if slot == "cs" else slot + "Theme"
+    for layer in layers:
+        if "font." + theme in layer:
+            return "theme", layer["font." + theme]
+        if "font." + slot in layer:
+            return "name", layer["font." + slot]
+    return None
+
+
+def _carry_font(props: _Properties, full: list[dict]) -> None:
+    """Hebrew in a left-to-right run shows in the run's hAnsi font; once right-to-left, Word uses
+    the complex-script font, which many Latin designs leave to a theme slot that is empty or
+    Times New Roman. Point the complex-script font at the font the text showed."""
+    shown = _font(full, "hAnsi")
+    if shown is None or _font(full, "cs") == shown:
+        return
+    kind, name = shown
+    existing = props.get("rFonts")
+    if existing is None:
+        tag = b"<" + props.prefix + b"rFonts/>"
+    else:
+        tag = existing.data[: existing.data.index(b">") + 1]
+        tag = tag if tag.endswith(b"/>") else tag[:-1].rstrip() + b"/>"
+    value = escape(name, {'"': "&quot;"}).encode("utf-8")
+    if kind == "theme":
+        tag = _set_attr(tag, props.prefix + b"cstheme", value)
+    else:
+        tag = _set_attr(
+            _set_attr(tag, props.prefix + b"cstheme", None), props.prefix + b"cs", value
+        )
+    props.put("rFonts", tag)
 
 
 def _drawing_run_properties(open_tag: bytes, target: str) -> bytes:
@@ -659,6 +758,16 @@ class HyperSlideStyles:
 
     def alignment(self, placeholder: tuple[str, str] | None, level: int) -> str | None:
         """Inherited algn of a placeholder (type, idx), or of another shape, at a list level."""
+        return self.level_attribute(placeholder, level, "algn")
+
+    def right_to_left(self, placeholder: tuple[str, str] | None, level: int) -> bool:
+        """Inherited rtl of a placeholder (type, idx), or of another shape, at a list level."""
+        return self.level_attribute(placeholder, level, "rtl") in ("1", "true")
+
+    def level_attribute(
+        self, placeholder: tuple[str, str] | None, level: int, name: str
+    ) -> str | None:
+        """An a:lvlNpPr attribute inherited from the slide layout, then the slide master."""
         lvl = f"{{{_A_MAIN}}}lvl{level + 1}pPr"
         if placeholder is not None:
             kind, index = placeholder
@@ -670,8 +779,8 @@ class HyperSlideStyles:
                     ):
                         continue
                     node = shape.find(f"{{{_P_MAIN}}}txBody/{{{_A_MAIN}}}lstStyle/{lvl}")
-                    if node is not None and node.get("algn"):
-                        return node.get("algn")
+                    if node is not None and node.get(name):
+                        return node.get(name)
                     break
         if self.master is None:
             return None
@@ -679,7 +788,7 @@ class HyperSlideStyles:
         if placeholder is not None:
             style = "titleStyle" if placeholder[0] in ("title", "ctrTitle") else "bodyStyle"
         node = self.master.find(f"{{{_P_MAIN}}}txStyles/{{{_P_MAIN}}}{style}/{lvl}")
-        return None if node is None else node.get("algn")
+        return None if node is None else node.get(name)
 
 
 def hyper_direction_styles(archive: ZipFile, part: str, kind: str):
@@ -690,7 +799,13 @@ def hyper_direction_styles(archive: ZipFile, part: str, kind: str):
 
 
 def hyper_direction_patches(
-    data: bytes, changed: dict, styles, payload, *, physical_alignment: bool = False
+    data: bytes,
+    changed: dict,
+    styles,
+    payload,
+    *,
+    physical_alignment: bool = False,
+    rewrite_letters: tuple[int, int] | None = None,
 ):
     """Return (patches, handled) that write changed text with Hebrew direction and proofing.
 
@@ -698,7 +813,9 @@ def hyper_direction_patches(
     written characters. `payload(data, node, text)` encodes Word text for a w:t. `handled` holds
     the ids of text nodes whose new text these patches already write. With
     `physical_alignment` (a new file, whose left and right mean the page sides), Word paragraph
-    alignment mirrors with direction as PowerPoint's does.
+    alignment mirrors with direction as PowerPoint's does. `rewrite_letters` marks the changes as
+    whole-line rewrites (block edits, applied one at a time) and gives the part's right-to-left
+    and Latin letters once every rewrite of the part is written.
     """
     styles = styles or HyperWordStyles(None)
     paragraphs: dict[int, tuple] = {}
@@ -721,6 +838,14 @@ def hyper_direction_patches(
             paragraphs.setdefault(id(paragraph), (paragraph, ns))
     patches: list[tuple[int, int, bytes]] = []
     handled: set[int] = set()
+    letters: list[tuple[int, int]] = [rewrite_letters] if rewrite_letters is not None else []
+
+    def letters_of_part() -> tuple[int, int]:
+        """Right-to-left and Latin letters in the whole part, as written."""
+        if not letters:
+            letters.append(_part_letters(changed))
+        return letters[0]
+
     for paragraph, ns in paragraphs.values():
         word = ns in _W
         prefix = _prefix(data, paragraph)
@@ -746,7 +871,15 @@ def hyper_direction_patches(
                     (node.text, [False] * len(node.text), not any(_direction(c) for c in node.text))
                 )
         rtl, paragraph_patch = _paragraph_direction(
-            data, paragraph, ns, prefix, texts, styles, physical_alignment
+            data,
+            paragraph,
+            ns,
+            prefix,
+            texts,
+            styles,
+            physical_alignment,
+            letters_of_part,
+            None if rewrite_letters is not None else "".join(node.text for node in nodes),
         )
         if paragraph_patch:
             patches.append(paragraph_patch)
@@ -883,6 +1016,16 @@ def _run_patch(data, run, ns, prefix, paragraph, segments, styles, payload):
     )
     out = []
     for properties, items in groups:
+        if not word:
+            # A DrawingML run holds exactly one a:t (PowerPoint refuses the file otherwise), so
+            # pieces of different classes that render with the same properties share one text.
+            merged: list[tuple[object, str]] = []
+            for item, text in items:
+                if merged and not isinstance(item, bytes) and not isinstance(merged[-1][0], bytes):
+                    merged[-1] = (merged[-1][0], merged[-1][1] + text)
+                else:
+                    merged.append((item, text))
+            items = merged
         body = []
         for item, text in items:
             if isinstance(item, bytes):
@@ -911,10 +1054,28 @@ def _run_patch(data, run, ns, prefix, paragraph, segments, styles, payload):
     return (run.start, run.close_end, b"".join(out))
 
 
-def _paragraph_direction(data, paragraph, ns, prefix, texts, styles, physical_alignment=False):
+def _paragraph_direction(
+    data,
+    paragraph,
+    ns,
+    prefix,
+    texts,
+    styles,
+    physical_alignment=False,
+    part_letters=None,
+    old_text=None,
+):
     """Return (right_to_left, patch): a mostly Hebrew paragraph with written Hebrew becomes
     right-to-left, and one with written Latin and more Latin than right-to-left letters (of any
-    script) becomes left-to-right."""
+    script) becomes left-to-right.
+
+    A mixed line, whose first letter is in one direction and most letters in the other ("Dear
+    <Hebrew name>,", "בברכה, <English name>", "Microsoft <Hebrew sentence>"), changes direction
+    only when its text really changed language. An exact edit that left whole words making up at
+    least a third of the line's old letters (`old_text`) as they were, such as a replaced name,
+    keeps the paragraph's direction. A new, rewritten (no `old_text`) or mostly replaced mixed
+    line, such as a translation that kept a brand name, takes the direction of the rest of the
+    part, when that has more letters of one direction."""
     written_hebrew = any(
         m and hyper_is_hebrew(c)
         for text, marks, _ in texts
@@ -923,14 +1084,30 @@ def _paragraph_direction(data, paragraph, ns, prefix, texts, styles, physical_al
     written_latin = any(
         m and _is_latin(c) for text, marks, _ in texts for c, m in zip(text, marks, strict=True)
     )
-    hebrew, right_to_left, latin = _letters(
-        _CONTROL.sub(" ", "".join(text for text, _, _ in texts))
-    )
+    joined = _CONTROL.sub(" ", "".join(text for text, _, _ in texts))
+    hebrew, right_to_left, latin = _letters(joined)
     target = None
     if hebrew > latin and written_hebrew:
         target = True
     elif latin > right_to_left and written_latin:
         target = False
+    first = _first_direction(joined)
+    # An exact edit (no `old_text` for a rewrite) that left some letters as they were.
+    kept = old_text is not None and any(
+        not m and _direction(unit)
+        for text, marks, _ in texts
+        for unit, m in _units(text, marks)
+    )
+    if target is not None and first is not None and (first == "r") != target:
+        old_letters = sum(_letters(_CONTROL.sub(" ", old_text or ""))[1:])
+        # A line that had no letters ("...", "2025") had no words to keep: it follows the part.
+        if old_letters and 3 * _kept_word_letters(texts) >= old_letters:
+            target = None
+        elif part_letters is not None:
+            part_rtl, part_latin = part_letters()
+            rest_rtl, rest_latin = part_rtl - right_to_left, part_latin - latin
+            if rest_rtl != rest_latin:
+                target = rest_rtl > rest_latin
     if ns in _W:
         props_node = _child(paragraph, "pPr", _W)
         props = _Properties(data, props_node, prefix, _PPR_ORDER, b"pPr")
@@ -939,7 +1116,11 @@ def _paragraph_direction(data, paragraph, ns, prefix, texts, styles, physical_al
         current = bool(_first([direct] + layers, "bidi", False))
         # A framed paragraph (framePr) is positioned by direction: keep its frame where it is.
         framed = props.get("framePr") is not None or _first(layers, "framePr", False)
-        if target is None or target == current or framed:
+        # A direction set on the paragraph itself (a code block is left to right whatever its
+        # comments say) is kept in a new file, and left-to-right also when an exact edit kept
+        # some of the paragraph's text.
+        chosen = props.get("bidi") is not None and (physical_alignment or (not current and kept))
+        if target is None or target == current or framed or chosen:
             return current, None
         props.put("bidi", None)
         if bool(_first(layers, "bidi", False)) != target:
@@ -956,27 +1137,43 @@ def _paragraph_direction(data, paragraph, ns, prefix, texts, styles, physical_al
         return target, (paragraph.open_end, paragraph.open_end, props.render())
     props_node = _child(paragraph, "pPr", _A)
     tag = data[props_node.start : props_node.open_end] if props_node is not None else None
-    current = tag is not None and _get_attr(tag, b"rtl") in ("1", "true")
+    level = _get_attr(tag, b"lvl") if tag is not None else None
+    level = int(level) if level and level.isdigit() else 0
+    own = _get_attr(tag, b"rtl") if tag is not None else None
+    current = own in ("1", "true")
+    # A deck or text box whose styles are right-to-left already shows Hebrew right-to-left:
+    # leave it, so its inherited alignment is not mirrored. Only Hebrew reads the inherited
+    # direction; other paragraphs keep the paragraph's own rtl as before.
+    if (
+        target
+        and own is None
+        and _inherited_paragraph_attribute(paragraph, styles, level, "rtl") in ("1", "true")
+    ):
+        return True, None
     if target is None or target == current:
         return current, None
     new = _set_attr(tag or b"<" + prefix + b"pPr/>", b"rtl", b"1" if target else b"0")
     # PowerPoint alignment is physical: mirror left and right, as Word does by itself.
     alignment = _get_attr(new, b"algn")
-    level = _get_attr(new, b"lvl")
-    level = int(level) if level and level.isdigit() else 0
     if alignment is None:
-        # The text body's own list style, then the layout and master.
-        local = _child(paragraph.parent, "lstStyle", _A) if paragraph.parent else None
-        local = local and _child(local, f"lvl{level + 1}pPr", _A)
-        alignment = local.attrs.get("algn") if local is not None else None
-    if alignment is None and isinstance(styles, HyperSlideStyles):
-        alignment = styles.alignment(_placeholder(paragraph), level)
+        alignment = _inherited_paragraph_attribute(paragraph, styles, level, "algn")
     mirrored = {"l": b"r", "r": b"l"}.get(alignment or "l")
     if mirrored:
         new = _set_attr(new, b"algn", mirrored)
     if tag is None:
         return target, (paragraph.open_end, paragraph.open_end, new)
     return target, (props_node.start, props_node.open_end, new)
+
+
+def _inherited_paragraph_attribute(paragraph, styles, level: int, name: str) -> str | None:
+    """A DrawingML paragraph's inherited algn or rtl: the text body's own list style, then the
+    slide layout and master."""
+    local = _child(paragraph.parent, "lstStyle", _A) if paragraph.parent else None
+    local = local and _child(local, f"lvl{level + 1}pPr", _A)
+    value = local.attrs.get(name) if local is not None else None
+    if value is None and isinstance(styles, HyperSlideStyles):
+        value = styles.level_attribute(_placeholder(paragraph), level, name)
+    return value
 
 
 def _placeholder(paragraph) -> tuple[str, str] | None:

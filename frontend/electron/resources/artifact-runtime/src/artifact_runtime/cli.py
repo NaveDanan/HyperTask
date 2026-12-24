@@ -229,6 +229,10 @@ def _docx(args: argparse.Namespace) -> dict[str, Any]:
         from artifact_runtime.common.hyper_office import hyper_extract_office_text
 
         return hyper_extract_office_text(args.input, kind="docx")
+    if args.docx_command == "review":
+        from artifact_runtime.common.hyper_word_review import hyper_word_review
+
+        return hyper_word_review(args.input, args.source, mode=args.mode)
     if args.docx_command == "inspect":
         from artifact_runtime.documents.inspect import inspect_document
 
@@ -610,6 +614,14 @@ def build_parser() -> argparse.ArgumentParser:
     _add_file(
         docx_sub.add_parser("extract", help="Extract exact editable text from all document parts")
     )
+    review = docx_sub.add_parser(
+        "review", help="Read a Word file for faults before it is saved, against its sources"
+    )
+    _add_file(review)
+    review.add_argument(
+        "--source", type=Path, action="append", default=[], help="Source file; repeat as needed"
+    )
+    review.add_argument("--mode", choices=("fill", "keep"), required=True)
     inspect_docx = docx_sub.add_parser(
         "inspect", help="Inspect structure, styles, comments, and changes"
     )

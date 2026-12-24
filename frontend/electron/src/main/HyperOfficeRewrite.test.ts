@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { HyperArtifactBridge } from './HyperArtifactBridge';
 import { hyperFitOfficeComposition } from './HyperOfficeComposition';
-import { hyperOfficeChangeSummary, hyperOfficeReplaceSummary, hyperOfficeRewriteSelection, hyperOfficeProtectedPrefix, hyperOfficeTechnicalTerms, hyperOfficeWritingBrief, hyperOfficeManagedArguments, hyperOfficeCandidateValue, hyperOfficeSourceVocabulary, hyperOfficeVocabularyTokens, hyperOfficeFrequentVocabulary, hyperOfficeRestorePrefix, hyperRewriteOffice, HyperOfficeModelError, type HyperOfficeBlock } from './HyperOfficeRewrite';
+import { hyperOfficeChangeSummary, hyperOfficeReplaceSummary, hyperOfficeRewriteSelection, hyperOfficeProtectedPrefix, hyperOfficeTechnicalTerms, hyperOfficeWritingBrief, hyperOfficeManagedArguments, hyperOfficeCandidateValue, hyperOfficeSourceVocabulary, hyperOfficeVocabularyTokens, hyperOfficeFrequentVocabulary, hyperOfficeRestorePrefix, hyperRewriteOffice, HyperOfficeModelError, hyperOfficeDraftErrors, hyperOfficePlaceholders, type HyperOfficeBlock } from './HyperOfficeRewrite';
 const blocks: HyperOfficeBlock[] = [
   {id:'word/document.xml#0:aaa',part:'word/document.xml',index:0,text:'Shared title',characters:12,body:true},
   {id:'word/document.xml#1:bbb',part:'word/document.xml',index:1,text:'A paragraph about Shared title.',characters:31,body:true},
@@ -98,6 +98,53 @@ describe('authoritative Office rewrite selections',()=>{
   });
   it('refuses a target absent from the source instead of silently publishing a partial document',()=>{
     expect(()=>hyperOfficeRewriteSelection(JSON.stringify({'word/document.xml':['Missing passage']}),blocks)).toThrow('absent');
+  });
+  // N2: the request holds every owner message of the task, so a target list from an earlier message is followed by later ones.
+  it('reads a target list from an earlier owner message and keeps the later messages as the request',()=>{
+    const plan='Use this list:\n```json\n'+JSON.stringify({'word/document.xml':{'paragraph':'review'}})+'\n```';
+    const fenced=hyperOfficeRewriteSelection(plan,blocks);
+    expect(fenced.prefix).toBe('Use this list:\n```json\n');
+    const result=hyperOfficeRewriteSelection(plan+'\n\nKeep "Shared title" as it is. Go ahead.',blocks);
+    expect(result.structured).toBe(true);
+    expect(result.literal.get(blocks[1].id)).toBe('A review about Shared title.');
+    expect(result.prefix).toBe('Use this list:\n```json\n\n\nKeep "Shared title" as it is. Go ahead.');
+    expect(result.quotes).toEqual([{id:'q0',text:'Shared title'}]);
+  });
+  it('uses the newest target list when a later message corrects an earlier one, and keeps neither list as prose',()=>{
+    const wrong=JSON.stringify({'word/document.xml':['Missing passage']}), right=JSON.stringify({'word/document.xml':{'paragraph':'review'}});
+    const result=hyperOfficeRewriteSelection(`Use ${wrong}\n\nSorry, use ${right}\n\nGo ahead.`,blocks);
+    expect(result.literal.get(blocks[1].id)).toBe('A review about Shared title.');
+    expect(result.prefix).toBe('Use \n\nSorry, use \n\nGo ahead.');
+  });
+  it('does not let an instruction written before a target list undo the values the list gives',()=>{
+    const plan=JSON.stringify({'word/document.xml':{'Shared title':'Final title'}});
+    const result=hyperOfficeRewriteSelection(`Replace "Shared title" with "First title" and set the title to "First title"\n\nUse ${plan}`,blocks);
+    expect(result.literal.get(blocks[0].id)).toBe('Final title');
+    expect(result.requiredQuotes).toEqual([]);
+    // An earlier pair on other text of the same line still applies, next to the list's value.
+    const other=JSON.stringify({'word/document.xml':{'about Shared title':'about the report'}});
+    const both=hyperOfficeRewriteSelection(`Replace "paragraph" with "review"\n\nUse ${other}`,blocks);
+    expect(both.literal.get(blocks[1].id)).toBe('A review about the report.');
+  });
+  it('still requires what an earlier message asked about other text than the list sets',()=>{
+    const list=JSON.stringify({'word/document.xml':{'Shared title':'Final title'}});
+    const priced=hyperOfficeRewriteSelection(`המחיר יהיה "200"\n\nUse ${list}`,blocks);
+    expect(priced.requiredQuotes).toEqual(['q0']);
+    // The same form naming the text the list sets is superseded by it.
+    const replaced=hyperOfficeRewriteSelection(`החלף "Shared title" ב-"First title"\n\nUse ${list}`,blocks);
+    expect(replaced.literal.get(blocks[0].id)).toBe('Final title');
+    expect(replaced.requiredQuotes).toEqual([]);
+  });
+  it('lets an instruction written after a target list correct it, also when the list opens the request',()=>{
+    const plan=JSON.stringify({'word/document.xml':{'Shared title':'Listed title'}});
+    for (const request of [`Replace "Shared title" with "First title"\n\nUse ${plan}\n\nNo, replace "Shared title" with "Newest title"`,
+      `${plan}\n\nNo, replace "Shared title" with "Newest title"`]) {
+      expect(hyperOfficeRewriteSelection(request,blocks).literal.get(blocks[0].id)).toBe('Newest title');
+    }
+  });
+  it('keeps a later message\'s code fence when the target list had none',()=>{
+    const result=hyperOfficeRewriteSelection('Use '+JSON.stringify({'word/document.xml':['Shared title']})+'\n```\nnote\n```',blocks);
+    expect(result.prefix).toBe('Use \n```\nnote\n```');
   });
   it('indexes exact quoted titles for literal references',()=>{
     const result=hyperOfficeRewriteSelection('Set title to "Rafael CPD holder acceptance review". Rewrite: '+JSON.stringify({'word/document.xml':['Shared title']}),blocks);
@@ -278,6 +325,29 @@ it('bounds concurrent independent draft batches and joins them before applying t
  } finally {fs.rmSync(directory,{recursive:true,force:true});}
 });
 
+// H2 in docs/HYPER_BOT_FAILURES.md: a copy that only another program could render is never published or reworded.
+it('stops at once when the copy renders only in another program than the original',async()=>{
+ const directory=fs.mkdtempSync(path.join(os.tmpdir(),'hyper-render-test-'));
+ try {
+  const bridge=new HyperArtifactBridge();
+  const text='Inspection evidence records component acceptance and manufacturing observations.';
+  const sourceBlocks=[{id:'b1',part:'ppt/slides/slide1.xml',index:0,text,characters:text.length,body:true}];
+  let checks=0;
+  vi.spyOn(bridge,'runArtifactCli').mockImplementation(async <T extends Record<string,unknown>>(args:readonly string[])=>{
+   let data:Record<string,unknown>={ok:true};
+   if(args[1]==='blocks')data={ok:true,source_sha256:'source',render_backends:['test'],blocks:sourceBlocks};
+   if(args[1]==='check-layout'){checks++;data={ok:false,issues:[{type:'render',error:'The original rendered with microsoft-office but the copy only with libreoffice.'}]};}
+   return {ok:true as const,data:data as T,stdout:'',stderr:'',exitCode:0};
+  });
+  const complete=vi.fn(async(_system:string,user:string)=>{
+   const request=JSON.parse(user) as {blocks:Array<{id:string}>};
+   return JSON.stringify(Object.fromEntries(request.blocks.map(block=>[block.id,['Each component review records traceable inspection evidence and a clear acceptance decision.']])));
+  });
+  await expect(hyperRewriteOffice({bridge,source:'original.pptx',output:path.join(directory,'result.pptx'),directory,format:'pptx',signal:new AbortController().signal,
+   context:{request:'Rewrite: '+JSON.stringify({'ppt/slides/slide1.xml':[text]}),model:'old-model',complete}})).rejects.toThrow(/could not be opened like the original/);
+  expect(checks).toBe(1);
+ } finally {fs.rmSync(directory,{recursive:true,force:true});}
+});
 // Replays the slow free model failures in docs/HYPER_BOT_FAILURES.md: a model call that fails is not a writing correction.
 describe('a model call that fails during a managed rewrite',()=>{
  const unreachable='The model endpoint did not finish its answer within 300 seconds.';
@@ -354,4 +424,195 @@ describe('a model call that fails during a managed rewrite',()=>{
   expect(stop.signal.aborted).toBe(true);
   expect(complete).toHaveBeenCalledOnce();
  });
+});
+
+// Replays K3 and N3 in docs/HYPER_BOT_FAILURES.md: placeholder rules refused the owner's own names, dates and numbers.
+describe('a rewrite that fills placeholders with the owner\'s values',()=>{
+ const letter=['RECIPIENT FIRST AND LAST NAME','Town, 16, 20XX','PHONE NUMBER','PHONE NUMBER','The PVC pipe is rated to 250 kPa at the inlet.'];
+ const sourceBlocks=letter.map((text,i)=>({id:'b'+(i+1),part:'word/document.xml',index:i,text,characters:text.length,body:true}));
+ const run=async(request:string,complete:(system:string,user:string,signal:AbortSignal)=>Promise<string>,source:HyperOfficeBlock[]=sourceBlocks)=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'hyper-rewrite-values-'));
+  const plans:Array<{edits:Array<{id:string;text:string}>}>=[];
+  try {
+   const bridge=new HyperArtifactBridge();
+   vi.spyOn(bridge,'runArtifactCli').mockImplementation(async <T extends Record<string,unknown>>(args:readonly string[])=>{
+    let data:Record<string,unknown>={ok:true};
+    if(args[1]==='blocks')data={ok:true,source_sha256:'source',render_backends:['test'],blocks:source};
+    if(args[1]==='apply-blocks')plans.push(JSON.parse(fs.readFileSync(args[args.indexOf('--plan')+1],'utf8')));
+    if(args[1]==='check-layout')data={ok:true,issues:[]};
+    return {ok:true as const,data:data as T,stdout:'',stderr:'',exitCode:0};
+   });
+   const error=await hyperRewriteOffice({bridge,source:'original.docx',output:path.join(directory,'result.docx'),directory,format:'docx',signal:new AbortController().signal,
+    context:{request,model:'test',complete}}).then(()=>null,e=>e);
+   return {error,plans};
+  } finally {fs.rmSync(directory,{recursive:true,force:true});}
+ };
+ const request='Make the letter for Erin Watts, dated December 24, 2026. Her phone is 617-555-0115 and mine at the bottom is 512-555-0111.';
+ it('takes values the planner copied letter for letter from the request, two identical placeholders included, with no drafting call',async()=>{
+  const plan=JSON.stringify({targets:['b1','b2','b3','b4'],literals:[{id:'b1',value:'Erin Watts'},{id:'b2',value:'December 24, 2026'},{id:'b3',value:'617-555-0115'},{id:'b4',value:'512-555-0111'}]});
+  const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(plan).mockResolvedValueOnce(plan);
+  const {error,plans}=await run(request,complete);
+  expect(error).toBeNull();
+  expect(plans.at(-1)?.edits).toEqual([{id:'b1',text:'Erin Watts'},{id:'b2',text:'December 24, 2026'},{id:'b3',text:'617-555-0115'},{id:'b4',text:'512-555-0111'}]);
+  expect(complete).toHaveBeenCalledTimes(2);
+ });
+ it('ignores a planner value the owner never wrote and leaves that paragraph to the writer',async()=>{
+  const plan=JSON.stringify({targets:['b1'],literals:[{id:'b1',value:'Erin Walsh'}]});
+  const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(plan).mockResolvedValueOnce(plan)
+   .mockResolvedValue(JSON.stringify({b1:['Erin Watts']}));
+  const {error,plans}=await run(request,complete);
+  expect(error).toBeNull();
+  expect(plans.at(-1)?.edits).toEqual([{id:'b1',text:'Erin Watts'}]);
+  expect(complete).toHaveBeenCalledTimes(4);
+ });
+ it('accepts a drafted name and date that drop the placeholder words, numbers and length, and refuses a reordered placeholder',async()=>{
+  const plan=JSON.stringify({targets:['b1','b2','b3'],literals:[]});
+  const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(plan).mockResolvedValueOnce(plan)
+   .mockResolvedValueOnce(JSON.stringify({b1:['Erin Watts'],b2:['Austin, December 24, 2026'],b3:['NUMBER PHONE']}))
+   .mockResolvedValueOnce(JSON.stringify({b1:['Erin Watts'],b2:['Austin, December 24, 2026'],b3:['NUMBER PHONE']}))
+   .mockResolvedValue(JSON.stringify({b3:['617-555-0115']}));
+  const {error,plans}=await run(request,complete);
+  expect(error).toBeNull();
+  expect(plans.at(-1)?.edits).toEqual([{id:'b1',text:'Erin Watts'},{id:'b2',text:'Austin, December 24, 2026'},{id:'b3',text:'617-555-0115'}]);
+  expect(JSON.stringify(JSON.parse(complete.mock.calls[4][1]).feedback)).toContain('reorder');
+ });
+ it('still requires real technical terms when the owner gave nothing to replace them',async()=>{
+  const plan=JSON.stringify({targets:['b5'],literals:[]});
+  const loose='This pipe is rated for pressure at its inlet side.';
+  const kept='This PVC pipe handles 250 kPa at its inlet side.';
+  const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(plan).mockResolvedValueOnce(plan)
+   .mockResolvedValueOnce(JSON.stringify({b5:[loose]})).mockResolvedValueOnce(JSON.stringify({b5:[loose]}))
+   .mockResolvedValue(JSON.stringify({b5:[kept]}));
+  const {error,plans}=await run('Rewrite the pipe paragraph more plainly. The letter is for Erin Watts.',complete);
+  expect(error).toBeNull();
+  expect(plans.at(-1)?.edits).toEqual([{id:'b5',text:kept}]);
+  const feedback=JSON.stringify(JSON.parse(complete.mock.calls[4][1]).feedback);
+  expect(feedback).toContain('PVC');expect(feedback).toContain('250');
+ });
+ it('lets an owner number replace a source number while the material name stays required',()=>{
+  const block=sourceBlocks[4];
+  const ask='Change the rating to 300 kPa.';
+  expect(hyperOfficeDraftErrors(block,'This PVC pipe now handles 300 kPa at its inlet.',ask)).toEqual([]);
+  expect(hyperOfficeDraftErrors(block,'This pipe now handles 300 kPa at its inlet side.',ask).join(' ')).toContain('PVC');
+  expect(hyperOfficeDraftErrors(block,'This pipe now handles 300 kPa at its inlet side.',ask).join(' ')).not.toContain('250');
+ });
+ it('binds a Hebrew quoted pair written with ב and no hyphen, and names a quoted text the plan left out',async()=>{
+  const hebrew=['לכבוד דנה כהן','שלום רב, אנו מודים על ביקורך במפעל שלנו בחודש שעבר.'].map((text,i)=>({id:'h'+(i+1),part:'word/document.xml',index:i,text,characters:text.length,body:true}));
+  const wrong=JSON.stringify({targets:['h2'],literals:[]});
+  const right=JSON.stringify({targets:['h1'],literals:[]});
+  const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(wrong).mockResolvedValueOnce(wrong)
+   .mockResolvedValueOnce(right).mockResolvedValueOnce(right);
+  const {error,plans}=await run('החלף בכל המופעים את "דנה כהן" ב"רות לוי". אל תשנה שום טקסט אחר.',complete,hebrew);
+  expect(error).toBeNull();
+  expect(plans.at(-1)?.edits).toEqual([{id:'h1',text:'לכבוד רות לוי'}]);
+  expect(complete).toHaveBeenCalledTimes(4);
+  expect(JSON.parse(complete.mock.calls[2][1]).correction).toContain('דנה כהן');
+ });
+ it('compares whole numbers and keeps identifiers and formulas apart from plain numbers',()=>{
+  const pipe=sourceBlocks[4];
+  // "paragraph 3" is not a new number for a draft that invents 350.
+  expect(hyperOfficeDraftErrors(pipe,'This PVC pipe handles 350 kPa at its inlet.','Rewrite paragraph 3 more plainly.').join(' ')).toContain('250');
+  expect(hyperOfficeDraftErrors(pipe,'This PVC pipe now handles 25 kPa at its inlet.','Change the rating from 250 to 25 kPa.')).toEqual([]);
+  const coded={...pipe,text:'Valve A12 vents N₂ at 250 kPa during the purge cycle.'};
+  const errors=hyperOfficeDraftErrors(coded,'The valve vents gas at 300 kPa during each purge cycle.','Change the pressure to 300 kPa.').join(' ');
+  expect(errors).toContain('A12');expect(errors).toContain('N₂');expect(errors).not.toContain('250');
+ });
+ it('has no length range for underlined or Hebrew bracketed blanks, and finds a name after an opening verb',()=>{
+  const block=(text:string)=>({...sourceBlocks[0],text,characters:text.length});
+  expect(hyperOfficeDraftErrors(block('By ______________'),'By Jo','Sign it as Jo.')).toEqual([]);
+  expect(hyperOfficeDraftErrors(block('[שם הנמען המלא]'),'דן','המכתב לדן.')).toEqual([]);
+  expect(hyperOfficeDraftErrors(block('Dear valued customer and long-time partner,'),'Erin Watts','Use Erin Watts as recipient.')).toEqual([]);
+ });
+ it('takes a planner value only whole, and only for a short line unless it names the text it replaces',async()=>{
+  const plan=JSON.stringify({targets:['b3','b5'],literals:[{id:'b3',value:'617-555'},{id:'b5',value:'300 kPa'}]});
+  const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(plan).mockResolvedValueOnce(plan)
+   .mockResolvedValue(JSON.stringify({b3:['617-555-0115'],b5:['This PVC pipe now handles 300 kPa at its inlet.']}));
+  const {error,plans}=await run('Her phone is 617-555-0115. Change the pipe rating to 300 kPa.',complete);
+  expect(error).toBeNull();
+  expect(plans.at(-1)?.edits).toEqual([{id:'b3',text:'617-555-0115'},{id:'b5',text:'This PVC pipe now handles 300 kPa at its inlet.'}]);
+  const replaced=JSON.stringify({targets:['b5'],literals:[{id:'b5',value:'300',sourceQuote:'250'}]});
+  const second=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(replaced).mockResolvedValueOnce(replaced);
+  expect((await run('Change the pipe rating to 300 kPa.',second)).plans.at(-1)?.edits).toEqual([{id:'b5',text:'The PVC pipe is rated to 300 kPa at the inlet.'}]);
+ });
+ it('keeps two different values for identical lines and applies two quoted pairs in one paragraph together',async()=>{
+  const plan=JSON.stringify({targets:['b3','b4'],literals:[{id:'b3',quote:'q1'},{id:'b4',quote:'q3'}]});
+  const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(plan).mockResolvedValueOnce(plan);
+  const {plans}=await run('Replace "PHONE NUMBER" with "617-555-0115" at the top and "PHONE NUMBER" with "512-555-0111" at the bottom.',complete);
+  expect(plans.at(-1)?.edits).toEqual([{id:'b3',text:'617-555-0115'},{id:'b4',text:'512-555-0111'}]);
+  const hebrew=[{id:'h1',part:'word/document.xml',index:0,text:'לכבוד דנה כהן, תל אביב',characters:22,body:true}];
+  const both=JSON.stringify({targets:['h1'],literals:[]});
+  const second=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(both).mockResolvedValueOnce(both);
+  expect((await run('החלף את "דנה כהן" ב"רות לוי" ואת "תל אביב" ב"חיפה".',second,hebrew)).plans.at(-1)?.edits).toEqual([{id:'h1',text:'לכבוד רות לוי, חיפה'}]);
+ });
+ it('drafts a line whose planner value was refused instead of copying its twin, and frees the day of a blank date',async()=>{
+  const plan=JSON.stringify({targets:['b2','b3','b4'],literals:[{id:'b3',value:'617-555-0115'},{id:'b4',value:'512-555-9999'}]});
+  const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(plan).mockResolvedValueOnce(plan)
+   .mockResolvedValue(JSON.stringify({b2:['Austin, December 24, 2026'],b4:['512-555-0111']}));
+  const {error,plans}=await run(request,complete);
+  expect(error).toBeNull();
+  expect(plans.at(-1)?.edits).toEqual([{id:'b2',text:'Austin, December 24, 2026'},{id:'b3',text:'617-555-0115'},{id:'b4',text:'512-555-0111'}]);
+  const drafted=JSON.parse(complete.mock.calls[2][1]).blocks.find((b:{id:string})=>b.id==='b2');
+  expect(drafted.technicalMarkers).toEqual([]);
+ });
+ it('names a quoted text the plan left out even when it selected nothing',async()=>{
+  const hebrew=['לכבוד דנה כהן','שלום רב.'].map((text,i)=>({id:'h'+(i+1),part:'word/document.xml',index:i,text,characters:text.length,body:true}));
+  const none=JSON.stringify({targets:[],literals:[]});
+  const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValue(none);
+  const {error}=await run('החלף את "דנה כהן" ב"רות לוי".',complete,hebrew);
+  expect(error.message).toContain('דנה כהן');
+ });
+ it('lets a quoted pair change only the paragraph the plan chose when the owner scoped it',async()=>{
+  const twice=['We thank Acme Ltd for the visit.','Regards, Acme Ltd'].map((text,i)=>({id:'a'+(i+1),part:'word/document.xml',index:i,text,characters:text.length,body:true}));
+  const plan=JSON.stringify({targets:['a1'],literals:[]});
+  const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(plan).mockResolvedValueOnce(plan);
+  const {error,plans}=await run('In the opening paragraph only, replace "Acme Ltd" with "Beta Ltd". Leave the signature as it is.',complete,twice);
+  expect(error).toBeNull();
+  expect(plans.at(-1)?.edits).toEqual([{id:'a1',text:'We thank Beta Ltd for the visit.'}]);
+  expect(complete).toHaveBeenCalledTimes(2);
+ });
+ it('drops no more source numbers or codes than the owner gave, and keeps a long paragraph from shrinking to a stub',()=>{
+  const text='Test the PVC line at 250 kPa for 24 hours at 20 °C, then log the result in form QA-7.';
+  const block={...sourceBlocks[4],text,characters:text.length};
+  const ask='Change the test pressure to 300 kPa.';
+  const lost=hyperOfficeDraftErrors(block,'Test the PVC line at 300 kPa, then log the outcome in form QA-7.',ask).join(' ');
+  expect(lost).toContain('24');expect(lost).toContain('20');
+  expect(hyperOfficeDraftErrors(block,'Run the PVC line test at 300 kPa for 24 hours at 20 °C, then record it in form QA-7.',ask)).toEqual([]);
+  expect(hyperOfficeDraftErrors(block,'PVC 300 24 20 QA-7',ask).join(' ')).toContain('Required range');
+  const coded={...block,text:'Valve A12 vents N₂ at 250 kPa during the purge, per ISO 9001 records.'};
+  expect(hyperOfficeDraftErrors(coded,'Erin Watts (CEO) approves venting at 250 kPa during the purge, per ISO 9001 records.','Ask Erin Watts (CEO) to approve the purge note.').join(' ')).toContain('A12');
+ });
+ it('reads a bare Hebrew ב as "in" unless the sentence asks to replace',async()=>{
+  const deadline=[{id:'d1',part:'word/document.xml',index:0,text:'סעיף 3 הוא תאריך היעד',characters:21,body:true}];
+  const plan=JSON.stringify({targets:['d1'],literals:[]});
+  const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(plan).mockResolvedValueOnce(plan)
+   .mockResolvedValue(JSON.stringify({d1:['סעיף 3: תאריך היעד הוא 15 ביוני']}));
+  const {plans}=await run('עדכן את "תאריך היעד" ב"סעיף 3" כך שיהיה 15 ביוני.',complete,deadline);
+  expect(plans.at(-1)?.edits).toEqual([{id:'d1',text:'סעיף 3: תאריך היעד הוא 15 ביוני'}]);
+  expect(complete).toHaveBeenCalledTimes(4);
+ });
+ it('refuses a planner value cut out of a longer name, and adds a named value to a paragraph a quoted pair changed',async()=>{
+  const cut=JSON.stringify({targets:['b1'],literals:[{id:'b1',value:'Erin'}]});
+  const first=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(cut).mockResolvedValueOnce(cut)
+   .mockResolvedValue(JSON.stringify({b1:['Erin Watts']}));
+  expect((await run('Make the letter for Erin Watts.',first)).plans.at(-1)?.edits).toEqual([{id:'b1',text:'Erin Watts'}]);
+  const contact=[{id:'c1',part:'word/document.xml',index:0,text:'Call PHONE NUMBER or write to EMAIL ADDRESS today.',characters:50,body:true}];
+  const plan=JSON.stringify({targets:['c1'],literals:[{id:'c1',value:'617-555-0115',sourceQuote:'PHONE NUMBER'}]});
+  const second=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(plan).mockResolvedValueOnce(plan);
+  expect((await run('Replace "EMAIL ADDRESS" with "erin@example.com". Her phone is 617-555-0115.',second,contact)).plans.at(-1)?.edits)
+   .toEqual([{id:'c1',text:'Call 617-555-0115 or write to erin@example.com today.'}]);
+ });
+});
+
+it('finds placeholders without treating real capital terms, units or citations as blanks',()=>{
+ expect(hyperOfficePlaceholders('SENDER’S FIRST AND LAST NAME')).toEqual(['SENDER’S FIRST AND LAST NAME']);
+ expect(hyperOfficePlaceholders('CITY, STATE AND ZIP CODE')).toEqual(['CITY','STATE AND ZIP CODE']);
+ expect(hyperOfficePlaceholders('16 בספטמבר 20XX')).toEqual(['20XX']);
+ expect(hyperOfficePlaceholders('Signed by [Your name] on ____')).toEqual(['[Your name]','____']);
+ expect(hyperOfficePlaceholders('The PVC pipe from Exxon is 250 [mm] long, see [1] and <b>.')).toEqual([]);
+});
+it('does not treat a capital heading with one field word as a blank',()=>{
+ expect(hyperOfficePlaceholders('Write the result in the DATE column before the next shift.')).toEqual([]);
+ expect(hyperOfficePlaceholders('Dear NAME,')).toEqual(['NAME']);
+ expect(hyperOfficePlaceholders('PVC CELL SAFETY REQUIREMENTS')).toEqual([]);
+ expect(hyperOfficePlaceholders('STREET ADDRESS | CITY NAME, STATE NAME ZIP CODE')).toEqual(['STREET ADDRESS','CITY NAME','STATE NAME ZIP CODE']);
 });

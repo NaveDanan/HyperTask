@@ -2,6 +2,7 @@ import json
 import shutil
 from pathlib import Path
 
+import pytest
 from docx import Document
 from PIL import Image
 from reportlab.pdfgen import canvas
@@ -373,3 +374,223 @@ def test_split_punctuation_keeps_the_same_word_glyph_owner_in_both_pools(tmp_pat
         {0: "Revised sample.", 1: "Next part."}, draw,
     )
     assert result["ok"], result["issues"]
+
+
+# A small model fills template placeholders on lines that also hold separators
+# ("|", "&", "-", "____"). Those glyphs have no letter or digit, so they are not
+# part of any PDF word; they still belong to the edited line, not to unedited text.
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("ROAD LINE | TOWN LINE", "7 Elm Road | Leeds"),
+        ("FIRM TITLE", "Smith & Co"),
+        ("Dates: May 1 - May 9", "Dates: June 12 - June 30"),
+        ("Name: ____________", "Name: Ada Stone"),
+        ("Name:    ____________", "Name:    Ada Stone"),
+        ("Signed: Ada Stone", "Signed: ____________"),
+    ],
+)
+def test_symbols_on_an_edited_line_belong_to_that_line(tmp_path, monkeypatch, old, new):
+    def draw(c, original):
+        c.drawString(50, 740, old if original else new)
+        c.drawString(50, 100, "Unedited footer | page")
+
+    result = _paragraph_layout_fixture(
+        tmp_path, monkeypatch, [old, "Unedited footer | page"], {0: new}, draw
+    )
+    assert result["ok"], result["issues"]
+
+
+def test_a_paragraph_of_only_symbols_can_be_filled_in(tmp_path, monkeypatch):
+    def draw(c, original):
+        c.drawString(50, 740, "____________" if original else "Ada Stone")
+        c.drawString(50, 650, "- - -")
+        c.drawString(50, 100, "Unedited footer")
+
+    result = _paragraph_layout_fixture(
+        tmp_path, monkeypatch, ["____________", "- - -", "Unedited footer"], {0: "Ada Stone"}, draw
+    )
+    assert result["ok"], result["issues"]
+    assert result["metrics"][0]["original"]["lines"] == 1
+
+
+def test_an_unedited_symbol_that_moves_is_refused_and_named(tmp_path, monkeypatch):
+    def draw(c, original):
+        c.drawString(50, 740, "ROAD LINE | TOWN" if original else "7 Elm Road | Leeds")
+        # Only the unedited separator moves; its words stay in place.
+        c.drawString(50, 650, "Phone")
+        c.drawString(90 if original else 120, 650, "|")
+        c.drawString(150, 650, "Fax")
+        c.drawString(50, 550, "____" if original else "")
+        c.drawString(50, 100, "Unedited footer")
+
+    blocks = ["ROAD LINE | TOWN", "Phone | Fax", "____", "Unedited footer"]
+    result = _paragraph_layout_fixture(
+        tmp_path, monkeypatch, blocks, {0: "7 Elm Road | Leeds"}, draw
+    )
+    assert not result["ok"]
+    [issue] = [i for i in result["issues"] if i["type"] == "unchanged_text_position"]
+    assert issue["source_only"] == 5 and issue["generated_only"] == 1
+    assert issue["source_only_text"] == "| ____" and issue["generated_only_text"] == "|"
+    assert issue["nearby_blocks"] == [result["metrics"][0]["id"]]
+
+
+def test_a_neighbouring_cells_separator_on_the_same_row_stays_checked(tmp_path, monkeypatch):
+    def draw(c, original):
+        c.drawString(50, 740, "| A" if original else "| B")
+        # The next cell's separator moves; only its word stays in place.
+        c.drawString(200 if original else 240, 740, "|")
+        c.drawString(260, 740, "Phone")
+        c.drawString(50, 100, "Unedited footer")
+
+    result = _paragraph_layout_fixture(
+        tmp_path, monkeypatch, ["| A", "| Phone", "Unedited footer"], {0: "| B"}, draw
+    )
+    assert not result["ok"]
+    [issue] = [i for i in result["issues"] if i["type"] == "unchanged_text_position"]
+    assert issue["source_only_text"] == issue["generated_only_text"] == "|"
+
+
+def test_a_larger_separator_on_the_same_baseline_belongs_to_the_line(tmp_path, monkeypatch):
+    def draw(c, original):
+        for x, text, size in (
+            [(50, "ROAD LINE", 11), (150, "|", 14), (160, "TOWN LINE", 11)]
+            if original
+            else [(50, "7 Elm Road", 11), (130, "|", 14), (140, "Leeds", 11)]
+        ):
+            c.setFont("Helvetica", size)
+            c.drawString(x, 740, text)
+        c.drawString(50, 100, "Unedited footer")
+
+    result = _paragraph_layout_fixture(
+        tmp_path, monkeypatch, ["ROAD LINE | TOWN LINE", "Unedited footer"],
+        {0: "7 Elm Road | Leeds"}, draw,
+    )
+    assert result["ok"], result["issues"]
+
+
+def test_a_separator_line_does_not_take_an_earlier_worded_lines_separators(tmp_path, monkeypatch):
+    def draw(c, original):
+        # The worded line comes first in the PDF but second in the document.
+        c.drawString(50, 760, "Ref: ______")
+        c.drawString(50, 700, "______" if original else "Ada Stone")
+        c.drawString(50, 100, "Unedited footer")
+
+    result = _paragraph_layout_fixture(
+        tmp_path, monkeypatch, ["______", "Ref: ______", "Unedited footer"], {0: "Ada Stone"}, draw
+    )
+    assert result["ok"], result["issues"]
+
+
+def test_an_inner_separator_that_wraps_with_the_next_word_belongs_to_the_line(tmp_path, monkeypatch):
+    def draw(c, original):
+        # The separator starts the second line before, and ends the first after.
+        c.drawString(50, 740, "ROAD LINE" if original else "7 Elm Rd |")
+        c.drawString(50, 720, "| TOWN" if original else "Bristol")
+        c.drawString(50, 100, "Unedited footer")
+
+    result = _paragraph_layout_fixture(
+        tmp_path, monkeypatch, ["ROAD LINE | TOWN", "Unedited footer"],
+        {0: "7 Elm Rd | Bristol"}, draw,
+    )
+    assert result["ok"], result["issues"]
+
+
+def test_a_right_to_left_trailing_blank_before_the_words_in_pdf_order_is_owned():
+    from artifact_runtime.common.hyper_office_layout import _block_locations
+
+    # Visual PDF order puts the logical end of "שם: ______" first.
+    chars = [["_", 10 + i * 6, 20, 16 + i * 6, 32, "F", 12] for i in range(6)]
+    chars += [[":", 49, 20, 52, 32, "F", 12], ["ם", 52, 20, 59, 32, "F", 12], ["ש", 59, 20, 67, 32, "F", 12]]
+    word = {"text": ":םש", "norm": "םש", "x0": 49, "x1": 67, "top": 20, "bottom": 32,
+            "char_indices": [6, 7, 8]}
+    page = {"page": 1, "words": [word], "flow_words": [], "characters": chars}
+    block = {"id": "b1", "part": "word/document.xml", "text": "שם: ______"}
+    box = _block_locations([block], [page], {}, {})["b1"]
+    assert sorted(box["char_indices"]) == list(range(9))
+
+
+def test_a_mixed_direction_cell_takes_its_own_leading_separator_not_the_next_cells():
+    from artifact_runtime.common.hyper_office_layout import _block_locations
+
+    # "| שם" in a left-to-right cell, then the next cell's "| Phone" on the same row.
+    chars = [["|", 50, 20, 53, 32, "F", 12], ["ש", 56, 20, 63, 32, "F", 12], ["ם", 63, 20, 70, 32, "F", 12]]
+    chars += [["|", 90, 20, 93, 32, "F", 12]]
+    chars += [[c, 96 + i * 7, 20, 103 + i * 7, 32, "F", 12] for i, c in enumerate("Phone")]
+
+    def word(text, norm, indices):
+        boxes = [chars[i] for i in indices]
+        return {"text": text, "norm": norm, "x0": boxes[0][1], "x1": boxes[-1][3], "top": 20,
+                "bottom": 32, "char_indices": indices}
+
+    page = {"page": 1, "words": [word("שם", "שם", [1, 2]), word("Phone", "phone", [4, 5, 6, 7, 8])],
+            "flow_words": [], "characters": chars}
+    blocks = [{"id": "b1", "part": "word/document.xml", "text": "| שם"},
+              {"id": "b2", "part": "word/document.xml", "text": "| Phone"}]
+    boxes = _block_locations(blocks, [page], {}, {})
+    assert sorted(boxes["b1"]["char_indices"]) == [0, 1, 2]
+    assert sorted(boxes["b2"]["char_indices"]) == [3, 4, 5, 6, 7, 8]
+
+
+def test_a_widely_spaced_own_separator_wins_over_a_closer_neighbouring_cells():
+    from artifact_runtime.common.hyper_office_layout import _block_locations
+
+    # "|" + eight spaces + "A", four trailing spaces, then the next cell's "| Phone".
+    chars = [["|", 50, 20, 53, 32, "F", 12]]
+    chars += [[" ", 53 + i * 3, 20, 56 + i * 3, 32, "F", 12] for i in range(8)]
+    chars += [["A", 77, 20, 84, 32, "F", 12]]
+    chars += [[" ", 84 + i * 3, 20, 87 + i * 3, 32, "F", 12] for i in range(4)]
+    chars += [["|", 98, 20, 101, 32, "F", 12]]
+    chars += [[c, 104 + i * 7, 20, 111 + i * 7, 32, "F", 12] for i, c in enumerate("Phone")]
+    words = [
+        {"text": "A", "norm": "a", "x0": 77, "x1": 84, "top": 20, "bottom": 32, "char_indices": [9]},
+        {"text": "Phone", "norm": "phone", "x0": 104, "x1": 139, "top": 20, "bottom": 32,
+         "char_indices": [15, 16, 17, 18, 19]},
+    ]
+    page = {"page": 1, "words": words, "flow_words": [], "characters": chars}
+    blocks = [{"id": "b1", "part": "word/document.xml", "text": "|        A    "},
+              {"id": "b2", "part": "word/document.xml", "text": "| Phone"}]
+    boxes = _block_locations(blocks, [page], {}, {})
+    assert sorted(boxes["b1"]["char_indices"]) == [0, 9]
+    assert sorted(boxes["b2"]["char_indices"]) == [14, 15, 16, 17, 18, 19]
+
+
+def test_the_same_separator_at_both_ends_is_claimed_once_each():
+    from artifact_runtime.common.hyper_office_layout import _block_locations
+
+    chars = [["|", 50, 20, 53, 32, "F", 12], [" ", 53, 20, 56, 32, "F", 12],
+             ["A", 57, 20, 64, 32, "F", 12], [" ", 64, 20, 67, 32, "F", 12],
+             ["|", 68, 20, 71, 32, "F", 12]]
+    word = {"text": "A", "norm": "a", "x0": 57, "x1": 64, "top": 20, "bottom": 32, "char_indices": [2]}
+    page = {"page": 1, "words": [word], "flow_words": [], "characters": chars}
+    box = _block_locations([{"id": "b1", "part": "p", "text": "| A |"}], [page], {}, {})["b1"]
+    assert sorted(box["char_indices"]) == [0, 2, 4]
+
+
+def test_a_separator_only_placeholder_is_found_in_its_own_shape_frame():
+    from artifact_runtime.common.hyper_office_layout import _block_locations
+
+    # The lower shape's "____" comes first in PDF order.
+    chars = [["_", 50 + i * 6, 200, 56 + i * 6, 212, "F", 12] for i in range(4)]
+    chars += [["_", 50 + i * 6, 40, 56 + i * 6, 52, "F", 12] for i in range(4)]
+    page = {"page": 1, "words": [], "flow_words": [], "characters": chars}
+    blocks = [{"id": "upper", "part": "ppt/slides/slide1.xml", "text": "____", "frame": [40, 35, 200, 60]},
+              {"id": "lower", "part": "ppt/slides/slide1.xml", "text": "____", "frame": [40, 195, 200, 220]}]
+    boxes = _block_locations(blocks, [page], {}, {})
+    assert boxes["upper"]["char_indices"] == [4, 5, 6, 7]
+    assert boxes["lower"]["char_indices"] == [0, 1, 2, 3]
+
+
+def test_a_right_to_left_leading_dash_behind_a_trailing_blank_in_pdf_order_is_owned():
+    from artifact_runtime.common.hyper_office_layout import _block_locations
+
+    # Word writes "- שם: ____" (right to left) as "-", " ", "____", " ", ":", letters.
+    chars = [["-", 347, 20, 351, 32, "F", 12], [" ", 344, 20, 347, 32, "F", 12]]
+    chars += [["_", 300 + i * 6, 20, 306 + i * 6, 32, "F", 12] for i in range(4)]
+    chars += [[" ", 324, 20, 327, 32, "F", 12], [":", 327, 20, 330, 32, "F", 12],
+              ["ם", 330, 20, 337, 32, "F", 12], ["ש", 337, 20, 344, 32, "F", 12]]
+    word = {"text": ":םש", "norm": "םש", "x0": 327, "x1": 344, "top": 20, "bottom": 32,
+            "char_indices": [7, 8, 9]}
+    page = {"page": 1, "words": [word], "flow_words": [], "characters": chars}
+    box = _block_locations([{"id": "b1", "part": "p", "text": "- שם: ____"}], [page], {}, {})["b1"]
+    assert sorted(box["char_indices"]) == [0, 2, 3, 4, 5, 7, 8, 9]

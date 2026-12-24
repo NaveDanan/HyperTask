@@ -14,6 +14,7 @@ from pathlib import Path
 
 PDF_FORMAT = 17  # Word: wdExportFormatPDF
 PP_SAVE_AS_PDF = 32  # PowerPoint: ppSaveAsPDF
+PP_ALERTS_NONE = 1  # PowerPoint: ppAlertsNone
 XL_TYPE_PDF = 0  # Excel: xlTypePDF
 XL_OPENXML_WORKBOOK = 51
 
@@ -87,9 +88,16 @@ def _powerpoint(input_path: Path, output_path: Path) -> None:
 
     app = win32com.client.DispatchEx("PowerPoint.Application")
     presentation = None
+    alerts = None
     try:
         try:
-            app.DisplayAlerts = 0
+            alerts = app.DisplayAlerts
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            # ppAlertsNone is 1 (0 is not a valid level): a damaged deck then fails to open
+            # instead of leaving a repair prompt that blocks every later PowerPoint render.
+            app.DisplayAlerts = PP_ALERTS_NONE
         except Exception:  # noqa: BLE001
             pass
         try:
@@ -107,7 +115,11 @@ def _powerpoint(input_path: Path, output_path: Path) -> None:
             except Exception:  # noqa: BLE001
                 pass
         try:
-            app.Quit()
+            # PowerPoint runs one instance per session: leave it to presentations others opened.
+            if app.Presentations.Count == 0:
+                app.Quit()
+            elif alerts is not None:
+                app.DisplayAlerts = alerts
         except Exception:  # noqa: BLE001
             pass
 

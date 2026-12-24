@@ -315,6 +315,21 @@ it('keeps an old failure where it happened; only the latest failures sit at the 
   expect(html).toContain('<p class="notice is-error"><bdi>Scout</bdi> could not finish: <bdi>old</bdi>');
   expect(html).toContain('<p role="alert" class="notice is-error"><bdi>Scout</bdi> could not finish: <bdi>new</bdi>');
 });
+// N14, N15: HyperTask's own message for a failed run replaces the red notice; the internal error waits behind Details.
+it('shows the run-end message with its file and plain cause instead of the internal failure notice', () => {
+  const internal = 'Managed Office validation failed; do not bypass the validation gate. {"issues":[{"block":"b1"}]}';
+  const failed = run(70, { status: 'failed', error: internal });
+  const file = { name: 'Letter-made-up.docx', size: 10, type: 'docx' as const, botId: 'scout', digest: 'a'.repeat(64) };
+  const host = message(2, { author: { kind: 'bot', botId: 'scout' }, runId: failed.id, text: 'English fallback', runEnd: { cause: 'rewriteCheck' }, attachments: [file] });
+  const html = render({ snapshot: snapshot({ messages: [message(1), host], runs: [failed] }) });
+  expect(html).toContain('A rewritten file did not pass the automatic check, so it was not saved. These files were saved before it ended.');
+  expect(html).toContain('To try again, send your request again.');
+  expect(html).toContain('Letter-made-up.docx');
+  expect(html).not.toContain('could not finish');
+  expect(html).not.toContain('English fallback');
+  expect(html).toMatch(/<details class="hb-run-end__details"><summary>Details<\/summary>.*validation gate/);
+  expect(html.indexOf('Letter-made-up.docx')).toBeLessThan(html.indexOf('hb-run-end__details'));
+});
 it('composer preserves text and avoids submitting during IME composition', () => {
   const onSend = vi.fn(), props = { text: ' שלום ', model: '', models: [], sending: false, hint: '', name: 'Scout', onText: vi.fn(), onModel: vi.fn(), onSend };
   const view = mount(<HyperBotsComposer {...props} />);

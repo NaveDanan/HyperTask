@@ -80,7 +80,7 @@ export async function hyperFitOfficeComposition(
     const validation = await validate(edits);
     if (validation.ok) return { selected_blocks: edits.length, rejected_reviews: rejected, generation_corrections: round - corrections,
       layout_corrections: corrections, validation };
-    if (validation.issues.some(issue => ['structure', 'content'].includes(issue.type))) break;
+    if (validation.issues.some(issue => ['structure', 'content', 'render'].includes(issue.type))) break;
     corrections++;
     feedback = { failedLayout: validation.issues.slice(0, 20), previous: edits };
   }

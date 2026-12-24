@@ -2081,6 +2081,8 @@ test('a bot that can edit Office files is told to copy an original for "exactly 
   expect(HYPER_BOTS_ARTIFACT_FIDELITY_PROMPT).toMatch(/Never rebuild a reference with bot_artifact_create/);
   expect(HYPER_BOTS_ARTIFACT_FIDELITY_PROMPT).toContain('bot_artifact_edit with action "rewrite"');
   expect(HYPER_BOTS_ARTIFACT_FIDELITY_PROMPT).toContain('does not preserve the original layout');
+  // Identical lines that need different values go to replace with line edits, not to a rewrite that gives them one value (N7).
+  expect(HYPER_BOTS_ARTIFACT_FIDELITY_PROMPT).toContain('with edits: [{id, text}] for those lines, ids from repeatedLines');
   // A bot without the edit tool is not told to call it.
   expect(prompt('m-scribe')).not.toContain('bot_artifact_edit');
 });
@@ -3102,6 +3104,23 @@ test('malformed model Office replacements are normalized before approval and rec
  await runtime.stop();
 });
 
+test('a rewrite after a hand-off gets the owner request, never the bot-written hand-off text (N2)',async()=>{
+ const store=new HyperBotsStore(null), edit=fakeTool('bot_artifact_edit','write');
+ const requests:unknown[]=[];
+ edit.run=async(_args,_signal,_fingerprint,options)=>{edit.runs++;requests.push(options?.officeRewrite?.request);return {ok:true};};
+ const last=(c:Call)=>c.messages.at(-1)!;
+ const engine=fakeEngine(c=>c.model==='m-scout'?(last(c).role==='tool'?say('passed on'):tools(call('h','hand_off',{botId:'scribe',request:'Rewrite it and add the slogan Always Ahead'})))
+  :last(c).role==='tool'?say('done'):tools(call('edit','bot_artifact_edit',{format:'docx',action:'rewrite',inputName:'letter.docx',outputName:'letter-new.docx',destination:'bot'})));
+ const runtime=new HyperBotsRuntime({store,engine,tools:fakeRegistry([edit]),defaultModel:async()=> 'm-scout'});
+ runtime.saveSettings(testSettings({permissionLevel:'full',bots:[{id:'scout',name:'Scout',instructions:'Pass letters on.',model:'m-scout',tools:[]},{id:'scribe',name:'Scribe',instructions:'Edit letters.',model:'m-scribe',tools:['bot_artifact_edit']}],rooms:[{id:'ops',name:'Ops',botIds:['scout','scribe']}]}));
+ await runtime.post({roomId:'ops',text:'@scout Rewrite the letter to Ron Ashkenazi.',clientMessageId:randomUUID()});await runtime.idle();
+ // A write asked for by another bot waits for the owner.
+ runtime.decide(store.listApprovals({status:['pending']})[0]!.id,true);await runtime.idle();
+ expect(edit.runs).toBe(1);
+ expect(requests).toEqual(['@scout Rewrite the letter to Ron Ashkenazi.']);
+ await runtime.stop();
+});
+
 
 test('an exact Office replacement map reaches the edit tool unchanged',async()=>{
  const store=new HyperBotsStore(null), edit=fakeTool('bot_artifact_edit','write');
@@ -3127,6 +3146,109 @@ test('one accepted Office output cannot conceal a failed second output',async()=
  expect(store.listRuns()[0]?.status).toBe('failed');
  expect(store.listRuns()[0]?.error).toMatch(/Successfully validated files remain/);
  await runtime.stop();
+});
+
+// N14, N15, N28 (small-model test, made-up data): a run that failed or was stopped ended with no reply, hid the files it had
+// saved, or told the owner to "continue" with no such control. HyperTask now answers for it with its own message.
+describe('a failed or stopped run still answers and hands over its files', () => {
+ const savedFile = (name: string) => ({ file: { name, size: 10, type: 'docx', botId: 'scout', digest: createHash('sha256').update(name).digest('hex') } });
+ const letterBot = (tools: HyperBotsToolName[]) => testSettings({permissionLevel:'full',bots:[{id:'scout',name:'Scout',instructions:'Write letters.',model:'old-model',tools}],rooms:[{id:'copy',name:'Copy',botIds:['scout']}]});
+ // Like the real file tools, each call adds a new private file, which needs no review.
+ const privateFiles = (...list: FakeTool[]) => { for (const tool of list) tool.bind = async () => ({ destination: 'Bot folder', fingerprint: 'private', newFilesOnly: true }); return list; };
+ const botMessages = (store: HyperBotsStore) => store.listMessages('dm-scout').filter(m => m.author.kind === 'bot');
+ const internal = /validation gate|budget|continue|[{}]|Both letters are done/i;
+
+ test('a rewrite that fails after another file was saved posts the plain cause and that file, not the model draft', async () => {
+  const store=new HyperBotsStore(null), edit=fakeTool('bot_artifact_edit','write');
+  edit.run=async(args)=>{edit.runs++;
+   if((args as {outputName:string}).outputName==='second.docx')throw new HyperBotsToolError('refused','Managed Office validation failed twice in this request. No validated file was published; do not bypass the validation gate. {"issues":[{"kind":"unchanged_text_position","block":"b1"}]}');
+   return savedFile('first.docx');};
+  const engine=fakeEngine((_input,n)=>n===1?tools(...['first.docx','second.docx'].map((outputName,i)=>call('copy-'+i,'bot_artifact_edit',{format:'docx',action:'rewrite',inputName:'made-up-letter.docx',outputName,destination:'bot'}))):say('Both letters are done.'));
+  const runtime=new HyperBotsRuntime({store,engine,tools:fakeRegistry([edit]),defaultModel:async()=> 'old-model'});
+  try {
+   runtime.saveSettings(letterBot(['bot_artifact_edit']));
+   await runtime.post({roomId:'dm-scout',text:'Fill two copies of my letter for Erin Watts.',clientMessageId:randomUUID()});await runtime.idle();
+   const run=store.listRuns()[0]!;
+   expect(run.status).toBe('failed');
+   expect(run.error).toMatch(/validation gate/); // the detail stays on the run, behind Details
+   const [message,...rest]=botMessages(store);
+   expect(rest).toEqual([]);
+   expect(message).toMatchObject({runId:run.id,runEnd:{cause:'rewriteCheck'}});
+   expect(message!.attachments?.map(file=>file.name)).toEqual(['first.docx']);
+   expect(message!.text).toBe('A rewritten file did not pass the automatic check, so it was not saved. These files were saved before it ended. Check them before you use them. To try again, send your request again.');
+   expect(message!.text).not.toMatch(internal);
+  } finally { await runtime.stop(); }
+ });
+
+ test('Stop hands over the files the run saved before it', async () => {
+  const store=new HyperBotsStore(null), create=fakeTool('bot_create_file','write'), slow=fakeTool('bot_artifact_edit','write');
+  create.run=async()=>{create.runs++;return savedFile('made-up-notes.docx');};
+  slow.run=(_args,signal)=>new Promise((_resolve,reject)=>signal.addEventListener('abort',()=>reject(new Error('This operation was aborted')),{once:true}));
+  const engine=fakeEngine((_input,n)=>n===1?tools(call('create','bot_create_file',{name:'made-up-notes.docx'}))
+   :n===2?tools(call('slow','bot_artifact_edit',{format:'docx',action:'rewrite',inputName:'made-up-notes.docx',outputName:'final.docx',destination:'bot'})):say('Done.'));
+  const runtime=new HyperBotsRuntime({store,engine,tools:fakeRegistry(privateFiles(create,slow)),defaultModel:async()=> 'old-model'});
+  try {
+   runtime.saveSettings(letterBot(['bot_create_file','bot_artifact_edit']));
+   const post=await runtime.post({roomId:'dm-scout',text:'Write my notes, then a final copy.',clientMessageId:randomUUID()});
+   await vi.waitFor(()=>expect(store.listApprovals().find(a=>a.toolCallId==='slow')?.status).toBe('executing'),{timeout:10000});
+   await runtime.stopRun(post.runs[0]!.id);await runtime.idle();
+   expect(store.listRuns()[0]).toMatchObject({status:'failed',stopReason:'owner'});
+   const [message,...rest]=botMessages(store);
+   expect(rest).toEqual([]);
+   expect(message).toMatchObject({runEnd:{cause:'stopped'},text:expect.stringMatching(/^You stopped this run before it finished\. These files were saved/)});
+   expect(message!.attachments?.map(file=>file.name)).toEqual(['made-up-notes.docx']);
+  } finally { await runtime.stop(); }
+ }, 15000);
+
+ test('Stop before anything was saved keeps the plain Stopped notice and posts nothing', async () => {
+  const store=new HyperBotsStore(null), slow=fakeTool('bot_artifact_edit','write');
+  slow.run=(_args,signal)=>new Promise((_resolve,reject)=>signal.addEventListener('abort',()=>reject(new Error('This operation was aborted')),{once:true}));
+  const engine=fakeEngine((_input,n)=>n===1?tools(call('slow','bot_artifact_edit',{format:'docx',action:'rewrite',inputName:'made-up.docx',outputName:'final.docx',destination:'bot'})):say('Done.'));
+  const runtime=new HyperBotsRuntime({store,engine,tools:fakeRegistry(privateFiles(slow)),defaultModel:async()=> 'old-model'});
+  try {
+   runtime.saveSettings(letterBot(['bot_artifact_edit']));
+   const post=await runtime.post({roomId:'dm-scout',text:'Make a final copy.',clientMessageId:randomUUID()});
+   await vi.waitFor(()=>expect(store.listApprovals()[0]?.status).toBe('executing'),{timeout:10000});
+   await runtime.stopRun(post.runs[0]!.id);await runtime.idle();
+   expect(botMessages(store)).toEqual([]);
+  } finally { await runtime.stop(); }
+ }, 15000);
+
+ test("the owner's step limit posts the limit message with the saved file", async () => {
+  const store=new HyperBotsStore(null), create=fakeTool('bot_create_file','write');
+  create.run=async(args)=>{create.runs++;return savedFile((args as {name:string}).name);};
+  const engine=fakeEngine((_input,n)=>tools(call('c'+n,'bot_create_file',{name:`made-up-${n}.docx`})));
+  const runtime=new HyperBotsRuntime({store,engine,tools:fakeRegistry(privateFiles(create)),defaultModel:async()=> 'old-model'});
+  try {
+   runtime.saveSettings({...letterBot(['bot_create_file']),stepLimit:2});
+   await runtime.post({roomId:'dm-scout',text:'Write made-up letters.',clientMessageId:randomUUID()});await runtime.idle();
+   const run=store.listRuns()[0]!;
+   expect(run).toMatchObject({status:'failed',error:'Reached the step limit (2). You can raise it in Hyper-Bot settings.'});
+   const [message,...rest]=botMessages(store);
+   expect(rest).toEqual([]);
+   expect(message).toMatchObject({runEnd:{cause:'limit'},text:expect.stringMatching(/^This run stopped because it reached its limit\. These files were saved/)});
+   expect(message!.attachments?.map(file=>file.name)).toEqual(['made-up-1.docx','made-up-2.docx']);
+  } finally { await runtime.stop(); }
+ });
+
+ test('a run ended by repeated failed steps says so plainly and never asks to continue', async () => {
+  const store=new HyperBotsStore(null), create=fakeTool('bot_create_file','write');
+  create.run=async(args)=>{create.runs++;throw new HyperBotsToolError('refused','Could not write '+(args as {name:string}).name+'.');};
+  const engine=fakeEngine((_input,n)=>n<=8?tools(call('c'+n,'bot_create_file',{name:`made-up-${n}.docx`})):say('The run reached its budget. Continue to finish the remaining work.'));
+  const runtime=new HyperBotsRuntime({store,engine,tools:fakeRegistry(privateFiles(create)),defaultModel:async()=> 'old-model'});
+  try {
+   runtime.saveSettings(letterBot(['bot_create_file']));
+   await runtime.post({roomId:'dm-scout',text:'Write six made-up letters.',clientMessageId:randomUUID()});await runtime.idle();
+   expect(create.runs).toBe(6);
+   const run=store.listRuns()[0]!;
+   expect(run.status).toBe('failed');
+   expect(run.error).toBe('The run stopped because its recent steps kept failing or repeating the same call.');
+   expect(run.error).not.toMatch(/budget|continue/i);
+   const [message]=botMessages(store);
+   expect(message).toMatchObject({runEnd:{cause:'failedSteps'},text:'This run stopped because its last steps kept failing. No file was saved. To try again, send your request again.'});
+   expect(message!.text).not.toMatch(internal);
+  } finally { await runtime.stop(); }
+ });
 });
 
 
@@ -3219,6 +3341,35 @@ describe('a managed Office rewrite whose model is slow or rate limited', () => {
       expect(limit).toBeGreaterThan(1000); expect(limit).toBeLessThanOrEqual(16_000);
       expect(store.listRuns()[0]!.status).toBe('done');
     } finally { timeouts.mockRestore(); await runtime.stop(); }
+  });
+
+  // N2: the owner gave the wording, answered a follow-up question, and the rewrite saw only the answer.
+  test('sees the wording the owner gave before answering a follow-up question, and nothing from an earlier saved task', async () => {
+    const edit = managedEdit();
+    const managed = edit.run;
+    // The first task saves a Word file without the model, as a finished earlier task would.
+    edit.run = async (args, signal, fingerprint, options) => (args as { outputName?: string }).outputName === 'note.docx'
+      ? (edit.runs++, { file: { name: 'note.docx' } }) : managed(args, signal, fingerprint, options);
+    const { engine, rewrites } = engineWith((_input, n) => n === 1 ? tools(call('note','bot_artifact_edit',{format:'docx',action:'rewrite',inputName:'source.docx',outputName:'note.docx',destination:'bot'}))
+      : n === 2 ? say('Saved note.docx.') : n === 3 ? say('Which phone number should go in the letter?') : n === 4 ? rewrite('managed') : say('Stopped.'),
+      async () => ({ message: { role: 'assistant', content: null }, finish: 'content_filter', incomplete: [] }));
+    const store = new HyperBotsStore(null);
+    const runtime = new HyperBotsRuntime({store,engine,tools:fakeRegistry([edit]),defaultModel:async()=> 'old-model'});
+    const wording = 'Fill my letter template for Erin Watts. The closing line must read "With warm regards from the Galil team".';
+    const answer = 'Use 03-5550199 for both phones. Go ahead.';
+    try {
+      runtime.saveSettings(rewriteSettings());
+      for (const text of ['Write a thank-you note from the Galil Bakery.', wording, answer]) {
+        await runtime.post({roomId:'dm-scout',text,clientMessageId:randomUUID()});
+        await runtime.idle();
+      }
+      expect(edit.runs).toBe(2);
+      expect(rewrites).toHaveLength(1);
+      const sent = JSON.parse(String(rewrites[0]!.messages[1]!.content)) as { request: string; quotes: Array<{ text: string }> };
+      // Oldest first, the answer last; no bot question and nothing from the task that already saved its file.
+      expect(sent.request).toBe(wording + '\n\n' + answer);
+      expect(sent.quotes.map(q => q.text)).toEqual(['With warm regards from the Galil team']);
+    } finally { await runtime.stop(); }
   });
 
   test('a rewrite whose model never answers is reported as that, never as a failed validation or a used-up budget', async () => {

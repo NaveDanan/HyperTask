@@ -6,6 +6,7 @@ w:lang/@w:val. These synthetic fixtures check the markup that Word reads.
 
 from zipfile import ZipFile
 
+import pytest
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import parse_xml
@@ -19,6 +20,7 @@ from artifact_runtime.common.hyper_office_blocks import (
 )
 from artifact_runtime.common.hyper_office_direction import hyper_resolve_classes
 from artifact_runtime.common.hyper_office_validation import _structure, hyper_part_styles
+from artifact_runtime.common.hyper_word_review import hyper_word_review
 from artifact_runtime.documents.build import build_document
 from artifact_runtime.documents.edit import replace_text
 from artifact_runtime.presentations.build import build_deck
@@ -93,7 +95,9 @@ def test_hebrew_over_english_is_right_to_left_with_hebrew_proofing(tmp_path):
     assert rpr.find(W + "b") is not None and rpr.find(W + "bCs") is not None
     assert _bidi(paragraph) is True
     # Word reads rPr and pPr properties in schema order.
-    assert [child.tag.split("}")[1] for child in rpr] == ["b", "bCs", "rtl", "lang"]
+    assert [child.tag.split("}")[1] for child in rpr] == ["rFonts", "b", "bCs", "rtl", "lang"]
+    # Hebrew keeps the theme body font it showed, not the empty complex-script theme slot.
+    assert rpr.find(W + "rFonts").get(W + "cstheme") == "minorHAnsi"
     with ZipFile(source) as a, ZipFile(out) as b:
         assert [n for n in a.namelist() if a.read(n) != b.read(n)] == ["word/document.xml"]
     assert Document(out).paragraphs[-1].text == "Untouched closing line."
@@ -138,6 +142,165 @@ def test_mostly_english_paragraph_stays_left_to_right(tmp_path):
     runs = [(text, rtl) for text, rtl, _, _, _ in _runs(paragraph)]
     # Between Latin and Hebrew, spaces and punctuation follow the left-to-right paragraph.
     assert runs == [("Meeting notes, ", False), ("סיכום", True), (", for ", False), ("ACME", False)]
+
+
+def _text_paragraphs(path):
+    return {"".join(t.text or "" for t in p.iter(W + "t")): p for p in _paragraphs(_part(path))}
+
+
+def test_greeting_with_a_hebrew_name_stays_left_to_right_in_an_english_letter(tmp_path):
+    source = _letter(tmp_path / "letter.docx")
+    out = tmp_path / "out.docx"
+    # More Hebrew letters than Latin ones, but the line starts with an English word.
+    replace_text(source, {"RECIPIENT NAME": "שרה כהן"}, out)
+    greeting = _text_paragraphs(out)["Dear שרה כהן,"]
+    assert _bidi(greeting) is None
+    assert [(text, rtl, val) for text, rtl, val, _, _ in _runs(greeting)] == [
+        ("Dear ", False, None),
+        ("שרה כהן", True, HE),
+        (",", False, None),
+    ]
+
+
+def test_hebrew_sentence_starting_with_a_latin_word_stays_right_to_left(tmp_path):
+    doc = Document()
+    for text in ("LINE ONE", "LINE TWO", "LINE THREE"):
+        doc.add_paragraph(text)
+    source = tmp_path / "hebrew.docx"
+    doc.save(source)
+    out = tmp_path / "out.docx"
+    replace_text(
+        source,
+        {
+            "LINE ONE": "לכבוד משפחת לוי,",
+            "LINE TWO": "Microsoft הודיעה היום על גרסה חדשה.",
+            "LINE THREE": "ההתקנה תתבצע ביום שלישי.",
+        },
+        out,
+    )
+    sentence = _text_paragraphs(out)["Microsoft הודיעה היום על גרסה חדשה."]
+    assert _bidi(sentence) is True
+    assert [(text, rtl) for text, rtl, _, _, _ in _runs(sentence)] == [
+        ("Microsoft", False),
+        (" הודיעה היום על גרסה חדשה.", True),
+    ]
+
+
+def test_new_documents_keep_an_english_greeting_left_to_right(tmp_path):
+    for title, blocks, line, rtl in (
+        ("Order update", ["Dear שרה כהן,", "Your order ships on Tuesday."], "Dear שרה כהן,", None),
+        (
+            "עדכון תוכנה",
+            ["Microsoft הודיעה היום על גרסה חדשה.", "ההתקנה תתבצע ביום שלישי."],
+            "Microsoft הודיעה היום על גרסה חדשה.",
+            True,
+        ),
+    ):
+        spec = DocumentSpec.model_validate(
+            {"title": title, "blocks": [{"type": "paragraph", "text": text} for text in blocks]}
+        )
+        path = tmp_path / "new.docx"
+        build_document(spec, path)
+        assert _bidi(_text_paragraphs(path)[line]) is rtl
+
+
+def _right_to_left(doc, text, style=None):
+    paragraph = doc.add_paragraph(style=style)
+    paragraph._p.get_or_add_pPr().append(parse_xml(f"<w:bidi {NS}/>"))
+    run = paragraph.add_run(text)
+    run._r.get_or_add_rPr().append(parse_xml(f"<w:rtl {NS}/>"))
+    run._r.get_or_add_rPr().append(parse_xml(f'<w:lang {NS} w:val="he-IL" w:bidi="he-IL"/>'))
+
+
+def _mixed_letter(path):
+    """Right-to-left Hebrew lines and left-to-right English lines in one document."""
+    doc = Document()
+    _right_to_left(doc, "בברכה, נועה ברק")
+    _right_to_left(doc, 'שם הספק: אורנים בע"מ.')
+    _right_to_left(doc, "שליחת ההצעה", "List Bullet")
+    doc.add_paragraph("Dear Paul,")
+    doc.add_paragraph("We look forward to working with your team on the spring catalogue.")
+    doc.save(path)
+    return path
+
+
+def test_editing_a_name_keeps_the_paragraph_direction(tmp_path):
+    source = _mixed_letter(tmp_path / "mixed.docx")
+    out = tmp_path / "out.docx"
+    replace_text(
+        source,
+        {"נועה ברק": "Noa Barak", 'אורנים בע"מ': "Pinewood Supplies Ltd", "Paul": "אברהם"},
+        out,
+    )
+    lines = _text_paragraphs(out)
+    signoff = lines["בברכה, Noa Barak"]
+    assert _bidi(signoff) is True
+    assert [(text, rtl) for text, rtl, _, _, _ in _runs(signoff)] == [
+        ("בברכה, ", True),
+        ("Noa Barak", False),
+    ]
+    assert _bidi(lines["שם הספק: Pinewood Supplies Ltd."]) is True
+    greeting = lines["Dear אברהם,"]
+    assert _bidi(greeting) is None
+    assert [(text, rtl, val) for text, rtl, val, _, _ in _runs(greeting)] == [
+        ("Dear ", False, None),
+        ("אברהם", True, HE),
+        (",", False, None),
+    ]
+
+
+def test_a_hebrew_sentence_written_over_an_english_line_follows_the_hebrew_letter(tmp_path):
+    doc = Document()
+    _right_to_left(doc, "לכבוד משפחת לוי,")
+    doc.add_paragraph("Insert summary here")
+    doc.add_paragraph("Microsoft announced a new version today.")
+    _right_to_left(doc, "ההתקנה תתבצע ביום שלישי בבוקר, ואין צורך בפעולה מצדכם.")
+    source = tmp_path / "hebrew.docx"
+    doc.save(source)
+    out = tmp_path / "out.docx"
+    replace_text(
+        source,
+        {
+            # Letters the placeholder happens to share with "Microsoft" are no kept word.
+            "Insert summary here": "Microsoft הודיעה היום על גרסה חדשה.",
+            # A translation that keeps only a brand name really changed language.
+            "Microsoft announced a new version today.": "Microsoft עדכנה את המערכת שלנו.",
+        },
+        out,
+    )
+    lines = _text_paragraphs(out)
+    assert _bidi(lines["Microsoft הודיעה היום על גרסה חדשה."]) is True
+    assert _bidi(lines["Microsoft עדכנה את המערכת שלנו."]) is True
+
+
+def test_rewritten_blocks_judge_a_mixed_line_by_the_finished_part(tmp_path):
+    doc = Document()
+    doc.add_paragraph("Our spring catalogue is ready, with new garden chairs and tables for you.")
+    doc.add_paragraph("Microsoft announced a new version today.")
+    doc.add_paragraph("Thanks.")
+    source = tmp_path / "english.docx"
+    doc.save(source)
+    blocks = hyper_office_blocks(source, kind="docx")
+    translation = {
+        "Our spring catalogue is ready, with new garden chairs and tables for you.": (
+            "קטלוג האביב מוכן, עם כיסאות ושולחנות גן חדשים בשבילכם."
+        ),
+        "Microsoft announced a new version today.": "Microsoft הודיעה היום על גרסה חדשה.",
+        "Thanks.": "תודה.",
+    }
+    out = tmp_path / "hebrew.docx"
+    hyper_apply_office_blocks(
+        source,
+        {
+            "source_sha256": blocks["source_sha256"],
+            "edits": [{"id": b["id"], "text": translation[b["text"]]} for b in blocks["blocks"]],
+        },
+        out,
+        kind="docx",
+    )
+    # Blocks are written last to first: the line is judged by the translated part, and the
+    # "Microsoft" the translation kept does not hold its old direction.
+    assert _bidi(_text_paragraphs(out)["Microsoft הודיעה היום על גרסה חדשה."]) is True
 
 
 def _hebrew_document(path, run_properties, paragraph_properties="<w:bidi/>", styles=""):
@@ -412,15 +575,14 @@ def test_signed_and_percent_numbers_and_brackets_display_in_order(tmp_path):
     )
     paragraph = _paragraphs(_part(out))[0]
     assert _bidi(paragraph) is True
-    # In a right-to-left run Word moves a sign or percent to the other end of the number.
+    # In a right-to-left run Word moves a sign to the other end of the number, but keeps 12.5%
+    # in order (checked in Word), as when typed.
     assert [(text, rtl) for text, rtl, _, _, _ in _runs(paragraph)] == [
         ("טלפון ", True),
         ("+972-3-555-1234", False),
         (" מכירות (", True),
         ("Q3", False),
-        (") עלו ", True),
-        ("12.5%", False),
-        (" השנה", True),
+        (") עלו 12.5% השנה", True),
     ]
 
 
@@ -688,3 +850,157 @@ def test_split_drawing_runs_follow_an_ascii_part_encoding(tmp_path):
     out = tmp_path / "out.pptx"
     hyper_replace_office_text(source, {"Meeting with the team": "שלום David"}, out, kind="pptx")
     assert _drawing_runs(_slide_paragraphs(out)[1]) == [("שלום", HE), (" David", None)]
+
+
+def _hebrew_runs(*paragraphs):
+    """Right-to-left Hebrew paragraphs, each split into the given runs as Word types them."""
+    run = '<w:r><w:rPr><w:rtl/><w:lang w:val="he-IL" w:bidi="he-IL"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r>'
+    return "".join(
+        "<w:p><w:pPr><w:bidi/></w:pPr>" + "".join(run.format(text) for text in runs) + "</w:p>"
+        for runs in paragraphs
+    )
+
+
+def test_hyphen_after_a_hebrew_prefix_is_not_a_minus_sign(tmp_path):
+    """H3: Word types "ב-15%" as "ב" and "-15%"; a changed number keeps its hyphen in place."""
+    source = _english_paragraph(
+        tmp_path / "typed.docx",
+        _hebrew_runs(
+            ("הריבית עלתה ב", "-15% השנה."),
+            ("הפגישה נקבעה ל", "-24 בדצמבר."),
+            ("טווח ההנחה הוא 10", "-15% בלבד."),
+        ),
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"15%": "18%", "-24": "-26", "10-15%": "10-20%"}, out)
+    # Every run stays right to left, as Word typed it; a left-to-right "-18%" reads as minus 18.
+    assert [[(text, rtl) for text, rtl, *_ in _runs(p)] for p in _paragraphs(_part(out))] == [
+        [("הריבית עלתה ב", True), ("-18% השנה.", True)],
+        [("הפגישה נקבעה ל", True), ("-26 בדצמבר.", True)],
+        [("טווח ההנחה הוא 10", True), ("-20% בלבד.", True)],
+    ]
+    # A real minus sign still stays left to right.
+    signed = _english_paragraph(tmp_path / "signed.docx", _hebrew_runs(("השינוי הוא [X] השנה",)))
+    replace_text(signed, {"[X]": "-5"}, out)
+    assert [(text, rtl) for text, rtl, *_ in _runs(_paragraphs(_part(out))[0])] == [
+        ("השינוי הוא ", True),
+        ("-5", False),
+        (" השנה", True),
+    ]
+
+
+def test_block_fill_judges_direction_on_the_whole_new_paragraph(tmp_path):
+    """H9: blocks around a footnote mark are written in one pass, like an exact replace."""
+    source = _english_paragraph(
+        tmp_path / "footnote.docx",
+        "<w:p><w:r><w:t>Revenue grew by 15% in Q3</w:t></w:r>"
+        '<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="1"/>'
+        '</w:r><w:r><w:t xml:space="preserve"> and held steady.</w:t></w:r></w:p>',
+    )
+    new = {
+        "Revenue grew by 15% in Q3": "ההכנסות צמחו ב-15% ברבעון Q3",
+        " and held steady.": " ונותרו יציבות.",
+    }
+    blocks = hyper_office_blocks(source, kind="docx")
+    plan = {
+        "source_sha256": blocks["source_sha256"],
+        "edits": [{"id": b["id"], "text": new[b["text"]]} for b in blocks["blocks"]],
+    }
+    filled, replaced = tmp_path / "filled.docx", tmp_path / "replaced.docx"
+    hyper_apply_office_blocks(source, plan, filled, kind="docx")
+    replace_text(source, new, replaced)
+    runs = [(text, rtl) for text, rtl, *_ in _runs(_paragraphs(_part(filled))[0])]
+    assert runs == [(text, rtl) for text, rtl, *_ in _runs(_paragraphs(_part(replaced))[0])]
+    # The space after the footnote mark is right to left with the Hebrew it leads into; left
+    # to right it would sit beside "Q3" and leave no space after the mark.
+    assert runs[-1] == (" ונותרו יציבות.", True)
+
+
+def test_hebrew_keeps_the_sans_font_it_showed(tmp_path):
+    """Right-to-left runs use the complex-script font: point it at the font Hebrew showed."""
+    source = _english_paragraph(
+        tmp_path / "font.docx",
+        '<w:p><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/></w:rPr>'
+        "<w:t>COMPANY NAME</w:t></w:r></w:p>"
+        '<w:p><w:r><w:rPr><w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI" w:cs="Segoe UI"/>'
+        "</w:rPr><w:t>CITY</w:t></w:r></w:p>",
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"COMPANY NAME": "חברת הדוגמה", "CITY": "חיפה"}, out)
+    named, same = (_runs(p)[0][4].find(W + "rFonts") for p in _paragraphs(_part(out)))
+    assert (named.get(W + "cs"), named.get(W + "cstheme")) == ("Arial", None)
+    # A complex-script font that already matches is left alone.
+    assert same.get(W + "cs") == "Segoe UI" and same.get(W + "cstheme") is None
+    name = "word/document.xml"
+    with ZipFile(source) as archive:
+        styles = hyper_part_styles(archive, name)
+    assert _structure(_part(source), styles) == _structure(_part(out), styles)
+
+
+def test_new_code_block_with_hebrew_comment_reads_left_to_right(tmp_path):
+    """H5: a code block stays left to right; its Hebrew is still marked."""
+    out = tmp_path / "code.docx"
+    spec = DocumentSpec.model_validate(
+        {
+            "title": "קוד",
+            "blocks": [{"type": "code", "text": "# הערה בעברית\nprint('שלום')\n\tif x:"}],
+        }
+    )
+    build_document(spec, out)
+    (code,) = [
+        p for p in _paragraphs(_part(out)) if "print" in "".join(t.text for t in p.iter(W + "t"))
+    ]
+    assert _bidi(code) is False
+    assert ("הערה בעברית", True) in [(text, rtl) for text, rtl, *_ in _runs(code)]
+    assert any(text.startswith("print('") and not rtl for text, rtl, *_ in _runs(code))
+
+
+def test_hebrew_footer_page_number_reads_in_order(tmp_path):
+    """H6: a right-to-left footer says "עמוד 3 מתוך 4"; "3 of 4" would show as "4 of 3"."""
+    for text, expected in (
+        ("עמוד", " מתוך "),
+        ("Page", " of "),
+        # Mostly English stays left to right, where "of" reads in order.
+        ("Acme Corporation Ltd - סודי", " of "),
+    ):
+        out = tmp_path / f"footer-{len(text)}.docx"
+        spec = DocumentSpec.model_validate(
+            {
+                "title": "דוח",
+                "footer": {"text": text, "page_number": True},
+                "blocks": [{"type": "paragraph", "text": "זהו משפט לבדיקה."}],
+            }
+        )
+        build_document(spec, out)
+        with ZipFile(out) as archive:
+            footer = next(n for n in archive.namelist() if n.startswith("word/footer"))
+        texts = [t.text for t in _part(out, footer).iter(W + "t")]
+        assert expected in texts and texts.count(" of ") == (expected == " of ")
+
+
+def test_editing_a_code_comment_later_keeps_the_block_left_to_right(tmp_path):
+    source, out = tmp_path / "code.docx", tmp_path / "edited.docx"
+    spec = DocumentSpec.model_validate(
+        {"title": "Code", "blocks": [{"type": "code", "text": "# NOTE\nprint('x')"}]}
+    )
+    build_document(spec, source)
+    replace_text(source, {"NOTE": "הערה ארוכה מאוד בעברית על הקוד שלהלן"}, out)
+    (code,) = [
+        p for p in _paragraphs(_part(out)) if "print" in "".join(t.text for t in p.iter(W + "t"))
+    ]
+    assert _bidi(code) is False
+    assert hyper_word_review(out, [source], mode="fill")["findings"] == []
+
+
+@pytest.mark.parametrize("placeholder", ["...", "2025", "________", "[    ]"])
+def test_a_line_without_letters_takes_the_direction_of_the_letter(tmp_path, placeholder):
+    doc = Document()
+    _right_to_left(doc, "לכבוד משפחת לוי,")
+    doc.add_paragraph(placeholder)
+    _right_to_left(doc, "ההתקנה תתבצע ביום שלישי בבוקר.")
+    source = tmp_path / "source.docx"
+    doc.save(source)
+    out = tmp_path / "out.docx"
+    sentence = "Microsoft הודיעה היום על גרסה חדשה."
+    replace_text(source, {placeholder: sentence}, out)
+    assert _bidi(_text_paragraphs(out)[sentence]) is True

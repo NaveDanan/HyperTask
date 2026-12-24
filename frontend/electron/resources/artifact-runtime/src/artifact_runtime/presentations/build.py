@@ -23,7 +23,7 @@ from pptx.text.text import Font, TextFrame, _Paragraph
 from pptx.util import Inches, Pt
 
 from artifact_runtime.common.colors import hex_to_rgb, luminance, palette
-from artifact_runtime.common.files import atomic_write_bytes, require_file
+from artifact_runtime.common.files import atomic_write_bytes, ensure_parent, require_file
 from artifact_runtime.common.hyper_office import hyper_mark_office_direction
 from artifact_runtime.common.image import require_image
 from artifact_runtime.common.textfit import _text_width, wrap_lines
@@ -82,6 +82,7 @@ def _save_deck(deck: Deck, output: Path, *, direction_parts: set[str] | None = N
     if direction_parts is None:
         return atomic_write_bytes(target, stream.getvalue())
     temp = target.with_name(target.stem + ".building" + target.suffix)
+    ensure_parent(temp)
     try:
         temp.write_bytes(stream.getvalue())
         hyper_mark_office_direction(temp, kind="pptx", parts=direction_parts or None)
