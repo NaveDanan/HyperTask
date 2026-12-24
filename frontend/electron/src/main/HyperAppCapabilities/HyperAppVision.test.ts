@@ -232,8 +232,16 @@ describe('vision.cutout through the host', () => {
       }),
       stop: vi.fn(),
     };
+    const vision = hyperAppVisionModule({ model: spec, runner });
+    // Counts calls whose question is decided, so a test can answer a card only once every call waits on it.
+    let checked = 0;
+    const module = { ...vision, create: (services: HyperAppServices) => {
+      const main = vision.create(services), handler = main.handlers['vision.cutout'], permission = handler.permission;
+      if (typeof permission === 'function') handler.permission = async (...args) => { try { return await permission(...args); } finally { checked++; } };
+      return main;
+    } };
     const host = createHyperAppHost({
-      modules: [hyperAppVisionModule({ model: spec, runner })],
+      modules: [module],
       services: { supportDirectory: support, fetch, window: () => ({ isDestroyed: () => false }) } as unknown as HyperAppServices,
       trusted: { isTrustedSender: () => true }, identity: async () => ({ authType: 1, userId: '1', workspaceId: 'w' }), log: () => {},
     });
@@ -255,7 +263,8 @@ describe('vision.cutout through the host', () => {
       expect(blob).toMatchObject({ path: ['data'], type: 'image/png' });
       return readPng(Buffer.from((await op({ op: 'read', session, handle: blob.handle, offset: 0 })).value));
     };
-    return { host, op, open, call, asks, asked, answer, read, fetch, runner, session: () => session };
+    const waiting = async (count: number) => { await vi.waitFor(() => expect(checked).toBe(count)); await new Promise(resolve => setImmediate(resolve)); };
+    return { host, op, open, call, asks, asked, answer, read, fetch, runner, waiting, session: () => session };
   }
   const models = () => path.join(support, 'hyper_apps', 'models');
 
@@ -304,10 +313,11 @@ describe('vision.cutout through the host', () => {
   });
 
   it('copies a model file the person chooses, and refuses when they close the file dialog', async () => {
-    const { open, call, asked, answer, read, fetch } = setup();
+    const { open, call, asked, answer, read, fetch, waiting } = setup();
     await open();
     electron.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
     const first = await call(), second = await call();
+    await waiting(2);
     await answer((await asked()).ask, 'other');
     expect(await first.reply).toEqual({ ok: false, error: 'dismissed' });
     expect(await second.reply).toEqual({ ok: false, error: 'dismissed' });
