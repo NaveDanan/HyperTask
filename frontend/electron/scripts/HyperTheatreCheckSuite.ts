@@ -268,6 +268,35 @@ export default function App() {
     expect: (codes, details) => codes.includes('unhandled-rejection') && details.some(detail => detail.includes('Imported sample.csv with Full name|Status|Amount (USD)|Date|Column 5') && detail.includes('after clicking')) },
   { name: 'import-attached-file', describe: 'the Import click gets the attached sheet, read with its own columns', uploads: async () => [{ name: 'costs.csv', data: text('Vendor,Total\r\nAcme,12\r\n') }],
     app: () => theatre({ 'App.tsx': IMPORT }), expect: (_codes, details) => details.some(detail => detail.includes('Imported costs.csv with Vendor|Total') && detail.includes('after clicking')) },
+  { name: 'filedrop-import', describe: 'a FileDrop click gets the sample sheet, stores it and runs onFiles: unhandled-rejection naming sample.csv after clicking',
+    app: () => theatre({ 'App.tsx': `import { Stage, Hero, Card, FileDrop, readSheet } from 'hyper';
+export default function App() {
+  return (
+    <Stage>
+      <Hero title="Import costs" />
+      <Card title="Sheets">
+        <FileDrop accept=".csv,.xlsx" onFiles={async files => { const [sheet] = await readSheet(files[0]!); throw new Error('Dropped ' + files[0]!.name + ' with ' + sheet.columns.join('|')); }} />
+      </Card>
+    </Stage>
+  );
+}` }), expect: (codes, details) => codes.includes('unhandled-rejection') && details.some(detail => detail.includes('Dropped sample.csv with Full name|Status|Amount (USD)|Date|Column 5') && detail.includes('after clicking')) },
+  { name: 'library-files-shown', describe: 'the library has two files with sample data: a click reports them, screenshots show them', shots: true,
+    app: () => theatre({ 'App.tsx': `import { Stage, Hero, Card, Stack, Row, Button, useFiles } from 'hyper';
+export default function App() {
+  const { files, url } = useFiles();
+  return (
+    <Stage>
+      <Hero title="Documents" />
+      <Card title="Kept files">
+        <Stack>
+          {files.length === 0 && <p>No files yet</p>}
+          {files.map(file => <Row key={file.id} justify="between">{file.type.startsWith('image/') && <img src={url(file.id, 160)} alt="" width={48} height={32} />}<span>{file.name}</span><span>{Math.round(file.size)} bytes</span></Row>)}
+          <Button onClick={() => { throw new Error('Library has ' + files.length + ' files: ' + files.map(file => file.name).join(', ')); }}>Count files</Button>
+        </Stack>
+      </Card>
+    </Stage>
+  );
+}` }), expect: (_codes, details) => details.some(detail => detail.includes('Library has 2 files: Q1 budget.csv, Whiteboard.png') && detail.includes('after clicking')) },
   { name: 'divide-gray-in-dark', describe: 'light-in-dark warning only (no blocking)', app: () => theatre({ 'App.tsx': GOOD.replace('<Stack>', '<Stack className="divide-y divide-gray-200">') }), expect: codes => codes.length === 0, warning: 'light-in-dark' },
 ];
 

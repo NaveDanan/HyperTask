@@ -12,7 +12,7 @@ import { HyperAgentInfrastructureError } from './HyperAgentHarness';
 import { hyperAppUploadAssets } from './HyperAppCheck';
 import { HyperAppCheckTimeout, HyperAppInteractionCheck, hyperAppCheckCall, hyperAppStorageLost, type HyperAppInteraction } from './HyperAppInteractionCheck';
 import { hyperTheatreDocument, type HyperTheatreDocumentOptions } from './HyperTheatreDocument';
-import { hyperTheatreFileChooser, hyperTheatreFileType } from './HyperTheatreFileChoice';
+import { HYPER_THEATRE_SAMPLE_FILES, hyperTheatreFileChooser, hyperTheatreFileType } from './HyperTheatreFileChoice';
 import { hyperTheatreProbeScript, type HyperTheatreInspection } from './HyperTheatreProbe';
 import { hyperTheatreSheetSeed, type HyperTheatreSheetFile } from './HyperTheatreSheets';
 
@@ -141,6 +141,18 @@ export function hyperTheatreTableFixtures(state: unknown, locale: 'he' | 'en-US'
     hyperAppDatabase.mock['db.write']({ table, ops: rows.map(row => ({ op: 'add', row })) }, copy, 'db.write');
   }
   return copy;
+}
+
+/**
+ * Passes 2 to 4 file library: two files the app keeps (a sheet and a picture), so file lists, previews and
+ * layouts with files are rehearsed. Their bytes reach the page as {hyperBlob} values (hyperAppMockScript).
+ */
+export function hyperTheatreLibraryFixtures(now = new Date()) {
+  const file = (sample: string, name: string, index: number) => {
+    const source = HYPER_THEATRE_SAMPLE_FILES.find(item => item.name === sample)!, bytes = source.bytes(), at = now.getTime() - (3 - index) * 3600000;
+    return { id: `rehearsal-file-${index}`, name, type: source.type, size: bytes.byteLength, createdAt: at, modifiedAt: at, data: { hyperBlob: Buffer.from(bytes).toString('base64'), type: source.type } };
+  };
+  return { files: [file('sample.csv', 'Q1 budget.csv', 1), file('sample.png', 'Whiteboard.png', 2)] };
 }
 
 /** Saved-schema key rules (HyperAppCode): the report comes from app code, so reserved names never reach an object here. */
@@ -333,9 +345,10 @@ export async function hyperTheatreRehearse(app: HyperAppCode, compiled: HyperThe
     }
     if (findings.has()) return result();
     const fixtures = hyperTheatreFixtures(schema, await run(stage.storage()), deps.locale, deps.now);
-    // Tables the app created on the first open get sample rows (and keep any rows the app seeded itself).
+    // Tables the app created on the first open get sample rows (and keep any rows the app seeded itself); the
+    // file library gets two files.
     const tables = hyperTheatreTableFixtures(await run(stage.mockState('database')), deps.locale, deps.now);
-    const mocks = { ...sheets, ...(tables ? { database: tables } : {}) };
+    const mocks = { ...sheets, files: hyperTheatreLibraryFixtures(deps.now), ...(tables ? { database: tables } : {}) };
     // 2. Light, fixtures: click through, reload, compare saved data.
     await open('with sample data', 'light', pane, fixtures, mocks);
     // An app that wipes saved data on mount would leave nothing for the reload check to compare.

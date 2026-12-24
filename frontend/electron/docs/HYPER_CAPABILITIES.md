@@ -61,7 +61,9 @@ export const hyperAppReminders = hyperAppContract({
 - **`mock`** is turned into source text for the checkers' host page, so it must be a self-contained arrow function:
   no imports, no outer variables. It is called as `(args, state, method)`: `state` is one object per capability that lives
   as long as the checker page, and `method` names the method, so one function can serve several.
-  Returning `undefined` answers `null`.
+  Returning `undefined` answers `null`; returning `{hyperRefusal: code}` refuses the call with that code in the
+  rehearsal. The rehearsal may start `state` with data (attached sheets, sample rows, sample files): read it from
+  `state`, never from a closure.
 - A method declared in a contract is **served**: the host requires a handler for it, and the app client builds
   `hyper.<area>.<verb>` for it. Declaring a method is what switches it on in apps (section 6).
 
@@ -228,6 +230,10 @@ A capability adds its own codes freely (`throw new HyperAppError('dbFull')`).
 - `hyperAppMockScript()` answers every capability method from the contracts' mocks in both checkers' host pages
   (the classic checker in `HyperAppCheck.ts` and the HyperTheatre rehearsal in `HyperTheatreCheck.ts`). A mock's
   value, a Blob included, is posted to the app as it is. Checkers never run main handlers.
+  `hyperAppMockScript(seed)` starts capability states from `seed` by capability id (`{hyperBlob: base64, type}` values
+  become Blobs), and `hyperMock.state(id)` reads one back.
+- The rehearsal (docs/HYPER_THEATRE.md section 11) seeds the stand-ins: `documents` with the attached sheets the real
+  worker read, `database` with sample rows in the tables the app created, `files` with two library files.
 - `hyperAppPromptRules()` joins every contract's `prompt`; hidden manifest entries are left out of the model's list.
 - The compiler merges `aliases`, `packageHints` and `keys`. A literal first argument of a `keys` hook joins the app's
   saved keys as prefix + name, like `useCollection`.

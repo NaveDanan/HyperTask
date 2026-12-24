@@ -37,6 +37,17 @@ it('starts the database stand-in with the rows it is given', async () => {
   expect((await answer('db.schema', { table: 'expenses', fields: { title: 'text' } }, { database })).value).toMatchObject({ created: false });
 });
 
+it('starts the file library with the seeded files, bytes included', async () => {
+  const { hyperTheatreLibraryFixtures } = await import('./HyperTheatreCheck');
+  const files = hyperTheatreLibraryFixtures(new Date(2026, 0, 1));
+  const listed = (await answer('library.list', {}, { files })).value as { id: string; name: string; size: number; data?: unknown }[];
+  expect(listed.map(file => [file.name, file.size, file.data])).toEqual([['Q1 budget.csv', files.files[0]!.size, undefined], ['Whiteboard.png', files.files[1]!.size, undefined]]);
+  const { data } = (await answer('library.get', { id: 'rehearsal-file-2' }, { files })).value as { data: Blob };
+  expect(data).toBeInstanceOf(Blob);
+  expect(data.type).toBe('image/png');
+  expect(Buffer.from(await data.arrayBuffer()).subarray(1, 4).toString('latin1')).toBe('PNG');
+});
+
 it('keeps the bridge answers that are not capabilities', async () => {
   expect((await answer('clipboard.write', { text: 'x' })).value).toBe(true);
   expect((await answer('project.tasks', {})).value).toEqual([]);

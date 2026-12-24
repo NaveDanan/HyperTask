@@ -5,7 +5,7 @@ import type { HyperTheatreCompiled, HyperTheatreFinding } from '@shared/HyperThe
 import { HyperAgentInfrastructureError } from './HyperAgentHarness';
 import { HyperAppCheckTimeout } from './HyperAppInteractionCheck';
 import { hyperAppDatabase } from '@shared/HyperAppCapabilities/HyperAppDatabaseContract';
-import { HyperTheatreFindings, hyperTheatreAt, hyperTheatreFixtures, hyperTheatreHostPage, hyperTheatreRehearse, hyperTheatreViewport, type HyperTheatreRehearsalDeps, type HyperTheatreStage, type HyperTheatreStageLoad } from './HyperTheatreCheck';
+import { hyperTheatreLibraryFixtures, HyperTheatreFindings, hyperTheatreAt, hyperTheatreFixtures, hyperTheatreHostPage, hyperTheatreRehearse, hyperTheatreViewport, type HyperTheatreRehearsalDeps, type HyperTheatreStage, type HyperTheatreStageLoad } from './HyperTheatreCheck';
 import type { HyperTheatreInspection } from './HyperTheatreProbe';
 
 const app = { format: 'hyper-app-code', version: 3, name: 'Habits', subtitle: '', icon: 'grid', color: 'ocean',
@@ -266,6 +266,17 @@ describe('hyperTheatreRehearse', () => {
     expect(query('notes').rows.map(row => row.id)).toEqual(['own']);
     // db: keys are tables, not storage: no storage rows are invented for them.
     expect(Object.keys(stage.loads[1]!.storage)).toEqual(['habits']);
+  });
+
+  it('gives the file library two files from the second pass on, and none on the first open', async () => {
+    const stage = new FakeStage();
+    await hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(stage));
+    expect(stage.loads[0]!.mocks?.files).toBeUndefined();
+    const library = stage.loads[1]!.mocks?.files as ReturnType<typeof hyperTheatreLibraryFixtures>;
+    expect(library.files.map(file => [file.id, file.name, file.type])).toEqual([['rehearsal-file-1', 'Q1 budget.csv', 'text/csv'], ['rehearsal-file-2', 'Whiteboard.png', 'image/png']]);
+    expect(Buffer.from(library.files[0]!.data.hyperBlob, 'base64').toString('utf8')).toMatch(/^Full name,Status,Amount \(USD\)/);
+    expect(library.files.every(file => Buffer.from(file.data.hyperBlob, 'base64').byteLength === file.size)).toBe(true);
+    for (const load of stage.loads.slice(2)) expect(load.mocks?.files).toEqual(library);
   });
 
   it('hands attached sheets to the stand-ins of every pass', async () => {
