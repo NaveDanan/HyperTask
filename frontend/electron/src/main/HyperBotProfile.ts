@@ -8,7 +8,15 @@ export function createHyperBotProfile(input: Omit<HyperAgentProfile<void>, 'id' 
   const { stepLimit, ...hooks } = input;
   return { id: 'hyper-bot', budgets: () => ({ steps: stepLimit, callsPerStep: 16, activeMs: 60 * 60 * 1000, inputTokens: 6000000, maxCompactions: 4, stopBlocks: 2 }),
     toolChoice: kind => kind === 'wrapUp' ? 'none' : 'auto', onStop: async () => ({ accept: true }),
-    report: () => 'The run reached its budget. Review the completed actions and continue to finish the remaining work.', ...hooks };
+    report: (_ctx, state) => hyperBotLimitText(state.wrapUp), ...hooks };
+}
+
+/** Why a bot run ended early, in plain words. Hyper-Bot chat has no Continue control, so it never asks to continue. */
+export function hyperBotLimitText(limit: HyperAgentRunState['wrapUp']): string {
+  if (limit === 'guard') return 'The run stopped because its recent steps kept failing or repeating the same call.';
+  if (limit === 'time') return 'The run stopped because it reached its time limit.';
+  if (limit === 'steps') return 'The run stopped because it reached its step limit.';
+  return 'The run stopped because it reached the limit on how much text it may send to the model.';
 }
 
 /** The bot's full transcript stays in its existing atomic store and remains the only

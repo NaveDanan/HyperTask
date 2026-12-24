@@ -10,7 +10,7 @@ import { z } from 'zod';
 import type {
   HyperBotsAccess, HyperBotsApproval, HyperBotsApprovalStatus, HyperBotsCardRow, HyperBotsDelivery, HyperBotsDisplayText, HyperBotsMessage, HyperBotsRunStatus, HyperBotsRunSummary, HyperBotsSettings,
 } from '@shared/HyperBots';
-import { HYPER_BOTS_EDIT_CHANGED, HYPER_BOTS_STEP_LIMIT, hyperBotApprovalGroupKey, hyperBotIsCoreTool, hyperBotsMailDelivery } from '@shared/HyperBots';
+import { HYPER_BOTS_EDIT_CHANGED, HYPER_BOTS_RUN_END_CAUSES, HYPER_BOTS_STEP_LIMIT,hyperBotApprovalGroupKey, hyperBotIsCoreTool, hyperBotsMailDelivery } from '@shared/HyperBots';
 import { HyperBotLegacyA2uiInteractionSchema, HyperBotLegacyA2uiPayloadSchema, HyperBotOpenUiInteractionSchema, HyperBotOpenUiSourceSchema } from '@shared/HyperOpenUiSpec';
 import { HYPER_BOT_LEGACY_INTERACTIVE_TEXT, hyperBotLegacyA2uiText } from './HyperBotLegacyA2ui';
 import { HYPER_DISTRIBUTE_FROM_GENERAL, HYPER_DISTRIBUTE_FROM_GENERAL_V1, HYPER_NEW_SHARED_PROJECT, HYPER_BOT_ASSET_LIMIT, HyperBotAsset, HyperBotAssetKind } from '@shared/HyperBotSkills';
@@ -212,6 +212,7 @@ const MessageRow = z.object({
   artifacts: z.array(HyperBotArtifact).max(12).optional().catch(undefined),
   secretRequest: HyperBotSecretRequest.optional().catch(undefined),
   templateOffers: z.array(HyperBotTemplateOffer).max(128).optional().catch(undefined),
+  runEnd: z.strictObject({ cause: z.enum(HYPER_BOTS_RUN_END_CAUSES) }).optional().catch(undefined),
   uploadKey: z.string().optional(),
   localReplyBy: z.uuid().optional().catch(undefined),
 });
@@ -708,6 +709,7 @@ export class HyperBotsStore {
         ...(input.artifacts?.length && { artifacts: copy(input.artifacts) }),
         ...(input.secretRequest && { secretRequest: copy(input.secretRequest) }),
         ...(input.templateOffers?.length && { templateOffers: copy(input.templateOffers) }),
+        ...(input.runEnd && { runEnd: copy(input.runEnd) }),
         ...(input.openui && { openui: input.openui }), ...(input.interaction && { interaction: copy(input.interaction) }),
       };
       st.messages.push(m);
