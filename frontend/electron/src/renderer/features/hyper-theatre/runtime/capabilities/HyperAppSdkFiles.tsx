@@ -152,7 +152,8 @@ async function replaceFile(id: string, data?: unknown, name?: string): Promise<H
   }
   try {
     const old = library.files.find(file => file.id === id);
-    const blob = await hyperFileBlob(data, old?.name ?? '');
+    // The new name, when given, picks how a canvas is encoded.
+    const blob = await hyperFileBlob(data, name ? cleanName(name) : old?.name ?? '');
     const value = await hyperInvoke('library.put', { replaceId: id, data: blob, ...(name ? { name: cleanName(name) } : {}) });
     const file = asFile(value);
     if (!file) throw failure('failed');

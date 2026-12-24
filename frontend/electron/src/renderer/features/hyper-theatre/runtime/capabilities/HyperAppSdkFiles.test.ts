@@ -109,6 +109,17 @@ it('replaces, renames, removes with Undo, and refuses to change a chat attachmen
   expect(calls.filter(([, args]) => args?.id === 'chat-1')).toEqual([]);
 });
 
+it('encodes a canvas for the new name it replaces a file with', async () => {
+  const { calls } = host();
+  await mount(hyper => { win.lib = hyper.useFiles(); return null; });
+  const file = await win.lib.add(new Blob(['png'], { type: 'image/png' }), 'photo.png');
+  const canvas = document.createElement('canvas');
+  canvas.toBlob = (done: BlobCallback, type?: string) => done(new Blob(['pixels'], { type }));
+  await win.lib.replace(file.id, canvas, 'photo.jpg');
+  expect(calls.at(-1)![1]).toMatchObject({ replaceId: file.id, name: 'photo.jpg' });
+  expect(calls.at(-1)![1].data.type).toBe('image/jpeg');
+});
+
 it('replaces from the chooser with the chosen name, and resolves undefined when cancelled', async () => {
   host();
   await mount(hyper => { win.lib = hyper.useFiles(); return null; });
