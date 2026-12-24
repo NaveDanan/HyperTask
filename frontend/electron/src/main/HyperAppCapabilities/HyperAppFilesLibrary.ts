@@ -148,7 +148,8 @@ export class HyperAppLibrary {
       trash.splice(trash.indexOf(file), 1);
       kept -= file.size;
       // Without the draft's view (unreadable), keep the bytes: the sweep of a later run finds them.
-      if (refs !== null && !used.has(file.blob)) await remove(this.blobPath(place, file));
+      // A newer deletion of the same file may share them.
+      if (refs !== null && !used.has(file.blob) && !trash.some(other => other.blob === file.blob)) await remove(this.blobPath(place, file));
     }
   }
 

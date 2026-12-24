@@ -364,6 +364,15 @@ describe('the file library through the host', () => {
     expect(await op({ op: 'act', appId, workspaceId: 'w', capability: 'files', row: '*', action: 'saveAll' })).toMatchObject({ ok: false, error: 'unsupportedType' });
     expect((await fsp.readdir(folder)).sort()).toEqual(['a (2).txt', 'a.txt']);
     expect(await fsp.readFile(path.join(folder, 'a.txt'), 'utf8')).toBe('already here');
+    // A folder that can be written but not listed: nothing is copied, so no file there can be replaced.
+    const readdir = fsp.readdir.bind(fsp);
+    const unlisted = vi.spyOn(fsp, 'readdir').mockImplementation(((target: string, ...rest: unknown[]) =>
+      target === folder ? Promise.reject(Object.assign(new Error('denied'), { code: 'EACCES' })) : (readdir as (...args: unknown[]) => unknown)(target, ...rest)) as never);
+    try {
+      expect((await op({ op: 'act', appId, workspaceId: 'w', capability: 'files', row: '*', action: 'saveAll' })).ok).toBe(false);
+    } finally { unlisted.mockRestore(); }
+    expect((await fsp.readdir(folder)).sort()).toEqual(['a (2).txt', 'a.txt']);
+    expect(await fsp.readFile(path.join(folder, 'a.txt'), 'utf8')).toBe('already here');
 
     expect((await op({ op: 'act', appId, workspaceId: 'w', capability: 'files', row: '*', action: 'confirmDeleteAll' })).ok).toBe(false);
     await op({ op: 'act', appId, workspaceId: 'w', capability: 'files', row: '*', action: 'deleteAll' });

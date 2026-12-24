@@ -284,8 +284,8 @@ function fileUrl(id: string, maxSize?: number): string | undefined {
       urls.set(key, URL.createObjectURL(blob));
       publish(library.files, library.ready);
     } catch {
-      // Not readable now: a later render asks again.
-      setTimeout(() => { if (urls.get(key) === null) urls.delete(key); }, 5000);
+      // Not readable now (busy, for one): renders ask again after a while.
+      setTimeout(() => { if (urls.get(key) === null) { urls.delete(key); publish(library.files, library.ready); } }, 5000);
     }
   });
   pump();

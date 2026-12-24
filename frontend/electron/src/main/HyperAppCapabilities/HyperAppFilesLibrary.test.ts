@@ -241,6 +241,20 @@ describe('drafts', () => {
     expect(await blobs(saved)).toBe(2);
   });
 
+  it('keeps bytes a newer deleted file still uses when it lets go of an older one', async () => {
+    const lib = library();
+    const a = await lib.put(S, { name: 'a.txt', data: await upload('123456') }, unlimited);
+    // Renamed in the draft, deleted from the saved files, then back on Save app: both deletions share the bytes.
+    await lib.rename(D, a.id, 'b.txt', draft);
+    await lib.delete(S, a.id, draft);
+    await lib.commit(saved, draft);
+    clock++;
+    await lib.delete(S, a.id);
+    // 6 + 6 kept for Undo; adding 5 to a quota of 11 leaves room for 6: the older deletion goes.
+    await lib.put(S, { name: 'c.txt', data: await upload('12345') }, { quota: 11, others: 0 });
+    expect(await read(lib, S, (await lib.restore(S, a.id, unlimited)).id)).toBe('123456');
+  });
+
   it('never changes the saved index from a draft', async () => {
     const lib = library();
     const a = await lib.put(S, { name: 'a.txt', data: await upload('a') }, unlimited);

@@ -200,6 +200,26 @@ it('resolves a stored id given where a file is expected', async () => {
   expect(await (calls.at(-1)![1].data as Blob).text()).toBe('just words');
 });
 
+it('shows a file whose first read was refused once it may ask again', async () => {
+  const { files, invoke } = host();
+  files.push({ id: 'photo', name: 'photo.png', type: 'image/png', size: 2, createdAt: 0, modifiedAt: 0, data: new Blob(['hi'], { type: 'image/png' }) });
+  const read = invoke.getMockImplementation()!;
+  let busy = 1;
+  invoke.mockImplementation(async (method: string, args: any) => method === 'library.get' && busy-- > 0 ? Promise.reject(Object.assign(new Error('busy'), { code: 'busy' })) : read(method, args));
+  // The wait before asking again, run when the test says.
+  const later: (() => void)[] = [];
+  const timeout = globalThis.setTimeout;
+  const wait = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms?: number, ...rest: unknown[]) =>
+    ms === 5000 ? (later.push(run), 0) : timeout(run, ms, ...rest)) as never);
+  try {
+    await mount((hyper, jsx) => jsx('p', { id: 'url', children: hyper.useFiles().url('photo') ? 'shown' : 'blank' }));
+    expect(document.getElementById('url')!.textContent).toBe('blank');
+    for (const run of later.splice(0)) run();
+    await settle();
+    expect(document.getElementById('url')!.textContent).toBe('shown');
+  } finally { wait.mockRestore(); }
+});
+
 it('saves a kept file by its id, and other data as a Blob', async () => {
   const { calls } = host();
   await mount(hyper => { win.lib = hyper.useFiles(); win.saveFile = hyper.saveFile; return null; });

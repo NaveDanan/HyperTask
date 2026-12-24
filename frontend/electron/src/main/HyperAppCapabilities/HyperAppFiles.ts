@@ -289,7 +289,8 @@ export const hyperAppFilesMain = hyperAppMain(hyperAppFiles, services => {
     const folder = chosen.filePaths[0];
     if (chosen.canceled || !folder) return;
     const signal = new AbortController().signal;
-    const taken = (await fsp.readdir(folder).catch(() => [] as string[])).map(name => ({ id: '', name }));
+    // A folder that cannot be listed fails the action: copying without its names could replace a file there.
+    const taken = (await fsp.readdir(folder)).map(name => ({ id: '', name }));
     let skipped = 0;
     for (const file of await library.saved(savedOf(store))) {
       if (!savable(file.name)) { skipped++; continue; }
