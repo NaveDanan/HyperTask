@@ -126,8 +126,9 @@ export class HyperAppLibrary {
   /**
    * Refuses a file (`id`, `size`; it replaces the file with that id, if any) that would not fit. A saved write is also
    * checked with the draft laid over it, as Save app will produce; a preview also has its own limit for the bytes it holds.
+   * Answers whether the version it replaces (`retire`: its size, when this place holds it) may be kept for a while.
    */
-  private async fit(place: HyperAppLibraryPlace, { index, overlay, files }: View, limits: HyperAppLibraryLimits, add: { id: string; size: number; staged: boolean; blob?: string }, draft?: string) {
+  private async fit(place: HyperAppLibraryPlace, { index, overlay, files }: View, limits: HyperAppLibraryLimits, add: { id: string; size: number; staged: boolean; blob?: string; retire?: number }, draft?: string) {
     const full = (sizes: number[]) => sizes.length > this.limits.count || limits.others + sizes.reduce((total, size) => total + size, 0) > limits.quota;
     for (const sizes of await this.sizesAfter(place, files, add, draft)) if (full(sizes)) throw new HyperAppError('filesFull');
     const held = place.preview ? sum(Object.values(overlay!.files).filter((file): file is Entry => !!file?.staged && file.id !== add.id)) + (add.staged ? add.size : 0) : 0;
@@ -141,8 +142,11 @@ export class HyperAppLibrary {
     const live = limits.others + sum(files.filter(file => file.id !== add.id)) + add.size;
     const room = place.preview ? Math.min(limits.quota - live, this.limits.preview - held) : limits.quota - live;
     let kept = sum(trash.filter(own)), count = trash.filter(own).length;
+    // The replaced version would be the oldest kept, so it is the first to go.
+    const keepRetired = add.retire !== undefined && kept + add.retire <= room;
+    if (keepRetired) kept += add.retire!;
     const over = () => kept > room || count >= this.limits.count;
-    if (!over()) return;
+    if (!over()) return keepRetired;
     const refs = place.overlay ? overlay : draft ? await this.readOverlay(draft).catch(() => null) : undefined;
     const used = new Set([...files, ...Object.values(refs?.files ?? {}), ...(refs && refs !== overlay ? refs.trash : [])].map(file => file?.blob).concat(add.blob));
     for (const file of [...trash].filter(own).sort((a, b) => a.deletedAt - b.deletedAt)) {
@@ -153,6 +157,7 @@ export class HyperAppLibrary {
       // A newer deletion of the same file may share them.
       if (refs !== null && !used.has(file.blob) && !trash.some(other => other.blob === file.blob)) await remove(this.blobPath(place, file));
     }
+    return keepRetired;
   }
 
   /** File sizes after adding or replacing (`add.id`) a file: in this place and, for a saved write, with the draft laid over it. */
@@ -280,7 +285,9 @@ export class HyperAppLibrary {
       const old = input.replaceId ? files.find(file => file.id === input.replaceId) : undefined;
       if (input.replaceId && !old) throw new HyperAppError('notFound');
       if (input.data.size > this.limits.file) throw new HyperAppError('fileTooLarge');
-      await this.fit(place, { index, overlay, files }, limits, { id: old?.id ?? '', size: input.data.size, staged: true }, draft);
+      // The replaced version this place holds itself is kept for a while, like a deleted file, if it fits.
+      const held = old && (place.overlay ? old.staged : true) ? old : undefined;
+      const keep = await this.fit(place, { index, overlay, files }, limits, { id: old?.id ?? '', size: input.data.size, staged: true, ...(held ? { retire: held.size } : {}) }, draft);
       const name = hyperAppFreeName(files, input.name ?? old!.name, old?.id), now = this.now();
       const entry: Entry = {
         id: old?.id ?? randomUUID(), name, type: hyperAppFileType(name, input.data.type), size: input.data.size,
@@ -288,21 +295,32 @@ export class HyperAppLibrary {
       };
       await move(input.data.path, this.blobPath(place, entry));
       try {
+        // A replaced version is kept for a minute, so a read in progress can finish.
+        const retired = held && keep ? { ...held, deletedAt: now - this.limits.restoreMs + 60_000 } : undefined;
         if (overlay) {
           overlay.files[entry.id] = entry;
-          // A replaced draft version is kept for a while, like a deleted file, so a read in progress can finish.
-          if (old?.staged) overlay.trash.push({ ...old, deletedAt: now - this.limits.restoreMs + 60_000 });
+          if (retired) overlay.trash.push(retired);
         } else {
           const at = index.files.findIndex(file => file.id === entry.id);
-          if (at >= 0) { index.trash.push({ ...index.files[at], deletedAt: now - this.limits.restoreMs + 60_000 }); index.files[at] = entry; } else index.files.push(entry);
+          if (at >= 0) { if (retired) index.trash.push(retired); index.files[at] = entry; } else index.files.push(entry);
         }
         await this.save(place, index, overlay);
       } catch (error) {
         await remove(this.blobPath(place, entry));
         throw error;
       }
+      if (held && !keep) await this.dropUnused(place, index, overlay, held, draft);
       return info(entry);
     }, draft, signal);
+  }
+
+  /** Removes a replaced version's bytes unless something still refers to them (a draft that cannot be read keeps them). */
+  private async dropUnused(place: HyperAppLibraryPlace, index: Index, overlay: Overlay | undefined, file: Entry, draft?: string) {
+    const ahead = !overlay && draft ? await this.readOverlay(draft).catch(() => null) : undefined;
+    if (ahead === null) return;
+    const lists = [index.files, index.trash, ...[overlay, ahead].flatMap(other => other ? [Object.values(other.files), other.trash] : [])];
+    if (lists.some(list => list.some(item => item?.blob === file.blob))) return;
+    await remove(this.blobPath(place, file));
   }
 
   rename(place: HyperAppLibraryPlace, id: string, name: string, draft?: string, signal?: AbortSignal): Promise<HyperAppFileInfo> {

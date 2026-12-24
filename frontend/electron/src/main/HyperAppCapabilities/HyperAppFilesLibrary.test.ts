@@ -97,7 +97,7 @@ describe('saved files', () => {
     await lib.put(S, { name: 'b', data: await upload('') }, unlimited);
     await lib.put(S, { name: 'c', data: await upload('') }, unlimited);
     await expect(lib.put(S, { name: 'd', data: await upload('') }, unlimited)).rejects.toMatchObject({ code: 'filesFull' });
-    expect(await blobs(saved)).toBe(4); // three files and the replaced version, kept a minute for reads in progress
+    expect(await blobs(saved)).toBe(3); // three files: the replaced version had no room under the quota, so it went at once
   });
 
   it('refuses an Undo that would go past the quota, and keeps the file restorable', async () => {
@@ -122,6 +122,23 @@ describe('saved files', () => {
     expect(await blobs(saved)).toBe(2);
     await expect(lib.restore(S, a.id, unlimited)).rejects.toMatchObject({ code: 'notFound' });
     expect((await lib.restore(S, b.id, limits)).name).toBe('b.txt');
+  });
+
+  it('keeps the replaced version for Undo only while it fits the quota', async () => {
+    const lib = library();
+    const limits = { quota: 10, others: 0 };
+    const a = await lib.put(S, { name: 'a.txt', data: await upload('123456') }, limits);
+    // 5 live leaves room for 5: the replaced 6 bytes go at once.
+    await lib.put(S, { data: await upload('abcde'), replaceId: a.id }, limits);
+    expect(await blobs(saved)).toBe(1);
+    // 4 live leaves room for 6: the replaced 5 bytes stay for a while.
+    await lib.put(S, { data: await upload('wxyz'), replaceId: a.id }, limits);
+    expect(await blobs(saved)).toBe(2);
+    expect(await read(lib, S, a.id)).toBe('wxyz');
+    // In a draft too, for the versions the draft holds itself.
+    const d = await lib.put(D, { name: 'd.txt', data: await upload('12') }, limits, draft);
+    await lib.put(D, { data: await upload('12345'), replaceId: d.id }, limits, draft);
+    expect(await blobs(draft)).toBe(1);
   });
 
   it('keeps no more deleted files than the file count, empty ones too', async () => {
