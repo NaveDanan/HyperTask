@@ -102,3 +102,19 @@ it('keeps a failed action in view after the reload, marks answers not saved yet,
     expect(dialog.querySelector('[role=alert]')?.textContent).toBe('«hyperApps.access.actionFailed»');
   } finally { await act(async () => root.unmount()); container.remove(); }
 });
+
+it('says Save all left some files behind, instead of asking to try again', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const panel = { usage: 0, grants: [], sections: [{ capability: 'files', rows: [{ id: '*', label: { key: 'hyperApps.test.row' }, actions: [{ id: 'saveAll', label: { key: 'hyperApps.test.go' } }] }] }] };
+  const capability = vi.fn(async (op: { op: string }) => op.op === 'panel' ? { ok: true, value: panel } : { ok: false, error: 'notAllSaved' });
+  vi.stubGlobal('hypertask', { hyperApps: { capability } });
+  const container = document.createElement('div'); document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<HyperAppAccessPanel appId="app" workspaceId="ws" appName="Files" linked={false} close={() => {}} />));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    const go = [...container.querySelectorAll('button')].find(button => button.textContent?.includes('hyperApps.test.go'))!;
+    await act(async () => { go.click(); await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(container.querySelector('[role=alert]')?.textContent).toBe('«hyperApps.access.notAllSaved»');
+  } finally { await act(async () => root.unmount()); container.remove(); }
+});

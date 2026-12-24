@@ -282,12 +282,14 @@ export const hyperAppFilesMain = hyperAppMain(hyperAppFiles, services => {
 
   /**
    * "Save all": copies every file of an allowed type into a folder the person chooses, never over a file there.
-   * Files of other types stay behind, and the action then fails so the person is told it was incomplete.
+   * Files of other types, or that cannot be copied as they are (a CSV that is not UTF-8), stay behind and the rest are
+   * still copied; the action then fails with `notAllSaved`, so the panel and Delete both say it was incomplete.
    */
   async function saveAll(store: HyperAppStore) {
     const chosen = await withDialog(window => dialog.showOpenDialog(window, { defaultPath: app.getPath('downloads'), properties: ['openDirectory', 'createDirectory'] }));
     const folder = chosen.filePaths[0];
-    if (chosen.canceled || !folder) return;
+    // Closing the picker saved nothing: answered as a stop, so Delete does not take it for "all saved".
+    if (chosen.canceled || !folder) throw new HyperAppError('cancelled');
     const signal = new AbortController().signal;
     // A folder that cannot be listed fails the action: copying without its names could replace a file there.
     const taken = (await fsp.readdir(folder)).map(name => ({ id: '', name }));
@@ -296,8 +298,13 @@ export const hyperAppFilesMain = hyperAppMain(hyperAppFiles, services => {
       if (!savable(file.name)) { skipped++; continue; }
       const name = hyperAppFreeName(taken, file.name);
       taken.push({ id: '', name });
-      await hyperAppSaveCopy(new HyperAppBytes(file.path, file.size, file.type), path.join(folder, name), protectedDirs(), signal);
+      try { await hyperAppSaveCopy(new HyperAppBytes(file.path, file.size, file.type), path.join(folder, name), protectedDirs(), signal); }
+      catch (error) {
+        // Only this file's own problem is skipped; anything about the folder or the disk stops the rest.
+        if (!(error instanceof HyperAppError) || !['unsupportedType', 'fileTooLarge'].includes(error.code)) throw error;
+        skipped++;
+      }
     }
-    if (skipped) throw new HyperAppError('unsupportedType');
+    if (skipped) throw new HyperAppError('notAllSaved');
   }
 });

@@ -32,6 +32,8 @@ it('builds the same offline nonce-restricted opaque sandbox document and preserv
   expect(HYPER_APP_SANDBOX).toBe('allow-scripts');
   expect(html).toContain("connect-src 'none'"); expect(html).toContain("default-src 'none'");
   expect(html).toContain("form-action 'none'"); expect(html).toContain("frame-src 'none'");
+  // Chromium does not know navigate-to and logs an error per frame; main stops frame navigation (HyperAppSandboxHost).
+  expect(html).not.toContain('navigate-to');
   expect(html).not.toContain('src="app.js"'); expect(html).toContain('document.title = "Budget"');
   expect(html).toContain('Content-Security-Policy'); expect(html).toContain('hyper-container');
   expect(parseHyperApp(JSON.stringify(app)).widgets).toEqual([]);

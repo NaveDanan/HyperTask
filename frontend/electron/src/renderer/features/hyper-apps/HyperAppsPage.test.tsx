@@ -623,6 +623,26 @@ it.each([{ rows: 1 }, { rows: 0 }])('offers to save the app files before Delete 
   } finally { act(() => root.unmount()); }
 });
 
+it('says when Save files first saved every file, and nothing when the folder picker was closed', async () => {
+  savedApp(theatreSource());
+  const { root, container, workspace, click } = mountBuilder();
+  sandboxes();
+  let answer: { ok: true; value: true } | { ok: false; error: string } = { ok: false, error: 'cancelled' };
+  window.hypertask.hyperApps.capability = vi.fn(async (op: { op: string }) => op.op === 'open' ? { ok: true as const, value: { session: crypto.randomUUID() } }
+    : op.op === 'panel' ? { ok: true as const, value: { usage: 0, grants: [], sections: [{ capability: 'files', rows: [{ id: 'f1', label: { key: 'x' } }] }] } }
+    : op.op === 'act' ? answer : { ok: true as const, value: true }) as never;
+  try {
+    workspace('A'); await click('Habit garden'); await settle();
+    await click('Delete app'); await settle();
+    await click('Save files first'); await settle();
+    expect(container.querySelector('[role=alert]')).toBeNull();
+    expect(container.textContent).not.toContain('All files were saved');
+    answer = { ok: true, value: true };
+    await click('Save files first'); await settle();
+    expect(container.querySelector('[role=status]')?.textContent).toBe('All files were saved. You can delete the app now.');
+  } finally { act(() => root.unmount()); }
+});
+
 it('says so when Save files first did not save every file, and keeps the app', async () => {
   const key = savedApp(theatreSource());
   const { root, container, workspace, click } = mountBuilder();

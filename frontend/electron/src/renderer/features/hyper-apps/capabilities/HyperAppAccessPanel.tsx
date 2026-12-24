@@ -16,7 +16,8 @@ export function HyperAppAccessPanel({ appId, workspaceId, appName, linked, close
   const locale = useI18nStore(s => s.locale);
   const [panel, setPanel] = useState<HyperAppPanel>();
   const [failed, setFailed] = useState(false);
-  const [actionFailed, setActionFailed] = useState(false);
+  // The message for the last failed action: "Save all" that skipped files says so, anything else asks to try again.
+  const [actionFailed, setActionFailed] = useState<'' | 'notAllSaved' | 'actionFailed'>('');
   const [working, setWorking] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const api = window.hypertask.hyperApps;
@@ -31,7 +32,8 @@ export function HyperAppAccessPanel({ appId, workspaceId, appName, linked, close
     try {
       const result = await api.capability?.(op).catch(() => undefined);
       // Set apart from the read: the reload that follows must not clear it.
-      setActionFailed(!result?.ok);
+      // A closed picker (cancelled) is not a failure.
+      setActionFailed(result?.ok || result?.error === 'cancelled' ? '' : !result || result.error !== 'notAllSaved' ? 'actionFailed' : 'notAllSaved');
       await load();
     }
     finally { setWorking(false); }
@@ -57,7 +59,7 @@ export function HyperAppAccessPanel({ appId, workspaceId, appName, linked, close
       {panel && !online && (aiHosts.length ? <li>{tr('hyperApps.access.aiOnline', { namedArgs: { host: aiHosts.join(', ') } })}</li> : <li>{tr('hyperApps.access.offline')}</li>)}
     </ul>
     {failed && <p role="alert">{tr('hyperApps.access.failed')}</p>}
-    {actionFailed && <p role="alert">{tr('hyperApps.access.actionFailed')}</p>}
+    {actionFailed && <p role="alert">{tr(`hyperApps.access.${actionFailed}`)}</p>}
     {panel && <>
       <p className="ha-row ha-muted"><HardDrive aria-hidden="true" />{tr('hyperApps.access.used', { namedArgs: { used: hyperAppBytesText(panel.usage, locale) } })}</p>
       <h3>{tr('hyperApps.access.answers')}</h3>

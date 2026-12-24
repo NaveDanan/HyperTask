@@ -22,7 +22,7 @@ export function hyperAppSandboxHeaders(nonce: string): Record<string, string> {
   return { 'content-security-policy': hyperAppCsp(nonce), 'connection-allowlist': '()' };
 }
 export function hyperAppCsp(nonce: string) {
-  return `default-src 'none'; script-src 'nonce-${nonce}' blob:; style-src 'unsafe-inline' blob:; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; navigate-to 'none'`;
+  return `default-src 'none'; script-src 'nonce-${nonce}' blob:; style-src 'unsafe-inline' blob:; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'`;
 }
 const literal = (value: unknown) => JSON.stringify(value).replaceAll('<', '\\u003c');
 
