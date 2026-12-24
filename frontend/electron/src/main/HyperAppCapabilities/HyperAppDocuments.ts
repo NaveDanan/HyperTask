@@ -1,15 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import fsp from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { HyperAppBytes, HyperAppError } from '@shared/HyperAppCapabilities/HyperAppCapability';
-import { HYPER_APP_DOCUMENT_TEXT, HYPER_APP_SHEET_CELLS_IN, HYPER_APP_SHEET_CELLS_OUT, hyperAppDocuments } from '@shared/HyperAppCapabilities/HyperAppDocumentsContract';
+import { HYPER_APP_DOCUMENT_TEXT, HYPER_APP_PDF_PAGES, HYPER_APP_PDF_RENDER_SIDE, HYPER_APP_SHEET_CELLS_IN, HYPER_APP_SHEET_CELLS_OUT, hyperAppDocuments } from '@shared/HyperAppCapabilities/HyperAppDocumentsContract';
+import { hyperAppPrintPdf } from './HyperAppDocumentPrint';
 import { hyperAppRetry } from './HyperAppGrants';
 import { hyperAppMain, type HyperAppCall } from './HyperAppMain';
+import type { HyperAppPdfFonts } from './HyperAppDocumentPdf';
 import type { HyperAppDocumentJob, HyperAppDocumentLimits, HyperAppDocumentReply } from './HyperAppDocumentWorker';
 
 /** Replies stay well under the bridge's 16 MiB: at most 8 Mi characters of sheet text, or 8 MiB of HTML. */
-const LIMITS: HyperAppDocumentLimits = { cellsIn: HYPER_APP_SHEET_CELLS_IN, cellsOut: HYPER_APP_SHEET_CELLS_OUT, chars: 8 * 1024 * 1024, text: HYPER_APP_DOCUMENT_TEXT, html: 8 * 1024 * 1024 };
+const LIMITS: HyperAppDocumentLimits = {
+  cellsIn: HYPER_APP_SHEET_CELLS_IN, cellsOut: HYPER_APP_SHEET_CELLS_OUT, chars: 8 * 1024 * 1024, text: HYPER_APP_DOCUMENT_TEXT, html: 8 * 1024 * 1024,
+  pages: HYPER_APP_PDF_PAGES, side: HYPER_APP_PDF_RENDER_SIDE,
+};
 /** A made file stays in the session's scratch folder until the app has read it back; then it is removed. */
 const OUTPUT_LIFETIME_MS = 10 * 60_000;
 const WORKER_MEMORY_MB = 512;
@@ -44,6 +50,26 @@ export async function hyperAppRunDocumentJob(job: Job, signal: AbortSignal, log:
       worker.once('exit', () => settle(() => reject(new HyperAppError('failed'))));
     });
   } finally { await worker.terminate().catch(() => {}); }
+}
+
+let heebo: Promise<HyperAppPdfFonts> | undefined;
+/** Heebo regular and bold (OFL, see notices/documents.md) for Hebrew and Latin text written into PDFs. */
+function pdfFonts(): Promise<HyperAppPdfFonts> {
+  heebo ??= (async () => {
+    const require = createRequire(__filename);
+    const [regular, bold] = await Promise.all(['400Regular/Heebo_400Regular.ttf', '700Bold/Heebo_700Bold.ttf']
+      .map(file => fsp.readFile(require.resolve('@expo-google-fonts/heebo/' + file))));
+    return { regular: new Uint8Array(regular!), bold: new Uint8Array(bold!) };
+  })().catch(error => { heebo = undefined; throw error; });
+  return heebo;
+}
+
+/** Where `openPdf` keeps a PDF for later `renderPage` and `editPdf` calls of the same session. */
+const openedPath = (call: HyperAppCall, id: string) => path.join(call.tmp, 'pdf-' + id);
+async function opened(call: HyperAppCall, id: string) {
+  const file = openedPath(call, id);
+  try { await fsp.access(file); } catch { throw new HyperAppError('notFound'); }
+  return file;
 }
 
 /** A path in the session's scratch folder for a file this call makes. */
@@ -99,6 +125,52 @@ export const hyperAppDocumentsMain = hyperAppMain(hyperAppDocuments, () => {
           try {
             const { type } = await hyperAppRunDocumentJob({ op: 'makeDocument', output, blocks: jobBlocks, rtl, title }, call.signal, log) as { type: string };
             return await made(output, type, call.signal);
+          } catch (error) { await fsp.rm(output, { force: true }).catch(() => {}); throw error; }
+        },
+      },
+      'documents.pdf': {
+        permission: 'silent', draft: 'run', preview: 'run',
+        async run({ html, pageSize, landscape }, call) {
+          const output = await outputPath(call);
+          try {
+            await fsp.writeFile(output, await hyperAppPrintPdf(html.path, { pageSize, landscape }, call.signal), { flag: 'wx' });
+            return await made(output, 'application/pdf', call.signal);
+          } catch (error) { await fsp.rm(output, { force: true }).catch(() => {}); throw error; }
+        },
+      },
+      'documents.openPdf': {
+        permission: 'silent', draft: 'run', preview: 'run',
+        async run({ data }, call) {
+          const id = randomUUID();
+          const file = openedPath(call, id);
+          await fsp.mkdir(call.tmp, { recursive: true });
+          await fsp.copyFile(data.path, file);
+          try {
+            const value = await hyperAppRunDocumentJob({ op: 'openPdf', input: file }, call.signal, log) as Record<string, unknown>;
+            return { id, ...value };
+          } catch (error) { await fsp.rm(file, { force: true }).catch(() => {}); throw error; }
+        },
+      },
+      'documents.renderPage': {
+        permission: 'silent', draft: 'run', preview: 'run',
+        async run({ id, page, scale }, call) {
+          const input = await opened(call, id);
+          const output = await outputPath(call);
+          try {
+            await hyperAppRunDocumentJob({ op: 'renderPage', input, page, scale, output }, call.signal, log);
+            return await made(output, 'image/png', call.signal);
+          } catch (error) { await fsp.rm(output, { force: true }).catch(() => {}); throw error; }
+        },
+      },
+      'documents.editPdf': {
+        permission: 'silent', draft: 'run', preview: 'run',
+        async run({ sources, pages, values, overlays, flatten }, call) {
+          const paths = await Promise.all(sources.map(source => 'id' in source ? opened(call, source.id) : source.data.path));
+          const jobOverlays = overlays?.map(overlay => 'image' in overlay ? { ...overlay, image: { path: overlay.image.path } } : overlay);
+          const output = await outputPath(call);
+          try {
+            await hyperAppRunDocumentJob({ op: 'editPdf', sources: paths, pages, values, overlays: jobOverlays, flatten, output, fonts: await pdfFonts() }, call.signal, log);
+            return await made(output, 'application/pdf', call.signal);
           } catch (error) { await fsp.rm(output, { force: true }).catch(() => {}); throw error; }
         },
       },

@@ -2,7 +2,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DocumentView, hyperDocumentHtml, makeDocument, makeSheet, readDocument, readSheet } from './HyperAppSdkDocuments';
+import { DocumentView, editPdf, hyperDocumentHtml, makeDocument, makePdf, makeSheet, openPdf, readDocument, readSheet } from './HyperAppSdkDocuments';
 
 type Call = { method: string; args: unknown };
 function host(reply: (call: Call) => unknown) {
@@ -82,5 +82,83 @@ describe('documents SDK', () => {
     expect(renderToStaticMarkup(createElement(DocumentView, { html: '<h1>דוח</h1>' + image }))).toMatch(/^<div dir="rtl" class="hy-document">/);
     expect(renderToStaticMarkup(createElement(DocumentView, { html: '<h1>Report</h1>' + image, dir: 'rtl' }))).toMatch(/^<div dir="rtl"/);
     expect(renderToStaticMarkup(createElement(DocumentView, { html: image }))).toMatch(/^<div class="hy-document">/);
+  });
+});
+
+describe('PDF SDK', () => {
+  afterEach(() => { document.documentElement.removeAttribute('data-theme'); document.body.innerHTML = ''; document.head.innerHTML = ''; });
+
+  it('prints a copy of the element: pictures inlined, form values as text, hidden parts left out, light theme, ancestors kept', async () => {
+    document.documentElement.setAttribute('data-theme', 'dark');
+    document.documentElement.setAttribute('dir', 'rtl');
+    document.head.innerHTML = '<style>.card{color:red}</style>';
+    document.body.innerHTML = '<div id="hyper-root"><main class="shell"><section class="card" id="report"><h1>דוח</h1><canvas></canvas>'
+      + '<img src="blob:http://x/1" srcset="a.png 2x"><img src="https://remote.example/a.png"><input value="דנה"><input type="checkbox" checked>'
+      + '<select><option>Basic</option><option selected>Pro</option></select><textarea>line</textarea><button data-print="hidden">Print</button></section></main></div>';
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,Q0FO');
+    const fetched: string[] = [];
+    vi.stubGlobal('fetch', async (url: URL) => { fetched.push(String(url)); return { blob: async () => new Blob(['i'], { type: 'image/png' }) }; });
+    const calls = host(() => ({ data: new Blob(['%PDF']) }));
+    await makePdf(document.getElementById('report'), { landscape: true });
+    const args = calls[0]!.args as { html: Blob; pageSize: string; landscape: boolean };
+    expect(args).toMatchObject({ pageSize: 'A4', landscape: true });
+    const page = new DOMParser().parseFromString(await args.html.text(), 'text/html');
+    expect(page.documentElement.getAttribute('data-theme')).toBe('light');
+    expect(page.documentElement.getAttribute('dir')).toBe('rtl');
+    expect(page.head.textContent).toContain('.card');
+    expect(page.querySelector('main.shell > section#report')).not.toBeNull();
+    expect(page.querySelector('#hyper-root')?.hasAttribute('data-hyper-print-open')).toBe(true);
+    expect([...page.querySelectorAll('img')].map(img => img.getAttribute('src'))).toEqual(['data:image/png;base64,Q0FO', 'data:image/png;base64,aQ==', null]);
+    expect(page.querySelector('[srcset]')).toBeNull();
+    expect(fetched).toEqual(['blob:http://x/1']);
+    expect(page.querySelectorAll('input, select, textarea, button, canvas')).toHaveLength(0);
+    expect([...page.querySelectorAll('[data-hyper-print-value]')].map(span => span.textContent)).toEqual(['דנה', '☑', 'Pro', 'line']);
+  });
+
+  it('prints the whole app for null and refuses what is not an element or a page too large', async () => {
+    document.body.innerHTML = '<div id="hyper-root"><p>All of it</p></div><div class="toast">Saved</div>';
+    const calls = host(() => ({ data: new Blob(['%PDF']) }));
+    await makePdf(null, { pageSize: 'Letter' });
+    const html = await (calls[0]!.args as { html: Blob }).html.text();
+    expect(html).toContain('All of it');
+    expect(html).not.toContain('Saved');
+    expect((calls[0]!.args as { pageSize: string }).pageSize).toBe('Letter');
+    await expect(makePdf('report')).rejects.toMatchObject({ code: 'badRequest' });
+    document.body.innerHTML = '<div id="hyper-root"><p>' + 'x'.repeat(21 * 1024 * 1024) + '</p></div>';
+    await expect(makePdf(null)).rejects.toMatchObject({ code: 'documentTooLarge' });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('keeps an opened PDF by its id, renders its pages, and edits it without sending its bytes again', async () => {
+    const id = '3f2b8c1e-0000-4000-8000-000000000000';
+    const calls = host(({ method }) => method === 'documents.openPdf' ? { id, pages: [{ width: 595, height: 842, text: 'x' }], fields: [], truncated: false } : { data: new Blob(['r']) });
+    pictures({ width: 3200, height: 800 });
+    const opened = await openPdf(new File(['%PDF'], 'form.pdf'));
+    expect(opened).not.toHaveProperty('id');
+    expect(opened.pages).toHaveLength(1);
+    await opened.render(0, 99);
+    expect(calls[1]).toEqual({ method: 'documents.renderPage', args: { id, page: 0, scale: 8 } });
+    const other = new Blob(['%PDF']);
+    await editPdf([opened, other], {
+      values: { 'Full name': 'דנה' }, pages: [{ source: 1, page: 0, rotate: 90, extra: 1 }, { source: 0, page: 0 }], flatten: true,
+      overlays: [{ page: 0, x: 10, y: 20, text: 'שלום', align: 'start', extra: 1 }, { page: 0, x: 1, y: 2, image: new Blob(['p'], { type: 'image/png' }), width: 100 }],
+    });
+    const args = calls[2]!.args as { sources: unknown[]; overlays: Record<string, unknown>[]; pages: unknown[] };
+    expect(calls[2]!.method).toBe('documents.editPdf');
+    expect(args.sources).toEqual([{ id }, { data: other }]);
+    expect(args.pages).toEqual([{ source: 1, page: 0, rotate: 90 }, { source: 0, page: 0 }]);
+    expect(args.overlays[0]).toEqual({ page: 0, x: 10, y: 20, text: 'שלום', align: 'start' });
+    expect(Object.keys(args.overlays[1]!)).toEqual(['page', 'x', 'y', 'width', 'image']);
+    expect((args.overlays[1]!.image as Blob).type).toBe('image/png');
+    expect(args).toMatchObject({ values: { 'Full name': 'דנה' }, flatten: true });
+  });
+
+  it('refuses ids, names and too many pictures before anything is sent', async () => {
+    const calls = host(() => ({ data: new Blob(['r']) }));
+    await expect(openPdf('form.pdf')).rejects.toMatchObject({ code: 'badRequest' });
+    await expect(editPdf('3f2b8c1e-0000-4000-8000-000000000000')).rejects.toMatchObject({ code: 'badRequest' });
+    await expect(editPdf({ id: '3f2b8c1e-0000-4000-8000-000000000000' })).rejects.toMatchObject({ code: 'unreadableDocument' });
+    await expect(editPdf(new Blob(['%PDF']), { overlays: Array.from({ length: 64 }, () => ({ page: 0, x: 0, y: 0, image: new Blob(['p']) })) })).rejects.toMatchObject({ code: 'tooManyImages' });
+    expect(calls).toEqual([]);
   });
 });

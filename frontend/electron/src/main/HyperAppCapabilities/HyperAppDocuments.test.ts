@@ -7,12 +7,16 @@ import JSZip from 'jszip';
 import { afterAll, describe, expect, it } from 'vitest';
 import { HYPER_APP_DOCUMENT_TEXT, HYPER_APP_SHEET_CELLS_IN, HYPER_APP_SHEET_CELLS_OUT } from '@shared/HyperAppCapabilities/HyperAppDocumentsContract';
 import { hyperAppMockScript } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
+import { visualOrder } from './HyperAppDocumentPdf';
+import { hyperAppPrintSanitize } from './HyperAppDocumentPrint';
 import { hyperAppRunDocumentJob } from './HyperAppDocuments';
 import { decodeText, hyperAppDocumentJob, imageInfo, markdownHtml, parseDelimited, sanitizeDocumentHtml, type HyperAppDocumentJob } from './HyperAppDocumentWorker';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'hyper-documents-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-const limits = { cellsIn: HYPER_APP_SHEET_CELLS_IN, cellsOut: HYPER_APP_SHEET_CELLS_OUT, chars: 8 * 1024 * 1024, text: HYPER_APP_DOCUMENT_TEXT, html: 8 * 1024 * 1024 };
+const limits = { cellsIn: HYPER_APP_SHEET_CELLS_IN, cellsOut: HYPER_APP_SHEET_CELLS_OUT, chars: 8 * 1024 * 1024, text: HYPER_APP_DOCUMENT_TEXT, html: 8 * 1024 * 1024, pages: 2_000, side: 4_096 };
+const heebo = (file: string) => new Uint8Array(readFileSync(createRequire(__filename).resolve('@expo-google-fonts/heebo/' + file)));
+const fonts = { regular: heebo('400Regular/Heebo_400Regular.ttf'), bold: heebo('700Bold/Heebo_700Bold.ttf') };
 let files = 0;
 const file = (bytes: string | Uint8Array, name = 'in') => { const target = path.join(dir, `${++files}-${name}`); writeFileSync(target, bytes); return target; };
 const output = () => path.join(dir, `${++files}-out`);
@@ -271,6 +275,135 @@ describe('worker thread', () => {
     controller.abort(new Error('stop'));
     await expect(running).rejects.toThrow('stop');
     await expect(hyperAppRunDocumentJob({ op: 'readSheet', input: file('%PDF-') }, new AbortController().signal)).rejects.toMatchObject({ code: 'unsupportedType' });
+  });
+});
+
+/** A two-page form: a text field, a checkbox, a dropdown with a Hebrew choice and a radio group. */
+async function formPdf() {
+  const { PDFDocument, StandardFonts } = await import('pdf-lib');
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const first = doc.addPage([595, 842]);
+  first.drawText('Application form', { x: 50, y: 780, size: 20, font });
+  const form = doc.getForm();
+  form.createTextField('Full name').addToPage(first, { x: 50, y: 700, width: 300, height: 24 });
+  form.createCheckBox('Agree').addToPage(first, { x: 50, y: 660, width: 16, height: 16 });
+  const plan = form.createDropdown('Plan');
+  plan.addOptions(['Basic', 'Pro', 'בסיסי']);
+  plan.addToPage(first, { x: 50, y: 620, width: 200, height: 24 });
+  const size = form.createRadioGroup('Size');
+  size.addOptionToPage('S', first, { x: 50, y: 580, width: 14, height: 14 });
+  size.addOptionToPage('L', first, { x: 80, y: 580, width: 14, height: 14 });
+  doc.addPage([842, 595]).drawText('Second page', { x: 50, y: 500, size: 14, font });
+  return file(await doc.save(), 'form.pdf');
+}
+/** The text each text-showing operator of a page draws, glyph by glyph from left to right (fields' looks included). */
+async function drawn(path: string, page = 0) {
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const task = pdfjs.getDocument({ data: new Uint8Array(readFileSync(path)), useSystemFonts: false, useWorkerFetch: false });
+  try {
+    const list = await (await (await task.promise).getPage(page + 1)).getOperatorList({ annotationMode: pdfjs.AnnotationMode.ENABLE });
+    return list.fnArray.flatMap((fn, at) => fn === pdfjs.OPS.showText
+      ? [(list.argsArray[at][0] as ({ unicode?: string } | number)[]).map(glyph => typeof glyph === 'object' && glyph ? glyph.unicode ?? '' : '').join('')] : []);
+  } finally { await task.destroy(); }
+}
+type Opened = { pages: { width: number; height: number; text: string }[]; fields: { name: string; type: string; value: unknown; options?: string[]; page: number | null }[]; truncated: boolean };
+
+describe('PDF', () => {
+  it('opens a PDF: page sizes, text and form fields', async () => {
+    const opened = await ok<Opened>({ op: 'openPdf', input: await formPdf() });
+    expect(opened.pages.map(page => [page.width, page.height])).toEqual([[595, 842], [842, 595]]);
+    expect(opened.pages[0]!.text).toContain('Application form');
+    expect(opened.fields).toEqual([
+      { name: 'Full name', type: 'text', value: '', readOnly: false, page: 0 },
+      { name: 'Agree', type: 'checkbox', value: false, readOnly: false, page: 0 },
+      { name: 'Plan', type: 'dropdown', value: null, options: ['Basic', 'Pro', 'בסיסי'], readOnly: false, page: 0 },
+      { name: 'Size', type: 'radio', value: null, options: ['S', 'L'], readOnly: false, page: 0 },
+    ]);
+  });
+
+  it('fills fields with Hebrew, keeps the typed value and draws it right to left', async () => {
+    const out = output();
+    await ok({ op: 'editPdf', sources: [await formPdf()], values: { 'Full name': 'דנה כהן (מנהלת)', Agree: true, Plan: 'בסיסי', Size: 'L' }, output: out, fonts });
+    const opened = await ok<Opened>({ op: 'openPdf', input: out });
+    expect(Object.fromEntries(opened.fields.map(field => [field.name, field.value]))).toEqual({ 'Full name': 'דנה כהן (מנהלת)', Agree: true, Plan: 'בסיסי', Size: 'L' });
+    const { PDFDocument } = await import('pdf-lib');
+    const doc = await PDFDocument.load(readFileSync(out));
+    // The look of the field holds the letters in display order (the last letter first) with the bracket mirrored.
+    const widget = doc.getForm().getTextField('Full name').acroField.getWidgets()[0]!;
+    expect(widget.getNormalAppearance()).toBeDefined();
+    expect(doc.getForm().getTextField('Full name').getAlignment()).toBe(2);
+    // Drawn as it reads: the last word first (glyphs are never turned around again by the font's own layout).
+    expect(await drawn(out)).toEqual(expect.arrayContaining(['(תלהנמ) ןהכ הנד', 'יסיסב']));
+  });
+
+  it('puts Hebrew in display order: words reversed, numbers and Latin kept, brackets mirrored', async () => {
+    const display = await visualOrder();
+    expect(display('שלום עולם, 2026')).toBe('2026 ,םלוע םולש');
+    expect(display('דנה (מנהלת)')).toBe('(תלהנמ) הנד');
+    expect(display('הזמנה ABC-12 נשלחה')).toBe('החלשנ ABC-12 הנמזה');
+    expect(display('Hello (x)')).toBe('Hello (x)');
+    expect(display('שָׁלוֹם')).toBe('ם' + 'וֹ' + 'ל' + 'שָׁ');
+  });
+
+  it('refuses unknown fields and values a field cannot take', async () => {
+    const source = await formPdf();
+    expect(await error({ op: 'editPdf', sources: [source], values: { Nope: 'x' }, output: output(), fonts })).toBe('unknownField');
+    expect(await error({ op: 'editPdf', sources: [source], values: { Plan: 'Gold' }, output: output(), fonts })).toBe('badValue');
+    expect(await error({ op: 'editPdf', sources: [source], values: { Size: 'XL' }, output: output(), fonts })).toBe('badValue');
+  });
+
+  it('merges, picks, turns and writes Hebrew and pictures on pages', async () => {
+    const a = await formPdf(), b = await formPdf(), out = output();
+    const picture = file(png(20, 10), 'stamp.png');
+    await ok({ op: 'editPdf', sources: [a, b], pages: [{ source: 1, page: 1, rotate: 90 }, { source: 0, page: 0 }], output: out, fonts, overlays: [
+      { page: 1, x: 50, y: 40, text: 'שלום עולם, 2026', size: 18, bold: true, color: '#cc0000' },
+      { page: 1, x: 300, y: 120, width: 200, text: 'מאושר לתשלום', align: 'start' },
+      { page: 1, x: 400, y: 200, image: { path: picture }, width: 80 },
+    ] });
+    const opened = await ok<Opened>({ op: 'openPdf', input: out });
+    expect(opened.pages).toHaveLength(2);
+    expect(opened.pages[0]!.width).toBe(595);
+    expect(opened.pages[1]!.text).toContain('Application form');
+    // PDF text has no reading order of its own, so a reader may give Hebrew words either way round.
+    const word = (text: string, value: string) => text.includes(value) || text.includes([...value].reverse().join(''));
+    for (const value of ['שלום', 'עולם', 'מאושר', 'לתשלום']) expect(word(opened.pages[1]!.text, value)).toBe(true);
+    expect(opened.fields).toEqual([]);
+    expect(await drawn(out, 1)).toEqual(expect.arrayContaining(['2026 ,םלוע םולש', 'םולשתל רשואמ']));
+  });
+
+  it('renders a page as a PNG, at most 4096 px on its longest side', async () => {
+    const source = await formPdf(), out = output();
+    expect(await ok({ op: 'renderPage', input: source, page: 1, scale: 2, output: out })).toEqual({ type: 'image/png', width: 1684, height: 1190 });
+    const bytes = readFileSync(out);
+    expect(bytes.subarray(1, 4).toString('latin1')).toBe('PNG');
+    expect(bytes.readUInt32BE(16)).toBe(1684);
+    expect(await ok({ op: 'renderPage', input: source, page: 0, scale: 8, output: output() })).toMatchObject({ height: 4096 });
+    expect(await error({ op: 'renderPage', input: source, page: 2, scale: 1, output: output() })).toBe('badRequest');
+  });
+
+  it('refuses what is not a PDF', async () => {
+    expect(await error({ op: 'openPdf', input: file('%PDF-1.7\nbroken') })).toBe('unreadableDocument');
+    expect(await error({ op: 'openPdf', input: file(Buffer.from('PK\u0003\u0004rest')) })).toBe('unsupportedType');
+    expect(await error({ op: 'editPdf', sources: [file('not a pdf')], output: output(), fonts })).toBe('unreadableDocument');
+  });
+
+  it('prints only what cannot load, run or navigate', async () => {
+    const html = await hyperAppPrintSanitize('<!doctype html><html><head><meta http-equiv="refresh" content="0;url=http://127.0.0.1:1/x"><meta charset="utf-8">'
+      + '<link rel="stylesheet" href="http://x/a.css"><base href="http://x/"><script>alert(1)</script><style>p{color:red}</style></head>'
+      + '<body onload="x()"><p dir="rtl">שלום</p><img src="http://127.0.0.1:1/a.png"><img src="data:image/png;base64,AAAA" srcset="http://x 2x">'
+      + '<a href="javascript:alert(1)">j</a><a href="https://example.com">w</a><iframe src="http://x"></iframe><object data="http://x"></object>'
+      + '<form action="http://x"><p>in form</p><input value="v"></form><svg><use href="#icon"></use><image href="http://x/i.png"></image></svg>'
+      + '<video src="http://x/v.mp4"></video><div style="color:blue">kept</div></body></html>');
+    expect(html).not.toMatch(/refresh|http:\/\/|<script|<iframe|<object|<link|<base|<input|<video|onload|javascript:|srcset/);
+    expect(html).toContain('<meta charset="utf-8">');
+    expect(html).toContain('<p dir="rtl">שלום</p>');
+    expect(html).toContain('<img src="data:image/png;base64,AAAA">');
+    expect(html).toContain('<a href="https://example.com">w</a>');
+    expect(html).toContain('<p>in form</p>');
+    expect(html).toContain('<use href="#icon"></use>');
+    expect(html).toContain('<style>p{color:red}</style>');
+    expect(html).toContain('<div style="color:blue">kept</div>');
   });
 });
 
