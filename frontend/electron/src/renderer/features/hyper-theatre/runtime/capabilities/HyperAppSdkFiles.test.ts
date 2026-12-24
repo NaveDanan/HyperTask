@@ -130,6 +130,14 @@ it('replaces from the chooser with the chosen name, and resolves undefined when 
   } finally { click.mockRestore(); }
 });
 
+it('shortens a long name before its extension', async () => {
+  host();
+  await mount(hyper => { win.lib = hyper.useFiles(); return null; });
+  const file = await win.lib.add('x', 'a'.repeat(200) + '.pdf');
+  expect(file.name).toHaveLength(120);
+  expect(file.name.endsWith('a.pdf')).toBe(true);
+});
+
 it('says why a file was refused and rejects', async () => {
   host();
   await mount(hyper => { win.lib = hyper.useFiles(); return null; });

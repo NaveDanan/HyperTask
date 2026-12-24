@@ -43,7 +43,13 @@ const STRINGS = {
 } as const;
 type Key = keyof typeof STRINGS.en;
 const text = (key: Key) => STRINGS[hyperHebrew() ? 'he' : 'en'][key];
-const cleanName = (name: unknown) => String(name ?? '').replace(/[\\/:*?"<>|\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '-').replace(/^[\s.]+|[\s.]+$/g, '').slice(0, 120) || 'file';
+/** A safe file name of at most 120 characters; a long one is shortened before its extension. */
+const cleanName = (name: unknown) => {
+  const clean = String(name ?? '').replace(/[\\/:*?"<>|\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '-').replace(/^[\s.]+|[\s.]+$/g, '');
+  if (clean.length <= 120) return clean || 'file';
+  const extension = /\.[^.\s]{1,16}$/.exec(clean)?.[0] ?? '';
+  return clean.slice(0, 120 - extension.length).replace(/[\s.]+$/, '') + extension;
+};
 const failure = (code: string) => Object.assign(new Error(code), { code });
 
 /* ---------------------------------------------------------------- Library state shared by every useFiles */
