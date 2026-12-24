@@ -2,7 +2,56 @@
   "hyperApps": {
     "cap": {
       "data": {
-        "name": "HyperTask data"
+        "name": "HyperTask data",
+        "grant": {
+          "tasks": "See your tasks",
+          "events": "See your calendar events",
+          "projects": "See your project names",
+          "contacts": "See your contacts"
+        },
+        "read": {
+          "tasks": {
+            "title": "See your HyperTask tasks?",
+            "body": "The app gets the title, status, due date, project and assignee names of the tasks in this workspace. It cannot delete anything."
+          },
+          "events": {
+            "title": "See your calendar events?",
+            "body": "The app gets the title, time and project of the calendar events in this workspace. It cannot delete anything."
+          },
+          "projects": {
+            "title": "See your project names?",
+            "body": "The app gets the name of each project in this workspace."
+          },
+          "contacts": {
+            "title": "See your contacts?",
+            "body": "The app gets each contact’s name, work email, work phone, company, job title and department. Personal email and phone, birthdays and notes stay private."
+          },
+          "internet": "This app can also send data to the internet ({hosts}), so what it reads could leave this computer."
+        },
+        "write": {
+          "title": "Make these changes in HyperTask? ({count})",
+          "body": "Each change is written exactly as shown here. You are asked every time.",
+          "skipped": "Changes the app asked for that cannot be made are left out: {count}.",
+          "internet": "This app can also get data from the internet ({hosts}). Check that this text is what you expect.",
+          "allow": "Make changes"
+        },
+        "row": {
+          "newTask": "New task in {to}",
+          "editTask": "Change the task in {to}",
+          "newEvent": "New event in {to}"
+        },
+        "field": {
+          "newTitle": "New title",
+          "status": "Status",
+          "description": "Description",
+          "descriptionCleared": "Description is cleared",
+          "statusCleared": "Status is cleared",
+          "statusIn": "{name} (status)",
+          "statusClearedIn": "{name} is cleared",
+          "start": "Starts",
+          "end": "Ends",
+          "day": "All day"
+        }
       }
     }
   }
