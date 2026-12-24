@@ -1,0 +1,21 @@
+/* DocumentView: document HTML from readDocument, in the app's own colours. */
+.hy-document { color: var(--hy-ink); line-height: 1.6; overflow-wrap: anywhere; max-width: 100%; }
+.hy-document > :first-child { margin-top: 0; }
+.hy-document h1, .hy-document h2, .hy-document h3, .hy-document h4, .hy-document h5, .hy-document h6 { font-weight: 650; line-height: 1.25; margin: 1.2em 0 0.5em; }
+.hy-document h1 { font-size: 1.6em; }
+.hy-document h2 { font-size: 1.35em; }
+.hy-document h3 { font-size: 1.15em; }
+.hy-document h4, .hy-document h5, .hy-document h6 { font-size: 1em; }
+.hy-document p, .hy-document blockquote, .hy-document pre { margin: 0 0 0.8em; }
+.hy-document ul, .hy-document ol { margin: 0 0 0.8em; padding: 0; }
+.hy-document ul { list-style: disc; }
+.hy-document ol { list-style: decimal; }
+.hy-document li { margin: 0.2em 0; margin-inline-start: 1.5em; display: list-item; }
+.hy-document blockquote { padding-inline-start: 1em; border-inline-start: 3px solid var(--hy-line); color: var(--hy-muted); }
+.hy-document pre, .hy-document code { font-family: var(--hy-mono); font-size: 0.92em; }
+.hy-document pre { white-space: pre-wrap; padding: 0.75em; border-radius: var(--hy-r-field, 8px); background: var(--hy-surface); }
+.hy-document table { border-collapse: collapse; margin: 0 0 1em; width: 100%; display: block; overflow-x: auto; }
+.hy-document th, .hy-document td { border: 1px solid var(--hy-line); padding: 0.35em 0.6em; text-align: start; vertical-align: top; }
+.hy-document th { background: var(--hy-surface); font-weight: 600; }
+.hy-document img { max-width: 100%; height: auto; border-radius: 4px; }
+.hy-document hr { border: 0; border-top: 1px solid var(--hy-line); margin: 1.2em 0; }
