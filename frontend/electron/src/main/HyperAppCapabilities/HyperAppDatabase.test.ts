@@ -314,6 +314,9 @@ describe('through the capability host', () => {
     await call(editing, 'db.write', { table: 'clients', ops: [{ op: 'add', row: { name: 'Draft' } }] }, 'draft');
     expect(await call(other, 'db.write', { table: 'clients', ops: [{ op: 'add', row: { name: 'Meanwhile' } }] })).toEqual({ error: 'appEditing' });
     expect(await rows(other)).toEqual(['Before']);
+    // A new table could not get its seed, so it waits too; declaring an existing one still works.
+    expect(await call(other, 'db.schema', { table: 'visits', fields: { day: 'date' } })).toEqual({ error: 'appEditing' });
+    expect(await call(other, 'db.schema', { table: 'clients', fields: { name: 'text' } })).toMatchObject({ created: false });
     expect(await lifecycle('commit')).toEqual({ ok: true, value: true });
     expect(await rows(other)).toEqual(['Before', 'Draft']);
     await call(other, 'db.write', { table: 'clients', ops: [{ op: 'add', row: { name: 'After' } }] });

@@ -313,6 +313,8 @@ export class HyperAppDatabaseEngine {
     const readFile = this.resolve(target, false);
     const current = readFile ? this.connect(readFile).tables.get(name) : undefined;
     if (current && wanted.every(([field]) => current.fields.has(field))) return { table: name, fields: this.fieldsOf(current), created: false };
+    // While the app is being edited, a new saved table would get its seed refused (see 'write') and stay empty.
+    if (!current && target.mode === 'saved' && fs.existsSync(target.draft)) fail('appEditing');
     const connection = this.connect(this.resolve(target, true)!);
     return this.transaction(connection, () => {
       const { table, created } = this.ensureTable(connection, name);

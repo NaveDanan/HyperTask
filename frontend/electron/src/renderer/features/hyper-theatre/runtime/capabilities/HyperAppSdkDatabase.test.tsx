@@ -133,7 +133,7 @@ it('reports a mistake in the app code to the checker and keeps the app running',
 });
 
 it('adds many rows a batch at a time, runs function updates on the stored row, and never throws', async () => {
-  const { useTable, report } = await sdk();
+  const { useTable, report, overlay } = await sdk();
   let table!: HyperTable<{ name: string; count: number }>;
   function App() {
     table = useTable('counters', { fields: { name: 'text', count: 'number' } });
@@ -148,6 +148,7 @@ it('adds many rows a batch at a time, runs function updates on the stored row, a
   await settle();
   expect(ids).toHaveLength(1000);
   expect(table.total).toBe(1000);
+  expect(overlay.toasts.at(-1)?.text).toBe('Only 1000 records were saved; the rest were not.');
   await act(async () => { ids = await table.addMany([{ name: 'Bad', count: 'none' as unknown as number }]); });
   expect(ids).toBeNull();
   await act(async () => { await table.clear(); });

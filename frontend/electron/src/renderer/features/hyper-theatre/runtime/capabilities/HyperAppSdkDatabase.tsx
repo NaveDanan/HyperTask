@@ -38,6 +38,7 @@ const STRINGS = {
     badValue: 'A value does not fit its field, for example text in a number field.',
     mistake: 'This app made a mistake with its records, so nothing was changed.',
     appEditing: 'This app is being edited in another window. Save or cancel the changes there first.',
+    partly: 'Only {count} records were saved; the rest were not.',
   },
   he: {
     loadFailed: 'לא ניתן לטעון את הרשומות.', saveFailed: 'לא ניתן לשמור את השינוי.',
@@ -46,6 +47,7 @@ const STRINGS = {
     badValue: 'ערך מסוים לא מתאים לשדה שלו, למשל טקסט בשדה של מספר.',
     mistake: 'האפליקציה טעתה בטיפול ברשומות, ולכן שום דבר לא השתנה.',
     appEditing: 'האפליקציה נערכת בחלון אחר. צריך לשמור או לבטל את השינויים שם קודם.',
+    partly: 'נשמרו רק {count} רשומות; השאר לא נשמרו.',
   },
 } as const;
 const text = (key: keyof typeof STRINGS.en) => STRINGS[hyperHebrew() ? 'he' : 'en'][key];
@@ -75,7 +77,7 @@ async function call<T>(method: string, args: unknown): Promise<T> {
 
 const shown = new Map<string, number>();
 /** Tells the person why (once in a while per message) and the checker when the app's code is at fault. */
-function report(error: unknown, table: string, writing: boolean) {
+function report(error: unknown, table: string, writing: boolean, saved = 0) {
   const code = hyperErrorCode(error);
   if (code === 'cancelled') return;
   const mistake = MISTAKES[code];
@@ -87,7 +89,8 @@ function report(error: unknown, table: string, writing: boolean) {
   const key = `${code}|${writing}`;
   if ((shown.get(key) ?? 0) > Date.now()) return;
   shown.set(key, Date.now() + 4000);
-  if (code === 'dbFull' || code === 'rowTooLarge' || code === 'badValue' || code === 'appEditing') hyperToast(text(code), { tone: 'danger' });
+  if (saved > 0) hyperToast(text('partly').replace('{count}', String(saved)), { tone: 'danger' });
+  else if (code === 'dbFull' || code === 'rowTooLarge' || code === 'badValue' || code === 'appEditing') hyperToast(text(code), { tone: 'danger' });
   else if (mistake) hyperToast(text('mistake'), { tone: 'danger' });
   else if (!hyperInvokeToast(error)) hyperToast(text(writing ? 'saveFailed' : 'loadFailed'), { tone: 'danger' });
 }
@@ -221,13 +224,12 @@ export function useTable<T = Record<string, unknown>>(name: string, options: Hyp
   const api = React.useMemo(() => {
     const declaredFields = JSON.parse(fieldsKey) as Record<string, unknown>;
     const write = async (ops: Record<string, unknown>[]) => {
-      try {
-        await ensure(table, declaredFields, latest.current.seed);
-        return await writeRows(table, ops);
-      } catch (error) {
-        report(error, table, true);
-        const written = (error as { written?: string[] }).written;
-        return written?.length ? written : null;
+      try { await ensure(table, declaredFields, latest.current.seed); } catch (error) { report(error, table, true); return null; }
+      try { return await writeRows(table, ops); } catch (error) {
+        // Earlier batches of a large addMany stay saved: say how many, and resolve their ids.
+        const written = (error as { written?: string[] }).written ?? [];
+        report(error, table, true, written.length);
+        return written.length ? written : null;
       }
     };
     const find = async (query?: HyperDbQuery) => {
