@@ -51,8 +51,13 @@ afterAll(() => new Promise<void>(resolve => { server.closeAllConnections(); serv
 beforeEach(async () => { seen = []; dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'hyper-app-net-')); });
 afterEach(() => fsp.rm(dir, { recursive: true, force: true }));
 
-/** Test names: everything under `.test` is this computer, `mixed.test` also names a public address. */
+/**
+ * Test names: everything under `.test` is this computer, `mixed.test` also names a public address, `flaky.test` and
+ * one vendor domain fail for now, `slow.test` answers late. Nothing else resolves.
+ */
 const lookup: NonNullable<HyperNetSendOptions['lookup']> = (host, _options, done) => {
+  if (host === 'flaky.test' || host === 'hypertask.cloud') return done(Object.assign(new Error('try again'), { code: 'EAI_AGAIN' }), []);
+  if (host === 'slow.test') return void setTimeout(() => done(null, [{ address: '127.0.0.1', family: 4 }]), 300);
   if (host === 'mixed.test') return done(null, [{ address: '127.0.0.1', family: 4 }, { address: '8.8.8.8', family: 4 }]);
   if (host === 'mapped.test') return done(null, [{ address: '::ffff:127.0.0.1', family: 6 }]);
   if (host.endsWith('.test')) return done(null, [{ address: '127.0.0.1', family: 4 }]);
@@ -83,7 +88,7 @@ describe('before anything is sent', () => {
     const reserved = ['Model.Example.org', 'cloud.example.net.'];
     for (const url of ['file:///C:/Windows/win.ini', 'ftp://example.org/', 'data:text/plain,hi', 'ws://example.org/', 'https://user:pass@example.org/',
       'http://localhost:1/', 'https://api.localhost/', 'https://hypertask.com/', 'https://api.hypertask.io./', 'https://model.example.org/x', 'https://CLOUD.example.net/',
-      'http://8.8.8.8/', 'http://127.0.0.1:1/', 'https://[::1]/', 'http://2130706433/', 'http://0x7f.1/', 'http://[::ffff:127.0.0.1]/', 'http://169.254.169.254/latest', 'http://0.0.0.0/']) {
+      'http://8.8.8.8/', 'http://127.0.0.1:1/', 'https://[::1]/', 'http://2130706433/', 'http://0x7f.1/', 'http://[::ffff:127.0.0.1]/', 'http://169.254.169.254/latest', 'http://0.0.0.0/', 'https://example.org:0/']) {
       expect(() => hyperNetTarget(url, reserved), url).toThrow(expect.objectContaining({ code: 'blocked' }));
     }
     expect(() => hyperNetTarget('not a url', reserved)).toThrow(expect.objectContaining({ code: 'badRequest' }));
@@ -177,7 +182,7 @@ const certificate = (() => {
 })();
 describe.runIf(certificate)('https', () => {
   it('trusts the authorities it is given and refuses a certificate it cannot trust', async () => {
-    const secure = https.createServer(certificate!, (request, response) => { response.writeHead(200, { 'content-type': 'text/plain' }); response.end('secure'); });
+    const secure = https.createServer(certificate!, (_request, response) => { response.writeHead(200, { 'content-type': 'text/plain' }); response.end('secure'); });
     await new Promise<void>(resolve => secure.listen(0, '127.0.0.1', resolve));
     const at = `https://secure.test:${(secure.address() as AddressInfo).port}/`;
     try {
@@ -267,6 +272,32 @@ describe('net.fetch through the host', () => {
     expect(await call(`http://api.test:${port}/`, { mode: 'preview' })).toEqual({ ok: false, error: 'notInPreview' });
     for (const url of [`http://model.test:${port}/`, 'https://www.hypertask.cloud/', 'http://127.0.0.1/', 'file:///etc/hosts']) expect(await call(url), url).toEqual({ ok: false, error: 'blocked' });
     expect(asks).toEqual([]);
+    expect(seen).toEqual([]);
+  });
+
+  it('refuses every request while a reserved host cannot be looked up, and follows a changed reserved host at once', async () => {
+    const reserved: string[] = ['flaky.test'];
+    const { call, answer } = setup(reserved);
+    const first = call(`http://alias.test:${port}/`);
+    await answer('allow');
+    expect(await first).toEqual({ ok: false, error: 'unreachable' });
+    reserved.length = 0;
+    expect(await call(`http://alias.test:${port}/`)).toMatchObject({ ok: true });
+    reserved.push('model.test');
+    expect(await call(`http://alias.test:${port}/`)).toEqual({ ok: false, error: 'blocked' });
+    expect(seen).toHaveLength(1);
+  });
+
+  it('does not record a network for a request whose access was removed while it was looking up the name', async () => {
+    const { call, answer, op, appId, looked } = setup();
+    const pending = call(`http://slow.test:${port}/`);
+    await answer('allow');
+    await vi.waitFor(() => expect(looked).toContain('slow.test'));
+    await op({ op: 'revoke', appId, workspaceId: 'w', grant: `net:http://slow.test:${port}` });
+    expect(await pending).toEqual({ ok: false, error: 'denied' });
+    await new Promise(resolve => setTimeout(resolve, 400));
+    const files = (await fsp.readdir(dir, { recursive: true })).filter(name => String(name).endsWith('internet.json'));
+    for (const file of files) expect(await fsp.readFile(path.join(dir, String(file)), 'utf8')).not.toContain('slow.test');
     expect(seen).toEqual([]);
   });
 

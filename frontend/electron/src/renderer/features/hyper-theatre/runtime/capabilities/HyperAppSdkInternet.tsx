@@ -17,12 +17,12 @@ const STRINGS = {
   en: {
     badAddress: 'This is not a web address.', blocked: 'HyperTask does not let apps reach this address.',
     unreachable: 'Could not reach the server. Check the address and your connection.', budget: 'This app made too many requests. Wait a few minutes and try again.',
-    tooLarge: 'The answer from the server is too large.', failed: 'The request did not work.',
+    tooLarge: 'The request or the answer from the server is too large.', failed: 'The request did not work.',
   },
   he: {
     badAddress: 'זו לא כתובת אינטרנט.', blocked: 'HyperTask לא מאפשר לאפליקציות להגיע לכתובת הזו.',
     unreachable: 'לא ניתן להגיע לשרת. כדאי לבדוק את הכתובת ואת החיבור.', budget: 'האפליקציה שלחה יותר מדי בקשות. כדאי לחכות כמה דקות ולנסות שוב.',
-    tooLarge: 'התשובה מהשרת גדולה מדי.', failed: 'הבקשה לא הצליחה.',
+    tooLarge: 'הבקשה או התשובה מהשרת גדולות מדי.', failed: 'הבקשה לא הצליחה.',
   },
 } as const;
 const text = (key: keyof typeof STRINGS.en) => STRINGS[hyperHebrew() ? 'he' : 'en'][key];
@@ -43,14 +43,14 @@ function headerRecord(headers: HyperRequestOptions['headers']): Record<string, s
 export async function hyperRequest(url: unknown, options: HyperRequestOptions = {}): Promise<HyperResponse | null> {
   let address: string;
   try { address = new URL(String(url instanceof URL ? url.href : url)).href; } catch { hyperToast(text('badAddress'), { tone: 'danger' }); return null; }
-  const headers = headerRecord(options.headers);
-  let body = options.body;
-  if (body !== undefined && body !== null && typeof body !== 'string') {
-    body = JSON.stringify(body);
-    if (!Object.keys(headers).some(name => name.toLowerCase() === 'content-type')) headers['Content-Type'] = 'application/json';
-  }
-  const method = options.method ?? (typeof body === 'string' ? 'POST' : 'GET');
   try {
+    const headers = headerRecord(options.headers);
+    let body = options.body;
+    if (body !== undefined && body !== null && typeof body !== 'string') {
+      body = JSON.stringify(body);
+      if (!Object.keys(headers).some(name => name.toLowerCase() === 'content-type')) headers['Content-Type'] = 'application/json';
+    }
+    const method = options.method ?? (typeof body === 'string' ? 'POST' : 'GET');
     const result = await hyperInvoke<{ ok?: unknown; status?: unknown; type?: unknown; text?: unknown } | null>('net.fetch',
       { url: address, method, ...(Object.keys(headers).length ? { headers } : {}), ...(typeof body === 'string' ? { body } : {}) },
       options.signal ? { signal: options.signal } : undefined);

@@ -73,7 +73,8 @@ export function hyperNetTarget(raw: string, reservedHosts: Iterable<string>): Hy
   let url: URL;
   try { url = new URL(raw); } catch { throw new HyperAppError('badRequest'); }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') throw blocked();
-  if (url.username || url.password) throw blocked();
+  // An explicit port 0 would be shown as approved but connect to the default port.
+  if (url.username || url.password || url.port === '0') throw blocked();
   const host = bareHost(url.hostname);
   if (!host || url.origin.length > 290) throw new HyperAppError('badRequest');
   if (host === 'localhost' || host.endsWith('.localhost') || isVendorHost(host)) throw blocked();
@@ -150,11 +151,13 @@ export function hyperNetSend(target: HyperNetTarget, args: { method: 'GET' | 'PO
     // Node never calls `lookup` for an address in the URL, so an address is checked here.
     if (target.literal) await check([target.literal]);
     return new Promise<HyperNetAnswer>((resolve, reject) => {
-      let settled = false;
+      let settled = false, stream: Readable | undefined;
       const fail = (error: unknown) => {
         if (settled) return;
         settled = true;
         request.destroy();
+        // A decompressor would otherwise go on with input it already holds.
+        stream?.destroy();
         reject(refusal ?? (options.signal.aborted ? options.signal.reason : error instanceof HyperAppError ? error : new HyperAppError('unreachable')));
       };
       const secure = target.url.protocol === 'https:';
@@ -169,14 +172,14 @@ export function hyperNetSend(target: HyperNetTarget, args: { method: 'GET' | 'PO
               problem => done(problem as Error, '', 4));
           });
         }) as never,
-      }, response => {
-        const status = response.statusCode ?? 0, type = String(response.headers['content-type'] ?? '').slice(0, 200);
-        if (Number(response.headers['content-length']) > HYPER_APP_NET_ANSWER_BYTES) return fail(new HyperAppError('tooLarge'));
-        const encoding = String(response.headers['content-encoding'] ?? '').trim().toLowerCase();
-        let stream: Readable = response;
-        if (encoding === 'gzip' || encoding === 'x-gzip') stream = response.pipe(zlib.createGunzip());
-        else if (encoding === 'deflate') stream = response.pipe(zlib.createInflate());
-        else if (encoding === 'br') stream = response.pipe(zlib.createBrotliDecompress());
+      }, answer => {
+        const status = answer.statusCode ?? 0, type = String(answer.headers['content-type'] ?? '').slice(0, 200);
+        if (Number(answer.headers['content-length']) > HYPER_APP_NET_ANSWER_BYTES) return fail(new HyperAppError('tooLarge'));
+        const encoding = String(answer.headers['content-encoding'] ?? '').trim().toLowerCase();
+        stream = answer;
+        if (encoding === 'gzip' || encoding === 'x-gzip') stream = answer.pipe(zlib.createGunzip());
+        else if (encoding === 'deflate') stream = answer.pipe(zlib.createInflate());
+        else if (encoding === 'br') stream = answer.pipe(zlib.createBrotliDecompress());
         else if (encoding && encoding !== 'identity') return fail(new HyperAppError('failed'));
         const chunks: Buffer[] = [];
         let size = 0;
@@ -187,7 +190,7 @@ export function hyperNetSend(target: HyperNetTarget, args: { method: 'GET' | 'PO
           else chunks.push(chunk);
         });
         stream.on('error', fail);
-        response.on('error', fail);
+        answer.on('error', fail);
         stream.on('end', () => {
           if (settled) return;
           settled = true;
@@ -225,9 +228,10 @@ export class HyperNetRecords {
     return next;
   }
 
-  /** The recorded network of `origin`; records `network` when there is none. */
-  claim(dir: string, origin: string, network: HyperNetwork): Promise<HyperNetwork> {
+  /** The recorded network of `origin`; records `network` when there is none, unless `signal` ended (access removed). */
+  claim(dir: string, origin: string, network: HyperNetwork, signal?: AbortSignal): Promise<HyperNetwork> {
     return this.queue(dir, async () => {
+      signal?.throwIfAborted();
       const origins = await this.read(dir);
       if (origins[origin]) return origins[origin]!;
       origins[origin] = network;
@@ -246,21 +250,25 @@ export class HyperNetRecords {
   }
 }
 
-/** Resolves names to canonical addresses (an address stays itself); names that do not resolve add nothing. */
-async function addressesOf(hosts: string[], lookup: Lookup): Promise<Set<string>> {
-  const found = new Set<string>();
-  await Promise.all(hosts.map(raw => new Promise<void>(resolve => {
+/**
+ * Resolves names to canonical addresses (an address stays itself) into `found`. A name that does not exist adds
+ * nothing. With `complete`, any other failure or a slow answer refuses the request, so a reserved host whose
+ * addresses are unknown cannot be reached through another name.
+ */
+async function addressesOf(hosts: string[], lookup: Lookup, found: Set<string>, complete: boolean): Promise<void> {
+  await Promise.all(hosts.map(raw => new Promise<void>((resolve, reject) => {
     const host = bareHost(raw);
     if (!host) return resolve();
     if (isIP(host)) { found.add(hyperNetCanonical(host)); return resolve(); }
-    const timer = setTimeout(resolve, 5000);
+    const missing = () => complete ? reject(new HyperAppError('unreachable')) : resolve();
+    const timer = setTimeout(missing, 5000);
     lookup(host, { all: true }, (error, list) => {
       clearTimeout(timer);
-      if (!error) for (const entry of list) found.add(hyperNetCanonical(entry.address));
+      if (error && error.code !== 'ENOTFOUND' && error.code !== 'ENODATA') return missing();
+      for (const entry of error ? [] : list) found.add(hyperNetCanonical(entry.address));
       resolve();
     });
   })));
-  return found;
 }
 
 /** The internet capability in main; tests pass a stand-in address classifier and name lookup. */
@@ -268,14 +276,15 @@ export const hyperAppInternetModule = (seams: Pick<HyperNetSendOptions, 'classif
   const lookup = seams.lookup ?? (dns.lookup as unknown as Lookup);
   const records = new HyperNetRecords();
   const recent = new Map<string, number[]>();
-  let reserved: { at: number; addresses: Promise<Set<string>> } | undefined;
   const reservedHosts = async () => (await services.reservedHosts().catch(() => [] as string[])).filter(host => typeof host === 'string');
-  /** Addresses of the reserved hosts and the vendor domains, looked up at most once a minute. */
-  const reservedAddresses = () => {
-    if (!reserved || Date.now() - reserved.at > 60_000) {
-      reserved = { at: Date.now(), addresses: reservedHosts().then(hosts => addressesOf([...hosts, ...VENDOR_DOMAINS], lookup)) };
-    }
-    return reserved.addresses;
+  /**
+   * Addresses of the reserved hosts (all must be known) and the vendor domains (which an isolated network may not
+   * resolve at all), looked up for every request so a changed model endpoint or HyperCloud applies at once.
+   */
+  const reservedAddresses = async () => {
+    const found = new Set<string>();
+    await Promise.all([addressesOf(await reservedHosts(), lookup, found, true), addressesOf(VENDOR_DOMAINS, lookup, found, false)]);
+    return found;
   };
   /** Counts a request against the app's budget; refuses past it. */
   const spend = (key: string) => {
@@ -303,8 +312,8 @@ export const hyperAppInternetModule = (seams: Pick<HyperNetSendOptions, 'classif
           call.signal.throwIfAborted();
           return hyperNetSend(target, args, {
             ...seams, signal: call.signal, reserved: addresses,
-            settle: network => records.claim(call.dir, target.origin, network).catch(error => {
-              if (error instanceof HyperAppError) throw error;
+            settle: network => records.claim(call.dir, target.origin, network, call.signal).catch(error => {
+              if (error instanceof HyperAppError || call.signal.aborted) throw error;
               console.error('[hyper-apps] internet records unreadable', error);
               throw new HyperAppError('failed');
             }),
