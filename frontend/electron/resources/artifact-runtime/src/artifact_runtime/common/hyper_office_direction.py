@@ -1121,10 +1121,16 @@ def _paragraph_direction(
     level = _get_attr(tag, b"lvl") if tag is not None else None
     level = int(level) if level and level.isdigit() else 0
     own = _get_attr(tag, b"rtl") if tag is not None else None
-    # Direction is inherited like alignment: a deck or text box whose styles are right-to-left
-    # already shows Hebrew right-to-left, and its inherited alignment must not be mirrored.
-    rtl = own if own is not None else _inherited_paragraph_attribute(paragraph, styles, level, "rtl")
-    current = rtl in ("1", "true")
+    current = own in ("1", "true")
+    # A deck or text box whose styles are right-to-left already shows Hebrew right-to-left:
+    # leave it, so its inherited alignment is not mirrored. Only Hebrew reads the inherited
+    # direction; other paragraphs keep the paragraph's own rtl as before.
+    if (
+        target
+        and own is None
+        and _inherited_paragraph_attribute(paragraph, styles, level, "rtl") in ("1", "true")
+    ):
+        return True, None
     if target is None or target == current:
         return current, None
     new = _set_attr(tag or b"<" + prefix + b"pPr/>", b"rtl", b"1" if target else b"0")

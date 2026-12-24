@@ -617,6 +617,15 @@ def hyper_check_office_layout(
     destination.mkdir(exist_ok=True)
     generated_pdf, generated_backend = convert_to_pdf(candidate, destination)
     if generated_backend != original_backend:
+        # One program may fail once (Office busy in another session): render that side again.
+        if generated_backend == "microsoft-office":
+            _, original_backend = convert_to_pdf(source, baseline)
+            backend_file.write_text(original_backend)
+            before = _pdf_data(original_pdf)
+            cache.write_text(json.dumps(before))
+        else:
+            generated_pdf, generated_backend = convert_to_pdf(candidate, destination)
+    if generated_backend != original_backend:
         # The original opened in one program and the copy only in another: the copy is likely
         # damaged for the owner's Office, and two renderers' layouts cannot be compared.
         return {
