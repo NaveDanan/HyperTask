@@ -7,17 +7,19 @@ import { inflateRawSync } from 'node:zlib';
 import type { HyperAppDocumentBlock, HyperAppSheet } from '@shared/HyperAppCapabilities/HyperAppDocumentsContract';
 import { hyperBotCanonicalOfficeZip, hyperBotOfficeZip } from '../HyperBotOfficeZip.ts';
 import { hyperBotCheckImage } from '../HyperBotImageLimits.ts';
+import { PdfRefusal, editPdf, openPdf, renderPage, type HyperAppPdfJob } from './HyperAppDocumentPdf.ts';
 
 export type HyperAppDocumentCell = string | number | boolean | null;
 /** `chars` bounds the text of a read sheet (cells can repeat one long shared string), so a reply stays small. */
-export interface HyperAppDocumentLimits { cellsIn: number; cellsOut: number; chars: number; text: number; html: number }
+export interface HyperAppDocumentLimits { cellsIn: number; cellsOut: number; chars: number; text: number; html: number; pages: number; side: number }
 /** A block as main hands it over: images become the path of their staged bytes. */
 export type HyperAppDocumentJobBlock = Exclude<HyperAppDocumentBlock, { image: unknown }> | { image: { path: string; size: number }; width?: number; alt?: string };
 export type HyperAppDocumentJob =
   | { op: 'readSheet'; input: string; name?: string; limits: HyperAppDocumentLimits }
   | { op: 'makeSheet'; output: string; format: 'xlsx' | 'csv'; sheets: HyperAppSheet[]; limits: HyperAppDocumentLimits }
   | { op: 'readDocument'; input: string; name?: string; limits: HyperAppDocumentLimits }
-  | { op: 'makeDocument'; output: string; blocks: HyperAppDocumentJobBlock[]; rtl?: boolean; title?: string; limits: HyperAppDocumentLimits };
+  | { op: 'makeDocument'; output: string; blocks: HyperAppDocumentJobBlock[]; rtl?: boolean; title?: string; limits: HyperAppDocumentLimits }
+  | HyperAppPdfJob;
 export type HyperAppDocumentReply = { ok: true; value: unknown } | { ok: false; error: string };
 
 /** A failure the app is told about by its code. */
@@ -538,9 +540,12 @@ export async function hyperAppDocumentJob(job: HyperAppDocumentJob): Promise<Hyp
       case 'makeSheet': return { ok: true, value: await makeSheet(job) };
       case 'readDocument': return { ok: true, value: await readDocument(job) };
       case 'makeDocument': return { ok: true, value: await makeDocument(job) };
+      case 'openPdf': return { ok: true, value: await openPdf(job) };
+      case 'renderPage': return { ok: true, value: await renderPage(job) };
+      case 'editPdf': return { ok: true, value: await editPdf(job) };
     }
   } catch (error) {
-    if (error instanceof Refusal) return { ok: false, error: error.code };
+    if (error instanceof Refusal || error instanceof PdfRefusal) return { ok: false, error: error.code };
     if (error instanceof RangeError && /memory|allocation|Invalid (?:string|array) length/i.test(error.message)) return { ok: false, error: 'documentTooLarge' };
     return { ok: false, error: 'failed', detail: String((error as Error)?.stack ?? error).slice(0, 2000) } as HyperAppDocumentReply;
   }

@@ -4,4 +4,4 @@ Each capability that bundles third-party code, models or fonts adds one file her
 (for example `documents.md`), with the component, its version, its licence and the full licence text where the licence
 asks for it. `electron-builder.shared.yml` copies this folder into the installed app.
 
-No capability bundles third-party material yet.
+- [documents.md](documents.md): the documents capability (PDF making and editing).
