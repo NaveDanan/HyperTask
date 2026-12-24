@@ -1,0 +1,181 @@
+/**
+ * Replays of Hyper-Bot failures seen with small models (docs/HYPER_BOT_FAILURES.md).
+ *
+ * Each case feeds tool calls shaped like the recorded ones through the real runtime argument handling and the real
+ * tools, with made-up documents and no model or network: a scripted engine stands in for the model. Add a case here
+ * for every fixed failure. Never copy owner documents or their text into this file.
+ */
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import JSZip from 'jszip';
+import { afterEach, describe, expect, it } from 'vitest';
+import { HYPER_BOTS_DEFAULT_SETTINGS } from '@shared/HyperBots';
+import { HyperArtifactBridge } from './HyperArtifactBridge';
+import { hyperBotArtifactTools } from './HyperBotArtifactTools';
+import { hyperBotGenerateFile } from './HyperBotGenerateFiles';
+import type { HyperBotsAssistantMessage, HyperBotsEngine } from './HyperBotsEngine';
+import { HyperBotsRuntime, type HyperBotsToolRegistry } from './HyperBotsRuntime';
+import { HyperBotsStore, type HyperBotsChatMessage } from './HyperBotsStore';
+import { HyperBotWorkspace } from './HyperBotWorkspace';
+
+type Turn = { name: string; args: unknown } | string;
+type Replay = { store: HyperBotsStore; workspace: HyperBotWorkspace; toolResults: unknown[]; modelCalls: number };
+
+const BOT = 'scribe';
+const scope = { kind: 'bot', botId: BOT } as const;
+const signal = new AbortController().signal;
+const roots: string[] = [];
+const bridge = new HyperArtifactBridge();
+
+afterEach(() => {
+  for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+});
+
+function workspaceRoot(): HyperBotWorkspace {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hyper-bot-replay-'));
+  roots.push(root);
+  return new HyperBotWorkspace(root);
+}
+
+/** A made-up Word letter. `split` breaks one placeholder over two runs, as Word often stores template text. */
+async function letter(workspace: HyperBotWorkspace, name: string, paragraphs: string[], split?: [string, string]) {
+  let { bytes } = await hyperBotGenerateFile({ name, format: 'docx', blocks: paragraphs.map(text => ({ type: 'paragraph' as const, text })) });
+  if (split) {
+    const zip = await JSZip.loadAsync(bytes);
+    const xml = await zip.file('word/document.xml')!.async('string');
+    const whole = `>${split[0]}${split[1]}</w:t>`;
+    expect(xml.split(whole).length - 1, 'the placeholder is one run before splitting').toBeGreaterThan(0);
+    zip.file('word/document.xml', xml.replace(whole, `>${split[0]}</w:t></w:r><w:r><w:t xml:space="preserve">${split[1]}</w:t>`));
+    bytes = await zip.generateAsync({ type: 'nodebuffer' });
+  }
+  workspace.createInScope(scope, name, bytes, 'docx');
+}
+
+/** Paragraph text of a saved Word file, read by the real extract tool. */
+async function paragraphs(workspace: HyperBotWorkspace, name: string): Promise<string[]> {
+  const inspect = hyperBotArtifactTools(workspace, bridge).find(tool => tool.name === 'bot_artifact_inspect')!;
+  const read = await inspect.run({ name, action: 'extract' }, signal, null, { botId: BOT, delivery: null }) as { result: { text: string } };
+  return read.result.text.split('\n').filter(line => line && !line.startsWith('====='));
+}
+
+/** Post the owner message and answer every model turn from the script, in order. */
+async function replay(workspace: HyperBotWorkspace, request: string, turns: Turn[]): Promise<Replay> {
+  const store = new HyperBotsStore(null);
+  const toolResults: unknown[] = [];
+  let modelCalls = 0;
+  const engine: HyperBotsEngine = {
+    async complete(input) {
+      modelCalls++;
+      // Rewrite workers call the model without tools; a scripted model never writes prose for them.
+      if (!input.tools.length) throw new Error('This replay has no model for a managed rewrite.');
+      const seen = input.messages.filter((message: HyperBotsChatMessage) => message.role === 'tool');
+      toolResults.splice(0, toolResults.length, ...seen.map(message => JSON.parse((message as { content: string }).content)));
+      const turn = turns[input.messages.filter((message: HyperBotsChatMessage) => message.role === 'assistant').length] ?? 'Done.';
+      const message: HyperBotsAssistantMessage = typeof turn === 'string'
+        ? { role: 'assistant', content: turn }
+        : { role: 'assistant', content: null, tool_calls: [{ id: `call-${modelCalls}`, type: 'function', function: { name: turn.name, arguments: JSON.stringify(turn.args) } }] };
+      return { message, finishReason: 'stop' };
+    },
+  };
+  const tools = hyperBotArtifactTools(workspace, bridge);
+  const registry: HyperBotsToolRegistry = {
+    get: name => tools.find(tool => tool.name === name),
+    specs: names => names.flatMap(name => tools.filter(tool => tool.name === name)
+      .map(tool => ({ type: 'function' as const, function: { name: tool.name, description: tool.description, parameters: tool.parameters } }))),
+  };
+  const runtime = new HyperBotsRuntime({ store, engine, workspace, tools: registry, defaultModel: async () => 'small-free-model' });
+  runtime.saveSettings({
+    version: 1, projectToolsVersion: 1, projectDistributionVersion: 1, projectSharingVersion: 1, outlookRemovalVersion: 1,
+    projectDocumentsVersion: 1, liveExcelVersion: 1, projectCreationVersion: 1, mailOrganizeVersion: 1,
+    permissionLevel: 'full',
+    bots: [{ id: BOT, name: 'Scribe', instructions: 'You edit Word files.', model: 'small-free-model', tools: ['bot_artifact_edit', 'bot_artifact_inspect'] }],
+    rooms: [{ id: 'letters', name: 'Letters', botIds: [BOT] }],
+    policy: { ...HYPER_BOTS_DEFAULT_SETTINGS.policy },
+  });
+  try {
+    await runtime.post({ roomId: `dm-${BOT}`, text: request, clientMessageId: randomUUID() });
+    await runtime.idle();
+  } finally {
+    await runtime.stop();
+  }
+  return { store, workspace, toolResults, modelCalls };
+}
+
+const edit = (args: Record<string, unknown>) => ({ name: 'bot_artifact_edit', args: { format: 'docx', destination: 'bot', ...args } });
+const untrusted = (result: unknown) => (result as { untrusted_data?: Record<string, unknown> }).untrusted_data ?? result as Record<string, unknown>;
+
+describe('Hyper-Bot replay: exact replacement maps (F1)', () => {
+  // Shaped like the recorded call: a full Hebrew wording for an English placeholder letter, one value used twice.
+  const source = [
+    'CLIENT FULL NAME',
+    'OFFICE ADDRESS',
+    'TELEPHONE LINE',
+    'Dear CLIENT NAME,',
+    'Thank you for meeting our team last week. We would like to send you the revised plan for the garden project.',
+    'Kind regards,',
+    'TELEPHONE LINE',
+  ];
+  const replacements = {
+    'CLIENT FULL NAME': 'דנה לוי',
+    'OFFICE ADDRESS': 'רחוב הדקל 7, חיפה',
+    'TELEPHONE LINE': '04-5550199',
+    'Dear CLIENT NAME,': 'דנה היקרה,',
+    'Thank you for meeting our team last week. We would like to send you the revised plan for the garden project.': 'תודה שנפגשת עם הצוות שלנו בשבוע שעבר. נשמח לשלוח לך את התוכנית המעודכנת לפרויקט הגינה.',
+    'Kind regards,': 'בברכה,',
+  };
+
+  it('saves the values the model asked for, exactly, and tells it what changed', async () => {
+    const workspace = workspaceRoot();
+    await letter(workspace, 'letter.docx', source, ['TELEPHONE', ' LINE']);
+    const run = await replay(workspace, 'Please use 04-5550199 for both phone placeholders. Go ahead with the exact Hebrew text replacements and return Dana.docx.', [
+      edit({ action: 'replace', inputName: 'letter.docx', outputName: 'Dana.docx', replacements }),
+      'Dana.docx is ready.',
+    ]);
+    // The call stays an exact replace; it is not turned into a rewrite that drops the map.
+    const approval = run.store.listApprovals().find(a => a.tool === 'bot_artifact_edit')!;
+    expect(approval.status).toBe('done');
+    expect(approval.args).toMatchObject({ action: 'replace', replacements });
+    expect(await paragraphs(workspace, 'Dana.docx')).toEqual(source.map(text => replacements[text as keyof typeof replacements]));
+    // The model reads which texts changed and how often, not just ok: true.
+    const result = untrusted(run.toolResults.at(-1));
+    expect(result.changed).toMatchObject({ summary: expect.stringMatching(/^Replaced 6 requested texts exactly as given \(7 places/) });
+    expect((result.changed as { changes: unknown[] }).changes).toContainEqual({ before: 'TELEPHONE LINE', after: '04-5550199', count: 2 });
+  });
+
+  it('keeps a corrected date exactly as requested in a Hebrew letter', async () => {
+    const workspace = workspaceRoot();
+    const hebrew = ['חיפה, 16, 20XX', 'לכבוד נועה כהן', 'שלום רב,', 'מצורף המכתב המעודכן.'];
+    await letter(workspace, 'מכתב.docx', hebrew);
+    const run = await replay(workspace, 'שנה את התאריך ל־24 בדצמבר 2026 והחזר קובץ וורד.', [
+      edit({ action: 'replace', inputName: 'מכתב.docx', outputName: 'מכתב מעודכן.docx', replacements: { '16, 20XX': '24 בדצמבר 2026' } }),
+      'המכתב מוכן.',
+    ]);
+    expect(run.store.listApprovals().find(a => a.tool === 'bot_artifact_edit')?.status).toBe('done');
+    expect(await paragraphs(workspace, 'מכתב מעודכן.docx')).toEqual(['חיפה, 24 בדצמבר 2026', ...hebrew.slice(1)]);
+  });
+
+  it('saves nothing and says why when a requested text is not in the file', async () => {
+    const workspace = workspaceRoot();
+    await letter(workspace, 'letter.docx', source);
+    const run = await replay(workspace, 'Replace the name and the fax number.', [
+      edit({ action: 'replace', inputName: 'letter.docx', outputName: 'Dana.docx', replacements: { 'CLIENT FULL NAME': 'דנה לוי', 'FAX NUMBER': '04-5550100' } }),
+      'Done.',
+    ]);
+    expect(run.store.listApprovals().find(a => a.tool === 'bot_artifact_edit')?.status).toBe('failed');
+    expect(workspace.list(BOT).map(file => file.name)).not.toContain('Dana.docx');
+    expect(JSON.stringify(run.toolResults.at(-1))).toMatch(/not found.*FAX NUMBER.*Nothing was saved\./);
+  });
+
+  it('still sends a malformed map to the managed rewrite, which never saves unchecked text', async () => {
+    const workspace = workspaceRoot();
+    await letter(workspace, 'letter.docx', source);
+    const run = await replay(workspace, 'Rewrite the letter for a new client and keep its layout.', [
+      edit({ action: 'replace', inputName: 'letter.docx', outputName: 'Dana.docx', replacements: '{"CLIENT FULL NAME": "Dana"' }),
+      'Done.',
+    ]);
+    expect(run.store.listApprovals().find(a => a.tool === 'bot_artifact_edit')?.args).toEqual({ format: 'docx', action: 'rewrite', inputName: 'letter.docx', outputName: 'Dana.docx', destination: 'bot' });
+    expect(workspace.list(BOT).map(file => file.name)).not.toContain('Dana.docx');
+  });
+});
