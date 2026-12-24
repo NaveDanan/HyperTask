@@ -38,7 +38,59 @@ def _paragraphs(root):
     return paragraphs
 
 
+_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+# Written Hebrew is marked right-to-left with Hebrew proofing (hyper_office_direction): runs split
+# by direction, and these run and paragraph properties change. They are not design changes.
+_DIRECTION_ELEMENTS = {
+    _W + name for name in ("rtl", "cs", "lang", "b", "bCs", "i", "iCs", "sz", "szCs", "bidi")
+}
+
+
+def _c14n(node):
+    return None if node is None else etree.tostring(node, method="c14n")
+
+
+def _drop_direction_markup(root):
+    for node in list(root.iter(*_DIRECTION_ELEMENTS)):
+        parent = node.getparent()
+        if parent is not None and parent.tag in (_W + "rPr", _W + "pPr"):
+            parent.remove(node)
+    for node in root.iter(_A + "rPr", _A + "pPr"):
+        node.attrib.pop("lang", None)
+        node.attrib.pop("rtl", None)
+    for node in list(root.iter(_W + "rPr", _W + "pPr", _A + "rPr", _A + "pPr")):
+        if len(node) == 0 and not node.attrib and node.getparent() is not None:
+            node.getparent().remove(node)
+    # Rejoin runs that differ only by direction, then adjacent text elements inside one run.
+    for run_tag, property_tag, text_tag in (
+        (_W + "r", _W + "rPr", _W + "t"),
+        (_A + "r", _A + "rPr", _A + "t"),
+    ):
+        for run in list(root.iter(run_tag)):
+            previous = run.getprevious()
+            if (
+                previous is None
+                or previous.tag != run_tag
+                or dict(previous.attrib) != dict(run.attrib)
+            ):
+                continue
+            mine = run.find(property_tag)
+            theirs = previous.find(property_tag)
+            if _c14n(mine) != _c14n(theirs):
+                continue
+            for child in list(run):
+                if child.tag != property_tag:
+                    previous.append(child)
+            run.getparent().remove(run)
+        for text in list(root.iter(text_tag)):
+            previous = text.getprevious()
+            if previous is not None and previous.tag == text_tag and text.getparent() is not None:
+                text.getparent().remove(text)
+
+
 def _structure(root):
+    _drop_direction_markup(root)
     for node in root.iter():
         if node.tag in _TEXT:
             node.text = "__EDITABLE_TEXT__"

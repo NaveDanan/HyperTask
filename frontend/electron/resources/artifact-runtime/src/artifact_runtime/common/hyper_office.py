@@ -12,7 +12,7 @@ import shutil
 import tempfile
 from bisect import bisect_right
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from difflib import SequenceMatcher, get_close_matches
 from itertools import accumulate
 from pathlib import Path
@@ -21,6 +21,11 @@ from xml.sax.saxutils import escape
 from zipfile import ZipFile
 
 from artifact_runtime.common.files import ensure_parent, require_file
+from artifact_runtime.common.hyper_office_direction import (
+    HyperWordStyles,
+    hyper_direction_patches,
+    hyper_direction_styles,
+)
 from artifact_runtime.errors import ArtifactError
 
 _WORD = {
@@ -63,6 +68,7 @@ class _HyperXmlElement:
     end: int = 0
     close_end: int = 0
     text: str = ""
+    children: list[_HyperXmlElement] = field(default_factory=list, repr=False)
 
 
 def _tag_end(data: bytes, start: int) -> int:
@@ -109,6 +115,8 @@ def _xml_text_groups(data: bytes) -> list[list[_HyperXmlElement]]:
         node = _HyperXmlElement(
             tag, offset, _tag_end(data, offset), stack[-1] if stack else None, attrs
         )
+        if stack:
+            stack[-1].children.append(node)
         stack.append(node)
 
     def characters(text):
@@ -181,17 +189,26 @@ def _text_payload(data: bytes, node: _HyperXmlElement, text: str) -> bytes:
 
 
 def _replace_xml(
-    data: bytes, pattern: re.Pattern[str], deltas: dict, *, group_indices: set[int] | None = None
+    data: bytes,
+    pattern: re.Pattern[str],
+    deltas: dict,
+    *,
+    group_indices: set[int] | None = None,
+    styles=None,
 ):
-    patches: list[tuple[int, int, bytes]] = []
+    """Replace text in one part. Hebrew is written right-to-left with Hebrew proofing; `styles`
+    (HyperWordStyles) resolves inherited Word formatting for that."""
     counts: Counter[str] = Counter()
     rebuilds = 0
+    changed: dict[int, tuple[_HyperXmlElement, str, list[bool]]] = {}
     for group_index, nodes in enumerate(_xml_text_groups(data)):
         if group_indices is not None and group_index not in group_indices:
             continue
         text = "".join(node.text for node in nodes)
         offsets = list(accumulate((len(node.text) for node in nodes), initial=0))
         updates = {index: node.text for index, node in enumerate(nodes)}
+        # Flags the characters each replacement wrote, so untouched text keeps its runs.
+        marks = {index: [False] * len(node.text) for index, node in enumerate(nodes)}
         for occurrence in reversed(list(pattern.finditer(text))):
             old = occurrence[0]
             counts[old] += 1
@@ -208,22 +225,32 @@ def _replace_xml(
                 last = first if start == end else bisect_right(offsets, end - 1) - 1
                 prefix = updates[first][: start - offsets[first]]
                 suffix = updates[last][end - offsets[last] :]
+                prefix_marks = marks[first][: start - offsets[first]]
+                suffix_marks = marks[last][end - offsets[last] :]
+                written = [True] * len(replacement)
                 if first == last:
                     updates[first] = prefix + replacement + suffix
+                    marks[first] = prefix_marks + written + suffix_marks
                 else:
                     updates[first] = prefix + replacement
+                    marks[first] = prefix_marks + written
                     for index in range(first + 1, last):
                         updates[index] = ""
+                        marks[index] = []
                     updates[last] = suffix
+                    marks[last] = suffix_marks
         for index, node in enumerate(nodes):
-            new = updates[index]
-            if new == node.text:
-                continue
-            payload = _text_payload(data, node, new)
-            patches.append((node.open_end, node.end, payload))
-            if new[:1].isspace() or new[-1:].isspace():
-                if "http://www.w3.org/XML/1998/namespace}space" not in node.attrs:
-                    patches.append((node.open_end - 1, node.open_end - 1, b' xml:space="preserve"'))
+            if updates[index] != node.text:
+                changed[id(node)] = (node, updates[index], marks[index])
+    patches, handled = hyper_direction_patches(data, changed, styles, _text_payload)
+    for key, (node, new, _) in changed.items():
+        if key in handled:
+            continue
+        payload = _text_payload(data, node, new)
+        patches.append((node.open_end, node.end, payload))
+        if new[:1].isspace() or new[-1:].isspace():
+            if "http://www.w3.org/XML/1998/namespace}space" not in node.attrs:
+                patches.append((node.open_end - 1, node.open_end - 1, b' xml:space="preserve"'))
     for start, end, payload in sorted(patches, reverse=True):
         data = data[:start] + payload + data[end:]
     if patches:
@@ -375,6 +402,7 @@ def hyper_replace_office_text(
                     ).get_opcodes()
                     if tag != "equal"
                 ]
+            styles = HyperWordStyles.from_package(archive) if kind == "docx" else None
             for name in names:
                 # Include headers, footers, foot/endnotes, textboxes, tables, slides, notes and diagram text.
                 prefix = "word/" if kind == "docx" else "ppt/"
@@ -385,7 +413,12 @@ def hyper_replace_office_text(
                 ):
                     continue
                 original = archive.read(name)
-                updated, found, rebuilt = _replace_xml(original, pattern, deltas)
+                updated, found, rebuilt = _replace_xml(
+                    original,
+                    pattern,
+                    deltas,
+                    styles=styles or hyper_direction_styles(archive, name, kind),
+                )
                 counts.update(found)
                 rebuilds += rebuilt
                 if updated != original:
@@ -453,6 +486,40 @@ def hyper_edit_office(
         fidelity = hyper_write_office_package(source, target, changes)
     result.update(ok=True, output=str(target), fidelity=fidelity)
     return result
+
+
+def hyper_mark_office_direction(path: Path, *, kind: str, parts: set[str] | None = None) -> dict:
+    """Mark Hebrew in newly written text right-to-left with Hebrew proofing, in place.
+
+    All text in a new file (or in its new `parts`) was written, so every paragraph there is
+    considered. Text bytes stay as they are.
+    """
+    prefix = "word/" if kind == "docx" else "ppt/"
+    changes: dict[str, bytes] = {}
+    with ZipFile(path) as archive:
+        styles = HyperWordStyles.from_package(archive) if kind == "docx" else None
+        for name in archive.namelist():
+            if (
+                not name.startswith(prefix)
+                or not name.endswith(".xml")
+                or (parts is not None and name not in parts)
+            ):
+                continue
+            data = archive.read(name)
+            nodes = [node for group in _xml_text_groups(data) for node in group]
+            changed = {id(node): (node, node.text, [True] * len(node.text)) for node in nodes}
+            patches, _ = hyper_direction_patches(
+                data, changed, styles or hyper_direction_styles(archive, name, kind), _text_payload
+            )
+            if not patches:
+                continue
+            for start, end, payload in sorted(patches, reverse=True):
+                data = data[:start] + payload + data[end:]
+            _xml_text_groups(data)
+            changes[name] = data
+    if changes:
+        hyper_write_office_package(path, path, changes)
+    return {"direction_parts": sorted(changes)}
 
 
 def hyper_extract_office_text(path: Path, *, kind: str) -> dict:

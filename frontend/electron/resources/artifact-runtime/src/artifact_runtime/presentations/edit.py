@@ -85,6 +85,7 @@ def add_slides(
     if before is not None:
         _validate_index(before, previous_count + 1)
     position = before if before is not None else previous_count + 1
+    existing = {slide.part.partname for slide in deck.slides}
     if slides:
         builder = _SlideBuilder(deck, _read_theme(deck, source), source.parent)
         for offset, spec in enumerate(slides):
@@ -97,6 +98,13 @@ def add_slides(
                 original.addprevious(entry)
         _renumber_footers(deck)
     target = _save_deck(deck, out or source)
+    added = {str(slide.part.partname).lstrip("/") for slide in deck.slides} - {
+        str(name).lstrip("/") for name in existing
+    }
+    if added:
+        from artifact_runtime.common.hyper_office import hyper_mark_office_direction
+
+        hyper_mark_office_direction(target, kind="pptx", parts=added)
     return {"ok": True, "output": str(target), "added": len(slides), "slides": len(deck.slides)}
 
 

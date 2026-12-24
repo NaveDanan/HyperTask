@@ -24,6 +24,7 @@ from pptx.util import Inches, Pt
 
 from artifact_runtime.common.colors import hex_to_rgb, luminance, palette
 from artifact_runtime.common.files import atomic_write_bytes, require_file
+from artifact_runtime.common.hyper_office import hyper_mark_office_direction
 from artifact_runtime.common.image import require_image
 from artifact_runtime.common.textfit import _text_width, wrap_lines
 from artifact_runtime.errors import SpecError
@@ -642,6 +643,7 @@ def build_deck(
         else:
             builder.add(slide, index)
     target = _save_deck(deck, output)
+    hyper_mark_office_direction(target, kind="pptx")
     return {
         "ok": True,
         "output": str(target),
