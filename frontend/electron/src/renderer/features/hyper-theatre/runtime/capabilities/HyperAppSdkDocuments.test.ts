@@ -99,7 +99,8 @@ describe('PDF SDK', () => {
     const picture = URL.createObjectURL(new Blob(['i'], { type: 'image/png' }));
     document.body.innerHTML = '<div id="hyper-root"><main class="shell"><section class="card" id="report"><h1>דוח</h1><canvas></canvas>'
       + '<img src="' + picture + '" srcset="a.png 2x"><img src="https://remote.example/a.png"><input value="דנה"><input type="checkbox" checked>'
-      + '<select><option>Basic</option><option selected>Pro</option></select><textarea>line</textarea><button data-print="hidden">Print</button></section></main></div>';
+      + '<select><option>Basic</option><option selected>Pro</option></select><textarea>line</textarea><button data-print="hidden">Print</button>'
+      + '<input hidden value="secret one"><textarea style="display:none">secret two</textarea></section></main></div>';
     vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,Q0FO');
     const fetched: string[] = [];
     vi.stubGlobal('fetch', async (url: URL) => { fetched.push(String(url)); throw new TypeError('Refused to connect'); });
@@ -119,6 +120,7 @@ describe('PDF SDK', () => {
     urls.abort();
     expect(page.querySelectorAll('input, select, textarea, button, canvas')).toHaveLength(0);
     expect([...page.querySelectorAll('[data-hyper-print-value]')].map(span => span.textContent)).toEqual(['דנה', '☑', 'Pro', 'line']);
+    expect(page.body.innerHTML).not.toContain('secret');
   });
 
   it('prints a canvas or a field passed directly', async () => {

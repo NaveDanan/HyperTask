@@ -258,17 +258,20 @@ export async function editPdf(job: Extract<HyperAppPdfJob, { op: 'editPdf' }>) {
       for (const field of form.getFields()) {
         const drawn = () => field.acroField.getWidgets().every(widget => !!widget.getAppearances());
         const typed = field instanceof PDFTextField || field instanceof PDFDropdown || field instanceof PDFOptionList;
-        if (!drawn() || (redraw && typed)) {
+        // A password field is always drawn again (its stored look may show the text).
+        const password = field instanceof PDFTextField && field.isPassword();
+        let failed = false;
+        if (!drawn() || (redraw && typed) || password) {
           try {
             if (field instanceof PDFCheckBox || field instanceof PDFRadioGroup) field.updateAppearances();
             else if (field instanceof PDFDropdown || field instanceof PDFOptionList) await drawChoice(field, doc);
             else if (field instanceof PDFTextField) await drawText(field, doc);
             else if (field instanceof PDFButton) field.updateAppearances((await fontsOf(doc)).regular);
-          } catch { /* an empty look below */ }
+          } catch { failed = true; }
         }
-        // A hidden field stays hidden on the page.
+        // A hidden field stays hidden; a field that could not be drawn as it now is shows nothing, never an old look.
         for (const widget of field.acroField.getWidgets()) {
-          if (!widget.getAppearances() || widget.hasFlag(AnnotationFlags.Hidden) || widget.hasFlag(AnnotationFlags.NoView)) blank(doc, widget as never);
+          if (failed || !widget.getAppearances() || widget.hasFlag(AnnotationFlags.Hidden) || widget.hasFlag(AnnotationFlags.NoView)) blank(doc, widget as never);
         }
       }
       form.flatten({ updateFieldAppearances: false });

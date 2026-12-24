@@ -445,7 +445,7 @@ describe('PDF', () => {
   });
 
   it('flattens hidden and password fields without showing them, and a cleared field without its old text', async () => {
-    const { PDFDocument, PDFName, PDFBool, AnnotationFlags } = await import('pdf-lib');
+    const { PDFDocument, PDFName, PDFBool, AnnotationFlags, AcroTextFlags } = await import('pdf-lib');
     const doc = await PDFDocument.create();
     const page = doc.addPage([595, 842]);
     const form = doc.getForm();
@@ -460,15 +460,36 @@ describe('PDF', () => {
     const old = form.createTextField('Old');
     old.addToPage(page, { x: 50, y: 600, width: 300, height: 24 });
     old.setText('Stale name');
+    // Rich text cannot be drawn again: its old look must go rather than stay.
+    const rich = form.createTextField('Rich');
+    rich.addToPage(page, { x: 50, y: 550, width: 300, height: 24 });
+    rich.setText('Old secret');
     form.updateFieldAppearances();
     old.acroField.dict.delete(PDFName.of('V'));
+    rich.acroField.dict.delete(PDFName.of('V'));
+    rich.acroField.setFlagTo(AcroTextFlags.RichText, true);
     form.acroForm.dict.set(PDFName.of('NeedAppearances'), doc.context.register(PDFBool.True));
     const out = output();
     await ok({ op: 'editPdf', sources: [file(await doc.save({ updateFieldAppearances: false }), 'private.pdf')], pages: [{ source: 0, page: 0 }, { source: 0, page: 0 }], output: out, fonts });
     const opened = await ok<Opened>({ op: 'openPdf', input: out });
     expect(opened.pages).toHaveLength(2);
-    for (const value of ['Hidden note', 'hunter2', 'Stale name']) expect(opened.pages[0]!.text).not.toContain(value);
+    for (const value of ['Hidden note', 'hunter2', 'Stale name', 'Old secret']) expect(opened.pages[0]!.text).not.toContain(value);
     expect(opened.pages[0]!.text).toContain('*******');
+  });
+
+  it('draws a password field as stars even when its stored look shows the text', async () => {
+    const { PDFDocument } = await import('pdf-lib');
+    const doc = await PDFDocument.create();
+    const password = doc.getForm().createTextField('Password');
+    password.addToPage(doc.addPage([595, 842]), { x: 50, y: 650, width: 300, height: 24 });
+    password.setText('hunter2');
+    doc.getForm().updateFieldAppearances();
+    password.enablePassword();
+    const out = output();
+    await ok({ op: 'editPdf', sources: [file(await doc.save({ updateFieldAppearances: false }), 'plain.pdf')], flatten: true, output: out, fonts });
+    const text = (await ok<Opened>({ op: 'openPdf', input: out })).pages[0]!.text;
+    expect(text).not.toContain('hunter2');
+    expect(text).toContain('*******');
   });
 
   it('copies the fonts and pictures pages share once when pages are reordered', async () => {
