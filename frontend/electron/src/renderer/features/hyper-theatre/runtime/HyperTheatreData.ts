@@ -146,9 +146,13 @@ async function whenReady<T>(run: () => Promise<T>, live: () => boolean): Promise
   }
 }
 
-/** Attached files: `files`, `pick()`, a synchronous `url(id, maxSize?)` that loads then re-renders, and `blob(id)`. */
+/**
+ * Attached files: `files`, `ready` (the list is in; also true when there is none, no bridge, or it failed),
+ * `pick()`, a synchronous `url(id, maxSize?)` that loads then re-renders, and `blob(id)`.
+ */
 export function useAttachments() {
   const [files, setFiles] = React.useState<HyperAttachment[]>([]);
+  const [ready, setReady] = React.useState(false);
   const [, rerender] = React.useReducer((n: number) => n + 1, 0);
   const normalize = (value: unknown) => (Array.isArray(value) ? value.filter(file => file && typeof file === 'object' && typeof (file as HyperAttachment).id === 'string') as HyperAttachment[] : []);
   React.useEffect(() => {
@@ -160,7 +164,11 @@ export function useAttachments() {
       const ids = new Set(listed.map(file => file.id));
       for (const [key, url] of urlCache) if (url === null && ids.has(key.slice(0, key.lastIndexOf(':')))) urlCache.delete(key);
       setFiles(listed);
-    }).catch(() => undefined);
+      setReady(true);
+    }).catch(() => {
+      // Still loading after about 20 s, or refused: go on without attachments rather than wait forever.
+      if (live) setReady(true);
+    });
     urlListeners.add(rerender);
     return () => { live = false; urlListeners.delete(rerender); };
   }, []);
@@ -191,7 +199,7 @@ export function useAttachments() {
     });
     return undefined;
   }, []);
-  return { files, pick, url, blob: hyperReadBlob };
+  return { files, ready, pick, url, blob: hyperReadBlob };
 }
 
 /** Tasks of the linked HyperTask project (read only). */

@@ -6,12 +6,18 @@
     "queuedFollowUp": "Queued follow-up",
     "phaseBuild": "Build",
     "continueBuild": "Continue building",
-    "retryingIn": "Trying again in {seconds}s",
+    "retryingIn": {
+      "one": "Trying again in {seconds}s",
+      "other": "Trying again in {seconds}s"
+    },
     "buildIncomplete": "The build stopped before everything was finished. The last working preview is kept.",
     "buildStopped": "Build stopped. This is the app so far.",
     "phaseCheck": "Check",
     "phaseReady": "Ready",
-    "elapsedBuild": "Building for {seconds}s",
+    "elapsedBuild": {
+      "one": "Building for {seconds}s",
+      "other": "Building for {seconds}s"
+    },
     "removeQueued": "Remove follow-up",
     "attachmentTotal": "Attachments can total up to 24 MB.",
     "language": "App language",

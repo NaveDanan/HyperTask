@@ -69,7 +69,7 @@ export const hyperAppFiles = hyperAppContract({
   ],
   prompt: [
     'Files (import from \'hyper\'):',
-    '- `const { files, ready, add, replace, rename, remove, pick, blob, url } = useFiles()` is the app\'s file library. Files stay on this computer, survive restarts and are shared by every component that calls useFiles. Each file is `{id, name, type, size, modifiedAt, attached}`: type is a MIME type, size is in bytes, modifiedAt is in milliseconds.',
+    '- `const { files, ready, add, replace, rename, remove, pick, blob, url } = useFiles()` is the app\'s file library. Files stay on this computer, survive restarts and are shared by every component that calls useFiles. Each file is `{id, name, type, size, modifiedAt, attached}`: type is a MIME type, size is in bytes, modifiedAt is in milliseconds. `ready` turns true once both the app\'s files and the files attached in the chat are listed: read files you import once only after it.',
     '- Let people add files with `<FileDrop accept=".pdf,image/*" />` (drop or click). It stores the files itself; `onFiles(files)` gets the stored files. Children replace its default icon and text. For a button, call `pick({accept, multiple})` in its onClick.',
     '- Keep anything large or binary as a file. Records keep only the file id (`fileId: file.id`), never the bytes or a data URL; blob, url and saveFile take that id.',
     '- `url(file.id, 400)` gives a source for `<img>`, `<audio>` and `<video>`: undefined until loaded, and maxSize shrinks images. For other types show an icon and the name. Read bytes with `await blob(file.id)`.',

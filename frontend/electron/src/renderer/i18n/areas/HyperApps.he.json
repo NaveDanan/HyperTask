@@ -6,12 +6,18 @@
     "queuedFollowUp": "בקשת המשך בתור",
     "phaseBuild": "בנייה",
     "continueBuild": "המשך בנייה",
-    "retryingIn": "ניסיון נוסף בעוד {seconds} שניות",
+    "retryingIn": {
+      "one": "ניסיון נוסף בעוד שנייה",
+      "other": "ניסיון נוסף בעוד {seconds} שניות"
+    },
     "buildIncomplete": "הבנייה נעצרה לפני שהכול הושלם. התצוגה העובדת האחרונה נשמרה.",
     "buildStopped": "הבנייה נעצרה. זה היישום עד עכשיו.",
     "phaseCheck": "בדיקה",
     "phaseReady": "מוכן",
-    "elapsedBuild": "הבנייה נמשכת {seconds} שניות",
+    "elapsedBuild": {
+      "one": "הבנייה נמשכת שנייה אחת",
+      "other": "הבנייה נמשכת {seconds} שניות"
+    },
     "removeQueued": "הסרת בקשת ההמשך",
     "attachmentTotal": "אפשר לצרף קבצים בנפח כולל של עד 24 MB.",
     "language": "שפת היישום",
