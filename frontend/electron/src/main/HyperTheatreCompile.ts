@@ -93,7 +93,7 @@ const HYPER_ICON_PROPS: ReadonlySet<string> = new Set(['Button', 'Stat', 'Empty'
  * The hyper export a name refers to (`import { Card as Panel }` gives Card, `import * as H` gives Card for H.Card),
  * or undefined when it is not from 'hyper'. `local` is a name, or a member of an object name.
  */
-function hyperImported(path: any, local: string, member?: string): string | undefined {
+function hyperImported(path: any, local: string, member?: string, via?: (specifier: string, name: string) => string | undefined): string | undefined {
   const binding = path.scope.getBinding(local);
   if (!binding) return member === undefined && HYPER_THEATRE_MANIFEST_NAMES.has(local) ? local : undefined; // the compiler adds the import
   const node = binding.path.node;
@@ -110,7 +110,15 @@ function hyperImported(path: any, local: string, member?: string): string | unde
     const property = node.id.properties.find((item: any) => item.type === 'ObjectProperty' && item.value?.type === 'Identifier' && item.value.name === local && !item.computed);
     return property ? (property.key.type === 'StringLiteral' ? property.key.value : property.key.name) : undefined;
   }
-  if (binding.kind !== 'module' || binding.path.parentPath?.node?.source?.value !== 'hyper') return undefined;
+  const source = binding.path.parentPath?.node?.source?.value;
+  // From the app's own file that re-exports it from 'hyper' (export { useTable } from 'hyper').
+  if (binding.kind === 'module' && via && typeof source === 'string' && (source.startsWith('./') || source.startsWith('../'))) {
+    if (binding.path.isImportNamespaceSpecifier()) return member !== undefined ? via(source, member) : undefined;
+    if (member !== undefined || !binding.path.isImportSpecifier()) return undefined;
+    const imported = binding.path.node.imported;
+    return via(source, imported.type === 'StringLiteral' ? imported.value : imported.name);
+  }
+  if (binding.kind !== 'module' || source !== 'hyper') return undefined;
   if (member !== undefined) return binding.path.isImportNamespaceSpecifier() ? member : undefined;
   if (!binding.path.isImportSpecifier()) return undefined;
   const imported = binding.path.node.imported;
@@ -401,7 +409,7 @@ interface FileFacts {
 interface Project {
   files: ReadonlySet<string>;
   /** Value exports found by a quick scan, used to add forgotten imports of the app's own components. */
-  scanned: Map<string, { names: Set<string>; defaultName?: string }>;
+  scanned: Map<string, ReturnType<typeof scanExports>>;
 }
 
 const relativeOf = (from: string, to: string) => {
@@ -429,15 +437,21 @@ function resolveRelative(from: string, specifier: string, files: ReadonlySet<str
   return undefined;
 }
 
-function scanExports(source: string): { names: Set<string>; defaultName?: string } {
-  const names = new Set<string>();
+function scanExports(source: string): { names: Set<string>; defaultName?: string; hyper: Map<string, string>; hyperAll: boolean } {
+  const names = new Set<string>(), hyper = new Map<string, string>();
+  // What it passes on from 'hyper': export { useTable, useCollection as useList } from 'hyper', or export * from 'hyper'.
+  for (const match of source.matchAll(/export\s*\{([^}]*)\}\s*from\s*['"]hyper['"]/g)) for (const part of match[1].split(',')) {
+    const [from, as] = part.trim().split(/\s+as\s+/).map(name => name.trim());
+    if (from && !from.startsWith('type ') && /^[A-Za-z_$][\w$]*$/.test(from)) hyper.set(as && /^[A-Za-z_$][\w$]*$/.test(as) ? as : from, from);
+  }
+  const hyperAll = /export\s*\*\s*from\s*['"]hyper['"]/.test(source);
   for (const match of source.matchAll(/export\s+(?:async\s+)?(?:function\*?|const|let|var|class)\s+([A-Za-z_$][\w$]*)/g)) names.add(match[1]);
   for (const match of source.matchAll(/export\s*\{([^}]*)\}(?!\s*from)/g)) for (const part of match[1].split(',')) {
     const name = part.trim().split(/\s+as\s+/).pop()?.trim();
     if (name && name !== 'default' && /^[A-Za-z_$][\w$]*$/.test(name)) names.add(name);
   }
   const defaultName = /export\s+default\s+(?:async\s+)?(?:function\*?|class)\s+([A-Za-z_$][\w$]*)/.exec(source)?.[1] ?? /export\s+default\s+([A-Za-z_$][\w$]*)\s*;?\s*$/m.exec(source)?.[1];
-  return { names, defaultName };
+  return { names, defaultName, hyper, hyperAll };
 }
 
 function hyperPlugin(file: string, project: Project, facts: FileFacts) {
@@ -445,6 +459,13 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
     const diagnostic = (code: HyperTheatreDiagnostic['code'], line: number, message: string, severity: HyperTheatreDiagnostic['severity'] = 'error') =>
       facts.diagnostics.push({ code, file, line, message, severity });
     const lineAt = (node: any) => node?.loc?.start?.line ?? 1;
+    /** The hyper export an app file passes on under `name` (one step), or undefined. */
+    const via = (specifier: string, name: string) => {
+      const target = resolveRelative(file, specifier, project.files);
+      const scanned = target ? project.scanned.get(target) : undefined;
+      return scanned?.hyper.get(name) ?? (scanned?.hyperAll && HYPER_THEATRE_MANIFEST_NAMES.has(name) ? name : undefined);
+    };
+    const fromApp = (path: any, local: string, member?: string) => hyperImported(path, local, member, via);
     /** String nodes that are not class names: module specifiers and storage keys. */
     const protectedStrings = new WeakSet<object>();
     const lucideNamespaces = new Set<string>();
@@ -601,10 +622,10 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
         }
         let name = t.isIdentifier(callee) ? callee.name : t.isMemberExpression(callee) && t.isIdentifier(callee.property) ? callee.property.name : '';
         // The hook itself (`useStored`, an alias, or `hyper.useStored` from a namespace import), not a look-alike of the app's own.
-        const fromHyper = t.isIdentifier(callee) ? hyperImported(path, callee.name) !== undefined
-          : t.isMemberExpression(callee) && !callee.computed && t.isIdentifier(callee.object) && t.isIdentifier(callee.property) && hyperImported(path, callee.object.name, callee.property.name) !== undefined;
+        const fromHyper = t.isIdentifier(callee) ? fromApp(path, callee.name) !== undefined
+          : t.isMemberExpression(callee) && !callee.computed && t.isIdentifier(callee.object) && t.isIdentifier(callee.property) && fromApp(path, callee.object.name, callee.property.name) !== undefined;
         // `import { useStored as useSaved }` or `const { useStored: useSaved } = require('hyper')` names the hook it takes.
-        const resolved = t.isIdentifier(callee) ? hyperImported(path, callee.name) : undefined;
+        const resolved = t.isIdentifier(callee) ? fromApp(path, callee.name) : undefined;
         if (resolved) name = resolved;
         if (!Object.hasOwn(KEY_HOOKS, name)) return;
         const key = t.isStringLiteral(first) ? first.value : t.isTemplateLiteral(first) && first.expressions.length === 0 ? first.quasis[0].value.cooked : undefined;
@@ -638,8 +659,8 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
           || (t.isJSXMemberExpression(name) && t.isJSXIdentifier(name.object, { name: 'React' }) && t.isJSXIdentifier(name.property, { name: 'Fragment' }));
         if (t.isJSXMemberExpression(name) && t.isJSXIdentifier(name.object) && lucideNamespaces.has(name.object.name)) addIcon(name.property.name, lineAt(node));
         if (isFragment) return;
-        const tag = t.isJSXIdentifier(name) ? hyperImported(path, name.name)
-          : t.isJSXMemberExpression(name) && t.isJSXIdentifier(name.object) ? hyperImported(path, name.object.name, name.property.name) : undefined;
+        const tag = t.isJSXIdentifier(name) ? fromApp(path, name.name)
+          : t.isJSXMemberExpression(name) && t.isJSXIdentifier(name.object) ? fromApp(path, name.object.name, name.property.name) : undefined;
         const shown = t.isJSXIdentifier(name) ? name.name : t.isJSXMemberExpression(name) && t.isJSXIdentifier(name.object) ? `${name.object.name}.${name.property.name}` : tag;
         if (tag) for (const attribute of node.attributes) {
           if (!t.isJSXAttribute(attribute) || !t.isJSXIdentifier(attribute.name)) continue;
