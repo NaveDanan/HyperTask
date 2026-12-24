@@ -444,7 +444,7 @@ export const hyperAppVisionModule = (options: { model?: HyperVisionModelSpec; ru
       },
     },
     start: () => { void models.sweep(); },
-    stop: () => { runner.stop(); fetching?.controller.abort(new HyperAppError('cancelled')); },
+    stop: () => { runner.stop(); fetching?.controller.abort(new HyperAppError('cancelled')); rounds.clear(); },
   };
 });
 export const hyperAppVisionMain = hyperAppVisionModule();
