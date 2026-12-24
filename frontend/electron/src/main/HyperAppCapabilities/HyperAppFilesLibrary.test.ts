@@ -104,9 +104,24 @@ describe('saved files', () => {
     const lib = library();
     const a = await lib.put(S, { name: 'a.txt', data: await upload('12345') }, { quota: 10, others: 0 });
     await lib.delete(S, a.id);
-    await lib.put(S, { name: 'b.txt', data: await upload('12345678') }, { quota: 10, others: 0 });
-    await expect(lib.restore(S, a.id, { quota: 10, others: 0 })).rejects.toMatchObject({ code: 'filesFull' });
+    await lib.put(S, { name: 'b.txt', data: await upload('1234') }, { quota: 10, others: 0 });
+    await expect(lib.restore(S, a.id, { quota: 8, others: 0 })).rejects.toMatchObject({ code: 'filesFull' });
     expect((await lib.restore(S, a.id, unlimited)).name).toBe('a.txt');
+  });
+
+  it('lets go of the oldest deleted files when keeping them would pass the quota', async () => {
+    const lib = library();
+    const limits = { quota: 10, others: 0 };
+    const a = await lib.put(S, { name: 'a.txt', data: await upload('123456') }, limits);
+    await lib.delete(S, a.id);
+    clock++;
+    const b = await lib.put(S, { name: 'b.txt', data: await upload('1234') }, limits);
+    await lib.delete(S, b.id);
+    // 6 + 4 kept for Undo; adding 5 leaves room for 5 more: a goes, b stays.
+    await lib.put(S, { name: 'c.txt', data: await upload('12345') }, limits);
+    expect(await blobs(saved)).toBe(2);
+    await expect(lib.restore(S, a.id, unlimited)).rejects.toMatchObject({ code: 'notFound' });
+    expect((await lib.restore(S, b.id, limits)).name).toBe('b.txt');
   });
 
   it('counts the draft that Save app will apply when the saved files grow', async () => {
@@ -246,11 +261,12 @@ describe('previews', () => {
     expect(await names(lib, S)).toEqual(['a.txt']);
     await expect(lib.put(P, { name: 'q.txt', data: await upload('12345') }, unlimited)).rejects.toMatchObject({ code: 'filesFull' });
     expect(await blobs(preview)).toBe(1);
-    // Undo counts against the preview's limit too.
+    // Files kept for Undo count against the preview's limit too: the deleted one makes room.
     const [p] = await lib.list(P);
     await lib.delete(P, p.id);
     await lib.put(P, { name: 'q.txt', data: await upload('123456') }, unlimited);
-    await expect(lib.restore(P, p.id, unlimited)).rejects.toMatchObject({ code: 'filesFull' });
+    expect(await blobs(preview)).toBe(1);
+    await expect(lib.restore(P, p.id, unlimited)).rejects.toMatchObject({ code: 'notFound' });
   });
 });
 

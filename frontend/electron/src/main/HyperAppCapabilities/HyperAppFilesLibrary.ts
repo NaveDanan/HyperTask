@@ -24,6 +24,7 @@ type Entry = z.infer<typeof entrySchema>;
 type Trashed = z.infer<typeof trashedSchema>;
 type Index = z.infer<typeof indexSchema>;
 type Overlay = z.infer<typeof overlaySchema>;
+type View = { index: Index; overlay?: Overlay; files: Entry[] };
 
 /**
  * Where a call reads and writes. `saved` is `<app.dir>/files`; `overlay` is the draft's (`<app.draft>/files`) or a
@@ -124,11 +125,29 @@ export class HyperAppLibrary {
    * Refuses a file (`id`, `size`; it replaces the file with that id, if any) that would not fit. A saved write is also
    * checked with the draft laid over it, as Save app will produce; a preview also has its own limit for the bytes it holds.
    */
-  private async fit(place: HyperAppLibraryPlace, files: readonly Entry[], overlay: Overlay | undefined, limits: HyperAppLibraryLimits, add: { id: string; size: number; staged: boolean }, draft?: string) {
+  private async fit(place: HyperAppLibraryPlace, { index, overlay, files }: View, limits: HyperAppLibraryLimits, add: { id: string; size: number; staged: boolean }, draft?: string) {
     const full = (sizes: number[]) => sizes.length > this.limits.count || limits.others + sizes.reduce((total, size) => total + size, 0) > limits.quota;
     for (const sizes of await this.sizesAfter(place, files, add, draft)) if (full(sizes)) throw new HyperAppError('filesFull');
-    const held = place.preview ? sum(Object.values(overlay!.files).filter((file): file is Entry => !!file?.staged && file.id !== add.id)) : 0;
-    if (place.preview && add.staged && held + add.size > this.limits.preview) throw new HyperAppError('filesFull');
+    const held = place.preview ? sum(Object.values(overlay!.files).filter((file): file is Entry => !!file?.staged && file.id !== add.id)) + (add.staged ? add.size : 0) : 0;
+    if (held > this.limits.preview) throw new HyperAppError('filesFull');
+
+    // Deleted and replaced files kept for Undo use the disk too: when they would take the place past its limit,
+    // the oldest are let go first (only bytes this place holds itself count).
+    const trash = place.overlay ? overlay!.trash : index.trash;
+    const own = (file: Trashed) => !place.overlay || !!file.staged;
+    const live = limits.others + sum(files.filter(file => file.id !== add.id)) + add.size;
+    const room = place.preview ? Math.min(limits.quota - live, this.limits.preview - held) : limits.quota - live;
+    let kept = sum(trash.filter(own));
+    if (kept <= room) return;
+    const refs = place.overlay ? overlay : draft ? await this.readOverlay(draft).catch(() => null) : undefined;
+    const used = new Set([...files, ...Object.values(refs?.files ?? {}), ...(refs && refs !== overlay ? refs.trash : [])].map(file => file?.blob));
+    for (const file of [...trash].filter(own).sort((a, b) => a.deletedAt - b.deletedAt)) {
+      if (kept <= room) break;
+      trash.splice(trash.indexOf(file), 1);
+      kept -= file.size;
+      // Without the draft's view (unreadable), keep the bytes: the sweep of a later run finds them.
+      if (refs !== null && !used.has(file.blob)) await remove(this.blobPath(place, file));
+    }
   }
 
   /** File sizes after adding or replacing (`add.id`) a file: in this place and, for a saved write, with the draft laid over it. */
@@ -243,7 +262,7 @@ export class HyperAppLibrary {
       const old = input.replaceId ? files.find(file => file.id === input.replaceId) : undefined;
       if (input.replaceId && !old) throw new HyperAppError('notFound');
       if (input.data.size > this.limits.file) throw new HyperAppError('fileTooLarge');
-      await this.fit(place, files, overlay, limits, { id: old?.id ?? '', size: input.data.size, staged: true }, draft);
+      await this.fit(place, { index, overlay, files }, limits, { id: old?.id ?? '', size: input.data.size, staged: true }, draft);
       const name = hyperAppFreeName(files, input.name ?? old!.name, old?.id), now = this.now();
       const entry: Entry = {
         id: old?.id ?? randomUUID(), name, type: hyperAppFileType(name, input.data.type), size: input.data.size,
@@ -305,9 +324,12 @@ export class HyperAppLibrary {
       const trash = overlay ? overlay.trash : index.trash;
       const at = trash.findLastIndex(file => file.id === id);
       if (at < 0) throw new HyperAppError('notFound');
-      // Undo counts like adding the file again.
-      await this.fit(place, files, overlay, limits, { id, size: trash[at].size, staged: !!trash[at].staged }, draft);
+      // Undo counts like adding the file again (and never lets go of the file it brings back).
       const [{ deletedAt: _, ...entry }] = trash.splice(at, 1);
+      try { await this.fit(place, { index, overlay, files }, limits, { id, size: entry.size, staged: !!entry.staged }, draft); } catch (error) {
+        trash.splice(at, 0, { ...entry, deletedAt: _ });
+        throw error;
+      }
       if (!this.bytesAt(place, entry)) throw new HyperAppError('notFound');
       const back: Entry = { ...entry, name: hyperAppFreeName(files, entry.name, id) };
       if (overlay) {
