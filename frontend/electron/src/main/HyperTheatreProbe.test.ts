@@ -141,10 +141,128 @@ it('finds visible text after more than 200 transparent text nodes', async () => 
   expect(await inspect()).toMatchObject({ text: 6 });
 }, 10000);
 
+it('skips the kit\'s own styling but still reports what the app set on kit elements', async () => {
+  document.documentElement.setAttribute('data-theme', 'dark');
+  Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: 720 });
+  // The app's compiled stylesheet. happy-dom drops @layer blocks and cannot match inside :where(), so the utilities sit
+  // unlayered and dark: is written as a descendant selector here; the Electron
+  // suite (HyperTheatreCheckSuite) covers the real layered output and the skipped theme and base layers.
+  const sheet = document.createElement('style'); sheet.id = 'hyper-app-css';
+  sheet.textContent = `@layer theme, base, components, utilities;
+@layer base { *, button { border-width: 0; border-style: solid; padding: 0; background-color: transparent; font-size: 100%; color: inherit; } }
+  .pale { background-color: #fafafa; }
+  .divided > :not(:last-child) { border-top-width: 1px; border-top-style: solid; border-top-color: #fff; }
+  [data-theme=dark] .night { background-color: #fafafa; }
+  .tight { block-size: 16px; }
+  .nine { font-size: 9px; }
+  .faint { color: #eee; }
+  .ringed { box-shadow: 0 0 0 2px red; outline-style: none; }
+  .small { font-size: 0.875rem; line-height: 1.25rem; text-align: center; }
+@media (min-width: 99999px) { .later { background-color: #fafafa; } }
+.hy-card.outlined { border: 4px solid #fff; }`;
+  document.head.append(sheet);
+  const make = (tag: string, at: string, classes: string, width: number, height: number, text = '') => {
+    const element = document.createElement(tag); element.className = classes; element.setAttribute('data-hyper-at', at); if (text) element.textContent = text; return place(element, width, height);
+  };
+  // As the kit draws them (none reported): a light primary button, an ink-ruled hero, a 22px checkbox, kit text on a
+  // selection pill, kit text reached through plain host wrappers, motion's leftover inline values, a ring and radius,
+  // size and alignment on a kit wrapper, and a utility whose media query does not apply.
+  const primary = make('button', 'App.tsx:1', 'hy-button hy-button--primary', 400, 80, 'New entry');
+  const hero = make('header', 'App.tsx:2', 'hy-hero', 600, 120);
+  const box = make('button', 'App.tsx:3', 'hy-checkbox', 22, 22); box.setAttribute('role', 'checkbox');
+  const segments = make('div', 'App.tsx:4', 'hy-segmented', 300, 36); const segment = make('span', 'App.tsx:4', 'hy-segment__label', 60, 20, 'week'); segments.append(segment);
+  const wrapper = document.createElement('div'); place(wrapper, 600, 40); const tab = make('span', 'App.tsx:5', 'hy-tab__label', 60, 20, 'Today'); wrapper.append(tab);
+  const settled = make('div', 'App.tsx:6', 'hy-reveal', 300, 36); settled.setAttribute('style', 'opacity: 1; filter: blur(0px); transform: translateY(0px)');
+  const settledLabel = make('span', 'App.tsx:6', 'hy-tab__label', 60, 20, 'Later'); settled.append(settledLabel);
+  const ringed = make('header', 'App.tsx:7', 'hy-hero ringed', 600, 120); ringed.setAttribute('style', 'border-radius: 4px');
+  const stack = make('div', 'App.tsx:8', 'hy-stack small', 300, 40); const stackLabel = make('span', 'App.tsx:8', 'hy-segment__label', 60, 20, 'month'); stack.append(stackLabel);
+  const later = make('button', 'App.tsx:9', 'hy-button later', 400, 80, 'Wide only');
+  // What the app set on kit elements (all reported): utilities, a dark variant, a divide-* parent, App.css on a kit
+  // class, inline styles, logical size and scale.
+  const painted = make('button', 'App.tsx:11', 'hy-button pale', 400, 80, 'Save');
+  const night = make('button', 'App.tsx:12', 'hy-button night', 400, 80, 'Night');
+  const list = make('div', 'App.tsx:13', 'hy-stack divided', 600, 90); const row = make('div', 'App.tsx:14', 'hy-row', 600, 40, 'Rent'); list.append(row, make('div', 'App.tsx:14', 'hy-row', 600, 40, 'Food'));
+  const outlined = make('div', 'App.tsx:15', 'hy-card outlined', 300, 120);
+  const ruled = make('header', 'App.tsx:16', 'hy-hero', 600, 120); ruled.setAttribute('style', 'border-bottom: 2px solid #fff');
+  const squashed = make('button', 'App.tsx:17', 'hy-switch tight', 44, 16);
+  const scaled = make('button', 'App.tsx:18', 'hy-button', 40, 20, 'Half'); scaled.setAttribute('style', 'transform: scale(0.5)');
+  const nine = make('span', 'App.tsx:19', 'hy-badge nine', 40, 12, 'tiny');
+  const pale = make('span', 'App.tsx:20', 'hy-badge faint', 60, 20, 'Pale');
+  const card = make('div', 'App.tsx:21', 'hy-card', 300, 60); const own = make('p', 'App.tsx:22', '', 200, 20, 'Mine'); card.append(own);
+  // Plain app targets on each side of the 24px minimum.
+  const ok = make('button', 'App.tsx:31', 'rounded', 25, 25, 'A'); const tiny = make('button', 'App.tsx:32', 'rounded', 23, 23, 'B');
+  document.body.append(primary, hero, box, segments, wrapper, settled, ringed, stack, later, painted, night, list, outlined, ruled, squashed, scaled, nine, pale, card, ok, tiny);
+  const white = 'rgb(250, 250, 250)', ink = 'rgb(20, 20, 20)', line = { borderBottomWidth: '2px', borderBottomStyle: 'solid', borderBottomColor: white };
+  const surface = { backgroundColor: white, color: ink };
+  styles(new Map<Element, Partial<CSSStyleDeclaration>>([
+    [document.body, { backgroundColor: ink }],
+    [primary, surface], [hero, line], [segments, { backgroundColor: white }], [segment, { color: white }], [tab, { color: 'rgb(30, 30, 30)' }],
+    [settled, { backgroundColor: white }], [settledLabel, { color: white }], [ringed, line], [stack, { backgroundColor: white }], [stackLabel, { color: white }], [later, surface],
+    [painted, surface], [night, surface], [row, { borderTopWidth: '1px', borderTopStyle: 'solid', borderTopColor: white }],
+    [outlined, { borderTopWidth: '4px', borderTopStyle: 'solid', borderTopColor: white }], [ruled, line],
+    [nine, { fontSize: '9px', color: ink, backgroundColor: white }], [pale, { color: 'rgb(238, 238, 238)', backgroundColor: white }],
+    [card, { backgroundColor: white }], [own, { color: 'rgb(245, 245, 245)' }],
+  ]));
+  install();
+  const reply = (await inspect())!;
+  const ats = (spots: { at?: string }[]) => spots.map(spot => spot.at).sort();
+  expect(ats(reply.light)).toEqual(['App.tsx:11', 'App.tsx:12']);
+  expect(ats(reply.lines)).toEqual(['App.tsx:14', 'App.tsx:15', 'App.tsx:16']);
+  expect(ats(reply.targets)).toEqual(['App.tsx:17', 'App.tsx:18', 'App.tsx:32']);
+  expect(ats(reply.tiny)).toEqual(['App.tsx:19']);
+  expect(ats(reply.contrast)).toEqual(['App.tsx:20', 'App.tsx:22']);
+  sheet.remove();
+}, 10000);
+
 it('reports console.error calls made by the app', async () => {
   install();
   vi.spyOn(console, 'log');
   console.error('Each child in a list should have a unique key');
   const reply = (await inspect())!;
   expect(reply.console).toEqual(['Each child in a list should have a unique key']);
+}, 10000);
+
+it('measures overflow from the visible edge of a right-to-left page, whose scrollbar sits on the left', async () => {
+  const html = document.documentElement;
+  html.setAttribute('dir', 'rtl'); html.style.direction = 'rtl';
+  Object.defineProperty(html, 'clientWidth', { configurable: true, value: 380 });
+  Object.defineProperty(html, 'scrollWidth', { configurable: true, value: 400 });
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+  try {
+    // The hero fills the visible area (x 10 to 390) exactly; the line inside it runs 20px past the left edge.
+    const hero = place(document.createElement('header'), 380, 120, 10) as HTMLElement; hero.setAttribute('data-hyper-at', 'App.tsx:4');
+    hero.style.overflowX = 'visible'; // happy-dom computes an empty overflow-x, which the probe reads as clipping
+    const line = place(Object.assign(document.createElement('div'), { textContent: 'יומן אימונים' }), 320, 24, -10); line.setAttribute('data-hyper-at', 'App.tsx:5');
+    hero.append(line); document.body.append(hero);
+    install();
+    const reply = await inspect();
+    expect(reply!.overflow).toEqual({ width: 400, culprits: [{ at: 'App.tsx:5', what: 'div "יומן אימונים"', width: 320, past: 20 }] });
+  } finally {
+    html.removeAttribute('dir'); html.style.direction = '';
+    for (const key of ['clientWidth', 'scrollWidth']) delete (html as unknown as Record<string, unknown>)[key];
+    delete (window as unknown as Record<string, unknown>).innerWidth;
+  }
+}, 10000);
+
+it('names the innermost element whose unwrapped text spills past the edge when no box does', async () => {
+  const html = document.documentElement;
+  html.setAttribute('dir', 'rtl'); html.style.direction = 'rtl';
+  const size = (element: Element, scroll: number, client: number) => { for (const [key, value] of [['scrollWidth', scroll], ['clientWidth', client]] as const) Object.defineProperty(element, key, { configurable: true, value }); };
+  size(html, 460, 380);
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+  try {
+    // The column and the line both fit (x 10 to 390, x 26 to 374); the line's text runs out to x -54, 64px past the left edge.
+    const column = place(document.createElement('main'), 380, 600, 10) as HTMLElement; size(column, 460, 380);
+    const line = place(Object.assign(document.createElement('div'), { textContent: 'אימון כוח מלא לכל הגוף' }), 348, 24, 26) as HTMLElement; size(line, 428, 348);
+    line.setAttribute('data-hyper-at', 'App.tsx:8');
+    for (const element of [column, line]) { element.style.overflowX = 'visible'; element.style.direction = 'rtl'; } // happy-dom computes neither
+    column.append(line); document.body.append(column);
+    install();
+    const reply = await inspect();
+    expect(reply!.overflow).toEqual({ width: 460, culprits: [{ at: 'App.tsx:8', what: 'div "אימון כוח מלא לכל הגוף"', width: 348, past: 64, spill: true }] });
+  } finally {
+    html.removeAttribute('dir'); html.style.direction = '';
+    for (const key of ['clientWidth', 'scrollWidth']) delete (html as unknown as Record<string, unknown>)[key];
+    delete (window as unknown as Record<string, unknown>).innerWidth;
+  }
 }, 10000);

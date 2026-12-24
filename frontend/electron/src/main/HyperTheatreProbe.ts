@@ -13,7 +13,8 @@ export interface HyperTheatreInspection {
   /** Visible text characters, and visible canvas/svg/img/video of at least 48 px a side. */
   text: number; media: number;
   /** Set when the page scrolls sideways; culprits are the outermost elements past the edge. */
-  overflow: { width: number; culprits: (HyperTheatreProbeSpot & { width: number })[] } | null;
+  /** `past`: how far the element (or, with `spill`, its content such as unwrapped text) reaches beyond the visible edge. */
+  overflow: { width: number; culprits: (HyperTheatreProbeSpot & { width: number; past: number; spill?: true })[] } | null;
   contrast: (HyperTheatreProbeSpot & { ratio: number })[];
   /** Large near-white surfaces; only measured when the document theme is dark. */
   light: (HyperTheatreProbeSpot & { width: number; height: number })[];
@@ -116,6 +117,47 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
     const rect = element.getBoundingClientRect(), css = getComputedStyle(element);
     return rect.width > min && rect.height > min && css.display !== 'none' && css.visibility !== 'hidden' && !element.closest('[hidden]');
   };
+  // Kit styling: an element the SDK drew (hy-* classes) keeps the kit's look for a property unless the app
+  // set that property on it, through its stylesheet (utilities, including divide-* on a parent, and its own
+  // CSS) or an inline style. Findings there are the kit's or the world's design, which the app's code cannot
+  // fix, so they are not reported.
+  const LONGHANDS = {
+    background: /^background-(?:color|image)$/,
+    border: /^border-(?:.+-)?(?:width|style|color)$/,
+    size: /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|padding(?:-.+)?|font-size|line-height|zoom|scale|transform)$/,
+    color: /^(?:color|background-(?:color|image)|opacity|filter|mix-blend-mode)$/,
+  } as const;
+  /** Inline values the kit's motion leaves once an entrance ends; they change nothing measured. */
+  const inert = (name: string, value: string) => (name === 'opacity' && parseFloat(value) === 1)
+    || (name === 'filter' && /^(?:none|blur\(0(?:px)?\))$/.test(value.trim())) || (name === 'transform' && !/scale|matrix/.test(value));
+  /** Style rules of the app's stylesheet: Tailwind's theme, preflight and property defaults left out, media that do not apply skipped. */
+  let appRules: { selector: string; names: string[] }[] | undefined;
+  const rules = () => {
+    if (appRules) return appRules;
+    const found: { selector: string; names: string[] }[] = [];
+    const longhands = (rule: any, names: string[]) => {
+      for (let index = 0; rule.style && index < rule.style.length; index++) names.push(rule.style[index]);
+      for (const child of Array.from((rule.cssRules ?? []) as ArrayLike<unknown>)) longhands(child, names);
+      return names;
+    };
+    const walk = (list: ArrayLike<any>) => {
+      for (const rule of Array.from(list)) {
+        if (typeof rule.selectorText === 'string') found.push({ selector: rule.selectorText, names: longhands(rule, []) });
+        else if (!rule.cssRules) continue;
+        else if (/^@layer\b/.test(rule.cssText)) { if (!/^(?:theme|base|properties)$/.test(rule.name)) walk(rule.cssRules); }
+        else if (rule.media) { if (matchMedia(rule.media.mediaText).matches) walk(rule.cssRules); }
+        else if (!/^@keyframes\b/.test(rule.cssText)) walk(rule.cssRules);
+      }
+    };
+    try { walk((document.getElementById('hyper-app-css') as HTMLStyleElement | null)?.sheet?.cssRules ?? []); } catch { /* no readable app stylesheet */ }
+    return appRules = found;
+  };
+  const kit = (element: Element, property: keyof typeof LONGHANDS) => {
+    if (!Array.from(element.classList).some(name => name.startsWith('hy-'))) return false;
+    const pattern = LONGHANDS[property], style = (element as HTMLElement).style;
+    for (let index = 0; style && index < style.length; index++) if (pattern.test(style[index]) && !inert(style[index], style.getPropertyValue(style[index]))) return false;
+    return !rules().some(rule => rule.names.some(name => pattern.test(name)) && (() => { try { return element.matches(rule.selector); } catch { return false; } })());
+  };
   /** Effective opacity (the element and all its ancestors) above 5%. */
   const opaque = (element: Element) => {
     let alpha = 1;
@@ -126,13 +168,17 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
     const fg = parse(getComputedStyle(element).color);
     if (!fg || fg[3] < 0.1) return null;
     const layers: Rgba[] = [];
-    let fade = 1;
+    let fade = 1, owned = true;
     for (let node: Element | null = element; node; node = node.parentElement) {
       const css = getComputedStyle(node);
+      // The text must be the kit's; wrappers above it may also be plain (no class, no style: #hyper-root, body).
+      owned &&= kit(node, 'color') || (node !== element && !node.classList.length && !node.getAttribute('style'));
       if (css.backgroundImage && css.backgroundImage !== 'none') return null;
       const bg = parse(css.backgroundColor);
       if (!bg) return null;
       if (bg[3] >= 0.99) {
+        // Kit text on a kit surface: the kit's colours (and layers the walk cannot see, such as a selection pill).
+        if (owned) return null;
         let base: Rgba = bg;
         for (let index = layers.length - 1; index >= 0; index--) base = over(layers[index], base);
         const text = over([fg[0], fg[1], fg[2], fg[3] * fade], base);
@@ -171,7 +217,10 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
 
     let overflow: HyperTheatreInspection['overflow'] = null;
     if (html.scrollWidth > width + 1) {
-      const past = (element: Element) => { const rect = element.getBoundingClientRect(); return rect.width > 1 && (rect.right > width + 1 || rect.left < -1); };
+      // In a right-to-left page Chromium draws the vertical scrollbar on the left, so the visible area starts after it.
+      const start = getComputedStyle(html).direction === 'rtl' ? innerWidth - width : 0;
+      const beyond = (element: Element) => { const rect = element.getBoundingClientRect(); return rect.width > 1 ? Math.max(rect.right - start - width, start - rect.left) : 0; };
+      const past = (element: Element) => beyond(element) > 1;
       const clipped = (element: Element) => {
         for (let node = element.parentElement; node && node !== body; node = node.parentElement) if (getComputedStyle(node).overflowX !== 'visible') return true;
         return false;
@@ -181,7 +230,22 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
         if (culprits.length >= 3) break;
         if (!past(element) || (element.parentElement && element.parentElement !== body && past(element.parentElement))) continue;
         if (getComputedStyle(element).position === 'fixed' || clipped(element) || !shown(element)) continue;
-        culprits.push({ at: at(element), what: what(element), width: Math.round(element.getBoundingClientRect().width) });
+        culprits.push({ at: at(element), what: what(element), width: Math.round(element.getBoundingClientRect().width), past: Math.round(beyond(element)) });
+      }
+      // No box runs past the edge: name the innermost element whose own content spills out (unwrapped text, say).
+      if (!culprits.length) {
+        const reach = (element: Element) => {
+          const box = element as HTMLElement, css = getComputedStyle(element);
+          if (!(box.scrollWidth > box.clientWidth + 1) || css.overflowX !== 'visible') return 0;
+          const rect = element.getBoundingClientRect();
+          return css.direction === 'rtl' ? start - (rect.right - box.scrollWidth) : rect.left + box.scrollWidth - start - width;
+        };
+        const spills = elements.map(element => [element, reach(element)] as const).filter(([element, far]) => far > 1 && shown(element) && !clipped(element));
+        for (const [element, far] of spills) {
+          if (culprits.length >= 3) break;
+          if (spills.some(([other]) => other !== element && element.contains(other))) continue;
+          culprits.push({ at: at(element), what: what(element), width: Math.round(element.getBoundingClientRect().width), past: Math.round(far), spill: true });
+        }
       }
       overflow = { width: html.scrollWidth, culprits };
     }
@@ -199,7 +263,7 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
       const flagged: Element[] = [];
       for (const element of elements) {
         if (light.length >= 3) break;
-        if (element.matches('img,video,canvas,svg') || flagged.some(item => item.contains(element))) continue;
+        if (element.matches('img,video,canvas,svg') || flagged.some(item => item.contains(element)) || kit(element, 'background')) continue;
         const bg = parse(getComputedStyle(element).backgroundColor);
         if (!bg || bg[3] < 0.9 || luminance(bg) < 0.6) continue;
         const rect = element.getBoundingClientRect();
@@ -216,7 +280,7 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
           const color = parse(css[`border${side}Color`]);
           return !!color && color[3] >= 0.5 && luminance(color) >= 0.6;
         });
-        if (!bright || !shown(element) || lines.some(item => item.at && item.at === at(element))) continue;
+        if (!bright || kit(element, 'border') || !shown(element) || lines.some(item => item.at && item.at === at(element))) continue;
         lines.push({ at: at(element), what: what(element) });
       }
     }
@@ -230,7 +294,8 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
       let rect = element.getBoundingClientRect();
       const label = element.matches('input[type=checkbox],input[type=radio]') ? element.closest('label') : null;
       if (label) rect = label.getBoundingClientRect();
-      if (Math.min(rect.width, rect.height) >= 27.5) continue;
+      // WCAG 2.2 target size minimum (2.5.8): 24 x 24 CSS px.
+      if (Math.min(rect.width, rect.height) >= 23.5 || kit(element, 'size')) continue;
       targets.push({ at: at(element), what: what(element), width: Math.round(rect.width), height: Math.round(rect.height) });
     }
 
@@ -238,7 +303,7 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
     for (const { element, value } of texts) {
       if (tiny.length >= 5) break;
       const size = parseFloat(getComputedStyle(element).fontSize);
-      if (size > 0 && size < 10.5 && !tiny.some(item => item.at && item.at === at(element))) tiny.push({ at: at(element), what: `"${words(value)}"`, size: Math.round(size * 10) / 10 });
+      if (size > 0 && size < 10.5 && !kit(element, 'size') && !tiny.some(item => item.at && item.at === at(element))) tiny.push({ at: at(element), what: `"${words(value)}"`, size: Math.round(size * 10) / 10 });
     }
     const text = texts.reduce((sum, item) => sum + item.value.length, 0);
     return { theme: html.getAttribute('data-theme') || 'light', width, height, text, media, overflow, contrast: low, light, lines, targets, tiny };
