@@ -422,30 +422,38 @@ def _claim_own_symbols(text, chars, indices, claimed):
     # trailing mark may sit on either side of the block in stream order. Take
     # it from the side whose next glyph is horizontally nearest, never from
     # beyond a space-sized gap, where a neighbouring cell's mark would be.
-    for wanted in (lead, trail):
-        sides = []
-        for anchor, step in ((owned[0], -1), (owned[-1], 1)):
-            i, spaces = anchor + step, 0
-            while 0 <= i < len(chars) and not chars[i][0].strip():
-                spaces += chars[i][3] - chars[i][1]
-                i += step
-            if 0 <= i < len(chars) and wanted[chars[i][0]]:
-                c = chars[i]
-                gap = min(
-                    (max(c[1] - o[3], o[1] - c[3], 0) for o in map(chars.__getitem__, owned)
-                     if _same_line(o, c)),
-                    default=float("inf"),
-                )
-                # Rendered spaces are the text's own; only an unexplained gap
-                # (a cell boundary) keeps a neighbour's mark out.
-                if gap - spaces <= 0.75 * chars[anchor][6]:
-                    sides.append((gap - spaces, step, anchor))
-        for _, step, anchor in sorted(sides):
-            i = anchor + step
-            while 0 <= i < len(chars) and +wanted:
-                if chars[i][0].strip() and not claim(i, wanted, (anchor,)):
-                    break
-                i += step
+    # Walks pass over marks already claimed (Word can put a trailing blank
+    # between the words and a leading dash), so repeat until nothing changes.
+    progress = True
+    while progress:
+        progress = False
+        for wanted in (lead, trail):
+            sides = []
+            for anchor, step in ((owned[0], -1), (owned[-1], 1)):
+                i, spaces = anchor + step, 0
+                while 0 <= i < len(chars) and (not chars[i][0].strip() or i in own):
+                    if not chars[i][0].strip():
+                        spaces += chars[i][3] - chars[i][1]
+                    i += step
+                if 0 <= i < len(chars) and wanted[chars[i][0]]:
+                    c = chars[i]
+                    gap = min(
+                        (max(c[1] - o[3], o[1] - c[3], 0) for o in map(chars.__getitem__, own)
+                         if _same_line(o, c)),
+                        default=float("inf"),
+                    )
+                    # Rendered spaces are the text's own; only an unexplained
+                    # gap (a cell boundary) keeps a neighbour's mark out.
+                    if gap - spaces <= 0.75 * chars[anchor][6]:
+                        sides.append((gap - spaces, step, anchor))
+            for _, step, anchor in sorted(sides):
+                i = anchor + step
+                while 0 <= i < len(chars) and +wanted:
+                    if chars[i][0].strip() and i not in own:
+                        if not claim(i, wanted, (anchor,)):
+                            break
+                        progress = True
+                    i += step
 
 
 def _block_locations(blocks, pages, page_map, edits):
