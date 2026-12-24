@@ -260,6 +260,10 @@
   color: var(--hb-cot-success);
 }
 
+[data-hyper-bot] .hb-cot-ring.is-failed {
+  color: var(--hb-cot-diff-del);
+}
+
 [data-hyper-bot] .hb-cot-retry,
 [data-hyper-bot] .hb-cot-status-note {
   color: var(--hb-cot-subtle);
