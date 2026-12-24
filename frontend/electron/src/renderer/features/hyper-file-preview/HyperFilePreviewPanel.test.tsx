@@ -68,14 +68,14 @@ it('shows the active text file with line numbers, its size, and copy, save, open
   expect(byLabel(root, 'Copy contents')).not.toBeNull();
 });
 
-it('shows a clear fallback with Open for a type without a renderer yet', async () => {
-  const api = fakeApi({ 'b.docx': 'PK' });
-  const root = await mount(['b.docx'], api);
+it('shows a clear fallback with Open for a type without a renderer', async () => {
+  const api = fakeApi({ 'b.zip': 'PK' });
+  const root = await mount(['b.zip'], api);
   expect(root.textContent).toContain('No preview for this file');
-  expect(root.textContent).toContain('Open it in an app that supports docx files.');
+  expect(root.textContent).toContain('Open it in an app that supports zip files.');
   const open = [...root.querySelectorAll('button')].find(button => button.textContent === 'Open')!;
   await act(async () => open.click());
-  expect(api.launchFile).toHaveBeenCalledWith({ botId: 'scout', name: 'b.docx' });
+  expect(api.launchFile).toHaveBeenCalledWith({ botId: 'scout', name: 'b.zip' });
 });
 
 it('shows why a file could not be read, and Try again reads it again', async () => {

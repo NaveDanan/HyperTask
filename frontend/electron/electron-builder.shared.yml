@@ -25,6 +25,11 @@ fileOptions:
     # Ported t3code code and the bundled PDF.js in the Hyper-Bot file preview panel.
     - from: src/renderer/features/hyper-file-preview/NOTICE.md
       to: THIRD-PARTY-FILE-PREVIEW-NOTICE.md
+    # The Apache 2.0 text for the Office preview's engines, and the OFL license of each font they bundle.
+    - from: node_modules/@betteroffice/docx/LICENSE
+      to: THIRD-PARTY-FILE-PREVIEW-APACHE-2.0.txt
+    - from: node_modules/@betteroffice/fonts/LICENSES
+      to: THIRD-PARTY-FILE-PREVIEW-FONTS
     # Third-party material inside app capabilities, one file per capability (docs/HYPER_CAPABILITIES.md).
     - from: src/shared/HyperAppCapabilities/notices
       to: THIRD-PARTY-APP-CAPABILITY-NOTICES

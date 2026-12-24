@@ -1,8 +1,7 @@
 // Ported from t3code (packages/shared/src/filePreview.ts and packages/shared/src/delimitedPreview.ts), Copyright (c) 2026 T3 Tools Inc., MIT License. See NOTICE.md.
 
 /**
- * What the preview panel shows a file as. The Office kinds have no renderer yet (they show the fallback with Open);
- * a new renderer registers in HyperFilePreviewRenderers.tsx.
+ * What the preview panel shows a file as. Each binary kind's renderer registers in HyperFilePreviewRenderers.ts.
  */
 export type HyperFilePreviewKind = 'image' | 'pdf' | 'markdown' | 'text' | 'docx' | 'xlsx' | 'pptx' | 'unsupported';
 
