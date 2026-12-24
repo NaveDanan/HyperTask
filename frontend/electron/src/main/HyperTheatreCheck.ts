@@ -103,12 +103,13 @@ function sample(field: string, type: string, index: number, locale: 'he' | 'en-U
 /**
  * Pass 2 storage: everything pass 1 left (seeded data included); a declared collection that is
  * missing or empty gets three rows from its field types, with strings in the app's locale.
- * Keys of capability hooks (`db:<table>`) are not storage: their tables get rows from hyperTheatreTableFixtures.
+ * Keys of capability hooks (`db:<table>`) are not storage: their tables get rows from hyperTheatreTableFixtures. A key a
+ * storage hook reads under that name anyway (`useCollection('db:books')`, the compiler's plainKeys) is storage and gets rows.
  */
-export function hyperTheatreFixtures(schema: HyperTheatreSchema, storage: Record<string, unknown>, locale: 'he' | 'en-US', now = new Date()): Record<string, unknown> {
+export function hyperTheatreFixtures(schema: HyperTheatreSchema, storage: Record<string, unknown>, locale: 'he' | 'en-US', now = new Date(), plainKeys: readonly string[] = []): Record<string, unknown> {
   const fixtures: Record<string, unknown> = structuredClone(storage), prefixes = [...new Set(Object.values(hyperAppCapabilityKeys()))];
   for (const [key, fields] of Object.entries(schema)) {
-    if (prefixes.some(prefix => key.startsWith(prefix))) continue;
+    if (!plainKeys.includes(key) && prefixes.some(prefix => key.startsWith(prefix))) continue;
     const current = Object.hasOwn(fixtures, key) ? fixtures[key] : undefined;
     if (current != null && !(Array.isArray(current) && !current.length)) continue;
     fixtures[key] = [0, 1, 2].map(index => {
@@ -350,7 +351,7 @@ export async function hyperTheatreRehearse(app: HyperAppCode, compiled: HyperThe
       for (const key of Object.keys(schema)) delete schema[key];
     }
     if (findings.has()) return result();
-    const fixtures = hyperTheatreFixtures(schema, await run(stage.storage()), deps.locale, deps.now);
+    const fixtures = hyperTheatreFixtures(schema, await run(stage.storage()), deps.locale, deps.now, compiled.plainKeys);
     // Tables the app created on the first open get sample rows (and keep any rows the app seeded itself); the
     // file library gets two files.
     const tables = hyperTheatreTableFixtures(await run(stage.mockState('database')), deps.locale, deps.now);

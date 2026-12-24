@@ -287,6 +287,12 @@ describe('hyperTheatreRehearse', () => {
     expect(Object.keys(stage.loads[1]!.storage)).toEqual(['habits']);
   });
 
+  it('gives a storage hook that reads a db: name (useCollection(\'db:books\')) storage rows', () => {
+    const schema = { 'db:books': { title: 'text' as const }, 'db:expenses': { title: 'text' as const } };
+    expect(Object.keys(hyperTheatreFixtures(schema, {}, 'en-US', new Date(), ['db:books']))).toEqual(['db:books']);
+    expect(Object.keys(hyperTheatreFixtures(schema, {}, 'en-US'))).toEqual([]);
+  });
+
   it('gives the file library two files from the second pass on, and none on the first open', async () => {
     const stage = new FakeStage();
     await hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(stage));
