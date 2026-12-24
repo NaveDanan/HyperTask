@@ -137,7 +137,7 @@ export function hyperOfficeValueFills(blank: string, value: string): boolean {
   const keys = new Set(own.map(w => w.key));
   if (given.some(({ word, key }) => keys.has(key) && (HYPER_ROLE_WORDS.has(key) || (word === word.toUpperCase() && HYPER_SLOT_WORDS.has(key))))) return false;
   // The blank's last field word left at the end of the value: only the words before it were replaced.
-  return !(own.length > 1 && given.length > 1 && given.at(-1)!.key === own.at(-1)!.key && HYPER_SLOT_WORDS.has(own.at(-1)!.key));
+  return !(own.length > 1 && given.at(-1)?.key === own.at(-1)!.key && HYPER_SLOT_WORDS.has(own.at(-1)!.key));
 }
 
 /** A blank line that keeps its fixed text and has every blank filled. */
@@ -148,17 +148,28 @@ export function hyperOfficeBlankLineFilled(text: string, candidate: string): boo
 }
 
 /**
- * The blanks of a template line still open in its current text, found by their source words: a quoted pair that
- * filled "STREET ADDRESS" can make the line too long for "Recipient Name" to be read as a blank on its own.
+ * The blanks of a template line still open in its current text. They are placed by the line's fixed text, not by
+ * reading the current text again: a quoted pair that filled "STREET ADDRESS" can make the line too long for "Recipient
+ * Name" to be read as a blank on its own, and "CITY" in "123 CITY ROAD | CITY" is only the blank after the "|". When a
+ * quoted pair changed fixed text, a blank is still open only where its words stand whole.
  */
 export function hyperOfficeOpenBlanks(source: string, current: string): HyperOfficeBlank[] {
+  const spans = hyperOfficeBlankSpans(source);
+  const escape = (piece: string) => piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const framed = new RegExp(`^${hyperOfficeBlankFrame(source).map(escape).join('([\\s\\S]+?)')}$`, 'du').exec(current);
+  if (framed) return spans.flatMap((span, i) => {
+    const [start, end] = framed.indices![i + 1]!;
+    return framed[i + 1] === span.text ? [{ start, end, text: span.text }] : [];
+  });
   const open: HyperOfficeBlank[] = [];
   let at = 0;
-  for (const span of hyperOfficeBlankSpans(source)) {
-    const start = current.indexOf(span.text, at);
-    if (start < 0) continue;
-    open.push({ start, end: start + span.text.length, text: span.text });
-    at = start + span.text.length;
+  for (const span of spans) {
+    const whole = new RegExp(`(?<![\\p{L}\\p{N}])${escape(span.text)}(?![\\p{L}\\p{N}])`, 'gu');
+    whole.lastIndex = at;
+    const found = whole.exec(current);
+    if (!found) continue;
+    open.push({ start: found.index, end: found.index + span.text.length, text: span.text });
+    at = found.index + span.text.length;
   }
   return open;
 }
@@ -183,8 +194,9 @@ export function hyperOfficeFrameValue(text: string, value: string): string | und
 
 /** Owner requests that ask only for the blanks: "just fill in the names", "keep everything else as it is". */
 export function hyperOfficeFillOnly(request: string): boolean {
+  request = request.replace(/[’‘]/g, "'");
   // "Fill in the name and reword the opening" asks for new wording as well: that goes through the planner. "Do not
   // rewrite anything" does not.
-  if (/(?<!\b(?:not|never|don't|no need to)\s+(?:\w+\s+)?)\b(?:re-?word|re-?write|rephrase|reformulate|translate|shorten|expand|improve|polish|make\s+[^.!?]{0,40}\b(?:more|less)\b|change\s+the\s+(?:wording|tone|style))|(?<!אל\s+(?:\S+\s+)?)(?:נסח|שכתב|תרגמ|קצר|שפר)/i.test(request)) return false;
+  if (/(?<!\b(?:not|never|don't|without|no need to)\s+(?:\w+\s+)?)\b(?:re-?word|re-?write|rephrase|reformulate|translate|shorten|expand|improve|polish|make\s+[^.!?]{0,40}\b(?:more|less)\b|change\s+the\s+(?:wording|tone|style))|(?<!(?:אל|בלי|לא|ללא)\s+(?:\S+\s+)?)(?<!\S)\S*(?:נסח|שכתב|תרגמ|קצר|שפר)/i.test(request)) return false;
   return /\b(?:just|only)\s+(?:fill|put|insert|add)\b|\bfill\s+(?:in\s+)?only\b|\bonly\s+the\s+blanks\b|\bkeep\s+(?:everything|all|the\s+rest)\s+(?:else\s+)?(?:in\s+the\s+(?:template|letter|document)\s+)?(?:as\s+(?:it\s+)?is|the\s+same|unchanged)|\bchange\s+nothing\s+else\b|רק\s+(?:למלא|תמלא|מלא)|מלא\s+רק|(?:השאר|תשאיר|להשאיר)\s+(?:את\s+)?כל\s+(?:השאר|היתר)/i.test(request);
 }

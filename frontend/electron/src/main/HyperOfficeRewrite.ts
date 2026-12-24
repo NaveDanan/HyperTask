@@ -452,7 +452,8 @@ export async function hyperRewriteOffice(input: {
   // Blank lines of a template ("Dear RECIPIENT NAME,", "Sender’s Name"). The harness writes each one itself as the text
   // before, the owner's value and the text after, so a greeting word, punctuation and separators stay. The prose writer
   // drafts a blank line only in a translation, where its words change language.
-  const translating = /(?<!\b(?:not|never|don't|no need to)\s+(?:\w+\s+)?)\btranslat|(?<!אל\s+(?:\S+\s+)?)(?:תרגמ|תרגום)/i.test(selection.prefix);
+  // "Don’t translate anything", "without translating", "אל תתרגמו" ask for the opposite.
+  const translating = /(?<!\b(?:not|never|don't|without|no need to)\s+(?:\w+\s+)?)\btranslat|(?<!(?:אל|בלי|לא|ללא)\s+(?:\S+\s+)?)(?<!\S)\S*(?:תרגמ|תרגום)/i.test(selection.prefix.replace(/[’‘]/g, "'"));
   const blankLines = selection.structured || translating ? [] : body.filter(b => hyperOfficeBlankSpans(b.text).length>0);
   // A request for the blanks only fills them, also after a creation proposal was answered with this template.
   const fillOnly = blankLines.length>0 && hyperOfficeFillOnly(selection.prefix);
