@@ -75,35 +75,40 @@ export function hyperBotsSanitizeTraceText(value: string, maxLen = HYPER_BOTS_MA
 }
 
 type PatchFileVerb = 'edited' | 'created' | 'deleted' | 'moved';
+const PATCH_NEWLINE = /\r\n|\n|\r/;
 
-/** What the patch does to its first file, read by the same parser that applies it; a patch it rejects never ran, so it gets no verb. */
-function patchFileVerb(patch: string): PatchFileVerb | undefined {
+function patchOperations(patch: string) {
   try {
-    const first = hyperBotParsePatch(patch)[0];
-    if (!first) return undefined;
-    if (first.kind === 'add') return 'created';
-    if (first.kind === 'delete') return 'deleted';
-    return first.moveTo ? 'moved' : 'edited';
+    return hyperBotParsePatch(patch);
   } catch {
     return undefined;
   }
 }
 
-/** `fileVerb`: what the patch does to its first file, so a finished step still says deleted or moved (and offers no preview). */
+/**
+ * Files and `fileVerb` (what the patch does to its first file) come from the same parser that applies the patch, so a
+ * finished step names the files it really touched and still says deleted or moved (and offers no preview). A patch that
+ * parser rejects never ran: it gets no verb, and its names come from a plain scan of the header lines.
+ */
 function patchFilesFromText(patch: string): { files: string[]; addedLines: number; removedLines: number; fileVerb?: PatchFileVerb } {
-  const files: string[] = [];
+  const scanned: string[] = [];
   let addedLines = 0, removedLines = 0;
-  for (const line of patch.split(/\r?\n/)) {
+  for (const line of patch.split(PATCH_NEWLINE)) {
     const header = /^\*\*\* (Update|Add|Delete) File:\s*(.+)$/.exec(line.trim());
     if (header?.[2]) {
-      const name = header[2].trim();
-      if (name && !files.includes(name)) files.push(name);
+      scanned.push(header[2].trim());
       continue;
     }
     if (line.startsWith('+') && !line.startsWith('+++')) addedLines++;
     else if (line.startsWith('-') && !line.startsWith('---')) removedLines++;
   }
-  const fileVerb = patchFileVerb(patch);
+  const operations = patchOperations(patch);
+  const files = [...new Set((operations?.map(operation => operation.name) ?? scanned).filter(Boolean))];
+  const first = operations?.[0];
+  const fileVerb: PatchFileVerb | undefined = !first ? undefined
+    : first.kind === 'add' ? 'created'
+      : first.kind === 'delete' ? 'deleted'
+        : first.moveTo ? 'moved' : 'edited';
   return { files, addedLines, removedLines, ...(fileVerb && { fileVerb }) };
 }
 

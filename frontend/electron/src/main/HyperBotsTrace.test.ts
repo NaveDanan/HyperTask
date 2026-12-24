@@ -59,6 +59,8 @@ describe('HyperBots trace sanitization and target extraction', () => {
     expect(hyperBotsSanitizeTraceArgs('bot_apply_patch', { patch: '*** Begin Patch\n  *** Update File: a.md\n  *** Move to: b.md\n*** End Patch' })).toMatchObject({ files: ['a.md'], fileVerb: 'moved' });
     // A patch the applier rejects never ran, so it gets no verb and no preview link.
     expect(hyperBotsSanitizeTraceArgs('bot_apply_patch', { patch: '*** Update File: a.md\n+x' })).not.toHaveProperty('fileVerb');
+    // A lone carriage return is a line break to the applier too, so the names and verb match what it did.
+    expect(hyperBotsSanitizeTraceArgs('bot_apply_patch', { patch: '*** Begin Patch\r*** Add File: a.md\n+x\n*** Delete File: b.md\n*** End Patch' })).toMatchObject({ files: ['a.md', 'b.md'], fileVerb: 'created' });
 
     expect(hyperBotsSanitizeTraceArgs('bot_create_file', {
       name: 'Q4-Launch-Audit.md',
