@@ -47,7 +47,10 @@ function report(error: unknown) {
 /** Background removal on this computer: a PNG of the same size with a transparent background. Rejects after a message. */
 export async function hyperRemoveBackground(source: unknown): Promise<Blob> {
   try {
-    const data = await hyperFileBlob(source, 'image.png').catch(() => { throw failure('unsupportedImage'); });
+    // A coded refusal (for example a kept file that is gone) keeps its code; anything else was not an image.
+    const data = await hyperFileBlob(source, 'image.png').catch(error => {
+      throw typeof (error as { code?: unknown } | null)?.code === 'string' ? error : failure('unsupportedImage');
+    });
     const result = await hyperInvoke<{ data?: unknown } | null>('vision.cutout', { data });
     if (!(result?.data instanceof Blob)) throw failure('failed');
     return result.data;

@@ -38,3 +38,11 @@ it('says why for other failures, then rejects', async () => {
   await expect(hyperRemoveBackground(image())).rejects.toMatchObject({ code: 'failed' });
   expect(toast).toHaveBeenCalledTimes(6);
 });
+
+it('keeps the code of a file that could not be read, and calls anything else not an image', async () => {
+  invoke.mockResolvedValueOnce({ data: null });
+  await expect(hyperRemoveBackground({ id: 'gone', name: 'cat.png', attached: false })).rejects.toMatchObject({ code: 'notFound' });
+  await expect(hyperRemoveBackground(42)).rejects.toMatchObject({ code: 'unsupportedImage' });
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(invoke).toHaveBeenCalledWith('library.get', { id: 'gone' }, undefined);
+});

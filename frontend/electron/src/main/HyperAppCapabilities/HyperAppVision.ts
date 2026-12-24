@@ -115,7 +115,12 @@ export class HyperVisionModels {
   /** Whether the model is here and whole. Its hash is checked once per process (again if the file changes). */
   async ready(): Promise<boolean> {
     const stat = await fsp.stat(this.file).catch(() => null);
-    if (!stat?.isFile() || stat.size !== this.spec.size) return false;
+    if (!stat?.isFile()) return false;
+    if (stat.size !== this.spec.size) {
+      log('the background removal model was damaged; it is removed');
+      await fsp.rm(this.file, { force: true }).catch(() => {});
+      return false;
+    }
     const key = `${stat.size}:${stat.mtimeMs}:${stat.ino}`;
     if (this.checked?.key !== key) {
       const ok = sha256(createReadStream(this.file)).then(async hash => {

@@ -197,6 +197,9 @@ describe('HyperVisionModels', () => {
     await fsp.writeFile(store.file, Buffer.from(modelBytes).fill(0x43, 0, 1));
     expect(await store.ready()).toBe(false);
     expect(existsSync(store.file)).toBe(false);
+    await fsp.writeFile(store.file, modelBytes.subarray(1));
+    expect(await store.ready()).toBe(false);
+    expect(existsSync(store.file)).toBe(false);
     await store.sweep();
     expect(await left()).toEqual([]);
     const full = new HyperVisionModels(path.join(dir, 'models'), vi.fn() as unknown as typeof fetch, spec, async () => spec.size);
