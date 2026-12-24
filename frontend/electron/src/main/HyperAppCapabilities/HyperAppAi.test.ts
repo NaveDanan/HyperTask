@@ -15,7 +15,7 @@ describe('the request size', () => {
   it('lets the largest request the limits allow through in any script (3 UTF-8 bytes a character)', () => {
     const wide = (count: number) => '文'.repeat(count);
     const shape = Object.fromEntries(Array.from({ length: HYPER_APP_AI_LIMITS.shapeFields }, (_, index) => [
-      `${wide(59)}${index % 10}`.slice(0, 60), Array.from({ length: HYPER_APP_AI_LIMITS.choices }, () => wide(60)).join('|'),
+      `${wide(58)}${String(index).padStart(2, '0')}`, Array.from({ length: HYPER_APP_AI_LIMITS.choices }, () => wide(60)).join('|'),
     ]));
     expect(hyperAppAiShape.safeParse(shape).success).toBe(true);
     const args = { prompt: wide(HYPER_APP_AI_LIMITS.prompt), input: wide(HYPER_APP_AI_LIMITS.input - 2), shape };

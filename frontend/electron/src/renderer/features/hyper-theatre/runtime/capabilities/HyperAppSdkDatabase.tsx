@@ -200,6 +200,12 @@ async function writeRows(table: string, ops: Record<string, unknown>[], started 
     }
     await flush();
   } catch (error) {
+    const field = hyperErrorCode(error) === 'badValue' ? nested(batch) : null;
+    if (field !== null) {
+      const detail = `Database table "${table}": field "${field}" holds a record or a list of records, which no field type takes: keep text, numbers, dates, true/false or a list of text or numbers in a field, and put a list of records in its own table with this row's id in a field`;
+      hyperRecord('runtime-error', detail);
+      console.error(`[hyper] ${detail}`);
+    }
     throw Object.assign(error instanceof Error ? error : coded('failed'), { written: era === started ? ids : [] });
   } finally { changed(table); }
   return ids;
@@ -254,14 +260,9 @@ export function useTable<T = Record<string, unknown>>(name: string, options: Hyp
     const declaredFields = JSON.parse(fieldsKey) as Record<string, unknown>;
     /** Writes after the table's earlier changes; a change asked for before Save app, Cancel or Delete data is dropped. */
     const write = async (ops: Record<string, unknown>[], started = era) => {
+      if (era !== started) return null;
       try { await ensure(table, declaredFields, latest.current.seed); } catch (error) { report(error, table, true); return null; }
       try { return await writeRows(table, ops, started); } catch (error) {
-        const field = hyperErrorCode(error) === 'badValue' ? nested(ops) : null;
-        if (field !== null) {
-          const detail = `Database table "${table}": field "${field}" holds a record or a list of records, which no field type takes: keep text, numbers, dates, true/false or a list of text or numbers in a field, and put a list of records in its own table with this row's id in a field`;
-          hyperRecord('runtime-error', detail);
-          console.error(`[hyper] ${detail}`);
-        }
         // Earlier batches of a large addMany stay saved: say how many, and resolve their ids.
         const written = (error as { written?: string[] }).written ?? [];
         report(error, table, true, written.length);

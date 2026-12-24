@@ -298,3 +298,45 @@ it('reports a record or a list of records stored in one field as a mistake in th
   await act(async () => { id = await bills.addMany([{ vendor: 'B', lines: [] }, { vendor: 'C', lines: ['x'] }] as never) as never; });
   expect(id).toHaveLength(2);
 });
+
+it('drops queued changes quietly once the whole database changed, without a burst of reads', async () => {
+  const { useTable, overlay } = await sdk();
+  const invoke = (window as any).hyper.invoke;
+  let open = 0, refused = 0;
+  (window as any).hyper.invoke = async (method: string, args: any) => {
+    if (open >= 32) { refused++; throw Object.assign(new Error('busy'), { code: 'busy' }); }
+    open++;
+    try { await new Promise(resolve => setTimeout(resolve, 0)); return await invoke(method, args); } finally { open--; }
+  };
+  let table!: HyperTable<{ n: number }>;
+  function App() {
+    table = useTable('items', { fields: { n: 'number' } });
+    return null;
+  }
+  act(() => root.render(<App />));
+  await settle();
+  let ids: (string | null)[] = [];
+  await act(async () => {
+    const pending = Array.from({ length: 40 }, (_, n) => table.add({ n }));
+    // Delete data finishes while the first add is on its way.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    for (const listener of listeners.get('db.changed') ?? []) listener({ table: null });
+    ids = await Promise.all(pending);
+  });
+  await settle();
+  expect(ids.filter(Boolean).length).toBeLessThanOrEqual(1);
+  expect(refused).toBe(0);
+  expect(calls.filter(call => call.method === 'db.write')).toHaveLength(ids.filter(Boolean).length || 1);
+  expect(overlay.toasts.some(toast => /busy/.test(toast.text))).toBe(false);
+});
+
+it('reports records in a field of the seed too', async () => {
+  const { useTable, report } = await sdk();
+  function App() {
+    useTable('bills', { fields: { vendor: 'text' }, seed: [{ vendor: 'Acme', lines: [{ item: 'Pens' }] }] as never });
+    return null;
+  }
+  act(() => root.render(<App />));
+  await settle();
+  expect(report().errors).toContainEqual(expect.objectContaining({ code: 'runtime-error', detail: expect.stringContaining('field "lines"') }));
+});
