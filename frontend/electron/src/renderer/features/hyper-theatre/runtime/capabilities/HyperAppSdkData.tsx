@@ -1,2 +1,170 @@
-/** SDK exports of the data capability (docs/HYPER_CAPABILITIES.md). Not built yet. */
-export const sdk: Record<string, unknown> = {};
+import * as React from 'react';
+import { hyperToast } from '../HyperTheatreOverlayStore';
+import { hyperHebrew } from '../HyperTheatreState';
+import { hyperErrorCode, hyperInvoke, hyperInvokeToast, hyperOn } from './HyperAppInvoke';
+
+/**
+ * SDK of the data capability (docs/HYPER_CAPABILITIES.md): the person's HyperTask tasks, events, projects and
+ * contacts. Nothing here throws: a refusal or a failure gives empty items, 0 or false, after a message.
+ */
+
+type Kind = 'tasks' | 'events' | 'projects' | 'contacts';
+/** Pages of 100 are read until this many items; a hook is for what an app shows, not for exporting everything. */
+const MAX_ITEMS = 500, PAGE = 100, BATCH = 25;
+
+const STRINGS = {
+  en: {
+    readFailed: 'Could not read your HyperTask data.', writeFailed: 'Could not change your HyperTask data.',
+    unavailable: 'HyperTask data is not available here. Open the workspace this app belongs to.',
+    notChanged: 'Nothing was changed in HyperTask.', simulated: 'The app is being edited, so nothing was changed in HyperTask.',
+    partial: 'Some changes could not be made: {count}.',
+  },
+  he: {
+    readFailed: 'לא ניתן לקרוא את נתוני HyperTask שלך.', writeFailed: 'לא ניתן לשנות את נתוני HyperTask שלך.',
+    unavailable: 'נתוני HyperTask לא זמינים כאן. צריך לפתוח את סביבת העבודה שהאפליקציה הזו שייכת אליה.',
+    notChanged: 'שום דבר לא השתנה ב-HyperTask.', simulated: 'האפליקציה בעריכה, ולכן שום דבר לא השתנה ב-HyperTask.',
+    partial: 'חלק מהשינויים לא בוצעו: {count}.',
+  },
+} as const;
+const text = (key: keyof typeof STRINGS.en, count?: number) => STRINGS[hyperHebrew() ? 'he' : 'en'][key].replace('{count}', String(count ?? ''));
+function failure(error: unknown, fallback: 'readFailed' | 'writeFailed') {
+  const code = hyperErrorCode(error);
+  if (code === 'cancelled') return;
+  if (code === 'unavailable') hyperToast(text('unavailable'));
+  else if (code === 'denied' && fallback === 'writeFailed') hyperToast(text('notChanged'));
+  else if (code === 'failed' || !hyperInvokeToast(error)) hyperToast(text(fallback), { tone: 'danger' });
+}
+
+// Text is sent as the person will read it on the card: one line for titles, no hidden or direction characters,
+// and no coworker mention markup.
+const HIDDEN = /[\p{Bidi_Control}\u200B-\u200D\u2028\u2029\uFEFF]|(?![\t\n\r])\p{Cc}/gu;
+const plain = (value: unknown, max: number) => String(value ?? '').replace(HIDDEN, '').replace(/@\[/g, '@ [').slice(0, max);
+const oneLine = (value: unknown, max: number) => plain(value, max * 2).replace(/\s+/g, ' ').trim().slice(0, max);
+const optional = (value: unknown, max: number) => value === undefined || value === null ? undefined : oneLine(value, max) || undefined;
+const idOf = (value: unknown) => typeof value === 'string' && /^[\w-]+(?::[\w-]+)?$/.test(value) && value.length <= 300 ? value : undefined;
+const compact = <T extends Record<string, unknown>>(value: T) => Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T;
+
+/** A date-time as ISO text: a Date, a timestamp, an ISO string, or a `YYYY-MM-DD` day (local midnight). */
+function iso(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const day = typeof value === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim()) : null;
+  const date = day ? new Date(+day[1]!, +day[2]! - 1, +day[3]!) : value instanceof Date ? value : new Date(value as string | number);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
+}
+
+export interface HyperDataState<T> { items: T[]; ready: boolean; blocked: boolean; reload(): void }
+
+/** Reads one kind page by page; reloads after a write from any window of this app. */
+function useHyperData<T>(kind: Kind, args: Record<string, unknown>): HyperDataState<T> {
+  const key = JSON.stringify(compact(args));
+  const [state, setState] = React.useState<{ items: T[]; ready: boolean; blocked: boolean }>({ items: [], ready: false, blocked: false });
+  const [version, setVersion] = React.useState(0);
+  const reload = React.useCallback(() => setVersion(value => value + 1), []);
+  React.useEffect(() => hyperOn('data.changed', data => {
+    const kinds = (data as { kinds?: unknown } | null)?.kinds;
+    if (Array.isArray(kinds) && kinds.includes(kind)) reload();
+  }), [kind, reload]);
+  React.useEffect(() => {
+    const controller = new AbortController();
+    void (async () => {
+      const items: T[] = [];
+      let offset: number | null = 0;
+      try {
+        while (offset !== null && items.length < MAX_ITEMS) {
+          const page: { items?: unknown; nextOffset?: unknown } | null = await hyperInvoke('data.read', { kind, ...JSON.parse(key), offset, limit: PAGE }, { signal: controller.signal });
+          if (Array.isArray(page?.items)) items.push(...page.items as T[]);
+          offset = typeof page?.nextOffset === 'number' && page.nextOffset > offset ? page.nextOffset : null;
+        }
+        if (!controller.signal.aborted) setState({ items: items.slice(0, MAX_ITEMS), ready: true, blocked: false });
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (hyperErrorCode(error) === 'denied') { setState({ items: [], ready: true, blocked: true }); return; }
+        setState(previous => ({ ...previous, ready: true }));
+        failure(error, 'readFailed');
+      }
+    })();
+    return () => controller.abort();
+  }, [kind, key, version]);
+  return React.useMemo(() => ({ ...state, reload }), [state, reload]);
+}
+
+export interface HyperTask { id: string; title: string; status: string | null; done: boolean; due: string; projectId: string | null; assignees: string[] }
+export interface HyperEvent { id: string; title: string; start: string; end: string; allDay: boolean; projectId: string | null }
+export interface HyperProject { id: string; name: string }
+export interface HyperContact { id: string; name: string; email: string; phone: string; company: string; jobTitle: string; department: string }
+
+export function useHyperTasks(options?: { query?: unknown; projectId?: unknown }) {
+  return useHyperData<HyperTask>('tasks', { query: optional(options?.query, 200), projectId: idOf(options?.projectId) });
+}
+export function useHyperEvents(options?: { from?: unknown; to?: unknown; query?: unknown; projectId?: unknown }) {
+  // Without dates: from today for a month.
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const from = iso(options?.from) ?? today.toISOString();
+  let to = iso(options?.to) ?? new Date(today.getFullYear(), today.getMonth(), today.getDate() + 31).toISOString();
+  if (Date.parse(to) <= Date.parse(from)) to = new Date(Date.parse(from) + 86_400_000).toISOString();
+  return useHyperData<HyperEvent>('events', { from, to, query: optional(options?.query, 200), projectId: idOf(options?.projectId) });
+}
+export function useHyperProjects() {
+  return useHyperData<HyperProject>('projects', {});
+}
+export function useHyperContacts(query?: unknown) {
+  return useHyperData<HyperContact>('contacts', { query: optional(query, 200) });
+}
+
+/** Sends changes in batches of 25 (one confirmation each) and returns how many were made. */
+async function write(changes: Record<string, unknown>[], skipped: number): Promise<number> {
+  let applied = 0, failed = skipped, simulated = false;
+  for (let start = 0; start < changes.length; start += BATCH) {
+    const chunk = changes.slice(start, start + BATCH);
+    try {
+      const result = await hyperInvoke<{ applied?: unknown; failed?: unknown; simulated?: unknown } | null>('data.write', { changes: chunk });
+      applied += Array.isArray(result?.applied) ? result.applied.length : 0;
+      failed += Array.isArray(result?.failed) ? result.failed.length : 0;
+      simulated ||= result?.simulated === true;
+    } catch (error) {
+      // A refusal or a failure stops the remaining batches: the person answered for this write.
+      failure(error, 'writeFailed');
+      return applied;
+    }
+  }
+  if (simulated) hyperToast(text('simulated'));
+  if (failed) hyperToast(text('partial', failed), { tone: 'danger' });
+  return applied;
+}
+const list = (value: unknown) => Array.isArray(value) ? value : value && typeof value === 'object' ? [value] : [];
+
+export async function addTasks(tasks: unknown): Promise<number> {
+  const items = list(tasks) as Record<string, unknown>[];
+  const changes = items.map(task => compact({
+    type: 'task.create', title: oneLine(task?.title, 300), description: task?.description === undefined ? undefined : plain(task.description, 4000),
+    status: optional(task?.status, 100), projectId: idOf(task?.projectId),
+  })).filter(change => change.title);
+  if (!changes.length) return 0;
+  return write(changes, items.length - changes.length);
+}
+export async function updateTask(id: unknown, patch: unknown): Promise<boolean> {
+  const value = (patch ?? {}) as Record<string, unknown>, task = idOf(id);
+  const change = compact({
+    type: 'task.update', id: task, title: value.title === undefined ? undefined : oneLine(value.title, 300) || undefined,
+    description: value.description === undefined ? undefined : plain(value.description, 4000), status: optional(value.status, 100),
+  });
+  if (!task || Object.keys(change).length < 3) return false;
+  return await write([change], 0) === 1;
+}
+export async function addEvents(events: unknown): Promise<number> {
+  const items = list(events) as Record<string, unknown>[];
+  const changes = items.map(event => {
+    const start = iso(event?.start), end = iso(event?.end);
+    return compact({
+      type: 'event.create', title: oneLine(event?.title, 300), start, end: end && start && Date.parse(end) >= Date.parse(start) ? end : undefined,
+      allDay: typeof event?.allDay === 'boolean' ? event.allDay : undefined, description: event?.description === undefined ? undefined : plain(event.description, 4000),
+      projectId: idOf(event?.projectId),
+    });
+  }).filter(change => change.title && change.start);
+  if (!changes.length) return 0;
+  return write(changes, items.length - changes.length);
+}
+
+export const sdk: Record<string, unknown> = {
+  useHyperTasks, useHyperEvents, useHyperProjects, useHyperContacts, addTasks, updateTask, addEvents,
+};

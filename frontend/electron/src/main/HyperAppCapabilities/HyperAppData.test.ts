@@ -1,0 +1,308 @@
+import { randomUUID } from 'node:crypto';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { HyperAppCallReply, HyperAppCapabilityEvent } from '@shared/HyperAppCapabilities/HyperAppCapability';
+import { hyperAppData } from '@shared/HyperAppCapabilities/HyperAppDataContract';
+import { HyperBotsToolError } from '../HyperBotsRuntime';
+import { createHyperAppData, type HyperAppDataBackend } from './HyperAppData';
+import { createHyperAppHost, type HyperAppSender } from './HyperAppHost';
+import type { HyperAppCall, HyperAppServices } from './HyperAppMain';
+
+let support: string;
+beforeEach(async () => { support = await fsp.mkdtemp(path.join(os.tmpdir(), 'hyper-app-data-')); });
+afterEach(() => fsp.rm(support, { recursive: true, force: true }));
+
+const contact = {
+  id: 'c1', workspaceId: 'w', userId: null, displayName: 'Dana Levi', email: 'dana@work.example', personalEmail: 'dana@home.example',
+  workPhone: '03-555', personalPhone: '050-555', company: 'Example', jobTitle: 'Controller', department: 'Finance', office: 'TLV',
+  birthday: '1990-01-01', links: [], tags: [], avatarUrl: '', source: 'manual', favorite: false, notes: 'private note', createdBy: '', createdAt: '', updatedAt: '', projectIds: [],
+};
+
+function fakeBackend() {
+  let workspace = 'w';
+  const backend = {
+    setWorkspace: (value: string) => { workspace = value; },
+    workspace: vi.fn(async () => workspace),
+    due: vi.fn(async (_viewId: string, rowIds: string[]) => new Map(rowIds.map(rowId => [rowId, '2027-01-05']))),
+    contacts: vi.fn(async () => [contact]),
+    tasks: {
+      search: vi.fn(async () => ({
+        viewId: 'general', nextOffset: 2, tasks: [
+          { rowId: 'r1', title: 'Board task', description: 'not for apps', status: 'Done', assignees: [{ name: 'Dana', email: 'd@x' }], viewId: 'board1', project: { id: 'p1', name: 'Finance' }, generalOwn: false },
+          { rowId: 'r2', title: 'Gantt task', description: '', status: null, assignees: [], startDate: '2027-01-01', endDate: '2027-01-09', viewId: 'gantt1', project: null, generalOwn: true },
+        ],
+      })),
+      searchEvents: vi.fn(async () => ({ viewId: 'cal', nextOffset: null, events: [{ rowId: 'e1', title: 'Meet', description: 'x', start: '2027-01-01T09:00:00.000Z', end: '2027-01-01T10:00:00.000Z', allDay: false, viewId: 'cal', project: null, generalOwn: true }] })),
+      listProjects: vi.fn(async () => ({ projects: [{ projectId: 'p1', name: 'Finance', path: 'Finance', views: [{ viewId: 'cal1', kind: 'calendar', path: '' }, { viewId: 'board1', kind: 'board', path: '' }] }] })),
+      bind: vi.fn(async (input: { viewId?: string; rowId?: string }) => {
+        if (input.rowId === 'gone') throw new HyperBotsToolError('refused', 'That task is no longer in the selected view.');
+        return { destination: input.viewId ? 'Finance · Kanban' : 'General / Hyper-Kanban', fingerprint: 'fp-' + (input.viewId ?? 'general') + (input.rowId ? ':' + input.rowId : ''), ...(input.rowId ? { card: [{ label: 'Existing task', value: 'Old title' }] } : {}) };
+      }),
+      bindEvent: vi.fn(async (input: { viewId?: string }) => ({ destination: input.viewId ? 'Finance / Calendar' : 'General / Hyper-Event', fingerprint: 'fp-event' })),
+      create: vi.fn(async (input: { viewId?: string }) => ({ viewId: input.viewId ?? 'general', view: 'board', task: { rowId: 'new1' } })),
+      update: vi.fn(async (input: { viewId: string; rowId: string }) => ({ viewId: input.viewId, task: { rowId: input.rowId } })),
+      createEvent: vi.fn(async () => ({ viewId: 'cal', event: { rowId: 'ev1' } })),
+    },
+  };
+  return backend;
+}
+type Fake = ReturnType<typeof fakeBackend>;
+
+function setup(backend: Fake = fakeBackend(), identity: { key: string } | null = { key: 'user-1' }) {
+  const events: HyperAppCapabilityEvent[] = [];
+  const sender: HyperAppSender = { id: 1, send: (_channel, event) => { events.push(event as HyperAppCapabilityEvent); }, isDestroyed: () => false };
+  const services = { supportDirectory: support, botIdentity: async () => identity } as unknown as HyperAppServices;
+  const host = createHyperAppHost({
+    modules: [{ contract: hyperAppData, create: (s: HyperAppServices) => createHyperAppData(s, () => backend as unknown as HyperAppDataBackend) }],
+    services, trusted: { isTrustedSender: () => true }, identity: async () => ({ authType: 1, userId: '1', workspaceId: 'w' }), log: () => {},
+  });
+  const op = (raw: object) => host.handle({ sender }, raw) as Promise<{ ok: boolean; value: any }>;
+  const appId = randomUUID();
+  let session: string | undefined;
+  const open = async () => session ??= (await op({ op: 'open', appId, name: 'Test', workspaceId: 'w', locale: 'en-US' })).value.session;
+  const asks = () => events.filter((event): event is Extract<HyperAppCapabilityEvent, { type: 'ask' }> => event.type === 'ask');
+  return {
+    backend, events, asks,
+    async call(method: string, args: object, extra: object = {}) {
+      const id = await open();
+      return op({ op: 'call', session: id, id: randomUUID(), mode: 'saved', method, args, blobs: [], gestureAgeMs: 10, ...extra }) as unknown as Promise<HyperAppCallReply>;
+    },
+    /** Answers the next card once it is shown. */
+    async answer(answer: 'allow' | 'deny' | 'dismiss', count = asks().length + 1) {
+      await vi.waitFor(() => expect(asks().length).toBe(count));
+      await op({ op: 'answer', session: await open(), ask: asks().at(-1)!.ask, answer });
+      return asks().at(-1)!.card;
+    },
+  };
+}
+
+describe('data.read', () => {
+  it('asks once per kind, then returns tasks without their descriptions', async () => {
+    const t = setup();
+    const reply = t.call('data.read', { kind: 'tasks' });
+    const card = await t.answer('allow');
+    expect(card.title).toEqual({ key: 'hyperApps.cap.data.read.tasks.title' });
+    expect(card.warning).toBeUndefined();
+    expect(await reply).toEqual({
+      ok: true, blobs: [], value: {
+        nextOffset: 2, items: [
+          { id: 'board1:r1', title: 'Board task', status: 'Done', done: true, due: '2027-01-05', projectId: 'p1', assignees: ['Dana'] },
+          { id: 'gantt1:r2', title: 'Gantt task', status: null, done: false, due: '2027-01-09', projectId: null, assignees: [] },
+        ],
+      },
+    });
+    // Only board tasks read the due column; Gantt tasks have their end date.
+    expect(t.backend.due).toHaveBeenCalledWith('board1', ['r1'], expect.anything());
+    expect(t.backend.due).toHaveBeenCalledTimes(1);
+    expect(await t.call('data.read', { kind: 'tasks', query: 'board', offset: 2, limit: 10 })).toMatchObject({ ok: true });
+    expect(t.backend.tasks.search).toHaveBeenLastCalledWith({ query: 'board', offset: 2, limit: 10 }, expect.anything(), undefined, true);
+    expect(t.asks()).toHaveLength(1);
+    // Another kind is another question.
+    const events = t.call('data.read', { kind: 'events', from: '2027-01-01T00:00:00Z', to: '2027-02-01T00:00:00Z' });
+    expect((await t.answer('allow')).title).toEqual({ key: 'hyperApps.cap.data.read.events.title' });
+    expect(await events).toMatchObject({ ok: true, value: { items: [{ id: 'cal:e1', title: 'Meet', start: '2027-01-01T09:00:00.000Z', end: '2027-01-01T10:00:00.000Z', allDay: false, projectId: null }], nextOffset: null } });
+    expect(t.backend.tasks.searchEvents).toHaveBeenCalledWith({ start: '2027-01-01T00:00:00Z', end: '2027-02-01T00:00:00Z', offset: 0, limit: 50 }, expect.anything());
+  });
+
+  it('remembers a refusal', async () => {
+    const t = setup();
+    const reply = t.call('data.read', { kind: 'projects' });
+    await t.answer('deny');
+    expect(await reply).toEqual({ ok: false, error: 'denied' });
+    expect(await t.call('data.read', { kind: 'projects' })).toEqual({ ok: false, error: 'denied' });
+    expect(t.asks()).toHaveLength(1);
+    expect(t.backend.tasks.listProjects).not.toHaveBeenCalled();
+  });
+
+  it('gives contacts only their work details', async () => {
+    const t = setup();
+    const reply = t.call('data.read', { kind: 'contacts', query: 'dana' });
+    await t.answer('allow');
+    const value = (await reply as { value: { items: object[] } }).value;
+    expect(value.items).toEqual([{ id: 'c1', name: 'Dana Levi', email: 'dana@work.example', phone: '03-555', company: 'Example', jobTitle: 'Controller', department: 'Finance' }]);
+    expect(JSON.stringify(value)).not.toMatch(/home|050|1990|private|TLV/);
+    expect(t.backend.contacts).toHaveBeenCalledWith('w', 'dana');
+  });
+
+  it('pages projects and reads a project through its own views', async () => {
+    const t = setup();
+    const reply = t.call('data.read', { kind: 'projects', limit: 1 });
+    await t.answer('allow');
+    expect(await reply).toMatchObject({ value: { items: [{ id: 'p1', name: 'Finance' }], nextOffset: null } });
+    const tasks = t.call('data.read', { kind: 'tasks', projectId: 'p1' });
+    await t.answer('allow', 2);
+    expect(await tasks).toMatchObject({ ok: true, value: { items: [{ projectId: 'p1' }, { projectId: 'p1' }] } });
+    expect(t.backend.tasks.search).toHaveBeenLastCalledWith(expect.objectContaining({ viewId: 'board1' }), expect.anything(), undefined, true);
+    expect(await t.call('data.read', { kind: 'tasks', projectId: 'unknown' })).toEqual({ ok: true, blobs: [], value: { items: [], nextOffset: null } });
+  });
+
+  it('reads nothing when the account has another workspace open, before or during the read', async () => {
+    const t = setup();
+    const first = t.call('data.read', { kind: 'projects' });
+    await t.answer('allow');
+    await first;
+    t.backend.setWorkspace('other');
+    expect(await t.call('data.read', { kind: 'projects' })).toEqual({ ok: false, error: 'unavailable' });
+    t.backend.setWorkspace('w');
+    t.backend.tasks.listProjects.mockImplementationOnce(async () => { t.backend.setWorkspace('other'); return { projects: [] }; });
+    expect(await t.call('data.read', { kind: 'projects' })).toEqual({ ok: false, error: 'unavailable' });
+    const signedOut = setup(fakeBackend(), null);
+    const reply = signedOut.call('data.read', { kind: 'projects' });
+    await signedOut.answer('allow');
+    expect(await reply).toEqual({ ok: false, error: 'unavailable' });
+  });
+
+  it('is refused in a build preview and reads for real while the app is being edited', async () => {
+    const t = setup();
+    expect(await t.call('data.read', { kind: 'tasks' }, { mode: 'preview' })).toEqual({ ok: false, error: 'notInPreview' });
+    const reply = t.call('data.read', { kind: 'tasks' }, { mode: 'draft' });
+    await t.answer('allow');
+    expect(await reply).toMatchObject({ ok: true, value: { items: [{ id: 'board1:r1' }, { id: 'gantt1:r2' }] } });
+  });
+});
+
+describe('data.write', () => {
+  const task = { type: 'task.create' as const, title: 'Call the supplier', description: 'Ask about:\n- price\n- delivery', status: 'Doing' };
+
+  it('shows the destination and the full text, then writes exactly that, asking every time', async () => {
+    const t = setup();
+    const reply = t.call('data.write', { changes: [task, { type: 'task.update', id: 'board1:r1', title: 'New title', description: '' }] });
+    const card = await t.answer('allow');
+    expect(card.title).toEqual({ key: 'hyperApps.cap.data.write.title', values: { count: 2 } });
+    expect(card.allow).toEqual({ key: 'hyperApps.cap.data.write.allow' });
+    expect(card.rows).toEqual([
+      { label: { key: 'hyperApps.cap.data.row.newTask', values: { to: 'General / Hyper-Kanban' } }, value: 'Call the supplier' },
+      { label: { key: 'hyperApps.cap.data.field.status' }, value: 'Doing' },
+      { label: { key: 'hyperApps.cap.data.field.description' }, value: 'Ask about:\n- price\n- delivery' },
+      { label: { key: 'hyperApps.cap.data.row.editTask', values: { to: 'Finance · Kanban' } }, value: 'Old title' },
+      { label: { key: 'hyperApps.cap.data.field.newTitle' }, value: 'New title' },
+      { label: { key: 'hyperApps.cap.data.field.descriptionCleared' }, value: '—' },
+    ]);
+    expect(await reply).toEqual({ ok: true, blobs: [], value: { applied: [{ index: 0, id: 'general:new1' }, { index: 1, id: 'board1:r1' }], failed: [] } });
+    expect(t.backend.tasks.create).toHaveBeenCalledWith({ title: 'Call the supplier', description: 'Ask about:\n- price\n- delivery', status: 'Doing' }, expect.anything(), 'fp-general');
+    expect(t.backend.tasks.update).toHaveBeenCalledWith({ viewId: 'board1', rowId: 'r1', title: 'New title', description: '' }, expect.anything(), 'fp-board1:r1');
+    expect(t.events).toContainEqual(expect.objectContaining({ type: 'event', event: 'data.changed', data: { kinds: ['tasks'] } }));
+    // The next write asks again.
+    const again = t.call('data.write', { changes: [task] });
+    await t.answer('deny', 2);
+    expect(await again).toEqual({ ok: false, error: 'denied' });
+    expect(t.backend.tasks.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes the plan the card showed, never the arguments handed to run', async () => {
+    const backend = fakeBackend();
+    const main = createHyperAppData({ botIdentity: async () => ({ key: 'user-1' }) } as unknown as HyperAppServices, () => backend as unknown as HyperAppDataBackend);
+    const call = { workspaceId: 'w', locale: 'en-US', signal: new AbortController().signal, granted: () => [], emit: vi.fn() } as unknown as HyperAppCall;
+    const need = await (main.handlers['data.write'].permission as Function)({ changes: [task] }, call);
+    await main.handlers['data.write'].run({ changes: [{ ...task, title: 'Something else' }] }, call, need.prepared);
+    expect(backend.tasks.create).toHaveBeenCalledWith(expect.objectContaining({ title: 'Call the supplier' }), expect.anything(), 'fp-general');
+  });
+
+  it('needs a recent click and writes nothing without one', async () => {
+    const t = setup();
+    expect(await t.call('data.write', { changes: [task] }, { gestureAgeMs: undefined })).toEqual({ ok: false, error: 'needsClick' });
+    expect(await t.call('data.write', { changes: [task] }, { gestureAgeMs: 400_000 })).toEqual({ ok: false, error: 'needsClick' });
+    expect(t.asks()).toHaveLength(0);
+    expect(t.backend.tasks.create).not.toHaveBeenCalled();
+  });
+
+  it('only simulates while the app is being edited, and is refused in a build preview', async () => {
+    const t = setup();
+    expect(await t.call('data.write', { changes: [task, task] }, { mode: 'draft' })).toEqual({ ok: true, blobs: [], value: { applied: [{ index: 0, id: 'draft:0' }, { index: 1, id: 'draft:1' }], failed: [], simulated: true } });
+    expect(await t.call('data.write', { changes: [task] }, { mode: 'preview' })).toEqual({ ok: false, error: 'notInPreview' });
+    expect(t.asks()).toHaveLength(0);
+    expect(t.backend.tasks.bind).not.toHaveBeenCalled();
+    expect(t.backend.tasks.create).not.toHaveBeenCalled();
+  });
+
+  it('leaves out changes that cannot be made, and says so', async () => {
+    const t = setup();
+    const reply = t.call('data.write', { changes: [{ type: 'task.update', id: 'board1:gone', status: 'Done' }, task, { ...task, projectId: 'no-such-project' }] });
+    const card = await t.answer('allow');
+    expect(card.title.values).toEqual({ count: 1 });
+    expect(card.body).toContainEqual({ key: 'hyperApps.cap.data.write.skipped', values: { count: 2 } });
+    expect(await reply).toMatchObject({ value: { applied: [{ index: 1 }], failed: [{ index: 0, error: 'notFound' }, { index: 2, error: 'notFound' }] } });
+    // When nothing can be made there is no question at all.
+    expect(await t.call('data.write', { changes: [{ type: 'task.update', id: 'board1:gone', status: 'Done' }] })).toEqual({ ok: true, blobs: [], value: { applied: [], failed: [{ index: 0, error: 'notFound' }] } });
+    expect(t.asks()).toHaveLength(1);
+  });
+
+  it('reports a change that failed while writing and keeps the others', async () => {
+    const t = setup();
+    t.backend.tasks.create.mockRejectedValueOnce(new HyperBotsToolError('args', 'Use one of these statuses: To Do, Done.'));
+    const reply = t.call('data.write', { changes: [task, { type: 'event.create', title: 'Review', start: '2027-01-04T09:00:00Z' }] });
+    await t.answer('allow');
+    expect(await reply).toMatchObject({ value: { applied: [{ index: 1, id: 'cal:ev1' }], failed: [{ index: 0, error: 'invalid' }] } });
+    expect(t.events).toContainEqual(expect.objectContaining({ event: 'data.changed', data: { kinds: ['events'] } }));
+  });
+
+  it('shows and writes the same event times, in the project calendar when one is named', async () => {
+    const t = setup();
+    const reply = t.call('data.write', { changes: [
+      { type: 'event.create', title: 'Review', start: '2027-01-04T09:00:00Z', projectId: 'p1' },
+      { type: 'event.create', title: 'Offsite', start: '2027-01-10T00:00:00Z', end: '2027-01-12T00:00:00Z', allDay: true },
+    ] });
+    const card = await t.answer('allow');
+    await reply;
+    expect(t.backend.tasks.createEvent).toHaveBeenNthCalledWith(1, { viewId: 'cal1', title: 'Review', start: '2027-01-04T09:00:00Z', end: '2027-01-04T10:00:00.000Z', allDay: false }, expect.anything(), 'fp-event');
+    expect(t.backend.tasks.createEvent).toHaveBeenNthCalledWith(2, { title: 'Offsite', start: '2027-01-10T00:00:00Z', end: '2027-01-12T00:00:00Z', allDay: true }, expect.anything(), 'fp-event');
+    const format = (iso: string, time: boolean) => { const d = new Date(iso), pad = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` + (time ? ` ${pad(d.getHours())}:${pad(d.getMinutes())}` : ''); };
+    expect(card.rows).toEqual([
+      { label: { key: 'hyperApps.cap.data.row.newEvent', values: { to: 'Finance / Calendar' } }, value: 'Review' },
+      { label: { key: 'hyperApps.cap.data.field.start' }, value: format('2027-01-04T09:00:00Z', true) },
+      { label: { key: 'hyperApps.cap.data.field.end' }, value: format('2027-01-04T10:00:00Z', true) },
+      { label: { key: 'hyperApps.cap.data.row.newEvent', values: { to: 'General / Hyper-Event' } }, value: 'Offsite' },
+      // An all-day end on the next midnight is stored as the day before.
+      { label: { key: 'hyperApps.cap.data.field.day' }, value: format('2027-01-10T00:00:00Z', false) + ' – ' + format('2027-01-11T00:00:00Z', false) },
+    ]);
+  });
+});
+
+describe('internet warning', () => {
+  it('appears on both cards when the app may also reach the internet', async () => {
+    const main = createHyperAppData({ botIdentity: async () => ({ key: 'user-1' }) } as unknown as HyperAppServices, () => fakeBackend() as unknown as HyperAppDataBackend);
+    const call = (granted: string[]) => ({ workspaceId: 'w', locale: 'en-US', signal: new AbortController().signal, granted: (prefix: string) => granted.filter(grant => grant.startsWith(prefix)), emit: vi.fn() }) as unknown as HyperAppCall;
+    const read = main.handlers['data.read'].permission as Function, write = main.handlers['data.write'].permission as Function;
+    const args = { changes: [{ type: 'task.create', title: 'A' }] };
+    expect((await read({ kind: 'tasks' }, call([]))).card.warning).toBeUndefined();
+    expect((await write(args, call([]))).card.warning).toBeUndefined();
+    const online = call(['net:https://api.example.com', 'ai']);
+    expect((await read({ kind: 'contacts' }, online)).card.warning).toEqual({ key: 'hyperApps.cap.data.read.internet', values: { hosts: 'https://api.example.com' } });
+    expect((await write(args, online)).card.warning).toEqual({ key: 'hyperApps.cap.data.write.internet', values: { hosts: 'https://api.example.com' } });
+  });
+});
+
+describe('contract', () => {
+  const write = hyperAppData.methods['data.write'].args, read = hyperAppData.methods['data.read'].args;
+  it('takes plain text only, at most 25 changes, and no delete', () => {
+    const ok = { type: 'task.create', title: 'Plan' };
+    expect(write.safeParse({ changes: [ok] }).success).toBe(true);
+    expect(write.safeParse({ changes: [{ ...ok, description: 'two\nlines\twith a tab' }] }).success).toBe(true);
+    for (const bad of [
+      { ...ok, title: 'a\u202Eb' }, { ...ok, title: 'one\ntwo' }, { ...ok, title: ' ' }, { ...ok, description: 'x\u2066y' },
+      { ...ok, title: 'Ask @[Dana](mailto:dana@example.com)' }, { type: 'task.delete', id: 'a:b' },
+      { type: 'task.update', id: 'a:b' }, { type: 'task.update', id: '../x', title: 'A' },
+      { type: 'event.create', title: 'E', start: '2027-01-02T00:00:00Z', end: '2027-01-01T00:00:00Z' }, { type: 'event.create', title: 'E', start: 'tomorrow' },
+    ]) expect(write.safeParse({ changes: [bad] }).success, JSON.stringify(bad)).toBe(false);
+    expect(write.safeParse({ changes: [] }).success).toBe(false);
+    expect(write.safeParse({ changes: Array(26).fill(ok) }).success).toBe(false);
+    expect(read.safeParse({ kind: 'notes' }).success).toBe(false);
+    expect(read.safeParse({ kind: 'tasks', limit: 101 }).success).toBe(false);
+    expect(read.safeParse({ kind: 'tasks', query: 'x'.repeat(201) }).success).toBe(false);
+  });
+
+  it('answers the checkers with sample data of the real shapes', () => {
+    const state = {};
+    const tasks = hyperAppData.mock['data.read']({ kind: 'tasks', limit: 2 }, state, 'data.read') as { items: Record<string, unknown>[]; nextOffset: number | null };
+    expect(tasks.items).toHaveLength(2);
+    expect(Object.keys(tasks.items[0]!).sort()).toEqual(['assignees', 'done', 'due', 'id', 'projectId', 'status', 'title']);
+    expect(tasks.nextOffset).toBe(2);
+    expect(hyperAppData.mock['data.read']({ kind: 'contacts' }, state, 'data.read')).toMatchObject({ items: [{ name: 'Dana Levi' }, { name: 'Avi Cohen' }], nextOffset: null });
+    expect(hyperAppData.mock['data.write']({ changes: [{}, {}] }, state, 'data.write')).toEqual({ applied: [{ index: 0, id: 'sample:new-0' }, { index: 1, id: 'sample:new-1' }], failed: [] });
+    // The checkers' page gets the mocks as source text: they must run with nothing around them.
+    const standalone = new Function('return ' + String(hyperAppData.mock['data.read']))() as typeof hyperAppData.mock['data.read'];
+    expect(standalone({ kind: 'projects' }, {}, 'data.read')).toMatchObject({ items: [{ id: 'sample-project-1' }, { id: 'sample-project-2' }] });
+  });
+});
