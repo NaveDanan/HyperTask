@@ -416,3 +416,51 @@ it('serves a project files folder without any bot, so removing the first bot kee
     expect(fs.existsSync(path.join(workspace!.scopeFilesDir({ kind: 'project', projectId: hidden }), 'plan.md'))).toBe(true);
   } finally { unregister(); await hub.stop(); }
 });
+
+it('reads a stored file for the preview with the same target, project and digest checks as open-file', async () => {
+  const { HyperBotWorkspace } = await import('./HyperBotWorkspace');
+  const { createHash } = await import('node:crypto');
+  const project = '44444444-4444-4444-8444-444444444444';
+  const hidden = '55555555-5555-4555-8555-555555555555';
+  let workspace: InstanceType<typeof HyperBotWorkspace> | null = null;
+  const hub = new HyperBotsHub({
+    directory: dir, identity: async () => A,
+    create: (_user, file) => {
+      workspace = new HyperBotWorkspace(path.join(path.dirname(file), 'bot-files'));
+      return new HyperBotsRuntime({ store: new HyperBotsStore(file), engine, defaultModel: async () => 'm', tools: new HyperBotsTools([]), workspace,
+        resolveProject: async id => id === project ? { id, name: 'Website' } : null });
+    },
+  });
+  const contents = { mainFrame: {}, isDestroyed: vi.fn(() => false), send: vi.fn() };
+  const trustedWindows = new HyperTrustedWindows();
+  trustedWindows.add({ webContents: contents, isDestroyed: () => false } as never);
+  const unregister = registerHyperBotsIpc(trustedWindows, { hub, newsletter: { status: vi.fn(async () => null), save: vi.fn(async () => null) }, connections: vi.fn(async () => CONNECTIONS), models: vi.fn(async () => []) });
+  const call = (channel: string, args?: unknown, from: object = { sender: contents, senderFrame: contents.mainFrame }) => ipc.handlers.get(channel)!(from, args);
+  try {
+    expect(await call(B.Open, {})).toMatchObject({ ok: true });
+    const own = workspace!.ensureScopeFilesDir({ kind: 'bot', botId: 'scout' });
+    fs.writeFileSync(path.join(own, 'report.csv'), 'a,b\n1,2\n');
+    for (const id of [project, hidden]) fs.writeFileSync(path.join(workspace!.ensureScopeFilesDir({ kind: 'project', projectId: id }), 'plan.md'), '# Plan');
+    const digest = createHash('sha256').update('a,b\n1,2\n').digest('hex');
+
+    const read = await call(B.ReadFile, { botId: 'scout', name: 'report.csv', digest });
+    expect(read).toMatchObject({ ok: true, value: { name: 'report.csv', size: 8 } });
+    expect(new TextDecoder().decode(read.value.data)).toBe('a,b\n1,2\n');
+    expect(await call(B.ReadFile, { botId: 'scout', name: 'plan.md', projectId: project })).toMatchObject({ ok: true, value: { name: 'plan.md', size: 6 } });
+
+    // A file changed since the message, another project, unsafe names, extra fields and untrusted callers are refused.
+    expect(await call(B.ReadFile, { botId: 'scout', name: 'report.csv', digest: 'f'.repeat(64) })).toMatchObject({ ok: false, message: expect.stringMatching(/removed or changed/) });
+    expect(await call(B.ReadFile, { botId: 'scout', name: 'plan.md', projectId: hidden })).toMatchObject({ ok: false, message: expect.stringMatching(/no longer have access/) });
+    expect(await call(B.ReadFile, { botId: 'scout', name: '../report.csv' })).toMatchObject({ ok: false, kind: 'format' });
+    expect(await call(B.ReadFile, { botId: 'scout', name: 'report.csv', path: 'C:/report.csv' })).toMatchObject({ ok: false, kind: 'format' });
+    expect(await call(B.ReadFile, { botId: 'scout', name: 'report.csv' }, { sender: contents, senderFrame: {} })).toMatchObject({ ok: false, message: 'Untrusted HyperBots caller refused.' });
+    for (const channel of [B.LaunchFile, B.RevealFile]) {
+      expect(await call(channel, { botId: 'scout', name: 'report.csv', digest: 'f'.repeat(64) })).toMatchObject({ ok: false, message: expect.stringMatching(/removed or changed/) });
+      expect(await call(channel, { botId: 'scout', name: 'plan.md', projectId: hidden })).toMatchObject({ ok: false });
+    }
+
+    // Past the file size limit nothing is read.
+    fs.writeFileSync(path.join(own, 'big.txt'), Buffer.alloc(16 * 1024 * 1024 + 1, 0x61));
+    expect(await call(B.ReadFile, { botId: 'scout', name: 'big.txt' })).toMatchObject({ ok: false, message: expect.stringMatching(/size limit/) });
+  } finally { unregister(); await hub.stop(); }
+});

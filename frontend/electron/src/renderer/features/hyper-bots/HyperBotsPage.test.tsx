@@ -346,3 +346,16 @@ it('a turn approval with HyperTask reads says they are covered only in the works
   const other = renderToStaticMarkup(<HyperBotTurnApproval approvals={[approval(10, { tool: 'outlook_list_events', access: 'read', turnId: 'turn-2' }), approval(11, { tool: 'outlook_list_events', access: 'read', turnId: 'turn-2' })]} settings={HYPER_BOTS_DEFAULT_SETTINGS} deciding={[]} onDecide={vi.fn()} />);
   expect(other).not.toContain('HyperTask reads are covered');
 });
+it('measures the chat, not the loading screen it replaces, so the preview panel and Details follow the window width', () => {
+  const observed: Element[] = [];
+  const Observer = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class { observe(element: Element) { observed.push(element); } unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+  try {
+    const view = mount(<HyperBotsView state={{ ...base, phase: 'opening', snapshot: null }} outbox={new HyperBotsOutbox()} actions={actions} />);
+    view.draw(<HyperBotsView state={base} outbox={new HyperBotsOutbox()} actions={actions} />);
+    expect(observed.at(-1)?.isConnected).toBe(true);
+    expect(observed.at(-1)?.classList.contains('app')).toBe(true);
+  } finally {
+    globalThis.ResizeObserver = Observer;
+  }
+});

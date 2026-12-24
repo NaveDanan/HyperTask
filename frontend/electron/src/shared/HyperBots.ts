@@ -7,7 +7,7 @@ export { HYPER_BOTS_CORE_GROUPS, HYPER_BOTS_CORE_TOOLS, hyperBotIsCoreTool, type
 // Connections are the app's own: the OpenAI-compatible endpoint from Settings → AI, classic
 // Outlook through HyperOutlookBridge, Jira settings, and the Newsletter connection.
 
-import type { HyperBotArtifact, HyperBotAttachment, HyperBotFileInfo, HyperBotFileTarget, HyperBotProjectFileTarget, HyperBotProjectFolder, HyperBotUpload, HyperBotVaultEntry, HyperBotVaultInput } from './HyperBotFiles';
+import type { HyperBotArtifact, HyperBotAttachment, HyperBotFileBytes, HyperBotFileInfo, HyperBotFileTarget, HyperBotProjectFileTarget, HyperBotProjectFolder, HyperBotUpload, HyperBotVaultEntry, HyperBotVaultInput } from './HyperBotFiles';
 import type { HyperBotSecretAnswer, HyperBotSecretRequest } from './HyperBotSecrets';
 import type { HyperBotMemoryActivity, HyperBotNotesEdit, HyperBotNotesRemove, HyperBotNotesView } from './HyperBotNotes';
 import type { HyperBotTemplateAnswer, HyperBotTemplateChoice, HyperBotTemplateItem, HyperBotTemplateOffer, HyperBotTemplatePicker, HyperBotTemplateTarget } from './HyperBotTemplates';
@@ -691,6 +691,12 @@ export interface HyperBotsApi {
   deleteFile(input: HyperBotFileTarget): Promise<import('./api').IpcResult<HyperBotFileInfo[]>>;
   saveFile(input: HyperBotFileTarget): Promise<import('./api').IpcResult<boolean>>;
   openFile(input: HyperBotFileTarget): Promise<import('./api').IpcResult<string | null>>;
+  /** The stored file's bytes for the in-app preview (same target, project and digest checks as openFile), up to the file size limit. */
+  readFile(input: HyperBotFileTarget): Promise<import('./api').IpcResult<HyperBotFileBytes>>;
+  /** Opens the stored file in its default app from a temporary copy; a type HyperTask does not open is shown in its folder. */
+  launchFile(input: HyperBotFileTarget): Promise<import('./api').IpcResult<void>>;
+  /** Shows the stored file in the system file manager (a memory or soul file: its bot folder). */
+  revealFile(input: HyperBotFileTarget): Promise<import('./api').IpcResult<void>>;
   /** A project's files folder without any bot (the project page), only while the owner can access the project. */
   listProjectFiles(input: { projectId: string }): Promise<import('./api').IpcResult<HyperBotFileInfo[]>>;
   openProjectFolder(input: { projectId: string }): Promise<import('./api').IpcResult<void>>;
@@ -747,6 +753,9 @@ export const HyperBotsChannel = {
   DeleteFile: 'hyper-bots:delete-file',
   SaveFile: 'hyper-bots:save-file',
   OpenFile: 'hyper-bots:open-file',
+  ReadFile: 'hyper-bots:read-file',
+  LaunchFile: 'hyper-bots:launch-file',
+  RevealFile: 'hyper-bots:reveal-file',
   ListProjectFiles: 'hyper-bots:list-project-files',
   OpenProjectFolder: 'hyper-bots:open-project-folder',
   OpenProjectFile: 'hyper-bots:open-project-file',

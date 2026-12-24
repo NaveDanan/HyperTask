@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
-import { HyperBotFileTarget, HyperBotProjectFileTarget, HyperBotProjectId, HyperBotUploads, type HyperBotFileScope, HyperBotVaultInput, hyperBotSupportsUpload } from '@shared/HyperBotFiles';
+import { HYPER_BOT_PREVIEW_BYTES, HyperBotFileTarget, HyperBotProjectFileTarget, HyperBotProjectId, HyperBotUploads, type HyperBotFileBytes, type HyperBotFileScope, HyperBotVaultInput, hyperBotSupportsUpload } from '@shared/HyperBotFiles';
 import { HyperBotSecretAnswer } from '@shared/HyperBotSecrets';
 import { HyperBotTemplateAnswer, HyperBotTemplateChoice, HyperBotTemplateTarget, hyperBotTemplateFileName } from '@shared/HyperBotTemplates';
 import { hyperBotTemplateItems } from './HyperBotTemplateChat';
@@ -88,7 +88,7 @@ export function hyperBotsFailure(error: unknown): SettingsError {
 const CONNECTIONS_TTL_MS = 15_000;
 const CHANNELS = [B.StopRun, B.Open, B.Snapshot, B.Post, B.Act, B.Edit, B.Decide, B.SaveSettings, B.Permissions, B.Skills, B.SaveSkill,
   B.Personalization, B.SavePersonalization, B.ListVault, B.AddVault, B.RemoveVault, B.CopyVault, B.SetVaultBotAccess, B.AnswerSecretRequest, B.OpenSecretSite,
-  B.ListFiles, B.OpenFolder, B.ListProjectFolders, B.DeleteFile, B.SaveFile, B.OpenFile,
+  B.ListFiles, B.OpenFolder, B.ListProjectFolders, B.DeleteFile, B.SaveFile, B.OpenFile, B.ReadFile, B.LaunchFile, B.RevealFile,
   B.ListTemplates, B.OpenTemplate, B.ExportTemplate, B.AnswerTemplate, B.ChooseTemplate,
   B.ListProjectFiles, B.OpenProjectFolder, B.OpenProjectFile, B.SaveProjectFile, B.DeleteProjectFile, B.Notes, B.SaveNotes, B.RemoveNote, B.UndoNotes, B.ResetRoom, B.Models, B.NewsletterConnection, B.SaveNewsletterConnection];
 
@@ -285,8 +285,9 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
   /**
    * Opens a stored file: text comes back for the in-app preview, a supported document opens from a temporary copy in its
    * app, anything else is shown in its folder. `recheck` confirms the target is still addressable after validation.
+   * `external` opens text in its app too (the preview panel's "Open in default app").
    */
-  const openStored = async (runtime: HyperBotsRuntime, name: string, data: Buffer, file: () => string, recheck: () => unknown) => {
+  const openStored = async (runtime: HyperBotsRuntime, name: string, data: Buffer, file: () => string, recheck: () => unknown, external = false) => {
     if (!hyperBotSupportsUpload(name)) {
       const target = file();
       const release = hyperBotHoldWindowsDirectory(path.dirname(target));
@@ -296,7 +297,7 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
     const type = await hyperBotValidateDocument(name, data);
     if ((await deps.hub.current()).runtime !== runtime) throw new SettingsError('state', 'The signed-in account changed.');
     await recheck();
-    if (type === 'text') {
+    if (type === 'text' && !external) {
       const text = data.toString('utf8');
       return text.length > 64_000 ? text.slice(0, 64_000) + '\n\n[Preview limited to 64,000 characters]' : text;
     }
@@ -340,6 +341,42 @@ export function registerHyperBotsIpc(window: HyperWindowSource, deps: { hub: Pic
     const workspace = runtime.workspace(input.botId, input.botInstance);
     const data = workspace.readFile(input);
     return openStored(runtime, input.name, data, () => workspace.targetFilePath(input), () => runtime.workspace(input.botId, input.botInstance));
+  });
+  // The preview panel reads a stored file's bytes through the same target, project scope and digest checks as OpenFile.
+  handle(B.ReadFile, HyperBotFileTarget, async (input, { runtime }): Promise<HyperBotFileBytes> => {
+    await folderScope(input, runtime);
+    const brain = brainFile(input, runtime);
+    const data = brain ? Buffer.from(brain.content, 'utf8') : runtime.workspace(input.botId, input.botInstance).readFile(input);
+    if (data.byteLength > HYPER_BOT_PREVIEW_BYTES) throw new SettingsError('state', 'This file is too large to preview.');
+    if ((await deps.hub.current()).runtime !== runtime) throw new SettingsError('state', 'The signed-in account changed.');
+    return { name: input.name, size: data.byteLength, data: new Uint8Array(data) };
+  });
+  handle(B.LaunchFile, HyperBotFileTarget, async (input, { runtime }) => {
+    await folderScope(input, runtime);
+    const brain = brainFile(input, runtime);
+    if (brain) {
+      await openStored(runtime, input.name, Buffer.from(brain.content, 'utf8'), () => { throw new SettingsError('format', 'This is not a memory or soul file.'); },
+        () => brainFile(input, runtime), true);
+      return;
+    }
+    const workspace = runtime.workspace(input.botId, input.botInstance);
+    await openStored(runtime, input.name, workspace.readFile(input), () => workspace.targetFilePath(input), () => runtime.workspace(input.botId, input.botInstance), true);
+  });
+  handle(B.RevealFile, HyperBotFileTarget, async (input, { runtime }) => {
+    await folderScope(input, runtime);
+    const workspace = runtime.workspace(input.botId, input.botInstance);
+    // Memory and soul files are kept by the bot's brain: their bot folder is shown.
+    if (brainFile(input, runtime)) {
+      const folder = workspace.ensureFolder(input.botId);
+      const release = hyperBotHoldWindowsDirectory(folder);
+      try { await open(hyperBotDiskRealPath(folder)); } finally { release(); }
+      return;
+    }
+    workspace.readFile(input);
+    const target = workspace.targetFilePath(input);
+    if ((await deps.hub.current()).runtime !== runtime) throw new SettingsError('state', 'The signed-in account changed.');
+    const release = hyperBotHoldWindowsDirectory(path.dirname(target));
+    try { shell.showItemInFolder(hyperBotDiskRealPath(target)); } finally { release(); }
   });
   handle(B.SaveFile, HyperBotFileTarget, async (input, { runtime }, event) => {
     await folderScope(input, runtime);

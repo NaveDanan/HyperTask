@@ -57,6 +57,10 @@ export const HyperBotArtifact = HyperBotAttachment.omit({ type: true }).extend({
   label: z.string().min(1).max(160).optional(), sheet: z.string().min(1).max(31).optional(), range: z.string().min(1).max(32).optional(),
 });
 export type HyperBotArtifact = z.infer<typeof HyperBotArtifact>;
+/** The largest file the preview panel reads (the bot file limit). */
+export const HYPER_BOT_PREVIEW_BYTES = HYPER_BOT_FILE_BYTES;
+/** A stored file's bytes, as the preview panel reads them. */
+export type HyperBotFileBytes = { name: string; size: number; data: Uint8Array };
 export const HyperBotFileTarget = z.strictObject({
   botId: HyperBotFileBotId,
   name: HyperBotFileName,

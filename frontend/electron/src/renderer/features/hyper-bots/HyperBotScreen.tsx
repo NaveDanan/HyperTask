@@ -1,6 +1,6 @@
-import { useTr } from '@/i18n';
+import { useHyperDirection, useTr } from '@/i18n';
 import type { HyperBotUpload } from '@shared/HyperBotFiles';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { LoaderCircle, RefreshCw } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { useHyperChromePanel } from '../home/HyperChromePanel';
@@ -15,6 +15,11 @@ import { HyperBotGroupDialog } from './HyperBotGroupDialog';
 import { HyperBotVaultDialog } from './HyperBotVaultDialog';
 import { HyperBotSettingsDialog } from './HyperBotSettingsDialog';
 import { hyperBotStoredRoom, hyperBotRememberRoom } from './HyperBotSettings';
+import { HyperBotPreviewContext, type HyperBotOpenPreview } from './HyperBotPreview';
+import { HYPER_FILE_PREVIEW_SHEET_WIDTH, HyperFilePreviewPanel } from '../hyper-file-preview/HyperFilePreviewPanel';
+import { HYPER_FILE_PREVIEW_EMPTY, hyperFilePreviewActions as preview, useHyperFilePreviewStore, type HyperFilePreviewPanelState } from '../hyper-file-preview/HyperFilePreviewStore';
+import { cn } from '@/lib/utils';
+import type { HyperBotFileTarget } from '@shared/HyperBotFiles';
 import './HyperBot.css';
 export interface HyperBotActions {
   reload(): void;
@@ -65,11 +70,40 @@ export function HyperBotsView({ state, outbox, actions, userId }: { state: Hyper
   const [detailsOpen, setDetailsOpen] = useState(() => sessionDetailsOpen ?? (typeof window === 'undefined' || window.innerWidth >= 1100));
   const chromePanel = useHyperChromePanel(330, !!state.snapshot);
   const [modal, setModal] = useState<'create' | 'group' | 'settings' | 'personalization' | 'files' | 'vault' | null>(null);
+  const [screenWidth, setScreenWidth] = useState(() => typeof window === 'undefined' ? 1280 : window.innerWidth);
+  // The loading screen and the chat are different elements, so the chat's element is observed once it is shown.
+  const ready = !!state.snapshot;
   useEffect(() => {
     if (!root.current || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(entries => { if (sessionDetailsOpen === undefined) setDetailsOpen((entries[0]?.contentRect.width ?? 0) >= 1100); });
+    const observer = new ResizeObserver(entries => {
+      const width = entries[0]?.contentRect.width ?? 0;
+      // A removed element reports a width of 0.
+      if (!width) return;
+      setScreenWidth(width);
+      if (sessionDetailsOpen === undefined) setDetailsOpen(width >= 1100);
+    });
     observer.observe(root.current); return () => observer.disconnect();
-  }, []);
+  }, [ready]);
+  // The file preview panel of this conversation (per account and room); hiding it keeps its tabs.
+  const direction = useHyperDirection();
+  const previewScope = (userId ?? '') + ':' + (state.snapshot?.roomId ?? '');
+  const panel = useHyperFilePreviewStore(store => store.panels[previewScope]) ?? HYPER_FILE_PREVIEW_EMPTY;
+  const updatePanel = useCallback((change: (panel: HyperFilePreviewPanelState) => HyperFilePreviewPanelState) => useHyperFilePreviewStore.getState().update(previewScope, change), [previewScope]);
+  // Opening a file from the Files dialog closes the dialog, so the file shows beside the chat.
+  const openPreview = useCallback<HyperBotOpenPreview>((target, meta) => { setModal(null); updatePanel(current => preview.open(current, target, meta)); }, [updatePanel]);
+  const previewApi = typeof window === 'undefined' ? undefined : window.hypertask?.hyperBots;
+  const hasTabs = panel.tabs.length > 0 && !!previewApi;
+  useEffect(() => {
+    if (!hasTabs) return;
+    // Ctrl+Alt+B (Cmd+Option+B) shows or hides the panel. The key's position is used, so it works in a Hebrew layout too.
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || !(event.ctrlKey || event.metaKey) || !event.altKey || event.shiftKey || event.code !== 'KeyB') return;
+      event.preventDefault();
+      updatePanel(current => preview.setOpen(current, !current.open));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [hasTabs, updatePanel]);
   const toggleDetails = (open: boolean) => { sessionDetailsOpen = open; setDetailsOpen(open); };
   const snapshot = state.snapshot;
   if (!snapshot) return <div data-hyper-bot className="hyper-bot-screen" ref={root}><div className="screen-status"><h1>Hyper-Bot</h1>{state.syncError ? <p role="alert">{tr('hyperBots.screen.openError', { namedArgs: { error: state.syncError } })}</p> : <p role="status"><LoaderCircle size={16} className="animate-spin" />{tr('hyperBots.screen.opening')}</p>}<Button variant="ghost" size="sm" disabled={state.phase === 'opening'} onClick={actions.reload}><RefreshCw className={state.phase === 'opening' ? 'animate-spin' : undefined} />{tr('hyperBots.common.refresh')}</Button></div></div>;
@@ -77,11 +111,30 @@ export function HyperBotsView({ state, outbox, actions, userId }: { state: Hyper
   const members = settings.bots.filter(bot => room?.botIds.includes(bot.id));
   const bot = room?.kind === 'direct' ? members[0] : undefined, name = bot?.name ?? room?.name ?? 'Hyper-Bot';
   const readyState = { ...state, snapshot };
+  const previewOpen = hasTabs && panel.open;
+  const previewMode = screenWidth <= HYPER_FILE_PREVIEW_SHEET_WIDTH && !panel.maximized ? 'sheet' : 'inline';
+  const coveredByPreview = previewOpen && panel.maximized;
+  const previewOrigin = (target: HyperBotFileTarget) => target.projectName ?? (target.folder === 'memory' ? tr('hyperBots.preview.memory') : target.folder === 'soul' ? tr('hyperBots.preview.soul') : tr('hyperBots.files.title'));
+  // The chat and the panel share the row less the inline sidebar, when the sidebar is not in the app chrome.
+  const previewRow = (host: HTMLElement) => {
+    const row = host.parentElement;
+    if (!row) return undefined;
+    return row.clientWidth - [...row.children].filter(child => child.classList.contains('sidebar')).reduce((total, child) => total + (child as HTMLElement).offsetWidth, 0);
+  };
   const sidebar = <HyperBotSidebar settings={settings} roomId={snapshot.roomId} summaries={state.summaries} connections={snapshot.connections} busy={state.saving} onSelect={id => { setModal(null); actions.select(id); }} onCreate={() => setModal('create')} onGroup={() => setModal('group')} onVault={() => setModal('vault')} />;
-  return <div data-hyper-bot data-hyper-drop-zone className="hyper-bot-screen app" ref={root}>
+  return <HyperBotPreviewContext.Provider value={openPreview}><div data-hyper-bot data-hyper-drop-zone className={cn('hyper-bot-screen app', coveredByPreview && 'is-preview-maximized')} ref={root}>
     {chromePanel ? createPortal(<div data-hyper-bot className="hb-chrome-panel">{sidebar}</div>, chromePanel) : sidebar}
-    <HyperBotChat key={snapshot.roomId} state={readyState} outbox={outbox} actions={actions} bot={bot} name={name} members={members} detailsOpen={detailsOpen} onDetails={() => toggleDetails(!detailsOpen)} onSettings={() => setModal('settings')} onGroup={() => setModal('group')} />
-    {detailsOpen && <>
+    <HyperBotChat key={snapshot.roomId} state={readyState} outbox={outbox} actions={actions} bot={bot} name={name} members={members} detailsOpen={detailsOpen && !previewOpen}
+      // While the preview has the right side, Details hides it and comes back; the preview's tabs stay.
+      onDetails={() => { if (previewOpen) { updatePanel(current => preview.setOpen(current, false)); toggleDetails(true); } else toggleDetails(!detailsOpen); }}
+      preview={hasTabs ? { open: panel.open, onToggle: () => updatePanel(current => preview.setOpen(current, !current.open)) } : undefined}
+      hidden={coveredByPreview} onSettings={() => setModal('settings')} onGroup={() => setModal('group')} />
+    {/* Mounted while closed too, so a later open or close animates and a panel restored open at start does not. */}
+    {previewApi && <>
+      {previewOpen && previewMode === 'sheet' && <button type="button" className="hfp-scrim" aria-label={tr('hyperBots.preview.hide')} onClick={() => updatePanel(current => preview.setOpen(current, false))} />}
+      <HyperFilePreviewPanel key={previewScope} panel={panel} mode={previewMode} direction={direction} api={previewApi} originOf={previewOrigin} measureRow={previewRow} update={updatePanel} />
+    </>}
+    {detailsOpen && !previewOpen && <>
       <button type="button" className="details-scrim" aria-label={tr('hyperBots.screen.dismissDetails')} onClick={() => toggleDetails(false)} />
       <HyperBotDetails key={snapshot.roomId} state={readyState} actions={actions} bot={bot} name={name} members={members}
         onClose={() => toggleDetails(false)} onSettings={() => setModal('settings')} onPersonalization={() => setModal('personalization')} onFiles={bot ? () => setModal('files') : undefined} />
@@ -92,5 +145,5 @@ export function HyperBotsView({ state, outbox, actions, userId }: { state: Hyper
     {(modal === 'settings' || modal === 'personalization' || modal === 'files') && room && <HyperBotSettingsDialog
       key={room.id + ':' + modal} settings={settings} bot={bot} room={room} connections={snapshot.connections}
       initialSection={modal} userId={userId} onSave={actions.saveSettings} onClose={() => setModal(null)} error={state.settingsError} />}
-  </div>;
+  </div></HyperBotPreviewContext.Provider>;
 }

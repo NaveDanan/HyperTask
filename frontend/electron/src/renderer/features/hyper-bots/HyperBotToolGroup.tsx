@@ -16,12 +16,19 @@ import {
 } from './HyperBotApprovalFormat';
 import { HyperBotFileNameText } from './HyperBotFileCard';
 import { HyperBotSpinner } from './HyperBotSpinner';
+import { useHyperBotPreview } from './HyperBotPreview';
+import { HyperBotFileName, HyperBotProjectId } from '@shared/HyperBotFiles';
+
+/** Steps whose file is a stored bot or project file the preview panel can open. */
+const PREVIEW_TOOLS = new Set(['bot_read_file', 'bot_artifact_inspect', 'bot_apply_patch', 'bot_create_file', 'bot_artifact_create', 'bot_artifact_edit']);
 
 export interface HyperBotToolGroupProps {
   tools: readonly HyperAgentLiveTool[];
   approvalsById: ReadonlyMap<string, HyperBotsApproval>;
   settings: HyperBotsSettings;
   defaultOpen?: boolean;
+  /** The bot that ran the steps: its file names open in the preview panel. */
+  botId?: string;
 }
 
 function renderPatchLines(patch: string) {
@@ -52,12 +59,15 @@ function HyperBotToolRow({
   item,
   approval,
   settings,
+  botId,
 }: {
   item: HyperAgentLiveTool;
   approval?: HyperBotsApproval;
   settings: HyperBotsSettings;
+  botId?: string;
 }) {
   const { tr } = useTr();
+  const openPreview = useHyperBotPreview();
   const locale = useI18nStore(state => state.locale);
   const [open, setOpen] = useState(false);
   const detailsId = useId();
@@ -93,6 +103,13 @@ function HyperBotToolRow({
   const targetText = formatted.target ?? '';
   const direction = textDirection(targetText) === 'rtl' ? 'rtl' : undefined;
   const toggle = () => setOpen(v => !v);
+  // A file the step read, created or edited opens in the preview panel (its current version); a deleted one does not.
+  const projectId = HyperBotProjectId.safeParse(item.args?.projectId).data;
+  const previewName = HyperBotFileName.safeParse(formatted.fileName).data;
+  const fileBot = approval?.botId ?? botId;
+  const preview = openPreview && fileBot && previewName && PREVIEW_TOOLS.has(item.tool) && item.status !== 'running' && formatted.fileVerb !== 'deleted' && formatted.fileVerb !== 'moved'
+    ? () => openPreview({ botId: fileBot, name: previewName, ...(projectId && { projectId }) })
+    : null;
 
   return (
     <li
@@ -128,7 +145,19 @@ function HyperBotToolRow({
         {targetText && (
           <span className="hb-cot-row__target" dir={direction ?? 'auto'} title={targetText}>
             {formatted.fileName && formatted.target === formatted.fileName ? (
-              <HyperBotFileNameText name={formatted.fileName} />
+              preview ? (
+                <button
+                  type="button"
+                  className="hb-cot-row__file-link"
+                  aria-label={tr('hyperBots.preview.openNamed', { namedArgs: { name: formatted.fileName } })}
+                  onClick={event => { event.stopPropagation(); preview(); }}
+                  onKeyDown={event => event.stopPropagation()}
+                >
+                  <HyperBotFileNameText name={formatted.fileName} />
+                </button>
+              ) : (
+                <HyperBotFileNameText name={formatted.fileName} />
+              )
             ) : (
               targetText
             )}
@@ -208,7 +237,7 @@ function HyperBotToolRow({
  * - Level 1 (+12px indent): natural comma-joined disclosure ("Explored files, edited files ⌄")
  * - Level 2 (+24px indent): borderless 34px-pitch rows with #121213 hover pills, scroll-fade masks & 4px thumb
  */
-export function HyperBotToolGroup({ tools, approvalsById, settings, defaultOpen = true }: HyperBotToolGroupProps) {
+export function HyperBotToolGroup({ tools, approvalsById, settings, defaultOpen = true, botId }: HyperBotToolGroupProps) {
   const { tr } = useTr();
   const [open, setOpen] = useState(defaultOpen);
   const running = tools.some(t => t.status === 'running');
@@ -247,6 +276,7 @@ export function HyperBotToolGroup({ tools, approvalsById, settings, defaultOpen 
                 item={item}
                 approval={item.approvalId ? approvalsById.get(item.approvalId) : undefined}
                 settings={settings}
+                botId={botId}
               />
             ))}
           </ol>

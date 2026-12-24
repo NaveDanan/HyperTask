@@ -22,6 +22,9 @@ fileOptions:
     # React, Motion, Lucide and the fonts inside the version 3 app runtime.
     - from: src/shared/HyperTheatre/NOTICE.md
       to: THIRD-PARTY-THEATRE-NOTICE.md
+    # Ported t3code code and the bundled PDF.js in the Hyper-Bot file preview panel.
+    - from: src/renderer/features/hyper-file-preview/NOTICE.md
+      to: THIRD-PARTY-FILE-PREVIEW-NOTICE.md
     # Third-party material inside app capabilities, one file per capability (docs/HYPER_CAPABILITIES.md).
     - from: src/shared/HyperAppCapabilities/notices
       to: THIRD-PARTY-APP-CAPABILITY-NOTICES

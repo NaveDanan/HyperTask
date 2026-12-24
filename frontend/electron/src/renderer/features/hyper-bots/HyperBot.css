@@ -828,6 +828,13 @@
 [dir='rtl'] [data-hyper-bot] .hb-file-label > bdi, [dir='rtl'] [data-hyper-bot] .hb-tool-step__title { text-align: right; }
 [data-hyper-bot] .hb-file-label bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 [data-hyper-bot] .hb-file-label span { color: var(--hb-text-secondary); font-size: calc(.6875rem * var(--text-scale, 1)); white-space: nowrap; }
+/* The file name opens the file in the preview panel. */
+[data-hyper-bot] .hb-file-name-link { display: flex; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+[data-hyper-bot] .hb-file-name-link:hover bdi { text-decoration: underline; text-underline-offset: 2px; }
+[data-hyper-bot] .hb-cot-row__file-link { display: inline-flex; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+[data-hyper-bot] .hb-cot-row__file-link:hover, [data-hyper-bot] .hb-cot-row__file-link:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
+/* The maximised preview covers the chat, which keeps its place and scroll position. */
+[data-hyper-bot].is-preview-maximized .chat { flex: 0 0 0; width: 0; min-width: 0; overflow: hidden; }
 [data-hyper-bot] .hb-file-action-btn { height: 24px; padding-inline: 7px; font-size: calc(.75rem * var(--text-scale, 1)); color: var(--hb-text-secondary); border-radius: 6px; }
 [data-hyper-bot] .hb-file-action-btn:hover { color: var(--hb-text-primary); }
 [data-hyper-bot] .hb-secret-card { display: grid; gap: .625rem; padding: .625rem; max-inline-size: 100%; min-inline-size: 0; overflow-wrap: anywhere; }

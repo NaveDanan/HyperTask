@@ -1,0 +1,119 @@
+/* The Hyper-Bot file preview panel. Geometry follows t3code's right panel (Copyright (c) 2026 T3 Tools Inc., MIT License, see NOTICE.md).
+   Only logical properties: in Hebrew the panel, its handle, border and sheet sit on the other side. */
+
+.hfp-panel {
+  position: relative; display: flex; flex-direction: column; flex-shrink: 0; min-height: 0; min-width: 0; max-width: 100%;
+  height: 100%; background: var(--background); color: var(--foreground);
+}
+.hfp-panel.is-inline { width: var(--hyper-resizable-width); border-inline-start: 1px solid var(--border); }
+.hfp-panel.is-inline.is-closed { width: 0; border-inline-start-width: 0; pointer-events: none; }
+.hfp-panel.is-inline.is-maximized { flex: 1 1 0; width: auto; border-inline-start: 0; }
+.hfp-panel.is-inline.is-animated { transition: width 180ms ease-out; }
+@starting-style { .hfp-panel.is-inline.is-open.is-animated { width: 0; } }
+.hfp-panel__clip { display: flex; justify-content: flex-end; height: 100%; min-height: 0; width: 100%; overflow: clip; }
+.hfp-panel__content { display: flex; flex-direction: column; flex-shrink: 0; height: 100%; min-height: 0; min-width: 0;
+  width: calc(var(--hyper-resizable-width) - 1px); }
+.hfp-panel.is-maximized .hfp-panel__content, .hfp-panel.is-sheet .hfp-panel__content { width: 100%; flex-shrink: 1; }
+
+/* Narrow windows: a sheet over the chat at the inline end, with a scrim behind it. */
+.hfp-panel.is-sheet { position: absolute; inset-block: 0; inset-inline-end: 0; z-index: 30;
+  width: min(42cqw, 28rem); min-width: 20rem; max-width: 28rem; border-inline-start: 1px solid var(--border);
+  box-shadow: 0 0 24px color-mix(in srgb, var(--foreground) 12%, transparent);
+  transition: transform 180ms ease-out, visibility 0s linear 0s; }
+.hfp-panel.is-sheet.is-closed { transform: translateX(calc(100% * var(--hyper-inline-sign, 1))); visibility: hidden;
+  transition: transform 180ms ease-out, visibility 0s linear 180ms; }
+@starting-style { .hfp-panel.is-sheet.is-open { transform: translateX(calc(100% * var(--hyper-inline-sign, 1))); } }
+@container hyper-bot (max-width: 760px) {
+  .hfp-panel.is-sheet { width: min(88cqw, 24rem); min-width: 0; }
+}
+.hfp-scrim { position: absolute; inset: 0; z-index: 29; background: color-mix(in srgb, var(--background) 55%, transparent); border: 0; padding: 0; }
+
+/* The resize handle: 4px on the panel's inner edge (8px for touch), its line shows on hover and drag. */
+.hfp-resize { position: absolute; inset-block: 0; inset-inline-start: 0; z-index: 40; width: 4px; cursor: col-resize; touch-action: none; user-select: none; }
+@media (any-pointer: coarse) { .hfp-resize { width: 8px; } }
+.hfp-resize__line { position: absolute; inset-block: 0; inset-inline-start: 0; width: 1px; translate: calc(-50% * var(--hyper-inline-sign, 1)) 0; background: transparent; transition: background-color 150ms; pointer-events: none; }
+.hfp-resize:hover .hfp-resize__line { background: var(--border); }
+.hfp-resize:focus-visible { outline: none; }
+.hfp-resize:focus-visible .hfp-resize__line, .hfp-resize:active .hfp-resize__line { background: color-mix(in srgb, var(--primary) 60%, transparent); }
+
+/* Tab bar: the height of the chat header. */
+.hfp-tabbar { display: flex; align-items: center; gap: 4px; height: 48px; min-height: 48px; flex-shrink: 0; padding-inline: 8px 8px;
+  border-block-end: 1px solid color-mix(in srgb, var(--border) 65%, transparent); }
+/* Outranks the chat's thin scrollbars ([data-hyper-bot] *): the tab strip scrolls without a visible bar. */
+.hfp-panel .hfp-tabs { flex: 1 1 0; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.hfp-tabs::-webkit-scrollbar { display: none; }
+.hfp-tabs.fade-start { mask-image: linear-gradient(to var(--hfp-end-side, right), transparent 0, #000 24px); }
+.hfp-tabs.fade-end { mask-image: linear-gradient(to var(--hfp-start-side, left), transparent 0, #000 24px); }
+.hfp-tabs.fade-start.fade-end { mask-image: linear-gradient(to var(--hfp-end-side, right), transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%); }
+[dir='rtl'] .hfp-tabs { --hfp-end-side: left; --hfp-start-side: right; }
+.hfp-tabs__row { display: flex; align-items: center; gap: 4px; width: max-content; min-width: 100%; height: 100%; }
+.hfp-tab { display: flex; align-items: center; gap: 2px; flex-shrink: 0; height: 24px; max-width: 9rem; padding-inline: 6px 8px; border-radius: 6px;
+  font-size: 0.75rem; color: var(--muted-foreground); cursor: pointer; }
+.hfp-tab:hover { background: color-mix(in srgb, var(--accent) 60%, transparent); color: var(--foreground); }
+.hfp-tab.is-active { background: var(--accent); color: var(--foreground); }
+.hfp-tab.is-dragging { position: relative; z-index: 10; }
+.hfp-tab__close { position: relative; display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: 16px; height: 16px; border-radius: 4px; padding: 0; }
+.hfp-tab__close:hover { background: var(--muted); }
+.hfp-tab__icon { display: flex; align-items: center; justify-content: center; width: 12px; height: 12px; }
+.hfp-tab__x { display: none; width: 12px; height: 12px; }
+.hfp-tab:hover .hfp-tab__icon, .hfp-tab__close:focus-visible .hfp-tab__icon { display: none; }
+.hfp-tab:hover .hfp-tab__x, .hfp-tab__close:focus-visible .hfp-tab__x { display: block; }
+.hfp-tab__name { display: flex; min-width: 0; align-items: center; padding: 0; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; }
+
+/* One file: a 40px subheader (28px inline, with a gap below and no rule), then its body. */
+.hfp-file { display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; overflow: hidden; background: var(--background); }
+.hfp-subheader { display: flex; align-items: center; gap: 8px; height: 40px; min-height: 40px; flex-shrink: 0; padding-inline: 12px;
+  border-block-end: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.hfp-panel.is-inline .hfp-subheader { height: 28px; min-height: 28px; margin-block: 6px 12px; border-block-end-color: transparent; }
+.hfp-crumbs { display: flex; flex: 1 1 0; min-width: 0; align-items: center; font-size: 0.75rem; }
+.hfp-crumbs__origin { flex-shrink: 0; padding-inline: 2px; color: var(--muted-foreground); max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hfp-crumbs__sep { flex-shrink: 0; width: 14px; height: 14px; margin-inline: 4px; color: color-mix(in srgb, var(--muted-foreground) 60%, transparent); }
+.hfp-crumbs__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-inline: 2px; font-weight: 500; }
+.hfp-crumbs__size { flex-shrink: 0; margin-inline-start: 8px; color: var(--muted-foreground); }
+
+.hfp-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 40px; flex-shrink: 0; padding: 4px 12px; font-size: 0.75rem;
+  border-block-end: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.hfp-notice { flex-shrink: 0; padding: 6px 12px; font-size: 0.6875rem; color: var(--warning-foreground); background: var(--warning-surface);
+  border-block-end: 1px solid color-mix(in srgb, var(--warning) 20%, transparent); }
+.hfp-center { display: flex; flex: 1 1 0; min-height: 0; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding-inline: 24px; text-align: center; }
+.hfp-failure { font-size: 0.75rem; line-height: 1.6; }
+.hfp-retry { border: 1px solid var(--input); border-radius: 6px; padding: 4px 10px; font-size: 0.75rem; color: var(--foreground); background: transparent; }
+.hfp-retry:hover { background: var(--accent); }
+.hfp-fallback { gap: 6px; }
+.hfp-fallback > div { margin-block-start: 10px; }
+.hfp-scroll { flex: 1 1 0; min-height: 0; overflow: auto; }
+.hfp-markdown { max-width: 56rem; margin-inline: auto; padding: 20px 24px; }
+
+/* Source: line numbers in a gutter, the text on, or off, word wrap. */
+.hfp-source { flex: 1 1 0; min-height: 0; overflow: auto; background: var(--code-background, var(--background)); color: var(--code-foreground, var(--foreground));
+  font-family: var(--font-mono); font-size: 0.75rem; line-height: 1.25rem; }
+.hfp-source:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.hfp-source__lines { display: block; min-width: max-content; padding-block: 8px; }
+.hfp-source.is-wrapped .hfp-source__lines { min-width: 0; }
+.hfp-line { display: flex; }
+.hfp-line__number { position: sticky; inset-inline-start: 0; flex-shrink: 0; width: calc(var(--hfp-gutter, 4ch) + 24px); padding-inline: 12px 12px; box-sizing: border-box;
+  text-align: end; color: color-mix(in srgb, var(--muted-foreground) 70%, transparent); background: var(--code-background, var(--background)); user-select: none; }
+.hfp-line__text { flex: 1 1 auto; min-width: 0; padding-inline-end: 16px; white-space: pre; unicode-bidi: plaintext; text-align: start; }
+.hfp-source.is-wrapped .hfp-line__text { white-space: pre-wrap; overflow-wrap: anywhere; }
+[data-theme='dark'] .hfp-line__text span { color: var(--shiki-dark) !important; }
+
+/* Table: a sticky header row and a sticky row number column. */
+.hfp-table { flex: 1 1 0; min-height: 0; overflow: auto; font-size: 0.75rem; }
+.hfp-table:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.hfp-table__content { width: max-content; min-width: 100%; }
+.hfp-table__row { display: grid; height: 28px; border-block-end: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.hfp-table__head { position: sticky; inset-block-start: 0; z-index: 2; background: var(--muted); font-weight: 600; }
+.hfp-table__body { position: relative; }
+.hfp-table__body > .hfp-table__row { position: absolute; inset-block-start: 0; inset-inline: 0; }
+.hfp-table__cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 8px; border-inline-end: 1px solid color-mix(in srgb, var(--border) 50%, transparent); text-align: start; }
+.hfp-table__index { position: sticky; inset-inline-start: 0; z-index: 1; padding: 5px 8px; text-align: end; color: var(--muted-foreground); background: var(--muted);
+  border-inline-end: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+
+/* Image: scrolls when zoomed past the pane, centred when smaller. */
+.hfp-image { flex: 1 1 0; min-height: 0; overflow: auto; }
+.hfp-image__stage { display: flex; min-width: 100%; min-height: 100%; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+.hfp-image__img { display: block; max-width: none; flex-shrink: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .hfp-panel, .hfp-panel.is-sheet, .hfp-panel.is-sheet.is-closed { transition: none !important; }
+}

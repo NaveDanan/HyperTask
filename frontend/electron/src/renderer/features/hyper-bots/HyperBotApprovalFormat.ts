@@ -329,6 +329,8 @@ export interface HyperBotFormattedToolRow {
   commandLabel?: string;
   isError?: boolean;
   errorText?: string;
+  /** What a patch did to its first file (a deleted or moved file is gone under this name). */
+  fileVerb?: 'edited' | 'created' | 'deleted' | 'moved';
 }
 
 type HyperBotFileVerb = 'edited' | 'created' | 'deleted' | 'moved' | 'savedTemplate';
@@ -499,6 +501,7 @@ export function hyperBotFormatToolRow(
     return {
       category: 'edit',
       verb: fileStepVerb(verbKey, status, uncertain, translate),
+      fileVerb: verbKey,
       fileName: file,
       target: file ?? cleanedTarget,
       addedLines: stats.addedLines,
