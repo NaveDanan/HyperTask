@@ -114,6 +114,13 @@ describe('saved files', () => {
     await lib.put(D, { name: 'd.txt', data: await upload('123456') }, { quota: 10, others: 0 }, draft);
     await expect(lib.put(S, { name: 's.txt', data: await upload('12345') }, { quota: 10, others: 0 }, draft)).rejects.toMatchObject({ code: 'filesFull' });
     await lib.put(S, { name: 's.txt', data: await upload('1234') }, { quota: 10, others: 0 }, draft);
+    // A saved file the draft deleted does not count when it is replaced.
+    const [s] = (await lib.list(S));
+    await lib.delete(D, s.id, draft);
+    await lib.put(S, { data: await upload('12345'), replaceId: s.id }, { quota: 10, others: 0 }, draft);
+    // A draft that cannot be read refuses the write.
+    await fsp.writeFile(path.join(draft, 'overlay.json'), '{"version":1');
+    await expect(lib.put(S, { name: 't.txt', data: await upload('1') }, unlimited, draft)).rejects.toThrow();
   });
 
   it('never replaces a damaged index with an empty one', async () => {

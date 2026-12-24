@@ -121,16 +121,22 @@ export class HyperAppLibrary {
   }
 
   /**
-   * Refuses a file of `size` (replacing `old`) that would not fit. A saved write also counts the draft's view, which
-   * Save app applies on top; a preview also has its own limit for the bytes it holds.
+   * Refuses a file (`id`, `size`; it replaces the file with that id, if any) that would not fit. A saved write is also
+   * checked with the draft laid over it, as Save app will produce; a preview also has its own limit for the bytes it holds.
    */
-  private async fit(place: HyperAppLibraryPlace, files: readonly Entry[], overlay: Overlay | undefined, limits: HyperAppLibraryLimits, size: number, old?: Entry, draft?: string, staged = true) {
-    const over = (list: readonly Entry[]) => (!old && list.length >= this.limits.count)
-      || limits.others + sum(list) - (list.find(file => file.id === old?.id)?.size ?? 0) + size > limits.quota;
-    if (over(files)) throw new HyperAppError('filesFull');
-    if (!place.overlay && draft && existsSync(draft) && over((await this.view({ saved: place.saved, overlay: draft }).catch(() => undefined))?.files ?? [])) throw new HyperAppError('filesFull');
-    const held = place.preview ? sum(Object.values(overlay!.files).filter((file): file is Entry => !!file?.staged && file.id !== old?.id)) : 0;
-    if (place.preview && staged && held + size > this.limits.preview) throw new HyperAppError('filesFull');
+  private async fit(place: HyperAppLibraryPlace, files: readonly Entry[], overlay: Overlay | undefined, limits: HyperAppLibraryLimits, add: { id: string; size: number; staged: boolean }, draft?: string) {
+    const after = [...files.filter(file => file.id !== add.id), add];
+    const full = (sizes: number[]) => sizes.length > this.limits.count || limits.others + sizes.reduce((total, size) => total + size, 0) > limits.quota;
+    if (full(after.map(file => file.size))) throw new HyperAppError('filesFull');
+    if (!place.overlay && draft) {
+      // A draft that cannot be read refuses the write rather than being counted as empty.
+      const ahead = await this.readOverlay(draft);
+      const merged = after.flatMap(file => !Object.hasOwn(ahead.files, file.id) ? [file.size] : ahead.files[file.id] ? [ahead.files[file.id]!.size] : []);
+      for (const entry of Object.values(ahead.files)) if (entry && !after.some(file => file.id === entry.id)) merged.push(entry.size);
+      if (full(merged)) throw new HyperAppError('filesFull');
+    }
+    const held = place.preview ? sum(Object.values(overlay!.files).filter((file): file is Entry => !!file?.staged && file.id !== add.id)) : 0;
+    if (place.preview && add.staged && held + add.size > this.limits.preview) throw new HyperAppError('filesFull');
   }
 
   /** The files a place shows: the saved ones, changed by its overlay. */
@@ -225,7 +231,7 @@ export class HyperAppLibrary {
       const old = input.replaceId ? files.find(file => file.id === input.replaceId) : undefined;
       if (input.replaceId && !old) throw new HyperAppError('notFound');
       if (input.data.size > this.limits.file) throw new HyperAppError('fileTooLarge');
-      await this.fit(place, files, overlay, limits, input.data.size, old, draft);
+      await this.fit(place, files, overlay, limits, { id: old?.id ?? '', size: input.data.size, staged: true }, draft);
       const name = hyperAppFreeName(files, input.name ?? old!.name, old?.id), now = this.now();
       const entry: Entry = {
         id: old?.id ?? randomUUID(), name, type: hyperAppFileType(name, input.data.type), size: input.data.size,
@@ -288,7 +294,7 @@ export class HyperAppLibrary {
       const at = trash.findLastIndex(file => file.id === id);
       if (at < 0) throw new HyperAppError('notFound');
       // Undo counts like adding the file again.
-      await this.fit(place, files, overlay, limits, trash[at].size, undefined, draft, !!trash[at].staged);
+      await this.fit(place, files, overlay, limits, { id, size: trash[at].size, staged: !!trash[at].staged }, draft);
       const [{ deletedAt: _, ...entry }] = trash.splice(at, 1);
       if (!this.bytesAt(place, entry)) throw new HyperAppError('notFound');
       const back: Entry = { ...entry, name: hyperAppFreeName(files, entry.name, id) };
