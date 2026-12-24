@@ -73,7 +73,7 @@ const text = (value: string) => new TextEncoder().encode(value);
 /** A real .xlsx, made by the same worker the app uses. */
 async function workbook(sheets: { name: string; columns: string[]; rows: unknown[][] }[]) {
   const output = path.join(path.resolve(__dirname), 'theatre-made-' + Date.now() + '.xlsx');
-  const made = await hyperAppDocumentJob({ op: 'makeSheet', output, format: 'xlsx', sheets, limits: { cellsIn: 100000, cellsOut: 200000, chars: 8 << 20, text: 1000000, html: 8 << 20 } } as never);
+  const made = await hyperAppDocumentJob({ op: 'makeSheet', output, format: 'xlsx', sheets, limits: { cellsIn: 100000, cellsOut: 200000, chars: 8 << 20, text: 1000000, html: 8 << 20, pages: 2_000, side: 4_096 } } as never);
   if (!made.ok) throw new Error('could not make the workbook: ' + made.error);
   const data = new Uint8Array(readFileSync(output)); rmSync(output, { force: true });
   return data;

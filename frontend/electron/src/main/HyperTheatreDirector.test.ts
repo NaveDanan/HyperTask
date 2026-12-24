@@ -362,7 +362,7 @@ describe('buildHyperTheatre', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'hyper-director-sheet-')), output = path.join(dir, 'costs.xlsx');
     try {
       const made = await hyperAppDocumentJob({ op: 'makeSheet', output, format: 'xlsx', sheets: [{ name: 'Q1', columns: ['Vendor', 'סכום (₪)'], rows: [['Acme', 12]] }],
-        limits: { cellsIn: 100000, cellsOut: 200000, chars: 8 * 1024 * 1024, text: 1000000, html: 8 * 1024 * 1024 } });
+        limits: { cellsIn: 100000, cellsOut: 200000, chars: 8 * 1024 * 1024, text: 1000000, html: 8 * 1024 * 1024, pages: 2_000, side: 4_096 } });
       expect(made.ok).toBe(true);
       const h = run([app('<Hero title="Costs" />')], { input: { uploads: [{ name: 'costs.xlsx', data: new Uint8Array(readFileSync(output)) }] } });
       await h.result;
@@ -381,6 +381,18 @@ describe('buildHyperTheatre', () => {
     const result = await h.result;
     expect(parse(result.app).files['App.tsx']).toContain('<Stage>calm</Stage>');
     expect(h.engine.requests).toHaveLength(3);
+  });
+
+  it('sends no screenshots when the rehearsal loaded an attached file the model has not read in full', async () => {
+    for (const [uploads, requests] of [
+      [[{ name: 'costs.xlsx', data: new Uint8Array([1]) }], 1],
+      [[{ name: 'long.csv', data: new Uint8Array(16001).fill(65) }], 1],
+      [[{ name: 'short.csv', data: new Uint8Array([65, 10]) }, { name: 'logo.png', data: new Uint8Array([1]) }], 2],
+    ] as const) {
+      const h = run([app('x'), 'OK'], { vision: true, input: { uploads: uploads.map(file => ({ ...file })) } });
+      await h.result;
+      expect(h.engine.requests).toHaveLength(requests);
+    }
   });
 
   it('accepts an OK polish without another rehearsal', async () => {

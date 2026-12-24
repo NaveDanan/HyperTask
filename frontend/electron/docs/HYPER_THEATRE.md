@@ -178,7 +178,7 @@ Security rules:
 - First runtime statements delete `RTCPeerConnection`, `webkitRTCPeerConnection`, `WebTransport` (defence in depth; the header is the real block).
 - No model HTML. Babel runs with no config files and no model plugins. The compiler reads no disk path derived from model input.
 - SDK never uses `innerHTML` with app data.
-- Saved user data is never sent to a model. Screenshots sent to a model come from the checker's generated fixtures only.
+- Saved user data is never sent to a model. Screenshots sent to a model come from the checker's generated fixtures, plus only those attached files the model already has in full (images, and text files within their text extract). The rehearsal also loads other attached files (sheet rows, answered file choosers), so with any such file there is no polish look.
 
 ## 8. Runtime and SDK
 
