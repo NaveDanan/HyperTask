@@ -1212,6 +1212,17 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
     }
   }, 240_000);
 
+  it('notes a new document edited further as new, and never says it kept the draft\'s design', async () => {
+    // From the review: the edit compares the final file with the plain draft, which would read "kept the design of מכתב.docx".
+    const polish = { name: 'bot_artifact_edit', args: { format: 'docx', action: 'replace', inputName: 'מכתב.docx', outputName: 'מכתב-2.docx', destination: 'bot',
+      replacements: { 'שלום דנה,': 'דנה היקרה,' } } };
+    const { reply } = await attached('Add a paragraph about pricing to this letter.', [plainHebrew, polish, falseClaim]);
+    const final = reply?.fileChecks?.find(check => check.name === 'מכתב-2.docx');
+    expect(final).toMatchObject({ faults: [], newFrom: 'English-letter.docx' });
+    expect(final?.designSource).toBeUndefined();
+    expect(reply?.text).toBe(falseClaim);
+  }, 240_000);
+
   it('refuses a rebuild in a follow-up that asks again without naming the file attached earlier', async () => {
     // From the independent check (A3): the follow-up attaches nothing and names the letter loosely, or not at all.
     for (const ask of [
@@ -1371,6 +1382,8 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
     // From the re-check (W5, R5): a file attached earlier is not this request's subject; explaining the letter is a new document.
     for (const [ask, earlier] of [
       ['Write a letter to the bank asking for a loan. Please add my phone number at the bottom.', 'Here is my letter.'],
+      // An earlier request that saved nothing does not become this one's (from the review).
+      ['Write a letter to the bank asking for a loan.', 'Here is my letter. Translate this letter into Hebrew and keep the design.'],
       ['כתוב מכתב לבנק בקשה להלוואה בקובץ וורד. תוסיף את מספר הטלפון שלי.', 'Here is my letter.'],
       // A translation of other text, in a chat where a letter was attached earlier: not about that letter.
       ['Translate my loan request below into Hebrew as a Word file: I would like to borrow 5000 for new garden tools.', 'Here is my letter.'],
@@ -1421,5 +1434,14 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
     const untyped = await attached(request, [plainHebrew, translate, 'Done: the Hebrew letter is attached.'], { uploads });
     expect(untyped.reply?.fileChecks?.[0]?.faults).toContainEqual(expect.objectContaining({ code: 'frame_changed', value: '|' }));
     expect(untyped.reply?.text).toContain('changed the original\'s fixed text "|"');
+    // A lost word is no separator: "Dana Levi" typed by the owner does not hide that "Dear" is gone.
+    const greeting = (seen: Seen): Turn => {
+      const lines = (seen.results.at(-1)!.untrusted_data as { result: { lines: { id: string; text: string }[] } }).result.lines;
+      return { name: 'bot_artifact_edit', args: { format: 'docx', action: 'replace', inputName: 'English-letter.docx', outputName: 'Dana.docx', destination: 'bot',
+        edits: [{ id: lines.find(line => line.text === 'Dear RECIPIENT NAME,')!.id, text: 'Dana Levi' }] } };
+    };
+    const word = await attached('Fill in RECIPIENT NAME with Dana Levi in the attached letter.',
+      [{ name: 'bot_artifact_inspect', args: { name: 'English-letter.docx', action: 'extract' } }, greeting, 'Done.']);
+    expect(word.reply?.fileChecks?.[0]?.faults).toContainEqual(expect.objectContaining({ code: 'frame_changed', text: 'Dana Levi' }));
   }, 240_000);
 });

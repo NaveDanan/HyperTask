@@ -254,17 +254,17 @@ const FORMAT_WORDS: Record<string, string> = {
   pdf: 'pdf', html: 'html|web\\s+page', htm: 'html|web\\s+page', txt: 'txt|text\\s+file|plain\\s+text', md: 'markdown|md',
   xlsx: 'excel|xlsx|spreadsheet', csv: 'csv', pptx: 'powerpoint|pptx|slides|presentation|deck',
 };
-/** Whether the owner's request asks for a file in the format of `name` ("as a PDF", "a plain text file"). */
-/** Whether the owner typed `line` in full in their request (whitespace and case aside; six characters or more). */
+/** Whether the owner typed `line` in full in their request (whitespace and case aside; six characters or more, not shortened). */
 const squash = (text: string) => text.normalize('NFC').replace(/[\s\u200e\u200f]+/g, ' ').trim().toLowerCase();
 const ownerTyped = (request: string, line: string | undefined) => {
-  const text = squash((line ?? '').replace(/…$/, ''));
-  return text.length >= 6 && squash(request).includes(text);
+  const text = squash(line ?? '');
+  return text.length >= 6 && !text.endsWith('…') && squash(request).includes(text);
 };
 /** What a reader sees of a Word file's look: a new document missing any of these is told about (newDocumentNotes). */
 const NOTED_DESIGN = new Set<HyperWordDesignItem>(['pictures', 'shapes', 'headers', 'footers', 'frames', 'borders']);
 /** A request that points at a file: "the letter", "this document", "it", "the design", "המכתב", "אותו". */
 const REFERS_TO_FILE = /\b(?:the|this|that|my|our)\s+(?:[\w-]+\s+){0,2}?(?:letter|document|doc|docx|file|form|contract|memo|template|design|layout|formatting|logo)\b|\b(?:it|again)\b|(?:ה)(?:מכתב|מסמך|קובץ|טופס|חוזה|עיצוב)|אותו|אותה|שוב/i;
+/** Whether the owner's request asks for a file in the format of `name` ("as a PDF", "a plain text file"). */
 const askedFormat = (request: string, name: string) => {
   const extension = name.split('.').pop()?.toLowerCase() ?? '';
   return new RegExp(`\\b(?:${FORMAT_WORDS[extension] ?? extension.replace(/[^a-z0-9]/g, '')})\\b`, 'i').test(request);
@@ -1966,20 +1966,23 @@ export class HyperBotsRuntime {
   }
 
   /**
-   * What the owner typed for this run's task (see HyperOwnerRequest): their messages since the last run that saved a
-   * file, the owner message the run answers last. Later messages never join, so the text stays fixed for a run.
-   */
-  /**
    * The owner's words the Word checks read: the message the run answers when it says what it wants of a file itself
-   * (translate, keep the design, change, a new document), else the task with the earlier messages (a bare "do it
-   * again"). An earlier chat question ("What are the main points?") never changes what the current request asks.
+   * (translate, keep the design, change, a new document) or points at no file ("Write a letter to the bank"), else the
+   * task with the earlier messages (a bare "do it again", "go ahead"). An earlier message never changes what a current
+   * request of its own asks.
    */
   private wordRequest(run: HyperBotsRun): string {
     const task = this.ownerTask(run);
     if (!task) return '';
     const own = hyperBotWordIntent(task.current);
-    return own.translate || own.keepDesign || own.change || own.newDocument ? task.current : task.text;
+    if (own.translate || own.keepDesign || own.change || own.newDocument) return task.current;
+    return REFERS_TO_FILE.test(task.current) || task.current.trim().split(/\s+/).length <= 4 ? task.text : task.current;
   }
+
+  /**
+   * What the owner typed for this run's task (see HyperOwnerRequest): their messages since the last run that saved a
+   * file, the owner message the run answers last. Later messages never join, so the text stays fixed for a run.
+   */
 
   private ownerTask(run: HyperBotsRun): HyperOwnerRequest | undefined {
     const trigger = this.store.getMessage(run.triggerMessageId);
@@ -2763,7 +2766,7 @@ export class HyperBotsRuntime {
       // with a comma where the template has "|"): the owner's eyes decide.
       const leave = LEAVE_THE_REST.test(request);
       const prior = reviewed && hyperWordReviewEased(reviewed, finding => (leave && finding.code === 'placeholder')
-        || (finding.code === 'frame_changed' && ownerTyped(request, finding.text)));
+        || (finding.code === 'frame_changed' && !/[\p{L}\p{N}]/u.test(finding.value ?? 'x') && ownerTyped(request, finding.text)));
       if (!findings.length && !prior) return value;
       if (!findings.length && !design && !translation) return prior === reviewed ? value : { ...result, review: prior };
       const sha256 = createHash('sha256').update(output).digest('hex');
@@ -3483,9 +3486,10 @@ export class HyperBotsRuntime {
   /** The Word files the owner attached in this chat, this request's first, then earlier messages' (newest first). */
   private chatWordUploads(run: HyperBotsRun): HyperBotAttachment[] {
     const files = this.uploads(run).filter(file => hyperBotIsWordName(file.name));
-    const messages = this.store.listMessages(run.roomId, { limit: 50 });
+    // Every earlier message, however long ago: the owner's letter does not stop counting after a long chat.
+    const messages = this.store.listMessages(run.roomId, { limit: Number.MAX_SAFE_INTEGER, beforeSeqOf: run.triggerMessageId });
     for (const message of [...messages].reverse()) {
-      if (message.author.kind !== 'user' || message.id === run.triggerMessageId) continue;
+      if (message.author.kind !== 'user') continue;
       for (const file of message.attachments ?? []) {
         if (file.botId !== run.botId || file.projectId || (file.botInstance && file.botInstance !== run.botInstance) || !hyperBotIsWordName(file.name)) continue;
         if (!files.some(row => row.name === file.name && row.digest === file.digest)) files.push(file);
@@ -3506,8 +3510,6 @@ export class HyperBotsRuntime {
     delivered: readonly { name: string; digest: string; projectId?: string }[], checks: HyperBotsFileCheck[]): Promise<HyperBotsFileCheck[]> {
     const workspace = this.deps.workspace;
     if (!workspace || run.authoring || this.interactive(run)) return checks;
-    const uploads = this.chatWordUploads(run);
-    if (!uploads.length) return checks;
     // Files this run built anew, by folder, name and digest, in the order they were saved.
     const key = (name: string, projectId?: string) => `${projectId ?? ''}\0${name.normalize().toLowerCase()}`;
     const latest = new Map<string, string>(), built = new Set<string>();
@@ -3529,6 +3531,9 @@ export class HyperBotsRuntime {
       latest.set(key(file.name, file.projectId), file.digest);
       if (anew) built.add(`${key(file.name, file.projectId)}\0${file.digest}`);
     }
+    if (!built.size) return checks;
+    const uploads = this.chatWordUploads(run);
+    if (!uploads.length) return checks;
     const designs = new Map<string, Awaited<ReturnType<typeof hyperWordDesign>>>();
     const designOf = async (upload: HyperBotAttachment) => {
       const id = upload.name + '\0' + upload.digest;
@@ -3542,7 +3547,8 @@ export class HyperBotsRuntime {
     for (const file of delivered) {
       if (!hyperBotIsWordName(file.name) || !built.has(`${key(file.name, file.projectId)}\0${file.digest}`)) continue;
       const at = result.findIndex(check => check.name === file.name && check.digest === file.digest && (check.projectId ?? '') === (file.projectId ?? ''));
-      if (at >= 0 && (result[at]!.designSource || result[at]!.newFrom)) continue;
+      // Compared with an attached file already (its faults say more); a draft this run built is no original.
+      if (at >= 0 && (result[at]!.newFrom || uploads.some(upload => upload.name === result[at]!.designSource))) continue;
       let copy: Awaited<ReturnType<typeof hyperWordDesign>>;
       try {
         const scope: HyperBotFileScope = file.projectId ? { kind: 'project', projectId: file.projectId } : { kind: 'bot', botId: run.botId };
@@ -3555,7 +3561,11 @@ export class HyperBotsRuntime {
         if (original && hyperWordDesignLost(original, copy).some(row => NOTED_DESIGN.has(row.item))) { source = upload; break; }
       }
       if (!source) continue;
-      if (at >= 0) result[at] = { ...result[at]!, newFrom: source.name };
+      // A clean comparison with a draft would say its design was kept: the attached file's is not.
+      if (at >= 0) {
+        const { designSource, ...rest } = result[at]!;
+        result[at] = { ...rest, ...(designSource && rest.faults.length && { designSource }), newFrom: source.name };
+      }
       else result.push({ name: file.name, digest: file.digest, ...(file.projectId && { projectId: file.projectId }), faults: [], more: 0, newFrom: source.name });
     }
     return result;
