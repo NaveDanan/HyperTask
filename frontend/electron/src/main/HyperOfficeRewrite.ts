@@ -119,8 +119,7 @@ export function hyperOfficeRewriteSelection(request: string, blocks: HyperOffice
   const requiredQuotes: string[] = [];
   for (const match of prefix.matchAll(/(?:תהיה|תהיינה|יהיה|יהיו|ב-\s*|title\s+to|heading\s+to)\s*["“]([^"”]+)["”]/gi)) {
     const quote=quotes.find(q=>q.text===match[1]);
-    // A list with values replaces what was asked before it, so an older title is not required any more.
-    if (quote && (match.index! >= since || !given.size)) requiredQuotes.push(quote.id);
+    if (quote) requiredQuotes.push(quote.id);
   }
   const selection={ prefix, targets: [...targets.values()], literal, quotes, structured: Boolean(structured), requiredQuotes, given, since };
   bindOwnerLiterals(selection,blocks);
@@ -134,6 +133,8 @@ export function hyperOfficeRewriteSelection(request: string, blocks: HyperOffice
 function bindOwnerLiterals(selection: HyperSelection, blocks: HyperOfficeBlock[], available: HyperOfficeBlock[] = []): string[] {
   const selected=new Set(selection.targets.map(b=>b.id));
   const left: string[]=[];
+  // Values asked for a line that a newer target list sets differently.
+  const superseded=new Set<string>();
   // Hebrew joins ב or ל straight to the quote, with or without a hyphen or maqaf: "old" ב"new".
   const pairs=new Map<string,Set<string>>();
   // Old texts paired after the newest target list: those correct the list.
@@ -169,7 +170,10 @@ function bindOwnerLiterals(selection: HyperSelection, blocks: HyperOfficeBlock[]
     const overlaps=(a: string,c: string)=>a.includes(c) || c.includes(a);
     const list=selection.given.get(b.id) ?? [];
     const values=new Map(list.filter(([key])=>!olds.some(old=>later.has(old) && overlaps(old,key))));
-    for (const old of olds) if (later.has(old) || !list.some(([key])=>overlaps(old,key))) values.set(old,replace.get(old)!);
+    for (const old of olds) {
+      if (later.has(old) || !list.some(([key])=>overlaps(old,key))) values.set(old,replace.get(old)!);
+      else superseded.add(replace.get(old)!);
+    }
     const pattern=new RegExp([...values.keys()].sort((a,c)=>c.length-a.length).map(old=>old.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'g');
     selection.literal.set(b.id,b.text.replace(pattern,old=>values.get(old)!));
   }
@@ -181,9 +185,13 @@ function bindOwnerLiterals(selection: HyperSelection, blocks: HyperOfficeBlock[]
     else if (/השלישית/.test(role)) target=body[2];
     else if (/דיון/.test(role)) target=selection.targets.find(b=>b.text.includes('דיון'));
     else target=body[0];
+    if (!target || !selected.has(target.id)) continue;
     // A title asked for before a target list does not undo the value the list gave that line.
-    if (target && selected.has(target.id) && (match.index!>=selection.since || !selection.given.has(target.id))) selection.literal.set(target.id,value);
+    if (match.index!>=selection.since || !selection.given.has(target.id)) selection.literal.set(target.id,value);
+    else superseded.add(value);
   }
+  // A superseded value is no longer required; everything else the owner asked for still is.
+  selection.requiredQuotes=selection.requiredQuotes.filter(id=>!superseded.has(selection.quotes.find(q=>q.id===id)!.text));
   return left;
 }
 

@@ -126,6 +126,15 @@ describe('authoritative Office rewrite selections',()=>{
     const both=hyperOfficeRewriteSelection(`Replace "paragraph" with "review"\n\nUse ${other}`,blocks);
     expect(both.literal.get(blocks[1].id)).toBe('A review about the report.');
   });
+  it('still requires what an earlier message asked about other text than the list sets',()=>{
+    const list=JSON.stringify({'word/document.xml':{'Shared title':'Final title'}});
+    const priced=hyperOfficeRewriteSelection(`המחיר יהיה "200"\n\nUse ${list}`,blocks);
+    expect(priced.requiredQuotes).toEqual(['q0']);
+    // The same form naming the text the list sets is superseded by it.
+    const replaced=hyperOfficeRewriteSelection(`החלף "Shared title" ב-"First title"\n\nUse ${list}`,blocks);
+    expect(replaced.literal.get(blocks[0].id)).toBe('Final title');
+    expect(replaced.requiredQuotes).toEqual([]);
+  });
   it('lets an instruction written after a target list correct it, also when the list opens the request',()=>{
     const plan=JSON.stringify({'word/document.xml':{'Shared title':'Listed title'}});
     for (const request of [`Replace "Shared title" with "First title"\n\nUse ${plan}\n\nNo, replace "Shared title" with "Newest title"`,
