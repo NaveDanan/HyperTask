@@ -2081,6 +2081,8 @@ test('a bot that can edit Office files is told to copy an original for "exactly 
   expect(HYPER_BOTS_ARTIFACT_FIDELITY_PROMPT).toMatch(/Never rebuild a reference with bot_artifact_create/);
   expect(HYPER_BOTS_ARTIFACT_FIDELITY_PROMPT).toContain('bot_artifact_edit with action "rewrite"');
   expect(HYPER_BOTS_ARTIFACT_FIDELITY_PROMPT).toContain('does not preserve the original layout');
+  // Identical lines that need different values go to replace with line edits, not to a rewrite that gives them one value (N7).
+  expect(HYPER_BOTS_ARTIFACT_FIDELITY_PROMPT).toContain('with edits: [{id, text}] for those lines, ids from repeatedLines');
   // A bot without the edit tool is not told to call it.
   expect(prompt('m-scribe')).not.toContain('bot_artifact_edit');
 });

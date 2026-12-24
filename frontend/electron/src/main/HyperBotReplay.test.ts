@@ -285,3 +285,68 @@ describe('Hyper-Bot replay: plan card and held answers (N8, N21)', () => {
     expect(botReplies(run)).toEqual(['The signed copy is not in the workspace.']);
   });
 });
+
+describe('Hyper-Bot replay: two identical placeholder lines take different values (N7)', () => {
+  // Shaped like the recorded letter: the sender's and the recipient's phone are both the same placeholder line, and the
+  // owner gives two numbers. One replacement key cannot hold both, so the sender's line got the recipient's number.
+  const source = [
+    'SENDER FULL NAME',
+    'PHONE NUMBER',
+    'RECIPIENT FULL NAME',
+    'PHONE NUMBER',
+    'Dear RECIPIENT NAME,',
+    'Thank you for visiting the orchard on Sunday. Our picking schedule for the season is attached.',
+    'Kind regards,',
+  ];
+  const request = 'Fill in the letter: from Noa Levin, phone 04-5550123, to Omer Katz, phone 03-5550145. Return Omer.docx.';
+  const names = { 'SENDER FULL NAME': 'Noa Levin', 'RECIPIENT FULL NAME': 'Omer Katz', 'Dear RECIPIENT NAME,': 'Dear Omer,' };
+
+  it('sets each phone line to its own number in one call, by the ids the extract shows', async () => {
+    const workspace = workspaceRoot();
+    await letter(workspace, 'letter.docx', source, ['PHONE', ' NUMBER']);
+    const run = await replay(workspace, request, [
+      { name: 'bot_artifact_inspect', args: { name: 'letter.docx', action: 'extract' } },
+      edit({ action: 'replace', inputName: 'letter.docx', outputName: 'Omer.docx', replacements: names,
+        edits: [{ id: 'b2', text: '04-5550123' }, { id: 'b4', text: '03-5550145' }] }),
+      'Omer.docx is ready.',
+    ]);
+    // The extract names both copies of the line, in file order, so the scripted ids are the ones a model would read.
+    expect(untrusted(run.toolResults[0]).result).toMatchObject({ repeatedLines: [{ text: 'PHONE NUMBER', ids: ['b2', 'b4'] }] });
+    const approval = run.store.listApprovals().find(a => a.tool === 'bot_artifact_edit')!;
+    expect(approval.status).toBe('done');
+    expect(await paragraphs(workspace, 'Omer.docx')).toEqual([
+      'Noa Levin', '04-5550123', 'Omer Katz', '03-5550145', 'Dear Omer,', source[5], 'Kind regards,',
+    ]);
+    const result = untrusted(run.toolResults.at(-1));
+    expect(result.changed).toMatchObject({
+      summary: expect.stringMatching(/^Set 2 lines by id exactly as given\. Replaced 3 requested texts exactly as given/),
+      lines: [{ id: 'b2', before: 'PHONE NUMBER', after: '04-5550123' }, { id: 'b4', before: 'PHONE NUMBER', after: '03-5550145' }],
+    });
+  });
+
+  it('tells the model which lines one key changed, so the sender does not silently get the recipient\'s number', async () => {
+    const workspace = workspaceRoot();
+    await letter(workspace, 'letter.docx', source);
+    const run = await replay(workspace, request, [
+      edit({ action: 'replace', inputName: 'letter.docx', outputName: 'Omer.docx', replacements: { ...names, 'PHONE NUMBER': '03-5550145' } }),
+      'Omer.docx is ready.',
+    ]);
+    expect(run.store.listApprovals().find(a => a.tool === 'bot_artifact_edit')?.status).toBe('done');
+    expect(untrusted(run.toolResults.at(-1)).changed).toMatchObject({
+      sameTextOnSeveralLines: [{ text: 'PHONE NUMBER', ids: ['b2', 'b4'] }],
+      note: expect.stringContaining('edits: [{id, text}]'),
+    });
+  });
+
+  it('saves nothing when a line id is not in the file', async () => {
+    const workspace = workspaceRoot();
+    await letter(workspace, 'letter.docx', source);
+    const run = await replay(workspace, request, [
+      edit({ action: 'replace', inputName: 'letter.docx', outputName: 'Omer.docx', edits: [{ id: 'b40', text: '04-5550123' }] }),
+      'Done.',
+    ]);
+    expect(run.store.listApprovals().find(a => a.tool === 'bot_artifact_edit')?.status).toBe('failed');
+    expect(workspace.list(BOT).map(file => file.name)).not.toContain('Omer.docx');
+    expect(JSON.stringify(run.toolResults.at(-1))).toMatch(/no line b40 \(its lines are b1 to b7\), so nothing was saved/);
+  });
+});

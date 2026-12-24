@@ -141,6 +141,13 @@ const HyperReplacementMap = z.unknown().superRefine((raw, ctx) => {
   }
 }).transform(raw => Object.fromEntries(Object.entries(raw as Record<string, string>))).meta(hyperReplacementJsonSchema);
 
+/** One whole line of a Word or PowerPoint file set by its position, for identical lines that need different texts (N7). */
+const HyperLineEdit = z.strictObject({
+  id: z.string().regex(/^b[1-9][0-9]{0,5}$/)
+    .describe('The line id, for example "b4", from repeatedLines of bot_artifact_inspect action "extract" or from a replace result.'),
+  text: z.string().min(1).max(4000).describe('The whole new text of that line, on one line.'),
+});
+
 const EditArgsParameters = z.strictObject({
   format: z.enum(HYPER_ARTIFACT_EDIT_FORMATS),
   action: z.enum([
@@ -167,7 +174,9 @@ const EditArgsParameters = z.strictObject({
   outputName: HyperBotFileName.optional()
     .describe('A new file name for the result; the original stays unchanged.'),
   replacements: HyperReplacementMap.optional()
-    .describe('replace: exact current text (copied from bot_artifact_inspect action "extract", each key within one line) mapped to its new text. Only matched text changes; every key must be found or the call fails.'),
+    .describe('replace: exact current text (copied from bot_artifact_inspect action "extract", each key within one line) mapped to its new text. Only matched text changes; every key must be found or the call fails. A key changes every place it appears.'),
+  edits: z.array(HyperLineEdit).min(1).max(200).optional()
+    .describe('replace on docx/pptx only: set whole lines by id, for identical lines that need different texts (for example two "PHONE NUMBER" lines, one per person). Take the ids from repeatedLines of bot_artifact_inspect action "extract" on the same source; ids follow the order of the extract. Can be combined with replacements for the other text; no replacement key may appear in an edits text.'),
   parts: z.array(z.string().min(1).max(200).regex(/^(?:word|ppt)\/[^\\\u0000]+\.xml$/)).min(1).max(200).optional()
     .describe('replace on docx/pptx only: exact package part names from extract labels, for example word/document.xml or ppt/slides/slide2.xml. Limit edits to these parts so identical text in other slides, headers, notes or masters stays unchanged.'),
   metadata: z.strictObject({
@@ -231,18 +240,36 @@ const EditArgs = EditArgsParameters.superRefine((args, ctx) => {
     ctx.addIssue({ code: 'custom', path: ['inputName'], message: `${args.action} requires inputName${saved}.` });
   }
 
-  if (args.action === 'rewrite' && (args.replacements || args.metadata || args.notes || args.parts || args.operations || args.slides || args.inputNames)) {
+  if (args.edits) {
+    if (args.action !== 'replace' || !isSavedEditFormat(args.format)) {
+      ctx.addIssue({ code: 'custom', path: ['edits'], message: 'edits sets lines by id with action "replace" on docx or pptx only.' });
+    }
+    const ids = args.edits.map(line => line.id);
+    const repeated = ids.filter((id, index) => ids.indexOf(id) !== index);
+    if (repeated.length) ctx.addIssue({ code: 'custom', path: ['edits'], message: `Each line id may appear once in edits: ${[...new Set(repeated)].join(', ')}.` });
+    for (const [index, line] of args.edits.entries()) {
+      // The runtime refuses breaks, tabs and blank text in a line; say so before the owner approves.
+      if (!line.text.trim() || /[\u0000-\u001f]/.test(line.text)) {
+        ctx.addIssue({ code: 'custom', path: ['edits', index, 'text'], message: `The text for ${line.id} must be one nonblank line, without line breaks or tabs.` });
+      }
+      // Replacements run after the line edits, so a key inside a line's new text would change it again.
+      const key = Object.keys(args.replacements ?? {}).find(old => line.text.includes(old));
+      if (key !== undefined) ctx.addIssue({ code: 'custom', path: ['edits', index, 'text'], message: `The text for ${line.id} contains the replacement key ${JSON.stringify(key)}, which would change it again. Write that line's final text in edits and leave it out of replacements.` });
+    }
+  }
+  if (args.action === 'rewrite' && (args.replacements || args.edits || args.metadata || args.notes || args.parts || args.operations || args.slides || args.inputNames)) {
     ctx.addIssue({code:'custom',path:['action'],message:'Managed rewrite reads the original owner request. Supply only format, source, outputName and destination; omit replacements, metadata, notes and other edit operations.'});
   }
   if (args.action === 'replace') {
     const hasReplacements = Boolean(args.replacements && Object.keys(args.replacements).length > 0);
     const hasMetadata = Boolean(args.metadata && Object.values(args.metadata).some(Boolean));
     const hasNotes = Boolean(args.notes?.length);
-    if (args.format === 'docx' && !hasReplacements && !hasMetadata) {
-      ctx.addIssue({ code: 'custom', path: ['replacements'], message: 'docx replace requires replacements or metadata.' });
+    const hasEdits = Boolean(args.edits?.length);
+    if (args.format === 'docx' && !hasReplacements && !hasMetadata && !hasEdits) {
+      ctx.addIssue({ code: 'custom', path: ['replacements'], message: 'docx replace requires replacements, edits or metadata.' });
     }
-    if (args.format === 'pptx' && !hasReplacements && !hasNotes) {
-      ctx.addIssue({ code: 'custom', path: ['replacements'], message: 'pptx replace requires replacements or notes.' });
+    if (args.format === 'pptx' && !hasReplacements && !hasNotes && !hasEdits) {
+      ctx.addIssue({ code: 'custom', path: ['replacements'], message: 'pptx replace requires replacements, edits or notes.' });
     }
   }
   if (args.action === 'fill' && (!args.formData || !Object.keys(args.formData).length)) {
@@ -400,8 +427,8 @@ function replacementsRow(replacements: Record<string, string> | undefined): Hype
 }
 
 /** Longer replacement text keeps the original's formatting but can still wrap, overflow its box or move later content. */
-function layoutWarning(replacements: Record<string, string> | undefined, verified: boolean): string | undefined {
-  const longer = Object.entries(replacements ?? {}).filter(([oldText, newText]) => newText.length > oldText.length).length;
+function layoutWarning(replacements: Record<string, string> | undefined, verified: boolean, longerLines = 0): string | undefined {
+  const longer = Object.entries(replacements ?? {}).filter(([oldText, newText]) => newText.length > oldText.length).length + longerLines;
   if (!longer) return undefined;
   return `${longer} replacement${longer === 1 ? ' is' : 's are'} longer than the original text: lines can wrap, and text can overflow its box or move later content to another page or slide.`
     + (verified ? ' Check the verification result before calling the file identical to the original.' : ' Inspect or render the result (or edit again with verify: true) before calling its layout identical to the original.');
@@ -420,6 +447,91 @@ function unmatchedReplacements(replacements: Record<string, string> | undefined,
   }
   return result.replacements === 0 ? keys : [];
 }
+
+/** One line of a Word or PowerPoint file as the runtime's `blocks` command numbers it; `apply-blocks` takes the same ids. */
+type OfficeLine = { id: string; part: string; text: string; body: boolean };
+const LINE_LIST_LIMIT = 30;
+const LINE_ID_LIMIT = 50;
+
+/** The file's lines with their ids, read by the same runtime command that applies line edits. */
+async function readOfficeLines(bridge: HyperArtifactBridge, format: SavedEditFormat, input: string, stagingDir: string, signal: AbortSignal)
+  : Promise<{ ok: false; error: string } | { ok: true; lines: OfficeLine[]; sourceSha256: string }> {
+  const read = await bridge.runArtifactCli([format, 'blocks', '--input', input], { cwd: stagingDir, signal });
+  if (!read.ok) return { ok: false as const, error: read.error };
+  const lines = (Array.isArray(read.data.blocks) ? read.data.blocks : []).flatMap((block): OfficeLine[] =>
+    isRecord(block) && typeof block.id === 'string' && typeof block.part === 'string' && typeof block.text === 'string'
+      ? [{ id: block.id, part: block.part, text: block.text, body: block.body === true }] : []);
+  return { ok: true as const, lines, sourceSha256: typeof read.data.source_sha256 === 'string' ? read.data.source_sha256 : '' };
+}
+
+/**
+ * Lines that appear more than once, each with the ids of its copies in file order, so each copy can be set on its own.
+ * Lines on the pages come first: slide layouts and masters repeat their own placeholder text many times.
+ */
+function repeatedLines(lines: readonly OfficeLine[]) {
+  const byText = new Map<string, OfficeLine[]>();
+  for (const line of lines) {
+    if (line.text.trim()) byText.set(line.text, [...(byText.get(line.text) ?? []), line]);
+  }
+  const repeated = [...byText.values()].filter(copies => copies.length > 1);
+  return [...repeated.filter(copies => copies.some(line => line.body)), ...repeated.filter(copies => !copies.some(line => line.body))]
+    .slice(0, LINE_LIST_LIMIT)
+    .map(copies => ({ text: changeLineText(copies[0]!.text), ids: copies.slice(0, LINE_ID_LIMIT).map(line => line.id) }));
+}
+
+const changeLineText = (text: string) => text.length > CARD_TEXT ? `${text.slice(0, CARD_TEXT - 1).replace(/[\uD800-\uDBFF]$/, '')}…` : text;
+
+/**
+ * Sets whole lines by id with the runtime's `apply-blocks`, on the exact source the ids were read from. An unknown id
+ * saves nothing: the model reads the ids again instead of a guess landing on another line.
+ */
+async function applyLineEdits(bridge: HyperArtifactBridge, format: SavedEditFormat, input: string, out: string,
+  stagingDir: string, edits: ReadonlyArray<{ id: string; text: string }>, signal: AbortSignal) {
+  const read = await readOfficeLines(bridge, format, input, stagingDir, signal);
+  if (!read.ok) throw new HyperBotsToolError('refused', `${read.error} Nothing was saved.`);
+  const known = new Set(read.lines.map(line => line.id));
+  const unknown = edits.filter(line => !known.has(line.id)).map(line => line.id);
+  if (unknown.length) {
+    throw new HyperBotsToolError('refused', `The original has no line ${unknown.slice(0, 5).join(', ')}${unknown.length > 5 ? ` and ${unknown.length - 5} more` : ''} (its lines are b1 to b${read.lines.length}), so nothing was saved. Call bot_artifact_inspect with action "extract" on the same source and take the ids from repeatedLines.`);
+  }
+  const planPath = path.join(stagingDir, 'line-edits.json');
+  fs.writeFileSync(planPath, JSON.stringify({ source_sha256: read.sourceSha256, edits: edits.map(({ id, text }) => ({ id, text })) }), { encoding: 'utf8', mode: 0o600 });
+  const applied = await bridge.runArtifactCli([format, 'apply-blocks', '--input', input, '--plan', planPath, '--out', out], { cwd: stagingDir, signal });
+  if (!applied.ok) {
+    const detail = applied.details ? ` Details: ${JSON.stringify(applied.details).slice(0, 1000)}` : '';
+    throw new HyperBotsToolError('refused', `${applied.error}${detail} Nothing was saved.`);
+  }
+  return { lines: read.lines, data: applied.data };
+}
+
+/** What the line edits changed, line by line, so the reply can name which copy got which text. */
+function lineEditSummary(lines: readonly OfficeLine[], edits: ReadonlyArray<{ id: string; text: string }>) {
+  const before = new Map(lines.map(line => [line.id, line.text]));
+  const same = edits.filter(line => before.get(line.id) === line.text).length;
+  return {
+    sentence: `Set ${edits.length} line${edits.length === 1 ? '' : 's'} by id exactly as given.`
+      + (same ? ` ${same} of them already had that text and changed nothing.` : ''),
+    lines: edits.slice(0, LINE_LIST_LIMIT).map(({ id, text }) => ({ id, before: changeLineText(before.get(id) ?? ''), after: changeLineText(text) })),
+    ...(edits.length > LINE_LIST_LIMIT && { more_lines: edits.length - LINE_LIST_LIMIT }),
+  };
+}
+
+/**
+ * Replacement keys that changed two or more lines, with those lines' ids. One key gives every copy the same text, so
+ * a letter with two identical placeholder lines silently got one value in both; the ids let the model set each copy.
+ */
+function keysOnSeveralLines(replacements: Record<string, string>, counts: unknown, lines: readonly OfficeLine[], parts: readonly string[] | undefined, skip: ReadonlySet<string>) {
+  const found = isRecord(counts) ? counts : {};
+  return Object.entries(replacements).flatMap(([key, value]) => {
+    const count = Object.hasOwn(found, key) ? found[key] : 0;
+    if (key === value || typeof count !== 'number' || count < 2) return [];
+    const ids = lines.filter(line => !skip.has(line.id) && (!parts || parts.includes(line.part)) && line.text.includes(key)).map(line => line.id);
+    return ids.length > 1 ? [{ text: changeLineText(key), ids: ids.slice(0, LINE_ID_LIMIT) }] : [];
+  }).slice(0, LINE_LIST_LIMIT);
+}
+
+const SEVERAL_LINES_NOTE = 'Each text in sameTextOnSeveralLines was changed on every listed line. If those lines need different texts, edit the original again with edits: [{id, text}] for those lines instead of that replacement.';
+const REPEATED_LINES_NOTE = 'These lines appear more than once; ids follow the order of the text above. A replacement key changes every copy the same way. To give copies different texts, call bot_artifact_edit with action "replace" and edits: [{id, text}], one entry per copy.';
 
 function defaultOutputName(args: EditArgsValue): string {
   if (args.outputName) return args.outputName;
@@ -812,6 +924,12 @@ export function hyperBotArtifactTools(
     ];
     const replaced = args.action === 'replace' ? replacementsRow(args.replacements) : undefined;
     if (replaced) card.push(replaced);
+    const lineEdits = args.action === 'replace' ? args.edits ?? [] : [];
+    if (lineEdits.length) {
+      const rows = lineEdits.slice(0, CARD_REPLACEMENTS).map(line => `Line ${line.id} → ${cardText(line.text)}`);
+      if (lineEdits.length > CARD_REPLACEMENTS) rows.push(`… and ${lineEdits.length - CARD_REPLACEMENTS} more (see details)`);
+      card.push({ label: `Set lines (${lineEdits.length})`, value: rows.join('\n'), long: true });
+    }
     if (args.parts) card.push({ label: 'Text parts', value: args.parts.join(', ') });
     if (args.action === 'rewrite') card.push({label:'Validation',value:'Original request · complete text coverage · source layout and picture positions · automatic correction before saving'});
     if (images.length) card.push({ label: 'Images', value: images.map(inputLabel).join(', ') });
@@ -981,7 +1099,7 @@ export function hyperBotArtifactTools(
     artifactTool(
       'bot_artifact_edit',
       'write',
-      'Copy and rewrite an existing Word (.docx) or PowerPoint (.pptx) with action "rewrite": specify the original inputName (or templateId), new outputName, format and destination. The harness reads the actual owner request, chooses stable text blocks, preserves exact quoted replacements, generates fresh prose with the current model, validates full coverage and rendered layout, automatically fixes text fit and saves only a validated copy. Do not pass replacements, metadata or notes for rewrite; no inspection or helper files are required first. Use this for any same-template/same-structure/reference-file request, including long multi-page rewrites. Other actions support low-level replace, merge, PDF fill/split/rotate, spreadsheet operations and slide operations. A file attached to this chat may be an input. Every write needs destination "bot" or "project" (with projectId).',
+      'Copy and rewrite an existing Word (.docx) or PowerPoint (.pptx) with action "rewrite": specify the original inputName (or templateId), new outputName, format and destination. The harness reads the actual owner request, chooses stable text blocks, preserves exact quoted replacements, generates fresh prose with the current model, validates full coverage and rendered layout, automatically fixes text fit and saves only a validated copy. Do not pass replacements, metadata or notes for rewrite; no inspection or helper files are required first. Use this for any same-template/same-structure/reference-file request, including long multi-page rewrites. Other actions support low-level replace (exact text keys, or whole lines by id with edits when identical lines need different texts), merge, PDF fill/split/rotate, spreadsheet operations and slide operations. A file attached to this chat may be an input. Every write needs destination "bot" or "project" (with projectId).',
       EditArgs,
       async (args, signal, fingerprint, options) => {
         const resolved = await resolveScopeOrThrow(args, options);
@@ -1016,11 +1134,23 @@ export function hyperBotArtifactTools(
 
           const outPath = targetOutputName ? path.join(stagingDir, `out-${targetOutputName}`) : undefined;
           const splitDir = path.join(stagingDir, 'split');
-          const cliArgs = args.action === 'rewrite' ? [] : editCli(args, stagedInputs, outPath, splitDir, stagingDir);
+          // Lines set by id go first, on the exact source their ids were read from; replacements, notes and metadata
+          // then apply to that result. Without them the line edits write the output directly.
+          const lineEdits = args.action === 'replace' && isSavedEditFormat(args.format) ? args.edits ?? [] : [];
+          const textEdits = Boolean(args.replacements && Object.keys(args.replacements).length)
+            || Boolean(args.metadata && Object.values(args.metadata).some(Boolean)) || Boolean(args.notes?.length);
+          const linesSet = lineEdits.length
+            ? await applyLineEdits(bridge, args.format as SavedEditFormat, stagedInputs[0]!,
+              textEdits ? path.join(stagingDir, `lines-${targetOutputName}`) : outPath!, stagingDir, lineEdits, signal)
+            : undefined;
+          if (linesSet && textEdits) stagedInputs = [path.join(stagingDir, `lines-${targetOutputName}`)];
+          const cliArgs = args.action === 'rewrite' || (linesSet && !textEdits) ? [] : editCli(args, stagedInputs, outPath, splitDir, stagingDir);
           if (args.action === 'rewrite' && (!options?.officeRewrite?.request || !isSavedEditFormat(args.format))) throw new HyperBotsToolError('refused', 'The original owner request and rewrite model are unavailable.');
           const edited = args.action === 'rewrite'
             ? {ok:true as const,data:await hyperRewriteOffice({bridge,source:stagedInputs[0]!,output:outPath!,directory:stagingDir,format:args.format as SavedEditFormat,context:options!.officeRewrite!,signal})}
-            : await bridge.runArtifactCli(cliArgs, { cwd: stagingDir, signal });
+            : linesSet && !textEdits
+              ? { ok: true as const, data: linesSet.data }
+              : await bridge.runArtifactCli(cliArgs, { cwd: stagingDir, signal });
           if (!edited.ok) {
             const detail = edited.details ? ` Details: ${JSON.stringify(edited.details).slice(0, 1000)}` : '';
             // A refused edit publishes nothing; say so, so the reply cannot describe a file that was never saved.
@@ -1083,8 +1213,17 @@ export function hyperBotArtifactTools(
           // key (replacement_counts); an older one reports only a total.
           const unmatched = args.action === 'replace' ? unmatchedReplacements(args.replacements, edited.data) : [];
           if (unmatched.length) {
-            throw new HyperBotsToolError('refused', `Not found in the original, so nothing was saved: ${unmatched.slice(0, 5).map(key => cardText(key)).join(', ')}${unmatched.length > 5 ? ` and ${unmatched.length - 5} more` : ''}. Call bot_artifact_inspect with action "extract" and copy the exact current text, each key within one line.`);
+            throw new HyperBotsToolError('refused', `Not found in the original${linesSet ? ' outside the lines set by edits' : ''}, so nothing was saved: ${unmatched.slice(0, 5).map(key => cardText(key)).join(', ')}${unmatched.length > 5 ? ` and ${unmatched.length - 5} more` : ''}. Call bot_artifact_inspect with action "extract" and copy the exact current text, each key within one line.`);
           }
+          // A key that changed several lines gave them all one text: list those lines so each can get its own (N7).
+          const replacements = args.action === 'replace' ? args.replacements ?? {} : {};
+          const counts = edited.data.replacement_counts;
+          const severalPossible = isSavedEditFormat(args.format) && isRecord(counts)
+            && Object.entries(replacements).some(([key, value]) => key !== value && Object.hasOwn(counts, key) && Number(counts[key]) > 1);
+          const sourceLines: OfficeLine[] = linesSet?.lines ?? (severalPossible
+            ? await readOfficeLines(bridge, args.format as SavedEditFormat, stagedInputs[0]!, stagingDir, signal).then(read => read.ok ? read.lines : [])
+            : []);
+          const severalLines = severalPossible ? keysOnSeveralLines(replacements, counts, sourceLines, args.parts, new Set(lineEdits.map(line => line.id))) : [];
           hyperBotValidateArtifactSize(bytes);
           await hyperBotValidateDocument(targetOutputName!, bytes, signal);
           await hyperBotConfirmScope(resolved, resolveProject);
@@ -1100,15 +1239,27 @@ export function hyperBotArtifactTools(
           const verification = args.verify && fileType !== 'text'
             ? await runOptionalVerify(bridge, fileType as 'docx' | 'pdf' | 'pptx' | 'xlsx', outPath!, stagingDir, 144, signal, warnings)
             : undefined;
-          const layout = args.action === 'replace' ? layoutWarning(args.replacements, Boolean(verification)) : undefined;
+          const lineBefore = new Map(sourceLines.map(line => [line.id, line.text]));
+          const longerLines = lineEdits.filter(line => line.text.length > (lineBefore.get(line.id) ?? line.text).length).length;
+          const layout = args.action === 'replace' ? layoutWarning(args.replacements, Boolean(verification), longerLines) : undefined;
           if (layout) warnings.push(layout);
+
+          const replaceSummary = args.action === 'replace' && Object.keys(replacements).length
+            ? hyperOfficeReplaceSummary(replacements, counts) : undefined;
+          const lineSummary = linesSet ? lineEditSummary(linesSet.lines, lineEdits) : undefined;
+          const { sentence: lineSentence, ...lineChanges } = lineSummary ?? { sentence: '' };
+          const changed = replaceSummary || lineSummary ? {
+            ...replaceSummary,
+            summary: [lineSentence, replaceSummary?.summary ?? 'All other text is unchanged. Describe only these changes to the owner.'].filter(Boolean).join(' '),
+            ...lineChanges,
+            ...(severalLines.length && { sameTextOnSeveralLines: severalLines, note: SEVERAL_LINES_NOTE }),
+          } : undefined;
 
           return {
             file: saved,
             ...(plan.saved && { savedTemplate: { templateId: plan.saved.info.templateId, name: plan.saved.info.name } }),
             // What this file changed, so the reply describes the file and not the request. Kept when a long result is shortened.
-            ...(args.action === 'replace' && args.replacements && Object.keys(args.replacements).length
-              && { changed: hyperOfficeReplaceSummary(args.replacements, edited.data.replacement_counts) }),
+            ...(changed && { changed }),
             ...(args.action === 'rewrite' && typeof edited.data.summary === 'string'
               && { changed: { summary: edited.data.summary, changed_blocks: edited.data.changed_blocks, unchanged_blocks: edited.data.unchanged_blocks } }),
             result: sanitizePaths(edited.data, stagingDir),
@@ -1126,7 +1277,7 @@ export function hyperBotArtifactTools(
     artifactTool(
       'bot_artifact_inspect',
       'read',
-      'Deeply inspect a workspace Word, PDF, PowerPoint, Excel, CSV, or image file (in your bot folder, a project\'s files folder with projectId, or attached to this chat), or a saved .docx or .pptx template by templateId instead of name: structure/formulas/overflow/AcroForm fields ("inspect"), design theme/palette ("theme"), structural + visual verification ("verify"), page/slide rendering ("render"), Word comments ("comments"), exact text ("extract": PDF page text, or every editable Word or PowerPoint text including headers, footers, notes and text boxes, one paragraph per line under ===== part ===== labels), or CSV column profiling ("csv_summarize"). Copy bot_artifact_edit replacement keys from a Word or PowerPoint extract, each within one line and without the labels. A long "extract" result comes in parts: when nextOffset is not null, call again with the same name (or templateId) and pages and offset: nextOffset. A result too large for one reply has its longest fields shortened; use pages to inspect less at once.',
+      'Deeply inspect a workspace Word, PDF, PowerPoint, Excel, CSV, or image file (in your bot folder, a project\'s files folder with projectId, or attached to this chat), or a saved .docx or .pptx template by templateId instead of name: structure/formulas/overflow/AcroForm fields ("inspect"), design theme/palette ("theme"), structural + visual verification ("verify"), page/slide rendering ("render"), Word comments ("comments"), exact text ("extract": PDF page text, or every editable Word or PowerPoint text including headers, footers, notes and text boxes, one paragraph per line under ===== part ===== labels), or CSV column profiling ("csv_summarize"). Copy bot_artifact_edit replacement keys from a Word or PowerPoint extract, each within one line and without the labels. Lines that appear more than once are listed with the id of each copy in repeatedLines, for bot_artifact_edit edits. A long "extract" result comes in parts: when nextOffset is not null, call again with the same name (or templateId) and pages and offset: nextOffset. A result too large for one reply has its longest fields shortened; use pages to inspect less at once.',
       InspectArgs,
       async (args, signal, _fingerprint, options) => {
         // A saved template is read (read-only) from this account's store; a file from the call's folder or this chat.
@@ -1206,6 +1357,16 @@ export function hyperBotArtifactTools(
               : args.action === 'extract'
                 ? extractPart(sanitizePaths(res.data, stagingDir), args.offset ?? 0, args.maxChars ?? HYPER_BOTS_TEXT_PART_MAX, again)
                 : sanitizePaths(res.data, stagingDir);
+          // Identical lines (two "PHONE NUMBER" lines) cannot get different texts from one replacement key: give each
+          // copy its id for bot_artifact_edit edits. Read only when the text repeats a line, by the command that applies them.
+          if (args.action === 'extract' && isSavedEditFormat(ext) && payload && typeof res.data.text === 'string') {
+            const textLines = res.data.text.split('\n').filter(line => line.trim() && !/^===== .+ =====$/.test(line));
+            if (new Set(textLines).size < textLines.length) {
+              const read = await readOfficeLines(bridge, ext, staged, stagingDir, signal);
+              const repeated = read.ok ? repeatedLines(read.lines) : [];
+              if (repeated.length) Object.assign(payload, { repeatedLines: repeated, repeatedLinesNote: REPEATED_LINES_NOTE });
+            }
+          }
 
           return {
             ...source,
