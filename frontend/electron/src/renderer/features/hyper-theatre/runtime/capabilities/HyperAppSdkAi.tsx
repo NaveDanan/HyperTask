@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { hyperToast } from '../HyperTheatreOverlayStore';
-import { hyperHebrew } from '../HyperTheatreState';
+import { hyperHebrew, hyperRecord } from '../HyperTheatreState';
 import { hyperErrorCode, hyperInvoke, hyperInvokeToast } from './HyperAppInvoke';
 import { hyperFileBlob } from './HyperAppSdkFiles';
 
@@ -9,7 +9,7 @@ import { hyperFileBlob } from './HyperAppSdkFiles';
  * HyperTask. Nothing here throws to the app: a request that is stopped, refused or fails resolves null after a message.
  * Limits match HYPER_APP_AI_LIMITS in the contract (not imported: the frame bundle carries no zod).
  */
-const LIMITS = { prompt: 20_000, input: 200_000, images: 4, side: 1024 };
+const LIMITS = { prompt: 20_000, input: 200_000, images: 4, side: 1024, shapeDepth: 4, shapeFields: 40 };
 
 const STRINGS = {
   en: {
@@ -82,6 +82,47 @@ export async function hyperAiImage(source: unknown): Promise<Blob> {
   } finally { bitmap.close(); }
 }
 
+/** A mistake in the app's code: reported to the checker and the model (in English); the person sees badRequest. */
+function mistake(detail: string): never {
+  hyperRecord('runtime-error', detail);
+  console.error(`[hyper] ${detail}`);
+  throw failure('badRequest');
+}
+
+// The shape rules of hyperAppAiShape in the contract, repeated here so a rehearsal fails like HyperTask would.
+const TYPES = ['text', 'number', 'boolean', 'date'];
+const FIELD = /^(?!__proto__$|constructor$|prototype$)[\p{L}\p{N}_ -]{1,60}$/u;
+const CHOICE = /^[^|]{1,60}(?:\|[^|]{1,60}){1,19}$/;
+/** Why HyperTask would refuse `shape`, or null when it takes it. */
+function shapeMistake(shape: unknown): string | null {
+  let fields = 0;
+  const walk = (value: unknown, at: string, depth: number): string | null => {
+    const where = at || 'the top';
+    if (typeof value === 'string') {
+      return TYPES.includes(value) || CHOICE.test(value) ? null : `type "${value}" at ${where} is not 'text', 'number', 'boolean', 'date' or a choice of 2 to 20 words such as 'low|medium|high'`;
+    }
+    if (depth >= LIMITS.shapeDepth) return `${where} is nested deeper than ${LIMITS.shapeDepth} levels`;
+    if (Array.isArray(value)) return value.length === 1 ? walk(value[0], `${at}[0]`, depth + 1) : `the list at ${where} must hold exactly one shape, such as [{name: 'text'}]`;
+    if (!value || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype) return `${where} is not a type, a [shape] list or a {field: shape} object`;
+    const entries = Object.entries(value);
+    if (!entries.length) return `the object at ${where} has no fields`;
+    for (const [field, inner] of entries) {
+      if (++fields > LIMITS.shapeFields) return `it has more than ${LIMITS.shapeFields} fields`;
+      if (!FIELD.test(field)) return `field name "${field}" at ${where} is not 1 to 60 letters, digits, spaces, _ or -`;
+      const found = walk(inner, at ? `${at}.${field}` : field, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  };
+  return walk(shape, '', 0);
+}
+
+/** Values JSON would turn into {} or a list of byte numbers: files, pictures and raw bytes. */
+function binary(value: unknown) {
+  const is = (type: string) => typeof (globalThis as Record<string, unknown>)[type] === 'function' && value instanceof ((globalThis as Record<string, unknown>)[type] as new () => object);
+  return ArrayBuffer.isView(value) || ['Blob', 'ArrayBuffer', 'HTMLCanvasElement', 'OffscreenCanvas', 'ImageBitmap', 'ImageData'].some(is);
+}
+
 export interface HyperAiOptions { input?: unknown; images?: unknown[] }
 const available = () => typeof (window as unknown as { hyper?: { ai?: { run?: unknown } } }).hyper?.ai?.run === 'function';
 
@@ -93,14 +134,26 @@ async function prepare(prompt: unknown, shape: unknown, options: HyperAiOptions 
   const args: Record<string, unknown> = { prompt: text };
   if (options?.input !== undefined) {
     // As JSON, the way the model reads it: dates become text, functions are left out.
-    let json: string | undefined;
-    try { json = JSON.stringify(options.input); } catch { throw failure('badRequest'); }
+    let json: string | undefined, file = '';
+    try {
+      json = JSON.stringify(options.input, (_key, value) => {
+        if (binary(value)) { file = (value as object).constructor?.name || 'file'; throw failure('badRequest'); }
+        return value;
+      });
+    } catch {
+      if (file) mistake(`AI input: a ${file} value would reach the model as {}. Pass a document's text in input and pictures in images`);
+      throw failure('badRequest');
+    }
     if (json !== undefined) {
       if (json.length > LIMITS.input) throw failure('tooLarge');
       args.input = JSON.parse(json);
     }
   }
-  if (shape !== undefined) args.shape = shape;
+  if (shape !== undefined) {
+    const found = shapeMistake(shape);
+    if (found) mistake(`AI extract shape: ${found}`);
+    args.shape = shape;
+  }
   const sources = Array.isArray(options?.images) ? options.images : [];
   if (sources.length > LIMITS.images) throw failure('tooManyImages');
   if (sources.length) args.images = await Promise.all(sources.map(hyperAiImage));
