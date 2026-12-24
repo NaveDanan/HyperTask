@@ -168,11 +168,15 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
     for (let index = 0; style && index < style.length; index++) if (hit(style[index]) && !inert(style[index], style.getPropertyValue(style[index]))) return true;
     return rules().some(rule => rule.names.some(hit) && (() => { try { return element.matches(rule.selector); } catch { return false; } })());
   };
-  /** The kit's own variables (--hy-*), which inherit, overridden by the app on this element or above it. */
+  /**
+   * The kit's own variables (--hy-*), which inherit, overridden by a rule in the app's CSS on this element or above it.
+   * Inline ones are left out: the kit sets those itself (an accent on a checkbox, say).
+   */
   const retuned = (element: Element | null): boolean => {
     if (!element) return false;
     let known = retunedSeen.get(element);
-    if (known === undefined) retunedSeen.set(element, known = appSets(element, /^--hy-/) || retuned(element.parentElement));
+    if (known === undefined) retunedSeen.set(element, known = rules().some(rule => rule.names.some(name => name.startsWith('--hy-'))
+      && (() => { try { return element.matches(rule.selector); } catch { return false; } })()) || retuned(element.parentElement));
     return known;
   };
   const kit = (element: Element, pattern: RegExp) => Array.from(element.classList).some(name => name.startsWith('hy-')) && !appSets(element, pattern) && !retuned(element);

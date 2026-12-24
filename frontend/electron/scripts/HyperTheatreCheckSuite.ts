@@ -158,17 +158,18 @@ export default function App() {
   { name: 'full-width-offset', describe: 'a w-screen bar inside the page padding is reported as full width', warnings: ['overflow-x App.tsx:8'], warningsOnly: true,
     app: () => theatre({ 'App.tsx': GOOD.replace('<Hero title="Habits" subtitle="Small steps, every day" />', '<Hero title="Habits" subtitle="Small steps, every day" />\n      <div className="w-screen h-2 bg-accent" />') }), expect: codes => codes.length === 0 },
   // CSS the app writes in a <style> of its own counts, nested rules included; so does a root font size it shrinks.
-  { name: 'kit-app-style-tag', describe: 'a nested divider and a white-on-white button from an app <style> are reported', expect: codes => codes.length === 0,
-    warnings: ['light-in-dark App.tsx:7', 'contrast App.tsx:10'], app: () => theatre({ 'App.tsx': `import { Stage, Stack, Row, Button } from 'hyper';
+  { name: 'kit-app-style-tag', describe: 'a nested divider, a white-on-white button and a retuned kit variable from an app <style> are reported', expect: codes => codes.length === 0,
+    warnings: ['light-in-dark App.tsx:7', 'contrast App.tsx:10', 'light-in-dark App.tsx:11'], app: () => theatre({ 'App.tsx': `import { Stage, Stack, Row, Button, Card } from 'hyper';
 export default function App() {
   return (
     <Stage>
-      <style>{'.rows { & > .hy-row { border-bottom: 2px solid #fff; } } .bad { background: #fafafa; color: #fff; }'}</style>
+      <style>{'.rows { & > .hy-row { border-bottom: 2px solid #fff; } } .bad { background: #fafafa; color: #fff; } .paper { --hy-card-bg: #fafafa; }'}</style>
       <Stack className="rows">
         <Row>One</Row>
         <Row>Two</Row>
       </Stack>
       <Button className="bad">Save</Button>
+      <Card className="paper" title="Pale card"><p>Body</p></Card>
     </Stage>
   );
 }` }) },
