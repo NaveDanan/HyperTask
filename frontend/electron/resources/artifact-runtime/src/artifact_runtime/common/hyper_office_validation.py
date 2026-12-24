@@ -42,9 +42,12 @@ _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 # Written Hebrew is marked right-to-left with Hebrew proofing (hyper_office_direction): runs split
 # by direction, and these run and paragraph properties change. They are not design changes.
+# Visible bold, italic and size (b, i, sz) are still compared; right-to-left text shows their
+# complex-script copies (bCs, iCs, szCs), which the marking sets to the same values.
 _DIRECTION_ELEMENTS = {
-    _W + name for name in ("rtl", "cs", "lang", "b", "bCs", "i", "iCs", "sz", "szCs", "bidi")
+    _W + name for name in ("rtl", "cs", "lang", "noProof", "bCs", "iCs", "szCs", "bidi")
 }
+_MIRROR = {"l": "r", "r": "l"}
 
 
 def _c14n(node):
@@ -56,9 +59,15 @@ def _drop_direction_markup(root):
         parent = node.getparent()
         if parent is not None and parent.tag in (_W + "rPr", _W + "pPr"):
             parent.remove(node)
-    for node in root.iter(_A + "rPr", _A + "pPr"):
+    for node in root.iter(_A + "rPr"):
         node.attrib.pop("lang", None)
-        node.attrib.pop("rtl", None)
+    # PowerPoint alignment is physical and mirrors with direction: compare it as start/end.
+    for node in root.iter(_A + "pPr"):
+        alignment = node.attrib.pop("algn", None) or "l"
+        if node.attrib.pop("rtl", None) in ("1", "true"):
+            alignment = _MIRROR.get(alignment, alignment)
+        if alignment != "l":
+            node.set("algn", alignment)
     for node in list(root.iter(_W + "rPr", _W + "pPr", _A + "rPr", _A + "pPr")):
         if len(node) == 0 and not node.attrib and node.getparent() is not None:
             node.getparent().remove(node)

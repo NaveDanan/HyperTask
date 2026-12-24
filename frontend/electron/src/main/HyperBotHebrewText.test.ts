@@ -21,6 +21,18 @@ describe('Hebrew direction segments', () => {
     expect(hyperDirectionSegments('+972-3-555-1234', false)).toEqual([{ text: '+972-3-555-1234', hebrew: false }]);
   });
 
+  it('keeps signed and percent numbers left to right and gives bracket pairs one direction', () => {
+    expect(hyperDirectionSegments('טלפון +972-3-555-1234 מכירות (Q3) עלו 12.5% השנה', true)).toEqual([
+      { text: 'טלפון ', hebrew: true },
+      { text: '+972-3-555-1234', hebrew: false },
+      { text: ' מכירות (', hebrew: true },
+      { text: 'Q3', hebrew: false },
+      { text: ') עלו ', hebrew: true },
+      { text: '12.5%', hebrew: false },
+      { text: ' השנה', hebrew: true },
+    ]);
+  });
+
   it('calls a paragraph Hebrew when Hebrew letters outnumber Latin ones', () => {
     expect(hyperMostlyHebrew('סיכום Q3')).toBe(true);
     expect(hyperMostlyHebrew('Quarterly סיכום')).toBe(false);
@@ -60,5 +72,17 @@ describe('generated Office files with Hebrew', () => {
     expect(english).not.toContain('rtl="1"');
     expect(english).not.toContain('he-IL');
     expect(all.filter(p => p.includes('<a:buChar') || p.includes('<a:buAutoNum')).length).toBe(2);
+  });
+
+  it('proofs each language in mixed PowerPoint table cells', async () => {
+    const { bytes } = await hyperBotGenerateFile({ name: 'cells.pptx', format: 'pptx', slides: [
+      { title: 'Table', table: [['סקירת מכירות Q3', 'Budget שלום'], ['Plain', '12']] },
+    ] });
+    const xml = await part(bytes, 'ppt/slides/slide1.xml');
+    const runs = Object.fromEntries((xml.match(/<a:r>.*?<\/a:r>/gs) ?? []).map(run =>
+      [run.match(/<a:t>(.*?)<\/a:t>/s)?.[1], run.match(/<a:rPr lang="([^"]+)"/)?.[1]]));
+    expect(runs).toMatchObject({ 'סקירת מכירות ': 'he-IL', 'Q3': 'en-US', 'Budget ': 'en-US', 'שלום': 'he-IL' });
+    const cell = paragraphs(xml, 'a:p').find(p => p.includes('סקירת'))!;
+    expect(cell).toMatch(/rtl="1"/);
   });
 });

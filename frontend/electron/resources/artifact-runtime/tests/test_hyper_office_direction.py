@@ -198,7 +198,7 @@ def test_framed_paragraph_keeps_its_direction(tmp_path):
         tmp_path / "framed.docx", "", paragraph_properties='<w:framePr w:wrap="around"/>'
     )
     out = tmp_path / "out.docx"
-    replace_text(source, {"שלום עולם": "שלום לכולם"}, out)
+    replace_text(source, {"שלום עולם": "ברוכים הבאים"}, out)
     paragraph = _paragraphs(_part(out))[0]
     assert _bidi(paragraph) is None
     assert all(rtl and val == HE for _, rtl, val, _, _ in _runs(paragraph))
@@ -372,3 +372,117 @@ def test_centred_english_paragraph_keeps_its_alignment(tmp_path):
     paragraph = _paragraphs(_part(out))[0]
     assert _bidi(paragraph) is True
     assert paragraph.find(f"{W}pPr/{W}jc").get(W + "val") == "center"
+
+
+def _english_paragraph(path, xml):
+    doc = Document()
+    doc.add_paragraph("PLACEHOLDER")
+    doc.save(path)
+    with ZipFile(path) as archive:
+        files = {name: archive.read(name) for name in archive.namelist()}
+    files["word/document.xml"] = files["word/document.xml"].replace(
+        b"<w:p><w:r><w:t>PLACEHOLDER</w:t></w:r></w:p>", xml.encode()
+    )
+    with ZipFile(path, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return path
+
+
+def test_untouched_hebrew_in_an_edited_run_keeps_its_formatting(tmp_path):
+    source = _english_paragraph(
+        tmp_path / "mixed.docx", "<w:p><w:r><w:t>English שלום עולם וכל</w:t></w:r></w:p>"
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"English": "Hello"}, out)
+    paragraph = _paragraphs(_part(out))[0]
+    assert [(text, rtl) for text, rtl, _, _, _ in _runs(paragraph)] == [
+        ("Hello שלום עולם וכל", False)
+    ]
+    assert _bidi(paragraph) is None
+
+
+def test_signed_and_percent_numbers_and_brackets_display_in_order(tmp_path):
+    source = _letter(tmp_path / "letter.docx")
+    out = tmp_path / "out.docx"
+    replace_text(
+        source,
+        {"Dear RECIPIENT NAME,": "טלפון +972-3-555-1234 מכירות (Q3) עלו 12.5% השנה"},
+        out,
+    )
+    paragraph = _paragraphs(_part(out))[0]
+    assert _bidi(paragraph) is True
+    # In a right-to-left run Word moves a sign or percent to the other end of the number.
+    assert [(text, rtl) for text, rtl, _, _, _ in _runs(paragraph)] == [
+        ("טלפון ", True),
+        ("+972-3-555-1234", False),
+        (" מכירות (", True),
+        ("Q3", False),
+        (") עלו ", True),
+        ("12.5%", False),
+        (" השנה", True),
+    ]
+
+
+def test_written_hebrew_is_proofed_in_a_no_proofing_placeholder(tmp_path):
+    source = _english_paragraph(
+        tmp_path / "placeholder.docx",
+        "<w:p><w:r><w:rPr><w:noProof/></w:rPr><w:t>[Name]</w:t></w:r></w:p>",
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"[Name]": "דוד כהן"}, out)
+    ((_, rtl, val, _, rpr),) = _runs(_paragraphs(_part(out))[0])
+    assert (rtl, val) == (True, HE) and rpr.find(W + "noProof") is None
+
+
+def test_english_written_into_an_arabic_paragraph_keeps_it_right_to_left(tmp_path):
+    source = _english_paragraph(
+        tmp_path / "arabic.docx",
+        "<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:t>العربية TITLE</w:t></w:r></w:p>",
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"TITLE": "Test"}, out)
+    assert _bidi(_paragraphs(_part(out))[0]) is True
+
+
+def test_language_written_with_a_closing_tag(tmp_path):
+    source = _english_paragraph(
+        tmp_path / "closed.docx",
+        '<w:p><w:r><w:rPr><w:lang w:val="en-US"></w:lang></w:rPr><w:t>Name</w:t></w:r></w:p>',
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"Name": "שם"}, out)
+    ((_, rtl, val, bidi, _),) = _runs(_paragraphs(_part(out))[0])
+    assert (rtl, val, bidi) == (True, HE, HE)
+
+
+def test_structure_check_still_sees_bold_and_size_changes():
+    before = parse_xml(
+        f'<w:p {NS}><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>x</w:t></w:r></w:p>'
+    )
+    after = parse_xml(f'<w:p {NS}><w:r><w:rPr><w:sz w:val="60"/></w:rPr><w:t>x</w:t></w:r></w:p>')
+    marked = parse_xml(
+        f'<w:p {NS}><w:pPr><w:bidi/></w:pPr><w:r><w:rPr><w:b/><w:bCs/><w:sz w:val="22"/>'
+        '<w:szCs w:val="22"/><w:rtl/><w:lang w:val="he-IL" w:bidi="he-IL"/></w:rPr><w:t>x</w:t></w:r></w:p>'
+    )
+    reference = _structure(before)
+    assert _structure(after) != reference
+    assert _structure(marked) == _structure(
+        parse_xml(f'<w:p {NS}><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>x</w:t></w:r></w:p>')
+    )
+
+
+def test_powerpoint_mirrored_alignment_passes_the_structure_check(tmp_path):
+    source = _deck(tmp_path / "deck.pptx")
+    out = tmp_path / "out.pptx"
+    hyper_replace_office_text(source, {"Meeting with the team": "שלום עולם"}, out, kind="pptx")
+    name = "ppt/slides/slide1.xml"
+    assert _structure(_part(source, name)) == _structure(_part(out, name))
+
+
+def test_powerpoint_line_break_keeps_hebrew_proofing(tmp_path):
+    source = _deck(tmp_path / "deck.pptx")
+    out = tmp_path / "out.pptx"
+    hyper_replace_office_text(source, {"Meeting with the team": "שלום\nעולם"}, out, kind="pptx")
+    bullet = _slide_paragraphs(out)[1]
+    assert _drawing_runs(bullet) == [("שלום", HE), ("עולם", HE)]

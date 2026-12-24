@@ -99,68 +99,103 @@ def _direction(char: str) -> str | None:
     return "l" if unicodedata.bidirectional(char) == "L" else None
 
 
+_OPENING = {"(": ")", "[": "]", "{": "}", "<": ">"}
+_SIGNS = "+-\u2212"
+
+
+def _numbers(units: list[list], start: int, end: int) -> None:
+    """A signed or percent number (+972-3-555-1234, -5, 12.5%) is one left-to-right unit: in a
+    right-to-left run Word moves its sign or percent to the other end. Plain digits become "D"
+    and join the letters before them, as when typed."""
+    i = start
+    while i < end:
+        char = units[i][0]
+        digit = len(char) == 1 and unicodedata.bidirectional(char) in ("EN", "AN")
+        signed = (
+            char in _SIGNS
+            and i + 1 < end
+            and len(units[i + 1][0]) == 1
+            and units[i + 1][0].isdigit()
+            and (i == start or not (units[i - 1][2] or units[i - 1][0].isdigit()))
+        )
+        if not (digit or signed):
+            i += 1
+            continue
+        k = i + 1
+        while k < end and (
+            (len(units[k][0]) == 1 and unicodedata.bidirectional(units[k][0]) in ("EN", "AN"))
+            or (
+                units[k][0] in ".,:/-"
+                and k + 1 < end
+                and len(units[k + 1][0]) == 1
+                and units[k + 1][0].isdigit()
+            )
+        ):
+            k += 1
+        percent = k < end and units[k][0] in "%\u066a\u2030"
+        if percent:
+            k += 1
+        if (signed or percent) and any(unit[5] for unit in units[i:k]):
+            for unit in units[i:k]:
+                unit[1], unit[2] = "lat", "l"
+        else:
+            for unit in units[i:k]:
+                unit[1] = "D"
+        i = k
+
+
 def hyper_resolve_classes(
     nodes: list[tuple[str, list[bool], bool]], rtl: bool
 ) -> list[list[tuple[str, str]]]:
     """Give each character of a paragraph a run class: "he", "lat" or "keep".
 
-    `nodes` lists the paragraph's texts in order as (text, written marks, editable). Hebrew in
-    an editable text is "he"; a Latin word with written letters is "lat"; other letters, and
-    every character of a text that is not editable, are "keep". Digits join the letters before
-    them, as when typed. Spaces and punctuation between text of one direction join it; between
-    directions, and at the paragraph edges, they follow the paragraph direction (`rtl`), as the
-    Unicode bidirectional algorithm resolves them. Returns (class, text) segments per node.
+    `nodes` lists the paragraph's texts in order as (text, written marks, editable). A Hebrew or
+    Latin word with written letters is "he" or "lat"; other letters, and every character of a
+    text that is not editable, are "keep". Digits join the letters before them, as when typed;
+    signed and percent numbers stay left to right. Brackets pair up, and spaces and punctuation
+    between text of one direction join it; between directions, and at the paragraph edges, they
+    follow the paragraph direction (`rtl`), as the Unicode bidirectional algorithm resolves
+    them. Returns (class, text) segments per node.
     """
-    units: list[list] = []  # [char, class|None|"D", direction|None, node index, fixed]
+    # [char, class|None|"D", direction|None, node index, fixed, written]
+    units: list[list] = []
     for index, (text, marks, editable) in enumerate(nodes):
         node_units = _units(text, marks)
         if not editable:
             directions = [_direction(char) for char, _ in node_units]
             own = next((d for d in directions if d), None)
             units.extend(
-                [char, "keep", d or own, index, True]
+                [char, "keep", d or own, index, True, False]
                 for (char, _), d in zip(node_units, directions, strict=True)
             )
             continue
-        for char, _ in node_units:
+        start = len(units)
+        for char, written in node_units:
             direction = _direction(char)
             value = (
                 "he"
                 if hyper_is_hebrew(char)
                 else ("lat" if direction == "l" else ("keep" if direction else None))
             )
-            units.append([char, value, direction, index, False])
-        # A Latin word is "lat" when any of its letters was written, so a word never straddles runs.
-        start = len(units) - len(node_units)
+            units.append([char, value, direction, index, False, written])
+        # A word is "he" or "lat" only when one of its letters was written; untouched words keep
+        # their runs, and a word never straddles runs.
         position = start
         while position < len(units):
-            if units[position][1] != "lat":
+            value = units[position][1]
+            if value not in ("he", "lat"):
                 position += 1
                 continue
             end = position
-            while end < len(units) and units[end][1] == "lat":
+            while end < len(units) and units[end][1] == value:
                 end += 1
-            if not any(node_units[i - start][1] for i in range(position, end)):
+            if not any(units[i][5] for i in range(position, end)):
                 for i in range(position, end):
                     units[i][1] = "keep"
             position = end
+        _numbers(units, start, len(units))
     edge = "r" if rtl else "l"
     count = len(units)
-    for unit in units:
-        if (
-            unit[1] is None
-            and len(unit[0]) == 1
-            and unicodedata.bidirectional(unit[0]) in ("EN", "AN")
-        ):
-            unit[1] = "D"
-    for i in range(1, count - 1):  # 14:00, 3.5, 555-1234
-        if (
-            units[i][1] is None
-            and units[i][0] in ".,:/-"
-            and units[i - 1][1] == "D"
-            and units[i + 1][1] == "D"
-        ):
-            units[i][1] = "D"
     i = 0
     while i < count:
         if units[i][1] != "D":
@@ -177,6 +212,26 @@ def hyper_resolve_classes(
         for k in range(i, end):
             units[k][1], units[k][2] = (source[1], source[2]) if source else (None, None)
         i = end
+    # Bracket pairs take one direction (rule N0): the paragraph's when it occurs inside, else
+    # the other one when the text inside and before the pair both have it.
+    stack: list[int] = []
+    for i, unit in enumerate(units):
+        if unit[1] is not None:
+            continue
+        if unit[0] in _OPENING:
+            stack.append(i)
+        elif stack and _OPENING[units[stack[-1]][0]] == unit[0]:
+            opening = stack.pop()
+            inside = {u[2] for u in units[opening + 1 : i] if u[2]}
+            if not inside:
+                continue
+            if edge in inside:
+                direction = edge
+            else:
+                before = next((u[2] for u in reversed(units[:opening]) if u[2]), edge)
+                direction = before if before in inside else edge
+            for k in (opening, i):
+                units[k][1], units[k][2] = ("he" if direction == "r" else "lat"), direction
     i = 0
     while i < count:
         if units[i][1] is not None:
@@ -203,7 +258,7 @@ def hyper_resolve_classes(
             units[k][1], units[k][2] = value, direction
         i = end
     segments: list[list[tuple[str, str]]] = [[] for _ in nodes]
-    for char, value, _, index, _ in units:
+    for char, value, _, index, *_ in units:
         node = segments[index]
         if node and node[-1][0] == value:
             node[-1] = (value, node[-1][1] + char)
@@ -212,14 +267,12 @@ def hyper_resolve_classes(
     return segments
 
 
-def _letters(text: str) -> tuple[int, int]:
-    hebrew = sum(
-        1 for char in text if hyper_is_hebrew(char) and unicodedata.category(char).startswith("L")
-    )
-    latin = sum(
-        1 for char in text if _is_latin(char) and unicodedata.category(char).startswith("L")
-    )
-    return hebrew, latin
+def _letters(text: str) -> tuple[int, int, int]:
+    """Hebrew letters, all right-to-left letters (Hebrew, Arabic...), and Latin letters."""
+    letters = [char for char in text if unicodedata.category(char).startswith("L")]
+    hebrew = sum(1 for char in letters if hyper_is_hebrew(char))
+    right_to_left = sum(1 for char in letters if _direction(char) == "r")
+    return hebrew, right_to_left, sum(1 for char in letters if _is_latin(char))
 
 
 # ----------------------------------------------------------------------------------------------
@@ -239,7 +292,7 @@ def _props_from(element) -> dict:
         if not isinstance(child.tag, str) or not child.tag.startswith(f"{{{_W_MAIN}}}"):
             continue
         name = child.tag.split("}", 1)[1]
-        if name in ("b", "bCs", "i", "iCs", "rtl", "cs", "bidi"):
+        if name in ("b", "bCs", "i", "iCs", "rtl", "cs", "bidi", "noProof"):
             props[name] = _on(child)
         elif name in ("sz", "szCs"):
             value = child.get(f"{{{_W_MAIN}}}val")
@@ -430,7 +483,7 @@ def _direct(props: _Properties) -> dict:
     result: dict = {}
     p = props.prefix
     for child in props.children:
-        if child.name in ("b", "bCs", "i", "iCs", "rtl", "cs", "bidi"):
+        if child.name in ("b", "bCs", "i", "iCs", "rtl", "cs", "bidi", "noProof"):
             value = _get_attr(child.data, p + b"val")
             result[child.name] = value not in ("0", "false", "off")
         elif child.name in ("sz", "szCs"):
@@ -445,6 +498,15 @@ def _direct(props: _Properties) -> dict:
         elif child.name in ("rStyle", "pStyle"):
             result[child.name] = _get_attr(child.data, p + b"val")
     return result
+
+
+def _language_tag(props: _Properties) -> bytes:
+    """The run's w:lang as an empty element (it has no content), or a new one."""
+    language = props.get("lang")
+    if language is None:
+        return b"<" + props.prefix + b"lang/>"
+    opening = language.data[: language.data.index(b">") + 1]
+    return opening if opening.endswith(b"/>") else opening[:-1].rstrip() + b"/>"
 
 
 def _word_run_properties(props: _Properties, layers: list[dict], target: str) -> None:
@@ -468,11 +530,15 @@ def _word_run_properties(props: _Properties, layers: list[dict], target: str) ->
             _first(full, "lang.val") != HEBREW_LANGUAGE
             or _first(full, "lang.bidi") != HEBREW_LANGUAGE
         ):
-            language = props.get("lang")
-            tag = language.data if language else b"<" + p + b"lang/>"
+            tag = _language_tag(props)
             for attr in (b"val", b"bidi"):
                 tag = _set_attr(tag, p + attr, HEBREW_LANGUAGE.encode())
             props.put("lang", tag)
+        # A template placeholder may turn proofing off; written Hebrew is proofed.
+        if _first(full, "noProof", False):
+            props.put("noProof", None)
+            if _first(layers, "noProof", False):
+                props.put("noProof", props.element("noProof", False))
         return
     # Latin text: left to right, proofed with a Latin language, in the formatting it showed.
     if complex_script:
@@ -487,14 +553,11 @@ def _word_run_properties(props: _Properties, layers: list[dict], target: str) ->
             props.put(name, None)
             if _first(layers, name, False):
                 props.put(name, props.element(name, False))
-    language = props.get("lang")
-    if language is not None and _hebrew_language(_get_attr(language.data, p + b"val")):
-        tag = _set_attr(language.data, p + b"val", None)
+    if props.get("lang") is not None and _hebrew_language(_direct(props).get("lang.val")):
+        tag = _set_attr(_language_tag(props), p + b"val", None)
         props.put("lang", None if re.fullmatch(rb"<[^\s/>]+\s*/>", tag) else tag)
     if _hebrew_language(_first([_direct(props)] + layers, "lang.val")):
-        language = props.get("lang")
-        tag = language.data if language else b"<" + p + b"lang/>"
-        props.put("lang", _set_attr(tag, p + b"val", LATIN_LANGUAGE.encode()))
+        props.put("lang", _set_attr(_language_tag(props), p + b"val", LATIN_LANGUAGE.encode()))
 
 
 def _drawing_run_properties(open_tag: bytes, target: str) -> bytes:
@@ -739,7 +802,11 @@ def _run_patch(data, run, ns, prefix, paragraph, segments, styles, payload):
             groups[-1][1].append((item, text))
         else:
             groups.append((rendered[value], [(item, text)]))
-    if len(groups) == 1:
+    # PowerPoint line breaks are written as new runs, so they must carry the new properties.
+    breaks = not word and any(
+        "\x00br\x00" in text for _, item, text in pieces if not isinstance(item, bytes)
+    )
+    if len(groups) == 1 and not (breaks and groups[0][0] != original):
         if groups[0][0] == original:
             return None
         if property_node is not None:
@@ -777,18 +844,23 @@ def _run_patch(data, run, ns, prefix, paragraph, segments, styles, payload):
 
 def _paragraph_direction(data, paragraph, ns, prefix, texts, styles):
     """Return (right_to_left, patch): a mostly Hebrew paragraph with written Hebrew becomes
-    right-to-left, and a mostly Latin one with written Latin becomes left-to-right."""
+    right-to-left, and one with written Latin and more Latin than right-to-left letters (of any
+    script) becomes left-to-right."""
     written_hebrew = any(
-        editable and any(hyper_is_hebrew(c) for c in text) for text, _, editable in texts
+        m and hyper_is_hebrew(c)
+        for text, marks, _ in texts
+        for c, m in zip(text, marks, strict=True)
     )
     written_latin = any(
         m and _is_latin(c) for text, marks, _ in texts for c, m in zip(text, marks, strict=True)
     )
-    hebrew, latin = _letters(_CONTROL.sub(" ", "".join(text for text, _, _ in texts)))
+    hebrew, right_to_left, latin = _letters(
+        _CONTROL.sub(" ", "".join(text for text, _, _ in texts))
+    )
     target = None
     if hebrew > latin and written_hebrew:
         target = True
-    elif latin > hebrew and written_latin:
+    elif latin > right_to_left and written_latin:
         target = False
     if ns in _W:
         props_node = _child(paragraph, "pPr", _W)

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { HyperBotFileName, hyperBotFileExtension, type HyperBotFileType } from '@shared/HyperBotFiles';
-import { HYPER_HEBREW_LANGUAGE, hyperDirectionSegments, hyperMostlyHebrew } from './HyperBotHebrewText';
+import { HYPER_HEBREW_LANGUAGE, hyperDirectionSegments, hyperHasHebrew, hyperMostlyHebrew } from './HyperBotHebrewText';
 import { hyperBotSafeCsv, hyperBotSafeFormula } from './HyperBotSpreadsheetSafety';
 
 const short = z.string().max(800);
@@ -120,8 +120,7 @@ async function generatePowerPoint(slides: Extract<CreateFile, { format: 'pptx' }
         x: 0.8, y: 1.55, w: 11.6, h: spec.table ? 2 : 5.3, margin: 0.1, valign: 'top', fontSize: spec.table ? 15 : 19, fit: 'shrink',
       });
     }
-    if (spec.table) slide.addTable(spec.table.map(row => row.map(text => hyperMostlyHebrew(text)
-      ? { text, options: { lang: HYPER_HEBREW_LANGUAGE, rtlMode: true, align: 'right' as const } } : { text })), { x: 0.65, y: spec.bullets?.length ? 3.65 : 1.55, w: 12,
+    if (spec.table) slide.addTable(spec.table.map(row => row.map(text => hyperHasHebrew(text) ? { text: slideRuns(text) } : { text })), { x: 0.65, y: spec.bullets?.length ? 3.65 : 1.55, w: 12,
       fontSize: spec.bullets?.length ? 10 : 13, margin: 0.07, border: { type: 'solid', color: 'C2CCD6' }, autoPage: false });
     if (spec.notes) slide.addNotes(spec.notes);
   }
