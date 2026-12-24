@@ -1,7 +1,7 @@
 // The self-hosted network policy of this checkout (env/self_hosted_policy.dart): Hypertask
 // hosted services are disabled, so vendor hosts are refused everywhere.
 
-const VENDOR_DOMAINS = ['hypertask.com', 'hypertask.io', 'hypertask.cloud'];
+export const VENDOR_DOMAINS = ['hypertask.com', 'hypertask.io', 'hypertask.cloud'];
 
 export function isVendorHost(host: string): boolean {
   const normalized = host.toLowerCase().replace(/\.$/, '');
