@@ -11,7 +11,7 @@ import { decodeText, hyperAppDocumentJob, markdownHtml, parseDelimited, sanitize
 
 const dir = mkdtempSync(path.join(tmpdir(), 'hyper-documents-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-const limits = { cellsIn: HYPER_APP_SHEET_CELLS_IN, cellsOut: HYPER_APP_SHEET_CELLS_OUT, text: HYPER_APP_DOCUMENT_TEXT, html: 16 * 1024 * 1024 };
+const limits = { cellsIn: HYPER_APP_SHEET_CELLS_IN, cellsOut: HYPER_APP_SHEET_CELLS_OUT, chars: 8 * 1024 * 1024, text: HYPER_APP_DOCUMENT_TEXT, html: 8 * 1024 * 1024 };
 let files = 0;
 const file = (bytes: string | Uint8Array, name = 'in') => { const target = path.join(dir, `${++files}-${name}`); writeFileSync(target, bytes); return target; };
 const output = () => path.join(dir, `${++files}-out`);
@@ -42,6 +42,7 @@ describe('CSV and text', () => {
     expect(parseDelimited('a,"b,1","c ""q"""\r\n"x\ny",,z\rlast,', ',', 100)).toEqual([['a', 'b,1', 'c "q"'], ['x\ny', '', 'z'], ['last', '']]);
     expect(parseDelimited('', ',', 10)).toEqual([]);
     expect(() => parseDelimited('a,b,c', ',', 2)).toThrow('documentTooLarge');
+    expect(() => parseDelimited('a,"b\nc,d\ne,f', ',', 100)).toThrow('unreadableDocument');
   });
 
   it('decodes UTF-8, UTF-16 and Windows-1255 Hebrew, and refuses binary data', () => {
@@ -66,6 +67,11 @@ describe('CSV and text', () => {
     expect(sheet!.columns).toEqual(['Name', 'Column 2', 'Name (2)', 'Column 4']);
     expect(sheet!.rows).toEqual([['A', null, null, null], ['B', 2, 3, 4]]);
   });
+
+  it('counts the cells that padding short rows adds', async () => {
+    const wide = Array.from({ length: 101 }, (_, c) => `C${c}`).join(',') + '\n' + Array.from({ length: 1_000 }, () => 'x').join('\n');
+    expect(await error({ op: 'readSheet', input: file(wide), name: 'wide.csv' })).toBe('documentTooLarge');
+  });
 });
 
 describe('Excel', () => {
@@ -82,7 +88,7 @@ describe('Excel', () => {
     expect(sheetXml).not.toContain('<f>');
     expect(sheetXml).toContain('rightToLeft="1"');
     const { sheets } = await ok<Sheets>({ op: 'readSheet', input: out });
-    expect(sheets.map(sheet => [sheet.name, sheet.rtl])).toEqual([['לקוחות', true], ['a b c d  x', false], ['לקוחות (2)', true]]);
+    expect(sheets.map(sheet => [sheet.name, sheet.rtl])).toEqual([['לקוחות', true], ['a b c d  x', false], ['לקוחות (2)', false]]);
     expect(sheets[0]!.columns).toEqual(['שם', 'סכום', 'תאריך', 'פעיל', 'הערה']);
     expect(sheets[0]!.rows).toEqual([['דנה כהן', 1200.5, '2026-03-01', true, '=HYPERLINK("http://example.com")'], ['Noam', -2, '2026-03-01T09:30', false, 'badchar']]);
     expect(sheets[1]!.rows).toEqual([[1]]);
@@ -92,10 +98,10 @@ describe('Excel', () => {
     const { default: ExcelJS } = await import('exceljs');
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet('S');
-    sheet.addRow(['Total', 'Link', 'Rich']);
-    sheet.addRow([{ formula: 'SUM(1,2)', result: 3 }, { text: 'site', hyperlink: 'https://example.com' }, { richText: [{ text: 'a' }, { text: 'b' }] }]);
+    sheet.addRow(['Total', 'Link', 'Rich', 'Zero', 'False']);
+    sheet.addRow([{ formula: 'SUM(1,2)', result: 3 }, { text: 'site', hyperlink: 'https://example.com' }, { richText: [{ text: 'a' }, { text: 'b' }] }, { formula: '1-1', result: 0 }, { formula: '1=2', result: false }]);
     const input = file(new Uint8Array(await workbook.xlsx.writeBuffer()));
-    expect((await ok<Sheets>({ op: 'readSheet', input })).sheets[0]!.rows).toEqual([[3, 'site', 'ab']]);
+    expect((await ok<Sheets>({ op: 'readSheet', input })).sheets[0]!.rows).toEqual([[3, 'site', 'ab', 0, false]]);
   });
 
   it('reads and writes a large sheet and refuses one over the limits', async () => {
@@ -112,6 +118,23 @@ describe('Excel', () => {
     expect(await error({ op: 'readSheet', input: file(Array.from({ length: 50_001 }, () => '1,2,3').join('\n')) })).toBe('documentTooLarge');
   });
 
+  it('refuses a small file whose repeated text would make a huge reply', async () => {
+    const { default: ExcelJS } = await import('exceljs');
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('S');
+    const long = 'x'.repeat(9_000);
+    for (let r = 0; r < 1_000; r++) sheet.addRow([long]);
+    const bytes = new Uint8Array(await workbook.xlsx.writeBuffer());
+    expect(bytes.length).toBeLessThan(200_000);
+    expect(await error({ op: 'readSheet', input: file(bytes) })).toBe('documentTooLarge');
+  });
+
+  it('takes a sheet direction from its content before its name', async () => {
+    const out = output();
+    await ok({ op: 'makeSheet', output: out, format: 'xlsx', sheets: [{ name: 'Sheet1', columns: ['שם', 'סכום'], rows: [['דנה', 1]] }] });
+    expect((await ok<Sheets>({ op: 'readSheet', input: out })).sheets[0]!.rtl).toBe(true);
+  });
+
   it('refuses damaged, legacy and other kinds of files by their reason', async () => {
     expect(await error({ op: 'readSheet', input: file(Buffer.concat([Buffer.from('PK\u0003\u0004'), Buffer.alloc(200, 7)])) })).toBe('unreadableDocument');
     const ole = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0]);
@@ -120,6 +143,10 @@ describe('Excel', () => {
     expect(await error({ op: 'readDocument', input: file(ole), name: 'old.doc' })).toBe('unsupportedType');
     expect(await error({ op: 'readSheet', input: file('%PDF-1.7\n') })).toBe('unsupportedType');
     expect(await error({ op: 'readSheet', input: file(Buffer.from([0, 1, 2, 3, 4, 5])) })).toBe('unreadableDocument');
+    expect(await error({ op: 'readSheet', input: file('a,b\n1,2'), name: 'renamed.xlsx' })).toBe('unreadableDocument');
+    expect(await error({ op: 'readSheet', input: file('a,b\n1,2'), name: 'renamed.xls' })).toBe('unsupportedType');
+    expect(await error({ op: 'readDocument', input: file(''), name: 'empty.docx' })).toBe('unreadableDocument');
+    expect(await error({ op: 'readDocument', input: file('text'), name: 'renamed.doc' })).toBe('unsupportedType');
     const docx = output();
     await ok({ op: 'makeDocument', output: docx, blocks: [{ text: 'hi' }] });
     expect(await error({ op: 'readSheet', input: docx })).toBe('unsupportedType');
@@ -128,11 +155,12 @@ describe('Excel', () => {
   it('writes a CSV of the first sheet with a byte order mark and quoting', async () => {
     const out = output();
     expect(await ok({ op: 'makeSheet', output: out, format: 'csv', sheets: [
-      { name: 'A', columns: ['שם', 'note'], rows: [['דנה', 'a,"b"'], [' x', true], [3.5, null]] }, { name: 'B', columns: ['ignored'], rows: [] },
+      { name: 'A', columns: ['שם', 'note;x'], rows: [['דנה', 'a,"b"'], [' x', true], [3.5, 'a\tb']] }, { name: 'B', columns: ['ignored'], rows: [] },
     ] })).toEqual({ type: 'text/csv' });
-    expect(readFileSync(out, 'utf8')).toBe('\uFEFFשם,note\r\nדנה,"a,""b"""\r\n" x",TRUE\r\n3.5,\r\n');
+    expect(readFileSync(out, 'utf8')).toBe('\uFEFFשם,"note;x"\r\nדנה,"a,""b"""\r\n" x",TRUE\r\n3.5,"a\tb"\r\n');
     const { sheets } = await ok<Sheets>({ op: 'readSheet', input: out, name: 'x.csv' });
-    expect(sheets[0]!.rows).toEqual([['דנה', 'a,"b"'], [' x', 'TRUE'], [3.5, null]]);
+    expect(sheets[0]!.columns).toEqual(['שם', 'note;x']);
+    expect(sheets[0]!.rows).toEqual([['דנה', 'a,"b"'], [' x', 'TRUE'], [3.5, 'a\tb']]);
   });
 });
 
@@ -171,6 +199,8 @@ describe('Word and text documents', () => {
 
   it('refuses images that are not .png, .jpg or .gif', async () => {
     expect(await error({ op: 'makeDocument', output: output(), blocks: [{ image: { path: file('<svg/>'), size: 6 } }] })).toBe('unsupportedType');
+    const emptyGif = Buffer.concat([Buffer.from('GIF89a', 'latin1'), Buffer.from([10, 0, 10, 0, 0, 0, 0, 0x3b])]);
+    expect(await error({ op: 'makeDocument', output: output(), blocks: [{ image: { path: file(emptyGif), size: 0 } }] })).toBe('unreadableDocument');
   });
 
   it('never reads a file of this computer that a document links to', async () => {
@@ -198,6 +228,9 @@ describe('Word and text documents', () => {
     expect(html).toBe('<h2 dir="ltr">T</h2><p dir="ltr">a link <img src="data:image/png;base64,AAAA" alt=""></p>'
       + '<table dir="ltr"><tbody><tr><td colspan="2" dir="ltr">c</td><td dir="ltr">d</td></tr></tbody></table>kept');
     expect(text).toBe('T\n\na link\n\nc\td\n\nkept');
+    const long = await sanitizeDocumentHtml('<p>' + 'a'.repeat(500) + '</p>', { text: 1000, html: 100 });
+    expect(long.truncated).toBe(true);
+    expect(long.html.length).toBeLessThan(130);
     const cut = await sanitizeDocumentHtml('<p>' + 'x'.repeat(50) + '</p>', { text: 10, html: 1000 });
     expect(cut).toMatchObject({ text: 'xxxxxxxxxx', truncated: true });
   });

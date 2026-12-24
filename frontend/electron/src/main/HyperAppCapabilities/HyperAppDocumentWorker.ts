@@ -9,7 +9,8 @@ import { hyperBotCanonicalOfficeZip, hyperBotOfficeZip } from '../HyperBotOffice
 import { hyperBotCheckImage } from '../HyperBotImageLimits.ts';
 
 export type HyperAppDocumentCell = string | number | boolean | null;
-export interface HyperAppDocumentLimits { cellsIn: number; cellsOut: number; text: number; html: number }
+/** `chars` bounds the text of a read sheet (cells can repeat one long shared string), so a reply stays small. */
+export interface HyperAppDocumentLimits { cellsIn: number; cellsOut: number; chars: number; text: number; html: number }
 /** A block as main hands it over: images become the path of their staged bytes. */
 export type HyperAppDocumentJobBlock = Exclude<HyperAppDocumentBlock, { image: unknown }> | { image: { path: string; size: number }; width?: number; alt?: string };
 export type HyperAppDocumentJob =
@@ -73,7 +74,8 @@ export function parseDelimited(text: string, delimiter: string, maxCells: number
       let j = at + 1, parts = '';
       for (;;) {
         const quote = text.indexOf('"', j);
-        if (quote < 0) { parts += text.slice(j); j = n; break; }
+        // A quote that never closes would swallow every later row into one cell.
+        if (quote < 0) return refuse('unreadableDocument');
         parts += text.slice(j, quote);
         if (text[quote + 1] === '"') { parts += '"'; j = quote + 2; continue; }
         j = quote + 1; break;
@@ -110,12 +112,17 @@ function delimiterOf(text: string, name: string | undefined): { delimiter: strin
   return { delimiter: best[1] > 0 ? best[0] : ',', skip: 0 };
 }
 
-/** A grid as the app sees a sheet: blank rows dropped, the first row as unique column names, rows padded to them. */
-export function toSheet(name: string, grid: HyperAppDocumentCell[][], rtl: boolean) {
+/**
+ * A grid as the app sees a sheet: blank rows dropped, the first row as unique column names, rows padded to them.
+ * The padded cells and their text count against `budget`, shared by every sheet of a file.
+ */
+export function toSheet(name: string, grid: HyperAppDocumentCell[][], rtl: boolean, budget: { cells: number; chars: number }) {
   const blank = (cell: HyperAppDocumentCell) => cell === null || (typeof cell === 'string' && !cell.trim());
   const rows = grid.filter(row => row && row.some(cell => !blank(cell)));
   let width = 0;
   for (const row of rows) for (let c = row.length - 1; c >= width; c--) if (!blank(row[c] ?? null)) { width = c + 1; break; }
+  if ((budget.cells -= rows.length * width) < 0) refuse('documentTooLarge');
+  for (const row of rows) for (const cell of row) if (typeof cell === 'string' && (budget.chars -= cell.length) < 0) refuse('documentTooLarge');
   const [head = [], ...body] = rows;
   const taken = new Set<string>();
   const columns = Array.from({ length: width }, (_, c) => {
@@ -188,6 +195,12 @@ const refuseOle = (bytes: Buffer, name: string | undefined) => {
   if (bytes.subarray(0, 8).equals(OLE)) refuse(/\.(?:xls|doc|ppt)$/i.test(name ?? '') ? 'unsupportedType' : 'unreadableDocument');
 };
 
+/** A file named as an Office or legacy document that is not a zip archive: never read it as text. */
+const refuseNamed = (name: string | undefined) => {
+  if (/\.(?:xls|doc|ppt)$/i.test(name ?? '')) refuse('unsupportedType');
+  if (/\.(?:xlsx|xlsm|docx|docm|pptx)$/i.test(name ?? '')) refuse('unreadableDocument');
+};
+
 /** An Office archive of the expected kind, rebuilt from its verified records; anything else is refused by its reason. */
 function office(bytes: Buffer, expected: 'xlsx' | 'docx', cellsIn: number): Buffer {
   let kind: string;
@@ -202,11 +215,13 @@ async function readSheet(job: Extract<HyperAppDocumentJob, { op: 'readSheet' }>)
   const bytes = await readFile(job.input);
   refuseOle(bytes, job.name);
   if (isPdf(bytes)) refuse('unsupportedType');
+  const budget = { cells: job.limits.cellsIn, chars: job.limits.chars };
   if (!isZip(bytes)) {
+    refuseNamed(job.name);
     const text = decodeText(bytes);
     const { delimiter, skip } = delimiterOf(text, job.name);
     const grid = parseDelimited(text.slice(skip), delimiter, job.limits.cellsIn).map(row => row.map(csvValue));
-    const sheet = toSheet(stem(job.name, 'Sheet1'), grid, false);
+    const sheet = toSheet(stem(job.name, 'Sheet1'), grid, false, budget);
     sheet.rtl = firstStrongRtl(sheet.columns.join(' ') + ' ' + sheet.rows.slice(0, 20).flat().filter(cell => typeof cell === 'string').join(' ')) ?? false;
     return { sheets: [sheet] };
   }
@@ -218,17 +233,17 @@ async function readSheet(job: Extract<HyperAppDocumentJob, { op: 'readSheet' }>)
   const sheets = [];
   for (const worksheet of workbook.worksheets) {
     if (worksheet.state === 'veryHidden') continue;
-    const values = worksheet.getSheetValues() as unknown[][];
     const grid: HyperAppDocumentCell[][] = [];
-    for (let r = 1; r < values.length; r++) {
-      const row = values[r];
-      if (!Array.isArray(row)) continue;
+    worksheet.eachRow(row => {
       const out: HyperAppDocumentCell[] = [];
-      for (let c = 1; c < row.length; c++) { out[c - 1] = excelValue(row[c]); if (row[c] !== undefined && ++cells > job.limits.cellsIn) refuse('documentTooLarge'); }
-      for (let c = 0; c < out.length; c++) out[c] ??= null;
+      row.eachCell((cell, col) => {
+        if (++cells > job.limits.cellsIn) refuse('documentTooLarge');
+        // A formula's cached result of 0 or false is only on `result`; its `value` drops it.
+        out[col - 1] = excelValue(cell.type === ExcelJS.ValueType.Formula ? cell.result : cell.value);
+      });
       grid.push(out);
-    }
-    sheets.push(toSheet(worksheet.name, grid, worksheet.views?.some(view => view.rightToLeft) ?? false));
+    });
+    sheets.push(toSheet(worksheet.name, grid, worksheet.views?.some(view => view.rightToLeft) ?? false, budget));
   }
   return { sheets };
 }
@@ -251,7 +266,7 @@ async function makeSheet(job: Extract<HyperAppDocumentJob, { op: 'makeSheet' }>)
     const sheet = job.sheets[0]!;
     const quote = (cell: HyperAppDocumentCell) => {
       const text = cell === null ? '' : typeof cell === 'boolean' ? (cell ? 'TRUE' : 'FALSE') : String(cell);
-      return /[",\r\n]|^\s|\s$/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
+      return /[",;\t\r\n]|^\s|\s$/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
     };
     const lines = [...(sheet.columns.length ? [sheet.columns] : []), ...sheet.rows].map(row => row.map(quote).join(','));
     // A byte order mark, so Excel reads Hebrew and other non-Latin text as UTF-8.
@@ -267,8 +282,9 @@ async function makeSheet(job: Extract<HyperAppDocumentJob, { op: 'makeSheet' }>)
     let name = base;
     for (let i = 2; names.has(name.toLowerCase()) || name.toLowerCase() === 'history'; i++) name = `${base.slice(0, 31 - String(i).length - 3)} (${i})`;
     names.add(name.toLowerCase());
-    const sample = [name, ...sheet.columns, ...sheet.rows.slice(0, 20).flat().filter(cell => typeof cell === 'string')].join(' ');
-    const rtl = sheet.rtl ?? firstStrongRtl(sample) ?? false;
+    // The content decides the direction, the name only when the content has no letters (apps often keep "Sheet1").
+    const sample = [...sheet.columns, ...sheet.rows.slice(0, 20).flat().filter(cell => typeof cell === 'string')].join(' ');
+    const rtl = sheet.rtl ?? firstStrongRtl(sample) ?? firstStrongRtl(name) ?? false;
     const header = sheet.columns.length > 0;
     const worksheet = workbook.addWorksheet(name, { views: [header ? { state: 'frozen', ySplit: 1, xSplit: 0, rightToLeft: rtl } : { rightToLeft: rtl }] });
     if (header) {
@@ -331,7 +347,11 @@ export async function sanitizeDocumentHtml(source: string, limits: { text: numbe
   };
   const walk = (node: Html) => {
     if (size > limits.html) { truncated = true; return; }
-    if (node.nodeName === '#text') { const value = xmlSafe(node.value ?? ''); emit(escape(value)); say(value); return; }
+    if (node.nodeName === '#text') {
+      let value = xmlSafe(node.value ?? '');
+      if (size + value.length > limits.html) { value = value.slice(0, Math.max(0, limits.html - size)); truncated = true; }
+      emit(escape(value)); say(value); return;
+    }
     const tag = node.tagName?.toLowerCase();
     if (!tag) { for (const child of node.childNodes ?? []) walk(child); return; }
     if (DROP.has(tag)) return;
@@ -401,6 +421,7 @@ async function readDocument(job: Extract<HyperAppDocumentJob, { op: 'readDocumen
   if (isPdf(bytes)) refuse('unsupportedType');
   const limits = { text: job.limits.text, html: job.limits.html };
   if (!isZip(bytes)) {
+    refuseNamed(job.name);
     const source = decodeText(bytes);
     const html = /\.(?:md|markdown)$/i.test(job.name ?? '') ? markdownHtml(source)
       : source.split(/(?:\r\n|\n|\r){2,}/).filter(part => part.trim()).map(part => `<p>${escape(part).replace(/\r\n|\n|\r/g, '<br>')}</p>`).join('');
@@ -432,10 +453,9 @@ export function imageInfo(data: Buffer): { type: 'png' | 'jpg' | 'gif'; width: n
     }
     return refuse('unreadableDocument');
   }
-  if (data.subarray(0, 6).toString('latin1').match(/^GIF8[79]a$/) && data.length > 10) {
-    const width = data.readUInt16LE(6), height = data.readUInt16LE(8);
-    if (!width || !height || width > 8192 || height > 8192) refuse('unreadableDocument');
-    return { type: 'gif', width, height };
+  if (/^GIF8[79]a$/.test(data.subarray(0, 6).toString('latin1'))) {
+    try { hyperBotCheckImage(data, 'image/gif'); } catch { refuse('unreadableDocument'); }
+    return { type: 'gif', width: data.readUInt16LE(6), height: data.readUInt16LE(8) };
   }
   return refuse('unsupportedType');
 }

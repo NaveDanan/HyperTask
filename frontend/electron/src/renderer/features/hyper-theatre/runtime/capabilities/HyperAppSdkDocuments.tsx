@@ -197,7 +197,9 @@ export function hyperDocumentHtml(html: string): string {
 /** Shows document HTML from `readDocument` (or HTML the app builds) with readable typography. */
 export function DocumentView({ html, className, ...rest }: { html?: unknown; className?: string } & Omit<React.HTMLAttributes<HTMLDivElement>, 'dangerouslySetInnerHTML' | 'children'>) {
   const clean = React.useMemo(() => hyperDocumentHtml(typeof html === 'string' ? html : ''), [html]);
-  return <div {...rest} className={cn('hy-document', className)} dangerouslySetInnerHTML={{ __html: clean }} />;
+  // Blocks without letters (a picture) follow the document's own direction.
+  const dir = React.useMemo(() => directionOf(new DOMParser().parseFromString(clean, 'text/html').body), [clean]);
+  return <div dir={dir} {...rest} className={cn('hy-document', className)} dangerouslySetInnerHTML={{ __html: clean }} />;
 }
 
 export const sdk: Record<string, unknown> = { readSheet, makeSheet, readDocument, makeDocument, DocumentView };

@@ -8,7 +8,8 @@ import { hyperAppRetry } from './HyperAppGrants';
 import { hyperAppMain, type HyperAppCall } from './HyperAppMain';
 import type { HyperAppDocumentJob, HyperAppDocumentLimits, HyperAppDocumentReply } from './HyperAppDocumentWorker';
 
-const LIMITS: HyperAppDocumentLimits = { cellsIn: HYPER_APP_SHEET_CELLS_IN, cellsOut: HYPER_APP_SHEET_CELLS_OUT, text: HYPER_APP_DOCUMENT_TEXT, html: 16 * 1024 * 1024 };
+/** Replies stay well under the bridge's 16 MiB: at most 8 Mi characters of sheet text, or 8 MiB of HTML. */
+const LIMITS: HyperAppDocumentLimits = { cellsIn: HYPER_APP_SHEET_CELLS_IN, cellsOut: HYPER_APP_SHEET_CELLS_OUT, chars: 8 * 1024 * 1024, text: HYPER_APP_DOCUMENT_TEXT, html: 8 * 1024 * 1024 };
 /** A made file stays in the session's scratch folder until the app has read it back; then it is removed. */
 const OUTPUT_LIFETIME_MS = 10 * 60_000;
 const WORKER_MEMORY_MB = 512;

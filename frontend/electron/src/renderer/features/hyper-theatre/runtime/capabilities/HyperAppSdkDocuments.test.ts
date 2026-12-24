@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { hyperDocumentHtml, makeDocument, makeSheet, readDocument, readSheet } from './HyperAppSdkDocuments';
+import { DocumentView, hyperDocumentHtml, makeDocument, makeSheet, readDocument, readSheet } from './HyperAppSdkDocuments';
 
 type Call = { method: string; args: unknown };
 function host(reply: (call: Call) => unknown) {
@@ -43,5 +45,12 @@ describe('documents SDK', () => {
   it('shows document HTML through the same allowlist, with each block in the direction of its first letter', () => {
     expect(hyperDocumentHtml('<p onclick="x()">שלום <a href="https://x">קישור</a><script>x()</script></p><img src="https://x/a.png"><table><tr><td><p dir="ltr">שם</p></td></tr></table><form><input></form>'))
       .toBe('<p dir="rtl">שלום קישור</p><table dir="rtl"><tbody><tr><td dir="rtl"><p dir="rtl">שם</p></td></tr></tbody></table>');
+  });
+
+  it('lays a document out in the direction of its first letter, so a picture follows a Hebrew document', () => {
+    const image = '<p><img src="data:image/png;base64,AAAA"></p>';
+    expect(renderToStaticMarkup(createElement(DocumentView, { html: '<h1>דוח</h1>' + image }))).toMatch(/^<div dir="rtl" class="hy-document">/);
+    expect(renderToStaticMarkup(createElement(DocumentView, { html: '<h1>Report</h1>' + image, dir: 'rtl' }))).toMatch(/^<div dir="rtl"/);
+    expect(renderToStaticMarkup(createElement(DocumentView, { html: image }))).toMatch(/^<div class="hy-document">/);
   });
 });
