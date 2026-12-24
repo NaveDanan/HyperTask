@@ -120,6 +120,18 @@ it('removes a new upload whose first write fails, since the app never got its id
   } finally { spy.mockRestore(); }
 });
 
+it('never removes a file it did not create', async () => {
+  const spy = vi.spyOn(fsp, 'open').mockRejectedValueOnce(Object.assign(new Error('exists'), { code: 'EEXIST' }));
+  const rm = vi.spyOn(fsp, 'rm');
+  try {
+    const transfer = new HyperAppTransfer(path.join(dir, 'up'), limits, async () => 1000);
+    await expect(transfer.put({ type: '', bytes: bytes(4) })).rejects.toBeDefined();
+    expect(rm).not.toHaveBeenCalled();
+    // The failed upload is not left in the session either.
+    expect(await transfer.put({ type: '', bytes: bytes(4) })).toMatchObject({ size: 4 });
+  } finally { spy.mockRestore(); rm.mockRestore(); }
+});
+
 it('leaves nothing behind when the session closes while an upload is being set up', async () => {
   let free!: (value: number) => void;
   const transfer = new HyperAppTransfer(path.join(dir, 'up'), limits, () => new Promise(resolve => { free = resolve; }));

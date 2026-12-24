@@ -617,6 +617,21 @@ describe('lifecycle', () => {
     } finally { spy.mockRestore(); }
   });
 
+  it.each(['stop', 'navigate'])('refuses a session that waited for an earlier stop() when another %s came meanwhile', async what => {
+    await open();
+    let finish: (() => void) | undefined;
+    lifecycle.discard.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+    const first = host.stop();
+    await until(() => finish);
+    const opening = op({ op: 'open', appId, name: 'Test', workspaceId: 'w1', locale: 'en-US' });
+    await tick();
+    const second = what === 'stop' ? host.stop() : (sender.emit('did-navigate'), Promise.resolve());
+    finish!();
+    await first;
+    expect(await opening).toEqual({ ok: false, error: 'unavailable' });
+    await second;
+  });
+
   it('removes draft folders when stopped', async () => {
     const session = await open();
     await call(session, 'test.silent', {}, { mode: 'draft' });

@@ -484,12 +484,11 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
     return appState(storeFor(who.account, op.workspaceId, op.appId), who.account);
   }
 
-  async function handleOp(event: HyperAppIpcEvent, op: Op): Promise<unknown> {
+  /** What an open saw before its first wait: a stop() or its window going away after this refuses it. */
+  type Seen = { stops: number; closed: number };
+  async function handleOp(event: HyperAppIpcEvent, op: Op, seen: Seen): Promise<unknown> {
     switch (op.op) {
       case 'open': {
-        // Watched before any wait, so a navigation meanwhile is seen.
-        watch(event.sender);
-        const stopped = stops, closed = closes.get(event.sender.id) ?? 0;
         await prepare();
         const who = await current();
         if (who.workspaceId !== op.workspaceId) throw new HyperAppError('denied');
@@ -503,7 +502,7 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
         };
         await fsp.mkdir(session.tmp, { recursive: true });
         // Delete, stop() or the window going away may have happened meanwhile: such a session would outlive the cleanup.
-        if (stops !== stopped || (closes.get(event.sender.id) ?? 0) !== closed || session.app.retired || apps.get(session.app.key) !== session.app) {
+        if (stops !== seen.stops || (closes.get(event.sender.id) ?? 0) !== seen.closed || session.app.retired || apps.get(session.app.key) !== session.app) {
           await hyperAppRetry(() => fsp.rm(base, { recursive: true, force: true })).catch(() => {});
           throw new HyperAppError('unavailable');
         }
@@ -574,10 +573,13 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
     async handle(event: HyperAppIpcEvent, raw: unknown): Promise<{ ok: true; value: unknown } | HyperAppCallReply> {
       try {
         if (!options.trusted.isTrustedSender(event)) throw new HyperAppError('denied');
-        await stopping;
         const parsed = OpSchema.safeParse(raw);
         if (!parsed.success) throw new HyperAppError('badRequest');
-        const value = await handleOp(event, parsed.data);
+        // Taken before waiting for an earlier stop(): the window is watched and anything after this is seen.
+        if (parsed.data.op === 'open') watch(event.sender);
+        const seen: Seen = { stops, closed: closes.get(event.sender.id) ?? 0 };
+        await stopping;
+        const value = await handleOp(event, parsed.data, seen);
         // A call already carries its own reply shape.
         if (parsed.data.op === 'call') return value as HyperAppCallReply;
         return { ok: true, value };
