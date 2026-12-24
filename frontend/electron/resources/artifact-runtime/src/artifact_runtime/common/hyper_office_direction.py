@@ -647,45 +647,78 @@ def _carry_font(props: _Properties, full: list[dict], beside: tuple | None = Non
     the complex-script font, which many Latin designs leave to a theme slot that is empty or
     Times New Roman. Point the complex-script font at the font the text showed.
 
-    On a line that already showed right-to-left text, `beside` holds that text's complex-script
-    font, and the run shares it: a filled placeholder or the rest of a number ("20" + "XX") would
-    otherwise turn up in its Latin font beside the line's Hebrew font."""
+    Text joined to a right-to-left word or number (the "XX" of "20XX") takes that one's
+    complex-script font instead, held in `beside`, so the whole shows in one font."""
     shown = beside[0] if beside else _font(full, "hAnsi")
-    if shown is None or _font(full, "cs") == shown:
+    if (shown is None and not beside) or _font(full, "cs") == shown:
         return
-    kind, name = shown
     existing = props.get("rFonts")
     if existing is None:
+        if shown is None:
+            return
         tag = b"<" + props.prefix + b"rFonts/>"
     else:
         tag = existing.data[: existing.data.index(b">") + 1]
         tag = tag if tag.endswith(b"/>") else tag[:-1].rstrip() + b"/>"
-    value = escape(name, {'"': "&quot;"}).encode("utf-8")
-    if kind == "theme":
-        tag = _set_attr(tag, props.prefix + b"cstheme", value)
+    if shown is None:  # The joined text names no complex-script font, so neither does this.
+        tag = _set_attr(_set_attr(tag, props.prefix + b"cs", None), props.prefix + b"cstheme", None)
     else:
-        tag = _set_attr(
-            _set_attr(tag, props.prefix + b"cstheme", None), props.prefix + b"cs", value
-        )
+        kind, name = shown
+        value = escape(name, {'"': "&quot;"}).encode("utf-8")
+        if kind == "theme":
+            tag = _set_attr(tag, props.prefix + b"cstheme", value)
+        else:
+            tag = _set_attr(
+                _set_attr(tag, props.prefix + b"cstheme", None), props.prefix + b"cs", value
+            )
     props.put("rFonts", tag)
 
 
-def _right_to_left_fonts(data, nodes, prefix, paragraph, styles) -> list[tuple[int, tuple | None]]:
-    """(position in the line, complex-script font) of each text that already showed right to left:
-    Hebrew or Arabic letters, or digits, in a right-to-left run."""
+def _joined_fonts(data, paragraph, nodes, texts, prefix, styles) -> dict[int, tuple]:
+    """(complex-script font,) by position in `nodes`, for each text joined with no space, tab or
+    line break to letters or digits that already showed right to left: one word or number."""
+    ns = paragraph.tag.rsplit("}", 1)[0]
+    separators = {ns + "}br", ns + "}cr", ns + "}tab"}
+    breaks = [
+        node.start
+        for node in _descendants(paragraph)
+        if node.tag in separators and node.parent is not None and node.parent.tag == ns + "}r"
+    ]
+    written = [_CONTROL.sub(" ", text) for text, _, _ in texts]
+    line = [position for position, text in enumerate(written) if text]
     paragraph_props = _child(paragraph, "pPr", _W)
     paragraph_style = _direct(
         _Properties(data, paragraph_props, prefix, _PPR_ORDER, b"pPr")
     ).get("pStyle")
-    fonts = []
-    for position, node in enumerate(nodes):
+    donors = {}
+    for position in line:
+        node = nodes[position]
         if not any(_direction(char) == "r" or char.isdigit() for char in node.text):
             continue
         props = _Properties(data, _child(node.parent, "rPr", _W), prefix, _RPR_ORDER, b"rPr")
         direct = _direct(props)
         full = [direct] + styles.run_layers(direct.get("rStyle"), paragraph_style)
         if _first(full, "rtl", False) or _first(full, "cs", False):
-            fonts.append((position, _font(full, "cs")))
+            donors[position] = _font(full, "cs")
+    fonts: dict[int, tuple] = {}
+    for step in (1, -1):  # The text before comes first.
+        for donor, font in donors.items():
+            index = line.index(donor)
+            while 0 <= index + step < len(line):
+                left, right = sorted((line[index], line[index + step]))
+                if (
+                    written[left][-1].isspace()
+                    or written[right][0].isspace()
+                    or any(nodes[left].start < at < nodes[right].start for at in breaks)
+                ):
+                    break
+                index += step
+                position = line[index]
+                if position in donors:
+                    break
+                fonts.setdefault(position, (font,))
+                if any(char.isspace() for char in written[position]):
+                    break
     return fonts
 
 
@@ -913,10 +946,10 @@ def hyper_direction_patches(
         segments = dict(
             zip((id(node) for node in nodes), hyper_resolve_classes(texts, rtl), strict=True)
         )
-        fonts = []
+        fonts: dict[int, tuple] = {}
         if word:
             _join_split_numbers(data, nodes, texts, segments, prefix, paragraph, styles)
-            fonts = _right_to_left_fonts(data, nodes, prefix, paragraph, styles)
+            fonts = _joined_fonts(data, paragraph, nodes, texts, prefix, styles)
         runs: dict[int, tuple] = {}
         for position, node in enumerate(nodes):
             if any(value != "keep" for value, _ in segments[id(node)]):
@@ -929,11 +962,7 @@ def hyper_direction_patches(
                 for inner in _descendants(child)
             ):
                 continue  # Text boxes inside this run are written by their own runs.
-            # The nearest right-to-left text on the line, the one before it first.
-            near = min(
-                fonts, key=lambda f: (abs(f[0] - position), f[0] > position), default=None
-            )
-            beside = None if near is None else (near[1],)
+            beside = fonts.get(position)
             patch = _run_patch(data, run, ns, prefix, paragraph, segments, styles, payload, beside)
             if patch is not None:
                 patches.append(patch)

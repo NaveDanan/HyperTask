@@ -971,19 +971,88 @@ def test_year_split_over_runs_shows_in_one_font(tmp_path, font, replacements):
     assert {_complex_fonts(run[4]) for run in runs} == {(font or None, None)}
 
 
-def test_latin_placeholder_filled_in_a_hebrew_line_takes_the_hebrew_font(tmp_path):
-    source = _english_paragraph(
-        tmp_path / "greeting.docx",
-        "<w:p><w:pPr><w:bidi/></w:pPr><w:r>"
-        + _HEBREW_RUN % '<w:rFonts w:cs="David"/>'
-        + '<w:t xml:space="preserve">שלום </w:t></w:r><w:r><w:rPr>'
-        '<w:rFonts w:ascii="Arial" w:hAnsi="Arial"/></w:rPr><w:t>NAME</w:t></w:r></w:p>',
-    )
+_ARIAL = '<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/></w:rPr>%s</w:r>'
+
+
+def _text(value):
+    return f'<w:t xml:space="preserve">{value}</w:t>'
+
+
+def _rtl_run(value, fonts='<w:rFonts w:cs="David"/>'):
+    return "<w:r>" + _HEBREW_RUN % fonts + _text(value) + "</w:r>"
+
+
+def _filled(tmp_path, runs, replacements):
+    xml = "<w:p><w:pPr><w:bidi/></w:pPr>" + runs + "</w:p>"
     out = tmp_path / "out.docx"
-    replace_text(source, {"NAME": "דנה"}, out)
-    runs = _runs(_paragraphs(_part(out))[0])
-    assert "".join(text for text, *_ in runs) == "שלום דנה"
-    assert {_complex_fonts(run[4])[0] for run in runs} == {"David"}
+    replace_text(_english_paragraph(tmp_path / "in.docx", xml), replacements, out)
+    return _runs(_paragraphs(_part(out))[0])
+
+
+@pytest.mark.parametrize(
+    ("runs", "replacements", "filled"),
+    [
+        # A separate word, not part of the Hebrew one before it.
+        (_rtl_run("שלום ") + _ARIAL % _text("NAME"), {"NAME": "דנה"}, ["דנה"]),
+        # A manual line break ends the word.
+        (
+            _rtl_run("שלום") + "<w:r><w:br/></w:r>" + _ARIAL % _text("NAME"),
+            {"NAME": "דנה"},
+            ["דנה"],
+        ),
+        # One value over two runs, between Hebrew runs in different fonts.
+        (
+            _rtl_run("שם: ")
+            + _ARIAL % _text("CLIENT")
+            + _ARIAL % _text(" NAME")
+            + _rtl_run(" מתחייב", ""),
+            {"CLIENT NAME": "דנה כהן"},
+            ["דנה", " כהן"],
+        ),
+        # Digits typed right to left in a translated line say nothing about its Hebrew font.
+        (
+            _ARIAL % _text("Total: ") + _rtl_run("1,250") + _ARIAL % _text(" due"),
+            {"Total:": "סכום:", "due": "לתשלום"},
+            ["סכום:", "לתשלום"],
+        ),
+    ],
+    ids=["separate-word", "line-break", "split-value", "digits-between"],
+)
+def test_text_apart_from_the_hebrew_keeps_the_font_it_showed(tmp_path, runs, replacements, filled):
+    result = _filled(tmp_path, runs, replacements)
+    fonts = {
+        _complex_fonts(run[4])
+        for run in result
+        if any(part.strip() in run[0] for part in filled)
+    }
+    assert fonts == {("Arial", None)}
+
+
+def test_rest_of_a_number_over_several_runs_takes_its_font(tmp_path):
+    runs = _rtl_run("20") + _ARIAL % _text("X") + _ARIAL % _text("X")
+    result = _filled(tmp_path, runs, {"XX": "26"})
+    assert "".join(text for text, *_ in result) == "2026"
+    assert {_complex_fonts(run[4]) for run in result} == {("David", None)}
+
+
+def test_rest_of_a_number_without_a_named_font_names_none(tmp_path):
+    runs = _rtl_run("20", "") + (
+        '<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/></w:rPr>'
+        "<w:t>XX</w:t></w:r>"
+    )
+    source = _english_paragraph(tmp_path / "in.docx", "<w:p>" + runs + "</w:p>")
+    with ZipFile(source) as archive:
+        files = {name: archive.read(name) for name in archive.namelist()}
+    styles = etree.fromstring(files["word/styles.xml"])
+    for fonts in styles.iter(W + "rFonts"):
+        fonts.getparent().remove(fonts)
+    files["word/styles.xml"] = etree.tostring(styles)
+    with ZipFile(source, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    out = tmp_path / "out.docx"
+    replace_text(source, {"XX": "26"}, out)
+    assert {_complex_fonts(run[4]) for run in _runs(_paragraphs(_part(out))[0])} == {(None, None)}
 
 
 def test_new_code_block_with_hebrew_comment_reads_left_to_right(tmp_path):
