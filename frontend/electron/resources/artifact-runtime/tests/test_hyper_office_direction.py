@@ -937,6 +937,203 @@ def test_hebrew_keeps_the_sans_font_it_showed(tmp_path):
     assert _structure(_part(source), styles) == _structure(_part(out), styles)
 
 
+_HEBREW_RUN = '<w:rPr>%s<w:rtl/><w:lang w:val="he-IL" w:bidi="he-IL"/></w:rPr>'
+
+
+def _complex_fonts(run_properties):
+    fonts = None if run_properties is None else run_properties.find(W + "rFonts")
+    if fonts is None:
+        return None, None
+    return fonts.get(W + "cs"), fonts.get(W + "cstheme")
+
+
+@pytest.mark.parametrize("font", ["", "David"])
+@pytest.mark.parametrize(
+    "replacements",
+    [{"16 בספטמבר 20XX": "24 בדצמבר 2026"}, {"XX": "26"}],
+    ids=["line-rewritten", "placeholder-only"],
+)
+def test_year_split_over_runs_shows_in_one_font(tmp_path, font, replacements):
+    """A Hebrew date "20" + "XX", only the first run right to left: the filled digits take the
+    complex-script font the rest of the number shows, not the placeholder's Latin font."""
+    fonts = f'<w:rFonts w:cs="{font}"/>' if font else ""
+    source = _english_paragraph(
+        tmp_path / "date.docx",
+        "<w:p><w:pPr><w:bidi/></w:pPr><w:r>"
+        + _HEBREW_RUN % fonts
+        + '<w:t xml:space="preserve">16 בספטמבר 20</w:t></w:r><w:r><w:t>XX</w:t></w:r></w:p>',
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, replacements, out)
+    runs = _runs(_paragraphs(_part(out))[0])
+    assert "".join(text for text, *_ in runs).endswith("2026")
+    assert all(rtl for _, rtl, *_ in runs)
+    assert {_complex_fonts(run[4]) for run in runs} == {(font or None, None)}
+
+
+_ARIAL = '<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/></w:rPr>%s</w:r>'
+
+
+def _text(value):
+    return f'<w:t xml:space="preserve">{value}</w:t>'
+
+
+def _rtl_run(value, fonts='<w:rFonts w:cs="David"/>'):
+    return "<w:r>" + _HEBREW_RUN % fonts + _text(value) + "</w:r>"
+
+
+def _filled(tmp_path, runs, replacements):
+    xml = "<w:p><w:pPr><w:bidi/></w:pPr>" + runs + "</w:p>"
+    out = tmp_path / "out.docx"
+    replace_text(_english_paragraph(tmp_path / "in.docx", xml), replacements, out)
+    return _runs(_paragraphs(_part(out))[0])
+
+
+@pytest.mark.parametrize(
+    ("runs", "replacements", "filled"),
+    [
+        # A separate word, not part of the Hebrew one before it.
+        (_rtl_run("שלום ") + _ARIAL % _text("NAME"), {"NAME": "דנה"}, ["דנה"]),
+        # A manual line break ends the word.
+        (
+            _rtl_run("שלום") + "<w:r><w:br/></w:r>" + _ARIAL % _text("NAME"),
+            {"NAME": "דנה"},
+            ["דנה"],
+        ),
+        # One value over two runs, between Hebrew runs in different fonts.
+        (
+            _rtl_run("שם: ")
+            + _ARIAL % _text("CLIENT")
+            + _ARIAL % _text(" NAME")
+            + _rtl_run(" מתחייב", ""),
+            {"CLIENT NAME": "דנה כהן"},
+            ["דנה", " כהן"],
+        ),
+        # Digits typed right to left in a translated line say nothing about its Hebrew font.
+        (
+            _ARIAL % _text("Total: ") + _rtl_run("1,250") + _ARIAL % _text(" due"),
+            {"Total:": "סכום:", "due": "לתשלום"},
+            ["סכום:", "לתשלום"],
+        ),
+    ],
+    ids=["separate-word", "line-break", "split-value", "digits-between"],
+)
+def test_text_apart_from_the_hebrew_keeps_the_font_it_showed(tmp_path, runs, replacements, filled):
+    result = _filled(tmp_path, runs, replacements)
+    fonts = {
+        _complex_fonts(run[4])
+        for run in result
+        if any(part.strip() in run[0] for part in filled)
+    }
+    assert fonts == {("Arial", None)}
+
+
+@pytest.mark.parametrize(
+    ("runs", "replacements", "number", "word"),
+    [
+        (_rtl_run("20") + _ARIAL % _text("XX NAME"), {"XX NAME": "26 דנה"}, "26", "דנה"),
+        (
+            _ARIAL % _text("NAME 20") + _rtl_run("XX שקלים"),
+            {"NAME 20XX": "דנה 2026"},
+            "20",
+            "דנה",
+        ),
+        # One run holding two lines: the second is not part of the number.
+        (
+            _rtl_run("20") + _ARIAL % (_text("XX") + "<w:br/>" + _text("NAME")),
+            {"XX": "26", "NAME": "דנה"},
+            "26",
+            "דנה",
+        ),
+    ],
+    ids=["number-before", "number-after", "line-break-inside-run"],
+)
+def test_only_the_joined_word_of_a_run_takes_the_font(tmp_path, runs, replacements, number, word):
+    result = _filled(tmp_path, runs, replacements)
+    fonts = {text.strip(): _complex_fonts(rpr) for text, *_, rpr in result}
+    assert fonts[number] == ("David", None)
+    assert fonts[word] == ("Arial", None)
+
+
+@pytest.mark.parametrize(
+    "runs",
+    [
+        _rtl_run("שלום") + _ARIAL % _text(", NAME"),
+        _rtl_run("שלום ") + _ARIAL % _text("NAME") + _rtl_run(", תודה"),
+        _rtl_run("(") + _ARIAL % _text("NAME") + _rtl_run(")"),
+        _rtl_run("20") + "<w:r><w:footnoteReference w:id=\"1\"/></w:r>" + _ARIAL % _text("NAME"),
+    ],
+    ids=["comma-before", "comma-after", "brackets", "footnote-between"],
+)
+def test_punctuation_and_marks_do_not_join_words(tmp_path, runs):
+    result = _filled(tmp_path, runs, {"NAME": "דנה"})
+    assert {_complex_fonts(rpr) for text, *_, rpr in result if "דנה" in text} == {("Arial", None)}
+
+
+@pytest.mark.parametrize(
+    ("first", "placeholder", "found", "value"),
+    [
+        # The whole line is rewritten, so its digits are new Hebrew text on both runs.
+        ("סך 1,", "XXX", "סך 1,XXX", "יתרה 2,250"),
+        ("טווח 20", "-XX", "טווח 20-XX", "מספרים 21-26"),
+        ("עד 5", "X%", "עד 5X%", "הנחה 60%"),
+    ],
+    ids=["thousands", "range", "percent"],
+)
+def test_number_punctuation_stays_with_its_number(tmp_path, first, placeholder, found, value):
+    result = _filled(tmp_path, _rtl_run(first) + _ARIAL % _text(placeholder), {found: value})
+    assert {_complex_fonts(run[4]) for run in result} == {("David", None)}
+
+
+@pytest.mark.parametrize(
+    ("runs", "found", "value", "number", "word"),
+    [
+        (_rtl_run("20") + _ARIAL % _text("XX,NAME"), "XX,NAME", "26,דנה", "26", "דנה"),
+        (_rtl_run("20") + _ARIAL % _text("XX(NAME)"), "XX(NAME)", "26(דנה)", "26", "דנה"),
+        (
+            _ARIAL % _text("NAME,20") + _rtl_run("XX שקלים"),
+            "NAME,20XX",
+            "דנה,2026",
+            "20",
+            "דנה",
+        ),
+    ],
+    ids=["comma", "bracket", "comma-before-number"],
+)
+def test_punctuation_inside_a_run_ends_the_word(tmp_path, runs, found, value, number, word):
+    result = _filled(tmp_path, runs, {found: value})
+    fonts = [(text, _complex_fonts(rpr)) for text, *_, rpr in result]
+    assert {font for text, font in fonts if number in text} == {("David", None)}
+    assert {font for text, font in fonts if word in text} == {("Arial", None)}
+
+
+def test_rest_of_a_number_over_several_runs_takes_its_font(tmp_path):
+    runs = _rtl_run("20") + _ARIAL % _text("X") + _ARIAL % _text("X")
+    result = _filled(tmp_path, runs, {"XX": "26"})
+    assert "".join(text for text, *_ in result) == "2026"
+    assert {_complex_fonts(run[4]) for run in result} == {("David", None)}
+
+
+def test_rest_of_a_number_without_a_named_font_names_none(tmp_path):
+    runs = _rtl_run("20", "") + (
+        '<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/></w:rPr>'
+        "<w:t>XX</w:t></w:r>"
+    )
+    source = _english_paragraph(tmp_path / "in.docx", "<w:p>" + runs + "</w:p>")
+    with ZipFile(source) as archive:
+        files = {name: archive.read(name) for name in archive.namelist()}
+    styles = etree.fromstring(files["word/styles.xml"])
+    for fonts in styles.iter(W + "rFonts"):
+        fonts.getparent().remove(fonts)
+    files["word/styles.xml"] = etree.tostring(styles)
+    with ZipFile(source, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    out = tmp_path / "out.docx"
+    replace_text(source, {"XX": "26"}, out)
+    assert {_complex_fonts(run[4]) for run in _runs(_paragraphs(_part(out))[0])} == {(None, None)}
+
+
 def test_new_code_block_with_hebrew_comment_reads_left_to_right(tmp_path):
     """H5: a code block stays left to right; its Hebrew is still marked."""
     out = tmp_path / "code.docx"

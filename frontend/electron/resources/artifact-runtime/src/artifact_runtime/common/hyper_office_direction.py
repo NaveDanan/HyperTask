@@ -26,8 +26,10 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from bisect import bisect_left
 from dataclasses import dataclass
 from html import unescape
+from itertools import accumulate, pairwise
 from xml.sax.saxutils import escape
 from zipfile import ZipFile
 
@@ -569,11 +571,15 @@ def _language_tag(props: _Properties) -> bytes:
 
 
 def _word_run_properties(
-    props: _Properties, layers: list[dict], target: str, proof: bool = True
+    props: _Properties,
+    layers: list[dict],
+    target: str,
+    proof: bool = True,
+    beside: tuple | None = None,
 ) -> None:
     """Edit a Word run's direct properties so Word displays and proofs it as `target`.
     Hebrew, and Latin when `proof` (its paragraph has Hebrew) or written over Hebrew, is proofed
-    even where a template placeholder turned proofing off."""
+    even where a template placeholder turned proofing off. `beside`: see _carry_font."""
     full = [_direct(props)] + layers
     complex_script = _first(full, "rtl", False) or _first(full, "cs", False)
     p = props.prefix
@@ -586,7 +592,7 @@ def _word_run_properties(
         if not complex_script:
             # Right-to-left text takes bCs/iCs/szCs: carry the visible formatting across.
             _carry(props, full, (("b", "bCs"), ("i", "iCs"), ("sz", "szCs")))
-            _carry_font(props, full)
+            _carry_font(props, full, beside)
         if not _first(full, "rtl", False):
             props.put("rtl", props.element("rtl"))
         if (
@@ -638,28 +644,124 @@ def _font(layers: list[dict], slot: str) -> tuple[str, str] | None:
     return None
 
 
-def _carry_font(props: _Properties, full: list[dict]) -> None:
+def _carry_font(props: _Properties, full: list[dict], beside: tuple | None = None) -> None:
     """Hebrew in a left-to-right run shows in the run's hAnsi font; once right-to-left, Word uses
     the complex-script font, which many Latin designs leave to a theme slot that is empty or
-    Times New Roman. Point the complex-script font at the font the text showed."""
-    shown = _font(full, "hAnsi")
-    if shown is None or _font(full, "cs") == shown:
+    Times New Roman. Point the complex-script font at the font the text showed.
+
+    Text joined to a right-to-left word or number (the "XX" of "20XX") takes that one's
+    complex-script font instead, held in `beside`, so the whole shows in one font."""
+    shown = beside[0] if beside else _font(full, "hAnsi")
+    if (shown is None and not beside) or _font(full, "cs") == shown:
         return
-    kind, name = shown
     existing = props.get("rFonts")
     if existing is None:
+        if shown is None:
+            return
         tag = b"<" + props.prefix + b"rFonts/>"
     else:
         tag = existing.data[: existing.data.index(b">") + 1]
         tag = tag if tag.endswith(b"/>") else tag[:-1].rstrip() + b"/>"
-    value = escape(name, {'"': "&quot;"}).encode("utf-8")
-    if kind == "theme":
-        tag = _set_attr(tag, props.prefix + b"cstheme", value)
+    if shown is None:  # The joined text names no complex-script font, so neither does this.
+        tag = _set_attr(_set_attr(tag, props.prefix + b"cs", None), props.prefix + b"cstheme", None)
     else:
-        tag = _set_attr(
-            _set_attr(tag, props.prefix + b"cstheme", None), props.prefix + b"cs", value
-        )
+        kind, name = shown
+        value = escape(name, {'"': "&quot;"}).encode("utf-8")
+        if kind == "theme":
+            tag = _set_attr(tag, props.prefix + b"cstheme", value)
+        else:
+            tag = _set_attr(
+                _set_attr(tag, props.prefix + b"cstheme", None), props.prefix + b"cs", value
+            )
     props.put("rFonts", tag)
+
+
+def _in_word(line: str, at: int, other: int) -> bool:
+    """Whether line[at] is part of one word or number with its neighbour line[other]."""
+    char = line[at]
+    if unicodedata.category(char)[0] in "LMN":
+        return True
+    if char in ".,:/-":  # Only inside a number.
+        return 0 < at < len(line) - 1 and line[at - 1].isdigit() and line[at + 1].isdigit()
+    return char in "%$\u20ac\u20aa" and line[other].isdigit()
+
+
+def _joined_fonts(data, paragraph, nodes, texts, prefix, styles) -> dict[int, list]:
+    """The complex-script fonts borrowed by text that makes one word or number with text that
+    already showed right to left (the "XX" of "20XX"): by position in `nodes`, (start, end,
+    font) ranges of that text's new characters."""
+    ns = paragraph.tag.rsplit("}", 1)[0]
+    separators = {
+        ns + "}" + name
+        for name in "br cr tab ptab drawing pict object sym footnoteReference endnoteReference".split()
+    }
+    breaks = sorted(
+        node.start
+        for node in _descendants(paragraph)
+        if node.tag in separators and node.parent is not None and node.parent.tag == ns + "}r"
+    )
+    # A break inside new text becomes as many spaces, so that offsets stay the same.
+    written = [_CONTROL.sub(lambda match: " " * len(match[0]), text) for text, _, _ in texts]
+    paragraph_props = _child(paragraph, "pPr", _W)
+    paragraph_style = _direct(
+        _Properties(data, paragraph_props, prefix, _PPR_ORDER, b"pPr")
+    ).get("pStyle")
+    donors = {}
+    for position, node in enumerate(nodes):
+        if not any(_direction(char) == "r" or char.isdigit() for char in node.text):
+            continue
+        props = _Properties(data, _child(node.parent, "rPr", _W), prefix, _RPR_ORDER, b"rPr")
+        direct = _direct(props)
+        full = [direct] + styles.run_layers(direct.get("rStyle"), paragraph_style)
+        if _first(full, "rtl", False) or _first(full, "cs", False):
+            donors[position] = _font(full, "cs")
+    if not donors:
+        return {}
+    line = "".join(written)
+    owner = [position for position, text in enumerate(written) for _ in text]
+    offsets = list(accumulate((len(text) for text in written), initial=0))
+
+    def same_word(at: int) -> bool:
+        """Whether line[at - 1] and line[at] belong to one word or number."""
+        if not (_in_word(line, at - 1, at) and _in_word(line, at, at - 1)):
+            return False
+        left, right = owner[at - 1], owner[at]
+        return left == right or bisect_left(breaks, nodes[left].start) == bisect_left(
+            breaks, nodes[right].start
+        )
+
+    fonts: dict[int, list] = {}
+    start = 0
+    for end in range(1, len(line) + 1):
+        if end < len(line) and same_word(end):
+            continue
+        members = dict.fromkeys(owner[start:end])
+        font = next((donors[position] for position in members if position in donors), None)
+        if any(position in donors for position in members):
+            for position in members:
+                if position in donors:  # The text before comes first.
+                    font = donors[position]
+                    continue
+                low = max(start, offsets[position]) - offsets[position]
+                high = min(end, offsets[position + 1]) - offsets[position]
+                fonts.setdefault(position, []).append((low, high, font))
+        start = end
+    return fonts
+
+
+def _join_font(pieces, ranges) -> list:
+    """Give the Hebrew inside each (start, end, font) range of a text's (class, text) pieces the
+    class ("joined", font); words apart from it keep their own font."""
+    result, at = [], 0
+    for value, part in pieces:
+        cuts = {0, len(part)}
+        cuts.update(c - at for low, high, _ in ranges for c in (low, high) if 0 < c - at < len(part))
+        for start, end in pairwise(sorted(cuts)):
+            found = next((font for low, high, font in ranges if low <= at + start < high), False)
+            joined = value == "he" and found is not False
+            result.append((("joined", found) if joined else value, part[start:end]))
+        at += len(part)
+    return result
 
 
 def _drawing_run_properties(open_tag: bytes, target: str) -> bytes:
@@ -888,6 +990,10 @@ def hyper_direction_patches(
         )
         if word:
             _join_split_numbers(data, nodes, texts, segments, prefix, paragraph, styles)
+            joins = _joined_fonts(data, paragraph, nodes, texts, prefix, styles)
+            for position, ranges in joins.items():
+                key = id(nodes[position])
+                segments[key] = _join_font(segments[key], ranges)
         runs: dict[int, object] = {}
         for node in nodes:
             if any(value != "keep" for value, _ in segments[id(node)]):
@@ -981,7 +1087,10 @@ def _run_patch(data, run, ns, prefix, paragraph, segments, styles, payload):
     for value in {value for value, _, _ in pieces} - {"keep"}:
         if word:
             props = _Properties(data, property_node, prefix, _RPR_ORDER, b"rPr")
-            _word_run_properties(props, layers, value, hebrew)
+            if isinstance(value, tuple):  # Joined to a Hebrew word: ("joined", its font).
+                _word_run_properties(props, layers, "he", hebrew, (value[1],))
+            else:
+                _word_run_properties(props, layers, value, hebrew)
             rendered[value] = props.render() if props.render() != props.original else original
         elif property_node is not None:
             tag = data[property_node.start : property_node.open_end]
