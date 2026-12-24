@@ -3,9 +3,9 @@
     "cap": {
       "database": {
         "name": "מסד נתונים",
-        "summary": "{rows} רשומות ב-{tables} טבלאות",
+        "summary": "רשומות: {rows} · טבלאות: {tables}",
         "delete": "מחיקת הנתונים",
-        "confirm": "למחוק את כל {rows} הרשומות? אי אפשר לבטל את זה.",
+        "confirm": "למחוק את כל הרשומות ({rows})? אי אפשר לבטל את זה.",
         "confirmDelete": "מחיקה",
         "keep": "לא למחוק"
       }

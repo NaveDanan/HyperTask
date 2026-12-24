@@ -59,13 +59,12 @@ export class HyperAppDatabaseClient {
     });
   }
 
-  /** Closes every database and ends the thread (quit or account switch). */
+  /**
+   * Quit or account switch: closes every database. The thread stays (it never keeps the process alive), because
+   * the core asks each capability to discard its drafts right after stopping it.
+   */
   async stop() {
-    const worker = this.worker;
-    if (!worker) return;
-    await this.request({ op: 'closeAll' }).catch(() => {});
-    this.worker = undefined;
-    await worker.terminate().catch(() => {});
+    if (this.worker) await this.request({ op: 'closeAll' }).catch(() => {});
   }
 }
 
@@ -103,6 +102,8 @@ export const hyperAppDatabaseMain = hyperAppMain(hyperAppDatabase, () => {
     return client.request<T>(request(where));
   }
   const all = { permission: 'silent' as const, draft: 'run' as const, preview: 'run' as const };
+  /** Every open window of the app reads its tables again. */
+  const reload = (app: HyperAppStore) => emitters.get(app.dir)?.(HYPER_APP_DB_CHANGED, { table: null });
   const dropDraft = async (app: HyperAppStore) => {
     await client.request({ op: 'removeUnder', dir: app.draft });
     previews.delete(app.dir);
@@ -122,11 +123,17 @@ export const hyperAppDatabaseMain = hyperAppMain(hyperAppDatabase, () => {
       },
     },
     // Save app: the draft's copy becomes the saved database. Retrying after a success finds no draft and does nothing.
+    // Open windows read their tables again either way: the same window stays open across Edit app, Save app and Cancel.
     async commit(app) {
-      await client.request({ op: 'swap', from: draftFile(app), to: savedFile(app) });
+      const swapped = await client.request<boolean>({ op: 'swap', from: draftFile(app), to: savedFile(app) });
       await dropDraft(app);
+      if (swapped) reload(app);
     },
-    discard: dropDraft,
+    async discard(app) {
+      const had = await fsp.access(draftFile(app)).then(() => true, () => false);
+      await dropDraft(app);
+      if (had) reload(app);
+    },
     dirty: async app => fsp.access(draftFile(app)).then(() => true, () => false),
     async forget(app) {
       await client.request({ op: 'remove', file: savedFile(app) });
@@ -158,7 +165,7 @@ export const hyperAppDatabaseMain = hyperAppMain(hyperAppDatabase, () => {
       // Everything goes: the saved database, an unsaved draft's copy (Save app would bring it back) and previews.
       await client.request({ op: 'remove', file: savedFile(app) });
       await dropDraft(app);
-      emitters.get(app.dir)?.(HYPER_APP_DB_CHANGED, { table: null });
+      reload(app);
     },
     stop() {
       previews.clear(); emitters.clear(); confirming.clear();

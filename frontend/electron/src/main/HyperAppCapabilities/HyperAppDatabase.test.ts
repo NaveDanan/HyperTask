@@ -216,6 +216,19 @@ describe('database engine', () => {
     expect(writing).toBeLessThan(10_000);
     engine.closeAll();
   });
+
+  it('works in app folders whose paths pass 260 characters', () => {
+    const engine = new HyperAppDatabaseEngine({ ...HYPER_APP_DB_LIMITS });
+    engines.push(engine);
+    const deep = path.join(dir, 'a'.repeat(100), 'b'.repeat(100));
+    const target: HyperDbTarget = { mode: 'saved', saved: path.join(deep, 'saved', 'data.db'), draft: path.join(deep, 'draft', 'data.db') };
+    const preview = { ...target, mode: 'preview' as const, preview: path.join(deep, 'draft', `preview-${'c'.repeat(36)}.db`) };
+    expect(preview.preview.length).toBeGreaterThan(260);
+    engine.write(target, { table: 'notes', ops: [{ op: 'add', row: { body: 'saved' } }] });
+    engine.write(preview, { table: 'notes', ops: [{ op: 'add', row: { body: 'preview' } }] });
+    expect(engine.query(preview, { table: 'notes' })).toMatchObject({ total: 2 });
+    expect(engine.query(target, { table: 'notes' })).toMatchObject({ total: 1 });
+  });
 });
 
 class FakeSender extends EventEmitter implements HyperAppSender {
@@ -274,10 +287,15 @@ describe('through the capability host', () => {
     expect(sender.events).toContainEqual({ type: 'dirty', appId, value: true });
     expect(await rows(session, 'draft')).toEqual(['Draft', 'Saved']);
     expect(await rows(session)).toEqual(['Saved']);
+    // The window stays open across Cancel and Save app, so each one tells it to read its tables again.
     await lifecycle('discard');
+    expect(sender.changes().at(-1)).toEqual({ table: null });
     expect(await rows(session, 'draft')).toEqual(['Saved']);
+    await lifecycle('discard');
+    expect(sender.changes().filter(change => (change as { table: unknown }).table === null)).toHaveLength(1);
     await call(session, 'db.write', { table: 'clients', ops: [{ op: 'add', row: { name: 'Kept' } }] }, 'draft');
     expect(await lifecycle('commit')).toEqual({ ok: true, value: true });
+    expect(sender.changes().at(-1)).toEqual({ table: null });
     expect(await rows(session)).toEqual(['Kept', 'Saved']);
     expect(sender.events.filter(event => event.type === 'dirty').at(-1)).toEqual({ type: 'dirty', appId, value: false });
   });
@@ -316,6 +334,20 @@ describe('through the capability host', () => {
     expect(await rows(session)).toEqual([]);
     expect(sender.changes().at(-1)).toEqual({ table: null });
     expect(((await lifecycle('panel')).value as HyperAppPanel).sections).toEqual([]);
+  });
+
+  it('drops the draft copy on quit or account switch, and keeps the saved records', async () => {
+    const session = await open();
+    await call(session, 'db.write', { table: 'clients', ops: [{ op: 'add', row: { name: 'Saved' } }] });
+    await call(session, 'db.write', { table: 'clients', ops: [{ op: 'add', row: { name: 'Draft' } }] }, 'draft');
+    const draft = path.join(dir, 'hyper_apps', '.staging', hash([1, '7']), hash('w1'), appId);
+    expect(existsSync(path.join(draft, 'data.db'))).toBe(true);
+    await host.stop();
+    expect(existsSync(draft)).toBe(false);
+    host = start();
+    await host.start();
+    const again = await open();
+    expect(await rows(again, 'draft')).toEqual(['Saved']);
   });
 
   it('removes the database with the app', async () => {

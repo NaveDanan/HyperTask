@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-import * as React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -100,7 +99,7 @@ it('keeps totals over the whole table and refreshes them after changes, also fro
   }
   act(() => root.render(<App />));
   await settle();
-  await act(async () => { await table.addMany([{ amount: 10, day: '2026-01-05' }, { amount: '2.5', day: '2026-01-20' }, { amount: 4, day: '2026-02-01' }]); });
+  await act(async () => { await table.addMany([{ amount: 10, day: '2026-01-05' }, { amount: '2.5' as unknown as number, day: '2026-01-20' }, { amount: 4, day: '2026-02-01' }]); });
   await settle();
   expect(table.rows).toHaveLength(1);
   expect(table.total).toBe(3);

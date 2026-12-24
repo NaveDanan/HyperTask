@@ -3,9 +3,9 @@
     "cap": {
       "database": {
         "name": "Database",
-        "summary": "{rows} records in {tables} tables",
+        "summary": "Records: {rows} · Tables: {tables}",
         "delete": "Delete data",
-        "confirm": "Delete all {rows} records? This cannot be undone.",
+        "confirm": "Delete every record ({rows})? This cannot be undone.",
         "confirmDelete": "Delete",
         "keep": "Keep"
       }

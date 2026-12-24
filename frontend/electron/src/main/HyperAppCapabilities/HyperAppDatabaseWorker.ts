@@ -145,7 +145,7 @@ export class HyperAppDatabaseEngine {
       this.close(oldest[0]);
     }
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    const db = new DatabaseSync(file, { enableForeignKeyConstraints: false, timeout: 2000 });
+    const db = new DatabaseSync(longPath(file), { enableForeignKeyConstraints: false, timeout: 2000 });
     try {
       // One connection per file in one thread: a rollback journal keeps every closed database a single file.
       db.exec('PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF;');
@@ -201,7 +201,7 @@ export class HyperAppDatabaseEngine {
     if (!fs.existsSync(from)) return false;
     fs.mkdirSync(path.dirname(to), { recursive: true });
     const source = this.connect(from).db;
-    try { source.prepare('VACUUM INTO ?').run(to); } catch (error) { this.remove(to); throw this.translate(error, to); }
+    try { source.prepare('VACUUM INTO ?').run(longPath(to)); } catch (error) { this.remove(to); throw this.translate(error, to); }
     return true;
   }
   /** Save app: the draft file replaces the saved one. False (and nothing changes) when there is no draft. */
@@ -546,6 +546,14 @@ export class HyperAppDatabaseEngine {
       return { ids, changed };
     });
   }
+}
+
+/**
+ * SQLite opens files with the plain Windows path, which stops at 260 characters; app folders under a deep
+ * profile can pass that. The `\\?\` form has no such limit (Node's own file calls already use it).
+ */
+function longPath(file: string) {
+  return process.platform === 'win32' && path.isAbsolute(file) && !file.startsWith('\\\\') ? `\\\\?\\${path.resolve(file)}` : file;
 }
 
 /** Windows may hold a file for a moment after it closes (antivirus, indexing): retry a few times. */
