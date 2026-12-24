@@ -1357,7 +1357,12 @@
         "clauseExplore": "חקר קבצים",
         "clauseEdit": "ערך קבצים",
         "clauseCommand": "הריץ פקודות",
-        "clauseAction": "ביצע פעולות"
+        "clauseAction": "ביצע פעולות",
+        "clauseExploring": "חוקר קבצים…",
+        "clauseEditing": "עורך קבצים…",
+        "clauseRunning": "מריץ פקודות…",
+        "clauseActing": "מבצע פעולות…",
+        "notCompleted": "לא הושלם"
       },
       "verb": {
         "analyzed": "ניתח",

@@ -1831,6 +1831,7 @@ export class HyperBotsRuntime {
           : this.store.transitionApproval(approval.id, ['executing'], 'unknown', {
             error: 'Stopped by the owner; the call may have partly run.', result: unknownResult(approval.tool, 'Stopped by the owner after 2 seconds.', undefined),
           });
+        this.fileWriteReached.delete(approval.id);
         if (next) this.emitApproval(next);
       }
     }

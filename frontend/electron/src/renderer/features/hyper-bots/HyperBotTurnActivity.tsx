@@ -197,6 +197,7 @@ export function HyperBotTurnActivity({
       data-run-status={run.status}
     >
       <div className="hb-cot-l0">
+        {(live.active || live.waiting) && <span className="hb-cot-l0__cover" aria-hidden="true" />}
         {isBareStatus ? (
           <span role="status" className="hb-cot-status">
             {live.active && <HyperBotSpinner size={14} tone="accent" />}

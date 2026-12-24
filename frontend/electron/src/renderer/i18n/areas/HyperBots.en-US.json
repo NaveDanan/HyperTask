@@ -1339,7 +1339,12 @@
         "clauseExplore": "explored files",
         "clauseEdit": "edited files",
         "clauseCommand": "ran commands",
-        "clauseAction": "ran actions"
+        "clauseAction": "ran actions",
+        "clauseExploring": "exploring files…",
+        "clauseEditing": "editing files…",
+        "clauseRunning": "running commands…",
+        "clauseActing": "running actions…",
+        "notCompleted": "Not completed"
       },
       "verb": {
         "analyzed": "Analyzed",

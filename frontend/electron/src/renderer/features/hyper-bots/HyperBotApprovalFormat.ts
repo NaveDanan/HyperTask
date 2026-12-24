@@ -575,6 +575,8 @@ export function hyperBotToolGroupHeadline(
   categories: readonly HyperBotToolRowCategory[],
   running: boolean,
   translate: typeof tr = tr,
+  /** Categories whose only steps are still running: they read "editing files…", never "edited files". */
+  unfinished?: ReadonlySet<HyperBotToolRowCategory>,
 ): string {
   const unique: HyperBotToolRowCategory[] = [];
   for (const cat of categories) if (!unique.includes(cat)) unique.push(cat);
@@ -589,10 +591,12 @@ export function hyperBotToolGroupHeadline(
     return translate('hyperBots.cot.group.' + only);
   }
   const firstKey = unique[0]!;
-  const head = translate('hyperBots.cot.group.' + firstKey);
+  const activeHead = { explore: 'exploring', edit: 'editing', command: 'running', action: 'acting' } as const;
+  const head = translate('hyperBots.cot.group.' + (unfinished?.has(firstKey) ? activeHead[firstKey] : firstKey));
   const rest = unique.slice(1).map(cat => {
-    const clause =
-      cat === 'explore'
+    const clause = unfinished?.has(cat)
+      ? cat === 'explore' ? 'clauseExploring' : cat === 'edit' ? 'clauseEditing' : cat === 'command' ? 'clauseRunning' : 'clauseActing'
+      : cat === 'explore'
         ? 'clauseExplore'
         : cat === 'edit'
           ? 'clauseEdit'

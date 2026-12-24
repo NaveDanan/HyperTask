@@ -214,11 +214,14 @@ export function HyperBotToolGroup({ tools, approvalsById, settings, defaultOpen 
   const running = tools.some(t => t.status === 'running');
 
   const headline = useMemo(() => {
-    // Steps that failed or were declined did not explore, edit or run anything, so they do not name the group.
-    const happened = tools.filter(t => t.status === 'running' || (t.status === 'done' && approvalsById.get(t.approvalId ?? '')?.status !== 'unknown'));
-    if (!happened.length) return tr('hyperBots.cot.failed');
-    const categories = happened.map(t => hyperBotFormatToolRow({ tool: t.tool, title: t.title, target: t.target, args: t.args, status: t.status }, tr).category);
-    return hyperBotToolGroupHeadline(categories, running, tr);
+    // Steps that failed, were declined or have an unknown outcome did not surely explore, edit or run anything, so they
+    // do not name the group; steps still running name it in the present tense.
+    const category = (t: HyperAgentLiveTool) => hyperBotFormatToolRow({ tool: t.tool, title: t.title, target: t.target, args: t.args, status: t.status }, tr).category;
+    const done = tools.filter(t => t.status === 'done' && approvalsById.get(t.approvalId ?? '')?.status !== 'unknown').map(category);
+    const active = tools.filter(t => t.status === 'running').map(category);
+    if (!done.length && !active.length) return tr('hyperBots.cot.group.notCompleted');
+    const unfinished = new Set(active.filter(cat => !done.includes(cat)));
+    return hyperBotToolGroupHeadline([...done, ...active], running, tr, unfinished);
   }, [tools, approvalsById, running, tr]);
 
   if (!tools.length) return null;

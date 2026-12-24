@@ -108,6 +108,24 @@
   inset-block-start: 0;
   z-index: 2;
   background: var(--background);
+  container-type: scroll-state;
+}
+
+[data-hyper-bot] .hb-cot-l0__cover {
+  display: none;
+}
+
+/* Pinned, the header also covers the chat's top padding so no scrolled line shows above it. */
+@container scroll-state(stuck: top) {
+  [data-hyper-bot] .hb-cot-l0__cover {
+    display: block;
+    position: absolute;
+    inset-inline: 0;
+    inset-block-end: 100%;
+    block-size: 24px;
+    background: var(--background);
+    pointer-events: none;
+  }
 }
 
 [data-hyper-bot] .hb-cot-status {

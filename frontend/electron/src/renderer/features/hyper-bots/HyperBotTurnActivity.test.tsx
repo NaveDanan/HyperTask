@@ -248,8 +248,8 @@ describe('HyperBotTurnActivity (Antigravity CoT UI)', () => {
     expect(container.querySelector('.hb-cot-steps-pill')?.textContent).toContain('1/2 steps');
     expect(container.querySelector('.hyper-agent-plan')).not.toBeNull();
 
-    // Grouped headline combines explore + edit naturally, never shows "(allowed by policy)"
-    expect(container.querySelector('.hb-cot-toggle--l1')?.textContent).toBe('Explored files, edited files');
+    // Grouped headline combines explore + edit naturally, never shows "(allowed by policy)"; the edit is still running.
+    expect(container.querySelector('.hb-cot-toggle--l1')?.textContent).toBe('Explored files, editing files…');
     const rows = [...container.querySelectorAll('.hb-cot-row')];
     expect(rows).toHaveLength(2);
     expect(rows[0]!.textContent).toContain('Analyzed');
@@ -657,7 +657,13 @@ describe('Hyper-Bot turn state matches what really happened', () => {
     const rows = [...container.querySelectorAll('.hb-cot-row')];
     expect(rows.map(row => row.querySelector('.hb-cot-row__verb')?.textContent)).toEqual(['Could not edit', 'May have edited']);
     expect(container.querySelector('.hb-cot-row__eye')).toBeNull();
-    expect(container.querySelector('.hb-cot-toggle--l1')?.textContent).not.toContain('Edited');
+    expect(container.querySelector('.hb-cot-toggle--l1')?.textContent).toBe('Not completed');
+  });
+
+  it('N9: a group headline names finished steps in the past and running ones in the present', () => {
+    expect(hyperBotToolGroupHeadline(['explore', 'edit'], true, undefined, new Set(['edit']))).toBe('Explored files, editing files…');
+    expect(hyperBotToolGroupHeadline(['explore', 'edit'], false)).toBe('Explored files, edited files');
+    expect(hyperBotToolGroupHeadline(['edit'], true, undefined, new Set(['edit']))).toBe('Editing files…');
   });
 
   it('N30: the waiting header names the bot and says a template choice is needed', () => {
