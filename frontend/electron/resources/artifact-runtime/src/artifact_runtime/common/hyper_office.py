@@ -509,7 +509,11 @@ def hyper_mark_office_direction(path: Path, *, kind: str, parts: set[str] | None
             nodes = [node for group in _xml_text_groups(data) for node in group]
             changed = {id(node): (node, node.text, [True] * len(node.text)) for node in nodes}
             patches, _ = hyper_direction_patches(
-                data, changed, styles or hyper_direction_styles(archive, name, kind), _text_payload
+                data,
+                changed,
+                styles or hyper_direction_styles(archive, name, kind),
+                _text_payload,
+                physical_alignment=True,
             )
             if not patches:
                 continue

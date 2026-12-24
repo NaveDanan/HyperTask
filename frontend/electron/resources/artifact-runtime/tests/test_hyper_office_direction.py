@@ -475,7 +475,12 @@ def test_structure_check_still_sees_bold_and_size_changes():
 def test_powerpoint_mirrored_alignment_passes_the_structure_check(tmp_path):
     source = _deck(tmp_path / "deck.pptx")
     out = tmp_path / "out.pptx"
-    hyper_replace_office_text(source, {"Meeting with the team": "שלום עולם"}, out, kind="pptx")
+    hyper_replace_office_text(
+        source,
+        {"Quarterly Review": "סקירה רבעונית", "Meeting with the team": "שלום עולם"},
+        out,
+        kind="pptx",
+    )
     name = "ppt/slides/slide1.xml"
     assert _structure(_part(source, name)) == _structure(_part(out, name))
 
@@ -486,3 +491,106 @@ def test_powerpoint_line_break_keeps_hebrew_proofing(tmp_path):
     hyper_replace_office_text(source, {"Meeting with the team": "שלום\nעולם"}, out, kind="pptx")
     bullet = _slide_paragraphs(out)[1]
     assert _drawing_runs(bullet) == [("שלום", HE), ("עולם", HE)]
+
+
+def test_untouched_signed_number_beside_written_hebrew_stays_left_to_right(tmp_path):
+    source = _english_paragraph(
+        tmp_path / "phone.docx",
+        "<w:p><w:r><w:t>Call +972-3-555-1234</w:t></w:r>"
+        '<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve"> or +1-555-0100</w:t></w:r></w:p>',
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"Call": "התקשרו"}, out)
+    assert [(text, rtl) for text, rtl, _, _, _ in _runs(_paragraphs(_part(out))[0])] == [
+        ("התקשרו ", True),
+        ("+972-3-555-1234", False),
+        (" or +1-555-0100", False),
+    ]
+
+
+def test_signed_number_written_into_a_right_to_left_run_is_left_to_right(tmp_path):
+    source = _english_paragraph(
+        tmp_path / "rtl.docx",
+        "<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr><w:rtl/>"
+        '<w:lang w:val="he-IL" w:bidi="he-IL"/></w:rPr><w:t>[טלפון]</w:t></w:r></w:p>',
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"[טלפון]": "+972-3-555-1234"}, out)
+    paragraph = _paragraphs(_part(out))[0]
+    assert [(text, rtl) for text, rtl, _, _, _ in _runs(paragraph)] == [("+972-3-555-1234", False)]
+    assert _bidi(paragraph) is True
+
+
+def test_written_english_beside_hebrew_is_proofed_in_a_no_proofing_placeholder(tmp_path):
+    source = _english_paragraph(
+        tmp_path / "placeholder.docx",
+        "<w:p><w:r><w:rPr><w:noProof/></w:rPr><w:t>[Name]</w:t></w:r></w:p>"
+        "<w:p><w:r><w:rPr><w:noProof/></w:rPr><w:t>[Code]</w:t></w:r></w:p>",
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"[Name]": "דוד DAVID כהן", "[Code]": "print"}, out)
+    hebrew, english = _paragraphs(_part(out))
+    assert all(rpr is None or rpr.find(W + "noProof") is None for *_, rpr in _runs(hebrew))
+    # English-only text keeps the template's proofing setting.
+    assert _runs(english)[0][4].find(W + "noProof") is not None
+
+
+def test_structure_check_compares_the_formatting_a_run_shows():
+    def structure(properties):
+        return _structure(
+            parse_xml(f"<w:p {NS}><w:r><w:rPr>{properties}</w:rPr><w:t>x</w:t></w:r></w:p>")
+        )
+
+    hebrew = structure('<w:bCs/><w:szCs w:val="28"/><w:rtl/><w:lang w:bidi="he-IL"/>')
+    # Losing bold or size on right-to-left text is a change.
+    assert structure('<w:szCs w:val="28"/><w:rtl/>') != hebrew
+    assert structure('<w:bCs/><w:szCs w:val="60"/><w:rtl/>') != hebrew
+    # The same bold and size moved to Latin text is not.
+    assert structure('<w:b/><w:bCs/><w:sz w:val="28"/><w:szCs w:val="28"/>') == hebrew
+
+
+def test_digits_written_next_to_digits_in_another_run_share_its_direction(tmp_path):
+    source = _english_paragraph(
+        tmp_path / "year.docx",
+        '<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr><w:rtl/><w:lang w:val="he-IL" w:bidi="he-IL"/>'
+        "</w:rPr><w:t>16 בספטמבר 20</w:t></w:r><w:r><w:t>XX</w:t></w:r></w:p>"
+        "<w:p><w:r><w:t>Date: 20</w:t></w:r><w:r><w:t>XX</w:t></w:r></w:p>",
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"XX": "26"}, out)
+    hebrew, english = _paragraphs(_part(out))
+    # Word orders the digits of a left-to-right and a right-to-left run as two numbers.
+    assert [(text, rtl) for text, rtl, _, _, _ in _runs(hebrew)] == [
+        ("16 בספטמבר 20", True),
+        ("26", True),
+    ]
+    assert [(text, rtl, rpr) for text, rtl, _, _, rpr in _runs(english)] == [
+        ("Date: 20", False, None),
+        ("26", False, None),
+    ]
+
+
+def test_new_hebrew_paragraphs_keep_the_page_side_they_were_aligned_to(tmp_path):
+    spec = DocumentSpec.model_validate(
+        {
+            "title": "Letter",
+            "blocks": [
+                {"type": "paragraph", "text": "לכבוד דנה ברק,", "align": "right"},
+                {"type": "paragraph", "text": "שלום רב,", "align": "center"},
+                {"type": "paragraph", "text": "Dear Dana,", "align": "right"},
+            ],
+        }
+    )
+    path = tmp_path / "new.docx"
+    build_document(spec, path)
+    alignments = {
+        "".join(t.text or "" for t in p.iter(W + "t")): (
+            _bidi(p),
+            p.find(f"{W}pPr/{W}jc").get(W + "val"),
+        )
+        for p in _paragraphs(_part(path))
+    }
+    # In a right-to-left paragraph Word reads left and right as start and end.
+    assert alignments["לכבוד דנה ברק,"] == (True, "left")
+    assert alignments["שלום רב,"] == (True, "center")
+    assert alignments["Dear Dana,"] == (None, "right")

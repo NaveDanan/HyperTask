@@ -42,12 +42,12 @@ _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 # Written Hebrew is marked right-to-left with Hebrew proofing (hyper_office_direction): runs split
 # by direction, and these run and paragraph properties change. They are not design changes.
-# Visible bold, italic and size (b, i, sz) are still compared; right-to-left text shows their
-# complex-script copies (bCs, iCs, szCs), which the marking sets to the same values.
-_DIRECTION_ELEMENTS = {
-    _W + name for name in ("rtl", "cs", "lang", "noProof", "bCs", "iCs", "szCs", "bidi")
-}
+# The bold, italic and size a run shows are still compared: right-to-left (rtl or cs) text shows
+# bCs, iCs and szCs, other text b, i and sz.
+_DIRECTION_ELEMENTS = {_W + name for name in ("rtl", "cs", "lang", "noProof", "bidi")}
+_SHOWN = (("b", "bCs"), ("i", "iCs"), ("sz", "szCs"))
 _MIRROR = {"l": "r", "r": "l"}
+_OFF = ("0", "false", "off")
 
 
 def _c14n(node):
@@ -55,6 +55,18 @@ def _c14n(node):
 
 
 def _drop_direction_markup(root):
+    for properties in root.iter(_W + "rPr"):
+        complex_script = any(
+            child.tag in (_W + "rtl", _W + "cs") and child.get(_W + "val") not in _OFF
+            for child in properties
+        )
+        for plain, complex_name in _SHOWN:
+            shown = properties.find(_W + (complex_name if complex_script else plain))
+            for name in (plain, complex_name):
+                for child in properties.findall(_W + name):
+                    properties.remove(child)
+            if shown is not None and (plain == "sz" or shown.get(_W + "val") not in _OFF):
+                etree.SubElement(properties, _W + plain, dict(shown.attrib))
     for node in list(root.iter(*_DIRECTION_ELEMENTS)):
         parent = node.getparent()
         if parent is not None and parent.tag in (_W + "rPr", _W + "pPr"):
@@ -62,11 +74,12 @@ def _drop_direction_markup(root):
     for node in root.iter(_A + "rPr"):
         node.attrib.pop("lang", None)
     # PowerPoint alignment is physical and mirrors with direction: compare it as start/end.
+    # An inherited alignment stays unset; explicit start alignment counts as unset.
     for node in root.iter(_A + "pPr"):
-        alignment = node.attrib.pop("algn", None) or "l"
+        alignment = node.attrib.pop("algn", None)
         if node.attrib.pop("rtl", None) in ("1", "true"):
             alignment = _MIRROR.get(alignment, alignment)
-        if alignment != "l":
+        if alignment not in (None, "l"):
             node.set("algn", alignment)
     for node in list(root.iter(_W + "rPr", _W + "pPr", _A + "rPr", _A + "pPr")):
         if len(node) == 0 and not node.attrib and node.getparent() is not None:

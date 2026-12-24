@@ -101,6 +101,7 @@ def _direction(char: str) -> str | None:
 
 _OPENING = {"(": ")", "[": "]", "{": "}", "<": ">"}
 _SIGNS = "+-\u2212"
+_SIGNED_NUMBER = re.compile(r"[+\-\u2212]\d[\d.,:/\-]*%?|\d[\d.,:/\-]*[%\u066a\u2030]")
 
 
 def _numbers(units: list[list], start: int, end: int) -> None:
@@ -135,9 +136,11 @@ def _numbers(units: list[list], start: int, end: int) -> None:
         percent = k < end and units[k][0] in "%\u066a\u2030"
         if percent:
             k += 1
-        if (signed or percent) and any(unit[5] for unit in units[i:k]):
+        if signed or percent:
+            # Untouched, it keeps its run (and so its direction) but still splits the text.
+            value = "lat" if any(unit[5] for unit in units[i:k]) else "keep"
             for unit in units[i:k]:
-                unit[1], unit[2] = "lat", "l"
+                unit[1], unit[2] = value, "l"
         else:
             for unit in units[i:k]:
                 unit[1] = "D"
@@ -509,11 +512,19 @@ def _language_tag(props: _Properties) -> bytes:
     return opening if opening.endswith(b"/>") else opening[:-1].rstrip() + b"/>"
 
 
-def _word_run_properties(props: _Properties, layers: list[dict], target: str) -> None:
-    """Edit a Word run's direct properties so Word displays and proofs it as `target`."""
+def _word_run_properties(
+    props: _Properties, layers: list[dict], target: str, proof: bool = True
+) -> None:
+    """Edit a Word run's direct properties so Word displays and proofs it as `target`.
+    Hebrew, and Latin when `proof` (its paragraph has Hebrew), is proofed even where a template
+    placeholder turned proofing off."""
     full = [_direct(props)] + layers
     complex_script = _first(full, "rtl", False) or _first(full, "cs", False)
     p = props.prefix
+    if (target == "he" or proof) and _first(full, "noProof", False):
+        props.put("noProof", None)
+        if _first(layers, "noProof", False):
+            props.put("noProof", props.element("noProof", False))
     if target == "he":
         if not complex_script:
             # Right-to-left text takes bCs/iCs/szCs: carry the visible formatting across.
@@ -534,11 +545,6 @@ def _word_run_properties(props: _Properties, layers: list[dict], target: str) ->
             for attr in (b"val", b"bidi"):
                 tag = _set_attr(tag, p + attr, HEBREW_LANGUAGE.encode())
             props.put("lang", tag)
-        # A template placeholder may turn proofing off; written Hebrew is proofed.
-        if _first(full, "noProof", False):
-            props.put("noProof", None)
-            if _first(layers, "noProof", False):
-                props.put("noProof", props.element("noProof", False))
         return
     # Latin text: left to right, proofed with a Latin language, in the formatting it showed.
     if complex_script:
@@ -684,12 +690,16 @@ def hyper_direction_styles(archive: ZipFile, part: str, kind: str):
     return HyperSlideStyles(archive, part) if part.startswith("ppt/slides/slide") else None
 
 
-def hyper_direction_patches(data: bytes, changed: dict, styles, payload):
+def hyper_direction_patches(
+    data: bytes, changed: dict, styles, payload, *, physical_alignment: bool = False
+):
     """Return (patches, handled) that write changed text with Hebrew direction and proofing.
 
     `changed` maps id(node) of each changed w:t/a:t to (node, new_text, marks); marks flag the
     written characters. `payload(data, node, text)` encodes Word text for a w:t. `handled` holds
-    the ids of text nodes whose new text these patches already write.
+    the ids of text nodes whose new text these patches already write. With
+    `physical_alignment` (a new file, whose left and right mean the page sides), Word paragraph
+    alignment mirrors with direction as PowerPoint's does.
     """
     styles = styles or HyperWordStyles(None)
     paragraphs: dict[int, tuple] = {}
@@ -699,8 +709,14 @@ def hyper_direction_patches(data: bytes, changed: dict, styles, payload):
             continue
         if not any(
             hyper_is_hebrew(c) or (m and _is_latin(c)) for c, m in zip(text, marks, strict=True)
+        ) and not any(
+            any(marks[match.start() : match.end()]) for match in _SIGNED_NUMBER.finditer(text)
         ):
-            continue
+            # Written digits at a run edge may continue a number in the next run.
+            if not text or not (
+                (marks[0] and text[0].isdigit()) or (marks[-1] and text[-1].isdigit())
+            ):
+                continue
         paragraph = _ancestor(node, {ns + "}p"})
         if paragraph is not None:
             paragraphs.setdefault(id(paragraph), (paragraph, ns))
@@ -730,12 +746,16 @@ def hyper_direction_patches(data: bytes, changed: dict, styles, payload):
                 texts.append(
                     (node.text, [False] * len(node.text), not any(_direction(c) for c in node.text))
                 )
-        rtl, paragraph_patch = _paragraph_direction(data, paragraph, ns, prefix, texts, styles)
+        rtl, paragraph_patch = _paragraph_direction(
+            data, paragraph, ns, prefix, texts, styles, physical_alignment
+        )
         if paragraph_patch:
             patches.append(paragraph_patch)
         segments = dict(
             zip((id(node) for node in nodes), hyper_resolve_classes(texts, rtl), strict=True)
         )
+        if word:
+            _join_split_numbers(data, nodes, texts, segments, prefix, paragraph, styles)
         runs: dict[int, object] = {}
         for node in nodes:
             if any(value != "keep" for value, _ in segments[id(node)]):
@@ -758,6 +778,41 @@ def hyper_direction_patches(data: bytes, changed: dict, styles, payload):
                     if child.tag == text_tag and id(child) in changed
                 )
     return patches, handled
+
+
+def _join_split_numbers(data, nodes, texts, segments, prefix, paragraph, styles) -> None:
+    """Digits written next to untouched digits in another run take that run's direction: Word
+    orders the digits of a left-to-right run and a right-to-left run as two numbers."""
+    digits = "0123456789"
+    for left, right, (left_text, left_marks, _), (right_text, right_marks, _) in zip(
+        nodes, nodes[1:], texts, texts[1:], strict=False
+    ):
+        if not (left_text[-1:].isdigit() and right_text[:1].isdigit()):
+            continue
+        if left_marks[-1] == right_marks[0]:
+            continue
+        at_end = left_marks[-1]
+        written, other = (left, right) if at_end else (right, left)
+        value = segments[id(other)][0 if at_end else -1][0]
+        if value == "keep":
+            run = other.parent
+            props = _Properties(data, _child(run, "rPr", _W), prefix, _RPR_ORDER, b"rPr")
+            paragraph_props = _child(paragraph, "pPr", _W)
+            paragraph_style = _direct(
+                _Properties(data, paragraph_props, prefix, _PPR_ORDER, b"pPr")
+            ).get("pStyle")
+            layers = styles.run_layers(_direct(props).get("rStyle"), paragraph_style)
+            value = "he" if _first([_direct(props)] + layers, "rtl", False) else "lat"
+        pieces = segments[id(written)]
+        own, text = pieces[-1] if at_end else pieces[0]
+        count = len(text) - len(text.rstrip(digits) if at_end else text.lstrip(digits))
+        if own == value or not count:
+            continue
+        if at_end:
+            pieces[-1:] = [(own, text[:-count]), (value, text[-count:])]
+        else:
+            pieces[:1] = [(value, text[:count]), (own, text[count:])]
+        segments[id(written)] = [(v, t) for v, t in pieces if t]
 
 
 def _run_patch(data, run, ns, prefix, paragraph, segments, styles, payload):
@@ -785,10 +840,16 @@ def _run_patch(data, run, ns, prefix, paragraph, segments, styles, payload):
             "rStyle"
         )
         layers = styles.run_layers(run_style, paragraph_style)
+        hebrew = any(
+            hyper_is_hebrew(char)
+            for parts in segments.values()
+            for _, text in parts
+            for char in text
+        )
     for value in {value for value, _, _ in pieces} - {"keep"}:
         if word:
             props = _Properties(data, property_node, prefix, _RPR_ORDER, b"rPr")
-            _word_run_properties(props, layers, value)
+            _word_run_properties(props, layers, value, hebrew)
             rendered[value] = props.render() if props.render() != props.original else original
         elif property_node is not None:
             tag = data[property_node.start : property_node.open_end]
@@ -842,7 +903,7 @@ def _run_patch(data, run, ns, prefix, paragraph, segments, styles, payload):
     return (run.start, run.close_end, b"".join(out))
 
 
-def _paragraph_direction(data, paragraph, ns, prefix, texts, styles):
+def _paragraph_direction(data, paragraph, ns, prefix, texts, styles, physical_alignment=False):
     """Return (right_to_left, patch): a mostly Hebrew paragraph with written Hebrew becomes
     right-to-left, and one with written Latin and more Latin than right-to-left letters (of any
     script) becomes left-to-right."""
@@ -875,6 +936,13 @@ def _paragraph_direction(data, paragraph, ns, prefix, texts, styles):
         props.put("bidi", None)
         if bool(_first(layers, "bidi", False)) != target:
             props.put("bidi", props.element("bidi", target))
+        alignment = props.get("jc")
+        if physical_alignment and alignment is not None:
+            mirrored = {"left": b"right", "right": b"left"}.get(
+                _get_attr(alignment.data, prefix + b"val") or ""
+            )
+            if mirrored:
+                props.put("jc", _set_attr(alignment.data, prefix + b"val", mirrored))
         if props_node is not None:
             return target, (props_node.start, props_node.close_end, props.render())
         return target, (paragraph.open_end, paragraph.open_end, props.render())
