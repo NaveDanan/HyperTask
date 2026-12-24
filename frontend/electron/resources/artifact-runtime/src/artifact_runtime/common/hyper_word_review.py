@@ -198,10 +198,33 @@ def _align(before: list[_Block], after: list[_Block]):
     for part in dict.fromkeys([b.part for b in after] + [b.part for b in before]):
         old = [b for b in before if b.part == part]
         new = [b for b in after if b.part == part]
-        matcher = SequenceMatcher(
-            None, [b.text for b in old], [b.text for b in new], autojunk=False
-        )
-        for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if len(old) == len(new):
+            # A replace keeps every line in place: pair by position, in linear time.
+            opcodes = [
+                ("equal" if a.text == b.text else "replace", i, i + 1, i, i + 1)
+                for i, (a, b) in enumerate(zip(old, new, strict=True))
+            ]
+        else:
+            # Lines shared at the start and end need no matching; many repeated lines in the
+            # middle (long tables) would make an exact match take minutes.
+            head = 0
+            while head < min(len(old), len(new)) and old[head].text == new[head].text:
+                head += 1
+            tail = 0
+            while (
+                tail < min(len(old), len(new)) - head and old[-1 - tail].text == new[-1 - tail].text
+            ):
+                tail += 1
+            middle_old = [b.text for b in old[head : len(old) - tail]]
+            middle_new = [b.text for b in new[head : len(new) - tail]]
+            matcher = SequenceMatcher(
+                None, middle_old, middle_new, autojunk=max(len(middle_old), len(middle_new)) > 500
+            )
+            opcodes = [
+                (tag, i1 + head, i2 + head, j1 + head, j2 + head)
+                for tag, i1, i2, j1, j2 in matcher.get_opcodes()
+            ]
+        for tag, i1, i2, j1, j2 in opcodes:
             if tag == "equal":
                 continue
             touched.update(id(b) for b in old[i1:i2])

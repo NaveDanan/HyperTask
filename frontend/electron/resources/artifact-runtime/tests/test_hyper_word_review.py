@@ -243,3 +243,17 @@ def test_capital_slot_words_inside_a_sentence_are_a_blank(tmp_path):
     assert [(f["code"], f["value"]) for f in receipt["findings"]] == [
         ("placeholder", "RECIPIENT NAME")
     ]
+
+
+def test_a_long_table_of_repeated_cells_is_reviewed_quickly(tmp_path):
+    import time
+
+    lines = [_english("0.00") for _ in range(3000)]
+    source = _letter(tmp_path / "source.docx", lines)
+    filled = [_english("1.25") if n % 7 == 0 else line for n, line in enumerate(lines)]
+    candidate = _letter(tmp_path / "candidate.docx", filled)
+    merged = _letter(tmp_path / "merged.docx", filled + [_english("Added line")])
+    start = time.perf_counter()
+    assert hyper_word_review(candidate, [source], mode="fill")["counts"]["fault"] == 0
+    assert hyper_word_review(merged, [source], mode="keep")["counts"]["fault"] == 0
+    assert time.perf_counter() - start < 20
