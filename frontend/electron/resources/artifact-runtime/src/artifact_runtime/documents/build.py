@@ -15,6 +15,7 @@ from PIL import Image
 
 from artifact_runtime.common.colors import contrast_text
 from artifact_runtime.common.files import ensure_parent
+from artifact_runtime.common.hyper_office import hyper_mark_office_direction
 from artifact_runtime.documents.xml import (
     add_field,
     clear_body,
@@ -737,6 +738,7 @@ def build_document(
     temp = output.with_name(output.stem + ".building" + output.suffix)
     try:
         doc.save(str(temp))
+        hyper_mark_office_direction(temp, kind="docx")
         os.replace(temp, output)
     finally:
         temp.unlink(missing_ok=True)

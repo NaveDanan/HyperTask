@@ -1,0 +1,102 @@
+import JSZip from 'jszip';
+import { describe, expect, it } from 'vitest';
+import { hyperBotGenerateFile } from './HyperBotGenerateFiles';
+import { hyperDirectionSegments, hyperMostlyHebrew } from './HyperBotHebrewText';
+
+const part = async (bytes: Buffer, name: string) => (await JSZip.loadAsync(bytes)).file(name)!.async('string');
+const paragraphs = (xml: string, tag: string) => xml.match(new RegExp(`<${tag}>.*?</${tag}>|<${tag} .*?</${tag}>`, 'gs')) ?? [];
+
+describe('Hebrew direction segments', () => {
+  it('keeps digits with the Hebrew before them and resolves spaces by the paragraph direction', () => {
+    expect(hyperDirectionSegments('פגישה עם David ב-14:00', true)).toEqual([
+      { text: 'פגישה עם ', hebrew: true },
+      { text: 'David', hebrew: false },
+      { text: ' ב-14:00', hebrew: true },
+    ]);
+    expect(hyperDirectionSegments('Call ב-14:00, then David.', false)).toEqual([
+      { text: 'Call ', hebrew: false },
+      { text: 'ב-14:00', hebrew: true },
+      { text: ', then David.', hebrew: false },
+    ]);
+    expect(hyperDirectionSegments('+972-3-555-1234', false)).toEqual([{ text: '+972-3-555-1234', hebrew: false }]);
+  });
+
+  it('keeps signed and percent numbers left to right and gives bracket pairs one direction', () => {
+    expect(hyperDirectionSegments('טלפון +972-3-555-1234 מכירות (Q3) עלו 12.5% השנה', true)).toEqual([
+      { text: 'טלפון ', hebrew: true },
+      { text: '+972-3-555-1234', hebrew: false },
+      { text: ' מכירות (', hebrew: true },
+      { text: 'Q3', hebrew: false },
+      { text: ') עלו ', hebrew: true },
+      { text: '12.5%', hebrew: false },
+      { text: ' השנה', hebrew: true },
+    ]);
+  });
+
+  it('calls a paragraph Hebrew when Hebrew letters outnumber Latin ones', () => {
+    expect(hyperMostlyHebrew('סיכום Q3')).toBe(true);
+    expect(hyperMostlyHebrew('Quarterly סיכום')).toBe(false);
+    expect(hyperMostlyHebrew('2025')).toBe(false);
+  });
+});
+
+describe('generated Office files with Hebrew', () => {
+  it('writes Word Hebrew in right-to-left runs with Hebrew proofing', async () => {
+    const { bytes } = await hyperBotGenerateFile({ name: 'he.docx', format: 'docx', blocks: [
+      { type: 'heading', text: 'סיכום Q3' },
+      { type: 'paragraph', text: 'English only.' },
+    ] });
+    const xml = await part(bytes, 'word/document.xml');
+    const [heading, english] = paragraphs(xml, 'w:p');
+    expect(heading).toContain('<w:bidi/>');
+    expect(heading).toMatch(/<w:rPr><w:rtl\/><w:lang w:val="he-IL" w:bidi="he-IL"\/><\/w:rPr><w:t xml:space="preserve">סיכום <\/w:t>/);
+    expect(heading).toMatch(/<w:r><w:t xml:space="preserve">Q3<\/w:t><\/w:r>/);
+    expect(english).not.toContain('w:bidi');
+    expect(english).not.toContain('w:rtl');
+  });
+
+  it('writes PowerPoint Hebrew with Hebrew proofing in right-to-left, right-aligned paragraphs', async () => {
+    const { bytes } = await hyperBotGenerateFile({ name: 'he.pptx', format: 'pptx', slides: [
+      { title: 'סקירה רבעונית', bullets: ['פגישה עם David', 'Budget approved'] },
+    ] });
+    const xml = await part(bytes, 'ppt/slides/slide1.xml');
+    const all = paragraphs(xml, 'a:p');
+    const title = all.find(p => p.includes('סקירה'))!;
+    const hebrew = all.find(p => p.includes('פגישה'))!;
+    const english = all.find(p => p.includes('Budget'))!;
+    expect(title).toMatch(/<a:pPr[^>]*rtl="1"[^>]*algn="r"|<a:pPr[^>]*algn="r"[^>]*rtl="1"/);
+    expect(title).toContain('lang="he-IL"');
+    expect(hebrew).toMatch(/rtl="1"/);
+    expect(hebrew).toMatch(/<a:rPr lang="he-IL"[^>]*>.*?<a:t>פגישה עם <\/a:t>/s);
+    expect(hebrew).toMatch(/<a:rPr lang="en-US"[^>]*>.*?<a:t>David<\/a:t>/s);
+    expect(english).not.toContain('rtl="1"');
+    expect(english).not.toContain('he-IL');
+    expect(all.filter(p => p.includes('<a:buChar') || p.includes('<a:buAutoNum')).length).toBe(2);
+  });
+
+  it('proofs each language in mixed PowerPoint table cells', async () => {
+    const { bytes } = await hyperBotGenerateFile({ name: 'cells.pptx', format: 'pptx', slides: [
+      { title: 'Table', table: [['סקירת מכירות Q3', 'Budget שלום'], ['Plain', '12']] },
+    ] });
+    const xml = await part(bytes, 'ppt/slides/slide1.xml');
+    const runs = Object.fromEntries((xml.match(/<a:r>.*?<\/a:r>/gs) ?? []).map(run =>
+      [run.match(/<a:t>(.*?)<\/a:t>/s)?.[1], run.match(/<a:rPr lang="([^"]+)"/)?.[1]]));
+    expect(runs).toMatchObject({ 'סקירת מכירות ': 'he-IL', 'Q3': 'en-US', 'Budget ': 'en-US', 'שלום': 'he-IL' });
+    const cell = paragraphs(xml, 'a:p').find(p => p.includes('סקירת'))!;
+    expect(cell).toMatch(/rtl="1"/);
+  });
+
+  it('writes one paragraph-properties element per PowerPoint paragraph, one paragraph per line', async () => {
+    const { bytes } = await hyperBotGenerateFile({ name: 'lines.pptx', format: 'pptx', slides: [
+      { title: 'סיכום רבעון\nQ3 Summary', bullets: ['', 'שלום David', 'Next'] },
+    ] });
+    const xml = await part(bytes, 'ppt/slides/slide1.xml');
+    const all = paragraphs(xml, 'a:p');
+    for (const paragraph of all) expect(paragraph.match(/<a:pPr\b/g)?.length ?? 0).toBeLessThanOrEqual(1);
+    const texts = all.map(paragraph => (paragraph.match(/<a:t>(.*?)<\/a:t>/gs) ?? []).join('').replace(/<\/?a:t>/g, ''));
+    expect(texts).toEqual(['סיכום רבעון', 'Q3 Summary', '', 'שלום David', 'Next']);
+    expect(all[0]).toMatch(/rtl="1"/);
+    expect(all[1]).not.toMatch(/rtl="1"/);
+    expect(all[2]).toMatch(/<a:buChar/);
+  });
+});
