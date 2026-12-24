@@ -26,8 +26,10 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from bisect import bisect_left
 from dataclasses import dataclass
 from html import unescape
+from itertools import accumulate
 from xml.sax.saxutils import escape
 from zipfile import ZipFile
 
@@ -66,6 +68,7 @@ _PPR_ORDER = {
 }
 _CONTROL = re.compile(r"\x00(?:br|tab)\x00")
 _FONT_ATTRIBUTES = ("hAnsi", "hAnsiTheme", "cs", "cstheme")
+_WORD_BREAK = re.compile(r"\s|\x00(?:br|tab)\x00")
 
 
 def hyper_is_hebrew(char: str) -> bool:
@@ -674,24 +677,47 @@ def _carry_font(props: _Properties, full: list[dict], beside: tuple | None = Non
     props.put("rFonts", tag)
 
 
-def _joined_fonts(data, paragraph, nodes, texts, prefix, styles) -> dict[int, tuple]:
-    """(complex-script font,) by position in `nodes`, for each text joined with no space, tab or
-    line break to letters or digits that already showed right to left: one word or number."""
+def _in_word(line: str, at: int, other: int) -> bool:
+    """Whether line[at] is part of one word or number with its neighbour line[other]."""
+    char = line[at]
+    if unicodedata.category(char)[0] in "LMN":
+        return True
+    if char in ".,:/-":  # Only inside a number.
+        return 0 < at < len(line) - 1 and line[at - 1].isdigit() and line[at + 1].isdigit()
+    return char in "%$\u20ac\u20aa" and line[other].isdigit()
+
+
+def _joined_fonts(data, paragraph, nodes, texts, prefix, styles) -> dict[int, dict]:
+    """For each text joined to letters or digits that already showed right to left, so that they
+    make one word or number: its position in `nodes`, mapped to {whether the join is at the
+    text's end: that text's complex-script font}."""
     ns = paragraph.tag.rsplit("}", 1)[0]
-    separators = {ns + "}br", ns + "}cr", ns + "}tab"}
-    breaks = [
+    separators = {
+        ns + "}" + name
+        for name in "br cr tab ptab drawing pict object sym footnoteReference endnoteReference".split()
+    }
+    breaks = sorted(
         node.start
         for node in _descendants(paragraph)
         if node.tag in separators and node.parent is not None and node.parent.tag == ns + "}r"
-    ]
+    )
     written = [_CONTROL.sub(" ", text) for text, _, _ in texts]
     line = [position for position, text in enumerate(written) if text]
+    whole = "".join(written)
+    ends = list(accumulate(len(written[position]) for position in line))
+    # Whether each text and the next are one word: letters or digits meet, and nothing between.
+    glued = [
+        _in_word(whole, end - 1, end)
+        and _in_word(whole, end, end - 1)
+        and bisect_left(breaks, nodes[left].start) == bisect_left(breaks, nodes[right].start)
+        for left, right, end in zip(line, line[1:], ends, strict=False)
+    ]
     paragraph_props = _child(paragraph, "pPr", _W)
     paragraph_style = _direct(
         _Properties(data, paragraph_props, prefix, _PPR_ORDER, b"pPr")
     ).get("pStyle")
     donors = {}
-    for position in line:
+    for index, position in enumerate(line):
         node = nodes[position]
         if not any(_direction(char) == "r" or char.isdigit() for char in node.text):
             continue
@@ -699,27 +725,39 @@ def _joined_fonts(data, paragraph, nodes, texts, prefix, styles) -> dict[int, tu
         direct = _direct(props)
         full = [direct] + styles.run_layers(direct.get("rStyle"), paragraph_style)
         if _first(full, "rtl", False) or _first(full, "cs", False):
-            donors[position] = _font(full, "cs")
-    fonts: dict[int, tuple] = {}
+            donors[position] = (index, _font(full, "cs"))
+    fonts: dict[int, dict] = {}
     for step in (1, -1):  # The text before comes first.
-        for donor, font in donors.items():
-            index = line.index(donor)
-            while 0 <= index + step < len(line):
-                left, right = sorted((line[index], line[index + step]))
-                if (
-                    written[left][-1].isspace()
-                    or written[right][0].isspace()
-                    or any(nodes[left].start < at < nodes[right].start for at in breaks)
-                ):
-                    break
+        for index, font in donors.values():
+            while 0 <= index + step < len(line) and glued[min(index, index + step)]:
                 index += step
                 position = line[index]
                 if position in donors:
                     break
-                fonts.setdefault(position, (font,))
-                if any(char.isspace() for char in written[position]):
+                fonts.setdefault(position, {}).setdefault(step < 0, font)
+                if _WORD_BREAK.search(written[position]):
                     break
     return fonts
+
+
+def _join_font(pieces, font, from_end: bool) -> list:
+    """Give the Hebrew of the first (or last) word of a text's (class, text) pieces the class
+    ("joined", font); words apart from it keep their own font."""
+    text = "".join(part for _, part in pieces)
+    breaks = list(_WORD_BREAK.finditer(text))
+    low, high = 0, len(text)
+    if breaks and from_end:
+        low = breaks[-1].end()
+    elif breaks:
+        high = breaks[0].start()
+    result, at = [], 0
+    for value, part in pieces:
+        cuts = sorted({0, len(part), *(c - at for c in (low, high) if 0 < c - at < len(part))})
+        for start, end in zip(cuts, cuts[1:], strict=False):
+            joined = value == "he" and low <= at + start < high
+            result.append((("joined", font) if joined else value, part[start:end]))
+        at += len(part)
+    return result
 
 
 def _drawing_run_properties(open_tag: bytes, target: str) -> bytes:
@@ -946,15 +984,18 @@ def hyper_direction_patches(
         segments = dict(
             zip((id(node) for node in nodes), hyper_resolve_classes(texts, rtl), strict=True)
         )
-        fonts: dict[int, tuple] = {}
         if word:
             _join_split_numbers(data, nodes, texts, segments, prefix, paragraph, styles)
-            fonts = _joined_fonts(data, paragraph, nodes, texts, prefix, styles)
-        runs: dict[int, tuple] = {}
-        for position, node in enumerate(nodes):
+            joins = _joined_fonts(data, paragraph, nodes, texts, prefix, styles)
+            for position, sides in joins.items():
+                key = id(nodes[position])
+                for from_end in sorted(sides):
+                    segments[key] = _join_font(segments[key], sides[from_end], from_end)
+        runs: dict[int, object] = {}
+        for node in nodes:
             if any(value != "keep" for value, _ in segments[id(node)]):
-                runs.setdefault(id(node.parent), (node.parent, position))
-        for run, position in runs.values():
+                runs.setdefault(id(node.parent), node.parent)
+        for run in runs.values():
             if any(
                 id(inner) in changed or id(inner) in segments
                 for child in run.children
@@ -962,8 +1003,7 @@ def hyper_direction_patches(
                 for inner in _descendants(child)
             ):
                 continue  # Text boxes inside this run are written by their own runs.
-            beside = fonts.get(position)
-            patch = _run_patch(data, run, ns, prefix, paragraph, segments, styles, payload, beside)
+            patch = _run_patch(data, run, ns, prefix, paragraph, segments, styles, payload)
             if patch is not None:
                 patches.append(patch)
             if patch is not None and patch[0] == run.start:  # The rebuilt runs carry the new text.
@@ -1010,7 +1050,7 @@ def _join_split_numbers(data, nodes, texts, segments, prefix, paragraph, styles)
         segments[id(written)] = [(v, t) for v, t in pieces if t]
 
 
-def _run_patch(data, run, ns, prefix, paragraph, segments, styles, payload, beside=None):
+def _run_patch(data, run, ns, prefix, paragraph, segments, styles, payload):
     word = ns in _W
     text_tag = ns + "}t"
     property_node = _child(run, "rPr", _W if word else _A)
@@ -1044,7 +1084,10 @@ def _run_patch(data, run, ns, prefix, paragraph, segments, styles, payload, besi
     for value in {value for value, _, _ in pieces} - {"keep"}:
         if word:
             props = _Properties(data, property_node, prefix, _RPR_ORDER, b"rPr")
-            _word_run_properties(props, layers, value, hebrew, beside)
+            if isinstance(value, tuple):  # Joined to a Hebrew word: ("joined", its font).
+                _word_run_properties(props, layers, "he", hebrew, (value[1],))
+            else:
+                _word_run_properties(props, layers, value, hebrew)
             rendered[value] = props.render() if props.render() != props.original else original
         elif property_node is not None:
             tag = data[property_node.start : property_node.open_end]

@@ -1028,6 +1028,63 @@ def test_text_apart_from_the_hebrew_keeps_the_font_it_showed(tmp_path, runs, rep
     assert fonts == {("Arial", None)}
 
 
+@pytest.mark.parametrize(
+    ("runs", "replacements", "number", "word"),
+    [
+        (_rtl_run("20") + _ARIAL % _text("XX NAME"), {"XX NAME": "26 דנה"}, "26", "דנה"),
+        (
+            _ARIAL % _text("NAME 20") + _rtl_run("XX שקלים"),
+            {"NAME 20XX": "דנה 2026"},
+            "20",
+            "דנה",
+        ),
+        # One run holding two lines: the second is not part of the number.
+        (
+            _rtl_run("20") + _ARIAL % (_text("XX") + "<w:br/>" + _text("NAME")),
+            {"XX": "26", "NAME": "דנה"},
+            "26",
+            "דנה",
+        ),
+    ],
+    ids=["number-before", "number-after", "line-break-inside-run"],
+)
+def test_only_the_joined_word_of_a_run_takes_the_font(tmp_path, runs, replacements, number, word):
+    result = _filled(tmp_path, runs, replacements)
+    fonts = {text.strip(): _complex_fonts(rpr) for text, *_, rpr in result}
+    assert fonts[number] == ("David", None)
+    assert fonts[word] == ("Arial", None)
+
+
+@pytest.mark.parametrize(
+    "runs",
+    [
+        _rtl_run("שלום") + _ARIAL % _text(", NAME"),
+        _rtl_run("שלום ") + _ARIAL % _text("NAME") + _rtl_run(", תודה"),
+        _rtl_run("(") + _ARIAL % _text("NAME") + _rtl_run(")"),
+        _rtl_run("20") + "<w:r><w:footnoteReference w:id=\"1\"/></w:r>" + _ARIAL % _text("NAME"),
+    ],
+    ids=["comma-before", "comma-after", "brackets", "footnote-between"],
+)
+def test_punctuation_and_marks_do_not_join_words(tmp_path, runs):
+    result = _filled(tmp_path, runs, {"NAME": "דנה"})
+    assert {_complex_fonts(rpr) for text, *_, rpr in result if "דנה" in text} == {("Arial", None)}
+
+
+@pytest.mark.parametrize(
+    ("first", "placeholder", "found", "value"),
+    [
+        # The whole line is rewritten, so its digits are new Hebrew text on both runs.
+        ("סך 1,", "XXX", "סך 1,XXX", "יתרה 2,250"),
+        ("טווח 20", "-XX", "טווח 20-XX", "מספרים 21-26"),
+        ("עד 5", "X%", "עד 5X%", "הנחה 60%"),
+    ],
+    ids=["thousands", "range", "percent"],
+)
+def test_number_punctuation_stays_with_its_number(tmp_path, first, placeholder, found, value):
+    result = _filled(tmp_path, _rtl_run(first) + _ARIAL % _text(placeholder), {found: value})
+    assert {_complex_fonts(run[4]) for run in result} == {("David", None)}
+
+
 def test_rest_of_a_number_over_several_runs_takes_its_font(tmp_path):
     runs = _rtl_run("20") + _ARIAL % _text("X") + _ARIAL % _text("X")
     result = _filled(tmp_path, runs, {"XX": "26"})
