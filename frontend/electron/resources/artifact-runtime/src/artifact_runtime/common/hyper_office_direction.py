@@ -6,8 +6,9 @@ Latin language (w:lang/@w:val), for example en-US. A right-to-left run also take
 italic and size from bCs, iCs and szCs. So Hebrew written into an English run gets its own
 run with w:rtl, w:lang val/bidi he-IL and matching complex-script formatting, Latin written
 over Hebrew is proofed with a Latin language again, and a mostly Hebrew paragraph becomes
-right-to-left (w:bidi), unless it starts with a Latin word in a mostly Latin part ("Dear
-<Hebrew name>,"). Word reads jc left/right as start/end in a right-to-left paragraph,
+right-to-left (w:bidi). A line that mixes the two ("Dear <Hebrew name>,") changes direction only
+when its text really changed language (see _paragraph_direction). Word reads jc left/right as
+start/end in a right-to-left paragraph,
 so alignment and indents mirror without being rewritten.
 
 PowerPoint proofs a run with a:rPr/@lang and lays a paragraph out right-to-left with
@@ -279,30 +280,34 @@ def _letters(text: str) -> tuple[int, int, int]:
     return hebrew, right_to_left, sum(1 for char in letters if _is_latin(char))
 
 
-def _part_letters(changed: dict) -> tuple[int, int]:
-    """Right-to-left and Latin letters of all run text in the part of the changed nodes, with
-    the changed text in place of the old."""
-    root = next(iter(changed.values()))[0]
-    while root.parent is not None:
-        root = root.parent
+def hyper_text_letters(texts) -> tuple[int, int]:
+    """Right-to-left and Latin letters in `texts`."""
     right_to_left = latin = 0
-    for node in _descendants(root):
-        if (
-            _local(node, _W | _A) != "t"
-            or node.parent is None
-            or _local(node.parent, _W | _A) != "r"
-        ):
-            continue
-        text = changed[id(node)][1] if id(node) in changed else node.text
+    for text in texts:
         _, rtl, lat = _letters(_CONTROL.sub(" ", text))
         right_to_left += rtl
         latin += lat
     return right_to_left, latin
 
 
-def _starts_latin(text: str) -> bool:
-    """The first letter with a direction is a left-to-right (Latin) one."""
-    return next((d for d in map(_direction, _CONTROL.sub(" ", text)) if d), None) == "l"
+def _part_letters(changed: dict) -> tuple[int, int]:
+    """Right-to-left and Latin letters of all run text in the part of the changed nodes, with
+    the changed text in place of the old."""
+    root = next(iter(changed.values()))[0]
+    while root.parent is not None:
+        root = root.parent
+    return hyper_text_letters(
+        changed[id(node)][1] if id(node) in changed else node.text
+        for node in _descendants(root)
+        if _local(node, _W | _A) == "t"
+        and node.parent is not None
+        and _local(node.parent, _W | _A) == "r"
+    )
+
+
+def _first_direction(text: str) -> str | None:
+    """The direction ("r" or "l") of the first character that has one."""
+    return next((d for d in map(_direction, text) if d), None)
 
 
 # ----------------------------------------------------------------------------------------------
@@ -717,7 +722,13 @@ def hyper_direction_styles(archive: ZipFile, part: str, kind: str):
 
 
 def hyper_direction_patches(
-    data: bytes, changed: dict, styles, payload, *, physical_alignment: bool = False
+    data: bytes,
+    changed: dict,
+    styles,
+    payload,
+    *,
+    physical_alignment: bool = False,
+    rewrite_letters: tuple[int, int] | None = None,
 ):
     """Return (patches, handled) that write changed text with Hebrew direction and proofing.
 
@@ -725,7 +736,9 @@ def hyper_direction_patches(
     written characters. `payload(data, node, text)` encodes Word text for a w:t. `handled` holds
     the ids of text nodes whose new text these patches already write. With
     `physical_alignment` (a new file, whose left and right mean the page sides), Word paragraph
-    alignment mirrors with direction as PowerPoint's does.
+    alignment mirrors with direction as PowerPoint's does. `rewrite_letters` marks the changes as
+    whole-line rewrites (block edits, applied one at a time) and gives the part's right-to-left
+    and Latin letters once every rewrite of the part is written.
     """
     styles = styles or HyperWordStyles(None)
     paragraphs: dict[int, tuple] = {}
@@ -748,9 +761,9 @@ def hyper_direction_patches(
             paragraphs.setdefault(id(paragraph), (paragraph, ns))
     patches: list[tuple[int, int, bytes]] = []
     handled: set[int] = set()
-    letters: list[tuple[int, int]] = []
+    letters: list[tuple[int, int]] = [rewrite_letters] if rewrite_letters is not None else []
 
-    def part_letters() -> tuple[int, int]:
+    def letters_of_part() -> tuple[int, int]:
         """Right-to-left and Latin letters in the whole part, as written."""
         if not letters:
             letters.append(_part_letters(changed))
@@ -781,7 +794,15 @@ def hyper_direction_patches(
                     (node.text, [False] * len(node.text), not any(_direction(c) for c in node.text))
                 )
         rtl, paragraph_patch = _paragraph_direction(
-            data, paragraph, ns, prefix, texts, styles, physical_alignment, part_letters
+            data,
+            paragraph,
+            ns,
+            prefix,
+            texts,
+            styles,
+            physical_alignment,
+            letters_of_part,
+            rewrite_letters is not None,
         )
         if paragraph_patch:
             patches.append(paragraph_patch)
@@ -947,16 +968,26 @@ def _run_patch(data, run, ns, prefix, paragraph, segments, styles, payload):
 
 
 def _paragraph_direction(
-    data, paragraph, ns, prefix, texts, styles, physical_alignment=False, part_letters=None
+    data,
+    paragraph,
+    ns,
+    prefix,
+    texts,
+    styles,
+    physical_alignment=False,
+    part_letters=None,
+    rewrite=False,
 ):
     """Return (right_to_left, patch): a mostly Hebrew paragraph with written Hebrew becomes
     right-to-left, and one with written Latin and more Latin than right-to-left letters (of any
     script) becomes left-to-right.
 
-    A mostly Hebrew paragraph that starts with a Latin word ("Dear <Hebrew name>," or
-    "Microsoft <Hebrew sentence>") takes the direction of the rest of the part instead, when
-    that has more letters of one direction: an English greeting stays left-to-right with its
-    Hebrew name in right-to-left runs, and a Hebrew sentence stays right-to-left."""
+    A mixed line, whose first letter is in one direction and most letters in the other ("Dear
+    <Hebrew name>,", "בברכה, <English name>", "Microsoft <Hebrew sentence>"), changes direction
+    only when its text really changed language: an exact edit that left some of its letters as
+    they were (a name replaced) keeps the paragraph's direction; a new or rewritten (`rewrite`)
+    mixed line takes the direction of the rest of the part, when that has more letters of one
+    direction."""
     written_hebrew = any(
         m and hyper_is_hebrew(c)
         for text, marks, _ in texts
@@ -970,13 +1001,22 @@ def _paragraph_direction(
     target = None
     if hebrew > latin and written_hebrew:
         target = True
-        if part_letters is not None and _starts_latin(joined):
+    elif latin > right_to_left and written_latin:
+        target = False
+    first = _first_direction(joined)
+    if target is not None and first is not None and (first == "r") != target:
+        kept = not rewrite and any(
+            not m and _direction(unit)
+            for text, marks, _ in texts
+            for unit, m in _units(text, marks)
+        )
+        if kept:
+            target = None
+        elif part_letters is not None:
             part_rtl, part_latin = part_letters()
             rest_rtl, rest_latin = part_rtl - right_to_left, part_latin - latin
             if rest_rtl != rest_latin:
                 target = rest_rtl > rest_latin
-    elif latin > right_to_left and written_latin:
-        target = False
     if ns in _W:
         props_node = _child(paragraph, "pPr", _W)
         props = _Properties(data, props_node, prefix, _PPR_ORDER, b"pPr")

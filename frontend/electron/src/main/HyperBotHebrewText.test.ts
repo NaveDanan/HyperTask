@@ -47,6 +47,10 @@ describe('Hebrew direction segments', () => {
     expect(hebrew('Microsoft הודיעה היום על גרסה חדשה.')).toBe(true);
     // Nothing else to go by: the line's own letters decide.
     expect(hyperLineDirection(['Dear שרה כהן,'])('Dear שרה כהן,')).toBe(true);
+    // A Hebrew sign-off with an English name follows the document too.
+    const signoff = 'בברכה, Sarah Levi';
+    expect(hyperLineDirection([signoff, 'תודה רבה על ההזמנה שלכם מהשבוע.'])(signoff)).toBe(true);
+    expect(hyperLineDirection([signoff, 'Thank you for your order last week.'])(signoff)).toBe(false);
   });
 });
 

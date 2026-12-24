@@ -195,9 +195,11 @@ def _replace_xml(
     *,
     group_indices: set[int] | None = None,
     styles=None,
+    rewrite_letters: tuple[int, int] | None = None,
 ):
     """Replace text in one part. Hebrew is written right-to-left with Hebrew proofing; `styles`
-    (HyperWordStyles) resolves inherited Word formatting for that."""
+    (HyperWordStyles) resolves inherited Word formatting for that; `rewrite_letters` is passed to
+    hyper_direction_patches."""
     counts: Counter[str] = Counter()
     rebuilds = 0
     changed: dict[int, tuple[_HyperXmlElement, str, list[bool]]] = {}
@@ -242,7 +244,9 @@ def _replace_xml(
         for index, node in enumerate(nodes):
             if updates[index] != node.text:
                 changed[id(node)] = (node, updates[index], marks[index])
-    patches, handled = hyper_direction_patches(data, changed, styles, _text_payload)
+    patches, handled = hyper_direction_patches(
+        data, changed, styles, _text_payload, rewrite_letters=rewrite_letters
+    )
     for key, (node, new, _) in changed.items():
         if key in handled:
             continue

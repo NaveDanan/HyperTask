@@ -45,21 +45,24 @@ function letterCounts(text: string) {
 }
 
 /**
- * Paragraph direction for the lines of one document or slide (`texts`): a mostly Hebrew line is
- * right-to-left, but one that starts with a Latin word ("Dear <Hebrew name>,", "Microsoft <Hebrew
- * sentence>") takes the direction of the rest of the text when that has more letters of one
- * direction. So an English greeting stays left-to-right with its Hebrew name in right-to-left runs,
- * and a Hebrew sentence stays right-to-left. Mirrors the Artifact Runtime's hyper_office_direction.
+ * Paragraph direction for the newly written lines of one document or slide (`texts`): a mostly Hebrew
+ * line is right-to-left. A mixed line, whose first letter is in one direction and most letters in the
+ * other ("Dear <Hebrew name>,", "Microsoft <Hebrew sentence>"), takes the direction of the rest of the
+ * text when that has more letters of one direction. So an English greeting stays left-to-right with
+ * its Hebrew name in right-to-left runs, and a Hebrew sentence stays right-to-left. Mirrors the
+ * Artifact Runtime's hyper_office_direction.
  */
 export function hyperLineDirection(texts: readonly string[]): (line: string) => boolean {
   const total = letterCounts(texts.join('\n'));
   return line => {
-    if (!hyperMostlyHebrew(line)) return false;
-    if (Array.from(line).map(direction).find(Boolean) !== 'l') return true;
     const own = letterCounts(line);
+    const mostly = hyperMostlyHebrew(line) ? 'r' : own.latin > own.rtl ? 'l' : undefined;
+    if (!mostly) return false;
+    const first = Array.from(line).map(direction).find(Boolean);
+    if (!first || first === mostly) return mostly === 'r';
     const rtl = total.rtl - own.rtl;
     const latin = total.latin - own.latin;
-    return rtl >= latin;
+    return rtl === latin ? mostly === 'r' : rtl > latin;
   };
 }
 
