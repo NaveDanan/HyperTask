@@ -59,8 +59,9 @@ const KEY_HOOKS: Record<string, string> = { useCollection: '', useStored: '', ..
 /** The hook that owns each capability prefix, the first to declare it (useTable for 'db:'); others only read it (useTotals). */
 const OWNER_HOOKS: ReadonlySet<string> = new Set(Object.entries(hyperAppCapabilityKeys()).filter(([, prefix], index, all) => all.findIndex(([, other]) => other === prefix) === index).map(([hook]) => hook));
 /** The first use of a name as a value, not in a type (a parameter type, an interface, `export type { X }`), or undefined. */
-const valueUse = (path: any, local: string) => path.scope.getBinding(local)?.referencePaths.find((ref: any) => !ref.findParent((up: any) => up.isTSType() || up.isTSTypeAnnotation() || up.isTSInterfaceDeclaration() || up.isTSTypeAliasDeclaration()
-  || (up.isExportSpecifier() && (up.node.exportKind === 'type' || up.parent.exportKind === 'type'))));
+const valueUse = (path: any, local: string, typeOnly = false) => path.scope.getBinding(local)?.referencePaths.find((ref: any) => !ref.findParent((up: any) => up.isTSType() || up.isTSTypeAnnotation() || up.isTSInterfaceDeclaration() || up.isTSTypeAliasDeclaration()
+  // Re-exporting a name imported with `type` is erased along with the import.
+  || (up.isExportSpecifier() && (typeOnly || up.node.exportKind === 'type' || up.parent.exportKind === 'type'))));
 
 let babelModule: Promise<Babel> | undefined;
 async function loadBabel(): Promise<Babel> {
@@ -81,8 +82,11 @@ function distance(a: string, b: string): number {
   }
   return previous[b.length];
 }
-/** Form controls among the childless components: their text is a value, never children. */
-const HYPER_FORM_CONTROLS: ReadonlySet<string> = new Set(['Input', 'Textarea', 'Select', 'Slider', 'Switch', 'Checkbox', 'Segmented']);
+/** Where a form control's content goes instead of children. */
+const HYPER_FORM_CONTROLS: Readonly<Record<string, string>> = {
+  Input: 'value or defaultValue for its text', Textarea: 'value or defaultValue for its text', Select: 'options for its choices', Segmented: 'options for its choices',
+  Switch: 'label for its text and checked for its state', Checkbox: 'label for its text and checked for its state', Slider: 'label and value',
+};
 /** hyper components whose `icon` prop is an icon name. */
 const HYPER_ICON_PROPS: ReadonlySet<string> = new Set(['Button', 'Stat', 'Empty']);
 /**
@@ -494,7 +498,7 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
         const values = node.specifiers.filter((s: any) => s.importKind !== 'type');
         // A name imported with `type` is erased, so a use as a value would be undefined when the app runs.
         for (const s of node.specifiers) if (node.importKind === 'type' || s.importKind === 'type') {
-          const used = valueUse(path, s.local.name);
+          const used = valueUse(path, s.local.name, true);
           if (used) diagnostic('export', lineAt(used.node), `"${s.local.name}" is imported as a type, so it does not exist when the app runs. Use it only in types, or import a value without \`type\`.`);
         }
         if (node.importKind === 'type') return;
@@ -588,7 +592,7 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
         if (owner && !facts.plainKeys.includes(key!)) facts.plainKeys.push(key!);
         if (fromHyper && typeof key === 'string' && key && OWNER_HOOKS.has(name) && !facts.tableKeys.includes(KEY_HOOKS[name] + key)) facts.tableKeys.push(KEY_HOOKS[name] + key);
         if (owner) diagnostic('export', lineAt(path.node), `"${key}" is the saved name of ${owner[0]}('${key!.slice(owner[1].length)}'). Read that table with ${owner[0]}('${key!.slice(owner[1].length)}', { fields }), not ${name}.`, 'warning');
-        if (typeof key === 'string' && key && !key.startsWith('_') && !facts.keys.includes(KEY_HOOKS[name] + key)) facts.keys.push(KEY_HOOKS[name] + key);
+        if (fromHyper && typeof key === 'string' && key && !key.startsWith('_') && !facts.keys.includes(KEY_HOOKS[name] + key)) facts.keys.push(KEY_HOOKS[name] + key);
       },
       ImportExpression(path: Path) { dynamicImport(path.node); },
       TSImportEqualsDeclaration(path: Path) {
@@ -620,7 +624,7 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
         }
         const element = path.parentPath.node;
         if (tag && HYPER_THEATRE_CHILDLESS.has(tag) && (node.attributes.some((attribute: any) => t.isJSXAttribute(attribute) && t.isJSXIdentifier(attribute.name, { name: 'children' })) || element.children?.some((child: any) => t.isJSXText(child) ? child.value.trim() : !(t.isJSXExpressionContainer(child) && t.isJSXEmptyExpression(child.expression)))))
-          diagnostic('export', lineAt(node), `<${shown}> takes no children. Pass that content through its props (see ${tag} in the hyper module${HYPER_FORM_CONTROLS.has(tag) ? '; value or defaultValue for its text' : ''}), or put it next to <${tag}>.`, 'warning');
+          diagnostic('export', lineAt(node), `<${shown}> takes no children. Pass that content through its props (see ${tag} in the hyper module${Object.hasOwn(HYPER_FORM_CONTROLS, tag) ? '; ' + HYPER_FORM_CONTROLS[tag] : ''}), or put it next to <${tag}>.`, 'warning');
         node.attributes = node.attributes.filter((attribute: any) => !(t.isJSXAttribute(attribute) && t.isJSXIdentifier(attribute.name, { name: 'data-hyper-at' })));
         const value = t.stringLiteral(`${file}:${lineAt(node)}`);
         protectedStrings.add(value);
@@ -787,7 +791,6 @@ async function compileFiles(entries: (readonly [string, string])[]): Promise<Hyp
         candidates.push(code);
         facts.set(path, fileFacts);
         for (const item of fileFacts.keys) if (!keys.includes(item)) keys.push(item);
-        for (const item of fileFacts.tableKeys) if (!tableKeys.includes(item)) tableKeys.push(item);
         for (const item of fileFacts.plainKeys) if (!plainKeys.includes(item)) plainKeys.push(item);
         for (const [name, icon] of fileFacts.icons) if (!iconRequests.has(name) || icon) iconRequests.set(name, icon);
         diagnostics.push(...fileFacts.diagnostics);
@@ -819,6 +822,10 @@ async function compileFiles(entries: (readonly [string, string])[]): Promise<Hyp
       diagnostics.push({ code: 'export', file: path, line: item.line, message: `${item.target} has no ${name === 'default' ? 'default export' : `export "${name}"`}.${fix}`, severity: 'error' });
     }
   }
+  // A table read counts only in a file the app loads: App.tsx and what it imports, file by file.
+  const loaded = new Set<string>(facts.has('App.tsx') ? ['App.tsx'] : []);
+  for (const path of loaded) for (const item of facts.get(path)?.relative ?? []) if (facts.has(item.target)) loaded.add(item.target);
+  for (const path of loaded) for (const item of facts.get(path)!.tableKeys) if (!tableKeys.includes(item)) tableKeys.push(item);
   const app = facts.get('App.tsx');
   if (app && !app.hasDefault) diagnostics.push({ code: 'export', file: 'App.tsx', line: 1, message: 'App.tsx must default-export the app component: export default function App() { ... }', severity: 'error' });
 

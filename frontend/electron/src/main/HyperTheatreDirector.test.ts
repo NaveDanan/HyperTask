@@ -203,6 +203,24 @@ describe('buildHyperTheatre', () => {
     expect(result).toMatchObject({ app: null, incomplete: { error: expect.stringContaining('The app no longer reads useTable("books")') } });
   });
 
+  it('does not count a table read in a file the app no longer loads', async () => {
+    const tables: HyperTheatreChecker = async () => ({ blocking: [], warnings: [], schema: { 'db:books': { title: 'text' } }, shots: [] });
+    const books = "import { useTable } from 'hyper';\nexport function Books() { const b = useTable('books', { fields: { title: 'text' } }); return <p>{b.rows.length}</p>; }\n";
+    const shown = "import { Stage } from 'hyper';\nimport { Books } from './parts/Books';\nexport default function App() { return <Stage><Books /></Stage>; }\n";
+    const previous = JSON.stringify({ format: 'hyper-app-code', version: 3, name: 'Shelf', subtitle: '', icon: 'book', color: 'iris', world: 'paper', files: { 'App.tsx': shown, 'parts/Books.tsx': books }, schema: { 'db:books': { title: 'text' } } });
+    const replaced = "<file path=\"App.tsx\">\nimport { Stage, useCollection } from 'hyper';\nexport default function App() { const b = useCollection('db:books'); return <Stage>{b.items.length}</Stage>; }\n</file>";
+    const result = await run([replaced, 'I fixed it.'], { previous, compile: hyperTheatreCompile, checker: tables }).result;
+    expect(result).toMatchObject({ app: null, incomplete: { error: expect.stringContaining('The app no longer reads useTable("books")') } });
+  });
+
+  it('publishes and renames an app whose own object has a useTable method, with no saved table', async () => {
+    const body = "const other = { useTable: (name: string) => name }; return <Stage>{other.useTable('books')}</Stage>;";
+    const first = await run([`<app name="Shelf" icon="book" color="iris" world="paper">\n<file path="App.tsx">\nimport { Stage } from 'hyper';\nexport default function App() { ${body} }\n</file>\n</app>`], { compile: hyperTheatreCompile, checker: async () => ({ blocking: [], warnings: [], schema: {}, shots: [] }) }).result;
+    expect(parse(first.app).schema ?? {}).toEqual({});
+    const renamed = await run(['<app name="Library">\n</app>'], { previous: first.app!, compile: hyperTheatreCompile, checker: async () => ({ blocking: [], warnings: [], schema: {}, shots: [] }) }).result;
+    expect(parse(renamed.app)).toMatchObject({ name: 'Library' });
+  });
+
   it('publishes a revision that only renames the app through its header', async () => {
     const previous = (await run([app('x')]).result).app!;
     const result = await run(['<app name="Reading log">\n</app>'], { previous }).result;

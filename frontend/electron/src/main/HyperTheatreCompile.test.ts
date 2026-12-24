@@ -161,6 +161,13 @@ describe('hyperTheatreCompile', () => {
     expect(result.keys).toEqual(expect.arrayContaining(['db:books', 'db:preferences']));
     expect(result.plainKeys).toEqual(['db:books', 'db:preferences']);
     expect(result.tableKeys).toEqual(['db:books']);
+    // The app's own look-alikes name no saved data.
+    expect(result.keys).not.toEqual(expect.arrayContaining(['db:mine']));
+    // A table read counts only in a file the app loads.
+    const unused = await compile({ 'App.tsx': "import { Stage } from 'hyper';\nexport default function App() { return <Stage />; }\n", 'parts/Books.tsx': "import { useTable } from 'hyper';\nexport function Books() { return useTable('books').rows.length; }\n" });
+    expect(unused.tableKeys).toEqual([]);
+    const used = await compile({ 'App.tsx': "import { Stage } from 'hyper';\nimport { Books } from './parts/Books';\nexport default function App() { return <Stage>{Books()}</Stage>; }\n", 'parts/Books.tsx': "import { useTable } from 'hyper';\nexport function Books() { return useTable('books').rows.length; }\n" });
+    expect(used.tableKeys).toEqual(['db:books']);
   });
 
   it('refuses a hyper type used as a value, and accepts it re-exported as a type', async () => {
@@ -175,9 +182,17 @@ describe('hyperTheatreCompile', () => {
     }
   });
 
-  it('asks for value or defaultValue when a form control is given children', async () => {
-    const result = await compile({ 'App.tsx': "import { Stage, Input } from 'hyper';\nexport default function App() {\n  return <Stage><Input label=\"Name\">Dana</Input></Stage>;\n}\n" });
-    expect(result.diagnostics.map(item => item.message)).toEqual(['<Input> takes no children. Pass that content through its props (see Input in the hyper module; value or defaultValue for its text), or put it next to <Input>.']);
+  it('names the prop that takes a form control\'s content when it is given children', async () => {
+    const result = await compile({ 'App.tsx': "import { Stage, Input, Switch } from 'hyper';\nexport default function App() {\n  return <Stage><Input label=\"Name\">Dana</Input><Switch checked onCheckedChange={() => {}} label=\"x\">On</Switch></Stage>;\n}\n" });
+    expect(result.diagnostics.map(item => item.message)).toEqual([
+      '<Input> takes no children. Pass that content through its props (see Input in the hyper module; value or defaultValue for its text), or put it next to <Input>.',
+      '<Switch> takes no children. Pass that content through its props (see Switch in the hyper module; label for its text and checked for its state), or put it next to <Switch>.',
+    ]);
+  });
+
+  it('erases a re-export of a name imported as a type', async () => {
+    const result = await compile({ 'App.tsx': "import type { ReactNode } from 'react';\nimport type { HyperFile } from 'hyper';\nexport { ReactNode, HyperFile };\nexport default function App() { return null; }\n" });
+    expect(result.diagnostics).toEqual([]);
   });
 
   it('warns about icon names Lucide lacks and children a component does not show, and accepts hyper types', async () => {

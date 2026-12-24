@@ -175,7 +175,7 @@ the new lines
 - Forms: <form onSubmit={e => { e.preventDefault(); save(); }}> with <Button type="submit">. Validate before saving and keep what the person typed when it fails.
 - Every button and control does something real. Build each feature the person asked for completely, rather than many half features.
 - Icons: <Icon name="sprout" />, icon="plus" on Button, Stat, Empty and tabs, or named imports from lucide-react. Names are Lucide icon names in kebab-case (trash-2, calendar-days, chart-column). An unknown name written on Icon, Button, Stat or Empty comes back as a warning and draws the closest icon when one is close, else a dashed circle; any other unknown name draws a dashed circle. No emoji as icons.
-- These components take no children; give their content through props (value or defaultValue on the form controls): ${[...HYPER_THEATRE_CHILDLESS].join(', ')}. The others in the hyper module show their children.
+- These components take no children; give their content through props (label, value, checked or options on the form controls): ${[...HYPER_THEATRE_CHILDLESS].join(', ')}. The others in the hyper module show their children.
 - Types are erased, not checked. The hyper module's types: import type { HyperFile } from 'hyper'.
 - Give list items a stable key (the record id).
 

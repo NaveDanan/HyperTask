@@ -35,7 +35,7 @@ describe('hyperTheatreSystemPrompt', () => {
     expect(text).toContain("a web address is reached only by passing it to request() from 'hyper'. No fetch, XMLHttpRequest, WebSocket or EventSource, no external images, fonts or stylesheets");
     expect(text).not.toMatch(/no URLs/i);
     for (const entry of HYPER_THEATRE_TYPES) expect(text).toContain(entry.signature);
-    expect(text).toContain('These components take no children; give their content through props (value or defaultValue on the form controls): Tabs, Opening,');
+    expect(text).toContain('These components take no children; give their content through props (label, value, checked or options on the form controls): Tabs, Opening,');
     for (const world of HYPER_THEATRE_WORLDS) expect(text).toContain(`- ${world}:`);
     for (const rule of ['At most 6 files, each at most 180 lines', 'export default function App()', "'motion/react'", '<Stage>', 'bg-surface', 'dir="auto"', 'useCollection', 'seed', 'signature moment', 'localStorage', 'ms- me-', 'only when that flag is true'])
       expect(text).toContain(rule);
