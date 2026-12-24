@@ -457,7 +457,8 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
           const shareKey = need.ask === 'once' ? need.grant : need.share === undefined ? undefined : 'share\u0000' + need.share;
           const answer = await ask(session, need.card, shareKey, signal);
           signal.throwIfAborted();
-          if (answer === 'dismiss') throw new HyperAppError('denied');
+          // Closed without an answer (or by Save app): nothing is stored, so Access has nothing to change.
+          if (answer === 'dismiss') throw new HyperAppError('dismissed');
           if (need.ask === 'once' && (answer === 'allow' || answer === 'deny')) {
             const grant: HyperAppGrant = { state: answer, at: Date.now(), label: need.label };
             if (op.mode === 'draft') { app.draftGrants.set(need.grant, grant); await updateDirty(app); }

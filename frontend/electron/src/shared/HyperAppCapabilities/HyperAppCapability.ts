@@ -49,8 +49,14 @@ export class HyperAppError extends Error {
   constructor(readonly code: string) { super(code); this.name = 'HyperAppError'; }
 }
 /** Codes the core answers with. Capabilities add their own codes freely. */
-export const HYPER_APP_CORE_ERRORS = ['unavailable', 'badRequest', 'denied', 'needsClick', 'notInPreview', 'busy', 'tooLarge', 'diskFull', 'cancelled', 'timeout', 'failed'] as const;
+export const HYPER_APP_CORE_ERRORS = ['unavailable', 'badRequest', 'denied', 'dismissed', 'needsClick', 'notInPreview', 'busy', 'tooLarge', 'diskFull', 'cancelled', 'timeout', 'failed'] as const;
 export type HyperAppCoreError = typeof HYPER_APP_CORE_ERRORS[number];
+
+const LOOPBACK = /^(localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
+/** True for a URL host (name and port) that stays on this computer. */
+export function hyperAppLoopbackHost(host: string): boolean {
+  try { return LOOPBACK.test(new URL('http://' + host).hostname); } catch { return false; }
+}
 
 export interface HyperAppMethodSpec {
   args: z.ZodType;

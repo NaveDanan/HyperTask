@@ -37,6 +37,40 @@ it('lists stored answers, removes one through main, and follows any close of the
   } finally { await act(async () => root.unmount()); container.remove(); }
 });
 
+it('says an app with an AI model off this computer reaches the internet, and where', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  for (const [grant, online] of [['ai:api.example.com', true], ['ai:localhost:11434', false], ['ai:[::1]:8080', false]] as const) {
+    const panel = { usage: 0, grants: [{ grant, state: 'allow', at: 1, label: { key: 'hyperApps.cap.ai.name' } }], sections: [] };
+    vi.stubGlobal('hypertask', { hyperApps: { capability: vi.fn(async () => ({ ok: true, value: panel })) } });
+    const container = document.createElement('div'); document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<HyperAppAccessPanel appId="app" workspaceId="ws" appName="Bills" linked={false} close={() => {}} />));
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+      const text = container.querySelector('dialog')!.textContent;
+      if (online) {
+        expect(text).toContain('hyperApps.access.aiOnline{"host":"api.example.com"}');
+        expect(text).not.toContain('hyperApps.access.offline');
+      } else expect(text).toContain('hyperApps.access.offline');
+    } finally { await act(async () => root.unmount()); container.remove(); }
+  }
+});
+
+it('keeps the separator before a row detail on the panel’s side, whatever the detail’s direction', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const panel = { usage: 0, grants: [], sections: [{ capability: 'files', rows: [{ id: 'r', label: { key: 'hyperApps.test.row' }, detail: 'report.pdf · 2 KB' }] }] };
+  vi.stubGlobal('hypertask', { hyperApps: { capability: vi.fn(async () => ({ ok: true, value: panel })) } });
+  const container = document.createElement('div'); document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<HyperAppAccessPanel appId="app" workspaceId="ws" appName="Files" linked={false} close={() => {}} />));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    const small = [...container.querySelectorAll('small')].find(item => item.textContent?.includes('report.pdf'))!;
+    expect(small.hasAttribute('dir')).toBe(false);
+    expect(small.querySelector('bdi')?.textContent).toBe('report.pdf · 2 KB');
+  } finally { await act(async () => root.unmount()); container.remove(); }
+});
+
 it('keeps a failed action in view after the reload, marks answers not saved yet, and asks in its language', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const panel = { usage: 0, grants: [{ grant: 'ai', state: 'deny', at: 1, label: { key: 'hyperApps.cap.ai.name' }, draft: true }],

@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { hyperToast } from '../HyperTheatreOverlayStore';
 import { hyperHebrew, hyperRecord } from '../HyperTheatreState';
-import { hyperErrorCode, hyperInvoke, hyperInvokeToast } from './HyperAppInvoke';
+import { hyperErrorCode, hyperInvoke, hyperInvokeToast, hyperQuietCode } from './HyperAppInvoke';
 import { hyperFileBlob } from './HyperAppSdkFiles';
 
 /**
@@ -57,7 +57,7 @@ const failure = (code: string) => Object.assign(new Error(code), { code });
 /** Shows why a request did not answer; a stop says nothing. */
 function report(error: unknown) {
   const code = hyperErrorCode(error);
-  if (code === 'cancelled') return;
+  if (hyperQuietCode(code)) return;
   const strings = STRINGS[hyperHebrew() ? 'he' : 'en'];
   if (Object.hasOwn(strings, code)) hyperToast(strings[code as Key], { tone: code === 'modelFailed' || code === 'badRequest' ? 'danger' : undefined });
   else if (!hyperInvokeToast(error)) hyperToast(strings.modelFailed, { tone: 'danger' });

@@ -40,6 +40,14 @@ it('asks with the material as JSON, streams partial text and resolves the answer
   expect(toasts).toEqual([]);
 });
 
+it('says nothing when the person closed the card without answering', async () => {
+  invoke.mockRejectedValueOnce(Object.assign(new Error('dismissed'), { code: 'dismissed' }));
+  let answer!: unknown;
+  await act(async () => { answer = await ai.ask('Summarise'); });
+  expect(answer).toBeNull();
+  expect(toasts).toEqual([]);
+});
+
 it('extracts in a shape and resolves null after a message when the host refuses', async () => {
   invoke.mockResolvedValueOnce({ total: 3 }).mockRejectedValueOnce(Object.assign(new Error('budget'), { code: 'budget' }));
   let first!: unknown, second!: unknown;

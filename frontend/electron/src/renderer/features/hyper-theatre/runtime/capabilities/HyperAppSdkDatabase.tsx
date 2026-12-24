@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { hyperToast } from '../HyperTheatreOverlayStore';
 import { hyperDeclareFields, hyperHebrew, hyperRecord, hyperText } from '../HyperTheatreState';
-import { hyperErrorCode, hyperInvoke, hyperInvokeToast, hyperOn } from './HyperAppInvoke';
+import { hyperErrorCode, hyperInvoke, hyperInvokeToast, hyperOn, hyperQuietCode } from './HyperAppInvoke';
 
 /**
  * SDK of the database capability (docs/HYPER_CAPABILITIES.md): `useTable` and `useTotals` over the app's own
@@ -95,7 +95,7 @@ const shown = new Map<string, number>();
 /** Tells the person why (once in a while per message) and the checker when the app's code is at fault. */
 function report(error: unknown, table: string, writing: boolean, saved = 0) {
   const code = hyperErrorCode(error);
-  if (code === 'cancelled') return;
+  if (hyperQuietCode(code)) return;
   const mistake = MISTAKES[code];
   if (mistake) {
     const detail = `Database table "${table}": ${code}: ${mistake}`;

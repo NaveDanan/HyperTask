@@ -44,10 +44,13 @@ const CORE = {
   },
 } as const;
 
+/** A stop, or a card the person closed without answering: the person knows, so nothing is shown. */
+export const hyperQuietCode = (code: string) => code === 'cancelled' || code === 'dismissed';
+
 /** Shows the core text for a failed call; returns false (and shows nothing) for a code the core does not own. */
 export function hyperInvokeToast(error: unknown): boolean {
   const code = hyperErrorCode(error), strings = CORE[hyperHebrew() ? 'he' : 'en'];
-  if (code === 'cancelled' || !Object.hasOwn(strings, code)) return code === 'cancelled';
+  if (hyperQuietCode(code) || !Object.hasOwn(strings, code)) return hyperQuietCode(code);
   hyperToast(strings[code as keyof typeof strings], { tone: code === 'failed' ? 'danger' : undefined });
   return true;
 }

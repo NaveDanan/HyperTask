@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { HardDrive, ShieldCheck, X } from 'lucide-react';
-import type { HyperAppPanel } from '@shared/HyperAppCapabilities/HyperAppCapability';
+import { hyperAppLoopbackHost, type HyperAppPanel } from '@shared/HyperAppCapabilities/HyperAppCapability';
 import { useI18nStore, useTr } from '@/i18n';
 import { hyperAppBytesText, hyperAppText } from './HyperAppText';
 import './HyperAppCapabilities.css';
@@ -37,6 +37,9 @@ export function HyperAppAccessPanel({ appId, workspaceId, appName, linked, close
     finally { setWorking(false); }
   };
   const online = panel?.grants.some(grant => grant.grant.startsWith('net:') && grant.state === 'allow');
+  // An AI model allowed at a host off this computer receives what the app sends it.
+  const aiHosts = (panel?.grants ?? []).filter(grant => grant.grant.startsWith('ai:') && grant.state === 'allow')
+    .map(grant => grant.grant.slice(3)).filter(host => !hyperAppLoopbackHost(host));
   return <dialog ref={dialog} className="ha-cap-panel" aria-labelledby="ha-cap-panel-title" dir={locale === 'he' ? 'rtl' : 'ltr'} lang={locale}
     // Chrome may close a modal without a cancelable cancel event (a repeated Escape): follow any close.
     onCancel={event => { event.preventDefault(); close(); }} onClose={close}>
@@ -50,7 +53,7 @@ export function HyperAppAccessPanel({ appId, workspaceId, appName, linked, close
       <li>{tr('hyperApps.access.chosen')}</li>
       <li>{tr('hyperApps.access.save')}</li>
       {linked && <li>{tr('hyperApps.access.project')}</li>}
-      {!online && <li>{tr('hyperApps.access.offline')}</li>}
+      {!online && (aiHosts.length ? <li>{tr('hyperApps.access.aiOnline', { namedArgs: { host: aiHosts.join(', ') } })}</li> : <li>{tr('hyperApps.access.offline')}</li>)}
     </ul>
     {failed && <p role="alert">{tr('hyperApps.access.failed')}</p>}
     {actionFailed && <p role="alert">{tr('hyperApps.access.actionFailed')}</p>}
@@ -65,7 +68,7 @@ export function HyperAppAccessPanel({ appId, workspaceId, appName, linked, close
       {panel.sections.map(section => <section key={section.capability}>
         <h3>{tr(`hyperApps.cap.${section.capability}.name`)}</h3>
         <ul className="ha-cap-rows">{section.rows.map(row => <li key={row.id} className="ha-row">
-          <span className="grow"><bdi>{hyperAppText(tr, row.label)}</bdi>{row.detail && <small dir="auto"> · {row.detail}</small>}</span>
+          <span className="grow"><bdi>{hyperAppText(tr, row.label)}</bdi>{row.detail && <small> · <bdi>{row.detail}</bdi></small>}</span>
           {row.choice && <select disabled={working} value={row.choice.value} aria-label={hyperAppText(tr, row.label)}
             onChange={event => void run({ op: 'act', appId, workspaceId, capability: section.capability, row: row.id, action: 'choose', value: event.target.value })}>
             {row.choice.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}

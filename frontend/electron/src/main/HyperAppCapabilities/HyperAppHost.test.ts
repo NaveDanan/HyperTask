@@ -132,11 +132,11 @@ describe('permission', () => {
     expect(ran).not.toHaveBeenCalled();
   });
 
-  it('treats closing the card as a refusal that is not stored', async () => {
+  it('answers closing the card with dismissed and stores nothing', async () => {
     const session = await open();
     const first = call(session, 'test.once');
     await answer(session, 'dismiss');
-    expect(await first).toEqual({ ok: false, error: 'denied' });
+    expect(await first).toEqual({ ok: false, error: 'dismissed' });
     expect(existsSync(path.join(appDir(), 'grants.json'))).toBe(false);
     const second = call(session, 'test.once');
     await answer(session, 'allow', sender, 1);

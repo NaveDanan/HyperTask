@@ -4,7 +4,7 @@ import { hyperReadBlob, hyperToBlob } from '../HyperTheatreFiles';
 import { cn } from '../HyperTheatreFormat';
 import { hyperToast } from '../HyperTheatreOverlayStore';
 import { hyperHebrew } from '../HyperTheatreState';
-import { hyperErrorCode, hyperInvoke, hyperInvokeToast, hyperOn } from './HyperAppInvoke';
+import { hyperErrorCode, hyperInvoke, hyperInvokeToast, hyperOn, hyperQuietCode } from './HyperAppInvoke';
 import './HyperAppSdkFiles.css';
 
 /**
@@ -95,7 +95,7 @@ function start() {
 /** Shows the message for a failed library call and returns the Error to reject with. */
 function failed(error: unknown, fallback: Key = 'libraryFailed'): Error {
   const code = hyperErrorCode(error);
-  if (code === 'cancelled') return failure(code);
+  if (hyperQuietCode(code)) return failure(code);
   const own: Partial<Record<string, Key>> = {
     tooLarge: 'tooBig', fileTooLarge: 'tooBig', filesFull: 'filesFull', denied: 'filesFull', notFound: 'notFound',
     attachedReadOnly: 'attachedReadOnly', unavailable: 'libraryUnavailable',
@@ -205,7 +205,7 @@ async function addAll(list: File[], accept?: string): Promise<HyperFile[]> {
     if (!hyperAccepts(file, accept)) { hyperToast(`${text('wrongType')} ${file.name}`); continue; }
     try { stored.push(await addFile(file, file.name)); } catch (error) {
       // The storage is full or the host is gone: the rest would fail the same way.
-      if (['filesFull', 'denied', 'unavailable', 'cancelled', 'diskFull'].includes(hyperErrorCode(error))) break;
+      if (['filesFull', 'denied', 'dismissed', 'unavailable', 'cancelled', 'diskFull'].includes(hyperErrorCode(error))) break;
     }
   }
   return stored;
@@ -399,7 +399,7 @@ export async function hyperSaveFile(name: unknown, data: unknown): Promise<boole
     return true;
   } catch (error) {
     const code = hyperErrorCode(error);
-    if (code === 'cancelled') return false;
+    if (hyperQuietCode(code)) return false;
     if (code === 'tooLarge') hyperToast(text('fileTooLarge'), { tone: 'danger' });
     else if (code === 'notFound') hyperToast(text('notFound'));
     else if (['unavailable', 'failed', 'unsupportedType', 'notHere', 'fileTooLarge', 'needsClick', 'busy'].includes(code)) hyperToast(text(code as Key), { tone: code === 'failed' ? 'danger' : undefined });

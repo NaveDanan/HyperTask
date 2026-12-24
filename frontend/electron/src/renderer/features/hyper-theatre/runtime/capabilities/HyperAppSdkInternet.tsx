@@ -1,6 +1,6 @@
 import { hyperToast } from '../HyperTheatreOverlayStore';
 import { hyperHebrew } from '../HyperTheatreState';
-import { hyperErrorCode, hyperInvoke, hyperInvokeToast } from './HyperAppInvoke';
+import { hyperErrorCode, hyperInvoke, hyperInvokeToast, hyperQuietCode } from './HyperAppInvoke';
 
 /** SDK of the internet capability (docs/HYPER_CAPABILITIES.md). */
 
@@ -61,7 +61,7 @@ export async function hyperRequest(url: unknown, options: HyperRequestOptions = 
     return { ok: result.ok === true, status: typeof result.status === 'number' ? result.status : 0, type: typeof result.type === 'string' ? result.type : '', text: answer, json };
   } catch (error) {
     const code = hyperErrorCode(error);
-    if (code === 'cancelled') return null;
+    if (hyperQuietCode(code)) return null;
     if (code === 'blocked' || code === 'unreachable' || code === 'budget' || code === 'tooLarge') hyperToast(text(code), { tone: code === 'blocked' ? 'danger' : undefined });
     else if (!hyperInvokeToast(error)) hyperToast(text('failed'), { tone: 'danger' });
     return null;

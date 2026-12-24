@@ -14,6 +14,7 @@
       "save": "Saves copies only where you choose",
       "project": "Reads the connected project",
       "offline": "No internet access",
+      "aiOnline": "Reaches the internet only to send AI requests to {host}",
       "used": "{used} used on this computer",
       "answers": "Your answers",
       "noAnswers": "This app has not asked for anything.",
