@@ -1023,7 +1023,7 @@ export function hyperBotArtifactTools(
           if (!edited.ok) {
             const detail = edited.details ? ` Details: ${JSON.stringify(edited.details).slice(0, 1000)}` : '';
             // A refused edit publishes nothing; say so, so the reply cannot describe a file that was never saved.
-            throw new HyperBotsToolError('refused', `${edited.error}${detail}${args.action === 'rewrite' ? '' : ' Nothing was saved.'}`);
+            throw new HyperBotsToolError('refused', `${edited.error}${detail}${args.action === 'replace' ? ' Nothing was saved.' : ''}`);
           }
 
           if (args.action === 'split') {
@@ -1105,9 +1105,11 @@ export function hyperBotArtifactTools(
           return {
             file: saved,
             ...(plan.saved && { savedTemplate: { templateId: plan.saved.info.templateId, name: plan.saved.info.name } }),
-            // The exact texts this file changed, so the reply describes the file and not the request.
+            // What this file changed, so the reply describes the file and not the request. Kept when a long result is shortened.
             ...(args.action === 'replace' && args.replacements && Object.keys(args.replacements).length
               && { changed: hyperOfficeReplaceSummary(args.replacements, edited.data.replacement_counts) }),
+            ...(args.action === 'rewrite' && typeof edited.data.summary === 'string'
+              && { changed: { summary: edited.data.summary, changed_blocks: edited.data.changed_blocks, unchanged_blocks: edited.data.unchanged_blocks } }),
             result: sanitizePaths(edited.data, stagingDir),
             ...(verification && { verification }),
             warnings,

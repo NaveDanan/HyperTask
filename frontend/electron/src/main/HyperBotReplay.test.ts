@@ -156,6 +156,22 @@ describe('Hyper-Bot replay: exact replacement maps (F1)', () => {
     expect(await paragraphs(workspace, 'מכתב מעודכן.docx')).toEqual(['חיפה, 24 בדצמבר 2026', ...hebrew.slice(1)]);
   });
 
+  it('still tells the model what changed when a long translation result is shortened', async () => {
+    const workspace = workspaceRoot();
+    const long = Array.from({ length: 30 }, (_, at) => `Paragraph ${at + 1} describes the garden plan in detail. `.repeat(7).trim());
+    await letter(workspace, 'plan.docx', long);
+    const map = Object.fromEntries(long.map((text, at) => [text, `פסקה ${at + 1} מתארת את תוכנית הגינה בפירוט. `.repeat(8).trim()]));
+    const run = await replay(workspace, 'Translate the whole plan to Hebrew with these exact paragraphs.', [
+      edit({ action: 'replace', inputName: 'plan.docx', outputName: 'plan-he.docx', replacements: map }),
+      'Done.',
+    ]);
+    expect(run.store.listApprovals().find(a => a.tool === 'bot_artifact_edit')?.status).toBe('done');
+    expect(await paragraphs(workspace, 'plan-he.docx')).toEqual(long.map(text => map[text]));
+    const result = untrusted(run.toolResults.at(-1));
+    expect(result.truncated).toBeTruthy();
+    expect((result.changed as { summary: string }).summary).toMatch(/^Replaced 30 requested texts exactly as given \(30 places/);
+  });
+
   it('saves nothing and says why when a requested text is not in the file', async () => {
     const workspace = workspaceRoot();
     await letter(workspace, 'letter.docx', source);

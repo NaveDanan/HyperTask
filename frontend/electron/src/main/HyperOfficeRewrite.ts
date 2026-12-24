@@ -134,11 +134,15 @@ export function hyperOfficeChangeSummary(blocks: HyperOfficeBlock[], edits: Read
 /** What an exact replace changed, from the runtime's per-key match counts. */
 export function hyperOfficeReplaceSummary(replacements: Record<string,string>, counts: unknown) {
   const found=record(counts)?counts:{};
-  const pairs=Object.entries(replacements);
+  // A pair whose new text equals the old one matches in the file but changes nothing.
+  const pairs=Object.entries(replacements).filter(([before,after])=>before!==after);
+  const same=Object.keys(replacements).length-pairs.length;
   const count=(key: string)=>Object.hasOwn(found,key) && typeof found[key]==='number'?found[key] as number:0;
   const total=pairs.reduce((sum,[key])=>sum+count(key),0);
   return {
-    summary:`Replaced ${pairs.length} requested text${pairs.length===1?'':'s'} exactly as given (${total} place${total===1?'':'s'} in the file). All other text is unchanged. Describe only these changes to the owner.`,
+    summary:`Replaced ${pairs.length} requested text${pairs.length===1?'':'s'} exactly as given (${total} place${total===1?'':'s'} in the file).`
+      +(same?` ${same} requested replacement${same===1?' was':'s were'} identical to the current text and changed nothing.`:'')
+      +' All other text is unchanged. Describe only these changes to the owner.',
     changes:pairs.slice(0,CHANGE_LIST_LIMIT).map(([before,after])=>({before:changeText(before),after:changeText(after),count:count(before)})),
     ...(pairs.length>CHANGE_LIST_LIMIT && {more_changes:pairs.length-CHANGE_LIST_LIMIT}),
   };

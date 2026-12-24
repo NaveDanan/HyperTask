@@ -180,6 +180,9 @@ it('reports which blocks a rewrite changed and how many kept their text',()=>{
  expect(hyperOfficeReplaceSummary({'PHONE NUMBER':'04-5550123','Dear NAME,':'Dear Dana,'},{'PHONE NUMBER':2,'Dear NAME,':1})).toEqual({
   summary:'Replaced 2 requested texts exactly as given (3 places in the file). All other text is unchanged. Describe only these changes to the owner.',
   changes:[{before:'PHONE NUMBER',after:'04-5550123',count:2},{before:'Dear NAME,',after:'Dear Dana,',count:1}]});
+ expect(hyperOfficeReplaceSummary({'16, 20XX':'16, 20XX','NAME':'Dana'},{'16, 20XX':1,'NAME':1})).toEqual({
+  summary:'Replaced 1 requested text exactly as given (1 place in the file). 1 requested replacement was identical to the current text and changed nothing. All other text is unchanged. Describe only these changes to the owner.',
+  changes:[{before:'NAME',after:'Dana',count:1}]});
 });
 
 it('recovers model JSON wrappers by exact block IDs without assigning another block prose',()=>{
