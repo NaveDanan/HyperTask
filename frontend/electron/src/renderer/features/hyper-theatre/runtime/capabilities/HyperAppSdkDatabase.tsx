@@ -151,14 +151,16 @@ const withId = (row: Record<string, unknown>) => (row.id === undefined || row.id
 
 /**
  * Writes changes in batches that fit one request (1,000 changes, 15 MB); each batch is all or nothing. A refused
- * batch stops the rest, and its error carries the ids the earlier batches added (`written`).
+ * batch stops the rest, and its error carries the ids the earlier batches added (`written`). Save app, Cancel or
+ * Delete data in between stops the rest too (`cancelled`): the records the import was meant for are gone.
  */
 async function writeRows(table: string, ops: Record<string, unknown>[]): Promise<string[]> {
-  const ids: string[] = [];
+  const ids: string[] = [], started = era;
   const encoder = new TextEncoder();
   let batch: Record<string, unknown>[] = [], size = 0;
   const flush = async () => {
     if (!batch.length) return;
+    if (era !== started) throw coded('cancelled');
     const result = await call<{ ids?: unknown }>('db.write', { table, ops: batch });
     if (Array.isArray(result.ids)) ids.push(...result.ids.map(String));
     batch = []; size = 0;
@@ -171,7 +173,7 @@ async function writeRows(table: string, ops: Record<string, unknown>[]): Promise
     }
     await flush();
   } catch (error) {
-    throw Object.assign(error instanceof Error ? error : coded('failed'), { written: ids });
+    throw Object.assign(error instanceof Error ? error : coded('failed'), { written: era === started ? ids : [] });
   } finally { changed(table); }
   return ids;
 }

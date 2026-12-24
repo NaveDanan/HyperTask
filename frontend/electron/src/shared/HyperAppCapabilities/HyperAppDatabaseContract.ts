@@ -73,8 +73,10 @@ const hyperAppDbMock: HyperAppMock = (input, state, method) => {
       if (value.trim() === '') return null;
       const match = DATE.exec(value);
       if (!match) return fail('badValue');
-      const [, , month, day, hour, minute, second] = match.map(Number);
-      if (month < 1 || month > 12 || day < 1 || day > 31 || (hour || 0) > 23 || (minute || 0) > 59 || (second || 0) > 59) fail('badValue');
+      const [, year, month, day, hour, minute, second] = match.map(Number);
+      const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+      const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1] ?? 0;
+      if (month < 1 || month > 12 || day < 1 || day > days || (hour || 0) > 23 || (minute || 0) > 59 || (second || 0) > 59) fail('badValue');
       return value;
     }
     if (!Array.isArray(value)) return fail('badValue');

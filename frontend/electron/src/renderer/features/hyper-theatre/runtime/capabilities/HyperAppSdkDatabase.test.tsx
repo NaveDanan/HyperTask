@@ -201,6 +201,28 @@ it('drops an offered Undo once the whole database changed (Save app, Cancel or D
   expect(table.rows.map(row => row.name)).toEqual(['Kept']);
 });
 
+it('stops an import between batches when the whole database changed', async () => {
+  const { useTable } = await sdk();
+  const invoke = (window as any).hyper.invoke;
+  (window as any).hyper.invoke = async (method: string, args: any) => {
+    const value = await invoke(method, args);
+    // Delete data finishes while the first batch's answer is on its way.
+    if (method === 'db.write' && args.ops.length === 1000) for (const listener of listeners.get('db.changed') ?? []) listener({ table: null });
+    return value;
+  };
+  let table!: HyperTable<{ n: number }>;
+  function App() {
+    table = useTable('imports', { fields: { n: 'number' } });
+    return null;
+  }
+  act(() => root.render(<App />));
+  await settle();
+  let ids: string[] | null = [];
+  await act(async () => { ids = await table.addMany(Array.from({ length: 1001 }, (_, n) => ({ n }))); });
+  expect(ids).toBeNull();
+  expect(calls.filter(call => call.method === 'db.write')).toHaveLength(1);
+});
+
 it('runs function updates from different hooks on the same row one after another', async () => {
   const { useTable } = await sdk();
   let first!: HyperTable<{ count: number }>, second!: HyperTable<{ count: number }>;

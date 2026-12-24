@@ -9,7 +9,7 @@ import type { HyperAppCapabilityEvent, HyperAppPanel } from '@shared/HyperAppCap
 import { HYPER_APP_DB_LIMITS, hyperAppDatabase } from '@shared/HyperAppCapabilities/HyperAppDatabaseContract';
 import { hyperAppMockScript } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
 import { hyperAppDatabaseMain } from './HyperAppDatabase';
-import { HyperAppDatabaseEngine, HyperDbError, type HyperDbTarget } from './HyperAppDatabaseWorker';
+import { HyperAppDatabaseEngine, HyperDbError, hyperDbStore, type HyperDbTarget } from './HyperAppDatabaseWorker';
 import { createHyperAppHost, type HyperAppIdentity, type HyperAppSender } from './HyperAppHost';
 import type { HyperAppServices } from './HyperAppMain';
 
@@ -83,9 +83,10 @@ describe('the checker stand-in answers like the real database', () => {
     same('db.schema', { table: 'counters', fields: { seq: 'number' } });
     same('db.write', { table: 'counters', ops: [{ op: 'add', row: { id: 's1', seq: 44 } }, { op: 'add', row: { id: 's2', seq: 3 } }] });
     same('db.query', { table: 'counters', orderBy: '-createdAt' });
-    for (const bad of [{ amount: 'twelve' }, { amount: '1e999' }, { day: '2026-13-01' }, { day: '2026-02-30T25:00' }, { paid: 'yes' }, { tags: 'x' }, { tags: [{}] }, { title: { a: 1 } }, { title: ['a'] }, { meta: { a: 1 } }, { 'bad name': 1 }]) {
+    for (const bad of [{ amount: 'twelve' }, { amount: '1e999' }, { day: '2026-02-30' }, { day: '2025-02-29' }, { day: '2026-04-31' }, { day: '2026-13-01' }, { day: '2026-02-30T25:00' }, { paid: 'yes' }, { tags: 'x' }, { tags: [{}] }, { title: { a: 1 } }, { title: ['a'] }, { meta: { a: 1 } }, { 'bad name': 1 }]) {
       expect(same('db.write', { table: 'expenses', ops: [{ op: 'add', row: { id: 'z', ...bad } }] })).toHaveProperty('error');
     }
+    expect(hyperDbStore('date', '2024-02-29')).toBe('2024-02-29');
     same('db.write', { table: 'expenses', ops: [{ op: 'add', row: { id: 'a' } }] });
     same('db.write', { table: 'expenses', ops: [{ op: 'add', row: { id: 'big', title: 'x'.repeat(70_000) } }] });
     same('db.write', { table: 'expenses', ops: [{ op: 'add', row: { id: 'g', title: 'kept?' } }, { op: 'add', row: { id: 'h', amount: 'oops' } }] });
