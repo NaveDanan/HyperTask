@@ -491,6 +491,46 @@ describe('a rewrite that fills placeholders with the owner\'s values',()=>{
   const {error}=await run('החלף את "דנה כהן" ב"רות לוי".',complete,hebrew);
   expect(error.message).toContain('דנה כהן');
  });
+ it('lets a quoted pair change only the paragraph the plan chose when the owner scoped it',async()=>{
+  const twice=['We thank Acme Ltd for the visit.','Regards, Acme Ltd'].map((text,i)=>({id:'a'+(i+1),part:'word/document.xml',index:i,text,characters:text.length,body:true}));
+  const plan=JSON.stringify({targets:['a1'],literals:[]});
+  const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(plan).mockResolvedValueOnce(plan);
+  const {error,plans}=await run('In the opening paragraph only, replace "Acme Ltd" with "Beta Ltd". Leave the signature as it is.',complete,twice);
+  expect(error).toBeNull();
+  expect(plans.at(-1)?.edits).toEqual([{id:'a1',text:'We thank Beta Ltd for the visit.'}]);
+  expect(complete).toHaveBeenCalledTimes(2);
+ });
+ it('drops no more source numbers or codes than the owner gave, and keeps a long paragraph from shrinking to a stub',()=>{
+  const text='Test the PVC line at 250 kPa for 24 hours at 20 °C, then log the result in form QA-7.';
+  const block={...sourceBlocks[4],text,characters:text.length};
+  const ask='Change the test pressure to 300 kPa.';
+  const lost=hyperOfficeDraftErrors(block,'Test the PVC line at 300 kPa, then log the outcome in form QA-7.',ask).join(' ');
+  expect(lost).toContain('24');expect(lost).toContain('20');
+  expect(hyperOfficeDraftErrors(block,'Run the PVC line test at 300 kPa for 24 hours at 20 °C, then record it in form QA-7.',ask)).toEqual([]);
+  expect(hyperOfficeDraftErrors(block,'PVC 300 24 20 QA-7',ask).join(' ')).toContain('Required range');
+  const coded={...block,text:'Valve A12 vents N₂ at 250 kPa during the purge, per ISO 9001 records.'};
+  expect(hyperOfficeDraftErrors(coded,'Erin Watts (CEO) approves venting at 250 kPa during the purge, per ISO 9001 records.','Ask Erin Watts (CEO) to approve the purge note.').join(' ')).toContain('A12');
+ });
+ it('reads a bare Hebrew ב as "in" unless the sentence asks to replace',async()=>{
+  const deadline=[{id:'d1',part:'word/document.xml',index:0,text:'סעיף 3 הוא תאריך היעד',characters:21,body:true}];
+  const plan=JSON.stringify({targets:['d1'],literals:[]});
+  const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(plan).mockResolvedValueOnce(plan)
+   .mockResolvedValue(JSON.stringify({d1:['סעיף 3: תאריך היעד הוא 15 ביוני']}));
+  const {plans}=await run('עדכן את "תאריך היעד" ב"סעיף 3" כך שיהיה 15 ביוני.',complete,deadline);
+  expect(plans.at(-1)?.edits).toEqual([{id:'d1',text:'סעיף 3: תאריך היעד הוא 15 ביוני'}]);
+  expect(complete).toHaveBeenCalledTimes(4);
+ });
+ it('refuses a planner value cut out of a longer name, and adds a named value to a paragraph a quoted pair changed',async()=>{
+  const cut=JSON.stringify({targets:['b1'],literals:[{id:'b1',value:'Erin'}]});
+  const first=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(cut).mockResolvedValueOnce(cut)
+   .mockResolvedValue(JSON.stringify({b1:['Erin Watts']}));
+  expect((await run('Make the letter for Erin Watts.',first)).plans.at(-1)?.edits).toEqual([{id:'b1',text:'Erin Watts'}]);
+  const contact=[{id:'c1',part:'word/document.xml',index:0,text:'Call PHONE NUMBER or write to EMAIL ADDRESS today.',characters:50,body:true}];
+  const plan=JSON.stringify({targets:['c1'],literals:[{id:'c1',value:'617-555-0115',sourceQuote:'PHONE NUMBER'}]});
+  const second=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(plan).mockResolvedValueOnce(plan);
+  expect((await run('Replace "EMAIL ADDRESS" with "erin@example.com". Her phone is 617-555-0115.',second,contact)).plans.at(-1)?.edits)
+   .toEqual([{id:'c1',text:'Call 617-555-0115 or write to erin@example.com today.'}]);
+ });
 });
 
 it('finds placeholders without treating real capital terms, units or citations as blanks',()=>{
@@ -501,6 +541,8 @@ it('finds placeholders without treating real capital terms, units or citations a
  expect(hyperOfficePlaceholders('The PVC pipe from Exxon is 250 [mm] long, see [1] and <b>.')).toEqual([]);
 });
 it('does not treat a capital heading with one field word as a blank',()=>{
+ expect(hyperOfficePlaceholders('Write the result in the DATE column before the next shift.')).toEqual([]);
+ expect(hyperOfficePlaceholders('Dear NAME,')).toEqual(['NAME']);
  expect(hyperOfficePlaceholders('PVC CELL SAFETY REQUIREMENTS')).toEqual([]);
  expect(hyperOfficePlaceholders('STREET ADDRESS | CITY NAME, STATE NAME ZIP CODE')).toEqual(['STREET ADDRESS','CITY NAME','STATE NAME ZIP CODE']);
 });
