@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { hyperAppPromptRules } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
 import type { HyperAppCode } from '@shared/HyperAppCode';
-import { HYPER_THEATRE_MANIFEST } from '@shared/HyperTheatre/HyperTheatreManifest';
+import { HYPER_THEATRE_MANIFEST, HYPER_THEATRE_TYPES } from '@shared/HyperTheatre/HyperTheatreManifest';
 import { HYPER_THEATRE_WORLDS } from '@shared/HyperTheatre/HyperTheatreContract';
 import { hyperTheatreCompile } from './HyperTheatreCompile';
 import {
@@ -27,9 +27,13 @@ describe('hyperTheatreSystemPrompt', () => {
     expect(text).toContain(hyperAppPromptRules());
     expect(hyperAppPromptRules()).toContain('saveFile(name, data)');
     expect(text).not.toContain('No network');
-    expect(text).toContain("only through what 'hyper' exports");
+    expect(text).toContain('only through what the hyper module exports, as the capability rules below describe');
+    // Stays true as capabilities land: no list of today's capabilities in the general rules.
+    expect(text).not.toMatch(/today saveFile|Apps cannot print/);
+    for (const entry of HYPER_THEATRE_TYPES) expect(text).toContain(entry.signature);
+    expect(text).toContain('These components ignore children and take their content through props: Tabs, Opening,');
     for (const world of HYPER_THEATRE_WORLDS) expect(text).toContain(`- ${world}:`);
-    for (const rule of ['At most 6 files, each at most 180 lines', 'export default function App()', "'motion/react'", '<Stage>', 'bg-surface', 'dir="auto"', 'useCollection', 'seed', 'signature moment', 'localStorage', 'ms- me-', 'only when can.saveFile is true'])
+    for (const rule of ['At most 6 files, each at most 180 lines', 'export default function App()', "'motion/react'", '<Stage>', 'bg-surface', 'dir="auto"', 'useCollection', 'seed', 'signature moment', 'localStorage', 'ms- me-', 'only when that flag is true'])
       expect(text).toContain(rule);
     expect(hyperTheatreSystemPrompt('he')).toContain('dir="rtl"');
   });

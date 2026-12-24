@@ -1,6 +1,6 @@
 import type { HyperAppRequest } from '@shared/HyperApps';
 import { HYPER_APP_COLORS, HYPER_APP_ICONS_APP } from '@shared/HyperAppKitManifest';
-import { HYPER_THEATRE_MANIFEST } from '@shared/HyperTheatre/HyperTheatreManifest';
+import { HYPER_THEATRE_CHILDLESS, HYPER_THEATRE_MANIFEST, HYPER_THEATRE_TYPES } from '@shared/HyperTheatre/HyperTheatreManifest';
 import { hyperAppPromptRules } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
 import { HYPER_THEATRE_ERROR_CHARS, HYPER_THEATRE_FOCUS_CHARS, hyperTheatreVisibleText } from '@shared/HyperTheatre/HyperTheatreMessages';
 import { HYPER_THEATRE_WORLDS, type HyperTheatreFinding, type HyperTheatreWorldId } from '@shared/HyperTheatre/HyperTheatreContract';
@@ -50,7 +50,7 @@ const SDK_RULES = `# How the hyper module behaves
 - useCollection(key, { fields }) returns { items, ready, add, update, remove, clear }. Every item gets id and createdAt (milliseconds). add(value) returns the new id. update(id, patch) merges; update(id, item => patch) reads the current item. remove(id) and clear() show an Undo toast, so never ask for confirmation before them.
 - useStored(key, initial) works like useState and survives reloads; the initial value is never written. Derive totals and results while rendering; never store them.
 - Files the person brings live in useFiles(), the app's file library; FileDrop adds them. The Files rules below give every detail. Recognise a file by the extension of its name, because the type of a file added in the chat may be generic.
-- saveFile works only where this HyperTask can save: render a control that calls it only when can.saveFile is true, never a control that only shows an error. It resolves false when the person cancels. Apps cannot print, use the clipboard or open links: no Print, Copy or Share buttons.
+- A capability works only where this HyperTask can do it now. When the can object has a flag for it (can.saveFile), render a control that uses it only when that flag is true, never a control that only shows an error. saveFile resolves false when the person cancels. Apps can do nothing beyond the hyper module and the capability rules below: unless those rules offer it, no Print, Copy or Share buttons and no links that open elsewhere.
 - useProjectTasks() returns { linked, loading, tasks }. Use it only when the input says linked is true, and handle linked false.
 - useNow(ms) re-renders every ms milliseconds and returns a Date, for clocks and countdowns. For a running timer keep the start time with useStored and compute the elapsed time from useNow.
 - toast(text, { undo? }) shows a short message. await confirmAction(text) returns true or false. celebrate() throws confetti; play('tap' | 'success' | 'error' | 'pop') makes a sound after a click.
@@ -160,7 +160,7 @@ the new lines
 
 # Code rules
 - At most 6 files, each at most 180 lines. App.tsx must have \`export default function App()\`. Put larger pieces in parts/*.tsx with named exports, imported relatively: import { Board } from './parts/Board'. JSX only in .tsx files.
-- Allowed imports only: 'hyper', 'react', 'motion/react', 'lucide-react', and the app's own relative files. No other packages, no import(), no top-level await. The app reaches beyond itself only through what 'hyper' exports (today saveFile, which saves a copy on the computer): no fetch, XMLHttpRequest or WebSocket, no URLs, no external images or fonts, no localStorage, sessionStorage or indexedDB, no window.open, alert, confirm or prompt. Draw pictures with SVG, Canvas or Icon.
+- Allowed imports only: 'hyper', 'react', 'motion/react', 'lucide-react', and the app's own relative files. No other packages, no import(), no top-level await. The app reaches beyond itself only through what the hyper module exports, as the capability rules below describe: no fetch, XMLHttpRequest or WebSocket, no URLs, no external images or fonts, no localStorage, sessionStorage or indexedDB, no window.open, alert, confirm or prompt. Draw pictures with SVG, Canvas or Icon.
 - Import every name you use. React hooks come from 'react' (import { useState } from 'react'), never from 'hyper'.
 - TypeScript types are removed, not checked. Keep them light; never let a type stand in for working code.
 - Colour only with the theme classes: bg-bg bg-surface bg-raised text-ink text-muted bg-accent text-accent text-accent-ink border-line, plus bg-accent-2 text-success text-warning text-danger and opacity forms such as bg-accent/15. Never write hex, rgb, bg-white, text-black or bg-blue-600, and never add dark: classes: the host switches light and dark. Raw colours are allowed only inside Canvas draw code and SVG art, and there prefer the colors the Canvas hands you or currentColor.
@@ -171,13 +171,15 @@ the new lines
 - Never add records in useEffect or on mount. Use seed only for starter items the person explicitly asked for. Never invent records, sample people, fake history or statistics: charts, totals and streaks come from saved items, and an empty app shows an inviting Empty state.
 - Forms: <form onSubmit={e => { e.preventDefault(); save(); }}> with <Button type="submit">. Validate before saving and keep what the person typed when it fails.
 - Every button and control does something real. Build each feature the person asked for completely, rather than many half features.
-- Icons: <Icon name="sprout" />, Button icon="plus", or named imports from lucide-react. Names are lucide icon names. No emoji as icons.
+- Icons: <Icon name="sprout" />, icon="plus" on Button, Stat, Empty and tabs, or named imports from lucide-react. Names are Lucide icon names in kebab-case (trash-2, calendar-days, chart-column); an unknown name draws the closest icon and comes back as a warning. No emoji as icons.
+- These components ignore children and take their content through props: ${[...HYPER_THEATRE_CHILDLESS].join(', ')}. The others in the hyper module show their children.
+- Types are erased, not checked. The hyper module's types: import type { HyperFile } from 'hyper'.
 - Give list items a stable key (the record id).
 
 ${SDK_RULES}
 
 # The hyper module
-${HYPER_THEATRE_MANIFEST.filter(entry => !entry.hidden).map(entry => '- ' + entry.signature).join('\n')}
+${[...HYPER_THEATRE_MANIFEST.filter(entry => !entry.hidden), ...HYPER_THEATRE_TYPES].map(entry => '- ' + entry.signature).join('\n')}
 ${CAPABILITY_RULES ? `\n# What apps can do beyond themselves\n${CAPABILITY_RULES}\n` : ''}
 ${PATTERNS}
 

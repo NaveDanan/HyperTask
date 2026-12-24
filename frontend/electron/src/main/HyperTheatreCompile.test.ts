@@ -138,6 +138,27 @@ describe('hyperTheatreCompile', () => {
     expect(by(8)).toEqual([expect.objectContaining({ code: 'import', severity: 'error', message: `<Chip> is not defined: import it or declare it in App.tsx. 'hyper' has "Badge".` })]);
   });
 
+  it('warns about icon names Lucide lacks and children a component does not show, and accepts hyper types', async () => {
+    const result = await compile({ 'App.tsx': [
+      "import { Stage, Icon, Button, Stat, Card, Tabs, type HyperFile } from 'hyper';",
+      "import { HyperFile as F2 } from 'hyper';",
+      "const tabs = [{ id: 'a', label: 'A', icon: 'calender', content: <p>a</p> }];",
+      "export default function App() {",
+      "  return <Stage><Icon name=\"trash-2\" /><Icon name=\"recyle-bin\" /><Button icon=\"plus\">Add</Button><Card>ok</Card>",
+      "    <Stat label=\"Total\" value={1}>extra</Stat><Tabs tabs={tabs}> </Tabs></Stage>;",
+      "}",
+    ].join('\n') });
+    const warnings = result.diagnostics.filter(item => item.severity === 'warning').map(item => `${item.line} ${item.message}`);
+    expect(errors(result)).toEqual([]);
+    expect(warnings).toEqual([
+      expect.stringMatching(/^3 There is no icon "calender"; showing "calendar" instead\./),
+      expect.stringMatching(/^5 There is no icon "recyle-bin"; showing "[a-z0-9-]+" instead\. Use a Lucide icon name in kebab-case/),
+      '6 <Stat> does not show children. Pass that content through its props (see Stat in the hyper module), or put it next to <Stat>.',
+    ]);
+    expect(result.icons['recyle-bin']).toBeDefined();
+    expect(result.icons.calender).toBeDefined();
+  });
+
   it('checks relative imports against the files and their exports', async () => {
     const result = await compile({
       'App.tsx': [

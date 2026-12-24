@@ -5,7 +5,7 @@ import tailwindPreflight from 'tailwindcss/preflight.css?raw';
 import tailwindUtilities from 'tailwindcss/utilities.css?raw';
 import type { HyperAppCode } from '@shared/HyperAppCode';
 import type { HyperTheatreCompiled, HyperTheatreDiagnostic, HyperTheatreIconNode } from '@shared/HyperTheatre/HyperTheatreContract';
-import { HYPER_THEATRE_MANIFEST_NAMES } from '@shared/HyperTheatre/HyperTheatreManifest';
+import { HYPER_THEATRE_CHILDLESS, HYPER_THEATRE_MANIFEST_NAMES, HYPER_THEATRE_TYPE_NAMES } from '@shared/HyperTheatre/HyperTheatreManifest';
 import { hyperAppCapabilityAliases, hyperAppCapabilityKeys, hyperAppCapabilityPackageHints } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
 import { HYPER_THEATRE_ICONS } from './HyperTheatreGenerated/HyperTheatreIcons';
 
@@ -76,6 +76,14 @@ function distance(a: string, b: string): number {
   }
   return previous[b.length];
 }
+/** Whether a JSX tag names the hyper component: imported from 'hyper', or not declared (the compiler adds the import). */
+function hyperBinding(path: any, name: string): boolean {
+  const binding = path.scope.getBinding(name);
+  if (!binding) return HYPER_THEATRE_MANIFEST_NAMES.has(name);
+  const declaration = binding.path.parentPath?.node;
+  return binding.kind === 'module' && declaration?.source?.value === 'hyper';
+}
+
 function closest(name: string, candidates: Iterable<string>): string | undefined {
   let best: string | undefined, score = Infinity;
   const target = name.toLowerCase();
@@ -442,6 +450,16 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
       facts.icons.set(requested, fallback);
       diagnostic('import', line, fallback ? `lucide-react has no icon "${requested}"; showing "${fallback}" instead.` : `lucide-react has no icon "${requested}".`, 'warning');
     };
+    // An icon given by name (<Icon name="...">, icon="...", { icon: '...' }) that Lucide does not have draws the closest one.
+    const checkIconName = (requested: string, line: number) => {
+      if (!requested || facts.icons.has(requested) || iconKey(requested)) return;
+      const { names, byNormal } = icons();
+      if (!names.length) return;
+      const near = closest(normal(requested), names);
+      const fallback = near ? byNormal.get(near) : undefined;
+      if (fallback) facts.icons.set(requested, fallback);
+      diagnostic('import', line, `There is no icon "${requested}"${fallback ? `; showing "${fallback}" instead` : ''}. Use a Lucide icon name in kebab-case, such as "plus" or "trash-2".`, 'warning');
+    };
 
     const inner = {
       ImportDeclaration(path: Path) {
@@ -460,6 +478,8 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
             if (t.isImportDefaultSpecifier(s)) { diagnostic('export', line, `'hyper' has no default export. Use named imports: import { Stage, Card } from 'hyper'.`); continue; }
             const name = s.imported.type === 'StringLiteral' ? s.imported.value : s.imported.name;
             if (HYPER_THEATRE_MANIFEST_NAMES.has(name)) continue;
+            // A type such as HyperFile imported without `type`: erased with the other types.
+            if (HYPER_THEATRE_TYPE_NAMES.has(name)) continue;
             if (REACT_NAMES.has(name)) { diagnostic('export', line, `"${name}" comes from 'react', not 'hyper': import { ${name} } from 'react'.`); continue; }
             const suggestion = HYPER_ALIASES[name] ?? closest(name, HYPER_THEATRE_MANIFEST_NAMES);
             diagnostic('export', line, `'hyper' has no export "${name}".${suggestion ? ` Did you mean "${suggestion}"?` : ''}`);
@@ -546,10 +566,22 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
           || (t.isJSXMemberExpression(name) && t.isJSXIdentifier(name.object, { name: 'React' }) && t.isJSXIdentifier(name.property, { name: 'Fragment' }));
         if (t.isJSXMemberExpression(name) && t.isJSXIdentifier(name.object) && lucideNamespaces.has(name.object.name)) addIcon(name.property.name, lineAt(node));
         if (isFragment) return;
+        const tag = t.isJSXIdentifier(name) ? name.name : undefined;
+        for (const attribute of node.attributes) {
+          if (!t.isJSXAttribute(attribute) || !t.isJSXIdentifier(attribute.name) || !t.isStringLiteral(attribute.value)) continue;
+          if (attribute.name.name === 'icon' || (attribute.name.name === 'name' && tag === 'Icon')) checkIconName(attribute.value.value, lineAt(node));
+        }
+        const element = path.parentPath.node;
+        if (tag && HYPER_THEATRE_CHILDLESS.has(tag) && hyperBinding(path, tag) && element.children?.some((child: any) => !t.isJSXText(child) || child.value.trim()))
+          diagnostic('export', lineAt(node), `<${tag}> does not show children. Pass that content through its props (see ${tag} in the hyper module), or put it next to <${tag}>.`, 'warning');
         node.attributes = node.attributes.filter((attribute: any) => !(t.isJSXAttribute(attribute) && t.isJSXIdentifier(attribute.name, { name: 'data-hyper-at' })));
         const value = t.stringLiteral(`${file}:${lineAt(node)}`);
         protectedStrings.add(value);
         node.attributes.push(t.jsxAttribute(t.jsxIdentifier('data-hyper-at'), value));
+      },
+      ObjectProperty(path: Path) {
+        const node = path.node;
+        if (!node.computed && (t.isIdentifier(node.key, { name: 'icon' }) || t.isStringLiteral(node.key, { value: 'icon' })) && t.isStringLiteral(node.value)) checkIconName(node.value.value, lineAt(node));
       },
       MemberExpression(path: Path) {
         const node = path.node;
