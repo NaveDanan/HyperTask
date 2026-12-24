@@ -140,6 +140,140 @@ def test_mostly_english_paragraph_stays_left_to_right(tmp_path):
     assert runs == [("Meeting notes, ", False), ("סיכום", True), (", for ", False), ("ACME", False)]
 
 
+def _text_paragraphs(path):
+    return {"".join(t.text or "" for t in p.iter(W + "t")): p for p in _paragraphs(_part(path))}
+
+
+def test_greeting_with_a_hebrew_name_stays_left_to_right_in_an_english_letter(tmp_path):
+    source = _letter(tmp_path / "letter.docx")
+    out = tmp_path / "out.docx"
+    # More Hebrew letters than Latin ones, but the line starts with an English word.
+    replace_text(source, {"RECIPIENT NAME": "שרה כהן"}, out)
+    greeting = _text_paragraphs(out)["Dear שרה כהן,"]
+    assert _bidi(greeting) is None
+    assert [(text, rtl, val) for text, rtl, val, _, _ in _runs(greeting)] == [
+        ("Dear ", False, None),
+        ("שרה כהן", True, HE),
+        (",", False, None),
+    ]
+
+
+def test_hebrew_sentence_starting_with_a_latin_word_stays_right_to_left(tmp_path):
+    doc = Document()
+    for text in ("LINE ONE", "LINE TWO", "LINE THREE"):
+        doc.add_paragraph(text)
+    source = tmp_path / "hebrew.docx"
+    doc.save(source)
+    out = tmp_path / "out.docx"
+    replace_text(
+        source,
+        {
+            "LINE ONE": "לכבוד משפחת לוי,",
+            "LINE TWO": "Microsoft הודיעה היום על גרסה חדשה.",
+            "LINE THREE": "ההתקנה תתבצע ביום שלישי.",
+        },
+        out,
+    )
+    sentence = _text_paragraphs(out)["Microsoft הודיעה היום על גרסה חדשה."]
+    assert _bidi(sentence) is True
+    assert [(text, rtl) for text, rtl, _, _, _ in _runs(sentence)] == [
+        ("Microsoft", False),
+        (" הודיעה היום על גרסה חדשה.", True),
+    ]
+
+
+def test_new_documents_keep_an_english_greeting_left_to_right(tmp_path):
+    for title, blocks, line, rtl in (
+        ("Order update", ["Dear שרה כהן,", "Your order ships on Tuesday."], "Dear שרה כהן,", None),
+        (
+            "עדכון תוכנה",
+            ["Microsoft הודיעה היום על גרסה חדשה.", "ההתקנה תתבצע ביום שלישי."],
+            "Microsoft הודיעה היום על גרסה חדשה.",
+            True,
+        ),
+    ):
+        spec = DocumentSpec.model_validate(
+            {"title": title, "blocks": [{"type": "paragraph", "text": text} for text in blocks]}
+        )
+        path = tmp_path / "new.docx"
+        build_document(spec, path)
+        assert _bidi(_text_paragraphs(path)[line]) is rtl
+
+
+def _mixed_letter(path):
+    """Right-to-left Hebrew lines and left-to-right English lines in one document."""
+    doc = Document()
+    for text, style in (
+        ("בברכה, נועה ברק", None),
+        ('שם הספק: אורנים בע"מ.', None),
+        ("שליחת ההצעה", "List Bullet"),
+    ):
+        paragraph = doc.add_paragraph(style=style)
+        paragraph._p.get_or_add_pPr().append(parse_xml(f"<w:bidi {NS}/>"))
+        run = paragraph.add_run(text)
+        run._r.get_or_add_rPr().append(parse_xml(f"<w:rtl {NS}/>"))
+        run._r.get_or_add_rPr().append(parse_xml(f'<w:lang {NS} w:val="he-IL" w:bidi="he-IL"/>'))
+    doc.add_paragraph("Dear Paul,")
+    doc.add_paragraph("We look forward to working with your team on the spring catalogue.")
+    doc.save(path)
+    return path
+
+
+def test_editing_a_name_keeps_the_paragraph_direction(tmp_path):
+    source = _mixed_letter(tmp_path / "mixed.docx")
+    out = tmp_path / "out.docx"
+    replace_text(
+        source,
+        {"נועה ברק": "Noa Barak", 'אורנים בע"מ': "Pinewood Supplies Ltd", "Paul": "אברהם"},
+        out,
+    )
+    lines = _text_paragraphs(out)
+    signoff = lines["בברכה, Noa Barak"]
+    assert _bidi(signoff) is True
+    assert [(text, rtl) for text, rtl, _, _, _ in _runs(signoff)] == [
+        ("בברכה, ", True),
+        ("Noa Barak", False),
+    ]
+    assert _bidi(lines["שם הספק: Pinewood Supplies Ltd."]) is True
+    greeting = lines["Dear אברהם,"]
+    assert _bidi(greeting) is None
+    assert [(text, rtl, val) for text, rtl, val, _, _ in _runs(greeting)] == [
+        ("Dear ", False, None),
+        ("אברהם", True, HE),
+        (",", False, None),
+    ]
+
+
+def test_rewritten_blocks_judge_a_mixed_line_by_the_finished_part(tmp_path):
+    doc = Document()
+    doc.add_paragraph("Our spring catalogue is ready, with new garden chairs and tables for you.")
+    doc.add_paragraph("Microsoft announced a new version today.")
+    doc.add_paragraph("Thanks.")
+    source = tmp_path / "english.docx"
+    doc.save(source)
+    blocks = hyper_office_blocks(source, kind="docx")
+    translation = {
+        "Our spring catalogue is ready, with new garden chairs and tables for you.": (
+            "קטלוג האביב מוכן, עם כיסאות ושולחנות גן חדשים בשבילכם."
+        ),
+        "Microsoft announced a new version today.": "Microsoft הודיעה היום על גרסה חדשה.",
+        "Thanks.": "תודה.",
+    }
+    out = tmp_path / "hebrew.docx"
+    hyper_apply_office_blocks(
+        source,
+        {
+            "source_sha256": blocks["source_sha256"],
+            "edits": [{"id": b["id"], "text": translation[b["text"]]} for b in blocks["blocks"]],
+        },
+        out,
+        kind="docx",
+    )
+    # Blocks are written last to first: the line is judged by the translated part, and the
+    # "Microsoft" the translation kept does not hold its old direction.
+    assert _bidi(_text_paragraphs(out)["Microsoft הודיעה היום על גרסה חדשה."]) is True
+
+
 def _hebrew_document(path, run_properties, paragraph_properties="<w:bidi/>", styles=""):
     doc = Document()
     doc.add_paragraph("PLACEHOLDER")

@@ -1,7 +1,7 @@
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { hyperBotGenerateFile } from './HyperBotGenerateFiles';
-import { hyperDirectionSegments, hyperMostlyHebrew } from './HyperBotHebrewText';
+import { hyperDirectionSegments, hyperLineDirection, hyperMostlyHebrew } from './HyperBotHebrewText';
 
 const part = async (bytes: Buffer, name: string) => (await JSZip.loadAsync(bytes)).file(name)!.async('string');
 const paragraphs = (xml: string, tag: string) => xml.match(new RegExp(`<${tag}>.*?</${tag}>|<${tag} .*?</${tag}>`, 'gs')) ?? [];
@@ -38,6 +38,20 @@ describe('Hebrew direction segments', () => {
     expect(hyperMostlyHebrew('Quarterly סיכום')).toBe(false);
     expect(hyperMostlyHebrew('2025')).toBe(false);
   });
+
+  it('gives a line that starts with a Latin word the direction of the rest of the document', () => {
+    const english = hyperLineDirection(['Dear שרה כהן,', 'Your order ships on Tuesday.']);
+    expect(english('Dear שרה כהן,')).toBe(false);
+    expect(english('שלום שרה')).toBe(true);
+    const hebrew = hyperLineDirection(['Microsoft הודיעה היום על גרסה חדשה.', 'ההתקנה תתבצע ביום שלישי.']);
+    expect(hebrew('Microsoft הודיעה היום על גרסה חדשה.')).toBe(true);
+    // Nothing else to go by: the line's own letters decide.
+    expect(hyperLineDirection(['Dear שרה כהן,'])('Dear שרה כהן,')).toBe(true);
+    // A Hebrew sign-off with an English name follows the document too.
+    const signoff = 'בברכה, Sarah Levi';
+    expect(hyperLineDirection([signoff, 'תודה רבה על ההזמנה שלכם מהשבוע.'])(signoff)).toBe(true);
+    expect(hyperLineDirection([signoff, 'Thank you for your order last week.'])(signoff)).toBe(false);
+  });
 });
 
 describe('generated Office files with Hebrew', () => {
@@ -53,6 +67,30 @@ describe('generated Office files with Hebrew', () => {
     expect(heading).toMatch(/<w:r><w:t xml:space="preserve">Q3<\/w:t><\/w:r>/);
     expect(english).not.toContain('w:bidi');
     expect(english).not.toContain('w:rtl');
+  });
+
+  it('keeps a Word greeting with a Hebrew name left to right in an English letter', async () => {
+    const write = (blocks: { type: 'paragraph'; text: string }[]) =>
+      hyperBotGenerateFile({ name: 'letter.docx', format: 'docx', blocks }).then(({ bytes }) => part(bytes, 'word/document.xml'));
+    const english = paragraphs(await write([
+      { type: 'paragraph', text: 'Dear שרה כהן,' }, { type: 'paragraph', text: 'Your order ships on Tuesday.' },
+    ]), 'w:p').find(p => p.includes('Dear'))!;
+    expect(english).not.toContain('<w:bidi/>');
+    expect(english).toMatch(/<w:r><w:t xml:space="preserve">Dear <\/w:t><\/w:r>/);
+    expect(english).toMatch(/<w:rPr><w:rtl\/><w:lang w:val="he-IL" w:bidi="he-IL"\/><\/w:rPr><w:t xml:space="preserve">שרה כהן<\/w:t>/);
+    const hebrew = paragraphs(await write([
+      { type: 'paragraph', text: 'Microsoft הודיעה היום על גרסה חדשה.' }, { type: 'paragraph', text: 'ההתקנה תתבצע ביום שלישי.' },
+    ]), 'w:p').find(p => p.includes('Microsoft'))!;
+    expect(hebrew).toContain('<w:bidi/>');
+  });
+
+  it('keeps a PowerPoint greeting with a Hebrew name left to right on an English slide', async () => {
+    const { bytes } = await hyperBotGenerateFile({ name: 'greet.pptx', format: 'pptx', slides: [
+      { title: 'Welcome to the team', bullets: ['Dear שרה כהן,', 'Your desk is on the second floor.'] },
+    ] });
+    const greeting = paragraphs(await part(bytes, 'ppt/slides/slide1.xml'), 'a:p').find(p => p.includes('Dear'))!;
+    expect(greeting).not.toMatch(/rtl="1"/);
+    expect(greeting).toMatch(/<a:rPr lang="he-IL"[^>]*>.*?<a:t>שרה כהן<\/a:t>/s);
   });
 
   it('writes PowerPoint Hebrew with Hebrew proofing in right-to-left, right-aligned paragraphs', async () => {

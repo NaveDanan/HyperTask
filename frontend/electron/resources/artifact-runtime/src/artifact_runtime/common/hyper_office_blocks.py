@@ -20,6 +20,7 @@ from artifact_runtime.common.hyper_office import (
 from artifact_runtime.common.hyper_office_direction import (
     HyperWordStyles,
     hyper_direction_styles,
+    hyper_text_letters,
 )
 from artifact_runtime.common.render import available_backends
 from artifact_runtime.errors import ArtifactError
@@ -147,6 +148,13 @@ def hyper_apply_office_blocks(path: Path, plan: dict, out: Path, *, kind: str) -
         styles = HyperWordStyles.from_package(archive) if kind == "docx" else None
         for part, selected in grouped.items():
             original = data = archive.read(part)
+            # Blocks are written one at a time: a line's direction is judged against the part as
+            # it will be once every block is written.
+            final = {block["index"]: text for block, text in selected}
+            letters = hyper_text_letters(
+                final.get(index, "".join(node.text for node in group))
+                for index, group in enumerate(_xml_text_groups(original))
+            )
             for block, text in sorted(selected, key=lambda pair: pair[0]["index"], reverse=True):
                 old = block["text"]
                 if old == text:
@@ -166,6 +174,7 @@ def hyper_apply_office_blocks(path: Path, plan: dict, out: Path, *, kind: str) -
                     deltas,
                     group_indices={block["index"]},
                     styles=styles or hyper_direction_styles(archive, part, kind),
+                    rewrite_letters=letters,
                 )
                 if counts[old] != 1:
                     raise ArtifactError(
