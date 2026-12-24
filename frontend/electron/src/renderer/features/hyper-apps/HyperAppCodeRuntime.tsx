@@ -171,9 +171,13 @@ export function HyperAppCodeRuntime({ source, session, locale, streaming, writab
         void forward.call(read.request);
         return;
       }
-      const request = read.request;
+      const request = read.request, accepted = permission.current;
       const run = async () => {
         let reply: { ok: true; value: unknown } | { ok: false; error: string };
+        // A write accepted for the saved data must not land in a revision's draft (or the other way round) when it
+        // waited in the queue across the switch: it fails visibly instead.
+        if ((request.method === 'storage.set' || request.method === 'storage.delete') && permission.current !== accepted)
+          return answer(request.id, { ok: false, error: translate.current('hyperApps.storageFailed') });
         try { reply = { ok: true, value: await dispatch(request) }; }
         catch (reason) { reply = { ok: false, error: reason instanceof Error ? reason.message : translate.current('hyperApps.readFailed') }; }
         answer(request.id, reply);
