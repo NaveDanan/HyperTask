@@ -221,11 +221,11 @@ it('resolves a stored id given where a file is expected', async () => {
 });
 
 it('shows a file whose first read was refused once it may ask again', async () => {
-  const { files, invoke } = host();
+  const { files } = host();
   files.push({ id: 'photo', name: 'photo.png', type: 'image/png', size: 2, createdAt: 0, modifiedAt: 0, data: new Blob(['hi'], { type: 'image/png' }) });
-  const read = invoke.getMockImplementation()!;
+  const read = win.hyper.invoke;
   let busy = 1;
-  invoke.mockImplementation(async (method: string, args: any) => method === 'library.get' && busy-- > 0 ? Promise.reject(Object.assign(new Error('busy'), { code: 'busy' })) : read(method, args));
+  win.hyper.invoke = (method: string, args: any) => method === 'library.get' && busy-- > 0 ? Promise.reject(Object.assign(new Error('busy'), { code: 'busy' })) : read(method, args);
   // The wait before asking again, run when the test says.
   const later: (() => void)[] = [];
   const timeout = globalThis.setTimeout;
