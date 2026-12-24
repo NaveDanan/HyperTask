@@ -407,7 +407,7 @@ describe('data.write', () => {
     existing = { ...existing, title: 'Call Dana' };
     const reply = t.call('data.write', { changes: [{ type: 'task.update', id: 'board1:r1', title: 'Call the supplier' }] });
     await vi.waitFor(() => expect(t.asks()).toHaveLength(1));
-    existing = { ...existing, title: 'Call @[Dana](mailto:dana@example.com)' };
+    // Only the stored title changes: a search still reads 'Call Dana'.
     t.backend.title.mockResolvedValue('Call @[Dana](mailto:dana@example.com)');
     await t.answer('allow', 1);
     expect(await reply).toMatchObject({ value: { applied: [], failed: [{ index: 0, error: 'changed' }] } });
@@ -415,7 +415,7 @@ describe('data.write', () => {
     const long = 'A'.repeat(299) + ' @[Dana](mailto:dana@example.com)';
     t.backend.title.mockResolvedValue(long);
     const again = t.call('data.write', { changes: [{ type: 'task.update', id: 'board1:r1', description: 'x' }] });
-    expect((await t.answer('allow', 2)).rows[0]).toEqual({ label: { key: 'hyperApps.cap.data.row.editTask', values: { to: 'Finance / Kanban' } }, value: 'A'.repeat(299) + ' @Dana' });
+    expect((await t.answer('allow', 2)).rows?.[0]).toEqual({ label: { key: 'hyperApps.cap.data.row.editTask', values: { to: 'Finance / Kanban' } }, value: 'A'.repeat(299) + ' @Dana' });
     await again;
   });
 
@@ -435,11 +435,12 @@ describe('data.write', () => {
 
   it('makes a timed event that ends as it starts an hour long, as calendars show it', async () => {
     const t = setup();
-    const reply = t.call('data.write', { changes: [{ type: 'event.create', title: 'Call', start: '2027-01-04T09:00:00Z', end: '2027-01-04T09:00:00Z' }] });
+    // Within the same second, which is all HyperTask stores.
+    const reply = t.call('data.write', { changes: [{ type: 'event.create', title: 'Call', start: '2027-01-04T09:00:00.100Z', end: '2027-01-04T09:00:00.900Z' }] });
     const rows = (await t.answer('allow')).rows;
-    expect(rows).toContainEqual({ label: { key: 'hyperApps.cap.data.field.end' }, value: format(new Date('2027-01-04T10:00:00Z'), 'yyyy-MM-dd HH:mm') });
+    expect(rows).toContainEqual({ label: { key: 'hyperApps.cap.data.field.end' }, value: format(new Date('2027-01-04T10:00:00Z'), 'yyyy-MM-dd HH:mm:ss') });
     await reply;
-    expect(t.backend.tasks.createEvent).toHaveBeenCalledWith(expect.objectContaining({ end: '2027-01-04T10:00:00.000Z' }), expect.anything(), expect.anything());
+    expect(t.backend.tasks.createEvent).toHaveBeenCalledWith(expect.objectContaining({ end: '2027-01-04T10:00:00.100Z' }), expect.anything(), expect.anything());
   });
 
   it('refreshes the lists after a write that may have been made', async () => {

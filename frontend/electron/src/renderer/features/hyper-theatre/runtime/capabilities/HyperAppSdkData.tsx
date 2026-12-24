@@ -41,14 +41,16 @@ function failure(error: unknown, fallback: 'readFailed' | 'writeFailed') {
 // Text is sent as the person will read it on the card: one line for titles, no hidden or direction characters,
 // and no coworker mention markup.
 const HIDDEN = /[\p{Bidi_Control}\u200B-\u200D\u2028\u2029\uFEFF]|(?![\t\n\r])\p{Cc}/gu;
-const plain = (value: unknown, max: number) => String(value ?? '').replace(HIDDEN, '').replace(/@\[/g, '@ [').slice(0, max);
+// Cut between whole characters, never inside an emoji's pair of code units.
+const cut = (value: string, max: number) => value.length <= max ? value : Array.from(value.slice(0, max + 1)).reduce((kept, char) => kept.length + char.length > max ? kept : kept + char, '');
+const plain = (value: unknown, max: number) => cut(String(value ?? '').replace(HIDDEN, '').replace(/@\[/g, '@ ['), max);
 /** A description as HyperTask can hold it: at most 4,000 characters and 10,000 bytes, cut between characters. */
 const block = (value: unknown) => {
   let text = plain(value, 4000);
   while (new TextEncoder().encode(text).length > 10_000) text = Array.from(text).slice(0, -Math.max(1, Math.ceil((new TextEncoder().encode(text).length - 10_000) / 4))).join('');
   return text;
 };
-const oneLine = (value: unknown, max: number) => plain(value, max * 2).replace(/\s+/g, ' ').trim().slice(0, max);
+const oneLine = (value: unknown, max: number) => cut(plain(value, max * 2).replace(/\s+/g, ' ').trim(), max);
 const optional = (value: unknown, max: number) => value === undefined || value === null ? undefined : oneLine(value, max) || undefined;
 const idOf = (value: unknown) => typeof value === 'string' && /^[\w-]+(?::[\w-]+)?$/.test(value) && value.length <= 300 ? value : undefined;
 const compact = <T extends Record<string, unknown>>(value: T) => Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T;

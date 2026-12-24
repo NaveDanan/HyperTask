@@ -72,6 +72,12 @@ it('trims a description to what HyperTask holds, by bytes as well as characters'
   expect(new TextEncoder().encode(sent).length).toBeLessThanOrEqual(10_000);
   expect(sent.length).toBeGreaterThan(3300);
   expect(sent).toBe('中'.repeat(sent.length));
+  // An emoji at the character limit is left out whole, never cut in half.
+  invoke.mockResolvedValueOnce({ applied: [{ index: 0, id: 'v:1' }], failed: [] });
+  await addTasks([{ title: 'T'.repeat(299) + '😀', description: 'a'.repeat(3999) + '😀' }]);
+  const change = invoke.mock.calls.at(-1)![1].changes[0] as { title: string; description: string };
+  expect(change.description).toBe('a'.repeat(3999));
+  expect(change.title).toBe('T'.repeat(299));
 });
 
 it('treats a batch that ran out of time as possibly made', async () => {

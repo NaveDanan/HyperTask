@@ -315,7 +315,9 @@ export function createHyperAppData(services: HyperAppServices, backendFor: (user
           // The end is fixed here (one hour later, or the same day), so the card shows the end that is stored. createEvent
           // stores an all-day end that falls on a later midnight as its last day; the card shows that day.
           // A timed event that ends as it starts is made an hour long, as HyperTask's calendar would show it anyway.
-          let end = change.end !== undefined && (allDay || Date.parse(change.end) > Date.parse(change.start)) ? change.end
+          // Compared in whole seconds, as HyperTask stores them.
+          const seconds = (iso: string) => Math.floor(Date.parse(iso) / 1000);
+          let end = change.end !== undefined && (allDay || seconds(change.end) > seconds(change.start)) ? change.end
             : new Date(Date.parse(change.start) + (allDay ? 0 : 3_600_000)).toISOString();
           if (allDay && format(new Date(end), 'yyyy-MM-dd') > format(new Date(change.start), 'yyyy-MM-dd')) end = allDayEnd(end);
           const event = { title: change.title, start: change.start, end, allDay, ...(change.description !== undefined ? { description: change.description } : {}) };
