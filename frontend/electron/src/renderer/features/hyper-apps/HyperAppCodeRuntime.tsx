@@ -202,7 +202,7 @@ export function HyperAppCodeRuntime({ source, session, locale, streaming, writab
   return <div className="ha-code-app" inert={streaming}>
     <div className="ha-row">{kit===1&&/\bhyper\s*\.\s*files\b/.test(source) && <button onClick={() => picker.current?.click()} disabled={!writable || session.files.working}>{tr('hyperApps.addAppFiles')}</button>}
       {(error || session.files.error) && <span role="alert">{error || tr('hyperApps.' + session.files.error)}</span>}</div>
-    {app && <HyperAppConsent appName={app.name} state={capability} answer={value => forwarder.current?.answer(value)} />}
+    {app && <HyperAppConsent appName={app.name} state={capability} answer={value => forwarder.current?.answer(value)} cancel={id => forwarder.current?.cancel(id)} />}
     <input ref={picker} type="file" multiple accept={hyperAppAccept} hidden onChange={async event => {
       const input = event.target; fail('');
       if (input.files && !await current.current.files.add(Array.from(input.files))) fail(tr('hyperApps.storageFailed'));

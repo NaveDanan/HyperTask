@@ -21,7 +21,8 @@ const FORMULA = /^[\s\uFEFF]*[=+@-]|^[\t\r\n]|^sep\s*=/i, NUMBER = /^-(?:\d+(?:\
  */
 export function hyperAppSafeTsv(source: string) {
   const bom = source.startsWith('\uFEFF') ? '\uFEFF' : '';
-  const cells = /(?:"((?:[^"]|"")*)"(?=[\t\r\n]|$)|([^\t\r\n]*))(\r\n|[\t\r\n]|$)/y;
+  // `[^"]*(?:""[^"]*)*`, not `(?:[^"]|"")*`: the same cells, without a backtracking frame per character.
+  const cells = /(?:"([^"]*(?:""[^"]*)*)"(?=[\t\r\n]|$)|([^\t\r\n]*))(\r\n|[\t\r\n]|$)/y;
   const output = [bom];
   for (let at = bom.length; at < source.length;) {
     cells.lastIndex = at;

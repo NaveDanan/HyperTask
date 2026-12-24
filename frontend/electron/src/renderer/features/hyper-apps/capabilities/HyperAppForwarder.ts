@@ -13,7 +13,8 @@ export interface HyperAppIdentity {
 export interface HyperAppForwarderState {
   ask?: { id: string; card: HyperAppCard };
   /** Work the person may be waiting for: a capability's label, or bytes on their way. */
-  progress?: { label: HyperAppText; fraction?: number };
+  /** The newest call in progress; `id` lets the bar cancel it. */
+  progress?: { id: string; label: HyperAppText; fraction?: number };
 }
 export interface HyperAppForwarderOptions {
   api: Pick<HyperAppsApi, 'capability' | 'onCapability'>;
@@ -105,8 +106,8 @@ export class HyperAppForwarder {
 
   private emit() {
     if (this.closed) return;
-    const progress = [...this.progress.values()].at(-1);
-    this.options.onState({ ask: this.ask, progress });
+    const last = [...this.progress].at(-1);
+    this.options.onState({ ask: this.ask, progress: last && { id: last[0], ...last[1] } });
   }
 
   private reply(id: string, result: { ok: true; value: unknown } | { ok: false; error: string }) {

@@ -11,6 +11,7 @@ import type { HyperAppServices } from './HyperAppMain';
 const electron = vi.hoisted(() => ({ downloads: '', userData: '', showSaveDialog: vi.fn() }));
 vi.mock('electron', () => ({ app: { getPath: (name: string) => name === 'userData' ? electron.userData : electron.downloads }, dialog: { showSaveDialog: electron.showSaveDialog } }));
 const { hyperAppFilesMain, hyperAppSafeTsv, hyperAppSaveCopy } = await import('./HyperAppFiles');
+const { hyperBotSafeCsv } = await import('../HyperBotSpreadsheetSafety');
 
 let dir: string, out: string, support: string;
 beforeEach(async () => {
@@ -79,6 +80,12 @@ describe('hyperAppSaveCopy', () => {
     // A UTF-8 byte order mark is kept.
     await hyperAppSaveCopy(await staged('\uFEFFa,=1\n'), path.join(out, 'b.csv'), [support], signal());
     expect(await fsp.readFile(path.join(out, 'b.csv'), 'utf8')).toBe("\uFEFFa,'=1\n");
+  });
+
+  it('guards a quoted cell of ten million characters without running out of stack', () => {
+    const long = 'a'.repeat(10_000_000);
+    expect(hyperAppSafeTsv('"=' + long + '"\tb').length).toBe(long.length + 6);
+    expect(hyperBotSafeCsv('"=' + long + '",b').length).toBe(long.length + 4);
   });
 
   it('writes nothing once the call was cancelled', async () => {

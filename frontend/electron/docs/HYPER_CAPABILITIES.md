@@ -101,7 +101,7 @@ dialog, the network, a worker) and before every side effect.
 |---|---|
 | `{ask:'never', gesture:{ms, on:'call'}}` | asks nothing; refuses with `needsClick` unless the person clicked in the app within `ms` |
 | `{ask:'once', grant, label, card, gesture?}` | asks once per app with `card`; stores the answer under `grant` (`label` names it in the access panel) |
-| `{ask:'every', card, gesture?}` | asks with `card` for every call |
+| `{ask:'every', card, gesture?, share?}` | asks with `card` for every call; calls waiting with the same `share` key share one card and its answer, and nothing is stored |
 
 `gesture.on: 'call'` requires the recent click for every call; `'prompt'` only when a question would be shown.
 A click, Enter or Space, or a file dropped on the app counts; only events the browser marks as the person's do.
@@ -236,7 +236,9 @@ A capability adds its own codes freely (`throw new HyperAppError('dbFull')`).
 The access panel (the shield button on an app) lists what the app may do, the disk it uses, the answers it was given
 with Remove access / Ask again (answers given while editing are marked as not saved yet, and the panel is open while
 editing too), and each capability's `panel` rows. The consent bar above the frame shows one question
-at a time per app, with buttons that ignore clicks for the first 600 ms.
+at a time per app, with buttons that ignore clicks for the first 600 ms. While a call shows progress there, the bar
+offers Cancel, which stops that call as the app's own cancel would. A notification for an app in another workspace
+says which workspace holds it instead of opening it.
 
 ## 11. Capabilities
 

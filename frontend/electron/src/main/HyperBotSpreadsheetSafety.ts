@@ -11,7 +11,8 @@ export function hyperBotSafeFormula(source: string) {
 
 export function hyperBotSafeCsv(source: string) {
   if (!source) return '';
-  const cells = /(?:"((?:[^"]|"")*)"|([^",\r\n]*))([,\r\n]|$)/y;
+  // Unrolled (`[^"]*(?:""[^"]*)*`): a long quoted cell must not run the regex out of stack.
+  const cells = /(?:"([^"]*(?:""[^"]*)*)"|([^",\r\n]*))([,\r\n]|$)/y;
   const output: string[] = [];
   let at = source.startsWith('\uFEFF') ? 1 : 0;
   while (at < source.length) {

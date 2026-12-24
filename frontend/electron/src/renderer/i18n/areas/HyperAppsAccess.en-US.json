@@ -28,7 +28,9 @@
       "saveFilesFirst": "Save files first",
       "saveFilesFailed": "Some files were not saved. Check them before you delete this app.",
       "actionFailed": "That did not work. Try again.",
-      "unsaved": "Not saved yet"
+      "unsaved": "Not saved yet",
+      "otherWorkspace": "This app is in the {workspace} workspace. Switch to it to open the app.",
+      "otherWorkspaceUnnamed": "This app is in another workspace. Switch to it to open the app."
     }
   }
 }
