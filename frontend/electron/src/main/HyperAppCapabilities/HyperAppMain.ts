@@ -32,6 +32,12 @@ export interface HyperAppStore {
   accountDir: string;
 }
 
+/** What lifecycle hooks and `act` get: the app's store, and events to its open sessions. */
+export interface HyperAppHooked extends HyperAppStore {
+  /** Sends an event to every open session of this app (`hyper.on(event, ...)`). */
+  emit(event: string, data: unknown): void;
+}
+
 export interface HyperAppCall extends HyperAppStore {
   sessionId: string;
   /** The bridge method, for example `files.save`. */
@@ -73,21 +79,21 @@ export interface HyperAppHandler<A> {
 export interface HyperAppMain<M extends Record<string, HyperAppMethodSpec> = Record<string, HyperAppMethodSpec>> {
   handlers: { [K in keyof M]: HyperAppHandler<z.output<M[K]['args']>> };
   /** Save app: make the draft's state the app's. Safe to retry. Closes its own open handles first. */
-  commit?(app: HyperAppStore): Promise<void>;
+  commit?(app: HyperAppHooked): Promise<void>;
   /** Cancel: drop the draft's state (the core deletes `app.draft` afterwards). */
-  discard?(app: HyperAppStore): Promise<void>;
+  discard?(app: HyperAppHooked): Promise<void>;
   /** Whether the draft holds changes not saved yet. */
   dirty?(app: HyperAppStore): Promise<boolean>;
   /** The app was deleted: remove state kept outside `app.dir` (the core moves `app.dir` away). */
-  forget?(app: HyperAppStore): Promise<void>;
+  forget?(app: HyperAppHooked): Promise<void>;
   /** Bytes on disk. */
   usage?(app: HyperAppStore): Promise<number>;
   /** A stored grant was revoked in the access panel. */
-  revoked?(app: HyperAppStore, grant: string): Promise<void>;
-  /** This capability's rows in the access panel. */
-  panel?(app: HyperAppStore): Promise<HyperAppPanelRow[]>;
+  revoked?(app: HyperAppHooked, grant: string): Promise<void>;
+  /** This capability's rows in the access panel, in the panel's language. */
+  panel?(app: HyperAppStore, locale: 'he' | 'en-US'): Promise<HyperAppPanelRow[]>;
   /** A panel row action or choice. */
-  act?(app: HyperAppStore, row: string, action: string, value?: string): Promise<void>;
+  act?(app: HyperAppHooked, row: string, action: string, value?: string): Promise<void>;
   /** An account is signed in (also after a failed switch). */
   start?(account: { dir: string }): void;
   /** Quit or account switch. */

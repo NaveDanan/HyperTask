@@ -43,11 +43,12 @@ export function hyperAppClient(channel: string, hostOrigin: string, extend?: (ap
     const keyGetter = Object.getOwnPropertyDescriptor(KeyboardEvent.prototype, 'key')?.get;
     const key = (keyGetter ? Function.prototype.call.bind(keyGetter) : (event: Event) => (event as KeyboardEvent).key) as (event: Event) => string;
     let last = 0;
-    const press = (event: Event, keyboard: boolean) => {
-      if (!event.isTrusted || (keyboard && key(event) !== 'Enter' && key(event) !== ' ') || Date.now() - last < 50) return;
-      last = Date.now(); send(keyboard ? 'keydown' : 'pointerdown');
+    const press = (event: Event, kind: 'pointerdown' | 'keydown' | 'drop') => {
+      if (!event.isTrusted || (kind === 'keydown' && key(event) !== 'Enter' && key(event) !== ' ') || Date.now() - last < 50) return;
+      last = Date.now(); send(kind);
     };
-    addEventListener('pointerdown', event => press(event, false), true); addEventListener('keydown', event => press(event, true), true);
+    // A file dropped on the app is the person's act too.
+    for (const kind of ['pointerdown', 'keydown', 'drop'] as const) addEventListener(kind, event => press(event, kind), true);
   }
   const pending = new Map<string, { resolve: (value: any) => void; reject: (error: Error) => void; onEvent?: (data: unknown) => void }>();
   Object.defineProperty(window, '__hyperPendingCalls', { get: () => pending.size });

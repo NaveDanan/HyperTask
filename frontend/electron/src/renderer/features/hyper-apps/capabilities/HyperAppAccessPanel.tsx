@@ -16,18 +16,24 @@ export function HyperAppAccessPanel({ appId, workspaceId, appName, linked, close
   const locale = useI18nStore(s => s.locale);
   const [panel, setPanel] = useState<HyperAppPanel>();
   const [failed, setFailed] = useState(false);
+  const [actionFailed, setActionFailed] = useState(false);
   const [working, setWorking] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const api = window.hypertask.hyperApps;
   const load = useCallback(async () => {
-    const result = await api.capability?.({ op: 'panel', appId, workspaceId }).catch(() => undefined);
+    const result = await api.capability?.({ op: 'panel', appId, workspaceId, locale: locale === 'he' ? 'he' : 'en-US' }).catch(() => undefined);
     if (result?.ok) { setPanel(result.value as HyperAppPanel); setFailed(false); } else setFailed(true);
-  }, [appId, workspaceId]);
+  }, [appId, workspaceId, locale]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { const element = dialog.current; if (element && !element.open) element.showModal(); }, []);
   const run = async (op: Parameters<NonNullable<typeof api.capability>>[0]) => {
     setWorking(true);
-    try { const result = await api.capability?.(op).catch(() => undefined); if (!result?.ok) setFailed(true); await load(); }
+    try {
+      const result = await api.capability?.(op).catch(() => undefined);
+      // Set apart from the read: the reload that follows must not clear it.
+      setActionFailed(!result?.ok);
+      await load();
+    }
     finally { setWorking(false); }
   };
   const online = panel?.grants.some(grant => grant.grant.startsWith('net:') && grant.state === 'allow');
@@ -47,12 +53,13 @@ export function HyperAppAccessPanel({ appId, workspaceId, appName, linked, close
       {!online && <li>{tr('hyperApps.access.offline')}</li>}
     </ul>
     {failed && <p role="alert">{tr('hyperApps.access.failed')}</p>}
+    {actionFailed && !failed && <p role="alert">{tr('hyperApps.access.actionFailed')}</p>}
     {panel && <>
       <p className="ha-row ha-muted"><HardDrive aria-hidden="true" />{tr('hyperApps.access.used', { namedArgs: { used: hyperAppBytesText(panel.usage, locale) } })}</p>
       <h3>{tr('hyperApps.access.answers')}</h3>
       {panel.grants.length ? <ul className="ha-cap-rows">{panel.grants.map(grant => <li key={grant.grant} className="ha-row">
         <span className="grow"><bdi>{hyperAppText(tr, grant.label) || grant.grant}</bdi>
-          <small> · {tr(grant.state === 'allow' ? 'hyperApps.access.allowed' : 'hyperApps.access.notAllowed')}</small></span>
+          <small> · {tr(grant.state === 'allow' ? 'hyperApps.access.allowed' : 'hyperApps.access.notAllowed')}{grant.draft && <> · {tr('hyperApps.access.unsaved')}</>}</small></span>
         <button disabled={working} onClick={() => void run({ op: 'revoke', appId, workspaceId, grant: grant.grant })}>{tr(grant.state === 'allow' ? 'hyperApps.access.revoke' : 'hyperApps.access.askAgain')}</button>
       </li>)}</ul> : <p className="ha-muted">{tr('hyperApps.access.noAnswers')}</p>}
       {panel.sections.map(section => <section key={section.capability}>

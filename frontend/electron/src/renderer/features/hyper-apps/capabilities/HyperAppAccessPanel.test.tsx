@@ -36,3 +36,24 @@ it('lists stored answers, removes one through main, and follows any close of the
     expect(close).toHaveBeenCalled();
   } finally { await act(async () => root.unmount()); container.remove(); }
 });
+
+it('keeps a failed action in view after the reload, marks answers not saved yet, and asks in its language', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const panel = { usage: 0, grants: [{ grant: 'ai', state: 'deny', at: 1, label: { key: 'hyperApps.cap.ai.name' }, draft: true }],
+    sections: [{ capability: 'files', rows: [{ id: 'r', label: { key: 'hyperApps.test.row' }, actions: [{ id: 'go', label: { key: 'hyperApps.test.go' } }] }] }] };
+  const capability = vi.fn(async (op: { op: string }) => op.op === 'panel' ? { ok: true, value: panel } : { ok: false, error: 'unsupportedType' });
+  vi.stubGlobal('hypertask', { hyperApps: { capability } });
+  const container = document.createElement('div'); document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<HyperAppAccessPanel appId="app" workspaceId="ws" appName="Budget" linked={false} close={() => {}} />));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(capability).toHaveBeenCalledWith({ op: 'panel', appId: 'app', workspaceId: 'ws', locale: 'en-US' });
+    const dialog = container.querySelector('dialog')!;
+    expect(dialog.textContent).toContain('hyperApps.access.unsaved');
+    const go = [...dialog.querySelectorAll('button')].find(button => button.textContent?.includes('hyperApps.test.go'))!;
+    await act(async () => { go.click(); await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(capability.mock.calls.filter(([op]) => op.op === 'panel')).toHaveLength(2);
+    expect(dialog.querySelector('[role=alert]')?.textContent).toBe('«hyperApps.access.actionFailed»');
+  } finally { await act(async () => root.unmount()); container.remove(); }
+});

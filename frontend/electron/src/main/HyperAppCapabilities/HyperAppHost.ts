@@ -7,13 +7,13 @@ import { z } from 'zod';
 import {
   HYPER_APP_DEFAULT_JSON_BYTES, HYPER_APP_DEFAULT_TIMEOUT_MS, HYPER_APP_MESSAGE_BYTES, HYPER_APP_SLICE_BYTES, HyperAppBytes, HyperAppError,
   type HyperAppBlobRef, type HyperAppCallReply, type HyperAppCapabilityEvent, type HyperAppCapabilityId, type HyperAppCard, type HyperAppContract,
-  type HyperAppMethodSpec, type HyperAppMode, type HyperAppPanel,
+  type HyperAppGrantView, type HyperAppMethodSpec, type HyperAppMode, type HyperAppPanel,
 } from '@shared/HyperAppCapabilities/HyperAppCapability';
 import { HyperAppsChannel } from '@shared/HyperApps';
 import { WorkspaceLatestPBSchema } from '@shared/protobuf/hyper-folder/workspace_pb';
 import { UserProfilePBSchema } from '@shared/protobuf/hyper-user/user_profile_pb';
 import { HyperAppGrants, hyperAppRetry, type HyperAppGrant } from './HyperAppGrants';
-import type { HyperAppCall, HyperAppHandler, HyperAppMain, HyperAppModule, HyperAppNeed, HyperAppServices, HyperAppStore } from './HyperAppMain';
+import type { HyperAppCall, HyperAppHandler, HyperAppHooked, HyperAppMain, HyperAppModule, HyperAppNeed, HyperAppServices, HyperAppStore } from './HyperAppMain';
 import { HyperAppTransfer, type HyperAppTransferLimits } from './HyperAppTransfer';
 
 export const HyperAppCapabilityChannel = { invoke: HyperAppsChannel.capability, event: HyperAppsChannel.capabilityEvent } as const;
@@ -78,7 +78,8 @@ const OpSchema = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('put'), session: uuid, upload: uuid.optional(), type: z.string().max(200), bytes: z.instanceof(Uint8Array) }),
   z.strictObject({ op: z.literal('release'), session: uuid, uploads: z.array(uuid).max(64) }),
   z.strictObject({ op: z.literal('read'), session: uuid, handle: uuid, offset: z.number().int().min(0) }),
-  z.strictObject({ op: z.enum(['commit', 'discard', 'forget', 'panel']), appId: uuid, workspaceId: workspace }),
+  z.strictObject({ op: z.enum(['commit', 'discard', 'forget']), appId: uuid, workspaceId: workspace }),
+  z.strictObject({ op: z.literal('panel'), appId: uuid, workspaceId: workspace, locale: z.enum(['he', 'en-US']).optional() }),
   z.strictObject({ op: z.literal('revoke'), appId: uuid, workspaceId: workspace, grant: z.string().min(1).max(300) }),
   z.strictObject({ op: z.literal('act'), appId: uuid, workspaceId: workspace, capability: z.string().max(40), row: z.string().max(300), action: z.string().max(80), value: z.string().max(2000).optional() }),
 ]);
@@ -155,6 +156,8 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
 
   const send = (sender: HyperAppSender, event: HyperAppCapabilityEvent) => { if (!sender.isDestroyed()) sender.send(HyperAppCapabilityChannel.event, event); };
   const sessionsOf = (app: AppState) => [...sessions.values()].filter(session => session.app === app);
+  const emitTo = (app: AppState, name: string, data: unknown) => { for (const other of sessionsOf(app)) send(other.sender, { type: 'event', session: other.id, event: name, data }); };
+  const hooked = (app: AppState): HyperAppHooked => ({ ...app.store, emit: (name, data) => emitTo(app, name, data) });
   const callsOf = (app: AppState) => sessionsOf(app).flatMap(session => [...session.calls.values()]);
 
   async function storedGrants(app: AppState, mode: HyperAppMode): Promise<Map<string, HyperAppGrant>> {
@@ -182,6 +185,7 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
     if (session.closed) return;
     session.closed = true;
     sessions.delete(session.id);
+    send(session.sender, { type: 'closed', session: session.id });
     session.controller.abort(new HyperAppError('cancelled'));
     for (const ask of session.asks.values()) ask.resolve('dismiss');
     await session.transfer.close();
@@ -223,7 +227,7 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
 
   function discardDraft(app: AppState) {
     return endDraft(app, async () => {
-      for (const { main } of modules) await main.discard?.(app.store).catch(error => log('discard failed', error));
+      for (const { main } of modules) await main.discard?.(hooked(app)).catch(error => log('discard failed', error));
       // A new map: a handler still holding the old one cannot write into the next draft.
       app.draftGrants.clear(); app.memory = new Map();
       await hyperAppRetry(() => fsp.rm(app.store.draft, { recursive: true, force: true })).catch(() => {});
@@ -237,7 +241,7 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
     for (const session of sessionsOf(app)) await closeSession(session);
     await fsp.mkdir(app.store.dir, { recursive: true });
     await fsp.writeFile(path.join(app.store.dir, '.deleted'), String(Date.now()));
-    for (const { main } of modules) await main.forget?.(app.store);
+    for (const { main } of modules) await main.forget?.(hooked(app));
     app.draftGrants.clear(); app.memory = new Map();
     await hyperAppRetry(() => fsp.rm(app.store.draft, { recursive: true, force: true })).catch(() => {});
     const target = path.join(trash, randomUUID());
@@ -415,7 +419,7 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
         ...app.store, sessionId: session.id, name: op.method, appName: session.appName, locale: session.locale, mode: op.mode, workspaceId: session.workspaceId,
         tmp: session.tmp, signal, memory: op.mode === 'draft' ? app.memory : new Map(),
         progress: update => { if (!signal.aborted) send(session.sender, { type: 'progress', session: session.id, id: op.id, fraction: update.fraction, label: update.label, data: update.data }); },
-        emit: (name, data) => { for (const other of sessionsOf(app)) send(other.sender, { type: 'event', session: other.id, event: name, data }); },
+        emit: (name, data) => emitTo(app, name, data),
         granted: prefix => [...held].filter(([grant, value]) => grant.startsWith(prefix) && value.state === 'allow').map(([grant]) => grant),
         usage: () => usage(app.store),
       };
@@ -529,7 +533,7 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
       case 'commit': {
         const app = await appFor(op);
         await withLock(app, () => endDraft(app, async () => {
-          for (const { main } of modules) await main.commit?.(app.store);
+          for (const { main } of modules) await main.commit?.(hooked(app));
           if (app.draftGrants.size) await grants.update(app.store.dir, Object.fromEntries(app.draftGrants));
           app.draftGrants.clear(); app.memory = new Map();
           await hyperAppRetry(() => fsp.rm(app.store.draft, { recursive: true, force: true })).catch(() => {});
@@ -542,9 +546,12 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
       case 'panel': {
         const app = await appFor(op);
         const stored = await grants.read(app.store.dir);
-        const panel: HyperAppPanel = { usage: await usage(app.store), grants: Object.entries(stored).map(([grant, value]) => ({ grant, ...value })), sections: [] };
+        // An answer given while editing replaces the stored one until Save app or Cancel.
+        const listed: HyperAppGrantView[] = Object.entries(stored).filter(([grant]) => !app.draftGrants.has(grant)).map(([grant, value]) => ({ grant, ...value }));
+        for (const [grant, value] of app.draftGrants) listed.push({ grant, ...value, draft: true });
+        const panel: HyperAppPanel = { usage: await usage(app.store), grants: listed, sections: [] };
         for (const { contract, main } of modules) if (main.panel) {
-          const rows = await main.panel(app.store).catch(error => { log('panel failed', error); return []; });
+          const rows = await main.panel(app.store, op.locale ?? 'en-US').catch(error => { log('panel failed', error); return []; });
           if (rows.length) panel.sections.push({ capability: contract.id, rows });
         }
         return panel;
@@ -554,7 +561,7 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
         await grants.update(app.store.dir, { [op.grant]: null });
         app.draftGrants.delete(op.grant);
         for (const running of callsOf(app)) if (running.grant === op.grant) running.controller.abort(new HyperAppError('denied'));
-        for (const { main } of modules) await main.revoked?.(app.store, op.grant).catch(error => log('revoke failed', error));
+        for (const { main } of modules) await main.revoked?.(hooked(app), op.grant).catch(error => log('revoke failed', error));
         await updateDirty(app);
         return true;
       }
@@ -562,7 +569,7 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
         const app = await appFor(op);
         const module = modules.find(item => item.contract.id === op.capability);
         if (!module?.main.act) throw new HyperAppError('unavailable');
-        await module.main.act(app.store, op.row, op.action, op.value);
+        await module.main.act(hooked(app), op.row, op.action, op.value);
         return true;
       }
     }
@@ -614,7 +621,7 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
           // Save app, Cancel or Delete already running on it finishes first; queued ones see `retired` and do not run.
           while (app.lock) await app.lock;
           app.drafters.clear(); app.draftGrants.clear(); app.memory = new Map();
-          for (const { main } of modules) await main.discard?.(app.store).catch(error => log('discard failed', error));
+          for (const { main } of modules) await main.discard?.(hooked(app)).catch(error => log('discard failed', error));
           await hyperAppRetry(() => fsp.rm(app.store.draft, { recursive: true, force: true })).catch(() => {});
         }
       });

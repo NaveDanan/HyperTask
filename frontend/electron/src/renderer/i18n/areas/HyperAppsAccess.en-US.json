@@ -25,7 +25,10 @@
       "button": "Access",
       "removed": "This app was removed.",
       "openBlocked": "Save or cancel your changes before opening another app.",
-      "saveFilesFirst": "Save files first"
+      "saveFilesFirst": "Save files first",
+      "saveFilesFailed": "Some files were not saved. Check them before you delete this app.",
+      "actionFailed": "That did not work. Try again.",
+      "unsaved": "Not saved yet"
     }
   }
 }

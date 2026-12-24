@@ -300,6 +300,18 @@ describe('HyperAppForwarder', () => {
     expect(t.ops('close')).toEqual([{ op: 'close', session: 's7' }]);
   });
 
+  it('opens a new session after main closed the old one', async () => {
+    let next = 0;
+    const { forwarder, ops, emit, replies } = setup({ handle: op => op.op === 'open' ? { ok: true, value: { session: 's' + ++next } } : undefined });
+    await forwarder.call(request('files.save'));
+    emit({ type: 'closed', session: 's2' });
+    emit({ type: 'closed', session: 's1' });
+    await forwarder.call(request('files.save'));
+    expect(ops('open')).toHaveLength(2);
+    expect(ops('call').map(op => (op as { session: string }).session)).toEqual(['s1', 's2']);
+    expect(replies().map(reply => reply.ok)).toEqual([true, true]);
+  });
+
   it('sends the press age from when the app asked, not from after the upload', async () => {
     let age = 50_000;
     const t = setup({ slice: 2, gestureAge: () => age, handle: op => { if (op.op === 'put') age = 10; return undefined; } });
