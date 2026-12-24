@@ -76,6 +76,8 @@ describe('user messages', () => {
     expect(text).toContain('"Hithere"');
     expect(text).not.toMatch(/\p{Default_Ignorable_Code_Point}/u);
     expect(text).toContain('<p> "Hithere" at App.tsx:2.');
+    // Only the text the Point chip shows in full.
+    expect(hyperTheatreUserMessage({ ...input, focus: { at: 'App.tsx:2', tag: 'button', text: 'Save '.padEnd(40, '.') + 'saved data' } }, {})).not.toContain('saved data');
   });
   it('names the storage keys a revision must keep', () => {
     const text = hyperTheatreUserMessage(input, {}, { files: { 'App.tsx': 'x\n' }, keys: ['books', 'goal'] });

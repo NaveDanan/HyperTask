@@ -2,7 +2,7 @@ import type { HyperAppRequest } from '@shared/HyperApps';
 import { HYPER_APP_COLORS, HYPER_APP_ICONS_APP } from '@shared/HyperAppKitManifest';
 import { HYPER_THEATRE_MANIFEST } from '@shared/HyperTheatre/HyperTheatreManifest';
 import { hyperAppPromptRules } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
-import { HYPER_THEATRE_ERROR_CHARS, hyperTheatreVisibleText } from '@shared/HyperTheatre/HyperTheatreMessages';
+import { HYPER_THEATRE_ERROR_CHARS, HYPER_THEATRE_FOCUS_CHARS, hyperTheatreVisibleText } from '@shared/HyperTheatre/HyperTheatreMessages';
 import { HYPER_THEATRE_WORLDS, type HyperTheatreFinding, type HyperTheatreWorldId } from '@shared/HyperTheatre/HyperTheatreContract';
 import type { HyperTheatreBlock, HyperTheatreHeader } from './HyperTheatreProtocol';
 
@@ -229,7 +229,7 @@ export function hyperTheatreUserMessage(input: HyperAppRequest, data: HyperTheat
     : 'NEW APP: write the whole app, starting with the <app> header.';
   // What the app wrote reaches the model only as text the person could see.
   const errors = (input.errors ?? []).map(error => hyperTheatreVisibleText(error, HYPER_THEATRE_ERROR_CHARS)).filter(Boolean);
-  const focus = input.focus && { at: hyperTheatreVisibleText(input.focus.at, 200), tag: hyperTheatreVisibleText(input.focus.tag, 40), text: hyperTheatreVisibleText(input.focus.text, 200) };
+  const focus = input.focus && { at: hyperTheatreVisibleText(input.focus.at, 200), tag: hyperTheatreVisibleText(input.focus.tag, 40), text: hyperTheatreVisibleText(input.focus.text, HYPER_THEATRE_FOCUS_CHARS) };
   const payload = json({
     request: input.request, language, recentRequests: input.history?.slice(-5), linked: input.linked,
     assets: data.assets, textExtracts: data.textExtracts?.length ? data.textExtracts : undefined,

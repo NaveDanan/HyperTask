@@ -26,7 +26,7 @@ import { HyperAppConstructionPanel, type HyperAppConstructionFile } from './Hype
 import { HyperTheatreStage } from '@/features/hyper-theatre/HyperTheatreStage';
 import { HyperTheatreToolbar } from '@/features/hyper-theatre/HyperTheatreToolbar';
 import { HyperTheatreChips } from '@/features/hyper-theatre/HyperTheatreChips';
-import { HYPER_THEATRE_REVISES, hyperTheatreRestyle, hyperTheatreStyle, type HyperTheatreFocus } from '@/features/hyper-theatre/HyperTheatreStudio';
+import { HYPER_THEATRE_REVISES, hyperTheatreFocus, hyperTheatreRestyle, hyperTheatreStyle, type HyperTheatreFocus } from '@/features/hyper-theatre/HyperTheatreStudio';
 import type { HyperTheatreWorldId } from '@shared/HyperTheatre/HyperTheatreContract';
 import { HyperAppAccessPanel } from './capabilities/HyperAppAccessPanel';
 import { hyperAppTakeOpen, useHyperAppOpenRequest } from './capabilities/HyperAppOpenRequest';
@@ -434,7 +434,7 @@ function HyperAppStudio({ scope, workspaceId, initial, template, home, persist, 
             {theatre ? <HyperTheatreStage app={{ id: initial.id, name: program.name, workspaceId, mode: busy || preview ? 'preview' : editing ? 'draft' : 'saved', draft: draftRound }} streaming={busy} writable={!busy && !preview} source={program.source} locale={locale}
               session={{ project, files, data: busy || preview ? draft.current.data : app.data, change }}
               picking={picking && styling} onPickEnd={() => setPicking(false)}
-              onPicked={picked => { setFocus(picked); setPicking(false); setPromptFocus(value => value + 1); }}
+              onPicked={picked => { setFocus(hyperTheatreFocus(picked)); setPicking(false); setPromptFocus(value => value + 1); }}
               onFix={HYPER_THEATRE_REVISES && !busy && !preview ? fix : undefined}
               toolbar={style && <HyperTheatreToolbar style={style} picking={picking}
                 onWorld={world => restyle({ world })} onHue={hue => restyle({ hue })} onPick={HYPER_THEATRE_REVISES ? setPicking : undefined} />} />

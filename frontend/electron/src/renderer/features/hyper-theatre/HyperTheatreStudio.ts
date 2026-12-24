@@ -2,7 +2,7 @@ import type { CSSProperties } from 'react';
 import { hyperParseAppCode } from '@shared/HyperAppCode';
 import type { HyperAppRequest } from '@shared/HyperApps';
 import { HYPER_THEATRE_DEFAULT_WORLD, type HyperTheatreWorldId } from '@shared/HyperTheatre/HyperTheatreContract';
-import { HYPER_THEATRE_ERROR_CHARS, HYPER_THEATRE_ERROR_LIMIT, hyperTheatreVisibleText } from '@shared/HyperTheatre/HyperTheatreMessages';
+import { HYPER_THEATRE_ERROR_CHARS, HYPER_THEATRE_ERROR_LIMIT, HYPER_THEATRE_FOCUS_CHARS, hyperTheatreVisibleText } from '@shared/HyperTheatre/HyperTheatreMessages';
 import { HYPER_THEATRE_WORLD } from '@shared/HyperTheatre/HyperTheatreWorlds';
 
 /** Pure studio helpers for HyperTheatre (hyper-app-code version 3) apps. No React, no runtime imports. */
@@ -37,7 +37,12 @@ export function hyperTheatreRestyle(source: string, change: { world?: HyperTheat
 }
 
 /** "App.tsx:31 · button "Add"" — the composer chip for a pointed element. */
-export function hyperTheatreFocusLabel(focus: HyperTheatreFocus, max = 40): string {
+/** What Point keeps of a picked element: only text the chip shows in full, since all of it goes with the request. */
+export function hyperTheatreFocus(picked: HyperTheatreFocus): HyperTheatreFocus {
+  return { at: hyperTheatreVisibleText(picked.at, 200), tag: hyperTheatreVisibleText(picked.tag, 40), text: hyperTheatreVisibleText(picked.text, HYPER_THEATRE_FOCUS_CHARS) };
+}
+
+export function hyperTheatreFocusLabel(focus: HyperTheatreFocus, max = HYPER_THEATRE_FOCUS_CHARS): string {
   const text = focus.text.replace(/\s+/g, ' ').trim();
   const short = text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text;
   return [focus.at, focus.tag].filter(Boolean).join(' · ') + (short ? ` "${short}"` : '');
