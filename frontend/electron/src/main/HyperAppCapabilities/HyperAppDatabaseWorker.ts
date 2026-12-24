@@ -579,6 +579,7 @@ export type HyperDbRequest =
   | { op: 'swap'; from: string; to: string }
   | { op: 'remove' | 'info' | 'size'; file: string }
   | { op: 'removeUnder'; dir: string }
+  | { op: 'drop'; file: string; dir: string }
   | { op: 'closeAll' };
 
 export function hyperDbHandle(engine: HyperAppDatabaseEngine, request: HyperDbRequest): unknown {
@@ -595,6 +596,8 @@ export function hyperDbHandle(engine: HyperAppDatabaseEngine, request: HyperDbRe
     case 'info': return engine.info(request.file);
     case 'size': return engine.size(request.file);
     case 'removeUnder': engine.removeUnder(request.dir); return true;
+    // The saved file and every draft or preview copy in one step, so a Save app between them cannot bring data back.
+    case 'drop': engine.remove(request.file); engine.removeUnder(request.dir); return true;
     case 'closeAll': engine.closeAll(); return true;
   }
 }

@@ -11,7 +11,7 @@ import { hyperAppMockScript } from '@shared/HyperAppCapabilities/HyperAppCapabil
 import { hyperAppDatabaseMain } from './HyperAppDatabase';
 import { HyperAppDatabaseEngine, HyperDbError, hyperDbStore, type HyperDbTarget } from './HyperAppDatabaseWorker';
 import { createHyperAppHost, type HyperAppIdentity, type HyperAppSender } from './HyperAppHost';
-import type { HyperAppServices } from './HyperAppMain';
+import type { HyperAppCall, HyperAppHooked, HyperAppServices } from './HyperAppMain';
 
 const NOW = Date.UTC(2026, 11, 24, 9, 0, 0);
 let dir: string;
@@ -247,6 +247,25 @@ class FakeSender extends EventEmitter implements HyperAppSender {
   isDestroyed() { return false; }
   changes() { return this.events.filter(event => event.type === 'event' && event.event === 'db.changed').map(event => (event as { data: unknown }).data); }
 }
+
+describe('the main module', () => {
+  it('deletes the data for good even when Save app runs at the same moment', async () => {
+    const main = hyperAppDatabaseMain.create({ supportDirectory: dir } as HyperAppServices);
+    const app = { dir: path.join(dir, 'app'), draft: path.join(dir, 'draft'), emit: () => {} } as unknown as HyperAppHooked;
+    const run = (mode: string, args: unknown) => main.handlers['db.write'].run(args as never, {
+      ...app, mode, sessionId: 's1', signal: new AbortController().signal, emit: () => {},
+    } as unknown as HyperAppCall, undefined);
+    try {
+      await run('saved', { table: 'notes', ops: [{ op: 'add', row: { body: 'saved' } }] });
+      await run('draft', { table: 'notes', ops: [{ op: 'add', row: { body: 'draft' } }] });
+      await main.act!(app, 'data', 'delete');
+      // Delete data is confirmed in the access panel while the editing window clicks Save app.
+      await Promise.all([main.act!(app, 'data', 'confirm'), main.commit!(app)]);
+      expect(existsSync(path.join(app.dir, 'data.db'))).toBe(false);
+      expect(existsSync(path.join(app.draft, 'data.db'))).toBe(false);
+    } finally { main.stop?.(); }
+  });
+});
 
 describe('through the capability host', () => {
   const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 32);

@@ -4,7 +4,7 @@ import { Worker } from 'node:worker_threads';
 import { HyperAppError } from '@shared/HyperAppCapabilities/HyperAppCapability';
 import { HYPER_APP_DB_CHANGED, HYPER_APP_DB_LIMITS, hyperAppDatabase } from '@shared/HyperAppCapabilities/HyperAppDatabaseContract';
 import type { HyperDbLimits, HyperDbRequest, HyperDbTarget } from './HyperAppDatabaseWorker';
-import { hyperAppMain, type HyperAppCall, type HyperAppPanelRow, type HyperAppStore } from './HyperAppMain';
+import { hyperAppMain, type HyperAppCall, type HyperAppHooked, type HyperAppPanelRow, type HyperAppStore } from './HyperAppMain';
 
 /** The saved database of an app, inside its folder (moved away with it on Delete). */
 const SAVED = 'data.db';
@@ -78,12 +78,9 @@ export const hyperAppDatabaseMain = hyperAppMain(hyperAppDatabase, () => {
   const client = new HyperAppDatabaseClient({ ...HYPER_APP_DB_LIMITS }, (message, error) => console.error('[hyper-apps] ' + message, error));
   /** Preview sessions per app (newest last), so an old session's copy can be dropped. */
   const previews = new Map<string, string[]>();
-  /** The newest `emit` of each app, so the access panel's Delete data can tell its open windows. */
-  const emitters = new Map<string, HyperAppCall['emit']>();
   const confirming = new Map<string, number>();
 
   async function target(call: HyperAppCall): Promise<HyperDbTarget> {
-    emitters.set(call.dir, call.emit);
     const base = { mode: call.mode, saved: savedFile(call), draft: draftFile(call) };
     if (call.mode !== 'preview') return base;
     const file = path.join(call.draft, `preview-${call.sessionId}.db`);
@@ -103,7 +100,7 @@ export const hyperAppDatabaseMain = hyperAppMain(hyperAppDatabase, () => {
   }
   const all = { permission: 'silent' as const, draft: 'run' as const, preview: 'run' as const };
   /** Every open window of the app reads its tables again. */
-  const reload = (app: HyperAppStore) => emitters.get(app.dir)?.(HYPER_APP_DB_CHANGED, { table: null });
+  const reload = (app: HyperAppHooked) => app.emit(HYPER_APP_DB_CHANGED, { table: null });
   const dropDraft = async (app: HyperAppStore) => {
     await client.request({ op: 'removeUnder', dir: app.draft });
     previews.delete(app.dir);
@@ -136,9 +133,9 @@ export const hyperAppDatabaseMain = hyperAppMain(hyperAppDatabase, () => {
     },
     dirty: async app => fsp.access(draftFile(app)).then(() => true, () => false),
     async forget(app) {
-      await client.request({ op: 'remove', file: savedFile(app) });
-      await dropDraft(app);
-      emitters.delete(app.dir); confirming.delete(app.dir);
+      await client.request({ op: 'drop', file: savedFile(app), dir: app.draft });
+      previews.delete(app.dir);
+      confirming.delete(app.dir);
     },
     usage: app => client.request<number>({ op: 'size', file: savedFile(app) }),
     async panel(app): Promise<HyperAppPanelRow[]> {
@@ -163,12 +160,12 @@ export const hyperAppDatabaseMain = hyperAppMain(hyperAppDatabase, () => {
       if (action !== 'confirm' || (confirming.get(app.dir) ?? 0) <= Date.now()) throw new HyperAppError('badRequest');
       confirming.delete(app.dir);
       // Everything goes: the saved database, an unsaved draft's copy (Save app would bring it back) and previews.
-      await client.request({ op: 'remove', file: savedFile(app) });
-      await dropDraft(app);
+      await client.request({ op: 'drop', file: savedFile(app), dir: app.draft });
+      previews.delete(app.dir);
       reload(app);
     },
     stop() {
-      previews.clear(); emitters.clear(); confirming.clear();
+      previews.clear(); confirming.clear();
       void client.stop();
     },
   };
