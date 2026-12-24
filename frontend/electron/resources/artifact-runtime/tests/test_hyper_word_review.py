@@ -243,3 +243,34 @@ def test_capital_slot_words_inside_a_sentence_are_a_blank(tmp_path):
     assert [(f["code"], f["value"]) for f in receipt["findings"]] == [
         ("placeholder", "RECIPIENT NAME")
     ]
+
+
+def test_a_hebrew_name_in_an_english_letter_is_not_a_fault(tmp_path):
+    body = _english("I am writing about the annual report and the plan for next year.")
+    source = _letter(tmp_path / "source.docx", [_english("Dear RECIPIENT NAME,"), body])
+    greeting = ([("Dear ", False, None), ("אברהם", True, HE), (",", False, None)], False)
+    candidate = _letter(tmp_path / "candidate.docx", [greeting, body])
+    assert hyper_word_review(candidate, [source], mode="fill")["findings"] == []
+
+
+def test_a_latin_first_line_in_a_hebrew_letter_must_still_be_right_to_left(tmp_path):
+    line = ([("HyperTask ", False, None), ("מאפשרת ניהול משימות ומסמכים", True, HE)], False)
+    candidate = _letter(
+        tmp_path / "candidate.docx", [_hebrew("שלום רב, זהו מכתב בעברית על הדוח השנתי"), line]
+    )
+    assert _codes(hyper_word_review(candidate, [], mode="fill")) == [("fault", "hebrew_paragraph")]
+
+
+def test_headings_and_reference_marks_are_not_blanks(tmp_path):
+    kept = [
+        _english("COMPANY OVERVIEW"),
+        _english("PROJECT TITLE PAGE"),
+        _english("INVOICE DATE"),
+        _english("See the survey [1] and the [Draft] copy."),
+    ]
+    source = _letter(tmp_path / "source.docx", [*kept, _english("RECIPIENT NAME")])
+    candidate = _letter(tmp_path / "candidate.docx", [*kept, _english("Noa Levin")])
+    assert hyper_word_review(candidate, [source], mode="fill")["findings"] == []
+    blanks = ["Dear NAME,", "[Your address]", "SENDER’S FIRST AND LAST NAME"]
+    left = _letter(tmp_path / "left.docx", [_english(line) for line in blanks])
+    assert _codes(hyper_word_review(left, [], mode="fill")) == [("unsure", "placeholder")] * 3

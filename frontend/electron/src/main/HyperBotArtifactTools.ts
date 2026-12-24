@@ -1132,6 +1132,8 @@ export function hyperBotArtifactTools(
             fs.writeFileSync(target, plan.saved.bytes, { mode: 0o600 });
             stagedInputs = [target];
           }
+          // What the owner gave. The read-back compares with this, not with a step in between.
+          const originals = stagedInputs;
 
           const outPath = targetOutputName ? path.join(stagingDir, `out-${targetOutputName}`) : undefined;
           const splitDir = path.join(stagingDir, 'split');
@@ -1230,7 +1232,7 @@ export function hyperBotArtifactTools(
           // Every Word file is read before it is saved. A fault or a failed review marks the file; it never stops the save.
           const review = fileType === 'docx'
             ? await hyperWordReview({
-                bridge, candidate: outPath!, sources: stagedInputs, signal, cwd: stagingDir,
+                bridge, candidate: outPath!, sources: originals, signal, cwd: stagingDir,
                 mode: args.action === 'replace' || args.action === 'rewrite' ? 'fill' : 'keep',
               })
             : undefined;

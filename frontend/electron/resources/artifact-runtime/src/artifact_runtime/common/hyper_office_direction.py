@@ -1075,12 +1075,13 @@ def _paragraph_direction(
     elif latin > right_to_left and written_latin:
         target = False
     first = _first_direction(joined)
+    # An exact edit that left some of the paragraph's letters as they were.
+    kept = not rewrite and any(
+        not m and _direction(unit)
+        for text, marks, _ in texts
+        for unit, m in _units(text, marks)
+    )
     if target is not None and first is not None and (first == "r") != target:
-        kept = not rewrite and any(
-            not m and _direction(unit)
-            for text, marks, _ in texts
-            for unit, m in _units(text, marks)
-        )
         if kept:
             target = None
         elif part_letters is not None:
@@ -1096,9 +1097,10 @@ def _paragraph_direction(
         current = bool(_first([direct] + layers, "bidi", False))
         # A framed paragraph (framePr) is positioned by direction: keep its frame where it is.
         framed = props.get("framePr") is not None or _first(layers, "framePr", False)
-        # In a new file, a direction the generator set on the paragraph (a code block is left to
-        # right whatever its comments say) is kept.
-        chosen = physical_alignment and props.get("bidi") is not None
+        # A direction set on the paragraph itself (a code block is left to right whatever its
+        # comments say) is kept in a new file, and left-to-right also when an exact edit kept
+        # some of the paragraph's text.
+        chosen = props.get("bidi") is not None and (physical_alignment or (not current and kept))
         if target is None or target == current or framed or chosen:
             return current, None
         props.put("bidi", None)

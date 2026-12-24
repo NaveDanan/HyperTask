@@ -19,6 +19,7 @@ from artifact_runtime.common.hyper_office_blocks import (
 )
 from artifact_runtime.common.hyper_office_direction import hyper_resolve_classes
 from artifact_runtime.common.hyper_office_validation import _structure, hyper_part_styles
+from artifact_runtime.common.hyper_word_review import hyper_word_review
 from artifact_runtime.documents.build import build_document
 from artifact_runtime.documents.edit import replace_text
 from artifact_runtime.presentations.build import build_deck
@@ -949,3 +950,17 @@ def test_hebrew_footer_page_number_reads_in_order(tmp_path):
             footer = next(n for n in archive.namelist() if n.startswith("word/footer"))
         texts = [t.text for t in _part(out, footer).iter(W + "t")]
         assert expected in texts and texts.count(" of ") == (expected == " of ")
+
+
+def test_editing_a_code_comment_later_keeps_the_block_left_to_right(tmp_path):
+    source, out = tmp_path / "code.docx", tmp_path / "edited.docx"
+    spec = DocumentSpec.model_validate(
+        {"title": "Code", "blocks": [{"type": "code", "text": "# NOTE\nprint('x')"}]}
+    )
+    build_document(spec, source)
+    replace_text(source, {"NOTE": "הערה ארוכה מאוד בעברית על הקוד שלהלן"}, out)
+    (code,) = [
+        p for p in _paragraphs(_part(out)) if "print" in "".join(t.text for t in p.iter(W + "t"))
+    ]
+    assert _bidi(code) is False
+    assert hyper_word_review(out, [source], mode="fill")["findings"] == []

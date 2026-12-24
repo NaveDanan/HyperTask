@@ -24,12 +24,15 @@ from artifact_runtime.common.files import require_file
 from artifact_runtime.common.hyper_office import _TEXT, _xml_text_groups
 from artifact_runtime.common.hyper_office_blocks import hyper_office_blocks
 from artifact_runtime.common.hyper_office_direction import (
+    _CONTROL,
     HyperWordStyles,
     _first,
+    _first_direction,
     _hebrew_language,
     _letters,
     _props_from,
     hyper_is_hebrew,
+    hyper_text_letters,
 )
 from artifact_runtime.errors import ArtifactError
 
@@ -48,20 +51,42 @@ _LXML_TEXT = {"{" + tag for tag in _TEXT}
 # A number written with digits, letters and separators reads as one token ("04-1111111", "20XX").
 _TOKEN = re.compile(r"[0-9A-Za-z]+(?:[./:,\-][0-9A-Za-z]+)*")
 _PLACEHOLDER = re.compile(
-    r"(?<![A-Za-z])(?:X{2,}|\d{2}XX)(?![A-Za-z])|\[[^\]\n]{1,40}\]|<<[^>\n]+>>|\{\{[^}\n]+\}\}"
+    r"(?<![A-Za-z])(?:X{2,}|\d{2}XX)(?![A-Za-z])|<<[^>\n]+>>|\{\{[^}\n]+\}\}"
 )
-_SLOT_WORDS = re.compile(
-    r"\b(?:NAME|ADDRESS|NUMBER|PHONE|CITY|STATE|ZIP|COMPANY|RECIPIENT|SENDER|DATE|TITLE)\b"
+# Blanks are judged as the rewrite judges them (hyperOfficePlaceholders in HyperOfficeRewrite.ts):
+# bracketed text is one only when it names a field, so "[1]" and "[Draft]" are not, and a capital
+# run only when every word does, so "PHONE NUMBER" is one and "COMPANY OVERVIEW" is a heading.
+_BRACKETED = re.compile(r"\[[^\]\n]{1,80}\]|<[^>\n]{1,80}>|\{[^}\n]{1,80}\}")
+_SLOT_HINT = re.compile(
+    r"\b(?:name|phone|number|e-?mail|address|street|city|town|zip|date|title|company|recipient|"
+    r"sender|signature|insert|enter|your)\b|שם|תאריך|טלפון|כתובת|נמען|שולח|חתימה|מיקוד|הכנס",
+    re.IGNORECASE,
 )
-_CAPITAL_WORDS = re.compile(r"\b[A-Z]{2,}(?: +[A-Z]{2,})*\b")
+_SLOT_WORDS = frozenset(
+    "NAME NAMES FIRST LAST FULL PHONE NUMBER TEL TELEPHONE FAX MOBILE CELL EMAIL E-MAIL ADDRESS "
+    "STREET CITY TOWN STATE ZIP CODE POSTCODE COUNTRY DATE DAY MONTH YEAR TITLE COMPANY "
+    "ORGANIZATION ORGANISATION RECIPIENT SENDER POSITION JOB SIGNATURE WEBSITE".split()
+)
+_SLOT_JOINERS = frozenset({"AND", "OR", "OF", "&"})
+_CAPITAL_WORDS = re.compile(
+    r"(?<![^\W_])[A-Z][A-Z’'&-]*(?:[ \t]+[A-Z][A-Z’'&-]*)*(?![^\W_])"
+)
+_POSSESSIVE = re.compile(r"[’']S?$")
 
 
 @dataclass
 class _Paragraph:
     bidi: bool
     framed: bool
+    # Set left-to-right on the paragraph itself (a code block, say).
+    explicit_ltr: bool = False
     hebrew: int = 0
+    right_to_left: int = 0
     latin: int = 0
+    # The direction of the first character that has one, and whether the writer leaves a mostly
+    # Hebrew paragraph like this one left-to-right.
+    first: str | None = None
+    keeps_left: bool = False
 
 
 @dataclass
@@ -76,14 +101,20 @@ class _Block:
 
 
 def _placeholder(text: str) -> str | None:
-    """The blank a line still shows, if any: XX, [..], <<..>>, {{..}}, or capital words that name
-    a slot ("RECIPIENT NAME", "PHONE NUMBER", "Dear NAME,")."""
+    """The blank a line still shows, if any: XX, <<..>>, {{..}}, brackets that name a field, or
+    capital words that only name one ("RECIPIENT NAME", "PHONE NUMBER", "Dear NAME,")."""
     match = _PLACEHOLDER.search(text)
     if match:
         return match[0]
-    for words in _CAPITAL_WORDS.finditer(text):
-        if _SLOT_WORDS.search(words[0]):
-            return words[0]
+    for blank in _BRACKETED.finditer(text):
+        if _SLOT_HINT.search(blank[0]):
+            return blank[0]
+    for run in _CAPITAL_WORDS.finditer(text):
+        words = [_POSSESSIVE.sub("", word) for word in run[0].split()]
+        if any(word in _SLOT_WORDS for word in words) and all(
+            word in _SLOT_WORDS or word in _SLOT_JOINERS for word in words
+        ):
+            return run[0]
     return None
 
 
@@ -138,11 +169,27 @@ def _read(path: Path) -> list[_Block]:
                     info = (bool(_first(layers, "rtl", False)), _first(layers, "lang.bidi"))
                     block.runs.extend([info] * len(node.text))
             # A paragraph's letters decide its direction, as the writer does.
-            for block in blocks.values():
-                if block.part == part and block.paragraph is not None:
-                    hebrew, _, latin = _letters(block.text)
-                    block.paragraph.hebrew += hebrew
-                    block.paragraph.latin += latin
+            in_part = [block for block in blocks.values() if block.part == part]
+            for block in in_part:
+                if block.paragraph is None:
+                    continue
+                text = _CONTROL.sub(" ", block.text)
+                hebrew, right_to_left, latin = _letters(text)
+                block.paragraph.hebrew += hebrew
+                block.paragraph.right_to_left += right_to_left
+                block.paragraph.latin += latin
+                if block.paragraph.first is None:
+                    block.paragraph.first = _first_direction(text)
+            part_rtl, part_latin = hyper_text_letters(block.text for block in in_part)
+            for paragraph in paragraphs.values():
+                # A mixed line that starts in Latin ("Dear <Hebrew name>,") stays left-to-right
+                # unless the rest of the part reads right to left.
+                rest_is_hebrew = (
+                    part_rtl - paragraph.right_to_left > part_latin - paragraph.latin
+                )
+                paragraph.keeps_left = paragraph.explicit_ltr or (
+                    paragraph.first == "l" and not rest_is_hebrew
+                )
     return [blocks[(b["part"], b["index"])] for b in listed]
 
 
@@ -150,7 +197,9 @@ def _paragraph(paragraph, styles: HyperWordStyles) -> _Paragraph:
     props = _props_from(paragraph.find(_W + "pPr"))
     layers = [props] + styles.paragraph_layers(props.get("pStyle"))
     return _Paragraph(
-        bidi=bool(_first(layers, "bidi", False)), framed=bool(_first(layers, "framePr", False))
+        bidi=bool(_first(layers, "bidi", False)),
+        framed=bool(_first(layers, "framePr", False)),
+        explicit_ltr=props.get("bidi") is False,
     )
 
 
@@ -179,13 +228,15 @@ def _hebrew_runs(block: _Block) -> bool:
 
 
 def _hebrew_paragraph(block: _Block) -> bool:
-    """A mostly Hebrew paragraph that is not right-to-left (a framed one keeps its direction)."""
+    """A mostly Hebrew paragraph that is not right-to-left. A framed one, one set left-to-right
+    itself and a mixed one in left-to-right text keep their direction, as the writer keeps it."""
     paragraph = block.paragraph
     return (
         paragraph is not None
         and paragraph.hebrew > paragraph.latin
         and paragraph.bidi is False
         and not paragraph.framed
+        and not paragraph.keeps_left
     )
 
 

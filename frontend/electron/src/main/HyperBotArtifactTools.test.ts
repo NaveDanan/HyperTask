@@ -253,7 +253,7 @@ describe('bot_artifact_edit sets identical lines by position (N7)', () => {
   it('gives two identical lines two different values in one call, from the ids the runtime numbered', async () => {
     const { run, calls } = await fixture();
     const { binding, result } = await run({ edits: phones });
-    expect(calls.map(call => call.cli.slice(0, 2))).toEqual([['docx', 'blocks'], ['docx', 'apply-blocks']]);
+    expect(calls.map(call => call.cli.slice(0, 2))).toEqual([['docx', 'blocks'], ['docx', 'apply-blocks'], ['docx', 'review']]);
     // The plan names the source the ids were read from, so a changed source is refused instead of edited at the wrong line.
     expect(calls[1]!.plan).toEqual({ source_sha256: 'sha-of-source', edits: phones });
     expect(path.basename(calls[1]!.cli[calls[1]!.cli.indexOf('--out') + 1]!)).toBe('out-letter-v2.docx');
@@ -268,9 +268,13 @@ describe('bot_artifact_edit sets identical lines by position (N7)', () => {
   it('applies replacements for the other text after the line edits, in the same call', async () => {
     const { run, calls } = await fixture({ 'SENDER NAME': 1 });
     const { result } = await run({ edits: phones, replacements: { 'SENDER NAME': 'Noa Levin' } });
-    expect(calls.map(call => call.cli.slice(0, 2))).toEqual([['docx', 'blocks'], ['docx', 'apply-blocks'], ['docx', 'edit']]);
+    expect(calls.map(call => call.cli.slice(0, 2))).toEqual([['docx', 'blocks'], ['docx', 'apply-blocks'], ['docx', 'edit'], ['docx', 'review']]);
     const between = calls[1]!.cli[calls[1]!.cli.indexOf('--out') + 1]!;
     expect(calls[2]!.cli[calls[2]!.cli.indexOf('--input') + 1]).toBe(between);
+    // The read-back compares with the owner's file, so the lines set by id are read too.
+    const original = calls[1]!.cli[calls[1]!.cli.indexOf('--input') + 1]!;
+    expect(calls[3]!.cli[calls[3]!.cli.indexOf('--source') + 1]).toBe(original);
+    expect(original).not.toBe(between);
     expect(calls[2]!.replacements).toEqual({ 'SENDER NAME': 'Noa Levin' });
     expect(result.changed.summary).toMatch(/^Set 2 lines by id exactly as given\. Replaced 1 requested text exactly as given \(1 place in the file\)\./);
     expect(result.changed).toMatchObject({ lines: [{ id: 'b2' }, { id: 'b4' }], changes: [{ before: 'SENDER NAME', after: 'Noa Levin', count: 1 }] });
@@ -286,7 +290,7 @@ describe('bot_artifact_edit sets identical lines by position (N7)', () => {
   it('lists the ids of the lines one replacement key changed, so each can get its own value', async () => {
     const { run, calls } = await fixture({ 'PHONE NUMBER': 2, 'SENDER NAME': 1 });
     const { result } = await run({ replacements: { 'PHONE NUMBER': '04-5550123', 'SENDER NAME': 'Noa Levin' } });
-    expect(calls.map(call => call.cli[1])).toEqual(['edit', 'blocks']);
+    expect(calls.map(call => call.cli[1])).toEqual(['edit', 'blocks', 'review']);
     expect(result.changed).toMatchObject({
       sameTextOnSeveralLines: [{ text: 'PHONE NUMBER', ids: ['b2', 'b4'] }],
       note: expect.stringContaining('edits: [{id, text}]'),
@@ -294,7 +298,7 @@ describe('bot_artifact_edit sets identical lines by position (N7)', () => {
     // A key found once needs no ids, and the runtime is not asked for them.
     const once = await fixture({ 'SENDER NAME': 1 });
     expect((await once.run({ replacements: { 'SENDER NAME': 'Noa Levin' } })).result.changed).not.toHaveProperty('sameTextOnSeveralLines');
-    expect(once.calls.map(call => call.cli[1])).toEqual(['edit']);
+    expect(once.calls.map(call => call.cli[1])).toEqual(['edit', 'review']);
   });
 
   it('shows the ids of repeated lines in an extract', async () => {
