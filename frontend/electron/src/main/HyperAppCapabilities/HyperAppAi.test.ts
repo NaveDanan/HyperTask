@@ -18,6 +18,7 @@ describe('shaped replies', () => {
       vendor: 'Acme', total: '$1,250.50', paid: 'yes', due: '2025-03-04T10:00:00Z', level: 'High', extra: 'x',
       lines: [{ item: 'Paper', amount: 3, note: 'n' }, { item: 7, amount: '2' }],
     })).toEqual({ vendor: 'Acme', total: 1250.5, paid: true, due: '2025-03-04', level: 'high', lines: [{ item: 'Paper', amount: 3 }, { item: '7', amount: 2 }] });
+    expect(hyperAppAiCoerce(['number'], Array.from({ length: 501 }, (_, i) => i))).toHaveLength(501);
   });
 
   it('gives missing values the empty values the rules promise', () => {
@@ -27,6 +28,9 @@ describe('shaped replies', () => {
 
   it('refuses values that do not fit, naming where', () => {
     expect(() => hyperAppAiCoerce({ total: 'number' }, { total: 'about ten' })).toThrow('$.total must be a number');
+    // A decimal comma is ambiguous, and a number too large for JSON is no number: both go back for repair.
+    expect(() => hyperAppAiCoerce('number', '€12,50')).toThrow('must be a number');
+    expect(() => hyperAppAiCoerce('number', '1e500')).toThrow('must be a number');
     expect(() => hyperAppAiCoerce({ due: 'date' }, { due: '2025-02-30' })).toThrow('$.due must be a real date');
     expect(() => hyperAppAiCoerce('low|high', 'medium')).toThrow('one of low, high');
     expect(() => hyperAppAiCoerce(['text'], 'a')).toThrow('a list');
@@ -77,7 +81,11 @@ describe('hyperAppAiAnswer', () => {
 
   it('refuses an answer the model gave without seeing the images', async () => {
     const sample = vi.fn().mockResolvedValue(reply('a cat', { vision: false }));
-    await expect(hyperAppAiAnswer(sample, { model: 'm', prompt: 'What is it?', images: ['data:image/png;base64,AA'] }, signal())).rejects.toMatchObject({ code: 'noVision' });
+    const seen: string[] = [];
+    await expect(hyperAppAiAnswer(sample, { model: 'm', prompt: 'What is it?', images: ['data:image/png;base64,AA'] }, signal(), text => seen.push(text))).rejects.toMatchObject({ code: 'noVision' });
+    // Not streamed: text the model wrote without the images never reaches the app.
+    expect(sample.mock.calls[0]![0].stream).toBe(false);
+    expect(seen).toEqual([]);
   });
 });
 
@@ -107,6 +115,17 @@ describe('budget', () => {
     await expect(budget.take(app(), 10)).rejects.toMatchObject({ code: 'budgetToday' });
     await budget.forget(app());
     expect(await new HyperAppAiBudget().used(app())).toBe(0);
+  });
+
+  it('keeps the history when the usage file cannot be read for a moment', async () => {
+    await new HyperAppAiBudget().take(app(), 10);
+    const budget = new HyperAppAiBudget();
+    const read = vi.spyOn(fsp, 'readFile').mockRejectedValueOnce(Object.assign(new Error('busy'), { code: 'EBUSY' }));
+    try {
+      await expect(budget.take(app(), 10)).rejects.toThrow('busy');
+      await budget.take(app(), 10);
+      expect(await new HyperAppAiBudget().used(app())).toBe(2);
+    } finally { read.mockRestore(); }
   });
 });
 
@@ -266,12 +285,28 @@ describe('ai.run through the host', () => {
       const id = randomUUID();
       return op({ op: 'call', session, id, mode: 'saved', method: 'ai.run', args: { prompt: 'What is it?', images: [null] }, blobs: [{ path: ['images', 0], upload }], gestureAgeMs: 10 });
     };
+    answer = () => json('A dot');
     const first = withImage(await put(png, 'text/plain'));
     await reply((await asked()).ask, 'allow');
-    expect(await first).toMatchObject({ ok: true, value: 'Hello' });
+    expect(await first).toMatchObject({ ok: true, value: 'A dot' });
     expect(fetched[0]!.body.messages.at(-1).content[1]).toEqual({ type: 'image_url', image_url: { url: `data:image/png;base64,${Buffer.from(png).toString('base64')}` } });
     expect(await withImage(await put(new TextEncoder().encode('<svg/>'), 'image/png'))).toEqual({ ok: false, error: 'unsupportedImage' });
     expect(fetched).toHaveLength(1);
+    // A file inside `input` would reach the model as a path on this computer: files go only in `images`.
+    expect(await op({ op: 'call', session, id: randomUUID(), mode: 'saved', method: 'ai.run', args: { prompt: 'Hi', input: { file: null } },
+      blobs: [{ path: ['input', 'file'], upload: await put(png, 'image/png') }], gestureAgeMs: 10 })).toEqual({ ok: false, error: 'badRequest' });
+    expect(fetched).toHaveLength(1);
+  });
+
+  it('sends every turn of a request to the endpoint the person agreed to', async () => {
+    const { open, call, asked, reply } = setup();
+    await open();
+    // The settings move to another server while the first reply is on its way; the repair turn must not follow.
+    answer = async () => { await configure('https://models.example.test/v1'); return json('not json'); };
+    const first = call({ prompt: 'Total?', input: { secret: 'notes' }, shape: { total: 'number' } });
+    await reply((await asked()).ask, 'allow');
+    expect(await first.reply).toEqual({ ok: false, error: 'modelUnavailable' });
+    expect(fetched.map(request => request.url)).toEqual(['http://127.0.0.1:9/v1/chat/completions']);
   });
 
   it('turns endpoint failures into codes and refuses over the budget without contacting the model', async () => {

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { hyperAppBytes, hyperAppContract } from './HyperAppCapability';
+import { HyperAppBytes, hyperAppBytes, hyperAppContract } from './HyperAppCapability';
 
 /**
  * Limits of the ai capability. Budgets count every request that reached the model, per app, over a rolling window.
@@ -48,9 +48,10 @@ export const hyperAppAiShape = z.custom<HyperAppAiShape>(value => {
   return !!size && size.depth <= HYPER_APP_AI_LIMITS.shapeDepth && size.fields <= HYPER_APP_AI_LIMITS.shapeFields;
 });
 
-/** JSON text length of an `input` value, or Infinity when it cannot be written as JSON. */
+/** JSON text length of an `input` value, or Infinity when it cannot be written as JSON or holds a file (files go in `images`). */
 export function hyperAppAiInputChars(input: unknown): number {
-  try { return input === undefined ? 0 : JSON.stringify(input)?.length ?? Infinity; } catch { return Infinity; }
+  const plain = (_key: string, value: unknown) => { if (value instanceof HyperAppBytes) throw new TypeError('file in input'); return value; };
+  try { return input === undefined ? 0 : JSON.stringify(input, plain)?.length ?? Infinity; } catch { return Infinity; }
 }
 
 /** The ai capability (docs/HYPER_CAPABILITIES.md): requests to the AI model the person set up in HyperTask. */
@@ -81,7 +82,7 @@ export const hyperAppAi = hyperAppContract({
     '- Put the instruction in `prompt` and the material in `input` (text, a record, a list of records): never paste the material into the prompt. Write the prompt in the language the app shows. The model does not know today\'s date: pass `today()` in input when dates matter.',
     `- \`images\`: up to ${HYPER_APP_AI_LIMITS.images} images: Blobs, canvases, data: URLs, or file objects ({id, name, ...}) the app got from a 'hyper' hook. HyperTask shrinks them to ${HYPER_APP_AI_LIMITS.imageSide} px. Images only: for a PDF or text file, pass its text in \`input\`.`,
     '- Call ask and extract only from a click handler, never on load, in an effect or on a timer. Each request needs a click in the app within the last 10 minutes, so awaiting other steps first (such as confirmAction) is fine.',
-    '- `ai.busy` is true while any request of this useAI() runs, ask or extract. `ai.stop()` stops all of them; each then resolves null. `ai.partial` is the answer text of the latest ask so far: it starts empty with each ask, stays after the ask ends or is stopped, and extract does not change it.',
+    '- `ai.busy` is true while any request of this useAI() runs, ask or extract. `ai.stop()` stops all of them; each then resolves null. `ai.partial` is the answer text of the latest ask so far: it starts empty with each ask, stays after the ask ends or is stopped, and extract does not change it. An ask with images fills it only when the answer is complete.',
     '- While `ai.busy`, disable the buttons that start requests, show `ai.partial` where the answer goes, and show a Stop button that calls `ai.stop()`. A stopped ask resolves null; keep `ai.partial` if the text so far is useful.',
     `- One request for many items: pass them all in \`input\` and extract a list. Each app may make ${HYPER_APP_AI_LIMITS.burst} requests per 10 minutes and ${HYPER_APP_AI_LIMITS.day} per day.`,
     `- Limits: prompt ${HYPER_APP_AI_LIMITS.prompt.toLocaleString('en-US')} characters, input ${HYPER_APP_AI_LIMITS.input.toLocaleString('en-US')} characters as JSON, an answer of about ${HYPER_APP_AI_LIMITS.outputTokens.toLocaleString('en-US')} tokens.`,

@@ -6,7 +6,7 @@ import {
 } from '@shared/HyperAppCapabilities/HyperAppAiContract';
 import type { HyperAgentSample, HyperAgentSampleInput } from '../HyperAgentModel';
 import { HyperBotsEngineError, HyperBotsOpenAIEngine, type HyperBotsChatMessage } from '../HyperBotsEngine';
-import { hyperEndpointUnavailable } from '@shared/HyperModels';
+import { hyperEncode, hyperEndpointUnavailable } from '@shared/HyperModels';
 import { hyperPrimarySettings, hyperRouteModel } from '../HyperModelRegistry';
 import { HyperAppGrants, hyperAppWriteJson } from './HyperAppGrants';
 import { hyperAppMain, type HyperAppCall, type HyperAppNeed, type HyperAppPanelRow, type HyperAppStore } from './HyperAppMain';
@@ -19,7 +19,7 @@ const fail = (at: string, want: string): never => { throw new HyperAppAiMismatch
 const DATE = /^(\d{4})-(\d{2})-(\d{2})/;
 
 /**
- * The model's value made to fit `shape`, leniently: "1,250" is a number, "yes" a boolean, a timestamp a date, a choice
+ * The model's value made to fit `shape`, leniently: "$1,250.50" is a number, "yes" a boolean, a timestamp a date, a choice
  * matches without case, unknown fields are dropped. A value the model left out gets the empty value the rules promise.
  */
 export function hyperAppAiCoerce(shape: HyperAppAiShape, value: unknown, at = '$'): unknown {
@@ -29,8 +29,11 @@ export function hyperAppAiCoerce(shape: HyperAppAiShape, value: unknown, at = '$
     if (shape === 'number') {
       if (missing) return null;
       if (typeof value === 'number') return Number.isFinite(value) ? value : fail(at, 'a number');
-      const cleaned = typeof value === 'string' ? value.replace(/[\s,\p{Sc}]/gu, '') : '';
-      return /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(cleaned) ? Number(cleaned) : fail(at, 'a number');
+      // Commas only as thousands separators: "12,50" is ambiguous and goes back to the model.
+      let cleaned = typeof value === 'string' ? value.replace(/[\s\p{Sc}]/gu, '') : '';
+      if (/^[-+]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(cleaned)) cleaned = cleaned.replaceAll(',', '');
+      const number = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(cleaned) ? Number(cleaned) : NaN;
+      return Number.isFinite(number) ? number : fail(at, 'a number');
     }
     if (shape === 'boolean') {
       if (missing) return false;
@@ -51,7 +54,7 @@ export function hyperAppAiCoerce(shape: HyperAppAiShape, value: unknown, at = '$
   }
   if (Array.isArray(shape)) {
     if (missing) return [];
-    return Array.isArray(value) ? value.slice(0, 500).map((item, index) => hyperAppAiCoerce(shape[0], item, `${at}[${index}]`)) : fail(at, 'a list');
+    return Array.isArray(value) ? value.map((item, index) => hyperAppAiCoerce(shape[0], item, `${at}[${index}]`)) : fail(at, 'a list');
   }
   if (missing && at !== '$') value = {};
   if (!value || typeof value !== 'object' || Array.isArray(value)) return fail(at, 'an object');
@@ -94,7 +97,8 @@ export async function hyperAppAiAnswer(sample: Sample, request: HyperAppAiReques
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted();
     let text = '';
-    const streaming = request.shape === undefined && !!onText;
+    // Not with images: an endpoint without vision gets them dropped by the engine, and that answer is refused below.
+    const streaming = request.shape === undefined && !request.images?.length && !!onText;
     const reply = await sample({
       model: request.model, messages, tools: [], toolChoice: 'none', maxOutputTokens: HYPER_APP_AI_LIMITS.outputTokens, reasoning: false,
       stream: streaming, timeoutMs: HYPER_APP_AI_LIMITS.timeoutMs, ...(streaming && { onDelta: (delta: string) => { text += delta; onText!(text); } }),
@@ -144,7 +148,12 @@ export class HyperAppAiBudget {
           if (Array.isArray(entries)) apps[key] = entries.filter((entry): entry is [number, number] => Array.isArray(entry) && Number.isFinite(entry[0]) && Number.isFinite(entry[1]));
         }
         return apps;
-      }).catch(() => Object.create(null) as Usage);
+      }).catch((error: NodeJS.ErrnoException) => {
+        // No file yet, or one that cannot be read as usage: start empty. Any other failure must not wipe the history.
+        if (error.code === 'ENOENT' || error instanceof SyntaxError) return Object.create(null) as Usage;
+        this.accounts.delete(accountDir);
+        throw error;
+      });
       this.accounts.set(accountDir, usage);
     }
     return usage;
@@ -228,7 +237,15 @@ function codeOfFailure(error: unknown): string {
 
 /** The ai capability in main: `ai.run` through the person's configured model, asked once per app and endpoint. */
 export const hyperAppAiMain = hyperAppMain(hyperAppAi, services => {
-  const engine = new HyperBotsOpenAIEngine({ endpoint: value => hyperRouteModel(services.supportDirectory, services.unprotect, value), fetch: services.fetch });
+  /** An engine bound to the primary endpoint at `host`, the one the person agreed to, for every turn of one request. */
+  const engineFor = (model: string, host: string) => new HyperBotsOpenAIEngine({
+    fetch: services.fetch,
+    endpoint: async () => {
+      const endpoint = await hyperRouteModel(services.supportDirectory, services.unprotect, hyperEncode({ endpoint: 'primary', id: model }));
+      if (new URL(endpoint.baseUrl).host !== host) throw new HyperBotsEngineError(hyperEndpointUnavailable);
+      return endpoint;
+    },
+  });
   const budget = new HyperAppAiBudget();
   const grants = new HyperAppGrants();
 
@@ -270,6 +287,7 @@ export const hyperAppAiMain = hyperAppMain(hyperAppAi, services => {
           // The endpoint the person agreed to send to must still be the one set up now.
           const target = await hyperAppAiTarget(services.supportDirectory);
           if (!target || target.host !== prepared?.host) throw new HyperAppError('modelUnavailable');
+          const engine = engineFor(target.model, target.host);
           const images: string[] = [];
           for (const image of args.images ?? []) images.push(await hyperAppAiImage(image));
           call.signal.throwIfAborted();

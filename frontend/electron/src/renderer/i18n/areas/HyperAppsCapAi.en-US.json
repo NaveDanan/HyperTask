@@ -7,7 +7,7 @@
         "ask": {
           "title": "Use your AI model?",
           "remote": "What this app sends goes to {host}, the AI model set up in HyperTask.",
-          "local": "What this app sends stays on this computer: the AI model set up in HyperTask runs at {host}.",
+          "local": "What this app sends goes to {host} on this computer, the AI model set up in HyperTask.",
           "what": "The app sends its own instructions with the text and images it chooses. Answers come back only to this app.",
           "limits": "Up to {burst} requests in 10 minutes and {day} a day. You can remove access under Access.",
           "where": "Sent to",
@@ -17,7 +17,7 @@
         },
         "panel": {
           "model": "Model {model} at {host}",
-          "modelLocal": "Model {model} on this computer ({host})",
+          "modelLocal": "Model {model} at {host} on this computer",
           "none": "No AI model is set up in HyperTask",
           "usage": "{used} of {limit} requests in the last 24 hours"
         }

@@ -82,7 +82,7 @@ export async function hyperAiImage(source: unknown): Promise<Blob> {
   } finally { bitmap.close(); }
 }
 
-export interface HyperAiOptions { input?: unknown; images?: unknown[]; files?: unknown[] }
+export interface HyperAiOptions { input?: unknown; images?: unknown[] }
 const available = () => typeof (window as unknown as { hyper?: { ai?: { run?: unknown } } }).hyper?.ai?.run === 'function';
 
 /** The request as `ai.run` takes it, checked here so the person gets a clear message instead of a refusal. */
@@ -101,7 +101,7 @@ async function prepare(prompt: unknown, shape: unknown, options: HyperAiOptions 
     }
   }
   if (shape !== undefined) args.shape = shape;
-  const sources = [...(Array.isArray(options?.images) ? options.images : []), ...(Array.isArray(options?.files) ? options.files : [])];
+  const sources = Array.isArray(options?.images) ? options.images : [];
   if (sources.length > LIMITS.images) throw failure('tooManyImages');
   if (sources.length) args.images = await Promise.all(sources.map(hyperAiImage));
   return args;
