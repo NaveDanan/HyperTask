@@ -43,7 +43,7 @@ export const HYPER_THEATRE_CORE_MANIFEST: HyperTheatreManifestEntry[] = [
   // Data and helpers
   { name: 'useCollection', signature: "useCollection<T>(key, {fields?:{[name]:'text'|'number'|'date'|'boolean'|'list'}, seed?}) -> {items:(T & {id:string, createdAt:number})[], ready, add(value):id, update(id, patch|fn), remove(id), clear()}" },
   { name: 'useStored', signature: 'useStored<T>(key, initial) -> [value, setValue]' },
-  { name: 'useAttachments', hidden: true, signature: 'useAttachments() -> {files:{id, name, type, size}[], pick():Promise<files>, url(id, maxSize?):string|undefined (re-renders when loaded), blob(id):Promise<Blob>}' },
+  { name: 'useAttachments', hidden: true, signature: 'useAttachments() -> {files:{id, name, type, size}[], ready, pick():Promise<files>, url(id, maxSize?):string|undefined (re-renders when loaded), blob(id):Promise<Blob>}' },
   { name: 'useProjectTasks', signature: 'useProjectTasks() -> {linked, loading, tasks}' },
   { name: 'useNow', signature: 'useNow(ms?) -> Date' },
   { name: 'toast', signature: 'toast(text, {undo?})' },

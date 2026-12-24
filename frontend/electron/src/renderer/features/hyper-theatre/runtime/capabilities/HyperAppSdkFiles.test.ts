@@ -249,3 +249,50 @@ it('saves a kept file by its id, and other data as a Blob', async () => {
   expect(await win.saveFile('made.txt', 'made')).toBe(true);
   expect(calls.at(-1)![1].data).toBeInstanceOf(Blob);
 });
+
+it('turns ready only once the chat attachments are listed too', async () => {
+  const { files } = host();
+  files.push({ id: 'kept', name: 'kept.txt', type: 'text/plain', size: 2, createdAt: 0, modifiedAt: 0, data: new Blob(['hi']) });
+  let answer!: (value: unknown) => void;
+  win.hyper.files.list = () => new Promise(resolve => { answer = resolve; });
+  // An app that reads its files once, when they are ready.
+  const seen: number[] = [];
+  win.__hyperDefine('App.tsx', (require, module) => {
+    const React = require('react'), { useFiles } = require('hyper');
+    module.exports = { __esModule: true, default: () => {
+      const lib = win.lib = useFiles();
+      React.useEffect(() => { if (lib.ready) seen.push(lib.files.length); }, [lib.ready]);
+      return null;
+    } };
+  });
+  win.__hyperBoot(boot());
+  await win.__hyperMount();
+  await settle();
+  expect(win.lib.ready).toBe(false);
+  answer([{ id: 'chat-1', name: 'sheet.xlsx', type: 'application/octet-stream', size: 3 }, { id: 'chat-2', name: 'photo.png', type: 'image/png', size: 3 }]);
+  await settle();
+  expect(win.lib.ready).toBe(true);
+  expect(seen).toEqual([3]);
+});
+
+it('turns ready without attachments when the chat list keeps failing or is not there', async () => {
+  host();
+  win.hyper.files.list = () => Promise.reject(new Error('Still loading'));
+  // The waits between asks, run at once.
+  const timeout = globalThis.setTimeout;
+  const wait = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms?: number, ...rest: unknown[]) =>
+    timeout(run, ms === 500 ? 0 : ms, ...rest)) as never);
+  try {
+    await mount(hyper => { win.lib = hyper.useFiles(); return null; });
+    await settle(60);
+    expect(win.lib.ready).toBe(true);
+    expect(win.lib.files).toEqual([]);
+  } finally { wait.mockRestore(); }
+});
+
+it('turns ready when the host has no chat files at all', async () => {
+  host();
+  delete win.hyper.files;
+  await mount(hyper => { win.lib = hyper.useFiles(); return null; });
+  expect(win.lib.ready).toBe(true);
+});

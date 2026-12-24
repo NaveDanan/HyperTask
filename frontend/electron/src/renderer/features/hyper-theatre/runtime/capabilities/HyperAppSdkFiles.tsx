@@ -307,8 +307,10 @@ export function useFiles() {
     ...attachments.files.map(file => ({ id: file.id, name: file.name, type: file.type, size: file.size, modifiedAt: 0, attached: true })),
   ], [state.files, attachments.files]);
   const attachedUrl = attachments.url;
+  // Ready once both lists are in, so an app that reads its files when `ready` turns true sees the attached ones too.
+  const ready = state.ready && attachments.ready;
   return React.useMemo(() => ({
-    files, ready: state.ready,
+    files, ready,
     add: (data: unknown, name?: string) => addFile(data, name),
     replace: (id: string, data?: unknown, name?: string) => replaceFile(String(id), data, name),
     rename: (id: string, name: string) => renameFile(String(id), name),
@@ -316,7 +318,7 @@ export function useFiles() {
     pick: (options?: { accept?: string; multiple?: boolean }) => pickFiles(options),
     blob: (id: string) => fileBlob(String(id)),
     url: (id: string, maxSize?: number) => library.files.some(file => file.id === String(id)) ? fileUrl(String(id), maxSize) : attachedUrl(String(id), maxSize),
-  }), [files, state.ready, attachedUrl]);
+  }), [files, ready, attachedUrl]);
 }
 
 type Div = Omit<React.HTMLAttributes<HTMLDivElement>, 'children' | 'onDrop'>;
