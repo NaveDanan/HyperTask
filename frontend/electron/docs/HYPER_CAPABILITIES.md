@@ -213,8 +213,9 @@ A capability adds its own codes freely (`throw new HyperAppError('dbFull')`).
 
 ## 9. Checkers and the model
 
-- `hyperAppMockScript()` answers every capability method from the contracts' mocks in the checkers' host page.
-  Checkers never run main handlers.
+- `hyperAppMockScript()` answers every capability method from the contracts' mocks in both checkers' host pages
+  (the classic checker in `HyperAppCheck.ts` and the HyperTheatre rehearsal in `HyperTheatreCheck.ts`). A mock's
+  value, a Blob included, is posted to the app as it is. Checkers never run main handlers.
 - `hyperAppPromptRules()` joins every contract's `prompt`; hidden manifest entries are left out of the model's list.
 - The compiler merges `aliases`, `packageHints` and `keys`. A literal first argument of a `keys` hook joins the app's
   saved keys as prefix + name, like `useCollection`.

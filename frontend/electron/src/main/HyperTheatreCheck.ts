@@ -2,6 +2,7 @@ import { BrowserWindow, session } from 'electron';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { HyperAppCode } from '@shared/HyperAppCode';
+import { hyperAppMockScript } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
 import { HYPER_APP_SANDBOX } from '@shared/HyperAppSandbox';
 import type { HyperBotUpload } from '@shared/HyperBotFiles';
 import type { HyperAppAsset } from '@shared/HyperAppUploads';
@@ -305,9 +306,10 @@ export async function hyperTheatreRehearse(app: HyperAppCode, compiled: HyperThe
   return result();
 }
 
-/** The host page: mock bridge (version 1, writable false, no project, in-memory storage), probe relay, srcdoc frame. */
+/** The host page: mock bridge (version 1, writable false, no project, in-memory storage, capability mocks), probe relay, srcdoc frame. */
 export function hyperTheatreHostPage(load: HyperTheatreStageLoad, locale: 'he' | 'en-US', assets: ReturnType<typeof hyperAppUploadAssets>) {
   return `<!doctype html><html><head><meta charset="utf-8"><style>html,body,iframe{margin:0;width:100%;height:100%;border:0;display:block;overflow:hidden}</style></head><body><iframe sandbox="${HYPER_APP_SANDBOX}"></iframe><script>
+${hyperAppMockScript()}
 const frame=document.querySelector('iframe'),channel=${literal(load.channel)},assets=${literal(assets)},source=${literal(load.document)};
 let storage=${literal(load.storage)};window.hyperReports={};window.hyperErrors=[];window.hyperReady=false;window.hyperLoaded=false;
 frame.addEventListener('load',()=>{window.hyperLoaded=true;});
@@ -322,7 +324,8 @@ if(m.method==='storage.set')storage[m.args.key]=structuredClone(m.args.value);if
 if(m.method==='files.list'||m.method==='files.pick')result=assets.map(({dataUrl,...info})=>info);
 if(m.method==='files.read')result=assets.find(f=>f.id===m.args.id)||null;
 if(m.method==='project.tasks'||m.method==='project.files')result=[];
-if(m.method==='files.save'||m.method==='clipboard.write'||m.method==='project.open'||m.method==='project.openTask')result=true;
+if(m.method==='clipboard.write'||m.method==='project.open'||m.method==='project.openTask')result=true;
+const mocked=hyperMock(m.method,m.args);if(mocked!==undefined)result=mocked;
 frame.contentWindow.postMessage({version:1,channel,id:m.id,ok:true,value:result},'*');});
 window.hyperReload=()=>{window.hyperLoaded=false;window.hyperReady=false;window.hyperReports={};window.hyperErrors=[];frame.srcdoc=source;};
 window.hyperInspect=id=>frame.contentWindow.postMessage({type:'hyper-theatre-inspect',channel,id},'*');
