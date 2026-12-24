@@ -549,7 +549,8 @@ export interface HyperBotsMessage {
  * a few, each with its kind (`design_missing` with the design item in `value`, `untranslated`, or another review code),
  * the line id and its text. `designSource`: the original whose design it was compared with. `unchecked`: the file
  * check could not run. `framedLeft`: translated lines in frames that kept left-to-right paragraph direction so Word
- * keeps their frames in place.
+ * keeps their frames in place. `newFrom`: the file is a new document, and this attached file (whose logo or layout it
+ * does not carry) was not changed.
  */
 /** File checks one message keeps: one per file it hands over (128 attachments, 12 links) and per attached file left unedited. */
 export const HYPER_BOTS_FILE_CHECKS_MAX = 200;
@@ -560,6 +561,7 @@ export interface HyperBotsFileCheck {
   designSource?: string;
   unchecked?: true;
   framedLeft?: number;
+  newFrom?: string;
 }
 /** Why a run ended without its answer, in words the owner can act on. The internal error text stays on the run. */
 export const HYPER_BOTS_RUN_END_CAUSES = ['stopped', 'failedSteps', 'limit', 'rewriteCheck', 'noModelAnswer', 'other'] as const;

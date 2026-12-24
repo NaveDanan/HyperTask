@@ -561,6 +561,8 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
    */
   async function attached(request: string, steps: Step[], options: { attach?: boolean; uploads?: { name: string; data?: Buffer }[]; templates?: boolean;
     /** An earlier message that attaches the files (answered "Noted."); the request then attaches none. */ earlier?: string;
+    /** The model's turns for the earlier message, instead of "Noted." (it may save a file). */ earlierSteps?: Step[];
+    /** The request attaches the files again, after the earlier message attached them. */ attachAgain?: boolean;
     /** Stop the run when HyperTask starts checking the lines of a saved file with this name. */ stopOnCheck?: string;
     /** Changes what a tool returns (a review finding the made-up file cannot produce), before HyperTask checks it. */
     tamper?: (tool: string, args: Record<string, unknown>, value: unknown) => unknown;
@@ -584,11 +586,10 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
         if (!input.tools.length) throw new Error('This replay has no model for a managed rewrite.');
         seen.results = input.messages.filter((message: HyperBotsChatMessage) => message.role === 'tool')
           .map(message => JSON.parse((message as { content: string }).content) as Record<string, unknown>);
-        if (phase === 'earlier') return { message: { role: 'assistant', content: 'Noted.' }, finishReason: 'stop' };
         // Steps count the model's turns in this run: the history before its first call (an earlier answer) does not count.
         const turns = input.messages.filter((message: HyperBotsChatMessage) => message.role === 'assistant').length;
-        offset ??= turns;
-        const step = steps[turns - offset] ?? 'Done.';
+        if (phase === 'request') offset ??= turns;
+        const step = phase === 'earlier' ? options.earlierSteps?.[turns] ?? 'Noted.' : steps[turns - offset!] ?? 'Done.';
         const turn = typeof step === 'function' ? step(seen) : step;
         const message: HyperBotsAssistantMessage = typeof turn === 'string'
           ? { role: 'assistant', content: turn }
@@ -637,7 +638,7 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
         phase = 'request';
       }
       await runtime.post({ roomId: `dm-${BOT}`, text: request, clientMessageId: randomUUID(), ...(templates && { templateChat: true }),
-        ...(options.attach !== false && !options.earlier && { uploads }) });
+        ...(options.attach !== false && (!options.earlier || options.attachAgain) && { uploads }) });
       await runtime.idle();
       // A write to a project (or a template save) waits for the owner's approval card: the owner approves each one.
       for (let card = store.listApprovals().find(approval => approval.status === 'pending'); (projects.length || options.approve) && card;
@@ -724,13 +725,14 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
     expect(reply?.fileChecks).toEqual([expect.objectContaining({ name: 'English-letter-he.docx', faults: [], designSource: 'English-letter.docx', framedLeft: 3 })]);
   }, 120_000);
 
-  it('lets a further new document through once the attached letter itself was edited', async () => {
+  it('lets a further new document through once the attached letter itself was edited, and says it is a new document', async () => {
     const summary = { name: 'bot_create_file', args: { name: 'summary.docx', format: 'docx', destination: 'bot', blocks: [{ type: 'paragraph', text: 'סיכום קצר' }] } };
     const { workspace, store, reply } = await attached(request, [plainHebrew, translateByIds(), summary, 'Both files are attached.']);
     expect(store.listApprovals().filter(approval => approval.status === 'done').map(approval => approval.tool)).toEqual(['bot_artifact_edit', 'bot_create_file']);
     expect(workspace.list(BOT).map(file => file.name)).toContain('summary.docx');
     expect(reply?.text).toBe('Both files are attached.');
-    expect(reply?.fileChecks?.map(check => [check.name, check.faults.length])).toEqual([['English-letter-he.docx', 0]]);
+    expect(reply?.fileChecks?.map(check => [check.name, check.faults.length, check.newFrom])).toEqual([
+      ['English-letter-he.docx', 0, undefined], ['summary.docx', 0, 'English-letter.docx']]);
   }, 120_000);
 
   it('reports the lines still in English as not done, marks the file and offers no template', async () => {
@@ -873,7 +875,7 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
 
   it('does not count setting only the title as changing the attached letter', async () => {
     const title = { name: 'bot_artifact_edit', args: { format: 'docx', action: 'replace', inputName: 'English-letter.docx', outputName: 'titled.docx', destination: 'bot', metadata: { title: 'Letter' } } };
-    const { store, seen } = await attached('Update the address in English-letter.docx.', [title, plainHebrew, 'Done.']);
+    const { store, seen } = await attached('Translate English-letter.docx into Hebrew and keep the design.', [title, plainHebrew, 'Done.']);
     expect(store.listApprovals().map(approval => [approval.tool, approval.status])).toEqual([['bot_artifact_edit', 'done']]);
     expect(seen.results.filter(result => result.refused)).toHaveLength(1);
   }, 120_000);
@@ -932,9 +934,9 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
   }, 120_000);
 
   it('refuses a new document for a request that names the attached file instead of saying "attached"', async () => {
-    const { store, seen } = await attached('Update the greeting in English-letter.docx so it says Dear Dana.', [plainHebrew, 'Stopped.']);
+    const { store, seen } = await attached('Translate English-letter.docx into Hebrew and keep the design.', [plainHebrew, 'Stopped.']);
     expect(store.listApprovals()).toEqual([]);
-    expect(String(seen.results.at(-1)?.error)).toMatch(/^Nothing was created. The owner asked to change "English-letter\.docx"\./);
+    expect(String(seen.results.at(-1)?.error)).toMatch(/^Nothing was created\. The owner asked to translate "English-letter\.docx" into Hebrew/);
   }, 120_000);
 
   it('compares an edit of a plain draft with the attached original, so one more step hides nothing', async () => {
@@ -1000,8 +1002,9 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
       [plainHebrew, 'Here is the new note.']);
     expect(store.listApprovals().find(approval => approval.tool === 'bot_create_file')?.status).toBe('done');
     expect(workspace.list(BOT).map(file => file.name)).toContain('מכתב.docx');
+    // The model's words stand; HyperTask only says under them that the attached letter's look is not in the new note.
     expect(reply?.text).toBe('Here is the new note.');
-    expect(reply?.fileChecks).toBeUndefined();
+    expect(reply?.fileChecks).toEqual([expect.objectContaining({ name: 'מכתב.docx', faults: [], newFrom: 'English-letter.docx' })]);
   }, 120_000);
 
   it('marks a plain new document made for the attached letter when the refusal misses it', async () => {
@@ -1143,7 +1146,7 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
   const result = { name: 'bot_create_file', args: { name: 'result.docx', format: 'docx', destination: 'bot', blocks: [{ type: 'paragraph', text: 'A short new document.' }] } };
   const refused = (seen: Seen) => (seen.results.find(row => row.refused) as { refused?: string; error?: string } | undefined);
 
-  it('lets every request for a different document made from the attached letter create one, unchecked', async () => {
+  it('lets every request for a different document made from the attached letter create one, only noting it is new', async () => {
     // From the independent check (R1, A1, A2): summaries, replies, memos and lists about the letter are new documents.
     for (const ask of [
       'Write a cover note to send with the attached letter. Do not change the attached letter.',
@@ -1164,24 +1167,35 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
       const { store, seen, reply } = await attached(ask, [result, 'Here it is.']);
       expect({ ask, refused: refused(seen)?.refused, created: store.listApprovals().map(approval => [approval.tool, approval.status]) })
         .toEqual({ ask, refused: undefined, created: [['bot_create_file', 'done']] });
-      expect({ ask, text: reply?.text, checks: reply?.fileChecks }).toEqual({ ask, text: 'Here it is.', checks: undefined });
+      expect({ ask, text: reply?.text, checks: reply?.fileChecks })
+        .toEqual({ ask, text: 'Here it is.', checks: [expect.objectContaining({ name: 'result.docx', faults: [], newFrom: 'English-letter.docx' })] });
     }
   }, 240_000);
 
-  it('refuses a new document for every plainly worded request to translate or change the attached letter', async () => {
+  it('refuses a new document for every plainly worded request to translate the attached letter or keep its design', async () => {
     // From the independent check (R3, A5): each asks for the attached letter itself, so a rebuild would lose its design.
     for (const ask of [
       'Make this letter Hebrew please.',
       'I need the attached Word letter in Hebrew.',
       'Can you make this letter Hebrew?',
       'אני צריך את המכתב הזה בעברית',
-      'Add a paragraph about pricing to this letter.',
-      'הוסף פסקה על מחירים למכתב המצורף',
-      'החלף במכתב המצורף את השם בנועה',
       'Make a copy of the attached Word file named Maya.docx. Use simple find and replace to change the name, preserving the text, logo, borders and formatting.',
       'I need this letter in Hebrew.',
       'Can you put this letter in Hebrew?',
       'I need the attached Word letter in Hebrew, including every heading and the signature.',
+    ]) {
+      const { store, seen } = await attached(ask, [plainHebrew, 'Done.']);
+      expect({ ask, refused: refused(seen)?.refused, approvals: store.listApprovals().length })
+        .toEqual({ ask, refused: 'attached_word_must_be_edited', approvals: 0 });
+    }
+  }, 240_000);
+
+  it('lets a change alone go ahead, and says under the reply when the result is a new document without the letter\'s look', async () => {
+    // A change is not refused (a misread one would block the owner); a plain rebuild with a false claim is still contradicted.
+    for (const ask of [
+      'Add a paragraph about pricing to this letter.',
+      'הוסף פסקה על מחירים למכתב המצורף',
+      'החלף במכתב המצורף את השם בנועה',
       'Make it shorter',
       'Shorten the letter',
       'Change the date to 24 December 2026',
@@ -1189,10 +1203,12 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
       'שנה את התאריך ל-24 בדצמבר',
       'תקצר את המכתב',
       'מלא את הפרטים',
+      'Update the greeting in English-letter.docx so it says Dear Dana.',
     ]) {
-      const { store, seen } = await attached(ask, [plainHebrew, 'Done.']);
-      expect({ ask, refused: refused(seen)?.refused, approvals: store.listApprovals().length })
-        .toEqual({ ask, refused: 'attached_word_must_be_edited', approvals: 0 });
+      const { store, seen, reply } = await attached(ask, [plainHebrew, falseClaim]);
+      expect({ ask, refused: refused(seen)?.refused, created: store.listApprovals().map(approval => approval.status) }).toEqual({ ask, refused: undefined, created: ['done'] });
+      expect({ ask, text: reply?.text, checks: reply?.fileChecks })
+        .toEqual({ ask, text: falseClaim, checks: [expect.objectContaining({ name: 'מכתב.docx', faults: [], newFrom: 'English-letter.docx' })] });
     }
   }, 240_000);
 
@@ -1300,4 +1316,110 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
     expect(reply?.text).toBe('Done: the Hebrew letter is attached.');
     expect(reply?.fileChecks).toEqual([expect.objectContaining({ name: 'English-letter-he.docx', faults: [], framedLeft: 3 })]);
   }, 120_000);
+
+  // PR 117 re-check: a misread request must not do harm either way. A rebuild is refused only for an unmistakable request;
+  // any other new document gets HyperTask's own line under the reply when it lacks the attached file's look.
+  const rebuild = (name: string) => ({ name: 'bot_create_file', args: { ...plainHebrew.args, name } });
+  const newLine = (name: string) => [expect.objectContaining({ name, faults: [], newFrom: 'English-letter.docx' })];
+
+  it('refuses a rebuild of a translation of the attached letter beside extra deliverables, things to keep and an output name', async () => {
+    // From the re-check (R1, W2, R3, W3): an output noun or a file name beside the translation does not make it a new document.
+    for (const ask of [
+      `${request} And a short note on what you changed.`,
+      `${request} Make sure the table stays, keep the design.`,
+      'Turn the attached letter into Hebrew, including the table.',
+      'תרגם את המכתב המצורף לעברית, שמור על העיצוב, וכתוב לי רשימה של מה ששינית',
+      'Translate the attached letter into Hebrew and list the changes you made. Keep the design.',
+      'Translate this letter into Hebrew and make sure the header, the table and the logo stay where they are.',
+      'Please translate the attached letter into Hebrew. Keep the design. Send me the answer when you are done.',
+      'Turn the attached letter into Hebrew and keep the table.',
+      'Translate this letter into Hebrew, keep the design, and call it Yael.docx.',
+      'Translate this letter into Hebrew, keep the design, and save it as Yael.docx.',
+      'תרגם את המכתב לעברית ושמור אותו בשם yael.docx',
+    ]) {
+      const { store, seen, reply } = await attached(ask, [plainHebrew, falseClaim]);
+      expect({ ask, refused: refused(seen)?.refused, approvals: store.listApprovals().length }).toEqual({ ask, refused: 'attached_word_must_be_edited', approvals: 0 });
+      expect(reply?.text, ask).toMatch(/^HyperTask checked this answer: no changed copy of the attached Word file was saved\./);
+    }
+  }, 300_000);
+
+  it('reads the current message first: an earlier chat question does not turn a translation into a new document', async () => {
+    // From the re-check (W1): the letter was attached with a question answered in the chat.
+    for (const [earlier, ask, again] of [
+      ['What are the main points of this letter?', 'Now translate the attached letter into Hebrew and keep the design.', false],
+      ['Summarize this letter for me here in the chat.', 'Translate the letter into Hebrew and keep the design.', false],
+      ['What are the main points of this letter?', 'Now translate the attached letter into Hebrew and keep the design.', true],
+      ['תסכם לי את המכתב כאן בצ׳אט', 'תרגם את המכתב לעברית ושמור על העיצוב.', false],
+      // The current message keeps the design and names no other document; the earlier summary request does not count.
+      ['Summarize this letter for me here in the chat.', 'Now I need it in Hebrew, and keep the design.', false],
+    ] as const) {
+      const { store, seen } = await attached(ask, [plainHebrew, falseClaim], { earlier, attachAgain: again });
+      expect({ ask, refused: refused(seen)?.refused, approvals: store.listApprovals().length }).toEqual({ ask, refused: 'attached_word_must_be_edited', approvals: 0 });
+    }
+  }, 240_000);
+
+  it('says under the reply that a rebuild after a complaint is a new document, whatever the complaint\'s words', async () => {
+    // From the re-check (R2): the first turn saved a plain file; the complaint names no file and is not refused.
+    for (const ask of ['you lost the design, try again', 'You did not keep the design, do it again.', 'לא שמרת על העיצוב']) {
+      const { reply } = await attached(ask, [rebuild('מכתב-2.docx'), falseClaim],
+        { earlier: 'Here is my letter. Write me a short Hebrew note for Dana in Word.', earlierSteps: [plainHebrew, 'Here it is.'] });
+      expect({ ask, text: reply?.text, checks: reply?.fileChecks }).toEqual({ ask, text: falseClaim, checks: newLine('מכתב-2.docx') });
+    }
+  }, 240_000);
+
+  it('lets an unrelated new document, an explanation and an analysis of the letter be made, only noting they are new', async () => {
+    // From the re-check (W5, R5): a file attached earlier is not this request's subject; explaining the letter is a new document.
+    for (const [ask, earlier] of [
+      ['Write a letter to the bank asking for a loan. Please add my phone number at the bottom.', 'Here is my letter.'],
+      ['כתוב מכתב לבנק בקשה להלוואה בקובץ וורד. תוסיף את מספר הטלפון שלי.', 'Here is my letter.'],
+      // A translation of other text, in a chat where a letter was attached earlier: not about that letter.
+      ['Translate my loan request below into Hebrew as a Word file: I would like to borrow 5000 for new garden tools.', 'Here is my letter.'],
+      ['Explain the attached letter in Hebrew in a Word file.', undefined],
+      ['כתוב הסבר על המכתב המצורף בעברית', undefined],
+      ['Write a NDA for our new partner. Fill in the company name from the attached letter.', undefined],
+    ] as const) {
+      const { store, seen, reply } = await attached(ask, [result, 'Here it is.'], earlier ? { earlier } : {});
+      expect({ ask, refused: refused(seen)?.refused, created: store.listApprovals().map(approval => approval.status) }).toEqual({ ask, refused: undefined, created: ['done'] });
+      expect({ ask, text: reply?.text, checks: reply?.fileChecks }).toEqual({ ask, text: 'Here it is.', checks: newLine('result.docx') });
+    }
+  }, 240_000);
+
+  it('does not report the lines the owner asked for in Hebrew, or the blanks they left, in a mixed-language copy', async () => {
+    // Made-up versions of the two recorded mixed-language requests (R4): two lines in Hebrew, the rest left in English.
+    const english = 'Please make a bilingual copy of this English Word letter called Greeting.docx. Use simple find and replace. '
+      + 'Replace “RECIPIENT NAME” with “דנה לוי” and “Dear RECIPIENT NAME,” with “דנה היקרה,”. Leave the rest of the letter in English. Keep the design. '
+      + 'Use Hebrew spelling and right-to-left direction on these two Hebrew lines. Please return the file.';
+    const hebrew = 'בבקשה צור עותק דו־לשוני של הקובץ English-letter.docx. השתמש בחיפוש והחלפה פשוטים. החלף רק את "RECIPIENT NAME" ב"דנה לוי" '
+      + 'ואת "Dear RECIPIENT NAME," ב"דנה היקרה,". שמור את שאר הטקסט באנגלית ואת העיצוב המקורי. החזר לי קובץ וורד בשם Greeting.docx.';
+    const twoLines = (seen: Seen): Turn => {
+      const lines = (seen.results.at(-1)!.untrusted_data as { result: { lines: { id: string; text: string }[] } }).result.lines;
+      const id = (text: string) => lines.find(line => line.text === text)!.id;
+      return { name: 'bot_artifact_edit', args: { format: 'docx', action: 'replace', inputName: 'English-letter.docx', outputName: 'Greeting.docx', destination: 'bot',
+        edits: [{ id: id('RECIPIENT NAME'), text: 'דנה לוי' }, { id: id('Dear RECIPIENT NAME,'), text: 'דנה היקרה,' }] } };
+    };
+    for (const ask of [english, hebrew]) {
+      const { reply } = await attached(ask, [{ name: 'bot_artifact_inspect', args: { name: 'English-letter.docx', action: 'extract' } }, twoLines, 'Greeting.docx is ready.']);
+      expect({ ask, text: reply?.text, faults: reply?.fileChecks?.[0]?.faults }).toEqual({ ask, text: 'Greeting.docx is ready.', faults: [] });
+    }
+  }, 240_000);
+
+  it('leaves a separator the owner wrote themselves to their eyes, and says which separator changed otherwise', async () => {
+    // From the re-check (R6): the template's "|" between two blanks, and the owner's address typed with a comma.
+    const zip = await JSZip.loadAsync(await brandedLetter());
+    zip.file('word/document.xml', (await zip.file('word/document.xml')!.async('string')).replace('>SENDER NAME<', '>SENDER STREET | SENDER CITY<'));
+    const letter = await zip.generateAsync({ type: 'nodebuffer' });
+    const words: Record<string, string> = { ...hebrew, 'SENDER STREET | SENDER CITY': 'רחוב הפרחים 7, תל אביב 6123400' };
+    const translate = (seen: Seen): Turn => {
+      const refusal = lastRefusal(seen);
+      return { name: 'bot_artifact_edit', args: { ...refusal.nextCall.arguments,
+        edits: refusal.attachedLines.untrusted_data.map(line => ({ id: line.id, text: words[line.text] ?? line.text })) } };
+    };
+    const uploads = [{ name: 'English-letter.docx', data: letter }];
+    const typed = await attached(`${request} Sign from רחוב הפרחים 7, תל אביב 6123400.`, [plainHebrew, translate, 'Done: the Hebrew letter is attached.'], { uploads });
+    expect(typed.reply?.text).toBe('Done: the Hebrew letter is attached.');
+    expect(typed.reply?.fileChecks).toEqual([expect.objectContaining({ name: 'English-letter-he.docx', faults: [] })]);
+    const untyped = await attached(request, [plainHebrew, translate, 'Done: the Hebrew letter is attached.'], { uploads });
+    expect(untyped.reply?.fileChecks?.[0]?.faults).toContainEqual(expect.objectContaining({ code: 'frame_changed', value: '|' }));
+    expect(untyped.reply?.text).toContain('changed the original\'s fixed text "|"');
+  }, 240_000);
 });

@@ -40,7 +40,7 @@ import { hyperBotArtifactTemplateIdFor, type HyperBotArtifactTemplates } from '.
 import { HyperBotArtifactTemplateId, HyperBotTemplateAnswer, HyperBotTemplateChoice, HyperBotTemplateFormat } from '@shared/HyperBotTemplates';
 import { hyperBotApplyTemplate, hyperBotTemplateCandidate, hyperBotTemplateDraft, hyperBotNamedTemplate, hyperBotTemplateItems, hyperBotTemplateOffers } from './HyperBotTemplateChat';
 import { HYPER_BOT_EDIT_PLACEHOLDER, HYPER_BOT_LEAVE_THE_REST as LEAVE_THE_REST, hyperBotIsWordName, hyperBotLineLanguage, hyperBotLinePage, hyperBotNamedFiles, hyperBotNamedOnly, hyperBotTranslationFiles, hyperBotUntranslatedLines, hyperBotWordIntent, type HyperBotOfficeLine, type HyperBotWordIntent } from './HyperBotWordIntent';
-import { hyperWordCopiesText, hyperWordDesign, hyperWordDesignFindings, hyperWordDesignLost, hyperWordTextLines } from './HyperWordDesign';
+import { hyperWordCopiesText, hyperWordDesign, hyperWordDesignFindings, hyperWordDesignLost, hyperWordTextLines, type HyperWordDesignItem } from './HyperWordDesign';
 import { HYPER_WORD_NOT_DONE_IDS, hyperWordReviewEased, hyperWordReviewWith, type HyperWordReviewFinding, type HyperWordReviewReceipt } from './HyperWordReview';
 import { hyperBotFileChecks, hyperBotFileCheckText } from './HyperBotFileChecks';
 import { HyperBotBrain, hyperBotBrainPrivate } from './HyperBotBrain';
@@ -255,6 +255,16 @@ const FORMAT_WORDS: Record<string, string> = {
   xlsx: 'excel|xlsx|spreadsheet', csv: 'csv', pptx: 'powerpoint|pptx|slides|presentation|deck',
 };
 /** Whether the owner's request asks for a file in the format of `name` ("as a PDF", "a plain text file"). */
+/** Whether the owner typed `line` in full in their request (whitespace and case aside; six characters or more). */
+const squash = (text: string) => text.normalize('NFC').replace(/[\s\u200e\u200f]+/g, ' ').trim().toLowerCase();
+const ownerTyped = (request: string, line: string | undefined) => {
+  const text = squash((line ?? '').replace(/…$/, ''));
+  return text.length >= 6 && squash(request).includes(text);
+};
+/** What a reader sees of a Word file's look: a new document missing any of these is told about (newDocumentNotes). */
+const NOTED_DESIGN = new Set<HyperWordDesignItem>(['pictures', 'shapes', 'headers', 'footers', 'frames', 'borders']);
+/** A request that points at a file: "the letter", "this document", "it", "the design", "המכתב", "אותו". */
+const REFERS_TO_FILE = /\b(?:the|this|that|my|our)\s+(?:[\w-]+\s+){0,2}?(?:letter|document|doc|docx|file|form|contract|memo|template|design|layout|formatting|logo)\b|\b(?:it|again)\b|(?:ה)(?:מכתב|מסמך|קובץ|טופס|חוזה|עיצוב)|אותו|אותה|שוב/i;
 const askedFormat = (request: string, name: string) => {
   const extension = name.split('.').pop()?.toLowerCase() ?? '';
   return new RegExp(`\\b(?:${FORMAT_WORDS[extension] ?? extension.replace(/[^a-z0-9]/g, '')})\\b`, 'i').test(request);
@@ -661,7 +671,7 @@ export class HyperBotsRuntime {
   private wordUploads(run: HyperBotsRun): HyperBotAttachment[] {
     const own = this.uploads(run).filter(file => hyperBotIsWordName(file.name));
     if (own.length || run.authoring) return own;
-    const request = this.ownerTask(run)?.text ?? '';
+    const request = this.wordRequest(run);
     const earlier = new Map<string, HyperBotAttachment>();
     let latest: HyperBotAttachment[] = [];
     for (const message of this.store.listMessages(run.roomId, { limit: 50 })) {
@@ -673,7 +683,9 @@ export class HyperBotsRuntime {
     }
     const named = hyperBotNamedOnly([...earlier.values()], request);
     if (named.length) return named;
-    return latest.length && hyperBotWordIntent(request, latest.map(file => file.name)).editInPlace ? latest : [];
+    // Only a request that points at a file ("the letter", "it", "the design") is about the one attached earlier: "Write a
+    // letter to the bank. Add my phone number." is not.
+    return latest.length && REFERS_TO_FILE.test(request) && hyperBotWordIntent(request, latest.map(file => file.name)).editInPlace ? latest : [];
   }
   /** The project when the owner can still access it; null for an unknown, removed or other-workspace project. */
   private async projectRef(projectId: string): Promise<HyperBotProjectRef | null> {
@@ -1957,6 +1969,18 @@ export class HyperBotsRuntime {
    * What the owner typed for this run's task (see HyperOwnerRequest): their messages since the last run that saved a
    * file, the owner message the run answers last. Later messages never join, so the text stays fixed for a run.
    */
+  /**
+   * The owner's words the Word checks read: the message the run answers when it says what it wants of a file itself
+   * (translate, keep the design, change, a new document), else the task with the earlier messages (a bare "do it
+   * again"). An earlier chat question ("What are the main points?") never changes what the current request asks.
+   */
+  private wordRequest(run: HyperBotsRun): string {
+    const task = this.ownerTask(run);
+    if (!task) return '';
+    const own = hyperBotWordIntent(task.current);
+    return own.translate || own.keepDesign || own.change || own.newDocument ? task.current : task.text;
+  }
+
   private ownerTask(run: HyperBotsRun): HyperOwnerRequest | undefined {
     const trigger = this.store.getMessage(run.triggerMessageId);
     const current = trigger && this.ownerRequest(trigger);
@@ -2385,7 +2409,7 @@ export class HyperBotsRuntime {
     }
     const attached = this.attachedWord(run);
     if (attached?.intent.editInPlace) {
-      const request = this.ownerTask(run)?.text ?? '';
+      const request = this.wordRequest(run);
       const other = this.store.listApprovals({ runId: run.id, status: ['done'] }).some(approval => {
         if (approval.tool !== 'bot_create_file' && approval.tool !== 'bot_artifact_create') return false;
         try {
@@ -2423,7 +2447,7 @@ export class HyperBotsRuntime {
     if (run.authoring || isCloudRoom(run.roomId) || this.interactive(run) || !this.deps.workspace) return;
     const all = this.wordUploads(run);
     if (!all.length) return;
-    const request = this.ownerTask(run)?.text ?? '';
+    const request = this.wordRequest(run);
     const intent = hyperBotWordIntent(request, all.map(file => file.name));
     const files = [...new Set([...(intent.translate ? hyperBotTranslationFiles(all, request) : []), ...hyperBotNamedFiles(all, request)])];
     return { intent, files, all };
@@ -2567,7 +2591,7 @@ export class HyperBotsRuntime {
     if ((creates && (!attached.intent.editInPlace || !unedited.length)) || (rewrite && !attached.intent.translate)) return;
     const key = (name: unknown) => String(name).normalize().toLowerCase();
     const source = rewrite ? attached.all.find(file => key(file.name) === key(call.inputName)) : unedited[0];
-    if (rewrite && source && !hyperBotTranslationFiles(attached.all, this.ownerTask(run)?.text ?? '').includes(source)) return;
+    if (rewrite && source && !hyperBotTranslationFiles(attached.all, this.wordRequest(run)).includes(source)) return;
     return source && { source, intent: attached.intent, rewrite, call };
   }
 
@@ -2637,7 +2661,7 @@ export class HyperBotsRuntime {
       const bot = { kind: 'bot' as const, botId: run.botId };
       const scope: HyperBotFileScope = file.data.projectId ? { kind: 'project', projectId: file.data.projectId } : bot;
       const output = workspace.readInScope(scope, file.data.name, file.data.digest);
-      const request = this.ownerTask(run)?.text ?? '';
+      const request = this.wordRequest(run);
       const uploads = this.wordUploads(run);
       const intent = hyperBotWordIntent(request, uploads.map(upload => upload.name));
       const sources: { name: string; bytes: Buffer }[] = [];
@@ -2734,8 +2758,12 @@ export class HyperBotsRuntime {
       }
       const reviewed = result.review && typeof result.review === 'object' && (result.review as { version?: unknown }).version === 1
         ? result.review as HyperWordReviewReceipt : undefined;
-      // "Leave the rest of the letter in English", "change only the date": the blanks the owner left are not faults.
-      const prior = reviewed && LEAVE_THE_REST.test(request) ? hyperWordReviewEased(reviewed, finding => finding.code === 'placeholder') : reviewed;
+      // "Leave the rest of the letter in English", "change only the date": the blanks the owner left are not faults. Nor is
+      // the fixed text around a blank the owner wrote differently in a line they typed in full ("רחוב הפרחים 7, תל אביב"
+      // with a comma where the template has "|"): the owner's eyes decide.
+      const leave = LEAVE_THE_REST.test(request);
+      const prior = reviewed && hyperWordReviewEased(reviewed, finding => (leave && finding.code === 'placeholder')
+        || (finding.code === 'frame_changed' && ownerTyped(request, finding.text)));
       if (!findings.length && !prior) return value;
       if (!findings.length && !design && !translation) return prior === reviewed ? value : { ...result, review: prior };
       const sha256 = createHash('sha256').update(output).digest('hex');
@@ -3382,7 +3410,8 @@ export class HyperBotsRuntime {
     const plain = reply.text.slice(0, MAX_TEXT);
     const { completed, prose, artifacts, attachments: saved } = await this.replyFiles(run, plain, workspace);
     if (this.stopped || !this.currentRun(run) || finished(this.store.getRun(run.id)?.status ?? 'failed')) return;
-    const { attachments, fileChecks } = this.wordFileChecks(run, completed, saved, artifacts);
+    const { attachments, fileChecks } = await this.wordFileChecks(run, completed, saved, artifacts);
+    if (this.stopped || !this.currentRun(run) || finished(this.store.getRun(run.id)?.status ?? 'failed')) return;
     // A file with a fault is delivered marked: HyperTask's own words say what is wrong, the model's prose moves under them
     // as its unconfirmed draft, and the file is never offered as a template.
     const faulty = new Set(fileChecks.filter(check => check.faults.length).map(check => check.digest));
@@ -3441,14 +3470,95 @@ export class HyperBotsRuntime {
    * links itself is checked even when a later edit worked on it: the model chose to show it. A refused new document,
    * and no edit of that attached file after it, is a not_edited check: the file was not changed, whatever the model says.
    */
-  private wordFileChecks<T extends { name: string; digest: string; projectId?: string }>(run: HyperBotsRun, completed: HyperBotsApprovalRecord[],
+  private async wordFileChecks<T extends { name: string; digest: string; projectId?: string }>(run: HyperBotsRun, completed: HyperBotsApprovalRecord[],
     saved: T[], artifacts: readonly { name: string; digest: string; projectId?: string }[]) {
     if (isCloudRoom(run.roomId)) return { attachments: saved, fileChecks: [] as HyperBotsFileCheck[] };
     const drafts = new Set(hyperBotFileChecks(completed, saved, 'steps').filter(check => check.faults.length).map(check => check.digest + '\0' + check.name));
     const attachments = saved.filter(file => !drafts.has(file.digest + '\0' + file.name));
-    const fileChecks = [...hyperBotFileChecks(completed, attachments), ...hyperBotFileChecks(completed, artifacts, 'all'), ...this.notEditedWord(run)]
-      .slice(0, HYPER_BOTS_FILE_CHECKS_MAX);
+    const checks = [...hyperBotFileChecks(completed, attachments), ...hyperBotFileChecks(completed, artifacts, 'all'), ...this.notEditedWord(run)];
+    const fileChecks = (await this.newDocumentNotes(run, completed, [...attachments, ...artifacts], checks)).slice(0, HYPER_BOTS_FILE_CHECKS_MAX);
     return { attachments, fileChecks };
+  }
+
+  /** The Word files the owner attached in this chat, this request's first, then earlier messages' (newest first). */
+  private chatWordUploads(run: HyperBotsRun): HyperBotAttachment[] {
+    const files = this.uploads(run).filter(file => hyperBotIsWordName(file.name));
+    const messages = this.store.listMessages(run.roomId, { limit: 50 });
+    for (const message of [...messages].reverse()) {
+      if (message.author.kind !== 'user' || message.id === run.triggerMessageId) continue;
+      for (const file of message.attachments ?? []) {
+        if (file.botId !== run.botId || file.projectId || (file.botInstance && file.botInstance !== run.botInstance) || !hyperBotIsWordName(file.name)) continue;
+        if (!files.some(row => row.name === file.name && row.digest === file.digest)) files.push(file);
+      }
+    }
+    return files;
+  }
+
+  /**
+   * Whatever the request asked, a Word document this run built anew (bot_create_file, bot_artifact_create, or an edit of
+   * such a draft) and hands over gets HyperTask's own line under the reply when it lacks the logo, shapes, header,
+   * footer, frames or borders of a Word file the owner attached in this chat: it is a new document, the attached file
+   * itself was not changed, and it does not carry that file's look. It never replaces the reply, and it contradicts a
+   * claim that the design was kept. A file the strict check already compared with the attached file (designSource) is
+   * left as it is: its faults say more.
+   */
+  private async newDocumentNotes(run: HyperBotsRun, completed: readonly HyperBotsApprovalRecord[],
+    delivered: readonly { name: string; digest: string; projectId?: string }[], checks: HyperBotsFileCheck[]): Promise<HyperBotsFileCheck[]> {
+    const workspace = this.deps.workspace;
+    if (!workspace || run.authoring || this.interactive(run)) return checks;
+    const uploads = this.chatWordUploads(run);
+    if (!uploads.length) return checks;
+    // Files this run built anew, by folder, name and digest, in the order they were saved.
+    const key = (name: string, projectId?: string) => `${projectId ?? ''}\0${name.normalize().toLowerCase()}`;
+    const latest = new Map<string, string>(), built = new Set<string>();
+    for (const approval of completed) {
+      if (approval.status !== 'done' || !['bot_create_file', 'bot_artifact_create', 'bot_artifact_edit'].includes(approval.tool)) continue;
+      let file: { name: string; digest: string; projectId?: string } | undefined;
+      try { file = HyperBotAttachment.safeParse((JSON.parse(approval.result ?? '{}') as { file?: unknown }).file).data; } catch { continue; }
+      if (!file) continue;
+      const args = approval.args && typeof approval.args === 'object' ? approval.args as Record<string, unknown> : {};
+      let anew = approval.tool !== 'bot_artifact_edit';
+      if (!anew) {
+        const project = args.destination === 'project' && typeof args.projectId === 'string' ? args.projectId : undefined;
+        anew = [args.inputName, ...(Array.isArray(args.inputNames) ? args.inputNames : [])].some(name => {
+          if (typeof name !== 'string') return false;
+          const at = project && latest.has(key(name, project)) ? key(name, project) : key(name);
+          return built.has(`${at}\0${latest.get(at)}`);
+        });
+      }
+      latest.set(key(file.name, file.projectId), file.digest);
+      if (anew) built.add(`${key(file.name, file.projectId)}\0${file.digest}`);
+    }
+    const designs = new Map<string, Awaited<ReturnType<typeof hyperWordDesign>>>();
+    const designOf = async (upload: HyperBotAttachment) => {
+      const id = upload.name + '\0' + upload.digest;
+      if (!designs.has(id)) {
+        try { designs.set(id, await hyperWordDesign(workspace.readInScope({ kind: 'bot', botId: run.botId }, upload.name, upload.digest))); }
+        catch { designs.set(id, null); }
+      }
+      return designs.get(id) ?? null;
+    };
+    const result = [...checks];
+    for (const file of delivered) {
+      if (!hyperBotIsWordName(file.name) || !built.has(`${key(file.name, file.projectId)}\0${file.digest}`)) continue;
+      const at = result.findIndex(check => check.name === file.name && check.digest === file.digest && (check.projectId ?? '') === (file.projectId ?? ''));
+      if (at >= 0 && (result[at]!.designSource || result[at]!.newFrom)) continue;
+      let copy: Awaited<ReturnType<typeof hyperWordDesign>>;
+      try {
+        const scope: HyperBotFileScope = file.projectId ? { kind: 'project', projectId: file.projectId } : { kind: 'bot', botId: run.botId };
+        copy = await hyperWordDesign(workspace.readInScope(scope, file.name, file.digest));
+      } catch { continue; }
+      if (!copy) continue;
+      let source: HyperBotAttachment | undefined;
+      for (const upload of uploads) {
+        const original = await designOf(upload);
+        if (original && hyperWordDesignLost(original, copy).some(row => NOTED_DESIGN.has(row.item))) { source = upload; break; }
+      }
+      if (!source) continue;
+      if (at >= 0) result[at] = { ...result[at]!, newFrom: source.name };
+      else result.push({ name: file.name, digest: file.digest, ...(file.projectId && { projectId: file.projectId }), faults: [], more: 0, newFrom: source.name });
+    }
+    return result;
   }
 
   /**
@@ -3461,7 +3571,7 @@ export class HyperBotsRuntime {
     const files = await this.replyFiles(run, '', this.deps.workspace);
     const { artifacts } = files;
     // The same Word checks as a reply: a stopped or failed run hands over no faulty draft and says what is wrong.
-    const { attachments, fileChecks } = this.wordFileChecks(run, files.completed, files.attachments, artifacts);
+    const { attachments, fileChecks } = await this.wordFileChecks(run, files.completed, files.attachments, artifacts);
     const faults = fileChecks.some(check => check.faults.length);
     // A draft that is not handed over was still saved.
     const saved = artifacts.length + files.attachments.length > 0;
