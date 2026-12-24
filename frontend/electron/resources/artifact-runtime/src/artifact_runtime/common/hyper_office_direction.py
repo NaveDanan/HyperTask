@@ -1100,7 +1100,8 @@ def _paragraph_direction(
     )
     if target is not None and first is not None and (first == "r") != target:
         old_letters = sum(_letters(_CONTROL.sub(" ", old_text or ""))[1:])
-        if old_text and 3 * _kept_word_letters(texts) >= old_letters:
+        # A line that had no letters ("...", "2025") had no words to keep: it follows the part.
+        if old_letters and 3 * _kept_word_letters(texts) >= old_letters:
             target = None
         elif part_letters is not None:
             part_rtl, part_latin = part_letters()

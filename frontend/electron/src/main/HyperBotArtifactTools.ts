@@ -486,17 +486,22 @@ function repeatedLines(lines: readonly OfficeLine[]) {
 const changeLineText = (text: string) => text.length > CARD_TEXT ? `${text.slice(0, CARD_TEXT - 1).replace(/[\uD800-\uDBFF]$/, '')}…` : text;
 
 /**
- * Sets whole lines by id with the runtime's `apply-blocks`, on the exact source the ids were read from. An unknown id
- * saves nothing: the model reads the ids again instead of a guess landing on another line.
+ * Sets whole lines by id with the runtime's `apply-blocks`, on the exact source the ids were read from. An unknown id,
+ * or one outside the named `parts`, saves nothing: the model reads the ids again instead of a guess landing on another line.
  */
 async function applyLineEdits(bridge: HyperArtifactBridge, format: SavedEditFormat, input: string, out: string,
-  stagingDir: string, edits: ReadonlyArray<{ id: string; text: string }>, signal: AbortSignal) {
+  stagingDir: string, edits: ReadonlyArray<{ id: string; text: string }>, parts: readonly string[] | undefined, signal: AbortSignal) {
   const read = await readOfficeLines(bridge, format, input, stagingDir, signal);
   if (!read.ok) throw new HyperBotsToolError('refused', `${read.error} Nothing was saved.`);
   const byId = new Map(read.lines.map(line => [line.id, line]));
   const unknown = edits.filter(line => !byId.has(line.id)).map(line => line.id);
   if (unknown.length) {
     throw new HyperBotsToolError('refused', `The original has no line ${unknown.slice(0, 5).join(', ')}${unknown.length > 5 ? ` and ${unknown.length - 5} more` : ''} (its lines are b1 to b${read.lines.length}), so nothing was saved. Call bot_artifact_inspect with action "extract" on the same source and take the ids from repeatedLines.`);
+  }
+  // The approval card shows the parts as the limit of the whole edit, so a line elsewhere is refused.
+  const outside = parts ? edits.filter(line => !parts.includes(byId.get(line.id)!.part)) : [];
+  if (outside.length) {
+    throw new HyperBotsToolError('refused', `${outside.slice(0, 5).map(line => `Line ${line.id} is in ${byId.get(line.id)!.part}`).join('; ')}${outside.length > 5 ? `; and ${outside.length - 5} more` : ''}, outside the parts of this edit, so nothing was saved. Add that part to parts, or leave the line out of edits.`);
   }
   // Word shows a text box from one copy and keeps a hidden backup: setting the hidden copy alone changes nothing the
   // owner sees, so it is refused, and a shown line's backup gets the same text.
@@ -1163,7 +1168,7 @@ export function hyperBotArtifactTools(
             || Boolean(args.metadata && Object.values(args.metadata).some(Boolean)) || Boolean(args.notes?.length);
           const linesSet = lineEdits.length
             ? await applyLineEdits(bridge, args.format as SavedEditFormat, stagedInputs[0]!,
-              textEdits ? path.join(stagingDir, `lines-${targetOutputName}`) : outPath!, stagingDir, lineEdits, signal)
+              textEdits ? path.join(stagingDir, `lines-${targetOutputName}`) : outPath!, stagingDir, lineEdits, args.parts, signal)
             : undefined;
           if (linesSet && textEdits) stagedInputs = [path.join(stagingDir, `lines-${targetOutputName}`)];
           const cliArgs = args.action === 'rewrite' || (linesSet && !textEdits) ? [] : editCli(args, stagedInputs, outPath, splitDir, stagingDir);

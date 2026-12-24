@@ -6,6 +6,7 @@ w:lang/@w:val. These synthetic fixtures check the markup that Word reads.
 
 from zipfile import ZipFile
 
+import pytest
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import parse_xml
@@ -989,3 +990,17 @@ def test_editing_a_code_comment_later_keeps_the_block_left_to_right(tmp_path):
     ]
     assert _bidi(code) is False
     assert hyper_word_review(out, [source], mode="fill")["findings"] == []
+
+
+@pytest.mark.parametrize("placeholder", ["...", "2025", "________", "[    ]"])
+def test_a_line_without_letters_takes_the_direction_of_the_letter(tmp_path, placeholder):
+    doc = Document()
+    _right_to_left(doc, "לכבוד משפחת לוי,")
+    doc.add_paragraph(placeholder)
+    _right_to_left(doc, "ההתקנה תתבצע ביום שלישי בבוקר.")
+    source = tmp_path / "source.docx"
+    doc.save(source)
+    out = tmp_path / "out.docx"
+    sentence = "Microsoft הודיעה היום על גרסה חדשה."
+    replace_text(source, {placeholder: sentence}, out)
+    assert _bidi(_text_paragraphs(out)[sentence]) is True

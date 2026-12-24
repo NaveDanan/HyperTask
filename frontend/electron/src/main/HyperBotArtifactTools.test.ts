@@ -288,6 +288,14 @@ describe('bot_artifact_edit sets identical lines by position (N7)', () => {
     expect(workspace.listScope(scope).map(file => file.name)).toEqual(['letter.docx']);
   });
 
+  it('saves nothing for a line outside the named parts', async () => {
+    const { run, calls, workspace, scope } = await fixture({ 'SENDER NAME': 1 });
+    await expect(run({ edits: phones, replacements: { 'SENDER NAME': 'Noa Levin' }, parts: ['word/header1.xml'] }))
+      .rejects.toThrow(/Line b2 is in word\/document\.xml; Line b4 is in word\/document\.xml, outside the parts of this edit, so nothing was saved\./);
+    expect(calls.map(call => call.cli[1])).toEqual(['blocks']);
+    expect(workspace.listScope(scope).map(file => file.name)).toEqual(['letter.docx']);
+  });
+
   it('lists the ids of the lines one replacement key changed, so each can get its own value', async () => {
     const { run, calls } = await fixture({ 'PHONE NUMBER': 2, 'SENDER NAME': 1 });
     const { result } = await run({ replacements: { 'PHONE NUMBER': '04-5550123', 'SENDER NAME': 'Noa Levin' } });

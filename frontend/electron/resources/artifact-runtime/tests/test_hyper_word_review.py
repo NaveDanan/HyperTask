@@ -294,3 +294,31 @@ def test_a_label_before_a_colon_is_not_a_blank(tmp_path):
     lines = [_english("DATE: 24 December 2026"), _english("PHONE NUMBER : 04-5551234")]
     filled = _letter(tmp_path / "filled.docx", lines)
     assert hyper_word_review(filled, [], mode="fill")["findings"] == []
+
+
+def test_a_line_added_to_a_long_list_leaves_the_other_lines_paired_with_themselves(tmp_path):
+    # Every item line has a direction fault of its own, which the edit never touched.
+    items = ["מברג", "פטיש", "מסמר", "בורג", "דבק"]
+    rows = [
+        line
+        for n in range(190)
+        for line in ([_english(items[n % 5]), _english("0"), _english("0.00")])
+    ]
+    middle = len(rows) // 2
+    source = _letter(
+        tmp_path / "source.docx",
+        [_english("[DATE]")]
+        + rows[:middle]
+        + [_english("[NOTES]")]
+        + rows[middle:]
+        + [_english("[NAME]")],
+    )
+    candidate = _letter(
+        tmp_path / "candidate.docx",
+        [_english("24/12/2026")]
+        + rows[:middle]
+        + [_english("Deliver by Friday"), _english("Call first")]
+        + rows[middle:]
+        + [_english("Dana")],
+    )
+    assert hyper_word_review(candidate, [source], mode="fill")["counts"]["fault"] == 0

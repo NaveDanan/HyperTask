@@ -15,7 +15,11 @@ export type HyperOfficeBlock = { id: string; part: string; index: number; text: 
 type HyperBlockRead = { ok: true; source_sha256: string; render_backends: string[]; blocks: HyperOfficeBlock[] };
 type HyperLayoutIssue = { type: string; id?: string; source_lines?: number; generated_lines?: number; suggested_characters?: number; nearby_blocks?: string[]; delta_y?: number; [key: string]: unknown };
 type HyperLayout = { ok: boolean; issues: HyperLayoutIssue[]; metrics?: unknown[]; source_pages?: number; generated_pages?: number };
-type HyperSelection = { prefix: string; targets: HyperOfficeBlock[]; literal: Map<string, string>; quotes: Array<{ id: string; text: string }>; structured: boolean; requiredQuotes: string[] };
+type HyperSelection = { prefix: string; targets: HyperOfficeBlock[]; literal: Map<string, string>; quotes: Array<{ id: string; text: string }>; structured: boolean; requiredQuotes: string[];
+  /** Block id to the old and new pairs the newest target list gave it. */
+  given: Map<string, Array<[string, string]>>;
+  /** Where in `prefix` the text written after that list starts; 0 without a list. */
+  since: number };
 const MAX_CALLS = 100;
 /** Starts every message for a rewrite that stopped because the model call itself failed (time limit, rate limit, connection). */
 export const HYPER_OFFICE_MODEL_FAILED = 'The model endpoint failed during the managed Office rewrite';
@@ -69,6 +73,7 @@ export function hyperOfficeRewriteSelection(request: string, blocks: HyperOffice
   }
   const structured = plans.at(-1)?.value;
   let prefix = request;
+  let since = 0;
   if (plans.length) {
     prefix = '';
     let from = 0;
@@ -77,10 +82,12 @@ export function hyperOfficeRewriteSelection(request: string, blocks: HyperOffice
       // A closing code fence goes with its plan only when the plan opened in one.
       from = /```[\w-]*\s*$/.test(request.slice(0, at)) ? end + (/^\s*```/.exec(request.slice(end))?.[0].length ?? 0) : end;
     }
+    since = prefix.length;
     if (request.slice(from).trim()) prefix += request.slice(from);
   }
   const targets = new Map<string, HyperOfficeBlock>();
   const literal = new Map<string, string>();
+  const given = new Map<string, Array<[string, string]>>();
   if (structured) for (const [part, values] of Object.entries(structured)) {
     const source = blocks.filter(b => b.part === part);
     if (!Array.isArray(values) && !record(values)) throw new Error(`The target plan for ${part} needs source paragraphs or a replacement map.`);
@@ -97,7 +104,10 @@ export function hyperOfficeRewriteSelection(request: string, blocks: HyperOffice
       if (pairs.some(([,value]) => typeof value !== 'string')) throw new Error('Literal replacement values must be strings.');
       const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const pattern = new RegExp(pairs.map(([old]) => old).sort((a,b) => b.length-a.length).map(escape).join('|'), 'g');
-      for (const block of targets.values()) if (block.part === part) literal.set(block.id, block.text.replace(pattern, old => String(values[old])));
+      for (const block of targets.values()) if (block.part === part) {
+        literal.set(block.id, block.text.replace(pattern, old => String(values[old])));
+        given.set(block.id, pairs as Array<[string, string]>);
+      }
     }
   }
   const quotes: HyperSelection['quotes'] = [];
@@ -109,9 +119,10 @@ export function hyperOfficeRewriteSelection(request: string, blocks: HyperOffice
   const requiredQuotes: string[] = [];
   for (const match of prefix.matchAll(/(?:תהיה|תהיינה|יהיה|יהיו|ב-\s*|title\s+to|heading\s+to)\s*["“]([^"”]+)["”]/gi)) {
     const quote=quotes.find(q=>q.text===match[1]);
-    if (quote) requiredQuotes.push(quote.id);
+    // A list with values replaces what was asked before it, so an older title is not required any more.
+    if (quote && (match.index! >= since || !given.size)) requiredQuotes.push(quote.id);
   }
-  const selection={ prefix, targets: [...targets.values()], literal, quotes, structured: Boolean(structured), requiredQuotes };
+  const selection={ prefix, targets: [...targets.values()], literal, quotes, structured: Boolean(structured), requiredQuotes, given, since };
   bindOwnerLiterals(selection,blocks);
   return selection;
 }
@@ -125,10 +136,16 @@ function bindOwnerLiterals(selection: HyperSelection, blocks: HyperOfficeBlock[]
   const left: string[]=[];
   // Hebrew joins ב or ל straight to the quote, with or without a hyphen or maqaf: "old" ב"new".
   const pairs=new Map<string,Set<string>>();
+  // Old texts paired after the newest target list: those correct the list.
+  const later=new Set<string>();
   // A bare ב also means "in" ("X" ב"section 3"), so it binds only after a replace verb in the same sentence.
   for (const match of selection.prefix.matchAll(/["“]([^"”]+)["”]\s*([בל][-־]?|תהיה|יהיה|יהיו|with|to|->|→)\s*["“]([^"”]+)["”]/gi)) {
     const sentence=selection.prefix.slice(0,match.index).split(/[.!?\n]/).at(-1) ?? '';
     if (/^[בל]$/.test(match[2]) && !/החלף|החליפ|להחליף|שנה|שנו|לשנות|replace|change/i.test(sentence)) continue;
+    // With a list, a pair written after it replaces the values the same old text was given before.
+    const after=selection.structured && match.index!>=selection.since;
+    if (after && !later.has(match[1])) { later.add(match[1]); pairs.delete(match[1]); }
+    if (!after && later.has(match[1])) continue;
     pairs.set(match[1],(pairs.get(match[1]) ?? new Set<string>()).add(match[3]));
   }
   // One old text given two different new values ("PHONE NUMBER" twice) names no single line; the plan assigns each line by ID.
@@ -148,8 +165,13 @@ function bindOwnerLiterals(selection: HyperSelection, blocks: HyperOfficeBlock[]
   for (const b of selection.targets) {
     const olds=changes.get(b.id);
     if (!olds) continue;
-    const pattern=new RegExp(olds.sort((a,c)=>c.length-a.length).map(old=>old.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'g');
-    selection.literal.set(b.id,b.text.replace(pattern,old=>replace.get(old)!));
+    // A target list is newer than the pairs written before it: its values stand, and only pairs on other text join them.
+    const overlaps=(a: string,c: string)=>a.includes(c) || c.includes(a);
+    const list=selection.given.get(b.id) ?? [];
+    const values=new Map(list.filter(([key])=>!olds.some(old=>later.has(old) && overlaps(old,key))));
+    for (const old of olds) if (later.has(old) || !list.some(([key])=>overlaps(old,key))) values.set(old,replace.get(old)!);
+    const pattern=new RegExp([...values.keys()].sort((a,c)=>c.length-a.length).map(old=>old.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'g');
+    selection.literal.set(b.id,b.text.replace(pattern,old=>values.get(old)!));
   }
   const body=blocks.filter(b=>b.body && b.text.trim());
   for (const match of selection.prefix.matchAll(/(?:title\s+to|heading\s+to|כותרת[^"”;:.]{0,60}?תהיה|(?:השורה|שורה)\s+(?:הראשונה|השנייה|השלישית)\s+תהיה)\s*["“]([^"”]+)["”]/gi)) {
@@ -159,7 +181,8 @@ function bindOwnerLiterals(selection: HyperSelection, blocks: HyperOfficeBlock[]
     else if (/השלישית/.test(role)) target=body[2];
     else if (/דיון/.test(role)) target=selection.targets.find(b=>b.text.includes('דיון'));
     else target=body[0];
-    if (target && selected.has(target.id)) selection.literal.set(target.id,value);
+    // A title asked for before a target list does not undo the value the list gave that line.
+    if (target && selected.has(target.id) && (match.index!>=selection.since || !selection.given.has(target.id))) selection.literal.set(target.id,value);
   }
   return left;
 }

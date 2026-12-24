@@ -243,6 +243,52 @@ def _hebrew_paragraph(block: _Block) -> bool:
     )
 
 
+# Past this many added and removed lines the shortest edit script costs too much to keep.
+_MAX_LINE_EDITS = 1000
+
+
+def _line_opcodes(old: list[str], new: list[str]):
+    """Opcodes pairing two lists of lines by their shortest edit script (Myers). Its cost grows with
+    the number of lines changed, not with how often a line repeats, and it leaves every repeated
+    line of a long table paired with itself."""
+    n, m = len(old), len(new)
+    reach = {1: 0}  # diagonal x - y: the furthest x reached on it
+    trace = []
+    for edits in range(min(n + m, _MAX_LINE_EDITS) + 1):
+        trace.append(dict(reach))
+        for k in range(-edits, edits + 1, 2):
+            down = k == -edits or (k != edits and reach[k - 1] < reach[k + 1])
+            x = reach[k + 1] if down else reach[k - 1] + 1
+            while x < n and x - k < m and old[x] == new[x - k]:
+                x += 1
+            reach[k] = x
+            if x >= n and x - k >= m:
+                return _between_equal_lines(trace, n, m)
+    return SequenceMatcher(None, old, new).get_opcodes()
+
+
+def _between_equal_lines(trace: list[dict[int, int]], n: int, m: int):
+    """The stretches that differ, read back from the steps `_line_opcodes` took."""
+    x, y = n, m
+    equal = []
+    for edits in range(len(trace) - 1, -1, -1):
+        reach, k = trace[edits], x - y
+        down = k == -edits or (k != edits and reach[k - 1] < reach[k + 1])
+        start = reach[k + 1 if down else k - 1]
+        start_y = start - (k + 1 if down else k - 1)
+        while x > start and y > start_y:
+            x, y = x - 1, y - 1
+            equal.append((x, y))
+        x, y = start, start_y
+    opcodes = []
+    i = j = 0
+    for x, y in [*reversed(equal), (n, m)]:
+        if x > i or y > j:
+            opcodes.append(("replace", i, x, j, y))
+        i, j = x + 1, y + 1
+    return opcodes
+
+
 def _align(before: list[_Block], after: list[_Block]):
     """Pair source and candidate blocks part by part. Returns {candidate id: source block or None}
     for changed candidate blocks, and the source blocks the edit changed or removed (by object:
@@ -259,25 +305,7 @@ def _align(before: list[_Block], after: list[_Block]):
                 for i, (a, b) in enumerate(zip(old, new, strict=True))
             ]
         else:
-            # Lines shared at the start and end need no matching; many repeated lines in the
-            # middle (long tables) would make an exact match take minutes.
-            head = 0
-            while head < min(len(old), len(new)) and old[head].text == new[head].text:
-                head += 1
-            tail = 0
-            while (
-                tail < min(len(old), len(new)) - head and old[-1 - tail].text == new[-1 - tail].text
-            ):
-                tail += 1
-            middle_old = [b.text for b in old[head : len(old) - tail]]
-            middle_new = [b.text for b in new[head : len(new) - tail]]
-            matcher = SequenceMatcher(
-                None, middle_old, middle_new, autojunk=max(len(middle_old), len(middle_new)) > 500
-            )
-            opcodes = [
-                (tag, i1 + head, i2 + head, j1 + head, j2 + head)
-                for tag, i1, i2, j1, j2 in matcher.get_opcodes()
-            ]
+            opcodes = _line_opcodes([b.text for b in old], [b.text for b in new])
         for tag, i1, i2, j1, j2 in opcodes:
             if tag == "equal":
                 continue

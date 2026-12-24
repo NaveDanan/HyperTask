@@ -116,6 +116,23 @@ describe('authoritative Office rewrite selections',()=>{
     expect(result.literal.get(blocks[1].id)).toBe('A review about Shared title.');
     expect(result.prefix).toBe('Use \n\nSorry, use \n\nGo ahead.');
   });
+  it('does not let an instruction written before a target list undo the values the list gives',()=>{
+    const plan=JSON.stringify({'word/document.xml':{'Shared title':'Final title'}});
+    const result=hyperOfficeRewriteSelection(`Replace "Shared title" with "First title" and set the title to "First title"\n\nUse ${plan}`,blocks);
+    expect(result.literal.get(blocks[0].id)).toBe('Final title');
+    expect(result.requiredQuotes).toEqual([]);
+    // An earlier pair on other text of the same line still applies, next to the list's value.
+    const other=JSON.stringify({'word/document.xml':{'about Shared title':'about the report'}});
+    const both=hyperOfficeRewriteSelection(`Replace "paragraph" with "review"\n\nUse ${other}`,blocks);
+    expect(both.literal.get(blocks[1].id)).toBe('A review about the report.');
+  });
+  it('lets an instruction written after a target list correct it, also when the list opens the request',()=>{
+    const plan=JSON.stringify({'word/document.xml':{'Shared title':'Listed title'}});
+    for (const request of [`Replace "Shared title" with "First title"\n\nUse ${plan}\n\nNo, replace "Shared title" with "Newest title"`,
+      `${plan}\n\nNo, replace "Shared title" with "Newest title"`]) {
+      expect(hyperOfficeRewriteSelection(request,blocks).literal.get(blocks[0].id)).toBe('Newest title');
+    }
+  });
   it('keeps a later message\'s code fence when the target list had none',()=>{
     const result=hyperOfficeRewriteSelection('Use '+JSON.stringify({'word/document.xml':['Shared title']})+'\n```\nnote\n```',blocks);
     expect(result.prefix).toBe('Use \n```\nnote\n```');
