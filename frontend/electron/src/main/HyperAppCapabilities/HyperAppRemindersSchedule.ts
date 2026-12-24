@@ -47,14 +47,12 @@ export function hyperAppReminderText(text: string, lines: boolean): string {
  */
 export function hyperAppReminderNext(anchor: number, repeat: HyperAppReminderRepeat, after: number): number {
   const base = new Date(anchor);
+  // Built in one step from the anchor's fields, so no step lands on a time a clock change skips.
+  const at = (month: number, day: number) => new Date(base.getFullYear(), month, day, base.getHours(), base.getMinutes(), base.getSeconds(), base.getMilliseconds()).getTime();
   const occurrence = (n: number) => {
-    const date = new Date(anchor);
-    if (repeat === 'monthly') {
-      date.setDate(1);
-      date.setMonth(base.getMonth() + n);
-      date.setDate(Math.min(base.getDate(), new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate()));
-    } else date.setDate(base.getDate() + n * (repeat === 'weekly' ? 7 : 1));
-    return date.getTime();
+    if (repeat !== 'monthly') return at(base.getMonth(), base.getDate() + n * (repeat === 'weekly' ? 7 : 1));
+    const month = base.getMonth() + n;
+    return at(month, Math.min(base.getDate(), new Date(base.getFullYear(), month + 1, 0).getDate()));
   };
   const step = (repeat === 'monthly' ? 31 : repeat === 'weekly' ? 7 : 1) * 24 * 60 * 60_000;
   // Starts a little before the answer and walks forward, so years of missed days take a few steps, not thousands.
@@ -98,6 +96,8 @@ export class HyperAppRemindersSchedule {
   private entries: HyperAppReminderEntry[] | null = null;
   private readonly queues = new Map<string, Promise<unknown>>();
   private timer: ReturnType<typeof setTimeout> | undefined;
+  /** When the pending timer fires. */
+  private deadline = 0;
   /** When each app last showed notifications, for the hourly limit. */
   private readonly shown = new Map<string, number[]>();
   private readonly now: () => number;
@@ -159,15 +159,21 @@ export class HyperAppRemindersSchedule {
   /** The computer woke up: show what came due meanwhile. */
   resume() { if (this.active) void this.tick(false).catch(error => this.log('reminders failed', error)).finally(() => this.arm()); }
 
-  /** Wakes at the next due time, and at least every minute (the clock may have changed). */
+  /**
+   * Wakes at the next due time, and at least every minute (the clock may have changed). A pending check that comes
+   * sooner is kept, so setting reminders again and again cannot push back one that is waiting.
+   */
   private arm() {
-    clearTimeout(this.timer); this.timer = undefined;
     const active = this.active;
-    if (!active) return;
+    if (!active) { clearTimeout(this.timer); this.timer = undefined; return; }
     const now = this.now();
     const next = Math.min(...(this.entries ?? []).filter(entry => entry.at > now).map(entry => entry.at));
     const delay = Math.min(HYPER_APP_REMINDER_LIMITS.tickMs, Math.max(250, next - now));
+    if (this.timer && this.deadline <= now + delay) return;
+    clearTimeout(this.timer);
+    this.deadline = now + delay;
     this.timer = setTimeout(() => {
+      this.timer = undefined;
       if (this.active !== active) return;
       void this.tick(false).catch(error => this.log('reminders failed', error)).finally(() => { if (this.active === active) this.arm(); });
     }, delay);
@@ -181,26 +187,26 @@ export class HyperAppRemindersSchedule {
   private async tick(missed: boolean): Promise<void> {
     const active = this.active;
     if (!active) return;
+    const now = this.now();
     const notices = await this.change(active.dir, async entries => {
-      const now = this.now();
       const due = new Map<string, HyperAppReminderEntry[]>();
       for (const entry of entries) if (entry.at <= now) due.set(entry.app, [...(due.get(entry.app) ?? []), entry]);
-      const shown: HyperAppReminderNotice[] = [];
+      const shown: { app: string; notice: HyperAppReminderNotice }[] = [];
       let kept = entries;
       for (const [app, list] of due) {
-        if (this.active !== active) break;
         const allowed = await this.allowed(active.dir, app).catch(() => null);
+        // Stopped meanwhile: change nothing, so what was not shown is reported as missed at the next start.
+        if (this.active !== active) return { value: [] };
         if (allowed === null) continue;
         if (allowed) {
           const recent = (this.shown.get(app) ?? []).filter(at => at > now - HYPER_APP_REMINDER_LIMITS.hourMs && at <= now);
           this.shown.set(app, recent);
           if (recent.length >= HYPER_APP_REMINDER_LIMITS.perHour) continue;
-          recent.push(now);
           const first = list[0]!;
-          shown.push({
+          shown.push({ app, notice: {
             appId: first.appId, workspaceId: first.workspaceId, appName: first.appName, locale: first.locale, missed,
             items: list.sort((a, b) => a.at - b.at).map(item),
-          });
+          } });
         }
         // Shown, or no longer allowed: a one-time reminder is done, a repeating one moves to its next time.
         const done = new Set(list);
@@ -208,15 +214,19 @@ export class HyperAppRemindersSchedule {
       }
       return kept === entries ? { value: shown } : { entries: kept, value: shown };
     });
-    for (const notice of notices) {
+    for (const { app, notice } of notices) {
       if (this.active !== active) return;
+      // Counted once the file says it was shown.
+      this.shown.set(app, [...(this.shown.get(app) ?? []), now]);
       try { this.options.notify(notice); } catch (error) { this.log('could not show a reminder', error); }
     }
   }
 
   /** Adds or replaces the reminder `entry.key` of `entry.app`; refuses past the per-app and per-account limits. */
-  async set(dir: string, entry: HyperAppReminderEntry) {
+  async set(dir: string, entry: HyperAppReminderEntry, signal?: AbortSignal) {
     await this.change(dir, entries => {
+      // A call cancelled while it waited its turn changes nothing.
+      signal?.throwIfAborted();
       const others = entries.filter(item => !(item.app === entry.app && item.key === entry.key));
       if (others.filter(item => item.app === entry.app).length >= HYPER_APP_REMINDER_LIMITS.perApp) throw new HyperAppError('tooManyReminders');
       if (others.length >= HYPER_APP_REMINDER_LIMITS.perAccount) throw new HyperAppError('tooManyRemindersTotal');
@@ -236,8 +246,9 @@ export class HyperAppRemindersSchedule {
   }
 
   /** Cancels one reminder of the app, or all of them without a key. Resolves how many were cancelled. */
-  cancel(dir: string, app: string, key?: string): Promise<number> {
+  cancel(dir: string, app: string, key?: string, signal?: AbortSignal): Promise<number> {
     return this.change(dir, entries => {
+      signal?.throwIfAborted();
       const kept = entries.filter(entry => entry.app !== app || (key !== undefined && entry.key !== key));
       return kept.length === entries.length ? { value: 0 } : { entries: kept, value: entries.length - kept.length };
     });

@@ -48,7 +48,9 @@ const hyperAppRemindersMock: HyperAppMock = (args, state, method) => {
   only(input, ['key', 'at', 'title', 'body', 'repeat']);
   const now = Date.now();
   if (typeof input.key !== 'string' || !input.key || input.key.length > L.key) fail('badRequest');
-  if (typeof input.title !== 'string' || input.title.length > L.title || !input.title.trim()) fail('badRequest');
+  // As main keeps it: without control or formatting characters, which leave nothing to show on their own.
+  const plain = (text: string) => text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ').trim();
+  if (typeof input.title !== 'string' || input.title.length > L.title || !plain(input.title)) fail('badRequest');
   if (input.body !== undefined && (typeof input.body !== 'string' || input.body.length > L.body)) fail('badRequest');
   if (input.repeat !== undefined && !REPEATS.includes(input.repeat)) fail('badRequest');
   if (typeof input.at !== 'number' || !Number.isFinite(input.at)) fail('badRequest');

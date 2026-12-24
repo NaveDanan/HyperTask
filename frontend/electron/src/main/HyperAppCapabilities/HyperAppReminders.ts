@@ -121,7 +121,7 @@ export const hyperAppRemindersMain = hyperAppMain(hyperAppReminders, services =>
           call.signal.throwIfAborted();
           await schedule.set(call.accountDir, {
             ...entry, anchor: entry.at, app: call.key, appId: call.appId, workspaceId: call.workspaceId, appName: call.appName, locale: call.locale,
-          });
+          }, call.signal);
           changed(call);
           return true;
         },
@@ -143,7 +143,7 @@ export const hyperAppRemindersMain = hyperAppMain(hyperAppReminders, services =>
         preview: 'refuse',
         async run(args, call) {
           call.signal.throwIfAborted();
-          const count = await schedule.cancel(call.accountDir, call.key, args.key);
+          const count = await schedule.cancel(call.accountDir, call.key, args.key, call.signal);
           if (count) changed(call);
           return count;
         },

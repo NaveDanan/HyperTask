@@ -79,6 +79,20 @@ it('reads again when another window changes them, and after the soonest one come
   expect(reminders.items).toEqual([]);
 });
 
+it('keeps reading while a due reminder waits for room', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  stored = [{ key: 'held', at: Date.now() - 1000, title: 'Held' }];
+  await act(async () => { listeners.get('remind.changed')!(null); });
+  const reads = () => invoke.mock.calls.filter(([method]) => method === 'remind.list').length;
+  const before = reads();
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(reads()).toBe(before + 2);
+  stored = [];
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(reminders.items).toEqual([]);
+});
+
 it('shows no reminders where the host does not serve them', async () => {
   invoke.mockImplementation(() => refuse('notInPreview'));
   await act(async () => { listeners.get('remind.changed')!(null); });

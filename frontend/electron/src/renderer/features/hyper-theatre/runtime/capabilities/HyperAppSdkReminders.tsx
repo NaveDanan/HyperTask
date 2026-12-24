@@ -52,6 +52,7 @@ const isItem = (value: unknown): value is HyperReminder => !!value && typeof val
   && typeof (value as HyperReminder).key === 'string' && typeof (value as HyperReminder).at === 'number' && typeof (value as HyperReminder).title === 'string';
 /** setTimeout cannot wait longer than this. */
 const LONGEST_WAIT = 2 ** 31 - 1;
+const OVERDUE_RETRY_MS = 30_000;
 
 /**
  * `const reminders = useReminders()`: `items` is this app's reminders, soonest first, refreshed after every change (also
@@ -81,13 +82,15 @@ export function useReminders() {
     return () => { mounted.current = false; off(); };
   }, [load]);
 
-  // Read again shortly after the soonest one comes due: it was shown, or moved to its next time.
-  const soonest = state.items.length ? Math.min(...state.items.map(item => item.at)) : null;
+  // Read again shortly after the soonest one comes due: it was shown, or moved to its next time. One still due after
+  // that waits for room under the hourly limit: read again every half minute until it goes.
+  const { items } = state;
   React.useEffect(() => {
-    if (soonest === null) return;
-    const timer = setTimeout(() => { void load(); }, Math.min(LONGEST_WAIT, Math.max(1000, soonest - Date.now() + 2000)));
+    if (!items.length) return;
+    const wait = Math.min(...items.map(item => item.at)) - Date.now();
+    const timer = setTimeout(() => { void load(); }, wait > 0 ? Math.min(LONGEST_WAIT, wait + 2000) : OVERDUE_RETRY_MS);
     return () => clearTimeout(timer);
-  }, [soonest, load]);
+  }, [items, load]);
 
   const set = React.useCallback(async (key: string, input: HyperReminderInput): Promise<boolean> => {
     try {

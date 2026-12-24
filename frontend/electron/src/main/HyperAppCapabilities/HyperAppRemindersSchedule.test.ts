@@ -154,6 +154,46 @@ describe('schedule', () => {
     expect((await file()).reminders).toEqual([]);
   });
 
+  it('keeps what a stop interrupted, and reports it as missed at the next start', async () => {
+    await schedule.set(account, entry(appA, 'due', now - 1000));
+    let release!: () => void, asked!: () => void;
+    const reading = new Promise<void>(resolve => { release = resolve; }), asking = new Promise<void>(resolve => { asked = resolve; });
+    schedule = new HyperAppRemindersSchedule({ notify: notice => shown.push(notice), now: () => now, log: () => {}, allowed: async () => { asked(); await reading; return true; } });
+    const started = schedule.start(account);
+    // Stopped while the app's answer is being read.
+    await asking;
+    schedule.stop();
+    release();
+    await started;
+    expect(shown).toEqual([]);
+    expect(await schedule.list(account, appA)).toHaveLength(1);
+    await schedule.start(account);
+    expect(shown).toEqual([expect.objectContaining({ missed: true, items: [expect.objectContaining({ key: 'due' })] })]);
+  });
+
+  it('does not let new reminders push back a check that is already waiting', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await schedule.set(account, entry(appA, 'waiting', now - 1000));
+    allowed.set(appA, null);
+    await schedule.start(account);
+    expect(shown).toEqual([]);
+    allowed.delete(appA);
+    for (let step = 1; step <= 3; step++) {
+      now += 30_000;
+      await vi.advanceTimersByTimeAsync(30_000);
+      await settle();
+      await schedule.set(account, entry(appB, `far${step}`, now + 24 * 60 * 60_000));
+    }
+    expect(shown.map(notice => notice.items[0]!.key)).toEqual(['waiting']);
+  });
+
+  it('changes nothing for a call cancelled while it waited its turn', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(schedule.set(account, entry(appA, 'x', now + 1000), controller.signal)).rejects.toThrow();
+    expect(await schedule.list(account, appA)).toEqual([]);
+  });
+
   it('starts empty from a file it cannot read, and skips entries it cannot use', async () => {
     await fsp.mkdir(account, { recursive: true });
     await fsp.writeFile(path.join(account, 'reminders.json'), '{oops');
