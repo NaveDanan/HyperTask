@@ -167,8 +167,8 @@ export class HyperVisionModels {
   /** Copies a model file the person chose. It must be the same file as the pinned download. */
   adopt(source: string, signal: AbortSignal, progress: Progress) {
     return this.store(signal, async (target, own) => {
-      const stat = await fsp.stat(source).catch(() => null);
-      if (!stat?.isFile() || stat.size !== this.spec.size) throw new HyperAppError('modelMismatch');
+      const stat = await fsp.stat(source).catch(() => { throw new HyperAppError('modelUnreadable'); });
+      if (!stat.isFile() || stat.size !== this.spec.size) throw new HyperAppError('modelMismatch');
       try { return await copy(createReadStream(source), target, this.spec.size, own, progress); } catch (error) {
         if (error instanceof HyperAppError || own.aborted) throw own.aborted ? own.reason : error;
         log('the chosen model file could not be read', error);
@@ -319,8 +319,11 @@ export const hyperAppVisionModule = (options: { model?: HyperVisionModelSpec; ru
     runtime: runtimeDir(),
     threads: Math.max(1, Math.min(4, Math.floor(os.availableParallelism() / 2))),
   });
-  let round: Round | undefined;
+  /** The open model question per app (the host shares a card within one app). */
+  const rounds = new Map<string, Round>();
   let fetching: Fetching | undefined;
+  /** Calls checked while the model was being fetched: they share that fetch's outcome. */
+  const joined = new WeakMap<object, Promise<void>>();
 
   async function read(data: HyperAppBytes) {
     const bytes = await fsp.readFile(data.path);
@@ -334,6 +337,8 @@ export const hyperAppVisionModule = (options: { model?: HyperVisionModelSpec; ru
       job.last = { fraction: done / MODEL.size, label: { key: kind === 'download' ? 'hyperApps.cap.vision.progress.download' : 'hyperApps.cap.vision.progress.copy', values: { done: megabytes(done), total: megabytes(MODEL.size) } } };
       for (const call of job.waiters) call.progress(job.last);
     };
+    // Progress and Cancel show at once, before the first bytes arrive.
+    if (kind === 'download') report(0);
     job.promise = (async () => {
       if (kind === 'download') return models.download(controller.signal, report);
       const window = services.window();
@@ -358,7 +363,11 @@ export const hyperAppVisionModule = (options: { model?: HyperVisionModelSpec; ru
     return new Promise((resolve, reject) => {
       const stop = () => {
         job.waiters.delete(call);
-        if (!job.waiters.size) job.controller.abort(new HyperAppError('cancelled'));
+        if (!job.waiters.size) {
+          job.controller.abort(new HyperAppError('cancelled'));
+          // An open file chooser cannot be closed from here: later calls ask again instead of waiting for it.
+          if (fetching === job) fetching = undefined;
+        }
         reject(call.signal.reason);
       };
       if (call.signal.aborted) return stop();
@@ -367,7 +376,7 @@ export const hyperAppVisionModule = (options: { model?: HyperVisionModelSpec; ru
     });
   }
 
-  async function obtain(call: HyperAppCall, prepared: Round | undefined) {
+  async function obtain(call: HyperAppCall, prepared: Round | undefined, data: HyperAppBytes) {
     if (await models.ready()) return;
     call.signal.throwIfAborted();
     if (prepared?.outcome) {
@@ -375,10 +384,12 @@ export const hyperAppVisionModule = (options: { model?: HyperVisionModelSpec; ru
       if (fetching?.promise === prepared.outcome) return follow(fetching, call);
       return prepared.outcome;
     }
+    const outcome = joined.get(data);
+    if (outcome) return fetching?.promise === outcome ? follow(fetching, call) : outcome;
     if (fetching) return follow(fetching, call);
     // The model was here when the call was checked, and is gone now.
     if (!prepared || !call.answer) throw new HyperAppError('modelUnavailable');
-    if (round === prepared) round = undefined;
+    if (rounds.get(call.key) === prepared) rounds.delete(call.key);
     const job = begin(call.answer === 'other' ? 'file' : 'download');
     prepared.outcome = job.promise;
     return follow(job, call);
@@ -387,11 +398,13 @@ export const hyperAppVisionModule = (options: { model?: HyperVisionModelSpec; ru
   return {
     handlers: {
       'vision.cutout': {
-        async permission({ data }): Promise<HyperAppNeed | null> {
+        async permission({ data }, call): Promise<HyperAppNeed | null> {
           // A file that is not an image, or too large, is refused before anyone is asked anything.
           await read(data);
-          if (await models.ready() || fetching) return null;
-          round ??= {};
+          if (await models.ready()) return null;
+          if (fetching) { joined.set(data, fetching.promise); return null; }
+          const round = rounds.get(call.key) ?? {};
+          rounds.set(call.key, round);
           return {
             ask: 'every', share: 'model', prepared: round, gesture: { ms: HYPER_APP_VISION_GESTURE_MS, on: 'prompt' },
             card: {
@@ -412,7 +425,7 @@ export const hyperAppVisionModule = (options: { model?: HyperVisionModelSpec; ru
         preview: 'run',
         async run({ data }, call, prepared: Round | undefined) {
           const { bytes, image } = await read(data);
-          await obtain(call, prepared);
+          await obtain(call, prepared, data);
           call.signal.throwIfAborted();
           call.progress({ label: { key: 'hyperApps.cap.vision.progress.working' } });
           const pixels = decode(bytes, image);

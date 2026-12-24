@@ -271,9 +271,10 @@ describe('vision.cutout through the host', () => {
   it('asks once for calls made together, downloads once with progress, then cuts out without asking', async () => {
     let release!: () => void;
     gate = new Promise(resolve => { release = resolve; });
-    const { open, call, asked, asks, answer, read, fetch } = setup();
+    const { open, call, asked, asks, answer, read, fetch, waiting } = setup();
     await open();
     const first = await call(), second = await call(pngOf(2, 5));
+    await waiting(2);
     const ask = await asked();
     expect(ask.card).toMatchObject({
       title: { key: 'hyperApps.cap.vision.ask.title' }, allow: { key: 'hyperApps.cap.vision.ask.download' }, other: { key: 'hyperApps.cap.vision.ask.choose' },
@@ -305,11 +306,27 @@ describe('vision.cutout through the host', () => {
     const first = await call();
     const ask = await asked();
     await answer(ask.ask, 'allow');
-    await vi.waitFor(() => expect(sender.events.some(event => event.type === 'progress')).toBe(true));
+    await vi.waitFor(() => expect(sender.events.some(event => event.type === 'progress' && event.fraction! > 0)).toBe(true));
     await op({ op: 'cancel', session: session(), id: first.id });
     expect(await first.reply).toEqual({ ok: false, error: 'cancelled' });
     await vi.waitFor(() => expect(signal?.aborted).toBe(true));
     await vi.waitFor(async () => expect(await fsp.readdir(models())).toEqual([]));
+  });
+
+  it('shows progress before the first bytes, and gives a call made during the download the same outcome', async () => {
+    let release!: () => void;
+    const answered = new Promise<void>(resolve => { release = resolve; });
+    const { open, call, asked, asks, answer, waiting } = setup(async () => { await answered; throw new Error('offline'); });
+    await open();
+    const first = await call();
+    await answer((await asked()).ask, 'allow');
+    await vi.waitFor(() => expect(sender.events.some(event => event.type === 'progress' && event.fraction === 0)).toBe(true));
+    const second = await call();
+    await waiting(2);
+    release();
+    expect(await first.reply).toEqual({ ok: false, error: 'modelDownloadFailed' });
+    expect(await second.reply).toEqual({ ok: false, error: 'modelDownloadFailed' });
+    expect(asks()).toHaveLength(1);
   });
 
   it('copies a model file the person chooses, and refuses when they close the file dialog', async () => {
