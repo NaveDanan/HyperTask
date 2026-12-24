@@ -282,9 +282,10 @@ export class HyperBotsOpenAIEngine implements HyperBotsEngine {
     sampleStream?: HyperSampleStreamCallbacks,
     responses = false,
   ): Promise<{ res: Response; text: string }> {
+    const deadline = AbortSignal.timeout(timeoutMs);
     try {
       // A credential must never follow a redirect: 'manual' surfaces it and it is refused below.
-      const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+      const requestSignal = AbortSignal.any([signal, deadline]);
       if (process.env.HYPER_AGENT_TRACE === '1' && maxBody > HYPER_BOTS_MAX_BODY) console.info('[HyperAgent request]', JSON.stringify({
         model: (body as { model?: string }).model, transport: api, requestBytes: Buffer.byteLength(JSON.stringify(body)), maxOutputTokens: (body as Record<string, unknown>).max_output_tokens ?? (body as Record<string, unknown>).max_completion_tokens ?? (body as Record<string, unknown>).max_tokens,
       }));
@@ -308,6 +309,10 @@ export class HyperBotsOpenAIEngine implements HyperBotsEngine {
     } catch (err) {
       if (emit) signal.throwIfAborted();
       if (err instanceof HyperBotsEngineError) throw err;
+      // Electron reports this deadline as a plain AbortError once the reply has started, so the timer itself is checked.
+      if (deadline.aborted && !signal.aborted) {
+        throw new HyperBotsEngineError(`The model endpoint did not finish its answer within ${Math.ceil(timeoutMs / 1000)} seconds.`, null, { kind: 'timeout', cause: err });
+      }
       const cause = err as Error & { code?: string; cause?: { code?: string } };
       const message = hyperBotsSafeError(cause?.message ?? String(err), secrets);
       throw new HyperBotsEngineError(`The model endpoint request failed: ${message}`, null, {

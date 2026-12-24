@@ -10,7 +10,7 @@ import type { HyperAgentMessage } from './HyperAgentTypes';
 import type { HyperAgentEventPayload, HyperAgentEventSink, HyperAgentTraceEntry } from '@shared/HyperAgent';
 import { hyperValidChoice } from '@shared/HyperModels';
 import { hyperBotSuspectContent, HYPER_BOT_UNTRUSTED_STOP } from './HyperBotContentGuard';
-import { hyperOfficeManagedArguments } from './HyperOfficeRewrite';
+import { HYPER_OFFICE_MODEL_FAILED, HyperOfficeModelError, hyperOfficeManagedArguments } from './HyperOfficeRewrite';
 import { hyperOutlookPersonArguments } from './HyperVoiceCommandParser';
 import { HyperCloudText } from '@shared/HyperCloud';
 import type { HyperAssistantExecution } from '@shared/HyperAssistant';
@@ -225,6 +225,10 @@ const INTERACTIVE_READ_ONLY = 'An interactive reply can request information. Ask
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const fileWrite = (bound: HyperBotsBinding | null | undefined): HyperBotsFileWrite | undefined =>
   bound ? { newFilesOnly: !!bound.newFilesOnly, project: !!bound.projectWrite } : undefined;
+/** A managed rewrite's own model calls get the time and output room of an ordinary chat turn. */
+const OFFICE_REWRITE_TIMEOUT_MS = 300_000;
+const OFFICE_REWRITE_OUTPUT_TOKENS = 16_000;
+const officeModelFailure = (error: string | null | undefined) => Boolean(error?.startsWith(HYPER_OFFICE_MODEL_FAILED));
 const errJson = (msg: string) => hyperAgentEscapeJson(JSON.stringify({ error: msg }));
 /** An unknown outcome as the model sees it: what the tool reported, with the steps it had confirmed, never re-run. */
 function unknownResult(tool: string, msg: string, e: unknown): string {
@@ -2174,8 +2178,25 @@ export class HyperBotsRuntime {
     run = this.store.getRun(runId) ?? run;
     if (signal.aborted || !this.currentRun(run) || finished(run.status)) return;
     if (outcome.kind === 'final') await this.reply(run, outcome.text);
-    else if (outcome.kind === 'failed') this.fail(runId, outcome.error);
-    else if (outcome.kind === 'budget') this.fail(runId, profile.report(undefined, checkpoint.state()));
+    else if (outcome.kind === 'failed') this.fail(runId, this.withOfficeModelFailure(runId, outcome.error));
+    else if (outcome.kind === 'budget') this.fail(runId, this.withOfficeModelFailure(runId, profile.report(undefined, checkpoint.state())));
+  }
+
+  /** A run that ends early after its Office rewrite lost the model says so, instead of only naming the limit it reached. */
+  private withOfficeModelFailure(runId: string, text: string): string {
+    const failure = this.unfinishedRewrites(runId).incomplete.map(a => a.error).filter(officeModelFailure).at(-1);
+    return failure ? `${text} ${failure}` : text;
+  }
+
+  /** Managed rewrites of this run, and those whose output no later rewrite saved. */
+  private unfinishedRewrites(runId: string) {
+    const managed = this.store.listApprovals({runId}).filter(a=>a.tool==='bot_artifact_edit' && a.args && typeof a.args==='object' && 'action' in a.args && a.args.action==='rewrite');
+    const outputKey=(approval:HyperBotsApprovalRecord)=>{
+      const args=approval.args as {format?:unknown;destination?:unknown;projectId?:unknown;outputName?:unknown;inputName?:unknown;templateId?:unknown};
+      // Without an output name the artifact tool names the copy after its input, so the input tells outputs apart.
+      return JSON.stringify([args.format,args.destination,args.projectId,args.outputName ?? ['from',args.inputName ?? args.templateId]]);
+    };
+    return { managed, incomplete: managed.filter(approval=>!managed.some(done=>done.status==='done' && outputKey(done)===outputKey(approval))) };
   }
 
   /**
@@ -2614,7 +2635,8 @@ export class HyperBotsRuntime {
         }) : [];
       if (cur.tool === 'bot_artifact_edit' && operation.action === 'rewrite') {
         const failed = relatedRewrites.filter(a => a.status === 'failed');
-        if (failed.length >= 2) {
+        // A model that timed out or was rate limited wrote nothing, so it has not failed validation.
+        if (failed.filter(a => !officeModelFailure(a.error)).length >= 2) {
           throw new HyperBotsToolError('refused','Managed Office validation failed twice in this request. No validated file was published; do not bypass the validation gate.');
         }
         if (!composition && operation.templateId && failed.length) {
@@ -2639,9 +2661,21 @@ export class HyperBotsRuntime {
           model: run.model,
           complete: async (system: string, user: string, rewriteSignal: AbortSignal) => {
             if (!this.currentRun(run) || !this.hasApprovalTool(this.settings(), cur)) throw new HyperBotsToolError('refused', 'This rewrite is no longer available.');
-            const result = await this.deps.engine.complete({model:run.model,messages:[{role:'system',content:system},{role:'user',content:user}],tools:[]}, rewriteSignal);
-            if (!result.message.content || result.message.tool_calls?.length) throw new HyperBotsToolError('refused', 'The rewrite worker returned no JSON text.');
-            return result.message.content;
+            // Rate limits, server errors and one time-out are retried with backoff, exactly as for a chat turn.
+            const rewriteModel = createHyperAgentModel(this.deps.engine, { retry: update => emitToolEvent({ kind: 'retry.scheduled', ...update }) });
+            let sample: Awaited<ReturnType<HyperAgentModel['sample']>>;
+            try {
+              sample = await rewriteModel.sample({ model: run.model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], tools: [],
+                toolChoice: 'none', maxOutputTokens: OFFICE_REWRITE_OUTPUT_TOKENS, reasoning: true, stream: false, timeoutMs: OFFICE_REWRITE_TIMEOUT_MS }, rewriteSignal);
+            } catch (error) {
+              rewriteSignal.throwIfAborted();
+              throw new HyperOfficeModelError(`${HYPER_OFFICE_MODEL_FAILED}, so no file was published. This was a problem reaching the model, not a failed writing or layout check: ${errText(error)}`, { cause: error });
+            }
+            // A cut-off or filtered answer cannot be corrected by asking again for different wording.
+            if (sample.finish === 'length') throw new HyperOfficeModelError(`${HYPER_OFFICE_MODEL_FAILED}, so no file was published. The model's answer was cut off before it was complete; this is not a failed writing or layout check.`);
+            if (sample.finish === 'content_filter') throw new HyperOfficeModelError(`${HYPER_OFFICE_MODEL_FAILED}, so no file was published. The model's content filter blocked its answer; this is not a failed writing or layout check.`);
+            // No text is a writing fault: the rewrite asks again with a correction.
+            return sample.message.tool_calls?.length ? '' : sample.message.content ?? '';
           },
         } } : {}),
         delivery: cur.delivery, ...((hyperBotIsFileTool(cur.tool) || ((cur.tool === PROJECT_CREATE || hyperBotIsCoreTool(cur.tool)) && !isCloudRoom(run.roomId))) && { botId: cur.botId, uploads: this.uploads(run), beforeFileWrite: () => {
@@ -2751,15 +2785,13 @@ export class HyperBotsRuntime {
 
   /** Posts the answer once (keyed by run) and finishes the run. Mentions in it start nothing: hand-offs use hand_off. */
   private async reply(run: HyperBotsRun, content: string): Promise<void> {
-    const managed = this.store.listApprovals({runId:run.id}).filter(a=>a.tool==='bot_artifact_edit' && a.args && typeof a.args==='object' && 'action' in a.args && a.args.action==='rewrite');
-    const outputKey=(approval:HyperBotsApprovalRecord)=>{
-      const args=approval.args as {format?:unknown;destination?:unknown;projectId?:unknown;outputName?:unknown};
-      return JSON.stringify([args.format,args.destination,args.projectId,args.outputName]);
-    };
-    const incomplete=managed.filter(approval=>!managed.some(done=>done.status==='done' && outputKey(done)===outputKey(approval)));
+    const { managed, incomplete } = this.unfinishedRewrites(run.id);
     if (incomplete.length) {
       const saved=managed.some(a=>a.status==='done');
-      return this.fail(run.id, 'The Office rewrite did not pass automatic validation for every output. '+(saved?'Successfully validated files remain in their destination. ':'No validated output was saved. ')+(incomplete.at(-1)?.error ?? ''));
+      const last=incomplete.at(-1)?.error ?? '';
+      // A model that never answered did not fail validation: its own message says what happened.
+      if (officeModelFailure(last)) return this.fail(run.id, (saved?'Successfully validated files remain in their destination. ':'')+last);
+      return this.fail(run.id, 'The Office rewrite did not pass automatic validation for every output. '+(saved?'Successfully validated files remain in their destination. ':'No validated output was saved. ')+last);
     }
     if (!this.currentRun(run)) return;
     const trigger = this.store.getMessage(run.triggerMessageId);
