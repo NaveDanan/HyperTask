@@ -53,6 +53,8 @@ export default defineConfig({
         '@': resolve(__dirname, 'src/renderer'),
         '@resources': resolve(__dirname, '../resources'),
         '@assets': resolve(__dirname, 'resources/assets'),
+        // The Office preview ships without the optional 35 MB CJK font add-on.
+        '@betteroffice/fonts-cjk': resolve(__dirname, 'src/renderer/features/hyper-file-preview/office/HyperOfficeNoCjkFonts.ts'),
       },
       // Shared protocol files under hypercloud/server import zod, which is installed only here (tsconfig
       // `paths` maps it the same way). Main and preload keep zod external, so Node resolves it from this app.
@@ -60,6 +62,8 @@ export default defineConfig({
     },
     server: { fs: { allow: [resolve(__dirname, '..')] } },
     plugins: [react(), tailwindcss()],
+    // The Office preview's engines run in module workers that load their WebAssembly and fonts in chunks.
+    worker: { format: 'es' },
     build: {
       rollupOptions: { input: resolve(__dirname, 'src/renderer/index.html') },
     },

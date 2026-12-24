@@ -12,9 +12,14 @@ export interface HyperFilePreviewRendererProps {
 
 /**
  * Renderers for binary file types, loaded on first use. Text, Markdown and CSV/TSV are rendered by the view itself.
- * A kind without an entry shows the fallback with Open and Save; to add docx, xlsx or pptx, add its lazy component here.
+ * A kind without an entry shows the fallback with Open and Save.
  */
+const office = lazy(() => import('./office/HyperOfficeViewer'));
+
 export const HYPER_FILE_PREVIEW_RENDERERS: Partial<Record<HyperFilePreviewKind, LazyExoticComponent<ComponentType<HyperFilePreviewRendererProps>>>> = {
   image: lazy(() => import('./HyperFilePreviewImage')),
   pdf: lazy(() => import('./HyperFilePreviewPdf')),
+  docx: office,
+  xlsx: office,
+  pptx: office,
 };
