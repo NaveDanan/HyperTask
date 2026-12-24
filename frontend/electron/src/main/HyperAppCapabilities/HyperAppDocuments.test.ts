@@ -252,6 +252,8 @@ describe('Word and text documents', () => {
   it('reads text and Markdown files', async () => {
     const txt = await ok<{ text: string; html: string }>({ op: 'readDocument', input: file('שלום\nעולם\n\n<b>x</b>'), name: 'a.txt' });
     expect(txt).toMatchObject({ text: 'שלום\nעולם\n\n<b>x</b>', html: '<p dir="rtl">שלום<br>עולם</p><p dir="ltr">&lt;b&gt;x&lt;/b&gt;</p>' });
+    const windows = await ok<{ html: string }>({ op: 'readDocument', input: file('a\r\nb\r\n\r\nc'), name: 'w.txt' });
+    expect(windows.html).toBe('<p dir="ltr">a<br>b</p><p dir="ltr">c</p>');
     expect(markdownHtml('# Title\n- a\n- **b**\n\n1. one\n> q\ntext *it*')).toBe('<h1>Title</h1><ul><li>a</li><li><strong>b</strong></li></ul><ol><li>one</li></ol><blockquote>q</blockquote><p>text <em>it</em></p>');
     expect(await error({ op: 'readDocument', input: file('%PDF-1.4') })).toBe('unsupportedType');
     const xlsx = output();

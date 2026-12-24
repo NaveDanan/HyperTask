@@ -432,7 +432,7 @@ async function readDocument(job: Extract<HyperAppDocumentJob, { op: 'readDocumen
     refuseNamed(job.name);
     const source = decodeText(bytes);
     const html = /\.(?:md|markdown)$/i.test(job.name ?? '') ? markdownHtml(source)
-      : source.split(/(?:\r\n|\n|\r){2,}/).filter(part => part.trim()).map(part => `<p>${escape(part).replace(/\r\n|\n|\r/g, '<br>')}</p>`).join('');
+      : source.replace(/\r\n?/g, '\n').split(/\n{2,}/).filter(part => part.trim()).map(part => `<p>${escape(part).replace(/\n/g, '<br>')}</p>`).join('');
     const clean = await sanitizeDocumentHtml(html, limits);
     const text = source.length > limits.text ? source.slice(0, limits.text) : source;
     return { text: xmlSafe(text).trim(), html: clean.html, truncated: clean.truncated || source.length > limits.text };
