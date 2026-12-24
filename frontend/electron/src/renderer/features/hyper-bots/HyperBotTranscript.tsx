@@ -119,12 +119,17 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
   const visible = new Set(snapshot.messages.map(message => message.id));
   const runIds = new Set(snapshot.runs.map(run => run.id));
 
-  // Anchor each run chronologically right after its triggering user message (or at undefined if the trigger was pruned).
-  const runsByAnchor = new Map<string | undefined, HyperBotsRunSummary[]>();
+  // Anchor each run right after its triggering message. When a long chat has not loaded that message, the run goes just
+  // before its first loaded reply, so an old run never shows under the newest message; undefined = neither is loaded.
+  const firstReply = new Map<string, string>();
+  for (const message of snapshot.messages) if (message.runId && !firstReply.has(message.runId)) firstReply.set(message.runId, message.id);
+  const runsByAnchor = new Map<string | undefined, HyperBotsRunSummary[]>(), runsBeforeReply = new Map<string, HyperBotsRunSummary[]>();
+  const place = <K,>(map: Map<K, HyperBotsRunSummary[]>, key: K, run: HyperBotsRunSummary) => { const list = map.get(key); if (list) list.push(run); else map.set(key, [run]); };
   for (const run of snapshot.runs) {
-    const key = visible.has(run.triggerMessageId) ? run.triggerMessageId : undefined;
-    const list = runsByAnchor.get(key);
-    if (list) list.push(run); else runsByAnchor.set(key, [run]);
+    const reply = firstReply.get(run.id);
+    if (visible.has(run.triggerMessageId)) place(runsByAnchor, run.triggerMessageId, run);
+    else if (reply) place(runsBeforeReply, reply, run);
+    else place(runsByAnchor, undefined, run);
   }
 
   // Group approvals by owning run; orphan approvals (without a matching run in snapshot.runs) fall back to message anchoring.
@@ -147,28 +152,29 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
     card?.scrollIntoView({ block: 'center' });
   };
 
+  const runActivity = (runs: HyperBotsRunSummary[] | undefined) => runs?.map(run => {
+    const runApprovals = approvalsByRun.get(run.id) ?? [];
+    const hasPending = runApprovals.some(row => row.status === 'pending');
+    const asking = !hasPending && snapshot.messages.some(row => row.runId === run.id && row.secretRequest?.status === 'pending');
+    return <HyperBotTurnActivity
+      key={'turn:' + run.id}
+      run={run}
+      botName={botName(run.botId)}
+      showBotName={!bot}
+      approvals={runApprovals}
+      settings={snapshot.settings}
+      deciding={deciding}
+      onDecide={onDecide}
+      askingSecret={asking}
+      onReviewPending={reviewPending}
+    />;
+  });
   const turnActivityAt = (id?: string) => {
     const anchoredRuns = runsByAnchor.get(id);
     const orphans = orphanApprovalsByMessage.get(id);
     if (!anchoredRuns?.length && !orphans?.length) return null;
     return <>
-      {anchoredRuns?.map(run => {
-        const runApprovals = approvalsByRun.get(run.id) ?? [];
-        const hasPending = runApprovals.some(row => row.status === 'pending');
-        const asking = !hasPending && snapshot.messages.some(row => row.runId === run.id && row.secretRequest?.status === 'pending');
-        return <HyperBotTurnActivity
-          key={'turn:' + run.id}
-          run={run}
-          botName={botName(run.botId)}
-          showBotName={!bot}
-          approvals={runApprovals}
-          settings={snapshot.settings}
-          deciding={deciding}
-          onDecide={onDecide}
-          askingSecret={asking}
-          onReviewPending={reviewPending}
-        />;
-      })}
+      {runActivity(anchoredRuns)}
       {orphans && <HyperBotTurnTools approvals={orphans} settings={snapshot.settings} deciding={deciding} onDecide={onDecide} />}
     </>;
   };
@@ -184,7 +190,7 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
       return <div className="transcript-group" key={group.key}>{group.divider && <div className="divider"><bdi dir="ltr">{group.date}</bdi></div>}<div className={cn('group', user ? 'is-right' : 'is-left')}>
         {!bot && !user && sender && <div className="sender-label"><HyperBotAvatarFor bot={sender} size={16} /><bdi>{sender.name}</bdi></div>}
         {group.messages.map((message, index) => { const edit = hyperBotsEditable(message) ? onEdit : undefined;
-          if (edit && editing?.messageId === message.id) { const seen = editing.seen; return <Fragment key={message.id}><article data-message-id={message.id} className="bubble-wrap is-right is-editing" aria-label={tr('hyperBots.message.editYour')}>
+          if (edit && editing?.messageId === message.id) { const seen = editing.seen; return <Fragment key={message.id}>{runActivity(runsBeforeReply.get(message.id))}<article data-message-id={message.id} className="bubble-wrap is-right is-editing" aria-label={tr('hyperBots.message.editYour')}>
             <HyperBotMessageEditor initial={message.text} draft={editing.draft} onDraft={draft => updateEditingOf(message.id, current => ({ ...current, draft }))}
               blocked={editBlocked} notice={editing.notice} onCancel={() => updateEditingOf(message.id, () => undefined)} onSave={async text => {
               const outcome = await edit(message.id, text, seen);
@@ -198,7 +204,7 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
           </article>{turnActivityAt(message.id)}</Fragment>; }
           const direction = textDirection(message.text);
           const modelId = !user && message.model && !message.interaction ? hyperDecode(message.model).id : '';
-          return <Fragment key={message.id}><article data-message-id={message.id} className={cn('bubble-wrap', user ? 'is-right' : 'is-left', !user && message.openui && 'has-openui')} aria-label={user ? tr('hyperBots.message.you') : botName(message.author.kind === 'bot' ? message.author.botId : '')} tabIndex={0}>
+          return <Fragment key={message.id}>{runActivity(runsBeforeReply.get(message.id))}<article data-message-id={message.id} className={cn('bubble-wrap', user ? 'is-right' : 'is-left', !user && message.openui && 'has-openui')} aria-label={user ? tr('hyperBots.message.you') : botName(message.author.kind === 'bot' ? message.author.botId : '')} tabIndex={0}>
           <div className={cn('bubble', user ? 'is-user' : 'is-agent', group.messages.length > 1 && (index === 0 ? 'is-first' : index === group.messages.length - 1 ? 'is-last' : 'is-mid'))}>
             {message.secretRequest && message.runId && message.author.kind === 'bot' && <HyperBotSecretRequestCard
               request={message.secretRequest} requestId={message.id} runId={message.runId} botId={message.author.botId} />}
