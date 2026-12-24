@@ -93,3 +93,20 @@ export function hyperBotApplyTemplate(call: HyperBotsToolCall, candidate: NonNul
   const next = templateId ? exact ? 'bot_artifact_edit' : 'bot_artifact_create' : tool;
   return { ...call, function: { name: next, arguments: JSON.stringify(target) } };
 }
+
+/** The one saved template the owner's words name, ignoring a name that only appears inside a longer named one. */
+export function hyperBotNamedTemplate<T extends { name: string }>(text: string, items: readonly T[]): T | undefined {
+  const fold = (value: string) => ' ' + value.normalize('NFKC').toLocaleLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim() + ' ';
+  const words = fold(text);
+  // Where each name appears in the request, as [start, end) spans of the folded text.
+  const spans = items.map(item => {
+    const name = fold(item.name);
+    const found: [number, number][] = [];
+    if (name.trim().length < 2) return found;
+    for (let at = words.indexOf(name); at >= 0; at = words.indexOf(name, at + 1)) found.push([at, at + name.length]);
+    return found;
+  });
+  const named = items.filter((_, i) => spans[i]!.some(([start, end]) => !spans.some((other, j) => j !== i &&
+    other.some(([from, to]) => to - from > end - start && from <= start && end <= to))));
+  return named.length === 1 ? named[0] : undefined;
+}
