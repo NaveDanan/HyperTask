@@ -227,3 +227,99 @@ def test_verify_document_renders_pages(tmp_path):
     pages = list(outdir.glob("*.png"))
     assert len(pages) == report["render"]["page_count"] == 1
     assert pages[0].stat().st_size > 0
+
+
+def _letter_spec(**fields):
+    # HyperTask change: a letter without a cover, as a small free model wrote it (ledger N12, N34).
+    return DocumentSpec.model_validate(
+        {
+            "title": "Thank-you letter",
+            "author": "Roni Levi",
+            "blocks": [
+                {"type": "paragraph", "text": "Dear Dana,"},
+                {"type": "paragraph", "text": "Thank you for the meeting."},
+            ],
+            **fields,
+        }
+    )
+
+
+def test_date_without_cover_opens_the_body(tmp_path):
+    path = tmp_path / "letter.docx"
+    result = build_document(_letter_spec(date="24 בדצמבר 2026"), path)
+
+    texts = [paragraph.text for paragraph in Document(path).paragraphs]
+    assert texts[0] == "24 בדצמבר 2026"
+    assert texts.count("24 בדצמבר 2026") == 1
+    assert "warnings" not in result
+
+
+def test_date_already_in_a_block_is_not_repeated(tmp_path):
+    path = tmp_path / "letter.docx"
+    spec = _letter_spec(date="March 3, 2027")
+    spec.blocks.insert(0, DocumentSpec.model_validate(
+        {"title": "x", "blocks": [{"type": "paragraph", "text": "Haifa, March 3, 2027"}]}
+    ).blocks[0])
+    build_document(spec, path)
+
+    texts = [paragraph.text for paragraph in Document(path).paragraphs]
+    assert texts[0] == "Haifa, March 3, 2027"
+    assert sum("March 3, 2027" in text for text in texts) == 1
+
+
+def test_date_with_cover_stays_on_the_cover_only(tmp_path):
+    path = tmp_path / "report.docx"
+    build_document(_letter_spec(date="March 3, 2027", cover=True), path)
+
+    texts = [paragraph.text for paragraph in Document(path).paragraphs]
+    assert sum("March 3, 2027" in text for text in texts) == 1
+    assert "Roni Levi  |  March 3, 2027" in texts
+
+
+def test_subtitle_without_cover_is_reported_not_dropped_silently(tmp_path):
+    result = build_document(_letter_spec(subtitle="Solar farm visit"), tmp_path / "letter.docx")
+
+    assert [warning["field"] for warning in result["warnings"]] == ["subtitle"]
+    assert "cover" in result["warnings"][0]["detail"]
+
+
+def test_new_document_carries_real_dates_and_no_library_placeholders(tmp_path):
+    from datetime import UTC, datetime
+
+    path = tmp_path / "letter.docx"
+    before = datetime.now(UTC).replace(microsecond=0)
+    build_document(_letter_spec(author=None), path)
+    after = datetime.now(UTC)
+
+    properties = Document(path).core_properties
+    assert before <= properties.created <= after
+    assert before <= properties.modified <= after
+    assert properties.comments == ""
+    assert properties.author == ""
+    assert "python-docx" not in ZipFile(path).read("docProps/core.xml").decode("utf-8")
+
+
+def test_verify_document_render_entry_says_ok(tmp_path, monkeypatch):
+    # HyperTask change: a passing render was reported as ok:false because the entry had no ok (ledger N13).
+    import artifact_runtime.common.render as render
+
+    path = tmp_path / "letter.docx"
+    build_document(_letter_spec(), path)
+    page = tmp_path / "page-1.png"
+    page.write_bytes(b"png")
+    monkeypatch.setattr(
+        render,
+        "render_artifact",
+        lambda *_args, **_kwargs: {
+            "backend": "stub",
+            "page_count": 1,
+            "outdir": str(tmp_path),
+            "pages": [{"page": 1, "path": str(page), "width": 10, "height": 10, "blank": False}],
+        },
+    )
+    monkeypatch.setattr(render, "verify_pages", lambda _pages: {"ok": True, "checks": [], "warnings": []})
+
+    report = verify_document(path)
+
+    assert report["render"]["ok"] is True
+    assert report["render"]["page_count"] == 1

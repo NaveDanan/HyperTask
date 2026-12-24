@@ -283,6 +283,7 @@ def verify_deck(path: Path, *, outdir: Path | None = None, dpi: int = 144) -> di
             f"{page_count} rendered page(s), {count} slide(s), {visible_count} visible",
         )
         report.extra["render"] = {
+            "ok": True,
             "backend": rendered["backend"], "page_count": page_count, "outdir": rendered["outdir"],
         }
     except Exception as exc:

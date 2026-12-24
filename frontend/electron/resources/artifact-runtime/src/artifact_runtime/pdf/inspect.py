@@ -317,6 +317,7 @@ def verify_pdf(path: Path, *, outdir: Path | None = None, dpi: int = 144) -> dic
         page_report = verify_pages(rendered["pages"])
         report.add_page_checks(rendered["pages"], page_report["warnings"])
         report.extra["render"] = {
+            "ok": True,
             "backend": rendered["backend"],
             "page_count": rendered["page_count"],
             "outdir": rendered["outdir"],
