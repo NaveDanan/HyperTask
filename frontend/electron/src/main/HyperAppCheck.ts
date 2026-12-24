@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import type { HyperAppCode } from '@shared/HyperAppCode';
+import { hyperAppFileTypeOf } from '@shared/HyperAppFileTypes';
 import { HYPER_APP_SANDBOX, hyperAppSandboxDocument } from '@shared/HyperAppSandbox';
 import type { HyperBotUpload } from '@shared/HyperBotFiles';
 import type { HyperAppAsset } from '@shared/HyperAppUploads';
@@ -36,20 +37,10 @@ export function hyperAppCheckVariants(viewport?: HyperAppCheckOptions['viewport'
     { id: 'narrow-light', width: 390, height: 844, theme: 'light' as const, empty: false },
     { id: 'pane-empty', width, height, theme: 'light' as const, empty: true }];
 }
-/** The type a browser gives a picked file, by extension, so rehearsals see uploads as the running app does. */
-const UPLOAD_TYPES: Record<string, string> = {
-  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', svg: 'image/svg+xml',
-  csv: 'text/csv', tsv: 'text/tab-separated-values', txt: 'text/plain', md: 'text/markdown', json: 'application/json', xml: 'application/xml',
-  pdf: 'application/pdf', xls: 'application/vnd.ms-excel', doc: 'application/msword',
-  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  ics: 'text/calendar', vcf: 'text/vcard', zip: 'application/zip', mp3: 'audio/mpeg', wav: 'audio/wav', mp4: 'video/mp4', webm: 'video/webm',
-};
 export function hyperAppUploadAssets(uploads: HyperBotUpload[] = [], metadata: HyperAppAsset[] = []) {
   return uploads.map((file, index) => {
-    const ext = file.name.split('.').pop()?.toLowerCase();
-    const type = ext && Object.hasOwn(UPLOAD_TYPES, ext) ? UPLOAD_TYPES[ext]! : 'application/octet-stream';
+    // The same type the file gets when a person attaches it (useHyperAppFiles).
+    const type = hyperAppFileTypeOf(file.name);
     return { id: metadata.find(asset => asset.name === file.name)?.id ?? `attachment-${index}`, name: file.name, type, size: file.data.byteLength,
       dataUrl: `data:${type};base64,${Buffer.from(file.data).toString('base64')}` };
   });

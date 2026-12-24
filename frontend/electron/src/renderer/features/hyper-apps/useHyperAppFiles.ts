@@ -1,13 +1,11 @@
 import { useEffect, useState } from 'react';
 import { hyperBotIsTextFile, HyperBotFileName, HYPER_BOT_FILE_BYTES } from '@shared/HyperBotFiles';
 import type { HyperBotUpload } from '@shared/HyperBotFiles';
+import { hyperAppFileTypeOf } from '@shared/HyperAppFileTypes';
 
-const types: Record<string, string> = {
-  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif',
-  txt: 'text/plain', md: 'text/plain', csv: 'text/plain', json: 'text/plain', log: 'text/plain',
-  pdf: 'application/pdf', docx: 'application/octet-stream', pptx: 'application/octet-stream', xlsx: 'application/octet-stream',
-};
-export const hyperAppAccept = Object.keys(types).map(extension => '.' + extension).join(',');
+/** Extensions a person may attach; each gets its real type from HYPER_APP_FILE_TYPES. */
+const accepted = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'txt', 'md', 'csv', 'json', 'log', 'pdf', 'docx', 'pptx', 'xlsx'];
+export const hyperAppAccept = accepted.map(extension => '.' + extension).join(',');
 export interface HyperLocalFile { id: string; name: string; blob: Blob }
 interface HyperFileCollection { version: string; files: HyperLocalFile[] }
 const empty: HyperFileCollection = { version: '', files: [] };
@@ -36,13 +34,13 @@ export async function hyperAttachFiles(existing: HyperLocalFile[], incoming: Fil
   for (const file of incoming) {
     const name = HyperBotFileName.safeParse(file.name).data;
     const extension = name?.split('.').pop()?.toLowerCase();
-    if (!name || !name.includes('.') || !extension || (!Object.hasOwn(types, extension) && !hyperBotIsTextFile(name)) || !file.size || file.size > HYPER_BOT_FILE_BYTES) {
+    if (!name || !name.includes('.') || !extension || (!accepted.includes(extension) && !hyperBotIsTextFile(name)) || !file.size || file.size > HYPER_BOT_FILE_BYTES) {
       throw new Error('unsupportedFile');
     }
     if (names.has(name.toLowerCase())) throw new Error('duplicateFile');
     names.add(name.toLowerCase());
     // Snapshot the bytes, not a handle to the owner's original file. Never render HTML or SVG.
-    const blob = new Blob([await file.arrayBuffer()], { type: types[extension] ?? 'text/plain' });
+    const blob = new Blob([await file.arrayBuffer()], { type: accepted.includes(extension) ? hyperAppFileTypeOf(name, 'text/plain') : 'text/plain' });
     additions.push({ name, blob, id: crypto.randomUUID() });
   }
   return [...existing, ...additions];
