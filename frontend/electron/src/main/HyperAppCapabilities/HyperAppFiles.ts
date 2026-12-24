@@ -114,21 +114,15 @@ export const hyperAppFilesMain = hyperAppMain(hyperAppFiles, services => {
   const confirming = new Map<string, number>();
   const savedOf = (app: HyperAppStore) => path.join(app.dir, 'files');
   const draftOf = (app: HyperAppStore) => path.join(app.draft, 'files');
-  /**
-   * How to reach the app's open windows from a lifecycle hook or the access panel, which get no `emit`: the last
-   * call's (it reaches every session the app has open when it is used).
-   */
-  const emitters = new Map<string, HyperAppCall['emit']>();
-  const notify = (app: HyperAppStore) => emitters.get(app.dir)?.(HYPER_APP_FILES_CHANGED, {});
+  /** Tells the app's open windows to list their files again. */
+  const notify = (app: { emit: HyperAppCall['emit'] }) => app.emit(HYPER_APP_FILES_CHANGED, {});
   function placeOf(call: HyperAppCall): HyperAppLibraryPlace {
-    emitters.set(call.dir, call.emit);
     if (call.mode === 'saved') return { saved: savedOf(call) };
     if (call.mode === 'draft') return { saved: savedOf(call), overlay: draftOf(call) };
     return { saved: savedOf(call), overlay: path.join(call.tmp, 'files'), preview: true };
   }
   /** Other capabilities' bytes (a database, ...): the quota counts everything the app keeps. */
   const others = async (call: HyperAppCall) => Math.max(0, (await call.usage()) - await library.savedBytes(savedOf(call)));
-  const changed = (call: HyperAppCall) => call.emit(HYPER_APP_FILES_CHANGED, {});
 
   /** One native dialog per window; `run` gets it. */
   async function withDialog<T>(run: (window: BrowserWindow) => Promise<T>): Promise<T> {
@@ -193,32 +187,32 @@ export const hyperAppFilesMain = hyperAppMain(hyperAppFiles, services => {
         preview: async (args, call) => {
           const quota = call.granted(HYPER_APP_FILES_LARGE).length ? HYPER_APP_FILE_LIMITS.large : HYPER_APP_FILE_LIMITS.app;
           const file = await library.put(placeOf(call), args, { quota, others: await others(call) }, undefined, call.signal);
-          changed(call);
+          notify(call);
           return file;
         },
         async run(args, call) {
           // `granted` was read before the question: an answer given in this call shows in `answer`.
           const large = call.granted(HYPER_APP_FILES_LARGE).length > 0 || call.answer === 'allow';
           const file = await library.put(placeOf(call), args, { quota: large ? HYPER_APP_FILE_LIMITS.large : HYPER_APP_FILE_LIMITS.app, others: await others(call) }, draftOf(call), call.signal);
-          changed(call);
+          notify(call);
           return file;
         },
       },
       'library.get': library_(async ({ id }: { id: string }, call) => ({ data: await library.get(placeOf(call), id) })),
       'library.rename': library_(async ({ id, name }: { id: string; name: string }, call) => {
         const file = await library.rename(placeOf(call), id, name, draftOf(call), call.signal);
-        changed(call);
+        notify(call);
         return file;
       }),
       'library.delete': library_(async ({ id }: { id: string }, call) => {
         await library.delete(placeOf(call), id, draftOf(call), call.signal);
-        changed(call);
+        notify(call);
         return true;
       }),
       'library.restore': library_(async ({ id }: { id: string }, call) => {
         const quota = call.granted(HYPER_APP_FILES_LARGE).length ? HYPER_APP_FILE_LIMITS.large : HYPER_APP_FILE_LIMITS.app;
         const file = await library.restore(placeOf(call), id, { quota, others: await others(call) }, draftOf(call), call.signal);
-        changed(call);
+        notify(call);
         return file;
       }),
       'library.usage': library_(async (_args, call) => {
@@ -231,7 +225,7 @@ export const hyperAppFilesMain = hyperAppMain(hyperAppFiles, services => {
     commit: app => library.commit(savedOf(app), draftOf(app)).then(() => notify(app)),
     discard: app => library.discard(savedOf(app), draftOf(app)).then(() => notify(app)),
     dirty: app => library.dirty(draftOf(app)),
-    forget: app => { confirming.delete(app.dir); emitters.delete(app.dir); return library.settle(savedOf(app)); },
+    forget: app => { confirming.delete(app.dir); return library.settle(savedOf(app)); },
     usage: app => library.savedBytes(savedOf(app)),
     async panel(app) {
       const files = await library.saved(savedOf(app));
