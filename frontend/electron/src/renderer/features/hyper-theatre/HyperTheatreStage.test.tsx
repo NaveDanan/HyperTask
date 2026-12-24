@@ -113,7 +113,8 @@ it('counts runtime errors against the limit and hands them to Fix it', async () 
     // Two of the five counted messages were the same error; later ones are past the limit.
     expect(bar.textContent).toContain('and 3 more');
     await act(async () => [...bar.querySelectorAll('button')].find(button => button.textContent === 'Fix it')!.click());
-    expect(onFix).toHaveBeenCalledWith(['x is not defined (App.tsx:3)', 'Error 0', 'Error 1', 'Error 2']);
+    // Only the error the bar shows goes with the request: the app wrote the others, and nobody has read them.
+    expect(onFix).toHaveBeenCalledWith(['x is not defined (App.tsx:3)']);
     expect(container.querySelector('.ht-fix')).toBeNull();
   } finally { done(); }
 });

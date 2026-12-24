@@ -119,7 +119,7 @@ export function HyperTheatreStage({ source, session, locale, streaming = false, 
         <p role="alert"><bdi>{errors[0]!.message}</bdi>{errors[0]!.at && <> <code dir="ltr">{errors[0]!.at}</code></>}</p>
         {errors.length > 1 && <small>{t('moreErrors', { count: String(errors.length - 1) })}</small>}
       </div>
-      <button type="button" className="ha-solid" onClick={() => { dismiss(errorKey); onFix!(hyperTheatreErrors(errors.map(error => error.at ? `${error.message} (${error.at})` : error.message))); }}>
+      <button type="button" className="ha-solid" onClick={() => { dismiss(errorKey); onFix!(hyperTheatreErrors(errors.slice(0, 1).map(error => error.at ? `${error.message} (${error.at})` : error.message))); }}>
         <Wrench aria-hidden="true" />{t('fixIt')}
       </button>
       <button type="button" className="ht-fix-close" aria-label={t('dismiss')} title={t('dismiss')} onClick={() => dismiss(errorKey)}><X /></button>

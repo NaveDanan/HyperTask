@@ -303,7 +303,7 @@ Blocking: compile, runtime-error, unhandled-rejection, crash, missing-module, mi
 - `HyperTheatreStage`: listens for theatre messages from that frame. While `writable` is false (streaming), double-buffer: mount the next runtime hidden and swap on `ready` or after 5 s, so the preview never flashes. When writable, use one instance. Starting a revision keeps the shown frame (its later writes go to a draft of the saved data); returning to writable reloads it.
 - Toolbar (edit mode, not busy): 8 world swatches, hue slider, "Point" toggle. World/hue changes rewrite the source JSON and call `revise` with no request (undoable, saved by Save).
 - Point: on `picked`, show a chip in the composer dock (`App.tsx:31 · button "Add"`, removable); send as `focus`.
-- Fix it: on `error`, show a bar with the message and "Fix it"; it enters edit mode, prefills the composer, and sends `errors`. The person sees the text before sending.
+- Fix it: on `error`, show a bar with the message and "Fix it"; it enters edit mode, prefills the composer, and sends `errors` with only the error the bar shows. The person sees that text before sending; the app's other messages never leave the computer.
 - Clear `focus`/`errors` after a successful build.
 - Data-loss guard: for any code app, `buildLocal` and the widget editor are disabled (today they can replace it with a widget app).
 - All new strings in both catalogs with aligned keys.
