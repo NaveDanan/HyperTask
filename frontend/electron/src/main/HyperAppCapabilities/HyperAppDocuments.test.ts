@@ -277,7 +277,11 @@ describe('worker thread', () => {
 describe('checker mocks', () => {
   it('answer with the real shapes, Blobs included', async () => {
     const mock = new Function(hyperAppMockScript() + ';return hyperMock;')() as (method: string, args: unknown) => unknown;
-    expect(mock('documents.readSheet', {})).toMatchObject({ sheets: [{ name: 'Sheet1', columns: ['Name', 'Status', 'Amount', 'Date'] }] });
+    const sample = mock('documents.readSheet', {}) as Sheets;
+    expect(sample.sheets[0]!.rows.every(row => row.length === sample.sheets[0]!.columns.length)).toBe(true);
+    // Real headers are not valid table field names, so rehearsal catches an app that stores sheet rows unmapped.
+    const field = /^[\p{L}_$][\p{L}\p{N}_$]{0,39}$/u;
+    expect(sample.sheets[0]!.columns.filter(column => !field.test(column))).toEqual(['Full name', 'Amount (USD)', 'Column 5']);
     const csv = mock('documents.makeSheet', { format: 'csv', sheets: [{ name: 'S', columns: ['a', 'b'], rows: [['x,y', 1]] }] }) as { data: Blob };
     expect(Buffer.from(await csv.data.arrayBuffer()).toString('utf8')).toBe('\uFEFFa,b\r\n"x,y",1\r\n');
     expect((mock('documents.makeSheet', { format: 'xlsx', sheets: [] }) as { data: Blob }).data.type).toContain('spreadsheetml');

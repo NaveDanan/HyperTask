@@ -18,7 +18,9 @@ const STRINGS = {
     unreadableDocument: 'This file could not be read. It may be damaged, protected with a password, or not the kind of file its name says.',
     documentTooLarge: 'This document is too large. Files can be up to 32 MB, with up to 100,000 cells read or 200,000 cells written.',
     tooLarge: 'This file is too large. Files can be up to 32 MB.',
-    badRequest: 'The document could not be made from this data.',
+    badRequest: 'The app sent document data HyperTask could not use.',
+    unsupportedImage: 'This picture cannot be used in a document. Use a PNG, JPEG, GIF or WebP picture.',
+    tooManyImages: 'A document can hold up to 64 pictures.',
     timeout: 'This document took too long and was stopped.',
     busy: 'HyperTask is busy with other documents. Try again in a moment.',
     cancelled: 'Stopped.',
@@ -30,7 +32,9 @@ const STRINGS = {
     unreadableDocument: 'לא ניתן לקרוא את הקובץ. ייתכן שהוא פגום, מוגן בסיסמה או שאינו מהסוג שהשם שלו מציין.',
     documentTooLarge: 'המסמך גדול מדי. אפשר לעבוד עם קבצים של עד 32 MB, לקרוא עד 100,000 תאים ולכתוב עד 200,000 תאים.',
     tooLarge: 'הקובץ גדול מדי. אפשר לעבוד עם קבצים של עד 32 MB.',
-    badRequest: 'לא ניתן ליצור את המסמך מהנתונים האלה.',
+    badRequest: 'האפליקציה שלחה נתוני מסמך ש-HyperTask לא יכול להשתמש בהם.',
+    unsupportedImage: 'אי אפשר להשתמש בתמונה הזו במסמך. אפשר להשתמש בתמונת PNG, JPEG, GIF או WebP.',
+    tooManyImages: 'מסמך יכול להכיל עד 64 תמונות.',
     timeout: 'העבודה על המסמך לקחה יותר מדי זמן והופסקה.',
     busy: 'HyperTask עסוק במסמכים אחרים. כדאי לנסות שוב בעוד רגע.',
     cancelled: 'הופסק.',
@@ -52,12 +56,36 @@ async function call<T>(method: string, args: unknown): Promise<T> {
   return value;
 }
 
-/** The bytes and name of any file-like value: a `useFiles()` file, an attachment, a File, a Blob or text. */
+/** The bytes and name of a file a 'hyper' hook gives, a File or a Blob. Text is refused: it is an id or a name, not a file. */
 async function source(file: unknown) {
+  if (typeof file === 'string') throw documentError('badRequest');
   const name = file && typeof file === 'object' && typeof (file as { name?: unknown }).name === 'string' ? (file as { name: string }).name : undefined;
   let data: Blob;
   try { data = await hyperFileBlob(file, name ?? ''); } catch (error) { throw documentError(hyperErrorCode(error) === 'failed' ? 'unreadableDocument' : hyperErrorCode(error)); }
   return { data, ...(name ? { name: name.slice(0, 260) } : {}) };
+}
+
+const IMAGE_SIDE = 1600, MAX_IMAGES = 64;
+
+/**
+ * A picture for a document, decoded and drawn again at most 1600 px on its longest side (a page shows at most 600):
+ * PNG and GIF as PNG (keeping transparency), anything else as JPEG. So WebP, large photos and resized copies all fit.
+ */
+async function documentImage(file: unknown): Promise<Blob> {
+  const { data } = await source(file);
+  let bitmap: ImageBitmap;
+  try { bitmap = await createImageBitmap(data); } catch { throw documentError('unsupportedImage'); }
+  try {
+    const scale = Math.min(1, IMAGE_SIDE / Math.max(bitmap.width, bitmap.height, 1));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale)); canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = canvas.getContext('2d');
+    if (!context) throw documentError('unsupportedImage');
+    const png = data.type === 'image/png' || data.type === 'image/gif';
+    if (!png) { context.fillStyle = '#fff'; context.fillRect(0, 0, canvas.width, canvas.height); }
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(documentError('unsupportedImage')), png ? 'image/png' : 'image/jpeg', 0.9));
+  } finally { bitmap.close(); }
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -131,12 +159,12 @@ export async function makeDocument(name: unknown, blocks: unknown, options?: { r
   if (/\.[a-z0-9]{1,8}$/i.test(fileName) && !/\.docx$/i.test(fileName)) throw documentError('unsupportedType');
   const text = (value: unknown) => value === null || value === undefined ? '' : String(value);
   const list: Block[] = [];
+  if ((Array.isArray(blocks) ? blocks : []).filter(block => isRecord(block) && 'image' in block).length > MAX_IMAGES) throw documentError('tooManyImages');
   for (const block of Array.isArray(blocks) ? blocks : []) {
     if (typeof block === 'string' || typeof block === 'number') { list.push({ text: String(block) }); continue; }
     if (!isRecord(block)) continue;
     if ('image' in block) {
-      const { data } = await source(block.image);
-      list.push({ image: data, ...(typeof block.width === 'number' ? { width: block.width } : {}), ...(typeof block.alt === 'string' ? { alt: block.alt } : {}) });
+      list.push({ image: await documentImage(block.image), ...(typeof block.width === 'number' ? { width: block.width } : {}), ...(typeof block.alt === 'string' ? { alt: block.alt } : {}) });
     } else if ('heading' in block) list.push({ heading: text(block.heading), ...(block.level === 1 || block.level === 2 || block.level === 3 ? { level: block.level } : {}) });
     else if ('list' in block) list.push({ list: Array.isArray(block.list) ? block.list.map(text) : [text(block.list)], ...(block.numbered ? { numbered: true } : {}) });
     else if ('table' in block) list.push({ table: Array.isArray(block.table) ? block.table.map(row => Array.isArray(row) ? row.map(cellOf) : [cellOf(row)]) : [], ...(block.header === false ? { header: false } : {}) });
