@@ -15,10 +15,11 @@ export function hyperBotsStoredResult(tool: string, value: unknown): string {
   const text = hyperAgentEscapeJson(JSON.stringify(value ?? null) ?? 'null');
   if (text.length <= MAX_RESULT) return text;
   if (hyperBotIsFileTool(tool) && value && typeof value === 'object' && !Array.isArray(value)) {
-    const { file, files, fileCount, projectId, projectName, changed } = value as Record<string, unknown>;
+    const { file, files, fileCount, projectId, projectName, changed, review } = value as Record<string, unknown>;
     const list = Array.isArray(files) ? files : [];
     // Only a result that saved files is reduced to them; an inspection keeps its content below. What an edit changed
-    // stays, or at least its summary, so the reply cannot describe more than the file holds.
+    // stays, or at least its summary, so the reply cannot describe more than the file holds. The review receipt always
+    // stays whole: the reply and the done message are built from it.
     const summary = changed && typeof changed === 'object' && typeof (changed as { summary?: unknown }).summary === 'string'
       ? { summary: (changed as { summary: string }).summary } : undefined;
     if (file !== undefined || list.length) for (const kept of [changed, summary]) {
@@ -27,6 +28,7 @@ export function hyperBotsStoredResult(tool: string, value: unknown): string {
         ...(list.length && { files: list.slice(0, HYPER_BOT_REPLY_ATTACHMENTS), fileCount: typeof fileCount === 'number' ? fileCount : list.length }),
         ...(typeof projectId === 'string' && { projectId }), ...(typeof projectName === 'string' && { projectName }),
         ...(kept !== undefined && { changed: kept }),
+        ...(review !== undefined && { review }),
         truncated: `The full result (${text.length} characters) was shortened; every file listed in fileCount was saved.`,
       }));
       if (compact.length <= MAX_RESULT) return compact;
@@ -94,6 +96,8 @@ export function hyperAgentStoredResult(tool: string, value: unknown, calibration
 
 /** Text shorter than this is never cut; lists are shortened once no longer text is left. */
 const FIT_MIN_TEXT = 1_000;
+/** Top-level fields kept whole: a Word review receipt is small by construction (HyperWordReview) and must stay exact. */
+const FIT_KEEP = new Set(['review']);
 const CUT_MARK = /^([\s\S]*)… \[(\d+) more characters cut\]$/;
 /** What is left of a text cut earlier, and how many characters were cut from it so far. */
 const cutText = (text: string) => {
@@ -128,7 +132,7 @@ export function hyperBotsFitResult(text: string, max = MAX_RESULT): string | nul
         for (const [name, item] of Object.entries(child)) visit(child as Record<string, unknown>, name, item);
       }
     };
-    for (const [name, item] of Object.entries(wrapped)) if (name !== 'resultTruncated') visit(wrapped, name, item);
+    for (const [name, item] of Object.entries(wrapped)) if (name !== 'resultTruncated' && !FIT_KEEP.has(name)) visit(wrapped, name, item);
     const excess = current.length - target;
     const slot = (longText ?? longList) as Slot | null;
     if (!slot) return null;

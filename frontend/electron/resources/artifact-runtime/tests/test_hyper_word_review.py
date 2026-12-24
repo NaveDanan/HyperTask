@@ -1,0 +1,245 @@
+"""The file part of the Word review, on made-up letters.
+
+Each fixture builds the run markup Word reads (w:rtl, w:lang w:bidi, w:bidi) by hand, so a test
+names exactly the fault it plants.
+"""
+
+import json
+from pathlib import Path
+
+from docx import Document
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+
+from artifact_runtime.cli import main
+from artifact_runtime.common.hyper_word_review import MAX_FINDINGS, hyper_word_review
+from artifact_runtime.documents.edit import replace_text
+
+HE = "he-IL"
+
+
+def _letter(path: Path, paragraphs) -> Path:
+    """paragraphs: a list of (runs, bidi), each run (text, rtl, bidi language or None)."""
+    doc = Document()
+    for runs, bidi in paragraphs:
+        paragraph = doc.add_paragraph()
+        if bidi:
+            paragraph._p.get_or_add_pPr().append(OxmlElement("w:bidi"))
+        for text, rtl, language in runs:
+            run = paragraph.add_run(text)
+            props = run._r.get_or_add_rPr()
+            if rtl:
+                props.append(OxmlElement("w:rtl"))
+            if language:
+                lang = OxmlElement("w:lang")
+                lang.set(qn("w:bidi"), language)
+                props.append(lang)
+    doc.save(path)
+    return path
+
+
+def _hebrew(text):
+    return ([(text, True, HE)], True)
+
+
+def _english(text):
+    return ([(text, False, None)], False)
+
+
+def _codes(receipt, level=None):
+    return [(f["level"], f["code"]) for f in receipt["findings"] if level in (None, f["level"])]
+
+
+def test_a_date_split_between_directions_is_a_fault(tmp_path):
+    source = _letter(
+        tmp_path / "source.docx", [_hebrew("תל אביב, 16 במרץ 20XX"), _english("Closing")]
+    )
+    # The year's "20" sits in the right-to-left run and "26" in a left-to-right one: Word shows 2620.
+    candidate = _letter(
+        tmp_path / "candidate.docx",
+        [([("תל אביב, 16 במרץ 20", True, HE), ("26", False, None)], True), _english("Closing")],
+    )
+    receipt = hyper_word_review(candidate, [source], mode="fill")
+    assert _codes(receipt) == [("fault", "split_number")]
+    finding = receipt["findings"][0]
+    assert finding["value"] == "2026" and finding["block"] == "b1"
+    assert finding["text"] == "תל אביב, 16 במרץ 2026"
+    assert receipt["checks"] == {
+        "request": "not_checked",
+        "file": "needs_review",
+        "pages": "not_checked",
+    }
+    assert receipt["counts"] == {"fault": 1, "unsure": 0, "note": 0}
+
+
+def test_a_number_in_one_direction_is_clean(tmp_path):
+    source = _letter(
+        tmp_path / "source.docx", [_hebrew("תל אביב, 16 במרץ 20XX"), _english("Closing")]
+    )
+    candidate = _letter(
+        tmp_path / "candidate.docx", [_hebrew("תל אביב, 16 במרץ 2026"), _english("Closing")]
+    )
+    receipt = hyper_word_review(candidate, [source], mode="fill")
+    assert receipt["findings"] == [] and receipt["more"] == 0
+    assert receipt["checks"]["file"] == "checked"
+    assert len(receipt["sha256"]) == 64
+
+
+def test_a_split_the_original_already_had_is_a_note(tmp_path):
+    split = ([("טלפון 04-55", True, HE), ("51234", False, None)], True)
+    source = _letter(tmp_path / "source.docx", [split, _hebrew("שם: PHONE NUMBER")])
+    # The edit fills the second line and leaves the owner's own split phone line alone.
+    candidate = _letter(tmp_path / "candidate.docx", [split, _hebrew("שם: נועה לוי")])
+    receipt = hyper_word_review(candidate, [source], mode="fill")
+    assert _codes(receipt) == [("note", "split_number")]
+    assert receipt["findings"][0]["value"] == "04-5551234"
+    assert receipt["checks"]["file"] == "checked"
+
+
+def test_a_changed_line_that_keeps_the_originals_split_is_a_note(tmp_path):
+    source = _letter(
+        tmp_path / "source.docx", [([("מספר 12", True, HE), ("34 NAME", False, None)], True)]
+    )
+    candidate = _letter(
+        tmp_path / "candidate.docx", [([("מספר 12", True, HE), ("34 נועה", False, None)], True)]
+    )
+    receipt = hyper_word_review(candidate, [source], mode="keep")
+    assert ("note", "split_number") in _codes(receipt)
+    assert ("fault", "split_number") not in _codes(receipt)
+
+
+def test_changed_hebrew_must_be_right_to_left_with_hebrew_proofing(tmp_path):
+    source = _letter(
+        tmp_path / "source.docx", [_english("Dear RECIPIENT NAME,"), _english("Closing")]
+    )
+    # Hebrew written left-to-right, with the template's ar-SA bidi language.
+    candidate = _letter(
+        tmp_path / "candidate.docx",
+        [([("שלום נועה לוי,", False, "ar-SA")], False), _english("Closing")],
+    )
+    receipt = hyper_word_review(candidate, [source], mode="fill")
+    assert _codes(receipt) == [("fault", "hebrew_run"), ("fault", "hebrew_paragraph")]
+    # Right-to-left runs in a left-to-right paragraph: only the paragraph is wrong.
+    candidate = _letter(
+        tmp_path / "candidate2.docx", [([("שלום נועה לוי,", True, HE)], False), _english("Closing")]
+    )
+    assert _codes(hyper_word_review(candidate, [source], mode="fill")) == [
+        ("fault", "hebrew_paragraph")
+    ]
+
+
+def test_hebrew_the_writer_puts_into_an_english_letter_passes(tmp_path):
+    source = _letter(
+        tmp_path / "source.docx",
+        [_english("Dear RECIPIENT NAME,"), _english("Phone: 04-0000000"), _english("Closing")],
+    )
+    out = tmp_path / "out.docx"
+    replace_text(
+        source, {"Dear RECIPIENT NAME,": "שלום נועה לוי,", "04-0000000": "04-5551234"}, out
+    )
+    receipt = hyper_word_review(out, [source], mode="fill")
+    assert receipt["findings"] == [], receipt["findings"]
+
+
+def test_an_unchanged_line_is_not_judged_for_direction(tmp_path):
+    left_to_right = ([("שורה ישנה", False, None)], False)
+    source = _letter(tmp_path / "source.docx", [left_to_right, _english("NAME")])
+    candidate = _letter(tmp_path / "candidate.docx", [left_to_right, _english("Erin Watts")])
+    assert hyper_word_review(candidate, [source], mode="fill")["findings"] == []
+
+
+def test_blanks_left_and_copies_filled_differently_need_review(tmp_path):
+    source = _letter(
+        tmp_path / "source.docx",
+        [
+            _english("Town, 16, 20XX"),
+            _english("PHONE NUMBER"),
+            _english("Reference: [number]"),
+            _english("PHONE NUMBER"),
+        ],
+    )
+    candidate = _letter(
+        tmp_path / "candidate.docx",
+        [
+            _english("Town, 16 March 2026"),
+            _english("04-5551234"),
+            _english("Reference: [number]"),
+            _english("PHONE NUMBER"),
+        ],
+    )
+    receipt = hyper_word_review(candidate, [source], mode="fill")
+    assert _codes(receipt) == [
+        ("unsure", "placeholder"),
+        ("unsure", "placeholder"),
+        ("unsure", "copies_differ"),
+    ]
+    blanks = [f for f in receipt["findings"] if f["code"] == "placeholder"]
+    assert [(f["block"], f["value"]) for f in blanks] == [
+        ("b3", "[number]"),
+        ("b4", "PHONE NUMBER"),
+    ]
+    copies = receipt["findings"][-1]
+    assert copies["block"] == "b4" and "2 times" in copies["message"]
+    assert receipt["checks"]["file"] == "needs_review"
+
+
+def test_keep_mode_does_not_ask_for_blanks(tmp_path):
+    source = _letter(tmp_path / "source.docx", [_english("Town, 16, 20XX")])
+    assert hyper_word_review(source, [source], mode="keep")["findings"] == []
+    # Without a source (a new file) every line is new, and blanks count in fill mode.
+    assert _codes(hyper_word_review(source, [], mode="fill")) == [("unsure", "placeholder")]
+
+
+def test_merge_sources_count_as_one_original(tmp_path):
+    first = _letter(tmp_path / "a.docx", [([("מספר 12", True, HE), ("34", False, None)], True)])
+    second = _letter(tmp_path / "b.docx", [_hebrew("שורה שנייה")])
+    merged = _letter(
+        tmp_path / "merged.docx",
+        [([("מספר 12", True, HE), ("34", False, None)], True), _hebrew("שורה שנייה")],
+    )
+    assert _codes(hyper_word_review(merged, [first, second], mode="keep")) == [
+        ("note", "split_number")
+    ]
+
+
+def test_findings_are_capped_faults_first(tmp_path):
+    lines = [_english(f"Line {n} NAME XX") for n in range(12)]
+    source = _letter(tmp_path / "source.docx", lines + [_english("Dear NAME")])
+    candidate = _letter(
+        tmp_path / "candidate.docx", lines + [([("שלום", True, HE), ("נועה", False, None)], True)]
+    )
+    receipt = hyper_word_review(candidate, [source], mode="fill")
+    assert len(receipt["findings"]) == MAX_FINDINGS
+    assert receipt["findings"][0]["code"] == "hebrew_run"
+    assert receipt["more"] == receipt["counts"]["unsure"] + 1 - MAX_FINDINGS
+
+
+def test_cli_prints_the_receipt(tmp_path, capsys):
+    source = _letter(tmp_path / "source.docx", [_english("NAME")])
+    candidate = _letter(tmp_path / "candidate.docx", [_english("Erin Watts")])
+    code = main(
+        [
+            "docx",
+            "review",
+            "--input",
+            str(candidate),
+            "--source",
+            str(source),
+            "--mode",
+            "fill",
+            "--json",
+        ]
+    )
+    assert code == 0
+    receipt = json.loads(capsys.readouterr().out)
+    assert receipt["ok"] is True and receipt["version"] == 1 and receipt["findings"] == []
+
+
+def test_capital_slot_words_inside_a_sentence_are_a_blank(tmp_path):
+    source = _letter(
+        tmp_path / "source.docx", [_english("Dear RECIPIENT NAME,"), _english("ACME Ltd")]
+    )
+    receipt = hyper_word_review(source, [], mode="fill")
+    assert [(f["code"], f["value"]) for f in receipt["findings"]] == [
+        ("placeholder", "RECIPIENT NAME")
+    ]
