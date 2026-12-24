@@ -3,6 +3,7 @@
 // See resources/assets/licenses/Artifact-Runtime-MIT.txt.
 import { createHash } from 'node:crypto';
 import { hyperOfficeReplaceSummary, hyperRewriteOffice } from './HyperOfficeRewrite';
+import { hyperWordReview } from './HyperWordReview';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -1087,6 +1088,13 @@ export function hyperBotArtifactTools(
           }
           hyperBotValidateArtifactSize(bytes);
           await hyperBotValidateDocument(targetOutputName!, bytes, signal);
+          // Every Word file is read before it is saved. A fault or a failed review marks the file; it never stops the save.
+          const review = fileType === 'docx'
+            ? await hyperWordReview({
+                bridge, candidate: outPath!, sources: stagedInputs, signal, cwd: stagingDir,
+                mode: args.action === 'replace' || args.action === 'rewrite' ? 'fill' : 'keep',
+              })
+            : undefined;
           await hyperBotConfirmScope(resolved, resolveProject);
           plan.confirmSaved?.();
           signal.throwIfAborted();
@@ -1113,6 +1121,7 @@ export function hyperBotArtifactTools(
               && { changed: { summary: edited.data.summary, changed_blocks: edited.data.changed_blocks, unchanged_blocks: edited.data.unchanged_blocks } }),
             result: sanitizePaths(edited.data, stagingDir),
             ...(verification && { verification }),
+            ...(review && { review }),
             warnings,
           };
         } finally {
