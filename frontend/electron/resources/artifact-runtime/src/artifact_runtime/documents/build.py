@@ -622,8 +622,10 @@ def _configure_header_footer(section, spec_header, spec_footer, theme: Theme) ->
                 size=8.5,
                 color=theme.muted,
             )
-            # A Hebrew footer reads right to left, where "3 of 4" would show as "4 of 3".
-            hebrew = any(hyper_is_hebrew(char) for char in spec_footer.text or "")
+            # A Hebrew footer reads right to left, where "3 of 4" would show as "4 of 3". It is
+            # Hebrew, like its paragraph direction, when most of its letters are.
+            letters = [char for char in spec_footer.text or "" if char.isalpha()]
+            hebrew = 2 * sum(hyper_is_hebrew(char) for char in letters) > len(letters)
             run = paragraph.add_run(" \u05de\u05ea\u05d5\u05da " if hebrew else " of ")
             set_run_font(run, name=theme.font, size=8.5, color=theme.muted)
             add_field(
