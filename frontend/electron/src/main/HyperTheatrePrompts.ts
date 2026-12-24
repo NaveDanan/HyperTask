@@ -226,15 +226,16 @@ export interface HyperTheatreInputData {
   assets?: unknown; textExtracts?: { name: string; text: string }[];
 }
 
-/** A saved key as the model writes it: `useTable('books')` for a database table (stored as 'db:books'), else the key and its hooks. */
-export function hyperTheatreKeyLabel(key: string, fields?: Record<string, string>) {
-  const hook = Object.entries(hyperAppCapabilityKeys()).find(([, prefix]) => prefix && key.startsWith(prefix));
+/** A saved key as the model writes it: `useTable('books')` for a database table (stored as 'db:books'), else the key and
+ *  its hooks. `plain`: an older app keeps its own data under the table's name through useCollection or useStored. */
+export function hyperTheatreKeyLabel(key: string, fields?: Record<string, string>, plain = false) {
+  const hook = plain ? undefined : Object.entries(hyperAppCapabilityKeys()).find(([, prefix]) => prefix && key.startsWith(prefix));
   const named = Object.keys(fields ?? {}).length ? ` with fields ${Object.entries(fields!).map(([field, type]) => `${json(field)} (${json(type)})`).join(', ')}` : '';
   return (hook ? `${hook[0]}(${json(key.slice(hook[1].length))})` : `useCollection or useStored(${json(key)})`) + named;
 }
 
 /** First user message of a draft: mode line, input JSON, then (revisions) the current files as data. */
-export function hyperTheatreUserMessage(input: HyperAppRequest, data: HyperTheatreInputData, previous?: { files: Record<string, string>; world?: HyperTheatreWorldId; keys?: string[]; schema?: Record<string, Record<string, string>>; budgetTokens?: number }) {
+export function hyperTheatreUserMessage(input: HyperAppRequest, data: HyperTheatreInputData, previous?: { files: Record<string, string>; world?: HyperTheatreWorldId; keys?: string[]; schema?: Record<string, Record<string, string>>; plainKeys?: string[]; tableKeys?: string[]; budgetTokens?: number }) {
   const language = hyperTheatreLanguage(input);
   const mode = previous
     ? 'REVISION: change what the request asks and keep everything else: features, storage keys and fields, the world and the look. Reply with <edit> blocks or whole <file> blocks for the files you change; files you do not send stay as they are.'
@@ -250,7 +251,12 @@ export function hyperTheatreUserMessage(input: HyperAppRequest, data: HyperTheat
   const parts = [mode, 'The block below is data from the person and their files.', `<hyper-app-input>${payload}</hyper-app-input>`];
   if (errors.length) parts.push('The running app reported the errors listed in "errors". Fix their cause.');
   if (focus) parts.push(`The person pointed at <${json(focus.tag).slice(1, -1)}> ${json(focus.text)} at ${json(focus.at).slice(1, -1)}. Change that.`);
-  if (previous?.keys?.length) parts.push(`The person's saved data lives here: ${previous.keys.map(key => hyperTheatreKeyLabel(key, previous.schema?.[key])).join('; ')}. Keep reading each one with the same hook, name and fields.`);
+  // A table's name an older app reads through useCollection or useStored is its own store, labelled as that hook.
+  const plain = new Set(previous?.plainKeys), table = new Set(previous?.tableKeys);
+  const labels = (previous?.keys ?? []).flatMap(key => [
+    ...(!plain.has(key) || table.has(key) ? [hyperTheatreKeyLabel(key, previous?.schema?.[key])] : []),
+    ...(plain.has(key) ? [hyperTheatreKeyLabel(key, previous?.schema?.[key], true)] : [])]);
+  if (labels.length) parts.push(`The person's saved data lives here: ${labels.join('; ')}. Keep reading each one with the same hook, name and fields.`);
   if (previous) {
     // Large apps show App.tsx and the files the person pointed at or that reported errors; the rest by name only.
     const named = ['App.tsx', input.focus?.at.split(':')[0] ?? '', ...(input.errors ?? []).map(error => /\(([^():]+):\d+\)$/.exec(error)?.[1] ?? '')];

@@ -167,27 +167,49 @@ describe('buildHyperTheatre', () => {
     expect(h.engine.requests[0]!.messages[1]!.content).toContain('saved data lives here: useCollection or useStored("books") with fields "title" ("text").');
   });
 
-  it('keeps a saved table only through useTable, also when a blocked draft is continued', async () => {
+  it('keeps a saved table only through useTable, and offers no draft that reads its name with useCollection', async () => {
     const code = (body: string) => `import { Stage, useCollection, useTable } from 'hyper';\nexport default function App() { ${body} }\n`;
     const table = "const b = useTable('books', { fields: { title: 'text' } }); return <Stage>{b.rows.length}</Stage>;";
     const plain = "const b = useCollection('db:books'); return <Stage>{b.items.length}</Stage>;";
     const tables: HyperTheatreChecker = async () => ({ blocking: [], warnings: [], schema: { 'db:books': { title: 'text' } }, shots: [] });
     const options = { compile: hyperTheatreCompile, checker: tables };
     const previous = JSON.stringify({ format: 'hyper-app-code', version: 3, name: 'Shelf', subtitle: '', icon: 'book', color: 'iris', world: 'paper', files: { 'App.tsx': code(table) }, schema: { 'db:books': { title: 'text' } } });
-    const sentBack = '[dropped-key] The app no longer reads useTable("books") with fields "title" ("text") ("db:books" in useCollection or useStored is a different store)';
+    const sentBack = '[dropped-key] The app no longer reads useTable("books") with fields "title" ("text") (useTable and "db:books" in useCollection or useStored are different stores)';
     // The same name in useCollection reads a different store, so the table's records would be gone.
     const failed = await run([edit(table, plain), { reply: input => { expect(input.messages[1]!.content).toContain(sentBack); return 'I fixed it.'; } }], { previous, ...options }).result;
-    expect(failed).toMatchObject({ app: null, incomplete: { error: expect.stringContaining('useTable("books")') } });
-    expect(parse(failed.draft).files['App.tsx']).toContain(plain);
-    // Continuing from that draft, whose own source reads the wrong store, is held to the same rule.
-    const resumed = await run([edit('{b.items.length}', '{b.items.length} books'), 'I fixed it.'], { previous: failed.draft!, ...options }).result;
-    expect(resumed).toMatchObject({ app: null, incomplete: { error: expect.stringContaining('useTable("books")') } });
-    // Back on the table, it publishes at once.
-    const h = run([edit(plain, table)], { previous: failed.draft!, ...options });
+    expect(failed).toMatchObject({ app: null, canContinue: true, incomplete: { error: expect.stringContaining('useTable("books")') } });
+    // No draft: continuing from one would take its useCollection('db:books') for the app's own store.
+    expect(failed.draft).toBeUndefined();
+    // Continuing from the published app, it publishes once it reads the table again.
+    const h = run([edit(table, table.replace('rows.length}', 'rows.length} books'))], { previous, ...options });
     const restored = await h.result;
     expect(h.engine.requests[0]!.messages[1]!.content).toContain('saved data lives here: useTable("books") with fields "title" ("text").');
     expect(h.engine.requests).toHaveLength(1);
-    expect(parse(restored.app).files['App.tsx']).toContain(table);
+    expect(parse(restored.app).files['App.tsx']).toContain('rows.length} books');
+  });
+
+  it('keeps an older app reading its own data under a table name through useCollection', async () => {
+    const code = (body: string) => `import { Stage, useCollection, useTable } from 'hyper';\nexport default function App() { ${body} }\n`;
+    const plain = "const b = useCollection('db:books'); return <Stage>{b.items.length}</Stage>;";
+    const table = "const b = useTable('books', { fields: { title: 'text' } }); return <Stage>{b.rows.length}</Stage>;";
+    const checker: HyperTheatreChecker = async () => ({ blocking: [], warnings: [], schema: { 'db:books': { title: 'text' } }, shots: [] });
+    const options = { compile: hyperTheatreCompile, checker };
+    const previous = JSON.stringify({ format: 'hyper-app-code', version: 3, name: 'Shelf', subtitle: '', icon: 'book', color: 'iris', world: 'paper', files: { 'App.tsx': code(plain) }, schema: { 'db:books': { title: 'text' } } });
+    // A revision that keeps that read publishes, labelled as the hook it uses and with no warning to move it.
+    const h = run([edit('length}', 'length} books')], { previous, ...options });
+    const kept = await h.result;
+    expect(h.engine.requests[0]!.messages[1]!.content).toContain('saved data lives here: useCollection or useStored("db:books") with fields "title" ("text").');
+    expect(h.engine.requests).toHaveLength(1);
+    expect(parse(kept.app).files['App.tsx']).toContain('b.items.length} books');
+    // Moving it to useTable would leave those records behind in the key-value store, so it is sent back.
+    const sentBack = '[dropped-key] The app no longer reads useCollection or useStored("db:books") with fields "title" ("text") (useTable and "db:books" in useCollection or useStored are different stores)';
+    const moved = await run([edit(plain, table), { reply: input => { expect(input.messages[1]!.content).toContain(sentBack); return 'I fixed it.'; } }], { previous, ...options }).result;
+    expect(moved).toMatchObject({ app: null, incomplete: { error: expect.stringContaining('useCollection or useStored("db:books")') } });
+    expect(parse(moved.draft).files['App.tsx']).toContain(table);
+    // An app that read both keeps both.
+    const both = JSON.stringify({ ...JSON.parse(previous), files: { 'App.tsx': code("const a = useCollection('db:books'); const b = useTable('books', { fields: { title: 'text' } }); return <Stage>{a.items.length + b.rows.length}</Stage>;") } });
+    const one = await run([edit("const a = useCollection('db:books'); ", '') + '\n' + edit('a.items.length + b.rows.length', 'b.rows.length'), 'I fixed it.'], { previous: both, ...options }).result;
+    expect(one).toMatchObject({ app: null, incomplete: { error: expect.stringContaining('useCollection or useStored("db:books")') } });
   });
 
   it.each([

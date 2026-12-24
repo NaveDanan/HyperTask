@@ -135,6 +135,9 @@ export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperA
   // Drafts carry only those keys, never their own, so a build continued from a draft guards the saved data and
   // nothing the draft merely tried. An empty schema means no data is saved yet.
   const keptSchema = () => mergeSchema(previous?.schema, keySchema(previousKeys)) ?? {};
+  // Capability names ('db:books') the previous app read through useCollection or useStored: data it keeps in the
+  // key-value store under that name, which must stay readable the same way (AGENTS.md: data paths stay compatible).
+  const previousPlain = new Set<string>(), previousTableKeys = new Set<string>();
 
   // Header state: the previous app's look survives unless a reply's header sets it.
   let header: HyperTheatreHeader = {};
@@ -225,25 +228,28 @@ export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperA
         catch (error) { run.throwIfAborted(); throw new HyperTheatreInfrastructureError('The rehearsal failed: ' + (error instanceof Error ? error.message : String(error))); }
         run.throwIfAborted();
         // The compiler's warnings (an unknown icon, children a component ignores) are fixable, so the model sees them too.
-        const compileWarnings = compiled.diagnostics.filter(item => item.severity === 'warning').map(item => ({ code: 'compile' as const, detail: `${item.code}: ${item.message}`, at: `${item.file}:${item.line}` }));
+        // Not the wrong-hook warning for a name the previous app already keeps its own data under: it stays as it is.
+        const compileWarnings = compiled.diagnostics.filter(item => item.severity === 'warning' && ![...previousPlain].some(key => item.message.startsWith(`"${key}" is the saved name of`))).map(item => ({ code: 'compile' as const, detail: `${item.code}: ${item.message}`, at: `${item.file}:${item.line}` }));
         result = { blocking: [...checked.blocking], warnings: [...compileWarnings, ...checked.warnings], schema: checked.schema ?? {}, shots: checked.shots ?? [] };
         const kept = new Set([...compiled.keys, ...Object.keys(result.schema)]);
-        // A capability name ('db:books') belongs to its own hook: only a read with useTable('books') by name keeps it.
-        // useCollection('db:books') reads a different store and useTotals only counts, so neither does. The rule needs
-        // no memory of earlier sources, so a continued draft is held to it too. (An app confused by the old 'db:books'
-        // label still opens; its table holds the records it had before, and its next revision is sent back to it.)
+        // A capability name ('db:books') is a table, kept only by a read with useTable('books') by name (useTotals only
+        // counts). An older app that keeps its own data under that name through useCollection or useStored keeps
+        // reading it that way, and both when it read both: useTable and useCollection('db:books') are different stores.
         const plainNow = new Set(compiled.plainKeys ?? []), tableNow = new Set(compiled.tableKeys ?? []);
         const prefixes = Object.values(hyperAppCapabilityKeys()).filter(Boolean);
         for (const key of previousKeys) if (!key.startsWith('_')) {
-          const wrongHook = plainNow.has(key) && !tableNow.has(key);
           const table = prefixes.some(prefix => key.startsWith(prefix));
-          if ((table ? !tableNow.has(key) : !kept.has(key)) || wrongHook) result.blocking.push({ code: 'dropped-key', detail: `The app no longer reads ${hyperTheatreKeyLabel(key, previous?.schema?.[key])}${wrongHook ? ` (${quoted(key)} in useCollection or useStored is a different store)` : ''}, where the person's saved data lives. Keep reading it with the same hook, name and fields.` });
+          const plain = previousPlain.has(key), wasTable = table && (!plain || previousTableKeys.has(key));
+          const lost = [...(wasTable && !tableNow.has(key) ? [hyperTheatreKeyLabel(key, previous?.schema?.[key])] : []),
+            ...(plain && !plainNow.has(key) ? [hyperTheatreKeyLabel(key, previous?.schema?.[key], true)] : []),
+            ...(!table && !kept.has(key) ? [hyperTheatreKeyLabel(key, previous?.schema?.[key])] : [])];
+          for (const label of lost) result.blocking.push({ code: 'dropped-key', detail: `The app no longer reads ${label}${table ? ` (useTable and ${quoted(key)} in useCollection or useStored are different stores)` : ''}, where the person's saved data lives. Keep reading it with the same hook, name and fields.` });
         }
         // A renamed field hides the values saved records keep; a warning, since the person may have asked to remove it.
         for (const [key, fields] of Object.entries(previous?.schema ?? {})) {
           const now = result.schema[key];
           if (now && !key.startsWith('_')) for (const [field, type] of Object.entries(fields)) if (now[field] !== type)
-            result.warnings.push({ code: 'dropped-key', detail: `The app no longer reads the field ${quoted(field)} (${quoted(type)}) of ${hyperTheatreKeyLabel(key)}, where saved records keep their values. Keep it with the same name and type, unless the person asked to remove it.` });
+            result.warnings.push({ code: 'dropped-key', detail: `The app no longer reads the field ${quoted(field)} (${quoted(type)}) of ${hyperTheatreKeyLabel(key, undefined, previousPlain.has(key) && !previousTableKeys.has(key))}, where saved records keep their values. Keep it with the same name and type, unless the person asked to remove it.` });
         }
       }
     }
@@ -257,9 +263,13 @@ export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperA
   progress('', false, 'generate');
   plan(0, 'in_progress');
   try {
-    if (previous && !previous.schema) {
-      try { previousKeys = (await compile(previous)).keys; }
-      catch { run.throwIfAborted(); /* an uncompilable source without a schema has no known keys */ }
+    if (previous) {
+      try {
+        const before = await compile(previous);
+        if (!previous.schema) previousKeys = before.keys;
+        for (const key of before.plainKeys ?? []) previousPlain.add(key);
+        for (const key of before.tableKeys ?? []) previousTableKeys.add(key);
+      } catch { run.throwIfAborted(); /* an uncompilable source without a schema has no known keys */ }
     }
     const textExtracts = input.uploads?.filter(file => hyperBotIsTextFile(file.name))
       .map(file => ({ name: neutralizeHyperAgentTags(file.name), text: neutralizeHyperAgentTags(Buffer.from(file.data).toString('utf8').slice(0, 16000)) }));
@@ -268,7 +278,7 @@ export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperA
     const user: HyperBotsChatMessage = {
       role: 'user', images: images.length ? images : undefined,
       content: hyperTheatreUserMessage(input, { textExtracts, assets: uploads.length ? uploads.map(({ dataUrl: _, ...info }) => ({ ...info, name: neutralizeHyperAgentTags(info.name) })) : undefined },
-        previous && { files: previous.files, world: previous.world, keys: previousKeys.filter(key => !key.startsWith('_')), schema: previous.schema, budgetTokens: fileBudget }),
+        previous && { files: previous.files, world: previous.world, keys: previousKeys.filter(key => !key.startsWith('_')), schema: previous.schema, plainKeys: [...previousPlain], tableKeys: [...previousTableKeys], budgetTokens: fileBudget }),
     };
     const start = previous ? previous.files : { 'App.tsx': HYPER_THEATRE_PLACEHOLDER };
 
@@ -355,7 +365,10 @@ export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperA
     return { buildId: input.id, app: source, canContinue: false };
   }
   const take = best?.app ?? assembled;
-  const draftSource = take && take.files['App.tsx'] !== HYPER_THEATRE_PLACEHOLDER ? safeSource(take) : undefined;
+  // A draft that newly reads a table's name through useCollection or useStored is not offered: a build continued from
+  // it would take that store for the app's own. Continuing then starts from the published app (or from the request).
+  const newPlain = async (app: HyperAppCode) => { try { return ((await compile(app)).plainKeys ?? []).some(key => !previousPlain.has(key)); } catch { return false; } };
+  const draftSource = take && take.files['App.tsx'] !== HYPER_THEATRE_PLACEHOLDER && !(await newPlain(take)) ? safeSource(take) : undefined;
   const reason = stopped?.reason ?? 'guard';
   const remaining = best?.result.blocking ?? [];
   const error = stopped ? stopped.error : remaining[0] ? (remaining.length > 1 ? `${remaining.length} problems remain. First: ` : '') + finding(remaining[0]) : undefined;
