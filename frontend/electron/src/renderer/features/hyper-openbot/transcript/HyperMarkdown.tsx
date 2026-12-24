@@ -38,7 +38,7 @@ function isolateValues(node: MarkdownElement, context: string): boolean {
   let run: MarkdownInline[] = [];
   const flush = () => { children.push(...isolateRun(run, context)); run = []; };
   for (const child of node.children) {
-    if (child.type === 'text' || (child.type === 'element' && inlineTags.has(child.tagName))) run.push(child);
+    if (child.type === 'text' || (child.type === 'element' && (inlineTags.has(child.tagName) || child.tagName === 'code'))) run.push(child);
     else { flush(); children.push(child); }
   }
   flush();
@@ -49,8 +49,12 @@ function isolateValues(node: MarkdownElement, context: string): boolean {
 const hasIsolate = (node: MarkdownElement): boolean =>
   node.children.some(child => child.type === 'element' && ((child.tagName === 'bdi' && 'dataHyperIsolate' in child.properties) || hasIsolate(child)));
 
+/** All text of a node, code included. */
+const allText = (node: MarkdownNode): string => node.type === 'text' ? node.value : node.type === 'element' ? node.children.map(allText).join('') : '';
+
+/** Inline code inside a run stays one unit, so a quoted value around it ("12 במרץ `20XX`") is still found. */
 function isolateRun(run: MarkdownInline[], context: string): MarkdownInline[] {
-  const texts = run.map(prose), full = texts.join('');
+  const texts = run.map(child => child.type === 'element' && child.tagName === 'code' ? allText(child) : prose(child)), full = texts.join('');
   const starts = texts.map((_, index) => texts.slice(0, index).join('').length);
   const cuttable = (at: number) => run.every((child, index) => child.type === 'text' || at <= starts[index]! || at >= starts[index]! + texts[index]!.length);
   const ranges = textIsolatedRanges(full, context).filter(([start, end]) => cuttable(start) && cuttable(end));
@@ -73,7 +77,7 @@ function isolateRun(run: MarkdownInline[], context: string): MarkdownInline[] {
       out.push({ type: 'element', tagName: 'bdi', properties: { dir: textDirection(full.slice(range[0], range[1])) ?? 'auto', dataHyperIsolate: '' }, children: group });
     } else {
       const piece = pieces[index++]!;
-      if (piece.node.type === 'element') isolateValues(piece.node, context);
+      if (piece.node.type === 'element' && piece.node.tagName !== 'code') isolateValues(piece.node, context);
       out.push(piece.node);
     }
   }

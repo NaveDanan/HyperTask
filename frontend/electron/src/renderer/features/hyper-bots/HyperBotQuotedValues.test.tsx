@@ -33,6 +33,8 @@ describe('Hyper-Bot quoted values keep their order (N11)', () => {
     expect(values('הדו"ח עולה 40 ש"ח ב"קובץ 2"')).toEqual(['"קובץ 2"']);
     expect(values('דו"חות: "12 במרץ 20XX" → "8 ביוני 2027"')).toEqual(['"12 במרץ 20XX"', '"8 ביוני 2027"']);
     expect(values('שמור ב"A 1" ובה"קובץ 2"')).toEqual(['"A 1"', '"קובץ 2"']);
+    expect(values('לו"זים: "12 במרץ 20XX" → "8 ביוני 2027"')).toEqual(['"12 במרץ 20XX"', '"8 ביוני 2027"']);
+    expect(values('ב"א 1" או "לו"ז 2"')).toEqual(['"א 1"', '"לו"ז 2"']);
     for (const plain of ['Replace "Draft 1" → "Final 2" in Report.docx.', 'החלף את "דנה כהן" ב"יואב לוי" → "שלום"'])
       expect(values(plain)).toEqual([]);
   });
@@ -55,6 +57,12 @@ describe('Hyper-Bot quoted values keep their order (N11)', () => {
     expect(isolates(reply)).toEqual([['"12 במרץ 20XX"', 'rtl'], ['"8 ביוני 2027"', 'rtl']]);
     expect(reply.querySelector('bdi strong, bdi [data-streamdown="strong"]')?.textContent).toBe('12 במרץ 20XX');
     expect(reply.querySelector('li')?.textContent).toBe('"12 במרץ 20XX" → "8 ביוני 2027" — 3 פעמים');
+  });
+
+  it('keeps inline code inside a quoted value', () => {
+    const reply = markdown('- "12 במרץ `20XX`" → "8 ביוני 2027"');
+    expect(isolates(reply)).toEqual([['"12 במרץ 20XX"', 'rtl'], ['"8 ביוני 2027"', 'rtl']]);
+    expect(reply.querySelector('bdi code')?.getAttribute('dir')).toBe('ltr');
   });
 
   it('isolates values inside bold text and links but not inside code', () => {

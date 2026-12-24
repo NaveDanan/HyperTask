@@ -70,17 +70,17 @@ const ARROW = /→|←|⇒|⇐|⟶|⟵|->|=>|<-/g;
 const SIDE_END = /\n|^\s*(?:[-*•]|\d+[.)])\s|\s[—–-]\s|[—–]|:\s|[;()[\]{}]/g;
 
 const isRtlLetter = (character: string | undefined) => !!character && LETTER_AT.test(character) && RTL_LETTER.test(character);
+const isSpace = (character: string | undefined) => character === undefined || /\s/.test(character);
+const isWordCharacter = (character: string | undefined) => !!character && /[\p{L}\p{Nd}]/u.test(character);
 /**
- * A straight double quote between two Hebrew letters is a gershayim (דו"ח, דו"חות, ש"ח, צה"ל), not a quote mark, unless
- * it follows a prefix of up to three letters and opens a longer word (ב"קובץ", ובה"דוח").
+ * A straight double quote between two Hebrew letters: an acronym mark (gershayim: דו"ח, צה"ל) after a word that is not
+ * only prefix letters, and either an acronym mark (ש"ח, לו"ז) or an opening quote (ב"קובץ") after 1–3 prefix letters.
  */
-function isGershayim(text: string, index: number) {
-  if (text[index] !== '"' || !isRtlLetter(text[index - 1]) || !isRtlLetter(text[index + 1])) return false;
+function hebrewMark(text: string, index: number): 'acronym' | 'prefix' | undefined {
+  if (text[index] !== '"' || !isRtlLetter(text[index - 1]) || !isRtlLetter(text[index + 1])) return undefined;
   let before = index;
   while (isRtlLetter(text[before - 1])) before -= 1;
-  let after = index + 1;
-  while (isRtlLetter(text[after])) after += 1;
-  return !(/^[בוהשכלמ]{1,3}$/.test(text.slice(before, index)) && after - index > 2);
+  return /^[בוהשכלמ]{1,3}$/.test(text.slice(before, index)) ? 'prefix' : 'acronym';
 }
 
 /** Right-to-left letters together with numbers or left-to-right letters, where the bidi algorithm can reorder a value. */
@@ -88,14 +88,23 @@ export function hasMixedDirection(text: string): boolean {
   return RTL_LETTER.test(text) && (DIGIT.test(text) || LTR_LETTER.test(text));
 }
 
+/**
+ * Quoted values on one line. A closing quote follows a character and ends a word. A quote after a prefix opens a value
+ * only if its closing quote comes before any other opening quote; otherwise it is an acronym mark.
+ */
 function quotedRanges(text: string): [number, number][] {
   const ranges: [number, number][] = [];
   for (let start = 0; start < text.length; start += 1) {
     const closers = QUOTES[text[start]!];
-    if (!closers || isGershayim(text, start)) continue;
-    let end = start + 1;
-    while (end < text.length && text[end] !== '\n' && !(closers.includes(text[end]!) && !isGershayim(text, end))) end += 1;
-    if (end < text.length && text[end] !== '\n' && end > start + 1) {
+    if (!closers || hebrewMark(text, start) === 'acronym') continue;
+    const prefixed = hebrewMark(text, start) === 'prefix';
+    let end = -1;
+    for (let at = start + 1; at < text.length && text[at] !== '\n'; at += 1) {
+      if (!closers.includes(text[at]!) || hebrewMark(text, at) === 'acronym') continue;
+      if (!isSpace(text[at - 1]) && !isWordCharacter(text[at + 1])) { end = at; break; }
+      if (prefixed || isSpace(text[at - 1])) break;
+    }
+    if (end > start + 1) {
       ranges.push([start, end + 1]);
       start = end;
     }
