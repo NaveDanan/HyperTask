@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { HyperBotsEngineError, HyperBotsOpenAIEngine, hyperBotsReadEndpoint, hyperBotsSafeError, type HyperBotsEndpoint } from './HyperBotsEngine';
 import type { HyperBotsToolSpec } from './HyperBotsStore';
+import { classifyHyperAgentError } from './HyperAgentRetry';
 
 type Seen = { method: string; url: string; headers: IncomingMessage['headers']; body: string };
 
@@ -276,4 +277,27 @@ test('a failed /responses answer is an engine error that echoes no response valu
     expect(err).toBeInstanceOf(HyperBotsEngineError);
     expect(err.message).toBe('The model endpoint could not complete the response.');
   } finally { await s.close(); }
+});
+
+// Replays the managed Office rewrite failures seen with a slow free model (docs/HYPER_BOT_FAILURES.md):
+// Electron's net.fetch reports a time limit reached after the reply started as a plain AbortError.
+test('a time limit reached while the reply is still arriving is reported as a timeout, which is retried', async () => {
+  const electronLike: typeof fetch = async (_url, init) => {
+    const signal = init!.signal!;
+    const body = new ReadableStream<Uint8Array>({ start(controller) {
+      controller.enqueue(new TextEncoder().encode('{"choices":'));
+      signal.addEventListener('abort', () => controller.error(new DOMException('The operation was aborted', 'AbortError')), { once: true });
+    } });
+    return new Response(body, { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  const input = { ...none, messages: [{ role: 'user' as const, content: 'Plan' }], toolChoice: 'none' as const, maxOutputTokens: 1000, reasoning: false, stream: false };
+  const timedOut = await engine('https://example.test/v1', '', { fetch: electronLike }).sample({ ...input, timeoutMs: 50 }, sig()).catch(e => e);
+  expect(timedOut).toBeInstanceOf(HyperBotsEngineError);
+  expect(timedOut).toMatchObject({ kind: 'timeout', message: 'The model endpoint did not finish its answer within 1 seconds.' });
+  expect(classifyHyperAgentError(timedOut)).toEqual({ kind: 'timeout' });
+  // The owner's stop is never relabelled as a time limit.
+  const stop = new AbortController();
+  const stopped = engine('https://example.test/v1', '', { fetch: electronLike }).sample({ ...input, timeoutMs: 60_000 }, stop.signal).catch(e => e);
+  setTimeout(() => stop.abort(), 20);
+  expect(await stopped).not.toMatchObject({ kind: 'timeout' });
 });

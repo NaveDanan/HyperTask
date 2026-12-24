@@ -316,6 +316,8 @@ export function hyperBotFormatApprovalSummary(approval: ApprovalShape & Pick<Hyp
 
 export type HyperBotToolRowCategory = 'explore' | 'edit' | 'command' | 'action';
 
+export type HyperBotToolRowStatus = 'running' | 'done' | 'failed' | 'denied';
+
 export interface HyperBotFormattedToolRow {
   category: HyperBotToolRowCategory;
   verb: string;
@@ -327,6 +329,16 @@ export interface HyperBotFormattedToolRow {
   commandLabel?: string;
   isError?: boolean;
   errorText?: string;
+}
+
+type HyperBotFileVerb = 'edited' | 'created' | 'deleted' | 'moved' | 'savedTemplate';
+/**
+ * A file step claims its change only once it is done. While it runs it says Editing, a failed or declined step says
+ * Could not edit, and a step whose outcome is unknown says May have edited.
+ */
+function fileStepVerb(verb: HyperBotFileVerb, status: HyperBotToolRowStatus, uncertain: boolean | undefined, translate: typeof tr): string {
+  const state = uncertain ? 'unknown' : status === 'running' ? 'running' : status === 'failed' || status === 'denied' ? 'failed' : null;
+  return translate(state ? `hyperBots.cot.verbState.${verb}.${state}` : 'hyperBots.cot.verb.' + verb);
 }
 
 function fileBasename(raw: string): string {
@@ -411,12 +423,14 @@ export function hyperBotFormatToolRow(
     title?: string;
     target?: string;
     args?: Record<string, unknown>;
-    status: 'running' | 'done' | 'failed' | 'denied';
+    status: HyperBotToolRowStatus;
     error?: string;
+    /** The approval ended with an unknown outcome: the step may or may not have changed anything. */
+    uncertain?: boolean;
   },
   translate: typeof tr = tr,
 ): HyperBotFormattedToolRow {
-  const { tool, title, target, args, status, error } = input;
+  const { tool, title, target, args, status, error, uncertain } = input;
   const isError = status === 'failed';
   const cleanedTarget = target?.trim() || cleanSummaryTarget(tool, title, translate);
   const rawFile = firstStringArg(args, ['name', 'outputName', 'inputName', 'path', 'file']);
@@ -484,7 +498,7 @@ export function hyperBotFormatToolRow(
     const verbKey = stats.verbKey ?? 'edited';
     return {
       category: 'edit',
-      verb: translate('hyperBots.cot.verb.' + verbKey),
+      verb: fileStepVerb(verbKey, status, uncertain, translate),
       fileName: file,
       target: file ?? cleanedTarget,
       addedLines: stats.addedLines,
@@ -498,7 +512,7 @@ export function hyperBotFormatToolRow(
     const file = rawFile ? fileBasename(rawFile) : cleanedTarget ? fileBasename(cleanedTarget) : undefined;
     return {
       category: 'edit',
-      verb: translate('hyperBots.cot.verb.created'),
+      verb: fileStepVerb('created', status, uncertain, translate),
       fileName: file,
       target: file ?? cleanedTarget,
       isError,
@@ -506,11 +520,25 @@ export function hyperBotFormatToolRow(
     };
   }
 
-  if (tool === 'bot_artifact_edit' || tool === 'bot_artifact_template_create') {
+  if (tool === 'bot_artifact_template_create') {
+    // Saving a template copies a file into the template library; it does not edit the file.
+    const templateName = firstStringArg(args, ['templateName']);
+    const file = rawFile ? fileBasename(rawFile) : undefined;
+    return {
+      category: 'edit',
+      verb: fileStepVerb('savedTemplate', status, uncertain, translate),
+      fileName: templateName ? undefined : file,
+      target: templateName ?? file ?? cleanedTarget,
+      isError,
+      errorText: error,
+    };
+  }
+
+  if (tool === 'bot_artifact_edit') {
     const file = rawFile ? fileBasename(rawFile) : cleanedTarget ? fileBasename(cleanedTarget) : undefined;
     return {
       category: 'edit',
-      verb: translate('hyperBots.cot.verb.edited'),
+      verb: fileStepVerb('edited', status, uncertain, translate),
       fileName: file,
       target: file ?? cleanedTarget,
       isError,
@@ -547,6 +575,8 @@ export function hyperBotToolGroupHeadline(
   categories: readonly HyperBotToolRowCategory[],
   running: boolean,
   translate: typeof tr = tr,
+  /** Categories whose only steps are still running: they read "editing files…", never "edited files". */
+  unfinished?: ReadonlySet<HyperBotToolRowCategory>,
 ): string {
   const unique: HyperBotToolRowCategory[] = [];
   for (const cat of categories) if (!unique.includes(cat)) unique.push(cat);
@@ -561,10 +591,12 @@ export function hyperBotToolGroupHeadline(
     return translate('hyperBots.cot.group.' + only);
   }
   const firstKey = unique[0]!;
-  const head = translate('hyperBots.cot.group.' + firstKey);
+  const activeHead = { explore: 'exploring', edit: 'editing', command: 'running', action: 'acting' } as const;
+  const head = translate('hyperBots.cot.group.' + (unfinished?.has(firstKey) ? activeHead[firstKey] : firstKey));
   const rest = unique.slice(1).map(cat => {
-    const clause =
-      cat === 'explore'
+    const clause = unfinished?.has(cat)
+      ? cat === 'explore' ? 'clauseExploring' : cat === 'edit' ? 'clauseEditing' : cat === 'command' ? 'clauseRunning' : 'clauseActing'
+      : cat === 'explore'
         ? 'clauseExplore'
         : cat === 'edit'
           ? 'clauseEdit'

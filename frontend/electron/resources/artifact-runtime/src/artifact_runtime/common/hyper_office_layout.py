@@ -17,7 +17,7 @@ import pdfplumber
 from lxml import etree
 
 from artifact_runtime.common.hyper_office_blocks import hyper_office_blocks
-from artifact_runtime.common.hyper_office_validation import _structure
+from artifact_runtime.common.hyper_office_validation import _structure, hyper_part_styles
 from artifact_runtime.common.render import convert_to_pdf
 from artifact_runtime.errors import ArtifactError
 
@@ -553,8 +553,9 @@ def hyper_check_office_layout(
             old, new = a.read(name), b.read(name)
             if old == new:
                 continue
-            if name not in allowed or _structure(etree.fromstring(old)) != _structure(
-                etree.fromstring(new)
+            styles = hyper_part_styles(a, name)
+            if name not in allowed or _structure(etree.fromstring(old), styles) != _structure(
+                etree.fromstring(new), styles
             ):
                 issues.append(
                     {
