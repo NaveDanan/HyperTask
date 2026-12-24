@@ -99,4 +99,22 @@ describe('generated Office files with Hebrew', () => {
     expect(all[1]).not.toMatch(/rtl="1"/);
     expect(all[2]).toMatch(/<a:buChar/);
   });
+
+  it('writes no control characters into PowerPoint slides, tables or notes (PowerPoint refuses them)', async () => {
+    const { bytes } = await hyperBotGenerateFile({ name: 'controls.pptx', format: 'pptx', slides: [
+      { title: 'שלום\u000bעולם \u0001 done', bullets: ['line\u0002 one'], table: [['cell\u0004', 'שלום\u0005']], notes: 'note \u0003 here' },
+    ] });
+    const zip = await JSZip.loadAsync(bytes);
+    // XML 1.0 allows only tab, line feed and carriage return below U+0020.
+    for (const name of Object.keys(zip.files).filter(name => name.startsWith('ppt/') && name.endsWith('.xml'))) {
+      expect(await zip.file(name)!.async('string'), name).not.toMatch(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/);
+    }
+    const xml = await part(bytes, 'ppt/slides/slide1.xml');
+    const texts = paragraphs(xml, 'a:p').map(paragraph => (paragraph.match(/<a:t>(.*?)<\/a:t>/gs) ?? []).join('').replace(/<\/?a:t>/g, ''));
+    // The vertical tab, PowerPoint's own line break, starts a new line.
+    expect(texts.slice(0, 2)).toEqual(['שלום', 'עולם  done']);
+    expect(texts).toContain('line one');
+    expect(texts).toContain('cell');
+    expect(await part(bytes, 'ppt/notesSlides/notesSlide1.xml')).toContain('note  here');
+  });
 });

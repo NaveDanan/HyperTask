@@ -659,6 +659,16 @@ class HyperSlideStyles:
 
     def alignment(self, placeholder: tuple[str, str] | None, level: int) -> str | None:
         """Inherited algn of a placeholder (type, idx), or of another shape, at a list level."""
+        return self.level_attribute(placeholder, level, "algn")
+
+    def right_to_left(self, placeholder: tuple[str, str] | None, level: int) -> bool:
+        """Inherited rtl of a placeholder (type, idx), or of another shape, at a list level."""
+        return self.level_attribute(placeholder, level, "rtl") in ("1", "true")
+
+    def level_attribute(
+        self, placeholder: tuple[str, str] | None, level: int, name: str
+    ) -> str | None:
+        """An a:lvlNpPr attribute inherited from the slide layout, then the slide master."""
         lvl = f"{{{_A_MAIN}}}lvl{level + 1}pPr"
         if placeholder is not None:
             kind, index = placeholder
@@ -670,8 +680,8 @@ class HyperSlideStyles:
                     ):
                         continue
                     node = shape.find(f"{{{_P_MAIN}}}txBody/{{{_A_MAIN}}}lstStyle/{lvl}")
-                    if node is not None and node.get("algn"):
-                        return node.get("algn")
+                    if node is not None and node.get(name):
+                        return node.get(name)
                     break
         if self.master is None:
             return None
@@ -679,7 +689,7 @@ class HyperSlideStyles:
         if placeholder is not None:
             style = "titleStyle" if placeholder[0] in ("title", "ctrTitle") else "bodyStyle"
         node = self.master.find(f"{{{_P_MAIN}}}txStyles/{{{_P_MAIN}}}{style}/{lvl}")
-        return None if node is None else node.get("algn")
+        return None if node is None else node.get(name)
 
 
 def hyper_direction_styles(archive: ZipFile, part: str, kind: str):
@@ -883,6 +893,16 @@ def _run_patch(data, run, ns, prefix, paragraph, segments, styles, payload):
     )
     out = []
     for properties, items in groups:
+        if not word:
+            # A DrawingML run holds exactly one a:t (PowerPoint refuses the file otherwise), so
+            # pieces of different classes that render with the same properties share one text.
+            merged: list[tuple[object, str]] = []
+            for item, text in items:
+                if merged and not isinstance(item, bytes) and not isinstance(merged[-1][0], bytes):
+                    merged[-1] = (merged[-1][0], merged[-1][1] + text)
+                else:
+                    merged.append((item, text))
+            items = merged
         body = []
         for item, text in items:
             if isinstance(item, bytes):
@@ -956,27 +976,37 @@ def _paragraph_direction(data, paragraph, ns, prefix, texts, styles, physical_al
         return target, (paragraph.open_end, paragraph.open_end, props.render())
     props_node = _child(paragraph, "pPr", _A)
     tag = data[props_node.start : props_node.open_end] if props_node is not None else None
-    current = tag is not None and _get_attr(tag, b"rtl") in ("1", "true")
+    level = _get_attr(tag, b"lvl") if tag is not None else None
+    level = int(level) if level and level.isdigit() else 0
+    own = _get_attr(tag, b"rtl") if tag is not None else None
+    # Direction is inherited like alignment: a deck or text box whose styles are right-to-left
+    # already shows Hebrew right-to-left, and its inherited alignment must not be mirrored.
+    rtl = own if own is not None else _inherited_paragraph_attribute(paragraph, styles, level, "rtl")
+    current = rtl in ("1", "true")
     if target is None or target == current:
         return current, None
     new = _set_attr(tag or b"<" + prefix + b"pPr/>", b"rtl", b"1" if target else b"0")
     # PowerPoint alignment is physical: mirror left and right, as Word does by itself.
     alignment = _get_attr(new, b"algn")
-    level = _get_attr(new, b"lvl")
-    level = int(level) if level and level.isdigit() else 0
     if alignment is None:
-        # The text body's own list style, then the layout and master.
-        local = _child(paragraph.parent, "lstStyle", _A) if paragraph.parent else None
-        local = local and _child(local, f"lvl{level + 1}pPr", _A)
-        alignment = local.attrs.get("algn") if local is not None else None
-    if alignment is None and isinstance(styles, HyperSlideStyles):
-        alignment = styles.alignment(_placeholder(paragraph), level)
+        alignment = _inherited_paragraph_attribute(paragraph, styles, level, "algn")
     mirrored = {"l": b"r", "r": b"l"}.get(alignment or "l")
     if mirrored:
         new = _set_attr(new, b"algn", mirrored)
     if tag is None:
         return target, (paragraph.open_end, paragraph.open_end, new)
     return target, (props_node.start, props_node.open_end, new)
+
+
+def _inherited_paragraph_attribute(paragraph, styles, level: int, name: str) -> str | None:
+    """A DrawingML paragraph's inherited algn or rtl: the text body's own list style, then the
+    slide layout and master."""
+    local = _child(paragraph.parent, "lstStyle", _A) if paragraph.parent else None
+    local = local and _child(local, f"lvl{level + 1}pPr", _A)
+    value = local.attrs.get(name) if local is not None else None
+    if value is None and isinstance(styles, HyperSlideStyles):
+        value = styles.level_attribute(_placeholder(paragraph), level, name)
+    return value
 
 
 def _placeholder(paragraph) -> tuple[str, str] | None:

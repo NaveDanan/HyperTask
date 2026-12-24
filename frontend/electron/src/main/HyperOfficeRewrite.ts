@@ -492,7 +492,7 @@ export async function hyperRewriteOffice(input: {
     await cli([format,'apply-blocks','--input',source,'--plan',planPath,'--out',output]);
     layout=await cli<HyperLayout>([format,'check-layout','--input',source,'--candidate',output,'--plan',planPath,'--outdir',path.join(directory,'managed-layout')]);
     if (layout.ok) break;
-    if (layout.issues.some(issue => ['structure','content'].includes(issue.type))) throw new Error(`The copy failed its immutable content/structure contract: ${JSON.stringify(layout.issues)}. No output was published.`);
+    if (layout.issues.some(issue => ['structure','content','render'].includes(issue.type))) throw new Error(`The copy failed its immutable content/structure contract or could not be opened like the original: ${JSON.stringify(layout.issues)}. No output was published.`);
     const repair = new Map<string,HyperOfficeBlock>();
     const fitIssues=layout.issues.filter(issue=>['text_fit','visibility'].includes(issue.type));
     for (const issue of fitIssues.length?fitIssues:layout.issues) {

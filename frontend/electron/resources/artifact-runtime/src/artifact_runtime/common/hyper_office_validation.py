@@ -58,6 +58,38 @@ _MIRROR = {"l": "r", "r": "l"}
 _P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 
 
+_DRAWING = (
+    "http://schemas.openxmlformats.org/drawingml/2006/main",
+    "http://purl.oclc.org/ooxml/drawingml/main",
+)
+
+
+def hyper_drawing_markup_errors(name: str, data: bytes) -> list[str]:
+    """Slide markup PowerPoint refuses to open (it reports the file as damaged): a part that is
+    not well-formed XML, for example with a control character, or a text run (a:r) that is not
+    an optional a:rPr followed by exactly one a:t. Returns one message per problem; parts
+    outside ppt/ are not checked."""
+    if not (name.startswith("ppt/") and name.endswith(".xml")):
+        return []
+    try:
+        root = _parse(data)
+    except etree.XMLSyntaxError as exc:
+        return [f"{name} is not well-formed XML: {exc}"]
+    errors = []
+    for ns in _DRAWING:
+        for run in root.iter(f"{{{ns}}}r"):
+            children = [
+                child.tag.rsplit("}", 1)[-1] for child in run if isinstance(child.tag, str)
+            ]
+            if children not in (["t"], ["rPr", "t"]):
+                text = "".join(run.itertext())[:60]
+                errors.append(
+                    f"{name}: a text run must hold one a:rPr and one a:t, not "
+                    f"{', '.join(children) or 'nothing'} ({text!r})"
+                )
+    return errors
+
+
 def _c14n(node):
     return None if node is None else etree.tostring(node, method="c14n")
 
@@ -87,21 +119,22 @@ def _shown_formatting(root, styles: HyperWordStyles) -> None:
             etree.SubElement(properties, _W + name, attributes or {})
 
 
-def _inherited_alignment(paragraph, styles) -> str | None:
-    """A DrawingML paragraph's algn from its text body's list style, then layout and master."""
+def _inherited(paragraph, styles, name: str) -> str | None:
+    """A DrawingML paragraph's inherited algn or rtl: its text body's list style, then the
+    slide layout and master."""
     properties = paragraph.find(_A + "pPr")
     level = properties.get("lvl") if properties is not None else None
     level = int(level) if level and level.isdigit() else 0
     body = paragraph.getparent()
     local = None if body is None else body.find(f"{_A}lstStyle/{_A}lvl{level + 1}pPr")
-    if local is not None and local.get("algn"):
-        return local.get("algn")
+    if local is not None and local.get(name):
+        return local.get(name)
     if not isinstance(styles, HyperSlideStyles):
         return None
     shape = next(paragraph.iterancestors(_P + "sp"), None)
     ph = None if shape is None else shape.find(f"{_P}nvSpPr/{_P}nvPr/{_P}ph")
     placeholder = None if ph is None else (ph.get("type") or "body", ph.get("idx") or "")
-    return styles.alignment(placeholder, level)
+    return styles.level_attribute(placeholder, level, name)
 
 
 def _drop_direction_markup(root, styles=None):
@@ -115,12 +148,16 @@ def _drop_direction_markup(root, styles=None):
     for node in root.iter(_A + "rPr"):
         node.attrib.pop("lang", None)
     # PowerPoint alignment is physical and mirrors with direction: compare the alignment each
-    # paragraph shows (direct or inherited) as start/end.
+    # paragraph shows (direct or inherited) as start/end, in the direction it shows (direct or
+    # inherited).
     for paragraph in root.iter(_A + "p"):
         node = paragraph.find(_A + "pPr")
         alignment = None if node is None else node.attrib.pop("algn", None)
-        alignment = alignment or _inherited_alignment(paragraph, styles) or "l"
-        if node is not None and node.attrib.pop("rtl", None) in ("1", "true"):
+        alignment = alignment or _inherited(paragraph, styles, "algn") or "l"
+        rtl = None if node is None else node.attrib.pop("rtl", None)
+        if rtl is None:
+            rtl = _inherited(paragraph, styles, "rtl")
+        if rtl in ("1", "true"):
             alignment = _MIRROR.get(alignment, alignment)
         if alignment != "l":
             if node is None:
@@ -194,6 +231,11 @@ def hyper_validate_office_rewrite(
             if name not in after.namelist():
                 continue
             old_data, new_data = before.read(name), after.read(name)
+            markup = hyper_drawing_markup_errors(name, new_data) if old_data != new_data else []
+            if markup:
+                violations.extend(markup)
+                changed_parts.append(name)
+                continue
             if name.endswith(".xml") and name.startswith(("word/", "ppt/")):
                 root = _parse(new_data)
                 generated_text.extend(node.text or "" for node in root.iter() if node.tag in _TEXT)

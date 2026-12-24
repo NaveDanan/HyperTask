@@ -17,7 +17,11 @@ import pdfplumber
 from lxml import etree
 
 from artifact_runtime.common.hyper_office_blocks import hyper_office_blocks
-from artifact_runtime.common.hyper_office_validation import _structure, hyper_part_styles
+from artifact_runtime.common.hyper_office_validation import (
+    _structure,
+    hyper_drawing_markup_errors,
+    hyper_part_styles,
+)
 from artifact_runtime.common.render import convert_to_pdf
 from artifact_runtime.errors import ArtifactError
 
@@ -439,6 +443,14 @@ def hyper_check_office_layout(
             old, new = a.read(name), b.read(name)
             if old == new:
                 continue
+            # PowerPoint refuses such a file whichever program renders the check.
+            markup = hyper_drawing_markup_errors(name, new)
+            if markup:
+                issues.extend(
+                    {"type": "structure", "part": name, "error": "Invalid slide markup: " + error}
+                    for error in markup
+                )
+                continue
             styles = hyper_part_styles(a, name)
             if name not in allowed or _structure(etree.fromstring(old), styles) != _structure(
                 etree.fromstring(new), styles
@@ -458,8 +470,12 @@ def hyper_check_office_layout(
     baseline.mkdir(exist_ok=True)
     original_pdf = baseline / (source.stem + ".pdf")
     cache = baseline / "layout-v5.json"
-    if not original_pdf.exists():
-        convert_to_pdf(source, baseline)
+    backend_file = baseline / "backend.txt"
+    if not original_pdf.exists() or not backend_file.exists():
+        _, original_backend = convert_to_pdf(source, baseline)
+        backend_file.write_text(original_backend)
+        cache.unlink(missing_ok=True)
+    original_backend = backend_file.read_text()
     if cache.exists():
         before = json.loads(cache.read_text())
     else:
@@ -467,7 +483,20 @@ def hyper_check_office_layout(
         cache.write_text(json.dumps(before))
     destination = outdir / ("candidate-" + hashlib.sha256(candidate.read_bytes()).hexdigest()[:16])
     destination.mkdir(exist_ok=True)
-    generated_pdf, _ = convert_to_pdf(candidate, destination)
+    generated_pdf, generated_backend = convert_to_pdf(candidate, destination)
+    if generated_backend != original_backend:
+        # The original opened in one program and the copy only in another: the copy is likely
+        # damaged for the owner's Office, and two renderers' layouts cannot be compared.
+        return {
+            "ok": False,
+            "issues": [
+                {
+                    "type": "render",
+                    "error": f"The original rendered with {original_backend} but the copy only "
+                    f"with {generated_backend}; the copy may not open in the original's program.",
+                }
+            ],
+        }
     after = _pdf_data(generated_pdf)
     if len(before) != len(after):
         issues.append({"type": "page_count", "original": len(before), "generated": len(after)})
