@@ -3335,6 +3335,7 @@ describe('a managed Office rewrite whose model is slow or rate limited', () => {
       expect(store.listRuns()[0]!.status).not.toBe('done');
     } finally { await runtime.stop(); }
   });
+});
 
 // N29: a managed rewrite publishes only after validation, so a Stop before its save step saved nothing.
 describe.each([

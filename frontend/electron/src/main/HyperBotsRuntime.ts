@@ -230,10 +230,10 @@ const OFFICE_REWRITE_TIMEOUT_MS = 300_000;
 const OFFICE_REWRITE_OUTPUT_TOKENS = 16_000;
 const officeModelFailure = (error: string | null | undefined) => Boolean(error?.startsWith(HYPER_OFFICE_MODEL_FAILED));
 const errJson = (msg: string) => hyperAgentEscapeJson(JSON.stringify({ error: msg }));
-/** An unknown outcome as the model sees it: what the tool reported, with the steps it had confirmed, never re-run. */
 const STOPPED_BEFORE_SAVE = 'Stopped before saving; no file was created.';
 /** These tools save files only right after beforeFileWrite (artifact create, edit, split), so until it runs nothing was saved. */
 const SAVES_AFTER_WRITE_CHECK = new Set(['bot_artifact_create', 'bot_artifact_edit']);
+/** An unknown outcome as the model sees it: what the tool reported, with the steps it had confirmed, never re-run. */
 function unknownResult(tool: string, msg: string, e: unknown): string {
   const progress = e instanceof HyperBotsToolError ? e.progress : undefined;
   return hyperBotsStoredResult(tool, { error: 'Outcome unknown; the call was not retried.', detail: msg, ...(progress !== undefined && { progress }) });
