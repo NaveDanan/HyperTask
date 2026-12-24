@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createRequire, findPackageJSON } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -9,7 +9,7 @@ import { HYPER_APP_DOCUMENT_TEXT, HYPER_APP_SHEET_CELLS_IN, HYPER_APP_SHEET_CELL
 import { hyperAppMockScript } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
 import { visualOrder } from './HyperAppDocumentPdf';
 import { hyperAppPrintSanitize } from './HyperAppDocumentPrint';
-import { hyperAppRunDocumentJob } from './HyperAppDocuments';
+import { hyperAppForgetOldPdfs, hyperAppRunDocumentJob } from './HyperAppDocuments';
 import { decodeText, hyperAppDocumentJob, imageInfo, markdownHtml, parseDelimited, sanitizeDocumentHtml, type HyperAppDocumentJob } from './HyperAppDocumentWorker';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'hyper-documents-'));
@@ -307,6 +307,43 @@ async function drawn(path: string, page = 0) {
       ? [(list.argsArray[at][0] as ({ unicode?: string } | number)[]).map(glyph => typeof glyph === 'object' && glyph ? glyph.unicode ?? '' : '').join('')] : []);
   } finally { await task.destroy(); }
 }
+/** Where a text starts and which way it runs on the page as shown (y downwards), read back by PDF.js. */
+async function shownText(path: string, page: number, value: string) {
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const task = pdfjs.getDocument({ data: new Uint8Array(readFileSync(path)), useSystemFonts: false, useWorkerFetch: false });
+  try {
+    const shown = await (await task.promise).getPage(page + 1);
+    const item = (await shown.getTextContent()).items.find(entry => 'str' in entry && entry.str.includes(value)) as { transform: number[] } | undefined;
+    if (!item) return null;
+    const [a, b, , , x, y] = pdfjs.Util.transform(shown.getViewport({ scale: 1 }).transform, item.transform);
+    return { x, y, a, b };
+  } finally { await task.destroy(); }
+}
+/** A form with a dropdown whose choices have stored values and shown labels, a multi-choice list and a multiline field. */
+async function choicesPdf() {
+  const { PDFDocument, PDFHexString, PDFName } = await import('pdf-lib');
+  const { default: fontkit } = await import('@pdf-lib/fontkit');
+  const doc = await PDFDocument.create();
+  doc.registerFontkit(fontkit);
+  const font = await doc.embedFont(fonts.regular);
+  const page = doc.addPage([595, 842]);
+  const form = doc.getForm();
+  const country = form.createDropdown('Country');
+  country.addOptions(['x']);
+  country.addToPage(page, { x: 50, y: 700, width: 200, height: 24 });
+  country.acroField.setOptions([{ value: PDFHexString.fromText('IL'), display: PDFHexString.fromText('Israel') }, { value: PDFHexString.fromText('US'), display: PDFHexString.fromText('United States') }]);
+  country.acroField.dict.set(PDFName.of('V'), PDFHexString.fromText('IL'));
+  const list = form.createOptionList('Toppings');
+  list.addOptions(['One', 'Two', 'Three', 'בסיסי']);
+  list.addToPage(page, { x: 50, y: 560, width: 200, height: 100, font });
+  list.enableMultiselect();
+  list.select(['One', 'Three']);
+  const notes = form.createTextField('Notes');
+  notes.enableMultiline();
+  notes.addToPage(page, { x: 300, y: 560, width: 90, height: 120 });
+  notes.setFontSize(14);
+  return file(await doc.save({ updateFieldAppearances: false }), 'choices.pdf');
+}
 type Opened = { pages: { width: number; height: number; text: string }[]; fields: { name: string; type: string; value: unknown; options?: string[]; page: number | null }[]; truncated: boolean };
 
 describe('PDF', () => {
@@ -344,6 +381,74 @@ describe('PDF', () => {
     expect(display('הזמנה ABC-12 נשלחה')).toBe('החלשנ ABC-12 הנמזה');
     expect(display('Hello (x)')).toBe('Hello (x)');
     expect(display('שָׁלוֹם')).toBe('ם' + 'וֹ' + 'ל' + 'שָׁ');
+  });
+
+  it('gives choices by their shown label and every choice of a list, and fills them by label', async () => {
+    const source = await choicesPdf();
+    const opened = await ok<Opened>({ op: 'openPdf', input: source });
+    expect(opened.fields.find(field => field.name === 'Country')).toMatchObject({ value: 'Israel', options: ['Israel', 'United States'] });
+    expect(opened.fields.find(field => field.name === 'Toppings')).toMatchObject({ type: 'list', value: ['One', 'Three'] });
+    const out = output();
+    await ok({ op: 'editPdf', sources: [source], values: { Country: 'United States', Toppings: ['Two', 'בסיסי'] }, output: out, fonts });
+    const back = await ok<Opened>({ op: 'openPdf', input: out });
+    expect(Object.fromEntries(back.fields.map(field => [field.name, field.value]))).toMatchObject({ Country: 'United States', Toppings: ['Two', 'בסיסי'] });
+    expect(await drawn(out)).toContain('יסיסב');
+  });
+
+  it('wraps Hebrew in a multiline field in typing order, each line drawn as it reads', async () => {
+    const out = output();
+    await ok({ op: 'editPdf', sources: [await choicesPdf()], values: { Notes: 'שלום עולם יפה מאוד היום' }, output: out, fonts });
+    const lines = (await drawn(out)).filter(line => /[\u0590-\u05ff]/.test(line) && line !== 'יסיסב');
+    expect(lines.length).toBeGreaterThan(1);
+    expect([...lines[0]!].reverse().join('')).toMatch(/^שלום/);
+    expect([...lines.at(-1)!].reverse().join('')).toMatch(/היום$/);
+  });
+
+  it('keeps a filled value that has no look yet when pages are picked', async () => {
+    const { PDFDocument, PDFName } = await import('pdf-lib');
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([595, 842]);
+    const name = doc.getForm().createTextField('Full name');
+    name.addToPage(page, { x: 50, y: 700, width: 300, height: 24 });
+    name.setText('Kept value');
+    name.acroField.getWidgets()[0]!.dict.delete(PDFName.of('AP'));
+    const out = output();
+    await ok({ op: 'editPdf', sources: [file(await doc.save({ updateFieldAppearances: false }), 'bare.pdf')], pages: [{ source: 0, page: 0 }], output: out, fonts });
+    const opened = await ok<Opened>({ op: 'openPdf', input: out });
+    expect(opened.pages[0]!.text).toContain('Kept value');
+    expect(opened.fields).toEqual([]);
+  });
+
+  it('writes on a turned page where the page shows it, reading upright', async () => {
+    const out = output();
+    const picture = file(png(20, 10), 'mark.png');
+    await ok({ op: 'editPdf', sources: [await formPdf()], pages: [{ source: 0, page: 0, rotate: 90 }, { source: 0, page: 1, rotate: 270 }], output: out, fonts, overlays: [
+      { page: 0, x: 600, y: 40, text: 'Turned', size: 20 },
+      { page: 1, x: 300, y: 700, text: 'Back', size: 20 },
+      { page: 0, x: 700, y: 400, image: { path: picture }, width: 40 },
+    ] });
+    const opened = await ok<Opened>({ op: 'openPdf', input: out });
+    expect(opened.pages.map(page => [page.width, page.height])).toEqual([[842, 595], [595, 842]]);
+    for (const [page, value, x, top] of [[0, 'Turned', 600, 40], [1, 'Back', 300, 700]] as const) {
+      const at = await shownText(out, page, value);
+      expect(at).not.toBeNull();
+      expect(at!.x).toBeCloseTo(x, 0);
+      expect(at!.y).toBeGreaterThan(top);
+      expect(at!.y).toBeLessThan(top + 25);
+      expect(at!.a).toBeGreaterThan(0);
+      expect(Math.abs(at!.b)).toBeLessThan(0.01);
+    }
+  });
+
+  it('keeps the newest opened PDFs of a session', async () => {
+    const session = path.join(dir, 'session-' + ++files);
+    mkdirSync(session);
+    for (const [index, name] of ['pdf-a', 'pdf-b', 'pdf-c', 'document-x'].entries()) {
+      writeFileSync(path.join(session, name), 'x');
+      utimesSync(path.join(session, name), 1_000 + index, 1_000 + index);
+    }
+    await hyperAppForgetOldPdfs(session, 2);
+    expect(['pdf-a', 'pdf-b', 'pdf-c', 'document-x'].map(name => existsSync(path.join(session, name)))).toEqual([false, true, true, true]);
   });
 
   it('refuses unknown fields and values a field cannot take', async () => {

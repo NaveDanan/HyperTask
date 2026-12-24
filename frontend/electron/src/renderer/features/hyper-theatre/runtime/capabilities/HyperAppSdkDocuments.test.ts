@@ -2,6 +2,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { installObjectUrlRegistry } from '../HyperTheatreFiles';
 import { DocumentView, editPdf, hyperDocumentHtml, makeDocument, makePdf, makeSheet, openPdf, readDocument, readSheet } from './HyperAppSdkDocuments';
 
 type Call = { method: string; args: unknown };
@@ -92,12 +93,16 @@ describe('PDF SDK', () => {
     document.documentElement.setAttribute('data-theme', 'dark');
     document.documentElement.setAttribute('dir', 'rtl');
     document.head.innerHTML = '<style>.card{color:red}</style>';
+    // The frame cannot fetch (connect-src 'none'): a blob: picture comes from the app's own object URLs.
+    const urls = new AbortController();
+    installObjectUrlRegistry(urls.signal);
+    const picture = URL.createObjectURL(new Blob(['i'], { type: 'image/png' }));
     document.body.innerHTML = '<div id="hyper-root"><main class="shell"><section class="card" id="report"><h1>דוח</h1><canvas></canvas>'
-      + '<img src="blob:http://x/1" srcset="a.png 2x"><img src="https://remote.example/a.png"><input value="דנה"><input type="checkbox" checked>'
+      + '<img src="' + picture + '" srcset="a.png 2x"><img src="https://remote.example/a.png"><input value="דנה"><input type="checkbox" checked>'
       + '<select><option>Basic</option><option selected>Pro</option></select><textarea>line</textarea><button data-print="hidden">Print</button></section></main></div>';
     vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,Q0FO');
     const fetched: string[] = [];
-    vi.stubGlobal('fetch', async (url: URL) => { fetched.push(String(url)); return { blob: async () => new Blob(['i'], { type: 'image/png' }) }; });
+    vi.stubGlobal('fetch', async (url: URL) => { fetched.push(String(url)); throw new TypeError('Refused to connect'); });
     const calls = host(() => ({ data: new Blob(['%PDF']) }));
     await makePdf(document.getElementById('report'), { landscape: true });
     const args = calls[0]!.args as { html: Blob; pageSize: string; landscape: boolean };
@@ -110,9 +115,23 @@ describe('PDF SDK', () => {
     expect(page.querySelector('#hyper-root')?.hasAttribute('data-hyper-print-open')).toBe(true);
     expect([...page.querySelectorAll('img')].map(img => img.getAttribute('src'))).toEqual(['data:image/png;base64,Q0FO', 'data:image/png;base64,aQ==', null]);
     expect(page.querySelector('[srcset]')).toBeNull();
-    expect(fetched).toEqual(['blob:http://x/1']);
+    expect(fetched).toEqual([]);
+    urls.abort();
     expect(page.querySelectorAll('input, select, textarea, button, canvas')).toHaveLength(0);
     expect([...page.querySelectorAll('[data-hyper-print-value]')].map(span => span.textContent)).toEqual(['דנה', '☑', 'Pro', 'line']);
+  });
+
+  it('prints a canvas or a field passed directly', async () => {
+    document.body.innerHTML = '<div id="hyper-root"><canvas id="chart" class="big"></canvas><textarea id="note">שורה</textarea></div>';
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,Q0FO');
+    const calls = host(() => ({ data: new Blob(['%PDF']) }));
+    await makePdf(document.getElementById('chart'));
+    await makePdf(document.getElementById('note'));
+    const pages = await Promise.all(calls.map(async call => new DOMParser().parseFromString(await (call.args as { html: Blob }).html.text(), 'text/html')));
+    expect(pages[0]!.querySelector('#hyper-root > img.big')?.getAttribute('src')).toBe('data:image/png;base64,Q0FO');
+    expect(pages[0]!.querySelector('canvas')).toBeNull();
+    expect(pages[1]!.querySelector('#hyper-root > [data-hyper-print-value]')?.textContent).toBe('שורה');
+    expect(pages[1]!.querySelector('textarea')).toBeNull();
   });
 
   it('prints the whole app for null and refuses what is not an element or a page too large', async () => {

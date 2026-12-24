@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { cn } from '../HyperTheatreFormat';
+import { hyperToBlob } from '../HyperTheatreFiles';
 import { hyperHebrew } from '../HyperTheatreState';
 import { hyperErrorCode, hyperInvoke } from './HyperAppInvoke';
 import { hyperFileBlob } from './HyperAppSdkFiles';
@@ -252,14 +253,22 @@ const dataUrl = (blob: Blob) => new Promise<string>((resolve, reject) => {
   reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error);
   reader.readAsDataURL(blob);
 });
-/** A picture's address as a data: URL, from this app's own files only; anything else is left out of the PDF. */
-async function pictureUrl(src: string): Promise<string | undefined> {
+/**
+ * A picture as a data: URL. The frame cannot fetch (connect-src 'none'): a blob: picture comes from the app's own
+ * object URLs, and any other picture the frame shows is drawn as it is shown. One that cannot be read is left out.
+ */
+async function pictureUrl(image: HTMLImageElement): Promise<string | undefined> {
+  const src = image.currentSrc || image.src;
   if (/^data:image\//i.test(src)) return src;
+  if (src.startsWith('blob:')) {
+    try { const blob = await hyperToBlob(src); if (blob.type.startsWith('image/')) return await dataUrl(blob); } catch { /* drawn below */ }
+  }
+  if (!image.complete || !image.naturalWidth) return undefined;
   try {
-    const url = new URL(src, location.href);
-    if (url.protocol !== 'blob:' && url.origin !== location.origin) return undefined;
-    const blob = await (await fetch(url)).blob();
-    return blob.type.startsWith('image/') ? await dataUrl(blob) : undefined;
+    const canvas = document.createElement('canvas');
+    canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
+    canvas.getContext('2d')!.drawImage(image, 0, 0);
+    return canvas.toDataURL('image/png');
   } catch { return undefined; }
 }
 /** The text of every style sheet of the page, in order (sheets from another origin cannot be read and are left out). */
@@ -277,7 +286,9 @@ function styleText(): string {
  * text, its ancestors (for their styles), every style sheet, the light theme and print CSS. Main strips anything active.
  */
 export async function hyperPrintPage(element: Element): Promise<string> {
-  const copy = element.cloneNode(true) as Element;
+  // In a holder, so the copied element itself can be swapped (a canvas or a field passed directly).
+  const holder = document.createElement('div');
+  const copy = holder.appendChild(element.cloneNode(true) as Element);
   const originals = [element, ...element.querySelectorAll('*')], copies = [copy, ...copy.querySelectorAll('*')];
   const swap = (at: Element, next: Element) => { for (const { name, value } of at.attributes) if (name === 'class' || name === 'style' || name === 'dir' || name === 'lang') next.setAttribute(name, value); at.replaceWith(next); };
   for (let i = 0; i < originals.length; i++) {
@@ -293,7 +304,7 @@ export async function hyperPrintPage(element: Element): Promise<string> {
       swap(clone, img);
     } else if (original instanceof HTMLImageElement) {
       clone.removeAttribute('srcset'); clone.removeAttribute('loading');
-      const src = await pictureUrl(original.currentSrc || original.src);
+      const src = await pictureUrl(original);
       if (src) clone.setAttribute('src', src); else clone.removeAttribute('src');
     } else if (original instanceof HTMLInputElement) {
       if (original.type === 'hidden') { clone.remove(); continue; }
@@ -310,7 +321,8 @@ export async function hyperPrintPage(element: Element): Promise<string> {
       swap(clone, span);
     } else if (original instanceof HTMLVideoElement || original instanceof HTMLAudioElement || original instanceof HTMLIFrameElement) clone.remove();
   }
-  let body: Element = copy;
+  const printed = holder.firstElementChild;
+  let body: Element = printed ?? holder;
   for (let parent = element.parentElement; parent && parent !== document.body && parent !== document.documentElement; parent = parent.parentElement) {
     const shell = parent.cloneNode(false) as Element;
     shell.setAttribute('data-hyper-print-open', '');
@@ -324,7 +336,7 @@ export async function hyperPrintPage(element: Element): Promise<string> {
   const styles = page.createElement('style'); styles.textContent = styleText();
   const print = page.createElement('style'); print.textContent = PRINT_CSS;
   page.head.append(charset, styles, print);
-  if (element === document.body) page.body.append(...[...copy.childNodes].map(node => page.importNode(node, true)));
+  if (element === document.body) page.body.append(...[...(printed ?? holder).childNodes].map(node => page.importNode(node, true)));
   else page.body.append(page.importNode(body, true));
   return '<!doctype html>' + page.documentElement.outerHTML;
 }
@@ -339,7 +351,7 @@ export async function makePdf(element?: unknown, options?: { pageSize?: unknown;
   return data;
 }
 
-export interface HyperPdfField { name: string; type: 'text' | 'checkbox' | 'radio' | 'dropdown' | 'list'; value: string | boolean | string[] | null; options?: string[]; readOnly: boolean; page: number }
+export interface HyperPdfField { name: string; type: 'text' | 'checkbox' | 'radio' | 'dropdown' | 'list'; value: string | boolean | string[] | null; options?: string[]; readOnly: boolean; page: number | null }
 export interface HyperOpenedPdf { pages: { width: number; height: number; text: string }[]; fields: HyperPdfField[]; truncated: boolean; render(page: number, scale?: number): Promise<Blob> }
 /** Opened PDFs and the host's id of each: editPdf takes the opened PDF itself, so an app never handles the id. */
 const OPENED = new WeakMap<object, string>();

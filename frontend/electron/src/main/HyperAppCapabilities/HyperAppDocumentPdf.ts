@@ -4,7 +4,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { createRequire, findPackageJSON } from 'node:module';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import type { PDFDocument as PdfDocument } from 'pdf-lib';
 
 /** A refusal with an app-facing error code (the worker reports it as the call's error). */
@@ -53,11 +52,12 @@ async function pdfjs() {
 async function loadForReading(bytes: Uint8Array) {
   if (!isPdf(bytes)) refuse(bytes[0] === 0x50 && bytes[1] === 0x4b ? 'unsupportedType' : 'unreadableDocument');
   const { lib, root } = await pdfjs();
+  // On Node, PDF.js reads these with fs.readFile(folder + name): plain paths, ending in '/'.
+  const folder = (name: string) => path.join(root, name).replaceAll('\\', '/') + '/';
   const task = lib.getDocument({
     data: bytes, verbosity: lib.VerbosityLevel.ERRORS, useSystemFonts: false, enableXfa: false,
     useWorkerFetch: false, stopAtErrors: false,
-    standardFontDataUrl: pathToFileURL(path.join(root, 'standard_fonts') + path.sep).href,
-    cMapUrl: pathToFileURL(path.join(root, 'cmaps') + path.sep).href, cMapPacked: true,
+    standardFontDataUrl: folder('standard_fonts'), cMapUrl: folder('cmaps'), cMapPacked: true, wasmUrl: folder('wasm'),
   });
   // A password, or bytes PDF.js cannot make sense of.
   try { return { pdf: await task.promise, close: () => task.destroy().catch(() => {}) }; } catch {
@@ -74,6 +74,8 @@ export async function openPdf(job: Extract<HyperAppPdfJob, { op: 'openPdf' }>) {
     if (pdf.numPages > job.limits.pages) refuse('documentTooLarge');
     let chars = 0, truncated = false;
     const pages: { width: number; height: number; text: string }[] = [];
+    // getFieldObjects gives a list's first choice only; its widgets hold them all.
+    const chosen = new Map<string, unknown[]>();
     for (let i = 1; i <= pdf.numPages; i++) {
       const page = await pdf.getPage(i);
       const { width, height } = page.getViewport({ scale: 1 });
@@ -86,15 +88,18 @@ export async function openPdf(job: Extract<HyperAppPdfJob, { op: 'openPdf' }>) {
         chars += text.length;
       } else truncated = true;
       pages.push({ width: Math.round(width * 100) / 100, height: Math.round(height * 100) / 100, text });
+      for (const annotation of await page.getAnnotations().catch(() => [])) {
+        if (annotation.fieldType === 'Ch' && annotation.multiSelect && Array.isArray(annotation.fieldValue)) chosen.set(annotation.fieldName, annotation.fieldValue);
+      }
       page.cleanup();
     }
-    return { pages, fields: fieldsOf(await pdf.getFieldObjects().catch(() => null) as Map<string, PdfjsField[]> | null), truncated };
+    return { pages, fields: fieldsOf(await pdf.getFieldObjects().catch(() => null) as Map<string, PdfjsField[]> | null, chosen), truncated };
   } finally { await close(); }
 }
 
 type PdfjsField = { type?: string; value?: unknown; editable?: boolean; page?: number; exportValues?: unknown; items?: { exportValue?: unknown; displayValue?: unknown }[]; multipleSelection?: boolean; kidIds?: unknown };
 /** The fillable fields as an app sees them, by their full name (what editPdf's `values` use). */
-function fieldsOf(objects: Map<string, PdfjsField[]> | null): HyperAppPdfField[] {
+function fieldsOf(objects: Map<string, PdfjsField[]> | null, chosen: Map<string, unknown[]>): HyperAppPdfField[] {
   const out: HyperAppPdfField[] = [];
   for (const [name, widgets] of objects ?? []) {
     const first = widgets.find(widget => widget.type) ?? widgets[0];
@@ -112,8 +117,12 @@ function fieldsOf(objects: Map<string, PdfjsField[]> | null): HyperAppPdfField[]
         break;
       }
       case 'combobox': case 'listbox': {
-        const options = (first.items ?? []).map(item => text(item.exportValue ?? item.displayValue));
-        const value = Array.isArray(first.value) ? first.value.map(text) : first.value === null || first.value === undefined ? null : text(first.value);
+        // Choices by their shown label, the way editPdf (pdf-lib) checks and writes them; a stored export value reads as its label.
+        const items = first.items ?? [];
+        const options = items.map(item => text(item.displayValue ?? item.exportValue));
+        const label = (value: unknown) => { const item = items.find(entry => text(entry.exportValue) === text(value)); return item ? text(item.displayValue ?? item.exportValue) : text(value); };
+        const raw = chosen.get(name) ?? first.value;
+        const value = Array.isArray(raw) ? raw.map(label) : raw === null || raw === undefined ? null : label(raw);
         out.push({ name, type: first.type === 'combobox' ? 'dropdown' : 'list', value, options, readOnly, page });
         break;
       }
@@ -164,14 +173,15 @@ export async function visualOrder() {
 }
 
 /**
- * Text here is already in display order, but fontkit lays a string whose first letter is Hebrew out right to left
- * (turning its glyphs around again). So the embedded font always lays out left to right.
+ * pdf-lib draws letters in the order given, one line at a time. The embedded font puts each line it draws in display
+ * order (so text is wrapped in typing order first, then each line is reordered), and lays it out left to right:
+ * fontkit would otherwise turn a line whose first letter is Hebrew around again.
  */
-function leftToRight<T>(font: T): T {
+function displayed<T>(font: T, display: (text: string) => string): T {
   const kit = (font as { embedder?: { font?: { layout?: (...args: unknown[]) => unknown } } }).embedder?.font;
   if (kit?.layout) {
     const layout = kit.layout.bind(kit);
-    kit.layout = (text: unknown, features: unknown, script: unknown, language: unknown) => layout(text, features, script, language, 'ltr');
+    kit.layout = (text: unknown, features: unknown, script: unknown, language: unknown) => layout(display(String(text)), features, script, language, 'ltr');
   }
   return font;
 }
@@ -185,8 +195,7 @@ const hex = (color: string | undefined) => {
 export async function editPdf(job: Extract<HyperAppPdfJob, { op: 'editPdf' }>) {
   const lib = await import('pdf-lib');
   const { default: fontkit } = await import('@pdf-lib/fontkit') as unknown as { default: unknown };
-  const { PDFDocument, PDFTextField, PDFCheckBox, PDFRadioGroup, PDFDropdown, PDFOptionList, TextAlignment, degrees, rgb } = lib;
-  const { defaultTextFieldAppearanceProvider, defaultDropdownAppearanceProvider } = lib;
+  const { PDFDocument, PDFTextField, PDFCheckBox, PDFRadioGroup, PDFDropdown, PDFOptionList, PDFButton, TextAlignment, degrees, rgb } = lib;
   const display = await visualOrder();
   const docs: PdfDocument[] = [];
   for (const source of job.sources) {
@@ -206,10 +215,28 @@ export async function editPdf(job: Extract<HyperAppPdfJob, { op: 'editPdf' }>) {
     let pair = fonts.get(doc);
     if (!pair) {
       // Heebo: Hebrew and Latin, embedded as a subset of the letters used.
-      pair = { regular: leftToRight(await doc.embedFont(job.fonts.regular, { subset: true })), bold: leftToRight(await doc.embedFont(job.fonts.bold, { subset: true })) };
+      pair = { regular: displayed(await doc.embedFont(job.fonts.regular, { subset: true }), display), bold: displayed(await doc.embedFont(job.fonts.bold, { subset: true }), display) };
       fonts.set(doc, pair);
     }
     return pair;
+  };
+
+  // Fields become plain drawing. A field without a look gets one first (so its value is kept); one that cannot be
+  // drawn (an empty signature box) is removed; a form that still cannot be flattened is refused, never dropped.
+  const flattenForm = async (doc: PdfDocument) => {
+    const form = doc.getForm();
+    try {
+      for (const field of form.getFields()) {
+        const drawn = () => field.acroField.getWidgets().every(widget => !!widget.getAppearances());
+        if (drawn()) continue;
+        try {
+          if (field instanceof PDFCheckBox || field instanceof PDFRadioGroup) field.updateAppearances();
+          else if (field instanceof PDFTextField || field instanceof PDFDropdown || field instanceof PDFOptionList || field instanceof PDFButton) field.updateAppearances((await fontsOf(doc)).regular);
+        } catch { /* checked below */ }
+        if (!drawn()) form.removeField(field);
+      }
+      form.flatten({ updateFieldAppearances: false });
+    } catch { refuse('unreadableDocument'); }
   };
 
   // Values: every source with a field of that name gets it; a name no source has is a mistake of the app.
@@ -226,13 +253,9 @@ export async function editPdf(job: Extract<HyperAppPdfJob, { op: 'editPdf' }>) {
           const max = field.getMaxLength();
           if (max !== undefined && text.length > max) refuse('badValue');
           if (firstStrongRtl(text) && field.getAlignment() === TextAlignment.Left) field.setAlignment(TextAlignment.Right);
+          // The stored value stays as typed; the font draws each line in display order.
           field.setText(text);
-          // The stored value stays as typed; its look is drawn in display order (pdf-lib draws letters as given).
-          field.updateAppearances((await fontsOf(doc)).regular, (shown, widget, font) => {
-            const read = shown.getText;
-            shown.getText = () => display(read.call(shown) ?? '');
-            try { return defaultTextFieldAppearanceProvider(shown, widget, font); } finally { shown.getText = read; }
-          });
+          field.updateAppearances((await fontsOf(doc)).regular);
         } else if (field instanceof PDFCheckBox) {
           if (value === true || value === 'true' || value === 'Yes') field.check(); else field.uncheck();
         } else if (field instanceof PDFRadioGroup) {
@@ -243,14 +266,7 @@ export async function editPdf(job: Extract<HyperAppPdfJob, { op: 'editPdf' }>) {
           const options = field.getOptions();
           if (!(field instanceof PDFDropdown && field.isEditable()) && chosen.some(option => !options.includes(option))) refuse('badValue');
           field.select(field instanceof PDFDropdown ? chosen[0]! : chosen);
-          if (field instanceof PDFDropdown) {
-            // As for text: the stored choice as given, its look in display order.
-            field.updateAppearances((await fontsOf(doc)).regular, (shown, widget, font) => {
-              const read = shown.getSelected;
-              shown.getSelected = () => read.call(shown).map(display);
-              try { return defaultDropdownAppearanceProvider(shown, widget, font); } finally { shown.getSelected = read; }
-            });
-          } else field.updateAppearances((await fontsOf(doc)).regular);
+          field.updateAppearances((await fontsOf(doc)).regular);
         } else refuse('badValue');
       } catch (error) {
         if (error instanceof PdfRefusal) throw error;
@@ -267,7 +283,7 @@ export async function editPdf(job: Extract<HyperAppPdfJob, { op: 'editPdf' }>) {
   if (combine) {
     out = await PDFDocument.create({ updateMetadata: false });
     out.registerFontkit(fontkit as never);
-    for (const doc of docs) { try { doc.getForm().flatten({ updateFieldAppearances: false }); } catch { /* a form pdf-lib cannot flatten keeps its looks */ } }
+    for (const doc of docs) await flattenForm(doc);
     const order: NonNullable<typeof job.pages> = job.pages ?? docs.flatMap((doc, source) => doc.getPageIndices().map((page: number) => ({ source, page })));
     if (order.length > job.limits.pages) refuse('documentTooLarge');
     for (const { source, page, rotate } of order) {
@@ -278,7 +294,7 @@ export async function editPdf(job: Extract<HyperAppPdfJob, { op: 'editPdf' }>) {
       out.addPage(copy!);
     }
   } else if (job.flatten) {
-    try { out.getForm().flatten({ updateFieldAppearances: false }); } catch { refuse('badValue'); }
+    await flattenForm(out);
   }
 
   // Text and pictures, with points measured from the top-left corner of the page as it is shown.
@@ -286,15 +302,22 @@ export async function editPdf(job: Extract<HyperAppPdfJob, { op: 'editPdf' }>) {
   for (const overlay of job.overlays ?? []) {
     const page = pages[overlay.page];
     if (!page) refuse('badRequest');
-    const box = page!.getCropBox();
-    const left = box.x + overlay.x, top = box.y + box.height - overlay.y;
+    // A point measured on the page as shown (turned by its rotation) in the page's own coordinates; what is drawn
+    // there is turned the same way, so it reads upright on the shown page.
+    const crop = page!.getCropBox();
+    const turn = ((page!.getRotation().angle % 360) + 360) % 360;
+    const at = (x: number, y: number) => turn === 90 ? { x: crop.x + y, y: crop.y + x }
+      : turn === 180 ? { x: crop.x + crop.width - x, y: crop.y + y }
+        : turn === 270 ? { x: crop.x + crop.width - y, y: crop.y + crop.height - x }
+          : { x: crop.x + x, y: crop.y + crop.height - y };
+    const rotate = degrees(turn);
     if (overlay.image) {
       const bytes = await readFile(overlay.image.path);
       const image = bytes[0] === 0x89 && bytes[1] === 0x50 ? await out.embedPng(bytes).catch(() => refuse('unsupportedImage'))
         : bytes[0] === 0xff && bytes[1] === 0xd8 ? await out.embedJpg(bytes).catch(() => refuse('unsupportedImage')) : refuse('unsupportedImage');
       const width = overlay.width ?? image.width;
       const height = overlay.height ?? width * image.height / Math.max(1, image.width);
-      page!.drawImage(image, { x: left, y: top - height, width, height, opacity: overlay.opacity ?? 1 });
+      page!.drawImage(image, { ...at(overlay.x, overlay.y + height), width, height, rotate, opacity: overlay.opacity ?? 1 });
       continue;
     }
     const font = (await fontsOf(out))[overlay.bold ? 'bold' : 'regular'];
@@ -308,19 +331,18 @@ export async function editPdf(job: Extract<HyperAppPdfJob, { op: 'editPdf' }>) {
       let line = '';
       for (const word of paragraph.split(/(\s+)/)) {
         const next = line + word;
-        if (line.trim() && font.widthOfTextAtSize(display(next.trimEnd()), size) > overlay.width) { lines.push(line.trimEnd()); line = word.trimStart(); } else line = next;
+        if (line.trim() && font.widthOfTextAtSize(next.trimEnd(), size) > overlay.width) { lines.push(line.trimEnd()); line = word.trimStart(); } else line = next;
       }
       lines.push(line.trimEnd());
     }
     const [r, g, b] = hex(overlay.color);
     lines.forEach((line, index) => {
-      const shown = display(line);
-      const width = font.widthOfTextAtSize(shown, size);
+      const width = font.widthOfTextAtSize(line, size);
       const rtl = firstStrongRtl(line) ?? false;
       const box = overlay.width ?? width;
       const align = overlay.align ?? 'start';
       const offset = align === 'center' ? (box - width) / 2 : (align === 'end') !== rtl ? box - width : 0;
-      page!.drawText(shown, { x: left + offset, y: top - ascent - index * lineHeight, size, font, color: rgb(r, g, b), opacity: overlay.opacity ?? 1 });
+      page!.drawText(line, { ...at(overlay.x + offset, overlay.y + ascent + index * lineHeight), rotate, size, font, color: rgb(r, g, b), opacity: overlay.opacity ?? 1 });
     });
   }
   if (out.getPageCount() === 0) refuse('badRequest');

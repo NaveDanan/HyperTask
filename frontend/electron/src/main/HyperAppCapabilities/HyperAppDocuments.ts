@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { HyperAppBytes, HyperAppError } from '@shared/HyperAppCapabilities/HyperAppCapability';
-import { HYPER_APP_DOCUMENT_TEXT, HYPER_APP_PDF_PAGES, HYPER_APP_PDF_RENDER_SIDE, HYPER_APP_SHEET_CELLS_IN, HYPER_APP_SHEET_CELLS_OUT, hyperAppDocuments } from '@shared/HyperAppCapabilities/HyperAppDocumentsContract';
+import { HYPER_APP_DOCUMENT_TEXT, HYPER_APP_PDF_OPENED, HYPER_APP_PDF_PAGES, HYPER_APP_PDF_RENDER_SIDE, HYPER_APP_SHEET_CELLS_IN, HYPER_APP_SHEET_CELLS_OUT, hyperAppDocuments } from '@shared/HyperAppCapabilities/HyperAppDocumentsContract';
 import { hyperAppPrintPdf } from './HyperAppDocumentPrint';
 import { hyperAppRetry } from './HyperAppGrants';
 import { hyperAppMain, type HyperAppCall } from './HyperAppMain';
@@ -70,6 +70,15 @@ async function opened(call: HyperAppCall, id: string) {
   const file = openedPath(call, id);
   try { await fsp.access(file); } catch { throw new HyperAppError('notFound'); }
   return file;
+}
+
+/** Keeps the session's newest `keep` opened PDFs; older ones are removed (their ids then read as notFound). */
+export async function hyperAppForgetOldPdfs(dir: string, keep = HYPER_APP_PDF_OPENED) {
+  const names = (await fsp.readdir(dir)).filter(name => name.startsWith('pdf-'));
+  if (names.length <= keep) return;
+  const dated = await Promise.all(names.map(async name => ({ name, at: (await fsp.stat(path.join(dir, name)).catch(() => null))?.mtimeMs ?? 0 })));
+  dated.sort((a, b) => a.at - b.at);
+  await Promise.all(dated.slice(0, dated.length - keep).map(({ name }) => fsp.rm(path.join(dir, name), { force: true })));
 }
 
 /** A path in the session's scratch folder for a file this call makes. */
@@ -146,7 +155,10 @@ export const hyperAppDocumentsMain = hyperAppMain(hyperAppDocuments, () => {
           await fsp.mkdir(call.tmp, { recursive: true });
           await fsp.copyFile(data.path, file);
           try {
+            const now = new Date();
+            await fsp.utimes(file, now, now); // a copy keeps the source's time; the order of opening counts
             const value = await hyperAppRunDocumentJob({ op: 'openPdf', input: file }, call.signal, log) as Record<string, unknown>;
+            await hyperAppForgetOldPdfs(call.tmp);
             return { id, ...value };
           } catch (error) { await fsp.rm(file, { force: true }).catch(() => {}); throw error; }
         },
