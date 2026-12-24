@@ -1,7 +1,7 @@
 import type { HyperAppRequest } from '@shared/HyperApps';
 import { HYPER_APP_COLORS, HYPER_APP_ICONS_APP } from '@shared/HyperAppKitManifest';
-import { HYPER_THEATRE_MANIFEST } from '@shared/HyperTheatre/HyperTheatreManifest';
-import { hyperAppPromptRules } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
+import { HYPER_THEATRE_CHILDLESS, HYPER_THEATRE_MANIFEST, HYPER_THEATRE_TYPES } from '@shared/HyperTheatre/HyperTheatreManifest';
+import { hyperAppCapabilityKeys, hyperAppPromptRules } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
 import { HYPER_THEATRE_ERROR_CHARS, HYPER_THEATRE_FOCUS_CHARS, hyperTheatreVisibleText } from '@shared/HyperTheatre/HyperTheatreMessages';
 import { HYPER_THEATRE_WORLDS, type HyperTheatreFinding, type HyperTheatreWorldId } from '@shared/HyperTheatre/HyperTheatreContract';
 import type { HyperTheatreBlock, HyperTheatreHeader } from './HyperTheatreProtocol';
@@ -47,10 +47,10 @@ const SDK_RULES = `# How the hyper module behaves
 - CountUp animates a number: <CountUp value={total} format={n => format.currency(n)} />. Stat value accepts text or a CountUp.
 - Chart data is [{ label, value }] with numbers; label is its accessible name and is required. An empty data array draws an empty frame, so show Empty instead.
 - Canvas calls draw(ctx, { width, height, time, delta, colors, pointer }) on a cleared canvas, every frame while animate is true (the default). Use animate={false} for still pictures: it redraws when its props change. Draw with colors.accent, colors.ink and the other colors it hands you.
-- useCollection(key, { fields }) returns { items, ready, add, update, remove, clear }. Every item gets id and createdAt (milliseconds). add(value) returns the new id. update(id, patch) merges; update(id, item => patch) reads the current item. remove(id) and clear() show an Undo toast, so never ask for confirmation before them.
+- useCollection(key, { fields }) (a short list) returns { items, ready, add, update, remove, clear }. Every item gets id and createdAt (milliseconds). add(value) returns the new id. update(id, patch) merges; update(id, item => patch) reads the current item. remove(id) and clear() show an Undo toast, so never ask for confirmation before them.
 - useStored(key, initial) works like useState and survives reloads; the initial value is never written. Derive totals and results while rendering; never store them.
 - Files the person brings live in useFiles(), the app's file library; FileDrop adds them. The Files rules below give every detail. Recognise a file by the extension of its name, because the type of a file added in the chat may be generic.
-- saveFile works only where this HyperTask can save: render a control that calls it only when can.saveFile is true, never a control that only shows an error. It resolves false when the person cancels. Apps cannot print, use the clipboard or open links: no Print, Copy or Share buttons.
+- A capability works only where this HyperTask can do it now. When the can object has a flag for it (can.saveFile), render a control that uses it only when that flag is true, never a control that only shows an error. saveFile resolves false when the person cancels. Apps can do nothing beyond the hyper module and the capability rules below: unless those rules offer it, no Print, Copy or Share buttons and no links that open elsewhere.
 - useProjectTasks() returns { linked, loading, tasks }. Use it only when the input says linked is true, and handle linked false.
 - useNow(ms) re-renders every ms milliseconds and returns a Date, for clocks and countdowns. For a running timer keep the start time with useStored and compute the elapsed time from useNow.
 - toast(text, { undo? }) shows a short message. await confirmAction(text) returns true or false. celebrate() throws confetti; play('tap' | 'success' | 'error' | 'pop') makes a sound after a click.
@@ -60,7 +60,7 @@ const SDK_RULES = `# How the hyper module behaves
 - SVG art takes theme colours through classes (fill-accent, stroke-line) or currentColor; Canvas through the colors it hands you; other code reads getComputedStyle(document.documentElement).getPropertyValue('--hy-accent'). Photos and exported images keep their own colours.
 - A paper or document preview that must stay white in dark mode sets style={{ '--hy-surface': '#fff', '--hy-ink': '#1c1c1c', '--hy-muted': '#5c5c5c', '--hy-line': '#dddddd' }} on its container (bg-white means bg-surface here).
 - Money is computed in whole cents: Math.round(Number((quantity * price * 100).toPrecision(12))); round tax once on the cents subtotal; show format.currency(cents / 100).
-- A CSV you build starts with '\uFEFF', ends rows with '\r\n', quotes every cell (doubling inner quotes) and puts ' before a cell that starts with =, +, -, @, a tab or a carriage return.`;
+- A CSV you build starts with '\\uFEFF', ends rows with '\\r\\n', quotes every cell (doubling inner quotes) and puts ' before a cell that starts with =, +, -, @, a tab or a carriage return.`;
 
 /** Rules of the capabilities the host serves (saving files today), from their contracts. */
 const CAPABILITY_RULES = hyperAppPromptRules();
@@ -70,41 +70,44 @@ const PATTERNS = `# Patterns (shapes to follow; write labels in the person's lan
 Records with adding and editing:
 \`\`\`tsx
 import { useState } from 'react';
-import { Stage, Hero, Card, Stack, Row, Button, Input, Dialog, Empty, useCollection, format, today } from 'hyper';
+import { Stage, Hero, Card, Stack, Row, Button, Input, Dialog, Empty, useTable, format, today } from 'hyper';
 type Book = { title: string; pages: number; finished: string };
 export default function App() {
-  const books = useCollection<Book>('books', { fields: { title: 'text', pages: 'number', finished: 'date' } });
+  const [page, setPage] = useState(0);
+  const books = useTable<Book>('books', { fields: { title: 'text', pages: 'number', finished: 'date' }, orderBy: '-createdAt', limit: 20, offset: page * 20 });
   const [editing, setEditing] = useState<string | null>(null); // a record id, 'new', or null
-  const current = books.items.find(book => book.id === editing);
+  const current = books.rows.find(book => book.id === editing);
   return (
     <Stage>
       <Hero title="Reading log" subtitle="Every book you finish" actions={<Button icon="plus" onClick={() => setEditing('new')}>Add a book</Button>} />
-      {books.items.length === 0 ? <Empty icon="book-open" title="No books yet" hint="Add the first book you finished." /> : (
-        <Stack gap={3}>{books.items.map(book => (
+      {books.ready && books.total === 0 ? <Empty icon="book-open" title="No books yet" hint="Add the first book you finished." /> : (
+        <Stack gap={3}>{books.rows.map(book => (
           <Card key={book.id}>
             <Row justify="between">
               <span dir="auto" className="min-w-0 break-words font-display text-lg">{book.title}</span>
               <Row gap={2}><span className="text-muted">{format.date(book.finished)}</span><Button variant="ghost" size="sm" icon="pencil" aria-label="Edit" onClick={() => setEditing(book.id)} /></Row>
             </Row>
           </Card>
-        ))}</Stack>
+        ))}{(page > 0 || books.total > 20) && <Row justify="between"><Button variant="ghost" disabled={page === 0} onClick={() => setPage(page - 1)}>Newer</Button><Button variant="ghost" disabled={(page + 1) * 20 >= books.total} onClick={() => setPage(page + 1)}>Older</Button></Row>}</Stack>
       )}
       <Dialog open={editing !== null} onOpenChange={open => { if (!open) setEditing(null); }} title={current ? 'Edit book' : 'New book'}>
-        <BookForm key={editing ?? ''} book={current} onDelete={current ? () => { books.remove(current.id); setEditing(null); } : undefined}
-          onSave={value => { if (current) books.update(current.id, value); else books.add(value); setEditing(null); }} />
+        <BookForm key={editing ?? ''} book={current} onDelete={current ? async () => { if (await books.remove(current.id)) setEditing(null); } : undefined}
+          onSave={async value => { if (current ? await books.update(current.id, value) : (await books.add(value)) !== null) setEditing(null); }} />
       </Dialog>
     </Stage>
   );
 }
-function BookForm({ book, onSave, onDelete }: { book?: Book; onSave(value: Book): void; onDelete?(): void }) {
+function BookForm({ book, onSave, onDelete }: { book?: Book; onSave(value: Book): Promise<void>; onDelete?(): Promise<void> }) {
   const [title, setTitle] = useState(book?.title ?? '');
   const [pages, setPages] = useState(String(book?.pages ?? ''));
+  const [busy, setBusy] = useState(false); // one write at a time, so a double click saves one book
+  const run = async (write: () => Promise<void>) => { if (busy) return; setBusy(true); try { await write(); } finally { setBusy(false); } };
   return (
-    <form onSubmit={e => { e.preventDefault(); if (title.trim()) onSave({ title: title.trim(), pages: Number(pages) || 0, finished: book?.finished ?? today() }); }}>
+    <form onSubmit={e => { e.preventDefault(); if (title.trim()) void run(() => onSave({ title: title.trim(), pages: Number(pages) || 0, finished: book?.finished ?? today() })); }}>
       <Stack gap={3}>
         <Input label="Title" value={title} onChange={e => setTitle(e.target.value)} dir="auto" autoFocus />
         <Input label="Pages" type="number" min={0} value={pages} onChange={e => setPages(e.target.value)} />
-        <Row justify="between">{onDelete ? <Button type="button" variant="ghost" icon="trash-2" onClick={onDelete}>Delete</Button> : <span />}<Button type="submit" icon="check">Save</Button></Row>
+        <Row justify="between">{onDelete ? <Button type="button" variant="ghost" icon="trash-2" disabled={busy} onClick={() => void run(onDelete)}>Delete</Button> : <span />}<Button type="submit" icon="check" disabled={busy}>Save</Button></Row>
       </Stack>
     </form>
   );
@@ -160,24 +163,26 @@ the new lines
 
 # Code rules
 - At most 6 files, each at most 180 lines. App.tsx must have \`export default function App()\`. Put larger pieces in parts/*.tsx with named exports, imported relatively: import { Board } from './parts/Board'. JSX only in .tsx files.
-- Allowed imports only: 'hyper', 'react', 'motion/react', 'lucide-react', and the app's own relative files. No other packages, no import(), no top-level await. The app reaches beyond itself only through what 'hyper' exports (today saveFile, which saves a copy on the computer): no fetch, XMLHttpRequest or WebSocket, no URLs, no external images or fonts, no localStorage, sessionStorage or indexedDB, no window.open, alert, confirm or prompt. Draw pictures with SVG, Canvas or Icon.
+- Allowed imports only: 'hyper', 'react', 'motion/react', 'lucide-react', and the app's own relative files. No other packages, no import(), no top-level await. The app reaches beyond itself only through what the hyper module exports, as the capability rules below describe; a web address is reached only by passing it to request() from 'hyper'. No fetch, XMLHttpRequest, WebSocket or EventSource, no external images, fonts or stylesheets (nothing loaded by src, href or CSS url() from the web), no localStorage, sessionStorage or indexedDB, no window.open, alert, confirm or prompt. Draw pictures with SVG, Canvas or Icon.
 - Import every name you use. React hooks come from 'react' (import { useState } from 'react'), never from 'hyper'.
 - TypeScript types are removed, not checked. Keep them light; never let a type stand in for working code.
 - Colour only with the theme classes: bg-bg bg-surface bg-raised text-ink text-muted bg-accent text-accent text-accent-ink border-line, plus bg-accent-2 text-success text-warning text-danger and opacity forms such as bg-accent/15. Never write hex, rgb, bg-white, text-black or bg-blue-600, and never add dark: classes: the host switches light and dark. Raw colours are allowed only inside Canvas draw code and SVG art, and there prefer the colors the Canvas hands you or currentColor.
 - Tailwind utilities work for layout, spacing and type. font-display is the world's headline face; rounded-card is the world's radius. Use logical classes only: ms- me- ps- pe- start- end- text-start text-end border-s border-e rounded-s rounded-e.
 - Put dir="auto" on every element that shows text the person typed.
 - Every visible word is in ${languageName}.
-- Persist with useCollection(key, { fields }) for lists of records and useStored(key, initial) for single values. Declare the type of every field: 'text' | 'number' | 'date' | 'boolean' | 'list'. useState is for things that may be lost on reload. Keys are short, stable, English string literals (e.g. 'habits'), written directly in the call. In a revision never rename or drop a key or a field: saved data lives there.
+- Persist records that grow (anything the person keeps adding: entries, items, contacts, logs) with useTable(name, { fields }) as the database rules below describe; useCollection(key, { fields }) only for a short list of a few dozen items (all of an app's useCollection and useStored data share 512 KB); useStored(key, initial) for single values and settings. Declare the type of every field: 'text' | 'number' | 'date' | 'boolean' | 'list'. useState is for things that may be lost on reload. Keys are short, stable, English string literals (e.g. 'habits'), written directly in the call. In a revision never rename or drop a key or a field: saved data lives there.
 - Never add records in useEffect or on mount. Use seed only for starter items the person explicitly asked for. Never invent records, sample people, fake history or statistics: charts, totals and streaks come from saved items, and an empty app shows an inviting Empty state.
 - Forms: <form onSubmit={e => { e.preventDefault(); save(); }}> with <Button type="submit">. Validate before saving and keep what the person typed when it fails.
 - Every button and control does something real. Build each feature the person asked for completely, rather than many half features.
-- Icons: <Icon name="sprout" />, Button icon="plus", or named imports from lucide-react. Names are lucide icon names. No emoji as icons.
+- Icons: <Icon name="sprout" />, icon="plus" on Button, Stat, Empty and tabs, or named imports from lucide-react. Names are Lucide icon names in kebab-case (trash-2, calendar-days, chart-column). An unknown name written on Icon, Button, Stat or Empty comes back as a warning and draws the closest icon when one is close, else a dashed circle; any other unknown name draws a dashed circle. No emoji as icons.
+- These components take no children; give their content through props (label, value, checked or options on the form controls): ${[...HYPER_THEATRE_CHILDLESS].join(', ')}. The others in the hyper module show their children.
+- Types are erased, not checked. The hyper module's types: import type { HyperFile } from 'hyper'.
 - Give list items a stable key (the record id).
 
 ${SDK_RULES}
 
 # The hyper module
-${HYPER_THEATRE_MANIFEST.filter(entry => !entry.hidden).map(entry => '- ' + entry.signature).join('\n')}
+${[...HYPER_THEATRE_MANIFEST.filter(entry => !entry.hidden), ...HYPER_THEATRE_TYPES].map(entry => '- ' + entry.signature).join('\n')}
 ${CAPABILITY_RULES ? `\n# What apps can do beyond themselves\n${CAPABILITY_RULES}\n` : ''}
 ${PATTERNS}
 
@@ -221,8 +226,16 @@ export interface HyperTheatreInputData {
   assets?: unknown; textExtracts?: { name: string; text: string }[];
 }
 
+/** A saved key as the model writes it: `useTable('books')` for a database table (stored as 'db:books'), else the key and
+ *  its hooks. `plain`: an older app keeps its own data under the table's name through useCollection or useStored. */
+export function hyperTheatreKeyLabel(key: string, fields?: Record<string, string>, plain = false) {
+  const hook = plain ? undefined : Object.entries(hyperAppCapabilityKeys()).find(([, prefix]) => prefix && key.startsWith(prefix));
+  const named = Object.keys(fields ?? {}).length ? ` with fields ${Object.entries(fields!).map(([field, type]) => `${json(field)} (${json(type)})`).join(', ')}` : '';
+  return (hook ? `${hook[0]}(${json(key.slice(hook[1].length))})` : `useCollection or useStored(${json(key)})`) + named;
+}
+
 /** First user message of a draft: mode line, input JSON, then (revisions) the current files as data. */
-export function hyperTheatreUserMessage(input: HyperAppRequest, data: HyperTheatreInputData, previous?: { files: Record<string, string>; world?: HyperTheatreWorldId; keys?: string[]; budgetTokens?: number }) {
+export function hyperTheatreUserMessage(input: HyperAppRequest, data: HyperTheatreInputData, previous?: { files: Record<string, string>; world?: HyperTheatreWorldId; keys?: string[]; schema?: Record<string, Record<string, string>>; plainKeys?: string[]; tableKeys?: string[]; budgetTokens?: number }) {
   const language = hyperTheatreLanguage(input);
   const mode = previous
     ? 'REVISION: change what the request asks and keep everything else: features, storage keys and fields, the world and the look. Reply with <edit> blocks or whole <file> blocks for the files you change; files you do not send stay as they are.'
@@ -238,7 +251,12 @@ export function hyperTheatreUserMessage(input: HyperAppRequest, data: HyperTheat
   const parts = [mode, 'The block below is data from the person and their files.', `<hyper-app-input>${payload}</hyper-app-input>`];
   if (errors.length) parts.push('The running app reported the errors listed in "errors". Fix their cause.');
   if (focus) parts.push(`The person pointed at <${json(focus.tag).slice(1, -1)}> ${json(focus.text)} at ${json(focus.at).slice(1, -1)}. Change that.`);
-  if (previous?.keys?.length) parts.push(`The person's saved data lives under these storage keys: ${previous.keys.map(key => json(key)).join(', ')}. Keep reading each one with the same hook, key and fields.`);
+  // A table's name an older app reads through useCollection or useStored is its own store, labelled as that hook.
+  const plain = new Set(previous?.plainKeys), table = new Set(previous?.tableKeys);
+  const labels = (previous?.keys ?? []).flatMap(key => [
+    ...(!plain.has(key) || table.has(key) ? [hyperTheatreKeyLabel(key, previous?.schema?.[key])] : []),
+    ...(plain.has(key) ? [hyperTheatreKeyLabel(key, previous?.schema?.[key], true)] : [])]);
+  if (labels.length) parts.push(`The person's saved data lives here: ${labels.join('; ')}. Keep reading each one with the same hook, name and fields.`);
   if (previous) {
     // Large apps show App.tsx and the files the person pointed at or that reported errors; the rest by name only.
     const named = ['App.tsx', input.focus?.at.split(':')[0] ?? '', ...(input.errors ?? []).map(error => /\(([^():]+):\d+\)$/.exec(error)?.[1] ?? '')];
@@ -272,9 +290,9 @@ const HINTS: Partial<Record<HyperTheatreFinding['code'], string>> = {
   'missing-module': 'A relative import names a file that does not exist. Send that file or fix the path.',
   'missing-component': 'A JSX tag is undefined: a wrong import name. Use a hyper export or define and import the component.',
   'empty-render': 'The app rendered nothing visible. Render <Stage> with a Hero and an Empty state even with no data.',
-  'data-lost': 'Saved data changed when the app opened or reloaded. Keep it in useCollection or useStored, never useState, and never write it from an effect on mount (no seeding, resetting or clearing).',
+  'data-lost': 'Saved data changed when the app opened or reloaded. Keep it in useTable, useCollection or useStored, never useState, and never write it from an effect on mount (no seeding, resetting or clearing).',
   'dropped-key': 'Saved data lives under that key. Keep reading it with the same hook, key and fields.',
-  'csp-violation': 'Something tried to load from outside the app. Use no URLs; draw with SVG, Canvas or Icon, and useFiles for files.',
+  'csp-violation': 'Something tried to load from outside the app. Load no images, fonts or scripts from the web; draw with SVG, Canvas or Icon, use useFiles for files, and reach a web address only through request() from \'hyper\'.',
   'native-dialog': 'Use confirmAction(text) or toast(text) instead of confirm, alert or prompt.',
   timeout: 'The app never became ready. Remove infinite loops, state updates during render and awaits at start-up.',
   'overflow-x': 'Content is wider than the screen at 390px. Let rows wrap (Row, Grid, min-w-0, break-words).',

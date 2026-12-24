@@ -136,6 +136,15 @@ describe('buildHyperTheatre', () => {
     expect(parse(result.app).files['App.tsx']).toContain('{can.saveFile && <Button');
   });
 
+  it('sends compiler warnings to the model with the rehearsal findings', async () => {
+    const draft = '<app name="Shelf" subtitle="Books" icon="book" color="iris" world="paper">\n<file path="App.tsx">\nimport { Stage, Icon } from \'hyper\';\nexport default function App() { return <Stage><Icon name="recyle-bin" /></Stage>; }\n</file>\n</app>';
+    const h = run([draft, edit('<Icon name="recyle-bin" />', '<Icon name="trash-2" />')], { compile: hyperTheatreCompile });
+    const result = await h.result;
+    expect(h.engine.requests[1]!.messages[1]!.content).toMatch(/App\.tsx:2 \[compile\] import: There is no icon "recyle-bin"/);
+    expect(parse(result.app).files['App.tsx']).toContain('trash-2');
+    expect(h.engine.requests).toHaveLength(2);
+  });
+
   it('turns a compile error into a repair', async () => {
     const h = run([app('SYNTAX'), edit('<Stage>SYNTAX</Stage>', '<Stage>ok</Stage>')]);
     const result = await h.result;
@@ -155,7 +164,89 @@ describe('buildHyperTheatre', () => {
     const published = parse(result.app);
     expect(published.files['App.tsx']).toContain("useCollection('books')");
     expect(published).toMatchObject({ name: 'Shelf', world: 'paper', schema: { books: { title: 'text' } } });
-    expect(h.engine.requests[0]!.messages[1]!.content).toContain('saved data lives under these storage keys: "books"');
+    expect(h.engine.requests[0]!.messages[1]!.content).toContain('saved data lives here: useCollection or useStored("books") with fields "title" ("text").');
+  });
+
+  it('keeps a saved table only through useTable, and offers no draft that reads its name with useCollection', async () => {
+    const code = (body: string) => `import { Stage, useCollection, useTable } from 'hyper';\nexport default function App() { ${body} }\n`;
+    const table = "const b = useTable('books', { fields: { title: 'text' } }); return <Stage>{b.rows.length}</Stage>;";
+    const plain = "const b = useCollection('db:books'); return <Stage>{b.items.length}</Stage>;";
+    const tables: HyperTheatreChecker = async () => ({ blocking: [], warnings: [], schema: { 'db:books': { title: 'text' } }, shots: [] });
+    const options = { compile: hyperTheatreCompile, checker: tables };
+    const previous = JSON.stringify({ format: 'hyper-app-code', version: 3, name: 'Shelf', subtitle: '', icon: 'book', color: 'iris', world: 'paper', files: { 'App.tsx': code(table) }, schema: { 'db:books': { title: 'text' } } });
+    const sentBack = '[dropped-key] The app no longer reads useTable("books") with fields "title" ("text") (useTable and "db:books" in useCollection or useStored are different stores)';
+    // The same name in useCollection reads a different store, so the table's records would be gone.
+    const failed = await run([edit(table, plain), { reply: input => { expect(input.messages[1]!.content).toContain(sentBack); return 'I fixed it.'; } }], { previous, ...options }).result;
+    expect(failed).toMatchObject({ app: null, canContinue: true, incomplete: { error: expect.stringContaining('useTable("books")') } });
+    // No draft: continuing from one would take its useCollection('db:books') for the app's own store.
+    expect(failed.draft).toBeUndefined();
+    // Continuing from the published app, it publishes once it reads the table again.
+    const h = run([edit(table, table.replace('rows.length}', 'rows.length} books'))], { previous, ...options });
+    const restored = await h.result;
+    expect(h.engine.requests[0]!.messages[1]!.content).toContain('saved data lives here: useTable("books") with fields "title" ("text").');
+    expect(h.engine.requests).toHaveLength(1);
+    expect(parse(restored.app).files['App.tsx']).toContain('rows.length} books');
+  });
+
+  it('keeps an older app reading its own data under a table name through useCollection', async () => {
+    const code = (body: string) => `import { Stage, useCollection, useTable } from 'hyper';\nexport default function App() { ${body} }\n`;
+    const plain = "const b = useCollection('db:books'); return <Stage>{b.items.length}</Stage>;";
+    const table = "const b = useTable('books', { fields: { title: 'text' } }); return <Stage>{b.rows.length}</Stage>;";
+    const checker: HyperTheatreChecker = async () => ({ blocking: [], warnings: [], schema: { 'db:books': { title: 'text' } }, shots: [] });
+    const options = { compile: hyperTheatreCompile, checker };
+    const previous = JSON.stringify({ format: 'hyper-app-code', version: 3, name: 'Shelf', subtitle: '', icon: 'book', color: 'iris', world: 'paper', files: { 'App.tsx': code(plain) }, schema: { 'db:books': { title: 'text' } } });
+    // A revision that keeps that read publishes, labelled as the hook it uses and with no warning to move it.
+    const h = run([edit('length}', 'length} books')], { previous, ...options });
+    const kept = await h.result;
+    expect(h.engine.requests[0]!.messages[1]!.content).toContain('saved data lives here: useCollection or useStored("db:books") with fields "title" ("text").');
+    expect(h.engine.requests).toHaveLength(1);
+    expect(parse(kept.app).files['App.tsx']).toContain('b.items.length} books');
+    // Moving it to useTable would leave those records behind in the key-value store, so it is sent back.
+    const sentBack = '[dropped-key] The app no longer reads useCollection or useStored("db:books") with fields "title" ("text") (useTable and "db:books" in useCollection or useStored are different stores)';
+    const moved = await run([edit(plain, table), { reply: input => { expect(input.messages[1]!.content).toContain(sentBack); return 'I fixed it.'; } }], { previous, ...options }).result;
+    expect(moved).toMatchObject({ app: null, incomplete: { error: expect.stringContaining('useCollection or useStored("db:books")') } });
+    // Nor is that draft offered: continuing from it would forget the key-value store.
+    expect(moved.draft).toBeUndefined();
+    // An app that read both keeps both.
+    const both = JSON.stringify({ ...JSON.parse(previous), files: { 'App.tsx': code("const a = useCollection('db:books'); const b = useTable('books', { fields: { title: 'text' } }); return <Stage>{a.items.length + b.rows.length}</Stage>;") } });
+    const one = await run([edit("const a = useCollection('db:books'); ", '') + '\n' + edit('a.items.length + b.rows.length', 'b.rows.length'), 'I fixed it.'], { previous: both, ...options }).result;
+    expect(one).toMatchObject({ app: null, incomplete: { error: expect.stringContaining('useCollection or useStored("db:books")') } });
+    expect(one.draft).toBeUndefined();
+    // A failed draft that keeps both reads is still offered.
+    const blocked: HyperTheatreChecker = async () => ({ blocking: [{ code: 'runtime-error', detail: 'Boom' }], warnings: [], schema: { 'db:books': { title: 'text' } }, shots: [] });
+    const kept2 = await run([edit('a.items.length + b.rows.length', 'b.rows.length + a.items.length'), 'I fixed it.'], { previous: both, compile: hyperTheatreCompile, checker: blocked }).result;
+    expect(parse(kept2.draft).files['App.tsx']).toContain('b.rows.length + a.items.length');
+  });
+
+  it.each([
+    ['useCollection with useTotals still counting the table', "const b = useCollection('db:books'); const n = useTotals('books'); return <Stage>{b.items.length + n.count}</Stage>;"],
+    ['a useTable look-alike', "const other = { useTable: (name: string) => ({ rows: [name] }) }; const b = other.useTable('books'); return <Stage>{b.rows.length}</Stage>;"],
+    ['useCollection with the name built at run time', "const key = ['db', 'books'].join(':'); const b = useCollection(key, { fields: { title: 'text' } }); return <Stage>{b.items.length}</Stage>;"],
+  ])('sends back a revision that keeps a saved table only through %s', async (_kind, body) => {
+    const code = (text: string) => `import { Stage, useCollection, useTable, useTotals } from 'hyper';\nexport default function App() { ${text} }\n`;
+    const table = "const b = useTable('books', { fields: { title: 'text' } }); return <Stage>{b.rows.length}</Stage>;";
+    const tables: HyperTheatreChecker = async () => ({ blocking: [], warnings: [], schema: { 'db:books': { title: 'text' } }, shots: [] });
+    const previous = JSON.stringify({ format: 'hyper-app-code', version: 3, name: 'Shelf', subtitle: '', icon: 'book', color: 'iris', world: 'paper', files: { 'App.tsx': code(table) }, schema: { 'db:books': { title: 'text' } } });
+    const result = await run([edit(table, body), 'I fixed it.'], { previous, compile: hyperTheatreCompile, checker: tables }).result;
+    expect(result).toMatchObject({ app: null, incomplete: { error: expect.stringContaining('The app no longer reads useTable("books")') } });
+  });
+
+  it('does not count a table read in a file the app no longer loads', async () => {
+    const tables: HyperTheatreChecker = async () => ({ blocking: [], warnings: [], schema: { 'db:books': { title: 'text' } }, shots: [] });
+    const books = "import { useTable } from 'hyper';\nexport function Books() { const b = useTable('books', { fields: { title: 'text' } }); return <p>{b.rows.length}</p>; }\n";
+    const shown = "import { Stage } from 'hyper';\nimport { Books } from './parts/Books';\nexport default function App() { return <Stage><Books /></Stage>; }\n";
+    const previous = JSON.stringify({ format: 'hyper-app-code', version: 3, name: 'Shelf', subtitle: '', icon: 'book', color: 'iris', world: 'paper', files: { 'App.tsx': shown, 'parts/Books.tsx': books }, schema: { 'db:books': { title: 'text' } } });
+    const replaced = "<file path=\"App.tsx\">\nimport { Stage, useCollection } from 'hyper';\nexport default function App() { const b = useCollection('db:books'); return <Stage>{b.items.length}</Stage>; }\n</file>";
+    const result = await run([replaced, 'I fixed it.'], { previous, compile: hyperTheatreCompile, checker: tables }).result;
+    expect(result).toMatchObject({ app: null, incomplete: { error: expect.stringContaining('The app no longer reads useTable("books")') } });
+  });
+
+  it('publishes and renames an app whose own object has a useTable method, with no saved table', async () => {
+    const body = "const other = { useTable: (name: string) => name }; return <Stage>{other.useTable('books')}</Stage>;";
+    const first = await run([`<app name="Shelf" icon="book" color="iris" world="paper">\n<file path="App.tsx">\nimport { Stage } from 'hyper';\nexport default function App() { ${body} }\n</file>\n</app>`], { compile: hyperTheatreCompile, checker: async () => ({ blocking: [], warnings: [], schema: {}, shots: [] }) }).result;
+    expect(parse(first.app).schema ?? {}).toEqual({});
+    const renamed = await run(['<app name="Library">\n</app>'], { previous: first.app!, compile: hyperTheatreCompile, checker: async () => ({ blocking: [], warnings: [], schema: {}, shots: [] }) }).result;
+    expect(parse(renamed.app)).toMatchObject({ name: 'Library' });
   });
 
   it('publishes a revision that only renames the app through its header', async () => {
@@ -170,7 +261,7 @@ describe('buildHyperTheatre', () => {
       schema: (Object.values(candidate.files).join('\n').includes('NAMEFIELD') ? { books: { name: 'text' } } : { books: { title: 'text' } }) as HyperTheatreCheckResult['schema'] });
     const h = run([edit('<Stage>x</Stage>', '<Stage>NAMEFIELD</Stage>'), 'The person asked for it.'], { previous, checker: renaming });
     const result = await h.result;
-    expect(h.engine.requests[1]!.messages[1]!.content).toContain('no longer reads the text field "title" of "books"');
+    expect(h.engine.requests[1]!.messages[1]!.content).toContain('no longer reads the field "title" ("text") of useCollection or useStored("books")');
     expect(parse(result.app).schema).toEqual({ books: { name: 'text' } });
   });
 

@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import type { HyperAppCode } from '@shared/HyperAppCode';
+import { hyperAppAttachmentType } from '@shared/HyperAppFileTypes';
 import { HYPER_APP_SANDBOX, hyperAppSandboxDocument } from '@shared/HyperAppSandbox';
 import type { HyperBotUpload } from '@shared/HyperBotFiles';
 import type { HyperAppAsset } from '@shared/HyperAppUploads';
@@ -38,8 +39,8 @@ export function hyperAppCheckVariants(viewport?: HyperAppCheckOptions['viewport'
 }
 export function hyperAppUploadAssets(uploads: HyperBotUpload[] = [], metadata: HyperAppAsset[] = []) {
   return uploads.map((file, index) => {
-    const ext = file.name.split('.').pop()?.toLowerCase();
-    const type = ({ jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif' } as Record<string, string>)[ext ?? ''] ?? 'application/octet-stream';
+    // The same type the file gets when a person attaches it (useHyperAppFiles).
+    const type = hyperAppAttachmentType(file.name);
     return { id: metadata.find(asset => asset.name === file.name)?.id ?? `attachment-${index}`, name: file.name, type, size: file.data.byteLength,
       dataUrl: `data:${type};base64,${Buffer.from(file.data).toString('base64')}` };
   });

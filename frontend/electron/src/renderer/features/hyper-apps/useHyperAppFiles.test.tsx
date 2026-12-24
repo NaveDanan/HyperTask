@@ -2,7 +2,8 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { hyperAppUploadAdditions, useHyperAppFiles } from './useHyperAppFiles';
+import { hyperAttachFiles, hyperAppUploadAdditions, useHyperAppFiles } from './useHyperAppFiles';
+import { hyperAppAttachmentType } from '@shared/HyperAppFileTypes';
 import { mockLibrary } from './HyperAppFileTestStore';
 
 it('reuses identical attachment snapshots on a build retry while refusing changed bytes with the same name', async () => {
@@ -15,6 +16,31 @@ it('reuses identical attachment snapshots on a build retry while refusing change
 });
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('gives attachments the same real type live as in rehearsal, and keeps other text files plain', async () => {
+  const names = ['a.csv', 'b.xlsx', 'c.docx', 'd.pdf', 'e.md', 'f.png'];
+  const live = (await hyperAttachFiles([], names.map(name => new File(['x'], name)))).map(file => file.blob.type);
+  // Rehearsal (hyperAppUploadAssets) reads the same table.
+  expect(live).toEqual(names.map(name => hyperAppAttachmentType(name)));
+  expect(live.slice(0, 2)).toEqual(['text/csv', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
+  expect((await hyperAttachFiles([], [new File(['<svg/>'], 'logo.svg')]).catch(() => []))[0]?.blob.type ?? 'refused').not.toBe('image/svg+xml');
+});
+
+it('gives attachments saved before they were typed by name the type rehearsal gives them', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const store = mockLibrary();
+  store.replace({ version: 'v1', files: [{ id: 'a', name: 'sales.csv', blob: new Blob(['x,y'], { type: 'text/plain' }) }, { id: 'b', name: 'n.txt', blob: new Blob(['n'], { type: 'text/plain' }) }] });
+  const root = createRoot(document.createElement('div'));
+  let library!: ReturnType<typeof useHyperAppFiles>;
+  function Probe() { library = useHyperAppFiles('app', true, true); return null; }
+  try {
+    await act(async () => root.render(<Probe />));
+    await act(async () => {});
+    expect(library.files.map(file => [file.name, file.blob.type])).toEqual([['sales.csv', 'text/csv'], ['n.txt', 'text/plain']]);
+    expect(await library.files[0]!.blob.text()).toBe('x,y');
+    expect(library.dirty).toBe(false);
+  } finally { await act(async () => root.unmount()); }
+});
 
 it.each([true, false])('clears the dirty guard after committing the final removal (editing=%s)', async editing => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

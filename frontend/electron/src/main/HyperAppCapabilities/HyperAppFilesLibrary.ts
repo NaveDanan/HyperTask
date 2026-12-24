@@ -5,6 +5,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { HyperAppBytes, HyperAppError } from '@shared/HyperAppCapabilities/HyperAppCapability';
 import { HYPER_APP_FILE_LIMITS } from '@shared/HyperAppCapabilities/HyperAppFilesContract';
+import { hyperAppFileTypeOf } from '@shared/HyperAppFileTypes';
 import { hyperAppRetry, hyperAppWriteJson } from './HyperAppGrants';
 
 /** What an app sees of a file it keeps. */
@@ -35,20 +36,10 @@ type View = { index: Index; overlay?: Overlay; files: Entry[] };
 export interface HyperAppLibraryPlace { saved: string; overlay?: string; preview?: boolean; /** A preview's draft overlay, shown under its own changes and never written. */ base?: string }
 export interface HyperAppLibraryLimits { quota: number; others: number }
 
-const TYPES: Record<string, string> = {
-  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', svg: 'image/svg+xml', avif: 'image/avif', bmp: 'image/bmp',
-  pdf: 'application/pdf', csv: 'text/csv', tsv: 'text/tab-separated-values', txt: 'text/plain', md: 'text/markdown', json: 'application/json', xml: 'application/xml',
-  html: 'text/html', ics: 'text/calendar', vcf: 'text/vcard', zip: 'application/zip', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', m4a: 'audio/mp4',
-  mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
-  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-};
-/** The Blob's type when it is a plain MIME type, else one guessed from the name. */
+/** The Blob's type when it is a plain MIME type, else one guessed from the name (the shared table). */
 export function hyperAppFileType(name: string, given: string) {
   if (/^[a-z]+\/[a-z0-9.+-]{1,100}$/i.test(given)) return given.toLowerCase();
-  const extension = path.extname(name).slice(1).toLowerCase();
-  return Object.hasOwn(TYPES, extension) ? TYPES[extension] : 'application/octet-stream';
+  return hyperAppFileTypeOf(name);
 }
 
 /** `name` when no other file has it (ignoring case), else "name (2).ext", "name (3).ext", ... */

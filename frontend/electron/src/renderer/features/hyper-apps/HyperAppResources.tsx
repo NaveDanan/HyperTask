@@ -3,6 +3,7 @@ import { BookOpen, Download, FileText, FolderOpen, Image, Paperclip, Trash2, Upl
 import { HyperAppContext } from './HyperAppSession';
 import { useOffice } from './HyperAppOfficeControls';
 import { HyperAppSources } from './HyperAppSources';
+import { hyperAppIsTextType } from '@shared/HyperAppFileTypes';
 import { hyperAppAccept, type HyperLocalFile } from './useHyperAppFiles';
 
 function HyperAppFilePreview({ file, preview }: { file: HyperLocalFile; preview: (text: string) => React.ReactNode }) {
@@ -15,7 +16,7 @@ function HyperAppFilePreview({ file, preview }: { file: HyperLocalFile; preview:
     const image = file.blob.type.startsWith('image/');
     const url = URL.createObjectURL(image ? file.blob : file.blob.slice(0, file.blob.size, 'application/octet-stream'));
     setUrl(url);
-    if (file.blob.type === 'text/plain') {
+    if (hyperAppIsTextType(file.blob.type)) {
       void file.blob.slice(0, 200_000).text().then(content => { if (live) setText(content); })
         .catch(() => { if (live) fail(true); });
     }

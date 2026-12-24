@@ -45,7 +45,7 @@ export const hyperAppInternet = hyperAppContract({
     "Internet: `request(url, options)` from 'hyper' reaches a web address through HyperTask. It resolves `{ok, status, type, text, json}` (`json` is the parsed body or null) or null when the person did not allow it, it failed, or the app is being built or edited.",
     'Always handle null: show a short message or an empty state, and keep the rest of the app working without the answer.',
     'The first request to each address asks the person, so make it from a button click (for example "Load" or "Refresh"), never on load or in a loop. At most 60 requests per 10 minutes.',
-    'Use https addresses. Only GET and POST; `body` is a string or an object (sent as JSON), up to 256 KB. Only the Accept, Accept-Language, Content-Type, Authorization and X-Api-Key headers are sent. Redirects are not followed, cookies are not kept, and answers over 2 MB fail.',
+    'Use https addresses; plain http reaches only addresses on the organization\'s own network (such as 10.x, 172.16-31.x or 192.168.x, or a name that leads there). Only GET and POST; `body` is a string or an object (sent as JSON), up to 256 KB. Only the Accept, Accept-Language, Content-Type, Authorization and X-Api-Key headers are sent. Redirects are not followed, cookies are not kept, and answers over 2 MB fail.',
     'Never use fetch, XMLHttpRequest, WebSocket or EventSource: they are blocked. Send only what the person asked to send.',
   ].join('\n'),
   aliases: { fetchJson: 'request', fetchData: 'request', useFetch: 'request', httpRequest: 'request', apiRequest: 'request', http: 'request', fetch: 'request' },

@@ -344,6 +344,20 @@ it('submits once through requestSubmit and shows a zero total on an all-zero don
   expect(host().querySelector('.hy-chart__total')!.textContent).toBe('0');
 });
 
+it('still reads what an app saved under a db: name through a key-value hook', async () => {
+  bridge({ 'db:preferences': { dark: true }, 'db:books': [{ id: 'a', createdAt: 1, title: 'Old' }] });
+  app((_require, _React, jsx, hyper) => function App() {
+    [win.prefs] = hyper.useStored('db:preferences', {});
+    win.books = hyper.useCollection('db:books');
+    return jsx('p', { children: 'ok' });
+  });
+  win.__hyperBoot(boot(['db:preferences', 'db:books']));
+  await win.__hyperMount();
+  await settle();
+  expect(win.prefs).toEqual({ dark: true });
+  expect(win.books.items.map((book: { title: string }) => book.title)).toEqual(['Old']);
+});
+
 it('saves a collection under a long key without a backup key past the bridge limit', async () => {
   const key = 'k'.repeat(115);
   const { writes } = bridge({ [key]: { legacy: true } });

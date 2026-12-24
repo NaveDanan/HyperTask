@@ -138,6 +138,137 @@ describe('hyperTheatreCompile', () => {
     expect(by(8)).toEqual([expect.objectContaining({ code: 'import', severity: 'error', message: `<Chip> is not defined: import it or declare it in App.tsx. 'hyper' has "Badge".` })]);
   });
 
+  it('warns about a database table read through a key-value hook, and still compiles an app that saved data that way', async () => {
+    const result = await compile({ 'App.tsx': [
+      "import { Stage, useCollection, useTable } from 'hyper';",
+      "import * as H from 'hyper';",
+      "const other = { useStored: (key: string) => key, useTable: (key: string) => key };",
+      "function useStored(key: string) { return key; }",
+      "export default function App() {",
+      "  const a = useCollection('db:books');",
+      "  const b = useTable('books', { fields: { title: 'text' } });",
+      "  const c = H.useStored('db:preferences', {});",
+      "  other.useStored('db:mine'); useStored('db:mine'); other.useTable('mine');",
+      "  return <Stage>{a.items.length + b.rows.length + String(c)}</Stage>;",
+      "}",
+    ].join('\n') });
+    expect(result.ok).toBe(true);
+    expect(result.diagnostics.map(item => `${item.severity} ${item.line} ${item.message}`)).toEqual([
+      `warning 6 "db:books" is the saved name of useTable('books'). Read that table with useTable('books', { fields }), not useCollection.`,
+      `warning 8 "db:preferences" is the saved name of useTable('preferences'). Read that table with useTable('preferences', { fields }), not useStored.`,
+    ]);
+    // An older app's own data under such a key stays guarded, and which hook reads each name is known.
+    expect(result.keys).toEqual(expect.arrayContaining(['db:books', 'db:preferences']));
+    expect(result.plainKeys).toEqual(['db:books', 'db:preferences']);
+    expect(result.tableKeys).toEqual(['db:books']);
+    // The app's own look-alikes name no saved data.
+    expect(result.keys).not.toEqual(expect.arrayContaining(['db:mine']));
+    // A table read counts only in a file the app loads.
+    const unused = await compile({ 'App.tsx': "import { Stage } from 'hyper';\nexport default function App() { return <Stage />; }\n", 'parts/Books.tsx': "import { useTable } from 'hyper';\nexport function Books() { return useTable('books').rows.length; }\n" });
+    expect(unused.tableKeys).toEqual([]);
+    expect(unused.keys).toEqual([]);
+    const used = await compile({ 'App.tsx': "import { Stage } from 'hyper';\nimport { Books } from './parts/Books';\nexport default function App() { return <Stage>{Books()}</Stage>; }\n", 'parts/Books.tsx': "import { useTable } from 'hyper';\nexport function Books() { return useTable('books').rows.length; }\n" });
+    expect(used.tableKeys).toEqual(['db:books']);
+    // Loaded through a star re-export or require(), it counts as well.
+    const books = "import { useTable } from 'hyper';\nexport function Books() { return useTable('books').rows.length; }\n";
+    for (const app of ["import { Stage } from 'hyper';\nimport { Books } from './parts/index';\nexport default function App() { return <Stage>{Books()}</Stage>; }\n",
+      "import { Stage } from 'hyper';\nconst { Books } = require('./parts/Books');\nexport default function App() { return <Stage>{Books()}</Stage>; }\n",
+      "import { Stage } from 'hyper';\nimport parts = require('./parts/Books');\nexport default function App() { return <Stage>{parts.Books()}</Stage>; }\n"]) {
+      const result = await compile({ 'App.tsx': app, 'parts/index.ts': "export * from './Books';\n", 'parts/Books.tsx': books });
+      expect(result.tableKeys).toEqual(['db:books']);
+    }
+  });
+
+  it('reads saved data through hooks taken from hyper with require, too', async () => {
+    for (const app of [
+      "import { Stage } from 'hyper';\nconst { useTable, useCollection: useList } = require('hyper');\nexport default function App() { const b = useTable('books'); useList('notes'); return <Stage>{b.rows.length}</Stage>; }\n",
+      "import { Stage } from 'hyper';\nimport H = require('hyper');\nexport default function App() { const b = H.useTable('books'); H.useCollection('notes'); return <Stage>{b.rows.length}</Stage>; }\n",
+      "import { Stage } from 'hyper';\nconst H = require('hyper');\nexport default function App() { const b = H.useTable('books'); H.useCollection('notes'); return <Stage>{b.rows.length}</Stage>; }\n",
+    ]) {
+      const result = await compile({ 'App.tsx': app });
+      expect(errors(result)).toEqual([]);
+      expect(result.tableKeys).toEqual(['db:books']);
+      expect(result.keys).toEqual(['db:books', 'notes']);
+    }
+  });
+
+  it('reads saved data through hooks the app passes on from hyper in its own file', async () => {
+    const app = "import { Stage } from 'hyper';\nimport { useTable, useList } from './hooks';\nimport * as Hooks from './hooks';\nexport default function App() { const b = useTable('books'); useList('notes'); Hooks.useStored('goal', 0); return <Stage>{b.rows.length}</Stage>; }\n";
+    for (const hooks of ["export { useTable, useCollection as useList, useStored } from 'hyper';\n", "export * from 'hyper';\nexport { useCollection as useList } from 'hyper';\n"]) {
+      const result = await compile({ 'App.tsx': app, 'hooks.ts': hooks });
+      expect(errors(result)).toEqual([]);
+      expect(result.tableKeys).toEqual(['db:books']);
+      expect(result.keys).toEqual(['db:books', 'notes', 'goal']);
+    }
+  });
+
+  it('refuses a hyper type used as a value, and accepts it re-exported as a type', async () => {
+    const types = await compile({ 'App.tsx': "import { Stage, HyperFile, IconName } from 'hyper';\nexport type { HyperFile };\nexport { type IconName };\nexport default function App() { return <Stage />; }\n" });
+    expect(types.diagnostics).toEqual([]);
+    const result = await compile({ 'App.tsx': "import { Stage, HyperFile } from 'hyper';\nexport default function App() {\n  return <Stage><HyperFile /></Stage>;\n}\n" });
+    expect(result.diagnostics.map(item => `${item.severity} ${item.file}:${item.line} ${item.message}`)).toEqual(['error App.tsx:3 "HyperFile" is a type, not a value: use it only in types, such as (file: HyperFile) => file.name.']);
+    // Imported with `type`, it is erased just the same.
+    for (const head of ["import type { HyperFile } from 'hyper';\nimport { Stage } from 'hyper';", "import { Stage, type HyperFile } from 'hyper';\n"]) {
+      const typed = await compile({ 'App.tsx': `${head}\nexport default function App() {\n  return <Stage><HyperFile /></Stage>;\n}\n` });
+      expect(typed.diagnostics.map(item => `${item.severity} ${item.line} ${item.message}`)).toEqual(['error 4 "HyperFile" is imported as a type, so it does not exist when the app runs. Use it only in types, or import a value without `type`.']);
+    }
+  });
+
+  it('names the prop that takes a form control\'s content when it is given children', async () => {
+    const result = await compile({ 'App.tsx': "import { Stage, Input, Switch } from 'hyper';\nexport default function App() {\n  return <Stage><Input label=\"Name\">Dana</Input><Switch checked onCheckedChange={() => {}} label=\"x\">On</Switch></Stage>;\n}\n" });
+    expect(result.diagnostics.map(item => item.message)).toEqual([
+      '<Input> takes no children. Pass that content through its props (see Input in the hyper module; value or defaultValue for its text), or put it next to <Input>.',
+      '<Switch> takes no children. Pass that content through its props (see Switch in the hyper module; label for its text and checked for its state), or put it next to <Switch>.',
+    ]);
+  });
+
+  it.each([
+    "import type { HyperFile as Kind } from 'hyper';",
+    "import type Kind from 'react';",
+    "import type * as Kind from 'react';",
+  ])('does not offer a re-exported type to another file as a value (%s)', async head => {
+    const result = await compile({
+      'App.tsx': "import { Stage, Button } from 'hyper';\nimport { Kind } from './kinds';\nexport default function App() { return <Stage><Button onClick={() => String(Kind)}>x</Button></Stage>; }\n",
+      'kinds.ts': `${head}\nexport { Kind };\n`,
+    });
+    expect(errors(result)).toEqual(['export App.tsx:2']);
+  });
+
+  it('erases a re-export of a name imported as a type', async () => {
+    const result = await compile({ 'App.tsx': "import type { ReactNode } from 'react';\nimport type { HyperFile } from 'hyper';\nexport { ReactNode, HyperFile };\nexport default function App() { return null; }\n" });
+    expect(result.diagnostics).toEqual([]);
+  });
+
+  it('warns about icon names Lucide lacks and children a component does not show, and accepts hyper types', async () => {
+    const result = await compile({ 'App.tsx': [
+      "import { Stage, Icon, Button, Stat, Card, Tabs, Empty, Card as Panel, Stat as Metric, type HyperFile } from 'hyper';",
+      "import { HyperFile as F2 } from 'hyper'; import * as H from 'hyper'; const nameOf = (file: F2): string => file.name;",
+      "const tabs = [{ id: 'a', label: 'A', icon: 'my-own-tag', content: <p>a</p> }];",
+      "function Badge2({ icon }: { icon: string }) { return <span>{icon}</span>; }",
+      "export default function App() {",
+      "  return <Stage><Icon name=\"trash-2\" /><Icon name=\"recyle-bin\" /><Button icon=\"plus\">Add</Button><Empty title=\"x\" icon=\"calender\" /><Card>ok</Card>",
+      "    <Stat label=\"Total\" value={1}>extra</Stat><Tabs tabs={tabs}> </Tabs><Stat label=\"a\" value={1}>{/* note */}</Stat>",
+      "    <Badge2 icon=\"pizza-slice-x\" /><Panel>shown</Panel><Metric label=\"b\" value={2}>lost</Metric><Icon name={'bookmrk'} /><H.Stat label=\"c\" value={3}>gone</H.Stat><H.Button icon={`setings`}>x</H.Button><Icon name={`calendar-days`} /><Stat label=\"d\" value={4} children=\"lost\" /></Stage>;",
+      "}",
+    ].join('\n') });
+    const warnings = result.diagnostics.filter(item => item.severity === 'warning').map(item => `${item.line} ${item.message}`);
+    expect(errors(result)).toEqual([]);
+    // Only the SDK's own icon props and childless components, by their imported name; app data and comments are left alone.
+    expect(warnings).toEqual([
+      expect.stringMatching(/^6 There is no icon "recyle-bin"; showing "[a-z0-9-]+" instead\. Use a Lucide icon name in kebab-case/),
+      expect.stringMatching(/^6 There is no icon "calender"; showing "calendar" instead\./),
+      '7 <Stat> takes no children. Pass that content through its props (see Stat in the hyper module), or put it next to <Stat>.',
+      '8 <Metric> takes no children. Pass that content through its props (see Stat in the hyper module), or put it next to <Stat>.',
+      expect.stringMatching(/^8 There is no icon "bookmrk"; showing "bookmark" instead\./),
+      '8 <H.Stat> takes no children. Pass that content through its props (see Stat in the hyper module), or put it next to <Stat>.',
+      expect.stringMatching(/^8 There is no icon "setings"; showing "settings" instead\./),
+      '8 <Stat> takes no children. Pass that content through its props (see Stat in the hyper module), or put it next to <Stat>.',
+    ]);
+    // A correct name written in braces is bundled, not left to the dashed circle.
+    expect(result.icons['calendar-days']).toBeDefined();
+    expect(result.icons['recyle-bin']).toBeDefined();
+  });
+
   it('checks relative imports against the files and their exports', async () => {
     const result = await compile({
       'App.tsx': [
@@ -298,13 +429,17 @@ describe('hyperTheatreCompile', () => {
   });
 
   it('caches by content and hands out copies', async () => {
-    const files = { 'App.tsx': 'export default function App() { return <div className="p-4" />; }\n' };
+    const files = { 'App.tsx': "import { useTable, useCollection } from 'hyper';\nexport default function App() { useTable('t'); useCollection('db:p'); return <div className=\"p-4\" />; }\n" };
     const first = await compile(files);
+    const warnings = first.diagnostics.length;
     first.diagnostics.push({ code: 'css', file: 'x', line: 1, message: 'mutated', severity: 'error' });
     first.modules[0].code = 'mutated';
+    first.tableKeys!.push('db:mutated'); first.plainKeys!.push('db:mutated');
     const second = await compile({ ...files });
-    expect(second.diagnostics).toEqual([]);
+    expect(second.diagnostics).toHaveLength(warnings);
     expect(second.modules[0].code).not.toBe('mutated');
+    expect(second.tableKeys).toEqual(['db:t']);
+    expect(second.plainKeys).toEqual(['db:p']);
   });
 });
 
