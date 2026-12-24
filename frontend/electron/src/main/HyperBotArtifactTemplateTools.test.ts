@@ -801,6 +801,13 @@ describe('Hyper-Bot template chat', () => {
     const named = await ask(f, 'Use my saved Zephyr Letter template for a letter to Dana', 'bot_artifact_edit', rewrite);
     expect(named.runs[0]!.templatePicker).toBeUndefined();
     expect(named.approvals[0]).toMatchObject({ tool: 'bot_artifact_edit', status: 'pending', args: rewrite });
+    // A new Word file that names the template becomes the same layout-keeping rewrite a pick from the card would make.
+    const spec = { title: 'Dana', blocks: [{ type: 'paragraph', text: 'Made-up letter text.' }] };
+    const created = await ask(f, 'Write Dana a letter with my Zephyr Letter template', 'bot_artifact_create',
+      { ...plain, name: 'Dana2.docx', spec, templateId: 'artifact-template-zephyr-letter' });
+    expect(created.runs.at(-1)!.templatePicker).toBeUndefined();
+    expect(created.approvals.find(a => a.runId === created.runs.at(-1)!.id)).toMatchObject({ tool: 'bot_artifact_edit', status: 'pending',
+      args: { format: 'docx', action: 'rewrite', outputName: 'Dana2.docx', templateId: 'artifact-template-zephyr-letter' } });
     await f.runtime.stop();
   });
 

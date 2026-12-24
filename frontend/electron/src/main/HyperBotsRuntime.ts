@@ -1962,9 +1962,13 @@ export class HyperBotsRuntime {
       try { options = hyperBotTemplateItems(store, format); }
       catch { continue; } // An unreadable library must not block unrelated new files.
       if (!options.length) continue;
-      // A request that names one saved template has already chosen it: run a call for that template, or list it first.
+      // A request that names one saved template has already chosen it: use it as a picked template, or list it first.
       const named = hyperBotNamedTemplate(this.store.getMessage(run.triggerMessageId)?.text ?? '', options);
-      if (named && args.templateId === named.templateId) continue;
+      if (named && args.templateId === named.templateId) {
+        const updated = hyperBotApplyTemplate(call, candidate, named.templateId);
+        if (updated) proposed[index] = updated;
+        continue;
+      }
       if (named) options = [named, ...options.filter(item => item !== named)];
       this.setRun(run, { status: 'waiting_approval', templatePicker: { id: randomUUID(), name: candidate.name, format, options } });
       return null;
