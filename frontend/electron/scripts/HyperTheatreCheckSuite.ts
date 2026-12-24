@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { HyperAppCode } from '../src/shared/HyperAppCode';
-import type { HyperTheatreFindingCode } from '../src/shared/HyperTheatre/HyperTheatreContract';
+import { HYPER_THEATRE_WORLDS, type HyperTheatreFindingCode, type HyperTheatreWorldId } from '../src/shared/HyperTheatre/HyperTheatreContract';
 import { HYPER_THEATRE_CHECK_BUDGET, hyperTheatreChecker } from '../src/main/HyperTheatreCheck';
 import { hyperTheatreCompile } from '../src/main/HyperTheatreCompile';
 
@@ -13,7 +13,7 @@ import { hyperTheatreCompile } from '../src/main/HyperTheatreCompile';
 protocol.registerSchemesAsPrivileged([{ scheme: 'hyper-app', privileges: { standard: true, secure: true } }]);
 app.on('window-all-closed', () => {});
 
-const theatre = (files: Record<string, string>): HyperAppCode => ({ format: 'hyper-app-code', version: 3, name: 'Rehearsal control', subtitle: '', icon: 'grid', color: 'ocean', files });
+const theatre = (files: Record<string, string>, world?: HyperTheatreWorldId): HyperAppCode => ({ format: 'hyper-app-code', version: 3, name: 'Rehearsal control', subtitle: '', icon: 'grid', color: 'ocean', ...(world ? { world } : {}), files });
 const GOOD = `import { Stage, Hero, Card, Stack, Row, Button, Badge, Empty, useCollection } from 'hyper';
 type Habit = { id: string; title: string; done: boolean; day: string };
 export default function App() {
@@ -34,7 +34,37 @@ export default function App() {
   );
 }`;
 
-interface Control { shots?: true; windowless?: true; warning?: HyperTheatreFindingCode; name: string; app: (ports: { http: number; udp: number }) => HyperAppCode; expect: (codes: HyperTheatreFindingCode[], details: string[]) => boolean; describe: string }
+/** Every common kit component used plainly: the kit's own styling must never produce a finding the app cannot fix. */
+const KIT = `import { useState } from 'react';
+import { Stage, Hero, Card, Grid, Stack, Row, Button, Stat, Switch, Checkbox, Badge, Progress, Ring, Tabs, Select, Segmented, Slider, Input, Empty, Chart } from 'hyper';
+export default function App() {
+  const [on, setOn] = useState(true), [done, setDone] = useState(false), [range, setRange] = useState('week'), [mood, setMood] = useState(60), [tab, setTab] = useState('today'), [kind, setKind] = useState('Work');
+  return (
+    <Stage>
+      <Hero kicker="This week" title="Studio dashboard" subtitle="Everything at a glance" actions={<Row><Button variant="primary" icon="plus">New entry</Button><Button variant="soft">Export</Button></Row>} />
+      <Grid>
+        <Stat label="Revenue" value={4200} delta={12} icon="trending-up" />
+        <Stat label="Hours" value={38} delta={-3} />
+        <Stat label="Clients" value={9} />
+      </Grid>
+      <Card title="Settings" actions={<Badge tone="success">Live</Badge>}>
+        <Stack>
+          <Switch checked={on} onCheckedChange={setOn} label="Reminders" />
+          <Checkbox checked={done} onCheckedChange={setDone} label="Done for today" />
+          <Segmented label="Range" value={range} onValueChange={setRange} options={['day', 'week', 'month']} />
+          <Select label="Kind" value={kind} onValueChange={setKind} options={['Work', 'Home', 'Health']} />
+          <Slider label="Mood" value={mood} min={0} max={100} onValueChange={setMood} />
+          <Input label="Note" placeholder="Write a note" />
+          <Progress value={64} label="Goal" />
+          <Row><Ring value={72} label="Focus" /><Button variant="ghost">Details</Button><Button variant="danger" size="sm">Archive</Button></Row>
+        </Stack>
+      </Card>
+      <Tabs value={tab} onChange={setTab} tabs={[{ id: 'today', label: 'Today', content: <Chart type="bar" label="Hours" data={[{ label: 'Mon', value: 4 }, { label: 'Tue', value: 6 }, { label: 'Wed', value: 3 }]} /> }, { id: 'later', label: 'Later', content: <Empty title="Nothing yet" hint="Add one" /> }]} />
+    </Stage>
+  );
+}`;
+
+interface Control { locale?: 'he'; warnings?: string[]; warningsOnly?: true; quiet?: true; shots?: true; windowless?: true; warning?: HyperTheatreFindingCode; name: string; app: (ports: { http: number; udp: number }) => HyperAppCode; expect: (codes: HyperTheatreFindingCode[], details: string[]) => boolean; describe: string }
 const has = (code: HyperTheatreFindingCode) => (codes: HyperTheatreFindingCode[]) => codes.includes(code);
 const controls: Control[] = [
   { name: 'good', describe: 'no blocking findings, light and narrow screenshots', app: () => theatre({ 'App.tsx': GOOD }), expect: codes => codes.length === 0, shots: true },
@@ -121,6 +151,53 @@ export default function App() {
     expect: (codes, details) => codes.includes('csp-violation') && !codes.includes('timeout') && details.some(detail => detail.includes('/leave')) },
   { name: 'hash-route', describe: 'no blocking findings', app: () => theatre({ 'App.tsx': GOOD.replace("onClick={() => habits.add({ title: 'Stretch', done: false, day: '2026-12-23' })}", "onClick={() => { location.hash = '#/list'; habits.add({ title: 'Stretch', done: false, day: '2026-12-23' }); }}") }), expect: codes => codes.length === 0 },
   { name: 'wipes-on-open', describe: 'data-lost when the app opens', app: () => theatre({ 'App.tsx': "import { useEffect } from 'react';\n" + GOOD.replace("  return (", "  useEffect(() => { if (habits.ready && habits.items.length) habits.clear(); }, [habits.ready]);\n  return (") }), expect: (codes, details) => codes.includes('data-lost') && details.some(detail => detail.includes('when the app opened')) },
+  // Content exactly as wide as the page. A Hebrew page draws its scrollbar on the left: the full-width hero is not past
+  // the edge, and the line that really is gets named. An element as wide as the viewport but offset by padding is.
+  { name: 'rtl-wide-line', locale: 'he', describe: 'only the overflowing line is reported, not the full-width hero', warnings: ['overflow-x App.tsx:8'], warningsOnly: true,
+    app: () => theatre({ 'App.tsx': GOOD.replace('<Hero title="Habits" subtitle="Small steps, every day" />', '<Hero title="יומן אימונים" subtitle="רושמים אימון ורואים איך השבוע מתקדם" />\n      <div className="whitespace-nowrap">אימון כוח מלא לכל הגוף עם משקולות חופשיות ומכונות בחדר הכושר</div>\n      <div style={{ height: 2400 }} />') }), expect: codes => codes.length === 0 },
+  { name: 'full-width-offset', describe: 'a w-screen bar inside the page padding is reported as full width', warnings: ['overflow-x App.tsx:8'], warningsOnly: true,
+    app: () => theatre({ 'App.tsx': GOOD.replace('<Hero title="Habits" subtitle="Small steps, every day" />', '<Hero title="Habits" subtitle="Small steps, every day" />\n      <div className="w-screen h-2 bg-accent" />') }), expect: codes => codes.length === 0 },
+  // CSS the app writes in a <style> of its own counts, nested rules included; so does a root font size it shrinks.
+  { name: 'kit-app-style-tag', describe: 'a nested divider, a white-on-white button and a retuned kit variable from an app <style> are reported', expect: codes => codes.length === 0,
+    warnings: ['light-in-dark App.tsx:7', 'contrast App.tsx:10', 'light-in-dark App.tsx:11'], app: () => theatre({ 'App.tsx': `import { Stage, Stack, Row, Button, Card } from 'hyper';
+export default function App() {
+  return (
+    <Stage>
+      <style>{'.rows { & > .hy-row { border-bottom: 2px solid #fff; } } .bad { background: #fafafa; color: #fff; } .paper { --hy-card-bg: #fafafa; }'}</style>
+      <Stack className="rows">
+        <Row>One</Row>
+        <Row>Two</Row>
+      </Stack>
+      <Button className="bad">Save</Button>
+      <Card className="paper" title="Pale card"><p>Body</p></Card>
+    </Stage>
+  );
+}` }) },
+  { name: 'kit-root-font', describe: 'kit text shrunk by a root font size the app set is reported', expect: codes => codes.length === 0,
+    warnings: ['tiny-text'], app: () => theatre({ 'App.tsx': `import { Stage, Card, Button } from 'hyper';
+export default function App() {
+  return (
+    <Stage>
+      <style>{'html { font-size: 6px; }'}</style>
+      <Card title="Small"><Button>Save</Button></Card>
+    </Stage>
+  );
+}` }) },
+  ...HYPER_THEATRE_WORLDS.map((world): Control => ({ name: 'kit-' + world, describe: 'plain kit components: no findings at all', app: () => theatre({ 'App.tsx': KIT }, world), expect: codes => codes.length === 0, quiet: true })),
+  { name: 'kit-restyled-by-app', describe: 'what the app set on kit components is still reported', expect: codes => codes.length === 0,
+    warnings: ['light-in-dark App.tsx:6', 'light-in-dark App.tsx:7', 'small-target App.tsx:8', 'small-target App.tsx:9', 'light-in-dark App.tsx:10'], app: () => theatre({ 'App.tsx': `import { Stage, Hero, Card, Stack, Button, Stat } from 'hyper';
+export default function App() {
+  return (
+    <Stage>
+      <Hero title="Restyled" />
+      <Button className="w-full h-40 bg-[#fafafa] text-[#111]">Big pale panel</Button>
+      <Stat label="Outlined" value={3} className="border-4 border-[#ffffff]" />
+      <Button size="sm" className="h-5 min-h-0 py-0">Tiny</Button>
+      <Card title="Own"><button className="h-5 px-1 text-xs">x</button></Card>
+      <Button className="dark:bg-[#fafafa] dark:text-[#111]">Pale at night</Button>
+    </Stage>
+  );
+}` }) },
   { name: 'divide-gray-in-dark', describe: 'light-in-dark warning only (no blocking)', app: () => theatre({ 'App.tsx': GOOD.replace('<Stack>', '<Stack className="divide-y divide-gray-200">') }), expect: codes => codes.length === 0, warning: 'light-in-dark' },
 ];
 
@@ -154,14 +231,15 @@ void app.whenReady().then(async () => {
     const before = received.length, opened = windows.length, started = Date.now();
     let line: Record<string, unknown>;
     try {
-      const result = await hyperTheatreChecker('en-US')(source, compiled, AbortSignal.timeout(120000));
+      const result = await hyperTheatreChecker(control.locale ?? 'en-US')(source, compiled, AbortSignal.timeout(120000));
       const ms = Date.now() - started, codes = result.blocking.map(finding => finding.code), details = result.blocking.map(finding => finding.detail);
       const size = JSON.stringify(result).length, shotBytes = result.shots.reduce((sum, shot) => sum + shot.dataUrl.length, 0);
       const longest = Math.max(0, ...[...result.blocking, ...result.warnings].map(finding => finding.detail.length));
       const mine = windows.slice(opened);
       if (shotDir) for (const shot of result.shots) writeFileSync(path.join(shotDir, `${control.name}-${shot.id}.jpg`), Buffer.from(shot.dataUrl.split(',')[1], 'base64'));
       const checks = {
-        expected: control.expect(codes, details) && (!control.shots || result.shots.map(shot => shot.id).join() === 'light,narrow' && result.shots.every(shot => /^data:image\/jpeg;base64,.{1000}/.test(shot.dataUrl))) && (!control.warning || result.warnings.some(finding => finding.code === control.warning)),
+        expected: control.expect(codes, details) && (control.warnings ?? []).every(prefix => result.warnings.some(finding => `${finding.code} ${finding.at}`.startsWith(prefix))) && (!control.quiet || result.warnings.length === 0)
+          && (!control.warningsOnly || result.warnings.every(finding => (control.warnings ?? []).some(prefix => `${finding.code} ${finding.at}`.startsWith(prefix)))) && (!control.shots || result.shots.map(shot => shot.id).join() === 'light,narrow' && result.shots.every(shot => /^data:image\/jpeg;base64,.{1000}/.test(shot.dataUrl))) && (!control.warning || result.warnings.some(finding => finding.code === control.warning)),
         withinBudget: ms < HYPER_THEATRE_CHECK_BUDGET + 5000,
         neverShownOrFocused: (control.windowless ? mine.length === 0 : mine.length > 0) && mine.every(window => !window.shown && !window.focused && !window.visibleSamples),
         destroyed: BrowserWindow.getAllWindows().length === 0 && webContents.getAllWebContents().length === 0,

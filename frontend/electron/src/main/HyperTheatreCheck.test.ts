@@ -206,7 +206,7 @@ describe('hyperTheatreRehearse', () => {
 
   it('turns probe measurements into short deduplicated warnings, light-in-dark only in dark', async () => {
     const stage = new FakeStage({ inspect: load => clean(load, {
-      overflow: load.width === 390 ? { width: 512, culprits: [{ at: 'App.tsx:40', what: 'table', width: 512 }] } : null,
+      overflow: load.width === 390 ? { width: 512, culprits: [{ at: 'App.tsx:40', what: 'table', width: 512, past: 122 }] } : null,
       contrast: [{ at: 'App.tsx:12', what: '"Due today"', ratio: 1.6 }],
       light: [{ at: 'parts/List.tsx:3', what: 'section', width: 600, height: 300 }],
       lines: [{ at: 'parts/List.tsx:9', what: 'li "Rent"' }],
@@ -219,11 +219,11 @@ describe('hyperTheatreRehearse', () => {
     expect(result.warnings).toEqual([
       { code: 'console-error', detail: 'console.error: Each child in a list should have a unique "key" prop. (on first open with no data)' },
       { code: 'contrast', detail: 'Text "Due today" has 1.6:1 contrast (needs 3:1); use text-ink or text-muted on bg-bg/bg-surface. (on first open with no data)', at: 'App.tsx:12' },
-      { code: 'small-target', detail: 'button "Close" is 20x20px; make tap targets at least 28px. (on first open with no data)', at: 'App.tsx:20' },
+      { code: 'small-target', detail: 'button "Close" is 20x20px; make tap targets at least 24px. (on first open with no data)', at: 'App.tsx:20' },
       { code: 'tiny-text', detail: 'Text "kcal" is 9px; use at least text-xs (12px). (on first open with no data)' },
       { code: 'light-in-dark', detail: 'section is a 600x300px near-white surface in dark mode; use bg-surface or bg-raised. (in dark mode)', at: 'parts/List.tsx:3' },
       { code: 'light-in-dark', detail: 'li "Rent" has a near-white border or divider in dark mode; use border-line or divide-line. (in dark mode)', at: 'parts/List.tsx:9' },
-      { code: 'overflow-x', detail: 'table is 512px wide and runs past the 390px viewport; let it wrap or shrink. (at 390px width)', at: 'App.tsx:40' },
+      { code: 'overflow-x', detail: 'table is 512px wide and reaches 122px past the edge of the 390px viewport; let it wrap or shrink. (at 390px width)', at: 'App.tsx:40' },
     ]);
   });
 

@@ -218,12 +218,15 @@ export async function hyperTheatreRehearse(app: HyperAppCode, compiled: HyperThe
     const where = `${inspection.width}px`;
     if (inspection.overflow) {
       if (!inspection.overflow.culprits.length) findings.add('overflow-x', `The page scrolls sideways: ${inspection.overflow.width}px of content in a ${where} viewport; let rows wrap.`, undefined, label);
-      for (const spot of inspection.overflow.culprits) findings.add('overflow-x', `${spot.what} is ${spot.width}px wide and runs past the ${where} viewport; let it wrap or shrink.`, spot.at, label);
+      for (const spot of inspection.overflow.culprits) findings.add('overflow-x', spot.spill
+        ? `${spot.what} is ${spot.width}px wide, but its content reaches ${spot.past}px past the edge of the ${where} viewport; let the text wrap, or clip it with truncate.`
+        : `${spot.what} is ${spot.width}px wide and reaches ${spot.past}px past the edge of the ${where} viewport; ${Math.abs(spot.width - inspection.width) <= 1
+        ? 'it is already full width, so remove its side margin or offset, or use w-full instead of w-screen or 100vw' : 'let it wrap or shrink'}.`, spot.at, label);
     }
     for (const spot of inspection.contrast) findings.add('contrast', `Text ${spot.what} has ${spot.ratio}:1 contrast (needs 3:1); use text-ink or text-muted on bg-bg/bg-surface.`, spot.at, label);
     if (inspection.theme === 'dark') for (const spot of inspection.light) findings.add('light-in-dark', `${spot.what} is a ${spot.width}x${spot.height}px near-white surface in dark mode; use bg-surface or bg-raised.`, spot.at, label);
     if (inspection.theme === 'dark') for (const spot of inspection.lines) findings.add('light-in-dark', `${spot.what} has a near-white border or divider in dark mode; use border-line or divide-line.`, spot.at, label);
-    for (const spot of inspection.targets) findings.add('small-target', `${spot.what} is ${spot.width}x${spot.height}px; make tap targets at least 28px.`, spot.at, label);
+    for (const spot of inspection.targets) findings.add('small-target', `${spot.what} is ${spot.width}x${spot.height}px; make tap targets at least 24px.`, spot.at, label);
     for (const spot of inspection.tiny) findings.add('tiny-text', `Text ${spot.what} is ${spot.size}px; use at least text-xs (12px).`, spot.at, label);
     // The runtime records console errors itself; the probe's copy only matters when the runtime is missing.
     if (!report) for (const line of inspection.console ?? []) findings.add('console-error', `console.error: ${line}`, undefined, label);
