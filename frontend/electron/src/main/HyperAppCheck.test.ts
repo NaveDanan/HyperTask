@@ -20,3 +20,9 @@ it('uses the library ids for sent attachments rather than manufacturing check-on
   const id=crypto.randomUUID();
   expect(hyperAppUploadAssets([{name:'trip.jpg',data:new Uint8Array([1,2,3])}], [{id,name:'trip.jpg',type:'image/jpeg',size:3}])[0].id).toBe(id);
 });
+it('gives rehearsal uploads the type a browser would, as the running app sees them', () => {
+  const data=new Uint8Array([1]);
+  const types=hyperAppUploadAssets(['a.CSV','b.xlsx','c.docx','d.pdf','e.txt','f.png','g.constructor','h'].map(name=>({name,data}))).map(asset=>asset.type);
+  expect(types).toEqual(['text/csv','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/pdf','text/plain','image/png','application/octet-stream','application/octet-stream']);
+  expect(hyperAppUploadAssets([{name:'a.csv',data}])[0]!.dataUrl.startsWith('data:text/csv;base64,')).toBe(true);
+});
