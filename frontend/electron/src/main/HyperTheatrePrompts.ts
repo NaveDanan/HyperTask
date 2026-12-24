@@ -174,7 +174,7 @@ the new lines
 - Never add records in useEffect or on mount. Use seed only for starter items the person explicitly asked for. Never invent records, sample people, fake history or statistics: charts, totals and streaks come from saved items, and an empty app shows an inviting Empty state.
 - Forms: <form onSubmit={e => { e.preventDefault(); save(); }}> with <Button type="submit">. Validate before saving and keep what the person typed when it fails.
 - Every button and control does something real. Build each feature the person asked for completely, rather than many half features.
-- Icons: <Icon name="sprout" />, icon="plus" on Button, Stat, Empty and tabs, or named imports from lucide-react. Names are Lucide icon names in kebab-case (trash-2, calendar-days, chart-column). A misspelled name written on Icon, Button, Stat or Empty draws the closest icon and comes back as a warning; any other unknown name draws a dashed circle. No emoji as icons.
+- Icons: <Icon name="sprout" />, icon="plus" on Button, Stat, Empty and tabs, or named imports from lucide-react. Names are Lucide icon names in kebab-case (trash-2, calendar-days, chart-column). An unknown name written on Icon, Button, Stat or Empty comes back as a warning and draws the closest icon when one is close, else a dashed circle; any other unknown name draws a dashed circle. No emoji as icons.
 - These components ignore children and take their content through props: ${[...HYPER_THEATRE_CHILDLESS].join(', ')}. The others in the hyper module show their children.
 - Types are erased, not checked. The hyper module's types: import type { HyperFile } from 'hyper'.
 - Give list items a stable key (the record id).
@@ -227,15 +227,14 @@ export interface HyperTheatreInputData {
 }
 
 /** A saved key as the model writes it: `useTable('books')` for a database table (stored as 'db:books'), else the key and its hooks. */
-export function hyperTheatreKeyLabel(key: string, fields?: Record<string, string>, plain = false) {
-  // An app may keep its own data under 'db:books' through useCollection; that is not the useTable('books') table.
-  const hook = plain ? undefined : Object.entries(hyperAppCapabilityKeys()).find(([, prefix]) => prefix && key.startsWith(prefix));
+export function hyperTheatreKeyLabel(key: string, fields?: Record<string, string>) {
+  const hook = Object.entries(hyperAppCapabilityKeys()).find(([, prefix]) => prefix && key.startsWith(prefix));
   const named = Object.keys(fields ?? {}).length ? ` with fields ${Object.entries(fields!).map(([field, type]) => `${json(field)} (${json(type)})`).join(', ')}` : '';
   return (hook ? `${hook[0]}(${json(key.slice(hook[1].length))})` : `useCollection or useStored(${json(key)})`) + named;
 }
 
 /** First user message of a draft: mode line, input JSON, then (revisions) the current files as data. */
-export function hyperTheatreUserMessage(input: HyperAppRequest, data: HyperTheatreInputData, previous?: { files: Record<string, string>; world?: HyperTheatreWorldId; keys?: string[]; schema?: Record<string, Record<string, string>>; plainKeys?: string[]; budgetTokens?: number }) {
+export function hyperTheatreUserMessage(input: HyperAppRequest, data: HyperTheatreInputData, previous?: { files: Record<string, string>; world?: HyperTheatreWorldId; keys?: string[]; schema?: Record<string, Record<string, string>>; budgetTokens?: number }) {
   const language = hyperTheatreLanguage(input);
   const mode = previous
     ? 'REVISION: change what the request asks and keep everything else: features, storage keys and fields, the world and the look. Reply with <edit> blocks or whole <file> blocks for the files you change; files you do not send stay as they are.'
@@ -251,7 +250,7 @@ export function hyperTheatreUserMessage(input: HyperAppRequest, data: HyperTheat
   const parts = [mode, 'The block below is data from the person and their files.', `<hyper-app-input>${payload}</hyper-app-input>`];
   if (errors.length) parts.push('The running app reported the errors listed in "errors". Fix their cause.');
   if (focus) parts.push(`The person pointed at <${json(focus.tag).slice(1, -1)}> ${json(focus.text)} at ${json(focus.at).slice(1, -1)}. Change that.`);
-  if (previous?.keys?.length) parts.push(`The person's saved data lives here: ${previous.keys.map(key => hyperTheatreKeyLabel(key, previous.schema?.[key], previous.plainKeys?.includes(key))).join('; ')}. Keep reading each one with the same hook, name and fields.`);
+  if (previous?.keys?.length) parts.push(`The person's saved data lives here: ${previous.keys.map(key => hyperTheatreKeyLabel(key, previous.schema?.[key])).join('; ')}. Keep reading each one with the same hook, name and fields.`);
   if (previous) {
     // Large apps show App.tsx and the files the person pointed at or that reported errors; the rest by name only.
     const named = ['App.tsx', input.focus?.at.split(':')[0] ?? '', ...(input.errors ?? []).map(error => /\(([^():]+):\d+\)$/.exec(error)?.[1] ?? '')];

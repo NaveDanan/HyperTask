@@ -167,22 +167,27 @@ describe('buildHyperTheatre', () => {
     expect(h.engine.requests[0]!.messages[1]!.content).toContain('saved data lives here: useCollection or useStored("books") with fields "title" ("text").');
   });
 
-  it.each([
-    ['an app that keeps its own data under a db: name', "const b = useCollection('db:books'); return <Stage>{b.items.length}</Stage>;", "const b = useTable('books', { fields: { title: 'text' } }); return <Stage>{b.rows.length}</Stage>;", 'useCollection or useStored("db:books")'],
-    ['a table', "const b = useTable('books', { fields: { title: 'text' } }); return <Stage>{b.rows.length}</Stage>;", "const b = useCollection('db:books'); return <Stage>{b.items.length}</Stage>;", 'useTable("books")'],
-  ])('blocks a revision that reads %s through the other kind of hook, and accepts the restoration', async (_kind, before, after, label) => {
+  it('keeps a saved table only through useTable, also when a blocked draft is continued', async () => {
     const code = (body: string) => `import { Stage, useCollection, useTable } from 'hyper';\nexport default function App() { ${body} }\n`;
+    const table = "const b = useTable('books', { fields: { title: 'text' } }); return <Stage>{b.rows.length}</Stage>;";
+    const plain = "const b = useCollection('db:books'); return <Stage>{b.items.length}</Stage>;";
     const tables: HyperTheatreChecker = async () => ({ blocking: [], warnings: [], schema: { 'db:books': { title: 'text' } }, shots: [] });
-    const previous = JSON.stringify({ format: 'hyper-app-code', version: 3, name: 'Shelf', subtitle: '', icon: 'book', color: 'iris', world: 'paper', files: { 'App.tsx': code(before) }, schema: { 'db:books': { title: 'text' } } });
-    const h = run([
-      edit(before, after),
-      { reply: input => { expect(input.messages[1]!.content).toContain(`[dropped-key] The app no longer reads ${label} with fields "title" ("text") (that name in the other hook holds different data)`); return edit(after, before); } },
-    ], { previous, compile: hyperTheatreCompile, checker: tables });
-    const result = await h.result;
-    expect(h.engine.requests[0]!.messages[1]!.content).toContain(`saved data lives here: ${label} with fields "title" ("text").`);
-    // Restored, the older app's own hook is not reported as the wrong one.
-    expect(h.engine.requests).toHaveLength(2);
-    expect(parse(result.app).files['App.tsx']).toContain(before);
+    const options = { compile: hyperTheatreCompile, checker: tables };
+    const previous = JSON.stringify({ format: 'hyper-app-code', version: 3, name: 'Shelf', subtitle: '', icon: 'book', color: 'iris', world: 'paper', files: { 'App.tsx': code(table) }, schema: { 'db:books': { title: 'text' } } });
+    const sentBack = '[dropped-key] The app no longer reads useTable("books") with fields "title" ("text") ("db:books" in useCollection or useStored is a different store)';
+    // The same name in useCollection reads a different store, so the table's records would be gone.
+    const failed = await run([edit(table, plain), { reply: input => { expect(input.messages[1]!.content).toContain(sentBack); return 'I fixed it.'; } }], { previous, ...options }).result;
+    expect(failed).toMatchObject({ app: null, incomplete: { error: expect.stringContaining('useTable("books")') } });
+    expect(parse(failed.draft).files['App.tsx']).toContain(plain);
+    // Continuing from that draft, whose own source reads the wrong store, is held to the same rule.
+    const resumed = await run([edit('{b.items.length}', '{b.items.length} books'), 'I fixed it.'], { previous: failed.draft!, ...options }).result;
+    expect(resumed).toMatchObject({ app: null, incomplete: { error: expect.stringContaining('useTable("books")') } });
+    // Back on the table, it publishes at once.
+    const h = run([edit(plain, table)], { previous: failed.draft!, ...options });
+    const restored = await h.result;
+    expect(h.engine.requests[0]!.messages[1]!.content).toContain('saved data lives here: useTable("books") with fields "title" ("text").');
+    expect(h.engine.requests).toHaveLength(1);
+    expect(parse(restored.app).files['App.tsx']).toContain(table);
   });
 
   it('publishes a revision that only renames the app through its header', async () => {

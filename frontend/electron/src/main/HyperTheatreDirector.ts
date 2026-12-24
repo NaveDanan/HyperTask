@@ -134,8 +134,6 @@ export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperA
   // Drafts carry only those keys, never their own, so a build continued from a draft guards the saved data and
   // nothing the draft merely tried. An empty schema means no data is saved yet.
   const keptSchema = () => mergeSchema(previous?.schema, keySchema(previousKeys)) ?? {};
-  // Capability names ('db:books') the previous app read through useCollection or useStored: its own data, not the table.
-  const previousPlain = new Set<string>();
 
   // Header state: the previous app's look survives unless a reply's header sets it.
   let header: HyperTheatreHeader = {};
@@ -226,21 +224,23 @@ export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperA
         catch (error) { run.throwIfAborted(); throw new HyperTheatreInfrastructureError('The rehearsal failed: ' + (error instanceof Error ? error.message : String(error))); }
         run.throwIfAborted();
         // The compiler's warnings (an unknown icon, children a component ignores) are fixable, so the model sees them too.
-        // Except the wrong-hook warning for a name the previous app already kept its own data under: it must stay as it is.
-        const compileWarnings = compiled.diagnostics.filter(item => item.severity === 'warning' && ![...previousPlain].some(key => item.message.startsWith(`"${key}" is the saved name of`))).map(item => ({ code: 'compile' as const, detail: `${item.code}: ${item.message}`, at: `${item.file}:${item.line}` }));
+        const compileWarnings = compiled.diagnostics.filter(item => item.severity === 'warning').map(item => ({ code: 'compile' as const, detail: `${item.code}: ${item.message}`, at: `${item.file}:${item.line}` }));
         result = { blocking: [...checked.blocking], warnings: [...compileWarnings, ...checked.warnings], schema: checked.schema ?? {}, shots: checked.shots ?? [] };
         const kept = new Set([...compiled.keys, ...Object.keys(result.schema)]);
+        // A capability name ('db:books') belongs to its own hook (useTable('books')). useCollection('db:books') reads a
+        // different store, so reading the name only that way does not keep the table. The rule needs no memory of
+        // earlier sources, so a continued draft is held to it too. (An app confused by the old 'db:books' label still
+        // opens; its table holds the records it had before, and its next revision is sent back to the table.)
         const plainNow = new Set(compiled.plainKeys ?? []), tableNow = new Set(compiled.tableKeys ?? []);
         for (const key of previousKeys) if (!key.startsWith('_')) {
-          // useTable('books') and useCollection('db:books') share a name but not their data: moving to the other hook loses it.
-          const switched = previousPlain.has(key) ? tableNow.has(key) && !plainNow.has(key) : plainNow.has(key) && !tableNow.has(key);
-          if (!kept.has(key) || switched) result.blocking.push({ code: 'dropped-key', detail: `The app no longer reads ${hyperTheatreKeyLabel(key, previous?.schema?.[key], previousPlain.has(key))}${switched ? ' (that name in the other hook holds different data)' : ''}, where the person's saved data lives. Keep reading it with the same hook, name and fields.` });
+          const wrongHook = plainNow.has(key) && !tableNow.has(key);
+          if (!kept.has(key) || wrongHook) result.blocking.push({ code: 'dropped-key', detail: `The app no longer reads ${hyperTheatreKeyLabel(key, previous?.schema?.[key])}${wrongHook ? ` (${quoted(key)} in useCollection or useStored is a different store)` : ''}, where the person's saved data lives. Keep reading it with the same hook, name and fields.` });
         }
         // A renamed field hides the values saved records keep; a warning, since the person may have asked to remove it.
         for (const [key, fields] of Object.entries(previous?.schema ?? {})) {
           const now = result.schema[key];
           if (now && !key.startsWith('_')) for (const [field, type] of Object.entries(fields)) if (now[field] !== type)
-            result.warnings.push({ code: 'dropped-key', detail: `The app no longer reads the field ${quoted(field)} (${quoted(type)}) of ${hyperTheatreKeyLabel(key, undefined, previousPlain.has(key))}, where saved records keep their values. Keep it with the same name and type, unless the person asked to remove it.` });
+            result.warnings.push({ code: 'dropped-key', detail: `The app no longer reads the field ${quoted(field)} (${quoted(type)}) of ${hyperTheatreKeyLabel(key)}, where saved records keep their values. Keep it with the same name and type, unless the person asked to remove it.` });
         }
       }
     }
@@ -254,12 +254,9 @@ export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperA
   progress('', false, 'generate');
   plan(0, 'in_progress');
   try {
-    if (previous) {
-      try {
-        const before = await compile(previous);
-        if (!previous.schema) previousKeys = before.keys;
-        for (const key of before.plainKeys ?? []) previousPlain.add(key);
-      } catch { run.throwIfAborted(); /* an uncompilable source without a schema has no known keys */ }
+    if (previous && !previous.schema) {
+      try { previousKeys = (await compile(previous)).keys; }
+      catch { run.throwIfAborted(); /* an uncompilable source without a schema has no known keys */ }
     }
     const textExtracts = input.uploads?.filter(file => hyperBotIsTextFile(file.name))
       .map(file => ({ name: neutralizeHyperAgentTags(file.name), text: neutralizeHyperAgentTags(Buffer.from(file.data).toString('utf8').slice(0, 16000)) }));
@@ -268,7 +265,7 @@ export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperA
     const user: HyperBotsChatMessage = {
       role: 'user', images: images.length ? images : undefined,
       content: hyperTheatreUserMessage(input, { textExtracts, assets: uploads.length ? uploads.map(({ dataUrl: _, ...info }) => ({ ...info, name: neutralizeHyperAgentTags(info.name) })) : undefined },
-        previous && { files: previous.files, world: previous.world, keys: previousKeys.filter(key => !key.startsWith('_')), schema: previous.schema, plainKeys: [...previousPlain], budgetTokens: fileBudget }),
+        previous && { files: previous.files, world: previous.world, keys: previousKeys.filter(key => !key.startsWith('_')), schema: previous.schema, budgetTokens: fileBudget }),
     };
     const start = previous ? previous.files : { 'App.tsx': HYPER_THEATRE_PLACEHOLDER };
 

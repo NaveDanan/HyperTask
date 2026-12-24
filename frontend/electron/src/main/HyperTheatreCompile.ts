@@ -499,7 +499,8 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
             if (HYPER_THEATRE_MANIFEST_NAMES.has(name)) continue;
             // A type such as HyperFile imported without `type`: erased with the other types, so it may appear only in types.
             if (HYPER_THEATRE_TYPE_NAMES.has(name)) {
-              const used = path.scope.getBinding(s.local.name)?.referencePaths.find((ref: Path) => !ref.findParent((up: Path) => up.isTSType() || up.isTSTypeAnnotation() || up.isTSInterfaceDeclaration() || up.isTSTypeAliasDeclaration()));
+              const used = path.scope.getBinding(s.local.name)?.referencePaths.find((ref: Path) => !ref.findParent((up: Path) => up.isTSType() || up.isTSTypeAnnotation() || up.isTSInterfaceDeclaration() || up.isTSTypeAliasDeclaration()
+                || (up.isExportSpecifier() && (up.node.exportKind === 'type' || up.parent.exportKind === 'type'))));
               if (used) diagnostic('export', lineAt(used.node), `"${name}" is a type, not a value: use it only in types, such as (file: ${name}) => file.name.`);
               continue;
             }
@@ -574,7 +575,7 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
         // since an app may already keep its own data under such a key, and opening it recompiles it.
         const owner = fromHyper && typeof key === 'string' && !KEY_HOOKS[name] ? Object.entries(KEY_HOOKS).find(([, prefix]) => prefix && key.startsWith(prefix)) : undefined;
         if (owner && !facts.plainKeys.includes(key!)) facts.plainKeys.push(key!);
-        if (typeof key === 'string' && key && KEY_HOOKS[name] && !facts.tableKeys.includes(KEY_HOOKS[name] + key)) facts.tableKeys.push(KEY_HOOKS[name] + key);
+        if (fromHyper && typeof key === 'string' && key && KEY_HOOKS[name] && !facts.tableKeys.includes(KEY_HOOKS[name] + key)) facts.tableKeys.push(KEY_HOOKS[name] + key);
         if (owner) diagnostic('export', lineAt(path.node), `"${key}" is the saved name of ${owner[0]}('${key!.slice(owner[1].length)}'). Read that table with ${owner[0]}('${key!.slice(owner[1].length)}', { fields }), not ${name}.`, 'warning');
         if (typeof key === 'string' && key && !key.startsWith('_') && !facts.keys.includes(KEY_HOOKS[name] + key)) facts.keys.push(KEY_HOOKS[name] + key);
       },

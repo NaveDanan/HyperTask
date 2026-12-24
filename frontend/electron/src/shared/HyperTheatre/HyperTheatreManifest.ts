@@ -36,7 +36,7 @@ export const HYPER_THEATRE_CORE_MANIFEST: HyperTheatreManifestEntry[] = [
   { name: 'Ring', signature: 'Ring({value, max?:100, size?, label?, children?}) (children replace the percentage in the centre)' },
   { name: 'CountUp', signature: 'CountUp({value:number, format?(n):string})' },
   { name: 'Empty', signature: 'Empty({title, hint?, icon?:IconName, action?})' },
-  { name: 'Icon', signature: "Icon({name:IconName, size?:20}) (IconName: any Lucide icon name in kebab-case, such as 'plus', 'trash-2', 'calendar-days', 'chart-column', 'book-open'; a misspelled name written on Icon, Button, Stat or Empty draws the closest icon and comes back as a warning; any other unknown name draws a dashed circle)" },
+  { name: 'Icon', signature: "Icon({name:IconName, size?:20}) (IconName: any Lucide icon name in kebab-case, such as 'plus', 'trash-2', 'calendar-days', 'chart-column', 'book-open'; an unknown name written on Icon, Button, Stat or Empty comes back as a warning and draws the closest icon when one is close, else a dashed circle; any other unknown name draws a dashed circle)" },
   { name: 'Reveal', signature: 'Reveal({delay?, children})' },
   { name: 'Chart', signature: "Chart({type:'bar'|'line'|'area'|'donut', data:{label, value}[], height?:220, label})" },
   { name: 'Canvas', signature: "Canvas({height?:320, animate?:true, label, draw(ctx, {width, height, time, delta, colors:{bg, surface, ink, muted, accent, accent2, success, warning, danger} as rgb() strings, pointer:{x, y, down}}), onPointer?({x, y, type:'down'|'move'|'up'}), onKey?(key)}) (the canvas is cleared and reset before every draw)" },

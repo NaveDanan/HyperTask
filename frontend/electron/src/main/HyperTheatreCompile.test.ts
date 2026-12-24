@@ -142,13 +142,13 @@ describe('hyperTheatreCompile', () => {
     const result = await compile({ 'App.tsx': [
       "import { Stage, useCollection, useTable } from 'hyper';",
       "import * as H from 'hyper';",
-      "const other = { useStored: (key: string) => key };",
+      "const other = { useStored: (key: string) => key, useTable: (key: string) => key };",
       "function useStored(key: string) { return key; }",
       "export default function App() {",
       "  const a = useCollection('db:books');",
       "  const b = useTable('books', { fields: { title: 'text' } });",
       "  const c = H.useStored('db:preferences', {});",
-      "  other.useStored('db:mine'); useStored('db:mine');",
+      "  other.useStored('db:mine'); useStored('db:mine'); other.useTable('mine');",
       "  return <Stage>{a.items.length + b.rows.length + String(c)}</Stage>;",
       "}",
     ].join('\n') });
@@ -163,7 +163,9 @@ describe('hyperTheatreCompile', () => {
     expect(result.tableKeys).toEqual(['db:books']);
   });
 
-  it('refuses a hyper type used as a value', async () => {
+  it('refuses a hyper type used as a value, and accepts it re-exported as a type', async () => {
+    const types = await compile({ 'App.tsx': "import { Stage, HyperFile, IconName } from 'hyper';\nexport type { HyperFile };\nexport { type IconName };\nexport default function App() { return <Stage />; }\n" });
+    expect(types.diagnostics).toEqual([]);
     const result = await compile({ 'App.tsx': "import { Stage, HyperFile } from 'hyper';\nexport default function App() {\n  return <Stage><HyperFile /></Stage>;\n}\n" });
     expect(result.diagnostics.map(item => `${item.severity} ${item.file}:${item.line} ${item.message}`)).toEqual(['error App.tsx:3 "HyperFile" is a type, not a value: use it only in types, such as (file: HyperFile) => file.name.']);
   });
