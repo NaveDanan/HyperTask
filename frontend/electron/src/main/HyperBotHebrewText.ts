@@ -58,7 +58,8 @@ export function hyperLineDirection(texts: readonly string[]): (line: string) => 
     const own = letterCounts(line);
     const mostly = hyperMostlyHebrew(line) ? 'r' : own.latin > own.rtl ? 'l' : undefined;
     if (!mostly) return false;
-    const first = Array.from(line).map(direction).find(Boolean);
+    // Direction marks count as the Artifact Runtime counts them (Unicode bidi classes R and L).
+    const first = Array.from(line).map(char => char === '\u200F' ? 'r' : char === '\u200E' ? 'l' : direction(char)).find(Boolean);
     if (!first || first === mostly) return mostly === 'r';
     const rtl = total.rtl - own.rtl;
     const latin = total.latin - own.latin;

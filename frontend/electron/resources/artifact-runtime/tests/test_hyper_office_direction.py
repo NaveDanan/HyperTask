@@ -200,19 +200,20 @@ def test_new_documents_keep_an_english_greeting_left_to_right(tmp_path):
         assert _bidi(_text_paragraphs(path)[line]) is rtl
 
 
+def _right_to_left(doc, text, style=None):
+    paragraph = doc.add_paragraph(style=style)
+    paragraph._p.get_or_add_pPr().append(parse_xml(f"<w:bidi {NS}/>"))
+    run = paragraph.add_run(text)
+    run._r.get_or_add_rPr().append(parse_xml(f"<w:rtl {NS}/>"))
+    run._r.get_or_add_rPr().append(parse_xml(f'<w:lang {NS} w:val="he-IL" w:bidi="he-IL"/>'))
+
+
 def _mixed_letter(path):
     """Right-to-left Hebrew lines and left-to-right English lines in one document."""
     doc = Document()
-    for text, style in (
-        ("בברכה, נועה ברק", None),
-        ('שם הספק: אורנים בע"מ.', None),
-        ("שליחת ההצעה", "List Bullet"),
-    ):
-        paragraph = doc.add_paragraph(style=style)
-        paragraph._p.get_or_add_pPr().append(parse_xml(f"<w:bidi {NS}/>"))
-        run = paragraph.add_run(text)
-        run._r.get_or_add_rPr().append(parse_xml(f"<w:rtl {NS}/>"))
-        run._r.get_or_add_rPr().append(parse_xml(f'<w:lang {NS} w:val="he-IL" w:bidi="he-IL"/>'))
+    _right_to_left(doc, "בברכה, נועה ברק")
+    _right_to_left(doc, 'שם הספק: אורנים בע"מ.')
+    _right_to_left(doc, "שליחת ההצעה", "List Bullet")
     doc.add_paragraph("Dear Paul,")
     doc.add_paragraph("We look forward to working with your team on the spring catalogue.")
     doc.save(path)
@@ -242,6 +243,30 @@ def test_editing_a_name_keeps_the_paragraph_direction(tmp_path):
         ("אברהם", True, HE),
         (",", False, None),
     ]
+
+
+def test_a_hebrew_sentence_written_over_an_english_line_follows_the_hebrew_letter(tmp_path):
+    doc = Document()
+    _right_to_left(doc, "לכבוד משפחת לוי,")
+    doc.add_paragraph("Insert summary here")
+    doc.add_paragraph("Microsoft announced a new version today.")
+    _right_to_left(doc, "ההתקנה תתבצע ביום שלישי בבוקר, ואין צורך בפעולה מצדכם.")
+    source = tmp_path / "hebrew.docx"
+    doc.save(source)
+    out = tmp_path / "out.docx"
+    replace_text(
+        source,
+        {
+            # Letters the placeholder happens to share with "Microsoft" are no kept word.
+            "Insert summary here": "Microsoft הודיעה היום על גרסה חדשה.",
+            # A translation that keeps only a brand name really changed language.
+            "Microsoft announced a new version today.": "Microsoft עדכנה את המערכת שלנו.",
+        },
+        out,
+    )
+    lines = _text_paragraphs(out)
+    assert _bidi(lines["Microsoft הודיעה היום על גרסה חדשה."]) is True
+    assert _bidi(lines["Microsoft עדכנה את המערכת שלנו."]) is True
 
 
 def test_rewritten_blocks_judge_a_mixed_line_by_the_finished_part(tmp_path):

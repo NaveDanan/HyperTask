@@ -305,6 +305,22 @@ def _part_letters(changed: dict) -> tuple[int, int]:
     )
 
 
+def _kept_word_letters(texts) -> int:
+    """Letters of the whole words that an edit left as they were (a letter the edit happened to
+    keep inside a replaced word does not count)."""
+    kept = count = 0
+    unchanged = True
+    for text, marks, _ in [*texts, (" ", [False], True)]:
+        for unit, mark in _units(text, marks):
+            if _direction(unit) and unicodedata.category(unit).startswith("L"):
+                count += 1
+                unchanged = unchanged and not mark
+            elif unit.isspace() or not unicodedata.category(unit[:1] or " ").startswith("M"):
+                kept += count if unchanged else 0
+                count, unchanged = 0, True
+    return kept
+
+
 def _first_direction(text: str) -> str | None:
     """The direction ("r" or "l") of the first character that has one."""
     return next((d for d in map(_direction, text) if d), None)
@@ -802,7 +818,7 @@ def hyper_direction_patches(
             styles,
             physical_alignment,
             letters_of_part,
-            rewrite_letters is not None,
+            None if rewrite_letters is not None else "".join(node.text for node in nodes),
         )
         if paragraph_patch:
             patches.append(paragraph_patch)
@@ -976,7 +992,7 @@ def _paragraph_direction(
     styles,
     physical_alignment=False,
     part_letters=None,
-    rewrite=False,
+    old_text=None,
 ):
     """Return (right_to_left, patch): a mostly Hebrew paragraph with written Hebrew becomes
     right-to-left, and one with written Latin and more Latin than right-to-left letters (of any
@@ -984,10 +1000,11 @@ def _paragraph_direction(
 
     A mixed line, whose first letter is in one direction and most letters in the other ("Dear
     <Hebrew name>,", "בברכה, <English name>", "Microsoft <Hebrew sentence>"), changes direction
-    only when its text really changed language: an exact edit that left some of its letters as
-    they were (a name replaced) keeps the paragraph's direction; a new or rewritten (`rewrite`)
-    mixed line takes the direction of the rest of the part, when that has more letters of one
-    direction."""
+    only when its text really changed language. An exact edit that left whole words making up at
+    least a third of the line's old letters (`old_text`) as they were, such as a replaced name,
+    keeps the paragraph's direction. A new, rewritten (no `old_text`) or mostly replaced mixed
+    line, such as a translation that kept a brand name, takes the direction of the rest of the
+    part, when that has more letters of one direction."""
     written_hebrew = any(
         m and hyper_is_hebrew(c)
         for text, marks, _ in texts
@@ -1005,12 +1022,8 @@ def _paragraph_direction(
         target = False
     first = _first_direction(joined)
     if target is not None and first is not None and (first == "r") != target:
-        kept = not rewrite and any(
-            not m and _direction(unit)
-            for text, marks, _ in texts
-            for unit, m in _units(text, marks)
-        )
-        if kept:
+        old_letters = sum(_letters(_CONTROL.sub(" ", old_text or ""))[1:])
+        if old_text and 3 * _kept_word_letters(texts) >= old_letters:
             target = None
         elif part_letters is not None:
             part_rtl, part_latin = part_letters()

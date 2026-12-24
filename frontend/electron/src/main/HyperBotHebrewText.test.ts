@@ -45,6 +45,8 @@ describe('Hebrew direction segments', () => {
     expect(english('שלום שרה')).toBe(true);
     const hebrew = hyperLineDirection(['Microsoft הודיעה היום על גרסה חדשה.', 'ההתקנה תתבצע ביום שלישי.']);
     expect(hebrew('Microsoft הודיעה היום על גרסה חדשה.')).toBe(true);
+    // A leading right-to-left mark makes the line start right to left, as in the Artifact Runtime.
+    expect(english('\u200FMicrosoft הודיעה היום על גרסה חדשה.')).toBe(true);
     // Nothing else to go by: the line's own letters decide.
     expect(hyperLineDirection(['Dear שרה כהן,'])('Dear שרה כהן,')).toBe(true);
     // A Hebrew sign-off with an English name follows the document too.
