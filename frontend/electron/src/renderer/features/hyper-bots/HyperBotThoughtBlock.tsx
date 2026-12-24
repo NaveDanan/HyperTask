@@ -1,8 +1,9 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { useTr } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { textDirection } from '@/lib/HyperTextDirection';
+import { HyperDirectionalLines, HyperIsolatedText, hyperIsolatedSegments } from '@/lib/HyperDirectionalLines';
 import { hyperAgentFormatDuration, type HyperAgentLiveThought } from '@/features/hyper-agent/useHyperAgentRun';
 
 export interface HyperBotThoughtBlockProps {
@@ -13,20 +14,12 @@ export interface HyperBotThoughtBlockProps {
   now?: number;
 }
 
-/** Renders calm inline **bold** lead-ins/headings without heavy markdown chrome. */
-function renderThoughtInline(text: string) {
-  const parts = text.split(/(\*\*[^*\n]+\*\*)/g);
-  if (parts.length === 1) return text;
-  return parts.map((part, index) => {
-    if (part.length > 4 && part.startsWith('**') && part.endsWith('**')) {
-      return (
-        <strong key={index} className="hb-cot-thought__strong">
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-    return part ? <Fragment key={index}>{part}</Fragment> : null;
-  });
+/** Renders calm inline **bold** lead-ins/headings without heavy markdown chrome; quoted values keep their own order. */
+function renderThoughtInline(line: string) {
+  const segments = line.split(/(\*\*[^*\n]+\*\*)/g).filter(Boolean).map(part => part.length > 4 && part.startsWith('**') && part.endsWith('**')
+    ? { text: part.slice(2, -2), style: true }
+    : { text: part, style: false });
+  return hyperIsolatedSegments(segments, (text, bold) => bold ? <strong className="hb-cot-thought__strong">{text}</strong> : text);
 }
 
 /**
@@ -71,7 +64,7 @@ export function HyperBotThoughtBlock({ thought, standalone = false, now }: Hyper
     >
       {paragraphs.map((paragraph, index) => (
         <p key={index} className="hb-cot-thought__text" dir={textDirection(paragraph) ?? 'auto'}>
-          {renderThoughtInline(paragraph)}
+          <HyperDirectionalLines text={paragraph} render={renderThoughtInline} isolate={false} />
         </p>
       ))}
     </div>
@@ -92,7 +85,7 @@ export function HyperBotThoughtBlock({ thought, standalone = false, now }: Hyper
           {open ? (
             <span className="hb-cot-thought__toggle-label">{tr('hyperBots.cot.hideReasoning')}</span>
           ) : (
-            <span className="hb-cot-thought__preview" dir={direction ?? 'auto'}>{preview}</span>
+            <span className="hb-cot-thought__preview" dir={direction ?? 'auto'}><HyperIsolatedText text={preview} /></span>
           )}
         </button>
         {open && prose}
