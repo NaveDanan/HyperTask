@@ -117,6 +117,7 @@ export class HyperVisionModels {
     const stat = await fsp.stat(this.file).catch(() => null);
     if (!stat?.isFile()) return false;
     if (stat.size !== this.spec.size) {
+      this.checked = undefined;
       log('the background removal model was damaged; it is removed');
       await fsp.rm(this.file, { force: true }).catch(() => {});
       return false;
