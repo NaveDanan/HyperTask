@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { HyperArtifactBridge } from './HyperArtifactBridge';
 import { hyperFitOfficeComposition } from './HyperOfficeComposition';
-import { hyperOfficeRewriteSelection, hyperOfficeProtectedPrefix, hyperOfficeTechnicalTerms, hyperOfficeWritingBrief, hyperOfficeManagedArguments, hyperOfficeCandidateValue, hyperOfficeSourceVocabulary, hyperOfficeVocabularyTokens, hyperOfficeFrequentVocabulary, hyperOfficeRestorePrefix, hyperRewriteOffice, type HyperOfficeBlock } from './HyperOfficeRewrite';
+import { hyperOfficeChangeSummary, hyperOfficeReplaceSummary, hyperOfficeRewriteSelection, hyperOfficeProtectedPrefix, hyperOfficeTechnicalTerms, hyperOfficeWritingBrief, hyperOfficeManagedArguments, hyperOfficeCandidateValue, hyperOfficeSourceVocabulary, hyperOfficeVocabularyTokens, hyperOfficeFrequentVocabulary, hyperOfficeRestorePrefix, hyperRewriteOffice, type HyperOfficeBlock } from './HyperOfficeRewrite';
 const blocks: HyperOfficeBlock[] = [
   {id:'word/document.xml#0:aaa',part:'word/document.xml',index:0,text:'Shared title',characters:12,body:true},
   {id:'word/document.xml#1:bbb',part:'word/document.xml',index:1,text:'A paragraph about Shared title.',characters:31,body:true},
@@ -53,7 +53,8 @@ describe('Office composition with a selected template', () => {
         .mockResolvedValueOnce('{"complete":true,"issues":[]}').mockRejectedValueOnce(Error('Transport unavailable'));
       const run = () => hyperRewriteOffice({ bridge, source: 'original.docx', output: path.join(directory, 'copy.docx'),
         directory, format: 'docx', signal, context: { composition: draft, request: 'Prepare my report', model: 'test', complete } });
-      await expect(run()).resolves.toMatchObject({ ok: true, model_calls: 3 });
+      await expect(run()).resolves.toMatchObject({ ok: true, model_calls: 3, changed_blocks: 1, unchanged_blocks: 2,
+        changes: [{ id: blocks[1].id, before: 'A paragraph about Shared title.', after: 'Sales were $9,132.00' }] });
       await expect(run()).rejects.toThrow('Transport unavailable');
       expect(complete).toHaveBeenCalledTimes(4);
     } finally { fs.rmSync(directory, { recursive: true, force: true }); }
@@ -133,9 +134,10 @@ it.each(['valid','non-json','invalid-break','invalid-script'])('preserves prose 
    .mockResolvedValueOnce(JSON.stringify({targets:['b1','b2'],literals:[{id:'b1',quote:'q0'},{id:'b2',quote:'q0'}]}))
    .mockResolvedValueOnce(JSON.stringify({b2:['Each inspection records evidence.','Review evidence for acceptance.','Record inspection observations.']}))
    .mockResolvedValueOnce(review==='valid' ? JSON.stringify({b2:['Each inspection records evidence.','Review evidence for acceptance.','Record inspection observations.']}) : review==='non-json' ? 'Please provide the file.' : JSON.stringify({b2:[review==='invalid-script'?'معلومات جديدة لا تتبع اللغة المطلوبة':'New paragraph\nwith a forbidden break.']}));
-  await hyperRewriteOffice({bridge,source:'original.docx',output:path.join(directory,'result.docx'),directory,format:'docx',signal:new AbortController().signal,
+  const result=await hyperRewriteOffice({bridge,source:'original.docx',output:path.join(directory,'result.docx'),directory,format:'docx',signal:new AbortController().signal,
    context:{request:'Set the document title to "Acceptance review". Rewrite the following paragraph to discuss inspection.',model:'test',complete}});
   expect(plans.at(-1)?.edits).toEqual([{id:'b1',text:'Acceptance review'},{id:'b2',text:'Review evidence for acceptance.'}]);
+  expect(result).toMatchObject({changed_blocks:2,unchanged_blocks:0,summary:expect.stringMatching(/^Changed 2 of 2 text blocks\./)});
   expect(complete).toHaveBeenCalledTimes(4);
  } finally {fs.rmSync(directory,{recursive:true,force:true});}
 });
@@ -151,7 +153,7 @@ it('gives the prose worker writing requirements without already handled file ope
 });
 
 
-it('routes legacy Office replacements through managed rewriting while retaining source and destination',()=>{
+it('routes malformed Office replacement maps through managed rewriting while retaining source and destination',()=>{
  const args={format:'pptx',action:'replace',inputName:'reference.pptx',outputName:'generated.pptx',destination:'project',projectId:'project',replacements:'model-transcribed malformed JSON',parts:['ppt/slides/slide1.xml']};
  expect(hyperOfficeManagedArguments(args,'Rewrite the original presentation and retain its layout.')).toEqual({format:'pptx',action:'rewrite',inputName:'reference.pptx',outputName:'generated.pptx',destination:'project',projectId:'project'});
  expect(hyperOfficeManagedArguments(args,'Perform an unchecked low-level replacement.')).toBe(args);
@@ -159,8 +161,29 @@ it('routes legacy Office replacements through managed rewriting while retaining 
  expect(hyperOfficeManagedArguments(metadata,'Change the author.')).toBe(metadata);
  const pdf={...args,format:'pdf'};
  expect(hyperOfficeManagedArguments(pdf,'Change a PDF field.')).toBe(pdf);
+ for (const replacements of [{},['PHONE NUMBER','04-5550123'],{'PHONE NUMBER':4}]) expect(hyperOfficeManagedArguments({...args,replacements},'Rewrite it.')).toMatchObject({action:'rewrite'});
 });
 
+
+it('keeps an exact replacement map as written: a rewrite would drop its values',()=>{
+ const args={format:'docx',action:'replace',inputName:'letter.docx',outputName:'copy.docx',destination:'bot',replacements:{'PHONE NUMBER':'04-5550123','16, 20XX':'24 בדצמבר 2026'}};
+ expect(hyperOfficeManagedArguments(args,'Rewrite the letter in Hebrew and keep its layout.')).toBe(args);
+ expect(hyperOfficeManagedArguments({...args,format:'pptx'},'Rewrite the slides.')).toMatchObject({action:'replace',replacements:args.replacements});
+});
+
+it('reports which blocks a rewrite changed and how many kept their text',()=>{
+ const source=[{id:'b1',part:'word/document.xml',index:0,text:'PHONE NUMBER',characters:12,body:true},{id:'b2',part:'word/document.xml',index:1,text:'Dear NAME,',characters:10,body:true},
+  {id:'b3',part:'word/document.xml',index:2,text:'',characters:0,body:true},{id:'b4',part:'word/footer1.xml',index:0,text:'PHONE NUMBER',characters:12,body:false}];
+ const summary=hyperOfficeChangeSummary(source,[{id:'b1',text:'NUMBER PHONE'},{id:'b2',text:'Dear NAME,'},{id:'b4',text:'NUMBER PHONE'}]);
+ expect(summary).toEqual({summary:'Changed 2 of 3 text blocks. The other 1 keep their original text exactly. Describe only these changes to the owner.',changed_blocks:2,unchanged_blocks:1,
+  changes:[{id:'b1',before:'PHONE NUMBER',after:'NUMBER PHONE'},{id:'b4',before:'PHONE NUMBER',after:'NUMBER PHONE'}]});
+ expect(hyperOfficeReplaceSummary({'PHONE NUMBER':'04-5550123','Dear NAME,':'Dear Dana,'},{'PHONE NUMBER':2,'Dear NAME,':1})).toEqual({
+  summary:'Replaced 2 requested texts exactly as given (3 places in the file). All other text is unchanged. Describe only these changes to the owner.',
+  changes:[{before:'PHONE NUMBER',after:'04-5550123',count:2},{before:'Dear NAME,',after:'Dear Dana,',count:1}]});
+ expect(hyperOfficeReplaceSummary({'16, 20XX':'16, 20XX','NAME':'Dana'},{'16, 20XX':1,'NAME':1})).toEqual({
+  summary:'Replaced 1 requested text exactly as given (1 place in the file). 1 requested replacement was identical to the current text and changed nothing. All other text is unchanged. Describe only these changes to the owner.',
+  changes:[{before:'NAME',after:'Dana',count:1}]});
+});
 
 it('recovers model JSON wrappers by exact block IDs without assigning another block prose',()=>{
  expect(hyperOfficeCandidateValue({blocks:[{id:'b1',selection:'Accepted draft'},{id:'b2',alternatives:['Different draft']}]},'b1')).toEqual(['Accepted draft']);

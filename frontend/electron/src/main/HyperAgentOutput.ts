@@ -15,14 +15,18 @@ export function hyperBotsStoredResult(tool: string, value: unknown): string {
   const text = hyperAgentEscapeJson(JSON.stringify(value ?? null) ?? 'null');
   if (text.length <= MAX_RESULT) return text;
   if (hyperBotIsFileTool(tool) && value && typeof value === 'object' && !Array.isArray(value)) {
-    const { file, files, fileCount, projectId, projectName } = value as Record<string, unknown>;
+    const { file, files, fileCount, projectId, projectName, changed } = value as Record<string, unknown>;
     const list = Array.isArray(files) ? files : [];
-    // Only a result that saved files is reduced to them; an inspection keeps its content below.
-    if (file !== undefined || list.length) {
+    // Only a result that saved files is reduced to them; an inspection keeps its content below. What an edit changed
+    // stays, or at least its summary, so the reply cannot describe more than the file holds.
+    const summary = changed && typeof changed === 'object' && typeof (changed as { summary?: unknown }).summary === 'string'
+      ? { summary: (changed as { summary: string }).summary } : undefined;
+    if (file !== undefined || list.length) for (const kept of [changed, summary]) {
       const compact = hyperAgentEscapeJson(JSON.stringify({
         ...(file !== undefined && { file }),
         ...(list.length && { files: list.slice(0, HYPER_BOT_REPLY_ATTACHMENTS), fileCount: typeof fileCount === 'number' ? fileCount : list.length }),
         ...(typeof projectId === 'string' && { projectId }), ...(typeof projectName === 'string' && { projectName }),
+        ...(kept !== undefined && { changed: kept }),
         truncated: `The full result (${text.length} characters) was shortened; every file listed in fileCount was saved.`,
       }));
       if (compact.length <= MAX_RESULT) return compact;
