@@ -229,7 +229,7 @@ export function hyperTheatreUserMessage(input: HyperAppRequest, data: HyperTheat
     : 'NEW APP: write the whole app, starting with the <app> header.';
   // What the app wrote reaches the model only as text the person could see.
   const errors = (input.errors ?? []).map(error => hyperTheatreVisibleText(error, HYPER_THEATRE_ERROR_CHARS)).filter(Boolean);
-  const focus = input.focus && { ...input.focus, text: hyperTheatreVisibleText(input.focus.text, 200) };
+  const focus = input.focus && { at: hyperTheatreVisibleText(input.focus.at, 200), tag: hyperTheatreVisibleText(input.focus.tag, 40), text: hyperTheatreVisibleText(input.focus.text, 200) };
   const payload = json({
     request: input.request, language, recentRequests: input.history?.slice(-5), linked: input.linked,
     assets: data.assets, textExtracts: data.textExtracts?.length ? data.textExtracts : undefined,

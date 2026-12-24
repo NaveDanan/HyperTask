@@ -47,6 +47,9 @@ describe('composer attachments', () => {
     const hidden = 'Oops' + '\u200b\u200c\u200d\u2060\ufeff\u202e\u{E0041}\uFE0F\u3164'.repeat(20) + '\n\t done';
     expect(hyperTheatreErrors([hidden])).toEqual(['Oops done']);
     expect(hyperTheatreErrors(['\u200b\u200b'])).toEqual([]);
+    expect(hyperTheatreErrors(['Oops' + '\u034F\u17B4\u17B5\u180B\u115F'.repeat(30) + ' done'])).toEqual(['Oops done']);
+    // Hebrew points stay; a stack of marks used to hide data is cut to two.
+    expect(hyperTheatreErrors(['שָׁלוֹם', 'a' + '\u0301'.repeat(40)])).toEqual(['שָׁלוֹם', 'a\u0301\u0301']);
   });
 });
 

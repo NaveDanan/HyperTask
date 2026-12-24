@@ -71,10 +71,11 @@ describe('user messages', () => {
     expect(text).toContain('"errors":["x is undefined"]');
   });
   it('sends the model only the error and focus text a person could see', () => {
-    const text = hyperTheatreUserMessage({ ...input, errors: ['x is not defined\u200b\u200c\u200d'.padEnd(300, '\u2060')], focus: { at: 'App.tsx:2', tag: 'p', text: 'Hi\u200bthere\u{E0041}' } }, {});
+    const text = hyperTheatreUserMessage({ ...input, errors: ['x is not defined\u200b\u200c\u200d'.padEnd(300, '\u2060')], focus: { at: 'App.tsx:2\u034F\u17B4', tag: 'p\u180B', text: 'Hi\u200bthere\u{E0041}' } }, {});
     expect(text).toContain('"errors":["x is not defined"]');
     expect(text).toContain('"Hithere"');
-    expect(text).not.toMatch(/[\u200b-\u200d\u2060]|\u{E0041}/u);
+    expect(text).not.toMatch(/\p{Default_Ignorable_Code_Point}/u);
+    expect(text).toContain('<p> "Hithere" at App.tsx:2.');
   });
   it('names the storage keys a revision must keep', () => {
     const text = hyperTheatreUserMessage(input, {}, { files: { 'App.tsx': 'x\n' }, keys: ['books', 'goal'] });
