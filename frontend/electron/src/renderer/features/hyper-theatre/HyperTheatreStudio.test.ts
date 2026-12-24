@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { hyperIsTheatreSource, hyperParseAppCode } from '@shared/HyperAppCode';
-import { HYPER_THEATRE_ERROR_LIMIT } from '@shared/HyperTheatre/HyperTheatreMessages';
+import { HYPER_THEATRE_ERROR_LIMIT, HYPER_THEATRE_FOCUS_CHARS } from '@shared/HyperTheatre/HyperTheatreMessages';
 import {
-  hyperTheatreErrors, hyperTheatreFocusLabel, hyperTheatreHueTrack, hyperTheatrePromote, hyperTheatreRestyle, hyperTheatreStack,
+  hyperTheatreErrors, hyperTheatreFocus, hyperTheatreFocusLabel, hyperTheatreHueTrack, hyperTheatrePromote, hyperTheatreRestyle, hyperTheatreStack,
   hyperTheatreStackStart, hyperTheatreStyle,
 } from './HyperTheatreStudio';
 
@@ -41,7 +41,21 @@ describe('composer attachments', () => {
     const errors = hyperTheatreErrors(['a', 'a', ' ', ...Array.from({ length: 9 }, (_, i) => String(i).repeat(900))]);
     expect(errors).toHaveLength(HYPER_THEATRE_ERROR_LIMIT);
     expect(errors[0]).toBe('a');
-    expect(Math.max(...errors.map(error => error.length))).toBe(500);
+    expect(Math.max(...errors.map(error => error.length))).toBe(200);
+  });
+  it('keeps only the Point text its chip shows in full', () => {
+    const focus = hyperTheatreFocus({ at: 'App.tsx:4', tag: 'button', text: 'Save\u034F changes' + ' x'.repeat(30) + ' saved data' });
+    expect(focus.text).toHaveLength(HYPER_THEATRE_FOCUS_CHARS);
+    expect(focus.text).not.toContain('saved data');
+    expect(hyperTheatreFocusLabel(focus)).toBe('App.tsx:4 · button "' + focus.text + '"');
+  });
+  it('keeps only the error text a person can see', () => {
+    const hidden = 'Oops' + '\u200b\u200c\u200d\u2060\ufeff\u202e\u{E0041}\uFE0F\u3164'.repeat(20) + '\n\t done';
+    expect(hyperTheatreErrors([hidden])).toEqual(['Oops done']);
+    expect(hyperTheatreErrors(['\u200b\u200b'])).toEqual([]);
+    expect(hyperTheatreErrors(['Oops' + '\u034F\u17B4\u17B5\u180B\u115F'.repeat(30) + ' done'])).toEqual(['Oops done']);
+    // Hebrew points stay; a stack of marks used to hide data is cut to two.
+    expect(hyperTheatreErrors(['שָׁלוֹם', 'a' + '\u0301'.repeat(40)])).toEqual(['שָׁלוֹם', 'a\u0301\u0301']);
   });
 });
 

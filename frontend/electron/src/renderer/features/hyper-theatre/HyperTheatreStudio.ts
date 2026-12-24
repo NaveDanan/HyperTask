@@ -2,17 +2,17 @@ import type { CSSProperties } from 'react';
 import { hyperParseAppCode } from '@shared/HyperAppCode';
 import type { HyperAppRequest } from '@shared/HyperApps';
 import { HYPER_THEATRE_DEFAULT_WORLD, type HyperTheatreWorldId } from '@shared/HyperTheatre/HyperTheatreContract';
-import { HYPER_THEATRE_ERROR_LIMIT } from '@shared/HyperTheatre/HyperTheatreMessages';
+import { HYPER_THEATRE_ERROR_CHARS, HYPER_THEATRE_ERROR_LIMIT, HYPER_THEATRE_FOCUS_CHARS, hyperTheatreVisibleText } from '@shared/HyperTheatre/HyperTheatreMessages';
 import { HYPER_THEATRE_WORLD } from '@shared/HyperTheatre/HyperTheatreWorlds';
 
 /** Pure studio helpers for HyperTheatre (hyper-app-code version 3) apps. No React, no runtime imports. */
 export type HyperTheatreFocus = NonNullable<HyperAppRequest['focus']>;
 
 /**
- * Whether a prompt can change a version 3 app. The app builder refuses them until the theatre director lands, so
- * until then the studio hides Point and Fix it and explains why the prompt is closed. The director sets this to true.
+ * Whether a prompt can change a version 3 app (the theatre director revises them). Switched off, the studio hides
+ * Point and Fix it and explains that the prompt is closed while world and color still change.
  */
-export const HYPER_THEATRE_REVISES: boolean = false;
+export const HYPER_THEATRE_REVISES: boolean = true;
 export interface HyperTheatreStyle { world: HyperTheatreWorldId; hue?: number }
 
 /** The art direction saved in a version 3 source. A missing world reads as 'paper'. */
@@ -37,7 +37,12 @@ export function hyperTheatreRestyle(source: string, change: { world?: HyperTheat
 }
 
 /** "App.tsx:31 · button "Add"" — the composer chip for a pointed element. */
-export function hyperTheatreFocusLabel(focus: HyperTheatreFocus, max = 40): string {
+/** What Point keeps of a picked element: only text the chip shows in full, since all of it goes with the request. */
+export function hyperTheatreFocus(picked: HyperTheatreFocus): HyperTheatreFocus {
+  return { at: hyperTheatreVisibleText(picked.at, 200), tag: hyperTheatreVisibleText(picked.tag, 40), text: hyperTheatreVisibleText(picked.text, HYPER_THEATRE_FOCUS_CHARS) };
+}
+
+export function hyperTheatreFocusLabel(focus: HyperTheatreFocus, max = HYPER_THEATRE_FOCUS_CHARS): string {
   const text = focus.text.replace(/\s+/g, ' ').trim();
   const short = text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text;
   return [focus.at, focus.tag].filter(Boolean).join(' · ') + (short ? ` "${short}"` : '');
@@ -45,8 +50,8 @@ export function hyperTheatreFocusLabel(focus: HyperTheatreFocus, max = 40): stri
 
 /** Clamp runtime errors to the request contract: at most HYPER_THEATRE_ERROR_LIMIT, 500 characters each. */
 export function hyperTheatreErrors(messages: readonly string[]): string[] {
-  const unique = [...new Set(messages.map(message => message.trim()).filter(Boolean))];
-  return unique.slice(0, HYPER_THEATRE_ERROR_LIMIT).map(message => message.slice(0, 500));
+  const unique = [...new Set(messages.map(message => hyperTheatreVisibleText(message, HYPER_THEATRE_ERROR_CHARS)).filter(Boolean))];
+  return unique.slice(0, HYPER_THEATRE_ERROR_LIMIT);
 }
 
 /** One mounted runtime. While a build streams, a second (`next`) layer loads hidden and replaces `shown` when ready. */

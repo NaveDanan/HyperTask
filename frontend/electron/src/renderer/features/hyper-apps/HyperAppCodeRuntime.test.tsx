@@ -230,3 +230,69 @@ describe('capability calls from the frame', () => {
     } finally { await t.unmount(); }
   });
 });
+it('keeps the frame when a revision starts streaming and reloads it when the app is writable again', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const container = document.createElement('div'); document.body.append(container);
+  const root = createRoot(container), channel = crypto.randomUUID();
+  const change = vi.fn(() => true);
+  const session = { data: { hyperCodeStorage: { habits: [{ id: 'one' }] } }, change, project: { tasks: [], projects: [], loading: false },
+    files: { files: [], loading: false, failed: false, add: vi.fn(), working: false } } as unknown as HyperAppSession;
+  const openSandbox = vi.fn(async () => ({ ok: true, value: { url: 'hyper-app://sandbox/' + channel, channel } }));
+  vi.stubGlobal('hypertask', { hyperApps: { openSandbox } });
+  const source = JSON.stringify({ format: 'hyper-app-code', version: 3, name: 'Habits', subtitle: '',
+    files: { 'App.tsx': 'export default function App() { return null; }\n' } });
+  const render = (writable: boolean) => act(async () => root.render(<HyperAppCodeRuntime source={source} session={{ ...session }} locale="en-US" streaming={!writable} writable={writable} />));
+  try {
+    await render(true);
+    const frame = container.querySelector('iframe')!, postMessage = vi.fn();
+    Object.defineProperty(frame, 'contentWindow', { value: { postMessage } });
+    const send = async (method: string, args = {}) => {
+      await act(async () => { dispatchEvent(new MessageEvent('message', { origin: 'null', source: frame.contentWindow,
+        data: { version: 1, channel, id: crypto.randomUUID(), method, args } })); await new Promise(resolve => setTimeout(resolve, 0)); });
+      return postMessage.mock.calls.at(-1)?.[0];
+    };
+    // The person saves another habit before the revision starts.
+    session.data = { hyperCodeStorage: { habits: [{ id: 'one' }, { id: 'two' }] } };
+    await render(true);
+    await render(false);
+    expect(openSandbox).toHaveBeenCalledOnce();
+    expect(container.querySelector('iframe')).toBe(frame);
+    // While the revision streams, the shown app reads the saved data and writes only to a draft.
+    expect((await send('storage.get', { key: 'habits' })).value).toEqual([{ id: 'one' }, { id: 'two' }]);
+    await send('storage.set', { key: 'habits', value: [] });
+    expect(change).not.toHaveBeenCalled();
+    expect((await send('storage.get', { key: 'habits' })).value).toEqual([]);
+    await render(true);
+    expect(openSandbox).toHaveBeenCalledTimes(2);
+  } finally { await act(async () => root.unmount()); container.remove(); }
+});
+it('fails a saved-data write that waited in the queue while a revision started', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const container = document.createElement('div'); document.body.append(container);
+  const root = createRoot(container), channel = crypto.randomUUID();
+  const change = vi.fn(() => true);
+  let open!: (value: unknown) => void;
+  const openProjectFile = vi.fn(() => new Promise(resolve => { open = resolve; }));
+  const session = { data: { hyperCodeStorage: { notes: 'a' } }, change, project: { tasks: [], projects: [], loading: false, project: { id: 'p1', name: 'P' } },
+    files: { files: [], loading: false, failed: false, add: vi.fn(), working: false } } as unknown as HyperAppSession;
+  const openSandbox = vi.fn(async () => ({ ok: true, value: { url: 'hyper-app://sandbox/' + channel, channel } }));
+  vi.stubGlobal('hypertask', { hyperApps: { openSandbox }, hyperBots: { openProjectFile } });
+  const source = JSON.stringify({ format: 'hyper-app-code', version: 1, name: 'Notes', subtitle: '', files: { 'index.html': '<main>Notes</main>' } });
+  const render = (writable: boolean) => act(async () => root.render(<HyperAppCodeRuntime source={source} session={{ ...session }} locale="en-US" streaming={!writable} writable={writable} />));
+  try {
+    await render(true);
+    const frame = container.querySelector('iframe')!, postMessage = vi.fn();
+    Object.defineProperty(frame, 'contentWindow', { value: { postMessage } });
+    const post = (id: string, method: string, args = {}) => act(async () => { dispatchEvent(new MessageEvent('message', { origin: 'null', source: frame.contentWindow,
+      data: { version: 1, channel, id, method, args } })); await new Promise(resolve => setTimeout(resolve, 0)); });
+    // Versions 1 and 2 answer in order, so the write waits behind a slow read of a project file.
+    const write = crypto.randomUUID();
+    await post(crypto.randomUUID(), 'project.read', { name: 'a.txt' });
+    await post(write, 'storage.set', { key: 'notes', value: 'b' });
+    expect(openProjectFile).toHaveBeenCalledOnce();
+    await render(false);
+    await act(async () => { open({ ok: false }); await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(change).not.toHaveBeenCalled();
+    expect(postMessage.mock.calls.map(call => call[0]).find(reply => reply.id === write)).toMatchObject({ ok: false });
+  } finally { await act(async () => root.unmount()); container.remove(); }
+});

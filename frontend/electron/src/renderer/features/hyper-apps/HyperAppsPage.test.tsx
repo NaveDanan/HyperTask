@@ -18,8 +18,8 @@ vi.mock('./useHyperAppProjects', () => ({
   useHyperAppProjects: (id: string) => ({ projects: [sample], project: id === sample.id ? sample : undefined, tasks: [] }),
 }));
 const sample = { id: 'a', name: 'Release planning' };
-// Whether a prompt can change a version 3 app (the theatre director). Tests switch it on to cover Point and Fix it.
-const director = vi.hoisted(() => ({ revises: false }));
+// Whether a prompt can change a version 3 app (the theatre director). One test switches it off to cover the closed prompt.
+const director = vi.hoisted(() => ({ revises: true }));
 vi.mock('@/features/hyper-theatre/HyperTheatreStudio', async original => ({
   ...await original<typeof import('@/features/hyper-theatre/HyperTheatreStudio')>(),
   get HYPER_THEATRE_REVISES() { return director.revises; },
@@ -497,7 +497,8 @@ it('keeps widget tools for widget apps', async () => {
   } finally { act(() => root.unmount()); }
 });
 
-it('plays a version 3 app on the theatre stage and restyles it without a prompt', async () => {
+it('plays a version 3 app on the theatre stage and restyles it without a prompt when revising is off', async () => {
+  director.revises = false;
   const key = savedApp(theatreSource());
   const { root, container, workspace, click, select, catalog } = mountBuilder();
   document.body.append(container);
@@ -514,13 +515,13 @@ it('plays a version 3 app on the theatre stage and restyles it without a prompt'
     workspace('A'); await click('Habit garden'); await settle();
     expect(container.querySelector('.ht-stage')).not.toBeNull();
     expect(container.querySelector('.ht-toolbar')).toBeNull();
-    // Until a prompt can change a version 3 app, a runtime error offers no repair that would fail.
+    // While a prompt cannot change a version 3 app, a runtime error offers no repair that would fail.
     await post({ type: 'hyper-theatre-error', message: 'habits.map is not a function', at: 'App.tsx:4' });
     expect(container.querySelector('.ht-fix')).toBeNull();
 
     await click('Edit app');
     expect(container.querySelector('.ha-composer textarea')).toBeNull();
-    expect(container.querySelector('.ht-closed')?.textContent).toContain('coming in a later update');
+    expect(container.querySelector('.ht-closed')?.textContent).toContain('turned off in this version');
     expect(container.querySelector('.ha-intro')?.textContent).toBe('Pick a world and a color above the app, then save.');
     expect(container.querySelector('.ht-point')).toBeNull();
     // A closed prompt asks no model endpoint for its catalog and offers no model controls.
@@ -554,11 +555,10 @@ it('plays a version 3 app on the theatre stage and restyles it without a prompt'
     expect(JSON.parse(JSON.parse(localStorage.getItem(key)!).source)).toMatchObject({ world: 'garden', hue: 200 });
     expect(JSON.parse(localStorage.getItem(key)!).projectId).toBe(sample.id);
     expect(build).not.toHaveBeenCalled();
-  } finally { act(() => root.unmount()); container.remove(); }
+  } finally { director.revises = true; act(() => root.unmount()); container.remove(); }
 });
 
-it('sends Point and Fix it with the next request once a prompt can change a version 3 app', async () => {
-  director.revises = true;
+it('sends Point and Fix it with the next request', async () => {
   const key = savedApp(theatreSource());
   const { root, container, workspace, click, finish } = mountBuilder();
   document.body.append(container);
@@ -598,7 +598,7 @@ it('sends Point and Fix it with the next request once a prompt can change a vers
     expect(container.querySelector('.ht-chip')).toBeNull();
     await click('Save app');
     expect(JSON.parse(JSON.parse(localStorage.getItem(key)!).source).world).toBe('garden');
-  } finally { director.revises = false; act(() => root.unmount()); container.remove(); }
+  } finally { act(() => root.unmount()); container.remove(); }
 });
 
 it.each([{ rows: 1 }, { rows: 0 }])('offers to save the app files before Delete when the files capability lists some ($rows)', async ({ rows }) => {

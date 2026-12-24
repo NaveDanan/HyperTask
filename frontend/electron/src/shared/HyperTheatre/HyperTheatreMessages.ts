@@ -2,6 +2,18 @@ import { z } from 'zod';
 
 /** HyperTheatre postMessage protocol between the studio host and the sandboxed app frame. */
 export const HYPER_THEATRE_ERROR_LIMIT = 5;
+/** Characters of a runtime error that Fix it shows in full and sends. */
+export const HYPER_THEATRE_ERROR_CHARS = 200;
+/** Characters of pointed-at text that the Point chip shows in full and sends. */
+export const HYPER_THEATRE_FOCUS_CHARS = 40;
+// Every default-ignorable code point (format controls, variation selectors, U+034F, U+17B4 and the like), private
+// use, unassigned and lone surrogates, and the blank braille cell: text a person cannot see.
+const INVISIBLE = /[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Co}\p{Cn}\p{Cs}\u2800]/gu;
+/** Text an app wrote, reduced to what a person sees: no invisible characters, at most two marks on a letter (Hebrew
+ *  points stay), spaces collapsed, at most `max` characters. */
+export function hyperTheatreVisibleText(text: string, max: number) {
+  return text.replace(INVISIBLE, '').replace(/(\p{M}{2})\p{M}+/gu, '$1').replace(/[\p{Cc}\p{Z}]+/gu, ' ').trim().slice(0, max);
+}
 const channel = z.string().min(1).max(100);
 
 /** Host to frame. */

@@ -60,8 +60,13 @@ export function HyperAppCodeRuntime({ source, session, locale, streaming, writab
   const color = useMemo(() => hyperParseAppCode(source).color, [source]);
   // Version 3 apps may ship their own app.json; it is not a kit manifest.
   const kit=useMemo(()=>{const app=hyperParseAppCode(source);return app.version===3?3:hyperAppKitManifest(app.files['app.json'])?2:1;},[source]);
-  const identity = useMemo(() => ({}), [source, locale, writable]);
-  const draft = useMemo(() => hyperAppPreviewStore(session.data), [identity]);
+  // Leaving writable (a revision starts streaming) keeps the frame and sends later writes to a fresh draft of the
+  // saved data; returning to writable reloads it, so draft writes never stay on screen.
+  const [phase, setPhase] = useState({ writable, generation: 0 });
+  if (phase.writable !== writable) setPhase({ writable, generation: phase.generation + (writable ? 1 : 0) });
+  const identity = useMemo(() => ({}), [source, locale, phase.generation]);
+  const draft = useMemo(() => hyperAppPreviewStore(session.data), [identity, writable]);
+  // Read through a ref: a new draft must not re-subscribe the bridge, or replies in flight on the kept frame are lost.
   const draftRef = useRef(draft); draftRef.current = draft;
   const kitRef = useRef(kit); kitRef.current = kit;
   const storage = useRef(session.data); storage.current = writable ? session.data : draft.data;
@@ -166,9 +171,13 @@ export function HyperAppCodeRuntime({ source, session, locale, streaming, writab
         void forward.call(read.request);
         return;
       }
-      const request = read.request;
+      const request = read.request, accepted = permission.current;
       const run = async () => {
         let reply: { ok: true; value: unknown } | { ok: false; error: string };
+        // A write accepted for the saved data must not land in a revision's draft (or the other way round) when it
+        // waited in the queue across the switch: it fails visibly instead.
+        if ((request.method === 'storage.set' || request.method === 'storage.delete') && permission.current !== accepted)
+          return answer(request.id, { ok: false, error: translate.current('hyperApps.storageFailed') });
         try { reply = { ok: true, value: await dispatch(request) }; }
         catch (reason) { reply = { ok: false, error: reason instanceof Error ? reason.message : translate.current('hyperApps.readFailed') }; }
         answer(request.id, reply);
