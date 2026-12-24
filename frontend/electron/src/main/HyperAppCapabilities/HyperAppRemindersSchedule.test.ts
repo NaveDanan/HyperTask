@@ -171,6 +171,19 @@ describe('schedule', () => {
     expect(shown).toEqual([expect.objectContaining({ missed: true, items: [expect.objectContaining({ key: 'due' })] })]);
   });
 
+  it('puts back what a stop during the file write kept from showing', async () => {
+    await schedule.set(account, entry(appA, 'due', now - 1000, { repeat: 'daily' }));
+    schedule.stop();
+    // Stops once the answer was read, while the file is being written.
+    const stopping: HyperAppRemindersSchedule = schedule = new HyperAppRemindersSchedule({
+      notify: notice => shown.push(notice), now: () => now, log: () => {}, allowed: async () => { setImmediate(() => stopping.stop()); return true; },
+    });
+    await schedule.start(account);
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(shown).toEqual([]);
+    expect(await schedule.list(account, appA)).toEqual([expect.objectContaining({ key: 'due', at: now - 1000 })]);
+  });
+
   it('does not let new reminders push back a check that is already waiting', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await schedule.set(account, entry(appA, 'waiting', now - 1000));
