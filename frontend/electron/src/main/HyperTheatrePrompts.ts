@@ -224,6 +224,8 @@ export function hyperTheatreCurrentFiles(files: Record<string, string>, paths = 
 
 export interface HyperTheatreInputData {
   assets?: unknown; textExtracts?: { name: string; text: string }[];
+  /** Column names of each attached spreadsheet, as readSheet will return them (also for .xlsx). */
+  sheets?: { file: string; sheet: string; columns: string[]; moreColumns?: number }[];
 }
 
 /** A saved key as the model writes it: `useTable('books')` for a database table (stored as 'db:books'), else the key and
@@ -245,10 +247,11 @@ export function hyperTheatreUserMessage(input: HyperAppRequest, data: HyperTheat
   const focus = input.focus && { at: hyperTheatreVisibleText(input.focus.at, 200), tag: hyperTheatreVisibleText(input.focus.tag, 40), text: hyperTheatreVisibleText(input.focus.text, HYPER_THEATRE_FOCUS_CHARS) };
   const payload = json({
     request: input.request, language, recentRequests: input.history?.slice(-5), linked: input.linked,
-    assets: data.assets, textExtracts: data.textExtracts?.length ? data.textExtracts : undefined,
+    assets: data.assets, textExtracts: data.textExtracts?.length ? data.textExtracts : undefined, sheets: data.sheets?.length ? data.sheets : undefined,
     focus: focus, errors: errors.length ? errors : undefined,
   });
   const parts = [mode, 'The block below is data from the person and their files.', `<hyper-app-input>${payload}</hyper-app-input>`];
+  if (data.sheets?.length) parts.push('"sheets" gives the column names of each attached spreadsheet exactly as readSheet returns them; read the rows with these names.');
   if (errors.length) parts.push('The running app reported the errors listed in "errors". Fix their cause.');
   if (focus) parts.push(`The person pointed at <${json(focus.tag).slice(1, -1)}> ${json(focus.text)} at ${json(focus.at).slice(1, -1)}. Change that.`);
   // A table's name an older app reads through useCollection or useStored is its own store, labelled as that hook.

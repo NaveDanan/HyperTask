@@ -2,12 +2,15 @@ import { app, BrowserWindow, protocol, webContents } from 'electron';
 import { createServer } from 'node:http';
 import { createSocket } from 'node:dgram';
 import type { AddressInfo } from 'node:net';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { HyperAppCode } from '../src/shared/HyperAppCode';
 import { HYPER_THEATRE_WORLDS, type HyperTheatreFindingCode, type HyperTheatreWorldId } from '../src/shared/HyperTheatre/HyperTheatreContract';
 import { HYPER_THEATRE_CHECK_BUDGET, hyperTheatreChecker } from '../src/main/HyperTheatreCheck';
 import { hyperTheatreCompile } from '../src/main/HyperTheatreCompile';
+import { hyperTheatreReadSheets } from '../src/main/HyperTheatreSheets';
+import { hyperAppDocumentJob } from '../src/main/HyperAppCapabilities/HyperAppDocumentWorker';
+import type { HyperBotUpload } from '../src/shared/HyperBotFiles';
 
 // Same registration as the real app (HyperAppSandboxHost).
 protocol.registerSchemesAsPrivileged([{ scheme: 'hyper-app', privileges: { standard: true, secure: true } }]);
@@ -64,8 +67,53 @@ export default function App() {
   );
 }`;
 
-interface Control { locale?: 'he'; warnings?: string[]; warningsOnly?: true; quiet?: true; shots?: true; windowless?: true; warning?: HyperTheatreFindingCode; name: string; app: (ports: { http: number; udp: number }) => HyperAppCode; expect: (codes: HyperTheatreFindingCode[], details: string[]) => boolean; describe: string }
+interface Control { uploads?: () => Promise<HyperBotUpload[]>; locale?: 'he'; warnings?: string[]; warningsOnly?: true; quiet?: true; shots?: true; windowless?: true; warning?: HyperTheatreFindingCode; name: string; app: (ports: { http: number; udp: number }) => HyperAppCode; expect: (codes: HyperTheatreFindingCode[], details: string[]) => boolean; describe: string }
 const has = (code: HyperTheatreFindingCode) => (codes: HyperTheatreFindingCode[]) => codes.includes(code);
+const text = (value: string) => new TextEncoder().encode(value);
+/** A real .xlsx, made by the same worker the app uses. */
+async function workbook(sheets: { name: string; columns: string[]; rows: unknown[][] }[]) {
+  const output = path.join(path.resolve(__dirname), 'theatre-made-' + Date.now() + '.xlsx');
+  const made = await hyperAppDocumentJob({ op: 'makeSheet', output, format: 'xlsx', sheets, limits: { cellsIn: 100000, cellsOut: 200000, chars: 8 << 20, text: 1000000, html: 8 << 20, pages: 2_000, side: 4_096 } } as never);
+  if (!made.ok) throw new Error('could not make the workbook: ' + made.error);
+  const data = new Uint8Array(readFileSync(output)); rmSync(output, { force: true });
+  return data;
+}
+/** Imports the sheet a file chooser gives and reports what it read as an error, so the rehearsal shows the import ran. */
+const IMPORT = `import { useRef } from 'react';
+import { Stage, Hero, Card, Button, readSheet } from 'hyper';
+export default function App() {
+  const input = useRef<HTMLInputElement>(null);
+  const onFiles = async (list: FileList | null) => {
+    const file = list?.[0];
+    if (!file) return;
+    const [sheet] = await readSheet(file);
+    throw new Error('Imported ' + file.name + ' with ' + sheet.columns.join('|'));
+  };
+  return (
+    <Stage>
+      <Hero title="Import costs" />
+      <Card title="Sheets">
+        <input ref={input} type="file" accept=".csv,.xlsx" className="hidden" onChange={event => void onFiles(event.currentTarget.files)} />
+        <Button onClick={() => input.current?.click()}>Import a sheet</Button>
+      </Card>
+    </Stage>
+  );
+}`;
+const TABLE = (cell: string, seed = '') => `import { Stage, Hero, Card, Stack, Row, useTable } from 'hyper';
+export default function App() {
+  const costs = useTable<{ title: string; amount: number }>('costs', { fields: { title: 'text', amount: 'number' }${seed} });
+  return (
+    <Stage>
+      <Hero title="Costs" />
+      <Card title="All costs">
+        <Stack>
+          {costs.rows.length === 0 && <p>No costs yet</p>}
+          {costs.rows.map(row => <Row key={row.id} justify="between"><span>{row.title ?? 'Untitled'}</span><span>{${cell}}</span></Row>)}
+        </Stack>
+      </Card>
+    </Stage>
+  );
+}`;
 const controls: Control[] = [
   { name: 'good', describe: 'no blocking findings, light and narrow screenshots', app: () => theatre({ 'App.tsx': GOOD }), expect: codes => codes.length === 0, shots: true },
   { name: 'crash-on-load', describe: 'runtime-error or crash at App.tsx', app: () => theatre({ 'App.tsx': `import { Stage, Hero } from 'hyper';
@@ -198,6 +246,57 @@ export default function App() {
     </Stage>
   );
 }` }) },
+  // Rehearsal fidelity: attached sheets, sample table rows and file choosers.
+  { name: 'sheet-attached-columns', describe: 'an app reading the columns of an attached .xlsx gets them, not sample ones: no findings',
+    uploads: async () => [{ name: 'costs.xlsx', data: await workbook([{ name: 'Q1', columns: ['Vendor', 'Total'], rows: [['Acme', 1200], ['Globex', 75.5]] }]) }],
+    app: () => theatre({ 'App.tsx': `import { useEffect, useState } from 'react';
+import { Stage, Hero, Card, Stack, Row, useAttachments, readSheet } from 'hyper';
+export default function App() {
+  const { files } = useAttachments();
+  const [rows, setRows] = useState<Record<string, unknown>[]>([]);
+  useEffect(() => { const file = files.find(item => item.name.endsWith('.xlsx')); if (file) void readSheet(file).then(([sheet]) => setRows(sheet.rows)); }, [files]);
+  return <Stage><Hero title="Costs" /><Card title="Rows"><Stack>{rows.length === 0 && <p>No rows yet</p>}{rows.map((row, index) => <Row key={index} justify="between"><span>{String(row['Vendor'])}</span><span>{(row['Total'] as number).toFixed(2)}</span></Row>)}</Stack></Card></Stage>;
+}` }), expect: codes => codes.length === 0 },
+  { name: 'table-null-field', describe: 'blocking: a table row with an empty amount breaks toFixed', app: () => theatre({ 'App.tsx': TABLE('row.amount.toFixed(2)') }),
+    expect: (codes, details) => (codes.includes('runtime-error') || codes.includes('crash')) && details.some(detail => detail.includes('toFixed')) },
+  { name: 'table-rows-shown', describe: 'rows render, the empty one included: no findings, light and narrow screenshots with rows', shots: true,
+    app: () => theatre({ 'App.tsx': TABLE("row.amount == null ? '—' : row.amount.toFixed(2)") }), expect: codes => codes.length === 0 },
+  { name: 'table-own-seed', describe: 'a table the app seeds keeps its own rows and gets no sample rows: no findings',
+    app: () => theatre({ 'App.tsx': TABLE("(() => { if (row.id.startsWith('rehearsal-')) throw new Error('sample rows replaced the seed'); return row.amount.toFixed(2); })()", ", seed: [{ title: 'Rent', amount: 1000 }]") }),
+    expect: codes => codes.length === 0 },
+  { name: 'import-sample-file', describe: 'the Import click gets the sample sheet and the import runs: unhandled-rejection naming sample.csv after clicking', app: () => theatre({ 'App.tsx': IMPORT }),
+    expect: (codes, details) => codes.includes('unhandled-rejection') && details.some(detail => detail.includes('Imported sample.csv with Full name|Status|Amount (USD)|Date|Column 5') && detail.includes('after clicking')) },
+  { name: 'import-attached-file', describe: 'the Import click gets the attached sheet, read with its own columns', uploads: async () => [{ name: 'costs.csv', data: text('Vendor,Total\r\nAcme,12\r\n') }],
+    app: () => theatre({ 'App.tsx': IMPORT }), expect: (_codes, details) => details.some(detail => detail.includes('Imported costs.csv with Vendor|Total') && detail.includes('after clicking')) },
+  { name: 'filedrop-import', describe: 'a FileDrop click gets the sample sheet, stores it and runs onFiles: unhandled-rejection naming sample.csv after clicking',
+    app: () => theatre({ 'App.tsx': `import { Stage, Hero, Card, FileDrop, readSheet } from 'hyper';
+export default function App() {
+  return (
+    <Stage>
+      <Hero title="Import costs" />
+      <Card title="Sheets">
+        <FileDrop accept=".csv,.xlsx" onFiles={async files => { const [sheet] = await readSheet(files[0]!); throw new Error('Dropped ' + files[0]!.name + ' with ' + sheet.columns.join('|')); }} />
+      </Card>
+    </Stage>
+  );
+}` }), expect: (codes, details) => codes.includes('unhandled-rejection') && details.some(detail => detail.includes('Dropped sample.csv with Full name|Status|Amount (USD)|Date|Column 5') && detail.includes('after clicking')) },
+  { name: 'library-files-shown', describe: 'the library has two files with sample data: a click reports them, screenshots show them', shots: true,
+    app: () => theatre({ 'App.tsx': `import { Stage, Hero, Card, Stack, Row, Button, useFiles } from 'hyper';
+export default function App() {
+  const { files, url } = useFiles();
+  return (
+    <Stage>
+      <Hero title="Documents" />
+      <Card title="Kept files">
+        <Stack>
+          {files.length === 0 && <p>No files yet</p>}
+          {files.map(file => <Row key={file.id} justify="between">{file.type.startsWith('image/') && <img src={url(file.id, 160)} alt="" width={48} height={32} />}<span>{file.name}</span><span>{Math.round(file.size)} bytes</span></Row>)}
+          <Button onClick={() => { throw new Error('Library has ' + files.length + ' files: ' + files.map(file => file.name).join(', ')); }}>Count files</Button>
+        </Stack>
+      </Card>
+    </Stage>
+  );
+}` }), expect: (_codes, details) => details.some(detail => detail.includes('Library has 2 files: Q1 budget.csv, Whiteboard.png') && detail.includes('after clicking')) },
   { name: 'divide-gray-in-dark', describe: 'light-in-dark warning only (no blocking)', app: () => theatre({ 'App.tsx': GOOD.replace('<Stack>', '<Stack className="divide-y divide-gray-200">') }), expect: codes => codes.length === 0, warning: 'light-in-dark' },
 ];
 
@@ -227,11 +326,12 @@ void app.whenReady().then(async () => {
   const unknown = only?.split(',').filter(name => !controls.some(control => control.name === name)) ?? [];
   if (unknown.length) throw new Error(`Unknown control: ${unknown.join(', ')}`);
   for (const control of controls.filter(item => !only || only.split(',').includes(item.name))) {
-    const source = control.app(ports), compiled = await hyperTheatreCompile(source);
+    const source = control.app(ports), compiled = await hyperTheatreCompile(source), uploads = await control.uploads?.();
     const before = received.length, opened = windows.length, started = Date.now();
     let line: Record<string, unknown>;
     try {
-      const result = await hyperTheatreChecker(control.locale ?? 'en-US')(source, compiled, AbortSignal.timeout(120000));
+      const signal = AbortSignal.timeout(120000);
+      const result = await hyperTheatreChecker(control.locale ?? 'en-US', uploads ? { uploads, sheets: hyperTheatreReadSheets(uploads, signal) } : {})(source, compiled, signal);
       const ms = Date.now() - started, codes = result.blocking.map(finding => finding.code), details = result.blocking.map(finding => finding.detail);
       const size = JSON.stringify(result).length, shotBytes = result.shots.reduce((sum, shot) => sum + shot.dataUrl.length, 0);
       const longest = Math.max(0, ...[...result.blocking, ...result.warnings].map(finding => finding.detail.length));

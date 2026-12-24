@@ -137,11 +137,21 @@ export const hyperAppDocuments = hyperAppContract({
   mock: {
     // Stand-ins for the checkers: the same shapes as the real methods, with a small sample sheet and document. The
     // sheet has headers like real ones (spaces, a made-up "Column 5"), so an app that stores rows unmapped fails here too.
-    'documents.readSheet': () => ({
-      sheets: [{ name: 'Sheet1', columns: ['Full name', 'Status', 'Amount (USD)', 'Date', 'Column 5'], rtl: false, rows: [
-        ['Dana Levi', 'Done', 1200, '2026-01-15', 'VIP'], ['Noam Cohen', 'Open', 340.5, '2026-02-01', null], ['Lior Ben-David', 'Done', 75, '2026-02-11', null],
-      ] }],
-    }),
+    // A file the person attached was read by the real worker before the rehearsal (HyperTheatreSheets.ts); its
+    // result, or the reason it was refused, is in `state.sheets`, found by the file's name and size.
+    'documents.readSheet': (args, state) => {
+      const data = args?.data, size = data && typeof data.size === 'number' ? data.size : -1, name = typeof args?.name === 'string' ? args.name : '';
+      const seeded: { name: string; size: number; sheets?: unknown; error?: string }[] = Array.isArray(state.sheets) ? state.sheets : [];
+      // A Blob without a name matches by size only when one attached sheet has that size.
+      const sized = seeded.filter(file => file.size === size);
+      const hit = sized.find(file => file.name === name) ?? (!name && sized.length === 1 ? sized[0] : undefined);
+      if (hit) return typeof hit.error === 'string' ? { hyperRefusal: hit.error } : { sheets: hit.sheets };
+      return {
+        sheets: [{ name: 'Sheet1', columns: ['Full name', 'Status', 'Amount (USD)', 'Date', 'Column 5'], rtl: false, rows: [
+          ['Dana Levi', 'Done', 1200, '2026-01-15', 'VIP'], ['Noam Cohen', 'Open', 340.5, '2026-02-01', null], ['Lior Ben-David', 'Done', 75, '2026-02-11', null],
+        ] }],
+      };
+    },
     'documents.makeSheet': args => {
       const first = args?.sheets?.[0];
       if (args?.format !== 'csv') return { data: new Blob(['PK\u0003\u0004'], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }) };

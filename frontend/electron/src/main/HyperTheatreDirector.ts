@@ -1,6 +1,7 @@
 import type { HyperAppBuildResult, HyperAppRequest } from '@shared/HyperApps';
 import type { HyperAgentEvent, HyperAgentEventPayload, HyperAgentPlanStatus } from '@shared/HyperAgent';
 import { hyperBotIsTextFile } from '@shared/HyperBotFiles';
+import { hyperAppFileTypeOf } from '@shared/HyperAppFileTypes';
 import { hyperAppCapabilityKeys } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
 import { hyperIsTheatreSource, hyperParseAppCode, type HyperAppCode } from '@shared/HyperAppCode';
 import {
@@ -16,6 +17,7 @@ import { hyperAppModelImage } from './HyperAppImages';
 import { hyperAppUploadAssets } from './HyperAppCheck';
 import { hyperTheatreCompile } from './HyperTheatreCompile';
 import { hyperTheatreChecker } from './HyperTheatreCheck';
+import { hyperTheatreReadSheets, hyperTheatreSheetColumns } from './HyperTheatreSheets';
 import { HyperAgentInfrastructureError } from './HyperAgentHarness';
 import {
   HyperTheatreReplyParser, hyperTheatreApply, hyperTheatreParseReply, HYPER_THEATRE_NAME_LIMIT,
@@ -38,6 +40,8 @@ export interface HyperTheatreBuildOptions {
 /** Draft, one continuation, four repairs, one polish. */
 export const HYPER_THEATRE_MAX_CALLS = 7;
 const MAX_REPAIRS = 4;
+/** Characters of each attached text file the model reads. */
+const TEXT_EXTRACT_CHARS = 16000;
 const DEADLINE_MS = 30 * 60 * 1000;
 const PLAN: Record<HyperTheatreLanguage, string[]> = {
   'en-US': ['Design', 'Write', 'Rehearse', 'Polish'],
@@ -103,7 +107,9 @@ export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperA
   const style = input.previous ? hyperParseAppCode(input.previous) : undefined;
   if (style && style.version !== 3) throw new Error('HyperTheatre revises only version 3 apps.');
   const previous = style && style.files['App.tsx'] !== HYPER_THEATRE_PLACEHOLDER ? style : undefined;
-  const check = checker ?? hyperTheatreChecker(language, { uploads: input.uploads, assets: input.assets, viewport: input.viewport });
+  // Attached spreadsheets, read once by the real worker: the model gets their column names, the rehearsal their rows.
+  const sheets = hyperTheatreReadSheets(input.uploads, signal);
+  const check = checker ?? hyperTheatreChecker(language, { uploads: input.uploads, assets: input.assets, viewport: input.viewport, sheets });
   const compile = options.compile ?? hyperTheatreCompile;
 
   const deadline = new AbortController();
@@ -272,12 +278,18 @@ export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperA
       } catch { run.throwIfAborted(); /* an uncompilable source without a schema has no known keys */ }
     }
     const textExtracts = input.uploads?.filter(file => hyperBotIsTextFile(file.name))
-      .map(file => ({ name: neutralizeHyperAgentTags(file.name), text: neutralizeHyperAgentTags(Buffer.from(file.data).toString('utf8').slice(0, 16000)) }));
+      .map(file => ({ name: neutralizeHyperAgentTags(file.name), text: neutralizeHyperAgentTags(Buffer.from(file.data).toString('utf8').slice(0, TEXT_EXTRACT_CHARS)) }));
+    // The rehearsal loads attached files (sheet rows, answered file choosers), and its screenshots go to the model only
+    // when it already has all of each: an image, or a text file within its text extract. Else there is no polish look.
+    const unseenUploads = (input.uploads ?? []).some(file => !hyperAppFileTypeOf(file.name).startsWith('image/')
+      && !(hyperBotIsTextFile(file.name) && file.data.byteLength <= TEXT_EXTRACT_CHARS));
     const uploads = hyperAppUploadAssets(input.uploads, input.assets);
+    const sheetColumns = hyperTheatreSheetColumns(await sheets).map(sheet => ({ ...sheet, file: neutralizeHyperAgentTags(sheet.file), sheet: neutralizeHyperAgentTags(sheet.sheet), columns: sheet.columns.map(neutralizeHyperAgentTags) }));
+    run.throwIfAborted();
     const images = uploads.filter(asset => asset.type.startsWith('image/')).map(asset => hyperAppModelImage(input.uploads!.find(file => file.name === asset.name)!, asset.dataUrl));
     const user: HyperBotsChatMessage = {
       role: 'user', images: images.length ? images : undefined,
-      content: hyperTheatreUserMessage(input, { textExtracts, assets: uploads.length ? uploads.map(({ dataUrl: _, ...info }) => ({ ...info, name: neutralizeHyperAgentTags(info.name) })) : undefined },
+      content: hyperTheatreUserMessage(input, { textExtracts, sheets: sheetColumns, assets: uploads.length ? uploads.map(({ dataUrl: _, ...info }) => ({ ...info, name: neutralizeHyperAgentTags(info.name) })) : undefined },
         previous && { files: previous.files, world: previous.world, keys: previousKeys.filter(key => !key.startsWith('_')), schema: previous.schema, plainKeys: [...previousPlain], tableKeys: [...previousTableKeys], budgetTokens: fileBudget }),
     };
     const start = previous ? previous.files : { 'App.tsx': HYPER_THEATRE_PLACEHOLDER };
@@ -324,8 +336,8 @@ export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperA
       if (candidate.score <= best.score) { best = candidate; header = head; }
     }
 
-    // One polish look at the rehearsal screenshots.
-    if (!best.result.blocking.length && limits?.vision && calls < HYPER_THEATRE_MAX_CALLS && best.result.shots.length) {
+    // One polish look at the rehearsal screenshots, when they show only what the model already has.
+    if (!best.result.blocking.length && limits?.vision && !unseenUploads && calls < HYPER_THEATRE_MAX_CALLS && best.result.shots.length) {
       plan(3, 'in_progress');
       try {
         const reply = await ask([{ role: 'system', content: system }, {

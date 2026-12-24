@@ -13,6 +13,7 @@ function debuggerFixture(oopif = false) {
     }
     if (method === 'Runtime.enable') emit('Runtime.executionContextCreated', { context: { id: 7, auxData: { frameId: 'app' } } }, session);
     if (method === 'Page.createIsolatedWorld') return { executionContextId: 42 };
+    if (method === 'DOM.describeNode') return { node: { nodeName: 'INPUT', attributes: ['type', 'file', 'ACCEPT', '.csv,.xlsx', 'class', 'hidden'] } };
     if (method === 'Runtime.evaluate') {
       if (params?.expression.endsWith('("controls",null)')) return { result: { value: [{ token: 1, control: 'Add expense' }, { token: 2, control: 'Delete all' }] } };
       if (params?.expression.endsWith('("point",1)')) return { result: { value: { x: 30, y: 45, dialog: false } } };
@@ -40,6 +41,47 @@ describe('trusted app interaction checks', () => {
       expect(fixture.command.mock.calls.filter(([method]) => method === 'Input.dispatchMouseEvent').map(([, params]) => params!.type)).toEqual(['mousePressed', 'mouseReleased']);
       expect(checker!.interactions).toEqual([{ control: 'Add expense', ok: true }]);
       checker!.close(); expect(fixture.cdp.isAttached()).toBe(false); expect(stop).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+  it('intercepts file choosers in the host and the app frame, and answers one with the chosen file under the control that opened it', async () => {
+    vi.useFakeTimers();
+    try {
+      const fixture = debuggerFixture(true), choose = vi.fn(async () => ['C:\\scratch\\0\\costs.csv']);
+      const checker = await HyperAppInteractionCheck.open(fixture.cdp, new AbortController().signal, vi.fn(), choose);
+      await checker!.bind();
+      const intercepted = fixture.command.mock.calls.filter(([method]) => method === 'Page.setInterceptFileChooserDialog');
+      expect(intercepted.map(([, params, session]) => [params, session])).toEqual([[{ enabled: true }, undefined], [{ enabled: true }, 'child-session']]);
+      // The click on "Add expense" opens a chooser; the import it starts throws.
+      const dispatch = fixture.command.getMockImplementation()!;
+      fixture.command.mockImplementation(async (method, params, session) => {
+        if (method === 'Input.dispatchMouseEvent' && params?.type === 'mouseReleased') fixture.emit('Page.fileChooserOpened', { frameId: 'app', mode: 'selectSingle', backendNodeId: 77 }, 'child-session');
+        if (method === 'DOM.setFileInputFiles') setTimeout(() => fixture.emit('Runtime.exceptionThrown', { exceptionDetails: { executionContextId: 7, exception: { description: 'Error: no Vendor column' } } }, 'child-session'), 300);
+        return dispatch(method, params, session);
+      });
+      const work = checker!.interact(); await vi.runAllTimersAsync(); await work;
+      expect(choose).toHaveBeenCalledWith({ accept: '.csv,.xlsx', multiple: false });
+      expect(fixture.command).toHaveBeenCalledWith('DOM.setFileInputFiles', { files: ['C:\\scratch\\0\\costs.csv'], backendNodeId: 77 }, 'child-session');
+      expect(checker!.issues().errors).toEqual([{ phase: 'interact', control: 'Add expense', detail: 'Error: no Vendor column' }]);
+      expect(checker!.interactions).toEqual([{ control: 'Add expense', ok: false }]);
+      checker!.close();
+    } finally { vi.useRealTimers(); }
+  });
+  it('leaves a chooser unanswered when nothing fits, and never fails the click', async () => {
+    vi.useFakeTimers();
+    try {
+      const fixture = debuggerFixture(), choose = vi.fn(async () => []);
+      const checker = await HyperAppInteractionCheck.open(fixture.cdp, new AbortController().signal, vi.fn(), choose);
+      await checker!.bind();
+      const dispatch = fixture.command.getMockImplementation()!;
+      fixture.command.mockImplementation(async (method, params, session) => {
+        if (method === 'Input.dispatchMouseEvent' && params?.type === 'mouseReleased') fixture.emit('Page.fileChooserOpened', { frameId: 'app', mode: 'selectMultiple', backendNodeId: 5 });
+        return dispatch(method, params, session);
+      });
+      const work = checker!.interact(); await vi.runAllTimersAsync(); await work;
+      expect(choose).toHaveBeenCalledWith({ accept: '.csv,.xlsx', multiple: true });
+      expect(fixture.command.mock.calls.some(([method]) => method === 'DOM.setFileInputFiles')).toBe(false);
+      expect(checker!.interactions).toEqual([{ control: 'Add expense', ok: true }]);
+      checker!.close();
     } finally { vi.useRealTimers(); }
   });
   it('captures native exceptions and console errors only from the app frame', async () => {
