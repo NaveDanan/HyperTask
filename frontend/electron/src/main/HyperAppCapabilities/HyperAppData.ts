@@ -1,11 +1,12 @@
 import { format } from 'date-fns';
 import { HyperAppError, type HyperAppCard, type HyperAppText } from '@shared/HyperAppCapabilities/HyperAppCapability';
-import { HYPER_APP_DATA_WRITE_GESTURE_MS, hyperAppData, type HyperAppDataChange, type HyperAppDataKind } from '@shared/HyperAppCapabilities/HyperAppDataContract';
+import { HYPER_APP_DATA_PAGE, HYPER_APP_DATA_WRITE_GESTURE_MS, hyperAppData, type HyperAppDataChange, type HyperAppDataKind } from '@shared/HyperAppCapabilities/HyperAppDataContract';
 import type { HyperContact } from '@shared/HyperProjectCollab';
 import { HyperBotsProjectCore } from '../HyperBotsProjectCore';
 import { HyperBotsProjectTasks, hyperAllDayLastDay } from '../HyperBotsProjectTasks';
 import { HyperBotsToolError } from '../HyperBotsRuntime';
 import { hyperAppDataDue } from './HyperAppDataDue';
+import { hyperAppDataStatuses } from './HyperAppDataStatus';
 import { hyperAppMain, type HyperAppCall, type HyperAppMain, type HyperAppServices } from './HyperAppMain';
 
 /** The HyperTask side the capability reads and writes through (HyperBotsProjectTasks, used as it is). */
@@ -15,7 +16,9 @@ export interface HyperAppDataBackend {
   workspace(signal: AbortSignal): Promise<string>;
   /** Due dates of board tasks, by row. */
   due(viewId: string, rowIds: string[], signal: AbortSignal): Promise<Map<string, string>>;
-  contacts(workspaceId: string, query?: string): Promise<HyperContact[]>;
+  /** The status columns of a task view (General's Kanban without one), and the column a new task lands in. */
+  statuses(viewId: string | undefined, signal: AbortSignal): Promise<{ names: string[]; todo?: string }>;
+  contacts(workspaceId: string): Promise<HyperContact[]>;
 }
 
 const DONE = new Set(['done', 'complete', 'completed', 'closed', 'resolved', 'finished']);
@@ -62,13 +65,42 @@ export function createHyperAppData(services: HyperAppServices, backendFor: (user
     return { backend, check };
   }
 
-  /** A project's task view (Kanban first, then Gantt) and calendar, or null when it is not a project of this workspace. */
-  async function projectViews(backend: HyperAppDataBackend, projectId: string, signal: AbortSignal) {
+  /**
+   * The projects of the workspace: for each, its task views (Kanbans, then Gantts) and calendars, and every project
+   * view's full name ("Launch / Kanban") so a card names the project and not only the view.
+   */
+  async function projectIndex(backend: HyperAppDataBackend, signal: AbortSignal) {
     const { projects } = await backend.tasks.listProjects({}, signal);
-    const project = projects.find(item => item.projectId === projectId);
-    if (!project) return null;
-    const of = (kind: string) => project.views.find(view => view.kind === kind)?.viewId;
-    return { tasks: of('board') ?? of('gantt'), calendar: of('calendar') };
+    const paths = new Map<string, string>(), byId = new Map<string, { tasks: string[]; calendars: string[] }>();
+    for (const project of projects) {
+      for (const view of project.views) paths.set(view.viewId, view.path);
+      const of = (kind: string) => project.views.filter(view => view.kind === kind).map(view => view.viewId);
+      byId.set(project.projectId, { tasks: [...of('board'), ...of('gantt')], calendars: of('calendar') });
+    }
+    return { paths, project: (id: string) => byId.get(id) ?? null };
+  }
+
+  /**
+   * Items of one project, gathered from each of its views in turn (one task can show in a Kanban and a Gantt of the same
+   * table, so a row is kept once), up to `want`.
+   */
+  async function gather<T extends { rowId: string }>(viewIds: string[], want: number, signal: AbortSignal, fetch: (viewId: string, offset: number) => Promise<{ items: T[]; nextOffset: number | null }>) {
+    const seen = new Set<string>(), items: (T & { viewId: string })[] = [];
+    for (const viewId of viewIds) {
+      let offset: number | null = 0;
+      while (offset !== null && items.length < want) {
+        const found: { items: T[]; nextOffset: number | null } = await fetch(viewId, offset).catch(error => {
+          signal.throwIfAborted();
+          // A view of the project that is locked or gone is left out; the others still answer.
+          if (error instanceof HyperBotsToolError && error.kind === 'refused') return { items: [], nextOffset: null };
+          throw error;
+        });
+        for (const item of found.items) if (!seen.has(item.rowId)) { seen.add(item.rowId); items.push({ ...item, viewId }); }
+        offset = found.nextOffset !== null && found.nextOffset > offset ? found.nextOffset : null;
+      }
+      if (items.length >= want) break;
+    }
+    return items;
   }
 
   async function read(args: { kind: HyperAppDataKind; query?: string; projectId?: string; from?: string; to?: string; offset?: number; limit?: number }, call: HyperAppCall) {
@@ -83,16 +115,29 @@ export function createHyperAppData(services: HyperAppServices, backendFor: (user
           break;
         }
         case 'contacts': {
-          const contacts = await backend.contacts(call.workspaceId, query);
-          // Work details only: personal email and phone, birthday, notes and links stay out.
-          result = page(contacts.map(contact => ({ id: contact.id, name: contact.displayName, email: contact.email, phone: contact.workPhone, company: contact.company, jobTitle: contact.jobTitle, department: contact.department })), offset, limit);
+          // Work details only: personal email and phone, birthday, notes, tags and links stay out, and a query only
+          // matches the details the app is given.
+          const needle = query?.trim().toLowerCase();
+          const contacts = (await backend.contacts(call.workspaceId)).map(contact => ({ id: contact.id, name: contact.displayName, email: contact.email, phone: contact.workPhone, company: contact.company, jobTitle: contact.jobTitle, department: contact.department }));
+          result = page(needle ? contacts.filter(contact => [contact.name, contact.email, contact.phone, contact.company, contact.jobTitle, contact.department].some(value => value?.toLowerCase().includes(needle))) : contacts, offset, limit);
           break;
         }
         case 'tasks': {
-          const viewId = args.projectId ? (await projectViews(backend, args.projectId, signal))?.tasks : undefined;
-          if (args.projectId && !viewId) { result = { items: [], nextOffset: null }; break; }
-          const found = await backend.tasks.search({ ...(viewId ? { viewId } : {}), ...(query ? { query } : {}), offset, limit }, signal, undefined, true);
-          const tasks = found.tasks.map(task => ({ ...task, viewId: ('viewId' in task && typeof task.viewId === 'string' ? task.viewId : found.viewId) ?? '' }));
+          let tasks: (Awaited<ReturnType<HyperAppDataBackend['tasks']['search']>>['tasks'][number] & { viewId: string })[], nextOffset: number | null;
+          if (args.projectId) {
+            // Every Kanban and Gantt of the project, read in turn and paged here.
+            const views = (await projectIndex(backend, signal)).project(args.projectId)?.tasks ?? [];
+            const all = await gather(views, offset + limit + 1, signal, async (viewId, at) => {
+              const found = await backend.tasks.search({ viewId, ...(query ? { query } : {}), offset: at, limit: HYPER_APP_DATA_PAGE }, signal, undefined, true);
+              return { items: found.tasks, nextOffset: found.nextOffset };
+            });
+            tasks = all.slice(offset, offset + limit);
+            nextOffset = all.length > offset + limit ? offset + limit : null;
+          } else {
+            const found = await backend.tasks.search({ ...(query ? { query } : {}), offset, limit }, signal, undefined, true);
+            tasks = found.tasks.map(task => ({ ...task, viewId: ('viewId' in task && typeof task.viewId === 'string' ? task.viewId : found.viewId) ?? '' }));
+            nextOffset = found.nextOffset;
+          }
           // Board tasks read their due column; Gantt tasks carry an end date already.
           const boards = new Map<string, string[]>();
           for (const task of tasks) if (!('endDate' in task)) boards.set(task.viewId, [...boards.get(task.viewId) ?? [], task.rowId]);
@@ -106,21 +151,33 @@ export function createHyperAppData(services: HyperAppServices, backendFor: (user
               projectId: args.projectId ?? ('project' in task ? (task.project as { id: string } | null)?.id ?? null : null),
               assignees: (task.assignees as { name: string }[]).map(person => person.name),
             })),
-            nextOffset: found.nextOffset,
+            nextOffset,
           };
           break;
         }
         case 'events': {
-          const viewId = args.projectId ? (await projectViews(backend, args.projectId, signal))?.calendar : undefined;
-          if (args.projectId && !viewId) { result = { items: [], nextOffset: null }; break; }
-          const found = await backend.tasks.searchEvents({ ...(viewId ? { viewId } : {}), ...(query ? { query } : {}), ...(args.from ? { start: args.from } : {}), ...(args.to ? { end: args.to } : {}), offset, limit }, signal);
+          const window = { ...(query ? { query } : {}), ...(args.from ? { start: args.from } : {}), ...(args.to ? { end: args.to } : {}) };
+          let events: (Awaited<ReturnType<HyperAppDataBackend['tasks']['searchEvents']>>['events'][number] & { viewId: string })[], nextOffset: number | null;
+          if (args.projectId) {
+            const views = (await projectIndex(backend, signal)).project(args.projectId)?.calendars ?? [];
+            const all = await gather(views, offset + limit + 1, signal, async (viewId, at) => {
+              const found = await backend.tasks.searchEvents({ viewId, ...window, offset: at, limit: HYPER_APP_DATA_PAGE }, signal);
+              return { items: found.events, nextOffset: found.nextOffset };
+            });
+            events = all.slice(offset, offset + limit);
+            nextOffset = all.length > offset + limit ? offset + limit : null;
+          } else {
+            const found = await backend.tasks.searchEvents({ ...window, offset, limit }, signal);
+            events = found.events.map(event => ({ ...event, viewId: ('viewId' in event && typeof event.viewId === 'string' ? event.viewId : found.viewId) ?? '' }));
+            nextOffset = found.nextOffset;
+          }
           result = {
-            items: found.events.map(event => ({
-              id: (('viewId' in event && typeof event.viewId === 'string' ? event.viewId : found.viewId) ?? '') + ':' + event.rowId,
+            items: events.map(event => ({
+              id: event.viewId + ':' + event.rowId,
               title: event.title, start: event.start ?? '', end: event.end ?? '', allDay: event.allDay,
               projectId: args.projectId ?? ('project' in event ? (event.project as { id: string } | null)?.id ?? null : null),
             })),
-            nextOffset: found.nextOffset,
+            nextOffset,
           };
           break;
         }
@@ -139,12 +196,31 @@ export function createHyperAppData(services: HyperAppServices, backendFor: (user
   async function plan(changes: HyperAppDataChange[], call: HyperAppCall): Promise<{ card: HyperAppCard; prepared: Prepared }> {
     const { backend } = await open(call);
     const signal = call.signal, plans: Plan[] = [], failed: Prepared['failed'] = [], rows: NonNullable<HyperAppCard['rows']> = [];
-    const views = new Map<string, Awaited<ReturnType<typeof projectViews>>>();
-    const project = async (id: string) => { if (!views.has(id)) views.set(id, await projectViews(backend, id, signal)); return views.get(id); };
+    let indexed: ReturnType<typeof projectIndex> | undefined;
+    const projects = () => indexed ??= projectIndex(backend, signal);
+    // A project view is named with its project ("Launch / Kanban"); General keeps the name the binding gives it.
+    const where = async (viewId: string | undefined, destination: string) => (viewId && (await projects()).paths.get(viewId)) || destination;
+    const columns = new Map<string, Promise<{ names: string[]; todo?: string }>>();
+    /**
+     * The status written, exactly as the board names it, so the card and the task agree: an exact column name (any
+     * case or spacing), 'No status' to clear, or on a new task the column HyperTask would pick by itself.
+     */
+    const statusFor = async (viewId: string | undefined, status: string | undefined, creating: boolean) => {
+      if (status !== undefined && statusKey(status) === 'nostatus') return { write: status, cleared: true };
+      if (!status && !creating) return undefined;
+      let known = columns.get(viewId ?? '');
+      if (!known) { known = backend.statuses(viewId, signal); columns.set(viewId ?? '', known); }
+      const { names, todo } = await known;
+      if (!status) return todo ? { write: todo, cleared: false } : undefined;
+      const name = names.find(option => statusKey(option) === statusKey(status));
+      if (!name) throw new HyperAppError('invalid');
+      return { write: name, cleared: false };
+    };
+    const statusRow = (status: { write: string; cleared: boolean } | undefined) => !status ? [] : [status.cleared ? { label: key('field.statusCleared'), value: '—' } : { label: key('field.status'), value: status.write }];
     for (const [index, change] of changes.entries()) {
       try {
         if (change.type === 'event.create') {
-          const viewId = change.projectId ? (await project(change.projectId))?.calendar : undefined;
+          const viewId = change.projectId ? (await projects()).project(change.projectId)?.calendars[0] : undefined;
           if (change.projectId && !viewId) throw new HyperAppError('notFound');
           const allDay = change.allDay ?? false;
           // The end is fixed here (one hour later, or the same day), so the card shows the end that is stored. createEvent
@@ -152,29 +228,30 @@ export function createHyperAppData(services: HyperAppServices, backendFor: (user
           const event = { title: change.title, start: change.start, end: change.end ?? new Date(Date.parse(change.start) + (allDay ? 0 : 3_600_000)).toISOString(), allDay, ...(change.description !== undefined ? { description: change.description } : {}) };
           const binding = await backend.tasks.bindEvent({ ...(viewId ? { viewId } : {}), ...event }, signal);
           const shown = hyperAllDayLastDay(event);
-          rows.push({ label: key('row.newEvent', { to: binding.destination }), value: change.title });
+          rows.push({ label: key('row.newEvent', { to: await where(viewId, binding.destination) }), value: change.title });
           if (allDay) rows.push({ label: key('field.day'), value: when(shown.start, true) + (Date.parse(shown.end) > Date.parse(shown.start) ? ' – ' + when(shown.end, true) : '') });
           else rows.push({ label: key('field.start'), value: when(shown.start, false) }, { label: key('field.end'), value: when(shown.end, false) });
           if (change.description) rows.push({ label: key('field.description'), value: change.description });
           plans.push({ index, change, fingerprint: binding.fingerprint, write: { ...(viewId ? { viewId } : {}), ...event } });
         } else if (change.type === 'task.create') {
-          const viewId = change.projectId ? (await project(change.projectId))?.tasks : undefined;
+          const viewId = change.projectId ? (await projects()).project(change.projectId)?.tasks[0] : undefined;
           if (change.projectId && !viewId) throw new HyperAppError('notFound');
-          const write = { ...(viewId ? { viewId } : {}), title: change.title, ...(change.description ? { description: change.description } : {}), ...(change.status ? { status: change.status } : {}) };
+          const status = await statusFor(viewId, change.status, true);
+          const write = { ...(viewId ? { viewId } : {}), title: change.title, ...(change.description ? { description: change.description } : {}), ...(status ? { status: status.write } : {}) };
           const binding = await backend.tasks.bind(write, signal);
-          rows.push({ label: key('row.newTask', { to: binding.destination }), value: change.title });
-          if (change.status) rows.push({ label: key('field.status'), value: change.status });
+          rows.push({ label: key('row.newTask', { to: await where(viewId, binding.destination) }), value: change.title }, ...statusRow(status));
           if (change.description) rows.push({ label: key('field.description'), value: change.description });
           plans.push({ index, change, fingerprint: binding.fingerprint, viewId, write });
         } else {
           const { viewId, rowId } = splitId(change.id);
           if (!rowId) throw new HyperAppError('notFound');
-          const write = { viewId, rowId, ...(change.title !== undefined ? { title: change.title } : {}), ...(change.description !== undefined ? { description: change.description } : {}), ...(change.status ? { status: change.status } : {}) };
+          const status = await statusFor(viewId, change.status, false);
+          const write = { viewId, rowId, ...(change.title !== undefined ? { title: change.title } : {}), ...(change.description !== undefined ? { description: change.description } : {}), ...(status ? { status: status.write } : {}) };
           const binding = await backend.tasks.bind(write, signal);
           const existing = binding.card?.find(row => row.label === 'Existing task')?.value ?? '';
-          rows.push({ label: key('row.editTask', { to: binding.destination }), value: existing });
+          rows.push({ label: key('row.editTask', { to: await where(viewId, binding.destination) }), value: existing });
           if (change.title !== undefined) rows.push({ label: key('field.newTitle'), value: change.title });
-          if (change.status) rows.push({ label: key('field.status'), value: change.status });
+          rows.push(...statusRow(status));
           if (change.description !== undefined) rows.push(change.description ? { label: key('field.description'), value: change.description } : { label: key('field.descriptionCleared'), value: '—' });
           plans.push({ index, change, fingerprint: binding.fingerprint, viewId, rowId, write });
         }
@@ -263,5 +340,6 @@ export const hyperAppDataMain = hyperAppMain(hyperAppData, services => createHyp
   tasks: new HyperBotsProjectTasks(services.request, userKey, { currentSpace: services.currentSpace }),
   workspace: signal => new HyperBotsProjectCore(services.request, userKey, signal).pin(),
   due: (viewId, rowIds, signal) => hyperAppDataDue(new HyperBotsProjectCore(services.request, userKey, signal), viewId, rowIds),
-  contacts: (workspaceId, query) => services.contacts(workspaceId, query),
+  statuses: (viewId, signal) => hyperAppDataStatuses(new HyperBotsProjectCore(services.request, userKey, signal), viewId),
+  contacts: workspaceId => services.contacts(workspaceId),
 })));

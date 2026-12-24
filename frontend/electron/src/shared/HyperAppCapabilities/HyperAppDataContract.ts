@@ -51,8 +51,8 @@ export const hyperAppData = hyperAppContract({
   },
   concurrency: 2,
   manifest: [
-    { name: 'useHyperTasks', signature: 'useHyperTasks({query?, projectId?}?): {items: {id, title, status, done, due, projectId, assignees: string[]}[], ready, blocked, reload()} (the person\'s HyperTask tasks)' },
-    { name: 'useHyperEvents', signature: 'useHyperEvents({from, to}): {items: {id, title, start, end, allDay, projectId}[], ready, blocked, reload()} (calendar events between two dates)' },
+    { name: 'useHyperTasks', signature: 'useHyperTasks({query?, projectId?}?): {items: {id, title, status, done, due, projectId, assignees: string[]}[], ready, blocked, reload()} (the person\'s HyperTask tasks, at most 500)' },
+    { name: 'useHyperEvents', signature: 'useHyperEvents({from, to}): {items: {id, title, start, end, allDay, projectId}[], ready, blocked, reload()} (calendar events between two dates, at most 500)' },
     { name: 'useHyperProjects', signature: 'useHyperProjects(): {items: {id, name}[], ready, blocked, reload()}' },
     { name: 'useHyperContacts', signature: 'useHyperContacts(query?): {items: {id, name, email, phone, company, jobTitle, department}[], ready, blocked, reload()}' },
     { name: 'addTasks', signature: 'addTasks({title, description?, status?, projectId?}[]): Promise<number> (asks the person to confirm; resolves the number added)' },
@@ -61,10 +61,11 @@ export const hyperAppData = hyperAppContract({
   ],
   prompt: [
     "HyperTask data (the person's own tasks, calendar, projects and contacts; the host asks the person, so never write permission screens):",
-    '- Read with `useHyperTasks({query?, projectId?})`, `useHyperEvents({from, to})`, `useHyperProjects()`, `useHyperContacts(query?)`. Each gives `{items, ready, blocked, reload}`. Show a loading state until `ready`; if `blocked`, show an Empty state that explains the app needs access. Items update by themselves after a write.',
+    '- Read with `useHyperTasks({query?, projectId?})`, `useHyperEvents({from, to})`, `useHyperProjects()`, `useHyperContacts(query?)`. Each gives `{items, ready, blocked, reload}` with at most 500 items, so narrow with `query`, `projectId` or dates. Pass dates that stay the same between renders (not a fresh `new Date()` with seconds). Show a loading state until `ready`; if `blocked`, show an Empty state that explains the app needs access. Items update by themselves after a write.',
     '- Write with `addTasks([...])`, `updateTask(id, patch)`, `addEvents([...])`, only from a button click. The person confirms every write, so batch related items into one call (at most 25). They never throw: they resolve the number added (0 when refused) or false.',
     '- There is no delete. Never copy HyperTask items into useCollection; read them with the hooks. `useProjectTasks()` is only for the project linked to the app.',
-    '- Dates for events are ISO strings or Date objects. Titles are one line; plain text only.',
+    "- `status` must be the name of a column the task's board already has, as `useHyperTasks` shows it (for example 'To Do', 'Doing', 'Done'); 'No status' clears it. Any other status is not written.",
+    '- Dates for events are ISO strings, `YYYY-MM-DD` days or Date objects. Titles are one line; plain text only.',
   ].join('\n'),
   aliases: {
     useTasks: 'useHyperTasks', useHyperTask: 'useHyperTasks', useEvents: 'useHyperEvents', useCalendar: 'useHyperEvents', useCalendarEvents: 'useHyperEvents',

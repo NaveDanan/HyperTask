@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { overlay } from '../HyperTheatreOverlayStore';
-import { addEvents, addTasks, updateTask, useHyperContacts, useHyperTasks } from './HyperAppSdkData';
+import { addEvents, addTasks, updateTask, useHyperContacts, useHyperEvents, useHyperTasks } from './HyperAppSdkData';
 
 /** A stand-in for the app client's bridge: `invoke` answers with `answer`, `on` keeps listeners. */
 const listeners = new Map<string, (data: unknown) => void>();
@@ -48,18 +48,55 @@ it('says when a write was only simulated while editing', async () => {
   invoke.mockResolvedValue({ applied: [{ index: 0, id: 'draft:0' }], failed: [], simulated: true });
   expect(await addEvents([{ title: 'Review', start: '2027-01-04', end: '2027-01-03' }, { title: 'No date' }])).toBe(1);
   const change = invoke.mock.calls[0]![1].changes[0];
-  // A day is local midnight; an end before the start is dropped.
-  expect(change).toEqual({ type: 'event.create', title: 'Review', start: new Date(2027, 0, 4).toISOString() });
+  // A day is local midnight, sent with this computer's offset so the day stays the same; an end before the start is dropped.
+  expect(change).toEqual({ type: 'event.create', title: 'Review', start: expect.stringMatching(/^2027-01-04T00:00:00\.000[+-]\d{2}:\d{2}$/) });
+  expect(Date.parse(change.start)).toBe(new Date(2027, 0, 4).getTime());
   expect(toasts()).toEqual(['The app is being edited, so nothing was changed in HyperTask.', 'Some changes could not be made: 1.']);
 });
 
-async function mount(hook: () => unknown) {
+it('says what was left out when a later batch is refused after earlier ones were made', async () => {
+  invoke.mockResolvedValueOnce({ applied: Array.from({ length: 25 }, (_, index) => ({ index, id: 'v:' + index })), failed: [] }).mockRejectedValueOnce(refusal('denied'));
+  expect(await addTasks(Array.from({ length: 30 }, () => ({ title: 'A' })))).toBe(25);
+  expect(toasts()).toEqual(['Some changes could not be made: 5.']);
+});
+
+async function mount<P>(hook: (props: P) => unknown, props: P = undefined as P) {
   let value: any;
-  function Probe() { value = hook(); return null; }
+  function Probe(current: { props: P }) { value = hook(current.props); return null; }
   const root = createRoot(document.body.appendChild(document.createElement('div')));
-  await act(async () => root.render(<Probe />));
-  return { get value() { return value; }, unmount: () => act(async () => root.unmount()) };
+  await act(async () => root.render(<Probe props={props} />));
+  return {
+    get value() { return value; },
+    rerender: (next: P) => act(async () => root.render(<Probe props={next} />)),
+    unmount: () => act(async () => root.unmount()),
+  };
 }
+
+it('starts again from empty for another query, so old items never answer a new one', async () => {
+  let release!: (value: unknown) => void;
+  invoke.mockResolvedValueOnce({ items: [{ id: 'a:1', title: 'Report' }], nextOffset: null }).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+  const probe = await mount((query: string) => useHyperTasks({ query }), 'report' as string);
+  await act(async () => { await vi.waitFor(() => expect(probe.value.ready).toBe(true)); });
+  await probe.rerender('invoice');
+  expect(probe.value).toMatchObject({ items: [], ready: false, blocked: false });
+  await act(async () => { release({ items: [{ id: 'a:2', title: 'Invoice' }], nextOffset: null }); });
+  expect(probe.value).toMatchObject({ items: [{ id: 'a:2' }], ready: true });
+  await probe.unmount();
+});
+
+it('does not read again when a window made from the current time moves by seconds', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(new Date(2027, 0, 4, 10, 0, 5));
+    invoke.mockResolvedValue({ items: [], nextOffset: null });
+    const probe = await mount(() => useHyperEvents({ from: new Date(), to: new Date(Date.now() + 86_400_000) }));
+    vi.setSystemTime(new Date(2027, 0, 4, 10, 0, 40));
+    await probe.rerender(undefined);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(Date.parse(invoke.mock.calls[0]![1].from)).toBe(new Date(2027, 0, 4, 10, 0).getTime());
+    await probe.unmount();
+  } finally { vi.useRealTimers(); }
+});
 
 it('reads every page, and reloads after a write from any window of the app', async () => {
   invoke.mockImplementation(async (_method: string, args: { offset: number }) => args.offset === 0

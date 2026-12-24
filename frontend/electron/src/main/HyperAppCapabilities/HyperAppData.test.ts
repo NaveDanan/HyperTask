@@ -20,22 +20,31 @@ const contact = {
   birthday: '1990-01-01', links: [], tags: [], avatarUrl: '', source: 'manual', favorite: false, notes: 'private note', createdBy: '', createdAt: '', updatedAt: '', projectIds: [],
 };
 
+// One task shows in both the Kanban and the Gantt of the project (the same table); the Gantt has one more.
+const projectTasks: Record<string, object[]> = {
+  board1: [{ rowId: 'r1', title: 'Board task', description: '', status: 'Done', assignees: [] }],
+  gantt1: [{ rowId: 'r1', title: 'Board task', description: '', status: 'Done', assignees: [], startDate: null, endDate: null }, { rowId: 'r3', title: 'Timeline task', description: '', status: null, assignees: [], startDate: '2027-02-01', endDate: '2027-02-03' }],
+};
+
 function fakeBackend() {
   let workspace = 'w';
   const backend = {
     setWorkspace: (value: string) => { workspace = value; },
     workspace: vi.fn(async () => workspace),
     due: vi.fn(async (_viewId: string, rowIds: string[]) => new Map(rowIds.map(rowId => [rowId, '2027-01-05']))),
-    contacts: vi.fn(async () => [contact]),
+    contacts: vi.fn(async (_workspaceId: string) => [contact, { ...contact, id: 'c2', displayName: 'Avi Cohen', email: 'avi@work.example', personalEmail: 'boss@home.example', tags: ['boss'], company: 'Other', department: 'Sales', jobTitle: 'Lead' }]),
+    statuses: vi.fn(async (_viewId: string | undefined): Promise<{ names: string[]; todo?: string }> => ({ names: ['To Do', 'Doing', 'Done'], todo: 'To Do' })),
     tasks: {
-      search: vi.fn(async () => ({
+      search: vi.fn(async (input: { viewId?: string }) => input.viewId ? { viewId: input.viewId, nextOffset: null, tasks: (projectTasks[input.viewId] ?? []).map(task => ({ ...task })) } : ({
         viewId: 'general', nextOffset: 2, tasks: [
           { rowId: 'r1', title: 'Board task', description: 'not for apps', status: 'Done', assignees: [{ name: 'Dana', email: 'd@x' }], viewId: 'board1', project: { id: 'p1', name: 'Finance' }, generalOwn: false },
           { rowId: 'r2', title: 'Gantt task', description: '', status: null, assignees: [], startDate: '2027-01-01', endDate: '2027-01-09', viewId: 'gantt1', project: null, generalOwn: true },
         ],
       })),
       searchEvents: vi.fn(async () => ({ viewId: 'cal', nextOffset: null, events: [{ rowId: 'e1', title: 'Meet', description: 'x', start: '2027-01-01T09:00:00.000Z', end: '2027-01-01T10:00:00.000Z', allDay: false, viewId: 'cal', project: null, generalOwn: true }] })),
-      listProjects: vi.fn(async () => ({ projects: [{ projectId: 'p1', name: 'Finance', path: 'Finance', views: [{ viewId: 'cal1', kind: 'calendar', path: '' }, { viewId: 'board1', kind: 'board', path: '' }] }] })),
+      listProjects: vi.fn(async () => ({ projects: [{ projectId: 'p1', name: 'Finance', path: 'Finance', views: [
+        { viewId: 'cal1', kind: 'calendar', path: 'Finance / Calendar' }, { viewId: 'gantt1', kind: 'gantt', path: 'Finance / Timeline' }, { viewId: 'board1', kind: 'board', path: 'Finance / Kanban' },
+      ] }] })),
       bind: vi.fn(async (input: { viewId?: string; rowId?: string }) => {
         if (input.rowId === 'gone') throw new HyperBotsToolError('refused', 'That task is no longer in the selected view.');
         return { destination: input.viewId ? 'Finance · Kanban' : 'General / Hyper-Kanban', fingerprint: 'fp-' + (input.viewId ?? 'general') + (input.rowId ? ':' + input.rowId : ''), ...(input.rowId ? { card: [{ label: 'Existing task', value: 'Old title' }] } : {}) };
@@ -116,14 +125,17 @@ describe('data.read', () => {
     expect(t.backend.tasks.listProjects).not.toHaveBeenCalled();
   });
 
-  it('gives contacts only their work details', async () => {
+  it('gives contacts only their work details, and searches only those', async () => {
     const t = setup();
     const reply = t.call('data.read', { kind: 'contacts', query: 'dana' });
     await t.answer('allow');
     const value = (await reply as { value: { items: object[] } }).value;
     expect(value.items).toEqual([{ id: 'c1', name: 'Dana Levi', email: 'dana@work.example', phone: '03-555', company: 'Example', jobTitle: 'Controller', department: 'Finance' }]);
     expect(JSON.stringify(value)).not.toMatch(/home|050|1990|private|TLV/);
-    expect(t.backend.contacts).toHaveBeenCalledWith('w', 'dana');
+    expect(t.backend.contacts).toHaveBeenCalledWith('w');
+    // A personal email or a tag is not searched: an app cannot learn it by asking.
+    expect(await t.call('data.read', { kind: 'contacts', query: 'boss' })).toMatchObject({ value: { items: [], nextOffset: null } });
+    expect(await t.call('data.read', { kind: 'contacts', query: 'SALES' })).toMatchObject({ value: { items: [{ id: 'c2' }] } });
   });
 
   it('pages projects and reads a project through its own views', async () => {
@@ -131,10 +143,14 @@ describe('data.read', () => {
     const reply = t.call('data.read', { kind: 'projects', limit: 1 });
     await t.answer('allow');
     expect(await reply).toMatchObject({ value: { items: [{ id: 'p1', name: 'Finance' }], nextOffset: null } });
+    // Every Kanban and Gantt of the project, Kanbans first, each task once.
     const tasks = t.call('data.read', { kind: 'tasks', projectId: 'p1' });
     await t.answer('allow', 2);
-    expect(await tasks).toMatchObject({ ok: true, value: { items: [{ projectId: 'p1' }, { projectId: 'p1' }] } });
-    expect(t.backend.tasks.search).toHaveBeenLastCalledWith(expect.objectContaining({ viewId: 'board1' }), expect.anything(), undefined, true);
+    expect(await tasks).toMatchObject({ ok: true, value: { items: [{ id: 'board1:r1', projectId: 'p1', due: '2027-01-05' }, { id: 'gantt1:r3', projectId: 'p1', due: '2027-02-03' }], nextOffset: null } });
+    expect(t.backend.tasks.search).toHaveBeenCalledWith(expect.objectContaining({ viewId: 'board1' }), expect.anything(), undefined, true);
+    expect(t.backend.tasks.search).toHaveBeenCalledWith(expect.objectContaining({ viewId: 'gantt1' }), expect.anything(), undefined, true);
+    expect(await t.call('data.read', { kind: 'tasks', projectId: 'p1', limit: 1 })).toMatchObject({ value: { items: [{ id: 'board1:r1' }], nextOffset: 1 } });
+    expect(await t.call('data.read', { kind: 'tasks', projectId: 'p1', offset: 1, limit: 1 })).toMatchObject({ value: { items: [{ id: 'gantt1:r3' }], nextOffset: null } });
     expect(await t.call('data.read', { kind: 'tasks', projectId: 'unknown' })).toEqual({ ok: true, blobs: [], value: { items: [], nextOffset: null } });
   });
 
@@ -176,7 +192,8 @@ describe('data.write', () => {
       { label: { key: 'hyperApps.cap.data.row.newTask', values: { to: 'General / Hyper-Kanban' } }, value: 'Call the supplier' },
       { label: { key: 'hyperApps.cap.data.field.status' }, value: 'Doing' },
       { label: { key: 'hyperApps.cap.data.field.description' }, value: 'Ask about:\n- price\n- delivery' },
-      { label: { key: 'hyperApps.cap.data.row.editTask', values: { to: 'Finance · Kanban' } }, value: 'Old title' },
+      // A project's view is named with its project.
+      { label: { key: 'hyperApps.cap.data.row.editTask', values: { to: 'Finance / Kanban' } }, value: 'Old title' },
       { label: { key: 'hyperApps.cap.data.field.newTitle' }, value: 'New title' },
       { label: { key: 'hyperApps.cap.data.field.descriptionCleared' }, value: '—' },
     ]);
@@ -189,6 +206,35 @@ describe('data.write', () => {
     await t.answer('deny', 2);
     expect(await again).toEqual({ ok: false, error: 'denied' });
     expect(t.backend.tasks.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes the status exactly as the board names it, and shows the column a new task lands in', async () => {
+    const t = setup();
+    const reply = t.call('data.write', { changes: [
+      { type: 'task.create', title: 'Plain' },
+      { type: 'task.create', title: 'Lower case', status: 'doing' },
+      { type: 'task.create', title: 'Unknown', status: 'Blocked' },
+      { type: 'task.update', id: 'board1:r1', status: 'no status' },
+    ] });
+    const card = await t.answer('allow');
+    expect(card.rows).toEqual([
+      { label: { key: 'hyperApps.cap.data.row.newTask', values: { to: 'General / Hyper-Kanban' } }, value: 'Plain' },
+      { label: { key: 'hyperApps.cap.data.field.status' }, value: 'To Do' },
+      { label: { key: 'hyperApps.cap.data.row.newTask', values: { to: 'General / Hyper-Kanban' } }, value: 'Lower case' },
+      { label: { key: 'hyperApps.cap.data.field.status' }, value: 'Doing' },
+      { label: { key: 'hyperApps.cap.data.row.editTask', values: { to: 'Finance / Kanban' } }, value: 'Old title' },
+      { label: { key: 'hyperApps.cap.data.field.statusCleared' }, value: '—' },
+    ]);
+    expect(await reply).toMatchObject({ value: { applied: [{ index: 0 }, { index: 1 }, { index: 3 }], failed: [{ index: 2, error: 'invalid' }] } });
+    expect(t.backend.tasks.create).toHaveBeenNthCalledWith(1, { title: 'Plain', status: 'To Do' }, expect.anything(), 'fp-general');
+    expect(t.backend.tasks.create).toHaveBeenNthCalledWith(2, { title: 'Lower case', status: 'Doing' }, expect.anything(), 'fp-general');
+    expect(t.backend.tasks.update).toHaveBeenCalledWith({ viewId: 'board1', rowId: 'r1', status: 'no status' }, expect.anything(), 'fp-board1:r1');
+    // A board without a status column gets no status, and a new task there shows none.
+    t.backend.statuses.mockResolvedValue({ names: [] });
+    const bare = t.call('data.write', { changes: [{ type: 'task.create', title: 'Bare', projectId: 'p1' }, { type: 'task.create', title: 'Done?', status: 'Done', projectId: 'p1' }] });
+    expect((await t.answer('allow', 2)).rows).toEqual([{ label: { key: 'hyperApps.cap.data.row.newTask', values: { to: 'Finance / Kanban' } }, value: 'Bare' }]);
+    expect(await bare).toMatchObject({ value: { applied: [{ index: 0 }], failed: [{ index: 1, error: 'invalid' }] } });
+    expect(t.backend.tasks.create).toHaveBeenLastCalledWith({ viewId: 'board1', title: 'Bare' }, expect.anything(), 'fp-board1');
   });
 
   it('writes the plan the card showed, never the arguments handed to run', async () => {

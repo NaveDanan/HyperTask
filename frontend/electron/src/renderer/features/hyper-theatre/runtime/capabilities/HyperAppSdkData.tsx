@@ -44,20 +44,34 @@ const optional = (value: unknown, max: number) => value === undefined || value =
 const idOf = (value: unknown) => typeof value === 'string' && /^[\w-]+(?::[\w-]+)?$/.test(value) && value.length <= 300 ? value : undefined;
 const compact = <T extends Record<string, unknown>>(value: T) => Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T;
 
-/** A date-time as ISO text: a Date, a timestamp, an ISO string, or a `YYYY-MM-DD` day (local midnight). */
-function iso(value: unknown): string | undefined {
+/**
+ * A date-time as ISO text in this computer's time zone, with its offset (`2027-01-12T00:00:00.000+02:00`), so a day
+ * keeps its local midnight: a Date, a timestamp, an ISO string, or a `YYYY-MM-DD` day. `minute` drops seconds, so a
+ * read window made from `new Date()` on every render does not read again each time.
+ */
+function iso(value: unknown, minute = false): string | undefined {
   if (value === undefined || value === null || value === '') return undefined;
   const day = typeof value === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim()) : null;
-  const date = day ? new Date(+day[1]!, +day[2]! - 1, +day[3]!) : value instanceof Date ? value : new Date(value as string | number);
-  return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
+  const date = new Date(day ? new Date(+day[1]!, +day[2]! - 1, +day[3]!).getTime() : value instanceof Date ? value.getTime() : new Date(value as string | number).getTime());
+  if (!Number.isFinite(date.getTime()) || date.getFullYear() < 1 || date.getFullYear() > 9999) return undefined;
+  if (minute) date.setSeconds(0, 0);
+  const pad = (n: number, width = 2) => String(Math.abs(n)).padStart(width, '0');
+  const offset = -date.getTimezoneOffset();
+  return `${pad(date.getFullYear(), 4)}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`
+    + `${offset < 0 ? '-' : '+'}${pad(Math.trunc(offset / 60))}:${pad(offset % 60)}`;
 }
 
 export interface HyperDataState<T> { items: T[]; ready: boolean; blocked: boolean; reload(): void }
 
-/** Reads one kind page by page; reloads after a write from any window of this app. */
+const EMPTY = { for: '', items: [] as never[], ready: false, blocked: false };
+
+/**
+ * Reads one kind page by page; reloads after a write from any window of this app. Other arguments start again from
+ * empty and not ready, so items of an earlier query never show as the answer to a new one; a reload keeps them.
+ */
 function useHyperData<T>(kind: Kind, args: Record<string, unknown>): HyperDataState<T> {
-  const key = JSON.stringify(compact(args));
-  const [state, setState] = React.useState<{ items: T[]; ready: boolean; blocked: boolean }>({ items: [], ready: false, blocked: false });
+  const key = JSON.stringify(compact(args)), id = kind + key;
+  const [state, setState] = React.useState<{ for: string; items: T[]; ready: boolean; blocked: boolean }>(EMPTY);
   const [version, setVersion] = React.useState(0);
   const reload = React.useCallback(() => setVersion(value => value + 1), []);
   React.useEffect(() => hyperOn('data.changed', data => {
@@ -75,17 +89,18 @@ function useHyperData<T>(kind: Kind, args: Record<string, unknown>): HyperDataSt
           if (Array.isArray(page?.items)) items.push(...page.items as T[]);
           offset = typeof page?.nextOffset === 'number' && page.nextOffset > offset ? page.nextOffset : null;
         }
-        if (!controller.signal.aborted) setState({ items: items.slice(0, MAX_ITEMS), ready: true, blocked: false });
+        if (!controller.signal.aborted) setState({ for: id, items: items.slice(0, MAX_ITEMS), ready: true, blocked: false });
       } catch (error) {
         if (controller.signal.aborted) return;
-        if (hyperErrorCode(error) === 'denied') { setState({ items: [], ready: true, blocked: true }); return; }
-        setState(previous => ({ ...previous, ready: true }));
+        if (hyperErrorCode(error) === 'denied') { setState({ for: id, items: [], ready: true, blocked: true }); return; }
+        setState(previous => ({ ...(previous.for === id ? previous : EMPTY), for: id, ready: true }));
         failure(error, 'readFailed');
       }
     })();
     return () => controller.abort();
-  }, [kind, key, version]);
-  return React.useMemo(() => ({ ...state, reload }), [state, reload]);
+  }, [kind, key, id, version]);
+  const current = state.for === id ? state : EMPTY;
+  return React.useMemo(() => ({ items: current.items, ready: current.ready, blocked: current.blocked, reload }), [current, reload]);
 }
 
 export interface HyperTask { id: string; title: string; status: string | null; done: boolean; due: string; projectId: string | null; assignees: string[] }
@@ -99,9 +114,9 @@ export function useHyperTasks(options?: { query?: unknown; projectId?: unknown }
 export function useHyperEvents(options?: { from?: unknown; to?: unknown; query?: unknown; projectId?: unknown }) {
   // Without dates: from today for a month.
   const today = new Date(); today.setHours(0, 0, 0, 0);
-  const from = iso(options?.from) ?? today.toISOString();
-  let to = iso(options?.to) ?? new Date(today.getFullYear(), today.getMonth(), today.getDate() + 31).toISOString();
-  if (Date.parse(to) <= Date.parse(from)) to = new Date(Date.parse(from) + 86_400_000).toISOString();
+  const from = iso(options?.from, true) ?? iso(today)!;
+  let to = iso(options?.to, true) ?? iso(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 31))!;
+  if (Date.parse(to) <= Date.parse(from)) to = iso(Date.parse(from) + 86_400_000)!;
   return useHyperData<HyperEvent>('events', { from, to, query: optional(options?.query, 200), projectId: idOf(options?.projectId) });
 }
 export function useHyperProjects() {
@@ -122,8 +137,10 @@ async function write(changes: Record<string, unknown>[], skipped: number): Promi
       failed += Array.isArray(result?.failed) ? result.failed.length : 0;
       simulated ||= result?.simulated === true;
     } catch (error) {
-      // A refusal or a failure stops the remaining batches: the person answered for this write.
-      failure(error, 'writeFailed');
+      // A refusal or a failure stops the remaining batches: the person answered for this write. When earlier batches
+      // were made, the message says what was left out rather than that nothing changed.
+      if (!applied) failure(error, 'writeFailed');
+      else if (hyperErrorCode(error) !== 'cancelled') hyperToast(text('partial', failed + changes.length - start), { tone: 'danger' });
       return applied;
     }
   }
