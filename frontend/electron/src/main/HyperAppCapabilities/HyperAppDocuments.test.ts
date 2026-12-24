@@ -1,4 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire, findPackageJSON } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
@@ -7,7 +8,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { HYPER_APP_DOCUMENT_TEXT, HYPER_APP_SHEET_CELLS_IN, HYPER_APP_SHEET_CELLS_OUT } from '@shared/HyperAppCapabilities/HyperAppDocumentsContract';
 import { hyperAppMockScript } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
 import { hyperAppRunDocumentJob } from './HyperAppDocuments';
-import { decodeText, hyperAppDocumentJob, markdownHtml, parseDelimited, sanitizeDocumentHtml, type HyperAppDocumentJob } from './HyperAppDocumentWorker';
+import { decodeText, hyperAppDocumentJob, imageInfo, markdownHtml, parseDelimited, sanitizeDocumentHtml, type HyperAppDocumentJob } from './HyperAppDocumentWorker';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'hyper-documents-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -60,6 +61,9 @@ describe('CSV and text', () => {
     expect(tsv.sheets[0]!.columns).toEqual(['a,b', 'c']);
     const sep = await ok<Sheets>({ op: 'readSheet', input: file('sep=|\nA|B\n1|2') });
     expect(sep.sheets[0]).toMatchObject({ columns: ['A', 'B'], rows: [[1, 2]] });
+    for (const text of ['"Customer\nname";Amount\nDana;12\n', '\r\nCustomer;Amount\nDana;12\n']) {
+      expect((await ok<Sheets>({ op: 'readSheet', input: file(text), name: 'x.csv' })).sheets[0]!.rows).toEqual([['Dana', 12]]);
+    }
   });
 
   it('names missing and repeated columns and pads short rows', async () => {
@@ -155,12 +159,12 @@ describe('Excel', () => {
   it('writes a CSV of the first sheet with a byte order mark and quoting', async () => {
     const out = output();
     expect(await ok({ op: 'makeSheet', output: out, format: 'csv', sheets: [
-      { name: 'A', columns: ['שם', 'note;x'], rows: [['דנה', 'a,"b"'], [' x', true], [3.5, 'a\tb']] }, { name: 'B', columns: ['ignored'], rows: [] },
+      { name: 'A', columns: ['שם', 'note;x'], rows: [['דנה', 'a,"b"'], [' x', true], [3.5, 'a\tb'], [-3, '=1+1'], ['-4', '@x']] }, { name: 'B', columns: ['ignored'], rows: [] },
     ] })).toEqual({ type: 'text/csv' });
-    expect(readFileSync(out, 'utf8')).toBe('\uFEFFשם,"note;x"\r\nדנה,"a,""b"""\r\n" x",TRUE\r\n3.5,"a\tb"\r\n');
+    expect(readFileSync(out, 'utf8')).toBe('\uFEFFשם,"note;x"\r\nדנה,"a,""b"""\r\n" x",TRUE\r\n3.5,"a\tb"\r\n-3,\'=1+1\r\n-4,\'@x\r\n');
     const { sheets } = await ok<Sheets>({ op: 'readSheet', input: out, name: 'x.csv' });
     expect(sheets[0]!.columns).toEqual(['שם', 'note;x']);
-    expect(sheets[0]!.rows).toEqual([['דנה', 'a,"b"'], [' x', 'TRUE'], [3.5, 'a\tb']]);
+    expect(sheets[0]!.rows).toEqual([['דנה', 'a,"b"'], [' x', 'TRUE'], [3.5, 'a\tb'], [-3, "'=1+1"], [-4, "'@x"]]);
   });
 });
 
@@ -195,6 +199,12 @@ describe('Word and text documents', () => {
     expect(read.html).toContain('<ol dir="rtl"><li dir="rtl">');
     expect(read.html).toContain('<table dir="rtl">');
     expect(read.html).toMatch(/<img src="data:image\/png;base64,[A-Za-z0-9+/=]+" alt="logo">/);
+  });
+
+  it('reads the size of a JPEG with fill bytes before a marker', () => {
+    const { createCanvas } = createRequire(findPackageJSON('pdfjs-dist', __filename)!)('@napi-rs/canvas') as { createCanvas: (w: number, h: number) => { toBuffer: (type: string) => Buffer } };
+    const jpeg = createCanvas(6, 4).toBuffer('image/jpeg');
+    expect(imageInfo(Buffer.concat([jpeg.subarray(0, 2), Buffer.from([0xff]), jpeg.subarray(2)]))).toEqual({ type: 'jpg', width: 6, height: 4 });
   });
 
   it('refuses images that are not .png, .jpg or .gif', async () => {

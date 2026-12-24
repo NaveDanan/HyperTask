@@ -106,7 +106,8 @@ function delimiterOf(text: string, name: string | undefined): { delimiter: strin
   const sep = /^sep=(.)\r?\n/i.exec(text);
   if (sep) return { delimiter: sep[1]!, skip: sep[0].length };
   if (/\.(?:tsv|tab)$/i.test(name ?? '')) return { delimiter: '\t', skip: 0 };
-  const first = text.slice(0, 65_536).split(/\r\n|\n|\r/, 1)[0]!.replace(/"(?:[^"]|"")*"/g, '');
+  // The first record with text, quoted fields (which may hold line breaks) left out.
+  const first = text.slice(0, 65_536).replace(/"(?:[^"]|"")*"/g, '""').split(/\r\n|\n|\r/).find(line => line.trim()) ?? '';
   const count = (c: string) => first.split(c).length - 1;
   const best = [',', ';', '\t'].map(c => [c, count(c)] as const).sort((a, b) => b[1] - a[1])[0]!;
   return { delimiter: best[1] > 0 ? best[0] : ',', skip: 0 };
@@ -265,7 +266,9 @@ async function makeSheet(job: Extract<HyperAppDocumentJob, { op: 'makeSheet' }>)
   if (job.format === 'csv') {
     const sheet = job.sheets[0]!;
     const quote = (cell: HyperAppDocumentCell) => {
-      const text = cell === null ? '' : typeof cell === 'boolean' ? (cell ? 'TRUE' : 'FALSE') : String(cell);
+      let text = cell === null ? '' : typeof cell === 'boolean' ? (cell ? 'TRUE' : 'FALSE') : String(cell);
+      // Text Excel would run as a formula gets a leading ', the same rule files.save uses (hyperBotSafeCsv).
+      if (typeof cell === 'string' && /^[\s\uFEFF]*[=+@-]|^sep\s*=/i.test(text) && !/^-(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text)) text = "'" + text;
       return /[",;\t\r\n]|^\s|\s$/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
     };
     const lines = [...(sheet.columns.length ? [sheet.columns] : []), ...sheet.rows].map(row => row.map(quote).join(','));
@@ -452,6 +455,7 @@ export function imageInfo(data: Buffer): { type: 'png' | 'jpg' | 'gif'; width: n
     try { hyperBotCheckImage(data, 'image/jpeg'); } catch { refuse('unreadableDocument'); }
     for (let at = 2; at + 9 < data.length;) {
       if (data[at] !== 0xff) break;
+      if (data[at + 1] === 0xff) { at++; continue; } // a fill byte before the marker
       const marker = data[at + 1]!, size = data.readUInt16BE(at + 2);
       if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { type: 'jpg', width: data.readUInt16BE(at + 7), height: data.readUInt16BE(at + 5) };
       at += 2 + size;
