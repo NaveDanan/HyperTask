@@ -930,8 +930,13 @@ def test_new_code_block_with_hebrew_comment_reads_left_to_right(tmp_path):
 
 def test_hebrew_footer_page_number_reads_in_order(tmp_path):
     """H6: a right-to-left footer says "עמוד 3 מתוך 4"; "3 of 4" would show as "4 of 3"."""
-    for text, expected in (("עמוד", " מתוך "), ("Page", " of ")):
-        out = tmp_path / f"{text}.docx"
+    for text, expected in (
+        ("עמוד", " מתוך "),
+        ("Page", " of "),
+        # Mostly English stays left to right, where "of" reads in order.
+        ("Acme Corporation Ltd - סודי", " of "),
+    ):
+        out = tmp_path / f"footer-{len(text)}.docx"
         spec = DocumentSpec.model_validate(
             {
                 "title": "דוח",
