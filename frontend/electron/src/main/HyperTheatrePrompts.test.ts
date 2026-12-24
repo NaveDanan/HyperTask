@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { hyperAppPromptRules } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
 import type { HyperAppCode } from '@shared/HyperAppCode';
 import { HYPER_THEATRE_MANIFEST } from '@shared/HyperTheatre/HyperTheatreManifest';
 import { HYPER_THEATRE_WORLDS } from '@shared/HyperTheatre/HyperTheatreContract';
@@ -16,13 +17,19 @@ describe('hyperTheatreSystemPrompt', () => {
     expect(hyperTheatreSystemPrompt('he')).not.toBe(hyperTheatreSystemPrompt('en-US'));
     expect(hyperTheatreSystemPrompt('he')).toContain('Hebrew');
   });
-  it('carries the served manifest, every world and the hard rules', () => {
+  it('carries the served manifest and capability rules, every world and the hard rules', () => {
     const text = hyperTheatreSystemPrompt('en-US');
     for (const entry of HYPER_THEATRE_MANIFEST) {
-      expect(text).toContain(entry.signature);
+      if (entry.hidden) expect(text).not.toContain(entry.signature);
+      else expect(text).toContain(entry.signature);
     }
+    expect(HYPER_THEATRE_MANIFEST.some(entry => entry.hidden)).toBe(true);
+    expect(text).toContain(hyperAppPromptRules());
+    expect(hyperAppPromptRules()).toContain('saveFile(name, data)');
+    expect(text).not.toContain('No network');
+    expect(text).toContain("only through what 'hyper' exports");
     for (const world of HYPER_THEATRE_WORLDS) expect(text).toContain(`- ${world}:`);
-    for (const rule of ['At most 6 files, each at most 180 lines', 'export default function App()', "'motion/react'", '<Stage>', 'bg-surface', 'dir="auto"', 'useCollection', 'seed', 'signature moment', 'localStorage', 'ms- me-', 'only when can.saveFile or can.removeBackground is true'])
+    for (const rule of ['At most 6 files, each at most 180 lines', 'export default function App()', "'motion/react'", '<Stage>', 'bg-surface', 'dir="auto"', 'useCollection', 'seed', 'signature moment', 'localStorage', 'ms- me-', 'only when can.saveFile is true'])
       expect(text).toContain(rule);
     expect(hyperTheatreSystemPrompt('he')).toContain('dir="rtl"');
   });

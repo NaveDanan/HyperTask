@@ -1,6 +1,7 @@
 import type { HyperAppRequest } from '@shared/HyperApps';
 import { HYPER_APP_COLORS, HYPER_APP_ICONS_APP } from '@shared/HyperAppKitManifest';
 import { HYPER_THEATRE_MANIFEST } from '@shared/HyperTheatre/HyperTheatreManifest';
+import { hyperAppPromptRules } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
 import { HYPER_THEATRE_WORLDS, type HyperTheatreFinding, type HyperTheatreWorldId } from '@shared/HyperTheatre/HyperTheatreContract';
 import type { HyperTheatreBlock, HyperTheatreHeader } from './HyperTheatreProtocol';
 
@@ -48,7 +49,7 @@ const SDK_RULES = `# How the hyper module behaves
 - useCollection(key, { fields }) returns { items, ready, add, update, remove, clear }. Every item gets id and createdAt (milliseconds). add(value) returns the new id. update(id, patch) merges; update(id, item => patch) reads the current item. remove(id) and clear() show an Undo toast, so never ask for confirmation before them.
 - useStored(key, initial) works like useState and survives reloads; the initial value is never written. Derive totals and results while rendering; never store them.
 - useAttachments() gives { files, pick, url, blob } for files the person brings. files are { id, name, type, size }; recognise a file by the extension of its name, because type may be empty or generic. pick() opens the computer's file picker, keeps the chosen files with the app and resolves to the whole list. url(id, maxSize?) returns a data: URL, or undefined while it loads (the component re-renders when it arrives): show a placeholder until then. blob(id) resolves to a Blob, so text and CSV are await (await blob(id)).text(). Files cannot be renamed or removed.
-- saveFile and removeBackground work only where this HyperTask can do them: render a control that calls one only when can.saveFile or can.removeBackground is true, never a control that only shows an error. saveFile resolves false when the person cancels; catch a removeBackground rejection and say so with toast. Apps cannot print, use the clipboard or open links: no Print, Copy or Share buttons.
+- saveFile works only where this HyperTask can save: render a control that calls it only when can.saveFile is true, never a control that only shows an error. It resolves false when the person cancels. Apps cannot print, use the clipboard or open links: no Print, Copy or Share buttons.
 - useProjectTasks() returns { linked, loading, tasks }. Use it only when the input says linked is true, and handle linked false.
 - useNow(ms) re-renders every ms milliseconds and returns a Date, for clocks and countdowns. For a running timer keep the start time with useStored and compute the elapsed time from useNow.
 - toast(text, { undo? }) shows a short message. await confirmAction(text) returns true or false. celebrate() throws confetti; play('tap' | 'success' | 'error' | 'pop') makes a sound after a click.
@@ -59,6 +60,9 @@ const SDK_RULES = `# How the hyper module behaves
 - A paper or document preview that must stay white in dark mode sets style={{ '--hy-surface': '#fff', '--hy-ink': '#1c1c1c', '--hy-muted': '#5c5c5c', '--hy-line': '#dddddd' }} on its container (bg-white means bg-surface here).
 - Money is computed in whole cents: Math.round(Number((quantity * price * 100).toPrecision(12))); round tax once on the cents subtotal; show format.currency(cents / 100).
 - A CSV you build starts with '\uFEFF', ends rows with '\r\n', quotes every cell (doubling inner quotes) and puts ' before a cell that starts with =, +, -, @, a tab or a carriage return.`;
+
+/** Rules of the capabilities the host serves (saving files today), from their contracts. */
+const CAPABILITY_RULES = hyperAppPromptRules();
 
 /** At most a few short patterns: the shape of a correct app, not an app to copy. */
 const PATTERNS = `# Patterns (shapes to follow; write labels in the person's language)
@@ -155,7 +159,7 @@ the new lines
 
 # Code rules
 - At most 6 files, each at most 180 lines. App.tsx must have \`export default function App()\`. Put larger pieces in parts/*.tsx with named exports, imported relatively: import { Board } from './parts/Board'. JSX only in .tsx files.
-- Allowed imports only: 'hyper', 'react', 'motion/react', 'lucide-react', and the app's own relative files. No other packages, no import(), no top-level await. No network, no fetch, no URLs, no external images or fonts, no localStorage, sessionStorage or indexedDB, no window.open, alert, confirm or prompt. Draw pictures with SVG, Canvas or Icon.
+- Allowed imports only: 'hyper', 'react', 'motion/react', 'lucide-react', and the app's own relative files. No other packages, no import(), no top-level await. The app reaches beyond itself only through what 'hyper' exports (today saveFile, which saves a copy on the computer): no fetch, XMLHttpRequest or WebSocket, no URLs, no external images or fonts, no localStorage, sessionStorage or indexedDB, no window.open, alert, confirm or prompt. Draw pictures with SVG, Canvas or Icon.
 - Import every name you use. React hooks come from 'react' (import { useState } from 'react'), never from 'hyper'.
 - TypeScript types are removed, not checked. Keep them light; never let a type stand in for working code.
 - Colour only with the theme classes: bg-bg bg-surface bg-raised text-ink text-muted bg-accent text-accent text-accent-ink border-line, plus bg-accent-2 text-success text-warning text-danger and opacity forms such as bg-accent/15. Never write hex, rgb, bg-white, text-black or bg-blue-600, and never add dark: classes: the host switches light and dark. Raw colours are allowed only inside Canvas draw code and SVG art, and there prefer the colors the Canvas hands you or currentColor.
@@ -172,8 +176,8 @@ the new lines
 ${SDK_RULES}
 
 # The hyper module
-${HYPER_THEATRE_MANIFEST.map(entry => '- ' + entry.signature).join('\n')}
-
+${HYPER_THEATRE_MANIFEST.filter(entry => !entry.hidden).map(entry => '- ' + entry.signature).join('\n')}
+${CAPABILITY_RULES ? `\n# What apps can do beyond themselves\n${CAPABILITY_RULES}\n` : ''}
 ${PATTERNS}
 
 # Art direction

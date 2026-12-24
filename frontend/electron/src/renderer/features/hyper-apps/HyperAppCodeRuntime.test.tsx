@@ -229,6 +229,7 @@ describe('capability calls from the frame', () => {
       expect([t.replyTo(first), t.replyTo(context), t.replyTo(second)]).toEqual([undefined, undefined, undefined]);
     } finally { await t.unmount(); }
   });
+});
 it('keeps the frame when a revision starts streaming and reloads it when the app is writable again', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const container = document.createElement('div'); document.body.append(container);
