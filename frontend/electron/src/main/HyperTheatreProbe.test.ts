@@ -272,6 +272,25 @@ it('counts a scale or font size the app set on body against kit elements', async
   sheet.remove();
 }, 10000);
 
+it('reads a <style> the app renders and a root font size it set, but not the host theme or kit sheets', async () => {
+  document.documentElement.setAttribute('data-theme', 'dark');
+  const host = Object.assign(document.createElement('style'), { id: 'hyper-runtime-css', textContent: '.hy-button { background-color: #fafafa; }' });
+  const app = Object.assign(document.createElement('style'), { textContent: 'html { font-size: 8px; } .bad { background-color: #fafafa; }' });
+  document.head.append(host);
+  const kitButton = place(Object.assign(document.createElement('button'), { className: 'hy-button', textContent: 'Kit' }), 400, 80); kitButton.setAttribute('data-hyper-at', 'App.tsx:1');
+  const bad = place(Object.assign(document.createElement('button'), { className: 'hy-button bad', textContent: 'Save' }), 400, 80); bad.setAttribute('data-hyper-at', 'App.tsx:2');
+  const label = place(Object.assign(document.createElement('span'), { className: 'hy-badge', textContent: 'rem text' }), 60, 12); label.setAttribute('data-hyper-at', 'App.tsx:3');
+  document.body.append(app, kitButton, bad, label);
+  const white = 'rgb(250, 250, 250)', ink = 'rgb(20, 20, 20)';
+  styles(new Map<Element, Partial<CSSStyleDeclaration>>([[document.body, { backgroundColor: ink }], [kitButton, { backgroundColor: white, color: ink, fontSize: '15px' }], [bad, { backgroundColor: white, color: ink, fontSize: '15px' }],
+    [label, { fontSize: '7.5px', color: white }]]));
+  install();
+  const reply = (await inspect())!;
+  expect(reply.light.map(spot => spot.at)).toEqual(['App.tsx:2']);
+  expect(reply.tiny.map(spot => spot.at)).toEqual(['App.tsx:3']);
+  host.remove();
+}, 10000);
+
 it('reports console.error calls made by the app', async () => {
   install();
   vi.spyOn(console, 'log');

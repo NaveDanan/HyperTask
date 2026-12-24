@@ -157,6 +157,31 @@ export default function App() {
     app: () => theatre({ 'App.tsx': GOOD.replace('<Hero title="Habits" subtitle="Small steps, every day" />', '<Hero title="יומן אימונים" subtitle="רושמים אימון ורואים איך השבוע מתקדם" />\n      <div className="whitespace-nowrap">אימון כוח מלא לכל הגוף עם משקולות חופשיות ומכונות בחדר הכושר</div>\n      <div style={{ height: 2400 }} />') }), expect: codes => codes.length === 0 },
   { name: 'full-width-offset', describe: 'a w-screen bar inside the page padding is reported as full width', warnings: ['overflow-x App.tsx:8'], warningsOnly: true,
     app: () => theatre({ 'App.tsx': GOOD.replace('<Hero title="Habits" subtitle="Small steps, every day" />', '<Hero title="Habits" subtitle="Small steps, every day" />\n      <div className="w-screen h-2 bg-accent" />') }), expect: codes => codes.length === 0 },
+  // CSS the app writes in a <style> of its own counts, nested rules included; so does a root font size it shrinks.
+  { name: 'kit-app-style-tag', describe: 'a nested divider and a white-on-white button from an app <style> are reported', expect: codes => codes.length === 0,
+    warnings: ['light-in-dark App.tsx:7', 'contrast App.tsx:10'], app: () => theatre({ 'App.tsx': `import { Stage, Stack, Row, Button } from 'hyper';
+export default function App() {
+  return (
+    <Stage>
+      <style>{'.rows { & > .hy-row { border-bottom: 2px solid #fff; } } .bad { background: #fafafa; color: #fff; }'}</style>
+      <Stack className="rows">
+        <Row>One</Row>
+        <Row>Two</Row>
+      </Stack>
+      <Button className="bad">Save</Button>
+    </Stage>
+  );
+}` }) },
+  { name: 'kit-root-font', describe: 'kit text shrunk by a root font size the app set is reported', expect: codes => codes.length === 0,
+    warnings: ['tiny-text'], app: () => theatre({ 'App.tsx': `import { Stage, Card, Button } from 'hyper';
+export default function App() {
+  return (
+    <Stage>
+      <style>{'html { font-size: 6px; }'}</style>
+      <Card title="Small"><Button>Save</Button></Card>
+    </Stage>
+  );
+}` }) },
   ...HYPER_THEATRE_WORLDS.map((world): Control => ({ name: 'kit-' + world, describe: 'plain kit components: no findings at all', app: () => theatre({ 'App.tsx': KIT }, world), expect: codes => codes.length === 0, quiet: true })),
   { name: 'kit-restyled-by-app', describe: 'what the app set on kit components is still reported', expect: codes => codes.length === 0,
     warnings: ['light-in-dark App.tsx:6', 'light-in-dark App.tsx:7', 'small-target App.tsx:8', 'small-target App.tsx:9', 'light-in-dark App.tsx:10'], app: () => theatre({ 'App.tsx': `import { Stage, Hero, Card, Stack, Button, Stat } from 'hyper';

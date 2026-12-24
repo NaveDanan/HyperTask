@@ -130,26 +130,34 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
   /** Inline values the kit's motion leaves once an entrance ends; they change nothing measured. */
   const inert = (name: string, value: string) => (name === 'opacity' && parseFloat(value) === 1)
     || (name === 'filter' && /^(?:none|blur\(0(?:px)?\))$/.test(value.trim())) || (name === 'transform' && !/scale|matrix/.test(value));
-  /** Style rules of the app's stylesheet: Tailwind's theme, preflight and property defaults left out, media that do not apply skipped. */
+  /**
+   * Style rules the app wrote: its compiled stylesheet (Tailwind's theme, preflight and property defaults left out) and
+   * any <style> it renders. The host's theme and kit sheets and motion's own layout rules are not the app's. Nested rules
+   * keep their resolved selector; media that do not apply are skipped.
+   */
   let appRules: { selector: string; names: string[] }[] | undefined; // read once per inspection (media queries change with the viewport)
   const rules = () => {
     if (appRules) return appRules;
     const found: { selector: string; names: string[] }[] = [];
-    const longhands = (rule: any, names: string[]) => {
-      for (let index = 0; rule.style && index < rule.style.length; index++) names.push(rule.style[index]);
-      for (const child of Array.from((rule.cssRules ?? []) as ArrayLike<unknown>)) longhands(child, names);
-      return names;
-    };
-    const walk = (list: ArrayLike<any>) => {
+    const own = (rule: any) => { const names: string[] = []; for (let index = 0; rule.style && index < rule.style.length; index++) names.push(rule.style[index]); return names; };
+    const walk = (list: ArrayLike<any>, parent = '') => {
       for (const rule of Array.from(list)) {
-        if (typeof rule.selectorText === 'string') found.push({ selector: rule.selectorText, names: longhands(rule, []) });
+        if (typeof rule.selectorText === 'string') {
+          const text: string = rule.selectorText;
+          const selector = !parent ? text : text.includes('&') ? text.replace(/&/g, `:is(${parent})`) : `:is(${parent}) ${text}`;
+          if (!selector.includes('data-motion-pop-id')) found.push({ selector, names: own(rule) });
+          if (rule.cssRules?.length) walk(rule.cssRules, selector);
+        } else if (rule.style && parent) found.push({ selector: parent, names: own(rule) }); // declarations nested after a rule
         else if (!rule.cssRules) continue;
-        else if (/^@layer\b/.test(rule.cssText)) { if (!/^(?:theme|base|properties)$/.test(rule.name)) walk(rule.cssRules); }
-        else if (rule.media) { if (matchMedia(rule.media.mediaText).matches) walk(rule.cssRules); }
-        else if (!/^@keyframes\b/.test(rule.cssText)) walk(rule.cssRules);
+        else if (/^@layer\b/.test(rule.cssText)) { if (!/^(?:theme|base|properties)$/.test(rule.name)) walk(rule.cssRules, parent); }
+        else if (rule.media) { if (matchMedia(rule.media.mediaText).matches) walk(rule.cssRules, parent); }
+        else if (!/^@keyframes\b/.test(rule.cssText)) walk(rule.cssRules, parent);
       }
     };
-    try { walk((document.getElementById('hyper-app-css') as HTMLStyleElement | null)?.sheet?.cssRules ?? []); } catch { /* no readable app stylesheet */ }
+    for (const style of Array.from(document.querySelectorAll('style'))) {
+      if (/^(?:hyper-theme|hyper-runtime-css|hyper-tokens|motion-view)$/.test(style.id)) continue;
+      try { walk(style.sheet?.cssRules ?? []); } catch { /* an unreadable sheet */ }
+    }
     return appRules = found;
   };
   /** The app set a property matching `pattern` on this element: inline, or through a rule in its stylesheet. */
@@ -308,7 +316,8 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
       // WCAG 2.2 target size minimum (2.5.8): 24 x 24 CSS px. A scale the app put on a wrapper (the kit puts
       // className on a switch's label) shrinks the kit's target too.
       if (Math.min(rect.width, rect.height) >= 24) continue;
-      let scaled = false;
+      // The kit sizes in rem, so a root font size the app set shrinks it as well.
+      let scaled = appSets(html, /^font-size$/);
       for (let node = element.parentElement; node && !scaled; node = node.parentElement) scaled = appSets(node, /^(?:zoom|scale|transform)$/);
       if (!scaled && kit(element, LONGHANDS.size)) continue;
       targets.push({ at: at(element), what: what(element), width: Math.round(rect.width * 10) / 10, height: Math.round(rect.height * 10) / 10 });
@@ -320,7 +329,7 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
       const size = parseFloat(getComputedStyle(element).fontSize);
       if (!(size > 0 && size < 10.5) || tiny.some(item => item.at && item.at === at(element))) continue;
       // Follow the size up while it is inherited: a text-[8px] on a stack is the app's even inside a kit row.
-      let owned = Array.from(element.classList).some(name => name.startsWith('hy-'));
+      let owned = Array.from(element.classList).some(name => name.startsWith('hy-')) && !appSets(html, /^font-size$/);
       for (let node: Element | null = element; owned && node && parseFloat(getComputedStyle(node).fontSize) === size; node = node.parentElement) owned = !appSets(node, /^(?:font-size|zoom)$/);
       if (!owned) tiny.push({ at: at(element), what: `"${words(value)}"`, size: Math.round(size * 10) / 10 });
     }
