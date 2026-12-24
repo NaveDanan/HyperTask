@@ -136,6 +136,7 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
    * keep their resolved selector; media that do not apply are skipped.
    */
   let appRules: { selector: string; names: string[] }[] | undefined; // read once per inspection (media queries change with the viewport)
+  let retunedSeen = new Map<Element, boolean>();
   const rules = () => {
     if (appRules) return appRules;
     const found: { selector: string; names: string[] }[] = [];
@@ -161,12 +162,20 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
     return appRules = found;
   };
   /** The app set a property matching `pattern` on this element: inline, or through a rule in its stylesheet. */
+  /** The app set a property matching `pattern` (or reset everything with `all`) on this element: inline, or through a rule. */
   const appSets = (element: Element, pattern: RegExp) => {
-    const style = (element as HTMLElement).style;
-    for (let index = 0; style && index < style.length; index++) if (pattern.test(style[index]) && !inert(style[index], style.getPropertyValue(style[index]))) return true;
-    return rules().some(rule => rule.names.some(name => pattern.test(name)) && (() => { try { return element.matches(rule.selector); } catch { return false; } })());
+    const style = (element as HTMLElement).style, hit = (name: string) => name === 'all' || pattern.test(name);
+    for (let index = 0; style && index < style.length; index++) if (hit(style[index]) && !inert(style[index], style.getPropertyValue(style[index]))) return true;
+    return rules().some(rule => rule.names.some(hit) && (() => { try { return element.matches(rule.selector); } catch { return false; } })());
   };
-  const kit = (element: Element, pattern: RegExp) => Array.from(element.classList).some(name => name.startsWith('hy-')) && !appSets(element, pattern);
+  /** The kit's own variables (--hy-*), which inherit, overridden by the app on this element or above it. */
+  const retuned = (element: Element | null): boolean => {
+    if (!element) return false;
+    let known = retunedSeen.get(element);
+    if (known === undefined) retunedSeen.set(element, known = appSets(element, /^--hy-/) || retuned(element.parentElement));
+    return known;
+  };
+  const kit = (element: Element, pattern: RegExp) => Array.from(element.classList).some(name => name.startsWith('hy-')) && !appSets(element, pattern) && !retuned(element);
   /** One border edge, by its physical or logical name (a horizontal page; inline-start is the right edge when right to left). */
   const edge = (side: 'top' | 'right' | 'bottom' | 'left', rtl: boolean) => {
     const logical = { top: 'block-start', bottom: 'block-end', left: rtl ? 'inline-end' : 'inline-start', right: rtl ? 'inline-start' : 'inline-end' }[side];
@@ -183,6 +192,9 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
     if (!fg || fg[3] < 0.1) return null;
     const layers: Rgba[] = [];
     let fade = 1, owned = true;
+    // The colour itself may come down from an ancestor the app styled (text-white on a stack around a kit card).
+    const color = getComputedStyle(element).color;
+    for (let node = element.parentElement; owned && node && getComputedStyle(node).color === color; node = node.parentElement) owned = !appSets(node, /^color$/);
     for (let node: Element | null = element; node; node = node.parentElement) {
       const css = getComputedStyle(node);
       // The text must be the kit's, and nothing up to its surface may have a colour the app set (layout classes are fine).
@@ -211,7 +223,7 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
   };
 
   const measure = () => {
-    appRules = undefined;
+    appRules = undefined; retunedSeen = new Map();
     const body = document.body, html = document.documentElement;
     const width = html.clientWidth || innerWidth, height = innerHeight;
     const dark = html.getAttribute('data-theme') === 'dark';
@@ -280,11 +292,11 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
       const flagged: Element[] = [];
       for (const element of elements) {
         if (light.length >= 3) break;
-        if (element.matches('img,video,canvas,svg') || flagged.some(item => item.contains(element)) || kit(element, LONGHANDS.background)) continue;
+        if (element.matches('img,video,canvas,svg') || flagged.some(item => item.contains(element))) continue;
         const bg = parse(getComputedStyle(element).backgroundColor);
         if (!bg || bg[3] < 0.9 || luminance(bg) < 0.6) continue;
         const rect = element.getBoundingClientRect();
-        if (Math.min(rect.width, rect.height) < 32 || rect.width * rect.height < 0.04 * width * height || !shown(element)) continue;
+        if (Math.min(rect.width, rect.height) < 32 || rect.width * rect.height < 0.04 * width * height || !shown(element) || kit(element, LONGHANDS.background)) continue;
         flagged.push(element);
         light.push({ at: at(element), what: what(element), width: Math.round(rect.width), height: Math.round(rect.height) });
       }

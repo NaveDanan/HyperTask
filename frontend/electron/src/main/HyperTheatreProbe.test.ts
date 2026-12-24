@@ -291,6 +291,32 @@ it('reads a <style> the app renders and a root font size it set, but not the hos
   host.remove();
 }, 10000);
 
+it('counts an inherited colour, a retuned kit variable and an all reset the app set', async () => {
+  const sheet = document.createElement('style'); sheet.id = 'hyper-app-css';
+  sheet.textContent = '.pale-text { color: #fff; } .bad { --hy-card-bg: #fff; }';
+  document.head.append(sheet);
+  const make = (tag: string, at: string, classes: string, width: number, height: number, text = '') => {
+    const element = document.createElement(tag); element.className = classes; element.setAttribute('data-hyper-at', at); if (text) element.textContent = text; return place(element, width, height);
+  };
+  // White text set on a stack, inherited through a kit card onto a kit row's text.
+  const stack = make('div', 'App.tsx:1', 'hy-stack pale-text', 600, 200), card = make('div', 'App.tsx:2', 'hy-card', 600, 120), row = make('div', 'App.tsx:3', 'hy-row', 600, 40, 'Rent');
+  stack.append(card); card.append(row);
+  // A kit card whose own background variable the app retuned, and a kit button reset with all: unset.
+  const retuned = make('div', 'App.tsx:4', 'hy-card bad', 600, 120);
+  const reset = make('button', 'App.tsx:5', 'hy-button', 30, 14, 'X'); reset.setAttribute('style', 'all: unset');
+  document.body.append(stack, retuned, reset);
+  const white = 'rgb(255, 255, 255)';
+  styles(new Map<Element, Partial<CSSStyleDeclaration>>([[document.body, { backgroundColor: 'rgb(20, 20, 20)' }],
+    [stack, { color: white }], [card, { color: white, backgroundColor: white }], [row, { color: white }], [retuned, { backgroundColor: white }]]));
+  document.documentElement.setAttribute('data-theme', 'dark');
+  install();
+  const reply = (await inspect())!;
+  expect(reply.contrast.map(spot => spot.at)).toEqual(['App.tsx:3']);
+  expect(reply.light.map(spot => spot.at)).toEqual(['App.tsx:4']);
+  expect(reply.targets.map(spot => spot.at)).toEqual(['App.tsx:5']);
+  sheet.remove();
+}, 10000);
+
 it('reports console.error calls made by the app', async () => {
   install();
   vi.spyOn(console, 'log');
