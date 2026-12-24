@@ -67,6 +67,38 @@ def _ppt_frames(data, groups):
     return result
 
 
+_MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+
+
+def _hyper_backup_copies(groups) -> tuple[set[int], dict[int, int]]:
+    """Word keeps each text box twice: shown in mc:Choice, a backup for older readers in mc:Fallback.
+
+    Returns the indexes of groups inside a backup, and each shown group's backup twin. Twins are
+    paired by order inside one mc:AlternateContent, only when both sides hold the same texts.
+    """
+    backups: set[int] = set()
+    sides: dict[int, dict[str, list[int]]] = {}
+    for index, group in enumerate(groups):
+        branch = None
+        node = group[0].parent
+        while node is not None:
+            if node.tag == _MC + "}Fallback":
+                backups.add(index)
+            if branch is None and node.tag in (_MC + "}Choice", _MC + "}Fallback"):
+                branch = node
+            node = node.parent
+        if branch is not None and branch.parent is not None:
+            side = "backup" if branch.tag.endswith("}Fallback") else "shown"
+            sides.setdefault(id(branch.parent), {"shown": [], "backup": []})[side].append(index)
+    twins: dict[int, int] = {}
+    text = lambda index: "".join(node.text for node in groups[index])  # noqa: E731
+    for pair in sides.values():
+        shown, backup = pair["shown"], pair["backup"]
+        if shown and len(shown) == len(backup) and all(text(a) == text(b) for a, b in zip(shown, backup)):
+            twins.update(zip(shown, backup))
+    return backups, twins
+
+
 def hyper_office_blocks(path: Path, *, kind: str) -> dict:
     source = require_file(path)
     prefix = "word/" if kind == "docx" else "ppt/"
@@ -84,6 +116,8 @@ def hyper_office_blocks(path: Path, *, kind: str) -> dict:
             data = archive.read(part)
             groups = _xml_text_groups(data)
             frames = _ppt_frames(data, groups) if kind == "pptx" else {}
+            backups, twins = _hyper_backup_copies(groups)
+            base = len(blocks)
             for index, group in enumerate(groups):
                 text = "".join(node.text for node in group)
                 blocks.append(
@@ -94,6 +128,9 @@ def hyper_office_blocks(path: Path, *, kind: str) -> dict:
                         "text": text,
                         "characters": len(text),
                         **({"frame": frames[group[0].start]} if group[0].start in frames else {}),
+                        # A hidden backup copy, and the backup a shown line's text must also go to.
+                        **({"backup": True} if index in backups else {}),
+                        **({"backup_id": f"b{base + twins[index] + 1}"} if index in twins else {}),
                         "body": part == "word/document.xml"
                         if kind == "docx"
                         else bool(re.fullmatch(r"ppt/slides/slide\d+\.xml", part)),

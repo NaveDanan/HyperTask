@@ -267,7 +267,7 @@ describe('bot_artifact_edit sets identical lines by position (N7)', () => {
 
   it('applies replacements for the other text after the line edits, in the same call', async () => {
     const { run, calls } = await fixture({ 'SENDER NAME': 1 });
-    const { result } = await run({ edits: phones, replacements: { 'SENDER NAME': 'Noa Levin' } });
+    const { result } = await run({ edits: phones, replacements: { 'SENDER NAME': 'Noa Levin' }, metadata: { title: 'Letter to Omer' } });
     expect(calls.map(call => call.cli.slice(0, 2))).toEqual([['docx', 'blocks'], ['docx', 'apply-blocks'], ['docx', 'edit'], ['docx', 'review']]);
     const between = calls[1]!.cli[calls[1]!.cli.indexOf('--out') + 1]!;
     expect(calls[2]!.cli[calls[2]!.cli.indexOf('--input') + 1]).toBe(between);
@@ -276,7 +276,8 @@ describe('bot_artifact_edit sets identical lines by position (N7)', () => {
     expect(calls[3]!.cli[calls[3]!.cli.indexOf('--source') + 1]).toBe(original);
     expect(original).not.toBe(between);
     expect(calls[2]!.replacements).toEqual({ 'SENDER NAME': 'Noa Levin' });
-    expect(result.changed.summary).toMatch(/^Set 2 lines by id exactly as given\. Replaced 1 requested text exactly as given \(1 place in the file\)\./);
+    // The document title it also set is named, so the reply does not leave it out.
+    expect(result.changed.summary).toMatch(/^Set 2 lines by id exactly as given\. Set document properties: title\. Replaced 1 requested text exactly as given \(1 place in the file\)\./);
     expect(result.changed).toMatchObject({ lines: [{ id: 'b2' }, { id: 'b4' }], changes: [{ before: 'SENDER NAME', after: 'Noa Levin', count: 1 }] });
   });
 
@@ -312,6 +313,9 @@ describe('bot_artifact_edit sets identical lines by position (N7)', () => {
     const edit = hyperBotArtifactTools(new HyperBotWorkspace(fixtureRoot()), new HyperArtifactBridge()).find(tool => tool.name === 'bot_artifact_edit')!;
     const base = { format: 'docx', action: 'replace', inputName: 'letter.docx', outputName: 'letter-v2.docx', destination: 'bot' };
     expect(edit.parse({ ...base, edits: phones })).toMatchObject({ edits: phones });
+    // An empty list, as models often send for an unused field, counts as no line edits.
+    expect(edit.parse({ ...base, edits: [], replacements: { 'SENDER NAME': 'Noa Levin' } })).toMatchObject({ edits: [] });
+    expect(() => edit.parse({ ...base, edits: [] })).toThrow(/docx replace requires replacements, edits or metadata/);
     expect(edit.parse({ ...base, format: 'pptx', inputName: 'deck.pptx', outputName: 'deck-v2.pptx', edits: phones })).toMatchObject({ edits: phones });
     expect(() => edit.parse({ ...base, action: 'rewrite', edits: phones })).toThrow(/edits sets lines by id with action ..replace.. on docx or pptx only/);
     expect(() => edit.parse({ format: 'xlsx', action: 'recalc', inputName: 'a.xlsx', destination: 'bot', edits: phones })).toThrow(/edits sets lines by id/);

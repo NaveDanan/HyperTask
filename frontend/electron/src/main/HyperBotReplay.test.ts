@@ -350,3 +350,69 @@ describe('Hyper-Bot replay: two identical placeholder lines take different value
     expect(JSON.stringify(run.toolResults.at(-1))).toMatch(/no line b40 \(its lines are b1 to b7\), so nothing was saved/);
   });
 });
+
+describe('Hyper-Bot replay: identical lines inside Word text boxes (N7)', () => {
+  // Word keeps every text box twice: the copy it shows (mc:Choice) and a hidden backup for older readers (mc:Fallback).
+  // Both copies get line ids, so a model setting "the second PHONE NUMBER" could hit the sender's hidden backup and
+  // leave the recipient's box unfilled while the result said two lines were set.
+  const boxes = [['SENDER FULL NAME', 'PHONE NUMBER'], ['RECIPIENT FULL NAME', 'PHONE NUMBER']];
+  const body = ['Dear RECIPIENT NAME,', 'Thank you for visiting the orchard on Sunday.'];
+  const paragraphXml = (text: string) => `<w:p><w:r><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
+  const textBox = (lines: string[], at: number) => {
+    const content = `<w:txbxContent>${lines.map(paragraphXml).join('')}</w:txbxContent>`;
+    return '<w:p><w:r><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">'
+      + '<mc:Choice Requires="wps"><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" distT="0" distB="0" distL="0" distR="0">'
+      + `<wp:extent cx="2286000" cy="685800"/><wp:docPr id="${at + 10}" name="Text Box ${at + 1}"/>`
+      + '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">'
+      + '<wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2286000" cy="685800"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr>'
+      + `<wps:txbx>${content}</wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice>`
+      + `<mc:Fallback><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" style="width:180pt;height:54pt" type="#_x0000_t202"><v:textbox>${content}</v:textbox></v:shape></w:pict></mc:Fallback>`
+      + '</mc:AlternateContent></w:r></w:p>';
+  };
+  /** A made-up letter whose sender and recipient blocks are text boxes. */
+  async function boxLetter(workspace: HyperBotWorkspace) {
+    const { bytes } = await hyperBotGenerateFile({ name: 'boxes.docx', format: 'docx', blocks: ['BOXES', ...body].map(text => ({ type: 'paragraph' as const, text })) });
+    const zip = await JSZip.loadAsync(bytes);
+    const xml = await zip.file('word/document.xml')!.async('string');
+    const marker = /<w:p\b(?:(?!<w:p\b)[\s\S])*?>BOXES<\/w:t>[\s\S]*?<\/w:p>/;
+    expect(xml).toMatch(marker);
+    zip.file('word/document.xml', xml.replace(marker, boxes.map(textBox).join('')));
+    workspace.createInScope(scope, 'boxes.docx', await zip.generateAsync({ type: 'nodebuffer' }), 'docx');
+  }
+  const request = 'Fill in the letter: from Noa Levin, phone 04-5550123, to Omer Katz, phone 03-5550145. Return Omer.docx.';
+
+  it('lists only the copies Word shows and sets each hidden backup with its shown line', async () => {
+    const workspace = workspaceRoot();
+    await boxLetter(workspace);
+    // Shown copies are b2 (sender) and b6 (recipient); b4 and b8 are their hidden backups.
+    const run = await replay(workspace, request, [
+      { name: 'bot_artifact_inspect', args: { name: 'boxes.docx', action: 'extract' } },
+      edit({ action: 'replace', inputName: 'boxes.docx', outputName: 'Omer.docx',
+        replacements: { 'SENDER FULL NAME': 'Noa Levin', 'RECIPIENT FULL NAME': 'Omer Katz', 'Dear RECIPIENT NAME,': 'Dear Omer,' },
+        edits: [{ id: 'b2', text: '04-5550123' }, { id: 'b6', text: '03-5550145' }] }),
+      'Omer.docx is ready.',
+    ]);
+    expect(untrusted(run.toolResults[0]).result).toMatchObject({ repeatedLines: [{ text: 'PHONE NUMBER', ids: ['b2', 'b6'] }] });
+    expect(run.store.listApprovals().find(a => a.tool === 'bot_artifact_edit')?.status).toBe('done');
+    // Each box shows its own number, and each hidden backup matches the box it belongs to.
+    expect(await paragraphs(workspace, 'Omer.docx')).toEqual([
+      'Noa Levin', '04-5550123', 'Noa Levin', '04-5550123',
+      'Omer Katz', '03-5550145', 'Omer Katz', '03-5550145',
+      'Dear Omer,', body[1],
+    ]);
+    // A key found in one box and its hidden backup changed one line the owner sees: no ids are listed for it.
+    expect(untrusted(run.toolResults.at(-1)).changed).not.toHaveProperty('sameTextOnSeveralLines');
+  });
+
+  it('refuses a hidden backup id and names the shown line to use', async () => {
+    const workspace = workspaceRoot();
+    await boxLetter(workspace);
+    const run = await replay(workspace, request, [
+      edit({ action: 'replace', inputName: 'boxes.docx', outputName: 'Omer.docx', edits: [{ id: 'b2', text: '04-5550123' }, { id: 'b4', text: '03-5550145' }] }),
+      'Done.',
+    ]);
+    expect(run.store.listApprovals().find(a => a.tool === 'bot_artifact_edit')?.status).toBe('failed');
+    expect(workspace.list(BOT).map(file => file.name)).not.toContain('Omer.docx');
+    expect(JSON.stringify(run.toolResults.at(-1))).toMatch(/b4 is the hidden backup copy of text-box line b2, so nothing was saved/);
+  });
+});
