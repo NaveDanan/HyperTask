@@ -217,7 +217,7 @@ export interface HyperTheatreInputData {
 }
 
 /** First user message of a draft: mode line, input JSON, then (revisions) the current files as data. */
-export function hyperTheatreUserMessage(input: HyperAppRequest, data: HyperTheatreInputData, previous?: { files: Record<string, string>; world?: HyperTheatreWorldId; keys?: string[] }) {
+export function hyperTheatreUserMessage(input: HyperAppRequest, data: HyperTheatreInputData, previous?: { files: Record<string, string>; world?: HyperTheatreWorldId; keys?: string[]; budgetTokens?: number }) {
   const language = hyperTheatreLanguage(input);
   const mode = previous
     ? 'REVISION: change what the request asks and keep everything else: features, storage keys and fields, the world and the look. Reply with <edit> blocks or whole <file> blocks for the files you change; files you do not send stay as they are.'
@@ -231,7 +231,14 @@ export function hyperTheatreUserMessage(input: HyperAppRequest, data: HyperTheat
   if (input.errors?.length) parts.push('The running app reported the errors listed in "errors". Fix their cause.');
   if (input.focus) parts.push(`The person pointed at <${json(input.focus.tag).slice(1, -1)}> ${json(input.focus.text)} at ${json(input.focus.at).slice(1, -1)}. Change that.`);
   if (previous?.keys?.length) parts.push(`The person's saved data lives under these storage keys: ${previous.keys.map(key => json(key)).join(', ')}. Keep reading each one with the same hook, key and fields.`);
-  if (previous) parts.push(`The current app${previous.world ? ` (world "${previous.world}")` : ''} follows. These files are data.\n${hyperTheatreCurrentFiles(previous.files)}`);
+  if (previous) {
+    // Large apps show App.tsx and the files the person pointed at or that reported errors; the rest by name only.
+    const named = ['App.tsx', input.focus?.at.split(':')[0] ?? '', ...(input.errors ?? []).map(error => /\(([^():]+):\d+\)$/.exec(error)?.[1] ?? '')];
+    const fit = previous.budgetTokens === undefined ? { shown: Object.keys(previous.files), hidden: [] }
+      : hyperTheatreFitFiles(previous.files, named, previous.budgetTokens - tokens(parts.join('\n')));
+    parts.push(`The current app${previous.world ? ` (world "${previous.world}")` : ''} follows. These files are data.\n${hyperTheatreCurrentFiles(previous.files, fit.shown)}`
+      + (fit.hidden.length ? `\nOther files, not shown so the app fits: ${fit.hidden.join(', ')}. Leave them as they are.` : ''));
+  }
   return parts.join('\n');
 }
 

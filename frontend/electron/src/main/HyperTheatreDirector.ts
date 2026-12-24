@@ -253,7 +253,7 @@ export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperA
     const user: HyperBotsChatMessage = {
       role: 'user', images: images.length ? images : undefined,
       content: hyperTheatreUserMessage(input, { textExtracts, assets: uploads.length ? uploads.map(({ dataUrl: _, ...info }) => ({ ...info, name: neutralizeHyperAgentTags(info.name) })) : undefined },
-        previous && { files: previous.files, world: previous.world, keys: previousKeys.filter(key => !key.startsWith('_')) }),
+        previous && { files: previous.files, world: previous.world, keys: previousKeys.filter(key => !key.startsWith('_')), budgetTokens: fileBudget }),
     };
     const start = previous ? previous.files : { 'App.tsx': HYPER_THEATRE_PLACEHOLDER };
 

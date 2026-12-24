@@ -67,6 +67,16 @@ describe('user messages', () => {
     const text = hyperTheatreUserMessage(input, {}, { files: { 'App.tsx': 'x\n' }, keys: ['books', 'goal'] });
     expect(text).toContain('saved data lives under these storage keys: "books", "goal"');
   });
+  it('fits a large app into the window, keeping App.tsx and the files the request names', () => {
+    const big = 'const x = 1;\n'.repeat(4000);
+    const files = { 'App.tsx': 'app\n', 'parts/List.tsx': big, 'parts/Chart.tsx': big, 'parts/Form.tsx': big };
+    const text = hyperTheatreUserMessage({ ...input, focus: { at: 'parts/Form.tsx:3', tag: 'button', text: 'Save' } }, {}, { files, budgetTokens: 30000 });
+    expect(text).toContain('<current-file path="App.tsx">');
+    expect(text).toContain('<current-file path="parts/Form.tsx">');
+    expect(text).not.toContain('<current-file path="parts/List.tsx">');
+    expect(text).toContain('Other files, not shown so the app fits: parts/List.tsx, parts/Chart.tsx. Leave them as they are.');
+    expect(hyperTheatreUserMessage(input, {}, { files, budgetTokens: 200000 })).toContain('<current-file path="parts/List.tsx">');
+  });
   it('starts a new app without current files', () => {
     const text = hyperTheatreUserMessage(input, { textExtracts: [{ name: 'a.txt', text: 'hello' }] });
     expect(text.startsWith('NEW APP:')).toBe(true);
