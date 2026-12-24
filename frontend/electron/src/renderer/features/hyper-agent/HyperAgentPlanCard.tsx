@@ -13,22 +13,26 @@ export function HyperAgentPlanCard({
   variant = 'card',
   open: controlledOpen,
   onToggle,
+  outcome,
 }: {
   plan?: HyperAgentPlan;
   scope?: HyperAgentScope;
   variant?: 'card' | 'inline';
   open?: boolean;
   onToggle?: (open: boolean) => void;
+  /** How the run ended when it did not finish: steps the model marked done are its own claims, not checked results. */
+  outcome?: 'failed' | 'stopped';
 }) {
   const { tr } = useTr();
   const plan = useHyperAgentPlan(scope, initial);
   if (!plan) return null;
   const hasOpenSteps = plan.plan.some(item => item.status === 'pending' || item.status === 'in_progress');
-  const open = controlledOpen !== undefined ? controlledOpen : hasOpenSteps;
+  const open = controlledOpen !== undefined ? controlledOpen : hasOpenSteps || outcome === 'failed';
   const done = plan.plan.filter(item => item.status === 'completed' || item.status === 'cancelled').length;
   return (
     <details
       className={cn('hyper-agent-plan', variant === 'inline' && 'hyper-agent-plan--inline')}
+      data-outcome={outcome}
       open={open}
       onToggle={onToggle ? event => onToggle(event.currentTarget.open) : undefined}
     >
@@ -37,14 +41,18 @@ export function HyperAgentPlanCard({
           <ChevronRight size={13} aria-hidden="true" className="hyper-agent-plan__chevron hyper-mirror-icon" />
           <span>{tr('hyperAgent.plan.title')}</span>
         </span>
-        <bdi>{done} / {plan.plan.length}</bdi>
+        <span className="hyper-agent-plan__count">
+          {outcome === 'failed' && <span className="hyper-agent-plan__failed">{tr('hyperAgent.plan.failed')}</span>}
+          <bdi>{done} / {plan.plan.length}</bdi>
+        </span>
       </summary>
+      {outcome === 'failed' && <p className="hyper-agent-plan__outcome">{tr('hyperAgent.plan.failedNote')}</p>}
       {plan.explanation && <p dir="auto">{plan.explanation}</p>}
       <ol aria-label={tr('hyperAgent.plan.title')}>
         {plan.plan.map((item, index) => (
           <li key={index} data-status={item.status}>
             <span className="hyper-agent-plan__icon" aria-hidden="true">
-              {item.status === 'in_progress' ? (
+              {item.status === 'in_progress' && !outcome ? (
                 <HyperBotSpinner size={14} tone="accent" />
               ) : item.status === 'completed' ? (
                 <Check size={14} strokeWidth={2} />
