@@ -6,7 +6,7 @@ Its Excel, Word and PDF reading uses packages HyperTask already shipped before t
 | Component | Version | Licence | Use |
 | --- | --- | --- | --- |
 | pdf-lib | 1.17.1 | MIT | Makes and edits PDF files (fill forms, merge, write text and pictures). |
-| @pdf-lib/fontkit | 1.1.1 | MIT; its dist files also contain the code listed under [Code inside @pdf-lib/fontkit](#code-inside-pdf-libfontkit-111) (MIT, Apache-2.0, BSD-3-Clause, ISC) | Embeds the Heebo font in edited PDFs. The package ships no licence file; its package.json declares MIT, with Andrew Dillon as author and Devon Govett as contributor. |
+| @pdf-lib/fontkit | 1.1.1 | MIT; its dist files also contain the code listed under [Code inside @pdf-lib/fontkit](#code-inside-pdf-libfontkit-111) (MIT, Apache-2.0, BSD-3-Clause, BSD-2-Clause, ISC, HarfBuzz Old MIT, Unicode License V3) | Embeds the Heebo font in edited PDFs. The package ships no licence file; its package.json declares MIT, with Andrew Dillon as author and Devon Govett as contributor. |
 | @pdf-lib/standard-fonts | 1.0.0 | MIT | Used by pdf-lib. |
 | @pdf-lib/upng | 1.0.1 | MIT | Used by pdf-lib. |
 | pako | 1.0.11 | MIT AND Zlib | Used by pdf-lib and @pdf-lib/fontkit. |
@@ -42,7 +42,7 @@ texts are at the end of this file.
 | has-symbols | MIT | Copyright (c) 2016 Jordan Harband |
 | has | MIT | Copyright (c) 2013 Thiago de Arruda |
 | function-bind | MIT | Copyright (c) 2013 Raynos. |
-| HarfBuzz code ported into fontkit's shapers (fallback mark positioning, Arabic and Indic shaping) | HarfBuzz "Old MIT" licence | Copyright © 2010,2012 Google, Inc. (Arabic); Copyright © 2011,2012 Google, Inc. (Indic, fallback) |
+| HarfBuzz code ported into fontkit (fallback mark positioning, Arabic and Indic shaping, GSUB ligature and GPOS mark-attachment logic) | HarfBuzz "Old MIT" licence | Copyright © 2010,2012 Google, Inc. (Arabic); Copyright © 2011,2012 Google, Inc. (Indic, fallback); Copyright © 2007,2008,2009,2010 Red Hat, Inc. and Copyright © 2010,2012 Google, Inc. (GSUB/GPOS shared code); Copyright © 2007,2008,2009,2010 Red Hat, Inc. and Copyright © 2010,2012,2013 Google, Inc. (GPOS) |
 | Unicode Character Database data (from ArabicShaping.txt, DerivedCoreProperties.txt and the other files behind unicode-properties) | Unicode License V3 | Copyright © 1991-2026 Unicode, Inc. |
 | buffer, with base64-js and ieee754 | MIT; base64-js MIT; ieee754 BSD-3-Clause | Copyright (c) Feross Aboukhadijeh, and other contributors.; Copyright (c) 2014 Jameson Little; Copyright 2008 Fair Oaks Labs, Inc. |
 | Node.js `events`, `util`, `stream` (readable-stream), `string_decoder` and `process` browser polyfills (rollup-plugin-node-builtins) | MIT; `inherits` shim ISC | Copyright Node.js contributors; Copyright Joyent, Inc. and other Node contributors; Copyright (c) 2013 Roman Shtylman (process); Copyright (c) Isaac Z. Schlueter (inherits) |
@@ -737,6 +737,8 @@ Google Author(s): Behdad Esfahbod
 ```
 
 hb-ot-shape-complex-indic.cc and hb-ot-shape-fallback.cc carry the same notice with "Copyright © 2011,2012  Google, Inc.".
+hb-ot-layout-gsubgpos-private.hh carries it with "Copyright © 2007,2008,2009,2010  Red Hat, Inc." and "Copyright © 2010,2012  Google, Inc.",
+and hb-ot-layout-gpos-table.hh with "Copyright © 2007,2008,2009,2010  Red Hat, Inc." and "Copyright © 2010,2012,2013  Google, Inc.".
 
 ## Unicode License V3 (https://www.unicode.org/license.txt, verbatim)
 
