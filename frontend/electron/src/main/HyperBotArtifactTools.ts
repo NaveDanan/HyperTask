@@ -204,7 +204,20 @@ const EditArgsParameters = z.strictObject({
   ...HyperBotDestinationFields,
 });
 
-const EditArgs = EditArgsParameters.superRefine((args, ctx) => {
+/**
+ * An output name written without its extension ("Letter to Mia Stone") gets the one the action writes, before the
+ * owner approves it, so the card shows the saved name and the call does not fail for a missing ".docx". Only a name
+ * with no extension at all, or a dot inside a word or name ("Mr. Stone"), is completed.
+ */
+function withOutputExtension<T extends { outputName?: string; action: string; format: string }>(args: T): T {
+  if (!args.outputName || args.action === 'split') return args;
+  const ext = hyperBotFileExtension(args.outputName);
+  if (ext && /^[a-z0-9]{1,5}$/.test(ext)) return args;
+  const named = `${args.outputName}.${expectedOutputType(args as unknown as EditArgsValue).ext}`;
+  return HyperBotFileName.safeParse(named).success ? { ...args, outputName: named } : args;
+}
+
+const EditArgs = EditArgsParameters.transform(withOutputExtension).superRefine((args, ctx) => {
   hyperBotCheckDestination(args, ctx);
   if (args.storageScope !== undefined && args.storageScope !== args.destination) {
     ctx.addIssue({ code: 'custom', path: ['storageScope'], message: 'storageScope must match destination. Use destination to choose where the file is saved.' });
@@ -1126,12 +1139,18 @@ export function hyperBotArtifactTools(
         const plan = editPlan(args, resolved, options?.uploads);
 
         const { ext: expectedExt, fileType } = expectedOutputType(args);
-        const targetOutputName = args.action === 'split'
-          ? undefined
-          : hyperBotValidateArtifactFileName(defaultOutputName(args), {
-              allowedExtensions: [expectedExt],
-              label: 'Output file',
-            });
+        let targetOutputName: string | undefined;
+        try {
+          targetOutputName = args.action === 'split'
+            ? undefined
+            : hyperBotValidateArtifactFileName(defaultOutputName(args), {
+                allowedExtensions: [expectedExt],
+                label: 'Output file',
+              });
+        } catch (error) {
+          // A bad file name is the call's argument: nothing ran, so it is not a failed edit or rewrite.
+          throw new HyperBotsToolError('args', error instanceof Error ? error.message : String(error));
+        }
 
         if (args.action === 'xlsx_ops') {
           hyperBotValidateXlsxOpsFormulas(args.operations);
@@ -1295,7 +1314,13 @@ export function hyperBotArtifactTools(
             // What this file changed, so the reply describes the file and not the request. Kept when a long result is shortened.
             ...(changed && { changed }),
             ...(args.action === 'rewrite' && typeof edited.data.summary === 'string'
-              && { changed: { summary: edited.data.summary, changed_blocks: edited.data.changed_blocks, unchanged_blocks: edited.data.unchanged_blocks } }),
+              && { changed: {
+                summary: edited.data.summary, changed_blocks: edited.data.changed_blocks, unchanged_blocks: edited.data.unchanged_blocks,
+                // Each changed line before and after, so the reply and the owner see exactly what the copy changed.
+                ...(Array.isArray(edited.data.changes) && { changes: edited.data.changes }),
+                ...(typeof edited.data.more_changes === 'number' && { more_changes: edited.data.more_changes }),
+                ...(Array.isArray(edited.data.unfilled_blanks) && { unfilled_blanks: edited.data.unfilled_blanks }),
+              } }),
             result: sanitizePaths(edited.data, stagingDir),
             ...(verification && { verification }),
             ...(review && { review }),

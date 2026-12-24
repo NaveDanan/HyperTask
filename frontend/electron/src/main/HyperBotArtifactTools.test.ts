@@ -700,10 +700,10 @@ describe('hyperBotArtifactTools live end-to-end with vendored artifact-runtime',
     const replace = async (outputName: string, replacements: Record<string, string>) => await edit!.run(
       { format: 'docx', action: 'replace', inputName: 'letter.docx', outputName, replacements, destination: 'bot' }, signal, null, options) as Edited;
 
-    // A blank left unfilled is saved, marked for the owner's review.
+    // A blank the fill left is saved, marked for the owner's review: it filled the date, so the name is a line it missed.
     const partial = await replace('letter-partial.docx', { 'Town, 16, 20XX': 'Town, 16 March 2026' });
     expect(partial.review).toMatchObject({ status: 'needs_review', checks: { request: 'not_checked', file: 'needs_review', pages: 'not_checked' } });
-    expect(partial.review.findings).toEqual([expect.objectContaining({ level: 'unsure', code: 'placeholder', value: 'RECIPIENT NAME' })]);
+    expect(partial.review.findings).toEqual([expect.objectContaining({ level: 'fault', code: 'placeholder', value: 'RECIPIENT NAME' })]);
     expect(workspace.list('scout').map(file => file.name)).toContain('letter-partial.docx');
     // The receipt is for the bytes that were saved.
     const saved = workspace.readInScope({ kind: 'bot', botId: 'scout' }, 'letter-partial.docx');

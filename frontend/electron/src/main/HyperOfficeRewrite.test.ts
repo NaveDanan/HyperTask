@@ -453,28 +453,31 @@ describe('a rewrite that fills placeholders with the owner\'s values',()=>{
   const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(plan).mockResolvedValueOnce(plan);
   const {error,plans}=await run(request,complete);
   expect(error).toBeNull();
-  expect(plans.at(-1)?.edits).toEqual([{id:'b1',text:'Erin Watts'},{id:'b2',text:'December 24, 2026'},{id:'b3',text:'617-555-0115'},{id:'b4',text:'512-555-0111'}]);
+  expect(plans.at(-1)?.edits).toEqual([{id:'b1',text:'Erin Watts'},{id:'b2',text:'Town, December 24, 2026'},{id:'b3',text:'617-555-0115'},{id:'b4',text:'512-555-0111'}]);
   expect(complete).toHaveBeenCalledTimes(2);
  });
- it('ignores a planner value the owner never wrote and leaves that paragraph to the writer',async()=>{
+ it('ignores a planner value the owner never wrote and fills that blank with one id-to-value call, never the writer',async()=>{
   const plan=JSON.stringify({targets:['b1'],literals:[{id:'b1',value:'Erin Walsh'}]});
   const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(plan).mockResolvedValueOnce(plan)
    .mockResolvedValue(JSON.stringify({b1:['Erin Watts']}));
   const {error,plans}=await run(request,complete);
   expect(error).toBeNull();
-  expect(plans.at(-1)?.edits).toEqual([{id:'b1',text:'Erin Watts'}]);
-  expect(complete).toHaveBeenCalledTimes(4);
+  expect(plans.at(-1)?.edits[0]).toEqual({id:'b1',text:'Erin Watts'});
+  expect(complete.mock.calls[2][0]).toContain('Fill the blanks');
+  expect(JSON.parse(complete.mock.calls[2][1]).lines.map((line:{id:string})=>line.id)).toEqual(['b1','b2','b3','b4']);
  });
- it('accepts a drafted name and date that drop the placeholder words, numbers and length, and refuses a reordered placeholder',async()=>{
+ it('fills a name and a whole date line from the owner\'s words, and names a reordered or missing value in one correction',async()=>{
   const plan=JSON.stringify({targets:['b1','b2','b3'],literals:[]});
   const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(plan).mockResolvedValueOnce(plan)
-   .mockResolvedValueOnce(JSON.stringify({b1:['Erin Watts'],b2:['Austin, December 24, 2026'],b3:['NUMBER PHONE']}))
-   .mockResolvedValueOnce(JSON.stringify({b1:['Erin Watts'],b2:['Austin, December 24, 2026'],b3:['NUMBER PHONE']}))
-   .mockResolvedValue(JSON.stringify({b3:['617-555-0115']}));
+   .mockResolvedValueOnce(JSON.stringify({b1:['Erin Watts'],b2:['December 24, 2026'],b3:['NUMBER PHONE'],b4:null}))
+   .mockResolvedValueOnce(JSON.stringify({b3:['617-555-0115'],b4:['512-555-0111']}));
   const {error,plans}=await run(request,complete);
   expect(error).toBeNull();
-  expect(plans.at(-1)?.edits).toEqual([{id:'b1',text:'Erin Watts'},{id:'b2',text:'Austin, December 24, 2026'},{id:'b3',text:'617-555-0115'}]);
-  expect(JSON.stringify(JSON.parse(complete.mock.calls[4][1]).feedback)).toContain('reorder');
+  expect(plans.at(-1)?.edits).toEqual([{id:'b1',text:'Erin Watts'},{id:'b2',text:'Town, December 24, 2026'},{id:'b3',text:'617-555-0115'},{id:'b4',text:'512-555-0111'}]);
+  const correction=JSON.parse(complete.mock.calls[3][1]).correction;
+  expect(correction.map((line:{id:string})=>line.id)).toEqual(['b3','b4']);
+  expect(JSON.stringify(correction)).toContain('NUMBER PHONE');
+  expect(complete).toHaveBeenCalledTimes(4);
  });
  it('still requires real technical terms when the owner gave nothing to replace them',async()=>{
   const plan=JSON.stringify({targets:['b5'],literals:[]});
@@ -544,15 +547,17 @@ describe('a rewrite that fills placeholders with the owner\'s values',()=>{
   const second=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(both).mockResolvedValueOnce(both);
   expect((await run('החלף את "דנה כהן" ב"רות לוי" ואת "תל אביב" ב"חיפה".',second,hebrew)).plans.at(-1)?.edits).toEqual([{id:'h1',text:'לכבוד רות לוי, חיפה'}]);
  });
- it('drafts a line whose planner value was refused instead of copying its twin, and frees the day of a blank date',async()=>{
+ it('fills a line whose planner value was refused instead of copying its twin, and frees the day of a blank date',async()=>{
   const plan=JSON.stringify({targets:['b2','b3','b4'],literals:[{id:'b3',value:'617-555-0115'},{id:'b4',value:'512-555-9999'}]});
   const complete=vi.fn<(system:string,user:string,signal:AbortSignal)=>Promise<string>>().mockResolvedValueOnce(plan).mockResolvedValueOnce(plan)
-   .mockResolvedValue(JSON.stringify({b2:['Austin, December 24, 2026'],b4:['512-555-0111']}));
+   .mockResolvedValue(JSON.stringify({b1:['Erin Watts'],b2:['December 24, 2026'],b4:['512-555-0111']}));
   const {error,plans}=await run(request,complete);
   expect(error).toBeNull();
-  expect(plans.at(-1)?.edits).toEqual([{id:'b2',text:'Austin, December 24, 2026'},{id:'b3',text:'617-555-0115'},{id:'b4',text:'512-555-0111'}]);
-  const drafted=JSON.parse(complete.mock.calls[2][1]).blocks.find((b:{id:string})=>b.id==='b2');
-  expect(drafted.technicalMarkers).toEqual([]);
+  expect(plans.at(-1)?.edits).toEqual([{id:'b1',text:'Erin Watts'},{id:'b2',text:'Town, December 24, 2026'},{id:'b3',text:'617-555-0115'},{id:'b4',text:'512-555-0111'}]);
+  // The sample day is part of the blank date, so the owner's date replaces it; the rest of the line stays.
+  const lines=JSON.parse(complete.mock.calls[2][1]).lines;
+  expect(lines.find((line:{id:string})=>line.id==='b2').blanks).toEqual(['16, 20XX']);
+  expect(complete).toHaveBeenCalledTimes(3);
  });
  it('names a quoted text the plan left out even when it selected nothing',async()=>{
   const hebrew=['לכבוד דנה כהן','שלום רב.'].map((text,i)=>({id:'h'+(i+1),part:'word/document.xml',index:i,text,characters:text.length,body:true}));
@@ -615,4 +620,123 @@ it('does not treat a capital heading with one field word as a blank',()=>{
  expect(hyperOfficePlaceholders('Dear NAME,')).toEqual(['NAME']);
  expect(hyperOfficePlaceholders('PVC CELL SAFETY REQUIREMENTS')).toEqual([]);
  expect(hyperOfficePlaceholders('STREET ADDRESS | CITY NAME, STATE NAME ZIP CODE')).toEqual(['STREET ADDRESS','CITY NAME','STATE NAME ZIP CODE']);
+});
+
+// Replays the template letter of s4-en-reuse (2026-12-24) with a made-up letter: a mixed-case signature blank was left,
+// "Dear" became "Dearest" through the prose writer, and the "|" between two blanks was lost.
+describe('a template fill writes only the blanks',()=>{
+ const letter=['Dear CLIENT NAME,','Thank you for choosing our garden service this spring.','Kind regards,','Owner’s Name','OWNER’S FIRST AND LAST NAME','STREET ADDRESS | CITY NAME','PHONE NUMBER'];
+ const source=letter.map((text,i)=>({id:'g'+(i+1),part:'word/document.xml',index:i,text,characters:text.length,body:true}));
+ type Complete=(system:string,user:string,signal:AbortSignal,options?:{plan?:boolean})=>Promise<string>;
+ const run=async(request:string,complete:Complete,composition?:string)=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'hyper-rewrite-fill-'));
+  const plans:Array<{edits:Array<{id:string;text:string}>}>=[];
+  try {
+   const bridge=new HyperArtifactBridge();
+   vi.spyOn(bridge,'runArtifactCli').mockImplementation(async <T extends Record<string,unknown>>(args:readonly string[])=>{
+    let data:Record<string,unknown>={ok:true};
+    if(args[1]==='blocks')data={ok:true,source_sha256:'source',render_backends:['test'],blocks:source};
+    if(args[1]==='apply-blocks')plans.push(JSON.parse(fs.readFileSync(args[args.indexOf('--plan')+1],'utf8')));
+    if(args[1]==='check-layout')data={ok:true,issues:[]};
+    return {ok:true as const,data:data as T,stdout:'',stderr:'',exitCode:0};
+   });
+   const result=await hyperRewriteOffice({bridge,source:'original.docx',output:path.join(directory,'result.docx'),directory,format:'docx',signal:new AbortController().signal,
+    context:{request,model:'test',complete,composition}}).catch(error=>({error}));
+   return {result:result as Record<string,unknown>,edits:plans.at(-1)?.edits};
+  } finally {fs.rmSync(directory,{recursive:true,force:true});}
+ };
+ const request='Make the garden letter for Mia Stone, 9 Oak Row, Leeds, phone 555-0101, signed by Noa Levin, 4 Elm Street, York, phone 555-0199.';
+ /** A scripted model: the planner, the id-to-value call and a writer that would turn the greeting into "Dearest". */
+ const model=(plan:unknown,fills:unknown[])=>{
+  const asked:string[]=[];
+  const complete=vi.fn<Complete>(async(system)=>{
+   if(system.includes('Fill the blanks')){asked.push('fill');return JSON.stringify(fills.shift() ?? {});}
+   if(system.startsWith('Plan ALL')||system.startsWith('Audit')){asked.push('plan');return JSON.stringify(plan);}
+   asked.push('write');return JSON.stringify({g1:['Dearest Mia Stone,'],g2:['Thanks for picking our garden team this spring.']});
+  });
+  return {complete,asked};
+ };
+ it('names the blank the planner left out, frames the greeting, keeps the separator and never drafts a blank line',async()=>{
+  const {complete,asked}=model({targets:['g1','g5','g6','g7'],literals:[{id:'g1',value:'Mia Stone'},{id:'g5',value:'Noa Levin'},{id:'g6',value:'4 Elm Street, York'}]},
+   [{g4:['Noa Levin'],g6:['4 Elm Street, York'],g7:['555-0199']},{g6:['4 Elm Street','York']}]);
+  const {result,edits}=await run(request,complete);
+  expect(result.error).toBeUndefined();
+  expect(edits).toEqual([{id:'g1',text:'Dear Mia Stone,'},{id:'g4',text:'Noa Levin'},{id:'g5',text:'Noa Levin'},{id:'g6',text:'4 Elm Street | York'},{id:'g7',text:'555-0199'}]);
+  expect(asked).toEqual(['plan','plan','fill','fill']);
+  // The id-to-value call names every blank line without a value, the one the planner left out included.
+  expect(JSON.parse(complete.mock.calls[2][1]).lines.map((line:{id:string})=>line.id)).toEqual(['g4','g6','g7']);
+  expect(JSON.stringify(JSON.parse(complete.mock.calls[3][1]).correction)).toContain('one value per blank');
+ });
+ it('sends a greeting the planner chose without a value to the id-to-value call, not to the writer that offers "Dearest"',async()=>{
+  const {complete,asked}=model({targets:['g1'],literals:[]},[{g1:['Mia Stone'],g4:['Noa Levin'],g5:['Noa Levin'],g6:['4 Elm Street','York'],g7:['555-0199']}]);
+  const {edits}=await run(request,complete);
+  expect(edits?.[0]).toEqual({id:'g1',text:'Dear Mia Stone,'});
+  expect(asked).not.toContain('write');
+ });
+ it('still drafts a paragraph the owner asked to reword, while the blanks are filled',async()=>{
+  const {complete,asked}=model({targets:['g1','g2'],literals:[]},[{g1:['Mia Stone'],g4:['Noa Levin'],g5:['Noa Levin'],g6:['4 Elm Street','York'],g7:['555-0199']}]);
+  const {edits}=await run(request+' Reword the thank-you line.',complete);
+  expect(edits?.slice(0,2)).toEqual([{id:'g1',text:'Dear Mia Stone,'},{id:'g2',text:'Thanks for picking our garden team this spring.'}]);
+  expect(asked.filter(kind=>kind==='write').length).toBeGreaterThan(0);
+ });
+ it('fills a fill-only request with one id-to-value call and no planner or writer, as a planning call',async()=>{
+  const {complete,asked}=model({targets:[],literals:[]},[{g1:['Mia Stone'],g4:['Noa Levin'],g5:['Noa Levin'],g6:['4 Elm Street','York'],g7:['555-0199']}]);
+  const {result,edits}=await run(request+' Just fill in the names, addresses and phones and keep everything else as it is.',complete);
+  expect(asked).toEqual(['fill']);
+  expect(complete.mock.calls[0][3]).toEqual({plan:true});
+  expect(edits).toEqual([{id:'g1',text:'Dear Mia Stone,'},{id:'g4',text:'Noa Levin'},{id:'g5',text:'Noa Levin'},{id:'g6',text:'4 Elm Street | York'},{id:'g7',text:'555-0199'}]);
+  expect(result).toMatchObject({model_calls:1,changed_blocks:5});
+ });
+ it('leaves a blank it found no value for as it was and says so, after one correction naming it',async()=>{
+  const {complete,asked}=model({targets:[],literals:[]},[{g1:['Mia Stone'],g4:['Noa Levin'],g5:['Noa Levin'],g6:['4 Elm Street','York'],g7:['555-0123']},{g7:null}]);
+  const {result,edits}=await run(request+' Only fill the blanks.',complete);
+  expect(asked).toEqual(['fill','fill']);
+  expect(JSON.parse(complete.mock.calls[1][1]).correction[0]).toMatchObject({id:'g7',text:'PHONE NUMBER'});
+  expect(edits?.map(edit=>edit.id)).toEqual(['g1','g4','g5','g6']);
+  expect(result.unfilled_blanks).toEqual([{id:'g7',text:'PHONE NUMBER'}]);
+  expect(String(result.summary)).toContain('g7 "PHONE NUMBER"');
+ });
+ it('sends a planned value that drops the greeting or fills only one of two blanks to the id-to-value call',async()=>{
+  const {complete,asked}=model({targets:['g1','g6'],literals:[{id:'g1',value:'Mia Stone',sourceQuote:'Dear CLIENT NAME,'},{id:'g6',value:'4 Elm Street',sourceQuote:'STREET ADDRESS'}]},
+   [{g1:['Mia Stone'],g4:['Noa Levin'],g5:['Noa Levin'],g6:['4 Elm Street','York'],g7:['555-0199']}]);
+  const {edits}=await run(request,complete);
+  expect(JSON.parse(complete.mock.calls[2][1]).lines.map((line:{id:string})=>line.id)).toEqual(['g1','g4','g5','g6','g7']);
+  expect(edits).toEqual([{id:'g1',text:'Dear Mia Stone,'},{id:'g4',text:'Noa Levin'},{id:'g5',text:'Noa Levin'},{id:'g6',text:'4 Elm Street | York'},{id:'g7',text:'555-0199'}]);
+  expect(asked).toEqual(['plan','plan','fill']);
+ });
+ it('fills a fill-only request with the template the owner picked after a creation proposal, without composing',async()=>{
+  const {complete,asked}=model({targets:[],literals:[]},[{g1:['Mia Stone'],g4:['Noa Levin'],g5:['Noa Levin'],g6:['4 Elm Street','York'],g7:['555-0199']}]);
+  const {edits}=await run(request+' Just fill in the names and keep everything else as it is.',complete,JSON.stringify({title:'Letter',blocks:[{text:'A new letter'}]}));
+  expect(asked).toEqual(['fill']);
+  expect(edits?.[0]).toEqual({id:'g1',text:'Dear Mia Stone,'});
+ });
+ it('keeps a blank the owner\'s quoted pair filled and asks only for the blank left on that line',async()=>{
+  const {complete,asked}=model({targets:[],literals:[]},[{g1:['Mia Stone'],g4:['Noa Levin'],g5:['Noa Levin'],g6:['York'],g7:['555-0199']}]);
+  const {edits}=await run(request+' Just fill "STREET ADDRESS" with "4 Elm Street" and keep everything else as it is.',complete);
+  expect(asked).toEqual(['fill']);
+  expect(JSON.parse(complete.mock.calls[0][1]).lines.find((line:{id:string})=>line.id==='g6')).toEqual({id:'g6',text:'4 Elm Street | CITY NAME',blanks:['CITY NAME']});
+  expect(edits?.find(edit=>edit.id==='g6')).toEqual({id:'g6',text:'4 Elm Street | York'});
+ });
+ it('refuses a value that repeats the blank\'s own words, and a planned value that only replaces part of a blank',async()=>{
+  const echo=model({targets:[],literals:[]},[{g1:['Mia Stone'],g4:['Owner’s Name'],g5:['Noa Levin'],g6:['4 Elm Street','York'],g7:['555-0199']},{g4:['Noa Levin']}]);
+  const named='Make the garden letter for Mia Stone, 9 Oak Row, Leeds, phone 555-0101. Put Noa Levin, 4 Elm Street, York, phone 555-0199 where it says Owner’s Name. Just fill in the blanks.';
+  const first=await run(named,echo.complete);
+  expect(echo.asked).toEqual(['fill','fill']);
+  expect(first.edits?.find(edit=>edit.id==='g4')).toEqual({id:'g4',text:'Noa Levin'});
+  const part=model({targets:['g4'],literals:[{id:'g4',value:'Noa Levin',sourceQuote:'Name'}]},[{g1:['Mia Stone'],g4:['Noa Levin'],g5:['Noa Levin'],g6:['4 Elm Street','York'],g7:['555-0199']}]);
+  const second=await run(request,part.complete);
+  expect(JSON.parse(part.complete.mock.calls[2][1]).lines.map((line:{id:string})=>line.id)).toContain('g4');
+  expect(second.edits?.find(edit=>edit.id==='g4')).toEqual({id:'g4',text:'Noa Levin'});
+ });
+ it.each(['Do not translate anything.','Don’t translate anything.','Fill it without translating the text.','אל תתרגמו כלום.','No translation needed.'])('keeps blank protection when the owner says not to translate: %s',async(negated)=>{
+  const {complete,asked}=model({targets:[],literals:[]},[{g1:['Mia Stone'],g4:['Noa Levin'],g5:['Noa Levin'],g6:['4 Elm Street','York'],g7:['555-0199']}]);
+  const {edits}=await run(request+' Fill only the blanks. '+negated,complete);
+  expect(asked).toEqual(['fill']);
+  expect(edits?.[0]).toEqual({id:'g1',text:'Dear Mia Stone,'});
+ });
+ it('runs planning calls as planning calls and writing calls without that mark',async()=>{
+  const {complete}=model({targets:['g1','g2'],literals:[]},[{g1:['Mia Stone'],g4:['Noa Levin'],g5:['Noa Levin'],g6:['4 Elm Street','York'],g7:['555-0199']}]);
+  await run(request+' Reword the thank-you line.',complete);
+  for (const [system,,,options] of complete.mock.calls) expect(Boolean(options?.plan)).toBe(system.startsWith('Plan ALL')||system.startsWith('Audit')||system.includes('Fill the blanks'));
+ });
 });

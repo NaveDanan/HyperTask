@@ -148,7 +148,7 @@ def test_an_unchanged_line_is_not_judged_for_direction(tmp_path):
     assert hyper_word_review(candidate, [source], mode="fill")["findings"] == []
 
 
-def test_blanks_left_and_copies_filled_differently_need_review(tmp_path):
+def test_blanks_a_fill_left_are_faults_and_copies_filled_differently_need_review(tmp_path):
     source = _letter(
         tmp_path / "source.docx",
         [
@@ -168,9 +168,10 @@ def test_blanks_left_and_copies_filled_differently_need_review(tmp_path):
         ],
     )
     receipt = hyper_word_review(candidate, [source], mode="fill")
+    # The edit filled the phone above, so the blanks it left are lines it missed.
     assert _codes(receipt) == [
-        ("unsure", "placeholder"),
-        ("unsure", "placeholder"),
+        ("fault", "placeholder"),
+        ("fault", "placeholder"),
         ("unsure", "copies_differ"),
     ]
     blanks = [f for f in receipt["findings"] if f["code"] == "placeholder"]
@@ -204,7 +205,7 @@ def test_merge_sources_count_as_one_original(tmp_path):
 
 def test_findings_are_capped_faults_first(tmp_path):
     lines = [_english(f"Line {n} NAME XX") for n in range(12)]
-    source = _letter(tmp_path / "source.docx", lines + [_english("Dear NAME")])
+    source = _letter(tmp_path / "source.docx", lines + [_english("Dear friend")])
     candidate = _letter(
         tmp_path / "candidate.docx", lines + [([("שלום", True, HE), ("נועה", False, None)], True)]
     )
@@ -322,3 +323,107 @@ def test_a_line_added_to_a_long_list_leaves_the_other_lines_paired_with_themselv
         + [_english("Dana")],
     )
     assert hyper_word_review(candidate, [source], mode="fill")["counts"]["fault"] == 0
+
+
+def _form(path: Path, lines, header=("Item", "Phone Number")) -> Path:
+    """A letter's lines, then a small table whose header names a field without being a blank."""
+    doc = Document()
+    for line in lines:
+        doc.add_paragraph(line)
+    table = doc.add_table(rows=2, cols=len(header))
+    for cell, text in zip(table.rows[0].cells, header, strict=True):
+        cell.text = text
+    table.rows[1].cells[0].text = "Panel"
+    table.rows[1].cells[1].text = "555-0100"
+    doc.save(path)
+    return path
+
+
+_TEMPLATE = [
+    "Dear CLIENT NAME,",
+    "Thank you for your order.",
+    "Owner’s Name",
+    "STREET ADDRESS | CITY NAME",
+]
+
+
+def test_a_fill_that_misses_a_mixed_case_blank_or_changes_the_text_around_one_is_a_fault(tmp_path):
+    source = _form(tmp_path / "source.docx", _TEMPLATE)
+    candidate = _form(
+        tmp_path / "candidate.docx",
+        ["Dearest Mia Stone,", "Thank you for your order.", "Owner’s Name", "4 Elm Street, Leeds"],
+    )
+    receipt = hyper_word_review(candidate, [source], mode="fill")
+    assert [(f["level"], f["code"], f["block"], f["value"]) for f in receipt["findings"]] == [
+        ("fault", "frame_changed", "b1", "Dear"),
+        ("fault", "placeholder", "b3", "Owner’s Name"),
+        ("fault", "frame_changed", "b4", "|"),
+    ]
+    assert receipt["checks"]["file"] == "needs_review"
+
+
+def test_a_correct_fill_is_clean_and_a_table_header_is_not_a_blank(tmp_path):
+    source = _form(tmp_path / "source.docx", _TEMPLATE)
+    candidate = _form(
+        tmp_path / "candidate.docx",
+        ["Dear Mia Stone,", "Thank you for your order.", "Noa Levin", "4 Elm Street | Leeds"],
+    )
+    receipt = hyper_word_review(candidate, [source], mode="fill")
+    assert receipt["findings"] == [] and receipt["checks"]["file"] == "checked"
+
+
+def test_blanks_in_any_case_and_the_fixed_text_around_them():
+    from artifact_runtime.common.hyper_word_review import _frame_changed, _placeholder
+
+    assert _placeholder("Sender’s Name") == "Sender’s Name"
+    assert _placeholder("Your Title") == "Your Title"
+    assert _placeholder("Recipient's first and last name") == "Recipient's first and last name"
+    for kept in (
+        "Phone Number",
+        "Your name: Noa Levin",
+        "Thank you for your name and title today.",
+    ):
+        assert _placeholder(kept) is None, kept
+    assert _frame_changed("Dear CLIENT NAME,", "Dear Mia Stone,") is None
+    assert _frame_changed("Dear CLIENT NAME,", "Dear Mia Stone") == ","
+    # A sample date is one blank with its day: the owner's date replaces the sample day too.
+    assert _frame_changed("Town, 16, 20XX", "Town, 3 March 2027") is None
+    assert _frame_changed("Town, 16, 20XX", "Leeds, 3 March 2027") == "Town, "
+    assert _frame_changed("NAME | 16 June 20XX", "Mia Stone, 3 March 2027") == " | "
+    assert _frame_changed("Marketing Plan 20XX", "Marketing Plan 2027") is None
+    assert _frame_changed("Marketing Plan 20XX", "Sales Plan 2027") == "Marketing Plan "
+    assert _frame_changed("Date: 16 June 20XX", "3 March 2027") == "Date: "
+    # A line translated into another script is not compared word for word.
+    assert _frame_changed("Dear CLIENT NAME,", "שלום מיה סטון,") is None
+    assert _frame_changed("Dear CLIENT NAME,", "Dear מיה,") is None
+
+
+def test_the_fixed_text_around_short_double_delimited_and_separated_blanks():
+    from artifact_runtime.common.hyper_word_review import _frame_changed, _placeholder
+
+    # "XX" alone is a blank inside its line, not a sample date that the whole line gives way to.
+    assert _frame_changed("Dear XX,", "Dear Mia,") is None
+    assert _frame_changed("Dear XX,", "Mia") == "Dear "
+    assert _frame_changed("NAME | XX", "Mia 4") == " | "
+    assert _frame_changed("Dear {{Name}},", "Dear Mia Stone,") is None
+    assert _frame_changed("Sender's NAME", "Mia Stone") is None
+    # A separator between blanks is checked whatever script the values are in.
+    assert _frame_changed("STREET ADDRESS | CITY NAME", "רחוב הדקל 7, חיפה") == " | "
+    assert _frame_changed("STREET ADDRESS | CITY NAME", "רחוב הדקל 7 | חיפה") is None
+    assert _placeholder("Town, 16, 20xx") == "20xx"
+
+
+def test_a_translated_label_may_change_but_its_separator_may_not():
+    from artifact_runtime.common.hyper_word_review import _frame_changed
+
+    line = "Address: STREET ADDRESS | CITY NAME"
+    assert _frame_changed(line, "כתובת: רחוב דקל | חיפה") is None
+    assert _frame_changed(line, "כתובת: רחוב דקל, חיפה") == " | "
+    # A field name used as a label is not a blank, so the label stays fixed text.
+    assert _frame_changed("Your Name: ____", "Your Name: Noa Levin") is None
+    assert _frame_changed("Your Name: ____", "Noa Levin") == "Your Name: "
+    # A field name before a colon with nothing after it is still a blank left.
+    from artifact_runtime.common.hyper_word_review import _placeholder
+
+    assert _placeholder("Dear RECIPIENT NAME:") == "RECIPIENT NAME"
+    assert _placeholder("Your Name: Noa Levin") is None

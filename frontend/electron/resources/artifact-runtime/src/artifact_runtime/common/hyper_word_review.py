@@ -51,7 +51,7 @@ _LXML_TEXT = {"{" + tag for tag in _TEXT}
 # A number written with digits, letters and separators reads as one token ("04-1111111", "20XX").
 _TOKEN = re.compile(r"[0-9A-Za-z]+(?:[./:,\-][0-9A-Za-z]+)*")
 _PLACEHOLDER = re.compile(
-    r"(?<![A-Za-z])(?:X{2,}|\d{2}XX)(?![A-Za-z])|<<[^>\n]+>>|\{\{[^}\n]+\}\}"
+    r"(?<![A-Za-z])(?:X{2,}|\d{2}XX|x{2,}|\d{2}xx)(?![A-Za-z])|<<[^>\n]+>>|\{\{[^}\n]+\}\}"
 )
 # Blanks are judged as the rewrite judges them (hyperOfficePlaceholders in HyperOfficeRewrite.ts):
 # bracketed text is one only when it names a field, so "[1]" and "[Draft]" are not, and a capital
@@ -72,6 +72,145 @@ _CAPITAL_WORDS = re.compile(
     r"(?<![^\W_])[A-Z][A-Z’'&-]*(?:[ \t]+[A-Z][A-Z’'&-]*)*(?![^\W_])"
 )
 _POSSESSIVE = re.compile(r"[’']S?$")
+# A capitalized role word and the field it names, in any case: "Sender’s Name", "Your Title",
+# "Recipient's first and last name". Only in a short line; "Phone Number" alone may be a table
+# header, so a field word needs a role word in front of it.
+_ROLE_WORDS = frozenset(
+    "YOUR SENDER RECIPIENT CLIENT CUSTOMER OWNER CONTACT APPLICANT SIGNER".split()
+)
+_WORD = re.compile(r"[^\W\d_](?:[^\W\d_]|[’'-])*|&")
+_XX = re.compile(r"(?<![^\W_])\d*(?:X{2,}|x{2,})\d*(?![^\W_])")
+_UNDERLINE = re.compile(r"_{3,}")
+_DOUBLE = re.compile(r"<<[^>\n]{1,80}>>|\{\{[^}\n]{1,80}\}\}")
+_MONTH = (
+    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|"
+    r"sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?|"
+    r"ב?(?:ינואר|פברואר|מרץ|אפריל|מאי|יוני|יולי|אוגוסט|ספטמבר|אוקטובר|נובמבר|דצמבר)"
+)
+# A sample date ("16, 20XX", "16 June 20XX") is one blank with its day and month, as SAMPLE_DATE in
+# HyperOfficeBlanks.ts; the rest of the line ("Town, ", "Date: ") stays.
+_SAMPLE_DATE = re.compile(
+    rf"(?<![^\W_])(?:(?:{_MONTH}|\d{{1,2}}(?:st|nd|rd|th)?)(?![^\W_])[ \t,./-]+){{1,3}}"
+    r"(?:\d{2}XX|XXXX)(?![^\W_])",
+    re.IGNORECASE,
+)
+
+
+def _labelled(text: str, end: int) -> bool:
+    """A field name used as a label before its value ("Your Name: ____") is not a blank itself."""
+    return re.match(r"\s*:\s*\S", text[end:]) is not None
+_HEBREW = re.compile(r"[\u0590-\u05FF\uFB1D-\uFB4F]")
+_LETTER = re.compile(r"[^\W\d_]")
+
+
+def _short_line(text: str) -> bool:
+    return len(text.split()) <= 6
+
+
+def _bare(word: str) -> str:
+    return _POSSESSIVE.sub("", word.upper())
+
+
+def _role_spans(text: str) -> list[tuple[int, int]]:
+    """Mixed-case blanks led by a role word ("Sender’s Name"), as hyperOfficePlaceholders finds."""
+    if not _short_line(text):
+        return []
+    words = list(_WORD.finditer(text))
+    spans = []
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if not word[0][0].isupper() or _bare(word[0]) not in _ROLE_WORDS:
+            i += 1
+            continue
+        end = -1
+        for j in range(i + 1, len(words)):
+            if not re.fullmatch(r"[ \t]+", text[words[j - 1].end() : words[j].start()]):
+                break
+            bare = _bare(words[j][0])
+            if bare in _SLOT_WORDS:
+                end = j
+            elif bare not in _SLOT_JOINERS:
+                break
+        if end > i and not _labelled(text, words[end].end()):
+            spans.append((word.start(), words[end].end()))
+            i = end
+        i += 1
+    return spans
+
+
+def _blank_spans(text: str) -> list[tuple[int, int]]:
+    """Where a source line's blanks are, by the rules of hyperOfficeBlankSpans in
+    HyperOfficeBlanks.ts. A fill replaces only these; the text between them stays."""
+    spans = list(_role_spans(text))
+    spans.extend(blank.span() for blank in _DOUBLE.finditer(text))
+    for run in _CAPITAL_WORDS.finditer(text):
+        words = [_POSSESSIVE.sub("", word) for word in run[0].split()]
+        if (
+            any(word in _SLOT_WORDS for word in words)
+            and all(word in _SLOT_WORDS or word in _SLOT_JOINERS for word in words)
+            and (len(words) > 1 or _short_line(text))
+            and not _labelled(text, run.end())
+        ):
+            spans.append(run.span())
+    spans.extend(blank.span() for blank in _XX.finditer(text))
+    for blank in _BRACKETED.finditer(text):
+        if _SLOT_HINT.search(blank[0]):
+            spans.append(blank.span())
+    spans.extend(blank.span() for blank in _UNDERLINE.finditer(text))
+    if spans:
+        spans.extend(blank.span() for blank in _SAMPLE_DATE.finditer(text))
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if merged and start < merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _frame_changed(old: str, new: str) -> str | None:
+    """The first fixed piece of a source blank line ("Dear ", ",", " | ") the candidate lost, or
+    None when every piece is still there in order around nonblank values. A line translated
+    into another script is not compared."""
+    old, new = " ".join(old.split()), " ".join(new.split())
+    spans = _blank_spans(old)
+    if not spans:
+        return None
+    pieces, at = [], 0
+    for start, end in spans:
+        pieces.append(old[at:start])
+        at = end
+    pieces.append(old[at:])
+    # A line translated into another script may change the fixed words, never the separators:
+    # "Address: " may become "כתובת: ", and " | " must stay.
+    translated = bool(_HEBREW.search(old)) != bool(_HEBREW.search(new)) and not any(
+        _LETTER.search(piece) and piece.strip() in new for piece in pieces
+    )
+
+    def fixed(piece: str) -> str:
+        if not translated:
+            return re.escape(piece)
+        return ".+?".join(re.escape(part) for part in re.split(r"[^\W\d_]+", piece))
+
+    pattern = "(.+?)".join(fixed(piece) for piece in pieces)
+    if re.fullmatch(pattern, new, re.DOTALL):
+        return None
+    if translated:
+        for piece in pieces:
+            marks = _LETTER.sub("", piece).strip()
+            if marks and marks not in new:
+                return piece
+        return pieces[0]
+    if not new.startswith(pieces[0]):
+        return pieces[0]
+    position = len(pieces[0])
+    for piece in pieces[1:-1]:
+        found = new.find(piece, position + 1)
+        if found < 0:
+            return piece
+        position = found + len(piece)
+    return pieces[-1]
 
 
 @dataclass
@@ -101,17 +240,20 @@ class _Block:
 
 
 def _placeholder(text: str) -> str | None:
-    """The blank a line still shows, if any: XX, <<..>>, {{..}}, brackets that name a field, or
-    capital words that only name one ("RECIPIENT NAME", "PHONE NUMBER", "Dear NAME,")."""
+    """The blank a line still shows, if any: XX, <<..>>, {{..}}, brackets that name a field,
+    capital words that only name one ("RECIPIENT NAME", "PHONE NUMBER", "Dear NAME,"), or a role
+    word and its field in any case ("Sender’s Name", "Your Title")."""
     match = _PLACEHOLDER.search(text)
     if match:
         return match[0]
     for blank in _BRACKETED.finditer(text):
         if _SLOT_HINT.search(blank[0]):
             return blank[0]
+    for start, end in _role_spans(text):
+        return text[start:end]
     for run in _CAPITAL_WORDS.finditer(text):
-        # A label before its value ("DATE: 3 May") is not a blank.
-        if text[run.end() :].lstrip().startswith(":"):
+        # A label before its value ("DATE: 3 May") is not a blank; "Dear RECIPIENT NAME:" still is.
+        if _labelled(text, run.end()):
             continue
         words = [_POSSESSIVE.sub("", word) for word in run[0].split()]
         if any(word in _SLOT_WORDS for word in words) and all(
@@ -405,6 +547,14 @@ def hyper_word_review(candidate: Path, sources: list[Path] | None = None, *, mod
                     findings.append(_finding("fault", code, block, fault))
 
     if mode == "fill":
+        # A template fill: the edit wrote into at least one blank of its source. A blank it left
+        # then is a line it missed, not a field the owner keeps for later.
+        filled = any(
+            id(block) in touched
+            and _REVIEWED_PART.fullmatch(block.part)
+            and _blank_spans(block.text)
+            for block in before
+        )
         for block in after:
             if not _REVIEWED_PART.fullmatch(block.part):
                 continue
@@ -412,11 +562,25 @@ def hyper_word_review(candidate: Path, sources: list[Path] | None = None, *, mod
             if blank:
                 findings.append(
                     _finding(
-                        "unsure",
+                        "fault" if filled else "unsure",
                         "placeholder",
                         block,
                         f'This line still looks like a blank to fill: "{_excerpt(blank)}".',
                         value=_excerpt(blank),
+                    )
+                )
+            old = changed.get(block.id) if sources else None
+            lost = _frame_changed(old.text, block.text) if old is not None else None
+            if lost is not None:
+                piece = lost.strip() or lost
+                findings.append(
+                    _finding(
+                        "fault",
+                        "frame_changed",
+                        block,
+                        f'The fixed text around the blank changed: "{_excerpt(piece)}" from the '
+                        f'original line "{_excerpt(old.text)}" is missing or different.',
+                        value=_excerpt(piece),
                     )
                 )
         if sources:

@@ -10,7 +10,7 @@ import type { HyperAgentMessage } from './HyperAgentTypes';
 import type { HyperAgentEventPayload, HyperAgentEventSink, HyperAgentTraceEntry } from '@shared/HyperAgent';
 import { hyperValidChoice } from '@shared/HyperModels';
 import { hyperBotSuspectContent, HYPER_BOT_UNTRUSTED_STOP } from './HyperBotContentGuard';
-import { HYPER_OFFICE_MODEL_FAILED, HyperOfficeModelError, hyperOfficeManagedArguments } from './HyperOfficeRewrite';
+import { HYPER_OFFICE_MODEL_FAILED, HyperOfficeModelError, hyperOfficeManagedArguments, type HyperOfficeCallOptions } from './HyperOfficeRewrite';
 import { type HyperOwnerRequest, hyperOwnerRequest, hyperOwnerRequestSavedFile } from './HyperOwnerRequest';
 import { hyperOutlookPersonArguments } from './HyperVoiceCommandParser';
 import { HyperCloudText } from '@shared/HyperCloud';
@@ -233,6 +233,10 @@ const OFFICE_REWRITE_TIMEOUT_MS = 300_000;
 const OFFICE_REWRITE_OUTPUT_TOKENS = 16_000;
 const officeModelFailure = (error: string | null | undefined) => Boolean(error?.startsWith(HYPER_OFFICE_MODEL_FAILED));
 const errJson = (msg: string) => hyperAgentEscapeJson(JSON.stringify({ error: msg }));
+/** A stored result of a call refused for its arguments before it did anything. */
+const hyperBotsArgumentFailure = (result: string | null | undefined) => {
+  try { const value: unknown = JSON.parse(result ?? ''); return Boolean(value && typeof value === 'object' && (value as Record<string, unknown>).kind === 'args'); } catch { return false; }
+};
 const STOPPED_BEFORE_SAVE = 'Stopped before saving; no file was created.';
 /** The owner's step limit ends a run before the agent's own limits do; the run-end message words it as a limit. */
 const STEP_LIMIT_REACHED = 'Reached the step limit (';
@@ -2705,6 +2709,8 @@ export class HyperBotsRuntime {
           if (a.tool !== 'bot_artifact_edit' || !a.args || typeof a.args !== 'object') return false;
           const prior = a.args as Record<string, unknown>;
           if (prior.action !== 'rewrite' || prior.format !== operation.format) return false;
+          // A call refused for its arguments (a bad file name) never started a rewrite, so it neither failed one nor holds one open.
+          if (a.status === 'failed' && hyperBotsArgumentFailure(a.result)) return false;
           const name = operation.outputName ?? operation.name;
           // Renaming an unvalidated copy cannot be used to escape the layout check.
           return a.status !== 'done' || !name || !prior.outputName ||
@@ -2736,18 +2742,23 @@ export class HyperBotsRuntime {
           request: this.ownerTask(run)?.text ?? '',
           composition,
           model: run.model,
-          complete: async (system: string, user: string, rewriteSignal: AbortSignal) => {
+          complete: async (system: string, user: string, rewriteSignal: AbortSignal, options?: HyperOfficeCallOptions) => {
             if (!this.currentRun(run) || !this.hasApprovalTool(this.settings(), cur)) throw new HyperBotsToolError('refused', 'This rewrite is no longer available.');
             // Rate limits, server errors and one time-out are retried with backoff, exactly as for a chat turn.
             const rewriteModel = createHyperAgentModel(this.deps.engine, { retry: update => emitToolEvent({ kind: 'retry.scheduled', ...update }) });
-            let sample: Awaited<ReturnType<HyperAgentModel['sample']>>;
-            try {
-              sample = await rewriteModel.sample({ model: run.model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], tools: [],
-                toolChoice: 'none', maxOutputTokens: OFFICE_REWRITE_OUTPUT_TOKENS, reasoning: true, stream: false, timeoutMs: OFFICE_REWRITE_TIMEOUT_MS }, rewriteSignal);
-            } catch (error) {
-              rewriteSignal.throwIfAborted();
-              throw new HyperOfficeModelError(`${HYPER_OFFICE_MODEL_FAILED}, so no file was published. This was a problem reaching the model, not a failed writing or layout check: ${errText(error)}`, { cause: error });
-            }
+            const ask = async (reasoning: boolean) => {
+              try {
+                return await rewriteModel.sample({ model: run.model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], tools: [],
+                  toolChoice: 'none', maxOutputTokens: OFFICE_REWRITE_OUTPUT_TOKENS, reasoning, stream: false, timeoutMs: OFFICE_REWRITE_TIMEOUT_MS }, rewriteSignal);
+              } catch (error) {
+                rewriteSignal.throwIfAborted();
+                throw new HyperOfficeModelError(`${HYPER_OFFICE_MODEL_FAILED}, so no file was published. This was a problem reaching the model, not a failed writing or layout check: ${errText(error)}`, { cause: error });
+              }
+            };
+            // Choosing ids and copying values needs no reasoning, which can use up the whole answer before the JSON starts.
+            let sample = await ask(!options?.plan);
+            // An answer cut off at its length limit is asked once more, without reasoning, so its room goes to the answer.
+            if (sample.finish === 'length') sample = await ask(false);
             // A cut-off or filtered answer cannot be corrected by asking again for different wording.
             if (sample.finish === 'length') throw new HyperOfficeModelError(`${HYPER_OFFICE_MODEL_FAILED}, so no file was published. The model's answer was cut off before it was complete; this is not a failed writing or layout check.`);
             if (sample.finish === 'content_filter') throw new HyperOfficeModelError(`${HYPER_OFFICE_MODEL_FAILED}, so no file was published. The model's content filter blocked its answer; this is not a failed writing or layout check.`);
@@ -2781,7 +2792,7 @@ export class HyperBotsRuntime {
       const failure = unsaved && (runSignal.aborted || !this.currentRun(run)) ? STOPPED_BEFORE_SAVE : msg;
       done = cur.access === 'write' && !sure
         ? this.store.transitionApproval(cur.id, ['executing'], 'unknown', { error: msg, result: unknownResult(cur.tool, msg, e) })
-        : this.store.transitionApproval(cur.id, ['executing'], 'failed', { error: failure, result: errJson(failure) });
+        : this.store.transitionApproval(cur.id, ['executing'], 'failed', { error: failure, result: e instanceof HyperBotsToolError && e.kind === 'args' && failure === msg ? hyperAgentEscapeJson(JSON.stringify({ error: failure, kind: 'args' })) : errJson(failure) });
     } finally {
       this.fileWriteReached.delete(cur.id);
     }
