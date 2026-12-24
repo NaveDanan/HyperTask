@@ -147,7 +147,8 @@ def hyper_apply_office_blocks(path: Path, plan: dict, out: Path, *, kind: str) -
         styles = HyperWordStyles.from_package(archive) if kind == "docx" else None
         for part, selected in grouped.items():
             original = data = archive.read(part)
-            for block, text in sorted(selected, key=lambda pair: pair[0]["index"], reverse=True):
+            group_edits = {}
+            for block, text in selected:
                 old = block["text"]
                 if old == text:
                     continue
@@ -160,18 +161,23 @@ def hyper_apply_office_blocks(path: Path, plan: dict, out: Path, *, kind: str) -
                         if tag != "equal"
                     ]
                 }
+                group_edits[block["index"]] = (re.compile(re.escape(old)), deltas)
+            if group_edits:
+                # One pass per part: a paragraph's direction is judged on all of its new text.
                 data, counts, _ = _replace_xml(
                     data,
-                    re.compile(re.escape(old)),
-                    deltas,
-                    group_indices={block["index"]},
+                    None,
+                    None,
+                    group_edits=group_edits,
                     styles=styles or hyper_direction_styles(archive, part, kind),
                 )
-                if counts[old] != 1:
+                if any(counts[index] != 1 for index in group_edits):
                     raise ArtifactError(
                         "Text block could not be addressed exactly.", code="stale_office_blocks"
                     )
-                changed.append(block["id"])
+                changed.extend(
+                    block["id"] for block, _ in selected if block["index"] in group_edits
+                )
             if data != original:
                 changes[part] = data
     fidelity = hyper_write_office_package(source, out, changes)

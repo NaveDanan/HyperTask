@@ -190,20 +190,27 @@ def _text_payload(data: bytes, node: _HyperXmlElement, text: str) -> bytes:
 
 def _replace_xml(
     data: bytes,
-    pattern: re.Pattern[str],
-    deltas: dict,
+    pattern: re.Pattern[str] | None,
+    deltas: dict | None,
     *,
-    group_indices: set[int] | None = None,
+    group_edits: dict[int, tuple[re.Pattern[str], dict]] | None = None,
     styles=None,
 ):
     """Replace text in one part. Hebrew is written right-to-left with Hebrew proofing; `styles`
-    (HyperWordStyles) resolves inherited Word formatting for that."""
-    counts: Counter[str] = Counter()
+    (HyperWordStyles) resolves inherited Word formatting for that.
+
+    `group_edits` maps text group indexes to their own (pattern, deltas) and limits the edit to
+    those groups; counts are then keyed by group index. All edits of one part go through one
+    call, so direction is judged on each paragraph's finished text, not on a half-edited one.
+    """
+    counts: Counter = Counter()
     rebuilds = 0
     changed: dict[int, tuple[_HyperXmlElement, str, list[bool]]] = {}
     for group_index, nodes in enumerate(_xml_text_groups(data)):
-        if group_indices is not None and group_index not in group_indices:
-            continue
+        if group_edits is not None:
+            if group_index not in group_edits:
+                continue
+            pattern, deltas = group_edits[group_index]
         text = "".join(node.text for node in nodes)
         offsets = list(accumulate((len(node.text) for node in nodes), initial=0))
         updates = {index: node.text for index, node in enumerate(nodes)}
@@ -211,7 +218,7 @@ def _replace_xml(
         marks = {index: [False] * len(node.text) for index, node in enumerate(nodes)}
         for occurrence in reversed(list(pattern.finditer(text))):
             old = occurrence[0]
-            counts[old] += 1
+            counts[group_index if group_edits is not None else old] += 1
             match_first = bisect_right(offsets, occurrence.start()) - 1
             match_last = bisect_right(offsets, occurrence.end() - 1) - 1
             rebuilds += int(match_first != match_last and bool(deltas[old]))

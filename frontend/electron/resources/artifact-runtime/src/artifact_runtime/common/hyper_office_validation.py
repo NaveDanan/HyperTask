@@ -51,8 +51,10 @@ _A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 # Written Hebrew is marked right-to-left with Hebrew proofing (hyper_office_direction): runs split
 # by direction, and these run and paragraph properties change. They are not design changes.
 # The bold, italic and size a run shows, through its styles, are still compared: right-to-left
-# (rtl or cs) text shows bCs, iCs and szCs, other text b, i and sz.
+# (rtl or cs) text shows bCs, iCs and szCs, other text b, i and sz. The complex-script font
+# (rFonts cs and cstheme) is pointed at the font Hebrew showed before it became right-to-left.
 _DIRECTION_ELEMENTS = {_W + name for name in ("rtl", "cs", "lang", "noProof", "bidi")}
+_DIRECTION_FONT_ATTRIBUTES = (_W + "cs", _W + "cstheme")
 _SHOWN = ("b", "bCs", "i", "iCs", "sz", "szCs")
 _MIRROR = {"l": "r", "r": "l"}
 _P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
@@ -112,6 +114,13 @@ def _drop_direction_markup(root, styles=None):
         parent = node.getparent()
         if parent is not None and parent.tag in (_W + "rPr", _W + "pPr"):
             parent.remove(node)
+    for node in list(root.iter(_W + "rFonts")):
+        parent = node.getparent()
+        if parent is not None and parent.tag == _W + "rPr":
+            for name in _DIRECTION_FONT_ATTRIBUTES:
+                node.attrib.pop(name, None)
+            if not node.attrib:
+                parent.remove(node)
     for node in root.iter(_A + "rPr"):
         node.attrib.pop("lang", None)
     # PowerPoint alignment is physical and mirrors with direction: compare the alignment each
