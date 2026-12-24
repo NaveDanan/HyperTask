@@ -269,7 +269,10 @@ administrator switch to turn the capability off.
 - **While connecting.** Every address the connection would use is checked as it connects, so a name cannot be pointed
   elsewhere after the check: never this computer, link-local (cloud metadata) or multicast; never an address of a
   vendor or reserved host; all on one network; and the network the origin was first reached on, kept in
-  `<app.dir>/internet.json` and forgotten when access is removed.
+  `<app.dir>/internet.json` and forgotten when access is removed. The reserved hosts are looked up for every request,
+  and a request is refused while one of them cannot be looked up. The vendor domains are looked up too, but one that
+  cannot be looked up at that moment is skipped, so an office network that cannot look up outside names still works;
+  vendor names themselves are always refused before asking.
 - **The request.** `GET` or `POST`; only `Accept`, `Accept-Language`, `Content-Type`, `Authorization` and `X-Api-Key`
   pass. No redirects are followed (a 3xx answer comes back as it is) and no cookies are kept. Node's https with
   Node's and the system's trusted authorities, so an organisation's own authority works; system proxies are not used.
