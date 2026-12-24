@@ -9,6 +9,8 @@ export interface HyperAppCheckDebugger {
   removeListener(event: 'message', listener: (...args: any[]) => void): unknown;
 }
 export interface HyperAppInteraction { control: string; ok: boolean; error?: string }
+/** Paths of the files to hand to a file chooser the app opened (`accept` as the input has it); [] leaves it unanswered. */
+export type HyperAppFileChooser = (request: { accept: string; multiple: boolean }) => Promise<string[]>;
 export interface HyperAppTrustedSummary { text: string; controls: { name: string; role: string }[]; dir: string; lang: string }
 export interface HyperAppTrustedIssue { phase: 'load' | 'interact' | 'reload'; control?: string; detail: string }
 export class HyperAppCheckTimeout extends Error {
@@ -80,10 +82,14 @@ export class HyperAppInteractionCheck {
   private world?: { contextId: number; frameId: string; sessionId?: string };
   private phase: HyperAppTrustedIssue['phase'] = 'load';
   private control?: string;
+  private answering: Promise<boolean>[] = [];
   readonly interactions: HyperAppInteraction[] = [];
-  private constructor(private readonly cdp: HyperAppCheckDebugger, private readonly signal: AbortSignal, private readonly stop: () => void) {}
+  /** Names of the files handed to the app's file choosers, in order. */
+  readonly chosen: string[] = [];
+  private constructor(private readonly cdp: HyperAppCheckDebugger, private readonly signal: AbortSignal, private readonly stop: () => void, private readonly choose?: HyperAppFileChooser) {}
   private message = (_event: unknown, method: string, params: Record<string, any>, sessionId = '') => {
     if (method === 'Target.attachedToTarget' && params.targetInfo?.type === 'iframe') this.sessions.set(params.targetInfo.targetId, params.sessionId);
+    if (method === 'Page.fileChooserOpened') this.answering.push(this.answer(params, sessionId || undefined));
     if (method === 'Target.detachedFromTarget') {
       for (const [id, session] of this.sessions) if (session === params.sessionId) this.sessions.delete(id);
     }
@@ -100,13 +106,17 @@ export class HyperAppInteractionCheck {
     if (method === 'Runtime.consoleAPICalled' && params.type === 'error') this.captured.push({ context: sessionId + ':' + params.executionContextId, session: sessionId, error: false,
       detail: (params.args || []).map((arg: any) => arg.description || arg.value || arg.type).join(' ').slice(0, 1000), phase: this.phase, control: this.control });
   };
-  /** A failed CDP attachment is a load-only fallback, never an app failure. */
-  static async open(cdp: HyperAppCheckDebugger, signal: AbortSignal, stop: () => void) {
+  /**
+   * A failed CDP attachment is a load-only fallback, never an app failure. File choosers are intercepted from the
+   * start, so a click never opens the system Open dialog; `choose` picks the files that answer them.
+   */
+  static async open(cdp: HyperAppCheckDebugger, signal: AbortSignal, stop: () => void, choose?: HyperAppFileChooser) {
     if (cdp.isAttached()) return null;
-    const probe = new HyperAppInteractionCheck(cdp, signal, stop);
+    const probe = new HyperAppInteractionCheck(cdp, signal, stop, choose);
     try {
       cdp.attach('1.3'); cdp.on('message', probe.message);
       await probe.command('Runtime.enable'); await probe.command('Page.enable');
+      await probe.command('Page.setInterceptFileChooserDialog', { enabled: true });
       await probe.command('Target.setAutoAttach', { autoAttach: true, flatten: true, waitForDebuggerOnStart: false });
       return probe;
     } catch { probe.close(); signal.throwIfAborted(); return null; }
@@ -114,7 +124,21 @@ export class HyperAppInteractionCheck {
   private async command(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<any> {
     return hyperAppCheckCall(this.cdp.sendCommand(method, params, sessionId), method, this.signal, this.stop);
   }
-  begin(phase: HyperAppTrustedIssue['phase'] = 'load') { this.phase = phase; this.control = undefined; this.world = undefined; this.captured = []; this.contexts.clear(); }
+  /** Hands the chosen files to the input that opened the chooser; its change event then runs the app's import. */
+  private async answer(params: Record<string, any>, sessionId?: string): Promise<boolean> {
+    if (typeof params.backendNodeId !== 'number' || !this.choose) return false;
+    try {
+      const node = (await this.command('DOM.describeNode', { backendNodeId: params.backendNodeId }, sessionId)).node;
+      const attributes: string[] = Array.isArray(node?.attributes) ? node.attributes : [];
+      const at = attributes.findIndex((name, index) => index % 2 === 0 && name.toLowerCase() === 'accept');
+      const files = await this.choose({ accept: at >= 0 ? String(attributes[at + 1] ?? '') : '', multiple: params.mode === 'selectMultiple' });
+      if (!files.length || this.signal.aborted) return false;
+      await this.command('DOM.setFileInputFiles', { files, backendNodeId: params.backendNodeId }, sessionId);
+      this.chosen.push(...files.map(file => file.split(/[\\/]/).pop() ?? file));
+      return true;
+    } catch { return false; /* the chooser stays unanswered, as if the person closed it */ }
+  }
+  begin(phase: HyperAppTrustedIssue['phase'] = 'load') { this.phase = phase; this.control = undefined; this.world = undefined; this.captured = []; this.contexts.clear(); this.answering = []; }
   /** Bind the opaque app subframe, including Chromium's out-of-process iframe session. */
   async bind() {
     const tree = await this.command('Page.getFrameTree');
@@ -132,7 +156,11 @@ export class HyperAppInteractionCheck {
     }
     if (!frame) throw new Error('The sandbox app frame is missing.');
     const sessionId = this.sessions.get(frame.frame.id);
-    if (sessionId) { await this.command('Runtime.enable', {}, sessionId); await this.command('Page.enable', {}, sessionId); }
+    if (sessionId) {
+      await this.command('Runtime.enable', {}, sessionId); await this.command('Page.enable', {}, sessionId);
+      // The app frame runs in its own process: its choosers open there.
+      await this.command('Page.setInterceptFileChooserDialog', { enabled: true }, sessionId);
+    }
     const world = await this.command('Page.createIsolatedWorld', { frameId: frame.frame.id, worldName: 'hyper-check', grantUniveralAccess: false }, sessionId);
     this.world = { frameId: frame.frame.id, contextId: world.executionContextId, sessionId };
   }
@@ -162,6 +190,12 @@ export class HyperAppInteractionCheck {
         const point = await this.dom('point', next.token); if (!point) continue;
         for (const type of ['mousePressed', 'mouseReleased']) await this.command('Input.dispatchMouseEvent', { type, x: point.x, y: point.y, button: 'left', clickCount: 1 }, this.world?.sessionId);
         await new Promise(resolve => setTimeout(resolve, 150)); this.signal.throwIfAborted();
+        // A click that opened a file chooser: answer it, then give the app's import time to run under this control.
+        if (this.answering.length) {
+          const answered = await Promise.all(this.answering.splice(0));
+          if (answered.includes(true)) await new Promise(resolve => setTimeout(resolve, 600));
+          this.signal.throwIfAborted();
+        }
         this.interactions.push({ control: next.control, ok: !this.issues().errors.some(error => error.control === next.control) });
         if (point.dialog) for (const type of ['keyDown', 'keyUp']) await this.command('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, this.world?.sessionId);
       } catch (error) {

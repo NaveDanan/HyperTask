@@ -356,6 +356,22 @@ describe('buildHyperTheatre', () => {
     expect(parse(restored.app).schema).toEqual({ goal: {} });
   });
 
+  it('tells the model the column names of each attached sheet, .xlsx included, as the real reader sees them', async () => {
+    const { hyperAppDocumentJob } = await import('./HyperAppCapabilities/HyperAppDocumentWorker');
+    const { mkdtempSync, readFileSync, rmSync } = await import('node:fs'), { tmpdir } = await import('node:os'), path = await import('node:path');
+    const dir = mkdtempSync(path.join(tmpdir(), 'hyper-director-sheet-')), output = path.join(dir, 'costs.xlsx');
+    try {
+      const made = await hyperAppDocumentJob({ op: 'makeSheet', output, format: 'xlsx', sheets: [{ name: 'Q1', columns: ['Vendor', 'סכום (₪)'], rows: [['Acme', 12]] }],
+        limits: { cellsIn: 100000, cellsOut: 200000, chars: 8 * 1024 * 1024, text: 1000000, html: 8 * 1024 * 1024 } });
+      expect(made.ok).toBe(true);
+      const h = run([app('<Hero title="Costs" />')], { input: { uploads: [{ name: 'costs.xlsx', data: new Uint8Array(readFileSync(output)) }] } });
+      await h.result;
+      const content = h.engine.requests[0]!.messages[1]!.content;
+      expect(content).toContain('"sheets":[{"file":"costs.xlsx","sheet":"Q1","columns":["Vendor","סכום (₪)"]}]');
+      expect(content).toContain('exactly as readSheet returns them');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }, 30000);
+
   it('polishes once with the rehearsal screenshots when the model has vision', async () => {
     const h = run([app('WIDE'), edit('<Stage>WIDE</Stage>', '<Stage>WIDE</Stage>{/* same */}'), { reply: input => {
       expect((input.messages[1] as { images?: string[] }).images).toEqual(['data:image/jpeg;base64,AA==', 'data:image/jpeg;base64,AB==']);

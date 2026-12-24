@@ -4,9 +4,9 @@ vi.mock('electron', () => ({ BrowserWindow: vi.fn(), session: {} }));
 type Posted = { id: string; ok: boolean; value: unknown };
 
 /** Runs the host page's script against a fake frame and answers one bridge call, the way the rehearsal window would. */
-async function answer(method: string, args: unknown): Promise<Posted> {
+async function answer(method: string, args: unknown, mocks?: Record<string, Record<string, unknown>>): Promise<Posted & { error?: string }> {
   const { hyperTheatreHostPage } = await import('./HyperTheatreCheck');
-  const page = hyperTheatreHostPage({ document: '', channel: 'c', theme: 'light', width: 1, height: 1, storage: {} }, 'en-US', []);
+  const page = hyperTheatreHostPage({ document: '', channel: 'c', theme: 'light', width: 1, height: 1, storage: {}, mocks }, 'en-US', []);
   const script = page.slice(page.indexOf('<script>') + 8, page.lastIndexOf('</script>'));
   const posted: Posted[] = [], listeners: ((event: unknown) => void)[] = [];
   const frame = { addEventListener() {}, srcdoc: '', contentWindow: { postMessage: (message: Posted) => posted.push(message) } };
@@ -21,6 +21,20 @@ afterEach(() => { vi.doUnmock('@shared/HyperAppCapabilities/HyperAppCapabilityIn
 
 it('answers capability calls from the contract mocks, so files.save rehearses as { saved } and not true', async () => {
   expect(await answer('files.save', { name: 'report.csv' })).toEqual({ version: 1, channel: 'c', id: 'q', ok: true, value: { saved: true, name: 'report.csv' } });
+});
+
+it('answers readSheet with the attached sheet the rehearsal read, and refuses a file the reader refused', async () => {
+  const costs = { name: 'Costs', columns: ['Vendor', '</script>'], rows: [['Acme', 1]], rtl: false };
+  const documents = { sheets: [{ name: 'costs.xlsx', size: 3, sheets: [costs] }, { name: 'old.xlsx', size: 2, error: 'unreadableDocument' }] };
+  expect((await answer('documents.readSheet', { data: new Blob(['abc']), name: 'costs.xlsx' }, { documents })).value).toEqual({ sheets: [costs] });
+  expect(await answer('documents.readSheet', { data: new Blob(['ab']), name: 'old.xlsx' }, { documents })).toEqual({ version: 1, channel: 'c', id: 'q', ok: false, error: 'unreadableDocument' });
+});
+
+it('starts the database stand-in with the rows it is given', async () => {
+  const database = { db: { tables: { expenses: { fields: { title: 'text' }, rows: [{ id: 'r1', createdAt: 1, updatedAt: 1, '#seq': 1, title: 'Lunch' }] } } } };
+  expect((await answer('db.query', { table: 'expenses' }, { database })).value).toEqual({ rows: [{ id: 'r1', createdAt: 1, updatedAt: 1, title: 'Lunch' }], total: 1 });
+  // A table that exists already: the app's own seed is not written again.
+  expect((await answer('db.schema', { table: 'expenses', fields: { title: 'text' } }, { database })).value).toMatchObject({ created: false });
 });
 
 it('keeps the bridge answers that are not capabilities', async () => {

@@ -16,6 +16,7 @@ import { hyperAppModelImage } from './HyperAppImages';
 import { hyperAppUploadAssets } from './HyperAppCheck';
 import { hyperTheatreCompile } from './HyperTheatreCompile';
 import { hyperTheatreChecker } from './HyperTheatreCheck';
+import { hyperTheatreReadSheets, hyperTheatreSheetColumns } from './HyperTheatreSheets';
 import { HyperAgentInfrastructureError } from './HyperAgentHarness';
 import {
   HyperTheatreReplyParser, hyperTheatreApply, hyperTheatreParseReply, HYPER_THEATRE_NAME_LIMIT,
@@ -103,7 +104,9 @@ export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperA
   const style = input.previous ? hyperParseAppCode(input.previous) : undefined;
   if (style && style.version !== 3) throw new Error('HyperTheatre revises only version 3 apps.');
   const previous = style && style.files['App.tsx'] !== HYPER_THEATRE_PLACEHOLDER ? style : undefined;
-  const check = checker ?? hyperTheatreChecker(language, { uploads: input.uploads, assets: input.assets, viewport: input.viewport });
+  // Attached spreadsheets, read once by the real worker: the model gets their column names, the rehearsal their rows.
+  const sheets = hyperTheatreReadSheets(input.uploads, signal);
+  const check = checker ?? hyperTheatreChecker(language, { uploads: input.uploads, assets: input.assets, viewport: input.viewport, sheets });
   const compile = options.compile ?? hyperTheatreCompile;
 
   const deadline = new AbortController();
@@ -274,10 +277,12 @@ export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperA
     const textExtracts = input.uploads?.filter(file => hyperBotIsTextFile(file.name))
       .map(file => ({ name: neutralizeHyperAgentTags(file.name), text: neutralizeHyperAgentTags(Buffer.from(file.data).toString('utf8').slice(0, 16000)) }));
     const uploads = hyperAppUploadAssets(input.uploads, input.assets);
+    const sheetColumns = hyperTheatreSheetColumns(await sheets).map(sheet => ({ file: neutralizeHyperAgentTags(sheet.file), sheet: neutralizeHyperAgentTags(sheet.sheet), columns: sheet.columns.map(neutralizeHyperAgentTags) }));
+    run.throwIfAborted();
     const images = uploads.filter(asset => asset.type.startsWith('image/')).map(asset => hyperAppModelImage(input.uploads!.find(file => file.name === asset.name)!, asset.dataUrl));
     const user: HyperBotsChatMessage = {
       role: 'user', images: images.length ? images : undefined,
-      content: hyperTheatreUserMessage(input, { textExtracts, assets: uploads.length ? uploads.map(({ dataUrl: _, ...info }) => ({ ...info, name: neutralizeHyperAgentTags(info.name) })) : undefined },
+      content: hyperTheatreUserMessage(input, { textExtracts, sheets: sheetColumns, assets: uploads.length ? uploads.map(({ dataUrl: _, ...info }) => ({ ...info, name: neutralizeHyperAgentTags(info.name) })) : undefined },
         previous && { files: previous.files, world: previous.world, keys: previousKeys.filter(key => !key.startsWith('_')), schema: previous.schema, plainKeys: [...previousPlain], tableKeys: [...previousTableKeys], budgetTokens: fileBudget }),
     };
     const start = previous ? previous.files : { 'App.tsx': HYPER_THEATRE_PLACEHOLDER };

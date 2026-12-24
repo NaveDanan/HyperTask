@@ -8,8 +8,10 @@ import path from 'node:path';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, '.qa-check');
 await build({ configFile: false, logLevel: 'error', resolve: { alias: { '@shared': path.join(root, 'src/shared') } }, build: { target: 'node24', outDir: out, emptyOutDir: false,
-  lib: { entry: path.join(root, 'scripts/HyperTheatreCheckSuite.ts'), formats: ['cjs'], fileName: () => 'HyperTheatreCheckSuite.cjs' },
-  rollupOptions: { external: ['electron', 'zod', 'parse5', /^node:/] }, minify: false,
+  // The documents worker runs from a file next to the suite, as it does next to the app's main bundle.
+  lib: { entry: { HyperTheatreCheckSuite: path.join(root, 'scripts/HyperTheatreCheckSuite.ts'), HyperAppDocumentWorker: path.join(root, 'src/main/HyperAppCapabilities/HyperAppDocumentWorker.ts') },
+    formats: ['cjs'], fileName: (_format, name) => name === 'HyperTheatreCheckSuite' ? 'HyperTheatreCheckSuite.cjs' : name + '.js' },
+  rollupOptions: { external: ['electron', 'zod', 'parse5', 'exceljs', 'mammoth', 'docx', 'jszip', /^node:/] }, minify: false,
 } });
 const profile = path.join(out, 'theatre-profile'), support = path.join(out, 'theatre-support');
 mkdirSync(profile, { recursive: true }); mkdirSync(support, { recursive: true });

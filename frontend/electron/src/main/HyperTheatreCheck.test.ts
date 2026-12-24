@@ -4,6 +4,7 @@ import type { HyperAppCode } from '@shared/HyperAppCode';
 import type { HyperTheatreCompiled, HyperTheatreFinding } from '@shared/HyperTheatre/HyperTheatreContract';
 import { HyperAgentInfrastructureError } from './HyperAgentHarness';
 import { HyperAppCheckTimeout } from './HyperAppInteractionCheck';
+import { hyperAppDatabase } from '@shared/HyperAppCapabilities/HyperAppDatabaseContract';
 import { HyperTheatreFindings, hyperTheatreAt, hyperTheatreFixtures, hyperTheatreHostPage, hyperTheatreRehearse, hyperTheatreViewport, type HyperTheatreRehearsalDeps, type HyperTheatreStage, type HyperTheatreStageLoad } from './HyperTheatreCheck';
 import type { HyperTheatreInspection } from './HyperTheatreProbe';
 
@@ -25,6 +26,7 @@ class FakeStage implements HyperTheatreStage {
     ready?(pass: number): boolean; firstStorage?: Record<string, unknown>; afterReload?(storage: Record<string, unknown>): Record<string, unknown>;
     afterLoad?(storage: Record<string, unknown>): Record<string, unknown>;
     issues?: { detail: string; control?: string }[]; start?(): Promise<void>; posted?: { message: string; at?: string }[]; left?: string[];
+    mockState?(id: string, pass: number): unknown;
   } = {}) {}
   get pass() { return this.loads.length - 1; }
   async start() { await this.script.start?.(); }
@@ -33,6 +35,7 @@ class FakeStage implements HyperTheatreStage {
   async inspect() { const load = this.loads.at(-1)!; return this.script.inspect ? this.script.inspect(load, this.pass, this.reloads > 0 && this.pass === 1) : clean(load); }
   async posted() { return this.script.posted ?? []; }
   async storage() { return structuredClone(this.storageNow); }
+  async mockState(id: string) { return structuredClone(this.script.mockState?.(id, this.pass) ?? null); }
   async reload() { this.reloads++; if (this.script.afterReload) this.storageNow = this.script.afterReload(this.storageNow); }
   async interact() { this.clicks++; this.storageNow.habits = [...(this.storageNow.habits as unknown[] ?? []), { id: 'new', title: 'Test' }]; return [{ control: 'Add', ok: true }]; }
   issues() { return this.script.issues ?? []; }
@@ -190,18 +193,86 @@ describe('hyperTheatreRehearse', () => {
     expect(cancelled.closed).toBe(1);
   });
 
-  it('reports an app that hangs while loading as a timeout, not as an infrastructure failure', async () => {
-    const stage = new FakeStage();
-    stage.load = async () => { throw new HyperAppCheckTimeout('Runtime.enable'); };
-    const result = await hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(stage));
+  it('reports an app that hangs while loading as a timeout, not as an infrastructure failure, after one more window', async () => {
+    const stages: FakeStage[] = [];
+    const stage = () => { const next = new FakeStage(); next.load = async () => { throw new HyperAppCheckTimeout('Runtime.enable'); }; stages.push(next); return next; };
+    const result = await hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(new FakeStage(), { stage }));
     expect(result.blocking).toEqual([{ code: 'timeout', detail: 'The app stopped responding; look for an endless loop or a state update on every render. (on first open with no data)' }]);
-    expect(stage.closed).toBe(1);
+    expect(stages.map(item => item.closed)).toEqual([1, 1]);
   });
 
-  it('fails as infrastructure when the window cannot start, not as an app finding', async () => {
-    const stage = new FakeStage({ start: async () => { throw new Error('GPU process gone'); } });
-    await expect(hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(stage))).rejects.toBeInstanceOf(HyperAgentInfrastructureError);
-    expect(stage.closed).toBe(1);
+  it('fails as infrastructure when the window cannot start twice, not as an app finding', async () => {
+    const stages: FakeStage[] = [];
+    const stage = () => { const next = new FakeStage({ start: async () => { throw new Error('GPU process gone'); } }); stages.push(next); return next; };
+    await expect(hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(new FakeStage(), { stage }))).rejects.toBeInstanceOf(HyperAgentInfrastructureError);
+    expect(stages.map(item => item.closed)).toEqual([1, 1]);
+  });
+
+  it('starts once more in a new window when the first one fails to attach', async () => {
+    const stages: FakeStage[] = [];
+    const stage = () => { const next = new FakeStage(stages.length ? {} : { start: async () => { throw new Error('Debugger is already attached'); } }); stages.push(next); return next; };
+    const result = await hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(new FakeStage(), { stage }));
+    expect(result.blocking).toEqual([]);
+    expect(stages).toHaveLength(2);
+    expect(stages.map(item => item.closed)).toEqual([1, 1]);
+    expect(stages[0]!.loads).toHaveLength(0); expect(stages[1]!.loads).toHaveLength(4);
+  });
+
+  it('opens once more in a new window when the first open ends early with only a timeout, and keeps no finding from it', async () => {
+    const stages: FakeStage[] = [];
+    const stage = () => { const next = new FakeStage(stages.length ? {} : { inspect: () => null }); stages.push(next); return next; };
+    const result = await hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(new FakeStage(), { stage }));
+    expect(result.blocking).toEqual([]);
+    expect(result.schema).toEqual({ habits: { title: 'text', done: 'boolean', day: 'date' } });
+    expect(stages).toHaveLength(2); expect(stages[1]!.loads).toHaveLength(4);
+  });
+
+  it('tries the first open only twice: an app that stops answering every time is a timeout', async () => {
+    const stages: FakeStage[] = [];
+    const stage = () => { const next = new FakeStage({ inspect: () => null }); stages.push(next); return next; };
+    const result = await hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(new FakeStage(), { stage }));
+    expect(codes(result.blocking)).toEqual(['timeout']);
+    expect(stages).toHaveLength(2);
+  }, 15000);
+
+  it('does not open again for an app error, or for a timeout that waited out the whole mount time', async () => {
+    let made = 0;
+    const broken = await hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(new FakeStage(), { stage: () => { made++; return new FakeStage({ inspect: load => clean(load, { report: { ready: true, schema: {}, errors: [{ code: 'runtime-error', detail: 'TypeError: boom' }, { code: 'timeout', detail: 'slow' }] } }) }); } }));
+    expect(codes(broken.blocking)).toEqual(['runtime-error', 'timeout']);
+    expect(made).toBe(1);
+    made = 0;
+    const slow = await hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(new FakeStage(), { stage: () => { made++; return new FakeStage({ ready: () => false }); } }));
+    expect(codes(slow.blocking)).toEqual(['timeout']);
+    expect(made).toBe(1);
+  }, 15000);
+
+  it('gives tables the app created but left empty sample rows and one empty row, and keeps rows the app seeded', async () => {
+    const created = { db: { tables: {
+      expenses: { fields: { title: 'text', amount: 'number', paid: 'boolean', tags: 'list', day: 'date' }, rows: [] },
+      notes: { fields: { body: 'text' }, rows: [{ id: 'own', createdAt: 1, updatedAt: 1, '#seq': 1, body: 'Kept' }] },
+    } } };
+    const stage = new FakeStage({ mockState: (id, pass) => id === 'database' && pass === 0 ? created : null,
+      inspect: load => clean(load, { report: { ready: true, errors: [], schema: { 'db:expenses': { title: 'text', amount: 'number' }, habits: { title: 'text' } } } }) });
+    await hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(stage));
+    expect(stage.loads[0]!.mocks?.database).toBeUndefined();
+    const seeded = stage.loads[1]!.mocks?.database as typeof created;
+    for (const load of stage.loads.slice(2)) expect(load.mocks?.database).toEqual(seeded);
+    // Rows go in through the stand-in, so they read back as the app's own writes would.
+    const query = (table: string) => hyperAppDatabase.mock['db.query']({ table, orderBy: 'createdAt' }, structuredClone(seeded), 'db.query') as { rows: Record<string, unknown>[] };
+    const rows = query('expenses').rows;
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toMatchObject({ id: 'rehearsal-expenses-1', title: 'Morning walk', amount: 42.5, paid: true, tags: ['home', 'weekly'] });
+    expect(rows.find(row => row.id === 'rehearsal-expenses-4')).toMatchObject({ title: null, amount: null, paid: null, tags: null, day: null });
+    expect(query('notes').rows.map(row => row.id)).toEqual(['own']);
+    // db: keys are tables, not storage: no storage rows are invented for them.
+    expect(Object.keys(stage.loads[1]!.storage)).toEqual(['habits']);
+  });
+
+  it('hands attached sheets to the stand-ins of every pass', async () => {
+    const sheets = [{ name: 'costs.xlsx', size: 9, sheets: [{ name: 'Costs', columns: ['Vendor'], rows: [['Acme']], rtl: false }] }];
+    const stage = new FakeStage();
+    await hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(stage, { sheets }));
+    expect(stage.loads.map(load => load.mocks?.documents)).toEqual([0, 1, 2, 3].map(() => ({ sheets })));
   });
 
   it('turns probe measurements into short deduplicated warnings, light-in-dark only in dark', async () => {
@@ -296,7 +367,8 @@ describe('helpers', () => {
   });
 
   it('serves a srcdoc host page with the mock bridge and no way to break out of its script', () => {
-    const page = hyperTheatreHostPage({ document: '<script>alert(1)</script>', channel: 'c', theme: 'dark', width: 1, height: 1, storage: { a: '</script>' } }, 'he', []);
+    const page = hyperTheatreHostPage({ document: '<script>alert(1)</script>', channel: 'c', theme: 'dark', width: 1, height: 1, storage: { a: '</script>' },
+      mocks: { documents: { sheets: [{ name: '</script>.csv', size: 1, sheets: [{ name: '<!--', columns: ['</script>'], rows: [], rtl: false }] }] } } }, 'he', []);
     expect(page).toContain('sandbox="allow-scripts"');
     expect(page).toContain('writable:false,project:null');
     expect(page).toContain('"rtl"');

@@ -2,7 +2,8 @@ import { BrowserWindow, session } from 'electron';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { HyperAppCode } from '@shared/HyperAppCode';
-import { hyperAppMockScript } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
+import { hyperAppCapabilityKeys, hyperAppMockScript } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
+import { hyperAppDatabase } from '@shared/HyperAppCapabilities/HyperAppDatabaseContract';
 import { HYPER_APP_SANDBOX } from '@shared/HyperAppSandbox';
 import type { HyperBotUpload } from '@shared/HyperBotFiles';
 import type { HyperAppAsset } from '@shared/HyperAppUploads';
@@ -11,9 +12,15 @@ import { HyperAgentInfrastructureError } from './HyperAgentHarness';
 import { hyperAppUploadAssets } from './HyperAppCheck';
 import { HyperAppCheckTimeout, HyperAppInteractionCheck, hyperAppCheckCall, hyperAppStorageLost, type HyperAppInteraction } from './HyperAppInteractionCheck';
 import { hyperTheatreDocument, type HyperTheatreDocumentOptions } from './HyperTheatreDocument';
+import { hyperTheatreFileChooser, hyperTheatreFileType } from './HyperTheatreFileChoice';
 import { hyperTheatreProbeScript, type HyperTheatreInspection } from './HyperTheatreProbe';
+import { hyperTheatreSheetSeed, type HyperTheatreSheetFile } from './HyperTheatreSheets';
 
-export interface HyperTheatreCheckerOptions { uploads?: HyperBotUpload[]; assets?: HyperAppAsset[]; viewport?: { width: number; height: number } }
+export interface HyperTheatreCheckerOptions {
+  uploads?: HyperBotUpload[]; assets?: HyperAppAsset[]; viewport?: { width: number; height: number };
+  /** Attached spreadsheets as the real reader saw them (hyperTheatreReadSheets); readSheet answers with these. */
+  sheets?: HyperTheatreSheetFile[] | Promise<HyperTheatreSheetFile[]>;
+}
 
 export const HYPER_THEATRE_CHECK_BUDGET = 45000;
 export const HYPER_THEATRE_CHECK_HOST = 'hyper-app://check';
@@ -95,10 +102,12 @@ function sample(field: string, type: string, index: number, locale: 'he' | 'en-U
 /**
  * Pass 2 storage: everything pass 1 left (seeded data included); a declared collection that is
  * missing or empty gets three rows from its field types, with strings in the app's locale.
+ * Keys of capability hooks (`db:<table>`) are not storage: their tables get rows from hyperTheatreTableFixtures.
  */
 export function hyperTheatreFixtures(schema: HyperTheatreSchema, storage: Record<string, unknown>, locale: 'he' | 'en-US', now = new Date()): Record<string, unknown> {
-  const fixtures: Record<string, unknown> = structuredClone(storage);
+  const fixtures: Record<string, unknown> = structuredClone(storage), prefixes = [...new Set(Object.values(hyperAppCapabilityKeys()))];
   for (const [key, fields] of Object.entries(schema)) {
+    if (prefixes.some(prefix => key.startsWith(prefix))) continue;
     const current = Object.hasOwn(fixtures, key) ? fixtures[key] : undefined;
     if (current != null && !(Array.isArray(current) && !current.length)) continue;
     fixtures[key] = [0, 1, 2].map(index => {
@@ -108,6 +117,30 @@ export function hyperTheatreFixtures(schema: HyperTheatreSchema, storage: Record
     });
   }
   return fixtures;
+}
+
+/**
+ * Passes 2 to 4 database: the tables as pass 1 left them. A table the app created (`db.schema`) but left empty
+ * gets three rows from its field types plus one row whose fields are all empty (null), the way a row added
+ * without them or imported from blank cells reads. Tables pass 1 never created are not made here, so the
+ * app's `db.schema` still answers created:true for them; a table the app seeded keeps its own rows. The
+ * rows go in through the stand-in itself, so they are stored exactly as the app's own writes would be.
+ */
+export function hyperTheatreTableFixtures(state: unknown, locale: 'he' | 'en-US', now = new Date()): Record<string, unknown> | undefined {
+  if (!state || typeof state !== 'object') return undefined;
+  const copy = structuredClone(state) as { db?: { tables?: Record<string, { fields?: Record<string, unknown>; rows?: unknown[] }> } };
+  const tables = copy.db?.tables;
+  if (!tables || typeof tables !== 'object') return copy;
+  for (const [table, info] of Object.entries(tables)) {
+    if (!info || !Array.isArray(info.rows) || info.rows.length) continue;
+    const fields = Object.entries(info.fields ?? {}).filter((entry): entry is [string, string] => (HYPER_THEATRE_FIELD_TYPES as readonly unknown[]).includes(entry[1]));
+    const rows = [0, 1, 2].map(index => ({ id: `rehearsal-${table}-${index + 1}`, createdAt: now.getTime() - (4 - index) * 3600000,
+      ...Object.fromEntries(fields.map(([field, type]) => [field, sample(field, type, index, locale, now)])) }));
+    rows.push({ id: `rehearsal-${table}-4`, createdAt: now.getTime() - 3600000, ...Object.fromEntries(fields.map(([field]) => [field, null])) });
+    // A refused write changes nothing (the stand-in works on a copy): that table stays empty.
+    hyperAppDatabase.mock['db.write']({ table, ops: rows.map(row => ({ op: 'add', row })) }, copy, 'db.write');
+  }
+  return copy;
 }
 
 /** Saved-schema key rules (HyperAppCode): the report comes from app code, so reserved names never reach an object here. */
@@ -130,7 +163,11 @@ function mergeSchema(into: HyperTheatreSchema, from: unknown) {
   }
 }
 
-export interface HyperTheatreStageLoad { document: string; channel: string; theme: 'light' | 'dark'; width: number; height: number; storage: Record<string, unknown> }
+export interface HyperTheatreStageLoad {
+  document: string; channel: string; theme: 'light' | 'dark'; width: number; height: number; storage: Record<string, unknown>;
+  /** Starting state of the capability stand-ins by capability id (hyperAppMockScript seed). */
+  mocks?: Record<string, Record<string, unknown>>;
+}
 /**
  * The hidden window, as the rehearsal sees it. Every method must settle on its own (hung
  * renderer included); the rehearsal adds the overall budget on top.
@@ -146,6 +183,8 @@ export interface HyperTheatreStage {
   /** `hyper-theatre-error` messages the frame posted (fallback when inspection fails). */
   posted(): Promise<{ message: string; at?: string }[]>;
   storage(): Promise<Record<string, unknown>>;
+  /** State of one capability stand-in (`database`), or null when it has none yet. */
+  mockState(id: string): Promise<unknown>;
   /** Same document again with the current storage. */
   reload(): Promise<void>;
   /** Interaction-check clicks; [] when the trusted check is unavailable. Destructive names are never clicked. */
@@ -166,6 +205,8 @@ export interface HyperTheatreRehearsalDeps {
   viewport?: HyperTheatreCheckerOptions['viewport'];
   budgetMs?: number;
   now?: Date;
+  /** Attached spreadsheets as the real reader saw them. */
+  sheets?: HyperTheatreSheetFile[];
 }
 
 /** Race a stage call against the rehearsal signal so no stage can outlive the budget. */
@@ -183,7 +224,8 @@ function bounded<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
  */
 export async function hyperTheatreRehearse(app: HyperAppCode, compiled: HyperTheatreCompiled, owner: AbortSignal, deps: HyperTheatreRehearsalDeps): Promise<HyperTheatreCheckResult> {
   owner.throwIfAborted();
-  const files = Object.keys(app.files), findings = new HyperTheatreFindings(files), schema: HyperTheatreSchema = {}, shots: HyperTheatreCheckResult['shots'] = [];
+  const files = Object.keys(app.files), schema: HyperTheatreSchema = {}, shots: HyperTheatreCheckResult['shots'] = [];
+  let findings = new HyperTheatreFindings(files);
   const result = (): HyperTheatreCheckResult => ({ blocking: findings.blocking, warnings: findings.warnings, schema, shots });
   if (!compiled.ok || compiled.diagnostics.some(item => item.severity === 'error')) {
     for (const item of compiled.diagnostics.filter(item => item.severity === 'error')) findings.add('compile', `[${item.code}] ${item.message}`, `${item.file}:${item.line}`);
@@ -192,8 +234,12 @@ export async function hyperTheatreRehearse(app: HyperAppCode, compiled: HyperThe
   }
   const budget = deps.budgetMs ?? HYPER_THEATRE_CHECK_BUDGET, pane = hyperTheatreViewport(deps.viewport);
   const signal = AbortSignal.any([owner, AbortSignal.timeout(budget)]);
-  let stage: HyperTheatreStage;
-  try { stage = deps.stage(signal); } catch (error) { throw new HyperAgentInfrastructureError('Rehearsal window failed: ' + clip(String(error instanceof Error ? error.message : error), 300)); }
+  const sheets: HyperTheatreStageLoad['mocks'] = deps.sheets?.length ? { documents: hyperTheatreSheetSeed(deps.sheets) } : {};
+  const fresh = () => {
+    try { return deps.stage(signal); } catch (error) { throw new HyperAgentInfrastructureError('Rehearsal window failed: ' + clip(String(error instanceof Error ? error.message : error), 300)); }
+  };
+  let stage = fresh();
+  const close = (closing: HyperTheatreStage) => Promise.race([closing.close().catch(() => {}), delay(3000, undefined, { ref: false })]);
   const run = <T>(operation: Promise<T>) => bounded(operation, signal);
   let context = 'while starting', loaded = false, current: HyperTheatreStageLoad | undefined;
 
@@ -250,11 +296,11 @@ export async function hyperTheatreRehearse(app: HyperAppCode, compiled: HyperThe
     if (!left.length) findings.add('timeout', 'The app stopped answering; look for an endless loop or a state update on every render.', undefined, label);
     return null;
   };
-  const open = async (label: string, theme: 'light' | 'dark', size: { width: number; height: number }, storage: Record<string, unknown>) => {
+  const open = async (label: string, theme: 'light' | 'dark', size: { width: number; height: number }, storage: Record<string, unknown>, mocks: HyperTheatreStageLoad['mocks']) => {
     context = label;
     const channel = randomUUID();
     const document = await run(deps.document(app, { channel, hostOrigin: HYPER_THEATRE_CHECK_HOST, locale: deps.locale, theme, compiled, probe: hyperTheatreProbeScript(channel, HYPER_THEATRE_CHECK_HOST) }));
-    current = { document, channel, theme, ...size, storage };
+    current = { document, channel, theme, ...size, storage, mocks };
     // From here the app is running: a load that hangs or times out is the app's doing, not the host's.
     loaded = true;
     await run(stage.load(current));
@@ -265,13 +311,33 @@ export async function hyperTheatreRehearse(app: HyperAppCode, compiled: HyperThe
   };
 
   try {
-    await run(stage.start());
-    // 1. Light, pane size, empty storage. Load errors end the check here.
-    await open('on first open with no data', 'light', pane, {});
+    // 1. Light, pane size, empty storage. Load errors end the check here. A fresh window sometimes fails to attach
+    // the interaction check or to answer its first load (about 1 in 50 rehearsals): when starting throws, or the
+    // first open ends early with nothing but a timeout, both run once more in a new window.
+    for (let attempt = 1; ; attempt++) {
+      const began = Date.now();
+      let again: boolean;
+      try {
+        await run(stage.start());
+        await open('on first open with no data', 'light', pane, {}, sheets);
+        again = findings.blocking.length > 0 && findings.blocking.every(finding => finding.code === 'timeout') && Date.now() - began < READY_MS;
+      } catch (error) {
+        owner.throwIfAborted();
+        if (attempt > 1 || signal.aborted || stage.crashed()) throw error;
+        again = true;
+      }
+      if (!again || attempt > 1) break;
+      await close(stage);
+      stage = fresh(); findings = new HyperTheatreFindings(files); loaded = false; context = 'while starting';
+      for (const key of Object.keys(schema)) delete schema[key];
+    }
     if (findings.has()) return result();
     const fixtures = hyperTheatreFixtures(schema, await run(stage.storage()), deps.locale, deps.now);
+    // Tables the app created on the first open get sample rows (and keep any rows the app seeded itself).
+    const tables = hyperTheatreTableFixtures(await run(stage.mockState('database')), deps.locale, deps.now);
+    const mocks = { ...sheets, ...(tables ? { database: tables } : {}) };
     // 2. Light, fixtures: click through, reload, compare saved data.
-    await open('with sample data', 'light', pane, fixtures);
+    await open('with sample data', 'light', pane, fixtures, mocks);
     // An app that wipes saved data on mount would leave nothing for the reload check to compare.
     const opened = await run(stage.storage());
     const wiped = lostKeys(fixtures, opened);
@@ -290,29 +356,34 @@ export async function hyperTheatreRehearse(app: HyperAppCode, compiled: HyperThe
     for (const key of lost.slice(0, 3)) findings.add('data-lost', `Saved "${key}" changed or disappeared after reload; read it with useCollection/useStored and never overwrite it on mount.`);
     if (after) { const shot = await run(stage.capture()); if (shot) shots.push({ id: 'light', dataUrl: shot }); }
     // 3. Dark, fixtures.
-    await open('in dark mode', 'dark', pane, fixtures);
+    await open('in dark mode', 'dark', pane, fixtures, mocks);
     // 4. Phone width, fixtures.
-    const narrow = await open('at 390px width', 'light', { width: 390, height: 844 }, fixtures);
+    const narrow = await open('at 390px width', 'light', { width: 390, height: 844 }, fixtures, mocks);
     if (narrow) { const shot = await run(stage.capture()); if (shot) shots.push({ id: 'narrow', dataUrl: shot }); }
   } catch (error) {
     owner.throwIfAborted();
+    if (error instanceof HyperAgentInfrastructureError) throw error;
     if (!loaded) throw new HyperAgentInfrastructureError('Rehearsal failed: ' + clip(String(error instanceof Error ? error.message : error), 300));
     else if (signal.aborted) findings.add('timeout', `Rehearsal ran past its ${budget / 1000} s budget; the app may be stuck in a loop or very slow to render.`, undefined, context);
     else if (stage.crashed()) findings.add('crash', 'The app renderer process stopped; look for runaway memory or recursion.', undefined, context);
     else if (error instanceof HyperAppCheckTimeout) findings.add('timeout', 'The app stopped responding; look for an endless loop or a state update on every render.', undefined, context);
     else findings.add('timeout', 'Rehearsal could not finish: ' + clip(String(error instanceof Error ? error.message : error), 160), undefined, context);
   } finally {
-    await Promise.race([stage.close().catch(() => {}), delay(3000, undefined, { ref: false })]);
+    await close(stage);
     // A cancel that arrived during cleanup still reaches the caller, after the window is gone.
     owner.throwIfAborted();
   }
   return result();
 }
 
-/** The host page: mock bridge (version 1, writable false, no project, in-memory storage, capability mocks), probe relay, srcdoc frame. */
+/**
+ * The host page: mock bridge (version 1, writable false, no project, in-memory storage, capability mocks seeded
+ * with `load.mocks`), probe relay, srcdoc frame. A stand-in answering `{hyperRefusal: code}` refuses the call
+ * with that code, as the real host does for a file it cannot read.
+ */
 export function hyperTheatreHostPage(load: HyperTheatreStageLoad, locale: 'he' | 'en-US', assets: ReturnType<typeof hyperAppUploadAssets>) {
   return `<!doctype html><html><head><meta charset="utf-8"><style>html,body,iframe{margin:0;width:100%;height:100%;border:0;display:block;overflow:hidden}</style></head><body><iframe sandbox="${HYPER_APP_SANDBOX}"></iframe><script>
-${hyperAppMockScript()}
+${hyperAppMockScript(load.mocks)}
 const frame=document.querySelector('iframe'),channel=${literal(load.channel)},assets=${literal(assets)},source=${literal(load.document)};
 let storage=${literal(load.storage)};window.hyperReports={};window.hyperErrors=[];window.hyperReady=false;window.hyperLoaded=false;
 frame.addEventListener('load',()=>{window.hyperLoaded=true;});
@@ -329,6 +400,7 @@ if(m.method==='files.read')result=assets.find(f=>f.id===m.args.id)||null;
 if(m.method==='project.tasks'||m.method==='project.files')result=[];
 if(m.method==='clipboard.write'||m.method==='project.open'||m.method==='project.openTask')result=true;
 const mocked=hyperMock(m.method,m.args);if(mocked!==undefined)result=mocked;
+if(mocked&&typeof mocked==='object'&&typeof mocked.hyperRefusal==='string'){frame.contentWindow.postMessage({version:1,channel,id:m.id,ok:false,error:mocked.hyperRefusal},'*');return;}
 frame.contentWindow.postMessage({version:1,channel,id:m.id,ok:true,value:result},'*');});
 window.hyperReload=()=>{window.hyperLoaded=false;window.hyperReady=false;window.hyperReports={};window.hyperErrors=[];frame.srcdoc=source;};
 window.hyperInspect=id=>frame.contentWindow.postMessage({type:'hyper-theatre-inspect',channel,id},'*');
@@ -337,13 +409,15 @@ frame.srcdoc=source;
 }
 
 /** Hidden, isolated Electron window (HyperAppCheck isolation). Every call is bounded and `close` always destroys it. */
-function hyperTheatreElectronStage(signal: AbortSignal, locale: 'he' | 'en-US', assets: ReturnType<typeof hyperAppUploadAssets>): HyperTheatreStage {
+function hyperTheatreElectronStage(signal: AbortSignal, locale: 'he' | 'en-US', assets: ReturnType<typeof hyperAppUploadAssets>, uploads: HyperBotUpload[] = []): HyperTheatreStage {
   const isolated = session.fromPartition('hyper-theatre-check-' + randomUUID());
   isolated.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !/^(?:data:|blob:|about:|hyper-app:)/.test(details.url) }));
   isolated.setPermissionRequestHandler((_contents, _permission, callback) => callback(false)); isolated.setPermissionCheckHandler(() => false);
   let host = '', crashed = false, stopped = false, bound = false, trusted: HyperAppInteractionCheck | null = null;
   // The srcdoc host page may carry Connection-Allowlist (docs section 1); it stops WebRTC from the frame.
   isolated.protocol.handle('hyper-app', () => new Response(host, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'connection-allowlist': '()' } }));
+  // A click that opens a file chooser gets an attached file or a sample, never the system Open dialog.
+  const chooser = hyperTheatreFileChooser(uploads.map(file => ({ name: file.name, type: hyperTheatreFileType(file.name), bytes: () => file.data })));
   const window = new BrowserWindow({ show: false, width: 720, height: 800, useContentSize: true, webPreferences: { session: isolated, sandbox: true, nodeIntegration: false, contextIsolation: true, backgroundThrottling: false } });
   const stop = () => { stopped = true; if (!window.isDestroyed()) window.destroy(); };
   signal.addEventListener('abort', stop, { once: true });
@@ -371,7 +445,7 @@ function hyperTheatreElectronStage(signal: AbortSignal, locale: 'he' | 'en-US', 
     async start() {
       // Start the renderer before attaching the debugger (see HyperAppCheck).
       await hyperAppCheckCall(window.loadURL('about:blank'), 'starting renderer', signal, stop, 10000);
-      trusted = await HyperAppInteractionCheck.open(window.webContents.debugger, signal, stop);
+      trusted = await HyperAppInteractionCheck.open(window.webContents.debugger, signal, stop, chooser.choose);
       // An attach that timed out destroyed the window: that is the host failing, not the app.
       if (stopped) throw new Error('The rehearsal window stopped while the interaction check attached.');
     },
@@ -396,6 +470,7 @@ function hyperTheatreElectronStage(signal: AbortSignal, locale: 'he' | 'en-US', 
     },
     posted: () => execute('window.hyperErrors'),
     storage: () => execute('structuredClone(storage)'),
+    mockState: id => execute(`structuredClone(hyperMock.state(${literal(id)}))`),
     async reload() { trusted?.begin('reload'); left = []; await execute('window.hyperReload()'); await framed(3500); },
     async interact() {
       if (!trusted || !bound) return [];
@@ -414,6 +489,7 @@ function hyperTheatreElectronStage(signal: AbortSignal, locale: 'he' | 'en-US', 
       trusted?.close(); signal.removeEventListener('abort', stop); stop();
       try { isolated.protocol.unhandle('hyper-app'); } catch { /* already gone */ }
       await isolated.clearStorageData().catch(() => {});
+      await chooser.dispose();
     },
   };
 }
@@ -427,9 +503,11 @@ export function hyperTheatreChecker(locale: 'he' | 'en-US', options: HyperTheatr
     const cached = cache.get(key);
     if (cached) return structuredClone(cached);
     const assets = hyperAppUploadAssets(options.uploads, options.assets);
+    const sheets = await options.sheets;
+    signal.throwIfAborted();
     const result = await hyperTheatreRehearse(app, compiled, signal, {
-      locale, viewport: options.viewport, document: hyperTheatreDocument,
-      stage: stageSignal => hyperTheatreElectronStage(stageSignal, locale, assets),
+      locale, viewport: options.viewport, document: hyperTheatreDocument, sheets,
+      stage: stageSignal => hyperTheatreElectronStage(stageSignal, locale, assets, options.uploads),
     });
     if (!result.blocking.some(finding => finding.code === 'timeout')) {
       if (cache.size >= 8) cache.delete(cache.keys().next().value!);

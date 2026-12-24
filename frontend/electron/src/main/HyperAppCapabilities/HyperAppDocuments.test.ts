@@ -667,4 +667,19 @@ describe('checker mocks', () => {
     expect(mock('documents.readDocument', {})).toMatchObject({ truncated: false });
     expect((mock('documents.makeDocument', { blocks: [] }) as { data: Blob }).data.type).toContain('wordprocessingml');
   });
+
+  it('read an attached sheet the rehearsal parsed beforehand, matched by name and size, and its refusal too', async () => {
+    const costs = { name: 'Costs', columns: ['Vendor', 'סכום'], rows: [['Acme', 12]], rtl: true };
+    const seed = { documents: { sheets: [
+      { name: 'costs.xlsx', size: 5, sheets: [costs] },
+      { name: 'broken.xlsx', size: 3, error: 'unreadableDocument' },
+    ] } };
+    const mock = new Function(hyperAppMockScript(seed) + ';return hyperMock;')() as (method: string, args: unknown) => unknown;
+    expect(mock('documents.readSheet', { data: new Blob(['12345']), name: 'costs.xlsx' })).toEqual({ sheets: [costs] });
+    // A File the app got from a file chooser is named by the person's file; a Blob without a name still matches by size.
+    expect(mock('documents.readSheet', { data: new Blob(['12345']) })).toEqual({ sheets: [costs] });
+    expect(mock('documents.readSheet', { data: new Blob(['abc']), name: 'broken.xlsx' })).toEqual({ hyperRefusal: 'unreadableDocument' });
+    // Any other file gets the sample sheet.
+    expect((mock('documents.readSheet', { data: new Blob(['1234']), name: 'other.csv' }) as Sheets).sheets[0]!.columns).toContain('Full name');
+  });
 });

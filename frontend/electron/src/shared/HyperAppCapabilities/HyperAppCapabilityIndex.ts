@@ -40,12 +40,17 @@ export function hyperAppCapabilityOf(method: string): HyperAppCapabilityId | und
 /**
  * Source text for the checkers' host page: `const hyperMock = (method, args) => ...`. It answers every capability
  * method from the contracts' mocks, keeps one state object per capability for the page's lifetime (so it survives
- * an app reload), and returns undefined for any other method.
+ * an app reload), and returns undefined for any other method. `seed` gives capabilities their starting state by id
+ * (the rehearsal's parsed attachments and sample rows); `hyperMock.state(id)` reads one back.
  */
-export function hyperAppMockScript(): string {
+export function hyperAppMockScript(seed: Record<string, Record<string, unknown>> = {}): string {
   const entries = HYPER_APP_CONTRACTS.flatMap(contract => Object.entries(contract.mock).map(([method, mock]) =>
     `${JSON.stringify(method)}:[${JSON.stringify(contract.id)},(${String(mock)})]`));
-  return `const hyperMock=(()=>{const states=Object.create(null),mocks={${entries.join(',')}};`
-    + 'return (method,args)=>{if(!Object.hasOwn(mocks,method))return undefined;const [id,mock]=mocks[method];'
-    + 'try{const value=mock(args,states[id]??=Object.create(null),method);return value===undefined?null:value;}catch{return null;}};})();';
+  // Parsed from a string, so a key such as "__proto__" in the data stays a plain key.
+  const start = JSON.stringify(JSON.stringify(seed)).replaceAll('<', '\\u003c');
+  return `const hyperMock=(()=>{const states=Object.create(null),seed=JSON.parse(${start}),mocks={${entries.join(',')}};`
+    + 'for(const id of Object.keys(seed))if(seed[id]&&typeof seed[id]==="object")states[id]=Object.assign(Object.create(null),seed[id]);'
+    + 'const answer=(method,args)=>{if(!Object.hasOwn(mocks,method))return undefined;const [id,mock]=mocks[method];'
+    + 'try{const value=mock(args,states[id]??=Object.create(null),method);return value===undefined?null:value;}catch{return null;}};'
+    + 'answer.state=id=>states[id]??null;return answer;})();';
 }
