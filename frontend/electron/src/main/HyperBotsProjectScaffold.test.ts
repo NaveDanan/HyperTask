@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
+import JSZip from 'jszip';
 import { ErrorCode } from '@shared/protobuf/hyper-error/code_pb';
 import { HyperErrorSchema } from '@shared/protobuf/hyper-error/errors_pb';
 import { CreateViewPayloadPBSchema, RepeatedViewPBSchema, ViewIdPBSchema, ViewLayoutPB, ViewPBSchema } from '@shared/protobuf/hyper-folder/view_pb';
@@ -320,6 +321,14 @@ describe('hyperBotsScaffoldProject', () => {
     const { deps } = fakeDeps({ createFile: () => { throw new Error('The file could not be saved and could not roll back.'); } });
     const result = await hyperBotsScaffoldProject({ name: 'A', files: input.files }, signal, deps, { botId: 'scout' }, steps());
     expect(result).toMatchObject({ partial: true, failed: [{ step: 'file', item: 'readme.txt', outcome: 'unknown' }] });
+  });
+
+  it('signs a Word starter file with the bot name (ledger N34)', async () => {
+    const { deps, calls } = fakeDeps();
+    const files: HyperBotsScaffoldInput['files'] = [{ name: 'brief.docx', format: 'docx', blocks: [{ type: 'paragraph', text: 'Hello' }] }];
+    await hyperBotsScaffoldProject({ name: 'A', files }, signal, deps, { botId: 'scout', botName: 'Scout' }, steps());
+    const core = await (await JSZip.loadAsync(calls.files[0]!.bytes)).file('docProps/core.xml')!.async('string');
+    expect(core).toContain('<dc:creator>Scout</dc:creator>');
   });
 
   it('checks page content and generates files before the project exists', async () => {

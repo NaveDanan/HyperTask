@@ -14,7 +14,7 @@ import { HyperBotsTools } from './HyperBotsConnectors';
 import type { HyperBotsEngine } from './HyperBotsEngine';
 import { HYPER_BOTS_MAX_RESULT, HyperBotsRuntime, HyperBotsToolError, hyperBotsStoredResult } from './HyperBotsRuntime';
 import { HyperBotsStore } from './HyperBotsStore';
-import { hyperBotTemplateOffers } from './HyperBotTemplateChat';
+import { hyperBotNamedTemplate, hyperBotTemplateOffers } from './HyperBotTemplateChat';
 
 const dirs: string[] = [];
 const signal = new AbortController().signal;
@@ -751,6 +751,87 @@ describe('Hyper-Bot template chat', () => {
     expect(result.approvals.find(a => a.tool === 'bot_artifact_create')).toMatchObject({ status: 'done' });
     expect(result.messages.at(-1)?.attachments?.[0]?.name).toBe('Q3.pptx');
     expect(f.runArtifactCli.mock.calls[0]![0]).not.toContain('--template');
+    await f.runtime.stop();
+  });
+
+  // Replays of HYPER_BOT_FAILURES.md N1 and N25 with made-up letters and template names.
+  const ask = async (f: Awaited<ReturnType<typeof chat>>, text: string, tool: string, args: unknown, uploads?: { name: string; data: Uint8Array<ArrayBuffer> }[]) => {
+    f.complete.mockResolvedValueOnce(call(tool, args));
+    await f.runtime.post({ roomId, clientMessageId: randomUUID(), text, templateChat: true, uploads });
+    await f.runtime.idle();
+    return f.runtime.snapshot(roomId, 30);
+  };
+  const decideAll = async (f: Awaited<ReturnType<typeof chat>>) => {
+    for (const row of f.runtime.snapshot(roomId, 30).approvals.filter(a => a.status === 'pending')) f.runtime.decide(row.id, true);
+    await f.runtime.idle();
+  };
+  const composed = { name: 'Letter-he.docx', format: 'docx', blocks: [{ type: 'paragraph', text: 'Made-up letter text.' }], destination: 'bot' };
+
+  it('keeps a create call after a failed rewrite of the attached file, even with a template chosen earlier (N1)', async () => {
+    const f = await chat();
+    await (await f.create(input)).run();
+    const edit = vi.spyOn(f.tools.get('bot_artifact_edit')!, 'run').mockRejectedValue(new HyperBotsToolError('refused', 'Layout failed'));
+    // The owner chose the saved Word template for a new file earlier in the request.
+    const first = (await ask(f, 'Translate the attached letter to Hebrew', 'bot_create_file', composed, [{ name: 'Sample-letter.docx', data: new Uint8Array(await docx('Sample')) }])).runs[0]!;
+    f.runtime.chooseTemplate({ runId: first.id, pickerId: first.templatePicker!.id, templateId: 'artifact-template-brand-report' });
+    await f.runtime.idle();
+    f.complete.mockResolvedValueOnce(call('bot_artifact_edit', { format: 'docx', action: 'rewrite', inputName: 'Sample-letter.docx', outputName: 'Letter-he.docx', destination: 'bot' }));
+    await decideAll(f);
+    // The rewrite of the attachment failed; the model now composes the file itself.
+    const create = call('bot_create_file', { ...composed, name: 'Letter-he2.docx' });
+    f.complete.mockResolvedValueOnce(create);
+    await decideAll(f);
+    await decideAll(f);
+    const snapshot = f.runtime.snapshot(roomId, 30);
+    expect(snapshot.runs[0]!.templatePicker).toBeUndefined();
+    expect(edit.mock.calls.map(c => (c[0] as { inputName?: string; templateId?: string }).inputName ?? (c[0] as { templateId?: string }).templateId))
+      .toEqual(['artifact-template-brand-report', 'Sample-letter.docx']);
+    // The model's own call stays in its transcript and is answered for itself, not as a rewrite of the template.
+    const last = snapshot.approvals.find(a => a.toolCallId === create.message.tool_calls[0]!.id)!;
+    expect(last).toMatchObject({ tool: 'bot_create_file', status: 'failed' });
+    expect(last.error).toMatch(/cannot bypass a failed or pending managed rewrite/);
+    await f.runtime.stop();
+  });
+
+  it('does not stop to ask when the request names the saved template the call uses (N25)', async () => {
+    const f = await chat();
+    await (await f.create(input)).run();
+    await (await f.create({ ...input, templateName: 'Zephyr Letter', description: 'Letters.' })).run();
+    const rewrite = { format: 'docx', action: 'rewrite', templateId: 'artifact-template-zephyr-letter', outputName: 'Dana.docx', destination: 'bot' };
+    const named = await ask(f, 'Use my saved Zephyr Letter template for a letter to Dana', 'bot_artifact_edit', rewrite);
+    expect(named.runs[0]!.templatePicker).toBeUndefined();
+    expect(named.approvals[0]).toMatchObject({ tool: 'bot_artifact_edit', status: 'pending', args: rewrite });
+    // A new Word file that names the template becomes the same layout-keeping rewrite a pick from the card would make.
+    const spec = { title: 'Dana', blocks: [{ type: 'paragraph', text: 'Made-up letter text.' }] };
+    const created = await ask(f, 'Write Dana a letter with my Zephyr Letter template', 'bot_artifact_create',
+      { ...plain, name: 'Dana2.docx', spec, templateId: 'artifact-template-zephyr-letter' });
+    expect(created.runs.at(-1)!.templatePicker).toBeUndefined();
+    expect(created.approvals.find(a => a.runId === created.runs.at(-1)!.id)).toMatchObject({ tool: 'bot_artifact_edit', status: 'pending',
+      args: { format: 'docx', action: 'rewrite', outputName: 'Dana2.docx', templateId: 'artifact-template-zephyr-letter' } });
+    await f.runtime.stop();
+  });
+
+  it('finds the one saved template a request names (N25)', () => {
+    const items = [{ name: 'Letter' }, { name: 'Zephyr Letter' }, { name: 'Brand_Report' }, { name: 'מכתב רשמי' }];
+    expect(hyperBotNamedTemplate('Use my saved Zephyr Letter template', items)?.name).toBe('Zephyr Letter');
+    expect(hyperBotNamedTemplate('Use the zephyr-letter template.', items)?.name).toBe('Zephyr Letter');
+    expect(hyperBotNamedTemplate('Use the brand report', items)?.name).toBe('Brand_Report');
+    expect(hyperBotNamedTemplate('השתמש בתבנית "מכתב רשמי" שלי', items)?.name).toBe('מכתב רשמי');
+    expect(hyperBotNamedTemplate('Write a newsletter', items)).toBeUndefined();
+    expect(hyperBotNamedTemplate('Use Zephyr Letter or Brand Report', items)).toBeUndefined();
+    expect(hyperBotNamedTemplate('Use Letter, not Zephyr Letter', items)).toBeUndefined();
+    const sales = [{ name: 'Sales Report' }, { name: 'Q4 Sales – Report' }];
+    expect(hyperBotNamedTemplate('Use the Q4 Sales – Report template', sales)?.name).toBe('Q4 Sales – Report');
+  });
+
+  it('lists the named saved template first when the call names none, and still asks when the request names no template (N25)', async () => {
+    const f = await chat();
+    await (await f.create(input)).run();
+    await (await f.create({ ...input, templateName: 'Zephyr Letter', description: 'Letters.' })).run();
+    const plainPicker = (await ask(f, 'Write a letter to Dana', 'bot_create_file', composed)).runs[0]!.templatePicker!;
+    expect(plainPicker.options.map(row => row.name)).toEqual(['Brand Report', 'Zephyr Letter']);
+    const runs = (await ask(f, 'Write a letter to Dana with the zephyr letter template', 'bot_create_file', composed)).runs;
+    expect(runs.at(-1)!.templatePicker!.options.map(row => row.name)).toEqual(['Zephyr Letter', 'Brand Report']);
     await f.runtime.stop();
   });
 

@@ -166,9 +166,15 @@ Block = Annotated[
 
 class DocumentSpec(Strict):
     title: str = Field(min_length=1)
-    subtitle: str | None = None
+    subtitle: str | None = Field(
+        None,
+        description="Shown only on the cover page. Without cover, put it in a paragraph block.",
+    )
     author: str | None = None
-    date: str | None = None
+    date: str | None = Field(
+        None,
+        description="Shown on the cover page; without cover it opens the body unless a block already shows it.",
+    )
     subject: str | None = None
     keywords: list[str] = Field(default_factory=list)
     theme: Theme = Field(default_factory=Theme)

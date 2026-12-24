@@ -342,7 +342,7 @@ export function hyperBotFileTools(workspace: HyperBotWorkspace, resolveProject?:
         const { projectId, destination, ...fileFields } = rawArgs;
         const createArgs = HyperBotCreateFile.parse(fileFields);
         const resolved = await hyperBotResolveFileScope(botId, { projectId, destination }, undefined, resolveProject);
-        const { bytes, type } = await hyperBotGenerateFile(createArgs);
+        const { bytes, type } = await hyperBotGenerateFile(createArgs, { author: options.botName });
         await hyperBotValidateDocument(createArgs.name, bytes, signal);
         await hyperBotConfirmScope(resolved, resolveProject);
         signal.throwIfAborted();

@@ -37,7 +37,7 @@ import type { HyperBotWorkspace } from './HyperBotWorkspace';
 import { hyperBotReplyArtifacts } from './HyperBotArtifacts';
 import { hyperBotArtifactTemplateIdFor, type HyperBotArtifactTemplates } from './HyperBotArtifactTemplates';
 import { HyperBotArtifactTemplateId, HyperBotTemplateAnswer, HyperBotTemplateChoice, HyperBotTemplateFormat } from '@shared/HyperBotTemplates';
-import { hyperBotApplyTemplate, hyperBotTemplateCandidate, hyperBotTemplateDraft, hyperBotTemplateItems, hyperBotTemplateOffers } from './HyperBotTemplateChat';
+import { hyperBotApplyTemplate, hyperBotTemplateCandidate, hyperBotTemplateDraft, hyperBotNamedTemplate, hyperBotTemplateItems, hyperBotTemplateOffers } from './HyperBotTemplateChat';
 import { HyperBotBrain, hyperBotBrainPrivate } from './HyperBotBrain';
 import { SettingsError } from './settings-error';
 import {
@@ -94,6 +94,8 @@ export interface HyperBotsTool {
    */
   run(args: unknown, signal: AbortSignal, fingerprint?: string | null, options?: {
     delivery: HyperBotsDelivery | null; approvalId?: string; botId?: string; beforeFileWrite?: () => void;
+    /** The bot's display name, for the author of a file it creates. */
+    botName?: string;
     /** Called right before the tool changes something outside the app (e.g. launches the Excel write helper); throws when it may no longer. */
     beforeEffect?: () => void;
   } & HyperBotsToolContext): Promise<unknown>;
@@ -1954,6 +1956,9 @@ export class HyperBotsRuntime {
       catch { continue; } // ordinary argument validation reports the problem
       if (!candidate) continue;
       const { format, exact, args } = candidate;
+      // Once this run rewrites a file the owner attached, that file is the source. Leave the model's own call alone so the
+      // usual checks answer for the call it made, instead of swapping it (or the attachment) for a saved template.
+      if (this.rewritesUpload(run, format)) continue;
       const decision = run.templateDecisions?.find(row => row.format === format);
       if (decision) {
         const updated = hyperBotApplyTemplate(call, candidate, decision.templateId);
@@ -1968,10 +1973,27 @@ export class HyperBotsRuntime {
       try { options = hyperBotTemplateItems(store, format); }
       catch { continue; } // An unreadable library must not block unrelated new files.
       if (!options.length) continue;
+      // A request that names one saved template has already chosen it: use it as a picked template, or list it first.
+      const named = hyperBotNamedTemplate(this.store.getMessage(run.triggerMessageId)?.text ?? '', options);
+      if (named && args.templateId === named.templateId) {
+        const updated = hyperBotApplyTemplate(call, candidate, named.templateId);
+        if (updated) proposed[index] = updated;
+        continue;
+      }
+      if (named) options = [named, ...options.filter(item => item !== named)];
       this.setRun(run, { status: 'waiting_approval', templatePicker: { id: randomUUID(), name: candidate.name, format, options } });
       return null;
     }
     return proposed;
+  }
+
+  private rewritesUpload(run: HyperBotsRun, format: string) {
+    const key = (name: unknown) => String(name).normalize().toLowerCase();
+    const uploads = new Set(this.uploads(run).map(file => key(file.name)));
+    return uploads.size > 0 && this.store.listApprovals({ runId: run.id }).some(a => {
+      const args = a.tool === 'bot_artifact_edit' && a.args && typeof a.args === 'object' ? a.args as Record<string, unknown> : {};
+      return args.action === 'rewrite' && args.format === format && !args.templateId && uploads.has(key(args.inputName));
+    });
   }
 
   private async executeHermes(run: HyperBotsRun, prompt: string): Promise<void> {
@@ -2689,7 +2711,7 @@ export class HyperBotsRuntime {
             return sample.message.tool_calls?.length ? '' : sample.message.content ?? '';
           },
         } } : {}),
-        delivery: cur.delivery, ...((hyperBotIsFileTool(cur.tool) || ((cur.tool === PROJECT_CREATE || hyperBotIsCoreTool(cur.tool)) && !isCloudRoom(run.roomId))) && { botId: cur.botId, uploads: this.uploads(run), beforeFileWrite: () => {
+        delivery: cur.delivery, ...((hyperBotIsFileTool(cur.tool) || ((cur.tool === PROJECT_CREATE || hyperBotIsCoreTool(cur.tool)) && !isCloudRoom(run.roomId))) && { botId: cur.botId, botName: settings.bots.find(row => row.id === cur.botId)?.name, uploads: this.uploads(run), beforeFileWrite: () => {
           if (!this.currentRun(run) || !this.hasApprovalTool(this.settings(), cur)) {
             throw new HyperBotsToolError('refused', 'This bot or file tool is no longer available.');
           }
