@@ -2,7 +2,12 @@
   "hyperApps": {
     "cap": {
       "database": {
-        "name": "מסד נתונים"
+        "name": "מסד נתונים",
+        "summary": "רשומות: {rows} · טבלאות: {tables}",
+        "delete": "מחיקת הנתונים",
+        "confirm": "למחוק את כל הרשומות ({rows})? אי אפשר לבטל את זה.",
+        "confirmDelete": "מחיקה",
+        "keep": "לא למחוק"
       }
     }
   }
