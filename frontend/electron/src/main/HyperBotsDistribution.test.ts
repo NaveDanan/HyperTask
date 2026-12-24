@@ -133,6 +133,12 @@ describe.skipIf(!fs.existsSync(binary))('native General distribution', () => {
     expect((await tasks.searchEvents({ rowId }, signal)).events).toEqual([]);
     expect((await tasks.searchEvents({ query: 'Launch meeting' }, signal)).events).toMatchObject([{ viewId: calendar, generalOwn: false }]);
   });
+  it('keeps the date of an event that starts and ends at the same moment, such as a one-day all-day event', async () => {
+    const day = await tasks.createEvent({ viewId: calendar, title: 'Holiday', start: '2026-12-07T00:00:00Z', end: '2026-12-08T00:00:00Z', allDay: true }, signal);
+    expect(day.event).toMatchObject({ start: '2026-12-07T00:00:00.000Z', end: '2026-12-07T00:00:00.000Z', allDay: true });
+    const moment = await tasks.createEvent({ viewId: calendar, title: 'Reminder', start: '2026-12-07T09:00:00Z', end: '2026-12-07T09:00:00Z' }, signal);
+    expect(moment.event).toMatchObject({ start: '2026-12-07T09:00:00.000Z', end: '2026-12-07T09:00:00.000Z', allDay: false });
+  });
   it('keeps the task source and reports both receipts when source deletion fails', async () => {
     const created = await tasks.create({ title: 'Retain me' }, signal);
     failDelete = true;

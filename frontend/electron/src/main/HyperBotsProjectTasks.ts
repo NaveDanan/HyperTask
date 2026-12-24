@@ -1060,7 +1060,10 @@ export class HyperBotsProjectTasks {
     const saved = await this.changeTask(table, rowId ? { rowId, title: input.title, description } : { title: input.title ?? scope.event!.title, description }, rowId, onCreate);
     try {
       await scope.core.writeVoid('UpdateDateCell', DateCellChangesetPBSchema, { cellId: { viewId: scope.view!.id, rowId: saved.task.rowId, fieldId: dateField.id },
-        oneOfTimestamp: { case: 'timestamp', value: BigInt(Math.floor(Date.parse(start) / 1000)) }, oneOfEndTimestamp: { case: 'endTimestamp', value: BigInt(Math.floor(Date.parse(end) / 1000)) },
+        oneOfTimestamp: { case: 'timestamp', value: BigInt(Math.floor(Date.parse(start) / 1000)) },
+        // The core ignores a whole date change that has an end but is not a range, so an event that starts and ends at the
+        // same moment (a one-day all-day event) sends no end.
+        ...(Date.parse(end) !== Date.parse(start) ? { oneOfEndTimestamp: { case: 'endTimestamp' as const, value: BigInt(Math.floor(Date.parse(end) / 1000)) } } : {}),
         oneOfIncludeTime: { case: 'includeTime', value: !allDay }, oneOfIsRange: { case: 'isRange', value: Date.parse(end) !== Date.parse(start) },
       });
       const refreshed = await this.table(scope.core, scope.view!);
