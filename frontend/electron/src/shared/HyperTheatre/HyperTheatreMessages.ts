@@ -2,6 +2,14 @@ import { z } from 'zod';
 
 /** HyperTheatre postMessage protocol between the studio host and the sandboxed app frame. */
 export const HYPER_THEATRE_ERROR_LIMIT = 5;
+/** Characters of a runtime error that Fix it shows in full and sends. */
+export const HYPER_THEATRE_ERROR_CHARS = 200;
+// Format controls, private use, unassigned, variation selectors and blank letters: text a person cannot see.
+const INVISIBLE = /[\p{Cf}\p{Co}\p{Cn}\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u115F\u1160\u3164\uFFA0\u2800]/gu;
+/** Text an app wrote, reduced to what a person sees: no invisible characters, spaces collapsed, at most `max` characters. */
+export function hyperTheatreVisibleText(text: string, max: number) {
+  return text.replace(INVISIBLE, '').replace(/[\p{Cc}\p{Z}]+/gu, ' ').trim().slice(0, max);
+}
 const channel = z.string().min(1).max(100);
 
 /** Host to frame. */

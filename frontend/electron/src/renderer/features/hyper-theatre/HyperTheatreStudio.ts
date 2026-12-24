@@ -2,7 +2,7 @@ import type { CSSProperties } from 'react';
 import { hyperParseAppCode } from '@shared/HyperAppCode';
 import type { HyperAppRequest } from '@shared/HyperApps';
 import { HYPER_THEATRE_DEFAULT_WORLD, type HyperTheatreWorldId } from '@shared/HyperTheatre/HyperTheatreContract';
-import { HYPER_THEATRE_ERROR_LIMIT } from '@shared/HyperTheatre/HyperTheatreMessages';
+import { HYPER_THEATRE_ERROR_CHARS, HYPER_THEATRE_ERROR_LIMIT, hyperTheatreVisibleText } from '@shared/HyperTheatre/HyperTheatreMessages';
 import { HYPER_THEATRE_WORLD } from '@shared/HyperTheatre/HyperTheatreWorlds';
 
 /** Pure studio helpers for HyperTheatre (hyper-app-code version 3) apps. No React, no runtime imports. */
@@ -45,8 +45,8 @@ export function hyperTheatreFocusLabel(focus: HyperTheatreFocus, max = 40): stri
 
 /** Clamp runtime errors to the request contract: at most HYPER_THEATRE_ERROR_LIMIT, 500 characters each. */
 export function hyperTheatreErrors(messages: readonly string[]): string[] {
-  const unique = [...new Set(messages.map(message => message.trim()).filter(Boolean))];
-  return unique.slice(0, HYPER_THEATRE_ERROR_LIMIT).map(message => message.slice(0, 500));
+  const unique = [...new Set(messages.map(message => hyperTheatreVisibleText(message, HYPER_THEATRE_ERROR_CHARS)).filter(Boolean))];
+  return unique.slice(0, HYPER_THEATRE_ERROR_LIMIT);
 }
 
 /** One mounted runtime. While a build streams, a second (`next`) layer loads hidden and replaces `shown` when ready. */

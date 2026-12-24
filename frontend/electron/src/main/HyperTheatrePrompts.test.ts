@@ -70,6 +70,12 @@ describe('user messages', () => {
     expect(text).toContain('The person pointed at <button> "Add \\"one\\"" at App.tsx:3. Change that.');
     expect(text).toContain('"errors":["x is undefined"]');
   });
+  it('sends the model only the error and focus text a person could see', () => {
+    const text = hyperTheatreUserMessage({ ...input, errors: ['x is not defined\u200b\u200c\u200d'.padEnd(300, '\u2060')], focus: { at: 'App.tsx:2', tag: 'p', text: 'Hi\u200bthere\u{E0041}' } }, {});
+    expect(text).toContain('"errors":["x is not defined"]');
+    expect(text).toContain('"Hithere"');
+    expect(text).not.toMatch(/[\u200b-\u200d\u2060]|\u{E0041}/u);
+  });
   it('names the storage keys a revision must keep', () => {
     const text = hyperTheatreUserMessage(input, {}, { files: { 'App.tsx': 'x\n' }, keys: ['books', 'goal'] });
     expect(text).toContain('saved data lives under these storage keys: "books", "goal"');

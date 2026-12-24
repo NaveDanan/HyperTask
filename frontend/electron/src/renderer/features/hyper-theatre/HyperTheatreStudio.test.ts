@@ -41,7 +41,12 @@ describe('composer attachments', () => {
     const errors = hyperTheatreErrors(['a', 'a', ' ', ...Array.from({ length: 9 }, (_, i) => String(i).repeat(900))]);
     expect(errors).toHaveLength(HYPER_THEATRE_ERROR_LIMIT);
     expect(errors[0]).toBe('a');
-    expect(Math.max(...errors.map(error => error.length))).toBe(500);
+    expect(Math.max(...errors.map(error => error.length))).toBe(200);
+  });
+  it('keeps only the error text a person can see', () => {
+    const hidden = 'Oops' + '\u200b\u200c\u200d\u2060\ufeff\u202e\u{E0041}\uFE0F\u3164'.repeat(20) + '\n\t done';
+    expect(hyperTheatreErrors([hidden])).toEqual(['Oops done']);
+    expect(hyperTheatreErrors(['\u200b\u200b'])).toEqual([]);
   });
 });
 

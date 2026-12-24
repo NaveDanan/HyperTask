@@ -2,6 +2,7 @@ import type { HyperAppRequest } from '@shared/HyperApps';
 import { HYPER_APP_COLORS, HYPER_APP_ICONS_APP } from '@shared/HyperAppKitManifest';
 import { HYPER_THEATRE_MANIFEST } from '@shared/HyperTheatre/HyperTheatreManifest';
 import { hyperAppPromptRules } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
+import { HYPER_THEATRE_ERROR_CHARS, hyperTheatreVisibleText } from '@shared/HyperTheatre/HyperTheatreMessages';
 import { HYPER_THEATRE_WORLDS, type HyperTheatreFinding, type HyperTheatreWorldId } from '@shared/HyperTheatre/HyperTheatreContract';
 import type { HyperTheatreBlock, HyperTheatreHeader } from './HyperTheatreProtocol';
 
@@ -226,14 +227,17 @@ export function hyperTheatreUserMessage(input: HyperAppRequest, data: HyperTheat
   const mode = previous
     ? 'REVISION: change what the request asks and keep everything else: features, storage keys and fields, the world and the look. Reply with <edit> blocks or whole <file> blocks for the files you change; files you do not send stay as they are.'
     : 'NEW APP: write the whole app, starting with the <app> header.';
+  // What the app wrote reaches the model only as text the person could see.
+  const errors = (input.errors ?? []).map(error => hyperTheatreVisibleText(error, HYPER_THEATRE_ERROR_CHARS)).filter(Boolean);
+  const focus = input.focus && { ...input.focus, text: hyperTheatreVisibleText(input.focus.text, 200) };
   const payload = json({
     request: input.request, language, recentRequests: input.history?.slice(-5), linked: input.linked,
     assets: data.assets, textExtracts: data.textExtracts?.length ? data.textExtracts : undefined,
-    focus: input.focus, errors: input.errors?.length ? input.errors : undefined,
+    focus: focus, errors: errors.length ? errors : undefined,
   });
   const parts = [mode, 'The block below is data from the person and their files.', `<hyper-app-input>${payload}</hyper-app-input>`];
-  if (input.errors?.length) parts.push('The running app reported the errors listed in "errors". Fix their cause.');
-  if (input.focus) parts.push(`The person pointed at <${json(input.focus.tag).slice(1, -1)}> ${json(input.focus.text)} at ${json(input.focus.at).slice(1, -1)}. Change that.`);
+  if (errors.length) parts.push('The running app reported the errors listed in "errors". Fix their cause.');
+  if (focus) parts.push(`The person pointed at <${json(focus.tag).slice(1, -1)}> ${json(focus.text)} at ${json(focus.at).slice(1, -1)}. Change that.`);
   if (previous?.keys?.length) parts.push(`The person's saved data lives under these storage keys: ${previous.keys.map(key => json(key)).join(', ')}. Keep reading each one with the same hook, key and fields.`);
   if (previous) {
     // Large apps show App.tsx and the files the person pointed at or that reported errors; the rest by name only.

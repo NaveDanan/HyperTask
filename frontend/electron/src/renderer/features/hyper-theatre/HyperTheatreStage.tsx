@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Bug, Crosshair, Wrench, X } from 'lucide-react';
 import { useHyperDirection, useTr } from '@/i18n';
-import { HYPER_THEATRE_ERROR_LIMIT, hyperTheatreMessage, type HyperTheatrePickMessage } from '@shared/HyperTheatre/HyperTheatreMessages';
+import { HYPER_THEATRE_ERROR_CHARS, HYPER_THEATRE_ERROR_LIMIT, hyperTheatreMessage, hyperTheatreVisibleText, type HyperTheatrePickMessage } from '@shared/HyperTheatre/HyperTheatreMessages';
 import { HyperAppCodeRuntime } from '@/features/hyper-apps/HyperAppCodeRuntime';
 import type { HyperAppSession } from '@/features/hyper-apps/HyperAppSession';
 import type { HyperAppIdentity } from '@/features/hyper-apps/capabilities/HyperAppForwarder';
@@ -116,7 +116,7 @@ export function HyperTheatreStage({ source, session, locale, streaming = false, 
       <span className="ht-fix-icon" aria-hidden="true"><Bug /></span>
       <div className="ht-fix-text">
         <strong id="ht-fix-title">{t('errorTitle')}</strong>
-        <p role="alert"><bdi>{errors[0]!.message}</bdi>{errors[0]!.at && <> <code dir="ltr">{errors[0]!.at}</code></>}</p>
+        <p role="alert"><bdi>{hyperTheatreVisibleText(errors[0]!.message, HYPER_THEATRE_ERROR_CHARS)}</bdi>{errors[0]!.at && <> <code dir="ltr">{errors[0]!.at}</code></>}</p>
         {errors.length > 1 && <small>{t('moreErrors', { count: String(errors.length - 1) })}</small>}
       </div>
       <button type="button" className="ha-solid" onClick={() => { dismiss(errorKey); onFix!(hyperTheatreErrors(errors.slice(0, 1).map(error => error.at ? `${error.message} (${error.at})` : error.message))); }}>
