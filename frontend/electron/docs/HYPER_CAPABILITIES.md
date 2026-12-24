@@ -21,7 +21,7 @@ Each capability `<N>` (`Files`, `Database`, `Documents`, `Vision`, `Ai`, `Remind
 | `src/main/HyperAppCapabilities/HyperApp<N>.ts` | the main-process module (section 3) |
 | `src/renderer/features/hyper-theatre/runtime/capabilities/HyperAppSdk<N>.tsx` | the SDK exports (section 7) |
 | `src/renderer/i18n/areas/HyperAppsCap<N>.{en-US,he}.json` | host strings, keys `hyperApps.cap.<id>.*` |
-| `src/shared/HyperAppCapabilities/notices/<id>.txt` | third-party notices, when the capability bundles a dependency |
+| `src/shared/HyperAppCapabilities/notices/<id>.md` | third-party notices, when the capability bundles a dependency |
 
 `HyperApp{Database,Document,Vision}Worker.ts` exist as empty worker entries already listed in `electron.vite.config.ts`.
 

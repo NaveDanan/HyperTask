@@ -32,7 +32,8 @@ SOFTWARE.
 
 The WebAssembly build of ONNX Runtime includes third-party components. Their notices, from
 https://github.com/microsoft/onnxruntime/blob/v1.31.1/ThirdPartyNotices.txt, are reproduced in full at the end of this
-file.
+file. One of them, Eigen, is under the Mozilla Public License 2.0; its source code is available at
+https://gitlab.com/libeigen/eigen.
 
 ## IS-Net (general use) model
 

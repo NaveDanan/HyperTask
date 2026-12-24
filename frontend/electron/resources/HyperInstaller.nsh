@@ -2,6 +2,7 @@
 ;
 ; Preserve models from an earlier setup when the new installer no longer includes them.
 ; Skip files supplied by this installer to avoid a second copy in the roaming profile.
+; HyperInstallerMinimal.nsh defines HYPER_MINIMAL for the Minimal setup, which does not supply the Whisper model.
 
 !macro customInit
   Push $0
@@ -13,8 +14,13 @@
   ClearErrors
   FindFirst $0 $1 "$2\*.gguf"
   ${DoWhile} $1 != ""
+!ifdef HYPER_MINIMAL
+    ; The Minimal setup has no Whisper model: keep the one an earlier Full setup installed.
+    ${If} $1 != "silero-vad-v6.2-F32.gguf"
+!else
     ${If} $1 != "whisper-large-v3-turbo-Q8_0.gguf"
     ${AndIf} $1 != "silero-vad-v6.2-F32.gguf"
+!endif
     ${AndIfNot} ${FileExists} "$3\$1"
       CreateDirectory "$3"
       ClearErrors
