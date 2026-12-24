@@ -4,9 +4,10 @@ import path from 'node:path';
 import { HYPER_APP_BLOB_BYTES, HYPER_APP_SLICE_BYTES, HyperAppBytes, HyperAppError } from '@shared/HyperAppCapabilities/HyperAppCapability';
 import { hyperAppRetry } from './HyperAppGrants';
 
-export interface HyperAppTransferLimits { blob: number; session: number; free: number; slice: number }
+/** `offers`: bytes of results offered and not read to the end yet, which the renderer holds while it reads them. */
+export interface HyperAppTransferLimits { blob: number; session: number; free: number; slice: number; offers: number }
 export const HYPER_APP_TRANSFER_LIMITS: HyperAppTransferLimits = {
-  blob: HYPER_APP_BLOB_BYTES, session: 2 * HYPER_APP_BLOB_BYTES, free: HYPER_APP_BLOB_BYTES, slice: HYPER_APP_SLICE_BYTES,
+  blob: HYPER_APP_BLOB_BYTES, session: 2 * HYPER_APP_BLOB_BYTES, free: HYPER_APP_BLOB_BYTES, slice: HYPER_APP_SLICE_BYTES, offers: HYPER_APP_BLOB_BYTES,
 };
 
 interface Upload { path: string; size: number; type: string; handle: FileHandle | null; busy: boolean; taken: boolean }
@@ -21,6 +22,7 @@ export class HyperAppTransfer {
   private readonly uploads = new Map<string, Upload>();
   private readonly offers = new Map<string, Offer>();
   private staged = 0;
+  private offered = 0;
   private closed = false;
 
   constructor(private readonly dir: string, private readonly limits: HyperAppTransferLimits = HYPER_APP_TRANSFER_LIMITS,
@@ -101,23 +103,40 @@ export class HyperAppTransfer {
     }
   }
 
-  /** Deletes uploads no call took: the host renderer gave up on them (cancelled, or a later slice failed). */
+  /**
+   * Deletes uploads no call took and closes results not read to the end: the host renderer gave up on them
+   * (cancelled, or a slice failed), so their room is free again.
+   */
   async discard(ids: Iterable<string>) {
-    await this.release([...ids].filter(id => { const upload = this.uploads.get(id); return !!upload && !upload.taken && !upload.busy; }));
+    const list = [...ids];
+    for (const id of list) { const offer = this.offers.get(id); if (offer && !offer.busy) await this.drop(id); }
+    await this.release(list.filter(id => { const upload = this.uploads.get(id); return !!upload && !upload.taken && !upload.busy; }));
   }
 
   /** Registers result bytes the renderer may read once, front to back. */
-  offer(bytes: HyperAppBytes): string {
+  /**
+   * Offers one call's result bytes, all or none: `busy` while results not read yet leave too little room,
+   * `tooLarge` when they would never fit.
+   */
+  offer(items: HyperAppBytes[]): string[] {
     if (this.closed) throw new HyperAppError('cancelled');
-    const handle = randomUUID();
-    this.offers.set(handle, { bytes, next: 0, handle: null, busy: false });
-    return handle;
+    const size = items.reduce((sum, item) => sum + item.size, 0);
+    if (size > this.limits.offers) throw new HyperAppError('tooLarge');
+    if (this.offered + size > this.limits.offers) throw new HyperAppError('busy');
+    this.offered += size;
+    return items.map(bytes => {
+      const handle = randomUUID();
+      // The renderer makes an empty Blob without reading: nothing to keep for it.
+      if (bytes.size) this.offers.set(handle, { bytes, next: 0, handle: null, busy: false });
+      return handle;
+    });
   }
 
   /** The next slice of an offered result, starting at `offset`. The last slice closes the handle. */
   async read(id: string, offset: number): Promise<Uint8Array> {
     const offer = this.offers.get(id);
-    if (!offer || offer.busy || offset !== offer.next) throw new HyperAppError('badRequest');
+    if (!offer || offer.busy) throw new HyperAppError('badRequest');
+    if (offset !== offer.next) { await this.drop(id); throw new HyperAppError('badRequest'); }
     offer.busy = true;
     try {
       offer.handle ??= await fsp.open(offer.bytes.path, 'r');
@@ -140,7 +159,8 @@ export class HyperAppTransfer {
 
   private async drop(id: string) {
     const offer = this.offers.get(id);
-    this.offers.delete(id);
+    if (!offer) return;
+    this.offers.delete(id); this.offered -= offer.bytes.size;
     await offer?.handle?.close().catch(() => {});
   }
 

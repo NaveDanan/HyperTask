@@ -1,5 +1,5 @@
 import {
-  HYPER_APP_SLICE_BYTES, type HyperAppBlobRef, type HyperAppCapabilityEvent, type HyperAppCard, type HyperAppMode, type HyperAppText,
+  HYPER_APP_INFLIGHT_JSON_BYTES, HYPER_APP_MESSAGE_BYTES, HYPER_APP_SLICE_BYTES, hyperAppUtf8Bytes, type HyperAppBlobRef, type HyperAppCapabilityEvent, type HyperAppCard, type HyperAppMode, type HyperAppText,
 } from '@shared/HyperAppCapabilities/HyperAppCapability';
 import type { HyperAppGenericRequest } from '@shared/HyperAppCode';
 import type { HyperAppsApi } from '@shared/HyperApps';
@@ -26,6 +26,8 @@ export interface HyperAppForwarderOptions {
   gestureAge: () => number | undefined;
   onState: (state: HyperAppForwarderState) => void;
   slice?: number;
+  /** JSON bytes this frame's calls in flight may hold together (HYPER_APP_INFLIGHT_JSON_BYTES). */
+  inflight?: number;
 }
 
 const MAX_CALLS = 32;
@@ -82,6 +84,9 @@ function place(value: unknown, path: Path, blob: Blob) {
  * Blobs uploaded in slices before the call names them, result bytes read back into Blobs, cancellation,
  * progress, app events, and the consent card state for the bar above the frame.
  */
+/** JSON bytes of calls between their size check and their answer, shared by every forwarder in this window. */
+let rendererInflight = 0;
+
 export class HyperAppForwarder {
   private session?: Promise<string | null>;
   private sessionId?: string;
@@ -140,9 +145,14 @@ export class HyperAppForwarder {
     this.calls.set(request.id, controller);
     const transfer = { label: { key: 'hyperApps.access.sending' }, fraction: 0 };
     // Uploads main may still hold: released if this call gives up before main runs it.
-    let session: string | null = null, staged: string[] = [];
+    let session: string | null = null, staged: string[] = [], reserved = 0;
     try {
       const { json, blobs } = hyperAppSplitBlobs(request.args);
+      // Counted as main counts it, in UTF-8 bytes; main also applies each method's own limit.
+      const size = hyperAppUtf8Bytes(JSON.stringify(json ?? {}));
+      if (size > HYPER_APP_MESSAGE_BYTES) throw new Refusal('tooLarge');
+      if (rendererInflight + size > (this.options.inflight ?? HYPER_APP_INFLIGHT_JSON_BYTES)) throw new Refusal('busy');
+      rendererInflight += size; reserved = size;
       // Refused before uploading: main would turn the call away anyway.
       if (blobs.length > MAX_BLOBS || blobs.some(item => !item.path.length)) throw new Refusal('badRequest');
       session = await this.open();
@@ -179,12 +189,16 @@ export class HyperAppForwarder {
       staged = [];
       let value = result.value;
       const refs = 'blobs' in result ? result.blobs : [];
-      for (const ref of refs) value = place(value, ref.path, await this.download(session, ref, request.id, controller.signal));
+      // Until read to the end, a result holds room in main: one this call gives up on is given back below.
+      staged = refs.map(ref => ref.handle);
+      for (const ref of refs) { value = place(value, ref.path, await this.download(session, ref, request.id, controller.signal)); staged.shift(); }
       this.reply(request.id, { ok: true, value });
     } catch (error) {
       this.reply(request.id, { ok: false, error: error instanceof Refusal ? error.code : 'failed' });
     } finally {
-      if (session && staged.length) void api.capability({ op: 'release', session, uploads: staged }).catch(() => {});
+      rendererInflight -= reserved;
+      // Main takes up to 64 ids per release.
+      for (let at = 0; session && at < staged.length; at += 64) void api.capability({ op: 'release', session, uploads: staged.slice(at, at + 64) }).catch(() => {});
       this.hostCalls.delete(request.id);
       this.calls.delete(request.id);
       if (this.progress.delete(request.id)) this.emit();

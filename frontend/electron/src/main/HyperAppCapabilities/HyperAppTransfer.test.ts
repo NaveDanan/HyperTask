@@ -8,7 +8,7 @@ import { HyperAppTransfer } from './HyperAppTransfer';
 let dir: string;
 beforeEach(async () => { dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'hyper-app-transfer-')); });
 afterEach(() => fsp.rm(dir, { recursive: true, force: true }));
-const limits = { blob: 10, session: 15, free: 100, slice: 4 };
+const limits = { blob: 10, session: 15, free: 100, slice: 4, offers: 10 };
 const bytes = (length: number, fill = 1) => new Uint8Array(length).fill(fill);
 
 it('appends slices in order and hands the upload to one call', async () => {
@@ -44,13 +44,13 @@ it('reads an offered result front to back, once', async () => {
   const file = path.join(dir, 'result');
   await fsp.writeFile(file, Uint8Array.from([1, 2, 3, 4, 5, 6]));
   const { HyperAppBytes } = await import('@shared/HyperAppCapabilities/HyperAppCapability');
-  const handle = transfer.offer(new HyperAppBytes(file, 6, ''));
-  await expect(transfer.read(handle, 4)).rejects.toMatchObject({ code: 'badRequest' });
+  const [handle] = transfer.offer([new HyperAppBytes(file, 6, '')]);
+  await expect(transfer.read(handle!, 4)).rejects.toMatchObject({ code: 'badRequest' });
   // A wrong offset drops the offer.
-  const again = transfer.offer(new HyperAppBytes(file, 6, ''));
-  expect([...await transfer.read(again, 0)]).toEqual([1, 2, 3, 4]);
-  expect([...await transfer.read(again, 4)]).toEqual([5, 6]);
-  await expect(transfer.read(again, 6)).rejects.toMatchObject({ code: 'badRequest' });
+  const [again] = transfer.offer([new HyperAppBytes(file, 6, '')]);
+  expect([...await transfer.read(again!, 0)]).toEqual([1, 2, 3, 4]);
+  expect([...await transfer.read(again!, 4)]).toEqual([5, 6]);
+  await expect(transfer.read(again!, 6)).rejects.toMatchObject({ code: 'badRequest' });
 });
 
 it('refuses new work and removes its folder once closed', async () => {
@@ -164,4 +164,31 @@ it('closes the file it opened when the session closed while the file was opening
     expect(closes).toHaveBeenCalledTimes(1);
     expect(fs.existsSync(path.join(dir, 'up'))).toBe(false);
   } finally { spy.mockRestore(); }
+});
+
+it('bounds the results a session has not read yet, and frees the room as they are read', async () => {
+  const transfer = new HyperAppTransfer(path.join(dir, 'up'), limits, async () => 1000);
+  const file = path.join(dir, 'result');
+  await fsp.writeFile(file, Uint8Array.from([1, 2, 3, 4, 5, 6]));
+  const { HyperAppBytes } = await import('@shared/HyperAppCapabilities/HyperAppCapability');
+  const six = () => new HyperAppBytes(file, 6, '');
+  const [first] = transfer.offer([six()]);
+  // 6 + 6 would pass the room of 10: refused as a whole, nothing half offered.
+  expect(() => transfer.offer([six()])).toThrow(expect.objectContaining({ code: 'busy' }));
+  expect(() => transfer.offer([new HyperAppBytes(file, 2, ''), six()])).toThrow(expect.objectContaining({ code: 'busy' }));
+  // Larger than the room itself: never fits.
+  expect(() => transfer.offer([new HyperAppBytes(file, 11, '')])).toThrow(expect.objectContaining({ code: 'tooLarge' }));
+  await transfer.read(first!, 0); await transfer.read(first!, 4);
+  const [second] = transfer.offer([six()]);
+  // Given up after one slice (the app cancelled): the room comes back.
+  await transfer.read(second!, 0);
+  await transfer.discard([second!]);
+  expect(transfer.offer([six()])).toHaveLength(1);
+});
+
+it('keeps nothing for an empty result, which the renderer never reads', async () => {
+  const transfer = new HyperAppTransfer(path.join(dir, 'up'), limits, async () => 1000);
+  const { HyperAppBytes } = await import('@shared/HyperAppCapabilities/HyperAppCapability');
+  for (let index = 0; index < 3; index++) expect(transfer.offer([new HyperAppBytes(path.join(dir, 'empty'), 0, '')])).toHaveLength(1);
+  expect((transfer as unknown as { offers: Map<string, unknown> }).offers.size).toBe(0);
 });
