@@ -66,6 +66,21 @@ describe('hyperAppSaveCopy', () => {
     expect(hyperAppSafeTsv('"memo\n-5"\t42\n"a\tb"\t"=x\ny"\n')).toBe('"memo\n-5"\t42\n"a\tb"\t"\'=x\ny"\n');
   });
 
+  it.skipIf(process.platform === 'win32')('treats a backslash as part of a file name where it is one', async () => {
+    await expect(hyperAppSaveCopy(await staged('x'), path.join(support, '..\\report.txt'), [support], signal())).rejects.toMatchObject({ code: 'notHere' });
+  });
+
+  it('refuses a table that is not UTF-8 text instead of saving it damaged', async () => {
+    const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('שם\tסכום\n', 'utf16le')]);
+    await expect(hyperAppSaveCopy(await staged(new Uint8Array(utf16)), path.join(out, 'a.tsv'), [support], signal())).rejects.toMatchObject({ code: 'unsupportedType' });
+    // UTF-16 without a byte order mark: valid UTF-8 bytes, but full of NULs.
+    await expect(hyperAppSaveCopy(await staged(new Uint8Array(Buffer.from('a,b\n', 'utf16le'))), path.join(out, 'a.csv'), [support], signal())).rejects.toMatchObject({ code: 'unsupportedType' });
+    expect(await fsp.readdir(out)).toEqual([]);
+    // A UTF-8 byte order mark is kept.
+    await hyperAppSaveCopy(await staged('\uFEFFa,=1\n'), path.join(out, 'b.csv'), [support], signal());
+    expect(await fsp.readFile(path.join(out, 'b.csv'), 'utf8')).toBe("\uFEFFa,'=1\n");
+  });
+
   it('writes nothing once the call was cancelled', async () => {
     const controller = new AbortController();
     controller.abort();

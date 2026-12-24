@@ -102,6 +102,24 @@ it('finishes a short write before counting the slice', async () => {
   } finally { spy.mockRestore(); }
 });
 
+it('removes a new upload whose first write fails, since the app never got its id', async () => {
+  const closes = vi.fn();
+  const open = fsp.open.bind(fsp);
+  const spy = vi.spyOn(fsp, 'open').mockImplementation(async (...args: Parameters<typeof fsp.open>) => {
+    const handle = await open(...args);
+    const close = handle.close.bind(handle);
+    (handle as unknown as { close: () => Promise<void> }).close = () => { closes(); return close(); };
+    (handle as unknown as { write: () => Promise<never> }).write = () => Promise.reject(Object.assign(new Error('quota'), { code: 'EDQUOT' }));
+    return handle;
+  });
+  try {
+    const transfer = new HyperAppTransfer(path.join(dir, 'up'), limits, async () => 1000);
+    await expect(transfer.put({ type: '', bytes: bytes(4) })).rejects.toBeDefined();
+    expect(closes).toHaveBeenCalledTimes(1);
+    expect(await fsp.readdir(path.join(dir, 'up'))).toEqual([]);
+  } finally { spy.mockRestore(); }
+});
+
 it('leaves nothing behind when the session closes while an upload is being set up', async () => {
   let free!: (value: number) => void;
   const transfer = new HyperAppTransfer(path.join(dir, 'up'), limits, () => new Promise(resolve => { free = resolve; }));

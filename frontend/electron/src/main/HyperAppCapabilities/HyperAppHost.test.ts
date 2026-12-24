@@ -570,6 +570,53 @@ describe('lifecycle', () => {
     expect(await deleting).toEqual({ ok: true, value: true });
   });
 
+  it('keeps the grants of a Save app that was running when stop() began', async () => {
+    const session = await open();
+    const drafted = call(session, 'test.once', {}, { mode: 'draft' });
+    await answer(session, 'allow');
+    await drafted;
+    let finish: (() => void) | undefined;
+    lifecycle.commit.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+    const committing = op({ op: 'commit', appId, workspaceId: 'w1' });
+    await until(() => finish);
+    const stopping = host.stop();
+    finish!();
+    expect(await committing).toEqual({ ok: true, value: true });
+    await stopping;
+    expect(await stored()).toMatchObject({ 'test:one': { state: 'allow' } });
+  });
+
+  it('refuses a session whose account check was still running when stop() began', async () => {
+    let release: (() => void) | undefined;
+    const slow = createHyperAppHost({
+      modules: [module], services: { supportDirectory: dir } as HyperAppServices, trusted: { isTrustedSender: () => true },
+      identity: () => release ? Promise.resolve(who) : new Promise(resolve => { release = () => resolve(who); }), graceMs: 60, log: () => {},
+    });
+    const opening = slow.handle({ sender }, { op: 'open', appId, name: 'Test', workspaceId: 'w1', locale: 'en-US' });
+    await until(() => release);
+    const stopping = slow.stop();
+    release!();
+    expect(await opening).toEqual({ ok: false, error: 'unavailable' });
+    await stopping;
+  });
+
+  it('refuses a session whose window navigated away while it was opening', async () => {
+    let release: (() => void) | undefined;
+    const mkdir = fsp.mkdir.bind(fsp) as (...args: unknown[]) => Promise<unknown>;
+    const spy = vi.spyOn(fsp, 'mkdir').mockImplementation((async (...args: unknown[]) => {
+      if (String(args[0]).includes(path.join('.staging', 'sessions')) && !release) await new Promise<void>(resolve => { release = resolve; });
+      return mkdir(...args);
+    }) as never);
+    try {
+      const opening = op({ op: 'open', appId, name: 'Test', workspaceId: 'w1', locale: 'en-US' });
+      await until(() => release);
+      sender.emit('did-navigate');
+      await tick();
+      release!();
+      expect(await opening).toEqual({ ok: false, error: 'unavailable' });
+    } finally { spy.mockRestore(); }
+  });
+
   it('removes draft folders when stopped', async () => {
     const session = await open();
     await call(session, 'test.silent', {}, { mode: 'draft' });

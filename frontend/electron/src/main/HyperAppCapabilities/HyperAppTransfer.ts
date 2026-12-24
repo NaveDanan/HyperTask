@@ -37,14 +37,14 @@ export class HyperAppTransfer {
     if ((upload?.size ?? 0) + length > this.limits.blob || this.staged + length > this.limits.session) throw new HyperAppError('tooLarge');
     // Reserved before any await, so uploads running side by side cannot pass the session limit together.
     this.staged += length;
-    let written = false;
+    let written = false, created = false;
     try {
       if (length && await this.freeSpace(this.dir) < this.limits.free + length) throw new HyperAppError('diskFull');
       if (!upload) {
         await fsp.mkdir(this.dir, { recursive: true });
         id = randomUUID();
         upload = { path: path.join(this.dir, 'up-' + id), size: 0, type: input.type.slice(0, 200), handle: null, busy: false, taken: false };
-        this.uploads.set(id, upload);
+        this.uploads.set(id, upload); created = true;
         upload.handle = await fsp.open(upload.path, 'wx');
         // The session closed while this upload was being set up: remove what it just made.
         if (this.closed) {
@@ -66,7 +66,18 @@ export class HyperAppTransfer {
         }
         upload.size += length; written = true;
       } finally { upload.busy = false; }
-    } finally { if (!written) this.staged -= length; }
+    } finally {
+      if (!written) {
+        this.staged -= length;
+        // A new upload whose first slice failed: the app never got its id, so nothing else can release it.
+        if (created && upload) {
+          const failed = upload;
+          await failed.handle?.close().catch(() => {}); failed.handle = null;
+          if (this.uploads.get(id!) === failed) this.uploads.delete(id!);
+          await hyperAppRetry(() => fsp.rm(failed.path, { force: true })).catch(() => {});
+        }
+      }
+    }
     return { upload: id!, size: upload.size };
   }
 

@@ -36,8 +36,8 @@ export function hyperAppSafeTsv(source: string) {
 
 const inside = (parent: string, child: string) => {
   const relative = path.relative(parent.toLowerCase(), child.toLowerCase());
-  // `..report.txt` is a name inside; only a `..` segment leads out.
-  return relative === '' || (!/^\.\.(?:[\\/]|$)/.test(relative) && !path.isAbsolute(relative));
+  // `..report.txt` is a name inside; only a `..` segment leads out (a backslash is a name character on POSIX).
+  return relative === '' || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative));
 };
 async function realDirectory(target: string) {
   const real = await fsp.realpath(target).catch(() => undefined);
@@ -62,7 +62,11 @@ export async function hyperAppSaveCopy(source: HyperAppBytes, target: string, pr
   try {
     if (extension === 'csv' || extension === 'tsv') {
       if (source.size > TEXT_TABLE_BYTES) throw new HyperAppError('fileTooLarge');
-      const text = await fsp.readFile(source.path, 'utf8');
+      const raw = await fsp.readFile(source.path);
+      // Only UTF-8 text is rewritten; anything else would be saved damaged. The byte order mark is kept.
+      let text: string;
+      try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(raw); } catch { throw new HyperAppError('unsupportedType'); }
+      if (text.includes('\0')) throw new HyperAppError('unsupportedType');
       let safe: string;
       try { safe = extension === 'csv' ? hyperBotSafeCsv(text) : hyperAppSafeTsv(text); } catch { throw new HyperAppError('unsupportedType'); }
       signal.throwIfAborted();

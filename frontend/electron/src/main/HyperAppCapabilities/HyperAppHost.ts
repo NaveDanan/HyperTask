@@ -121,6 +121,9 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
   let ready: Promise<void> | undefined;
   /** stop() still removing drafts: new requests wait for it, so they cannot write into a folder being removed. */
   let stopping: Promise<void> = Promise.resolve();
+  /** Counts stop() calls, and each window's closes, so an open that spans one is refused. */
+  let stops = 0;
+  const closes = new Map<number, number>();
 
   /** Wipes staging (drafts never outlive the process) and finishes interrupted trash removal. */
   function prepare() {
@@ -267,6 +270,7 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
     sender.on?.('did-navigate', gone);
   }
   async function closeSender(id: number, discard: boolean) {
+    closes.set(id, (closes.get(id) ?? 0) + 1);
     const closing = [...sessions.values()].filter(session => session.sender.id === id);
     for (const session of closing) await closeSession(session);
     // Every draft this window wrote, also through a session it already replaced.
@@ -483,21 +487,23 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
   async function handleOp(event: HyperAppIpcEvent, op: Op): Promise<unknown> {
     switch (op.op) {
       case 'open': {
+        // Watched before any wait, so a navigation meanwhile is seen.
+        watch(event.sender);
+        const stopped = stops, closed = closes.get(event.sender.id) ?? 0;
         await prepare();
         const who = await current();
         if (who.workspaceId !== op.workspaceId) throw new HyperAppError('denied');
         const store = storeFor(who.account, op.workspaceId, op.appId);
         if (existsSync(path.join(store.dir, '.deleted'))) throw new HyperAppError('unavailable');
         const id = randomUUID(), base = path.join(staging, 'sessions', id);
-        watch(event.sender);
         const session: Session = {
           id, sender: event.sender, appId: op.appId, appName: op.name, workspaceId: op.workspaceId, locale: op.locale, account: who.account, store,
           app: appState(store, who.account), tmp: path.join(base, 'tmp'), transfer: new HyperAppTransfer(path.join(base, 'up'), options.transfer, options.freeSpace),
           controller: new AbortController(), calls: new Map(), asks: new Map(), cards: Promise.resolve(), closed: false, stamps: new Map(),
         };
         await fsp.mkdir(session.tmp, { recursive: true });
-        // Delete or stop() may have retired the app meanwhile: such a session would outlive the cleanup.
-        if (session.app.retired || apps.get(session.app.key) !== session.app) {
+        // Delete, stop() or the window going away may have happened meanwhile: such a session would outlive the cleanup.
+        if (stops !== stopped || (closes.get(event.sender.id) ?? 0) !== closed || session.app.retired || apps.get(session.app.key) !== session.app) {
           await hyperAppRetry(() => fsp.rm(base, { recursive: true, force: true })).catch(() => {});
           throw new HyperAppError('unavailable');
         }
@@ -594,7 +600,8 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
     stop(): Promise<void> {
       const closing = [...sessions.values()].map(session => closeSession(session).catch(error => log('could not close a session', error)));
       const dropped = [...apps.values()];
-      for (const app of dropped) { app.retired = true; app.generation++; app.drafters.clear(); app.draftGrants.clear(); app.memory = new Map(); }
+      stops++;
+      for (const app of dropped) { app.retired = true; app.generation++; }
       apps.clear();
       if (account) for (const { main } of modules) { try { main.stop?.(); } catch (error) { log('stop failed', error); } }
       account = null;
@@ -604,6 +611,7 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
         for (const app of dropped) {
           // Save app, Cancel or Delete already running on it finishes first; queued ones see `retired` and do not run.
           while (app.lock) await app.lock;
+          app.drafters.clear(); app.draftGrants.clear(); app.memory = new Map();
           for (const { main } of modules) await main.discard?.(app.store).catch(error => log('discard failed', error));
           await hyperAppRetry(() => fsp.rm(app.store.draft, { recursive: true, force: true })).catch(() => {});
         }
