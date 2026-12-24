@@ -127,26 +127,28 @@ export class HyperAppLibrary {
    * Refuses a file (`id`, `size`; it replaces the file with that id, if any) that would not fit. A saved write is also
    * checked with the draft laid over it, as Save app will produce; a preview also has its own limit for the bytes it holds.
    */
-  private async fit(place: HyperAppLibraryPlace, { index, overlay, files }: View, limits: HyperAppLibraryLimits, add: { id: string; size: number; staged: boolean }, draft?: string) {
+  private async fit(place: HyperAppLibraryPlace, { index, overlay, files }: View, limits: HyperAppLibraryLimits, add: { id: string; size: number; staged: boolean; blob?: string }, draft?: string) {
     const full = (sizes: number[]) => sizes.length > this.limits.count || limits.others + sizes.reduce((total, size) => total + size, 0) > limits.quota;
     for (const sizes of await this.sizesAfter(place, files, add, draft)) if (full(sizes)) throw new HyperAppError('filesFull');
     const held = place.preview ? sum(Object.values(overlay!.files).filter((file): file is Entry => !!file?.staged && file.id !== add.id)) + (add.staged ? add.size : 0) : 0;
     if (held > this.limits.preview) throw new HyperAppError('filesFull');
 
     // Deleted and replaced files kept for Undo use the disk too: when they would take the place past its limit,
-    // the oldest are let go first (only bytes this place holds itself count).
+    // the oldest are let go first (only bytes this place holds itself count). Their number stays below the file
+    // count, so the one this write may retire still fits, and empty files cannot pile up either.
     const trash = place.overlay ? overlay!.trash : index.trash;
     const own = (file: Trashed) => !place.overlay || !!file.staged;
     const live = limits.others + sum(files.filter(file => file.id !== add.id)) + add.size;
     const room = place.preview ? Math.min(limits.quota - live, this.limits.preview - held) : limits.quota - live;
-    let kept = sum(trash.filter(own));
-    if (kept <= room) return;
+    let kept = sum(trash.filter(own)), count = trash.filter(own).length;
+    const over = () => kept > room || count >= this.limits.count;
+    if (!over()) return;
     const refs = place.overlay ? overlay : draft ? await this.readOverlay(draft).catch(() => null) : undefined;
-    const used = new Set([...files, ...Object.values(refs?.files ?? {}), ...(refs && refs !== overlay ? refs.trash : [])].map(file => file?.blob));
+    const used = new Set([...files, ...Object.values(refs?.files ?? {}), ...(refs && refs !== overlay ? refs.trash : [])].map(file => file?.blob).concat(add.blob));
     for (const file of [...trash].filter(own).sort((a, b) => a.deletedAt - b.deletedAt)) {
-      if (kept <= room) break;
+      if (!over()) break;
       trash.splice(trash.indexOf(file), 1);
-      kept -= file.size;
+      kept -= file.size; count--;
       // Without the draft's view (unreadable), keep the bytes: the sweep of a later run finds them.
       // A newer deletion of the same file may share them.
       if (refs !== null && !used.has(file.blob) && !trash.some(other => other.blob === file.blob)) await remove(this.blobPath(place, file));
@@ -342,7 +344,7 @@ export class HyperAppLibrary {
       if (at < 0) throw new HyperAppError('notFound');
       // Undo counts like adding the file again (and never lets go of the file it brings back).
       const [{ deletedAt: _, ...entry }] = trash.splice(at, 1);
-      try { await this.fit(place, { index, overlay, files }, limits, { id, size: entry.size, staged: !!entry.staged }, draft); } catch (error) {
+      try { await this.fit(place, { index, overlay, files }, limits, { id, size: entry.size, staged: !!entry.staged, blob: entry.blob }, draft); } catch (error) {
         trash.splice(at, 0, { ...entry, deletedAt: _ });
         throw error;
       }
@@ -387,11 +389,11 @@ export class HyperAppLibrary {
         if (at < 0) index.files.push(entry);
         else { if (index.files[at].blob !== entry.blob) retire(index.files[at]); index.files[at] = entry; }
       }
-      // Versions kept for Undo expire, and stay within the quota (oldest go first), as on any saved write.
+      // Versions kept for Undo expire, and stay within the quota and the file count (oldest go first), as on any saved write.
       const cutoff = now - this.limits.restoreMs;
       const dropped = index.trash.filter(file => file.deletedAt < cutoff);
       index.trash = index.trash.filter(file => file.deletedAt >= cutoff).sort((a, b) => a.deletedAt - b.deletedAt);
-      while (index.trash.length && sum(index.files) + sum(index.trash) > quota) dropped.push(index.trash.shift()!);
+      while (index.trash.length && (sum(index.files) + sum(index.trash) > quota || index.trash.length > this.limits.count)) dropped.push(index.trash.shift()!);
       await this.writeIndex(saved, index);
       const used = new Set([...index.files, ...index.trash].map(file => file.blob));
       for (const file of dropped) if (!used.has(file.blob)) await remove(path.join(saved, 'blobs', file.blob));

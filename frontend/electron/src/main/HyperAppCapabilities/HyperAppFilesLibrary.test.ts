@@ -124,6 +124,17 @@ describe('saved files', () => {
     expect((await lib.restore(S, b.id, limits)).name).toBe('b.txt');
   });
 
+  it('keeps no more deleted files than the file count, empty ones too', async () => {
+    const lib = library(small);
+    for (let round = 0; round < 8; round++) {
+      clock++;
+      await lib.delete(S, (await lib.put(S, { name: 'empty.txt', data: await upload('') }, unlimited)).id);
+    }
+    const index = JSON.parse(await fsp.readFile(path.join(saved, 'index.json'), 'utf8'));
+    expect(index.trash.length).toBeLessThanOrEqual(small.count);
+    expect(await blobs(saved)).toBeLessThanOrEqual(small.count);
+  });
+
   it('counts the draft that Save app will apply when the saved files grow', async () => {
     const lib = library();
     await lib.put(D, { name: 'd.txt', data: await upload('123456') }, { quota: 10, others: 0 }, draft);
@@ -253,6 +264,18 @@ describe('drafts', () => {
     // 6 + 6 kept for Undo; adding 5 to a quota of 11 leaves room for 6: the older deletion goes.
     await lib.put(S, { name: 'c.txt', data: await upload('12345') }, { quota: 11, others: 0 });
     expect(await read(lib, S, (await lib.restore(S, a.id, unlimited)).id)).toBe('123456');
+  });
+
+  it('keeps the bytes Undo brings back when it lets go of an older deletion that shares them', async () => {
+    const lib = library();
+    const a = await lib.put(S, { name: 'a.txt', data: await upload('123456') }, unlimited);
+    await lib.rename(D, a.id, 'b.txt', draft);
+    await lib.delete(S, a.id, draft);
+    await lib.commit(saved, draft);
+    clock++;
+    await lib.delete(S, a.id);
+    // Bringing back 6 under a quota of 11 leaves room for 5: the older deletion goes, its shared bytes stay.
+    expect(await read(lib, S, (await lib.restore(S, a.id, { quota: 11, others: 0 })).id)).toBe('123456');
   });
 
   it('never changes the saved index from a draft', async () => {
