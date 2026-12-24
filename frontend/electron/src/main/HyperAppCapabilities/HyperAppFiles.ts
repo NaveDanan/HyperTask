@@ -4,11 +4,14 @@ import { createReadStream, createWriteStream } from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import { HyperAppError, type HyperAppBytes } from '@shared/HyperAppCapabilities/HyperAppCapability';
-import { HYPER_APP_SAVE_GESTURE_MS, HYPER_APP_SAVE_TYPES, hyperAppFiles } from '@shared/HyperAppCapabilities/HyperAppFilesContract';
+import { HyperAppBytes, HyperAppError, type HyperAppPanelRow } from '@shared/HyperAppCapabilities/HyperAppCapability';
+import {
+  HYPER_APP_FILE_LIMITS, HYPER_APP_FILES_CHANGED, HYPER_APP_FILES_LARGE, HYPER_APP_SAVE_GESTURE_MS, HYPER_APP_SAVE_TYPES, hyperAppFiles,
+} from '@shared/HyperAppCapabilities/HyperAppFilesContract';
 import { hyperBotSafeCsv } from '../HyperBotSpreadsheetSafety';
-import { hyperAppRetry } from './HyperAppGrants';
-import { hyperAppMain } from './HyperAppMain';
+import { HyperAppLibrary, hyperAppFreeName, type HyperAppLibraryPlace } from './HyperAppFilesLibrary';
+import { HyperAppGrants, hyperAppRetry } from './HyperAppGrants';
+import { hyperAppMain, type HyperAppCall, type HyperAppStore } from './HyperAppMain';
 
 /** CSV and TSV are rewritten so no cell starts a formula; larger text files are refused. */
 const TEXT_TABLE_BYTES = 128 * 1024 * 1024;
@@ -85,9 +88,70 @@ export async function hyperAppSaveCopy(source: HyperAppBytes, target: string, pr
   if (process.platform === 'win32') await fsp.writeFile(target + ':Zone.Identifier', '[ZoneTransfer]\r\nZoneId=3\r\n').catch(() => {});
 }
 
-/** The files capability in main. This version: `files.save`, a copy through the system Save dialog. */
+/** Bytes as "12.4 MB", kept left to right inside Hebrew text. */
+export function hyperAppSizeText(bytes: number) {
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let value = bytes, unit = 0;
+  while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
+  return '\u2066' + (unit ? value.toFixed(1).replace(/\.0$/, '') : String(Math.round(value))) + ' ' + units[unit] + '\u2069';
+}
+const savable = (name: string) => (HYPER_APP_SAVE_TYPES as readonly string[]).includes(path.extname(name).slice(1).toLowerCase());
+/** How many files the access panel lists one by one. */
+const PANEL_FILES = 200;
+
+/**
+ * The files capability in main: the app's file library (`library.*`) and copies saved through the system Save
+ * dialog (`files.save`). Saved files live in `<app.dir>/files`; a draft's changes in `<app.draft>/files` until
+ * Save app; a preview's in its session's scratch folder, never kept.
+ */
 export const hyperAppFilesMain = hyperAppMain(hyperAppFiles, services => {
   const open = new WeakSet<BrowserWindow>();
+  /** HyperTask's data: the core's support folder and Electron's own (settings such as HyperVoice's). */
+  const protectedDirs = () => [services.supportDirectory, app.getPath('userData')];
+  const library = new HyperAppLibrary();
+  const grants = new HyperAppGrants();
+  /** Apps whose "Delete all files" waits for a second click, until the time stored. */
+  const confirming = new Map<string, number>();
+  const savedOf = (app: HyperAppStore) => path.join(app.dir, 'files');
+  const draftOf = (app: HyperAppStore) => path.join(app.draft, 'files');
+  /**
+   * How to reach the app's open windows from a lifecycle hook or the access panel, which get no `emit`: the last
+   * call's (it reaches every session the app has open when it is used).
+   */
+  const emitters = new Map<string, HyperAppCall['emit']>();
+  const notify = (app: HyperAppStore) => emitters.get(app.dir)?.(HYPER_APP_FILES_CHANGED, {});
+  function placeOf(call: HyperAppCall): HyperAppLibraryPlace {
+    emitters.set(call.dir, call.emit);
+    if (call.mode === 'saved') return { saved: savedOf(call) };
+    if (call.mode === 'draft') return { saved: savedOf(call), overlay: draftOf(call) };
+    return { saved: savedOf(call), overlay: path.join(call.tmp, 'files'), preview: true };
+  }
+  /** Other capabilities' bytes (a database, ...): the quota counts everything the app keeps. */
+  const others = async (call: HyperAppCall) => Math.max(0, (await call.usage()) - await library.savedBytes(savedOf(call)));
+  const changed = (call: HyperAppCall) => call.emit(HYPER_APP_FILES_CHANGED, {});
+
+  /** One native dialog per window; `run` gets it. */
+  async function withDialog<T>(run: (window: BrowserWindow) => Promise<T>): Promise<T> {
+    const window = services.window();
+    if (!window || window.isDestroyed()) throw new HyperAppError('unavailable');
+    if (open.has(window)) throw new HyperAppError('busy');
+    open.add(window);
+    try { return await run(window); } finally { open.delete(window); }
+  }
+  const saveDialog = (name: string) => withDialog(window => {
+    const extension = path.extname(name).slice(1).toLowerCase();
+    return dialog.showSaveDialog(window, {
+      defaultPath: path.join(app.getPath('downloads'), name),
+      filters: savable(name) ? [{ name: extension.toUpperCase(), extensions: [extension] }] : [],
+      properties: ['createDirectory', 'showOverwriteConfirmation'],
+    });
+  });
+
+  const silent = 'silent' as const;
+  /** Every library method runs in a preview too, on the preview's own throwaway changes. */
+  const library_ = <A>(run: (args: A, call: HyperAppCall, prepared?: unknown) => unknown) =>
+    ({ permission: silent, draft: 'run' as const, preview: (args: A, call: HyperAppCall) => run(args, call), run });
+
   return {
     handlers: {
       'files.save': {
@@ -95,29 +159,140 @@ export const hyperAppFilesMain = hyperAppMain(hyperAppFiles, services => {
         permission: () => ({ ask: 'never', gesture: { ms: HYPER_APP_SAVE_GESTURE_MS, on: 'call' } }),
         draft: 'run',
         preview: 'refuse',
-        async run({ name, data }, call) {
-          const window = services.window();
-          if (!window || window.isDestroyed()) throw new HyperAppError('unavailable');
-          if (open.has(window)) throw new HyperAppError('busy');
-          open.add(window);
-          let chosen: Electron.SaveDialogReturnValue;
-          try {
-            const extension = path.extname(name).slice(1).toLowerCase();
-            const known = (HYPER_APP_SAVE_TYPES as readonly string[]).includes(extension);
-            chosen = await dialog.showSaveDialog(window, {
-              defaultPath: path.join(app.getPath('downloads'), name),
-              filters: known ? [{ name: extension.toUpperCase(), extensions: [extension] }] : [],
-              properties: ['createDirectory', 'showOverwriteConfirmation'],
-            });
-          } finally { open.delete(window); }
+        async run({ name, data, id }, call) {
+          // A file the app keeps is copied straight from its library, without a trip through the app.
+          const source = data ?? await library.get(placeOf(call), id!);
+          const chosen = await saveDialog(name);
           // The app may have been closed or the call cancelled while the dialog was open: write nothing then.
           call.signal.throwIfAborted();
           if (chosen.canceled || !chosen.filePath) return { saved: false };
-          // HyperTask's data: the core's support folder and Electron's own (settings such as HyperVoice's).
-          await hyperAppSaveCopy(data, chosen.filePath, [services.supportDirectory, app.getPath('userData')], call.signal);
+          await hyperAppSaveCopy(source, chosen.filePath, protectedDirs(), call.signal);
           return { saved: true, name: path.basename(chosen.filePath) };
         },
       },
+      'library.list': library_((_args, call) => library.list(placeOf(call))),
+      'library.put': {
+        // Silent up to the app's storage limit; going past it asks once for up to 5 GB.
+        async permission({ data, replaceId }, call) {
+          if (call.mode === 'preview') return null;
+          const place = placeOf(call), files = await library.list(place);
+          const total = await others(call) + files.reduce((sum, file) => sum + file.size, 0) - (files.find(file => file.id === replaceId)?.size ?? 0) + data.size;
+          if (total <= HYPER_APP_FILE_LIMITS.app || total > HYPER_APP_FILE_LIMITS.large) return null;
+          return {
+            ask: 'once', grant: HYPER_APP_FILES_LARGE, label: { key: 'hyperApps.cap.files.grant' }, gesture: { ms: HYPER_APP_SAVE_GESTURE_MS, on: 'prompt' },
+            card: {
+              title: { key: 'hyperApps.cap.files.ask', values: { app: call.appName } },
+              body: [{ key: 'hyperApps.cap.files.askBody' }],
+              rows: [{ label: { key: 'hyperApps.cap.files.askUsed' }, value: hyperAppSizeText(total) }],
+              allow: { key: 'hyperApps.cap.files.allowLarge' },
+            },
+          };
+        },
+        draft: 'run',
+        // A preview never asks: past the limit it is refused.
+        preview: async (args, call) => {
+          const quota = call.granted(HYPER_APP_FILES_LARGE).length ? HYPER_APP_FILE_LIMITS.large : HYPER_APP_FILE_LIMITS.app;
+          const file = await library.put(placeOf(call), args, { quota, others: await others(call) }, undefined, call.signal);
+          changed(call);
+          return file;
+        },
+        async run(args, call) {
+          // `granted` was read before the question: an answer given in this call shows in `answer`.
+          const large = call.granted(HYPER_APP_FILES_LARGE).length > 0 || call.answer === 'allow';
+          const file = await library.put(placeOf(call), args, { quota: large ? HYPER_APP_FILE_LIMITS.large : HYPER_APP_FILE_LIMITS.app, others: await others(call) }, draftOf(call), call.signal);
+          changed(call);
+          return file;
+        },
+      },
+      'library.get': library_(async ({ id }: { id: string }, call) => ({ data: await library.get(placeOf(call), id) })),
+      'library.rename': library_(async ({ id, name }: { id: string; name: string }, call) => {
+        const file = await library.rename(placeOf(call), id, name, draftOf(call), call.signal);
+        changed(call);
+        return file;
+      }),
+      'library.delete': library_(async ({ id }: { id: string }, call) => {
+        await library.delete(placeOf(call), id, draftOf(call), call.signal);
+        changed(call);
+        return true;
+      }),
+      'library.restore': library_(async ({ id }: { id: string }, call) => {
+        const file = await library.restore(placeOf(call), id, draftOf(call), call.signal);
+        changed(call);
+        return file;
+      }),
+      'library.usage': library_(async (_args, call) => {
+        const { bytes, count } = await library.stats(placeOf(call));
+        const large = call.granted(HYPER_APP_FILES_LARGE).length > 0;
+        return { used: await others(call) + bytes, quota: large ? HYPER_APP_FILE_LIMITS.large : HYPER_APP_FILE_LIMITS.app, count };
+      }),
+    },
+    // The app's windows list their files again: after Save app or Cancel the frame may stay as it is.
+    commit: app => library.commit(savedOf(app), draftOf(app)).then(() => notify(app)),
+    discard: app => library.discard(savedOf(app), draftOf(app)).then(() => notify(app)),
+    dirty: app => library.dirty(draftOf(app)),
+    forget: app => { confirming.delete(app.dir); emitters.delete(app.dir); return library.settle(savedOf(app)); },
+    usage: app => library.savedBytes(savedOf(app)),
+    async panel(app) {
+      const files = await library.saved(savedOf(app));
+      if (!files.length) return [];
+      const large = (await grants.read(app.dir))[HYPER_APP_FILES_LARGE]?.state === 'allow';
+      const used = files.reduce((sum, file) => sum + file.size, 0);
+      const asking = (confirming.get(app.dir) ?? 0) > Date.now();
+      const rows: HyperAppPanelRow[] = [{
+        id: '*',
+        label: { key: 'hyperApps.cap.files.summary', values: { count: files.length, used: hyperAppSizeText(used), quota: hyperAppSizeText(large ? HYPER_APP_FILE_LIMITS.large : HYPER_APP_FILE_LIMITS.app) } },
+        actions: asking
+          ? [{ id: 'confirmDeleteAll', label: { key: 'hyperApps.cap.files.confirmDeleteAll', values: { count: files.length } }, danger: true }, { id: 'keep', label: { key: 'hyperApps.cap.files.keep' } }]
+          : [{ id: 'saveAll', label: { key: 'hyperApps.cap.files.saveAll' } }, { id: 'deleteAll', label: { key: 'hyperApps.cap.files.deleteAll' }, danger: true }],
+      }];
+      for (const file of files.slice(0, PANEL_FILES)) {
+        rows.push({
+          id: file.id, label: { key: 'hyperApps.cap.files.file', values: { name: file.name } },
+          detail: savable(file.name) ? hyperAppSizeText(file.size) : `${hyperAppSizeText(file.size)} · ${path.extname(file.name).slice(1).toUpperCase() || '?'}`,
+          actions: [...(savable(file.name) ? [{ id: 'save', label: { key: 'hyperApps.cap.files.saveCopy' } }] : []), { id: 'delete', label: { key: 'hyperApps.cap.files.delete' }, danger: true }],
+        });
+      }
+      if (files.length > PANEL_FILES) rows.push({ id: 'more', label: { key: 'hyperApps.cap.files.more', values: { count: files.length - PANEL_FILES } } });
+      return rows;
+    },
+    async act(app, row, action) {
+      const saved = savedOf(app);
+      // '*' is the whole library; the delete confirmation also uses it for Save files first.
+      if (row === '*') {
+        if (action === 'deleteAll') confirming.set(app.dir, Date.now() + 60_000);
+        else if (action === 'keep') confirming.delete(app.dir);
+        else if (action === 'confirmDeleteAll') {
+          if ((confirming.get(app.dir) ?? 0) <= Date.now()) throw new HyperAppError('badRequest');
+          confirming.delete(app.dir);
+          await library.clear(saved);
+          notify(app);
+        } else if (action === 'saveAll') await saveAll(app);
+        else throw new HyperAppError('badRequest');
+        return;
+      }
+      const file = (await library.saved(saved)).find(item => item.id === row);
+      if (!file) throw new HyperAppError('notFound');
+      if (action === 'delete') { await library.delete({ saved }, file.id, draftOf(app)); notify(app); }
+      else if (action === 'save') {
+        const chosen = await saveDialog(file.name);
+        if (chosen.canceled || !chosen.filePath) return;
+        await hyperAppSaveCopy(new HyperAppBytes(file.path, file.size, file.type), chosen.filePath, protectedDirs(), new AbortController().signal);
+      } else throw new HyperAppError('badRequest');
     },
   };
+
+  /** "Save all": copies every file of an allowed type into a folder the person chooses, never over a file there. */
+  async function saveAll(store: HyperAppStore) {
+    const chosen = await withDialog(window => dialog.showOpenDialog(window, { defaultPath: app.getPath('downloads'), properties: ['openDirectory', 'createDirectory'] }));
+    const folder = chosen.filePaths[0];
+    if (chosen.canceled || !folder) return;
+    const signal = new AbortController().signal;
+    const taken = (await fsp.readdir(folder).catch(() => [] as string[])).map(name => ({ id: '', name }));
+    for (const file of await library.saved(savedOf(store))) {
+      if (!savable(file.name)) continue;
+      const name = hyperAppFreeName(taken, file.name);
+      taken.push({ id: '', name });
+      await hyperAppSaveCopy(new HyperAppBytes(file.path, file.size, file.type), path.join(folder, name), protectedDirs(), signal);
+    }
+  }
 });

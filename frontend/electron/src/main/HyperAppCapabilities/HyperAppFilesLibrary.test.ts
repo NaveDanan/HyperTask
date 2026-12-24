@@ -1,0 +1,225 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { HyperAppBytes } from '@shared/HyperAppCapabilities/HyperAppCapability';
+import { HYPER_APP_FILE_LIMITS } from '@shared/HyperAppCapabilities/HyperAppFilesContract';
+import { HyperAppLibrary, hyperAppFileType, hyperAppFreeName, type HyperAppLibraryPlace } from './HyperAppFilesLibrary';
+
+let dir: string, saved: string, draft: string, preview: string, clock: number;
+const unlimited = { quota: Number.MAX_SAFE_INTEGER, others: 0 };
+const small = { ...HYPER_APP_FILE_LIMITS, count: 3, preview: 10 };
+const library = (limits: Record<keyof typeof HYPER_APP_FILE_LIMITS, number> = HYPER_APP_FILE_LIMITS) => new HyperAppLibrary(limits, () => clock);
+beforeEach(async () => {
+  dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'hyper-app-library-'));
+  saved = path.join(dir, 'app', 'files'); draft = path.join(dir, 'draft', 'files'); preview = path.join(dir, 'tmp', 'files');
+  clock = 1_000_000;
+});
+afterEach(() => fsp.rm(dir, { recursive: true, force: true }));
+
+/** An upload as the host stages it: a file in the session's folder, moved by put. */
+async function upload(content: string, type = 'text/plain') {
+  const file = path.join(dir, 'up-' + randomUUID());
+  await fsp.writeFile(file, content);
+  return new HyperAppBytes(file, Buffer.byteLength(content), type);
+}
+const read = async (lib: HyperAppLibrary, place: HyperAppLibraryPlace, id: string) => fsp.readFile((await lib.get(place, id)).path, 'utf8');
+const names = async (lib: HyperAppLibrary, place: HyperAppLibraryPlace) => (await lib.list(place)).map(file => file.name);
+const blobs = async (folder: string) => (await fsp.readdir(path.join(folder, 'blobs')).catch(() => [])).length;
+const S: HyperAppLibraryPlace = { get saved() { return saved; } };
+const D: HyperAppLibraryPlace = { get saved() { return saved; }, get overlay() { return draft; } };
+const P: HyperAppLibraryPlace = { get saved() { return saved; }, get overlay() { return preview; }, preview: true };
+
+describe('names and types', () => {
+  it('numbers a taken name before its extension, ignoring case', () => {
+    const files = [{ id: 'a', name: 'Report.pdf' }, { id: 'b', name: 'report (2).pdf' }];
+    expect(hyperAppFreeName(files, 'report.pdf')).toBe('report (3).pdf');
+    expect(hyperAppFreeName(files, 'report.pdf', 'a')).toBe('report.pdf');
+    expect(hyperAppFreeName(files, 'notes')).toBe('notes');
+    expect(hyperAppFreeName([{ id: 'a', name: 'x'.repeat(160) }], 'x'.repeat(160)).length).toBeLessThanOrEqual(160);
+  });
+  it('keeps a plain MIME type and guesses from the name otherwise', () => {
+    expect(hyperAppFileType('a.bin', 'image/png')).toBe('image/png');
+    expect(hyperAppFileType('a.pdf', '')).toBe('application/pdf');
+    expect(hyperAppFileType('a.pdf', 'text/html; charset=utf-8')).toBe('application/pdf');
+    expect(hyperAppFileType('a.unknown', '')).toBe('application/octet-stream');
+  });
+});
+
+describe('saved files', () => {
+  it('adds, reads, renames, replaces and lists files oldest first', async () => {
+    const lib = library();
+    const data = await upload('hello');
+    const a = await lib.put(S, { name: 'a.txt', data }, unlimited);
+    expect(existsSync(data.path)).toBe(false); // moved, not copied
+    clock++;
+    const b = await lib.put(S, { name: 'A.txt', data: await upload('second') }, unlimited);
+    expect(b.name).toBe('A (2).txt');
+    expect(await read(lib, S, a.id)).toBe('hello');
+    expect((await lib.rename(S, b.id, 'a.txt')).name).toBe('a (2).txt');
+    clock++;
+    const replaced = await lib.put(S, { data: await upload('HELLO!'), replaceId: a.id }, unlimited);
+    expect(replaced).toMatchObject({ id: a.id, name: 'a.txt', size: 6, createdAt: a.createdAt });
+    expect(replaced.modifiedAt).toBeGreaterThan(a.modifiedAt);
+    expect(await read(lib, S, a.id)).toBe('HELLO!');
+    expect(await names(lib, S)).toEqual(['a.txt', 'a (2).txt']);
+    await expect(lib.put(S, { data: await upload('x'), replaceId: randomUUID() }, unlimited)).rejects.toMatchObject({ code: 'notFound' });
+    await expect(lib.get(S, randomUUID())).rejects.toMatchObject({ code: 'notFound' });
+  });
+
+  it('restores a deleted file for ten minutes, then removes its bytes', async () => {
+    const lib = library();
+    const a = await lib.put(S, { name: 'a.txt', data: await upload('keep me') }, unlimited);
+    expect(await lib.delete(S, a.id)).toBe(true);
+    expect(await lib.delete(S, a.id)).toBe(true);
+    expect(await names(lib, S)).toEqual([]);
+    await lib.put(S, { name: 'a.txt', data: await upload('new') }, unlimited);
+    const back = await lib.restore(S, a.id);
+    expect(back.name).toBe('a (2).txt');
+    expect(await read(lib, S, a.id)).toBe('keep me');
+    await lib.delete(S, a.id);
+    clock += HYPER_APP_FILE_LIMITS.restoreMs + 1;
+    await lib.put(S, { name: 'b.txt', data: await upload('b') }, unlimited);
+    await expect(lib.restore(S, a.id)).rejects.toMatchObject({ code: 'notFound' });
+    expect(await blobs(saved)).toBe(2);
+  });
+
+  it('refuses a file over the quota, counting what the app keeps elsewhere, and past the file count', async () => {
+    const lib = library(small);
+    await lib.put(S, { name: 'a.txt', data: await upload('12345') }, { quota: 10, others: 0 });
+    await expect(lib.put(S, { name: 'b.txt', data: await upload('123456') }, { quota: 10, others: 0 })).rejects.toMatchObject({ code: 'filesFull' });
+    await expect(lib.put(S, { name: 'b.txt', data: await upload('12') }, { quota: 10, others: 4 })).rejects.toMatchObject({ code: 'filesFull' });
+    // Replacing frees the old size first.
+    await lib.put(S, { data: await upload('1234567890'), replaceId: (await lib.list(S))[0].id }, { quota: 10, others: 0 });
+    await lib.put(S, { name: 'b', data: await upload('') }, unlimited);
+    await lib.put(S, { name: 'c', data: await upload('') }, unlimited);
+    await expect(lib.put(S, { name: 'd', data: await upload('') }, unlimited)).rejects.toMatchObject({ code: 'filesFull' });
+    expect(await blobs(saved)).toBe(4); // three files and the replaced version, kept a minute for reads in progress
+  });
+
+  it('never replaces a damaged index with an empty one', async () => {
+    const lib = library();
+    await lib.put(S, { name: 'a.txt', data: await upload('a') }, unlimited);
+    await fsp.writeFile(path.join(saved, 'index.json'), '{"version":1,"files":[{"id":"x"}]}');
+    await expect(lib.list(S)).rejects.toThrow();
+    await expect(lib.put(S, { name: 'b.txt', data: await upload('b') }, unlimited)).rejects.toThrow();
+    expect(await fsp.readFile(path.join(saved, 'index.json'), 'utf8')).toContain('"id":"x"');
+  });
+
+  it('removes bytes an interrupted write left behind, once per run', async () => {
+    await library().put(S, { name: 'a.txt', data: await upload('a') }, unlimited);
+    await fsp.writeFile(path.join(saved, 'blobs', randomUUID()), 'orphan');
+    await fsp.writeFile(path.join(saved, 'index.json.' + randomUUID() + '.tmp'), '{}');
+    const fresh = library();
+    await fresh.put(S, { name: 'b.txt', data: await upload('b') }, unlimited);
+    expect(await blobs(saved)).toBe(2);
+    expect((await fsp.readdir(saved)).filter(name => name.endsWith('.tmp'))).toEqual([]);
+  });
+
+  it('runs one write at a time per app', async () => {
+    const lib = library();
+    const added = await Promise.all(Array.from({ length: 12 }, async (_, n) => lib.put(S, { name: 'same.txt', data: await upload(String(n)) }, unlimited)));
+    expect(new Set(added.map(file => file.name)).size).toBe(12);
+    expect(await lib.list(S)).toHaveLength(12);
+  });
+
+  it('changes nothing for a call cancelled while it waited', async () => {
+    const lib = library(), controller = new AbortController();
+    controller.abort();
+    await expect(lib.put(S, { name: 'a.txt', data: await upload('a') }, unlimited, undefined, controller.signal)).rejects.toBeDefined();
+    expect(await lib.list(S)).toEqual([]);
+  });
+});
+
+describe('drafts', () => {
+  it('keeps changes out of the saved files until commit, which is safe to retry', async () => {
+    const lib = library();
+    const kept = await lib.put(S, { name: 'kept.txt', data: await upload('kept') }, unlimited);
+    const gone = await lib.put(S, { name: 'gone.txt', data: await upload('gone') }, unlimited);
+    expect(await lib.dirty(draft)).toBe(false);
+    const added = await lib.put(D, { name: 'new.txt', data: await upload('new') }, unlimited, draft);
+    await lib.put(D, { data: await upload('KEPT'), replaceId: kept.id }, unlimited, draft);
+    await lib.delete(D, gone.id, draft);
+    await lib.rename(D, added.id, 'renamed.txt', draft);
+    expect(await lib.dirty(draft)).toBe(true);
+    expect(await names(lib, D)).toEqual(['kept.txt', 'renamed.txt']);
+    expect(await names(lib, S)).toEqual(['kept.txt', 'gone.txt']);
+    expect(await read(lib, S, kept.id)).toBe('kept');
+    expect(await read(lib, D, kept.id)).toBe('KEPT');
+
+    await lib.commit(saved, draft);
+    await lib.commit(saved, draft);
+    expect(await lib.dirty(draft)).toBe(false);
+    expect(await names(lib, S)).toEqual(['kept.txt', 'renamed.txt']);
+    expect(await read(lib, S, kept.id)).toBe('KEPT');
+    expect(await read(lib, S, added.id)).toBe('new');
+    expect(await blobs(draft)).toBe(0);
+  });
+
+  it('finishes a commit that stopped after moving the bytes', async () => {
+    const lib = library();
+    const added = await lib.put(D, { name: 'a.txt', data: await upload('a') }, unlimited, draft);
+    const [blob] = await fsp.readdir(path.join(draft, 'blobs'));
+    await fsp.mkdir(path.join(saved, 'blobs'), { recursive: true });
+    await fsp.rename(path.join(draft, 'blobs', blob), path.join(saved, 'blobs', blob));
+    await lib.commit(saved, draft);
+    expect(await read(lib, S, added.id)).toBe('a');
+  });
+
+  it('restores a file deleted in the draft, and discard drops every change', async () => {
+    const lib = library();
+    const a = await lib.put(S, { name: 'a.txt', data: await upload('a') }, unlimited);
+    await lib.delete(D, a.id, draft);
+    await lib.restore(D, a.id, draft);
+    expect(await lib.dirty(draft)).toBe(false);
+    const b = await lib.put(D, { name: 'b.txt', data: await upload('b') }, unlimited, draft);
+    await lib.delete(D, b.id, draft);
+    expect(await names(lib, D)).toEqual(['a.txt']);
+    expect((await lib.restore(D, b.id, draft)).name).toBe('b.txt');
+    await lib.discard(saved, draft);
+    expect(existsSync(draft)).toBe(false);
+    expect(await names(lib, D)).toEqual(['a.txt']);
+    expect(await names(lib, S)).toEqual(['a.txt']);
+  });
+
+  it('keeps saved bytes a draft still shows when the saved file is deleted and the run restarts', async () => {
+    const lib = library();
+    const a = await lib.put(S, { name: 'a.txt', data: await upload('a') }, unlimited);
+    await lib.rename(D, a.id, 'renamed.txt', draft);
+    await lib.delete(S, a.id);
+    clock += HYPER_APP_FILE_LIMITS.restoreMs + 1;
+    await library().put(S, { name: 'b.txt', data: await upload('b') }, unlimited, draft);
+    expect(await read(lib, D, a.id)).toBe('a');
+    await lib.commit(saved, draft);
+    expect(await names(lib, S)).toEqual(['renamed.txt', 'b.txt']);
+  });
+});
+
+describe('previews', () => {
+  it('writes only to their own folder and stop at the preview limit', async () => {
+    const lib = library(small);
+    const a = await lib.put(S, { name: 'a.txt', data: await upload('a') }, unlimited);
+    await lib.put(P, { name: 'p.txt', data: await upload('123456') }, unlimited);
+    await lib.delete(P, a.id);
+    expect(await names(lib, P)).toEqual(['p.txt']);
+    expect(await names(lib, S)).toEqual(['a.txt']);
+    await expect(lib.put(P, { name: 'q.txt', data: await upload('12345') }, unlimited)).rejects.toMatchObject({ code: 'filesFull' });
+    expect(await blobs(preview)).toBe(1);
+  });
+});
+
+describe('the access panel', () => {
+  it('lists saved files newest first and clears them all', async () => {
+    const lib = library();
+    await lib.put(S, { name: 'a.txt', data: await upload('a') }, unlimited);
+    clock++;
+    await lib.put(S, { name: 'b.txt', data: await upload('b') }, unlimited);
+    expect((await lib.saved(saved)).map(file => file.name)).toEqual(['b.txt', 'a.txt']);
+    expect(await lib.savedBytes(saved)).toBe(2);
+    await lib.clear(saved);
+    expect(await lib.list(S)).toEqual([]);
+    expect(await blobs(saved)).toBe(0);
+  });
+});

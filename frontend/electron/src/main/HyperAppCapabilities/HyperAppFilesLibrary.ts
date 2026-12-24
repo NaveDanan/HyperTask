@@ -1,0 +1,340 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { z } from 'zod';
+import { HyperAppBytes, HyperAppError } from '@shared/HyperAppCapabilities/HyperAppCapability';
+import { HYPER_APP_FILE_LIMITS } from '@shared/HyperAppCapabilities/HyperAppFilesContract';
+import { hyperAppRetry, hyperAppWriteJson } from './HyperAppGrants';
+
+/** What an app sees of a file it keeps. */
+export interface HyperAppFileInfo { id: string; name: string; type: string; size: number; createdAt: number; modifiedAt: number }
+
+const entrySchema = z.strictObject({
+  id: z.uuid(), name: z.string().min(1).max(200), type: z.string().max(200), size: z.number().int().min(0),
+  createdAt: z.number(), modifiedAt: z.number(), blob: z.uuid(),
+  /** The bytes live in the overlay's own blobs folder, not the saved one. */
+  staged: z.literal(true).optional(),
+});
+const trashedSchema = entrySchema.extend({ deletedAt: z.number() });
+const indexSchema = z.strictObject({ version: z.literal(1), files: z.array(entrySchema), trash: z.array(trashedSchema) });
+/** A draft or a preview: changes over the saved files. `null` hides a saved file. */
+const overlaySchema = z.strictObject({ version: z.literal(1), files: z.record(z.uuid(), entrySchema.nullable()), trash: z.array(trashedSchema) });
+type Entry = z.infer<typeof entrySchema>;
+type Trashed = z.infer<typeof trashedSchema>;
+type Index = z.infer<typeof indexSchema>;
+type Overlay = z.infer<typeof overlaySchema>;
+
+/**
+ * Where a call reads and writes. `saved` is `<app.dir>/files`; `overlay` is the draft's (`<app.draft>/files`) or a
+ * preview session's (`<tmp>/files`) folder of changes, never written to `saved` except by `commit`.
+ */
+export interface HyperAppLibraryPlace { saved: string; overlay?: string; preview?: boolean }
+export interface HyperAppLibraryLimits { quota: number; others: number }
+
+const TYPES: Record<string, string> = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', svg: 'image/svg+xml', avif: 'image/avif', bmp: 'image/bmp',
+  pdf: 'application/pdf', csv: 'text/csv', tsv: 'text/tab-separated-values', txt: 'text/plain', md: 'text/markdown', json: 'application/json', xml: 'application/xml',
+  html: 'text/html', ics: 'text/calendar', vcf: 'text/vcard', zip: 'application/zip', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', m4a: 'audio/mp4',
+  mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+};
+/** The Blob's type when it is a plain MIME type, else one guessed from the name. */
+export function hyperAppFileType(name: string, given: string) {
+  if (/^[a-z]+\/[a-z0-9.+-]{1,100}$/i.test(given)) return given.toLowerCase();
+  return TYPES[path.extname(name).slice(1).toLowerCase()] ?? 'application/octet-stream';
+}
+
+/** `name` when no other file has it (ignoring case), else "name (2).ext", "name (3).ext", ... */
+export function hyperAppFreeName(files: readonly { id: string; name: string }[], name: string, except?: string) {
+  const taken = new Set(files.filter(file => file.id !== except).map(file => file.name.toLowerCase()));
+  if (!taken.has(name.toLowerCase())) return name;
+  const extension = path.extname(name), stem = name.slice(0, name.length - extension.length);
+  for (let n = 2; ; n++) {
+    const suffix = ` (${n})${extension}`;
+    const next = stem.slice(0, Math.max(1, 160 - suffix.length)).trimEnd() + suffix;
+    if (!taken.has(next.toLowerCase())) return next;
+  }
+}
+
+const info = ({ id, name, type, size, createdAt, modifiedAt }: Entry): HyperAppFileInfo => ({ id, name, type, size, createdAt, modifiedAt });
+const sum = (files: readonly Entry[]) => files.reduce((total, file) => total + file.size, 0);
+const emptyIndex = (): Index => ({ version: 1, files: [], trash: [] });
+const emptyOverlay = (): Overlay => ({ version: 1, files: {}, trash: [] });
+
+async function readJson<T>(file: string, schema: z.ZodType<T>, empty: () => T): Promise<T> {
+  let text: string;
+  try { text = await fsp.readFile(file, 'utf8'); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return empty();
+    throw error;
+  }
+  const parsed = schema.safeParse(JSON.parse(text));
+  // A damaged index is never replaced by an empty one: that would lose every file.
+  if (!parsed.success) throw new Error(`Unreadable file library index ${file}`);
+  return parsed.data;
+}
+
+async function move(from: string, to: string) {
+  await fsp.mkdir(path.dirname(to), { recursive: true });
+  try { await hyperAppRetry(() => fsp.rename(from, to)); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
+    await fsp.copyFile(from, to); await fsp.rm(from, { force: true });
+  }
+}
+const remove = (file: string) => hyperAppRetry(() => fsp.rm(file, { force: true })).catch(() => {});
+
+/**
+ * The app's file library on disk (docs/HYPER_CAPABILITIES.md, files):
+ * `<app.dir>/files/index.json` lists the files; their bytes are immutable `blobs/<uuid>` files whose names never
+ * come from the app. A draft or preview is an overlay folder with the same layout that reads through to the saved
+ * files; `commit` applies a draft. Deleted files stay restorable for `restoreMs`. One write at a time per app.
+ */
+export class HyperAppLibrary {
+  private readonly queues = new Map<string, Promise<unknown>>();
+  private readonly swept = new Set<string>();
+
+  constructor(private readonly limits: Record<keyof typeof HYPER_APP_FILE_LIMITS, number> = HYPER_APP_FILE_LIMITS, private readonly now: () => number = Date.now) {}
+
+  /** Runs `work` after every earlier write to this app's library. */
+  private lock<T>(saved: string, work: () => Promise<T>): Promise<T> {
+    const next = (this.queues.get(saved) ?? Promise.resolve()).then(work, work);
+    const settled = next.catch(() => {});
+    this.queues.set(saved, settled);
+    void settled.then(() => { if (this.queues.get(saved) === settled) this.queues.delete(saved); });
+    return next;
+  }
+
+  private readIndex = (saved: string) => readJson(path.join(saved, 'index.json'), indexSchema, emptyIndex);
+  private readOverlay = (overlay: string) => readJson(path.join(overlay, 'overlay.json'), overlaySchema, emptyOverlay);
+  private writeIndex = (saved: string, index: Index) => hyperAppWriteJson(path.join(saved, 'index.json'), index);
+  private writeOverlay = (overlay: string, value: Overlay) => hyperAppWriteJson(path.join(overlay, 'overlay.json'), value);
+  private blobPath = (place: HyperAppLibraryPlace, entry: Entry) => path.join(entry.staged ? place.overlay! : place.saved, 'blobs', entry.blob);
+
+  /** The files a place shows: the saved ones, changed by its overlay. */
+  private async view(place: HyperAppLibraryPlace) {
+    const index = await this.readIndex(place.saved);
+    const overlay = place.overlay ? await this.readOverlay(place.overlay) : undefined;
+    // A changed saved file keeps its place; files the overlay added follow.
+    const files = index.files.flatMap(file => !overlay || !Object.hasOwn(overlay.files, file.id) ? [file] : overlay.files[file.id] ? [overlay.files[file.id]!] : []);
+    if (overlay) for (const entry of Object.values(overlay.files)) if (entry && !index.files.some(file => file.id === entry.id)) files.push(entry);
+    files.sort((a, b) => a.createdAt - b.createdAt);
+    return { index, overlay, files };
+  }
+
+  /**
+   * Removes what nothing refers to any more: deleted files past their restore time, and (once per process)
+   * blobs left behind by an interrupted write. A draft's overlay may still use saved blobs, so it is read too.
+   */
+  private async tidy(place: HyperAppLibraryPlace, index: Index, overlay?: Overlay, draft?: string) {
+    const cutoff = this.now() - this.limits.restoreMs;
+    const expired = index.trash.filter(file => file.deletedAt < cutoff);
+    const sweep = !this.swept.has(place.saved) && !place.preview;
+    if (expired.length) index.trash = index.trash.filter(file => file.deletedAt >= cutoff);
+    if (expired.length || sweep) {
+      // Saved blobs a draft or preview still shows must stay.
+      const draftOverlay = !draft ? undefined : draft === place.overlay ? overlay : await this.readOverlay(draft).catch(() => undefined);
+      const savedRefs = (other?: Overlay) => [...Object.values(other?.files ?? {}), ...(other?.trash ?? [])].filter((file): file is Entry => !!file && !file.staged);
+      const keep = new Set([...index.files, ...index.trash, ...savedRefs(draftOverlay), ...savedRefs(place.preview ? overlay : undefined)].map(file => file.blob));
+      for (const file of expired) if (!keep.has(file.blob)) await remove(path.join(place.saved, 'blobs', file.blob));
+      if (sweep) {
+        this.swept.add(place.saved);
+        for (const name of await fsp.readdir(path.join(place.saved, 'blobs')).catch(() => [] as string[])) if (!keep.has(name)) await remove(path.join(place.saved, 'blobs', name));
+        for (const name of await fsp.readdir(place.saved).catch(() => [] as string[])) if (name.endsWith('.tmp')) await remove(path.join(place.saved, name));
+      }
+    }
+    if (overlay && place.overlay) {
+      const old = overlay.trash.filter(file => file.deletedAt < cutoff);
+      if (old.length) {
+        overlay.trash = overlay.trash.filter(file => file.deletedAt >= cutoff);
+        const keep = new Set(Object.values(overlay.files).filter(Boolean).map(file => file!.blob));
+        for (const file of old) if (file.staged && !keep.has(file.blob)) await remove(path.join(place.overlay, 'blobs', file.blob));
+      }
+    }
+    return expired.length > 0;
+  }
+
+  /** Writes what a change did to the place: the overlay, or the saved index. */
+  private async save(place: HyperAppLibraryPlace, index: Index, overlay: Overlay | undefined) {
+    if (place.overlay) await this.writeOverlay(place.overlay, overlay!);
+    else await this.writeIndex(place.saved, index);
+  }
+
+  /** Changes one place under the app's lock, after tidying it. */
+  private change<T>(place: HyperAppLibraryPlace, work: (view: Awaited<ReturnType<HyperAppLibrary['view']>>) => Promise<T>, draft?: string, signal?: AbortSignal): Promise<T> {
+    return this.lock(place.saved, async () => {
+      // A call cancelled while it waited (Save app, Cancel and Delete stop the app's calls first) changes nothing.
+      signal?.throwIfAborted();
+      const view = await this.view(place);
+      if (await this.tidy(place, view.index, view.overlay, draft) && place.overlay) await this.writeIndex(place.saved, view.index);
+      return work(view);
+    });
+  }
+
+  async list(place: HyperAppLibraryPlace): Promise<HyperAppFileInfo[]> {
+    return (await this.view(place)).files.map(info);
+  }
+
+  /** Bytes the place's files use, and how many there are. */
+  async stats(place: HyperAppLibraryPlace) {
+    const { files } = await this.view(place);
+    return { bytes: sum(files), count: files.length };
+  }
+
+  /** Bytes of the saved files (what the app keeps when nothing is being edited). */
+  async savedBytes(saved: string) {
+    return sum((await this.readIndex(saved)).files);
+  }
+
+  async get(place: HyperAppLibraryPlace, id: string): Promise<HyperAppBytes> {
+    const entry = (await this.view(place)).files.find(file => file.id === id);
+    if (!entry) throw new HyperAppError('notFound');
+    const file = this.blobPath(place, entry);
+    if (!existsSync(file)) throw new HyperAppError('notFound');
+    return new HyperAppBytes(file, entry.size, entry.type);
+  }
+
+  /** Adds a file, or replaces the bytes of `replaceId`. The staged upload is moved, never copied. */
+  put(place: HyperAppLibraryPlace, input: { name?: string; data: HyperAppBytes; replaceId?: string }, limits: HyperAppLibraryLimits, draft?: string, signal?: AbortSignal): Promise<HyperAppFileInfo> {
+    return this.change(place, async ({ index, overlay, files }) => {
+      const old = input.replaceId ? files.find(file => file.id === input.replaceId) : undefined;
+      if (input.replaceId && !old) throw new HyperAppError('notFound');
+      if (input.data.size > this.limits.file) throw new HyperAppError('fileTooLarge');
+      if (!old && files.length >= this.limits.count) throw new HyperAppError('filesFull');
+      if (limits.others + sum(files) - (old?.size ?? 0) + input.data.size > limits.quota) throw new HyperAppError('filesFull');
+      if (place.preview && sum(Object.values(overlay!.files).filter((file): file is Entry => !!file?.staged)) + input.data.size > this.limits.preview) throw new HyperAppError('filesFull');
+      const name = hyperAppFreeName(files, input.name ?? old!.name, old?.id), now = this.now();
+      const entry: Entry = {
+        id: old?.id ?? randomUUID(), name, type: hyperAppFileType(name, input.data.type), size: input.data.size,
+        createdAt: old?.createdAt ?? now, modifiedAt: now, blob: randomUUID(), ...(place.overlay ? { staged: true as const } : {}),
+      };
+      await move(input.data.path, this.blobPath(place, entry));
+      try {
+        if (overlay) {
+          overlay.files[entry.id] = entry;
+          // A replaced draft version is kept for a while, like a deleted file, so a read in progress can finish.
+          if (old?.staged) overlay.trash.push({ ...old, deletedAt: now - this.limits.restoreMs + 60_000 });
+        } else {
+          const at = index.files.findIndex(file => file.id === entry.id);
+          if (at >= 0) { index.trash.push({ ...index.files[at], deletedAt: now - this.limits.restoreMs + 60_000 }); index.files[at] = entry; } else index.files.push(entry);
+        }
+        await this.save(place, index, overlay);
+      } catch (error) {
+        await remove(this.blobPath(place, entry));
+        throw error;
+      }
+      return info(entry);
+    }, draft, signal);
+  }
+
+  rename(place: HyperAppLibraryPlace, id: string, name: string, draft?: string, signal?: AbortSignal): Promise<HyperAppFileInfo> {
+    return this.change(place, async ({ index, overlay, files }) => {
+      const entry = files.find(file => file.id === id);
+      if (!entry) throw new HyperAppError('notFound');
+      const next: Entry = { ...entry, name: hyperAppFreeName(files, name, id), type: hyperAppFileType(name, entry.type), modifiedAt: this.now() };
+      if (overlay) overlay.files[id] = next;
+      else index.files[index.files.findIndex(file => file.id === id)] = next;
+      await this.save(place, index, overlay);
+      return info(next);
+    }, draft, signal);
+  }
+
+  /** Deletes a file; `restore` brings it back for `restoreMs`. Deleting a file that is gone already succeeds. */
+  delete(place: HyperAppLibraryPlace, id: string, draft?: string, signal?: AbortSignal): Promise<true> {
+    return this.change(place, async ({ index, overlay, files }) => {
+      const entry = files.find(file => file.id === id);
+      if (!entry) return true as const;
+      const trashed: Trashed = { ...entry, deletedAt: this.now() };
+      if (overlay) {
+        if (index.files.some(file => file.id === id)) overlay.files[id] = null; else delete overlay.files[id];
+        overlay.trash.push(trashed);
+      } else {
+        index.files = index.files.filter(file => file.id !== id);
+        index.trash.push(trashed);
+      }
+      await this.save(place, index, overlay);
+      return true as const;
+    }, draft, signal);
+  }
+
+  restore(place: HyperAppLibraryPlace, id: string, draft?: string, signal?: AbortSignal): Promise<HyperAppFileInfo> {
+    return this.change(place, async ({ index, overlay, files }) => {
+      const live = files.find(file => file.id === id);
+      if (live) return info(live);
+      const trash = overlay ? overlay.trash : index.trash;
+      const at = trash.findLastIndex(file => file.id === id);
+      if (at < 0) throw new HyperAppError('notFound');
+      const [{ deletedAt: _, ...entry }] = trash.splice(at, 1);
+      if (!existsSync(this.blobPath(place, entry))) throw new HyperAppError('notFound');
+      const back: Entry = { ...entry, name: hyperAppFreeName(files, entry.name, id) };
+      if (overlay) {
+        const saved = index.files.find(file => file.id === id);
+        // Restoring a saved file the draft deleted just drops the deletion.
+        if (saved && saved.blob === back.blob && saved.name === back.name && !back.staged) delete overlay.files[id]; else overlay.files[id] = back;
+      } else index.files.push(back);
+      await this.save(place, index, overlay);
+      return info(back);
+    }, draft, signal);
+  }
+
+  /** Whether a draft overlay holds changes. */
+  async dirty(overlay: string) {
+    return Object.keys((await this.readOverlay(overlay).catch(() => emptyOverlay())).files).length > 0;
+  }
+
+  /**
+   * Save app: applies the draft's changes to the saved files, then empties the draft. Safe to retry: a staged
+   * blob already moved is found in the saved folder. Where the saved files changed meanwhile, the draft wins.
+   */
+  commit(saved: string, overlayDir: string): Promise<void> {
+    return this.lock(saved, async () => {
+      const overlay = await this.readOverlay(overlayDir);
+      if (!Object.keys(overlay.files).length) return;
+      const index = await this.readIndex(saved), now = this.now();
+      const retire = (entry: Entry) => index.trash.push({ ...entry, deletedAt: now });
+      for (const [id, change] of Object.entries(overlay.files)) {
+        const at = index.files.findIndex(file => file.id === id);
+        if (!change) { if (at >= 0) { retire(index.files[at]); index.files.splice(at, 1); } continue; }
+        const target = path.join(saved, 'blobs', change.blob);
+        if (change.staged) {
+          const source = path.join(overlayDir, 'blobs', change.blob);
+          if (existsSync(source)) await move(source, target);
+        }
+        if (!existsSync(target)) continue;
+        const { staged: _, ...entry } = change;
+        entry.name = hyperAppFreeName(index.files, entry.name, id);
+        if (at < 0) index.files.push(entry);
+        else { if (index.files[at].blob !== entry.blob) retire(index.files[at]); index.files[at] = entry; }
+      }
+      await this.writeIndex(saved, index);
+      await this.writeOverlay(overlayDir, emptyOverlay());
+    });
+  }
+
+  /** Cancel: drops the draft's changes once no write is running (the core then removes the draft folder). */
+  discard(saved: string, overlayDir: string): Promise<void> {
+    return this.lock(saved, () => hyperAppRetry(() => fsp.rm(overlayDir, { recursive: true, force: true })));
+  }
+
+  /** Delete: waits for a write still running, so nothing lands in the folder the core moves away. */
+  settle(saved: string): Promise<void> {
+    return this.lock(saved, async () => {});
+  }
+
+  /** The saved files for the access panel, newest first. */
+  async saved(saved: string): Promise<(HyperAppFileInfo & { path: string })[]> {
+    const { files } = await this.readIndex(saved);
+    return files.map(file => ({ ...info(file), path: path.join(saved, 'blobs', file.blob) })).sort((a, b) => b.modifiedAt - a.modifiedAt);
+  }
+
+  /** Deletes every saved file at once (the access panel). Not restorable. */
+  clear(saved: string): Promise<void> {
+    return this.lock(saved, async () => {
+      const index = await this.readIndex(saved);
+      if (!index.files.length && !index.trash.length) return;
+      await this.writeIndex(saved, emptyIndex());
+      for (const file of [...index.files, ...index.trash]) await remove(path.join(saved, 'blobs', file.blob));
+    });
+  }
+}

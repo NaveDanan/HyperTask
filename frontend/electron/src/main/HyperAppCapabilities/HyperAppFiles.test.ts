@@ -4,12 +4,12 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HyperAppBytes, type HyperAppCallReply } from '@shared/HyperAppCapabilities/HyperAppCapability';
+import { HyperAppBytes, hyperAppContract, type HyperAppCallReply, type HyperAppCapabilityEvent } from '@shared/HyperAppCapabilities/HyperAppCapability';
 import { createHyperAppHost, type HyperAppSender } from './HyperAppHost';
-import type { HyperAppServices } from './HyperAppMain';
+import { hyperAppMain, type HyperAppServices } from './HyperAppMain';
 
-const electron = vi.hoisted(() => ({ downloads: '', userData: '', showSaveDialog: vi.fn() }));
-vi.mock('electron', () => ({ app: { getPath: (name: string) => name === 'userData' ? electron.userData : electron.downloads }, dialog: { showSaveDialog: electron.showSaveDialog } }));
+const electron = vi.hoisted(() => ({ downloads: '', userData: '', showSaveDialog: vi.fn(), showOpenDialog: vi.fn() }));
+vi.mock('electron', () => ({ app: { getPath: (name: string) => name === 'userData' ? electron.userData : electron.downloads }, dialog: { showSaveDialog: electron.showSaveDialog, showOpenDialog: electron.showOpenDialog } }));
 const { hyperAppFilesMain, hyperAppSafeTsv, hyperAppSaveCopy } = await import('./HyperAppFiles');
 const { hyperBotSafeCsv } = await import('../HyperBotSpreadsheetSafety');
 
@@ -187,5 +187,162 @@ describe('files.save through the host', () => {
     close({ canceled: false, filePath: path.join(out, 'late.txt') });
     await new Promise(resolve => setTimeout(resolve, 30));
     expect(existsSync(path.join(out, 'late.txt'))).toBe(false);
+  });
+});
+
+describe('the file library through the host', () => {
+  const window = { isDestroyed: () => false };
+  /** Another capability's bytes, which the storage limit counts too. */
+  const elsewhere = { bytes: 0 };
+  const other = hyperAppMain(hyperAppContract({ id: 'database', methods: {}, manifest: [], prompt: '', mock: {} }), () => ({ handlers: {}, usage: async () => elsewhere.bytes }));
+  const appId = randomUUID();
+  beforeEach(() => { elsewhere.bytes = 0; });
+
+  function setup() {
+    const events: HyperAppCapabilityEvent[] = [];
+    const sender: HyperAppSender = { id: 2, send: (_channel, event) => { events.push(event as HyperAppCapabilityEvent); }, isDestroyed: () => false };
+    const host = createHyperAppHost({
+      modules: [hyperAppFilesMain, other], services: { supportDirectory: support, window: () => window } as unknown as HyperAppServices,
+      trusted: { isTrustedSender: () => true }, identity: async () => ({ authType: 1, userId: '1', workspaceId: 'w' }), log: () => {},
+    });
+    const op = (raw: object) => host.handle({ sender }, raw) as Promise<{ ok: boolean; value?: any; error?: string }>;
+    const open = async () => (await op({ op: 'open', appId, name: 'Test', workspaceId: 'w', locale: 'en-US' })).value.session as string;
+    const call = async (session: string, mode: string, method: string, args: object, content?: string, extra: object = {}) => {
+      const blobs = [];
+      if (content !== undefined) {
+        const put = await op({ op: 'put', session, type: 'text/plain', bytes: new TextEncoder().encode(content) });
+        blobs.push({ path: ['data'], upload: put.value.upload });
+      }
+      return op({ op: 'call', session, id: randomUUID(), mode, method, args: content === undefined ? args : { ...args, data: null }, blobs, gestureAgeMs: 10, ...extra }) as Promise<HyperAppCallReply>;
+    };
+    const value = async (reply: Promise<HyperAppCallReply>) => { const result = await reply; if (!result.ok) throw new Error(result.error); return result.value as any; };
+    const bytes = async (session: string, reply: Promise<HyperAppCallReply>) => {
+      const result = await reply;
+      if (!result.ok) throw new Error(result.error);
+      const read = await op({ op: 'read', session, handle: result.blobs[0].handle, offset: 0 });
+      return new TextDecoder().decode(read.value as Uint8Array);
+    };
+    return { host, op, open, call, value, bytes, events };
+  }
+  const names = (files: { name: string }[]) => files.map(file => file.name);
+
+  it('keeps files across sessions and hands their bytes back', async () => {
+    const { open, call, value, bytes, events } = setup();
+    const session = await open();
+    const file = await value(call(session, 'saved', 'library.put', { name: 'notes.txt' }, 'hello'));
+    expect(file).toMatchObject({ name: 'notes.txt', type: 'text/plain', size: 5 });
+    expect(events).toContainEqual(expect.objectContaining({ type: 'event', event: 'files.changed' }));
+    const later = await open();
+    expect(names(await value(call(later, 'saved', 'library.list', {})))).toEqual(['notes.txt']);
+    expect(await bytes(later, call(later, 'saved', 'library.get', { id: file.id }))).toBe('hello');
+    expect(await value(call(later, 'saved', 'library.usage', {}))).toEqual({ used: 5, quota: 500 * 1024 * 1024, count: 1 });
+    expect(await call(later, 'saved', 'library.put', { name: '../x.txt' }, 'x')).toEqual({ ok: false, error: 'badRequest' });
+    expect(await call(later, 'saved', 'library.get', { id: randomUUID() })).toEqual({ ok: false, error: 'notFound' });
+  });
+
+  it('holds draft changes until Save app, drops them on Cancel, and keeps previews apart', async () => {
+    const { op, open, call, value, events } = setup();
+    const session = await open();
+    await value(call(session, 'draft', 'library.put', { name: 'draft.txt' }, 'd'));
+    expect(events).toContainEqual({ type: 'dirty', appId, value: true });
+    expect(names(await value(call(session, 'saved', 'library.list', {})))).toEqual([]);
+    expect(names(await value(call(session, 'draft', 'library.list', {})))).toEqual(['draft.txt']);
+    expect((await op({ op: 'commit', appId, workspaceId: 'w' })).ok).toBe(true);
+    expect(names(await value(call(session, 'saved', 'library.list', {})))).toEqual(['draft.txt']);
+    expect(events.at(-1)).toEqual({ type: 'dirty', appId, value: false });
+
+    await value(call(session, 'draft', 'library.put', { name: 'cancelled.txt' }, 'c'));
+    // The app's window may stay open across Cancel: it is told to list its files again.
+    const told = () => events.filter(event => event.type === 'event' && event.event === 'files.changed').length;
+    const before = told();
+    await op({ op: 'discard', appId, workspaceId: 'w' });
+    expect(told()).toBe(before + 1);
+    expect(names(await value(call(session, 'draft', 'library.list', {})))).toEqual(['draft.txt']);
+
+    const preview = await open();
+    await value(call(preview, 'preview', 'library.put', { name: 'preview.txt' }, 'p'));
+    expect(names(await value(call(preview, 'preview', 'library.list', {})))).toEqual(['draft.txt', 'preview.txt']);
+    expect(names(await value(call(session, 'saved', 'library.list', {})))).toEqual(['draft.txt']);
+    await op({ op: 'close', session: preview });
+    expect(names(await value(call(session, 'draft', 'library.list', {})))).toEqual(['draft.txt']);
+  });
+
+  it('asks once before storing past 500 MB, refuses past 5 GB, and never asks in a preview', async () => {
+    const { op, open, call, value, events } = setup();
+    const session = await open();
+    elsewhere.bytes = 500 * 1024 * 1024 - 2;
+    await value(call(session, 'saved', 'library.put', { name: 'fits.txt' }, 'ab'));
+    expect(await call(session, 'preview', 'library.put', { name: 'big.txt' }, 'x')).toEqual({ ok: false, error: 'filesFull' });
+    expect(await call(session, 'saved', 'library.put', { name: 'big.txt' }, 'x', { gestureAgeMs: undefined })).toEqual({ ok: false, error: 'needsClick' });
+    const asked = call(session, 'saved', 'library.put', { name: 'big.txt' }, 'x');
+    await vi.waitFor(() => expect(events.some(event => event.type === 'ask')).toBe(true));
+    const ask = events.find(event => event.type === 'ask') as Extract<HyperAppCapabilityEvent, { type: 'ask' }>;
+    expect(ask.card.title).toEqual({ key: 'hyperApps.cap.files.ask', values: { app: 'Test' } });
+    await op({ op: 'answer', session, ask: ask.ask, answer: 'allow' });
+    expect(await asked).toMatchObject({ ok: true, value: { name: 'big.txt' } });
+    expect(await value(call(session, 'saved', 'library.usage', {}))).toMatchObject({ quota: 5 * 1024 * 1024 * 1024, count: 2 });
+    elsewhere.bytes = 5 * 1024 * 1024 * 1024;
+    expect(await call(session, 'saved', 'library.put', { name: 'huge.txt' }, 'x')).toEqual({ ok: false, error: 'filesFull' });
+    expect(events.filter(event => event.type === 'ask')).toHaveLength(1);
+  });
+
+  it('remembers a refusal of more storage until the person asks again', async () => {
+    const { op, open, call, events } = setup();
+    const session = await open();
+    elsewhere.bytes = 500 * 1024 * 1024;
+    const asked = call(session, 'saved', 'library.put', { name: 'big.txt' }, 'x');
+    await vi.waitFor(() => expect(events.some(event => event.type === 'ask')).toBe(true));
+    const ask = events.find(event => event.type === 'ask') as Extract<HyperAppCapabilityEvent, { type: 'ask' }>;
+    await op({ op: 'answer', session, ask: ask.ask, answer: 'deny' });
+    expect(await asked).toEqual({ ok: false, error: 'denied' });
+    expect(await call(session, 'saved', 'library.put', { name: 'big.txt' }, 'x')).toEqual({ ok: false, error: 'denied' });
+    expect((await op({ op: 'revoke', appId, workspaceId: 'w', grant: 'files.large' })).ok).toBe(true);
+    void call(session, 'saved', 'library.put', { name: 'big.txt' }, 'x');
+    await vi.waitFor(() => expect(events.filter(event => event.type === 'ask')).toHaveLength(2));
+  });
+
+  it('saves a kept file through the Save dialog without a trip through the app', async () => {
+    const { open, call, value } = setup();
+    const session = await open();
+    const file = await value(call(session, 'saved', 'library.put', { name: 'notes.txt' }, 'kept bytes'));
+    electron.showSaveDialog.mockResolvedValue({ canceled: false, filePath: path.join(out, 'copy.txt') });
+    expect(await value(call(session, 'saved', 'files.save', { name: 'notes.txt', id: file.id }))).toEqual({ saved: true, name: 'copy.txt' });
+    expect(await fsp.readFile(path.join(out, 'copy.txt'), 'utf8')).toBe('kept bytes');
+    expect(await call(session, 'saved', 'files.save', { name: 'a.txt', id: randomUUID() })).toEqual({ ok: false, error: 'notFound' });
+    expect(await call(session, 'saved', 'files.save', { name: 'a.txt' })).toEqual({ ok: false, error: 'badRequest' });
+  });
+
+  it('lists files in the access panel, saves all of them, deletes after a second click, and goes with the app', async () => {
+    const { op, open, call, value } = setup();
+    const session = await open();
+    await value(call(session, 'saved', 'library.put', { name: 'a.txt' }, 'a'));
+    await value(call(session, 'saved', 'library.put', { name: 'tool.exe' }, 'b'));
+    const panel = (await op({ op: 'panel', appId, workspaceId: 'w' })).value;
+    const rows = panel.sections.find((section: { capability: string }) => section.capability === 'files').rows;
+    expect(rows[0]).toMatchObject({ id: '*', label: { key: 'hyperApps.cap.files.summary', values: { count: 2 } } });
+    expect(rows.find((row: { label: { values: { name: string } } }) => row.label.values?.name === 'tool.exe').actions.map((action: { id: string }) => action.id)).toEqual(['delete']);
+
+    const folder = path.join(out, 'folder');
+    await fsp.mkdir(folder);
+    await fsp.writeFile(path.join(folder, 'a.txt'), 'already here');
+    electron.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [folder] });
+    expect((await op({ op: 'act', appId, workspaceId: 'w', capability: 'files', row: '*', action: 'saveAll' })).ok).toBe(true);
+    expect((await fsp.readdir(folder)).sort()).toEqual(['a (2).txt', 'a.txt']);
+    expect(await fsp.readFile(path.join(folder, 'a.txt'), 'utf8')).toBe('already here');
+
+    expect((await op({ op: 'act', appId, workspaceId: 'w', capability: 'files', row: '*', action: 'confirmDeleteAll' })).ok).toBe(false);
+    await op({ op: 'act', appId, workspaceId: 'w', capability: 'files', row: '*', action: 'deleteAll' });
+    const asking = (await op({ op: 'panel', appId, workspaceId: 'w' })).value.sections[0].rows[0];
+    expect(asking.actions.map((action: { id: string }) => action.id)).toEqual(['confirmDeleteAll', 'keep']);
+    await op({ op: 'act', appId, workspaceId: 'w', capability: 'files', row: '*', action: 'confirmDeleteAll' });
+    expect(await value(call(session, 'saved', 'library.list', {}))).toEqual([]);
+
+    await value(call(session, 'saved', 'library.put', { name: 'c.txt' }, 'c'));
+    const appDir = path.join(support, 'hyper_apps');
+    expect((await op({ op: 'forget', appId, workspaceId: 'w' })).ok).toBe(true);
+    const left: string[] = [];
+    const walk = async (at: string) => { for (const entry of await fsp.readdir(at, { withFileTypes: true })) { const next = path.join(at, entry.name); if (entry.isDirectory()) await walk(next); else left.push(next); } };
+    await walk(appDir);
+    expect(left).toEqual([]);
   });
 });
