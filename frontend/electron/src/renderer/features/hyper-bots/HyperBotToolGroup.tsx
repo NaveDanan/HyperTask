@@ -156,7 +156,8 @@ function HyperBotToolRow({
                   className="hb-cot-row__file-link"
                   aria-label={tr('hyperBots.preview.openNamed', { namedArgs: { name: formatted.fileName } })}
                   onClick={event => { event.stopPropagation(); preview(); }}
-                  onKeyDown={event => event.stopPropagation()}
+                  // Enter and Space press this link, not the row around it; Escape and shortcuts still reach the window.
+                  onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); }}
                 >
                   <HyperBotFileNameText name={formatted.fileName} />
                 </button>

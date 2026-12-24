@@ -55,6 +55,10 @@ describe('HyperBots trace sanitization and target extraction', () => {
     // What the patch did to its file is kept, so a finished step still says deleted or moved.
     expect(hyperBotsSanitizeTraceArgs('bot_apply_patch', { patch: '*** Begin Patch\n*** Delete File: old.md\n*** End Patch' })).toMatchObject({ files: ['old.md'], fileVerb: 'deleted' });
     expect(hyperBotsSanitizeTraceArgs('bot_apply_patch', { patch: '*** Begin Patch\n*** Update File: a.md\n*** Move to: b.md\n*** End Patch' })).toMatchObject({ fileVerb: 'moved' });
+    // The patch applier trims each header line, so an indented move still moves the file.
+    expect(hyperBotsSanitizeTraceArgs('bot_apply_patch', { patch: '*** Begin Patch\n  *** Update File: a.md\n  *** Move to: b.md\n*** End Patch' })).toMatchObject({ files: ['a.md'], fileVerb: 'moved' });
+    // A patch the applier rejects never ran, so it gets no verb and no preview link.
+    expect(hyperBotsSanitizeTraceArgs('bot_apply_patch', { patch: '*** Update File: a.md\n+x' })).not.toHaveProperty('fileVerb');
 
     expect(hyperBotsSanitizeTraceArgs('bot_create_file', {
       name: 'Q4-Launch-Audit.md',

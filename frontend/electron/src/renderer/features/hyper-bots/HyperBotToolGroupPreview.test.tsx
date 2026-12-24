@@ -37,3 +37,22 @@ it('links the files of finished reads and edits, never a failed step, a new file
   expect(open).toHaveBeenCalledWith({ botId: 'scout', name: 'orders.csv' });
   act(() => root.unmount());
 });
+
+it('lets Escape and shortcuts pass a focused file link to the window, but keeps Enter on the link', () => {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  act(() => root.render(<HyperBotPreviewContext.Provider value={vi.fn()}>
+    <HyperBotToolGroup tools={[step('read', 'bot_read_file', { name: 'orders.csv' })]} approvalsById={new Map()} settings={HYPER_BOTS_DEFAULT_SETTINGS} botId="scout" />
+  </HyperBotPreviewContext.Provider>));
+  const seen: string[] = [];
+  const onKey = (event: KeyboardEvent) => seen.push(event.key);
+  window.addEventListener('keydown', onKey);
+  const link = container.querySelector<HTMLElement>('.hb-cot-row__file-link')!;
+  for (const key of ['Escape', 'b', 'Enter', ' ']) {
+    act(() => { link.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ctrlKey: key === 'b', altKey: key === 'b' })); });
+  }
+  window.removeEventListener('keydown', onKey);
+  expect(seen).toEqual(['Escape', 'b']);
+  act(() => root.unmount());
+});

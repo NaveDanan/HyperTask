@@ -20,6 +20,7 @@ import { HyperBotTemplateDecision, HyperBotTemplateOffer, HyperBotTemplatePicker
 import { HyperBotSecretRequest, type HyperBotSecretStatus } from '@shared/HyperBotSecrets';
 import { HyperBotMemoryActivity } from '@shared/HyperBotNotes';
 import { hyperBotEmptyProfile } from './HyperBotPersonalization';
+import { hyperBotParsePatch } from './HyperBotPatch';
 
 // Durable HyperBots state in one JSON file. Every mutation rewrites it atomically (tmp, fsync, rename);
 // a failed write rolls the in-memory state back, so memory never claims what disk does not hold.
@@ -73,23 +74,36 @@ export function hyperBotsSanitizeTraceText(value: string, maxLen = HYPER_BOTS_MA
   return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
 }
 
+type PatchFileVerb = 'edited' | 'created' | 'deleted' | 'moved';
+
+/** What the patch does to its first file, read by the same parser that applies it; a patch it rejects never ran, so it gets no verb. */
+function patchFileVerb(patch: string): PatchFileVerb | undefined {
+  try {
+    const first = hyperBotParsePatch(patch)[0];
+    if (!first) return undefined;
+    if (first.kind === 'add') return 'created';
+    if (first.kind === 'delete') return 'deleted';
+    return first.moveTo ? 'moved' : 'edited';
+  } catch {
+    return undefined;
+  }
+}
+
 /** `fileVerb`: what the patch does to its first file, so a finished step still says deleted or moved (and offers no preview). */
-function patchFilesFromText(patch: string): { files: string[]; addedLines: number; removedLines: number; fileVerb?: 'edited' | 'created' | 'deleted' | 'moved' } {
+function patchFilesFromText(patch: string): { files: string[]; addedLines: number; removedLines: number; fileVerb?: PatchFileVerb } {
   const files: string[] = [];
   let addedLines = 0, removedLines = 0;
-  let fileVerb: 'edited' | 'created' | 'deleted' | 'moved' | undefined;
   for (const line of patch.split(/\r?\n/)) {
-    const header = /^\*\*\* (Update|Add|Delete) File:\s*(.+)$/.exec(line);
+    const header = /^\*\*\* (Update|Add|Delete) File:\s*(.+)$/.exec(line.trim());
     if (header?.[2]) {
       const name = header[2].trim();
       if (name && !files.includes(name)) files.push(name);
-      fileVerb ??= header[1] === 'Add' ? 'created' : header[1] === 'Delete' ? 'deleted' : 'edited';
       continue;
     }
-    if (/^\*\*\* Move to:/.test(line) && files.length === 1) { fileVerb = 'moved'; continue; }
     if (line.startsWith('+') && !line.startsWith('+++')) addedLines++;
     else if (line.startsWith('-') && !line.startsWith('---')) removedLines++;
   }
+  const fileVerb = patchFileVerb(patch);
   return { files, addedLines, removedLines, ...(fileVerb && { fileVerb }) };
 }
 

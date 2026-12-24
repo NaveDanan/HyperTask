@@ -58,7 +58,7 @@ it('keeps at most 30 tabs, closing the first other tab', () => {
   expect(active(panel)).toBe('f30.txt');
 });
 
-it('detects the preview kind by MIME type, then extension', () => {
+it('detects the preview kind from the file extension', () => {
   expect(hyperFilePreviewKind({ name: 'notes.MD' })).toBe('markdown');
   expect(hyperFilePreviewKind({ name: 'report.pdf' })).toBe('pdf');
   expect(hyperFilePreviewKind({ name: 'photo.JPG' })).toBe('image');
