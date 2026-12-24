@@ -569,11 +569,15 @@ def _language_tag(props: _Properties) -> bytes:
 
 
 def _word_run_properties(
-    props: _Properties, layers: list[dict], target: str, proof: bool = True
+    props: _Properties,
+    layers: list[dict],
+    target: str,
+    proof: bool = True,
+    beside: tuple | None = None,
 ) -> None:
     """Edit a Word run's direct properties so Word displays and proofs it as `target`.
     Hebrew, and Latin when `proof` (its paragraph has Hebrew) or written over Hebrew, is proofed
-    even where a template placeholder turned proofing off."""
+    even where a template placeholder turned proofing off. `beside`: see _carry_font."""
     full = [_direct(props)] + layers
     complex_script = _first(full, "rtl", False) or _first(full, "cs", False)
     p = props.prefix
@@ -586,7 +590,7 @@ def _word_run_properties(
         if not complex_script:
             # Right-to-left text takes bCs/iCs/szCs: carry the visible formatting across.
             _carry(props, full, (("b", "bCs"), ("i", "iCs"), ("sz", "szCs")))
-            _carry_font(props, full)
+            _carry_font(props, full, beside)
         if not _first(full, "rtl", False):
             props.put("rtl", props.element("rtl"))
         if (
@@ -638,11 +642,15 @@ def _font(layers: list[dict], slot: str) -> tuple[str, str] | None:
     return None
 
 
-def _carry_font(props: _Properties, full: list[dict]) -> None:
+def _carry_font(props: _Properties, full: list[dict], beside: tuple | None = None) -> None:
     """Hebrew in a left-to-right run shows in the run's hAnsi font; once right-to-left, Word uses
     the complex-script font, which many Latin designs leave to a theme slot that is empty or
-    Times New Roman. Point the complex-script font at the font the text showed."""
-    shown = _font(full, "hAnsi")
+    Times New Roman. Point the complex-script font at the font the text showed.
+
+    On a line that already showed right-to-left text, `beside` holds that text's complex-script
+    font, and the run shares it: a filled placeholder or the rest of a number ("20" + "XX") would
+    otherwise turn up in its Latin font beside the line's Hebrew font."""
+    shown = beside[0] if beside else _font(full, "hAnsi")
     if shown is None or _font(full, "cs") == shown:
         return
     kind, name = shown
@@ -660,6 +668,25 @@ def _carry_font(props: _Properties, full: list[dict]) -> None:
             _set_attr(tag, props.prefix + b"cstheme", None), props.prefix + b"cs", value
         )
     props.put("rFonts", tag)
+
+
+def _right_to_left_fonts(data, nodes, prefix, paragraph, styles) -> list[tuple[int, tuple | None]]:
+    """(position in the line, complex-script font) of each text that already showed right to left:
+    Hebrew or Arabic letters, or digits, in a right-to-left run."""
+    paragraph_props = _child(paragraph, "pPr", _W)
+    paragraph_style = _direct(
+        _Properties(data, paragraph_props, prefix, _PPR_ORDER, b"pPr")
+    ).get("pStyle")
+    fonts = []
+    for position, node in enumerate(nodes):
+        if not any(_direction(char) == "r" or char.isdigit() for char in node.text):
+            continue
+        props = _Properties(data, _child(node.parent, "rPr", _W), prefix, _RPR_ORDER, b"rPr")
+        direct = _direct(props)
+        full = [direct] + styles.run_layers(direct.get("rStyle"), paragraph_style)
+        if _first(full, "rtl", False) or _first(full, "cs", False):
+            fonts.append((position, _font(full, "cs")))
+    return fonts
 
 
 def _drawing_run_properties(open_tag: bytes, target: str) -> bytes:
@@ -886,13 +913,15 @@ def hyper_direction_patches(
         segments = dict(
             zip((id(node) for node in nodes), hyper_resolve_classes(texts, rtl), strict=True)
         )
+        fonts = []
         if word:
             _join_split_numbers(data, nodes, texts, segments, prefix, paragraph, styles)
-        runs: dict[int, object] = {}
-        for node in nodes:
+            fonts = _right_to_left_fonts(data, nodes, prefix, paragraph, styles)
+        runs: dict[int, tuple] = {}
+        for position, node in enumerate(nodes):
             if any(value != "keep" for value, _ in segments[id(node)]):
-                runs.setdefault(id(node.parent), node.parent)
-        for run in runs.values():
+                runs.setdefault(id(node.parent), (node.parent, position))
+        for run, position in runs.values():
             if any(
                 id(inner) in changed or id(inner) in segments
                 for child in run.children
@@ -900,7 +929,12 @@ def hyper_direction_patches(
                 for inner in _descendants(child)
             ):
                 continue  # Text boxes inside this run are written by their own runs.
-            patch = _run_patch(data, run, ns, prefix, paragraph, segments, styles, payload)
+            # The nearest right-to-left text on the line, the one before it first.
+            near = min(
+                fonts, key=lambda f: (abs(f[0] - position), f[0] > position), default=None
+            )
+            beside = None if near is None else (near[1],)
+            patch = _run_patch(data, run, ns, prefix, paragraph, segments, styles, payload, beside)
             if patch is not None:
                 patches.append(patch)
             if patch is not None and patch[0] == run.start:  # The rebuilt runs carry the new text.
@@ -947,7 +981,7 @@ def _join_split_numbers(data, nodes, texts, segments, prefix, paragraph, styles)
         segments[id(written)] = [(v, t) for v, t in pieces if t]
 
 
-def _run_patch(data, run, ns, prefix, paragraph, segments, styles, payload):
+def _run_patch(data, run, ns, prefix, paragraph, segments, styles, payload, beside=None):
     word = ns in _W
     text_tag = ns + "}t"
     property_node = _child(run, "rPr", _W if word else _A)
@@ -981,7 +1015,7 @@ def _run_patch(data, run, ns, prefix, paragraph, segments, styles, payload):
     for value in {value for value, _, _ in pieces} - {"keep"}:
         if word:
             props = _Properties(data, property_node, prefix, _RPR_ORDER, b"rPr")
-            _word_run_properties(props, layers, value, hebrew)
+            _word_run_properties(props, layers, value, hebrew, beside)
             rendered[value] = props.render() if props.render() != props.original else original
         elif property_node is not None:
             tag = data[property_node.start : property_node.open_end]

@@ -937,6 +937,55 @@ def test_hebrew_keeps_the_sans_font_it_showed(tmp_path):
     assert _structure(_part(source), styles) == _structure(_part(out), styles)
 
 
+_HEBREW_RUN = '<w:rPr>%s<w:rtl/><w:lang w:val="he-IL" w:bidi="he-IL"/></w:rPr>'
+
+
+def _complex_fonts(run_properties):
+    fonts = None if run_properties is None else run_properties.find(W + "rFonts")
+    if fonts is None:
+        return None, None
+    return fonts.get(W + "cs"), fonts.get(W + "cstheme")
+
+
+@pytest.mark.parametrize("font", ["", "David"])
+@pytest.mark.parametrize(
+    "replacements",
+    [{"16 בספטמבר 20XX": "24 בדצמבר 2026"}, {"XX": "26"}],
+    ids=["line-rewritten", "placeholder-only"],
+)
+def test_year_split_over_runs_shows_in_one_font(tmp_path, font, replacements):
+    """A Hebrew date "20" + "XX", only the first run right to left: the filled digits take the
+    complex-script font the rest of the number shows, not the placeholder's Latin font."""
+    fonts = f'<w:rFonts w:cs="{font}"/>' if font else ""
+    source = _english_paragraph(
+        tmp_path / "date.docx",
+        "<w:p><w:pPr><w:bidi/></w:pPr><w:r>"
+        + _HEBREW_RUN % fonts
+        + '<w:t xml:space="preserve">16 בספטמבר 20</w:t></w:r><w:r><w:t>XX</w:t></w:r></w:p>',
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, replacements, out)
+    runs = _runs(_paragraphs(_part(out))[0])
+    assert "".join(text for text, *_ in runs).endswith("2026")
+    assert all(rtl for _, rtl, *_ in runs)
+    assert {_complex_fonts(run[4]) for run in runs} == {(font or None, None)}
+
+
+def test_latin_placeholder_filled_in_a_hebrew_line_takes_the_hebrew_font(tmp_path):
+    source = _english_paragraph(
+        tmp_path / "greeting.docx",
+        "<w:p><w:pPr><w:bidi/></w:pPr><w:r>"
+        + _HEBREW_RUN % '<w:rFonts w:cs="David"/>'
+        + '<w:t xml:space="preserve">שלום </w:t></w:r><w:r><w:rPr>'
+        '<w:rFonts w:ascii="Arial" w:hAnsi="Arial"/></w:rPr><w:t>NAME</w:t></w:r></w:p>',
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"NAME": "דנה"}, out)
+    runs = _runs(_paragraphs(_part(out))[0])
+    assert "".join(text for text, *_ in runs) == "שלום דנה"
+    assert {_complex_fonts(run[4])[0] for run in runs} == {"David"}
+
+
 def test_new_code_block_with_hebrew_comment_reads_left_to_right(tmp_path):
     """H5: a code block stays left to right; its Hebrew is still marked."""
     out = tmp_path / "code.docx"
