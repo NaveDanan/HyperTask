@@ -1,0 +1,16 @@
+/* FileDrop (files capability). Colours only from --hy-* tokens; logical properties only. */
+.hy-filedrop {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center;
+  min-block-size: 132px; padding: 20px; cursor: pointer; color: var(--hy-ink);
+  border: 1.5px dashed color-mix(in oklab, var(--hy-accent) 42%, var(--hy-line)); border-radius: var(--hy-r);
+  background: color-mix(in oklab, var(--hy-accent) 5%, var(--hy-surface));
+  transition: background 160ms var(--hy-ease), border-color 160ms var(--hy-ease), transform 160ms var(--hy-ease);
+}
+.hy-filedrop:hover { border-color: var(--hy-accent); background: color-mix(in oklab, var(--hy-accent) 9%, var(--hy-surface)); }
+.hy-filedrop[data-over] { border-style: solid; border-color: var(--hy-accent); background: var(--hy-tint); transform: scale(1.01); }
+.hy-filedrop[data-busy] { cursor: progress; opacity: 0.75; }
+.hy-filedrop[aria-disabled=true] { cursor: not-allowed; opacity: 0.55; }
+.hy-filedrop__icon { color: var(--hy-accent-text); }
+.hy-filedrop__label { font-weight: 600; }
+.hy-filedrop__hint { color: var(--hy-muted); font-size: 0.875rem; }
+@media (prefers-reduced-motion: reduce) { .hy-filedrop { transition: none; } .hy-filedrop[data-over] { transform: none; } }
