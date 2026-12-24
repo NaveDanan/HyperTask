@@ -70,14 +70,19 @@ const RUN_END_KEYS: Record<HyperBotsRunEndCause, string> = {
  * HyperTask's own message for a run that failed or was stopped, in the owner's language: the plain cause, whether files
  * were saved, and what to do next. The run's internal error stays behind Details; an unnamed cause shows it in the line.
  */
-function HyperBotRunEndText({ message, run }: { message: HyperBotsMessage & { runEnd: NonNullable<HyperBotsMessage['runEnd']> }; run?: HyperBotsRunSummary }) {
+type HyperBotRunEndMessage = HyperBotsMessage & { runEnd: NonNullable<HyperBotsMessage['runEnd']> };
+const runEndError = (message: HyperBotRunEndMessage, run?: HyperBotsRunSummary) =>
+  message.runEnd.cause === 'stopped' || run?.error === hyperEndpointUnavailable ? null : run?.error;
+function HyperBotRunEndText({ message, run }: { message: HyperBotRunEndMessage; run?: HyperBotsRunSummary }) {
   const { tr } = useTr();
-  const { cause } = message.runEnd, saved = !!message.attachments?.length || !!message.artifacts?.length;
-  const error = cause === 'stopped' || run?.error === hyperEndpointUnavailable ? null : run?.error;
-  return <div className="hb-run-end" dir="auto">
-    <p>{tr(RUN_END_KEYS[cause])}{cause === 'other' && error ? <> <bdi>{error}</bdi></> : null} {tr(saved ? 'hyperBots.runEnd.saved' : 'hyperBots.runEnd.nothingSaved')} {tr('hyperBots.runEnd.next')}</p>
-    {cause !== 'other' && error && <details className="hb-run-end__details"><summary>{tr('hyperBots.runEnd.details')}</summary><p dir="auto"><bdi>{error}</bdi></p></details>}
-  </div>;
+  const { cause } = message.runEnd, saved = !!message.attachments?.length || !!message.artifacts?.length, error = runEndError(message, run);
+  return <p className="hb-run-end" dir="auto">{tr(RUN_END_KEYS[cause])}{cause === 'other' && error ? <> <bdi>{error}</bdi></> : null} {tr(saved ? 'hyperBots.runEnd.saved' : 'hyperBots.runEnd.nothingSaved')} {tr('hyperBots.runEnd.next')}</p>;
+}
+/** Below the saved files, so "these files" sits right above the file cards. */
+function HyperBotRunEndDetails({ message, run }: { message: HyperBotRunEndMessage; run?: HyperBotsRunSummary }) {
+  const { tr } = useTr();
+  const error = runEndError(message, run);
+  return message.runEnd.cause !== 'other' && error ? <details className="hb-run-end__details"><summary>{tr('hyperBots.runEnd.details')}</summary><p dir="auto"><bdi>{error}</bdi></p></details> : null;
 }
 export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onDecide, onAction, loadEarlier, loadingEarlier, onEdit, editBlocked, editStore }: { snapshot: HyperBotsSnapshot; bot?: HyperBotConfig; name: string; members: HyperBotConfig[]; deciding: string[]; onDecide: (id: string, approved: boolean, delivery?: HyperBotsDelivery) => void; onAction?: HyperBotsApi['act']; loadEarlier?: () => void; loadingEarlier?: boolean;
   /** Replaces a sent owner message and re-runs the bots from it; resolves ok once main accepted it. `seenMessageId` is
@@ -230,6 +235,7 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
             {!user && message.runEnd ? <HyperBotRunEndText message={{ ...message, runEnd: message.runEnd }} run={snapshot.runs.find(run => run.id === message.runId)} />
               : !!message.text && (user ? <p className="bubble__plain" dir={direction ?? 'auto'}><HyperDirectionalLines text={message.text} render={message.interaction ? undefined : line => <HyperBotRichText text={line} bots={snapshot.settings.bots} />} /></p> : <MessageMarkdown content={message.text} className="md" directional />)}
             {(!!message.attachments?.length || !!message.artifacts?.length) && <HyperBotMessageFiles message={message} bots={snapshot.settings.bots} />}
+            {!user && message.runEnd && <HyperBotRunEndDetails message={{ ...message, runEnd: message.runEnd }} run={snapshot.runs.find(run => run.id === message.runId)} />}
             {user && <div className="hb-request-footer">
               <time dateTime={message.createdAt} className="bubble__time"><bdi dir="ltr">{clock(message.createdAt, timeFormat)}</bdi></time>
               {!!message.text && <HyperBotMessageActions message={message} direction={direction === 'rtl' ? direction : undefined} editBlocked={editing ? tr('hyperBots.message.otherEdit') : editBlocked} onEdit={edit ? () => updateEditing(current => current ?? { messageId: message.id, seen: snapshot.messages.at(-1)?.id ?? message.id, draft: message.text }) : undefined} />}

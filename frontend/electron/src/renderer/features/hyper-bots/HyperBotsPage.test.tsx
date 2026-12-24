@@ -328,6 +328,7 @@ it('shows the run-end message with its file and plain cause instead of the inter
   expect(html).not.toContain('could not finish');
   expect(html).not.toContain('English fallback');
   expect(html).toMatch(/<details class="hb-run-end__details"><summary>Details<\/summary>.*validation gate/);
+  expect(html.indexOf('Letter-made-up.docx')).toBeLessThan(html.indexOf('hb-run-end__details'));
 });
 it('composer preserves text and avoids submitting during IME composition', () => {
   const onSend = vi.fn(), props = { text: ' שלום ', model: '', models: [], sending: false, hint: '', name: 'Scout', onText: vi.fn(), onModel: vi.fn(), onSend };
