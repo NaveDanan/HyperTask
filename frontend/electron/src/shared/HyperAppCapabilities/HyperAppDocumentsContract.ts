@@ -142,7 +142,9 @@ export const hyperAppDocuments = hyperAppContract({
     'documents.readSheet': (args, state) => {
       const data = args?.data, size = data && typeof data.size === 'number' ? data.size : -1, name = typeof args?.name === 'string' ? args.name : '';
       const seeded: { name: string; size: number; sheets?: unknown; error?: string }[] = Array.isArray(state.sheets) ? state.sheets : [];
-      const hit = seeded.find(file => file.size === size && file.name === name) ?? (name ? undefined : seeded.find(file => file.size === size));
+      // A Blob without a name matches by size only when one attached sheet has that size.
+      const sized = seeded.filter(file => file.size === size);
+      const hit = sized.find(file => file.name === name) ?? (!name && sized.length === 1 ? sized[0] : undefined);
       if (hit) return typeof hit.error === 'string' ? { hyperRefusal: hit.error } : { sheets: hit.sheets };
       return {
         sheets: [{ name: 'Sheet1', columns: ['Full name', 'Status', 'Amount (USD)', 'Date', 'Column 5'], rtl: false, rows: [

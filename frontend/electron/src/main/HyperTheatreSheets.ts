@@ -14,7 +14,10 @@ export interface HyperTheatreSheetFile { name: string; size: number; sheets?: Hy
 /** The rehearsal keeps this many rows of each sheet: enough to render and import, small enough for four page loads. */
 export const HYPER_THEATRE_SHEET_ROWS = 500;
 const SHEET = /\.(?:xlsx|csv|tsv)$/i;
-const FILE_MS = 30_000;
+/** The real readSheet's time limit. */
+const FILE_MS = 60_000;
+/** The model gets at most this many column names per sheet, and the count of the rest. */
+const PROMPT_COLUMNS = 60;
 
 type Run = typeof hyperAppRunDocumentJob;
 
@@ -41,7 +44,7 @@ export async function hyperTheatreReadSheets(uploads: HyperBotUpload[] | undefin
         read.push({ name: file.name, size, sheets: value.sheets.map(sheet => ({ ...sheet, rows: sheet.rows.slice(0, HYPER_THEATRE_SHEET_ROWS) })) });
       } catch (error) {
         if (signal.aborted) break;
-        read.push({ name: file.name, size, error: error instanceof HyperAppError ? error.code : 'failed' });
+        read.push({ name: file.name, size, error: error instanceof HyperAppError ? error.code : (error as { name?: unknown } | null)?.name === 'TimeoutError' ? 'timeout' : 'failed' });
       } finally { await fsp.rm(input, { force: true }).catch(() => {}); }
     }
   } catch { /* no scratch folder: the rehearsal falls back to the sample sheet */ }
@@ -49,10 +52,14 @@ export async function hyperTheatreReadSheets(uploads: HyperBotUpload[] | undefin
   return read;
 }
 
-/** What the model is told about each attached sheet: file, sheet and column names (also for .xlsx, whose text it never sees). */
+/**
+ * What the model is told about each attached sheet: file, sheet and column names, whole (also for .xlsx, whose text
+ * it never sees). A sheet wider than 60 columns lists the first 60 and says how many more there are.
+ */
 export function hyperTheatreSheetColumns(files: HyperTheatreSheetFile[]) {
   return files.flatMap(file => (file.sheets ?? []).map(sheet => ({
-    file: file.name, sheet: sheet.name.slice(0, 100), columns: sheet.columns.slice(0, 60).map(column => column.slice(0, 80)),
+    file: file.name, sheet: sheet.name, columns: sheet.columns.slice(0, PROMPT_COLUMNS),
+    ...(sheet.columns.length > PROMPT_COLUMNS ? { moreColumns: sheet.columns.length - PROMPT_COLUMNS } : {}),
   })));
 }
 

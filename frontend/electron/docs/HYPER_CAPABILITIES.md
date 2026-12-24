@@ -230,7 +230,7 @@ A capability adds its own codes freely (`throw new HyperAppError('dbFull')`).
 - `hyperAppMockScript()` answers every capability method from the contracts' mocks in both checkers' host pages
   (the classic checker in `HyperAppCheck.ts` and the HyperTheatre rehearsal in `HyperTheatreCheck.ts`). A mock's
   value, a Blob included, is posted to the app as it is. Checkers never run main handlers.
-  `hyperAppMockScript(seed)` starts capability states from `seed` by capability id (`{hyperBlob: base64, type}` values
+  `hyperAppMockScript(seed)` starts capability states from `seed` by capability id (`{"hyper:blob": base64, type}` values
   become Blobs), and `hyperMock.state(id)` reads one back.
 - The rehearsal (docs/HYPER_THEATRE.md section 11) seeds the stand-ins: `documents` with the attached sheets the real
   worker read, `database` with sample rows in the tables the app created, `files` with two library files.

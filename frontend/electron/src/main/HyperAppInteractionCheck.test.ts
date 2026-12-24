@@ -61,7 +61,6 @@ describe('trusted app interaction checks', () => {
       const work = checker!.interact(); await vi.runAllTimersAsync(); await work;
       expect(choose).toHaveBeenCalledWith({ accept: '.csv,.xlsx', multiple: false });
       expect(fixture.command).toHaveBeenCalledWith('DOM.setFileInputFiles', { files: ['C:\\scratch\\0\\costs.csv'], backendNodeId: 77 }, 'child-session');
-      expect(checker!.chosen).toEqual(['costs.csv']);
       expect(checker!.issues().errors).toEqual([{ phase: 'interact', control: 'Add expense', detail: 'Error: no Vendor column' }]);
       expect(checker!.interactions).toEqual([{ control: 'Add expense', ok: false }]);
       checker!.close();

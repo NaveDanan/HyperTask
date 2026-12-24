@@ -84,8 +84,6 @@ export class HyperAppInteractionCheck {
   private control?: string;
   private answering: Promise<boolean>[] = [];
   readonly interactions: HyperAppInteraction[] = [];
-  /** Names of the files handed to the app's file choosers, in order. */
-  readonly chosen: string[] = [];
   private constructor(private readonly cdp: HyperAppCheckDebugger, private readonly signal: AbortSignal, private readonly stop: () => void, private readonly choose?: HyperAppFileChooser) {}
   private message = (_event: unknown, method: string, params: Record<string, any>, sessionId = '') => {
     if (method === 'Target.attachedToTarget' && params.targetInfo?.type === 'iframe') this.sessions.set(params.targetInfo.targetId, params.sessionId);
@@ -134,7 +132,6 @@ export class HyperAppInteractionCheck {
       const files = await this.choose({ accept: at >= 0 ? String(attributes[at + 1] ?? '') : '', multiple: params.mode === 'selectMultiple' });
       if (!files.length || this.signal.aborted) return false;
       await this.command('DOM.setFileInputFiles', { files, backendNodeId: params.backendNodeId }, sessionId);
-      this.chosen.push(...files.map(file => file.split(/[\\/]/).pop() ?? file));
       return true;
     } catch { return false; /* the chooser stays unanswered, as if the person closed it */ }
   }

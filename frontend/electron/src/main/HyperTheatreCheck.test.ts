@@ -26,10 +26,10 @@ class FakeStage implements HyperTheatreStage {
     ready?(pass: number): boolean; firstStorage?: Record<string, unknown>; afterReload?(storage: Record<string, unknown>): Record<string, unknown>;
     afterLoad?(storage: Record<string, unknown>): Record<string, unknown>;
     issues?: { detail: string; control?: string }[]; start?(): Promise<void>; posted?: { message: string; at?: string }[]; left?: string[];
-    mockState?(id: string, pass: number): unknown;
+    mockState?(id: string, pass: number): unknown; interactive?: boolean;
   } = {}) {}
   get pass() { return this.loads.length - 1; }
-  async start() { await this.script.start?.(); }
+  async start() { await this.script.start?.(); return this.script.interactive ?? true; }
   async load(load: HyperTheatreStageLoad) { this.loads.push(load); this.storageNow = structuredClone(load.storage); if (this.pass === 0 && this.script.firstStorage) Object.assign(this.storageNow, this.script.firstStorage); if (this.script.afterLoad) this.storageNow = this.script.afterLoad(this.storageNow); }
   async ready() { return this.script.ready?.(this.pass) ?? true; }
   async inspect() { const load = this.loads.at(-1)!; return this.script.inspect ? this.script.inspect(load, this.pass, this.reloads > 0 && this.pass === 1) : clean(load); }
@@ -218,6 +218,25 @@ describe('hyperTheatreRehearse', () => {
     expect(stages[0]!.loads).toHaveLength(0); expect(stages[1]!.loads).toHaveLength(4);
   });
 
+  it('starts once more when the interaction check did not attach, and rehearses without clicks when it fails again', async () => {
+    const stages: FakeStage[] = [];
+    const flaky = () => { const next = new FakeStage(stages.length ? {} : { interactive: false }); stages.push(next); return next; };
+    expect((await hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(new FakeStage(), { stage: flaky }))).blocking).toEqual([]);
+    expect(stages.map(item => [item.loads.length, item.closed])).toEqual([[0, 1], [4, 1]]);
+    stages.length = 0;
+    const never = () => { const next = new FakeStage({ interactive: false }); stages.push(next); return next; };
+    expect((await hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(new FakeStage(), { stage: never }))).blocking).toEqual([]);
+    expect(stages.map(item => item.loads.length)).toEqual([0, 4]);
+  });
+
+  it('does not open again when the first load throws only after the whole mount time', async () => {
+    let made = 0;
+    const stage = () => { made++; const next = new FakeStage({ ready: () => false }); next.inspect = async () => { throw new HyperAppCheckTimeout('rehearsal inspection'); }; return next; };
+    const result = await hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(new FakeStage(), { stage }));
+    expect(codes(result.blocking)).toEqual(['timeout']);
+    expect(made).toBe(1);
+  }, 15000);
+
   it('opens once more in a new window when the first open ends early with only a timeout, and keeps no finding from it', async () => {
     const stages: FakeStage[] = [];
     const stage = () => { const next = new FakeStage(stages.length ? {} : { inspect: () => null }); stages.push(next); return next; };
@@ -274,8 +293,8 @@ describe('hyperTheatreRehearse', () => {
     expect(stage.loads[0]!.mocks?.files).toBeUndefined();
     const library = stage.loads[1]!.mocks?.files as ReturnType<typeof hyperTheatreLibraryFixtures>;
     expect(library.files.map(file => [file.id, file.name, file.type])).toEqual([['rehearsal-file-1', 'Q1 budget.csv', 'text/csv'], ['rehearsal-file-2', 'Whiteboard.png', 'image/png']]);
-    expect(Buffer.from(library.files[0]!.data.hyperBlob, 'base64').toString('utf8')).toMatch(/^Full name,Status,Amount \(USD\)/);
-    expect(library.files.every(file => Buffer.from(file.data.hyperBlob, 'base64').byteLength === file.size)).toBe(true);
+    expect(Buffer.from(library.files[0]!.data['hyper:blob'], 'base64').toString('utf8')).toMatch(/^Full name,Status,Amount \(USD\)/);
+    expect(library.files.every(file => Buffer.from(file.data['hyper:blob'], 'base64').byteLength === file.size)).toBe(true);
     for (const load of stage.loads.slice(2)) expect(load.mocks?.files).toEqual(library);
   });
 

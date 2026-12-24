@@ -277,7 +277,7 @@ export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperA
     const textExtracts = input.uploads?.filter(file => hyperBotIsTextFile(file.name))
       .map(file => ({ name: neutralizeHyperAgentTags(file.name), text: neutralizeHyperAgentTags(Buffer.from(file.data).toString('utf8').slice(0, 16000)) }));
     const uploads = hyperAppUploadAssets(input.uploads, input.assets);
-    const sheetColumns = hyperTheatreSheetColumns(await sheets).map(sheet => ({ file: neutralizeHyperAgentTags(sheet.file), sheet: neutralizeHyperAgentTags(sheet.sheet), columns: sheet.columns.map(neutralizeHyperAgentTags) }));
+    const sheetColumns = hyperTheatreSheetColumns(await sheets).map(sheet => ({ ...sheet, file: neutralizeHyperAgentTags(sheet.file), sheet: neutralizeHyperAgentTags(sheet.sheet), columns: sheet.columns.map(neutralizeHyperAgentTags) }));
     run.throwIfAborted();
     const images = uploads.filter(asset => asset.type.startsWith('image/')).map(asset => hyperAppModelImage(input.uploads!.find(file => file.name === asset.name)!, asset.dataUrl));
     const user: HyperBotsChatMessage = {

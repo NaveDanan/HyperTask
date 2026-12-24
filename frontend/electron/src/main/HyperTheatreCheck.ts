@@ -145,12 +145,12 @@ export function hyperTheatreTableFixtures(state: unknown, locale: 'he' | 'en-US'
 
 /**
  * Passes 2 to 4 file library: two files the app keeps (a sheet and a picture), so file lists, previews and
- * layouts with files are rehearsed. Their bytes reach the page as {hyperBlob} values (hyperAppMockScript).
+ * layouts with files are rehearsed. Their bytes reach the page as {"hyper:blob"} values (hyperAppMockScript).
  */
 export function hyperTheatreLibraryFixtures(now = new Date()) {
   const file = (sample: string, name: string, index: number) => {
     const source = HYPER_THEATRE_SAMPLE_FILES.find(item => item.name === sample)!, bytes = source.bytes(), at = now.getTime() - (3 - index) * 3600000;
-    return { id: `rehearsal-file-${index}`, name, type: source.type, size: bytes.byteLength, createdAt: at, modifiedAt: at, data: { hyperBlob: Buffer.from(bytes).toString('base64'), type: source.type } };
+    return { id: `rehearsal-file-${index}`, name, type: source.type, size: bytes.byteLength, createdAt: at, modifiedAt: at, data: { 'hyper:blob': Buffer.from(bytes).toString('base64'), type: source.type } };
   };
   return { files: [file('sample.csv', 'Q1 budget.csv', 1), file('sample.png', 'Whiteboard.png', 2)] };
 }
@@ -185,7 +185,8 @@ export interface HyperTheatreStageLoad {
  * renderer included); the rehearsal adds the overall budget on top.
  */
 export interface HyperTheatreStage {
-  start(): Promise<void>;
+  /** Opens the window; false when the interaction check could not attach (the rehearsal then runs without clicks). */
+  start(): Promise<boolean>;
   /** Open a host page whose sandboxed srcdoc frame runs `document` against a mock bridge holding `storage`. */
   load(load: HyperTheatreStageLoad): Promise<void>;
   /** The frame posted `hyper-theatre-ready`. */
@@ -324,18 +325,22 @@ export async function hyperTheatreRehearse(app: HyperAppCode, compiled: HyperThe
 
   try {
     // 1. Light, pane size, empty storage. Load errors end the check here. A fresh window sometimes fails to attach
-    // the interaction check or to answer its first load (about 1 in 50 rehearsals): when starting throws, or the
-    // first open ends early with nothing but a timeout, both run once more in a new window.
+    // the interaction check or to answer its first load (about 1 in 50 rehearsals): when starting throws or attaches
+    // no interaction check, or the first open ends within the mount time with nothing but a timeout, both run once
+    // more in a new window. A second window without the check still rehearses, without clicks.
     for (let attempt = 1; ; attempt++) {
-      const began = Date.now();
-      let again: boolean;
+      let again = false, began = Date.now();
       try {
-        await run(stage.start());
-        await open('on first open with no data', 'light', pane, {}, sheets);
-        again = findings.blocking.length > 0 && findings.blocking.every(finding => finding.code === 'timeout') && Date.now() - began < READY_MS;
+        again = !await run(stage.start());
+        began = Date.now();
+        if (!again || attempt > 1) {
+          await open('on first open with no data', 'light', pane, {}, sheets);
+          again = findings.blocking.length > 0 && findings.blocking.every(finding => finding.code === 'timeout') && Date.now() - began < READY_MS;
+        }
       } catch (error) {
         owner.throwIfAborted();
-        if (attempt > 1 || signal.aborted || stage.crashed()) throw error;
+        // Starting failed, or the first open threw early (a stalled call); a load that ran out the mount time did not.
+        if (attempt > 1 || signal.aborted || stage.crashed() || (loaded && Date.now() - began >= READY_MS)) throw error;
         again = true;
       }
       if (!again || attempt > 1) break;
@@ -461,6 +466,7 @@ function hyperTheatreElectronStage(signal: AbortSignal, locale: 'he' | 'en-US', 
       trusted = await HyperAppInteractionCheck.open(window.webContents.debugger, signal, stop, chooser.choose);
       // An attach that timed out destroyed the window: that is the host failing, not the app.
       if (stopped) throw new Error('The rehearsal window stopped while the interaction check attached.');
+      return !!trusted;
     },
     async load(load) {
       host = hyperTheatreHostPage(load, locale, assets); left = [];

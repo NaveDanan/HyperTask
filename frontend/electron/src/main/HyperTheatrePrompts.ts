@@ -225,7 +225,7 @@ export function hyperTheatreCurrentFiles(files: Record<string, string>, paths = 
 export interface HyperTheatreInputData {
   assets?: unknown; textExtracts?: { name: string; text: string }[];
   /** Column names of each attached spreadsheet, as readSheet will return them (also for .xlsx). */
-  sheets?: { file: string; sheet: string; columns: string[] }[];
+  sheets?: { file: string; sheet: string; columns: string[]; moreColumns?: number }[];
 }
 
 /** A saved key as the model writes it: `useTable('books')` for a database table (stored as 'db:books'), else the key and
