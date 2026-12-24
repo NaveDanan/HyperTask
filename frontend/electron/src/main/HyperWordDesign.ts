@@ -91,3 +91,36 @@ export function hyperWordDesignFindings(sourceName: string, lost: ReturnType<typ
     message: `${sourceName} has ${row.original} ${ITEM_WORDS[row.item]}; this file has ${row.copy}. The design was not kept: edit the attached original with bot_artifact_edit instead of building a new file, and do not tell the owner the design was kept.`,
   }));
 }
+
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+const line = (text: string) => text.normalize().replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** The text lines of a Word file (body, headers and footers), one per paragraph, empty ones left out; [] when unreadable. */
+export async function hyperWordTextLines(bytes: Buffer): Promise<string[]> {
+  let zip: JSZip;
+  try { zip = await JSZip.loadAsync(bytes); } catch { return []; }
+  const parts = Object.keys(zip.files).filter(name => /^word\/(?:document|header\d*|footer\d*)\.xml$/i.test(name));
+  const lines: string[] = [];
+  for (const name of parts) {
+    const xml = (await zip.file(name)?.async('string')) ?? '';
+    for (const paragraph of xml.match(/<w:p[\s>][\s\S]*?<\/w:p>/g) ?? []) {
+      const text = [...paragraph.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map(match => match[1]!).join('')
+        .replace(/&(amp|lt|gt|quot|apos);/g, (_, entity: string) => ENTITIES[entity]!);
+      if (line(text)) lines.push(text);
+    }
+  }
+  return lines;
+}
+
+/**
+ * Whether a new document copies the text of one of `originals` (the attached file or an edited copy of it): at least
+ * two of its lines, and at least half of them, are lines of that original. A summary or a reply shares few whole lines.
+ */
+export function hyperWordCopiesText(copy: readonly string[], originals: readonly (readonly string[])[]): boolean {
+  const mine = [...new Set(copy.map(line).filter(Boolean))];
+  return mine.length > 0 && originals.some(original => {
+    const theirs = new Set(original.map(line));
+    const shared = mine.filter(row => theirs.has(row)).length;
+    return shared >= 2 && 2 * shared >= mine.length;
+  });
+}

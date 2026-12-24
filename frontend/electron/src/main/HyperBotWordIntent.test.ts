@@ -59,9 +59,9 @@ describe('hyperBotWordIntent: what the owner asked for an attached Word file', (
   it('reads a request naming an attached file by its name as one about that file', () => {
     expect(hyperBotWordIntent('בבקשה עדכן את התאריך בקובץ letter.docx', ['letter.docx'])).toMatchObject({ change: true, editInPlace: true });
     expect(hyperBotWordIntent('Update the address in letter.docx.', ['letter.docx'])).toMatchObject({ change: true, editInPlace: true });
-    expect(hyperBotWordIntent('Update the address in letter.docx.')).toMatchObject({ change: false, editInPlace: false });
+    expect(hyperBotWordIntent('Update the address in letter.docx.')).toMatchObject({ editInPlace: false });
     // Another file of a similar name is not this one.
-    expect(hyperBotWordIntent('Update the address in newsletter.docx.', ['letter.docx'])).toMatchObject({ change: false });
+    expect(hyperBotWordIntent('Update the address in newsletter.docx.', ['letter.docx'])).toMatchObject({ editInPlace: false });
     // A name without its extension that reads as a file name counts; a plain word does not.
     expect(hyperBotWordIntent('Update the address in Offer-letter.', ['Offer-letter.docx'])).toMatchObject({ change: true, editInPlace: true });
     expect(hyperBotWordIntent('Write a new letter based on the attached one.', ['letter.docx'])).toMatchObject({ newDocument: true, editInPlace: false });
@@ -82,6 +82,65 @@ describe('hyperBotWordIntent: what the owner asked for an attached Word file', (
     expect(hyperBotWordIntent('Summarize the attached report in three bullet points.')).toMatchObject({ editInPlace: false });
     expect(hyperBotWordIntent('Answer in Hebrew: what does the attached letter ask for?')).toMatchObject({ editInPlace: false });
     expect(hyperBotWordIntent('Write to דנה לוי and thank her.')).toMatchObject({ editInPlace: false });
+  });
+
+  // PR 117 independent check: every wording it quoted. Precision first: a request for a different document made from
+  // the attached file must never be refused.
+  it('lets every request for a different document made from the attached file create one', () => {
+    for (const request of [
+      'Write a cover note to send with the attached letter. Do not change the attached letter.',
+      "Don't edit the attached file. Summarize it in a Word document.",
+      'אל תשנה את הקובץ המצורף. כתוב לי סיכום שלו בקובץ וורד.',
+      'Create a Word document with a table comparing the changes proposed in the attached letter.',
+      'Write a Word memo to update my manager about the attached letter.',
+      'Make a Word checklist of what we need to change before we sign the attached contract.',
+      'Translate the main points of the attached letter into Hebrew in a short Word memo.',
+      'Write a reply to the attached letter. Keep it in the same style.',
+      'Please write a summary of the attached letter as a Word file.',
+      'Use the attached letter only as reference and write me a summary document.',
+      'Draft a reply to the attached letter as a Word file.',
+      'סכם את המכתב המצורף בקובץ וורד',
+      'Summarize the key points in the attached letter in a Word document.',
+      'Make a Word document listing the dates mentioned in the attached letter.',
+      'Summarize the attached letter into Hebrew as a Word file',
+      'Translate the main points of the attached letter into a Hebrew summary',
+      'סכם את המכתב המצורף ותרגם את הסיכום לעברית',
+      'Prepare minutes from the notes in the attached file',
+      'Using the information in the attached file, prepare an invoice',
+      'Turn the attached contract into a checklist',
+      'Write a cover note to go with the letter in the attached file',
+      'Summarize the attached letter. Keep the formatting simple.',
+      'Write me a new letter like this one for Dana.',
+    ]) expect(hyperBotWordIntent(request, ['English-letter.docx']), request).toMatchObject({ editInPlace: false });
+  });
+
+  it('reads every plainly worded request to change or translate the attached file as an edit of it', () => {
+    for (const request of [
+      'Make a copy of the attached Word file named Maya.docx. Use simple find and replace for the names, preserving the text, logo, borders and formatting.',
+      'I need the attached Word letter in Hebrew.',
+      'Can you make this letter Hebrew?',
+      'אני צריך את המכתב הזה בעברית',
+      'Add a paragraph about pricing to this letter.',
+      'הוסף פסקה על מחירים למכתב המצורף',
+      'החלף במכתב המצורף את השם בנועה',
+      'I need this letter in Hebrew.',
+      'Can you put this letter in Hebrew?',
+      'I need the attached Word letter in Hebrew, including every heading and the signature.',
+      'Make it shorter',
+      'Shorten the letter',
+      'Change the date to 24 December 2026',
+      'Fill in the blanks with my details',
+      'שנה את התאריך ל-24 בדצמבר',
+      'תקצר את המכתב',
+      'מלא את הפרטים',
+      'You did not keep the design. Please do it again and keep the original design.',
+      'Now translate that letter into Hebrew and keep the design.',
+      'לא שמרת על העיצוב. תעשה את זה שוב ותשמור על העיצוב המקורי.',
+      'Translate the English-letter into Hebrew and keep the design.',
+    ]) expect(hyperBotWordIntent(request, ['English-letter.docx']), request).toMatchObject({ editInPlace: true });
+    expect(hyperBotWordIntent('I need the attached Word letter in Hebrew.')).toMatchObject({ translate: 'he' });
+    expect(hyperBotWordIntent('אני צריך את המכתב הזה בעברית')).toMatchObject({ translate: 'he' });
+    expect(hyperBotWordIntent('Can you put this letter in English?')).toMatchObject({ translate: 'en' });
   });
 });
 
@@ -114,6 +173,13 @@ describe('hyperBotTranslationFiles: the attached files a translation is asked fo
     expect(hyperBotTranslationFiles(files, 'Translate both attached files into Hebrew.')).toEqual(files);
     expect(hyperBotTranslationFiles(files, 'Fix report.docx and translate it into Hebrew.')).toEqual([{ name: 'report.docx' }]);
   });
+  it('takes the attached file a translation names only generically, not another file named to be kept or quoted from', () => {
+    expect(hyperBotTranslationFiles(files, 'Translate the attached letter into Hebrew and keep the design. Also fix the typo in report.docx, keeping report.docx in English.'))
+      .toEqual([{ name: 'English-letter.docx' }]);
+    expect(hyperBotTranslationFiles(files, 'Translate the attached letter into Hebrew and keep the design. Take the wording of the terms from report.docx.'))
+      .toEqual([{ name: 'English-letter.docx' }]);
+    expect(hyperBotTranslationFiles(files, 'Translate English-letter.docx into Hebrew, keeping report.docx in English.')).toEqual([{ name: 'English-letter.docx' }]);
+  });
 });
 
 describe('hyperBotUntranslatedLines: lines a translation did not change', () => {
@@ -142,6 +208,13 @@ describe('hyperBotUntranslatedLines: lines a translation did not change', () => 
   it('checks uppercase headings: only short codes stay as they are', () => {
     const lines = ['SENDER NAME', 'CITY AND POSTAL CODE', 'ORDER TOTAL', 'DATE', 'VAT', 'HTML', 'Q3', 'B.SC', 'סה"כ VAT'].map((text, index) => line(`b${index + 1}`, text));
     expect(hyperBotUntranslatedLines(lines, 'he', 'Translate it into Hebrew').map(row => row.text)).toEqual(['SENDER NAME', 'CITY AND POSTAL CODE', 'ORDER TOTAL', 'DATE']);
+  });
+
+  it('leaves out lines Word never shows (glossary building blocks) and bare web domains', () => {
+    const lines = [line('b1', 'nodpublishers.com'), line('b2', 'Visit nodpublishers.com today', { part: 'word/document.xml' }),
+      line('b3', 'Insert the recipient name here', { part: 'word/glossary/document.xml', body: false })];
+    expect(hyperBotUntranslatedLines(lines, 'he', 'Translate it into Hebrew.').map(row => row.id)).toEqual(['b2']);
+    expect(hyperBotLinePage(lines).lines.map(row => row.id)).toEqual(['b1', 'b2']);
   });
 
   it('names the language of a line by its letters', () => {

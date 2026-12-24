@@ -27,10 +27,20 @@ const INTO_HEBREW = /\b(?:into|to)\s+(?:a\s+|an\s+)?(?:(?!(?:english|hebrew|from
 const INTO_ENGLISH = /\b(?:into|to)\s+(?:a\s+|an\s+)?(?:(?!(?:english|hebrew|from)\b)[a-z]+\s+){0,2}?english\b|\benglish\s+(?:version|translation|copy)\b|לאנגלית/i;
 const IN_HEBREW = /\bin\s+hebrew\b|בעברית/i;
 const IN_ENGLISH = /\bin\s+english\b|באנגלית/i;
+// "I need this letter in Hebrew", "Can you make this letter Hebrew?", "make it Hebrew", "המכתב הזה בעברית": the file
+// itself in the other language, without the word translate.
+const FILE_NOUN = String.raw`(?:letter|document|doc|docx|file|form|contract|memo|cv|resume|text|page|template)`;
+const fileIn = (language: string, hebrew: string) => new RegExp(
+  String.raw`\b(?:the|this|that|my|our)\s+(?:attached\s+|enclosed\s+|uploaded\s+)?(?:(?:english|hebrew)\s+)?(?:word\s+)?${FILE_NOUN}\s+(?:in|into)\s+${language}\b`
+  + String.raw`|\b(?:make|put|turn|get|have)\s+(?:it|this|that|(?:the|this|that)\s+(?:[a-z]+\s+){0,2}?${FILE_NOUN})\s+(?:in\s+|into\s+)?${language}\b`
+  + String.raw`|(?:המכתב|המסמך|הקובץ|הטקסט|הטופס)(?:\s+(?:הזה|המצורף|המצורפת|שצירפתי))?\s+(?:ב|ל)${hebrew}`, 'i');
+const FILE_IN_HEBREW = fileIn('hebrew', 'עברית');
+const FILE_IN_ENGLISH = fileIn('english', 'אנגלית');
 const TRANSLATE = /\btranslat\w*|(?:^|[\s"'(])[ולש]?(?:תרגמ|תרגם|לתרגם|תרגום|תתרגמ)/i;
 
 const KEEP_DESIGN = [
-  /\b(?:keep|keeping|kept|preserve|preserving|retain|retaining|maintain|maintaining)\s+(?:all\s+)?(?:of\s+)?(?:the\s+|its\s+|their\s+|my\s+|our\s+|this\s+)?(?:original\s+|same\s+|existing\s+|current\s+)?(?:design|layout|format|formatting|look|style|styling|template|branding|logo)\b/i,
+  // "Keep the design", and "preserving the text, logo, borders and formatting".
+  /\b(?:keep|keeping|kept|preserve|preserving|retain|retaining|maintain|maintaining)\s+(?:all\s+)?(?:of\s+)?(?:the\s+|its\s+|their\s+|my\s+|our\s+|this\s+)?(?:original\s+|same\s+|existing\s+|current\s+)?(?:[\w-]+,?\s+(?:and\s+)?){0,4}?(?:design|layout|format|formatting|look|style|styling|template|branding|logos?|borders?|fonts?|colou?rs?|headers?|footers?|frames?)\b/i,
   /\b(?:same|identical|original|exact)\s+(?:design|layout|format|formatting|look|style|template)\b/i,
   /\b(?:don'?t|do\s+not|without)\s+(?:change|changing|touch|touching|losing|lose|break|breaking)\s+(?:the\s+|its\s+)?(?:design|layout|format|formatting|look|style)\b/i,
   /\b(?:use|using)\s+(?:the\s+|this\s+|my\s+|our\s+)?(?:attached\s+|enclosed\s+|uploaded\s+)?(?:[a-z]+\s+){0,2}?(?:as|like)\s+(?:a\s+|the\s+)?template\b/i,
@@ -41,13 +51,38 @@ const KEEP_DESIGN = [
   /(?:בלי|מבלי|אל\s+ת)\s*(?:לשנות|תשנה|תשני)\s+(?:את\s+)?(?:ה)?(?:עיצוב|מבנה|פורמט)/,
 ];
 
-const FILE_WORD = String.raw`(?:word\s+)?(?:file|document|doc|docx|letter|form|template|contract|memo|report|cv|resume)`;
+const CHANGE_VERB = String.raw`(?:edit|update|change|fix|correct|revise|modify|amend|proofread|fill\s+(?:in|out)|fill|complete|adjust|rewrite|reword|replace|add|insert|remove|delete|shorten|lengthen|polish|tidy\s+up|clean\s+up)`;
+// Words that end a change verb's object: the verb acts on something else ("update my manager about the attached letter",
+// "what we need to change before we sign the attached contract").
+const NOT_OBJECT = String.raw`(?:about|regarding|from|with|using|based|before|after|when|while|that|which|who|we|i|you|they|need|needs|sign|signing|via|against|compar\w*|send|sending|go|going)`;
+const HEBREW_CHANGE = String.raw`(?:שנה|שני|תשנה|תשני|לשנות|עדכן|עדכני|תעדכן|לעדכן|ערוך|ערכי|תערוך|לערוך|תקן|תקני|תתקן|לתקן|קצר|קצרי|תקצר|תקצרי|לקצר|מלא|מלאי|תמלא|תמלאי|למלא|הוסף|הוסיפי|תוסיף|תוסיפי|להוסיף|החלף|החליפי|תחליף|תחליפי|להחליף|הסר|הסירי|תסיר|להסיר|מחק|מחקי|תמחק|למחוק)`;
+/**
+ * A change of the attached file itself. Read on the request with its negated clauses removed ("Do not change the
+ * attached letter" is no change): a change verb whose object is the attached file, or a sentence that starts with a
+ * change verb ("Change the date to 24 December", "Add a paragraph to this letter", "Make it shorter", "תקצר את המכתב").
+ */
 const CHANGE = [
-  new RegExp(String.raw`\b(?:edit|update|change|fix|correct|revise|modify|amend|proofread|fill\s+(?:in|out)|complete|adjust|rewrite|reword|turn)\b[^.?!\n]{0,80}\b(?:the\s+|this\s+|my\s+|our\s+)?(?:attached|enclosed|uploaded)\b`, 'i'),
-  new RegExp(String.raw`\b(?:attached|enclosed|uploaded)\s+${FILE_WORD}\b[^.?!\n]{0,80}\b(?:edit|update|change|fix|correct|revise|modify|amend|proofread|fill|complete|adjust|rewrite|reword|replace)\b`, 'i'),
-  /\bin\s+(?:the\s+|this\s+)?(?:attached|enclosed|uploaded)\s+(?:word\s+)?(?:file|document|doc|docx|letter)\b/i,
-  /(?:ערוך|ערכי|לערוך|עדכן|עדכני|לעדכן|שנה|שני|לשנות|תקן|תקני|לתקן|מלא|מלאי|למלא|הפוך|הפכי|להפוך)[^.?!\n]{0,60}(?:המצורף|המצורפת|שצירפתי|שמצורף|שמצורפת)/,
-  /(?:המצורף|המצורפת|שצירפתי)[^.?!\n]{0,60}(?:ערוך|ערכי|לערוך|עדכן|עדכני|לעדכן|שנה|שני|לשנות|תקן|תקני|לתקן|מלא|מלאי|למלא)/,
+  new RegExp(String.raw`\b${CHANGE_VERB}\b(?:\s+(?!${NOT_OBJECT}\b)[\w'’-]+){0,6}?\s+(?:the\s+|this\s+|my\s+|our\s+)?(?:attached|enclosed|uploaded)\b`, 'i'),
+  new RegExp(String.raw`(?:^|[.!?;:\n]\s*|\b(?:please|pls|kindly|can\s+you|could\s+you|would\s+you|will\s+you)\s+)${CHANGE_VERB}\b`, 'i'),
+  /\bmake\s+(?:it|this|that|(?:the|this)\s+(?:letter|document|file|text))\s+(?:a\s+bit\s+|much\s+|more\s+|less\s+)?(?:shorter|longer|clearer|simpler|friendlier|warmer|nicer|more\s+\w+|less\s+\w+|formal|informal|polite)\b/i,
+  new RegExp(String.raw`${HEBREW_CHANGE}[^.?!\n]{0,60}(?:המצורף|המצורפת|שצירפתי|שמצורף|שמצורפת|הזה|הזאת)`),
+  new RegExp(String.raw`(?:^|[.!?;:\n]\s*)(?:אנא\s+|בבקשה\s+|תוכל\s+|תוכלי\s+)?${HEBREW_CHANGE}(?=\s)`),
+];
+
+/**
+ * A different kind of document made from the attached file: a summary, memo, table, checklist, minutes, reply, report,
+ * invoice or cover note ("Write a reply to the attached letter", "Summarize it in a Word document", "Turn the attached
+ * contract into a checklist", "סכם את המכתב המצורף"). Such a request never edits the attached file, even when it asks
+ * for "the same style".
+ */
+const OUTPUT_NOUN = String.raw`(?:summary|summaries|abstract|digest|memo|memorandum|table|checklist|list|minutes|reply|response|answer|report|invoice|quote|quotation|cover\s+(?:note|letter|page)|note|notes|e-?mail|message|outline|agenda|presentation|slides?|deck|spreadsheet|briefing|overview|faq|timeline|schedule)`;
+const HEBREW_OUTPUT = String.raw`(?:סיכום|תקציר|מזכר|טבלה|טבלת|רשימה|רשימת|צ'קליסט|תשובה|מענה|דוח|דו"ח|פרוטוקול|חשבונית|הצעת\s+מחיר|מייל|הודעה|מצגת|סקירה)`;
+const NEW_OUTPUT = [
+  new RegExp(String.raw`\b(?:write|create|make|prepare|draft|compose|produce|generate|build|draw\s+up|put\s+together|give\s+me|send\s+me|turn|convert)\b[^.?!\n]{0,60}?\b${OUTPUT_NOUN}\b`, 'i'),
+  new RegExp(String.raw`\b(?:in|into|as)\s+(?:a|an)\s+(?:[\w'’-]+\s+){0,3}?(?:word\s+)?${OUTPUT_NOUN}\b`, 'i'),
+  /\b(?:summari[sz]e|summari[sz]ing|recap|tabulate|list(?:ing)?\s+(?:the|all|every|each)|(?:main|key)\s+points)\b/i,
+  new RegExp(String.raw`(?:כתוב|כתבי|תכתוב|תכתבי|לכתוב|צור|צרי|תיצור|ליצור|הכן|הכיני|תכין|תכיני|להכין|נסח|נסחי|תנסח|לנסח|הפק|תפיק|בנה|תבנה)[^.?!\n]{0,40}${HEBREW_OUTPUT}`),
+  /(?:^|\s)(?:סכם|סכמי|תסכם|תסכמי|לסכם|סכמו)(?=\s)/,
 ];
 
 const NEW_DOCUMENT = [
@@ -91,7 +126,7 @@ export function hyperBotWordIntent(request: string, names: readonly string[] = [
   const stems = names.map(name => name.normalize('NFC').replace(/\.[a-z0-9]+$/i, '')).filter(stem => stem.length >= 3 && /[\p{N}_.\-\s]|\p{Ll}\p{Lu}/u.test(stem));
   for (const name of [...names, ...stems].sort((a, b) => b.length - a.length)) text = text.replace(fileNamePattern(name), 'the attached file הקובץ המצורף');
   const translating = TRANSLATE.test(text);
-  const intoHebrew = INTO_HEBREW.test(text), intoEnglish = INTO_ENGLISH.test(text);
+  const intoHebrew = INTO_HEBREW.test(text) || FILE_IN_HEBREW.test(text), intoEnglish = INTO_ENGLISH.test(text) || FILE_IN_ENGLISH.test(text);
   let translate: HyperBotWordLanguage | undefined;
   // "Turn this English letter into Hebrew": the target follows "into", "to" or ל. "In Hebrew" names it only beside "translate".
   if (intoHebrew !== intoEnglish) translate = intoHebrew ? 'he' : 'en';
@@ -99,12 +134,17 @@ export function hyperBotWordIntent(request: string, names: readonly string[] = [
   const affirmed = text.replace(NEGATED, ' ');
   const keepDesign = KEEP_DESIGN.some(pattern => pattern.test(KEEP_DESIGN_NEGATED.has(pattern) ? text : affirmed));
   // A translation whose language is unclear still changes the attached file.
-  const change = translating || CHANGE.some(pattern => pattern.test(text));
+  const change = TRANSLATE.test(affirmed) || CHANGE.some(pattern => pattern.test(affirmed));
+  // A summary, reply, memo or other kind of document made from the attached file is a new document.
+  const newOutput = NEW_OUTPUT.some(pattern => pattern.test(affirmed));
   // "Save it as a new file" names where the result goes, not a request to build a new document.
-  const newDocument = NEW_DOCUMENT.some(pattern => pattern.test((NEW_DOCUMENT_NEGATED.has(pattern) ? text : affirmed).replace(SAVE_AS_NEW, ' ')));
-  // Keeping the design always means editing: no new document has the original's design. Otherwise an explicit new,
-  // separate document wins over a translation or change.
-  const editInPlace = keepDesign || ((Boolean(translate) || change) && !newDocument);
+  const newDocument = newOutput || NEW_DOCUMENT.some(pattern => pattern.test((NEW_DOCUMENT_NEGATED.has(pattern) ? text : affirmed).replace(SAVE_AS_NEW, ' ')));
+  // A request that names another Word file and never the attached one ("Update the address in newsletter.docx") is
+  // about that file: the attached one is not to be edited. "Make a copy of the attached file named Maya.docx" is not.
+  const otherFile = !/\b(?:attached|enclosed|uploaded)\b|המצורף|המצורפת|שצירפתי/.test(text) && /[\p{L}\p{N}_-]\.docx\b/iu.test(text);
+  // A different kind of document never edits the attached file. Otherwise keeping the design always means editing (no
+  // new document has the original's design), and an explicit new, separate document wins over a translation or change.
+  const editInPlace = !newOutput && !otherFile && (keepDesign || ((Boolean(translate) || change) && !newDocument));
   return { ...(translate && { translate }), keepDesign, change, newDocument, editInPlace };
 }
 
@@ -126,10 +166,23 @@ export function hyperBotNamedFiles<T extends { name: string }>(files: readonly T
  * request is about.
  */
 export function hyperBotTranslationFiles<T extends { name: string }>(files: readonly T[], request: string): T[] {
-  const clauses = request.normalize('NFC').split(/[.;!?]+(?=\s|$)|\n/).filter(clause => TRANSLATE.test(clause) || INTO_HEBREW.test(clause) || INTO_ENGLISH.test(clause));
-  const named = new Set(clauses.flatMap(clause => namedOnly(files, clause)));
-  return named.size ? files.filter(file => named.has(file)) : hyperBotNamedFiles(files, request);
+  // Sentences, and the parts of one that keep or leave a file as it is ("…, keeping report.docx in English").
+  const clauses = request.normalize('NFC').split(/[.;!?]+(?=\s|$)|\n|,\s*(?=(?:and\s+)?(?:keep|keeping|leave|leaving|but)\b)/i);
+  const translates = (clause: string) => TRANSLATE.test(clause) || INTO_HEBREW.test(clause) || INTO_ENGLISH.test(clause)
+    || FILE_IN_HEBREW.test(clause) || FILE_IN_ENGLISH.test(clause);
+  const translating = clauses.filter(translates);
+  const named = new Set(translating.flatMap(clause => namedOnly(files, clause)));
+  if (named.size) return files.filter(file => named.has(file));
+  if (!translating.length) return hyperBotNamedFiles(files, request);
+  // "Translate the attached letter…; also fix report.docx": a translation that names no file is about the files not
+  // named elsewhere (a file named to be kept, fixed or quoted from is not the one to translate); all when none is left.
+  const elsewhere = new Set(clauses.filter(clause => !translates(clause)).flatMap(clause => namedOnly(files, clause)));
+  const rest = files.filter(file => !elsewhere.has(file));
+  return rest.length ? rest : [...files];
 }
+
+/** The files `request` names, by whole name or by name without its extension (three characters or more); none if none. */
+export const hyperBotNamedOnly = <T extends { name: string }>(files: readonly T[], request: string): T[] => namedOnly(files, request);
 
 /** The files `request` names by whole name, else by name without extension; none when it names none. */
 function namedOnly<T extends { name: string }>(files: readonly T[], request: string): T[] {
@@ -167,7 +220,10 @@ function fileNamePattern(name: string) {
 
 const HEBREW_LETTER = /[\u05D0-\u05EA]/gu;
 const LATIN_LETTER = /[A-Za-z\u00C0-\u024F]/gu;
-const ADDRESS = /\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b|\b(?:https?:\/\/|www\.)\S+/giu;
+// E-mail and web addresses, bare domains ("nodpublishers.com") included.
+const ADDRESS = /\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b|\b(?:https?:\/\/|www\.)\S+|\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.[a-z]{2,6}\b/gu;
+/** A part Word never shows on a page: building blocks of the glossary (word/glossary/document.xml in letter templates). */
+const hidden = (part: string | undefined) => /^word\/glossary\//i.test(part ?? '');
 const ACRONYM = /^[A-Z0-9&.\-/]{2,6}$/u;
 /**
  * A short code left as it is in a translation (VAT, Q3, HTML, B.SC): an uppercase token of up to six characters that
@@ -188,7 +244,7 @@ export function hyperBotLineLanguage(text: string): HyperBotWordLanguage | undef
  * request (a brand or a name they gave), e-mail and web addresses and short codes (isAcronym) do not count, and neither does a
  * line whose letters are mostly in the requested language.
  */
-export function hyperBotUntranslatedLines<T extends { id: string; text: string; backup?: boolean }>(
+export function hyperBotUntranslatedLines<T extends { id: string; text: string; backup?: boolean; part?: string }>(
   lines: readonly T[], language: HyperBotWordLanguage, request: string,
 ): T[] {
   // Names and brands the owner typed stay as typed: a capitalized word inside a sentence, or a word with digits or inner
@@ -203,7 +259,7 @@ export function hyperBotUntranslatedLines<T extends { id: string; text: string; 
     if (name) owner.add(word.toLowerCase());
   }
   return lines.filter(line => {
-    if (line.backup || !line.text.trim()) return false;
+    if (line.backup || hidden(line.part) || !line.text.trim()) return false;
     const words = line.text.normalize('NFC').replace(ADDRESS, ' ').split(/[^\p{L}\p{N}&.\-/]+/u)
       .filter(word => word && !owner.has(word.toLowerCase().replace(/^[.\-/]+|[.\-/]+$/g, '')) && !isAcronym(word));
     const rest = words.join(' ');
@@ -227,7 +283,7 @@ export const HYPER_BOT_LINE_PAGE_JSON = 8_000;
 
 /** The shown lines (no empty lines, no hidden backup copies) from `offset`, one part at a time; `part` only off the main body. */
 export function hyperBotLinePage(lines: readonly HyperBotOfficeLine[], offset = 0) {
-  const shown = lines.filter(line => line.text.trim() && !line.backup);
+  const shown = lines.filter(line => line.text.trim() && !line.backup && !hidden(line.part));
   const page: { id: string; part?: string; text: string; more?: number }[] = [];
   let chars = 0, index = offset;
   for (; index < shown.length && page.length < LINE_PAGE_LINES; index++) {
@@ -248,3 +304,12 @@ export function hyperBotLinePage(lines: readonly HyperBotOfficeLine[], offset = 
   }
   return { lines: page, total: shown.length, nextLineOffset: index < shown.length ? index : null };
 }
+
+/**
+ * A request that changes only what it names and leaves the rest as it is ("Leave the rest of the letter in English",
+ * "change only the date", "השאר את השאר כמו שהוא"): the template blanks it did not name are not faults of the file.
+ */
+export const HYPER_BOT_LEAVE_THE_REST = /\b(?:leave|keep)\s+(?:all\s+)?(?:of\s+)?the\s+rest\b|\b(?:leave|keep)\s+(?:everything|all)\s+else\b|\bonly\s+(?:change|replace|update|fill|edit)\b|\b(?:change|replace|update|fill|edit)\s+only\b|\bnothing\s+else\b|(?:השאר|השאירי|תשאיר|תשאירי)\s+את\s+(?:כל\s+)?(?:השאר|היתר)|(?:שנה|החלף|עדכן|מלא|תשנה|תחליף|תעדכן|תמלא)\s+רק\b/i;
+
+/** A placeholder text copied from a refusal's nextCall ("<Hebrew text of line b4>") instead of the line's new text. */
+export const HYPER_BOT_EDIT_PLACEHOLDER = /^\s*<\s*(?:[\p{L}]+\s+)?(?:new\s+)?text\s+of\s+line\s+[\w-]+\s*>\s*$/iu;

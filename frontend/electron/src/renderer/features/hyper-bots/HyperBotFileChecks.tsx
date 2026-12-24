@@ -21,8 +21,11 @@ export function HyperBotFileChecks({ checks }: { checks: readonly HyperBotsFileC
     }
     if (row.code === 'not_edited') return tr('hyperBots.fileCheck.notEdited');
     const namedArgs = { line: row.block || '?', text: row.text ?? '' };
-    return tr(row.code === 'untranslated' ? 'hyperBots.fileCheck.untranslated' : 'hyperBots.fileCheck.problem', { namedArgs });
+    const key = row.code === 'untranslated' ? 'untranslated' : row.code === 'placeholder' ? 'placeholder' : 'problem';
+    return tr(`hyperBots.fileCheck.${key}`, { namedArgs });
   };
+  // Translated lines in frames keep left-to-right paragraph direction, so Word keeps the frames in place.
+  const framedLeft = (check: HyperBotsFileCheck) => tr('hyperBots.fileCheck.framedLeft', { namedArgs: { name: check.name, count: check.framedLeft ?? 0 } });
   if (faulty.length) {
     return <div className="hb-file-checks is-fault" role="note">
       {/* A file is attached marked only when one has a fault of its own; otherwise no changed copy was saved. */}
@@ -37,9 +40,11 @@ export function HyperBotFileChecks({ checks }: { checks: readonly HyperBotsFileC
       {/* Another file of the same reply that could not be checked keeps its notice. */}
       {checks.filter(check => !check.faults.length && check.unchecked).map(check =>
         <p key={'unchecked' + check.digest + check.name} dir="auto">{tr('hyperBots.fileCheck.unchecked', { namedArgs: { name: check.name } })}</p>)}
+      {checks.filter(check => check.framedLeft).map(check => <p key={'framed' + check.digest + check.name} dir="auto">{framedLeft(check)}</p>)}
     </div>;
   }
   const lines = checks.flatMap(check => check.unchecked ? [tr('hyperBots.fileCheck.unchecked', { namedArgs: { name: check.name } })]
-    : check.designSource ? [tr('hyperBots.fileCheck.designKept', { namedArgs: { name: check.name, source: check.designSource } })] : []);
+    : [...check.designSource ? [tr('hyperBots.fileCheck.designKept', { namedArgs: { name: check.name, source: check.designSource } })] : [],
+      ...check.framedLeft ? [framedLeft(check)] : []]);
   return lines.length ? <div className="hb-file-checks" role="note">{lines.map((line, index) => <p key={index} dir="auto">{line}</p>)}</div> : null;
 }

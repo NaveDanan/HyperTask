@@ -51,7 +51,8 @@ export interface HyperWordReviewReceipt {
   /** Why the file check could not run. */
   reason?: string;
   /** The design comparison with the attached original the file was made from (HyperWordDesign): what it lost, if anything. */
-  design?: { source: string; lost: string[] };
+  /** `sources`: every original a merge was compared with (it must keep all of each), when there were several. */
+  design?: { source: string; lost: string[]; sources?: string[] };
   /**
    * A translation: its language, the ids of lines still in the other language (the first HYPER_WORD_NOT_DONE_IDS) and
    * how many there are.
@@ -126,6 +127,19 @@ export function hyperWordReviewWith(receipt: HyperWordReviewReceipt | undefined,
     : untranslated
       ? `${added.translation!.notDoneCount ?? added.translation!.notDone.length} lines are still in the original language, so the translation is not done: ${added.translation!.notDone.slice(0, 20).join(', ')}. Translate them with one more bot_artifact_edit action "replace" on this saved file, edits by these ids, under a new outputName. Do not say the whole file was translated.`
       : nextStep(next) };
+}
+
+/**
+ * The receipt with the faults `ease` picks turned into items for the owner to look at (unsure): a blank the owner said
+ * to leave as it is is not a fault of the file.
+ */
+export function hyperWordReviewEased(receipt: HyperWordReviewReceipt, ease: (finding: HyperWordReviewFinding) => boolean): HyperWordReviewReceipt {
+  const eased = receipt.findings.filter(finding => finding.level === 'fault' && ease(finding)).length;
+  if (!eased) return receipt;
+  const findings = receipt.findings.map(finding => finding.level === 'fault' && ease(finding) ? { ...finding, level: 'unsure' as const } : finding);
+  const faults = Math.max(0, receipt.counts.fault - eased);
+  const next = { ...receipt, findings, counts: { ...receipt.counts, fault: faults, unsure: receipt.counts.unsure + eased } };
+  return { ...next, nextStep: nextStep(next) };
 }
 
 /** A receipt for a file whose review did not run: the file is still saved, marked "not checked". */

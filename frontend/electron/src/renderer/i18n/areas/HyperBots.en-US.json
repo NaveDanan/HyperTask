@@ -137,9 +137,11 @@
       "designMissing": "It is missing the {item} that the original, {source}, has.",
       "untranslated": "Not translated yet, line {line}: “{text}”.",
       "problem": "A problem on line {line}: “{text}”.",
+      "placeholder": "Line {line} is still an unfilled template blank: “{text}”.",
       "more": "{count} more problems.",
       "designKept": "HyperTask compared {name} with the original, {source}: its pictures, shapes, headers, footers, tables, frames, borders and styles are all there.",
       "unchecked": "HyperTask could not check {name}. Check it before you use it.",
+      "framedLeft": "In {name}, lines that sit in frames ({count}) kept left-to-right paragraph direction, so Word keeps the frames in place. Their Hebrew text still reads right to left.",
       "draft": "The bot’s own summary (HyperTask did not confirm it)",
       "items": {
         "pictures": "pictures (such as a logo)",
