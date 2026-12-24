@@ -3200,7 +3200,7 @@ describe('a failed or stopped run still answers and hands over its files', () =>
   } finally { await runtime.stop(); }
  }, 15000);
 
- test('Stop before anything was saved keeps the plain Stopped notice and posts nothing', async () => {
+ test('Stop during an Office edit that saved nothing still says no file was saved', async () => {
   const store=new HyperBotsStore(null), slow=fakeTool('bot_artifact_edit','write');
   slow.run=(_args,signal)=>new Promise((_resolve,reject)=>signal.addEventListener('abort',()=>reject(new Error('This operation was aborted')),{once:true}));
   const engine=fakeEngine((_input,n)=>n===1?tools(call('slow','bot_artifact_edit',{format:'docx',action:'rewrite',inputName:'made-up.docx',outputName:'final.docx',destination:'bot'})):say('Done.'));
@@ -3210,7 +3210,11 @@ describe('a failed or stopped run still answers and hands over its files', () =>
    const post=await runtime.post({roomId:'dm-scout',text:'Make a final copy.',clientMessageId:randomUUID()});
    await vi.waitFor(()=>expect(store.listApprovals()[0]?.status).toBe('executing'),{timeout:10000});
    await runtime.stopRun(post.runs[0]!.id);await runtime.idle();
-   expect(botMessages(store)).toEqual([]);
+   // The owner waited for a file: HyperTask's own message says the run was stopped and that nothing was saved.
+   const [message,...rest]=botMessages(store);
+   expect(rest).toEqual([]);
+   expect(message).toMatchObject({runEnd:{cause:'stopped'},text:'You stopped this run before it finished. No file was saved. To try again, send your request again.'});
+   expect(message!.attachments).toBeUndefined();
   } finally { await runtime.stop(); }
  }, 15000);
 

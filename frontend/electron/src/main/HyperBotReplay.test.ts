@@ -14,7 +14,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { HYPER_BOTS_DEFAULT_SETTINGS } from '@shared/HyperBots';
 import type { HyperAgentSample, HyperAgentSampleInput } from './HyperAgentModel';
 import { HyperArtifactBridge } from './HyperArtifactBridge';
-import { hyperBotArtifactTools } from './HyperBotArtifactTools';
+import { hyperBotArtifactTemplateTools } from './HyperBotArtifactTemplateTools';
+import { HyperBotArtifactTemplates } from './HyperBotArtifactTemplates';
+import { hyperBotArtifactTools, hyperBotOfficeLines } from './HyperBotArtifactTools';
+import { hyperBotFileTools } from './HyperBotFileTools';
 import { hyperBotGenerateFile } from './HyperBotGenerateFiles';
 import type { HyperBotsAssistantMessage, HyperBotsEngine } from './HyperBotsEngine';
 import { HyperBotsRuntime, type HyperBotsToolRegistry } from './HyperBotsRuntime';
@@ -497,4 +500,480 @@ describe('Hyper-Bot replay: a template letter filled by a small model (s4-en-reu
     expect(rewrite.error).toContain('None of the blanks could be filled');
     expect(rewrite.error).not.toContain('cut off');
   }, 60_000);
+});
+
+describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keeping its design (W-design)', () => {
+  // Recorded with a small free model: it read the attached letter's text, built a new plain document with
+  // bot_create_file, and said the original design was kept. The logo, header, footer, table, frame and colours were gone.
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const recipient = ['RECIPIENT NAME', 'STREET ADDRESS', 'CITY AND POSTAL CODE'];
+  const body = [
+    'Dear RECIPIENT NAME,',
+    'Thank you for visiting our garden design studio last week.',
+    'We would be glad to prepare a planting plan for your courtyard.',
+    'Kind regards,',
+    'SENDER NAME',
+    '03-5550100',
+  ];
+  const run = (text: string) => `<w:p><w:r><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
+  const logo = '<w:p><w:r><w:drawing><wp:inline><wp:extent cx="457200" cy="457200"/><wp:docPr id="1" name="Logo"/>'
+    + '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+    + '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="1" name="logo.png"/><pic:cNvPicPr/></pic:nvPicPr>'
+    + '<pic:blipFill><a:blip r:embed="rIdLogo"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="457200" cy="457200"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>'
+    + '</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>';
+  const framed = (text: string) => `<w:p><w:pPr><w:pStyle w:val="LetterAddress"/><w:framePr w:w="4000" w:hSpace="180" w:wrap="around" w:vAnchor="text" w:hAnchor="margin" w:y="1"/></w:pPr><w:r><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
+  const table = '<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/></w:tblGrid>'
+    + '<w:tr><w:tc><w:p><w:r><w:t>Our reference</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Date</w:t></w:r></w:p></w:tc></w:tr></w:tbl>';
+
+  /** A made-up branded English letter: a logo, a header and footer, a framed address in its own style, a table and a page border. */
+  async function brandedLetter(): Promise<Buffer> {
+    const { bytes } = await hyperBotGenerateFile({ name: 'letter.docx', format: 'docx', blocks: body.map(text => ({ type: 'paragraph' as const, text })) });
+    const zip = await JSZip.loadAsync(bytes);
+    let xml = await zip.file('word/document.xml')!.async('string');
+    xml = xml.replace('<w:body>', `<w:body>${logo}${recipient.map(framed).join('')}${table}`)
+      .replace(/<w:sectPr>/, '<w:sectPr><w:headerReference w:type="default" r:id="rIdHead"/><w:footerReference w:type="default" r:id="rIdFoot"/>')
+      .replace(/(<w:pgMar[^>]*\/>)/, '$1<w:pgBorders w:offsetFrom="page"><w:top w:val="single" w:sz="12" w:space="24" w:color="2E7D32"/></w:pgBorders>');
+    zip.file('word/document.xml', xml);
+    const styles = await zip.file('word/styles.xml')!.async('string');
+    zip.file('word/styles.xml', styles.replace('</w:styles>', '<w:style w:type="paragraph" w:customStyle="1" w:styleId="LetterAddress"><w:name w:val="Letter Address"/><w:rPr><w:color w:val="2E7D32"/></w:rPr></w:style></w:styles>'));
+    const rels = await zip.file('word/_rels/document.xml.rels')!.async('string');
+    zip.file('word/_rels/document.xml.rels', rels.replace('</Relationships>',
+      '<Relationship Id="rIdLogo" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo.png"/>'
+      + '<Relationship Id="rIdHead" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>'
+      + '<Relationship Id="rIdFoot" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/></Relationships>'));
+    const types = await zip.file('[Content_Types].xml')!.async('string');
+    zip.file('[Content_Types].xml', types.replace('</Types>',
+      '<Override ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml" PartName="/word/header1.xml"/>'
+      + '<Override ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml" PartName="/word/footer1.xml"/></Types>'));
+    zip.file('word/media/logo.png', PNG);
+    zip.file('word/header1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr ${W}>${run('GreenLeaf Studio, garden design')}</w:hdr>`);
+    zip.file('word/footer1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr ${W}>${run('12 Willow Lane, Springfield')}</w:ftr>`);
+    return zip.generateAsync({ type: 'nodebuffer' });
+  }
+
+  /** What a scripted step sees: the tool results so far, and `stop`, which stops the run as the owner's Stop button does. */
+  type Seen = { results: Record<string, unknown>[]; stop: () => void };
+  type Step = Turn | ((seen: Seen) => Turn);
+  /**
+   * The owner attaches the letter (or `uploads`) and asks; every model turn comes from the script (a step may read
+   * earlier tool results). `templates` turns on the chat's template offers, as the desktop app's Post does.
+   */
+  async function attached(request: string, steps: Step[], options: { attach?: boolean; uploads?: { name: string; data?: Buffer }[]; templates?: boolean;
+    /** An earlier message that attaches the files (answered "Noted."); the request then attaches none. */ earlier?: string;
+    /** Stop the run when HyperTask starts checking the lines of a saved file with this name. */ stopOnCheck?: string } = {}) {
+    const workspace = workspaceRoot();
+    const templates = options.templates ? new HyperBotArtifactTemplates(fs.mkdtempSync(path.join(os.tmpdir(), 'hyper-bot-replay-templates-'))) : undefined;
+    if (templates) roots.push(templates.root);
+    const store = new HyperBotsStore(null);
+    const seen: Seen = { results: [], stop: () => undefined };
+    let phase: 'earlier' | 'request' = options.earlier ? 'earlier' : 'request';
+    let offset: number | undefined;
+    const engine: HyperBotsEngine = {
+      async complete(input) {
+        if (!input.tools.length) throw new Error('This replay has no model for a managed rewrite.');
+        seen.results = input.messages.filter((message: HyperBotsChatMessage) => message.role === 'tool')
+          .map(message => JSON.parse((message as { content: string }).content) as Record<string, unknown>);
+        if (phase === 'earlier') return { message: { role: 'assistant', content: 'Noted.' }, finishReason: 'stop' };
+        // Steps count the model's turns in this run: the history before its first call (an earlier answer) does not count.
+        const turns = input.messages.filter((message: HyperBotsChatMessage) => message.role === 'assistant').length;
+        offset ??= turns;
+        const step = steps[turns - offset] ?? 'Done.';
+        const turn = typeof step === 'function' ? step(seen) : step;
+        const message: HyperBotsAssistantMessage = typeof turn === 'string'
+          ? { role: 'assistant', content: turn }
+          : { role: 'assistant', content: null, tool_calls: [{ id: `call-${randomUUID()}`, type: 'function', function: { name: turn.name, arguments: JSON.stringify(turn.args) } }] };
+        return { message, finishReason: 'stop' };
+      },
+    };
+    const tools = [...hyperBotFileTools(workspace), ...hyperBotArtifactTools(workspace, bridge), ...(templates ? hyperBotArtifactTemplateTools(workspace, bridge, templates) : [])];
+    const registry: HyperBotsToolRegistry = {
+      get: name => tools.find(tool => tool.name === name),
+      specs: names => names.flatMap(name => tools.filter(tool => tool.name === name)
+        .map(tool => ({ type: 'function' as const, function: { name: tool.name, description: tool.description, parameters: tool.parameters } }))),
+    };
+    const lines = hyperBotOfficeLines(workspace, bridge);
+    const officeLines: typeof lines = (file, lineSignal) => {
+      if (options.stopOnCheck === file.name) seen.stop();
+      return lines(file, lineSignal);
+    };
+    const runtime = new HyperBotsRuntime({ store, engine, workspace, tools: registry, officeLines, defaultModel: async () => 'small-free-model',
+      ...(templates && { artifactTemplates: templates }) });
+    runtime.saveSettings({
+      version: 1, projectToolsVersion: 1, projectDistributionVersion: 1, projectSharingVersion: 1, outlookRemovalVersion: 1,
+      projectDocumentsVersion: 1, liveExcelVersion: 1, projectCreationVersion: 1, mailOrganizeVersion: 1,
+      permissionLevel: 'full',
+      bots: [{ id: BOT, name: 'Scribe', instructions: 'You write letters.', model: 'small-free-model',
+        tools: ['bot_read_file', 'bot_create_file', 'bot_artifact_create', 'bot_artifact_edit', 'bot_artifact_inspect', ...(templates ? ['bot_artifact_template_create'] : [])] }],
+      rooms: [{ id: 'letters', name: 'Letters', botIds: [BOT] }],
+      policy: { ...HYPER_BOTS_DEFAULT_SETTINGS.policy },
+    });
+    let stopping: Promise<void> | undefined;
+    seen.stop = () => { stopping = runtime.stopRun(runtime.snapshot(`dm-${BOT}`).runs.at(-1)!.id); };
+    try {
+      const uploads = await Promise.all((options.uploads ?? [{ name: 'English-letter.docx' }])
+        .map(async upload => ({ name: upload.name, data: new Uint8Array(upload.data ?? await brandedLetter()) })));
+      if (options.earlier) {
+        await runtime.post({ roomId: `dm-${BOT}`, text: options.earlier, clientMessageId: randomUUID(), uploads });
+        await runtime.idle();
+        phase = 'request';
+      }
+      await runtime.post({ roomId: `dm-${BOT}`, text: request, clientMessageId: randomUUID(), ...(templates && { templateChat: true }),
+        ...(options.attach !== false && !options.earlier && { uploads }) });
+      await runtime.idle();
+      // A Stop finishes (and posts its message) after the run's work settles.
+      await stopping;
+      await runtime.idle();
+    } finally {
+      await runtime.stop();
+    }
+    const reply = store.listMessages(`dm-${BOT}`).filter(message => message.author.kind === 'bot').at(-1);
+    return { workspace, store, seen, reply };
+  }
+
+  const request = 'Please turn the whole attached English Word letter into a Hebrew letter. Translate all the paragraphs, greeting and closing into natural Hebrew. Write to דנה לוי and sign as אורי כהן. Keep the design and use right-to-left paragraphs. Please give me the finished Word file.';
+  const plainHebrew = { name: 'bot_create_file', args: { name: 'מכתב.docx', format: 'docx', destination: 'bot',
+    blocks: [{ type: 'paragraph', text: 'דנה לוי' }, { type: 'paragraph', text: 'שלום דנה,' }, { type: 'paragraph', text: 'תודה שביקרת בסטודיו שלנו.' }] } };
+  const falseClaim = 'The Hebrew Word letter is ready. Kept the original letter design and set right-to-left paragraphs.';
+  /** The Hebrew for each line of the made-up letter, by its English text. */
+  const hebrew: Record<string, string> = {
+    'GreenLeaf Studio, garden design': 'גרינליף סטודיו, עיצוב גינות', '12 Willow Lane, Springfield': 'רחוב הערבה 12, ספרינגפילד',
+    'RECIPIENT NAME': 'דנה לוי', 'STREET ADDRESS': 'רחוב הדקל 7', 'CITY AND POSTAL CODE': 'חיפה 3432100',
+    'Our reference': 'הסימוכין שלנו', 'Date': 'תאריך', 'Dear RECIPIENT NAME,': 'שלום דנה,',
+    'Thank you for visiting our garden design studio last week.': 'תודה שביקרת בשבוע שעבר בסטודיו לעיצוב גינות שלנו.',
+    'We would be glad to prepare a planting plan for your courtyard.': 'נשמח להכין תוכנית שתילה לחצר שלך.',
+    'Kind regards,': 'בברכה,', 'SENDER NAME': 'אורי כהן', '03-5550100': '03-5550100',
+  };
+  const lastRefusal = (seen: Seen) => seen.results.at(-1) as { nextCall: { arguments: Record<string, unknown> }; attachedLines: { untrusted_data: { id: string; text: string }[] } };
+  /** The edit call the refusal named, with the Hebrew of every listed line (or only of `only`). */
+  const translateByIds = (only?: (text: string) => boolean) => (seen: Seen): Turn => {
+    const refusal = lastRefusal(seen);
+    const lines = refusal.attachedLines.untrusted_data.filter(line => !only || only(line.text));
+    return { name: 'bot_artifact_edit', args: { ...refusal.nextCall.arguments, edits: lines.map(line => ({ id: line.id, text: hebrew[line.text] ?? line.text })) } };
+  };
+  const xmlOf = async (workspace: HyperBotWorkspace, name: string, part = 'word/document.xml') =>
+    (await JSZip.loadAsync(workspace.readInScope(scope, name))).file(part)!.async('string');
+
+  it('refuses the new plain document before any approval, with every line id and the edit call; the false claim is not posted', async () => {
+    const { workspace, store, seen, reply } = await attached(request, [
+      { name: 'bot_read_file', args: { name: 'English-letter.docx' } }, plainHebrew, falseClaim,
+    ]);
+    // Nothing was proposed or created for the new document.
+    expect(store.listApprovals().map(approval => approval.tool)).toEqual(['bot_read_file']);
+    expect(workspace.list(BOT).map(file => file.name).filter(name => name.endsWith('.docx'))).toEqual(['English-letter.docx']);
+    const refusal = lastRefusal(seen) as unknown as Record<string, unknown> & ReturnType<typeof lastRefusal>;
+    expect(String(refusal.error)).toMatch(/^Nothing was created\. The owner asked to translate "English-letter\.docx" into Hebrew and keep its design\./);
+    expect(refusal.nextCall.arguments).toMatchObject({ action: 'replace', format: 'docx', inputName: 'English-letter.docx', outputName: 'English-letter-he.docx', destination: 'bot' });
+    // Every line has an id: the header, the footer, the framed address, the table cells, the signature and the phone line.
+    const texts = refusal.attachedLines.untrusted_data.map(line => line.text);
+    for (const text of Object.keys(hebrew)) expect(texts).toContain(text);
+    expect((refusal.nextCall.arguments.edits as unknown[]).length).toBe(texts.length);
+    // The reply is HyperTask's own: no file was changed, and the model's claim is kept apart as its unconfirmed draft.
+    expect(reply?.text).toMatch(/^HyperTask checked this answer: no changed copy of the attached Word file was saved\./);
+    expect(reply?.text).not.toMatch(/attached marked/);
+    expect(reply?.text).not.toMatch(/Kept the original/);
+    expect(reply?.botDraft).toBe(falseClaim);
+    expect(reply?.fileChecks).toEqual([expect.objectContaining({ name: 'English-letter.docx', faults: [{ code: 'not_edited' }] })]);
+    expect(reply?.templateOffers).toBeUndefined();
+  }, 120_000);
+
+  it('translates every line by id after the refusal: the design stays, Hebrew is right-to-left with he-IL, and the reply says what was checked', async () => {
+    const { workspace, store, reply } = await attached(request, [plainHebrew, translateByIds(), 'Done: the Hebrew letter is attached.']);
+    const saved = store.listApprovals().find(approval => approval.tool === 'bot_artifact_edit')!;
+    expect(saved.status).toBe('done');
+    const review = (JSON.parse(saved.result!) as { review: Record<string, unknown> }).review;
+    expect(review).toMatchObject({ design: { source: 'English-letter.docx', lost: [] }, translation: { language: 'he', notDone: [] } });
+    const xml = await xmlOf(workspace, 'English-letter-he.docx');
+    expect(xml).toContain('r:embed="rIdLogo"');
+    expect(xml).toContain('<w:tbl>');
+    expect(xml).toContain('w:framePr');
+    expect(xml).toContain('<w:pgBorders');
+    expect(xml).toMatch(/<w:bidi\/>[\s\S]*תודה שביקרת/);
+    expect(xml).toContain('w:bidi="he-IL"');
+    expect(xml).not.toContain('Thank you for visiting');
+    expect(await xmlOf(workspace, 'English-letter-he.docx', 'word/header1.xml')).toContain('גרינליף סטודיו');
+    expect(await xmlOf(workspace, 'English-letter-he.docx', 'word/footer1.xml')).toContain('רחוב הערבה 12');
+    // The model's own words stand, with HyperTask's note that the design was compared and kept.
+    expect(reply?.text).toBe('Done: the Hebrew letter is attached.');
+    expect(reply?.attachments?.map(file => file.name)).toEqual(['English-letter-he.docx']);
+    expect(reply?.fileChecks).toEqual([expect.objectContaining({ name: 'English-letter-he.docx', faults: [], designSource: 'English-letter.docx' })]);
+  }, 120_000);
+
+  it('lets a further new document through once the attached letter itself was edited', async () => {
+    const summary = { name: 'bot_create_file', args: { name: 'summary.docx', format: 'docx', destination: 'bot', blocks: [{ type: 'paragraph', text: 'סיכום קצר' }] } };
+    const { workspace, store, reply } = await attached(request, [plainHebrew, translateByIds(), summary, 'Both files are attached.']);
+    expect(store.listApprovals().filter(approval => approval.status === 'done').map(approval => approval.tool)).toEqual(['bot_artifact_edit', 'bot_create_file']);
+    expect(workspace.list(BOT).map(file => file.name)).toContain('summary.docx');
+    expect(reply?.text).toBe('Both files are attached.');
+    expect(reply?.fileChecks?.map(check => [check.name, check.faults.length])).toEqual([['English-letter-he.docx', 0]]);
+  }, 120_000);
+
+  it('reports the lines still in English as not done, marks the file and offers no template', async () => {
+    const english = new Set(['GreenLeaf Studio, garden design', '12 Willow Lane, Springfield', 'Kind regards,']);
+    const { reply } = await attached(request, [plainHebrew, translateByIds(text => !english.has(text)), 'The whole letter is translated.'], { templates: true });
+    const check = reply?.fileChecks?.[0];
+    expect(check?.faults.filter(fault => fault.code === 'untranslated').map(fault => fault.text).sort()).toEqual([...english].sort());
+    expect(reply?.text).toMatch(/^HyperTask checked the Word files of this answer and found problems/);
+    expect(reply?.text).toContain('Not translated: line');
+    expect(reply?.botDraft).toBe('The whole letter is translated.');
+    expect(reply?.templateOffers).toBeUndefined();
+  }, 120_000);
+
+  it('hands over the corrected file, not the draft with faults, and offers only it as a template', async () => {
+    const { reply, store } = await attached(request, [
+      plainHebrew,
+      translateByIds(text => text !== 'Kind regards,'),
+      seen => {
+        const refusal = seen.results.find(result => result.refused) as unknown as ReturnType<typeof lastRefusal>;
+        const id = refusal.attachedLines.untrusted_data.find(line => line.text === 'Kind regards,')!.id;
+        return { name: 'bot_artifact_edit', args: { action: 'replace', format: 'docx', inputName: 'English-letter-he.docx', outputName: 'final.docx', destination: 'bot', edits: [{ id, text: 'בברכה,' }] } };
+      },
+      'The Hebrew letter is ready.',
+    ], { templates: true });
+    expect(store.listApprovals().map(approval => [approval.tool, approval.status])).toEqual([['bot_artifact_edit', 'done'], ['bot_artifact_edit', 'done']]);
+    expect(reply?.text).toBe('The Hebrew letter is ready.');
+    expect(reply?.attachments?.map(file => file.name)).toEqual(['final.docx']);
+    expect(reply?.fileChecks?.map(check => [check.name, check.faults.length])).toEqual([['final.docx', 0]]);
+    expect(reply?.templateOffers?.map(offer => offer.file.name)).toEqual(['final.docx']);
+  }, 120_000);
+
+  it('keeps "no changed copy" when the reply only links the original attachment', async () => {
+    const { store, reply } = await attached(request, [plainHebrew, 'The Hebrew letter is ready. :artifact{path="English-letter.docx"}']);
+    expect(store.listApprovals()).toEqual([]);
+    expect(reply?.artifacts?.map(file => file.name)).toEqual(['English-letter.docx']);
+    expect(reply?.fileChecks).toEqual([expect.objectContaining({ name: 'English-letter.docx', faults: [{ code: 'not_edited' }] })]);
+    expect(reply?.text).toMatch(/^HyperTask checked this answer: no changed copy/);
+    expect(reply?.botDraft).toMatch(/The Hebrew letter is ready/);
+  }, 120_000);
+
+  it('reads "Do not create a new document" as a request to edit the attached letter', async () => {
+    const { store, reply } = await attached('Translate the attached letter into Hebrew. Do not create a new document.', [plainHebrew, falseClaim]);
+    expect(store.listApprovals()).toEqual([]);
+    expect(reply?.fileChecks?.[0]?.faults).toEqual([{ code: 'not_edited' }]);
+    expect(reply?.botDraft).toBe(falseClaim);
+  }, 120_000);
+
+  it('asks for each attached letter the request is about, one by one, before any new document', async () => {
+    const uploads = [{ name: 'Letter-A.docx' }, { name: 'Letter-B.docx' }];
+    const both = await attached('Translate both attached letters into Hebrew and keep their design.', [plainHebrew, translateByIds(), plainHebrew, falseClaim], { uploads });
+    expect(both.seen.results.filter(result => result.refused).map(result => (result.attachedFile as { name: string }).name)).toEqual(['Letter-A.docx', 'Letter-B.docx']);
+    expect(both.store.listApprovals().map(approval => [approval.tool, approval.status])).toEqual([['bot_artifact_edit', 'done']]);
+    expect(both.reply?.fileChecks?.map(check => [check.name, check.faults.map(fault => fault.code)])).toEqual([['Letter-A-he.docx', []], ['Letter-B.docx', ['not_edited']]]);
+    // A request naming one of them is about that one.
+    const named = await attached('Translate Letter-B.docx into Hebrew and keep its design.', [plainHebrew, 'Stopped.'], { uploads });
+    expect((named.seen.results.at(-1)!.attachedFile as { name: string }).name).toBe('Letter-B.docx');
+  }, 120_000);
+
+  it('does not count removing comments from the attached letter as translating it', async () => {
+    const strip = { name: 'bot_artifact_edit', args: { format: 'docx', action: 'comments_strip', inputName: 'English-letter.docx', outputName: 'clean.docx', destination: 'bot' } };
+    const { store, seen, reply } = await attached(request, [plainHebrew, strip, plainHebrew, falseClaim]);
+    expect(store.listApprovals().map(approval => [approval.tool, approval.status])).toEqual([['bot_artifact_edit', 'done']]);
+    expect(seen.results.filter(result => result.refused)).toHaveLength(2);
+    // The cleaned copy is handed over untranslated, and says so; the attached file itself was not changed.
+    expect(reply?.fileChecks?.map(check => [check.name, [...new Set(check.faults.map(fault => fault.code))]])).toEqual([['clean.docx', ['untranslated']], ['English-letter.docx', ['not_edited']]]);
+  }, 120_000);
+
+  it('keeps the attached letter protected in a follow-up that names it without attaching it again', async () => {
+    const { store, seen, reply } = await attached('Please retry the translation of English-letter.docx into Hebrew and keep the design.', [plainHebrew, falseClaim],
+      { earlier: 'Here is my letter.' });
+    expect(store.listApprovals()).toEqual([]);
+    expect(seen.results.filter(result => result.refused)).toHaveLength(1);
+    expect(reply?.fileChecks?.[0]?.faults).toEqual([{ code: 'not_edited' }]);
+  }, 120_000);
+
+  it('does not count an edit that left every line as it was', async () => {
+    const same = (seen: Seen): Turn => {
+      const lines = (seen.results.at(-1)!.untrusted_data as { result: { lines: { id: string; text: string }[] } }).result.lines;
+      const line = lines.find(row => row.text === 'Kind regards,')!;
+      return { name: 'bot_artifact_edit', args: { format: 'docx', action: 'replace', inputName: 'English-letter.docx', outputName: 'same.docx', destination: 'bot', edits: [{ id: line.id, text: line.text }] } };
+    };
+    const { store, seen } = await attached('Update the address in the attached letter and keep the design.',
+      [{ name: 'bot_artifact_inspect', args: { name: 'English-letter.docx', action: 'extract' } }, same, plainHebrew, 'Done.']);
+    expect(store.listApprovals().filter(approval => approval.tool === 'bot_create_file')).toEqual([]);
+    expect(seen.results.filter(result => result.refused)).toHaveLength(1);
+  }, 120_000);
+
+  it('checks a merge of the attached letter and a cleanup made straight from it', async () => {
+    const extra = (await hyperBotGenerateFile({ name: 'add.docx', format: 'docx', blocks: [{ type: 'paragraph', text: 'מסמך נוסף' }] })).bytes;
+    const merge = { name: 'bot_artifact_edit', args: { format: 'docx', action: 'merge', inputNames: ['add.docx', 'English-letter.docx'], outputName: 'merged.docx', destination: 'bot' } };
+    const merged = await attached('Translate English-letter.docx into Hebrew and keep the design.', [merge, falseClaim],
+      { uploads: [{ name: 'add.docx', data: Buffer.from(extra) }, { name: 'English-letter.docx' }] });
+    expect(merged.reply?.fileChecks?.[0]).toMatchObject({ name: 'merged.docx', designSource: 'English-letter.docx' });
+    expect(merged.reply?.fileChecks?.[0]?.faults.map(fault => fault.code)).toContain('untranslated');
+    expect(merged.reply?.botDraft).toBe(falseClaim);
+    const strip = { name: 'bot_artifact_edit', args: { format: 'docx', action: 'comments_strip', inputName: 'English-letter.docx', outputName: 'clean.docx', destination: 'bot' } };
+    const cleaned = await attached(request, [strip, falseClaim]);
+    expect(cleaned.reply?.fileChecks?.[0]?.faults.map(fault => fault.code)).toContain('untranslated');
+    expect(cleaned.reply?.botDraft).toBe(falseClaim);
+  }, 120_000);
+
+  it('finishes the check of a saved file when the owner stops the run during it', async () => {
+    const { reply } = await attached(request, [plainHebrew, translateByIds(text => text !== 'Kind regards,'), 'Done.'], { stopOnCheck: 'English-letter-he.docx' });
+    expect(reply?.runEnd).toMatchObject({ cause: 'stopped' });
+    expect(reply?.fileChecks).toEqual([expect.objectContaining({ name: 'English-letter-he.docx', faults: [expect.objectContaining({ code: 'untranslated', text: 'Kind regards,' })] })]);
+  }, 120_000);
+
+  it('offers no template at all, and shows none of the model\'s own components, in a reply with a faulty file', async () => {
+    const summary = { name: 'bot_create_file', args: { name: 'summary.docx', format: 'docx', destination: 'bot', blocks: [{ type: 'paragraph', text: 'סיכום קצר' }] } };
+    const panel = 'Both files are ready.\n```openui-lang\nroot = Root([card])\ncard = Card([], "Every line was translated")\n```';
+    const faulty = await attached(request, [plainHebrew, translateByIds(text => text !== 'Kind regards,'), summary, panel], { templates: true });
+    expect(faulty.reply?.attachments?.map(file => file.name)).toEqual(['English-letter-he.docx', 'summary.docx']);
+    expect(faulty.reply?.templateOffers).toBeUndefined();
+    expect(faulty.reply?.openui).toBeUndefined();
+    // The same reply with a complete translation keeps both.
+    const clean = await attached(request, [plainHebrew, translateByIds(), summary, panel], { templates: true });
+    expect(clean.reply?.templateOffers?.length).toBeGreaterThan(0);
+    expect(clean.reply?.openui).toContain('Root([card])');
+  }, 120_000);
+
+  it('says no file was saved when the owner stops after reading the letter, before any change', async () => {
+    const { reply } = await attached(request, [{ name: 'bot_artifact_inspect', args: { name: 'English-letter.docx', action: 'extract' } }, seen => { seen.stop(); return 'Done.'; }]);
+    expect(reply?.runEnd).toMatchObject({ cause: 'stopped' });
+    expect(reply?.text).toMatch(/^You stopped this run before it finished\. No file was saved\./);
+  }, 120_000);
+
+  it('does not count setting only the title as changing the attached letter', async () => {
+    const title = { name: 'bot_artifact_edit', args: { format: 'docx', action: 'replace', inputName: 'English-letter.docx', outputName: 'titled.docx', destination: 'bot', metadata: { title: 'Letter' } } };
+    const { store, seen } = await attached('Update the address in English-letter.docx.', [title, plainHebrew, 'Done.']);
+    expect(store.listApprovals().map(approval => [approval.tool, approval.status])).toEqual([['bot_artifact_edit', 'done']]);
+    expect(seen.results.filter(result => result.refused)).toHaveLength(1);
+  }, 120_000);
+
+  it('checks a cleanup of a draft like the draft itself, so removing comments hides no fault', async () => {
+    const strip = { name: 'bot_artifact_edit', args: { format: 'docx', action: 'comments_strip', inputName: 'English-letter-he.docx', outputName: 'clean.docx', destination: 'bot' } };
+    const { reply } = await attached(request, [plainHebrew, translateByIds(text => text !== 'Kind regards,'), strip, 'The whole letter is translated.']);
+    expect(reply?.attachments?.map(file => file.name)).toEqual(['clean.docx']);
+    expect(reply?.fileChecks).toEqual([expect.objectContaining({ name: 'clean.docx', designSource: 'English-letter.docx',
+      faults: [expect.objectContaining({ code: 'untranslated', text: 'Kind regards,' })] })]);
+    expect(reply?.botDraft).toBe('The whole letter is translated.');
+  }, 120_000);
+
+  it('says no file was saved when the owner stops right after a refused new document', async () => {
+    const { reply } = await attached(request, [plainHebrew, seen => { seen.stop(); return translateByIds()(seen); }]);
+    expect(reply?.runEnd).toMatchObject({ cause: 'stopped' });
+    expect(reply?.text).toMatch(/^You stopped this run before it finished. No file was saved./);
+    expect(reply?.fileChecks).toEqual([expect.objectContaining({ name: 'English-letter.docx', faults: [{ code: 'not_edited' }] })]);
+  }, 120_000);
+
+  it('refuses a new document for a request that names the attached file instead of saying "attached"', async () => {
+    const { store, seen } = await attached('Update the greeting in English-letter.docx so it says Dear Dana.', [plainHebrew, 'Stopped.']);
+    expect(store.listApprovals()).toEqual([]);
+    expect(String(seen.results.at(-1)?.error)).toMatch(/^Nothing was created. The owner asked to change "English-letter\.docx"\./);
+  }, 120_000);
+
+  it('compares an edit of a plain draft with the attached original, so one more step hides nothing', async () => {
+    const fix = { name: 'bot_artifact_edit', args: { format: 'docx', action: 'replace', inputName: 'מכתב.docx', outputName: 'final.docx', destination: 'bot', replacements: { 'שלום דנה,': 'שלום דנה!' } } };
+    const { store, reply } = await attached('Make this letter Hebrew please.', [plainHebrew, fix, falseClaim], { templates: true });
+    expect(store.listApprovals().map(approval => [approval.tool, approval.status])).toEqual([['bot_create_file', 'done'], ['bot_artifact_edit', 'done']]);
+    // The faulty draft is not handed over; the final file is compared with the attached letter, not with the draft.
+    expect(reply?.attachments?.map(file => file.name)).toEqual(['final.docx']);
+    const check = reply?.fileChecks?.[0];
+    expect(check).toMatchObject({ name: 'final.docx', designSource: 'English-letter.docx' });
+    expect(check?.faults.map(fault => fault.value)).toEqual(expect.arrayContaining(['pictures', 'headers', 'footers', 'tables']));
+    expect(reply?.botDraft).toBe(falseClaim);
+    expect(reply?.templateOffers).toBeUndefined();
+  }, 120_000);
+
+  it('says what is wrong with a saved file when the run ends early, too', async () => {
+    const rewrite = { name: 'bot_artifact_edit', args: { format: 'docx', action: 'rewrite', inputName: 'English-letter-he.docx', outputName: 'polished.docx', destination: 'bot' } };
+    const { reply } = await attached(request, [plainHebrew, translateByIds(text => text !== 'Kind regards,'), rewrite, falseClaim]);
+    expect(reply?.runEnd).toBeTruthy();
+    expect(reply?.attachments?.map(file => file.name)).toEqual(['English-letter-he.docx']);
+    expect(reply?.fileChecks).toEqual([expect.objectContaining({ name: 'English-letter-he.docx', faults: [expect.objectContaining({ code: 'untranslated', text: 'Kind regards,' })] })]);
+    expect(reply?.text).toContain('Not translated: line');
+    expect(reply?.text).not.toMatch(/Kept the original/);
+  }, 120_000);
+
+  it('does not let an earlier line edit hide a managed rewrite that failed after it', async () => {
+    const ask = 'Rewrite the attached letter in a warmer tone and keep the design.';
+    const { store, reply } = await attached(ask, [
+      { name: 'bot_artifact_inspect', args: { name: 'English-letter.docx', action: 'extract' } },
+      seen => {
+        const lines = (seen.results.at(-1)!.untrusted_data as { result: { lines: { id: string; text: string }[] } }).result.lines;
+        const line = lines.find(row => row.text.startsWith('Thank you'))!;
+        return { name: 'bot_artifact_edit', args: { format: 'docx', action: 'replace', inputName: 'English-letter.docx', outputName: 'A.docx', destination: 'bot',
+          edits: [{ id: line.id, text: 'It was a real pleasure to welcome you to our studio last week.' }] } };
+      },
+      { name: 'bot_artifact_edit', args: { format: 'docx', action: 'rewrite', inputName: 'English-letter.docx', outputName: 'B.docx', destination: 'bot' } },
+      'Both versions are ready.',
+    ]);
+    expect(store.listApprovals().map(approval => [approval.tool, approval.status])).toEqual([
+      ['bot_artifact_inspect', 'done'], ['bot_artifact_edit', 'done'], ['bot_artifact_edit', 'failed']]);
+    expect(reply?.runEnd).toBeTruthy();
+    expect(reply?.text).not.toBe('Both versions are ready.');
+  }, 120_000);
+
+  it('lists every line of a long file across extract parts, none lost when the result is stored', async () => {
+    const texts = Array.from({ length: 300 }, (_, index) => `Line ${String(index + 1).padStart(3, '0')} of the made-up planting plan.`);
+    const { bytes } = await hyperBotGenerateFile({ name: 'long.docx', format: 'docx', blocks: texts.map(text => ({ type: 'paragraph' as const, text })) });
+    const read: string[] = [];
+    const next = (seen: Seen): Turn => {
+      const last = seen.results.at(-1)!;
+      expect(JSON.stringify(last)).not.toMatch(/more characters cut|more items cut|resultTruncated/);
+      const result = (last.untrusted_data as { result: { lines: { text: string }[]; nextLineOffset: number | null } }).result;
+      read.push(...result.lines.map(line => line.text));
+      return result.nextLineOffset === null ? 'Done.' : { name: 'bot_artifact_inspect', args: { name: 'long.docx', action: 'extract', lineOffset: result.nextLineOffset } };
+    };
+    await attached('What does the attached file say?', [{ name: 'bot_artifact_inspect', args: { name: 'long.docx', action: 'extract' } }, ...Array.from({ length: 8 }, () => next)],
+      { uploads: [{ name: 'long.docx', data: Buffer.from(bytes) }] });
+    expect(read).toEqual(texts);
+  }, 120_000);
+
+  it('still creates a new document when the owner clearly asks for a new, separate one', async () => {
+    const { workspace, store, reply } = await attached('Write a new, separate Hebrew thank-you note for Dana; the attached letter is only background.',
+      [plainHebrew, 'Here is the new note.']);
+    expect(store.listApprovals().find(approval => approval.tool === 'bot_create_file')?.status).toBe('done');
+    expect(workspace.list(BOT).map(file => file.name)).toContain('מכתב.docx');
+    expect(reply?.text).toBe('Here is the new note.');
+    expect(reply?.fileChecks).toBeUndefined();
+  }, 120_000);
+
+  it('marks a plain new document made for the attached letter when the request did not trip the refusal', async () => {
+    // "Make this letter Hebrew" names no translation or design: the call goes through, and the comparison catches it.
+    const { reply } = await attached('Make this letter Hebrew please.', [plainHebrew, falseClaim]);
+    const check = reply?.fileChecks?.[0];
+    expect(check).toMatchObject({ name: 'מכתב.docx', designSource: 'English-letter.docx' });
+    expect(check?.faults.map(fault => fault.value)).toEqual(expect.arrayContaining(['pictures', 'headers', 'footers', 'tables', 'frames', 'borders', 'styles']));
+    expect(reply?.text).not.toMatch(/Kept the original/);
+    expect(reply?.botDraft).toBe(falseClaim);
+  }, 120_000);
+
+  it('routes a managed rewrite that translates the attached letter to the line edits, saving nothing', async () => {
+    const { workspace, store, seen } = await attached(request, [
+      { name: 'bot_artifact_edit', args: { format: 'docx', action: 'rewrite', inputName: 'English-letter.docx', outputName: 'Hebrew.docx', destination: 'bot' } },
+      'Stopped.',
+    ]);
+    expect(store.listApprovals()).toEqual([]);
+    expect(workspace.list(BOT).map(file => file.name).filter(name => name.endsWith('.docx'))).toEqual(['English-letter.docx']);
+    expect(String(seen.results.at(-1)?.error)).toMatch(/^Nothing was saved\. A managed rewrite cannot translate "English-letter\.docx" into Hebrew/);
+  }, 120_000);
+
+  it('lets exact line edits finish the job after a managed rewrite failed', async () => {
+    const ask = 'Rewrite the attached letter in a warmer tone and keep the design.';
+    const { workspace, store, reply } = await attached(ask, [
+      { name: 'bot_artifact_edit', args: { format: 'docx', action: 'rewrite', inputName: 'English-letter.docx', outputName: 'Warm.docx', destination: 'bot' } },
+      { name: 'bot_artifact_inspect', args: { name: 'English-letter.docx', action: 'extract' } },
+      seen => {
+        const lines = (seen.results.at(-1)!.untrusted_data as { result: { lines: { id: string; text: string }[] } }).result.lines;
+        const line = lines.find(row => row.text.startsWith('Thank you'))!;
+        return { name: 'bot_artifact_edit', args: { format: 'docx', action: 'replace', inputName: 'English-letter.docx', outputName: 'Warm.docx', destination: 'bot',
+          edits: [{ id: line.id, text: 'It was a real pleasure to welcome you to our studio last week.' }] } };
+      },
+      // The recovered copy can be edited further: the failed rewrite is finished.
+      seen => {
+        const extract = seen.results.find(result => (result.untrusted_data as { result?: { lines?: unknown } } | undefined)?.result?.lines);
+        const lines = (extract!.untrusted_data as { result: { lines: { id: string; text: string }[] } }).result.lines;
+        const line = lines.find(row => row.text.startsWith('We would be glad'))!;
+        return { name: 'bot_artifact_edit', args: { format: 'docx', action: 'replace', inputName: 'Warm.docx', outputName: 'Warmer.docx', destination: 'bot',
+          edits: [{ id: line.id, text: 'We would love to prepare a planting plan for your courtyard.' }] } };
+      },
+      'Warmer.docx is ready.',
+    ]);
+    expect(store.listApprovals().map(approval => [approval.tool, approval.status])).toEqual([
+      ['bot_artifact_edit', 'failed'], ['bot_artifact_inspect', 'done'], ['bot_artifact_edit', 'done'], ['bot_artifact_edit', 'done']]);
+    expect(await xmlOf(workspace, 'Warm.docx')).toContain('It was a real pleasure');
+    expect(await xmlOf(workspace, 'Warmer.docx')).toContain('We would love to prepare');
+    expect(reply).toMatchObject({ text: 'Warmer.docx is ready.' });
+    expect(reply?.runEnd).toBeUndefined();
+  }, 120_000);
 });

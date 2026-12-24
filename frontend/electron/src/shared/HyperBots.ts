@@ -539,6 +539,23 @@ export interface HyperBotsMessage {
   templateOffers?: HyperBotTemplateOffer[];
   /** Set on the message HyperTask itself posts for a run that failed or was stopped; the renderer words it in the owner's language. */
   runEnd?: HyperBotsRunEnd;
+  /** What HyperTask itself checked in the Word files this reply hands over; the renderer words it in the owner's language. */
+  fileChecks?: HyperBotsFileCheck[];
+  /** The model's own reply, kept apart when a handed-over file has faults: `text` is then HyperTask's own message. */
+  botDraft?: string;
+}
+/**
+ * HyperTask's check of one Word file a reply hands over (its review receipt). `faults`: what is wrong for sure, at most
+ * a few, each with its kind (`design_missing` with the design item in `value`, `untranslated`, or another review code),
+ * the line id and its text. `designSource`: the original whose design it was compared with. `unchecked`: the file
+ * check could not run.
+ */
+export interface HyperBotsFileCheck {
+  name: string; digest: string; projectId?: string;
+  faults: { code: string; block?: string; text?: string; value?: string }[];
+  more: number;
+  designSource?: string;
+  unchecked?: true;
 }
 /** Why a run ended without its answer, in words the owner can act on. The internal error text stays on the run. */
 export const HYPER_BOTS_RUN_END_CAUSES = ['stopped', 'failedSteps', 'limit', 'rewriteCheck', 'noModelAnswer', 'other'] as const;

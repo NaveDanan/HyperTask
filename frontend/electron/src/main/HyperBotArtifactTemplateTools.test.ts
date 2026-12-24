@@ -455,7 +455,8 @@ describe('bot_artifact_inspect with templateId', () => {
     await expect(tool.run(tool.parse({ templateId: 'artifact-template-nope' }), signal, null, { botId: 'scout', delivery: null })).rejects.toThrow(/No saved template/);
     const without = hyperBotArtifactTools(workspace, bridge).find(item => item.name === 'bot_artifact_inspect')!;
     await expect(without.run(without.parse({ templateId: 'artifact-template-brand-report' }), signal, null, { botId: 'scout', delivery: null })).rejects.toThrow(/unavailable/);
-    expect(runArtifactCli).toHaveBeenCalledTimes(1);
+    // Only the extract (its text, then its numbered lines) ran the Artifact Runtime.
+    expect(runArtifactCli.mock.calls.map(call => call[0].slice(0, 2))).toEqual([['docx', 'extract'], ['docx', 'blocks']]);
     expect(templates.reference('artifact-template-brand-report').bytes.equals(reference)).toBe(true);
   });
 });
@@ -771,8 +772,9 @@ describe('Hyper-Bot template chat', () => {
     const f = await chat();
     await (await f.create(input)).run();
     const edit = vi.spyOn(f.tools.get('bot_artifact_edit')!, 'run').mockRejectedValue(new HyperBotsToolError('refused', 'Layout failed'));
-    // The owner chose the saved Word template for a new file earlier in the request.
-    const first = (await ask(f, 'Translate the attached letter to Hebrew', 'bot_create_file', composed, [{ name: 'Sample-letter.docx', data: new Uint8Array(await docx('Sample')) }])).runs[0]!;
+    // The owner chose the saved Word template for a new file earlier in the request. (A request to translate the
+    // attached letter now never reaches a picker: a new document for it is refused first, see HyperBotReplay W-design.)
+    const first = (await ask(f, 'Write a new letter based on the attached one', 'bot_create_file', composed, [{ name: 'Sample-letter.docx', data: new Uint8Array(await docx('Sample')) }])).runs[0]!;
     f.runtime.chooseTemplate({ runId: first.id, pickerId: first.templatePicker!.id, templateId: 'artifact-template-brand-report' });
     await f.runtime.idle();
     f.complete.mockResolvedValueOnce(call('bot_artifact_edit', { format: 'docx', action: 'rewrite', inputName: 'Sample-letter.docx', outputName: 'Letter-he.docx', destination: 'bot' }));

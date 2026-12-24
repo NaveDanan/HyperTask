@@ -350,7 +350,8 @@ describe('bot_artifact_inspect extract for Word and PowerPoint', () => {
       expect(read.result).not.toHaveProperty('pageCount');
       expect(read.result).not.toHaveProperty('pages');
     }
-    expect(calls.map(call => call.cli.slice(0, 2))).toEqual([['docx', 'extract'], ['pptx', 'extract']]);
+    // Each Word or PowerPoint extract also reads the numbered lines (every line's id), by the command line edits use.
+    expect(calls.map(call => call.cli.slice(0, 2))).toEqual([['docx', 'extract'], ['docx', 'blocks'], ['pptx', 'extract'], ['pptx', 'blocks']]);
     expect(calls.every(call => !call.cli.includes('--pages') && !call.cli.includes('--out'))).toBe(true);
 
     // A long extract is read in parts; the next call repeats the same name (Word has no pages to narrow).

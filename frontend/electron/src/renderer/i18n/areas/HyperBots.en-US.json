@@ -130,6 +130,29 @@
       "next": "To try again, send your request again.",
       "details": "Details"
     },
+    "fileCheck": {
+      "faultIntro": "HyperTask checked the Word files of this answer and found problems. A file with problems is attached marked for your review.",
+      "notEditedIntro": "HyperTask checked this answer: no changed copy of the attached Word file was saved.",
+      "notEdited": "No changed copy of this attached file was made, so nothing in it was translated or changed.",
+      "designMissing": "It is missing the {item} that the original, {source}, has.",
+      "untranslated": "Not translated yet, line {line}: “{text}”.",
+      "problem": "A problem on line {line}: “{text}”.",
+      "more": "{count} more problems.",
+      "designKept": "HyperTask compared {name} with the original, {source}: its pictures, shapes, headers, footers, tables, frames, borders and styles are all there.",
+      "unchecked": "HyperTask could not check {name}. Check it before you use it.",
+      "draft": "The bot’s own summary (HyperTask did not confirm it)",
+      "items": {
+        "pictures": "pictures (such as a logo)",
+        "shapes": "shapes and lines",
+        "headers": "page headers",
+        "footers": "page footers",
+        "tables": "tables",
+        "frames": "frames and text boxes",
+        "borders": "borders",
+        "styles": "text styles",
+        "other": "design"
+      }
+    },
     "composer": {
       "dropFiles": "Drop files to attach",
       "addFiles": "Add files…",

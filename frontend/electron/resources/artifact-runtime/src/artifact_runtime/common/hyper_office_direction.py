@@ -1184,7 +1184,8 @@ def _paragraph_direction(
     least a third of the line's old letters (`old_text`) as they were, such as a replaced name,
     keeps the paragraph's direction. A new, rewritten (no `old_text`) or mostly replaced mixed
     line, such as a translation that kept a brand name, takes the direction of the rest of the
-    part, when that has more letters of one direction."""
+    part, when that has more letters of one direction. A rewritten line with no letters takes
+    the direction of the part's letters."""
     written_hebrew = any(
         m and hyper_is_hebrew(c)
         for text, marks, _ in texts
@@ -1207,6 +1208,18 @@ def _paragraph_direction(
         for text, marks, _ in texts
         for unit, m in _units(text, marks)
     )
+    if (
+        target is None
+        and old_text is None
+        and part_letters is not None
+        and not (hebrew or right_to_left or latin)
+        and any(any(marks) for _, marks, _ in texts)
+    ):
+        # A rewritten line without letters (a phone number, a date) follows the part, so a
+        # translated letter's phone line sits on the same side as the text around it.
+        part_rtl, part_latin = part_letters()
+        if part_rtl != part_latin:
+            target = part_rtl > part_latin
     if target is not None and first is not None and (first == "r") != target:
         old_letters = sum(_letters(_CONTROL.sub(" ", old_text or ""))[1:])
         # A line that had no letters ("...", "2025") had no words to keep: it follows the part.

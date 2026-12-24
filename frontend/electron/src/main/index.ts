@@ -40,7 +40,7 @@ import { HyperBotVault, hyperBotClipboardOwned } from './HyperBotVault';
 import { hyperBotVaultTools } from './HyperBotVaultTools';
 import { hyperBotWindowsClipboardSequence } from './HyperBotWindowsFiles';
 import { hyperBotFileTools } from './HyperBotFileTools';
-import { hyperBotArtifactTools } from './HyperBotArtifactTools';
+import { hyperBotArtifactTools, hyperBotOfficeLines } from './HyperBotArtifactTools';
 import { HyperBotArtifactTemplates } from './HyperBotArtifactTemplates';
 import { hyperBotArtifactTemplateTools } from './HyperBotArtifactTemplateTools';
 import { hyperBotExcelLiveAvailability, hyperBotExcelLivePrepare, hyperBotExcelLiveTools, onHyperBotExcelLiveChange } from './HyperBotExcelLiveTools';
@@ -404,6 +404,7 @@ function createHyperBots(newsletter: HyperNewsletterConnection, hermes: ReturnTy
       const artifactTemplates = new HyperBotArtifactTemplates(directory);
       const projectDocuments = new HyperBotsProjectDocuments(requestCore, user.key, HYPER_BOTS_PROJECT_DOCUMENT_OPENUI);
       return new HyperBotsRuntime({ store, engine, defaultModel, workspace, vault, resolveProject, artifactTemplates,
+        officeLines: hyperBotOfficeLines(workspace, hyperArtifactBridge()),
         ...hermes?.forOwner(user.key),
         liveExcel: signal => hyperBotExcelLivePrepare(hyperArtifactBridge(), { signal }),
         // Task Hub's working week (days, hours, breaks, days off, zone) for every bot's planning and scheduling.

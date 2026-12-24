@@ -54,6 +54,12 @@ describe('Hebrew direction segments', () => {
     expect(hyperLineDirection([signoff, 'תודה רבה על ההזמנה שלכם מהשבוע.'])(signoff)).toBe(true);
     expect(hyperLineDirection([signoff, 'Thank you for your order last week.'])(signoff)).toBe(false);
   });
+
+  it('puts a line without letters (a phone number) on the side of the document\'s text (W-design)', () => {
+    expect(hyperLineDirection(['שלום דנה,', 'תודה רבה על הביקור.', '03-5550100'])('03-5550100')).toBe(true);
+    expect(hyperLineDirection(['Dear Dana,', 'Thank you for visiting.', '03-5550100'])('03-5550100')).toBe(false);
+    expect(hyperLineDirection(['03-5550100'])('03-5550100')).toBe(false);
+  });
 });
 
 describe('generated Office files with Hebrew', () => {

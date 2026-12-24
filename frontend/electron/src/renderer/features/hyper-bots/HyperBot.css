@@ -1211,3 +1211,8 @@
 .hb-approval__btn--danger:hover:not(:disabled) {
   background: color-mix(in srgb, var(--destructive) 88%, var(--background));
 }
+/* HyperTask's own check of a handed-over Word file (HyperBotFileChecks); a file with faults is marked. */
+[data-hyper-bot] .hb-file-checks { margin: 4px 0 0; font-size: .9em; color: var(--hb-text-secondary); }
+[data-hyper-bot] .hb-file-checks p { margin: 0 0 2px; text-align: start; unicode-bidi: plaintext; }
+[data-hyper-bot] .hb-file-checks ul { margin: 2px 0 4px; padding-inline-start: 18px; }
+[data-hyper-bot] .hb-file-checks.is-fault { color: inherit; border-inline-start: 3px solid var(--hb-danger); padding-inline-start: 8px; }

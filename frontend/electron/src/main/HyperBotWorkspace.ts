@@ -20,6 +20,8 @@ const HYPER_BOT_BRAIN_NAMES = new Set(['memory.md', 'soul.md']);
 const MAX_FILES = 200;
 const MODEL_TEXT = 12_000;
 const MODEL_IMAGES = 12 * 1024 * 1024;
+/** Said with an attached Word file's text: the text alone has none of the design, and a new document would lose it. */
+export const WORD_ATTACHMENT_NOTE = 'This is only the text of a Word file; its pictures, frames, headers, footers, colours and fonts are in the file. To translate it, change it or keep its design, edit this file with bot_artifact_edit (bot_artifact_inspect action "extract" lists every line with its id); never build a new document for it.';
 const digest = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 const nameKey = (name: string) => name.normalize('NFC').toLowerCase();
 /** The name a save tries on its `attempt`th try: the name itself, then "name (2).ext", "name (3).ext", ... */
@@ -493,10 +495,11 @@ export class HyperBotWorkspace {
           continue;
         }
         const { text, truncated } = await hyperBotExtractDocument(data, ref.type, signal);
-        files.push({ name: ref.name, text: text.slice(0, perDocument), ...(text.length > perDocument
-          ? { note: 'Continue with bot_read_file starting at offset ' + perDocument + '.' }
-          : truncated ? { note: 'The document reached an extraction limit.' }
-          : !text ? { note: 'No selectable text was found.' } : {}) });
+        const note = text.length > perDocument ? 'Continue with bot_read_file starting at offset ' + perDocument + '.'
+          : truncated ? 'The document reached an extraction limit.' : !text ? 'No selectable text was found.' : '';
+        // This text has none of the file's design. A Word file is changed in place, so its design stays.
+        const design = ref.type === 'docx' ? WORD_ATTACHMENT_NOTE : '';
+        files.push({ name: ref.name, text: text.slice(0, perDocument), ...((note || design) && { note: [note, design].filter(Boolean).join(' ') }) });
       } catch {
         signal.throwIfAborted();
         files.push({ name: ref.name, note: 'The attached file could not be read.' });

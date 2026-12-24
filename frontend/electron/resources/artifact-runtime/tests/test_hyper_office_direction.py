@@ -303,6 +303,91 @@ def test_rewritten_blocks_judge_a_mixed_line_by_the_finished_part(tmp_path):
     assert _bidi(_text_paragraphs(out)["Microsoft הודיעה היום על גרסה חדשה."]) is True
 
 
+def test_rewritten_number_lines_follow_the_translated_part(tmp_path):
+    # W-design: a letter translated line by line into Hebrew left its phone lines left to right,
+    # on the other side of the page from the Hebrew text around them.
+    doc = Document()
+    doc.add_paragraph("Thank you for visiting our garden design studio last week.")
+    doc.add_paragraph("PHONE NUMBER")
+    doc.add_paragraph("03-5550100")
+    doc.add_paragraph("Kind regards,")
+    source = tmp_path / "english.docx"
+    doc.save(source)
+    blocks = hyper_office_blocks(source, kind="docx")
+    translation = {
+        "Thank you for visiting our garden design studio last week.": "תודה שביקרת בסטודיו שלנו בשבוע שעבר.",
+        "PHONE NUMBER": "04-5550123",
+        "03-5550100": "03 555 0145",
+        "Kind regards,": "בברכה,",
+    }
+    out = tmp_path / "hebrew.docx"
+    hyper_apply_office_blocks(
+        source,
+        {
+            "source_sha256": blocks["source_sha256"],
+            "edits": [{"id": b["id"], "text": translation[b["text"]]} for b in blocks["blocks"]],
+        },
+        out,
+        kind="docx",
+    )
+    lines = _text_paragraphs(out)
+    assert _bidi(lines["04-5550123"]) is True
+    assert _bidi(lines["03 555 0145"]) is True
+    # In an English letter the same number lines stay left to right.
+    english = tmp_path / "english-out.docx"
+    hyper_apply_office_blocks(
+        source,
+        {
+            "source_sha256": blocks["source_sha256"],
+            "edits": [
+                {"id": b["id"], "text": "04-5550123"}
+                for b in blocks["blocks"]
+                if b["text"] == "PHONE NUMBER"
+            ],
+        },
+        english,
+        kind="docx",
+    )
+    assert not _bidi(_text_paragraphs(english)["04-5550123"])
+
+
+def test_unchanged_number_lines_and_a_digits_only_footer_follow_the_translation(tmp_path):
+    # W-design review: a phone number sent back as it was, and a footer with only digits, stayed
+    # left to right in a letter translated into Hebrew line by line.
+    doc = Document()
+    doc.add_paragraph("Thank you for visiting our garden design studio last week.")
+    doc.add_paragraph("03-5550100")
+    doc.add_paragraph("2025")
+    doc.sections[0].footer.paragraphs[0].text = "07-1234567"
+    source = tmp_path / "english.docx"
+    doc.save(source)
+    blocks = hyper_office_blocks(source, kind="docx")
+    translation = {
+        "Thank you for visiting our garden design studio last week.": "תודה שביקרת בסטודיו שלנו בשבוע שעבר.",
+        "03-5550100": "03-5550100",
+        "2025": "999",
+        "07-1234567": "888",
+    }
+    out = tmp_path / "hebrew.docx"
+    result = hyper_apply_office_blocks(
+        source,
+        {
+            "source_sha256": blocks["source_sha256"],
+            "edits": [{"id": b["id"], "text": translation[b["text"]]} for b in blocks["blocks"]],
+        },
+        out,
+        kind="docx",
+    )
+    lines = _text_paragraphs(out)
+    assert _bidi(lines["03-5550100"]) is True
+    assert _bidi(lines["999"]) is True
+    footer = _paragraphs(_part(out, "word/footer1.xml"))
+    assert [_bidi(p) for p in footer] == [True]
+    # The unchanged line is not reported as changed.
+    unchanged = next(b["id"] for b in blocks["blocks"] if b["text"] == "03-5550100")
+    assert unchanged not in result["changed_blocks"]
+
+
 def _hebrew_document(path, run_properties, paragraph_properties="<w:bidi/>", styles=""):
     doc = Document()
     doc.add_paragraph("PLACEHOLDER")
