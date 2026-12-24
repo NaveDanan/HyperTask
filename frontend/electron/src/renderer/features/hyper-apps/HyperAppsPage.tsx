@@ -31,6 +31,7 @@ import type { HyperTheatreWorldId } from '@shared/HyperTheatre/HyperTheatreContr
 import { HyperAppAccessPanel } from './capabilities/HyperAppAccessPanel';
 import { hyperAppTakeOpen, useHyperAppOpenRequest } from './capabilities/HyperAppOpenRequest';
 import { showToast } from '@/ui';
+import { useWorkspaceStore } from '@/features/sidebar/stores/workspace-store';
 import './HyperApps.css';
 import './HyperAppOffice.css';
 import './HyperAppResources.css';
@@ -90,7 +91,13 @@ function HyperAppWorkspace({ prefix, workspaceId }: { prefix: string; workspaceI
   useEffect(() => {
     if (!opening) return;
     const request = hyperAppTakeOpen();
-    if (!request || request.workspaceId !== workspaceId || active?.app.id === request.appId) return;
+    if (!request || active?.app.id === request.appId) return;
+    if (request.workspaceId !== workspaceId) {
+      // Opening it would mean leaving this workspace: say where it is instead.
+      const name = useWorkspaceStore.getState().workspaces.find(item => item.workspaceId === request.workspaceId)?.name;
+      showToast({ type: 'warning', message: name ? tr('hyperApps.access.otherWorkspace', { namedArgs: { workspace: name } }) : tr('hyperApps.access.otherWorkspaceUnnamed') });
+      return;
+    }
     if (active && studioDirty.current) { showToast({ type: 'error', message: tr('hyperApps.access.openBlocked') }); return; }
     const found = hyperReadShelf(prefix).apps.find(item => item.id === request.appId);
     if (!found) { showToast({ type: 'warning', message: tr('hyperApps.access.removed') }); return; }

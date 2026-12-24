@@ -29,7 +29,7 @@ const contract = hyperAppContract({
     'test.slow': { args: n, timeoutMs: 60 }, 'test.forever': { args: n, timeoutMs: 0 },
     'test.bytes': { args: z.strictObject({ data: hyperAppBytes(1000), copy: z.boolean().optional() }) },
     'test.simulate': { args: n }, 'test.refuse': { args: n },
-    'test.small': { args: z.strictObject({ text: z.string() }), jsonBytes: 40 }, 'test.wait': { args: z.strictObject({ text: z.string() }) },
+    'test.small': { args: z.strictObject({ text: z.string() }), jsonBytes: 40 }, 'test.shared': { args: n }, 'test.wait': { args: z.strictObject({ text: z.string() }) },
   },
   manifest: [], prompt: '', mock: {} as never,
 });
@@ -46,6 +46,7 @@ const module = hyperAppMain(contract, () => ({
     'test.forever': handler(() => once()),
     'test.bytes': handler('silent'),
     'test.small': handler('silent'),
+    'test.shared': handler(() => ({ ask: 'every', card, share: 'download' })),
     'test.wait': handler(() => once()),
     'test.simulate': handler(() => once(), { draft: () => 'simulated', preview: () => 'simulated' }),
     'test.refuse': handler(() => once(), { preview: 'refuse' }),
@@ -140,6 +141,19 @@ describe('permission', () => {
     const second = call(session, 'test.once');
     await answer(session, 'allow', sender, 1);
     expect(await second).toMatchObject({ ok: true });
+  });
+
+  it('shows one card for parallel every-time calls that share a key, and stores nothing', async () => {
+    const session = await open();
+    const calls = [call(session, 'test.shared'), call(session, 'test.shared'), call(session, 'test.shared')];
+    await answer(session, 'allow');
+    for (const reply of await Promise.all(calls)) expect(reply).toMatchObject({ ok: true, value: 'done' });
+    expect(sender.asks()).toHaveLength(1);
+    // Nothing stored: the next call asks again.
+    const later = call(session, 'test.shared');
+    await answer(session, 'deny', sender, 1);
+    expect(await later).toEqual({ ok: false, error: 'denied' });
+    expect(existsSync(path.join(appDir(), 'grants.json'))).toBe(false);
   });
 
   it('asks for every call when the need is every, and passes the third answer on', async () => {

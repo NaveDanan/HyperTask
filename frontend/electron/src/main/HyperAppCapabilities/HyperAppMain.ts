@@ -14,11 +14,12 @@ export type { HyperAppCard, HyperAppMode, HyperAppPanelRow, HyperAppText };
  * - `every`: ask for each call.
  * `gesture.on`: `call` requires the click for every call, `prompt` only when a question would be shown.
  * `prepared` is handed to `run` unchanged (for example what the card showed).
+ * `share` (every only): calls waiting with the same key share one open card and its answer; nothing is stored.
  */
 export type HyperAppNeed =
   | { ask: 'never'; gesture: { ms: number; on: 'call' }; prepared?: unknown }
   | ({ card: HyperAppCard; prepared?: unknown; gesture?: { ms: number; on: 'call' | 'prompt' } }
-    & ({ ask: 'once'; grant: string; label: HyperAppText } | { ask: 'every' }));
+    & ({ ask: 'once'; grant: string; label: HyperAppText } | { ask: 'every'; share?: string }));
 
 /** Where one app keeps its state. `key` is `<workspace hash>/<appId>`. */
 export interface HyperAppStore {

@@ -652,3 +652,17 @@ it('offers Access while the app is being edited', async () => {
     expect([...container.querySelectorAll('header button')].some(button => button.textContent === 'Access')).toBe(true);
   } finally { act(() => root.unmount()); }
 });
+
+it('says which workspace holds an app a notification asked to open', async () => {
+  const { toast } = await import('sonner');
+  const warning = vi.spyOn(toast, 'warning');
+  const { hyperAppRequestOpen } = await import('./capabilities/HyperAppOpenRequest');
+  const { useWorkspaceStore } = await import('@/features/sidebar/stores/workspace-store');
+  useWorkspaceStore.setState({ workspaces: [{ workspaceId: 'B', name: 'Family' }] as never });
+  const { root, workspace } = mountBuilder();
+  try {
+    workspace('A'); await settle();
+    act(() => hyperAppRequestOpen({ appId: crypto.randomUUID(), workspaceId: 'B' })); await settle();
+    expect(warning).toHaveBeenCalledWith('This app is in the Family workspace. Switch to it to open the app.', expect.anything());
+  } finally { act(() => root.unmount()); warning.mockRestore(); useWorkspaceStore.setState({ workspaces: [] }); }
+});

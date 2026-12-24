@@ -97,6 +97,19 @@ describe('HyperAppForwarder', () => {
     expect(t.replies()).toEqual([{ version: 1, channel: t.channel, id: req.id, ok: true, value: { echo: { name: 'a.txt', data: null, empty: [null] } } }]);
   });
 
+  it('names the call its progress belongs to, so the bar can cancel it', async () => {
+    const pending = deferred<HyperAppCapabilityResult>();
+    const t = setup({ handle: op => op.op === 'call' ? pending.promise : undefined });
+    const asked = request('files.save');
+    const running = t.forwarder.call(asked);
+    await flush();
+    t.emit({ type: 'progress', session: 's1', id: asked.id, fraction: 0.5, label: { key: 'hyperApps.access.sending' } });
+    expect(t.onState.mock.calls.at(-1)![0].progress).toEqual({ id: asked.id, fraction: 0.5, label: { key: 'hyperApps.access.sending' } });
+    t.forwarder.cancel(asked.id);
+    expect(t.ops('cancel')).toEqual([{ op: 'cancel', session: 's1', id: asked.id }]);
+    pending.resolve({ ok: false, error: 'cancelled' }); await running;
+  });
+
   it('shows a large upload in the bar and clears it when done', async () => {
     const t = setup({ slice: 4 });
     await t.forwarder.call(request('files.save', { data: new Blob(['x'.repeat(20)]) }));
@@ -255,7 +268,7 @@ describe('HyperAppForwarder', () => {
     t.emit({ type: 'progress', session: 's1', id: req.id, data: { words: 3 } });
     expect(t.post).toHaveBeenLastCalledWith({ type: 'hyper-event', channel: t.channel, event: 'progress', id: req.id, data: { words: 3 } });
     t.emit({ type: 'progress', session: 's1', id: req.id, label: { key: 'hyperApps.access.receiving' }, fraction: 0.5 });
-    expect(t.onState).toHaveBeenLastCalledWith({ ask: undefined, progress: { label: { key: 'hyperApps.access.receiving' }, fraction: 0.5 } });
+    expect(t.onState).toHaveBeenLastCalledWith({ ask: undefined, progress: { id: req.id, label: { key: 'hyperApps.access.receiving' }, fraction: 0.5 } });
     const posts = t.post.mock.calls.length;
     t.emit({ type: 'progress', session: 's1', id: 'unknown', data: 1 });
     t.emit({ type: 'event', session: 's1', event: 'theme', data: 'dark' });

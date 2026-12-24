@@ -453,7 +453,9 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
           if (need.gesture?.on === 'call' && !gestureOk(need.gesture.ms)) throw new HyperAppError('needsClick');
         } else {
           if (need.gesture && !gestureOk(need.gesture.ms)) throw new HyperAppError('needsClick');
-          const answer = await ask(session, need.card, need.ask === 'once' ? need.grant : undefined, signal);
+          // A once card is shared by its grant; an every card only when the capability names a share key (kept apart from grants).
+          const shareKey = need.ask === 'once' ? need.grant : need.share === undefined ? undefined : 'share\u0000' + need.share;
+          const answer = await ask(session, need.card, shareKey, signal);
           signal.throwIfAborted();
           if (answer === 'dismiss') throw new HyperAppError('denied');
           if (need.ask === 'once' && (answer === 'allow' || answer === 'deny')) {

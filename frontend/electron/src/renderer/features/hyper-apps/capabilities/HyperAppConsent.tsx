@@ -10,8 +10,10 @@ import './HyperAppCapabilities.css';
  * cover nor imitate it. Its buttons ignore presses for a moment after it appears, so a click meant for the app
  * cannot answer it.
  */
-export function HyperAppConsent({ appName, state, answer }: {
+export function HyperAppConsent({ appName, state, answer, cancel }: {
   appName: string; state: HyperAppForwarderState; answer: (value: 'allow' | 'deny' | 'other' | 'dismiss') => void;
+  /** Stops the call in progress (a long download or upload), as the app's own cancel would. */
+  cancel?: (id: string) => void;
 }) {
   const { tr } = useTr();
   const locale = useI18nStore(s => s.locale);
@@ -30,6 +32,7 @@ export function HyperAppConsent({ appName, state, answer }: {
     return <div className="ha-cap-bar" role="status" dir={dir} lang={locale}>
       <span className="grow">{hyperAppText(tr, state.progress!.label)}</span>
       {fraction !== undefined && <progress max={1} value={Math.max(0, Math.min(1, fraction))} aria-label={hyperAppText(tr, state.progress!.label)} />}
+      {cancel && <button onClick={() => cancel(state.progress!.id)}>{tr('hyperApps.cancel')}</button>}
     </div>;
   }
   const card = ask.card;
