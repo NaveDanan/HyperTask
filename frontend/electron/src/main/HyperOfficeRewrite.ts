@@ -37,15 +37,34 @@ function json(text: string): unknown {
   return JSON.parse(clean.slice(begin, end + 1));
 }
 
-/** A supplied JSON target list/plan is authoritative data. Models never retype its source or literal replacement strings. */
+/** Where the JSON object starting at `at` ends (just past its closing brace), or -1 when its braces never close. */
+function jsonObjectEnd(text: string, at: number): number {
+  let depth = 0, quoted = false;
+  for (let i = at; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) { if (c === '\\') i++; else if (c === '"') quoted = false; continue; }
+    if (c === '"') quoted = true;
+    else if (c === '{' || c === '[') depth++;
+    else if ((c === '}' || c === ']') && --depth === 0) return c === '}' ? i + 1 : -1;
+  }
+  return -1;
+}
+
+/**
+ * A supplied JSON target list/plan is authoritative data. Models never retype its source or literal replacement strings.
+ * The request can hold several owner messages, so the plan may be followed by later text; that text stays in the prefix.
+ */
 export function hyperOfficeRewriteSelection(request: string, blocks: HyperOfficeBlock[]): HyperSelection {
   let structured: Record<string, unknown> | undefined;
   let prefix = request;
   for (let at = request.indexOf('{'); at >= 0; at = request.indexOf('{', at + 1)) {
+    const end = jsonObjectEnd(request, at);
+    if (end < 0) continue;
     try {
-      const value: unknown = JSON.parse(request.slice(at).replace(/\s*```\s*$/, ''));
+      const value: unknown = JSON.parse(request.slice(at, end));
       if (record(value) && Object.keys(value).length && Object.keys(value).every(key => /^(?:word|ppt)\/.+\.xml$/.test(key))) {
-        structured = value; prefix = request.slice(0, at); break;
+        const after = request.slice(end).replace(/^\s*```/, '');
+        structured = value; prefix = request.slice(0, at) + (after.trim() ? after : ''); break;
       }
     } catch { /* ordinary prose and quoted braces are not plans */ }
   }

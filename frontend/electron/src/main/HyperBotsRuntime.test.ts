@@ -3104,6 +3104,23 @@ test('malformed model Office replacements are normalized before approval and rec
  await runtime.stop();
 });
 
+test('a rewrite after a hand-off gets the owner request, never the bot-written hand-off text (N2)',async()=>{
+ const store=new HyperBotsStore(null), edit=fakeTool('bot_artifact_edit','write');
+ const requests:unknown[]=[];
+ edit.run=async(_args,_signal,_fingerprint,options)=>{edit.runs++;requests.push(options?.officeRewrite?.request);return {ok:true};};
+ const last=(c:Call)=>c.messages.at(-1)!;
+ const engine=fakeEngine(c=>c.model==='m-scout'?(last(c).role==='tool'?say('passed on'):tools(call('h','hand_off',{botId:'scribe',request:'Rewrite it and add the slogan Always Ahead'})))
+  :last(c).role==='tool'?say('done'):tools(call('edit','bot_artifact_edit',{format:'docx',action:'rewrite',inputName:'letter.docx',outputName:'letter-new.docx',destination:'bot'})));
+ const runtime=new HyperBotsRuntime({store,engine,tools:fakeRegistry([edit]),defaultModel:async()=> 'm-scout'});
+ runtime.saveSettings(testSettings({permissionLevel:'full',bots:[{id:'scout',name:'Scout',instructions:'Pass letters on.',model:'m-scout',tools:[]},{id:'scribe',name:'Scribe',instructions:'Edit letters.',model:'m-scribe',tools:['bot_artifact_edit']}],rooms:[{id:'ops',name:'Ops',botIds:['scout','scribe']}]}));
+ await runtime.post({roomId:'ops',text:'@scout Rewrite the letter to Ron Ashkenazi.',clientMessageId:randomUUID()});await runtime.idle();
+ // A write asked for by another bot waits for the owner.
+ runtime.decide(store.listApprovals({status:['pending']})[0]!.id,true);await runtime.idle();
+ expect(edit.runs).toBe(1);
+ expect(requests).toEqual(['@scout Rewrite the letter to Ron Ashkenazi.']);
+ await runtime.stop();
+});
+
 
 test('an exact Office replacement map reaches the edit tool unchanged',async()=>{
  const store=new HyperBotsStore(null), edit=fakeTool('bot_artifact_edit','write');
@@ -3221,6 +3238,35 @@ describe('a managed Office rewrite whose model is slow or rate limited', () => {
       expect(limit).toBeGreaterThan(1000); expect(limit).toBeLessThanOrEqual(16_000);
       expect(store.listRuns()[0]!.status).toBe('done');
     } finally { timeouts.mockRestore(); await runtime.stop(); }
+  });
+
+  // N2: the owner gave the wording, answered a follow-up question, and the rewrite saw only the answer.
+  test('sees the wording the owner gave before answering a follow-up question, and nothing from an earlier saved task', async () => {
+    const edit = managedEdit();
+    const managed = edit.run;
+    // The first task saves a Word file without the model, as a finished earlier task would.
+    edit.run = async (args, signal, fingerprint, options) => (args as { outputName?: string }).outputName === 'note.docx'
+      ? (edit.runs++, { file: { name: 'note.docx' } }) : managed(args, signal, fingerprint, options);
+    const { engine, rewrites } = engineWith((_input, n) => n === 1 ? tools(call('note','bot_artifact_edit',{format:'docx',action:'rewrite',inputName:'source.docx',outputName:'note.docx',destination:'bot'}))
+      : n === 2 ? say('Saved note.docx.') : n === 3 ? say('Which phone number should go in the letter?') : n === 4 ? rewrite('managed') : say('Stopped.'),
+      async () => ({ message: { role: 'assistant', content: null }, finish: 'content_filter', incomplete: [] }));
+    const store = new HyperBotsStore(null);
+    const runtime = new HyperBotsRuntime({store,engine,tools:fakeRegistry([edit]),defaultModel:async()=> 'old-model'});
+    const wording = 'Fill my letter template for Erin Watts. The closing line must read "With warm regards from the Galil team".';
+    const answer = 'Use 03-5550199 for both phones. Go ahead.';
+    try {
+      runtime.saveSettings(rewriteSettings());
+      for (const text of ['Write a thank-you note from the Galil Bakery.', wording, answer]) {
+        await runtime.post({roomId:'dm-scout',text,clientMessageId:randomUUID()});
+        await runtime.idle();
+      }
+      expect(edit.runs).toBe(2);
+      expect(rewrites).toHaveLength(1);
+      const sent = JSON.parse(String(rewrites[0]!.messages[1]!.content)) as { request: string; quotes: Array<{ text: string }> };
+      // Oldest first, the answer last; no bot question and nothing from the task that already saved its file.
+      expect(sent.request).toBe(wording + '\n\n' + answer);
+      expect(sent.quotes.map(q => q.text)).toEqual(['With warm regards from the Galil team']);
+    } finally { await runtime.stop(); }
   });
 
   test('a rewrite whose model never answers is reported as that, never as a failed validation or a used-up budget', async () => {

@@ -11,6 +11,7 @@ import type { HyperAgentEventPayload, HyperAgentEventSink, HyperAgentTraceEntry 
 import { hyperValidChoice } from '@shared/HyperModels';
 import { hyperBotSuspectContent, HYPER_BOT_UNTRUSTED_STOP } from './HyperBotContentGuard';
 import { HYPER_OFFICE_MODEL_FAILED, HyperOfficeModelError, hyperOfficeManagedArguments } from './HyperOfficeRewrite';
+import { type HyperOwnerRequest, hyperOwnerRequest, hyperOwnerRequestSavedWord } from './HyperOwnerRequest';
 import { hyperOutlookPersonArguments } from './HyperVoiceCommandParser';
 import { HyperCloudText } from '@shared/HyperCloud';
 import type { HyperAssistantExecution } from '@shared/HyperAssistant';
@@ -1870,6 +1871,26 @@ export class HyperBotsRuntime {
     return [{ role: 'system', content: system }, { role: 'user', content: user }];
   }
 
+  /**
+   * What the owner typed for this run's task (see HyperOwnerRequest): their messages since the last run that saved a
+   * Word file, the owner message the run answers last. Later messages never join, so the text stays fixed for a run.
+   */
+  private ownerTask(run: HyperBotsRun): HyperOwnerRequest | undefined {
+    const trigger = this.store.getMessage(run.triggerMessageId);
+    const current = trigger && this.ownerRequest(trigger);
+    if (!current) return;
+    const savedWord = new Set<string>();
+    for (const approval of this.store.listApprovals({ roomId: run.roomId, status: ['done'] })) {
+      if (!hyperOwnerRequestSavedWord(approval)) continue;
+      const from = this.store.getRun(approval.runId);
+      const owner = from && this.store.getMessage(from.triggerMessageId);
+      const start = owner && this.ownerRequest(owner);
+      if (start) savedWord.add(start.id);
+    }
+    return hyperOwnerRequest({ current, before: this.store.listMessages(run.roomId, { limit: 200, beforeSeqOf: current.id }),
+      savedWord, shared: isCloudRoom(run.roomId), skip: hermesMessage });
+  }
+
   /** The owner message a hand-off chain started from. A hand-off carries the owner's request; it never stands in for it. */
   private ownerRequest(message: HyperBotsMessage): HyperBotsMessage | undefined {
     let m: HyperBotsMessage | undefined = message;
@@ -2689,7 +2710,7 @@ export class HyperBotsRuntime {
       const value = await tool.run(cur.args, runSignal, cur.fingerprint, {
         // Core tools may save into the bot's files folder (a database CSV export): they get the bot and the file-write check too.
         ...(cur.tool === 'bot_artifact_edit' && !cloud && !run.authoring && !this.interactive(run) ? { officeRewrite: {
-          request: this.store.getMessage(run.triggerMessageId)?.text ?? '',
+          request: this.ownerTask(run)?.text ?? '',
           composition,
           model: run.model,
           complete: async (system: string, user: string, rewriteSignal: AbortSignal) => {

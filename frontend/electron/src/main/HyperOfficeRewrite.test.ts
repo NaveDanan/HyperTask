@@ -99,6 +99,17 @@ describe('authoritative Office rewrite selections',()=>{
   it('refuses a target absent from the source instead of silently publishing a partial document',()=>{
     expect(()=>hyperOfficeRewriteSelection(JSON.stringify({'word/document.xml':['Missing passage']}),blocks)).toThrow('absent');
   });
+  // N2: the request holds every owner message of the task, so a target list from an earlier message is followed by later ones.
+  it('reads a target list from an earlier owner message and keeps the later messages as the request',()=>{
+    const plan='Use this list:\n```json\n'+JSON.stringify({'word/document.xml':{'paragraph':'review'}})+'\n```';
+    const fenced=hyperOfficeRewriteSelection(plan,blocks);
+    expect(fenced.prefix).toBe('Use this list:\n```json\n');
+    const result=hyperOfficeRewriteSelection(plan+'\n\nKeep "Shared title" as it is. Go ahead.',blocks);
+    expect(result.structured).toBe(true);
+    expect(result.literal.get(blocks[1].id)).toBe('A review about Shared title.');
+    expect(result.prefix).toBe('Use this list:\n```json\n\n\nKeep "Shared title" as it is. Go ahead.');
+    expect(result.quotes).toEqual([{id:'q0',text:'Shared title'}]);
+  });
   it('indexes exact quoted titles for literal references',()=>{
     const result=hyperOfficeRewriteSelection('Set title to "Rafael CPD holder acceptance review". Rewrite: '+JSON.stringify({'word/document.xml':['Shared title']}),blocks);
     expect(result.quotes).toEqual([{id:'q0',text:'Rafael CPD holder acceptance review'}]);
