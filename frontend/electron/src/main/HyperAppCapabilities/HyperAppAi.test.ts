@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HyperAppCapabilityEvent } from '@shared/HyperAppCapabilities/HyperAppCapability';
-import { HYPER_APP_AI_LIMITS } from '@shared/HyperAppCapabilities/HyperAppAiContract';
+import { HYPER_APP_AI_LIMITS, type HyperAppAiShape } from '@shared/HyperAppCapabilities/HyperAppAiContract';
 import type { HyperAgentSample, HyperAgentSampleInput } from '../HyperAgentModel';
 import { HyperAppAiBudget, hyperAppAiAnswer, hyperAppAiCoerce, hyperAppAiFindJson, hyperAppAiMain } from './HyperAppAi';
 import { createHyperAppHost, type HyperAppSender } from './HyperAppHost';
@@ -13,7 +13,7 @@ import type { HyperAppServices, HyperAppStore } from './HyperAppMain';
 
 describe('shaped replies', () => {
   it('fits values to the shape leniently and drops unknown fields', () => {
-    const shape = { vendor: 'text', total: 'number', paid: 'boolean', due: 'date', level: 'low|medium|high', lines: [{ item: 'text', amount: 'number' }] };
+    const shape: HyperAppAiShape = { vendor: 'text', total: 'number', paid: 'boolean', due: 'date', level: 'low|medium|high', lines: [{ item: 'text', amount: 'number' }] };
     expect(hyperAppAiCoerce(shape, {
       vendor: 'Acme', total: '$1,250.50', paid: 'yes', due: '2025-03-04T10:00:00Z', level: 'High', extra: 'x',
       lines: [{ item: 'Paper', amount: 3, note: 'n' }, { item: 7, amount: '2' }],
