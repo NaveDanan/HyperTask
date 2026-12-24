@@ -29,7 +29,7 @@ import unicodedata
 from bisect import bisect_left
 from dataclasses import dataclass
 from html import unescape
-from itertools import accumulate
+from itertools import accumulate, pairwise
 from xml.sax.saxutils import escape
 from zipfile import ZipFile
 
@@ -68,7 +68,6 @@ _PPR_ORDER = {
 }
 _CONTROL = re.compile(r"\x00(?:br|tab)\x00")
 _FONT_ATTRIBUTES = ("hAnsi", "hAnsiTheme", "cs", "cstheme")
-_WORD_BREAK = re.compile(r"\s|\x00(?:br|tab)\x00")
 
 
 def hyper_is_hebrew(char: str) -> bool:
@@ -687,10 +686,10 @@ def _in_word(line: str, at: int, other: int) -> bool:
     return char in "%$\u20ac\u20aa" and line[other].isdigit()
 
 
-def _joined_fonts(data, paragraph, nodes, texts, prefix, styles) -> dict[int, dict]:
-    """For each text joined to letters or digits that already showed right to left, so that they
-    make one word or number: its position in `nodes`, mapped to {whether the join is at the
-    text's end: that text's complex-script font}."""
+def _joined_fonts(data, paragraph, nodes, texts, prefix, styles) -> dict[int, list]:
+    """The complex-script fonts borrowed by text that makes one word or number with text that
+    already showed right to left (the "XX" of "20XX"): by position in `nodes`, (start, end,
+    font) ranges of that text's new characters."""
     ns = paragraph.tag.rsplit("}", 1)[0]
     separators = {
         ns + "}" + name
@@ -701,61 +700,66 @@ def _joined_fonts(data, paragraph, nodes, texts, prefix, styles) -> dict[int, di
         for node in _descendants(paragraph)
         if node.tag in separators and node.parent is not None and node.parent.tag == ns + "}r"
     )
-    written = [_CONTROL.sub(" ", text) for text, _, _ in texts]
-    line = [position for position, text in enumerate(written) if text]
-    whole = "".join(written)
-    ends = list(accumulate(len(written[position]) for position in line))
-    # Whether each text and the next are one word: letters or digits meet, and nothing between.
-    glued = [
-        _in_word(whole, end - 1, end)
-        and _in_word(whole, end, end - 1)
-        and bisect_left(breaks, nodes[left].start) == bisect_left(breaks, nodes[right].start)
-        for left, right, end in zip(line, line[1:], ends, strict=False)
-    ]
+    # A break inside new text becomes as many spaces, so that offsets stay the same.
+    written = [_CONTROL.sub(lambda match: " " * len(match[0]), text) for text, _, _ in texts]
     paragraph_props = _child(paragraph, "pPr", _W)
     paragraph_style = _direct(
         _Properties(data, paragraph_props, prefix, _PPR_ORDER, b"pPr")
     ).get("pStyle")
     donors = {}
-    for index, position in enumerate(line):
-        node = nodes[position]
+    for position, node in enumerate(nodes):
         if not any(_direction(char) == "r" or char.isdigit() for char in node.text):
             continue
         props = _Properties(data, _child(node.parent, "rPr", _W), prefix, _RPR_ORDER, b"rPr")
         direct = _direct(props)
         full = [direct] + styles.run_layers(direct.get("rStyle"), paragraph_style)
         if _first(full, "rtl", False) or _first(full, "cs", False):
-            donors[position] = (index, _font(full, "cs"))
-    fonts: dict[int, dict] = {}
-    for step in (1, -1):  # The text before comes first.
-        for index, font in donors.values():
-            while 0 <= index + step < len(line) and glued[min(index, index + step)]:
-                index += step
-                position = line[index]
-                if position in donors:
-                    break
-                fonts.setdefault(position, {}).setdefault(step < 0, font)
-                if _WORD_BREAK.search(written[position]):
-                    break
+            donors[position] = _font(full, "cs")
+    if not donors:
+        return {}
+    line = "".join(written)
+    owner = [position for position, text in enumerate(written) for _ in text]
+    offsets = list(accumulate((len(text) for text in written), initial=0))
+
+    def same_word(at: int) -> bool:
+        """Whether line[at - 1] and line[at] belong to one word or number."""
+        if not (_in_word(line, at - 1, at) and _in_word(line, at, at - 1)):
+            return False
+        left, right = owner[at - 1], owner[at]
+        return left == right or bisect_left(breaks, nodes[left].start) == bisect_left(
+            breaks, nodes[right].start
+        )
+
+    fonts: dict[int, list] = {}
+    start = 0
+    for end in range(1, len(line) + 1):
+        if end < len(line) and same_word(end):
+            continue
+        members = dict.fromkeys(owner[start:end])
+        font = next((donors[position] for position in members if position in donors), None)
+        if any(position in donors for position in members):
+            for position in members:
+                if position in donors:  # The text before comes first.
+                    font = donors[position]
+                    continue
+                low = max(start, offsets[position]) - offsets[position]
+                high = min(end, offsets[position + 1]) - offsets[position]
+                fonts.setdefault(position, []).append((low, high, font))
+        start = end
     return fonts
 
 
-def _join_font(pieces, font, from_end: bool) -> list:
-    """Give the Hebrew of the first (or last) word of a text's (class, text) pieces the class
-    ("joined", font); words apart from it keep their own font."""
-    text = "".join(part for _, part in pieces)
-    breaks = list(_WORD_BREAK.finditer(text))
-    low, high = 0, len(text)
-    if breaks and from_end:
-        low = breaks[-1].end()
-    elif breaks:
-        high = breaks[0].start()
+def _join_font(pieces, ranges) -> list:
+    """Give the Hebrew inside each (start, end, font) range of a text's (class, text) pieces the
+    class ("joined", font); words apart from it keep their own font."""
     result, at = [], 0
     for value, part in pieces:
-        cuts = sorted({0, len(part), *(c - at for c in (low, high) if 0 < c - at < len(part))})
-        for start, end in zip(cuts, cuts[1:], strict=False):
-            joined = value == "he" and low <= at + start < high
-            result.append((("joined", font) if joined else value, part[start:end]))
+        cuts = {0, len(part)}
+        cuts.update(c - at for low, high, _ in ranges for c in (low, high) if 0 < c - at < len(part))
+        for start, end in pairwise(sorted(cuts)):
+            found = next((font for low, high, font in ranges if low <= at + start < high), False)
+            joined = value == "he" and found is not False
+            result.append((("joined", found) if joined else value, part[start:end]))
         at += len(part)
     return result
 
@@ -987,10 +991,9 @@ def hyper_direction_patches(
         if word:
             _join_split_numbers(data, nodes, texts, segments, prefix, paragraph, styles)
             joins = _joined_fonts(data, paragraph, nodes, texts, prefix, styles)
-            for position, sides in joins.items():
+            for position, ranges in joins.items():
                 key = id(nodes[position])
-                for from_end in sorted(sides):
-                    segments[key] = _join_font(segments[key], sides[from_end], from_end)
+                segments[key] = _join_font(segments[key], ranges)
         runs: dict[int, object] = {}
         for node in nodes:
             if any(value != "keep" for value, _ in segments[id(node)]):

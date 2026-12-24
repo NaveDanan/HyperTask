@@ -1085,6 +1085,28 @@ def test_number_punctuation_stays_with_its_number(tmp_path, first, placeholder, 
     assert {_complex_fonts(run[4]) for run in result} == {("David", None)}
 
 
+@pytest.mark.parametrize(
+    ("runs", "found", "value", "number", "word"),
+    [
+        (_rtl_run("20") + _ARIAL % _text("XX,NAME"), "XX,NAME", "26,דנה", "26", "דנה"),
+        (_rtl_run("20") + _ARIAL % _text("XX(NAME)"), "XX(NAME)", "26(דנה)", "26", "דנה"),
+        (
+            _ARIAL % _text("NAME,20") + _rtl_run("XX שקלים"),
+            "NAME,20XX",
+            "דנה,2026",
+            "20",
+            "דנה",
+        ),
+    ],
+    ids=["comma", "bracket", "comma-before-number"],
+)
+def test_punctuation_inside_a_run_ends_the_word(tmp_path, runs, found, value, number, word):
+    result = _filled(tmp_path, runs, {found: value})
+    fonts = [(text, _complex_fonts(rpr)) for text, *_, rpr in result]
+    assert {font for text, font in fonts if number in text} == {("David", None)}
+    assert {font for text, font in fonts if word in text} == {("Arial", None)}
+
+
 def test_rest_of_a_number_over_several_runs_takes_its_font(tmp_path):
     runs = _rtl_run("20") + _ARIAL % _text("X") + _ARIAL % _text("X")
     result = _filled(tmp_path, runs, {"XX": "26"})
