@@ -33,10 +33,20 @@ texts are at the end of this file.
 | iconv-lite, safer-buffer | MIT | Copyright (c) 2011 Alexander Shtuchkin; Copyright (c) 2018 Nikita Skovoroda <chalkerx@gmail.com> |
 | clone | MIT | Copyright © 2011-2015 Paul Vorbach <paul@vorba.ch> |
 | deep-equal | MIT | Copyright (c) 2012, 2013, 2014 James Halliday <mail@substack.net>, 2009 Thomas Robinson <280north.com> |
-| Helpers used by deep-equal: is-arguments, is-date-object, is-regex, object-is, object-keys, regexp.prototype.flags, define-properties, call-bind, get-intrinsic, has-symbols | MIT | Copyright (c) Jordan Harband |
+| Helpers used by deep-equal: is-arguments, is-regex, object-is | MIT | Copyright (c) 2014 Jordan Harband |
+| is-date-object | MIT | Copyright (c) 2015 Jordan Harband |
+| object-keys | MIT | Copyright (C) 2013 Jordan Harband |
+| regexp.prototype.flags | MIT | Copyright (C) 2014 Jordan Harband |
+| define-properties | MIT | Copyright (C) 2015 Jordan Harband |
+| call-bind, get-intrinsic | MIT | Copyright (c) 2020 Jordan Harband |
+| has-symbols | MIT | Copyright (c) 2016 Jordan Harband |
+| has | MIT | Copyright (c) 2013 Thiago de Arruda |
 | function-bind | MIT | Copyright (c) 2013 Raynos. |
+| HarfBuzz code ported into fontkit's shapers (fallback mark positioning, Arabic and Indic shaping) | HarfBuzz "Old MIT" licence | Copyright © 2010,2012 Google, Inc. (Arabic); Copyright © 2011,2012 Google, Inc. (Indic, fallback) |
+| Unicode Character Database data (from ArabicShaping.txt, DerivedCoreProperties.txt and the other files behind unicode-properties) | Unicode License V3 | Copyright © 1991-2026 Unicode, Inc. |
 | buffer, with base64-js and ieee754 | MIT; base64-js MIT; ieee754 BSD-3-Clause | Copyright (c) Feross Aboukhadijeh, and other contributors.; Copyright (c) 2014 Jameson Little; Copyright 2008 Fair Oaks Labs, Inc. |
 | Node.js `events`, `util`, `stream` (readable-stream), `string_decoder` and `process` browser polyfills (rollup-plugin-node-builtins) | MIT; `inherits` shim ISC | Copyright Node.js contributors; Copyright Joyent, Inc. and other Node contributors; Copyright (c) 2013 Roman Shtylman (process); Copyright (c) Isaac Z. Schlueter (inherits) |
+| browser-process-hrtime (in the `process` polyfill) | BSD-2-Clause | Copyright 2014 kumavis |
 
 ## pdf-lib 1.17.1
 
@@ -683,3 +693,91 @@ IN THE SOFTWARE.
    limitations under the License.
 ```
 
+
+## browser-process-hrtime license (BSD-2-Clause, browser-process-hrtime 1.0.0 LICENSE, verbatim)
+
+```text
+Copyright 2014 kumavis
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+## HarfBuzz license (header of hb-ot-shape-complex-arabic.cc, HarfBuzz 1.4.2, verbatim)
+
+```text
+Copyright © 2010,2012  Google, Inc.
+
+ This is part of HarfBuzz, a text shaping library.
+
+Permission is hereby granted, without written agreement and without
+license or royalty fees, to use, copy, modify, and distribute this
+software and its documentation for any purpose, provided that the
+above copyright notice and the following two paragraphs appear in
+all copies of this software.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE TO ANY PARTY FOR
+DIRECT, INDIRECT, SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES
+ARISING OUT OF THE USE OF THIS SOFTWARE AND ITS DOCUMENTATION, EVEN
+IF THE COPYRIGHT HOLDER HAS BEEN ADVISED OF THE POSSIBILITY OF SUCH
+DAMAGE.
+
+THE COPYRIGHT HOLDER SPECIFICALLY DISCLAIMS ANY WARRANTIES, INCLUDING,
+BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS FOR A PARTICULAR PURPOSE.  THE SOFTWARE PROVIDED HEREUNDER IS
+ON AN "AS IS" BASIS, AND THE COPYRIGHT HOLDER HAS NO OBLIGATION TO
+PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
+
+Google Author(s): Behdad Esfahbod
+```
+
+hb-ot-shape-complex-indic.cc and hb-ot-shape-fallback.cc carry the same notice with "Copyright © 2011,2012  Google, Inc.".
+
+## Unicode License V3 (https://www.unicode.org/license.txt, verbatim)
+
+```text
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2026 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+```

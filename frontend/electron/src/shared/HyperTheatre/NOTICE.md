@@ -40,7 +40,8 @@ Babel's own build inlines these libraries and data into `babel.js`. The versions
 | regjsparser | BSD-2-Clause | Copyright (c) Julian Viereck and Contributors, All Rights Reserved. |
 | Node.js polyfills from rollup-plugin-polyfill-node: `path` and `util` (from Node.js) | MIT | Copyright (c) 2020 Fred K. Schott; Copyright (c) 2019 these people; Copyright Joyent, Inc. and other Node contributors. |
 | `process` polyfill (process-es6) | MIT | Copyright (c) 2013 Roman Shtylman <shtylman@gmail.com> |
-| `buffer` polyfill (buffer-es6), with base64-js and ieee754 | MIT; base64-js MIT; ieee754 BSD-3-Clause | Copyright (c) Feross Aboukhadijeh, and other contributors.; Copyright (c) 2014 Jameson Little; Copyright (c) 2008, Fair Oaks Labs, Inc. |
+| browser-process-hrtime (in the `process` polyfill) | BSD-2-Clause | Copyright 2014 kumavis |
+| `buffer` polyfill (buffer-es6), with base64-js, ieee754 and isarray | MIT; base64-js MIT; ieee754 BSD-3-Clause; isarray MIT | Copyright (c) Feross Aboukhadijeh, and other contributors.; Copyright (c) 2014 Jameson Little; Copyright (c) 2008, Fair Oaks Labs, Inc.; Copyright (c) 2013 Julian Gruber <julian@juliangruber.com> |
 
 The MIT entries above are each licensed under the [MIT license text](#mit-license-text-for-the-libraries-inside-babeljs) below, with their own copyright line. The other license texts follow it.
 
@@ -313,6 +314,7 @@ Copyright Mathias Bynens <https://mathiasbynens.be/>
 Copyright 2014-2020 Benjamin Tan <https://ofcr.se/>
 Copyright Joyent, Inc. and other Node contributors.
 Copyright (c) 2013 Roman Shtylman <shtylman@gmail.com>
+Copyright (c) 2013 Julian Gruber <julian@juliangruber.com>
 Copyright (c) 2014 Jameson Little
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of
@@ -778,3 +780,17 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ## caniuse-lite data (CC BY 4.0)
 
 `babel.js` contains browser data from caniuse-lite (https://github.com/browserslist/caniuse-lite, by Ben Briggs), a packed form of the Can I use database (https://caniuse.com) by Alexis Deveria. Babel embeds only the agents, browsers and browser-version tables, in its own minified layout. The data is licensed under the Creative Commons Attribution 4.0 International license, https://creativecommons.org/licenses/by/4.0/, and is provided as is, without warranties.
+
+## browser-process-hrtime license (BSD-2-Clause, browser-process-hrtime 1.0.0 LICENSE, verbatim)
+
+```text
+Copyright 2014 kumavis
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
