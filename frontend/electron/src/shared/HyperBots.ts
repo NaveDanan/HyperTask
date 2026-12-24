@@ -550,6 +550,8 @@ export interface HyperBotsMessage {
  * the line id and its text. `designSource`: the original whose design it was compared with. `unchecked`: the file
  * check could not run.
  */
+/** File checks one message keeps: one per file it hands over (128 attachments, 12 links) and per attached file left unedited. */
+export const HYPER_BOTS_FILE_CHECKS_MAX = 200;
 export interface HyperBotsFileCheck {
   name: string; digest: string; projectId?: string;
   faults: { code: string; block?: string; text?: string; value?: string }[];

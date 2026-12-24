@@ -51,7 +51,9 @@ const CHANGE = [
 ];
 
 const NEW_DOCUMENT = [
-  /\b(?:brand[-\s]new|new|separate|fresh|blank|different)\b(?:[\s,]+(?:and\s+)?[\w-]+){0,3}?\s+(?:word\s+)?(?:file|document|doc|docx|letter|note|memo|email|message|reply|summary|design|layout)\b/i,
+  // "A new, separate Hebrew thank-you note": the words between describe the document; "a new closing to the letter"
+  // is new content for the letter, so a linking word (to, for, of, in…) between them does not count.
+  /\b(?:brand[-\s]new|new|separate|fresh|blank|different)\b(?:[\s,]+(?:and\s+)?(?!(?:to|for|of|in|on|into|from|at|by|with|about|the|this|that|my|our|your|its|their|his|her)\b)[\w-]+){0,3}?\s+(?:word\s+)?(?:file|document|doc|docx|letter|note|memo|email|message|reply|summary|design|layout)\b/i,
   /\bfrom\s+scratch\b/i,
   /\b(?:don'?t|do\s+not|no\s+need\s+to)\s+(?:keep|preserve|use)\s+(?:the\s+|its\s+)?(?:original\s+)?(?:design|layout|format|template)\b/i,
   /(?:מסמך|קובץ|מכתב)\s+(?:\S+\s+)?(?:חדש|נפרד|ריק)/,
@@ -84,7 +86,10 @@ const SAVE_AS_NEW = /\b(?:save|saved|saving|store|export|return|give\s+(?:it\s+)
 export function hyperBotWordIntent(request: string, names: readonly string[] = []): HyperBotWordIntent {
   let text = request.normalize('NFC');
   // Longest first, so "Offer letter.docx" is not read as "letter.docx"; in both languages, so either's phrases match.
-  for (const name of [...names].sort((a, b) => b.length - a.length)) text = text.replace(fileNamePattern(name), 'the attached file הקובץ המצורף');
+  // A name without its extension counts when it reads as a file name ("Offer-letter", "Letter-B", "Q3report"), not as
+  // a plain word: with "letter.docx" attached, "Write a new letter" asks for a new letter, not about the file.
+  const stems = names.map(name => name.normalize('NFC').replace(/\.[a-z0-9]+$/i, '')).filter(stem => stem.length >= 3 && /[\p{N}_.\-\s]|\p{Ll}\p{Lu}/u.test(stem));
+  for (const name of [...names, ...stems].sort((a, b) => b.length - a.length)) text = text.replace(fileNamePattern(name), 'the attached file הקובץ המצורף');
   const translating = TRANSLATE.test(text);
   const intoHebrew = INTO_HEBREW.test(text), intoEnglish = INTO_ENGLISH.test(text);
   let translate: HyperBotWordLanguage | undefined;
@@ -150,9 +155,14 @@ function namedOnly<T extends { name: string }>(files: readonly T[], request: str
 /** Whether a request names a file by its whole name, as a whole word. */
 export const hyperBotMentionsFile = (request: string, name: string) => fileNamePattern(name).test(request.normalize('NFC'));
 
-/** `name` as a whole word in a request, in any case. */
+/**
+ * `name` as a whole word in a request, in any case. A Hebrew preposition joined with a hyphen ("ב-letter.docx") may come
+ * before it, so may one joined directly to a name that starts in another script ("בletter.docx").
+ */
 function fileNamePattern(name: string) {
-  return new RegExp(String.raw`(?<![\p{L}\p{N}_.-])${name.normalize('NFC').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\p{L}\p{N}_])`, 'giu');
+  const text = name.normalize('NFC');
+  const prefix = /^[\u05D0-\u05EA]/.test(text) ? '[בהוכלמש]{1,3}-' : '[בהוכלמש]{1,3}-?';
+  return new RegExp(String.raw`(?:(?<![\p{L}\p{N}_.-])|(?<=(?:^|[^\p{L}\p{N}_.-])${prefix}))${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\p{L}\p{N}_])`, 'giu');
 }
 
 const HEBREW_LETTER = /[\u05D0-\u05EA]/gu;
@@ -181,13 +191,14 @@ export function hyperBotLineLanguage(text: string): HyperBotWordLanguage | undef
 export function hyperBotUntranslatedLines<T extends { id: string; text: string; backup?: boolean }>(
   lines: readonly T[], language: HyperBotWordLanguage, request: string,
 ): T[] {
-  // Names and brands the owner typed stay as typed: a capitalized word inside a sentence, a word with digits or inner
-  // capitals, or a word in another script. An ordinary word ("Translate the date too") is still checked.
+  // Names and brands the owner typed stay as typed: a capitalized word inside a sentence, or a word with digits or inner
+  // capitals. An ordinary word ("Translate the date too") is still checked, and so is every word in a script without
+  // capitals (Hebrew): a request written in Hebrew names its words to translate, not to keep.
   const asked = request.normalize('NFC');
   const owner = new Set<string>();
   for (const match of asked.matchAll(/[\p{L}\p{N}]+/gu)) {
     const word = match[0], before = asked.slice(0, match.index).trimEnd();
-    const name = !/[A-Za-z\u00C0-\u024F]/.test(word) || /\p{N}/u.test(word) || /\p{Lu}/u.test(word.slice(1))
+    const name = /\p{N}/u.test(word) || /\p{Lu}/u.test(word.slice(1))
       || (/^\p{Lu}/u.test(word) && before !== '' && !/[.!?:\n]$/.test(before));
     if (name) owner.add(word.toLowerCase());
   }

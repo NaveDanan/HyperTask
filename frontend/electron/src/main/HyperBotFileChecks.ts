@@ -20,6 +20,8 @@ const fileOf = (result: Record<string, unknown>) => {
     ? { name: file.name, digest: file.digest, projectId: typeof file.projectId === 'string' ? file.projectId : undefined } : undefined;
 };
 const same = (a: string, b: string) => a.normalize().toLowerCase() === b.normalize().toLowerCase();
+/** A fault's text or value as a stored message keeps it (160 characters at most). */
+const cut = (text: string) => text.length > 160 ? `${text.slice(0, 159)}…` : text;
 
 /**
  * What HyperTask checked in each Word file a reply hands over: the review receipt of the run's last create or edit that
@@ -38,8 +40,10 @@ export function hyperBotFileChecks(completed: readonly HyperBotsApprovalRecord[]
     const review = result.review as HyperWordReviewReceipt | undefined;
     if (review && typeof review === 'object' && review.version === 1 && Array.isArray(review.findings)) receipts.set(file.digest + '\0' + file.name, review);
     const args = approval.args && typeof approval.args === 'object' ? approval.args as Record<string, unknown> : {};
-    if (approval.tool === 'bot_artifact_edit' && typeof args.inputName === 'string') {
-      inputs.push({ name: args.inputName, projectId: typeof args.projectId === 'string' ? args.projectId : undefined, output: file.digest });
+    if (approval.tool === 'bot_artifact_edit') {
+      // A merge reads each of its inputNames: a draft merged into the answer is a step too.
+      const names = [args.inputName, ...(Array.isArray(args.inputNames) ? args.inputNames : [])].filter((name): name is string => typeof name === 'string');
+      for (const name of names) inputs.push({ name, projectId: typeof args.projectId === 'string' ? args.projectId : undefined, output: file.digest });
     }
   }
   return delivered.flatMap(file => {
@@ -47,8 +51,10 @@ export function hyperBotFileChecks(completed: readonly HyperBotsApprovalRecord[]
     if (!review || !/\.docx$/i.test(file.name)) return [];
     const step = inputs.some(input => same(input.name, file.name) && (input.projectId ?? '') === (file.projectId ?? '') && input.output !== file.digest);
     if ((which === 'answer' && step) || (which === 'steps' && !step)) return [];
+    // Each field within what the stored message keeps (HyperBotsStore), so a long list of missing styles is cut, not lost.
     const faults = review.findings.filter(finding => finding.level === 'fault').slice(0, HYPER_BOT_FILE_CHECK_FAULTS).map(finding => ({
-      code: finding.code, ...(finding.block && { block: finding.block }), ...(finding.text && { text: finding.text }), ...(finding.value && { value: finding.value }),
+      code: finding.code.slice(0, 40), ...(finding.block && { block: finding.block.slice(0, 20) }),
+      ...(finding.text && { text: cut(finding.text) }), ...(finding.value && { value: cut(finding.value) }),
     }));
     return [{
       name: file.name, digest: file.digest, ...(file.projectId && { projectId: file.projectId }),
@@ -88,5 +94,6 @@ export function hyperBotFileCheckText(checks: readonly HyperBotsFileCheck[]): st
     lines.push('', `${check.name}:`, ...check.faults.map(fault => `- ${faultText(fault, check)}`));
     if (check.more) lines.push(`- ${check.more} more ${check.more === 1 ? 'problem' : 'problems'}.`);
   }
+  for (const check of checks.filter(row => !row.faults.length && row.unchecked)) lines.push('', `HyperTask could not check ${check.name}. Check it before you use it.`);
   return lines.join('\n');
 }

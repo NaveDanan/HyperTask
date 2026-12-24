@@ -34,6 +34,9 @@ export function HyperBotFileChecks({ checks }: { checks: readonly HyperBotsFileC
           {check.more > 0 && <li dir="auto">{tr('hyperBots.fileCheck.more', { namedArgs: { count: check.more } })}</li>}
         </ul>
       </div>)}
+      {/* Another file of the same reply that could not be checked keeps its notice. */}
+      {checks.filter(check => !check.faults.length && check.unchecked).map(check =>
+        <p key={'unchecked' + check.digest + check.name} dir="auto">{tr('hyperBots.fileCheck.unchecked', { namedArgs: { name: check.name } })}</p>)}
     </div>;
   }
   const lines = checks.flatMap(check => check.unchecked ? [tr('hyperBots.fileCheck.unchecked', { namedArgs: { name: check.name } })]

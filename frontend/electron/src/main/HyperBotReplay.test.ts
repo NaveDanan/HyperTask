@@ -565,7 +565,9 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
     /** Changes what a tool returns (a review finding the made-up file cannot produce), before HyperTask checks it. */
     tamper?: (tool: string, args: Record<string, unknown>, value: unknown) => unknown;
     /** HyperTask projects by id, each holding a copy of the made-up letter under `letter`. */
-    projects?: { id: string; letter: string }[] } = {}) {
+    projects?: { id: string; letter: string }[];
+    /** How long checking a saved file's lines takes, in milliseconds (a long file in the desktop app). */
+    slowCheck?: number } = {}) {
     const workspace = workspaceRoot();
     const templates = options.templates ? new HyperBotArtifactTemplates(fs.mkdtempSync(path.join(os.tmpdir(), 'hyper-bot-replay-templates-'))) : undefined;
     if (templates) roots.push(templates.root);
@@ -603,8 +605,9 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
         .map(tool => ({ type: 'function' as const, function: { name: tool.name, description: tool.description, parameters: tool.parameters } }))),
     };
     const lines = hyperBotOfficeLines(workspace, bridge);
-    const officeLines: typeof lines = (file, lineSignal) => {
+    const officeLines: typeof lines = async (file, lineSignal) => {
       if (options.stopOnCheck === file.name) seen.stop();
+      if (options.slowCheck) await new Promise(resolve => setTimeout(resolve, options.slowCheck));
       return lines(file, lineSignal);
     };
     const runtime = new HyperBotsRuntime({ store, engine, workspace, tools: registry, officeLines, defaultModel: async () => 'small-free-model',
@@ -807,6 +810,11 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
       [{ name: 'bot_artifact_inspect', args: { name: 'English-letter.docx', action: 'extract' } }, same, plainHebrew, 'Done.']);
     expect(store.listApprovals().filter(approval => approval.tool === 'bot_create_file')).toEqual([]);
     expect(seen.results.filter(result => result.refused)).toHaveLength(1);
+    // A replacement whose new text is the old one changes nothing either.
+    const identical = { name: 'bot_artifact_edit', args: { format: 'docx', action: 'replace', inputName: 'English-letter.docx', outputName: 'same.docx', destination: 'bot', replacements: { 'Kind regards,': 'Kind regards,' } } };
+    const replaced = await attached('Update the address in the attached letter and keep the design.', [identical, plainHebrew, 'Done.']);
+    expect(replaced.store.listApprovals().map(approval => [approval.tool, approval.status])).toEqual([['bot_artifact_edit', 'done']]);
+    expect(replaced.seen.results.filter(result => result.refused)).toHaveLength(1);
   }, 120_000);
 
   it('checks a merge of the attached letter and a cleanup made straight from it', async () => {
@@ -821,6 +829,14 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
     const cleaned = await attached(request, [strip, falseClaim]);
     expect(cleaned.reply?.fileChecks?.[0]?.faults.map(fault => fault.code)).toContain('untranslated');
     expect(cleaned.reply?.botDraft).toBe(falseClaim);
+  }, 120_000);
+
+  it('hands over a saved file with its check when the check outlasts the stop\'s two-second wait', async () => {
+    const { store, reply } = await attached(request, [plainHebrew, translateByIds(text => text !== 'Kind regards,'), 'Done.'],
+      { stopOnCheck: 'English-letter-he.docx', slowCheck: 3_000 });
+    expect(store.listApprovals().find(approval => approval.tool === 'bot_artifact_edit')?.status).toBe('done');
+    expect(reply?.runEnd).toMatchObject({ cause: 'stopped' });
+    expect(reply?.fileChecks).toEqual([expect.objectContaining({ name: 'English-letter-he.docx', faults: [expect.objectContaining({ code: 'untranslated', text: 'Kind regards,' })] })]);
   }, 120_000);
 
   it('finishes the check of a saved file when the owner stops the run during it', async () => {
@@ -999,6 +1015,55 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
     expect(store.listApprovals()).toEqual([]);
     expect(workspace.list(BOT).map(file => file.name).filter(name => name.endsWith('.docx'))).toEqual(['English-letter.docx']);
     expect(String(seen.results.at(-1)?.error)).toMatch(/^Nothing was saved\. A managed rewrite cannot translate "English-letter\.docx" into Hebrew/);
+  }, 120_000);
+
+  it('does not let an unchanged line edit, or one recovered copy for two outputs, finish failed rewrites', async () => {
+    const ask = 'Rewrite the attached letter in a warmer tone and keep the design.';
+    const extract = { name: 'bot_artifact_inspect', args: { name: 'English-letter.docx', action: 'extract' } };
+    const lineEdit = (text: (before: string) => string) => (seen: Seen): Turn => {
+      const lines = (seen.results.at(-1)!.untrusted_data as { result: { lines: { id: string; text: string }[] } }).result.lines;
+      const line = lines.find(row => row.text.startsWith('Thank you'))!;
+      return { name: 'bot_artifact_edit', args: { format: 'docx', action: 'replace', inputName: 'English-letter.docx', outputName: 'Warm.docx', destination: 'bot',
+        edits: [{ id: line.id, text: text(line.text) }] } };
+    };
+    const rewrite = (outputName: string) => ({ name: 'bot_artifact_edit', args: { format: 'docx', action: 'rewrite', inputName: 'English-letter.docx', outputName, destination: 'bot' } });
+    const same = await attached(ask, [rewrite('Warm.docx'), extract, lineEdit(text => text), 'Warm.docx is ready.']);
+    expect(same.store.listApprovals().map(approval => approval.status)).toEqual(['failed', 'done', 'done']);
+    expect(same.reply?.text).not.toBe('Warm.docx is ready.');
+    const two = await attached(ask, [rewrite('Warm.docx'), rewrite('Formal.docx'), extract, lineEdit(() => 'It was a real pleasure to welcome you.'), 'Both are ready.']);
+    expect(two.store.listApprovals().map(approval => approval.status)).toEqual(['failed', 'failed', 'done', 'done']);
+    expect(two.reply?.text).not.toBe('Both are ready.');
+  }, 120_000);
+
+  it('lets the edit HyperTask asks for in a follow-up save to a project, reading the letter attached earlier', async () => {
+    const project = randomUUID();
+    const toProject = { name: 'bot_create_file', args: { ...plainHebrew.args, destination: 'project', projectId: project } };
+    const { workspace, store } = await attached('Please retry the translation of English-letter.docx into Hebrew and keep the design.',
+      [toProject, translateByIds(), 'Done.'], { earlier: 'Here is my letter.', projects: [{ id: project, letter: 'other.docx' }] });
+    expect(store.listApprovals().map(approval => [approval.tool, approval.status])).toEqual([['bot_artifact_edit', 'done']]);
+    expect(workspace.listScope({ kind: 'project', projectId: project }).map(file => file.name).sort()).toEqual(['English-letter-he.docx', 'other.docx']);
+  }, 120_000);
+
+  it('reports what a merge lost of each input, and does not hand over a faulty draft it merged', async () => {
+    /** The made-up letter without its header or its footer part. */
+    const without = async (part: 'header' | 'footer') => {
+      const zip = await JSZip.loadAsync(await brandedLetter());
+      const id = part === 'header' ? 'rIdHead' : 'rIdFoot';
+      zip.remove(`word/${part}1.xml`);
+      zip.file('word/document.xml', (await zip.file('word/document.xml')!.async('string')).replace(new RegExp(`<w:${part}Reference [^>]*r:id="${id}"/>`), ''));
+      zip.file('word/_rels/document.xml.rels', (await zip.file('word/_rels/document.xml.rels')!.async('string')).replace(new RegExp(`<Relationship Id="${id}"[^>]*/>`), ''));
+      zip.file('[Content_Types].xml', (await zip.file('[Content_Types].xml')!.async('string')).replace(new RegExp(`<Override [^>]*PartName="/word/${part}1.xml"/>`), ''));
+      return zip.generateAsync({ type: 'nodebuffer' });
+    };
+    const plain = (await hyperBotGenerateFile({ name: 'cover.docx', format: 'docx', blocks: [{ type: 'paragraph', text: 'Cover page' }] })).bytes;
+    const merge = { name: 'bot_artifact_edit', args: { format: 'docx', action: 'merge', inputNames: ['cover.docx', 'footer-letter.docx', 'header-letter.docx'], outputName: 'merged.docx', destination: 'bot' } };
+    const merged = await attached('Merge the attached files into one and keep the design.', [merge, 'Merged.'],
+      { uploads: [{ name: 'cover.docx', data: Buffer.from(plain) }, { name: 'footer-letter.docx', data: await without('header') }, { name: 'header-letter.docx', data: await without('footer') }] });
+    expect(merged.reply?.fileChecks?.[0]?.faults.map(fault => fault.value)).toEqual(expect.arrayContaining(['headers', 'footers']));
+    // A plain draft made for the attached letter, then merged into the answer: only the merged file is handed over.
+    const draftMerge = { name: 'bot_artifact_edit', args: { format: 'docx', action: 'merge', inputNames: ['מכתב.docx', 'English-letter.docx'], outputName: 'merged.docx', destination: 'bot' } };
+    const steps = await attached('Make this letter Hebrew please.', [plainHebrew, draftMerge, 'Merged.']);
+    expect(steps.reply?.attachments?.map(file => file.name)).toEqual(['merged.docx']);
   }, 120_000);
 
   it('does not let line edits of a same-named file in another project finish a failed rewrite', async () => {

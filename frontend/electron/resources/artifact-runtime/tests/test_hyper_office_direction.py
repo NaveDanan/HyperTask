@@ -388,6 +388,40 @@ def test_unchanged_number_lines_and_a_digits_only_footer_follow_the_translation(
     assert unchanged not in result["changed_blocks"]
 
 
+def test_a_number_sent_back_as_it_was_keeps_its_font_when_it_turns_left_to_right(tmp_path):
+    # PR 117 review: an unchanged "+972-3-555-1234" in a right-to-left run shown in David (w:cs) was
+    # made left to right and then showed in the run's Latin font, Arial.
+    source = _hebrew_document(
+        tmp_path / "hebrew.docx", '<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="David"/><w:rtl/>'
+    )
+    with ZipFile(source) as archive:
+        files = {name: archive.read(name) for name in archive.namelist()}
+    files["word/document.xml"] = files["word/document.xml"].replace(
+        "שלום עולם".encode(), b"+972-3-555-1234"
+    )
+    with ZipFile(source, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    blocks = hyper_office_blocks(source, kind="docx")
+    out = tmp_path / "out.docx"
+    hyper_apply_office_blocks(
+        source,
+        {
+            "source_sha256": blocks["source_sha256"],
+            "edits": [{"id": b["id"], "text": b["text"]} for b in blocks["blocks"]],
+        },
+        out,
+        kind="docx",
+    )
+    w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    run = next(r for r in _part(out).iter(w + "r") if "".join(r.itertext()) == "+972-3-555-1234")
+    props = run.find(w + "rPr")
+    rtl = props.find(w + "rtl")
+    if rtl is None or rtl.get(w + "val") in ("0", "false"):
+        fonts = props.find(w + "rFonts")
+        assert (fonts.get(w + "ascii"), fonts.get(w + "hAnsi")) == ("David", "David")
+
+
 def _hebrew_document(path, run_properties, paragraph_properties="<w:bidi/>", styles=""):
     doc = Document()
     doc.add_paragraph("PLACEHOLDER")

@@ -576,10 +576,12 @@ def _word_run_properties(
     target: str,
     proof: bool = True,
     beside: tuple | None = None,
+    no_letters: bool = False,
 ) -> None:
     """Edit a Word run's direct properties so Word displays and proofs it as `target`.
     Hebrew, and Latin when `proof` (its paragraph has Hebrew) or written over Hebrew, is proofed
-    even where a template placeholder turned proofing off. `beside`: see _carry_font."""
+    even where a template placeholder turned proofing off. `beside`: see _carry_font.
+    `no_letters`: the text is digits and signs only (a phone number), which keep their font."""
     full = [_direct(props)] + layers
     complex_script = _first(full, "rtl", False) or _first(full, "cs", False)
     p = props.prefix
@@ -607,6 +609,8 @@ def _word_run_properties(
     # Latin text: left to right, proofed with a Latin language, in the formatting it showed.
     if complex_script:
         _carry(props, full, (("bCs", "b"), ("iCs", "i"), ("szCs", "sz")))
+        if no_letters:
+            _carry_font_to_latin(props, full)
         for name in ("rtl", "cs"):
             props.put(name, None)
             if _first(layers, name, False):
@@ -673,6 +677,30 @@ def _carry_font(props: _Properties, full: list[dict], beside: tuple | None = Non
             tag = _set_attr(
                 _set_attr(tag, props.prefix + b"cstheme", None), props.prefix + b"cs", value
             )
+    props.put("rFonts", tag)
+
+
+def _carry_font_to_latin(props: _Properties, full: list[dict]) -> None:
+    """Right-to-left text shows in the complex-script font; once left to right (a signed number
+    such as +972-3-555-1234), Word uses the ascii and hAnsi fonts. Point those at the font the
+    text showed, so the number keeps it."""
+    shown = _font(full, "cs")
+    if shown is None or (_font(full, "ascii") == shown and _font(full, "hAnsi") == shown):
+        return
+    existing = props.get("rFonts")
+    if existing is None:
+        tag = b"<" + props.prefix + b"rFonts/>"
+    else:
+        tag = existing.data[: existing.data.index(b">") + 1]
+        tag = tag if tag.endswith(b"/>") else tag[:-1].rstrip() + b"/>"
+    kind, name = shown
+    value = escape(name, {'"': "&quot;"}).encode("utf-8")
+    for slot in (b"ascii", b"hAnsi"):
+        theme = props.prefix + slot + b"Theme"
+        if kind == "theme":
+            tag = _set_attr(tag, theme, value)
+        else:
+            tag = _set_attr(_set_attr(tag, theme, None), props.prefix + slot, value)
     props.put("rFonts", tag)
 
 
@@ -1090,7 +1118,11 @@ def _run_patch(data, run, ns, prefix, paragraph, segments, styles, payload):
             if isinstance(value, tuple):  # Joined to a Hebrew word: ("joined", its font).
                 _word_run_properties(props, layers, "he", hebrew, (value[1],))
             else:
-                _word_run_properties(props, layers, value, hebrew)
+                # A number made left to right keeps the font it showed in; words take the Latin font.
+                no_letters = not any(
+                    char.isalpha() for piece, _, text in pieces if piece == value for char in text
+                )
+                _word_run_properties(props, layers, value, hebrew, no_letters=no_letters)
             rendered[value] = props.render() if props.render() != props.original else original
         elif property_node is not None:
             tag = data[property_node.start : property_node.open_end]

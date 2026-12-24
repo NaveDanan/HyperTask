@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hyperBotLineLanguage, hyperBotLinePage, hyperBotNamedFiles, hyperBotTranslationFiles, hyperBotUntranslatedLines, hyperBotWordIntent, type HyperBotOfficeLine } from './HyperBotWordIntent';
+import { hyperBotLineLanguage, hyperBotLinePage, hyperBotMentionsFile, hyperBotNamedFiles, hyperBotTranslationFiles, hyperBotUntranslatedLines, hyperBotWordIntent, type HyperBotOfficeLine } from './HyperBotWordIntent';
 
 describe('hyperBotWordIntent: what the owner asked for an attached Word file', () => {
   it('reads the recorded request (W-design): a Hebrew translation that keeps the design is an edit in place', () => {
@@ -62,6 +62,20 @@ describe('hyperBotWordIntent: what the owner asked for an attached Word file', (
     expect(hyperBotWordIntent('Update the address in letter.docx.')).toMatchObject({ change: false, editInPlace: false });
     // Another file of a similar name is not this one.
     expect(hyperBotWordIntent('Update the address in newsletter.docx.', ['letter.docx'])).toMatchObject({ change: false });
+    // A name without its extension that reads as a file name counts; a plain word does not.
+    expect(hyperBotWordIntent('Update the address in Offer-letter.', ['Offer-letter.docx'])).toMatchObject({ change: true, editInPlace: true });
+    expect(hyperBotWordIntent('Write a new letter based on the attached one.', ['letter.docx'])).toMatchObject({ newDocument: true, editInPlace: false });
+    // A Hebrew preposition joined with a hyphen.
+    expect(hyperBotMentionsFile('תרגם את הטקסט ב-letter.docx לאנגלית', 'letter.docx')).toBe(true);
+    expect(hyperBotMentionsFile('תרגם את הטקסט בletter.docx לאנגלית', 'letter.docx')).toBe(true);
+    expect(hyperBotMentionsFile('Translate Offer-letter.docx', 'letter.docx')).toBe(false);
+  });
+
+  it('reads new content for the attached file as a change, not a request for a new document', () => {
+    expect(hyperBotWordIntent('Translate the attached letter into Hebrew and add a new closing to the letter.'))
+      .toMatchObject({ translate: 'he', newDocument: false, editInPlace: true });
+    expect(hyperBotWordIntent('Create a new Word document with a summary of the attached letter.')).toMatchObject({ newDocument: true });
+    expect(hyperBotWordIntent('Write a new, separate Hebrew thank-you note for Dana.')).toMatchObject({ newDocument: true });
   });
 
   it('leaves requests about the file\'s content alone', () => {
@@ -121,6 +135,8 @@ describe('hyperBotUntranslatedLines: lines a translation did not change', () => 
   it('still checks an ordinary word the owner asked to translate; only names and brands they typed stay as typed', () => {
     const lines = [line('b1', 'Date'), line('b2', 'GreenLeaf Studio')];
     expect(hyperBotUntranslatedLines(lines, 'he', 'Translate it into Hebrew. Keep GreenLeaf Studio. Translate the date too.').map(row => row.id)).toEqual(['b1']);
+    // A request written in Hebrew names Hebrew words to translate, not to keep.
+    expect(hyperBotUntranslatedLines([line('b1', 'תאריך'), line('b2', 'Dear Dana,')], 'en', 'תרגם את המכתב לאנגלית, כולל המילה תאריך').map(row => row.id)).toEqual(['b1']);
   });
 
   it('checks uppercase headings: only short codes stay as they are', () => {

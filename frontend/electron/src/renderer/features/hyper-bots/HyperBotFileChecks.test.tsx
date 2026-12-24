@@ -38,6 +38,9 @@ it('says in the owner\'s language what HyperTask found in a handed-over Word fil
   expect(none).toContain('HyperTask checked this answer: no changed copy of the attached Word file was saved.');
   expect(none).toContain('No changed copy of this attached file was made');
   expect(none).not.toContain('attached marked');
+  // A file that could not be checked keeps its notice beside another file's faults.
+  const unchecked: HyperBotsFileCheck = { name: 'report.docx', digest: 'd3', more: 0, faults: [], unchecked: true };
+  expect(await render([...faulty, unchecked])).toContain('HyperTask could not check report.docx. Check it before you use it.');
   expect(await render(kept)).toContain('HyperTask compared English-letter-he.docx with the original, English-letter.docx');
   await withHyperTestLocale('he', async () => {
     const hebrew = await render(faulty);

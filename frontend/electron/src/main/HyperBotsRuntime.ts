@@ -60,7 +60,7 @@ import {
   hyperBotsSanitizeTraceText,
   hyperBotsToolTarget,
 } from './HyperBotsStore';
-import { hyperBotHasTool, hyperBotIsCoreTool, hyperBotWithoutCoreTools, hyperBotsStepLimit, HYPER_BOTS_STEP_LIMIT } from '@shared/HyperBots';
+import { hyperBotHasTool, hyperBotIsCoreTool, hyperBotWithoutCoreTools, hyperBotsStepLimit, HYPER_BOTS_FILE_CHECKS_MAX, HYPER_BOTS_STEP_LIMIT } from '@shared/HyperBots';
 import { HYPER_BOTS_CORE_DOMAINS, HYPER_BOTS_CORE_LOADER, hyperBotsCoreDomainTools, type HyperBotsCoreToolGroup } from '@shared/HyperBotsCoreTools';
 import { hyperBotsCoreLoad, hyperBotsCoreLoaded, hyperBotsCoreLoaderSpec, hyperBotsCorePrompt } from './HyperBotsCoreLoader';
 import { hyperBotOpenUiActionLabel, hyperBotOpenUiPrompt, hyperBotOpenUiReply } from './HyperBotOpenUi';
@@ -427,6 +427,8 @@ export class HyperBotsRuntime {
   private readonly toolTimings = new Map<string, { startedAt: number; target?: string; step: number }>();
   /** Office artifact calls that save only through beforeFileWrite: false until that check runs, so a stop before it saved nothing. */
   private readonly fileWriteReached = new Map<string, boolean>();
+  /** Saved Word files being checked (checkWordFile) and then stored: a Stop waits for these instead of losing the file. */
+  private readonly savedFileChecks = new Map<string, Promise<HyperBotsApprovalRecord | null>>();
   private readonly dispatchSinks = new Map<string, HyperAgentEventSink>();
   private readonly secretRequests = new Map<string, { runId: string; botId: string; instance: string; timer: NodeJS.Timeout }>();
   private readonly rerun = new Set<string>();
@@ -630,6 +632,15 @@ export class HyperBotsRuntime {
     const trigger = this.store.getMessage(run.triggerMessageId);
     return (trigger?.author.kind === 'user' ? trigger.attachments ?? [] : [])
       .filter(file => file.botId === run.botId && !file.projectId && (!file.botInstance || file.botInstance === run.botInstance));
+  }
+  /**
+   * The attached files a file tool may read as inputs: this request's own, and for a follow-up the Word files attached
+   * earlier that it names (wordUploads), so the edit HyperTask asks for works with a project destination too. Each is
+   * still read only with its digest.
+   */
+  private toolUploads(run: HyperBotsRun): HyperBotAttachment[] {
+    const own = this.uploads(run);
+    return [...own, ...this.wordUploads(run).filter(file => !own.some(row => row.name === file.name))];
   }
   /**
    * The Word files this run's request is about: those attached to it, or, for a follow-up attaching none ("retry the
@@ -1877,6 +1888,8 @@ export class HyperBotsRuntime {
       let timer: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([this.active.get(runId) ?? Promise.resolve(), new Promise<void>(resolve => { timer = setTimeout(resolve, 2000); })]);
       clearTimeout(timer);
+      // A file already saved and being checked (bounded in time) is stored with its check, not marked unknown.
+      await Promise.allSettled(this.store.listApprovals({ runId, status: ['executing'] }).flatMap(approval => this.savedFileChecks.get(approval.id) ?? []));
       for (const approval of this.store.listApprovals({ runId, status: ['executing'] })) {
         // An Office file call that never reached its save step saved nothing, and Stop keeps it from saving later.
         const next = this.fileWriteReached.get(approval.id) === false
@@ -2309,11 +2322,25 @@ export class HyperBotsRuntime {
       return JSON.stringify([args.format,args.destination,args.projectId,args.outputName ?? ['from',args.inputName ?? args.templateId]]);
     };
     const lineEdits = all.filter(a => a.status === 'done' && a.tool === 'bot_artifact_edit' && a.args && typeof a.args === 'object' &&
-      (a.args as { action?: unknown }).action === 'replace' && Array.isArray((a.args as { edits?: unknown }).edits));
-    // A rewrite whose source was then saved by exact line edits (the way on after a failed rewrite) is finished. Only
-    // line edits made after it count: an earlier edit of the same source does not finish a later failed rewrite.
-    return { managed, incomplete: managed.filter(approval=>!managed.some(done=>done.status==='done' && outputKey(done)===outputKey(approval)) &&
-      !lineEdits.some(done => at.get(done.id)! > at.get(approval.id)! && this.sameEditSource(run, approval.args, done.args as Record<string, unknown>))) };
+      (a.args as { action?: unknown }).action === 'replace' && Array.isArray((a.args as { edits?: unknown }).edits) && this.editChangedText(a));
+    const open = managed.filter(approval=>!managed.some(done=>done.status==='done' && outputKey(done)===outputKey(approval)));
+    // A rewrite whose source was then saved by exact line edits that changed text (the way on after a failed rewrite) is
+    // finished. Only line edits made after it count: an earlier edit of the same source does not finish a later failed
+    // rewrite. Each output the failed rewrites were to save needs its own line edit (one of the same output first), so
+    // one recovered copy does not finish two.
+    const outputs = new Map<string, HyperBotsApprovalRecord[]>();
+    for (const approval of open) outputs.set(outputKey(approval), [...(outputs.get(outputKey(approval)) ?? []), approval]);
+    const used = new Set<string>(), finished = new Set<string>();
+    const lineKey = (approval: HyperBotsApprovalRecord) => outputKey({ ...approval, args: { ...(approval.args as object), action: 'rewrite' } });
+    for (const [key, attempts] of outputs) {
+      const last = attempts.at(-1)!;
+      const after = lineEdits.filter(done => !used.has(done.id) && at.get(done.id)! > at.get(last.id)! && this.sameEditSource(run, last.args, done.args as Record<string, unknown>));
+      const recovery = after.find(done => lineKey(done) === key) ?? after[0];
+      if (!recovery) continue;
+      used.add(recovery.id);
+      for (const approval of attempts) finished.add(approval.id);
+    }
+    return { managed, incomplete: open.filter(approval => !finished.has(approval.id)) };
   }
 
   /**
@@ -2396,26 +2423,33 @@ export class HyperBotsRuntime {
    * only once every attached file the request is about was edited.
    */
   private uneditedUploads<T extends { name: string }>(run: HyperBotsRun, files: readonly T[]): T[] {
-    // Only an edit that changes text (a rewrite, or a replace with edits or replacements) and read the attached file
-    // itself counts: removing comments, setting metadata, or editing a project file of the same name, leaves the
-    // attached file untranslated and unchanged.
+    // Only an edit that changed text (editChangedText) and read the attached file itself counts: removing comments,
+    // setting metadata, or editing a project file of the same name, leaves the attached file untranslated and unchanged.
     const edited = new Set(this.store.listApprovals({ runId: run.id, status: ['done'] }).flatMap(a => {
-      const args = a.tool === 'bot_artifact_edit' && a.args && typeof a.args === 'object' ? a.args as Record<string, unknown> : undefined;
-      const changesText = args && (args.action === 'rewrite' || (args.action === 'replace' && (
-        (Array.isArray(args.edits) && args.edits.length > 0) ||
-        (!!args.replacements && typeof args.replacements === 'object' && Object.keys(args.replacements).length > 0))));
-      if (!args || !changesText) return [];
-      // An edit that set every line to the text it had changed nothing.
-      try {
-        // A rewrite counts its changed lines in changed; line edits list theirs in the Artifact Runtime's result.
-        const saved = JSON.parse(a.result ?? '{}') as { changed?: { changed_blocks?: unknown }; result?: { changed_blocks?: unknown } };
-        const changed = saved.changed?.changed_blocks ?? saved.result?.changed_blocks;
-        if (Array.isArray(changed) ? !changed.length : changed === 0) return [];
-      } catch { /* no change list: counted */ }
-      const input = this.editInput(run, args);
+      if (!this.editChangedText(a)) return [];
+      const input = this.editInput(run, a.args as Record<string, unknown>);
       return input?.upload ? [input.upload.name] : [];
     }));
     return files.filter(file => !edited.has(file.name));
+  }
+
+  /**
+   * Whether a done bot_artifact_edit changed text: a rewrite that changed a line, a replace with a pair whose new text
+   * differs (a done replace found every key), or line edits that changed a line. Setting a line or a text to what it
+   * already was, removing comments or setting metadata changes none.
+   */
+  private editChangedText(approval: HyperBotsApprovalRecord): boolean {
+    const args = approval.tool === 'bot_artifact_edit' && approval.args && typeof approval.args === 'object' ? approval.args as Record<string, unknown> : undefined;
+    if (!args || (args.action !== 'rewrite' && args.action !== 'replace')) return false;
+    let saved: { changed?: { changed_blocks?: unknown }; result?: { changed_blocks?: unknown } } = {};
+    try { saved = JSON.parse(approval.result ?? '{}') as typeof saved; } catch { /* no change list */ }
+    // A rewrite counts its changed lines in changed; line edits list theirs in the Artifact Runtime's result.
+    const lines = saved.changed?.changed_blocks ?? saved.result?.changed_blocks;
+    const linesChanged = !(Array.isArray(lines) ? !lines.length : lines === 0);
+    if (args.action === 'rewrite') return linesChanged;
+    const replacements = args.replacements && typeof args.replacements === 'object' ? Object.entries(args.replacements as Record<string, unknown>) : [];
+    if (replacements.some(([before, after]) => before !== after)) return true;
+    return Array.isArray(args.edits) && args.edits.length > 0 && linesChanged;
   }
 
   /**
@@ -2566,16 +2600,20 @@ export class HyperBotsRuntime {
       const copy = sources.length ? await hyperWordDesign(output) : null;
       if (copy) {
         let best: { name: string; lost: ReturnType<typeof hyperWordDesignLost> } | undefined;
+        const compared: { name: string; lost: ReturnType<typeof hyperWordDesignLost> }[] = [];
         for (const source of sources) {
           const original = await hyperWordDesign(source.bytes);
           const lost = original && hyperWordDesignLost(original, copy);
+          if (lost) compared.push({ name: source.name, lost });
           // A new document comes from the attached file it is closest to; a merge must keep all of each input, so its
-          // input with the most lost counts.
+          // input with the most lost names its origin.
           if (lost && (!best || (merge ? lost.length > best.lost.length : lost.length < best.lost.length))) best = { name: source.name, lost };
         }
         if (best) {
-          design = { source: best.name, lost: best.lost.map(row => row.item) };
-          findings.push(...hyperWordDesignFindings(best.name, best.lost));
+          // A merge reports what it lost of every input (a picture of one, a header of another), not of one input only.
+          const counted = merge ? compared : [best];
+          design = { source: best.name, lost: [...new Set(counted.flatMap(row => row.lost.map(item => item.item)))] };
+          for (const row of counted) findings.push(...hyperWordDesignFindings(row.name, row.lost));
         }
       }
       let translation: HyperWordReviewReceipt['translation'];
@@ -2820,7 +2858,7 @@ export class HyperBotsRuntime {
       // The destination is captured with the proposal and shown to the owner.
       let bound: HyperBotsBinding | null = null;
       if (tool.bind && (tool.access === 'write' || !turnId || this.store.turnDecision(turnId, run.id)?.approved !== false)) {
-        try { bound = await tool.bind(args, signal, run.botId, { uploads: this.uploads(run) }); } catch (e) {
+        try { bound = await tool.bind(args, signal, run.botId, { uploads: this.toolUploads(run) }); } catch (e) {
           if (signal.aborted) return null;
           plan.push({ id: call.id, content: errJson(`Could not prepare ${tool.name}; it was not called: ${errText(e)}`) }); continue;
         }
@@ -2931,7 +2969,7 @@ export class HyperBotsRuntime {
     if (signal.aborted) return null;
     let bound: HyperBotsBinding | null = null;
     if (tool?.bind) {
-      try { bound = await tool.bind(a.args, signal, a.botId, { uploads: this.uploads(run) }); } catch (e) {
+      try { bound = await tool.bind(a.args, signal, a.botId, { uploads: this.toolUploads(run) }); } catch (e) {
         if (signal.aborted) return null;
         const msg = `Could not prepare the call; it was not made: ${errText(e)}`;
         const failed = this.store.transitionApproval(a.id, ['approved'], 'failed', { error: msg, result: errJson(msg) });
@@ -3109,7 +3147,7 @@ export class HyperBotsRuntime {
             return sample.message.tool_calls?.length ? '' : sample.message.content ?? '';
           },
         } } : {}),
-        delivery: cur.delivery, ...((hyperBotIsFileTool(cur.tool) || ((cur.tool === PROJECT_CREATE || hyperBotIsCoreTool(cur.tool)) && !isCloudRoom(run.roomId))) && { botId: cur.botId, botName: settings.bots.find(row => row.id === cur.botId)?.name, uploads: this.uploads(run), beforeFileWrite: () => {
+        delivery: cur.delivery, ...((hyperBotIsFileTool(cur.tool) || ((cur.tool === PROJECT_CREATE || hyperBotIsCoreTool(cur.tool)) && !isCloudRoom(run.roomId))) && { botId: cur.botId, botName: settings.bots.find(row => row.id === cur.botId)?.name, uploads: this.toolUploads(run), beforeFileWrite: () => {
           if (!this.currentRun(run) || !this.hasApprovalTool(this.settings(), cur)) {
             throw new HyperBotsToolError('refused', 'This bot or file tool is no longer available.');
           }
@@ -3121,8 +3159,11 @@ export class HyperBotsRuntime {
           }
         } }),
       });
-      const checked = await this.checkWordFile(run, cur, value);
-      done = this.store.transitionApproval(cur.id, ['executing'], 'done', { result: hyperBotsStoredResult(cur.tool, checked) });
+      // The file is saved: its check and the stored result finish even if the owner stops the run meanwhile (stopRun waits).
+      const storing = this.checkWordFile(run, cur, value)
+        .then(checked => this.store.transitionApproval(cur.id, ['executing'], 'done', { result: hyperBotsStoredResult(cur.tool, checked) }));
+      this.savedFileChecks.set(cur.id, storing);
+      try { done = await storing; } finally { this.savedFileChecks.delete(cur.id); }
       if (done && cur.tool === 'bot_artifact_template_create' && !cloud) {
         this.emit({ type: 'templates' });
         this.rememberTemplate(run, value);
@@ -3303,7 +3344,8 @@ export class HyperBotsRuntime {
     if (isCloudRoom(run.roomId)) return { attachments: saved, fileChecks: [] as HyperBotsFileCheck[] };
     const drafts = new Set(hyperBotFileChecks(completed, saved, 'steps').filter(check => check.faults.length).map(check => check.digest + '\0' + check.name));
     const attachments = saved.filter(file => !drafts.has(file.digest + '\0' + file.name));
-    const fileChecks = [...hyperBotFileChecks(completed, attachments), ...hyperBotFileChecks(completed, artifacts, 'all'), ...this.notEditedWord(run)];
+    const fileChecks = [...hyperBotFileChecks(completed, attachments), ...hyperBotFileChecks(completed, artifacts, 'all'), ...this.notEditedWord(run)]
+      .slice(0, HYPER_BOTS_FILE_CHECKS_MAX);
     return { attachments, fileChecks };
   }
 
