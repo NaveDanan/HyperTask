@@ -205,11 +205,17 @@ describe('buildHyperTheatre', () => {
     const sentBack = '[dropped-key] The app no longer reads useCollection or useStored("db:books") with fields "title" ("text") (useTable and "db:books" in useCollection or useStored are different stores)';
     const moved = await run([edit(plain, table), { reply: input => { expect(input.messages[1]!.content).toContain(sentBack); return 'I fixed it.'; } }], { previous, ...options }).result;
     expect(moved).toMatchObject({ app: null, incomplete: { error: expect.stringContaining('useCollection or useStored("db:books")') } });
-    expect(parse(moved.draft).files['App.tsx']).toContain(table);
+    // Nor is that draft offered: continuing from it would forget the key-value store.
+    expect(moved.draft).toBeUndefined();
     // An app that read both keeps both.
     const both = JSON.stringify({ ...JSON.parse(previous), files: { 'App.tsx': code("const a = useCollection('db:books'); const b = useTable('books', { fields: { title: 'text' } }); return <Stage>{a.items.length + b.rows.length}</Stage>;") } });
     const one = await run([edit("const a = useCollection('db:books'); ", '') + '\n' + edit('a.items.length + b.rows.length', 'b.rows.length'), 'I fixed it.'], { previous: both, ...options }).result;
     expect(one).toMatchObject({ app: null, incomplete: { error: expect.stringContaining('useCollection or useStored("db:books")') } });
+    expect(one.draft).toBeUndefined();
+    // A failed draft that keeps both reads is still offered.
+    const blocked: HyperTheatreChecker = async () => ({ blocking: [{ code: 'runtime-error', detail: 'Boom' }], warnings: [], schema: { 'db:books': { title: 'text' } }, shots: [] });
+    const kept2 = await run([edit('a.items.length + b.rows.length', 'b.rows.length + a.items.length'), 'I fixed it.'], { previous: both, compile: hyperTheatreCompile, checker: blocked }).result;
+    expect(parse(kept2.draft).files['App.tsx']).toContain('b.rows.length + a.items.length');
   });
 
   it.each([

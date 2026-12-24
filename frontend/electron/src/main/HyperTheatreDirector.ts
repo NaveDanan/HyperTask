@@ -365,10 +365,17 @@ export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperA
     return { buildId: input.id, app: source, canContinue: false };
   }
   const take = best?.app ?? assembled;
-  // A draft that newly reads a table's name through useCollection or useStored is not offered: a build continued from
-  // it would take that store for the app's own. Continuing then starts from the published app (or from the request).
-  const newPlain = async (app: HyperAppCode) => { try { return ((await compile(app)).plainKeys ?? []).some(key => !previousPlain.has(key)); } catch { return false; } };
-  const draftSource = take && take.files['App.tsx'] !== HYPER_THEATRE_PLACEHOLDER && !(await newPlain(take)) ? safeSource(take) : undefined;
+  // A build continued from a draft learns from the draft's source which hook reads each table name. So a draft that
+  // reads a table name through useCollection or useStored differently from the previous app is not offered: one that
+  // newly does would take that store for the app's own, one that stopped would forget it. Continuing then starts from
+  // the published app (or from the request).
+  const storesChanged = async (app: HyperAppCode) => {
+    try {
+      const draft = await compile(app), plain = new Set(draft.plainKeys ?? []), table = new Set(draft.tableKeys ?? []);
+      return plain.size !== previousPlain.size || [...previousPlain].some(key => !plain.has(key) || previousTableKeys.has(key) && !table.has(key));
+    } catch { return false; }
+  };
+  const draftSource = take && take.files['App.tsx'] !== HYPER_THEATRE_PLACEHOLDER && !(await storesChanged(take)) ? safeSource(take) : undefined;
   const reason = stopped?.reason ?? 'guard';
   const remaining = best?.result.blocking ?? [];
   const error = stopped ? stopped.error : remaining[0] ? (remaining.length > 1 ? `${remaining.length} problems remain. First: ` : '') + finding(remaining[0]) : undefined;
