@@ -136,6 +136,24 @@ describe('the checker stand-in answers like the real database', () => {
     real.engine.closeAll();
   });
 
+  it('takes back a table exported as a sheet: TRUE/FALSE in any case, lists as JSON text, empty cells', () => {
+    const { real, same } = both();
+    same('db.schema', { table: 'tasks', fields: { title: 'text', done: 'boolean', tags: 'list' } });
+    const cells = [
+      { done: 'TRUE', tags: '["home","work"]' }, { done: 'False', tags: '[]' }, { done: ' true ', tags: '[1,"x"]' }, { done: '', tags: '' },
+      { done: 'FALSE', tags: ' ["a"] ' },
+    ];
+    same('db.write', { table: 'tasks', ops: cells.map((row, index) => ({ op: 'add', row: { id: `r${index}`, title: `Task ${index}`, ...row } })) });
+    const rows = same('db.query', { table: 'tasks', orderBy: 'title' }).rows;
+    expect(rows.map((row: any) => [row.done, row.tags])).toEqual([[true, ['home', 'work']], [false, []], [true, [1, 'x']], [null, null], [false, ['a']]]);
+    same('db.write', { table: 'tasks', ops: [{ op: 'update', id: 'r3', set: { done: 'TRUE', tags: '["later"]' } }] });
+    same('db.query', { table: 'tasks', where: { done: 'true' } });
+    for (const bad of [{ done: 'yes' }, { done: 'TRUE!' }, { tags: 'home' }, { tags: '[{"a":1}]' }, { tags: '{"a":1}' }, { tags: '["a"' }, { tags: '[["a"]]' }, { tags: '[null]' }]) {
+      expect(same('db.write', { table: 'tasks', ops: [{ op: 'add', row: { id: 'z', ...bad } }] })).toHaveProperty('error', 'badValue');
+    }
+    real.engine.closeAll();
+  });
+
   it('agrees on random data and random queries', () => {
     const { real, same } = both();
     let seed = 7;
@@ -201,6 +219,33 @@ describe('database engine', () => {
     expect(total).toBeGreaterThan(0);
     expect(total % 5).toBe(0);
     expect(engine.size(target.saved)).toBeLessThanOrEqual(512 * 1024);
+    engine.closeAll();
+  });
+
+  it('gives the room back when records are removed, also in a draft copy and in a file from before', () => {
+    const { engine, target, run } = engineOf();
+    const fill = (mode: 'saved' | 'draft') => {
+      const where = { ...target, mode };
+      for (let batch = 0; batch < 4; batch++) engine.write(where, { table: 'notes', ops: Array.from({ length: 250 }, () => ({ op: 'add', row: { body: 'x'.repeat(2000) } })) });
+    };
+    run('db.schema', { table: 'notes', fields: { body: 'text' } });
+    fill('saved');
+    const full = engine.size(target.saved);
+    expect(full).toBeGreaterThan(2_000_000);
+    run('db.write', { table: 'notes', ops: [{ op: 'clear' }] });
+    expect(engine.size(target.saved)).toBeLessThan(full / 10);
+    // A draft is a copy (VACUUM INTO) of the saved file: it gives room back the same way.
+    fill('saved');
+    engine.write({ ...target, mode: 'draft' }, { table: 'notes', ops: [{ op: 'clear' }] });
+    expect(engine.size(target.draft)).toBeLessThan(full / 10);
+    // A database written before this (no auto_vacuum) is converted when it is opened.
+    engine.closeAll();
+    const old = new DatabaseSync(target.saved);
+    old.exec('PRAGMA auto_vacuum=NONE; VACUUM;');
+    expect((old.prepare('PRAGMA auto_vacuum').get() as { auto_vacuum: number }).auto_vacuum).toBe(0);
+    old.close();
+    run('db.write', { table: 'notes', ops: [{ op: 'clear' }] });
+    expect(engine.size(target.saved)).toBeLessThan(full / 10);
     engine.closeAll();
   });
 
@@ -404,6 +449,26 @@ describe('through the capability host', () => {
     expect(await rows(session)).toEqual([]);
     expect(sender.changes().at(-1)).toEqual({ table: null });
     expect(((await lifecycle('panel')).value as HyperAppPanel).sections).toEqual([]);
+  });
+
+  it('counts the records the app shows while it is being edited, and says Delete data removes unsaved changes too', async () => {
+    const session = await open();
+    const panel = async () => ((await lifecycle('panel')).value as HyperAppPanel).sections[0]?.rows[0]?.label;
+    const act = (action: string) => op({ op: 'act', appId, workspaceId: 'w1', capability: 'database', row: 'data', action });
+    // Never saved: the records exist only in the draft, and the panel still offers to delete them.
+    await call(session, 'db.write', { table: 'clients', ops: [{ op: 'add', row: { name: 'Draft 1' } }, { op: 'add', row: { name: 'Draft 2' } }] }, 'draft');
+    expect(await panel()).toEqual({ key: 'hyperApps.cap.database.summaryUnsaved', values: { rows: 2, tables: 1 } });
+    await lifecycle('commit');
+    expect(await panel()).toEqual({ key: 'hyperApps.cap.database.summary', values: { rows: 2, tables: 1 } });
+    // Saved 2, then 3 more while editing: the draft copy holds all 5 (not 2 + 5).
+    await call(session, 'db.write', { table: 'clients', ops: ['A', 'B', 'C'].map(name => ({ op: 'add', row: { name } })) }, 'draft');
+    expect(await panel()).toEqual({ key: 'hyperApps.cap.database.summaryUnsaved', values: { rows: 5, tables: 1 } });
+    await act('delete');
+    expect(await panel()).toEqual({ key: 'hyperApps.cap.database.confirmUnsaved', values: { rows: 5 } });
+    await act('confirm');
+    expect(await rows(session)).toEqual([]);
+    expect(await rows(session, 'draft')).toEqual([]);
+    expect(await panel()).toBeUndefined();
   });
 
   it('drops the draft copy on quit or account switch, and keeps the saved records', async () => {

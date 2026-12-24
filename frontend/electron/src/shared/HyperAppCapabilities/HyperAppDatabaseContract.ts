@@ -64,7 +64,12 @@ const hyperAppDbMock: HyperAppMock = (input, state, method) => {
     if (type === 'boolean') {
       if (typeof value === 'boolean') return value ? 1 : 0;
       if (value === 0 || value === 1) return value;
-      if (value === 'true' || value === 'false') return value === 'true' ? 1 : 0;
+      // A sheet writes TRUE and FALSE, and an empty cell for no value.
+      if (typeof value === 'string') {
+        const word = value.trim().toLowerCase();
+        if (word === '') return null;
+        if (word === 'true' || word === 'false') return word === 'true' ? 1 : 0;
+      }
       return fail('badValue');
     }
     if (type === 'date') {
@@ -79,9 +84,15 @@ const hyperAppDbMock: HyperAppMock = (input, state, method) => {
       if (month < 1 || month > 12 || day < 1 || day > days || (hour || 0) > 23 || (minute || 0) > 59 || (second || 0) > 59) fail('badValue');
       return value;
     }
-    if (!Array.isArray(value)) return fail('badValue');
-    for (const item of value) if (!(typeof item === 'string' || (typeof item === 'number' && Number.isFinite(item)))) fail('badValue');
-    return JSON.stringify(value);
+    // A sheet writes a list as JSON text, and an empty cell for no value.
+    let list = value;
+    if (typeof value === 'string') {
+      if (value.trim() === '') return null;
+      try { list = JSON.parse(value); } catch { return fail('badValue'); }
+    }
+    if (!Array.isArray(list)) return fail('badValue');
+    for (const item of list) if (!(typeof item === 'string' || (typeof item === 'number' && Number.isFinite(item)))) fail('badValue');
+    return JSON.stringify(list);
   };
   const load = (type: string, value: unknown) => {
     if (value === null || value === undefined) return null;
@@ -426,13 +437,14 @@ export const hyperAppDatabase = hyperAppContract({
   prompt: [
     "Database: `useTable(name, {fields})` keeps records in this app's own database on this computer. Use it for anything that grows: records, entries, contacts, inventory, logs. Keep useCollection for a short list and useStored for settings.",
     "- Names: a table or field name is a letter followed by letters, digits or _ (at most 40). Every row also has `id`, `createdAt` and `updatedAt` (ms): never declare them.",
-    `- fields: {name: ${FIELD_TYPES}}. date is 'YYYY-MM-DD' (or a full ISO time); list is an array of text or numbers; nested objects are refused. Convert form input before writing (Number(value) for a number, checked for a boolean). An empty number or date stores null; text keeps ''.`,
+    `- fields: {name: ${FIELD_TYPES}}. date is 'YYYY-MM-DD' (or a full ISO time); list is an array of text or numbers; nested objects are refused, so a list of records (such as invoice lines) goes in its own table with the parent's id in a field. Convert form input before writing (Number(value) for a number, checked for a boolean). Values read from a sheet fit as they are: TRUE/FALSE for a boolean, JSON text such as '["a","b"]' for a list. An empty number, date, boolean or list stores null; text keeps ''.`,
     '- Declare every field in `fields`, in every useTable call for that table. Adding fields later is safe: old rows keep their values and are empty in the new field. A field keeps the type it was created with: to change a type, add a new field. Never rename or drop a field to tidy up.',
     "- Reading: `rows` is one page of rows: your fields (null when empty) plus id, createdAt and updatedAt. `orderBy`: 'price' ascending, '-price' descending, or an array of those; text ignores case, empty values count as lowest, rows written together keep their order (newest first with '-createdAt'). Without orderBy, oldest first. Set `limit` to your page size (at most 500) and page with `offset`: `total` counts every match, so show Previous/Next when total > limit. Never load everything.",
     "- `search` finds text in text, date and list fields (ignores case). `where: {field: value}` matches exactly (null = empty), or use {gt, gte, lt, lte, contains, in:[...], not}; a list field takes only {contains: item}. Every key in `where` must match (for either-or, run two queries). Keep search text and filters in state and pass them in: the table filters, not the browser.",
-    "- Writing: `add(row)` resolves the new id, `addMany(rows)` the ids (any number, in batches of up to 1,000 rows or 15 MB, each saved all or nothing; when a batch is refused the rest stop and it resolves the ids saved so far, or null), `update(id, patch)` changes only the given fields (patch may be `row => patch`), `remove(id)` offers Undo, `clear()` empties the table with no undo, so ask with confirmAction first. They never throw: on failure the person already saw why, and they resolve null or false. `rows` refreshes by itself after every change, also in other windows.",
+    "- Writing: `add(row)` resolves the new id, `addMany(rows)` the ids (any number, in batches of up to 1,000 rows or 15 MB, each saved all or nothing; when a batch is refused the rest stop and it resolves the ids saved so far, or null), `update(id, patch)` changes only the given fields (patch may be `row => patch`), `remove(id)` offers Undo, `clear()` empties the table with no undo, so ask with confirmAction first. They never throw: on failure the person already saw why, and they resolve null or false. `rows` refreshes by itself after every change, also in other windows. Changes to one table run one after another, so a loop of add, update or remove over many rows is safe; addMany is faster for many new rows.",
     "- Totals: `useTotals(name, {where?, search?, groupBy?, period?, sum?: [numberFields]})` -> {count, sums, groups:[{key, count, sums}]}. Never add up `rows` in the browser: they are one page. `sum` adds stored number fields, so keep a derived amount (value = quantity * price) as its own field and set it in the same add or update as its parts. A group's key is the field's value (null when empty); `period` ('day'|'month'|'year') groups a date field with keys 'YYYY-MM-DD', 'YYYY-MM' or 'YYYY'. Groups are ordered by key, at most 500 (`more` says there were more). Before the table exists every total is 0.",
     '- Pass `seed` next to `fields`: its rows are added only when the table is created, never again. `find(query)` reads another page or filter without rendering it, for example to export every row page by page.',
+    '- Export and import: export the columns the person needs, usually without id, createdAt and updatedAt. To import rows back, leave those three out and addMany them, or update(id, patch) the rows whose id still exists: add with an id that already exists is refused.',
     '- Limits: 100 MB per app, 20 tables, 60 fields per table, 64 KB per row. Keep files out of rows.',
   ].join('\n'),
   aliases: {

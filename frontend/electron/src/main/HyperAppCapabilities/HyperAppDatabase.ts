@@ -139,17 +139,22 @@ export const hyperAppDatabaseMain = hyperAppMain(hyperAppDatabase, () => {
     },
     usage: app => client.request<number>({ op: 'size', file: savedFile(app) }),
     async panel(app): Promise<HyperAppPanelRow[]> {
-      const info = await client.request<{ tables: number; rows: number } | null>({ op: 'info', file: savedFile(app) });
+      // While the app is being edited, its draft copy holds what the app shows (the saved records plus the changes),
+      // and Delete data removes it too: count that copy alone, and say so.
+      type Info = { tables: number; rows: number } | null;
+      const draft = await client.request<Info>({ op: 'info', file: draftFile(app) });
+      const info = draft ?? await client.request<Info>({ op: 'info', file: savedFile(app) });
       if (!info || !info.tables) return [];
+      const unsaved = draft ? 'Unsaved' : '';
       const asking = (confirming.get(app.dir) ?? 0) > Date.now();
       if (asking) {
         return [{
-          id: 'data', label: { key: 'hyperApps.cap.database.confirm', values: { rows: info.rows } },
+          id: 'data', label: { key: `hyperApps.cap.database.confirm${unsaved}`, values: { rows: info.rows } },
           actions: [{ id: 'confirm', label: { key: 'hyperApps.cap.database.confirmDelete' }, danger: true }, { id: 'keep', label: { key: 'hyperApps.cap.database.keep' } }],
         }];
       }
       return [{
-        id: 'data', label: { key: 'hyperApps.cap.database.summary', values: { rows: info.rows, tables: info.tables } },
+        id: 'data', label: { key: `hyperApps.cap.database.summary${unsaved}`, values: { rows: info.rows, tables: info.tables } },
         actions: [{ id: 'delete', label: { key: 'hyperApps.cap.database.delete' }, danger: true }],
       }];
     },
