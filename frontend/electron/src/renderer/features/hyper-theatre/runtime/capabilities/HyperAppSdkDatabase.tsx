@@ -86,7 +86,7 @@ function report(error: unknown, table: string, writing: boolean, saved = 0) {
     hyperRecord('runtime-error', detail);
     console.error(`[hyper] ${detail}`);
   } else if (code === 'badValue') console.warn(`[hyper] Database table "${table}": badValue: a value does not fit its field type`);
-  const key = `${code}|${writing}`;
+  const key = `${code}|${writing}|${saved > 0}`;
   if ((shown.get(key) ?? 0) > Date.now()) return;
   shown.set(key, Date.now() + 4000);
   if (saved > 0) hyperToast(text('partly').replace('{count}', String(saved)), { tone: 'danger' });
