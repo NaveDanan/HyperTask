@@ -280,7 +280,7 @@ const HINTS: Partial<Record<HyperTheatreFinding['code'], string>> = {
   'overflow-x': 'Content is wider than the screen at 390px. Let rows wrap (Row, Grid, min-w-0, break-words).',
   contrast: 'Text is hard to read. Use text-ink or text-muted on bg-surface/bg-bg, and text-accent-ink on bg-accent.',
   'light-in-dark': 'A light surface stays light in dark mode. Replace raw colours and bg-white with bg-surface or bg-raised.',
-  'small-target': 'A control is smaller than 28px. Use Button size="md" or add padding.',
+  'small-target': 'A control is smaller than 24px. Use Button size="md" or add padding.',
   'tiny-text': 'Text is smaller than 11px. Use text-xs or larger.',
   'console-error': 'Fix the logged error at its cause.',
 };
