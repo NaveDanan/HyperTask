@@ -27,6 +27,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
+from html import unescape
 from xml.sax.saxutils import escape
 from zipfile import ZipFile
 
@@ -64,6 +65,7 @@ _PPR_ORDER = {
     )
 }
 _CONTROL = re.compile(r"\x00(?:br|tab)\x00")
+_FONT_ATTRIBUTES = ("hAnsi", "hAnsiTheme", "cs", "cstheme")
 
 
 def hyper_is_hebrew(char: str) -> bool:
@@ -107,19 +109,22 @@ _SIGNED_NUMBER = re.compile(r"[+\-\u2212]\d[\d.,:/\-]*%?|\d[\d.,:/\-]*[%\u066a\u
 
 
 def _numbers(units: list[list], start: int, end: int) -> None:
-    """A signed or percent number (+972-3-555-1234, -5, 12.5%) is one left-to-right unit: in a
-    right-to-left run Word moves its sign or percent to the other end. Plain digits become "D"
-    and join the letters before them, as when typed."""
+    """A signed number (+972-3-555-1234, -5) is one left-to-right unit: in a right-to-left run
+    Word moves its sign to the other end. Other digits, with a percent sign, become "D" and join
+    the letters before them, as when typed: Word keeps 12.5% in order in a right-to-left run.
+    A hyphen after a letter or digit, even in the run before (Word types "ב-15%" as "ב" and
+    "-15%", and a range "10-15%" may split the same way), is not a sign."""
     i = start
     while i < end:
         char = units[i][0]
         digit = len(char) == 1 and unicodedata.bidirectional(char) in ("EN", "AN")
+        previous = units[i - 1][0] if i > 0 else ""
         signed = (
             char in _SIGNS
             and i + 1 < end
             and len(units[i + 1][0]) == 1
             and units[i + 1][0].isdigit()
-            and (i == start or not (units[i - 1][2] or units[i - 1][0].isdigit()))
+            and not (_direction(previous) or previous.isdigit())
         )
         if not (digit or signed):
             i += 1
@@ -135,10 +140,9 @@ def _numbers(units: list[list], start: int, end: int) -> None:
             )
         ):
             k += 1
-        percent = k < end and units[k][0] in "%\u066a\u2030"
-        if percent:
+        if k < end and units[k][0] in "%\u066a\u2030":
             k += 1
-        if signed or percent:
+        if signed:
             # Untouched, it keeps its run (and so its direction) but still splits the text.
             value = "lat" if any(unit[5] for unit in units[i:k]) else "keep"
             for unit in units[i:k]:
@@ -157,7 +161,7 @@ def hyper_resolve_classes(
     `nodes` lists the paragraph's texts in order as (text, written marks, editable). A Hebrew or
     Latin word with written letters is "he" or "lat"; other letters, and every character of a
     text that is not editable, are "keep". Digits join the letters before them, as when typed;
-    signed and percent numbers stay left to right. Brackets pair up, and spaces and punctuation
+    signed numbers stay left to right. Brackets pair up, and spaces and punctuation
     between text of one direction join it; between directions, and at the paragraph edges, they
     follow the paragraph direction (`rtl`), as the Unicode bidirectional algorithm resolves
     them. Returns (class, text) segments per node.
@@ -342,6 +346,11 @@ def _props_from(element) -> dict:
             props[name] = child.get(f"{{{_W_MAIN}}}val")
         elif name == "framePr":
             props[name] = True
+        elif name == "rFonts":
+            for attr in _FONT_ATTRIBUTES:
+                value = child.get(f"{{{_W_MAIN}}}{attr}")
+                if value:
+                    props["font." + attr] = value
     return props
 
 
@@ -526,6 +535,11 @@ def _direct(props: _Properties) -> dict:
                     result["lang." + attr] = value
         elif child.name in ("rStyle", "pStyle"):
             result[child.name] = _get_attr(child.data, p + b"val")
+        elif child.name == "rFonts":
+            for attr in _FONT_ATTRIBUTES:
+                value = _get_attr(child.data, p + attr.encode())
+                if value:
+                    result["font." + attr] = unescape(value)
     return result
 
 
@@ -556,6 +570,7 @@ def _word_run_properties(
         if not complex_script:
             # Right-to-left text takes bCs/iCs/szCs: carry the visible formatting across.
             _carry(props, full, (("b", "bCs"), ("i", "iCs"), ("sz", "szCs")))
+            _carry_font(props, full)
         if not _first(full, "rtl", False):
             props.put("rtl", props.element("rtl"))
         if (
@@ -593,6 +608,42 @@ def _carry(props: _Properties, full: list[dict], pairs) -> None:
                 target,
                 props.element(target, value=str(shown)) if size else props.element(target, shown),
             )
+
+
+def _font(layers: list[dict], slot: str) -> tuple[str, str] | None:
+    """The font a run uses for one rFonts slot (hAnsi or cs) as ("theme", name) or ("name",
+    name). A theme font wins over a named one on the same level; a lower level wins over both."""
+    theme = "cstheme" if slot == "cs" else slot + "Theme"
+    for layer in layers:
+        if "font." + theme in layer:
+            return "theme", layer["font." + theme]
+        if "font." + slot in layer:
+            return "name", layer["font." + slot]
+    return None
+
+
+def _carry_font(props: _Properties, full: list[dict]) -> None:
+    """Hebrew in a left-to-right run shows in the run's hAnsi font; once right-to-left, Word uses
+    the complex-script font, which many Latin designs leave to a theme slot that is empty or
+    Times New Roman. Point the complex-script font at the font the text showed."""
+    shown = _font(full, "hAnsi")
+    if shown is None or _font(full, "cs") == shown:
+        return
+    kind, name = shown
+    existing = props.get("rFonts")
+    if existing is None:
+        tag = b"<" + props.prefix + b"rFonts/>"
+    else:
+        tag = existing.data[: existing.data.index(b">") + 1]
+        tag = tag if tag.endswith(b"/>") else tag[:-1].rstrip() + b"/>"
+    value = escape(name, {'"': "&quot;"}).encode("utf-8")
+    if kind == "theme":
+        tag = _set_attr(tag, props.prefix + b"cstheme", value)
+    else:
+        tag = _set_attr(
+            _set_attr(tag, props.prefix + b"cstheme", None), props.prefix + b"cs", value
+        )
+    props.put("rFonts", tag)
 
 
 def _drawing_run_properties(open_tag: bytes, target: str) -> bytes:
@@ -1025,7 +1076,10 @@ def _paragraph_direction(
         current = bool(_first([direct] + layers, "bidi", False))
         # A framed paragraph (framePr) is positioned by direction: keep its frame where it is.
         framed = props.get("framePr") is not None or _first(layers, "framePr", False)
-        if target is None or target == current or framed:
+        # In a new file, a direction the generator set on the paragraph (a code block is left to
+        # right whatever its comments say) is kept.
+        chosen = physical_alignment and props.get("bidi") is not None
+        if target is None or target == current or framed or chosen:
             return current, None
         props.put("bidi", None)
         if bool(_first(layers, "bidi", False)) != target:

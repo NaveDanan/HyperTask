@@ -93,7 +93,9 @@ def test_hebrew_over_english_is_right_to_left_with_hebrew_proofing(tmp_path):
     assert rpr.find(W + "b") is not None and rpr.find(W + "bCs") is not None
     assert _bidi(paragraph) is True
     # Word reads rPr and pPr properties in schema order.
-    assert [child.tag.split("}")[1] for child in rpr] == ["b", "bCs", "rtl", "lang"]
+    assert [child.tag.split("}")[1] for child in rpr] == ["rFonts", "b", "bCs", "rtl", "lang"]
+    # Hebrew keeps the theme body font it showed, not the empty complex-script theme slot.
+    assert rpr.find(W + "rFonts").get(W + "cstheme") == "minorHAnsi"
     with ZipFile(source) as a, ZipFile(out) as b:
         assert [n for n in a.namelist() if a.read(n) != b.read(n)] == ["word/document.xml"]
     assert Document(out).paragraphs[-1].text == "Untouched closing line."
@@ -546,15 +548,14 @@ def test_signed_and_percent_numbers_and_brackets_display_in_order(tmp_path):
     )
     paragraph = _paragraphs(_part(out))[0]
     assert _bidi(paragraph) is True
-    # In a right-to-left run Word moves a sign or percent to the other end of the number.
+    # In a right-to-left run Word moves a sign to the other end of the number, but keeps 12.5%
+    # in order (checked in Word), as when typed.
     assert [(text, rtl) for text, rtl, _, _, _ in _runs(paragraph)] == [
         ("טלפון ", True),
         ("+972-3-555-1234", False),
         (" מכירות (", True),
         ("Q3", False),
-        (") עלו ", True),
-        ("12.5%", False),
-        (" השנה", True),
+        (") עלו 12.5% השנה", True),
     ]
 
 
@@ -822,3 +823,124 @@ def test_split_drawing_runs_follow_an_ascii_part_encoding(tmp_path):
     out = tmp_path / "out.pptx"
     hyper_replace_office_text(source, {"Meeting with the team": "שלום David"}, out, kind="pptx")
     assert _drawing_runs(_slide_paragraphs(out)[1]) == [("שלום", HE), (" David", None)]
+
+
+def _hebrew_runs(*paragraphs):
+    """Right-to-left Hebrew paragraphs, each split into the given runs as Word types them."""
+    run = '<w:r><w:rPr><w:rtl/><w:lang w:val="he-IL" w:bidi="he-IL"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r>'
+    return "".join(
+        "<w:p><w:pPr><w:bidi/></w:pPr>" + "".join(run.format(text) for text in runs) + "</w:p>"
+        for runs in paragraphs
+    )
+
+
+def test_hyphen_after_a_hebrew_prefix_is_not_a_minus_sign(tmp_path):
+    """H3: Word types "ב-15%" as "ב" and "-15%"; a changed number keeps its hyphen in place."""
+    source = _english_paragraph(
+        tmp_path / "typed.docx",
+        _hebrew_runs(
+            ("הריבית עלתה ב", "-15% השנה."),
+            ("הפגישה נקבעה ל", "-24 בדצמבר."),
+            ("טווח ההנחה הוא 10", "-15% בלבד."),
+        ),
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"15%": "18%", "-24": "-26", "10-15%": "10-20%"}, out)
+    # Every run stays right to left, as Word typed it; a left-to-right "-18%" reads as minus 18.
+    assert [[(text, rtl) for text, rtl, *_ in _runs(p)] for p in _paragraphs(_part(out))] == [
+        [("הריבית עלתה ב", True), ("-18% השנה.", True)],
+        [("הפגישה נקבעה ל", True), ("-26 בדצמבר.", True)],
+        [("טווח ההנחה הוא 10", True), ("-20% בלבד.", True)],
+    ]
+    # A real minus sign still stays left to right.
+    signed = _english_paragraph(tmp_path / "signed.docx", _hebrew_runs(("השינוי הוא [X] השנה",)))
+    replace_text(signed, {"[X]": "-5"}, out)
+    assert [(text, rtl) for text, rtl, *_ in _runs(_paragraphs(_part(out))[0])] == [
+        ("השינוי הוא ", True),
+        ("-5", False),
+        (" השנה", True),
+    ]
+
+
+def test_block_fill_judges_direction_on_the_whole_new_paragraph(tmp_path):
+    """H9: blocks around a footnote mark are written in one pass, like an exact replace."""
+    source = _english_paragraph(
+        tmp_path / "footnote.docx",
+        "<w:p><w:r><w:t>Revenue grew by 15% in Q3</w:t></w:r>"
+        '<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="1"/>'
+        '</w:r><w:r><w:t xml:space="preserve"> and held steady.</w:t></w:r></w:p>',
+    )
+    new = {
+        "Revenue grew by 15% in Q3": "ההכנסות צמחו ב-15% ברבעון Q3",
+        " and held steady.": " ונותרו יציבות.",
+    }
+    blocks = hyper_office_blocks(source, kind="docx")
+    plan = {
+        "source_sha256": blocks["source_sha256"],
+        "edits": [{"id": b["id"], "text": new[b["text"]]} for b in blocks["blocks"]],
+    }
+    filled, replaced = tmp_path / "filled.docx", tmp_path / "replaced.docx"
+    hyper_apply_office_blocks(source, plan, filled, kind="docx")
+    replace_text(source, new, replaced)
+    runs = [(text, rtl) for text, rtl, *_ in _runs(_paragraphs(_part(filled))[0])]
+    assert runs == [(text, rtl) for text, rtl, *_ in _runs(_paragraphs(_part(replaced))[0])]
+    # The space after the footnote mark is right to left with the Hebrew it leads into; left
+    # to right it would sit beside "Q3" and leave no space after the mark.
+    assert runs[-1] == (" ונותרו יציבות.", True)
+
+
+def test_hebrew_keeps_the_sans_font_it_showed(tmp_path):
+    """Right-to-left runs use the complex-script font: point it at the font Hebrew showed."""
+    source = _english_paragraph(
+        tmp_path / "font.docx",
+        '<w:p><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/></w:rPr>'
+        "<w:t>COMPANY NAME</w:t></w:r></w:p>"
+        '<w:p><w:r><w:rPr><w:rFonts w:ascii="Segoe UI" w:hAnsi="Segoe UI" w:cs="Segoe UI"/>'
+        "</w:rPr><w:t>CITY</w:t></w:r></w:p>",
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"COMPANY NAME": "חברת הדוגמה", "CITY": "חיפה"}, out)
+    named, same = (_runs(p)[0][4].find(W + "rFonts") for p in _paragraphs(_part(out)))
+    assert (named.get(W + "cs"), named.get(W + "cstheme")) == ("Arial", None)
+    # A complex-script font that already matches is left alone.
+    assert same.get(W + "cs") == "Segoe UI" and same.get(W + "cstheme") is None
+    name = "word/document.xml"
+    with ZipFile(source) as archive:
+        styles = hyper_part_styles(archive, name)
+    assert _structure(_part(source), styles) == _structure(_part(out), styles)
+
+
+def test_new_code_block_with_hebrew_comment_reads_left_to_right(tmp_path):
+    """H5: a code block stays left to right; its Hebrew is still marked."""
+    out = tmp_path / "code.docx"
+    spec = DocumentSpec.model_validate(
+        {
+            "title": "קוד",
+            "blocks": [{"type": "code", "text": "# הערה בעברית\nprint('שלום')\n\tif x:"}],
+        }
+    )
+    build_document(spec, out)
+    (code,) = [
+        p for p in _paragraphs(_part(out)) if "print" in "".join(t.text for t in p.iter(W + "t"))
+    ]
+    assert _bidi(code) is False
+    assert ("הערה בעברית", True) in [(text, rtl) for text, rtl, *_ in _runs(code)]
+    assert any(text.startswith("print('") and not rtl for text, rtl, *_ in _runs(code))
+
+
+def test_hebrew_footer_page_number_reads_in_order(tmp_path):
+    """H6: a right-to-left footer says "עמוד 3 מתוך 4"; "3 of 4" would show as "4 of 3"."""
+    for text, expected in (("עמוד", " מתוך "), ("Page", " of ")):
+        out = tmp_path / f"{text}.docx"
+        spec = DocumentSpec.model_validate(
+            {
+                "title": "דוח",
+                "footer": {"text": text, "page_number": True},
+                "blocks": [{"type": "paragraph", "text": "זהו משפט לבדיקה."}],
+            }
+        )
+        build_document(spec, out)
+        with ZipFile(out) as archive:
+            footer = next(n for n in archive.namelist() if n.startswith("word/footer"))
+        texts = [t.text for t in _part(out, footer).iter(W + "t")]
+        assert expected in texts and texts.count(" of ") == (expected == " of ")

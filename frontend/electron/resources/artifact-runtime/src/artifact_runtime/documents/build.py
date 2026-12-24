@@ -17,6 +17,7 @@ from PIL import Image
 from artifact_runtime.common.colors import contrast_text
 from artifact_runtime.common.files import ensure_parent
 from artifact_runtime.common.hyper_office import hyper_mark_office_direction
+from artifact_runtime.common.hyper_office_direction import hyper_is_hebrew
 from artifact_runtime.documents.xml import (
     add_field,
     clear_body,
@@ -497,6 +498,15 @@ def _add_quote(doc, block: QuoteBlock, theme: Theme) -> None:
         set_run_font(run, name=theme.font, size=8.5, color=theme.muted)
 
 
+# w:pPr children that follow w:bidi in the schema sequence.
+_AFTER_BIDI = (
+    "w:adjustRightInd", "w:snapToGrid", "w:spacing", "w:ind", "w:contextualSpacing",
+    "w:mirrorIndents", "w:suppressOverlap", "w:jc", "w:textDirection", "w:textAlignment",
+    "w:textboxTightWrap", "w:outlineLvl", "w:divId", "w:cnfStyle", "w:rPr", "w:sectPr",
+    "w:pPrChange",
+)
+
+
 def _add_code(doc, block: CodeBlock, theme: Theme) -> None:
     if block.caption:
         caption = doc.add_paragraph()
@@ -511,6 +521,10 @@ def _add_code(doc, block: CodeBlock, theme: Theme) -> None:
     paragraph.paragraph_format.space_after = Pt(8)
     paragraph.paragraph_format.line_spacing = 1.0
     shade_paragraph(paragraph, "#F3F4F6")
+    # Code reads left to right, even with Hebrew comments or strings in it.
+    bidi = OxmlElement("w:bidi")
+    bidi.set(qn("w:val"), "0")
+    paragraph._p.get_or_add_pPr().insert_element_before(bidi, *_AFTER_BIDI)
     lines = block.text.split("\n")
     for index, line in enumerate(lines):
         run = paragraph.add_run(line)
@@ -608,7 +622,9 @@ def _configure_header_footer(section, spec_header, spec_footer, theme: Theme) ->
                 size=8.5,
                 color=theme.muted,
             )
-            run = paragraph.add_run(" of ")
+            # A Hebrew footer reads right to left, where "3 of 4" would show as "4 of 3".
+            hebrew = any(hyper_is_hebrew(char) for char in spec_footer.text or "")
+            run = paragraph.add_run(" \u05de\u05ea\u05d5\u05da " if hebrew else " of ")
             set_run_font(run, name=theme.font, size=8.5, color=theme.muted)
             add_field(
                 paragraph,
