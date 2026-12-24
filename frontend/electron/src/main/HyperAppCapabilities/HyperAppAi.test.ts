@@ -254,7 +254,7 @@ describe('ai.run through the host', () => {
     const ask = await asked();
     expect(ask.card.body![0]).toEqual({ key: 'hyperApps.cap.ai.ask.remote', values: { host: 'models.example.test' } });
     await reply(ask.ask, 'dismiss');
-    expect(await moved.reply).toEqual({ ok: false, error: 'denied' });
+    expect(await moved.reply).toEqual({ ok: false, error: 'dismissed' });
     expect(fetched).toEqual([]);
   });
 
@@ -281,7 +281,7 @@ describe('ai.run through the host', () => {
     sender.events = [];
     const again = call({ prompt: 'Hi' });
     await reply((await asked()).ask, 'dismiss');
-    expect(await again.reply).toEqual({ ok: false, error: 'denied' });
+    expect(await again.reply).toEqual({ ok: false, error: 'dismissed' });
     expect(fetched).toHaveLength(2);
   });
 

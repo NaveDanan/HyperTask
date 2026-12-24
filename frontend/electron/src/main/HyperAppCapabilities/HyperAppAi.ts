@@ -1,6 +1,6 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { HyperAppError, type HyperAppBytes } from '@shared/HyperAppCapabilities/HyperAppCapability';
+import { HyperAppError, hyperAppLoopbackHost, type HyperAppBytes } from '@shared/HyperAppCapabilities/HyperAppCapability';
 import {
   HYPER_APP_AI_GESTURE_MS, HYPER_APP_AI_LIMITS, hyperAppAi, hyperAppAiInputChars, type HyperAppAiShape,
 } from '@shared/HyperAppCapabilities/HyperAppAiContract';
@@ -211,13 +211,12 @@ export async function hyperAppAiImage(bytes: HyperAppBytes): Promise<string> {
 
 /** Where requests go: the model set up in Settings → Connections → AI endpoint. */
 export interface HyperAppAiTarget { model: string; host: string; local: boolean }
-const LOOPBACK = /^(localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
 export async function hyperAppAiTarget(supportDirectory: string): Promise<HyperAppAiTarget | null> {
   const settings = await hyperPrimarySettings(supportDirectory).catch(() => null);
   if (!settings) return null;
   try {
     const url = new URL(settings.baseUrl);
-    return { model: settings.model, host: url.host, local: LOOPBACK.test(url.hostname) };
+    return { model: settings.model, host: url.host, local: hyperAppLoopbackHost(url.host) };
   } catch { return null; }
 }
 

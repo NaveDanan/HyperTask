@@ -108,7 +108,7 @@ A click, Enter or Space, or a file dropped on the app counts; only events the br
 `prepared` is passed to `run` unchanged (for example, what the card showed). The card's third button
 (`card.other`) runs the call with `call.answer === 'other'`.
 
-Calls waiting on the same grant share one card. Closing the card refuses the call without storing anything.
+Calls waiting on the same grant share one card. Closing the card (or Save app while it shows) answers the call `dismissed` and stores nothing.
 
 ### Call context (`HyperAppCall`)
 
@@ -211,6 +211,7 @@ A failed call answers `{ok:false, error:<code>}` and the SDK rejects with an Err
 | `unavailable` | method not served here, session gone, or signed out / workspace changed. When main closes a session (quit, account switch) it tells the window, and the next call opens a new one |
 | `badRequest` | the arguments failed the schema or the message was malformed |
 | `denied` | the person refused, or a stored refusal |
+| `dismissed` | the person closed the card without answering; nothing is stored, and the SDKs show nothing |
 | `needsClick` | the method needs a recent click in the app |
 | `notInPreview` | not available while the app is being built or edited |
 | `busy` | too many calls at once, the calls in flight already hold 64 MiB of JSON, or the session's results not read yet leave no room for this one |
@@ -235,7 +236,8 @@ A capability adds its own codes freely (`throw new HyperAppError('dbFull')`).
 
 The access panel (the shield button on an app) lists what the app may do, the disk it uses, the answers it was given
 with Remove access / Ask again (answers given while editing are marked as not saved yet, and the panel is open while
-editing too), and each capability's `panel` rows. The consent bar above the frame shows one question
+editing too), and each capability's `panel` rows. It says "No internet access" unless the app may reach the internet; an AI model
+allowed at a host off this computer counts, and the line names that host. The consent bar above the frame shows one question
 at a time per app, with buttons that ignore clicks for the first 600 ms. While a call shows progress there, the bar
 offers Cancel, which stops that call as the app's own cancel would. A notification for an app in another workspace
 says which workspace holds it instead of opening it.

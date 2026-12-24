@@ -30,6 +30,7 @@ function host() {
     if (method === 'library.list') return files.map(plain);
     if (method === 'library.put') {
       if (args.data.size > 50) return fail('filesFull');
+      if (args.name === 'closed.txt') return fail('dismissed');
       const old = files.find(file => file.id === args.replaceId);
       const file = { id: old?.id ?? crypto.randomUUID(), name: free(args.name ?? old!.name, old?.id), type: args.data.type, size: args.data.size, createdAt: old?.createdAt ?? clock, modifiedAt: clock++, data: args.data };
       if (old) files.splice(files.indexOf(old), 1, file); else files.push(file);
@@ -154,6 +155,14 @@ it('says why a file was refused and rejects', async () => {
   await mount(hyper => { win.lib = hyper.useFiles(); return null; });
   await expect(win.lib.add('x'.repeat(60), 'big.txt')).rejects.toMatchObject({ code: 'filesFull' });
   expect(overlay.toasts.at(-1)!.text).toContain('no room for more files');
+});
+
+it('says nothing when the person closed the storage card without answering', async () => {
+  host();
+  await mount(hyper => { win.lib = hyper.useFiles(); return null; });
+  const before = overlay.toasts.length;
+  await expect(win.lib.add('hi', 'closed.txt')).rejects.toMatchObject({ code: 'dismissed' });
+  expect(overlay.toasts.length).toBe(before);
 });
 
 it('lists again when another window changed the files', async () => {

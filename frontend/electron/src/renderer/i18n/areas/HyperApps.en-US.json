@@ -108,6 +108,7 @@
     "create": "New app",
     "find": "Find an app",
     "storageFailed": "Couldn’t save on this device. Check available storage before leaving.",
+    "cancelDrops": "Save app did not finish. Press Save app to try again, or Cancel again to drop the records and answers not saved yet.",
     "readFailed": "Some apps couldn’t be opened. Their data is still on this device.",
     "projectUnavailable": "This project is unavailable. Choose another project or unlink it.",
     "tasksUnavailable": "Couldn’t load tasks for this project.",
