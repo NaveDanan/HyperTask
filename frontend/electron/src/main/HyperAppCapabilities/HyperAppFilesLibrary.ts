@@ -125,18 +125,30 @@ export class HyperAppLibrary {
    * checked with the draft laid over it, as Save app will produce; a preview also has its own limit for the bytes it holds.
    */
   private async fit(place: HyperAppLibraryPlace, files: readonly Entry[], overlay: Overlay | undefined, limits: HyperAppLibraryLimits, add: { id: string; size: number; staged: boolean }, draft?: string) {
-    const after = [...files.filter(file => file.id !== add.id), add];
     const full = (sizes: number[]) => sizes.length > this.limits.count || limits.others + sizes.reduce((total, size) => total + size, 0) > limits.quota;
-    if (full(after.map(file => file.size))) throw new HyperAppError('filesFull');
+    for (const sizes of await this.sizesAfter(place, files, add, draft)) if (full(sizes)) throw new HyperAppError('filesFull');
+    const held = place.preview ? sum(Object.values(overlay!.files).filter((file): file is Entry => !!file?.staged && file.id !== add.id)) : 0;
+    if (place.preview && add.staged && held + add.size > this.limits.preview) throw new HyperAppError('filesFull');
+  }
+
+  /** File sizes after adding or replacing (`add.id`) a file: in this place and, for a saved write, with the draft laid over it. */
+  private async sizesAfter(place: HyperAppLibraryPlace, files: readonly Entry[], add: { id: string; size: number }, draft?: string) {
+    const after = [...files.filter(file => file.id !== add.id), add];
+    const lists = [after.map(file => file.size)];
     if (!place.overlay && draft) {
       // A draft that cannot be read refuses the write rather than being counted as empty.
       const ahead = await this.readOverlay(draft);
       const merged = after.flatMap(file => !Object.hasOwn(ahead.files, file.id) ? [file.size] : ahead.files[file.id] ? [ahead.files[file.id]!.size] : []);
       for (const entry of Object.values(ahead.files)) if (entry && !after.some(file => file.id === entry.id)) merged.push(entry.size);
-      if (full(merged)) throw new HyperAppError('filesFull');
+      lists.push(merged);
     }
-    const held = place.preview ? sum(Object.values(overlay!.files).filter((file): file is Entry => !!file?.staged && file.id !== add.id)) : 0;
-    if (place.preview && add.staged && held + add.size > this.limits.preview) throw new HyperAppError('filesFull');
+    return lists;
+  }
+
+  /** The bytes a put would leave, as the quota counts them (the larger of the place and the draft over it). */
+  async bytesAfter(place: HyperAppLibraryPlace, add: { id: string; size: number }, draft?: string) {
+    const { files } = await this.view(place);
+    return Math.max(...(await this.sizesAfter(place, files, add, draft)).map(sizes => sizes.reduce((total, size) => total + size, 0)));
   }
 
   /** The files a place shows: the saved ones, changed by its overlay. */
@@ -360,12 +372,16 @@ export class HyperAppLibrary {
   }
 
   /** Deletes every saved file at once (the access panel). Not restorable. */
-  clear(saved: string): Promise<void> {
+  clear(saved: string, draft?: string): Promise<void> {
     return this.lock(saved, async () => {
       const index = await this.readIndex(saved);
       if (!index.files.length && !index.trash.length) return;
+      // Bytes an open draft still uses stay until it is saved or cancelled (the sweep removes them later).
+      const ahead = draft ? await this.readOverlay(draft).catch(() => null) : undefined;
       await this.writeIndex(saved, emptyIndex());
-      for (const file of [...index.files, ...index.trash]) await remove(path.join(saved, 'blobs', file.blob));
+      if (ahead === null) return;
+      const keep = new Set([...Object.values(ahead?.files ?? {}), ...(ahead?.trash ?? [])].map(file => file?.blob));
+      for (const file of [...index.files, ...index.trash]) if (!keep.has(file.blob)) await remove(path.join(saved, 'blobs', file.blob));
     });
   }
 }

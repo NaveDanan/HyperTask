@@ -175,8 +175,8 @@ export const hyperAppFilesMain = hyperAppMain(hyperAppFiles, services => {
         // Silent up to the app's storage limit; going past it asks once for up to 5 GB.
         async permission({ data, replaceId }, call) {
           if (call.mode === 'preview') return null;
-          const place = placeOf(call), files = await library.list(place);
-          const total = await others(call) + files.reduce((sum, file) => sum + file.size, 0) - (files.find(file => file.id === replaceId)?.size ?? 0) + data.size;
+          // The same footprint the write is checked against, the draft included.
+          const total = await others(call) + await library.bytesAfter(placeOf(call), { id: replaceId ?? '', size: data.size }, draftOf(call));
           if (total <= HYPER_APP_FILE_LIMITS.app || total > HYPER_APP_FILE_LIMITS.large) return null;
           return {
             ask: 'once', grant: HYPER_APP_FILES_LARGE, label: { key: 'hyperApps.cap.files.grant' }, gesture: { ms: HYPER_APP_SAVE_GESTURE_MS, on: 'prompt' },
@@ -265,7 +265,7 @@ export const hyperAppFilesMain = hyperAppMain(hyperAppFiles, services => {
         else if (action === 'confirmDeleteAll') {
           if ((confirming.get(app.dir) ?? 0) <= Date.now()) throw new HyperAppError('badRequest');
           confirming.delete(app.dir);
-          await library.clear(saved);
+          await library.clear(saved, draftOf(app));
           notify(app);
         } else if (action === 'saveAll') await saveAll(app);
         else throw new HyperAppError('badRequest');

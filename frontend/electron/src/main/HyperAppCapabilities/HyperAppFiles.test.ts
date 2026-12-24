@@ -286,6 +286,15 @@ describe('the file library through the host', () => {
     expect(events.filter(event => event.type === 'ask')).toHaveLength(1);
   });
 
+  it('asks for more storage when a saved file fits alone but not with the draft that Save app will apply', async () => {
+    const { open, call, value } = setup();
+    const session = await open();
+    elsewhere.bytes = 500 * 1024 * 1024 - 2;
+    await value(call(session, 'draft', 'library.put', { name: 'draft.txt' }, 'ab'));
+    // Asking needs a click: the call reaches the question instead of being refused as full.
+    expect(await call(session, 'saved', 'library.put', { name: 'saved.txt' }, 'x', { gestureAgeMs: undefined })).toEqual({ ok: false, error: 'needsClick' });
+  });
+
   it('remembers a refusal of more storage until the person asks again', async () => {
     const { op, open, call, events } = setup();
     const session = await open();

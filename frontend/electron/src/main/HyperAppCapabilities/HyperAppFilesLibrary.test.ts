@@ -266,4 +266,15 @@ describe('the access panel', () => {
     expect(await lib.list(S)).toEqual([]);
     expect(await blobs(saved)).toBe(0);
   });
+
+  it('keeps the bytes an open draft still uses when everything is deleted', async () => {
+    const lib = library();
+    const a = await lib.put(S, { name: 'a.txt', data: await upload('a') }, unlimited);
+    await lib.put(S, { name: 'b.txt', data: await upload('b') }, unlimited);
+    await lib.rename(D, a.id, 'renamed.txt', draft);
+    await lib.clear(saved, draft);
+    expect(await names(lib, S)).toEqual([]);
+    expect(await read(lib, D, a.id)).toBe('a');
+    expect(await blobs(saved)).toBe(1);
+  });
 });
