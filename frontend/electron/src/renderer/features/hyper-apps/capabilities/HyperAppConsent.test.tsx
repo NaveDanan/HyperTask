@@ -21,5 +21,9 @@ it('offers Cancel for a call in progress and stops that call', async () => {
     const button = [...container.querySelectorAll('button')].find(item => item.textContent === '«hyperApps.cancel»')!;
     await act(async () => { button.click(); });
     expect(cancel).toHaveBeenCalledWith('call-1');
+    // When the bar moves to another call, the button under a press is not reused for it.
+    await act(async () => root.render(<HyperAppConsent appName="Cutouts" answer={() => {}} cancel={cancel}
+      state={{ progress: { id: 'call-2', label: { key: 'hyperApps.access.receiving' } } }} />));
+    expect(button.isConnected).toBe(false);
   } finally { await act(async () => root.unmount()); container.remove(); }
 });

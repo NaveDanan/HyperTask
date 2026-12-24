@@ -13,7 +13,7 @@ import './HyperAppCapabilities.css';
 export function HyperAppConsent({ appName, state, answer, cancel }: {
   appName: string; state: HyperAppForwarderState; answer: (value: 'allow' | 'deny' | 'other' | 'dismiss') => void;
   /** Stops the call in progress (a long download or upload), as the app's own cancel would. */
-  cancel?: (id: string) => void;
+  cancel: (id: string) => void;
 }) {
   const { tr } = useTr();
   const locale = useI18nStore(s => s.locale);
@@ -32,7 +32,8 @@ export function HyperAppConsent({ appName, state, answer, cancel }: {
     return <div className="ha-cap-bar" role="status" dir={dir} lang={locale}>
       <span className="grow">{hyperAppText(tr, state.progress!.label)}</span>
       {fraction !== undefined && <progress max={1} value={Math.max(0, Math.min(1, fraction))} aria-label={hyperAppText(tr, state.progress!.label)} />}
-      {cancel && <button onClick={() => cancel(state.progress!.id)}>{tr('hyperApps.cancel')}</button>}
+      {/* Keyed by call: a press begun on one call's Cancel cannot finish on the next call's. */}
+      <button key={state.progress!.id} onClick={() => cancel(state.progress!.id)}>{tr('hyperApps.cancel')}</button>
     </div>;
   }
   const card = ask.card;
