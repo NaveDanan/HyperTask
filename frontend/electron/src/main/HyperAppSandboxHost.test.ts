@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { expect, it, vi } from 'vitest';
+import { hyperAppServedMethods } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
 import { HyperAppsChannel } from '@shared/HyperApps';
 import { hyperAppCsp, hyperAppNonce } from '@shared/HyperAppSandbox';
 import { HYPER_THEATRE_PLACEHOLDER } from '@shared/HyperTheatre/HyperTheatreContract';
@@ -12,7 +13,8 @@ vi.mock('electron', () => ({
 }));
 it('serves a bounded memory-only app response without weakening the desktop CSP and blocks navigation', async () => {
   registerHyperAppScheme();
-  expect(calls.schemes).toHaveBeenCalledWith([{ scheme: 'hyper-app', privileges: { standard: true, secure: true } }]);
+  expect(calls.schemes).toHaveBeenCalledOnce();
+  expect(calls.schemes).toHaveBeenCalledWith([{ scheme: 'hyper-app', privileges: { standard: true, secure: true } }, { scheme: 'hyper-print', privileges: { standard: true, secure: true } }]);
   const sender = Object.assign(new EventEmitter(), { id: 8, mainFrame: { origin: 'file://' }, getURL: () => 'file:///test/index.html' });
   const event = { sender };
   registerHyperAppSandboxHost({ isTrustedSender: current => current === event, broadcast: vi.fn(), webContents: () => [] });
@@ -83,7 +85,7 @@ it('opens a version 3 app through the theatre document', async () => {
   expect(html).toMatch(/^<!doctype html><html lang="he" dir="rtl" data-theme="dark" data-world="garden">/);
   expect(html).toContain('__hyperDefine("App.tsx",function(require,module,exports){');
   expect(html).toContain('__hyperMount();');
-  expect(html).toContain(JSON.stringify(result.value.channel) + ',"null",undefined,false);__hyperBoot(');
+  expect(html).toContain(JSON.stringify(result.value.channel) + ',"null",undefined,false,' + JSON.stringify(hyperAppServedMethods()) + ');__hyperBoot(');
 });
 
 it('keeps no page when the window closes while a version 3 app compiles', async () => {

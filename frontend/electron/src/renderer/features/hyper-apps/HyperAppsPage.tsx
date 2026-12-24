@@ -1,8 +1,9 @@
 import { hyperIsAppCode, hyperIsTheatreSource } from '@shared/HyperAppCode';
+import type { HyperAppCapabilityEvent, HyperAppPanel } from '@shared/HyperAppCapabilities/HyperAppCapability';
 import type { HyperBotUpload } from '@shared/HyperBotFiles';
 import { HyperAppCodeRuntime } from './HyperAppCodeRuntime';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, LayoutGrid, Link2, LoaderCircle, Pencil, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, LayoutGrid, Link2, LoaderCircle, Pencil, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import type { UserProfilePB } from '@shared/protobuf/hyper-user/user_profile_pb';
 import { parseHyperApp, type HyperAppProgram } from '@shared/HyperAppProgram';
 import { useI18nStore, useTr } from '@/i18n';
@@ -27,6 +28,9 @@ import { HyperTheatreToolbar } from '@/features/hyper-theatre/HyperTheatreToolba
 import { HyperTheatreChips } from '@/features/hyper-theatre/HyperTheatreChips';
 import { HYPER_THEATRE_REVISES, hyperTheatreRestyle, hyperTheatreStyle, type HyperTheatreFocus } from '@/features/hyper-theatre/HyperTheatreStudio';
 import type { HyperTheatreWorldId } from '@shared/HyperTheatre/HyperTheatreContract';
+import { HyperAppAccessPanel } from './capabilities/HyperAppAccessPanel';
+import { hyperAppTakeOpen, useHyperAppOpenRequest } from './capabilities/HyperAppOpenRequest';
+import { showToast } from '@/ui';
 import './HyperApps.css';
 import './HyperAppOffice.css';
 import './HyperAppResources.css';
@@ -72,14 +76,26 @@ export function HyperAppsPage({ userProfile }: { userProfile?: UserProfilePB | n
   const workspaceId = useHomeStore(s => s.workspaceSetting?.workspaceId);
   const prefix = 'hypertask.apps.v1.' + JSON.stringify([userProfile?.userAuthType, userProfile?.id.toString(), workspaceId]) + '.';
   if (!userProfile || !workspaceId) return <p role="status" className="p-6">{tr('hyperApps.loading')}</p>;
-  return <HyperAppWorkspace key={prefix} prefix={prefix} />;
+  return <HyperAppWorkspace key={prefix} prefix={prefix} workspaceId={workspaceId} />;
 }
 
-function HyperAppWorkspace({ prefix }: { prefix: string }) {
+function HyperAppWorkspace({ prefix, workspaceId }: { prefix: string; workspaceId: string }) {
   const { tr } = useTr();
   const [shelf, setShelf] = useState(() => hyperReadShelf(prefix));
   const [failed, setFailed] = useState(false);
   const [active, select] = useState<{ app: HyperSavedApp; template?: boolean }>();
+  const studioDirty = useRef(false);
+  const opening = useHyperAppOpenRequest();
+  // Opened from outside the page (an app's notification): only this workspace's apps, never over unsaved work.
+  useEffect(() => {
+    if (!opening) return;
+    const request = hyperAppTakeOpen();
+    if (!request || request.workspaceId !== workspaceId || active?.app.id === request.appId) return;
+    if (active && studioDirty.current) { showToast({ type: 'error', message: tr('hyperApps.access.openBlocked') }); return; }
+    const found = hyperReadShelf(prefix).apps.find(item => item.id === request.appId);
+    if (!found) { showToast({ type: 'warning', message: tr('hyperApps.access.removed') }); return; }
+    select({ app: found });
+  }, [opening]);
   function persist(app: HyperSavedApp, remove = false) {
     try {
       if (remove) localStorage.removeItem(prefix + app.id);
@@ -91,14 +107,16 @@ function HyperAppWorkspace({ prefix }: { prefix: string }) {
   function home() { select(undefined); setFailed(false); setShelf(hyperReadShelf(prefix)); }
   return <div className="hyper-apps" data-hyper-drop-zone>
     {(failed || shelf.failed) && <div role="alert">{tr(failed ? 'hyperApps.storageFailed' : 'hyperApps.readFailed')}</div>}
-    {active ? <HyperAppStudio scope={prefix + active.app.id} initial={active.app} template={active.template} home={home} persist={persist} /> :
+    {active ? <HyperAppStudio key={active.app.id} scope={prefix + active.app.id} workspaceId={workspaceId} initial={active.app} template={active.template} home={home} persist={persist}
+      dirty={value => { studioDirty.current = value; }} /> :
       <HyperAppLauncher apps={shelf.apps} open={app => select({ app })}
         create={(source = '') => select({ app: { id: crypto.randomUUID(), createdAt: Date.now(), source, data: {}, history: [] }, template: !!source })} />}
   </div>;
 }
 
-function HyperAppStudio({ scope, initial, template, home, persist }: {
-  scope: string; initial: HyperSavedApp; template?: boolean; home: () => void; persist: (app: HyperSavedApp, remove?: boolean) => boolean;
+function HyperAppStudio({ scope, workspaceId, initial, template, home, persist, dirty: reportDirty }: {
+  scope: string; workspaceId: string; initial: HyperSavedApp; template?: boolean; home: () => void; persist: (app: HyperSavedApp, remove?: boolean) => boolean;
+  dirty: (value: boolean) => void;
 }) {
   const { tr } = useTr();
   const [saved, setSaved] = useState(template ? { ...initial, source: '' } : initial);
@@ -108,6 +126,7 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
   const desktop = useI18nStore(s => s.locale);
   const [undo, remember] = useState<{ before: HyperSavedApp; request?: string; files: typeof files.files }>();
   const [deleting, confirmDelete] = useState(false);
+  const removing = useRef(false);
   const [text, setText] = useState('');
   const [pending, setPending] = useState('');
   const [queued, setQueued] = useState<{ request: string; uploads: HyperBotUpload[] }>();
@@ -142,7 +161,39 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
   // and no model catalog is asked for.
   const closed = !HYPER_THEATRE_REVISES && !!current && hyperIsTheatreSource(current.source);
   const models = useHyperAppModels(busy, editing && !closed);
-  useHyperUnsavedGuard(busy || app !== saved || !!text || files.dirty || files.working);
+  // Capability state (docs/HYPER_CAPABILITIES.md) of a version 3 app: held by main while the app is edited,
+  // made the app's on Save app, dropped on Cancel, removed with the app.
+  const capabilities = hyperIsTheatreSource(app.source) || hyperIsTheatreSource(saved.source);
+  const capabilitiesRef = useRef(capabilities); capabilitiesRef.current = capabilities;
+  const [capabilityDirty, setCapabilityDirty] = useState(false);
+  // Counts the edits Save app or Cancel ended, so a draft call from an ended edit is told apart from a new one.
+  const [draftRound, setDraftRound] = useState(0);
+  const [access, showAccess] = useState(false);
+  const capability = window.hypertask.hyperApps.capability;
+  const lifecycle = async (op: 'commit' | 'discard' | 'forget') => {
+    if (!capability || !capabilitiesRef.current) return true;
+    const result = await capability({ op, appId: initial.id, workspaceId }).catch(() => undefined);
+    return result?.ok === true;
+  };
+  // Delete offers to save the app's files first when the files capability lists any (docs/HYPER_CAPABILITIES.md).
+  const [filesFirst, setFilesFirst] = useState(false);
+  useEffect(() => {
+    setFilesFirst(false);
+    if (!deleting || !capability || !capabilitiesRef.current) return;
+    let live = true;
+    void capability({ op: 'panel', appId: initial.id, workspaceId }).then(result => {
+      if (live && result.ok) setFilesFirst((result.value as HyperAppPanel).sections.some(section => section.capability === 'files' && section.rows.length > 0));
+    }, () => {});
+    return () => { live = false; };
+  }, [deleting]);
+  useEffect(() => window.hypertask.hyperApps.onCapability?.((event: HyperAppCapabilityEvent) => {
+    if (event.type === 'dirty' && event.appId === initial.id) setCapabilityDirty(event.value);
+  }), [initial.id]);
+  // Leaving the app without Save app drops what its draft held (main also does this when the window goes away).
+  useEffect(() => () => { void lifecycle('discard'); }, []);
+  const unsaved = busy || app !== saved || !!text || files.dirty || files.working || capabilityDirty;
+  useHyperUnsavedGuard(unsaved);
+  useEffect(() => { reportDirty(unsaved || editing); }, [unsaved, editing]);
 
   function abort() {
     const id = run.current;
@@ -266,6 +317,8 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
   }, [busy, queued]);
 
   function change(key: string, value: unknown) {
+    // Once Delete is confirmed, the app's frame cannot write the app back while it is being removed.
+    if (removing.current) return false;
     remember(undefined);
     const next = { ...app, data: { ...app.data, [key]: value } };
     setApp(next);
@@ -276,7 +329,8 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
     return true;
   }
   function cancel() {
-    abort();
+    abort(); setDraftRound(round => round + 1);
+    void lifecycle('discard').then(() => setCapabilityDirty(false));
     files.reset(); remember(undefined); setPicking(false); setFocus(undefined); setFixErrors(undefined);
     if (!saved.source) return home();
     setApp(saved); edit(false); setText(''); setError(''); setPending(''); setPreview(undefined);
@@ -316,17 +370,29 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
         <span className="ha-muted">{tr('hyperApps.local')}</span>
         <button className="ha-solid" disabled={busy || !app.source} onClick={async () => {
           if (await files.save({ commit: () => persist(app), rollback: () => persist(saved, !saved.source) })) {
-            setSaved(app); edit(false); remember(undefined); setText(''); setError(''); setPreview(undefined); setContinuation(undefined);
+            setSaved(app);
+            // The shelf holds the app now; its capability state follows. If that fails, stay in edit mode so Save retries.
+            setDraftRound(round => round + 1);
+            if (!await lifecycle('commit')) { setCapabilityDirty(true); setError(tr('hyperApps.storageFailed')); return; }
+            setCapabilityDirty(false);
+            edit(false); remember(undefined); setText(''); setError(''); setPreview(undefined); setContinuation(undefined);
             setPicking(false); setFocus(undefined); setFixErrors(undefined);
           }
         }}>{tr('hyperApps.saveApp')}</button>
       </> : deleting ? <>
         <strong>{tr('hyperApps.confirm')}</strong>
         <button onClick={() => confirmDelete(false)}>{tr('hyperApps.cancel')}</button>
+        {filesFirst && <button onClick={() => void capability?.({ op: 'act', appId: initial.id, workspaceId, capability: 'files', row: '*', action: 'saveAll' }).catch(() => {})}>
+          {tr('hyperApps.access.saveFilesFirst')}</button>}
         <button className="text-destructive" disabled={files.loading || files.failed} onClick={async () => {
-          if (await files.clear({ commit: () => persist(app, true), rollback: () => persist(saved) })) home();
+          // Leave first, so the app's frame is gone and cannot write the deleted app back; main finishes the cleanup
+          // (an interrupted one resumes at the next start).
+          removing.current = true;
+          if (await files.clear({ commit: () => persist(app, true), rollback: () => persist(saved) })) { void lifecycle('forget'); home(); }
+          else removing.current = false;
         }}>{tr('hyperApps.delete')}</button>
       </> : <>
+        {capabilities && capability && <button onClick={() => showAccess(true)}><ShieldCheck />{tr('hyperApps.access.button')}</button>}
         <button aria-label={tr('hyperApps.delete')} onClick={() => confirmDelete(true)}><Trash2 /></button>
         <button onClick={() => edit(true)}><Pencil />{tr('hyperApps.editApp')}</button>
       </>}
@@ -357,14 +423,15 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
             <div><h1 dir="auto">{program.name}</h1><p dir="auto">{program.subtitle}</p></div>
           </header>}
           <HyperAppLanguage.Provider value={locale}>
-            {theatre ? <HyperTheatreStage streaming={busy} writable={!busy && !preview} source={program.source} locale={locale}
+            {theatre ? <HyperTheatreStage app={{ id: initial.id, name: program.name, workspaceId, mode: busy || preview ? 'preview' : editing ? 'draft' : 'saved', draft: draftRound }} streaming={busy} writable={!busy && !preview} source={program.source} locale={locale}
               session={{ project, files, data: busy || preview ? draft.current.data : app.data, change }}
               picking={picking && styling} onPickEnd={() => setPicking(false)}
               onPicked={picked => { setFocus(picked); setPicking(false); setPromptFocus(value => value + 1); }}
               onFix={HYPER_THEATRE_REVISES && !busy && !preview ? fix : undefined}
               toolbar={style && <HyperTheatreToolbar style={style} picking={picking}
                 onWorld={world => restyle({ world })} onHue={hue => restyle({ hue })} onPick={HYPER_THEATRE_REVISES ? setPicking : undefined} />} />
-            : hyperIsAppCode(program.source) ? <HyperAppCodeRuntime streaming={busy} writable={!busy && !preview} source={program.source} locale={locale} session={{ project, files, data: busy || preview ? draft.current.data : app.data, change }} /> : <HyperAppRuntime key={preview ? 'preview' : program.source} program={program} session={{ project, files, data: busy || preview ? draft.current.data : app.data, change: busy || preview ? draft.current.change : change }} streaming={busy} />}
+            : hyperIsAppCode(program.source) ? <HyperAppCodeRuntime streaming={busy} writable={!busy && !preview} source={program.source} locale={locale} session={{ project, files, data: busy || preview ? draft.current.data : app.data, change }}
+              app={{ id: initial.id, name: program.name, workspaceId, mode: busy || preview ? 'preview' : editing ? 'draft' : 'saved', draft: draftRound }} /> : <HyperAppRuntime key={preview ? 'preview' : program.source} program={program} session={{ project, files, data: busy || preview ? draft.current.data : app.data, change: busy || preview ? draft.current.change : change }} streaming={busy} />}
           </HyperAppLanguage.Provider>
         </div> : <div className="ha-placeholder">
           {busy ? <LoaderCircle className="animate-spin" /> : <LayoutGrid />}
@@ -373,5 +440,6 @@ function HyperAppStudio({ scope, initial, template, home, persist }: {
         </div>}
       </main>
     </div>
+    {access && <HyperAppAccessPanel appId={initial.id} workspaceId={workspaceId} appName={program?.name ?? ''} linked={!!app.projectId} close={() => showAccess(false)} />}
   </div>;
 }

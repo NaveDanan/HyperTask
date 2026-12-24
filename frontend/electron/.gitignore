@@ -8,3 +8,5 @@ dist/
 resources/artifact-runtime/.venv/
 resources/artifact-runtime/.pytest_cache/
 resources/artifact-runtime/**/__pycache__/
+# Built by scripts/HyperTheatreAssets.mjs --runtime before dev, build, start, typecheck and tests.
+src/main/HyperTheatreGenerated/HyperTheatreRuntime.ts

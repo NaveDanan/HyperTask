@@ -207,22 +207,42 @@ it('keeps its copies of shared constants in step', async () => {
 });
 
 it('saves files through the bridge and stays calm when saving is unavailable', async () => {
-  const { hyperCan, hyperSaveFile, hyperRemoveBackground, hyperDataUrlToBlob, hyperReadBlob } = await import('./HyperTheatreFiles');
+  const { hyperCan, hyperRemoveBackground, hyperDataUrlToBlob, hyperReadBlob } = await import('./HyperTheatreFiles');
+  const { hyperSaveFile } = await import('./capabilities/HyperAppSdkFiles');
+  const { overlay } = await import('./HyperTheatreOverlayStore');
   expect(hyperCan).toEqual({ saveFile: false, removeBackground: false });
   expect(await hyperSaveFile('notes.txt', 'hello')).toBe(false);
   await expect(hyperRemoveBackground('data:image/png;base64,AA==')).rejects.toThrow();
 
-  const save = vi.fn(async () => ({ saved: true, name: 'report.csv' }));
+  const save = vi.fn(async (_method: string, _args: unknown) => ({ saved: true, name: 'report.csv' }));
   const cutout = vi.fn(async ({ data }: { data: Blob }) => ({ data: new Blob([await data.arrayBuffer()], { type: 'image/png' }) }));
-  win.hyper = { files: { save, read: async () => ({ id: 'f', type: 'text/plain', dataUrl: 'data:text/plain;base64,aGk=' }) }, vision: { cutout } };
+  // As the client builds it: invoke, plus one function per method the host serves.
+  win.hyper = { invoke: save, files: { save: (args: unknown) => save('files.save', args), read: async () => ({ id: 'f', type: 'text/plain', dataUrl: 'data:text/plain;base64,aGk=' }) }, vision: { cutout } };
   expect(hyperCan).toEqual({ saveFile: true, removeBackground: true });
   expect(await hyperSaveFile('report.csv', 'a,b')).toBe(true);
-  const sent = (save.mock.calls[0] as unknown as [{ name: string; data: Blob }])[0];
+  expect(save.mock.calls[0][0]).toBe('files.save');
+  const sent = save.mock.calls[0][1] as { name: string; data: Blob };
   expect(sent.name).toBe('report.csv');
   expect(sent.data.type).toBe('text/csv');
   expect(await sent.data.text()).toBe('a,b');
+  // A composer attachment saves by its id.
+  expect(await hyperSaveFile('copy.txt', { id: 'f', name: 'hi.txt', type: 'text/plain', size: 2, attached: true })).toBe(true);
+  expect(await (save.mock.calls[1][1] as { data: Blob }).data.text()).toBe('hi');
+  // Each host code gets its own message; a cancel stays silent.
+  for (const [code, text] of [['needsClick', 'Click the save button again'], ['notInPreview', 'Not available in the preview'], ['unsupportedType', 'cannot be saved']] as const) {
+    save.mockRejectedValueOnce(Object.assign(new Error(code), { code }));
+    expect(await hyperSaveFile('report.csv', 'a,b')).toBe(false);
+    expect(overlay.toasts.at(-1)?.text).toContain(text);
+  }
+  const before = overlay.toasts.length;
+  save.mockRejectedValueOnce(Object.assign(new Error('cancelled'), { code: 'cancelled' }));
+  expect(await hyperSaveFile('report.csv', 'a,b')).toBe(false);
+  expect(overlay.toasts.length).toBe(before);
   expect((await hyperRemoveBackground('data:image/png;base64,AAEC')).type).toBe('image/png');
   expect(cutout).toHaveBeenCalledOnce();
+  cutout.mockRejectedValueOnce(Object.assign(new Error('unavailable'), { code: 'unavailable' }));
+  await expect(hyperRemoveBackground('data:image/png;base64,AAEC')).rejects.toThrow();
+  expect(overlay.toasts.at(-1)?.text).toContain('not available');
   expect(await hyperDataUrlToBlob('data:text/plain;base64,aGVsbG8=').text()).toBe('hello');
   expect(await (await hyperReadBlob('f')).text()).toBe('hi');
 });

@@ -15,8 +15,15 @@ input:is([type=checkbox],[type=radio]){inline-size:auto;flex:none}
 .hyper-dialog{inline-size:min(440px,calc(100vw - 32px))}.hyper-dialog h2{margin-block:0 16px}.hyper-dialog .hyper-row{justify-content:flex-end;margin-block-start:24px}.hyper-dialog [data-tone=danger]{background:var(--danger);color:var(--primary-foreground)}
 `;
 
-/** `forms` false: the page brings its own form handling (version 3 apps), so a cancelled click or a disabled button is respected. */
-export function hyperAppClient(channel: string, hostOrigin: string, extend?: (api:any)=>any, forms = true) {
+/**
+ * `forms` false: the page brings its own form handling (version 3 apps), so a cancelled click or a disabled button is respected.
+ * `served` (version 3 apps): the capability methods this HyperTask serves. Adds `hyper.invoke` and one function per
+ * served method (`files.save` becomes `hyper.files.save(args, options)`), so a method the host does not serve is absent and
+ * the SDK's `can` reports it as unavailable. Before any app code runs it also hands the host a MessagePort that reports only trusted pointer presses and Enter/Space, so the host
+ * knows when the person last acted in the app. App code cannot reach the port. Versions 1 and 2 keep their bridge.
+ */
+export function hyperAppClient(channel: string, hostOrigin: string, extend?: (api:any)=>any, forms = true, served?: readonly string[]) {
+  const capabilities = Array.isArray(served);
   const diagnostics: string[] = [];
   const report = (kind: string, message: unknown) => { diagnostics.push(kind + ': ' + String(message).slice(0, 1000)); };
   addEventListener('error', event => report('runtime', event.message));
@@ -27,9 +34,42 @@ export function hyperAppClient(channel: string, hostOrigin: string, extend?: (ap
     summary: { text: document.body?.innerText?.slice(0, 4000), title: document.title,
       controls: [...document.querySelectorAll('button,input,select,textarea,[role]')].slice(0, 60).map(el => ({ tag: el.tagName, role: el.getAttribute('role'), name: el.getAttribute('aria-label') || el.textContent?.slice(0, 100) || el.getAttribute('placeholder') })),
       images: [...document.images].map(img => ({ alt: img.alt, loaded: img.complete && img.naturalWidth > 0 })), dir: document.documentElement.dir } }, '*'), 1200);
-  const pending = new Map<string, { resolve: (value: any) => void; reject: (error: Error) => void }>();
+  if (capabilities) {
+    const port = new MessageChannel();
+    parent.postMessage({ type: 'hyper-app-gesture-port', channel }, '*', [port.port2]);
+    // Taken now, before app code runs: a later patch of MessagePort.prototype or KeyboardEvent cannot reach the port
+    // (as `this` of a patched postMessage) or make other keys count.
+    const send = port.port1.postMessage.bind(port.port1) as (message: unknown) => void;
+    const keyGetter = Object.getOwnPropertyDescriptor(KeyboardEvent.prototype, 'key')?.get;
+    const key = (keyGetter ? Function.prototype.call.bind(keyGetter) : (event: Event) => (event as KeyboardEvent).key) as (event: Event) => string;
+    let last = 0;
+    const press = (event: Event, keyboard: boolean) => {
+      if (!event.isTrusted || (keyboard && key(event) !== 'Enter' && key(event) !== ' ') || Date.now() - last < 50) return;
+      last = Date.now(); send(keyboard ? 'keydown' : 'pointerdown');
+    };
+    addEventListener('pointerdown', event => press(event, false), true); addEventListener('keydown', event => press(event, true), true);
+  }
+  const pending = new Map<string, { resolve: (value: any) => void; reject: (error: Error) => void; onEvent?: (data: unknown) => void }>();
   Object.defineProperty(window, '__hyperPendingCalls', { get: () => pending.size });
   const listeners = new Map<string, Set<(value: unknown) => void>>();
+  const failure = (code: string) => Object.assign(new Error(code), { code });
+  /** A capability method. No client timer: the host answers every call, including a cancel. */
+  const invoke = (method: string, args: unknown = {}, options: { signal?: AbortSignal; onEvent?: (data: unknown) => void } = {}) => new Promise<any>((resolve, reject) => {
+    const signal = options.signal;
+    if (signal?.aborted) return reject(Object.assign(failure('cancelled'), { name: 'AbortError' }));
+    if (pending.size >= 100) return reject(failure('busy'));
+    const id = crypto.randomUUID();
+    const abort = () => {
+      if (!pending.delete(id)) return;
+      parent.postMessage({ version: 1, channel, id: crypto.randomUUID(), method: 'host.cancel', args: { id } }, '*');
+      reject(Object.assign(failure('cancelled'), { name: 'AbortError' }));
+    };
+    signal?.addEventListener('abort', abort, { once: true });
+    const done = () => signal?.removeEventListener('abort', abort);
+    pending.set(id, { resolve: value => { done(); resolve(value); }, reject: error => { done(); reject(error); }, onEvent: options.onEvent });
+    try { parent.postMessage({ version: 1, channel, id, method, args }, '*'); }
+    catch { pending.delete(id); done(); reject(failure('badRequest')); }
+  });
   const call = (method: string, args: unknown = {}) => new Promise<any>((resolve, reject) => {
     if (pending.size >= 100) return reject(new Error('Too many pending requests.'));
     const id = crypto.randomUUID();
@@ -46,11 +86,16 @@ export function hyperAppClient(channel: string, hostOrigin: string, extend?: (ap
       for (const listener of listeners.get('theme') ?? []) listener({ mode: m.mode, color: m.color });
       return;
     }
+    if (m?.type === 'hyper-event' && m.channel === channel && typeof m.event === 'string') {
+      if (m.event === 'progress' && typeof m.id === 'string') { try { pending.get(m.id)?.onEvent?.(m.data); } catch (error) { report('runtime', (error as Error)?.message ?? error); } return; }
+      for (const listener of listeners.get(m.event) ?? []) { try { listener(m.data); } catch (error) { report('runtime', (error as Error)?.message ?? error); } }
+      return;
+    }
     if (!m || m.version !== 1 || m.channel !== channel || typeof m.id !== 'string' || typeof m.ok !== 'boolean') return;
     const request = pending.get(m.id);
     if (!request) return;
     pending.delete(m.id);
-    if (m.ok) request.resolve(m.value); else request.reject(new Error(typeof m.error === 'string' ? m.error : 'Request failed.'));
+    if (m.ok) request.resolve(m.value); else request.reject(failure(typeof m.error === 'string' ? m.error : 'failed'));
   });
   const toast = (text: string) => {
     const el = document.createElement('div'); el.className = 'hyper-toast'; el.setAttribute('role', 'status'); el.textContent = String(text).slice(0, 500);
@@ -82,7 +127,7 @@ export function hyperAppClient(channel: string, hostOrigin: string, extend?: (ap
     document.body.append(dialog); dialog.showModal(); (prompt ? input : cancel).focus();
   });
   const api = {
-    version: 1, context: () => call('context'),
+    version: 1, context: () => call('context'), ...(capabilities ? { invoke } : {}),
     on: (event: string, listener: (value: unknown) => void) => {
       const callbacks = listeners.get(event) ?? new Set(); callbacks.add(listener); listeners.set(event, callbacks);
       return () => callbacks.delete(listener);
@@ -108,6 +153,13 @@ export function hyperAppClient(channel: string, hostOrigin: string, extend?: (ap
       },
     },
   };
+  for (const method of served ?? []) {
+    const [area, verb] = method.split('.');
+    const group = ((api as Record<string, any>)[area] ??= {});
+    if (group && typeof group === 'object' && !Array.isArray(group) && !Object.hasOwn(group, verb) && !(verb in Object.prototype)) {
+      group[verb] = (args?: unknown, options?: Parameters<typeof invoke>[2]) => invoke(method, args, options);
+    }
+  }
   Object.defineProperty(window, 'hyper', { value: Object.freeze(extend ? extend(api) : api), writable: false });
   // No link or form can navigate the frame. The main process also denies frame navigations.
   document.addEventListener('click', event => { if ((event.target as Element)?.closest?.('a[href]')) event.preventDefault(); }, true);

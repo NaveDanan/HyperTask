@@ -3,9 +3,13 @@
  * It drives the system prompt, the compiler's "did you mean" and a runtime test, so the
  * runtime must export exactly these names.
  */
-export interface HyperTheatreManifestEntry { name: string; signature: string }
+import { hyperAppCapabilityManifest } from '../HyperAppCapabilities/HyperAppCapabilityIndex';
 
-export const HYPER_THEATRE_MANIFEST: HyperTheatreManifestEntry[] = [
+/** `hidden`: still exported, but not offered to the model (for example while the host cannot serve it yet). */
+export interface HyperTheatreManifestEntry { name: string; signature: string; hidden?: boolean }
+
+/** The runtime's own exports. Capabilities add theirs in their contracts (src/shared/HyperAppCapabilities). */
+export const HYPER_THEATRE_CORE_MANIFEST: HyperTheatreManifestEntry[] = [
   // Layout
   { name: 'Stage', signature: "Stage({backdrop?:'aurora'|'mesh'|'grain'|'stars'|'waves'|'none', mood?:number, width?:'narrow'|'normal'|'wide'})" },
   { name: 'Hero', signature: 'Hero({title, subtitle?, kicker?, actions?})' },
@@ -46,8 +50,6 @@ export const HYPER_THEATRE_MANIFEST: HyperTheatreManifestEntry[] = [
   { name: 'confirmAction', signature: 'confirmAction(text): Promise<boolean>' },
   { name: 'celebrate', signature: 'celebrate()' },
   { name: 'play', signature: "play('tap'|'success'|'error'|'pop')" },
-  { name: 'saveFile', signature: 'saveFile(name, data:Blob|HTMLCanvasElement|Uint8Array|string): Promise<boolean> (system Save dialog; false if cancelled; the type follows the name, e.g. .png, .jpg, .csv)' },
-  { name: 'removeBackground', signature: 'removeBackground(source:Blob|HTMLCanvasElement|string data: or blob: URL): Promise<Blob> (PNG with transparent background, same size, on this device; rejects when unavailable, so catch it)' },
   { name: 'can', signature: 'can {saveFile, removeBackground} (booleans: whether this HyperTask can do it now; show a control that needs one only when it is true)' },
   { name: 'format', signature: 'format.{number, currency(n, code?), percent(0..1), date, time, relative}' },
   { name: 'today', signature: 'today() (local YYYY-MM-DD)' },
@@ -56,5 +58,8 @@ export const HYPER_THEATRE_MANIFEST: HyperTheatreManifestEntry[] = [
   { name: 'motion', signature: 'motion (from motion/react)' },
   { name: 'AnimatePresence', signature: 'AnimatePresence (from motion/react)' },
 ];
+
+/** Every export of the `hyper` module: the core list, then each capability's in HYPER_APP_CONTRACTS order. */
+export const HYPER_THEATRE_MANIFEST: HyperTheatreManifestEntry[] = [...HYPER_THEATRE_CORE_MANIFEST, ...hyperAppCapabilityManifest()];
 
 export const HYPER_THEATRE_MANIFEST_NAMES: ReadonlySet<string> = new Set(HYPER_THEATRE_MANIFEST.map(entry => entry.name));

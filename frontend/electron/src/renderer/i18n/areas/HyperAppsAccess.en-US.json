@@ -1,0 +1,31 @@
+{
+  "hyperApps": {
+    "access": {
+      "asks": "{app} asks",
+      "allow": "Allow",
+      "deny": "Don’t allow",
+      "notNow": "Not now",
+      "sending": "Sending the file to HyperTask…",
+      "receiving": "Receiving the file…",
+      "title": "Access and files",
+      "close": "Close",
+      "own": "Keeps its own data and files on this computer",
+      "chosen": "Reads only files you add to it",
+      "save": "Saves copies only where you choose",
+      "project": "Reads the connected project",
+      "offline": "No internet access",
+      "used": "{used} used on this computer",
+      "answers": "Your answers",
+      "noAnswers": "This app has not asked for anything.",
+      "allowed": "Allowed",
+      "notAllowed": "Not allowed",
+      "revoke": "Remove access",
+      "askAgain": "Ask again",
+      "failed": "Could not read this app’s access.",
+      "button": "Access",
+      "removed": "This app was removed.",
+      "openBlocked": "Save or cancel your changes before opening another app.",
+      "saveFilesFirst": "Save files first"
+    }
+  }
+}

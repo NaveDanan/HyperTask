@@ -8,8 +8,15 @@ import { hyperTheatreDocument } from './HyperTheatreDocument';
 import type { HyperTrustedWindowRegistry } from './HyperTrustedWindows';
 import { toIpcResult } from './settings-error';
 
+/**
+ * Electron accepts one registerSchemesAsPrivileged call, so every app scheme is listed here: `hyper-app` serves
+ * sandboxed apps, `hyper-print` serves the documents capability's print pages (docs/HYPER_CAPABILITIES.md).
+ */
 export function registerHyperAppScheme() {
-  protocol.registerSchemesAsPrivileged([{ scheme: 'hyper-app', privileges: { standard: true, secure: true } }]);
+  protocol.registerSchemesAsPrivileged([
+    { scheme: 'hyper-app', privileges: { standard: true, secure: true } },
+    { scheme: 'hyper-print', privileges: { standard: true, secure: true } },
+  ]);
 }
 /** A separate response policy avoids weakening the desktop renderer's CSP to
  * execute app scripts. Source documents are memory-only and bound to their owner.

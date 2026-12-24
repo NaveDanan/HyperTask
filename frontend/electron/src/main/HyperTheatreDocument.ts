@@ -1,4 +1,5 @@
 import type { HyperAppCode } from '@shared/HyperAppCode';
+import { hyperAppServedMethods } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
 import { hyperAppClient } from '@shared/HyperAppKit';
 import { hyperAppCsp, hyperAppNonce } from '@shared/HyperAppSandbox';
 import { HYPER_THEATRE_DEFAULT_WORLD, type HyperTheatreBoot, type HyperTheatreCompiled, type HyperTheatreFontId } from '@shared/HyperTheatre/HyperTheatreContract';
@@ -67,7 +68,7 @@ export async function hyperTheatreDocument(app: HyperAppCode, options: HyperThea
     + `<style id="hyper-runtime-css">@layer components {\n${styleText(HYPER_THEATRE_RUNTIME_CSS)}\n}</style>`
     + '</head><body><div id="hyper-root"></div>'
     + script(HYPER_THEATRE_RUNTIME)
-    + script(`(${hyperAppClient.toString()})(${literal(options.channel)},${literal(options.hostOrigin)},undefined,false);__hyperBoot(${literal(boot)});`)
+    + script(`(${hyperAppClient.toString()})(${literal(options.channel)},${literal(options.hostOrigin)},undefined,false,${literal(hyperAppServedMethods())});__hyperBoot(${literal(boot)});`)
     + modules.join('')
     + (options.probe ? script(options.probe) : '')
     + script('__hyperMount();')

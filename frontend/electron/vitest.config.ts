@@ -15,5 +15,7 @@ export default defineConfig({
   test: {
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
     testTimeout: 120_000,
+    // The HyperTheatre runtime is generated, not committed: build it before any test imports it.
+    globalSetup: ['./scripts/HyperTheatreVitestSetup.mjs'],
   },
 });

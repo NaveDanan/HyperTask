@@ -16,6 +16,10 @@ export default defineConfig({
       input: {
         index: resolve(__dirname, 'src/main/index.ts'),
         HyperBotDocumentWorker: resolve(__dirname, 'src/main/HyperBotDocumentWorker.ts'),
+        // App capability workers (docs/HYPER_CAPABILITIES.md); each capability fills in its own.
+        HyperAppDatabaseWorker: resolve(__dirname, 'src/main/HyperAppCapabilities/HyperAppDatabaseWorker.ts'),
+        HyperAppDocumentWorker: resolve(__dirname, 'src/main/HyperAppCapabilities/HyperAppDocumentWorker.ts'),
+        HyperAppVisionWorker: resolve(__dirname, 'src/main/HyperAppCapabilities/HyperAppVisionWorker.ts'),
       },
     } },
   },

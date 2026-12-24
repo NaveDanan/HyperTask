@@ -1,5 +1,6 @@
 import { parse } from 'parse5';
 import { describe, expect, it, vi } from 'vitest';
+import { hyperAppServedMethods } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
 import type { HyperAppCode } from '@shared/HyperAppCode';
 import { hyperAppCsp, hyperAppNonce } from '@shared/HyperAppSandbox';
 import { HYPER_THEATRE_PLACEHOLDER, type HyperTheatreBoot, type HyperTheatreCompiled } from '@shared/HyperTheatre/HyperTheatreContract';
@@ -58,8 +59,8 @@ describe('hyperTheatreDocument', () => {
     const globals = { __hyperBoot: (value: HyperTheatreBoot) => { boot = value; }, __hyperDefine: (path: string, factory: never) => { defined[path] = factory; } };
     run(scripts[1].replace(/^\(function hyperAppClient[\s\S]*?\}\)\([^)]*\);/, ''), globals);
     expect(boot).toEqual({ meta: { name: '</script><img src=x onerror=alert(1)>', subtitle: 'Grow', world: 'midnight' }, channel, hostOrigin: 'file://', locale: 'en-US', keys: ['habits'], icons: compiled.icons });
-    // The runtime handles forms itself, so the bridge starts without its own form handling.
-    expect(scripts[1]).toContain(`(${JSON.stringify(channel)},"file://",undefined,false);__hyperBoot(`);
+    // The runtime handles forms itself, so the bridge starts without its own form handling, and with capabilities.
+    expect(scripts[1]).toContain(`(${JSON.stringify(channel)},"file://",undefined,false,${JSON.stringify(hyperAppServedMethods())});__hyperBoot(`);
     expect(scripts[2].split('\n')).toEqual(['__hyperDefine("App.tsx",function(require,module,exports){"use strict";exports.default = 1;', 'exports.line2 = 2;', '});', '//# sourceURL=hyper-app://code/App.tsx']);
     // Escaping keeps the value: the module still exports the original string.
     expect(scripts[3]).toContain('exports.x = "<\\/SCRIPT><\\!-- y"');

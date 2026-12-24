@@ -22,6 +22,9 @@ fileOptions:
     # React, Motion, Lucide and the fonts inside the version 3 app runtime.
     - from: src/shared/HyperTheatre/NOTICE.md
       to: THIRD-PARTY-THEATRE-NOTICE.md
+    # Third-party material inside app capabilities, one file per capability (docs/HYPER_CAPABILITIES.md).
+    - from: src/shared/HyperAppCapabilities/notices
+      to: THIRD-PARTY-APP-CAPABILITY-NOTICES
     - from: resources/artifact-runtime
       to: artifact-runtime
       # Windows adds its isolated interpreter, dependencies and layout renderer after packaging.

@@ -85,7 +85,8 @@ import { HyperVoiceOverlayWindow } from './HyperVoiceOverlayWindow';
 import { registerHyperVoiceIpc, type HyperVoiceMain } from './hyper-voice/HyperVoiceIpc';
 import { HYPER_BOTS_SIGN_IN, HyperBotsHub, hyperBotsReadIdentity, type HyperBotsUser } from './HyperBotsHub';
 import { unprotect } from './dpapi';
-import { hyperCatalog, hyperRouteModel } from './HyperModelRegistry';
+import { hyperCatalog, hyperPrimarySettings, hyperRouteModel, readHyperRegistry } from './HyperModelRegistry';
+import { registerHyperAppCapabilities } from './HyperAppCapabilities/HyperAppMainIndex';
 import os from 'node:os';
 import { existsSync } from 'node:fs';
 import { supportPath } from './support-path';
@@ -346,6 +347,8 @@ async function openMainTarget(target?: HyperDesktopOpenMainTarget): Promise<void
       ...(target.roomId ? { roomId: target.roomId } : {}),
       ...(target.settingsPage ? { settingsPage: target.settingsPage } : {}),
       ...(target.viewId ? { viewId: target.viewId } : {}),
+      ...(target.appId ? { appId: target.appId } : {}),
+      ...(target.workspaceId ? { workspaceId: target.workspaceId } : {}),
     });
   }
 }
@@ -545,6 +548,28 @@ function registerIpc() {
   });
   const unregisterProjectCollab = registerHyperProjectCollabIpc(() => mainWindow, projectCollab);
   app.once('before-quit', () => { unregisterProjectCollab(); projectCollab.dispose(); });
+  // App capabilities (docs/HYPER_CAPABILITIES.md): files, database, documents and the abilities that need consent.
+  let hyperAppCloudBase: string | null = null;
+  const hyperApps = registerHyperAppCapabilities({
+    supportDirectory: supportDirectory(),
+    request: async (event, payload) => { await startCore(); return requestCore(event, payload); },
+    botIdentity,
+    currentSpace: () => prefs.get('lastOpenedSpaceId'),
+    contacts: (workspaceId, query) => projectCollab.listContacts(workspaceId, query),
+    unprotect,
+    fetch: ((input, init) => net.fetch(input instanceof Request ? input : String(input), init)) as typeof fetch,
+    reservedHosts: async () => {
+      const hosts = new Set<string>();
+      const add = (url: string | null | undefined) => { try { if (url) hosts.add(new URL(url).hostname.toLowerCase()); } catch { /* not a URL */ } };
+      add((await hyperPrimarySettings(supportDirectory()).catch(() => null))?.baseUrl);
+      for (const endpoint of (await readHyperRegistry(supportDirectory()).catch(() => undefined))?.endpoints ?? []) add(endpoint.baseUrl);
+      add(hyperAppCloudBase);
+      return [...hosts];
+    },
+    window: () => mainWindow,
+    openApp: (workspaceId, appId) => { void openMainTarget({ route: 'hyper-apps', workspaceId, appId }); },
+  }, trustedWindows);
+  app.once('before-quit', () => { void hyperApps.stop(); });
   registerHyperDesktopIpc({
     trustedWindows,
     getSettings: () => desktopSettings.getSnapshot(),
@@ -583,9 +608,10 @@ function registerIpc() {
   };
   browserReturnReady = () => !!mainWindow && !mainWindow.isDestroyed() && !!openBotService?.snapshot().ready && !!handleBrowserReturn;
   openBotService.subscribe(() => { void browserReturns.flush(); });
-  core.on('exit', () => { reminders.invalidate(); projectCollab.invalidate(); hyperCloud?.invalidate(); void openBotSessions.beginNativeTransition().cleared.catch(() => {}); nodSessions.beginNativeTransition(); });
+  core.on('exit', () => { void hyperApps.stop(); reminders.invalidate(); projectCollab.invalidate(); hyperCloud?.invalidate(); void openBotSessions.beginNativeTransition().cleared.catch(() => {}); nodSessions.beginNativeTransition(); });
   ipcMain.handle(C.CoreInit, async (_, config: CoreInitConfig) => {
     const generation = ++coreInitGeneration;
+    void hyperApps.stop();
     reminders.invalidate();
     projectCollab.invalidate();
     hyperKeycloak.setServer(null);
@@ -599,7 +625,12 @@ function registerIpc() {
       await transition.cleared;
       const finishHubTransition = taskHub.begin('CoreInit');
       result = await core.init(config).finally(finishHubTransition);
-    } finally { finishHermesTransition?.(); }
+    } finally {
+      finishHermesTransition?.();
+      // Started after every init, failed ones too, so a wrong password never leaves app capabilities stopped.
+      if (generation === coreInitGeneration) void hyperApps.start();
+    }
+    if (generation === coreInitGeneration) hyperAppCloudBase = result === 0 && config.authenticator_type === 2 ? config.hypertask_cloud_config?.base_url ?? null : null;
     openBotSessions.completeNativeTransition(transition.version, result === 0);
     if (result === 0) hyperCoreInitDone();
     nodSessions.completeNativeTransition(nodTransition, result === 0);
@@ -616,12 +647,16 @@ function registerIpc() {
     const accountChanging = ['SignOut', 'DeleteAccount', 'SignUp', 'OauthSignIn', 'SignInWithEmailPassword', 'PasscodeSignIn', 'MagicLinkSignIn', 'OpenAnonUser'].includes(event);
     const finishCloudTransition = accountChanging ? hyperCloud?.beginSessionTransition() : undefined;
     const finishReminderTransition = accountChanging ? reminders.beginTransition() : undefined;
+    if (accountChanging) void hyperApps.stop();
     const finishHubTransition = taskHub.begin(event);
     const finishHermesTransition = accountChanging || event === 'InitUser' ? hermes?.beginTransition() : undefined;
     const reply = await hyperNodNativeCoreRequest(nodSessions, event, () => hyperNativeCoreRequest(openBotSessions, event, async () => {
       await startCore();
       return requestCore(event, payload);
-    })).finally(() => { finishHubTransition(); finishCloudTransition?.(); finishReminderTransition?.(); finishHermesTransition?.(); });
+    })).finally(() => {
+      finishHubTransition(); finishCloudTransition?.(); finishReminderTransition?.(); finishHermesTransition?.();
+      if (accountChanging || event === 'InitUser') void hyperApps.start();
+    });
     if (accountChanging || event === 'InitUser') {
       projectCollab.invalidate();
       reconcileBots();

@@ -173,3 +173,24 @@ it('leaves Point mode with Escape from the studio', async () => {
     expect(ended).toHaveBeenCalledTimes(2);
   } finally { done(); }
 });
+
+it('serves capability calls for the app from every layer it shows', async () => {
+  const capability = vi.fn(async (op: { op: string }) => op.op === 'open' ? { ok: true, value: { session: crypto.randomUUID() } } : { ok: true, value: { saved: false } });
+  const hyperApps = (globalThis as unknown as { hypertask: { hyperApps: Record<string, unknown> } }).hypertask.hyperApps;
+  hyperApps.capability = capability; hyperApps.onCapability = () => () => {};
+  const { root, frames, post, settle, done } = mount();
+  const identity = { id: crypto.randomUUID(), name: 'Stage', workspaceId: 'ws', mode: 'preview' as const };
+  try {
+    await act(async () => root.render(<HyperTheatreStage app={identity} source={app('one')} session={session} locale="en-US" streaming writable={false} />));
+    await settle();
+    await act(async () => root.render(<HyperTheatreStage app={identity} source={app('two')} session={session} locale="en-US" streaming writable={false} />));
+    await settle();
+    for (const layer of frames()) {
+      await post(layer.child, { version: 1, channel: layer.channel, id: crypto.randomUUID(), method: 'files.save', args: { name: 'a.txt', data: 'x' } });
+      await settle(); await settle();
+    }
+    const calls = capability.mock.calls.map(([op]) => op as { op: string; appId?: string; mode?: string; method?: string });
+    expect(calls.filter(op => op.op === 'open').map(op => op.appId)).toEqual([identity.id, identity.id]);
+    expect(calls.filter(op => op.op === 'call').map(op => [op.method, op.mode])).toEqual([['files.save', 'preview'], ['files.save', 'preview']]);
+  } finally { done(); }
+});

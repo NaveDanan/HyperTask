@@ -600,3 +600,25 @@ it('sends Point and Fix it with the next request once a prompt can change a vers
     expect(JSON.parse(JSON.parse(localStorage.getItem(key)!).source).world).toBe('garden');
   } finally { director.revises = false; act(() => root.unmount()); container.remove(); }
 });
+
+it.each([{ rows: 1 }, { rows: 0 }])('offers to save the app files before Delete when the files capability lists some ($rows)', async ({ rows }) => {
+  const key = savedApp(theatreSource());
+  const { root, container, workspace, click } = mountBuilder();
+  sandboxes();
+  const capability = vi.fn(async (op: { op: string }) => op.op === 'open' ? { ok: true as const, value: { session: crypto.randomUUID() } }
+    : op.op === 'panel' ? { ok: true as const, value: { usage: 0, grants: [], sections: rows ? [{ capability: 'files', rows: [{ id: 'f1', label: { key: 'x' } }] }] : [] } }
+    : { ok: true as const, value: true });
+  window.hypertask.hyperApps.capability = capability as never;
+  try {
+    workspace('A'); await click('Habit garden'); await settle();
+    await click('Delete app'); await settle();
+    const offer = [...container.querySelectorAll('button')].find(button => button.textContent === 'Save files first');
+    expect(!!offer).toBe(rows > 0);
+    if (offer) {
+      await click('Save files first');
+      expect(capability).toHaveBeenCalledWith(expect.objectContaining({ op: 'act', capability: 'files', row: '*', action: 'saveAll' }));
+      // The app stays until the person confirms Delete.
+      expect(localStorage.getItem(key)).not.toBeNull();
+    }
+  } finally { act(() => root.unmount()); }
+});

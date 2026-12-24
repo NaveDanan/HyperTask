@@ -8,6 +8,7 @@ import type { HyperBotUpload } from '@shared/HyperBotFiles';
 import type { HyperAppAsset } from '@shared/HyperAppUploads';
 import { HyperAgentInfrastructureError } from './HyperAgentHarness';
 import { hyperAppLint } from './HyperAppLint';
+import { hyperAppMockScript } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
 import { HyperAppInteractionCheck, HyperAppCheckTimeout, hyperAppCheckCall, hyperAppStorageLost, type HyperAppInteraction, type HyperAppTrustedIssue } from './HyperAppInteractionCheck';
 
 const selector = z.string().min(1).max(240), spec = z.string().max(120).optional();
@@ -106,6 +107,7 @@ export function hyperAppChecker(locale: string, uploads?: HyperBotUpload[], opti
         const source = hyperAppSandboxDocument(app, { channel, hostOrigin: 'hyper-app://check', locale, theme: variant.theme, probe: true });
         const assets = variant.empty ? [] : hyperAppUploadAssets(uploads, options.assets);
         host = `<html><head><style>html,body,iframe{margin:0;width:100%;height:100%;border:0;display:block;overflow:hidden}</style></head><body><iframe sandbox="${HYPER_APP_SANDBOX}"></iframe><script>
+${hyperAppMockScript()}
 const frame=document.querySelector('iframe'),channel=${literal(channel)},assets=${literal(assets)};
 let storage=${literal(variant.empty ? {} : input.fixtures)};window.hyperReports={};window.hyperBridge=[];window.hyperLoaded=false;
 frame.addEventListener('load',()=>window.hyperLoaded=true);
@@ -118,7 +120,8 @@ if(m.method==='storage.set')storage[m.args.key]=m.args.value;if(m.method==='stor
 if(m.method==='files.list'||m.method==='files.pick')result=assets.map(({dataUrl,...info})=>info);
 if(m.method==='files.read')result=assets.find(f=>f.id===m.args.id)||null;
 if(m.method==='project.tasks'||m.method==='project.files')result=[];
-if(m.method==='files.save'||m.method==='clipboard.write'||m.method==='project.open'||m.method==='project.openTask')result=true;
+if(m.method==='clipboard.write'||m.method==='project.open'||m.method==='project.openTask')result=true;
+const mocked=hyperMock(m.method,m.args);if(mocked!==undefined)result=mocked;
 frame.contentWindow.postMessage({version:1,channel,id:m.id,ok:true,value:result},'*');});
 window.hyperReload=()=>{window.hyperLoaded=false;window.hyperReports={};frame.srcdoc=${literal(source)}};
 window.hyperInspect=(id,step)=>frame.contentWindow.postMessage({type:'hyper-app-inspect',channel,id,step},'*');frame.srcdoc=${literal(source)};

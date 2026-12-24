@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { HYPER_APP_COLORS, HYPER_APP_ICONS_APP, hyperAppKitManifest } from './HyperAppKitManifest';
-import { HyperAppCodePath, HyperAppFilePath, hyperIsTheatreSource, hyperParseAppCode } from './HyperAppCode';
+import { HYPER_APP_LEGACY_METHODS, HyperAppCodePath, HyperAppFilePath, hyperAppBridgeRead, hyperIsTheatreSource, hyperParseAppCode } from './HyperAppCode';
 import { HYPER_THEATRE_PLACEHOLDER } from './HyperTheatre/HyperTheatreContract';
 
 // The version 1/2 parser exactly as it was before version 3 existed, kept here as the reference.
@@ -80,4 +80,69 @@ it('recognises theatre sources without throwing', () => {
   expect(hyperIsTheatreSource(JSON.stringify(v3))).toBe(true);
   for (const source of [JSON.stringify(v1), JSON.stringify(v2), JSON.stringify({ version: 3 }), '{', '', 'root = HyperApp()', 'null', '[3]', '3'])
     expect(hyperIsTheatreSource(source)).toBe(false);
+});
+
+describe('bridge messages from the app frame', () => {
+  const frame = {} as MessageEventSource, channel = crypto.randomUUID();
+  const message = (data: Record<string, unknown>) => ({ version: 1, channel, id: crypto.randomUUID(), ...data });
+  const read = (data: unknown, options: { origin?: string; source?: MessageEventSource | null; expected?: MessageEventSource | null } = {}) =>
+    hyperAppBridgeRead({ data, origin: options.origin ?? 'null', source: options.source === undefined ? frame : options.source }, options.expected === undefined ? frame : options.expected, channel);
+  /** A Blob that reports any size without holding the bytes. */
+  const sized = (size: number) => new (class extends Blob { override get size() { return size; } })(['x']);
+
+  it('names exactly the ten methods of the original bridge as legacy', () => {
+    expect([...HYPER_APP_LEGACY_METHODS].sort()).toEqual(['context', 'files.list', 'files.pick', 'files.read', 'project.files', 'project.read', 'project.tasks', 'storage.delete', 'storage.get', 'storage.set']);
+  });
+  it('parses a legacy request with its exact schema', () => {
+    const data = message({ method: 'storage.get', args: { key: 'rows' } });
+    expect(read(data)).toEqual({ kind: 'legacy', request: data });
+  });
+  it('answers a legacy request that fails its schema or its size guard instead of dropping it', () => {
+    const bad = message({ method: 'storage.get', args: { key: '' } });
+    expect(read(bad)).toEqual({ kind: 'refuse', id: bad.id, error: 'badRequest' });
+    const extra = message({ method: 'context', args: {}, extra: 1 });
+    expect(read(extra)).toEqual({ kind: 'refuse', id: extra.id, error: 'badRequest' });
+    const large = message({ method: 'storage.set', args: { key: 'rows', value: 'x'.repeat(512 * 1024 + 2048) } });
+    expect(read(large)).toEqual({ kind: 'refuse', id: large.id, error: 'tooLarge' });
+  });
+  it('passes any other area.verb method through generically, with its args', () => {
+    const data = message({ method: 'files.save', args: { name: 'a.csv', nested: [1, { b: true }] } });
+    expect(read(data)).toEqual({ kind: 'generic', request: { id: data.id, method: 'files.save', args: { name: 'a.csv', nested: [1, { b: true }] } } });
+    const bare = message({ method: 'host.cancel' });
+    expect(read(bare)).toEqual({ kind: 'generic', request: { id: bare.id, method: 'host.cancel', args: {} } });
+  });
+  it('measures Blobs by their size, not their JSON', () => {
+    const blob = new Blob([new Uint8Array(20 * 1024 * 1024)]);
+    const data = message({ method: 'files.save', args: { name: 'a.bin', data: blob } });
+    expect(read(data)).toMatchObject({ kind: 'generic', request: { args: { data: blob } } });
+    const atLimit = message({ method: 'files.save', args: { parts: [sized(512 * 1024 * 1024), sized(512 * 1024 * 1024)] } });
+    expect(read(atLimit)?.kind).toBe('generic');
+    const overBlobs = message({ method: 'files.save', args: { parts: [sized(512 * 1024 * 1024), sized(512 * 1024 * 1024 + 1)] } });
+    expect(read(overBlobs)).toEqual({ kind: 'refuse', id: overBlobs.id, error: 'tooLarge' });
+    const overJson = message({ method: 'files.save', args: { text: 'x'.repeat(16 * 1024 * 1024) } });
+    expect(read(overJson)).toEqual({ kind: 'refuse', id: overJson.id, error: 'tooLarge' });
+  });
+  it('refuses a bad method name, an extra top-level key or args that cannot be serialised', () => {
+    for (const method of ['files', 'Files.save', 'files.save.now', 'files.sa-ve', 'files.', '.save', 'files_x.save', '1.save', 42, undefined]) {
+      const data = message({ method, args: {} });
+      expect(read(data), String(method)).toEqual({ kind: 'refuse', id: data.id, error: 'badRequest' });
+    }
+    const extra = message({ method: 'files.save', args: {}, session: 'other' });
+    expect(read(extra)).toEqual({ kind: 'refuse', id: extra.id, error: 'badRequest' });
+    const big = message({ method: 'files.save', args: { n: 1n } });
+    expect(read(big)).toEqual({ kind: 'refuse', id: big.id, error: 'badRequest' });
+    const legacyBig = message({ method: 'storage.set', args: { key: 'a', value: 1n } });
+    expect(read(legacyBig)).toEqual({ kind: 'refuse', id: legacyBig.id, error: 'badRequest' });
+  });
+  it('ignores messages from another channel, origin or source, or without a valid id', () => {
+    const data = message({ method: 'files.save', args: {} });
+    expect(read({ ...data, channel: crypto.randomUUID() })).toBeUndefined();
+    expect(read(data, { origin: 'hyper-app://sandbox' })).toBeUndefined();
+    expect(read(data, { source: {} as MessageEventSource })).toBeUndefined();
+    expect(read(data, { source: null, expected: null })).toBeUndefined();
+    expect(read({ ...data, id: 'not-a-uuid' })).toBeUndefined();
+    expect(read({ ...data, id: 7 })).toBeUndefined();
+    expect(read({ ...data, version: 2 })).toBeUndefined();
+    for (const value of [null, undefined, 'text', 1, []]) expect(read(value)).toBeUndefined();
+  });
 });

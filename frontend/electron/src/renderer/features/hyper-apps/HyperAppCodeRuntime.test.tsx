@@ -1,14 +1,15 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HyperAppCodeRuntime } from './HyperAppCodeRuntime';
 import { HyperAppRuntime } from './HyperAppRuntime';
 import { parseHyperApp } from '@shared/HyperAppProgram';
 import type { HyperAppSession } from './HyperAppSession';
+import type { HyperAppCapabilityEvent, HyperAppCapabilityOp } from '@shared/HyperAppCapabilities/HyperAppCapability';
 const tr = (key: string) => key;
 vi.mock('./HyperAppResources', () => ({ HyperAppResources: () => null }));
-vi.mock('@/i18n', () => ({ useTr: () => ({ tr: (key: string) => tr(key) }) }));
+vi.mock('@/i18n', () => ({ useTr: () => ({ tr: (key: string) => tr(key) }), useI18nStore: (pick: (state: { locale: string }) => unknown) => pick({ locale: 'en-US' }) }));
 afterEach(() => vi.unstubAllGlobals());
 it('lets a draft read and mutate its private snapshot without changing saved values or opening host UI', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -121,4 +122,111 @@ it('reports each assigned frame and channel to the theatre stage', async () => {
     expect(onFrame).toHaveBeenLastCalledWith(frame, channels[1]);
     expect(onFrame).toHaveBeenCalledTimes(2);
   } finally { await act(async () => root.unmount()); container.remove(); }
+});
+
+describe('capability calls from the frame', () => {
+  const v3 = JSON.stringify({ format: 'hyper-app-code', version: 3, name: 'Saver', subtitle: '', files: { 'App.tsx': 'export default function App() { return null; }\n' } });
+  const v1 = JSON.stringify({ format: 'hyper-app-code', version: 1, name: 'Saver', subtitle: '', files: { 'index.html': '<main>Saver</main>' } });
+  const identity = { id: 'app-1', name: 'Saver', mode: 'saved' as const, workspaceId: 'ws-1' };
+  async function mount(source: string, options: { app?: typeof identity; listProjectFiles?: () => Promise<unknown> } = {}) {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const container = document.createElement('div'); document.body.append(container);
+    const root = createRoot(container), channel = crypto.randomUUID();
+    const listeners = new Set<(event: HyperAppCapabilityEvent) => void>();
+    const capability = vi.fn(async (op: HyperAppCapabilityOp) => {
+      if (op.op === 'open') return { ok: true, value: { session: 's1' } };
+      if (op.op === 'call') return { ok: true, value: { saved: true, name: 'a.txt' }, blobs: [] };
+      return { ok: true, value: true };
+    });
+    const onCapability = vi.fn((listener: (event: HyperAppCapabilityEvent) => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; });
+    const openSandbox = vi.fn(async () => ({ ok: true, value: { url: 'hyper-app://sandbox/' + channel, channel } }));
+    vi.stubGlobal('hypertask', { hyperApps: { openSandbox, capability, onCapability }, hyperBots: { listProjectFiles: options.listProjectFiles ?? vi.fn() } });
+    const session = { data: {}, change: vi.fn(), project: { tasks: [], projects: [], loading: false, project: { id: 'p1' } },
+      files: { files: [], loading: false, failed: false, add: vi.fn(), working: false } } as unknown as HyperAppSession;
+    await act(async () => root.render(<HyperAppCodeRuntime source={source} session={session} locale="en-US" app={options.app} />));
+    const frame = container.querySelector('iframe')!, postMessage = vi.fn();
+    Object.defineProperty(frame, 'contentWindow', { value: { postMessage } });
+    const send = async (method: string, args: unknown = {}, id = crypto.randomUUID()) => {
+      await act(async () => {
+        dispatchEvent(new MessageEvent('message', { origin: 'null', source: frame.contentWindow, data: { version: 1, channel, id, method, args } }));
+        await new Promise(resolve => setTimeout(resolve, 0));
+      });
+      return id;
+    };
+    const replyTo = (id: string) => postMessage.mock.calls.map(call => call[0]).find(message => message?.id === id);
+    const emit = async (event: HyperAppCapabilityEvent) => act(async () => { for (const listener of listeners) listener(event); });
+    const unmount = async () => { await act(async () => root.unmount()); container.remove(); };
+    return { container, capability, postMessage, send, replyTo, emit, unmount, channel };
+  }
+
+  it('forwards a version 3 app call to main and posts the reply back', async () => {
+    const t = await mount(v3, { app: identity });
+    try {
+      expect(t.capability).toHaveBeenCalledWith({ op: 'open', appId: 'app-1', name: 'Saver', workspaceId: 'ws-1', locale: 'en-US' });
+      const id = await t.send('files.save', { name: 'a.txt' });
+      expect(t.capability).toHaveBeenCalledWith(expect.objectContaining({ op: 'call', session: 's1', id, mode: 'saved', method: 'files.save', args: { name: 'a.txt' }, blobs: [] }));
+      expect(t.replyTo(id)).toEqual({ version: 1, channel: t.channel, id, ok: true, value: { saved: true, name: 'a.txt' } });
+      // The host's consent bar appears above the frame for an ask, in the host page.
+      await t.emit({ type: 'ask', session: 's1', ask: 'a1', card: { title: { key: 'hyperApps.cap.files.name' } } });
+      // (The test translator returns keys, which card text hides as unknown, so the host's own labels show.)
+      expect(t.container.querySelector('[role=alertdialog]')?.textContent).toContain('hyperApps.access.allow');
+    } finally { await t.unmount(); }
+    expect(t.capability).toHaveBeenCalledWith({ op: 'close', session: 's1' });
+  });
+
+  it('answers unavailable for version 1 apps and for frames without an app identity', async () => {
+    for (const [source, app] of [[v1, identity], [v3, undefined]] as const) {
+      const t = await mount(source, { app });
+      try {
+        const id = await t.send('files.save', { name: 'a.txt' });
+        expect(t.replyTo(id)).toEqual({ version: 1, channel: t.channel, id, ok: false, error: 'unavailable' });
+        expect(t.capability.mock.calls.filter(call => call[0].op === 'call')).toEqual([]);
+        expect(t.container.querySelector('.ha-cap-bar')).toBeNull();
+      } finally { await t.unmount(); }
+    }
+  });
+
+  it('answers a request with a valid channel and id but invalid args instead of dropping it', async () => {
+    const t = await mount(v1);
+    try {
+      const bad = await t.send('storage.get', { key: '' });
+      expect(t.replyTo(bad)).toEqual({ version: 1, channel: t.channel, id: bad, ok: false, error: 'badRequest' });
+      const name = await t.send('Not A Method', {});
+      expect(t.replyTo(name)).toMatchObject({ id: name, ok: false, error: 'badRequest' });
+    } finally { await t.unmount(); }
+  });
+
+  it('keeps a pending reply across a theme switch', async () => {
+    let finish!: (value: unknown) => void;
+    const listProjectFiles = vi.fn(() => new Promise(resolve => { finish = resolve; }));
+    const t = await mount(v1, { listProjectFiles });
+    try {
+      const id = await t.send('project.files');
+      expect(listProjectFiles).toHaveBeenCalledOnce();
+      await act(async () => { document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; await new Promise(resolve => setTimeout(resolve, 0)); });
+      expect(t.postMessage.mock.calls.at(-1)?.[0]).toMatchObject({ type: 'hyper-event', event: 'theme' });
+      await act(async () => { finish({ ok: true, value: [{ name: 'plan.md' }] }); await new Promise(resolve => setTimeout(resolve, 0)); });
+      expect(t.replyTo(id)).toEqual({ version: 1, channel: t.channel, id, ok: true, value: [{ name: 'plan.md' }] });
+    } finally { await t.unmount(); delete document.documentElement.dataset.theme; }
+  });
+
+  it('answers a second file pick with busy while the first is open in a version 3 app', async () => {
+    const t = await mount(v3, { app: identity });
+    try {
+      const first = await t.send('files.pick');
+      expect(t.replyTo(first)).toBeUndefined();
+      const second = await t.send('files.pick');
+      expect(t.replyTo(second)).toEqual({ version: 1, channel: t.channel, id: second, ok: false, error: 'busy' });
+    } finally { await t.unmount(); }
+  });
+
+  it('keeps version 1 requests in order behind an open file pick', async () => {
+    const t = await mount(v1);
+    try {
+      const first = await t.send('files.pick');
+      const context = await t.send('context');
+      const second = await t.send('files.pick');
+      expect([t.replyTo(first), t.replyTo(context), t.replyTo(second)]).toEqual([undefined, undefined, undefined]);
+    } finally { await t.unmount(); }
+  });
 });

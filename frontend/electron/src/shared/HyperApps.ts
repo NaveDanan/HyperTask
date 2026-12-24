@@ -2,6 +2,7 @@ import type { IpcResult } from './api';
 import type { HyperBotUpload } from './HyperBotFiles';
 import type { HyperAgentEvent } from './HyperAgent';
 import type { HyperAppAsset } from './HyperAppUploads';
+import type { HyperAppCallReply, HyperAppCapabilityEvent, HyperAppCapabilityOp } from './HyperAppCapabilities/HyperAppCapability';
 
 export const HyperAppsChannel = {
   build: 'hyper-apps:build',
@@ -9,7 +10,11 @@ export const HyperAppsChannel = {
   openSandbox: 'hyper-apps:open-sandbox',
   progress: 'hyper-apps:progress',
   cancel: 'hyper-apps:cancel',
+  /** Capability operations (docs/HYPER_CAPABILITIES.md); one invoke channel and one event channel. */
+  capability: 'hyper-apps:capability',
+  capabilityEvent: 'hyper-apps:capability-event',
 } as const;
+export type HyperAppCapabilityResult = { ok: true; value: unknown } | HyperAppCallReply;
 
 export interface HyperAppRequest {
   id: string;
@@ -37,6 +42,8 @@ export interface HyperAppsApi {
   build(input: HyperAppRequest): Promise<IpcResult<string>>;
   onProgress(listen: (update: { id: string; source: string; repairing: boolean; activity?: HyperAppActivity; detail?: string; event?: HyperAgentEvent }) => void): () => void;
   cancel(id: string): Promise<void>;
+  capability?(op: HyperAppCapabilityOp): Promise<HyperAppCapabilityResult>;
+  onCapability?(listener: (event: HyperAppCapabilityEvent) => void): () => void;
 }
 export interface HyperAppBuildResult {
   buildId: string; app: string | null;

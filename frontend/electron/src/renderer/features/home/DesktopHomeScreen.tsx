@@ -31,6 +31,7 @@ import { reloadAppearance } from '@/theme/appearance-store';
 import { useHyperWindowBridge } from '@/features/hyper-window/HyperWindowBridge';
 import { initNotificationSettings } from '@/features/settings/notifications/notification-settings-store';
 import { useTr } from '@/i18n';
+import { hyperAppRequestOpen } from '@/features/hyper-apps/capabilities/HyperAppOpenRequest';
 
 /** DesktopHomeScreen: loads the workspace setting and user, then shows the home. */
 export function DesktopHomeScreen() {
@@ -105,6 +106,13 @@ function HomeBody({ user, setting }: { user: UserProfilePB; setting: WorkspaceLa
           if (result.ok) tabsActions.openPlugin(viewPlugin(result.value), result.value);
           else showToast({ type: 'error', message: tr('hyperWorkspace.home.pageUnavailable') });
         });
+        return;
+      }
+      if (event.route === 'hyper-apps') {
+        // An app's notification: the Apps page opens it if it belongs to the open workspace.
+        if (!event.appId || !event.workspaceId) return;
+        hyperAppRequestOpen({ appId: event.appId, workspaceId: event.workspaceId });
+        tabsActions.openPlugin(localToolPlugin('apps'));
         return;
       }
       if (event.route === 'hyper-bots') {
