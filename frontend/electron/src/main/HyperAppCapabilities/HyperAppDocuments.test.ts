@@ -392,7 +392,11 @@ describe('PDF', () => {
     await ok({ op: 'editPdf', sources: [source], values: { Country: 'United States', Toppings: ['Two', 'בסיסי'] }, output: out, fonts });
     const back = await ok<Opened>({ op: 'openPdf', input: out });
     expect(Object.fromEntries(back.fields.map(field => [field.name, field.value]))).toMatchObject({ Country: 'United States', Toppings: ['Two', 'בסיסי'] });
-    expect(await drawn(out)).toContain('יסיסב');
+    expect(await drawn(out)).toEqual(expect.arrayContaining(['יסיסב', 'United States']));
+    // The stored choice stays the option's export value, so other readers match it.
+    const { PDFDocument, PDFName } = await import('pdf-lib');
+    const stored = (await PDFDocument.load(readFileSync(out))).getForm().getDropdown('Country').acroField.dict.get(PDFName.of('V')) as unknown as { decodeText(): string };
+    expect(stored.decodeText()).toBe('US');
   });
 
   it('wraps Hebrew in a multiline field in typing order, each line drawn as it reads', async () => {
@@ -416,6 +420,27 @@ describe('PDF', () => {
     await ok({ op: 'editPdf', sources: [file(await doc.save({ updateFieldAppearances: false }), 'bare.pdf')], pages: [{ source: 0, page: 0 }], output: out, fonts });
     const opened = await ok<Opened>({ op: 'openPdf', input: out });
     expect(opened.pages[0]!.text).toContain('Kept value');
+    expect(opened.fields).toEqual([]);
+  });
+
+  it('flattens what a field holds: a form that asks to be drawn, a choice by its label, an unsigned signature box', async () => {
+    const { PDFDocument, PDFName, PDFHexString, PDFBool } = await import('pdf-lib');
+    const doc = await PDFDocument.load(readFileSync(await choicesPdf()));
+    const form = doc.getForm();
+    // A value typed in a reader that leaves drawing it to the next reader.
+    const name = form.createTextField('Full name');
+    name.addToPage(doc.getPage(0), { x: 50, y: 400, width: 300, height: 24 });
+    name.acroField.dict.set(PDFName.of('V'), PDFHexString.fromText('Updated value'));
+    form.acroForm.dict.set(PDFName.of('NeedAppearances'), PDFBool.True);
+    form.getDropdown('Country').acroField.getWidgets()[0]!.dict.delete(PDFName.of('AP'));
+    const sign = doc.context.register(doc.context.obj({ FT: 'Sig', T: PDFHexString.fromText('Sign here'), Type: 'Annot', Subtype: 'Widget', Rect: [50, 50, 200, 100], P: doc.getPage(0).ref }));
+    doc.getPage(0).node.addAnnot(sign);
+    form.acroForm.addField(sign);
+    const out = output();
+    await ok({ op: 'editPdf', sources: [file(await doc.save({ updateFieldAppearances: false }), 'asks.pdf')], pages: [{ source: 0, page: 0 }], output: out, fonts });
+    const opened = await ok<Opened>({ op: 'openPdf', input: out });
+    expect(opened.pages[0]!.text).toContain('Updated value');
+    expect(opened.pages[0]!.text).toContain('Israel');
     expect(opened.fields).toEqual([]);
   });
 

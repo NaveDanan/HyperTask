@@ -4,7 +4,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { createRequire, findPackageJSON } from 'node:module';
 import path from 'node:path';
-import type { PDFDocument as PdfDocument } from 'pdf-lib';
+import type { PDFDropdown as PdfDropdown, PDFOptionList as PdfOptionList, PDFDocument as PdfDocument } from 'pdf-lib';
 
 /** A refusal with an app-facing error code (the worker reports it as the call's error). */
 export class PdfRefusal extends Error {
@@ -195,7 +195,7 @@ const hex = (color: string | undefined) => {
 export async function editPdf(job: Extract<HyperAppPdfJob, { op: 'editPdf' }>) {
   const lib = await import('pdf-lib');
   const { default: fontkit } = await import('@pdf-lib/fontkit') as unknown as { default: unknown };
-  const { PDFDocument, PDFTextField, PDFCheckBox, PDFRadioGroup, PDFDropdown, PDFOptionList, PDFButton, TextAlignment, degrees, rgb } = lib;
+  const { PDFDocument, PDFTextField, PDFCheckBox, PDFRadioGroup, PDFDropdown, PDFOptionList, PDFButton, PDFBool, PDFName, PDFHexString, TextAlignment, degrees, rgb } = lib;
   const display = await visualOrder();
   const docs: PdfDocument[] = [];
   for (const source of job.sources) {
@@ -221,19 +221,42 @@ export async function editPdf(job: Extract<HyperAppPdfJob, { op: 'editPdf' }>) {
     return pair;
   };
 
-  // Fields become plain drawing. A field without a look gets one first (so its value is kept); one that cannot be
-  // drawn (an empty signature box) is removed; a form that still cannot be flattened is refused, never dropped.
+  // A choice keeps its stored value (an option's export value, when it has one) and is drawn with its shown label.
+  const V = PDFName.of('V');
+  type Choice = PdfDropdown | PdfOptionList;
+  const pairsOf = (field: Choice) => field.acroField.getOptions().map(option => [option.value.decodeText(), (option.display ?? option.value).decodeText()] as const);
+  const store = (field: Choice, doc: PdfDocument, values: string[]) => {
+    if (!values.length) field.acroField.dict.delete(V);
+    else field.acroField.dict.set(V, values.length === 1 ? PDFHexString.fromText(values[0]!) : doc.context.obj(values.map(value => PDFHexString.fromText(value))));
+  };
+  const drawChoice = async (field: Choice, doc: PdfDocument) => {
+    const stored = field.acroField.dict.get(V), pairs = pairsOf(field);
+    store(field, doc, field.getSelected().map(value => pairs.find(([kept]) => kept === value)?.[1] ?? value));
+    try { field.updateAppearances((await fontsOf(doc)).regular); } finally { if (stored) field.acroField.dict.set(V, stored); else field.acroField.dict.delete(V); }
+  };
+
+  // Fields become plain drawing. A field without a look gets one first (so its value is kept), and so does a filled
+  // field of a form that asks readers to draw its fields; one that cannot be drawn (an empty signature box) gets an
+  // empty look; a form that still cannot be flattened is refused, never dropped.
   const flattenForm = async (doc: PdfDocument) => {
     const form = doc.getForm();
+    const need = form.acroForm.dict.get(PDFName.of('NeedAppearances'));
+    const redraw = need instanceof PDFBool && need.asBoolean();
     try {
       for (const field of form.getFields()) {
         const drawn = () => field.acroField.getWidgets().every(widget => !!widget.getAppearances());
-        if (drawn()) continue;
+        const filledIn = field instanceof PDFTextField ? !!field.getText() : field instanceof PDFDropdown || field instanceof PDFOptionList ? field.getSelected().length > 0 : false;
+        if (drawn() && !(redraw && filledIn)) continue;
         try {
           if (field instanceof PDFCheckBox || field instanceof PDFRadioGroup) field.updateAppearances();
-          else if (field instanceof PDFTextField || field instanceof PDFDropdown || field instanceof PDFOptionList || field instanceof PDFButton) field.updateAppearances((await fontsOf(doc)).regular);
-        } catch { /* checked below */ }
-        if (!drawn()) form.removeField(field);
+          else if (field instanceof PDFDropdown || field instanceof PDFOptionList) await drawChoice(field, doc);
+          else if (field instanceof PDFTextField || field instanceof PDFButton) field.updateAppearances((await fontsOf(doc)).regular);
+        } catch { /* an empty look below */ }
+        for (const widget of field.acroField.getWidgets()) {
+          if (widget.getAppearances()) continue;
+          const { width, height } = widget.getRectangle();
+          widget.setNormalAppearance(doc.context.register(doc.context.formXObject([], { BBox: [0, 0, width, height] })));
+        }
       }
       form.flatten({ updateFieldAppearances: false });
     } catch { refuse('unreadableDocument'); }
@@ -266,7 +289,9 @@ export async function editPdf(job: Extract<HyperAppPdfJob, { op: 'editPdf' }>) {
           const options = field.getOptions();
           if (!(field instanceof PDFDropdown && field.isEditable()) && chosen.some(option => !options.includes(option))) refuse('badValue');
           field.select(field instanceof PDFDropdown ? chosen[0]! : chosen);
-          field.updateAppearances((await fontsOf(doc)).regular);
+          const pairs = pairsOf(field);
+          store(field, doc, (field instanceof PDFDropdown ? chosen.slice(0, 1) : chosen).map(label => pairs.find(([, shown]) => shown === label)?.[0] ?? label));
+          await drawChoice(field, doc);
         } else refuse('badValue');
       } catch (error) {
         if (error instanceof PdfRefusal) throw error;

@@ -151,16 +151,18 @@ export const hyperAppDocumentsMain = hyperAppMain(hyperAppDocuments, () => {
         permission: 'silent', draft: 'run', preview: 'run',
         async run({ data }, call) {
           const id = randomUUID();
-          const file = openedPath(call, id);
+          // Read under another name first, so a PDF still being read never counts among the opened ones.
+          const staged = path.join(call.tmp, 'opening-' + id), file = openedPath(call, id);
           await fsp.mkdir(call.tmp, { recursive: true });
-          await fsp.copyFile(data.path, file);
+          await fsp.copyFile(data.path, staged);
           try {
+            const value = await hyperAppRunDocumentJob({ op: 'openPdf', input: staged }, call.signal, log) as Record<string, unknown>;
             const now = new Date();
-            await fsp.utimes(file, now, now); // a copy keeps the source's time; the order of opening counts
-            const value = await hyperAppRunDocumentJob({ op: 'openPdf', input: file }, call.signal, log) as Record<string, unknown>;
+            await fsp.utimes(staged, now, now); // a copy keeps the source's time; the order of opening counts
+            await fsp.rename(staged, file);
             await hyperAppForgetOldPdfs(call.tmp);
             return { id, ...value };
-          } catch (error) { await fsp.rm(file, { force: true }).catch(() => {}); throw error; }
+          } catch (error) { await fsp.rm(staged, { force: true }).catch(() => {}); throw error; }
         },
       },
       'documents.renderPage': {
