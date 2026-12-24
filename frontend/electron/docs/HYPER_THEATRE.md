@@ -347,7 +347,7 @@ Defaults:
 - Preview and unsaved drafts: model calls and data reads need consent for that session; writes are simulated; internet requests are refused.
 - Contacts expose name, work email, work phone, company, job title and department.
 - AI budget per app: 30 calls per 10 minutes, 300 per day, 2 at once.
-- Reminders do not fire after Quit.
+- Reminders do not fire after Quit; one that came due meanwhile is reported as missed at the next start.
 - Internet: https unless on the organisation's network; never this computer, link-local or multicast addresses, the configured model endpoint, HyperCloud, or hosts refused by `src/shared/self-hosted-policy.ts`; no redirects or cookies; 2 MB answers, 20 s, 60 requests per 10 minutes per app. System proxies are not used. There is no administrator switch to turn it off.
 
 ### Professional acceptance

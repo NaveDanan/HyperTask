@@ -2,7 +2,22 @@
   "hyperApps": {
     "cap": {
       "reminders": {
-        "name": "Reminders"
+        "name": "Reminders",
+        "grant": "Show reminders as notifications",
+        "ask": {
+          "title": "Let this app show reminders?",
+          "what": "The app can schedule notifications at times it chooses, also while it is closed. Clicking one opens the app.",
+          "running": "Reminders show only while HyperTask is running. One that comes due after you quit HyperTask is reported as missed when it starts again.",
+          "first": "First reminder",
+          "allow": "Allow reminders"
+        },
+        "panel": {
+          "summary": "Scheduled: {count} · Next",
+          "cancel": "Cancel all",
+          "confirm": "Cancel all of this app's reminders ({count})? This cannot be undone.",
+          "confirmCancel": "Cancel reminders",
+          "keep": "Keep"
+        }
       }
     }
   }
