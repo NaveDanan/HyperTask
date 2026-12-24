@@ -179,6 +179,19 @@ describe('hyperTheatreCompile', () => {
     }
   });
 
+  it('reads saved data through hooks taken from hyper with require, too', async () => {
+    for (const app of [
+      "import { Stage } from 'hyper';\nconst { useTable, useCollection: useList } = require('hyper');\nexport default function App() { const b = useTable('books'); useList('notes'); return <Stage>{b.rows.length}</Stage>; }\n",
+      "import { Stage } from 'hyper';\nimport H = require('hyper');\nexport default function App() { const b = H.useTable('books'); H.useCollection('notes'); return <Stage>{b.rows.length}</Stage>; }\n",
+      "import { Stage } from 'hyper';\nconst H = require('hyper');\nexport default function App() { const b = H.useTable('books'); H.useCollection('notes'); return <Stage>{b.rows.length}</Stage>; }\n",
+    ]) {
+      const result = await compile({ 'App.tsx': app });
+      expect(errors(result)).toEqual([]);
+      expect(result.tableKeys).toEqual(['db:books']);
+      expect(result.keys).toEqual(['db:books', 'notes']);
+    }
+  });
+
   it('refuses a hyper type used as a value, and accepts it re-exported as a type', async () => {
     const types = await compile({ 'App.tsx': "import { Stage, HyperFile, IconName } from 'hyper';\nexport type { HyperFile };\nexport { type IconName };\nexport default function App() { return <Stage />; }\n" });
     expect(types.diagnostics).toEqual([]);

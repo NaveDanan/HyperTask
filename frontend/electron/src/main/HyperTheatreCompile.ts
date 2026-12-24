@@ -96,6 +96,20 @@ const HYPER_ICON_PROPS: ReadonlySet<string> = new Set(['Button', 'Stat', 'Empty'
 function hyperImported(path: any, local: string, member?: string): string | undefined {
   const binding = path.scope.getBinding(local);
   if (!binding) return member === undefined && HYPER_THEATRE_MANIFEST_NAMES.has(local) ? local : undefined; // the compiler adds the import
+  const node = binding.path.node;
+  // import H = require('hyper'): a namespace.
+  if (node?.type === 'TSImportEqualsDeclaration')
+    return member !== undefined && node.moduleReference?.type === 'TSExternalModuleReference' && node.moduleReference.expression?.value === 'hyper' ? member : undefined;
+  // const H = require('hyper'), or const { useTable, Card: Panel } = require('hyper').
+  if (node?.type === 'VariableDeclarator') {
+    const init = node.init;
+    if (!(init?.type === 'CallExpression' && init.callee?.type === 'Identifier' && init.callee.name === 'require' && !binding.path.scope.hasBinding('require')
+      && init.arguments[0]?.type === 'StringLiteral' && init.arguments[0].value === 'hyper')) return undefined;
+    if (node.id.type === 'Identifier') return member;
+    if (member !== undefined || node.id.type !== 'ObjectPattern') return undefined;
+    const property = node.id.properties.find((item: any) => item.type === 'ObjectProperty' && item.value?.type === 'Identifier' && item.value.name === local && !item.computed);
+    return property ? (property.key.type === 'StringLiteral' ? property.key.value : property.key.name) : undefined;
+  }
   if (binding.kind !== 'module' || binding.path.parentPath?.node?.source?.value !== 'hyper') return undefined;
   if (member !== undefined) return binding.path.isImportNamespaceSpecifier() ? member : undefined;
   if (!binding.path.isImportSpecifier()) return undefined;
@@ -589,9 +603,9 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
         // The hook itself (`useStored`, an alias, or `hyper.useStored` from a namespace import), not a look-alike of the app's own.
         const fromHyper = t.isIdentifier(callee) ? hyperImported(path, callee.name) !== undefined
           : t.isMemberExpression(callee) && !callee.computed && t.isIdentifier(callee.object) && t.isIdentifier(callee.property) && hyperImported(path, callee.object.name, callee.property.name) !== undefined;
-        // `import { useStored as useSaved } from 'hyper'` still names a storage key.
-        const binding = t.isIdentifier(callee) ? path.scope.getBinding(callee.name) : undefined;
-        if (binding?.path.isImportSpecifier() && binding.path.parent.source.value === 'hyper') name = binding.path.node.imported.name ?? binding.path.node.imported.value;
+        // `import { useStored as useSaved }` or `const { useStored: useSaved } = require('hyper')` names the hook it takes.
+        const resolved = t.isIdentifier(callee) ? hyperImported(path, callee.name) : undefined;
+        if (resolved) name = resolved;
         if (!Object.hasOwn(KEY_HOOKS, name)) return;
         const key = t.isStringLiteral(first) ? first.value : t.isTemplateLiteral(first) && first.expressions.length === 0 ? first.quasis[0].value.cooked : undefined;
         if (first) protectedStrings.add(first);
