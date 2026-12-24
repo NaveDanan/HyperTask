@@ -6,7 +6,8 @@ import { RepeatedViewIdPBSchema } from '@shared/protobuf/hyper-folder/view_pb';
 import { fromBinary } from '@bufbuild/protobuf';
 import { GetFieldPayloadPBSchema, RepeatedFieldPBSchema, TypeOptionChangesetPBSchema } from '@shared/protobuf/hyper-database2/field_entities_pb';
 import { SelectOptionPBSchema, SingleSelectTypeOptionPBSchema } from '@shared/protobuf/hyper-database2/select_option_entities_pb';
-import { CellChangesetPBSchema } from '@shared/protobuf/hyper-database2/cell_entities_pb';
+import { CellChangesetPBSchema, CellIdPBSchema, CellPBSchema } from '@shared/protobuf/hyper-database2/cell_entities_pb';
+import { DateCellDataPBSchema } from '@shared/protobuf/hyper-database2/date_entities_pb';
 import { CreateFieldPayloadPBSchema, FieldPBSchema, FieldType } from '@shared/protobuf/hyper-database2/field_entities_pb';
 import { HyperBotsStore } from './HyperBotsStore';
 import fs from 'node:fs';
@@ -138,6 +139,16 @@ describe.skipIf(!fs.existsSync(binary))('native General distribution', () => {
     expect(day.event).toMatchObject({ start: '2026-12-07T00:00:00.000Z', end: '2026-12-07T00:00:00.000Z', allDay: true });
     const moment = await tasks.createEvent({ viewId: calendar, title: 'Reminder', start: '2026-12-07T09:00:00Z', end: '2026-12-07T09:00:00Z' }, signal);
     expect(moment.event).toMatchObject({ start: '2026-12-07T09:00:00.000Z', end: '2026-12-07T09:00:00.000Z', allDay: false });
+    // A ranged event changed to start and end at the same moment keeps no end from before.
+    const ranged = await tasks.createEvent({ viewId: calendar, title: 'Workshop', start: '2026-12-08T09:00:00Z', end: '2026-12-08T11:00:00Z' }, signal);
+    expect(ranged.event).toMatchObject({ start: '2026-12-08T09:00:00.000Z', end: '2026-12-08T11:00:00.000Z' });
+    const shortened = await tasks.updateEvent({ viewId: calendar, rowId: ranged.event.rowId, start: '2026-12-08T10:00:00Z', end: '2026-12-08T10:00:00Z' }, signal);
+    expect(shortened.event).toMatchObject({ start: '2026-12-08T10:00:00.000Z', end: '2026-12-08T10:00:00.000Z' });
+    expect((await tasks.searchEvents({ viewId: calendar, rowId: ranged.event.rowId }, signal)).events).toMatchObject([{ start: '2026-12-08T10:00:00.000Z', end: '2026-12-08T10:00:00.000Z' }]);
+    const dateField = (await core.read('GetFields', RepeatedFieldPBSchema, GetFieldPayloadPBSchema, { viewId: calendar })).items.find(field => field.fieldType === FieldType.DateTime)!;
+    const cell = fromBinary(DateCellDataPBSchema, (await core.read('GetCell', CellPBSchema, CellIdPBSchema, { viewId: calendar, rowId: ranged.event.rowId, fieldId: dateField.id })).data);
+    expect(cell.oneOfEndTimestamp.value).toBeUndefined();
+    expect(cell).toMatchObject({ isRange: false, oneOfTimestamp: { value: BigInt(Date.parse('2026-12-08T10:00:00Z') / 1000) } });
   });
   it('keeps the task source and reports both receipts when source deletion fails', async () => {
     const created = await tasks.create({ title: 'Retain me' }, signal);
