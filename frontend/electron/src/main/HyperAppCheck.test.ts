@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 vi.mock('electron', () => ({ BrowserWindow: vi.fn(), session: {} }));
-import { hyperAppFileTypeOf } from '@shared/HyperAppFileTypes';
+import { hyperAppAttachmentType } from '@shared/HyperAppFileTypes';
 import { HyperAppCheckInput, hyperAppCheckVariants, hyperAppUploadAssets } from './HyperAppCheck';
 it('checks the real pane, both themes, narrow width and first use with bounded dimensions', () => {
   const variants = hyperAppCheckVariants({ width: 688, height: 780 });
@@ -24,8 +24,10 @@ it('uses the library ids for sent attachments rather than manufacturing check-on
 it('gives rehearsal uploads the type a browser would, as the running app sees them', () => {
   const data=new Uint8Array([1]);
   const types=hyperAppUploadAssets(['a.CSV','b.xlsx','c.docx','d.pdf','e.txt','f.png','g.constructor','h'].map(name=>({name,data}))).map(asset=>asset.type);
-  expect(types).toEqual(['text/csv','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/pdf','text/plain','image/png','application/octet-stream','application/octet-stream']);
+  expect(types).toEqual(['text/csv','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/pdf','text/plain','image/png','text/plain','text/plain']);
+  // As live: SVG and XML are never given a type a frame would render.
+  expect(hyperAppUploadAssets([{name:'logo.svg',data},{name:'a.xml',data}]).map(asset=>asset.type)).toEqual(['text/plain','text/plain']);
   expect(hyperAppUploadAssets([{name:'a.csv',data}])[0]!.dataUrl.startsWith('data:text/csv;base64,')).toBe(true);
   // The same table as live attachments.
-  expect(types).toEqual(['a.CSV','b.xlsx','c.docx','d.pdf','e.txt','f.png','g.constructor','h'].map(name=>hyperAppFileTypeOf(name)));
+  expect(types).toEqual(['a.CSV','b.xlsx','c.docx','d.pdf','e.txt','f.png','g.constructor','h'].map(name=>hyperAppAttachmentType(name)));
 });

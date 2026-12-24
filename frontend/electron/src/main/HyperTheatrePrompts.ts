@@ -73,7 +73,8 @@ import { useState } from 'react';
 import { Stage, Hero, Card, Stack, Row, Button, Input, Dialog, Empty, useTable, format, today } from 'hyper';
 type Book = { title: string; pages: number; finished: string };
 export default function App() {
-  const books = useTable<Book>('books', { fields: { title: 'text', pages: 'number', finished: 'date' }, orderBy: '-createdAt', limit: 100 });
+  const [page, setPage] = useState(0);
+  const books = useTable<Book>('books', { fields: { title: 'text', pages: 'number', finished: 'date' }, orderBy: '-createdAt', limit: 20, offset: page * 20 });
   const [editing, setEditing] = useState<string | null>(null); // a record id, 'new', or null
   const current = books.rows.find(book => book.id === editing);
   return (
@@ -87,11 +88,11 @@ export default function App() {
               <Row gap={2}><span className="text-muted">{format.date(book.finished)}</span><Button variant="ghost" size="sm" icon="pencil" aria-label="Edit" onClick={() => setEditing(book.id)} /></Row>
             </Row>
           </Card>
-        ))}{books.total > books.rows.length && <p className="text-muted">The newest {books.rows.length} of {books.total}</p>}</Stack>
+        ))}{books.total > 20 && <Row justify="between"><Button variant="ghost" disabled={page === 0} onClick={() => setPage(page - 1)}>Newer</Button><Button variant="ghost" disabled={(page + 1) * 20 >= books.total} onClick={() => setPage(page + 1)}>Older</Button></Row>}</Stack>
       )}
       <Dialog open={editing !== null} onOpenChange={open => { if (!open) setEditing(null); }} title={current ? 'Edit book' : 'New book'}>
-        <BookForm key={editing ?? ''} book={current} onDelete={current ? () => { books.remove(current.id); setEditing(null); } : undefined}
-          onSave={value => { if (current) books.update(current.id, value); else books.add(value); setEditing(null); }} />
+        <BookForm key={editing ?? ''} book={current} onDelete={current ? async () => { if (await books.remove(current.id)) setEditing(null); } : undefined}
+          onSave={async value => { if (current ? await books.update(current.id, value) : (await books.add(value)) !== null) setEditing(null); }} />
       </Dialog>
     </Stage>
   );

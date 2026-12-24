@@ -220,7 +220,9 @@ export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperA
         }
         catch (error) { run.throwIfAborted(); throw new HyperTheatreInfrastructureError('The rehearsal failed: ' + (error instanceof Error ? error.message : String(error))); }
         run.throwIfAborted();
-        result = { blocking: [...checked.blocking], warnings: [...checked.warnings], schema: checked.schema ?? {}, shots: checked.shots ?? [] };
+        // The compiler's warnings (an unknown icon, children a component ignores) are fixable, so the model sees them too.
+        const compileWarnings = compiled.diagnostics.filter(item => item.severity === 'warning').map(item => ({ code: 'compile' as const, detail: `${item.code}: ${item.message}`, at: `${item.file}:${item.line}` }));
+        result = { blocking: [...checked.blocking], warnings: [...compileWarnings, ...checked.warnings], schema: checked.schema ?? {}, shots: checked.shots ?? [] };
         const kept = new Set([...compiled.keys, ...Object.keys(result.schema)]);
         for (const key of previousKeys) if (!key.startsWith('_') && !kept.has(key))
           result.blocking.push({ code: 'dropped-key', detail: `The app no longer reads ${hyperTheatreKeyLabel(key, previous?.schema?.[key])}, where the person's saved data lives. Keep reading it with the same hook, name and fields.` });

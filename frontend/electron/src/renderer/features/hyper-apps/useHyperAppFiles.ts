@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react';
 import { hyperBotIsTextFile, HyperBotFileName, HYPER_BOT_FILE_BYTES } from '@shared/HyperBotFiles';
 import type { HyperBotUpload } from '@shared/HyperBotFiles';
-import { hyperAppFileTypeOf } from '@shared/HyperAppFileTypes';
+import { HYPER_APP_ATTACH_EXTENSIONS, hyperAppAttachmentType } from '@shared/HyperAppFileTypes';
 
-/** Extensions a person may attach; each gets its real type from HYPER_APP_FILE_TYPES. */
-const accepted = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'txt', 'md', 'csv', 'json', 'log', 'pdf', 'docx', 'pptx', 'xlsx'];
+const accepted = HYPER_APP_ATTACH_EXTENSIONS;
 export const hyperAppAccept = accepted.map(extension => '.' + extension).join(',');
 export interface HyperLocalFile { id: string; name: string; blob: Blob }
 interface HyperFileCollection { version: string; files: HyperLocalFile[] }
@@ -40,7 +39,7 @@ export async function hyperAttachFiles(existing: HyperLocalFile[], incoming: Fil
     if (names.has(name.toLowerCase())) throw new Error('duplicateFile');
     names.add(name.toLowerCase());
     // Snapshot the bytes, not a handle to the owner's original file. Never render HTML or SVG.
-    const blob = new Blob([await file.arrayBuffer()], { type: accepted.includes(extension) ? hyperAppFileTypeOf(name, 'text/plain') : 'text/plain' });
+    const blob = new Blob([await file.arrayBuffer()], { type: hyperAppAttachmentType(name) });
     additions.push({ name, blob, id: crypto.randomUUID() });
   }
   return [...existing, ...additions];

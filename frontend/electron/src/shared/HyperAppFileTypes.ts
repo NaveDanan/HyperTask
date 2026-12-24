@@ -13,6 +13,15 @@ export const HYPER_APP_FILE_TYPES: Readonly<Record<string, string>> = {
   ics: 'text/calendar', vcf: 'text/vcard', zip: 'application/zip', mp3: 'audio/mpeg', wav: 'audio/wav', mp4: 'video/mp4', webm: 'video/webm',
 };
 
+/** Extensions a person may attach to an app; anything else attachable is a text file kept as text/plain. */
+export const HYPER_APP_ATTACH_EXTENSIONS: readonly string[] = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'txt', 'md', 'csv', 'json', 'log', 'pdf', 'docx', 'pptx', 'xlsx'];
+
+/** The type an attachment gets, live and in rehearsal: its real type for the extensions above, else text/plain (never SVG or HTML). */
+export function hyperAppAttachmentType(name: string): string {
+  const extension = name.includes('.') ? name.split('.').pop()!.toLowerCase() : '';
+  return HYPER_APP_ATTACH_EXTENSIONS.includes(extension) ? hyperAppFileTypeOf(name, 'text/plain') : 'text/plain';
+}
+
 /** The type for a file name, or `fallback` for an extension the table does not know. */
 export function hyperAppFileTypeOf(name: string, fallback = 'application/octet-stream'): string {
   const extension = name.includes('.') ? name.split('.').pop()!.toLowerCase() : '';

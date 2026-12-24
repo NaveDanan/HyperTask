@@ -51,8 +51,15 @@ export interface HyperCollection<T> {
 }
 
 /** A saved list of records with `id` and `createdAt`. `update` merges, so unknown fields survive. */
-export function useCollection<T = Record<string, unknown>>(key: string, options?: { fields?: Record<string, string>; seed?: Partial<T>[] }): HyperCollection<T> {
+/** 'db:books' is how useTable('books') is saved; a key-value hook reading it would show an empty list. */
+function hyperPlainKey(hook: string, key: unknown): string {
   const name = String(key);
+  if (name.startsWith('db:')) throw new Error(`"${name}" is the saved name of useTable('${name.slice(3)}'). Read it with useTable('${name.slice(3)}', { fields }), not ${hook}.`);
+  return name;
+}
+
+export function useCollection<T = Record<string, unknown>>(key: string, options?: { fields?: Record<string, string>; seed?: Partial<T>[] }): HyperCollection<T> {
+  const name = hyperPlainKey('useCollection', key);
   storeMarkCollection(name);
   if (options?.fields) hyperDeclareFields(name, options.fields);
   const seed = options?.seed;
@@ -107,7 +114,7 @@ export function useCollection<T = Record<string, unknown>>(key: string, options?
 
 /** A saved value. The initial value is used until something is stored and is never written itself. */
 export function useStored<T>(key: string, initial: T): [T, (next: T | ((previous: T) => T)) => void] {
-  const name = String(key);
+  const name = hyperPlainKey('useStored', key);
   const snapshot = useEntry(name);
   const initialRef = React.useRef(initial);
   initialRef.current = initial;

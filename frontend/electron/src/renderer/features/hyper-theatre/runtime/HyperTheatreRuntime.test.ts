@@ -344,6 +344,24 @@ it('submits once through requestSubmit and shows a zero total on an all-zero don
   expect(host().querySelector('.hy-chart__total')!.textContent).toBe('0');
 });
 
+it('refuses a database table name in a key-value hook, even when it is built at run time', async () => {
+  bridge({ 'db:books': [] });
+  const errors: string[] = [];
+  app((_require, _React, jsx, hyper) => function App() {
+    const key = ['db', 'books'].join(':');
+    for (const hook of [hyper.useCollection, hyper.useStored]) {
+      try { hook(key); } catch (error) { errors.push((error as Error).message); }
+    }
+    return jsx('p', { children: 'ok' });
+  });
+  win.__hyperBoot(boot([]));
+  await win.__hyperMount();
+  expect(errors.slice(0, 2)).toEqual([
+    "\"db:books\" is the saved name of useTable('books'). Read it with useTable('books', { fields }), not useCollection.",
+    "\"db:books\" is the saved name of useTable('books'). Read it with useTable('books', { fields }), not useStored.",
+  ]);
+});
+
 it('saves a collection under a long key without a backup key past the bridge limit', async () => {
   const key = 'k'.repeat(115);
   const { writes } = bridge({ [key]: { legacy: true } });

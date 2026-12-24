@@ -136,6 +136,15 @@ describe('buildHyperTheatre', () => {
     expect(parse(result.app).files['App.tsx']).toContain('{can.saveFile && <Button');
   });
 
+  it('sends compiler warnings to the model with the rehearsal findings', async () => {
+    const draft = '<app name="Shelf" subtitle="Books" icon="book" color="iris" world="paper">\n<file path="App.tsx">\nimport { Stage, Icon } from \'hyper\';\nexport default function App() { return <Stage><Icon name="recyle-bin" /></Stage>; }\n</file>\n</app>';
+    const h = run([draft, edit('<Icon name="recyle-bin" />', '<Icon name="trash-2" />')], { compile: hyperTheatreCompile });
+    const result = await h.result;
+    expect(h.engine.requests[1]!.messages[1]!.content).toMatch(/App\.tsx:2 \[compile\] import: There is no icon "recyle-bin"/);
+    expect(parse(result.app).files['App.tsx']).toContain('trash-2');
+    expect(h.engine.requests).toHaveLength(2);
+  });
+
   it('turns a compile error into a repair', async () => {
     const h = run([app('SYNTAX'), edit('<Stage>SYNTAX</Stage>', '<Stage>ok</Stage>')]);
     const result = await h.result;

@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { hyperAttachFiles, hyperAppUploadAdditions, useHyperAppFiles } from './useHyperAppFiles';
-import { hyperAppFileTypeOf } from '@shared/HyperAppFileTypes';
+import { hyperAppAttachmentType } from '@shared/HyperAppFileTypes';
 import { mockLibrary } from './HyperAppFileTestStore';
 
 it('reuses identical attachment snapshots on a build retry while refusing changed bytes with the same name', async () => {
@@ -21,7 +21,7 @@ it('gives attachments the same real type live as in rehearsal, and keeps other t
   const names = ['a.csv', 'b.xlsx', 'c.docx', 'd.pdf', 'e.md', 'f.png'];
   const live = (await hyperAttachFiles([], names.map(name => new File(['x'], name)))).map(file => file.blob.type);
   // Rehearsal (hyperAppUploadAssets) reads the same table.
-  expect(live).toEqual(names.map(name => hyperAppFileTypeOf(name)));
+  expect(live).toEqual(names.map(name => hyperAppAttachmentType(name)));
   expect(live.slice(0, 2)).toEqual(['text/csv', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
   expect((await hyperAttachFiles([], [new File(['<svg/>'], 'logo.svg')]).catch(() => []))[0]?.blob.type ?? 'refused').not.toBe('image/svg+xml');
 });

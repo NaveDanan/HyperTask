@@ -76,12 +76,15 @@ function distance(a: string, b: string): number {
   }
   return previous[b.length];
 }
-/** Whether a JSX tag names the hyper component: imported from 'hyper', or not declared (the compiler adds the import). */
-function hyperBinding(path: any, name: string): boolean {
-  const binding = path.scope.getBinding(name);
-  if (!binding) return HYPER_THEATRE_MANIFEST_NAMES.has(name);
-  const declaration = binding.path.parentPath?.node;
-  return binding.kind === 'module' && declaration?.source?.value === 'hyper';
+/** hyper components whose `icon` prop is an icon name. */
+const HYPER_ICON_PROPS: ReadonlySet<string> = new Set(['Button', 'Stat', 'Empty']);
+/** The hyper export a JSX tag names (`import { Card as Panel }` gives Card), or undefined when it is not from 'hyper'. */
+function hyperImported(path: any, local: string): string | undefined {
+  const binding = path.scope.getBinding(local);
+  if (!binding) return HYPER_THEATRE_MANIFEST_NAMES.has(local) ? local : undefined; // the compiler adds the import
+  if (binding.kind !== 'module' || binding.path.parentPath?.node?.source?.value !== 'hyper' || !binding.path.isImportSpecifier()) return undefined;
+  const imported = binding.path.node.imported;
+  return imported.type === 'StringLiteral' ? imported.value : imported.name;
 }
 
 function closest(name: string, candidates: Iterable<string>): string | undefined {
@@ -569,22 +572,18 @@ function hyperPlugin(file: string, project: Project, facts: FileFacts) {
           || (t.isJSXMemberExpression(name) && t.isJSXIdentifier(name.object, { name: 'React' }) && t.isJSXIdentifier(name.property, { name: 'Fragment' }));
         if (t.isJSXMemberExpression(name) && t.isJSXIdentifier(name.object) && lucideNamespaces.has(name.object.name)) addIcon(name.property.name, lineAt(node));
         if (isFragment) return;
-        const tag = t.isJSXIdentifier(name) ? name.name : undefined;
-        for (const attribute of node.attributes) {
+        const tag = t.isJSXIdentifier(name) ? hyperImported(path, name.name) : undefined;
+        if (tag) for (const attribute of node.attributes) {
           if (!t.isJSXAttribute(attribute) || !t.isJSXIdentifier(attribute.name) || !t.isStringLiteral(attribute.value)) continue;
-          if (attribute.name.name === 'icon' || (attribute.name.name === 'name' && tag === 'Icon')) checkIconName(attribute.value.value, lineAt(node));
+          if ((attribute.name.name === 'icon' && HYPER_ICON_PROPS.has(tag)) || (attribute.name.name === 'name' && tag === 'Icon')) checkIconName(attribute.value.value, lineAt(node));
         }
         const element = path.parentPath.node;
-        if (tag && HYPER_THEATRE_CHILDLESS.has(tag) && hyperBinding(path, tag) && element.children?.some((child: any) => !t.isJSXText(child) || child.value.trim()))
-          diagnostic('export', lineAt(node), `<${tag}> does not show children. Pass that content through its props (see ${tag} in the hyper module), or put it next to <${tag}>.`, 'warning');
+        if (tag && HYPER_THEATRE_CHILDLESS.has(tag) && element.children?.some((child: any) => t.isJSXText(child) ? child.value.trim() : !(t.isJSXExpressionContainer(child) && t.isJSXEmptyExpression(child.expression))))
+          diagnostic('export', lineAt(node), `<${t.isJSXIdentifier(name) ? name.name : tag}> does not show children. Pass that content through its props (see ${tag} in the hyper module), or put it next to <${tag}>.`, 'warning');
         node.attributes = node.attributes.filter((attribute: any) => !(t.isJSXAttribute(attribute) && t.isJSXIdentifier(attribute.name, { name: 'data-hyper-at' })));
         const value = t.stringLiteral(`${file}:${lineAt(node)}`);
         protectedStrings.add(value);
         node.attributes.push(t.jsxAttribute(t.jsxIdentifier('data-hyper-at'), value));
-      },
-      ObjectProperty(path: Path) {
-        const node = path.node;
-        if (!node.computed && (t.isIdentifier(node.key, { name: 'icon' }) || t.isStringLiteral(node.key, { value: 'icon' })) && t.isStringLiteral(node.value)) checkIconName(node.value.value, lineAt(node));
       },
       MemberExpression(path: Path) {
         const node = path.node;
