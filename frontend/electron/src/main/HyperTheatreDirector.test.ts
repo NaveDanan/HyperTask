@@ -3,6 +3,7 @@ import type { HyperAppCode } from '@shared/HyperAppCode';
 import type { HyperAgentEvent } from '@shared/HyperAgent';
 import { HYPER_THEATRE_PLACEHOLDER, type HyperTheatreCheckResult, type HyperTheatreChecker, type HyperTheatreCompiled } from '@shared/HyperTheatre/HyperTheatreContract';
 import { hyperTheatreCompile } from './HyperTheatreCompile';
+import { HyperAgentInfrastructureError } from './HyperAgentHarness';
 import { buildHyperTheatre, hyperTheatreRoute, hyperTheatreUngatedFindings, hyperTheatreScriptedEngine, HYPER_THEATRE_MAX_CALLS, type HyperTheatreScriptedTurn } from './HyperTheatreDirector';
 
 const id = '00000000-0000-4000-8000-000000000001';
@@ -229,6 +230,17 @@ describe('buildHyperTheatre', () => {
     const result = await run([app('x')], { checker: broken }).result;
     expect(result).toMatchObject({ app: null, canContinue: true, incomplete: { reason: 'failed', error: expect.stringContaining('window closed') } });
     expect(parse(result.draft).files['App.tsx']).toContain('<Stage>x</Stage>');
+  });
+
+  it('retries a rehearsal once when its window fails, then reports a second failure', async () => {
+    let calls = 0;
+    const flaky: HyperTheatreChecker = async (candidate, compiled, signal) => { if (++calls === 1) throw new HyperAgentInfrastructureError('The rehearsal window stopped while the interaction check attached'); return checker()(candidate, compiled, signal); };
+    expect(await run([app('x')], { checker: flaky }).result).toMatchObject({ canContinue: false, app: expect.stringContaining('hyper-app-code') });
+    expect(calls).toBe(2);
+    const down: HyperTheatreChecker = async () => { calls++; throw new HyperAgentInfrastructureError('Rehearsal window failed'); };
+    calls = 0;
+    expect(await run([app('x')], { checker: down }).result).toMatchObject({ app: null, incomplete: { reason: 'failed', error: expect.stringContaining('Rehearsal window failed') } });
+    expect(calls).toBe(2);
   });
 
   it('does not publish a repair while one of its edits failed to apply', async () => {

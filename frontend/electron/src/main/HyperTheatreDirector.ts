@@ -15,6 +15,7 @@ import { hyperAppModelImage } from './HyperAppImages';
 import { hyperAppUploadAssets } from './HyperAppCheck';
 import { hyperTheatreCompile } from './HyperTheatreCompile';
 import { hyperTheatreChecker } from './HyperTheatreCheck';
+import { HyperAgentInfrastructureError } from './HyperAgentHarness';
 import {
   HyperTheatreReplyParser, hyperTheatreApply, hyperTheatreParseReply, HYPER_THEATRE_NAME_LIMIT,
   type HyperTheatreBlock, type HyperTheatreHeader, type HyperTheatreReply,
@@ -212,7 +213,11 @@ export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperA
       if (!blocking.length) {
         progress(sourceOf(valid), false, 'validate');
         let checked: HyperTheatreCheckResult;
-        try { checked = await check(valid, compiled, run); }
+        try {
+          // A rehearsal window that fails to start or attach is the host's problem, not the app's: try a fresh one once.
+          try { checked = await check(valid, compiled, run); }
+          catch (error) { run.throwIfAborted(); if (!(error instanceof HyperAgentInfrastructureError)) throw error; checked = await check(valid, compiled, run); }
+        }
         catch (error) { run.throwIfAborted(); throw new HyperTheatreInfrastructureError('The rehearsal failed: ' + (error instanceof Error ? error.message : String(error))); }
         run.throwIfAborted();
         result = { blocking: [...checked.blocking], warnings: [...checked.warnings], schema: checked.schema ?? {}, shots: checked.shots ?? [] };
