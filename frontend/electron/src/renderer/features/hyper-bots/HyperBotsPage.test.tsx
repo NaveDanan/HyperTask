@@ -128,12 +128,12 @@ it('shows each tool under the message that triggered it, before the next turn', 
 });
 it('an older run whose request is not loaded shows just before its reply, not under the newest message', () => {
   // A long chat opens on its newest messages: run 50's request (message 1) is not loaded, only its two replies.
-  // Run 52 has neither loaded, so it is the only one drawn after everything.
+  // Run 52 is still running with neither loaded, so it is the only one drawn after everything.
   const reply = (n: number, text: string) => message(n, { author: { kind: 'bot', botId: 'scout' }, runId: id(50), text });
   const html = render({ snapshot: snapshot({
     messages: [message(20, { text: 'Older request' }), reply(21, 'Older reply'), reply(23, 'Older follow-up'), message(22, { text: 'Newest request' })],
-    runs: [run(50, { status: 'done' }), run(51, { triggerMessageId: id(22) }), run(52, { status: 'done' })],
-    approvals: [approval(6, { status: 'done' }), approval(7, { runId: id(51) }), approval(8, { runId: id(52), status: 'done' })] }) });
+    runs: [run(50, { status: 'done' }), run(51, { triggerMessageId: id(22) }), run(52)],
+    approvals: [approval(6, { status: 'done' }), approval(7, { runId: id(51) }), approval(8, { runId: id(52) })] }) });
   const runAt = (n: number) => html.indexOf(`data-run-id="${id(n)}"`);
   const positions = [html.indexOf('Older request'), runAt(50), html.indexOf('Older reply'), html.indexOf('Older follow-up'), html.indexOf('Newest request'), runAt(51), runAt(52)];
   expect(positions.every(pos => pos >= 0)).toBe(true);
