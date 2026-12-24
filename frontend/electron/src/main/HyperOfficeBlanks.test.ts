@@ -74,6 +74,11 @@ describe('template blanks', () => {
   it('places open blanks by the fixed text around them, and refuses the last field word alone', () => {
     expect(hyperOfficeOpenBlanks('123 CITY ROAD | CITY', '123 CITY ROAD | CITY').map(blank => blank.start)).toEqual([16]);
     expect(hyperOfficeOpenBlanks('STREET ADDRESS | CITY NAME', 'CITY NAME Road 4 | CITY NAME').map(blank => blank.start)).toEqual([19]);
+    const twin = 'Dear [First Name] [Last Name],';
+    expect(hyperOfficeOpenBlanks(twin, twin).map(blank => blank.text)).toEqual(['[First Name]', '[Last Name]']);
+    expect(hyperOfficeOpenBlanks(twin, 'Dear Mia Rose [Last Name],').map(blank => blank.text)).toEqual(['[Last Name]']);
+    expect(hyperOfficeBlankLineFilled(twin, twin)).toBe(false);
+    expect(hyperOfficeBlankLineFilled(twin, 'Dear Mia [Last Name],')).toBe(false);
     expect(hyperOfficeValueFills('Sender’s Name', 'Name')).toBe(false);
     expect(hyperOfficeValueFills('Sender’s Name', 'name')).toBe(false);
     expect(hyperOfficeFillOnly('Just fill the blanks. Don’t rewrite anything.')).toBe(true);

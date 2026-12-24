@@ -121,9 +121,20 @@ export function hyperOfficeFillLine(text: string, values: readonly string[]): st
  * ("Dear Mia Stone," for "Dear CLIENT NAME," gives ["Mia Stone"]); undefined when any fixed text changed.
  */
 export function hyperOfficeFrameMatch(text: string, candidate: string): string[] | undefined {
-  const escape = (piece: string) => piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const match = new RegExp(`^${hyperOfficeBlankFrame(text).map(escape).join('([\\s\\S]+?)')}$`, 'u').exec(candidate);
-  return match ? match.slice(1) : undefined;
+  return framePattern(text)?.exec(candidate)?.slice(1);
+}
+
+const escape = (piece: string) => piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/**
+ * The line's fixed text in order with a group per blank. Each group tries the blank's own text first, so a blank still
+ * open keeps its whole text: "Dear [First Name] [Last Name]," does not split inside "[First Name]".
+ */
+function framePattern(text: string): RegExp | undefined {
+  const spans = hyperOfficeBlankSpans(text);
+  if (!spans.length) return undefined;
+  const frame = hyperOfficeBlankFrame(text).map(escape);
+  // A value never holds its own blank's text, so "Dear Mia Rose [Last Name]," leaves "[Last Name]" whole and open.
+  return new RegExp(`^${frame[0]}${spans.map((span, i) => `(${escape(span.text)}|(?:(?!${escape(span.text)})[\\s\\S])+?)${frame[i + 1]}`).join('')}$`, 'du');
 }
 
 /**
@@ -155,8 +166,8 @@ export function hyperOfficeBlankLineFilled(text: string, candidate: string): boo
  */
 export function hyperOfficeOpenBlanks(source: string, current: string): HyperOfficeBlank[] {
   const spans = hyperOfficeBlankSpans(source);
-  const escape = (piece: string) => piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const framed = new RegExp(`^${hyperOfficeBlankFrame(source).map(escape).join('([\\s\\S]+?)')}$`, 'du').exec(current);
+  if (current === source) return spans;
+  const framed = framePattern(source)?.exec(current);
   if (framed) return spans.flatMap((span, i) => {
     const [start, end] = framed.indices![i + 1]!;
     return framed[i + 1] === span.text ? [{ start, end, text: span.text }] : [];
@@ -197,6 +208,6 @@ export function hyperOfficeFillOnly(request: string): boolean {
   request = request.replace(/[’‘]/g, "'");
   // "Fill in the name and reword the opening" asks for new wording as well: that goes through the planner. "Do not
   // rewrite anything" does not.
-  if (/(?<!\b(?:not|never|don't|without|no need to)\s+(?:\w+\s+)?)\b(?:re-?word|re-?write|rephrase|reformulate|translate|shorten|expand|improve|polish|make\s+[^.!?]{0,40}\b(?:more|less)\b|change\s+the\s+(?:wording|tone|style))|(?<!(?:אל|בלי|לא|ללא)\s+(?:\S+\s+)?)(?<!\S)\S*(?:נסח|שכתב|תרגמ|קצר|שפר)/i.test(request)) return false;
+  if (/(?<!\b(?:not|never|don't|without|no|no need to)\s+(?:\w+\s+)?)\b(?:re-?word|re-?write|rephrase|reformulate|translate|shorten|expand|improve|polish|make\s+[^.!?]{0,40}\b(?:more|less)\b|change\s+the\s+(?:wording|tone|style))|(?<!(?:אל|בלי|לא|ללא)\s+(?:\S+\s+)?)(?<!\S)\S*(?:נסח|שכתב|תרגמ|קצר|שפר)/i.test(request)) return false;
   return /\b(?:just|only)\s+(?:fill|put|insert|add)\b|\bfill\s+(?:in\s+)?only\b|\bonly\s+the\s+blanks\b|\bkeep\s+(?:everything|all|the\s+rest)\s+(?:else\s+)?(?:in\s+the\s+(?:template|letter|document)\s+)?(?:as\s+(?:it\s+)?is|the\s+same|unchanged)|\bchange\s+nothing\s+else\b|רק\s+(?:למלא|תמלא|מלא)|מלא\s+רק|(?:השאר|תשאיר|להשאיר)\s+(?:את\s+)?כל\s+(?:השאר|היתר)/i.test(request);
 }

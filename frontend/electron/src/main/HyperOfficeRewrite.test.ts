@@ -728,7 +728,7 @@ describe('a template fill writes only the blanks',()=>{
   expect(JSON.parse(part.complete.mock.calls[2][1]).lines.map((line:{id:string})=>line.id)).toContain('g4');
   expect(second.edits?.find(edit=>edit.id==='g4')).toEqual({id:'g4',text:'Noa Levin'});
  });
- it.each(['Do not translate anything.','Don’t translate anything.','Fill it without translating the text.','אל תתרגמו כלום.'])('keeps blank protection when the owner says not to translate: %s',async(negated)=>{
+ it.each(['Do not translate anything.','Don’t translate anything.','Fill it without translating the text.','אל תתרגמו כלום.','No translation needed.'])('keeps blank protection when the owner says not to translate: %s',async(negated)=>{
   const {complete,asked}=model({targets:[],literals:[]},[{g1:['Mia Stone'],g4:['Noa Levin'],g5:['Noa Levin'],g6:['4 Elm Street','York'],g7:['555-0199']}]);
   const {edits}=await run(request+' Fill only the blanks. '+negated,complete);
   expect(asked).toEqual(['fill']);
