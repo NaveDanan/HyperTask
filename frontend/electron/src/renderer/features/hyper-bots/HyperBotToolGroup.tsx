@@ -16,12 +16,23 @@ import {
 } from './HyperBotApprovalFormat';
 import { HyperBotFileNameText } from './HyperBotFileCard';
 import { HyperBotSpinner } from './HyperBotSpinner';
+import { useHyperBotPreview } from './HyperBotPreview';
+import { HyperBotFileName, HyperBotProjectId } from '@shared/HyperBotFiles';
+
+/**
+ * Steps whose named file is a stored bot or project file the preview panel can open. A new file can be saved as
+ * "name (2).ext", so steps that save a new file are left out (creating, and artifact edits, which save an edited copy);
+ * their file card in the reply opens the saved file.
+ */
+const PREVIEW_TOOLS = new Set(['bot_read_file', 'bot_artifact_inspect', 'bot_apply_patch']);
 
 export interface HyperBotToolGroupProps {
   tools: readonly HyperAgentLiveTool[];
   approvalsById: ReadonlyMap<string, HyperBotsApproval>;
   settings: HyperBotsSettings;
   defaultOpen?: boolean;
+  /** The bot that ran the steps: its file names open in the preview panel. */
+  botId?: string;
 }
 
 function renderPatchLines(patch: string) {
@@ -52,12 +63,15 @@ function HyperBotToolRow({
   item,
   approval,
   settings,
+  botId,
 }: {
   item: HyperAgentLiveTool;
   approval?: HyperBotsApproval;
   settings: HyperBotsSettings;
+  botId?: string;
 }) {
   const { tr } = useTr();
+  const openPreview = useHyperBotPreview();
   const locale = useI18nStore(state => state.locale);
   const [open, setOpen] = useState(false);
   const detailsId = useId();
@@ -93,6 +107,15 @@ function HyperBotToolRow({
   const targetText = formatted.target ?? '';
   const direction = textDirection(targetText) === 'rtl' ? 'rtl' : undefined;
   const toggle = () => setOpen(v => !v);
+  // A file a finished step read or edited opens in the preview panel (its current version). A patch opens only when it
+  // is known to have edited or added its file, never one it deleted or moved.
+  const projectId = HyperBotProjectId.safeParse(item.args?.projectId).data;
+  const previewName = HyperBotFileName.safeParse(formatted.fileName).data;
+  const fileBot = approval?.botId ?? botId;
+  const preview = openPreview && fileBot && previewName && PREVIEW_TOOLS.has(item.tool) && item.status === 'done'
+    && (item.tool !== 'bot_apply_patch' || formatted.fileVerb === 'edited' || formatted.fileVerb === 'created')
+    ? () => openPreview({ botId: fileBot, name: previewName, ...(projectId && { projectId }) })
+    : null;
 
   return (
     <li
@@ -128,7 +151,20 @@ function HyperBotToolRow({
         {targetText && (
           <span className="hb-cot-row__target" dir={direction ?? 'auto'} title={targetText}>
             {formatted.fileName && formatted.target === formatted.fileName ? (
-              <HyperBotFileNameText name={formatted.fileName} />
+              preview ? (
+                <button
+                  type="button"
+                  className="hb-cot-row__file-link"
+                  aria-label={tr('hyperBots.preview.openNamed', { namedArgs: { name: formatted.fileName } })}
+                  onClick={event => { event.stopPropagation(); preview(); }}
+                  // Enter and Space press this link, not the row around it; Escape and shortcuts still reach the window.
+                  onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); }}
+                >
+                  <HyperBotFileNameText name={formatted.fileName} />
+                </button>
+              ) : (
+                <HyperBotFileNameText name={formatted.fileName} />
+              )
             ) : (
               targetText
             )}
@@ -208,7 +244,7 @@ function HyperBotToolRow({
  * - Level 1 (+12px indent): natural comma-joined disclosure ("Explored files, edited files ⌄")
  * - Level 2 (+24px indent): borderless 34px-pitch rows with #121213 hover pills, scroll-fade masks & 4px thumb
  */
-export function HyperBotToolGroup({ tools, approvalsById, settings, defaultOpen = true }: HyperBotToolGroupProps) {
+export function HyperBotToolGroup({ tools, approvalsById, settings, defaultOpen = true, botId }: HyperBotToolGroupProps) {
   const { tr } = useTr();
   const [open, setOpen] = useState(defaultOpen);
   const running = tools.some(t => t.status === 'running');
@@ -247,6 +283,7 @@ export function HyperBotToolGroup({ tools, approvalsById, settings, defaultOpen 
                 item={item}
                 approval={item.approvalId ? approvalsById.get(item.approvalId) : undefined}
                 settings={settings}
+                botId={botId}
               />
             ))}
           </ol>

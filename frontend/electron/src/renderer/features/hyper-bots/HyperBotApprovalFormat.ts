@@ -329,6 +329,8 @@ export interface HyperBotFormattedToolRow {
   commandLabel?: string;
   isError?: boolean;
   errorText?: string;
+  /** What a patch did to its first file (a deleted or moved file is gone under this name). */
+  fileVerb?: 'edited' | 'created' | 'deleted' | 'moved';
 }
 
 type HyperBotFileVerb = 'edited' | 'created' | 'deleted' | 'moved' | 'savedTemplate';
@@ -362,7 +364,9 @@ function patchStatsFromArgs(args: Record<string, unknown> | undefined): { fileNa
   const removed = typeof args.removedLines === 'number' && Number.isFinite(args.removedLines) ? args.removedLines : undefined;
   const files = Array.isArray(args.files) ? args.files.filter((f): f is string => typeof f === 'string' && !!f.trim()) : [];
   if (added !== undefined || removed !== undefined || files.length) {
-    return { fileName: files[0] ? fileBasename(files[0]) : undefined, addedLines: added, removedLines: removed, verbKey: 'edited' };
+    // A stored step keeps what the patch did to its first file; older ones do not, and their verb is unknown.
+    const verbKey = (['edited', 'created', 'deleted', 'moved'] as const).find(verb => verb === args.fileVerb);
+    return { fileName: files[0] ? fileBasename(files[0]) : undefined, addedLines: added, removedLines: removed, verbKey };
   }
   if (typeof args.patch !== 'string') return {};
   const lines = args.patch.split(/\r?\n/);
@@ -499,6 +503,7 @@ export function hyperBotFormatToolRow(
     return {
       category: 'edit',
       verb: fileStepVerb(verbKey, status, uncertain, translate),
+      fileVerb: stats.verbKey,
       fileName: file,
       target: file ?? cleanedTarget,
       addedLines: stats.addedLines,

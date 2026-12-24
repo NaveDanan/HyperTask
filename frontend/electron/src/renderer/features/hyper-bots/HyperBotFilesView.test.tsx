@@ -224,3 +224,45 @@ describe('HyperBotToolsForm template saving', () => {
     expect(after).toMatch(/aria-checked="false" aria-label="Ask before saving a template"/);
   });
 });
+
+describe('HyperBotFilesView in bot settings', () => {
+  it('opens a file in the preview, but keeps the dialog and opens as before while settings have unsaved edits', async () => {
+    const { HyperBotSettingsDialog } = await import('./HyperBotSettingsDialog');
+    const { HyperBotPreviewContext } = await import('./HyperBotPreview');
+    const { HYPER_BOTS_DEFAULT_SETTINGS, hyperBotsWithDirectRooms } = await import('@shared/HyperBots');
+    const settings = hyperBotsWithDirectRooms(structuredClone(HYPER_BOTS_DEFAULT_SETTINGS));
+    const bot = settings.bots[0]!;
+    const room = settings.rooms.find(row => row.kind === 'direct' && row.botIds[0] === bot.id)!;
+    const connections = { model: { ready: true, detail: 'gpt-x' }, outlook: { ready: false, problem: 'x' }, jira: { ready: false, problem: 'x' } } as const;
+    for (const edited of [false, true]) {
+      const preview = vi.fn();
+      api.openFile.mockClear();
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      mounted = { root, container };
+      await act(async () => { root.render(<HyperBotPreviewContext.Provider value={preview}>
+        <HyperBotSettingsDialog settings={settings} bot={bot} room={room} connections={connections} onSave={async () => true} onClose={() => {}} userId="u1" />
+      </HyperBotPreviewContext.Provider>); });
+      if (edited) {
+        const name = [...document.querySelectorAll<HTMLInputElement>('input')].find(input => input.value === bot.name)!;
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, bot.name + ' 2');
+          name.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+      }
+      await click([...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Files')!);
+      await act(async () => {});
+      await click(byLabel(document.body, 'Open own.txt'));
+      if (edited) {
+        expect(preview).not.toHaveBeenCalled();
+        expect(api.openFile).toHaveBeenCalledWith(expect.objectContaining({ botId: bot.id, name: 'own.txt' }));
+      } else {
+        expect(preview).toHaveBeenCalledWith(expect.objectContaining({ botId: bot.id, name: 'own.txt' }), { size: 3 });
+      }
+      act(() => root.unmount());
+      container.remove();
+      mounted = null;
+    }
+  });
+});

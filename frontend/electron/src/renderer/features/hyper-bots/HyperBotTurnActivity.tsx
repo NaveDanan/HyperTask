@@ -309,6 +309,7 @@ export function HyperBotTurnActivity({
                   tools={segment.tools}
                   approvalsById={approvalsById}
                   settings={settings}
+                  botId={run.botId}
                   defaultOpen
                 />
               );

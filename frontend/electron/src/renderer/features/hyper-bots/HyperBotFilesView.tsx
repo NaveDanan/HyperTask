@@ -4,6 +4,7 @@ import type { HyperBotFileInfo } from '@shared/HyperBotFiles';
 import { hyperBotTemplateFileName, type HyperBotTemplateItem } from '@shared/HyperBotTemplates';
 import type { HyperBotBrainFile } from '@shared/HyperBotNotes';
 import { HyperFolderBrowser, type HyperFolderFileItem, type HyperFolderOpenResult } from '@/components/HyperFolderBrowser';
+import { useHyperBotPreview } from './HyperBotPreview';
 import { HYPER_BOT_BRAIN_FOLDERS, hyperBotFileTarget, hyperBotLoadProjectFolders, hyperBotProjectFolderNames, type HyperBotProjectFolderListing } from './HyperBotProjectFiles';
 
 /** The chosen layout and sort are a per-user preference shared by every bot folder. */
@@ -28,6 +29,8 @@ export function HyperBotFilesView({ botId, botName, userId }: { botId: string; b
   const [projectError, setProjectError] = useState('');
   const request = useRef(0);
   const api = typeof window === 'undefined' ? undefined : window.hypertask?.hyperBots;
+  // Inside a Hyper-Bot conversation a stored file opens in the preview panel beside the chat.
+  const openPreview = useHyperBotPreview();
 
   const refresh = useCallback(async () => {
     const id = ++request.current;
@@ -92,11 +95,15 @@ export function HyperBotFilesView({ botId, botName, userId }: { botId: string; b
   }, [botId, templateFiles, templateFolder]);
   const openFile = useCallback(async (file: HyperFolderFileItem): Promise<HyperFolderOpenResult> => {
     if (!api) return { ok: false, error: trNow('hyperBots.files.unavailable') };
+    if (openPreview && !file.readOnly) {
+      openPreview({ ...hyperBotFileTarget(botId, file), ...(file.projectId && file.projectName && { projectName: file.projectName }) }, { size: file.size });
+      return { ok: true };
+    }
     const result = file.readOnly ? await api.openTemplate(templateTarget(file)) : await api.openFile(hyperBotFileTarget(botId, file));
     if (!result.ok) return { ok: false, error: result.message };
     if (result.value !== null) return { ok: true, kind: 'text', text: result.value };
     return { ok: true, kind: 'os' };
-  }, [api, botId, templateTarget]);
+  }, [api, botId, templateTarget, openPreview]);
 
   const saveFile = useCallback(async (file: HyperFolderFileItem) => {
     if (!api) throw new Error(trNow('hyperBots.files.unavailable'));

@@ -20,6 +20,7 @@ import { HyperBotTemplateDecision, HyperBotTemplateOffer, HyperBotTemplatePicker
 import { HyperBotSecretRequest, type HyperBotSecretStatus } from '@shared/HyperBotSecrets';
 import { HyperBotMemoryActivity } from '@shared/HyperBotNotes';
 import { hyperBotEmptyProfile } from './HyperBotPersonalization';
+import { hyperBotParsePatch } from './HyperBotPatch';
 
 // Durable HyperBots state in one JSON file. Every mutation rewrites it atomically (tmp, fsync, rename);
 // a failed write rolls the in-memory state back, so memory never claims what disk does not hold.
@@ -73,20 +74,42 @@ export function hyperBotsSanitizeTraceText(value: string, maxLen = HYPER_BOTS_MA
   return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
 }
 
-function patchFilesFromText(patch: string): { files: string[]; addedLines: number; removedLines: number } {
-  const files: string[] = [];
+type PatchFileVerb = 'edited' | 'created' | 'deleted' | 'moved';
+const PATCH_NEWLINE = /\r\n|\n|\r/;
+
+function patchOperations(patch: string) {
+  try {
+    return hyperBotParsePatch(patch);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Files and `fileVerb` (what the patch does to its first file) come from the same parser that applies the patch, so a
+ * finished step names the files it really touched and still says deleted or moved (and offers no preview). A patch that
+ * parser rejects never ran: it gets no verb, and its names come from a plain scan of the header lines.
+ */
+function patchFilesFromText(patch: string): { files: string[]; addedLines: number; removedLines: number; fileVerb?: PatchFileVerb } {
+  const scanned: string[] = [];
   let addedLines = 0, removedLines = 0;
-  for (const line of patch.split(/\r?\n/)) {
-    const header = /^\*\*\* (?:Update|Add|Delete) File:\s*(.+)$/.exec(line);
-    if (header?.[1]) {
-      const name = header[1].trim();
-      if (name && !files.includes(name)) files.push(name);
+  for (const line of patch.split(PATCH_NEWLINE)) {
+    const header = /^\*\*\* (Update|Add|Delete) File:\s*(.+)$/.exec(line.trim());
+    if (header?.[2]) {
+      scanned.push(header[2].trim());
       continue;
     }
     if (line.startsWith('+') && !line.startsWith('+++')) addedLines++;
     else if (line.startsWith('-') && !line.startsWith('---')) removedLines++;
   }
-  return { files, addedLines, removedLines };
+  const operations = patchOperations(patch);
+  const files = [...new Set((operations?.map(operation => operation.name) ?? scanned).filter(Boolean))];
+  const first = operations?.[0];
+  const fileVerb: PatchFileVerb | undefined = !first ? undefined
+    : first.kind === 'add' ? 'created'
+      : first.kind === 'delete' ? 'deleted'
+        : first.moveTo ? 'moved' : 'edited';
+  return { files, addedLines, removedLines, ...(fileVerb && { fileVerb }) };
 }
 
 /** Extracts a concise, safe primary target (filename, query, workbook, issue, etc.) for a tool call. */
@@ -136,6 +159,7 @@ export function hyperBotsSanitizeTraceArgs(tool: string, args: unknown): Record<
     if (stats.files.length) out.files = stats.files.slice(0, 6).map(f => hyperBotsSanitizeTraceText(f, 80));
     out.addedLines = stats.addedLines;
     out.removedLines = stats.removedLines;
+    if (stats.fileVerb) out.fileVerb = stats.fileVerb;
   }
   let count = Object.keys(out).length;
   for (const [k, v] of Object.entries(record)) {
