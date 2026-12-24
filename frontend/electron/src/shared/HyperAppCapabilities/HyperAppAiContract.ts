@@ -67,7 +67,8 @@ export const hyperAppAi = hyperAppContract({
         images: z.array(hyperAppBytes(HYPER_APP_AI_LIMITS.imageBytes)).max(HYPER_APP_AI_LIMITS.images).optional(),
       }),
       timeoutMs: HYPER_APP_AI_LIMITS.timeoutMs,
-      jsonBytes: 256 * 1024,
+      // The limits count characters; in UTF-8 one may take 3 bytes, so the largest request allowed (about 800 KB) fits.
+      jsonBytes: 1024 * 1024,
     },
   },
   concurrency: HYPER_APP_AI_LIMITS.concurrency,
@@ -79,7 +80,7 @@ export const hyperAppAi = hyperAppContract({
     '- `const ai = useAI()` at the top of a component. `await ai.ask(prompt, {input})` resolves the answer text. `await ai.extract<T>(prompt, shape, {input})` resolves data in `shape`; T is only a TypeScript type for that data.',
     '- Both resolve null when the person stops, refuses or the request fails. They never reject: check for null and leave the app as it was.',
     `- A shape is an example of types: 'text', 'number', 'boolean', 'date' (YYYY-MM-DD), a choice of words such as 'low|medium|high', [shape] for a list, {field: shape} for an object. The whole shape may be any of these, for example [{task: 'text', due: 'date'}]. Up to ${HYPER_APP_AI_LIMITS.shapeDepth} levels and ${HYPER_APP_AI_LIMITS.shapeFields} fields. A value the model could not find comes back as null for a number or a choice, '' for text or a date, false for a boolean, [] for a list.`,
-    '- Put the instruction in `prompt` and the material in `input` (text, a record, a list of records): never paste the material into the prompt. Write the prompt in the language the app shows. The model does not know today\'s date: pass `today()` in input when dates matter.',
+    '- Put the instruction in `prompt` and the material in `input` (text, a record, a list of records; for a document, its text; never a file or Blob): never paste the material into the prompt. Write the prompt in the language the app shows. The model does not know today\'s date: pass `today()` in input when dates matter.',
     `- \`images\`: up to ${HYPER_APP_AI_LIMITS.images} images: Blobs, canvases, data: URLs, or file objects ({id, name, ...}) the app got from a 'hyper' hook. HyperTask shrinks them to ${HYPER_APP_AI_LIMITS.imageSide} px. Images only: for a PDF or text file, pass its text in \`input\`.`,
     '- Call ask and extract only from a click handler, never on load, in an effect or on a timer. Each request needs a click in the app within the last 10 minutes, so awaiting other steps first (such as confirmAction) is fine.',
     '- `ai.busy` is true while any request of this useAI() runs, ask or extract. `ai.stop()` stops all of them; each then resolves null. `ai.partial` is the answer text of the latest ask so far: it starts empty with each ask, stays after the ask ends or is stopped, and extract does not change it. An ask with images fills it only when the answer is complete.',
@@ -87,7 +88,8 @@ export const hyperAppAi = hyperAppContract({
     `- One request for many items: pass them all in \`input\` and extract a list. Each app may make ${HYPER_APP_AI_LIMITS.burst} requests per 10 minutes and ${HYPER_APP_AI_LIMITS.day} per day.`,
     `- Limits: prompt ${HYPER_APP_AI_LIMITS.prompt.toLocaleString('en-US')} characters, input ${HYPER_APP_AI_LIMITS.input.toLocaleString('en-US')} characters as JSON, an answer of about ${HYPER_APP_AI_LIMITS.outputTokens.toLocaleString('en-US')} tokens.`,
     '- Show answers as text ({answer}), never as HTML. `ai.available` is known from the first render and does not change: when it is false this HyperTask cannot run AI, so hide the AI buttons (a short note saying AI is not available here is fine).',
-    'Example: `const bill = await ai.extract(\'Read this invoice.\', { vendor: \'text\', total: \'number\', due: \'date\', lines: [{ item: \'text\', amount: \'number\' }] }, { images: [file] }); if (bill) bills.add(bill);`',
+    '- To keep an answer with useTable, name shape fields the way a table field is named (a letter, then letters, digits or _), and keep each list of records for a table of its own: a table field takes no records.',
+    'Example, with bills and billLines from useTable: `const bill = await ai.extract(\'Read this invoice.\', { vendor: \'text\', total: \'number\', due: \'date\', lines: [{ item: \'text\', amount: \'number\' }] }, { images: [file] }); if (bill) { const { lines, ...head } = bill; const id = await bills.add(head); if (id) await billLines.addMany(lines.map(line => ({ ...line, bill: id }))); }`',
   ].join('\n'),
   aliases: {
     useAi: 'useAI', useLLM: 'useAI', useLlm: 'useAI', useOpenAI: 'useAI', useOpenAi: 'useAI', useChat: 'useAI', useCompletion: 'useAI',

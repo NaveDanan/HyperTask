@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const toasts = vi.hoisted(() => [] as string[]);
 vi.mock('../HyperTheatreOverlayStore', () => ({ hyperToast: (text: string) => { toasts.push(text); } }));
 const { useAI } = await import('./HyperAppSdkAi');
+const { hyperReport } = await import('../HyperTheatreState');
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 type AI = ReturnType<typeof useAI>;
@@ -84,4 +85,39 @@ it('stops running requests when the component goes away, and reports when AI is 
   root = createRoot(document.createElement('div'));
   await act(async () => { root.render(React.createElement(Probe)); });
   expect(ai.available).toBe(false);
+});
+
+it('refuses a shape HyperTask would refuse, before sending, and tells the checker which type is wrong', async () => {
+  let results: unknown[] = [];
+  await act(async () => {
+    results = [
+      await ai.extract('Items?', [{ name: 'string', price: 'integer' }]), await ai.extract('Total?', { total: 'number?' }), await ai.extract('Level?', 'high'),
+      await ai.extract('Rows?', [{ a: 'text' }, { b: 'text' }]), await ai.extract('Empty?', {}), await ai.extract('Name?', { 'first name!': 'text' }),
+      await ai.extract('Deep?', { a: { b: { c: { d: { e: 'text' } } } } }),
+    ];
+  });
+  expect(results).toEqual([null, null, null, null, null, null, null]);
+  expect(invoke).not.toHaveBeenCalled();
+  const details = hyperReport().errors.filter(error => error.code === 'runtime-error').map(error => error.detail);
+  expect(details[0]).toMatch(/"string" at \[0\]\.name/);
+  expect(details[1]).toMatch(/"number\?" at total/);
+  expect(details[2]).toMatch(/"high"/);
+  expect(details).toHaveLength(7);
+  expect(toasts.every(text => text === 'The app sent an AI request that HyperTask could not use.')).toBe(true);
+  // Shapes HyperTask takes still go out as they are.
+  invoke.mockResolvedValue({});
+  await act(async () => { await ai.extract('Fine', { 'due date': 'date', level: 'low|high', lines: [{ item: 'text', ok: 'boolean' }] }); await ai.extract('List', ['text']); });
+  expect(invoke).toHaveBeenCalledTimes(2);
+});
+
+it('refuses files, canvases and raw bytes in input instead of sending them as {}', async () => {
+  const canvas = document.createElement('canvas');
+  const inputs: unknown[] = [new Blob(['hello']), { doc: new File(['x'], 'a.pdf') }, [canvas], { bytes: new Uint8Array([1, 2]) }, new ArrayBuffer(4)];
+  const results: unknown[] = [];
+  await act(async () => { for (const input of inputs) results.push(await ai.ask('Summarise', { input })); });
+  expect(results).toEqual(inputs.map(() => null));
+  expect(invoke).not.toHaveBeenCalled();
+  const details = hyperReport().errors.filter(error => error.code === 'runtime-error' && /input/.test(error.detail));
+  expect(details).toHaveLength(inputs.length);
+  expect(details[0]!.detail).toMatch(/text in input.*images/);
 });

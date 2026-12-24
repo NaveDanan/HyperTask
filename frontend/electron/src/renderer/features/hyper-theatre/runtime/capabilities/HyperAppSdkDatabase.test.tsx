@@ -239,3 +239,104 @@ it('runs function updates from different hooks on the same row one after another
   await settle();
   expect(first.rows[0].count).toBe(2);
 });
+
+it('saves every change of a loop over rows, although HyperTask answers busy past 32 calls at once', async () => {
+  const { useTable, overlay } = await sdk();
+  const invoke = (window as any).hyper.invoke;
+  let open = 0, most = 0;
+  // Like the app window's forwarder: at most 32 calls on their way, each answered a moment later.
+  (window as any).hyper.invoke = async (method: string, args: any) => {
+    if (open >= 32) throw Object.assign(new Error('busy'), { code: 'busy' });
+    open++; most = Math.max(most, open);
+    try { await new Promise(resolve => setTimeout(resolve, 0)); return await invoke(method, args); } finally { open--; }
+  };
+  let table!: HyperTable<{ n: number; done: boolean }>;
+  function App() {
+    table = useTable('items', { fields: { n: 'number', done: 'boolean' }, limit: 100 });
+    return null;
+  }
+  act(() => root.render(<App />));
+  await settle();
+  const items = Array.from({ length: 40 }, (_, n) => ({ n, done: false }));
+  let ids: (string | null)[] = [];
+  await act(async () => { ids = await Promise.all(items.map(item => table.add(item))); });
+  await settle();
+  expect(ids.every(id => typeof id === 'string')).toBe(true);
+  expect(table.total).toBe(40);
+  // Marking a page done and removing it, one call per row, works the same way.
+  let marked: boolean[] = [];
+  await act(async () => { marked = await Promise.all(table.rows.map(row => table.update(row.id, { done: true }))); });
+  await settle();
+  expect(marked.every(Boolean)).toBe(true);
+  expect(table.rows.every(row => row.done)).toBe(true);
+  let removed: boolean[] = [];
+  await act(async () => { removed = await Promise.all(table.rows.map(row => table.remove(row.id))); });
+  await settle();
+  expect(removed.every(Boolean)).toBe(true);
+  expect(table.total).toBe(0);
+  expect(overlay.toasts.some(toast => /busy/.test(toast.text))).toBe(false);
+  expect(most).toBeLessThan(32);
+});
+
+it('reports a record or a list of records stored in one field as a mistake in the app code, naming the field', async () => {
+  const { useTable, report } = await sdk();
+  let bills!: HyperTable<{ vendor: string; total: number }>;
+  function App() {
+    bills = useTable('bills', { fields: { vendor: 'text', total: 'number' } });
+    return null;
+  }
+  act(() => root.render(<App />));
+  await settle();
+  let id: string | null = 'unset';
+  // What ai.extract gives for {vendor, total, lines: [{item, amount}]}, written as it is.
+  await act(async () => { id = await bills.add({ vendor: 'Acme', total: 12, lines: [{ item: 'Pens', amount: 12 }] } as never); });
+  expect(id).toBeNull();
+  expect(report().errors).toContainEqual(expect.objectContaining({ code: 'runtime-error', detail: expect.stringMatching(/"bills".*"lines".*its own table/) }));
+  await act(async () => { id = await bills.add({ vendor: 'Acme', address: { city: 'Haifa' } } as never); });
+  expect(report().errors).toContainEqual(expect.objectContaining({ code: 'runtime-error', detail: expect.stringContaining('"address"') }));
+  // An empty list of lines is fine.
+  await act(async () => { id = await bills.addMany([{ vendor: 'B', lines: [] }, { vendor: 'C', lines: ['x'] }] as never) as never; });
+  expect(id).toHaveLength(2);
+});
+
+it('drops queued changes quietly once the whole database changed, without a burst of reads', async () => {
+  const { useTable, overlay } = await sdk();
+  const invoke = (window as any).hyper.invoke;
+  let open = 0, refused = 0;
+  (window as any).hyper.invoke = async (method: string, args: any) => {
+    if (open >= 32) { refused++; throw Object.assign(new Error('busy'), { code: 'busy' }); }
+    open++;
+    try { await new Promise(resolve => setTimeout(resolve, 0)); return await invoke(method, args); } finally { open--; }
+  };
+  let table!: HyperTable<{ n: number }>;
+  function App() {
+    table = useTable('items', { fields: { n: 'number' } });
+    return null;
+  }
+  act(() => root.render(<App />));
+  await settle();
+  let ids: (string | null)[] = [];
+  await act(async () => {
+    const pending = Array.from({ length: 40 }, (_, n) => table.add({ n }));
+    // Delete data finishes while the first add is on its way.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    for (const listener of listeners.get('db.changed') ?? []) listener({ table: null });
+    ids = await Promise.all(pending);
+  });
+  await settle();
+  expect(ids.filter(Boolean).length).toBeLessThanOrEqual(1);
+  expect(refused).toBe(0);
+  expect(calls.filter(call => call.method === 'db.write')).toHaveLength(ids.filter(Boolean).length || 1);
+  expect(overlay.toasts.some(toast => /busy/.test(toast.text))).toBe(false);
+});
+
+it('reports records in a field of the seed too', async () => {
+  const { useTable, report } = await sdk();
+  function App() {
+    useTable('bills', { fields: { vendor: 'text' }, seed: [{ vendor: 'Acme', lines: [{ item: 'Pens' }] }] as never });
+    return null;
+  }
+  act(() => root.render(<App />));
+  await settle();
+  expect(report().errors).toContainEqual(expect.objectContaining({ code: 'runtime-error', detail: expect.stringContaining('field "lines"') }));
+});

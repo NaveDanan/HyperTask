@@ -66,6 +66,22 @@ const MISTAKES: Record<string, string> = {
 };
 
 const coded = (code: string) => Object.assign(new Error(code), { code });
+
+/**
+ * A field of a refused write that holds a record or a list of records: no field type takes those, so the app's code
+ * is at fault (a value the person typed is not). The host's refusal names no field, so it is looked for here.
+ */
+function nested(ops: Record<string, unknown>[]): string | null {
+  const record = (value: unknown) => !!value && typeof value === 'object' && (Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype);
+  for (const op of ops) {
+    const values = (op.op === 'add' ? op.row : op.set) as Record<string, unknown> | undefined;
+    if (!values || typeof values !== 'object') continue;
+    for (const [field, value] of Object.entries(values)) {
+      if (Array.isArray(value) ? value.some(record) : record(value)) return field;
+    }
+  }
+  return null;
+}
 /** Calls a database method. The checkers' stand-in answers a refusal as `{error: code}`; treat it like the host's. */
 async function call<T>(method: string, args: unknown): Promise<T> {
   const value = await hyperInvoke<T>(method, args);
@@ -123,8 +139,19 @@ function subscribe(table: string, listener: () => void) {
 
 /* ------------------------------------------------------------------ schema and writes */
 
-/** Function updates waiting per `table\0id`, shared by every hook, so each one reads what the last one stored. */
-const turns = new Map<string, Promise<unknown>>();
+/**
+ * Changes waiting per table, shared by every hook: each runs after the one before it, so a loop of add, update or
+ * remove over many rows never has more than one call on its way (HyperTask answers busy past 32), and a function
+ * update reads what the last change stored.
+ */
+const lanes = new Map<string, Promise<unknown>>();
+function inLane<T>(table: string, task: () => Promise<T>): Promise<T> {
+  const result = (lanes.get(table) ?? Promise.resolve()).then(task, task);
+  const tail = result.catch(() => {});
+  lanes.set(table, tail);
+  void tail.then(() => { if (lanes.get(table) === tail) lanes.delete(table); });
+  return result;
+}
 
 /** Declared tables: `table\0fields` -> the schema call (and its seed). */
 const schemas = new Map<string, Promise<void>>();
@@ -154,8 +181,8 @@ const withId = (row: Record<string, unknown>) => (row.id === undefined || row.id
  * batch stops the rest, and its error carries the ids the earlier batches added (`written`). Save app, Cancel or
  * Delete data in between stops the rest too (`cancelled`): the records the import was meant for are gone.
  */
-async function writeRows(table: string, ops: Record<string, unknown>[]): Promise<string[]> {
-  const ids: string[] = [], started = era;
+async function writeRows(table: string, ops: Record<string, unknown>[], started = era): Promise<string[]> {
+  const ids: string[] = [];
   const encoder = new TextEncoder();
   let batch: Record<string, unknown>[] = [], size = 0;
   const flush = async () => {
@@ -173,6 +200,12 @@ async function writeRows(table: string, ops: Record<string, unknown>[]): Promise
     }
     await flush();
   } catch (error) {
+    const field = hyperErrorCode(error) === 'badValue' ? nested(batch) : null;
+    if (field !== null) {
+      const detail = `Database table "${table}": field "${field}" holds a record or a list of records, which no field type takes: keep text, numbers, dates, true/false or a list of text or numbers in a field, and put a list of records in its own table with this row's id in a field`;
+      hyperRecord('runtime-error', detail);
+      console.error(`[hyper] ${detail}`);
+    }
     throw Object.assign(error instanceof Error ? error : coded('failed'), { written: era === started ? ids : [] });
   } finally { changed(table); }
   return ids;
@@ -225,9 +258,11 @@ export function useTable<T = Record<string, unknown>>(name: string, options: Hyp
 
   const api = React.useMemo(() => {
     const declaredFields = JSON.parse(fieldsKey) as Record<string, unknown>;
-    const write = async (ops: Record<string, unknown>[]) => {
+    /** Writes after the table's earlier changes; a change asked for before Save app, Cancel or Delete data is dropped. */
+    const write = async (ops: Record<string, unknown>[], started = era) => {
+      if (era !== started) return null;
       try { await ensure(table, declaredFields, latest.current.seed); } catch (error) { report(error, table, true); return null; }
-      try { return await writeRows(table, ops); } catch (error) {
+      try { return await writeRows(table, ops, started); } catch (error) {
         // Earlier batches of a large addMany stay saved: say how many, and resolve their ids.
         const written = (error as { written?: string[] }).written ?? [];
         report(error, table, true, written.length);
@@ -242,49 +277,52 @@ export function useTable<T = Record<string, unknown>>(name: string, options: Hyp
       } catch (error) { report(error, table, false); return { rows: [] as HyperDbRow<T>[], total: 0 }; }
     };
     const current = async (id: string) => (await find({ where: { id: String(id) }, limit: 1 })).rows[0];
+    /** Queues `ops` behind the table's earlier changes. */
+    const change = (ops: Record<string, unknown>[]) => {
+      const started = era;
+      return inLane(table, () => write(ops, started));
+    };
     return {
       async add(row: Record<string, unknown>) {
         const item = withId(isRecord(row) ? row : { value: row });
-        const ids = await write([{ op: 'add', row: item }]);
+        const ids = await change([{ op: 'add', row: item }]);
         return ids ? String(item.id) : null;
       },
       async addMany(rows: Record<string, unknown>[]) {
         if (!Array.isArray(rows)) return null;
-        return write(rows.map(row => ({ op: 'add', row: withId(isRecord(row) ? row : { value: row }) })));
+        return change(rows.map(row => ({ op: 'add', row: withId(isRecord(row) ? row : { value: row }) })));
       },
       update(id: string, patch: unknown): Promise<boolean> {
-        if (typeof patch !== 'function') return isRecord(patch) ? write([{ op: 'update', id: String(id), set: patch }]).then(ids => ids !== null) : Promise.resolve(false);
-        // Each runs on the stored row after the previous one, and not at all once Save app, Cancel or Delete data
-        // replaced the records it was meant for.
-        const scheduled = era, key = `${table}\u0000${String(id)}`;
-        const run = async () => {
+        if (typeof patch !== 'function') return isRecord(patch) ? change([{ op: 'update', id: String(id), set: patch }]).then(ids => ids !== null) : Promise.resolve(false);
+        // Runs on the stored row after the table's earlier changes, and not at all once Save app, Cancel or Delete
+        // data replaced the records it was meant for.
+        const scheduled = era;
+        return inLane(table, async () => {
           if (era !== scheduled) return false;
           const row = await current(id);
           if (!row || era !== scheduled) return false;
-          let change: unknown;
-          try { change = (patch as (row: HyperDbRow<T>) => unknown)(row); } catch (error) {
+          let next: unknown;
+          try { next = (patch as (row: HyperDbRow<T>) => unknown)(row); } catch (error) {
             const detail = `Database table "${table}": the function given to update() threw: ${error instanceof Error ? error.message : String(error)}`;
             hyperRecord('runtime-error', detail);
             console.error(`[hyper] ${detail}`);
             return false;
           }
-          if (!isRecord(change)) return false;
-          return (await write([{ op: 'update', id: String(id), set: change }])) !== null;
-        };
-        const result = (turns.get(key) ?? Promise.resolve()).then(run, run);
-        const tail = result.catch(() => {});
-        turns.set(key, tail);
-        void tail.then(() => { if (turns.get(key) === tail) turns.delete(key); });
-        return result;
+          if (!isRecord(next)) return false;
+          return (await write([{ op: 'update', id: String(id), set: next }], scheduled)) !== null;
+        });
       },
-      async remove(id: string) {
+      remove(id: string) {
         const offered = era;
-        const row = await current(id);
-        if (era !== offered || (await write([{ op: 'remove', id: String(id) }])) === null) return false;
-        if (row && era === offered) hyperToast(hyperText('removed'), { undo: () => { if (era === offered) void write([{ op: 'add', row: { ...row } }]); } });
-        return true;
+        return inLane(table, async () => {
+          if (era !== offered) return false;
+          const row = await current(id);
+          if (era !== offered || (await write([{ op: 'remove', id: String(id) }], offered)) === null) return false;
+          if (row && era === offered) hyperToast(hyperText('removed'), { undo: () => { if (era === offered) void change([{ op: 'add', row: { ...row } }]); } });
+          return true;
+        });
       },
-      async clear() { return (await write([{ op: 'clear' }])) !== null; },
+      async clear() { return (await change([{ op: 'clear' }])) !== null; },
       find,
     };
   }, [table, fieldsKey]);

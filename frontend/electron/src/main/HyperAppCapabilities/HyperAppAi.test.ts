@@ -5,11 +5,24 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HyperAppCapabilityEvent } from '@shared/HyperAppCapabilities/HyperAppCapability';
-import { HYPER_APP_AI_LIMITS, type HyperAppAiShape } from '@shared/HyperAppCapabilities/HyperAppAiContract';
+import { HYPER_APP_AI_LIMITS, hyperAppAi, hyperAppAiShape, type HyperAppAiShape } from '@shared/HyperAppCapabilities/HyperAppAiContract';
 import type { HyperAgentSample, HyperAgentSampleInput } from '../HyperAgentModel';
 import { HyperAppAiBudget, hyperAppAiAnswer, hyperAppAiCoerce, hyperAppAiFindJson, hyperAppAiMain } from './HyperAppAi';
 import { createHyperAppHost, type HyperAppSender } from './HyperAppHost';
 import type { HyperAppServices, HyperAppStore } from './HyperAppMain';
+
+describe('the request size', () => {
+  it('lets the largest request the limits allow through in any script (3 UTF-8 bytes a character)', () => {
+    const wide = (count: number) => '文'.repeat(count);
+    const shape = Object.fromEntries(Array.from({ length: HYPER_APP_AI_LIMITS.shapeFields }, (_, index) => [
+      `${wide(58)}${String(index).padStart(2, '0')}`, Array.from({ length: HYPER_APP_AI_LIMITS.choices }, () => wide(60)).join('|'),
+    ]));
+    expect(hyperAppAiShape.safeParse(shape).success).toBe(true);
+    const args = { prompt: wide(HYPER_APP_AI_LIMITS.prompt), input: wide(HYPER_APP_AI_LIMITS.input - 2), shape };
+    expect(hyperAppAi.methods['ai.run'].args.safeParse(args).success).toBe(true);
+    expect(Buffer.byteLength(JSON.stringify(args))).toBeLessThanOrEqual(hyperAppAi.methods['ai.run'].jsonBytes!);
+  });
+});
 
 describe('shaped replies', () => {
   it('fits values to the shape leniently and drops unknown fields', () => {
@@ -216,6 +229,17 @@ describe('ai.run through the host', () => {
     expect(await call({ prompt: 'Total?', shape: { total: 'number' } }).reply).toEqual({ ok: true, value: { total: 1250 }, blobs: [] });
     expect(sender.events.some(event => event.type === 'ask')).toBe(false);
     expect(JSON.parse(await fsp.readFile(path.join(dir, 'support', 'hyper_apps', (await fsp.readdir(path.join(support, 'hyper_apps'))).find(name => name !== '.staging')!, 'ai-usage.json'), 'utf8')).version).toBe(1);
+  });
+
+  it('takes the full documented input in any script, such as 200,000 characters of Hebrew or Chinese', async () => {
+    const { open, call, asked, reply } = setup();
+    await open();
+    answer = () => sse(['ok']);
+    const first = call({ prompt: 'ס'.repeat(20_000), input: 'שלום '.repeat(39_999) });
+    await reply((await asked()).ask, 'allow');
+    expect(await first.reply).toMatchObject({ ok: true, value: 'ok' });
+    expect(await call({ prompt: '總結', input: { text: '文'.repeat(199_000) } }).reply).toMatchObject({ ok: true, value: 'ok' });
+    expect(fetched).toHaveLength(2);
   });
 
   it('remembers Don’t allow, contacts nothing, and asks again for a different endpoint', async () => {

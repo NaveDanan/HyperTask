@@ -4,8 +4,10 @@
       "database": {
         "name": "Database",
         "summary": "Records: {rows} · Tables: {tables}",
+        "summaryUnsaved": "Records: {rows} · Tables: {tables} · with unsaved changes",
         "delete": "Delete data",
         "confirm": "Delete every record ({rows})? This cannot be undone.",
+        "confirmUnsaved": "Delete every record ({rows}), unsaved changes included? This cannot be undone.",
         "confirmDelete": "Delete",
         "keep": "Keep"
       }

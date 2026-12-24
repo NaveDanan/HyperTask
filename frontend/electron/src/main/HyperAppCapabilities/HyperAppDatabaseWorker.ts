@@ -82,7 +82,12 @@ export function hyperDbStore(type: HyperDbType, value: unknown): SQLInputValue |
     case 'boolean':
       if (typeof value === 'boolean') return value ? 1 : 0;
       if (value === 0 || value === 1) return value;
-      if (value === 'true' || value === 'false') return value === 'true' ? 1 : 0;
+      // A sheet writes TRUE and FALSE, and an empty cell for no value.
+      if (typeof value === 'string') {
+        const word = value.trim().toLowerCase();
+        if (word === '') return null;
+        if (word === 'true' || word === 'false') return word === 'true' ? 1 : 0;
+      }
       return fail('badValue');
     case 'date': {
       if (typeof value === 'number') return Number.isFinite(value) && Math.abs(value) <= 8.64e15 ? new Date(value).toISOString() : fail('badValue');
@@ -96,10 +101,17 @@ export function hyperDbStore(type: HyperDbType, value: unknown): SQLInputValue |
       if (month < 1 || month > 12 || day < 1 || day > days || (hour ?? 0) > 23 || (minute ?? 0) > 59 || (second ?? 0) > 59) fail('badValue');
       return value;
     }
-    case 'list':
-      if (!Array.isArray(value)) return fail('badValue');
-      for (const item of value) if (!(typeof item === 'string' || (typeof item === 'number' && Number.isFinite(item)))) fail('badValue');
-      return JSON.stringify(value);
+    case 'list': {
+      // A sheet writes a list as JSON text, and an empty cell for no value.
+      let list = value;
+      if (typeof value === 'string') {
+        if (value.trim() === '') return null;
+        try { list = JSON.parse(value); } catch { return fail('badValue'); }
+      }
+      if (!Array.isArray(list)) return fail('badValue');
+      for (const item of list) if (!(typeof item === 'string' || (typeof item === 'number' && Number.isFinite(item)))) fail('badValue');
+      return JSON.stringify(list);
+    }
   }
 }
 /** A stored value as the app gets it. */
@@ -151,6 +163,14 @@ export class HyperAppDatabaseEngine {
     try {
       // One connection per file in one thread: a rollback journal keeps every closed database a single file.
       db.exec('PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF;');
+      // Removed records give their room back (see reclaim): a new file gets incremental auto_vacuum before its first
+      // table, and a file written before that is rebuilt with it once. Copies (VACUUM INTO) keep it.
+      if (Number((db.prepare('PRAGMA auto_vacuum').get() as { auto_vacuum: number }).auto_vacuum) !== 2) {
+        db.exec('PRAGMA auto_vacuum=INCREMENTAL');
+        if (Number((db.prepare('PRAGMA page_count').get() as { page_count: number }).page_count) > 0) {
+          try { db.exec('VACUUM'); } catch { /* no room to rebuild now: it stays as it was, and works the same */ }
+        }
+      }
       const pageSize = Number((db.prepare('PRAGMA page_size').get() as { page_size: number }).page_size);
       db.exec(`PRAGMA max_page_count=${Math.max(16, Math.floor(this.limits.bytes / pageSize))}`);
       db.exec(`CREATE TABLE IF NOT EXISTS hyper_tables(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
@@ -485,7 +505,7 @@ export class HyperAppDatabaseEngine {
     if (!args.ops.length) return { ids: [], changed: 0 };
     const connection = this.connect(this.resolve(target, true)!);
     const now = this.now();
-    return this.transaction(connection, () => {
+    const result = this.transaction(connection, () => {
       const { table } = this.ensureTable(connection, name);
       const ids: string[] = [];
       let changed = 0;
@@ -553,6 +573,14 @@ export class HyperAppDatabaseEngine {
       }
       return { ids, changed };
     });
+    this.reclaim(connection);
+    return result;
+  }
+  /** Gives the pages that removed or shrunk records left free back to the disk, so the app's used space goes down. */
+  private reclaim(connection: Connection) {
+    try {
+      if (Number((connection.db.prepare('PRAGMA freelist_count').get() as { freelist_count: number }).freelist_count) > 0) connection.db.exec('PRAGMA incremental_vacuum');
+    } catch { /* the room stays in the file and is used again by later records */ }
   }
 }
 
