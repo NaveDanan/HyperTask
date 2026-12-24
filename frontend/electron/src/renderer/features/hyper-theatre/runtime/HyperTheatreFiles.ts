@@ -1,5 +1,6 @@
 import { hyperText } from './HyperTheatreState';
 import { hyperToast } from './HyperTheatreOverlayStore';
+import { hyperAppFileTypeOf } from '@shared/HyperAppFileTypes';
 
 /**
  * File helpers over the bridge: `removeBackground`, `useAttachments().blob` and Blob conversion
@@ -14,10 +15,6 @@ interface FilesBridge {
 }
 const bridge = () => (window as unknown as { hyper?: FilesBridge }).hyper;
 
-const TYPES: Record<string, string> = {
-  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', svg: 'image/svg+xml',
-  pdf: 'application/pdf', csv: 'text/csv', txt: 'text/plain', md: 'text/markdown', json: 'application/json', html: 'text/html',
-};
 /**
  * What this HyperTask can do right now, read from the bridge on every access. Apps show a
  * control only when its ability is true, so it appears by itself once the host serves it.
@@ -28,7 +25,7 @@ export const hyperCan = Object.freeze({
 });
 
 /** MIME type from a file name's extension, or '' when unknown. */
-export const hyperTypeOf = (name: string) => TYPES[/\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? ''] ?? '';
+export const hyperTypeOf = (name: string) => hyperAppFileTypeOf(name, '');
 
 /** Blobs behind `URL.createObjectURL`, so a blob: URL string can be turned back into its Blob. */
 const objectUrls = new Map<string, Blob>();
