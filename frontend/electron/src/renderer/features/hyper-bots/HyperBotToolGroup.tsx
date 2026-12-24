@@ -21,9 +21,10 @@ import { HyperBotFileName, HyperBotProjectId } from '@shared/HyperBotFiles';
 
 /**
  * Steps whose named file is a stored bot or project file the preview panel can open. A new file can be saved as
- * "name (2).ext", so creating steps are left out; their file card in the reply opens the saved file.
+ * "name (2).ext", so steps that save a new file are left out (creating, and artifact edits, which save an edited copy);
+ * their file card in the reply opens the saved file.
  */
-const PREVIEW_TOOLS = new Set(['bot_read_file', 'bot_artifact_inspect', 'bot_apply_patch', 'bot_artifact_edit']);
+const PREVIEW_TOOLS = new Set(['bot_read_file', 'bot_artifact_inspect', 'bot_apply_patch']);
 
 export interface HyperBotToolGroupProps {
   tools: readonly HyperAgentLiveTool[];

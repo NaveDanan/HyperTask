@@ -1,9 +1,13 @@
 import { memo, useEffect, useState, type CSSProperties } from 'react';
 import type { BundledLanguage, ThemedToken } from 'shiki';
+import { useI18nStore, useTr } from '@/i18n';
 import { cn } from '@/lib/utils';
+import { HyperFilePreviewNotice } from './HyperFilePreviewChrome';
 
 /** Tokenising more than this on the page's thread can stall the app; larger files show plain lines. */
 export const HYPER_FILE_PREVIEW_HIGHLIGHT_BYTES = 200_000;
+/** Each line is a few elements; a 1 MB file of short lines would mount hundreds of thousands, so only the first ones show. */
+export const HYPER_FILE_PREVIEW_MAX_LINES = 10_000;
 
 const ALIASES: Record<string, string> = { h: 'c', cc: 'cpp', hpp: 'cpp', htm: 'html', mjs: 'js', cjs: 'js', mts: 'ts', cts: 'ts', jsonl: 'json', ndjson: 'json', jsonc: 'jsonc', conf: 'ini', config: 'ini', env: 'dotenv', kts: 'kotlin', pyi: 'python', gql: 'graphql', bat: 'batch', cmd: 'batch' };
 /** Prose is shown per line in its own direction; code reads left to right. */
@@ -42,6 +46,8 @@ const Line = memo(function Line({ number, text, tokens, prose }: { number: numbe
 
 /** Read-only source with line numbers and optional word wrap; code is highlighted with shiki when small enough. */
 export default function HyperFilePreviewSource({ name, text, wrap, label }: { name: string; text: string; wrap: boolean; label: string }) {
+  const { tr } = useTr();
+  const locale = useI18nStore(state => state.locale);
   const { language, prose } = hyperFilePreviewLanguage(name);
   const [tokens, setTokens] = useState<{ text: string; lines: Tokens } | null>(null);
   useEffect(() => {
@@ -56,8 +62,12 @@ export default function HyperFilePreviewSource({ name, text, wrap, label }: { na
   const lines = text.split(/\r?\n/);
   if (lines.length > 1 && lines.at(-1) === '') lines.pop();
   const highlighted = tokens?.text === text ? tokens.lines : null;
-  return <div className={cn('hfp-source', wrap && 'is-wrapped')} dir="ltr" role="region" aria-label={label} tabIndex={0}
-    style={{ '--hfp-gutter': `${String(lines.length).length + 1}ch` } as CSSProperties}>
-    <div className="hfp-source__lines">{lines.map((line, index) => <Line key={index} number={index + 1} text={line} tokens={highlighted?.[index]} prose={prose} />)}</div>
-  </div>;
+  const shown = lines.length > HYPER_FILE_PREVIEW_MAX_LINES ? lines.slice(0, HYPER_FILE_PREVIEW_MAX_LINES) : lines;
+  return <>
+    {shown !== lines && <HyperFilePreviewNotice>{tr('hyperBots.preview.linesTruncated', { namedArgs: { shown: shown.length.toLocaleString(locale), total: lines.length.toLocaleString(locale) } })}</HyperFilePreviewNotice>}
+    <div className={cn('hfp-source', wrap && 'is-wrapped')} dir="ltr" role="region" aria-label={label} tabIndex={0}
+      style={{ '--hfp-gutter': `${String(shown.length).length + 1}ch` } as CSSProperties}>
+      <div className="hfp-source__lines">{shown.map((line, index) => <Line key={index} number={index + 1} text={line} tokens={highlighted?.[index]} prose={prose} />)}</div>
+    </div>
+  </>;
 }

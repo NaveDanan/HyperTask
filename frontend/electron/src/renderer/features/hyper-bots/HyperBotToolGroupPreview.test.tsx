@@ -13,12 +13,14 @@ afterEach(() => { document.body.innerHTML = ''; });
 const step = (id: string, tool: string, args: Record<string, unknown>, status: HyperAgentLiveTool['status'] = 'done'): HyperAgentLiveTool =>
   ({ id, step: 1, tool, args, status, startedAt: 1, finishedAt: 2 });
 
-it('links the files of finished reads and edits, never a failed step, a new file, or a deleted or moved one', () => {
+it('links the files of finished reads and edits, never a failed step, a new file or copy, or a deleted or moved one', () => {
   const open = vi.fn();
   const tools = [
     step('read', 'bot_read_file', { name: 'orders.csv' }),
     step('failed', 'bot_read_file', { name: 'missing.csv' }, 'failed'),
     step('created', 'bot_create_file', { name: 'report.xlsx' }),
+    // An artifact edit saves an edited copy whose name can differ, so it is not linked either.
+    step('copy', 'bot_artifact_edit', { inputName: 'plan.docx', outputName: 'plan-v2.docx' }),
     step('edited', 'bot_apply_patch', { files: ['notes.md'], addedLines: 1, removedLines: 0, fileVerb: 'edited' }),
     step('deleted', 'bot_apply_patch', { files: ['old.md'], addedLines: 0, removedLines: 3, fileVerb: 'deleted' }),
     step('moved', 'bot_apply_patch', { files: ['a.md'], addedLines: 0, removedLines: 0, fileVerb: 'moved' }),

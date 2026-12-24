@@ -1456,6 +1456,7 @@
       "noPreviewHelpNamed": "Open it in an app that supports {extension} files.",
       "noPreviewHelp": "Open it in an app that supports this format.",
       "emptySheet": "This sheet is empty",
+      "linesTruncated": "Showing the first {shown} of {total} lines. Save the file to read it in full.",
       "tableTruncated": "Preview limited to {rows} rows and {columns} columns. Save the file to see it in full.",
       "imageError": "Unable to load image.",
       "loadingImage": "Loading image…",
