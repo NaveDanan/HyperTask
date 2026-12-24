@@ -31,7 +31,7 @@ export const HYPER_APP_DB_CHANGED = 'db.changed';
  * refused call. It tells the methods apart by their arguments: `ops` is a write, `fields` a schema, anything
  * else a query. It is turned into source text, so it uses nothing from outside itself.
  */
-const hyperAppDbMock: HyperAppMock = (input, state) => {
+const hyperAppDbMock: HyperAppMock = (input, state, method) => {
   const L = { bytes: 104857600, tables: 20, fields: 60, rowBytes: 65536, page: 500, ops: 1000, inValues: 500, groups: 500, replyBytes: 8388608 };
   const TYPES = ['text', 'number', 'date', 'boolean', 'list'];
   const BUILT_IN: Record<string, string> = { id: 'text', createdAt: 'number', updatedAt: 'number' };
@@ -109,7 +109,7 @@ const hyperAppDbMock: HyperAppMock = (input, state) => {
   const db: { tables: Record<string, { fields: Record<string, string>; rows: Record<string, any>[] }> } = state.db ??= { tables: Object.create(null) };
   const args = JSON.parse(JSON.stringify(input ?? {}));
   if (!isPlain(args)) return { error: 'badRequest' };
-  const kind = has(args, 'ops') ? 'write' : has(args, 'fields') ? 'schema' : 'query';
+  const kind = method === 'db.write' ? 'write' : method === 'db.schema' ? 'schema' : 'query';
   const allowed = kind === 'write' ? ['table', 'ops'] : kind === 'schema' ? ['table', 'fields'] : ['table', 'where', 'search', 'orderBy', 'limit', 'offset', 'totals'];
   if (Object.keys(args).some(key => !allowed.includes(key))) return { error: 'badRequest' };
 

@@ -177,7 +177,7 @@ describe('the checker stand-in answers like the real database', () => {
 
   it('refuses arguments the host would refuse, before looking at them', () => {
     const mock = mockOf();
-    for (const [method, args] of [['db.query', { table: 'a', fields: {}, where: {} }], ['db.write', { table: 'a', ops: [], extra: 1 }], ['db.query', 'text']] as const) {
+    for (const [method, args] of [['db.query', { table: 'a', fields: {}, where: {} }], ['db.write', { table: 'a', ops: [], extra: 1 }], ['db.query', 'text'], ['db.query', { table: 'a', ops: [{ op: 'clear' }] }], ['db.schema', { table: 'a', ops: [] }]] as const) {
       expect(hyperAppDatabase.methods[method].args.safeParse(args).success).toBe(false);
       expect(mock(method, args)).toEqual({ error: 'badRequest' });
     }
