@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fromBinary } from '@bufbuild/protobuf';
 import { z } from 'zod';
 import {
-  HYPER_APP_DEFAULT_JSON_BYTES, HYPER_APP_DEFAULT_TIMEOUT_MS, HYPER_APP_MESSAGE_BYTES, HYPER_APP_SLICE_BYTES, HyperAppBytes, HyperAppError,
+  HYPER_APP_DEFAULT_JSON_BYTES, HYPER_APP_DEFAULT_TIMEOUT_MS, HYPER_APP_INFLIGHT_JSON_BYTES, HYPER_APP_MESSAGE_BYTES, HYPER_APP_SLICE_BYTES, HyperAppBytes, HyperAppError, hyperAppUtf8Bytes,
   type HyperAppBlobRef, type HyperAppCallReply, type HyperAppCapabilityEvent, type HyperAppCapabilityId, type HyperAppCard, type HyperAppContract,
   type HyperAppGrantView, type HyperAppMethodSpec, type HyperAppMode, type HyperAppPanel,
 } from '@shared/HyperAppCapabilities/HyperAppCapability';
@@ -37,6 +37,8 @@ export interface HyperAppHostOptions {
   /** How long running calls get before Save app, Cancel or Delete aborts them. */
   graceMs?: number;
   transfer?: HyperAppTransferLimits;
+  /** JSON bytes all calls in flight may hold together (HYPER_APP_INFLIGHT_JSON_BYTES). */
+  inflightBytes?: number;
   freeSpace?: (dir: string) => Promise<number>;
   log?: (message: string, error: unknown) => void;
 }
@@ -115,6 +117,8 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
     methods.set(name, { capability: contract.id, spec, handler });
   }
   const lanes = new Map<HyperAppCapabilityId, { running: number; waiting: (() => void)[] }>();
+  const inflightLimit = options.inflightBytes ?? HYPER_APP_INFLIGHT_JSON_BYTES;
+  let inflight = 0;
   const sessions = new Map<string, Session>();
   const apps = new Map<string, AppState>();
   const watched = new WeakSet<object>();
@@ -361,17 +365,20 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
 
   /** Turns HyperAppBytes in a result into handles the renderer reads back as Blobs. */
   function pack(session: Session, value: unknown): { value: unknown; blobs: HyperAppBlobRef[] } {
-    const blobs: HyperAppBlobRef[] = [];
+    const found: { path: (string | number)[]; bytes: HyperAppBytes }[] = [];
     const walk = (item: unknown, at: (string | number)[], depth: number): unknown => {
       if (depth > 32) throw new HyperAppError('failed');
-      if (item instanceof HyperAppBytes) { blobs.push({ path: at, handle: session.transfer.offer(item), size: item.size, type: item.type }); return null; }
+      if (item instanceof HyperAppBytes) { found.push({ path: at, bytes: item }); return null; }
       if (Array.isArray(item)) return item.map((entry, index) => walk(entry, [...at, index], depth + 1));
       if (item && typeof item === 'object' && Object.getPrototypeOf(item) === Object.prototype) {
         return Object.fromEntries(Object.entries(item).filter(([key]) => !FORBIDDEN.has(key)).map(([key, entry]) => [key, walk(entry, [...at, key], depth + 1)]));
       }
       return item === undefined ? null : item;
     };
-    return { value: walk(value, [], 0), blobs };
+    const packed = walk(value, [], 0);
+    // All of a result's bytes are offered together, so a refusal leaves none half offered.
+    const handles = session.transfer.offer(found.map(item => item.bytes));
+    return { value: packed, blobs: found.map(({ path: at, bytes }, index) => ({ path: at, handle: handles[index]!, size: bytes.size, type: bytes.type })) };
   }
 
   const codeOf = (error: unknown): string => {
@@ -393,6 +400,7 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
     const uploads = op.blobs.map(blob => blob.upload);
     let leave: (() => void) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let reserved = 0;
     try {
       const method = methods.get(op.method);
       if (!method) throw new HyperAppError('unavailable');
@@ -401,7 +409,12 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
       if (who.account !== session.account || who.workspaceId !== session.workspaceId) throw new HyperAppError('unavailable');
       let json: string;
       try { json = JSON.stringify(op.args ?? {}); } catch { throw new HyperAppError('badRequest'); }
-      if (json.length > Math.min(method.spec.jsonBytes ?? HYPER_APP_DEFAULT_JSON_BYTES, HYPER_APP_MESSAGE_BYTES)) throw new HyperAppError('tooLarge');
+      // Bytes, as the limits say: a character can take up to four.
+      const size = hyperAppUtf8Bytes(json);
+      if (size > Math.min(method.spec.jsonBytes ?? HYPER_APP_DEFAULT_JSON_BYTES, HYPER_APP_MESSAGE_BYTES)) throw new HyperAppError('tooLarge');
+      // Held until the call ends, while it waits for a card, the lane or a lock.
+      if (inflight + size > inflightLimit) throw new HyperAppError('busy');
+      inflight += size; reserved = size;
       const raw = JSON.parse(json) as unknown;
       await revive(session, raw, op.blobs);
       const parsed = method.spec.args.safeParse(raw);
@@ -473,6 +486,7 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
     } catch (error) {
       return { ok: false, error: codeOf(error instanceof HyperAppError || !signal.aborted ? error : signal.reason) };
     } finally {
+      inflight -= reserved;
       clearTimeout(timer);
       leave?.();
       session.calls.delete(op.id);

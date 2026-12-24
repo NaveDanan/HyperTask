@@ -10,7 +10,7 @@ const app: HyperAppIdentity = { id: 'app-1', name: 'Budget', mode: 'draft', work
 const card: HyperAppCard = { title: { key: 'hyperApps.cap.files.name' } };
 
 /** A main process stand-in: one session, uploads kept as bytes, calls answered by `handle` or echoed. */
-function setup(options: { handle?: (op: HyperAppCapabilityOp) => Reply; app?: HyperAppIdentity | undefined; slice?: number; noApi?: boolean; gestureAge?: () => number | undefined } = {}) {
+function setup(options: { handle?: (op: HyperAppCapabilityOp) => Reply; app?: HyperAppIdentity | undefined; slice?: number; inflight?: number; noApi?: boolean; gestureAge?: () => number | undefined } = {}) {
   const listeners = new Set<(event: HyperAppCapabilityEvent) => void>();
   const uploads = new Map<string, number[]>();
   const capability = vi.fn(async (op: HyperAppCapabilityOp): Promise<HyperAppCapabilityResult> => {
@@ -33,7 +33,7 @@ function setup(options: { handle?: (op: HyperAppCapabilityOp) => Reply; app?: Hy
   const channel = crypto.randomUUID();
   const forwarder = new HyperAppForwarder({
     api: options.noApi ? { onCapability } : { capability, onCapability }, channel, post, onState,
-    app: () => 'app' in options ? options.app : app, locale: () => 'he', gestureAge: options.gestureAge ?? (() => 1234), slice: options.slice,
+    app: () => 'app' in options ? options.app : app, locale: () => 'he', gestureAge: options.gestureAge ?? (() => 1234), slice: options.slice, inflight: options.inflight,
   });
   const ops = (name?: HyperAppCapabilityOp['op']) => capability.mock.calls.map(call => call[0]).filter(op => !name || op.op === name);
   const emit = (event: HyperAppCapabilityEvent) => { for (const listener of listeners) listener(event); };
@@ -310,6 +310,41 @@ describe('HyperAppForwarder', () => {
     expect(ops('open')).toHaveLength(2);
     expect(ops('call').map(op => (op as { session: string }).session)).toEqual(['s1', 's2']);
     expect(replies().map(reply => reply.ok)).toEqual([true, true]);
+  });
+
+  it('measures arguments in UTF-8 bytes against the message limit, before sending anything', async () => {
+    const t = setup();
+    // 9 million characters, 18 MB: over the 16 MiB a message may carry although its string length is not.
+    await t.forwarder.call(request('files.save', { name: 'a.txt', note: 'א'.repeat(9_000_000), data: new Blob(['x']) }));
+    expect(t.replies()[0]).toMatchObject({ ok: false, error: 'tooLarge' });
+    expect(t.ops('put')).toEqual([]); expect(t.ops('call')).toEqual([]);
+  });
+
+  it('answers busy while calls in flight hold the byte budget, and frees it when they end', async () => {
+    const pending = deferred<HyperAppCapabilityResult>();
+    const t = setup({ inflight: 100, handle: op => op.op === 'call' && (op.args as { n: number }).n === 1 ? pending.promise : undefined });
+    const first = t.forwarder.call(request('files.save', { n: 1, pad: 'x'.repeat(60) }));
+    await flush();
+    await t.forwarder.call(request('files.save', { n: 2, pad: 'x'.repeat(60) }));
+    expect(t.replies()[0]).toMatchObject({ ok: false, error: 'busy' });
+    expect(t.ops('call')).toHaveLength(1);
+    pending.resolve({ ok: true, value: 'done', blobs: [] }); await first;
+    await t.forwarder.call(request('files.save', { n: 3, pad: 'x'.repeat(60) }));
+    expect(t.replies().map(reply => reply.ok)).toEqual([false, true, true]);
+  });
+
+  it('gives back a result it did not read to the end, so main frees its room', async () => {
+    const t = setup({ handle: op => op.op === 'call' ? { ok: true, value: { f: null }, blobs: [{ path: ['f'], handle: 'h1', size: 100, type: '' }] }
+      : op.op === 'read' ? { ok: false, error: 'failed' } : undefined });
+    await t.forwarder.call(request('library.get', { id: 'f1' }));
+    expect(t.replies()[0]).toMatchObject({ ok: false, error: 'failed' });
+    expect(t.ops('release')).toEqual([{ op: 'release', session: 's1', uploads: ['h1'] }]);
+  });
+
+  it('passes busy from main on to the app, for a result main has no room to offer', async () => {
+    const t = setup({ handle: op => op.op === 'call' ? { ok: false, error: 'busy' } : undefined });
+    await t.forwarder.call(request('library.get', { id: 'f1' }));
+    expect(t.replies()[0]).toMatchObject({ ok: false, error: 'busy' });
   });
 
   it('sends the press age from when the app asked, not from after the upload', async () => {

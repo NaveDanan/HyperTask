@@ -17,6 +17,21 @@ export const HYPER_APP_BLOB_BYTES = 1024 * 1024 * 1024;
 /** Largest JSON part of one frame message (Blobs excluded); each method may allow less (`jsonBytes`). */
 export const HYPER_APP_MESSAGE_BYTES = 16 * 1024 * 1024;
 export const HYPER_APP_DEFAULT_JSON_BYTES = 2 * 1024 * 1024;
+/** JSON bytes of all calls in flight at once, in each host renderer and in main; past it a call answers `busy`. */
+export const HYPER_APP_INFLIGHT_JSON_BYTES = 64 * 1024 * 1024;
+
+/** UTF-8 length of `text` (what the limits count), without encoding it. A lone surrogate counts as its 3-byte replacement. */
+export function hyperAppUtf8Bytes(text: string): number {
+  let bytes = 0;
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff && (text.charCodeAt(index + 1) & 0xfc00) === 0xdc00) { bytes += 4; index++; }
+    else bytes += 3;
+  }
+  return bytes;
+}
 export const HYPER_APP_DEFAULT_TIMEOUT_MS = 30_000;
 
 /**

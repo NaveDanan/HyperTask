@@ -29,6 +29,7 @@ const contract = hyperAppContract({
     'test.slow': { args: n, timeoutMs: 60 }, 'test.forever': { args: n, timeoutMs: 0 },
     'test.bytes': { args: z.strictObject({ data: hyperAppBytes(1000), copy: z.boolean().optional() }) },
     'test.simulate': { args: n }, 'test.refuse': { args: n },
+    'test.small': { args: z.strictObject({ text: z.string() }), jsonBytes: 40 }, 'test.wait': { args: z.strictObject({ text: z.string() }) },
   },
   manifest: [], prompt: '', mock: {} as never,
 });
@@ -44,6 +45,8 @@ const module = hyperAppMain(contract, () => ({
     'test.slow': handler('silent'),
     'test.forever': handler(() => once()),
     'test.bytes': handler('silent'),
+    'test.small': handler('silent'),
+    'test.wait': handler(() => once()),
     'test.simulate': handler(() => once(), { draft: () => 'simulated', preview: () => 'simulated' }),
     'test.refuse': handler(() => once(), { preview: 'refuse' }),
   },
@@ -348,6 +351,35 @@ describe('calls', () => {
 });
 
 describe('bytes', () => {
+  it('measures arguments in UTF-8 bytes, not string length', async () => {
+    const session = await open();
+    // 26 characters but 41 bytes: Hebrew letters take two bytes each.
+    expect(await call(session, 'test.small', { text: 'א'.repeat(15) })).toEqual({ ok: false, error: 'tooLarge' });
+    expect(await call(session, 'test.small', { text: 'a'.repeat(15) })).toMatchObject({ ok: true });
+  });
+
+  it('answers busy while calls already hold the in-flight budget, and frees it when they end', async () => {
+    const small = createHyperAppHost({
+      modules: [module], services: { supportDirectory: dir } as HyperAppServices, trusted: { isTrustedSender: () => true },
+      identity: async () => who, graceMs: 60, log: () => {}, inflightBytes: 100,
+    });
+    try {
+      const opened = await small.handle({ sender }, { op: 'open', appId, name: 'Test', workspaceId: 'w1', locale: 'en-US' }) as { value: { session: string } };
+      const session = opened.value.session;
+      // {"text":"x…x"} with 60 x is 71 bytes: one fits in 100, two do not.
+      const ids: Record<string, string> = { a: randomUUID(), b: randomUUID(), c: randomUUID() };
+      const send = (id: string) => small.handle({ sender }, { op: 'call', session, id: ids[id], mode: 'saved', method: 'test.wait', args: { text: 'x'.repeat(60) }, blobs: [], gestureAgeMs: 0 });
+      const first = send('a');
+      await until(() => sender.asks().length);
+      expect(await send('b')).toEqual({ ok: false, error: 'busy' });
+      await small.handle({ sender }, { op: 'cancel', session, id: ids.a });
+      expect(await first).toEqual({ ok: false, error: 'cancelled' });
+      const again = send('c');
+      await until(() => sender.asks().length > 1);
+      await small.handle({ sender }, { op: 'cancel', session, id: ids.c });
+      expect(await again).toEqual({ ok: false, error: 'cancelled' });
+    } finally { await small.stop(); }
+  });
   it('moves a Blob into a handler and a result back out', async () => {
     behavior.run = async ({ data, copy }: { data: HyperAppBytes; copy?: boolean }, context) => {
       const text = await fsp.readFile(data.path, 'utf8');

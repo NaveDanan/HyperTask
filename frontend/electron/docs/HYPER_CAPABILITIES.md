@@ -53,7 +53,8 @@ export const hyperAppReminders = hyperAppContract({
 - **`args`** is a zod schema; the host parses every call with it. Use `z.strictObject`. A Blob argument is
   `hyperAppBytes(maxBytes)`; an oversized Blob answers `tooLarge`.
 - **`timeoutMs`** limits running time (default 30 s, `0` = none). Waiting for the person or for a concurrency lane
-  does not count. **`jsonBytes`** limits the JSON part of the arguments (default 2 MiB, at most 16 MiB; Blobs do not count).
+  does not count. **`jsonBytes`** limits the JSON part of the arguments in UTF-8 bytes (default 2 MiB, at most 16 MiB; Blobs do not
+  count).
 - **`manifest`** entries become exports of the `hyper` module. `hidden: true` keeps an export working but out of the
   model's list.
 - **`mock`** is turned into source text for the checkers' host page, so it must be a self-contained arrow function:
@@ -177,8 +178,11 @@ when this HyperTask serves its method.
 - `onEvent` receives `progress({data})`; `hyper.on(event, listener)` receives `emit` events.
 - Blobs travel as Blobs: the host renderer uploads them to main in 8 MiB slices before the call and reads result
   bytes back the same way. A Blob may be up to 1 GiB; a session may stage up to 2 GiB and needs 1 GiB of free disk
-  beyond that. Main only ever sees `HyperAppBytes` it staged itself; app data cannot name a file.
-- The JSON part of a message is capped at 16 MiB.
+  beyond that. Main only ever sees `HyperAppBytes` it staged itself; app data cannot name a file. Results not read to
+  the end may hold up to 1 GiB per session: a result that does not fit answers `busy` (`tooLarge` when it never could),
+  and the host renderer gives back a result it stops reading.
+- The JSON part of a message is capped at 16 MiB, counted in UTF-8 bytes by the host renderer and by main. Calls in
+  flight may hold 64 MiB of JSON together, in each host renderer and in main; past that a call answers `busy`.
 - Before app code runs, the client hands the host a MessagePort that reports trusted pointer presses and Enter/Space,
   so the host knows when the person last acted in the app. The client takes the port's `postMessage` and the key
   reader before app code runs, so app code cannot reach the port or make other keys count. The host measures a
@@ -207,7 +211,7 @@ A failed call answers `{ok:false, error:<code>}` and the SDK rejects with an Err
 | `denied` | the person refused, or a stored refusal |
 | `needsClick` | the method needs a recent click in the app |
 | `notInPreview` | not available while the app is being built or edited |
-| `busy` | too many calls at once |
+| `busy` | too many calls at once, the calls in flight already hold 64 MiB of JSON, or the session's results not read yet leave no room for this one |
 | `tooLarge` | a Blob or the JSON is over the limit |
 | `diskFull` | not enough free disk to stage the bytes |
 | `cancelled` | the call was cancelled or the app closed |
