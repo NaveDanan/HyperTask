@@ -1555,7 +1555,6 @@
           "zip64-damaged": "ספריית ה-ZIP64 של הקובץ הזה גדולה מדי או פגומה.",
           "zip-directory-damaged": "ספריית ה-ZIP של הקובץ הזה פגומה.",
           "parse-failed": "לא ניתן לקרוא את הקובץ הזה.",
-          "sheet-unavailable": "הגיליון הזה אינו זמין.",
           "office-xml-declarations": "המסמך הזה מכיל הצהרות XML שאינן נתמכות.",
           "word-xml-nesting": "במסמך Word הזה יש קינון XML עמוק מדי.",
           "word-section-markup": "במסמך Word הזה יש יותר מדי סימון של מקטעים.",

@@ -1533,7 +1533,6 @@
           "zip64-damaged": "This file's ZIP64 directory is too large or damaged.",
           "zip-directory-damaged": "This file's ZIP directory is damaged.",
           "parse-failed": "Could not parse this file.",
-          "sheet-unavailable": "This sheet is unavailable.",
           "office-xml-declarations": "This document contains unsupported XML declarations.",
           "word-xml-nesting": "This Word document has excessive XML nesting.",
           "word-section-markup": "This Word document has too much section markup.",

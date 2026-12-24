@@ -15,7 +15,6 @@ export const HYPER_OFFICE_FAILURE_CODES = [
   "zip64-damaged",
   "zip-directory-damaged",
   "parse-failed",
-  "sheet-unavailable",
   "office-xml-declarations",
   "word-xml-nesting",
   "word-section-markup",

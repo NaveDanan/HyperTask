@@ -10,8 +10,8 @@ function parseUrl(value: string): URL | null {
   }
 }
 
-/** The schemes the host opens outside the app; it refuses any other, such as `javascript:`, `file:` or `tel:`. */
-const schemes = new Set(["http:", "https:", "mailto:"]);
+/** The schemes the host opens outside the app (main/index.ts opens only http and https); any other, such as `mailto:`, `javascript:` or `file:`, stays text. */
+const schemes = new Set(["http:", "https:"]);
 
 /** A document's link address, normalized, when the host may open it; undefined otherwise, so the link stays text. */
 export function externalUrl(href: string) {
