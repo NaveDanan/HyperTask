@@ -126,7 +126,8 @@ export class HyperAppTransfer {
     this.offered += size;
     return items.map(bytes => {
       const handle = randomUUID();
-      this.offers.set(handle, { bytes, next: 0, handle: null, busy: false });
+      // The renderer makes an empty Blob without reading: nothing to keep for it.
+      if (bytes.size) this.offers.set(handle, { bytes, next: 0, handle: null, busy: false });
       return handle;
     });
   }

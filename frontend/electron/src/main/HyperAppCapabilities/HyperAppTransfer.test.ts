@@ -185,3 +185,10 @@ it('bounds the results a session has not read yet, and frees the room as they ar
   await transfer.discard([second!]);
   expect(transfer.offer([six()])).toHaveLength(1);
 });
+
+it('keeps nothing for an empty result, which the renderer never reads', async () => {
+  const transfer = new HyperAppTransfer(path.join(dir, 'up'), limits, async () => 1000);
+  const { HyperAppBytes } = await import('@shared/HyperAppCapabilities/HyperAppCapability');
+  for (let index = 0; index < 3; index++) expect(transfer.offer([new HyperAppBytes(path.join(dir, 'empty'), 0, '')])).toHaveLength(1);
+  expect((transfer as unknown as { offers: Map<string, unknown> }).offers.size).toBe(0);
+});

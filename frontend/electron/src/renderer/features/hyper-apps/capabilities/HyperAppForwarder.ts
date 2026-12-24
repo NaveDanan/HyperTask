@@ -196,7 +196,8 @@ export class HyperAppForwarder {
       this.reply(request.id, { ok: false, error: error instanceof Refusal ? error.code : 'failed' });
     } finally {
       this.inflight -= reserved;
-      if (session && staged.length) void api.capability({ op: 'release', session, uploads: staged }).catch(() => {});
+      // Main takes up to 64 ids per release.
+      for (let at = 0; session && at < staged.length; at += 64) void api.capability({ op: 'release', session, uploads: staged.slice(at, at + 64) }).catch(() => {});
       this.hostCalls.delete(request.id);
       this.calls.delete(request.id);
       if (this.progress.delete(request.id)) this.emit();

@@ -405,8 +405,6 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
       const method = methods.get(op.method);
       if (!method) throw new HyperAppError('unavailable');
       const contract = modules.find(module => module.contract.id === method.capability)!.contract;
-      const who = await current();
-      if (who.account !== session.account || who.workspaceId !== session.workspaceId) throw new HyperAppError('unavailable');
       let json: string;
       try { json = JSON.stringify(op.args ?? {}); } catch { throw new HyperAppError('badRequest'); }
       // Bytes, as the limits say: a character can take up to four.
@@ -415,6 +413,8 @@ export function createHyperAppHost(options: HyperAppHostOptions) {
       // Held until the call ends, while it waits for a card, the lane or a lock.
       if (inflight + size > inflightLimit) throw new HyperAppError('busy');
       inflight += size; reserved = size;
+      const who = await current();
+      if (who.account !== session.account || who.workspaceId !== session.workspaceId) throw new HyperAppError('unavailable');
       const raw = JSON.parse(json) as unknown;
       await revive(session, raw, op.blobs);
       const parsed = method.spec.args.safeParse(raw);

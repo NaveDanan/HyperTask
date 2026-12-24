@@ -341,6 +341,14 @@ describe('HyperAppForwarder', () => {
     expect(t.ops('release')).toEqual([{ op: 'release', session: 's1', uploads: ['h1'] }]);
   });
 
+  it('gives back unread results in batches main accepts', async () => {
+    const blobs = Array.from({ length: 65 }, (_, index) => ({ path: ['list', index], handle: 'h' + index, size: 1, type: '' }));
+    const t = setup({ handle: op => op.op === 'call' ? { ok: true, value: { list: blobs.map(() => null) }, blobs }
+      : op.op === 'read' ? { ok: false, error: 'failed' } : undefined });
+    await t.forwarder.call(request('library.list', {}));
+    expect(t.ops('release').map(op => (op as { uploads: string[] }).uploads.length)).toEqual([64, 1]);
+  });
+
   it('passes busy from main on to the app, for a result main has no room to offer', async () => {
     const t = setup({ handle: op => op.op === 'call' ? { ok: false, error: 'busy' } : undefined });
     await t.forwarder.call(request('library.get', { id: 'f1' }));
