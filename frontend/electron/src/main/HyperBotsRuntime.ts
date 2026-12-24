@@ -264,6 +264,8 @@ const ownerTyped = (request: string, line: string | undefined) => {
 const NOTED_DESIGN = new Set<HyperWordDesignItem>(['pictures', 'shapes', 'headers', 'footers', 'frames', 'borders']);
 /** A request that points at a file: "the letter", "this document", "it", "the design", "המכתב", "אותו". */
 const REFERS_TO_FILE = /\b(?:the|this|that|my|our)\s+(?:[\w-]+\s+){0,2}?(?:letter|document|doc|docx|file|form|contract|memo|template|design|layout|formatting|logo)\b|\b(?:it|again)\b|(?:ה)(?:מכתב|מסמך|קובץ|טופס|חוזה|עיצוב)|אותו|אותה|שוב/i;
+/** A message that only tells the bot to go on with what was asked before ("Go ahead", "Please try again", "כן, תמשיך"). */
+const GO_AHEAD = /^(?:[\s.,!]*(?:yes|yeah|ok|okay|sure|please|go\s+ahead|do\s+it|continue|proceed|try\s+again|again|redo\s+it|one\s+more\s+time|כן|בסדר|אוקיי|בבקשה|קדימה|המשך|תמשיך|שוב|נסה\s+שוב|תנסה\s+שוב|עוד\s+פעם|תעשה\s+את\s+זה|תעשה\s+את\s+זה\s+שוב)(?![\p{L}\p{N}]))+[\s.,!]*$/iu;
 /** Whether the owner's request asks for a file in the format of `name` ("as a PDF", "a plain text file"). */
 const askedFormat = (request: string, name: string) => {
   const extension = name.split('.').pop()?.toLowerCase() ?? '';
@@ -1967,16 +1969,16 @@ export class HyperBotsRuntime {
 
   /**
    * The owner's words the Word checks read: the message the run answers when it says what it wants of a file itself
-   * (translate, keep the design, change, a new document) or points at no file ("Write a letter to the bank"), else the
-   * task with the earlier messages (a bare "do it again", "go ahead"). An earlier message never changes what a current
-   * request of its own asks.
+   * (translate, keep the design, change, a new document) or asks anything else ("Write a resignation letter"), else the
+   * task with the earlier messages: only for a bare go-ahead ("Go ahead", "Try again", "כן, תמשיך"). An earlier message
+   * never changes what a current request of its own asks.
    */
   private wordRequest(run: HyperBotsRun): string {
     const task = this.ownerTask(run);
     if (!task) return '';
     const own = hyperBotWordIntent(task.current);
     if (own.translate || own.keepDesign || own.change || own.newDocument) return task.current;
-    return REFERS_TO_FILE.test(task.current) || task.current.trim().split(/\s+/).length <= 4 ? task.text : task.current;
+    return GO_AHEAD.test(task.current) ? task.text : task.current;
   }
 
   /**
@@ -3531,7 +3533,7 @@ export class HyperBotsRuntime {
       latest.set(key(file.name, file.projectId), file.digest);
       if (anew) built.add(`${key(file.name, file.projectId)}\0${file.digest}`);
     }
-    if (!built.size) return checks;
+    if (!delivered.some(file => hyperBotIsWordName(file.name) && built.has(`${key(file.name, file.projectId)}\0${file.digest}`))) return checks;
     const uploads = this.chatWordUploads(run);
     if (!uploads.length) return checks;
     const designs = new Map<string, Awaited<ReturnType<typeof hyperWordDesign>>>();

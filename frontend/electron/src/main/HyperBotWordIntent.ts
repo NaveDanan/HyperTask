@@ -183,7 +183,9 @@ export function hyperBotWordIntent(request: string, names: readonly string[] = [
   // and so does a translation, unless the owner asked for a new, separate document. A change alone does not count: a
   // misread one is not refused, and HyperTask says under the reply when a new document lacks the attached file's design.
   const making = newOutput && !fileTranslate;
-  const editInPlace = !otherFile && !making && (keepDesign || (Boolean(translate) && !separate));
+  // Beside a translation of the file itself and another deliverable, "separate" is that deliverable's ("and give me a
+  // separate note about your edits"): the translation still edits the file (into a new copy, keeping its design).
+  const editInPlace = !otherFile && !making && (keepDesign || (Boolean(translate) && (!separate || (fileTranslate && newOutput))));
   return { ...(translate && { translate }), keepDesign, change, newDocument, editInPlace };
 }
 

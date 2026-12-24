@@ -163,6 +163,8 @@ describe('hyperBotWordIntent: what the owner asked for an attached Word file', (
       'תרגם את המכתב המצורף לעברית, שמור על העיצוב, וכתוב לי רשימה של מה ששינית',
       'Translate the attached letter into Hebrew and list the changes you made. Keep the design.',
       'Translate the attached letter into Hebrew and send me an email when done.',
+      // From the review: "separate" names the note, not a rebuilt letter.
+      'Translate the attached letter into Hebrew and give me a separate note about your edits.',
       'Translate the attached letter into Hebrew and keep the email address as it is.',
       'Translate this letter into Hebrew and make sure the header, the table and the logo stay where they are.',
       'Please translate the attached letter into Hebrew. Keep the design. Send me the answer when you are done.',

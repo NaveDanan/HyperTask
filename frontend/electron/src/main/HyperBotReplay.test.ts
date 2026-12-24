@@ -1223,6 +1223,13 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
     expect(reply?.text).toBe(falseClaim);
   }, 240_000);
 
+  it('refuses a rebuild after a bare go-ahead to an earlier request to translate the letter', async () => {
+    for (const ask of ['Go ahead.', 'Yes, please try again', 'כן, תמשיך']) {
+      const { store, seen } = await attached(ask, [plainHebrew, falseClaim], { earlier: 'Here is my letter. Translate this letter into Hebrew and keep the design.' });
+      expect({ ask, refused: refused(seen)?.refused, approvals: store.listApprovals().length }).toEqual({ ask, refused: 'attached_word_must_be_edited', approvals: 0 });
+    }
+  }, 240_000);
+
   it('refuses a rebuild in a follow-up that asks again without naming the file attached earlier', async () => {
     // From the independent check (A3): the follow-up attaches nothing and names the letter loosely, or not at all.
     for (const ask of [
@@ -1384,6 +1391,8 @@ describe('Hyper-Bot replay: an attached English letter asked for in Hebrew, keep
       ['Write a letter to the bank asking for a loan. Please add my phone number at the bottom.', 'Here is my letter.'],
       // An earlier request that saved nothing does not become this one's (from the review).
       ['Write a letter to the bank asking for a loan.', 'Here is my letter. Translate this letter into Hebrew and keep the design.'],
+      ['Write a resignation letter.', 'Here is my letter. Translate this letter into Hebrew and keep the design.'],
+      ['Write a letter to the bank and save it as Loan.docx.', 'Here is my letter. Translate this letter into Hebrew and keep the design.'],
       ['כתוב מכתב לבנק בקשה להלוואה בקובץ וורד. תוסיף את מספר הטלפון שלי.', 'Here is my letter.'],
       // A translation of other text, in a chat where a letter was attached earlier: not about that letter.
       ['Translate my loan request below into Hebrew as a Word file: I would like to borrow 5000 for new garden tools.', 'Here is my letter.'],
