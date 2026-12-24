@@ -57,7 +57,8 @@ export const hyperAppReminders = hyperAppContract({
 - **`manifest`** entries become exports of the `hyper` module. `hidden: true` keeps an export working but out of the
   model's list.
 - **`mock`** is turned into source text for the checkers' host page, so it must be a self-contained arrow function:
-  no imports, no outer variables. `state` is one object per capability that lives as long as the checker page.
+  no imports, no outer variables. It is called as `(args, state, method)`: `state` is one object per capability that lives
+  as long as the checker page, and `method` names the method, so one function can serve several.
   Returning `undefined` answers `null`.
 - A method declared in a contract is **served**: the host requires a handler for it, and the app client builds
   `hyper.<area>.<verb>` for it. Declaring a method is what switches it on in apps (section 6).

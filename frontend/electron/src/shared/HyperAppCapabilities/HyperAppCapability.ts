@@ -48,7 +48,8 @@ export interface HyperAppMethodSpec {
  * The checkers' stand-in for a method. It is turned into source text with `toString()`, so it must be a
  * self-contained arrow function: no imports, no outer variables. `state` lives as long as the checker page.
  */
-export type HyperAppMock = (args: any, state: Record<string, any>) => unknown;
+/** A checker stand-in for one method. `method` names it, so one function can serve several methods. */
+export type HyperAppMock = (args: any, state: Record<string, any>, method: string) => unknown;
 
 export interface HyperAppContract<M extends Record<string, HyperAppMethodSpec> = Record<string, HyperAppMethodSpec>> {
   id: HyperAppCapabilityId;

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { HYPER_APP_CAPABILITY_IDS, HYPER_APP_METHOD } from '@shared/HyperAppCapabilities/HyperAppCapability';
+import { hyperAppDatabase } from '@shared/HyperAppCapabilities/HyperAppDatabaseContract';
 import { HYPER_APP_CONTRACTS, hyperAppCapabilityOf, hyperAppMockScript, hyperAppServedMethods } from '@shared/HyperAppCapabilities/HyperAppCapabilityIndex';
 import { HYPER_APP_LEGACY_METHODS } from '@shared/HyperAppCode';
 import { HYPER_THEATRE_MANIFEST } from '@shared/HyperTheatre/HyperTheatreManifest';
@@ -45,6 +46,16 @@ describe('capability contracts', () => {
     expect(mock('files.save', { name: 'a.csv' })).toEqual({ saved: true, name: 'a.csv' });
     expect(mock('storage.get', {})).toBeUndefined();
     expect(mock('nothing.here', {})).toBeUndefined();
+  });
+
+  it('tells a mock shared by several methods which one was called', () => {
+    const mocks = hyperAppDatabase.mock as Record<string, (args: unknown, state: Record<string, unknown>, method: string) => unknown>;
+    const shared = (_args: unknown, _state: Record<string, unknown>, method: string) => method;
+    mocks['db.one'] = shared; mocks['db.two'] = shared;
+    try {
+      const mock = new Function(`${hyperAppMockScript()}return hyperMock;`)() as (method: string, args: unknown) => unknown;
+      expect([mock('db.one', {}), mock('db.two', {})]).toEqual(['db.one', 'db.two']);
+    } finally { delete mocks['db.one']; delete mocks['db.two']; }
   });
 });
 
