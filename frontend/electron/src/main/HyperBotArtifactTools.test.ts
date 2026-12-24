@@ -145,7 +145,7 @@ describe('bot_artifact_edit replace keeps the original and changes only the requ
     const replacements = { 'x=1': 'x=2', '--force': '-', 'a=b=c': '' };
     const docx = await run({ format: 'docx', action: 'replace', inputName: 'memo.docx', outputName: 'memo-v2.docx', replacements, metadata: { title: '-Draft' } });
     await run({ format: 'pptx', action: 'replace', inputName: 'deck.pptx', outputName: 'deck-v2.pptx', replacements, notes: [{ slide: 1, text: 'k=v' }] });
-    expect(calls.map(call => call.cli.slice(0, 2))).toEqual([['docx', 'edit'], ['docx', 'review'], ['pptx', 'edit']]);
+    expect(calls.map(call => call.cli.slice(0, 2))).toEqual([['docx', 'edit'], ['docx', 'review'], ['docx', 'pages'], ['pptx', 'edit']]);
     for (const call of calls.filter(call => call.cli[1] === 'edit')) {
       expect(call.replacements).toEqual(replacements);
       expect(call.cli).not.toContain('--replace');
@@ -153,7 +153,7 @@ describe('bot_artifact_edit replace keeps the original and changes only the requ
     }
     // A metadata value starting with "-" stays one option value; a notes value splits at the slide number only.
     expect(calls[0]!.cli).toContain('--title=-Draft');
-    expect(calls[2]!.cli).toEqual(expect.arrayContaining(['--notes', '1=k=v']));
+    expect(calls[3]!.cli).toEqual(expect.arrayContaining(['--notes', '1=k=v']));
     // The owner approves the exact text changes.
     expect(docx.binding.card).toContainEqual({ label: 'Replace (3)', value: '"x=1" → "x=2"\n"--force" → "-"\n"a=b=c" → ""', long: true });
     expect(docx.result.file.name).toBe('memo-v2.docx');
@@ -185,6 +185,26 @@ describe('bot_artifact_edit replace keeps the original and changes only the requ
     const pptx = await run({ format: 'pptx', action: 'replace', inputName: 'deck.pptx', outputName: 'deck-v2.pptx', replacements: { 'a=b': 'a=c' } });
     expect(pptx.result).not.toHaveProperty('review');
     expect(runArtifactCli.mock.calls.filter(([cli]) => cli[1] === 'review')).toHaveLength(1);
+  });
+
+  it('looks at the pages of a saved Word edit against its original, and the file stays saved whatever they show', async () => {
+    const { run, runArtifactCli, workspace, scope } = await officeFixture();
+    const fallback = runArtifactCli.getMockImplementation()!;
+    let savedFirst = false;
+    runArtifactCli.mockImplementation(async (cli: string[], ...rest: unknown[]) => {
+      if (cli[1] !== 'pages') return fallback(cli, ...(rest as []));
+      savedFirst = workspace.listScope(scope).some(file => file.name === 'memo-v2.docx');
+      return { ok: true, data: { ok: true, version: 1, checked: true, renderer: 'libreoffice', counts: { fault: 1, unsure: 0 },
+        findings: [{ level: 'fault', code: 'page_border_lost', page: null, message: 'The page border of the original is gone.', value: 'border' }] } } as never;
+    });
+    const docx = await run({ format: 'docx', action: 'replace', inputName: 'memo.docx', outputName: 'memo-v2.docx', replacements: { 'x=1': 'x=2' } });
+    expect(savedFirst).toBe(true);
+    const pages = runArtifactCli.mock.calls.find(([cli]) => cli[1] === 'pages')![0];
+    expect(pages).toEqual(['docx', 'pages', '--input', expect.stringMatching(/out-memo-v2\.docx$/), '--source', expect.stringMatching(/in-0-memo\.docx$/), '--timeout', '90']);
+    expect((docx.result as unknown as { review: unknown }).review).toMatchObject({
+      checks: { pages: 'needs_review' }, pages: { looked: true, renderer: 'libreoffice' },
+      findings: [expect.objectContaining({ level: 'fault', code: 'page_border_lost' })],
+    });
   });
 
   it('saves nothing when the runtime did not find a requested text', async () => {
@@ -253,7 +273,7 @@ describe('bot_artifact_edit sets identical lines by position (N7)', () => {
   it('gives two identical lines two different values in one call, from the ids the runtime numbered', async () => {
     const { run, calls } = await fixture();
     const { binding, result } = await run({ edits: phones });
-    expect(calls.map(call => call.cli.slice(0, 2))).toEqual([['docx', 'blocks'], ['docx', 'apply-blocks'], ['docx', 'review']]);
+    expect(calls.map(call => call.cli.slice(0, 2))).toEqual([['docx', 'blocks'], ['docx', 'apply-blocks'], ['docx', 'review'], ['docx', 'pages']]);
     // The plan names the source the ids were read from, so a changed source is refused instead of edited at the wrong line.
     expect(calls[1]!.plan).toEqual({ source_sha256: 'sha-of-source', edits: phones });
     expect(path.basename(calls[1]!.cli[calls[1]!.cli.indexOf('--out') + 1]!)).toBe('out-letter-v2.docx');
@@ -268,7 +288,7 @@ describe('bot_artifact_edit sets identical lines by position (N7)', () => {
   it('applies replacements for the other text after the line edits, in the same call', async () => {
     const { run, calls } = await fixture({ 'SENDER NAME': 1 });
     const { result } = await run({ edits: phones, replacements: { 'SENDER NAME': 'Noa Levin' }, metadata: { title: 'Letter to Omer' } });
-    expect(calls.map(call => call.cli.slice(0, 2))).toEqual([['docx', 'blocks'], ['docx', 'apply-blocks'], ['docx', 'edit'], ['docx', 'review']]);
+    expect(calls.map(call => call.cli.slice(0, 2))).toEqual([['docx', 'blocks'], ['docx', 'apply-blocks'], ['docx', 'edit'], ['docx', 'review'], ['docx', 'pages']]);
     const between = calls[1]!.cli[calls[1]!.cli.indexOf('--out') + 1]!;
     expect(calls[2]!.cli[calls[2]!.cli.indexOf('--input') + 1]).toBe(between);
     // The read-back compares with the owner's file, so the lines set by id are read too.
@@ -299,7 +319,7 @@ describe('bot_artifact_edit sets identical lines by position (N7)', () => {
   it('lists the ids of the lines one replacement key changed, so each can get its own value', async () => {
     const { run, calls } = await fixture({ 'PHONE NUMBER': 2, 'SENDER NAME': 1 });
     const { result } = await run({ replacements: { 'PHONE NUMBER': '04-5550123', 'SENDER NAME': 'Noa Levin' } });
-    expect(calls.map(call => call.cli[1])).toEqual(['edit', 'blocks', 'review']);
+    expect(calls.map(call => call.cli[1])).toEqual(['edit', 'blocks', 'review', 'pages']);
     expect(result.changed).toMatchObject({
       sameTextOnSeveralLines: [{ text: 'PHONE NUMBER', ids: ['b2', 'b4'] }],
       note: expect.stringContaining('edits: [{id, text}]'),
@@ -307,7 +327,7 @@ describe('bot_artifact_edit sets identical lines by position (N7)', () => {
     // A key found once needs no ids, and the runtime is not asked for them.
     const once = await fixture({ 'SENDER NAME': 1 });
     expect((await once.run({ replacements: { 'SENDER NAME': 'Noa Levin' } })).result.changed).not.toHaveProperty('sameTextOnSeveralLines');
-    expect(once.calls.map(call => call.cli[1])).toEqual(['edit', 'review']);
+    expect(once.calls.map(call => call.cli[1])).toEqual(['edit', 'review', 'pages']);
   });
 
   it('shows the ids of repeated lines in an extract', async () => {
@@ -703,7 +723,9 @@ describe('hyperBotArtifactTools live end-to-end with vendored artifact-runtime',
 
     // A blank the fill left is saved, marked for the owner's review: it filled the date, so the name is a line it missed.
     const partial = await replace('letter-partial.docx', { 'Town, 16, 20XX': 'Town, 16 March 2026' });
-    expect(partial.review).toMatchObject({ status: 'needs_review', checks: { request: 'not_checked', file: 'needs_review', pages: 'not_checked' } });
+    expect(partial.review).toMatchObject({ status: 'needs_review', checks: { request: 'not_checked', file: 'needs_review' } });
+    // Its pages are looked at when Word or LibreOffice is here; a text fill never changes what they show.
+    expect(partial.review.checks.pages).toBe(partial.review.pages?.looked ? 'checked' : 'not_checked');
     expect(partial.review.findings).toEqual([expect.objectContaining({ level: 'fault', code: 'placeholder', value: 'RECIPIENT NAME' })]);
     expect(workspace.list('scout').map(file => file.name)).toContain('letter-partial.docx');
     // The receipt is for the bytes that were saved.

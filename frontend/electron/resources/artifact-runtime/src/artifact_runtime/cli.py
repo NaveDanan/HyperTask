@@ -233,6 +233,10 @@ def _docx(args: argparse.Namespace) -> dict[str, Any]:
         from artifact_runtime.common.hyper_word_review import hyper_word_review
 
         return hyper_word_review(args.input, args.source, mode=args.mode)
+    if args.docx_command == "pages":
+        from artifact_runtime.common.hyper_word_pages import hyper_word_pages
+
+        return hyper_word_pages(args.input, args.source, timeout=args.timeout)
     if args.docx_command == "inspect":
         from artifact_runtime.documents.inspect import inspect_document
 
@@ -622,6 +626,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--source", type=Path, action="append", default=[], help="Source file; repeat as needed"
     )
     review.add_argument("--mode", choices=("fill", "keep"), required=True)
+    pages = docx_sub.add_parser(
+        "pages", help="Render a Word file and its source with one renderer and compare the pages"
+    )
+    _add_file(pages)
+    pages.add_argument("--source", type=Path, required=True, help="The file it was made from")
+    pages.add_argument("--timeout", type=float, default=90, help="Seconds for the whole check")
     inspect_docx = docx_sub.add_parser(
         "inspect", help="Inspect structure, styles, comments, and changes"
     )

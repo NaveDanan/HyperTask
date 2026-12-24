@@ -9,8 +9,9 @@ import type { HyperArtifactBridge } from './HyperArtifactBridge';
  * shortened), so the reply and later the done message are built from what was checked, not from the model's claim.
  *
  * Checks: `file` reads the file against its sources (direction of Hebrew and numbers, blanks left, wording or
- * separators around a blank that changed, copies that differ). `request` (compared with the owner's request) and `pages` (rendered pages) are filled in by later review
- * parts; until then they say "not_checked".
+ * separators around a blank that changed, copies that differ). `pages` compares the rendered pages with the file it was
+ * edited from (HyperWordPages). `request` (compared with the owner's request) is filled in by a later review part; until
+ * then it says "not_checked".
  */
 
 export type HyperWordReviewStatus = 'checked' | 'needs_review' | 'not_checked';
@@ -58,6 +59,8 @@ export interface HyperWordReviewReceipt {
    * how many there are.
    */
   translation?: { language: 'he' | 'en'; notDone: string[]; notDoneCount?: number };
+  /** Whether the rendered pages were compared with the original's (HyperWordPages), by which renderer, or why not. */
+  pages?: { looked: boolean; renderer?: 'microsoft-office' | 'libreoffice'; reason?: string };
   /** What the model should do with this result. */
   nextStep?: string;
 }
@@ -78,6 +81,17 @@ function overall(checks: Record<HyperWordReviewCheck, HyperWordReviewStatus>): H
 }
 
 function nextStep(receipt: Omit<HyperWordReviewReceipt, 'nextStep'>): string {
+  const unseen = receipt.pages && !receipt.pages.looked ? ` Its pages were not looked at (${receipt.pages.reason ?? 'no renderer'}); do not say its layout was checked.` : '';
+  return fileStep(receipt) + unseen;
+}
+
+/** What the model should do with this result. */
+export const hyperWordReviewNextStep = nextStep;
+
+function fileStep(receipt: Omit<HyperWordReviewReceipt, 'nextStep'>): string {
+  if (receipt.findings.some(finding => finding.level === 'fault' && finding.code.startsWith('page_'))) {
+    return 'The file was saved and is marked for the owner\'s review: its rendered pages show faults a reader would see, compared with the file it was made from (the page_ findings). Tell the owner what is wrong; do not say the design or layout was kept.';
+  }
   if (receipt.checks.file === 'not_checked') {
     return 'The file was saved, but HyperTask could not review it. Tell the owner it was not checked.';
   }
@@ -119,6 +133,7 @@ export function hyperWordReviewWith(receipt: HyperWordReviewReceipt | undefined,
     ...(base.reason && checks.file === 'not_checked' && { reason: base.reason }),
     ...(added.design && { design: added.design }),
     ...(added.translation && { translation: added.translation }),
+    ...(base.pages && { pages: base.pages }),
   };
   const lostDesign = Boolean(added.design?.lost.length);
   const untranslated = Boolean(added.translation?.notDone.length);

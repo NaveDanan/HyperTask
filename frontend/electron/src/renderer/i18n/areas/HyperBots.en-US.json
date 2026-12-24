@@ -144,6 +144,15 @@
       "unchecked": "HyperTask could not check {name}. Check it before you use it.",
       "newDocument": "{name} is a new document. {source} itself was not changed, and the new file does not carry its logo or layout.",
       "framedLeft": "In {name}, lines that sit in frames ({count}) kept left-to-right paragraph direction, so Word keeps the frames in place. Their Hebrew text still reads right to left.",
+      "page": {
+        "pictures_lost": "Its pages are missing the pictures (such as a logo) of the original.",
+        "colour_lost": "Its pages lost the colours of the original.",
+        "fills_lost": "Its pages lost the filled or coloured areas of the original (such as bands or shading).",
+        "border_lost": "Its pages lost the page border of the original.",
+        "blank": "Page {page} is blank.",
+        "text_off": "Text on page {page} is placed off the page, where nobody can read it.",
+        "other": "Its pages differ from the original’s in a way a reader would see."
+      },
       "draft": "The bot’s own summary (HyperTask did not confirm it)",
       "items": {
         "pictures": "pictures (such as a logo)",

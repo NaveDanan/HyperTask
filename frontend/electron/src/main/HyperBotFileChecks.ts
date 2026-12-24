@@ -2,6 +2,7 @@ import type { HyperBotsFileCheck } from '@shared/HyperBots';
 import type { HyperBotsApprovalRecord } from './HyperBotsStore';
 import type { HyperWordReviewReceipt } from './HyperWordReview';
 import type { HyperWordDesignItem } from './HyperWordDesign';
+import { hyperWordPageFaultText } from './HyperWordPages';
 
 /** Faults listed per file in a reply; the rest are counted. */
 export const HYPER_BOT_FILE_CHECK_FAULTS = 8;
@@ -91,6 +92,7 @@ const ITEMS: Record<HyperWordDesignItem, string> = {
 
 /** One fault in HyperTask's own English words (the renderer words the same data in the owner's language). */
 function faultText(fault: HyperBotsFileCheck['faults'][number], check: HyperBotsFileCheck): string {
+  if (fault.code.startsWith('page_')) return hyperWordPageFaultText(fault);
   if (fault.code === 'design_missing') {
     const item = ITEMS[fault.value as HyperWordDesignItem] ?? 'part of the design';
     return `It is missing the ${item} that the original, ${check.designSource ?? 'the attached file'}, has${fault.text ? ` (${fault.text})` : ''}.`;

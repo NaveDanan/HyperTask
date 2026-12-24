@@ -135,7 +135,10 @@ def _kill_process_tree(pid: int) -> None:
             pass
 
 
-def _run_bridge(app: str, source: Path, pdf_path: Path, *, mode: str = "render") -> None:
+def _run_bridge(
+    app: str, source: Path, pdf_path: Path, *, mode: str = "render", timeout: float | None = None
+) -> None:
+    limit = BRIDGE_TIMEOUT_SECONDS if timeout is None else min(timeout, BRIDGE_TIMEOUT_SECONDS)
     command = [
         sys.executable,
         "-B",
@@ -169,11 +172,11 @@ def _run_bridge(app: str, source: Path, pdf_path: Path, *, mode: str = "render")
         cwd=str(pdf_path.parent),
     )
     try:
-        stdout, stderr = process.communicate(timeout=BRIDGE_TIMEOUT_SECONDS)
+        stdout, stderr = process.communicate(timeout=limit)
     except subprocess.TimeoutExpired:
         _kill_process_tree(process.pid)
         raise RenderError(
-            f"{app.title()} did not finish within {BRIDGE_TIMEOUT_SECONDS} seconds. "
+            f"{app.title()} did not finish within {limit:.0f} seconds. "
             "Close any open Office dialog, then retry.",
             details={"backend": "microsoft-office", "app": app},
         ) from None
@@ -200,7 +203,10 @@ def _run_bridge(app: str, source: Path, pdf_path: Path, *, mode: str = "render")
         )
 
 
-def _libreoffice_convert(soffice: Path, source: Path, output: Path, target: str) -> Path:
+def _libreoffice_convert(
+    soffice: Path, source: Path, output: Path, target: str, *, timeout: float | None = None
+) -> Path:
+    limit = LO_TIMEOUT_SECONDS if timeout is None else min(timeout, LO_TIMEOUT_SECONDS)
     # A deep staging path can exceed Windows' path limit when LibreOffice creates user extensions.
     # Use a short-lived independent profile so concurrent renders cannot share state or lock each other.
     base = tempfile.gettempdir()
@@ -226,12 +232,12 @@ def _libreoffice_convert(soffice: Path, source: Path, output: Path, target: str)
         try:
             result = subprocess.run(
                 command, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                timeout=LO_TIMEOUT_SECONDS, creationflags=CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+                timeout=limit, creationflags=CREATE_NO_WINDOW if sys.platform == "win32" else 0,
                 env=env, check=False,
             )
         except subprocess.TimeoutExpired:
             raise RenderError(
-                f"LibreOffice did not finish within {LO_TIMEOUT_SECONDS} seconds.",
+                f"LibreOffice did not finish within {limit:.0f} seconds.",
                 details={"backend": "libreoffice"},
             ) from None
         generated = root / f"{source.stem}.{target.split(':', 1)[0]}"
@@ -245,7 +251,7 @@ def _libreoffice_convert(soffice: Path, source: Path, output: Path, target: str)
         return output
 
 
-def _run_libreoffice(source: Path, outdir: Path) -> Path:
+def _run_libreoffice(source: Path, outdir: Path, *, timeout: float | None = None) -> Path:
     outdir = outdir.expanduser().resolve()
     soffice = find_libreoffice()
     if not soffice:
@@ -254,7 +260,7 @@ def _run_libreoffice(source: Path, outdir: Path) -> Path:
         )
     target = ('pdf:impress_pdf_Export:{"ExportHiddenSlides":{"type":"boolean","value":"true"}}'
               if source.suffix.lower() == ".pptx" else "pdf")
-    return _libreoffice_convert(soffice, source, outdir / f"{source.stem}.pdf", target)
+    return _libreoffice_convert(soffice, source, outdir / f"{source.stem}.pdf", target, timeout=timeout)
 
 
 def convert_to_pdf(source: Path, outdir: Path, *, kind: str | None = None) -> tuple[Path, str]:
@@ -513,17 +519,19 @@ def doctor() -> dict[str, Any]:
     }
 
 
-def convert_with_backend(source: Path, outdir: Path, kind: str, backend: str) -> Path:
-    """Force one backend. Used by tests and diagnostics."""
+def convert_with_backend(
+    source: Path, outdir: Path, kind: str, backend: str, *, timeout: float | None = None
+) -> Path:
+    """Force one backend, within `timeout` seconds when given. Used by the page check, tests and diagnostics."""
     outdir = ensure_dir(outdir).resolve()
     if backend == "microsoft-office":
         if not office_available(kind):
             raise DependencyError("Microsoft Office COM automation is not available.")
         pdf = outdir / f"{source.stem}.pdf"
-        _run_bridge(OFFICE_APPS[kind], source, pdf)
+        _run_bridge(OFFICE_APPS[kind], source, pdf, timeout=timeout)
         return pdf
     if backend == "libreoffice":
-        return _run_libreoffice(source, outdir)
+        return _run_libreoffice(source, outdir, timeout=timeout)
     raise DependencyError(f"Unknown render backend: {backend}")
 
 
