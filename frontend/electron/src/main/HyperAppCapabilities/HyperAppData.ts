@@ -44,11 +44,11 @@ const splitId = (id: string) => { const [viewId, rowId] = id.split(':'); return 
 /**
  * One change the person confirmed: where it goes, the binding it was shown with, and what is written. `path` is the
  * project view name the card showed and `status` its status signature (see statusSignature), both checked again when
- * the change is written. `newCalendar`: General had no calendar when the card was shown.
+ * the change is written.
  */
 interface Plan {
   index: number; change: HyperAppDataChange; fingerprint: string; viewId?: string; rowId?: string; path?: string;
-  status?: string; byName?: boolean; newCalendar?: boolean; before?: string; write: Record<string, unknown>;
+  status?: string; byName?: boolean; before?: string; write: Record<string, unknown>;
 }
 
 /**
@@ -329,7 +329,7 @@ export function createHyperAppData(services: HyperAppServices, backendFor: (user
           if (implicit) rows.push({ label: key('field.status' + (statusKey(calendar.field!.name) !== 'status' ? 'In' : ''), statusKey(calendar.field!.name) !== 'status' ? { name: calendar.field!.name } : undefined), value: implicit });
           if (change.description) rows.push({ label: key('field.description'), value: change.description });
           plans.push({
-            index, change, fingerprint: binding.fingerprint, viewId, path: to.path, newCalendar: !viewId && !!calendar.missing,
+            index, change, fingerprint: binding.fingerprint, viewId, path: to.path,
             status: statusSignature(calendar, implicit || undefined, !!calendar.missing), byName: !!calendar.missing, write: { ...(viewId ? { viewId } : {}), ...event },
           });
         } else if (change.type === 'task.create') {
@@ -406,28 +406,30 @@ export function createHyperAppData(services: HyperAppServices, backendFor: (user
     // both: a calendar and a board can share their table, so a new event is also a task there, and an edited task an event.
     let wrote = false;
     const sent = () => { wrote = true; };
-    // General's calendar, when the first event of this write made it: later General events go to it by id, since the
-    // binding they were shown with named it before it existed. It is bound once, right after it is made, so a later
-    // change to it (its name, place or date field) fails those events.
-    let generalCalendar: { viewId: string; fingerprint: string } | undefined;
+    // A calendar is bound again right after this write's first event in it: that event may have changed it (made
+    // General's calendar, or given a calendar the date field it lacked), so later events of the write go to it by id
+    // with that binding. Any later change to it (its name, place or date field) still fails them.
+    const calendars = new Map<string, { viewId: string; fingerprint: string }>();
     try {
       for (const item of prepared.plans) {
         signal.throwIfAborted();
         try {
           if (item.change.type === 'event.create') {
             let write = item.write, fingerprint = item.fingerprint;
-            if (item.newCalendar && generalCalendar) {
-              // General's calendar could not be bound after it was made: the events still to go there are not made.
-              if (!generalCalendar.fingerprint) throw new HyperAppError('changed');
-              ({ fingerprint } = generalCalendar); write = { ...write, viewId: generalCalendar.viewId };
+            const calendar = calendars.get(item.viewId ?? '');
+            if (calendar) {
+              // The calendar could not be bound again after the first event: the events still to go there are not made.
+              if (!calendar.fingerprint) throw new HyperAppError('changed');
+              ({ fingerprint } = calendar); write = { ...write, viewId: calendar.viewId };
             }
             await unchanged(backend, item, write.viewId as string | undefined, signal);
             sent();
             const saved = await backend.tasks.createEvent(write as Parameters<HyperAppDataBackend['tasks']['createEvent']>[0], signal, fingerprint);
             applied.push({ index: item.index, id: saved.viewId + ':' + saved.event.rowId });
-            if (item.newCalendar && !generalCalendar) {
-              generalCalendar = { viewId: saved.viewId, fingerprint: '' };
-              generalCalendar.fingerprint = await backend.tasks.bindEvent({ viewId: saved.viewId }, signal).then(binding => binding.fingerprint, () => '');
+            if (!calendar) {
+              const bound = { viewId: saved.viewId, fingerprint: '' };
+              calendars.set(item.viewId ?? '', bound);
+              bound.fingerprint = await backend.tasks.bindEvent({ viewId: saved.viewId }, signal).then(binding => binding.fingerprint, () => '');
             }
           } else if (item.change.type === 'task.create') {
             await unchanged(backend, item, item.viewId, signal);

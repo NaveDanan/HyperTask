@@ -74,7 +74,7 @@ function fakeBackend() {
       bindEvent: vi.fn(async (input: { viewId?: string }) => ({ destination: input.viewId ? 'Finance / Calendar' : 'General / Hyper-Event', fingerprint: 'fp-event' })),
       create: vi.fn(async (input: { viewId?: string }) => ({ viewId: input.viewId ?? 'general', view: 'board', task: { rowId: 'new1' } })),
       update: vi.fn(async (input: { viewId: string; rowId: string }) => ({ viewId: input.viewId, task: { rowId: input.rowId } })),
-      createEvent: vi.fn(async (_input: { viewId?: string }) => ({ viewId: 'cal', event: { rowId: 'ev1' } })),
+      createEvent: vi.fn(async (_input: { viewId?: string }, _signal?: AbortSignal, _approved?: string) => ({ viewId: 'cal', event: { rowId: 'ev1' } })),
     },
   };
   return backend;
@@ -417,6 +417,21 @@ describe('data.write', () => {
     const again = t.call('data.write', { changes: [{ type: 'task.update', id: 'board1:r1', description: 'x' }] });
     expect((await t.answer('allow', 2)).rows?.[0]).toEqual({ label: { key: 'hyperApps.cap.data.row.editTask', values: { to: 'Finance / Kanban' } }, value: 'A'.repeat(299) + ' @Dana' });
     await again;
+  });
+
+  it('writes every event of a batch to a calendar the first one repaired, such as one given a date field', async () => {
+    const t = setup();
+    let repaired = false;
+    t.backend.tasks.bindEvent.mockImplementation(async (input: { viewId?: string }) => ({ destination: 'Finance / Calendar', fingerprint: 'fp-' + (input.viewId ?? 'general') + (repaired ? '-repaired' : '') }));
+    t.backend.tasks.createEvent.mockImplementation(async (input: { viewId?: string }, _signal?: AbortSignal, approved?: string) => {
+      if (approved !== 'fp-cal1' + (repaired ? '-repaired' : '')) throw new HyperBotsToolError('refused', 'The calendar changed since approval.');
+      repaired = true;
+      return { viewId: input.viewId!, event: { rowId: 'ev' } };
+    });
+    const reply = t.call('data.write', { changes: [1, 2, 3].map(n => ({ type: 'event.create', title: 'E' + n, start: '2027-01-0' + n + 'T09:00:00Z', projectId: 'p1' })) });
+    await t.answer('allow');
+    expect(await reply).toMatchObject({ value: { applied: [{ index: 0 }, { index: 1 }, { index: 2 }], failed: [] } });
+    expect(t.backend.tasks.createEvent.mock.calls.map(call => call[2])).toEqual(['fp-cal1', 'fp-cal1-repaired', 'fp-cal1-repaired']);
   });
 
   it('counts an event made in a new General calendar even if that calendar cannot be bound afterwards', async () => {
