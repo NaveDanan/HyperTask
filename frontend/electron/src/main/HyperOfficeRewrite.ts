@@ -52,21 +52,32 @@ function jsonObjectEnd(text: string, at: number): number {
 
 /**
  * A supplied JSON target list/plan is authoritative data. Models never retype its source or literal replacement strings.
- * The request can hold several owner messages, so the plan may be followed by later text; that text stays in the prefix.
+ * The request can hold several owner messages, so a plan may be followed by later text, which stays in the prefix. The
+ * newest plan wins (a corrected list in a later message); older plans are data, not prose, and leave the prefix too.
  */
 export function hyperOfficeRewriteSelection(request: string, blocks: HyperOfficeBlock[]): HyperSelection {
-  let structured: Record<string, unknown> | undefined;
-  let prefix = request;
+  const plans: Array<{ at: number; end: number; value: Record<string, unknown> }> = [];
   for (let at = request.indexOf('{'); at >= 0; at = request.indexOf('{', at + 1)) {
     const end = jsonObjectEnd(request, at);
     if (end < 0) continue;
     try {
       const value: unknown = JSON.parse(request.slice(at, end));
       if (record(value) && Object.keys(value).length && Object.keys(value).every(key => /^(?:word|ppt)\/.+\.xml$/.test(key))) {
-        const after = request.slice(end).replace(/^\s*```/, '');
-        structured = value; prefix = request.slice(0, at) + (after.trim() ? after : ''); break;
+        plans.push({ at, end, value }); at = end - 1;
       }
     } catch { /* ordinary prose and quoted braces are not plans */ }
+  }
+  const structured = plans.at(-1)?.value;
+  let prefix = request;
+  if (plans.length) {
+    prefix = '';
+    let from = 0;
+    for (const { at, end } of plans) {
+      prefix += request.slice(from, at);
+      // A closing code fence goes with its plan only when the plan opened in one.
+      from = /```[\w-]*\s*$/.test(request.slice(0, at)) ? end + (/^\s*```/.exec(request.slice(end))?.[0].length ?? 0) : end;
+    }
+    if (request.slice(from).trim()) prefix += request.slice(from);
   }
   const targets = new Map<string, HyperOfficeBlock>();
   const literal = new Map<string, string>();
