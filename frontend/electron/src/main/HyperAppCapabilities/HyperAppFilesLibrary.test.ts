@@ -45,6 +45,7 @@ describe('names and types', () => {
     expect(hyperAppFileType('a.pdf', '')).toBe('application/pdf');
     expect(hyperAppFileType('a.pdf', 'text/html; charset=utf-8')).toBe('application/pdf');
     expect(hyperAppFileType('a.unknown', '')).toBe('application/octet-stream');
+    expect(hyperAppFileType('a.constructor', '')).toBe('application/octet-stream');
   });
 });
 
@@ -76,13 +77,13 @@ describe('saved files', () => {
     expect(await lib.delete(S, a.id)).toBe(true);
     expect(await names(lib, S)).toEqual([]);
     await lib.put(S, { name: 'a.txt', data: await upload('new') }, unlimited);
-    const back = await lib.restore(S, a.id);
+    const back = await lib.restore(S, a.id, unlimited);
     expect(back.name).toBe('a (2).txt');
     expect(await read(lib, S, a.id)).toBe('keep me');
     await lib.delete(S, a.id);
     clock += HYPER_APP_FILE_LIMITS.restoreMs + 1;
     await lib.put(S, { name: 'b.txt', data: await upload('b') }, unlimited);
-    await expect(lib.restore(S, a.id)).rejects.toMatchObject({ code: 'notFound' });
+    await expect(lib.restore(S, a.id, unlimited)).rejects.toMatchObject({ code: 'notFound' });
     expect(await blobs(saved)).toBe(2);
   });
 
@@ -97,6 +98,15 @@ describe('saved files', () => {
     await lib.put(S, { name: 'c', data: await upload('') }, unlimited);
     await expect(lib.put(S, { name: 'd', data: await upload('') }, unlimited)).rejects.toMatchObject({ code: 'filesFull' });
     expect(await blobs(saved)).toBe(4); // three files and the replaced version, kept a minute for reads in progress
+  });
+
+  it('refuses an Undo that would go past the quota, and keeps the file restorable', async () => {
+    const lib = library();
+    const a = await lib.put(S, { name: 'a.txt', data: await upload('12345') }, { quota: 10, others: 0 });
+    await lib.delete(S, a.id);
+    await lib.put(S, { name: 'b.txt', data: await upload('12345678') }, { quota: 10, others: 0 });
+    await expect(lib.restore(S, a.id, { quota: 10, others: 0 })).rejects.toMatchObject({ code: 'filesFull' });
+    expect((await lib.restore(S, a.id, unlimited)).name).toBe('a.txt');
   });
 
   it('never replaces a damaged index with an empty one', async () => {
@@ -164,6 +174,9 @@ describe('drafts', () => {
     const [blob] = await fsp.readdir(path.join(draft, 'blobs'));
     await fsp.mkdir(path.join(saved, 'blobs'), { recursive: true });
     await fsp.rename(path.join(draft, 'blobs', blob), path.join(saved, 'blobs', blob));
+    // Meanwhile the draft still reads it, and a restart's sweep of the saved blobs keeps it.
+    expect(await read(lib, D, added.id)).toBe('a');
+    await library().put(S, { name: 'b.txt', data: await upload('b') }, unlimited, draft);
     await lib.commit(saved, draft);
     expect(await read(lib, S, added.id)).toBe('a');
   });
@@ -172,16 +185,26 @@ describe('drafts', () => {
     const lib = library();
     const a = await lib.put(S, { name: 'a.txt', data: await upload('a') }, unlimited);
     await lib.delete(D, a.id, draft);
-    await lib.restore(D, a.id, draft);
+    await lib.restore(D, a.id, unlimited, draft);
     expect(await lib.dirty(draft)).toBe(false);
     const b = await lib.put(D, { name: 'b.txt', data: await upload('b') }, unlimited, draft);
     await lib.delete(D, b.id, draft);
     expect(await names(lib, D)).toEqual(['a.txt']);
-    expect((await lib.restore(D, b.id, draft)).name).toBe('b.txt');
+    expect((await lib.restore(D, b.id, unlimited, draft)).name).toBe('b.txt');
     await lib.discard(saved, draft);
     expect(existsSync(draft)).toBe(false);
     expect(await names(lib, D)).toEqual(['a.txt']);
     expect(await names(lib, S)).toEqual(['a.txt']);
+  });
+
+  it('never changes the saved index from a draft', async () => {
+    const lib = library();
+    const a = await lib.put(S, { name: 'a.txt', data: await upload('a') }, unlimited);
+    await lib.delete(S, a.id);
+    clock += HYPER_APP_FILE_LIMITS.restoreMs + 1;
+    const before = await fsp.readFile(path.join(saved, 'index.json'), 'utf8');
+    await library().put(D, { name: 'd.txt', data: await upload('d') }, unlimited, draft);
+    expect(await fsp.readFile(path.join(saved, 'index.json'), 'utf8')).toBe(before);
   });
 
   it('keeps saved bytes a draft still shows when the saved file is deleted and the run restarts', async () => {

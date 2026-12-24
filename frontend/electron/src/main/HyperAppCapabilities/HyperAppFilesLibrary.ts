@@ -44,7 +44,8 @@ const TYPES: Record<string, string> = {
 /** The Blob's type when it is a plain MIME type, else one guessed from the name. */
 export function hyperAppFileType(name: string, given: string) {
   if (/^[a-z]+\/[a-z0-9.+-]{1,100}$/i.test(given)) return given.toLowerCase();
-  return TYPES[path.extname(name).slice(1).toLowerCase()] ?? 'application/octet-stream';
+  const extension = path.extname(name).slice(1).toLowerCase();
+  return Object.hasOwn(TYPES, extension) ? TYPES[extension] : 'application/octet-stream';
 }
 
 /** `name` when no other file has it (ignoring case), else "name (2).ext", "name (3).ext", ... */
@@ -129,14 +130,16 @@ export class HyperAppLibrary {
    */
   private async tidy(place: HyperAppLibraryPlace, index: Index, overlay?: Overlay, draft?: string) {
     const cutoff = this.now() - this.limits.restoreMs;
-    const expired = index.trash.filter(file => file.deletedAt < cutoff);
-    const sweep = !this.swept.has(place.saved) && !place.preview;
+    // Only a write to the saved files tidies them: a draft or preview never changes the saved index.
+    const expired = place.overlay ? [] : index.trash.filter(file => file.deletedAt < cutoff);
+    const sweep = !place.overlay && !this.swept.has(place.saved);
     if (expired.length) index.trash = index.trash.filter(file => file.deletedAt >= cutoff);
     if (expired.length || sweep) {
-      // Saved blobs a draft or preview still shows must stay.
+      // Blobs the draft still uses must stay.
       const draftOverlay = !draft ? undefined : draft === place.overlay ? overlay : await this.readOverlay(draft).catch(() => undefined);
-      const savedRefs = (other?: Overlay) => [...Object.values(other?.files ?? {}), ...(other?.trash ?? [])].filter((file): file is Entry => !!file && !file.staged);
-      const keep = new Set([...index.files, ...index.trash, ...savedRefs(draftOverlay), ...savedRefs(place.preview ? overlay : undefined)].map(file => file.blob));
+      // Staged ones too: a Save app that failed after moving them left them here for its retry.
+      const refs = (other?: Overlay) => [...Object.values(other?.files ?? {}), ...(other?.trash ?? [])].filter((file): file is Entry => !!file);
+      const keep = new Set([...index.files, ...index.trash, ...refs(draftOverlay)].map(file => file.blob));
       for (const file of expired) if (!keep.has(file.blob)) await remove(path.join(place.saved, 'blobs', file.blob));
       if (sweep) {
         this.swept.add(place.saved);
@@ -152,7 +155,6 @@ export class HyperAppLibrary {
         for (const file of old) if (file.staged && !keep.has(file.blob)) await remove(path.join(place.overlay, 'blobs', file.blob));
       }
     }
-    return expired.length > 0;
   }
 
   /** Writes what a change did to the place: the overlay, or the saved index. */
@@ -167,7 +169,7 @@ export class HyperAppLibrary {
       // A call cancelled while it waited (Save app, Cancel and Delete stop the app's calls first) changes nothing.
       signal?.throwIfAborted();
       const view = await this.view(place);
-      if (await this.tidy(place, view.index, view.overlay, draft) && place.overlay) await this.writeIndex(place.saved, view.index);
+      await this.tidy(place, view.index, view.overlay, draft);
       return work(view);
     });
   }
@@ -190,7 +192,9 @@ export class HyperAppLibrary {
   async get(place: HyperAppLibraryPlace, id: string): Promise<HyperAppBytes> {
     const entry = (await this.view(place)).files.find(file => file.id === id);
     if (!entry) throw new HyperAppError('notFound');
-    const file = this.blobPath(place, entry);
+    let file = this.blobPath(place, entry);
+    // A Save app that failed may have moved a staged blob to the saved folder already.
+    if (!existsSync(file) && entry.staged) file = path.join(place.saved, 'blobs', entry.blob);
     if (!existsSync(file)) throw new HyperAppError('notFound');
     return new HyperAppBytes(file, entry.size, entry.type);
   }
@@ -258,13 +262,15 @@ export class HyperAppLibrary {
     }, draft, signal);
   }
 
-  restore(place: HyperAppLibraryPlace, id: string, draft?: string, signal?: AbortSignal): Promise<HyperAppFileInfo> {
+  restore(place: HyperAppLibraryPlace, id: string, limits: HyperAppLibraryLimits, draft?: string, signal?: AbortSignal): Promise<HyperAppFileInfo> {
     return this.change(place, async ({ index, overlay, files }) => {
       const live = files.find(file => file.id === id);
       if (live) return info(live);
       const trash = overlay ? overlay.trash : index.trash;
       const at = trash.findLastIndex(file => file.id === id);
       if (at < 0) throw new HyperAppError('notFound');
+      // Undo counts like adding the file again.
+      if (files.length >= this.limits.count || limits.others + sum(files) + trash[at].size > limits.quota) throw new HyperAppError('filesFull');
       const [{ deletedAt: _, ...entry }] = trash.splice(at, 1);
       if (!existsSync(this.blobPath(place, entry))) throw new HyperAppError('notFound');
       const back: Entry = { ...entry, name: hyperAppFreeName(files, entry.name, id) };
@@ -308,7 +314,8 @@ export class HyperAppLibrary {
         else { if (index.files[at].blob !== entry.blob) retire(index.files[at]); index.files[at] = entry; }
       }
       await this.writeIndex(saved, index);
-      await this.writeOverlay(overlayDir, emptyOverlay());
+      // The saved files are final now; the core removes the draft folder next, so a failure here changes nothing.
+      await this.writeOverlay(overlayDir, emptyOverlay()).catch(() => {});
     });
   }
 

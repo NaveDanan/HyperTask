@@ -216,7 +216,8 @@ export const hyperAppFilesMain = hyperAppMain(hyperAppFiles, services => {
         return true;
       }),
       'library.restore': library_(async ({ id }: { id: string }, call) => {
-        const file = await library.restore(placeOf(call), id, draftOf(call), call.signal);
+        const quota = call.granted(HYPER_APP_FILES_LARGE).length ? HYPER_APP_FILE_LIMITS.large : HYPER_APP_FILE_LIMITS.app;
+        const file = await library.restore(placeOf(call), id, { quota, others: await others(call) }, draftOf(call), call.signal);
         changed(call);
         return file;
       }),
@@ -281,18 +282,23 @@ export const hyperAppFilesMain = hyperAppMain(hyperAppFiles, services => {
     },
   };
 
-  /** "Save all": copies every file of an allowed type into a folder the person chooses, never over a file there. */
+  /**
+   * "Save all": copies every file of an allowed type into a folder the person chooses, never over a file there.
+   * Files of other types stay behind, and the action then fails so the person is told it was incomplete.
+   */
   async function saveAll(store: HyperAppStore) {
     const chosen = await withDialog(window => dialog.showOpenDialog(window, { defaultPath: app.getPath('downloads'), properties: ['openDirectory', 'createDirectory'] }));
     const folder = chosen.filePaths[0];
     if (chosen.canceled || !folder) return;
     const signal = new AbortController().signal;
     const taken = (await fsp.readdir(folder).catch(() => [] as string[])).map(name => ({ id: '', name }));
+    let skipped = 0;
     for (const file of await library.saved(savedOf(store))) {
-      if (!savable(file.name)) continue;
+      if (!savable(file.name)) { skipped++; continue; }
       const name = hyperAppFreeName(taken, file.name);
       taken.push({ id: '', name });
       await hyperAppSaveCopy(new HyperAppBytes(file.path, file.size, file.type), path.join(folder, name), protectedDirs(), signal);
     }
+    if (skipped) throw new HyperAppError('unsupportedType');
   }
 });

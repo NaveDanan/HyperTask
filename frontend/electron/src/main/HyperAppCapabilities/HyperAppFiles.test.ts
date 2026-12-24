@@ -326,7 +326,8 @@ describe('the file library through the host', () => {
     await fsp.mkdir(folder);
     await fsp.writeFile(path.join(folder, 'a.txt'), 'already here');
     electron.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [folder] });
-    expect((await op({ op: 'act', appId, workspaceId: 'w', capability: 'files', row: '*', action: 'saveAll' })).ok).toBe(true);
+    // tool.exe cannot be saved: the rest is copied, and the action says it was incomplete.
+    expect(await op({ op: 'act', appId, workspaceId: 'w', capability: 'files', row: '*', action: 'saveAll' })).toMatchObject({ ok: false, error: 'unsupportedType' });
     expect((await fsp.readdir(folder)).sort()).toEqual(['a (2).txt', 'a.txt']);
     expect(await fsp.readFile(path.join(folder, 'a.txt'), 'utf8')).toBe('already here');
 
