@@ -267,6 +267,38 @@ def test_date_already_in_a_block_is_not_repeated(tmp_path):
     assert sum("March 3, 2027" in text for text in texts) == 1
 
 
+def test_date_is_kept_when_a_block_shows_only_a_longer_date(tmp_path):
+    path = tmp_path / "letter.docx"
+    spec = _letter_spec(date="1/2/2026")
+    spec.blocks.append(_letter_spec(blocks=[{"type": "paragraph", "text": "Paid on 11/2/2026."}]).blocks[0])
+    build_document(spec, path)
+
+    assert [paragraph.text for paragraph in Document(path).paragraphs][0] == "1/2/2026"
+
+
+def test_date_hidden_in_an_image_name_still_opens_the_body(tmp_path):
+    from PIL import Image
+
+    Image.new("RGB", (40, 20), "white").save(tmp_path / "photo-2026-12-24.png")
+    path = tmp_path / "letter.docx"
+    spec = _letter_spec(date="2026-12-24")
+    spec.blocks.append(_letter_spec(blocks=[{"type": "image", "path": "photo-2026-12-24.png"}]).blocks[0])
+    build_document(spec, path, base_dir=tmp_path)
+
+    assert [paragraph.text for paragraph in Document(path).paragraphs][0] == "2026-12-24"
+
+
+def test_date_already_in_a_table_cell_is_not_repeated(tmp_path):
+    path = tmp_path / "letter.docx"
+    spec = _letter_spec(date="March 3, 2027")
+    spec.blocks.append(
+        _letter_spec(blocks=[{"type": "table", "header": ["Date"], "rows": [["March 3, 2027"]]}]).blocks[0]
+    )
+    build_document(spec, path)
+
+    assert not any("March 3, 2027" in paragraph.text for paragraph in Document(path).paragraphs)
+
+
 def test_date_with_cover_stays_on_the_cover_only(tmp_path):
     path = tmp_path / "report.docx"
     build_document(_letter_spec(date="March 3, 2027", cover=True), path)

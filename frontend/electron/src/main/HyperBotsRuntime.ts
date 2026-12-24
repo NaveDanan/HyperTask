@@ -2680,7 +2680,7 @@ export class HyperBotsRuntime {
             return sample.message.tool_calls?.length ? '' : sample.message.content ?? '';
           },
         } } : {}),
-        delivery: cur.delivery, ...((hyperBotIsFileTool(cur.tool) || ((cur.tool === PROJECT_CREATE || hyperBotIsCoreTool(cur.tool)) && !isCloudRoom(run.roomId))) && { botId: cur.botId, botName: this.settings().bots.find(row => row.id === cur.botId)?.name, uploads: this.uploads(run), beforeFileWrite: () => {
+        delivery: cur.delivery, ...((hyperBotIsFileTool(cur.tool) || ((cur.tool === PROJECT_CREATE || hyperBotIsCoreTool(cur.tool)) && !isCloudRoom(run.roomId))) && { botId: cur.botId, botName: settings.bots.find(row => row.id === cur.botId)?.name, uploads: this.uploads(run), beforeFileWrite: () => {
           if (!this.currentRun(run) || !this.hasApprovalTool(this.settings(), cur)) {
             throw new HyperBotsToolError('refused', 'This bot or file tool is no longer available.');
           }
