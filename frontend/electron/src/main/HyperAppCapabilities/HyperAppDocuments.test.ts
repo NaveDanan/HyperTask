@@ -231,6 +231,10 @@ describe('Word and text documents', () => {
     const long = await sanitizeDocumentHtml('<p>' + 'a'.repeat(500) + '</p>', { text: 1000, html: 100 });
     expect(long.truncated).toBe(true);
     expect(long.html.length).toBeLessThan(130);
+    const quotes = await sanitizeDocumentHtml('<p>' + '"'.repeat(80) + '</p>', { text: 1000, html: 100 });
+    expect(quotes.truncated).toBe(true);
+    expect(quotes.html).toMatch(/^<p[^>]*>(&quot;)+<\/p>$/);
+    expect(quotes.html.length).toBeLessThan(130);
     const cut = await sanitizeDocumentHtml('<p>' + 'x'.repeat(50) + '</p>', { text: 10, html: 1000 });
     expect(cut).toMatchObject({ text: 'xxxxxxxxxx', truncated: true });
   });

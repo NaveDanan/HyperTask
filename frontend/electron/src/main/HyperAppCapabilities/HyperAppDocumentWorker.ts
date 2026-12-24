@@ -348,9 +348,14 @@ export async function sanitizeDocumentHtml(source: string, limits: { text: numbe
   const walk = (node: Html) => {
     if (size > limits.html) { truncated = true; return; }
     if (node.nodeName === '#text') {
-      let value = xmlSafe(node.value ?? '');
-      if (size + value.length > limits.html) { value = value.slice(0, Math.max(0, limits.html - size)); truncated = true; }
-      emit(escape(value)); say(value); return;
+      let value = xmlSafe(node.value ?? ''), html = escape(value);
+      if (size + html.length > limits.html) {
+        // Cut by escaped size, whole characters and entities only.
+        let room = limits.html - size, keep = 0;
+        for (const c of value) { const width = escape(c).length; if (width > room) break; room -= width; keep += c.length; }
+        value = value.slice(0, keep); html = escape(value); truncated = true;
+      }
+      emit(html); say(value); return;
     }
     const tag = node.tagName?.toLowerCase();
     if (!tag) { for (const child of node.childNodes ?? []) walk(child); return; }
