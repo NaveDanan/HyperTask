@@ -274,3 +274,23 @@ def test_headings_and_reference_marks_are_not_blanks(tmp_path):
     blanks = ["Dear NAME,", "[Your address]", "SENDER’S FIRST AND LAST NAME"]
     left = _letter(tmp_path / "left.docx", [_english(line) for line in blanks])
     assert _codes(hyper_word_review(left, [], mode="fill")) == [("unsure", "placeholder")] * 3
+
+
+def test_a_long_table_of_repeated_cells_is_reviewed_quickly(tmp_path):
+    import time
+
+    lines = [_english("0.00") for _ in range(3000)]
+    source = _letter(tmp_path / "source.docx", lines)
+    filled = [_english("1.25") if n % 7 == 0 else line for n, line in enumerate(lines)]
+    candidate = _letter(tmp_path / "candidate.docx", filled)
+    merged = _letter(tmp_path / "merged.docx", filled + [_english("Added line")])
+    start = time.perf_counter()
+    assert hyper_word_review(candidate, [source], mode="fill")["counts"]["fault"] == 0
+    assert hyper_word_review(merged, [source], mode="keep")["counts"]["fault"] == 0
+    assert time.perf_counter() - start < 20
+
+
+def test_a_label_before_a_colon_is_not_a_blank(tmp_path):
+    lines = [_english("DATE: 24 December 2026"), _english("PHONE NUMBER : 04-5551234")]
+    filled = _letter(tmp_path / "filled.docx", lines)
+    assert hyper_word_review(filled, [], mode="fill")["findings"] == []
