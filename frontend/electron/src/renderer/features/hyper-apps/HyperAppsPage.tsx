@@ -1,5 +1,6 @@
 import { hyperIsAppCode, hyperIsTheatreSource } from '@shared/HyperAppCode';
 import type { HyperAppCapabilityEvent, HyperAppPanel } from '@shared/HyperAppCapabilities/HyperAppCapability';
+import { HYPER_APP_FILES_CHANGED } from '@shared/HyperAppCapabilities/HyperAppFilesContract';
 import type { HyperBotUpload } from '@shared/HyperBotFiles';
 import { HyperAppCodeRuntime } from './HyperAppCodeRuntime';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -192,8 +193,11 @@ function HyperAppStudio({ scope, workspaceId, initial, template, home, persist, 
   // Delete offers to save the app's files first when the files capability lists any (docs/HYPER_CAPABILITIES.md).
   const [filesFirst, setFilesFirst] = useState(false);
   const [filesFailed, setFilesFailed] = useState(false);
+  const [filesSaved, setFilesSaved] = useState(false);
+  // The app keeps running during Delete: a file it adds after (or while) Save files first copies makes "all saved" untrue.
+  const filesRevision = useRef(0);
   useEffect(() => {
-    setFilesFirst(false); setFilesFailed(false);
+    setFilesFirst(false); setFilesFailed(false); setFilesSaved(false);
     if (!deleting || !capability || !capabilitiesRef.current) return;
     let live = true;
     void capability({ op: 'panel', appId: initial.id, workspaceId }).then(result => {
@@ -203,6 +207,7 @@ function HyperAppStudio({ scope, workspaceId, initial, template, home, persist, 
   }, [deleting]);
   useEffect(() => window.hypertask.hyperApps.onCapability?.((event: HyperAppCapabilityEvent) => {
     if (event.type === 'dirty' && event.appId === initial.id) setCapabilityDirty(event.value);
+    if (event.type === 'event' && event.event === HYPER_APP_FILES_CHANGED) { filesRevision.current++; setFilesSaved(false); }
   }), [initial.id]);
   // Leaving the app without Save app drops what its draft held (main also does this when the window goes away).
   useEffect(() => () => { void lifecycle('discard'); }, []);
@@ -404,12 +409,16 @@ function HyperAppStudio({ scope, workspaceId, initial, template, home, persist, 
         <strong>{tr('hyperApps.confirm')}</strong>
         <button onClick={() => confirmDelete(false)}>{tr('hyperApps.cancel')}</button>
         {filesFirst && <button onClick={async () => {
-          setFilesFailed(false);
-          // A save that skipped or lost files answers an error: say so, since Delete would lose them.
+          setFilesFailed(false); setFilesSaved(false);
+          const revision = filesRevision.current;
+          // A save that skipped or lost files answers an error: say so, since Delete would lose them. A closed
+          // folder picker says nothing; a full save says so, so the person knows Delete is safe now.
           const result = await capability?.({ op: 'act', appId: initial.id, workspaceId, capability: 'files', row: '*', action: 'saveAll' }).catch(() => undefined);
-          setFilesFailed(!result?.ok);
+          setFilesFailed(!result?.ok && result?.error !== 'cancelled');
+          setFilesSaved(!!result?.ok && revision === filesRevision.current);
         }}>{tr('hyperApps.access.saveFilesFirst')}</button>}
         {filesFailed && <span role="alert" className="text-destructive">{tr('hyperApps.access.saveFilesFailed')}</span>}
+        {filesSaved && <span role="status">{tr('hyperApps.access.saveFilesDone')}</span>}
         <button className="text-destructive" disabled={files.loading || files.failed} onClick={async () => {
           // Leave first, so the app's frame is gone and cannot write the deleted app back; main finishes the cleanup
           // (an interrupted one resumes at the next start).

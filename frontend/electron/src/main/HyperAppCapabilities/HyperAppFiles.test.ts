@@ -346,6 +346,23 @@ describe('the file library through the host', () => {
     expect(await call(session, 'saved', 'files.save', { name: 'a.txt' })).toEqual({ ok: false, error: 'badRequest' });
   });
 
+  it('saves the files after one it cannot copy, and says not all were saved', async () => {
+    const { op, open, call, value } = setup();
+    const session = await open();
+    // The library lists newest first: bad.csv, added last, is copied first, so b.txt shows the loop went on.
+    await value(call(session, 'saved', 'library.put', { name: 'b.txt' }, 'hi'));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    await value(call(session, 'saved', 'library.put', { name: 'bad.csv' }, 'a\u0000b'));
+    const folder = path.join(out, 'partial');
+    await fsp.mkdir(folder);
+    electron.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [folder] });
+    expect(await op({ op: 'act', appId, workspaceId: 'w', capability: 'files', row: '*', action: 'saveAll' })).toMatchObject({ ok: false, error: 'notAllSaved' });
+    expect(await fsp.readdir(folder)).toEqual(['b.txt']);
+    // Closing the folder picker saves nothing: a stop, which Delete must not take for all saved.
+    electron.showOpenDialog.mockResolvedValue({ canceled: true, filePaths: [] });
+    expect(await op({ op: 'act', appId, workspaceId: 'w', capability: 'files', row: '*', action: 'saveAll' })).toMatchObject({ ok: false, error: 'cancelled' });
+  });
+
   it('lists files in the access panel, saves all of them, deletes after a second click, and goes with the app', async () => {
     const { op, open, call, value } = setup();
     const session = await open();
@@ -361,7 +378,7 @@ describe('the file library through the host', () => {
     await fsp.writeFile(path.join(folder, 'a.txt'), 'already here');
     electron.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [folder] });
     // tool.exe cannot be saved: the rest is copied, and the action says it was incomplete.
-    expect(await op({ op: 'act', appId, workspaceId: 'w', capability: 'files', row: '*', action: 'saveAll' })).toMatchObject({ ok: false, error: 'unsupportedType' });
+    expect(await op({ op: 'act', appId, workspaceId: 'w', capability: 'files', row: '*', action: 'saveAll' })).toMatchObject({ ok: false, error: 'notAllSaved' });
     expect((await fsp.readdir(folder)).sort()).toEqual(['a (2).txt', 'a.txt']);
     expect(await fsp.readFile(path.join(folder, 'a.txt'), 'utf8')).toBe('already here');
     // A folder that can be written but not listed: nothing is copied, so no file there can be replaced.

@@ -134,7 +134,7 @@ session of the app (none during Delete and quit, which close them first).
 | `forget(app)` | the app was deleted: remove state kept outside `app.dir` |
 | `usage(app)` | bytes on disk |
 | `revoked(app, grant)` | a stored answer was removed in the access panel |
-| `panel(app, locale)` / `act(app, row, action, value?)` | rows and actions in the access panel, in the panel's language. When the files section has rows, Delete offers "Save files first", which calls `act(app, '*', 'saveAll')` on the files capability; an `act` that throws shows a failure, so `saveAll` throws when it did not save every file |
+| `panel(app, locale)` / `act(app, row, action, value?)` | rows and actions in the access panel, in the panel's language. When the files section has rows, Delete offers "Save files first", which calls `act(app, '*', 'saveAll')` on the files capability; an `act` that throws shows a failure (except `cancelled`, which shows nothing), so `saveAll` copies every file it can and then throws `notAllSaved` when it did not save every file (the panel says some files were not saved) |
 | `start({dir})` / `stop()` | an account is signed in / quit or account switch |
 
 ### Services (`HyperAppServices`)
