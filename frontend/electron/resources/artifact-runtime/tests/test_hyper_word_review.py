@@ -410,6 +410,12 @@ def test_the_fixed_text_around_short_double_delimited_and_separated_blanks():
     # A separator between blanks is checked whatever script the values are in.
     assert _frame_changed("STREET ADDRESS | CITY NAME", "רחוב הדקל 7, חיפה") == " | "
     assert _frame_changed("STREET ADDRESS | CITY NAME", "רחוב הדקל 7 | חיפה") is None
+    # A comma between blanks belongs to the values: a translated address without one is the
+    # owner's own (W-design: "CITY, STATE AND ZIP CODE" became "חיפה 3432100").
+    assert _frame_changed("CITY, STATE AND ZIP CODE", "חיפה 3432100") is None
+    assert _frame_changed("CITY, STATE AND ZIP CODE", "חיפה, 3432100") is None
+    # Untranslated, the comma is still part of the frame.
+    assert _frame_changed("CITY, STATE AND ZIP CODE", "Haifa 3432100") == ", "
     assert _placeholder("Town, 16, 20xx") == "20xx"
 
 
@@ -427,3 +433,28 @@ def test_a_translated_label_may_change_but_its_separator_may_not():
 
     assert _placeholder("Dear RECIPIENT NAME:") == "RECIPIENT NAME"
     assert _placeholder("Your Name: Noa Levin") is None
+
+
+def _framed(path: Path, paragraphs) -> Path:
+    """A letter whose first paragraph sits in a Word frame (framePr)."""
+    _letter(path, paragraphs)
+    doc = Document(path)
+    frame = OxmlElement("w:framePr")
+    frame.set(qn("w:wrap"), "around")
+    frame.set(qn("w:hAnchor"), "page")
+    frame.set(qn("w:x"), "1440")
+    doc.paragraphs[0]._p.get_or_add_pPr().insert(0, frame)
+    doc.save(path)
+    return path
+
+
+def test_a_translated_line_in_a_frame_that_keeps_left_to_right_is_told_not_faulted(tmp_path):
+    source = _framed(tmp_path / "source.docx", [_english("Haifa 3432100"), _english("Closing")])
+    # The frame's line keeps left-to-right (Word places a frame by its direction); its runs are Hebrew.
+    candidate = _framed(
+        tmp_path / "candidate.docx",
+        [([("חיפה 3432100", True, HE)], False), _hebrew("בברכה")],
+    )
+    receipt = hyper_word_review(candidate, [source], mode="keep")
+    assert _codes(receipt) == [("note", "frame_direction")]
+    assert receipt["counts"]["fault"] == 0

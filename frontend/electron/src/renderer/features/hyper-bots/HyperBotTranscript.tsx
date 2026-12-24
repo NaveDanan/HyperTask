@@ -4,6 +4,7 @@ import { useI18nStore, useTr } from '@/i18n';
 import { HyperBotFileCard } from './HyperBotFileCard';
 import { HyperBotSecretRequestCard } from './HyperBotSecretRequestCard';
 import { HyperBotTemplateSaveCard } from './HyperBotTemplateCards';
+import { HyperBotFileChecks, hyperBotHasFileFaults } from './HyperBotFileChecks';
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { HyperBotConfig, HyperBotsApi, HyperBotsDelivery, HyperBotsMessage, HyperBotsRunEndCause, HyperBotsRunSummary, HyperBotsSnapshot } from '@shared/HyperBots';
 import { Button } from '@/components/ui/button';
@@ -233,8 +234,13 @@ export function HyperBotTranscript({ snapshot, bot, name, members, deciding, onD
             {message.secretRequest && message.runId && message.author.kind === 'bot' && <HyperBotSecretRequestCard
               request={message.secretRequest} requestId={message.id} runId={message.runId} botId={message.author.botId} />}
             {!user && message.runEnd ? <HyperBotRunEndText message={{ ...message, runEnd: message.runEnd }} run={snapshot.runs.find(run => run.id === message.runId)} />
+              // A handed-over Word file with faults: HyperTask's own words, in the owner's language, instead of the model's.
+              : !user && hyperBotHasFileFaults(message.fileChecks) ? <HyperBotFileChecks checks={message.fileChecks!} />
               : !!message.text && (user ? <p className="bubble__plain" dir={direction ?? 'auto'}><HyperDirectionalLines text={message.text} render={message.interaction ? undefined : line => <HyperBotRichText text={line} bots={snapshot.settings.bots} />} /></p> : <MessageMarkdown content={message.text} className="md" directional />)}
             {(!!message.attachments?.length || !!message.artifacts?.length) && <HyperBotMessageFiles message={message} bots={snapshot.settings.bots} />}
+            {/* Under the files: what was checked, and for a run that ended early (its own text above) what is wrong too. */}
+            {!user && !!message.fileChecks?.length && (!!message.runEnd || !hyperBotHasFileFaults(message.fileChecks)) && <HyperBotFileChecks checks={message.fileChecks} />}
+            {!user && message.botDraft && hyperBotHasFileFaults(message.fileChecks) && <details className="hb-run-end__details"><summary>{tr('hyperBots.fileCheck.draft')}</summary><MessageMarkdown content={message.botDraft} className="md" directional /></details>}
             {!user && message.runEnd && <HyperBotRunEndDetails message={{ ...message, runEnd: message.runEnd }} run={snapshot.runs.find(run => run.id === message.runId)} />}
             {user && <div className="hb-request-footer">
               <time dateTime={message.createdAt} className="bubble__time"><bdi dir="ltr">{clock(message.createdAt, timeFormat)}</bdi></time>

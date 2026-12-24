@@ -576,10 +576,12 @@ def _word_run_properties(
     target: str,
     proof: bool = True,
     beside: tuple | None = None,
+    no_letters: bool = False,
 ) -> None:
     """Edit a Word run's direct properties so Word displays and proofs it as `target`.
     Hebrew, and Latin when `proof` (its paragraph has Hebrew) or written over Hebrew, is proofed
-    even where a template placeholder turned proofing off. `beside`: see _carry_font."""
+    even where a template placeholder turned proofing off. `beside`: see _carry_font.
+    `no_letters`: the text is digits and signs only (a phone number), which keep their font."""
     full = [_direct(props)] + layers
     complex_script = _first(full, "rtl", False) or _first(full, "cs", False)
     p = props.prefix
@@ -607,6 +609,8 @@ def _word_run_properties(
     # Latin text: left to right, proofed with a Latin language, in the formatting it showed.
     if complex_script:
         _carry(props, full, (("bCs", "b"), ("iCs", "i"), ("szCs", "sz")))
+        if no_letters:
+            _carry_font_to_latin(props, full)
         for name in ("rtl", "cs"):
             props.put(name, None)
             if _first(layers, name, False):
@@ -673,6 +677,30 @@ def _carry_font(props: _Properties, full: list[dict], beside: tuple | None = Non
             tag = _set_attr(
                 _set_attr(tag, props.prefix + b"cstheme", None), props.prefix + b"cs", value
             )
+    props.put("rFonts", tag)
+
+
+def _carry_font_to_latin(props: _Properties, full: list[dict]) -> None:
+    """Right-to-left text shows in the complex-script font; once left to right (a signed number
+    such as +972-3-555-1234), Word uses the ascii and hAnsi fonts. Point those at the font the
+    text showed, so the number keeps it."""
+    shown = _font(full, "cs")
+    if shown is None or (_font(full, "ascii") == shown and _font(full, "hAnsi") == shown):
+        return
+    existing = props.get("rFonts")
+    if existing is None:
+        tag = b"<" + props.prefix + b"rFonts/>"
+    else:
+        tag = existing.data[: existing.data.index(b">") + 1]
+        tag = tag if tag.endswith(b"/>") else tag[:-1].rstrip() + b"/>"
+    kind, name = shown
+    value = escape(name, {'"': "&quot;"}).encode("utf-8")
+    for slot in (b"ascii", b"hAnsi"):
+        theme = props.prefix + slot + b"Theme"
+        if kind == "theme":
+            tag = _set_attr(tag, theme, value)
+        else:
+            tag = _set_attr(_set_attr(tag, theme, None), props.prefix + slot, value)
     props.put("rFonts", tag)
 
 
@@ -1090,7 +1118,11 @@ def _run_patch(data, run, ns, prefix, paragraph, segments, styles, payload):
             if isinstance(value, tuple):  # Joined to a Hebrew word: ("joined", its font).
                 _word_run_properties(props, layers, "he", hebrew, (value[1],))
             else:
-                _word_run_properties(props, layers, value, hebrew)
+                # A number made left to right keeps the font it showed in; words take the Latin font.
+                no_letters = not any(
+                    char.isalpha() for piece, _, text in pieces if piece == value for char in text
+                )
+                _word_run_properties(props, layers, value, hebrew, no_letters=no_letters)
             rendered[value] = props.render() if props.render() != props.original else original
         elif property_node is not None:
             tag = data[property_node.start : property_node.open_end]
@@ -1184,7 +1216,8 @@ def _paragraph_direction(
     least a third of the line's old letters (`old_text`) as they were, such as a replaced name,
     keeps the paragraph's direction. A new, rewritten (no `old_text`) or mostly replaced mixed
     line, such as a translation that kept a brand name, takes the direction of the rest of the
-    part, when that has more letters of one direction."""
+    part, when that has more letters of one direction. A rewritten line with no letters takes
+    the direction of the part's letters."""
     written_hebrew = any(
         m and hyper_is_hebrew(c)
         for text, marks, _ in texts
@@ -1207,6 +1240,18 @@ def _paragraph_direction(
         for text, marks, _ in texts
         for unit, m in _units(text, marks)
     )
+    if (
+        target is None
+        and old_text is None
+        and part_letters is not None
+        and not (hebrew or right_to_left or latin)
+        and any(any(marks) for _, marks, _ in texts)
+    ):
+        # A rewritten line without letters (a phone number, a date) follows the part, so a
+        # translated letter's phone line sits on the same side as the text around it.
+        part_rtl, part_latin = part_letters()
+        if part_rtl != part_latin:
+            target = part_rtl > part_latin
     if target is not None and first is not None and (first == "r") != target:
         old_letters = sum(_letters(_CONTROL.sub(" ", old_text or ""))[1:])
         # A line that had no letters ("...", "2025") had no words to keep: it follows the part.

@@ -188,18 +188,29 @@ def _frame_changed(old: str, new: str) -> str | None:
         _LETTER.search(piece) and piece.strip() in new for piece in pieces
     )
 
-    def fixed(piece: str) -> str:
+    # In a translated line, a comma, period or semicolon between two blanks ("CITY, STATE AND ZIP
+    # CODE") belongs to the values: the owner's own value ("חיפה 3432100") need not carry it.
+    def optional(index: int) -> bool:
+        return (
+            translated
+            and 0 < index < len(pieces) - 1
+            and bool(re.fullmatch(r"[\s,.;]+", pieces[index]))
+        )
+
+    def fixed(index: int, piece: str) -> str:
         if not translated:
             return re.escape(piece)
+        if optional(index):
+            return f"(?:{re.escape(piece)}|\\s*)"
         return ".+?".join(re.escape(part) for part in re.split(r"[^\W\d_]+", piece))
 
-    pattern = "(.+?)".join(fixed(piece) for piece in pieces)
+    pattern = "(.+?)".join(fixed(index, piece) for index, piece in enumerate(pieces))
     if re.fullmatch(pattern, new, re.DOTALL):
         return None
     if translated:
-        for piece in pieces:
+        for index, piece in enumerate(pieces):
             marks = _LETTER.sub("", piece).strip()
-            if marks and marks not in new:
+            if marks and marks not in new and not optional(index):
                 return piece
         return pieces[0]
     if not new.startswith(pieces[0]):
@@ -545,6 +556,24 @@ def hyper_word_review(candidate: Path, sources: list[Path] | None = None, *, mod
                     )
                 else:
                     findings.append(_finding("fault", code, block, fault))
+        paragraph = block.paragraph
+        if (
+            paragraph is not None
+            and paragraph.framed
+            and paragraph.bidi is False
+            and paragraph.hebrew > paragraph.latin
+        ):
+            # Word places a frame by its paragraph's direction, so a framed line keeps left-to-right
+            # to stay where it was; the owner is told, as asked right-to-left paragraphs are not it.
+            findings.append(
+                _finding(
+                    "note",
+                    "frame_direction",
+                    block,
+                    "This line sits in a frame, so it kept its left-to-right paragraph direction "
+                    "to keep the frame in place. Its Hebrew text is still marked right-to-left.",
+                )
+            )
 
     if mode == "fill":
         # A template fill: the edit wrote into at least one blank of its source. A blank it left

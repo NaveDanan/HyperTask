@@ -48,7 +48,8 @@ function letterCounts(text: string) {
  * Paragraph direction for the newly written lines of one document or slide (`texts`): a mostly Hebrew
  * line is right-to-left. A mixed line, whose first letter is in one direction and most letters in the
  * other ("Dear <Hebrew name>,", "Microsoft <Hebrew sentence>"), takes the direction of the rest of the
- * text when that has more letters of one direction. So an English greeting stays left-to-right with
+ * text when that has more letters of one direction, and a line with no letters takes the direction of
+ * the document's letters. So an English greeting stays left-to-right with
  * its Hebrew name in right-to-left runs, and a Hebrew sentence stays right-to-left. Mirrors the
  * Artifact Runtime's hyper_office_direction.
  */
@@ -57,7 +58,9 @@ export function hyperLineDirection(texts: readonly string[]): (line: string) => 
   return line => {
     const own = letterCounts(line);
     const mostly = hyperMostlyHebrew(line) ? 'r' : own.latin > own.rtl ? 'l' : undefined;
-    if (!mostly) return false;
+    // A line without letters (a phone number, a date, a total) follows the document: it sits on the same side as the
+    // text around it, so the phone line of a Hebrew letter is not left on the left.
+    if (!mostly) return !own.rtl && !own.latin && total.rtl > total.latin;
     // Direction marks count as the Artifact Runtime counts them (Unicode bidi classes R and L).
     const first = Array.from(line).map(char => char === '\u200F' ? 'r' : char === '\u200E' ? 'l' : direction(char)).find(Boolean);
     if (!first || first === mostly) return mostly === 'r';

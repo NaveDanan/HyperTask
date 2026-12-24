@@ -10,7 +10,7 @@ import { z } from 'zod';
 import type {
   HyperBotsAccess, HyperBotsApproval, HyperBotsApprovalStatus, HyperBotsCardRow, HyperBotsDelivery, HyperBotsDisplayText, HyperBotsMessage, HyperBotsRunStatus, HyperBotsRunSummary, HyperBotsSettings,
 } from '@shared/HyperBots';
-import { HYPER_BOTS_EDIT_CHANGED, HYPER_BOTS_RUN_END_CAUSES, HYPER_BOTS_STEP_LIMIT,hyperBotApprovalGroupKey, hyperBotIsCoreTool, hyperBotsMailDelivery } from '@shared/HyperBots';
+import { HYPER_BOTS_EDIT_CHANGED, HYPER_BOTS_FILE_CHECKS_MAX, HYPER_BOTS_RUN_END_CAUSES, HYPER_BOTS_STEP_LIMIT,hyperBotApprovalGroupKey, hyperBotIsCoreTool, hyperBotsMailDelivery } from '@shared/HyperBots';
 import { HyperBotLegacyA2uiInteractionSchema, HyperBotLegacyA2uiPayloadSchema, HyperBotOpenUiInteractionSchema, HyperBotOpenUiSourceSchema } from '@shared/HyperOpenUiSpec';
 import { HYPER_BOT_LEGACY_INTERACTIVE_TEXT, hyperBotLegacyA2uiText } from './HyperBotLegacyA2ui';
 import { HYPER_DISTRIBUTE_FROM_GENERAL, HYPER_DISTRIBUTE_FROM_GENERAL_V1, HYPER_NEW_SHARED_PROJECT, HYPER_BOT_ASSET_LIMIT, HyperBotAsset, HyperBotAssetKind } from '@shared/HyperBotSkills';
@@ -19,6 +19,7 @@ import { HyperBotArtifact, HyperBotAttachment } from '@shared/HyperBotFiles';
 import { HyperBotTemplateDecision, HyperBotTemplateOffer, HyperBotTemplatePicker } from '@shared/HyperBotTemplates';
 import { HyperBotSecretRequest, type HyperBotSecretStatus } from '@shared/HyperBotSecrets';
 import { HyperBotMemoryActivity } from '@shared/HyperBotNotes';
+import { HYPER_BOT_PROMPT_LIMIT } from '@shared/HyperBotPromptContext';
 import { hyperBotEmptyProfile } from './HyperBotPersonalization';
 import { hyperBotParsePatch } from './HyperBotPatch';
 
@@ -237,6 +238,12 @@ const MessageRow = z.object({
   secretRequest: HyperBotSecretRequest.optional().catch(undefined),
   templateOffers: z.array(HyperBotTemplateOffer).max(128).optional().catch(undefined),
   runEnd: z.strictObject({ cause: z.enum(HYPER_BOTS_RUN_END_CAUSES) }).optional().catch(undefined),
+  fileChecks: z.array(z.strictObject({
+    name: z.string().max(260), digest: z.string().max(128), projectId: z.string().max(128).optional(),
+    faults: z.array(z.strictObject({ code: z.string().max(40), block: z.string().max(20).optional(), text: z.string().max(160).optional(), value: z.string().max(160).optional() })).max(20),
+    more: Count, designSource: z.string().max(260).optional(), unchecked: z.literal(true).optional(), framedLeft: Count.optional(),
+  })).max(HYPER_BOTS_FILE_CHECKS_MAX).optional().catch(undefined),
+  botDraft: z.string().max(HYPER_BOT_PROMPT_LIMIT).optional().catch(undefined),
   uploadKey: z.string().optional(),
   localReplyBy: z.uuid().optional().catch(undefined),
 });
@@ -734,6 +741,7 @@ export class HyperBotsStore {
         ...(input.secretRequest && { secretRequest: copy(input.secretRequest) }),
         ...(input.templateOffers?.length && { templateOffers: copy(input.templateOffers) }),
         ...(input.runEnd && { runEnd: copy(input.runEnd) }),
+        ...(input.fileChecks?.length && { fileChecks: copy(input.fileChecks) }), ...(input.botDraft && { botDraft: input.botDraft }),
         ...(input.openui && { openui: input.openui }), ...(input.interaction && { interaction: copy(input.interaction) }),
       };
       st.messages.push(m);

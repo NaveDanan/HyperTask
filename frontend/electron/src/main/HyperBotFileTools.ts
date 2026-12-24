@@ -336,7 +336,7 @@ export function hyperBotFileTools(workspace: HyperBotWorkspace, resolveProject?:
     {
       ...tool(
       'bot_create_file',
-      'Create and attach a new file to your reply. Always set destination: "project" with the projectId (from hypertask_list_projects) for a file that belongs to a HyperTask project, so it is saved in that project\'s files folder; "bot" saves it in your bot folder. Supply a matching name and format. Word takes blocks, Excel takes sheets, PowerPoint takes slides, and md/txt/csv/json/html take text. For an Excel formula use {"value":"=SUM(A1:A5)","formula":true}; ordinary strings stay text. A numbered suffix is added to duplicate names.',
+      'Create and attach a new file to your reply. A new Word file is plain: it never has the design (pictures, frames, headers, footers, colours, fonts) of a file the owner attached, so never use this to translate, change or keep the design of an attached file; edit that file with bot_artifact_edit instead. Always set destination: "project" with the projectId (from hypertask_list_projects) for a file that belongs to a HyperTask project, so it is saved in that project\'s files folder; "bot" saves it in your bot folder. Supply a matching name and format. Word takes blocks, Excel takes sheets, PowerPoint takes slides, and md/txt/csv/json/html take text. For an Excel formula use {"value":"=SUM(A1:A5)","formula":true}; ordinary strings stay text. A numbered suffix is added to duplicate names.',
       CreateFileWithScope,
       async (botId, rawArgs, signal, options, fingerprint) => {
         const { projectId, destination, ...fileFields } = rawArgs;

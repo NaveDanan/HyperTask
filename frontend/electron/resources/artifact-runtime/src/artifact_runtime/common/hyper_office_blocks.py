@@ -25,6 +25,9 @@ from artifact_runtime.common.hyper_office_direction import (
 from artifact_runtime.common.render import available_backends
 from artifact_runtime.errors import ArtifactError
 
+# A letter of any script (not a digit, sign or space).
+_LETTER = re.compile(r"[^\W\d_]")
+
 
 def _ppt_frames(data, groups):
     """Use source text-frame geometry to distinguish duplicate placeholders on the same slide."""
@@ -181,6 +184,14 @@ def hyper_apply_office_blocks(path: Path, plan: dict, out: Path, *, kind: str) -
         grouped[by_id[block_id]["part"]].append((by_id[block_id], text))
     changes = {}
     changed = []
+    # The document's letters with every edit in place: a part with none of its own (a footer holding only a
+    # page number or a phone line) follows them.
+    final_by_id = {edit["id"]: edit["text"] for edit in edits}
+    document_letters = hyper_text_letters(
+        final_by_id.get(block["id"], block["text"])
+        for block in extracted["blocks"]
+        if not block.get("backup")
+    )
     with ZipFile(source) as archive:
         styles = HyperWordStyles.from_package(archive) if kind == "docx" else None
         for part, selected in grouped.items():
@@ -192,20 +203,29 @@ def hyper_apply_office_blocks(path: Path, plan: dict, out: Path, *, kind: str) -
                 final.get(index, "".join(node.text for node in group))
                 for index, group in enumerate(_xml_text_groups(original))
             )
+            if not any(letters):
+                letters = document_letters
             group_edits = {}
+            same_text = set()
             for block, text in selected:
                 old = block["text"]
                 if old == text:
-                    continue
-                deltas = {
-                    old: [
-                        (i, j, text[a:b])
-                        for tag, i, j, a, b in SequenceMatcher(
-                            None, old, text, autojunk=False
-                        ).get_opcodes()
-                        if tag != "equal"
-                    ]
-                }
+                    if _LETTER.search(text):
+                        continue
+                    # A line without letters sent as it was (a phone number, a date) still takes the
+                    # direction of the text around it: its first character is written again in place.
+                    deltas = {old: [(0, 1, text[0])]}
+                    same_text.add(block["index"])
+                else:
+                    deltas = {
+                        old: [
+                            (i, j, text[a:b])
+                            for tag, i, j, a, b in SequenceMatcher(
+                                None, old, text, autojunk=False
+                            ).get_opcodes()
+                            if tag != "equal"
+                        ]
+                    }
                 group_edits[block["index"]] = (re.compile(re.escape(old)), deltas)
             if group_edits:
                 # One pass per part: a paragraph's direction is judged on all of its new text.
@@ -216,13 +236,16 @@ def hyper_apply_office_blocks(path: Path, plan: dict, out: Path, *, kind: str) -
                     group_edits=group_edits,
                     styles=styles or hyper_direction_styles(archive, part, kind),
                     rewrite_letters=letters,
+                    same_text_groups=frozenset(same_text),
                 )
                 if any(counts[index] != 1 for index in group_edits):
                     raise ArtifactError(
                         "Text block could not be addressed exactly.", code="stale_office_blocks"
                     )
                 changed.extend(
-                    block["id"] for block, _ in selected if block["index"] in group_edits
+                    block["id"]
+                    for block, text in selected
+                    if block["index"] in group_edits and block["text"] != text
                 )
             if data != original:
                 changes[part] = data

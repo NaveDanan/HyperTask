@@ -197,10 +197,12 @@ def _replace_xml(
     group_edits: dict[int, tuple[re.Pattern[str], dict]] | None = None,
     styles=None,
     rewrite_letters: tuple[int, int] | None = None,
+    same_text_groups: frozenset[int] = frozenset(),
 ):
     """Replace text in one part. Hebrew is written right-to-left with Hebrew proofing; `styles`
     (HyperWordStyles) resolves inherited Word formatting for that; `rewrite_letters` is passed to
-    hyper_direction_patches.
+    hyper_direction_patches. Groups in `same_text_groups` are written again with the same text, so
+    their paragraphs' direction is judged like that of any written line.
 
     `group_edits` maps text group indexes to their own (pattern, deltas) and limits the edit to
     those groups; counts are then keyed by group index. All edits of one part go through one
@@ -250,7 +252,9 @@ def _replace_xml(
                     updates[last] = suffix
                     marks[last] = suffix_marks
         for index, node in enumerate(nodes):
-            if updates[index] != node.text:
+            if updates[index] != node.text or (
+                group_index in same_text_groups and any(marks[index])
+            ):
                 changed[id(node)] = (node, updates[index], marks[index])
     patches, handled = hyper_direction_patches(
         data, changed, styles, _text_payload, rewrite_letters=rewrite_letters

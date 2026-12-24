@@ -4,6 +4,8 @@
 import { createHash } from 'node:crypto';
 import { hyperOfficeReplaceSummary, hyperRewriteOffice } from './HyperOfficeRewrite';
 import { hyperWordReview } from './HyperWordReview';
+import { hyperBotLinePage, type HyperBotOfficeLine } from './HyperBotWordIntent';
+import { hyperAgentEscapeJson } from './HyperAgentOutput';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -323,10 +325,12 @@ const InspectArgs = z.strictObject({
     .describe('extract only: character offset into the extracted text. A long extraction comes in parts; pass the nextOffset of the previous result (with the same name or templateId, and pages) to read the next part.'),
   maxChars: z.int().min(1_000).max(HYPER_BOTS_TEXT_PART_MAX).optional()
     .describe(`extract only: largest part of the extracted text to return (default and maximum ${HYPER_BOTS_TEXT_PART_MAX} characters).`),
+  lineOffset: z.int().min(0).max(100_000).optional()
+    .describe('extract of a Word or PowerPoint file only: where its list of lines with ids starts. Pass the nextLineOffset of the previous result to get the next lines.'),
   ...HyperBotScopeFields,
 }).superRefine((args, ctx) => {
-  if (args.action !== 'extract' && (args.offset !== undefined || args.maxChars !== undefined)) {
-    ctx.addIssue({ code: 'custom', path: ['offset'], message: 'offset and maxChars apply to action "extract" only.' });
+  if (args.action !== 'extract' && (args.offset !== undefined || args.maxChars !== undefined || args.lineOffset !== undefined)) {
+    ctx.addIssue({ code: 'custom', path: ['offset'], message: 'offset, maxChars and lineOffset apply to action "extract" only.' });
   }
   if ((args.name === undefined) === (args.templateId === undefined)) {
     ctx.addIssue({ code: 'custom', path: ['name'], message: 'Pass name (a file) or templateId (a saved template), exactly one.' });
@@ -464,7 +468,7 @@ function unmatchedReplacements(replacements: Record<string, string> | undefined,
 
 /** One line of a Word or PowerPoint file as the runtime's `blocks` command numbers it; `apply-blocks` takes the same ids. */
 /** `backup` marks Word's hidden copy of a text box (mc:Fallback); `backupId` is the hidden copy of a shown line. */
-type OfficeLine = { id: string; part: string; text: string; body: boolean; backup: boolean; backupId?: string };
+type OfficeLine = HyperBotOfficeLine;
 const LINE_LIST_LIMIT = 30;
 const LINE_ID_LIMIT = 50;
 
@@ -478,6 +482,32 @@ async function readOfficeLines(bridge: HyperArtifactBridge, format: SavedEditFor
       ? [{ id: block.id, part: block.part, text: block.text, body: block.body === true, backup: block.backup === true,
         ...(typeof block.backup_id === 'string' && { backupId: block.backup_id }) }] : []);
   return { ok: true as const, lines, sourceSha256: typeof read.data.source_sha256 === 'string' ? read.data.source_sha256 : '' };
+}
+
+/**
+ * Reads the numbered lines of a Word or PowerPoint file in a files folder (an attached file only with the digest it was
+ * attached with), by the command that applies line edits; null when it cannot be read. HyperBotsRuntime uses it to list
+ * the lines in a refusal and to check a translated file. It changes nothing, so it needs no approval.
+ */
+export function hyperBotOfficeLines(workspace: HyperBotWorkspace, bridge: HyperArtifactBridge) {
+  return async (file: { scope: HyperBotFileScope; name: string; digest?: string }, signal: AbortSignal): Promise<OfficeLine[] | null> => {
+    const format = hyperBotFileExtension(file.name);
+    if (!isSavedEditFormat(format)) return null;
+    const stagingDir = makeStagingDir();
+    try {
+      const bytes = workspace.readInScope(file.scope, file.name, file.digest);
+      await validateInput(file.name, bytes, signal);
+      const staged = path.join(stagingDir, `lines.${format}`);
+      fs.writeFileSync(staged, bytes, { mode: 0o600 });
+      const read = await readOfficeLines(bridge, format, staged, stagingDir, signal);
+      return read.ok ? read.lines : null;
+    } catch {
+      signal.throwIfAborted();
+      return null;
+    } finally {
+      try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch { /* best-effort cleanup */ }
+    }
+  };
 }
 
 /**
@@ -509,7 +539,7 @@ async function applyLineEdits(bridge: HyperArtifactBridge, format: SavedEditForm
   const byId = new Map(read.lines.map(line => [line.id, line]));
   const unknown = edits.filter(line => !byId.has(line.id)).map(line => line.id);
   if (unknown.length) {
-    throw new HyperBotsToolError('refused', `The original has no line ${unknown.slice(0, 5).join(', ')}${unknown.length > 5 ? ` and ${unknown.length - 5} more` : ''} (its lines are b1 to b${read.lines.length}), so nothing was saved. Call bot_artifact_inspect with action "extract" on the same source and take the ids from repeatedLines.`);
+    throw new HyperBotsToolError('refused', `The original has no line ${unknown.slice(0, 5).join(', ')}${unknown.length > 5 ? ` and ${unknown.length - 5} more` : ''} (its lines are b1 to b${read.lines.length}), so nothing was saved. Call bot_artifact_inspect with action "extract" on the same source and take the ids from its lines.`);
   }
   // The approval card shows the parts as the limit of the whole edit, so a line elsewhere is refused.
   const outside = parts ? edits.filter(line => !parts.includes(byId.get(line.id)!.part)) : [];
@@ -564,6 +594,9 @@ function keysOnSeveralLines(replacements: Record<string, string>, counts: unknow
 }
 
 const SEVERAL_LINES_NOTE = 'Each text in sameTextOnSeveralLines was changed on every listed line. If those lines need different texts, edit the original again with edits: [{id, text}] for those lines instead of that replacement.';
+const LINES_NOTE = 'lines lists every line of the file with its id, in file order, including headers, footers and text boxes; Word\'s hidden backup copies of text boxes are left out (each follows its shown line). To change, fill or translate the file while keeping its design, call bot_artifact_edit with action "replace", the same file as inputName and edits: [{id, text}], one entry for each line that changes. A line with more is longer than shown: the text part holds all of it.';
+/** An extract with numbered lines stays below this size, leaving room in the stored result for its source fields. */
+const EXTRACT_WITH_LINES_BUDGET = 18_500;
 const REPEATED_LINES_NOTE = 'These lines appear more than once; ids follow the order of the text above. Hidden backup copies Word keeps of text boxes are left out: each follows its shown line. A replacement key changes every copy the same way. To give copies different texts, call bot_artifact_edit with action "replace" and edits: [{id, text}], one entry per copy.';
 
 function defaultOutputName(args: EditArgsValue): string {
@@ -1419,12 +1452,25 @@ export function hyperBotArtifactTools(
                 : sanitizePaths(res.data, stagingDir);
           // Identical lines (two "PHONE NUMBER" lines) cannot get different texts from one replacement key: give each
           // copy its id for bot_artifact_edit edits. Read only when the text repeats a line, by the command that applies them.
+          // Every shown line gets its id too (headers, footers, text boxes, signatures and digits-only lines), so each can
+          // be set with bot_artifact_edit edits: a translation that keeps the design changes every line by id.
           if (args.action === 'extract' && isSavedEditFormat(ext) && payload && typeof res.data.text === 'string') {
-            const textLines = res.data.text.split('\n').filter(line => line.trim() && !/^===== .+ =====$/.test(line));
-            if (new Set(textLines).size < textLines.length) {
-              const read = await readOfficeLines(bridge, ext, staged, stagingDir, signal);
-              const repeated = read.ok ? repeatedLines(read.lines) : [];
+            const read = await readOfficeLines(bridge, ext, staged, stagingDir, signal);
+            if (read.ok && read.lines.some(line => line.text.trim() && !line.backup)) {
+              const page = hyperBotLinePage(read.lines, args.lineOffset ?? 0);
+              Object.assign(payload, { lines: page.lines, lineCount: page.total, nextLineOffset: page.nextLineOffset,
+                linesNote: LINES_NOTE + (page.nextLineOffset === null ? '' : ` More lines follow: call again with action "extract", ${again} and lineOffset: ${page.nextLineOffset}.`) });
+              const textLines = res.data.text.split('\n').filter(line => line.trim() && !/^===== .+ =====$/.test(line));
+              const repeated = new Set(textLines).size < textLines.length ? repeatedLines(read.lines) : [];
               if (repeated.length) Object.assign(payload, { repeatedLines: repeated, repeatedLinesNote: REPEATED_LINES_NOTE });
+              // The text part gives way to the numbered lines, so the stored result (HyperAgentOutput MAX_RESULT) is never
+              // shortened past a line: its nextOffset then says where the text continues, as for any shorter part.
+              const size = () => hyperAgentEscapeJson(JSON.stringify(payload)).length;
+              for (let maxChars = args.maxChars ?? HYPER_BOTS_TEXT_PART_MAX; size() > EXTRACT_WITH_LINES_BUDGET && maxChars > 500;) {
+                maxChars = Math.max(500, Math.floor(maxChars * 0.7));
+                Object.assign(payload, extractPart(sanitizePaths(res.data, stagingDir), args.offset ?? 0, maxChars, again));
+              }
+              if (size() > EXTRACT_WITH_LINES_BUDGET) delete (payload as Record<string, unknown>).repeatedLines;
             }
           }
 

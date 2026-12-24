@@ -50,6 +50,14 @@ export interface HyperWordReviewReceipt {
   more: number;
   /** Why the file check could not run. */
   reason?: string;
+  /** The design comparison with the attached original the file was made from (HyperWordDesign): what it lost, if anything. */
+  /** `sources`: every original a merge was compared with (it must keep all of each), when there were several. */
+  design?: { source: string; lost: string[]; sources?: string[] };
+  /**
+   * A translation: its language, the ids of lines still in the other language (the first HYPER_WORD_NOT_DONE_IDS) and
+   * how many there are.
+   */
+  translation?: { language: 'he' | 'en'; notDone: string[]; notDoneCount?: number };
   /** What the model should do with this result. */
   nextStep?: string;
 }
@@ -80,6 +88,58 @@ function nextStep(receipt: Omit<HyperWordReviewReceipt, 'nextStep'>): string {
     return 'The file was saved and is marked for the owner\'s review. Tell the owner which lines to look at; do not edit the file again for these items.';
   }
   return 'The file reads cleanly. This checks how it is written, not its wording or meaning.';
+}
+
+/** At most this many untranslated line ids are kept on a receipt; notDoneCount has them all. */
+export const HYPER_WORD_NOT_DONE_IDS = 40;
+
+/**
+ * A receipt with HyperTask's own checks of a file made from an attached original added: the design comparison and, for
+ * a translation, the lines still in the other language. Their findings are faults and come first. `receipt` is the
+ * edit's review, or undefined for a newly created file (which then gets a receipt only for these checks).
+ */
+export function hyperWordReviewWith(receipt: HyperWordReviewReceipt | undefined, sha256: string, added: {
+  findings: HyperWordReviewFinding[];
+  design?: HyperWordReviewReceipt['design'];
+  translation?: HyperWordReviewReceipt['translation'];
+}): HyperWordReviewReceipt {
+  const base = receipt ?? {
+    version: 1 as const, status: 'checked' as const, sha256,
+    checks: { request: 'not_checked', file: 'checked', pages: 'not_checked' } as Record<HyperWordReviewCheck, HyperWordReviewStatus>,
+    counts: { fault: 0, unsure: 0, note: 0 }, findings: [], more: 0,
+  };
+  const found = added.findings.filter(finding => finding.level === 'fault');
+  const all = [...found, ...base.findings];
+  const kept = all.slice(0, HYPER_WORD_REVIEW_MAX_FINDINGS);
+  const checks = found.length ? { ...base.checks, file: 'needs_review' as const } : base.checks;
+  const next = {
+    version: 1 as const, sha256: base.sha256, checks, status: overall(checks),
+    counts: { ...base.counts, fault: base.counts.fault + found.length },
+    findings: kept, more: base.more + all.length - kept.length,
+    ...(base.reason && checks.file === 'not_checked' && { reason: base.reason }),
+    ...(added.design && { design: added.design }),
+    ...(added.translation && { translation: added.translation }),
+  };
+  const lostDesign = Boolean(added.design?.lost.length);
+  const untranslated = Boolean(added.translation?.notDone.length);
+  return { ...next, nextStep: lostDesign
+    ? 'This file lost parts of the original\'s design (design_missing findings). It is delivered marked as faulty. Do not say the design was kept; tell the owner what is missing. To keep the design, edit the attached original with bot_artifact_edit action "replace" and edits by line id.'
+    : untranslated
+      ? `${added.translation!.notDoneCount ?? added.translation!.notDone.length} lines are still in the original language, so the translation is not done: ${added.translation!.notDone.slice(0, 20).join(', ')}. Translate them with one more bot_artifact_edit action "replace" on this saved file, edits by these ids, under a new outputName. Do not say the whole file was translated.`
+      : nextStep(next) };
+}
+
+/**
+ * The receipt with the faults `ease` picks turned into items for the owner to look at (unsure): a blank the owner said
+ * to leave as it is is not a fault of the file.
+ */
+export function hyperWordReviewEased(receipt: HyperWordReviewReceipt, ease: (finding: HyperWordReviewFinding) => boolean): HyperWordReviewReceipt {
+  const eased = receipt.findings.filter(finding => finding.level === 'fault' && ease(finding)).length;
+  if (!eased) return receipt;
+  const findings = receipt.findings.map(finding => finding.level === 'fault' && ease(finding) ? { ...finding, level: 'unsure' as const } : finding);
+  const faults = Math.max(0, receipt.counts.fault - eased);
+  const next = { ...receipt, findings, counts: { ...receipt.counts, fault: faults, unsure: receipt.counts.unsure + eased } };
+  return { ...next, nextStep: nextStep(next) };
 }
 
 /** A receipt for a file whose review did not run: the file is still saved, marked "not checked". */
