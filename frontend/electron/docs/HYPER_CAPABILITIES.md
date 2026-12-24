@@ -5,7 +5,8 @@ frame that an app may do goes through a **capability**: a small, self-contained 
 contract, implements them in the main process, and exposes them to app code through the `hyper` SDK. A shared core,
 the **capability host**, does everything a capability should not repeat: sessions, permission questions, stored
 answers, recent-click checks, draft and preview rules, time limits, cancellation, moving bytes, Save app / Cancel /
-Delete, and account changes.
+Delete, and account changes. The frame itself never reaches the network, but an app the person allows to reach a web
+address can send data there through the internet capability (section 11).
 
 This document is the contract for writing a capability. Paths are under `frontend/electron/`.
 
@@ -248,6 +249,32 @@ at a time per app, with buttons that ignore clicks for the first 600 ms.
 | ai | `ai.run {prompt, input?, shape?, images?}` -> text, or a value in `shape` with one repair turn; `useAI`. Only through the model set up in Settings → Connections → AI endpoint. Asked once per app and endpoint host (grant `ai:<host>`, so a new endpoint asks again); the card names the host and says when it is this computer. Every request needs a click in the app within 10 minutes; draft runs, preview refuses. Text streams as progress data (not with images). Images are redrawn in the frame at 1024 px as JPEG; main accepts only JPEG or PNG, typed by their bytes, and never a file inside `input`; the SDK checks the shape and refuses files, canvases and bytes in `input` before sending, as a finding for the checkers. Limits: 1 MiB of JSON per request (the character limits in any script), 30 requests per 10 minutes, 300 and 2 million characters a day per app (`<account>/ai-usage.json`), 2 at once, 180 s. Errors `modelUnavailable modelBusy modelFailed budget budgetToday noVision unsupportedImage badReply emptyReply refused` |
 | reminders | `remind.set`, `remind.list`, `remind.cancel`, `useReminders`; notifications while HyperTask runs (none after Quit; missed ones are reported at the next start) |
 | data | `data.read`, `data.write` over HyperTask tasks, events, projects and contacts; each write is confirmed |
-| internet | `net.fetch` through a broker: one origin at a time, asked once per origin |
+| internet | `net.fetch {url, method, headers?, body?}` -> `{ok, status, type, text}`, made by main for the app; SDK `request(url, options)` -> `{ok, status, type, text, json}` or null. Asked once per exact origin; refused in draft and preview. See below |
 
 Each capability states its limits, error codes and panel rows in its contract and SDK file.
+
+### Internet
+
+An app the person allows to reach an address can send that address anything it was given: what the person typed,
+its saved data and files, and any HyperTask data it can read. The question says so every time. There is no
+administrator switch to turn the capability off.
+
+- **Asking.** Grant `net:<origin>`, asked once per exact origin (scheme, host and port) after a recent click. The card
+  shows the origin and where it is: an address is placed on the public internet or the organisation's network at
+  once; a name is placed at its first connection, because nothing is looked up before the person agrees (a looked-up
+  name could carry data out unasked).
+- **Before sending.** Only `http` and `https`, no user name or password in the URL, never `localhost`, a vendor host
+  (`src/shared/self-hosted-policy.ts`) or a host in `services.reservedHosts()`. Plain `http` only on the
+  organisation's network.
+- **While connecting.** Every address the connection would use is checked as it connects, so a name cannot be pointed
+  elsewhere after the check: never this computer, link-local (cloud metadata) or multicast; never an address of a
+  vendor or reserved host; all on one network; and the network the origin was first reached on, kept in
+  `<app.dir>/internet.json` and forgotten when access is removed.
+- **The request.** `GET` or `POST`; only `Accept`, `Accept-Language`, `Content-Type`, `Authorization` and `X-Api-Key`
+  pass. No redirects are followed (a 3xx answer comes back as it is) and no cookies are kept. Node's https with
+  Node's and the system's trusted authorities, so an organisation's own authority works; system proxies are not used.
+- **Limits.** Body 256 KB, answer 2 MB after decompression, 20 s, 60 requests per 10 minutes per app, 4 at once.
+  Errors `blocked`, `unreachable`, `budget`, and the core `tooLarge`.
+- **Access panel.** Each origin is listed from the grants, with where it was reached. Remove access ends its running
+  requests and asks again next time.
+- **Checkers.** The rehearsal mock answers null, as the app gets while it is built or edited.

@@ -338,17 +338,17 @@ Beyond the document store above, apps get files, a database, documents and the a
 | AI | text, structured JSON and image input through the configured model | ask once per app |
 | Reminders | schedule a notification while HyperTask is running | ask once per app |
 | HyperTask data | read tasks, calendar, projects and contacts; write tasks and events | read: ask once per app; write: confirm each batch |
-| Internet | fetch brokered by the main process | approve each host; the prompt says plainly when the app can also read data or files |
+| Internet | GET and POST requests to a web address, made by the main process for the app (`request`) | ask once per exact origin; the question always says the app can send anything it was given there |
 
 Grants belong to the app id, survive revisions, are listed and revocable in the app's access panel, and are removed with the app. The host draws the question above the frame, so an app cannot cover it.
 
 Defaults:
-- Files: 1 GB per file; 500 MB per app, 5 GB after one approval. Apps cannot save `.svg` or `.html` to the computer. App files and databases stay on this computer and are not synced or backed up. Deleting an app offers to save its files first.
-- Preview and unsaved drafts: model calls and data reads need consent for that session; writes are simulated.
+- Files: 1 GB per file; 500 MB per app, 5 GB after one approval. Apps cannot save `.svg` or `.html` to the computer. App files and databases stay on this computer and are not synced or backed up; an app allowed to reach a web address can send them there. Deleting an app offers to save its files first.
+- Preview and unsaved drafts: model calls and data reads need consent for that session; writes are simulated; internet requests are refused.
 - Contacts expose name, work email, work phone, company, job title and department.
 - AI budget per app: 30 calls per 10 minutes, 300 per day, 2 at once.
 - Reminders do not fire after Quit.
-- Internet: hosts refused by `src/shared/self-hosted-policy.ts` stay refused.
+- Internet: https unless on the organisation's network; never this computer, link-local or multicast addresses, the configured model endpoint, HyperCloud, or hosts refused by `src/shared/self-hosted-policy.ts`; no redirects or cookies; 2 MB answers, 20 s, 60 requests per 10 minutes per app. System proxies are not used. There is no administrator switch to turn it off.
 
 ### Professional acceptance
 

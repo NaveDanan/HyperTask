@@ -2,7 +2,18 @@
   "hyperApps": {
     "cap": {
       "internet": {
-        "name": "Internet"
+        "name": "Internet",
+        "ask": "Reach a web address?",
+        "address": "Address",
+        "public": "On the public internet.",
+        "internal": "On your organization’s network.",
+        "unplaced": "HyperTask checks whether this address is on the public internet or on your organization’s network when it first connects, and refuses it if that changes later.",
+        "plain": "Not encrypted (http): allowed only on your organization’s network.",
+        "warning": "The app can send anything it was given to this address: what you typed into it, its saved data and files, and any HyperTask data it can read.",
+        "allow": "Allow this address",
+        "grant": "Reach {origin}",
+        "placedPublic": "Public internet: {origin}",
+        "placedInternal": "Your organization’s network: {origin}"
       }
     }
   }
