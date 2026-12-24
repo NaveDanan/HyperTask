@@ -553,3 +553,29 @@ def test_a_widely_spaced_own_separator_wins_over_a_closer_neighbouring_cells():
     boxes = _block_locations(blocks, [page], {}, {})
     assert sorted(boxes["b1"]["char_indices"]) == [0, 9]
     assert sorted(boxes["b2"]["char_indices"]) == [14, 15, 16, 17, 18, 19]
+
+
+def test_the_same_separator_at_both_ends_is_claimed_once_each():
+    from artifact_runtime.common.hyper_office_layout import _block_locations
+
+    chars = [["|", 50, 20, 53, 32, "F", 12], [" ", 53, 20, 56, 32, "F", 12],
+             ["A", 57, 20, 64, 32, "F", 12], [" ", 64, 20, 67, 32, "F", 12],
+             ["|", 68, 20, 71, 32, "F", 12]]
+    word = {"text": "A", "norm": "a", "x0": 57, "x1": 64, "top": 20, "bottom": 32, "char_indices": [2]}
+    page = {"page": 1, "words": [word], "flow_words": [], "characters": chars}
+    box = _block_locations([{"id": "b1", "part": "p", "text": "| A |"}], [page], {}, {})["b1"]
+    assert sorted(box["char_indices"]) == [0, 2, 4]
+
+
+def test_a_separator_only_placeholder_is_found_in_its_own_shape_frame():
+    from artifact_runtime.common.hyper_office_layout import _block_locations
+
+    # The lower shape's "____" comes first in PDF order.
+    chars = [["_", 50 + i * 6, 200, 56 + i * 6, 212, "F", 12] for i in range(4)]
+    chars += [["_", 50 + i * 6, 40, 56 + i * 6, 52, "F", 12] for i in range(4)]
+    page = {"page": 1, "words": [], "flow_words": [], "characters": chars}
+    blocks = [{"id": "upper", "part": "ppt/slides/slide1.xml", "text": "____", "frame": [40, 35, 200, 60]},
+              {"id": "lower", "part": "ppt/slides/slide1.xml", "text": "____", "frame": [40, 195, 200, 220]}]
+    boxes = _block_locations(blocks, [page], {}, {})
+    assert boxes["upper"]["char_indices"] == [4, 5, 6, 7]
+    assert boxes["lower"]["char_indices"] == [0, 1, 2, 3]

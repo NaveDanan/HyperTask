@@ -320,17 +320,28 @@ def _same_line(a, b):
     return overlap > 0.5 * min(a[4] - a[2], b[4] - b[2])
 
 
-def _locate_symbols(text, pages, page_index, claimed):
+def _locate_symbols(text, pages, page_index, claimed, frame=None):
     # A paragraph of only separators ("________") has no word to align. Match
     # its literal glyphs as one unclaimed run on one line, in document order.
     target = [c for c in text if not c.isspace()]
     if not target or not all(map(_symbol, target)):
         return None
+    inside = None
+    if frame is not None:
+        # Like _locate: prefer the occurrence within this shape's frame.
+        left, top, right, bottom = frame
+        lower = max(bottom + 12, top + (bottom - top) * 3)
+
+        def inside(c):
+            return left - 3 <= (c[1] + c[3]) / 2 <= right + 3 and top - 8 <= c[4] <= lower
+
     for page in pages:
         if page_index is not None and page["page"] != page_index:
             continue
         chars, used = page.get("characters", []), claimed[page["page"]]
         for start in range(len(chars)):
+            if inside is not None and not inside(chars[start]):
+                continue
             run, i = [], start
             while i < len(chars) and len(run) < len(target):
                 if chars[i][0].strip():
@@ -357,6 +368,8 @@ def _locate_symbols(text, pages, page_index, claimed):
                     "baseline": max(c[4] for c in glyphs),
                     "char_indices": run,
                 }
+    if frame is not None:
+        return _locate_symbols(text, pages, page_index, claimed)
     return None
 
 
@@ -384,18 +397,21 @@ def _claim_own_symbols(text, chars, indices, claimed):
         char = chars[i]
         if (
             i in claimed
+            or i in own
             or not missing[char[0]]
             or not wanted[char[0]]
             or not any(_same_line(char, chars[a]) for a in anchors)
         ):
             return False
         indices.append(i)
+        own.add(i)
         missing[char[0]] -= 1
         wanted[char[0]] -= 1
         return True
 
     # An inner mark can wrap to either neighbouring glyph's line.
-    previous, own = owned[0], set(owned)
+    own = set(owned)
+    previous = owned[0]
     for i in range(owned[0] + 1, owned[-1]):
         if i in own:
             previous = i
@@ -460,7 +476,9 @@ def _block_locations(blocks, pages, page_map, edits):
             claimed[box["page"]].update(box["char_indices"])
         locations[block["id"]] = box
     for block, text in symbol_only:
-        box = _locate_symbols(text, pages, page_map.get(block["part"]), claimed)
+        box = _locate_symbols(
+            text, pages, page_map.get(block["part"]), claimed, block.get("frame")
+        )
         if box:
             claimed[box["page"]].update(box["char_indices"])
         locations[block["id"]] = box
