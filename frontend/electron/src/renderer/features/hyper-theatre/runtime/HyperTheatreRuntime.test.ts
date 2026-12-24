@@ -344,22 +344,18 @@ it('submits once through requestSubmit and shows a zero total on an all-zero don
   expect(host().querySelector('.hy-chart__total')!.textContent).toBe('0');
 });
 
-it('refuses a database table name in a key-value hook, even when it is built at run time', async () => {
-  bridge({ 'db:books': [] });
-  const errors: string[] = [];
+it('still reads what an app saved under a db: name through a key-value hook', async () => {
+  bridge({ 'db:preferences': { dark: true }, 'db:books': [{ id: 'a', createdAt: 1, title: 'Old' }] });
   app((_require, _React, jsx, hyper) => function App() {
-    const key = ['db', 'books'].join(':');
-    for (const hook of [hyper.useCollection, hyper.useStored]) {
-      try { hook(key); } catch (error) { errors.push((error as Error).message); }
-    }
+    [win.prefs] = hyper.useStored('db:preferences', {});
+    win.books = hyper.useCollection('db:books');
     return jsx('p', { children: 'ok' });
   });
-  win.__hyperBoot(boot([]));
+  win.__hyperBoot(boot(['db:preferences', 'db:books']));
   await win.__hyperMount();
-  expect(errors.slice(0, 2)).toEqual([
-    "\"db:books\" is the saved name of useTable('books'). Read it with useTable('books', { fields }), not useCollection.",
-    "\"db:books\" is the saved name of useTable('books'). Read it with useTable('books', { fields }), not useStored.",
-  ]);
+  await settle();
+  expect(win.prefs).toEqual({ dark: true });
+  expect(win.books.items.map((book: { title: string }) => book.title)).toEqual(['Old']);
 });
 
 it('saves a collection under a long key without a backup key past the bridge limit', async () => {

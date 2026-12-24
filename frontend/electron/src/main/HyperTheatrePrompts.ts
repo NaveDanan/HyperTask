@@ -88,7 +88,7 @@ export default function App() {
               <Row gap={2}><span className="text-muted">{format.date(book.finished)}</span><Button variant="ghost" size="sm" icon="pencil" aria-label="Edit" onClick={() => setEditing(book.id)} /></Row>
             </Row>
           </Card>
-        ))}{books.total > 20 && <Row justify="between"><Button variant="ghost" disabled={page === 0} onClick={() => setPage(page - 1)}>Newer</Button><Button variant="ghost" disabled={(page + 1) * 20 >= books.total} onClick={() => setPage(page + 1)}>Older</Button></Row>}</Stack>
+        ))}{(page > 0 || books.total > 20) && <Row justify="between"><Button variant="ghost" disabled={page === 0} onClick={() => setPage(page - 1)}>Newer</Button><Button variant="ghost" disabled={(page + 1) * 20 >= books.total} onClick={() => setPage(page + 1)}>Older</Button></Row>}</Stack>
       )}
       <Dialog open={editing !== null} onOpenChange={open => { if (!open) setEditing(null); }} title={current ? 'Edit book' : 'New book'}>
         <BookForm key={editing ?? ''} book={current} onDelete={current ? async () => { if (await books.remove(current.id)) setEditing(null); } : undefined}
@@ -172,7 +172,7 @@ the new lines
 - Never add records in useEffect or on mount. Use seed only for starter items the person explicitly asked for. Never invent records, sample people, fake history or statistics: charts, totals and streaks come from saved items, and an empty app shows an inviting Empty state.
 - Forms: <form onSubmit={e => { e.preventDefault(); save(); }}> with <Button type="submit">. Validate before saving and keep what the person typed when it fails.
 - Every button and control does something real. Build each feature the person asked for completely, rather than many half features.
-- Icons: <Icon name="sprout" />, icon="plus" on Button, Stat, Empty and tabs, or named imports from lucide-react. Names are Lucide icon names in kebab-case (trash-2, calendar-days, chart-column); an unknown name draws the closest icon and comes back as a warning. No emoji as icons.
+- Icons: <Icon name="sprout" />, icon="plus" on Button, Stat, Empty and tabs, or named imports from lucide-react. Names are Lucide icon names in kebab-case (trash-2, calendar-days, chart-column). A misspelled name written on Icon, Button, Stat or Empty draws the closest icon and comes back as a warning; any other unknown name draws a dashed circle. No emoji as icons.
 - These components ignore children and take their content through props: ${[...HYPER_THEATRE_CHILDLESS].join(', ')}. The others in the hyper module show their children.
 - Types are erased, not checked. The hyper module's types: import type { HyperFile } from 'hyper'.
 - Give list items a stable key (the record id).
@@ -227,7 +227,7 @@ export interface HyperTheatreInputData {
 /** A saved key as the model writes it: `useTable('books')` for a database table (stored as 'db:books'), else the key and its hooks. */
 export function hyperTheatreKeyLabel(key: string, fields?: Record<string, string>) {
   const hook = Object.entries(hyperAppCapabilityKeys()).find(([, prefix]) => prefix && key.startsWith(prefix));
-  const named = Object.keys(fields ?? {}).length ? ` with fields ${Object.entries(fields!).map(([field, type]) => `${field} (${type})`).join(', ')}` : '';
+  const named = Object.keys(fields ?? {}).length ? ` with fields ${Object.entries(fields!).map(([field, type]) => `${json(field)} (${json(type)})`).join(', ')}` : '';
   return (hook ? `${hook[0]}(${json(key.slice(hook[1].length))})` : `useCollection or useStored(${json(key)})`) + named;
 }
 

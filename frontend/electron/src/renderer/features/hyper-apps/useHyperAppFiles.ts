@@ -94,7 +94,12 @@ export function useHyperAppFiles(scope: string, editing: boolean, savedApp: bool
     if (!loading) return;
     let live = true;
     void library(scope).then(collection => {
-      if (live) { setSaved(collection); setFiles(collection.files); }
+      // Snapshots saved before attachments were typed by name get today's type, as rehearsal gives them.
+      const typed = { ...collection, files: collection.files.map(file => {
+        const type = hyperAppAttachmentType(file.name);
+        return file.blob.type === type ? file : { ...file, blob: file.blob.slice(0, file.blob.size, type) };
+      }) };
+      if (live) { setSaved(typed); setFiles(typed.files); }
     }).catch(() => { if (live) setFailed(true); }).finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
   }, [scope, loading]);

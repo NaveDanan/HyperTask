@@ -11,7 +11,7 @@ export function mockLibrary() {
     queueMicrotask(() => { item.onsuccess(); complete?.(); });
     return item;
   }
-  function transaction() {
+  function transaction(_name: string, mode = 'readonly') {
     let aborted = false;
     const mutate = (next?: Record) => request(undefined, () => {
       if (!aborted) { current = next; tx.oncomplete(); }
@@ -19,7 +19,8 @@ export function mockLibrary() {
     const tx = {
       oncomplete: () => {}, onabort: () => {},
       abort() { aborted = true; tx.onabort(); },
-      objectStore: () => ({ get: () => request(current), put: mutate, delete: () => mutate() }),
+      // A read-only transaction completes after its read; a write one after its put or delete.
+      objectStore: () => ({ get: () => request(current, mode === 'readonly' ? () => tx.oncomplete() : undefined), put: mutate, delete: () => mutate() }),
     };
     return tx;
   }

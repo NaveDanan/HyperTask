@@ -90,6 +90,9 @@ function mergeSchema(...schemas: (HyperTheatreSchema | undefined)[]): HyperTheat
   return Object.keys(merged).length ? merged : undefined;
 }
 
+/** A saved field name or type, quoted as data: the app chose it, so it cannot end the framing around it. */
+const quoted = (value: string) => JSON.stringify(value).replaceAll('<', '\\u003c');
+
 /** Build or revise a version 3 app: draft, compile, rehearse, repair, polish, publish (docs/HYPER_THEATRE.md section 10). */
 export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperAppProgress, signal: AbortSignal, engine: HyperBotsEngine,
   checker?: HyperTheatreChecker, options: HyperTheatreBuildOptions = {}): Promise<HyperAppBuildResult> {
@@ -230,7 +233,7 @@ export async function buildHyperTheatre(input: HyperAppRequest, progress: HyperA
         for (const [key, fields] of Object.entries(previous?.schema ?? {})) {
           const now = result.schema[key];
           if (now && !key.startsWith('_')) for (const [field, type] of Object.entries(fields)) if (now[field] !== type)
-            result.warnings.push({ code: 'dropped-key', detail: `The app no longer reads the ${type} field "${field}" of ${hyperTheatreKeyLabel(key)}, where saved records keep their values. Keep it with the same name and type, unless the person asked to remove it.` });
+            result.warnings.push({ code: 'dropped-key', detail: `The app no longer reads the field ${quoted(field)} (${quoted(type)}) of ${hyperTheatreKeyLabel(key)}, where saved records keep their values. Keep it with the same name and type, unless the person asked to remove it.` });
         }
       }
     }

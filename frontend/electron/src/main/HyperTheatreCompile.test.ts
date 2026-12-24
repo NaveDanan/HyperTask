@@ -138,22 +138,39 @@ describe('hyperTheatreCompile', () => {
     expect(by(8)).toEqual([expect.objectContaining({ code: 'import', severity: 'error', message: `<Chip> is not defined: import it or declare it in App.tsx. 'hyper' has "Badge".` })]);
   });
 
-  it('refuses a database table read as a plain storage key', async () => {
-    const result = await compile({ 'App.tsx': "import { Stage, useCollection, useTable } from 'hyper';\nexport default function App() {\n  const a = useCollection('db:books');\n  const b = useTable('books', { fields: { title: 'text' } });\n  return <Stage>{a.items.length + b.rows.length}</Stage>;\n}\n" });
-    expect(result.diagnostics.filter(item => item.severity === 'error').map(item => `${item.line} ${item.message}`))
-      .toEqual([`3 "db:books" is the saved name of useTable('books'). Read it with useTable('books', { fields }), not useCollection.`]);
+  it('warns about a database table read through a key-value hook, and still compiles an app that saved data that way', async () => {
+    const result = await compile({ 'App.tsx': [
+      "import { Stage, useCollection, useTable } from 'hyper';",
+      "import * as H from 'hyper';",
+      "const other = { useStored: (key: string) => key };",
+      "function useStored(key: string) { return key; }",
+      "export default function App() {",
+      "  const a = useCollection('db:books');",
+      "  const b = useTable('books', { fields: { title: 'text' } });",
+      "  const c = H.useStored('db:preferences', {});",
+      "  other.useStored('db:mine'); useStored('db:mine');",
+      "  return <Stage>{a.items.length + b.rows.length + String(c)}</Stage>;",
+      "}",
+    ].join('\n') });
+    expect(result.ok).toBe(true);
+    expect(result.diagnostics.map(item => `${item.severity} ${item.line} ${item.message}`)).toEqual([
+      `warning 6 "db:books" is the saved name of useTable('books'). Read that table with useTable('books', { fields }), not useCollection.`,
+      `warning 8 "db:preferences" is the saved name of useTable('preferences'). Read that table with useTable('preferences', { fields }), not useStored.`,
+    ]);
+    // An older app's own data under such a key stays guarded.
+    expect(result.keys).toEqual(expect.arrayContaining(['db:books', 'db:preferences']));
   });
 
   it('warns about icon names Lucide lacks and children a component does not show, and accepts hyper types', async () => {
     const result = await compile({ 'App.tsx': [
       "import { Stage, Icon, Button, Stat, Card, Tabs, Empty, Card as Panel, Stat as Metric, type HyperFile } from 'hyper';",
-      "import { HyperFile as F2 } from 'hyper';",
+      "import { HyperFile as F2 } from 'hyper'; import * as H from 'hyper';",
       "const tabs = [{ id: 'a', label: 'A', icon: 'my-own-tag', content: <p>a</p> }];",
       "function Badge2({ icon }: { icon: string }) { return <span>{icon}</span>; }",
       "export default function App() {",
       "  return <Stage><Icon name=\"trash-2\" /><Icon name=\"recyle-bin\" /><Button icon=\"plus\">Add</Button><Empty title=\"x\" icon=\"calender\" /><Card>ok</Card>",
       "    <Stat label=\"Total\" value={1}>extra</Stat><Tabs tabs={tabs}> </Tabs><Stat label=\"a\" value={1}>{/* note */}</Stat>",
-      "    <Badge2 icon=\"pizza-slice-x\" /><Panel>shown</Panel><Metric label=\"b\" value={2}>lost</Metric></Stage>;",
+      "    <Badge2 icon=\"pizza-slice-x\" /><Panel>shown</Panel><Metric label=\"b\" value={2}>lost</Metric><Icon name={'bookmrk'} /><H.Stat label=\"c\" value={3}>gone</H.Stat><H.Button icon={`setings`}>x</H.Button></Stage>;",
       "}",
     ].join('\n') });
     const warnings = result.diagnostics.filter(item => item.severity === 'warning').map(item => `${item.line} ${item.message}`);
@@ -164,6 +181,9 @@ describe('hyperTheatreCompile', () => {
       expect.stringMatching(/^6 There is no icon "calender"; showing "calendar" instead\./),
       '7 <Stat> does not show children. Pass that content through its props (see Stat in the hyper module), or put it next to <Stat>.',
       '8 <Metric> does not show children. Pass that content through its props (see Stat in the hyper module), or put it next to <Stat>.',
+      expect.stringMatching(/^8 There is no icon "bookmrk"; showing "bookmark" instead\./),
+      '8 <H.Stat> does not show children. Pass that content through its props (see Stat in the hyper module), or put it next to <Stat>.',
+      expect.stringMatching(/^8 There is no icon "setings"; showing "settings" instead\./),
     ]);
     expect(result.icons['recyle-bin']).toBeDefined();
   });
