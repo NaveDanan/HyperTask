@@ -218,7 +218,7 @@ describe('hyperTheatreRehearse', () => {
     expect(stages[0]!.loads).toHaveLength(0); expect(stages[1]!.loads).toHaveLength(4);
   });
 
-  it('starts once more when the interaction check did not attach, and rehearses without clicks when it fails again', async () => {
+  it('starts once more when the interaction check did not attach, and still finishes the rehearsal when it fails again', async () => {
     const stages: FakeStage[] = [];
     const flaky = () => { const next = new FakeStage(stages.length ? {} : { interactive: false }); stages.push(next); return next; };
     expect((await hyperTheatreRehearse(app, compiled, new AbortController().signal, deps(new FakeStage(), { stage: flaky }))).blocking).toEqual([]);
