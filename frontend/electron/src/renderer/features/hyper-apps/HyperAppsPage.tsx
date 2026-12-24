@@ -180,6 +180,8 @@ function HyperAppStudio({ scope, workspaceId, initial, template, home, persist, 
   // Save app kept the code and files but not the rest (records, answers): Cancel would drop those, so it says so once first.
   const halfSaved = useRef(false);
   const [warned, setWarned] = useState(false);
+  // While Save app runs, Cancel and a second Save wait: either could end the edit halfway through.
+  const [saving, setSaving] = useState(false);
   const [access, showAccess] = useState(false);
   const capability = window.hypertask.hyperApps.capability;
   const lifecycle = async (op: 'commit' | 'discard' | 'forget') => {
@@ -369,7 +371,7 @@ function HyperAppStudio({ scope, workspaceId, initial, template, home, persist, 
   }
   return <div className="ha-studio" data-color={program?.color ?? 'ocean'} inert={files.working}>
     <header className="ha-row ha-toolbar">
-      <button onClick={editing ? cancel : home}><ArrowLeft className="rtl:rotate-180" />{editing && saved.source ? tr('hyperApps.cancel') : tr('hyperWorkspace.sidebar.apps')}</button>
+      <button disabled={editing && saving} onClick={editing ? cancel : home}><ArrowLeft className="rtl:rotate-180" />{editing && saved.source ? tr('hyperApps.cancel') : tr('hyperWorkspace.sidebar.apps')}</button>
       <span className="grow" />
       {!deleting && <select aria-label={tr('hyperApps.language')} disabled={busy} value={app.locale ?? ''}
         onChange={event => {
@@ -385,8 +387,9 @@ function HyperAppStudio({ scope, workspaceId, initial, template, home, persist, 
         <span className="ha-muted">{tr('hyperApps.local')}</span>
         {/* Answers given while editing can be changed here too, before Save app. */}
         {capabilities && capability && <button onClick={() => showAccess(true)}><ShieldCheck />{tr('hyperApps.access.button')}</button>}
-        <button className="ha-solid" disabled={busy || !app.source} onClick={async () => {
-          if (await files.save({ commit: () => persist(app), rollback: () => persist(saved, !saved.source) })) {
+        <button className="ha-solid" disabled={busy || saving || !app.source} onClick={async () => {
+          setSaving(true);
+          try { if (await files.save({ commit: () => persist(app), rollback: () => persist(saved, !saved.source) })) {
             setSaved(app);
             // The shelf holds the app now; its capability state follows. If that fails, stay in edit mode so Save retries.
             setDraftRound(round => round + 1);
@@ -395,7 +398,7 @@ function HyperAppStudio({ scope, workspaceId, initial, template, home, persist, 
             setCapabilityDirty(false);
             edit(false); remember(undefined); setText(''); setError(''); setPreview(undefined); setContinuation(undefined);
             setPicking(false); setFocus(undefined); setFixErrors(undefined);
-          }
+          } } finally { setSaving(false); }
         }}>{tr('hyperApps.saveApp')}</button>
       </> : deleting ? <>
         <strong>{tr('hyperApps.confirm')}</strong>

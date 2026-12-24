@@ -71,6 +71,17 @@ it('keeps the separator before a row detail on the panel’s side, whatever the 
   } finally { await act(async () => root.unmount()); container.remove(); }
 });
 
+it('says nothing about the internet until the answers are read', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('hypertask', { hyperApps: { capability: vi.fn(() => new Promise(() => {})) } });
+  const container = document.createElement('div'); document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<HyperAppAccessPanel appId="app" workspaceId="ws" appName="Bills" linked={false} close={() => {}} />));
+    expect(container.querySelector('dialog')!.textContent).not.toContain('hyperApps.access.offline');
+  } finally { await act(async () => root.unmount()); container.remove(); }
+});
+
 it('keeps a failed action in view after the reload, marks answers not saved yet, and asks in its language', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const panel = { usage: 0, grants: [{ grant: 'ai', state: 'deny', at: 1, label: { key: 'hyperApps.cap.ai.name' }, draft: true }],

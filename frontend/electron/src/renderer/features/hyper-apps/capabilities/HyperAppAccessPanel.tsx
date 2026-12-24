@@ -53,7 +53,8 @@ export function HyperAppAccessPanel({ appId, workspaceId, appName, linked, close
       <li>{tr('hyperApps.access.chosen')}</li>
       <li>{tr('hyperApps.access.save')}</li>
       {linked && <li>{tr('hyperApps.access.project')}</li>}
-      {!online && (aiHosts.length ? <li>{tr('hyperApps.access.aiOnline', { namedArgs: { host: aiHosts.join(', ') } })}</li> : <li>{tr('hyperApps.access.offline')}</li>)}
+      {/* Said only once the answers are read: before that, nothing is known about the internet. */}
+      {panel && !online && (aiHosts.length ? <li>{tr('hyperApps.access.aiOnline', { namedArgs: { host: aiHosts.join(', ') } })}</li> : <li>{tr('hyperApps.access.offline')}</li>)}
     </ul>
     {failed && <p role="alert">{tr('hyperApps.access.failed')}</p>}
     {actionFailed && <p role="alert">{tr('hyperApps.access.actionFailed')}</p>}

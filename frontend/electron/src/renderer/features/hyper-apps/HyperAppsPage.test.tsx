@@ -660,15 +660,21 @@ it('warns once before Cancel drops what a half-finished Save app did not keep', 
   const { root, container, workspace, click } = mountBuilder();
   sandboxes();
   const ops: string[] = [];
+  let failCommit!: () => void;
   window.hypertask.hyperApps.capability = vi.fn(async (op: { op: string }) => {
     ops.push(op.op);
-    return op.op === 'open' ? { ok: true as const, value: { session: crypto.randomUUID() } }
-      : op.op === 'commit' ? { ok: false as const, error: 'failed' } : { ok: true as const, value: true };
+    if (op.op === 'commit') { await new Promise<void>(resolve => { failCommit = resolve; }); return { ok: false as const, error: 'failed' }; }
+    return op.op === 'open' ? { ok: true as const, value: { session: crypto.randomUUID() } } : { ok: true as const, value: true };
   }) as never;
+  const button = (text: string) => [...container.querySelectorAll('button')].find(item => item.textContent === text)!;
   try {
     workspace('A'); await click('Habit garden'); await settle();
     await click('Edit app'); await settle();
     await click('Save app'); await settle();
+    // While Save app runs, neither Cancel nor a second Save can end the edit.
+    expect(button('Cancel').disabled).toBe(true);
+    expect(button('Save app').disabled).toBe(true);
+    await act(async () => { failCommit(); }); await settle();
     expect(container.textContent).toContain('Couldn’t save on this device');
     ops.length = 0;
     await click('Cancel'); await settle();
