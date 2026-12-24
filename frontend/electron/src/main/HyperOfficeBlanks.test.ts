@@ -78,6 +78,9 @@ describe('template blanks', () => {
     expect(hyperOfficeOpenBlanks(twin, twin).map(blank => blank.text)).toEqual(['[First Name]', '[Last Name]']);
     expect(hyperOfficeOpenBlanks(twin, 'Dear Mia Rose [Last Name],').map(blank => blank.text)).toEqual(['[Last Name]']);
     expect(hyperOfficeBlankLineFilled(twin, twin)).toBe(false);
+    // A value that holds its blank's words is still that blank's value, never a reason to open fixed text.
+    expect(hyperOfficeOpenBlanks('123 CITY ROAD | CITY', '123 CITY ROAD | NEW YORK CITY')).toEqual([]);
+    expect(hyperOfficeBlankLineFilled('123 CITY ROAD | CITY', '123 CITY ROAD | New York City')).toBe(true);
     expect(hyperOfficeBlankLineFilled(twin, 'Dear Mia [Last Name],')).toBe(false);
     expect(hyperOfficeValueFills('Sender’s Name', 'Name')).toBe(false);
     expect(hyperOfficeValueFills('Sender’s Name', 'name')).toBe(false);

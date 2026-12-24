@@ -121,20 +121,25 @@ export function hyperOfficeFillLine(text: string, values: readonly string[]): st
  * ("Dear Mia Stone," for "Dear CLIENT NAME," gives ["Mia Stone"]); undefined when any fixed text changed.
  */
 export function hyperOfficeFrameMatch(text: string, candidate: string): string[] | undefined {
-  return framePattern(text)?.exec(candidate)?.slice(1);
+  return frameExec(text, candidate)?.slice(1);
 }
 
 const escape = (piece: string) => piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /**
- * The line's fixed text in order with a group per blank. Each group tries the blank's own text first, so a blank still
- * open keeps its whole text: "Dear [First Name] [Last Name]," does not split inside "[First Name]".
+ * The candidate matched against the line's fixed text in order, with a group per blank. Each group tries the blank's
+ * own text first, so a blank still open keeps its whole text: "Dear [First Name] [Last Name]," does not split inside
+ * "[First Name]". The first try keeps a blank's own text out of other values, so "Dear Mia Rose [Last Name]," leaves
+ * "[Last Name]" open; a value that holds its blank's words ("NEW YORK CITY" for "CITY") then matches on the second.
  */
-function framePattern(text: string): RegExp | undefined {
+function frameExec(text: string, candidate: string): RegExpExecArray | undefined {
   const spans = hyperOfficeBlankSpans(text);
   if (!spans.length) return undefined;
   const frame = hyperOfficeBlankFrame(text).map(escape);
-  // A value never holds its own blank's text, so "Dear Mia Rose [Last Name]," leaves "[Last Name]" whole and open.
-  return new RegExp(`^${frame[0]}${spans.map((span, i) => `(${escape(span.text)}|(?:(?!${escape(span.text)})[\\s\\S])+?)${frame[i + 1]}`).join('')}$`, 'du');
+  const pattern = (strict: boolean) => new RegExp(`^${frame[0]}${spans.map((span, i) => {
+    const own = escape(span.text);
+    return `(${own}|${strict ? `(?:(?!${own})[\\s\\S])+?` : '[\\s\\S]+?'})${frame[i + 1]}`;
+  }).join('')}$`, 'du');
+  return pattern(true).exec(candidate) ?? pattern(false).exec(candidate) ?? undefined;
 }
 
 /**
@@ -167,7 +172,7 @@ export function hyperOfficeBlankLineFilled(text: string, candidate: string): boo
 export function hyperOfficeOpenBlanks(source: string, current: string): HyperOfficeBlank[] {
   const spans = hyperOfficeBlankSpans(source);
   if (current === source) return spans;
-  const framed = framePattern(source)?.exec(current);
+  const framed = frameExec(source, current);
   if (framed) return spans.flatMap((span, i) => {
     const [start, end] = framed.indices![i + 1]!;
     return framed[i + 1] === span.text ? [{ start, end, text: span.text }] : [];
