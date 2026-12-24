@@ -7,6 +7,7 @@ import type { HyperAppCallReply, HyperAppCapabilityEvent } from '@shared/HyperAp
 import { hyperAppData } from '@shared/HyperAppCapabilities/HyperAppDataContract';
 import { HyperBotsToolError } from '../HyperBotsRuntime';
 import { hyperAllDayLastDay } from '../HyperBotsProjectTasks';
+import type { HyperAppDataDestination } from './HyperAppDataDestination';
 import { createHyperAppData, type HyperAppDataBackend } from './HyperAppData';
 import { createHyperAppHost, type HyperAppSender } from './HyperAppHost';
 import type { HyperAppCall, HyperAppServices } from './HyperAppMain';
@@ -33,6 +34,10 @@ const projectEvents: Record<string, object[]> = {
   cal2: [{ rowId: 'e1', title: 'Audit', description: '', start: '2027-12-09T09:00:00.000Z', end: '2027-12-09T10:00:00.000Z', allDay: false }, { rowId: 'e2', title: 'Same', description: '', start: '2027-12-05T09:00:00.000Z', end: '2027-12-05T10:00:00.000Z', allDay: false }],
 };
 
+/** A board grouped by Status; `changes` replaces options by id or adds them. */
+const board = (field = { id: 'status', name: 'Status' }, options = [{ id: 'o1', name: 'To Do' }, { id: 'o2', name: 'Doing' }, { id: 'o3', name: 'Done' }], filtered = false): HyperAppDataDestination =>
+  ({ field, options, todo: options.find(option => option.name === 'To Do')?.name, filtered });
+
 function fakeBackend() {
   let workspace = 'w';
   const backend = {
@@ -40,7 +45,7 @@ function fakeBackend() {
     workspace: vi.fn(async () => workspace),
     due: vi.fn(async (_viewId: string, rowIds: string[]) => new Map(rowIds.map(rowId => [rowId, '2027-01-05']))),
     contacts: vi.fn(async (_workspaceId: string) => [contact, { ...contact, id: 'c2', displayName: 'Avi Cohen', email: 'avi@work.example', personalEmail: 'boss@home.example', tags: ['boss'], company: 'Other', department: 'Sales', jobTitle: 'Lead' }]),
-    destination: vi.fn(async (_viewId: string | undefined): Promise<{ names: string[]; todo?: string; filtered: boolean }> => ({ names: ['To Do', 'Doing', 'Done'], todo: 'To Do', filtered: false })),
+    destination: vi.fn(async (_viewId: string | undefined, kind: 'tasks' | 'calendar'): Promise<HyperAppDataDestination> => kind === 'calendar' ? { options: [], filtered: false } : board()),
     projectViews: vi.fn(async () => [
       { viewId: 'board1', projectId: 'p1', kind: 'board' }, { viewId: 'gantt1', projectId: 'p1', kind: 'gantt' },
       { viewId: 'cal1', projectId: 'p1', kind: 'calendar' }, { viewId: 'cal2', projectId: 'p1', kind: 'calendar' },
@@ -63,7 +68,7 @@ function fakeBackend() {
       bindEvent: vi.fn(async (input: { viewId?: string }) => ({ destination: input.viewId ? 'Finance / Calendar' : 'General / Hyper-Event', fingerprint: 'fp-event' })),
       create: vi.fn(async (input: { viewId?: string }) => ({ viewId: input.viewId ?? 'general', view: 'board', task: { rowId: 'new1' } })),
       update: vi.fn(async (input: { viewId: string; rowId: string }) => ({ viewId: input.viewId, task: { rowId: input.rowId } })),
-      createEvent: vi.fn(async () => ({ viewId: 'cal', event: { rowId: 'ev1' } })),
+      createEvent: vi.fn(async (_input: { viewId?: string }) => ({ viewId: 'cal', event: { rowId: 'ev1' } })),
     },
   };
   return backend;
@@ -171,6 +176,9 @@ describe('data.read', () => {
     // A view that cannot be read fails the read rather than leaving its items out.
     t.backend.tasks.search.mockRejectedValueOnce(new HyperBotsToolError('refused', 'HyperTask could not return a result.'));
     expect(await t.call('data.read', { kind: 'tasks', projectId: 'p1' })).toEqual({ ok: false, error: 'unavailable' });
+    // Due dates that cannot be read fail the read, rather than showing tasks without them.
+    t.backend.due.mockRejectedValueOnce(new Error('cell'));
+    expect(await t.call('data.read', { kind: 'tasks', projectId: 'p1' })).toEqual({ ok: false, error: 'failed' });
   });
 
   it('reads nothing when the account has another workspace open, before or during the read', async () => {
@@ -249,7 +257,7 @@ describe('data.write', () => {
     expect(t.backend.tasks.create).toHaveBeenNthCalledWith(2, { title: 'Lower case', status: 'Doing' }, expect.anything(), 'fp-general');
     expect(t.backend.tasks.update).toHaveBeenCalledWith({ viewId: 'board1', rowId: 'r1', status: 'no status' }, expect.anything(), 'fp-board1:r1');
     // A board without a status column gets no status, and a new task there shows none.
-    t.backend.destination.mockResolvedValue({ names: [], filtered: false });
+    t.backend.destination.mockResolvedValue({ options: [], filtered: false });
     const bare = t.call('data.write', { changes: [{ type: 'task.create', title: 'Bare', projectId: 'p1' }, { type: 'task.create', title: 'Done?', status: 'Done', projectId: 'p1' }] });
     expect((await t.answer('allow', 2)).rows).toEqual([{ label: { key: 'hyperApps.cap.data.row.newTask', values: { to: 'Finance / Kanban' } }, value: 'Bare' }]);
     expect(await bare).toMatchObject({ value: { applied: [{ index: 0 }], failed: [{ index: 1, error: 'invalid' }] } });
@@ -258,7 +266,7 @@ describe('data.write', () => {
 
   it('refuses a new task on a filtered board, which would fill in values the card did not show', async () => {
     const t = setup();
-    t.backend.destination.mockResolvedValue({ names: ['To Do', 'Done'], todo: 'To Do', filtered: true });
+    t.backend.destination.mockImplementation(async (_viewId, kind) => kind === 'calendar' ? { options: [], filtered: false } : board(undefined, undefined, true));
     const reply = t.call('data.write', { changes: [{ type: 'task.create', title: 'New' }, { type: 'task.update', id: 'board1:r1', status: 'Done' }] });
     expect((await t.answer('allow')).rows).toEqual([
       { label: { key: 'hyperApps.cap.data.row.editTask', values: { to: 'Finance / Kanban' } }, value: 'Old title' },
@@ -273,12 +281,63 @@ describe('data.write', () => {
     const reply = t.call('data.write', { changes: [{ type: 'task.create', title: 'Close books', status: 'Done' }, { type: 'task.update', id: 'board1:r1', title: 'Renamed' }] });
     await vi.waitFor(() => expect(t.asks()).toHaveLength(1));
     // The column was renamed, and the board moved to another project, while the card was open.
-    t.backend.destination.mockResolvedValue({ names: ['To Do', 'Completed'], todo: 'To Do', filtered: false });
+    t.backend.destination.mockResolvedValue(board(undefined, [{ id: 'o1', name: 'To Do' }, { id: 'o3', name: 'Completed' }]));
     t.backend.tasks.listProjects.mockResolvedValue({ projects: [{ projectId: 'p2', name: 'Other', path: 'Other', views: [{ viewId: 'board1', kind: 'board', path: 'Other / Kanban' }] }] });
     await t.answer('allow', 1);
     expect(await reply).toMatchObject({ value: { applied: [], failed: [{ index: 0, error: 'changed' }, { index: 1, error: 'changed' }] } });
     expect(t.backend.tasks.create).not.toHaveBeenCalled();
     expect(t.backend.tasks.update).not.toHaveBeenCalled();
+  });
+
+  it('binds the status field itself: a board grouped by another field since the card was shown is not changed', async () => {
+    const t = setup();
+    const reply = t.call('data.write', { changes: [{ type: 'task.update', id: 'board1:r1', status: 'No status' }, { type: 'task.update', id: 'board1:r2', status: 'Done' }] });
+    await vi.waitFor(() => expect(t.asks()).toHaveLength(1));
+    // The board is now grouped by Priority, which also has a Done column.
+    t.backend.destination.mockResolvedValue(board({ id: 'priority', name: 'Priority' }, [{ id: 'p3', name: 'Done' }]));
+    await t.answer('allow', 1);
+    expect(await reply).toMatchObject({ value: { applied: [], failed: [{ index: 0, error: 'changed' }, { index: 1, error: 'changed' }] } });
+    expect(t.backend.tasks.update).not.toHaveBeenCalled();
+    // A field not called Status is named on the card.
+    const named = t.call('data.write', { changes: [{ type: 'task.update', id: 'board1:r1', status: 'No status' }, { type: 'task.update', id: 'board1:r2', status: 'done' }] });
+    expect((await t.answer('allow', 2)).rows).toEqual([
+      { label: { key: 'hyperApps.cap.data.row.editTask', values: { to: 'Finance / Kanban' } }, value: 'Old title' },
+      { label: { key: 'hyperApps.cap.data.field.statusClearedIn', values: { name: 'Priority' } }, value: '—' },
+      { label: { key: 'hyperApps.cap.data.row.editTask', values: { to: 'Finance / Kanban' } }, value: 'Old title' },
+      { label: { key: 'hyperApps.cap.data.field.statusIn', values: { name: 'Priority' } }, value: 'Done' },
+    ]);
+    expect(await named).toMatchObject({ value: { applied: [{ index: 0 }, { index: 1 }] } });
+  });
+
+  it('checks each change of a batch against its destination as it is then, including a new task that clears its status', async () => {
+    const t = setup();
+    // After the first task is made, another window adds a filter to the board.
+    t.backend.tasks.create.mockImplementationOnce(async () => { t.backend.destination.mockResolvedValue(board(undefined, undefined, true)); return { viewId: 'general', view: 'board', task: { rowId: 'new1' } }; });
+    const reply = t.call('data.write', { changes: [{ type: 'task.create', title: 'First' }, { type: 'task.create', title: 'Second', status: 'No status' }] });
+    await t.answer('allow');
+    expect(await reply).toMatchObject({ value: { applied: [{ index: 0 }], failed: [{ index: 1, error: 'filtered' }] } });
+    expect(t.backend.tasks.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a new event on a filtered calendar, which would overwrite what the card showed', async () => {
+    const t = setup();
+    t.backend.destination.mockImplementation(async (_viewId, kind) => kind === 'calendar' ? { options: [], filtered: true } : board());
+    const reply = t.call('data.write', { changes: [{ type: 'event.create', title: 'Team meeting', start: '2027-01-04T09:00:00Z' }, { type: 'task.create', title: 'Task' }] });
+    await t.answer('allow');
+    expect(await reply).toMatchObject({ value: { applied: [{ index: 1 }], failed: [{ index: 0, error: 'filtered' }] } });
+    expect(t.backend.tasks.createEvent).not.toHaveBeenCalled();
+  });
+
+  it("writes every event of the first batch to General's calendar that the first one makes", async () => {
+    const t = setup();
+    t.backend.destination.mockImplementation(async (_viewId, kind) => kind === 'calendar' ? { options: [], filtered: false, missing: true } : board());
+    t.backend.tasks.bindEvent.mockImplementation(async (input: { viewId?: string }) => ({ destination: 'General / Hyper-Event', fingerprint: 'fp-' + (input.viewId ?? 'general-calendar') }));
+    t.backend.tasks.createEvent.mockImplementation(async (input: { viewId?: string }) => ({ viewId: input.viewId ?? 'made-cal', event: { rowId: 'ev' } }));
+    const reply = t.call('data.write', { changes: [{ type: 'event.create', title: 'One', start: '2027-01-04T09:00:00Z' }, { type: 'event.create', title: 'Two', start: '2027-01-05T09:00:00Z' }] });
+    await t.answer('allow');
+    expect(await reply).toMatchObject({ value: { applied: [{ index: 0, id: 'made-cal:ev' }, { index: 1, id: 'made-cal:ev' }], failed: [] } });
+    expect(t.backend.tasks.createEvent).toHaveBeenNthCalledWith(1, expect.not.objectContaining({ viewId: expect.anything() }), expect.anything(), 'fp-general-calendar');
+    expect(t.backend.tasks.createEvent).toHaveBeenNthCalledWith(2, expect.objectContaining({ viewId: 'made-cal', title: 'Two' }), expect.anything(), 'fp-made-cal');
   });
 
   it('refreshes the lists after a write that may have been made', async () => {

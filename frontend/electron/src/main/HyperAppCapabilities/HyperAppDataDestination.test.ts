@@ -36,17 +36,20 @@ function core(view: MessageInitShape<typeof ViewPBSchema>, fields: MessageInitSh
   };
 }
 
+const named = (...names: string[]) => names.map(name => ({ id: name, name }));
+
 describe('hyperAppDataDestination', () => {
-  it("reads a Kanban's grouping column, and finds General's Kanban when no view is named", async () => {
+  it("reads a Kanban's grouping field with its ids, and finds General's Kanban when no view is named", async () => {
     const general = { id: 'g', name: 'Hyper-Kanban', layout: ViewLayoutPB.Board, oneOfExtra: { case: 'extra' as const, value: JSON.stringify({ hyper_general_kanban: true }) } };
     const { core: fake } = core(general, [select('stage', 'Stage', ['Backlog', 'Doing', 'Done']), select('status', 'Status', ['Other'])], 'stage');
-    expect(await hyperAppDataDestination(fake)).toEqual({ names: ['Backlog', 'Doing', 'Done'], todo: 'Backlog', filtered: false });
+    expect(await hyperAppDataDestination(fake, undefined)).toEqual({ field: { id: 'stage', name: 'Stage' }, options: named('Backlog', 'Doing', 'Done'), todo: 'Backlog', filtered: false });
   });
 
   it('falls back to a single select named Status, and has no column for a new task when none is To Do', async () => {
     const board = { id: 'b', name: 'Kanban', layout: ViewLayoutPB.Board };
-    expect(await hyperAppDataDestination(core(board, [date('due', 'Due'), select('s', 'status', ['Waiting', 'Shipped'])]).core, 'b')).toEqual({ names: ['Waiting', 'Shipped'], todo: undefined, filtered: false });
-    expect(await hyperAppDataDestination(core(board, [date('due', 'Due')]).core, 'b')).toEqual({ names: [], todo: undefined, filtered: false });
+    expect(await hyperAppDataDestination(core(board, [date('due', 'Due'), select('s', 'status', ['Waiting', 'Shipped'])]).core, 'b'))
+      .toEqual({ field: { id: 's', name: 'status' }, options: named('Waiting', 'Shipped'), todo: undefined, filtered: false });
+    expect(await hyperAppDataDestination(core(board, [date('due', 'Due')]).core, 'b')).toEqual({ options: [], filtered: false });
     // A filtered board fills a new row's filtered fields itself.
     expect((await hyperAppDataDestination(core(board, [date('due', 'Due')], undefined, true).core, 'b')).filtered).toBe(true);
   });
@@ -54,11 +57,21 @@ describe('hyperAppDataDestination', () => {
   it("reads a Gantt's colour field when it holds statuses, as tasks are written there", async () => {
     const gantt = { id: 't', name: 'Timeline', layout: ViewLayoutPB.Grid, oneOfExtra: { case: 'extra' as const, value: JSON.stringify({ hyper_layout: 'gantt', hyper_gantt: { start_field_id: 'from', end_field_id: 'to', color_field_id: 'phase' } }) } };
     const fields = [date('from', 'Start'), date('to', 'End'), select('phase', 'Phase', ['New', 'Active', 'Closed']), select('status', 'Status', ['Ignored'])];
-    expect(await hyperAppDataDestination(core(gantt, fields).core, 't')).toEqual({ names: ['New', 'Active', 'Closed'], todo: 'New', filtered: false });
+    expect(await hyperAppDataDestination(core(gantt, fields).core, 't')).toEqual({ field: { id: 'phase', name: 'Phase' }, options: named('New', 'Active', 'Closed'), todo: 'New', filtered: false });
   });
 
   it("has the default board's columns when General has no Kanban yet, since the first task makes one", async () => {
     const calendar = { id: 'c', name: 'Calendar', layout: ViewLayoutPB.Calendar };
-    expect(await hyperAppDataDestination(core(calendar, []).core)).toEqual({ names: ['To Do', 'Doing', 'Done'], todo: 'To Do', filtered: false });
+    expect(await hyperAppDataDestination(core(calendar, []).core, undefined)).toEqual({
+      field: { id: '', name: 'Status' }, options: [{ id: '', name: 'To Do' }, { id: '', name: 'Doing' }, { id: '', name: 'Done' }], todo: 'To Do', filtered: false, missing: true,
+    });
+  });
+
+  it("reads a calendar's filters, and knows when General has no calendar yet", async () => {
+    const general = { id: 'c', name: 'Hyper-Event', layout: ViewLayoutPB.Calendar, oneOfExtra: { case: 'extra' as const, value: JSON.stringify({ hyper_general_calendar: true }) } };
+    expect(await hyperAppDataDestination(core(general, [], undefined, true).core, undefined, 'calendar')).toEqual({ options: [], filtered: true });
+    expect(await hyperAppDataDestination(core(general, []).core, 'c', 'calendar')).toEqual({ options: [], filtered: false });
+    const board = { id: 'b', name: 'Kanban', layout: ViewLayoutPB.Board };
+    expect(await hyperAppDataDestination(core(board, []).core, undefined, 'calendar')).toEqual({ options: [], filtered: false, missing: true });
   });
 });

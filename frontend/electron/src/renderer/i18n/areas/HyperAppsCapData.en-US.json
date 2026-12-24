@@ -46,6 +46,8 @@
           "description": "Description",
           "descriptionCleared": "Description is cleared",
           "statusCleared": "Status is cleared",
+          "statusIn": "{name} (status)",
+          "statusClearedIn": "{name} is cleared",
           "start": "Starts",
           "end": "Ends",
           "day": "All day"

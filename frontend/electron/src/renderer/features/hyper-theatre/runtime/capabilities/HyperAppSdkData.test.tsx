@@ -60,6 +60,12 @@ it('tells changes HyperTask did not confirm apart from ones that were not made',
   expect(toasts()).toEqual(['Some changes could not be made: 1.', 'HyperTask did not confirm 1 changes. They may have been made, so check HyperTask before trying again.']);
 });
 
+it('treats a batch that ran out of time as possibly made', async () => {
+  invoke.mockResolvedValueOnce({ applied: Array.from({ length: 25 }, (_, index) => ({ index, id: 'v:' + index })), failed: [] }).mockRejectedValueOnce(refusal('timeout'));
+  expect(await addTasks(Array.from({ length: 30 }, () => ({ title: 'A' })))).toBe(25);
+  expect(toasts()).toEqual(['HyperTask did not confirm 5 changes. They may have been made, so check HyperTask before trying again.']);
+});
+
 it('says what was left out when a later batch is refused after earlier ones were made', async () => {
   invoke.mockResolvedValueOnce({ applied: Array.from({ length: 25 }, (_, index) => ({ index, id: 'v:' + index })), failed: [] }).mockRejectedValueOnce(refusal('denied'));
   expect(await addTasks(Array.from({ length: 30 }, () => ({ title: 'A' })))).toBe(25);
@@ -107,6 +113,21 @@ it('does not read again when a window made from the current time moves by second
     expect([Date.parse(args.from), Date.parse(args.to)]).toEqual([new Date(2027, 0, 4, 10, 0).getTime(), new Date(2027, 0, 4, 10, 1).getTime()]);
     await short.unmount();
   } finally { vi.useRealTimers(); }
+});
+
+it('rounds a window as moments, so the hour a clock repeats in autumn keeps the end asked for', async () => {
+  const zone = process.env.TZ;
+  process.env.TZ = 'America/New_York';
+  try {
+    invoke.mockResolvedValue({ items: [], nextOffset: null });
+    const probe = await mount(() => useHyperEvents({ from: '2027-11-07T00:00:00-04:00', to: '2027-11-07T01:30:30-05:00' }));
+    const args = invoke.mock.calls.at(-1)![1];
+    expect(Date.parse(args.to)).toBe(Date.parse('2027-11-07T01:31:00-05:00'));
+    expect(args.to).toMatch(/-05:00$/);
+    await probe.unmount();
+  } finally {
+    if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
+  }
 });
 
 it('reads every page, and reloads after a write from any window of the app', async () => {

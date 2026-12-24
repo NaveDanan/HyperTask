@@ -46,6 +46,8 @@
           "description": "תיאור",
           "descriptionCleared": "התיאור יימחק",
           "statusCleared": "הסטטוס יימחק",
+          "statusIn": "{name} (סטטוס)",
+          "statusClearedIn": "השדה {name} יימחק",
           "start": "התחלה",
           "end": "סיום",
           "day": "כל היום"

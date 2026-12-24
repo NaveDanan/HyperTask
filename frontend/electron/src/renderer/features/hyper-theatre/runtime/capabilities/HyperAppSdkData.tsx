@@ -55,9 +55,11 @@ const compact = <T extends Record<string, unknown>>(value: T) => Object.fromEntr
 function iso(value: unknown, minute?: 'down' | 'up'): string | undefined {
   if (value === undefined || value === null || value === '') return undefined;
   const day = typeof value === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim()) : null;
-  const date = new Date(day ? new Date(+day[1]!, +day[2]! - 1, +day[3]!).getTime() : value instanceof Date ? value.getTime() : new Date(value as string | number).getTime());
+  let time = day ? new Date(+day[1]!, +day[2]! - 1, +day[3]!).getTime() : value instanceof Date ? value.getTime() : new Date(value as string | number).getTime();
+  // Rounded as a moment, not on the clock: in the hour a clock repeats in autumn, local minutes are ambiguous.
+  if (minute) time = (minute === 'up' ? Math.ceil : Math.floor)(time / 60_000) * 60_000;
+  const date = new Date(time);
   if (!Number.isFinite(date.getTime()) || date.getFullYear() < 1 || date.getFullYear() > 9999) return undefined;
-  if (minute && (date.getSeconds() || date.getMilliseconds())) date.setSeconds(minute === 'up' ? 60 : 0, 0);
   const pad = (n: number, width = 2) => String(Math.abs(n)).padStart(width, '0');
   const offset = -date.getTimezoneOffset();
   return `${pad(date.getFullYear(), 4)}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`
@@ -141,6 +143,12 @@ async function write(changes: Record<string, unknown>[], skipped: number): Promi
       for (const item of Array.isArray(result?.failed) ? result.failed as { error?: unknown }[] : []) if (item?.error === 'unconfirmed') unconfirmed++; else failed++;
       simulated ||= result?.simulated === true;
     } catch (error) {
+      // A batch that ran out of time may have been partly made: like an unconfirmed change, the person checks first.
+      if (hyperErrorCode(error) === 'timeout') {
+        if (failed) hyperToast(text('partial', failed), { tone: 'danger' });
+        hyperToast(text('unconfirmed', unconfirmed + chunk.length), { tone: 'danger' });
+        return applied;
+      }
       // A refusal or a failure stops the remaining batches: the person answered for this write. When earlier batches
       // were made, the message says what was left out rather than that nothing changed.
       if (!applied) failure(error, 'writeFailed');
