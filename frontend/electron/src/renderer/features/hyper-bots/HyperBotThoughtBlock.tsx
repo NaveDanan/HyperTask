@@ -3,6 +3,7 @@ import { ChevronRight } from 'lucide-react';
 import { useTr } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { textDirection } from '@/lib/HyperTextDirection';
+import { HyperDirectionalLines, HyperIsolatedText } from '@/lib/HyperDirectionalLines';
 import { hyperAgentFormatDuration, type HyperAgentLiveThought } from '@/features/hyper-agent/useHyperAgentRun';
 
 export interface HyperBotThoughtBlockProps {
@@ -13,19 +14,19 @@ export interface HyperBotThoughtBlockProps {
   now?: number;
 }
 
-/** Renders calm inline **bold** lead-ins/headings without heavy markdown chrome. */
-function renderThoughtInline(text: string) {
-  const parts = text.split(/(\*\*[^*\n]+\*\*)/g);
-  if (parts.length === 1) return text;
+/** Renders calm inline **bold** lead-ins/headings without heavy markdown chrome; quoted values keep their own order. */
+function renderThoughtInline(line: string) {
+  const parts = line.split(/(\*\*[^*\n]+\*\*)/g);
+  if (parts.length === 1) return <HyperIsolatedText text={line} />;
   return parts.map((part, index) => {
     if (part.length > 4 && part.startsWith('**') && part.endsWith('**')) {
       return (
         <strong key={index} className="hb-cot-thought__strong">
-          {part.slice(2, -2)}
+          <HyperIsolatedText text={part.slice(2, -2)} context={line} />
         </strong>
       );
     }
-    return part ? <Fragment key={index}>{part}</Fragment> : null;
+    return part ? <Fragment key={index}><HyperIsolatedText text={part} context={line} /></Fragment> : null;
   });
 }
 
@@ -67,7 +68,7 @@ export function HyperBotThoughtBlock({ thought, standalone = false, now }: Hyper
     >
       {paragraphs.map((paragraph, index) => (
         <p key={index} className="hb-cot-thought__text" dir={textDirection(paragraph) ?? 'auto'}>
-          {renderThoughtInline(paragraph)}
+          <HyperDirectionalLines text={paragraph} render={renderThoughtInline} isolate={false} />
         </p>
       ))}
     </div>

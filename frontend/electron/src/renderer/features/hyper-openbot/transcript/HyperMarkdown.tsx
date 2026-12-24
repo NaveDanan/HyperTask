@@ -2,7 +2,7 @@
 import { defaultRehypePlugins, defaultTranslations, detectTextDirection, Streamdown, type AllowElement, type StreamdownTranslations } from 'streamdown';
 import { code } from '@streamdown/code';
 import { cn } from '@/lib/utils';
-import { textDirection } from '@/lib/HyperTextDirection';
+import { hasMixedDirection, textDirection, textIsolatedSpans } from '@/lib/HyperTextDirection';
 import { useAppearancePref } from '@/features/settings/appearance/font-families';
 import { HyperCitation } from './citations';
 import { useTr } from '@/i18n';
@@ -21,6 +21,23 @@ function prose(node: MarkdownNode): string {
     ? node.children.filter(child => child.type !== 'element' || !listTags.has(child.tagName))
     : node.children;
   return children.map(prose).join('');
+}
+
+/** Inline content of a block: its own blocks (paragraphs of a list item, nested lists, code) get their own visit. */
+const inlineTags = new Set(['a', 'strong', 'em', 'b', 'i', 'u', 's', 'del', 'ins', 'mark', 'sub', 'sup', 'span', 'small']);
+
+/** Puts each quoted value and each side of an arrow in its own bdi (textIsolatedSpans); the text is unchanged. */
+function isolateValues(node: MarkdownElement, context: string) {
+  node.children = node.children.flatMap((child): MarkdownElement['children'] => {
+    if (child.type === 'element') {
+      if (inlineTags.has(child.tagName)) isolateValues(child, context);
+      return [child];
+    }
+    if (child.type !== 'text') return [child];
+    return textIsolatedSpans(child.value, context).map(span => span.isolate
+      ? { type: 'element', tagName: 'bdi', properties: { dir: textDirection(span.text) ?? 'auto', dataHyperIsolate: '' }, children: [{ type: 'text', value: span.text }] }
+      : { type: 'text', value: span.text });
+  });
 }
 
 function directionalMarkdown() {
@@ -50,6 +67,8 @@ function directionalMarkdown() {
         // A brand name at the beginning of Hebrew prose can give auto direction the wrong base.
         node.properties.dir = isRtlProse && firstStrong === 'ltr' ? 'rtl' : 'auto';
       }
+      // Hebrew with numbers or English reorders a quoted value ("16 בספטמבר 20XX" read as "16 בספטמבר 24").
+      if (proseTags.has(node.tagName) && hasMixedDirection(text)) isolateValues(node, text);
     }
     node.children = node.children.map(child => child.type === 'element' ? visit(child) : child);
     // Streamdown renders table controls outside the table node.
