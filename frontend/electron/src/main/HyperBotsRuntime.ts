@@ -230,6 +230,9 @@ const OFFICE_REWRITE_TIMEOUT_MS = 300_000;
 const OFFICE_REWRITE_OUTPUT_TOKENS = 16_000;
 const officeModelFailure = (error: string | null | undefined) => Boolean(error?.startsWith(HYPER_OFFICE_MODEL_FAILED));
 const errJson = (msg: string) => hyperAgentEscapeJson(JSON.stringify({ error: msg }));
+const STOPPED_BEFORE_SAVE = 'Stopped before saving; no file was created.';
+/** These tools save files only right after beforeFileWrite (artifact create, edit, split), so until it runs nothing was saved. */
+const SAVES_AFTER_WRITE_CHECK = new Set(['bot_artifact_create', 'bot_artifact_edit']);
 /** An unknown outcome as the model sees it: what the tool reported, with the steps it had confirmed, never re-run. */
 function unknownResult(tool: string, msg: string, e: unknown): string {
   const progress = e instanceof HyperBotsToolError ? e.progress : undefined;
@@ -386,6 +389,8 @@ export class HyperBotsRuntime {
   private readonly runSteps = new Map<string, number>();
   private readonly thoughtStarts = new Map<string, number>();
   private readonly toolTimings = new Map<string, { startedAt: number; target?: string; step: number }>();
+  /** Office artifact calls that save only through beforeFileWrite: false until that check runs, so a stop before it saved nothing. */
+  private readonly fileWriteReached = new Map<string, boolean>();
   private readonly dispatchSinks = new Map<string, HyperAgentEventSink>();
   private readonly secretRequests = new Map<string, { runId: string; botId: string; instance: string; timer: NodeJS.Timeout }>();
   private readonly rerun = new Set<string>();
@@ -1820,10 +1825,14 @@ export class HyperBotsRuntime {
       await Promise.race([this.active.get(runId) ?? Promise.resolve(), new Promise<void>(resolve => { timer = setTimeout(resolve, 2000); })]);
       clearTimeout(timer);
       for (const approval of this.store.listApprovals({ runId, status: ['executing'] })) {
-        const unknown = this.store.transitionApproval(approval.id, ['executing'], 'unknown', {
-          error: 'Stopped by the owner; the call may have partly run.', result: unknownResult(approval.tool, 'Stopped by the owner after 2 seconds.', undefined),
-        });
-        if (unknown) this.emitApproval(unknown);
+        // An Office file call that never reached its save step saved nothing, and Stop keeps it from saving later.
+        const next = this.fileWriteReached.get(approval.id) === false
+          ? this.store.transitionApproval(approval.id, ['executing'], 'failed', { error: STOPPED_BEFORE_SAVE, result: errJson(STOPPED_BEFORE_SAVE) })
+          : this.store.transitionApproval(approval.id, ['executing'], 'unknown', {
+            error: 'Stopped by the owner; the call may have partly run.', result: unknownResult(approval.tool, 'Stopped by the owner after 2 seconds.', undefined),
+          });
+        this.fileWriteReached.delete(approval.id);
+        if (next) this.emitApproval(next);
       }
     }
     await stopChildren;
@@ -2637,6 +2646,8 @@ export class HyperBotsRuntime {
     const excel = hyperBotIsExcelLiveTool(cur.tool) ? this.liveExcelControl(cur.botId) : undefined;
     const runSignal = excel ? AbortSignal.any([signal, excel.signal]) : signal;
     let done: HyperBotsApprovalRecord | null;
+    const trackWrite = SAVES_AFTER_WRITE_CHECK.has(cur.tool);
+    if (trackWrite) this.fileWriteReached.set(cur.id, false);
     try {
       const operation = cur.args && typeof cur.args === 'object' ? cur.args as Record<string, unknown> : {};
       let composition = run.templateDrafts?.find(draft => draft.callId === cur.toolCallId)?.content;
@@ -2702,6 +2713,7 @@ export class HyperBotsRuntime {
           if (!this.currentRun(run) || !this.hasApprovalTool(this.settings(), cur)) {
             throw new HyperBotsToolError('refused', 'This bot or file tool is no longer available.');
           }
+          if (trackWrite) this.fileWriteReached.set(cur.id, true);
         } }), ...(cur.tool === PROJECT_SHARE ? { approvalId: cur.id } : {}),
         ...(excel && { botId: cur.botId, beforeEffect: () => {
           if (excel.signal.aborted || !this.currentRun(run) || this.settings().bots.find(row => row.id === cur.botId)?.liveExcel !== true || !this.hasApprovalTool(this.settings(), cur)) {
@@ -2717,10 +2729,15 @@ export class HyperBotsRuntime {
     } catch (e) {
       const msg = errText(e);
       // A write that may have reached the service (transport error, timeout, abort) has an unknown outcome.
-      const sure = e instanceof HyperBotsToolError && (e.kind === 'args' || e.kind === 'refused');
+      // An Office file call that stopped before its save step saved nothing, so it failed rather than ended unknown.
+      const unsaved = trackWrite && this.fileWriteReached.get(cur.id) === false;
+      const sure = unsaved || (e instanceof HyperBotsToolError && (e.kind === 'args' || e.kind === 'refused'));
+      const failure = unsaved && (runSignal.aborted || !this.currentRun(run)) ? STOPPED_BEFORE_SAVE : msg;
       done = cur.access === 'write' && !sure
         ? this.store.transitionApproval(cur.id, ['executing'], 'unknown', { error: msg, result: unknownResult(cur.tool, msg, e) })
-        : this.store.transitionApproval(cur.id, ['executing'], 'failed', { error: msg, result: errJson(msg) });
+        : this.store.transitionApproval(cur.id, ['executing'], 'failed', { error: failure, result: errJson(failure) });
+    } finally {
+      this.fileWriteReached.delete(cur.id);
     }
     if (done) {
       this.emitApproval(done);

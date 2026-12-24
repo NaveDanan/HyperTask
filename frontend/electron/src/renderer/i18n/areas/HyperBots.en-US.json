@@ -100,6 +100,7 @@
       "runFailed": "could not finish",
       "awaitsAnswer": "is waiting for your answer",
       "awaitsApproval": "is waiting for your approval",
+      "awaitsTemplate": "needs you to choose a template",
       "working": "is working…",
       "mentionHandle": "{handle}",
       "newConversation": "New conversation",
@@ -1338,7 +1339,12 @@
         "clauseExplore": "explored files",
         "clauseEdit": "edited files",
         "clauseCommand": "ran commands",
-        "clauseAction": "ran actions"
+        "clauseAction": "ran actions",
+        "clauseExploring": "exploring files…",
+        "clauseEditing": "editing files…",
+        "clauseRunning": "running commands…",
+        "clauseActing": "running actions…",
+        "notCompleted": "Not completed"
       },
       "verb": {
         "analyzed": "Analyzed",
@@ -1351,12 +1357,41 @@
         "moved": "Moved",
         "ran": "Ran",
         "running": "Running",
-        "read": "Read"
+        "read": "Read",
+        "savedTemplate": "Saved template"
+      },
+      "verbState": {
+        "edited": {
+          "running": "Editing",
+          "failed": "Could not edit",
+          "unknown": "May have edited"
+        },
+        "created": {
+          "running": "Creating",
+          "failed": "Could not create",
+          "unknown": "May have created"
+        },
+        "deleted": {
+          "running": "Deleting",
+          "failed": "Could not delete",
+          "unknown": "May have deleted"
+        },
+        "moved": {
+          "running": "Moving",
+          "failed": "Could not move",
+          "unknown": "May have moved"
+        },
+        "savedTemplate": {
+          "running": "Saving template",
+          "failed": "Could not save template",
+          "unknown": "May have saved template"
+        }
       },
       "failed": "Failed",
       "denied": "Declined",
       "retrying": "Retrying ({attempt}/{max})…",
-      "workspaceFiles": "workspace files"
+      "workspaceFiles": "workspace files",
+      "hideReasoning": "Hide reasoning"
     }
   }
 }
