@@ -27,10 +27,12 @@ function withHeldDraft(items: readonly HyperAgentMessage[], final: string): stri
     const message = items[i]!;
     if (message.role === 'tool') continue;
     if (message.role === 'assistant' && message.tool_calls?.length && message.tool_calls.every(call => call.function.name === 'update_plan')) continue;
+    // An empty reply that was retried, and other host notices (such as a budget warning), are not work.
+    if (message.role === 'assistant' && !message.tool_calls?.length && !message.content?.trim()) continue;
     if (message.role === 'user' && message.content.includes(OPEN_PLAN_NOTICE)) {
       const held = items[i - 1];
       if (held?.role === 'assistant' && !held.tool_calls?.length) draft = held.content?.trim() || undefined;
-    }
+    } else if (message.role === 'user' && message.content.startsWith('<system-update>')) continue;
     break;
   }
   const answer = final.trim();

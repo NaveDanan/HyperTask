@@ -249,3 +249,12 @@ it('does not send the plan reminder after a step whose calls all failed', async 
   expect(f.checkpoint.items().some(m => m.role === 'user' && m.content.includes('This task has several steps'))).toBe(false);
   expect(f.checkpoint.state().planReminder).toBeUndefined();
 });
+
+it('keeps the held answer across a budget warning and an empty retry after the plan update', async () => {
+  const plan = (n: number) => ({ ...call('p' + n, 'update_plan'), function: { name: 'update_plan', arguments: JSON.stringify({ explanation: 'pass ' + n, plan: [{ step: 'Report', status: 'completed' }] }) } });
+  // Five steps: the third plan update reaches 80% of the budget and the host adds a warning before the final.
+  const f = fixture((_r, n) => n === 1 ? say('Blocked: the file is missing.') : n <= 4 ? tools([plan(n)]) : n === 5 ? { ...say(''), finish: 'empty' } : say('Reported.'), { steps: 5 });
+  await f.checkpoint.setState({ workPlan: { updatedAt: new Date().toISOString(), plan: [{ step: 'Report', status: 'in_progress' }] } });
+  expect(await f.run()).toEqual({ kind: 'final', text: 'Blocked: the file is missing.\n\nReported.' });
+  expect(f.checkpoint.items().some(m => m.role === 'user' && m.content.includes('You have used'))).toBe(true);
+});
