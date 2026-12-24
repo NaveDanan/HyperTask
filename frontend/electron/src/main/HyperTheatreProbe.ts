@@ -309,7 +309,7 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
       // className on a switch's label) shrinks the kit's target too.
       if (Math.min(rect.width, rect.height) >= 24) continue;
       let scaled = false;
-      for (let node = element.parentElement; node && node !== body && !scaled; node = node.parentElement) scaled = appSets(node, /^(?:zoom|scale|transform)$/);
+      for (let node = element.parentElement; node && !scaled; node = node.parentElement) scaled = appSets(node, /^(?:zoom|scale|transform)$/);
       if (!scaled && kit(element, LONGHANDS.size)) continue;
       targets.push({ at: at(element), what: what(element), width: Math.round(rect.width * 10) / 10, height: Math.round(rect.height * 10) / 10 });
     }
@@ -321,7 +321,7 @@ export function hyperTheatreProbe(channel: string, hostOrigin: string): void {
       if (!(size > 0 && size < 10.5) || tiny.some(item => item.at && item.at === at(element))) continue;
       // Follow the size up while it is inherited: a text-[8px] on a stack is the app's even inside a kit row.
       let owned = Array.from(element.classList).some(name => name.startsWith('hy-'));
-      for (let node: Element | null = element; owned && node && node !== body && parseFloat(getComputedStyle(node).fontSize) === size; node = node.parentElement) owned = !appSets(node, /^(?:font-size|zoom)$/);
+      for (let node: Element | null = element; owned && node && parseFloat(getComputedStyle(node).fontSize) === size; node = node.parentElement) owned = !appSets(node, /^(?:font-size|zoom)$/);
       if (!owned) tiny.push({ at: at(element), what: `"${words(value)}"`, size: Math.round(size * 10) / 10 });
     }
     const text = texts.reduce((sum, item) => sum + item.value.length, 0);

@@ -257,6 +257,21 @@ it('follows what the app set around kit elements: wrapper colours, one border ed
   sheet.remove();
 }, 10000);
 
+it('counts a scale or font size the app set on body against kit elements', async () => {
+  const sheet = document.createElement('style'); sheet.id = 'hyper-app-css';
+  sheet.textContent = 'body { transform: scale(0.5); font-size: 8px; }';
+  document.head.append(sheet);
+  const toggle = place(document.createElement('button'), 22, 13); toggle.className = 'hy-switch'; toggle.setAttribute('role', 'switch'); toggle.setAttribute('data-hyper-at', 'App.tsx:1');
+  const row = place(Object.assign(document.createElement('div'), { className: 'hy-row', textContent: 'Due today' }), 300, 20); row.setAttribute('data-hyper-at', 'App.tsx:2');
+  document.body.append(toggle, row);
+  styles(new Map<Element, Partial<CSSStyleDeclaration>>([[document.body, { fontSize: '8px' }], [row, { fontSize: '8px' }]]));
+  install();
+  const reply = (await inspect())!;
+  expect(reply.targets.map(spot => spot.at)).toEqual(['App.tsx:1']);
+  expect(reply.tiny.map(spot => spot.at)).toEqual(['App.tsx:2']);
+  sheet.remove();
+}, 10000);
+
 it('reports console.error calls made by the app', async () => {
   install();
   vi.spyOn(console, 'log');
