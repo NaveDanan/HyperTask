@@ -516,25 +516,20 @@ def _word_run_properties(
     props: _Properties, layers: list[dict], target: str, proof: bool = True
 ) -> None:
     """Edit a Word run's direct properties so Word displays and proofs it as `target`.
-    Hebrew, and Latin when `proof` (its paragraph has Hebrew), is proofed even where a template
-    placeholder turned proofing off."""
+    Hebrew, and Latin when `proof` (its paragraph has Hebrew) or written over Hebrew, is proofed
+    even where a template placeholder turned proofing off."""
     full = [_direct(props)] + layers
     complex_script = _first(full, "rtl", False) or _first(full, "cs", False)
     p = props.prefix
-    if (target == "he" or proof) and _first(full, "noProof", False):
+    over_hebrew = complex_script or _hebrew_language(_first(full, "lang.val"))
+    if (target == "he" or proof or over_hebrew) and _first(full, "noProof", False):
         props.put("noProof", None)
         if _first(layers, "noProof", False):
             props.put("noProof", props.element("noProof", False))
     if target == "he":
         if not complex_script:
             # Right-to-left text takes bCs/iCs/szCs: carry the visible formatting across.
-            for plain, complex_name in (("b", "bCs"), ("i", "iCs")):
-                shown = bool(_first(full, plain, False))
-                if bool(_first(full, complex_name, False)) != shown:
-                    props.put(complex_name, props.element(complex_name, shown))
-            size = _first(full, "sz", 20)
-            if _first(full, "szCs", 20) != size:
-                props.put("szCs", props.element("szCs", value=str(size)))
+            _carry(props, full, (("b", "bCs"), ("i", "iCs"), ("sz", "szCs")))
         if not _first(full, "rtl", False):
             props.put("rtl", props.element("rtl"))
         if (
@@ -548,13 +543,7 @@ def _word_run_properties(
         return
     # Latin text: left to right, proofed with a Latin language, in the formatting it showed.
     if complex_script:
-        for plain, complex_name in (("b", "bCs"), ("i", "iCs")):
-            shown = bool(_first(full, complex_name, False))
-            if bool(_first(full, plain, False)) != shown:
-                props.put(plain, props.element(plain, shown))
-        size = _first(full, "szCs", 20)
-        if _first(full, "sz", 20) != size:
-            props.put("sz", props.element("sz", value=str(size)))
+        _carry(props, full, (("bCs", "b"), ("iCs", "i"), ("szCs", "sz")))
         for name in ("rtl", "cs"):
             props.put(name, None)
             if _first(layers, name, False):
@@ -564,6 +553,20 @@ def _word_run_properties(
         props.put("lang", None if re.fullmatch(rb"<[^\s/>]+\s*/>", tag) else tag)
     if _hebrew_language(_first([_direct(props)] + layers, "lang.val")):
         props.put("lang", _set_attr(_language_tag(props), p + b"val", LATIN_LANGUAGE.encode()))
+
+
+def _carry(props: _Properties, full: list[dict], pairs) -> None:
+    """Show each source property's value through its target: set where it differs, or where the
+    source was set directly (so the run keeps its own formatting, not an inherited match)."""
+    direct = _direct(props)
+    for source, target in pairs:
+        size = source.startswith("sz")
+        shown = _first(full, source, 20 if size else False)
+        if source in direct or _first(full, target, 20 if size else False) != shown:
+            props.put(
+                target,
+                props.element(target, value=str(shown)) if size else props.element(target, shown),
+            )
 
 
 def _drawing_run_properties(open_tag: bytes, target: str) -> bytes:

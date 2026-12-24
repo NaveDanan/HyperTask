@@ -594,3 +594,31 @@ def test_new_hebrew_paragraphs_keep_the_page_side_they_were_aligned_to(tmp_path)
     assert alignments["לכבוד דנה ברק,"] == (True, "left")
     assert alignments["שלום רב,"] == (True, "center")
     assert alignments["Dear Dana,"] == (None, "right")
+
+
+def test_english_over_a_no_proofing_hebrew_run_is_proofed(tmp_path):
+    source = _english_paragraph(
+        tmp_path / "hebrew.docx",
+        '<w:p><w:r><w:rPr><w:noProof/><w:rtl/><w:lang w:val="he-IL" w:bidi="he-IL"/></w:rPr>'
+        "<w:t>שלום</w:t></w:r></w:p>",
+    )
+    out = tmp_path / "out.docx"
+    replace_text(source, {"שלום": "Hello"}, out)
+    ((_, rtl, _, _, rpr),) = _runs(_paragraphs(_part(out))[0])
+    assert not rtl and rpr.find(W + "noProof") is None
+
+
+def test_direction_changes_keep_the_shown_formatting_for_the_structure_check(tmp_path):
+    cases = [
+        ('<w:sz w:val="22"/>', "Name", "שם"),
+        ('<w:szCs w:val="22"/><w:rtl/>', "שם", "Name"),
+        ('<w:bCs w:val="1"/><w:rtl/>', "שם", "Name"),
+    ]
+    for index, (properties, old, new) in enumerate(cases):
+        source = _english_paragraph(
+            tmp_path / f"{index}.docx",
+            f"<w:p><w:r><w:rPr>{properties}</w:rPr><w:t>{old}</w:t></w:r></w:p>",
+        )
+        out = tmp_path / f"{index}-out.docx"
+        replace_text(source, {old: new}, out)
+        assert _structure(_part(source)) == _structure(_part(out)), properties

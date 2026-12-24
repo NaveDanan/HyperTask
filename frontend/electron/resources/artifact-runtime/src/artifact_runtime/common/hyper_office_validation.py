@@ -8,6 +8,8 @@ from zipfile import ZipFile
 
 from lxml import etree
 
+from artifact_runtime.common.hyper_office_direction import HyperWordStyles, _first, _props_from
+
 _TEXT = {
     "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t",
     "{http://schemas.openxmlformats.org/drawingml/2006/main}t",
@@ -42,31 +44,46 @@ _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 # Written Hebrew is marked right-to-left with Hebrew proofing (hyper_office_direction): runs split
 # by direction, and these run and paragraph properties change. They are not design changes.
-# The bold, italic and size a run shows are still compared: right-to-left (rtl or cs) text shows
-# bCs, iCs and szCs, other text b, i and sz.
+# The bold, italic and size a run shows, through its styles, are still compared: right-to-left
+# (rtl or cs) text shows bCs, iCs and szCs, other text b, i and sz.
 _DIRECTION_ELEMENTS = {_W + name for name in ("rtl", "cs", "lang", "noProof", "bidi")}
-_SHOWN = (("b", "bCs"), ("i", "iCs"), ("sz", "szCs"))
+_SHOWN = ("b", "bCs", "i", "iCs", "sz", "szCs")
 _MIRROR = {"l": "r", "r": "l"}
-_OFF = ("0", "false", "off")
 
 
 def _c14n(node):
     return None if node is None else etree.tostring(node, method="c14n")
 
 
-def _drop_direction_markup(root):
-    for properties in root.iter(_W + "rPr"):
-        complex_script = any(
-            child.tag in (_W + "rtl", _W + "cs") and child.get(_W + "val") not in _OFF
-            for child in properties
+def _shown_formatting(root, styles: HyperWordStyles) -> None:
+    """Replace each run's b/bCs, i/iCs and sz/szCs with the bold, italic and size it shows."""
+    for run in root.iter(_W + "r"):
+        properties = run.find(_W + "rPr")
+        paragraph = next(run.iterancestors(_W + "p"), None)
+        style = None if paragraph is None else paragraph.find(f"{_W}pPr/{_W}pStyle")
+        direct = _props_from(properties)
+        full = [direct] + styles.run_layers(
+            direct.get("rStyle"), None if style is None else style.get(_W + "val")
         )
-        for plain, complex_name in _SHOWN:
-            shown = properties.find(_W + (complex_name if complex_script else plain))
-            for name in (plain, complex_name):
-                for child in properties.findall(_W + name):
-                    properties.remove(child)
-            if shown is not None and (plain == "sz" or shown.get(_W + "val") not in _OFF):
-                etree.SubElement(properties, _W + plain, dict(shown.attrib))
+        complex_script = _first(full, "rtl", False) or _first(full, "cs", False)
+        suffix = "Cs" if complex_script else ""
+        shown = [
+            (name, None)
+            for name in ("b", "i")
+            if _first(full, name + suffix, False)
+        ] + [("sz", {_W + "val": str(_first(full, "sz" + suffix, 20))})]
+        if properties is None:
+            properties = etree.Element(_W + "rPr")
+            run.insert(0, properties)
+        for child in list(properties):
+            if child.tag in {_W + name for name in _SHOWN}:
+                properties.remove(child)
+        for name, attributes in shown:
+            etree.SubElement(properties, _W + name, attributes or {})
+
+
+def _drop_direction_markup(root, styles: HyperWordStyles | None = None):
+    _shown_formatting(root, styles or HyperWordStyles(None))
     for node in list(root.iter(*_DIRECTION_ELEMENTS)):
         parent = node.getparent()
         if parent is not None and parent.tag in (_W + "rPr", _W + "pPr"):
@@ -111,8 +128,8 @@ def _drop_direction_markup(root):
                 text.getparent().remove(text)
 
 
-def _structure(root):
-    _drop_direction_markup(root)
+def _structure(root, styles: HyperWordStyles | None = None):
+    _drop_direction_markup(root, styles)
     for node in root.iter():
         if node.tag in _TEXT:
             node.text = "__EDITABLE_TEXT__"
@@ -135,6 +152,7 @@ def hyper_validate_office_rewrite(
     generated_text = []
     targets_changed = []
     with ZipFile(original) as before, ZipFile(generated) as after:
+        styles = HyperWordStyles.from_package(before)
         names_match = before.namelist() == after.namelist()
         if not names_match:
             violations.append("Package part names or ordering changed.")
@@ -153,7 +171,7 @@ def hyper_validate_office_rewrite(
                 continue
             a, b = _parse(old_data), _parse(new_data)
             old_paragraphs, new_paragraphs = _paragraphs(a), _paragraphs(b)
-            if _structure(a) != _structure(b):
+            if _structure(a, styles) != _structure(b, styles):
                 violations.append(f"Formatting or nontext structure changed: {name}")
             if len(old_paragraphs) != len(new_paragraphs):
                 violations.append(f"Paragraph count changed: {name}")
