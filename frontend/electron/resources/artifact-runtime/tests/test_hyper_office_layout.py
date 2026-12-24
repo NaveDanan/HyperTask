@@ -579,3 +579,18 @@ def test_a_separator_only_placeholder_is_found_in_its_own_shape_frame():
     boxes = _block_locations(blocks, [page], {}, {})
     assert boxes["upper"]["char_indices"] == [4, 5, 6, 7]
     assert boxes["lower"]["char_indices"] == [0, 1, 2, 3]
+
+
+def test_a_right_to_left_leading_dash_behind_a_trailing_blank_in_pdf_order_is_owned():
+    from artifact_runtime.common.hyper_office_layout import _block_locations
+
+    # Word writes "- שם: ____" (right to left) as "-", " ", "____", " ", ":", letters.
+    chars = [["-", 347, 20, 351, 32, "F", 12], [" ", 344, 20, 347, 32, "F", 12]]
+    chars += [["_", 300 + i * 6, 20, 306 + i * 6, 32, "F", 12] for i in range(4)]
+    chars += [[" ", 324, 20, 327, 32, "F", 12], [":", 327, 20, 330, 32, "F", 12],
+              ["ם", 330, 20, 337, 32, "F", 12], ["ש", 337, 20, 344, 32, "F", 12]]
+    word = {"text": ":םש", "norm": "םש", "x0": 327, "x1": 344, "top": 20, "bottom": 32,
+            "char_indices": [7, 8, 9]}
+    page = {"page": 1, "words": [word], "flow_words": [], "characters": chars}
+    box = _block_locations([{"id": "b1", "part": "p", "text": "- שם: ____"}], [page], {}, {})["b1"]
+    assert sorted(box["char_indices"]) == [0, 2, 3, 4, 5, 7, 8, 9]
