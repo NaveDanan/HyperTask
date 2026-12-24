@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { HyperBotFileName, hyperBotFileExtension, type HyperBotFileType } from '@shared/HyperBotFiles';
-import { HYPER_HEBREW_LANGUAGE, hyperDirectionSegments, hyperHasHebrew, hyperMostlyHebrew } from './HyperBotHebrewText';
+import { HYPER_HEBREW_LANGUAGE, hyperDirectionSegments, hyperHasHebrew, hyperLineDirection } from './HyperBotHebrewText';
 import { hyperBotSafeCsv, hyperBotSafeFormula } from './HyperBotSpreadsheetSafety';
 
 const short = z.string().max(800);
@@ -46,9 +46,12 @@ export interface HyperBotGenerateOptions { author?: string }
 async function generateWord(blocks: Extract<CreateFile, { format: 'docx' }>['blocks'], author: string) {
   const { Document, HeadingLevel, Packer, Paragraph, Table, TableCell, TableRow, TextRun } = await import('docx');
   const levels = [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3];
-  // Word proofs Hebrew as Hebrew only in a right-to-left run; a mostly Hebrew paragraph reads right to left.
+  // Word proofs Hebrew as Hebrew only in a right-to-left run; a mostly Hebrew paragraph reads right to left,
+  // unless it starts with a Latin word in a mostly Latin document ("Dear <Hebrew name>,").
+  const rightToLeft = hyperLineDirection(blocks.flatMap(block =>
+    block.type === 'bullets' ? block.items : block.type === 'table' ? block.rows.flat() : block.text.split(/\r?\n/)));
   const paragraph = (text: string, options: { heading?: (typeof levels)[number]; bullet?: { level: number } } = {}) => {
-    const bidirectional = hyperMostlyHebrew(text);
+    const bidirectional = rightToLeft(text);
     return new Paragraph({
       ...options,
       ...(bidirectional ? { bidirectional } : {}),
@@ -96,11 +99,14 @@ async function generateExcel(sheets: Extract<CreateFile, { format: 'xlsx' }>['sh
   return Buffer.from(await workbook.xlsx.writeBuffer());
 }
 
-/** PowerPoint proofs by each run's lang; a mostly Hebrew line is a right-to-left, right-aligned paragraph. */
-function slideRuns(text: string, paragraph: { bullet?: boolean; breakLine?: boolean } = {}) {
+/**
+ * PowerPoint proofs by each run's lang; a mostly Hebrew line is a right-to-left, right-aligned paragraph,
+ * unless it starts with a Latin word on a mostly Latin slide (`rightToLeft`).
+ */
+function slideRuns(text: string, rightToLeft: (line: string) => boolean, paragraph: { bullet?: boolean; breakLine?: boolean } = {}) {
   const lines = text.split(/\r?\n/);
   return lines.flatMap((line, lineIndex) => {
-    const rtl = hyperMostlyHebrew(line);
+    const rtl = rightToLeft(line);
     const segments = hyperDirectionSegments(line, rtl);
     const runs = segments.length ? segments : [{ text: '', hebrew: false }];
     const breakLine = lineIndex < lines.length - 1 || paragraph.breakLine;
@@ -141,13 +147,14 @@ async function generatePowerPoint(slides: Extract<CreateFile, { format: 'pptx' }
   deck.layout = 'LAYOUT_WIDE';
   for (const spec of slides) {
     const slide = deck.addSlide();
-    slide.addText(slideRuns(spec.title), { x: 0.65, y: 0.45, w: 12, h: 0.9, fontSize: 27, bold: true, color: '203852', fit: 'shrink' });
+    const rightToLeft = hyperLineDirection([spec.title, ...spec.bullets ?? [], ...spec.table?.flat() ?? []].flatMap(text => text.split(/\r?\n/)));
+    slide.addText(slideRuns(spec.title, rightToLeft), { x: 0.65, y: 0.45, w: 12, h: 0.9, fontSize: 27, bold: true, color: '203852', fit: 'shrink' });
     if (spec.bullets?.length) {
-      slide.addText(spec.bullets.flatMap(text => slideRuns(text, { bullet: true, breakLine: true })), {
+      slide.addText(spec.bullets.flatMap(text => slideRuns(text, rightToLeft, { bullet: true, breakLine: true })), {
         x: 0.8, y: 1.55, w: 11.6, h: spec.table ? 2 : 5.3, margin: 0.1, valign: 'top', fontSize: spec.table ? 15 : 19, fit: 'shrink',
       });
     }
-    if (spec.table) slide.addTable(spec.table.map(row => row.map(text => hyperHasHebrew(text) ? { text: slideRuns(text) } : { text })), { x: 0.65, y: spec.bullets?.length ? 3.65 : 1.55, w: 12,
+    if (spec.table) slide.addTable(spec.table.map(row => row.map(text => hyperHasHebrew(text) ? { text: slideRuns(text, rightToLeft) } : { text })), { x: 0.65, y: spec.bullets?.length ? 3.65 : 1.55, w: 12,
       fontSize: spec.bullets?.length ? 10 : 13, margin: 0.07, border: { type: 'solid', color: 'C2CCD6' }, autoPage: false });
     if (spec.notes) slide.addNotes(spec.notes);
   }

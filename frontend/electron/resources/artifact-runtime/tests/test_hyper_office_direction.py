@@ -140,6 +140,66 @@ def test_mostly_english_paragraph_stays_left_to_right(tmp_path):
     assert runs == [("Meeting notes, ", False), ("סיכום", True), (", for ", False), ("ACME", False)]
 
 
+def _text_paragraphs(path):
+    return {"".join(t.text or "" for t in p.iter(W + "t")): p for p in _paragraphs(_part(path))}
+
+
+def test_greeting_with_a_hebrew_name_stays_left_to_right_in_an_english_letter(tmp_path):
+    source = _letter(tmp_path / "letter.docx")
+    out = tmp_path / "out.docx"
+    # More Hebrew letters than Latin ones, but the line starts with an English word.
+    replace_text(source, {"RECIPIENT NAME": "שרה כהן"}, out)
+    greeting = _text_paragraphs(out)["Dear שרה כהן,"]
+    assert _bidi(greeting) is None
+    assert [(text, rtl, val) for text, rtl, val, _, _ in _runs(greeting)] == [
+        ("Dear ", False, None),
+        ("שרה כהן", True, HE),
+        (",", False, None),
+    ]
+
+
+def test_hebrew_sentence_starting_with_a_latin_word_stays_right_to_left(tmp_path):
+    doc = Document()
+    for text in ("LINE ONE", "LINE TWO", "LINE THREE"):
+        doc.add_paragraph(text)
+    source = tmp_path / "hebrew.docx"
+    doc.save(source)
+    out = tmp_path / "out.docx"
+    replace_text(
+        source,
+        {
+            "LINE ONE": "לכבוד משפחת לוי,",
+            "LINE TWO": "Microsoft הודיעה היום על גרסה חדשה.",
+            "LINE THREE": "ההתקנה תתבצע ביום שלישי.",
+        },
+        out,
+    )
+    sentence = _text_paragraphs(out)["Microsoft הודיעה היום על גרסה חדשה."]
+    assert _bidi(sentence) is True
+    assert [(text, rtl) for text, rtl, _, _, _ in _runs(sentence)] == [
+        ("Microsoft", False),
+        (" הודיעה היום על גרסה חדשה.", True),
+    ]
+
+
+def test_new_documents_keep_an_english_greeting_left_to_right(tmp_path):
+    for title, blocks, line, rtl in (
+        ("Order update", ["Dear שרה כהן,", "Your order ships on Tuesday."], "Dear שרה כהן,", None),
+        (
+            "עדכון תוכנה",
+            ["Microsoft הודיעה היום על גרסה חדשה.", "ההתקנה תתבצע ביום שלישי."],
+            "Microsoft הודיעה היום על גרסה חדשה.",
+            True,
+        ),
+    ):
+        spec = DocumentSpec.model_validate(
+            {"title": title, "blocks": [{"type": "paragraph", "text": text} for text in blocks]}
+        )
+        path = tmp_path / "new.docx"
+        build_document(spec, path)
+        assert _bidi(_text_paragraphs(path)[line]) is rtl
+
+
 def _hebrew_document(path, run_properties, paragraph_properties="<w:bidi/>", styles=""):
     doc = Document()
     doc.add_paragraph("PLACEHOLDER")

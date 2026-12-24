@@ -32,6 +32,37 @@ export function hyperMostlyHebrew(text: string): boolean {
   return hebrew > latin;
 }
 
+/** Right-to-left letters (of any script) and Latin (left-to-right) letters. */
+function letterCounts(text: string) {
+  let rtl = 0;
+  let latin = 0;
+  for (const char of text) {
+    if (!LETTER.test(char)) continue;
+    if (direction(char) === 'r') rtl++;
+    else latin++;
+  }
+  return { rtl, latin };
+}
+
+/**
+ * Paragraph direction for the lines of one document or slide (`texts`): a mostly Hebrew line is
+ * right-to-left, but one that starts with a Latin word ("Dear <Hebrew name>,", "Microsoft <Hebrew
+ * sentence>") takes the direction of the rest of the text when that has more letters of one
+ * direction. So an English greeting stays left-to-right with its Hebrew name in right-to-left runs,
+ * and a Hebrew sentence stays right-to-left. Mirrors the Artifact Runtime's hyper_office_direction.
+ */
+export function hyperLineDirection(texts: readonly string[]): (line: string) => boolean {
+  const total = letterCounts(texts.join('\n'));
+  return line => {
+    if (!hyperMostlyHebrew(line)) return false;
+    if (Array.from(line).map(direction).find(Boolean) !== 'l') return true;
+    const own = letterCounts(line);
+    const rtl = total.rtl - own.rtl;
+    const latin = total.latin - own.latin;
+    return rtl >= latin;
+  };
+}
+
 /**
  * Split text into Hebrew and other runs. Digits join the letters before them, as when typed;
  * a signed or percent number (+972-3-555-1234, 12.5%) stays left to right, because Word moves
