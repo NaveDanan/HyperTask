@@ -62,6 +62,9 @@ it('resolves false after a message when the host refuses, and for a time it cann
   invoke.mockImplementationOnce(() => refuse('cancelled'));
   await act(async () => { ok = await reminders.set('a', { at: Date.now() + 1000, title: 'A' }); });
   expect(ok).toBe(false);
+  invoke.mockImplementationOnce(() => refuse('dismissed'));
+  await act(async () => { ok = await reminders.set('a', { at: Date.now() + 1000, title: 'A' }); });
+  expect(ok).toBe(false);
   expect(toasts).toEqual([
     'This app already has 50 reminders. Remove one first.', 'Pick a time in the future, at most 5 years ahead.', 'Something went wrong. Try again.',
   ]);

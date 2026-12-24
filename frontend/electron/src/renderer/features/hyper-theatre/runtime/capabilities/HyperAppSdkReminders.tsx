@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { hyperToast } from '../HyperTheatreOverlayStore';
 import { hyperHebrew } from '../HyperTheatreState';
-import { hyperErrorCode, hyperInvoke, hyperInvokeToast, hyperOn } from './HyperAppInvoke';
+import { hyperErrorCode, hyperInvoke, hyperInvokeToast, hyperOn, hyperQuietCode } from './HyperAppInvoke';
 
 /**
  * SDK of the reminders capability (docs/HYPER_CAPABILITIES.md): `useReminders`, notifications at a set time while
@@ -36,7 +36,7 @@ const failure = (code: string) => Object.assign(new Error(code), { code });
 function report(error: unknown) {
   const code = hyperErrorCode(error);
   // Stopped, or a question closed without an answer: nothing to say.
-  if (code === 'cancelled' || code === 'dismissed') return;
+  if (hyperQuietCode(code)) return;
   const strings = STRINGS[hyperHebrew() ? 'he' : 'en'];
   if (Object.hasOwn(strings, code)) hyperToast(strings[code as Key], { tone: code === 'badRequest' ? 'danger' : undefined });
   else hyperInvokeToast(error);
